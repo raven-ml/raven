@@ -20,6 +20,11 @@ let gpu () =
   | Some firmware -> Rig_amd_pci.gpu ~firmware 0
   | None -> Rig_amd_amdgpu.gpu 0
 
+let traced_gpu () =
+  Option.map
+    (fun firmware -> Rig_amd_pci.gpu ~firmware ~trace:true 0)
+    pci_firmware
+
 let open_gpu ~word = (gpu ()).make ~word
 
 (* KFD's files *)

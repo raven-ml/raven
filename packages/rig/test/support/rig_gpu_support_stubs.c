@@ -157,6 +157,25 @@ value rig_gpu_host_set64(value v_p, value v_x) {
   return Val_unit;
 }
 
+/* Keeps the loads after it from completing before the loads ahead of it. A
+   load from write-combined memory, such as a GPU's memory through a BAR,
+   may be speculative and pass an earlier load: Intel SDM vol. 3A
+   (253668-093US) gives WC "speculative reads" and "weak ordering" (14.3,
+   Table 14-2), and keeps reads in order only for write-back memory
+   (11.2.2). LFENCE completes once every load before it has its data
+   (11.2.5), and arm64's DSB LD is Linux's rmb() there. */
+value rig_gpu_host_fence_loads(value unit) {
+  (void)unit;
+#if defined(__aarch64__)
+  __asm__ __volatile__("dsb ld" ::: "memory");
+#elif defined(__x86_64__)
+  __asm__ __volatile__("lfence" ::: "memory");
+#else
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+#endif
+  return Val_unit;
+}
+
 value rig_gpu_host_read(value v_p, value v_n) {
   CAMLparam2(v_p, v_n);
   CAMLreturn(caml_alloc_initialized_string(Long_val(v_n), Addr_val(v_p)));

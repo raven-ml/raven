@@ -391,8 +391,9 @@ let release g =
    that raised before [started], having written no register, sets a stop
    that answers [`Lost], as before. One that raised inside [started], after
    [set] and before the stop, also wrote nothing, and its function is
-   released as it was found. *)
-let boot h fn ~firmware =
+   released as it was found. A traced device holds the GPU's clocks steady,
+   so its boot refuses a virtual function before its first write. *)
+let boot h fn ~firmware ~trace =
   let set = ref false in
   let started g =
     set := true;
@@ -410,7 +411,7 @@ let boot h fn ~firmware =
   in
   let on = known (Rig_pci.Function.machine fn) in
   let kept = kept on (Rig_pci.Function.bus fn) in
-  match Boot.start ~gpus ~kept ~started fn first with
+  match Boot.start ~gpus ~kept ~started ~steady:trace fn first with
   | Ok g -> Ok g
   | Error (`Refused why) -> Error (`Refused why)
   | Error `Running -> Error `Running
@@ -424,13 +425,13 @@ let boot h fn ~firmware =
 
 (* Firmware this library did not start, as a process that died leaves, is reset
    through the hold, and the GPU booted in full. *)
-let booted h fn ~firmware =
-  match boot h fn ~firmware with
+let booted h fn ~firmware ~trace =
+  match boot h fn ~firmware ~trace with
   | Ok g -> Ok g
   | Error (`Refused why) -> Error why
   | Error `Running -> (
       let* () = Driver.renew h in
-      match boot h fn ~firmware with
+      match boot h fn ~firmware ~trace with
       | Ok g -> Ok g
       | Error (`Refused why) -> Error why
       | Error `Running ->
@@ -438,15 +439,27 @@ let booted h fn ~firmware =
             "firmware this library did not start still runs on the GPU after \
              its reset")
 
-let start ~word ~firmware ~index h fn =
+let start ~word ~firmware ~trace ~index h fn =
   let* () =
     Machine.reserve
       (Rig_pci.Function.machine fn)
       ~base:(Rig_pci.Space.base Boot.space)
       (Rig_pci.Space.length Boot.space)
   in
-  let* g = booted h fn ~firmware in
-  match Amd.make ~word (path g h fn ~index) with
+  let* g = booted h fn ~firmware ~trace in
+  (* Traces are safe here as [Amd.make]'s [trace] asks. The path owns the GPU,
+     so a trace writes through the session's own page tables, which nothing
+     else changes, and the device's stop turns it off ([Boot.stop],
+     [Gfx.untrace]). A trace whose stop never runs, as when the process dies,
+     writes on into its windows until the next open stops it ([Boot.start]).
+     Those lie in the GPU's memory, or in host memory that stays the path's
+     past the process's death: taken physically, it lies in a huge-page file
+     that outlives the process until the function's reset, and behind an
+     IOMMU, the function's access to it ends as the process's files close
+     ([Rig_pci.Function]'s system memory). Without an IOMMU the kernel may
+     still migrate such pages, which exposes the windows as much as the
+     path's other memory. *)
+  match Amd.make ~trace ~word (path g h fn ~index) with
   | Ok d ->
       (* A host resets a VF that holds its access long: every queue is made, so
          it goes back. *)
@@ -458,9 +471,18 @@ let start ~word ~firmware ~index h fn =
       Ok d
   | Error why | (exception (Amd.Fault why | Regs.Stuck why)) -> Error why
 
-let open_ ?(machine = Machine.this) ~word ~firmware i =
+(* A transport states nothing of the far machine's memory once this process
+   dies or the machine fails ([Rig_pci.Machine]'s transports), so a trace there
+   may outlive the memory it writes, which [Amd.make]'s [trace] forbids. *)
+let open_ ?(machine = Machine.this) ~word ~firmware ~trace i =
   Amd.Lock.guarded "Rig_amd_pci.gpu" @@ fun () ->
-  Driver.open_ gpus machine i (start ~word ~firmware ~index:i)
+  match Machine.name machine with
+  | Some far when trace ->
+      Error
+        (strf "%s: no thread traces through a transport (%s)" (device_name i)
+           far)
+  | Some _ | None ->
+      Driver.open_ gpus machine i (start ~word ~firmware ~trace ~index:i)
 
 (* Changes to the machine *)
 
@@ -485,13 +507,16 @@ let system_firmware = "/lib/firmware"
    it. *)
 let driver = (module Rig_amd : Rig_edge.Driver with type t = Rig_amd.t)
 
-let gpu ?machine ?(firmware = []) i : Rig_amd.t Rig_edge.opener =
+let gpu ?machine ?(firmware = []) ?(trace = false) i :
+    Rig_amd.t Rig_edge.opener =
   let rig = Option.to_list (Rig_pci.Firmware.directory ()) in
   let firmware = firmware @ rig @ [ system_firmware ] in
   {
-    name = device_name i;
+    (* The request is in the name: [Rig.open_] answers the open device of a
+       name without [make], so a traced device must be named apart. *)
+    name = (if trace then device_name i ^ " tracing" else device_name i);
     driver;
-    make = (fun ~word -> open_ ?machine ~word ~firmware i);
+    make = (fun ~word -> open_ ?machine ~word ~firmware ~trace i);
   }
 
 (* Formats *)

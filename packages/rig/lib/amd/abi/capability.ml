@@ -20,5 +20,5 @@ type t = {
   clock_hz : int;
   compute : compute;
   wgps : int array array;
-  trace : unit -> (trace, string) result;
+  trace : trace option;
 }

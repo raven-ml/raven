@@ -515,19 +515,19 @@ let allocations from f =
    boot of the GPU. *)
 let spread = 3
 
-(* [walk_open from] walks an open of GPU 0 with every allocation [from] holds
-   for from the [n]-th on raising until the open returns, for [n] from 1 on:
-   the GPU opens again after each and runs work. It is the number of
-   landings. *)
-let walk_open from =
+(* [walk_open ~step ~opens from] walks an open of GPU 0 by [opens] with every
+   allocation [from] holds for from the [n]-th on raising until the open
+   returns, for [n] from 1 on by [step]: the GPU opens again after each and
+   runs work. It is the number of landings. *)
+let walk_open ?(step = 1) ?(opens = open_gpu) from =
   let rec walk landed n =
     let opened = ref (Error "not reached") in
     let reached =
-      Rig_support.interrupted ~from n (fun () -> opened := open_gpu ())
+      Rig_support.interrupted ~from n (fun () -> opened := opens ())
     in
     Result.iter (fun g -> A.stop g ~fault:None) !opened;
     again (strf "interrupted from allocation %d" n);
-    if reached then walk (landed + 1) (n + 1) else landed
+    if reached then walk (landed + 1) (n + step) else landed
   in
   walk 0 1
 
@@ -543,6 +543,23 @@ let test_pci_around () =
     inside [ "Rig_amd_pci.boot"; "Rig_amd_pci.booted" ] a && not (boot a)
   in
   at_least ~msg:"the landings" int ~than:1 (walk_open around)
+
+(* An open to trace that an exception ends at [spread] of the allocations
+   that make its trace buffers: the next open boots the GPU and runs work. *)
+let test_pci_traced () =
+  needs_pci ();
+  let traced = Option.get (S.traced_gpu ()) in
+  let opens () = Rig_gpu_support.opened traced in
+  again "before the walk";
+  let from = inside [ "Rig_amd.trace_buffers" ] in
+  let n =
+    allocations from (fun () ->
+        match opens () with
+        | Ok g -> A.stop g ~fault:None
+        | Error why -> failf "for the count, the GPU does not open: %s" why)
+  in
+  let step = max 1 (n / spread) in
+  at_least ~msg:"the landings" int ~than:spread (walk_open ~step ~opens from)
 
 (* A stop that an exception ends at [spread] of its allocations: rig.pci
    holds the stop as unknown and resets the function at the next open, which
@@ -617,9 +634,8 @@ let test_lock_interrupted () =
   in
   from 1
 
-(* The capability's trace and, on an AQL queue, its scratch, from inside a lock
-   of the calling thread: each raises as it starts. A scratch outside the lock
-   runs. *)
+(* The capability's scratch, on an AQL queue, from inside a lock of the calling
+   thread: it raises as it starts. A scratch outside the lock runs. *)
 let test_capability_held () =
   opened @@ fun g ->
   let c = A.capability g in
@@ -632,7 +648,6 @@ let test_capability_held () =
     | None -> failf "%s ran inside a lock" what
     | Some why -> starts_with ~msg:what ~prefix:(what ^ ": called from") why
   in
-  refused "Rig_amd_abi.Capability.trace" (fun () -> ignore (c.trace ()));
   match c.compute with
   | Aql { scratch } ->
       refused "Rig_amd_abi.Capability.scratch" (fun () -> ignore (scratch 16));
@@ -653,8 +668,8 @@ let () =
              test "an exception at any allocation inside it gives it back"
                test_lock_interrupted;
              test
-               "the capability's calls from inside a lock raise \
-                Invalid_argument as they start"
+               "the capability's scratch from inside a lock raises \
+                Invalid_argument as it starts"
                test_capability_held;
            ];
          group "an exception at any allocation"
@@ -670,6 +685,10 @@ let () =
                "of an open over PCI around its boot leaves the next open to \
                 boot the GPU"
                test_pci_around;
+             test
+               "of an open to trace over PCI as it makes its trace buffers \
+                leaves the next open to boot the GPU"
+               test_pci_traced;
              test "of a stop over PCI leaves the next open to boot the GPU"
                test_pci_stop;
              test

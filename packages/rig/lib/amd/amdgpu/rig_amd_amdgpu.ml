@@ -13,7 +13,7 @@
 (* The process's KFD state (its file, each GPU's address space, the event page)
    is made under [opening]; a device's queues and events are its own. Any domain
    may call the path's functions. Its locks ([Rig_amd.Lock]) hold no other but
-   [opening], which [stable_power] takes under a device's guard. *)
+   [opening], which [queue] takes under a device's growth lock. *)
 
 let strf = Printf.sprintf
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
@@ -258,9 +258,8 @@ type gpu = {
   mutable doorbells : (int64 * int) option; (* the page: offset, address *)
   mutable events_mapped : bool;
   mutable stable : int option;
-      (* the context of [drm] that holds the stable power state *)
-  mutable stable_holders : int;
-      (* its devices that hold the state, under [opening] *)
+      (* the context of [drm] that holds the stable power state for the
+         device that measures counters, under [opening] *)
   mutable devices : int;
       (* its devices open or opening in the process, under [opening] *)
   mutable measuring : bool; (* one of them measures counters *)
@@ -842,7 +841,6 @@ let acquire fd ~root ~gpus ~bus (node : Topology.node) =
           doorbells = None;
           events_mapped = false;
           stable = None;
-          stable_holders = 0;
           devices = 0;
           measuring = false;
           faulted = Atomic.make None;
@@ -941,27 +939,23 @@ type device = {
       (* the newest age of the signal event a wait gave back: [interrupts] *)
   mutable events_held : bool; (* until destroyed, once *)
   mutable queues : made list;
-  measures : bool; (* it measures counters *)
-  mutable holds_stable : bool; (* it holds the stable power state *)
+  measures : bool; (* it measures counters, holding the stable power state *)
 }
 
-(* [d]'s hold of the stable power state ended, under [opening]. The last
-   hold's end frees the context that holds the state, which sets the level
-   back to auto at once (the stable power state); the render node stays
-   open for the process, and KFD closes it only as it releases the process,
-   some time after the process ends. A free the kernel driver refuses leaves
-   the state held until then. *)
+(* [d]'s hold of the stable power state ended, under [opening]. Only the
+   device that measures holds it, and no other device of the GPU is open
+   meanwhile ([admit]). Its end frees the context that holds the state, which
+   sets the level back to auto at once (the stable power state); the render
+   node stays open for the process, and KFD closes it only as it releases the
+   process, some time after the process ends. A free the kernel driver
+   refuses leaves the state held until then. *)
 let let_go d =
   let g = d.gpu in
-  if d.holds_stable then begin
-    d.holds_stable <- false;
-    g.stable_holders <- g.stable_holders - 1;
-    match g.stable with
-    | Some ctx when g.stable_holders = 0 ->
-        g.stable <- None;
-        quietly (fun () -> free_ctx g.drm ctx)
-    | Some _ | None -> ()
-  end
+  match g.stable with
+  | Some ctx when d.measures ->
+      g.stable <- None;
+      quietly (fun () -> free_ctx g.drm ctx)
+  | Some _ | None -> ()
 
 (* Event ids are the process's: one destroyed twice may already name another
    device's event, which the second destroy would take from it. *)
@@ -1220,33 +1214,24 @@ let take drm ctx =
       let* () = asked (fun () -> set_pstate drm ctx p) in
       Error (unheld p)
 
-let stable_power d () =
+(* [stable_power g ()] holds the state for the device of [g] that measures.
+   Only its open calls it, while no other device of the GPU is open in the
+   process ([admit]), so no context of the process holds the state yet. *)
+let stable_power g () =
   Amd.Lock.protect opening @@ fun () ->
-  let g = d.gpu in
-  let hold () =
-    if not d.holds_stable then begin
-      d.holds_stable <- true;
-      g.stable_holders <- g.stable_holders + 1
-    end;
-    Ok ()
-  in
-  match g.node.gpu.target with
-  | 9, _, _ -> Ok ()
-  | _ when Option.is_some g.stable -> hold ()
-  | _ -> (
-      match new_ctx g.drm with
-      | exception Unix.Unix_error (e, _, _) -> Error (refused e)
-      | ctx -> (
-          match take g.drm ctx with
-          | Ok () ->
-              g.stable <- Some ctx;
-              hold ()
-          | Error _ as e ->
-              (* A level the ask set, as the level changed between the read
-                 and the ask, is undone as the context is freed, as far as
-                 the context recorded the level it found. *)
-              quietly (fun () -> free_ctx g.drm ctx);
-              e))
+  match new_ctx g.drm with
+  | exception Unix.Unix_error (e, _, _) -> Error (refused e)
+  | ctx -> (
+      match take g.drm ctx with
+      | Ok () ->
+          g.stable <- Some ctx;
+          Ok ()
+      | Error _ as e ->
+          (* A level the ask set, as the level changed between the read and
+             the ask, is undone as the context is freed, as far as the
+             context recorded the level it found. *)
+          quietly (fun () -> free_ctx g.drm ctx);
+          e)
 
 (* Each queue destroyed, and the memory of those destroyed given back. A queue
    the kernel driver kept may still run and raise the device's interrupt, so its
@@ -1351,7 +1336,7 @@ let path d ~gpus ~index : mem Amd.path =
     hang_ms = None;
     interrupts = (fun () -> Atomic.get d.age);
     sleep = sleep d;
-    stable_power = stable_power d;
+    stable_power = stable_power g;
     stop = stop d;
     (* The path does not tell whether a stop that raised left a queue
        writing memory. *)
@@ -1432,12 +1417,16 @@ let open_ ?measure ~root ~word i =
         events_held = true;
         queues = [];
         measures = Option.is_some measure;
-        holds_stable = false;
       }
     in
     (* The events stay while a queue the path could not stop may still raise the
        interrupt. *)
     let give_back () = if d.queues = [] then drop_events d in
+    (* No [~trace] (the .mli's Tracing): after a fault KFD runs none of the
+       process's queues again (kfd_int_process_v11.c, kfd_dqm_evict_pasid),
+       the kernel never turns a thread trace off, and an eviction may move the
+       trace's buffers and page directory while it writes (kfd_process.c,
+       signal_eviction_fence; amdgpu_amdkfd_gpuvm.c). *)
     match Amd.make ?measure ~word (path d ~gpus ~index:i) with
     | Ok _ as r ->
         Amd.Lock.protect opening (fun () -> g.live <- events :: g.live);

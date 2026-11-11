@@ -297,6 +297,17 @@ let numbering =
               (Rig_gpu_support.opened (Rig_amd_pci.gpu ~machine 0))
           in
           equal string ("AMD-PCI: " ^ Rig_pci_support.unlisted_why) why);
+      test
+        "an open to trace through a transport is refused before the machine is \
+         read"
+        (fun () ->
+          let machine = Rig_pci_support.unlisted () in
+          let why =
+            require_error
+              (Rig_gpu_support.opened (Rig_amd_pci.gpu ~machine ~trace:true 0))
+          in
+          equal string
+            "AMD-PCI: no thread traces through a transport (unlisted)" why);
       cases "GPUs are named by number" ~id:fst
         [
           ("0", (0, "AMD-PCI"));
@@ -305,6 +316,11 @@ let numbering =
         ]
         (fun (_, (i, name)) ->
           equal string name (Rig_amd_pci.gpu i).name);
+      cases "openers to trace are named apart, followed by \" tracing\""
+        ~id:fst
+        [ ("0", (0, "AMD-PCI tracing")); ("1", (1, "AMD-PCI:1 tracing")) ]
+        (fun (_, (i, name)) ->
+          equal string name (Rig_amd_pci.gpu ~trace:true i).name);
       test "an open past the last GPU names the GPU and the count" (fun () ->
           let machine = Rig_pci.Machine.at (machine ()) in
           match Rig_gpu_support.opened (Rig_amd_pci.gpu ~machine 3) with

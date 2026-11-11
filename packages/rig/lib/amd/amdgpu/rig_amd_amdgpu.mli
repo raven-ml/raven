@@ -169,22 +169,28 @@ val gpu : ?measure:Rig_amd.measure -> int -> Rig_amd.t Rig_edge.opener
     loses the device ({!Rig.lose}), and its stop destroys the device's
     queues, which ends their waves.
 
-    {b Tracing.} A device's first thread trace takes the GPU's stable power
-    state ({!section-stable}), and fails while another process holds it or
-    a level no process holds keeps it from being taken. On a GFX 9 GPU,
-    traces take no power state.
+    {b Tracing.} Thread traces are offered by [Rig_amd_pci], which owns the
+    GPU. Here the [trace] of a device's {!Rig_amd.capability} is always
+    [None]. A trace, once started, writes into its buffers through the
+    process's address space until a stop that the process's queue runs
+    turns it off, and the kernel driver never turns it off. The kernel
+    driver may take the process's queues off the GPU at any time to run
+    other work, then move the trace's buffers and the tables that map the
+    address space, and a trace still running then writes into memory the
+    process may no longer own. After a fault of the process's work, the
+    kernel driver runs none of the process's queues again, so no stop can
+    run.
 
     {2:stable The stable power state}
 
     The state holds the GPU's clocks and shader engines steady. A device of
-    the GPU that measures counters takes it at open, and a traced one at
-    its first trace. The process holds it while any device of the GPU that
-    took it is open, and gives it back when the last of them stops, which
-    sets the GPU's level to [auto]: a level the GPU had before, such as
-    [manual] or [high], is not restored.
+    the GPU that measures counters takes it at open, holds it while it is
+    open, and gives it back when it stops, which sets the GPU's level to
+    [auto]: a level the GPU had before, such as [manual] or [high], is not
+    restored.
 
-    One process holds the state at a time: another process's open or trace
-    that needs it fails meanwhile. A process that exits without stopping
+    One process holds the state at a time: another process's open that
+    needs it fails meanwhile. A process that exits without stopping
     its devices gives the state back shortly after its exit, as the kernel
     driver frees what the process held, so an open just after may still
     fail. A kernel driver older than its fix of the state's handling may
@@ -195,11 +201,10 @@ val gpu : ?measure:Rig_amd.measure -> int -> Rig_amd.t Rig_edge.opener
     the state is taken only from a level outside the profiles, such as
     [auto]. A write to [power_dpm_force_performance_level] leaves its level
     held by no process, and takes it from a process that held it. That
-    process is not told: until the last of its devices that took the state
-    stops, its opens and traces succeed at the level written. Any other
-    open or trace that needs the state fails while that level is a profile,
-    such as [profile_standard], naming the level, until [auto] is written
-    there, as root. *)
+    process is not told: its device that took the state measures at the
+    level written until it stops. Any other open that needs the state fails
+    while that level is a profile, such as [profile_standard], naming the
+    level, until [auto] is written there, as root. *)
 
 (**/**)
 

@@ -18,6 +18,11 @@ val gpus : unit -> int
 val gpu : unit -> Rig_amd.t Rig_edge.opener
 (** [gpu ()] describes GPU [0] through the selected kernel or PCI path. *)
 
+val traced_gpu : unit -> Rig_amd.t Rig_edge.opener option
+(** [traced_gpu ()] describes GPU [0] opened to trace ([Rig_amd_pci.gpu]'s
+    [trace]) where the variable [RIG_AMD_PCI_FIRMWARE] is set, and is [None]
+    through amdgpu: traces are offered over PCI. *)
+
 val open_gpu : word:nativeint -> (Rig_amd.t, string) result
 (** [open_gpu ~word] opens GPU [0] on the timeline word at [word], through
     amdgpu ({!Rig_amd_amdgpu.gpu}), or,

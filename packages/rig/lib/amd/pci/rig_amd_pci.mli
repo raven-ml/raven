@@ -112,6 +112,28 @@ val count : ?machine:Rig_pci.Machine.t -> unit -> (int, string) result
     times of its profiles drift from the host's clock at the clock's rate
     error since open.
 
+    {b Tracing.} A device opened with [~trace:true] makes thread traces, and
+    its {!Rig_amd.capability} holds the trace buffers {!Rig_amd.make} takes,
+    1 GiB on a GPU of 4 shader engines, for the device's life: GPU memory the
+    host reaches through the BAR, or host memory where the BAR has no room.
+    While the device is open, an open of the same GPU without [~trace:true]
+    fails as one of a GPU this process holds, and so does an open with it
+    while an untraced device is open. The open turns the GC's clock gating off
+    for the device's life. An open with [~trace:true] fails for a virtual
+    function, since its host holds its clocks, and for a machine reached
+    through a transport, which states nothing of the far machine's memory once
+    this process dies or the machine fails
+    ({!Rig_pci.Machine.section-transports}).
+
+    This library owns the GPU, so nothing but the device changes a trace's
+    buffers or the GPU's page tables while it runs, and the device's stop
+    ({!Rig_amd.val-stop}) turns a running trace off. A process killed
+    mid-trace runs no stop, and the trace writes on into its windows until the
+    next open stops it ({b Sessions} below). Until then the windows' host
+    memory stays the library's or leaves the GPU's reach, as
+    {!Rig_pci.Function.section-dma} states, and is as exposed to the kernel's
+    moves as the library's other memory.
+
     {b Sessions.} An open writes a {e mark}, a value in one of the GC's
     scratch registers that says this library booted the GPU and whether its
     session ended cleanly. The process stops every GPU it holds at exit. A
@@ -183,11 +205,14 @@ val count : ?machine:Rig_pci.Machine.t -> unit -> (int, string) result
 val gpu :
   ?machine:Rig_pci.Machine.t ->
   ?firmware:string list ->
+  ?trace:bool ->
   int ->
   Rig_amd.t Rig_edge.opener
-(** [gpu ~machine ~firmware i] is the opener of GPU [i] of [machine]
+(** [gpu ~machine ~firmware ~trace i] is the opener of GPU [i] of [machine]
     (defaults to {!Rig_pci.Machine.this}), named ["AMD-PCI"] for [0] and
-    ["AMD-PCI:i"] otherwise. Its [make ()] takes the GPU's function, boots
+    ["AMD-PCI:i"] otherwise, followed by [" tracing"] with [~trace:true]
+    (defaults to [false]), whose device makes thread traces ({b Tracing.}
+    above). Its [make ()] takes the GPU's function, boots
     the GPU from the images in the directories [firmware] (defaults to
     [[]]), then {!Rig_pci.Firmware.directory}, then ["/lib/firmware"], the
     first directory holding an image winning, and opens its device. Run as
@@ -196,12 +221,15 @@ val gpu :
     [make ()] returns [Error msg], [msg] starting with the GPU's name.
     Before the boot writes to the GPU, it refuses:
     {ul
+    {- with [~trace:true], a machine reached through a transport;}
     {- a machine whose PCI functions cannot be listed, saying why;}
     {- a GPU [i] the machine does not have, saying how many AMD GPUs it
        has;}
     {- a GPU this process holds, or one [amdgpu] has not let go of;}
     {- a function the process cannot take, with
        {!Rig_pci.Function.take}'s reason;}
+    {- with [~trace:true], a virtual function, whose host holds its
+       clocks;}
     {- a GPU whose discovery table is malformed, or lacks a block the boot
        programs, naming the block;}
     {- a GPU one of whose blocks has a version this library does not boot

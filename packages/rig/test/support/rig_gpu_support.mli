@@ -111,6 +111,13 @@ module Host : sig
   val set64 : int -> int -> unit
   (** [set64 a x] stores [x] in the 64-bit word at [a] with release order. *)
 
+  val fence_loads : unit -> unit
+  (** [fence_loads ()] keeps the host's later loads from taking data before
+      its earlier loads have theirs. A reader of write-combined memory, such
+      as an AMD device's trace windows ([Rig_amd_abi.Capability.trace]),
+      calls it between the load that saw the writer's work complete and its
+      first load from that memory. *)
+
   val read : int -> int -> string
   (** [read a n] is the [n] bytes at [a]. *)
 

@@ -526,7 +526,10 @@ let confirm f fault invalidate () =
       if !fault = None then fault := Some why;
       false
 
-let start ~gpus ~kept ~started f first =
+(* Why a virtual function's clocks cannot be held steady ([stable_power]). *)
+let host_clocks = "a virtual function's host holds its clocks"
+
+let start ~gpus ~kept ~started ~steady f first =
   let* vram, doorbells, mmio, vf, lease, memory, d =
     Result.map_error
       (fun why -> `Refused why)
@@ -539,6 +542,7 @@ let start ~gpus ~kept ~started f first =
         `Refused why)
       r
   in
+  let* () = refused (if steady && vf then Error host_clocks else Ok ()) in
   let* l, images = refused (first d) in
   let r = Regs.make f mmio l ~vf in
   let gc = Regs.version l D.gc_hwid in
@@ -990,5 +994,5 @@ let give_back g = Rig_amd.Lock.protect g.hw (fun () -> give_back_access g)
    moves them, which the profile modes of the kernel turn off as this does
    (amdgpu_dpm.c). *)
 let stable_power g =
-  if g.vf then Error "a virtual function's host holds its clocks"
+  if g.vf then Error host_clocks
   else Ok (Rig_amd.Lock.protect g.hw (fun () -> Gfx.ungate g.gfx))

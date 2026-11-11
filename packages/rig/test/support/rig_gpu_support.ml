@@ -26,6 +26,9 @@ module Host = struct
   external set32 : int -> int -> unit = "rig_gpu_host_set32" [@@noalloc]
   external get64 : int -> int = "rig_gpu_host_get64" [@@noalloc]
   external set64 : int -> int -> unit = "rig_gpu_host_set64" [@@noalloc]
+  external fence_loads : unit -> unit = "rig_gpu_host_fence_loads"
+  [@@noalloc]
+
   external read : int -> int -> string = "rig_gpu_host_read"
   external write : int -> string -> unit = "rig_gpu_host_write" [@@noalloc]
 

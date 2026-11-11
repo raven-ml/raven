@@ -25,7 +25,7 @@ let record =
     clock_hz = 100_000_000;
     compute = Pm4;
     wgps = [| [| 0xff; 0xff |] |];
-    trace = (fun () -> Error "no trace buffers");
+    trace = None;
   }
 
 let key =

@@ -45,8 +45,8 @@ type trace = {
   ends : int;  (** The GPU address of the end words. *)
   ends_host : int;  (** Their host address. *)
 }
-(** The type for the device's thread trace buffers, one set per GPU, which
-    every program that traces writes ({!Thread_trace}). The buffers hold
+(** The type for a device's thread trace buffers, which every program that
+    traces on the device writes ({!Thread_trace}). The buffers hold
     [slots] runs, and each run traces each shader engine into a window of
     its own. Shader engine [e] of the run in slot [s] writes the [window]
     bytes at [buffers + ((s * engines) + e) * window], and its end at the
@@ -56,7 +56,17 @@ type trace = {
     {!Thread_trace.val-stop}[ g ~wgps ~address:(ends + (4 * s * engines))].
     The programs that trace share the slots: a run whose trace has not been
     read holds its slot, and the reader must read a slot's trace before a
-    later run takes it. *)
+    later run takes it.
+
+    The windows may lie in the GPU's memory, which the host may reach
+    through a write-combined mapping, and the end words lie in host memory.
+    The host must only read the windows. Nothing flushes its stores there,
+    so a store may reach the GPU's memory after the trace's own writes. A
+    reader reads a run's ends and windows once the work that ran its stop
+    has completed. The processor may load from write-combined memory ahead
+    of the loads before it, so the reader fences its loads between the load
+    that saw the work complete and its first load from a window, with
+    [LFENCE] on x86-64 and [DSB LD] on arm64. *)
 
 type t = {
   gpu : Gpu.t;  (** The device's GPU, as this library's formats take it. *)
@@ -69,14 +79,10 @@ type t = {
           driver cannot read, every processor of its arrays is set. A
           counter's value for a processor that runs no work stays [0]
           ({!Counter}). *)
-  trace : unit -> (trace, string) result;
-      (** [trace ()] is the device's trace buffers, made at the first call
-          and the same at every later one. The first call also holds the
-          GPU's clocks and shader engines steady for the rest of the process,
-          as tracing needs. Any domain may call it. The result is
-          [Error msg] if the device lacks the memory, cannot hold its GPU
-          steady, as when another process holds the GPU so, or is
-          stopped. Raises [Invalid_argument], having changed nothing, from a
-          callback inside a lock ([Rig]'s domains section). *)
+  trace : trace option;
+      (** The device's trace buffers, as the device's opener states, or
+          [None] for a device opened without them. A device with buffers
+          holds them, and its GPU's clocks and shader engines steady, as
+          tracing needs, while it is open. *)
 }
 (** The type for what compiled code needs from an AMD device. *)

@@ -1710,13 +1710,6 @@ let map_host_refusals () =
     H.free_pages pages (2 * n)
   end
 
-(* A device's trace buffers are refused once it stopped. *)
-let trace_after_close () =
-  let t = S.open_ () in
-  let c = A.capability t.g in
-  S.close t;
-  is_error ~msg:"after the close" (c.trace ())
-
 (* The hooks that read a device's rings refuse once it stopped, whose stop
    freed them. *)
 let hooks_after_close () =
@@ -1732,7 +1725,6 @@ let work =
     [
       test "locate names a region by its GPU address" locates;
       test "map_host refuses pages it cannot map for writing" map_host_refusals;
-      test "trace buffers are refused once the device closed" trace_after_close;
       test "the ring hooks refuse once the device closed" hooks_after_close;
       test "an opened GPU's facts are its capability's" (fun () ->
           S.with_ @@ fun t ->
@@ -3056,7 +3048,7 @@ let two =
         shared_after_stop;
     ]
 
-(* Traces *)
+(* The stable power state, and devices that measure counters *)
 
 (* The level the kernel driver holds GPU 0's clocks at. *)
 let level () =
@@ -3077,12 +3069,12 @@ let contains ~sub s =
   in
   go 0
 
-(* What a trace answers while another process holds the GPU's stable power
-   state, and while a profile no process holds keeps the state from being
-   taken ([Rig_amd_amdgpu]'s stable power state). The machine, not the
-   device, decides both. rig reads the level it names in the second, so the
-   test skips on it only while amdgpu's file reads a profile too, and fails
-   otherwise: a misread level would skip every test that counts. *)
+(* What an open to measure answers while another process holds the GPU's
+   stable power state, and while a profile no process holds keeps the state
+   from being taken ([Rig_amd_amdgpu]'s stable power state). The machine, not
+   the device, decides both. rig reads the level it names in the second, so
+   the test skips on it only while amdgpu's file reads a profile too, and
+   fails otherwise: a misread level would skip every test that counts. *)
 let held = "another process holds the GPU's stable power state"
 let unheld = "and no process holds it"
 
@@ -3096,29 +3088,98 @@ let machine_decides why =
         failf "%s; power_dpm_force_performance_level reads %s" why
           (Option.value l ~default:"nothing")
 
+(* GPU 0 through amdgpu, if it is a gfx1201: the measured suites need one. *)
+let measured_gpu () =
+  if S.driverless () || S.gpus () = 0 then
+    skip ~reason:"no AMD GPU through amdgpu" ();
+  match Rig_amd_amdgpu.buses () with
+  | Ok (bus :: _) -> (
+      match Rig_amd_amdgpu.gpu_at "/" bus with
+      | Ok g when g.target = (12, 0, 1) -> g
+      | Ok g -> skip ~reason:(Gpu.processor g ^ " runs no gfx1201 code") ()
+      | Error why -> skip ~reason:why ())
+  | Ok [] -> skip ~reason:"no AMD GPU" ()
+  | Error why -> skip ~reason:why ()
+
+let measured = [ "SQ_INSTS_VALU" ]
+
+(* Opens GPU 0 to measure [counters], answering its handle too. *)
+let open_measured counters =
+  let raw = ref None in
+  let o = Rig_amd_amdgpu.gpu ~measure:{ counters } 0 in
+  let make ~word =
+    Result.map
+      (fun g ->
+        raw := Some g;
+        g)
+      (o.make ~word)
+  in
+  Result.map (fun d -> { d; g = Option.get !raw }) (Rig.open_ { o with make })
+
+(* [f] of GPU 0 opened to measure [counters], skipped while the machine keeps
+   the GPU's stable power state from the process. *)
+let measuring ?(counters = measured) f =
+  ignore (measured_gpu ());
+  match open_measured counters with
+  | Ok t -> Fun.protect ~finally:(fun () -> Rig.close t.d) (fun () -> f t)
+  | Error why when machine_decides why -> skip ~reason:why ()
+  | Error why -> fail why
+
+(* Traces *)
+
+(* [f] of GPU 0 opened to trace, over PCI, the path that offers traces;
+   skipped through amdgpu. *)
+let tracing f =
+  match S.traced_gpu () with
+  | None -> skip ~reason:"thread traces are offered over PCI" ()
+  | Some o -> (
+      if S.gpus () = 0 then skip ~reason:"no AMD GPU" ();
+      S.release ();
+      let raw = ref None in
+      let make ~word =
+        Result.map
+          (fun g ->
+            raw := Some g;
+            g)
+          (o.make ~word)
+      in
+      match Rig.open_ { o with make } with
+      | Ok d ->
+          Fun.protect
+            ~finally:(fun () -> Rig.close d)
+            (fun () -> f { d; g = Option.get !raw })
+      | Error why -> fail why)
+
+(* The trace buffers of [t], a device opened to trace. *)
+let buffers (t : gpu) =
+  match (A.capability t.g).trace with
+  | Some tr -> tr
+  | None -> fail "a device opened to trace has no trace buffers"
+
 let traces =
   group "traces"
     [
-      test "a device's trace buffers are made once, the host reading them"
-        (fun () ->
+      test "a device opened without trace has no trace buffers" (fun () ->
           S.with_ @@ fun { g; _ } ->
-          let c = A.capability g in
-          match (c.trace (), c.trace ()) with
-          | Ok t, Ok t' ->
-              equal bool ~msg:"the same buffers" true (t = t');
-              equal int ~msg:"engines"
-                (c.gpu.shader_engines * c.gpu.xccs)
-                t.engines;
-              equal int ~msg:"window, a multiple of 4096" 0 (t.window mod 4096);
-              H.write t.ends_host (String.make (4 * t.slots * t.engines) 'x');
-              equal string ~msg:"the ends, host memory" (String.make 4 'x')
-                (H.read t.ends_host 4);
-              (* The level is amdgpu's file; a driver-less GPU has none. *)
-              if not (S.driverless ()) then
-                equal (option string) ~msg:"the GPU's clocks"
-                  (Some "profile_standard") (level ())
-          | Error why, _ | _, Error why ->
-              if machine_decides why then skip ~reason:why () else fail why);
+          is_none ~msg:"the trace buffers" (A.capability g).trace);
+      test "through amdgpu, a measuring device has no trace buffers"
+        (fun () ->
+          measuring @@ fun { g; _ } ->
+          is_none ~msg:"the trace buffers" (A.capability g).trace);
+      test
+        "a device opened to trace holds a window per shader engine and slot, \
+         the host reading their ends"
+        (fun () ->
+          tracing @@ fun t ->
+          let c = A.capability t.g and tr = buffers t in
+          equal int ~msg:"engines"
+            (c.gpu.shader_engines * c.gpu.xccs)
+            tr.engines;
+          greater int ~msg:"slots" ~than:0 tr.slots;
+          equal int ~msg:"window, a multiple of 4096" 0 (tr.window mod 4096);
+          H.write tr.ends_host (String.make (4 * tr.slots * tr.engines) 'x');
+          equal string ~msg:"the ends, host memory" (String.make 4 'x')
+            (H.read tr.ends_host 4));
     ]
 
 (* Counters and traces of a launch, as words around it *)
@@ -3151,12 +3212,15 @@ let undisturbed (values, _) =
   unpreempted (List.nth s 2);
   s
 
-(* The device's trace buffers. Making them holds the GPU's stable power state,
-   which counting needs too. *)
-let steady (t : gpu) =
-  match (A.capability t.g).trace () with
-  | Ok tr -> tr
-  | Error why -> if machine_decides why then skip ~reason:why () else fail why
+(* [f] of GPU 0, a gfx1201, in its stable power state, which counting needs:
+   through amdgpu a device opened to measure counters, which counts only the
+   work rig times, and over PCI a device opened to trace. *)
+let steadily f =
+  if not (S.driverless ()) then measuring f
+  else
+    tracing @@ fun t ->
+    gfx1201_only t;
+    f t
 
 (* The VMID of this process on [t]'s GPU, bits 27 to 24 of the HW_ID2 that a
    wave of [hw_id2] stores. *)
@@ -3198,7 +3262,10 @@ let padded w =
    each counter, one per place, and the filter word. *)
 let count (t : gpu) p ?vmid ~groups ~k () =
   let c = A.capability t.g in
-  let l = require_ok ~msg:"layout" (Counter.layout c.gpu counted) in
+  let l =
+    require_ok ~pp:Format.pp_print_string ~msg:"layout"
+      (Counter.layout c.gpu counted)
+  in
   let samples = buffer ~memory:Pinned t l.bytes
   and word = buffer ~memory:Pinned t 4
   and after = buffer ~memory:Pinned t 4 in
@@ -3265,9 +3332,7 @@ let sizes = [ (1, 1); (7, 3); (64, 10); (1024, 100); (8192, 1000) ]
 let reps = 3
 
 let counts_idle () =
-  S.with_ @@ fun t ->
-  gfx1201_only t;
-  ignore (steady t);
+  steadily @@ fun t ->
   let c = A.capability t.g in
   let p = image ~of_:counts_code t in
   let _, word = count t p ~groups:1 ~k:1 () in
@@ -3293,14 +3358,15 @@ let counts_idle () =
    to 2^32 - 1, at which it saturates. Some processor passes it, since their
    sum does. *)
 let saturates () =
-  S.with_ @@ fun t ->
-  gfx1201_only t;
-  ignore (steady t);
+  steadily @@ fun t ->
   let c = A.capability t.g in
   let p = image ~of_:counts_code t in
   let most = (1 lsl 32) - 1 in
   let places =
-    let l = require_ok ~msg:"layout" (Counter.layout c.gpu counted) in
+    let l =
+      require_ok ~pp:Format.pp_print_string ~msg:"layout"
+        (Counter.layout c.gpu counted)
+    in
     let c = List.hd l.counters in
     c.engines * c.arrays * c.wgps
   in
@@ -3397,9 +3463,7 @@ let reap child =
    runs nothing, then with this process's while the child keeps the GPU
    busy. *)
 let counts_beside () =
-  S.with_ @@ fun t ->
-  gfx1201_only t;
-  ignore (steady t);
+  steadily @@ fun t ->
   let p = image ~of_:counts_code t in
   let child_in, to_child = Unix.pipe ~cloexec:true ()
   and from_child, child_out = Unix.pipe ~cloexec:true () in
@@ -3521,9 +3585,7 @@ let preempted_k = 262_144
    start. *)
 let counts_preempted () =
   if S.driverless () then skip ~reason:"amdgpu does not hold the GPU" ();
-  S.with_ @@ fun t ->
-  gfx1201_only t;
-  ignore (steady t);
+  steadily @@ fun t ->
   let p = image ~of_:counts_code t in
   let _, end_child = busy_beside ~devices:busy_devices in
   Fun.protect ~finally:end_child @@ fun () ->
@@ -3541,20 +3603,13 @@ let counts_preempted () =
   done
 
 (* A trace of each engine that runs work, around a launch of [valu]: its length
-   within the window, its waves and its clock.
-
-   Through amdgpu it is held. KFD may evict the process mid-trace and move the
-   trace's window and page directory, and nothing stops the trace unit, which
-   may then write into moved pages or another process's address space. Until a
-   probe shows a trace stops writing once its queue is removed, it runs only
-   where rig owns the GPU. *)
+   within the window, its waves and its clock. Over PCI, the path that offers
+   traces. The windows may be write-combined, so the loads from them follow a
+   fence. *)
 let traced_launch () =
-  if not (S.driverless ()) then
-    skip ~reason:"held through amdgpu: a KFD eviction may move a running trace"
-      ();
-  S.with_ @@ fun t ->
+  tracing @@ fun t ->
   gfx1201_only t;
-  let tr = steady t in
+  let tr = buffers t in
   let c = A.capability t.g in
   let p = image ~of_:counts_code t in
   H.write tr.ends_host (String.make (4 * tr.engines) '\xff');
@@ -3572,6 +3627,7 @@ let traced_launch () =
   let v = launch_args ~groups:(1024, 1, 1) ~threads:(threads, 1, 1) 8 in
   Bytes.set_int32_le v.Sub.params 0 1l;
   Rig.Point.wait (Rig.submit s ~buffers:[||] ~args:[| v |]);
+  H.fence_loads ();
   for e = 0 to tr.engines - 1 do
     if Array.exists (( <> ) 0) c.wgps.(e) then begin
       let w =
@@ -3617,43 +3673,6 @@ let counters =
 
 module Prof = Rig.Profile
 module G = Rig_program
-
-(* GPU 0 through amdgpu, if it is a gfx1201: the measured suites need one. *)
-let measured_gpu () =
-  if S.driverless () || S.gpus () = 0 then
-    skip ~reason:"no AMD GPU through amdgpu" ();
-  match Rig_amd_amdgpu.buses () with
-  | Ok (bus :: _) -> (
-      match Rig_amd_amdgpu.gpu_at "/" bus with
-      | Ok g when g.target = (12, 0, 1) -> g
-      | Ok g -> skip ~reason:(Gpu.processor g ^ " runs no gfx1201 code") ()
-      | Error why -> skip ~reason:why ())
-  | Ok [] -> skip ~reason:"no AMD GPU" ()
-  | Error why -> skip ~reason:why ()
-
-let measured = [ "SQ_INSTS_VALU" ]
-
-(* Opens GPU 0 to measure [counters], answering its handle too. *)
-let open_measured counters =
-  let raw = ref None in
-  let o = Rig_amd_amdgpu.gpu ~measure:{ counters } 0 in
-  let make ~word =
-    Result.map
-      (fun g ->
-        raw := Some g;
-        g)
-      (o.make ~word)
-  in
-  Result.map (fun d -> { d; g = Option.get !raw }) (Rig.open_ { o with make })
-
-(* [f] of GPU 0 opened to measure [counters], skipped while the machine keeps
-   the GPU's stable power state from the process. *)
-let measuring ?(counters = measured) f =
-  ignore (measured_gpu ());
-  match open_measured counters with
-  | Ok t -> Fun.protect ~finally:(fun () -> Rig.close t.d) (fun () -> f t)
-  | Error why when machine_decides why -> skip ~reason:why ()
-  | Error why -> fail why
 
 (* Submits a launch of [valu] for each [(groups, k)], in one submission. *)
 let submit_valu (t : gpu) p launches =
@@ -4025,44 +4044,20 @@ let refused_opens () =
   ignore (reap child);
   says "another process's stable state" held said
 
-(* 10. The stable power state, given back as the last device that holds it
-   stops: a measuring device's or a traced one's stop, an open just after a
-   stop in this process, and one just after a child process stopped its
-   device and exited. Giving it back sets the level to auto, where amdgpu's
-   file can be read. *)
+(* 10. The stable power state, held while a measuring device is open and
+   given back at its stop, then an open just after a stop in this process, and
+   one just after a child process stopped its device and exited. Giving it back
+   sets the level to auto, where amdgpu's file can be read. *)
 let reopened () =
   ignore (measured_gpu ());
   let before = level () in
-  let level_is msg =
-    if Option.is_some before then
-      equal (option string) ~msg (Some "auto") (level ())
-  in
-  measuring (fun _ -> ());
-  level_is "the level once the measuring device stopped";
-  let traced () =
-    match S.open_gpu ~word:(Rig_gpu_support.Host.word ()) with
-    | Error why -> fail why
-    | Ok g -> (
-        match (A.capability g).trace () with
-        | Ok _ -> g
-        | Error why ->
-            A.stop g ~fault:None;
-            if machine_decides why then skip ~reason:why () else fail why)
-  in
-  let first = traced () in
-  let stopped = ref false in
-  Fun.protect ~finally:(fun () ->
-      if not !stopped then A.stop first ~fault:None)
-  @@ fun () ->
-  let second = traced () in
-  Fun.protect ~finally:(fun () -> A.stop second ~fault:None) (fun () ->
-      A.stop first ~fault:None;
-      stopped := true;
+  measuring (fun _ ->
       if Option.is_some before then
-        equal (option string)
-          ~msg:"the level while a second traced device is open"
+        equal (option string) ~msg:"the level while the device is open"
           (Some "profile_standard") (level ()));
-  level_is "the level once the last traced device stopped";
+  if Option.is_some before then
+    equal (option string) ~msg:"the level once the measuring device stopped"
+      (Some "auto") (level ());
   let reopen msg =
     match open_measured measured with
     | Ok t -> Rig.close t.d
@@ -4284,9 +4279,9 @@ let measures_group =
          unmeasured, until a drain reads nothing"
         drain_moved;
       test
-        "the stable power state is held until the last device that holds it \
-         stops, and an open to measure succeeds just after, in this process \
-         or after one that exited"
+        "the stable power state is held while a measuring device is open and \
+         given back at its stop, and an open to measure succeeds just after, \
+         in this process or after one that exited"
         reopened;
       test
         "launches during and after another process's queue starts while \

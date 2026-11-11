@@ -36,7 +36,7 @@ external reraise : exn -> 'a = "%reraise"
    HDP lock holds no other.
 
    An image's lock is held while the scratch grows, a device's guard while
-   its scratch and traces change, and the PCI path's lock across register
+   its scratch changes, and the PCI path's lock across register
    sequences that wait for the GPU to answer: each must see its state whole,
    and a sequence left half done leaves the GPU in an unknown state. A call
    of rig's from a callback during one raises. *)
@@ -430,11 +430,6 @@ type live = {
          (rig_amd_ring.c's Growth) *)
   copy_launch : int; (* private launch until confirmed stop; 0 when absent *)
   scratch : scratch;
-  mutable trace : Abi.Capability.trace option;
-      (* the capability's record of the trace buffers, made at the first
-         trace *)
-  mutable trace_memory : mem list;
-      (* the memory under the trace buffers, listed before the path makes it *)
 }
 
 (* A device: its facts, what [peer] uses for the life of the process, and its
@@ -461,7 +456,7 @@ type t = {
   capability : Abi.Capability.t;
   counters : (string * int) list; (* measured, with their values *)
   guard : Lock.t;
-      (* held by [grow_scratch], [make_trace], and stop over [live] *)
+      (* held by [grow_scratch] and stop over [live] *)
   growth : Lock.t; (* held by [grow] *)
   mutable live : live option; (* [None] once stop began *)
 }
@@ -755,65 +750,8 @@ let grow_scratch g n =
   | None -> Stopped
   | Some l -> grow_held g.self l.ops g.gpu ~aql:g.aql l.scratch n
 
-(* Traces *)
-
-(* The runs a device's trace buffers hold, and the bytes each shader engine
-   traces into over all of them. *)
-let trace_slots = 32
-let trace_bytes = 256 lsl 20
-
-(* The trace buffers, in GPU memory the host reads through the BAR where the
-   path has some, else in host memory, and the end words in host memory. They
-   are made under the device's guard, as the scratch grows, so a stop, which
-   frees them, waits for them or refuses them. *)
-let make_trace g =
-  Lock.protect g.guard @@ fun () ->
-  match g.live with
-  | None -> Error "the device is stopped"
-  | Some { trace = Some t; _ } -> Ok t
-  | Some ({ ops; trace = None; _ } as l) ->
-      (* What an earlier call left, ended by an exception, goes first: an
-         exception there leaves the rest listed for the next call or the
-         stop. *)
-      let give_back_all () =
-        List.iter (fun m -> try free_mem m with Fault _ -> ()) l.trace_memory
-      in
-      give_back_all ();
-      let* () = ops.stable_power () in
-      let engines = g.gpu.shader_engines * g.gpu.xccs in
-      let window = trace_bytes / trace_slots in
-      let n = window * trace_slots * engines in
-      (* The buffers' records are listed before the path makes them, so that
-         an exception leaves them to the next call or the stop. *)
-      let b = ops.held () and e = ops.held () in
-      l.trace_memory <- [ b; e ];
-      let made =
-        (ops.alloc b Bar n || ops.alloc b Host n)
-        && ops.alloc e Host (4 * trace_slots * engines)
-      in
-      if made && mem_host b <> None && mem_host e <> None then begin
-        let t =
-          {
-            Abi.Capability.buffers = mem_address b;
-            buffers_host = Option.get (mem_host b);
-            window;
-            slots = trace_slots;
-            engines;
-            ends = mem_address e;
-            ends_host = Option.get (mem_host e);
-          }
-        in
-        l.trace <- Some t;
-        Ok t
-      end
-      else begin
-        give_back_all ();
-        Error (strf "no memory for %d bytes of trace buffers" n)
-      end
-
 (* The capability's [scratch]: [g]'s scratch grown for [n] bytes per lane.
-   Compiled code calls it and [trace] outside rig's calls, so each runs
-   guarded. *)
+   Compiled code calls it outside rig's calls, so it runs guarded. *)
 let scratch g n =
   Lock.guarded "Rig_amd_abi.Capability.scratch" @@ fun () ->
   match grow_scratch g n with
@@ -1313,9 +1251,62 @@ let programs gpu ~wgps l d =
   in
   Array.of_list (around l @ around d)
 
+(* Traces *)
+
+(* The runs a device's trace buffers hold, and the bytes each shader engine
+   traces into over all of them. *)
+let trace_slots = 32
+let trace_bytes = 256 lsl 20
+
+(* The trace buffers of a device made with [trace], and the memory under them:
+   the windows in GPU memory the host reads through the BAR where the path has
+   some with room, else in host memory, and the end words in host memory. The
+   windows go in the GPU's memory first so that the trace unit's writes stay
+   off the bus, which the traced work may be using; the cost is the host's
+   uncached reads through the BAR, and BAR room [Mapped] memory may want. The
+   host only reads the windows (Capability's [trace]), so they need neither
+   the write-combining nor the HDP register that make [Bar] memory fit for
+   [Mapped] memory. The trace unit writes only its windows
+   ([Thread_trace.start] sets only registers), and only the [COPY_DATA] of a
+   [Thread_trace.stop] the queue runs stores an end. Where that memory may
+   lie, so that a trace whose stop never runs writes nothing else, is the
+   path's to keep ([make]'s [trace]). The records go into [taken] before the
+   path's call, so that an exception leaves them to [make]'s undo. *)
+let trace_buffers ops (gpu : Abi.Gpu.t) taken =
+  let engines = gpu.shader_engines * gpu.xccs in
+  let window = trace_bytes / trace_slots in
+  let n = window * trace_slots * engines in
+  let b = ops.held () and e = ops.held () in
+  taken := b :: e :: !taken;
+  let made =
+    (ops.alloc b Bar n || ops.alloc b Host n)
+    && ops.alloc e Host (4 * trace_slots * engines)
+  in
+  let no_memory () =
+    Error (strf "tracing: no memory for %d bytes of trace buffers" n)
+  in
+  (* A record the path did not fill has no host address to read. *)
+  if not made then no_memory ()
+  else
+    match (mem_host b, mem_host e) with
+    | Some buffers_host, Some ends_host ->
+        let t =
+          {
+            Abi.Capability.buffers = mem_address b;
+            buffers_host;
+            window;
+            slots = trace_slots;
+            engines;
+            ends = mem_address e;
+            ends_host;
+          }
+        in
+        Ok (Some (t, [ b; e ]))
+    | _ -> no_memory ()
+
 (* Makes the device's memory and queues, giving back what it took if one of them
    is refused. *)
-let make (type m) ?measure ~word (p : m path) =
+let make (type m) ?measure ?(trace = false) ~word (p : m path) =
   if p.interrupt = 0 then
     invalid_arg "Rig_amd.make: the release's interrupt context is 0";
   if p.clock_hz < 1 then
@@ -1340,6 +1331,8 @@ let make (type m) ?measure ~word (p : m path) =
   let* () =
     if Option.is_some measuring then
       Result.map_error (fun why -> "measuring: " ^ why) (ops.stable_power ())
+    else if trace then
+      Result.map_error (fun why -> "tracing: " ^ why) (ops.stable_power ())
     else Ok ()
   in
   let taken = ref [] and queues = ref false and copy_launch = ref 0 in
@@ -1442,6 +1435,7 @@ let make (type m) ?measure ~word (p : m path) =
             c_launch_of p.gpu k ~base:(mem_address code) ~lds:p.lds name;
           Ok [ code ]
     in
+    let* traced = if trace then trace_buffers ops p.gpu taken else Ok None in
     (* The kernel whose wave stores the filter of its VMID, loaded where the
        device measures. *)
     let* filter_code =
@@ -1556,10 +1550,7 @@ let make (type m) ?measure ~word (p : m path) =
             compute =
               (if aql then Aql { scratch = (fun n -> scratch g n) } else Pm4);
             wgps = p.wgps;
-            trace =
-              (fun () ->
-                Lock.guarded "Rig_amd_abi.Capability.trace" (fun () ->
-                    make_trace g));
+            trace = Option.map fst traced;
           };
         guard = Lock.create ();
         growth = Lock.create ();
@@ -1570,7 +1561,8 @@ let make (type m) ?measure ~word (p : m path) =
               own =
                 copy_code
                 @ Option.to_list (Option.map fst filter_code)
-                @ [ pointers; stamps ] @ Option.to_list mapped;
+                @ [ pointers; stamps ] @ Option.to_list mapped
+                @ Option.fold ~none:[] ~some:snd traced;
               compute = compute_kind;
               parts =
                 [
@@ -1592,8 +1584,6 @@ let make (type m) ?measure ~word (p : m path) =
                 ];
               copy_launch = !copy_launch;
               scratch = { installed = None; pending = None; retired = [] };
-              trace = None;
-              trace_memory = [];
             };
       }
     in
@@ -1877,7 +1867,7 @@ let halt g l ~fault =
     List.iter give_back
       (List.map fst buffers
       @ List.map (fun r -> r.buffer) st.retired
-      @ l.trace_memory @ l.own
+      @ l.own
       @ List.concat_map (fun p -> p.mems) l.parts)
   in
   match l.ops.stop ~fault with

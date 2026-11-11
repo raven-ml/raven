@@ -491,9 +491,9 @@ in a worker process of its own for this reason.
 
 amdgpu holds a GPU in its stable power state
 (`AMDGPU_CTX_OP_SET_STABLE_PSTATE`) for one context at a time and refuses
-another with `EBUSY`. The AMD driver takes it for thread traces, which need
-steady clocks and shader engines, once per process under a lock, so that two
-threads cannot both create a context and ask
+another with `EBUSY`. The AMD driver takes it for a device that measures
+counters, which need steady clocks and shader engines, once per process under
+a lock, so that two threads cannot both create a context and ask
 (`lib/amd/amdgpu/rig_amd_amdgpu.ml`, `stable_power`).
 
 A context that asks for the level already set gets success and holds

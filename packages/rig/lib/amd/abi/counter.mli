@@ -96,8 +96,12 @@ val layout : Gpu.t -> string list -> (layout, string) result
     Each work-group processor's value saturates at [2{^32} - 1], so a value
     of [2{^32} - 1] means at least that many.
 
-    The counters count only in the GPU's stable power state, which
-    {!Capability.t.trace} holds. Outside it, ["SQ_INSTS_VALU"] stays [0]. *)
+    The counters count only in the GPU's stable power state. A device holds
+    it while open when opened to measure counters, through [amdgpu]
+    ([Rig_amd_amdgpu.gpu]'s [measure]), which takes a GFX12 GPU of one die
+    as {!val-filter} does, or when opened to trace over PCI
+    ([Rig_amd_pci.gpu]'s [trace]). Outside it, ["SQ_INSTS_VALU"] stays
+    [0]. *)
 
 val filter : Gpu.t -> vmid:int -> int
 (** [filter g ~vmid] is the 32-bit filter word that counts the waves of VMID

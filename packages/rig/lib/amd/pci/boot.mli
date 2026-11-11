@@ -72,19 +72,22 @@ val start :
   gpus:(int, string) result Lazy.t ->
   kept:kept ->
   started:(t -> unit) ->
+  steady:bool ->
   Rig_pci.Function.t ->
   (Discovery.t ->
   (Regs.layout * Firmware.t, string) result) ->
   (t, [ `Refused of string | `Running | `Lost of string ]) result
-(** [start ~gpus ~kept ~started f first] boots the GPU of [f], partially or
-    fully as {!plan} says. The caller took [f], reserved {!space} on its machine, and
-    counts [gpus] AMD GPUs there, or [Error why] if it cannot list them.
-    [first d] returns the registers' layout and the firmware from the GPU's
-    discovery table [d], which the boot reads before it writes anything:
-    whole, or in its first 12 bytes alone when they are those of the table
-    [kept] holds from an earlier boot, which then serves. The caller gives
-    [kept] to the boots of [f]'s GPU alone, one at a time. The GPU's memory
-    joins its fabric as {!Gmc.link} says. [started g] is called once, with
+(** [start ~gpus ~kept ~started ~steady f first] boots the GPU of [f],
+    partially or fully as {!plan} says. The caller took [f], reserved
+    {!space} on its machine, and counts [gpus] AMD GPUs there, or
+    [Error why] if it cannot list them. With [steady], the caller is to
+    hold the GPU's clocks steady ({!stable_power}). [first d] returns the
+    registers' layout and the firmware from the GPU's discovery table [d],
+    which the boot reads before it writes anything: whole, or in its first
+    12 bytes alone when they are those of the table [kept] holds from an
+    earlier boot, which then serves. The caller gives [kept] to the boots of
+    [f]'s GPU alone, one at a time. The GPU's memory joins its fabric as
+    {!Gmc.link} says. [started g] is called once, with
     the result to be, before the first write to a block's register, so that
     the caller can stop [g] from there on whatever ends the boot; an
     exception from it passes through, with nothing written.
@@ -101,6 +104,8 @@ val start :
        into the process, as through a transport;}
     {- its firmware has not laid out its memory, the GPU reports no memory,
        or its discovery table is refused;}
+    {- with [steady], it is a virtual function, whose host holds its
+       clocks;}
     {- [first] returns [Error], with its message;}
     {- it is in a fabric left running;}
     {- its memory controller's window does not hold its memory

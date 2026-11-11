@@ -60,10 +60,10 @@
     {!val-free} and {!val-stop} never raise it. Any domain may call any
     value concurrently with others, except the C functions and {!val-stop},
     which rig calls as {!Rig_edge.Driver} states. {!val-sleep} may run
-    beside the C functions. The [scratch] and [trace] of the device's
-    {!capability}, and an opener's [make], called from a callback inside a
-    lock ([Rig]'s domains section), raise [Invalid_argument], having changed
-    nothing ({!Rig_edge.section-drivers}).
+    beside the C functions. The [scratch] of the device's {!capability},
+    and an opener's [make], called from a callback inside a lock ([Rig]'s
+    domains section), raise [Invalid_argument], having changed nothing
+    ({!Rig_edge.section-drivers}).
 
     A program names a GPU through a path's opener:
     {[
@@ -274,11 +274,11 @@ val capability : t -> Rig_amd_abi.Capability.t
     interface states its sources.
 
     {b Capability.} The record holds the GPU, its clock, its compute queue's
-    packets, its work-group processors that run work, and its trace buffers,
-    made at the first [trace]. On an AQL queue its [scratch] grows the
-    device's scratch memory, which the queue hands every kernel, and
-    returns [Error] once {!val-stop} has begun. On a PM4 queue the dispatch
-    of each launch names the scratch.
+    packets, its work-group processors that run work, and, on a device made
+    with [trace] ({!make}), its trace buffers. On an AQL queue its
+    [scratch] grows the device's scratch memory, which the queue hands
+    every kernel, and returns [Error] once {!val-stop} has begun. On a PM4
+    queue the dispatch of each launch names the scratch.
 
     {b Word.} The device maps rig's whole array of words through the path
     ([map_host] of {!type-path}). The path's first map of the array on a GPU
@@ -699,7 +699,7 @@ type 'm path = {
           work. *)
   stable_power : unit -> (unit, string) result;
       (** [stable_power ()] holds the GPU's clocks and shader engines steady,
-          as tracing and measures need, for as long as the path states. *)
+          as measures and traces need, for as long as the path states. *)
   stop : fault:string option -> [ `Stopped | `Unknown ];
       (** [stop ~fault] destroys the queues [queue] made, one whose [queue]
           call raised included. It returns [`Stopped] once none of them runs
@@ -732,16 +732,36 @@ type 'm path = {
     {- A function that holds a lock across OCaml code must take it with
        {!Lock.protect} ({!section-locks}).}} *)
 
-val make : ?measure:measure -> word:nativeint -> 'm path -> (t, string) result
+val make :
+  ?measure:measure ->
+  ?trace:bool ->
+  word:nativeint ->
+  'm path ->
+  (t, string) result
 (** [make ~word p] is a device of the GPU [p] reaches, whose timeline word is
     the 8 bytes at the host address [word] ({!Rig_edge.type-opener}). It
     makes, through [p], the device's queues, argument segment and plane,
     maps its word, and loads the kernel the device copies with; with
     [measure], it measures those counters ({!section-measures}), and loads
-    the kernel that reads its VMID. A failed [make] gives back what it took
-    once [p]'s [stop] returns [`Stopped], and keeps it otherwise. It calls
-    [stop] only if it made a queue, or if [p]'s [queue] raised, which may
-    have made one.
+    the kernel that reads its VMID.
+
+    With [~trace:true] (defaults to [false]), it takes the GPU's stable
+    power state through [p]'s [stable_power] and makes the device's thread
+    trace buffers, its {!capability}'s [trace], which it holds until its
+    stop. The buffers take 256 MiB per shader engine, across the GPU's
+    dies, of [p]'s [Bar] memory ({!type-place}), or of its [Host] memory
+    where [p] has no [Bar] memory with room. A trace writes into its windows
+    through the device's address space until a stop on the GPU turns it
+    off, and a stop may never run, as when the process dies mid-trace. So a
+    path passes [~trace:true] only where nothing but the device changes the
+    buffers or the tables that map them while a trace runs, and where the
+    memory a trace writes stays the path's after the process dies, until
+    the GPU stops writing.
+
+    A failed [make] gives back what it took once
+    [p]'s [stop] returns [`Stopped], and keeps it otherwise. It calls [stop]
+    only if it made a queue, or if [p]'s [queue] raised, which may have made
+    one.
 
     The result is [Error msg]:
     {ul
@@ -758,8 +778,9 @@ val make : ?measure:measure -> word:nativeint -> 'm path -> (t, string) result
     {- with [measure], if the GPU is not a GFX12 GPU of one die, if a
        counter is unknown, listed twice or not an SQ counter, or if they
        are more than 4 with ["SQ_WAVES"] and ["SQ_WAVES_SAVED"], naming
-       why, or with
-       [stable_power]'s message.}}
+       why, or with [stable_power]'s message;}
+    {- with [trace], with [stable_power]'s message, or if [p] lacks the
+       memory for the trace buffers.}}
 
     It takes its first measure of the GPU's clock as [p.clock] says.
 
