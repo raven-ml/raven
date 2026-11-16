@@ -12,6 +12,7 @@ open Windtrap
 
 let strf = Printf.sprintf
 let killed = "--killed"
+let cut = "--cut"
 
 let firmware () =
   match Sys.getenv_opt "RIG_AMD_PCI_FIRMWARE" with
@@ -29,6 +30,16 @@ let open_ firmware =
   | Error why -> failf "GPU 0 did not open: %s" why
 
 let size = 0x10000
+
+(* The files under [/dev/hugepages] that hold process [pid]'s system memory,
+   where its functions were taken physically. *)
+let memory_files pid =
+  let dir = "/dev/hugepages" in
+  if not (Sys.file_exists dir) then []
+  else
+    Sys.readdir dir |> Array.to_list
+    |> List.filter (String.starts_with ~prefix:(strf "rig-pci-%d-" pid))
+    |> List.sort String.compare
 
 let alloc g kind =
   match Rig_amd.alloc g kind size with
@@ -102,14 +113,113 @@ let test_killed_holder () =
   | WSIGNALED s when s = Sys.sigkill -> ()
   | WEXITED c -> failf "the child exited %d" c
   | WSIGNALED s | WSTOPPED s -> failf "the child ended by signal %d" s);
-  let left () =
-    Sys.readdir "/dev/hugepages"
-    |> Array.exists (String.starts_with ~prefix:(strf "rig-pci-%d-" pid))
-  in
+  let left () = memory_files pid <> [] in
   equal ~msg:"the child's memory outlived it" bool true (left ());
   let g = open_ firmware in
   equal ~msg:"the open's reset let the child's memory go" bool false (left ());
   Rig_amd.stop g ~fault:None
+
+(* Whether the allocation [a] is made inside each of the functions [fs], named
+   with their module, such as ["Rig_amd_pci__Boot.stop"]. *)
+let inside_all fs (a : Gc.Memprof.allocation) =
+  let named f s =
+    match Printexc.Slot.name s with
+    | Some n -> n = f || String.starts_with ~prefix:(f ^ ".") n
+    | None -> false
+  in
+  match Printexc.backtrace_slots a.callstack with
+  | Some slots -> List.for_all (fun f -> Array.exists (named f) slots) fs
+  | None -> false
+
+(* The stop's request for the lowest clocks, which it makes right after it
+   turns the GPU's bus mastering off, and which allocates in each of its
+   messages to the power manager. *)
+let clock_request =
+  inside_all [ "Rig_amd_pci__Boot.stop"; "Rig_amd_pci__Smu.clocks" ]
+
+(* A child of test_cut_stop opens the GPU and stops it with SIGINT raised in
+   the stop's clock request, as a Ctrl-C lands there. The stop passes the
+   [Sys.Break] on; the halt gives back the device's memory, the GPU being
+   halted, and the release gives back every region of the GPU's, the compute
+   queues' end-of-pipe buffers the open made included. Once the device's own
+   word goes too, as rig frees it after a stop, the process's system memory
+   goes back. The child prints [cut], a line [file NAME] for each memory file
+   of its own left, then opens the GPU again, stops it and prints [opened
+   again]. It exits [no_file] if the open left no file of its own, as behind
+   an IOMMU, and [not_cut] if the signal did not end the stop. *)
+let no_file = 3
+let not_cut = 4
+
+let cut_stop firmware =
+  let own () = memory_files (Unix.getpid ()) in
+  let g = open_ firmware in
+  if own () = [] then begin
+    Rig_amd.stop g ~fault:None;
+    exit no_file
+  end;
+  let returned = ref false in
+  let reached =
+    Rig_support.interrupted ~from:clock_request ~landing:Signal 1 (fun () ->
+        Rig_amd.stop g ~fault:None;
+        returned := true)
+  in
+  if not reached then begin
+    print_endline "the stop made no clock request";
+    exit not_cut
+  end;
+  if !returned then begin
+    print_endline "the stop returned before the signal landed";
+    exit not_cut
+  end;
+  Rig_amd.free g (Rig_amd.facts g).word;
+  print_endline "cut";
+  List.iter (Printf.printf "file %s\n") (own ());
+  flush stdout;
+  Rig_amd.stop (open_ firmware) ~fault:None;
+  print_endline "opened again"
+
+let ended = function
+  | Unix.WEXITED c -> strf "exited %d" c
+  | WSIGNALED s -> strf "killed by signal %d" s
+  | WSTOPPED s -> strf "stopped by signal %d" s
+
+(* A fresh process holds no memory an earlier test kept, so the check holds
+   in any order. The parent holds no open of GPU 0 while the child runs: the
+   tests before this one stop theirs, and this one opens none. *)
+let test_cut_stop () =
+  let firmware = firmware () in
+  let exe = Sys.executable_name in
+  let r, w = Unix.pipe ~cloexec:true () in
+  let pid =
+    Fun.protect ~finally:(fun () -> Unix.close w) @@ fun () ->
+    Unix.create_process exe
+      [| exe; cut; String.concat ":" firmware |]
+      Unix.stdin w Unix.stderr
+  in
+  let lines =
+    let ic = Unix.in_channel_of_descr r in
+    Fun.protect ~finally:(fun () -> In_channel.close ic) @@ fun () ->
+    In_channel.input_lines ic
+  in
+  let status = snd (Unix.waitpid [] pid) in
+  if status = WEXITED no_file then
+    skip ~reason:"the GPU was taken behind an IOMMU: no file holds its memory"
+      ();
+  if not (List.mem "cut" lines) then
+    failf "the child did not reach the cut (%s): %s" (ended status)
+      (String.concat " / " lines);
+  let prefix = "file " in
+  let n = String.length prefix in
+  let file l =
+    if String.starts_with ~prefix l then
+      Some (String.sub l n (String.length l - n))
+    else None
+  in
+  equal ~msg:"the child's memory files after the stop" (list string) []
+    (List.filter_map file lines);
+  equal ~msg:"how the child ended" string "exited 0" (ended status);
+  equal ~msg:"the child's last line" (option string) (Some "opened again")
+    (List.nth_opt (List.rev lines) 0)
 
 (* Each [Machine.at "/"] is a machine of its own, whose devices never peer
    with another's. GPU 1 opens through a second machine once its device on the
@@ -143,6 +253,8 @@ let () =
   match Sys.argv with
   | [| _; arg; dirs |] when arg = killed ->
       die_holding (String.split_on_char ':' dirs)
+  | [| _; arg; dirs |] when arg = cut ->
+      cut_stop (String.split_on_char ':' dirs)
   | _ ->
       exit
         (run "rig_amd_pci_root"
@@ -159,6 +271,10 @@ let () =
                    "a GPU whose holder was killed is reset by the next open \
                     (SIGKILL in a child)"
                    test_killed_holder;
+                 test
+                   "a stop a signal cut once bus mastering was off gives back \
+                    the process's memory (SIGINT in a child)"
+                   test_cut_stop;
                  test
                    "devices of two machines at one root never reach each \
                     other"

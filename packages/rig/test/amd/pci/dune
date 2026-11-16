@@ -7,7 +7,7 @@
  (modules test_root)
  (locks %{workspace_root}/gpu)
  (libraries rig rig_amd rig_amd_pci rig_edge rig_gpu_support rig_pci
-  rig_pci_support unix windtrap))
+  rig_pci_support rig_support unix windtrap))
 
 ; test_firmware reads images through rig.pci's firmware cache.
 
