@@ -1851,7 +1851,7 @@ let grow g =
 (* What a growth replaced goes back at the next growth. *)
 let retire _ = ()
 
-(* Loss *)
+(* Stop *)
 
 (* A queue the path could not destroy may still run, so its memory stays and its
    own releases raise the word. A stop that raised, an asynchronous exception
