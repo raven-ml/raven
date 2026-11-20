@@ -132,15 +132,6 @@ static inline void td_stage(grp g, long gx, long ngx, device const float *src,
   }
 }
 
-/* A SIMD-group's sum of [x], by one tree: lane l adds lane l + o's, o
-   from 16 down to 1, a lane past the group taking its own, and every
-   lane takes lane 0's. Every lane of the SIMD-group calls it. */
-static inline float warp_sum(float x) {
-  for (ushort o = 16; o > 0; o >>= 1) x += metal::simd_shuffle_down(x, o);
-  return metal::simd_broadcast(x, ushort(0));
-}
-static inline cf warp_sum(cf x) { return C(warp_sum(x.re), warp_sum(x.im)); }
-
 /* Step: for panel [j0] of [nbk] columns, finish W's column i − 1 (its
    product with the trailing matrix is in place), then bring column
    c = j0 + i up to date and make its reflector, where i < nbk. One group

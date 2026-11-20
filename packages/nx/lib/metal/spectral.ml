@@ -1230,12 +1230,14 @@ let svd_values c ~a ~s ~nb ~m ~n =
 (* eig *)
 
 (* A matrix's workspace (sp_eig.h): H, Z and X of n² elements, a complex scratch
-   of n², τ, four arrays of n reals, four words and the iteration's state. *)
+   of n², τ, the Hessenberg panel's Y, V and T, four arrays of n reals, four
+   words and the iteration's state. *)
 let eig_per f n =
+  let tnb = K.sp_tnb in
   r256
     ((3 * n * n * f.t)
     + (n * n * 8)
-    + (n * f.t)
+    + (((n * ((2 * tnb) + 1)) + (tnb * tnb)) * f.t)
     + (5 * n * 4)
     + ((4 + K.sp_eig_state) * 4))
 
@@ -1339,15 +1341,6 @@ let balance c ~a ~wsp ~nb ~n ~per ~vectors =
     ~chain:(pass n ~ops:6 + tree_links + (2 * barrier_links))
     ~bytes:((2 + Bool.to_int vectors) * n * f.t)
 
-(* Hessenberg's column [i] of [n]: its reflector, then its applications from the
-   right to the rows above [hi] and from the left to the columns past [i]. *)
-let hess_links c ~n i =
-  let m = n - i - 1 in
-  pass m ~ops:(3 * mac c.f)
-  + (2 * tree_links) + (3 * div_links) + (4 * barrier_links)
-  + (2 * pass n ~ops:(2 * m * mac c.f))
-  + (2 * pass m ~ops:(2 * m * mac c.f))
-
 (* A QR sweep over an active block of [n] rows at most: its bulge chased down,
    each step a reflector of three and its application to H's rows and columns
    and, for the vectors, Z's rows; then the next deflation's scan. At the
@@ -1360,29 +1353,131 @@ let sweep_links c ~n ~vectors =
   in
   (n * step) + (n * 4)
 
-(* The columns of each launch of a step over columns [lo, hi), [links i] column
-   i's and [bytes] each column's traffic, as {!eig_step} counts them:
-   consecutive ranges, each as long as one wave of groups fits the budget. *)
-let column_ranges c k ~shared ~nb ~lo ~hi ~bytes links =
-  let wave = Int.min nb (resident c k shared * Plan.cores c.gpu) in
-  let fits ~cols chain =
-    fits c k ~shared ~groups:wave
-      (busy ~threads:K.sp_half ~bytes:(cols * bytes) ~chain wave)
-  in
-  let rec go from acc =
-    if from >= hi then List.rev acc
-    else begin
-      if not (fits ~cols:1 (links from)) then raise Decline;
-      let rec extend to_ chain =
-        if to_ < hi && fits ~cols:(to_ + 1 - from) (chain + links to_) then
-          extend (to_ + 1) (chain + links to_)
-        else (to_, chain)
+(* Whether a matrix of a product is read as it is or as its adjoint. *)
+type side = As_is | Adjoint
+
+(* [y <- op(a) op(m)], or [y <- y − op(a) op(m)] where [init], over the [nb]
+   matrices, all column-major: rows x cols outputs of [k] terms, a matrix's
+   columns [ld] elements apart. *)
+let product c ~nb ~y ~a ~m ~rows ~cols ~k ~init =
+  if rows > 0 && cols > 0 && k > 0 then begin
+    let dt = if c.f.cx then D.Any D.Complex64 else D.Any D.Float32 in
+    let view (x, ld, side) ~r ~cl =
+      let rs, cs = match side with As_is -> (1, ld) | Adjoint -> (ld, 1) in
+      let l =
+        L.v ~offset:x.off
+          ~strides:(Iarray.of_array [| x.s; rs; cs |])
+          (Iarray.of_array [| nb; r; cl |])
       in
-      let to_, chain = extend (from + 1) (links from) in
-      go to_ ((from, to_, chain) :: acc)
-    end
-  in
-  go lo []
+      Contract.work ~at:x.at dt l
+    in
+    let adjoint (_, _, side) = side = Adjoint in
+    let k' = if c.f.cx then 2 * k else k in
+    let o =
+      {
+        Contract.plain with
+        neg = init;
+        conj_a = adjoint a;
+        conj_b = adjoint m;
+        ranges = Some (Contract.ranges ~rows ~cols ~k:k');
+      }
+    in
+    Contract.product c.b o ~acc:dt ~init ~y:(view y ~r:rows ~cl:cols)
+      (view a ~r:rows ~cl:k) (view m ~r:k ~cl:cols)
+  end
+
+(* A Hessenberg step's unit's columns (sp_eig.h's hd_width). *)
+let hd_width len = 64 * cdiv len 1024
+
+(* The links of a pass of an eig_hd group over [len] elements. *)
+let hd_pass len ~ops = cdiv len K.sp_threads * ops
+
+(* Hessenberg (blocked xGEHRD, sp_eig.h's eig_hd) of the [nb] n x n matrices of
+   the workspace at [wsp], [per] bytes a matrix: each panel's nbk + 1 steps,
+   then its products. A step's launch runs its units' share of the product, each
+   a chain of a unit's columns, and the last unit of each matrix the group's
+   step over the panel's columns, after the waves of units before it. *)
+let hessenberg c ~wsp ~nb ~n ~per =
+  let f = c.f and t = c.f.t and tnb = K.sp_tnb and threads = K.sp_threads in
+  let nn = n * n and m = mac c.f in
+  let k = pick f K.(Sp_eig_hd_f32, Sp_eig_hd_c64) in
+  let shared = K.sp_hd_lds in
+  let resident = resident c k shared in
+  let tiles = cdiv n threads in
+  let st = per / t and base = snd wsp in
+  let at off = { at = base; off; s = st } in
+  let yo = (3 * nn) + (2 * nn / f.parts) + n in
+  let vo = yo + (n * tnb) and tto = yo + (2 * n * tnb) and xo = 2 * nn in
+  let cols = n - 1 in
+  let j0 = ref 0 in
+  while !j0 < cols do
+    let nbk = Int.min tnb (cols - !j0) in
+    for i = 0 to nbk do
+      let l = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:false in
+      set l K.sp_eig_from !j0;
+      set l K.sp_eig_to (!j0 + nbk);
+      set l K.sp_eig_step i;
+      let len = n - (!j0 + i - 1) - 1 in
+      let wd = if i > 0 then hd_width len else 0 in
+      let units = if i > 0 then tiles * cdiv len wd else 1 in
+      let tile = if i > 0 then (wd * m) + Plan.read_links else 0 in
+      let step =
+        (if i > 0 then
+           hd_pass n ~ops:(((tnb / 2) + i) * m)
+           + (cdiv i (threads / 32) * ((cdiv n 32 * m) + 10))
+           + (tnb * m)
+         else 0)
+        + (if i < nbk then
+             (2 * hd_pass n ~ops:(i * m))
+             + (cdiv i (threads / 32) * ((cdiv n 32 * m) + 10))
+             + (tnb * m)
+             + hd_pass n ~ops:(4 * m)
+             + (2 * tree_links) + (3 * div_links)
+           else 0)
+        + (2 * Plan.read_links) + (12 * barrier_links)
+      in
+      let per_group = if i > 0 then (((wd + 1) * threads) + wd) * t else 0 in
+      let step_bytes = ((6 * tnb) + 24) * n * t in
+      steps c k l ~first:K.sp_eig_first ~last:K.sp_eig_count ~count:(nb * units)
+        ~per:1 ~shared (fun g ->
+          let waves = cdiv g (resident * Plan.cores c.gpu) in
+          let mats = Int.min nb (cdiv g units) in
+          let tail = step * cdiv mats (resident * Plan.cores c.gpu) in
+          cost
+            ~bytes:((g * per_group) + (mats * step_bytes))
+            ~ops:((g * threads * tile) + (mats * threads * step))
+            ~chain:(tile + cdiv tail waves))
+    done;
+    let jn = !j0 + nbk in
+    if jn < n then begin
+      (* H(:, jn:n) −= Y V(jn:n, :)ᴴ; H(j0+1:n, jn:n) −= V Tᴴ Vᴴ H(j0+1:n,
+         jn:n), Vᴴ H into Y's place and Tᴴ Vᴴ H into X's. *)
+      let r0 = !j0 + 1 and w = n - jn in
+      let rows = n - r0 in
+      let h off = (at off, n, As_is) in
+      product c ~nb
+        ~y:(h (jn * n))
+        ~a:(at yo, n, As_is)
+        ~m:(at (vo + jn), n, Adjoint)
+        ~rows:n ~cols:w ~k:nbk ~init:true;
+      product c ~nb
+        ~y:(at yo, nbk, As_is)
+        ~a:(at (vo + r0), n, Adjoint)
+        ~m:(h (r0 + (jn * n)))
+        ~rows:nbk ~cols:w ~k:rows ~init:false;
+      product c ~nb
+        ~y:(at xo, nbk, As_is)
+        ~a:(at tto, tnb, Adjoint)
+        ~m:(at yo, nbk, As_is)
+        ~rows:nbk ~cols:w ~k:nbk ~init:false;
+      product c ~nb
+        ~y:(h (r0 + (jn * n)))
+        ~a:(at (vo + r0), n, As_is)
+        ~m:(at xo, nbk, As_is)
+        ~rows ~cols:w ~k:nbk ~init:true
+    end;
+    j0 := jn
+  done
 
 (* w alone of the [nb] n x n matrices at [a]: one group a matrix, from the load
    to w, the QR iteration in slices of [q] sweeps, as many as the limit's 30
@@ -1396,17 +1491,7 @@ let eig_values c ~a ~w ~nb ~n =
     eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:false
   in
   balance c ~a ~wsp ~nb ~n ~per ~vectors:false;
-  (let k = pick f K.(Sp_eig_hess_f32, Sp_eig_hess_c64) in
-   let shared = K.sp_half * 4 in
-   List.iter
-     (fun (from, to_, chain) ->
-       let l = step_words k in
-       set l K.sp_eig_from from;
-       set l K.sp_eig_to to_;
-       eig_step c k l ~nb ~shared ~chain ~bytes:(4 * n * (to_ - from) * f.t))
-     (column_ranges c k ~shared ~nb ~lo:0 ~hi:(n - 1)
-        ~bytes:(4 * n * f.t)
-        (hess_links c ~n)));
+  hessenberg c ~wsp ~nb ~n ~per;
   (let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
    let sweep = sweep_links c ~n ~vectors:false in
    let wave = Int.min nb (resident c k 0 * Plan.cores c.gpu) in

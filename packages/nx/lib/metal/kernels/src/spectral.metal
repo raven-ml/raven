@@ -507,7 +507,7 @@ struct sp_eig_words {
   device float *v;
   device uchar *ws;
   long n, vectors, from, to, itq, q, parts, per, passes, ms_sweeps, ms_shifts,
-      epoch, window, first, count;
+      epoch, window, step, first, count;
 };
 NX_FIELD(sp_eig_words, a, NX_SP_EIG_A);
 NX_FIELD(sp_eig_words, w, NX_SP_EIG_W);
@@ -527,6 +527,7 @@ NX_FIELD(sp_eig_words, ms_sweeps, NX_SP_EIG_MS_SWEEPS);
 NX_FIELD(sp_eig_words, ms_shifts, NX_SP_EIG_MS_SHIFTS);
 NX_FIELD(sp_eig_words, epoch, NX_SP_EIG_EPOCH);
 NX_FIELD(sp_eig_words, window, NX_SP_EIG_WINDOW);
+NX_FIELD(sp_eig_words, step, NX_SP_EIG_STEP);
 NX_FIELD(sp_eig_words, first, NX_SP_EIG_FIRST);
 NX_FIELD(sp_eig_words, count, NX_SP_EIG_COUNT);
 NX_SIZE(sp_eig_words, NX_SP_EIG_WORDS);
@@ -907,16 +908,16 @@ SP_EIG_BAL(sp::cf, c64)
 
 #undef SP_EIG_BAL
 
-NX_KERNEL(NX_SP_HALF) void sp_eig_hess_f32(SP_ARGS(sp_eig_words)) {
-  sp::eig_hess<float>(SP_GRP, SP_UNITS, (threadgroup float *)lds, w.ws,
-                      int(w.n), int(w.from), int(w.to), ulong(w.per), w.first,
-                      w.count);
+NX_KERNEL(NX_SP_THREADS) void sp_eig_hd_f32(SP_ARGS(sp_eig_words)) {
+  sp::eig_hd<float>(SP_GRP, SP_UNITS, lds, w.ws, int(w.n), int(w.from),
+                    int(w.to - w.from), int(w.step), ulong(w.per), w.first,
+                    w.count);
 }
 
-NX_KERNEL(NX_SP_HALF) void sp_eig_hess_c64(SP_ARGS(sp_eig_words)) {
-  sp::eig_hess<sp::cf>(SP_GRP, SP_UNITS, (threadgroup float *)lds, w.ws,
-                       int(w.n), int(w.from), int(w.to), ulong(w.per),
-                       w.first, w.count);
+NX_KERNEL(NX_SP_THREADS) void sp_eig_hd_c64(SP_ARGS(sp_eig_words)) {
+  sp::eig_hd<sp::cf>(SP_GRP, SP_UNITS, lds, w.ws, int(w.n), int(w.from),
+                     int(w.to - w.from), int(w.step), ulong(w.per), w.first,
+                     w.count);
 }
 
 NX_KERNEL(NX_SP_HALF) void sp_eig_orghr_f32(SP_ARGS(sp_eig_words)) {

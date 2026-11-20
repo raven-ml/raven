@@ -2780,8 +2780,8 @@ enum {
   X(sp_eig_big_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)           \
   X(sp_eig_scale_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_scale_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
-  X(sp_eig_hess_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)          \
-  X(sp_eig_hess_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)          \
+  X(sp_eig_hd_f32, NX_FAMILY_EIG_F32, NX_SP_THREADS, NX_SP_EIG_WORDS)         \
+  X(sp_eig_hd_c64, NX_FAMILY_EIG_C64, NX_SP_THREADS, NX_SP_EIG_WORDS)         \
   X(sp_eig_orghr_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_orghr_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_qr_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)            \
@@ -2805,7 +2805,8 @@ enum {
    reduction's panel; divide and conquer's leaves. The threadgroup
    memory of a step that reduces over its group, a float a thread of
    NX_SP_THREADS; td_step's, NX_SP_SHARED then t1 and t2, NX_SP_TNB
-   elements of at most 8 bytes each, from their bytes; dc_product's, two
+   elements of at most 8 bytes each, from their bytes; eig_hd's,
+   td_step's then its ticket's flag at NX_SP_HD_FLAG; dc_product's, two
    tiles of 16 x 65 floats; dc_leaves', a word. */
 enum {
   NX_SP_HALF = 128,
@@ -2816,6 +2817,8 @@ enum {
   NX_SP_TD_T1 = 1024,
   NX_SP_TD_T2 = 1280,
   NX_SP_TD_LDS = 1536,
+  NX_SP_HD_FLAG = 1536,
+  NX_SP_HD_LDS = 1552,
   NX_SP_DC_PRODUCT_LDS = 8320,
   NX_SP_DC_LDS = 16,
 };
@@ -3356,8 +3359,9 @@ enum {
    (complex), [ws] the workspace, [per] bytes a matrix. [vectors] is 1
    where Z is formed. Balancing: iso at most [q] isolations, of the
    columns where [from] is 1, of the rows where 0; rows at most [q] rows
-   of at most [passes] passes. hess and orghr take columns [from, to),
-   orghr's ranges launched from the highest; qr at most [q] sweeps,
+   of at most [passes] passes. hd runs step [step] of the Hessenberg
+   panel of columns [from, to); orghr takes columns [from, to), its
+   ranges launched from the highest; qr at most [q] sweeps,
    [itq] max(10, h) in all. The multishift QR takes at most
    [ms_sweeps] (⌈m/16⌉ + 10) sweeps and [ms_shifts] m (m + 186) shifts
    times their blocks' order, m = max(10, h), epochs of at most [epoch]
@@ -3366,8 +3370,10 @@ enum {
    at float32 and 2 at complex64. A unit is a matrix, a group a matrix;
    for in, tr, big and scale a row or column b n + j of matrix b, a
    group each; for count, colcnt, norms and vectors, a thread each. rows
-   takes 2 NX_SP_HALF words of threadgroup memory; in, big, scale, iso
-   and hess NX_SP_HALF. */
+   takes 2 NX_SP_HALF words of threadgroup memory; in, big, scale and
+   iso NX_SP_HALF; hd NX_SP_HD_LDS bytes. hd's units are a matrix's at
+   step 0, else its tiles of NX_SP_THREADS rows by hd_width (sp_eig.h)
+   columns of the product, the tiles of rows first. */
 enum {
   NX_SP_EIG_A,
   NX_SP_EIG_W,
@@ -3387,6 +3393,7 @@ enum {
   NX_SP_EIG_MS_SHIFTS,
   NX_SP_EIG_EPOCH,
   NX_SP_EIG_WINDOW,
+  NX_SP_EIG_STEP,
   NX_SP_EIG_FIRST,
   NX_SP_EIG_COUNT,
   NX_SP_EIG_WORDS,
@@ -3396,7 +3403,7 @@ enum {
    active block's last row [i] and first [l], its sweeps and the sweeps
    since its last deflation; then balancing's: its phase, the rows
    [k, l] it has left, its scaling's row [i], pass and whether the pass
-   rescaled a row. */
+   rescaled a row; then the Hessenberg steps' ticket. */
 enum {
   NX_SP_EIG_PHASE,
   NX_SP_EIG_I,
@@ -3409,6 +3416,7 @@ enum {
   NX_SP_EIG_BI,
   NX_SP_EIG_BPASS,
   NX_SP_EIG_BNOCONV,
+  NX_SP_EIG_TICKET,
   NX_SP_EIG_STATE,
 };
 

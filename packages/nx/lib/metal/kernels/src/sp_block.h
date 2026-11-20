@@ -48,6 +48,15 @@ static inline float bmax(grp g, float x, threadgroup float *sh) {
   }
   return sh[0];
 }
+/* A SIMD-group's sum of [x], by one tree: lane l adds lane l + o's, o
+   from 16 down to 1, a lane past the group taking its own, and every
+   lane takes lane 0's. Every lane of the SIMD-group calls it. */
+static inline float warp_sum(float x) {
+  for (ushort o = 16; o > 0; o >>= 1) x += metal::simd_shuffle_down(x, o);
+  return metal::simd_broadcast(x, ushort(0));
+}
+static inline cf warp_sum(cf x) { return C(warp_sum(x.re), warp_sum(x.im)); }
+
 /* The first index of the largest value; [x] is -1 where a thread has
    none. */
 static inline int bargmax(grp g, float x, int i, threadgroup float *sh,

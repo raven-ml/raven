@@ -4,10 +4,11 @@
   ---------------------------------------------------------------------------*/
 
 /* eig: a v = v diag w for general square matrices, as LAPACK's xGEEV
-   computes it, one group a matrix.
+   computes it, one group a matrix, and the Hessenberg reduction's
+   products over the GPU.
 
    a is balanced (xGEBAL), scaled into a safe range by a power of 2,
-   reduced to the upper Hessenberg H = Qᴴ a Q (xGEHD2), Z = Q formed
+   reduced to the upper Hessenberg H = Qᴴ a Q (xGEHRD), Z = Q formed
    (xORGHR), then H = Z S Zᴴ in Schur form by the implicit QR iteration
    (xLAHQR): single shifts on complex numbers, Francis double shifts on
    reals, where each complex conjugate pair of eigenvalues stays a 2 x 2
@@ -22,7 +23,8 @@
 
      eig_in      a into H, flushed, balanced and scaled; Z = I, in the
      .. eig_scale  seven steps of balancing's comment below
-     eig_hess    the Hessenberg reflectors of columns [from, to)
+     eig_hd      a step of a Hessenberg panel, after the products of
+                 the panels before it
      eig_orghr   Z's reflectors of columns [from, to), the last first
      eig_qr      at most q QR sweeps, then the state saved
      eig_w       w, and NaN for a matrix whose iteration failed
@@ -43,10 +45,12 @@
 
    Workspace a matrix, [per] bytes apart, column-major (element (i, j)
    at x[i + j n]): H, Z and X of n² elements, a complex scratch of n² for
-   the vectors' back substitution, and for each index τ, scale, wr, wi,
-   column norms; balancing's counts, n words; four words (ok, the
-   scale's exponent, lo, hi) and the state of balancing and the
-   iteration, NX_SP_EIG_STATE words.
+   the vectors' back substitution, τ of n elements, the Hessenberg
+   panel's Y and V of n x NX_SP_TNB and its T of NX_SP_TNB x NX_SP_TNB,
+   all column-major, then for
+   each index scale, wr, wi, column norms; balancing's counts, n words;
+   four words (ok, the scale's exponent, lo, hi) and the state of
+   balancing and the iteration, NX_SP_EIG_STATE words.
 
    This follows nx.amd's sp_eig.h. */
 
@@ -75,7 +79,7 @@ template <class T> struct eig_ws {
   device T *h, *z, *x;
   device cf *xs;
   device T *t;
-  device T *tau;
+  device T *tau, *y, *v, *tt;
   device float *scale, *wr, *wi, *cn;
   device int *cnt, *ok, *st;
 };
@@ -94,7 +98,11 @@ static inline eig_ws<T> eig_of(device uchar *base, long b, int n, ulong per,
   ws.xs = (device cf *)(p += nn * tb);
   ws.t = (device T *)ws.xs;
   ws.tau = (device T *)(ws.xs + nn);
-  ws.scale = (device float *)((device uchar *)ws.tau + ulong(n) * tb);
+  ws.y = (device T *)((device uchar *)ws.tau + ulong(n) * tb);
+  ws.v = (device T *)((device uchar *)ws.y + ulong(n) * NX_SP_TNB * tb);
+  ws.tt = (device T *)((device uchar *)ws.v + ulong(n) * NX_SP_TNB * tb);
+  ws.scale = (device float *)((device uchar *)ws.tt +
+                              ulong(NX_SP_TNB) * NX_SP_TNB * tb);
   ws.wr = ws.scale + n;
   ws.wi = ws.wr + n;
   ws.cn = ws.wi + n;
@@ -507,6 +515,7 @@ static inline void eig_scale(grp g, long gx, long ngx, threadgroup float *sh,
       for (int i = t; e != 0 && i < n; i += nt)
         M(ws.h, i, j) = scaled(T(M(ws.h, i, j)), e);
       if (t == 0) ws.tau[j] = elt<T>(0);
+      if (t == 0 && j == 0) ws.st[NX_SP_EIG_TICKET] = 0;
       for (int i = t; vectors && i < n; i += nt)
         M(ws.z, i, j) = elt<T>(float(i == j));
     }
@@ -523,30 +532,142 @@ static inline void eig_scale(grp g, long gx, long ngx, threadgroup float *sh,
   }
 }
 
-/* Hessenberg (xGEHD2): reflector i in column i below the subdiagonal,
-   for i in [from, to) within [lo, hi). One group a matrix. */
+/* Hessenberg (blocked xGEHRD with xLAHR2's panel) over columns [0, n − 1)
+   of every matrix, whatever its [lo, hi]: a column whose elements below
+   the subdiagonal are zero, as isolation leaves them outside [lo, hi),
+   makes τ = 0, so the reduction changes nothing there. The panel of
+   [nbk] columns from [j0] runs as nbk + 1 steps, then its products: with
+   Q = I − V T Vᴴ its reflectors' product and Y = H V T,
+
+     H(:, jn:n)      −= Y V(jn:n, :)ᴴ                 jn = j0 + nbk
+     H(j0+1:n, jn:n) −= V Tᴴ (Vᴴ H(j0+1:n, jn:n))
+
+   Step i: where i > 0, y = H(:, cp+1:n) v_p for p = i − 1, cp = j0 + p,
+   over every row, the panel's columns past cp as the panel found them;
+   a unit is a tile of NX_SP_THREADS rows by hd_width columns, which
+   writes its partial sums to X. The last unit of a matrix to take its
+   ticket then, one group:
+     - sums the partials in order of their columns, and finishes
+       Y(:, p) = τ_p (y − Y(:, 0:p) Vᴴ v_p) and T's column p;
+     - where i < nbk, brings column c = j0 + i up to date, from the
+       right by Y and from the left by Qᴴ over the panel's reflectors
+       so far, and makes its reflector: v_i into V, β into H(c + 1, c),
+       v_i's tail below it.
+   At i = 0 a unit a matrix makes the panel's first reflector. Every
+   sum runs in one order fixed by n, c and the group's size. */
+
+/* The columns of a unit of a Hessenberg step's product of [len]
+   columns: 64 times the 1024s it spans, so at most 16 units a tile of
+   rows. */
+static inline int hd_width(int len) { return 64 * ((len + 1023) / 1024); }
+
 template <class T>
-static inline void eig_hess(grp g, long gx, long ngx, threadgroup float *sh,
-                            device uchar *wsp, int n, int from, int to,
-                            ulong per, long first, long count) {
-  const int t = g.tid, nt = g.nthr;
-  for (long b = first + gx; b < count; b += ngx) {
+static inline void eig_hd(grp g, long gx, long ngx, threadgroup uchar *lds,
+                          device uchar *wsp, int n, int j0, int nbk, int i,
+                          ulong per, long first, long count) {
+  threadgroup float *sh = (threadgroup float *)lds;
+  threadgroup T *t1 = (threadgroup T *)(lds + NX_SP_TD_T1),
+                *t2 = (threadgroup T *)(lds + NX_SP_TD_T2);
+  threadgroup uint *flag = (threadgroup uint *)(lds + NX_SP_HD_FLAG);
+  const int t = g.tid, nt = g.nthr, lane = t % 32, warp = t / 32,
+            nw = nt / 32;
+  const int p = i - 1, cp = j0 + p, len = n - cp - 1;
+  const int wd = i > 0 ? hd_width(len) : 1;
+  const int chunks = i > 0 ? (len + wd - 1) / wd : 0;
+  const int tiles = (n + nt - 1) / nt;
+  const int units = i > 0 ? tiles * chunks : 1;
+  const bool small = is_small(count);
+  for (long u = first + gx; u < count; u += ngx) {
+    long b = u;
+    const int k = int(split(b, units, small));
     const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
     if (!ws.ok[0]) continue;
-    const int lo = ws.ok[2], hi = ws.ok[3];
-    device T *h = ws.h, *vcol = ws.x;
-    for (int i = metal::max(lo, from); i < metal::min(hi, to); i++) {
-      device T *alpha = &M(h, i + 1, i);
-      const T tau = reflector<T>(g, alpha, alpha + 1, hi - i - 1, 1, sh);
-      if (t == 0) ws.tau[i] = tau;
-      /* v = [1; column i below], staged so the updates read it. */
-      barrier();
-      for (int p = t; p < hi - i; p += nt)
-        vcol[p] = p == 0 ? elt<T>(1) : T(M(h, i + 1 + p, i));
-      barrier();
-      larf_right(g, vcol, tau, hi + 1, hi - i, &M(h, 0, i + 1), n);
-      larf_left(g, vcol, conj(tau), hi - i, n - i - 1, &M(h, i + 1, i + 1), n);
+    /* Written and read through coherent pointers, so that the fence
+       before the ticket makes each part visible to the last unit. */
+    coherent(device) device T *part = (coherent(device) device T *)ws.x;
+    if (i > 0) {
+      long q = k;
+      const int r = int(split(q, tiles, true)) * nt + t;
+      const int c0 = cp + 1 + int(q) * wd, c1 = metal::min(n, c0 + wd);
+      if (r < n) {
+        T s = elt<T>(0);
+        for (int col = c0; col < c1; col++)
+          s += T(M(ws.h, r, col)) * T(M(ws.v, col, p));
+        part[ulong(q) * n + r] = s;
+      }
     }
+    if (!nx_last((device metal::atomic_uint *)&ws.st[NX_SP_EIG_TICKET],
+                 uint(units), uint(t), flag))
+      continue;
+    device T *h = ws.h, *y = ws.y, *v = ws.v, *tt = ws.tt;
+    if (i > 0) {
+      /* Y(:, p) = τ (y − Y(:, 0:p) u), u = V(:, 0:p)ᴴ v_p; T(0:p, p) =
+         −τ T(0:p, 0:p) u, T(p, p) = τ, zeros below. */
+      const T tau = ws.tau[cp];
+      for (int q = warp; q < p; q += nw) {
+        T s = elt<T>(0);
+        for (int r = cp + 1 + lane; r < n; r += 32)
+          s += conj(T(M(v, r, q))) * T(M(v, r, p));
+        s = warp_sum(s);
+        if (lane == 0) t1[q] = s;
+      }
+      barrier();
+      for (int r = t; r < n; r += nt) {
+        T s = elt<T>(0);
+        for (int q = 0; q < chunks; q++) s += T(part[ulong(q) * n + r]);
+        for (int q = 0; q < p; q++) s -= T(M(y, r, q)) * T(t1[q]);
+        M(y, r, p) = tau * s;
+      }
+      if (t < NX_SP_TNB) {
+        T s = elt<T>(0);
+        for (int q = t; q < p; q++) s += T(tt[t + q * NX_SP_TNB]) * T(t1[q]);
+        tt[t + p * NX_SP_TNB] =
+            t < p ? -(tau * s) : (t == p ? tau : elt<T>(0));
+      }
+      barrier();
+    }
+    if (i == nbk) continue;
+    const int c = j0 + i;
+    if (i > 0) {
+      /* Column c from the right: H(:, c) −= Y(:, 0:i) conj(V(c, 0:i))ᵀ. */
+      if (t < i) t1[t] = conj(T(M(v, c, t)));
+      barrier();
+      for (int r = t; r < n; r += nt) {
+        T s = M(h, r, c);
+        for (int q = 0; q < i; q++) s -= T(M(y, r, q)) * T(t1[q]);
+        M(h, r, c) = s;
+      }
+      barrier();
+      /* From the left by Qᴴ = I − V Tᴴ Vᴴ over rows (j0, n): w = Vᴴ a,
+         z = Tᴴ w, a −= V z. */
+      for (int q = warp; q < i; q += nw) {
+        T s = elt<T>(0);
+        for (int r = j0 + 1 + q + lane; r < n; r += 32)
+          s += conj(T(M(v, r, q))) * T(M(h, r, c));
+        s = warp_sum(s);
+        if (lane == 0) t2[q] = s;
+      }
+      barrier();
+      if (t < i) {
+        T s = elt<T>(0);
+        for (int q = 0; q <= t; q++)
+          s += conj(T(tt[q + t * NX_SP_TNB])) * T(t2[q]);
+        t1[t] = s;
+      }
+      barrier();
+      for (int r = j0 + 1 + t; r < n; r += nt) {
+        T s = M(h, r, c);
+        for (int q = 0; q < i; q++) s -= T(M(v, r, q)) * T(t1[q]);
+        M(h, r, c) = s;
+      }
+      barrier();
+    }
+    device T *alpha = &M(h, c + 1, c);
+    const T tau = reflector<T>(g, alpha, alpha + 1, n - c - 2, 1, sh);
+    for (int r = t; r < n; r += nt)
+      M(v, r, i) = r <= c ? elt<T>(0)
+                          : (r == c + 1 ? elt<T>(1) : T(M(h, r, c)));
+    if (t == 0) ws.tau[c] = tau;
     barrier();
   }
 }

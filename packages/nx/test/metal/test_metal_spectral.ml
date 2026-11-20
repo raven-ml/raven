@@ -701,6 +701,30 @@ let test_past_balancing dt =
   b.around (fun () ->
       limited ~qr:4 ~passes:16 (fun () -> law_eig_spectrum ~vectors:false b c))
 
+(* eig's values at orders on each side of the Hessenberg reduction's panels of
+   32 columns, of n − 1 columns in all, find a known spectrum. *)
+let test_eig_panels dt =
+  let b = metal () in
+  b.around (fun () ->
+      List.iter
+        (fun n ->
+          let c =
+            {
+              dt;
+              batch = [||];
+              n;
+              r = 0;
+              triangle = Lower;
+              adjoint = false;
+              unit_diagonal = false;
+              seed = n;
+              how = Contiguous;
+              scale = Plain;
+            }
+          in
+          law_eig_spectrum ~vectors:false b c)
+        [ 2; 3; 4; 31; 32; 33; 34; 65; 66; 98 ])
+
 (* eigh's values of order 512 and svd's of a 256 x 256 matrix, past where a
    bisection ran as one launch, find a known spectrum. *)
 let test_past_bisection dt =
@@ -909,6 +933,8 @@ let limits_and_reads () =
       cases "balancing stops at its pass limit" ~id:pp_dt floats test_passes;
       cases "eig computes past balancing's old limit" ~id:pp_dt floats
         test_past_balancing;
+      cases "eig's values across Hessenberg's panels" ~id:pp_dt floats
+        test_eig_panels;
       cases "eigh's and svd's values compute past bisection's old limit"
         ~id:pp_dt floats test_past_bisection;
       cases "eigh's vectors compute past the secular roots' old limit" ~id:pp_dt
@@ -1123,19 +1149,19 @@ let test_eig_cyclic dt =
           check_worst worst)
         [ 75; 76; 96; 130 ])
 
-(* Orders around the multishift QR's threshold and the smallest. *)
-let test_eig_orders dt =
-  let b = metal () in
-  b.around (fun () ->
-      List.iter
-        (fun n ->
-          List.iter
-            (fun seed ->
-              let c = one dt ~n ~seed in
-              law_eig bounds b c;
-              law_eig_spectrum b c)
-            [ 0; 1; 2 ])
-        [ 1; 2; 3; 75; 76; 77 ])
+(* One matrix of order 1 to 3, or of an order on each side of 75, where the
+   multishift QR takes over from the double-shift one. *)
+let orders_case =
+  Gen.with_pp pp_case
+    (let open Gen in
+     let* dt = of_list ~pp:pp_dtype floats in
+     let* n = of_list ~pp:Format.pp_print_int [ 1; 2; 3; 75; 76; 77 ] in
+     let+ seed = int_range 0 1_000_000 in
+     one dt ~n ~seed)
+
+let law_eig_orders b c =
+  law_eig bounds b c;
+  law_eig_spectrum b c
 
 (* An early deflation's window Schur stopped before any bulge position leaves
    every window undeflatable, and the sweeps alone converge: eig's results still
@@ -1274,7 +1300,8 @@ let eig_schur () =
       cases "each class meets its relations" ~id:pp_dt floats test_eig_classes;
       cases "the cyclic permutation finds the roots of unity" ~id:pp_dt floats
         test_eig_cyclic;
-      cases "orders 1 to 3 and around 75" ~id:pp_dt floats test_eig_orders;
+      prop "orders 1 to 3 and around 75" orders_case
+        (on everything law_eig_orders);
       cases "undeflatable windows" ~id:pp_dt floats test_eig_window;
       cases "no bit follows the epoch's length" ~id:pp_dt floats test_eig_epochs;
       cases "no bit follows where a launch ends" ~id:pp_dt floats test_eig_cuts;
