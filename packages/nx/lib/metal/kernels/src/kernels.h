@@ -2772,6 +2772,8 @@ enum {
   X(sp_eig_colcnt_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)        \
   X(sp_eig_iso_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)           \
   X(sp_eig_iso_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)           \
+  X(sp_eig_tr_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)            \
+  X(sp_eig_tr_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)            \
   X(sp_eig_rows_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)          \
   X(sp_eig_rows_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)          \
   X(sp_eig_big_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)           \
@@ -3362,10 +3364,10 @@ enum {
    windows (0: the library's), and stops an early deflation's window
    Schur of j rows after [window] j² positions. finish reads [parts], 1
    at float32 and 2 at complex64. A unit is a matrix, a group a matrix;
-   for in, big and scale a row or column b n + j of matrix b, a group
-   each; for count, colcnt, norms and vectors, a thread each. rows takes
-   2 NX_SP_HALF words of threadgroup memory; in, big, scale, iso and
-   hess NX_SP_HALF. */
+   for in, tr, big and scale a row or column b n + j of matrix b, a
+   group each; for count, colcnt, norms and vectors, a thread each. rows
+   takes 2 NX_SP_HALF words of threadgroup memory; in, big, scale, iso
+   and hess NX_SP_HALF. */
 enum {
   NX_SP_EIG_A,
   NX_SP_EIG_W,

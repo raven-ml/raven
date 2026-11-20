@@ -79,28 +79,33 @@ static inline float lapy3(float a, float b, float c) {
   return w * sqrt_(xa * xa + xb * xb + xc * xc);
 }
 
-/* The 2-norm of the [len] elements of T at [x], [s] apart: the sum of
-   squares, or scaled by the largest part where that sum leaves the safe
-   range. */
-template <class T, class P>
-static inline float bnorm(grp g, P x, long len, ulong s,
-                          threadgroup float *sh) {
+/* The 2-norm of the [len] elements [at(i)] of T: the sum of squares, or
+   scaled by the largest part where that sum leaves the safe range. */
+template <class T, class F>
+static inline float bnorm_by(grp g, long len, F at, threadgroup float *sh) {
   float q = 0;
-  for (long i = g.tid; i < len; i += g.nthr) q += abs2(T(x[i * s]));
+  for (long i = g.tid; i < len; i += g.nthr) q += abs2(at(i));
   q = bsum(g, q, sh);
   const float sm = safmin();
   if ((q >= sm && q <= 1 / sm) || q != q) return sqrt_(q);
   float big = 0;
   for (long i = g.tid; i < len; i += g.nthr) {
-    const T xi = x[i * s];
+    const T xi = at(i);
     big = fmax_(big, fmax_(fabs_(re(xi)), fabs_(im(xi))));
   }
   big = bmax(g, big, sh);
   if (big == 0) return sqrt_(q);
   float t = 0;
   for (long i = g.tid; i < len; i += g.nthr)
-    t += abs2(cdiv(T(x[i * s]), elt<T>(big)));
+    t += abs2(cdiv(at(i), elt<T>(big)));
   return big * sqrt_(bsum(g, t, sh));
+}
+
+/* The 2-norm of the [len] elements of T at [x], [s] apart. */
+template <class T, class P>
+static inline float bnorm(grp g, P x, long len, ulong s,
+                          threadgroup float *sh) {
+  return bnorm_by<T>(g, len, [&](long i) { return T(x[i * s]); }, sh);
 }
 
 /* The reflector H = I − τ v vᴴ with Hᴴ [α; x] = [β; 0], β real (xLARFG):

@@ -1279,10 +1279,15 @@ let column_step c k l ~nb ~n ~shared ~chain ~bytes =
    most once over each of the 2 · 103 exponents its guards allow. *)
 let scale_links = 2 * 4 * 206
 
+(* An element scaled by D as it is read: its row's and column's exponents and
+   the scaling's multiplies, an estimate. *)
+let scaled_ops = 8
+
 (* Load and balance: a into H, flushed; isolation, at most n + 1 steps of rows
-   and n + 1 of columns, each O(n) with the counts; at most the limit's passes
-   of scaling, n + 1 steps each; the scaling into the safe range; τ zeroed and,
-   for the vectors, Z = I. *)
+   and n + 1 of columns, each O(n) with the counts; H's rows copied into
+   columns; at most the limit's passes of scaling, n + 1 steps each, each step
+   reading a column and a row, each element scaled as it is read; D applied and
+   the scaling into the safe range; τ zeroed and, for the vectors, Z = I. *)
 let balance c ~a ~wsp ~nb ~n ~per ~vectors =
   let f = c.f in
   let words k a = eig_words c k ~a ~w:None ~wsp ~n ~per ~vectors in
@@ -1309,19 +1314,20 @@ let balance c ~a ~wsp ~nb ~n ~per ~vectors =
    elementwise c k (words k None) ~first:K.sp_eig_first ~last:K.sp_eig_count
      ~count:(nb * n) ~bytes:(n * f.t) ~links:(2 * n));
   iso true;
+  (let k = pick f K.(Sp_eig_tr_f32, Sp_eig_tr_c64) in
+   column_step c k (words k None) ~nb ~n ~shared:0
+     ~chain:(pass n ~ops:2 + Plan.read_links)
+     ~bytes:(n * (Plan.line + f.t)));
   (let k = pick f K.(Sp_eig_rows_f32, Sp_eig_rows_c64) in
-   let reduce = pass n ~ops:(2 * mac f) + tree_links in
+   let reduce = pass n ~ops:((2 * mac f) + scaled_ops) + tree_links in
    eig_resumed c k (words k None) ~nb ~shared:two
-     ~bytes:(4 * n * f.t)
-     ~step:
-       ((6 * reduce)
-       + (2 * pass n ~ops:(2 * mac f))
-       + scale_links + (4 * barrier_links))
+     ~bytes:(4 * n * (f.t + 4))
+     ~step:((6 * reduce) + scale_links + (2 * barrier_links))
      ~total:(c.lim.passes * (n + 1)));
   (let k = pick f K.(Sp_eig_big_f32, Sp_eig_big_c64) in
    column_step c k (words k None) ~nb ~n ~shared:small
-     ~chain:(pass n ~ops:2 + tree_links)
-     ~bytes:(n * f.t));
+     ~chain:(pass n ~ops:(2 + scaled_ops) + tree_links)
+     ~bytes:(n * ((2 * f.t) + 4)));
   let k = pick f K.(Sp_eig_scale_f32, Sp_eig_scale_c64) in
   column_step c k (words k None) ~nb ~n ~shared:small
     ~chain:(pass n ~ops:6 + tree_links + (2 * barrier_links))

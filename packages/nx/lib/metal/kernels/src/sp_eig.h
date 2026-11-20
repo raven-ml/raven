@@ -74,6 +74,7 @@ struct four {
 template <class T> struct eig_ws {
   device T *h, *z, *x;
   device cf *xs;
+  device T *t;
   device T *tau;
   device float *scale, *wr, *wi, *cn;
   device int *cnt, *ok, *st;
@@ -91,6 +92,7 @@ static inline eig_ws<T> eig_of(device uchar *base, long b, int n, ulong per,
   ws.z = (device T *)(p += nn * tb);
   ws.x = (device T *)(p += nn * tb);
   ws.xs = (device cf *)(p += nn * tb);
+  ws.t = (device T *)ws.xs;
   ws.tau = (device T *)(ws.xs + nn);
   ws.scale = (device float *)((device uchar *)ws.tau + ulong(n) * tb);
   ws.wr = ws.scale + n;
@@ -115,8 +117,9 @@ static inline eig_ws<T> eig_of(device uchar *base, long b, int n, ulong per,
      eig_count   each row's nonzeros off the diagonal
      eig_iso     at most q isolations of a row, then of a column
      eig_colcnt  each column's nonzeros off the diagonal in rows [k, l]
-     eig_rows    at most q rows of the scaling's passes
-     eig_big     each column's largest part
+     eig_tr      each row of the isolated H into a column of a copy
+     eig_rows    at most q rows of the scaling's passes, into D alone
+     eig_big     D applied to each column, and its largest part
      eig_scale   H scaled into the safe range, τ zeroed, Z = I
 
    Isolation keeps each row's (then column's) count of nonzeros off the
@@ -336,11 +339,37 @@ static inline void eig_iso(grp g, long gx, long ngx, threadgroup float *sh,
   }
 }
 
+/* Row and column p's exponent in D: scale's, within [k, l] where it
+   holds powers of 2, and 0 outside, where it holds isolation's indices,
+   or for a block of one row, which no pass scales. */
+static inline int dexp(device const float *scale, int k, int l, int p) {
+  return p < k || p > l || k == l ? 0 : ilogb_(scale[p]);
+}
+
+/* Transpose: row j of H, isolated, into column j of the copy t, so that
+   scaling reads a row as a column. A group a row, unit b n + j. */
+template <class T>
+static inline void eig_tr(grp g, long gx, long ngx, device uchar *wsp, int n,
+                          ulong per, long first, long count) {
+  const bool small = is_small(count);
+  for (long u = first + gx; u < count; u += ngx) {
+    long b = u;
+    const int j = int(split(b, n, small));
+    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
+    if (ws.st[NX_SP_EIG_BAL] != NX_SP_BAL_SCALE) continue;
+    for (int p = g.tid; p < n; p += g.nthr) M(ws.t, p, j) = T(M(ws.h, j, p));
+  }
+}
+
 /* Scaling: at most [q] steps of each matrix in its scaling, a step row i
    of [k, l] as xGEBAL scales it, or, past l, the pass's end: another
    pass where this one rescaled a row and fewer than [passes] ran, else
-   done. One group a matrix; [sh] and [si] a float and an int a
-   thread. */
+   done. D stays in scale and H unscaled: a step reads column i from H
+   and row i from the copy t, each element scaled by D⁻¹ · D as it is
+   read, and big applies D once, so that each element of D⁻¹ H D is
+   rounded once. Where eager scaling would have flushed an element in
+   one pass and scaled it back in a later one, this keeps it. One group
+   a matrix; [sh] and [si] a float and an int a thread. */
 template <class T>
 static inline void eig_rows(grp g, long gx, long ngx, threadgroup float *sh,
                             threadgroup int *si, device uchar *wsp, int n,
@@ -367,20 +396,31 @@ static inline void eig_rows(grp g, long gx, long ngx, threadgroup float *sh,
           phase = NX_SP_BAL_DONE;
         continue;
       }
-      float c = bnorm<T>(g, &M(a, k, i), l - k + 1, 1, sh);
-      float r = bnorm<T>(g, &M(a, i, k), l - k + 1, ulong(n), sh);
+      /* Column i of D⁻¹ H D at row p, and row i at column p from the
+         copy, as eager scaling would have left them. */
+      const int ei = dexp(ws.scale, k, l, i);
+      auto col = [&](int p) {
+        return scaled(T(M(a, p, i)), ei - dexp(ws.scale, k, l, p));
+      };
+      auto row_at = [&](int p) {
+        return scaled(T(M(ws.t, p, i)), dexp(ws.scale, k, l, p) - ei);
+      };
+      float c = bnorm_by<T>(g, l - k + 1, [&](long q) { return col(k + int(q)); },
+                            sh);
+      float r = bnorm_by<T>(
+          g, l - k + 1, [&](long q) { return row_at(k + int(q)); }, sh);
       float best = -1;
       int bi = 0;
       for (int p = t; p <= l; p += nt)
-        if (mag1(T(M(a, p, i))) > best) best = mag1(T(M(a, p, i))), bi = p;
+        if (mag1(col(p)) > best) best = mag1(col(p)), bi = p;
       bi = bargmax(g, best, bi, sh, si);
-      const T x = M(a, bi, i);
+      const T x = col(bi);
       best = -1;
       bi = 0;
       for (int p = k + t; p < n; p += nt)
-        if (mag1(T(M(a, i, p))) > best) best = mag1(T(M(a, i, p))), bi = p;
+        if (mag1(row_at(p)) > best) best = mag1(row_at(p)), bi = p;
       bi = bargmax(g, best, bi, sh, si);
-      const T y = M(a, i, bi);
+      const T y = row_at(bi);
       const int row = i++;
       float ca = lapy3(re(x), im(x), 0.0f), ra = lapy3(re(y), im(y), 0.0f);
       if (c == 0 || r == 0) continue;
@@ -400,11 +440,6 @@ static inline void eig_rows(grp g, long gx, long ngx, threadgroup float *sh,
       noconv = 1;
       barrier();
       if (t == 0) ws.scale[row] = si_ * f;
-      for (int j = k + t; j < n; j += nt)
-        M(a, row, j) = T(M(a, row, j)) * elt<T>(1 / f);
-      barrier();
-      for (int j = t; j <= l; j += nt)
-        M(a, j, row) = T(M(a, j, row)) * elt<T>(f);
       barrier();
     }
     barrier();
@@ -418,8 +453,8 @@ static inline void eig_rows(grp g, long gx, long ngx, threadgroup float *sh,
   }
 }
 
-/* Big: column j's largest part of balanced H into wi[j]. A group a
-   column, unit b n + j. */
+/* Big: column j of H takes D, 2^(e_j − e_i) at row i, and its largest
+   part goes into wi[j]. A group a column, unit b n + j. */
 template <class T>
 static inline void eig_big(grp g, long gx, long ngx, threadgroup float *sh,
                            device uchar *wsp, int n, ulong per, long first,
@@ -430,9 +465,12 @@ static inline void eig_big(grp g, long gx, long ngx, threadgroup float *sh,
     const int j = int(split(b, n, small));
     const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
     if (!ws.ok[0]) continue;
+    const int k = ws.ok[2], l = ws.ok[3], ej = dexp(ws.scale, k, l, j);
     float big = 0;
     for (int i = g.tid; i < n; i += g.nthr) {
-      const T x = M(ws.h, i, j);
+      const int e = ej - dexp(ws.scale, k, l, i);
+      const T x = e == 0 ? T(M(ws.h, i, j)) : scaled(T(M(ws.h, i, j)), e);
+      if (e != 0) M(ws.h, i, j) = x;
       big = fmax_(big, fmax_(fabs_(re(x)), fabs_(im(x))));
     }
     big = bmax(g, big, sh);

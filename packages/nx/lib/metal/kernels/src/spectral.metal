@@ -882,6 +882,10 @@ NX_KERNEL(NX_SP_THREADS) void sp_bd_out(SP_ARGS(sp_bd_out_words)) {
                    int(w.n), ulong(w.per), int(w.from), int(w.q), w.first,    \
                    w.count);                                                  \
   }                                                                           \
+  NX_KERNEL(NX_SP_HALF) void sp_eig_tr_##sfx(SP_ARGS(sp_eig_words)) {        \
+    sp::eig_tr<T>(SP_GRP, SP_UNITS, w.ws, int(w.n), ulong(w.per), w.first,    \
+                  w.count);                                                   \
+  }                                                                           \
   NX_KERNEL(NX_SP_HALF) void sp_eig_rows_##sfx(SP_ARGS(sp_eig_words)) {      \
     sp::eig_rows<T>(SP_GRP, SP_UNITS, (threadgroup float *)lds,               \
                     (threadgroup int *)(lds + 4 * NX_SP_HALF), w.ws,          \
