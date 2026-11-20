@@ -9304,11 +9304,11 @@ let spread_of t = word t Nx_metal.Kernels.loop_group
 
 (* A chunk spread over 256 threads, its results stepping by one and not, and
    spread past 16 for an Arg folded in words and one folded held; a scan from a
-   carry, one class of nine, which a few draws can miss; and direct terms: a
-   Mul's, an Exp's, a decoded bfloat16's, an int32's. A slice of 2^22 terms in
-   [split_budget]: its chunks' totals in groups over several launches and its
-   carries in several, and a plain sum's totals by a row's kernel. A direct
-   chunk's tiles in several launches. *)
+   carry, one class of nine, which a few draws can miss; direct terms: a Mul's,
+   an Exp's, a decoded bfloat16's, an int32's; and direct chunks whose last quad
+   is short of 4. A slice of 2^22 terms in [split_budget]: its chunks' totals in
+   groups over several launches and its carries in several, and a plain sum's
+   totals by a row's kernel. A direct chunk's tiles in several launches. *)
 let split_scan_examples =
   List.map
     (fun (what, sshape) ->
@@ -9322,7 +9322,8 @@ let split_scan_examples =
       ("a sum of a float32 Mul", [| 1; 1 lsl 20; 1 |]);
       ("a sum of a float32 Exp", [| 2; 5000; 3 |]);
       ("an Arg of a decoded bfloat16", [| 1; 4097; 1 |]);
-      ("an int32 sum", [| 1; 100; 1 |]);
+      ("an int32 sum", [| 1; 99; 1 |]);
+      ("an Arg of float32", [| 1; 4095; 1 |]);
     ]
   @ List.map
       (fun what ->
@@ -9406,7 +9407,6 @@ let law_split_scan s =
   let across t = word t Nx_metal.Kernels.scan_across = 1 in
   let direct = List.filter direct_launch launches in
   let stepping = List.exists (fun t -> not (across t)) direct in
-  let len = Int.min s.sshape.(1) 4096 in
   cover "a chunk's chain in several launches" (count scan_launch > 1);
   cover "a group of a chunk's totals in several launches"
     (totals > (units + 3) / 4);
@@ -9428,7 +9428,15 @@ let law_split_scan s =
   cover "a direct chunk's tiles in several launches" (List.length direct > 1);
   cover "a direct group of one chunk" (stepping && units mod 8 = 1);
   cover "a direct group of 8 chunks" (stepping && units >= 8);
-  cover "a direct chunk's last quad short of 4" (direct <> [] && len mod 4 <> 0);
+  cover "a direct chunk's last quad short of 4"
+    (direct <> [] && s.sshape.(1) mod 4 <> 0);
+  cover "a direct chunk stepping by one by shuffles"
+    (stepping
+    &&
+    match (c.r, Nx_kernel.carrier c.into) with
+    | Monoid (Max | Min), _ -> true
+    | Monoid (Sum | Prod), D.Any (D.Int32 | D.Uint32) -> true
+    | (Monoid _ | Arg _ | Logsumexp | Moments), _ -> false);
   cover "a held fold spread past 16"
     (Nx_kernel.carrier c.into = D.Any D.Complex64 && spread > 16);
   same_bits want got
@@ -9598,6 +9606,14 @@ let chain_examples =
       ex "a float32 minimum" ~after:(70, 64);
       ex "an Arg Max of float32" ~after:(9, 8);
       ex "a float32 maximum from a carry" ~carry:Float.nan ~after:(0, 1);
+      (* A NaN in a chunk a lane's chain. *)
+      ex "a float32 sum" ~plant:[ (21, Float.nan) ] ~after_axis:3;
+      (* Zeros of both signs as the running extreme, across lanes of a step and
+         across steps: the first of them is kept. *)
+      ex "a float32 maximum"
+        ~plant:(List.init 3 (fun i -> (i, -3e38)) @ [ (3, -0.); (4, 0.) ]);
+      ex "a float32 minimum"
+        ~plant:(List.init 15 (fun i -> (i, 3e38)) @ [ (15, 0.); (16, -0.) ]);
     ]
 
 (* nx.cpu's product of [ts] by [mul] in a reduction's order: blocks of 1024
@@ -9750,8 +9766,12 @@ let law_chain_scan k =
     dsts
   in
   let want = run (module Nx_cpu) Rig.host ~on:Fun.id in
-  let got =
-    run (module Nx_metal) b.device ~on:(fun (A.Any a) -> A.Any (Support.on b a))
+  let got, launches =
+    Plan.traced (fun () ->
+        run
+          (module Nx_metal)
+          b.device
+          ~on:(fun (A.Any a) -> A.Any (Support.on b a)))
   in
   (* A product's running value may fall below 2^-126, where nx.metal's Mul gives
      a zero and nx.cpu's does not: the product's model chains the same terms
@@ -9829,6 +9849,29 @@ let law_chain_scan k =
     (match k.kcarry with Some v -> Float.abs v = infinity | None -> false);
   cover "results stepping by one" (shape.(2) = 1);
   cover "past one chunk a slice" (shape.(1) > 4096);
+  (* Which of loop_scan_direct's paths the special values meet: a float Sum's or
+     Prod's and an Arg's chain staged in order, a Max's or Min's by shuffles, or
+     a chunk a lane; a NaN term fails the plain combines' vote. *)
+  let direct = List.filter direct_launch launches in
+  let across t = word t Nx_metal.Kernels.scan_across = 1 in
+  let stepping = List.exists (fun t -> not (across t)) direct in
+  let shuffled, arg =
+    match c.r with
+    | Monoid (Max | Min) -> (true, false)
+    | Arg _ -> (false, true)
+    | Monoid (Sum | Prod) | Logsumexp | Moments -> (false, false)
+  in
+  let nan_term = has Float.is_nan || k.kafter <> None in
+  let signed_zero neg = has (fun v -> v = 0. && Float.sign_bit v = neg) in
+  cover "a NaN term in a direct chunk's staged chain"
+    (stepping && (not shuffled) && nan_term);
+  cover "a NaN term in a direct Arg's chain" (stepping && arg && nan_term);
+  cover "a NaN term in a direct chunk's shuffled chain"
+    (stepping && shuffled && nan_term);
+  cover "both zeros in a direct chunk's shuffled chain"
+    (stepping && shuffled && signed_zero true && signed_zero false);
+  cover "a NaN term in a direct chunk a lane"
+    (List.exists across direct && nan_term);
   same_bits want got
 
 (* A Logsumexp or Moments scan on the GPU: class [nc] of [net_cases], along axis
