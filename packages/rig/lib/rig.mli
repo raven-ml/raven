@@ -1080,8 +1080,9 @@ val failure : unit -> string option
        host's room. The memory of a {!software} device and of a driver's
        device whose driver declares [host_addresses]
        ({!Rig_edge.type-facts}) brings a cycle as host buffers do, floors
-       included, with the device's live bytes, its {!allocated} bytes less
-       those in its cache, standing for the host buffers live; or sooner,
+       included, with the device's live bytes standing for the host buffers
+       live: its {!allocated} bytes outside its cache, its buffers counting
+       as host buffers do, by their bytes live at the last cycle; or sooner,
        once the dropped bytes reach
        [custom_major_ratio] / 150 of the device's room, so a device nearing
        its budget collects in time. A device's other memory brings a cycle

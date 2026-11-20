@@ -144,9 +144,13 @@ struct release_node {
   value record;
 };
 
+/* A token holds [mem] bytes, counted in its list's [held] while it is
+   unlinked, and the list's [seen] when it was made. */
 struct token {
   _Atomic(struct release_list *) list;
   struct release_node *node;
+  intnat mem;
+  uintnat seen;
 };
 
 /* A new, empty release list of no device, never freed. */
@@ -183,6 +187,9 @@ static void token_link(struct token *t) {
   struct release_list *l =
       atomic_exchange_explicit(&t->list, NULL, memory_order_relaxed);
   if (l == NULL) return;
+  atomic_fetch_sub_explicit(&l->held, t->mem, memory_order_relaxed);
+  if (t->seen != atomic_load_explicit(&l->seen, memory_order_relaxed))
+    atomic_fetch_add_explicit(&l->collected, t->mem, memory_order_relaxed);
   struct release_node *n = t->node;
   struct release_node *head =
       atomic_load_explicit(&l->head, memory_order_relaxed);
@@ -210,6 +217,36 @@ value caml_rig_ended_rearm(value unit) {
 }
 
 static void token_finalize(value v) { token_link(Data_custom_val(v)); }
+
+/* The number of major cycles seen ended ([slice_end]). */
+static LINED(_Atomic uintnat) cycles_seen;
+
+/* The bytes [l]'s tokens hold beyond those its last look found live: those
+   made since, and those dropped that the collector has not yet returned.
+   The first read after a major cycle ends looks again. It reads the counts
+   without a lock, so it may be off by what other domains make or link
+   meanwhile, which changes only how soon the collector runs. */
+value caml_rig_release_unconfirmed(value v_list) {
+  struct release_list *l = (struct release_list *)Long_val(v_list);
+  uintnat ended = atomic_load_explicit(&cycles_seen.v, memory_order_relaxed);
+  uintnat seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
+  if (ended != seen &&
+      atomic_compare_exchange_strong_explicit(&l->seen, &seen, ended,
+                                              memory_order_relaxed,
+                                              memory_order_relaxed)) {
+    intnat held = atomic_load_explicit(&l->held, memory_order_relaxed);
+    intnat collected =
+        atomic_load_explicit(&l->collected, memory_order_relaxed);
+    intnat live =
+        atomic_exchange_explicit(&l->held_at, held, memory_order_relaxed) -
+        (collected - atomic_exchange_explicit(&l->collected_at, collected,
+                                              memory_order_relaxed));
+    atomic_store_explicit(&l->live, live > 0 ? live : 0, memory_order_relaxed);
+  }
+  intnat unconfirmed = atomic_load_explicit(&l->held, memory_order_relaxed) -
+                       atomic_load_explicit(&l->live, memory_order_relaxed);
+  return Val_long(unconfirmed > 0 ? unconfirmed : 0);
+}
 
 static struct custom_operations token_ops = {
     "rig.token",        token_finalize,
@@ -243,7 +280,7 @@ static mlsize_t program_bound(mlsize_t live) {
    device with [room] bytes left in its budget: the share of the room the
    collector applies to its heap, so that the garbage floating in the
    device's memory stays a share of what the device could still allocate.
-   Memory the host shares, of which [live] bytes are held outside its
+   Memory the host shares, of which [live] bytes are live outside its
    device's cache ([live] < 0 otherwise), is the program's own: there the
    bound is the program's ([program_bound]) where the room's share is more,
    since a share of a large room could leave gigabytes of garbage in the
@@ -293,6 +330,8 @@ value caml_rig_token(value v_list, value v_record, value v_mem,
   struct token *t = Data_custom_val(v);
   atomic_init(&t->list, NULL);
   t->node = NULL;
+  t->mem = 0;
+  t->seen = 0;
   struct release_node *n = malloc(sizeof *n);
   if (n == NULL) caml_raise_out_of_memory();
   atomic_fetch_add(&l->count, 1);
@@ -305,6 +344,9 @@ value caml_rig_token(value v_list, value v_record, value v_mem,
   n->record = v_record;
   caml_register_generational_global_root(&n->record);
   t->node = n;
+  t->mem = (intnat)mem;
+  t->seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
+  atomic_fetch_add_explicit(&l->held, t->mem, memory_order_relaxed);
   atomic_store_explicit(&t->list, l, memory_order_relaxed);
   CAMLreturn(v);
 }
@@ -439,7 +481,6 @@ value caml_rig_heap_reserve(value v_n, value v_budget) {
    [slice_end]). A buffer's block holds the cycles seen ended when it was
    made: a buffer made and dropped within one cycle was never held live. */
 static LINED(_Atomic intnat) heap_collected;
-static LINED(_Atomic uintnat) cycles_seen;
 
 /* Pacing the collector
 

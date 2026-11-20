@@ -179,6 +179,11 @@ external release_pop : int -> unit = "caml_rig_release_pop" [@@noalloc]
 external node_record : int -> released = "caml_rig_node_record" [@@noalloc]
 external released_any : int -> bool = "caml_rig_released_any" [@@noalloc]
 
+(* The bytes a list's tokens hold beyond those found live when it last saw
+   a major cycle end: made since, or dropped and not yet collected. *)
+external release_unconfirmed : int -> int = "caml_rig_release_unconfirmed"
+[@@noalloc]
+
 (* Whether either list holds records, or [ended_linked] would answer [true]:
    the conditions of a drain that C holds, read in one call. *)
 external lists_due : int -> int -> bool = "caml_rig_lists_due" [@@noalloc]
@@ -2083,12 +2088,18 @@ type home = Token | Code of entry ref
    GPU nearly full of its own memory does not hold dropped pinned memory
    back from collection. Memory the host shares, [Pinned] memory by its
    kind and a device's own memory where its driver states the host
-   addresses all of it, takes [d]'s room and its live bytes, those it holds
-   outside its cache. Counted as live, a cache of gigabytes would raise the
-   pace's bound by a share of them, and dropped results would wait for a
-   cycle while fresh ones are allocated. Read without the lock, the
+   addresses all of it, takes [d]'s room and its live bytes: those it holds
+   outside its cache, less those of its tokens that its list's last look
+   did not find live ([release_unconfirmed]), as host buffers count theirs.
+   Counted as live, a cache of gigabytes would raise the pace's bound by a
+   share of them, and dropped results would wait for a cycle while fresh
+   ones are allocated. Dropped memory not yet collected would raise it by a
+   share of itself: garbage G, up to three bounds of r (heap + live + G),
+   could reach 3r / (1 - 3r) times the heap and live bytes, 7.3 at the
+   default ratio, where three bounds of r (heap + live) are 0.88. Read
+   without the lock, the
    difference may be off by what other domains allocate, cache or free
-   between the two reads, which changes only how soon the collector runs;
+   between the reads, which changes only how soon the collector runs;
    the floor at 0 keeps the sign that says the host shares the memory. A
    driver that
    states nothing gives its device's memory a host address only for Polled
@@ -2103,7 +2114,10 @@ let try_token d kind n r =
       (Int.max 0 (Dev.host.budget - heap_held ()), heap_live ())
     else
       let shared = kind = Pinned || d.host_addresses in
-      (room d, if shared then Int.max 0 (l.used - l.cached) else -1)
+      if not shared then (room d, -1)
+      else
+        let unconfirmed = release_unconfirmed l.release in
+        (room d, Int.max 0 (l.used - l.cached - unconfirmed))
   in
   let t = token l.release (Memory r) n room live in
   if t == no_token then Dev.raise_lost d;

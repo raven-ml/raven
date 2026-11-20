@@ -148,7 +148,15 @@ static inline int rig_point_lost(uint64_t p) {
    free closes the list before it reads [count], so one of the two sees the
    other. [ended] says that the device's stop returned, or that a fork
    orphaned it: no call on the device is due, so a token linked from then
-   on asks a drain of any device to drain it. */
+   on asks a drain of any device to drain it.
+
+   The rest reads the bytes its tokens hold live as host buffers read
+   theirs ([rig_heap.c]'s "Pacing the collector"): [held] counts the bytes
+   of its tokens not yet linked, [collected] those linked of tokens made
+   before the list last saw a major cycle end, at [seen] cycles; at that
+   look it kept [held] and [collected] as [held_at] and [collected_at], and
+   [live] became the bytes held at the look before, less those collected
+   since. */
 struct release_node;
 
 struct release_list {
@@ -157,6 +165,12 @@ struct release_list {
   _Atomic intnat count;
   _Atomic int closed;
   _Atomic int ended;
+  _Atomic intnat held;
+  _Atomic intnat collected;
+  _Atomic uintnat seen;
+  _Atomic intnat held_at;
+  _Atomic intnat collected_at;
+  _Atomic intnat live;
 };
 
 /* Marks [l]'s list ended, as its device's stop returned or a fork orphaned

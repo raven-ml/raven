@@ -1607,6 +1607,69 @@ let test_paced_host_returns () =
     ~than:(before + (n / 2))
     (Rig.allocated Rig.host)
 
+(* The garbage law of memory the host shares. Dropped buffers of a software
+   device hold at most three shares of the major pace and one buffer more,
+   the one in its cache or being made. A share is the bound ([pace_bound])
+   over the bytes held live, or one buffer where that is more, since a
+   buffer brings at most one cycle. A share's dropped bytes bring a cycle,
+   whose marking finds them, and the sweep after it returns them. Counted
+   as live, dropped bytes would raise the bound by [custom_major_ratio] /
+   150 of themselves, and garbage G would obey only G <= 3r (heap + live +
+   G): up to 7.3 times the heap and live bytes at the default ratio, and
+   without bound from twice it. Each case holds live memory of eight
+   floors, so that the bound is the share of the program's memory, and
+   drops buffers of a share of the bound over 24 bounds of churn, beside a
+   heap of 0 or 2M words, at the ratio or twice it. *)
+let garbage_device = lazy (Result.get_ok (Rig.software "memory:garbage"))
+
+let garbage_shares = [| 0.125; 0.5; 1.; 2. |]
+
+let garbage_cases =
+  Gen.with_pp
+    (fun ppf (share, words, raised) ->
+      Format.fprintf ppf "buffers of %g bounds beside %d words%s"
+        garbage_shares.(share) words
+        (if raised then ", twice the ratio" else ""))
+    Gen.(
+      triple
+        (int_range 0 (Array.length garbage_shares - 1))
+        (of_list [ 0; 2 * kib * kib ])
+        bool)
+
+let garbage_churn d ~live share =
+  let held = B.create d live in
+  let n = kib * Int.max 1 (int_of_float (share *. pace_bound live) / kib) in
+  for i = 1 to int_of_float (24. /. share) do
+    ignore (Sys.opaque_identity (dropped d n));
+    let cycle = Float.max (pace_bound live) (Float.of_int n) in
+    at_most
+      ~msg:(Printf.sprintf "bytes dropped after %d buffers of %d" i n)
+      float_exact
+      ~than:((3. *. cycle) +. Float.of_int n)
+      (Float.of_int (Rig.allocated d - live))
+  done;
+  ignore (Sys.opaque_identity held)
+
+let garbage_law (share, words, raised) =
+  let share = garbage_shares.(share) in
+  cover ~share:0.1 "below the bound" (share < 1.);
+  cover ~share:0.1 "at the bound or past it" (share >= 1.);
+  cover ~share:0.2 "beside a heap" (words > 0);
+  cover ~share:0.2 "at twice the ratio" raised;
+  let d = Lazy.force garbage_device in
+  let heap = Array.make words 0. in
+  let cache = Option.value (Rig.cache_bytes Rig.host) ~default:0 in
+  let live = 8 * Int.max (cache / 2) (4 * kib * kib) in
+  collect d;
+  Rig.free_cache d;
+  let was = (Gc.get ()).custom_major_ratio in
+  if raised then Gc.set { (Gc.get ()) with custom_major_ratio = 2 * was };
+  Fun.protect
+    ~finally:(fun () ->
+      Gc.set { (Gc.get ()) with custom_major_ratio = was })
+    (fun () -> garbage_churn d ~live share);
+  ignore (Sys.opaque_identity heap)
+
 (* The runtime's parameters ([Gc.control]) that the pace reads or that a library
    could tune, by name. *)
 let parameters () =
@@ -2401,6 +2464,10 @@ let tests =
           "a software device's dropped buffers bring cycles as often beside \
            its cache as beside none"
           test_paced_beside_cache;
+        prop
+          "a software device's dropped buffers hold three shares of the pace \
+           and one buffer at most"
+          ~count:16 garbage_cases garbage_law;
         test
           "a software device's dropped buffers of many budgets never force a \
            collection"
