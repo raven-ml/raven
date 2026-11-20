@@ -1152,25 +1152,33 @@ val bound_iterations :
     below [1] or [qr] is negative. *)
 
 val bound_schur :
-  ?epoch:int -> sweeps:int -> shifts:int -> window:int -> unit -> unit
-(** [bound_schur ?epoch ~sweeps ~shifts ~window ()] sets [eig]'s multishift QR
-    limits ({!section-spectral}), with [m = max(10, h)], to
-    [sweeps (⌈m/16⌉ + 10)] sweeps and [shifts m (m + 186)] for their shifts
-    times their blocks' order, so that tests reach them with small matrices;
-    makes an epoch of the QR, the sweep's windows a group treats before the GPU
-    applies their updates to the rest of [H] and to [Z], at most [epoch]
-    windows, the library's choice where absent, so that tests reach sweeps of
-    several epochs; and stops the Schur form of an early deflation's window of
-    [j] rows after [window j²] bulge positions, its rows not yet converged then
-    deflating nothing, so that tests reach that case. The cap applies to those
-    windows alone: a block of order 75 or less iterates to [bound_iterations]'
-    [qr] sweeps. [~sweeps:20 ~shifts:11 ~window:2 ()], the initial values,
-    restores them. The results' bits follow none of [epoch]'s values, and the
-    workspace none of the arguments. It applies to calls planned after it
-    returns.
+  ?epoch:int ->
+  ?allowance:float ->
+  sweeps:int ->
+  shifts:int ->
+  window:int ->
+  unit ->
+  unit
+(** [bound_schur ?epoch ?allowance ~sweeps ~shifts ~window ()] sets
+    [eig]'s multishift QR limits ({!section-spectral}), with
+    [m = max(10, h)], to [sweeps (⌈m/16⌉ + 10)] sweeps and
+    [shifts m (m + 186)] for their shifts times their blocks' order, so
+    that tests reach them with small matrices; makes a launch of the QR
+    run at most [epoch] windows of a sweep, the library's choice where
+    absent, and spend [allowance] of the work the library gives it, at
+    least twice its largest step's, [1.] where absent, so that tests reach
+    sweeps of several launches and launches that end at each kind of
+    step; and stops the Schur form of an early deflation's window of [j]
+    rows after [window j²] bulge positions, its rows not yet converged
+    then deflating nothing, so that tests reach that case. The cap
+    applies to those windows alone: a block of order 75 or less iterates
+    to [bound_iterations]' [qr] sweeps. [~sweeps:20 ~shifts:11 ~window:2
+    ()], the initial values, restores them. The results' bits follow none
+    of [epoch]'s and [allowance]'s values, and the workspace none of the
+    arguments. It applies to calls planned after it returns.
 
-    Raises [Invalid_argument] if an argument is negative, or [epoch] is not
-    positive. *)
+    Raises [Invalid_argument] if an argument is negative, [epoch] is not
+    positive, or [allowance] is not in (0, 1]. *)
 
 val bound_direct : bool -> unit
 (** [bound_direct b] makes a direct map or reduction, or a cast ({b Time}), run

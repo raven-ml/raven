@@ -50,6 +50,12 @@ val bound_iterations :
     {!Nx_metal.bound_iterations}. *)
 
 val bound_schur :
-  ?epoch:int -> sweeps:int -> shifts:int -> window:int -> unit -> unit
-(** [bound_schur ?epoch ~sweeps ~shifts ~window ()] is {!Nx_metal.bound_schur}.
-*)
+  ?epoch:int ->
+  ?allowance:float ->
+  sweeps:int ->
+  shifts:int ->
+  window:int ->
+  unit ->
+  unit
+(** [bound_schur ?epoch ?allowance ~sweeps ~shifts ~window ()] is
+    {!Nx_metal.bound_schur}. *)

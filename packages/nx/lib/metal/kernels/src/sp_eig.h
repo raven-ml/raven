@@ -57,6 +57,7 @@
 #ifndef NX_METAL_SP_EIG_H
 #define NX_METAL_SP_EIG_H
 
+#include "sp_bd.h"
 #include "sp_block.h"
 
 namespace sp {
@@ -788,14 +789,18 @@ static inline void eig_clear(grp g, device T *h, int n) {
    the state [s]. H made upper triangular in columns [i1, i2] under
    [wantt], Z's rows [0, n) rotated where [z]. The state becomes FAILED
    where the matrix's sweeps reach [itmax]: xLAHQR's limit, without its
-   last step, whose result xLAHQR never tests. */
+   last step, whose result xLAHQR never tests; or, where [cap] is not
+   negative, where this call's sweeps have chased bulges through [cap]
+   positions, rows [lo, s.i] then unconverged. H below its subdiagonal
+   is cleared first where [clear]. */
 static inline void lahqr(grp g, thread qr_state &s, bool wantt, int n, int lo,
                          int hi, device cf *h, device float *wr,
-                         device float *wi, device cf *z, int itq, int q) {
+                         device float *wi, device cf *z, int itq, int q,
+                         int cap = -1, bool clear = true) {
   const int t = g.tid, nt = g.nthr;
   const float ulp = 2 * lim::eps();
   if (s.phase == NX_SP_EIG_BEGIN) {
-    eig_clear(g, h, n);
+    if (clear) eig_clear(g, h, n);
     if (lo == hi) {
       wr[lo] = re(cf(M(h, lo, lo)));
       wi[lo] = im(cf(M(h, lo, lo)));
@@ -832,7 +837,7 @@ static inline void lahqr(grp g, thread qr_state &s, bool wantt, int n, int lo,
   const float smlnum = lim::tiny() * (float(hi - lo + 1) / ulp);
   const int itmax = itq * metal::max(10, hi - lo + 1);
   int i1 = 0, i2 = n - 1;
-  int i = s.i, l = s.l, its = s.its, kdefl = s.kdefl;
+  int i = s.i, l = s.l, its = s.its, kdefl = s.kdefl, pos = 0;
   for (int sweeps = 0; i >= lo;) {
     barrier();
     int k = i;
@@ -852,7 +857,7 @@ static inline void lahqr(grp g, thread qr_state &s, bool wantt, int n, int lo,
       l = lo;
       continue;
     }
-    if (its == itmax) {
+    if (its == itmax || (cap >= 0 && pos >= cap)) {
       s.phase = NX_SP_EIG_FAILED;
       break;
     }
@@ -987,6 +992,7 @@ static inline void lahqr(grp g, thread qr_state &s, bool wantt, int n, int lo,
     }
     its++;
     sweeps++;
+    pos += i - m;
   }
   if (s.phase == NX_SP_EIG_RUN && i < lo) s.phase = NX_SP_EIG_DONE;
   s.i = i, s.l = l, s.its = its, s.kdefl = kdefl;
@@ -1090,11 +1096,12 @@ static inline void lanv2(thread float &a, thread float &b, thread float &c,
    the state [s]. The state becomes FAILED as the complex one's does. */
 static inline void lahqr(grp g, thread qr_state &s, bool wantt, int n, int lo,
                          int hi, device float *h, device float *wr,
-                         device float *wi, device float *z, int itq, int q) {
+                         device float *wi, device float *z, int itq, int q,
+                         int cap = -1, bool clear = true) {
   const int t = g.tid, nt = g.nthr;
   const float ulp = 2 * lim::eps();
   if (s.phase == NX_SP_EIG_BEGIN) {
-    eig_clear(g, h, n);
+    if (clear) eig_clear(g, h, n);
     if (lo == hi) {
       if (t == 0) wr[lo] = M(h, lo, lo), wi[lo] = 0;
       s.phase = NX_SP_EIG_DONE;
@@ -1109,7 +1116,7 @@ static inline void lahqr(grp g, thread qr_state &s, bool wantt, int n, int lo,
   const float smlnum = lim::tiny() * (float(hi - lo + 1) / ulp);
   const int itmax = itq * metal::max(10, hi - lo + 1);
   int i1 = 0, i2 = n - 1;
-  int i = s.i, l = s.l, its = s.its, kdefl = s.kdefl;
+  int i = s.i, l = s.l, its = s.its, kdefl = s.kdefl, pos = 0;
   for (int sweeps = 0; i >= lo;) {
     barrier();
     int k = i;
@@ -1155,7 +1162,7 @@ static inline void lahqr(grp g, thread qr_state &s, bool wantt, int n, int lo,
       l = lo;
       continue;
     }
-    if (its == itmax) {
+    if (its == itmax || (cap >= 0 && pos >= cap)) {
       s.phase = NX_SP_EIG_FAILED;
       break;
     }
@@ -1287,23 +1294,1542 @@ static inline void lahqr(grp g, thread qr_state &s, bool wantt, int n, int lo,
     }
     its++;
     sweeps++;
+    pos += i - m;
   }
   if (s.phase == NX_SP_EIG_RUN && i < lo) s.phase = NX_SP_EIG_DONE;
   s.i = i, s.l = l, s.its = its, s.kdefl = kdefl;
 }
 
-/* QR: at most [q] sweeps of each matrix still iterating, its state read
-   and written back. [itq] is the limit over max(10, h). One group a
-   matrix. */
+/* The multishift QR with early deflation (xLAQR0, its window's
+   deflation xLAQR3 and its sweep of small bulges xLAQR5) on a matrix
+   whose active block passes MS_NMIN rows; a block of MS_NMIN rows or
+   less is finished by the double-shift QR (lahqr above), as xHSEQR
+   does. Indices are LAPACK's, from 1, through E1.
+
+   An iteration takes an early deflation (AED) on the window of at most
+   MS_NWMAX rows at the active block's foot: the window's Schur form by
+   lahqr, its eigenvalues whose spike element is negligible deflated,
+   the others moved to its top, then the spike reflected back and the
+   window reduced to Hessenberg form again. Where it deflates little,
+   a sweep follows: ns shifts, ns/2 bulges of 3 rows chased down the
+   block in windows of 2 ns rows, each window's reflectors accumulated
+   in U, whose product then updates the rows above the window, the
+   columns to its right and Z.
+
+   Each update outside a window, U's or an early deflation's V, is the
+   one product ms_dot, an output's terms in ascending order.
+
+   The state between launches is in the iteration's words. A launch
+   spends an allowance (ms_allowance): it stops before a unit that would
+   pass it, at its caps of windows and early deflations, and at a
+   sweep's end. Each update is complete when its unit ends, so where a
+   launch ends changes no bit. */
+
+#define MS_NMIN 75
+#define MS_NSR 16
+#define MS_NWR 16
+#define MS_NWMAX 32
+#define MS_KDU 32
+#define MS_NIBBLE 14
+#define MS_KEXNW 5
+#define MS_KEXSH 6
+
+#define E1(x, ld, i, j) (x)[(ulong)((i) - 1) + (ulong)((j) - 1) * (ulong)(ld)]
+
+/* The scratch of a matrix's iteration, in the Hessenberg panel's Y, V
+   and T, which are free once Z is formed: U, KDU x KDU; the shifts'
+   copy, NS x NS; two vectors of 32; the window T and its V, jw x jw. */
+template <class T> struct ms_ws {
+  device T *u, *sc, *w1, *w2, *tw, *vw;
+};
+
+template <class T> static inline ms_ws<T> ms_of(thread const eig_ws<T> &ws) {
+  ms_ws<T> m;
+  m.u = ws.y;
+  m.sc = ws.y + MS_KDU * MS_KDU;
+  m.w1 = m.sc + MS_NSR * MS_NSR;
+  m.w2 = m.w1 + MS_NWMAX;
+  m.tw = ws.v;
+  m.vw = ws.tt;
+  return m;
+}
+
+/* A reflector of order 2 or 3 (xLARFG), every thread alike: [a; x1; x2]
+   into [β; 0; 0], [x1; x2] becoming v's tail and a β. Returns τ. */
 template <class T>
-static inline void eig_qr(grp g, long gx, long ngx, device uchar *wsp,
-                          int vectors, int n, int itq, int q, ulong per,
-                          long first, long count) {
+static inline T larfg3(int nr, thread T &a, thread T &x1, thread T &x2) {
+  const float xn = nr == 3 ? lapy3(mag(x1), mag(x2), 0.0f) : mag(x1);
+  float ar = re(a), ai = im(a);
+  if (xn == 0 && ai == 0) return elt<T>(0);
+  const float sm = safmin();
+  float beta = ar >= 0 ? -lapy3(ar, ai, xn) : lapy3(ar, ai, xn);
+  int knt = 0;
+  T y1 = x1, y2 = x2;
+  while (fabs_(beta) < sm && knt < 20) {
+    knt++;
+    y1 = y1 * (1 / sm);
+    y2 = y2 * (1 / sm);
+    beta *= 1 / sm, ar *= 1 / sm, ai *= 1 / sm;
+  }
+  if (knt) {
+    const float xk = nr == 3 ? lapy3(mag(y1), mag(y2), 0.0f) : mag(y1);
+    const float an = lapy3(ar, ai, xk);
+    beta = ar >= 0 ? -an : an;
+  }
+  const T tau = elt<T>((beta - ar) / beta, -(ai / beta));
+  const T d = elt<T>(ar - beta, ai);
+  x1 = cdiv(y1, d);
+  if (nr == 3) x2 = cdiv(y2, d);
+  for (int j = 0; j < knt; j++) beta *= sm;
+  a = elt<T>(beta);
+  return tau;
+}
+
+/* A multiple of the first column of (H − s1)(H − s2) for H's block of
+   order [nr], 2 or 3, from (k, k) (xLAQR1). */
+static inline void laqr1(device const float *h, int n, int k, int nr, cf s1,
+                         cf s2, thread float *v) {
+  const float sr1 = s1.re, si1 = s1.im, sr2 = s2.re, si2 = s2.im;
+  const float h11 = E1(h, n, k, k), h21 = E1(h, n, k + 1, k),
+              h12 = E1(h, n, k, k + 1), h22 = E1(h, n, k + 1, k + 1);
+  if (nr == 2) {
+    const float s = fabs_(h11 - sr2) + fabs_(si2) + fabs_(h21);
+    if (s == 0) {
+      v[0] = v[1] = 0;
+      return;
+    }
+    const float h21s = h21 / s;
+    v[0] = h21s * h12 + (h11 - sr1) * ((h11 - sr2) / s) - si1 * (si2 / s);
+    v[1] = h21s * (h11 + h22 - sr1 - sr2);
+    return;
+  }
+  const float h31 = E1(h, n, k + 2, k), h13 = E1(h, n, k, k + 2),
+              h23 = E1(h, n, k + 1, k + 2), h32 = E1(h, n, k + 2, k + 1),
+              h33 = E1(h, n, k + 2, k + 2);
+  const float s = fabs_(h11 - sr2) + fabs_(si2) + fabs_(h21) + fabs_(h31);
+  if (s == 0) {
+    v[0] = v[1] = v[2] = 0;
+    return;
+  }
+  const float h21s = h21 / s, h31s = h31 / s;
+  v[0] = (h11 - sr1) * ((h11 - sr2) / s) - si1 * (si2 / s) + h12 * h21s +
+         h13 * h31s;
+  v[1] = h21s * (h11 + h22 - sr1 - sr2) + h23 * h31s;
+  v[2] = h31s * (h11 + h33 - sr1 - sr2) + h21s * h32;
+}
+
+static inline void laqr1(device const cf *h, int n, int k, int nr, cf s1,
+                         cf s2, thread cf *v) {
+  const cf h11 = E1(h, n, k, k), h21 = E1(h, n, k + 1, k),
+           h12 = E1(h, n, k, k + 1), h22 = E1(h, n, k + 1, k + 1);
+  if (nr == 2) {
+    const float s = mag1(h11 - s2) + mag1(h21);
+    if (s == 0) {
+      v[0] = v[1] = C(0, 0);
+      return;
+    }
+    const cf h21s = h21 / s;
+    v[0] = h21s * h12 + (h11 - s1) * ((h11 - s2) / s);
+    v[1] = h21s * (h11 + h22 - s1 - s2);
+    return;
+  }
+  const cf h31 = E1(h, n, k + 2, k), h13 = E1(h, n, k, k + 2),
+           h23 = E1(h, n, k + 1, k + 2), h32 = E1(h, n, k + 2, k + 1),
+           h33 = E1(h, n, k + 2, k + 2);
+  const float s = mag1(h11 - s2) + mag1(h21) + mag1(h31);
+  if (s == 0) {
+    v[0] = v[1] = v[2] = C(0, 0);
+    return;
+  }
+  const cf h21s = h21 / s, h31s = h31 / s;
+  v[0] = (h11 - s1) * ((h11 - s2) / s) + h12 * h21s + h13 * h31s;
+  v[1] = h21s * (h11 + h22 - s1 - s2) + h23 * h31s;
+  v[2] = h31s * (h11 + h33 - s1 - s2) + h21s * h32;
+}
+
+/* Whether a sweep's subdiagonal H(k + 1, k) is negligible (xLAQR5's
+   test, Ahues and Tisseur's). */
+template <class T>
+static inline bool ms_tiny(device const T *h, int n, int k, int ktop,
+                           int kbot, float smlnum, float ulp) {
+  const float hk = mag1(T(E1(h, n, k + 1, k)));
+  if (hk == 0) return false;
+  float tst1 = mag1(T(E1(h, n, k, k))) + mag1(T(E1(h, n, k + 1, k + 1)));
+  if (tst1 == 0) {
+    if (k >= ktop + 1) tst1 += mag1(T(E1(h, n, k, k - 1)));
+    if (k >= ktop + 2) tst1 += mag1(T(E1(h, n, k, k - 2)));
+    if (k >= ktop + 3) tst1 += mag1(T(E1(h, n, k, k - 3)));
+    if (k <= kbot - 2) tst1 += mag1(T(E1(h, n, k + 2, k + 1)));
+    if (k <= kbot - 3) tst1 += mag1(T(E1(h, n, k + 3, k + 1)));
+    if (k <= kbot - 4) tst1 += mag1(T(E1(h, n, k + 4, k + 1)));
+  }
+  if (!(hk <= fmax_(smlnum, ulp * tst1))) return false;
+  const float x = mag1(T(E1(h, n, k, k + 1)));
+  const float h12 = fmax_(hk, x), h21 = fmin_(hk, x);
+  const float d = mag1(T(E1(h, n, k, k)) - T(E1(h, n, k + 1, k + 1)));
+  const float y = mag1(T(E1(h, n, k + 1, k + 1)));
+  const float h11 = fmax_(y, d), h22 = fmin_(y, d);
+  const float scl = h11 + h12, tst2 = h22 * (h11 / scl);
+  return tst2 == 0 || h21 * (h12 / scl) <= fmax_(smlnum, ulp * tst2);
+}
+
+/* The shifts' value [i] (from 1 in wr and wi's [k0 − 1]) as a complex
+   number. */
+static inline cf ms_shift(device const float *wr, device const float *wi,
+                          int i) {
+  return C(wr[i - 1], wi[i - 1]);
+}
+
+/* One window of a sweep (xLAQR5's INCOL step, its reflectors
+   accumulated): the chain of ns / 2 bulges of shifts [ks, ks + ns) moved
+   down 2 · (ns / 2) rows from column [incol], H's entries in the window
+   [max(ktop, incol), min(incol + kdu, kbot)] by the reflectors, the
+   others and Z by U. [v] keeps each bulge's reflector from one window to
+   the next: τ, then v's tail. */
+template <class T>
+static inline void ms_window(grp g, bool wantt, bool wantz, int n, int ktop,
+                             int kbot, int ns, int incol, device T *h,
+                             device T *z, device const float *wr,
+                             device const float *wi, int ks, device T *u,
+                             thread T *vt, thread T *va, thread T *vb) {
+  const int t = g.tid, nt = g.nthr;
+  const float ulp = 2 * lim::eps(), smlnum = lim::tiny() * (float(n) / ulp);
+  const int nbmps = ns / 2, kdu = 4 * nbmps, ndcol = incol + kdu;
+  const int jtop = metal::max(ktop, incol);
+  const int jbot = metal::min(ndcol, kbot);
+  barrier();
+  for (int p = t; p < MS_KDU * MS_KDU; p += nt)
+    u[p] = elt<T>(p % MS_KDU == p / MS_KDU ? 1 : 0);
+  const int kend = metal::min(incol + 2 * nbmps - 1, kbot - 2);
+  for (int krcol = incol; krcol <= kend; krcol++) {
+    const int mtop = metal::max(1, (ktop - krcol) / 2 + 1);
+    const int mbot = metal::min(nbmps, (kbot - krcol - 1) / 2);
+    const int m22 = mbot + 1;
+    const bool bmp22 =
+        mbot < nbmps && krcol + 2 * (m22 - 1) == kbot - 2;
+    if (bmp22) {
+      const int k = krcol + 2 * (m22 - 1);
+      barrier();
+      T a, x1, x2 = elt<T>(0);
+      if (k == ktop - 1) {
+        T w[3];
+        laqr1(h, n, k + 1, 2, ms_shift(wr, wi, ks + 2 * m22 - 2),
+              ms_shift(wr, wi, ks + 2 * m22 - 1), w);
+        a = w[0], x1 = w[1];
+        vt[m22 - 1] = larfg3(2, a, x1, x2);
+      } else {
+        a = E1(h, n, k + 1, k), x1 = E1(h, n, k + 2, k);
+        vt[m22 - 1] = larfg3(2, a, x1, x2);
+        barrier();
+        if (t == 0) E1(h, n, k + 1, k) = a, E1(h, n, k + 2, k) = elt<T>(0);
+      }
+      va[m22 - 1] = x1;
+      vb[m22 - 1] = elt<T>(0);
+      const T t1 = vt[m22 - 1], t2 = t1 * conj(x1);
+      barrier();
+      for (int j = jtop + t; j <= metal::min(kbot, k + 3); j += nt) {
+        const T r = T(E1(h, n, j, k + 1)) + x1 * T(E1(h, n, j, k + 2));
+        E1(h, n, j, k + 1) = T(E1(h, n, j, k + 1)) - r * t1;
+        E1(h, n, j, k + 2) = T(E1(h, n, j, k + 2)) - r * t2;
+      }
+      barrier();
+      const T l1 = conj(vt[m22 - 1]), l2 = l1 * x1;
+      for (int j = k + 1 + t; j <= jbot; j += nt) {
+        const T r = T(E1(h, n, k + 1, j)) + conj(x1) * T(E1(h, n, k + 2, j));
+        E1(h, n, k + 1, j) = T(E1(h, n, k + 1, j)) - r * l1;
+        E1(h, n, k + 2, j) = T(E1(h, n, k + 2, j)) - r * l2;
+      }
+      barrier();
+      const bool tiny = k >= ktop && ms_tiny(h, n, k, ktop, kbot, smlnum, ulp);
+      barrier();
+      if (tiny && t == 0) E1(h, n, k + 1, k) = elt<T>(0);
+      const int kms = k - incol, lo = metal::max(1, ktop - incol);
+      for (int j = 1 + t; j <= kdu; j += nt) {
+        if (j < lo) continue;
+        const T r = T(E1(u, MS_KDU, j, kms + 1)) +
+                    x1 * T(E1(u, MS_KDU, j, kms + 2));
+        E1(u, MS_KDU, j, kms + 1) = T(E1(u, MS_KDU, j, kms + 1)) - r * t1;
+        E1(u, MS_KDU, j, kms + 2) = T(E1(u, MS_KDU, j, kms + 2)) - r * t2;
+      }
+    }
+    for (int m = mbot; m >= mtop; m--) {
+      const int k = krcol + 2 * (m - 1);
+      barrier();
+      T tau, a, x1, x2;
+      if (k == ktop - 1) {
+        T w[3];
+        laqr1(h, n, ktop, 3, ms_shift(wr, wi, ks + 2 * m - 2),
+              ms_shift(wr, wi, ks + 2 * m - 1), w);
+        a = w[0], x1 = w[1], x2 = w[2];
+        tau = larfg3(3, a, x1, x2);
+      } else {
+        /* The bulge's last row, which the previous window's reflector
+           brings in, then its new reflector. */
+        const T p1 = vt[m - 1], p2 = p1 * conj(va[m - 1]),
+                p3 = p1 * conj(vb[m - 1]);
+        const T r = vb[m - 1] * T(E1(h, n, k + 3, k + 2));
+        const T h30 = -r * p1, h31 = -r * p2,
+                h32 = T(E1(h, n, k + 3, k + 2)) - r * p3;
+        barrier();
+        if (t == 0)
+          E1(h, n, k + 3, k) = h30, E1(h, n, k + 3, k + 1) = h31,
+                       E1(h, n, k + 3, k + 2) = h32;
+        barrier();
+        a = E1(h, n, k + 1, k), x1 = E1(h, n, k + 2, k), x2 = h30;
+        tau = larfg3(3, a, x1, x2);
+        if (h30 == elt<T>(0) && h31 == elt<T>(0) && !(h32 == elt<T>(0))) {
+          /* The bulge collapsed: a fresh one from the shifts, kept where
+             it leaves H(k + 2, k) and H(k + 3, k) negligible. */
+          T w[3];
+          laqr1(h, n, k + 1, 3, ms_shift(wr, wi, ks + 2 * m - 2),
+                ms_shift(wr, wi, ks + 2 * m - 1), w);
+          T fa = w[0], f1 = w[1], f2 = w[2];
+          const T ft = larfg3(3, fa, f1, f2);
+          const T q1 = conj(ft), q2 = q1 * f1, q3 = q1 * f2;
+          const T rs = T(E1(h, n, k + 1, k)) + conj(f1) * T(E1(h, n, k + 2, k));
+          if (!(mag1(T(E1(h, n, k + 2, k)) - rs * q2) + mag1(rs * q3) >
+                ulp * (mag1(T(E1(h, n, k, k))) +
+                       mag1(T(E1(h, n, k + 1, k + 1))) +
+                       mag1(T(E1(h, n, k + 2, k + 2)))))) {
+            a = T(E1(h, n, k + 1, k)) - rs * q1;
+            tau = ft, x1 = f1, x2 = f2;
+          }
+        }
+        barrier();
+        if (t == 0)
+          E1(h, n, k + 1, k) = a, E1(h, n, k + 2, k) = elt<T>(0),
+                       E1(h, n, k + 3, k) = elt<T>(0);
+      }
+      vt[m - 1] = tau, va[m - 1] = x1, vb[m - 1] = x2;
+      const T t1 = tau, t2 = t1 * conj(x1), t3 = t1 * conj(x2);
+      barrier();
+      for (int j = jtop + t; j <= metal::min(kbot, k + 3); j += nt) {
+        const T r = T(E1(h, n, j, k + 1)) + x1 * T(E1(h, n, j, k + 2)) +
+                    x2 * T(E1(h, n, j, k + 3));
+        E1(h, n, j, k + 1) = T(E1(h, n, j, k + 1)) - r * t1;
+        E1(h, n, j, k + 2) = T(E1(h, n, j, k + 2)) - r * t2;
+        E1(h, n, j, k + 3) = T(E1(h, n, j, k + 3)) - r * t3;
+      }
+      barrier();
+      if (t == 0) {
+        const T l1 = conj(tau), l2 = l1 * x1, l3 = l1 * x2;
+        const T r = T(E1(h, n, k + 1, k + 1)) +
+                    conj(x1) * T(E1(h, n, k + 2, k + 1)) +
+                    conj(x2) * T(E1(h, n, k + 3, k + 1));
+        E1(h, n, k + 1, k + 1) = T(E1(h, n, k + 1, k + 1)) - r * l1;
+        E1(h, n, k + 2, k + 1) = T(E1(h, n, k + 2, k + 1)) - r * l2;
+        E1(h, n, k + 3, k + 1) = T(E1(h, n, k + 3, k + 1)) - r * l3;
+      }
+      if (k < ktop) continue;
+      barrier();
+      const bool tiny = ms_tiny(h, n, k, ktop, kbot, smlnum, ulp);
+      barrier();
+      if (tiny && t == 0) E1(h, n, k + 1, k) = elt<T>(0);
+    }
+    /* The bulges' reflectors from the left on the window's columns, each
+       column through every bulge in order. */
+    barrier();
+    const int jlo = metal::max(ktop, krcol + 2 * mtop);
+    for (int j = jlo + t; j <= jbot; j += nt)
+      for (int m = mbot; m >= mtop; m--) {
+        const int k = krcol + 2 * (m - 1);
+        if (j < metal::max(ktop, krcol + 2 * m)) continue;
+        const T l1 = conj(vt[m - 1]), l2 = l1 * va[m - 1],
+                l3 = l1 * vb[m - 1];
+        const T r = T(E1(h, n, k + 1, j)) +
+                    conj(va[m - 1]) * T(E1(h, n, k + 2, j)) +
+                    conj(vb[m - 1]) * T(E1(h, n, k + 3, j));
+        E1(h, n, k + 1, j) = T(E1(h, n, k + 1, j)) - r * l1;
+        E1(h, n, k + 2, j) = T(E1(h, n, k + 2, j)) - r * l2;
+        E1(h, n, k + 3, j) = T(E1(h, n, k + 3, j)) - r * l3;
+      }
+    /* U's rows, each owned by one thread through the window. */
+    const int i4 = metal::min(kdu, krcol + 2 * (mbot - 1) - incol + 5);
+    for (int j = 1 + t; j <= kdu; j += nt)
+      for (int m = mbot; m >= mtop; m--) {
+        const int k = krcol + 2 * (m - 1), kms = k - incol;
+        const int i2 = metal::max(metal::max(1, ktop - incol),
+                                  kms - (krcol - incol) + 1);
+        if (j < i2 || j > i4) continue;
+        const T t1 = vt[m - 1], t2 = t1 * conj(va[m - 1]),
+                t3 = t1 * conj(vb[m - 1]);
+        const T r = T(E1(u, MS_KDU, j, kms + 1)) +
+                    va[m - 1] * T(E1(u, MS_KDU, j, kms + 2)) +
+                    vb[m - 1] * T(E1(u, MS_KDU, j, kms + 3));
+        E1(u, MS_KDU, j, kms + 1) = T(E1(u, MS_KDU, j, kms + 1)) - r * t1;
+        E1(u, MS_KDU, j, kms + 2) = T(E1(u, MS_KDU, j, kms + 2)) - r * t2;
+        E1(u, MS_KDU, j, kms + 3) = T(E1(u, MS_KDU, j, kms + 3)) - r * t3;
+      }
+  }
+  barrier();
+  /* U on the rest: Uᴴ on the window's rows to its right, U on the
+     columns of the rows above it and of Z. */
+  const int k1 = metal::max(1, ktop - incol);
+  const int nu = (kdu - metal::max(0, ndcol - kbot)) - k1 + 1;
+  if (nu <= 0) return;
+  device const T *uk = &E1(u, MS_KDU, k1, k1);
+  T x[MS_KDU];
+  const int cend = wantt ? n : kbot;
+  for (int j = jbot + 1 + t; j <= cend; j += nt) {
+    for (int p = 0; p < nu; p++) x[p] = E1(h, n, incol + k1 + p, j);
+    for (int r = 0; r < nu; r++)
+      E1(h, n, incol + k1 + r, j) =
+          ms_dot<T>(uk + r * MS_KDU, 1, (thread const T *)x, 1, nu, true);
+  }
+  const int rtop = wantt ? 1 : ktop;
+  for (int i = rtop + t; i < metal::max(ktop, incol); i += nt) {
+    for (int p = 0; p < nu; p++) x[p] = E1(h, n, i, incol + k1 + p);
+    for (int c = 0; c < nu; c++)
+      E1(h, n, i, incol + k1 + c) =
+          ms_dot<T>(uk + c * MS_KDU, 1, (thread const T *)x, 1, nu, false);
+  }
+  for (int i = 1 + t; wantz && i <= n; i += nt) {
+    for (int p = 0; p < nu; p++) x[p] = E1(z, n, i, incol + k1 + p);
+    for (int c = 0; c < nu; c++)
+      E1(z, n, i, incol + k1 + c) =
+          ms_dot<T>(uk + c * MS_KDU, 1, (thread const T *)x, 1, nu, false);
+  }
+  barrier();
+}
+
+/* Rows [r1] and [r2] of x over columns [c0, c1], and columns [c1] and
+   [c2] over rows [r0, r1], rotated by [cs] and [sn]: x' = cs x + sn y,
+   y' = cs y − sn̄ x (xROT). */
+template <class T, class S>
+static inline void rot_rows(grp g, device T *x, int ld, int r1, int r2, int c0,
+                            int c1, float cs, S sn) {
+  for (int j = c0 + g.tid; j <= c1; j += g.nthr) {
+    const T a = E1(x, ld, r1, j), b = E1(x, ld, r2, j);
+    E1(x, ld, r1, j) = cs * a + sn * b;
+    E1(x, ld, r2, j) = cs * b - conj(sn) * a;
+  }
+}
+
+template <class T, class S>
+static inline void rot_cols(grp g, device T *x, int ld, int c1, int c2, int r0,
+                            int r1, float cs, S sn) {
+  for (int i = r0 + g.tid; i <= r1; i += g.nthr) {
+    const T a = E1(x, ld, i, c1), b = E1(x, ld, i, c2);
+    E1(x, ld, i, c1) = cs * a + sn * b;
+    E1(x, ld, i, c2) = cs * b - conj(sn) * a;
+  }
+}
+
+/* (I − τ u uᵀ) from the left on rows [r, r + 2] of x over columns
+   [c0, c1], and from the right on columns [c, c + 2] over rows [r0, r1]
+   (xLARFX): the units from [t0], [dt] apart, a group's threads or one. */
+template <class P>
+static inline void refl_rows(P x, int ld, int r, int c0, int c1,
+                             thread const float *u, float tau, int t0,
+                             int dt) {
+  for (int j = c0 + t0; j <= c1; j += dt) {
+    const float s = u[0] * E1(x, ld, r, j) + u[1] * E1(x, ld, r + 1, j) +
+                    u[2] * E1(x, ld, r + 2, j);
+    for (int p = 0; p < 3; p++)
+      E1(x, ld, r + p, j) = E1(x, ld, r + p, j) - tau * u[p] * s;
+  }
+}
+
+template <class P>
+static inline void refl_cols(P x, int ld, int c, int r0, int r1,
+                             thread const float *u, float tau, int t0,
+                             int dt) {
+  for (int i = r0 + t0; i <= r1; i += dt) {
+    const float s = E1(x, ld, i, c) * u[0] + E1(x, ld, i, c + 1) * u[1] +
+                    E1(x, ld, i, c + 2) * u[2];
+    for (int p = 0; p < 3; p++)
+      E1(x, ld, i, c + p) = E1(x, ld, i, c + p) - tau * s * u[p];
+  }
+}
+
+/* X with TL X − X TR = scale B, TL of order [n1] and TR of [n2], each 1
+   or 2, by elimination with complete pivoting (xLASY2, ISGN = −1, no
+   transposes); x is 2 x 2, column-major. Whether a pivot was
+   perturbed. */
+static inline bool lasy2(int n1, int n2, thread const float *tl,
+                         thread const float *tr, thread const float *b,
+                         int ld, thread float &scale, thread float *x) {
+  const float eps = 2 * lim::eps(), smlnum = lim::tiny() / eps, sgn = -1;
+  bool info = false;
+  const int k = n1 + n1 + n2 - 2;
+#define L2(i, j) tl[(i) - 1 + ((j) - 1) * ld]
+#define R2(i, j) tr[(i) - 1 + ((j) - 1) * ld]
+#define B2(i, j) b[(i) - 1 + ((j) - 1) * ld]
+  if (k == 1) {
+    float tau1 = L2(1, 1) + sgn * R2(1, 1), bet = fabs_(tau1);
+    if (bet <= smlnum) tau1 = bet = smlnum, info = true;
+    scale = 1;
+    const float gam = fabs_(B2(1, 1));
+    if (smlnum * gam > bet) scale = 1 / gam;
+    x[0] = (B2(1, 1) * scale) / tau1;
+    return info;
+  }
+  if (k == 2 || k == 3) {
+    float tmp[4], bt[2], smin;
+    if (k == 2) {
+      smin = fmax_(eps * fmax_(fmax_(fabs_(L2(1, 1)), fabs_(R2(1, 1))),
+                               fmax_(fmax_(fabs_(R2(1, 2)), fabs_(R2(2, 1))),
+                                     fabs_(R2(2, 2)))),
+                   smlnum);
+      tmp[0] = L2(1, 1) + sgn * R2(1, 1);
+      tmp[3] = L2(1, 1) + sgn * R2(2, 2);
+      tmp[1] = sgn * R2(1, 2);
+      tmp[2] = sgn * R2(2, 1);
+      bt[0] = B2(1, 1), bt[1] = B2(1, 2);
+    } else {
+      smin = fmax_(eps * fmax_(fmax_(fabs_(R2(1, 1)), fabs_(L2(1, 1))),
+                               fmax_(fmax_(fabs_(L2(1, 2)), fabs_(L2(2, 1))),
+                                     fabs_(L2(2, 2)))),
+                   smlnum);
+      tmp[0] = L2(1, 1) + sgn * R2(1, 1);
+      tmp[3] = L2(2, 2) + sgn * R2(1, 1);
+      tmp[1] = L2(2, 1);
+      tmp[2] = L2(1, 2);
+      bt[0] = B2(1, 1), bt[1] = B2(2, 1);
+    }
+    int ip = 0;
+    for (int p = 1; p < 4; p++)
+      if (fabs_(tmp[p]) > fabs_(tmp[ip])) ip = p;
+    const int locu12[4] = {2, 3, 0, 1}, locl21[4] = {1, 0, 3, 2},
+              locu22[4] = {3, 2, 1, 0};
+    const bool xswap = ip >= 2, bswap = ip == 1 || ip == 3;
+    float u11 = tmp[ip];
+    if (fabs_(u11) <= smin) info = true, u11 = smin;
+    const float u12 = tmp[locu12[ip]], l21 = tmp[locl21[ip]] / u11;
+    float u22 = tmp[locu22[ip]] - u12 * l21;
+    if (fabs_(u22) <= smin) info = true, u22 = smin;
+    if (bswap) {
+      const float tt = bt[1];
+      bt[1] = bt[0] - l21 * tt;
+      bt[0] = tt;
+    } else
+      bt[1] = bt[1] - l21 * bt[0];
+    scale = 1;
+    if ((2 * smlnum) * fabs_(bt[1]) > fabs_(u22) ||
+        (2 * smlnum) * fabs_(bt[0]) > fabs_(u11)) {
+      scale = 0.5f / fmax_(fabs_(bt[0]), fabs_(bt[1]));
+      bt[0] *= scale, bt[1] *= scale;
+    }
+    float x2 = bt[1] / u22, x1 = bt[0] / u11 - (u12 / u11) * x2;
+    if (xswap) {
+      const float tt = x2;
+      x2 = x1;
+      x1 = tt;
+    }
+    x[0] = x1;
+    if (n1 == 1)
+      x[2] = x2;
+    else
+      x[1] = x2;
+    return info;
+  }
+  float smin = fmax_(fmax_(fabs_(R2(1, 1)), fabs_(R2(1, 2))),
+                     fmax_(fabs_(R2(2, 1)), fabs_(R2(2, 2))));
+  smin = fmax_(smin, fmax_(fmax_(fabs_(L2(1, 1)), fabs_(L2(1, 2))),
+                           fmax_(fabs_(L2(2, 1)), fabs_(L2(2, 2)))));
+  smin = fmax_(eps * smin, smlnum);
+  float a[16], bt[4], tmp[4];
+  int jpiv[4];
+#define A4(i, j) a[(i) - 1 + ((j) - 1) * 4]
+  for (int p = 0; p < 16; p++) a[p] = 0;
+  A4(1, 1) = L2(1, 1) + sgn * R2(1, 1);
+  A4(2, 2) = L2(2, 2) + sgn * R2(1, 1);
+  A4(3, 3) = L2(1, 1) + sgn * R2(2, 2);
+  A4(4, 4) = L2(2, 2) + sgn * R2(2, 2);
+  A4(1, 2) = L2(1, 2), A4(2, 1) = L2(2, 1);
+  A4(3, 4) = L2(1, 2), A4(4, 3) = L2(2, 1);
+  A4(1, 3) = sgn * R2(2, 1), A4(2, 4) = sgn * R2(2, 1);
+  A4(3, 1) = sgn * R2(1, 2), A4(4, 2) = sgn * R2(1, 2);
+  bt[0] = B2(1, 1), bt[1] = B2(2, 1), bt[2] = B2(1, 2), bt[3] = B2(2, 2);
+  for (int i = 1; i <= 3; i++) {
+    float xmax = 0;
+    int ipsv = i, jpsv = i;
+    for (int ip = i; ip <= 4; ip++)
+      for (int jp = i; jp <= 4; jp++)
+        if (fabs_(A4(ip, jp)) >= xmax) xmax = fabs_(A4(ip, jp)), ipsv = ip,
+                                       jpsv = jp;
+    if (ipsv != i) {
+      for (int c = 1; c <= 4; c++) {
+        const float tt = A4(ipsv, c);
+        A4(ipsv, c) = A4(i, c);
+        A4(i, c) = tt;
+      }
+      const float tt = bt[i - 1];
+      bt[i - 1] = bt[ipsv - 1];
+      bt[ipsv - 1] = tt;
+    }
+    if (jpsv != i)
+      for (int r = 1; r <= 4; r++) {
+        const float tt = A4(r, jpsv);
+        A4(r, jpsv) = A4(r, i);
+        A4(r, i) = tt;
+      }
+    jpiv[i - 1] = jpsv;
+    if (fabs_(A4(i, i)) < smin) info = true, A4(i, i) = smin;
+    for (int j = i + 1; j <= 4; j++) {
+      A4(j, i) = A4(j, i) / A4(i, i);
+      bt[j - 1] = bt[j - 1] - A4(j, i) * bt[i - 1];
+      for (int c = i + 1; c <= 4; c++) A4(j, c) = A4(j, c) - A4(j, i) * A4(i, c);
+    }
+  }
+  if (fabs_(A4(4, 4)) < smin) info = true, A4(4, 4) = smin;
+  scale = 1;
+  if ((8 * smlnum) * fabs_(bt[0]) > fabs_(A4(1, 1)) ||
+      (8 * smlnum) * fabs_(bt[1]) > fabs_(A4(2, 2)) ||
+      (8 * smlnum) * fabs_(bt[2]) > fabs_(A4(3, 3)) ||
+      (8 * smlnum) * fabs_(bt[3]) > fabs_(A4(4, 4))) {
+    scale = 0.125f / fmax_(fmax_(fabs_(bt[0]), fabs_(bt[1])),
+                           fmax_(fabs_(bt[2]), fabs_(bt[3])));
+    for (int p = 0; p < 4; p++) bt[p] *= scale;
+  }
+  for (int i = 1; i <= 4; i++) {
+    const int k4 = 5 - i;
+    const float tt = 1 / A4(k4, k4);
+    tmp[k4 - 1] = bt[k4 - 1] * tt;
+    for (int j = k4 + 1; j <= 4; j++)
+      tmp[k4 - 1] = tmp[k4 - 1] - (tt * A4(k4, j)) * tmp[j - 1];
+  }
+  for (int i = 1; i <= 3; i++)
+    if (jpiv[4 - i - 1] != 4 - i) {
+      const float tt = tmp[4 - i - 1];
+      tmp[4 - i - 1] = tmp[jpiv[4 - i - 1] - 1];
+      tmp[jpiv[4 - i - 1] - 1] = tt;
+    }
+  x[0] = tmp[0], x[1] = tmp[1], x[2] = tmp[2], x[3] = tmp[3];
+  return info;
+#undef A4
+#undef L2
+#undef R2
+#undef B2
+}
+
+/* A 2 x 2 diagonal block of T at (j, j) put in xLANV2's form, its
+   rotation applied to T's rows and columns past it and to Q. */
+static inline void ms_std(grp g, int n, device float *tm, device float *q,
+                          int j) {
+  barrier();
+  float a = E1(tm, n, j, j), b = E1(tm, n, j, j + 1), c = E1(tm, n, j + 1, j),
+        d = E1(tm, n, j + 1, j + 1), r1r, r1i, r2r, r2i, cs, sn;
+  lanv2(a, b, c, d, r1r, r1i, r2r, r2i, cs, sn);
+  barrier();
+  if (g.tid == 0)
+    E1(tm, n, j, j) = a, E1(tm, n, j, j + 1) = b, E1(tm, n, j + 1, j) = c,
+                 E1(tm, n, j + 1, j + 1) = d;
+  if (j + 2 <= n) rot_rows(g, tm, n, j, j + 1, j + 2, n, cs, sn);
+  rot_cols(g, tm, n, j, j + 1, 1, j - 1, cs, sn);
+  rot_cols(g, q, n, j, j + 1, 1, n, cs, sn);
+  barrier();
+}
+
+/* The adjacent diagonal blocks of T, of orders [n1] and [n2], at [j1]
+   swapped by an orthogonal similarity, accumulated into Q (xLAEXC).
+   Whether the swap was refused, T and Q then unchanged. */
+static inline bool laexc(grp g, int n, device float *tm, device float *q,
+                         int j1, int n1, int n2) {
+  const int t = g.tid, nt = g.nthr;
+  if (n1 == 0 || n2 == 0 || j1 + n1 > n) return false;
+  const int j2 = j1 + 1, j3 = j1 + 2, j4 = j1 + 3;
+  barrier();
+  if (n1 == 1 && n2 == 1) {
+    const float t11 = E1(tm, n, j1, j1), t22 = E1(tm, n, j2, j2);
+    float cs, sn, r;
+    lartg(E1(tm, n, j1, j2), t22 - t11, cs, sn, r);
+    barrier();
+    if (j3 <= n) rot_rows(g, tm, n, j1, j2, j3, n, cs, sn);
+    rot_cols(g, tm, n, j1, j2, 1, j1 - 1, cs, sn);
+    if (t == 0) E1(tm, n, j1, j1) = t22, E1(tm, n, j2, j2) = t11;
+    rot_cols(g, q, n, j1, j2, 1, n, cs, sn);
+    barrier();
+    return false;
+  }
+  const int nd = n1 + n2;
+  float d[16], x[4], scale, dnorm = 0;
+  for (int j = 1; j <= 4; j++)
+    for (int i = 1; i <= 4; i++) {
+      const float v = i <= nd && j <= nd ? E1(tm, n, j1 + i - 1, j1 + j - 1) : 0;
+      d[(i - 1) + (j - 1) * 4] = v;
+      dnorm = fmax_(dnorm, fabs_(v));
+    }
+  const float eps = 2 * lim::eps(), smlnum = lim::tiny() / eps;
+  const float thresh = fmax_(10 * eps * dnorm, smlnum);
+  x[0] = x[1] = x[2] = x[3] = 0;
+  lasy2(n1, n2, d, d + n1 + n1 * 4, d + n1 * 4, 4, scale, x);
+  const int k = n1 + n1 + n2 - 3;
+  barrier();
+  if (k == 1) {
+    float a = scale, b = x[0], c = x[2];
+    const float tau = larfg3(3, c, a, b);
+    const float u[3] = {a, b, 1};
+    const float t11 = E1(tm, n, j1, j1);
+    refl_rows((thread float *)d, 4, 1, 1, 3, u, tau, 0, 1);
+    refl_cols((thread float *)d, 4, 1, 1, 3, u, tau, 0, 1);
+    if (fmax_(fmax_(fabs_(d[2]), fabs_(d[6])), fabs_(d[10] - t11)) > thresh)
+      return true;
+    refl_rows(tm, n, j1, j1, n, u, tau, t, nt);
+    barrier();
+    refl_cols(tm, n, j1, 1, j2, u, tau, t, nt);
+    refl_cols(q, n, j1, 1, n, u, tau, t, nt);
+    barrier();
+    if (t == 0)
+      E1(tm, n, j3, j1) = 0, E1(tm, n, j3, j2) = 0, E1(tm, n, j3, j3) = t11;
+  } else if (k == 2) {
+    float a = -x[0], b = -x[1], c = scale;
+    const float tau = larfg3(3, a, b, c);
+    const float u[3] = {1, b, c};
+    const float t33 = E1(tm, n, j3, j3);
+    refl_rows((thread float *)d, 4, 1, 1, 3, u, tau, 0, 1);
+    refl_cols((thread float *)d, 4, 1, 1, 3, u, tau, 0, 1);
+    if (fmax_(fmax_(fabs_(d[1]), fabs_(d[2])), fabs_(d[0] - t33)) > thresh)
+      return true;
+    refl_cols(tm, n, j1, 1, j3, u, tau, t, nt);
+    refl_cols(q, n, j1, 1, n, u, tau, t, nt);
+    barrier();
+    refl_rows(tm, n, j1, j2, n, u, tau, t, nt);
+    barrier();
+    if (t == 0)
+      E1(tm, n, j1, j1) = t33, E1(tm, n, j2, j1) = 0, E1(tm, n, j3, j1) = 0;
+  } else {
+    float a = -x[0], b = -x[1], c = scale;
+    const float tau1 = larfg3(3, a, b, c);
+    const float u1[3] = {1, b, c};
+    const float tmp = -tau1 * (x[2] + u1[1] * x[3]);
+    float a2 = -tmp * u1[1] - x[3], b2 = -tmp * u1[2], c2 = scale;
+    const float tau2 = larfg3(3, a2, b2, c2);
+    const float u2[3] = {1, b2, c2};
+    refl_rows((thread float *)d, 4, 1, 1, 4, u1, tau1, 0, 1);
+    refl_cols((thread float *)d, 4, 1, 1, 4, u1, tau1, 0, 1);
+    refl_rows((thread float *)d, 4, 2, 1, 4, u2, tau2, 0, 1);
+    refl_cols((thread float *)d, 4, 2, 1, 4, u2, tau2, 0, 1);
+    if (fmax_(fmax_(fabs_(d[2]), fabs_(d[6])), fmax_(fabs_(d[3]), fabs_(d[7]))) >
+        thresh)
+      return true;
+    refl_rows(tm, n, j1, j1, n, u1, tau1, t, nt);
+    barrier();
+    refl_cols(tm, n, j1, 1, j4, u1, tau1, t, nt);
+    barrier();
+    refl_rows(tm, n, j2, j1, n, u2, tau2, t, nt);
+    barrier();
+    refl_cols(tm, n, j2, 1, j4, u2, tau2, t, nt);
+    refl_cols(q, n, j1, 1, n, u1, tau1, t, nt);
+    refl_cols(q, n, j2, 1, n, u2, tau2, t, nt);
+    barrier();
+    if (t == 0)
+      E1(tm, n, j3, j1) = 0, E1(tm, n, j3, j2) = 0, E1(tm, n, j4, j1) = 0,
+                   E1(tm, n, j4, j2) = 0;
+  }
+  barrier();
+  if (n2 == 2) ms_std(g, n, tm, q, j1);
+  if (n1 == 2) ms_std(g, n, tm, q, j1 + n2);
+  return false;
+}
+
+/* The diagonal block of T at [ifst] moved to [ilst] by swaps of
+   adjacent blocks, accumulated into Q (xTREXC); ifst and ilst become
+   the block's first rows. Whether a swap was refused, ilst then where
+   the block stopped. */
+static inline bool trexc(grp g, int n, device float *tm, device float *q,
+                         thread int &ifst, thread int &ilst) {
+  barrier();
+  if (n <= 1) return false;
+  if (ifst > 1 && E1(tm, n, ifst, ifst - 1) != 0) ifst--;
+  int nbf = ifst < n && E1(tm, n, ifst + 1, ifst) != 0 ? 2 : 1;
+  if (ilst > 1 && E1(tm, n, ilst, ilst - 1) != 0) ilst--;
+  const int nbl = ilst < n && E1(tm, n, ilst + 1, ilst) != 0 ? 2 : 1;
+  if (ifst == ilst) return false;
+  int here = ifst;
+  if (ifst < ilst) {
+    if (nbf == 2 && nbl == 1) ilst--;
+    if (nbf == 1 && nbl == 2) ilst++;
+    do {
+      if (nbf == 1 || nbf == 2) {
+        const int nbnext =
+            here + nbf + 1 <= n && E1(tm, n, here + nbf + 1, here + nbf) != 0
+                ? 2
+                : 1;
+        if (laexc(g, n, tm, q, here, nbf, nbnext)) {
+          ilst = here;
+          return true;
+        }
+        here += nbnext;
+        if (nbf == 2 && E1(tm, n, here + 1, here) == 0) nbf = 3;
+      } else {
+        int nbnext =
+            here + 3 <= n && E1(tm, n, here + 3, here + 2) != 0 ? 2 : 1;
+        if (laexc(g, n, tm, q, here + 1, 1, nbnext)) {
+          ilst = here;
+          return true;
+        }
+        if (nbnext == 1) {
+          laexc(g, n, tm, q, here, 1, nbnext);
+          here++;
+        } else {
+          if (E1(tm, n, here + 2, here + 1) == 0) nbnext = 1;
+          if (nbnext == 2) {
+            if (laexc(g, n, tm, q, here, 1, nbnext)) {
+              ilst = here;
+              return true;
+            }
+            here += 2;
+          } else {
+            laexc(g, n, tm, q, here, 1, 1);
+            laexc(g, n, tm, q, here + 1, 1, 1);
+            here += 2;
+          }
+        }
+      }
+    } while (here < ilst);
+  } else {
+    do {
+      if (nbf == 1 || nbf == 2) {
+        const int nbnext =
+            here >= 3 && E1(tm, n, here - 1, here - 2) != 0 ? 2 : 1;
+        if (laexc(g, n, tm, q, here - nbnext, nbnext, nbf)) {
+          ilst = here;
+          return true;
+        }
+        here -= nbnext;
+        if (nbf == 2 && E1(tm, n, here + 1, here) == 0) nbf = 3;
+      } else {
+        int nbnext = here >= 3 && E1(tm, n, here - 1, here - 2) != 0 ? 2 : 1;
+        if (laexc(g, n, tm, q, here - nbnext, nbnext, 1)) {
+          ilst = here;
+          return true;
+        }
+        if (nbnext == 1) {
+          laexc(g, n, tm, q, here, nbnext, 1);
+          here--;
+        } else {
+          if (E1(tm, n, here, here - 1) == 0) nbnext = 1;
+          if (nbnext == 2) {
+            if (laexc(g, n, tm, q, here - 1, 2, 1)) {
+              ilst = here;
+              return true;
+            }
+            here -= 2;
+          } else {
+            laexc(g, n, tm, q, here, 1, 1);
+            laexc(g, n, tm, q, here - 1, 1, 1);
+            here -= 2;
+          }
+        }
+      }
+    } while (here > ilst);
+  }
+  ilst = here;
+  return false;
+}
+
+/* c, s, r with [c s; −s̄ c] [f; g] = [r; 0], c real (xLARTG). */
+static inline void clartg(cf f, cf g, thread float &c, thread cf &s,
+                          thread cf &r) {
+  if (g == C(0, 0)) {
+    c = 1, s = C(0, 0), r = f;
+    return;
+  }
+  const float g1 = mag(g);
+  if (f == C(0, 0)) {
+    c = 0, s = conj(g) / g1, r = C(g1, 0);
+    return;
+  }
+  const float f1 = mag(f), d = hypot_(f1, g1);
+  const cf ph = f / f1;
+  c = f1 / d;
+  s = ph * conj(g) / d;
+  r = ph * d;
+}
+
+/* Complex: the diagonal element of T at [ifst] moved to [ilst] by
+   rotations of adjacent ones, accumulated into Q (xTREXC). */
+static inline bool trexc(grp g, int n, device cf *tm, device cf *q,
+                         thread int &ifst, thread int &ilst) {
+  if (n <= 1 || ifst == ilst) return false;
+  const int step = ifst < ilst ? 1 : -1;
+  const int k0 = ifst < ilst ? ifst : ifst - 1, k1 = ifst < ilst ? ilst - 1 : ilst;
+  for (int k = k0;; k += step) {
+    barrier();
+    const cf t11 = E1(tm, n, k, k), t22 = E1(tm, n, k + 1, k + 1);
+    float cs;
+    cf sn, r;
+    clartg(E1(tm, n, k, k + 1), t22 - t11, cs, sn, r);
+    barrier();
+    if (k + 2 <= n) rot_rows(g, tm, n, k, k + 1, k + 2, n, cs, sn);
+    rot_cols(g, tm, n, k, k + 1, 1, k - 1, cs, conj(sn));
+    if (g.tid == 0) E1(tm, n, k, k) = t22, E1(tm, n, k + 1, k + 1) = t11;
+    rot_cols(g, q, n, k, k + 1, 1, n, cs, conj(sn));
+    if (k == k1) break;
+  }
+  barrier();
+  return false;
+}
+
+/* xLAQR3's deflation of the window T's eigenvalues whose spike element
+   s V(1, ·) is negligible, the others moved to T's top: ns, the
+   undeflated count, from [jw]; rows below [infqr] are converged. */
+static inline int ms_deflate(grp g, int jw, device float *tw, device float *vw,
+                             float s, int infqr, float smlnum, float ulp) {
+  int ns = jw, ilst = infqr + 1;
+  while (ilst <= ns) {
+    barrier();
+    const bool bulge = ns > 1 && E1(tw, jw, ns, ns - 1) != 0;
+    if (!bulge) {
+      float foo = fabs_(E1(tw, jw, ns, ns));
+      if (foo == 0) foo = fabs_(s);
+      if (fabs_(s * E1(vw, jw, 1, ns)) <= fmax_(smlnum, ulp * foo)) {
+        ns--;
+        continue;
+      }
+      int ifst = ns;
+      trexc(g, jw, tw, vw, ifst, ilst);
+      ilst++;
+    } else {
+      float foo = fabs_(E1(tw, jw, ns, ns)) +
+                  sqrt_(fabs_(E1(tw, jw, ns, ns - 1))) *
+                      sqrt_(fabs_(E1(tw, jw, ns - 1, ns)));
+      if (foo == 0) foo = fabs_(s);
+      if (fmax_(fabs_(s * E1(vw, jw, 1, ns)), fabs_(s * E1(vw, jw, 1, ns - 1))) <=
+          fmax_(smlnum, ulp * foo)) {
+        ns -= 2;
+        continue;
+      }
+      int ifst = ns;
+      trexc(g, jw, tw, vw, ifst, ilst);
+      ilst += 2;
+    }
+  }
+  return ns;
+}
+
+static inline int ms_deflate(grp g, int jw, device cf *tw, device cf *vw, cf s,
+                             int infqr, float smlnum, float ulp) {
+  int ns = jw, ilst = infqr + 1;
+  for (int knt = infqr + 1; knt <= jw; knt++) {
+    barrier();
+    float foo = mag1(cf(E1(tw, jw, ns, ns)));
+    if (foo == 0) foo = mag1(s);
+    if (mag1(s) * mag1(cf(E1(vw, jw, 1, ns))) <= fmax_(smlnum, ulp * foo)) {
+      ns--;
+      continue;
+    }
+    int ifst = ns;
+    trexc(g, jw, tw, vw, ifst, ilst);
+    ilst++;
+  }
+  return ns;
+}
+
+/* xLAQR3's sort of T's undeflated blocks [infqr + 1, ns] by decreasing
+   magnitude: a bubble sort that a refused swap stops at the pair. */
+static inline void ms_sort(grp g, int jw, device float *tw, device float *vw,
+                           int ns, int infqr) {
+  bool sorted = false;
+  int i = ns + 1;
+  while (!sorted) {
+    sorted = true;
+    const int kend = i - 1;
+    barrier();
+    i = infqr + 1;
+    int k = i == ns || E1(tw, jw, i + 1, i) == 0 ? i + 1 : i + 2;
+    while (k <= kend) {
+      barrier();
+      const float evi =
+          k == i + 1 ? fabs_(E1(tw, jw, i, i))
+                     : fabs_(E1(tw, jw, i, i)) +
+                           sqrt_(fabs_(E1(tw, jw, i + 1, i))) *
+                               sqrt_(fabs_(E1(tw, jw, i, i + 1)));
+      const float evk =
+          k == kend || E1(tw, jw, k + 1, k) == 0
+              ? fabs_(E1(tw, jw, k, k))
+              : fabs_(E1(tw, jw, k, k)) + sqrt_(fabs_(E1(tw, jw, k + 1, k))) *
+                                              sqrt_(fabs_(E1(tw, jw, k, k + 1)));
+      if (evi >= evk)
+        i = k;
+      else {
+        sorted = false;
+        int ifst = i, ilst = k;
+        i = trexc(g, jw, tw, vw, ifst, ilst) ? k : ilst;
+      }
+      barrier();
+      k = i == kend || E1(tw, jw, i + 1, i) == 0 ? i + 1 : i + 2;
+    }
+  }
+}
+
+static inline void ms_sort(grp g, int jw, device cf *tw, device cf *vw, int ns,
+                           int infqr) {
+  for (int i = infqr + 1; i <= ns; i++) {
+    barrier();
+    int ifst = i;
+    for (int j = i + 1; j <= ns; j++)
+      if (mag1(cf(E1(tw, jw, j, j))) > mag1(cf(E1(tw, jw, ifst, ifst))))
+        ifst = j;
+    int ilst = i;
+    if (ifst != ilst) trexc(g, jw, tw, vw, ifst, ilst);
+  }
+}
+
+/* The window's eigenvalues [infqr + 1, jw] into wr and wi from [kwtop]
+   (from 1): a 2 x 2 block's by xLANV2. Thread 0 writes. */
+static inline void ms_values(grp g, int jw, device const float *tw, int kwtop,
+                             int infqr, device float *wr, device float *wi) {
+  barrier();
+  if (g.tid == 0)
+    for (int i = jw; i >= infqr + 1;) {
+      if (i == infqr + 1 || E1(tw, jw, i, i - 1) == 0) {
+        wr[kwtop + i - 2] = E1(tw, jw, i, i), wi[kwtop + i - 2] = 0;
+        i--;
+        continue;
+      }
+      float a = E1(tw, jw, i - 1, i - 1), b = E1(tw, jw, i - 1, i),
+            c = E1(tw, jw, i, i - 1), d = E1(tw, jw, i, i), r1r, r1i, r2r,
+            r2i, cs, sn;
+      lanv2(a, b, c, d, r1r, r1i, r2r, r2i, cs, sn);
+      wr[kwtop + i - 3] = r1r, wi[kwtop + i - 3] = r1i;
+      wr[kwtop + i - 2] = r2r, wi[kwtop + i - 2] = r2i;
+      i -= 2;
+    }
+  barrier();
+}
+
+static inline void ms_values(grp g, int jw, device const cf *tw, int kwtop,
+                             int infqr, device float *wr, device float *wi) {
+  barrier();
+  for (int i = infqr + 1 + g.tid; i <= jw; i += g.nthr) {
+    const cf x = E1(tw, jw, i, i);
+    wr[kwtop + i - 2] = x.re, wi[kwtop + i - 2] = x.im;
+  }
+  barrier();
+}
+
+/* An early deflation (xLAQR3) of the active block [ktop, kbot]'s last
+   [nw] rows: [ld] rows deflated, [ls] undeflated values for shifts in
+   wr and wi before them. The window's Schur form stops after [window]
+   jw² bulge positions, its unconverged rows deflating nothing. */
+template <class T>
+static inline void ms_aed(grp g, threadgroup float *sh, bool wantt, bool wantz,
+                          int n, int ktop, int kbot, int nw, device T *h,
+                          device T *z, device float *wr, device float *wi,
+                          thread const ms_ws<T> &m, int window, thread int &ls,
+                          thread int &ld) {
+  const int t = g.tid, nt = g.nthr;
+  const float ulp = 2 * lim::eps(), smlnum = lim::tiny() * (float(n) / ulp);
+  const int jw = metal::min(nw, kbot - ktop + 1), kwtop = kbot - jw + 1;
+  barrier();
+  T s = kwtop == ktop ? elt<T>(0) : T(E1(h, n, kwtop, kwtop - 1));
+  if (kbot == kwtop) {
+    const T x = E1(h, n, kwtop, kwtop);
+    ls = 1, ld = 0;
+    const bool tiny = mag1(s) <= fmax_(smlnum, ulp * mag1(x));
+    if (tiny) ls = 0, ld = 1;
+    barrier();
+    if (t == 0) {
+      wr[kwtop - 1] = re(x), wi[kwtop - 1] = im(x);
+      if (tiny && kwtop > ktop) E1(h, n, kwtop, kwtop - 1) = elt<T>(0);
+    }
+    barrier();
+    return;
+  }
+  device T *tw = m.tw, *vw = m.vw;
+  for (int p = t; p < jw * jw; p += nt) {
+    const int i = p % jw + 1, j = p / jw + 1;
+    E1(tw, jw, i, j) =
+        j >= i - 1 ? T(E1(h, n, kwtop + i - 1, kwtop + j - 1)) : elt<T>(0);
+    E1(vw, jw, i, j) = elt<T>(i == j ? 1 : 0);
+  }
+  barrier();
+  qr_state st;
+  st.phase = NX_SP_EIG_BEGIN, st.i = jw - 1, st.l = 0, st.its = 0,
+  st.kdefl = 0;
+  lahqr(g, st, true, jw, 0, jw - 1, tw, wr + kwtop - 1, wi + kwtop - 1, vw, 30,
+        1 << 30, window * jw * jw);
+  const int infqr = st.phase == NX_SP_EIG_FAILED ? st.i + 1 : 0;
+  barrier();
+  if (t == 0) {
+    for (int j = 1; j <= jw - 3; j++)
+      E1(tw, jw, j + 2, j) = E1(tw, jw, j + 3, j) = elt<T>(0);
+    if (jw > 2) E1(tw, jw, jw, jw - 2) = elt<T>(0);
+  }
+  int ns = ms_deflate(g, jw, tw, vw, s, infqr, smlnum, ulp);
+  if (ns == 0) s = elt<T>(0);
+  if (ns < jw) ms_sort(g, jw, tw, vw, ns, infqr);
+  ms_values(g, jw, tw, kwtop, infqr, wr, wi);
+  if (ns < jw || s == elt<T>(0)) {
+    if (ns > 1 && !(s == elt<T>(0))) {
+      /* The spike reflected to its first element, then T to Hessenberg
+         form again (xGEHRD), each reflector into V. */
+      device T *w1 = m.w1, *w2 = m.w2;
+      for (int i = t; i < ns; i += nt) w1[i] = conj(T(E1(vw, jw, 1, i + 1)));
+      barrier();
+      const T tau = reflector<T>(g, w1, w1 + 1, ns - 1, 1, sh);
+      if (t == 0) w1[0] = elt<T>(1);
+      for (int p = t; p < jw * jw; p += nt) {
+        const int i = p % jw + 1, j = p / jw + 1;
+        if (i >= j + 2) E1(tw, jw, i, j) = elt<T>(0);
+      }
+      barrier();
+      larf_left(g, w1, conj(tau), ns, jw, tw, jw);
+      larf_right(g, w1, tau, ns, ns, tw, jw);
+      larf_right(g, w1, tau, jw, ns, vw, jw);
+      for (int i = 1; i <= ns - 1; i++) {
+        const T ti =
+            reflector<T>(g, &E1(tw, jw, i + 1, i),
+                         &E1(tw, jw, metal::min(i + 2, jw), i), ns - i - 1, 1, sh);
+        for (int p = t; p < ns - i; p += nt)
+          w2[p] = p == 0 ? elt<T>(1) : T(E1(tw, jw, i + 1 + p, i));
+        barrier();
+        larf_right(g, w2, ti, ns, ns - i, &E1(tw, jw, 1, i + 1), jw);
+        larf_left(g, w2, conj(ti), ns - i, jw - i, &E1(tw, jw, i + 1, i + 1),
+                  jw);
+        larf_right(g, w2, ti, jw, ns - i, &E1(vw, jw, 1, i + 1), jw);
+      }
+    }
+    barrier();
+    if (t == 0 && kwtop > 1)
+      E1(h, n, kwtop, kwtop - 1) = s * conj(T(E1(vw, jw, 1, 1)));
+    for (int p = t; p < jw * jw; p += nt) {
+      const int i = p % jw + 1, j = p / jw + 1;
+      if (j >= i - 1)
+        E1(h, n, kwtop + i - 1, kwtop + j - 1) = T(E1(tw, jw, i, j));
+    }
+    barrier();
+    /* V on the rest: on the columns of the rows above the window and of
+       Z, Vᴴ on the window's rows to its right. */
+    T x[MS_NWMAX];
+    for (int i = (wantt ? 1 : ktop) + t; i < kwtop; i += nt) {
+      for (int p = 0; p < jw; p++) x[p] = E1(h, n, i, kwtop + p);
+      for (int c = 0; c < jw; c++)
+        E1(h, n, i, kwtop + c) = ms_dot<T>(&E1(vw, jw, 1, c + 1), 1,
+                                           (thread const T *)x, 1, jw, false);
+    }
+    for (int j = kbot + 1 + t; wantt && j <= n; j += nt) {
+      for (int p = 0; p < jw; p++) x[p] = E1(h, n, kwtop + p, j);
+      for (int r = 0; r < jw; r++)
+        E1(h, n, kwtop + r, j) = ms_dot<T>(&E1(vw, jw, 1, r + 1), 1,
+                                           (thread const T *)x, 1, jw, true);
+    }
+    for (int i = 1 + t; wantz && i <= n; i += nt) {
+      for (int p = 0; p < jw; p++) x[p] = E1(z, n, i, kwtop + p);
+      for (int c = 0; c < jw; c++)
+        E1(z, n, i, kwtop + c) = ms_dot<T>(&E1(vw, jw, 1, c + 1), 1,
+                                           (thread const T *)x, 1, jw, false);
+    }
+    barrier();
+  }
+  ld = jw - ns;
+  ls = ns - infqr;
+}
+
+/* xLAQR0's shifts for a sweep of [ktop, kbot] (from 1), at most [ns]
+   of them in wr and wi from [ks], which the early deflation's values
+   begin: exceptional ones every MS_KEXSH-th iteration without
+   deflation, else the deflation's, or the eigenvalues of the trailing
+   ns x ns block where too few are left. Returns the first shift; ns
+   becomes the shifts' even count. Thread 0 writes. */
+static inline int ms_shifts(grp g, int n, device float *h, device float *wr,
+                            device float *wi, device float *sc, int ktop,
+                            int kbot, int ks, thread int &ns, int ndfl) {
+  const int t = g.tid;
+  barrier();
+  if (ndfl % MS_KEXSH == 0) {
+    ks = kbot - ns + 1;
+    if (t == 0) {
+      for (int i = kbot; i >= metal::max(ks + 1, ktop + 2); i -= 2) {
+        const float ss = fabs_(E1(h, n, i, i - 1)) + fabs_(E1(h, n, i - 1, i - 2));
+        float aa = 0.75f * ss + E1(h, n, i, i), bb = ss, cc = -0.4375f * ss,
+              dd = aa, r1r, r1i, r2r, r2i, cs, sn;
+        lanv2(aa, bb, cc, dd, r1r, r1i, r2r, r2i, cs, sn);
+        wr[i - 2] = r1r, wi[i - 2] = r1i, wr[i - 1] = r2r, wi[i - 1] = r2i;
+      }
+      if (ks == ktop) {
+        wr[ks] = E1(h, n, ks + 1, ks + 1), wi[ks] = 0;
+        wr[ks - 1] = wr[ks], wi[ks - 1] = wi[ks];
+      }
+    }
+  } else {
+    if (kbot - ks + 1 <= ns / 2) {
+      ks = kbot - ns + 1;
+      const int m = ns;
+      for (int p = t; p < m * m; p += g.nthr)
+        sc[p] = E1(h, n, ks + p % m, ks + p / m);
+      barrier();
+      qr_state st;
+      st.phase = NX_SP_EIG_BEGIN, st.i = m - 1, st.l = 0, st.its = 0,
+      st.kdefl = 0;
+      lahqr(g, st, false, m, 0, m - 1, sc, wr + ks - 1, wi + ks - 1,
+            (device float *)nullptr, 30, 1 << 30);
+      ks += st.phase == NX_SP_EIG_FAILED ? st.i + 1 : 0;
+      barrier();
+      if (ks >= kbot) {
+        if (t == 0) {
+          float aa = E1(h, n, kbot - 1, kbot - 1), cc = E1(h, n, kbot, kbot - 1),
+                bb = E1(h, n, kbot - 1, kbot), dd = E1(h, n, kbot, kbot), r1r,
+                r1i, r2r, r2i, cs, sn;
+          lanv2(aa, bb, cc, dd, r1r, r1i, r2r, r2i, cs, sn);
+          wr[kbot - 2] = r1r, wi[kbot - 2] = r1i;
+          wr[kbot - 1] = r2r, wi[kbot - 1] = r2i;
+        }
+        ks = kbot - 1;
+      }
+    }
+    barrier();
+    if (t == 0) {
+      if (kbot - ks + 1 > ns) {
+        bool sorted = false;
+        for (int k = kbot; k >= ks + 1 && !sorted; k--) {
+          sorted = true;
+          for (int i = ks; i <= k - 1; i++)
+            if (fabs_(wr[i - 1]) + fabs_(wi[i - 1]) <
+                fabs_(wr[i]) + fabs_(wi[i])) {
+              sorted = false;
+              float x = wr[i - 1];
+              wr[i - 1] = wr[i], wr[i] = x;
+              x = wi[i - 1];
+              wi[i - 1] = wi[i], wi[i] = x;
+            }
+        }
+      }
+      for (int i = kbot; i >= ks + 2; i -= 2)
+        if (wi[i - 1] != -wi[i - 2]) {
+          float x = wr[i - 1];
+          wr[i - 1] = wr[i - 2], wr[i - 2] = wr[i - 3], wr[i - 3] = x;
+          x = wi[i - 1];
+          wi[i - 1] = wi[i - 2], wi[i - 2] = wi[i - 3], wi[i - 3] = x;
+        }
+    }
+  }
+  barrier();
+  if (t == 0 && kbot - ks + 1 == 2 && wi[kbot - 1] == 0) {
+    const float hb = E1(h, n, kbot, kbot);
+    if (fabs_(wr[kbot - 1] - hb) < fabs_(wr[kbot - 2] - hb))
+      wr[kbot - 2] = wr[kbot - 1];
+    else
+      wr[kbot - 1] = wr[kbot - 2];
+  }
+  ns = metal::min(ns, kbot - ks + 1);
+  ns -= ns % 2;
+  ks = kbot - ns + 1;
+  barrier();
+  /* xLAQR5's order: each pair of shifts adjacent. */
+  if (t == 0)
+    for (int i = ks; i <= ks + ns - 3; i += 2)
+      if (wi[i - 1] != -wi[i]) {
+        float x = wr[i - 1];
+        wr[i - 1] = wr[i], wr[i] = wr[i + 1], wr[i + 1] = x;
+        x = wi[i - 1];
+        wi[i - 1] = wi[i], wi[i] = wi[i + 1], wi[i + 1] = x;
+      }
+  barrier();
+  return ks;
+}
+
+static inline int ms_shifts(grp g, int n, device cf *h, device float *wr,
+                            device float *wi, device cf *sc, int ktop,
+                            int kbot, int ks, thread int &ns, int ndfl) {
+  const int t = g.tid;
+  barrier();
+  if (ndfl % MS_KEXSH == 0) {
+    ks = kbot - ns + 1;
+    if (t == 0)
+      for (int i = kbot; i >= ks + 1; i -= 2) {
+        const cf w =
+            cf(E1(h, n, i, i)) + C(0.75f * mag1(cf(E1(h, n, i, i - 1))), 0);
+        wr[i - 1] = wr[i - 2] = w.re, wi[i - 1] = wi[i - 2] = w.im;
+      }
+  } else {
+    if (kbot - ks + 1 <= ns / 2) {
+      ks = kbot - ns + 1;
+      const int m = ns;
+      for (int p = t; p < m * m; p += g.nthr)
+        sc[p] = E1(h, n, ks + p % m, ks + p / m);
+      barrier();
+      qr_state st;
+      st.phase = NX_SP_EIG_BEGIN, st.i = m - 1, st.l = 0, st.its = 0,
+      st.kdefl = 0;
+      lahqr(g, st, false, m, 0, m - 1, sc, wr + ks - 1, wi + ks - 1,
+            (device cf *)nullptr, 30, 1 << 30);
+      ks += st.phase == NX_SP_EIG_FAILED ? st.i + 1 : 0;
+      barrier();
+      if (ks >= kbot) {
+        if (t == 0) {
+          const cf a0 = E1(h, n, kbot - 1, kbot - 1), c0 = E1(h, n, kbot, kbot - 1),
+                   b0 = E1(h, n, kbot - 1, kbot), d0 = E1(h, n, kbot, kbot);
+          const float s = mag1(a0) + mag1(c0) + mag1(b0) + mag1(d0);
+          const cf aa = a0 / s, cc = c0 / s, bb = b0 / s, dd = d0 / s;
+          const cf tr2 = (aa + dd) / 2.0f;
+          const cf det = (aa - tr2) * (dd - tr2) - bb * cc;
+          const cf rt = csqrt(-det);
+          const cf w1 = (tr2 + rt) * s, w2 = (tr2 - rt) * s;
+          wr[kbot - 2] = w1.re, wi[kbot - 2] = w1.im;
+          wr[kbot - 1] = w2.re, wi[kbot - 1] = w2.im;
+        }
+        ks = kbot - 1;
+      }
+    }
+    barrier();
+    if (t == 0 && kbot - ks + 1 > ns) {
+      bool sorted = false;
+      for (int k = kbot; k >= ks + 1 && !sorted; k--) {
+        sorted = true;
+        for (int i = ks; i <= k - 1; i++)
+          if (fabs_(wr[i - 1]) + fabs_(wi[i - 1]) <
+              fabs_(wr[i]) + fabs_(wi[i])) {
+            sorted = false;
+            float x = wr[i - 1];
+            wr[i - 1] = wr[i], wr[i] = x;
+            x = wi[i - 1];
+            wi[i - 1] = wi[i], wi[i] = x;
+          }
+      }
+    }
+  }
+  barrier();
+  if (t == 0 && kbot - ks + 1 == 2) {
+    const cf hb = E1(h, n, kbot, kbot);
+    const cf w1 = C(wr[kbot - 2], wi[kbot - 2]), w2 = C(wr[kbot - 1], wi[kbot - 1]);
+    if (mag1(w2 - hb) < mag1(w1 - hb))
+      wr[kbot - 2] = wr[kbot - 1], wi[kbot - 2] = wi[kbot - 1];
+    else
+      wr[kbot - 1] = wr[kbot - 2], wi[kbot - 1] = wi[kbot - 2];
+  }
+  ns = metal::min(ns, kbot - ks + 1);
+  ns -= ns % 2;
+  ks = kbot - ns + 1;
+  barrier();
+  return ks;
+}
+
+/* The bulges' reflectors kept between windows: τ, then v's tail, a bulge
+   each, after U and the shifts' copy. */
+template <class T> static inline device T *ms_bulges(thread const ms_ws<T> &m) {
+  return m.w2 + MS_NWMAX;
+}
+
+/* A launch's allowance of links a matrix and the units' charges against
+   it: a window of MS_NSR shifts, an early deflation, a position of a
+   small block's double-shift sweep and a row of a small block's start;
+   and its caps: [q] double-shift sweeps, [epoch] windows' worth of
+   MS_NSR shifts and [aeds] early deflations. */
+struct ms_allowance {
+  long allow, win, aed, pos, row;
+  int q, epoch, aeds;
+};
+
+/* One launch of the multishift QR on matrix [ws]'s H of rows [lo, hi]
+   (from 0) past MS_NMIN, its state in the iteration's words. Each unit
+   charges [al]: a window its shifts' share of [al.win], an early
+   deflation [al.aed], a double-shift sweep of a block of MS_NMIN rows or
+   less [al.pos] a row of the block, a block's start [al.row] a row. The
+   launch stops before a unit whose charge would pass [al.allow], at its
+   caps and at a sweep's end, and runs its first unit whatever its
+   charge. A small block's limit is [itq] max(10, k) sweeps on a block of
+   order k. The limits: [lsw] sweeps, [lsw] + max(10, h) early deflations
+   and [lsh] shifts times their blocks' order. */
+template <class T>
+static inline void ms_epoch(grp g, threadgroup float *sh,
+                            thread const eig_ws<T> &ws, bool wantt, int n,
+                            int lo, int hi, int itq, ms_allowance al, long lsw,
+                            long lsh, int window) {
+  const int t = g.tid;
+  device int *st = ws.st;
+  device T *h = ws.h, *z = wantt ? ws.z : nullptr;
+  const ms_ws<T> m = ms_of(ws);
+  const int ilo = lo + 1, ihi = hi + 1;
+  const long lae = lsw + metal::max(10, hi - lo + 1);
+  const int nwmax = metal::min(MS_NWMAX, (n - 1) / 3);
+  int nsmax = metal::min(MS_NSR, (n - 3) / 6);
+  nsmax -= nsmax % 2;
+  qr_state s = state_of(st);
+  if (s.phase == NX_SP_EIG_BEGIN) {
+    eig_clear(g, h, n);
+    s.phase = NX_SP_EIG_RUN;
+    if (t == 0) {
+      st[NX_SP_EIG_MS_MODE] = NX_SP_MS_ITER;
+      st[NX_SP_EIG_MS_KBOT] = ihi;
+      st[NX_SP_EIG_MS_NDFL] = 1;
+      st[NX_SP_EIG_MS_NDEC] = -1;
+      st[NX_SP_EIG_MS_NW] = nwmax;
+      st[NX_SP_EIG_MS_SWEPT] = 0;
+      st[NX_SP_EIG_MS_AEDS] = 0;
+      st[NX_SP_EIG_MS_SHIFTED] = 0;
+      st[NX_SP_EIG_MS_SHIFTED_HI] = 0;
+    }
+    barrier();
+  }
+  int mode = st[NX_SP_EIG_MS_MODE], kbot = st[NX_SP_EIG_MS_KBOT];
+  int ndfl = st[NX_SP_EIG_MS_NDFL], ndec = st[NX_SP_EIG_MS_NDEC];
+  int nw = st[NX_SP_EIG_MS_NW], ktop = st[NX_SP_EIG_MS_KTOP];
+  int ns = st[NX_SP_EIG_MS_NS], ks = st[NX_SP_EIG_MS_KS];
+  int incol = st[NX_SP_EIG_MS_INCOL];
+  long sweeps = st[NX_SP_EIG_MS_SWEPT], done_aeds = st[NX_SP_EIG_MS_AEDS];
+  ulong shifts = ulong(uint(st[NX_SP_EIG_MS_SHIFTED])) |
+                 (ulong(uint(st[NX_SP_EIG_MS_SHIFTED_HI])) << 32);
+  int phase = s.phase, wins = 0, runs = 0, qleft = al.q;
+  long spent = 0;
+  for (;;) {
+    if (mode == NX_SP_MS_SWEEP) {
+      const long charge = (al.win * ns + MS_NSR - 1) / MS_NSR;
+      if (wins >= MS_NSR * al.epoch) break;
+      if (spent > 0 && spent + charge > al.allow) break;
+      spent += charge;
+      T vt[MS_NSR / 2], va[MS_NSR / 2], vb[MS_NSR / 2];
+      device T *bv = ms_bulges(m);
+      for (int p = 0; p < MS_NSR / 2; p++)
+        vt[p] = bv[p], va[p] = bv[MS_NSR / 2 + p], vb[p] = bv[MS_NSR + p];
+      ms_window(g, wantt, wantt, n, ktop, kbot, ns, incol, h, z, ws.wr, ws.wi,
+                ks, m.u, vt, va, vb);
+      if (t == 0)
+        for (int p = 0; p < MS_NSR / 2; p++)
+          bv[p] = vt[p], bv[MS_NSR / 2 + p] = va[p], bv[MS_NSR + p] = vb[p];
+      barrier();
+      wins += ns;
+      incol += ns;
+      if (incol > kbot - 2) {
+        /* A sweep's end ends the launch. */
+        mode = NX_SP_MS_ITER;
+        break;
+      }
+      continue;
+    }
+    if (mode == NX_SP_MS_SMALL) {
+      /* With no sweeps left, lahqr still begins the block (its start is
+         not in the saved state) and stops before its first sweep. */
+      const long sweep = long(kbot - ktop + 1) * al.pos;
+      const int its0 = s.its;
+      const int fit = int(metal::min(long(qleft), (al.allow - spent) / sweep));
+      lahqr(g, s, wantt, n, ktop - 1, kbot - 1, h, ws.wr, ws.wi, z, itq,
+            metal::max(fit, 0), -1, false);
+      const int swept = s.its - its0;
+      qleft -= metal::min(qleft, swept);
+      spent += swept * sweep;
+      if (s.phase == NX_SP_EIG_FAILED) {
+        phase = NX_SP_EIG_FAILED;
+        break;
+      }
+      if (s.phase != NX_SP_EIG_DONE) break;
+      mode = NX_SP_MS_ITER;
+      kbot = ktop - 1;
+      s.phase = NX_SP_EIG_RUN;
+      continue;
+    }
+    if (kbot < ilo) {
+      phase = NX_SP_EIG_DONE;
+      break;
+    }
+    barrier();
+    int k = kbot;
+    while (k > ilo && !(T(E1(h, n, k, k - 1)) == elt<T>(0))) k--;
+    ktop = k;
+    if (kbot - ktop + 1 <= MS_NMIN) {
+      /* A small block: the double-shift QR, its own limit. */
+      const long charge = long(kbot - ktop + 1) * al.row;
+      if (spent > 0 && spent + charge > al.allow) break;
+      spent += charge;
+      mode = NX_SP_MS_SMALL;
+      s.phase = NX_SP_EIG_BEGIN, s.i = kbot - 1, s.l = ktop - 1, s.its = 0,
+      s.kdefl = 0;
+      continue;
+    }
+    if (runs == al.aeds) break;
+    if (spent > 0 && spent + al.aed > al.allow) break;
+    spent += al.aed;
+    if (done_aeds >= lae) {
+      phase = NX_SP_EIG_FAILED;
+      break;
+    }
+    const int nh = kbot - ktop + 1, nwupbd = metal::min(nh, nwmax);
+    nw = ndfl < MS_KEXNW ? metal::min(nwupbd, MS_NWR)
+                         : metal::min(nwupbd, 2 * nw);
+    if (nw < nwmax) {
+      if (nw >= nh - 1)
+        nw = nh;
+      else {
+        const int kwtop = kbot - nw + 1;
+        if (mag1(T(E1(h, n, kwtop, kwtop - 1))) >
+            mag1(T(E1(h, n, kwtop - 1, kwtop - 2))))
+          nw++;
+      }
+    }
+    if (ndfl < MS_KEXNW)
+      ndec = -1;
+    else if (ndec >= 0 || nw >= nwupbd) {
+      ndec++;
+      if (nw - ndec < 2) ndec = 0;
+      nw -= ndec;
+    }
+    int ls, ld;
+    ms_aed(g, sh, wantt, wantt, n, ktop, kbot, nw, h, z, ws.wr, ws.wi, m,
+           window, ls, ld);
+    done_aeds++;
+    runs++;
+    kbot -= ld;
+    ks = kbot - ls + 1;
+    if (ld == 0 || (100 * ld <= nw * MS_NIBBLE &&
+                    kbot - ktop + 1 > metal::min(MS_NMIN, nwmax))) {
+      ns = metal::min(metal::min(nsmax, MS_NSR), metal::max(2, kbot - ktop));
+      ns -= ns % 2;
+      ks = ms_shifts(g, n, h, ws.wr, ws.wi, m.sc, ktop, kbot, ks, ns, ndfl);
+      if (ns >= 2 && ktop < kbot) {
+        const ulong add = ulong(ns) * ulong(kbot - ktop + 1);
+        if (sweeps >= lsw || shifts + add > ulong(lsh)) {
+          phase = NX_SP_EIG_FAILED;
+          break;
+        }
+        sweeps++;
+        shifts += add;
+        barrier();
+        if (t == 0 && ktop + 2 <= kbot) E1(h, n, ktop + 2, ktop) = elt<T>(0);
+        mode = NX_SP_MS_SWEEP;
+        incol = ktop - ns + 1;
+      }
+    }
+    ndfl = ld > 0 ? 1 : ndfl + 1;
+  }
+  barrier();
+  if (t == 0) {
+    st[NX_SP_EIG_PHASE] = phase;
+    st[NX_SP_EIG_I] = s.i;
+    st[NX_SP_EIG_L] = s.l;
+    st[NX_SP_EIG_ITS] = s.its;
+    st[NX_SP_EIG_KDEFL] = s.kdefl;
+    st[NX_SP_EIG_MS_MODE] = mode;
+    st[NX_SP_EIG_MS_KBOT] = kbot;
+    st[NX_SP_EIG_MS_NDFL] = ndfl;
+    st[NX_SP_EIG_MS_NDEC] = ndec;
+    st[NX_SP_EIG_MS_NW] = nw;
+    st[NX_SP_EIG_MS_KTOP] = ktop;
+    st[NX_SP_EIG_MS_NS] = ns;
+    st[NX_SP_EIG_MS_KS] = ks;
+    st[NX_SP_EIG_MS_INCOL] = incol;
+    st[NX_SP_EIG_MS_SWEPT] = int(sweeps);
+    st[NX_SP_EIG_MS_AEDS] = int(done_aeds);
+    st[NX_SP_EIG_MS_SHIFTED] = int(uint(shifts));
+    st[NX_SP_EIG_MS_SHIFTED_HI] = int(uint(shifts >> 32));
+  }
+  barrier();
+}
+
+/* QR: one launch's work on each matrix still iterating, its state read
+   and written back: at most [q] double-shift sweeps where balancing
+   leaves an H of MS_NMIN rows or less, [itq] max(10, h) in all; else a
+   launch of the multishift QR within [al] (ms_epoch), [ms_sweeps] (⌈m/16⌉ + 10)
+   sweeps and [ms_shifts] m (m + 186) shifts times their blocks' order in
+   all, m = max(10, h). One group a matrix. */
+template <class T>
+static inline void eig_qr(grp g, long gx, long ngx, threadgroup float *sh,
+                          device uchar *wsp, int vectors, int n, int itq, int q,
+                          ms_allowance al, int ms_sweeps, int ms_shifts,
+                          int window, ulong per, long first, long count) {
   for (long b = first + gx; b < count; b += ngx) {
     const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
     qr_state s = state_of(ws.st);
     if (s.phase == NX_SP_EIG_DONE || s.phase == NX_SP_EIG_FAILED) continue;
-    const int lo = ws.ok[2], hi = ws.ok[3];
+    const int lo = ws.ok[2], hi = ws.ok[3], h = hi - lo + 1;
+    if (h > MS_NMIN) {
+      const long m = metal::max(10, h);
+      ms_epoch(g, sh, ws, vectors != 0, n, lo, hi, itq, al,
+               long(ms_sweeps) * ((m + 15) / 16 + 10),
+               long(ms_shifts) * m * (m + 186), window);
+      continue;
+    }
     lahqr(g, s, vectors != 0, n, lo, hi, ws.h, ws.wr, ws.wi,
           vectors ? ws.z : nullptr, itq, q);
     barrier();
@@ -1600,6 +3126,15 @@ static inline void eig_finish(grp g, long gx, long ngx, device float *vo,
 }
 
 #undef KEXSH
+#undef MS_NMIN
+#undef MS_NSR
+#undef MS_NWR
+#undef MS_NWMAX
+#undef MS_KDU
+#undef MS_NIBBLE
+#undef MS_KEXNW
+#undef MS_KEXSH
+#undef E1
 
 } // namespace sp
 

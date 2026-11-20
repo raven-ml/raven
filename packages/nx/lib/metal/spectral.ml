@@ -49,10 +49,17 @@ type limits = {
 
 (* eig's multishift QR: [ms_sweeps (⌈m/16⌉ + 10)] sweeps and [ms_shifts m (m +
    186)] shifts times their blocks' order, m = max(10, h); epochs of at most
-   [epoch] windows, 0 for the library's choice, as its word passes it; and an
-   early deflation's window Schur of [j] rows stopped after [window j²] bulge
-   positions. *)
-and schur = { ms_sweeps : int; ms_shifts : int; epoch : int; window : int }
+   [epoch] windows, 0 for the library's choice, as its word passes it; an early
+   deflation's window Schur of [j] rows stopped after [window j²] bulge
+   positions; and a launch's allowance, [allowance] of the library's, 1. the
+   library's. *)
+and schur = {
+  ms_sweeps : int;
+  ms_shifts : int;
+  epoch : int;
+  window : int;
+  allowance : float;
+}
 
 (* Balancing's scaling stops after 256 passes: each scale stays within xGEBAL's
    guards, 2^±103, so a scale drifting an exponent a pass settles within 206
@@ -62,7 +69,9 @@ let passes = 256
 (* The most steps of a root of divide and conquer's secular equation (xLAED4's
    limit). *)
 let secular = 30
-let schur = { ms_sweeps = 20; ms_shifts = 11; epoch = 0; window = 2 }
+
+let schur =
+  { ms_sweeps = 20; ms_shifts = 11; epoch = 0; window = 2; allowance = 1. }
 
 let limits =
   Atomic.make { sweeps = 60; steps = max_int; qr = 30; passes; secular; schur }
@@ -77,7 +86,7 @@ let bound_iterations ~sweeps ~steps ~qr ~passes ~secular =
   Atomic.set limits { l with sweeps; steps; qr; passes; secular };
   Plan.renew ()
 
-let bound_schur ?epoch ~sweeps ~shifts ~window () =
+let bound_schur ?epoch ?(allowance = 1.) ~sweeps ~shifts ~window () =
   let check name v =
     if v < 0 then invalid_arg ("Nx_metal.bound_schur: " ^ name)
   in
@@ -90,9 +99,15 @@ let bound_schur ?epoch ~sweeps ~shifts ~window () =
     | Some e when e > 0 -> e
     | Some _ -> invalid_arg "Nx_metal.bound_schur: epoch"
   in
+  if not (allowance > 0. && allowance <= 1.) then
+    invalid_arg "Nx_metal.bound_schur: allowance";
   let l = Atomic.get limits in
   Atomic.set limits
-    { l with schur = { ms_sweeps = sweeps; ms_shifts = shifts; epoch; window } };
+    {
+      l with
+      schur =
+        { ms_sweeps = sweeps; ms_shifts = shifts; epoch; window; allowance };
+    };
   Plan.renew ()
 
 (* Formats *)
@@ -1538,9 +1553,126 @@ let eig_vectors c ~v ~wsp ~nb ~n ~per =
     ~chain:(cdiv n K.sp_half * 12 * n)
     ~bytes:(4 * nn * 8)
 
+(* The multishift QR (sp_eig.h's ms_epoch) past order 75 *)
+
+(* The most links a launch of it plans: q and its words are 32 bits in the
+   kernel. *)
+let max_links = 1 lsl 30
+
+(* The library's epoch: 16 windows, at most one a 16 rows. *)
+let ms_epoch c ~n =
+  if c.lim.schur.epoch > 0 then c.lim.schur.epoch
+  else Int.max 1 (Int.min 16 (n / 16))
+
+(* The links of an update of [terms] columns of n rows by one product, a thread
+   a row, its terms' products each a multiply-add. *)
+let ms_far c ~n ~terms = cdiv n K.sp_half * terms * ((terms * mac c.f) + 2)
+
+(* A window of a sweep of 16 shifts: 16 steps of 8 bulges, each a reflector, its
+   rows and the group's meetings, then U on the rows above the window, the
+   columns to its right and Z. *)
+let ms_window c ~n =
+  (16 * 8 * (givens_links + (4 * barrier_links) + (12 * mac c.f)))
+  + (3 * ms_far c ~n ~terms:32)
+
+(* An early deflation on 32 rows: the window's Schur form to its cap of [window]
+   32² positions, at most 32² / 2 swaps, the window's Hessenberg form again,
+   then V on the rest. *)
+let ms_aed c ~n =
+  let jw = 32 in
+  let position = givens_links + (3 * barrier_links) + (6 * mac c.f) in
+  (c.lim.schur.window * jw * jw * position)
+  + (jw * jw / 2 * (givens_links + (6 * barrier_links)))
+  + (jw * (tree_links + (6 * barrier_links) + (2 * jw * mac c.f)))
+  + (3 * ms_far c ~n ~terms:jw)
+
+(* A position of a double-shift sweep of a block of 75 rows or less: its
+   reflector, the group's meetings, its rows and columns over H and Z's rows. *)
+let ms_position c ~n ~vectors =
+  let rows = if vectors then 3 else 2 in
+  givens_links + (2 * barrier_links) + (rows * pass n ~ops:(6 * mac c.f))
+
+(* A row of a small block's start: its subdiagonal made real (complex64), its
+   row and column over H and Z. *)
+let ms_row c ~n ~vectors =
+  let rows = if vectors then 3 else 2 in
+  (3 * barrier_links) + (rows * pass n ~ops:(2 * mac c.f))
+
+(* The QR past order 75 (sp_eig.h's ms_epoch). A launch spends an allowance of
+   links on each matrix, each unit charging its worst weight: a window of 16
+   shifts [ms_window] (one of fewer its share), an early deflation [ms_aed], a
+   small block's double-shift sweep [ms_position] a row of the block, a small
+   block's start [ms_row] a row. S stops before a unit that would pass the
+   allowance, after [k] windows' worth of shifts and [a] early deflations, and
+   at a sweep's end; so where a launch ends follows values alone. A launch that
+   stops before a unit has spent more than the allowance less the largest
+   charge, so a matrix that never converges takes at most its limits' charges
+   over that, the launches the caps and the sweeps' ends stop, and the one that
+   finishes. The limits: the sweeps' shifts, at most the shifts' limit over 2 or
+   the sweeps' times n rows, with 32 more a sweep, in windows of at least 2; as
+   many early deflations as sweeps and m more; at most qr max(10, j)
+   double-shift sweeps of a block of order j <= 75, so qr 75 n positions in all;
+   and n rows of blocks' starts. *)
+let ms_qr c ~nb ~n ~vectors ~step_words =
+  let f = c.f in
+  let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
+  let shared = K.sp_half * 4 in
+  let wave = Int.min nb (resident c k shared * Plan.cores c.gpu) in
+  let bytes = (if vectors then 5 else 4) * n * n * f.t in
+  let fits links =
+    fits c k ~shared ~groups:wave
+      (busy ~threads:K.sp_half ~bytes ~chain:links wave)
+  in
+  let start = pass (n * n) ~ops:2 in
+  let window = ms_window c ~n and aed = ms_aed c ~n in
+  let position = ms_position c ~n ~vectors and row = ms_row c ~n ~vectors in
+  let largest =
+    List.fold_left Int.max window [ aed; 75 * position; 75 * row ]
+  in
+  let room = most ~fits:(fun l -> fits (start + l)) max_links in
+  if room <= largest then raise Decline;
+  let allowance =
+    let share = c.lim.schur.allowance in
+    if share >= 1. then room
+    else
+      Int.min room
+        (Int.max (2 * largest) (Float.to_int (share *. Float.of_int room)))
+  in
+  let epoch = ms_epoch c ~n in
+  let a = Int.min 16 (allowance / aed) in
+  let m = Int.max 10 n in
+  let sweeps = c.lim.schur.ms_sweeps * (cdiv m 16 + 10) in
+  let shifts = c.lim.schur.ms_shifts * m * (m + 186) in
+  let swept = Int.min (shifts / 2) (sweeps * n) + (32 * sweeps) in
+  let aeds = sweeps + m in
+  let charges =
+    cdiv (swept * window) 16
+    + (swept / 2) + (aeds * aed)
+    + (c.lim.qr * 75 * n * position)
+    + (n * row)
+  in
+  let launches =
+    cdiv charges (allowance - largest)
+    + cdiv swept (16 * epoch)
+    + cdiv aeds a + sweeps + 1
+  in
+  for _ = 1 to launches do
+    let l = step_words k in
+    set l K.sp_eig_q (Int.min c.lim.steps max_links);
+    set l K.sp_eig_epoch epoch;
+    set l K.sp_eig_aeds a;
+    set l K.sp_eig_allow allowance;
+    set l K.sp_eig_win window;
+    set l K.sp_eig_aed aed;
+    set l K.sp_eig_pos position;
+    set l K.sp_eig_row row;
+    eig_step c k l ~nb ~shared ~chain:(start + allowance) ~bytes
+  done
+
 (* w, and v where given, of the [nb] n x n matrices at [a]: one group a matrix,
-   from the load to w, the QR iteration in slices of [q] sweeps, as many as the
-   limit's 30 max(10, n) sweeps need. *)
+   from the load to w; the QR iteration in slices of [q] sweeps, as many as the
+   limit's 30 max(10, n) sweeps need, to order 75, and past it by the multishift
+   QR. *)
 let eig_run c ~a ~w ~v ~nb ~n =
   let f = c.f in
   let vectors = Option.is_some v in
@@ -1551,24 +1683,26 @@ let eig_run c ~a ~w ~v ~nb ~n =
   balance c ~a ~wsp ~nb ~n ~per ~vectors;
   hessenberg c ~wsp ~nb ~n ~per;
   if vectors then orghr c ~wsp ~nb ~n ~per;
-  (let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
-   let sweep = sweep_links c ~n ~vectors in
-   let wave = Int.min nb (resident c k 0 * Plan.cores c.gpu) in
-   let bytes = (if vectors then 5 else 4) * nn * f.t in
-   (* The estimate the launch's steps make of one wave, so that a slice that
-      fits here fits there. *)
-   let fits q =
-     fits c k ~shared:0 ~groups:wave
-       (busy ~threads:K.sp_half ~bytes ~chain:(q * sweep) wave)
-   in
-   let limit = c.lim.qr * Int.max 10 n in
-   let q = most ~fits (Int.max 1 limit) in
-   let q = Int.min q c.lim.steps in
-   for _ = 1 to Int.max 1 (cdiv limit q) do
-     let l = step_words k in
-     set l K.sp_eig_q q;
-     eig_step c k l ~nb ~shared:0 ~chain:(q * sweep) ~bytes
-   done);
+  (if n > 75 then ms_qr c ~nb ~n ~vectors ~step_words
+   else
+     let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
+     let sweep = sweep_links c ~n ~vectors in
+     let wave = Int.min nb (resident c k 0 * Plan.cores c.gpu) in
+     let bytes = (if vectors then 5 else 4) * nn * f.t in
+     (* The estimate the launch's steps make of one wave, so that a slice that
+        fits here fits there. *)
+     let fits q =
+       fits c k ~shared:0 ~groups:wave
+         (busy ~threads:K.sp_half ~bytes ~chain:(q * sweep) wave)
+     in
+     let limit = c.lim.qr * Int.max 10 n in
+     let q = most ~fits (Int.max 1 limit) in
+     let q = Int.min q c.lim.steps in
+     for _ = 1 to Int.max 1 (cdiv limit q) do
+       let l = step_words k in
+       set l K.sp_eig_q q;
+       eig_step c k l ~nb ~shared:0 ~chain:(q * sweep) ~bytes
+     done);
   (let k = pick f K.(Sp_eig_w_f32, Sp_eig_w_c64) in
    let l = eig_words c k ~a:None ~w:(Some w) ~wsp ~n ~per ~vectors in
    eig_step c k l ~nb ~shared:0

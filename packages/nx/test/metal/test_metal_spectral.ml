@@ -930,13 +930,13 @@ let limits_and_reads () =
 
 (* eig *)
 
-(* [f ()] under eig's multishift limits [~sweeps], [~shifts], [~epoch] and
-   [~window], the initial ones restored after. *)
-let schur ?(sweeps = 20) ?(shifts = 11) ?epoch ?(window = 2) f =
+(* [f ()] under eig's multishift limits [~sweeps], [~shifts], [~epoch],
+   [~allowance] and [~window], the initial ones restored after. *)
+let schur ?(sweeps = 20) ?(shifts = 11) ?epoch ?allowance ?(window = 2) f =
   Fun.protect
     ~finally:(fun () -> Nx_metal.bound_schur ~sweeps:20 ~shifts:11 ~window:2 ())
     (fun () ->
-      Nx_metal.bound_schur ?epoch ~sweeps ~shifts ~window ();
+      Nx_metal.bound_schur ?epoch ?allowance ~sweeps ~shifts ~window ();
       f ())
 
 (* A case of one matrix of order [n]. *)
@@ -1207,39 +1207,63 @@ let schur_inputs r dt =
     (256, of_class r dt 256 Dense);
   ]
 
-(* A matrix of a class and an epoch of 1 window to its order over 16. *)
-let pp_epoch ppf (m, epoch) =
-  Format.fprintf ppf "%a, epochs of %d" pp_drawn m epoch
+(* A matrix of a class; an epoch of 1 window to its order over 16, or the
+   library's; and an allowance of a launch: twice its largest step (what any
+   share below that gives), a share of the library's, or all of it. *)
+let pp_cut ppf (m, epoch, allowance) =
+  Format.fprintf ppf "%a, epochs of %s, allowance %g" pp_drawn m
+    (match epoch with Some e -> string_of_int e | None -> "the library's")
+    allowance
 
-let epoch_case =
-  Gen.with_pp pp_epoch
+let allowances = [ 1e-9; 0.05; 0.25; 1. ]
+
+let cut_case =
+  Gen.with_pp pp_cut
     (let open Gen in
      let* ((~dt:_, ~cls:_, ~n, ~seed:_) as m) = drawn (int_range 96 256) in
-     let+ epoch = int_range 1 (n / 16) in
-     (m, epoch))
+     let* e = int_range 0 (n / 16) in
+     let+ allowance = of_list ~pp:Format.pp_print_float allowances in
+     (m, (if e = 0 then None else Some e), allowance))
 
-(* An epoch of any length gives the bits of the library's: no bit follows which
-   of the group and the GPU applies a window's update to an entry. The named
-   examples take every length on a dense matrix of order 96 and a cyclic one
-   with noise of order 130. *)
-let law_eig_epoch (((~dt, ~cls, ~n, ~seed) as m), epoch) =
-  cover "one window an epoch" (epoch = 1);
-  cover "the most windows an epoch" (epoch = n / 16);
+(* An epoch of any length and any allowance give the library's bits: a launch
+   ends at its allowance, at its windows' and early deflations' caps and at a
+   sweep's end, and no bit follows where. The named examples take every epoch on
+   a dense matrix of order 96 and a cyclic one with noise of order 130, and each
+   allowance with the library's epoch; each matrix's library bits are computed
+   once. *)
+let library_bits = Hashtbl.create 8
+
+let law_eig_cut (((~dt, ~cls, ~n, ~seed) as m), epoch, allowance) =
+  cover "one window an epoch" (epoch = Some 1);
+  cover "the most windows an epoch" (epoch = Some (n / 16));
+  cover "twice the largest step a launch" (allowance < 0.01);
+  cover "a share of the library's allowance" (allowance > 0.01 && allowance < 1.);
   let b = metal () in
   let x =
     of_values dt [| n; n |] (of_class (Random.State.make [| seed |]) dt n cls)
   in
   b.around (fun () ->
-      let want = results b (Eig true) x in
-      let got = schur ~epoch (fun () -> results b (Eig true) x) in
-      same_results ~msg:(Format.asprintf "%a" pp_epoch (m, epoch)) want got)
+      let want =
+        match Hashtbl.find_opt library_bits m with
+        | Some w -> w
+        | None ->
+            let w = results b (Eig true) x in
+            Hashtbl.replace library_bits m w;
+            w
+      in
+      let got = schur ?epoch ~allowance (fun () -> results b (Eig true) x) in
+      same_results
+        ~msg:(Format.asprintf "%a" pp_cut (m, epoch, allowance))
+        want got)
 
-let epoch_examples =
+let cut_examples =
   List.concat_map
     (fun dt ->
       List.concat_map
         (fun (cls, n) ->
-          List.init (n / 16) (fun e -> ((~dt, ~cls, ~n, ~seed:23), e + 1)))
+          let m = (~dt, ~cls, ~n, ~seed:23) in
+          List.init (n / 16) (fun e -> (m, Some (e + 1), 1.))
+          @ List.map (fun a -> (m, None, a)) allowances)
         [ (Dense, 96); (Cyclic_noise, 130) ])
     floats
 
@@ -1462,8 +1486,8 @@ let eig_schur () =
       prop "orders 1 to 3 and around 75" orders_case
         (on everything law_eig_orders);
       cases "undeflatable windows" ~id:pp_dt floats test_eig_window;
-      prop "no bit follows the epoch's length" ~count:8 ~examples:epoch_examples
-        epoch_case law_eig_epoch;
+      prop "no bit follows a launch's epoch or allowance" ~count:8
+        ~examples:cut_examples cut_case law_eig_cut;
       cases "no bit follows where a launch ends" ~id:pp_dt floats test_eig_cuts;
       cases "no bit follows a matrix's place in its batch" ~id:pp_dt floats
         test_eig_batch;

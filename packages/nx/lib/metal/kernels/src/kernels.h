@@ -3363,13 +3363,18 @@ enum {
    ranges launched from the highest; qr at most [q] sweeps,
    [itq] max(10, h) in all. The multishift QR takes at most
    [ms_sweeps] (⌈m/16⌉ + 10) sweeps and [ms_shifts] m (m + 186) shifts
-   times their blocks' order, m = max(10, h), epochs of at most [epoch]
-   windows (0: the library's), and stops an early deflation's window
-   Schur of j rows after [window] j² positions. finish reads [parts], 1
+   times their blocks' order, m = max(10, h), and stops an early
+   deflation's window Schur of j rows after [window] j² positions. A
+   launch of it spends at most [allow] links a matrix, charging [win] a
+   window of 16 shifts, [aed] an early deflation, [pos] a position of a
+   double-shift sweep of a block of 75 rows or less and [row] a row of
+   such a block's start, and runs at most [epoch] windows' worth of 16
+   shifts, [aeds] early deflations and [q] double-shift sweeps. finish
+   reads [parts], 1
    at float32 and 2 at complex64. A unit is a matrix, a group a matrix;
    for in, tr, big and scale a row or column b n + j of matrix b, a
    group each; for count, colcnt, norms and vectors, a thread each. rows
-   takes 2 NX_SP_HALF words of threadgroup memory; in, big, scale and
+   takes 2 NX_SP_HALF words of threadgroup memory; in, big, scale, qr and
    iso NX_SP_HALF; hd NX_SP_HD_LDS bytes. hd's units are a matrix's at
    step 0, else its tiles of NX_SP_THREADS rows by hd_width (sp_eig.h)
    columns of the product, the tiles of rows first. */
@@ -3391,6 +3396,12 @@ enum {
   NX_SP_EIG_MS_SHIFTS,
   NX_SP_EIG_EPOCH,
   NX_SP_EIG_WINDOW,
+  NX_SP_EIG_AEDS,
+  NX_SP_EIG_ALLOW,
+  NX_SP_EIG_WIN,
+  NX_SP_EIG_AED,
+  NX_SP_EIG_POS,
+  NX_SP_EIG_ROW,
   NX_SP_EIG_STEP,
   NX_SP_EIG_FIRST,
   NX_SP_EIG_COUNT,
@@ -3415,7 +3426,29 @@ enum {
   NX_SP_EIG_BPASS,
   NX_SP_EIG_BNOCONV,
   NX_SP_EIG_TICKET,
+  NX_SP_EIG_MS_MODE,
+  NX_SP_EIG_MS_KBOT,
+  NX_SP_EIG_MS_KTOP,
+  NX_SP_EIG_MS_NDFL,
+  NX_SP_EIG_MS_NDEC,
+  NX_SP_EIG_MS_NW,
+  NX_SP_EIG_MS_NS,
+  NX_SP_EIG_MS_KS,
+  NX_SP_EIG_MS_INCOL,
+  NX_SP_EIG_MS_SWEPT,
+  NX_SP_EIG_MS_AEDS,
+  NX_SP_EIG_MS_SHIFTED,
+  NX_SP_EIG_MS_SHIFTED_HI,
   NX_SP_EIG_STATE,
+};
+
+/* The multishift QR's modes between launches: before an iteration's
+   early deflation, within a sweep, within a small block's double-shift
+   QR. */
+enum {
+  NX_SP_MS_ITER,
+  NX_SP_MS_SWEEP,
+  NX_SP_MS_SMALL,
 };
 
 /* Balancing's phases: the NaN test, the rows' isolation, waiting for the
