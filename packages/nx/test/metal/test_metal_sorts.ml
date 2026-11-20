@@ -1657,8 +1657,8 @@ let test_long_plans () =
     float32 2147483648: merges 1074 in 6 parts, 53.132 s, max 50.00 ms, 16384 MiB
     float32 2147483648 forced by merges: merges 1074 in 6 parts, 53.132 s, max 50.00 ms, 16384 MiB
     float32 2147483649 forced by merges: Nx_metal.Sort.bound_path
-    float32 64x16384 forced by radix: radix 10, 0.027 s, max 5.82 ms, 9 MiB
-    float32 1048576 forced by radix: radix 10, 0.032 s, max 5.82 ms, 9 MiB
+    float32 64x16384 forced by radix: radix 10, 0.028 s, max 6.08 ms, 9 MiB
+    float32 1048576 forced by radix: radix 10, 0.032 s, max 6.08 ms, 9 MiB
     float32 1024x1024 forced in a block: block 1, 0.009 s, max 9.15 ms, 0 MiB
     int64 16777216: merges 29, 0.893 s, max 50.00 ms, 384 MiB
     int64 64x16384: merges 5, 0.016 s, max 3.59 ms, 24 MiB
@@ -1668,13 +1668,13 @@ let test_long_plans () =
     float32 1024x1024: merges 1, 0.003 s, max 2.90 ms, 0 MiB
     float32 1048576: merges 9, 0.011 s, max 1.55 ms, 8 MiB
     float16 1048576: merges 9, 0.010 s, max 1.47 ms, 6 MiB
-    uint8 1048576: radix 4, 0.008 s, max 5.70 ms, 1 MiB
+    uint8 1048576: radix 4, 0.008 s, max 5.95 ms, 1 MiB
     complex128 64x16384: merges 5, 0.020 s, max 5.60 ms, 40 MiB
     complex128 1024x1024: merges 1, 0.006 s, max 5.69 ms, 0 MiB
     int64 1024x2048: merges 1, 0.003 s, max 2.72 ms, 0 MiB
     complex128 8388608: merges 14, 0.474 s, max 44.58 ms, 320 MiB
-    uint8 16777216: radix 5, 0.105 s, max 49.04 ms, 1 MiB
-    int4 16777216: radix 5, 0.105 s, max 48.95 ms, 1 MiB
+    uint8 16777216: radix 5, 0.107 s, max 48.72 ms, 1 MiB
+    int4 16777216: radix 5, 0.107 s, max 48.63 ms, 1 MiB
     float32 4096x4096 axis 0: merges 4, 0.194 s, max 49.98 ms, 0 MiB
     float32 16384x1024 axis 0: merges 7, 0.228 s, max 49.90 ms, 256 MiB
     float32 65536x32768 axis 0: merges 679 in 4 parts, 33.760 s, max 49.99 ms, 32768 MiB

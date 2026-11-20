@@ -83,12 +83,18 @@ let write word p = { Plan.word; slot = p.slot; write = true }
 
 (* Weights
 
-   A launch's work in float32 operations an item, and its chain in links. A
-   kernel's work weight is 1.5 times the most time an item its launches took on
-   the M1 Max, at 2^20 to 2^24 elements of random, few and equal keys, counted
-   as work at the Max's float32 rate (32 cores of 128 lanes at 1.296 GHz). The
-   M1's 7 cores take at most 4.64 times as long, so the work alone bounds the
-   M1; reads and writes are charged on top. *)
+   A launch's work in float32 operations an item, and its chain in links. The
+   radix sort's and the runs' work weights are what their bytes and chain leave
+   of their slowest launch: the least with which the estimate at the M1 Max's
+   rates (340 GB/s, 32 cores at 1.296 GHz), its bytes, work and chain, is 1.25
+   times that launch's time. Measured over 2^17 to 2^26 elements of random,
+   all-equal, four-valued, sorted and reversed keys of 2 to 16 bytes, in
+   launches of 11 groups to many waves. Launches estimated under 50 us at those
+   rates start after idle at a lower clock, within plan.ml's margin for it: they
+   took at most 4.4 times the estimate, the launch's fixed cost included, and
+   106 us. The block sort's, the select's and the numbering's weights are 1.5
+   times the most time an item they took, counted as work at the Max's rate; the
+   block sort's launches took at most 0.40 of the estimate. *)
 
 (* An element's load from x and its key, its slice's offsets aside. *)
 let w_load = 64
@@ -100,18 +106,20 @@ let w_block_rank = 1180
 let w_block_move = 155
 
 (* sort_scatter's item: its digit's rank, and each 4-byte word of it and its
-   position moved through the exchange and stored. Measured 2115 at 4 bytes,
-   2971 at 8 and 4547 at 16, each in a sort's last pass, which stores values and
-   8-byte positions. *)
-let w_scatter_rank = 540
-let w_scatter_move = 1290
+   position moved through the exchange and stored. Its slowest launch, of 35
+   groups over 2^26 random float32 keys, took 0.80 of the estimate; at 8 bytes,
+   at most 0.54. *)
+let w_scatter_rank = 585
+let w_scatter_move = 1395
 
-(* A key byte's ballots and add, in sort_hist. Measured 691 an element of 4 key
-   bytes, 927 of 8 and 1678 of 16. *)
-let w_hist = 250
+(* A key byte's ballots and add, in sort_hist. Its slowest launch, over 2^20
+   float16 keys, took 0.80 of the estimate, float32's at most 0.38, 8-byte keys'
+   0.31: a float16 key's bytes take longer than their count. *)
+let w_hist = 350
 
-(* A digit's ballots and add, in sort_count. Measured 287. *)
-let w_count = 430
+(* A digit's ballots and add, in sort_count. Its slowest launch, over 2^26
+   random float32 keys, took 0.80 of the estimate. *)
+let w_count = 175
 
 (* A select's digits against the prefix, then the digit's ballots and add, in
    sort_round; the comparison and the slot, in sort_gather. Measured 325 and
