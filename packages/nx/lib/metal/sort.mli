@@ -6,12 +6,13 @@
 (** Sorts and numberings: plans of the sort kernels (nx_metal.mli's Sorts and
     numbering).
 
-    A sort takes one of three paths by its slices' length and the elements it
-    keeps: a block sort in a group's threadgroup memory, a radix select of the
-    kept elements then their block sort, or an LSD radix sort through workspace.
-    A numbering sorts its rows a word at a time by the radix passes, then
-    numbers them. Every launch's estimate is within {!Plan.allowed}: work that
-    grows with the extents runs as launches of ranges of its units. *)
+    A sort takes one of four paths by its slices' length, the elements it keeps
+    and its estimates: a block sort in a group's threadgroup memory, a radix
+    select of the kept elements then their block sort, an LSD radix sort through
+    workspace, or a sort of runs in groups then merges of pairs of runs through
+    workspace. A numbering sorts its rows a word at a time by the radix passes,
+    then numbers them. Every launch's estimate is within {!Plan.allowed}: work
+    that grows with the extents runs as launches of ranges of its units. *)
 
 val sort :
   gpu:Plan.gpu ->
@@ -24,8 +25,8 @@ val sort :
 (** [sort ~gpu ~axis ~descending ~values ~positions x] plans the sort of [x]'s
     slices along [axis] into [values] and [positions], [gpu] as {!Loop.map}
     takes it. It is [Ok None] where no slice keeps an element, and
-    [Error Declined] where the slices sort in a block or by radix and the values
-    or positions share a byte with [x], or where one unit of every path's work
+    [Error Declined] where the values or positions share a byte with [x] and the
+    slices sort in a block or as one run, or where one unit of every path's work
     passes {!Plan.allowed}[ ()].
 
     nx.metal has checked the call: its shapes fit. *)
@@ -69,6 +70,20 @@ val bound_sorts : parts:int -> wide:int -> unit
 
     Raises [Invalid_argument] if [parts] is not in \[1; {!Kernels.sort_parts}\]
     or [wide] not in \[1; 32\]. *)
+
+(** The type for the path of a sort: the least estimate's, or a block sort, a
+    radix sort, or runs and merges. *)
+type path = Estimate | Block | Radix | Merge
+
+val bound_path : path -> unit
+(** [bound_path p] makes a sort take path [p] in place of the least estimate's:
+    [Block] and [Merge] where its slices have at most the block's length,
+    [Merge] only where they fill more than half of a run; [Radix] and [Merge]
+    past it where they keep more than a quarter of it, [Merge] only up to
+    [2{^31}] elements. It applies to calls planned after it returns. For tests.
+
+    Raises [Invalid_argument] at a call planned under it whose slices cannot
+    take [p]. *)
 
 (** The type for the plan of a sort whose slices step by more than one element:
     by the lesser estimate, read where they lie, or copied contiguous first. *)

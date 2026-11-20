@@ -1212,6 +1212,371 @@ GATHER(4)
 GATHER(8)
 GATHER(16)
 
+/* Runs and merges */
+
+/* Keys in order, a 16-byte one by its high word first. */
+static inline bool kless(uint a, uint b) { return a < b; }
+static inline bool kless(ulong a, ulong b) { return a < b; }
+static inline bool kless(u128 a, u128 b) {
+  return a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo);
+}
+static inline bool keq(uint a, uint b) { return a == b; }
+static inline bool keq(ulong a, ulong b) { return a == b; }
+static inline bool keq(u128 a, u128 b) { return a.hi == b.hi && a.lo == b.lo; }
+
+/* [c ? a : b], a 16-byte key a word at a time, so that no key is copied
+   through memory. */
+static inline uint pick(bool c, uint a, uint b) { return c ? a : b; }
+static inline ulong pick(bool c, ulong a, ulong b) { return c ? a : b; }
+static inline u128 pick(bool c, u128 a, u128 b) {
+  return u128{c ? a.lo : b.lo, c ? a.hi : b.hi};
+}
+
+/* Lane [d] apart's key. */
+static inline uint shuffle(uint v, ushort d) { return simd_shuffle_xor(v, d); }
+static inline ulong shuffle(ulong v, ushort d) {
+  return ulong(simd_shuffle_xor(uint(v), d)) |
+         ulong(simd_shuffle_xor(uint(v >> 32), d)) << 32;
+}
+static inline u128 shuffle(u128 v, ushort d) {
+  return u128{shuffle(v.lo, d), shuffle(v.hi, d)};
+}
+
+/* Whether (k, i) comes before (kp, ip). */
+template <typename T>
+static inline bool before(T k, ushort i, T kp, ushort ip) {
+  return kless(k, kp) || (keq(k, kp) && i < ip);
+}
+
+/* One step of a bitonic network over a SIMD-group's 128 items, 4 a lane,
+   item [4 lane + j] in slot j: items D apart compare, ascending within
+   blocks of K whose bit K is clear. Partners within a lane swap in its
+   registers; across lanes each keeps its own half. The (key, index) pairs
+   are distinct, so the network's order is the one stable order. */
+template <uint K, uint J, uint P, typename T>
+__attribute__((always_inline)) static inline void
+swap_in(thread T (&k)[4], thread ushort (&ix)[4], uint lane) {
+  const bool up = ((lane * 4 + J) & K) == 0;
+  const bool sw = up ? before(k[P], ix[P], k[J], ix[J])
+                     : before(k[J], ix[J], k[P], ix[P]);
+  const T kj = k[J], kp = k[P];
+  const ushort ij = ix[J], ip = ix[P];
+  k[J] = pick(sw, kp, kj);
+  k[P] = pick(sw, kj, kp);
+  ix[J] = sw ? ip : ij;
+  ix[P] = sw ? ij : ip;
+}
+
+template <uint K, uint J, uint D, typename T>
+__attribute__((always_inline)) static inline void
+swap_across(thread T (&k)[4], thread ushort (&ix)[4], uint lane) {
+  const ushort ld = D / 4;
+  const T kp = shuffle(k[J], ld);
+  const ushort ip = simd_shuffle_xor(ix[J], ld);
+  const bool up = ((lane * 4 + J) & K) == 0, low = (lane & ld) == 0;
+  const bool mine = before(k[J], ix[J], kp, ip);
+  const bool keep = low == up ? mine : !mine;
+  k[J] = pick(keep, k[J], kp);
+  ix[J] = keep ? ix[J] : ip;
+}
+
+template <uint K, uint D, typename T>
+__attribute__((always_inline)) static inline void
+bitonic_step(thread T (&k)[4], thread ushort (&ix)[4], uint lane) {
+  if (D == 1) {
+    swap_in<K, 0, 1>(k, ix, lane);
+    swap_in<K, 2, 3>(k, ix, lane);
+  } else if (D == 2) {
+    swap_in<K, 0, 2>(k, ix, lane);
+    swap_in<K, 1, 3>(k, ix, lane);
+  } else {
+    swap_across<K, 0, D>(k, ix, lane);
+    swap_across<K, 1, D>(k, ix, lane);
+    swap_across<K, 2, D>(k, ix, lane);
+    swap_across<K, 3, D>(k, ix, lane);
+  }
+}
+
+template <uint K, uint D, typename T>
+__attribute__((always_inline)) static inline void
+bitonic_merge(thread T (&k)[4], thread ushort (&ix)[4], uint lane) {
+  bitonic_step<K, D>(k, ix, lane);
+  if (D > 1) bitonic_merge<K, (D > 1 ? D / 2 : 1)>(k, ix, lane);
+}
+
+template <typename T>
+__attribute__((always_inline)) static inline void
+simd_sort(thread T (&k)[4], thread ushort (&ix)[4], uint lane) {
+  bitonic_merge<2, 1>(k, ix, lane);
+  bitonic_merge<4, 2>(k, ix, lane);
+  bitonic_merge<8, 4>(k, ix, lane);
+  bitonic_merge<16, 8>(k, ix, lane);
+  bitonic_merge<32, 16>(k, ix, lane);
+  bitonic_merge<64, 32>(k, ix, lane);
+  bitonic_merge<128, 64>(k, ix, lane);
+}
+
+/* The items of A before diagonal [d] of the merge of A's [na] and B's
+   [nb] items, A taken on equal keys: a binary search. Every count lies
+   below 2^31, so no sum wraps. */
+template <typename T, typename A, typename B>
+__attribute__((always_inline)) static inline uint
+split(A a, B b, uint na, uint nb, uint d) {
+  uint lo = d > nb ? d - nb : 0, hi = min(d, na);
+  while (lo < hi) {
+    const uint m = (lo + hi) >> 1;
+    if (kless(T(b[d - 1 - m]), T(a[m]))) hi = m;
+    else lo = m + 1;
+  }
+  return hi;
+}
+
+/* Keys of a pass buffer's elements from [at]. */
+template <typename T> struct buffer_keys {
+  constant sort_words *w;
+  device const uchar *b;
+  uint eb;
+  uint at;
+  T operator[](uint i) const {
+    T e;
+    get_el(b, eb, ulong(at + i), e);
+    return key_of(*w, e);
+  }
+};
+
+/* Puts element [e] at place [at] of its slice: in the destination buffer
+   with its 32-bit position, or under NX_SORT_FINAL in the values and
+   positions where [at] is kept. */
+template <typename T>
+static inline void put_item(constant sort_words &w, offs o, device uchar *de,
+                            device uint *dp, uint eb, uint at, T e, uint pos) {
+  if ((w.flags & NX_SORT_FINAL) == 0) {
+    put_el(de, eb, at, e);
+    dp[at] = pos;
+  } else if (at < w.keep) {
+    w.positions[o.p + long(at) * w.sp] = long(pos);
+    if ((w.flags & NX_SORT_STORE) != 0) store_el(w, o.v + long(at) * w.sv, e);
+  }
+}
+
+/* A run's slot [4 t + J], loaded into a thread's registers and held back
+   in threadgroup memory: each slot by its own statement, so that the
+   registers never go through memory. */
+template <uint J, typename T>
+__attribute__((always_inline)) static inline void
+held(thread T (&k)[4], thread ushort (&ix)[4], threadgroup const T *tk,
+     threadgroup const ushort *ti, uint t) {
+  k[J] = tk[4 * t + J];
+  ix[J] = ti[4 * t + J];
+}
+
+template <uint J, typename T>
+__attribute__((always_inline)) static inline void
+hold(thread T (&k)[4], thread ushort (&ix)[4], threadgroup T *tk,
+     threadgroup ushort *ti, uint t) {
+  tk[4 * t + J] = k[J];
+  ti[4 * t + J] = ix[J];
+}
+
+/* Output J of a thread's 4 in a merge of runs A and B of [len] items each
+   in threadgroup memory, their indices from [ti]: B's next where it is
+   less than A's, A's otherwise. A side past its end is never taken, so
+   its read clamps into the run. */
+template <uint J, typename T>
+__attribute__((always_inline)) static inline void
+take(thread T (&k)[4], thread ushort (&ix)[4], threadgroup const T *a,
+     threadgroup const T *b, threadgroup const ushort *ti, uint len,
+     thread uint &ia, thread uint &ib) {
+  const uint ca = min(ia, len - 1), cb = min(ib, len - 1);
+  const T ka = a[ca], kb = b[cb];
+  const bool tb = ib < len && (ia >= len || kless(kb, ka));
+  k[J] = pick(tb, kb, ka);
+  ix[J] = tb ? ti[len + cb] : ti[ca];
+  ib += tb ? 1 : 0;
+  ia += tb ? 0 : 1;
+}
+
+/* Sorts run [r] of slice [s], its elements [4 G r] to [4 G (r + 1)] cut
+   to n, and writes it to the destination buffer, or under NX_SORT_FINAL,
+   where the slice is one run, to the values and positions. Each slot of
+   threadgroup memory holds a key and the item's 16-bit index, slots past
+   the run holding the greatest key and indices past every real one. Each
+   thread holds 4 consecutive slots; a SIMD-group's 128 sort by a bitonic
+   network, then merges of runs of 128 up to the group's, each thread
+   finding its 4 outputs' first by binary search and taking A on equal
+   keys, which keeps the order stable. The store reads each element again
+   from x, at its index, a line the group read moments before.
+
+   Threadgroup memory: 4 G keys, then 4 G indices. */
+template <int E, uint G>
+__attribute__((always_inline)) static inline void
+run_sort(constant sort_words &w, threadgroup uchar *mem, uint g, uint t) {
+  typedef typename el<E>::T T;
+  constexpr uint R = 4 * G;
+  threadgroup T *tk = (threadgroup T *)mem;
+  threadgroup ushort *ti = (threadgroup ushort *)(tk + R);
+  const ulong u = w.first + g, s = unit_slice(w, u);
+  const uint base = uint(u - s * w.units) * R;
+  const uint v = min(R, uint(w.n) - base);
+  const offs o = slice_at(w, s);
+  for (uint i = t; i < R; i += G) {
+    T k = ones_of(zero_of(T()));
+    if (i < v) {
+      T e;
+      ulong pos;
+      first_item(w, o.x, s, base + i, e, pos);
+      k = key_of(w, e);
+    }
+    tk[i] = k;
+    ti[i] = ushort(i);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  T k[4];
+  ushort ix[4];
+  held<0>(k, ix, tk, ti, t);
+  held<1>(k, ix, tk, ti, t);
+  held<2>(k, ix, tk, ti, t);
+  held<3>(k, ix, tk, ti, t);
+  simd_sort(k, ix, t & 31);
+
+  /* Level [lg]: runs of 2^lg merge into runs of 2^(lg + 1), 2^(lg - 1)
+     threads a merged run. */
+  for (uint lg = 7; (1u << lg) < R; lg++) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    hold<0>(k, ix, tk, ti, t);
+    hold<1>(k, ix, tk, ti, t);
+    hold<2>(k, ix, tk, ti, t);
+    hold<3>(k, ix, tk, ti, t);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const uint len = 1u << lg;
+    const uint st = (t >> (lg - 1)) << (lg + 1);
+    const uint d = (t & ((len >> 1) - 1)) * 4;
+    threadgroup const T *a = tk + st, *b = a + len;
+    const uint p = split<T>(a, b, len, len, d);
+    uint ia = p, ib = d - p;
+    take<0>(k, ix, a, b, ti + st, len, ia, ib);
+    take<1>(k, ix, a, b, ti + st, len, ia, ib);
+    take<2>(k, ix, a, b, ti + st, len, ia, ib);
+    take<3>(k, ix, a, b, ti + st, len, ia, ib);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  ti[4 * t] = ix[0];
+  ti[4 * t + 1] = ix[1];
+  ti[4 * t + 2] = ix[2];
+  ti[4 * t + 3] = ix[3];
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+
+  const uint eb = ebytes(w);
+  device uchar *de = w.e1 + s * w.stride;
+  device uint *dp = (device uint *)(w.p1 + s * w.stride);
+  for (uint i = t; i < v; i += G) {
+    T e;
+    ulong pos;
+    first_item(w, o.x, s, base + ti[i], e, pos);
+    put_item(w, o, de, dp, eb, base + i, e, uint(pos));
+  }
+}
+
+#define RUN(E, G)                                                              \
+  NX_KERNEL(G)                                                                 \
+  void sort_run_##E##_##G(constant sort_words &w [[buffer(0)]],                \
+                          threadgroup uchar *mem [[threadgroup(0)]],           \
+                          uint g [[threadgroup_position_in_grid]],             \
+                          uint t [[thread_index_in_threadgroup]]) {            \
+    run_sort<E, G>(w, mem, g, t);                                              \
+  }
+RUN(4, 256)
+RUN(4, 512)
+RUN(4, 1024)
+RUN(8, 256)
+RUN(8, 512)
+RUN(16, 256)
+
+/* Merges pairs of sorted runs of 2^span elements of a slice from the
+   source buffer into runs of twice that, unit [u] of slice [s] making
+   outputs [4 G u] to [4 G (u + 1)] of the pair A, B that holds them: B
+   may be short or empty at the slice's end. Two threads find the split of
+   the group's first and last diagonals by binary search over the keys in
+   device memory; the group loads the keys between them, A's then B's;
+   each thread finds its 4 outputs' first by binary search there, taking A
+   on equal keys, and writes each output's place in the window; then the
+   group stores its outputs, each read from the source buffer, as
+   put_item does. Every index of a slice lies below 2^32: n is at most
+   2^31, so a pair's start plus its length is too.
+
+   Threadgroup memory: 4 G keys, 4 G places, two splits. */
+template <int E, uint G>
+__attribute__((always_inline)) static inline void
+merge_pass(constant sort_words &w, threadgroup uchar *mem, uint g, uint t) {
+  typedef typename el<E>::T T;
+  constexpr uint TN = 4 * G;
+  threadgroup T *tk = (threadgroup T *)mem;
+  threadgroup ushort *to = (threadgroup ushort *)(tk + TN);
+  threadgroup uint *sp = (threadgroup uint *)(to + TN);
+  const ulong u = w.first + g, s = unit_slice(w, u);
+  const uint n = uint(w.n), lg = uint(w.span), len = 1u << lg;
+  const uint o0 = uint(u - s * w.units) * TN;
+  const uint a0 = o0 >> (lg + 1) << (lg + 1);
+  const uint a1 = min(n, a0 + len), b1 = min(n, a0 + 2 * len);
+  const uint na = a1 - a0, nb = b1 - a1;
+  const uint d0 = o0 - a0, d1 = min(na + nb, d0 + TN);
+  const uint eb = ebytes(w);
+  device const uchar *se = w.e0 + s * w.stride;
+  device const uint *ps = (device const uint *)(w.p0 + s * w.stride);
+  if (t < 2) {
+    const buffer_keys<T> a = {&w, se, eb, a0}, b = {&w, se, eb, a1};
+    sp[t] = split<T>(a, b, na, nb, t == 0 ? d0 : d1);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const uint as = sp[0], ae = sp[1];
+  const uint bs = d0 - as, sa = ae - as, m = d1 - d0, sb = m - sa;
+  for (uint i = t; i < m; i += G) {
+    T e;
+    get_el(se, eb, i < sa ? a0 + as + i : a1 + bs + (i - sa), e);
+    tk[i] = key_of(w, e);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const uint d = min(m, 4 * t);
+  threadgroup const T *a = tk, *b = tk + sa;
+  const uint p = split<T>(a, b, sa, sb, d);
+  uint ia = p, ib = d - p;
+  /* A side past its end is never taken, so its read clamps into the
+     window. */
+#pragma unroll
+  for (uint j = 0; j < 4; j++) {
+    const T ka = a[min(ia, max(sa, 1u) - 1)], kb = b[min(ib, max(sb, 1u) - 1)];
+    const bool tb = ib < sb && (ia >= sa || kless(kb, ka));
+    if (4 * t + j < m) to[4 * t + j] = ushort(tb ? sa + ib : ia);
+    ib += tb ? 1 : 0;
+    ia += tb ? 0 : 1;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+
+  const bool final = (w.flags & NX_SORT_FINAL) != 0;
+  const offs o = final ? slice_at(w, s) : offs{0, 0, 0};
+  device uchar *de = w.e1 + s * w.stride;
+  device uint *dp = (device uint *)(w.p1 + s * w.stride);
+  for (uint i = t; i < m; i += G) {
+    const uint x = to[i];
+    const uint src = x < sa ? a0 + as + x : a1 + bs + (x - sa);
+    T e;
+    get_el(se, eb, src, e);
+    put_item(w, o, de, dp, eb, o0 + i, e, ps[src]);
+  }
+}
+
+#define MERGE(E, G)                                                            \
+  NX_KERNEL(G)                                                                 \
+  void sort_merge_##E(constant sort_words &w [[buffer(0)]],                    \
+                      threadgroup uchar *mem [[threadgroup(0)]],               \
+                      uint g [[threadgroup_position_in_grid]],                 \
+                      uint t [[thread_index_in_threadgroup]]) {                \
+    merge_pass<E, G>(w, mem, g, t);                                            \
+  }
+MERGE(4, 1024)
+MERGE(8, 256)
+MERGE(16, 256)
+
 /* Numbering */
 
 struct unique_words {

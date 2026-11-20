@@ -880,25 +880,33 @@
     An element's key has [k] bytes: the element's, or one where it has fewer
     than 8 bits. A sort's launches depend on its slices' length [n]:
     - A slice of at most 4096 elements, 2048 of [complex128], sorts in a group's
-      threadgroup memory: one launch.
+      threadgroup memory: one launch. One of more than 512 elements, and at most
+      2048 of 8 bytes or 1024 of 16, sorts as one run instead (below) where its
+      estimate is less that way: one launch.
     - A longer slice that keeps at most a quarter of that is selected: a launch
       zeroes the selects, a round of radix select takes a launch for each of the
       [k] key bytes and of the [p] bytes of [n - 1], a launch gathers the
       elements kept and one sorts them: [k + p + 3] launches.
-    - Any other slice sorts by radix: a launch zeroes the digit counts, one
-      counts the digits of every byte of the keys, then each byte takes a launch
-      that moves the elements, after one that counts where a slice has several
-      parts: [2 + k] or [2 + 2k] launches. A byte that every key of a slice
-      shares is skipped within its launches.
+    - Any other slice sorts by radix or by runs and merges, whichever its
+      estimate is less for, and by radix past [2{^31}] elements. By radix, a
+      launch zeroes the digit counts, one counts the digits of every byte of the
+      keys, then each byte takes a launch that moves the elements, after one
+      that counts where a slice has several parts: [2 + k] or [2 + 2k] launches.
+      A byte that every key of a slice shares is skipped within its launches. By
+      runs and merges, a launch sorts each run of [R] elements of a slice in a
+      group, [R] 4096 for elements of at most 4 bytes and 1024 for wider ones,
+      then each of [M = ⌈log2 ⌈n / R⌉⌉] launches merges pairs of runs into one:
+      [1 + M] launches.
 
     Where x's elements, of a byte or more, lie so far apart along each of its
     axes that no two share a 128-byte line, as along the first axis of every
     32nd column of a [float32] matrix, a sort copies its slices contiguous into
     workspace first, in a copy's launches, where its estimate is less that way.
     A launch whose estimate passes 50 ms runs as several, each over a range of
-    its groups, and the call then takes a submission of its own. A sort is
-    declined where it sorts in a block or by radix and its values or positions
-    share a byte with [x], as where the values are [x].
+    its groups, and the call then takes a submission of its own. A sort whose
+    values or positions share a byte with [x], as where the values are [x], is
+    declined unless it selects, or its slices are longer than a block's and at
+    most [2{^31}] elements, which it then sorts by runs and merges.
 
     A numbering of [r > 0] rows of [w > 0] columns zeroes its bit words in one
     launch, sorts the rows a column at a time from the last, each column as a
@@ -920,6 +928,10 @@
       [k >= 3]. The second lies in the positions where a sort of 32-bit
       elements, below [2{^32}] a slice, keeps every element of slices whose
       positions follow one another.
+    - runs and merges: about [count * n * (e + 4)] bytes for a buffer where
+      [M >= 1] and a second where [M >= 2]. The second lies in the positions
+      where a sort of elements of at most 4 bytes keeps every element of slices
+      whose positions follow one another and share no byte with [x].
     - numbering: about 64 bytes a row: 40 of order, numbers and first rows, 24
       of a column's sort buffers.
 

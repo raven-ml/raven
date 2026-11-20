@@ -41,6 +41,15 @@ let bound_sorts ~parts ~wide =
   Atomic.set wide_bound wide;
   Plan.renew ()
 
+type path = Estimate | Block | Radix | Merge
+
+(* A bound for tests: the way a sort takes where its slices may take it. *)
+let path_bound = Atomic.make (Estimate : path)
+
+let bound_path p =
+  Atomic.set path_bound p;
+  Plan.renew ()
+
 type outer = Estimate | Strided | Transposed
 
 (* Bounds for tests: a strided slice's plan, and the least bytes of a select's
@@ -56,6 +65,15 @@ let bound_positions p =
   if p < 1 || p > 8 then invalid_arg "Nx_metal.Sort.bound_positions";
   Atomic.set positions_bound p;
   Plan.renew ()
+
+(* The ways a sort takes: a block sort, a select then a block sort, a radix
+   sort, or runs of [4 g] elements then their merges. *)
+type way = Block_sort | Select_sort | Radix_sort | Merge_sort of int
+
+let is_path p w =
+  match (p, w) with
+  | Block, Block_sort | Radix, Radix_sort | Merge, Merge_sort _ -> true
+  | _ -> false
 
 (* A byte [at] into the buffer of slot [slot]. *)
 type place = { slot : int; at : int }
@@ -766,6 +784,158 @@ let radix c ws t ks ~reuse =
   done;
   Plan.release b mark
 
+(* Runs and merges *)
+
+(* The threads of a merge's group, by width: a slice past the cap sorts in runs
+   of four elements a thread of it. *)
+let merge_threads f = if f.width = 4 then 1024 else 256
+
+(* The threads a run's group may take, by width: those whose run of four
+   elements a thread fits the group's memory. *)
+let run_threads f =
+  match f.width with
+  | 4 -> [ 256; 512; 1024 ]
+  | 8 -> [ 256; 512 ]
+  | _ -> [ 256 ]
+
+let run_kernel f g =
+  match (f.width, g) with
+  | 4, 256 -> K.Sort_run_4_256
+  | 4, 512 -> K.Sort_run_4_512
+  | 4, _ -> K.Sort_run_4_1024
+  | 8, 256 -> K.Sort_run_8_256
+  | 8, _ -> K.Sort_run_8_512
+  | _ -> K.Sort_run_16_256
+
+let merge_kernel f =
+  match f.width with
+  | 4 -> K.Sort_merge_4
+  | 8 -> K.Sort_merge_8
+  | _ -> K.Sort_merge_16
+
+(* The threads of a run that sorts a slice of [n] elements whole: the least
+   whose run holds it, where the slice fills more than half of it. *)
+let one_run f n =
+  List.find_opt (fun g -> n > 2 * g && n <= 4 * g) (run_threads f)
+
+(* The longest slice runs and merges sort: their indices within a slice are
+   unsigned 32-bit, and a pair's start plus its length stays below 2^32 up to
+   it. *)
+let merge_most = 1 lsl 31
+
+(* sort_run's work on an element, all its levels, by width: what its bytes and
+   chain leave of its time. On the M1 Max, runs over random and all-equal keys,
+   of 2^20 and 2^24 elements and of 39 to 4096 groups, took at most 0.78 of the
+   estimate at its rates (340 GB/s, 32 cores at 1.296 GHz), at 4 and 16 bytes;
+   at 8, 0.51 with no work counted. sort_merge counts none: its bytes and chain
+   alone bound it, its launches at most 0.52 of the estimate over the same
+   data. *)
+let w_run f = match f.width with 4 -> 850 | 8 -> 0 | _ -> 3100
+let rec log2_up n = if n <= 1 then 0 else 1 + log2_up ((n + 1) / 2)
+
+(* A sort of [t] by runs of [4 g] elements, then passes that merge pairs of runs
+   until each slice is one, which takes its workspace from [b]'s where a slice
+   is longer than a run. [reuse] as [radix] takes it: every slice takes the same
+   passes, so buffer 0 may wait there wherever a slice's run is at most its
+   positions' 8n bytes. *)
+let merge c t ~g ~reuse =
+  let b = c.b and f = t.f in
+  let eb = ebytes f and r = 4 * g in
+  let passes = log2_up (ceil_div t.n r) in
+  let gm = merge_threads f in
+  let tm = 4 * gm in
+  let mark = Plan.mark b in
+  let pos_at = ceil_div (t.n * eb) 4 * 4 in
+  let stride = align8 (pos_at + (4 * t.n)) in
+  let take () =
+    let e = { slot = Plan.workspace b; at = Plan.take b (t.count * stride) } in
+    { e; p = { e with at = e.at + pos_at } }
+  in
+  let buf1 = if passes >= 1 then Some (take ()) else None in
+  let buf0 =
+    if passes < 2 then None
+    else
+      match reuse with
+      | Some p when stride <= 8 * t.n ->
+          Some { e = p; p = { p with at = p.at + pos_at } }
+      | Some _ | None -> Some (take ())
+  in
+  (* Pass [j] writes buffer [(passes - j) mod 2], so that the last merge reads
+     buffer 1. *)
+  let buf j = Option.get (if (passes - j) land 1 = 0 then buf0 else buf1) in
+  let axes =
+    match t.axes with Some a -> [ read K.sort_axes a ] | None -> []
+  in
+  let launch k ~j ~per ~lg ~shared ~cost ~reads =
+    let final = j = passes in
+    let w = words k t ~extra:(if final then K.sort_final else 0) in
+    set w K.sort_stride stride;
+    set w K.sort_units per;
+    set w K.sort_units_div (Plan.divisor per);
+    set w K.sort_span lg;
+    let src =
+      if j = 0 then []
+      else begin
+        let s = buf (j - 1) in
+        set w K.sort_e0 s.e.at;
+        set w K.sort_p0 s.p.at;
+        [ read K.sort_e0 s.e; read K.sort_p0 s.p ]
+      end
+    in
+    let dst =
+      if final then out_refs t
+      else begin
+        let d = buf j in
+        set w K.sort_e1 d.e.at;
+        set w K.sort_p1 d.p.at;
+        [ write K.sort_e1 d.e; write K.sort_p1 d.p ]
+      end
+    in
+    let refs = Array.of_list (reads @ src @ dst) in
+    units c k ~total:(t.count * per) ~shared ~cost ~words:(ranged w)
+      ~refs:(fun ~first:_ ~stop:_ -> refs)
+  in
+  let writes ~final n = if final then out_lines t n * line else n * (eb + 4) in
+
+  (* sort_run: x read twice where its elements lie a line apart, by the load and
+     by the store. *)
+  let lines = x_lines t r in
+  let reads = if lines >= r then 2 * lines else lines in
+  let rcost m =
+    {
+      Plan.bytes = m * ((reads * line) + writes ~final:(passes = 0) r);
+      lone = 0;
+      lones = 0;
+      ops = m * r * w_run f;
+      chain = (2 * Plan.read_links) + rank_links;
+    }
+  in
+  launch (run_kernel f g) ~j:0 ~per:(ceil_div t.n r) ~lg:0
+    ~shared:(r * (f.width + 2))
+    ~cost:rcost ~reads:(x_refs t);
+
+  (* sort_merge: each group's splits a binary search of log2 (2L) lines each,
+     then its outputs' elements and positions read and written. *)
+  for j = 1 to passes do
+    let lg = log2_up r + j - 1 in
+    let final = j = passes in
+    let searches = 2 * (lg + 1) in
+    let mcost m =
+      {
+        Plan.bytes = m * ((tm * (eb + 4)) + (searches * line) + writes ~final tm);
+        lone = 0;
+        lones = 0;
+        ops = 0;
+        chain = ((lg + 2) * Plan.read_links) + rank_links;
+      }
+    in
+    let per = ceil_div (if final then t.keep else t.n) tm in
+    launch (merge_kernel f) ~j ~per ~lg
+      ~shared:((tm * (f.width + 2)) + 8)
+      ~cost:mcost ~reads:axes
+  done;
+  Plan.release b mark
+
 (* The kept axes of a sort along [axis] of [x] into [values] and [positions]:
    each axis of more than one element as its extent and the three strides, an
    axis merged into the one before where all three step along both as one. *)
@@ -824,12 +994,13 @@ let transpose c (o : Operands.operand) lx axis =
   Array.iteri (fun j a -> strides.(a) <- Iarray.get packed j) order;
   (at, L.v ~strides:(Iarray.of_array strides) (L.shape lx))
 
-(* The calls [plan] finds for each of a list of whether x is copied first,
-   without those whose copy has a group past a launch's time. *)
+(* The calls [plan] finds for each of a list of choices, of whether x is copied
+   first among them, without those whose copy has a group past a launch's
+   time. *)
 let rec staged plan = function
   | [] -> []
-  | copied :: rest -> (
-      match plan copied with
+  | choice :: rest -> (
+      match plan choice with
       | Some c -> c :: staged plan rest
       | None | (exception Moves.Over_budget) -> staged plan rest)
 
@@ -846,7 +1017,36 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
   let wide = n >= 1 lsl k in
   let ks = kernels f ~wide in
   let cap = cap ks in
-  let radix_path = n > cap && keep > cap / 4 in
+  (* The ways the slices may sort: in a block, or as one run, up to the cap;
+     past it, by select where they keep at most a quarter of it, by radix or by
+     runs and merges otherwise. Where x shares a byte with the values or
+     positions, only those whose launches that store them read no x: a select's
+     last and a merge. *)
+  let ways =
+    if n <= cap then
+      Block_sort
+      :: (match one_run f n with Some g -> [ Merge_sort g ] | None -> [])
+    else if keep <= cap / 4 then [ Select_sort ]
+    else
+      Radix_sort
+      :: (if n <= merge_most then [ Merge_sort (merge_threads f) ] else [])
+  in
+  let ways =
+    match Atomic.get path_bound with
+    | Estimate -> ways
+    | p -> (
+        match List.filter (is_path p) ways with
+        | [] -> invalid_arg "Nx_metal.Sort.bound_path"
+        | ways -> ways)
+  in
+  let reads_x = function
+    | Block_sort | Radix_sort -> true
+    | Select_sort -> false
+    | Merge_sort g -> 4 * g >= n
+  in
+  let ways =
+    if shares then List.filter (fun w -> not (reads_x w)) ways else ways
+  in
   (* A copy of x's slices contiguous first: forced, or where no two elements of
      x along any axis share a line and its estimate is less. Where neighbouring
      slices share x's lines, their groups read each line about once between
@@ -865,7 +1065,7 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     | Estimate when copies && all_apart -> [ false; true ]
     | Estimate -> [ false ]
   in
-  let plan copied =
+  let plan (copied, way) =
     let c = call ~gpu in
     let b = c.b in
     let place (o : Operands.operand) =
@@ -910,23 +1110,23 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
         axes = axes_constant b kept;
       }
     in
+    (* Each slice's positions a run of n, in slice order, which no launch that
+       reads x writes where they share a byte. *)
+    let reuse () =
+      let runs =
+        count = 1
+        || match kept with [| (_, _, _, ps) |] -> ps = n | _ -> false
+      in
+      if keep = n && t.sp = 1 && runs && not shares then
+        Some { t.positions with at = 8 * t.off_p }
+      else None
+    in
     match
-      if n <= cap then block c t ks
-      else
-        let ws = Plan.workspace b in
-        if not radix_path then select c ws t ks
-        else
-          (* Each slice's positions a run of n, in slice order. *)
-          let runs =
-            count = 1
-            || match kept with [| (_, _, _, ps) |] -> ps = n | _ -> false
-          in
-          let reuse =
-            if keep = n && t.sp = 1 && runs then
-              Some { t.positions with at = 8 * t.off_p }
-            else None
-          in
-          radix c ws t ks ~reuse
+      match way with
+      | Block_sort -> block c t ks
+      | Select_sort -> select c (Plan.workspace b) t ks
+      | Radix_sort -> radix c (Plan.workspace b) t ks ~reuse:(reuse ())
+      | Merge_sort g -> merge c t ~g ~reuse:(reuse ())
     with
     | () -> Some c
     | exception Too_long -> None
@@ -934,8 +1134,10 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
   let least best c =
     match best with Some b when b.seconds <= c.seconds -> best | _ -> Some c
   in
+  let plans =
+    List.concat_map (fun c -> List.map (fun w -> (c, w)) ways) plans
+  in
   if n = 0 || keep = 0 || count = 0 then Ok None
-  else if shares && (n <= cap || radix_path) then Error A.Declined
   else
     match List.fold_left least None (staged plan plans) with
     | Some c -> finish c ~kept:true

@@ -1929,7 +1929,9 @@ enum {
    A sort's kernels come in three widths of element, [_4] for elements of
    at most 4 bytes, [_8] and [_16], so that a narrow element's registers
    and code bound no wider one's; sort_scatter's [w] variants carry 64-bit
-   positions, for slices past NX_SORT_WIDE's bound. */
+   positions, for slices past NX_SORT_WIDE's bound. sort_run_E_G sorts
+   runs of 4 G elements in a group of G threads, and sort_merge_E merges
+   pairs of runs, 4 G outputs a group of the threads its row names. */
 
 #define NX_SORT_WIDTHS(X, k)                                                   \
   X(k##_4, NX_FAMILY_SORT, NX_SORT_THREADS, NX_SORT_WORDS)                     \
@@ -1944,6 +1946,15 @@ enum {
   NX_SORT_WIDTHS(X, sort_scatter_wide)                                         \
   NX_SORT_WIDTHS(X, sort_round)                                                \
   NX_SORT_WIDTHS(X, sort_gather)                                               \
+  X(sort_run_4_256, NX_FAMILY_SORT, 256, NX_SORT_WORDS)                        \
+  X(sort_run_4_512, NX_FAMILY_SORT, 512, NX_SORT_WORDS)                        \
+  X(sort_run_4_1024, NX_FAMILY_SORT, 1024, NX_SORT_WORDS)                      \
+  X(sort_run_8_256, NX_FAMILY_SORT, 256, NX_SORT_WORDS)                        \
+  X(sort_run_8_512, NX_FAMILY_SORT, 512, NX_SORT_WORDS)                        \
+  X(sort_run_16_256, NX_FAMILY_SORT, 256, NX_SORT_WORDS)                       \
+  X(sort_merge_4, NX_FAMILY_SORT, 1024, NX_SORT_WORDS)                         \
+  X(sort_merge_8, NX_FAMILY_SORT, 256, NX_SORT_WORDS)                          \
+  X(sort_merge_16, NX_FAMILY_SORT, 256, NX_SORT_WORDS)                         \
   X(unique_count, NX_FAMILY_SORT, NX_SORT_THREADS, NX_UNIQUE_WORDS)            \
   X(unique_heads, NX_FAMILY_SORT, NX_SORT_THREADS, NX_UNIQUE_WORDS)            \
   X(unique_rank, NX_FAMILY_SORT, NX_SORT_THREADS, NX_UNIQUE_WORDS)             \
@@ -1991,13 +2002,15 @@ enum {
 /* A sort's flags: it stores the values; its first pass reads x through
    [order]; sort_block sorts each slice's candidates; its slices' counts
    and places take 64 bits, and its passes' positions; its slices'
-   offsets take 64-bit divisions. */
+   offsets take 64-bit divisions; a run or merge launch writes the values
+   and positions. */
 enum {
   NX_SORT_STORE = 1,
   NX_SORT_ORDERED = 2,
   NX_SORT_CANDIDATES = 4,
   NX_SORT_WIDE = 8,
   NX_SORT_HUGE = 16,
+  NX_SORT_FINAL = 32,
 };
 
 /* A kept axis of a sort's slices, NX_SORT_AXIS_WORDS words: its extent,
@@ -2016,26 +2029,25 @@ enum {
    [axes] holds them. */
 enum { NX_SORT_HOLDS = 8 };
 
-/* A sort's parameters, one form for every sort kernel. Buffers: x; the
-   values (under NX_SORT_STORE) and positions; the tickets; a slice's
-   bins, or its select; each slice's passes ([meta]); each part's counts,
-   then places; the passes' buffers, each slice's elements then its
-   positions, [stride] bytes a slice from the buffer's [e] word; a
-   select's candidates, elements and positions apart; x's order (under
-   NX_SORT_ORDERED); the kept axes past NX_SORT_HOLDS. Then the elements
-   a slice keeps, the flags, the pass (a key byte, or a select's round),
-   the launch's units from [first] to [end] - 1, a slice's [units] and
-   their divisor, a slice's tiles, a part's [span] of tiles, a pass
-   buffer's bytes a slice, the slices a
-   block's group takes, the bytes of a select's positions, the bit [carry]
-   past which a wide bin's low word carries into its high one, and the
-   bits before a sub-byte values' buffer's first byte in its 32-bit word.
-   Then the key's format: its kind, its element's bits, its bytes, the
-   magnitude past which a float is NaN, the key's mask, the bits a key
-   flips where its sign is clear and where it is set, and the bits a
-   descending sort flips, low and high. Then the slices: [n] elements
-   each and n's divisor, [count] of them, the steps of x, the values and
-   the positions along the axis, the offsets of their first elements, and
+/* A sort's parameters, one form for every sort kernel. Buffers: x; the values
+   (under NX_SORT_STORE) and positions; the tickets; a slice's bins, or its
+   select; each slice's passes ([meta]); each part's counts, then places; the
+   passes' buffers, each slice's elements then its positions, [stride] bytes a
+   slice from the buffer's [e] word, a run or merge reading buffer 0 and writing
+   buffer 1; a select's candidates, elements and positions apart; x's order
+   (under NX_SORT_ORDERED); the kept axes past NX_SORT_HOLDS. Then the elements
+   a slice keeps, the flags, the pass (a key byte, or a select's round), the
+   launch's units from [first] to [end] - 1, a slice's [units] and their
+   divisor, a slice's tiles, a part's [span] of tiles or the log2 of a merge's
+   input runs' length, a pass buffer's bytes a slice, the slices a block's group
+   takes, the bytes of a select's positions, the bit [carry] past which a wide
+   bin's low word carries into its high one, and the bits before a sub-byte
+   values' buffer's first byte in its 32-bit word. Then the key's format: its
+   kind, its element's bits, its bytes, the magnitude past which a float is NaN,
+   the key's mask, the bits a key flips where its sign is clear and where it is
+   set, and the bits a descending sort flips, low and high. Then the slices: [n]
+   elements each and n's divisor, [count] of them, the steps of x, the values
+   and the positions along the axis, the offsets of their first elements, and
    the [kept] axes, held from [held]. */
 enum {
   NX_SORT_X,

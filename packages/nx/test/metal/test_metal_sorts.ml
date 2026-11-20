@@ -85,7 +85,18 @@ let drawn st (type v s) (dt : (v, s) D.t) d layout =
 
 (* Sorts *)
 
-type path = Block | Select | Radix
+type path = Block | Select | Radix | Merge
+
+let pp_path ppf p =
+  Format.pp_print_string ppf
+    (match p with
+    | Block -> "block"
+    | Select -> "select"
+    | Radix -> "radix"
+    | Merge -> "runs and merges")
+
+let path_t = Testable.make ~pp:pp_path ~equal:( = )
+let by_estimate : Nx_metal.Sort.path = Estimate
 
 type case = {
   dt : D.any;
@@ -101,6 +112,7 @@ type case = {
   budget : float option;  (** A multiple of the call's least budget. *)
   fresh : bool;
   plan : Nx_metal.Sort.outer;  (** A strided slice's plan. *)
+  force : Nx_metal.Sort.path;  (** The path, or the estimate's. *)
   positions : int;  (** The least bytes of a select's positions. *)
   seed : int;
 }
@@ -108,7 +120,7 @@ type case = {
 let pp_case ppf c =
   Format.fprintf ppf
     "sort%s along %s of %a, %d slices of %d keeping %d%s, %a; parts %d, wide \
-     %d, positions of %d bytes or more, %s%s%s"
+     %d, positions of %d bytes or more, %s%s%s%s"
     (if c.descending then " descending" else "")
     (if c.outer then "the first axis" else "the last axis")
     pp_any c.dt
@@ -124,6 +136,11 @@ let pp_case ppf c =
     | None -> ""
     | Some m -> Printf.sprintf ", launches of %g its least budget" m)
     (if c.fresh then ", buffers of its own" else "")
+    (match c.force with
+    | Nx_metal.Sort.Estimate -> ""
+    | Block -> ", forced in a block"
+    | Radix -> ", forced by radix"
+    | Merge -> ", forced by runs and merges")
 
 let shape c =
   if c.outer then Array.append [| c.n |] c.slices
@@ -146,12 +163,57 @@ let x_layout c =
 (* nx_metal.mli's block length: 4096 elements, 2048 of 16 bytes. *)
 let cap (D.Any dt) = if D.bits dt = 128 then 2048 else 4096
 
-let path c =
-  if c.n <= cap c.dt then Block
-  else if c.keep <= cap c.dt / 4 then Select
-  else Radix
+(* nx_metal.mli's run: 4096 elements of at most 4 bytes, 1024 of wider ones; and
+   the longest slice that sorts as one run. *)
+let run_length (D.Any dt) = if D.bits dt <= 32 then 4096 else 1024
+
+let one_run_most (D.Any dt) =
+  if D.bits dt <= 32 then 4096 else if D.bits dt = 64 then 2048 else 1024
+
+let one_run c = c.n > 512 && c.n <= one_run_most c.dt
+
+(* The paths nx_metal.mli lets [c]'s slices take. *)
+let ways c =
+  let cap = cap c.dt in
+  if c.n <= cap then Block :: (if one_run c then [ Merge ] else [])
+  else if c.keep <= cap / 4 then [ Select ]
+  else Radix :: (if c.n <= 1 lsl 31 then [ Merge ] else [])
+
+(* The path [c] takes by its bound, where it is one [c] may take. *)
+let forced c =
+  match c.force with
+  | Nx_metal.Sort.Estimate -> None
+  | Block -> Some Block
+  | Radix -> Some Radix
+  | Merge -> Some Merge
+
+(* The path a sort's launches took. *)
+let taken launches =
+  let has prefix =
+    List.exists
+      (fun (l : Plan.traced) -> String.starts_with ~prefix (K.name l.kernel))
+      launches
+  in
+  if has "sort_run" then Merge
+  else if has "sort_scatter" then Radix
+  else if has "sort_round" then Select
+  else Block
+
+(* The merge passes of a slice of [n] past one run. *)
+let merges c =
+  let runs = (c.n + run_length c.dt - 1) / run_length c.dt in
+  let rec go m = if 1 lsl m >= runs then m else go (m + 1) in
+  if c.n <= cap c.dt then 0 else go 0
+
+let check_path c p =
+  match forced c with
+  | Some f -> equal ~msg:"the forced path" path_t f p
+  | None ->
+      equal ~msg:"a path nx_metal.mli allows" (list path_t) [ p ]
+        (List.filter (( = ) p) (ways c))
 
 let key_bytes (D.Any dt) = Int.max 1 (D.bits dt / 8)
+let bits (D.Any dt) = D.bits dt
 
 (* The bytes of [n - 1]. *)
 let position_bytes n =
@@ -199,6 +261,7 @@ let with_bounds c f =
     Nx_metal.bound_sorts ~parts:256 ~wide:32;
     Nx_metal.Sort.bound_outer Estimate;
     Nx_metal.Sort.bound_positions 1;
+    Nx_metal.Sort.bound_path Estimate;
     Plan.bound_budget Plan.budget;
     let mib = 1024 * 1024 in
     Nx_metal.bound_fresh ~workspace:(64 * mib) ~tickets:(4 * mib)
@@ -207,6 +270,7 @@ let with_bounds c f =
       Nx_metal.bound_sorts ~parts:c.parts ~wide:c.wide;
       Nx_metal.Sort.bound_outer c.plan;
       Nx_metal.Sort.bound_positions c.positions;
+      Nx_metal.Sort.bound_path c.force;
       Option.iter
         (fun m ->
           Plan.bound_budget (Float.min Plan.budget (m *. least_budget c)))
@@ -282,8 +346,9 @@ let strided c =
 
 (* nx_metal.mli's launches of each path, unsplit, after a copy's where x is
    copied: one block; [k + p + 3] to select, [p] the positions' bytes; [2 + k]
-   or [2 + 2k] by radix, the [k] counts where a slice has several parts. *)
-let check_launches c launches =
+   or [2 + 2k] by radix, the [k] counts where a slice has several parts; [1 + M]
+   by runs and merges. *)
+let check_launches c p launches =
   let k = key_bytes c.dt in
   let copies = kernel_count "copy" launches in
   let total = List.length launches - copies in
@@ -295,8 +360,14 @@ let check_launches c launches =
   | Transposed -> equal ~msg:"slices copied" bool (strided c) (copies > 0));
   let copied = List.filteri (fun i _ -> i < copies) launches in
   equal ~msg:"copies first" int copies (kernel_count "copy" copied);
-  match path c with
+  match p with
   | Block -> equal ~msg:"block launches" int 1 total
+  | Merge ->
+      let names =
+        String.concat " "
+          (List.map (fun (l : Plan.traced) -> K.name l.kernel) launches)
+      in
+      equal ~msg:("runs and merges launches: " ^ names) int (1 + merges c) total
   | Select ->
       let p = Int.max c.positions (position_bytes c.n) in
       equal ~msg:"select launches" int (k + p + 3) total
@@ -308,10 +379,18 @@ let check_launches c launches =
       equal ~msg:"radix launches" int (2 + k + counts) total
 
 let law_sorts c =
-  let p = path c in
+  let got, want, launches =
+    match sorts c with Some r -> r | None -> fail "a sort declined"
+  in
+  let p = taken launches in
+  check_path c p;
   cover "block" (p = Block);
   cover "select" (p = Select);
   cover "radix" (p = Radix);
+  cover "runs and merges" (p = Merge);
+  cover "forced in a block" (c.force = Block);
+  cover "forced by radix" (c.force = Radix);
+  cover "forced by runs and merges" (c.force = Merge);
   cover "slices of a cap" (c.n = cap c.dt);
   cover "slices of a cap and one" (c.n = cap c.dt + 1);
   cover "several slices a block group"
@@ -328,24 +407,14 @@ let law_sorts c =
   cover "8-byte positions" (p = Select && c.positions = 8);
   cover "slices apart" (c.steps > 1);
   cover "complex128" (c.dt = D.Any D.Complex128);
-  cover "64-bit keys by radix"
-    (p = Radix
-    &&
-    let (D.Any dt) = c.dt in
-    D.bits dt = 64);
-  cover "sub-byte by radix"
-    (p = Radix
-    &&
-    let (D.Any dt) = c.dt in
-    D.bits dt < 8);
-  cover "64-bit positions and carries" (p <> Block && c.n >= 1 lsl c.wide);
-  cover "every key equal" (c.draw = Equal && p <> Block);
-  cover "four keys" (c.draw = Few && p <> Block);
-  match sorts c with
-  | None -> ()
-  | Some (got, want, launches) ->
-      agree (got, want);
-      if c.budget = None && not c.fresh then check_launches c launches
+  cover "64-bit keys by radix" (p = Radix && bits c.dt = 64);
+  cover "sub-byte by radix" (p = Radix && bits c.dt < 8);
+  cover "64-bit positions and carries"
+    ((p = Select || p = Radix) && c.n >= 1 lsl c.wide);
+  cover "every key equal" (c.draw = Equal && p = Radix);
+  cover "four keys" (c.draw = Few && p = Radix);
+  agree (got, want);
+  if c.budget = None && not c.fresh then check_launches c p launches
 
 (* Every dtype, at slice lengths about each path's edges. *)
 let case_gen =
@@ -421,6 +490,20 @@ let case_gen =
   let* positions =
     frequency [ (3, constant 1); (2, constant 8); (1, int_range 2 7) ]
   in
+  let* force =
+    match p with
+    | 0 ->
+        frequency
+          [ (3, constant by_estimate); (1, constant Nx_metal.Sort.Block) ]
+    | 1 -> constant by_estimate
+    | _ ->
+        frequency
+          [
+            (2, constant by_estimate);
+            (1, constant Nx_metal.Sort.Radix);
+            (1, constant Nx_metal.Sort.Merge);
+          ]
+  in
   let+ seed = nat in
   {
     dt;
@@ -436,6 +519,7 @@ let case_gen =
     budget = None;
     fresh = false;
     plan;
+    force;
     positions;
     seed;
   }
@@ -446,7 +530,8 @@ let cases = Gen.with_pp pp_case case_gen
    keys unless stated. *)
 let example ?(dt = D.Any D.Float32) ?(slices = [||]) ?(outer = false)
     ?(steps = 1) ?keep ?(descending = false) ?(draw = Random) ?(parts = 256)
-    ?(wide = 32) ?(plan = Nx_metal.Sort.Estimate) ?(positions = 1) n =
+    ?(wide = 32) ?(plan = Nx_metal.Sort.Estimate) ?(force = by_estimate)
+    ?(positions = 1) n =
   let keep = Option.value keep ~default:n in
   {
     dt;
@@ -462,6 +547,7 @@ let example ?(dt = D.Any D.Float32) ?(slices = [||]) ?(outer = false)
     budget = None;
     fresh = false;
     plan;
+    force;
     positions;
     seed = n + Array.length slices;
   }
@@ -476,14 +562,17 @@ let examples =
     example ~slices:[| 2 |] cap;
     example ~dt:(D.Any D.Complex128) ~slices:[| 2 |] ~descending:true 2048;
     example ~slices:[| 32 |] ~outer:true ~plan:Transposed 300;
-    example ~slices:[| 32 |] ~outer:true ~plan:Transposed (cap + 1);
+    example ~slices:[| 32 |] ~outer:true ~plan:Transposed ~force:Radix (cap + 1);
     example ~slices:[| 32 |] ~outer:true ~plan:Strided 300;
     example ~keep:(cap / 4) ~positions:8 ~draw:Equal (cap + 1);
-    example ~keep:((cap / 4) + 1) ~draw:Few (3 * cap);
-    example ~parts:1 (cap + 1);
-    example ~slices:[| 2 |] (3 * cap);
-    example ~dt:(D.Any D.Int64) ~wide:12 (cap + 1);
-    example ~dt:(D.Any D.Uint4) ~slices:[| 2 |] (2 * cap);
+    example ~keep:((cap / 4) + 1) ~draw:Few ~force:Radix (3 * cap);
+    example ~parts:1 ~force:Radix (cap + 1);
+    example ~slices:[| 2 |] ~force:Radix (3 * cap);
+    example ~dt:(D.Any D.Int64) ~wide:12 ~force:Radix (cap + 1);
+    example ~dt:(D.Any D.Uint4) ~slices:[| 2 |] ~force:Radix (2 * cap);
+    example ~draw:Equal ~force:Radix (cap + 1);
+    example ~force:Block 1000;
+    example ~force:Merge ~slices:[| 2 |] (cap + 1);
   ]
 
 (* Staged: slices along the first axis, of a byte or more and so strided, which
@@ -534,23 +623,154 @@ let law_staged c =
 
 let staged = Gen.with_pp pp_case staged_gen
 
+(* Runs and merges, forced: slices past the cap at the lengths where the runs
+   and passes change, by width, and slices of one run at each run's edges, which
+   every other law reaches only by the estimate. *)
+let merge_gen =
+  let open Gen in
+  let bits b = List.filter (fun (D.Any d) -> b (D.bits d)) D.all in
+  let* dt =
+    frequency
+      [
+        (3, of_list ~pp:pp_any D.all);
+        (1, constant (D.Any D.Complex128));
+        (1, of_list ~pp:pp_any (bits (fun b -> b < 8)));
+        (1, of_list ~pp:pp_any (bits (fun b -> b = 64)));
+      ]
+  in
+  let cap = cap dt and r = run_length dt and most = one_run_most dt in
+  let* one = frequency [ (2, constant false); (1, constant true) ] in
+  let* n =
+    if one then
+      frequency
+        [
+          ( 2,
+            of_list ~pp:Format.pp_print_int
+              (List.filter (( >= ) most) [ 513; 1024; 1025; 2048; 2049; 4096 ])
+          );
+          (1, int_range 513 most);
+        ]
+    else
+      frequency
+        [
+          ( 2,
+            of_list ~pp:Format.pp_print_int
+              [ cap + 1; 2 * cap; (2 * cap) + 1; 65537 ] );
+          (2, int_range (cap + 1) (9 * r));
+        ]
+  in
+  let* keep =
+    if one then
+      frequency [ (1, constant 1); (1, int_range 1 n); (2, constant n) ]
+    else
+      frequency
+        [
+          (1, constant ((cap / 4) + 1));
+          ( 1,
+            of_list ~pp:Format.pp_print_int
+              (List.filter (fun k -> k > cap / 4) [ r; r + 1 ]) );
+          (2, constant n);
+          (1, int_range ((cap / 4) + 1) n);
+        ]
+  in
+  let* slices =
+    if n > 20000 then constant [||]
+    else
+      frequency
+        [ (2, constant [||]); (1, map (fun k -> [| k |]) (int_range 2 3)) ]
+  in
+  let* outer = frequency [ (3, constant false); (1, constant true) ] in
+  let* steps = frequency [ (4, constant 1); (1, int_range 2 3) ] in
+  let* descending = bool in
+  let* draw =
+    frequency [ (2, constant Random); (1, constant Equal); (2, constant Few) ]
+  in
+  let* plan = of_list Nx_metal.Sort.[ Estimate; Strided; Transposed ] in
+  let* fresh = frequency [ (3, constant false); (1, constant true) ] in
+  let+ seed = nat in
+  {
+    dt;
+    slices;
+    n;
+    outer;
+    steps;
+    keep;
+    descending;
+    draw;
+    parts = 256;
+    wide = 32;
+    budget = None;
+    fresh;
+    plan;
+    force = Merge;
+    positions = 1;
+    seed;
+  }
+
+let merge_cases = Gen.with_pp pp_case merge_gen
+
+(* nx_metal.mli: runs and merges give nx.cpu's bits in [1 + M] launches; the
+   second pass buffer lies in the positions where the sort keeps every element
+   of slices of at most 4 bytes whose positions follow one another. *)
+let law_merges c =
+  let r = run_length c.dt and cap = cap c.dt in
+  let runs = (c.n + r - 1) / r and m = merges c in
+  let narrow = bits c.dt <= 32 in
+  cover "one run a slice" (c.n <= cap);
+  cover "one run a slice, keeping one" (c.n <= cap && c.keep = 1);
+  cover "one run a slice of a run's length"
+    (c.n <= cap && c.n land (c.n - 1) = 0);
+  cover "one run a slice of half a run and one"
+    (c.n <= cap && (c.n - 1) land (c.n - 2) = 0);
+  cover "one merge" (c.n > cap && m = 1);
+  cover "three merges or more" (m >= 3);
+  cover "a last run of one element" (c.n > cap && c.n mod r = 1);
+  cover "runs of a run's length, a power of two"
+    (c.n > cap && c.n mod r = 0 && runs land (runs - 1) = 0);
+  cover "an odd number of runs, the last pair without B"
+    (c.n > cap && runs >= 3 && runs land 1 = 1);
+  cover "positions past 16 bits" (c.n > 65536);
+  cover "keeps a quarter of a cap and one" (c.n > cap && c.keep = (cap / 4) + 1);
+  cover "keeps a merge's outputs a group" (c.n > cap && c.keep = r);
+  cover "keeps a merge's outputs a group and one" (c.n > cap && c.keep = r + 1);
+  cover "descending, with ties" (c.descending && c.draw <> Random);
+  cover "every key equal" (c.draw = Equal);
+  cover "1-byte elements" (bits c.dt = 8);
+  cover "sub-byte elements" (bits c.dt < 8);
+  cover "8-byte elements" (bits c.dt = 64);
+  cover "complex128" (c.dt = D.Any D.Complex128);
+  cover "along the first axis, copied"
+    (c.outer && c.plan = Transposed && strided c);
+  cover "along the first axis, where it lies" (c.outer && c.plan = Strided);
+  cover "buffers of its own" c.fresh;
+  cover "the second buffer in the positions"
+    (m >= 2 && narrow && c.keep = c.n && not c.outer);
+  match sorts c with
+  | None -> fail "runs and merges declined"
+  | Some (got, want, launches) ->
+      equal ~msg:"the forced path" path_t Merge (taken launches);
+      agree (got, want);
+      if not c.fresh then check_launches c Merge launches
+
 (* Splits: slices whose kernels' launches split under a lowered budget, each
    launch a range of their groups, at 1 to 4 times the call's least budget,
-   log-uniform. Block: many slices. Select: slices of 2 or 3 chunks. Radix: 1 to
-   4 slices of 8 to 25 chunks and many parts, or many slices of one chunk. Once
-   in three, buffers of the call's own. *)
+   log-uniform, each path forced but the select's. Block: many slices. Select:
+   slices of 2 or 3 chunks. Radix: 1 to 4 slices of 8 to 25 chunks and many
+   parts, or many slices of one chunk. Runs and merges: many slices of 5 to 18
+   runs. Once in three, buffers of the call's own. *)
 let split_gen =
   let open Gen in
   let* dt =
     of_list ~pp:pp_any [ D.Any D.Float32; D.Any D.Int16; D.Any D.Uint8 ]
   in
-  let* p = int_range 0 3 in
+  let* p = int_range 0 4 in
   let* n =
     match p with
     | 0 -> int_range 1000 4096
     | 1 -> int_range 16385 40000
     | 2 -> int_range 120000 400000
-    | _ -> int_range 4097 9000
+    | 3 -> int_range 4097 9000
+    | _ -> int_range 16385 70000
   in
   let* count =
     match p with
@@ -563,6 +783,13 @@ let split_gen =
     | 0 -> frequency [ (2, constant n); (1, int_range 1 n) ]
     | 1 -> int_range 1 1024
     | _ -> frequency [ (2, constant n); (1, int_range 1025 n) ]
+  in
+  let force =
+    match p with
+    | 0 -> Nx_metal.Sort.Block
+    | 1 -> Estimate
+    | 2 | 3 -> Radix
+    | _ -> Merge
   in
   let* budget = map (fun e -> 2. ** e) (float_range 0. 2.) in
   let* parts = frequency [ (2, constant 256); (1, int_range 1 3) ] in
@@ -584,6 +811,7 @@ let split_gen =
     budget = Some budget;
     fresh;
     plan = Nx_metal.Sort.Estimate;
+    force;
     positions = 1;
     seed;
   }
@@ -607,15 +835,17 @@ let across prefix launches =
    [parted]: under lowered part bounds, the call runs in several parts with the
    same bits (plan.mli). *)
 let law_splits ?(parted = false) c =
-  let p = path c in
-  cover "block" (p = Block);
-  cover "select" (p = Select);
-  cover "radix" (p = Radix);
-  cover "buffers of its own" c.fresh;
   let parts = ref 0 in
   match sorts ~parts c with
   | None -> assume false
   | Some (got, want, launches) ->
+      let p = taken launches in
+      check_path c p;
+      cover "block" (p = Block);
+      cover "select" (p = Select);
+      cover "radix" (p = Radix);
+      cover "runs and merges" (p = Merge);
+      cover "buffers of its own" c.fresh;
       if parted then cover "a call of several parts" (!parts > 1);
       agree (got, want);
       let k = key_bytes c.dt in
@@ -626,11 +856,19 @@ let law_splits ?(parted = false) c =
         | Radix ->
             kernel_count "sort_scatter" launches > k
             || kernel_count "sort_hist" launches > 1
+        | Merge ->
+            kernel_count "sort_run" launches > 1
+            || kernel_count "sort_merge" launches > merges c
       in
       cover "a split block" (p = Block && split);
       cover "a split select" (p = Select && split);
       cover "a split radix" (p = Radix && split);
       cover "a split radix of one slice" (p = Radix && split && c.slices.(0) = 1);
+      cover "a split merge" (p = Merge && split);
+      cover "sort_run's units of a slice across launches"
+        (across "sort_run" launches);
+      cover "sort_merge's units of a slice across launches"
+        (across "sort_merge" launches);
       cover "sort_hist's units of a slice across launches"
         (across "sort_hist" launches);
       cover "sort_count's units of a slice across launches"
@@ -675,6 +913,7 @@ let masks_gen =
     budget = None;
     fresh = false;
     plan = Nx_metal.Sort.Estimate;
+    force = Radix;
     positions = 1;
     seed;
   }
@@ -713,6 +952,7 @@ let test_deep () =
           budget = None;
           fresh = false;
           plan = Nx_metal.Sort.Estimate;
+          force = Estimate;
           positions = 1;
           seed = n;
         }
@@ -790,6 +1030,12 @@ let mid_gen =
   let* x_at =
     frequency [ (1, constant Apart); (1, constant Before); (1, constant After) ]
   in
+  let* force =
+    match p with
+    | 0 when n > 512 -> of_list [ by_estimate; Nx_metal.Sort.Block; Merge ]
+    | 0 | 1 -> constant by_estimate
+    | _ -> of_list [ Nx_metal.Sort.Radix; Merge ]
+  in
   let+ seed = nat in
   let c =
     {
@@ -806,6 +1052,7 @@ let mid_gen =
       budget = None;
       fresh = false;
       plan = Nx_metal.Sort.Estimate;
+      force;
       positions = 1;
       seed;
     }
@@ -861,10 +1108,19 @@ let law_mid m =
   let lv = L.v ~offset:m.lead ~strides:(L.strides (L.contiguous y)) y in
   let values = A.v dt lv (Rig.Buffer.view all ~first:vfirst ~length:vbytes) in
   let positions = A.create (S.device ()) D.Int64 y in
-  let p = path c in
+  let got, launches =
+    Plan.traced (fun () ->
+        with_bounds c (fun () ->
+            Nx_metal.sort ~axis:(axis c) ~descending:c.descending ~values
+              ~positions x))
+  in
+  equal ~msg:"nx.metal's answer" answer A.Done got;
+  let p = taken launches in
+  check_path c p;
   cover "a block sort" (p = Block);
   cover "a select" (p = Select);
   cover "a radix sort" (p = Radix);
+  cover "runs and merges" (p = Merge);
   let lo = (8 * vfirst) + (m.lead * bits) in
   let hi = lo + (kept * bits) in
   cover "values from a word's middle" (lo mod 32 <> 0);
@@ -877,12 +1133,7 @@ let law_mid m =
   cover "x in a word of the values, a block sort" (shares && p = Block);
   cover "x in a word of the values, a select" (shares && p = Select);
   cover "x in a word of the values, a radix sort" (shares && p = Radix);
-  let got =
-    with_bounds c (fun () ->
-        Nx_metal.sort ~axis:(axis c) ~descending:c.descending ~values ~positions
-          x)
-  in
-  equal ~msg:"nx.metal's answer" answer A.Done got;
+  cover "x in a word of the values, runs and merges" (shares && p = Merge);
   let xh = Support.host x in
   let module C = (val Support.cpu.kernels) in
   let wv = A.create Rig.host dt y and wp = A.create Rig.host D.Int64 y in
@@ -900,46 +1151,77 @@ let law_mid m =
   equal ~msg:"bits outside the values" (array int) (others before)
     (others (read ()))
 
-(* nx_metal.mli: a sort in a block or by radix into values that are x itself is
-   declined, at every width. *)
+(* nx_metal.mli: a sort into values that are x itself is declined in a block, as
+   one run and by radix, at every width; past a block's length it sorts by runs
+   and merges, as nx.cpu sorts a copy of x. *)
 let test_identical () =
   ignore (backend ());
+  let restore () = Nx_metal.Sort.bound_path Estimate in
   List.iter
-    (fun (D.Any dt, shape) ->
-      let x = A.create (S.device ()) dt (Iarray.of_array shape) in
+    (fun (D.Any dt, shape, force, want) ->
+      let st = Random.State.make [| 7 |] in
+      let x = drawn st dt Few (L.contiguous (Iarray.of_array shape)) in
+      let xh = Support.host x in
       let positions = A.create (S.device ()) D.Int64 (Iarray.of_array shape) in
       let axis = Array.length shape - 1 in
-      equal
-        ~msg:(Format.asprintf "%a %d" D.pp dt shape.(axis))
-        answer A.Declined
-        (Nx_metal.sort ~axis ~descending:false ~values:x ~positions x))
+      let got, launches =
+        Plan.traced (fun () ->
+            Fun.protect ~finally:restore (fun () ->
+                Nx_metal.Sort.bound_path force;
+                Nx_metal.sort ~axis ~descending:false ~values:x ~positions x))
+      in
+      let what = Format.asprintf "%a %d" D.pp dt shape.(axis) in
+      equal ~msg:what answer want got;
+      if want = A.Done then begin
+        equal ~msg:(what ^ ", the path") path_t Merge (taken launches);
+        let module C = (val Support.cpu.kernels) in
+        let y = Iarray.of_array shape in
+        let wv = A.create Rig.host dt y and wp = A.create Rig.host D.Int64 y in
+        equal ~msg:"nx.cpu's answer" answer A.Done
+          (C.sort ~axis ~descending:false ~values:wv ~positions:wp xh);
+        agree ((A.Any x, A.Any positions), (A.Any wv, A.Any wp))
+      end)
     [
-      (D.Any D.Float32, [| 3; 100 |]);
-      (D.Any D.Float32, [| 5000 |]);
-      (D.Any D.Uint4, [| 3; 100 |]);
-      (D.Any D.Int4, [| 5000 |]);
-      (D.Any D.Int64, [| 2; 5000 |]);
+      (D.Any D.Float32, [| 3; 100 |], Nx_metal.Sort.Estimate, A.Declined);
+      (D.Any D.Float32, [| 3; 1000 |], Merge, A.Declined);
+      (D.Any D.Float32, [| 5000 |], Radix, A.Declined);
+      (D.Any D.Uint4, [| 3; 100 |], Estimate, A.Declined);
+      (D.Any D.Int4, [| 5000 |], Radix, A.Declined);
+      (D.Any D.Int64, [| 2; 5000 |], Radix, A.Declined);
+      (D.Any D.Float32, [| 5000 |], Estimate, A.Done);
+      (D.Any D.Int4, [| 2; 5000 |], Estimate, A.Done);
+      (D.Any D.Int64, [| 2; 5000 |], Merge, A.Done);
+      (D.Any D.Complex128, [| 3000 |], Estimate, A.Done);
     ]
 
 (* Plans of any length
 
    nx_metal.mli's launches and workspace of each path, planned from the
    operands' facts with no buffer, at shapes up to 2^31 elements, a core holding
-   one group of each kernel, the fewest. The estimates are baselines: a change
-   to a weight or a cost shows in their diff. *)
+   one group of each kernel, the fewest. A line gives the path and its launches,
+   their estimate together, the longest launch's and the workspace. The
+   estimates are baselines: a change to a weight or a cost shows in their
+   diff. *)
 
 let mib = 1024 * 1024
 
 (* nx_metal.mli's workspace bytes of a sort of [count] slices of [n] keeping
    [keep], its pieces rounded up to 256 bytes: at most 256 parts a slice, and
    the copy where x is copied. *)
-let stated (D.Any dt) ~n ~count ~keep ~copied =
+let stated (D.Any dt) ~n ~count ~keep ~copied ~merged =
   let e = Int.max 1 (D.bits dt / 8) and k = key_bytes (D.Any dt) in
   let big = n >= 1 lsl 32 in
   let c = cap (D.Any dt) in
   let piece b = (b + 255) / 256 * 256 in
   let copy = if copied then piece (count * n * e) else 0 in
-  if n <= c then copy
+  if merged then
+    (* About [count * n * (e + 4)] a buffer: each slice's positions from a
+       multiple of 4 bytes, its run from a multiple of 8. *)
+    let r = if n <= c then n else run_length (D.Any dt) in
+    let runs = (n + r - 1) / r in
+    let buffer = piece (count * ((n * (e + 4)) + 10)) in
+    copy + (if runs >= 2 then buffer else 0) + if runs >= 3 then buffer else 0
+  else if n <= c then copy
   else if keep <= c / 4 then
     copy
     + piece (count * if big then 2112 else 1088)
@@ -978,8 +1260,9 @@ let launch_seconds (l : Plan.launch) =
     ~resident:l.resident l.cost
 
 (* The plan of a sort of [shape] along [axis] keeping [keep] of each slice, of
-   C-contiguous operands: planning touches no device, so it runs without one. *)
-let plan_of ~axis ~keep dt shape =
+   C-contiguous operands, by path [force]: planning touches no device, so it
+   runs without one. *)
+let plan_of ?(force = by_estimate) ~axis ~keep dt shape =
   let operand buffer dt shape =
     {
       Nx_metal.Operands.dtype = dt;
@@ -992,25 +1275,35 @@ let plan_of ~axis ~keep dt shape =
   in
   let y = Array.copy shape in
   y.(axis) <- keep;
-  Nx_metal.Sort.of_facts ~gpu:S.declared ~axis ~descending:false ~shares:false
-    ~values:(operand 0 dt y)
-    ~positions:(operand 1 (D.Any D.Int64) y)
-    (operand 2 dt shape)
+  Fun.protect
+    ~finally:(fun () -> Nx_metal.Sort.bound_path Estimate)
+    (fun () ->
+      Nx_metal.Sort.bound_path force;
+      Nx_metal.Sort.of_facts ~gpu:S.declared ~axis ~descending:false
+        ~shares:false ~values:(operand 0 dt y)
+        ~positions:(operand 1 (D.Any D.Int64) y)
+        (operand 2 dt shape))
 
 let test_long_plans () =
-  let one ?(axis = -1) ?keep (D.Any d as dt) shape =
+  let one ?(axis = -1) ?keep ?(force = by_estimate) (D.Any d as dt) shape =
     let r = Array.length shape in
     let axis = if axis < 0 then r - 1 else axis in
     let n = shape.(axis) in
     let keep = Option.value keep ~default:n in
     let count = Array.fold_left ( * ) 1 shape / n in
     let what =
-      Printf.sprintf "%s %s%s%s" (D.name d)
+      Printf.sprintf "%s %s%s%s%s" (D.name d)
         (String.concat "x" (Array.to_list (Array.map string_of_int shape)))
         (if axis <> r - 1 then Printf.sprintf " axis %d" axis else "")
         (if keep < n then Printf.sprintf " keep %d" keep else "")
+        (match force with
+        | Nx_metal.Sort.Estimate -> ""
+        | Block -> " forced in a block"
+        | Radix -> " forced by radix"
+        | Merge -> " forced by merges")
     in
-    match plan_of ~axis ~keep dt shape with
+    match plan_of ~force ~axis ~keep dt shape with
+    | exception Invalid_argument m -> what ^ ": " ^ m
     | Error A.Declined -> what ^ ": declined"
     | Ok None -> what ^ ": no plan"
     | Error a -> failf "%s: %a" what Nx_array_support.pp_answer a
@@ -1035,8 +1328,13 @@ let test_long_plans () =
         let copied = List.exists copy ks in
         let ks = List.filter (fun k -> not (copy k)) ks in
         let k = key_bytes dt and c = cap dt in
+        let merged = List.exists (String.starts_with ~prefix:"sort_run") ks in
         let path =
-          if n <= c then [ "block" ]
+          if merged then
+            let r = if n <= c then n else run_length dt in
+            let rec m j = if 1 lsl j >= (n + r - 1) / r then j else m (j + 1) in
+            List.init (1 + m 0) (fun _ -> "merge")
+          else if n <= c then [ "block" ]
           else if keep <= c / 4 then
             let pb = position_bytes n in
             List.init (k + pb + 3) (fun _ -> "select")
@@ -1051,14 +1349,15 @@ let test_long_plans () =
           ~msg:(what ^ ", launches by nx_metal.mli")
           int (List.length path) (List.length ks);
         at_most ~msg:(what ^ ", workspace") int
-          ~than:(stated dt ~n ~count ~keep ~copied)
+          ~than:(stated dt ~n ~count ~keep ~copied ~merged)
           (workspace p);
         let parts =
           match Array.length p.parts with
           | 1 -> ""
           | n -> Printf.sprintf " in %d parts" n
         in
-        Printf.sprintf "%s: %d launches%s, %.3f s, max %.2f ms, %d MiB" what
+        Printf.sprintf "%s: %s %d%s, %.3f s, max %.2f ms, %d MiB" what
+          (if merged then "merges" else List.hd path)
           (Array.length (Plan.unroll p.runs))
           parts total (1e3 *. longest)
           ((workspace p + mib - 1) / mib)
@@ -1079,7 +1378,23 @@ let test_long_plans () =
       one f32 [| 1 lsl 15; 1 lsl 16 |];
       one f32 [| 1 lsl 28 |];
       one f32 [| 1 lsl 31 |];
+      one ~force:Merge f32 [| 1 lsl 31 |];
+      one ~force:Merge f32 [| (1 lsl 31) + 1 |];
+      one ~force:Radix f32 [| 64; 16384 |];
+      one ~force:Radix f32 [| 1 lsl 20 |];
+      one ~force:Block f32 [| 1024; 1024 |];
       one (D.Any D.Int64) [| 1 lsl 24 |];
+      one (D.Any D.Int64) [| 64; 16384 |];
+      one (D.Any D.Int64) [| 1 lsl 20 |];
+      one f32 [| 64; 16384 |];
+      one f32 [| 16; 65536 |];
+      one f32 [| 1024; 1024 |];
+      one f32 [| 1 lsl 20 |];
+      one (D.Any D.Float16) [| 1 lsl 20 |];
+      one (D.Any D.Uint8) [| 1 lsl 20 |];
+      one (D.Any D.Complex128) [| 64; 16384 |];
+      one (D.Any D.Complex128) [| 1024; 1024 |];
+      one (D.Any D.Int64) [| 1024; 2048 |];
       one (D.Any D.Complex128) [| 1 lsl 23 |];
       one (D.Any D.Uint8) [| 1 lsl 24 |];
       one (D.Any D.Int4) [| 1 lsl 24 |];
@@ -1091,26 +1406,42 @@ let test_long_plans () =
   expect (String.concat "\n" lines)
   @@ __POS_OF__
        {|
-    float32 4096x4096: 3 launches, 0.117 s, max 49.86 ms, 0 MiB
-    float32 524288x4096: 301 launches in 2 parts, 14.998 s, max 49.86 ms, 0 MiB
-    complex128 8192x2048: 14 launches, 0.672 s, max 49.93 ms, 0 MiB
-    int4 4096x4096: 1 launches, 0.032 s, max 32.39 ms, 0 MiB
-    float32 16777216 keep 1024: 10 launches, 0.079 s, max 9.95 ms, 1 MiB
-    float32 64x262144 keep 8: 10 launches, 0.085 s, max 9.96 ms, 4 MiB
-    float32 2147483648 keep 1024: 233 launches in 2 parts, 11.234 s, max 49.99 ms, 1 MiB
-    float32 16777216: 14 launches, 0.430 s, max 47.64 ms, 129 MiB
-    float32 16777216 keep 8388608: 14 launches, 0.430 s, max 47.64 ms, 257 MiB
-    float32 1024x16384: 10 launches, 0.390 s, max 49.56 ms, 137 MiB
-    float32 32768x65536: 1042 launches in 6 parts, 49.586 s, max 49.97 ms, 16641 MiB
-    float32 268435456: 168 launches, 6.802 s, max 49.97 ms, 2049 MiB
-    float32 2147483648: declined
-    int64 16777216: 34 launches, 1.060 s, max 47.24 ms, 385 MiB
-    complex128 8388608: 66 launches, 1.744 s, max 48.18 ms, 321 MiB
-    uint8 16777216: 5 launches, 0.105 s, max 49.04 ms, 1 MiB
-    int4 16777216: 5 launches, 0.105 s, max 48.95 ms, 1 MiB
-    float32 4096x4096 axis 0: 5 launches, 0.242 s, max 49.97 ms, 0 MiB
-    float32 16384x1024 axis 0: 23 launches, 0.927 s, max 49.96 ms, 265 MiB
-    float32 65536x32768 axis 0: 2506 launches in 13 parts, 118.030 s, max 49.89 ms, 33025 MiB
+    float32 4096x4096: merges 1, 0.026 s, max 25.91 ms, 0 MiB
+    float32 524288x4096: merges 67, 3.312 s, max 49.96 ms, 0 MiB
+    complex128 8192x2048: block 14, 0.672 s, max 49.93 ms, 0 MiB
+    int4 4096x4096: merges 1, 0.024 s, max 23.54 ms, 0 MiB
+    float32 16777216 keep 1024: select 10, 0.079 s, max 9.95 ms, 1 MiB
+    float32 64x262144 keep 8: select 10, 0.085 s, max 9.96 ms, 4 MiB
+    float32 2147483648 keep 1024: select 233 in 2 parts, 11.234 s, max 49.99 ms, 1 MiB
+    float32 16777216: merges 13, 0.255 s, max 24.54 ms, 128 MiB
+    float32 16777216 keep 8388608: merges 13, 0.244 s, max 24.54 ms, 256 MiB
+    float32 1024x16384: merges 3, 0.060 s, max 24.54 ms, 128 MiB
+    float32 32768x65536: merges 248 in 2 parts, 12.281 s, max 49.99 ms, 16384 MiB
+    float32 268435456: merges 118, 5.507 s, max 50.00 ms, 2048 MiB
+    float32 2147483648: merges 1074 in 6 parts, 53.132 s, max 50.00 ms, 16384 MiB
+    float32 2147483648 forced by merges: merges 1074 in 6 parts, 53.132 s, max 50.00 ms, 16384 MiB
+    float32 2147483649 forced by merges: Nx_metal.Sort.bound_path
+    float32 64x16384 forced by radix: radix 10, 0.027 s, max 5.82 ms, 9 MiB
+    float32 1048576 forced by radix: radix 10, 0.032 s, max 5.82 ms, 9 MiB
+    float32 1024x1024 forced in a block: block 1, 0.009 s, max 9.15 ms, 0 MiB
+    int64 16777216: merges 29, 0.893 s, max 50.00 ms, 384 MiB
+    int64 64x16384: merges 5, 0.016 s, max 3.59 ms, 24 MiB
+    int64 1048576: merges 11, 0.039 s, max 4.19 ms, 24 MiB
+    float32 64x16384: merges 3, 0.004 s, max 1.55 ms, 8 MiB
+    float32 16x65536: merges 5, 0.006 s, max 1.55 ms, 8 MiB
+    float32 1024x1024: merges 1, 0.003 s, max 2.90 ms, 0 MiB
+    float32 1048576: merges 9, 0.011 s, max 1.55 ms, 8 MiB
+    float16 1048576: merges 9, 0.010 s, max 1.47 ms, 6 MiB
+    uint8 1048576: radix 4, 0.008 s, max 5.70 ms, 1 MiB
+    complex128 64x16384: merges 5, 0.020 s, max 5.60 ms, 40 MiB
+    complex128 1024x1024: merges 1, 0.006 s, max 5.69 ms, 0 MiB
+    int64 1024x2048: merges 1, 0.003 s, max 2.72 ms, 0 MiB
+    complex128 8388608: merges 14, 0.474 s, max 44.58 ms, 320 MiB
+    uint8 16777216: radix 5, 0.105 s, max 49.04 ms, 1 MiB
+    int4 16777216: radix 5, 0.105 s, max 48.95 ms, 1 MiB
+    float32 4096x4096 axis 0: merges 4, 0.194 s, max 49.98 ms, 0 MiB
+    float32 16384x1024 axis 0: merges 7, 0.228 s, max 49.90 ms, 256 MiB
+    float32 65536x32768 axis 0: merges 679 in 4 parts, 33.760 s, max 49.99 ms, 32768 MiB
     |}
 
 (* Numbering *)
@@ -1310,7 +1641,7 @@ let law_combiners c =
   with_bounds c @@ fun () ->
   let shape = Array.append c.slices [| c.n |] in
   let axis = Array.length c.slices in
-  match plan_of ~axis ~keep:c.keep c.dt shape with
+  match plan_of ~force:c.force ~axis ~keep:c.keep c.dt shape with
   | Error A.Declined | Ok None -> assume false
   | Error a -> failf "%a" Nx_array_support.pp_answer a
   | Ok (Some p) ->
@@ -1347,28 +1678,62 @@ let gpu name f =
 (* Every cover of the split, mask, sub-byte and numbering laws, so that each run
    reaches each of them. *)
 let split_examples =
-  let split ?(fresh = false) ?keep ~count ~budget n =
-    { (example ?keep ~slices:[| count |] n) with budget = Some budget; fresh }
+  let split ?(fresh = false) ?force ?keep ~count ~budget n =
+    {
+      (example ?force ?keep ~slices:[| count |] n) with
+      budget = Some budget;
+      fresh;
+    }
   in
   [
-    split ~count:400 ~budget:1. ~fresh:true 4096;
+    split ~force:Block ~count:400 ~budget:1. ~fresh:true 4096;
     split ~count:61 ~keep:1024 ~budget:1. 40000;
     split ~count:47 ~keep:700 ~budget:1. 35000;
     split ~count:33 ~keep:1 ~budget:1. 20000;
-    split ~count:1 ~budget:1. 400000;
-    split ~count:4 ~budget:1. 300000;
+    split ~force:Radix ~count:1 ~budget:1. 400000;
+    split ~force:Radix ~count:4 ~budget:1. 300000;
     split ~count:64 ~budget:1. 6000;
+    split ~force:Merge ~count:40 ~budget:1. 30000;
+    split ~force:Merge ~fresh:true ~count:33 ~keep:5000 ~budget:1. 20000;
+  ]
+
+let merge_examples =
+  let m ?dt ?slices ?outer ?plan ?keep ?descending ?draw n =
+    example ?dt ?slices ?outer ?plan ?keep ?descending ?draw ~force:Merge n
+  in
+  [
+    m ~keep:1 1024;
+    m ~slices:[| 2 |] 2049;
+    m 4097;
+    m ~slices:[| 2 |] 8192;
+    m 8193;
+    m 65537;
+    m ~keep:1025 10000;
+    m ~keep:4096 10000;
+    m ~keep:4097 10000;
+    m ~descending:true ~draw:Few 9000;
+    m ~draw:Equal 9000;
+    m ~dt:(D.Any D.Uint8) 5000;
+    m ~dt:(D.Any D.Int4) 9000;
+    m ~dt:(D.Any D.Int64) 5000;
+    m ~dt:(D.Any D.Complex128) 3000;
+    m ~slices:[| 8 |] ~outer:true ~plan:Transposed 5000;
+    m ~slices:[| 8 |] ~outer:true ~plan:Strided 5000;
+    { (m 6000) with fresh = true };
   ]
 
 let mask_examples =
   List.map
     (fun (dt, wide) ->
-      { (example ~dt ~slices:[| 3 |] ~draw:Mixed ~wide 9000) with keep = 9000 })
+      {
+        (example ~dt ~slices:[| 3 |] ~draw:Mixed ~wide ~force:Radix 9000) with
+        keep = 9000;
+      })
     [ (D.Any D.Int16, 32); (D.Any D.Int32, 32); (D.Any D.Int64, 12) ]
 
 let mid_examples =
-  let mid ?keep dt n ~first ~lead ~tail x_at =
-    { c = example ?keep ~dt ~slices:[| 3 |] n; first; lead; tail; x_at }
+  let mid ?keep ?force dt n ~first ~lead ~tail x_at =
+    { c = example ?keep ?force ~dt ~slices:[| 3 |] n; first; lead; tail; x_at }
   in
   [
     mid (D.Any D.Uint4) 100 ~first:1 ~lead:1 ~tail:0 After;
@@ -1376,9 +1741,11 @@ let mid_examples =
     mid (D.Any D.Bit) 100 ~first:2 ~lead:3 ~tail:0 Before;
     mid (D.Any D.Bit) ~keep:100 5000 ~first:2 ~lead:3 ~tail:0 After;
     mid (D.Any D.Int4) ~keep:10 5000 ~first:1 ~lead:0 ~tail:0 Before;
-    mid (D.Any D.Int4) 5000 ~first:3 ~lead:0 ~tail:0 After;
-    mid (D.Any D.Float4_e2m1fn) 5000 ~first:2 ~lead:5 ~tail:2 Before;
-    mid (D.Any D.Float4_e2m1fn) 5000 ~first:1 ~lead:5 ~tail:2 Apart;
+    mid (D.Any D.Int4) ~force:Radix 5000 ~first:3 ~lead:0 ~tail:0 After;
+    mid (D.Any D.Float4_e2m1fn) ~force:Radix 5000 ~first:2 ~lead:5 ~tail:2
+      Before;
+    mid (D.Any D.Float4_e2m1fn) ~force:Merge 5000 ~first:1 ~lead:5 ~tail:2 Apart;
+    mid (D.Any D.Uint4) ~force:Merge 5000 ~first:1 ~lead:1 ~tail:0 After;
   ]
 
 let numbering_examples =
@@ -1413,6 +1780,11 @@ let () =
                ~examples cases (fun c ->
                  ignore (backend ());
                  law_sorts c);
+             prop ~count:60 ~examples:merge_examples
+               "runs and merges give nx.cpu's bits in the launches stated"
+               merge_cases (fun c ->
+                 ignore (backend ());
+                 law_merges c);
              prop ~count:60 ~examples:split_examples
                "split launches give nx.cpu's bits" splits (fun c ->
                  ignore (backend ());
@@ -1452,7 +1824,7 @@ let () =
                mids (fun m ->
                  ignore (backend ());
                  law_mid m);
-             gpu "values that are x itself decline in a block or by radix"
+             gpu "values that are x itself decline but by runs and merges"
                test_identical;
              gpu "more than 8 kept axes give nx.cpu's bits" test_deep;
              test "the hidden bounds refuse what they don't hold" test_bounds;
