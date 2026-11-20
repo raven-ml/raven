@@ -9394,6 +9394,388 @@ let law_split_scan s =
     (Nx_kernel.carrier c.into = D.Any D.Complex64 && spread > 16);
   same_bits want got
 
+(* A Monoid's or Arg's float32 scan whose chain meets special values: class [kc]
+   of [chain_cases], along axis 1 of [kshape], its terms in [-1, 1] but for
+   [kplant], each a position of a slice and a value planted at it in every
+   slice, [kmade], a position where an infinity and the next term make a NaN
+   under a Sum or a Prod, and [kafter], a position [i] and a distance [d]: an
+   extreme at [i] and a NaN at [i + d], from a carry of [kcarry] where the class
+   takes one. *)
+type chain_scan = {
+  kc : int;
+  kshape : int array;
+  kplant : (int * float) list;
+  kmade : int option;
+  kafter : (int * int) option;
+  kcarry : float option;
+  kseed : int;
+}
+
+let chain_cases =
+  let f32 = D.Any D.Float32 in
+  let case ?(carried = false) what r =
+    { what; p = identity f32; r; into = f32; carried }
+  in
+  Nx_kernel.
+    [
+      case "a float32 sum" (Monoid Sum);
+      case "a float32 product" (Monoid Prod);
+      case "a float32 maximum" (Monoid Max);
+      case "a float32 minimum" (Monoid Min);
+      case "an Arg Max of float32" (Arg Max);
+      case "an Arg Min of float32" (Arg Min);
+      case ~carried:true "a float32 sum from a carry" (Monoid Sum);
+      case ~carried:true "a float32 product from a carry" (Monoid Prod);
+      case ~carried:true "a float32 maximum from a carry" (Monoid Max);
+    ]
+
+let chain_class = class_in chain_cases
+
+let pp_chain_scan ppf k =
+  let pp_plant ppf (i, v) = Format.fprintf ppf "%h at %d" v i in
+  Format.fprintf ppf "%s along axis 1 of %a, %a%s%s%s"
+    (List.nth chain_cases k.kc).what pp_shape k.kshape
+    (Format.pp_print_list
+       ~pp_sep:(fun ppf () -> Format.pp_print_string ppf ", ")
+       pp_plant)
+    k.kplant
+    (match k.kmade with
+    | Some i -> Format.asprintf ", a NaN made at %d" i
+    | None -> "")
+    (match k.kafter with
+    | Some (i, d) ->
+        Format.asprintf ", an extreme at %d and a NaN at %d" i (i + d)
+    | None -> "")
+    (match k.kcarry with Some c -> Format.asprintf ", from %h" c | None -> "")
+
+(* Values a chain meets: NaN, the infinities, magnitudes whose sums and products
+   overflow, and zeros. *)
+let chain_special =
+  Gen.of_list [ Float.nan; infinity; neg_infinity; 3e38; -3e38; 1e20; 0.; -0. ]
+
+(* The distances from an extreme to a NaN after it: within a quad, and 1, 2 and
+   16 lanes of 4 terms apart. *)
+let after_distances = [ 1; 4; 8; 64 ]
+
+(* Slices around 16-term steps and a chunk's end, plants near a step's edges,
+   from 0 to 3 of them, half the time a NaN made within a quad or at its end,
+   and carries a quarter each finite, NaN, infinite and special. *)
+let chain_scan =
+  let open Gen in
+  let* kc = int_range 0 (List.length chain_cases - 1) in
+  let* terms =
+    frequency
+      [
+        (3, of_list [ 1; 15; 16; 17; 31; 32; 33; 48 ]);
+        (3, int_range 2 300);
+        (1, int_range 4090 4200);
+      ]
+  in
+  let* before = int_range 1 3 in
+  let* after = frequency [ (3, constant 1); (1, of_list [ 2; 3 ]) ] in
+  let at =
+    let* edge = frequency [ (2, constant true); (1, constant false) ] in
+    if edge then
+      let* k = int_range 0 ((terms - 1) / 16) in
+      let* d = int_range (-1) 1 in
+      constant (Int.max 0 (Int.min (terms - 1) ((16 * k) + d)))
+    else int_range 0 (terms - 1)
+  in
+  let* kplant = list ~size:(int_range 0 3) (pair at chain_special) in
+  let* kmade =
+    if terms < 2 then constant None
+    else
+      let* q = int_range 0 ((terms - 2) / 4) in
+      let* d = of_list [ 0; 2 ] in
+      frequency
+        [
+          (1, constant None);
+          (1, constant (Some (Int.min (terms - 2) ((4 * q) + d))));
+        ]
+  in
+  let* kafter =
+    let fits = List.filter (fun d -> d < terms) after_distances in
+    if fits = [] then constant None
+    else
+      let* d = of_list fits in
+      let* i = int_range 0 (terms - 1 - d) in
+      frequency [ (1, constant None); (1, constant (Some (i, d))) ]
+  in
+  let* kcarry =
+    if (List.nth chain_cases kc).carried then
+      map Option.some
+        (frequency
+           [
+             (1, float_range (-1.) 1.);
+             (1, constant Float.nan);
+             (1, of_list [ infinity; neg_infinity ]);
+             (1, chain_special);
+           ])
+    else constant None
+  in
+  let* kseed = int in
+  with_pp pp_chain_scan
+    (constant
+       {
+         kc;
+         kshape = [| before; terms; after |];
+         kplant;
+         kmade;
+         kafter;
+         kcarry;
+         kseed;
+       })
+
+(* Every cover of law_chain_scan, so that each run reaches each of them. *)
+let chain_examples =
+  let ex ?(plant = []) ?made ?after ?carry ?(terms = 300) ?(after_axis = 1) what
+      =
+    {
+      kc = chain_class what;
+      kshape = [| 2; terms; after_axis |];
+      kplant = plant;
+      kmade = made;
+      kafter = after;
+      kcarry = carry;
+      kseed = 1;
+    }
+  in
+  [
+    ex "a float32 sum" ~plant:[ (17, Float.nan); (40, 1e20) ] ~made:8;
+    ex "a float32 sum" ~plant:[ (31, infinity) ] ~made:14 ~after_axis:3;
+    ex "a float32 product" ~terms:4200;
+    ex "a float32 product from a carry" ~carry:Float.nan;
+    ex "a float32 sum from a carry" ~carry:neg_infinity;
+  ]
+  @ List.map (fun d -> ex "a float32 maximum" ~after:(5, d)) after_distances
+  @ [
+      ex "a float32 minimum" ~after:(70, 64);
+      ex "an Arg Max of float32" ~after:(9, 8);
+      ex "a float32 maximum from a carry" ~carry:Float.nan ~after:(0, 1);
+    ]
+
+(* nx_metal.mli's product scan along the slice [t], from [carry]: chunks of
+   [chunk_terms], result i of a chunk its start times its terms up to i, left to
+   right; the start of chunk c + 1 that of c times c's total, its terms reduced
+   in a reduction's order (Association). Where [flush], each Mul gives a zero of
+   its sign for a nonzero exact result below 2^-126 and reads a subnormal
+   operand as a zero of its sign (Subnormal numbers); else it rounds once, as
+   nx.cpu's does. *)
+let chunk_terms = 4096
+let block_terms = 1024
+let lanes = 16
+let least_normal = Float.ldexp 1. (-126)
+
+let product_scan ~flush ?carry t =
+  let flushed x =
+    if flush && x <> 0. && Float.abs x < least_normal then Float.copy_sign 0. x
+    else x
+  in
+  let single x = Int32.float_of_bits (Int32.bits_of_float x) in
+  (* A float32 product is exact as a float, so rounding it once to float32 is
+     float32's Mul. *)
+  let mul a b = single (flushed (flushed a *. flushed b)) in
+  (* A block's terms into 16 lanes from 1, lane i taking lane i + 8, then i + 4,
+     i + 2 and i + 1; blocks by the tree whose left part holds the largest power
+     of two of blocks below their count. *)
+  let block ts =
+    let l = Array.make lanes 1. in
+    Array.iteri (fun i x -> l.(i mod lanes) <- mul l.(i mod lanes) x) ts;
+    List.iter
+      (fun h ->
+        for i = 0 to h - 1 do
+          l.(i) <- mul l.(i) l.(i + h)
+        done)
+      [ 8; 4; 2; 1 ];
+    l.(0)
+  in
+  let rec tree bs =
+    match bs with
+    | [ b ] -> b
+    | _ ->
+        let m = List.length bs in
+        let p = ref 1 in
+        while 2 * !p < m do
+          p := 2 * !p
+        done;
+        mul
+          (tree (List.filteri (fun i _ -> i < !p) bs))
+          (tree (List.filteri (fun i _ -> i >= !p) bs))
+  in
+  let total ts =
+    let n = Array.length ts in
+    tree
+      (List.init
+         ((n + block_terms - 1) / block_terms)
+         (fun b ->
+           block
+             (Array.sub ts (b * block_terms)
+                (Int.min block_terms (n - (b * block_terms))))))
+  in
+  let n = Array.length t in
+  let rec chunks k start acc =
+    if k >= n then Array.concat (List.rev acc)
+    else
+      let ts = Array.sub t k (Int.min chunk_terms (n - k)) in
+      let r = ref start in
+      let results =
+        Array.map
+          (fun x ->
+            r := mul !r x;
+            !r)
+          ts
+      in
+      chunks (k + chunk_terms) (mul start (total ts)) (results :: acc)
+  in
+  chunks 0 (Option.value carry ~default:1.) []
+
+(* nx_metal.mli: a Monoid's or Arg's scan has nx.cpu's bits, a NaN result any
+   NaN, wherever its chain meets NaNs, infinities, overflows and zeros, and from
+   any carry. *)
+let law_chain_scan k =
+  let b = backend () in
+  let c = List.nth chain_cases k.kc in
+  let st = Random.State.make [| k.kseed |] in
+  let shape = k.kshape in
+  let x = split_operand st (D.Any D.Float32) shape in
+  let set (A.Any a) i v =
+    let w = Bytes.create 4 in
+    Bytes.set_int32_le w 0 (Int32.bits_of_float v);
+    Rig.Buffer.blit_from_string (Bytes.to_string w) 0 (A.buffer a) (4 * i) 4
+  in
+  let maker =
+    match c.r with
+    | Nx_kernel.Monoid Sum -> Some neg_infinity
+    | Monoid Prod -> Some 0.
+    | Monoid (Max | Min) | Arg _ | Logsumexp | Moments -> None
+  in
+  let made =
+    match (k.kmade, maker) with
+    | Some i, Some v -> [ (i, infinity); (i + 1, v) ]
+    | _ -> []
+  in
+  let extreme =
+    match c.r with
+    | Nx_kernel.Monoid Min | Arg Min -> -3e38
+    | Monoid (Sum | Prod | Max) | Arg Max | Logsumexp | Moments -> 3e38
+  in
+  let after =
+    match k.kafter with
+    | Some (i, d) -> [ (i, extreme); (i + d, Float.nan) ]
+    | None -> []
+  in
+  for s = 0 to shape.(0) - 1 do
+    for j = 0 to shape.(2) - 1 do
+      List.iter
+        (fun (t, v) -> set x ((((s * shape.(1)) + t) * shape.(2)) + j) v)
+        (k.kplant @ made @ after)
+    done
+  done;
+  let carry =
+    Option.map
+      (fun v ->
+        let a =
+          split_operand st (D.Any D.Float32) [| shape.(0); 1; shape.(2) |]
+        in
+        for i = 0 to (shape.(0) * shape.(2)) - 1 do
+          set a i v
+        done;
+        a)
+      k.kcarry
+  in
+  let dts =
+    match c.r with
+    | Arg _ -> [ c.into; D.Any D.Int64 ]
+    | Monoid _ | Logsumexp | Moments -> [ c.into ]
+  in
+  let run (module K : Nx_kernel.S) dev ~on =
+    let dsts =
+      Array.of_list
+        (List.map
+           (fun (D.Any e) -> A.Any (A.create dev e (Iarray.of_array shape)))
+           dts)
+    in
+    let (A.Any x) = on x in
+    let a =
+      K.scan ?carry:(Option.map on carry) c.p ~axis:1 (c.r, 0)
+        ~dsts:(Iarray.of_array dsts) [| Nx_kernel.Plain x |]
+    in
+    equal ~msg:(Format.asprintf "%a" pp_chain_scan k) answer A.Done a;
+    dsts
+  in
+  let want = run (module Nx_cpu) Rig.host ~on:Fun.id in
+  let got =
+    run (module Nx_metal) b.device ~on:(fun (A.Any a) -> A.Any (Support.on b a))
+  in
+  (* A product's running value may fall below 2^-126, where nx.metal's Mul gives
+     a zero and nx.cpu's does not: the product's model chains the same terms
+     with each rule, nx.cpu's bits checking the model. *)
+  let want =
+    match c.r with
+    | Nx_kernel.Monoid Prod ->
+        let float e = Int32.float_of_bits (String.get_int32_le e 0) in
+        let xs = Array.map float (Support.elements x) in
+        let cs =
+          Option.map (fun a -> Array.map float (Support.elements a)) carry
+        in
+        let model ~flush =
+          let m = A.create Rig.host D.Float32 (Iarray.of_array shape) in
+          for s = 0 to shape.(0) - 1 do
+            for j = 0 to shape.(2) - 1 do
+              let at t = (((s * shape.(1)) + t) * shape.(2)) + j in
+              let t = Array.init shape.(1) (fun t -> xs.(at t)) in
+              let carry = Option.map (fun cs -> cs.((s * shape.(2)) + j)) cs in
+              Array.iteri
+                (fun t v -> set (A.Any m) (at t) v)
+                (product_scan ~flush ?carry t)
+            done
+          done;
+          [| A.Any m |]
+        in
+        let kept = model ~flush:false and flushed = model ~flush:true in
+        same_bits want kept;
+        cover "a running product flushed to zero"
+          (Support.elements kept.(0) <> Support.elements flushed.(0));
+        flushed
+    | Monoid (Sum | Max | Min) | Arg _ | Logsumexp | Moments -> want
+  in
+  let has f = List.exists (fun (_, v) -> f v) k.kplant in
+  let extremes =
+    match c.r with
+    | Monoid (Max | Min) | Arg _ -> true
+    | Monoid (Sum | Prod) | Logsumexp | Moments -> false
+  in
+  List.iter
+    (fun d ->
+      cover
+        (Printf.sprintf "a NaN %d terms after an extreme" d)
+        (extremes
+        && match k.kafter with Some (_, d') -> d = d' | None -> false))
+    after_distances;
+  cover "a NaN carry into an extreme's chain"
+    (extremes && match k.kcarry with Some v -> Float.is_nan v | None -> false);
+  let made_nan = k.kmade <> None && maker <> None in
+  cover "a NaN made within a quad"
+    (made_nan && match k.kmade with Some i -> i mod 4 = 0 | None -> false);
+  cover "a NaN made at a quad's end, carried into the next"
+    (made_nan
+    &&
+    match k.kmade with
+    | Some i -> i mod 4 = 2 && i + 2 < shape.(1)
+    | None -> false);
+  let plain v = Float.is_finite v && Float.abs v < 1e10 in
+  cover "a NaN among the terms" (has Float.is_nan);
+  cover "an infinity among the terms" (has (fun v -> Float.abs v = infinity));
+  cover "a term of 1e20 or more"
+    (has (fun v -> Float.is_finite v && not (plain v)));
+  cover "a NaN carry"
+    (match k.kcarry with Some v -> Float.is_nan v | None -> false);
+  cover "an infinite carry"
+    (match k.kcarry with Some v -> Float.abs v = infinity | None -> false);
+  cover "results stepping by one" (shape.(2) = 1);
+  cover "past one chunk a slice" (shape.(1) > 4096);
+  same_bits want got
+
 (* A Logsumexp or Moments scan on the GPU: class [nc] of [net_cases], along axis
    1 of [nshape], in launches of at most [nbudget] seconds, its operand drawn
    from [nseed]. *)
@@ -20991,6 +21373,10 @@ let () =
              prop ~count:40 ~examples:split_scan_examples
                "a scan split across launches has nx.cpu's bits" split_scan
                law_split_scan;
+             prop ~count:200 ~examples:chain_examples
+               "a scan's chain meeting NaNs, infinities and overflows has \
+                nx.cpu's bits"
+               chain_scan law_chain_scan;
              prop ~count:80
                ~examples:
                  (* 16 slices of 5 tiles of 16 terms: tile 3's end joins the
