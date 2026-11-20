@@ -75,6 +75,37 @@ struct four {
   }
 };
 
+/* The multishift QR's one product of a factor's terms, which the group
+   and the GPU's strips both apply, so that no bit follows which of them
+   applies a factor to an entry: an output is u_0 x_0 + u_1 x_1 + … over
+   its terms in ascending order, the first a product and each later one
+   fused into the sum, fma(u_t, x_t, y). A complex term is two fma a
+   part, re: +u.re x.re then −u.im x.im, im: +u.re x.im then +u.im x.re,
+   and the first term the same from a product, so that a real term is
+   the complex one with zero imaginary parts. Every caller keeps an
+   output's terms in that order, whatever outputs it interleaves. */
+static inline float ms_first(float u, float x) { return u * x; }
+static inline float ms_term(float y, float u, float x) {
+  return fma_(u, x, y);
+}
+static inline cf ms_first(cf u, cf x) {
+  return C(fma_(-u.im, x.im, u.re * x.re), fma_(u.im, x.re, u.re * x.im));
+}
+static inline cf ms_term(cf y, cf u, cf x) {
+  return C(fma_(-u.im, x.im, fma_(u.re, x.re, y.re)),
+           fma_(u.im, x.re, fma_(u.re, x.im, y.im)));
+}
+
+/* The product over [terms] terms, u's [us] and x's [xs] elements apart,
+   u read conjugated where [cj]: one output at a time. */
+template <class T, class P, class Q>
+static inline T ms_dot(P u, int us, Q x, int xs, int terms, bool cj) {
+  T y = ms_first(cj ? conj(T(u[0])) : T(u[0]), T(x[0]));
+  for (int t = 1; t < terms; t++)
+    y = ms_term(y, cj ? conj(T(u[t * us])) : T(u[t * us]), T(x[t * xs]));
+  return y;
+}
+
 template <class T> struct eig_ws {
   device T *h, *z, *x;
   device cf *xs;
