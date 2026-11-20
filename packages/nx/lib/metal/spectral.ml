@@ -49,8 +49,9 @@ type limits = {
 
 (* eig's multishift QR: [ms_sweeps (⌈m/16⌉ + 10)] sweeps and [ms_shifts m (m +
    186)] shifts times their blocks' order, m = max(10, h); epochs of at most
-   [epoch] windows, 0 for the library's choice; and an early deflation's window
-   Schur of [j] rows stopped after [window j²] bulge positions. *)
+   [epoch] windows, 0 for the library's choice, as its word passes it; and an
+   early deflation's window Schur of [j] rows stopped after [window j²] bulge
+   positions. *)
 and schur = { ms_sweeps : int; ms_shifts : int; epoch : int; window : int }
 
 (* Balancing's scaling stops after 256 passes: each scale stays within xGEBAL's
@@ -76,14 +77,19 @@ let bound_iterations ~sweeps ~steps ~qr ~passes ~secular =
   Atomic.set limits { l with sweeps; steps; qr; passes; secular };
   Plan.renew ()
 
-let bound_schur ~sweeps ~shifts ~epoch ~window =
+let bound_schur ?epoch ~sweeps ~shifts ~window () =
   let check name v =
     if v < 0 then invalid_arg ("Nx_metal.bound_schur: " ^ name)
   in
   check "sweeps" sweeps;
   check "shifts" shifts;
-  check "epoch" epoch;
   check "window" window;
+  let epoch =
+    match epoch with
+    | None -> 0
+    | Some e when e > 0 -> e
+    | Some _ -> invalid_arg "Nx_metal.bound_schur: epoch"
+  in
   let l = Atomic.get limits in
   Atomic.set limits
     { l with schur = { ms_sweeps = sweeps; ms_shifts = shifts; epoch; window } };

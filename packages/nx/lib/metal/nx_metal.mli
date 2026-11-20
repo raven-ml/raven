@@ -1054,9 +1054,10 @@
     rows or columns, [M (k + 1) + 2 k] elements of [a]'s dtype, [7 k] floats,
     [6 k] ints and 88 bytes a matrix, [M = max(m, n)], and past [M] of 65,536,
     [max(2, k - 1) ⌈M / 65,536⌉] elements more; [eig], [3 n² + 129 n + 17,408]
-    elements, [2 n² + 6 n] floats and 256 bytes a matrix. An [a] that is not
-    C-contiguous is copied first, flushed, into [m n] elements more a matrix.
-    Alignment adds at most 512 bytes a matrix and 2 KiB a call. *)
+    elements, [2 n² + 6 n] floats and 256 bytes of the iteration's state a
+    matrix. An [a] that is not C-contiguous is copied first, flushed, into [m n]
+    elements more a matrix. Alignment adds at most 512 bytes a matrix and 2 KiB
+    a call. *)
 
 (** {1:attention Attention}
 
@@ -1150,21 +1151,26 @@ val bound_iterations :
     Raises [Invalid_argument] if [sweeps], [steps], [passes] or [secular] is
     below [1] or [qr] is negative. *)
 
-val bound_schur : sweeps:int -> shifts:int -> epoch:int -> window:int -> unit
-(** [bound_schur ~sweeps ~shifts ~epoch ~window] sets [eig]'s multishift QR
-    limits ({!section-spectral}) to [sweeps (⌈m/16⌉ + 10)] sweeps and
-    [shifts m (m + 186)] for their shifts times their blocks' order, so that
-    tests reach them with small matrices; makes an epoch of the QR, the sweep's
-    windows a group treats before the GPU applies their updates to the rest of
-    [H] and to [Z], at most [epoch] windows, [0] for the library's choice, so
-    that tests reach sweeps of several epochs; and stops the Schur form of an
-    early deflation's window of [j] rows after [window j²] bulge positions, its
-    rows not yet converged then deflating nothing, so that tests reach that
-    case. [~sweeps:20 ~shifts:11 ~epoch:0 ~window:2], the initial values,
-    restores them. The results' bits follow none of [epoch]'s values. It applies
-    to calls planned after it returns.
+val bound_schur :
+  ?epoch:int -> sweeps:int -> shifts:int -> window:int -> unit -> unit
+(** [bound_schur ?epoch ~sweeps ~shifts ~window ()] sets [eig]'s multishift QR
+    limits ({!section-spectral}), with [m = max(10, h)], to
+    [sweeps (⌈m/16⌉ + 10)] sweeps and [shifts m (m + 186)] for their shifts
+    times their blocks' order, so that tests reach them with small matrices;
+    makes an epoch of the QR, the sweep's windows a group treats before the GPU
+    applies their updates to the rest of [H] and to [Z], at most [epoch]
+    windows, the library's choice where absent, so that tests reach sweeps of
+    several epochs; and stops the Schur form of an early deflation's window of
+    [j] rows after [window j²] bulge positions, its rows not yet converged then
+    deflating nothing, so that tests reach that case. The cap applies to those
+    windows alone: a block of order 75 or less iterates to [bound_iterations]'
+    [qr] sweeps. [~sweeps:20 ~shifts:11 ~window:2 ()], the initial values,
+    restores them. The results' bits follow none of [epoch]'s values, and the
+    workspace none of the arguments. It applies to calls planned after it
+    returns.
 
-    Raises [Invalid_argument] if an argument is negative. *)
+    Raises [Invalid_argument] if an argument is negative, or [epoch] is not
+    positive. *)
 
 val bound_direct : bool -> unit
 (** [bound_direct b] makes a direct map or reduction, or a cast ({b Time}), run

@@ -932,12 +932,11 @@ let limits_and_reads () =
 
 (* [f ()] under eig's multishift limits [~sweeps], [~shifts], [~epoch] and
    [~window], the initial ones restored after. *)
-let schur ?(sweeps = 20) ?(shifts = 11) ?(epoch = 0) ?(window = 2) f =
+let schur ?(sweeps = 20) ?(shifts = 11) ?epoch ?(window = 2) f =
   Fun.protect
-    ~finally:(fun () ->
-      Nx_metal.bound_schur ~sweeps:20 ~shifts:11 ~epoch:0 ~window:2)
+    ~finally:(fun () -> Nx_metal.bound_schur ~sweeps:20 ~shifts:11 ~window:2 ())
     (fun () ->
-      Nx_metal.bound_schur ~sweeps ~shifts ~epoch ~window;
+      Nx_metal.bound_schur ?epoch ~sweeps ~shifts ~window ();
       f ())
 
 (* A case of one matrix of order [n]. *)
@@ -1195,18 +1194,23 @@ let test_eig_cuts dt =
           let x = of_values dt [| n; n |] a in
           List.iter
             (fun epoch ->
-              let msg = Printf.sprintf "order %d, epochs of %d" n epoch in
+              let msg =
+                Printf.sprintf "order %d, epochs of %s" n
+                  (match epoch with
+                  | Some e -> string_of_int e
+                  | None -> "the library's")
+              in
               let most =
-                schur ~epoch (fun () -> check_splits ~msg b (Eig true) x)
+                schur ?epoch (fun () -> check_splits ~msg b (Eig true) x)
               in
               let _, base =
-                schur ~epoch (fun () ->
+                schur ?epoch (fun () ->
                     Plan.traced (fun () -> results b (Eig true) x))
               in
               greater
                 ~msg:(msg ^ ": launches at the least budget")
                 int ~than:(List.length base) most)
-            [ 1; 2; 0 ])
+            [ Some 1; Some 2; None ])
         (List.filter (fun (n, _) -> n <= 130) (schur_inputs r dt)))
 
 (* A matrix's results are its own in each place of a batch of three. *)
