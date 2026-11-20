@@ -701,30 +701,6 @@ let test_past_balancing dt =
   b.around (fun () ->
       limited ~qr:4 ~passes:16 (fun () -> law_eig_spectrum ~vectors:false b c))
 
-(* eig's values at orders on each side of the Hessenberg reduction's panels of
-   32 columns, of n − 1 columns in all, find a known spectrum. *)
-let test_eig_panels dt =
-  let b = metal () in
-  b.around (fun () ->
-      List.iter
-        (fun n ->
-          let c =
-            {
-              dt;
-              batch = [||];
-              n;
-              r = 0;
-              triangle = Lower;
-              adjoint = false;
-              unit_diagonal = false;
-              seed = n;
-              how = Contiguous;
-              scale = Plain;
-            }
-          in
-          law_eig_spectrum ~vectors:false b c)
-        [ 2; 3; 4; 31; 32; 33; 34; 65; 66; 98 ])
-
 (* eigh's values of order 512 and svd's of a 256 x 256 matrix, past where a
    bisection ran as one launch, find a known spectrum. *)
 let test_past_bisection dt =
@@ -933,8 +909,6 @@ let limits_and_reads () =
       cases "balancing stops at its pass limit" ~id:pp_dt floats test_passes;
       cases "eig computes past balancing's old limit" ~id:pp_dt floats
         test_past_balancing;
-      cases "eig's values across Hessenberg's panels" ~id:pp_dt floats
-        test_eig_panels;
       cases "eigh's and svd's values compute past bisection's old limit"
         ~id:pp_dt floats test_past_bisection;
       cases "eigh's vectors compute past the secular roots' old limit" ~id:pp_dt
@@ -1000,6 +974,17 @@ let classes =
     Dense; Hessenberg; Companion; Grcar; Jordan; Cyclic_noise; Low_rank; Graded;
   ]
 
+let cls_name = function
+  | Dense -> "dense"
+  | Hessenberg -> "Hessenberg"
+  | Companion -> "companion"
+  | Grcar -> "Grcar"
+  | Jordan -> "Jordan"
+  | Cyclic_noise -> "cyclic with noise"
+  | Low_rank -> "low rank"
+  | Graded -> "graded"
+
+let pp_cls ppf c = Format.pp_print_string ppf (cls_name c)
 let real x = { Complex.re = x; im = 0. }
 
 let of_class r dt n cls =
@@ -1048,7 +1033,7 @@ let of_class r dt n cls =
    each row and column i scaled by 2^±1 while their 2-norms, the diagonal
    included, are more than a factor of 2 apart, until none is. Such a matrix
    balances with D = I, so that check_eig's bounds, which read [a] itself, are
-   nx_metal.mli's. Raises if a row is within 1% of the factor, where float32
+   nx_metal.mli's. None where a row ends within 1% of the factor, where float32
    rounding could decide otherwise. *)
 let balanced n (a : Complex.t array) =
   let a = Array.copy a in
@@ -1082,12 +1067,24 @@ let balanced n (a : Complex.t array) =
           changed := true)
     done
   done;
-  for i = 0 to n - 1 do
+  let near i =
     let c, r = norms i in
-    if c > 0. && r > 0. && (c < r /. 2. *. 1.01 || c /. 2. *. 1.01 >= r) then
-      failf "balanced: row %d within 1%% of balancing's factor" i
-  done;
-  a
+    c > 0. && r > 0. && (c < r /. 2. *. 1.01 || c /. 2. *. 1.01 >= r)
+  in
+  if List.exists near (List.init n Fun.id) then None else Some a
+
+(* A matrix of class [cls] and order [n] from [r], balanced, drawn again while
+   it balances within 1% of the factor. *)
+let balanced_of r dt n cls =
+  let rec draw tries =
+    if tries = 0 then
+      failf "no %s matrix of order %d balances clear of the factor"
+        (cls_name cls) n;
+    match balanced n (of_class r dt n cls) with
+    | Some a -> a
+    | None -> draw (tries - 1)
+  in
+  draw 16
 
 (* [x]'s w and v, which nx.metal computes. *)
 let eig_of b x =
@@ -1104,19 +1101,37 @@ let check_eig_on b dt ~n a =
     w v;
   if not (is_complex dt) then check_real ~msg:"with vectors" ~count:1 ~n w v
 
-(* Each class, balanced, at orders on both sides of the multishift QR's 75 and
-   past one window: eig's results meet their relations. *)
-let test_eig_classes dt =
+(* A matrix: its dtype, class, order and seed. *)
+let pp_drawn ppf (~dt, ~cls, ~n, ~seed) =
+  Format.fprintf ppf "%a %a of order %d, seed %d" pp_dtype dt pp_cls cls n seed
+
+let drawn orders =
+  Gen.with_pp pp_drawn
+    (let open Gen in
+     let* dt = of_list ~pp:pp_dtype floats in
+     let* cls = of_list ~pp:pp_cls classes in
+     let* n = orders in
+     let+ seed = int_range 0 1_000_000 in
+     (~dt, ~cls, ~n, ~seed))
+
+(* Each class, balanced, meets eig's relations, drawn past 75 where the
+   multishift QR iterates; the named examples take each class at orders on both
+   sides of 75 and past one window. *)
+let law_eig_class (~dt, ~cls, ~n, ~seed) =
+  cover "past 75" (n > 75);
+  List.iter (fun c -> cover (cls_name c) (cls = c)) classes;
   let b = metal () in
-  b.around (fun () ->
-      List.iteri
-        (fun s cls ->
-          List.iter
-            (fun n ->
-              let r = Random.State.make [| 21; s; n |] in
-              check_eig_on b dt ~n (balanced n (of_class r dt n cls)))
-            [ 40; 96; 150 ])
+  let r = Random.State.make [| seed |] in
+  b.around (fun () -> check_eig_on b dt ~n (balanced_of r dt n cls))
+
+let class_examples =
+  List.concat_map
+    (fun dt ->
+      List.concat_map
+        (fun cls ->
+          List.map (fun n -> (~dt, ~cls, ~n, ~seed:(21 + n))) [ 40; 96; 150 ])
         classes)
+    floats
 
 (* The cyclic permutation of each order around the multishift QR's 75 and past
    it, which no standard shift moves: its eigenvalues are the n-th roots of
@@ -1173,7 +1188,7 @@ let test_eig_window dt =
           List.iter
             (fun n ->
               let r = Random.State.make [| 22; n |] in
-              check_eig_on b dt ~n (balanced n (of_class r dt n Dense));
+              check_eig_on b dt ~n (balanced_of r dt n Dense);
               law_eig_spectrum b (one dt ~n ~seed:n))
             [ 80; 120 ]))
 
@@ -1183,28 +1198,45 @@ let schur_inputs r dt =
   [
     (96, of_class r dt 96 Dense);
     (130, of_class r dt 130 Cyclic_noise);
-    (160, balanced 160 (of_class r dt 160 Jordan));
+    (160, of_class r dt 160 Jordan);
     (256, of_class r dt 256 Dense);
   ]
 
-(* An epoch of each length from 1 window to the matrix's order over 16 gives the
-   bits of the library's: no bit follows which of the group and the GPU applies
-   a window's update to an entry. *)
-let test_eig_epochs dt =
+(* A matrix of a class and an epoch of 1 window to its order over 16. *)
+let pp_epoch ppf (m, epoch) =
+  Format.fprintf ppf "%a, epochs of %d" pp_drawn m epoch
+
+let epoch_case =
+  Gen.with_pp pp_epoch
+    (let open Gen in
+     let* ((~dt:_, ~cls:_, ~n, ~seed:_) as m) = drawn (int_range 96 256) in
+     let+ epoch = int_range 1 (n / 16) in
+     (m, epoch))
+
+(* An epoch of any length gives the bits of the library's: no bit follows which
+   of the group and the GPU applies a window's update to an entry. The named
+   examples take every length on a dense matrix of order 96 and a cyclic one
+   with noise of order 130. *)
+let law_eig_epoch (((~dt, ~cls, ~n, ~seed) as m), epoch) =
+  cover "one window an epoch" (epoch = 1);
+  cover "the most windows an epoch" (epoch = n / 16);
   let b = metal () in
-  let r = Random.State.make [| 23 |] in
+  let x =
+    of_values dt [| n; n |] (of_class (Random.State.make [| seed |]) dt n cls)
+  in
   b.around (fun () ->
-      List.iter
-        (fun (n, a) ->
-          let x = of_values dt [| n; n |] a in
-          let want = results b (Eig true) x in
-          for epoch = 1 to n / 16 do
-            let got = schur ~epoch (fun () -> results b (Eig true) x) in
-            same_results
-              ~msg:(Printf.sprintf "order %d, epochs of %d windows" n epoch)
-              want got
-          done)
-        (schur_inputs r dt))
+      let want = results b (Eig true) x in
+      let got = schur ~epoch (fun () -> results b (Eig true) x) in
+      same_results ~msg:(Format.asprintf "%a" pp_epoch (m, epoch)) want got)
+
+let epoch_examples =
+  List.concat_map
+    (fun dt ->
+      List.concat_map
+        (fun (cls, n) ->
+          List.init (n / 16) (fun e -> ((~dt, ~cls, ~n, ~seed:23), e + 1)))
+        [ (Dense, 96); (Cyclic_noise, 130) ])
+    floats
 
 (* At each budget a launch is given, down to the first at which the call
    declines, with epochs of 1, 2 and the library's windows, eig gives the bits
@@ -1239,31 +1271,151 @@ let test_eig_cuts dt =
             [ Some 1; Some 2; None ])
         (List.filter (fun (n, _) -> n <= 130) (schur_inputs r dt)))
 
+(* [r] on [a] of order [n] gives the bits it gives alone in each place of a
+   batch of three beside [other]. *)
+let check_batch b r dt ~n a other =
+  let alone = results b r (of_values dt [| n; n |] a) in
+  List.iteri
+    (fun at three ->
+      let y = results b r (of_values dt [| 3; n; n |] (Array.concat three)) in
+      Array.iteri
+        (fun k want ->
+          let per = Array.length want in
+          equal
+            ~msg:(Printf.sprintf "order %d, place %d, result %d" n at k)
+            same_bits (one_nan want)
+            (one_nan (Array.sub y.(k) (at * per) per)))
+        alone)
+    [ [ a; other; other ]; [ other; a; other ]; [ other; other; a ] ]
+
 (* A matrix's results are its own in each place of a batch of three. *)
 let test_eig_batch dt =
   let b = metal () in
   let r = Random.State.make [| 25 |] in
   b.around (fun () ->
       List.iter
-        (fun (n, a) ->
-          let other = of_class r dt n Dense in
-          let alone = results b (Eig true) (of_values dt [| n; n |] a) in
-          List.iteri
-            (fun at three ->
-              let y =
-                results b (Eig true)
-                  (of_values dt [| 3; n; n |] (Array.concat three))
-              in
-              Array.iteri
-                (fun k want ->
-                  let per = Array.length want in
-                  equal
-                    ~msg:(Printf.sprintf "order %d, place %d, result %d" n at k)
-                    same_bits (one_nan want)
-                    (one_nan (Array.sub y.(k) (at * per) per)))
-                alone)
-            [ [ a; other; other ]; [ other; a; other ]; [ other; other; a ] ])
+        (fun (n, a) -> check_batch b (Eig true) dt ~n a (of_class r dt n Dense))
         (List.filter (fun (n, _) -> n <= 160) (schur_inputs r dt)))
+
+(* One matrix of order 2 to 130, or a batch of three dense ones, across the
+   Hessenberg reduction's panels of 32 of its n − 1 columns. *)
+let panel_case =
+  Gen.with_pp pp_case
+    (let open Gen in
+     let* dt = of_list ~pp:pp_dtype floats in
+     let* n = int_range 2 130 in
+     let* batch =
+       of_list
+         ~pp:(fun ppf b -> Format.fprintf ppf "%d" (Array.length b))
+         [ [||]; [| 3 |] ]
+     in
+     let+ seed = int_range 0 1_000_000 in
+     { (one dt ~n ~seed) with batch })
+
+(* eig's values find a known spectrum, and in a batch each matrix's are its own.
+   The named examples take orders on each side of a panel's edge. *)
+let law_eig_panels c =
+  let n = c.n and panels = (c.n - 1 + 31) / 32 in
+  cover "one panel" (panels <= 1);
+  cover "several panels" (panels > 1);
+  cover "a last panel of one column" (panels > 1 && (n - 1) mod 32 = 1);
+  cover "a batch of several panels" (panels > 1 && c.batch <> [||]);
+  let b = metal () in
+  b.around (fun () ->
+      if c.batch = [||] then law_eig_spectrum ~vectors:false b c
+      else
+        let r = Random.State.make [| c.seed |] in
+        check_batch b (Eig false) c.dt ~n (of_class r c.dt n Dense)
+          (of_class r c.dt n Dense))
+
+let panel_examples =
+  List.concat_map
+    (fun dt ->
+      { (one dt ~n:66 ~seed:66) with batch = [| 3 |] }
+      :: List.map
+           (fun n -> one dt ~n ~seed:n)
+           [ 2; 3; 4; 31; 32; 33; 34; 65; 66; 98 ])
+    floats
+
+(* A matrix of order 50 whose balancing isolates two rows at each end, P [T₁ X
+   Y; 0 B Z; 0 0 T₂] Pᵀ with T₁ and T₂ upper triangular of two rows, B = H M H
+   for H a reflector and M diagonal on a grid of eighths, and P a permutation: a
+   panel spans isolated columns and the block between them. eig's values are
+   T₁'s, T₂'s and M's diagonals, M's within g ‖a‖_F + h since B is normal, and
+   its results meet their relations, since a normal B balances with D = I. *)
+let test_eig_isolated dt =
+  let b = metal () in
+  let n = 50 and ends = 2 in
+  let r = Random.State.make [| 27 |] in
+  let real_dt = not (is_complex dt) in
+  let grid () =
+    let g () = Float.round (8. *. (Random.State.float r 2. -. 1.)) /. 8. in
+    { Complex.re = g (); im = (if real_dt then 0. else g ()) }
+  in
+  let m = n - (2 * ends) in
+  let d = Array.init m (fun _ -> grid ()) in
+  let u = Array.init m (fun _ -> Random.State.float r 2. -. 1.) in
+  let uu = Array.fold_left (fun s x -> s +. (x *. x)) 0. u in
+  let h i j = (if i = j then 1. else 0.) -. (2. *. u.(i) *. u.(j) /. uu) in
+  let bm i j =
+    let s = ref Complex.zero in
+    for k = 0 to m - 1 do
+      s := Complex.add !s (Complex.mul (real (h i k *. h k j)) d.(k))
+    done;
+    !s
+  in
+  let big = Array.make (n * n) Complex.zero in
+  for i = 0 to n - 1 do
+    for j = i to n - 1 do
+      let inner i = i >= ends && i < n - ends in
+      big.((i * n) + j) <-
+        (if inner i && inner j then bm (i - ends) (j - ends)
+         else if i = j then grid ()
+         else draw r dt)
+    done
+  done;
+  for i = ends to n - ends - 1 do
+    for j = ends to i - 1 do
+      big.((i * n) + j) <- bm (i - ends) (j - ends)
+    done
+  done;
+  let p = Array.init n Fun.id in
+  for i = n - 1 downto 1 do
+    let j = Random.State.int r (i + 1) in
+    let t = p.(i) in
+    p.(i) <- p.(j);
+    p.(j) <- t
+  done;
+  let a = Array.make (n * n) Complex.zero in
+  Array.iteri (fun q z -> a.((p.(q / n) * n) + p.(q mod n)) <- z) big;
+  let spectrum =
+    Array.append d
+      (Array.init (2 * ends) (fun k ->
+           let i = if k < ends then k else n - (2 * ends) + k in
+           big.((i * n) + i)))
+  in
+  let norm = sqrt (Array.fold_left (fun s z -> s +. Complex.norm2 z) 0. a) in
+  let bound =
+    (eig_bound dt n *. norm) +. eig_term ~underflow:b.underflow ~e:0 dt n
+  in
+  b.around (fun () ->
+      let x = of_values dt [| n; n |] a in
+      (match run b (Eig false) [| x |] with
+      | None -> failf "eig declined"
+      | Some y ->
+          let worst = { ratio = 0.; where = "" } in
+          Array.iteri
+            (fun j z ->
+              let near =
+                Array.fold_left
+                  (fun m y -> Float.min m (Complex.norm (Complex.sub z y)))
+                  infinity spectrum
+              in
+              worse worst ~bound ~residual:near (fun () ->
+                  Printf.sprintf "eigenvalue %d" j))
+            (values y.(0));
+          check_worst worst);
+      check_eig_on b dt ~n a)
 
 (* No multishift sweep, or no shift, allowed: a dense matrix of order 96 is NaN
    in every result, beside an upper triangular one that deflates without a
@@ -1297,16 +1449,22 @@ let test_eig_limits dt =
 let eig_schur () =
   group "eig's multishift QR"
     [
-      cases "each class meets its relations" ~id:pp_dt floats test_eig_classes;
+      prop "each class meets its relations" ~count:16 ~examples:class_examples
+        (drawn (Gen.int_range 76 160))
+        law_eig_class;
       cases "the cyclic permutation finds the roots of unity" ~id:pp_dt floats
         test_eig_cyclic;
       prop "orders 1 to 3 and around 75" orders_case
         (on everything law_eig_orders);
       cases "undeflatable windows" ~id:pp_dt floats test_eig_window;
-      cases "no bit follows the epoch's length" ~id:pp_dt floats test_eig_epochs;
+      prop "no bit follows the epoch's length" ~count:8 ~examples:epoch_examples
+        epoch_case law_eig_epoch;
       cases "no bit follows where a launch ends" ~id:pp_dt floats test_eig_cuts;
       cases "no bit follows a matrix's place in its batch" ~id:pp_dt floats
         test_eig_batch;
+      prop "values across Hessenberg's panels" ~count:24
+        ~examples:panel_examples panel_case law_eig_panels;
+      cases "a panel across isolated rows" ~id:pp_dt floats test_eig_isolated;
       cases "a matrix past a limit is NaN alone" ~id:pp_dt floats
         test_eig_limits;
     ]
