@@ -3942,6 +3942,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- An `Nx_metal` `Monoid` or `Arg` scan of one kind, `Where` or cast of plain
+  loads into `float32`, `int32` or `uint32` takes its terms in registers,
+  a SIMD-group 8 chunks where results step by one, with the same bits.
 - `nx.metal` estimates a launch of fewer groups than its GPU's cores by its
   most loaded core, as it does a larger one: their bytes at a core's share of
   the bandwidth, 7.08 GB/s, where it took the whole GPU's 58 GB/s, which a

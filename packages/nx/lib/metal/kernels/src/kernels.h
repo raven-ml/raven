@@ -430,6 +430,7 @@ enum { NX_CAST_BYTES = 64, NX_CAST_NIBBLES };
   X(loop_scan_v4, NX_FAMILY_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)             \
   X(loop_scan_v1, NX_FAMILY_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)             \
   X(loop_scan_wide, NX_FAMILY_WIDE, NX_LOOP_THREADS, NX_LOOP_WORDS)           \
+  X(loop_scan_direct, NX_FAMILY_SCAN, NX_SCAN_THREADS, NX_LOOP_WORDS)         \
   X(loop_carries, NX_FAMILY_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)             \
   X(loop_network_v4, NX_FAMILY_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)          \
   X(loop_network_v1, NX_FAMILY_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)          \
@@ -616,6 +617,28 @@ enum {
 };
 enum { NX_DIRECT_AS_IS, NX_DIRECT_TRUTH, NX_DIRECT_BF16, NX_DIRECT_F16 };
 enum { NX_DIRECT_WRAP = NX_DIRECT_TRUTH };
+
+/* A direct scan (direct.metal, Direct scans): a group of NX_SCAN_THREADS
+   threads, one SIMD-group. Where its results step by one along slices of
+   NX_SCAN_TILE terms or more, a group takes NX_SCAN_CHUNKS chunks, a
+   tile of NX_SCAN_TILE terms of each a step; else a lane takes a chunk,
+   NX_SCAN_LANE_TERMS terms of it a step. Its words, in header words no
+   scan of the tape reads: its term's direct form (NX_LOOP_DIRECT's
+   word, of one op and its result as it is); the divisor (divide) of a
+   slice's chunks where it steps, else of the slices; the slices; and 1
+   where a lane takes a chunk. */
+enum {
+  NX_SCAN_THREADS = 32,
+  NX_SCAN_CHUNKS = 8,
+  NX_SCAN_TILE = 32,
+  NX_SCAN_LANE_TERMS = 8,
+};
+enum {
+  NX_SCAN_FORM = NX_LOOP_TERM,
+  NX_SCAN_DIVISOR = NX_LOOP_RESULT,
+  NX_SCAN_SLICES = NX_LOOP_GROUPS,
+  NX_SCAN_ACROSS = NX_LOOP_CENTER,
+};
 
 /* Where a direct map's slot k (NX_DIRECT_SLOTS) finds its elements, 2
    bits at NX_DIRECT_PLACES + 2 k of its form: at the positions its

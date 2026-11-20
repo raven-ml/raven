@@ -6991,8 +6991,8 @@ let test_estimates () =
     Logsumexp, 576 threads: 2^24 0.25 s, 2^28 3.99 s, 2^29 7.99 s
     Moments, 256 threads: 2^24 0.43 s, 2^28 6.80 s, 2^29 13.61 s
     Moments, 576 threads: 2^24 0.23 s, 2^28 3.67 s, 2^29 7.34 s
-    a sum of 0 float32 Exps, 4097x16380: 1.60 s
-    a sum of 1 float32 Exps, 33554432: 1.91 s
+    a sum of 0 float32 Exps, 4097x16380: 0.33 s
+    a sum of 1 float32 Exps, 33554432: 1.11 s
     a sum of 4 float32 Exps, 4097x3276: 5.27 s
     a sum of 4 complex64 Exps, 4097x3276: 6.01 s
     a sum of 2300 float32 Exps, 29165: 4.73 s
@@ -9198,12 +9198,25 @@ let law_grown_plans g =
    launches of at most [sbudget] seconds, its operands drawn from [sseed]. *)
 type split_scan = { sc : int; sshape : int array; sbudget : float; sseed : int }
 
+(* A float32 square of a load of [d], and a load of [d] cast to float32. *)
+let squares d =
+  P.v ~ins:[| d |] [| P.In 0; P.Op2 (Binary Mul, 0, 0) |] ~outs:[| 1 |]
+
+let to_float32 d =
+  P.v ~ins:[| d |] [| P.In 0; P.Op1 (Cast, D.Any D.Float32, 0) |] ~outs:[| 1 |]
+
 let split_cases =
   let f32 = D.Any D.Float32 and i4 = D.Any D.Int4 in
-  let c64 = D.Any D.Complex64 in
+  let c64 = D.Any D.Complex64 and i32 = D.Any D.Int32 in
   let case ?(carried = false) what p r into = { what; p; r; into; carried } in
   Nx_kernel.
     [
+      case "a sum of a float32 Mul" (squares f32) (Monoid Sum) f32;
+      case "an Arg of a decoded bfloat16"
+        (to_float32 (D.Any D.Bfloat16))
+        (Arg Max) f32;
+      case "a float32 maximum" (identity f32) (Monoid Max) f32;
+      case "an int32 sum" (identity i32) (Monoid Sum) i32;
       case "a float32 sum" (identity f32) (Monoid Sum) f32;
       case "an Arg of float32" (identity f32) (Arg Max) f32;
       case "a sum of a float32 Exp" (exps f32 1) (Monoid Sum) f32;
@@ -9280,6 +9293,8 @@ let scan_launch (t : Plan.traced) =
   | Loop_scan_v4 | Loop_scan_v1 | Loop_scan_wide -> true
   | _ -> false
 
+let direct_launch (t : Plan.traced) = t.kernel = Loop_scan_direct
+
 (* The word [i] of a launch's parameters. *)
 let word (t : Plan.traced) i = Int64.to_int (Bytes.get_int64_le t.words (8 * i))
 
@@ -9288,10 +9303,12 @@ let word (t : Plan.traced) i = Int64.to_int (Bytes.get_int64_le t.words (8 * i))
 let spread_of t = word t Nx_metal.Kernels.loop_group
 
 (* A chunk spread over 256 threads, its results stepping by one and not, and
-   spread past 16 for an Arg folded in words and one folded held; and a scan
-   from a carry, one class of nine, which a few draws can miss. A slice of 2^22
-   terms in [split_budget]: its chunks' totals in groups over several launches
-   and its carries in several, and a plain sum's totals by a row's kernel. *)
+   spread past 16 for an Arg folded in words and one folded held; a scan from a
+   carry, one class of nine, which a few draws can miss; and direct terms: a
+   Mul's, an Exp's, a decoded bfloat16's, an int32's. A slice of 2^22 terms in
+   [split_budget]: its chunks' totals in groups over several launches and its
+   carries in several, and a plain sum's totals by a row's kernel. A direct
+   chunk's tiles in several launches. *)
 let split_scan_examples =
   List.map
     (fun (what, sshape) ->
@@ -9302,6 +9319,10 @@ let split_scan_examples =
       ("an Arg of 4 float32 Exp-Logs", [| 1; 4500; 3 |]);
       ("an Arg of a complex64 Pow", [| 1; 4500; 3 |]);
       ("a float32 sum from a carry", [| 2; 5000; 1 |]);
+      ("a sum of a float32 Mul", [| 1; 1 lsl 20; 1 |]);
+      ("a sum of a float32 Exp", [| 2; 5000; 3 |]);
+      ("an Arg of a decoded bfloat16", [| 1; 4097; 1 |]);
+      ("an int32 sum", [| 1; 100; 1 |]);
     ]
   @ List.map
       (fun what ->
@@ -9312,6 +9333,14 @@ let split_scan_examples =
           sseed = 6;
         })
       [ "a sum of 4 float32 Exp-Logs"; "a float32 sum" ]
+  @ [
+      {
+        sc = split_class "a float32 maximum";
+        sshape = [| 1; 20000; 1 |];
+        sbudget = pieces_budget;
+        sseed = 7;
+      };
+    ]
 
 (* nx_metal.mli: a chunk's chain and a slice's carries run across as many
    launches as their time takes, with nx.cpu's bits. *)
@@ -9374,6 +9403,10 @@ let law_split_scan s =
       0 launches
   in
   let arg = match c.r with Arg _ -> true | _ -> false in
+  let across t = word t Nx_metal.Kernels.scan_across = 1 in
+  let direct = List.filter direct_launch launches in
+  let stepping = List.exists (fun t -> not (across t)) direct in
+  let len = Int.min s.sshape.(1) 4096 in
   cover "a chunk's chain in several launches" (count scan_launch > 1);
   cover "a group of a chunk's totals in several launches"
     (totals > (units + 3) / 4);
@@ -9390,6 +9423,12 @@ let law_split_scan s =
   cover "256 threads a chunk, not stepping" (spread = 256 && s.sshape.(2) > 1);
   cover "256 threads a chunk, stepping by one" (spread = 256 && s.sshape.(2) = 1);
   cover "an Arg spread past 16" (arg && spread > 16);
+  cover "a direct chunk stepping by one" stepping;
+  cover "a direct chunk a lane" (List.exists across direct);
+  cover "a direct chunk's tiles in several launches" (List.length direct > 1);
+  cover "a direct group of one chunk" (stepping && units mod 8 = 1);
+  cover "a direct group of 8 chunks" (stepping && units >= 8);
+  cover "a direct chunk's last quad short of 4" (direct <> [] && len mod 4 <> 0);
   cover "a held fold spread past 16"
     (Nx_kernel.carrier c.into = D.Any D.Complex64 && spread > 16);
   same_bits want got
@@ -10878,7 +10917,7 @@ let loop_plan c =
    several launches within a part's, and of at most {!Plan.part_launches}
    launches, the loop split into launches, or declined where a group's least
    work does not fit; a core holds no more groups than the threads Metal lets a
-   group have. *)
+   group have over the kernel's threads. *)
 let law_loop_budget c =
   let plan, allowed = loop_plan c in
   let n = Array.fold_left ( * ) 1 c.lshape in
@@ -10927,7 +10966,8 @@ let law_loop_budget c =
           at_most
             ~msg:(Nx_metal.Kernels.name l.kernel)
             float_exact ~than:allowed (time l);
-          at_most ~msg:"groups a core holds" int ~than:(c.lholds / 256)
+          at_most ~msg:"groups a core holds" int
+            ~than:(c.lholds / Nx_metal.Kernels.threads l.kernel)
             l.resident)
         (Plan.unroll p.runs);
       Array.iter

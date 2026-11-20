@@ -983,7 +983,7 @@ let traffics ~ext ~e (os : operand array) =
   done;
   !t
 
-let seconds ~gpu ~groups ~resident cost =
+let seconds ?(threads = threads) ~gpu ~groups ~resident cost =
   Plan.seconds ~gpu ~threads ~groups:(groups, 1, 1) ~resident cost
 
 exception Over_budget
@@ -991,8 +991,10 @@ exception Over_budget
 (* The most groups, at most [total], a launch whose cost [cost n] for [n] groups
    is within {!Plan.allowed}; a multiple of [step] where it is below [total].
    Raises [Over_budget] where [step] groups exceed it. *)
-let most_groups ~gpu ~total ~step ~resident cost =
-  let fits n = seconds ~gpu ~groups:n ~resident (cost n) <= Plan.allowed () in
+let most_groups ?threads ~gpu ~total ~step ~resident cost =
+  let fits n =
+    seconds ?threads ~gpu ~groups:n ~resident (cost n) <= Plan.allowed ()
+  in
   if fits total then total
   else
     match Plan.most ~fits:(fun m -> fits (m * step)) (ceil_div total step) with
@@ -1397,6 +1399,7 @@ type mode =
   | Reduce_row of K.t
   | Merge
   | Scan
+  | Scan_direct
   | Carries
   | Network
 
@@ -1475,7 +1478,7 @@ let kernel_of mode h =
   in
   match mode with
   | Map | Cast _ | Reduce | Reduce_direct | Reduce_centered | Reduce_row _
-  | Merge | Scan | Carries | Network
+  | Merge | Scan | Scan_direct | Carries | Network
     when b32 || b16 || b8 ->
       invalid_arg
         "Loop: no kernel of 32-, 16- or 8-bit lanes but a direct map's"
@@ -1546,6 +1549,7 @@ let kernel_of mode h =
   | Reduce_centered -> K.Loop_reduce_centered
   | Reduce_row k -> k
   | Scan -> pick ~v4:K.Loop_scan_v4 ~v1:K.Loop_scan_v1 ~wide_k:K.Loop_scan_wide
+  | Scan_direct -> K.Loop_scan_direct
   | Network ->
       pick ~v4:K.Loop_network_v4 ~v1:K.Loop_network_v1
         ~wide_k:K.Loop_network_wide
@@ -1559,9 +1563,11 @@ let kernel_of mode h =
 let launches ?(first = 0) ?(most = max_int) ~gpu mode ~total ~step ~shared
     ~fields ~tickets ~table ~h ~cost () =
   let kernel = kernel_of mode h in
+  let threads = K.threads kernel in
   let resident = Plan.resident ~gpu kernel ~shared in
   let most =
-    Int.min most (most_groups ~gpu ~total:(total - first) ~step ~resident cost)
+    Int.min most
+      (most_groups ~threads ~gpu ~total:(total - first) ~step ~resident cost)
   in
   let rec go first acc =
     if first >= total then List.rev acc
@@ -2176,6 +2182,34 @@ module Form = struct
           (1 lsl K.direct_count)
           lor (loaded (field w0 28) how lsl K.direct_operands))
         how
+
+  (* The word of the direct form of [t], a lean scan's tape whose last word
+     gives its term to plane [term]: a cast of the op's result or of a load as
+     it is, or a load's truth or decode (kernels.h, NX_SCAN_FORM). Its result is
+     the op's as it is; or [None]. *)
+  let of_scan (t : tape) ~term =
+    let n = t.body.n in
+    if t.pro.n > 0 || t.epi.n > 0 || n = 0 || n > direct_words then None
+    else
+      let f = { values = Array.make t.pl.top (-1); op = -1; stored = -1 } in
+      let last = get t.body (n - 1) in
+      let o = Int64.to_int (Int64.logand last 0xffffL) in
+      match
+        for k = 0 to n - 2 do
+          form_word f t.body k
+        done;
+        if field last 16 <> term then raise Not_direct;
+        if o = K.loop_cast && field last 40 = field last 52 then
+          f.stored <- result f (field last 28)
+        else if o = K.loop_decode || o = K.loop_truth then begin
+          form_word f t.body (n - 1);
+          f.stored <- result f term
+        end
+        else raise Not_direct
+      with
+      | exception Not_direct -> None
+      | () when f.op < 0 || how_of f.stored <> K.direct_as_is -> None
+      | () -> Some f.op
 end
 
 (* Casts by name
@@ -2932,8 +2966,10 @@ let batched ~time ~total ~steps ~batch ~rn =
    launch. *)
 let stepped ?(word = K.loop_segment) ~gpu mode ~total ~steps ~first ~shared
     ~fields ~table ~h ~cost () =
-  let resident = Plan.resident ~gpu (kernel_of mode h) ~shared in
-  let time n r = seconds ~gpu ~groups:n ~resident (cost r n) in
+  let kernel = kernel_of mode h in
+  let threads = K.threads kernel in
+  let resident = Plan.resident ~gpu kernel ~shared in
+  let time n r = seconds ~threads ~gpu ~groups:n ~resident (cost r n) in
   let fits n r = time n r <= Plan.allowed () in
   let whole () =
     seti h word (first 0);
@@ -2946,13 +2982,13 @@ let stepped ?(word = K.loop_segment) ~gpu mode ~total ~steps ~first ~shared
   in
   let all_steps =
     if fits 1 steps then
-      Some (most_groups ~gpu ~total ~step:1 ~resident (cost steps))
+      Some (most_groups ~threads ~gpu ~total ~step:1 ~resident (cost steps))
     else None
   in
   match all_steps with
   | Some n when n >= total -> whole ()
   | _ -> (
-      let batch = most_groups ~gpu ~total ~step:1 ~resident (cost 1) in
+      let batch = most_groups ~threads ~gpu ~total ~step:1 ~resident (cost 1) in
       (* The most steps that fit [batch] groups, by bisection: [lo] fits, [hi]
          does not. *)
       let rec go lo hi =
@@ -3846,6 +3882,165 @@ let scan_launches ~gpu (p : P.t) w ops outs ~k ~carrier ~rk ~units ~terms
     ~shared:sk.shared ~fields:sk.fields ~table:sk.table ~h:sk.h
     ~cost:(cost_of s) ()
 
+(* Direct scans
+
+   A Monoid's or Arg's scan takes loop_scan_direct (direct.metal) where its
+   term's tape is a direct form ({!Form.of_scan}), its carrier a word, float32,
+   int32 or uint32, its first output of the carrier and an Arg's second of
+   int64, its operands plain, its indices 32-bit and its axis the walk's last.
+   The kernel computes each term by the tape's own functions and chains each
+   chunk in order from scan_mode's start state by fold's combines, or by
+   combines associative bit for bit, so the choice reads the tape's words and
+   the operands' layouts alone, and changes no bit. *)
+
+let word_carrier c = c = float32 || c = D.Any D.Int32 || c = D.Any D.Uint32
+
+(* The form of output [k]'s term over the walk [w], and its tape, where
+   loop_scan_direct takes the scan. *)
+let direct_term ~wide (p : P.t) w ops (outs : operand array) ~k ~carrier
+    ~(r : Nx_kernel.reduction) =
+  let plain (o : operand) =
+    match o.access with Strided _ -> true | Pad _ -> false
+  in
+  let arg =
+    match r with Arg _ -> true | Monoid _ | Logsumexp | Moments -> false
+  in
+  if
+    (not (Atomic.get direct))
+    || wide
+    || (not (word_carrier carrier))
+    || Array.length w.ext - w.kept <> 1
+    || (not (Array.for_all plain ops))
+    || (not (Array.for_all plain outs))
+    || outs.(0).dtype <> carrier
+    || (arg && outs.(1).dtype <> int64)
+  then None
+  else
+    let t = tape () in
+    let f = fixed t ~carrier ~center:false ~result:false in
+    match
+      lower_term t p k ~carrier ~axis:(kernel_axis w) ~eager:(fun _ -> true) ~f
+    with
+    | exception Too_wide -> None
+    | () ->
+        if not (lean_loop ~wide t ops) then None
+        else Option.map (fun form -> (form, t)) (Form.of_scan t ~term:f.term)
+
+(* A direct scan's bytes a term of [o]: its element's where neighbouring lanes
+   read neighbouring elements, along axis [a] of the walk, else a line, as a
+   transposed read moves. *)
+let term_bytes a (o : operand) =
+  let width = Int.max 1 (bits o.dtype / 8) in
+  match o.access with
+  | Strided [||] -> width
+  | Strided s when a >= 0 && a < Array.length s && abs s.(a) <= 1 -> width
+  | Strided _ | Pad _ -> Plan.line
+
+(* A term's work and chain past its loads: its kind's weight, a cheap step for
+   each other word, which the kernel takes in registers; a quad's chain is its
+   kind's links. *)
+let term_cost (t : tape) =
+  let ops = ref 0 and chain = ref 0 in
+  for j = 0 to t.body.n - 1 do
+    let w = get t.body j in
+    let op = Int64.to_int (Int64.logand w 0xffffL) in
+    let weight = if op < K.loop_load then weight ~rank:1 w else cheap in
+    ops := !ops + weight;
+    if op < K.loop_load then chain := !chain + chain_of_weight weight
+  done;
+  (!ops, !chain)
+
+(* A link of a lane's chain as work: a lane's operations in the time of a link.
+   A long chain a lane over many lanes is charged its lanes' links at the core's
+   lanes (nx_metal.mli, Time). *)
+let link_ops = int_of_float (Plan.op_rate /. Plan.lane_rate)
+
+(* The launches of a direct scan of output [k] of [p] by its [form] and term
+   tape [t], over [units] chunks of [slices] slices of [terms]: a group takes
+   NX_SCAN_CHUNKS chunks where the results step by one along slices of a tile or
+   more ([stepping]), else NX_SCAN_THREADS, a lane a chunk. A chunk's tiles in
+   pieces where they take longer than a launch, its state in its total's place
+   between them; also whether they did. *)
+let direct_scan_launches ~gpu w ops outs ~carrier ~rk ~slices ~units ~terms
+    ~chunks ~carry ~stepping ~form t =
+  let nl = Array.length ops in
+  let across = not stepping in
+  let arg = rk = K.loop_arg_max || rk = K.loop_arg_min in
+  let shuffled =
+    stepping
+    && (rk = K.loop_max || rk = K.loop_min
+       || (carrier <> float32 && (rk = K.loop_sum || rk = K.loop_prod)))
+  in
+  let staged = stepping && not shuffled in
+  let fields = fields ~shared:true ops outs in
+  let nf = Array.length fields in
+  let h = header K.loop_most in
+  seti h K.loop_reduction
+    (reduction_word ~rk ~ct:(compute carrier) ~carrier ~fin:K.loop_put);
+  seti h K.loop_terms terms;
+  seti h K.loop_segments chunks;
+  seti h K.loop_outputs units;
+  seti h K.loop_work (nf - 2);
+  seti h K.loop_tickets (nf - 1);
+  seti h K.loop_totals 0;
+  seti h K.loop_carry carry;
+  seti h K.scan_form form;
+  seti h K.scan_divisor (Plan.divisor (if stepping then chunks else slices));
+  seti h K.scan_slices slices;
+  seti h K.scan_across (if across then 1 else 0);
+  let table =
+    table w ops ~ofield:Fun.id outs ~dfield:(fun j -> nl + j) (tape ()) h
+  in
+  (* A stepping group stages a tile in a row of NX_SCAN_TILE + 1 words a chunk,
+     an Arg's positions in as many again; a kernel's memory is bound at 16 bytes
+     at least. *)
+  let row_words = K.scan_chunks * (K.scan_tile + 1) in
+  let shared =
+    if staged then align16 (4 * row_words * if arg then 2 else 1) else 16
+  in
+  let tile = if stepping then K.scan_tile else K.scan_lane_terms in
+  let len = Int.min terms K.loop_chunk in
+  let tiles = ceil_div len tile in
+  let lanes = K.scan_threads in
+  (* Neighbouring lanes read along the slice where they step, else along the
+     innermost kept axis. *)
+  let a = if stepping then Array.length w.ext - 1 else w.kept - 1 in
+  let per_term =
+    Array.fold_left (fun b o -> b + term_bytes a o) 0 ops
+    + Array.fold_left (fun b o -> b + term_bytes a o) 0 outs
+  in
+  let term_ops, term_chain = term_cost t in
+  let fold_tile, fold_chain =
+    if staged then (lanes * K.scan_tile * fold_ops, K.scan_tile * fold_links)
+    else if shuffled then (lanes * 8 * 3 * fold_ops, 2 * 8 * fold_links)
+    else (lanes * 8 * fold_ops, 8 * fold_links)
+  in
+  (* A tile: its terms' bytes, work and chain, the chain at least a read, since
+     its loads issue only a tile ahead; a group's first loads and its start
+     state are read once. Where a lane takes a chunk, its links are its work too
+     ({!link_ops}). *)
+  let tile_terms = lanes * 8 in
+  let tile_chain =
+    Int.max Plan.read_links ((2 * term_chain) + fold_chain + (4 * cheap))
+  in
+  let tile_ops =
+    (tile_terms * term_ops) + fold_tile
+    + if across then lanes * tile_chain * link_ops else 0
+  in
+  let cost rn n =
+    {
+      Plan.bytes = n * rn * tile_terms * per_term;
+      lone = 0;
+      lones = 0;
+      ops = n * rn * tile_ops;
+      chain = (2 * Plan.read_links) + (rn * tile_chain);
+    }
+  in
+  let total = ceil_div units (if stepping then K.scan_chunks else lanes) in
+  stepped ~gpu Scan_direct ~total ~steps:tiles
+    ~first:(fun i -> i * tile)
+    ~shared ~fields ~table ~h ~cost ()
+
 (* The launches that turn each slice's chunk totals into the states its chunks
    start from, a thread a slice, its chunks in pieces where they take longer
    than a launch, its state between them in the workspace from byte
@@ -4090,17 +4285,28 @@ let scan_pass ?carry ~gpu (p : P.t) ~shape ~axis ((r : Nx_kernel.reduction), k)
       in
       (* Coalesced where the results step by one along the slice. *)
       let rank = Array.length w.ext in
-      let base =
+      let steps_by_one =
         match wouts.(0).access with
-        | Strided st when terms >= chunk_items && st.(rank - 1) = 1 ->
-            chunk_items
-        | Strided _ | Pad _ -> 1
+        | Strided [||] -> true
+        | Strided st -> st.(rank - 1) = 1
+        | Pad _ -> false
       in
+      let base =
+        if terms >= chunk_items && steps_by_one then chunk_items else 1
+      in
+      let wide = wide (slices * terms) (Array.append wops wouts) in
       (* A chunk whose runs take several launches leaves its state in its
          total's place between them. *)
       let last, split =
-        scan_launches ~gpu p w wops wouts ~k ~carrier ~rk ~units ~terms ~chunks
-          ~carry ~base ~r
+        match direct_term ~wide p w wops wouts ~k ~carrier ~r with
+        | Some (form, t) ->
+            direct_scan_launches ~gpu w wops wouts ~carrier ~rk ~slices ~units
+              ~terms ~chunks ~carry
+              ~stepping:(steps_by_one && terms >= K.scan_tile)
+              ~form t
+        | None ->
+            scan_launches ~gpu p w wops wouts ~k ~carrier ~rk ~units ~terms
+              ~chunks ~carry ~base ~r
       in
       let work = if split then Int.max work totals else work in
       { launches = first @ last; work; copies = [] }

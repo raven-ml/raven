@@ -122,6 +122,7 @@ type mode =
   | Reduce_row of Kernels.t
   | Merge
   | Scan
+  | Scan_direct
   | Carries
   | Network
 

@@ -58,13 +58,17 @@ static inline nx_c64 kept_c(nx_c64 a, nx_c64 b, nx_c64 r) {
   return r;
 }
 
+/* A held value as T, inline, as every function here is: loop.metal and
+   direct.metal both include this header. */
 template <class T> T as(held h);
-template <> float as<float>(held h) { return as_type<float>(uint(h.lo)); }
-template <> int as<int>(held h) { return int(uint(h.lo)); }
-template <> uint as<uint>(held h) { return uint(h.lo); }
-template <> long as<long>(held h) { return long(h.lo); }
-template <> u64 as<u64>(held h) { return h.lo; }
-template <> nx_c64 as<nx_c64>(held h) {
+template <> inline float as<float>(held h) {
+  return as_type<float>(uint(h.lo));
+}
+template <> inline int as<int>(held h) { return int(uint(h.lo)); }
+template <> inline uint as<uint>(held h) { return uint(h.lo); }
+template <> inline long as<long>(held h) { return long(h.lo); }
+template <> inline u64 as<u64>(held h) { return h.lo; }
+template <> inline nx_c64 as<nx_c64>(held h) {
   return nx_c64_of(as_type<float>(uint(h.lo)), as_type<float>(uint(h.lo >> 32)));
 }
 

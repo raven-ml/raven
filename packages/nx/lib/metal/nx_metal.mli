@@ -392,6 +392,19 @@
     depends on [S] or the launches. The chunk totals' fold is a chain: a 1-D
     scan of 2{^ 28} terms folds 65,536 totals one after another.
 
+    A [Monoid] or [Arg] scan whose scanned value is one kind, a [Where] or a
+    cast of at most three plain loads of 8, 16 or 32 bits, computed in
+    [float32], [int32] or [uint32] into results of that dtype, with 32-bit
+    indices, takes its terms in registers instead, through the same functions.
+    Where its results step by one along slices of 32 terms or more, a SIMD-group
+    takes 8 chunks, 32 terms of each a step, 4 neighbouring threads 16
+    neighbouring terms; else a thread takes a chunk, 8 terms a step,
+    neighbouring threads neighbouring slices'. Each thread reads its next step's
+    terms before it folds a step. A [float32] [Sum] or [Prod] and an [Arg] fold
+    a chunk's terms in order; a [Max], a [Min] and an integer [Sum] or [Prod],
+    whose combines give the same bits in any grouping, scan 4 threads' terms by
+    SIMD shuffles. No bit depends on the path.
+
     A [Logsumexp] or [Moments] scan cuts each slice into blocks of [G] tiles of
     [256 v / W] terms, [v] the elements a thread takes, 4 or 1. Its group takes
     a block of each of [W] slices side by side, a power of two: as many as its
