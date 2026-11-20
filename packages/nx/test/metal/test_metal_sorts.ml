@@ -1151,48 +1151,284 @@ let law_mid m =
   equal ~msg:"bits outside the values" (array int) (others before)
     (others (read ()))
 
-(* nx_metal.mli: a sort into values that are x itself is declined in a block, as
-   one run and by radix, at every width; past a block's length it sorts by runs
-   and merges, as nx.cpu sorts a copy of x. *)
-let test_identical () =
-  ignore (backend ());
-  let restore () = Nx_metal.Sort.bound_path Estimate in
-  List.iter
-    (fun (D.Any dt, shape, force, want) ->
-      let st = Random.State.make [| 7 |] in
-      let x = drawn st dt Few (L.contiguous (Iarray.of_array shape)) in
-      let xh = Support.host x in
-      let positions = A.create (S.device ()) D.Int64 (Iarray.of_array shape) in
-      let axis = Array.length shape - 1 in
-      let got, launches =
-        Plan.traced (fun () ->
-            Fun.protect ~finally:restore (fun () ->
-                Nx_metal.Sort.bound_path force;
-                Nx_metal.sort ~axis ~descending:false ~values:x ~positions x))
-      in
-      let what = Format.asprintf "%a %d" D.pp dt shape.(axis) in
-      equal ~msg:what answer want got;
-      if want = A.Done then begin
-        equal ~msg:(what ^ ", the path") path_t Merge (taken launches);
-        let module C = (val Support.cpu.kernels) in
-        let y = Iarray.of_array shape in
-        let wv = A.create Rig.host dt y and wp = A.create Rig.host D.Int64 y in
-        equal ~msg:"nx.cpu's answer" answer A.Done
-          (C.sort ~axis ~descending:false ~values:wv ~positions:wp xh);
-        agree ((A.Any x, A.Any positions), (A.Any wv, A.Any wp))
-      end)
-    [
-      (D.Any D.Float32, [| 3; 100 |], Nx_metal.Sort.Estimate, A.Declined);
-      (D.Any D.Float32, [| 3; 1000 |], Merge, A.Declined);
-      (D.Any D.Float32, [| 5000 |], Radix, A.Declined);
-      (D.Any D.Uint4, [| 3; 100 |], Estimate, A.Declined);
-      (D.Any D.Int4, [| 5000 |], Radix, A.Declined);
-      (D.Any D.Int64, [| 2; 5000 |], Radix, A.Declined);
-      (D.Any D.Float32, [| 5000 |], Estimate, A.Done);
-      (D.Any D.Int4, [| 2; 5000 |], Estimate, A.Done);
-      (D.Any D.Int64, [| 2; 5000 |], Merge, A.Done);
-      (D.Any D.Complex128, [| 3000 |], Estimate, A.Done);
-    ]
+(* nx_metal.mli: a sort into values that are x itself is declined in a
+   block, as one run and by radix, at every width; past a block's length
+   it sorts by runs and merges, as nx.cpu sorts a copy of x. *)
+(* Shared bytes
+
+   Values or positions over x's buffer: the values x itself, or the
+   positions where x is int64; the values apart from x after its last
+   element, or over some of x's elements; or the positions over some of
+   x's elements. A sort shares a byte with x where the bytes their
+   elements reach do (nx_metal.mli), and then sorts a copy of x unless
+   it selects or merges runs; a destination that shares a byte with x
+   and is not x is refused (Nx_array.door). *)
+
+type place =
+  | Same  (** The values are x. *)
+  | Positions  (** The positions are x, of int64. *)
+  | Apart of int  (** The values from [g] elements after x's last. *)
+  | Shifted of int  (** The values from [d] elements past x's first. *)
+  | Over of int  (** x from [s] elements past the positions' first byte. *)
+
+type overlap = {
+  o_dt : D.any;
+  count : int;
+  o_n : int;
+  o_keep : int;
+  o_descending : bool;
+  o_draw : draw;
+  o_force : Nx_metal.Sort.path;
+  place : place;
+  o_seed : int;
+}
+
+let pp_place ppf = function
+  | Same -> Format.pp_print_string ppf "the values x"
+  | Positions -> Format.pp_print_string ppf "the positions x"
+  | Apart g -> Format.fprintf ppf "the values %d elements after x" g
+  | Shifted d -> Format.fprintf ppf "the values %d elements past x's first" d
+  | Over s -> Format.fprintf ppf "x %d elements past the positions' first" s
+
+let pp_overlap ppf o =
+  Format.fprintf ppf "%d slices of %d %a keeping %d%s, %a, by %s, %a, seed %d"
+    o.count o.o_n pp_any o.o_dt o.o_keep
+    (if o.o_descending then " descending" else "")
+    pp_draw o.o_draw
+    (match o.o_force with
+    | Estimate -> "the estimate"
+    | Block -> "a block"
+    | Radix -> "radix"
+    | Merge -> "runs and merges")
+    pp_place o.place o.o_seed
+
+(* [o] as a sort case, for the paths' helpers. *)
+let as_case o =
+  example ~dt:o.o_dt
+    ~slices:(if o.count = 1 then [||] else [| o.count |])
+    ~keep:o.o_keep ~force:o.o_force o.o_n
+
+let overlap_gen =
+  let open Gen in
+  let bits b = List.filter (fun (D.Any d) -> b (D.bits d)) D.all in
+  let* o_dt =
+    frequency
+      [
+        (3, of_list ~pp:pp_any D.all);
+        (1, constant (D.Any D.Complex128));
+        (1, constant (D.Any D.Int64));
+        (1, of_list ~pp:pp_any (bits (fun b -> b < 8)));
+      ]
+  in
+  let cap = cap o_dt in
+  let* p = int_range 0 2 in
+  let* o_n =
+    match p with
+    | 0 ->
+        frequency
+          [
+            (1, int_range 1 512);
+            (2, int_range 513 (one_run_most o_dt));
+            (1, int_range 513 cap);
+          ]
+    | _ -> int_range (cap + 1) (3 * cap)
+  in
+  let* o_keep =
+    match p with
+    | 1 -> int_range 1 (cap / 4)
+    | 2 -> frequency [ (3, constant o_n); (1, int_range ((cap / 4) + 1) o_n) ]
+    | _ -> frequency [ (3, constant o_n); (1, int_range 1 o_n) ]
+  in
+  let* count = int_range 1 3 in
+  let x = count * o_n and v = count * o_keep in
+  let* place =
+    frequency
+      [
+        ((if o_keep = o_n then 2 else 0), constant Same);
+        ( (if o_keep = o_n && o_dt = D.Any D.Int64 then 4 else 0),
+          constant Positions );
+        (1, map (fun g -> Apart g) (int_range 0 3));
+        (3, map (fun d -> Shifted d) (int_range (1 - v) (x - 1)));
+        ( 1,
+          let (D.Any dt) = o_dt in
+          map
+            (fun s -> Over s)
+            (int_range 0 (Int.max 0 ((64 * v / D.bits dt) - 1))) );
+      ]
+  in
+  let* o_force =
+    let c = example ~dt:o_dt ~keep:o_keep o_n in
+    frequency
+      ((2, constant by_estimate)
+      :: List.map
+           (fun w ->
+             ( 1,
+               constant
+                 (match w with
+                 | Block -> Nx_metal.Sort.Block
+                 | Radix -> Radix
+                 | Merge -> Merge
+                 | Select -> Estimate) ))
+           (ways c))
+  in
+  let* o_descending = bool in
+  let* o_draw =
+    frequency [ (2, constant Random); (1, constant Equal); (2, constant Few) ]
+  in
+  let+ o_seed = nat in
+  { o_dt; count; o_n; o_keep; o_descending; o_draw; o_force; place; o_seed }
+
+let overlaps = Gen.with_pp pp_overlap overlap_gen
+
+(* The bytes [l]'s [bits]-bit elements reach. *)
+let reach l bits =
+  let lo, hi = L.span l in
+  (lo * bits / 8, ((hi * bits) + 7) / 8)
+
+let meet (a, b) (c, d) = a < b && c < d && a < d && c < b
+
+let int64 (type v s) (dt : (v, s) D.t) (x : (v, s) A.t) :
+    (int64, D.int64_elt) A.t option =
+  match dt with D.Int64 -> Some x | _ -> None
+
+let law_overlaps o =
+  let (D.Any dt) = o.o_dt in
+  let bits = D.bits dt in
+  let d = S.device () in
+  let st = Random.State.make [| o.o_seed |] in
+  let shape k = if o.count = 1 then [| k |] else [| o.count; k |] in
+  let at offset k =
+    let s = Iarray.of_array (shape k) in
+    L.v ~offset ~strides:(L.strides (L.contiguous s)) s
+  in
+  let x_n = o.count * o.o_n and v_n = o.count * o.o_keep in
+  let bytes elements = ((elements * bits) + 7) / 8 in
+  (* A sub-byte array's first element starts a byte. *)
+  let byte = if bits < 8 then 8 / bits else 1 in
+  let up e = (e + byte - 1) / byte * byte in
+  let down e = if e >= 0 then e / byte * byte else -up (-e) in
+  let ox, ov, op, size =
+    match o.place with
+    | Same | Positions -> (0, 0, 0, bytes x_n)
+    | Apart g ->
+        let ov = up (x_n + g) in
+        (0, ov, 0, bytes (ov + v_n))
+    | Shifted s ->
+        let s = down s in
+        let ox = Int.max 0 (-s) in
+        (ox, ox + s, 0, bytes (Int.max (ox + x_n) (ox + s + v_n)))
+    | Over s ->
+        let s = down s in
+        (s, 0, 0, Int.max (8 * v_n) (bytes (s + x_n)))
+  in
+  let base = A.create d D.Uint8 (Iarray.of_array [| size |]) in
+  let b = A.buffer base in
+  Rig.Buffer.blit_from_string
+    (draw_bytes st o.o_draw ~eb:(Int.max 1 (bits / 8)) ~sub:(bits < 8) size)
+    0 b 0 size;
+  let x = A.v dt (at ox o.o_n) b in
+  let y = Iarray.of_array (shape o.o_keep) in
+  let values =
+    match o.place with
+    | Same -> x
+    | Apart _ | Shifted _ -> A.v dt (at ov o.o_keep) b
+    | Positions | Over _ -> A.create d dt y
+  in
+  let positions =
+    match (o.place, int64 dt x) with
+    | Positions, Some x -> x
+    | Over _, _ -> A.v D.Int64 (at op o.o_keep) b
+    | _ -> A.create d D.Int64 y
+  in
+  let shared =
+    match o.place with
+    | Same | Positions -> true
+    | Apart _ | Shifted _ ->
+        meet (reach (A.layout x) bits) (reach (A.layout values) bits)
+    | Over _ -> meet (reach (A.layout x) bits) (reach (A.layout positions) 64)
+  in
+  (* Over one buffer, of one dtype and layout, as the door sees it. *)
+  let identical =
+    match o.place with
+    | Same | Positions -> true
+    | Apart _ | Shifted _ -> L.equal (A.layout x) (A.layout values)
+    | Over _ ->
+        o.o_dt = D.Any D.Int64 && L.equal (A.layout x) (A.layout positions)
+  in
+  let xh = Support.host x in
+  let axis = if o.count = 1 then 0 else 1 in
+  let got, launches =
+    Plan.traced (fun () ->
+        Fun.protect
+          ~finally:(fun () -> Nx_metal.Sort.bound_path Estimate)
+          (fun () ->
+            Nx_metal.Sort.bound_path o.o_force;
+            Nx_metal.sort ~axis ~descending:o.o_descending ~values ~positions x))
+  in
+  let want = if shared && not identical then A.Overlapping else A.Done in
+  equal ~msg:"nx.metal's answer" answer want got;
+  let p = taken launches in
+  let ran = want = A.Done in
+  if ran then begin
+    let module C = (val Support.cpu.kernels) in
+    let wv = A.create Rig.host dt y and wp = A.create Rig.host D.Int64 y in
+    equal ~msg:"nx.cpu's answer" answer A.Done
+      (C.sort ~axis ~descending:o.o_descending ~values:wv ~positions:wp xh);
+    agree ((A.Any values, A.Any positions), (A.Any wv, A.Any wp));
+    check_path (as_case o) p;
+    (* A path whose launches that store read x: a block, one run or the
+       radix. *)
+    let reads = p = Block || p = Radix || (p = Merge && o.o_n <= cap o.o_dt) in
+    equal ~msg:"x copied first" bool (shared && reads)
+      (kernel_count "copy" launches > 0)
+  end;
+  let apart = match o.place with Apart _ -> true | _ -> false in
+  let shifted = match o.place with Shifted _ -> true | _ -> false in
+  let over = match o.place with Over _ -> true | _ -> false in
+  let one_run = o.o_n <= cap o.o_dt in
+  let kept = ran && shared in
+  cover "the values x" (o.place = Same);
+  cover "the positions x" (o.place = Positions);
+  cover "the values apart from x" apart;
+  cover "the values over some of x, refused" (shifted && shared);
+  cover "the positions over some of x, refused" (over && shared);
+  cover "x shared, in a block" (kept && p = Block);
+  cover "x shared, as one run" (kept && p = Merge && one_run);
+  cover "x shared, by radix" (kept && p = Radix);
+  cover "x shared, by merges" (kept && p = Merge && not one_run);
+  cover "x shared, sub-byte" (kept && bits < 8);
+  cover "x shared, complex128" (kept && o.o_dt = D.Any D.Complex128)
+
+(* Every cover of law_overlaps, so that each run reaches each of them. *)
+let overlap_examples =
+  let ov ?(dt = D.Any D.Float32) ?(count = 1) ?keep ?(force = by_estimate) place
+      n =
+    let o_keep = Option.value keep ~default:n in
+    {
+      o_dt = dt;
+      count;
+      o_n = n;
+      o_keep;
+      o_descending = false;
+      o_draw = Few;
+      o_force = force;
+      place;
+      o_seed = n;
+    }
+  in
+  [
+    ov ~force:Block Same 1000;
+    ov ~count:2 ~force:Merge Same 2000;
+    ov ~force:Radix Same 5000;
+    ov ~count:2 ~force:Merge Same 5000;
+    ov ~keep:100 (Shifted 50) 5000;
+    ov ~keep:5000 ~force:Radix (Shifted 50) 6000;
+    ov (Apart 0) 100;
+    ov ~count:3 (Over 10) 100;
+    ov ~dt:(D.Any D.Int4) ~count:2 Same 3000;
+    ov ~dt:(D.Any D.Complex128) Same 1000;
+    ov ~dt:(D.Any D.Int64) ~count:2 Positions 3000;
+  ]
 
 (* Plans of any length
 
@@ -1824,8 +2060,11 @@ let () =
                mids (fun m ->
                  ignore (backend ());
                  law_mid m);
-             gpu "values that are x itself decline but by runs and merges"
-               test_identical;
+             prop ~count:60 ~examples:overlap_examples
+               "values or positions over x's bytes give nx.cpu's bits" overlaps
+               (fun o ->
+                 ignore (backend ());
+                 law_overlaps o);
              gpu "more than 8 kept axes give nx.cpu's bits" test_deep;
              test "the hidden bounds refuse what they don't hold" test_bounds;
              test

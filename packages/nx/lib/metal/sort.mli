@@ -25,9 +25,9 @@ val sort :
 (** [sort ~gpu ~axis ~descending ~values ~positions x] plans the sort of [x]'s
     slices along [axis] into [values] and [positions], [gpu] as {!Loop.map}
     takes it. It is [Ok None] where no slice keeps an element, and
-    [Error Declined] where the values or positions share a byte with [x] and the
-    slices sort in a block or as one run, or where one unit of every path's work
-    passes {!Plan.allowed}[ ()].
+    [Error Declined] where one unit of every path's work passes
+    {!Plan.allowed}[ ()]. Where the values or positions share a byte with [x], a
+    block, one run or radix sort reads a copy of [x] in workspace.
 
     nx.metal has checked the call: its shapes fit. *)
 
@@ -58,8 +58,9 @@ val of_facts :
   (Plan.t option, Nx_array.answer) result
 (** [of_facts ~gpu ~axis ~descending ~shares ~values ~positions x] is {!sort}'s
     plan of a call whose values, positions and [x] have those facts, [shares]
-    whether [x] shares a byte with the values or positions. It reads no buffer,
-    so tests plan calls of any length. *)
+    whether [x] shares a byte with the values or positions, which makes a way
+    whose launches that store read [x] sort a copy of it. It reads no buffer, so
+    tests plan calls of any length. *)
 
 val bound_sorts : parts:int -> wide:int -> unit
 (** [bound_sorts ~parts ~wide] makes a radix pass cut a slice into at most

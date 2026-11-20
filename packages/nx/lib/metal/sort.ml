@@ -962,11 +962,38 @@ let finish c ~kept =
 let huge ~count kept =
   count >= 1 lsl 32 || Array.exists (fun (e, _, _, _) -> e >= 1 lsl 32) kept
 
-(* Copies x's slices along [axis], [o]'s elements at [lx], contiguous into the
-   workspace, in C order of x's other axes then [axis]; is the copy's byte in
-   the workspace and x's layout there. Raises [Moves.Over_budget] as
-   {!Moves.launch} does. *)
-let transpose c (o : Operands.operand) lx axis =
+(* Copies the bytes that sub-byte elements at [lx] of [o] reach into the
+   workspace as they lie; is the copy's byte in the workspace and x's layout
+   there. *)
+let bytes_of c (o : Operands.operand) lx =
+  let b = c.b in
+  let (D.Any dt) = o.dtype in
+  let bits = D.bits dt in
+  let lo, hi = L.span lx in
+  let first = lo * bits / 8 in
+  let n = (((hi * bits) + 7) / 8) - first in
+  let run offset = L.v ~offset ~strides:(Iarray.of_list [ 1 ]) in
+  let src =
+    Moves.site_at ~slot:(Plan.slot b o.buffer) ~base:0 ~residue:o.residue
+      (D.Any D.Uint8)
+      (run first (Iarray.of_list [ n ]))
+  in
+  let at = Plan.take b n in
+  let dst =
+    Moves.site_at ~slot:(Plan.workspace b) ~base:at ~residue:0 (D.Any D.Uint8)
+      (L.contiguous (Iarray.of_list [ n ]))
+  in
+  let seconds = Moves.launch b ~n ~dst src in
+  c.seconds <- c.seconds +. seconds;
+  if seconds > Plan.allowed () then c.split <- true;
+  let offset = L.offset lx - (8 * first / bits) in
+  (at, L.v ~offset ~strides:(L.strides lx) (L.shape lx))
+
+(* Copies x's slices along [axis], [o]'s elements of a byte or more at [lx],
+   contiguous into the workspace, in C order of x's other axes then [axis]; is
+   the copy's byte in the workspace and x's layout there. *)
+let slices_of c (o : Operands.operand) lx axis =
+  let (D.Any dt) = o.dtype in
   let b = c.b in
   let rank = L.rank lx in
   let order =
@@ -974,7 +1001,6 @@ let transpose c (o : Operands.operand) lx axis =
   in
   let shape = Iarray.of_array (Array.map (L.dim lx) order) in
   let strides = Iarray.of_array (Array.map (L.stride lx) order) in
-  let (D.Any dt) = o.dtype in
   let src =
     Moves.site_at ~slot:(Plan.slot b o.buffer) ~base:0 ~residue:o.residue
       o.dtype
@@ -993,6 +1019,13 @@ let transpose c (o : Operands.operand) lx axis =
   let strides = Array.make rank 0 in
   Array.iteri (fun j a -> strides.(a) <- Iarray.get packed j) order;
   (at, L.v ~strides:(Iarray.of_array strides) (L.shape lx))
+
+(* A copy of x in the workspace: its slices contiguous, or its bytes as they lie
+   where its elements are narrower than a byte. Raises [Moves.Over_budget] as
+   {!Moves.launch} does. *)
+let transpose c (o : Operands.operand) lx axis =
+  let (D.Any dt) = o.dtype in
+  if D.bits dt < 8 then bytes_of c o lx else slices_of c o lx axis
 
 (* The calls [plan] finds for each of a list of choices, of whether x is copied
    first among them, without those whose copy has a group past a launch's
@@ -1019,9 +1052,7 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
   let cap = cap ks in
   (* The ways the slices may sort: in a block, or as one run, up to the cap;
      past it, by select where they keep at most a quarter of it, by radix or by
-     runs and merges otherwise. Where x shares a byte with the values or
-     positions, only those whose launches that store them read no x: a select's
-     last and a merge. *)
+     runs and merges otherwise. *)
   let ways =
     if n <= cap then
       Block_sort
@@ -1044,9 +1075,6 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     | Select_sort -> false
     | Merge_sort g -> 4 * g >= n
   in
-  let ways =
-    if shares then List.filter (fun w -> not (reads_x w)) ways else ways
-  in
   (* A copy of x's slices contiguous first: forced, or where no two elements of
      x along any axis share a line and its estimate is less. Where neighbouring
      slices share x's lines, their groups read each line about once between
@@ -1064,6 +1092,13 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     | Transposed -> [ copies ]
     | Estimate when copies && all_apart -> [ false; true ]
     | Estimate -> [ false ]
+  in
+  (* Where x shares a byte with the values or positions, a launch that stores
+     them and reads x would race with another group's read of x: such a way
+     sorts a copy of x in the workspace instead. A select's last launch and a
+     merge read no x. *)
+  let plans =
+    if shares && not (List.mem true plans) then plans @ [ true ] else plans
   in
   let plan (copied, way) =
     let c = call ~gpu in
@@ -1117,7 +1152,7 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
         count = 1
         || match kept with [| (_, _, _, ps) |] -> ps = n | _ -> false
       in
-      if keep = n && t.sp = 1 && runs && not shares then
+      if keep = n && t.sp = 1 && runs && not (shares && not copied) then
         Some { t.positions with at = 8 * t.off_p }
       else None
     in
@@ -1135,7 +1170,13 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     match best with Some b when b.seconds <= c.seconds -> best | _ -> Some c
   in
   let plans =
-    List.concat_map (fun c -> List.map (fun w -> (c, w)) ways) plans
+    List.concat_map
+      (fun c ->
+        List.filter_map
+          (fun w ->
+            if shares && (not c) && reads_x w then None else Some (c, w))
+          ways)
+      plans
   in
   if n = 0 || keep = 0 || count = 0 then Ok None
   else
@@ -1149,16 +1190,24 @@ let sort ~gpu ~axis ~descending ~values ~positions x =
       ~dsts:(Iarray.of_array [| A.Any values; A.Any positions |])
       (Iarray.of_array [| Nx_kernel.Plain x |])
   in
-  (* A block sort or a radix pass reads x and stores the values and positions in
-     one launch, so where they share a byte, as where the values are x, a store
-     would race with another group's read of x. Where they share only a word, no
-     launch stores x's bytes and store_bits changes only its own element's bits,
-     so a read of x's bytes of the word sees them unchanged. A select's last
-     launch reads only its candidates. *)
+  (* Whether x shares a byte with the values or positions. Where they share only
+     a word, no launch stores x's bytes and store_bits changes only its own
+     element's bits, so a read of x's bytes of the word sees them unchanged.
+     Arrays over one buffer share a byte where the bytes their elements reach
+     do; over buffers that overlap, where the buffers share one. *)
   let shares =
-    let bx = A.buffer x in
-    Rig.Buffer.share_byte bx (A.buffer values)
-    || Rig.Buffer.share_byte bx (A.buffer positions)
+    let reach (type v s) (a : (v, s) A.t) =
+      let lo, hi = L.span (A.layout a) and bits = D.bits (A.dtype a) in
+      (lo * bits / 8, ((hi * bits) + 7) / 8)
+    in
+    let share (type v s) (y : (v, s) A.t) =
+      if A.buffer y != A.buffer x then
+        Rig.Buffer.share_byte (A.buffer x) (A.buffer y)
+      else
+        let xl, xh = reach x and yl, yh = reach y in
+        xl < xh && yl < yh && xl < yh && yl < xh
+    in
+    share values || share positions
   in
   of_facts ~gpu ~axis ~descending ~shares ~values:xs.dsts.(0)
     ~positions:xs.dsts.(1) xs.loads.(0)

@@ -904,9 +904,10 @@
     workspace first, in a copy's launches, where its estimate is less that way.
     A launch whose estimate passes 50 ms runs as several, each over a range of
     its groups, and the call then takes a submission of its own. A sort whose
-    values or positions share a byte with [x], as where the values are [x], is
-    declined unless it selects, or its slices are longer than a block's and at
-    most [2{^31}] elements, which it then sorts by runs and merges.
+    values or positions share a byte with [x], as where the values are [x],
+    sorts a copy of [x] in workspace, made in a copy's launches, unless it
+    selects or merges runs, whose launches that store read no [x]. Arrays over
+    one buffer share a byte where the bytes their elements reach do.
 
     A numbering of [r > 0] rows of [w > 0] columns zeroes its bit words in one
     launch, sorts the rows a column at a time from the last, each column as a
@@ -935,8 +936,8 @@
     - numbering: about 64 bytes a row: 40 of order, numbers and first rows, 24
       of a column's sort buffers.
 
-    A sort that copies its slices contiguous first takes [count * n * e] bytes
-    more. A call whose workspace passes 64 MiB takes a buffer of its own. *)
+    A sort that copies [x] first takes [count * n * e] bytes more. A call whose
+    workspace passes 64 MiB takes a buffer of its own. *)
 
 (** {1:metal_index Gathers, assemblies and folds}
 
