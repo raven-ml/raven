@@ -924,14 +924,14 @@ NX_KERNEL(NX_SP_THREADS) void sp_eig_hd_c64(SP_ARGS(sp_eig_words)) {
                      w.count);
 }
 
-NX_KERNEL(NX_SP_HALF) void sp_eig_orghr_f32(SP_ARGS(sp_eig_words)) {
-  sp::eig_orghr<float>(SP_GRP, SP_UNITS, w.ws, int(w.n), int(w.from),
-                       int(w.to), ulong(w.per), w.first, w.count);
+NX_KERNEL(NX_SP_HALF) void sp_eig_vcopy_f32(SP_ARGS(sp_eig_words)) {
+  sp::eig_vcopy<float>(SP_GRP, SP_UNITS, w.ws, int(w.n), int(w.from),
+                       int(w.to - w.from), ulong(w.per), w.first, w.count);
 }
 
-NX_KERNEL(NX_SP_HALF) void sp_eig_orghr_c64(SP_ARGS(sp_eig_words)) {
-  sp::eig_orghr<sp::cf>(SP_GRP, SP_UNITS, w.ws, int(w.n), int(w.from),
-                        int(w.to), ulong(w.per), w.first, w.count);
+NX_KERNEL(NX_SP_HALF) void sp_eig_vcopy_c64(SP_ARGS(sp_eig_words)) {
+  sp::eig_vcopy<sp::cf>(SP_GRP, SP_UNITS, w.ws, int(w.n), int(w.from),
+                        int(w.to - w.from), ulong(w.per), w.first, w.count);
 }
 
 #define SP_EIG_QR(T, sfx)                                                     \

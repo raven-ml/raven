@@ -25,7 +25,8 @@
      .. eig_scale  seven steps of balancing's comment below
      eig_hd      a step of a Hessenberg panel, after the products of
                  the panels before it
-     eig_orghr   Z's reflectors of columns [from, to), the last first
+     eig_vcopy   a Hessenberg panel's reflectors, for Z's block
+                 reflector, the last panel first
      eig_qr      at most q QR sweeps, then the state saved
      eig_w       w, and NaN for a matrix whose iteration failed
 
@@ -704,28 +705,30 @@ static inline void eig_hd(grp g, long gx, long ngx, threadgroup uchar *lds,
   }
 }
 
-/* Z = Q (xORGHR): the reflectors applied to I, last first, before H's
-   subdiagonal is cleared: reflector i for i in [from, to) within
-   [lo, hi), from the highest down. One group a matrix. */
+/* Vc (row-major (n − j0 − 1) x nbk, in V's place) the reflectors of
+   the Hessenberg panel of columns [j0, j0 + nbk) as xORGHR applies them
+   to Z = I: reflector c for c in [lo, hi), its unit at row c + 1, its
+   rows to hi, zeros elsewhere and for a matrix that is not finite.
+   Before H's subdiagonal is cleared. Then G = Vcᴴ Vc runs as a product,
+   larft (sp_block.h) and the panel's block reflector's products on Z. A
+   thread an element of the matrices' Vc. */
 template <class T>
-static inline void eig_orghr(grp g, long gx, long ngx, device uchar *wsp,
-                             int n, int from, int to, ulong per, long first,
+static inline void eig_vcopy(grp g, long gx, long ngx, device uchar *wsp,
+                             int n, int j0, int nbk, ulong per, long first,
                              long count) {
-  const int t = g.tid, nt = g.nthr;
-  const ulong nn = ulong(n) * n;
-  for (long b = first + gx; b < count; b += ngx) {
+  const long els = long(n - j0 - 1) * nbk;
+  const bool small = is_small(count);
+  for (long x = first + gx * g.nthr + g.tid; x < count; x += ngx * g.nthr) {
+    long b = x;
+    const int k = int(split(b, els, small));
+    const int row = k / nbk;
+    const int r = j0 + 1 + row, c = j0 + k - row * nbk;
     const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
-    if (!ws.ok[0]) continue;
     const int lo = ws.ok[2], hi = ws.ok[3];
-    device T *h = ws.h, *z = ws.z, *v = ws.x + nn - n;
-    for (int i = metal::min(hi, to) - 1; i >= metal::max(lo, from); i--) {
-      barrier();
-      for (int p = t; p < hi - i; p += nt)
-        v[p] = p == 0 ? elt<T>(1) : T(M(h, i + 1 + p, i));
-      barrier();
-      larf_left(g, v, T(ws.tau[i]), hi - i, hi - i, &M(z, i + 1, i + 1), n);
-    }
-    barrier();
+    T e = elt<T>(0);
+    if (ws.ok[0] && c >= lo && c < hi && r > c && r <= hi)
+      e = r == c + 1 ? elt<T>(1) : T(M(ws.h, r, c));
+    ws.v[k] = e;
   }
 }
 

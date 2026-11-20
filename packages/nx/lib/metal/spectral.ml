@@ -1494,32 +1494,55 @@ let hessenberg c ~wsp ~nb ~n ~per =
     j0 := jn
   done
 
-(* Z = Q (xORGHR, sp_eig.h's eig_orghr) from the reflectors the Hessenberg
-   reduction leaves in H and τ: one group a matrix, the reflectors in ranges of
-   columns, the last range first, each range as many as keep a wave of groups
-   within the budget. A reflector updates a block of Z of at most n x n, a
-   thread a column. *)
+(* Z = Q (xORGHR, blocked as xORGQR) from the reflectors the Hessenberg
+   reduction leaves in H and τ: each panel's block reflector I − Vc T Vcᴴ
+   applied to Z = I, the last panel first, on Z's rows and columns past the
+   panel's first unit. sp_eig.h's eig_vcopy stages Vc in V's place, G = Vcᴴ Vc
+   takes Y's, larft makes T, then W = Vcᴴ Z takes X's, W2 = T W Y's, and Z −= Vc
+   W2. *)
 let orghr c ~wsp ~nb ~n ~per =
-  let f = c.f in
-  let k = pick f K.(Sp_eig_orghr_f32, Sp_eig_orghr_c64) in
-  let reflector =
-    (cdiv n K.sp_half * n * 4 * mac f) + Plan.read_links + (3 * barrier_links)
-  in
-  let bytes = 2 * n * n * f.t in
-  let wave = Int.min nb (resident c k 0 * Plan.cores c.gpu) in
-  let fits r =
-    fits c k ~shared:0 ~groups:wave
-      (busy ~threads:K.sp_half ~bytes ~chain:(r * reflector) wave)
-  in
-  let r = Int.min (most ~fits (Int.max 1 (n - 1))) c.lim.steps in
-  let hi = ref (n - 1) in
-  while !hi > 0 do
-    let lo = Int.max 0 (!hi - r) in
-    let l = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:true in
-    set l K.sp_eig_from lo;
-    set l K.sp_eig_to !hi;
-    eig_step c k l ~nb ~shared:0 ~chain:((!hi - lo) * reflector) ~bytes;
-    hi := lo
+  let f = c.f and t = c.f.t and nn = n * n and tnb = K.sp_tnb in
+  let st = per / t and base = snd wsp in
+  let at off = { at = base; off; s = st } in
+  let tauo = (3 * nn) + (2 * nn / f.parts) in
+  let yo = tauo + n in
+  let vo = yo + (n * tnb) and tto = yo + (2 * n * tnb) and xo = 2 * nn in
+  let cols = n - 1 in
+  let j0 = ref ((cols - 1) / tnb * tnb) in
+  while !j0 >= 0 do
+    let nbk = Int.min tnb (cols - !j0) and m = n - !j0 - 1 in
+    if nbk > 0 then begin
+      (let k = pick f K.(Sp_eig_vcopy_f32, Sp_eig_vcopy_c64) in
+       let l = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:true in
+       set l K.sp_eig_from !j0;
+       set l K.sp_eig_to (!j0 + nbk);
+       elementwise c k l ~first:K.sp_eig_first ~last:K.sp_eig_count
+         ~count:(nb * m * nbk)
+         ~bytes:(2 * t) ~links:4);
+      let vc = at vo and g = at yo and tm = at tto in
+      gemm c ~nb ~y:g ~a:vc ~m:vc ~rows:nbk ~cols:nbk ~k:m ~lda:nbk ~ldb:nbk
+        ~ldc:nbk ~opa:2 ~opb:0 ~init:false;
+      (let k = K.Sp_larft in
+       let l = words k in
+       address l K.sp_larft_tm (plus wsp (tto * t)) ~write:true;
+       address l K.sp_larft_g (plus wsp (yo * t)) ~write:false;
+       address l K.sp_larft_tau (plus wsp ((tauo + !j0) * t)) ~write:false;
+       set l K.sp_larft_nbk nbk;
+       set l K.sp_larft_parts f.parts;
+       set l K.sp_larft_per per;
+       each c k l ~first:K.sp_larft_first ~last:K.sp_larft_count ~nb ~shared:0
+         ~chain:(nbk * ((nbk * mac f) + (2 * barrier_links)))
+         ~bytes:(3 * tnb * tnb * t));
+      let r0 = !j0 + 1 in
+      let zs = at (nn + r0 + (r0 * n)) and wv = at xo and w2 = at yo in
+      gemm c ~nb ~y:wv ~a:vc ~m:zs ~rows:nbk ~cols:m ~k:m ~lda:nbk ~ldb:n ~ldc:m
+        ~opa:2 ~opb:1 ~init:false;
+      gemm c ~nb ~y:w2 ~a:tm ~m:wv ~rows:nbk ~cols:m ~k:nbk ~lda:tnb ~ldb:m
+        ~ldc:m ~opa:0 ~opb:0 ~init:false;
+      gemm c ~nb ~y:zs ~a:w2 ~m:vc ~rows:m ~cols:m ~k:nbk ~lda:m ~ldb:nbk ~ldc:n
+        ~opa:1 ~opb:1 ~init:true
+    end;
+    j0 := !j0 - tnb
   done
 
 (* v from the Schur form S and Z: the column norms of S's strict upper part, X

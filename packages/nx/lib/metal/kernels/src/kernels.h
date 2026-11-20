@@ -2782,8 +2782,8 @@ enum {
   X(sp_eig_scale_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_hd_f32, NX_FAMILY_EIG_F32, NX_SP_THREADS, NX_SP_EIG_WORDS)         \
   X(sp_eig_hd_c64, NX_FAMILY_EIG_C64, NX_SP_THREADS, NX_SP_EIG_WORDS)         \
-  X(sp_eig_orghr_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
-  X(sp_eig_orghr_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
+  X(sp_eig_vcopy_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
+  X(sp_eig_vcopy_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_qr_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)            \
   X(sp_eig_qr_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)            \
   X(sp_eig_w_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)             \
@@ -3359,8 +3359,8 @@ enum {
    a matrix. [vectors] is 1 where Z is formed. Balancing: iso at most
    [q] isolations, of the columns where [from] is 1, of the rows where 0;
    rows at most [q] rows of at most [passes] passes. hd runs step [step] of the Hessenberg
-   panel of columns [from, to); orghr takes columns [from, to), its
-   ranges launched from the highest; qr at most [q] sweeps,
+   panel of columns [from, to); vcopy stages the reflectors of the
+   panel of columns [from, to); qr at most [q] sweeps,
    [itq] max(10, h) in all. The multishift QR takes at most
    [ms_sweeps] (⌈m/16⌉ + 10) sweeps and [ms_shifts] m (m + 186) shifts
    times their blocks' order, m = max(10, h), and stops an early
@@ -3370,10 +3370,10 @@ enum {
    double-shift sweep of a block of 75 rows or less and [row] a row of
    such a block's start, and runs at most [epoch] windows' worth of 16
    shifts, [aeds] early deflations and [q] double-shift sweeps. finish
-   reads [parts], 1
-   at float32 and 2 at complex64. A unit is a matrix, a group a matrix;
-   for in, tr, big and scale a row or column b n + j of matrix b, a
-   group each; for count, colcnt, norms and vectors, a thread each. rows
+   reads [parts], 1 at float32 and 2 at complex64. A unit is a matrix, a
+   group a matrix; for in, tr, big and scale a row or column b n + j of
+   matrix b, a group each; for count, colcnt, norms and vectors, a thread
+   each; for vcopy an element of the panel's reflectors, a thread each. rows
    takes 2 NX_SP_HALF words of threadgroup memory; in, big, scale, qr and
    iso NX_SP_HALF; hd NX_SP_HD_LDS bytes. hd's units are a matrix's at
    step 0, else its tiles of NX_SP_THREADS rows by hd_width (sp_eig.h)
