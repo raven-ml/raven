@@ -958,7 +958,9 @@ let one dt ~n ~seed =
    takes its paths: dense ones; a random upper Hessenberg one; a companion
    matrix; Grcar's; a Jordan block, and the cyclic permutation, each under small
    noise, whose shifts stall and so take the exceptional ones; rank 8; and
-   graded by 10^±3 on both sides. *)
+   graded by 10^±3 on both sides. The Jordan block's superdiagonal is drawn from
+   [1, 2): of ones, its rows would balance to ratios of norms within the noise
+   of a power of 2, which balanced rejects. *)
 type cls =
   | Dense
   | Hessenberg
@@ -1010,7 +1012,9 @@ let of_class r dt n cls =
   | Jordan ->
       let e = noise 1e-3 in
       at (fun i j ->
-          if j = i + 1 then cx Complex.one e.((i * n) + j) else e.((i * n) + j))
+          if j = i + 1 then
+            cx (real (1. +. Random.State.float r 1.)) e.((i * n) + j)
+          else e.((i * n) + j))
   | Cyclic_noise ->
       let e = noise 0x1p-23 in
       Array.mapi (fun p z -> cx z e.(p)) (cyclic n)
@@ -1033,8 +1037,9 @@ let of_class r dt n cls =
    each row and column i scaled by 2^±1 while their 2-norms, the diagonal
    included, are more than a factor of 2 apart, until none is. Such a matrix
    balances with D = I, so that check_eig's bounds, which read [a] itself, are
-   nx_metal.mli's. None where a row ends within 1% of the factor, where float32
-   rounding could decide otherwise. *)
+   nx_metal.mli's. None where a row ends within 0.1% of the factor, where
+   float32 rounding, within 10^-5 of a norm at these orders, could decide
+   otherwise. *)
 let balanced n (a : Complex.t array) =
   let a = Array.copy a in
   let norms i =
@@ -1069,12 +1074,12 @@ let balanced n (a : Complex.t array) =
   done;
   let near i =
     let c, r = norms i in
-    c > 0. && r > 0. && (c < r /. 2. *. 1.01 || c /. 2. *. 1.01 >= r)
+    c > 0. && r > 0. && (c < r /. 2. *. 1.001 || c /. 2. *. 1.001 >= r)
   in
   if List.exists near (List.init n Fun.id) then None else Some a
 
 (* A matrix of class [cls] and order [n] from [r], balanced, drawn again while
-   it balances within 1% of the factor. *)
+   it balances within 0.1% of the factor. *)
 let balanced_of r dt n cls =
   let rec draw tries =
     if tries = 0 then

@@ -1504,13 +1504,13 @@ static inline cf zx_at(device const float *y, int n, int i, int j, bool cplx,
   return C(y[ulong(i) * n + j], pair ? y[ulong(i) * n + j + 1] : 0.0f);
 }
 
-/* Finish: [vo], row-major Z X in, columns made of largest |re| + |im| 1,
-   the balancing undone, unit norm and largest element real; NaN where
-   the matrix failed. One group a matrix. vo holds complex numbers of
-   float parts; on reals Z X is first read from [zx], real. */
-static inline void eig_finish(grp g, long gx, long ngx, device const float *zx,
-                              device float *vo, device uchar *wsp, int n,
-                              bool cplx, ulong per, long first, long count) {
+/* Finish: [vo], from Z X row-major in the complex scratch, columns
+   made of largest |re| + |im| 1, the balancing undone, unit norm and
+   largest element real; NaN where the matrix failed. One group a matrix.
+   vo holds complex numbers of float parts; on reals Z X is real. */
+static inline void eig_finish(grp g, long gx, long ngx, device float *vo,
+                              device uchar *wsp, int n, bool cplx, ulong per,
+                              long first, long count) {
   const int t = g.tid, nt = g.nthr;
   const ulong nn = ulong(n) * n;
   for (long b = first + gx; b < count; b += ngx) {
@@ -1521,7 +1521,7 @@ static inline void eig_finish(grp g, long gx, long ngx, device const float *zx,
       for (ulong k = t; k < 2 * nn; k += nt) v[k] = nan_();
       continue;
     }
-    device const float *y = zx + ulong(b) * nn * (cplx ? 2 : 1);
+    device const float *y = (device const float *)ws.xs;
     const int lo = ws.ok[2], hi = ws.ok[3];
     device const float *wi = ws.wi, *scale = ws.scale;
     for (int j = t; j < n; j += nt) {
@@ -1574,14 +1574,20 @@ static inline void eig_finish(grp g, long gx, long ngx, device const float *zx,
       device float *xk = v + 2 * (ulong(kb) * n + j);
       const float am = hypot_(xk[0], xk[1]);
       const cf ph = C(xk[0] / am, -xk[1] / am);
+      /* The rotation rounds each magnitude: among elements of equal
+         magnitude, one rotated may pass am by a few roundings, so the
+         real element takes the largest, a change within those
+         roundings. */
+      float top = am;
       for (int i = 0; i < n; i++) {
         device float *x = v + 2 * (ulong(i) * n + j);
         const cf c = C(x[0], x[1]) * ph;
         x[0] = c.re;
         /* A real value's vector is real: +0 imaginary parts. */
         x[1] = i == kb || (!cplx && !pair) ? 0.0f : c.im;
-        if (i == kb) x[0] = am;
+        if (i != kb) top = fmax_(top, hypot_(x[0], x[1]));
       }
+      xk[0] = top;
       /* A real pair's second column is the first's conjugate. */
       if (pair)
         for (int i = 0; i < n; i++) {

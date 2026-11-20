@@ -246,8 +246,8 @@ let law_eigh_fails (b : Support.backend) c =
           [| eigh_operand c |])
       [ Eigh true; Eigh false ]
 
-(* NaN or an infinity anywhere; unless [vectors], of the values alone. *)
-let law_eig_fails ?(vectors = true) (b : Support.backend) c =
+(* NaN or an infinity anywhere. *)
+let law_eig_fails (b : Support.backend) c =
   let c = one c in
   classes c;
   if c.n > 0 then
@@ -263,7 +263,7 @@ let law_eig_fails ?(vectors = true) (b : Support.backend) c =
         check_alone b r ~dt:c.dt ~result:(complex_of c.dt) ~rows:c.n ~cols:1
           ~spoil
           [| eig_operand c |])
-      (if vectors then [ Eig true; Eig false ] else [ Eig false ])
+      [ Eig true; Eig false ]
 
 (* NaN or an infinity anywhere. *)
 let law_svd_fails ?past_block (b : Support.backend) c =
@@ -647,8 +647,7 @@ let cuda (d : Support.declared) =
         (test_loop_eigh ~n:80 ~transposed:true);
     ]
 
-(* nx.metal declines every routine at float64 and complex128, and eig's vectors
-   at every dtype (nx_metal.mli). *)
+(* nx.metal declines every routine at float64 and complex128 (nx_metal.mli). *)
 let test_metal_declines (b : Support.backend) () =
   let module K = (val b.kernels) in
   let sq = Iarray.of_array [| 2; 2 |] and n = Iarray.of_array [| 2 |] in
@@ -668,10 +667,10 @@ let test_metal_declines (b : Support.backend) () =
            ~dst:(m ()) a (m ()));
       declines "qr" (K.qr ~q:(m ()) ~r:(m ()) a);
       declines "eigh" (K.eigh ~w ~v:(m ()) a);
-      declines "svd" (K.svd ~s:w ~vectors:(~u:(m ()), ~vh:(m ())) a)
-    end;
-    declines "eig with vectors"
-      (K.eig ~w:(A.create b.device cx n) ~v:(A.create b.device cx sq) a)
+      declines "svd" (K.svd ~s:w ~vectors:(~u:(m ()), ~vh:(m ())) a);
+      declines "eig with vectors"
+        (K.eig ~w:(A.create b.device cx n) ~v:(A.create b.device cx sq) a)
+    end
   in
   each D.Float32 D.Float32 D.Complex64;
   each D.Complex64 D.Float32 D.Complex64;
@@ -679,8 +678,8 @@ let test_metal_declines (b : Support.backend) () =
   each D.Complex128 D.Float64 D.Complex128
 
 (* nx.metal computes the calls nx_metal.mli states: cholesky, lu and
-   solve_triangular of any order; eigh of any order, svd by Jacobi up to 32 rows
-   and columns, svd's values and eig's past them. *)
+   solve_triangular of any order; eigh and eig of any order, svd by Jacobi up to
+   32 rows and columns and svd's values past them. *)
 let metal (d : Support.declared) =
   let on held f c =
     assume (held c);
@@ -699,15 +698,12 @@ let metal (d : Support.declared) =
   in
   group ("nx.metal " ^ d.label)
     [
-      test
-        "every routine declines at float64 and complex128, eig's vectors at \
-         every dtype"
+      test "every routine declines at float64 and complex128"
         (run (fun b () -> test_metal_declines b ()));
       prop "a matrix eigh fails on is NaN alone" case (any law_eigh_fails);
       prop "a matrix svd fails on is NaN alone" case
         (svd_jacobi (law_svd_fails ~past_block:false));
-      prop "a matrix eig's values fail on is NaN alone" case
-        (any (fun b c -> law_eig_fails ~vectors:false b c));
+      prop "a matrix eig fails on is NaN alone" case (any law_eig_fails);
       prop "eigh reads the lower triangle and the diagonal's real parts" case
         (any law_eigh_reads);
       prop "a matrix that is not definite is NaN alone" case

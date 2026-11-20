@@ -1479,23 +1479,82 @@ let hessenberg c ~wsp ~nb ~n ~per =
     j0 := jn
   done
 
-(* w alone of the [nb] n x n matrices at [a]: one group a matrix, from the load
-   to w, the QR iteration in slices of [q] sweeps, as many as the limit's 30
-   max(10, n) sweeps need. *)
-let eig_values c ~a ~w ~nb ~n =
+(* Z = Q (xORGHR, sp_eig.h's eig_orghr) from the reflectors the Hessenberg
+   reduction leaves in H and τ: one group a matrix, the reflectors in ranges of
+   columns, the last range first, each range as many as keep a wave of groups
+   within the budget. A reflector updates a block of Z of at most n x n, a
+   thread a column. *)
+let orghr c ~wsp ~nb ~n ~per =
   let f = c.f in
+  let k = pick f K.(Sp_eig_orghr_f32, Sp_eig_orghr_c64) in
+  let reflector =
+    (cdiv n K.sp_half * n * 4 * mac f) + Plan.read_links + (3 * barrier_links)
+  in
+  let bytes = 2 * n * n * f.t in
+  let wave = Int.min nb (resident c k 0 * Plan.cores c.gpu) in
+  let fits r =
+    fits c k ~shared:0 ~groups:wave
+      (busy ~threads:K.sp_half ~bytes ~chain:(r * reflector) wave)
+  in
+  let r = Int.min (most ~fits (Int.max 1 (n - 1))) c.lim.steps in
+  let hi = ref (n - 1) in
+  while !hi > 0 do
+    let lo = Int.max 0 (!hi - r) in
+    let l = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:true in
+    set l K.sp_eig_from lo;
+    set l K.sp_eig_to !hi;
+    eig_step c k l ~nb ~shared:0 ~chain:((!hi - lo) * reflector) ~bytes;
+    hi := lo
+  done
+
+(* v from the Schur form S and Z: the column norms of S's strict upper part, X
+   by back substitution (xTREVC3), a thread an eigenvalue, Z X row-major into
+   the complex scratch by the contraction's product, then each column normalised
+   and the balancing undone into [v]. *)
+let eig_vectors c ~v ~wsp ~nb ~n ~per =
+  let f = c.f and nn = n * n in
+  let words k = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:true in
+  (let k = pick f K.(Sp_eig_norms_f32, Sp_eig_norms_c64) in
+   elementwise c k (words k) ~first:K.sp_eig_first ~last:K.sp_eig_count
+     ~count:(nb * n) ~bytes:(n * f.t)
+     ~links:(n * mac f));
+  (let k = pick f K.(Sp_eig_vectors_f32, Sp_eig_vectors_c64) in
+   elementwise c k (words k) ~first:K.sp_eig_first ~last:K.sp_eig_count
+     ~count:(nb * n)
+     ~bytes:(n * (f.t + 8))
+     ~links:((n * n * 2 * mac f) + (n * (div_links + 8))));
+  let st = per / f.t and base = snd wsp in
+  let at off = { at = base; off; s = st } in
+  (* Z at n², X at 2 n², the scratch at 3 n², Z X written row-major. *)
+  product c ~nb
+    ~y:(at (3 * nn), n, Adjoint)
+    ~a:(at nn, n, As_is)
+    ~m:(at (2 * nn), n, As_is)
+    ~rows:n ~cols:n ~k:n ~init:false;
+  let k = K.Sp_eig_finish in
+  let l = words k in
+  address l K.sp_eig_v v ~write:true;
+  eig_step c k l ~nb ~shared:0
+    ~chain:(cdiv n K.sp_half * 12 * n)
+    ~bytes:(4 * nn * 8)
+
+(* w, and v where given, of the [nb] n x n matrices at [a]: one group a matrix,
+   from the load to w, the QR iteration in slices of [q] sweeps, as many as the
+   limit's 30 max(10, n) sweeps need. *)
+let eig_run c ~a ~w ~v ~nb ~n =
+  let f = c.f in
+  let vectors = Option.is_some v in
   let per = eig_per f n in
   let wsp = ws c (nb * per) in
   let nn = n * n in
-  let step_words k =
-    eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:false
-  in
-  balance c ~a ~wsp ~nb ~n ~per ~vectors:false;
+  let step_words k = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors in
+  balance c ~a ~wsp ~nb ~n ~per ~vectors;
   hessenberg c ~wsp ~nb ~n ~per;
+  if vectors then orghr c ~wsp ~nb ~n ~per;
   (let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
-   let sweep = sweep_links c ~n ~vectors:false in
+   let sweep = sweep_links c ~n ~vectors in
    let wave = Int.min nb (resident c k 0 * Plan.cores c.gpu) in
-   let bytes = 4 * nn * f.t in
+   let bytes = (if vectors then 5 else 4) * nn * f.t in
    (* The estimate the launch's steps make of one wave, so that a slice that
       fits here fits there. *)
    let fits q =
@@ -1510,11 +1569,12 @@ let eig_values c ~a ~w ~nb ~n =
      set l K.sp_eig_q q;
      eig_step c k l ~nb ~shared:0 ~chain:(q * sweep) ~bytes
    done);
-  let k = pick f K.(Sp_eig_w_f32, Sp_eig_w_c64) in
-  let l = eig_words c k ~a:None ~w:(Some w) ~wsp ~n ~per ~vectors:false in
-  eig_step c k l ~nb ~shared:0
-    ~chain:(pass n ~ops:8 + (3 * barrier_links))
-    ~bytes:(4 * n * 8)
+  (let k = pick f K.(Sp_eig_w_f32, Sp_eig_w_c64) in
+   let l = eig_words c k ~a:None ~w:(Some w) ~wsp ~n ~per ~vectors in
+   eig_step c k l ~nb ~shared:0
+     ~chain:(pass n ~ops:8 + (3 * barrier_links))
+     ~bytes:(4 * n * 8));
+  Option.iter (fun v -> eig_vectors c ~v ~wsp ~nb ~n ~per) v
 
 (* Calls *)
 
@@ -1632,8 +1692,12 @@ let svd ~gpu (xs : O.t) =
 let eig ~gpu (xs : O.t) =
   let x = xs.loads.(0) and w = xs.dsts.(0) in
   let nb = batch_of x and n, _ = dims x in
+  let v = if Array.length xs.dsts > 1 then Some xs.dsts.(1) else None in
   if nb = 0 || n = 0 then Ok None
-  else if Array.length xs.dsts > 1 then Error A.Declined
   else
     routine ~gpu x @@ fun c ->
-    eig_values c ~a:(source c x ~nb ~rows:n ~cols:n) ~w:(of_array c w) ~nb ~n
+    eig_run c
+      ~a:(source c x ~nb ~rows:n ~cols:n)
+      ~w:(of_array c w)
+      ~v:(Option.map (of_array c) v)
+      ~nb ~n

@@ -3355,11 +3355,10 @@ enum {
 };
 
 /* eig's steps: [a] the n x n matrices (row-major), [w] the eigenvalues
-   (complex), [zx] Z X (row-major, real at float32), [v] the vectors
-   (complex), [ws] the workspace, [per] bytes a matrix. [vectors] is 1
-   where Z is formed. Balancing: iso at most [q] isolations, of the
-   columns where [from] is 1, of the rows where 0; rows at most [q] rows
-   of at most [passes] passes. hd runs step [step] of the Hessenberg
+   (complex), [v] the vectors (complex), [ws] the workspace, [per] bytes
+   a matrix. [vectors] is 1 where Z is formed. Balancing: iso at most
+   [q] isolations, of the columns where [from] is 1, of the rows where 0;
+   rows at most [q] rows of at most [passes] passes. hd runs step [step] of the Hessenberg
    panel of columns [from, to); orghr takes columns [from, to), its
    ranges launched from the highest; qr at most [q] sweeps,
    [itq] max(10, h) in all. The multishift QR takes at most
@@ -3377,7 +3376,6 @@ enum {
 enum {
   NX_SP_EIG_A,
   NX_SP_EIG_W,
-  NX_SP_EIG_ZX,
   NX_SP_EIG_V,
   NX_SP_EIG_WS,
   NX_SP_EIG_N,

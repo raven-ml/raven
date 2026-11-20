@@ -503,7 +503,6 @@ NX_SIZE(sp_bd_out_words, NX_SP_BD_OUT_WORDS);
 struct sp_eig_words {
   device const uchar *a;
   device float *w;
-  device const float *zx;
   device float *v;
   device uchar *ws;
   long n, vectors, from, to, itq, q, parts, per, passes, ms_sweeps, ms_shifts,
@@ -511,7 +510,6 @@ struct sp_eig_words {
 };
 NX_FIELD(sp_eig_words, a, NX_SP_EIG_A);
 NX_FIELD(sp_eig_words, w, NX_SP_EIG_W);
-NX_FIELD(sp_eig_words, zx, NX_SP_EIG_ZX);
 NX_FIELD(sp_eig_words, v, NX_SP_EIG_V);
 NX_FIELD(sp_eig_words, ws, NX_SP_EIG_WS);
 NX_FIELD(sp_eig_words, n, NX_SP_EIG_N);
@@ -971,6 +969,6 @@ NX_KERNEL(NX_SP_HALF) void sp_eig_vectors_c64(SP_ARGS(sp_eig_words)) {
 }
 
 NX_KERNEL(NX_SP_HALF) void sp_eig_finish(SP_ARGS(sp_eig_words)) {
-  sp::eig_finish(SP_GRP, SP_UNITS, w.zx, w.v, w.ws, int(w.n), w.parts == 2,
+  sp::eig_finish(SP_GRP, SP_UNITS, w.v, w.ws, int(w.n), w.parts == 2,
                  ulong(w.per), w.first, w.count);
 }
