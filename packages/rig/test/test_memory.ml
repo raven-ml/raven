@@ -1607,19 +1607,24 @@ let test_paced_host_returns () =
     ~than:(before + (n / 2))
     (Rig.allocated Rig.host)
 
-(* The garbage law of memory the host shares. Dropped buffers of a software
-   device hold at most three shares of the major pace and one buffer more,
-   the one in its cache or being made. A share is the bound ([pace_bound])
-   over the bytes held live, or one buffer where that is more, since a
-   buffer brings at most one cycle. A share's dropped bytes bring a cycle,
-   whose marking finds them, and the sweep after it returns them. Counted
-   as live, dropped bytes would raise the bound by [custom_major_ratio] /
-   150 of themselves, and garbage G would obey only G <= 3r (heap + live +
-   G): up to 7.3 times the heap and live bytes at the default ratio, and
-   without bound from twice it. Each case holds live memory of eight
-   floors, so that the bound is the share of the program's memory, and
-   drops buffers of a share of the bound over 24 bounds of churn, beside a
-   heap of 0 or 2M words, at the ratio or twice it. *)
+(* The garbage law of memory the host shares, from two of rig.mli's
+   statements: dropped bytes that reach the bound bring one cycle's work,
+   and a dropped buffer returns with the sweep after the marking that finds
+   it. A share is the bound ([pace_bound]) over the bytes held live, or one
+   buffer where that is more, since a buffer brings at most one cycle.
+   Dropped buffers then hold at most three shares (the one charged toward
+   the next cycle, the one dropped while a cycle marks, which survives it,
+   and the one found and waiting for the next sweep) and two buffers more:
+   one collected after the last drain, and the one in the cache or being
+   made. Counted as live, dropped bytes would raise the bound by
+   [custom_major_ratio] / 150 of themselves, and garbage G would obey only
+   G <= 3r (heap + live + G): up to 7.3 times the heap and live bytes at the
+   default ratio, and without bound from twice it; the cases at twice the
+   ratio are the ones that tell such a pace from this one. Each case holds
+   live memory of eight floors, so that the bound is the share of the
+   program's memory, and drops buffers of a share of the bound over 24
+   bounds of churn, beside a heap of 0 or 2M words, at the ratio or twice
+   it. *)
 let garbage_device = lazy (Result.get_ok (Rig.software "memory:garbage"))
 
 let garbage_shares = [| 0.125; 0.5; 1.; 2. |]
@@ -1645,7 +1650,7 @@ let garbage_churn d ~live share =
     at_most
       ~msg:(Printf.sprintf "bytes dropped after %d buffers of %d" i n)
       float_exact
-      ~than:((3. *. cycle) +. Float.of_int n)
+      ~than:((3. *. cycle) +. Float.of_int (2 * n))
       (Float.of_int (Rig.allocated d - live))
   done;
   ignore (Sys.opaque_identity held)
@@ -2466,7 +2471,7 @@ let tests =
           test_paced_beside_cache;
         prop
           "a software device's dropped buffers hold three shares of the pace \
-           and one buffer at most"
+           and two buffers at most"
           ~count:16 garbage_cases garbage_law;
         test
           "a software device's dropped buffers of many budgets never force a \
