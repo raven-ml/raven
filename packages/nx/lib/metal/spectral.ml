@@ -44,7 +44,14 @@ type limits = {
   qr : int;
   passes : int;
   secular : int;
+  schur : schur;
 }
+
+(* eig's multishift QR: [ms_sweeps (⌈m/16⌉ + 10)] sweeps and [ms_shifts m (m +
+   186)] shifts times their blocks' order, m = max(10, h); epochs of at most
+   [epoch] windows, 0 for the library's choice; and an early deflation's window
+   Schur of [j] rows stopped after [window j²] bulge positions. *)
+and schur = { ms_sweeps : int; ms_shifts : int; epoch : int; window : int }
 
 (* Balancing's scaling stops after 256 passes: each scale stays within xGEBAL's
    guards, 2^±103, so a scale drifting an exponent a pass settles within 206
@@ -54,9 +61,10 @@ let passes = 256
 (* The most steps of a root of divide and conquer's secular equation (xLAED4's
    limit). *)
 let secular = 30
+let schur = { ms_sweeps = 20; ms_shifts = 11; epoch = 0; window = 2 }
 
 let limits =
-  Atomic.make { sweeps = 60; steps = max_int; qr = 30; passes; secular }
+  Atomic.make { sweeps = 60; steps = max_int; qr = 30; passes; secular; schur }
 
 let bound_iterations ~sweeps ~steps ~qr ~passes ~secular =
   if sweeps < 1 then invalid_arg "Nx_metal.bound_iterations: sweeps";
@@ -64,7 +72,21 @@ let bound_iterations ~sweeps ~steps ~qr ~passes ~secular =
   if qr < 0 then invalid_arg "Nx_metal.bound_iterations: qr";
   if passes < 1 then invalid_arg "Nx_metal.bound_iterations: passes";
   if secular < 1 then invalid_arg "Nx_metal.bound_iterations: secular";
-  Atomic.set limits { sweeps; steps; qr; passes; secular };
+  let l = Atomic.get limits in
+  Atomic.set limits { l with sweeps; steps; qr; passes; secular };
+  Plan.renew ()
+
+let bound_schur ~sweeps ~shifts ~epoch ~window =
+  let check name v =
+    if v < 0 then invalid_arg ("Nx_metal.bound_schur: " ^ name)
+  in
+  check "sweeps" sweeps;
+  check "shifts" shifts;
+  check "epoch" epoch;
+  check "window" window;
+  let l = Atomic.get limits in
+  Atomic.set limits
+    { l with schur = { ms_sweeps = sweeps; ms_shifts = shifts; epoch; window } };
   Plan.renew ()
 
 (* Formats *)
@@ -1223,6 +1245,10 @@ let eig_words c k ~a ~w ~wsp ~n ~per ~vectors =
   set l K.sp_eig_parts c.f.parts;
   set l K.sp_eig_per per;
   set l K.sp_eig_passes c.lim.passes;
+  set l K.sp_eig_ms_sweeps c.lim.schur.ms_sweeps;
+  set l K.sp_eig_ms_shifts c.lim.schur.ms_shifts;
+  set l K.sp_eig_epoch c.lim.schur.epoch;
+  set l K.sp_eig_window c.lim.schur.window;
   l
 
 (* A step of a group a matrix of [nb] matrices, each running [chain] links and

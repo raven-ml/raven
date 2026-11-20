@@ -1850,6 +1850,7 @@ let bound_sorts = Sort.bound_sorts
 let bound_fresh = Plan.bound_fresh
 let bound_kept = Plan.bound_kept
 let bound_iterations = Spectral.bound_iterations
+let bound_schur = Spectral.bound_schur
 let bound_direct = Loop.bound_direct
 let bound_copy = Moves.bound_copy
 let bound_fft_wide = Fft.bound_wide

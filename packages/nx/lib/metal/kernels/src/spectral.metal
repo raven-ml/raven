@@ -506,7 +506,8 @@ struct sp_eig_words {
   device const float *zx;
   device float *v;
   device uchar *ws;
-  long n, vectors, from, to, itq, q, parts, per, passes, first, count;
+  long n, vectors, from, to, itq, q, parts, per, passes, ms_sweeps, ms_shifts,
+      epoch, window, first, count;
 };
 NX_FIELD(sp_eig_words, a, NX_SP_EIG_A);
 NX_FIELD(sp_eig_words, w, NX_SP_EIG_W);
@@ -522,6 +523,10 @@ NX_FIELD(sp_eig_words, q, NX_SP_EIG_Q);
 NX_FIELD(sp_eig_words, parts, NX_SP_EIG_PARTS);
 NX_FIELD(sp_eig_words, per, NX_SP_EIG_PER);
 NX_FIELD(sp_eig_words, passes, NX_SP_EIG_PASSES);
+NX_FIELD(sp_eig_words, ms_sweeps, NX_SP_EIG_MS_SWEEPS);
+NX_FIELD(sp_eig_words, ms_shifts, NX_SP_EIG_MS_SHIFTS);
+NX_FIELD(sp_eig_words, epoch, NX_SP_EIG_EPOCH);
+NX_FIELD(sp_eig_words, window, NX_SP_EIG_WINDOW);
 NX_FIELD(sp_eig_words, first, NX_SP_EIG_FIRST);
 NX_FIELD(sp_eig_words, count, NX_SP_EIG_COUNT);
 NX_SIZE(sp_eig_words, NX_SP_EIG_WORDS);

@@ -3356,12 +3356,16 @@ enum {
    columns where [from] is 1, of the rows where 0; rows at most [q] rows
    of at most [passes] passes. hess and orghr take columns [from, to),
    orghr's ranges launched from the highest; qr at most [q] sweeps,
-   [itq] max(10, h) in all. finish reads [parts], 1 at float32 and 2 at
-   complex64. A unit is a matrix, a group a matrix; for in, big and
-   scale a row or column b n + j of matrix b, a group each; for count,
-   colcnt, norms and vectors, a thread each. rows takes 2 NX_SP_HALF
-   words of threadgroup memory; in, big, scale, iso and hess
-   NX_SP_HALF. */
+   [itq] max(10, h) in all. The multishift QR takes at most
+   [ms_sweeps] (⌈m/16⌉ + 10) sweeps and [ms_shifts] m (m + 186) shifts
+   times their blocks' order, m = max(10, h), epochs of at most [epoch]
+   windows (0: the library's), and stops an early deflation's window
+   Schur of j rows after [window] j² positions. finish reads [parts], 1
+   at float32 and 2 at complex64. A unit is a matrix, a group a matrix;
+   for in, big and scale a row or column b n + j of matrix b, a group
+   each; for count, colcnt, norms and vectors, a thread each. rows takes
+   2 NX_SP_HALF words of threadgroup memory; in, big, scale, iso and
+   hess NX_SP_HALF. */
 enum {
   NX_SP_EIG_A,
   NX_SP_EIG_W,
@@ -3377,6 +3381,10 @@ enum {
   NX_SP_EIG_PARTS,
   NX_SP_EIG_PER,
   NX_SP_EIG_PASSES,
+  NX_SP_EIG_MS_SWEEPS,
+  NX_SP_EIG_MS_SHIFTS,
+  NX_SP_EIG_EPOCH,
+  NX_SP_EIG_WINDOW,
   NX_SP_EIG_FIRST,
   NX_SP_EIG_COUNT,
   NX_SP_EIG_WORDS,

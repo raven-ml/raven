@@ -991,22 +991,39 @@
       rows in chunks of 65,536, combined in chunk order, and past 65,536 rows a
       reflector whose [β] it rescales takes the norm of its rescaled column as
       its first norm times [2{^103}];
-    - [eig]'s [w] alone: each matrix balanced, reduced to Hessenberg form and to
-      Schur form by shifted QR, a group a matrix.
+    - [eig], with [v] or without: each matrix balanced, reduced to Hessenberg
+      form [H = Qᴴ b Q] in panels of 32 columns and to Schur form [H = Z S Zᴴ]
+      by shifted QR, then for [v] the eigenvectors of [S] by back substitution,
+      multiplied by [Z] and the balancing undone. [H] of order at most 75
+      iterates by the double-shift QR in a group. Past 75 it iterates by the
+      multishift QR with early deflation of Braman, Byers and Mathias (SIAM J.
+      Matrix Anal. Appl. 23(4), 2002): 16 shifts a sweep, chased as small bulges
+      in windows of 32 rows, and an early deflation on a window of at most 32
+      rows at the active block's foot. A group a matrix chases the bulges and
+      treats the windows and the entries next to them; the updates the windows
+      make to the rest of [H] and to [Z] run over the GPU between its launches.
 
     A call declines where one step of one matrix is estimated past one launch's
-    50 ms ({b Time}, above), as [eig]'s QR sweep is, a group a matrix, past an
-    order of about 2,690 at [float32] and 1,530 at [complex64]. Every other call
-    of them declines. Each computes on [a′], as {!section-matrices} states, and
-    a matrix's results are a function of its values alone, whatever its batch.
+    50 ms ({b Time}, above). [eig] plans the launches its limits below allow a
+    matrix that does not converge, and declines a call where they are more than
+    10{^ 5}, or where their estimate passes a call's 10 s ({b Time}). Every
+    other call of them declines. Each computes on [a′], as {!section-matrices}
+    states, and a matrix's results are a function of its values alone, whatever
+    its batch.
 
-    Jacobi iterates to 60 sweeps, a root of divide and conquer's secular
-    equation to 30 steps and [eig]'s QR to [30 max(10, h)] sweeps of the matrix
-    in all, [h] the order balancing leaves to iterate on. A matrix on which an
-    iteration does not converge within its limit, or that holds a NaN or an
-    infinity where it is read, is NaN in every result. Otherwise, with [γ] and
-    [ν] as {!section-matrices} defines them, [‖·‖_F] the Frobenius norm and
-    [‖·‖₂] the spectral one:
+    Jacobi iterates to 60 sweeps and a root of divide and conquer's secular
+    equation to 30 steps. [eig]'s QR iterates on [H] of order [h], the order
+    balancing leaves to iterate on, with [m = max(10, h)]: past order 75, to
+    [20 (⌈m/16⌉ + 10)] multishift sweeps of the matrix in all, whose shifts
+    times the order of the active block they sweep total at most
+    [11 m (m + 186)], and to as many early deflations as sweeps and [m] more,
+    since a sweep follows every early deflation that deflates nothing; at order
+    75 or less, and on each block of order [k <= 75] that deflation leaves, to
+    [30 max(10, k)] double-shift sweeps. A matrix on which an iteration does not
+    converge within its limit, or that holds a NaN or an infinity where it is
+    read, is NaN in every result. Otherwise, with [γ] and [ν] as
+    {!section-matrices} defines them, [‖·‖_F] the Frobenius norm and [‖·‖₂] the
+    spectral one:
     - [eigh]: with [g = γ(16n)] and [h = ν(16n)],
       [‖a′ - v diag w vᴴ‖_F <= g ‖a′‖_F + h] and [‖vᴴv - I‖_F <= g]; each
       eigenvalue within [g ‖a′‖₂ + h] of [a′]'s.
@@ -1018,13 +1035,17 @@
       [D] diagonal, of powers of 2 that bring each row's norm near its column's,
       in at most 256 passes over the rows; a matrix that needs more keeps the
       [D] its 256 passes reach. With [g = γ(16n)] and [h = ν(16n)], [w] is the
-      spectrum of [a′ + E] with [‖D⁻¹ Pᵀ E P D‖_F <= g ‖b‖_F + h].
+      spectrum of [a′ + E] with [‖D⁻¹ Pᵀ E P D‖_F <= g ‖b‖_F + h], with [v] or
+      without, and each column [v_j] has [|‖v_j‖₂ - 1| <= g] and
+      [‖D⁻¹ Pᵀ (a′ v_j - w_j v_j)‖₂ <= (g ‖b‖_F + h) ‖D⁻¹ Pᵀ v_j‖₂].
 
     [eigh]'s [w] ascends. [svd]'s [s] descends. [eig]'s [w] is in the order the
-    Schur form's diagonal leaves it. On real [a], [w]'s values that are not real
-    come in adjacent conjugate pairs, the one of positive imaginary part first,
-    a pair's imaginary part below [2{^-126}] in magnitude [±2{^-126}], its sign
-    kept; a real value has a [+0] imaginary part.
+    Schur form's diagonal leaves it, and each column of [v] has an element of
+    largest magnitude real and positive. On real [a], [w]'s values that are not
+    real come in adjacent conjugate pairs, the one of positive imaginary part
+    first, with conjugate columns of [v], a pair's imaginary part below
+    [2{^-126}] in magnitude [±2{^-126}], its sign kept; a real value has a [+0]
+    imaginary part and its column of [v] [+0] imaginary parts.
 
     [eigh] past 32 takes workspace of at most [n² + 161 n + 2048] elements of
     [a]'s dtype, [3 n] floats, [6 n] ints and 32 bytes a matrix for [w] alone,
@@ -1032,10 +1053,10 @@
     bytes with [v], its products' copies included; [svd]'s [s] alone past 32
     rows or columns, [M (k + 1) + 2 k] elements of [a]'s dtype, [7 k] floats,
     [6 k] ints and 88 bytes a matrix, [M = max(m, n)], and past [M] of 65,536,
-    [max(2, k - 1) ⌈M / 65,536⌉] elements more; [eig], [3 n² + n] elements,
-    [2 n² + 5 n] floats and 60 bytes a matrix. An [a] that is not C-contiguous
-    is copied first, flushed, into [m n] elements more a matrix. Alignment adds
-    at most 512 bytes a matrix and 2 KiB a call. *)
+    [max(2, k - 1) ⌈M / 65,536⌉] elements more; [eig], [3 n² + 129 n + 17,408]
+    elements, [2 n² + 6 n] floats and 256 bytes a matrix. An [a] that is not
+    C-contiguous is copied first, flushed, into [m n] elements more a matrix.
+    Alignment adds at most 512 bytes a matrix and 2 KiB a call. *)
 
 (** {1:attention Attention}
 
@@ -1117,16 +1138,33 @@ val bound_iterations :
   sweeps:int -> steps:int -> qr:int -> passes:int -> secular:int -> unit
 (** [bound_iterations ~sweeps ~steps ~qr ~passes ~secular] sets the spectral
     routines' limits ({!section-spectral}) to [sweeps] Jacobi sweeps,
-    [qr max(10, h)] QR sweeps of [eig] in all, [passes] of [eig]'s balancing and
-    [secular] steps of a root of divide and conquer's secular equation, so that
-    tests reach each limit with small matrices; makes a launch of a step that
-    resumes where the last stopped, [eig]'s QR sweeps among them, run at most
-    [steps] of its steps, so that they reach every place a launch can end.
+    [qr max(10, k)] double-shift sweeps of [eig] on a block of order [k <= 75],
+    [passes] of [eig]'s balancing and [secular] steps of a root of divide and
+    conquer's secular equation, so that tests reach each limit with small
+    matrices; makes a launch of a step that resumes where the last stopped,
+    [eig]'s QR among them, run at most [steps] of its steps, so that they reach
+    every place a launch can end.
     [~sweeps:60 ~steps:max_int ~qr:30 ~passes:256 ~secular:30], the initial
     values, restores them. It applies to calls planned after it returns.
 
     Raises [Invalid_argument] if [sweeps], [steps], [passes] or [secular] is
     below [1] or [qr] is negative. *)
+
+val bound_schur : sweeps:int -> shifts:int -> epoch:int -> window:int -> unit
+(** [bound_schur ~sweeps ~shifts ~epoch ~window] sets [eig]'s multishift QR
+    limits ({!section-spectral}) to [sweeps (⌈m/16⌉ + 10)] sweeps and
+    [shifts m (m + 186)] for their shifts times their blocks' order, so that
+    tests reach them with small matrices; makes an epoch of the QR, the sweep's
+    windows a group treats before the GPU applies their updates to the rest of
+    [H] and to [Z], at most [epoch] windows, [0] for the library's choice, so
+    that tests reach sweeps of several epochs; and stops the Schur form of an
+    early deflation's window of [j] rows after [window j²] bulge positions, its
+    rows not yet converged then deflating nothing, so that tests reach that
+    case. [~sweeps:20 ~shifts:11 ~epoch:0 ~window:2], the initial values,
+    restores them. The results' bits follow none of [epoch]'s values. It applies
+    to calls planned after it returns.
+
+    Raises [Invalid_argument] if an argument is negative. *)
 
 val bound_direct : bool -> unit
 (** [bound_direct b] makes a direct map or reduction, or a cast ({b Time}), run
