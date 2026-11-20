@@ -207,10 +207,8 @@ let bounds_laws () =
         (on svd_jacobi (law_svd bounds));
       prop "svd's values past 32 find a known spectrum" case
         (on everything law_svd_values);
-      prop "eig's values pair on real matrices" case
-        (on everything (law_eig ~vectors:false bounds));
-      prop "eig's values find a known spectrum" case
-        (on everything (law_eig_spectrum ~vectors:false));
+      prop "eig within γ(16n)" case (on everything (law_eig bounds));
+      prop "eig finds a known spectrum" case (on everything law_eig_spectrum);
     ]
 
 (* Splitting *)
@@ -930,6 +928,358 @@ let limits_and_reads () =
       test "eig's flushed pair is ±2^-126" test_flushed_pair;
     ]
 
+(* eig *)
+
+(* [f ()] under eig's multishift limits [~sweeps], [~shifts], [~epoch] and
+   [~window], the initial ones restored after. *)
+let schur ?(sweeps = 20) ?(shifts = 11) ?(epoch = 0) ?(window = 2) f =
+  Fun.protect
+    ~finally:(fun () ->
+      Nx_metal.bound_schur ~sweeps:20 ~shifts:11 ~epoch:0 ~window:2)
+    (fun () ->
+      Nx_metal.bound_schur ~sweeps ~shifts ~epoch ~window;
+      f ())
+
+(* A case of one matrix of order [n]. *)
+let one dt ~n ~seed =
+  {
+    dt;
+    batch = [||];
+    n;
+    r = 0;
+    triangle = Lower;
+    adjoint = false;
+    unit_diagonal = false;
+    seed;
+    how = Contiguous;
+    scale = Plain;
+  }
+
+(* Matrices of order n, row-major, of the classes on which the multishift QR
+   takes its paths: dense ones; a random upper Hessenberg one; a companion
+   matrix; Grcar's; a Jordan block, and the cyclic permutation, each under small
+   noise, whose shifts stall and so take the exceptional ones; rank 8; and
+   graded by 10^±3 on both sides. *)
+type cls =
+  | Dense
+  | Hessenberg
+  | Companion
+  | Grcar
+  | Jordan
+  | Cyclic_noise
+  | Low_rank
+  | Graded
+
+let classes =
+  [
+    Dense; Hessenberg; Companion; Grcar; Jordan; Cyclic_noise; Low_rank; Graded;
+  ]
+
+let real x = { Complex.re = x; im = 0. }
+
+let of_class r dt n cls =
+  let cx = Complex.add and sc s (z : Complex.t) = Complex.mul (real s) z in
+  let noise e = Array.init (n * n) (fun _ -> sc e (draw r dt)) in
+  let at f = Array.init (n * n) (fun p -> f (p / n) (p mod n)) in
+  match cls with
+  | Dense -> Array.init (n * n) (fun _ -> draw r dt)
+  | Hessenberg ->
+      at (fun i j ->
+          if j >= i - 1 then real (Random.State.float r 1.) else Complex.zero)
+  | Companion ->
+      let top = Array.init n (fun _ -> draw r dt) in
+      at (fun i j ->
+          if i = 0 then top.(j)
+          else if j = i - 1 then Complex.one
+          else Complex.zero)
+  | Grcar ->
+      at (fun i j ->
+          if j = i - 1 then real (-1.)
+          else if j >= i && j <= i + 3 then Complex.one
+          else Complex.zero)
+  | Jordan ->
+      let e = noise 1e-3 in
+      at (fun i j ->
+          if j = i + 1 then cx Complex.one e.((i * n) + j) else e.((i * n) + j))
+  | Cyclic_noise ->
+      let e = noise 0x1p-23 in
+      Array.mapi (fun p z -> cx z e.(p)) (cyclic n)
+  | Low_rank ->
+      let u = Array.init (n * 8) (fun _ -> draw r dt)
+      and v = Array.init (8 * n) (fun _ -> draw r dt) in
+      at (fun i j ->
+          let s = ref Complex.zero in
+          for k = 0 to 7 do
+            s := cx !s (Complex.mul u.((i * 8) + k) v.((k * n) + j))
+          done;
+          !s)
+  | Graded ->
+      let d i =
+        10. ** (-3. +. (6. *. float_of_int i /. float_of_int (n - 1)))
+      in
+      at (fun i j -> sc (d i *. d j) (draw r dt))
+
+(* [a], of order [n], balanced as nx.metal's balancing judges it, in double:
+   each row and column i scaled by 2^±1 while their 2-norms, the diagonal
+   included, are more than a factor of 2 apart, until none is. Such a matrix
+   balances with D = I, so that check_eig's bounds, which read [a] itself, are
+   nx_metal.mli's. Raises if a row is within 1% of the factor, where float32
+   rounding could decide otherwise. *)
+let balanced n (a : Complex.t array) =
+  let a = Array.copy a in
+  let norms i =
+    let c = ref 0. and r = ref 0. in
+    for p = 0 to n - 1 do
+      c := !c +. Complex.norm2 a.((p * n) + i);
+      r := !r +. Complex.norm2 a.((i * n) + p)
+    done;
+    (sqrt !c, sqrt !r)
+  in
+  let scale i f =
+    for p = 0 to n - 1 do
+      a.((i * n) + p) <- Complex.mul (real (1. /. f)) a.((i * n) + p);
+      a.((p * n) + i) <- Complex.mul (real f) a.((p * n) + i)
+    done
+  in
+  let changed = ref true and passes = ref 0 in
+  while !changed do
+    changed := false;
+    incr passes;
+    if !passes > 1000 then failf "balanced: no convergence";
+    for i = 0 to n - 1 do
+      let c, r = norms i in
+      if c > 0. && r > 0. then
+        if c < r /. 2. then (
+          scale i 2.;
+          changed := true)
+        else if c /. 2. >= r then (
+          scale i 0.5;
+          changed := true)
+    done
+  done;
+  for i = 0 to n - 1 do
+    let c, r = norms i in
+    if c > 0. && r > 0. && (c < r /. 2. *. 1.01 || c /. 2. *. 1.01 >= r) then
+      failf "balanced: row %d within 1%% of balancing's factor" i
+  done;
+  a
+
+(* [x]'s w and v, which nx.metal computes. *)
+let eig_of b x =
+  match run b (Eig true) [| x |] with
+  | Some y -> (values y.(0), values y.(1))
+  | None -> failf "eig declined"
+
+(* eig with v on [n] x [n] matrix [a], balanced: check_eig's relations and, on
+   real a, check_real's. *)
+let check_eig_on b dt ~n a =
+  let x = of_values dt [| n; n |] a in
+  let w, v = eig_of b x in
+  check_eig ~underflow:b.underflow ~positive:true dt ~e:0 ~count:1 ~n (values x)
+    w v;
+  if not (is_complex dt) then check_real ~msg:"with vectors" ~count:1 ~n w v
+
+(* Each class, balanced, at orders on both sides of the multishift QR's 75 and
+   past one window: eig's results meet their relations. *)
+let test_eig_classes dt =
+  let b = metal () in
+  b.around (fun () ->
+      List.iteri
+        (fun s cls ->
+          List.iter
+            (fun n ->
+              let r = Random.State.make [| 21; s; n |] in
+              check_eig_on b dt ~n (balanced n (of_class r dt n cls)))
+            [ 40; 96; 150 ])
+        classes)
+
+(* The cyclic permutation of each order around the multishift QR's 75 and past
+   it, which no standard shift moves: its eigenvalues are the n-th roots of
+   unity, each found within γ(16n) √n + ν(16n), and eig's results meet their
+   relations. *)
+let test_eig_cyclic dt =
+  let b = metal () in
+  b.around (fun () ->
+      List.iter
+        (fun n ->
+          let a = cyclic n in
+          check_eig_on b dt ~n a;
+          let w, _ = eig_of b (of_values dt [| n; n |] a) in
+          let bound =
+            (eig_bound dt n *. sqrt (float_of_int n))
+            +. eig_term ~underflow:b.underflow ~e:0 dt n
+          in
+          let worst = { ratio = 0.; where = "" } in
+          Array.iteri
+            (fun j z ->
+              let near = ref infinity in
+              for k = 0 to n - 1 do
+                let t = 2. *. Float.pi *. float_of_int k /. float_of_int n in
+                let root = { Complex.re = cos t; im = sin t } in
+                near := Float.min !near (Complex.norm (Complex.sub z root))
+              done;
+              worse worst ~bound ~residual:!near (fun () ->
+                  Printf.sprintf "order %d: eigenvalue %d" n j))
+            w;
+          check_worst worst)
+        [ 75; 76; 96; 130 ])
+
+(* Orders around the multishift QR's threshold and the smallest. *)
+let test_eig_orders dt =
+  let b = metal () in
+  b.around (fun () ->
+      List.iter
+        (fun n ->
+          List.iter
+            (fun seed ->
+              let c = one dt ~n ~seed in
+              law_eig bounds b c;
+              law_eig_spectrum b c)
+            [ 0; 1; 2 ])
+        [ 1; 2; 3; 75; 76; 77 ])
+
+(* An early deflation's window Schur stopped before any bulge position leaves
+   every window undeflatable, and the sweeps alone converge: eig's results still
+   meet their relations. *)
+let test_eig_window dt =
+  let b = metal () in
+  b.around (fun () ->
+      schur ~window:0 (fun () ->
+          List.iter
+            (fun n ->
+              let r = Random.State.make [| 22; n |] in
+              check_eig_on b dt ~n (balanced n (of_class r dt n Dense));
+              law_eig_spectrum b (one dt ~n ~seed:n))
+            [ 80; 120 ]))
+
+(* Matrices on which the multishift QR runs: dense, cyclic with noise and one
+   that deflates early. *)
+let schur_inputs r dt =
+  [
+    (96, of_class r dt 96 Dense);
+    (130, of_class r dt 130 Cyclic_noise);
+    (160, balanced 160 (of_class r dt 160 Jordan));
+    (256, of_class r dt 256 Dense);
+  ]
+
+(* An epoch of each length from 1 window to the matrix's order over 16 gives the
+   bits of the library's: no bit follows which of the group and the GPU applies
+   a window's update to an entry. *)
+let test_eig_epochs dt =
+  let b = metal () in
+  let r = Random.State.make [| 23 |] in
+  b.around (fun () ->
+      List.iter
+        (fun (n, a) ->
+          let x = of_values dt [| n; n |] a in
+          let want = results b (Eig true) x in
+          for epoch = 1 to n / 16 do
+            let got = schur ~epoch (fun () -> results b (Eig true) x) in
+            same_results
+              ~msg:(Printf.sprintf "order %d, epochs of %d windows" n epoch)
+              want got
+          done)
+        (schur_inputs r dt))
+
+(* At each budget a launch is given, down to the first at which the call
+   declines, with epochs of 1, 2 and the library's windows, eig gives the bits
+   of the full budget's launches: a launch ends at each kind of the group's
+   steps and mid-strip of the GPU's, and no bit follows where. Some budgets
+   split the call into more launches. *)
+let test_eig_cuts dt =
+  let b = metal () in
+  let r = Random.State.make [| 24 |] in
+  b.around (fun () ->
+      List.iter
+        (fun (n, a) ->
+          let x = of_values dt [| n; n |] a in
+          List.iter
+            (fun epoch ->
+              let msg = Printf.sprintf "order %d, epochs of %d" n epoch in
+              let most =
+                schur ~epoch (fun () -> check_splits ~msg b (Eig true) x)
+              in
+              let _, base =
+                schur ~epoch (fun () ->
+                    Plan.traced (fun () -> results b (Eig true) x))
+              in
+              greater
+                ~msg:(msg ^ ": launches at the least budget")
+                int ~than:(List.length base) most)
+            [ 1; 2; 0 ])
+        (List.filter (fun (n, _) -> n <= 130) (schur_inputs r dt)))
+
+(* A matrix's results are its own in each place of a batch of three. *)
+let test_eig_batch dt =
+  let b = metal () in
+  let r = Random.State.make [| 25 |] in
+  b.around (fun () ->
+      List.iter
+        (fun (n, a) ->
+          let other = of_class r dt n Dense in
+          let alone = results b (Eig true) (of_values dt [| n; n |] a) in
+          List.iteri
+            (fun at three ->
+              let y =
+                results b (Eig true)
+                  (of_values dt [| 3; n; n |] (Array.concat three))
+              in
+              Array.iteri
+                (fun k want ->
+                  let per = Array.length want in
+                  equal
+                    ~msg:(Printf.sprintf "order %d, place %d, result %d" n at k)
+                    same_bits (one_nan want)
+                    (one_nan (Array.sub y.(k) (at * per) per)))
+                alone)
+            [ [ a; other; other ]; [ other; a; other ]; [ other; other; a ] ])
+        (List.filter (fun (n, _) -> n <= 160) (schur_inputs r dt)))
+
+(* No multishift sweep, or no shift, allowed: a dense matrix of order 96 is NaN
+   in every result, beside an upper triangular one that deflates without a
+   sweep, whose results are its own; at the initial limits both converge. *)
+let test_eig_limits dt =
+  let b = metal () in
+  let r = Random.State.make [| 26 |] in
+  let n = 96 in
+  let dense = of_class r dt n Dense in
+  let upper =
+    Array.mapi
+      (fun p z -> if p / n <= p mod n then z else Complex.zero)
+      (of_class r dt n Dense)
+  in
+  b.around (fun () ->
+      let all = results b (Eig true) (of_values dt [| n; n |] dense) in
+      Array.iteri
+        (fun k y ->
+          equal
+            ~msg:(Printf.sprintf "result %d at the limits" k)
+            int (Array.length y) (numbers y))
+        all;
+      List.iter
+        (fun (sweeps, shifts) ->
+          schur ~sweeps ~shifts (fun () ->
+              List.iter
+                (fun rt -> check_limit b rt ~dt ~n ~bad:dense ~good:upper)
+                [ Eig true; Eig false ]))
+        [ (0, 11); (20, 0) ])
+
+let eig_schur () =
+  group "eig's multishift QR"
+    [
+      cases "each class meets its relations" ~id:pp_dt floats test_eig_classes;
+      cases "the cyclic permutation finds the roots of unity" ~id:pp_dt floats
+        test_eig_cyclic;
+      cases "orders 1 to 3 and around 75" ~id:pp_dt floats test_eig_orders;
+      cases "undeflatable windows" ~id:pp_dt floats test_eig_window;
+      cases "no bit follows the epoch's length" ~id:pp_dt floats test_eig_epochs;
+      cases "no bit follows where a launch ends" ~id:pp_dt floats test_eig_cuts;
+      cases "no bit follows a matrix's place in its batch" ~id:pp_dt floats
+        test_eig_batch;
+      cases "a matrix past a limit is NaN alone" ~id:pp_dt floats
+        test_eig_limits;
+    ]
+
 (* Tall columns *)
 
 (* nx_metal.mli's chunk: a column of more than 65,536 rows sums in chunks of
@@ -1118,9 +1468,9 @@ let tall () =
    82 n] floats, [8 n] ints and 24 bytes with [v], alignment at most 512 bytes a
    matrix and 2 KiB a call; an [a] that is not C-contiguous [m n] elements more
    a matrix, for its copy. svd's values past 32 take [M (k + 1) + 2 k] elements,
-   [7 k] floats, [6 k] ints and 88 bytes a matrix; eig's values [3 n² + n]
-   elements, [2 n² + 5 n] floats and 60 bytes; alignment at most 256 bytes a
-   matrix and 1 KiB a call. *)
+   [7 k] floats, [6 k] ints and 88 bytes a matrix; eig, with [v] or without, [3
+   n² + 129 n + 17,408] elements, [2 n² + 6 n] floats and 256 bytes; alignment
+   at most 256 bytes a matrix and 1 KiB a call. *)
 let test_memory () =
   let b = metal () in
   let module Kn = (val b.kernels) in
@@ -1163,27 +1513,37 @@ let test_memory () =
         (fun () ->
           equal answer A.Done (Kn.eigh ~w ~v a);
           wait v);
-      let nb = 3 and n = 16 in
-      let a = make D.Float32 [| nb; n; n |]
-      and w = make D.Complex64 [| nb; n |] in
-      let per = (4 * ((3 * n * n) + n + (2 * n * n) + (5 * n))) + 60 + 256 in
-      Kernels_cases.loop_held b
-        ~bound:((nb * per) + 1024)
-        (fun () ->
-          equal answer A.Done (Kn.eig ~w a);
-          wait w))
+      List.iter
+        (fun n ->
+          let nb = 3 in
+          let a = make D.Float32 [| nb; n; n |]
+          and w = make D.Complex64 [| nb; n |]
+          and v = make D.Complex64 [| nb; n; n |] in
+          let elements = (3 * n * n) + (129 * n) + 17_408 in
+          let floats = (2 * n * n) + (6 * n) in
+          let per = (4 * (elements + floats)) + 256 + 256 in
+          Kernels_cases.loop_held b
+            ~bound:((nb * per) + 1024)
+            (fun () ->
+              equal answer A.Done (Kn.eig ~w a);
+              wait w);
+          Kernels_cases.loop_held b
+            ~bound:((nb * per) + 1024)
+            (fun () ->
+              equal answer A.Done (Kn.eig ~w ~v a);
+              wait v))
+        [ 16; 80 ])
 
 (* Declines *)
 
-(* svd's vectors past 32, eig's vectors and an operand whose batch axes do not
-   merge into one strided axis decline. *)
+(* svd's vectors past 32 and an operand whose batch axes do not merge into one
+   strided axis decline. *)
 let test_declines dt =
   let b = metal () in
   let module Kn = (val b.kernels) in
   let (D.Any dt) = dt in
   let m s = A.create b.device dt (Iarray.of_array s) in
   let re s = A.create b.device D.Float32 (Iarray.of_array s) in
-  let cx s = A.create b.device D.Complex64 (Iarray.of_array s) in
   let declines msg got = equal ~msg answer A.Declined got in
   let unmerged =
     Option.get
@@ -1196,8 +1556,6 @@ let test_declines dt =
         (Kn.svd ~s:(re [| 2 |])
            ~vectors:(~u:(m [| 33; 2 |]), ~vh:(m [| 2; 2 |]))
            (m [| 33; 2 |]));
-      declines "eig's vectors"
-        (Kn.eig ~w:(cx [| 2 |]) ~v:(cx [| 2; 2 |]) (m [| 2; 2 |]));
       declines "an eigh of unmerged batch axes"
         (Kn.eigh ~w:(re [| 2; 2; 3 |]) unmerged))
 
@@ -1243,6 +1601,7 @@ let () =
          splitting ();
          layouts ();
          limits_and_reads ();
+         eig_schur ();
          tall ();
          rest ();
        ])
