@@ -9411,6 +9411,11 @@ type chain_scan = {
   kseed : int;
 }
 
+(* The class whose terms are each ±(1 + u 2^-8), u in [-1, 1], so that its
+   running product stays normal past a chunk and the chunk totals' order shows
+   in its bits. *)
+let near_one = "a float32 product of terms near 1"
+
 let chain_cases =
   let f32 = D.Any D.Float32 in
   let case ?(carried = false) what r =
@@ -9426,6 +9431,7 @@ let chain_cases =
       case "an Arg Min of float32" (Arg Min);
       case ~carried:true "a float32 sum from a carry" (Monoid Sum);
       case ~carried:true "a float32 product from a carry" (Monoid Prod);
+      case near_one (Monoid Prod);
       case ~carried:true "a float32 maximum from a carry" (Monoid Max);
     ]
 
@@ -9545,6 +9551,7 @@ let chain_examples =
     ex "a float32 sum" ~plant:[ (31, infinity) ] ~made:14 ~after_axis:3;
     ex "a float32 product" ~terms:4200;
     ex "a float32 product from a carry" ~carry:Float.nan;
+    ex near_one ~terms:8300;
     ex "a float32 sum from a carry" ~carry:neg_infinity;
   ]
   @ List.map (fun d -> ex "a float32 maximum" ~after:(5, d)) after_distances
@@ -9554,19 +9561,49 @@ let chain_examples =
       ex "a float32 maximum from a carry" ~carry:Float.nan ~after:(0, 1);
     ]
 
-(* nx_metal.mli's product scan along the slice [t], from [carry]: chunks of
-   [chunk_terms], result i of a chunk its start times its terms up to i, left to
-   right; the start of chunk c + 1 that of c times c's total, its terms reduced
-   in a reduction's order (Association). Where [flush], each Mul gives a zero of
-   its sign for a nonzero exact result below 2^-126 and reads a subnormal
-   operand as a zero of its sign (Subnormal numbers); else it rounds once, as
-   nx.cpu's does. *)
-let chunk_terms = 4096
-let block_terms = 1024
-let lanes = 16
-let least_normal = Float.ldexp 1. (-126)
+(* nx.cpu's product of [ts] by [mul] in a reduction's order: blocks of 1024
+   terms, term [16 j + l] of a block folded in order into lane [l] of its 16
+   from its first, lane i taking lane i + 8, then i + 4, i + 2 and i + 1 where
+   it holds a term; the blocks by the tree whose left part holds the largest
+   power of two of blocks below their count. *)
+let lane_product ~mul ts =
+  let n = Array.length ts in
+  let block k =
+    let lanes = Array.make 16 0. and held = Array.make 16 false in
+    for t = 1024 * k to Int.min n (1024 * (k + 1)) - 1 do
+      let l = t mod 16 in
+      if held.(l) then lanes.(l) <- mul lanes.(l) ts.(t)
+      else begin
+        lanes.(l) <- ts.(t);
+        held.(l) <- true
+      end
+    done;
+    List.iter
+      (fun h ->
+        for i = 0 to h - 1 do
+          if held.(i + h) then lanes.(i) <- mul lanes.(i) lanes.(i + h)
+        done)
+      [ 8; 4; 2; 1 ];
+    lanes.(0)
+  in
+  let rec tree first count =
+    if count = 1 then block first
+    else
+      let rec below p = if 2 * p < count then below (2 * p) else p in
+      let left = below 1 in
+      mul (tree first left) (tree (first + left) (count - left))
+  in
+  tree 0 ((n + 1023) / 1024)
 
+(* nx_metal.mli's product scan along the slice [t], from [carry]: chunks of 4096
+   terms, result i of a chunk its start times its terms up to i, left to right;
+   the start of chunk c + 1 that of c times c's total, its terms reduced in a
+   reduction's order (Association). Where [flush], each Mul gives a zero of its
+   sign for a nonzero exact result below 2^-126 and reads a subnormal operand as
+   a zero of its sign (Subnormal numbers); else it rounds once, as nx.cpu's
+   does. *)
 let product_scan ~flush ?carry t =
+  let chunk = 4096 and least_normal = Float.ldexp 1. (-126) in
   let flushed x =
     if flush && x <> 0. && Float.abs x < least_normal then Float.copy_sign 0. x
     else x
@@ -9575,48 +9612,11 @@ let product_scan ~flush ?carry t =
   (* A float32 product is exact as a float, so rounding it once to float32 is
      float32's Mul. *)
   let mul a b = single (flushed (flushed a *. flushed b)) in
-  (* A block's terms into 16 lanes from 1, lane i taking lane i + 8, then i + 4,
-     i + 2 and i + 1; blocks by the tree whose left part holds the largest power
-     of two of blocks below their count. *)
-  let block ts =
-    let l = Array.make lanes 1. in
-    Array.iteri (fun i x -> l.(i mod lanes) <- mul l.(i mod lanes) x) ts;
-    List.iter
-      (fun h ->
-        for i = 0 to h - 1 do
-          l.(i) <- mul l.(i) l.(i + h)
-        done)
-      [ 8; 4; 2; 1 ];
-    l.(0)
-  in
-  let rec tree bs =
-    match bs with
-    | [ b ] -> b
-    | _ ->
-        let m = List.length bs in
-        let p = ref 1 in
-        while 2 * !p < m do
-          p := 2 * !p
-        done;
-        mul
-          (tree (List.filteri (fun i _ -> i < !p) bs))
-          (tree (List.filteri (fun i _ -> i >= !p) bs))
-  in
-  let total ts =
-    let n = Array.length ts in
-    tree
-      (List.init
-         ((n + block_terms - 1) / block_terms)
-         (fun b ->
-           block
-             (Array.sub ts (b * block_terms)
-                (Int.min block_terms (n - (b * block_terms))))))
-  in
   let n = Array.length t in
   let rec chunks k start acc =
     if k >= n then Array.concat (List.rev acc)
     else
-      let ts = Array.sub t k (Int.min chunk_terms (n - k)) in
+      let ts = Array.sub t k (Int.min chunk (n - k)) in
       let r = ref start in
       let results =
         Array.map
@@ -9625,7 +9625,7 @@ let product_scan ~flush ?carry t =
             !r)
           ts
       in
-      chunks (k + chunk_terms) (mul start (total ts)) (results :: acc)
+      chunks (k + chunk) (mul start (lane_product ~mul ts)) (results :: acc)
   in
   chunks 0 (Option.value carry ~default:1.) []
 
@@ -9643,6 +9643,13 @@ let law_chain_scan k =
     Bytes.set_int32_le w 0 (Int32.bits_of_float v);
     Rig.Buffer.blit_from_string (Bytes.to_string w) 0 (A.buffer a) (4 * i) 4
   in
+  let near = String.equal c.what near_one in
+  if near then
+    for i = 0 to Array.fold_left ( * ) 1 shape - 1 do
+      let u = Random.State.float st 2. -. 1. in
+      let sign = if Random.State.bool st then 1. else -1. in
+      set x i (sign *. (1. +. Float.ldexp u (-8)))
+    done;
   let maker =
     match c.r with
     | Nx_kernel.Monoid Sum -> Some neg_infinity
@@ -9736,6 +9743,15 @@ let law_chain_scan k =
         same_bits want kept;
         cover "a running product flushed to zero"
           (Support.elements kept.(0) <> Support.elements flushed.(0));
+        (* Slice 0's result at its first chunk's end, which the second chunk
+           starts from times the first's total. *)
+        let first_end () =
+          let e = Support.elements kept.(0) in
+          Int32.float_of_bits (String.get_int32_le e.(4095 * shape.(2)) 0)
+        in
+        let least_normal = Float.ldexp 1. (-126) in
+        cover "a product's second chunk from a normal value"
+          (shape.(1) > 4096 && Float.abs (first_end ()) >= least_normal);
         flushed
     | Monoid (Sum | Max | Min) | Arg _ | Logsumexp | Moments -> want
   in
@@ -10172,38 +10188,13 @@ let lane_products ~flush shape (A.Any x) =
   in
   let outputs = shape.(0) and terms = shape.(1) and after = shape.(2) in
   let term o a t = value ((((o * terms) + t) * after) + a) in
-  let block o a k =
-    let lanes = Array.make 16 0. and held = Array.make 16 false in
-    for t = 1024 * k to Int.min terms (1024 * (k + 1)) - 1 do
-      let l = t mod 16 in
-      if held.(l) then lanes.(l) <- mul lanes.(l) (term o a t)
-      else begin
-        lanes.(l) <- term o a t;
-        held.(l) <- true
-      end
-    done;
-    List.iter
-      (fun h ->
-        for i = 0 to h - 1 do
-          if held.(i + h) then lanes.(i) <- mul lanes.(i) lanes.(i + h)
-        done)
-      [ 8; 4; 2; 1 ];
-    lanes.(0)
-  in
-  let rec tree o a first count =
-    if count = 1 then block o a first
-    else
-      let rec below p = if 2 * p < count then below (2 * p) else p in
-      let left = below 1 in
-      mul (tree o a first left) (tree o a (first + left) (count - left))
-  in
-  let blocks = (terms + 1023) / 1024 in
   let y = A.create Rig.host (A.dtype x) [| outputs; after |] in
   let s = Bytes.create (outputs * after * width) in
   for o = 0 to outputs - 1 do
     for a = 0 to after - 1 do
       let i = (o * after) + a in
-      let bits = Int32.to_int (Int32.bits_of_float (tree o a 0 blocks)) in
+      let p = lane_product ~mul (Array.init terms (term o a)) in
+      let bits = Int32.to_int (Int32.bits_of_float p) in
       let bits = bits land 0xffff_ffff in
       if not narrow then Bytes.set_int32_le s (4 * i) (Int32.of_int bits)
       else

@@ -219,11 +219,12 @@
     into lane [l] of its 16, then the lanes and then the blocks combined by the
     pairwise tree. A scan chains each slice's terms in order, in chunks of 4096,
     each chunk from its slice's carry and the totals of the chunks before it,
-    folded in order. [Logsumexp] and [Moments] reduce as nx.cpu's: the maximum
-    or the mean first, then the terms' exponentials or squared deviations from
-    it; and they scan by {!Nx_kernel}'s odd/even network, each result the joins
-    of the same states nx.cpu's are. So reductions and scans have nx.cpu's bits,
-    but where a combine underflows.
+    folded in order, a chunk's total its terms reduced as a reduction's, in that
+    lane order and tree. [Logsumexp] and [Moments] reduce as nx.cpu's: the
+    maximum or the mean first, then the terms' exponentials or squared
+    deviations from it; and they scan by {!Nx_kernel}'s odd/even network, each
+    result the joins of the same states nx.cpu's are. So reductions and scans
+    have nx.cpu's bits, but where a combine underflows.
 
     {b Memory.} A reduction whose output has more than 16 blocks takes 32 bytes
     of workspace for every 16 blocks of each output, and a ticket for each
@@ -378,18 +379,18 @@
     the scan has one, else as a reduction's output of one term; a boolean term
     or carry is read as true or false. A scan cuts each slice into chunks of up
     to 4096 terms. [S] threads compute a chunk's terms, each every [S]th, and
-    its first thread folds them in order, 16 links a term; one thread then folds
-    a slice's chunk totals in order from its carry. [S] is the least power of
-    two, from 16 where the scan's results step by one along the slice and a
-    slice has 16 terms or more, else from 1, at which a thread's share of the
-    chain of a term's program, its store aside, is at most the fold's 16 links;
-    it stops at 256, and at the least power of two at or past the chunk's terms.
-    Where either fold would take a launch past 50 ms by the estimate, it runs in
-    launches that each take a run of its terms, 4 or 1 a thread, [S] halved down
-    to its least where one run would take longer, leaving its state in workspace
-    for the next. No bit depends on [S] or the launches. The chunk totals' fold
-    is a chain: a 1-D scan of 2{^ 28} terms folds 65,536 totals one after
-    another.
+    its first thread folds them in order, 16 links a term; a reduction gives
+    each chunk's total first, and one thread then folds a slice's chunk totals
+    in order from its carry. [S] is the least power of two, from 16 where the
+    scan's results step by one along the slice and a slice has 16 terms or more,
+    else from 1, at which a thread's share of the chain of a term's program, its
+    store aside, is at most the fold's 16 links; it stops at 256, and at the
+    least power of two at or past the chunk's terms. Where either fold would
+    take a launch past 50 ms by the estimate, it runs in launches that each take
+    a run of its terms, 4 or 1 a thread, [S] halved down to its least where one
+    run would take longer, leaving its state in workspace for the next. No bit
+    depends on [S] or the launches. The chunk totals' fold is a chain: a 1-D
+    scan of 2{^ 28} terms folds 65,536 totals one after another.
 
     A [Logsumexp] or [Moments] scan cuts each slice into blocks of [G] tiles of
     [256 v / W] terms, [v] the elements a thread takes, 4 or 1. Its group takes
