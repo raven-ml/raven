@@ -224,11 +224,13 @@ static LINED(_Atomic uintnat) cycles_seen;
 
 /* Looks again if a major cycle ended since [l]'s last look: the counts of
    [born] for the cycles that look skipped to start at zero. Of several
-   domains, one looks. */
+   domains, one looks. A domain that read [ended] before a cycle ended may
+   find [seen] already past it, from another domain's look: it leaves
+   [seen], which only moves forward. */
 static void look(struct release_list *l) {
   uintnat ended = atomic_load_explicit(&cycles_seen.v, memory_order_relaxed);
   uintnat seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
-  if (ended == seen ||
+  if ((intnat)(ended - seen) <= 0 ||
       !atomic_compare_exchange_strong_explicit(&l->seen, &seen, ended,
                                                memory_order_relaxed,
                                                memory_order_relaxed))
