@@ -1,0 +1,1003 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+open Cmarkit
+
+(* Locations and errors *)
+
+type loc = {
+  file : string;
+  first_line : int;
+  first : int;
+  last_line : int;
+  last : int;
+}
+
+let pp_loc ppf l =
+  if l.first_line = l.last_line then
+    Format.fprintf ppf "File \"%s\", line %d, characters %d-%d" l.file
+      l.first_line l.first l.last
+  else
+    Format.fprintf ppf "File \"%s\", lines %d-%d, characters %d-%d" l.file
+      l.first_line l.last_line l.first l.last
+
+type error = { loc : loc; message : string }
+
+let pp_error ppf e = Format.fprintf ppf "%a:@\nError: %s" pp_loc e.loc e.message
+
+let compare_error e0 e1 =
+  match Int.compare e0.loc.first_line e1.loc.first_line with
+  | 0 -> Int.compare e0.loc.first e1.loc.first
+  | c -> c
+
+(* Bytes *)
+
+let is_hex = function '0' .. '9' | 'a' .. 'f' -> true | _ -> false
+let is_blank c = c = ' ' || c = '\t'
+let is_line_break c = c = '\n' || c = '\r'
+
+let is_ascii_punctuation = function
+  | '!' .. '/' | ':' .. '@' | '[' .. '`' | '{' .. '~' -> true
+  | _ -> false
+
+(* [before_line_breaks s i] is the last position at or before [i] that is not a
+   line break, or [0]. *)
+let before_line_breaks s i =
+  let rec loop i = if i > 0 && is_line_break s.[i] then loop (i - 1) else i in
+  loop i
+
+(* [line_end s i] is the position of the line ending of the line holding [i], or
+   the length of [s] on the last line. *)
+let line_end s i =
+  let n = String.length s in
+  let rec loop i = if i >= n || is_line_break s.[i] then i else loop (i + 1) in
+  loop i
+
+(* [newline_at s i] is the line ending that starts at [i], if any. *)
+let newline_at s i =
+  let n = String.length s in
+  if i >= n then None
+  else
+    match s.[i] with
+    | '\n' -> Some "\n"
+    | '\r' when i + 1 < n && s.[i + 1] = '\n' -> Some "\r\n"
+    | '\r' -> Some "\r"
+    | _ -> None
+
+(* [has_at s i sub] is [true] iff [sub] occurs in [s] at [i]. *)
+let has_at s i sub =
+  let k = String.length sub in
+  i + k <= String.length s && String.equal (String.sub s i k) sub
+
+(* [find s sub i] is the first position of [sub] in [s] at or after [i]. *)
+let find s sub i =
+  let rec loop i =
+    if i + String.length sub > String.length s then None
+    else if has_at s i sub then Some i
+    else loop (i + 1)
+  in
+  loop i
+
+let longest_backtick_run s =
+  let longest = ref 0 and run = ref 0 in
+  String.iter
+    (fun c ->
+      if c = '`' then (
+        incr run;
+        longest := max !longest !run)
+      else run := 0)
+    s;
+  !longest
+
+(* Regions *)
+
+type format = Svg | Png
+type figure = { digest : Digest.BLAKE128.t; format : format; alt : string }
+type text = string
+
+let escape_byte c = Printf.sprintf "\\x%02X" (Char.code c)
+
+(* The line being written is a sequence of characters, each its UTF-8 bytes or
+   its escape, so that a carriage return overwrites whole characters and the
+   text stays valid UTF-8. *)
+let stored s =
+  let n = String.length s in
+  let out = Buffer.create n in
+  let line = Dynarray.create () in
+  let col = ref 0 in
+  let put c =
+    if !col < Dynarray.length line then Dynarray.set line !col c
+    else Dynarray.add_last line c;
+    incr col
+  in
+  let newline () =
+    Dynarray.iter (Buffer.add_string out) line;
+    Buffer.add_char out '\n';
+    Dynarray.clear line;
+    col := 0
+  in
+  let rec loop i =
+    if i < n then
+      match s.[i] with
+      | '\n' ->
+          newline ();
+          loop (i + 1)
+      | '\r' when i + 1 < n && s.[i + 1] = '\n' ->
+          newline ();
+          loop (i + 2)
+      | '\r' ->
+          col := 0;
+          loop (i + 1)
+      | '\t' ->
+          put "\t";
+          loop (i + 1)
+      | ('\x00' .. '\x1F' | '\x7F') as c ->
+          put (escape_byte c);
+          loop (i + 1)
+      | _ ->
+          let d = String.get_utf_8_uchar s i in
+          let len = Uchar.utf_decode_length d in
+          let bytes = String.sub s i len in
+          if Uchar.utf_decode_is_valid d then put bytes
+          else String.iter (fun c -> put (escape_byte c)) bytes;
+          loop (i + len)
+  in
+  loop 0;
+  if Dynarray.length line > 0 then newline ();
+  Buffer.contents out
+
+let text s = match stored s with "" -> None | t -> Some t
+
+type output = Text of text | Figure of figure
+type region = { outputs : output list; error : text option }
+
+let equal_output o0 o1 =
+  match (o0, o1) with
+  | Text s0, Text s1 -> String.equal s0 s1
+  | Figure f0, Figure f1 ->
+      Digest.BLAKE128.equal f0.digest f1.digest
+      && f0.format = f1.format && String.equal f0.alt f1.alt
+  | _ -> false
+
+let equal_region r0 r1 =
+  List.equal equal_output r0.outputs r1.outputs
+  && Option.equal String.equal r0.error r1.error
+
+(* Cells *)
+
+type cell = {
+  loc : loc;
+  source : string;
+  fails : bool;
+  hide : bool;
+  id : string option;
+  caption : string option;
+  region : region;
+}
+
+type Block.t += Cell of cell node
+
+type attributes = {
+  run : bool;
+  hide : bool;
+  fails : bool;
+  id : string option;
+  caption : string option;
+}
+
+let no_attributes =
+  { run = false; hide = false; fails = false; id = None; caption = None }
+
+let err_twice name = Printf.sprintf "the attribute %s appears twice" name
+
+let err_unknown name =
+  Printf.sprintf
+    "unknown attribute %s: a cell takes .run, .hide, .fails, #id and \
+     caption=\"…\""
+    name
+
+(* An id is an anchor, so it holds what anchors hold. *)
+let is_id s =
+  String.is_valid_utf_8 s
+  && String.for_all
+       (function
+         | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '\x80' .. '\xff'
+           ->
+             true
+         | _ -> false)
+       s
+
+let err_id = "an #id holds only letters, digits, - and _"
+
+(* [parse_attributes s] reads [s], the braces after [ocaml] and what they hold:
+   [.run], [.hide], [.fails], [#id] and [caption="…"], separated by blanks. *)
+let parse_attributes s =
+  let n = String.length s in
+  let caption_start = "caption=\"" in
+  let word_end i =
+    let rec loop i =
+      if i < n - 1 && not (is_blank s.[i]) then loop (i + 1) else i
+    in
+    loop i
+  in
+  let rec loop a i =
+    if i >= n - 1 then Ok a
+    else if is_blank s.[i] then loop a (i + 1)
+    else if has_at s i caption_start then
+      caption a (i + String.length caption_start)
+    else
+      let j = word_end i in
+      match String.sub s i (j - i) with
+      | ".run" when a.run -> Error (err_twice ".run")
+      | ".run" -> loop { a with run = true } j
+      | ".hide" when a.hide -> Error (err_twice ".hide")
+      | ".hide" -> loop { a with hide = true } j
+      | ".fails" when a.fails -> Error (err_twice ".fails")
+      | ".fails" -> loop { a with fails = true } j
+      | w when String.length w > 1 && w.[0] = '#' ->
+          let id = String.sub w 1 (String.length w - 1) in
+          if Option.is_some a.id then Error (err_twice "#id")
+          else if not (is_id id) then Error err_id
+          else loop { a with id = Some id } j
+      | w -> Error (err_unknown w)
+  and caption a i =
+    match String.index_from_opt s i '"' with
+    | None -> Error "this caption is never closed: end it with a double quote"
+    | Some j ->
+        let c = String.sub s i (j - i) in
+        if String.contains c '`' then Error "a caption holds no backtick"
+        else if Option.is_some a.caption then Error (err_twice "caption")
+        else loop { a with caption = Some c } (j + 1)
+  in
+  if n < 2 || s.[n - 1] <> '}' then
+    Error "cell attributes are written in braces: ocaml {.run …}"
+  else
+    match loop no_attributes 1 with
+    | Ok a when not a.run -> Error "a cell needs .run: ocaml {.run …}"
+    | r -> r
+
+(* Documents *)
+
+type slot = { cell : cell; info : string; first : int; last : int; nl : string }
+(* A cell, its fence's info string, and its region's bytes \[[first];[last]\) in
+   the file: from the end of the cell's closing fence line to the end of the
+   region's last line. A new region uses the line ending [nl]. *)
+
+type stamp = { hex : string; first : int; last : int; prev : int }
+(* The stamp, on the bytes \[[first];[last]\), and [prev] the end of the content
+   before it. *)
+
+type t = {
+  file : string;
+  figure_dir : string;
+  text : string;
+  doc : Doc.t;
+  slots : slot list;
+  stamp : stamp option;
+  nl : string;
+}
+
+let to_string t = t.text
+let file t = t.file
+let doc t = t.doc
+let cells t = List.map (fun (s : slot) -> s.cell) t.slots
+let figure_dir t = t.figure_dir
+
+let figure_name f =
+  let ext = match f.format with Svg -> ".svg" | Png -> ".png" in
+  Digest.BLAKE128.to_hex f.digest ^ ext
+
+let figure_path t f = t.figure_dir ^ "/" ^ figure_name f
+
+(* [percent_encode s] is [s] with each byte outside [A-Za-z0-9-._~] written
+   [%XX], so that it reads back from a link destination as written: no byte ends
+   the destination, starts a fragment or a query, names a scheme or a character
+   reference, or is replaced by the parser. *)
+let percent_encode s =
+  let b = Buffer.create (String.length s) in
+  let add = function
+    | ('A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '.' | '_' | '~') as c ->
+        Buffer.add_char b c
+    | c -> Buffer.add_string b (Printf.sprintf "%%%02X" (Char.code c))
+  in
+  String.iter add s;
+  Buffer.contents b
+
+(* The digest of a framed sequence: each piece is its decimal length, a colon
+   and its bytes, so that no two sequences frame to the same string. *)
+let digest pieces =
+  let b = Buffer.create 4096 in
+  let add s =
+    Buffer.add_string b (string_of_int (String.length s));
+    Buffer.add_char b ':';
+    Buffer.add_string b s
+  in
+  let add_piece ((s : slot), region) =
+    add s.info;
+    add s.cell.source;
+    add region
+  in
+  List.iter add_piece pieces;
+  Digest.BLAKE128.to_hex (Digest.BLAKE128.string (Buffer.contents b))
+
+let region_bytes t (s : slot) = String.sub t.text s.first (s.last - s.first)
+let stored_digest t = digest (List.map (fun s -> (s, region_bytes t s)) t.slots)
+
+let stale t =
+  match (t.slots, t.stamp) with
+  | [], _ -> false
+  | _, None -> true
+  | _, Some st -> not (String.equal st.hex (stored_digest t))
+
+let stamp_prefix = "<!-- quill "
+let stamp_suffix = " -->"
+let hex_length = 32
+let stamp_line hex = stamp_prefix ^ hex ^ stamp_suffix
+
+let stamp_hex s =
+  let s = String.trim s in
+  let p = String.length stamp_prefix in
+  let is_stamp =
+    String.length s = p + hex_length + String.length stamp_suffix
+    && String.starts_with ~prefix:stamp_prefix s
+    && String.ends_with ~suffix:stamp_suffix s
+  in
+  if not is_stamp then None
+  else
+    let hex = String.sub s p hex_length in
+    if String.for_all is_hex hex then Some hex else None
+
+(* Reading *)
+
+type reader = {
+  text : string;
+  figure_prefix : string; (* [NAME.figures/], percent-encoded *)
+  defs : Label.defs;
+  nl : string;
+  mutable errors : error list;
+}
+
+(* Textlocs, as cmarkit 0.4.0 gives them with [~locs:true ~layout:true]: a
+   block's first byte is its first byte after any indentation, and its last byte
+   the last of its last line, before the line ending: a fenced block ends with
+   its closing fence and the blanks after it, or with its last line when no
+   fence closes it; an HTML block with its last line; a paragraph with its last
+   character before trailing blanks. [first_line] and [last_line] pair a line
+   number with the byte where the line starts. Blank lines between blocks are
+   [Blank_line] blocks of their own, except that a list followed by two blank
+   lines ends with the line ending of the first. A CRLF line ending counts as
+   one, so byte columns stay on the line. *)
+let loc_of_textloc l =
+  let first_line, first_start = Textloc.first_line l in
+  let last_line, last_start = Textloc.last_line l in
+  let first = Textloc.first_byte l in
+  if Textloc.is_empty l then
+    {
+      file = Textloc.file l;
+      first_line;
+      first = first - first_start;
+      last_line = first_line;
+      last = first - first_start;
+    }
+  else
+    {
+      file = Textloc.file l;
+      first_line;
+      first = first - first_start;
+      last_line;
+      last = Textloc.last_byte l + 1 - last_start;
+    }
+
+let report r meta message =
+  r.errors <- { loc = loc_of_textloc (Meta.textloc meta); message } :: r.errors
+
+let source r meta =
+  let l = Meta.textloc meta in
+  let first = Textloc.first_byte l in
+  String.sub r.text first (Textloc.last_byte l - first + 1)
+
+type fence =
+  | Code
+  | Cell_fence of { info : string node; attributes : string }
+  | Output_fence
+  | Error_fence
+  | Stray_attributes of Meta.t
+
+(* An info string with a brace holds attributes, which only [ocaml] and a space
+   may precede. *)
+let fence_kind cb =
+  match (Block.Code_block.layout cb, Block.Code_block.info_string cb) with
+  | `Indented, _ | _, None -> Code
+  | `Fenced _, Some ("output", _) -> Output_fence
+  | `Fenced _, Some ("error", _) -> Error_fence
+  | `Fenced _, Some ((info, meta) as node) -> (
+      if not (String.contains info '{') then Code
+      else
+        match Block.Code_block.language_of_info_string info with
+        | Some ("ocaml", rest) when String.starts_with ~prefix:"{" rest ->
+            Cell_fence { info = node; attributes = rest }
+        | _ -> Stray_attributes meta)
+
+let fence_text cb =
+  String.concat ""
+    (List.map (fun (l, _) -> l ^ "\n") (Block.Code_block.code cb))
+
+let link_dest r l =
+  match Inline.Link.reference_definition r.defs l with
+  | Some (Link_definition.Def (ld, _)) ->
+      Option.map fst (Link_definition.dest ld)
+  | _ -> None
+
+let in_figure_dir r dest =
+  match dest with
+  | Some d -> String.starts_with ~prefix:r.figure_prefix d
+  | None -> false
+
+(* The parser joins the lines of an image's text with spaces; a character
+   reference can still hold a line break, which becomes a space too. *)
+let alt_of_image l =
+  let lines = Inline.to_plain_text ~break_on_soft:false (Inline.Link.text l) in
+  let alt = String.concat " " (List.map (String.concat "") lines) in
+  String.map (fun c -> if is_line_break c then ' ' else c) alt
+
+(* [figure r l] is the figure the image [l] names, if its file name is a
+   lowercase hex digest and a format. *)
+let figure r l =
+  let dest = Option.value ~default:"" (link_dest r l) in
+  let dir = String.length r.figure_prefix in
+  let name = String.sub dest dir (String.length dest - dir) in
+  let ext_length = 4 in
+  if String.length name <> hex_length + ext_length then None
+  else
+    let hex = String.sub name 0 hex_length in
+    let format =
+      match String.sub name hex_length ext_length with
+      | ".svg" -> Some Svg
+      | ".png" -> Some Png
+      | _ -> None
+    in
+    match format with
+    | Some format when String.for_all is_hex hex ->
+        let digest = Digest.BLAKE128.of_hex hex in
+        Some { digest; format; alt = alt_of_image l }
+    | _ -> None
+
+(* Checks *)
+
+let allowed_schemes = [ "http"; "https"; "mailto" ]
+
+(* [scheme d] is the lowercased scheme of the URI [d], if any: a letter, then
+   letters, digits, [+], [-] or [.], before a colon. *)
+let scheme d =
+  let is_letter = function 'a' .. 'z' | 'A' .. 'Z' -> true | _ -> false in
+  let is_scheme_char = function
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '+' | '-' | '.' -> true
+    | _ -> false
+  in
+  match String.index_opt d ':' with
+  | None | Some 0 -> None
+  | Some i ->
+      let s = String.sub d 0 i in
+      if is_letter s.[0] && String.for_all is_scheme_char s then
+        Some (String.lowercase_ascii s)
+      else None
+
+let check_dest r meta dest =
+  match Option.bind dest scheme with
+  | Some s when not (List.mem s allowed_schemes) ->
+      report r meta
+        (Printf.sprintf
+           "a link to %s: is rejected: link to http, https, mailto or a \
+            relative path"
+           s)
+  | _ -> ()
+
+(* A comment ends at its first [-->], which HTML reads overlapping the opening
+   [<!--], as in [<!-->], and also at [--!>]. *)
+let is_comment h =
+  String.starts_with ~prefix:"<!--" h
+  && find h "-->" 2 = Some (String.length h - 3)
+  && Option.is_none (find h "--!>" 2)
+
+let err_raw_html =
+  "raw HTML is rejected: write Markdown, or a comment <!-- … -->"
+
+let check_html_block r lines meta =
+  let h = String.trim (String.concat "\n" (List.map fst lines)) in
+  if Option.is_some (stamp_hex h) then
+    report r meta "a quill stamp stands only on the file's last line"
+  else if is_comment h then ()
+  else if String.starts_with ~prefix:"<!--" h && Option.is_none (find h "-->" 2)
+  then report r meta "this comment is never closed: end it with -->"
+  else report r meta err_raw_html
+
+let check_fence r cb meta =
+  match fence_kind cb with
+  | Code -> ()
+  | Cell_fence _ ->
+      report r meta
+        "a cell stands at top level, outside lists, quotes and footnotes"
+  | Stray_attributes meta ->
+      report r meta "only ocaml takes attributes, after a space: ocaml {.run …}"
+  | Output_fence ->
+      report r meta
+        "an output fence stands only after a cell, separated by a blank line"
+  | Error_fence ->
+      report r meta
+        "an error fence stands only after a cell, separated by a blank line"
+
+(* A paragraph line that holds only [:::] is a text inline between breaks whose
+   bytes are [:::]; an escaped [\:::] has the same text. *)
+let check_colons r inline =
+  let inlines =
+    match Inline.normalize inline with
+    | Inline.Inlines (is, _) -> is
+    | i -> [ i ]
+  in
+  let is_break = function Inline.Break _ -> true | _ -> false in
+  let rec loop after_break = function
+    | [] -> ()
+    | i :: rest ->
+        let before_break =
+          match rest with [] -> true | next :: _ -> is_break next
+        in
+        (match i with
+        | Inline.Text (":::", meta)
+          when after_break && before_break && String.equal (source r meta) ":::"
+          ->
+            report r meta
+              "a line of ::: is reserved for containers: write \\::: for the \
+               text"
+        | _ -> ());
+        loop (is_break i) rest
+  in
+  loop true inlines
+
+let check_image r l meta =
+  let dest = link_dest r l in
+  check_dest r meta dest;
+  if in_figure_dir r dest then
+    report r meta
+      (Printf.sprintf
+         "a figure of %s stands only after a cell, separated by a blank line"
+         r.figure_prefix)
+
+let check_raw_html r h meta =
+  let h = String.concat "\n" (List.map Block_line.tight_to_string h) in
+  if not (is_comment h) then report r meta err_raw_html
+
+let checker r =
+  let block _ () b =
+    (match b with
+    | Block.Code_block (cb, meta) -> check_fence r cb meta
+    | Block.Html_block (lines, meta) -> check_html_block r lines meta
+    | Block.Paragraph (p, _) -> check_colons r (Block.Paragraph.inline p)
+    | _ -> ());
+    Folder.default
+  in
+  let inline _ () i =
+    (match i with
+    | Inline.Link (l, meta) -> check_dest r meta (link_dest r l)
+    | Inline.Image (l, meta) -> check_image r l meta
+    | Inline.Autolink (a, meta) when not (Inline.Autolink.is_email a) ->
+        check_dest r meta (Some (fst (Inline.Autolink.link a)))
+    | Inline.Raw_html (h, meta) -> check_raw_html r h meta
+    | _ -> ());
+    Folder.default
+  in
+  Folder.make ~block ~inline ()
+
+(* A top-level fence without its closing line runs to the end of the file; a
+   nested one ends with its container. *)
+let check_closed r b =
+  match b with
+  | Block.Code_block (cb, meta) | Block.Ext_math_block (cb, meta) -> (
+      match Block.Code_block.layout cb with
+      | `Fenced { closing_fence = None; opening_fence = fence, _; _ } ->
+          report r meta
+            (Printf.sprintf "this fence is never closed: end it with %s" fence)
+      | _ -> ())
+  | _ -> ()
+
+(* [unique taken id] is [id], or the first of [id-1], [id-2], … not in [taken],
+   as GitHub names the anchors of headings with one text. *)
+let unique taken id =
+  let rec loop n =
+    let candidate = Printf.sprintf "%s-%d" id n in
+    if List.mem candidate taken then loop (n + 1) else candidate
+  in
+  if List.mem id taken then loop 1 else id
+
+(* [slug s] is GitHub's anchor for a heading whose text is [s]: ASCII letters in
+   lowercase, each space a [-], ASCII punctuation other than [-] and [_] and
+   control bytes dropped, other bytes kept. *)
+let slug s =
+  let b = Buffer.create (String.length s) in
+  let add = function
+    | 'A' .. 'Z' as c -> Buffer.add_char b (Char.lowercase_ascii c)
+    | ' ' -> Buffer.add_char b '-'
+    | ('-' | '_') as c -> Buffer.add_char b c
+    | c when is_ascii_punctuation c || c < ' ' || c = '\x7f' -> ()
+    | c -> Buffer.add_char b c
+  in
+  String.iter add s;
+  Buffer.contents b
+
+(* A heading's text is its plain text without its line breaks, as a page gives
+   it. *)
+let heading_text h =
+  let lines =
+    Inline.to_plain_text ~break_on_soft:true (Block.Heading.inline h)
+  in
+  String.concat "" (List.map (String.concat "") lines)
+
+(* [with_anchors b] is [b] with each heading's id its anchor, and the anchors in
+   document order. *)
+let with_anchors b =
+  let anchors = ref [] in
+  let block _ = function
+    | Block.Heading (h, meta) ->
+        let anchor = unique !anchors (slug (heading_text h)) in
+        anchors := anchor :: !anchors;
+        let h =
+          Block.Heading.make ~id:(`Id anchor) ~layout:(Block.Heading.layout h)
+            ~level:(Block.Heading.level h) (Block.Heading.inline h)
+        in
+        Mapper.ret (Block.Heading (h, meta))
+    | _ -> Mapper.default
+  in
+  let b = Mapper.map_block (Mapper.make ~block ()) b in
+  (Option.value ~default:Block.empty b, List.rev !anchors)
+
+(* A cell's id names its figure's anchor, so no other cell and no heading takes
+   it. *)
+let check_ids r headings slots =
+  let check seen ((s : slot), meta) =
+    match s.cell.id with
+    | None -> seen
+    | Some id ->
+        if List.mem id seen then
+          report r meta
+            (Printf.sprintf "the id %s is taken by an earlier cell" id)
+        else if List.mem id headings then
+          report r meta (Printf.sprintf "the id %s is a heading's anchor" id);
+        id :: seen
+  in
+  ignore (List.fold_left check [] slots)
+
+(* Cells and regions *)
+
+type part =
+  | Text_part of string
+  | Error_part of string
+  | Figure_part of Inline.Link.t
+
+let region_part r b =
+  match b with
+  | Block.Code_block (cb, meta) -> (
+      match fence_kind cb with
+      | Output_fence -> Some (Text_part (fence_text cb), meta)
+      | Error_fence -> Some (Error_part (fence_text cb), meta)
+      | _ -> None)
+  | Block.Paragraph (p, meta) -> (
+      match Inline.normalize (Block.Paragraph.inline p) with
+      | Inline.Image (l, _) when in_figure_dir r (link_dest r l) ->
+          Some (Figure_part l, meta)
+      | _ -> None)
+  | _ -> None
+
+let rec drop_blanks = function
+  | Block.Blank_line _ :: bs -> drop_blanks bs
+  | bs -> bs
+
+(* [take_region r bs] splits [bs], the blocks after a cell, into the parts of
+   the cell's region, each after a blank line, and the blocks after. *)
+let take_region r bs =
+  let rec loop parts bs =
+    let part, rest =
+      match bs with
+      | Block.Blank_line _ :: _ -> (
+          match drop_blanks bs with
+          | b :: rest -> (region_part r b, rest)
+          | [] -> (None, []))
+      | _ -> (None, bs)
+    in
+    match part with
+    | Some p -> loop (p :: parts) rest
+    | None -> (List.rev parts, bs)
+  in
+  loop [] bs
+
+let read_region r parts =
+  let err_name =
+    Printf.sprintf
+      "a figure is named %sHEX.svg or %sHEX.png, HEX the lowercase hex digest \
+       of its bytes"
+      r.figure_prefix r.figure_prefix
+  in
+  let rec loop outputs = function
+    | [] -> { outputs = List.rev outputs; error = None }
+    | [ (Error_part e, meta) ] -> (
+        match text e with
+        | Some e -> { outputs = List.rev outputs; error = Some e }
+        | None ->
+            report r meta "an error fence holds at least one line";
+            loop outputs [])
+    | (Error_part _, meta) :: rest ->
+        report r meta "an error fence is the last block of its region";
+        loop outputs rest
+    | (Text_part s, meta) :: rest -> (
+        match text s with
+        | Some s -> loop (Text s :: outputs) rest
+        | None ->
+            report r meta "an output fence holds at least one line";
+            loop outputs rest)
+    | (Figure_part l, meta) :: rest -> (
+        match figure r l with
+        | Some f -> loop (Figure f :: outputs) rest
+        | None ->
+            report r meta err_name;
+            loop outputs rest)
+  in
+  loop [] parts
+
+(* [cell_loc r l] is the location of the opening fence's line of the block at
+   [l]. *)
+let cell_loc r l =
+  let line, start = Textloc.first_line l in
+  let first = Textloc.first_byte l in
+  let last = line_end r.text first in
+  {
+    file = Textloc.file l;
+    first_line = line;
+    first = first - start;
+    last_line = line;
+    last = last - start;
+  }
+
+let read_cell r cb meta (info, info_meta) attributes parts =
+  let region = read_region r parts in
+  match parse_attributes attributes with
+  | Error message ->
+      report r info_meta message;
+      None
+  | Ok a ->
+      let l = Meta.textloc meta in
+      let cell =
+        {
+          loc = cell_loc r l;
+          source = fence_text cb;
+          fails = a.fails;
+          hide = a.hide;
+          id = a.id;
+          caption = a.caption;
+          region;
+        }
+      in
+      let first = line_end r.text (Textloc.last_byte l) in
+      let last_l, last =
+        match List.rev parts with
+        | [] -> (l, first)
+        | (_, m) :: _ ->
+            let last_l = Meta.textloc m in
+            (last_l, line_end r.text (Textloc.last_byte last_l))
+      in
+      let nl = Option.value ~default:r.nl (newline_at r.text first) in
+      let block = Cell (cell, Meta.make ~textloc:(Textloc.span l last_l) ()) in
+      Some ({ cell; info; first; last; nl }, info_meta, block)
+
+(* [read_blocks r bs] is the top-level blocks [bs] with each cell and its region
+   as one [Cell] block, and the cells' slots with the meta of their info
+   strings. *)
+let read_blocks r bs =
+  let folder = checker r in
+  let rec loop blocks slots = function
+    | [] -> (List.rev blocks, List.rev slots)
+    | b :: rest -> (
+        match b with
+        | Block.Code_block (cb, meta) -> (
+            match fence_kind cb with
+            | Cell_fence { info; attributes } -> (
+                let parts, rest = take_region r rest in
+                match read_cell r cb meta info attributes parts with
+                | Some (slot, info_meta, cell) ->
+                    loop (cell :: blocks) ((slot, info_meta) :: slots) rest
+                | None -> loop (b :: blocks) slots rest)
+            | _ -> other blocks slots b rest)
+        | _ -> other blocks slots b rest)
+  and other blocks slots b rest =
+    Folder.fold_block folder () b;
+    loop (b :: blocks) slots rest
+  in
+  loop [] [] bs
+
+(* [split_stamp r bs] is the top-level blocks [bs] without the stamp, their last
+   block other than blank lines, and the stamp. *)
+let split_stamp r bs =
+  let rec split after = function
+    | (Block.Blank_line _ as b) :: rev -> split (b :: after) rev
+    | Block.Html_block ([ (line, _) ], meta) :: rev_before -> (
+        match stamp_hex line with
+        | None -> (bs, None)
+        | Some hex ->
+            let first = Textloc.first_byte (Meta.textloc meta) in
+            let last = line_end r.text first in
+            let prev =
+              match drop_blanks rev_before with
+              | [] -> 0
+              | b :: _ ->
+                  let last = Textloc.last_byte (Meta.textloc (Block.meta b)) in
+                  line_end r.text (before_line_breaks r.text last)
+            in
+            (List.rev_append rev_before after, Some { hex; first; last; prev }))
+    | _ -> (bs, None)
+  in
+  split [] (List.rev bs)
+
+let of_string ~file s =
+  let name =
+    match Filename.chop_suffix_opt ~suffix:".md" (Filename.basename file) with
+    | Some name -> name
+    | None ->
+        invalid_arg
+          (Printf.sprintf "Quill_doc.of_string: %S does not end with .md" file)
+  in
+  let figure_dir = name ^ ".figures" in
+  let doc = Doc.of_string ~file ~locs:true ~layout:true ~strict:false s in
+  let r =
+    {
+      text = s;
+      figure_prefix = percent_encode figure_dir ^ "/";
+      defs = Doc.defs doc;
+      nl = Doc.nl doc;
+      errors = [];
+    }
+  in
+  let root, anchors = with_anchors (Doc.block doc) in
+  let bs = match root with Block.Blocks (bs, _) -> bs | b -> [ b ] in
+  List.iter (check_closed r) bs;
+  let bs, stamp = split_stamp r bs in
+  let bs, slots = read_blocks r bs in
+  check_ids r anchors slots;
+  match r.errors with
+  | [] ->
+      let block = Block.Blocks (bs, Block.meta root) in
+      let doc = Doc.make ~nl:r.nl ~defs:r.defs block in
+      let slots = List.map fst slots in
+      Ok { file; figure_dir; text = s; doc; slots; stamp; nl = r.nl }
+  | errors -> Error (List.stable_sort compare_error (List.rev errors))
+
+(* Writing *)
+
+let fence nl info text =
+  let ticks = String.make (max 3 (longest_backtick_run text + 1)) '`' in
+  let body = String.concat nl (String.split_on_char '\n' text) in
+  ticks ^ info ^ nl ^ body ^ ticks
+
+let escape ~is_special s =
+  let b = Buffer.create (String.length s) in
+  let add c =
+    if is_special c then Buffer.add_char b '\\';
+    Buffer.add_char b c
+  in
+  String.iter add s;
+  Buffer.contents b
+
+(* The parser drops the blanks that start an image's text, so they are written
+   as character references. The characters escaped are those that start Markdown
+   inside an image's text: escapes, code spans, emphasis, links, autolinks and
+   raw HTML, character references, strikethrough and math. *)
+let alt_markdown alt =
+  let n = String.length alt in
+  let rec lead i = if i < n && is_blank alt.[i] then lead (i + 1) else i in
+  let k = lead 0 in
+  let refs =
+    String.concat ""
+      (List.init k (fun i -> Printf.sprintf "&#%d;" (Char.code alt.[i])))
+  in
+  let is_special c = String.contains "\\`*_[]<&~$" c in
+  refs ^ escape ~is_special (String.sub alt k (n - k))
+
+let image t f =
+  let dest = percent_encode t.figure_dir ^ "/" ^ figure_name f in
+  "![" ^ alt_markdown f.alt ^ "](" ^ dest ^ ")"
+
+let render_region t nl r =
+  let b = Buffer.create 256 in
+  let block s =
+    Buffer.add_string b nl;
+    Buffer.add_string b nl;
+    Buffer.add_string b s
+  in
+  let output = function
+    | Text s -> block (fence nl "output" s)
+    | Figure f -> block (image t f)
+  in
+  List.iter output r.outputs;
+  Option.iter (fun e -> block (fence nl "error" e)) r.error;
+  Buffer.contents b
+
+(* [line_follows s i] is [true] iff a line that is not blank follows the line
+   ending at [i]. *)
+let line_follows s i =
+  match newline_at s i with
+  | None -> false
+  | Some nl ->
+      let start = i + String.length nl in
+      let stop = line_end s start in
+      let rec blank j = j >= stop || (is_blank s.[j] && blank (j + 1)) in
+      not (blank start)
+
+(* [region_edit t slot r] is the bytes of [r] in [slot], and the edit that puts
+   them there. A new region gets a blank line before a following line of text,
+   which would otherwise continue its last block or end the region. *)
+let region_edit (t : t) (slot : slot) r =
+  if equal_region r slot.cell.region then
+    let bytes = region_bytes t slot in
+    (bytes, (~first:slot.first, ~last:slot.last, ~bytes))
+  else
+    let region = render_region t slot.nl r in
+    let follows = region <> "" && line_follows t.text slot.last in
+    let bytes = if follows then region ^ slot.nl else region in
+    (region, (~first:slot.first, ~last:slot.last, ~bytes))
+
+let stamp_edit (t : t) hex =
+  let n = String.length t.text in
+  match (t.slots, t.stamp) with
+  | [], None -> []
+  | [], Some st -> [ (~first:st.prev, ~last:st.last, ~bytes:"") ]
+  | _, Some st -> [ (~first:st.first, ~last:st.last, ~bytes:(stamp_line hex)) ]
+  | _, None ->
+      let ends_with_newline = n > 0 && is_line_break t.text.[n - 1] in
+      let bytes =
+        if ends_with_newline then t.nl ^ stamp_line hex ^ t.nl
+        else t.nl ^ t.nl ^ stamp_line hex
+      in
+      [ (~first:n, ~last:n, ~bytes) ]
+
+(* [splice s edits] replaces in [s] the bytes \[[first];[last]\) of each edit
+   with its bytes. The edits are sorted and disjoint. *)
+let splice s edits =
+  let b = Buffer.create (String.length s) in
+  let add pos (~first, ~last, ~bytes) =
+    Buffer.add_substring b s pos (first - pos);
+    Buffer.add_string b bytes;
+    last
+  in
+  let pos = List.fold_left add 0 edits in
+  Buffer.add_substring b s pos (String.length s - pos);
+  Buffer.contents b
+
+(* An alternative text reads back as written when it is one line of valid UTF-8
+   without U+0000, which the parser replaces. *)
+let check_alt = function
+  | Text _ -> ()
+  | Figure f ->
+      if String.exists is_line_break f.alt then
+        invalid_arg
+          "Quill_doc.with_regions: a figure's alt text holds a newline";
+      if String.contains f.alt '\x00' || not (String.is_valid_utf_8 f.alt) then
+        invalid_arg
+          "Quill_doc.with_regions: a figure's alt text is not valid UTF-8 \
+           without U+0000"
+
+let with_regions (t : t) rs =
+  let cells = List.length t.slots and regions = List.length rs in
+  if cells <> regions then
+    invalid_arg
+      (Printf.sprintf "Quill_doc.with_regions: %d regions for %d cells" regions
+         cells);
+  List.iter (fun r -> List.iter check_alt r.outputs) rs;
+  let edits = List.map2 (region_edit t) t.slots rs in
+  let pieces = List.map2 (fun s (region, _) -> (s, region)) t.slots edits in
+  let hex = digest pieces in
+  let text = splice t.text (List.map snd edits @ stamp_edit t hex) in
+  (* The new bytes differ from the parsed ones only by regions and a stamp,
+     written in the forms reading accepts. The inputs that reach them are
+     checked or encoded: alt texts by [check_alt], the figure directory by
+     [percent_encode]. *)
+  match of_string ~file:t.file text with
+  | Ok t -> t
+  | Error _ -> assert false

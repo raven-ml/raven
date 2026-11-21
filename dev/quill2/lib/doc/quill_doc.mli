@@ -1,0 +1,185 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(** Notebooks: Markdown files whose OCaml cells run.
+
+    A notebook is a CommonMark file, read by {!Cmarkit} with its extensions
+    (tables, strikethrough, task lists, footnotes, math). On top of CommonMark,
+    quill gives meaning to three constructs and rejects a few others, each with
+    a located {!error}.
+
+    {b Cells.} A top-level fenced block whose info string is [ocaml] followed by
+    attributes in braces, [{.run …}], is a {!cell}. The attributes are [.run],
+    [.hide], [.fails], [#id] and [caption="…"], each at most once, the id
+    holding only letters, digits, [-] and [_], the caption no backtick and no
+    double quote. [.run] is required, and an [ocaml] block without attributes is
+    a listing, shown and never run. Any other attribute, attributes on another
+    language, and a cell inside a list or a quote are errors. GitHub reads the
+    info string's first word, so a cell highlights as OCaml there.
+
+    {b Regions.} The blocks after a cell, each after a blank line, while each is
+    an [output] fence, an [error] fence, or a paragraph holding one image whose
+    destination is in the notebook's figure directory, form the cell's
+    {!region}. Runs write regions; every other byte is the author's. An [output]
+    or [error] fence, or an image of the figure directory, outside a region is
+    an error, and so are an empty [output] or [error] fence and an [error] fence
+    that is not its region's last block. The figures of [NAME.md] are the files
+    [NAME.figures/HEX.svg] and [NAME.figures/HEX.png], [HEX] the lowercase hex
+    {!Digest.BLAKE128} of the file's bytes. An image's destination is that path
+    with each byte of [NAME] outside [A-Za-z0-9-._~] percent-encoded.
+
+    {b Anchors.} A heading's anchor is GitHub's: its text with ASCII letters in
+    lowercase, each space a [-], and ASCII punctuation other than [-] and [_]
+    dropped; the [n]th repeat of an anchor [a] is [a-n]. Non-ASCII characters
+    stay as they are, so a heading with non-ASCII uppercase letters or
+    punctuation may have another anchor on GitHub.
+
+    {b The stamp.} The last line of a notebook that ran, blank lines aside, is
+    [<!-- quill HEX -->], [HEX] the hex {!Digest.BLAKE128} of every cell's info
+    string and source and every region's bytes, in order. A notebook is {!stale}
+    when it has cells and its stamp is missing or does not digest them: any edit
+    to a cell or a region makes it stale, and {!with_regions} makes it current.
+
+    {b Rejected.} Raw HTML other than comments, which render nothing; links and
+    images whose scheme is not [http], [https] or [mailto]; a fence left open at
+    the end of the file, which would swallow the rest; a line holding only
+    [:::], reserved for containers; and a stamp before the last line, which
+    would otherwise stay behind as the author's text.
+
+    {b Round trip.} A document keeps the bytes it was read from, and
+    {!with_regions} changes it by splicing new bytes into regions and the stamp.
+    Nothing renders Markdown back, so a run never touches the author's bytes. *)
+
+(** {1:locations Locations and errors} *)
+
+type loc = {
+  file : string;
+  first_line : int;
+  first : int;
+  last_line : int;
+  last : int;
+}
+(** The type for locations: from byte column [first] of line [first_line] to the
+    byte before column [last] of line [last_line]. Lines count from 1 and
+    columns from 0. *)
+
+val pp_loc : Format.formatter -> loc -> unit
+(** [pp_loc] prints a location as the compiler does:
+    [File "x.md", line 3, characters 0-3], or [lines 3-5, characters 0-3] when
+    the location spans lines. *)
+
+type error = { loc : loc; message : string }
+(** The type for errors in a notebook. [message] is one sentence, without a
+    final period. *)
+
+val pp_error : Format.formatter -> error -> unit
+(** [pp_error] prints an error as the compiler does: the location, a colon, a
+    newline, then [Error: ] and the message. *)
+
+(** {1:regions Regions} *)
+
+type format = Svg | Png  (** The formats of figures. *)
+
+type figure = { digest : Digest.BLAKE128.t; format : format; alt : string }
+(** The type for figures. [digest] is the digest of the figure file's bytes and
+    [alt] the image's alternative text, on one line. *)
+
+type text = private string
+(** The type for stored text. It is what a terminal shows: [\r\n] is a newline,
+    [\r] returns to the start of the line and later characters overwrite its
+    characters, and tabs stay. Other control bytes and bytes of invalid UTF-8
+    are written as [\xNN], [NN] in uppercase hex. Stored text is not empty and
+    ends with a newline. *)
+
+val text : string -> text option
+(** [text s] is [s] in stored form, or [None] when that is empty. [text] is
+    idempotent on stored text. *)
+
+type output =
+  | Text of text  (** Text the cell printed. *)
+  | Figure of figure  (** A figure the cell drew. *)
+
+type region = { outputs : output list; error : text option }
+(** The type for regions. [outputs] are in the order the cell produced them.
+    [error] is the text of the [error] fence, which holds the failure of a
+    [.fails] cell. A [.fails] cell without an [error] fence, and an [error]
+    fence after a cell without [.fails], both parse: an author's edit leaves
+    them, and the next run replaces the region. *)
+
+(** {1:cells Cells} *)
+
+type cell = {
+  loc : loc;  (** The opening fence. The source starts on the next line. *)
+  source : string;  (** The cell's text, each line ending with a newline. *)
+  fails : bool;  (** [.fails]: the cell must fail. *)
+  hide : bool;  (** [.hide]: pages omit the cell's code. *)
+  id : string option;
+      (** [#id]: the anchor of the cell's figure, unique among the cells' ids
+          and the headings' anchors. *)
+  caption : string option;
+      (** [caption]: the caption of its figure. A cell with an [id] or a caption
+          draws exactly one figure. *)
+  region : region;  (** The region the file stores. *)
+}
+(** The type for cells. *)
+
+type Cmarkit.Block.t +=
+  | Cell of cell Cmarkit.node
+        (** A cell with its region, in the tree {!doc} gives. *)
+
+(** {1:docs Documents} *)
+
+type t
+(** The type for documents: a notebook's bytes and their parse. *)
+
+val of_string : file:string -> string -> (t, error list) result
+(** [of_string ~file s] parses [s], the contents of the notebook at path [file],
+    which ends with [.md]. [file] names the figure directory and appears in
+    locations. [Error es] lists every error, in file order.
+
+    Raises [Invalid_argument] if [file] does not end with [.md]. *)
+
+val to_string : t -> string
+(** [to_string t] is the bytes of [t]. [to_string] of a document read by
+    {!of_string} is the string it was read from. *)
+
+val file : t -> string
+(** [file t] is the path [t] was read from. *)
+
+val doc : t -> Cmarkit.Doc.t
+(** [doc t] is the tree of [t], with locations: each cell and its region are one
+    {!Cell} block, each heading's {!Cmarkit.Block.Heading.id} is [`Id a], [a]
+    its anchor, and the stamp is not in it. *)
+
+val cells : t -> cell list
+(** [cells t] is the cells of [t], in file order. *)
+
+val figure_dir : t -> string
+(** [figure_dir t] is the figure directory of [t], [NAME.figures], relative to
+    the directory of {!file}. *)
+
+val figure_path : t -> figure -> string
+(** [figure_path t f] is the path of [f]'s file relative to the directory of
+    {!file}: [NAME.figures/HEX.svg] or [NAME.figures/HEX.png]. *)
+
+val stale : t -> bool
+(** [stale t] is [true] when [t] has cells and its stamp is missing or does not
+    digest them. *)
+
+val with_regions : t -> region list -> t
+(** [with_regions t rs] is [t] with the region of its [n]th cell holding the
+    [n]th of [rs], and its stamp digesting the result; a document without cells
+    gets no stamp. Reading the result back gives [rs] as the regions of its
+    cells, and the result is not {!stale}. A region equal to the stored one
+    keeps its bytes, so
+    [with_regions t (List.map (fun c -> c.region) (cells t))] changes at most
+    the stamp. Each new block of a region follows a blank line, a new region
+    before a line of text is followed by one, and both use the line ending of
+    the line before the region; a fence is one backtick longer than the longest
+    run of backticks in its text, and at least three.
+
+    Raises [Invalid_argument] if [rs] and [cells t] differ in length, or if a
+    figure's alt text holds a newline or U+0000 or is not valid UTF-8, which the
+    parser replaces. *)
