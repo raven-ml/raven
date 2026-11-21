@@ -1,0 +1,6 @@
+; The tool a runner's build uses to embed the interfaces of the libraries
+; it links. See interfaces.ml.
+
+(executable
+ (name interfaces)
+ (libraries compiler-libs.common compiler-libs.bytecomp))

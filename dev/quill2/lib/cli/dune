@@ -1,0 +1,8 @@
+(library
+ (name quill_cli)
+ (libraries
+  quill_doc
+  cmdliner
+  compiler-libs.common
+  compiler-libs.toplevel
+  unix))

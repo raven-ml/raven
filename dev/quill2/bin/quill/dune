@@ -1,0 +1,22 @@
+; The quill command: a runner linking raven's core libraries. env.bc links
+; the same libraries and nothing else; the interfaces tool reads from it the
+; interfaces the cells may see.
+
+(executable
+ (name env)
+ (modules env)
+ (modes byte)
+ (link_flags (:standard -linkall))
+ (libraries nx))
+
+(rule
+ (with-stdout-to
+  embedded.ml
+  (run %{exe:../interfaces/interfaces.exe} %{dep:env.bc} %{workspace_root} %{ocaml_where})))
+
+(executable
+ (name main)
+ (modules main embedded)
+ (modes byte_complete)
+ (link_flags (:standard -linkall))
+ (libraries quill_cli nx))
