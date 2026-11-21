@@ -497,6 +497,9 @@ let creates = 8192
    and the array holding them: a step that keeps its model's structure. *)
 let beside_heap () = (memory (), Array.init (2 * mib) (fun i -> ref i))
 
+(* Drops a sample in the drop row. *)
+let drops = 64
+
 let buffer_rows =
   Thumper.group "buffer"
     [
@@ -514,11 +517,14 @@ let buffer_rows =
          bound, each starts in the minor heap and returns at a minor
          collection, its birth bringing an eighth of its share of a major
          cycle; from the major heap it would bring its whole share, part of
-         a marking of the heap, every call. A sample makes 64, so each
-         sample holds its share of the cycles they bring; with one a
+         a marking of the heap, every call. A sample makes [drops], so
+         each sample holds its share of the cycles they bring; with one a
          sample, some samples hold a whole cycle and others none. *)
-      row "memory-drop-4M-x64/heap-6M-words" beside_heap (fun (d, _) ->
-          for _ = 1 to 64 do
+      row
+        (strf "memory-drop-4M-x%d/heap-6M-words" drops)
+        beside_heap
+        (fun (d, _) ->
+          for _ = 1 to drops do
             create d (4 * mib) ()
           done);
       (* A software device's borrow of another's memory, dropped: a borrow
