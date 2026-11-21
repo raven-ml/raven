@@ -179,8 +179,8 @@ external release_pop : int -> unit = "caml_rig_release_pop" [@@noalloc]
 external node_record : int -> released = "caml_rig_node_record" [@@noalloc]
 external released_any : int -> bool = "caml_rig_released_any" [@@noalloc]
 
-(* The bytes a list's tokens hold beyond those found live when it last saw
-   a major cycle end: made since, or dropped and not yet collected. *)
+(* The bytes a list's tokens hold that its looks have not found live: those
+   of tokens made since the cycle end before its last look. *)
 external release_unconfirmed : int -> int = "caml_rig_release_unconfirmed"
 [@@noalloc]
 

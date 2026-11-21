@@ -144,7 +144,7 @@ struct release_node {
   value record;
 };
 
-/* A token holds [mem] bytes, counted in its list's [held] while it is
+/* A token holds [mem] bytes, counted in its list's [born] while it is
    unlinked, and the list's [seen] when it was made. */
 struct token {
   _Atomic(struct release_list *) list;
@@ -187,9 +187,10 @@ static void token_link(struct token *t) {
   struct release_list *l =
       atomic_exchange_explicit(&t->list, NULL, memory_order_relaxed);
   if (l == NULL) return;
-  atomic_fetch_sub_explicit(&l->held, t->mem, memory_order_relaxed);
-  if (t->seen != atomic_load_explicit(&l->seen, memory_order_relaxed))
-    atomic_fetch_add_explicit(&l->collected, t->mem, memory_order_relaxed);
+  /* A token made three looks or more ago no longer counts in [born]. */
+  if (atomic_load_explicit(&l->seen, memory_order_relaxed) - t->seen < 3)
+    atomic_fetch_sub_explicit(&l->born[t->seen % 3], t->mem,
+                              memory_order_relaxed);
   struct release_node *n = t->node;
   struct release_node *head =
       atomic_load_explicit(&l->head, memory_order_relaxed);
@@ -221,31 +222,37 @@ static void token_finalize(value v) { token_link(Data_custom_val(v)); }
 /* The number of major cycles seen ended ([slice_end]). */
 static LINED(_Atomic uintnat) cycles_seen;
 
-/* The bytes [l]'s tokens hold beyond those its last look found live: those
-   made since, and those dropped that the collector has not yet returned.
-   The first read after a major cycle ends looks again. It reads the counts
-   without a lock, so it may be off by what other domains make or link
-   meanwhile, which changes only how soon the collector runs. */
-value caml_rig_release_unconfirmed(value v_list) {
-  struct release_list *l = (struct release_list *)Long_val(v_list);
+/* Looks again if a major cycle ended since [l]'s last look: the counts of
+   [born] for the cycles that look skipped start at zero. Of several
+   domains, one looks. */
+static void look(struct release_list *l) {
   uintnat ended = atomic_load_explicit(&cycles_seen.v, memory_order_relaxed);
   uintnat seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
-  if (ended != seen &&
-      atomic_compare_exchange_strong_explicit(&l->seen, &seen, ended,
-                                              memory_order_relaxed,
-                                              memory_order_relaxed)) {
-    intnat held = atomic_load_explicit(&l->held, memory_order_relaxed);
-    intnat collected =
-        atomic_load_explicit(&l->collected, memory_order_relaxed);
-    intnat live =
-        atomic_exchange_explicit(&l->held_at, held, memory_order_relaxed) -
-        (collected - atomic_exchange_explicit(&l->collected_at, collected,
-                                              memory_order_relaxed));
-    atomic_store_explicit(&l->live, live > 0 ? live : 0, memory_order_relaxed);
-  }
-  intnat unconfirmed = atomic_load_explicit(&l->held, memory_order_relaxed) -
-                       atomic_load_explicit(&l->live, memory_order_relaxed);
-  return Val_long(unconfirmed > 0 ? unconfirmed : 0);
+  if (ended == seen ||
+      !atomic_compare_exchange_strong_explicit(&l->seen, &seen, ended,
+                                               memory_order_relaxed,
+                                               memory_order_relaxed))
+    return;
+  for (uintnat c = seen + 1; c <= ended && c - seen <= 3; c++)
+    atomic_store_explicit(&l->born[c % 3], 0, memory_order_relaxed);
+}
+
+/* The bytes [l]'s tokens hold that its looks have not found live: those of
+   tokens made since the cycle end before its last look. A token older than
+   that and still held was live when the last cycle began marking, or was
+   dropped before and waits for the current cycle's sweep, which OCaml 5
+   gives the garbage a cycle found. So the read can count recently dropped
+   old memory as live, until that sweep, never garbage made since. It reads
+   the counts without a lock, so it may be off by what other domains make
+   or link meanwhile, which changes only how soon the collector runs. */
+value caml_rig_release_unconfirmed(value v_list) {
+  struct release_list *l = (struct release_list *)Long_val(v_list);
+  look(l);
+  uintnat seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
+  intnat now = atomic_load_explicit(&l->born[seen % 3], memory_order_relaxed);
+  intnat before =
+      atomic_load_explicit(&l->born[(seen + 2) % 3], memory_order_relaxed);
+  return Val_long((now > 0 ? now : 0) + (before > 0 ? before : 0));
 }
 
 static struct custom_operations token_ops = {
@@ -369,7 +376,8 @@ value caml_rig_token(value v_list, value v_record, value v_mem,
   t->node = n;
   t->mem = (intnat)mem;
   t->seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
-  atomic_fetch_add_explicit(&l->held, t->mem, memory_order_relaxed);
+  atomic_fetch_add_explicit(&l->born[t->seen % 3], t->mem,
+                            memory_order_relaxed);
   atomic_store_explicit(&t->list, l, memory_order_relaxed);
   CAMLreturn(v);
 }
