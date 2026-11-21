@@ -150,7 +150,8 @@ static inline int rig_point_lost(uint64_t p) {
    orphaned it: no call on the device is due, so a token linked from then
    on asks a drain of any device to drain it.
 
-   The rest paces the collector ([rig_heap.c]'s "Pacing the collector").
+   The rest paces the collector and its ceiling ([rig_heap.c]'s "Pacing
+   the collector").
    [seen] is the number of major cycles ended when the list last looked,
    at its first read after a cycle ended. [born] counts, for the cycles
    [seen] and the two before it, by their remainder modulo 3, the bytes
@@ -171,6 +172,10 @@ struct release_list {
    it, and asks the next drain of any device to drain the devices whose
    stop returned ([rig_heap.c]). */
 void rig_release_ended(struct release_list *l);
+
+/* Initialises the condition the ceiling's waiters wait on ([rig_device.c]),
+   once, as rig loads. */
+void rig_ceiling_init(void);
 
 /* A device's record, which lives as long as the program holds the device.
    The mutex guards [turn], [inside], the record of waits, the moves of the

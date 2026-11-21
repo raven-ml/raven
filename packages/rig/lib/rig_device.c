@@ -115,6 +115,56 @@ static void relax(void) {
 /* rig_now_ns, signed for the arithmetic of deadlines. */
 static int64_t now_ns(void) { return (int64_t)rig_now_ns(); }
 
+/* The collector's ceiling
+
+   One thread at a time completes a major cycle for the ceiling
+   ([memory.ml]'s [complete]), and [ceiling_forcing] is set while it does.
+   A thread that finds it set waits on [ceiling_cv], testing it under
+   [ceiling_mu], so the broadcast that clears it wakes every waiter. No lock
+   is held while the cycle runs, which runs finalisers and signal handlers
+   that may allocate. */
+static _Atomic int ceiling_forcing;
+static rig_mutex ceiling_mu = PTHREAD_MUTEX_INITIALIZER;
+static rig_cond ceiling_cv;
+
+void rig_ceiling_init(void) { cond_init(&ceiling_cv); }
+
+/* Whether the calling thread is to complete the cycle: it found no other
+   doing so, and [ceiling_forcing] is now set for it. */
+value caml_rig_ceiling_lead(value unit) {
+  (void)unit;
+  int idle = 0;
+  return Val_bool(atomic_compare_exchange_strong(&ceiling_forcing, &idle, 1));
+}
+
+/* Clears [ceiling_forcing], as the leader's cycle completed or raised, and
+   wakes the waiters. */
+value caml_rig_ceiling_end(value unit) {
+  (void)unit;
+  int released = take_mutex(&ceiling_mu);
+  atomic_store(&ceiling_forcing, 0);
+  cond_broadcast(&ceiling_cv);
+  mutex_unlock(&ceiling_mu);
+  if (released) caml_leave_blocking_section();
+  return Val_unit;
+}
+
+/* Whether another thread still completes a cycle for the ceiling, after
+   waiting at most [STILL_MS] for it to end, with the domain lock released,
+   so pending signals run in the caller between waits. */
+value caml_rig_ceiling_wait(value unit) {
+  (void)unit;
+  if (!atomic_load(&ceiling_forcing)) return Val_false;
+  caml_enter_blocking_section_no_pending();
+  mutex_lock(&ceiling_mu);
+  if (atomic_load(&ceiling_forcing))
+    cond_wait_ms(&ceiling_cv, &ceiling_mu, STILL_MS);
+  int still = atomic_load(&ceiling_forcing);
+  mutex_unlock(&ceiling_mu);
+  caml_leave_blocking_section();
+  return Val_bool(still);
+}
+
 /* The table of devices
 
    A device's record lives at its index from its publication until its slot

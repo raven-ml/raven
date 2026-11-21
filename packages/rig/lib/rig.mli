@@ -1091,6 +1091,25 @@ val failure : unit -> string option
        at that share of its room alone. Either amount is at least a page,
        and for a buffer of at most [custom_minor_max_size] bytes at least
        the minor heap's bytes.}
+    {- On several domains, OCaml 5.5 may complete fewer major cycles than this
+       pace asks for: it starts marking only at a minor collection, and drops
+       the work owed beyond two cycles. One domain that holds a small share of
+       the program's major heap may too, as the runtime sizes the work a
+       domain's buffers bring by that domain's own heap. So an allocation on a
+       device whose buffers made since a major cycle last ended and not yet
+       collected hold 50 times the larger of its own bytes and the amount above
+       completes a cycle first, stopping every domain. The amount is counted
+       with live bytes only of buffers held through the last three ends of a
+       major cycle. Other domains whose allocations reach the same point
+       meanwhile wait for that cycle. An unreachable buffer can take three
+       cycles to be collected, and each domain allocating on the device may pass
+       the point once in each. A device's dropped memory therefore stays under
+       about three times the sum of those 50 amounts and one allocation for each
+       such domain, plus buffers that were live: each counts in the amount until
+       a cycle finds it dropped, so together they hold at most 150 /
+       [custom_major_ratio] amounts, 3.4 at the default. The bound holds at the
+       largest amount of the last five cycles: after a large part of the
+       device's memory is dropped, it stays that high for up to five cycles.}
     {- The host keeps collected buffers of {!Buffer.paged_from} bytes or
        more for reuse. It keeps up to 32 MiB of them, and beyond that only
        while the bytes of its kept and live buffers together stay within the
@@ -2943,6 +2962,17 @@ module Timer : sig
   val drop : t -> unit
   (** [drop t] gives back what [t] holds, unread, as after a run that raised. *)
 end
+
+val set_ceiling : int -> unit
+(** [set_ceiling k] makes an allocation complete a major cycle once its
+    device's buffers made since a cycle last ended and not yet collected
+    hold [k] times the larger of its bytes and the pace's bound
+    ({!section-reclaim}), in place of 50, so that rig's tests reach the
+    ceiling on one domain. Raises [Invalid_argument] if [k < 1]. *)
+
+val ceiling_cycles : unit -> int
+(** [ceiling_cycles ()] is the number of major cycles allocations have
+    completed for the ceiling ({!section-reclaim}). *)
 
 val time_pairs : t -> int
 (** [time_pairs d] is the number of [d]'s pairs of times that are taken: given

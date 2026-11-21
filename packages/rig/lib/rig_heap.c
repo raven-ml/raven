@@ -223,7 +223,7 @@ static void token_finalize(value v) { token_link(Data_custom_val(v)); }
 static LINED(_Atomic uintnat) cycles_seen;
 
 /* Looks again if a major cycle ended since [l]'s last look: the counts of
-   [born] for the cycles that look skipped start at zero. Of several
+   [born] for the cycles that look skipped to start at zero. Of several
    domains, one looks. */
 static void look(struct release_list *l) {
   uintnat ended = atomic_load_explicit(&cycles_seen.v, memory_order_relaxed);
@@ -253,6 +253,17 @@ value caml_rig_release_unconfirmed(value v_list) {
   intnat before =
       atomic_load_explicit(&l->born[(seen + 2) % 3], memory_order_relaxed);
   return Val_long((now > 0 ? now : 0) + (before > 0 ? before : 0));
+}
+
+/* The bytes [l]'s tokens hold of those made in the cycle before the two that
+   [caml_rig_release_unconfirmed] read, as of its last look, which the ceiling
+   leaves out of its live bytes too ([caml_rig_release_due]). */
+value caml_rig_release_oldest(value v_list) {
+  struct release_list *l = (struct release_list *)Long_val(v_list);
+  uintnat seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
+  intnat oldest =
+      atomic_load_explicit(&l->born[(seen + 1) % 3], memory_order_relaxed);
+  return Val_long(oldest > 0 ? oldest : 0);
 }
 
 static struct custom_operations token_ops = {
@@ -339,6 +350,28 @@ static void start_young(mlsize_t *mem, mlsize_t *max) {
   caml_adjust_gc_speed(*mem, YOUNG_SHARE * *max);
   *max = (mlsize_t)((double)*max / (double)*mem * (double)young);
   *mem = young;
+}
+
+/* Whether [v_list]'s tokens made since its last look and not yet collected
+   hold [v_k] times the larger of [v_mem] and the bound a token of [v_mem]
+   bytes paces by ([pace], with [v_room] and the live bytes [v_live]): the
+   ceiling an allocation completes a cycle at ([memory.ml]). A buffer that
+   dies young leaves the debt at the minor collection that returns it, so
+   the young buffers the pace lets build up between minor collections never
+   bring the cycle. [v_live] is of live bytes a marking confirmed
+   ([memory.ml]'s [try_token]): counted, the garbage the ceiling lets
+   through would raise the amount with itself. A look here that a cycle's
+   end moves starts the debt again at zero. */
+value caml_rig_release_due(value v_list, value v_mem, value v_room,
+                           value v_live, value v_k) {
+  struct release_list *l = (struct release_list *)Long_val(v_list);
+  look(l);
+  mlsize_t mem = (mlsize_t)Long_val(v_mem);
+  mlsize_t bound = pace(mem, (mlsize_t)Long_val(v_room), Long_val(v_live));
+  if (bound < mem) bound = mem;
+  uintnat seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
+  intnat debt = atomic_load_explicit(&l->born[seen % 3], memory_order_relaxed);
+  return Val_bool(debt > 0 && (mlsize_t)debt / (mlsize_t)Long_val(v_k) >= bound);
 }
 
 /* A token that puts [v_record] on the list [v_list] once it is collected,
@@ -1109,6 +1142,7 @@ value caml_rig_heap_init(value v_kept_from) {
   heap_cycle_floor = heap_llc_bytes() / 2;
   heap_ops = caml_ba_ops;
   heap_ops.finalize = heap_finalize;
+  rig_ceiling_init();
   chain(&caml_major_slice_end_hook, &previous_slice_end, slice_end);
   chain(&caml_finalise_begin_hook, &previous_finalise_begin, finalise_begin);
   chain(&caml_finalise_end_hook, &previous_finalise_end, finalise_end);

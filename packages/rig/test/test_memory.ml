@@ -1608,7 +1608,8 @@ let test_paced_host_returns () =
     (Rig.allocated Rig.host)
 
 (* The garbage law of memory the host shares, from two of rig.mli's
-   statements: dropped bytes that reach the bound bring one cycle's work,
+   statements, on one domain, where the ceiling never completes a cycle:
+   dropped bytes that reach the bound bring one cycle's work,
    and a dropped buffer returns with the sweep after the marking that finds
    it. A share is the bound ([pace_bound]) over the bytes held live, or one
    buffer where that is more, since a buffer brings at most one cycle.
@@ -1669,10 +1670,13 @@ let garbage_law (share, words, raised) =
   Rig.free_cache d;
   let was = (Gc.get ()).custom_major_ratio in
   if raised then Gc.set { (Gc.get ()) with custom_major_ratio = 2 * was };
+  let cycles = Rig.ceiling_cycles () in
   Fun.protect
     ~finally:(fun () ->
       Gc.set { (Gc.get ()) with custom_major_ratio = was })
     (fun () -> garbage_churn d ~live share);
+  equal ~msg:"cycles the ceiling completed on one domain" int cycles
+    (Rig.ceiling_cycles ());
   ignore (Sys.opaque_identity heap)
 
 (* A software device's buffer below the bound that dies young costs an eighth
@@ -1720,6 +1724,92 @@ let young_law (share, words) =
       ((margin *. (made /. bound *. ((1. /. 8.) +. (Float.of_int n /. bound))))
       +. 2.)
     (Float.of_int cycles)
+
+(* The ceiling, from rig.mli's statement: once the buffers a device made
+   since a major cycle last ended that no collection has returned hold k
+   times the larger of an allocation's bytes and the pace's bound, the
+   allocation completes one, and dropped memory stays under three times the
+   sum of k such amounts and one allocation for each domain allocating on
+   the device. Each buffer is held across a minor collection, which promotes
+   it, and then dropped, so it waits for a major cycle. At k = 1 or 2 the
+   pace alone lets up to three bounds of them pass between cycles, so the
+   ceiling completes cycles in every case. With two domains, the second
+   drops young buffers and allocates OCaml between them, whose minor
+   collections can start a marking early in an interval, the case in which
+   a buffer waits three cycles. Each case holds live memory of eight floors,
+   as the garbage law's do, and drops buffers of a share of the bound over
+   24 bounds of churn on each domain. *)
+let ceiling_device = lazy (Result.get_ok (Rig.software "memory:ceiling"))
+
+let ceiling_cases =
+  Gen.with_pp
+    (fun ppf (k, domains, share) ->
+      Format.fprintf ppf "k = %d, %d domains, buffers of %g bounds" k domains
+        garbage_shares.(share))
+    Gen.(
+      triple (int_range 1 2) (int_range 1 2)
+        (int_range 0 (Array.length garbage_shares - 1)))
+
+(* A buffer of [n] bytes on [d] that a minor collection promoted, and that
+   is unreachable once this returns: its address. *)
+let[@inline never] dropped_promoted d n =
+  let b = B.create d n in
+  Gc.minor ();
+  Support.at b
+
+(* [calls] buffers of [n] bytes dropped on [d], with OCaml allocated
+   between them, some of it kept for 64 buffers so that it reaches the
+   major heap: the minor collections it ran. *)
+let ocaml_churn d n calls =
+  let minors = (Gc.quick_stat ()).minor_collections in
+  let ring = Array.make 64 [||] in
+  for i = 1 to calls do
+    ignore (Sys.opaque_identity (dropped d n));
+    ring.(i land 63) <- Array.init (16 * kib) (fun j -> ref j);
+    ignore (Sys.opaque_identity (List.init (16 * kib) Fun.id))
+  done;
+  ignore (Sys.opaque_identity ring);
+  (Gc.quick_stat ()).minor_collections - minors
+
+let ceiling_law (k, domains, share) =
+  let share = garbage_shares.(share) in
+  cover ~share:0.2 "two domains" (domains = 2);
+  cover ~share:0.2 "at a multiple of 2" (k = 2);
+  cover ~share:0.1 "buffers at the bound or past it" (share >= 1.);
+  let d = Lazy.force ceiling_device in
+  let cache = Option.value (Rig.cache_bytes Rig.host) ~default:0 in
+  let live = 8 * Int.max (cache / 2) (4 * kib * kib) in
+  let held = B.create d live in
+  let n = kib * Int.max 1 (int_of_float (share *. pace_bound live) / kib) in
+  let calls = int_of_float (24. /. share) in
+  ignore (Sys.opaque_identity (dropped d n));
+  collect d;
+  Rig.free_cache d;
+  let cycles = Rig.ceiling_cycles () in
+  Rig.set_ceiling k;
+  Fun.protect
+    ~finally:(fun () -> Rig.set_ceiling 50)
+    (fun () ->
+      let other =
+        if domains = 1 then None
+        else Some (Domain.spawn (fun () -> ocaml_churn d n calls))
+      in
+      for i = 1 to calls do
+        ignore (Sys.opaque_identity (dropped_promoted d n));
+        let amount = Float.max (pace_bound live) (Float.of_int n) in
+        at_most
+          ~msg:(Printf.sprintf "bytes dropped after %d buffers of %d" i n)
+          float_exact
+          ~than:
+            (3.
+            *. ((Float.of_int k *. amount) +. Float.of_int (domains * n)))
+          (Float.of_int (Rig.allocated d - live))
+      done;
+      let minors = Option.fold ~none:0 ~some:Domain.join other in
+      cover ~share:0.1 "the OCaml domain ran minor collections" (minors > 0);
+      cover ~share:0.5 "the ceiling completed cycles"
+        (Rig.ceiling_cycles () > cycles));
+  ignore (Sys.opaque_identity held)
 
 (* The runtime's parameters ([Gc.control]) that the pace reads or that a library
    could tune, by name. *)
@@ -2523,6 +2613,10 @@ let tests =
           "a software device's buffer that dies young brings an eighth of its \
            cycle at any heap"
           ~count:6 young_cases young_law;
+        prop
+          "a device's dropped buffers stay under three ceilings on one or \
+           two domains"
+          ~count:16 ceiling_cases ceiling_law;
         test
           "a software device's dropped buffers of many budgets never force a \
            collection"

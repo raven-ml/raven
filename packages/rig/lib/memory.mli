@@ -584,6 +584,12 @@ val set_budget : device -> int -> unit
 val free_cache : device -> unit
 (** [free_cache d] is {!Rig.free_cache}[ d]. *)
 
+val set_ceiling : int -> unit
+(** [set_ceiling k] is {!Rig.set_ceiling}[ k]. *)
+
+val ceiling_cycles : unit -> int
+(** [ceiling_cycles ()] is {!Rig.ceiling_cycles}[ ()]. *)
+
 (** {1:epochs Epochs}
 
     A cached entry costs the collector its records' marking at every major

@@ -184,6 +184,25 @@ external released_any : int -> bool = "caml_rig_released_any" [@@noalloc]
 external release_unconfirmed : int -> int = "caml_rig_release_unconfirmed"
 [@@noalloc]
 
+(* The bytes a list's tokens hold of those made in the cycle before the ones
+   [release_unconfirmed] read, as of its last look. *)
+external release_oldest : int -> int = "caml_rig_release_oldest" [@@noalloc]
+
+(* Whether a list's tokens made since a major cycle last ended and not yet
+   collected hold a multiple of the larger of a token's bytes and the bound
+   it paces by: the list, the bytes, the room and the live bytes a marking
+   found ([try_token]), and the multiple. *)
+external release_due : int -> int -> int -> int -> int -> bool
+  = "caml_rig_release_due"
+[@@noalloc]
+
+(* The ceiling's forced cycle: whether the calling thread leads it, its end,
+   and a wait of at most 200 ms for another's, answering whether it still
+   runs. *)
+external ceiling_lead : unit -> bool = "caml_rig_ceiling_lead" [@@noalloc]
+external ceiling_end : unit -> unit = "caml_rig_ceiling_end"
+external ceiling_wait : unit -> bool = "caml_rig_ceiling_wait"
+
 (* Whether either list holds records, or [ended_linked] would answer [true]:
    the conditions of a drain that C holds, read in one call. *)
 external lists_due : int -> int -> bool = "caml_rig_lists_due" [@@noalloc]
@@ -2079,6 +2098,74 @@ let room d = Int.max 0 (d.budget - d.live.used)
    gives it back. *)
 type home = Token | Code of entry ref
 
+(* The ceiling
+
+   On several domains, OCaml 5.5 may complete far fewer major cycles than
+   the pace asks for: it starts marking only at a minor collection, which
+   domains that allocate little OCaml rarely run, and drops the work owed
+   beyond two cycles. On fudge, 16 domains each dropping a 32 MiB buffer a
+   call completed one cycle in 300 calls, with 200 GiB dropped. One domain
+   may too, where it holds below about a tenth of the program's heap, at
+   any size, such as a worker beside a main domain that holds a model: the
+   runtime sizes the work its buffers bring by its own heap, while a cycle
+   marks every domain's.
+
+   So once a device's tokens made since a major cycle last ended and not
+   yet collected hold [ceiling_bounds] times the larger of a token's bytes
+   and an amount, the allocation completes a cycle first. The amount is the
+   token's bound over live bytes a marking found, so that garbage waiting
+   for a sweep under a stall does not raise it. Tokens that die young leave
+   the count at the minor collection that returns them. One thread
+   completes the cycle, while the others whose tokens are due wait for it,
+   which brings every device's count back to zero: a thread that kept
+   allocating through it would let the count run on. The cycle runs no
+   lock, as its finalisers and signal handlers may allocate, and a thread
+   whose domain leads never waits on itself.
+
+   [ceiling_bounds] sits above what domains loading live buffers leave in
+   the count while cycles complete as the pace asks, as the amount trails
+   the load by three cycles: up to about 24 amounts for one domain at the
+   3.4 charges a cycle of a main domain, and 36 for two on one device,
+   where the program's heap and live buffers set the amount at about a
+   buffer's bytes. 50 is 2.1 and 1.4 times those. *)
+let ceiling_bounds = 50
+
+let ceiling = Atomic.make ceiling_bounds
+let ceiling_leader = Atomic.make (-1)
+let ceiling_count = Atomic.make 0
+
+let set_ceiling k =
+  if k < 1 then invalid_arg "Rig.set_ceiling: multiple below 1";
+  Atomic.set ceiling k
+
+let ceiling_cycles () = Atomic.get ceiling_count
+
+(* Completes a major cycle before a token of [n] bytes on the list [l]
+   paced with [room] and [live], if [l]'s tokens reach the ceiling. *)
+let rec complete l n room live =
+  if release_due l n room live (Atomic.get ceiling) then begin
+    let self = (Domain.self () :> int) in
+    if Atomic.get ceiling_leader = self then ()
+    else if ceiling_lead () then begin
+      Atomic.set ceiling_leader self;
+      match Gc.major () with
+      | () ->
+          Atomic.incr ceiling_count;
+          Atomic.set ceiling_leader (-1);
+          ceiling_end ()
+      | exception x ->
+          Atomic.set ceiling_leader (-1);
+          ceiling_end ();
+          raise x
+    end
+    else begin
+      while ceiling_wait () do
+        ()
+      done;
+      complete l n room live
+    end
+  end
+
 (* The token of a try at [n] bytes of [d]'s memory of [kind], whose record
    holds the entry the try takes, none yet. It paces the collector by the
    [n] bytes, which a cached entry of the try's key has too, against the
@@ -2096,7 +2183,11 @@ type home = Token | Code of entry ref
    ones are allocated. Dropped memory not yet collected would raise it by a
    share of itself: garbage G, up to three bounds of r (heap + live + G),
    could reach 3r / (1 - 3r) times the heap and live bytes, 7.3 at the
-   default ratio, where three bounds of r (heap + live) are 0.88. Read
+   default ratio, where three bounds of r (heap + live) are 0.88. The
+   ceiling ([complete]) also leaves out the tokens of the cycle before
+   those, so that its amount counts only bytes a marking found live: under
+   a stall that cycle's garbage waits for a sweep, and counted, the garbage
+   the ceiling lets through would raise the ceiling with itself. Read
    without the lock, the
    difference may be off by what other domains allocate, cache or free
    between the reads, which changes only how soon the collector runs;
@@ -2109,16 +2200,20 @@ type home = Token | Code of entry ref
    closed, as it is once [d] has stopped. *)
 let try_token d kind n r =
   let l = d.live in
-  let room, live =
+  let room, live, confirmed =
     if budget_of d kind = Host_budget then
-      (Int.max 0 (Dev.host.budget - heap_held ()), heap_live ())
+      let live = heap_live () in
+      (Int.max 0 (Dev.host.budget - heap_held ()), live, live)
     else
       let shared = kind = Pinned || d.host_addresses in
-      if not shared then (room d, -1)
+      if not shared then (room d, -1, -1)
       else
-        let unconfirmed = release_unconfirmed l.release in
-        (room d, Int.max 0 (l.used - l.cached - unconfirmed))
+        let live = l.used - l.cached - release_unconfirmed l.release in
+        ( room d,
+          Int.max 0 live,
+          Int.max 0 (live - release_oldest l.release) )
   in
+  complete l.release n room confirmed;
   let t = token l.release (Memory r) n room live in
   if t == no_token then Dev.raise_lost d;
   t
