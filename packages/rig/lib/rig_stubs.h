@@ -173,10 +173,6 @@ struct release_list {
    stop returned ([rig_heap.c]). */
 void rig_release_ended(struct release_list *l);
 
-/* Initialises the condition the ceiling's waiters wait on ([rig_device.c]),
-   once, as rig loads. */
-void rig_ceiling_init(void);
-
 /* A device's record, which lives as long as the program holds the device.
    The mutex guards [turn], [inside], the record of waits, the moves of the
    line's state and the free. Once its line names another owner, the slot

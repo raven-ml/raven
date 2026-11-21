@@ -1811,6 +1811,45 @@ let ceiling_law (k, domains, share) =
         (Rig.ceiling_cycles () > cycles));
   ignore (Sys.opaque_identity held)
 
+(* A second domain drops buffers past the ceiling until a finaliser of its
+   own runs, which then blocks on a mutex this domain holds. This domain,
+   holding it, drops buffers past the ceiling too: each completes a cycle
+   and returns, though the other domain's finaliser cannot end. *)
+let test_ceiling_finaliser () =
+  let d = Result.get_ok (Rig.software "memory:ceiling-finaliser") in
+  let n = 2 * int_of_float (pace_bound 0) in
+  let m = Mutex.create () in
+  let started = Atomic.make false and ran = Atomic.make false in
+  Rig.set_ceiling 1;
+  Fun.protect
+    ~finally:(fun () -> Rig.set_ceiling 50)
+    (fun () ->
+      Mutex.lock m;
+      let other =
+        Domain.spawn (fun () ->
+            Gc.finalise
+              (fun _ ->
+                Atomic.set started true;
+                Mutex.protect m ignore;
+                Atomic.set ran true)
+              (ref 0);
+            while not (Atomic.get started) do
+              ignore (Sys.opaque_identity (dropped d n))
+            done)
+      in
+      while not (Atomic.get started) do
+        Domain.cpu_relax ()
+      done;
+      let cycles = Rig.ceiling_cycles () in
+      for _ = 1 to 16 do
+        ignore (Sys.opaque_identity (dropped d n))
+      done;
+      let forced = Rig.ceiling_cycles () - cycles in
+      Mutex.unlock m;
+      Domain.join other;
+      at_least ~msg:"cycles this domain completed" int ~than:1 forced;
+      equal ~msg:"the other domain's finaliser ended" bool true (Atomic.get ran))
+
 (* The runtime's parameters ([Gc.control]) that the pace reads or that a library
    could tune, by name. *)
 let parameters () =
@@ -2616,7 +2655,11 @@ let tests =
         prop
           "a device's dropped buffers stay under three ceilings on one or \
            two domains"
-          ~count:16 ceiling_cases ceiling_law;
+          ~count:64 ceiling_cases ceiling_law;
+        test
+          "an allocation past the ceiling waits for no other domain's \
+           finaliser"
+          test_ceiling_finaliser;
         test
           "a software device's dropped buffers of many budgets never force a \
            collection"

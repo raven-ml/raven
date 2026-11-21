@@ -188,20 +188,14 @@ external release_unconfirmed : int -> int = "caml_rig_release_unconfirmed"
    [release_unconfirmed] read, as of its last look. *)
 external release_oldest : int -> int = "caml_rig_release_oldest" [@@noalloc]
 
-(* Whether a list's tokens made since a major cycle last ended and not yet
-   collected hold a multiple of the larger of a token's bytes and the bound
-   it paces by: the list, the bytes, the room and the live bytes a marking
-   found ([try_token]), and the multiple. *)
-external release_due : int -> int -> int -> int -> int -> bool
-  = "caml_rig_release_due"
-[@@noalloc]
-
-(* The ceiling's forced cycle: whether the calling thread leads it, its end,
-   and a wait of at most 200 ms for another's, answering whether it still
-   runs. *)
-external ceiling_lead : unit -> bool = "caml_rig_ceiling_lead" [@@noalloc]
-external ceiling_end : unit -> unit = "caml_rig_ceiling_end"
-external ceiling_wait : unit -> bool = "caml_rig_ceiling_wait"
+(* Completes a major cycle if a list's tokens made since a major cycle last
+   ended and not yet collected hold a multiple of the larger of a token's
+   bytes and the bound it paces by: the list, the bytes, the room and the
+   live bytes a marking found ([try_token]), and the multiple. Answers
+   whether it did. It may run the collector, so it is never
+   [[@@noalloc]]. *)
+external release_complete : int -> int -> int -> int -> int -> bool
+  = "caml_rig_release_complete"
 
 (* Whether either list holds records, or [ended_linked] would answer [true]:
    the conditions of a drain that C holds, read in one call. *)
@@ -2112,15 +2106,13 @@ type home = Token | Code of entry ref
 
    So once a device's tokens made since a major cycle last ended and not
    yet collected hold [ceiling_bounds] times the larger of a token's bytes
-   and an amount, the allocation completes a cycle first. The amount is the
-   token's bound over live bytes a marking found, so that garbage waiting
-   for a sweep under a stall does not raise it. Tokens that die young leave
-   the count at the minor collection that returns them. One thread
-   completes the cycle, while the others whose tokens are due wait for it,
-   which brings every device's count back to zero: a thread that kept
-   allocating through it would let the count run on. The cycle runs no
-   lock, as its finalisers and signal handlers may allocate, and a thread
-   whose domain leads never waits on itself.
+   and an amount, the allocation completes a cycle first, which brings
+   every device's count back to zero. The amount is the token's bound over
+   live bytes a marking found, so that garbage waiting for a sweep under a
+   stall does not raise it. Tokens that die young leave the count at the
+   minor collection that returns them. Domains whose tokens are due at once
+   join the same cycle, and none waits for another's finalisers, which each
+   domain runs at its next poll.
 
    [ceiling_bounds] sits above what domains loading live buffers leave in
    the count while cycles complete as the pace asks, as the amount trails
@@ -2131,7 +2123,6 @@ type home = Token | Code of entry ref
 let ceiling_bounds = 50
 
 let ceiling = Atomic.make ceiling_bounds
-let ceiling_leader = Atomic.make (-1)
 let ceiling_count = Atomic.make 0
 
 let set_ceiling k =
@@ -2142,29 +2133,9 @@ let ceiling_cycles () = Atomic.get ceiling_count
 
 (* Completes a major cycle before a token of [n] bytes on the list [l]
    paced with [room] and [live], if [l]'s tokens reach the ceiling. *)
-let rec complete l n room live =
-  if release_due l n room live (Atomic.get ceiling) then begin
-    let self = (Domain.self () :> int) in
-    if Atomic.get ceiling_leader = self then ()
-    else if ceiling_lead () then begin
-      Atomic.set ceiling_leader self;
-      match Gc.major () with
-      | () ->
-          Atomic.incr ceiling_count;
-          Atomic.set ceiling_leader (-1);
-          ceiling_end ()
-      | exception x ->
-          Atomic.set ceiling_leader (-1);
-          ceiling_end ();
-          raise x
-    end
-    else begin
-      while ceiling_wait () do
-        ()
-      done;
-      complete l n room live
-    end
-  end
+let complete l n room live =
+  if release_complete l n room live (Atomic.get ceiling) then
+    Atomic.incr ceiling_count
 
 (* The token of a try at [n] bytes of [d]'s memory of [kind], whose record
    holds the entry the try takes, none yet. It paces the collector by the

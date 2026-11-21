@@ -8,6 +8,7 @@
 
 #define _GNU_SOURCE
 
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,6 +24,7 @@
 #include <caml/mlvalues.h>
 #include <caml/signals.h>
 #include <caml/threads.h>
+#include <caml/version.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -259,7 +261,7 @@ value caml_rig_release_unconfirmed(value v_list) {
 
 /* The bytes [l]'s tokens hold of those made in the cycle before the two that
    [caml_rig_release_unconfirmed] read, as of its last look, which the ceiling
-   leaves out of its live bytes too ([caml_rig_release_due]). */
+   leaves out of its live bytes too ([caml_rig_release_complete]). */
 value caml_rig_release_oldest(value v_list) {
   struct release_list *l = (struct release_list *)Long_val(v_list);
   uintnat seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
@@ -354,26 +356,62 @@ static void start_young(mlsize_t *mem, mlsize_t *max) {
   *mem = young;
 }
 
-/* Whether [v_list]'s tokens made since its last look and not yet collected
-   hold [v_k] times the larger of [v_mem] and the bound a token of [v_mem]
-   bytes paces by ([pace], with [v_room] and the live bytes [v_live]): the
-   ceiling an allocation completes a cycle at ([memory.ml]). A buffer that
-   dies young leaves the debt at the minor collection that returns it, so
-   the young buffers the pace lets build up between minor collections never
-   bring the cycle. [v_live] is of live bytes a marking confirmed
-   ([memory.ml]'s [try_token]): counted, the garbage the ceiling lets
-   through would raise the amount with itself. A look here that a cycle's
-   end moves starts the debt again at zero. */
-value caml_rig_release_due(value v_list, value v_mem, value v_room,
-                           value v_live, value v_k) {
+/* Sees whether a major cycle ended since the last look of any domain
+   ([slice_end]). */
+static void see_cycles(void);
+
+/* What [Gc.major] runs, which the runtime declares only to itself, as OCaml
+   5.5 declares it. [caml_finish_major_cycle] completes a major cycle with
+   every domain, from the state the collector is in, and returns once the
+   number of cycles completed passes the one it read on entry.
+   [caml_reset_major_pacing] then drops the work the slices owe, which a
+   stalled collector has piled up and every domain would otherwise pay
+   after the cycle. */
+#if OCAML_VERSION_MAJOR != 5 || OCAML_VERSION_MINOR != 5
+#error "rig declares the runtime's major cycle functions as OCaml 5.5 does"
+#endif
+CAMLextern void caml_finish_major_cycle(int force_compaction);
+CAMLextern void caml_reset_major_pacing(bool add_overhead);
+
+/* Completes a major cycle, stopping every domain, if [v_list]'s tokens made
+   since its last look and not yet collected hold [v_k] times the larger of
+   [v_mem] and the bound a token of [v_mem] bytes paces by ([pace], with
+   [v_room] and the live bytes [v_live]): the ceiling of [memory.ml]'s
+   [complete]. Answers whether it did. A buffer that dies young leaves the
+   debt at the minor collection that returns it, so the young buffers the
+   pace lets build up between minor collections never bring the cycle.
+   [v_live] is of live bytes a marking confirmed ([memory.ml]'s
+   [try_token]): counted, the garbage the ceiling lets through would raise
+   the amount with itself. A look here that a cycle's end moves starts the
+   debt again at zero.
+
+   Nothing between the check and the cycle polls, so no cycle ends between
+   them: a domain that finds another's cycle running joins it, and the
+   runtime ends both at the same count. The cycle runs no finaliser, signal
+   handler or memprof callback; each domain runs its own at its next poll,
+   as after any cycle, so the caller waits on no other thread's.
+
+   What keeps it sound: its external is never [[@@noalloc]], and it takes
+   and returns immediates only, as the cycle empties the minor heaps and
+   moves what they hold. rig's C finalisers run in this cycle's sweep and
+   take the heap cache's lock, so its caller holds no lock of rig's C, and
+   none is held or spun on across a poll. It is never called from inside
+   the collector: only from OCaml, by an allocation. */
+value caml_rig_release_complete(value v_list, value v_mem, value v_room,
+                                value v_live, value v_k) {
   struct release_list *l = (struct release_list *)Long_val(v_list);
+  see_cycles();
   look(l);
   mlsize_t mem = (mlsize_t)Long_val(v_mem);
   mlsize_t bound = pace(mem, (mlsize_t)Long_val(v_room), Long_val(v_live));
   if (bound < mem) bound = mem;
   uintnat seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
   intnat debt = atomic_load_explicit(&l->born[seen % 3], memory_order_relaxed);
-  return Val_bool(debt > 0 && (mlsize_t)debt / (mlsize_t)Long_val(v_k) >= bound);
+  if (debt <= 0 || (mlsize_t)debt / (mlsize_t)Long_val(v_k) < bound)
+    return Val_false;
+  caml_finish_major_cycle(0);
+  caml_reset_major_pacing(false);
+  return Val_true;
 }
 
 /* A token that puts [v_record] on the list [v_list] once it is collected,
@@ -655,7 +693,7 @@ static void chain(_Atomic caml_timing_hook *hook,
   while (!atomic_compare_exchange_weak(hook, &old, mine));
 }
 
-static void slice_end(void) {
+static void see_cycles(void) {
   uintnat ended = caml_major_cycles_completed;
   uintnat seen = atomic_load_explicit(&cycles_seen.v, memory_order_relaxed);
   if (ended != seen &&
@@ -663,6 +701,10 @@ static void slice_end(void) {
                                               memory_order_relaxed,
                                               memory_order_relaxed))
     cycle_ended();
+}
+
+static void slice_end(void) {
+  see_cycles();
   call_previous(&previous_slice_end);
 }
 
@@ -1144,7 +1186,6 @@ value caml_rig_heap_init(value v_kept_from) {
   heap_cycle_floor = heap_llc_bytes() / 2;
   heap_ops = caml_ba_ops;
   heap_ops.finalize = heap_finalize;
-  rig_ceiling_init();
   chain(&caml_major_slice_end_hook, &previous_slice_end, slice_end);
   chain(&caml_finalise_begin_hook, &previous_finalise_begin, finalise_begin);
   chain(&caml_finalise_end_hook, &previous_finalise_end, finalise_end);

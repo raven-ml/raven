@@ -1101,15 +1101,20 @@ val failure : unit -> string option
        completes a cycle first, stopping every domain. The amount is counted
        with live bytes only of buffers held through the last three ends of a
        major cycle. Other domains whose allocations reach the same point
-       meanwhile wait for that cycle. An unreachable buffer can take three
-       cycles to be collected, and each domain allocating on the device may pass
-       the point once in each. A device's dropped memory therefore stays under
-       about three times the sum of those 50 amounts and one allocation for each
-       such domain, plus buffers that were live: each counts in the amount until
-       a cycle finds it dropped, so together they hold at most 150 /
-       [custom_major_ratio] amounts, 3.4 at the default. The bound holds at the
-       largest amount of the last five cycles: after a large part of the
-       device's memory is dropped, it stays that high for up to five cycles.}
+       meanwhile join that cycle. The cycle runs no finaliser: each domain runs
+       its own at its next poll, so no allocation waits for another thread's. An
+       unreachable buffer can take three cycles to be collected, and each domain
+       allocating on the device may pass the point once in each. A device's
+       dropped memory therefore stays under about three times the sum of those
+       50 amounts and one allocation for each such domain, plus buffers that
+       were live: each counts in the amount until a cycle finds it dropped, so
+       together they hold at most 150 / [custom_major_ratio] amounts, 3.4 at the
+       default. The bound holds at the largest amount of the last five cycles:
+       after a large part of the device's memory is dropped, it stays that high
+       for up to five cycles. Where the amount is the share of a room, 50 of
+       them pass the room at the default [custom_major_ratio], and the room
+       bounds dropped memory before they do: an allocation that finds none
+       reclaims, as below.}
     {- The host keeps collected buffers of {!Buffer.paged_from} bytes or
        more for reuse. It keeps up to 32 MiB of them, and beyond that only
        while the bytes of its kept and live buffers together stay within the
@@ -2971,8 +2976,9 @@ val set_ceiling : int -> unit
     ceiling on one domain. Raises [Invalid_argument] if [k < 1]. *)
 
 val ceiling_cycles : unit -> int
-(** [ceiling_cycles ()] is the number of major cycles allocations have
-    completed for the ceiling ({!section-reclaim}). *)
+(** [ceiling_cycles ()] is the number of allocations that completed a
+    major cycle for the ceiling or joined one ({!section-reclaim}):
+    domains due at once join one cycle, and each counts. *)
 
 val time_pairs : t -> int
 (** [time_pairs d] is the number of [d]'s pairs of times that are taken: given
