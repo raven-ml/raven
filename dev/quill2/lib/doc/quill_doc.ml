@@ -486,15 +486,26 @@ let scheme d =
         Some (String.lowercase_ascii s)
       else None
 
+(* A browser drops spaces and C0 controls around a URL, and tabs and newlines
+   inside it, so that [java&#9;script:] reads as [javascript:]. *)
+let is_blank_or_control c = c <= ' ' || c = '\x7f'
+
 let check_dest r meta dest =
-  match Option.bind dest scheme with
-  | Some s when not (List.mem s allowed_schemes) ->
+  match dest with
+  | None -> ()
+  | Some d when String.exists is_blank_or_control d ->
       report r meta
-        (Printf.sprintf
-           "a link to %s: is rejected: link to http, https, mailto or a \
-            relative path"
-           s)
-  | _ -> ()
+        "a destination holds no space or control character: percent-encode it, \
+         as %20"
+  | Some d -> (
+      match scheme d with
+      | Some s when not (List.mem s allowed_schemes) ->
+          report r meta
+            (Printf.sprintf
+               "a link to %s: is rejected: link to http, https, mailto or a \
+                relative path"
+               s)
+      | _ -> ())
 
 (* A comment ends at its first [-->], which HTML reads overlapping the opening
    [<!--], as in [<!-->], and also at [--!>]. *)

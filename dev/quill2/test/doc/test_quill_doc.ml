@@ -437,6 +437,17 @@ let error_rows =
       (1, 0, 1, 21),
       "javascript" );
     ("file reference", "[a][r]\n\n[r]: file:///etc\n", (1, 0, 1, 6), "file");
+    ("tab in a link", "[x](<java\tscript:alert(1)>)\n", (1, 0, 1, 27), "%20");
+    ("tab reference", "[x](java&#9;script:alert(1))\n", (1, 0, 1, 28), "%20");
+    ("newline reference", "[x](java&#10;script:x)\n", (1, 0, 1, 22), "%20");
+    ("leading control", "[x](<\001javascript:x>)\n", (1, 0, 1, 20), "%20");
+    ("leading space", "[x](< javascript:x>)\n", (1, 0, 1, 20), "%20");
+    ("DEL in a link", "[x](<a\127b>)\n", (1, 0, 1, 10), "%20");
+    ("space in an image", "![x](<a b.png>)\n", (1, 0, 1, 15), "%20");
+    ( "tab in a reference definition",
+      "[x][r]\n\n[r]: <java\tscript:x>\n",
+      (1, 0, 1, 6),
+      "%20" );
     ("open fence", "```ocaml\nlet x = 1\n", (1, 0, 2, 9), "never closed");
     ("::: line", "a\n:::\n", (2, 0, 2, 3), ":::");
     ("::: line in a quote", "> :::\n", (1, 2, 1, 5), ":::");
@@ -572,6 +583,7 @@ let accepted_rows =
     "a <!-- b --> c\n";
     "[a](https://ocaml.org)\n";
     "[a](rel/path.md)\n";
+    "[a](rel%20path.md)\n";
     "[a](#anchor)\n";
     "[a](mailto:a@b.org)\n";
     "<a@b.org>\n";

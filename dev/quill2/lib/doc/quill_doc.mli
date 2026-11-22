@@ -43,10 +43,12 @@
     to a cell or a region makes it stale, and {!with_regions} makes it current.
 
     {b Rejected.} Raw HTML other than comments, which render nothing; links and
-    images whose scheme is not [http], [https] or [mailto]; a fence left open at
-    the end of the file, which would swallow the rest; a line holding only
-    [:::], reserved for containers; and a stamp before the last line, which
-    would otherwise stay behind as the author's text.
+    images whose {!scheme} is not [http], [https] or [mailto], or whose
+    destination, its character references decoded, holds a space or an ASCII
+    control character, some of which a browser strips to read another URL; a
+    fence left open at the end of the file, which would swallow the rest; a line
+    holding only [:::], reserved for containers; and a stamp before the last
+    line, which would otherwise stay behind as the author's text.
 
     {b Round trip.} A document keeps the bytes it was read from, and
     {!with_regions} changes it by splicing new bytes into regions and the stamp.
