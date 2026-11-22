@@ -999,17 +999,17 @@
       multishift QR with early deflation of Braman, Byers and Mathias (SIAM J.
       Matrix Anal. Appl. 23(4), 2002): 16 shifts a sweep, chased as small bulges
       in windows of 32 rows, and an early deflation on a window of at most 32
-      rows at the active block's foot. A group a matrix chases the bulges and
-      treats the windows and the entries next to them; the updates the windows
-      make to the rest of [H] and to [Z] run over the GPU between its launches.
+      rows at the active block's foot. A group a matrix runs the iteration and
+      applies each window's and each early deflation's transformation to the
+      rest of [H] and to [Z] right after it.
 
     A call declines where one step of one matrix is estimated past one launch's
     50 ms ({b Time}, above). [eig] plans the launches its limits below allow a
-    matrix that does not converge, and declines a call where they are more than
-    10{^ 5}, or where their estimate passes a call's 10 s ({b Time}). Every
-    other call of them declines. Each computes on [a′], as {!section-matrices}
-    states, and a matrix's results are a function of its values alone, whatever
-    its batch.
+    matrix that does not converge, and computes a call however many they are and
+    whatever their estimate, past a call's 10 s ({b Time}) among them: a matrix
+    that converges leaves the launches past its last empty. Every other call of
+    them declines. Each computes on [a′], as {!section-matrices} states, and a
+    matrix's results are a function of its values alone, whatever its batch.
 
     Jacobi iterates to 60 sweeps and a root of divide and conquer's secular
     equation to 30 steps. [eig]'s QR iterates on [H] of order [h], the order
