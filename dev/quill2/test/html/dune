@@ -1,0 +1,7 @@
+(test
+ (name test_quill_html)
+ (libraries quill_doc quill_html windtrap)
+ (action
+  (progn
+   (run %{test} --corrected)
+   (diff? test_quill_html.ml test_quill_html.ml.corrected))))

@@ -65,6 +65,10 @@ type loc = {
     byte before column [last] of line [last_line]. Lines count from 1 and
     columns from 0. *)
 
+val loc_of_meta : Cmarkit.Meta.t -> loc
+(** [loc_of_meta m] is the location of the node of a {!doc} tree whose meta is
+    [m]. *)
+
 val pp_loc : Format.formatter -> loc -> unit
 (** [pp_loc] prints a location as the compiler does:
     [File "x.md", line 3, characters 0-3], or [lines 3-5, characters 0-3] when
@@ -163,6 +167,11 @@ val figure_dir : t -> string
 val figure_path : t -> figure -> string
 (** [figure_path t f] is the path of [f]'s file relative to the directory of
     {!file}: [NAME.figures/HEX.svg] or [NAME.figures/HEX.png]. *)
+
+val scheme : string -> string option
+(** [scheme d] is the scheme of the destination [d], in lowercase: the bytes
+    before its first colon, if they are a letter followed by letters, digits,
+    [+], [-] and [.]. *)
 
 val stale : t -> bool
 (** [stale t] is [true] when [t] has cells and its stamp is missing or does not

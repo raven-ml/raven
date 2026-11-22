@@ -495,6 +495,20 @@
   (repl toplevel notebooks interactive-computing literate-programming)))
 
 (package
+ (name quill2)
+ (dir dev/quill2)
+ (synopsis "Notebooks that are pages")
+ (description
+  "quill2 runs Markdown notebooks whose OCaml cells declare the libraries they use, in a runner built for that declaration, and stores their outputs in the file.")
+ (depends
+  (ocaml
+   (>= 5.2.0))
+  dune
+  cmarkit
+  cmdliner
+  (windtrap :with-test)))
+
+(package
  (name rig)
  (dir packages/rig)
  (license

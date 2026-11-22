@@ -1,3 +1,4 @@
 (library
  (name quill_doc)
+ (public_name quill2.doc)
  (libraries cmarkit))

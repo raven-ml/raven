@@ -390,8 +390,10 @@ let loc_of_textloc l =
       last = Textloc.last_byte l + 1 - last_start;
     }
 
+let loc_of_meta meta = loc_of_textloc (Meta.textloc meta)
+
 let report r meta message =
-  r.errors <- { loc = loc_of_textloc (Meta.textloc meta); message } :: r.errors
+  r.errors <- { loc = loc_of_meta meta; message } :: r.errors
 
 let source r meta =
   let l = Meta.textloc meta in

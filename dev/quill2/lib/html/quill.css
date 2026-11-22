@@ -1,0 +1,428 @@
+/* quill's pages. Colours, faces and widths are tokens on :root; the
+   rules below read only tokens. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #fbfbf9;
+  --surface: #f1f0eb;
+  --text: #1b1b18;
+  --muted: #5b5a54;
+  --rule: #dcdad2;
+  --accent: #1f4fc4;
+  --accent-soft: #c8d4f2;
+  --note: #0b5cc2;
+  --tip: #1a7330;
+  --important: #7444c9;
+  --warning: #865700;
+  --caution: #b4232c;
+  --hl-keyword: #8a2fa8;
+  --hl-string: #2b6a1c;
+  --hl-number: #9c4600;
+  --hl-name: #17587f;
+  --hl-label: #775000;
+  --serif: "Quill Serif", Georgia, serif;
+  --sans: "Quill Sans", system-ui, sans-serif;
+  --mono: "Quill Mono", ui-monospace, Menlo, Consolas, monospace;
+  --measure: 68ch;
+  --main: 980px;
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615;
+    --surface: #21211f;
+    --text: #e9e7e1;
+    --muted: #a5a39b;
+    --rule: #3b3a36;
+    --accent: #8ab4ff;
+    --accent-soft: #33456e;
+    --note: #6cb0ff;
+    --tip: #5cc66f;
+    --important: #b896ff;
+    --warning: #e0a83a;
+    --caution: #ff7b72;
+    --hl-keyword: #d59bf0;
+    --hl-string: #9fd38a;
+    --hl-number: #f0a868;
+    --hl-name: #7cc4f0;
+    --hl-label: #e8c070;
+  }
+}
+
+/* Page */
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+}
+
+/* The page is a grid: prose in a column of the measure, notes beside it
+   when the main width holds both, and wide blocks across the two. */
+
+.quill {
+  display: grid;
+  grid-template-columns: [wide-start prose-start notes-start] minmax(0, 1fr) [prose-end notes-end wide-end];
+  max-width: var(--main);
+  margin: 0 auto;
+  padding: 2.5rem 16px 4rem;
+  font: 1rem/1.6 var(--sans);
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+@media (min-width: 60rem) {
+  .quill {
+    grid-template-columns: [wide-start prose-start] minmax(0, var(--measure)) [prose-end notes-start] minmax(0, 1fr) [notes-end wide-end];
+    column-gap: 2.5rem;
+  }
+}
+
+.quill > * {
+  grid-column: prose;
+  min-width: 0;
+  margin: 0 0 1rem;
+}
+
+.quill > :is(.cell, pre, .table, .pager, footer) {
+  grid-column: wide;
+}
+
+.quill > .notes {
+  grid-column: notes;
+}
+
+/* Type */
+
+.quill :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--serif);
+  font-weight: 600;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.quill h1 {
+  font-size: 2.25rem;
+  margin: 0 0 1rem;
+}
+
+.quill h2 {
+  font-size: 1.6rem;
+  margin: 2.5rem 0 1rem;
+}
+
+.quill h3 {
+  font-size: 1.25rem;
+  margin: 2rem 0 0.75rem;
+}
+
+.quill :is(h4, h5, h6) {
+  font-size: 1.05rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+.quill .number {
+  font-family: var(--mono);
+  font-weight: 400;
+  font-size: 0.8em;
+  color: var(--muted);
+  margin-right: 0.5em;
+}
+
+.quill .eyebrow {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 0.5rem;
+}
+
+.quill .lede {
+  font-size: 1.2rem;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 0;
+}
+
+.quill a {
+  color: var(--accent);
+  text-decoration-color: var(--accent-soft);
+  text-underline-offset: 0.15em;
+}
+
+.quill a:hover {
+  text-decoration-color: currentColor;
+}
+
+.quill :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.quill :is(ul, ol) {
+  padding-left: 1.5rem;
+}
+
+.quill li + li {
+  margin-top: 0.25rem;
+}
+
+.quill blockquote {
+  margin-left: 0;
+  padding-left: 1rem;
+  border-left: 3px solid var(--rule);
+  color: var(--muted);
+}
+
+.quill hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 2rem 0;
+}
+
+.quill img {
+  max-width: 100%;
+  height: auto;
+}
+
+.quill .task {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* Code and outputs: each scrolls sideways in its own box. */
+
+.quill :is(code, pre) {
+  font-family: var(--mono);
+  font-size: 0.875rem;
+}
+
+.quill :not(pre) > code {
+  background: var(--surface);
+  border-radius: 3px;
+  padding: 0.1em 0.3em;
+  overflow-wrap: anywhere;
+}
+
+.quill pre {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  line-height: 1.25;
+  margin: 0;
+  overflow-x: auto;
+  padding: 0.75rem 1rem;
+  tab-size: 2;
+}
+
+.quill > pre {
+  margin-bottom: 1rem;
+}
+
+.quill .cell {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.quill .outputs {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.quill .outputs:empty {
+  display: none;
+}
+
+.quill pre.output {
+  background: var(--bg);
+}
+
+.quill pre.error {
+  background: var(--bg);
+  border-color: var(--caution);
+  border-left-width: 3px;
+  color: var(--caution);
+}
+
+.quill figure {
+  margin: 0;
+}
+
+.quill figcaption {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin-top: 0.5rem;
+}
+
+.hl-comment { color: var(--muted); }
+.hl-keyword { color: var(--hl-keyword); }
+.hl-string, .hl-char { color: var(--hl-string); }
+.hl-number { color: var(--hl-number); }
+.hl-capitalized, .hl-variant { color: var(--hl-name); }
+.hl-label, .hl-type-variable { color: var(--hl-label); }
+
+/* Tables */
+
+.quill .table {
+  overflow-x: auto;
+}
+
+.quill table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  min-width: 100%;
+}
+
+.quill :is(th, td) {
+  border-bottom: 1px solid var(--rule);
+  padding: 0.4rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.quill th {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.quill :is(th, td).center { text-align: center; }
+.quill :is(th, td).right { text-align: right; }
+
+/* Alerts */
+
+.quill .alert {
+  border-left: 3px solid var(--alert);
+  padding: 0.25rem 0 0.25rem 1rem;
+}
+
+.quill .alert > :last-child {
+  margin-bottom: 0;
+}
+
+.quill .alert-title {
+  color: var(--alert);
+  font-weight: 600;
+  margin: 0 0 0.25rem;
+}
+
+.quill .alert-title + * {
+  margin-top: 0;
+}
+
+.quill .alert.note { --alert: var(--note); }
+.quill .alert.tip { --alert: var(--tip); }
+.quill .alert.important { --alert: var(--important); }
+.quill .alert.warning { --alert: var(--warning); }
+.quill .alert.caution { --alert: var(--caution); }
+
+/* Footnotes */
+
+.quill .note-ref {
+  font-size: 0.75em;
+  line-height: 0;
+}
+
+.quill .notes {
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.quill .note p {
+  margin: 0;
+}
+
+.quill .note-n {
+  float: left;
+  font-family: var(--mono);
+  margin-right: 0.5em;
+}
+
+/* A book's contents, on its index */
+
+.quill .toc {
+  list-style: none;
+  padding-left: 0;
+}
+
+.quill .toc .number {
+  display: inline-block;
+  min-width: 2em;
+}
+
+/* Previous, next and the source */
+
+.quill .pager {
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  justify-content: space-between;
+  margin-top: 3rem;
+  padding-top: 1.5rem;
+}
+
+.quill .pager a {
+  display: grid;
+  text-decoration: none;
+}
+
+.quill .pager .next {
+  margin-left: auto;
+  text-align: right;
+}
+
+.quill footer {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* Print: the same page on white, with notes after their paragraph, code
+   wrapped, and each cell on one page. */
+
+@media print {
+  :root {
+    --bg: #ffffff;
+    --surface: #ffffff;
+  }
+
+  .quill {
+    display: block;
+    max-width: none;
+    padding: 0;
+  }
+
+  .quill pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .quill .cell,
+  .quill figure {
+    break-inside: avoid;
+  }
+
+  .quill :is(h2, h3, h4) {
+    break-after: avoid;
+  }
+
+  .quill a[href^="http"]::after {
+    content: " (" attr(href) ")";
+    font-size: 0.875em;
+    overflow-wrap: anywhere;
+  }
+
+  .quill .pager {
+    display: none;
+  }
+}
