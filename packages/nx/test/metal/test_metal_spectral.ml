@@ -285,8 +285,8 @@ let cyclic n =
    bits of one slice of all of them, on dense matrices and cyclic permutations,
    at the initial limit and at 10 sweeps in all, which some of them pass; and
    slices a small budget makes give them too. Past order 75, a dense matrix's
-   small blocks in slices of 1 and 7 sweeps give the bits of the library's
-   launches. *)
+   small blocks in slices of 1 and 7 sweeps, launches of which end at that cap,
+   give the bits of the library's launches. *)
 let test_eig_slices dt =
   let b = metal () in
   let r = Random.State.make [| 7 |] in
@@ -338,16 +338,18 @@ let test_eig_slices dt =
       greater ~msg:"slices at the least budget" int ~than:1 most;
       let n = 80 in
       let x = of_values dt [| n; n |] (dense n) in
-      let want = results b (Eig false) x in
+      let want, _ = eig_ends b x in
       equal ~msg:"order 80 converges" int
         (Array.length want.(0))
         (numbers want.(0));
       List.iter
         (fun slice ->
-          let got = limited ~steps:slice (fun () -> results b (Eig false) x) in
-          same_results
-            ~msg:(Printf.sprintf "order %d, slices of %d" n slice)
-            want got)
+          let msg = Printf.sprintf "order %d, slices of %d" n slice in
+          let got, counts = limited ~steps:slice (fun () -> eig_ends b x) in
+          greater
+            ~msg:(msg ^ ": launches ended at " ^ ends.(4))
+            int ~than:0 counts.(4);
+          same_results ~msg want got)
         [ 1; 7 ])
 
 (* G T G⁻¹ of order [n], T tridiagonal of ones (times 1 + i on complex [dt]) and
@@ -1014,7 +1016,10 @@ let one dt ~n ~seed =
    noise, whose shifts stall and so take the exceptional ones; rank 8; and
    graded by 10^±3 on both sides. The Jordan block's superdiagonal is drawn from
    [1, 2): of ones, its rows would balance to ratios of norms within the noise
-   of a power of 2, which balanced rejects. *)
+   of a power of 2, which balanced rejects. [classes] holds all but the last:
+   upper Hessenberg with zero subdiagonal elements in rows n / 4 and n / 4 + 1,
+   which balancing and the Hessenberg reduction keep, so that the QR meets a
+   block of row n / 4 alone. *)
 type cls =
   | Dense
   | Hessenberg
@@ -1024,6 +1029,7 @@ type cls =
   | Cyclic_noise
   | Low_rank
   | Graded
+  | Split
 
 let classes =
   [
@@ -1039,6 +1045,7 @@ let cls_name = function
   | Cyclic_noise -> "cyclic with noise"
   | Low_rank -> "low rank"
   | Graded -> "graded"
+  | Split -> "Hessenberg split around a row"
 
 let pp_cls ppf c = Format.pp_print_string ppf (cls_name c)
 let real x = { Complex.re = x; im = 0. }
@@ -1086,6 +1093,12 @@ let of_class r dt n cls =
         10. ** (-3. +. (6. *. float_of_int i /. float_of_int (n - 1)))
       in
       at (fun i j -> sc (d i *. d j) (draw r dt))
+  | Split ->
+      let k = n / 4 in
+      at (fun i j ->
+          if j >= i - 1 && not (j = i - 1 && (i = k || i = k + 1)) then
+            real (Random.State.float r 1.)
+          else Complex.zero)
 
 (* [a], of order [n], balanced as nx.metal's balancing judges it, in double:
    each row and column i scaled by 2^±1 while their 2-norms, the diagonal
@@ -1284,9 +1297,12 @@ let cut_case =
    ends at its allowance, at its windows' and early deflations' caps and at a
    sweep's end, and no bit follows where. The named examples take every epoch on
    a dense matrix of order 96 and a cyclic one with noise of order 130, each
-   allowance with the library's epoch, and the least allowance on a matrix of
-   rank 8, whose early deflations deflate enough to skip their sweeps; each
-   matrix's library bits are computed once. *)
+   allowance with the library's epoch, the least allowance on a matrix of rank
+   8, whose early deflations deflate enough to skip their sweeps, and two
+   allowances on a matrix of order 160 split around a row, whose QR starts a
+   block of one row; each matrix's library bits are computed once. A call here
+   uses at most 3% of its reserved launches, since the limits are 10 to 15 times
+   the worst run counted; test_eig_tight lowers them. *)
 let library_bits = Hashtbl.create 8
 
 let law_eig_cut (((~dt, ~cls, ~n, ~seed) as m), epoch, allowance) =
@@ -1294,6 +1310,7 @@ let law_eig_cut (((~dt, ~cls, ~n, ~seed) as m), epoch, allowance) =
   cover "the most windows an epoch" (epoch = Some (n / 16));
   cover "twice the largest step a launch" (allowance < 0.01);
   cover "a share of the library's allowance" (allowance > 0.01 && allowance < 1.);
+  cover "a block of one row" (cls = Split);
   let b = metal () in
   let x =
     of_values dt [| n; n |] (of_class (Random.State.make [| seed |]) dt n cls)
@@ -1324,8 +1341,50 @@ let cut_examples =
           List.init (n / 16) (fun e -> (m, Some (e + 1), 1.))
           @ List.map (fun a -> (m, None, a)) allowances)
         [ (Dense, 96); (Cyclic_noise, 130) ]
-      @ [ ((~dt, ~cls:Low_rank, ~n:96, ~seed:23), None, List.hd allowances) ])
+      @ [ ((~dt, ~cls:Low_rank, ~n:96, ~seed:23), None, List.hd allowances) ]
+      @ List.map
+          (fun a -> ((~dt, ~cls:Split, ~n:160, ~seed:23), None, a))
+          [ List.hd allowances; 0.25 ])
     floats
+
+(* Under limits of [~sweeps:1 ~shifts:1], a twentieth and an eleventh of the
+   library's, these matrices still converge and their reservation is tight: at
+   the least allowance and the library's, each ends its iteration within its
+   launches with the library's bits, and the cyclic permutation with noise uses
+   at least an eighth of its launches (a quarter at float32, about a sixth at
+   complex64). *)
+let test_eig_tight dt =
+  let b = metal () in
+  let k = if is_complex dt then K.Sp_eig_qr_c64 else K.Sp_eig_qr_f32 in
+  b.around (fun () ->
+      List.iter
+        (fun (cls, n) ->
+          let x =
+            of_values dt [| n; n |]
+              (of_class (Random.State.make [| 23 |]) dt n cls)
+          in
+          let want = results b (Eig true) x in
+          List.iter
+            (fun allowance ->
+              let msg =
+                Format.asprintf "%a, allowance %g" pp_drawn
+                  (~dt, ~cls, ~n, ~seed:23) allowance
+              in
+              let (got, counts), reserved =
+                schur ~sweeps:1 ~shifts:1 ~allowance (fun () ->
+                    launches k (fun () -> eig_ends b x))
+              in
+              equal
+                ~msg:(msg ^ ": launches ended at " ^ ends.(5))
+                int 1 counts.(5);
+              if cls = Cyclic_noise && allowance = 1. then
+                greater
+                  ~msg:(msg ^ ": eight times the launches used")
+                  int ~than:(reserved - 1)
+                  (8 * Array.fold_left ( + ) 0 counts);
+              same_results ~msg want got)
+            [ 1e-9; 1. ])
+        [ (Dense, 96); (Cyclic_noise, 130); (Split, 160) ])
 
 (* At each budget a launch is given, down to the first at which the call
    declines, with epochs of 1, 2 and the library's windows, eig gives the bits
@@ -1549,6 +1608,7 @@ let eig_schur () =
       prop "no bit follows a launch's epoch or allowance" ~count:8
         ~examples:cut_examples cut_case law_eig_cut;
       cases "no bit follows where a launch ends" ~id:pp_dt floats test_eig_cuts;
+      cases "a tight reservation holds" ~id:pp_dt floats test_eig_tight;
       cases "no bit follows a matrix's place in its batch" ~id:pp_dt floats
         test_eig_batch;
       prop "values across Hessenberg's panels" ~count:24
