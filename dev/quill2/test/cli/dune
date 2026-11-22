@@ -1,0 +1,15 @@
+; The quill command through its executable. nx-runner is the runner
+; raven's notebooks use, linking nx.
+
+(env
+ (_
+  (binaries
+   (../../bin/runner/runner.bc.exe as nx-runner))))
+
+(cram
+ (deps %{bin:quill2} %{bin:nx-runner}))
+
+(test
+ (name test_quill_cli)
+ (modules test_quill_cli)
+ (libraries quill_cli quill_doc unix windtrap))

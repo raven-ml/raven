@@ -1,0 +1,9 @@
+(library
+ (name quill_runner)
+ (public_name quill2.runner)
+ (libraries
+  quill_protocol
+  compiler-libs.common
+  compiler-libs.bytecomp
+  compiler-libs.toplevel
+  unix))

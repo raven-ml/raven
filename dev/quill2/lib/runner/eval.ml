@@ -3,9 +3,13 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-type output = Text of string | Display of { mime : string; data : string; text : string }
-type outcome = { outputs : output list; error : string option }
-type capture = { start : unit -> unit; length : unit -> int; stop : unit -> string }
+open Quill_protocol
+
+type capture = {
+  start : unit -> unit;
+  length : unit -> int;
+  stop : unit -> string;
+}
 
 (* Interfaces *)
 
@@ -23,22 +27,8 @@ let offered_modules units =
   in
   List.filter (fun u -> not (internal u)) units |> List.sort String.compare
 
-(* [embed interfaces] makes the typechecker read each unit's interface from
-   [interfaces], a marshalled list of units and their .cmi contents, and
-   never from a file. *)
-let embed interfaces =
-  let units : (string * Cmi_format.cmi_infos) list =
-    Marshal.from_string interfaces 0
-  in
-  let table = Hashtbl.of_seq (List.to_seq units) in
-  offered := offered_modules (List.map fst units);
-  Persistent_env.Persistent_signature.load :=
-    fun ~allow_hidden:_ ~unit_name ->
-      Hashtbl.find_opt table unit_name
-      |> Option.map (fun cmi ->
-             { Persistent_env.Persistent_signature.filename = unit_name ^ ".cmi";
-               cmi;
-               visibility = Load_path.Visible })
+(* The findlib names of the libraries the runner links. *)
+let linked = ref []
 
 (* Displays *)
 
@@ -56,9 +46,9 @@ let parse_display tag =
         let data = String.sub rest (i + 1) (String.length rest - i - 1) in
         Some (String.sub rest 0 i, data)
 
-(* Where display tags opened and closed in the capture, the latest first. A
-   tag is a mark, which Format emits once the text before it reached the
-   formatter's output, so [length ()] is then the display's place. *)
+(* Where display tags opened and closed in the capture, the latest first. A tag
+   is a mark, which Format emits once the text before it reached the formatter's
+   output, so [length ()] is then the display's place. *)
 type mark = Open of { at : int; mime : string; data : string } | Close of int
 
 let marks = ref []
@@ -80,16 +70,20 @@ let display_stags =
         ""
     | _ -> ""
   in
-  { Format.mark_open_stag; mark_close_stag;
-    print_open_stag = ignore; print_close_stag = ignore }
+  {
+    Format.mark_open_stag;
+    mark_close_stag;
+    print_open_stag = ignore;
+    print_close_stag = ignore;
+  }
 
 let watch_displays ppf =
   Format.pp_set_mark_tags ppf true;
   Format.pp_set_formatter_stag_functions ppf display_stags
 
 (* [outputs text marks] cuts [text] at the displays [marks] place in it. The
-   text inside a display's tag is its [text]; a display inside another is
-   part of the outer one's text. A tag still open at the end runs to it. *)
+   text inside a display's tag is its [text]; a display inside another is part
+   of the outer one's text. A tag still open at the end runs to it. *)
 let outputs text marks =
   let len = String.length text in
   let sub a b = String.sub text a (b - a) in
@@ -97,14 +91,17 @@ let outputs text marks =
   let rec outside acc from = function
     | [] -> List.rev (add_text acc from len)
     | Close _ :: rest -> outside acc from rest
-    | Open { at; mime; data } :: rest -> inside (add_text acc from at) (at, mime, data) 0 rest
+    | Open { at; mime; data } :: rest ->
+        inside (add_text acc from at) (at, mime, data) 0 rest
   and inside acc ((at, mime, data) as open_) depth = function
     | [] -> List.rev (Display { mime; data; text = sub at len } :: acc)
     | Open _ :: rest -> inside acc open_ (depth + 1) rest
     | Close stop :: rest when depth = 0 ->
         (* A display alone on its line takes the line with it: the newline
            printed after [Format.printf "%a@." pp v] is not text. *)
-        let alone = (at = 0 || text.[at - 1] = '\n') && stop < len && text.[stop] = '\n' in
+        let alone =
+          (at = 0 || text.[at - 1] = '\n') && stop < len && text.[stop] = '\n'
+        in
         let resume = if alone then stop + 1 else stop in
         outside (Display { mime; data; text = sub at stop } :: acc) resume rest
     | Close _ :: rest -> inside acc open_ (depth - 1) rest
@@ -144,16 +141,54 @@ let divert_exceptions () =
 (* Phrases *)
 
 let refused =
-  [ "load"; "load_rec"; "use"; "mod_use"; "use_output"; "directory";
-    "remove_directory" ]
+  [
+    "load";
+    "load_rec";
+    "use";
+    "mod_use";
+    "use_output";
+    "directory";
+    "remove_directory";
+  ]
 
-let refusal (phrase : Parsetree.toplevel_phrase) =
+let at loc fmt =
+  Format.kasprintf
+    (fun s -> Format.asprintf "%a:@\nError: %s@\n" Location.print_loc loc s)
+    fmt
+
+type screened = Run | Skip | Fail of string
+
+(* [screen phrase] decides what to do with [phrase] before running it: a refused
+   directive fails, and so does a [#require] of a library the runner does not
+   link; a [#require] of one it links does nothing. *)
+let screen (phrase : Parsetree.toplevel_phrase) =
   match phrase with
-  | Ptop_dir { pdir_name = { txt; _ }; pdir_loc; _ } when List.mem txt refused ->
-      Some
-        (Format.asprintf "%a:@\nError: #%s is not available: a cell sees exactly what the runner links.@\n"
-           Location.print_loc pdir_loc txt)
-  | _ -> None
+  | Ptop_dir { pdir_name = { txt; _ }; pdir_loc; _ } when List.mem txt refused
+    ->
+      Fail
+        (at pdir_loc
+           "#%s is not available: a cell sees exactly what the runner links."
+           txt)
+  | Ptop_dir
+      {
+        pdir_name = { txt = "require"; _ };
+        pdir_arg = Some { pdira_desc = Pdir_string lib; _ };
+        pdir_loc;
+      } ->
+      if List.mem lib !linked then Skip
+      else
+        let links =
+          match !linked with
+          | [] -> "no library"
+          | libs -> String.concat ", " libs
+        in
+        Fail
+          (at pdir_loc "this runner does not link %s; it links %s." lib links)
+  | Ptop_dir { pdir_name = { txt = "require"; _ }; pdir_loc; _ } ->
+      Fail
+        (at pdir_loc
+           "#require takes a library's name as a string, as in #require \"nx\".")
+  | _ -> Run
 
 let flush_formatters () =
   Format.pp_print_flush Format.std_formatter ();
@@ -170,26 +205,41 @@ let raised ~located (phrase : Parsetree.toplevel_phrase) =
       Format.asprintf "%a:@\n%s" Location.print_loc loc report
   | _ -> report
 
-(* [execute ~located phrase] runs [phrase] and is its failure's report, if
-   any. A directive reports its failure on the formatter it is given. *)
+(* [execute ~located phrase] runs [phrase] and is its failure's report, if any.
+   A directive reports its failure on the formatter it is given.
+
+   [execute_phrase] raises when the phrase does not type or compile, and only
+   then are its type variables undone, as the toplevel's loop does. When it
+   returns [false], the phrase ran and raised: the types it fixed belong to
+   values that exist, as [r] does after [r := [ 1.5 ]; raise Exit] on a weak
+   [r], and undoing them would let a later phrase read [r] at another type. *)
 let execute ~located phrase =
   let snapshot = Btype.snapshot () in
   Location.reset ();
-  let failed error = Btype.backtrack snapshot; Some error in
   Buffer.clear exception_report;
+  (* The report prints types, so it is made before they are undone. *)
+  let rejected exn =
+    let report = report exn in
+    Btype.backtrack snapshot;
+    Some report
+  in
   match phrase with
   | Parsetree.Ptop_dir _ -> (
       let b = Buffer.create 64 in
       let ppf = Format.formatter_of_buffer b in
-      let ok = Toploop.execute_phrase true ppf phrase in
-      Format.pp_print_flush ppf ();
-      if ok then (print_string (Buffer.contents b); None)
-      else failed (Buffer.contents b))
+      match Toploop.execute_phrase true ppf phrase with
+      | ok ->
+          Format.pp_print_flush ppf ();
+          if ok then (
+            print_string (Buffer.contents b);
+            None)
+          else Some (Buffer.contents b)
+      | exception exn -> rejected exn)
   | Ptop_def _ -> (
       match Toploop.execute_phrase true Format.std_formatter phrase with
       | true -> None
-      | false -> failed (raised ~located phrase)
-      | exception exn -> failed (report exn))
+      | false -> Some (raised ~located phrase)
+      | exception exn -> rejected exn)
 
 (* A cell reads as a script does: phrases need no [;;] between them, and a
    syntax error anywhere stops the cell before any phrase runs. *)
@@ -197,7 +247,12 @@ let phrases ~located lexbuf =
   let rec run = function
     | [] -> None
     | phrase :: rest -> (
-        let error = match refusal phrase with Some e -> Some e | None -> execute ~located phrase in
+        let error =
+          match screen phrase with
+          | Run -> execute ~located phrase
+          | Skip -> None
+          | Fail report -> Some report
+        in
         flush_formatters ();
         match error with None -> run rest | Some _ -> error)
   in
@@ -205,11 +260,11 @@ let phrases ~located lexbuf =
   | phrases -> run phrases
   | exception exn -> Some (report exn)
 
-(* A [.fails] cell's locations are relative to it: the toplevel's own input
-   name prints them as [Line 1, characters 8-9]. *)
-let lexbuf (c : Quill_doc.cell) =
+(* A [.fails] cell's locations are relative to it: the toplevel's own input name
+   prints them as [Line 1, characters 8-9]. *)
+let lexbuf (c : cell) =
   let lexbuf = Lexing.from_string c.source in
-  let file, line = if c.fails then ("//toplevel//", 1) else (c.loc.file, c.loc.first_line + 1) in
+  let file, line = if c.fails then ("//toplevel//", 1) else (c.file, c.line) in
   Location.init lexbuf file;
   Location.input_name := file;
   lexbuf.lex_curr_p <- { lexbuf.lex_curr_p with pos_lnum = line };
@@ -236,15 +291,22 @@ let install_printer name =
     | Some lid ->
         Toploop.execute_phrase false ppf
           (Ptop_dir
-             { pdir_name = Location.mknoloc "install_printer";
-               pdir_arg = Some { pdira_desc = Pdir_ident lid; pdira_loc = Location.none };
-               pdir_loc = Location.none })
+             {
+               pdir_name = Location.mknoloc "install_printer";
+               pdir_arg =
+                 Some { pdira_desc = Pdir_ident lid; pdira_loc = Location.none };
+               pdir_loc = Location.none;
+             })
   in
   Format.pp_print_flush ppf ();
-  if ok then Ok () else Error (Printf.sprintf "printer %s: %s" name (String.trim (Buffer.contents b)))
+  if ok then Ok ()
+  else
+    Error
+      (Printf.sprintf "printer %s: %s" name (String.trim (Buffer.contents b)))
 
-let init ~interfaces ~printers =
-  embed interfaces;
+let init ~interfaces ~libraries ~printers =
+  offered := offered_modules (Interfaces.install interfaces);
+  linked := libraries;
   Topeval.init ();
   Toploop.initialize_toplevel_env ();
   Location.input_lexbuf := None;

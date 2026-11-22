@@ -1,8 +1,9 @@
 (library
  (name quill_cli)
+ (public_name quill2.cli)
  (libraries
   quill_doc
+  quill_protocol
   cmdliner
   compiler-libs.common
-  compiler-libs.toplevel
   unix))
