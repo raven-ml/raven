@@ -907,7 +907,9 @@
     values or positions share a byte with [x], as where the values are [x],
     sorts a copy of [x] in workspace, made in a copy's launches, unless it
     selects or merges runs, whose launches that store read no [x]. Arrays over
-    one buffer share a byte where the bytes their elements reach do.
+    one buffer share a byte where the bytes their elements reach do. Each
+    launch's unit of work, a group's, is bounded whatever the extents, so no
+    sort or numbering is declined.
 
     A numbering of [r > 0] rows of [w > 0] columns zeroes its bit words in one
     launch, sorts the rows a column at a time from the last, each column as a

@@ -90,11 +90,12 @@ let write word p = { Plan.word; slot = p.slot; write = true }
    times that launch's time. Measured over 2^17 to 2^26 elements of random,
    all-equal, four-valued, sorted and reversed keys of 2 to 16 bytes, in
    launches of 11 groups to many waves. Launches estimated under 50 us at those
-   rates start after idle at a lower clock, within plan.ml's margin for it: they
-   took at most 4.4 times the estimate, the launch's fixed cost included, and
-   106 us. The block sort's, the select's and the numbering's weights are 1.5
-   times the most time an item they took, counted as work at the Max's rate; the
-   block sort's launches took at most 0.40 of the estimate. *)
+   rates are left out of the fit: they took up to 4.4 times the estimate, their
+   dispatch included, past plan.ml's margin of 3 for a low clock after idle, and
+   at most 106 us, which no launch's budget reaches. The block sort's, the
+   select's and the numbering's weights are 1.5 times the most time an item they
+   took, counted as work at the Max's rate; the block sort's launches took at
+   most 0.40 of the estimate. *)
 
 (* An element's load from x and its key, its slice's offsets aside. *)
 let w_load = 64
@@ -1104,7 +1105,9 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
   (* Where x shares a byte with the values or positions, a launch that stores
      them and reads x would race with another group's read of x: such a way
      sorts a copy of x in the workspace instead. A select's last launch and a
-     merge read no x. *)
+     merge read no x. A select keeps fewer than n, so its values and positions
+     are never x, and the door refuses a part of x: a select shares x only
+     through another Buffer.t over x's memory. *)
   let plans =
     if shares && not (List.mem true plans) then plans @ [ true ] else plans
   in
