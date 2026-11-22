@@ -898,14 +898,16 @@
       then each of [M = ⌈log2 ⌈n / R⌉⌉] launches merges pairs of runs into one:
       [1 + M] launches.
 
-    Where x's elements, of a byte or more, lie so far apart along each of its
-    axes that no two share a 128-byte line, as along the first axis of every
-    32nd column of a [float32] matrix, a sort copies its slices contiguous into
+    Where a slice's elements, of a byte or more, are not contiguous, as along
+    the first axis of a matrix, a sort copies its slices contiguous into
     workspace first, in a copy's launches, where its estimate is less that way.
-    A launch whose estimate passes 50 ms runs as several, each over a range of
-    its groups, and the call then takes a submission of its own. A sort whose
-    values or positions share a byte with [x], as where the values are [x],
-    sorts a copy of [x] in workspace, made in a copy's launches, unless it
+    Slices beside one another along the last axis of the others, each element a
+    128-byte line from its slice's next, are estimated to read each line once
+    for as many of them as a line holds and a wave of the M1's groups runs at
+    once. A launch whose estimate passes 50 ms runs as several, each over a
+    range of its groups, and the call then takes a submission of its own. A sort
+    whose values or positions share a byte with [x], as where the values are
+    [x], sorts a copy of [x] in workspace, made in a copy's launches, unless it
     selects or merges runs, whose launches that store read no [x]. Arrays over
     one buffer share a byte where the bytes their elements reach do. Each
     launch's unit of work, a group's, is bounded whatever the extents, so no

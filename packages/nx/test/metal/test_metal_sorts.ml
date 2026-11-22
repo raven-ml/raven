@@ -1604,7 +1604,8 @@ let test_long_plans () =
           | 1 -> ""
           | n -> Printf.sprintf " in %d parts" n
         in
-        Printf.sprintf "%s: %s %d%s, %.3f s, max %.2f ms, %d MiB" what
+        Printf.sprintf "%s: %s%s %d%s, %.3f s, max %.2f ms, %d MiB" what
+          (if copied then "copy, " else "")
           (if merged then "merges" else List.hd path)
           (Array.length (Plan.unroll p.runs))
           parts total (1e3 *. longest)
@@ -1648,6 +1649,9 @@ let test_long_plans () =
       one (D.Any D.Int4) [| 1 lsl 24 |];
       one f32 ~axis:0 [| 4096; 4096 |];
       one f32 ~axis:0 [| 16384; 1024 |];
+      one ~force:Radix f32 ~axis:0 [| 16384; 1024 |];
+      one f32 ~axis:0 [| 4096; 256 |];
+      one f32 ~axis:0 [| 1 lsl 20; 4 |];
       one f32 ~axis:0 [| 1 lsl 16; 1 lsl 15 |];
     ]
   in
@@ -1687,9 +1691,12 @@ let test_long_plans () =
     complex128 8388608: merges 14, 0.474 s, max 44.58 ms, 320 MiB
     uint8 16777216: radix 5, 0.107 s, max 48.72 ms, 1 MiB
     int4 16777216: radix 5, 0.107 s, max 48.63 ms, 1 MiB
-    float32 4096x4096 axis 0: merges 4, 0.194 s, max 49.98 ms, 0 MiB
-    float32 16384x1024 axis 0: merges 7, 0.228 s, max 49.90 ms, 256 MiB
-    float32 65536x32768 axis 0: merges 679 in 4 parts, 33.760 s, max 49.99 ms, 32768 MiB
+    float32 4096x4096 axis 0: merges 3, 0.120 s, max 49.82 ms, 0 MiB
+    float32 16384x1024 axis 0: copy, merges 6, 0.191 s, max 49.83 ms, 320 MiB
+    float32 16384x1024 axis 0 forced by radix: radix 18, 0.764 s, max 49.79 ms, 265 MiB
+    float32 4096x256 axis 0: merges 1, 0.008 s, max 7.58 ms, 0 MiB
+    float32 1048576x4 axis 0: merges 9, 0.047 s, max 8.35 ms, 64 MiB
+    float32 65536x32768 axis 0: copy, merges 583 in 5 parts, 28.960 s, max 50.00 ms, 40960 MiB
     |}
 
 (* Numbering *)

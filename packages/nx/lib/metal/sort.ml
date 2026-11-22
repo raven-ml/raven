@@ -498,6 +498,36 @@ let x_lines t n =
   if Option.is_some t.order then gather_lines * n
   else lines ~n ~bits:t.f.ebits ~stride:t.sx
 
+(* The lines a launch of [units] units reads of x, each [n] elements of a slice,
+   [per_slice] units a slice, at most [most] slices in flight together. Where a
+   slice's elements lie a line apart and its neighbours along the last kept axis
+   lie less, as along the first axis of a matrix, [k] neighbours read each line
+   once between them if their groups run together: [k] at most the neighbours a
+   line holds, that axis's extent, the slices of the launch and [most]. The
+   launch's slices then read [⌈slices / k⌉ + 1] slices' lines, a group of [k]
+   straddling a line at each end. *)
+let shared_lines t ~units ~per_slice ~most n =
+  let plain = units * x_lines t n in
+  let last = Array.length t.kept - 1 in
+  if Option.is_some t.order || last < 0 then plain
+  else
+    let e, s, _, _ = t.kept.(last) in
+    let step = abs s * t.f.ebits in
+    if abs t.sx * t.f.ebits < 8 * line || step = 0 || step >= 8 * line then
+      plain
+    else
+      let slices = ceil_div units per_slice in
+      let k = Int.min (Int.min e (8 * line / step)) (Int.min slices most) in
+      if k <= 1 then plain
+      else
+        Int.min plain
+          ((ceil_div slices k + 1) * Int.min units per_slice * x_lines t n)
+
+(* The slices of a kernel that one wave of [gpu] holds, [per_slice] groups a
+   slice: its cores' groups, or one where a slice takes more. *)
+let in_wave ~gpu ~resident ~per_slice =
+  Int.max 1 (resident * Plan.cores gpu / per_slice)
+
 (* The lines of [n] kept values and positions of a slice. *)
 let out_lines t n =
   let n = Int.min n t.keep in
@@ -539,11 +569,17 @@ let block ?select c t ks =
   let passes = pb + t.f.kbytes + if per > 1 then 1 else 0 in
   let phases = t.f.width / 4 in
   let eb = ebytes t.f in
+  let most =
+    if per > 1 then per
+    else
+      in_wave ~gpu:c.gpu ~per_slice:1
+        ~resident:(resident ~gpu:c.gpu ks.block (block_shared t.f ks))
+  in
   let cost m =
     let slices = per * m in
     let reads =
       match select with
-      | None -> slices * x_lines t t.n
+      | None -> shared_lines t ~units:slices ~per_slice:1 ~most t.n
       | Some _ -> m * (run_lines (cap * eb) + ((pb + 1) * cap))
     in
     let n = match select with None -> t.n | Some _ -> t.keep in
@@ -598,9 +634,20 @@ let select c ws t ks =
     set w K.sort_units chunks;
     set w K.sort_units_div (Plan.divisor chunks);
     set w K.sort_pbytes pb;
+    let most =
+      in_wave ~gpu:c.gpu ~per_slice:chunks
+        ~resident:(resident ~gpu:c.gpu k shared)
+    in
     let cost m =
+      let reads = shared_lines t ~units:m ~per_slice:chunks ~most chunk in
       let lones = if lone = 0 then 0 else combiners ~units:chunks m in
-      { Plan.bytes = m * bytes; lone; lones; ops = m * ops; chain }
+      {
+        Plan.bytes = (reads * line) + (m * bytes);
+        lone;
+        lones;
+        ops = m * ops;
+        chain;
+      }
     in
     units c k ~total:(t.count * chunks) ~shared ~cost
       ~words:(fun ~first ~stop ->
@@ -610,10 +657,9 @@ let select c ws t ks =
         w)
       ~refs:(fun ~first:_ ~stop:_ -> Array.of_list (x_refs t @ refs))
   in
-  let reads = x_lines t chunk * line in
   for r = 0 to t.f.kbytes + pb - 1 do
     launch ks.round ~pass:r ~shared:round_shared ~ops:(K.sort_chunk * w_round)
-      ~bytes:(reads + bins)
+      ~bytes:bins
       ~lone:(bins + (2 * line))
       ~chain:(Plan.read_links + combine_links)
       [
@@ -622,7 +668,7 @@ let select c ws t ks =
       ]
   done;
   launch ks.gather ~pass:0 ~shared:gather_shared ~ops:(K.sort_chunk * w_gather)
-    ~bytes:(reads + (run_lines (cap * (eb + 8)) * line))
+    ~bytes:(run_lines (cap * (eb + 8)) * line)
     ~lone:0 ~chain:Plan.read_links
     [
       write K.sort_hist sel; write K.sort_cand cand; write K.sort_cand_p cand_p;
@@ -695,9 +741,15 @@ let radix c ws t ks ~reuse =
   set h K.sort_units chunks;
   set h K.sort_units_div (Plan.divisor chunks);
   let chunk = Int.min t.n K.sort_chunk in
+  let most =
+    in_wave ~gpu:c.gpu ~per_slice:chunks
+      ~resident:(resident ~gpu:c.gpu ks.hist (hist_shared t.f))
+  in
   let hcost m =
     {
-      Plan.bytes = m * ((x_lines t chunk * line) + (kb * 256 * bin));
+      Plan.bytes =
+        (shared_lines t ~units:m ~per_slice:chunks ~most chunk * line)
+        + (m * kb * 256 * bin);
       lone = kb * 256 * bin;
       lones = combiners ~units:chunks m;
       ops = m * K.sort_chunk * (w_load + (kb * w_hist));
@@ -736,10 +788,19 @@ let radix c ws t ks ~reuse =
   set w K.sort_units_div (Plan.divisor parts);
   let items = span * tile in
   let fields = fields t.f ~wide:t.wide in
-  let reads ~elements = Int.max (x_lines t items * line) (items * elements) in
+  let reads k shared m ~elements =
+    let most =
+      in_wave ~gpu:c.gpu ~per_slice:parts
+        ~resident:(resident ~gpu:c.gpu k shared)
+    in
+    Int.max
+      (shared_lines t ~units:m ~per_slice:parts ~most items * line)
+      (m * items * elements)
+  in
   let ccost m =
     {
-      Plan.bytes = m * (reads ~elements:eb + (256 * entry * 3));
+      Plan.bytes =
+        reads ks.count count_shared m ~elements:eb + (m * 256 * entry * 3);
       lone = parts * 256 * entry * 2;
       lones = combiners ~units:parts m;
       ops = m * ((items * w_count) + (256 * 8));
@@ -755,7 +816,11 @@ let radix c ws t ks ~reuse =
         ((out_lines t items * line) + (span * edges))
     in
     {
-      Plan.bytes = m * (reads ~elements:(eb + pbuf) + writes);
+      Plan.bytes =
+        reads ks.scatter
+          (scatter_shared t.f ks ~wide:t.wide)
+          m ~elements:(eb + pbuf)
+        + (m * writes);
       lone = 0;
       lones = 0;
       ops = m * items * (w_load + w_scatter_rank + (fields * w_scatter_move));
@@ -908,20 +973,24 @@ let merge c t ~g ~reuse =
 
   (* sort_run: x read twice where its elements lie a line apart, by the load and
      by the store. *)
-  let lines = x_lines t r in
-  let reads = if lines >= r then 2 * lines else lines in
+  let twice = if x_lines t r >= r then 2 else 1 in
+  let runs = ceil_div t.n r and shared = r * (f.width + 2) in
+  let most =
+    in_wave ~gpu:c.gpu ~per_slice:runs
+      ~resident:(resident ~gpu:c.gpu (run_kernel f g) shared)
+  in
   let rcost m =
+    let lines = shared_lines t ~units:m ~per_slice:runs ~most r in
     {
-      Plan.bytes = m * ((reads * line) + writes ~final:(passes = 0) r);
+      Plan.bytes = (twice * lines * line) + (m * writes ~final:(passes = 0) r);
       lone = 0;
       lones = 0;
       ops = m * r * w_run f;
       chain = (2 * Plan.read_links) + rank_links;
     }
   in
-  launch (run_kernel f g) ~j:0 ~per:(ceil_div t.n r) ~lg:0
-    ~shared:(r * (f.width + 2))
-    ~cost:rcost ~reads:(x_refs t);
+  launch (run_kernel f g) ~j:0 ~per:runs ~lg:0 ~shared ~cost:rcost
+    ~reads:(x_refs t);
 
   (* sort_merge: each group's splits a binary search of log2 (2L) lines each,
      then its outputs' elements and positions read and written. *)
@@ -1084,22 +1153,16 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     | Select_sort -> false
     | Merge_sort g -> 4 * g >= n
   in
-  (* A copy of x's slices contiguous first: forced, or where no two elements of
-     x along any axis share a line and its estimate is less. Where neighbouring
-     slices share x's lines, their groups read each line about once between
-     them, which the estimate's line an element overcharges: along the first
-     axis of a 16384 x 1024 float32 matrix, the radix sort read in place takes
-     20.6 ms on the M1 Max and the copy then sort 25.5 ms, though the estimate
-     is less with the copy. *)
+  (* A copy of x's slices contiguous first: forced, or where its estimate is
+     less. Neighbouring slices that share x's lines are charged a line once
+     between the groups of one wave (shared_lines). *)
   let sx = L.stride lx axis in
   let copies = f.ebits >= 8 && n > 1 && abs sx <> 1 in
-  let apart i = L.dim lx i = 1 || abs (L.stride lx i) * f.ebits >= 8 * line in
-  let all_apart = List.for_all apart (List.init (L.rank lx) Fun.id) in
   let plans =
     match Atomic.get outer_bound with
     | Strided -> [ false ]
     | Transposed -> [ copies ]
-    | Estimate when copies && all_apart -> [ false; true ]
+    | Estimate when copies -> [ false; true ]
     | Estimate -> [ false ]
   in
   (* Where x shares a byte with the values or positions, a launch that stores
