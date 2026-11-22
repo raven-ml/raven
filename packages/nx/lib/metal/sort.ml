@@ -972,17 +972,16 @@ let merge c t ~g ~reuse =
   let writes ~final n = if final then out_lines t n * line else n * (eb + 4) in
 
   (* sort_run: x read twice where its elements lie a line apart, by the load and
-     by the store. *)
+     by the store. Neighbouring slices' lines are charged to each: with them
+     shared, a strided run along the first axis of a 16384 x 1024 float32 matrix
+     took 0.84 of the estimate at the M1 Max's rates, and 4096 x 4096 sorted by
+     runs in 23 ms where the block took 14. *)
   let twice = if x_lines t r >= r then 2 else 1 in
   let runs = ceil_div t.n r and shared = r * (f.width + 2) in
-  let most =
-    in_wave ~gpu:c.gpu ~per_slice:runs
-      ~resident:(resident ~gpu:c.gpu (run_kernel f g) shared)
-  in
   let rcost m =
-    let lines = shared_lines t ~units:m ~per_slice:runs ~most r in
     {
-      Plan.bytes = (twice * lines * line) + (m * writes ~final:(passes = 0) r);
+      Plan.bytes =
+        (twice * m * x_lines t r * line) + (m * writes ~final:(passes = 0) r);
       lone = 0;
       lones = 0;
       ops = m * r * w_run f;

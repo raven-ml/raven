@@ -1691,10 +1691,10 @@ let test_long_plans () =
     complex128 8388608: merges 14, 0.474 s, max 44.58 ms, 320 MiB
     uint8 16777216: radix 5, 0.107 s, max 48.72 ms, 1 MiB
     int4 16777216: radix 5, 0.107 s, max 48.63 ms, 1 MiB
-    float32 4096x4096 axis 0: merges 3, 0.120 s, max 49.82 ms, 0 MiB
+    float32 4096x4096 axis 0: copy, merges 4, 0.156 s, max 49.84 ms, 64 MiB
     float32 16384x1024 axis 0: copy, merges 6, 0.191 s, max 49.83 ms, 320 MiB
     float32 16384x1024 axis 0 forced by radix: radix 18, 0.764 s, max 49.79 ms, 265 MiB
-    float32 4096x256 axis 0: merges 1, 0.008 s, max 7.58 ms, 0 MiB
+    float32 4096x256 axis 0: copy, merges 2, 0.010 s, max 6.86 ms, 4 MiB
     float32 1048576x4 axis 0: merges 9, 0.047 s, max 8.35 ms, 64 MiB
     float32 65536x32768 axis 0: copy, merges 583 in 5 parts, 28.960 s, max 50.00 ms, 40960 MiB
     |}
