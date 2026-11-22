@@ -1635,7 +1635,9 @@ let ms_row c ~n ~vectors =
    the sweeps' times n rows, with 32 more a sweep, in windows of at least 2; as
    many early deflations as sweeps and m more; at most qr max(10, j)
    double-shift sweeps of a block of order j <= 75, so qr 75 n positions in all;
-   and n rows of blocks' starts. *)
+   and n rows of blocks' starts. A launch of a step that resumes runs at most
+   the limits' [steps] of the double-shift sweeps, and the launches it stops are
+   reserved too. *)
 let ms_qr c ~nb ~n ~vectors ~step_words =
   let f = c.f in
   let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
@@ -1674,14 +1676,18 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
     + (c.lim.qr * 75 * n * position)
     + (n * row)
   in
+  (* A launch that stops at [q] double-shift sweeps ran [q] of the small blocks'
+     at most qr max(10, j) each, qr 10 n in all. *)
+  let q = Int.min c.lim.steps max_links in
+  let stepped = if q < max_links then cdiv (c.lim.qr * 10 * n) q else 0 in
   let launches =
     cdiv charges (allowance - largest)
     + cdiv swept (16 * epoch)
-    + cdiv aeds a + sweeps + 1
+    + cdiv aeds a + sweeps + stepped + 1
   in
   for _ = 1 to launches do
     let l = step_words k in
-    set l K.sp_eig_q (Int.min c.lim.steps max_links);
+    set l K.sp_eig_q q;
     set l K.sp_eig_epoch epoch;
     set l K.sp_eig_aeds a;
     set l K.sp_eig_allow allowance;

@@ -245,7 +245,9 @@ let cyclic n =
 (* eig's QR in slices of at most 1, 3 and 7 sweeps, each a launch, gives the
    bits of one slice of all of them, on dense matrices and cyclic permutations,
    at the initial limit and at 10 sweeps in all, which some of them pass; and
-   slices a small budget makes give them too. *)
+   slices a small budget makes give them too. Past order 75, a dense matrix's
+   small blocks in slices of 1 and 7 sweeps give the bits of the library's
+   launches. *)
 let test_eig_slices dt =
   let b = metal () in
   let r = Random.State.make [| 7 |] in
@@ -294,7 +296,20 @@ let test_eig_slices dt =
         check_splits ~msg:"order 8" b ~k (Eig false)
           (of_values dt [| 8; 8 |] (dense 8))
       in
-      greater ~msg:"slices at the least budget" int ~than:1 most)
+      greater ~msg:"slices at the least budget" int ~than:1 most;
+      let n = 80 in
+      let x = of_values dt [| n; n |] (dense n) in
+      let want = results b (Eig false) x in
+      equal ~msg:"order 80 converges" int
+        (Array.length want.(0))
+        (numbers want.(0));
+      List.iter
+        (fun slice ->
+          let got = limited ~steps:slice (fun () -> results b (Eig false) x) in
+          same_results
+            ~msg:(Printf.sprintf "order %d, slices of %d" n slice)
+            want got)
+        [ 1; 7 ])
 
 (* G T G⁻¹ of order [n], T tridiagonal of ones (times 1 + i on complex [dt]) and
    G = diag 2^(s i): balancing scales it in passes that grow with [s], 1 at s =
