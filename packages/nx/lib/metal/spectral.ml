@@ -50,9 +50,10 @@ type limits = {
 (* eig's multishift QR: [ms_sweeps (⌈m/16⌉ + 10)] sweeps and [ms_shifts m (m +
    186)] shifts times their blocks' order, m = max(10, h); epochs of at most
    [epoch] windows, 0 for the library's choice, as its word passes it; an early
-   deflation's window Schur of [j] rows stopped after [window j²] bulge
-   positions; and a launch's allowance, [allowance] of the library's, 1. the
-   library's. *)
+   deflation's window Schur of [j] rows, and the Schur form of the [j] rows its
+   next shifts come from, stopped after [window j²] bulge positions; and a
+   launch's allowance, the share [allowance] of the library's, which 1. leaves
+   whole. *)
 and schur = {
   ms_sweeps : int;
   ms_shifts : int;
@@ -1599,15 +1600,20 @@ let ms_window c ~n =
   + (3 * ms_far c ~n ~terms:32)
 
 (* An early deflation on 32 rows: the window's Schur form to its cap of [window]
-   32² positions, at most 32² / 2 swaps, the window's Hessenberg form again,
-   then V on the rest. *)
+   32² positions and the sweep that passes it, at most 32² / 2 swaps, the
+   window's Hessenberg form again, V on the rest; then the next sweep's shifts:
+   the Schur form of the trailing 16 rows to its cap of [window] 16² positions
+   and the sweep that passes it, and their sort. *)
 let ms_aed c ~n =
-  let jw = 32 in
+  let jw = 32 and ns = 16 in
   let position = givens_links + (3 * barrier_links) + (6 * mac c.f) in
-  (c.lim.schur.window * jw * jw * position)
+  let schur j = ((c.lim.schur.window * j * j) + j) * position in
+  schur jw
   + (jw * jw / 2 * (givens_links + (6 * barrier_links)))
   + (jw * (tree_links + (6 * barrier_links) + (2 * jw * mac c.f)))
   + (3 * ms_far c ~n ~terms:jw)
+  + schur ns
+  + (ns * ns * barrier_links)
 
 (* A position of a double-shift sweep of a block of 75 rows or less: its
    reflector, the group's meetings, its rows and columns over H and Z's rows. *)

@@ -2425,11 +2425,14 @@ static inline void ms_aed(grp g, threadgroup float *sh, bool wantt, bool wantz,
    of them in wr and wi from [ks], which the early deflation's values
    begin: exceptional ones every MS_KEXSH-th iteration without
    deflation, else the deflation's, or the eigenvalues of the trailing
-   ns x ns block where too few are left. Returns the first shift; ns
-   becomes the shifts' even count. Thread 0 writes. */
+   ns x ns block where too few are left, its Schur form stopped after
+   [window] ns² positions as an early deflation's is, its rows not yet
+   converged then giving none. Returns the first shift; ns becomes the
+   shifts' even count. Thread 0 writes. */
 static inline int ms_shifts(grp g, int n, device float *h, device float *wr,
                             device float *wi, device float *sc, int ktop,
-                            int kbot, int ks, thread int &ns, int ndfl) {
+                            int kbot, int ks, thread int &ns, int ndfl,
+                            int window) {
   const int t = g.tid;
   barrier();
   if (ndfl % MS_KEXSH == 0) {
@@ -2458,7 +2461,7 @@ static inline int ms_shifts(grp g, int n, device float *h, device float *wr,
       st.phase = NX_SP_EIG_BEGIN, st.i = m - 1, st.l = 0, st.its = 0,
       st.kdefl = 0;
       lahqr(g, st, false, m, 0, m - 1, sc, wr + ks - 1, wi + ks - 1,
-            (device float *)nullptr, 30, 1 << 30);
+            (device float *)nullptr, 30, 1 << 30, window * m * m);
       ks += st.phase == NX_SP_EIG_FAILED ? st.i + 1 : 0;
       barrier();
       if (ks >= kbot) {
@@ -2526,7 +2529,8 @@ static inline int ms_shifts(grp g, int n, device float *h, device float *wr,
 
 static inline int ms_shifts(grp g, int n, device cf *h, device float *wr,
                             device float *wi, device cf *sc, int ktop,
-                            int kbot, int ks, thread int &ns, int ndfl) {
+                            int kbot, int ks, thread int &ns, int ndfl,
+                            int window) {
   const int t = g.tid;
   barrier();
   if (ndfl % MS_KEXSH == 0) {
@@ -2548,7 +2552,7 @@ static inline int ms_shifts(grp g, int n, device cf *h, device float *wr,
       st.phase = NX_SP_EIG_BEGIN, st.i = m - 1, st.l = 0, st.its = 0,
       st.kdefl = 0;
       lahqr(g, st, false, m, 0, m - 1, sc, wr + ks - 1, wi + ks - 1,
-            (device cf *)nullptr, 30, 1 << 30);
+            (device cf *)nullptr, 30, 1 << 30, window * m * m);
       ks += st.phase == NX_SP_EIG_FAILED ? st.i + 1 : 0;
       barrier();
       if (ks >= kbot) {
@@ -2619,7 +2623,7 @@ struct ms_allowance {
 /* One launch of the multishift QR on matrix [ws]'s H of rows [lo, hi]
    (from 0) past MS_NMIN, its state in the iteration's words. Each unit
    charges [al]: a window its shifts' share of [al.win], an early
-   deflation [al.aed], a double-shift sweep of a block of MS_NMIN rows or
+   deflation with the next sweep's shifts [al.aed], a double-shift sweep of a block of MS_NMIN rows or
    less [al.pos] a row of the block, a block's start [al.row] a row. The
    launch stops before a unit whose charge would pass [al.allow], at its
    caps and at a sweep's end, and runs its first unit whatever its
@@ -2769,7 +2773,8 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
                     kbot - ktop + 1 > metal::min(MS_NMIN, nwmax))) {
       ns = metal::min(metal::min(nsmax, MS_NSR), metal::max(2, kbot - ktop));
       ns -= ns % 2;
-      ks = ms_shifts(g, n, h, ws.wr, ws.wi, m.sc, ktop, kbot, ks, ns, ndfl);
+      ks = ms_shifts(g, n, h, ws.wr, ws.wi, m.sc, ktop, kbot, ks, ns, ndfl,
+                      window);
       if (ns >= 2 && ktop < kbot) {
         const ulong add = ulong(ns) * ulong(kbot - ktop + 1);
         if (sweeps >= lsw || shifts + add > ulong(lsh)) {

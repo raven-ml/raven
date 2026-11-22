@@ -3364,9 +3364,11 @@ enum {
    [itq] max(10, h) in all. The multishift QR takes at most
    [ms_sweeps] (⌈m/16⌉ + 10) sweeps and [ms_shifts] m (m + 186) shifts
    times their blocks' order, m = max(10, h), and stops an early
-   deflation's window Schur of j rows after [window] j² positions. A
+   deflation's window Schur of j rows, and the Schur form of the j rows
+   a sweep's shifts come from, after [window] j² positions. A
    launch of it spends at most [allow] links a matrix, charging [win] a
-   window of 16 shifts, [aed] an early deflation, [pos] a position of a
+   window of 16 shifts, [aed] an early deflation with the next sweep's
+   shifts, [pos] a position of a
    double-shift sweep of a block of 75 rows or less and [row] a row of
    such a block's start, and runs at most [epoch] windows' worth of 16
    shifts, [aeds] early deflations and [q] double-shift sweeps. finish
