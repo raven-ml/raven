@@ -1168,6 +1168,9 @@ type place =
   | Same  (** The values are x. *)
   | Positions  (** The positions are x, of int64. *)
   | Apart of int  (** The values from [g] elements after x's last. *)
+  | Beside of int
+      (** The values from [g] elements after x's last, unrounded: a sub-byte x's
+          last byte then holds their first elements. *)
   | Shifted of int  (** The values from [d] elements past x's first. *)
   | Over of int  (** x from [s] elements past the positions' first byte. *)
 
@@ -1187,6 +1190,7 @@ let pp_place ppf = function
   | Same -> Format.pp_print_string ppf "the values x"
   | Positions -> Format.pp_print_string ppf "the positions x"
   | Apart g -> Format.fprintf ppf "the values %d elements after x" g
+  | Beside g -> Format.fprintf ppf "the values %d elements after x, unrounded" g
   | Shifted d -> Format.fprintf ppf "the values %d elements past x's first" d
   | Over s -> Format.fprintf ppf "x %d elements past the positions' first" s
 
@@ -1248,6 +1252,9 @@ let overlap_gen =
         ( (if o_keep = o_n && o_dt = D.Any D.Int64 then 4 else 0),
           constant Positions );
         (1, map (fun g -> Apart g) (int_range 0 3));
+        ( (let (D.Any dt) = o_dt in
+           if D.bits dt < 8 then 1 else 0),
+          map (fun g -> Beside g) (int_range 0 3) );
         (3, map (fun d -> Shifted d) (int_range (1 - v) (x - 1)));
         ( 1,
           let (D.Any dt) = o_dt in
@@ -1313,6 +1320,7 @@ let law_overlaps o =
     | Apart g ->
         let ov = up (x_n + g) in
         (0, ov, 0, bytes (ov + v_n))
+    | Beside g -> (0, x_n + g, 0, bytes (x_n + g + v_n))
     | Shifted s ->
         let s = down s in
         let ox = Int.max 0 (-s) in
@@ -1331,7 +1339,7 @@ let law_overlaps o =
   let values =
     match o.place with
     | Same -> x
-    | Apart _ | Shifted _ -> A.v dt (at ov o.o_keep) b
+    | Apart _ | Beside _ | Shifted _ -> A.v dt (at ov o.o_keep) b
     | Positions | Over _ -> A.create d dt y
   in
   let positions =
@@ -1343,7 +1351,7 @@ let law_overlaps o =
   let shared =
     match o.place with
     | Same | Positions -> true
-    | Apart _ | Shifted _ ->
+    | Apart _ | Beside _ | Shifted _ ->
         meet (reach (A.layout x) bits) (reach (A.layout values) bits)
     | Over _ -> meet (reach (A.layout x) bits) (reach (A.layout positions) 64)
   in
@@ -1351,7 +1359,7 @@ let law_overlaps o =
   let identical =
     match o.place with
     | Same | Positions -> true
-    | Apart _ | Shifted _ -> L.equal (A.layout x) (A.layout values)
+    | Apart _ | Beside _ | Shifted _ -> L.equal (A.layout x) (A.layout values)
     | Over _ ->
         o.o_dt = D.Any D.Int64 && L.equal (A.layout x) (A.layout positions)
   in
@@ -1384,6 +1392,7 @@ let law_overlaps o =
   end;
   let apart = match o.place with Apart _ -> true | _ -> false in
   let shifted = match o.place with Shifted _ -> true | _ -> false in
+  let beside = match o.place with Beside _ -> true | _ -> false in
   let over = match o.place with Over _ -> true | _ -> false in
   let one_run = o.o_n <= cap o.o_dt in
   let kept = ran && shared in
@@ -1391,6 +1400,8 @@ let law_overlaps o =
   cover "the positions x" (o.place = Positions);
   cover "the values apart from x" apart;
   cover "the values over some of x, refused" (shifted && shared);
+  cover "the values in x's last byte, none of its elements, refused"
+    (beside && shared);
   cover "the positions over some of x, refused" (over && shared);
   cover "x shared, in a block" (kept && p = Block);
   cover "x shared, as one run" (kept && p = Merge && one_run);
@@ -1424,6 +1435,7 @@ let overlap_examples =
     ov ~keep:100 (Shifted 50) 5000;
     ov ~keep:5000 ~force:Radix (Shifted 50) 6000;
     ov (Apart 0) 100;
+    ov ~dt:(D.Any D.Int4) (Beside 0) 101;
     ov ~count:3 (Over 10) 100;
     ov ~dt:(D.Any D.Int4) ~count:2 Same 3000;
     ov ~dt:(D.Any D.Complex128) Same 1000;
