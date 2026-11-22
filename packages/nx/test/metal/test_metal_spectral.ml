@@ -1199,8 +1199,9 @@ let law_eig_orders b c =
   law_eig_spectrum b c
 
 (* An early deflation's window Schur stopped before any bulge position leaves
-   every window undeflatable, and the sweeps alone converge: eig's results still
-   meet their relations. *)
+   every window undeflatable, and the Schur form of the rows the shifts then
+   come from gives none, so each sweep takes the trailing 2 x 2 block's: the
+   sweeps alone converge, and eig's results still meet their relations. *)
 let test_eig_window dt =
   let b = metal () in
   b.around (fun () ->
