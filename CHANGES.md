@@ -4018,6 +4018,10 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `Nx_metal` sorts slices of more than 4096 elements, up to 2^31, by runs
+  sorted in a group and merges of pairs of runs, where the estimate is less
+  than the radix sort's: 2^24 float32 keys sort in 22 ms on the M1 Max,
+  from 27, and int64 keys in 26 ms, from 68.
 - On Windows, nx.cpu sizes its kernels' blocks to the caches the system
   reports, where it assumed fixed sizes.
 - `Nx.item` of a partial value inside a `Rune.jit` or another `Extent`
