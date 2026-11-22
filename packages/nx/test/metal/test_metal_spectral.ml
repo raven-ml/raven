@@ -103,6 +103,45 @@ let results b r x =
   | A.Done, ys -> Array.map bits ys
   | got, _ -> failf "the call answered %a" pp_answer got
 
+(* The results' bits of eig with [v] on [x], which nx.metal computes, and each
+   matrix's counts of the stops that ended its multishift QR's launches, of the
+   kinds [ends] names, through the planner's destination for tests. *)
+let ends =
+  [|
+    "its allowance";
+    "its epoch's windows";
+    "its early deflations' cap";
+    "a sweep's end";
+    "its double-shift sweeps' cap";
+    "the iteration's end";
+  |]
+
+let eig_ends (b : Support.backend) (A.Any x) =
+  let x = Support.on b x in
+  let shape = Iarray.to_array (L.shape (A.layout x)) in
+  let sw, sv = Result.get_ok (Nx_kernel.Shape.eigh shape) in
+  let make d s = A.Any (A.create b.device d (Iarray.of_array s)) in
+  let nb =
+    Array.fold_left ( * ) 1 (Array.sub shape 0 (Array.length shape - 2))
+  in
+  let counts =
+    A.create b.device D.Int32 (Iarray.of_array [| nb; Array.length ends |])
+  in
+  let written = [| make D.Complex64 sw; make D.Complex64 sv; A.Any counts |] in
+  let facts =
+    Nx_metal.Operands.v ~dsts:(Iarray.of_array written)
+      (Iarray.of_array [| Nx_kernel.Plain x |])
+  in
+  match Nx_metal.Spectral.eig ~gpu:(Nx_metal.gpu b.device) facts with
+  | Ok (Some p) ->
+      equal ~msg:"eig's answer" answer A.Done
+        (Nx_metal.call b.device ~written:(Iarray.of_array written)
+           ~read:(Iarray.of_array [| A.Any x |])
+           p);
+      ( Array.map bits (Array.sub written 0 2),
+        Array.map Int32.to_int (A.to_array (Support.host counts)) )
+  | Ok None | Error _ -> failf "eig planned no call"
+
 let numbers a =
   Array.fold_left (fun k x -> if Float.is_nan x then k else k + 1) 0 a
 
@@ -1244,9 +1283,10 @@ let cut_case =
 (* An epoch of any length and any allowance give the library's bits: a launch
    ends at its allowance, at its windows' and early deflations' caps and at a
    sweep's end, and no bit follows where. The named examples take every epoch on
-   a dense matrix of order 96 and a cyclic one with noise of order 130, and each
-   allowance with the library's epoch; each matrix's library bits are computed
-   once. *)
+   a dense matrix of order 96 and a cyclic one with noise of order 130, each
+   allowance with the library's epoch, and the least allowance on a matrix of
+   rank 8, whose early deflations deflate enough to skip their sweeps; each
+   matrix's library bits are computed once. *)
 let library_bits = Hashtbl.create 8
 
 let law_eig_cut (((~dt, ~cls, ~n, ~seed) as m), epoch, allowance) =
@@ -1267,7 +1307,10 @@ let law_eig_cut (((~dt, ~cls, ~n, ~seed) as m), epoch, allowance) =
             Hashtbl.replace library_bits m w;
             w
       in
-      let got = schur ?epoch ~allowance (fun () -> results b (Eig true) x) in
+      let got, counts = schur ?epoch ~allowance (fun () -> eig_ends b x) in
+      List.iter
+        (fun k -> cover ("a launch ended at " ^ ends.(k)) (counts.(k) > 0))
+        [ 0; 1; 2; 3 ];
       same_results
         ~msg:(Format.asprintf "%a" pp_cut (m, epoch, allowance))
         want got)
@@ -1280,7 +1323,8 @@ let cut_examples =
           let m = (~dt, ~cls, ~n, ~seed:23) in
           List.init (n / 16) (fun e -> (m, Some (e + 1), 1.))
           @ List.map (fun a -> (m, None, a)) allowances)
-        [ (Dense, 96); (Cyclic_noise, 130) ])
+        [ (Dense, 96); (Cyclic_noise, 130) ]
+      @ [ ((~dt, ~cls:Low_rank, ~n:96, ~seed:23), None, List.hd allowances) ])
     floats
 
 (* At each budget a launch is given, down to the first at which the call

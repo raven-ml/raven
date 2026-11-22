@@ -30,7 +30,11 @@ val svd : gpu:Plan.gpu -> Operands.t -> (Plan.t option, Nx_array.answer) result
 
 val eig : gpu:Plan.gpu -> Operands.t -> (Plan.t option, Nx_array.answer) result
 (** [eig ~gpu xs] plans {!Nx_kernel.S.eig}: [w], then [v] where the call stores
-    it. *)
+    it, then, for tests, an [int32] destination of [nb x 6] elements where [xs]
+    has one: each matrix's count of the multishift QR's launches that ended at
+    its allowance, at its epoch's windows, at its early deflations' cap, at a
+    sweep's end, at [bound_iterations]' [steps] double-shift sweeps, and at the
+    iteration's end. *)
 
 (**/**)
 

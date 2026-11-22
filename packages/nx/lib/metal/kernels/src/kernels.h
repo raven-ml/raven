@@ -3356,7 +3356,8 @@ enum {
 
 /* eig's steps: [a] the n x n matrices (row-major), [w] the eigenvalues
    (complex), [v] the vectors (complex), [ws] the workspace, [per] bytes
-   a matrix. [vectors] is 1 where Z is formed. Balancing: iso at most
+   a matrix; for tests, w's step writes [ends], where not null, the
+   NX_SP_END_* counts of each matrix's launches. [vectors] is 1 where Z is formed. Balancing: iso at most
    [q] isolations, of the columns where [from] is 1, of the rows where 0;
    rows at most [q] rows of at most [passes] passes. hd runs step [step] of the Hessenberg
    panel of columns [from, to); vcopy stages the reflectors of the
@@ -3407,6 +3408,7 @@ enum {
   NX_SP_EIG_STEP,
   NX_SP_EIG_FIRST,
   NX_SP_EIG_COUNT,
+  NX_SP_EIG_ENDS,
   NX_SP_EIG_WORDS,
 };
 
@@ -3414,7 +3416,9 @@ enum {
    active block's last row [i] and first [l], its sweeps and the sweeps
    since its last deflation; then balancing's: its phase, the rows
    [k, l] it has left, its scaling's row [i], pass and whether the pass
-   rescaled a row; then the Hessenberg steps' ticket. */
+   rescaled a row; then the Hessenberg steps' ticket; then the
+   multishift QR's, and the count of its launches that each stop
+   (NX_SP_END_*) ended. */
 enum {
   NX_SP_EIG_PHASE,
   NX_SP_EIG_I,
@@ -3441,7 +3445,21 @@ enum {
   NX_SP_EIG_MS_AEDS,
   NX_SP_EIG_MS_SHIFTED,
   NX_SP_EIG_MS_SHIFTED_HI,
-  NX_SP_EIG_STATE,
+  NX_SP_EIG_MS_ENDS,
+  NX_SP_EIG_STATE = NX_SP_EIG_MS_ENDS + 6,
+};
+
+/* The stops that end a launch of the multishift QR, which its words
+   count from NX_SP_EIG_MS_ENDS: the allowance, the epoch's windows, the
+   early deflations' cap, a sweep's end, the double-shift sweeps' cap
+   [q], and the iteration's end, converged or failed. */
+enum {
+  NX_SP_END_ALLOW,
+  NX_SP_END_WINDOWS,
+  NX_SP_END_AEDS,
+  NX_SP_END_SWEEP,
+  NX_SP_END_STEPS,
+  NX_SP_END_DONE,
 };
 
 /* The multishift QR's modes between launches: before an iteration's

@@ -1707,8 +1707,9 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
 (* w, and v where given, of the [nb] n x n matrices at [a]: one group a matrix,
    from the load to w; the QR iteration in slices of [q] sweeps, as many as the
    limit's 30 max(10, n) sweeps need, to order 75, and past it by the multishift
-   QR. *)
-let eig_run c ~a ~w ~v ~nb ~n =
+   QR; and where given, the counts of the stops that ended each matrix's
+   multishift launches into [ends]. *)
+let eig_run c ~a ~w ~v ~ends ~nb ~n =
   let f = c.f in
   let vectors = Option.is_some v in
   let per = eig_per f n in
@@ -1740,6 +1741,7 @@ let eig_run c ~a ~w ~v ~nb ~n =
      done);
   (let k = pick f K.(Sp_eig_w_f32, Sp_eig_w_c64) in
    let l = eig_words c k ~a:None ~w:(Some w) ~wsp ~n ~per ~vectors in
+   Option.iter (fun e -> address l K.sp_eig_ends e ~write:true) ends;
    eig_step c k l ~nb ~shared:0
      ~chain:(pass n ~ops:8 + (3 * barrier_links))
      ~bytes:(4 * n * 8));
@@ -1862,6 +1864,7 @@ let eig ~gpu (xs : O.t) =
   let x = xs.loads.(0) and w = xs.dsts.(0) in
   let nb = batch_of x and n, _ = dims x in
   let v = if Array.length xs.dsts > 1 then Some xs.dsts.(1) else None in
+  let ends = if Array.length xs.dsts > 2 then Some xs.dsts.(2) else None in
   if nb = 0 || n = 0 then Ok None
   else
     routine ~gpu x @@ fun c ->
@@ -1869,4 +1872,5 @@ let eig ~gpu (xs : O.t) =
       ~a:(source c x ~nb ~rows:n ~cols:n)
       ~w:(of_array c w)
       ~v:(Option.map (of_array c) v)
+      ~ends:(Option.map (of_array c) ends)
       ~nb ~n

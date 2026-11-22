@@ -28,7 +28,9 @@
      eig_vcopy   a Hessenberg panel's reflectors, for Z's block
                  reflector, the last panel first
      eig_qr      at most q QR sweeps, then the state saved
-     eig_w       w, and NaN for a matrix whose iteration failed
+     eig_w       w, and NaN for a matrix whose iteration failed; for
+                 tests, the counts of the stops that ended the
+                 multishift QR's launches
 
    No value depends on where a launch ends: a launch reads every value
    it needs from the workspace, and the sweeps' state is the loop's own.
@@ -219,6 +221,7 @@ static inline void eig_in(grp g, long gx, long ngx, threadgroup float *sh,
         ws.st[NX_SP_EIG_BAL] = NX_SP_BAL_START;
         ws.st[NX_SP_EIG_BK] = 0;
         ws.st[NX_SP_EIG_BL] = n - 1;
+        for (int k = NX_SP_EIG_MS_ENDS; k < NX_SP_EIG_STATE; k++) ws.st[k] = 0;
       }
     }
     barrier();
@@ -2629,7 +2632,8 @@ struct ms_allowance {
    caps and at a sweep's end, and runs its first unit whatever its
    charge. A small block's limit is [itq] max(10, k) sweeps on a block of
    order k. The limits: [lsw] sweeps, [lsw] + max(10, h) early deflations
-   and [lsh] shifts times their blocks' order. */
+   and [lsh] shifts times their blocks' order. The stop that ends the
+   launch is counted in the state's NX_SP_EIG_MS_ENDS words. */
 template <class T>
 static inline void ms_epoch(grp g, threadgroup float *sh,
                             thread const eig_ws<T> &ws, bool wantt, int n,
@@ -2669,12 +2673,15 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
   long sweeps = st[NX_SP_EIG_MS_SWEPT], done_aeds = st[NX_SP_EIG_MS_AEDS];
   ulong shifts = ulong(uint(st[NX_SP_EIG_MS_SHIFTED])) |
                  (ulong(uint(st[NX_SP_EIG_MS_SHIFTED_HI])) << 32);
-  int phase = s.phase, wins = 0, runs = 0, qleft = al.q;
+  int phase = s.phase, wins = 0, runs = 0, qleft = al.q, end = NX_SP_END_ALLOW;
   long spent = 0;
   for (;;) {
     if (mode == NX_SP_MS_SWEEP) {
       const long charge = (al.win * ns + MS_NSR - 1) / MS_NSR;
-      if (wins >= MS_NSR * al.epoch) break;
+      if (wins >= MS_NSR * al.epoch) {
+        end = NX_SP_END_WINDOWS;
+        break;
+      }
       if (spent > 0 && spent + charge > al.allow) break;
       spent += charge;
       T vt[MS_NSR / 2], va[MS_NSR / 2], vb[MS_NSR / 2];
@@ -2692,6 +2699,7 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
       if (incol > kbot - 2) {
         /* A sweep's end ends the launch. */
         mode = NX_SP_MS_ITER;
+        end = NX_SP_END_SWEEP;
         break;
       }
       continue;
@@ -2709,9 +2717,13 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
       spent += swept * sweep;
       if (s.phase == NX_SP_EIG_FAILED) {
         phase = NX_SP_EIG_FAILED;
+        end = NX_SP_END_DONE;
         break;
       }
-      if (s.phase != NX_SP_EIG_DONE) break;
+      if (s.phase != NX_SP_EIG_DONE) {
+        if (qleft == 0) end = NX_SP_END_STEPS;
+        break;
+      }
       mode = NX_SP_MS_ITER;
       kbot = ktop - 1;
       s.phase = NX_SP_EIG_RUN;
@@ -2719,6 +2731,7 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
     }
     if (kbot < ilo) {
       phase = NX_SP_EIG_DONE;
+      end = NX_SP_END_DONE;
       break;
     }
     barrier();
@@ -2735,11 +2748,15 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
       s.kdefl = 0;
       continue;
     }
-    if (runs == al.aeds) break;
+    if (runs == al.aeds) {
+      end = NX_SP_END_AEDS;
+      break;
+    }
     if (spent > 0 && spent + al.aed > al.allow) break;
     spent += al.aed;
     if (done_aeds >= lae) {
       phase = NX_SP_EIG_FAILED;
+      end = NX_SP_END_DONE;
       break;
     }
     const int nh = kbot - ktop + 1, nwupbd = metal::min(nh, nwmax);
@@ -2779,6 +2796,7 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
         const ulong add = ulong(ns) * ulong(kbot - ktop + 1);
         if (sweeps >= lsw || shifts + add > ulong(lsh)) {
           phase = NX_SP_EIG_FAILED;
+          end = NX_SP_END_DONE;
           break;
         }
         sweeps++;
@@ -2811,6 +2829,7 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
     st[NX_SP_EIG_MS_AEDS] = int(done_aeds);
     st[NX_SP_EIG_MS_SHIFTED] = int(uint(shifts));
     st[NX_SP_EIG_MS_SHIFTED_HI] = int(uint(shifts >> 32));
+    st[NX_SP_EIG_MS_ENDS + end]++;
   }
   barrier();
 }
@@ -2862,8 +2881,8 @@ static inline void eig_qr(grp g, long gx, long ngx, threadgroup float *sh,
    a matrix. */
 template <class T>
 static inline void eig_w(grp g, long gx, long ngx, device float *w,
-                         device uchar *wsp, int n, ulong per, long first,
-                         long count) {
+                         device int *ends, device uchar *wsp, int n,
+                         ulong per, long first, long count) {
   const int t = g.tid, nt = g.nthr;
   for (long b = first + gx; b < count; b += ngx) {
     const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
@@ -2884,6 +2903,9 @@ static inline void eig_w(grp g, long gx, long ngx, device float *w,
       w[2 * (ulong(b) * n + j)] = x;
       w[2 * (ulong(b) * n + j) + 1] = y;
     }
+    const int kinds = NX_SP_EIG_STATE - NX_SP_EIG_MS_ENDS;
+    for (int k = t; ends && k < kinds; k += nt)
+      ends[ulong(b) * kinds + k] = ws.st[NX_SP_EIG_MS_ENDS + k];
     barrier();
   }
 }
