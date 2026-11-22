@@ -179,8 +179,8 @@ external release_pop : int -> unit = "caml_rig_release_pop" [@@noalloc]
 external node_record : int -> released = "caml_rig_node_record" [@@noalloc]
 external released_any : int -> bool = "caml_rig_released_any" [@@noalloc]
 
-(* The bytes a list's tokens hold that its looks have not found live: those
-   of tokens made since the cycle end before its last look. *)
+(* The bytes a list's tokens hold that its looks have not found live: those of
+   tokens made since the cycle end before its last look. *)
 external release_unconfirmed : int -> int = "caml_rig_release_unconfirmed"
 [@@noalloc]
 
@@ -189,11 +189,10 @@ external release_unconfirmed : int -> int = "caml_rig_release_unconfirmed"
 external release_oldest : int -> int = "caml_rig_release_oldest" [@@noalloc]
 
 (* Completes a major cycle if a list's tokens made since a major cycle last
-   ended and not yet collected hold a multiple of the larger of a token's
-   bytes and the bound it paces by: the list, the bytes, the room and the
-   live bytes a marking found ([try_token]), and the multiple. Answers
-   whether it did. It may run the collector, so it is never
-   [[@@noalloc]]. *)
+   ended and not yet collected hold a multiple of the larger of a token's bytes
+   and the bound it paces by: the list, the bytes, the room and the live bytes a
+   marking found ([try_token]), and the multiple. Answers whether it did. It may
+   run the collector, so it is never [[@@noalloc]]. *)
 external release_complete : int -> int -> int -> int -> int -> bool
   = "caml_rig_release_complete"
 
@@ -2094,34 +2093,31 @@ type home = Token | Code of entry ref
 
 (* The ceiling
 
-   On several domains, OCaml 5.5 may complete far fewer major cycles than
-   the pace asks for: it starts marking only at a minor collection, which
-   domains that allocate little OCaml rarely run, and drops the work owed
-   beyond two cycles. On fudge, 16 domains each dropping a 32 MiB buffer a
-   call completed one cycle in 300 calls, with 200 GiB dropped. One domain
-   may too, where it holds below about a tenth of the program's heap, at
-   any size, such as a worker beside a main domain that holds a model: the
-   runtime sizes the work its buffers bring by its own heap, while a cycle
-   marks every domain's.
+   On several domains, OCaml 5.5 may complete far fewer major cycles than the
+   pace asks for: it starts marking only at a minor collection, which domains
+   that allocate little OCaml rarely run, and drops the work owed beyond two
+   cycles. On fudge, 16 domains each dropping a 32 MiB buffer a call completed
+   one cycle in 300 calls, with 200 GiB dropped. One domain may too, where it
+   holds below about a tenth of the program's heap, at any size, such as a
+   worker beside a main domain that holds a model: the runtime sizes the work
+   its buffers bring by its own heap, while a cycle marks every domain's.
 
-   So once a device's tokens made since a major cycle last ended and not
-   yet collected hold [ceiling_bounds] times the larger of a token's bytes
-   and an amount, the allocation completes a cycle first, which brings
-   every device's count back to zero. The amount is the token's bound over
-   live bytes a marking found, so that garbage waiting for a sweep under a
-   stall does not raise it. Tokens that die young leave the count at the
-   minor collection that returns them. Domains whose tokens are due at once
-   join the same cycle, and none waits for another's finalisers, which each
-   domain runs at its next poll.
+   So once a device's tokens made since a major cycle last ended and not yet
+   collected hold [ceiling_bounds] times the larger of a token's bytes and an
+   amount, the allocation completes a cycle first, which brings every device's
+   count back to zero. The amount is the token's bound over live bytes a marking
+   found, so that garbage waiting for a sweep under a stall does not raise it.
+   Tokens that die young leave the count at the minor collection that returns
+   them. Domains whose tokens are due at once join the same cycle, and none
+   waits for another's finalisers, which each domain runs at its next poll.
 
-   [ceiling_bounds] sits above what domains loading live buffers leave in
-   the count while cycles complete as the pace asks, as the amount trails
-   the load by three cycles: up to about 24 amounts for one domain at the
-   3.4 charges a cycle of a main domain, and 36 for two on one device,
-   where the program's heap and live buffers set the amount at about a
-   buffer's bytes. 50 is 2.1 and 1.4 times those. *)
+   [ceiling_bounds] sits above what domains loading live buffers leave in the
+   count while cycles complete as the pace asks, as the amount trails the load
+   by three cycles: up to about 24 amounts for one domain at the 3.4 charges a
+   cycle of a main domain, and 36 for two on one device, where the program's
+   heap and live buffers set the amount at about a buffer's bytes. 50 is 2.1 and
+   1.4 times those. *)
 let ceiling_bounds = 50
-
 let ceiling = Atomic.make ceiling_bounds
 let ceiling_count = Atomic.make 0
 
@@ -2131,44 +2127,40 @@ let set_ceiling k =
 
 let ceiling_cycles () = Atomic.get ceiling_count
 
-(* Completes a major cycle before a token of [n] bytes on the list [l]
-   paced with [room] and [live], if [l]'s tokens reach the ceiling. *)
+(* Completes a major cycle before a token of [n] bytes on the list [l] paced
+   with [room] and [live], if [l]'s tokens reach the ceiling. *)
 let complete l n room live =
   if release_complete l n room live (Atomic.get ceiling) then
     Atomic.incr ceiling_count
 
-(* The token of a try at [n] bytes of [d]'s memory of [kind], whose record
-   holds the entry the try takes, none yet. It paces the collector by the
-   [n] bytes, which a cached entry of the try's key has too, against the
-   budget the memory counts in. Memory the host's budget counts, a discrete
-   GPU's [Pinned] memory, is the host's: it takes the room the host's budget
-   has left beside the heap, and the live bytes host buffers pace by, so a
-   GPU nearly full of its own memory does not hold dropped pinned memory
-   back from collection. Memory the host shares, [Pinned] memory by its
-   kind and a device's own memory where its driver states the host
-   addresses all of it, takes [d]'s room and its live bytes: those it holds
-   outside its cache, less those of its tokens that its list's last look
-   did not find live ([release_unconfirmed]), as host buffers count theirs.
-   Counted as live, a cache of gigabytes would raise the pace's bound by a
-   share of them, and dropped results would wait for a cycle while fresh
-   ones are allocated. Dropped memory not yet collected would raise it by a
-   share of itself: garbage G, up to three bounds of r (heap + live + G),
-   could reach 3r / (1 - 3r) times the heap and live bytes, 7.3 at the
-   default ratio, where three bounds of r (heap + live) are 0.88. The
-   ceiling ([complete]) also leaves out the tokens of the cycle before
-   those, so that its amount counts only bytes a marking found live: under
-   a stall that cycle's garbage waits for a sweep, and counted, the garbage
-   the ceiling lets through would raise the ceiling with itself. Read
-   without the lock, the
-   difference may be off by what other domains allocate, cache or free
-   between the reads, which changes only how soon the collector runs;
-   the floor at 0 keeps the sign that says the host shares the memory. A
-   driver that
-   states nothing gives its device's memory a host address only for Polled
-   with a transport, which this paces as the device's own: the pace then
-   differs from the one the host address implies, which changes how soon
-   the collector runs, never a result. Raises [Lost] if [d]'s list is
-   closed, as it is once [d] has stopped. *)
+(* The token of a try at [n] bytes of [d]'s memory of [kind], whose record holds
+   the entry the try takes, none yet. It paces the collector by the [n] bytes,
+   which a cached entry of the try's key has too, against the budget the memory
+   counts in. Memory the host's budget counts, a discrete GPU's [Pinned] memory,
+   is the host's: it takes the room the host's budget has left beside the heap,
+   and the live bytes host buffers pace by, so a GPU nearly full of its own
+   memory does not hold dropped pinned memory back from collection. Memory the
+   host shares, [Pinned] memory by its kind and a device's own memory where its
+   driver states the host addresses all of it, takes [d]'s room and its live
+   bytes: those it holds outside its cache, less those of its tokens that its
+   list's last look did not find live ([release_unconfirmed]), as host buffers
+   count theirs. Counted as live, a cache of gigabytes would raise the pace's
+   bound by a share of them, and dropped results would wait for a cycle while
+   fresh ones are allocated. Dropped memory not yet collected would raise it by
+   a share of itself: garbage G, up to three bounds of r (heap + live + G),
+   could reach 3r / (1 - 3r) times the heap and live bytes, 7.3 at the default
+   ratio, where three bounds of r (heap + live) are 0.88. The ceiling
+   ([complete]) also leaves out the tokens of the cycle before those, so that
+   its amount counts only bytes a marking found live: under a stall that cycle's
+   garbage waits for a sweep, and counted, the garbage the ceiling lets through
+   would raise the ceiling with itself. Read without the lock, the difference
+   may be off by what other domains allocate, cache or free between the reads,
+   which changes only how soon the collector runs; the floor at 0 keeps the sign
+   that says the host shares the memory. A driver that states nothing gives its
+   device's memory a host address only for Polled with a transport, which this
+   paces as the device's own: the pace then differs from the one the host
+   address implies, which changes how soon the collector runs, never a result.
+   Raises [Lost] if [d]'s list is closed, as it is once [d] has stopped. *)
 let try_token d kind n r =
   let l = d.live in
   let room, live, confirmed =
@@ -2180,9 +2172,7 @@ let try_token d kind n r =
       if not shared then (room d, -1, -1)
       else
         let live = l.used - l.cached - release_unconfirmed l.release in
-        ( room d,
-          Int.max 0 live,
-          Int.max 0 (live - release_oldest l.release) )
+        (room d, Int.max 0 live, Int.max 0 (live - release_oldest l.release))
   in
   complete l.release n room confirmed;
   let t = token l.release (Memory r) n room live in

@@ -1607,27 +1607,24 @@ let test_paced_host_returns () =
     ~than:(before + (n / 2))
     (Rig.allocated Rig.host)
 
-(* The garbage law of memory the host shares, from two of rig.mli's
-   statements, on one domain, where the ceiling never completes a cycle:
-   dropped bytes that reach the bound bring one cycle's work,
-   and a dropped buffer returns with the sweep after the marking that finds
-   it. A share is the bound ([pace_bound]) over the bytes held live, or one
-   buffer where that is more, since a buffer brings at most one cycle.
-   Dropped buffers then hold at most three shares (the one charged toward
-   the next cycle, the one dropped while a cycle marks, which survives it,
-   and the one found and waiting for the next sweep) and two buffers more:
-   one collected after the last drain, and the one in the cache or being
-   made. Counted as live, dropped bytes would raise the bound by
-   [custom_major_ratio] / 150 of themselves, and garbage G would obey only
-   G <= 3r (heap + live + G): up to 7.3 times the heap and live bytes at the
-   default ratio, and without bound from twice it; the cases at twice the
-   ratio are the ones that tell such a pace from this one. Each case holds
-   live memory of eight floors, so that the bound is the share of the
-   program's memory, and drops buffers of a share of the bound over 24
-   bounds of churn, beside a heap of 0 or 2M words, at the ratio or twice
-   it. *)
+(* The garbage law of memory the host shares, from two of rig.mli's statements,
+   on one domain, where the ceiling never completes a cycle: dropped bytes that
+   reach the bound bring one cycle's work, and a dropped buffer returns with the
+   sweep after the marking that finds it. A share is the bound ([pace_bound])
+   over the bytes held live, or one buffer where that is more, since a buffer
+   brings at most one cycle. Dropped buffers then hold at most three shares (the
+   one charged toward the next cycle, the one dropped while a cycle marks, which
+   survives it, and the one found and waiting for the next sweep) and two
+   buffers more: one collected after the last drain, and the one in the cache or
+   being made. Counted as live, dropped bytes would raise the bound by
+   [custom_major_ratio] / 150 of themselves, and garbage G would obey only G <=
+   3r (heap + live + G): up to 7.3 times the heap and live bytes at the default
+   ratio, and without bound from twice it; the cases at twice the ratio are the
+   ones that tell such a pace from this one. Each case holds live memory of
+   eight floors, so that the bound is the share of the program's memory, and
+   drops buffers of a share of the bound over 24 bounds of churn, beside a heap
+   of 0 or 2M words, at the ratio or twice it. *)
 let garbage_device = lazy (Result.get_ok (Rig.software "memory:garbage"))
-
 let garbage_shares = [| 0.125; 0.5; 1.; 2. |]
 
 let garbage_cases =
@@ -1672,23 +1669,22 @@ let garbage_law (share, words, raised) =
   if raised then Gc.set { (Gc.get ()) with custom_major_ratio = 2 * was };
   let cycles = Rig.ceiling_cycles () in
   Fun.protect
-    ~finally:(fun () ->
-      Gc.set { (Gc.get ()) with custom_major_ratio = was })
+    ~finally:(fun () -> Gc.set { (Gc.get ()) with custom_major_ratio = was })
     (fun () -> garbage_churn d ~live share);
   equal ~msg:"cycles the ceiling completed on one domain" int cycles
     (Rig.ceiling_cycles ());
   ignore (Sys.opaque_identity heap)
 
-(* A software device's buffer below the bound that dies young costs an eighth
-   of its share of a major cycle, at any heap, as a host buffer does: it
-   starts in the minor heap, returns at a minor collection, and counts an
-   eighth of its bytes at birth. Over 24 bounds of churn, cycles stay within
-   an eighth of the bounds and the promotion of the buffer live at each
-   minor collection the churn brings. A buffer in the major heap from birth
-   would bring one cycle per bound, three times the law's count at an eighth
-   of the bound or less; the cases there tell the two paces apart. The
-   heaps are none and 16M words, whose share of the program's memory is past
-   the floor on any host whose last-level cache is under about 70 MiB. *)
+(* A software device's buffer below the bound that dies young costs an eighth of
+   its share of a major cycle, at any heap, as a host buffer does: it starts in
+   the minor heap, returns at a minor collection, and counts an eighth of its
+   bytes at birth. Over 24 bounds of churn, cycles stay within an eighth of the
+   bounds and the promotion of the buffer live at each minor collection the
+   churn brings. A buffer in the major heap from birth would bring one cycle per
+   bound, three times the law's count at an eighth of the bound or less; the
+   cases there tell the two paces apart. The heaps are none and 16M words, whose
+   share of the program's memory is past the floor on any host whose last-level
+   cache is under about 70 MiB. *)
 let young_shares = [| 1. /. 32.; 0.125; 0.5 |]
 
 let young_cases =
@@ -1725,20 +1721,19 @@ let young_law (share, words) =
       +. 2.)
     (Float.of_int cycles)
 
-(* The ceiling, from rig.mli's statement: once the buffers a device made
-   since a major cycle last ended that no collection has returned hold k
-   times the larger of an allocation's bytes and the pace's bound, the
-   allocation completes one, and dropped memory stays under three times the
-   sum of k such amounts and one allocation for each domain allocating on
-   the device. Each buffer is held across a minor collection, which promotes
-   it, and then dropped, so it waits for a major cycle. At k = 1 or 2 the
-   pace alone lets up to three bounds of them pass between cycles, so the
-   ceiling completes cycles in every case. With two domains, the second
-   drops young buffers and allocates OCaml between them, whose minor
-   collections can start a marking early in an interval, the case in which
-   a buffer waits three cycles. Each case holds live memory of eight floors,
-   as the garbage law's do, and drops buffers of a share of the bound over
-   24 bounds of churn on each domain. *)
+(* The ceiling, from rig.mli's statement: once the buffers a device made since a
+   major cycle last ended that no collection has returned hold k times the
+   larger of an allocation's bytes and the pace's bound, the allocation
+   completes one, and dropped memory stays under three times the sum of k such
+   amounts and one allocation for each domain allocating on the device. Each
+   buffer is held across a minor collection, which promotes it, and then
+   dropped, so it waits for a major cycle. At k = 1 or 2 the pace alone lets up
+   to three bounds of them pass between cycles, so the ceiling completes cycles
+   in every case. With two domains, the second drops young buffers and allocates
+   OCaml between them, whose minor collections can start a marking early in an
+   interval, the case in which a buffer waits three cycles. Each case holds live
+   memory of eight floors, as the garbage law's do, and drops buffers of a share
+   of the bound over 24 bounds of churn on each domain. *)
 let ceiling_device = lazy (Result.get_ok (Rig.software "memory:ceiling"))
 
 let ceiling_cases =
@@ -1750,16 +1745,16 @@ let ceiling_cases =
       triple (int_range 1 2) (int_range 1 2)
         (int_range 0 (Array.length garbage_shares - 1)))
 
-(* A buffer of [n] bytes on [d] that a minor collection promoted, and that
-   is unreachable once this returns: its address. *)
+(* A buffer of [n] bytes on [d] that a minor collection promoted, and that is
+   unreachable once this returns: its address. *)
 let[@inline never] dropped_promoted d n =
   let b = B.create d n in
   Gc.minor ();
   Support.at b
 
-(* [calls] buffers of [n] bytes dropped on [d], with OCaml allocated
-   between them, some of it kept for 64 buffers so that it reaches the
-   major heap: the minor collections it ran. *)
+(* [calls] buffers of [n] bytes dropped on [d], with OCaml allocated between
+   them, some of it kept for 64 buffers so that it reaches the major heap: the
+   minor collections it ran. *)
 let ocaml_churn d n calls =
   let minors = (Gc.quick_stat ()).minor_collections in
   let ring = Array.make 64 [||] in
@@ -1801,8 +1796,7 @@ let ceiling_law (k, domains, share) =
           ~msg:(Printf.sprintf "bytes dropped after %d buffers of %d" i n)
           float_exact
           ~than:
-            (3.
-            *. ((Float.of_int k *. amount) +. Float.of_int (domains * n)))
+            (3. *. ((Float.of_int k *. amount) +. Float.of_int (domains * n)))
           (Float.of_int (Rig.allocated d - live))
       done;
       let minors = Option.fold ~none:0 ~some:Domain.join other in
@@ -1811,10 +1805,10 @@ let ceiling_law (k, domains, share) =
         (Rig.ceiling_cycles () > cycles));
   ignore (Sys.opaque_identity held)
 
-(* A second domain drops buffers past the ceiling until a finaliser of its
-   own runs, which then blocks on a mutex this domain holds. This domain,
-   holding it, drops buffers past the ceiling too: each completes a cycle
-   and returns, though the other domain's finaliser cannot end. *)
+(* A second domain drops buffers past the ceiling until a finaliser of its own
+   runs, which then blocks on a mutex this domain holds. This domain, holding
+   it, drops buffers past the ceiling too: each completes a cycle and returns,
+   though the other domain's finaliser cannot end. *)
 let test_ceiling_finaliser () =
   let d = Result.get_ok (Rig.software "memory:ceiling-finaliser") in
   let n = 2 * int_of_float (pace_bound 0) in
@@ -2653,12 +2647,11 @@ let tests =
            cycle at any heap"
           ~count:6 young_cases young_law;
         prop
-          "a device's dropped buffers stay under three ceilings on one or \
-           two domains"
+          "a device's dropped buffers stay under three ceilings on one or two \
+           domains"
           ~count:64 ceiling_cases ceiling_law;
         test
-          "an allocation past the ceiling waits for no other domain's \
-           finaliser"
+          "an allocation past the ceiling waits for no other domain's finaliser"
           test_ceiling_finaliser;
         test
           "a software device's dropped buffers of many budgets never force a \

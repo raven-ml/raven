@@ -2969,16 +2969,16 @@ module Timer : sig
 end
 
 val set_ceiling : int -> unit
-(** [set_ceiling k] makes an allocation complete a major cycle once its
-    device's buffers made since a cycle last ended and not yet collected
-    hold [k] times the larger of its bytes and the pace's bound
-    ({!section-reclaim}), in place of 50, so that rig's tests reach the
-    ceiling on one domain. Raises [Invalid_argument] if [k < 1]. *)
+(** [set_ceiling k] makes an allocation complete a major cycle once its device's
+    buffers made since a cycle last ended and not yet collected hold [k] times
+    the larger of its bytes and the pace's bound ({!section-reclaim}), in place
+    of 50, so that rig's tests reach the ceiling on one domain. Raises
+    [Invalid_argument] if [k < 1]. *)
 
 val ceiling_cycles : unit -> int
-(** [ceiling_cycles ()] is the number of allocations that completed a
-    major cycle for the ceiling or joined one ({!section-reclaim}):
-    domains due at once join one cycle, and each counts. *)
+(** [ceiling_cycles ()] is the number of allocations that completed a major
+    cycle for the ceiling or joined one ({!section-reclaim}): domains due at
+    once join one cycle, and each counts. *)
 
 val time_pairs : t -> int
 (** [time_pairs d] is the number of [d]'s pairs of times that are taken: given
