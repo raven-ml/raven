@@ -9976,12 +9976,42 @@ let blocked_slices nc =
   let* nseed = int in
   constant { nc; nshape = [| before; terms; after |]; nbudget; nseed }
 
+(* Slices of 1, 3, 127, 128 or 129 terms, about a SIMD-group's 128 at 4 terms a
+   lane: many side by side whose results step by one, which a SIMD-group would
+   pack 128 / n to, or results that do not step by one, 32 slices or more
+   across. *)
+let lane_slices nc =
+  let open Gen in
+  let* terms = of_list [ 1; 3; 127; 128; 129 ] in
+  let* stepping = bool in
+  let* many =
+    if stepping then of_list [ 5; 64; 300 ] else of_list [ 32; 33; 64 ]
+  in
+  let before, after = if stepping then (many, 1) else (1, many) in
+  let* nbudget = of_list [ Plan.budget; 1e-4 ] in
+  let* nseed = int in
+  constant { nc; nshape = [| before; terms; after |]; nbudget; nseed }
+
+(* Slices about a SIMD-group's 128 terms, stepping or 33 across, and 300 slices
+   of 3 terms, which a run's draws can miss. *)
+let lane_examples =
+  [
+    { nc = 3; nshape = [| 5; 127; 1 |]; nbudget = Plan.budget; nseed = 7 };
+    { nc = 1; nshape = [| 1; 129; 33 |]; nbudget = 1e-4; nseed = 8 };
+    { nc = 2; nshape = [| 300; 3; 1 |]; nbudget = Plan.budget; nseed = 9 };
+  ]
+
 let net_scan =
   let open Gen in
   let* nc = int_range 0 (List.length net_cases - 1) in
   with_pp pp_net_scan
     (frequency
-       [ (2, tiled_slices nc); (1, short_slices nc); (2, blocked_slices nc) ])
+       [
+         (2, tiled_slices nc);
+         (1, short_slices nc);
+         (2, blocked_slices nc);
+         (2, lane_slices nc);
+       ])
 
 (* A host operand of [d]: floats in [-1, 1]; in a quarter of the draws, 1 to 3
    of them NaN, an infinity, -0 or a large magnitude, so that slices keep finite
@@ -10123,6 +10153,13 @@ let law_network_scan s =
   cover "a whole block b, 4 dividing b + 1" (terms / block >= 4);
   cover "a slice's blocks' chain in several launches" (chains > 1);
   cover "Moments" (c.r = Moments);
+  let about_lanes = terms >= 127 && terms <= 129 in
+  let stepping = s.nshape.(2) = 1 in
+  cover "slices of 127 to 129 terms, stepping" (about_lanes && stepping);
+  cover "slices of 127 to 129 terms, 32 or more across"
+    (about_lanes && s.nshape.(2) >= 32);
+  cover "64 or more slices of 1 or 3 terms, stepping"
+    (terms <= 3 && terms <> 2 && stepping && s.nshape.(0) >= 64);
   same_bits want got
 
 (* nx_metal.mli: a 1-D Logsumexp scan of 2^21 terms, past the old network's
@@ -21517,7 +21554,8 @@ let () =
                        nbudget = 1e-4;
                        nseed = 6;
                      };
-                   ])
+                   ]
+                 @ lane_examples)
                "a Logsumexp or Moments scan has nx.cpu's bits by its tiles"
                net_scan law_network_scan;
              test "a 1-D logcumsumexp of 2^21 terms has nx.cpu's bits"
