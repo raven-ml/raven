@@ -7392,8 +7392,8 @@ let test_estimates () =
     Logsumexp, 576 threads: 2^24 0.25 s, 2^28 3.99 s, 2^29 7.99 s
     Moments, 256 threads: 2^24 0.43 s, 2^28 6.80 s, 2^29 13.61 s
     Moments, 576 threads: 2^24 0.23 s, 2^28 3.67 s, 2^29 7.34 s
-    a sum of 0 float32 Exps, 4097x16380: 0.33 s
-    a sum of 1 float32 Exps, 33554432: 1.11 s
+    a sum of 0 float32 Exps, 4097x16380: 0.65 s
+    a sum of 1 float32 Exps, 33554432: 1.02 s
     a sum of 4 float32 Exps, 4097x3276: 5.27 s
     a sum of 4 complex64 Exps, 4097x3276: 1.26 s
     a sum of 2300 float32 Exps, 29165: 4.73 s
@@ -9724,6 +9724,7 @@ let to_float32 d =
 let split_cases =
   let f32 = D.Any D.Float32 and i4 = D.Any D.Int4 in
   let c64 = D.Any D.Complex64 and i32 = D.Any D.Int32 in
+  let u32 = D.Any D.Uint32 in
   let case ?(carried = false) what p r into = { what; p; r; into; carried } in
   Nx_kernel.
     [
@@ -9743,6 +9744,10 @@ let split_cases =
       case "an int4 sum into int4" (identity i4) (Monoid Sum) i4;
       case "an Arg of 4 float32 Exp-Logs" (exp_logs f32 4) (Arg Max) f32;
       case "an Arg of a complex64 Pow" (self_pow c64) (Arg Max) c64;
+      case "a uint32 sum of a Mul" (squares u32) (Monoid Sum) u32;
+      case "an Arg of int32" (identity i32) (Arg Min) i32;
+      case "an Arg of uint32" (identity u32) (Arg Max) u32;
+      case "an int32 maximum" (identity i32) (Monoid Max) i32;
     ]
 
 let split_class = class_in split_cases
@@ -9809,10 +9814,42 @@ let scan_launch (t : Plan.traced) =
   | Loop_scan_v4 | Loop_scan_v1 | Loop_scan_wide -> true
   | _ -> false
 
-let direct_launch (t : Plan.traced) = t.kernel = Loop_scan_direct
+let direct_launch (t : Plan.traced) =
+  match t.kernel with Loop_scan_direct | Loop_scan_cols -> true | _ -> false
+
+(* A direct scan launch's path: by columns, or stepping, staged or by shuffles
+   as its reduction at its carrier chains. *)
+let direct_path (t : Plan.traced) (r : Nx_kernel.reduction) carrier =
+  if t.kernel = Loop_scan_cols then "by columns"
+  else
+    match (r, carrier) with
+    | Monoid (Max | Min), _ -> "by shuffles"
+    | Monoid (Sum | Prod), D.Any (D.Int32 | D.Uint32) -> "by shuffles"
+    | (Monoid _ | Arg _ | Logsumexp | Moments), _ -> "staged"
+
+let direct_paths = [ "staged"; "by shuffles"; "by columns" ]
+
+(* A direct key's reduction class. *)
+let direct_class (r : Nx_kernel.reduction) =
+  match r with
+  | Monoid (Sum | Prod) -> "a Sum or Prod"
+  | Monoid (Max | Min) -> "a Max or Min"
+  | Arg _ | Logsumexp | Moments -> "an Arg"
+
+(* The classes each path takes. *)
+let path_classes =
+  [
+    ("staged", [ "a Sum or Prod"; "an Arg" ]);
+    ("by shuffles", [ "a Sum or Prod"; "a Max or Min" ]);
+    ("by columns", [ "a Sum or Prod"; "a Max or Min"; "an Arg" ]);
+  ]
 
 (* The word [i] of a launch's parameters. *)
 let word (t : Plan.traced) i = Int64.to_int (Bytes.get_int64_le t.words (8 * i))
+
+(* Whether a direct launch [t] starts past its chunks' first term: a chunk's
+   tiles in several launches. *)
+let direct_later (t : Plan.traced) = word t Nx_metal.Kernels.loop_segment > 0
 
 (* The threads a scan launch's chunk spreads its terms over, its header's
    NX_LOOP_GROUP. *)
@@ -9840,6 +9877,15 @@ let split_scan_examples =
       ("an Arg of a decoded bfloat16", [| 1; 4097; 1 |]);
       ("an int32 sum", [| 1; 99; 1 |]);
       ("an Arg of float32", [| 1; 4095; 1 |]);
+      ("an Arg of float32", [| 2; 300; 3 |]);
+      ("a float32 maximum", [| 2; 300; 3 |]);
+      ("a uint32 sum of a Mul", [| 1; 300; 1 |]);
+      ("a uint32 sum of a Mul", [| 2; 300; 3 |]);
+      ("an Arg of int32", [| 1; 300; 1 |]);
+      ("an Arg of int32", [| 2; 300; 3 |]);
+      ("an Arg of uint32", [| 1; 300; 1 |]);
+      ("an int32 maximum", [| 1; 300; 1 |]);
+      ("an int32 maximum", [| 2; 300; 3 |]);
     ]
   @ List.map
       (fun what ->
@@ -9854,6 +9900,12 @@ let split_scan_examples =
       {
         sc = split_class "a float32 maximum";
         sshape = [| 1; 20000; 1 |];
+        sbudget = pieces_budget;
+        sseed = 7;
+      };
+      {
+        sc = split_class "a sum of a float32 Exp";
+        sshape = [| 1; 20000; 3 |];
         sbudget = pieces_budget;
         sseed = 7;
       };
@@ -9920,9 +9972,9 @@ let law_split_scan s =
       0 launches
   in
   let arg = match c.r with Arg _ -> true | _ -> false in
-  let across t = word t Nx_metal.Kernels.scan_across = 1 in
   let direct = List.filter direct_launch launches in
-  let stepping = List.exists (fun t -> not (across t)) direct in
+  let cols t = t.Plan.kernel = Loop_scan_cols in
+  let stepping = List.exists (fun t -> not (cols t)) direct in
   cover "a chunk's chain in several launches" (count scan_launch > 1);
   cover "a group of a chunk's totals in several launches"
     (totals > (units + 3) / 4);
@@ -9940,8 +9992,32 @@ let law_split_scan s =
   cover "256 threads a chunk, stepping by one" (spread = 256 && s.sshape.(2) = 1);
   cover "an Arg spread past 16" (arg && spread > 16);
   cover "a direct chunk stepping by one" stepping;
-  cover "a direct chunk a lane" (List.exists across direct);
+  cover "a direct chunk by columns" (List.exists cols direct);
   cover "a direct chunk's tiles in several launches" (List.length direct > 1);
+  cover "a stepping direct chunk's tiles in several launches"
+    (List.exists (fun t -> direct_later t && not (cols t)) direct);
+  cover "a direct chunk's tiles by columns in several launches"
+    (List.exists (fun t -> direct_later t && cols t) direct);
+  (* nx_metal.mli: every key's bits, by path, carrier and reduction. *)
+  let paths = List.map (fun t -> direct_path t c.r carrier) direct in
+  List.iter
+    (fun path ->
+      List.iter
+        (fun (D.Any d as dt) ->
+          cover
+            (Format.asprintf "a direct key %s at %a" path D.pp d)
+            (List.mem path paths && carrier = dt))
+        [ D.Any D.Float32; D.Any D.Int32; D.Any D.Uint32 ])
+    direct_paths;
+  List.iter
+    (fun (path, classes) ->
+      List.iter
+        (fun cl ->
+          cover
+            (Printf.sprintf "a direct key %s of %s" path cl)
+            (List.mem path paths && direct_class c.r = cl))
+        classes)
+    path_classes;
   cover "a direct group of one chunk" (stepping && units mod 8 = 1);
   cover "a direct group of 8 chunks" (stepping && units >= 8);
   cover "a direct chunk's last quad short of 4"
@@ -10365,12 +10441,12 @@ let law_chain_scan k =
     (match k.kcarry with Some v -> Float.abs v = infinity | None -> false);
   cover "results stepping by one" (shape.(2) = 1);
   cover "past one chunk a slice" (shape.(1) > 4096);
-  (* Which of loop_scan_direct's paths the special values meet: a float Sum's or
+  (* Which of the direct scans' paths the special values meet: a float Sum's or
      Prod's and an Arg's chain staged in order, a Max's or Min's by shuffles, or
-     a chunk a lane; a NaN term fails the plain combines' vote. *)
+     a chunk by columns; a NaN term fails the plain combines' vote. *)
   let direct = List.filter direct_launch launches in
-  let across t = word t Nx_metal.Kernels.scan_across = 1 in
-  let stepping = List.exists (fun t -> not (across t)) direct in
+  let cols t = t.Plan.kernel = Loop_scan_cols in
+  let stepping = List.exists (fun t -> not (cols t)) direct in
   let shuffled, arg =
     match c.r with
     | Monoid (Max | Min) -> (true, false)
@@ -10386,8 +10462,8 @@ let law_chain_scan k =
     (stepping && shuffled && nan_term);
   cover "both zeros in a direct chunk's shuffled chain"
     (stepping && shuffled && signed_zero true && signed_zero false);
-  cover "a NaN term in a direct chunk a lane"
-    (List.exists across direct && nan_term);
+  cover "a NaN term in a direct chunk by columns"
+    (List.exists cols direct && nan_term);
   same_bits want got
 
 (* A Logsumexp or Moments scan on the GPU: class [nc] of [net_cases], along axis
@@ -21867,8 +21943,22 @@ let admitted k key =
     let mixed = has Kn.key_c64 && has Kn.key_i64 in
     not (mixed || (has Kn.key_slow && either && not map))
 
+let direct_kernel (k : Kn.t) =
+  match k with Loop_scan_direct | Loop_scan_cols -> true | _ -> false
+
+(* The keys of [ks] that [all] lacks: a direct scan's, those of its class
+   (Loop.scan_class). *)
+let unlisted all ks =
+  List.concat_map
+    (fun (k, cs) ->
+      let listed =
+        if direct_kernel k then Nx_metal.Loop.scan_class k cs else [ (k, cs) ]
+      in
+      List.filter (fun key -> not (List.mem key all)) listed)
+    ks
+
 let law_keys case =
-  let classes = ref [] and quads = ref [] in
+  let classes = ref [] and quads = ref [] and directs = ref false in
   let all = Nx_metal.Loop.keys () in
   let check = function
     | Error _ | Ok None -> ()
@@ -21887,12 +21977,14 @@ let law_keys case =
                   (Plan.label l.kernel want)
             end)
           (Plan.unroll plan.runs);
-        let unlisted = List.filter (fun k -> not (List.mem k all)) in
+        let ks = launched r in
+        if List.exists (fun (k, _) -> direct_kernel k) ks then directs := true;
         equal ~msg:"launched keys Loop.keys lacks" (list string) []
-          (labels (unlisted (launched r)))
+          (labels (unlisted all ks))
   in
   List.iter (fun plan -> check (plan plain_gpu)) (key_plans case);
   let has c = List.mem c !classes in
+  cover "a direct scan's key" !directs;
   cover "a costly float32 kind" (has Kn.key_slow);
   cover "a complex64 binary kind" (has Kn.key_c64);
   cover "a complex64 unary kind" (has Kn.key_c64s);
@@ -21901,6 +21993,79 @@ let law_keys case =
   cover "a scan's generic fold" (has Kn.key_generic);
   cover "a map's key of quads" (List.mem 1 !quads);
   cover "a map's key of interleaved elements" (List.mem 0 !quads)
+
+(* nx_metal.mli: a direct scan's term is one op of at most three loads, so that
+   its key's class is listed; a term of one more op or a fourth load runs on the
+   tape. *)
+let cap_cases =
+  let f32 = D.Any D.Float32 and b = D.Any D.Bool and bf = D.Any D.Bfloat16 in
+  let ins l = Iarray.of_list l and nodes l = Iarray.of_list l in
+  let out k = Iarray.of_list [ k ] in
+  P.
+    [
+      ( "a Where of three loads",
+        true,
+        v
+          ~ins:(ins [ b; f32; f32 ])
+          (nodes [ In 0; In 1; In 2; Op3 (Where, 0, 1, 2) ])
+          ~outs:(out 3) );
+      ( "a Where of a truth and two bfloat16 decodes",
+        true,
+        v
+          ~ins:(ins [ b; bf; bf ])
+          (nodes
+             [
+               In 0;
+               In 1;
+               In 2;
+               Op1 (Cast, f32, 1);
+               Op1 (Cast, f32, 2);
+               Op3 (Where, 0, 3, 4);
+             ])
+          ~outs:(out 5) );
+      ( "a Where of three loads, negated",
+        false,
+        v
+          ~ins:(ins [ b; f32; f32 ])
+          (nodes
+             [ In 0; In 1; In 2; Op3 (Where, 0, 1, 2); Op1 (Unary Neg, f32, 3) ])
+          ~outs:(out 4) );
+      ( "a Where of three loads plus a fourth",
+        false,
+        v
+          ~ins:(ins [ b; f32; f32; f32 ])
+          (nodes
+             [
+               In 0;
+               In 1;
+               In 2;
+               In 3;
+               Op3 (Where, 0, 1, 2);
+               Op2 (Binary Add, 4, 3);
+             ])
+          ~outs:(out 5) );
+    ]
+
+let test_scan_cap (_, direct, p) =
+  let shape = [| 2; 300 |] in
+  let loads =
+    Iarray.map
+      (fun (D.Any d) ->
+        Nx_kernel.Plain (A.create Rig.host d (Iarray.of_array shape)))
+      p.P.ins
+  in
+  let dsts =
+    Iarray.of_list
+      [ A.Any (A.create Rig.host D.Float32 (Iarray.of_array shape)) ]
+  in
+  let r =
+    loop_scan ~gpu:plain_gpu p ~axis:1 (Nx_kernel.Monoid Sum, 0) ~dsts loads
+  in
+  let ks = launched r in
+  equal ~msg:"runs a direct kernel" bool direct
+    (List.exists (fun (k, _) -> direct_kernel k) ks);
+  equal ~msg:"launched keys Loop.keys lacks" (list string) []
+    (labels (unlisted (Nx_metal.Loop.keys ()) ks))
 
 (* nx_metal.mli: a map of 4 elements a thread outside tiles runs the pipeline of
    its key, of quads or of interleaved elements, and gives the bits of its nodes
@@ -23556,6 +23721,11 @@ let () =
                "an interpreter's key holds the classes of its tape's kinds and \
                 its scan's chain, and no other, and Loop.keys lists it"
                Kernels_cases.split_cases law_keys;
+             cases
+               ~id:(fun (what, _, _) -> what)
+               "a direct scan's term is one op of at most three loads, else \
+                the tape's"
+               cap_cases test_scan_cap;
              prop ~count:200
                "a map of quads or interleaved elements runs its key and gives \
                 its nodes' bits"

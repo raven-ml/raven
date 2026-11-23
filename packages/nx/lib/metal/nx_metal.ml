@@ -142,14 +142,14 @@ let func dv k = func_of dv.image dv.funcs k
 
    A specialised kernel's pipeline ({!Plan.specialised}) is made for its key,
    its function and its function constants' values: an image of its family's
-   metallib, the FFT's steps' or an interpreters', behind a header of those
-   values (rig_metal.mli, Specialised metallibs), the bytes "RMSC", their count
-   and each value, 32-bit little-endian words. A device keeps the functions of
-   the [kept_keys] keys made last; one it dropped is made again, from Metal's
-   cache where it holds it. A call starts the pipelines of the keys it launches
-   that the device does not keep together, so that Metal makes them
-   concurrently, then waits for each: a call of the FFT's steps as it submits
-   ({!funcs}), a loop's call as it plans ({!keyed_plan}). *)
+   metallib, the FFT's steps', the direct scans' or an interpreters', behind a
+   header of those values (rig_metal.mli, Specialised metallibs), the bytes
+   "RMSC", their count and each value, 32-bit little-endian words. A device
+   keeps the functions of the [kept_keys] keys made last; one it dropped is made
+   again, from Metal's cache where it holds it. A call starts the pipelines of
+   the keys it launches that the device does not keep together, so that Metal
+   makes them concurrently, then waits for each: a call of the FFT's steps as it
+   submits ({!funcs}), a loop's call as it plans ({!keyed_plan}). *)
 let kept_keys = 256
 
 (* The keys a device keeps, [kept_keys] but in tests. *)
@@ -173,6 +173,7 @@ let header constants =
 let keyed_metallib k =
   let f = Kernels.family k in
   if f = Kernels.family_fft_steps then Fft_metallib.metallib
+  else if f = Kernels.family_scan_steps then Scan_metallib.metallib
   else if f = Kernels.family_tape_map then Loop_map_metallib.metallib
   else if f = Kernels.family_tape_reduce then Loop_reduce_metallib.metallib
   else if f = Kernels.family_tape_scan then Loop_scan_metallib.metallib

@@ -63,7 +63,8 @@ val scan :
 
 val keys : unit -> (Kernels.t * int array) list
 (** [keys ()] is each key a plan may launch, by kernel in {!Kernels.all}'s
-    order, then by its constants' values. *)
+    order, then by its constants' values. A direct scan's keys are listed by
+    class ({!scan_class}). *)
 
 val bound_direct : bool -> unit
 (** [bound_direct b] is nx_metal.mli's [bound_direct]. *)
@@ -128,10 +129,18 @@ val emit : ?score:int -> Plan.builder -> temps -> (int * int array) array
 
 (**/**)
 
+val scan_class : Kernels.t -> int array -> (Kernels.t * int array) list
+(** [scan_class k key] is the keys of the class of a direct scan's [key] of
+    kernel [k], {!Kernels.loop_scan_direct} or {!Kernels.loop_scan_cols}: its
+    form's op and count and its reduction, each operand taken by the costliest
+    decodes, float16's and bfloat16's. Each key of a class builds as long as its
+    keys at most, which {!keys} lists. *)
+
 (** A launch's mode: a map of the tape or of a direct form; a cast by the named
     kernel; a reduction of the tape, a direct one, a direct [Logsumexp]'s or
     [Moments]' second pass, or a row's; the merge of a reduction's states; a
-    scan; a scan's carries; a network. *)
+    scan of the tape, or of a direct form stepping or not; a scan's carries; a
+    network. *)
 type mode =
   | Map
   | Direct
@@ -143,6 +152,7 @@ type mode =
   | Merge
   | Scan
   | Scan_direct
+  | Scan_cols
   | Carries
   | Network
 

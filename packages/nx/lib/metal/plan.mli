@@ -518,7 +518,8 @@ val most_groups : int
 val specialised : Kernels.t -> bool
 (** [specialised k] is [true] iff [k]'s function takes function constants, so
     that its pipeline is made for a key: an FFT's specialised step
-    ({!Kernels.family_fft_steps}) and a loop kernel that runs a tape (a family
+    ({!Kernels.family_fft_steps}), a direct scan's
+    ({!Kernels.family_scan_steps}) and a loop kernel that runs a tape (a family
     [Kernels.family_tape_]). *)
 
 val launch :

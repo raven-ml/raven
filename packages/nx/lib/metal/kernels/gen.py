@@ -24,11 +24,12 @@ below forbid, reading each unit's IR:
   differ from its row of kernels.h, or whose
   [[max_total_threads_per_threadgroup(n)]], where it states one, differs
   from its row's threads, or a kernel the table lacks or a row the
-  metallib lacks: the steps' metallib holds the rows of
-  NX_FAMILY_FFT_STEPS, each interpreters' metallib the rows of its
-  NX_FAMILY_TAPE_ family, the library every other. A kernel that states
-  no bound lets its registers set its pipeline's limit, which the host
-  reads and checks against its row's threads.
+  metallib lacks: each steps' metallib holds the rows of its family,
+  NX_FAMILY_FFT_STEPS's or NX_FAMILY_SCAN_STEPS's, each interpreters'
+  metallib the rows of its NX_FAMILY_TAPE_ family, the library every
+  other. A kernel that states no bound lets its registers set its
+  pipeline's limit, which the host reads and checks against its row's
+  threads.
 
 It prints each kernel's bytes in the metallib, its function's module, and
 each metallib's total.
@@ -175,6 +176,7 @@ METALLIBS = [
         "lib/metal/kernels/src/tape.h",
         "lib/metal/kernels/src/fold.h",
         "lib/metal/kernels/src/values.h",
+        "lib/metal/kernels/src/direct.h",
         "lib/metal/kernels/src/copy.metal",
         "lib/metal/kernels/src/loop.metal",
         "lib/metal/kernels/src/direct.metal",
@@ -208,6 +210,23 @@ METALLIBS = [
         "lib/metal/kernels/src/fft.h",
         "lib/metal/kernels/src/fft_steps.metal",
     ], STEPS_FAMILY),
+    ("lib/metal/kernels/scan_steps.metallib", [
+        "lib/metal/kernels/src/scan_steps.metal",
+    ], [
+        "lib/metal/kernels/gen.py",
+        "lib/metal/kernels/src/kernels.h",
+        "lib/metal/kernels/src/device.h",
+        "lib/metal/kernels/src/tape.h",
+        "lib/metal/kernels/src/fold.h",
+        "lib/metal/kernels/src/values.h",
+        "lib/metal/kernels/src/direct.h",
+        "lib/metal/kernels/src/scan_steps.metal",
+        "lib/kernel/nx_kernel.h",
+        "lib/kernel/nx_kinds.h",
+        "lib/kernel/nx_kinds_real.h",
+        "lib/kernel/nx_kinds_complex.h",
+        "lib/array/nx_dtype.h",
+    ], "NX_FAMILY_SCAN_STEPS"),
     *[(f"lib/metal/kernels/loop_{mode}.metallib",
        [f"lib/metal/kernels/src/loop_{mode}.metal"],
        TAPE_SOURCES + [f"lib/metal/kernels/src/loop_{mode}.metal"], family)

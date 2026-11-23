@@ -1540,6 +1540,7 @@ type mode =
   | Merge
   | Scan
   | Scan_direct
+  | Scan_cols
   | Carries
   | Network
 
@@ -1613,7 +1614,7 @@ let tape_kernel mode ~wide v =
       pick ~v4:K.Loop_network_v4 ~v1:K.Loop_network_v1
         ~wide_k:K.Loop_network_wide ~wide v
   | Map | Direct | Cast _ | Reduce_direct | Reduce_centered | Reduce_row _
-  | Merge | Scan_direct | Carries ->
+  | Merge | Scan_direct | Scan_cols | Carries ->
       invalid_arg "Loop: no tape kernel of this mode"
 
 let kernel_of mode h =
@@ -1635,7 +1636,7 @@ let kernel_of mode h =
   in
   match mode with
   | Map | Cast _ | Reduce | Reduce_direct | Reduce_centered | Reduce_row _
-  | Merge | Scan | Scan_direct | Carries | Network
+  | Merge | Scan | Scan_direct | Scan_cols | Carries | Network
     when b32 || b16 || b8 ->
       invalid_arg
         "Loop: no kernel of 32-, 16- or 8-bit lanes but a direct map's"
@@ -1705,6 +1706,7 @@ let kernel_of mode h =
   | Reduce_centered -> K.Loop_reduce_centered
   | Reduce_row k -> k
   | Scan_direct -> K.Loop_scan_direct
+  | Scan_cols -> K.Loop_scan_cols
   | Merge -> K.Loop_merge
   | Carries -> K.Loop_carries
 
@@ -1809,7 +1811,9 @@ let key_at ?(bits = 32) ?column ~quads mode ~v ~ct (t : tape) =
           k
       end
   | Reduce_centered -> tape_key t (if bits = 32 then 0 else bit K.key_bits16)
-  | Direct | Cast _ | Reduce_row _ | Merge | Scan_direct | Carries -> [||]
+  | Direct | Cast _ | Reduce_row _ | Merge | Scan_direct | Scan_cols | Carries
+    ->
+      [||]
 
 (* [key_at] of the launch of header [h]. *)
 let key ?bits ?column mode h t =
@@ -1865,6 +1869,7 @@ let key_sets k =
         [ 0; bit K.key_int; bit K.key_uint ]
         [ 0; bit K.key_bits16; bit K.key_bits8 ]
   | Loop_reduce_centered -> [ 0; bit K.key_bits16 ]
+  | Loop_scan_direct | Loop_scan_cols -> [] (* {!scan_keys} *)
   | k ->
       if Plan.specialised k && K.family k <> K.family_fft_steps then
         invalid_arg ("Loop.keys: no keys of " ^ K.name k);
@@ -1892,13 +1897,6 @@ let column_keys k =
             rows)
         (key_sets k)
   | _ -> []
-
-let keys () =
-  Array.to_list K.all
-  |> List.concat_map (fun k ->
-      List.map
-        (fun cs -> (k, cs))
-        (List.sort_uniq compare (List.map key_of (key_sets k) @ column_keys k)))
 
 (* The launches of [mode] over groups [first] to [total] - 1, [step] at a time
    at least and at most [most], each of [cost n] for its [n] groups and [tickets
@@ -2702,7 +2700,8 @@ let resolved ~quads gpu mode ~wide ~padded ~ct v t =
       match mode with
       | Map -> map_kernel ~wide ~padded v
       | Reduce | Scan | Network | Direct | Cast _ | Reduce_direct
-      | Reduce_centered | Reduce_row _ | Merge | Scan_direct | Carries ->
+      | Reduce_centered | Reduce_row _ | Merge | Scan_direct | Scan_cols
+      | Carries ->
           tape_kernel mode ~wide v
     in
     if refused gpu kernel (key_at ~quads mode ~v ~ct t) then 1 else v
@@ -4375,20 +4374,21 @@ let scan_launches ~gpu (p : P.t) w ops outs ~k ~carrier ~rk ~units ~terms
 
 (* Direct scans
 
-   A Monoid's or Arg's scan takes loop_scan_direct (direct.metal) where its
-   term's tape is a direct form ({!Form.of_scan}), its carrier a word, float32,
-   int32 or uint32, its first output of the carrier and an Arg's second of
-   int64, its operands plain, its indices 32-bit and its axis the walk's last.
-   The kernel computes each term by the tape's own functions and chains each
-   chunk in order from scan_mode's start state by fold's combines, or by
-   combines associative bit for bit, so the choice reads the tape's words and
-   the operands' layouts alone, and changes no bit. *)
+   A Monoid's or Arg's scan takes loop_scan_direct or loop_scan_cols
+   (scan_steps.metal), specialised by its key, where its term's tape is a direct
+   form ({!Form.of_scan}), its carrier a word, float32, int32 or uint32, its
+   first output of the carrier and an Arg's second of int64, its operands plain,
+   its indices 32-bit and its axis the walk's last. The kernel computes each
+   term by the tape's own functions and chains each chunk in order from
+   scan_mode's start state by fold's combines, or by combines associative bit
+   for bit, so the choice reads the tape's words and the operands' layouts
+   alone, and changes no bit. *)
 
 let word_carrier c = c = float32 || c = D.Any D.Int32 || c = D.Any D.Uint32
 
-(* The form of output [k]'s term over the walk [w], and its tape, where
-   loop_scan_direct takes the scan. *)
-let direct_term ~wide (p : P.t) w ops (outs : operand array) ~k ~carrier
+(* The form of output [k]'s term over the walk [w], and its tape, where a direct
+   scan's kernel can take the scan. *)
+let term_form ~wide (p : P.t) w ops (outs : operand array) ~k ~carrier
     ~(r : Nx_kernel.reduction) =
   let plain (o : operand) =
     match o.access with Strided _ -> true | Pad _ -> false
@@ -4397,8 +4397,7 @@ let direct_term ~wide (p : P.t) w ops (outs : operand array) ~k ~carrier
     match r with Arg _ -> true | Monoid _ | Logsumexp | Moments -> false
   in
   if
-    (not (Atomic.get direct))
-    || wide
+    wide
     || (not (word_carrier carrier))
     || Array.length w.ext - w.kept <> 1
     || (not (Array.for_all plain ops))
@@ -4416,6 +4415,11 @@ let direct_term ~wide (p : P.t) w ops (outs : operand array) ~k ~carrier
     | () ->
         if not (lean_loop ~wide t ops) then None
         else Option.map (fun form -> (form, t)) (Form.of_scan t ~term:f.term)
+
+(* {!term_form}, where the direct kernels are bound ({!bound_direct}). *)
+let direct_term ~wide p w ops outs ~k ~carrier ~r =
+  if Atomic.get direct then term_form ~wide p w ops outs ~k ~carrier ~r
+  else None
 
 (* A direct scan's bytes a term of [o]: its element's where neighbouring lanes
    read neighbouring elements, along axis [a] of the walk, else a line, as a
@@ -4446,14 +4450,254 @@ let term_cost (t : tape) =
    lanes (nx_metal.mli, Time). *)
 let link_ops = int_of_float (Plan.op_rate /. Plan.lane_rate)
 
-(* The launches of a direct scan of output [k] of [p] by its [form] and term
-   tape [t], over [units] chunks of [slices] slices of [terms]: a group takes
-   NX_SCAN_CHUNKS chunks where the results step by one along slices of a tile or
-   more ([stepping]), else NX_SCAN_THREADS, a lane a chunk. A chunk's tiles in
+(* The kernel of a direct scan: loop_scan_direct where the results step by one
+   along slices of a tile or more ([stepping]), else loop_scan_cols. *)
+let direct_kernel ~stepping =
+  if stepping then K.Loop_scan_direct else K.Loop_scan_cols
+
+(* The reduction word of a direct scan by [rk] of [carrier]. *)
+let scan_reduction ~rk ~carrier =
+  reduction_word ~rk ~ct:(compute carrier) ~carrier ~fin:K.loop_put
+
+(* The key of a direct scan by [form] over [ops], by [rk] of [carrier]: the
+   form, the reduction word and the form's operands' dtypes, past the tape's
+   keys, which are 0. *)
+let scan_key ops form ~rk ~carrier =
+  let key = Array.make K.scan_fc_count 0 in
+  key.(K.scan_fc_form) <- form;
+  key.(K.scan_fc_reduction) <- scan_reduction ~rk ~carrier;
+  for j = 0 to form_count form - 1 do
+    key.(K.scan_fc_dtypes + j) <- code ops.(form_load form j).dtype
+  done;
+  key
+
+(* Scan keys
+
+   A direct scan's keys are too many to list: a form's op, each operand's load
+   and how it takes it, three dtypes. A key's build is bounded by its class's:
+   its kernel, its form's op of at most three operands and its reduction, each
+   operand load j decoded from float16, the costliest way to take an element by
+   applegpu_g13s code. Decoding bfloat16 costs within 5% of it, so a class lists
+   both. The ops are the planner's: those {!term_form} takes of every one-node
+   program over a lean dtype. *)
+
+let costliest =
+  [ (K.direct_f16, D.code D.Float16); (K.direct_bf16, D.code D.Bfloat16) ]
+
+(* The keys of the class of [kernel]'s scans by the op [op] of [n] operands and
+   the reduction word [reduction]. *)
+let class_keys kernel ~op ~n ~reduction =
+  List.map
+    (fun (how, dt) ->
+      let key = Array.make K.scan_fc_count 0 in
+      let args = ref 0 in
+      for j = 0 to n - 1 do
+        args := !args lor (Form.loaded j how lsl (4 * j));
+        key.(K.scan_fc_dtypes + j) <- dt
+      done;
+      key.(K.scan_fc_form) <-
+        op lor (n lsl K.direct_count) lor (!args lsl K.direct_operands);
+      key.(K.scan_fc_reduction) <- reduction;
+      (kernel, key))
+    costliest
+
+let scan_class kernel key =
+  let form = key.(K.scan_fc_form) in
+  class_keys kernel ~op:(form land 0xffff) ~n:(form_count form)
+    ~reduction:key.(K.scan_fc_reduction)
+
+(* Every kind, by an exhaustive successor, so that a new kind is listed. *)
+let next_unary : P.unary -> P.unary option = function
+  | Neg -> Some Recip
+  | Recip -> Some Abs
+  | Abs -> Some Sign
+  | Sign -> Some Sqrt
+  | Sqrt -> Some Exp
+  | Exp -> Some Exp2
+  | Exp2 -> Some Log
+  | Log -> Some Log2
+  | Log2 -> Some Log1p
+  | Log1p -> Some Expm1
+  | Expm1 -> Some Sin
+  | Sin -> Some Cos
+  | Cos -> Some Tan
+  | Tan -> Some Asin
+  | Asin -> Some Acos
+  | Acos -> Some Atan
+  | Atan -> Some Sinh
+  | Sinh -> Some Cosh
+  | Cosh -> Some Tanh
+  | Tanh -> Some Asinh
+  | Asinh -> Some Acosh
+  | Acosh -> Some Atanh
+  | Atanh -> Some Erf
+  | Erf -> Some Floor
+  | Floor -> Some Ceil
+  | Ceil -> Some Round
+  | Round -> Some Trunc
+  | Trunc -> None
+
+let next_binary : P.binary -> P.binary option = function
+  | Add -> Some Sub
+  | Sub -> Some Mul
+  | Mul -> Some Fdiv
+  | Fdiv -> Some Idiv
+  | Idiv -> Some Mod
+  | Mod -> Some Pow
+  | Pow -> Some Atan2
+  | Atan2 -> Some Maximum
+  | Maximum -> Some Minimum
+  | Minimum -> Some And
+  | And -> Some Or
+  | Or -> Some Xor
+  | Xor -> Some Threefry
+  | Threefry -> None
+
+let next_compare : P.compare -> P.compare option = function
+  | Equal -> Some Not_equal
+  | Not_equal -> Some Less
+  | Less -> Some Less_equal
+  | Less_equal -> None
+
+let rec kinds_from next k =
+  k :: Option.fold ~none:[] ~some:(kinds_from next) (next k)
+
+(* The dtypes a kernel of 4 elements a thread reads. *)
+let lean_dtypes =
+  List.filter_map
+    (fun c ->
+      match D.of_code c with
+      | Some (D.Any d as any) when List.mem (D.bits d) [ 8; 16; 32 ] -> Some any
+      | Some _ | None -> None)
+    (List.init 32 Fun.id)
+
+(* Every one-node program over lean dtypes, and the plain load's. *)
+let one_node_programs () =
+  let ds = lean_dtypes in
+  let unary = List.map (fun u -> P.Unary u) (kinds_from next_unary Neg) in
+  let op1s = (P.Copy :: P.Cast :: P.Bitcast :: unary : P.op1 list) in
+  let op2s =
+    List.map (fun b -> P.Binary b) (kinds_from next_binary Add)
+    @ List.map (fun c -> P.Compare c) (kinds_from next_compare Equal)
+  in
+  let accepts1 k (D.Any x) (D.Any y) = P.accepts1 k x y in
+  let accepts2 k (D.Any x) = P.accepts2 k x in
+  let accepts3 k (D.Any c) (D.Any x) = P.accepts3 k c x in
+  let of_node ins n = P.of_node ~ins:(Iarray.of_array ins) n in
+  List.concat
+    [
+      List.map
+        (fun d ->
+          P.v ~ins:(Iarray.of_array [| d |])
+            (Iarray.of_array [| P.In 0 |])
+            ~outs:(Iarray.of_array [| 0 |]))
+        ds;
+      List.concat_map
+        (fun k ->
+          List.concat_map
+            (fun x ->
+              List.filter_map
+                (fun y ->
+                  if accepts1 k x y then Some (of_node [| x |] (Op1 (k, y, 0)))
+                  else None)
+                ds)
+            ds)
+        op1s;
+      List.concat_map
+        (fun k ->
+          List.filter_map
+            (fun x ->
+              if accepts2 k x then Some (of_node [| x; x |] (Op2 (k, 0, 1)))
+              else None)
+            ds)
+        op2s;
+      List.concat_map
+        (fun k ->
+          List.concat_map
+            (fun c ->
+              List.filter_map
+                (fun x ->
+                  if accepts3 k c x then
+                    Some (of_node [| c; x; x |] (Op3 (k, 0, 1, 2)))
+                  else None)
+                ds)
+            ds)
+        [ P.Where; P.Fma ];
+    ]
+
+(* The ops a direct scan's term takes, each as (op, operands, carrier), once:
+   {!term_form}'s of each of {!one_node_programs}, scanned along a slice of
+   plain operands. *)
+let scan_ops () =
+  let w = { ext = [| 2; 64 |]; perm = [| 0; 1 |]; kept = 1 } in
+  let operand j dtype =
+    {
+      buffer = Arr { first = j; skew = 0; residue = 0 };
+      dtype;
+      offset = 0;
+      lo = 0;
+      hi = 128;
+      access = Strided [| 64; 1 |];
+    }
+  in
+  List.filter_map
+    (fun (p : P.t) ->
+      let ins = Iarray.to_array p.ins in
+      let carrier = Nx_kernel.carrier (P.dtype p (Iarray.get p.outs 0)) in
+      let ops = Array.mapi operand ins in
+      let outs = [| operand (Array.length ins) carrier |] in
+      match
+        term_form ~wide:false p w ops outs ~k:0 ~carrier ~r:(Monoid Sum)
+      with
+      | Some (form, _) -> Some (form land 0xffff, form_count form, carrier)
+      | None -> None)
+    (one_node_programs ())
+  |> List.sort_uniq compare
+
+(* The reductions a direct scan takes. *)
+let scan_rks =
+  [
+    K.loop_sum;
+    K.loop_prod;
+    K.loop_max;
+    K.loop_min;
+    K.loop_arg_max;
+    K.loop_arg_min;
+  ]
+
+let scan_keys () =
+  List.concat_map
+    (fun kernel ->
+      List.concat_map
+        (fun (op, n, carrier) ->
+          List.concat_map
+            (fun rk ->
+              class_keys kernel ~op ~n ~reduction:(scan_reduction ~rk ~carrier))
+            scan_rks)
+        (scan_ops ()))
+    [ K.Loop_scan_direct; K.Loop_scan_cols ]
+
+let keys () =
+  let scans = scan_keys () in
+  Array.to_list K.all
+  |> List.concat_map (fun k ->
+      let listed =
+        List.filter_map (fun (j, key) -> if j = k then Some key else None) scans
+      in
+      List.map
+        (fun cs -> (k, cs))
+        (List.sort_uniq compare
+           (List.map key_of (key_sets k) @ column_keys k @ listed)))
+
+(* The launches of a direct scan by its term's tape [t] and its [key]
+   ({!scan_key}), over [units] chunks of [slices] slices of [terms]: by
+   loop_scan_direct, a group taking NX_SCAN_CHUNKS chunks, where the results
+   step by one along slices of a tile or more ([stepping]), else by
+   loop_scan_cols, a group taking NX_SCAN_THREADS chunks. A chunk's tiles in
    pieces where they take longer than a launch, its state in its total's place
    between them; also whether they did. *)
 let direct_scan_launches ~gpu w ops outs ~carrier ~rk ~slices ~units ~terms
-    ~chunks ~carry ~stepping ~form t =
+    ~chunks ~carry ~stepping ~key t =
   let nl = Array.length ops in
   let across = not stepping in
   let arg = rk = K.loop_arg_max || rk = K.loop_arg_min in
@@ -4466,8 +4710,7 @@ let direct_scan_launches ~gpu w ops outs ~carrier ~rk ~slices ~units ~terms
   let fields = fields ~shared:true ops outs in
   let nf = Array.length fields in
   let h = header K.loop_most in
-  seti h K.loop_reduction
-    (reduction_word ~rk ~ct:(compute carrier) ~carrier ~fin:K.loop_put);
+  seti h K.loop_reduction (scan_reduction ~rk ~carrier);
   seti h K.loop_terms terms;
   seti h K.loop_segments chunks;
   seti h K.loop_outputs units;
@@ -4475,21 +4718,22 @@ let direct_scan_launches ~gpu w ops outs ~carrier ~rk ~slices ~units ~terms
   seti h K.loop_tickets (nf - 1);
   seti h K.loop_totals 0;
   seti h K.loop_carry carry;
-  seti h K.scan_form form;
   seti h K.scan_divisor (Plan.divisor (if stepping then chunks else slices));
   seti h K.scan_slices slices;
-  seti h K.scan_across (if across then 1 else 0);
   let table =
     table w ops ~ofield:Fun.id outs ~dfield:(fun j -> nl + j) (tape ()) h
   in
-  (* A stepping group stages a tile in a row of NX_SCAN_TILE + 1 words a chunk,
-     an Arg's positions in as many again; a kernel's memory is bound at 16 bytes
-     at least. *)
+  (* A staged group stages a tile in a row of NX_SCAN_TILE + 1 words a chunk, an
+     Arg's positions in as many again; a cols group a tile of NX_SCAN_COLS_ROWS
+     rows of its slices at a stride of 33 words, the positions likewise, then a
+     vote a thread; a kernel's memory is bound at 16 bytes at least. *)
   let row_words = K.scan_chunks * (K.scan_tile + 1) in
   let shared =
-    if staged then align16 (4 * row_words * if arg then 2 else 1) else 16
+    if across then 4 * ((2 * K.scan_cols_rows * 33) + K.scan_cols_threads)
+    else if staged then align16 (4 * row_words * if arg then 2 else 1)
+    else 16
   in
-  let tile = if stepping then K.scan_tile else K.scan_lane_terms in
+  let tile = if stepping then K.scan_tile else K.scan_cols_rows in
   let len = Int.min terms K.loop_chunk in
   let tiles = ceil_div len tile in
   let lanes = K.scan_threads in
@@ -4501,16 +4745,16 @@ let direct_scan_launches ~gpu w ops outs ~carrier ~rk ~slices ~units ~terms
     + Array.fold_left (fun b o -> b + term_bytes a o) 0 outs
   in
   let term_ops, term_chain = term_cost t in
+  (* A tile: its terms' bytes, work and chain, the chain at least a read, since
+     its loads issue only a tile ahead; a group's first loads and its start
+     state are read once. A cols group's tile is a chain of NX_SCAN_COLS_ROWS
+     terms a slice, its links its work too ({!link_ops}). *)
+  let tile_terms = if stepping then lanes * 8 else lanes * tile in
   let fold_tile, fold_chain =
     if staged then (lanes * K.scan_tile * fold_ops, K.scan_tile * fold_links)
     else if shuffled then (lanes * 8 * 3 * fold_ops, 2 * 8 * fold_links)
-    else (lanes * 8 * fold_ops, 8 * fold_links)
+    else (lanes * tile * fold_ops, tile * fold_links)
   in
-  (* A tile: its terms' bytes, work and chain, the chain at least a read, since
-     its loads issue only a tile ahead; a group's first loads and its start
-     state are read once. Where a lane takes a chunk, its links are its work too
-     ({!link_ops}). *)
-  let tile_terms = lanes * 8 in
   let tile_chain =
     Int.max Plan.read_links ((2 * term_chain) + fold_chain + (4 * cheap))
   in
@@ -4528,7 +4772,9 @@ let direct_scan_launches ~gpu w ops outs ~carrier ~rk ~slices ~units ~terms
     }
   in
   let total = ceil_div units (if stepping then K.scan_chunks else lanes) in
-  stepped ~gpu Scan_direct ~total ~steps:tiles
+  stepped ~key ~gpu
+    (if stepping then Scan_direct else Scan_cols)
+    ~total ~steps:tiles
     ~first:(fun i -> i * tile)
     ~shared ~fields ~table ~h ~cost ()
 
@@ -4789,13 +5035,21 @@ let scan_pass ?carry ~gpu (p : P.t) ~shape ~axis ((r : Nx_kernel.reduction), k)
       let wide = wide (slices * terms) (Array.append wops wouts) in
       (* A chunk whose runs take several launches leaves its state in its
          total's place between them. *)
-      let last, split =
+      (* A direct scan whose key the device refused runs on the tape. *)
+      let stepping = steps_by_one && terms >= K.scan_tile in
+      let direct =
         match direct_term ~wide p w wops wouts ~k ~carrier ~r with
         | Some (form, t) ->
+            let key = scan_key wops form ~rk ~carrier in
+            if refused gpu (direct_kernel ~stepping) key then None
+            else Some (t, key)
+        | None -> None
+      in
+      let last, split =
+        match direct with
+        | Some (t, key) ->
             direct_scan_launches ~gpu w wops wouts ~carrier ~rk ~slices ~units
-              ~terms ~chunks ~carry
-              ~stepping:(steps_by_one && terms >= K.scan_tile)
-              ~form t
+              ~terms ~chunks ~carry ~stepping ~key t
         | None ->
             scan_launches ~gpu p w wops wouts ~k ~carrier ~rk ~units ~terms
               ~chunks ~carry ~base ~r

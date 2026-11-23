@@ -9,4 +9,6 @@
 !lib/amd/kernels/gfx12-generic.co
 !test/amd/support/gfx12-generic.co
 !lib/metal/kernels/nx_metal.metallib
+!lib/metal/kernels/fft_steps.metallib
+!lib/metal/kernels/scan_steps.metallib
 !test/metal/support/harness.metallib

@@ -70,7 +70,7 @@ enum {
   NX_FAMILY_MAP,
   /* Loops' merges of an output's groups. */
   NX_FAMILY_REDUCE,
-  /* Loops' scans' carries, and scans of a direct term (direct.metal). */
+  /* Loops' scans' carries. */
   NX_FAMILY_SCAN,
   /* The tape's interpreters, a metallib for each mode (loop_map.metal,
      loop_reduce.metal, loop_scan.metal, loop_network.metal), whose
@@ -172,6 +172,9 @@ enum {
   NX_FAMILY_CONTRACT_F16_BAND,
   NX_FAMILY_CONTRACT_BF16_BAND,
   NX_CONTRACT_LOADER_BANDS(NX_LOADER_BAND_FAMILIES, _)
+  /* The direct scans specialised by function constants, in
+     scan_steps.metallib, whose pipelines are made a key at a time. */
+  NX_FAMILY_SCAN_STEPS,
 };
 
 /* Copies (copy.metal) */
@@ -437,7 +440,8 @@ enum { NX_CAST_BYTES = 64, NX_CAST_NIBBLES };
   X(loop_scan_v4, NX_FAMILY_TAPE_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)        \
   X(loop_scan_v1, NX_FAMILY_TAPE_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)        \
   X(loop_scan_wide, NX_FAMILY_TAPE_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)      \
-  X(loop_scan_direct, NX_FAMILY_SCAN, NX_SCAN_THREADS, NX_LOOP_WORDS)         \
+  X(loop_scan_direct, NX_FAMILY_SCAN_STEPS, NX_SCAN_THREADS, NX_LOOP_WORDS)   \
+  X(loop_scan_cols, NX_FAMILY_SCAN_STEPS, NX_SCAN_COLS_THREADS, NX_LOOP_WORDS) \
   X(loop_carries, NX_FAMILY_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)             \
   X(loop_network_v4, NX_FAMILY_TAPE_NETWORK, NX_LOOP_THREADS, NX_LOOP_WORDS)  \
   X(loop_network_v1, NX_FAMILY_TAPE_NETWORK, NX_LOOP_THREADS, NX_LOOP_WORDS)  \
@@ -629,26 +633,27 @@ enum {
 enum { NX_DIRECT_AS_IS, NX_DIRECT_TRUTH, NX_DIRECT_BF16, NX_DIRECT_F16 };
 enum { NX_DIRECT_WRAP = NX_DIRECT_TRUTH };
 
-/* A direct scan (direct.metal, Direct scans): a group of NX_SCAN_THREADS
-   threads, one SIMD-group. Where its results step by one along slices of
-   NX_SCAN_TILE terms or more, a group takes NX_SCAN_CHUNKS chunks, a
-   tile of NX_SCAN_TILE terms of each a step; else a lane takes a chunk,
-   NX_SCAN_LANE_TERMS terms of it a step. Its words, in header words no
-   scan of the tape reads: its term's direct form (NX_LOOP_DIRECT's
-   word, of one op and its result as it is); the divisor (divide) of a
-   slice's chunks where it steps, else of the slices; the slices; and 1
-   where a lane takes a chunk. */
+/* A direct scan (scan_steps.metal): a scan whose term is a direct form,
+   its pipeline specialised by the function constants NX_SCAN_FC_* give,
+   a key. Where its results step by one along slices of NX_SCAN_TILE
+   terms or more, it runs loop_scan_direct, a group of NX_SCAN_THREADS
+   threads, one SIMD-group, taking NX_SCAN_CHUNKS chunks, a tile of
+   NX_SCAN_TILE terms of each a step. Else it runs loop_scan_cols, a group
+   of NX_SCAN_COLS_THREADS threads taking the chunks of NX_SCAN_THREADS
+   neighbouring slices, a tile of NX_SCAN_COLS_ROWS terms of each a step.
+   Its words, in header words no scan of the tape reads: the divisor
+   (divide) of a slice's chunks where it steps, else of the slices; and
+   the slices. */
 enum {
   NX_SCAN_THREADS = 32,
   NX_SCAN_CHUNKS = 8,
   NX_SCAN_TILE = 32,
-  NX_SCAN_LANE_TERMS = 8,
+  NX_SCAN_COLS_THREADS = 256,
+  NX_SCAN_COLS_ROWS = 64,
 };
 enum {
-  NX_SCAN_FORM = NX_LOOP_TERM,
   NX_SCAN_DIVISOR = NX_LOOP_RESULT,
   NX_SCAN_SLICES = NX_LOOP_GROUPS,
-  NX_SCAN_ACROSS = NX_LOOP_CENTER,
 };
 
 /* Where a direct map's slot k (NX_DIRECT_SLOTS) finds its elements, 2
@@ -746,6 +751,18 @@ enum {
   NX_KEY_COLUMNS = 12,    /* a direct reduction's column form */
   NX_KEY_ROWS = 13,       /* its terms an output, a uint, or 0 for any */
   NX_KEYS = 14
+};
+/* A direct scan's function constants, by index, each a uint and
+   required, past the tape's keys, which its unit declares too: its
+   term's direct form (NX_LOOP_DIRECT's word, of one op and its result as
+   it is); its reduction (NX_LOOP_REDUCTION's word); and the dtype of each
+   of its form's operands, 0 past its count. A launch gives
+   NX_SCAN_FC_COUNT values, the keys' 0. */
+enum {
+  NX_SCAN_FC_FORM = NX_KEYS,
+  NX_SCAN_FC_REDUCTION,
+  NX_SCAN_FC_DTYPES,
+  NX_SCAN_FC_COUNT = NX_SCAN_FC_DTYPES + 3,
 };
 enum {
   NX_LOOP_LOAD = 1024, /* d: load a's element */

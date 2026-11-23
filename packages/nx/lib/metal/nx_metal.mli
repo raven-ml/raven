@@ -89,36 +89,36 @@
     {e words} on the OCaml heap, a number its operands' extents do not change,
     and keeps none once it returns but the submissions it keeps for later calls
     on [d]: for each GPU function, those of at most 64 calls or parts of calls
-    that launch it first; of the Fourier transforms' specialised steps
-    ({!section-fft}), the calls or parts holding at most 256 steps among them;
-    and the plans of maps, at most 2 MiB of them, none of over 8 KiB, in 256
-    groups of 8 KiB by a hash of every fact of their operands, so that maps
-    whose operands differ in any fact, their shape alone included, spread over
-    the groups alike. A map of the same program value as an earlier map, over
-    operands of the same dtypes, layouts, paddings, fills and placement in
-    memory, and of the same operands sharing buffers, takes the earlier map's
-    plan, and allocates a few words for each operand in place of its planning's
-    thousands. A call's values, its launches' grids and words, go into blocks
-    that rig keeps for the life of the process ({!Rig.submit}): [32 + 16 w]
-    bytes for each launch of a GPU function of [w] words, in as many sets as
-    submits were ever under way at once, each as large as the largest submission
-    it served. The exceptions are the calls that split into more launches than
-    their section keeps ({b Time}), whose launches, and so whose words, grow
-    with their extents: each takes a submission of its own, which no later call
-    reuses. A call's plan holds host memory for each launch: about 200 bytes, 8
-    more for each of its words and 40 for each buffer it addresses, so about 48
-    MB for 10{^ 5} launches of 16 words and 4 buffers. On a Mac that memory is
-    the GPU's too, so where a section states the largest array a call takes, it
-    states one that leaves that room. Beside its arrays, a kernel takes
-    {e workspace}, memory on [d] for its temporaries, {e tickets}, zero 32-bit
-    words its groups count on, and {e constants}, tables of bytes that no launch
-    writes, of the sizes its section states. It keeps at most 64 MiB of
-    workspace, 4 MiB of tickets and 16 constants of at most 64 MiB together for
-    later calls on [d], and a call that needs more takes buffers of its own,
-    which return to [d] once its work is done. Kept memory that a later call
-    replaces returns once collected ({!Rig.section-reclaim}), since another
-    domain's call may still use it. A kernel raises {!Rig.Out_of_memory} where
-    [d] lacks that memory.
+    that launch it first; of the specialised steps, the Fourier transforms'
+    ({!section-fft}) and the direct scans' ({!section-loops}), the calls or
+    parts holding at most 256 steps among them; and the plans of maps, at most 2
+    MiB of them, none of over 8 KiB, in 256 groups of 8 KiB by a hash of every
+    fact of their operands, so that maps whose operands differ in any fact,
+    their shape alone included, spread over the groups alike. A map of the same
+    program value as an earlier map, over operands of the same dtypes, layouts,
+    paddings, fills and placement in memory, and of the same operands sharing
+    buffers, takes the earlier map's plan, and allocates a few words for each
+    operand in place of its planning's thousands. A call's values, its launches'
+    grids and words, go into blocks that rig keeps for the life of the process
+    ({!Rig.submit}): [32 + 16 w] bytes for each launch of a GPU function of [w]
+    words, in as many sets as submits were ever under way at once, each as large
+    as the largest submission it served. The exceptions are the calls that split
+    into more launches than their section keeps ({b Time}), whose launches, and
+    so whose words, grow with their extents: each takes a submission of its own,
+    which no later call reuses. A call's plan holds host memory for each launch:
+    about 200 bytes, 8 more for each of its words and 40 for each buffer it
+    addresses, so about 48 MB for 10{^ 5} launches of 16 words and 4 buffers. On
+    a Mac that memory is the GPU's too, so where a section states the largest
+    array a call takes, it states one that leaves that room. Beside its arrays,
+    a kernel takes {e workspace}, memory on [d] for its temporaries,
+    {e tickets}, zero 32-bit words its groups count on, and {e constants},
+    tables of bytes that no launch writes, of the sizes its section states. It
+    keeps at most 64 MiB of workspace, 4 MiB of tickets and 16 constants of at
+    most 64 MiB together for later calls on [d], and a call that needs more
+    takes buffers of its own, which return to [d] once its work is done. Kept
+    memory that a later call replaces returns once collected
+    ({!Rig.section-reclaim}), since another domain's call may still use it. A
+    kernel raises {!Rig.Out_of_memory} where [d] lacks that memory.
 
     {b Time.} Metal ends a command buffer that runs too long and the device is
     lost: every later call on [d] raises {!Rig.Lost}, and after repeated losses
@@ -430,15 +430,26 @@
     A [Monoid] or [Arg] scan whose scanned value is one kind, a [Where] or a
     cast of at most three plain loads of 8, 16 or 32 bits, computed in
     [float32], [int32] or [uint32] into results of that dtype, with 32-bit
-    indices, takes its terms in registers instead, through the same functions.
-    Where its results step by one along slices of 32 terms or more, a SIMD-group
-    takes 8 chunks, 32 terms of each a step, 4 neighbouring threads 16
-    neighbouring terms; else a thread takes a chunk, 8 terms a step,
-    neighbouring threads neighbouring slices'. Each thread reads its next step's
-    terms before it folds a step. A [float32] [Sum] or [Prod] and an [Arg] fold
-    a chunk's terms in order; a [Max], a [Min] and an integer [Sum] or [Prod],
+    indices, takes its terms in registers instead, through the same functions,
+    in a GPU function specialised to its {e key}: its kind, its operands' loads
+    and dtypes, its reduction and whether its results step by one. Where they
+    step by one along slices of 32 terms or more, a SIMD-group takes 8 chunks,
+    32 terms of each a step, 4 neighbouring threads 16 neighbouring terms, and
+    each thread reads its next step's terms before it folds a step; else a group
+    of 256 threads takes the chunks of 32 neighbouring slices, 64 terms of each
+    a step, 8 threads a slice's. A [float32] [Sum] or [Prod] and an [Arg] fold a
+    chunk's terms in order; a [Max], a [Min] and an integer [Sum] or [Prod],
     whose combines give the same bits in any grouping, scan 4 threads' terms by
     SIMD shuffles. No bit depends on the path.
+
+    A program makes a key for each such scan it calls that differs in them,
+    whatever its shape or strides. A call starts the pipelines of its new keys
+    together with its interpreters' and waits for each: on an M1 Max, about 150
+    to 210 ms a key, and about 1 ms where Metal's cache holds it, which it does
+    not promise. [d] keeps the functions of the 256 keys made last, of every
+    specialised function together, whatever their use since; one that drops out
+    is made again at its next use. A key granted fewer threads than its groups
+    take is refused as an interpreter's is, and the scan runs on the tape.
 
     A [Logsumexp] or [Moments] scan cuts each slice into blocks of [G] tiles of
     [256 v / W] terms, [v] the elements a thread takes, 4 or 1. Its group takes

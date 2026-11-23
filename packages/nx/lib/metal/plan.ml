@@ -423,6 +423,7 @@ let group_threads = Array.map (fun k -> (Kernels.threads k, 1, 1)) Kernels.all
 let specialised k =
   let f = Kernels.family k in
   f = Kernels.family_fft_steps
+  || f = Kernels.family_scan_steps
   || f = Kernels.family_tape_map
   || f = Kernels.family_tape_reduce
   || f = Kernels.family_tape_scan
