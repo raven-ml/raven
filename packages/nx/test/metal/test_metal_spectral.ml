@@ -1594,6 +1594,60 @@ let test_eig_limits dt =
                 [ Eig true; Eig false ]))
         [ (0, 11); (20, 0) ])
 
+(* eig with v's bits, as baselines: a change to where the multishift QR applies
+   its updates leaves them. Each result's float32 words as an MD5, of a dense
+   matrix of order 96 and a cyclic one with noise of order 130 at the library's
+   limits, and of the latter at epochs of one window and the least allowance,
+   where an epoch spans launches. *)
+let test_eig_baselines () =
+  let b = metal () in
+  let digest y =
+    let buf = Buffer.create (4 * Array.length y) in
+    Array.iter (fun x -> Buffer.add_int32_le buf (Int32.bits_of_float x)) y;
+    Digest.to_hex (Digest.string (Buffer.contents buf))
+  in
+  b.around (fun () ->
+      List.iter
+        (fun dt ->
+          List.iter
+            (fun (cls, n, cut) ->
+              let a = of_class (Random.State.make [| 23 |]) dt n cls in
+              let x = of_values dt [| n; n |] a in
+              let run () = results b (Eig true) x in
+              let y =
+                if cut then schur ~epoch:1 ~allowance:1e-9 run else run ()
+              in
+              let name =
+                Printf.sprintf "%s %s %d%s" (pp_dt dt) (cls_name cls) n
+                  (if cut then ", cut" else "")
+              in
+              Printf.printf "%s: w %s\n%s: v %s\n" name
+                (digest y.(0))
+                name
+                (digest y.(1)))
+            [
+              (Dense, 96, false);
+              (Cyclic_noise, 130, false);
+              (Cyclic_noise, 130, true);
+            ])
+        floats);
+  expect (output ())
+  @@ __POS_OF__
+       {|
+    float32 dense 96: w 3f8ff81f73626f6ccf8a3d8450577582
+    float32 dense 96: v d28be7fa1bd01701b3520410a7183b94
+    float32 cyclic with noise 130: w 3d8294e7cac8f3c95fb26a4a3be60a11
+    float32 cyclic with noise 130: v a815d1f9e905954323343cbf2a6543bb
+    float32 cyclic with noise 130, cut: w 3d8294e7cac8f3c95fb26a4a3be60a11
+    float32 cyclic with noise 130, cut: v a815d1f9e905954323343cbf2a6543bb
+    complex64 dense 96: w 98315da8ed456ee010ab5d20255a215f
+    complex64 dense 96: v ac2b2547ea96061d18f1e8537f7605fe
+    complex64 cyclic with noise 130: w 638f2bba8e5ea1b2d49b90f1f8676feb
+    complex64 cyclic with noise 130: v 16016f1db5c44d098cab64d060ef2ef9
+    complex64 cyclic with noise 130, cut: w 638f2bba8e5ea1b2d49b90f1f8676feb
+    complex64 cyclic with noise 130, cut: v 16016f1db5c44d098cab64d060ef2ef9
+  |}
+
 let eig_schur () =
   group "eig's multishift QR"
     [
@@ -1616,6 +1670,7 @@ let eig_schur () =
       cases "a panel across isolated rows" ~id:pp_dt floats test_eig_isolated;
       cases "a matrix past a limit is NaN alone" ~id:pp_dt floats
         test_eig_limits;
+      test "the bits of eig with v" test_eig_baselines;
     ]
 
 (* Tall columns *)
