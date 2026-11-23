@@ -1699,6 +1699,111 @@ let test_long_plans () =
     float32 65536x32768 axis 0: copy, merges 583 in 5 parts, 28.960 s, max 50.00 ms, 40960 MiB
     |}
 
+(* The path a sort's estimates choose where two paths' times come near each
+   other, and at the sizes beside each: a change of weights that changes a
+   choice shows here. *)
+let test_choice_plans () =
+  let path (D.Any d as dt) shape =
+    let axis = Array.length shape - 1 in
+    let what =
+      Printf.sprintf "%s %s" (D.name d)
+        (String.concat "x" (Array.to_list (Array.map string_of_int shape)))
+    in
+    match plan_of ~axis ~keep:shape.(axis) dt shape with
+    | Ok (Some p) ->
+        let ks = runs p in
+        let has prefix = List.exists (String.starts_with ~prefix) ks in
+        let way =
+          if has "sort_run" then "merges"
+          else if has "sort_scatter" then "radix"
+          else if has "sort_round" then "select"
+          else "block"
+        in
+        Printf.sprintf "%s: %s%s" what (if has "copy" then "copy, " else "") way
+    | Ok None -> what ^ ": no plan"
+    | Error a -> failf "%s: %a" what Nx_array_support.pp_answer a
+  in
+  let f32 = D.Any D.Float32 and f16 = D.Any D.Float16 in
+  let u8 = D.Any D.Uint8 and i64 = D.Any D.Int64 in
+  let lines =
+    List.map
+      (fun (dt, shape) -> path dt shape)
+      [
+        (f32, [| 1 lsl 19 |]);
+        (f32, [| 1 lsl 20 |]);
+        (f32, [| 1 lsl 21 |]);
+        (f16, [| 1 lsl 19 |]);
+        (f16, [| 1 lsl 20 |]);
+        (f16, [| 1 lsl 21 |]);
+        (u8, [| 1 lsl 19 |]);
+        (u8, [| 1 lsl 20 |]);
+        (u8, [| 1 lsl 21 |]);
+        (i64, [| 32; 16384 |]);
+        (i64, [| 64; 16384 |]);
+        (i64, [| 128; 16384 |]);
+        (i64, [| 64; 8192 |]);
+        (i64, [| 64; 32768 |]);
+        (f32, [| 512; 1024 |]);
+        (f32, [| 1024; 1024 |]);
+        (f32, [| 2048; 1024 |]);
+        (f32, [| 1024; 512 |]);
+        (f32, [| 1024; 2048 |]);
+        (f32, [| 32768 |]);
+        (f32, [| 65536 |]);
+        (f32, [| 131072 |]);
+        (f16, [| 8192 |]);
+        (f16, [| 16384 |]);
+        (f16, [| 32768 |]);
+        (u8, [| 4096 |]);
+        (u8, [| 4097 |]);
+        (u8, [| 8192 |]);
+        (u8, [| 131072 |]);
+        (u8, [| 262144 |]);
+        (u8, [| 524288 |]);
+        (i64, [| 32768 |]);
+        (i64, [| 65536 |]);
+        (i64, [| 131072 |]);
+      ]
+  in
+  expect (String.concat "\n" lines)
+  @@ __POS_OF__
+       {|
+    float32 524288: merges
+    float32 1048576: merges
+    float32 2097152: merges
+    float16 524288: merges
+    float16 1048576: merges
+    float16 2097152: merges
+    uint8 524288: merges
+    uint8 1048576: radix
+    uint8 2097152: radix
+    int64 32x16384: merges
+    int64 64x16384: merges
+    int64 128x16384: merges
+    int64 64x8192: merges
+    int64 64x32768: merges
+    float32 512x1024: merges
+    float32 1024x1024: merges
+    float32 2048x1024: merges
+    float32 1024x512: block
+    float32 1024x2048: merges
+    float32 32768: merges
+    float32 65536: merges
+    float32 131072: merges
+    float16 8192: merges
+    float16 16384: merges
+    float16 32768: merges
+    uint8 4096: merges
+    uint8 4097: merges
+    uint8 8192: merges
+    uint8 131072: merges
+    uint8 262144: merges
+    uint8 524288: merges
+    int64 32768: merges
+    int64 65536: merges
+    int64 131072: merges
+    |}
+
 (* Numbering *)
 
 (* [rows] rows of [w] int64 words, each one of [distinct] rows. *)
@@ -2089,6 +2194,8 @@ let () =
              test
                "plans to 2^31 elements keep the launches and workspace stated"
                test_long_plans;
+             test "sorts whose paths' times come near take the paths stated"
+               test_choice_plans;
            ];
          group "numbering"
            [
