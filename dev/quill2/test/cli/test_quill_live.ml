@@ -396,17 +396,19 @@ let over_limits =
 let refused l = answer l (request l "GET" "/quill.js") = 503
 
 let connections =
-  test "Connections over the limit are refused" @@ fun () ->
+  test ~timeout:30. "Connections over the limit are refused" @@ fun () ->
   let limits = { small with head = 30.; connections = 2 } in
   with_live ~limits (notebook [ "let x = 1" ]) @@ fun l ->
   let a = connect l.port and b = connect l.port in
   Fun.protect ~finally:(fun () -> List.iter Unix.close [ a; b ]) @@ fun () ->
   eventually ~within:10. (fun () -> equal ~msg:"full" bool true (refused l));
   Unix.shutdown a SHUTDOWN_SEND;
-  eventually ~within:10. (fun () -> equal ~msg:"freed" bool false (refused l))
+  Quill_cli.await_connections l.live 1;
+  equal ~msg:"freed" bool false (refused l)
 
 let dropped =
-  test "A page that does not read its events is dropped" @@ fun () ->
+  test ~timeout:30. "A page that does not read its events is dropped"
+  @@ fun () ->
   let limits = { small with head = 30.; connections = 2 } in
   with_live ~limits
     (notebook [ "let () = print_string (String.make 2_000_000 'x')" ])
@@ -418,10 +420,7 @@ let dropped =
   ignore (Unix.write_substring e raw 0 (String.length raw));
   posted l "/run" "0";
   settle l;
-  let idle = connect l.port in
-  Fun.protect ~finally:(fun () -> Unix.close idle) @@ fun () ->
-  eventually ~within:10. (fun () ->
-      equal ~msg:"a connection is free" bool false (refused l))
+  Quill_cli.await_connections l.live 0
 
 (* Images *)
 
@@ -632,16 +631,20 @@ let replacing =
       not_contains ~sub:"loss 2" c
   | cs -> failf "the page has %d cells" (List.length cs)
 
+(* A closed stream's connection is freed once a comment fails, the first or the
+   second: the test waits on the server's own count. *)
 let closed_streams =
-  test "Streams closed while nothing changes free their connections"
+  test ~timeout:30.
+    "Streams closed while nothing changes free their connections"
   @@ fun () ->
   let limits = { small with head = 30.; connections = 2 } in
   with_live ~limits (notebook [ "let x = 1" ]) @@ fun l ->
   let streams = [ events l; events l ] in
   List.iter opened streams;
+  equal ~msg:"held" int 2 (Quill_cli.connections l.live);
   List.iter close_events streams;
-  eventually ~within:10. (fun () ->
-      equal ~msg:"a connection is free" bool false (refused l))
+  Quill_cli.await_connections l.live 0;
+  equal ~msg:"a connection is free" bool false (refused l)
 
 (* Stopping *)
 

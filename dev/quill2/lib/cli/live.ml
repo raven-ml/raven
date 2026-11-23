@@ -35,6 +35,8 @@ type t = {
   file : string;
   limits : limits;
   connected : int Atomic.t; (* The connections being handled. *)
+  slots : Mutex.t; (* Held to free a connection, and to wait for one. *)
+  freed : Condition.t;
   session : Session.t;
   socket : Unix.file_descr;
   port : int;
@@ -395,11 +397,16 @@ let route t reader oc (r : Http.request) =
    must arrive within [t.limits.head], and a write that waits [t.limits.send]
    fails, so that no client holds a connection by being slow: a page that stops
    reading its events is dropped. *)
+let free t =
+  Mutex.protect t.slots @@ fun () ->
+  Atomic.decr t.connected;
+  Condition.broadcast t.freed
+
 let handle t fd =
   let oc = Unix.out_channel_of_descr fd in
   Fun.protect ~finally:(fun () ->
       close_out_noerr oc;
-      Atomic.decr t.connected)
+      free t)
   @@ fun () ->
   try
     Unix.setsockopt_float fd SO_SNDTIMEO t.limits.send;
@@ -409,7 +416,7 @@ let handle t fd =
     match Http.read reader (http_limits t) with
     | Error e -> text oc e.status e.why
     | Ok r -> route t reader oc r
-  with Sys_error _ | Unix.Unix_error _ -> ()
+  with Sys_error _ | Sys_blocked_io | Unix.Unix_error _ -> ()
 
 (* [refuse fd] answers a connection over the limit, without reading it, and
    closes it. The answer fits an empty socket's buffer, so the write does not
@@ -430,14 +437,14 @@ let accept t =
   | exception Unix.Unix_error ((EINTR | EAGAIN | ECONNABORTED), _, _) -> ()
   | fd, _ -> (
       if Atomic.fetch_and_add t.connected 1 >= t.limits.connections then begin
-        Atomic.decr t.connected;
+        free t;
         refuse fd
       end
       else
         match Thread.create (handle t) fd with
         | _ -> ()
         | exception (Sys_error _ | Failure _) ->
-            Atomic.decr t.connected;
+            free t;
             refuse fd)
 
 let serve t =
@@ -482,7 +489,6 @@ let watch t =
     Thread.delay watch_interval;
     if not t.closed then begin
       check t;
-      Session.wake t.session;
       loop ()
     end
   in
@@ -532,6 +538,8 @@ let start ?(limits = default_limits) ~runner file =
                 file;
                 limits;
                 connected = Atomic.make 0;
+                slots = Mutex.create ();
+                freed = Condition.create ();
                 session = Session.create ~runner doc;
                 socket;
                 port;
@@ -556,3 +564,11 @@ let close t =
   Unix.close t.socket;
   Unix.close (fst t.wake);
   Unix.close (snd t.wake)
+
+let connections t = Atomic.get t.connected
+
+let await_connections t n =
+  Mutex.protect t.slots @@ fun () ->
+  while Atomic.get t.connected > n do
+    Condition.wait t.freed t.slots
+  done

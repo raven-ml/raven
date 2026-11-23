@@ -41,14 +41,23 @@ type t = {
   mutable note : string; (* Why the run started where it did, if it moved. *)
   mutable closed : bool;
   mutable thread : Thread.t option;
+  mutable awaiting : Unix.file_descr list;
+      (* The pipes each {!await} blocks on, written at each change. *)
 }
 
 let locked t f = Mutex.protect t.lock f
 
+(* [notify fd] writes to a pipe that is non-blocking: a full pipe already wakes
+   its reader. *)
+let notify fd =
+  try ignore (Unix.single_write_substring fd "x" 0 1)
+  with Unix.Unix_error ((EAGAIN | EWOULDBLOCK), _, _) -> ()
+
 (* Call with the lock held. *)
 let changed t =
   t.generation <- t.generation + 1;
-  Condition.broadcast t.changed
+  Condition.broadcast t.changed;
+  List.iter notify t.awaiting
 
 let requests doc =
   List.mapi (fun i -> Notebook.request (i + 1)) (Quill_doc.cells doc)
@@ -432,19 +441,36 @@ let create ~runner doc =
       note = "";
       closed = false;
       thread = None;
+      awaiting = [];
     }
   in
   t.thread <- Some (Thread.create work t);
   t
 
+(* A condition variable has no timeout, so [await] blocks in [select] on a pipe
+   of its own, which each change writes. Every change moves the generation, so a
+   readable pipe ends the wait. *)
 let await ?(until = infinity) t g =
-  locked t @@ fun () ->
-  while t.generation <= g && (not t.closed) && Unix.gettimeofday () < until do
-    Condition.wait t.changed t.lock
-  done;
-  if t.closed then None else Some t.generation
-
-let wake t = locked t (fun () -> Condition.broadcast t.changed)
+  let r, w = Unix.pipe ~cloexec:true () in
+  let ready () = t.generation > g || t.closed in
+  Fun.protect ~finally:(fun () ->
+      locked t (fun () -> t.awaiting <- List.filter (( != ) w) t.awaiting);
+      Unix.close r;
+      Unix.close w)
+  @@ fun () ->
+  Unix.set_nonblock w;
+  locked t (fun () -> t.awaiting <- w :: t.awaiting);
+  let rec wait () =
+    let left = until -. Unix.gettimeofday () in
+    if left > 0. && not (locked t ready) then begin
+      let timeout = if left = infinity then -1. else left in
+      (try ignore (Unix.select [ r ] [] [] timeout)
+       with Unix.Unix_error (EINTR, _, _) -> ());
+      wait ()
+    end
+  in
+  wait ();
+  locked t (fun () -> if t.closed then None else Some t.generation)
 
 let settle t =
   locked t @@ fun () ->

@@ -71,6 +71,12 @@ val settle : live -> unit
 val close_live : live -> unit
 (** [close_live l] stops serving and kills the page's runner. *)
 
+val connections : live -> int
+(** [connections l] is the number of connections [l] handles now. *)
+
+val await_connections : live -> int -> unit
+(** [await_connections l n] waits until [l] handles at most [n] connections. *)
+
 val before_cell : (unit -> unit) ref
 (** [before_cell] is called by a page's session before it decides whether to run
     the next cell. It is [ignore] by default. *)

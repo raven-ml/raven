@@ -68,12 +68,9 @@ val view : t -> view
 
 val await : ?until:float -> t -> int -> int option
 (** [await ~until t g] waits until [t] changed since generation [g], or until
-    the time [until], as {!Unix.gettimeofday} counts it, has passed and {!wake}
-    was called, and is [t]'s generation then, or [None] once [t] is closed.
-    Generation [0] is before any change. [until] is never by default. *)
-
-val wake : t -> unit
-(** [wake t] has each {!await} look at the time again. *)
+    the time [until], as {!Unix.gettimeofday} counts it, has passed, and is
+    [t]'s generation then, or [None] once [t] is closed. Generation [0] is
+    before any change. [until] is never by default. *)
 
 val settle : t -> unit
 (** [settle t] waits until no run is asked for or in progress. *)

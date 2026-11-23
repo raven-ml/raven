@@ -86,3 +86,11 @@ val settle : t -> unit
 
 val close : t -> unit
 (** [close t] stops serving and kills the session's runner. *)
+
+(**/**)
+
+val connections : t -> int
+(** [connections t] is the number of connections [t] handles now. *)
+
+val await_connections : t -> int -> unit
+(** [await_connections t n] waits until [t] handles at most [n] connections. *)
