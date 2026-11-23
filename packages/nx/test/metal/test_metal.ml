@@ -6933,6 +6933,22 @@ let test_network_lengths () =
     Nx_kernel.
       [ ("a float32 Logsumexp", Logsumexp); ("float32 Moments", Moments) ]
 
+(* nx_metal.mli: a scan declines only where one element's program passes a
+   launch. A float32 Sum of 2^30 elements, at every rank to 31, its other axes
+   of 2, the 1-D slice of 2^30 terms first. *)
+let test_sum_lengths () =
+  let buffer = Lazy.force long_buffer in
+  let f32 = D.Any D.Float32 in
+  for rank = 1 to 31 do
+    let shape = long_shape rank ~terms:(1 lsl (31 - rank)) ~last:2 in
+    match
+      long_plan ~bare:true buffer (identity f32) (Monoid Sum) ~into:f32 ~shape
+        ~step:false
+    with
+    | Ok _ -> ()
+    | Error a -> failf "%a: %a" pp_shape shape Nx_array_support.pp_answer a
+  done
+
 (* nx_metal.mli's figure, from the estimate: a 1-D Logsumexp or Moments slice of
    2^24 terms takes at most 0.44 s where Metal lets a group have 256 threads,
    the fewest a loop's kernel runs with. Baselines of the estimate, of the
@@ -21519,6 +21535,10 @@ let () =
                "a Logsumexp or Moments scan of 2^28 elements is planned at \
                 every length a slice"
                test_network_lengths;
+             test
+               "a float32 Sum scan of 2^30 elements is planned at every length \
+                a slice"
+               test_sum_lengths;
              test "long scans take the time nx_metal.mli estimates"
                test_estimates;
              test
