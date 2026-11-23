@@ -4748,7 +4748,10 @@ let direct_scan_launches ~gpu w ops outs ~carrier ~rk ~slices ~units ~terms
   (* A tile: its terms' bytes, work and chain, the chain at least a read, since
      its loads issue only a tile ahead; a group's first loads and its start
      state are read once. A cols group's tile is a chain of NX_SCAN_COLS_ROWS
-     terms a slice, its links its work too ({!link_ops}). *)
+     terms a slice, its links its work too ({!link_ops}). Its 32 slices chain a
+     thread each, and its threadgroup memory keeps at most 3 groups on a core:
+     96 chains, under the core's 128 lanes, so each wave of resident groups is
+     charged its slices' steps in order. *)
   let tile_terms = if stepping then lanes * 8 else lanes * tile in
   let fold_tile, fold_chain =
     if staged then (lanes * K.scan_tile * fold_ops, K.scan_tile * fold_links)
