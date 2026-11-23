@@ -19,7 +19,8 @@
    interleaves them (see Compare). [bench_metal.exe first] prints the times of a
    process's first calls, each to its end: opening GPU 0 with nx.metal's
    metallib, a float32 contraction of 64 rows, columns and terms, that call
-   again, and a float16 one, of another family, with Metal's cache as the
+   again, a float16 one, of another family, a float32 scan of squares along
+   1024^2's rows and one of exps down its columns, with Metal's cache as the
    machine holds it: warm once the machine has run them. [bench_metal.exe cold]
    times one call of a contraction and one of a copy, each after the GPU idles,
    against the margin plan.ml states for a GPU's low clock. [bench_metal.exe
@@ -242,7 +243,19 @@ let first () =
   in
   timed "first float32 contraction" (D.Any D.Float32);
   timed "second float32 contraction" (D.Any D.Float32);
-  timed "first float16 contraction" (D.Any D.Float16)
+  timed "first float16 contraction" (D.Any D.Float16);
+  (* A scan's first call makes its key's function: a Mul's along rows, then an
+     Exp's down columns. *)
+  let scan what name =
+    let r = List.find (fun (r : Rows.row) -> r.name = name) Rows.all in
+    let p = r.make ~check:false g in
+    let t = Rig.Profile.now () in
+    calls p.run p.wait ~count:1;
+    Printf.printf "%s: %.1f ms\n%!" what (ms t)
+  in
+  scan "first float32 scan" "scan/sqcumsum-float32-1024x1024";
+  scan "first float32 scan down columns"
+    "scan/expcumsum_axis0-float32-1024x1024"
 
 let () =
   if
