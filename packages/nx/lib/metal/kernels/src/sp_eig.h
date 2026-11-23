@@ -3312,7 +3312,9 @@ static inline void eig_finish(grp g, long gx, long ngx, threadgroup float *sh,
       q += a0 * a0 + a1 * a1;
     }
     const float nrm = big * sqrt_(bsum(g, q, sh));
-    int kb = n;
+    /* A thread's first row, so that a column of NaN, which moves no
+       thread's index, takes row 0. */
+    int kb = t < n ? t : n;
     float best = -1;
     for (int i = t; i < n; i += nt) {
       device float *x = v + 2 * (ulong(i) * n + j);

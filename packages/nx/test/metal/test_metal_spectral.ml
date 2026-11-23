@@ -2094,6 +2094,81 @@ let test_eig_frontier () =
       ("complex64", D.Any D.Complex64, true, 4200);
     ]
 
+(* eig's last step, run alone on a workspace of two matrices of order 4 at
+   complex64 that did not fail: the first's Z X has column 0 all NaN, a column
+   no finite operand is known to give, and the identity's other columns. A
+   launch over the first matrix's columns makes column 0 NaN and writes nothing
+   of the second matrix, whose v holds -1 - i. The workspace's words are
+   sp_eig.h's eig_of. *)
+let test_eig_finish_nan () =
+  let b = metal () in
+  let n = 4 and tnb = K.sp_tnb in
+  let nn = n * n in
+  (* In 4-byte words, at complex64: H, Z and X, then Z X. *)
+  let xs = 6 * nn in
+  let scale = (8 * nn) + (2 * n) + (4 * n * tnb) + (2 * tnb * tnb) in
+  let ok = scale + (5 * n) in
+  let per = (((ok + 4 + K.sp_eig_state) * 4) + 255) / 256 * 256 in
+  let ws = Array.make (per / 4) 0l in
+  let word = Int32.bits_of_float in
+  for i = 0 to n - 1 do
+    ws.(scale + i) <- word 1.;
+    for j = 0 to n - 1 do
+      let re = if j = 0 then Float.nan else if i = j then 1. else 0. in
+      ws.(xs + (2 * ((i * n) + j))) <- word re;
+      ws.(xs + (2 * ((i * n) + j)) + 1) <- word (if j = 0 then re else 0.)
+    done
+  done;
+  ws.(ok) <- 1l;
+  ws.(ok + 3) <- Int32.of_int (n - 1);
+  b.around (fun () ->
+      let v =
+        Support.on b
+          (A.of_array D.Complex64
+             (Iarray.of_array [| 2; n; n |])
+             (Array.make (2 * nn) { Complex.re = -1.; im = -1. }))
+      in
+      let wsp =
+        Support.on b (A.of_array D.Int32 (Iarray.of_array [| per / 4 |]) ws)
+      in
+      let p = Plan.make ~gpu:(Nx_metal.gpu b.device) in
+      let k = K.Sp_eig_finish in
+      let w = Plan.words k in
+      List.iter
+        (fun (i, x) -> Plan.set w i x)
+        [
+          (K.sp_eig_n, n);
+          (K.sp_eig_parts, 2);
+          (K.sp_eig_per, per);
+          (K.sp_eig_first, 0);
+          (K.sp_eig_count, n);
+        ];
+      Plan.launch p k ~groups:(n, 1, 1)
+        ~shared:(2 * K.sp_half * 4)
+        ~cost:
+          {
+            Plan.bytes = 16 * nn;
+            lone = 0;
+            lones = 0;
+            ops = n * K.sp_half * 1000;
+            chain = 1000;
+          }
+        w
+        [|
+          { Plan.word = K.sp_eig_v; slot = Plan.slot p 0; write = true };
+          { Plan.word = K.sp_eig_ws; slot = Plan.slot p 1; write = false };
+        |];
+      equal ~msg:"the finish's answer" answer A.Done
+        (Nx_metal.call b.device ~written:[| A.Any v |] ~read:[| A.Any wsp |]
+           (Plan.finish p));
+      let got = bits (A.Any v) in
+      equal ~msg:"column 0's real parts" (array float_exact)
+        (Array.make n Float.nan)
+        (Array.init n (fun i -> got.(2 * i * n)));
+      equal ~msg:"the second matrix's v" (array float_exact)
+        (Array.make (2 * nn) (-1.))
+        (Array.sub got (2 * nn) (2 * nn)))
+
 let eig_vectors () =
   group "eig's vectors"
     [
@@ -2101,6 +2176,7 @@ let eig_vectors () =
         test_eig_wide;
       cases "no bit follows where a block's launch ends" ~id:pp_dt floats
         test_eig_blocks;
+      test "a column of NaN stays in its matrix" test_eig_finish_nan;
       test "plans pack the substitution's launches" test_eig_vector_plans;
       test "declines past the orders the interface states" test_eig_frontier;
     ]
