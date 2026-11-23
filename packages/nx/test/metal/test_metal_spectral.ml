@@ -1950,7 +1950,8 @@ let least f = schur ~sweeps:0 ~shifts:0 (fun () -> limited ~qr:0 f)
    a grid of 1/64 and entries in ±1 above, and on reals a 2 x 2 block [α 1/2;
    −1/2 α] at rows 401-402: balancing isolates every other row and leaves the
    block, balanced, unscaled, so D = I. Its eigenvalues are the diagonal's and α
-   ± i/2; each eigenvalue is within g ‖a‖_F + h of one of them, and each of 64
+   ± i/2, w is read off the diagonal, and sorted, the k-th value of w is within
+   g max|λ| + h of the k-th of them, under half their spacing. Each of 64
    columns of v spread over the blocks, and the pair's, has norm within g of 1
    and ‖a v_j − w_j v_j‖₂ <= (g ‖a‖_F + h) ‖v_j‖₂, computed in double, whose
    rounding is far below g at these orders. *)
@@ -1985,20 +1986,27 @@ let test_eig_wide dt =
   done;
   let norm = sqrt (Array.fold_left (fun s z -> s +. Complex.norm2 z) 0. a) in
   let g = eig_bound dt n in
-  let bound = (g *. norm) +. eig_term ~underflow:b.underflow ~e:0 dt n in
+  let h = eig_term ~underflow:b.underflow ~e:0 dt n in
+  let bound = (g *. norm) +. h in
+  let largest =
+    List.fold_left (fun m y -> Float.max m (Complex.norm y)) 0. !want
+  in
+  (* By 64 re rounded, then im: [want]'s real parts are multiples of 1/64 and w
+     lies within 4.8e-3 of them, so both sort alike. *)
+  let sorted l =
+    let key z = (Float.round (z.Complex.re *. 64.), z.Complex.im) in
+    List.sort (fun y z -> compare (key y) (key z)) l
+  in
   b.around (fun () ->
       let w, v = eig_of b (of_values dt [| n; n |] a) in
       let worst = { ratio = 0.; where = "" } in
-      Array.iteri
-        (fun j z ->
-          let near =
-            List.fold_left
-              (fun m y -> Float.min m (Complex.norm (Complex.sub z y)))
-              infinity !want
-          in
-          worse worst ~bound ~residual:near (fun () ->
-              Printf.sprintf "eigenvalue %d" j))
-        w;
+      List.iteri
+        (fun k (z, y) ->
+          worse worst
+            ~bound:((g *. largest) +. h)
+            ~residual:(Complex.norm (Complex.sub z y))
+            (fun () -> Printf.sprintf "eigenvalue %d" k))
+        (List.combine (sorted (Array.to_list w)) (sorted !want));
       let pair = List.filter (fun j -> j < n) [ 401; 402 ] in
       let columns = List.init 64 (fun k -> k * n / 64) @ pair in
       List.iter
