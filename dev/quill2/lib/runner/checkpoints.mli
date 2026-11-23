@@ -29,7 +29,7 @@ val create : Eval.capture -> (t, string) result
     toplevel as it is now; its cells print to [capture]. [Error] is
     {!Globals.init}'s. *)
 
-val run : t -> Quill_protocol.cell -> Quill_protocol.outcome
+val run : t -> Quill_protocol.cell -> Quill_protocol.ended
 (** [run t c] runs [c] as the cell below the latest checkpoint and keeps a
     checkpoint after it, of what its phrases computed even when one failed or it
     was stopped. *)

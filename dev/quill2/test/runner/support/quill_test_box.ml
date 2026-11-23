@@ -44,3 +44,14 @@ let wait () =
   let first = Queue.fold run None pending in
   Queue.clear pending;
   Option.iter raise first
+
+let holding = ref None
+let hold ~signal ~until = holding := Some (signal, until)
+
+let held () =
+  match !holding with
+  | None -> ()
+  | Some (signal, until) ->
+      holding := None;
+      Out_channel.with_open_bin signal (fun oc -> output_char oc 'x');
+      In_channel.with_open_bin until (fun ic -> ignore (input_char ic))

@@ -27,6 +27,21 @@
       Quill_runner.serve ()
     ]}
 
+    {b Locations.} A cell compiles as the file its request names, such as
+    [nb.md, cell 3], with lines counted from the cell's first. Values that hold
+    a location, [__FILE__], [__LINE__], [__LOC__] and the location in
+    [Assert_failure], name the cell and its line within the cell, so they do not
+    change when text above the cell moves. quill gives the notebook's lines to
+    every location in a cell's output written as compiler messages write them,
+    [File "nb.md, cell 3", line 2]: compiler messages, and also printed
+    [__LOC__] text, while the [__LOC__] value still names the cell.
+
+    {b Stop.} A SIGINT stops the running cell ({!Quill_protocol}). The runner
+    calls [Quill_runner__Stop.check] where each phrase's code starts, so that a
+    Stop that lands while a phrase is typed raises there. A cell that defines a
+    module [Quill_runner__Stop] switches that check off for the phrases after
+    it.
+
     {b Live sessions.} The runner keeps a checkpoint after every cell, so that a
     change to a cell runs only the cells from it down, from a state equal to a
     fresh run's ({!Quill_protocol.Restore}). To tell whether a value changed in
@@ -51,7 +66,8 @@
 
 val started : unit -> bool
 (** [started ()] is [true] when quill started this process as a runner: its
-    arguments are {!Quill_protocol.child_argument} and a directory. *)
+    arguments are {!Quill_protocol.child_argument}, a directory and the path of
+    the capture. *)
 
 val init :
   interfaces:string ->
@@ -114,3 +130,11 @@ val interfaces :
     beside [object_file], the build's own. The absolute directories of the load
     path are embedded too, so that a [LIB.top] finds the toplevel scripts it
     loads. *)
+
+(**/**)
+
+val before_phrase : (unit -> unit) ref
+(** [!before_phrase ()] runs before each phrase of a cell is typed, once the
+    runner checked for a Stop, so that a test holds the runner there. *)
+
+(**/**)

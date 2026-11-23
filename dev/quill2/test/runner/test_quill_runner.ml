@@ -10,7 +10,13 @@ module P = Quill_protocol
 
 let exe = "support/runner.bc.exe"
 
-type runner = { pid : int; requests : out_channel; replies : in_channel }
+(* A runner appends what its cells write to [capture], which [spawn] made. *)
+type runner = {
+  pid : int;
+  requests : out_channel;
+  replies : in_channel;
+  capture : string;
+}
 
 let environment ~observers =
   let ours v =
@@ -25,9 +31,10 @@ let environment ~observers =
 let spawn ~observers =
   let request_out, request_in = Unix.pipe ~cloexec:true () in
   let reply_out, reply_in = Unix.pipe ~cloexec:true () in
+  let capture = Filename.temp_file "quill-test" ".out" in
   let pid =
     Unix.create_process_env exe
-      [| exe; P.child_argument; "." |]
+      [| exe; P.child_argument; "."; capture |]
       (environment ~observers) request_out reply_in Unix.stderr
   in
   Unix.close request_out;
@@ -37,6 +44,7 @@ let spawn ~observers =
       pid;
       requests = Unix.out_channel_of_descr request_in;
       replies = Unix.in_channel_of_descr reply_out;
+      capture;
     }
   in
   (match P.read_version r.replies with
@@ -51,7 +59,8 @@ let close r =
   close_out_noerr r.requests;
   close_in_noerr r.replies;
   (try Unix.kill r.pid Sys.sigkill with Unix.Unix_error _ -> ());
-  ignore (Unix.waitpid [] r.pid)
+  ignore (Unix.waitpid [] r.pid);
+  Sys.remove r.capture
 
 let send r request = P.write_request r.requests request
 
@@ -66,8 +75,7 @@ let ask r request =
 
 (* Cells *)
 
-let cell i source =
-  { P.file = "nb.md"; line = 1 + (100 * i); source; fails = false }
+let cell source = { P.name = "nb.md"; source; fails = false }
 
 (* What a cell did, as a fresh run compares. *)
 type view = { text : string; error : string option; stopped : bool }
@@ -95,7 +103,15 @@ let output = function
   | P.Text s -> s
   | Display { mime; data; _ } -> Printf.sprintf "[%s %s]" mime data
 
-let view (o : P.outcome) =
+(* What a cell did, as quill assembles it from the capture, the marks and how
+   the cell ended. *)
+type outcome = {
+  outputs : P.output list;
+  error : string option;
+  stopped : bool;
+}
+
+let view (o : outcome) =
   {
     text = String.concat "" (List.map output o.outputs);
     error = Option.map unweak o.error;
@@ -110,12 +126,27 @@ let pp_view ppf v =
 
 let views = list (Testable.make ~pp:pp_view ~equal:( = ))
 
-let run_cell r i source =
-  match ask r (Run (cell i source)) with
-  | Ran o -> o
-  | _ -> failf "the runner did not answer Run with Ran"
+(* [ended r] reads the marks of the running cell, then how it ended. *)
+let ended r =
+  let rec marks acc =
+    match reply r with
+    | P.Mark m -> marks (m :: acc)
+    | Ran { error; stopped } ->
+        let text = In_channel.with_open_bin r.capture In_channel.input_all in
+        { outputs = P.outputs text (List.rev acc); error; stopped }
+    | _ -> failf "the runner did not answer Run with marks and Ran"
+  in
+  marks []
 
-let run_all r cells = List.mapi (fun i s -> view (run_cell r i s)) cells
+let start_cell ?(unstop = false) r c =
+  Out_channel.with_open_bin r.capture ignore;
+  send r (Run { cell = c; unstop })
+
+let run_cell r source =
+  start_cell r (cell source);
+  ended r
+
+let run_all r cells = List.map (fun s -> view (run_cell r s)) cells
 
 let with_runner ?(observers = true) f =
   let r = spawn ~observers in
@@ -140,9 +171,7 @@ let drop n l = List.filteri (fun i _ -> i >= n) l
 
 let run_from s kept =
   let ran =
-    List.mapi
-      (fun i c -> view (run_cell s.runner (kept + i) c))
-      (drop kept s.cells)
+    List.map (fun c -> view (run_cell s.runner c)) (drop kept s.cells)
   in
   s.views <- take kept s.views @ ran
 
@@ -203,7 +232,7 @@ let describe = function
       Printf.sprintf "kept %d%s" kept why
   | Replace why -> "replace: " ^ why
   | Forgot -> "forgot"
-  | Ready _ | Ran _ -> "out of turn"
+  | Ready _ | Mark _ | Ran _ -> "out of turn"
 
 let pp_step ppf = function
   | Edit (k, s) -> Format.fprintf ppf "edit %d: %S" k s
@@ -889,9 +918,9 @@ let posix () =
   if Sys.win32 then
     skip ~reason:"Stop is SIGINT, which Windows does not send" ()
 
-(* [stop_running r i] runs a cell that writes to a fifo then loops, and stops it
+(* [stop_running r] runs a cell that writes to a fifo then loops, and stops it
    once it wrote. *)
-let stop_running r i =
+let stop_running r =
   let dir = Filename.temp_dir "quill-stop" "" in
   let fifo = Filename.concat dir "running" in
   Unix.mkfifo fifo 0o600;
@@ -911,46 +940,412 @@ let stop_running r i =
           \  while true do incr n done"
           fifo
       in
-      send r (Run (cell i source));
+      start_cell r (cell source);
       let ic = open_in fifo in
       ignore (input_char ic);
       close_in ic;
       Unix.kill r.pid Sys.sigint;
-      match reply r with
-      | Ran o -> o
-      | _ -> failf "the runner did not answer Run")
+      ended r)
+
+(* [answered r ~within] waits at most [within] seconds for the runner's next
+   reply, so that a cell that never stops fails the test and is killed. *)
+let answered r ~within =
+  let fd = Unix.descr_of_in_channel r.replies in
+  match Unix.select [ fd ] [] [] within with
+  | [], _, _ -> failf "the runner did not answer within %gs" within
+  | _ -> ()
+
+(* [stop_typing r] runs a one-phrase cell that loops, and delivers Stop while
+   the runner is held before typing it, after it checked for a Stop. *)
+let stop_typing r =
+  let dir = temp_dir () in
+  let signal = Filename.concat dir "signal"
+  and until = Filename.concat dir "until" in
+  Unix.mkfifo signal 0o600;
+  Unix.mkfifo until 0o600;
+  ignore
+    (run_cell r
+       (Printf.sprintf "let () = Quill_test_box.hold ~signal:%S ~until:%S"
+          signal until));
+  (* A writer, so that the runner's open of [until] returns and its read
+     waits. *)
+  let gate = Unix.openfile until [ O_RDWR; O_CLOEXEC ] 0 in
+  Fun.protect ~finally:(fun () -> Unix.close gate) @@ fun () ->
+  start_cell r (cell "let () = while true do incr n done");
+  In_channel.with_open_bin signal (fun ic -> ignore (input_char ic));
+  Unix.kill r.pid Sys.sigint;
+  ignore (Unix.write_substring gate "x" 0 1);
+  answered r ~within:10.;
+  ended r
 
 let stops =
   group "Stop"
     [
+      test "stops a phrase as its code starts, when Stop lands as it is typed"
+        (fun () ->
+          posix ();
+          with_runner (fun r ->
+              ignore (run_cell r "let n = ref 0");
+              let o = stop_typing r in
+              equal bool true o.stopped;
+              equal (option string)
+                (Some "File \"nb.md\", line 1, characters 0-34:\nInterrupted.\n")
+                o.error;
+              let after = run_cell r "let ran = !n > 0" in
+              equal string "val ran : bool = false\n" (view after).text));
+      test "stops a phrase as it is typed in a cell that took SIGALRM"
+        (fun () ->
+          posix ();
+          with_runner (fun r ->
+              ignore
+                (run_cell r
+                   "let n = ref 0\n\
+                    let () = Sys.set_signal Sys.sigalrm (Sys.Signal_handle \
+                    (fun _ -> ()))");
+              equal bool true (stop_typing r).stopped));
       test "stops a running cell, which keeps what it computed" (fun () ->
           posix ();
           with_runner (fun r ->
-              ignore (run_cell r 0 "let n = ref 0");
-              let o = stop_running r 1 in
+              ignore (run_cell r "let n = ref 0");
+              let o = stop_running r in
               equal bool true o.stopped;
               equal (option string)
                 (Some
-                   "File \"nb.md\", lines 101-107, characters 0-27:\n\
-                    Interrupted.\n") o.error;
+                   "File \"nb.md\", lines 1-7, characters 0-27:\nInterrupted.\n")
+                o.error;
               equal string "waited" (view o).text;
-              let after = run_cell r 2 "let ran = !n > 0" in
+              let after = run_cell r "let ran = !n > 0" in
               equal string "val ran : bool = true\n" (view after).text;
               equal bool false after.stopped;
               equal string "kept 2"
                 (describe (ask r (Restore { cell = 3; cells = [] })))));
-      test "does nothing between cells" (fun () ->
+      test "stops the next cell when Stop lands between cells" (fun () ->
           posix ();
           with_runner (fun r ->
-              ignore (run_cell r 0 "let a = 1");
+              ignore (run_cell r "let a = 1");
+              (* The reply to [Forget] comes after the previous cell ended, so
+                 the SIGINT lands while the runner waits between cells. *)
+              equal string "forgot" (describe (ask r (Forget 1)));
               Unix.kill r.pid Sys.sigint;
               equal string "forgot" (describe (ask r (Forget 1)));
-              let o = view (run_cell r 1 "let b = a + 1") in
+              let o = view (run_cell r "let b = a + 1") in
+              equal views [ { text = ""; error = None; stopped = true } ] [ o ];
+              let after = view (run_cell r "let b = a + 1") in
               equal views
                 [
                   { text = "val b : int = 2\n"; error = None; stopped = false };
                 ]
-                [ o ]));
+                [ after ]));
+      test "a run that unstops forgets a Stop that landed between cells"
+        (fun () ->
+          posix ();
+          with_runner (fun r ->
+              ignore (run_cell r "let a = 1");
+              equal string "forgot" (describe (ask r (Forget 1)));
+              Unix.kill r.pid Sys.sigint;
+              start_cell ~unstop:true r (cell "let b = a + 1");
+              equal views
+                [
+                  { text = "val b : int = 2\n"; error = None; stopped = false };
+                ]
+                [ view (ended r) ]));
+    ]
+
+(* Displays *)
+
+let opened at id data = P.Opened { at; mime = "text/plain"; id; data }
+let shown id data text = P.Display { mime = "text/plain"; id; data; text }
+
+let pp_output ppf = function
+  | P.Text s -> Format.fprintf ppf "Text %S" s
+  | Display { id; data; text; _ } ->
+      Format.fprintf ppf "Display (%S, %S, %S)" id data text
+
+let outputs_t = list (Testable.make ~pp:pp_output ~equal:( = ))
+
+(* Captures and their marks, with what a cell shows of them. *)
+let cuts =
+  [
+    ( "a display with an earlier display's id takes its place",
+      ("a[1]b[2]c", [ opened 1 "p" "1"; P.Closed 4; opened 5 "p" "2"; Closed 8 ]),
+      [ P.Text "a"; shown "p" "2" "[2]"; Text "b"; Text "c" ] );
+    ( "an empty id replaces nothing",
+      ("[1][2]", [ opened 0 "" "1"; Closed 3; opened 3 "" "2"; Closed 6 ]),
+      [ shown "" "1" "[1]"; shown "" "2" "[2]" ] );
+    ( "displays of other ids stay",
+      ("[1][2]", [ opened 0 "p" "1"; Closed 3; opened 3 "q" "2"; Closed 6 ]),
+      [ shown "p" "1" "[1]"; shown "q" "2" "[2]" ] );
+    ( "a display alone on its line takes the newline",
+      ( "[1]\n[2]\nend\n",
+        [ opened 0 "p" "1"; Closed 3; opened 4 "p" "2"; Closed 7 ] ),
+      [ shown "p" "2" "[2]"; Text "end\n" ] );
+    ( "marks past the capture's end are ignored",
+      ("ab", [ opened 1 "p" "1"; P.Closed 2; opened 5 "p" "2" ]),
+      [ P.Text "a"; shown "p" "1" "b" ] );
+    ( "a tag still open runs to the end",
+      ("a[1", [ opened 1 "p" "1" ]),
+      [ P.Text "a"; shown "p" "1" "[1" ] );
+  ]
+
+(* A simpler cutter, the reference of the streaming one: it cuts the whole
+   capture at its reached marks, then puts each named display in the place of
+   the first of its id. *)
+let reference text marks =
+  let len = String.length text in
+  let marks =
+    List.filter
+      (function P.Opened { at; _ } -> at <= len | Closed at -> at <= len)
+      marks
+  in
+  let sub a b = String.sub text a (b - a) in
+  let add_text acc a b = if b > a then P.Text (sub a b) :: acc else acc in
+  let rec outside acc from = function
+    | [] -> List.rev (add_text acc from len)
+    | P.Closed _ :: rest -> outside acc from rest
+    | Opened { at; mime; id; data } :: rest ->
+        inside (add_text acc from at) (at, mime, id, data) 0 rest
+  and inside acc ((at, mime, id, data) as o) depth = function
+    | [] -> List.rev (P.Display { mime; id; data; text = sub at len } :: acc)
+    | Opened _ :: rest -> inside acc o (depth + 1) rest
+    | Closed stop :: rest when depth = 0 ->
+        let alone =
+          (at = 0 || text.[at - 1] = '\n') && stop < len && text.[stop] = '\n'
+        in
+        outside
+          (P.Display { mime; id; data; text = sub at stop } :: acc)
+          (if alone then stop + 1 else stop)
+          rest
+    | Closed _ :: rest -> inside acc o (depth - 1) rest
+  in
+  let cut = outside [] 0 marks in
+  let named = function
+    | P.Display { id; _ } when id <> "" -> Some id
+    | _ -> None
+  in
+  let latest id =
+    List.fold_left
+      (fun l o -> if named o = Some id then o else l)
+      P.(Text "")
+      cut
+  in
+  let rec keep seen = function
+    | [] -> []
+    | o :: rest -> (
+        match named o with
+        | None -> o :: keep seen rest
+        | Some id when List.mem id seen -> keep seen rest
+        | Some id -> latest id :: keep (id :: seen) rest)
+  in
+  keep [] cut
+
+(* A capture as what a cell printed: text, and displays with their own text,
+   which may hold a display. *)
+type piece = Plain of string | Shown of string * string * piece list
+
+let rec pp_piece ppf = function
+  | Plain s -> Format.fprintf ppf "%S" s
+  | Shown (id, data, inner) ->
+      Format.fprintf ppf "[%s=%s %a]" id data
+        (Format.pp_print_list pp_piece)
+        inner
+
+(* [capture pieces ~open_last] is the text and marks of [pieces], whose last
+   display is left open when [open_last]. *)
+let capture pieces ~open_last =
+  let b = Buffer.create 64 and marks = ref [] in
+  let rec put ~last = function
+    | Plain s -> Buffer.add_string b s
+    | Shown (id, data, inner) ->
+        marks :=
+          P.Opened { at = Buffer.length b; mime = "text/plain"; id; data }
+          :: !marks;
+        List.iter (put ~last:false) inner;
+        if not (last && open_last) then
+          marks := P.Closed (Buffer.length b) :: !marks
+  in
+  let n = List.length pieces in
+  List.iteri (fun i p -> put ~last:(i = n - 1) p) pieces;
+  (Buffer.contents b, List.rev !marks)
+
+let text_gen =
+  Gen.string_of ~size:(Gen.int_range 0 3) (Gen.of_list [ 'a'; '\n' ])
+
+let id_gen = Gen.of_list [ ""; "p"; "q" ]
+
+let piece_gen =
+  let leaf = Gen.map (fun s -> Plain s) text_gen in
+  let display inner =
+    Gen.map
+      (fun ((id, data), inner) -> Shown (id, data, inner))
+      (Gen.pair (Gen.pair id_gen (Gen.of_list [ "1"; "2"; "3" ])) inner)
+  in
+  Gen.with_pp pp_piece
+    (Gen.frequency
+       [
+         (2, leaf);
+         (3, display (Gen.list ~size:(Gen.int_range 0 2) leaf));
+         ( 1,
+           display
+             (Gen.list ~size:(Gen.int_range 0 2)
+                (Gen.frequency
+                   [
+                     (2, leaf);
+                     (1, display (Gen.list ~size:(Gen.int_range 0 1) leaf));
+                   ])) );
+       ])
+
+let streams =
+  prop "a capture read as it grows shows what cutting what it reached shows"
+    (Gen.triple
+       (Gen.list ~size:(Gen.int_range 0 8) piece_gen)
+       Gen.bool
+       (Gen.list ~size:(Gen.int_range 0 6) (Gen.int_range 0 4)))
+  @@ fun (pieces, open_last, steps) ->
+  let text, marks = capture pieces ~open_last in
+  let len = String.length text in
+  cover "two displays share an id"
+    (List.length
+       (List.filter
+          (function P.Opened { id; _ } -> id = "p" | _ -> false)
+          marks)
+    >= 2);
+  cover "a display is alone on its line"
+    (List.exists
+       (function
+         | P.Closed stop -> stop < len && text.[stop] = '\n' | _ -> false)
+       marks);
+  cover "a display holds a display"
+    (List.exists
+       (function
+         | Shown (_, _, inner) ->
+             List.exists (function Shown _ -> true | _ -> false) inner
+         | _ -> false)
+       pieces);
+  cover "a display is left open"
+    (open_last && List.exists (function Shown _ -> true | _ -> false) pieces);
+  let c = P.cut () in
+  List.iter (P.mark c) marks;
+  let fed = ref 0 in
+  let feed upto =
+    let upto = min upto (String.length text) in
+    P.feed c (String.sub text !fed (upto - !fed));
+    fed := upto;
+    equal
+      ~msg:(Printf.sprintf "after %d bytes" upto)
+      outputs_t
+      (reference (String.sub text 0 upto) marks)
+      (P.shown c)
+  in
+  List.iter (fun step -> feed (!fed + step)) steps;
+  feed (String.length text)
+
+(* More text than a cut keeps before it drops what it cut. *)
+let long_text = 70_000
+
+let compacts =
+  test "a capture longer than a cut keeps shows what cutting it shows"
+  @@ fun () ->
+  let text, marks =
+    capture ~open_last:true
+      [
+        Shown ("p", "1", [ Plain "[1]" ]);
+        Plain ("\n" ^ String.make long_text 'a' ^ "\n");
+        Shown ("q", "2", [ Plain "[2]" ]);
+        Plain (String.make long_text 'b');
+        Shown ("p", "3", [ Plain "[3]" ]);
+        Plain "\n";
+        Shown ("q", "4", [ Plain "[4" ]);
+      ]
+  in
+  let c = P.cut () in
+  List.iter (P.mark c) marks;
+  let step = 9_999 in
+  let rec feed fed =
+    let upto = min (fed + step) (String.length text) in
+    P.feed c (String.sub text fed (upto - fed));
+    equal
+      ~msg:(Printf.sprintf "after %d bytes" upto)
+      outputs_t
+      (reference (String.sub text 0 upto) marks)
+      (P.shown c);
+    if upto < String.length text then feed upto
+  in
+  feed 0
+
+(* Memory *)
+
+(* The bytes of each figure a loop draws again. *)
+let figure_bytes = 16_384
+let gc_rounds = 3
+
+let live_words () =
+  for _ = 1 to gc_rounds do
+    Gc.full_major ()
+  done;
+  (Gc.stat ()).live_words
+
+let redraws =
+  test "a figure drawn again keeps only its last data" @@ fun () ->
+  let c = P.cut () in
+  let fed = ref 0 in
+  let redraw () =
+    P.mark c
+      (Opened
+         {
+           at = !fed;
+           mime = "image/svg+xml";
+           id = "f";
+           data = String.make figure_bytes 'x';
+         });
+    P.feed c "[f]";
+    P.mark c (Closed (!fed + 3));
+    P.feed c "\n";
+    fed := !fed + 4;
+    equal int 1 (List.length (P.shown c))
+  in
+  redraw ();
+  let before = live_words () in
+  for _ = 1 to 1000 do
+    redraw ()
+  done;
+  let after = live_words () in
+  less int ~than:(4 * figure_bytes / (Sys.word_size / 8)) (after - before);
+  (* [c] is still live when the words are counted. *)
+  equal int 1 (List.length (P.shown c))
+
+let displays =
+  group "Displays"
+    [
+      cases "a cell's capture is cut at its marks"
+        ~id:(fun (n, _, _) -> n)
+        cuts
+        (fun (_, (text, marks), expected) ->
+          equal outputs_t expected (P.outputs text marks));
+      streams;
+      compacts;
+      redraws;
+      test "a display tag's lines are its MIME type, its id and its bytes"
+        (fun () ->
+          with_runner (fun r ->
+              let o =
+                run_cell r
+                  "let () =\n\
+                  \  Format.printf \"a@{<quill.display\\ntext/plain\\nloss\\n\\\n\
+                  \                   0.5>loss@}@.\""
+              in
+              equal outputs_t
+                [
+                  P.Text "a";
+                  Display
+                    {
+                      mime = "text/plain";
+                      id = "loss";
+                      data = "0.5";
+                      text = "loss";
+                    };
+                  Text "\n";
+                ]
+                o.outputs));
     ]
 
 (* Forget *)
@@ -967,15 +1362,30 @@ let forgets =
             ]
           in
           ignore (run_all r cells);
-          let alive i =
+          let alive () =
             (view
-               (run_cell r i
+               (run_cell r
                   "let () = Gc.full_major ()\nlet alive = Weak.check w 0"))
               .text
           in
-          equal string "val alive : bool = true\n" (alive 3);
+          equal string "val alive : bool = true\n" (alive ());
           equal string "forgot" (describe (ask r (Forget 4)));
-          equal string "val alive : bool = false\n" (alive 4)))
+          equal string "val alive : bool = false\n" (alive ())))
+
+(* Answers *)
+
+let answers =
+  cases "an expression's answer shows its value"
+    ~id:(fun (source, _) -> source)
+    [
+      ("1 + 1", "- : int = 2\n");
+      ("let _ = 1 + 1", "- : int = 2\n");
+      ("let x = 1;;\nx + 1", "val x : int = 1\n- : int = 2\n");
+      ("[]", "- : 'a list = []\n");
+    ]
+    (fun (source, expected) ->
+      with_runner (fun r ->
+          equal string expected (view (run_cell r source)).text))
 
 (* Weak type names *)
 
@@ -989,7 +1399,7 @@ let weak_names =
     ]
     (fun (source, expected) ->
       with_runner (fun r ->
-          equal string expected (view (run_cell r 0 source)).text))
+          equal string expected (view (run_cell r source)).text))
 
 (* Waits *)
 
@@ -1021,10 +1431,10 @@ let waits =
     ]
     (fun (_, source, expected) ->
       with_runner (fun r ->
-          equal views [ expected ] [ view (run_cell r 0 source) ];
+          equal views [ expected ] [ view (run_cell r source) ];
           equal views
             [ { text = "val x : int = 1\n"; error = None; stopped = false } ]
-            [ view (run_cell r 1 "let x = 1") ]))
+            [ view (run_cell r "let x = 1") ]))
 
 (* Random notebooks *)
 
@@ -1365,7 +1775,9 @@ let () =
          without_observers;
          restore_points;
          stops;
+         displays;
          forgets;
+         answers;
          weak_names;
          waits;
          random_notebooks;

@@ -35,3 +35,11 @@ val later : (unit -> unit) -> unit
 val wait : unit -> unit
 (** [wait ()] runs the functions given to {!later} since the last wait, in
     order, and raises the first exception one raised, once all ran. *)
+
+val hold : signal:string -> until:string -> unit
+(** [hold ~signal ~until] makes the next {!held} write a byte to the file
+    [signal], then read one from the file [until]. *)
+
+val held : unit -> unit
+(** [held ()] does what the last {!hold} asked for, once, and nothing otherwise.
+    The runner calls it before each phrase is typed. *)

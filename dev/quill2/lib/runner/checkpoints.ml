@@ -254,9 +254,9 @@ let create capture =
     (Globals.init ())
 
 let run t cell =
-  let outcome, reads = Eval.cell t.capture cell in
+  let ended, reads = Eval.cell t.capture cell in
   take t ~reads;
-  outcome
+  ended
 
 (* The restore point *)
 

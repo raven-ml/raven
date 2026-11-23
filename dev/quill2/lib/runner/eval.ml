@@ -8,7 +8,8 @@ open Quill_protocol
 type capture = {
   start : unit -> unit;
   length : unit -> int;
-  stop : unit -> string;
+  mark : mark -> unit;
+  stop : unit -> unit;
 }
 
 (* Interfaces *)
@@ -32,42 +33,46 @@ let linked = ref []
 
 (* Displays *)
 
-(* A display tag is the line [quill.display], a MIME line, then the bytes. *)
+(* A display tag is the line [quill.display], a MIME line, an id line, then the
+   bytes. *)
 let display_line = "quill.display\n"
 
 let parse_display tag =
   if not (String.starts_with ~prefix:display_line tag) then None
   else
     let n = String.length display_line in
-    let rest = String.sub tag n (String.length tag - n) in
-    match String.index_opt rest '\n' with
+    match String.index_from_opt tag n '\n' with
     | None -> None
-    | Some i ->
-        let data = String.sub rest (i + 1) (String.length rest - i - 1) in
-        Some (String.sub rest 0 i, data)
+    | Some i -> (
+        match String.index_from_opt tag (i + 1) '\n' with
+        | None -> None
+        | Some j ->
+            let mime = String.sub tag n (i - n) in
+            let id = String.sub tag (i + 1) (j - i - 1) in
+            Some (mime, id, String.sub tag (j + 1) (String.length tag - j - 1)))
 
-(* Where display tags opened and closed in the capture, the latest first. A tag
-   is a mark, which Format emits once the text before it reached the formatter's
-   output, so [length ()] is then the display's place. *)
-type mark = Open of { at : int; mime : string; data : string } | Close of int
+(* The capture of the running cell. A tag is a mark, which Format emits once the
+   text before it reached the formatter's output, so [length ()] is then the
+   display's place, and the mark goes to quill before any byte after it. *)
+let current = ref None
 
-let marks = ref []
-let capture_length = ref (fun () -> 0)
-
-let display_stags =
+let display_stags send =
   let mark_open_stag = function
     | Format.String_tag tag -> (
-        match parse_display tag with
-        | Some (mime, data) ->
-            marks := Open { at = !capture_length (); mime; data } :: !marks;
+        match (parse_display tag, !current) with
+        | Some (mime, id, data), Some c ->
+            send (Opened { at = c.length (); mime; id; data });
             ""
-        | None -> "")
+        | _ -> "")
     | _ -> ""
   in
   let mark_close_stag = function
-    | Format.String_tag tag when Option.is_some (parse_display tag) ->
-        marks := Close (!capture_length ()) :: !marks;
-        ""
+    | Format.String_tag tag when Option.is_some (parse_display tag) -> (
+        match !current with
+        | Some c ->
+            send (Closed (c.length ()));
+            ""
+        | None -> "")
     | _ -> ""
   in
   {
@@ -76,37 +81,6 @@ let display_stags =
     print_open_stag = ignore;
     print_close_stag = ignore;
   }
-
-let watch_displays ppf =
-  Format.pp_set_mark_tags ppf true;
-  Format.pp_set_formatter_stag_functions ppf display_stags
-
-(* [outputs text marks] cuts [text] at the displays [marks] place in it. The
-   text inside a display's tag is its [text]; a display inside another is part
-   of the outer one's text. A tag still open at the end runs to it. *)
-let outputs text marks =
-  let len = String.length text in
-  let sub a b = String.sub text a (b - a) in
-  let add_text acc a b = if b > a then Text (sub a b) :: acc else acc in
-  let rec outside acc from = function
-    | [] -> List.rev (add_text acc from len)
-    | Close _ :: rest -> outside acc from rest
-    | Open { at; mime; data } :: rest ->
-        inside (add_text acc from at) (at, mime, data) 0 rest
-  and inside acc ((at, mime, data) as open_) depth = function
-    | [] -> List.rev (Display { mime; data; text = sub at len } :: acc)
-    | Open _ :: rest -> inside acc open_ (depth + 1) rest
-    | Close stop :: rest when depth = 0 ->
-        (* A display alone on its line takes the line with it: the newline
-           printed after [Format.printf "%a@." pp v] is not text. *)
-        let alone =
-          (at = 0 || text.[at - 1] = '\n') && stop < len && text.[stop] = '\n'
-        in
-        let resume = if alone then stop + 1 else stop in
-        outside (Display { mime; data; text = sub at stop } :: acc) resume rest
-    | Close _ :: rest -> inside acc open_ (depth - 1) rest
-  in
-  outside [] 0 marks
 
 (* Reports *)
 
@@ -261,8 +235,9 @@ let execute ~located phrase =
             None)
           else Some (Buffer.contents b)
       | exception exn -> rejected exn)
-  | Ptop_def _ -> (
-      match Toploop.execute_phrase true Format.std_formatter phrase with
+  | Ptop_def items -> (
+      let checked = Parsetree.Ptop_def (Stop.checked items) in
+      match Toploop.execute_phrase true Format.std_formatter checked with
       | true -> None
       | false -> Some (raised ~located phrase)
       | exception exn -> rejected exn)
@@ -271,23 +246,48 @@ let execute ~located phrase =
 
 (* [stopping] is set when Stop, a SIGINT, reaches the runner during a cell.
    [Sys.Break] is raised only while a phrase's code runs, when the toplevel
-   catches it as that phrase's exception; outside that code, in typing, in
-   printing or between phrases, the cell stops before its next phrase. *)
+   catches it as that phrase's exception; outside that code, in printing or
+   between phrases, the cell stops before its next phrase, and in typing at the
+   start of that phrase's code ({!Stop}). *)
 let stopping = ref false
+
+(* A Stop that reaches the runner while it sends a mark is raised once the mark
+   is sent, so that quill never reads half a message. *)
+let sending = ref false
+let deferred = ref false
+let break () = if !sending then deferred := true else raise Sys.Break
 
 let interrupt _ =
   stopping := true;
-  if !Toploop.may_trace then raise Sys.Break
+  if !Toploop.may_trace then break () else Stop.miss ()
+
+let send m =
+  match !current with
+  | None -> ()
+  | Some c ->
+      sending := true;
+      Fun.protect ~finally:(fun () -> sending := false) (fun () -> c.mark m);
+      if !deferred then begin
+        deferred := false;
+        raise Sys.Break
+      end
+
+let watch_displays ppf =
+  Format.pp_set_mark_tags ppf true;
+  Format.pp_set_formatter_stag_functions ppf (display_stags send)
 
 (* A cell reads as a script does: phrases need no [;;] between them, and a
    syntax error anywhere stops the cell before any phrase runs. Each phrase
    reads names in the environment before it. *)
+let before_phrase = ref ignore
+
 let phrases ~located lexbuf =
   let reads = ref [] in
   let rec run = function
     | [] -> None
     | _ when !stopping -> None
     | phrase :: rest -> (
+        !before_phrase ();
         reads := Reads.of_phrase !Toploop.toplevel_env phrase @ !reads;
         let error =
           match screen phrase with
@@ -328,29 +328,32 @@ let wait () =
           if Option.is_some error then error else Some (exception_text exn))
     None !waits
 
-(* A [.fails] cell's locations are relative to it: the toplevel's own input name
-   prints them as [Line 1, characters 8-9]. *)
+(* Locations name the cell and count its lines from 1. A [.fails] cell's
+   locations name the toplevel's own input, which prints them as [Line 1,
+   characters 8-9]. *)
 let lexbuf (c : cell) =
   let lexbuf = Lexing.from_string c.source in
-  let file, line = if c.fails then ("//toplevel//", 1) else (c.file, c.line) in
+  let file = if c.fails then "//toplevel//" else c.name in
   Location.init lexbuf file;
   Location.input_name := file;
-  lexbuf.lex_curr_p <- { lexbuf.lex_curr_p with pos_lnum = line };
   lexbuf
+
+let unstop () =
+  stopping := false;
+  deferred := false;
+  Stop.clear ()
 
 let cell capture c =
   let lexbuf = lexbuf c in
-  stopping := false;
-  marks := [];
-  capture_length := capture.length;
+  current := Some capture;
   capture.start ();
   let error, reads = phrases ~located:(not c.fails) lexbuf in
   let waited = wait () in
   flush_formatters ();
-  let text = capture.stop () in
+  capture.stop ();
+  current := None;
   let error = if Option.is_some error then error else waited in
-  ( { outputs = outputs text (List.rev !marks); error; stopped = !stopping },
-    reads )
+  ({ error; stopped = !stopping }, reads)
 
 (* Setup *)
 
@@ -446,6 +449,7 @@ let all f names =
 
 let init ~interfaces ~libraries ~printers ~observers ~waits:names =
   offered := offered_modules (Interfaces.install interfaces);
+  Stop.install ();
   linked := libraries;
   Topeval.init ();
   Toploop.initialize_toplevel_env ();
@@ -455,7 +459,10 @@ let init ~interfaces ~libraries ~printers ~observers ~waits:names =
   rename_weak ();
   watch_displays Format.std_formatter;
   watch_displays Format.err_formatter;
+  (* Stop is SIGINT, whatever mask the runner inherits from the thread that
+     started it. *)
   Sys.set_signal Sys.sigint (Signal_handle interrupt);
+  if not Sys.win32 then ignore (Unix.sigprocmask SIG_UNBLOCK [ Sys.sigint ]);
   let env = !Toploop.toplevel_env in
   let* _ = all install_printer printers in
   let* observers = all (observer env) observers in

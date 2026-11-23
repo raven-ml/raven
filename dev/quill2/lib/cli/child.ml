@@ -3,11 +3,21 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+(* The runner's replies are read from their descriptor into [pending], not
+   through a channel, so that a run can wait for them and for the capture to
+   grow at once: [Unix.select] cannot see what a channel buffered. *)
 type t = {
   pid : int;
   requests : out_channel;
-  replies : in_channel;
+  replies : Unix.file_descr;
+  mutable pending : Bytes.t;
+  mutable length : int; (* The bytes of [pending] read and not yet taken. *)
+  capture : Unix.file_descr; (* Open for reading and emptying. *)
   libraries : string list;
+  reaping : Mutex.t;
+      (* Held to signal or reap [pid], so that no signal reaches a process that
+         reused it once reaped. *)
+  mutable reaped : bool;
 }
 
 let libraries t = t.libraries
@@ -22,69 +32,276 @@ let describe = function
   | WSIGNALED s -> Printf.sprintf "was killed by signal %d" s
   | WSTOPPED s -> Printf.sprintf "was stopped by signal %d" s
 
-(* [died pid] waits for [pid], whose channel ended, and says how it died. *)
-let died pid =
-  let _, status = Unix.waitpid [] pid in
-  describe status
+(* How often [reap] looks for the end of a runner. *)
+let reap_interval = 0.01
 
-let kill_pid pid =
-  (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
-  try ignore (Unix.waitpid [] pid) with Unix.Unix_error _ -> ()
+(* [reap t] waits for [t] to end and is how it ended, or [None] when another
+   thread reaped it. It polls, holding [t.reaping] only for each look, so that a
+   Stop can still signal a runner that closed its replies and runs on, and no
+   thread waits on a runner that does not die. *)
+let rec reap t =
+  let look =
+    Mutex.protect t.reaping @@ fun () ->
+    if t.reaped then `Reaped
+    else
+      match Unix.waitpid [ WNOHANG ] t.pid with
+      | 0, _ -> `Running
+      | _, status ->
+          t.reaped <- true;
+          `Ended status
+      | exception Unix.Unix_error (ECHILD, _, _) ->
+          t.reaped <- true;
+          `Reaped
+  in
+  match look with
+  | `Ended status -> Some status
+  | `Reaped -> None
+  | `Running ->
+      Unix.sleepf reap_interval;
+      reap t
+
+(* [died t] waits for [t], whose replies ended, and says how it died. *)
+let died t =
+  match reap t with Some status -> describe status | None -> "was killed"
+
+let signal t s =
+  Mutex.protect t.reaping @@ fun () ->
+  if not t.reaped then try Unix.kill t.pid s with Unix.Unix_error _ -> ()
+
+let interrupt t = signal t Sys.sigint
+let abort t = signal t Sys.sigkill
 
 let kill t =
   close_out_noerr t.requests;
-  close_in_noerr t.replies;
-  kill_pid t.pid
+  (try Unix.close t.replies with Unix.Unix_error _ -> ());
+  (try Unix.close t.capture with Unix.Unix_error _ -> ());
+  abort t;
+  ignore (reap t : Unix.process_status option)
 
-(* [ready ~exe pid replies] reads the version line and the ready reply. *)
-let ready ~exe pid replies =
+(* Replies *)
+
+let chunk = 65536
+
+(* [read t] reads what the replies hold, and is [false] at their end. *)
+let read t =
+  if Bytes.length t.pending - t.length < chunk then begin
+    let grown = Bytes.create (t.length + chunk) in
+    Bytes.blit t.pending 0 grown 0 t.length;
+    t.pending <- grown
+  end;
+  match Unix.read t.replies t.pending t.length chunk with
+  | 0 -> false
+  | n ->
+      t.length <- t.length + n;
+      true
+  | exception Unix.Unix_error (EINTR, _, _) -> true
+
+(* [receive t ~timeout] waits at most [timeout] seconds, or without end when it
+   is negative, for the replies to hold a byte, then reads every byte they hold.
+   It is [false] at their end. *)
+let receive t ~timeout =
+  let rec more timeout =
+    match Unix.select [ t.replies ] [] [] timeout with
+    | [], _, _ -> true
+    | _ -> read t && more 0.
+    | exception Unix.Unix_error (EINTR, _, _) -> true
+  in
+  more timeout
+
+let drop t n =
+  Bytes.blit t.pending n t.pending 0 (t.length - n);
+  t.length <- t.length - n
+
+(* [take t] is the next whole reply read, if any. *)
+let take t : Quill_protocol.reply option =
+  if t.length < Marshal.header_size then None
+  else
+    let size = Marshal.total_size t.pending 0 in
+    if t.length < size then None
+    else
+      let reply = Marshal.from_bytes t.pending 0 in
+      drop t size;
+      Some reply
+
+(* [line t] is the first line read, without its newline, if a whole one is. *)
+let line t =
+  let rec find i =
+    if i >= t.length then None
+    else if Bytes.get t.pending i = '\n' then Some i
+    else find (i + 1)
+  in
+  Option.map
+    (fun i ->
+      let s = Bytes.sub_string t.pending 0 i in
+      drop t (i + 1);
+      s)
+    (find 0)
+
+(* [next t get] waits for what [get] takes, and is [None] at the replies'
+   end. *)
+let rec next t get =
+  match get t with
+  | Some v -> Some v
+  | None ->
+      let open_ = receive t ~timeout:(-1.) in
+      if open_ then next t get else get t
+
+(* Starting *)
+
+(* [ready ~exe t] reads the version line and the ready reply. *)
+let ready ~exe t =
   let fail e =
-    kill_pid pid;
+    kill t;
     Error (Printf.sprintf "the runner %s %s" exe e)
   in
-  match Quill_protocol.read_version replies with
-  | exception End_of_file ->
-      Error
-        (Printf.sprintf "the runner %s %s before it was ready" exe (died pid))
-  | Error e -> fail e
-  | Ok () -> (
-      match Quill_protocol.read_reply replies with
-      | exception End_of_file ->
-          Error
-            (Printf.sprintf "the runner %s %s before it was ready" exe
-               (died pid))
-      | Ready (Ok libraries) -> Ok libraries
-      | Ready (Error e) -> fail ("cannot run cells: " ^ e)
-      | Ran _ | Restored _ | Replace _ | Forgot ->
-          fail "answered before it was ready")
+  let ended () =
+    let why = died t in
+    kill t;
+    Error (Printf.sprintf "the runner %s %s before it was ready" exe why)
+  in
+  match next t line with
+  | None -> ended ()
+  | Some l -> (
+      match Quill_protocol.check_version l with
+      | Error e -> fail e
+      | Ok () -> (
+          match next t take with
+          | None -> ended ()
+          | Some (Ready (Ok libraries)) -> Ok { t with libraries }
+          | Some (Ready (Error e)) -> fail ("cannot run cells: " ^ e)
+          | Some (Mark _ | Ran _ | Restored _ | Replace _ | Forgot) ->
+              fail "answered before it was ready"))
 
+(* The capture is a file quill creates, so that it reads what a cell writes as
+   the cell writes it. Its name is removed once the runner opened it. *)
 let spawn ~exe ~dir =
-  let request_out, request_in = Unix.pipe ~cloexec:true () in
-  let reply_out, reply_in = Unix.pipe ~cloexec:true () in
-  match
-    Unix.create_process_env exe
-      [| exe; Quill_protocol.child_argument; dir |]
-      (environment ()) request_out reply_in Unix.stderr
-  with
-  | exception Unix.Unix_error (e, _, _) ->
-      List.iter Unix.close [ request_out; request_in; reply_out; reply_in ];
-      Error (Printf.sprintf "the runner %s: %s" exe (Unix.error_message e))
-  | pid -> (
-      Unix.close request_out;
-      Unix.close reply_in;
-      let requests = Unix.out_channel_of_descr request_in in
-      let replies = Unix.in_channel_of_descr reply_out in
-      match ready ~exe pid replies with
-      | Ok libraries -> Ok { pid; requests; replies; libraries }
-      | Error _ as e ->
-          close_out_noerr requests;
-          close_in_noerr replies;
-          e)
+  match Filename.temp_file "quill" ".out" with
+  | exception Sys_error e -> Error (Printf.sprintf "the runner %s: %s" exe e)
+  | path -> (
+      Fun.protect ~finally:(fun () ->
+          try Sys.remove path with Sys_error _ -> ())
+      @@ fun () ->
+      let capture = Unix.openfile path [ O_RDWR; O_CLOEXEC ] 0 in
+      let request_out, request_in = Unix.pipe ~cloexec:true () in
+      let reply_out, reply_in = Unix.pipe ~cloexec:true () in
+      match
+        Unix.create_process_env exe
+          [| exe; Quill_protocol.child_argument; dir; path |]
+          (environment ()) request_out reply_in Unix.stderr
+      with
+      | exception Unix.Unix_error (e, _, _) ->
+          List.iter Unix.close
+            [ capture; request_out; request_in; reply_out; reply_in ];
+          Error (Printf.sprintf "the runner %s: %s" exe (Unix.error_message e))
+      | pid ->
+          Unix.close request_out;
+          Unix.close reply_in;
+          ready ~exe
+            {
+              pid;
+              requests = Unix.out_channel_of_descr request_in;
+              replies = reply_out;
+              pending = Bytes.create chunk;
+              length = 0;
+              capture;
+              libraries = [];
+              reaping = Mutex.create ();
+              reaped = false;
+            })
 
-let run t cell =
-  Quill_protocol.write_request t.requests (Run cell);
-  match Quill_protocol.read_reply t.replies with
-  | Ran outcome -> Ok outcome
-  | Ready _ | Restored _ | Replace _ | Forgot ->
-      Error "the cell's process answered out of turn"
-  | exception End_of_file -> Error ("the cell's process " ^ died t.pid)
+(* Running *)
+
+(* How often a run reads the capture of a cell whose outputs stream. *)
+let stream_interval = 0.1
+
+(* [read_capture t cut ~fed size] feeds [cut] the capture's bytes from [fed] to
+   [size], and is how many it has fed. *)
+let read_capture t cut ~fed size =
+  let missing = size - fed in
+  if missing <= 0 then fed
+  else begin
+    let b = Bytes.create missing in
+    ignore (Unix.lseek t.capture fed SEEK_SET);
+    let rec fill off =
+      if off >= missing then off
+      else
+        match Unix.read t.capture b off (missing - off) with
+        | 0 -> off
+        | n -> fill (off + n)
+    in
+    let n = fill 0 in
+    Quill_protocol.feed cut (Bytes.sub_string b 0 n);
+    fed + n
+  end
+
+let capture_size t = (Unix.fstat t.capture).st_size
+
+(* [send t request] sends [request], and is [false] when the runner is gone. *)
+let send t request =
+  match Quill_protocol.write_request t.requests request with
+  | () -> true
+  | exception Sys_error _ -> false
+
+(* Each round reads the capture's size before the replies, so every mark at an
+   offset below that size was sent before the replies were read, and is among
+   them: a cut at that size never shows a display's text as plain text. *)
+let run ?progress ~unstop t cell =
+  Unix.ftruncate t.capture 0;
+  let sent = send t (Run { cell; unstop }) in
+  let cut = Quill_protocol.cut () in
+  let fed = ref 0 and grew = ref true in
+  let feed size =
+    let now = read_capture t cut ~fed:!fed size in
+    if now > !fed then grew := true;
+    fed := now
+  in
+  let outputs size =
+    feed size;
+    Quill_protocol.shown cut
+  in
+  let rec decoded () =
+    match take t with
+    | Some (Mark m) ->
+        Quill_protocol.mark cut m;
+        grew := true;
+        decoded ()
+    | Some (Ran ended) -> `Ran ended
+    | Some (Ready _ | Restored _ | Replace _ | Forgot) -> `Out_of_turn
+    | None -> `More
+  in
+  let shown = ref [] in
+  let rec loop () =
+    let size = capture_size t in
+    let open_ = sent && receive t ~timeout:0. in
+    match decoded () with
+    | `Ran ended -> (outputs (capture_size t), Ok ended)
+    | `Out_of_turn ->
+        (outputs size, Error "the cell's process answered out of turn")
+    | `More when not open_ ->
+        let why = died t in
+        (outputs (capture_size t), Error ("the cell's process " ^ why))
+    | `More ->
+        (match progress with
+        | None -> ignore (receive t ~timeout:(-1.))
+        | Some f ->
+            feed size;
+            if !grew then begin
+              grew := false;
+              let now = Quill_protocol.shown cut in
+              if now <> !shown then begin
+                shown := now;
+                f now
+              end
+            end;
+            ignore (receive t ~timeout:stream_interval));
+        loop ()
+  in
+  loop ()
+
+let restore t ~cell ~cells =
+  let sent = send t (Restore { cell; cells }) in
+  match if sent then next t take else None with
+  | Some ((Restored _ | Replace _) as reply) -> Ok reply
+  | Some (Ready _ | Mark _ | Ran _ | Forgot) ->
+      Error "the runner answered out of turn"
+  | None -> Error ("the runner " ^ died t)

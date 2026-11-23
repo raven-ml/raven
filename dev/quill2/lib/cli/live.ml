@@ -1,0 +1,558 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+let strf = Printf.sprintf
+
+(* A file's modification time, size and inode, if it exists. *)
+type stat = (float * int * int) option
+
+type limits = {
+  line : int;
+  fields : int;
+  body : int;
+  head : float;
+  send : float;
+  connections : int;
+  idle : float;
+}
+
+(* A page holds one connection to its events, and makes one at a time for the
+   rest. *)
+let default_limits =
+  {
+    line = 8192;
+    fields = 64;
+    body = 4096;
+    head = 10.;
+    send = 10.;
+    connections = 64;
+    idle = 15.;
+  }
+
+type t = {
+  file : string;
+  limits : limits;
+  connected : int Atomic.t; (* The connections being handled. *)
+  session : Session.t;
+  socket : Unix.file_descr;
+  port : int;
+  token : string;
+  wake : Unix.file_descr * Unix.file_descr; (* Written to stop the server. *)
+  images : (string, stat * string) Hashtbl.t;
+      (* The [data:] URL of each image file read, with its file's [stat_key]. *)
+  lock : Mutex.t; (* Guards [images]. *)
+  reading : Mutex.t; (* Guards [stat], held while the file is read. *)
+  mutable stat : stat; (* Of the file, last read. *)
+  mutable closed : bool;
+  mutable threads : Thread.t list;
+}
+
+let url t = strf "http://127.0.0.1:%d/?t=%s" t.port t.token
+
+(* Tokens *)
+
+let token_bytes = 16
+
+let token () =
+  let b =
+    In_channel.with_open_bin "/dev/urandom" (fun ic ->
+        really_input_string ic token_bytes)
+  in
+  String.concat ""
+    (List.init token_bytes (fun i -> strf "%02x" (Char.code b.[i])))
+
+(* [same a b] compares in time that depends on the lengths only. *)
+let same a b =
+  String.length a = String.length b
+  &&
+  let d = ref 0 in
+  String.iteri (fun i c -> d := !d lor (Char.code c lxor Char.code b.[i])) a;
+  !d = 0
+
+(* Data URIs *)
+
+let base64 s =
+  let alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  in
+  let n = String.length s in
+  let b = Buffer.create ((n + 2) / 3 * 4) in
+  let byte i = if i < n then Char.code s.[i] else 0 in
+  let rec loop i =
+    if i < n then begin
+      let v = (byte i lsl 16) lor (byte (i + 1) lsl 8) lor byte (i + 2) in
+      let digit k =
+        Buffer.add_char b alphabet.[(v lsr (18 - (6 * k))) land 63]
+      in
+      digit 0;
+      digit 1;
+      if i + 1 < n then digit 2 else Buffer.add_char b '=';
+      if i + 2 < n then digit 3 else Buffer.add_char b '=';
+      loop (i + 3)
+    end
+  in
+  loop 0;
+  Buffer.contents b
+
+let media_type path =
+  match String.lowercase_ascii (Filename.extension path) with
+  | ".svg" -> "image/svg+xml"
+  | ".png" -> "image/png"
+  | ".jpg" | ".jpeg" -> "image/jpeg"
+  | ".gif" -> "image/gif"
+  | ".webp" -> "image/webp"
+  | ".css" -> "text/css; charset=utf-8"
+  | ".woff2" -> "font/woff2"
+  | ".js" -> "text/javascript; charset=utf-8"
+  | ".md" -> "text/markdown; charset=utf-8"
+  | _ -> "application/octet-stream"
+
+(* [encode path] percent-encodes [path] for a URL, keeping its [/]. *)
+let encode path =
+  let keep = function
+    | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '.' | '_' | '~' | '/' -> true
+    | _ -> false
+  in
+  String.concat ""
+    (List.map
+       (fun c ->
+         if keep c then String.make 1 c else strf "%%%02X" (Char.code c))
+       (List.of_seq (String.to_seq path)))
+
+(* Images *)
+
+let stat_key file =
+  match Unix.stat file with
+  | st -> Some (st.st_mtime, st.st_size, st.st_ino)
+  | exception Unix.Unix_error _ -> None
+
+let notebook_dir t = Filename.dirname t.file
+
+(* [read_image path] is the bytes of [path] when it is a regular file. It opens
+   without blocking, so that a FIFO is refused, not waited on. *)
+let read_image path =
+  let fd = Unix.openfile path [ O_RDONLY; O_NONBLOCK; O_CLOEXEC ] 0 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
+  if (Unix.fstat fd).st_kind <> S_REG then None
+  else begin
+    Unix.clear_nonblock fd;
+    Some (In_channel.input_all (Unix.in_channel_of_descr fd))
+  end
+
+(* [image t path] is the [data:] URL of the image [path], relative to the
+   notebook's directory, when it is a regular file under that directory, links
+   resolved. *)
+let image t path =
+  let file = Filename.concat (notebook_dir t) path in
+  match (Unix.realpath file, Unix.realpath (notebook_dir t)) with
+  | real, dir when String.starts_with ~prefix:(Filename.concat dir "") real -> (
+      let key = stat_key real in
+      let cached =
+        Mutex.protect t.lock (fun () -> Hashtbl.find_opt t.images real)
+      in
+      match cached with
+      | Some (k, url) when k = key && Option.is_some key -> Some url
+      | _ ->
+          Option.map
+            (fun bytes ->
+              let url =
+                strf "data:%s;base64,%s" (media_type path) (base64 bytes)
+              in
+              Mutex.protect t.lock (fun () ->
+                  Hashtbl.replace t.images real (key, url));
+              url)
+            (read_image real))
+  | _ -> None
+  | exception (Unix.Unix_error _ | Sys_error _) -> None
+
+(* Pages *)
+
+let script_path = "/quill.js"
+let assets_dir = "/_quill"
+
+(* [render t v] is the page of [v] and its cells' elements. Images are in the
+   page as [data:] URLs, so the page needs no route to the notebook's files and
+   a figure a loop redraws needs no file. An image that is not a regular file
+   under the notebook's directory links to a path the server does not serve. *)
+let render t (v : Session.view) =
+  let marks =
+    List.concat
+      (List.mapi
+         (fun i (_, mark) ->
+           Option.fold ~none:[] ~some:(fun m -> [ (i, m) ]) mark)
+         v.cells)
+  in
+  let link (d : Quill_html.dest) =
+    match (d.kind, List.assoc_opt d.path v.figures) with
+    | Image, Some bytes ->
+        Ok (strf "data:%s;base64,%s" (media_type d.path) (base64 bytes))
+    | Image, None -> (
+        match image t d.path with
+        | Some url -> Ok url
+        | None -> Ok ("/" ^ encode d.path))
+    | Link, _ -> Ok ("/" ^ encode d.path)
+  in
+  let doc = Quill_doc.with_regions v.doc (List.map fst v.cells) in
+  match Quill_html.render ~marks ~link doc with
+  | Error es ->
+      let report =
+        String.concat "\n"
+          (List.map (Format.asprintf "%a" Quill_doc.pp_error) es)
+      in
+      let escaped =
+        String.concat ""
+          (List.map
+             (function
+               | '<' -> "&lt;"
+               | '>' -> "&gt;"
+               | '&' -> "&amp;"
+               | c -> String.make 1 c)
+             (List.of_seq (String.to_seq report)))
+      in
+      ( strf
+          "<!doctype html>\n\
+           <title>quill</title>\n\
+           <main class=\"quill\"><pre class=\"error\">%s</pre></main>\n"
+          escaped,
+        [] )
+  | Ok page ->
+      ( Quill_html.document
+          ~script:(strf "%s?t=%s" script_path t.token)
+          ~assets:(Shared { dir = assets_dir })
+          ~source:(strf "%s?t=%s" (encode (Filename.basename t.file)) t.token)
+          page,
+        page.cells )
+
+(* Responses *)
+
+let common =
+  [
+    ("Referrer-Policy", "no-referrer");
+    ("X-Content-Type-Options", "nosniff");
+    ("Cache-Control", "no-store");
+  ]
+
+let sandboxed =
+  ( "Content-Security-Policy",
+    "default-src 'none'; style-src 'unsafe-inline'; sandbox" )
+  :: common
+
+let text oc status body =
+  Http.respond oc status
+    ~headers:(("Content-Type", "text/plain; charset=utf-8") :: sandboxed)
+    body
+
+let file oc path bytes =
+  Http.respond oc 200
+    ~headers:(("Content-Type", media_type path) :: sandboxed)
+    bytes
+
+let hosts t = [ strf "127.0.0.1:%d" t.port; strf "localhost:%d" t.port ]
+let origins t = List.map (fun h -> "http://" ^ h) (hosts t)
+
+(* The stream of events *)
+
+type sent = {
+  doc : string option; (* The bytes of the notebook the page shows. *)
+  cells : (Quill_doc.region * Quill_html.mark option) list;
+  status : bool * string;
+}
+
+let status_data (busy, status) = (if busy then "busy\n" else "idle\n") ^ status
+
+(* [push t oc v sent] sends what [v] changes from [sent]. *)
+let push t oc (v : Session.view) sent =
+  let bytes = Quill_doc.to_string v.doc in
+  let same_page =
+    sent.doc = Some bytes && List.length sent.cells = List.length v.cells
+  in
+  if not same_page then Http.event oc "page" (fst (render t v))
+  else begin
+    let changed =
+      List.combine sent.cells v.cells
+      |> List.mapi (fun i (was, now) -> if was <> now then Some i else None)
+      |> List.filter_map Fun.id
+    in
+    if changed <> [] then
+      let _, elements = render t v in
+      List.iter
+        (fun i -> Option.iter (Http.event oc "cell") (List.nth_opt elements i))
+        changed
+  end;
+  let status = (v.busy, v.status) in
+  if status <> sent.status then Http.event oc "status" (status_data status);
+  { doc = Some bytes; cells = v.cells; status }
+
+(* A stream writes only on a change, so a page closed while nothing changes
+   would hold its connection forever: after [t.limits.idle] seconds without one,
+   the stream sends a comment, whose write fails once the page is gone. *)
+let stream t oc =
+  Http.events oc ~headers:sandboxed;
+  let rec loop g sent =
+    let until = Unix.gettimeofday () +. t.limits.idle in
+    match Session.await ~until t.session g with
+    | None -> ()
+    | Some now when now = g ->
+        Http.comment oc;
+        loop g sent
+    | Some now -> loop now (push t oc (Session.view t.session) sent)
+  in
+  loop 0
+    (push t oc (Session.view t.session)
+       { doc = None; cells = []; status = (false, "") })
+
+(* Requests *)
+
+let http_limits t =
+  { Http.line = t.limits.line; fields = t.limits.fields; body = t.limits.body }
+
+(* The page's own files, which hold nothing of the notebook, are public. The
+   page, its events and the notebook's source take the token in the URL's [t]: a
+   page another server on 127.0.0.1 serves cannot read it from a cookie. *)
+let get t oc (r : Http.request) =
+  let path = r.path in
+  let authorized =
+    Option.fold ~none:false ~some:(same t.token) (List.assoc_opt "t" r.query)
+  in
+  let asset =
+    let prefix = assets_dir ^ "/" in
+    if String.starts_with ~prefix path then
+      List.assoc_opt
+        (String.sub path (String.length prefix)
+           (String.length path - String.length prefix))
+        Quill_html.files
+    else None
+  in
+  let private_path =
+    path = "/" || path = "/events" || path = "/" ^ Filename.basename t.file
+  in
+  match asset with
+  | Some bytes -> file oc path bytes
+  | None when path = script_path ->
+      file oc path (List.assoc "quill.js" Live_assets.files)
+  | None when not private_path -> text oc 404 "Not found."
+  | None when not authorized ->
+      text oc 403 "Open the page through the link quill printed."
+  | None when path = "/" ->
+      Http.respond oc 200
+        ~headers:
+          (("Content-Type", "text/html; charset=utf-8")
+          :: ("Content-Security-Policy", "frame-ancestors 'none'")
+          :: common)
+        (fst (render t (Session.view t.session)))
+  | None when path = "/events" -> stream t oc
+  | None -> file oc path (In_channel.with_open_bin t.file In_channel.input_all)
+
+let post t reader oc (r : Http.request) =
+  let token = Http.header r "x-quill-token" in
+  match (Http.header r "origin", token) with
+  | None, _ -> text oc 403 "A POST names its origin."
+  | _, None -> text oc 403 "A POST carries the page's token."
+  | Some _, Some token when not (same token t.token) ->
+      text oc 403 "This token is not this page's."
+  | Some _, Some _ -> (
+      let ok () = Http.respond oc 204 ~headers:sandboxed "" in
+      match r.path with
+      | "/run" -> (
+          match Http.body reader (http_limits t) r with
+          | Error e -> text oc e.status e.why
+          | Ok body -> (
+              match int_of_string_opt body with
+              | Some i when i >= 0 ->
+                  Session.run t.session (i + 1);
+                  ok ()
+              | _ -> text oc 400 "/run takes a cell's index."))
+      | "/stop" ->
+          Session.stop t.session;
+          ok ()
+      | "/fresh" ->
+          Session.fresh t.session;
+          ok ()
+      | _ -> text oc 404 "Not found.")
+
+let route t reader oc (r : Http.request) =
+  let host_ok =
+    Option.fold ~none:false
+      ~some:(fun h -> List.mem h (hosts t))
+      (Http.header r "host")
+  in
+  let origin_ok =
+    Option.fold ~none:true
+      ~some:(fun o -> List.mem o (origins t))
+      (Http.header r "origin")
+  in
+  if not host_ok then text oc 403 "This server answers 127.0.0.1 and localhost."
+  else if not origin_ok then text oc 403 "This server answers its own pages."
+  else
+    match r.meth with
+    | "GET" -> get t oc r
+    | "POST" -> post t reader oc r
+    | _ -> text oc 405 "This server answers GET and POST."
+
+(* [handle t fd] answers the request on [fd], then closes it. The head and body
+   must arrive within [t.limits.head], and a write that waits [t.limits.send]
+   fails, so that no client holds a connection by being slow: a page that stops
+   reading its events is dropped. *)
+let handle t fd =
+  let oc = Unix.out_channel_of_descr fd in
+  Fun.protect ~finally:(fun () ->
+      close_out_noerr oc;
+      Atomic.decr t.connected)
+  @@ fun () ->
+  try
+    Unix.setsockopt_float fd SO_SNDTIMEO t.limits.send;
+    let reader =
+      Http.reader fd ~deadline:(Unix.gettimeofday () +. t.limits.head)
+    in
+    match Http.read reader (http_limits t) with
+    | Error e -> text oc e.status e.why
+    | Ok r -> route t reader oc r
+  with Sys_error _ | Unix.Unix_error _ -> ()
+
+(* [refuse fd] answers a connection over the limit, without reading it, and
+   closes it. The answer fits an empty socket's buffer, so the write does not
+   wait. *)
+let refuse fd =
+  let answer =
+    "HTTP/1.1 503 Service Unavailable\r\n\
+     Content-Length: 0\r\n\
+     Connection: close\r\n\
+     \r\n"
+  in
+  (try ignore (Unix.write_substring fd answer 0 (String.length answer))
+   with Unix.Unix_error _ -> ());
+  Unix.close fd
+
+let accept t =
+  match Unix.accept ~cloexec:true t.socket with
+  | exception Unix.Unix_error ((EINTR | EAGAIN | ECONNABORTED), _, _) -> ()
+  | fd, _ -> (
+      if Atomic.fetch_and_add t.connected 1 >= t.limits.connections then begin
+        Atomic.decr t.connected;
+        refuse fd
+      end
+      else
+        match Thread.create (handle t) fd with
+        | _ -> ()
+        | exception (Sys_error _ | Failure _) ->
+            Atomic.decr t.connected;
+            refuse fd)
+
+let serve t =
+  let rec loop () =
+    match Unix.select [ t.socket; fst t.wake ] [] [] (-1.) with
+    | ready, _, _ when List.mem (fst t.wake) ready -> ()
+    | _ ->
+        accept t;
+        loop ()
+    | exception Unix.Unix_error (EINTR, _, _) -> loop ()
+  in
+  loop ()
+
+(* The file *)
+
+(* How often the server looks at the notebook's file. *)
+let watch_interval = 0.2
+
+let report_error = function
+  | Notebook.Malformed es ->
+      String.concat "\n" (List.map (Format.asprintf "%a" Quill_doc.pp_error) es)
+  | Failed m -> m
+
+(* [check t] reads the file when it changed since it was last read. One check
+   runs at a time, so that once {!settle}'s check returns, every change seen is
+   in the session. *)
+let check t =
+  Mutex.protect t.reading @@ fun () ->
+  let key = stat_key t.file in
+  if key <> t.stat then begin
+    t.stat <- key;
+    match Notebook.read t.file with
+    | Ok doc ->
+        let shown = (Session.view t.session).doc in
+        if Quill_doc.to_string doc <> Quill_doc.to_string shown then
+          Session.edit t.session doc
+    | Error e -> Session.unreadable t.session (report_error e)
+  end
+
+let watch t =
+  let rec loop () =
+    Thread.delay watch_interval;
+    if not t.closed then begin
+      check t;
+      Session.wake t.session;
+      loop ()
+    end
+  in
+  loop ()
+
+let settle t =
+  check t;
+  Session.settle t.session
+
+(* Starting and stopping *)
+
+let listen () =
+  let socket = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
+  match
+    Unix.bind socket (ADDR_INET (Unix.inet_addr_loopback, 0));
+    Unix.listen socket 64;
+    Unix.getsockname socket
+  with
+  | ADDR_INET (_, port) -> Ok (socket, port)
+  | ADDR_UNIX _ -> Error "the server's address is not an internet address"
+  | exception Unix.Unix_error (e, _, _) ->
+      Unix.close socket;
+      Error (Unix.error_message e)
+
+(* Stop and the runner's end rest on POSIX signals. *)
+let unsupported =
+  "quill open: live pages are not supported on Windows; use quill run"
+
+let start ?(limits = default_limits) ~runner file =
+  if Sys.win32 then Error (Notebook.Failed unsupported)
+  else
+    match Notebook.read file with
+    | Error _ as e -> e
+    | Ok doc -> (
+        match listen () with
+        | Error e ->
+            Error
+              (Notebook.Failed (strf "%s: cannot serve its page: %s" file e))
+        | Ok (socket, port) ->
+            (* A write to a page that closed fails with EPIPE. A handler, unlike
+               ignoring the signal, does not pass to the runners quill
+               starts. *)
+            if not Sys.win32 then
+              Sys.set_signal Sys.sigpipe (Signal_handle (fun _ -> ()));
+            let t =
+              {
+                file;
+                limits;
+                connected = Atomic.make 0;
+                session = Session.create ~runner doc;
+                socket;
+                port;
+                token = token ();
+                wake = Unix.pipe ~cloexec:true ();
+                images = Hashtbl.create 16;
+                lock = Mutex.create ();
+                reading = Mutex.create ();
+                stat = stat_key file;
+                closed = false;
+                threads = [];
+              }
+            in
+            t.threads <- [ Thread.create serve t; Thread.create watch t ];
+            Ok t)
+
+let close t =
+  t.closed <- true;
+  ignore (Unix.write_substring (snd t.wake) "x" 0 1);
+  Session.close t.session;
+  List.iter Thread.join t.threads;
+  Unix.close t.socket;
+  Unix.close (fst t.wake);
+  Unix.close (snd t.wake)

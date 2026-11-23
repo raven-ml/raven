@@ -51,51 +51,145 @@ let format_of_mime = function
 let one_line s =
   String.trim (String.map (function '\n' | '\r' -> ' ' | c -> c) s)
 
-(* [region doc c outcome] is the region of [c] for [outcome] and the figures it
-   drew, or why the run stops at [c]. *)
-let region doc (c : Quill_doc.cell) (o : Quill_protocol.outcome) =
+type judged = {
+  region : Quill_doc.region;
+  figures : (string * string) list;
+  failure : string option;
+}
+
+(* Locations *)
+
+let cell_name file i = Printf.sprintf "%s, cell %d" file i
+
+(* [digits s i] is the number written at [i] in [s], and where it ends. *)
+let digits s i =
+  let n = String.length s in
+  let rec stop j =
+    if j < n && s.[j] >= '0' && s.[j] <= '9' then stop (j + 1) else j
+  in
+  let j = stop i in
+  if j = i then None else Some (int_of_string (String.sub s i (j - i)), j)
+
+let starts_at s i sub =
+  i + String.length sub <= String.length s
+  && String.sub s i (String.length sub) = sub
+
+(* [place doc s] makes each location in [s] that names a cell of [doc], as [File
+   "nb.md, cell 3", line 2] and [File "nb.md, cell 3", lines 2-4] print them,
+   name the file at the cell's lines: the runner counts each cell's lines from
+   1. Any other text is kept. *)
+let place doc s =
+  let starts =
+    Array.of_list
+      (List.map
+         (fun (c : Quill_doc.cell) -> c.loc.first_line)
+         (Quill_doc.cells doc))
+  in
+  let file = Quill_doc.file doc in
+  let prefix = "File \"" ^ file ^ ", cell " in
+  let n = String.length s in
+  let b = Buffer.create n in
+  (* [location i] reads [K", line N] or [K", lines N-M] at [i], and is the
+     location it names in the file and where it ends. *)
+  let location i =
+    let ( let* ) = Option.bind in
+    let* k, i = digits s i in
+    let* () = if k >= 1 && k <= Array.length starts then Some () else None in
+    let by = starts.(k - 1) in
+    let line = "\", line " and lines = "\", lines " in
+    if starts_at s i line then
+      let* l, j = digits s (i + String.length line) in
+      Some (Printf.sprintf "File \"%s\", line %d" file (l + by), j)
+    else if starts_at s i lines then
+      let* l, j = digits s (i + String.length lines) in
+      let* () = if starts_at s j "-" then Some () else None in
+      let* m, j = digits s (j + 1) in
+      Some (Printf.sprintf "File \"%s\", lines %d-%d" file (l + by) (m + by), j)
+    else None
+  in
+  let rec go i =
+    if i >= n then ()
+    else if starts_at s i prefix then (
+      match location (i + String.length prefix) with
+      | Some (placed, j) ->
+          Buffer.add_string b placed;
+          go j
+      | None ->
+          Buffer.add_char b s.[i];
+          go (i + 1))
+    else begin
+      Buffer.add_char b s.[i];
+      go (i + 1)
+    end
+  in
+  go 0;
+  Buffer.contents b
+
+(* Judging *)
+
+(* [judge doc c outputs ended] is the region of [c] for what it showed and how
+   it ended, the figures it drew, and why a run stops at [c], if it does. The
+   region's error is the cell's, or else why the run stops. *)
+let judge doc (c : Quill_doc.cell) outputs ended =
+  let place = place doc in
+  let unshown = ref None in
   let figure ~mime ~data ~text =
+    let alt =
+      match c.caption with Some caption -> caption | None -> one_line text
+    in
     match format_of_mime mime with
-    | None ->
-        Error
-          (Failed
-             (at c
-                (Printf.sprintf "the cell displays %s, which pages cannot show"
-                   mime)))
     | Some format ->
-        let alt =
-          match c.caption with Some caption -> caption | None -> one_line text
-        in
         let f =
           { Quill_doc.digest = Digest.BLAKE128.string data; format; alt }
         in
-        Ok (Quill_doc.Figure f, (Quill_doc.figure_path doc f, data))
+        Some (Quill_doc.Figure f, Some (Quill_doc.figure_path doc f, data))
+    | None when mime = "text/plain" ->
+        Option.map (fun t -> (Quill_doc.Text t, None)) (Quill_doc.text data)
+    | None ->
+        if Option.is_none !unshown then
+          unshown :=
+            Some
+              (at c
+                 (Printf.sprintf "the cell displays %s, which pages cannot show"
+                    mime));
+        None
   in
-  let rec outputs acc figures = function
-    | [] -> Ok (List.rev acc, List.rev figures)
-    | Quill_protocol.Text s :: rest -> (
-        match Quill_doc.text s with
-        | None -> outputs acc figures rest
-        | Some s -> outputs (Quill_doc.Text s :: acc) figures rest)
-    | Display { mime; data; text } :: rest ->
-        let* output, file = figure ~mime ~data ~text in
-        outputs (output :: acc) (file :: figures) rest
+  let item = function
+    | Quill_protocol.Text s ->
+        Option.map
+          (fun t -> (Quill_doc.Text t, None))
+          (Quill_doc.text (place s))
+    | Display { mime; data; text; _ } -> figure ~mime ~data ~text
   in
-  let* outs, figures = outputs [] [] o.outputs in
-  match (o.error, c.fails) with
-  | Some e, false -> Error (Failed e)
-  | None, true -> Error (Failed (at c "this .fails cell succeeded"))
-  | _ when (c.id <> None || c.caption <> None) && figures = [] ->
-      Error
-        (Failed (at c "this cell has an #id or a caption and draws no figure"))
-  | error, _ ->
-      let error = Option.bind error Quill_doc.text in
-      Ok ({ Quill_doc.outputs = outs; error }, figures)
-
-let request (c : Quill_doc.cell) =
+  let items = List.filter_map item outputs in
+  let figures = List.filter_map snd items in
+  let error =
+    match ended with
+    | Ok { Quill_protocol.error; _ } -> Option.map place error
+    | Error died -> Some (at c died)
+  in
+  let failure =
+    match (!unshown, error, c.fails) with
+    | Some e, _, _ -> Some e
+    | None, Some e, false -> Some e
+    | None, Some _, true -> None
+    | None, None, true -> Some (at c "this .fails cell succeeded")
+    | None, None, false when (c.id <> None || c.caption <> None) && figures = []
+      ->
+        Some (at c "this cell has an #id or a caption and draws no figure")
+    | None, None, false -> None
+  in
+  let shown = match error with Some _ -> error | None -> failure in
   {
-    Quill_protocol.file = c.loc.file;
-    line = c.loc.first_line + 1;
+    region =
+      { outputs = List.map fst items; error = Option.bind shown Quill_doc.text };
+    figures;
+    failure;
+  }
+
+let request i (c : Quill_doc.cell) =
+  {
+    Quill_protocol.name = cell_name c.loc.file i;
     source = c.source;
     fails = c.fails;
   }
@@ -124,28 +218,35 @@ let mismatch ~runner ~linked ~declared =
             links %s, which it does not declare"
            runner (names missing) (names extra))
 
-let run ~runner ~libraries doc =
+let spawn ~runner ~libraries doc =
   let file = Quill_doc.file doc in
   match Child.spawn ~exe:runner ~dir:(Filename.dirname file) with
-  | Error e -> failed "%s: %s" file e
+  | Error e -> Error (Printf.sprintf "%s: %s" file e)
   | Ok child -> (
-      Fun.protect ~finally:(fun () -> Child.kill child) @@ fun () ->
-      let rec cells regions figures = function
-        | [] -> Ok (List.rev regions, figures)
-        | c :: rest -> (
-            match Child.run child (request c) with
-            | Error e -> Error (Failed (at c e))
-            | Ok outcome ->
-                let* region, drawn = region doc c outcome in
-                cells (region :: regions) (figures @ drawn) rest)
-      in
       match
         mismatch ~runner ~linked:(Child.libraries child) ~declared:libraries
       with
-      | Some e -> failed "%s: %s" file e
-      | None ->
-          let* regions, figures = cells [] [] (Quill_doc.cells doc) in
-          Ok { doc; result = Quill_doc.with_regions doc regions; figures })
+      | None -> Ok child
+      | Some e ->
+          Child.kill child;
+          Error (Printf.sprintf "%s: %s" file e))
+
+let run ~runner ~libraries doc =
+  match spawn ~runner ~libraries doc with
+  | Error e -> Error (Failed e)
+  | Ok child ->
+      Fun.protect ~finally:(fun () -> Child.kill child) @@ fun () ->
+      let rec cells i regions figures = function
+        | [] -> Ok (List.rev regions, figures)
+        | c :: rest -> (
+            let outputs, ended = Child.run ~unstop:false child (request i c) in
+            match judge doc c outputs ended with
+            | { failure = Some f; _ } -> Error (Failed f)
+            | { region; figures = drawn; _ } ->
+                cells (i + 1) (region :: regions) (figures @ drawn) rest)
+      in
+      let* regions, figures = cells 1 [] [] (Quill_doc.cells doc) in
+      Ok { doc; result = Quill_doc.with_regions doc regions; figures }
 
 (* Figure directory *)
 

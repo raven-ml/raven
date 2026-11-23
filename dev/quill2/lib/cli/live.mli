@@ -1,0 +1,88 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(** The live page of a notebook: its {!Session}, served over HTTP/1.1 on
+    127.0.0.1, on a port the system picks.
+
+    {b Access.} The server answers only a request whose [Host] is
+    [127.0.0.1:PORT] or [localhost:PORT], and whose [Origin], when it has one,
+    is [http://] followed by one of those. The URL {!url} gives carries a token
+    in its query, [t]. [GET /], [GET /events] and the notebook's source need it
+    there; a cookie would reach every server on 127.0.0.1. A [POST] needs an
+    [Origin] and the header [X-Quill-Token] holding the token, which only the
+    page holds: pages of other origins cannot read it. [/quill.js] and
+    [/_quill/], which hold nothing of the notebook, are public.
+
+    {b Resources.} [GET /] is the page, rendered by {!Quill_html} as a static
+    page is, with what the session shows and its marks; it loads [/quill.js],
+    which swaps what [GET /events] streams. [/events] is a stream of Server-Sent
+    Events: [page], the whole page, when the stream starts and whenever the
+    notebook changes; [cell], one cell's element, when what it shows changes, at
+    most one in flight; and [status], the line [busy] or [idle] then the
+    session's status. [/_quill/] holds the stylesheet and its fonts, and the
+    notebook's name its source. Images are in the page as [data:] URLs: a figure
+    from a run, and a file the notebook shows when it is a regular file under
+    the notebook's directory, links resolved. The server serves no other file.
+    [POST /run], whose body is a cell's index from 0, runs from that cell;
+    [POST /stop] stops; [POST /fresh] runs every cell in a new runner.
+
+    Every response carries [Referrer-Policy: no-referrer],
+    [X-Content-Type-Options: nosniff] and [Cache-Control: no-store]. The page
+    carries [Content-Security-Policy: frame-ancestors 'none'], and every other
+    response
+    [Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline';
+     sandbox]. No response carries a CORS header or a cookie.
+
+    {b Limits.} A request's head and body must arrive within {!limits.head}, and
+    a write to a client that waits {!limits.send} drops it, so that a page that
+    stops reading its events lets its connection go. A request over the limits
+    is answered 414, 431, 411, 413, 400 or 408, and closed. A connection past
+    {!limits.connections} is answered 503 unread, and so is one no thread can be
+    started for.
+
+    {b The file.} The server reads the notebook a few times a second, and a
+    change is an {!Session.edit}. *)
+
+type t
+(** The type for live pages being served. *)
+
+type limits = {
+  line : int;  (** The bytes of a request's line or of one of its fields. *)
+  fields : int;  (** The header fields of a request. *)
+  body : int;  (** The bytes of a request's body. *)
+  head : float;  (** The seconds a request has to arrive, body included. *)
+  send : float;  (** The seconds a write to a client may wait. *)
+  connections : int;  (** The connections handled at once. *)
+  idle : float;
+      (** The seconds a stream of events waits for a change before it sends a
+          comment, which fails once its page is gone. *)
+}
+(** The type for the limits of what clients may hold. *)
+
+val default_limits : limits
+(** [default_limits] is 8 KiB per line, 64 fields, a 4 KiB body, 10 seconds for
+    a request and for a write, 64 connections, and a comment after 15 idle
+    seconds. *)
+
+val start :
+  ?limits:limits ->
+  runner:(string list -> (string, string) result) ->
+  string ->
+  (t, Notebook.error) result
+(** [start ?limits ~runner file] reads the notebook [file] and serves its live
+    page, with runners from [runner] ({!Session.create}). [Error] on Windows,
+    before anything is read or bound, and when [file] does not read or the
+    server cannot listen. [limits] is {!default_limits} by default. *)
+
+val url : t -> string
+(** [url t] is the address that opens the page:
+    [http://127.0.0.1:PORT/?t=TOKEN]. *)
+
+val settle : t -> unit
+(** [settle t] reads the notebook now, then waits until no run is asked for or
+    in progress. *)
+
+val close : t -> unit
+(** [close t] stops serving and kills the session's runner. *)

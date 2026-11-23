@@ -8,7 +8,17 @@
     [quill run FILE…] runs each notebook in a fresh runner and stores its
     outputs, figures and stamp. [quill check FILE…] runs each one and writes
     nothing; it exits 0 exactly when [quill run] would succeed and change no
-    byte of the notebook or its figure directory.
+    byte of the notebook or its figure directory. [quill open FILE] serves the
+    notebook's live page on 127.0.0.1 until interrupted: cells run from the
+    page, outputs stream as they are written, and saving the file runs from its
+    first changed cell. [quill open] is not supported on Windows.
+
+    Errors and warnings name the notebook's lines, wherever they point. Values
+    that hold a location, [__FILE__], [__LINE__], [__LOC__] and
+    [Assert_failure]'s, name the cell, as [nb.md, cell 3], and its line within
+    the cell, under [run] and in the page alike, so they do not depend on where
+    the cell sits; text an output prints in a compiler message's form, as
+    [__LOC__]'s, reads as the notebook's lines too.
 
     A notebook's first cell declares the libraries its cells use, with
     [#require "LIB"] directives before any other phrase. quill picks the runner
@@ -28,6 +38,46 @@ val main : unit -> unit
 (** [main ()] runs the command line and exits. *)
 
 (**/**)
+
+type live
+(** The type for live pages being served. *)
+
+type limits = {
+  line : int;  (** The bytes of a request's line or of one of its fields. *)
+  fields : int;  (** The header fields of a request. *)
+  body : int;  (** The bytes of a request's body. *)
+  head : float;  (** The seconds a request has to arrive, body included. *)
+  send : float;  (** The seconds a write to a client may wait. *)
+  connections : int;  (** The connections handled at once. *)
+  idle : float;
+      (** The seconds a stream of events waits for a change before it sends a
+          comment. *)
+}
+(** The type for the limits of what a page's clients may hold. *)
+
+val open_live :
+  ?limits:limits -> runner:string -> string -> (live, string) result
+(** [open_live ?limits ~runner file] serves the live page of [file], whose cells
+    run in the runner [runner], as [quill open --runner] does, and returns.
+    [limits] defaults to [quill open]'s. *)
+
+val live_url : live -> string
+(** [live_url l] is the address [quill open] prints. *)
+
+val settle : live -> unit
+(** [settle l] reads the notebook now, then waits until no run is asked for or
+    in progress. *)
+
+val close_live : live -> unit
+(** [close_live l] stops serving and kills the page's runner. *)
+
+val before_cell : (unit -> unit) ref
+(** [before_cell] is called by a page's session before it decides whether to run
+    the next cell. It is [ignore] by default. *)
+
+val after_cell : (unit -> unit) ref
+(** [after_cell] is called by a page's session once the runner answered a cell,
+    before the session takes the answer. It is [ignore] by default. *)
 
 val declaration : Quill_doc.t -> (string list, Quill_doc.error list) result
 (** [declaration doc] is the sorted libraries [doc] declares, or each misplaced

@@ -10,7 +10,7 @@
 
 let started () =
   match Sys.argv with
-  | [| _; arg; _ |] -> arg = Quill_protocol.child_argument
+  | [| _; arg; _; _ |] -> arg = Quill_protocol.child_argument
   | _ -> false
 
 type session = {
@@ -44,35 +44,30 @@ let init ~interfaces ~libraries ~printers ~observers ~waits =
     session := Some { requests; replies; ready }
   end
 
-(* [capture ()] captures into an unlinked file, which descriptors 1 and 2 both
-   point at while a cell runs, so that writes keep the order in which they
-   reached the descriptors. *)
-let capture () : Eval.capture =
-  let path = Filename.temp_file "quill" ".out" in
-  let fd = Unix.openfile path [ O_RDWR; O_TRUNC; O_CLOEXEC ] 0o600 in
-  Sys.remove path;
-  let saved_out = Unix.dup ~cloexec:true Unix.stdout in
-  let saved_err = Unix.dup ~cloexec:true Unix.stderr in
-  let start () =
-    Unix.ftruncate fd 0;
-    ignore (Unix.lseek fd 0 SEEK_SET);
-    Unix.dup2 ~cloexec:false fd Unix.stdout;
-    Unix.dup2 ~cloexec:false fd Unix.stderr
-  in
-  let length () = (Unix.fstat fd).st_size in
-  let stop () =
-    Unix.dup2 ~cloexec:false saved_out Unix.stdout;
-    Unix.dup2 ~cloexec:false saved_err Unix.stderr;
-    let n = length () in
-    let bytes = Bytes.create n in
-    ignore (Unix.lseek fd 0 SEEK_SET);
-    let rec read off =
-      if off < n then read (off + Unix.read fd bytes off (n - off))
-    in
-    read 0;
-    Bytes.unsafe_to_string bytes
-  in
-  { start; length; stop }
+(* [capture file replies] appends to the capture [file], which quill created,
+   and which descriptors 1 and 2 both point at while a cell runs, so that writes
+   keep the order in which they reached the descriptors. quill empties the file
+   before each cell; appending writes at its end whatever it holds. *)
+let capture file replies : (Eval.capture, string) result =
+  match Unix.openfile file [ O_WRONLY; O_APPEND; O_CLOEXEC ] 0 with
+  | exception Unix.Unix_error (e, _, _) ->
+      Error
+        (Printf.sprintf "cannot open the capture %s: %s" file
+           (Unix.error_message e))
+  | fd ->
+      let saved_out = Unix.dup ~cloexec:true Unix.stdout in
+      let saved_err = Unix.dup ~cloexec:true Unix.stderr in
+      let start () =
+        Unix.dup2 ~cloexec:false fd Unix.stdout;
+        Unix.dup2 ~cloexec:false fd Unix.stderr
+      in
+      let length () = (Unix.fstat fd).st_size in
+      let mark m = Quill_protocol.write_reply replies (Mark m) in
+      let stop () =
+        Unix.dup2 ~cloexec:false saved_out Unix.stdout;
+        Unix.dup2 ~cloexec:false saved_err Unix.stderr
+      in
+      Ok { start; length; mark; stop }
 
 let exit_usage = 2
 let exit_not_ready = 1
@@ -90,9 +85,12 @@ let serve () =
          has initialized. *)
       let cells =
         Result.bind s.ready (fun libraries ->
-            Result.map
-              (fun cells -> (libraries, cells))
-              (Checkpoints.create (capture ())))
+            Result.bind
+              (capture Sys.argv.(3) s.replies)
+              (fun capture ->
+                Result.map
+                  (fun cells -> (libraries, cells))
+                  (Checkpoints.create capture)))
       in
       Quill_protocol.write_version s.replies;
       Quill_protocol.write_reply s.replies (Ready (Result.map fst cells));
@@ -100,7 +98,9 @@ let serve () =
       | Error _ -> exit exit_not_ready
       | Ok (_, cells) ->
           let reply : Quill_protocol.request -> Quill_protocol.reply = function
-            | Run cell -> Ran (Checkpoints.run cells cell)
+            | Run { cell; unstop } ->
+                if unstop then Eval.unstop ();
+                Ran (Checkpoints.run cells cell)
             | Restore { cell; cells = sources } ->
                 Checkpoints.restore cells ~cell ~cells:sources
             | Forget k ->
@@ -110,10 +110,13 @@ let serve () =
           let rec loop () =
             match Quill_protocol.read_request s.requests with
             | request ->
-                Quill_protocol.write_reply s.replies (reply request);
+                let reply = reply request in
+                Quill_protocol.write_reply s.replies reply;
+                (match reply with Ran _ -> Eval.unstop () | _ -> ());
                 loop ()
             | exception End_of_file -> exit 0
           in
           loop ())
 
 let interfaces = Interfaces.generate
+let before_phrase = Eval.before_phrase

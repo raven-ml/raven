@@ -434,6 +434,7 @@ let book index ~read =
 (* Pages *)
 
 type nav = { href : string; title : string }
+type mark = Running | Stale | Blocked of string | Off_file of string
 
 type page = {
   title : string;
@@ -442,6 +443,7 @@ type page = {
   lede : string option;
   description : string;
   body : string;
+  cells : string list;
   contents : (string * string) list;
   previous : nav option;
   next : nav option;
@@ -457,7 +459,9 @@ type state = {
   book : book option;
   self : entry option;
   outline : outline;
+  marks : (int * mark) list;
   mutable cell : int;
+  mutable cells : string list; (* The cells' elements so far, latest first. *)
   mutable notes : (string * int) list;
   mutable pending : (int * Block.Footnote.t) list;
   mutable contents : (string * string) list;
@@ -744,6 +748,12 @@ let outputs st n (cell : Quill_doc.cell) =
   in
   String.concat "" (html cell.region.outputs) ^ error
 
+let mark_html = function
+  | Running -> ("running", "running", "")
+  | Stale -> ("stale", "stale", "")
+  | Blocked why -> ("blocked", "blocked", why)
+  | Off_file why -> ("off-file", "off the file", why)
+
 let cell_html st c (cell : Quill_doc.cell) =
   let n = st.cell in
   st.cell <- n + 1;
@@ -752,21 +762,39 @@ let cell_html st c (cell : Quill_doc.cell) =
       (function Quill_doc.Figure _ -> true | Text _ -> false)
       cell.region.outputs
   in
-  C.string c (strf "<div class=\"cell\" data-cell=\"%d\"" n);
-  (match cell.id with
-  | Some id when not has_figure -> C.string c (strf " id=\"%s\"" (escape id))
-  | _ -> ());
-  C.string c ">\n";
-  if cell.hide then
-    C.string c (strf "<template data-cell>%s</template>\n" (escape cell.source))
-  else
-    C.string c
-      (strf
-         "<pre class=\"code\" tabindex=\"0\"><code \
-          class=\"language-ocaml\">%s</code></pre>\n"
-         (highlight cell.source));
-  C.string c
-    (strf "<div class=\"outputs\">%s</div>\n</div>\n" (outputs st n cell))
+  let id =
+    match cell.id with
+    | Some id when not has_figure -> strf " id=\"%s\"" (escape id)
+    | _ -> ""
+  in
+  let marked, mark =
+    match List.assoc_opt n st.marks with
+    | None -> ("", "")
+    | Some m ->
+        let kind, label, why = mark_html m in
+        let why = if why = "" then "" else " " ^ escape why in
+        ( strf " data-mark=\"%s\"" kind,
+          strf "<p class=\"mark\"><span class=\"eyebrow\">%s</span>%s</p>\n"
+            label why )
+  in
+  let code =
+    if cell.hide then
+      strf "<template data-cell>%s</template>\n" (escape cell.source)
+    else
+      strf
+        "<pre class=\"code\" tabindex=\"0\"><code \
+         class=\"language-ocaml\">%s</code></pre>\n"
+        (highlight cell.source)
+  in
+  let html =
+    strf
+      "<div class=\"cell\" data-cell=\"%d\"%s%s>\n\
+       %s<div class=\"outputs\">%s%s</div>\n\
+       </div>\n"
+      n id marked code mark (outputs st n cell)
+  in
+  st.cells <- html :: st.cells;
+  C.string c html
 
 let alerts =
   [
@@ -962,12 +990,13 @@ let render_page st t (h : head) =
     lede;
     description;
     body;
+    cells = List.rev st.cells;
     contents = List.rev st.contents;
     previous;
     next;
   }
 
-let render ?book ~link t =
+let render ?book ?(marks = []) ~link t =
   let self = Option.map (fun b -> page_of b t) book in
   let math = math_errors t in
   match head t with
@@ -982,7 +1011,9 @@ let render ?book ~link t =
           book;
           self;
           outline;
+          marks;
           cell = 0;
+          cells = [];
           notes = [];
           pending = [];
           contents = [];
@@ -1001,6 +1032,8 @@ type assets = Embedded | Shared of { dir : string }
 let csp =
   "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
    font-src 'self' data:; base-uri 'none'; form-action 'none'"
+
+let script_csp = csp ^ "; script-src 'self'; connect-src 'self'"
 
 let faces =
   [
@@ -1064,7 +1097,7 @@ let nav_html rel label = function
          class=\"eyebrow\">%s</span>%s</a>\n"
         rel rel (escape n.href) label (escape n.title)
 
-let document ?lang ~assets ~source p =
+let document ?lang ?script ~assets ~source p =
   let style =
     match assets with
     | Embedded -> strf "<style>\n%s</style>" (stylesheet data_uri)
@@ -1102,11 +1135,16 @@ let document ?lang ~assets ~source p =
       html;
       "\n<head>\n<meta charset=\"utf-8\">\n";
       "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n";
-      strf "<meta http-equiv=\"Content-Security-Policy\" content=\"%s\">\n" csp;
+      strf "<meta http-equiv=\"Content-Security-Policy\" content=\"%s\">\n"
+        (if Option.is_some script then script_csp else csp);
       "<meta name=\"color-scheme\" content=\"light dark\">\n";
       strf "<title>%s</title>\n" (escape p.title);
       strf "<meta name=\"description\" content=\"%s\">\n" (escape p.description);
       style;
+      Option.fold ~none:""
+        ~some:(fun url ->
+          strf "\n<script src=\"%s\" defer></script>" (escape url))
+        script;
       "\n</head>\n<body>\n<main class=\"quill\">\n<header>\n";
       eyebrow;
       strf "<h1 id=\"%s\">%s</h1>\n" (escape p.anchor) (escape p.title);

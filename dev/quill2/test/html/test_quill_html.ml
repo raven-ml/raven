@@ -489,6 +489,60 @@ let cells =
       test "gives a cell without outputs an empty outputs element" (fun () ->
           let p = page "# T\n\n```ocaml {.run}\nx\n```\n" in
           contains ~sub:"<div class=\"outputs\"></div>" p.body);
+      test "lists each cell's element as the body holds it" (fun () ->
+          let p = page cells_notebook in
+          equal int 4 (List.length p.cells);
+          in_order ~subs:p.cells p.body;
+          List.iteri
+            (fun i c ->
+              starts_with
+                ~prefix:
+                  (Printf.sprintf "<div class=\"cell\" data-cell=\"%d\"" i)
+                c)
+            p.cells);
+    ]
+
+(* Marks *)
+
+let marked_page marks =
+  match Quill_html.render ~marks ~link:site (parse cells_notebook) with
+  | Ok p -> p
+  | Error es -> failf "the notebook does not render:@\n%a" pp_errors es
+
+let mark_rows =
+  [
+    (Quill_html.Running, "running", "<span class=\"eyebrow\">running</span></p>");
+    (Stale, "stale", "<span class=\"eyebrow\">stale</span></p>");
+    ( Blocked "cell 1 <failed>",
+      "blocked",
+      "<span class=\"eyebrow\">blocked</span> cell 1 &lt;failed&gt;</p>" );
+    ( Off_file "cell 1 was stopped",
+      "off-file",
+      "<span class=\"eyebrow\">off the file</span> cell 1 was stopped</p>" );
+  ]
+
+let marks =
+  group "marks"
+    [
+      cases "set the marked cell's data-mark and start its outputs"
+        ~id:(fun (_, kind, _) -> kind)
+        mark_rows
+        (fun (mark, kind, label) ->
+          let p = marked_page [ (1, mark) ] in
+          let c = List.nth p.cells 1 in
+          starts_with
+            ~prefix:
+              (Printf.sprintf
+                 "<div class=\"cell\" data-cell=\"1\" data-mark=\"%s\">" kind)
+            c;
+          in_order
+            ~subs:[ "<div class=\"outputs\"><p class=\"mark\">"; label ]
+            c;
+          List.iteri
+            (fun i c -> if i <> 1 then not_contains ~sub:"data-mark" c)
+            p.cells);
+      test "leave a page without marks as it was" (fun () ->
+          equal (list string) (page cells_notebook).cells (marked_page []).cells);
     ]
 
 (* Notes and alerts *)
@@ -1049,6 +1103,18 @@ let quoted_urls s =
 let documents =
   group "documents"
     [
+      test "loads a script it is given, deferred, from its own origin"
+        (fun () ->
+          let d =
+            Quill_html.document ~script:"/quill.js?t=a&b" ~assets:Embedded
+              ~source:"small.md" (page small)
+          in
+          contains ~sub:"<script src=\"/quill.js?t=a&amp;b\" defer></script>" d;
+          contains
+            ~sub:
+              (Printf.sprintf
+                 "content=\"%s; script-src 'self'; connect-src 'self'\"" csp)
+            d);
       test "is a page with a policy that allows no script" (fun () ->
           let d = document Embedded in
           starts_with ~prefix:"<!doctype html>" d;
@@ -1261,6 +1327,7 @@ let () =
          pages;
          links;
          cells;
+         marks;
          notes_and_alerts;
          rejections;
          escaping;

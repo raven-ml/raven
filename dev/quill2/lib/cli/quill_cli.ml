@@ -38,17 +38,14 @@ let summary doc =
 
 let ( let* ) r f = match r with Ok v -> f v | Error e -> report e
 
-(* [runner_for ~given ~rebuild doc libraries] is the runner of [doc], which
+(* [runner_for ~given ~rebuild libraries] is the runner of a notebook that
    declares [libraries]: [given] when there is one, quill itself for a notebook
    that declares nothing, and otherwise the one built for the declaration. *)
-let runner_for ~given ~rebuild doc libraries =
+let runner_for ~given ~rebuild libraries =
   match (given, libraries) with
   | Some exe, _ -> Ok exe
   | None, [] -> Ok Sys.executable_name
-  | None, libraries ->
-      Cache.runner ~rebuild libraries
-      |> Result.map_error (fun e ->
-          Notebook.Failed (Quill_doc.file doc ^ ": " ^ e))
+  | None, libraries -> Cache.runner ~rebuild libraries
 
 (* [prepare ~runner ~rebuild file] reads and runs the notebook [file]. *)
 let prepare ~runner ~rebuild file =
@@ -58,7 +55,11 @@ let prepare ~runner ~rebuild file =
     Declaration.libraries doc
     |> Result.map_error (fun es -> Notebook.Malformed es)
   in
-  let* exe = runner_for ~given:runner ~rebuild doc libraries in
+  let* exe =
+    runner_for ~given:runner ~rebuild libraries
+    |> Result.map_error (fun e ->
+        Notebook.Failed (Quill_doc.file doc ^ ": " ^ e))
+  in
   Notebook.run ~runner:exe ~libraries doc
 
 let run_file ~runner ~rebuild file =
@@ -122,9 +123,55 @@ let check_cmd =
   in
   Cmd.v (Cmd.info "check" ~doc) (notebooks check_file)
 
+(* [until_quit ()] waits until quill is interrupted, terminated or hung up. The
+   handlers only write to a pipe, so whichever thread runs them stops nothing
+   but this wait. No thread blocks the signals: a runner inherits the mask of
+   the thread that starts it, and must take SIGINT. *)
+let until_quit () =
+  let r, w = Unix.pipe ~cloexec:true () in
+  let quit =
+    Sys.Signal_handle (fun _ -> ignore (Unix.write_substring w "x" 0 1))
+  in
+  List.iter
+    (fun s -> Sys.set_signal s quit)
+    [ Sys.sigint; Sys.sigterm; Sys.sighup ];
+  fun () ->
+    let b = Bytes.create 1 in
+    let rec wait () =
+      match Unix.read r b 0 1 with
+      | _ -> ()
+      | exception Unix.Unix_error (EINTR, _, _) -> wait ()
+    in
+    wait ()
+
+let open_file runner file =
+  let runner = runner_for ~given:runner ~rebuild:false in
+  let* live = Live.start ~runner file in
+  let wait = until_quit () in
+  print_endline ("quill: " ^ Live.url live);
+  wait ();
+  Live.close live;
+  exit_interrupted
+
+let open_cmd =
+  let doc = "Serve a notebook's live page" in
+  let man =
+    [
+      `S Manpage.s_description;
+      `P
+        "Prints the address of the page, on 127.0.0.1, and serves it until \
+         interrupted. Nothing runs until Shift-Enter in the page runs from a \
+         cell, or Run fresh runs every cell; then saving the notebook runs \
+         from its first changed cell. Outputs a run of the file would not \
+         store are marked.";
+    ]
+  in
+  let file = Arg.(required & pos 0 (some file) None & info [] ~docv:"FILE") in
+  Cmd.v (Cmd.info "open" ~doc ~man) Term.(const open_file $ runner_arg $ file)
+
 let cmd =
   let doc = "Notebooks that are pages" in
-  Cmd.group (Cmd.info "quill" ~doc) [ run_cmd; check_cmd ]
+  Cmd.group (Cmd.info "quill" ~doc) [ run_cmd; check_cmd; open_cmd ]
 
 (* Terminated or hung up, quill stops as when interrupted: the run unwinds,
    which kills the runner, and writes nothing. *)
@@ -141,5 +188,31 @@ let main () =
   | `Exit code -> exit code
 
 let declaration = Declaration.libraries
+
+type live = Live.t
+
+type limits = Live.limits = {
+  line : int;
+  fields : int;
+  body : int;
+  head : float;
+  send : float;
+  connections : int;
+  idle : float;
+}
+
+let open_live ?limits ~runner file =
+  Live.start ?limits ~runner:(fun _ -> Ok runner) file
+  |> Result.map_error (function
+    | Notebook.Failed e -> e
+    | Malformed es ->
+        String.concat "\n"
+          (List.map (Format.asprintf "%a" Quill_doc.pp_error) es))
+
+let live_url = Live.url
+let settle = Live.settle
+let close_live = Live.close
+let before_cell = Session.before_cell
+let after_cell = Session.after_cell
 let is_ppx name = Option.map Meta.is_ppx (Meta.find name)
 let locks = Cache.locks

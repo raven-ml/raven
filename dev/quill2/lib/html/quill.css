@@ -250,6 +250,64 @@ body {
   color: var(--caution);
 }
 
+/* A live page marks the outputs a run would not store, dims those that wait
+   for a run, and outlines the cell Shift-Enter runs from. */
+
+.quill .mark {
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin: 0;
+}
+
+.quill .mark .eyebrow {
+  margin-right: 0.5em;
+}
+
+.quill .cell:is([data-mark="blocked"], [data-mark="off-file"]) .mark {
+  color: var(--warning);
+}
+
+.quill .cell:is([data-mark="stale"], [data-mark="blocked"]) .outputs > :not(.mark) {
+  opacity: 0.55;
+}
+
+.quill .cell.selected > :first-child {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.live-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+  font: 0.875rem/1.5 var(--sans);
+}
+
+.live-bar .status {
+  flex: 1 1 20ch;
+  color: var(--text);
+}
+
+.live-bar button {
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+  padding: 0.25rem 0.75rem;
+}
+
+.live-bar button:disabled {
+  color: var(--muted);
+}
+
 .quill figure {
   margin: 0;
 }

@@ -21,11 +21,12 @@
 type capture = {
   start : unit -> unit;
       (** [start ()] sends what the process writes on its standard output and
-          error to a fresh capture. *)
+          error to the capture. *)
   length : unit -> int;  (** [length ()] is the number of bytes captured. *)
-  stop : unit -> string;
-      (** [stop ()] restores standard output and error and is the bytes captured
-          since [start]. *)
+  mark : Quill_protocol.mark -> unit;
+      (** [mark m] sends [m] to quill, before the cell writes any byte after it.
+      *)
+  stop : unit -> unit;  (** [stop ()] restores standard output and error. *)
 }
 (** The type for capturing a cell's output. *)
 
@@ -48,20 +49,37 @@ val init :
     stop the running cell. [Error] names a value that does not install, with the
     reason. Call [init] once, before {!cell}. *)
 
-val cell :
-  capture -> Quill_protocol.cell -> Quill_protocol.outcome * Ident.t list
-(** [cell capture c] runs the phrases of [c], then each wait, and is what it did
-    and the names it read ({!Reads}). A wait that raises fails the cell unless a
-    phrase failed first. Locations in its error name the notebook's file and
-    lines when [c] does not have [fails], and are relative to the cell ([Line 1]
-    is its first line) when it does, so that a stored error does not change when
-    text above the cell moves.
+val unstop : unit -> unit
+(** [unstop ()] forgets the Stop of the cell that ended. Call it once that
+    cell's [Ran] is sent: a later SIGINT is for the cell the parent asks for
+    next. *)
+
+val cell : capture -> Quill_protocol.cell -> Quill_protocol.ended * Ident.t list
+(** [cell capture c] runs the phrases of [c], then each wait, and is how it
+    ended and the names it read ({!Reads}). Each display tag it opens or closes
+    on the standard formatters is a {!Quill_protocol.mark} given to
+    [capture.mark]. A wait that raises fails the cell unless a phrase failed
+    first. Locations name the cell, as {!Quill_protocol.cell.name} gives it, and
+    count its lines from 1, so that what a cell shows does not change when text
+    above it moves; a [.fails] cell's name the toplevel's input ([Line 1] is the
+    cell's first line).
 
     A SIGINT while the cell runs stops it: [Sys.Break] is raised while a
-    phrase's code runs, and elsewhere the cell stops before its next phrase.
+    phrase's code runs, and elsewhere the cell stops before its next phrase. A
+    SIGINT that lands while a phrase is typed raises [Sys.Break] as that
+    phrase's code starts ({!Stop}). A SIGINT that lands before the cell starts,
+    after the last {!unstop}, stops it before its first phrase.
 
     [#require "LIB"] does nothing when the runner links [LIB] and fails the cell
     otherwise. [#load], [#load_rec], [#use], [#mod_use], [#use_output],
     [#directory] and [#remove_directory] fail the cell: a cell sees exactly what
     the runner links. An unbound module's report lists the modules the runner
     offers. *)
+
+(**/**)
+
+val before_phrase : (unit -> unit) ref
+(** [!before_phrase ()] runs before each phrase of a cell is typed, once the
+    runner checked for a Stop. *)
+
+(**/**)

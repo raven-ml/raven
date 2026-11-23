@@ -85,6 +85,20 @@ type nav = { href : string; title : string }
 (** The type for links to a neighbouring page of a book: [href] as [link] gave
     it for the neighbour's file, and its title as text. *)
 
+(** The type for marks on a cell's outputs. A page that shows outputs a run of
+    the notebook would not store, as a live page does, marks them; an unmarked
+    output is one a run stores. *)
+type mark =
+  | Running  (** The cell is running: its outputs so far. *)
+  | Stale
+      (** The outputs came from other code than the cell's or the cells' above
+          it. *)
+  | Blocked of string
+      (** A cell above failed, as the string says, so the cell has not run. *)
+  | Off_file of string
+      (** The outputs came from a state that a run of the file does not make, as
+          the string says, such as a cell above that was stopped. *)
+
 type page = {
   title : string;  (** The title, as text, without a number. *)
   anchor : string;  (** The title's anchor: the top of the page. *)
@@ -93,6 +107,9 @@ type page = {
   description : string;
       (** The lede as text, or else the title: a [<meta name="description">]. *)
   body : string;  (** HTML: the notebook after its title and lede. *)
+  cells : string list;
+      (** The element of each cell, in order, as [body] holds it, so that a live
+          page can replace one cell's element. *)
   contents : (string * string) list;
       (** The [##] headings, in order: each anchor and its text as HTML, with
           its number in a numbered chapter. The text holds no link, so a site
@@ -109,10 +126,14 @@ type page = {
 
 val render :
   ?book:book ->
+  ?marks:(int * mark) list ->
   link:(dest -> (string, string) result) ->
   Quill_doc.t ->
   (page, Quill_doc.error list) result
-(** [render ?book ~link t] is the page of [t]. [link d] is the URL of [d.path],
+(** [render ?book ?marks ~link t] is the page of [t]. [marks] gives the marks of
+    cells by their index; a marked cell's element has [data-mark] set to
+    [running], [stale], [blocked] or [off-file], and its outputs start with a
+    paragraph of class [mark] that says it. [link d] is the URL of [d.path],
     percent-encoded, and the page appends [#] and [d.fragment] percent-encoded
     again; [Error msg] is an error at the destination. A fragment alone, [#a],
     must name an anchor of [t]; [book] checks those between its pages. The
@@ -136,14 +157,22 @@ type assets =
       (** In the {!files}, under [dir], relative to the document: such as
           [../../_quill]. *)
 
-val document : ?lang:string -> assets:assets -> source:string -> page -> string
-(** [document ?lang ~assets ~source p] is a complete HTML document for [p]: its
-    title, lede and body in a column, the previous and next pages, and a Source
-    link to [source]. [lang] is its language, a BCP 47 tag such as [en]; without
-    it, the document declares none. It runs no script, and its Content Security
-    Policy allows no script and nothing from another host. Its colours follow
-    the reader's light or dark preference, light without one; a [@media print]
-    sheet prints it on white. *)
+val document :
+  ?lang:string ->
+  ?script:string ->
+  assets:assets ->
+  source:string ->
+  page ->
+  string
+(** [document ?lang ?script ~assets ~source p] is a complete HTML document for
+    [p]: its title, lede and body in a column, the previous and next pages, and
+    a Source link to [source]. [lang] is its language, a BCP 47 tag such as
+    [en]; without it, the document declares none. Its Content Security Policy
+    allows nothing from another host. Without [script] it runs no script; with
+    it, it loads the script at the URL [script], deferred, and its policy allows
+    scripts and connections from the document's own origin only. Its colours
+    follow the reader's light or dark preference, light without one; a
+    [@media print] sheet prints it on white. *)
 
 val files : (string * string) list
 (** [files] is [quill.css] and the fonts it loads beside it: each path relative
