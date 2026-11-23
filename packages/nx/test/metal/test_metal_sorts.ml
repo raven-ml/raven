@@ -1658,45 +1658,45 @@ let test_long_plans () =
   expect (String.concat "\n" lines)
   @@ __POS_OF__
        {|
-    float32 4096x4096: merges 1, 0.026 s, max 25.91 ms, 0 MiB
-    float32 524288x4096: merges 67, 3.312 s, max 49.96 ms, 0 MiB
+    float32 4096x4096: merges 1, 0.034 s, max 34.14 ms, 0 MiB
+    float32 524288x4096: merges 88, 4.363 s, max 49.98 ms, 0 MiB
     complex128 8192x2048: block 14, 0.672 s, max 49.93 ms, 0 MiB
-    int4 4096x4096: merges 1, 0.024 s, max 23.54 ms, 0 MiB
+    int4 4096x4096: merges 1, 0.032 s, max 31.76 ms, 0 MiB
     float32 16777216 keep 1024: select 10, 0.079 s, max 9.95 ms, 1 MiB
     float32 64x262144 keep 8: select 10, 0.085 s, max 9.96 ms, 4 MiB
     float32 2147483648 keep 1024: select 233 in 2 parts, 11.234 s, max 49.99 ms, 1 MiB
-    float32 16777216: merges 13, 0.255 s, max 24.54 ms, 128 MiB
-    float32 16777216 keep 8388608: merges 13, 0.244 s, max 24.54 ms, 256 MiB
-    float32 1024x16384: merges 3, 0.060 s, max 24.54 ms, 128 MiB
-    float32 32768x65536: merges 248 in 2 parts, 12.281 s, max 49.99 ms, 16384 MiB
-    float32 268435456: merges 118, 5.507 s, max 50.00 ms, 2048 MiB
-    float32 2147483648: merges 1074 in 6 parts, 53.132 s, max 50.00 ms, 16384 MiB
-    float32 2147483648 forced by merges: merges 1074 in 6 parts, 53.132 s, max 50.00 ms, 16384 MiB
+    float32 16777216: merges 13, 0.264 s, max 32.76 ms, 128 MiB
+    float32 16777216 keep 8388608: merges 13, 0.252 s, max 32.76 ms, 256 MiB
+    float32 1024x16384: merges 3, 0.068 s, max 32.76 ms, 128 MiB
+    float32 32768x65536: merges 269 in 2 parts, 13.332 s, max 49.99 ms, 16384 MiB
+    float32 268435456: merges 121, 5.638 s, max 50.00 ms, 2048 MiB
+    float32 2147483648: merges 1095 in 6 parts, 54.183 s, max 50.00 ms, 16384 MiB
+    float32 2147483648 forced by merges: merges 1095 in 6 parts, 54.183 s, max 50.00 ms, 16384 MiB
     float32 2147483649 forced by merges: Nx_metal.Sort.bound_path
     float32 64x16384 forced by radix: radix 10, 0.028 s, max 6.08 ms, 9 MiB
     float32 1048576 forced by radix: radix 10, 0.032 s, max 6.08 ms, 9 MiB
     float32 1024x1024 forced in a block: block 1, 0.009 s, max 9.15 ms, 0 MiB
-    int64 16777216: merges 29, 0.893 s, max 50.00 ms, 384 MiB
+    int64 16777216: merges 29, 0.900 s, max 50.00 ms, 384 MiB
     int64 64x16384: merges 5, 0.016 s, max 3.59 ms, 24 MiB
     int64 1048576: merges 11, 0.039 s, max 4.19 ms, 24 MiB
-    float32 64x16384: merges 3, 0.004 s, max 1.55 ms, 8 MiB
-    float32 16x65536: merges 5, 0.006 s, max 1.55 ms, 8 MiB
-    float32 1024x1024: merges 1, 0.003 s, max 2.90 ms, 0 MiB
-    float32 1048576: merges 9, 0.011 s, max 1.55 ms, 8 MiB
-    float16 1048576: merges 9, 0.010 s, max 1.47 ms, 6 MiB
+    float32 64x16384: merges 3, 0.004 s, max 2.07 ms, 8 MiB
+    float32 16x65536: merges 5, 0.007 s, max 2.07 ms, 8 MiB
+    float32 1024x1024: merges 1, 0.003 s, max 3.42 ms, 0 MiB
+    float32 1048576: merges 9, 0.011 s, max 2.07 ms, 8 MiB
+    float16 1048576: merges 9, 0.011 s, max 1.98 ms, 6 MiB
     uint8 1048576: radix 4, 0.008 s, max 5.95 ms, 1 MiB
-    complex128 64x16384: merges 5, 0.020 s, max 5.60 ms, 40 MiB
-    complex128 1024x1024: merges 1, 0.006 s, max 5.69 ms, 0 MiB
-    int64 1024x2048: merges 1, 0.003 s, max 2.72 ms, 0 MiB
-    complex128 8388608: merges 14, 0.474 s, max 44.58 ms, 320 MiB
+    complex128 64x16384: merges 5, 0.021 s, max 6.05 ms, 40 MiB
+    complex128 1024x1024: merges 1, 0.006 s, max 6.14 ms, 0 MiB
+    int64 1024x2048: merges 1, 0.004 s, max 3.53 ms, 0 MiB
+    complex128 8388608: merges 14, 0.478 s, max 48.20 ms, 320 MiB
     uint8 16777216: radix 5, 0.107 s, max 48.72 ms, 1 MiB
     int4 16777216: radix 5, 0.107 s, max 48.63 ms, 1 MiB
-    float32 4096x4096 axis 0: copy, merges 4, 0.156 s, max 49.84 ms, 64 MiB
-    float32 16384x1024 axis 0: copy, merges 6, 0.191 s, max 49.83 ms, 320 MiB
-    float32 16384x1024 axis 0 forced by radix: radix 18, 0.764 s, max 49.79 ms, 265 MiB
-    float32 4096x256 axis 0: copy, merges 2, 0.010 s, max 6.86 ms, 4 MiB
-    float32 1048576x4 axis 0: merges 9, 0.047 s, max 8.35 ms, 64 MiB
-    float32 65536x32768 axis 0: copy, merges 583 in 5 parts, 28.960 s, max 50.00 ms, 40960 MiB
+    float32 4096x4096 axis 0: copy, merges 6, 0.251 s, max 49.67 ms, 64 MiB
+    float32 16384x1024 axis 0: copy, merges 7, 0.286 s, max 49.76 ms, 320 MiB
+    float32 16384x1024 axis 0 forced by radix: radix 26, 1.113 s, max 49.61 ms, 265 MiB
+    float32 4096x256 axis 0: copy, merges 2, 0.016 s, max 12.85 ms, 4 MiB
+    float32 1048576x4 axis 0: merges 9, 0.054 s, max 12.44 ms, 64 MiB
+    float32 65536x32768 axis 0: copy, merges 826 in 7 parts, 41.099 s, max 50.00 ms, 40960 MiB
     |}
 
 (* The path a sort's estimates choose where two paths' times come near each
@@ -1774,7 +1774,7 @@ let test_choice_plans () =
     float16 524288: merges
     float16 1048576: merges
     float16 2097152: merges
-    uint8 524288: merges
+    uint8 524288: radix
     uint8 1048576: radix
     uint8 2097152: radix
     int64 32x16384: merges
@@ -1797,8 +1797,8 @@ let test_choice_plans () =
     uint8 4097: merges
     uint8 8192: merges
     uint8 131072: merges
-    uint8 262144: merges
-    uint8 524288: merges
+    uint8 262144: radix
+    uint8 524288: radix
     int64 32768: merges
     int64 65536: merges
     int64 131072: merges

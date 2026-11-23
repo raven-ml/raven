@@ -528,11 +528,20 @@ let shared_lines t ~units ~per_slice ~most n =
 let in_wave ~gpu ~resident ~per_slice =
   Int.max 1 (resident * Plan.cores gpu / per_slice)
 
-(* The lines of [n] kept values and positions of a slice. *)
+(* The lines of [n] kept values and positions of a slice. A line a store leaves
+   partly unwritten is read before it is written back, so where a slice's
+   elements lie apart each of their lines counts twice: the last merge of a
+   1048576 x 4 float32 matrix along its first axis, its values 16 bytes apart
+   and its positions 32, took 0.93 of its estimate at the M1 Max's rates with
+   each line counted once. *)
 let out_lines t n =
   let n = Int.min n t.keep in
-  (if Option.is_some t.values then lines ~n ~bits:t.f.ebits ~stride:t.sv else 0)
-  + lines ~n ~bits:64 ~stride:t.sp
+  let stored ~bits ~stride =
+    let l = lines ~n ~bits ~stride in
+    if abs stride > 1 then 2 * l else l
+  in
+  (if Option.is_some t.values then stored ~bits:t.f.ebits ~stride:t.sv else 0)
+  + stored ~bits:64 ~stride:t.sp
 
 (* A select's candidates: each slice's elements, then its 64-bit positions. *)
 type select = { sel : place; cand : place; cand_p : place; pbytes : int }
@@ -898,13 +907,18 @@ let one_run f n =
 let merge_most = 1 lsl 31
 
 (* sort_run's work on an element, all its levels, by width: what its bytes and
-   chain leave of its time. On the M1 Max, runs over random and all-equal keys,
-   of 2^20 and 2^24 elements and of 39 to 4096 groups, took at most 0.78 of the
-   estimate at its rates (340 GB/s, 32 cores at 1.296 GHz), at 4 and 16 bytes;
-   at 8, 0.51 with no work counted. sort_merge counts none: its bytes and chain
-   alone bound it, its launches at most 0.52 of the estimate over the same
-   data. *)
-let w_run f = match f.width with 4 -> 850 | 8 -> 0 | _ -> 3100
+   chain leave of its time. On the M1 Max, at the estimate's rates there (340
+   GB/s, 32 cores at 1.296 GHz), the strided runs bind, each element a line:
+   along the first axis of 16384 x 1024, float32 runs took 0.76 of the estimate
+   and int64 0.76; of 8192 x 1024, complex128 0.80 at 3100, which 3550 makes
+   0.76. float16 and uint8 ones took at most 0.32, and contiguous runs of 2^20
+   and 2^24 random or equal keys at most 0.78. A launch whose last wave holds
+   few groups takes that wave whole: 196 strided float32 groups, 6.1 waves, took
+   0.86 of an estimate that charged it by its groups. sort_merge counts none:
+   its bytes and chain alone bound it, its launches at most 0.52 of the estimate
+   over the same data, and 0.68 for the last pass along the first axis of a
+   1048576 x 4 float32 matrix. *)
+let w_run f = match f.width with 4 -> 1360 | 8 -> 400 | _ -> 3550
 let rec log2_up n = if n <= 1 then 0 else 1 + log2_up ((n + 1) / 2)
 
 (* A sort of [t] by runs of [4 g] elements, then passes that merge pairs of runs
