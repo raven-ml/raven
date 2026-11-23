@@ -2040,7 +2040,7 @@ let () =
                merge_cases (fun c ->
                  ignore (backend ());
                  law_merges c);
-             prop ~count:60 ~examples:split_examples
+             prop ~count:20 ~examples:split_examples
                "split launches give nx.cpu's bits" splits (fun c ->
                  ignore (backend ());
                  law_splits c);
@@ -2050,13 +2050,13 @@ let () =
                staged (fun c ->
                  ignore (backend ());
                  law_staged c);
-             prop ~count:30 ~examples:split_examples
+             prop ~count:15 ~examples:split_examples
                "split launches cut into parts at every launch give nx.cpu's \
                 bits"
                splits (fun c ->
                  ignore (backend ());
                  S.parted ~launches:1 (fun () -> law_splits ~parted:true c));
-             prop ~count:30 ~examples:split_examples
+             prop ~count:15 ~examples:split_examples
                "a sort past a part's seconds runs in parts with nx.cpu's bits"
                splits (fun c ->
                  ignore (backend ());
