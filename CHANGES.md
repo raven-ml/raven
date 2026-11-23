@@ -3919,6 +3919,11 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `nx.top` offers `Nx_top.observe`, whether an array has ended, and
+  `Nx_top.wait`, which is `Nx.wait_checks`, and installs them with
+  `#install_observer` and `#install_wait` where the toplevel has them, as a
+  notebook's runner does: sessions holding arrays then restore, and a failed
+  check fails the cell that issued it.
 - An eager map, reduction or scan of a program too wide for one launch on
   nx.cuda, such as an `Nx.Rng.binomial` draw, plans its parts in a launch's
   width: a warm binomial allocates 18M words in 36 ms where it took 46M in

@@ -3,9 +3,6 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** The toplevel printer for arrays. [#require "nx.top"] installs [Nx.pp], so
-    the toplevel and utop show an array's values. *)
-
 (* The toplevel lets loaded code call Toploop and Topprinters but not Longident
    or Location, so the identifier is built as data. *)
 let noloc txt =
@@ -18,16 +15,31 @@ let noloc txt =
   in
   { Location.txt; loc }
 
+let path m f = Longident.Ldot (noloc (Longident.Lident m), noloc f)
+
 (* What [#install_printer M.f] does, with its error as a result: the directive
    prints the error and reports success. *)
 let install_printer m f =
-  let lid = Longident.Ldot (noloc (Longident.Lident m), noloc f) in
   let env = !Toploop.toplevel_env in
-  match Topprinters.install Toploop.eval_value_path env lid with
+  match Topprinters.install Toploop.eval_value_path env (path m f) with
   | Ok () -> ()
   | Error e ->
       let why = Format.asprintf "%a" Topprinters.report_error e in
       Printf.ksprintf failwith "nx.top: cannot install the printer %s.%s: %s" m
         f (String.trim why)
 
-let () = install_printer "Nx" "pp"
+(* What [#install_observer M.f] and [#install_wait M.f] do, where the toplevel
+   has them: a notebook's runner does, and the ocaml toplevel and utop do
+   not. *)
+let install_if_present directive m f =
+  match Toploop.get_directive directive with
+  | Some (Directive_ident install) -> install (path m f)
+  | _ -> ()
+
+let observe x = match Nx.Prim.dead x with None -> 0 | Some _ -> 1
+let wait = Nx.wait_checks
+
+let () =
+  install_printer "Nx" "pp";
+  install_if_present "install_observer" "Nx_top" "observe";
+  install_if_present "install_wait" "Nx_top" "wait"

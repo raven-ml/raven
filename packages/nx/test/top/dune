@@ -1,0 +1,31 @@
+; nx.top linked into a toplevel that has only the standard directives.
+; nx_top_toplevel initializes the toplevel before nx.top initializes, as a
+; toplevel that loads nx.top has done, and finds nx's interfaces through
+; the load path in the .cmt of nx_top_interfaces, compiled against nx.
+
+(library
+ (name nx_top_interfaces)
+ (modules nx_top_interfaces)
+ (libraries nx))
+
+(rule
+ (with-stdout-to
+  paths.ml
+  (progn
+   (echo "let cmo = {|%{cmo:nx_top_interfaces}|}\n")
+   (echo "let root = {|%{workspace_root}|}\n"))))
+
+(library
+ (name nx_top_toplevel)
+ (modules nx_top_toplevel paths)
+ (libraries compiler-libs.toplevel))
+
+(test
+ (name test_top)
+ (package nx)
+ (modules test_top)
+ (modes byte_complete)
+ (link_flags (:standard -linkall))
+ (libraries nx_top_toplevel nx.top compiler-libs.toplevel windtrap)
+ (action
+  (run %{dep:test_top.bc.exe})))
