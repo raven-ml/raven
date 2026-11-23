@@ -1387,10 +1387,10 @@ let test_eig_tight dt =
         [ (Dense, 96); (Cyclic_noise, 130); (Split, 160) ])
 
 (* At each budget a launch is given, down to the first at which the call
-   declines, with epochs of 1 and the library's windows, eig gives the bits of
-   the full budget's launches: a launch ends at each kind of the group's steps
-   and mid-strip of the GPU's, and no bit follows where. Some budgets split the
-   call into more launches. *)
+   declines, with epochs of 1, 2 and the library's windows, eig gives the bits
+   of the full budget's launches: a launch ends at each kind of the group's
+   steps and mid-strip of the GPU's, and no bit follows where. Some budgets
+   split the call into more launches. *)
 let test_eig_cuts dt =
   let b = metal () in
   let r = Random.State.make [| 24 |] in
@@ -1416,7 +1416,7 @@ let test_eig_cuts dt =
               greater
                 ~msg:(msg ^ ": launches at the least budget")
                 int ~than:(List.length base) most)
-            [ Some 1; None ])
+            [ Some 1; Some 2; None ])
         (List.filter (fun (n, _) -> n <= 130) (schur_inputs r dt)))
 
 (* [r] on [a] of order [n] gives the bits it gives alone in each place of a
@@ -1944,11 +1944,84 @@ let eig_plans ?(vectors = true) (D.Any dt) n =
 (* Under the least limits, so that plans stay small; no decline moves. *)
 let least f = schur ~sweeps:0 ~shifts:0 (fun () -> limited ~qr:0 f)
 
-(* eig with v of order 300, three blocks of the back substitution, finds a known
-   spectrum and meets its relations. *)
+(* eig with v of order 800 at float32 and 400 at complex64, seven and four
+   blocks of the back substitution, past the orders at which a thread a column
+   once declined. The matrix is upper triangular, of distinct diagonal values on
+   a grid of 1/64 and entries in ±1 above, and on reals a 2 x 2 block [α 1/2;
+   −1/2 α] at rows 401-402: balancing isolates every other row and leaves the
+   block, balanced, unscaled, so D = I. Its eigenvalues are the diagonal's and α
+   ± i/2; each eigenvalue is within g ‖a‖_F + h of one of them, and each of 64
+   columns of v spread over the blocks, and the pair's, has norm within g of 1
+   and ‖a v_j − w_j v_j‖₂ <= (g ‖a‖_F + h) ‖v_j‖₂, computed in double, whose
+   rounding is far below g at these orders. *)
 let test_eig_wide dt =
   let b = metal () in
-  b.around (fun () -> law_eig_spectrum b (one dt ~n:300 ~seed:5))
+  let n = if is_complex dt then 400 else 800 in
+  let r = Random.State.make [| 5 |] in
+  let real_dt = not (is_complex dt) in
+  let a = Array.make (n * n) Complex.zero in
+  let want = ref [] in
+  let i = ref 0 in
+  while !i < n do
+    let diag = real (float_of_int (!i - (n / 2)) /. 64.) in
+    if real_dt && !i = 401 then begin
+      a.((!i * n) + !i) <- diag;
+      a.((!i * n) + !i + 1) <- real 0.5;
+      a.(((!i + 1) * n) + !i) <- real (-0.5);
+      a.(((!i + 1) * n) + !i + 1) <- diag;
+      want := { diag with im = 0.5 } :: { diag with im = -0.5 } :: !want;
+      i := !i + 2
+    end
+    else begin
+      a.((!i * n) + !i) <- diag;
+      want := diag :: !want;
+      incr i
+    end
+  done;
+  for i = 0 to n - 1 do
+    for j = i + 1 to n - 1 do
+      if a.((i * n) + j) = Complex.zero then a.((i * n) + j) <- draw r dt
+    done
+  done;
+  let norm = sqrt (Array.fold_left (fun s z -> s +. Complex.norm2 z) 0. a) in
+  let g = eig_bound dt n in
+  let bound = (g *. norm) +. eig_term ~underflow:b.underflow ~e:0 dt n in
+  b.around (fun () ->
+      let w, v = eig_of b (of_values dt [| n; n |] a) in
+      let worst = { ratio = 0.; where = "" } in
+      Array.iteri
+        (fun j z ->
+          let near =
+            List.fold_left
+              (fun m y -> Float.min m (Complex.norm (Complex.sub z y)))
+              infinity !want
+          in
+          worse worst ~bound ~residual:near (fun () ->
+              Printf.sprintf "eigenvalue %d" j))
+        w;
+      let pair = List.filter (fun j -> j < n) [ 401; 402 ] in
+      let columns = List.init 64 (fun k -> k * n / 64) @ pair in
+      List.iter
+        (fun j ->
+          let vj i = v.((i * n) + j) in
+          let len = ref 0. and res = ref 0. in
+          for i = 0 to n - 1 do
+            len := !len +. Complex.norm2 (vj i);
+            let s = ref (Complex.neg (Complex.mul w.(j) (vj i))) in
+            for p = Int.max 0 (i - 1) to n - 1 do
+              s := Complex.add !s (Complex.mul a.((i * n) + p) (vj p))
+            done;
+            res := !res +. Complex.norm2 !s
+          done;
+          worse worst ~bound:g
+            ~residual:(Float.abs (sqrt !len -. 1.))
+            (fun () -> Printf.sprintf "‖v_%d‖ - 1" j);
+          worse worst
+            ~bound:(bound *. sqrt !len)
+            ~residual:(sqrt !res)
+            (fun () -> Printf.sprintf "a v_%d - w_%d v_%d" j j j))
+        columns;
+      check_worst worst)
 
 (* An upper triangular matrix of order [n] of ones on its diagonal and entries
    in ±100 above it, with on reals 2 x 2 blocks [1 1/2; −1/2 1] at rows [pairs]:
@@ -1974,34 +2047,147 @@ let defective dt n ~pairs =
       pairs;
   a
 
-(* Blocks of the back substitution are 127 rows. On a matrix of order 300 whose
-   2 x 2 blocks lie across the first rows of the second and third blocks (rows
-   126-127 and 253-254), and whose scalings fire in every block, the
-   substitution in launches of 1 and 7 rows gives the library's bits, and eig
-   meets its relations. Launches of 1 row split each 2 x 2 block across two, and
-   open one at each column's first row. *)
-let test_eig_blocks dt =
+(* The back substitution's blocks: rows [127 r, 127 (r + 1)) of block r, run
+   from its last row up in rounds of the limit's [steps] rows. *)
+let block_rows = 127
+let block_of k = k / block_rows
+let block_end ~n k = Int.min n ((block_of k + 1) * block_rows)
+
+(* Whether row [k], a step's lower row, opens a round of [steps] rows. *)
+let opens ~n ~steps k = (block_end ~n k - 1 - k) mod steps = 0
+
+(* The row at which column [c] of the defective matrix [a] passes the
+   substitution's bignum unscaled, xTREVC3's [(1 - ulp) / (tiny n / ulp)] at
+   float32, each row dividing by the eigenvalue's perturbation [ulp]: the row at
+   or below which a guard fires. None where no row does, or where the walk meets
+   a 2 x 2 block's row of [pairs] first. *)
+let passes_at a ~n ~pairs c =
+  let ulp = 0x1p-22 in
+  let bignum = (1. -. ulp) /. (0x1p-126 *. float_of_int n /. ulp) in
+  let in_pair k = List.exists (fun p -> k = p || k = p + 1) pairs in
+  let x = Array.make n Complex.zero in
+  x.(c) <- Complex.one;
+  let rec go k =
+    if k < 0 || in_pair k then None
+    else begin
+      let s = ref Complex.zero in
+      for m = k + 1 to c do
+        s := Complex.add !s (Complex.mul a.((k * n) + m) x.(m))
+      done;
+      x.(k) <- Complex.div (Complex.neg !s) { re = ulp; im = 0. };
+      if Complex.norm x.(k) > bignum then Some k else go (k - 1)
+    end
+  in
+  if in_pair c then None else go (c - 1)
+
+(* A case of the slices law: a dtype, an order, the upper rows of the 2 x 2
+   blocks on reals, and the rows a launch of the substitution runs. *)
+let pp_slices ppf (~dt, ~n, ~pairs, ~steps) =
+  Format.fprintf ppf "%a of order %d, 2 x 2 blocks at [%s], rounds of %d"
+    pp_dtype dt n
+    (String.concat "; " (List.map string_of_int pairs))
+    steps
+
+(* Rows three apart or more, so that no two blocks touch. *)
+let apart rows =
+  List.fold_left
+    (fun acc p -> match acc with q :: _ when p - q < 3 -> acc | _ -> p :: acc)
+    []
+    (List.sort_uniq compare rows)
+  |> List.rev
+
+let slices_case =
+  Gen.with_pp pp_slices
+    (let open Gen in
+     let* dt = of_list ~pp:pp_dtype floats in
+     let* n = of_list ~pp:Format.pp_print_int [ 80; 130; 300 ] in
+     let* steps = of_list ~pp:Format.pp_print_int [ 1; 3; 7 ] in
+     let+ pairs = list ~size:(int_range 0 3) (int_range 1 (n - 3)) in
+     (~dt, ~n, ~pairs:(apart pairs), ~steps))
+
+(* The defective matrix's covers: its 2 x 2 blocks against the blocks and
+   rounds, and where its guards fire, each a column's row at which it passes
+   bignum within the block of its first row. *)
+let slices_covers (~dt, ~n, ~pairs, ~steps) a =
+  let pairs = if is_complex dt then [] else pairs in
+  let within p = block_of p = block_of (p + 1) in
+  cover "a 2 x 2 block split across rounds in a block"
+    (List.exists (fun p -> within p && opens ~n ~steps p) pairs);
+  cover "a 2 x 2 block split across blocks, its lower row a block's first"
+    (List.exists (fun p -> (p + 1) mod block_rows = 0) pairs);
+  cover "a pair whose row above opens a round"
+    (List.exists
+       (fun p ->
+         p > 0 && block_of (p - 1) = block_of p && opens ~n ~steps (p - 1))
+       pairs);
+  let fired =
+    List.filter_map
+      (fun c ->
+        match passes_at a ~n ~pairs c with
+        | Some k when block_of k = block_of (c - 1) -> Some (c, k)
+        | _ -> None)
+      (List.init (n - 1) (fun c -> c + 1))
+  in
+  cover "a guard above the bottom block"
+    (List.exists (fun (_, k) -> block_of k < block_of (n - 1)) fired);
+  cover "a guard in a resumed round"
+    (List.exists
+       (fun (c, k) ->
+         (block_end ~n k - 1 - k) / steps <> (block_end ~n k - c) / steps)
+       fired)
+
+(* With the substitution in rounds of 1, 3 and 7 rows, eig with v on the
+   defective matrix gives the library's bits, and the library's run meets eig's
+   relations: no bit follows where a round or a block's launch ends. The named
+   examples hold, at float32 orders 80 and 130 (one block, then two) and 300
+   (three blocks), interior 2 x 2 blocks, each split across rounds at rounds of
+   1, blocks whose lower row is a block's first (127 and 254) and pairs whose
+   row above opens a round, and guards that fire above the bottom block and in a
+   resumed round. Each matrix's library bits are computed once. *)
+let slices_bits = Hashtbl.create 8
+
+let law_eig_slices ((~dt, ~n, ~pairs, ~steps) as c) =
+  let pairs = if is_complex dt then [] else pairs in
+  let a = defective dt n ~pairs in
+  slices_covers c a;
   let b = metal () in
-  let n = 300 in
-  let kb = if is_complex dt then K.Sp_eig_block_c64 else K.Sp_eig_block_f32 in
-  let a = defective dt n ~pairs:[ 126; 253 ] in
   let x = of_values dt [| n; n |] a in
   b.around (fun () ->
-      let want, _ = eig_ends b x in
-      List.iter
-        (fun slice ->
-          let msg = Printf.sprintf "order %d, launches of %d rows" n slice in
-          let (got, _), sliced =
-            limited ~steps:slice (fun () ->
-                launches kb (fun () -> eig_ends b x))
-          in
-          let rounds =
-            ((126 + slice) / slice * 2) + ((46 + slice - 1) / slice)
-          in
-          at_least ~msg:(msg ^ ": launches") int ~than:rounds sliced;
-          same_results ~msg want got)
-        [ 1; 7 ];
-      check_eig_on b dt ~n a)
+      let want =
+        match Hashtbl.find_opt slices_bits (dt, n, pairs) with
+        | Some w -> w
+        | None ->
+            let w, _ = eig_ends b x in
+            check_eig_on b dt ~n a;
+            Hashtbl.replace slices_bits (dt, n, pairs) w;
+            w
+      in
+      let kb =
+        if is_complex dt then K.Sp_eig_block_c64 else K.Sp_eig_block_f32
+      in
+      let (got, _), sliced =
+        limited ~steps (fun () -> launches kb (fun () -> eig_ends b x))
+      in
+      let msg = Format.asprintf "%a" pp_slices c in
+      greater
+        ~msg:(msg ^ ": launches past one a block")
+        int
+        ~than:(block_of (n - 1) + 1)
+        sliced;
+      same_results ~msg want got)
+
+let slices_examples =
+  List.concat_map
+    (fun dt ->
+      List.concat_map
+        (fun (n, pairs, all) ->
+          List.map (fun steps -> (~dt, ~n, ~pairs, ~steps)) all)
+        [
+          (80, [ 20; 41 ], [ 1; 3 ]);
+          (130, [ 40; 126 ], [ 1; 7 ]);
+          (300, [ 60; 126; 190; 253 ], [ 1; 3; 7 ]);
+        ])
+    floats
 
 (* Planned on the host's facts past a thread's back substitution, eig with v:
    each launch's estimate lies within the budget, so its bytes within what the
@@ -2174,8 +2360,8 @@ let eig_vectors () =
     [
       cases "across the back substitution's blocks" ~id:pp_dt floats
         test_eig_wide;
-      cases "no bit follows where a block's launch ends" ~id:pp_dt floats
-        test_eig_blocks;
+      prop "no bit follows where a round of the substitution ends" ~count:4
+        ~examples:slices_examples slices_case law_eig_slices;
       test "a column of NaN stays in its matrix" test_eig_finish_nan;
       test "plans pack the substitution's launches" test_eig_vector_plans;
       test "declines past the orders the interface states" test_eig_frontier;

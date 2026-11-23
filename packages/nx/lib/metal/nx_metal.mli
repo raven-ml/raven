@@ -1014,21 +1014,19 @@
     call's 10 s ({b Time}) among them: a matrix that converges leaves the
     launches past its last empty. Every other call of them declines. Each
     computes on [a′], as {!section-matrices} states, and a matrix's results are
-    a function of its values alone, whatever its batch.
-
-    Jacobi iterates to 60 sweeps and a root of divide and conquer's secular
-    equation to 30 steps. [eig]'s QR iterates on [H] of order [h], the order
-    balancing leaves to iterate on, with [m = max(10, h)]: past order 75, to
-    [20 (⌈m/16⌉ + 10)] multishift sweeps of the matrix in all, whose shifts
-    times the order of the active block they sweep total at most
-    [11 m (m + 186)], and to as many early deflations as sweeps and [m] more,
-    since a sweep follows every early deflation that deflates nothing; at order
-    75 or less, and on each block of order [k <= 75] that deflation leaves, to
-    [30 max(10, k)] double-shift sweeps. A matrix on which an iteration does not
-    converge within its limit, or that holds a NaN or an infinity where it is
-    read, is NaN in every result. Otherwise, with [γ] and [ν] as
-    {!section-matrices} defines them, [‖·‖_F] the Frobenius norm and [‖·‖₂] the
-    spectral one:
+    a function of its values alone, whatever its batch. Jacobi iterates to 60
+    sweeps and a root of divide and conquer's secular equation to 30 steps.
+    [eig]'s QR iterates on [H] of order [h], the order balancing leaves to
+    iterate on, with [m = max(10, h)]: past order 75, to [20 (⌈m/16⌉ + 10)]
+    multishift sweeps of the matrix in all, whose shifts times the order of the
+    active block they sweep total at most [11 m (m + 186)], and to as many early
+    deflations as sweeps and [m] more, since a sweep follows every early
+    deflation that deflates nothing; at order 75 or less, and on each block of
+    order [k <= 75] that deflation leaves, to [30 max(10, k)] double-shift
+    sweeps. A matrix on which an iteration does not converge within its limit,
+    or that holds a NaN or an infinity where it is read, is NaN in every result.
+    Otherwise, with [γ] and [ν] as {!section-matrices} defines them, [‖·‖_F] the
+    Frobenius norm and [‖·‖₂] the spectral one:
     - [eigh]: with [g = γ(16n)] and [h = ν(16n)],
       [‖a′ - v diag w vᴴ‖_F <= g ‖a′‖_F + h] and [‖vᴴv - I‖_F <= g]; each
       eigenvalue within [g ‖a′‖₂ + h] of [a′]'s.
