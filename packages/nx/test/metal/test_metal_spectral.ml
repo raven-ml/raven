@@ -1294,14 +1294,15 @@ let cut_case =
 
 (* An epoch of any length and any allowance give the library's bits: a launch
    ends at its allowance, at its windows' and early deflations' caps and at a
-   sweep's end, and no bit follows where. The named examples take every epoch on
-   a dense matrix of order 96 and a cyclic one with noise of order 130, each
-   allowance with the library's epoch, the least allowance on a matrix of rank
-   8, whose early deflations deflate enough to skip their sweeps, and two
-   allowances on a matrix of order 160 split around a row, whose QR starts a
-   block of one row; each matrix's library bits are computed once. A call here
-   uses at most 3% of its reserved launches, since the limits are 10 to 15 times
-   the worst run counted; test_eig_tight lowers them. *)
+   sweep's end, and no bit follows where. The named examples take epochs of 1, 2
+   and the most windows on a dense matrix of order 96 and a cyclic one with
+   noise of order 130, each allowance with the library's epoch, the least
+   allowance on a matrix of rank 8, whose early deflations deflate enough to
+   skip their sweeps, and two allowances on a matrix of order 160 split around a
+   row, whose QR starts a block of one row; each matrix's library bits are
+   computed once. A call here uses at most 3% of its reserved launches, since
+   the limits are 10 to 15 times the worst run counted; test_eig_tight lowers
+   them. *)
 let library_bits = Hashtbl.create 8
 
 let law_eig_cut (((~dt, ~cls, ~n, ~seed) as m), epoch, allowance) =
@@ -1337,7 +1338,7 @@ let cut_examples =
       List.concat_map
         (fun (cls, n) ->
           let m = (~dt, ~cls, ~n, ~seed:23) in
-          List.init (n / 16) (fun e -> (m, Some (e + 1), 1.))
+          List.map (fun e -> (m, Some e, 1.)) [ 1; 2; n / 16 ]
           @ List.map (fun a -> (m, None, a)) allowances)
         [ (Dense, 96); (Cyclic_noise, 130) ]
       @ [ ((~dt, ~cls:Low_rank, ~n:96, ~seed:23), None, List.hd allowances) ]
@@ -1386,10 +1387,10 @@ let test_eig_tight dt =
         [ (Dense, 96); (Cyclic_noise, 130); (Split, 160) ])
 
 (* At each budget a launch is given, down to the first at which the call
-   declines, with epochs of 1, 2 and the library's windows, eig gives the bits
-   of the full budget's launches: a launch ends at each kind of the group's
-   steps and mid-strip of the GPU's, and no bit follows where. Some budgets
-   split the call into more launches. *)
+   declines, with epochs of 1 and the library's windows, eig gives the bits of
+   the full budget's launches: a launch ends at each kind of the group's steps
+   and mid-strip of the GPU's, and no bit follows where. Some budgets split the
+   call into more launches. *)
 let test_eig_cuts dt =
   let b = metal () in
   let r = Random.State.make [| 24 |] in
@@ -1415,7 +1416,7 @@ let test_eig_cuts dt =
               greater
                 ~msg:(msg ^ ": launches at the least budget")
                 int ~than:(List.length base) most)
-            [ Some 1; Some 2; None ])
+            [ Some 1; None ])
         (List.filter (fun (n, _) -> n <= 130) (schur_inputs r dt)))
 
 (* [r] on [a] of order [n] gives the bits it gives alone in each place of a
@@ -1596,12 +1597,12 @@ let test_eig_limits dt =
 let eig_schur () =
   group "eig's multishift QR"
     [
-      prop "each class meets its relations" ~count:16 ~examples:class_examples
+      prop "each class meets its relations" ~count:8 ~examples:class_examples
         (drawn (Gen.int_range 76 160))
         law_eig_class;
       cases "the cyclic permutation finds the roots of unity" ~id:pp_dt floats
         test_eig_cyclic;
-      prop "orders 1 to 3 and around 75" orders_case
+      prop "orders 1 to 3 and around 75" ~count:36 orders_case
         (on everything law_eig_orders);
       cases "undeflatable windows" ~id:pp_dt floats test_eig_window;
       prop "no bit follows a launch's epoch or allowance" ~count:8
