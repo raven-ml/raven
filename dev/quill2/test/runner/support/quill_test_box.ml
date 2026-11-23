@@ -35,15 +35,12 @@ let local () = Domain.DLS.get keys.(Array.length keys - 1)
 let pending = Queue.create ()
 let later f = Queue.add f pending
 
-let wait () =
-  let run first f =
-    match f () with
-    | () -> first
-    | exception exn -> if Option.is_some first then first else Some exn
-  in
-  let first = Queue.fold run None pending in
-  Queue.clear pending;
-  Option.iter raise first
+let rec wait () =
+  match Queue.take_opt pending with
+  | None -> ()
+  | Some f ->
+      f ();
+      wait ()
 
 let holding = ref None
 let hold ~signal ~until = holding := Some (signal, until)

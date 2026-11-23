@@ -13,16 +13,30 @@ let started () =
   | [| _; arg; _; _ |] -> arg = Quill_protocol.child_argument
   | _ -> false
 
+(* [printers] name values, which are read once every library linked into the
+   runner has initialized: [init] precedes that, as its library is linked before
+   any [LIB.top]. *)
 type session = {
   requests : in_channel;
   replies : out_channel;
-  ready : (string list, string) result;
+  libraries : string list;
+  printers : string list;
 }
 
 let session = ref None
+let initialized = ref false
 
-let init ~interfaces ~libraries ~printers ~observers ~waits =
-  if Option.is_some !session then invalid_arg "Quill_runner.init: called twice";
+(* The [LIB.top] units that initialized before [init]: they may have called the
+   runner's directives before the runner was set up. *)
+let early = ref []
+
+(* The toplevel is set up when quill started the process, and when the runner
+   links a [LIB.top], so that it initializes in either case and [serve] then
+   says how to use the runner. A program that is no runner, such as the quill
+   command, keeps its signals and formatters. *)
+let init ~interfaces ~libraries ~printers =
+  if !initialized then invalid_arg "Quill_runner.init: called twice";
+  initialized := true;
   if started () then begin
     Sys.chdir Sys.argv.(2);
     let requests =
@@ -37,11 +51,11 @@ let init ~interfaces ~libraries ~printers ~observers ~waits =
     Unix.dup2 ~cloexec:false Unix.stderr Unix.stdout;
     Out_channel.set_buffered stdout false;
     Out_channel.set_buffered stderr false;
-    let ready =
-      Eval.init ~interfaces ~libraries ~printers ~observers ~waits
-      |> Result.map (fun () -> libraries)
-    in
-    session := Some { requests; replies; ready }
+    session := Some { requests; replies; libraries; printers }
+  end;
+  if started () || Interfaces.tops interfaces <> [] then begin
+    Eval.init ~interfaces ~libraries;
+    early := Interfaces.initialized interfaces
   end
 
 (* [capture file replies] appends to the capture [file], which quill created,
@@ -69,6 +83,7 @@ let capture file replies : (Eval.capture, string) result =
       in
       Ok { start; length; mark; stop }
 
+let ( let* ) = Result.bind
 let exit_usage = 2
 let exit_not_ready = 1
 
@@ -81,22 +96,30 @@ let serve () =
       exit exit_usage
   | None -> invalid_arg "Quill_runner.serve: init was not called"
   | Some s -> (
-      (* Checkpoint 0 is taken here, once every library linked into the runner
-         has initialized. *)
+      (* Every library linked into the runner has initialized: its values are
+         read, and checkpoint 0 is taken. *)
+      let order =
+        match !early with
+        | [] -> Ok ()
+        | units ->
+            Error
+              (String.concat ", " units
+             ^ " initialized before the runner, whose directives it may call: \
+                link the runner, and the library that calls Quill_runner.init, \
+                before every LIB.top")
+      in
       let cells =
-        Result.bind s.ready (fun libraries ->
-            Result.bind
-              (capture Sys.argv.(3) s.replies)
-              (fun capture ->
-                Result.map
-                  (fun cells -> (libraries, cells))
-                  (Checkpoints.create capture)))
+        let* () = order in
+        let* () = Eval.install ~printers:s.printers in
+        let* capture = capture Sys.argv.(3) s.replies in
+        Checkpoints.create capture
       in
       Quill_protocol.write_version s.replies;
-      Quill_protocol.write_reply s.replies (Ready (Result.map fst cells));
+      Quill_protocol.write_reply s.replies
+        (Ready (Result.map (fun _ -> s.libraries) cells));
       match cells with
       | Error _ -> exit exit_not_ready
-      | Ok (_, cells) ->
+      | Ok cells ->
           let reply : Quill_protocol.request -> Quill_protocol.reply = function
             | Run { cell; unstop } ->
                 if unstop then Eval.unstop ();

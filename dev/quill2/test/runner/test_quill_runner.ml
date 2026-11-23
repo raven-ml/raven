@@ -8,9 +8,16 @@ module P = Quill_protocol
 
 (* Runners *)
 
-let exe = "support/runner.bc.exe"
+(* The runner most tests drive links quill_test_box; [nx] is the runner raven's
+   notebooks use, built as quill builds a notebook's that declares nx; [near]'s
+   library installs values as observers and waits that are not, and [near_late]
+   links it before the runner. *)
+let box = "support/runner.bc.exe"
+let nx = "../../bin/runner/runner.bc.exe"
+let near = "near/runner.bc.exe"
+let near_late = "near/late.bc.exe"
 
-(* A runner appends what its cells write to [capture], which [spawn] made. *)
+(* A runner appends what its cells write to [capture], which [launch] made. *)
 type runner = {
   pid : int;
   requests : out_channel;
@@ -28,7 +35,9 @@ let environment ~observers =
   |> List.cons ("QUILL_TEST_OBSERVERS=" ^ if observers then "1" else "0")
   |> Array.of_list
 
-let spawn ~observers =
+(* [launch exe ~observers] starts the runner [exe] and is it, with what it
+   answered once ready. *)
+let launch exe ~observers =
   let request_out, request_in = Unix.pipe ~cloexec:true () in
   let reply_out, reply_in = Unix.pipe ~cloexec:true () in
   let capture = Filename.temp_file "quill-test" ".out" in
@@ -51,8 +60,7 @@ let spawn ~observers =
   | Ok () -> ()
   | Error e -> failf "the runner %s" e);
   match P.read_reply r.replies with
-  | Ready (Ok _) -> r
-  | Ready (Error e) -> failf "the runner cannot run cells: %s" e
+  | Ready ready -> (r, ready)
   | _ -> failf "the runner answered before it was ready"
 
 let close r =
@@ -61,6 +69,13 @@ let close r =
   (try Unix.kill r.pid Sys.sigkill with Unix.Unix_error _ -> ());
   ignore (Unix.waitpid [] r.pid);
   Sys.remove r.capture
+
+let spawn ?(exe = box) ~observers () =
+  match launch exe ~observers with
+  | r, Ok _ -> r
+  | r, Error e ->
+      close r;
+      failf "the runner cannot run cells: %s" e
 
 let send r request = P.write_request r.requests request
 
@@ -148,11 +163,11 @@ let run_cell r source =
 
 let run_all r cells = List.map (fun s -> view (run_cell r s)) cells
 
-let with_runner ?(observers = true) f =
-  let r = spawn ~observers in
+let with_runner ?exe ?(observers = true) f =
+  let r = spawn ?exe ~observers () in
   Fun.protect ~finally:(fun () -> close r) (fun () -> f r)
 
-let fresh cells = with_runner (fun r -> run_all r cells)
+let fresh ?exe cells = with_runner ?exe (fun r -> run_all r cells)
 
 (* Sessions *)
 
@@ -161,6 +176,7 @@ let fresh cells = with_runner (fun r -> run_all r cells)
    to. *)
 type session = {
   mutable runner : runner;
+  exe : string;
   observers : bool;
   mutable cells : string list;
   mutable views : view list; (* Of the cells the runner ran last. *)
@@ -175,8 +191,10 @@ let run_from s kept =
   in
   s.views <- take kept s.views @ ran
 
-let with_session ?(observers = true) cells f =
-  let s = { runner = spawn ~observers; observers; cells; views = [] } in
+let with_session ?(exe = box) ?(observers = true) cells f =
+  let s =
+    { runner = spawn ~exe ~observers (); exe; observers; cells; views = [] }
+  in
   Fun.protect
     ~finally:(fun () -> close s.runner)
     (fun () ->
@@ -198,7 +216,7 @@ let change s step =
     | Restored { kept; _ } -> run_from s kept
     | Replace _ ->
         close s.runner;
-        s.runner <- spawn ~observers:s.observers;
+        s.runner <- spawn ~exe:s.exe ~observers:s.observers ();
         run_from s 0
     | _ -> failf "the runner did not answer Restore");
     reply
@@ -242,15 +260,15 @@ let pp_step ppf = function
 
 (* Law 1: after each change, every cell's output is a fresh run's. The replies
    are the runner's to the changes. *)
-let fresh_after ?observers cells steps =
-  with_session ?observers cells (fun s ->
-      equal ~msg:"the first run" views (fresh s.cells) s.views;
+let fresh_after ?exe ?observers cells steps =
+  with_session ?exe ?observers cells (fun s ->
+      equal ~msg:"the first run" views (fresh ?exe s.cells) s.views;
       List.map
         (fun step ->
           let reply = change s step in
           equal
             ~msg:(Format.asprintf "after %a, %s" pp_step step (describe reply))
-            views (fresh s.cells) s.views;
+            views (fresh ?exe s.cells) s.views;
           reply)
         steps)
 
@@ -260,6 +278,62 @@ type example = { name : string; cells : string list; steps : step list }
 
 let examples =
   [
+    {
+      name = "another box below a ref, with as many sets";
+      cells =
+        [
+          "let bw = ref (Quill_test_box.make 0)";
+          "let () = bw := Quill_test_box.make (Quill_test_box.get !bw + 5)";
+          "let bv = Quill_test_box.get !bw";
+        ];
+      steps =
+        [
+          Edit
+            ( 2,
+              "let () = bw := Quill_test_box.make (Quill_test_box.get !bw + 7)"
+            );
+        ];
+    };
+    {
+      name = "a root that an earlier root reaches, changed through it";
+      cells =
+        [
+          "let a : int ref list ref = ref []";
+          "let b = ref 0";
+          "let () = a := [ b ]";
+          "let () = incr b";
+          "let v = !b";
+        ];
+      steps = [ Edit (4, "let () = ()") ];
+    };
+    {
+      name = "an unreadable root that an earlier root reaches";
+      cells =
+        [
+          "let a : int Weak.t list ref = ref []";
+          "let b = Weak.create 1";
+          "let () = a := [ b ]";
+          "let () = Weak.set b 0 (Some 1)";
+          "let v = Weak.get b 0";
+        ];
+      steps = [ Edit (4, "let () = ()") ];
+    };
+    {
+      name = "a wait its cell installed, which an edit of the cell removes";
+      cells =
+        [ "let w () = print_string \"w\";;\n#install_wait w"; "let n = 1" ];
+      steps = [ Edit (1, "let w () = ()") ];
+    };
+    {
+      name = "a value an installed wait reads, changed by a discarded run";
+      cells =
+        [
+          "let r = ref 0\nlet show () = print_int !r;;\n#install_wait show";
+          "let n = 1";
+          "let () = incr r";
+        ];
+      steps = [ Edit (3, "let () = ()") ];
+    };
     {
       name = "a float shadowed by a string";
       cells = [ "let x = 1.5"; "let y = x +. 1."; "let x = \"s\"" ];
@@ -850,6 +924,37 @@ let points =
       ]
       (Edit (3, "let v = Quill_test_box.get bx + 0"))
       "kept 0, bx of cell 1 is unobservable";
+    point "a module's observed value left alone does not move it"
+      [
+        "module M = struct let bx = Quill_test_box.make 0 end";
+        "let () = ignore (Quill_test_box.get M.bx)";
+        "let v = Quill_test_box.get M.bx";
+      ]
+      (Edit (3, "let v = Quill_test_box.get M.bx + 0"))
+      "kept 2";
+    point "a module's observed value set below the checkpoint moves it"
+      [
+        "module M = struct let bx = Quill_test_box.make 0 end";
+        "let () = Quill_test_box.set M.bx 1";
+        "let v = Quill_test_box.get M.bx";
+      ]
+      (Edit (2, "let () = ()"))
+      "kept 0, M of cell 1 changed by cell 2";
+    point "a value after a module's other components, set below, moves it"
+      [
+        "module M = struct\n\
+        \  external id : 'a -> 'a = \"%identity\"\n\
+        \  exception E\n\
+        \  let n = 1\n\
+        \  module N = struct let bx = Quill_test_box.make 0 end\n\
+        \  class c = object end\n\
+        \  let r = ref 0\n\
+         end";
+        "let () = incr M.r";
+        "let v = !M.r + Quill_test_box.get M.N.bx";
+      ]
+      (Edit (2, "let () = ()"))
+      "kept 0, M of cell 1 changed by cell 2";
     point "Hashtbl randomized since the checkpoint replaces the runner"
       [ "let () = Hashtbl.randomize ()"; "let r = Hashtbl.is_randomized ()" ]
       (Edit (1, "let () = ()"))
@@ -1019,6 +1124,36 @@ let stops =
               equal bool false after.stopped;
               equal string "kept 2"
                 (describe (ask r (Restore { cell = 3; cells = [] })))));
+      test "stops a cell whose wait keeps raising" (fun () ->
+          posix ();
+          with_runner (fun r ->
+              let fifo = Filename.concat (temp_dir ()) "waiting" in
+              Unix.mkfifo fifo 0o600;
+              start_cell r
+                (cell
+                   (Printf.sprintf
+                      "let first = ref true\n\
+                       let w () : unit =\n\
+                      \  if !first then begin\n\
+                      \    first := false;\n\
+                      \    close_out (open_out %S)\n\
+                      \  end;\n\
+                      \  failwith \"x\";;\n\
+                       #install_wait w"
+                      fifo));
+              In_channel.with_open_bin fifo (fun ic ->
+                  ignore (In_channel.input_all ic));
+              Unix.kill r.pid Sys.sigint;
+              answered r ~within:2.;
+              let o = ended r in
+              equal bool true o.stopped;
+              let reports =
+                String.split_on_char '\n' (Option.value ~default:"" o.error)
+                |> List.filter (( <> ) "")
+              in
+              equal (list string)
+                [ "Exception: Failure \"x\"." ]
+                (List.sort_uniq String.compare reports)));
       test "stops the next cell when Stop lands between cells" (fun () ->
           posix ();
           with_runner (fun r ->
@@ -1417,7 +1552,17 @@ let waits =
           error = Some "Exception: Failure \"later\".\n";
           stopped = false;
         } );
-      ( "a cell's own failure comes first",
+      ( "every failure of work in flight fails its cell, oldest first",
+        "let () = Quill_test_box.later (fun () -> failwith \"one\")\n\
+         let () = Quill_test_box.later (fun () -> print_string \"between\")\n\
+         let () = Quill_test_box.later (fun () -> failwith \"two\")",
+        {
+          text = "between";
+          error =
+            Some "Exception: Failure \"one\".\nException: Failure \"two\".\n";
+          stopped = false;
+        } );
+      ( "a cell's own failure comes first, then its work's",
         "let () = Quill_test_box.later (fun () -> failwith \"later\")\n\
          let () = failwith \"now\"",
         {
@@ -1425,7 +1570,8 @@ let waits =
           error =
             Some
               "File \"nb.md\", line 2, characters 0-23:\n\
-               Exception: Failure \"now\".\n";
+               Exception: Failure \"now\".\n\
+               Exception: Failure \"later\".\n";
           stopped = false;
         } );
     ]
@@ -1435,6 +1581,294 @@ let waits =
           equal views
             [ { text = "val x : int = 1\n"; error = None; stopped = false } ]
             [ view (run_cell r "let x = 1") ]))
+
+(* Directives *)
+
+let not_ready exe =
+  let r, ready = launch exe ~observers:true in
+  close r;
+  match ready with Ok _ -> failf "the runner got ready" | Error e -> e
+
+let near_misses =
+  test "a .top library's observer or wait of another type stops the runner"
+  @@ fun () ->
+  equal string
+    "Quill_test_near_top.of_int: an observer has type t -> int for an abstract \
+     type t, and int is not abstract\n\
+     Quill_test_near_top.of_int_box: an observer takes every instance of its \
+     type, as 'a t -> int, and this one takes int Quill_test_near_top.box\n\
+     Quill_test_near_top.count: an observer has type t -> int, and this one \
+     has type int\n\
+     Quill_test_near_top.second: Quill_test_near_top.box has the observer \
+     Quill_test_near_top.first already\n\
+     Quill_test_near_top.until: a wait has type unit -> unit, and this one has \
+     type int -> unit"
+    (not_ready near)
+
+let late =
+  test "a .top library linked before the runner stops it" @@ fun () ->
+  equal string
+    "Quill_test_near_top initialized before the runner, whose directives it \
+     may call: link the runner, and the library that calls Quill_runner.init, \
+     before every LIB.top"
+    (not_ready near_late)
+
+(* A module whose abstract type reaches a weak array, which a cell observes. *)
+let weak_module =
+  "module C : sig type t val make : unit -> t val count : t -> int end = \
+   struct type t = int Weak.t let make () = Weak.create 1 let count _ = 0 end"
+
+let in_cells =
+  cases "a cell's directives"
+    ~id:(fun (what, _, _) -> what)
+    [
+      ( "an observer of the wrong type fails the cell",
+        [ "let f (x : int) = x;;\n#install_observer f"; "let n = 1" ],
+        [
+          {
+            text = "val f : int -> int = <fun>\n";
+            error =
+              Some
+                "File \"nb.md\", line 2, characters 18-19:\n\
+                 Error: f: an observer has type t -> int for an abstract type \
+                 t, and int is not abstract\n";
+            stopped = false;
+          };
+          { text = "val n : int = 1\n"; error = None; stopped = false };
+        ] );
+      ( "an observer of a weak type fails the cell",
+        [
+          "module B : sig type 'a t end = struct type 'a t = 'a end\n\
+           let f = (fun () -> fun (_ : 'a B.t) -> 0) ();;\n\
+           #install_observer f";
+        ],
+        [
+          {
+            text =
+              "module B : sig type 'a t end\nval f : '_a B.t -> int = <fun>\n";
+            error =
+              Some
+                "File \"nb.md\", line 3, characters 18-19:\n\
+                 Error: f: an observer takes every instance of its type, as 'a \
+                 t -> int, and this one takes '_a B.t\n";
+            stopped = false;
+          };
+        ] );
+      ( "an unbound wait fails the cell",
+        [ "#install_wait nowhere" ],
+        [
+          {
+            text = "";
+            error =
+              Some
+                "File \"nb.md\", line 1, characters 14-21:\n\
+                 Error: nowhere is unbound\n";
+            stopped = false;
+          };
+        ] );
+      ( "a wait that cannot return fails the cell",
+        [ "let w () = failwith \"no\";;\n#install_wait w" ],
+        [
+          {
+            text = "val w : unit -> 'a = <fun>\n";
+            error =
+              Some
+                "File \"nb.md\", line 2, characters 14-15:\n\
+                 Error: w: a wait returns, and one of type unit -> 'a can only \
+                 raise or never return\n";
+            stopped = false;
+          };
+        ] );
+      ( "a wait of a weak type is fixed to unit",
+        [
+          "let r = ref [] let w x = r := x :: !r;;\n#install_wait w";
+          "let fixed = (r : unit list ref) == r";
+        ],
+        [
+          {
+            text =
+              "val r : '_weak1 list ref = {contents = []}\n\
+               val w : '_weak1 -> unit = <fun>\n";
+            error = None;
+            stopped = false;
+          };
+          { text = "val fixed : bool = true\n"; error = None; stopped = false };
+        ] );
+      ( "a rejected wait of a weak type keeps it weak",
+        [
+          "let r = ref None let w x = r := Some x; 0;;\n#install_wait w";
+          "let s = r";
+        ],
+        [
+          {
+            text =
+              "val r : '_weak1 option ref = {contents = None}\n\
+               val w : '_weak1 -> int = <fun>\n";
+            error =
+              Some
+                "File \"nb.md\", line 2, characters 14-15:\n\
+                 Error: w: a wait has type unit -> unit, and this one has type \
+                 '_weak -> int\n";
+            stopped = false;
+          };
+          {
+            text = "val s : '_weak1 option ref = {contents = None}\n";
+            error = None;
+            stopped = false;
+          };
+        ] );
+      ( "a primitive wait fails the cell",
+        [ "#install_wait ignore" ],
+        [
+          {
+            text = "";
+            error =
+              Some
+                "File \"nb.md\", line 1, characters 14-20:\n\
+                 Error: ignore is a primitive: name a function that calls it\n";
+            stopped = false;
+          };
+        ] );
+      ( "a primitive observer fails the cell",
+        [
+          "module B : sig type 'a t end = struct type 'a t = 'a end\n\
+           external f : 'a B.t -> int = \"%identity\";;\n\
+           #install_observer f";
+        ],
+        [
+          {
+            text =
+              "module B : sig type 'a t end\n\
+               external f : 'a B.t -> int = \"%identity\"\n";
+            error =
+              Some
+                "File \"nb.md\", line 3, characters 18-19:\n\
+                 Error: f is a primitive: name a function that calls it\n";
+            stopped = false;
+          };
+        ] );
+      ( "a wait ends every cell after its own",
+        [
+          "let q = Queue.create ()\n\
+           let flush () = Queue.iter print_string q; Queue.clear q;;\n\
+           #install_wait flush";
+          "let () = Queue.add \"a\" q";
+        ],
+        [
+          {
+            text =
+              "val q : '_weak1 Queue.t = <abstr>\n\
+               val flush : unit -> unit = <fun>\n";
+            error = None;
+            stopped = false;
+          };
+          { text = "a"; error = None; stopped = false };
+        ] );
+    ]
+    (fun (_, cells, expected) -> equal views expected (fresh cells))
+
+let observed_by_cells =
+  cases "a cell's observer"
+    ~id:(fun p -> p.what)
+    [
+      point "makes its type's values observable"
+        [
+          weak_module ^ ";;\n#install_observer C.count";
+          "let c = C.make ()";
+          "let v = 1";
+        ]
+        (Edit (3, "let v = 2"))
+        "kept 2";
+      point "installed again by a cell that runs again does nothing"
+        [
+          weak_module ^ ";;\n#install_observer C.count";
+          "let c = C.make ()";
+          "let v = 1";
+        ]
+        (Edit (1, weak_module ^ ";;\n#install_observer C.count"))
+        "kept 0";
+    ]
+    (fun p ->
+      match fresh_after p.notebook [ p.step ] with
+      | [ reply ] -> equal string p.expected (describe reply)
+      | _ -> failf "one change gives one reply")
+
+(* nx *)
+
+let nx_points =
+  cases "nx's values through nx.top's observer"
+    ~id:(fun p -> p.what)
+    [
+      point "an edit of the last cell keeps the checkpoint before it"
+        [
+          "#require \"nx\"";
+          "let x = Nx.create Nx.float32 [| 3 |] [| 1.; 2.; 3. |]";
+          "let y = Nx.add x x";
+        ]
+        (Edit (3, "let y = Nx.mul x x"))
+        "kept 2";
+      point "a value donated below the checkpoint moves it before its cell"
+        [
+          "#require \"nx\"";
+          "let f x = Nx.add x x";
+          "let x = Nx.create Nx.float32 [| 2 |] [| 1.; 2. |]";
+          "let n = 1";
+          "let y = f (Nx.donate x)";
+        ]
+        (Edit (5, "let y = Nx.neg (f (Nx.donate x))"))
+        "kept 2, x of cell 3 changed by cell 5";
+      point "another array below a ref moves the restore point"
+        [
+          "#require \"nx\"";
+          "let w = ref (Nx.zeros Nx.float32 [| 1 |])";
+          "let () = w := Nx.add !w (Nx.ones Nx.float32 [| 1 |])";
+          "let () = Nx.print !w";
+        ]
+        (Edit (3, "let () = w := Nx.add !w (Nx.full Nx.float32 [| 1 |] 2.)"))
+        "kept 1, w of cell 2 changed by cell 3";
+      point "a module holding a value, edited below, keeps the checkpoint"
+        [
+          "#require \"nx\"";
+          "module M = struct let t = Nx.create Nx.float32 [| 2 |] [| 1.; 2. |] \
+           end";
+          "let s = Nx.add M.t M.t";
+        ]
+        (Edit (3, "let s = Nx.mul M.t M.t"))
+        "kept 2";
+    ]
+    (fun p ->
+      match fresh_after ~exe:nx p.notebook [ p.step ] with
+      | [ reply ] -> equal string p.expected (describe reply)
+      | _ -> failf "one change gives one reply")
+
+let nx_checks =
+  test "a check pending on a set raises in its cell, every failure there"
+  @@ fun () ->
+  with_runner ~exe:nx @@ fun r ->
+  let errors =
+    run_all r
+      [
+        "#require \"nx\"";
+        "module S = (val Nx.devices [ Result.get_ok (Rig.software \"m0\") ])";
+        "let () =\n\
+        \  let ok = Nx.place S.on (Nx.create Nx.bool [| 2 |] [| true; false \
+         |]) in\n\
+        \  Nx.check Nx.Ptree.unit ok () (fun i () -> Failure (string_of_int \
+         i.(0)));\n\
+        \  Nx.check Nx.Ptree.unit ok () (fun _ () -> Failure \"again\")";
+        "let x = 1";
+      ]
+    |> List.map (fun (v : view) -> v.error)
+  in
+  equal
+    (list (option string))
+    [
+      None;
+      None;
+      Some "Exception: Failure \"1\".\nException: Failure \"again\".\n";
+      None;
+    ]
+    errors
 
 (* Random notebooks *)
 
@@ -1461,6 +1895,35 @@ let refs =
 
 let themes =
   [
+    {
+      setup = [ "let cap : int ref list ref = ref []"; "let cb = ref 0" ];
+      uses =
+        [
+          "let () = cap := [ cb ]";
+          "let () = incr cb";
+          "let cv = !cb";
+          "let () = cap := []";
+        ];
+    };
+    {
+      setup =
+        [ "let cw : int Weak.t list ref = ref []"; "let wb = Weak.create 1" ];
+      uses =
+        [
+          "let () = cw := [ wb ]";
+          "let () = Weak.set wb 0 (Some 1)";
+          "let wg = Weak.get wb 0";
+        ];
+    };
+    {
+      setup = [ "let wq = ref 0" ];
+      uses =
+        [
+          "let wt () = print_int !wq;;\n#install_wait wt;;";
+          "let () = incr wq";
+          "#install_observer Quill_test_box.observe;;";
+        ];
+    };
     {
       setup = [ "let hooks = ref []" ];
       uses =
@@ -1528,6 +1991,25 @@ let themes =
           "module M = struct end";
           "include struct module M = struct let c = ref 5 end end";
           "module rec M : sig end = struct end";
+        ];
+    };
+    {
+      setup =
+        [
+          "module B = struct\n\
+          \  external id : 'a -> 'a = \"%identity\"\n\
+          \  exception E\n\
+          \  let n = 1\n\
+          \  module I = struct let bx = Quill_test_box.make 0 let c = ref 0 end\n\
+          \  let br = ref 0\n\
+           end";
+        ];
+      uses =
+        [
+          "let () = incr B.br";
+          "let () = Quill_test_box.set B.I.bx 1";
+          "let () = incr B.I.c";
+          "let bv = (!B.br, Quill_test_box.get B.I.bx, !B.I.c)";
         ];
     };
     {
@@ -1780,5 +2262,11 @@ let () =
          answers;
          weak_names;
          waits;
+         near_misses;
+         late;
+         in_cells;
+         observed_by_cells;
+         nx_points;
+         nx_checks;
          random_notebooks;
        ]

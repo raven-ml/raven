@@ -32,22 +32,19 @@ type capture = {
 
 (** {1:eval Evaluation} *)
 
-val init :
-  interfaces:string ->
-  libraries:string list ->
-  printers:string list ->
-  observers:string list ->
-  waits:string list ->
-  (unit, string) result
-(** [init ~interfaces ~libraries ~printers ~observers ~waits] sets up the
-    toplevel: [interfaces] is the value of the module the runner's build
-    generates for it, [libraries] the findlib names of the libraries the runner
-    links, [printers] the values installed as toplevel printers, as
-    [#install_printer] does, [observers] the values of type [t -> int] that
-    {!Walk.observe} calls on values of an abstract type [t], and [waits] the
-    values of type [unit -> unit] that every cell ends with. It makes SIGINT
-    stop the running cell. [Error] names a value that does not install, with the
-    reason. Call [init] once, before {!cell}. *)
+val init : interfaces:string -> libraries:string list -> unit
+(** [init ~interfaces ~libraries] sets up the toplevel: [interfaces] is the
+    value of the module the runner's build generates for it, and [libraries] the
+    findlib names of the libraries the runner links. It makes SIGINT stop the
+    running cell. Call [init] once, before {!install}. *)
+
+val install : printers:string list -> (unit, string) result
+(** [install ~printers] installs [printers] as toplevel printers, as
+    [#install_printer] does, each named by its path, and reads the observers and
+    waits that libraries installed as they initialized ({!Hooks.start}). [Error]
+    names each printer that does not install and each directive that failed,
+    with the reason. Call it once every library linked into the runner has
+    initialized, before {!cell}: it reads their values. *)
 
 val unstop : unit -> unit
 (** [unstop ()] forgets the Stop of the cell that ended. Call it once that
@@ -58,11 +55,13 @@ val cell : capture -> Quill_protocol.cell -> Quill_protocol.ended * Ident.t list
 (** [cell capture c] runs the phrases of [c], then each wait, and is how it
     ended and the names it read ({!Reads}). Each display tag it opens or closes
     on the standard formatters is a {!Quill_protocol.mark} given to
-    [capture.mark]. A wait that raises fails the cell unless a phrase failed
-    first. Locations name the cell, as {!Quill_protocol.cell.name} gives it, and
-    count its lines from 1, so that what a cell shows does not change when text
-    above it moves; a [.fails] cell's name the toplevel's input ([Line 1] is the
-    cell's first line).
+    [capture.mark]. A wait that raises is called again until it returns, or
+    until Stop has reached the cell, and each exception it raised fails the
+    cell: its report follows that of the phrase that failed, if one did, and
+    those of the earlier waits. Locations name the cell, as
+    {!Quill_protocol.cell.name} gives it, and count its lines from 1, so that
+    what a cell shows does not change when text above it moves; a [.fails]
+    cell's name the toplevel's input ([Line 1] is the cell's first line).
 
     A SIGINT while the cell runs stops it: [Sys.Break] is raised while a
     phrase's code runs, and elsewhere the cell stops before its next phrase. A

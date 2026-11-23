@@ -29,7 +29,8 @@ let tops libraries =
    they link, without the runner library's own, which a [.top] links against
    without requiring it. quill_libs's load path is where they are found.
    quill_setup initializes the runner, and comes before quill_libs in the
-   runner's libraries so that it initializes before any [.top] does. *)
+   runner's libraries so that it initializes before any [.top] does, and the
+   runner's directives exist when a [.top] calls them. *)
 
 let select i top =
   Printf.sprintf
@@ -105,7 +106,7 @@ let setup_ml libraries =
   let names = String.concat "; " (List.map (Printf.sprintf "%S") libraries) in
   Printf.sprintf
     "let () = Quill_runner.init ~interfaces:Embedded.v ~libraries:[ %s ] \
-     ~printers:[] ~observers:[] ~waits:[]\n"
+     ~printers:[]\n"
     names
 
 let dune_project = ("dune-project", "(lang dune 3.6)\n")

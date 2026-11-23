@@ -13,10 +13,15 @@ type shape =
   | Fields of shape array array (* A block's field shapes, by block tag. *)
   | Elements of shape (* An array's element shape. *)
 
-type fingerprint =
+(* [names] are the earlier roots whose first visits a root reached. [kept] are
+   the values the walk gave observers, in walk order, held weakly so that a
+   fingerprint keeps no device memory alive. *)
+type fingerprint = { reading : reading; names : int list }
+
+and reading =
   | Gone
   | Opaque
-  | Hash of { h1 : int; h2 : int; observed : int list }
+  | Hash of { h1 : int; h2 : int; observed : int list; kept : Obj.t Weak.t }
 
 let representation = Repr
 
@@ -155,16 +160,44 @@ and constr_shape env ~inside visiting p args =
               if Array.for_all (Array.for_all skipped) by_tag then Skip
               else shape))
 
-let shape env ty =
-  match shape_of env ~inside:false [] ty with
-  | Skip -> None
-  | shape -> Some shape
+let some = function Skip -> None | shape -> Some shape
+let shape env ty = some (shape_of env ~inside:false [] ty)
+
+(* A module is a block with a field for each component of its signature that has
+   a value at run time, in order, as [Types.bound_value_identifiers] counts
+   them. A field is bound once, as a name is, so a value there is read by its
+   type, which the environment gives under [p]'s path; an extension constructor
+   never changes. A functor is a closure, and a module of an abstract module
+   type is read by representation. *)
+let rec module_shape_of env p =
+  match Env.scrape_alias env (Env.find_module p env).md_type with
+  | exception Not_found -> Repr
+  | Mty_signature sg ->
+      let field item =
+        let here = Path.Pdot (p, Ident.name (signature_item_id item)) in
+        match item with
+        | _ when bound_value_identifiers [ item ] = [] -> None
+        | Sig_value _ -> (
+            match Env.find_value here env with
+            | vd -> Some (shape_of env ~inside:false [] vd.val_type)
+            | exception Not_found -> Some Repr)
+        | Sig_module _ -> Some (module_shape_of env here)
+        | Sig_typext _ -> Some Skip
+        | _ -> Some Repr
+      in
+      let fields = Array.of_list (List.filter_map field sg) in
+      if Array.for_all is_skip fields then Skip else Fields [| fields |]
+  | Mty_ident _ | Mty_functor _ | Mty_alias _ -> Repr
+
+let module_shape env p = some (module_shape_of env p)
 
 (* Fingerprints *)
 
 external walk :
-  Obj.t array -> shape array -> Obj.t array -> int array * Obj.t array
-  = "quill_walk"
+  Obj.t array ->
+  shape array ->
+  Obj.t array ->
+  int array * Obj.t array * int array = "quill_walk"
 
 let channels = [| Obj.repr stdin; Obj.repr stdout; Obj.repr stderr |]
 
@@ -175,7 +208,7 @@ let () = Domain.before_first_spawn (fun () -> spawned := true)
 let alone () = not !spawned
 
 let fingerprints roots =
-  if !spawned then Array.map (fun _ -> Opaque) roots
+  if !spawned then Array.map (fun _ -> { reading = Opaque; names = [] }) roots
   else
     let n = Array.length roots in
     (* Filled after creation, so that a float root never makes a float array. *)
@@ -189,30 +222,68 @@ let fingerprints roots =
             shapes.(i) <- shape)
           v)
       roots;
-    let ints, observed = walk values shapes channels in
+    let ints, observed, named = walk values shapes channels in
     let seen = Array.make n [] in
+    let given = Array.make n [] in
     let failed = Array.make n false in
     for k = (Array.length observed / 3) - 1 downto 0 do
       let root : int = Obj.obj observed.(3 * k) in
       let i : int = Obj.obj observed.((3 * k) + 1) in
-      match (snd !observers.(i)) observed.((3 * k) + 2) with
+      let v = observed.((3 * k) + 2) in
+      given.(root) <- v :: given.(root);
+      match (snd !observers.(i)) v with
       | x -> seen.(root) <- x :: seen.(root)
       | exception _ -> failed.(root) <- true
     done;
+    let names = Array.make n [] in
+    for k = (Array.length named / 2) - 1 downto 0 do
+      let root = named.(2 * k) in
+      names.(root) <- named.((2 * k) + 1) :: names.(root)
+    done;
+    let kept vs =
+      let w = Weak.create (List.length vs) in
+      List.iteri (fun j v -> Weak.set w j (Some v)) vs;
+      w
+    in
     Array.mapi
       (fun i (v, _) ->
-        if Option.is_none v then Gone
-        else if ints.((3 * i) + 2) <> 0 || failed.(i) then Opaque
-        else
-          Hash
-            { h1 = ints.(3 * i); h2 = ints.((3 * i) + 1); observed = seen.(i) })
+        let reading =
+          if Option.is_none v then Gone
+          else if ints.((3 * i) + 2) <> 0 || failed.(i) then Opaque
+          else
+            Hash
+              {
+                h1 = ints.(3 * i);
+                h2 = ints.((3 * i) + 1);
+                observed = seen.(i);
+                kept = kept given.(i);
+              }
+        in
+        { reading; names = names.(i) })
       roots
 
-let opaque = function Opaque -> true | Gone | Hash _ -> false
+let opaque f = match f.reading with Opaque -> true | Gone | Hash _ -> false
+let names f = f.names
+
+(* [same ~was now] holds when [now] holds the values [was] held, each where it
+   was. A value [was] no longer holds was collected: another may now be where it
+   was. *)
+let same ~was now =
+  let n = Weak.length was in
+  let rec from j =
+    j = n
+    ||
+    match (Weak.get was j, Weak.get now j) with
+    | Some a, Some b when a == b -> from (j + 1)
+    | _ -> false
+  in
+  n = Weak.length now && from 0
 
 let unchanged ~was now =
-  match (was, now) with
+  match (was.reading, now.reading) with
   | _, Gone -> true
   | Opaque, _ | _, Opaque -> false
   | Gone, Hash _ -> false
-  | Hash a, Hash b -> a.h1 = b.h1 && a.h2 = b.h2 && a.observed = b.observed
+  | Hash a, Hash b ->
+      a.h1 = b.h1 && a.h2 = b.h2 && a.observed = b.observed
+      && same ~was:a.kept b.kept

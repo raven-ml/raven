@@ -13,13 +13,15 @@
     {!restore} goes back to the latest checkpoint above a change once the values
     the cells below it read are as that checkpoint left them. The reads of those
     cells are their own ({!Reads}), those of the cells that bound the names they
-    read, transitively, the installed printers', and the printers registered
-    with [Printexc], which any cell may call, walked with what they hold. A
-    value that changed, or that the walk cannot read, moves the restore point to
-    the checkpoint before the cell that bound it, and so does a weak type
-    variable of that cell's that a later cell fixed; the reads are then those of
-    the cells below that point, and it repeats. A restore never undoes the types
-    a phrase that ran fixed. *)
+    read, transitively, the installed printers' and waits', and the printers
+    registered with [Printexc], which any cell may call, walked with what they
+    hold. A value read brings the earlier values it shares blocks with, which
+    hold those blocks' state ({!Walk.names}), transitively. A value that
+    changed, or that the walk cannot read, moves the restore point to the
+    checkpoint before the cell that bound it, and so does a weak type variable
+    of that cell's that a later cell fixed; the reads are then those of the
+    cells below that point, and it repeats. A restore never undoes the types a
+    phrase that ran fixed. *)
 
 type t
 (** The type for a runner's cells and checkpoints. *)

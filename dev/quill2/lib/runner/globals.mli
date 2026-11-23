@@ -5,8 +5,9 @@
 
 (** Global state that results depend on, which a checkpoint saves.
 
-    {!save} takes and {!restore} puts back the toplevel's printers, warnings and
-    flags, the names of weak type variables in answers, the standard formatters'
+    {!save} takes and {!restore} puts back the toplevel's printers, the
+    observers and waits its directives installed ({!Hooks}), warnings and flags,
+    the names of weak type variables in answers, the standard formatters'
     geometry, the default [Random] state, [Printexc]'s recording of backtraces
     and the working directory.
 
@@ -61,6 +62,9 @@ val restore : t -> unit
 
 val printers : t -> printer list
 (** [printers t] are the printers installed in [t]. *)
+
+val waits : t -> Path.t list
+(** [waits t] are the paths of the functions of the waits installed in [t]. *)
 
 val exception_printers : t -> Obj.t
 (** [exception_printers t] is the list of functions [Printexc] held in [t], as

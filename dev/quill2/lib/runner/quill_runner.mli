@@ -14,16 +14,17 @@
     runner frees everything the cells made.
 
     A runner's program calls {!init}, then {!serve}. A library [LIB.top] linked
-    into it installs its toplevel printers while it initializes, as it does when
-    a toplevel loads it, so a runner that links one calls {!init} from a library
-    linked before it: the toplevel is then ready when [LIB.top] initializes.
+    into it installs its toplevel printers, observers and waits while it
+    initializes, as it does when a toplevel loads it, so a runner that links one
+    links this library and calls {!init} from a library linked before it: the
+    toplevel and its directives are then ready when [LIB.top] initializes.
 
-    The program of a runner that offers the libraries [cmarkit] and [nx], with
-    [Nx.pp] as a printer, is:
+    The program of a runner that offers the libraries [cmarkit] and [nx], and
+    links neither's [.top] library, with [Nx.pp] as a printer, is:
     {[
     let () =
       Quill_runner.init ~interfaces:Embedded.v ~libraries:[ "cmarkit"; "nx" ]
-        ~printers:[ "Nx.pp" ] ~observers:[] ~waits:[];
+        ~printers:[ "Nx.pp" ];
       Quill_runner.serve ()
     ]}
 
@@ -45,22 +46,53 @@
     {b Live sessions.} The runner keeps a checkpoint after every cell, so that a
     change to a cell runs only the cells from it down, from a state equal to a
     fresh run's ({!Quill_protocol.Restore}). To tell whether a value changed in
-    place, it hashes what toplevel names reach, following their types. A library
-    gives it, for each abstract type whose values it cannot read, an
-    {e observer}, as it gives printers for the answers: a function [t -> int]
-    whose result changes exactly when the state of the value that results depend
-    on changes. Without one, a value reaching unreadable state, such as C memory
-    or a weak array, counts as changed at every restore: slower, never wrong. A
-    library that runs work in the background gives a {e wait}, a function
+    place, it hashes what toplevel names reach, following their types, and a
+    module's values by the types of its signature. For an abstract type whose
+    values it cannot read, it takes an {e observer}, as the toplevel takes
+    printers for the answers: a function [t -> int] whose result changes exactly
+    when the state of the value that results depend on changes. Without one, a
+    value reaching unreadable state, such as C memory or a weak array, counts as
+    changed at every restore: slower, never wrong.
+
+    Code that runs work in the background gives a {e wait}, a function
     [unit -> unit] that returns once that work is done and raises its failures,
-    and every cell ends with it, so that a failure belongs to the cell that
-    started the work.
+    each at one call. Every cell ends by calling each wait until it returns, so
+    that every failure of the work a cell started belongs to that cell and none
+    raises in the next. Once Stop has reached the cell, a wait that raises is
+    not called again, and its later failures can raise in a later cell. The cell
+    fails with each exception its waits raised, reported in order after the
+    failure of its phrase, if one failed. A wait that never returns blocks its
+    cell, Stop included.
 
     Answers name the weak type variables the compiler named [_weak1], [_weak2],
     … in the order the runner first prints them, so a restored session names
     them as a fresh run does. Error messages and [#show] name them as the
     compiler does, from a counter a restore cannot roll back: there the numbers
-    can differ from a fresh run's. *)
+    can differ from a fresh run's.
+
+    {b Directives.} The runner's toplevel has two directives besides the
+    standard ones, which a cell or a [LIB.top] calls as it calls
+    [#install_printer]:
+    - [#install_observer M.f] makes [f] the observer of [t], for
+      [f : ('a, …) t -> int] with [t] abstract and polymorphic in its
+      parameters, none weak, since the walk gives [f] every value of [t] it
+      meets. A type has one observer.
+    - [#install_wait M.f] makes [f] a wait, for [f] of a type that
+      [unit -> unit] is an instance of.
+
+    Installing a value again does nothing. A directive given a value of another
+    type, or naming nothing, fails the cell that runs it; one a [LIB.top] runs
+    stops the runner before any cell runs. A restore puts back the observers and
+    waits of its checkpoint, and every cell reads what the waits read. In other
+    toplevels the directives are absent, so a [LIB.top] calls them through
+    [Toploop.get_directive] when it finds them, as [nx.top] does:
+    {[
+    let () =
+      match Toploop.get_directive "install_wait" with
+      | Some (Directive_ident install) -> install wait_lid
+      | _ -> ()
+    ]}
+    where [wait_lid] is the [Longident.t] of the wait. *)
 
 (** {1:serving Serving cells} *)
 
@@ -70,23 +102,20 @@ val started : unit -> bool
     the capture. *)
 
 val init :
-  interfaces:string ->
-  libraries:string list ->
-  printers:string list ->
-  observers:string list ->
-  waits:string list ->
-  unit
-(** [init ~interfaces ~libraries ~printers ~observers ~waits] prepares this
-    process to serve cells when {!started} holds, and does nothing otherwise. It
-    moves to the directory of the command line, takes the channel to quill off
-    the standard descriptors, which then read nothing and write to standard
-    error, and sets up the toplevel. [interfaces] is the value [v] of the module
-    {!interfaces} generated for the runner, [libraries] the findlib names of the
-    libraries it offers, which a cell's [#require] may name, [printers] the
-    values installed as toplevel printers, as [#install_printer] does,
-    [observers] the observers, each a value of type [t -> int] for an abstract
-    type [t], and [waits] the waits, each of type [unit -> unit]. A value that
-    does not install is reported to quill when {!serve} starts.
+  interfaces:string -> libraries:string list -> printers:string list -> unit
+(** [init ~interfaces ~libraries ~printers] sets up the toplevel when {!started}
+    holds or the runner links a [LIB.top], and, when {!started} holds, prepares
+    this process to serve cells: it moves to the directory of the command line
+    and takes the channel to quill off the standard descriptors, which then read
+    nothing and write to standard error. [interfaces] is the value [v] of the
+    module {!interfaces} generated for the runner, [libraries] the findlib names
+    of the libraries it offers, which a cell's [#require] may name, [printers]
+    the values installed as toplevel printers, as [#install_printer] does, each
+    named by its path. {!serve} reads these values and those the directives
+    installed, once every library linked into the runner has initialized, and
+    reports to quill each that does not install. When [interfaces] was generated
+    with [tops], it also reports a [LIB.top] that initialized before [init]: its
+    directives may have found none.
 
     Raises [Invalid_argument] if called twice. *)
 

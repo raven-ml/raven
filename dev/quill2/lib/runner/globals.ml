@@ -254,6 +254,7 @@ type t = {
   depth : int;
   steps : int;
   printers : printer list;
+  hooks : Hooks.state;
   std : geometry;
   err : geometry;
   random : Random.State.t;
@@ -294,6 +295,7 @@ let save () =
     depth = !Toploop.max_printer_depth;
     steps = !Toploop.max_printer_steps;
     printers = !current;
+    hooks = Hooks.save ();
     std = geometry Format.std_formatter;
     err = geometry Format.err_formatter;
     random = Random.get_state ();
@@ -315,6 +317,7 @@ let restore t =
   Toploop.max_printer_depth := t.depth;
   Toploop.max_printer_steps := t.steps;
   restore_printers t.printers;
+  Hooks.restore t.hooks;
   set_geometry Format.std_formatter t.std;
   set_geometry Format.err_formatter t.err;
   (* [set_state] copies, so the saved state stays as it was for the next
@@ -325,6 +328,7 @@ let restore t =
   Sys.chdir t.cwd
 
 let printers t = t.printers
+let waits t = Hooks.waits t.hooks
 let exception_printers t = t.printexc
 
 let irreversible ~was now =

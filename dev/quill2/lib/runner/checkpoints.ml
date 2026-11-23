@@ -91,7 +91,7 @@ let root env bound id =
   | exception Not_found -> (
       match Env.find_module path env with
       | { md_type = Mty_alias _; _ } -> None
-      | _ -> make Walk.representation
+      | _ -> Option.bind (Walk.module_shape env path) make
       | exception Not_found -> (
           match Env.find_class path env with
           | _ -> make Walk.representation
@@ -271,12 +271,15 @@ let rec transitive t seen = function
    resolves them. *)
 let reads_below t k cells =
   let cp = get t k in
+  (* Printers and waits run in every cell. *)
+  let toplevel path =
+    let id = Path.head path in
+    if Ident.global id then None else Some id
+  in
   let printers =
-    List.filter_map
-      (fun p ->
-        let id = Path.head (Globals.printer_path p) in
-        if Ident.global id then None else Some id)
-      (Globals.printers cp.globals)
+    List.filter_map toplevel
+      (List.map Globals.printer_path (Globals.printers cp.globals)
+      @ Globals.waits cp.globals)
   in
   let everywhere =
     Array.to_list cp.roots
@@ -305,6 +308,19 @@ let rec point t k moved cells =
     let cp = get t k in
     let reads = reads_below t k cells in
     let now = fingerprints cp.roots in
+    (* The roots compared: those read, and the roots they name in either walk,
+       transitively, which hold the blocks they reach through them. *)
+    let compared = Array.make (Array.length cp.roots) false in
+    let rec compare i =
+      if not compared.(i) then begin
+        compared.(i) <- true;
+        List.iter compare (Walk.names cp.prints.(i));
+        List.iter compare (Walk.names now.(i))
+      end
+    in
+    Array.iteri
+      (fun i (r : root) -> if Ident.Set.mem r.ident reads then compare i)
+      cp.roots;
     let earliest = ref (k, moved) in
     let move bound why =
       if bound - 1 < fst !earliest then earliest := (bound - 1, Some why)
@@ -312,10 +328,7 @@ let rec point t k moved cells =
     Array.iteri
       (fun i (r : root) ->
         let name = Ident.name r.ident and bound = r.bound in
-        if
-          Ident.Set.mem r.ident reads
-          && not (Walk.unchanged ~was:cp.prints.(i) now.(i))
-        then
+        if compared.(i) && not (Walk.unchanged ~was:cp.prints.(i) now.(i)) then
           move bound
             (if Walk.opaque now.(i) then Unobservable { name; bound }
              else Changed { name; bound; by = changed_by t k i }))

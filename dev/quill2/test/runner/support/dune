@@ -1,7 +1,7 @@
 ; quill_test_box is a library whose abstract type the walk cannot read
 ; without its observer, and whose work in flight ends at its wait. The
-; runner links it and nothing else; QUILL_TEST_OBSERVERS=0 runs it without
-; the observer.
+; runner links it and nothing else, and installs both with the directives;
+; QUILL_TEST_OBSERVERS=0 runs it without the observer.
 
 (library
  (name quill_test_box)
@@ -28,4 +28,4 @@
  (modules runner embedded)
  (modes byte_complete)
  (link_flags (:standard -linkall))
- (libraries quill_runner quill_test_box))
+ (libraries quill_runner quill_test_box compiler-libs.toplevel))

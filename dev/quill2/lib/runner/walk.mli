@@ -11,11 +11,12 @@
     state ([int], [string], a list or record of such) cannot change, by OCaml's
     type safety, and is not read.
 
-    Only a value bound to a name may be skipped by its type. Below a mutable
-    place, a mutable field or an array element, a write can replace an immutable
-    value with another, so the walk reads it for its contents. Two such values
-    with equal contents have one fingerprint, though [==] between them, which
-    the manual leaves to the implementation, can differ from a fresh run's.
+    Only a value bound to a name or in a module may be skipped by its type.
+    Below a mutable place, a mutable field or an array element, a write can
+    replace an immutable value with another, so the walk reads it for its
+    contents. Two such values with equal contents have one fingerprint, though
+    [==] between them, which the manual leaves to the implementation, can differ
+    from a fresh run's.
 
     The walk follows a value's type. At an abstract type that has an
     {{!observers}observer}, it calls the observer instead of reading the value;
@@ -33,7 +34,13 @@ val observe : (Path.t * (Obj.t -> int)) list -> unit
     the result instead of reading [v]. [f v] changes exactly when the state of
     [v] that results depend on changes. [p] is normalized, as
     {!Env.normalize_type_path} makes it. An observer that raises makes the
-    fingerprint opaque. *)
+    fingerprint opaque.
+
+    A fingerprint also keeps the values it gave observers, weakly, in walk
+    order: one equals another only where each holds the same value, by [==], so
+    another value of [p] with the same [f v] counts as a change, and so does a
+    value the GC collected. Holding them weakly keeps no value alive, nor the
+    device memory it holds. *)
 
 (** {1:shapes Shapes} *)
 
@@ -45,6 +52,12 @@ val shape : Env.t -> Types.type_expr -> shape option
     when [ty] holds no mutable state. A type it cannot follow, such as a type
     variable, a function or an object, is read by representation. *)
 
+val module_shape : Env.t -> Path.t -> shape option
+(** [module_shape env p] is how the walk reads the module [p] in [env], or
+    [None] when it holds no mutable state: each value of its signature, its
+    modules' included, is read as {!shape} reads a value of its type. A functor
+    and a module of an abstract module type are read by representation. *)
+
 val representation : shape
 (** [representation] reads a value by its representation alone. *)
 
@@ -55,9 +68,14 @@ type fingerprint
 
 val fingerprints : (Obj.t option * shape) array -> fingerprint array
 (** [fingerprints roots] are the fingerprints of [roots], in one walk over them,
-    in order: a block that an earlier root reached counts as shared with that
-    root, so the fingerprint of a root depends on which blocks it shares with
-    the roots before it. [None] is a root that the GC collected.
+    in order. [None] is a root that the GC collected.
+
+    A root's fingerprint covers what it reaches, except blocks an earlier root
+    reached first, which it names by that visit; those blocks' contents and
+    readability are in that root's fingerprint. Comparing a root compares the
+    roots it names, transitively ({!names}). Fingerprints compare only between
+    walks over the same roots in the same order; roots added after them change
+    no earlier root's fingerprint.
 
     The walk first empties the minor heap, then runs without allocating on the
     OCaml heap or running OCaml code; the observers run after it. No other
@@ -72,8 +90,12 @@ val alone : unit -> bool
 val unchanged : was:fingerprint -> fingerprint -> bool
 (** [unchanged ~was now] is [true] when the value whose fingerprint was [was] is
     as it was, given its fingerprint [now] in a walk over the same roots with
-    the same shapes. A collected value is unchanged, since nothing can read it;
-    an opaque one never is. *)
+    the same shapes, apart from the roots it {!names}. A collected value is
+    unchanged, since nothing can read it; an opaque one never is. *)
+
+val names : fingerprint -> int list
+(** [names f] are the indices of the earlier roots whose first visits [f]'s root
+    reached. *)
 
 val opaque : fingerprint -> bool
 (** [opaque f] is [true] when the walk could not read all that [f]'s value

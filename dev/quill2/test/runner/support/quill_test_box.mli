@@ -30,11 +30,12 @@ val local : unit -> int
     initialized, after a number of others. *)
 
 val later : (unit -> unit) -> unit
-(** [later f] runs [f] at the next {!wait}. *)
+(** [later f] runs [f] at a later {!wait}. *)
 
 val wait : unit -> unit
-(** [wait ()] runs the functions given to {!later} since the last wait, in
-    order, and raises the first exception one raised, once all ran. *)
+(** [wait ()] runs the functions given to {!later} and not yet run, in order,
+    until one raises, and raises its exception: the functions after it run at
+    the next wait. Each failure raises at one wait, oldest first. *)
 
 val hold : signal:string -> until:string -> unit
 (** [hold ~signal ~until] makes the next {!held} write a byte to the file

@@ -6,8 +6,10 @@
 (* The digests are part of the environment program's bytes, so a build rule that
    depends on it reruns whenever one of these interfaces changes. *)
 
+(* [tops] are the units of [units] that only the [LIB.top] libraries link. *)
 type embedded = {
   units : (string * Cmi_format.cmi_infos) list;
+  tops : string list;
   directories : string list;
 }
 
@@ -69,32 +71,37 @@ let interface ~dirs ~own (unit, crc) =
              unit)
 
 (* [embedded ?tops exe] is what [exe] imports and, with [tops = (full, runner)],
-   what [full] imports and [runner] does not. *)
+   what [full] imports and neither [exe] nor [runner] does. *)
 let embedded ?tops exe =
   let offered = imports exe in
   match tops with
-  | None -> offered
+  | None -> (offered, [])
   | Some (full, runner) ->
       let runner = imports runner in
       let added (name, _) =
         not (List.mem_assoc name offered || List.mem_assoc name runner)
       in
-      offered @ List.filter added (imports full)
+      (offered, List.filter added (imports full))
 
 let generate ?tops ~exe ~object_file ~root () =
   let dirs = load_path ~object_file ~root in
   let own = Filename.dirname object_file in
-  let* units =
+  let found imports =
     List.fold_left
       (fun acc import ->
         let* units = acc in
         let* found = interface ~dirs ~own import in
         Ok (Option.fold ~none:units ~some:(fun u -> u :: units) found))
-      (Ok []) (embedded ?tops exe)
+      (Ok []) imports
+    |> Result.map List.rev
   in
+  let offered, added = embedded ?tops exe in
+  let* offered = found offered in
+  let* added = found added in
   let embedded =
     {
-      units = List.rev units;
+      units = offered @ added;
+      tops = List.map fst added;
       directories = List.filter (fun d -> not (Filename.is_relative d)) dirs;
     }
   in
@@ -106,7 +113,7 @@ let generate ?tops ~exe ~object_file ~root () =
 (* Installing *)
 
 let install v =
-  let { units; directories } : embedded = Marshal.from_string v 0 in
+  let { units; directories; _ } : embedded = Marshal.from_string v 0 in
   let table = Hashtbl.of_seq (List.to_seq units) in
   (Persistent_env.Persistent_signature.load :=
      fun ~allow_hidden:_ ~unit_name ->
@@ -121,3 +128,17 @@ let install v =
      load path. The list holds them last first. *)
   Clflags.include_dirs := List.rev_append directories !Clflags.include_dirs;
   List.map fst units
+
+let tops v =
+  let { tops; _ } : embedded = Marshal.from_string v 0 in
+  tops
+
+(* A unit's global is [0] until the unit has initialized and the block it
+   defines after. *)
+let initialized v =
+  let global u = Symtable.Global.Glob_compunit (Compunit u) in
+  List.filter
+    (fun u ->
+      Symtable.is_global_defined (global u)
+      && Obj.is_block (Symtable.get_global_value (global u)))
+    (tops v)

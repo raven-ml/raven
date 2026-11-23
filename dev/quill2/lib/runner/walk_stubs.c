@@ -37,9 +37,13 @@
    - any other custom block, Abstract_tag (weak arrays, ephemerons) and
      Cont_tag: unreadable, which makes the root opaque.
 
-   The result is (ints, observed): ints holds h1, h2 and an opaque flag per
-   root; observed holds root, observer and value per recorded value, in walk
-   order. Once the table or the stack cannot grow, the root being walked and
+   A root that meets a block an earlier root visited first names that root:
+   the block's contents and readability are in the earlier root's hash.
+
+   The result is (ints, observed, names): ints holds h1, h2 and an opaque flag
+   per root; observed holds root, observer and value per recorded value, in
+   walk order; names holds a root and an earlier root it names, per pair, once
+   each. Once the table or the stack cannot grow, the root being walked and
    every later one are opaque. */
 
 #define CAML_NAME_SPACE
@@ -181,7 +185,8 @@ static int vec_push(vec *s, const void *x) {
 
 typedef struct {
   table seen;
-  vec stack, records;
+  vec stack, records, names;
+  uint32_t *named; /* per root, 1 + the last root that named it */
   value channels;
   hash h;
   uint32_t root;
@@ -303,6 +308,12 @@ static void visit(walk *w, value v, value shape) {
     put(&w->h, Mark_seen);
     put(&w->h, (uint64_t)first);
     put(&w->h, offset);
+    uint32_t earlier = (uint32_t)((uint64_t)first >> 32);
+    if (earlier != w->root && w->named[earlier] != w->root + 1) {
+      uint32_t pair[2] = {w->root, earlier};
+      w->named[earlier] = w->root + 1;
+      if (!vec_push(&w->names, pair)) w->failed = 1;
+    }
     return;
   }
   w->index++;
@@ -346,7 +357,7 @@ static void visit(walk *w, value v, value shape) {
 
 CAMLprim value quill_walk(value values, value shapes, value channels) {
   CAMLparam3(values, shapes, channels);
-  CAMLlocal3(ints, observed, result);
+  CAMLlocal4(ints, observed, names, result);
   caml_minor_collection();
 
   mlsize_t roots = Wosize_val(values);
@@ -354,7 +365,9 @@ CAMLprim value quill_walk(value values, value shapes, value channels) {
   walk w = {.channels = channels};
   w.stack.size = sizeof(item);
   w.records.size = sizeof(record);
-  w.failed = out == NULL || !table_init(&w.seen, 1024);
+  w.names.size = 2 * sizeof(uint32_t);
+  w.named = calloc(roots + 1, sizeof(uint32_t));
+  w.failed = out == NULL || w.named == NULL || !table_init(&w.seen, 1024);
 
   for (mlsize_t r = 0; r < roots && out != NULL; r++) {
     w.h = hash_seed;
@@ -374,6 +387,7 @@ CAMLprim value quill_walk(value values, value shapes, value channels) {
   }
   table_free(&w.seen);
   free(w.stack.p);
+  free(w.named);
 
   /* The recorded values are in the major heap, which no allocation moves,
      and the roots still reach them. */
@@ -394,8 +408,14 @@ CAMLprim value quill_walk(value values, value shapes, value channels) {
     Store_field(observed, 3 * i + 2, recs[i].v);
   }
   free(w.records.p);
-  result = caml_alloc_tuple(2);
+  uint32_t *pairs = w.names.p;
+  names = caml_alloc(2 * w.names.n, 0);
+  for (size_t i = 0; i < 2 * w.names.n; i++)
+    Store_field(names, i, Val_int(pairs[i]));
+  free(w.names.p);
+  result = caml_alloc_tuple(3);
   Store_field(result, 0, ints);
   Store_field(result, 1, observed);
+  Store_field(result, 2, names);
   CAMLreturn(result);
 }
