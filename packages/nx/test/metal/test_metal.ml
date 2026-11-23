@@ -10031,6 +10031,15 @@ let law_split_scan s =
     | (Monoid _ | Arg _ | Logsumexp | Moments), _ -> false);
   cover "a held fold spread past 16"
     (Nx_kernel.carrier c.into = D.Any D.Complex64 && spread > 16);
+  (* A cols launch's estimate charges each chain a lane: a group chains
+     NX_SCAN_THREADS chunks, a thread each, so the groups a core holds chain at
+     most its lanes. *)
+  List.iter
+    (fun (t : Plan.traced) ->
+      if cols t then
+        at_most ~msg:"a cols launch's chains a core" int ~than:Plan.lanes
+          (t.resident * Nx_metal.Kernels.scan_threads))
+    direct;
   same_bits want got
 
 (* A Monoid's or Arg's float32 scan whose chain meets special values: class [kc]
