@@ -982,6 +982,7 @@ NX_KERNEL(NX_SP_HALF) void sp_eig_vectors_c64(SP_ARGS(sp_eig_words)) {
 }
 
 NX_KERNEL(NX_SP_HALF) void sp_eig_finish(SP_ARGS(sp_eig_words)) {
-  sp::eig_finish(SP_GRP, SP_UNITS, w.v, w.ws, int(w.n), w.parts == 2,
-                 ulong(w.per), w.first, w.count);
+  sp::eig_finish(SP_GRP, SP_UNITS, (threadgroup float *)lds,
+                 (threadgroup int *)(lds + 4 * NX_SP_HALF), w.v, w.ws,
+                 int(w.n), w.parts == 2, ulong(w.per), w.first, w.count);
 }

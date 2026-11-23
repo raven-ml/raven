@@ -121,9 +121,8 @@ let eig_ends (b : Support.backend) (A.Any x) =
   let shape = Iarray.to_array (L.shape (A.layout x)) in
   let sw, sv = Result.get_ok (Nx_kernel.Shape.eigh shape) in
   let make d s = A.Any (A.create b.device d (Iarray.of_array s)) in
-  let nb =
-    Array.fold_left ( * ) 1 (Array.sub shape 0 (Array.length shape - 2))
-  in
+  let batch = Array.sub shape 0 (Array.length shape - 2) in
+  let nb = Array.fold_left ( * ) 1 batch in
   let counts =
     A.create b.device D.Int32 (Iarray.of_array [| nb; Array.length ends |])
   in
@@ -1922,6 +1921,54 @@ let law_eig_orders (D.Any d, n) =
   | Ok None -> fail "no plan"
   | Error a -> failf "%a" pp_answer a
 
+(* eig's declines *)
+
+(* The plan of eig of one [n] x [n] matrix at [dt], with v unless
+   [~vectors:false], on the host's facts: no GPU; None where it declines. *)
+let eig_plans ?(vectors = true) (D.Any dt) n =
+  let host d s = A.Any (A.create Rig.host d (Iarray.of_array s)) in
+  let x = A.create Rig.host dt (Iarray.of_array [| n; n |]) in
+  let w = host D.Complex64 [| n |] in
+  let dsts =
+    if vectors then [| w; host D.Complex64 [| n; n |] |] else [| w |]
+  in
+  let facts =
+    Nx_metal.Operands.v ~dsts:(Iarray.of_array dsts)
+      (Iarray.of_array [| Nx_kernel.Plain x |])
+  in
+  match Nx_metal.Spectral.eig ~gpu:declared facts with
+  | Ok (Some p) -> Some p
+  | Ok None | Error _ -> None
+
+(* eig plans below the orders the mli states and declines above them, within 3%,
+   for w alone and with v; the limits, here the least so that plans stay small,
+   move no decline. *)
+let test_eig_frontier () =
+  let check (name, dt, vectors, order) =
+    let below = order * 97 / 100 and above = order * 103 / 100 in
+    let msg n =
+      Printf.sprintf "%s of order %d%s" name n
+        (if vectors then " with v" else "")
+    in
+    let plans n =
+      schur ~sweeps:0 ~shifts:0 (fun () ->
+          limited ~qr:0 (fun () -> Option.is_some (eig_plans ~vectors dt n)))
+    in
+    equal ~msg:(msg below ^ " plans") bool true (plans below);
+    equal ~msg:(msg above ^ " plans") bool false (plans above)
+  in
+  List.iter check
+    [
+      ("float32", D.Any D.Float32, false, 6300);
+      ("complex64", D.Any D.Complex64, false, 4400);
+      ("float32", D.Any D.Float32, true, 780);
+      ("complex64", D.Any D.Complex64, true, 390);
+    ]
+
+let eig_declines () =
+  group "eig's declines"
+    [ test "past the orders the interface states" test_eig_frontier ]
+
 let rest () =
   group "memory and declines"
     [
@@ -1941,5 +1988,6 @@ let () =
          limits_and_reads ();
          eig_schur ();
          tall ();
+         eig_declines ();
          rest ();
        ])

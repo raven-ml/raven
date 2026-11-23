@@ -1548,8 +1548,8 @@ let orghr c ~wsp ~nb ~n ~per =
 
 (* v from the Schur form S and Z: the column norms of S's strict upper part, X
    by back substitution (xTREVC3), a thread an eigenvalue, Z X row-major into
-   the complex scratch by the contraction's product, then each column normalised
-   and the balancing undone into [v]. *)
+   the complex scratch by the contraction's product, then a group a column
+   normalised and the balancing undone into [v]. *)
 let eig_vectors c ~v ~wsp ~nb ~n ~per =
   let f = c.f and nn = n * n in
   let words k = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:true in
@@ -1573,9 +1573,12 @@ let eig_vectors c ~v ~wsp ~nb ~n ~per =
   let k = K.Sp_eig_finish in
   let l = words k in
   address l K.sp_eig_v v ~write:true;
-  eig_step c k l ~nb ~shared:0
-    ~chain:(cdiv n K.sp_half * 12 * n)
-    ~bytes:(4 * nn * 8)
+  (* Six passes over the column's rows, five of them a tree, and the swaps' one
+     thread. *)
+  column_step c k l ~nb ~n
+    ~shared:(2 * K.sp_half * 4)
+    ~chain:((6 * (pass n ~ops:8 + tree_links)) + (n * 8))
+    ~bytes:(6 * n * 16)
 
 (* The multishift QR (sp_eig.h's ms_epoch) past order 75 *)
 

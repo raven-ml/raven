@@ -3355,32 +3355,31 @@ enum {
 };
 
 /* eig's steps: [a] the n x n matrices (row-major), [w] the eigenvalues
-   (complex), [v] the vectors (complex), [ws] the workspace, [per] bytes
-   a matrix; for tests, w's step writes [ends], where not null, the
-   NX_SP_END_* counts of each matrix's launches. [vectors] is 1 where Z is formed. Balancing: iso at most
-   [q] isolations, of the columns where [from] is 1, of the rows where 0;
-   rows at most [q] rows of at most [passes] passes. hd runs step [step] of the Hessenberg
-   panel of columns [from, to); vcopy stages the reflectors of the
-   panel of columns [from, to); qr at most [q] sweeps,
-   [itq] max(10, h) in all. The multishift QR takes at most
-   [ms_sweeps] (⌈m/16⌉ + 10) sweeps and [ms_shifts] m (m + 186) shifts
-   times their blocks' order, m = max(10, h), and stops an early
-   deflation's window Schur of j rows, and the Schur form of the j rows
-   a sweep's shifts come from, after [window] j² positions. A
-   launch of it spends at most [allow] links a matrix, charging [win] a
-   window of 16 shifts, [aed] an early deflation with the next sweep's
-   shifts, [pos] a position of a
-   double-shift sweep of a block of 75 rows or less and [row] a row of
-   such a block's start, and runs at most [epoch] windows' worth of 16
-   shifts, [aeds] early deflations and [q] double-shift sweeps. finish
-   reads [parts], 1 at float32 and 2 at complex64. A unit is a matrix, a
-   group a matrix; for in, tr, big and scale a row or column b n + j of
-   matrix b, a group each; for count, colcnt, norms and vectors, a thread
-   each; for vcopy an element of the panel's reflectors, a thread each. rows
-   takes 2 NX_SP_HALF words of threadgroup memory; in, big, scale, qr and
-   iso NX_SP_HALF; hd NX_SP_HD_LDS bytes. hd's units are a matrix's at
-   step 0, else its tiles of NX_SP_THREADS rows by hd_width (sp_eig.h)
-   columns of the product, the tiles of rows first. */
+   (complex), [v] the vectors (complex), [ws] the workspace, [per] bytes a
+   matrix; for tests, w's step writes [ends], where not null, the NX_SP_END_*
+   counts of each matrix's launches. [vectors] is 1 where Z is formed.
+   Balancing: iso at most [q] isolations, of the columns where [from] is 1,
+   of the rows where 0; rows at most [q] rows of at most [passes] passes. hd
+   runs step [step] of the Hessenberg panel of columns [from, to); vcopy
+   stages the reflectors of the panel of columns [from, to); qr at most [q]
+   sweeps, [itq] max(10, h) in all. The multishift QR takes at most
+   [ms_sweeps] (⌈m/16⌉ + 10) sweeps and [ms_shifts] m (m + 186) shifts times
+   their blocks' order, m = max(10, h), and stops an early deflation's window
+   Schur of j rows, and the Schur form of the j rows a sweep's shifts come
+   from, after [window] j² positions. A launch of it spends at most [allow]
+   links a matrix, charging [win] a window of 16 shifts, [aed] an early
+   deflation with the next sweep's shifts, [pos] a position of a double-shift
+   sweep of a block of 75 rows or less and [row] a row of such a block's
+   start, and runs at most [epoch] windows' worth of 16 shifts, [aeds] early
+   deflations and [q] double-shift sweeps. finish reads [parts], 1 at
+   float32 and 2 at complex64. A unit is a matrix, a group a matrix; for in,
+   tr, big, scale and finish a row or column b n + j of matrix b, a group
+   each; for count, colcnt, norms and vectors, a thread each; for vcopy an
+   element of the panel's reflectors, a thread each. rows and finish take 2
+   NX_SP_HALF words of threadgroup memory; in, big, scale, qr and iso
+   NX_SP_HALF; hd NX_SP_HD_LDS bytes. hd's units are a matrix's at step 0,
+   else its tiles of NX_SP_THREADS rows by hd_width (sp_eig.h) columns of
+   the product, the tiles of rows first. */
 enum {
   NX_SP_EIG_A,
   NX_SP_EIG_W,

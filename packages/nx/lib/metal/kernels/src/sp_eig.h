@@ -2623,17 +2623,17 @@ struct ms_allowance {
   int q, epoch, aeds;
 };
 
-/* One launch of the multishift QR on matrix [ws]'s H of rows [lo, hi]
-   (from 0) past MS_NMIN, its state in the iteration's words. Each unit
-   charges [al]: a window its shifts' share of [al.win], an early
-   deflation with the next sweep's shifts [al.aed], a double-shift sweep of a block of MS_NMIN rows or
-   less [al.pos] a row of the block, a block's start [al.row] a row. The
-   launch stops before a unit whose charge would pass [al.allow], at its
-   caps and at a sweep's end, and runs its first unit whatever its
-   charge. A small block's limit is [itq] max(10, k) sweeps on a block of
-   order k. The limits: [lsw] sweeps, [lsw] + max(10, h) early deflations
-   and [lsh] shifts times their blocks' order. The stop that ends the
-   launch is counted in the state's NX_SP_EIG_MS_ENDS words. */
+/* One launch of the multishift QR on matrix [ws]'s H of rows [lo, hi] (from
+   0) past MS_NMIN, its state in the iteration's words. Each unit charges
+   [al]: a window its shifts' share of [al.win], an early deflation with the
+   next sweep's shifts [al.aed], a double-shift sweep of a block of MS_NMIN
+   rows or less [al.pos] a row of the block, a block's start [al.row] a row.
+   The launch stops before a unit whose charge would pass [al.allow], at its
+   caps and at a sweep's end, and runs its first unit whatever its charge. A
+   small block's limit is [itq] max(10, k) sweeps on a block of order k. The
+   limits: [lsw] sweeps, [lsw] + max(10, h) early deflations and [lsh] shifts
+   times their blocks' order. The stop that ends the launch is counted in the
+   state's NX_SP_EIG_MS_ENDS words. */
 template <class T>
 static inline void ms_epoch(grp g, threadgroup float *sh,
                             thread const eig_ws<T> &ws, bool wantt, int n,
@@ -3062,39 +3062,50 @@ static inline cf zx_at(device const float *y, int n, int i, int j, bool cplx,
 
 /* Finish: [vo], from Z X row-major in the complex scratch, columns
    made of largest |re| + |im| 1, the balancing undone, unit norm and
-   largest element real; NaN where the matrix failed. One group a matrix.
-   vo holds complex numbers of float parts; on reals Z X is real. */
-static inline void eig_finish(grp g, long gx, long ngx, device float *vo,
+   largest element real; NaN where the matrix failed. A group a column
+   b n + j of matrix b, its rows split over the threads, its sums and
+   largest values by sp_block.h's trees in [sh] and [si], NX_SP_HALF
+   words each; the permutation's swaps by one thread in their order. On
+   reals a pair's group is its first's, writing both columns. vo holds
+   complex numbers of float parts; on reals Z X is real. */
+static inline void eig_finish(grp g, long gx, long ngx, threadgroup float *sh,
+                              threadgroup int *si, device float *vo,
                               device uchar *wsp, int n, bool cplx, ulong per,
                               long first, long count) {
   const int t = g.tid, nt = g.nthr;
   const ulong nn = ulong(n) * n;
-  for (long b = first + gx; b < count; b += ngx) {
+  const bool small = is_small(count);
+  for (long u = first + gx; u < count; u += ngx) {
+    long b = u;
+    const int j = int(split(b, n, small));
     const eig_ws<float> ws =
         eig_of<float>(wsp, b, n, per, (cplx ? 2 : 1) * sizeof(float));
     device float *v = vo + 2 * ulong(b) * nn;
     if (!ws.ok[0]) {
-      for (ulong k = t; k < 2 * nn; k += nt) v[k] = nan_();
+      for (int i = t; i < n; i += nt)
+        v[2 * (ulong(i) * n + j)] = v[2 * (ulong(i) * n + j) + 1] = nan_();
       continue;
     }
     device const float *y = (device const float *)ws.xs;
     const int lo = ws.ok[2], hi = ws.ok[3];
     device const float *wi = ws.wi, *scale = ws.scale;
-    for (int j = t; j < n; j += nt) {
-      if (!cplx && wi[j] < 0) continue;
-      const bool pair = !cplx && wi[j] > 0;
-      float emax = 0;
-      for (int i = 0; i < n; i++)
-        emax = fmax_(emax, cabs1(zx_at(y, n, i, j, cplx, pair)));
-      const float f = emax > 0 ? 1 / emax : 1.0f;
-      /* Balancing undone: rows [lo, hi] scaled, the others swapped back
-         in the order they were swapped out. */
-      for (int i = 0; i < n; i++) {
-        cf c = zx_at(y, n, i, j, cplx, pair) * f;
-        if (i >= lo && i <= hi && lo < hi) c = c * scale[i];
-        v[2 * (ulong(i) * n + j)] = c.re;
-        v[2 * (ulong(i) * n + j) + 1] = c.im;
-      }
+    if (!cplx && wi[j] < 0) continue;
+    const bool pair = !cplx && wi[j] > 0;
+    float emax = 0;
+    for (int i = t; i < n; i += nt)
+      emax = fmax_(emax, cabs1(zx_at(y, n, i, j, cplx, pair)));
+    emax = bmax(g, emax, sh);
+    const float f = emax > 0 ? 1 / emax : 1.0f;
+    /* Balancing undone: rows [lo, hi] scaled, the others swapped back in
+       the order they were swapped out. */
+    for (int i = t; i < n; i += nt) {
+      cf c = zx_at(y, n, i, j, cplx, pair) * f;
+      if (i >= lo && i <= hi && lo < hi) c = c * scale[i];
+      v[2 * (ulong(i) * n + j)] = c.re;
+      v[2 * (ulong(i) * n + j) + 1] = c.im;
+    }
+    barrier();
+    if (t == 0)
       for (int p = 0; p < n; p++) {
         const int i = p < lo ? lo - 1 - p : p;
         if (i >= lo && i <= hi) continue;
@@ -3105,53 +3116,57 @@ static inline void eig_finish(grp g, long gx, long ngx, device float *vo,
         const float a0 = x[0], a1 = x[1];
         x[0] = z[0], x[1] = z[1], z[0] = a0, z[1] = a1;
       }
-      /* Unit norm, scaled by the largest part, and the element of largest
-         magnitude, the first of equals, made real and positive. */
-      float big = 0;
-      for (int i = 0; i < n; i++)
-        big = fmax_(big, fmax_(fabs_(v[2 * (ulong(i) * n + j)]),
-                               fabs_(v[2 * (ulong(i) * n + j) + 1])));
-      float q = 0;
-      for (int i = 0; i < n; i++) {
-        const float a0 = v[2 * (ulong(i) * n + j)] / big,
-                    a1 = v[2 * (ulong(i) * n + j) + 1] / big;
-        q += a0 * a0 + a1 * a1;
-      }
-      const float nrm = big * sqrt_(q);
-      int kb = 0;
-      float best = -1;
-      for (int i = 0; i < n; i++) {
-        device float *x = v + 2 * (ulong(i) * n + j);
-        x[0] /= nrm;
-        x[1] /= nrm;
-        const float m2 = x[0] * x[0] + x[1] * x[1];
-        if (m2 > best) best = m2, kb = i;
-      }
-      device float *xk = v + 2 * (ulong(kb) * n + j);
-      const float am = hypot_(xk[0], xk[1]);
-      const cf ph = C(xk[0] / am, -xk[1] / am);
-      /* The rotation rounds each magnitude: among elements of equal
-         magnitude, one rotated may pass am by a few roundings, so the
-         real element takes the largest, a change within those
-         roundings. */
-      float top = am;
-      for (int i = 0; i < n; i++) {
-        device float *x = v + 2 * (ulong(i) * n + j);
-        const cf c = C(x[0], x[1]) * ph;
-        x[0] = c.re;
-        /* A real value's vector is real: +0 imaginary parts. */
-        x[1] = i == kb || (!cplx && !pair) ? 0.0f : c.im;
-        if (i != kb) top = fmax_(top, hypot_(x[0], x[1]));
-      }
-      xk[0] = top;
-      /* A real pair's second column is the first's conjugate. */
-      if (pair)
-        for (int i = 0; i < n; i++) {
-          device float *x = v + 2 * (ulong(i) * n + j);
-          x[2] = x[0];
-          x[3] = -x[1];
-        }
+    barrier();
+    /* Unit norm, scaled by the largest part, and the element of largest
+       magnitude, the first of equals, made real and positive. */
+    float big = 0;
+    for (int i = t; i < n; i += nt)
+      big = fmax_(big, fmax_(fabs_(v[2 * (ulong(i) * n + j)]),
+                             fabs_(v[2 * (ulong(i) * n + j) + 1])));
+    big = bmax(g, big, sh);
+    float q = 0;
+    for (int i = t; i < n; i += nt) {
+      const float a0 = v[2 * (ulong(i) * n + j)] / big,
+                  a1 = v[2 * (ulong(i) * n + j) + 1] / big;
+      q += a0 * a0 + a1 * a1;
     }
+    const float nrm = big * sqrt_(bsum(g, q, sh));
+    int kb = n;
+    float best = -1;
+    for (int i = t; i < n; i += nt) {
+      device float *x = v + 2 * (ulong(i) * n + j);
+      x[0] /= nrm;
+      x[1] /= nrm;
+      const float m2 = x[0] * x[0] + x[1] * x[1];
+      if (m2 > best) best = m2, kb = i;
+    }
+    kb = bargmax(g, best, kb, sh, si);
+    device float *xk = v + 2 * (ulong(kb) * n + j);
+    const float am = hypot_(xk[0], xk[1]);
+    const cf ph = C(xk[0] / am, -xk[1] / am);
+    barrier();
+    /* The rotation rounds each magnitude: among elements of equal
+       magnitude, one rotated may pass am by a few roundings, so the real
+       element takes the largest, a change within those roundings. */
+    float top = am;
+    for (int i = t; i < n; i += nt) {
+      device float *x = v + 2 * (ulong(i) * n + j);
+      const cf c = C(x[0], x[1]) * ph;
+      x[0] = c.re;
+      /* A real value's vector is real: +0 imaginary parts. */
+      x[1] = i == kb || (!cplx && !pair) ? 0.0f : c.im;
+      if (i != kb) top = fmax_(top, hypot_(x[0], x[1]));
+    }
+    top = bmax(g, top, sh);
+    if (t == 0) xk[0] = top;
+    barrier();
+    /* A real pair's second column is the first's conjugate. */
+    if (pair)
+      for (int i = t; i < n; i += nt) {
+        device float *x = v + 2 * (ulong(i) * n + j);
+        x[2] = x[0];
+        x[3] = -x[1];
+      }
   }
 }
 
