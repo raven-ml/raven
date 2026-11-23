@@ -993,28 +993,28 @@
       its first norm times [2{^103}];
     - [eig], with [v] or without: each matrix balanced, reduced to Hessenberg
       form [H = Qᴴ b Q] in panels of 32 columns and to Schur form [H = Z S Zᴴ]
-      by shifted QR, then for [v] the eigenvectors of [S] by back substitution,
-      multiplied by [Z] and the balancing undone. [H] of order at most 75
-      iterates by the double-shift QR in a group. Past 75 it iterates by the
-      multishift QR with early deflation of Braman, Byers and Mathias (SIAM J.
-      Matrix Anal. Appl. 23(4), 2002): 16 shifts a sweep, chased as small bulges
-      in windows of 32 rows, and an early deflation on a window of at most 32
-      rows at the active block's foot. A group a matrix runs the iteration and
-      applies each window's and each early deflation's transformation to the
-      rest of [H] and to [Z] right after it.
+      by shifted QR, then for [v] the eigenvectors of [S] by back substitution
+      in blocks of 127 rows from the bottom, a group a column, each block's
+      terms on the rows above added by a product, then multiplied by [Z] and the
+      balancing undone. [H] of order at most 75 iterates by the double-shift QR
+      in a group. Past 75 it iterates by the multishift QR with early deflation
+      of Braman, Byers and Mathias (SIAM J. Matrix Anal. Appl. 23(4), 2002): 16
+      shifts a sweep, chased as small bulges in windows of 32 rows, and an early
+      deflation on a window of at most 32 rows at the active block's foot. A
+      group a matrix runs the iteration and applies each window's and each early
+      deflation's transformation to the rest of [H] and to [Z] right after it.
 
     A call declines where one step of one matrix is estimated past one launch's
     50 ms ({b Time}, above). [eig] declines for [w] alone past order about 6,300
-    at [float32] and 4,400 at [complex64], where a launch of its multishift QR,
-    its pass over [H] and its largest step, a window or an early deflation with
-    their updates, passes it, and with [v] past order about 780 and 390, where a
-    thread's back substitution of one eigenvector does. [eig] plans the launches
-    its limits below allow a matrix that does not converge, and computes a call
-    however many they are and whatever their estimate, past a call's 10 s
-    ({b Time}) among them: a matrix that converges leaves the launches past its
-    last empty. Every other call of them declines. Each computes on [a′], as
-    {!section-matrices} states, and a matrix's results are a function of its
-    values alone, whatever its batch.
+    at [float32] and 4,400 at [complex64], and with [v] past 6,100 and 4,200,
+    where a launch of its multishift QR, its pass over [H] and its largest step,
+    a window or an early deflation with their updates, passes it. [eig] plans
+    the launches its limits below allow a matrix that does not converge, and
+    computes a call however many they are and whatever their estimate, past a
+    call's 10 s ({b Time}) among them: a matrix that converges leaves the
+    launches past its last empty. Every other call of them declines. Each
+    computes on [a′], as {!section-matrices} states, and a matrix's results are
+    a function of its values alone, whatever its batch.
 
     Jacobi iterates to 60 sweeps and a root of divide and conquer's secular
     equation to 30 steps. [eig]'s QR iterates on [H] of order [h], the order
@@ -1148,7 +1148,8 @@ val bound_iterations :
     [passes] of [eig]'s balancing and [secular] steps of a root of divide and
     conquer's secular equation, so that tests reach each limit with small
     matrices; makes a launch of a step that resumes where the last stopped,
-    [eig]'s QR among them, run at most [steps] of its steps, so that they reach
+    [eig]'s QR and its back substitution's blocks among them, run at most
+    [steps] of its steps, a back substitution's step a row, so that they reach
     every place a launch can end.
     [~sweeps:60 ~steps:max_int ~qr:30 ~passes:256 ~secular:30], the initial
     values, restores them. It applies to calls planned after it returns.

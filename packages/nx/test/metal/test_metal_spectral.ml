@@ -1922,7 +1922,7 @@ let law_eig_orders (D.Any d, n) =
   | Ok None -> fail "no plan"
   | Error a -> failf "%a" pp_answer a
 
-(* eig's declines *)
+(* eig's vectors *)
 
 (* The plan of eig of one [n] x [n] matrix at [dt], with v unless
    [~vectors:false], on the host's facts: no GPU; None where it declines. *)
@@ -1941,9 +1941,140 @@ let eig_plans ?(vectors = true) (D.Any dt) n =
   | Ok (Some p) -> Some p
   | Ok None | Error _ -> None
 
+(* Under the least limits, so that plans stay small; no decline moves. *)
+let least f = schur ~sweeps:0 ~shifts:0 (fun () -> limited ~qr:0 f)
+
+(* eig with v of order 300, three blocks of the back substitution, finds a known
+   spectrum and meets its relations. *)
+let test_eig_wide dt =
+  let b = metal () in
+  b.around (fun () -> law_eig_spectrum b (one dt ~n:300 ~seed:5))
+
+(* An upper triangular matrix of order [n] of ones on its diagonal and entries
+   in ±100 above it, with on reals 2 x 2 blocks [1 1/2; −1/2 1] at rows [pairs]:
+   balancing isolates every row but the blocks', the QR leaves it as its Schur
+   form, and the back substitution divides by about ulp at each row of an equal
+   value, so that its scalings fire in every block. *)
+let defective dt n ~pairs =
+  let r = Random.State.make [| n |] in
+  let real_dt = not (is_complex dt) in
+  let a = Array.make (n * n) Complex.zero in
+  for i = 0 to n - 1 do
+    a.((i * n) + i) <- Complex.one;
+    for j = i + 1 to n - 1 do
+      let z = draw r dt in
+      a.((i * n) + j) <- Complex.mul { re = 100.; im = 0. } z
+    done
+  done;
+  if real_dt then
+    List.iter
+      (fun p ->
+        a.((p * n) + p + 1) <- { re = 0.5; im = 0. };
+        a.(((p + 1) * n) + p) <- { re = -0.5; im = 0. })
+      pairs;
+  a
+
+(* Blocks of the back substitution are 127 rows. On a matrix of order 300 whose
+   2 x 2 blocks lie across the first rows of the second and third blocks (rows
+   126-127 and 253-254), and whose scalings fire in every block, the
+   substitution in launches of 1 and 7 rows gives the library's bits, and eig
+   meets its relations. Launches of 1 row split each 2 x 2 block across two, and
+   open one at each column's first row. *)
+let test_eig_blocks dt =
+  let b = metal () in
+  let n = 300 in
+  let kb = if is_complex dt then K.Sp_eig_block_c64 else K.Sp_eig_block_f32 in
+  let a = defective dt n ~pairs:[ 126; 253 ] in
+  let x = of_values dt [| n; n |] a in
+  b.around (fun () ->
+      let want, _ = eig_ends b x in
+      List.iter
+        (fun slice ->
+          let msg = Printf.sprintf "order %d, launches of %d rows" n slice in
+          let (got, _), sliced =
+            limited ~steps:slice (fun () ->
+                launches kb (fun () -> eig_ends b x))
+          in
+          let rounds =
+            ((126 + slice) / slice * 2) + ((46 + slice - 1) / slice)
+          in
+          at_least ~msg:(msg ^ ": launches") int ~than:rounds sliced;
+          same_results ~msg want got)
+        [ 1; 7 ];
+      check_eig_on b dt ~n a)
+
+(* Planned on the host's facts past a thread's back substitution, eig with v:
+   each launch's estimate lies within the budget, so its bytes within what the
+   budget moves at the bandwidth; and the substitution packs its units, each
+   launch but a block's last holding more than the budget less one unit's share,
+   so that its launches number at most its blocks and its estimates over
+   that. *)
+let test_eig_vector_plans () =
+  let line (name, dt, n) =
+    let kb =
+      match dt with
+      | D.Any D.Complex64 -> K.Sp_eig_block_c64
+      | _ -> K.Sp_eig_block_f32
+    in
+    let p =
+      match least (fun () -> eig_plans dt n) with
+      | Some p -> p
+      | None -> failf "%s eig of order %d declined" name n
+    in
+    let launches = Plan.unroll p.runs in
+    let est (l : Plan.launch) cost =
+      Plan.seconds ~gpu:declared ~threads:(K.threads l.kernel) ~groups:l.groups
+        ~resident:l.resident cost
+    in
+    let budget = Plan.allowed () in
+    let blocks = (n + 126) / 127 in
+    let total = ref 0. and unit = ref 0. and count = ref 0 in
+    Array.iter
+      (fun (l : Plan.launch) ->
+        let msg = Printf.sprintf "%s %d: a launch" name n in
+        at_most ~msg float_exact ~than:budget (est l l.cost);
+        if l.kernel = kb then begin
+          let g, _, _ = l.groups in
+          let more =
+            {
+              l.cost with
+              bytes = l.cost.bytes / g * (g + 1);
+              ops = l.cost.ops / g * (g + 1);
+            }
+          in
+          incr count;
+          total := !total +. est l l.cost;
+          unit :=
+            Float.max !unit
+              (est { l with groups = (g + 1, 1, 1) } more -. est l l.cost)
+        end)
+      launches;
+    at_most
+      ~msg:(Printf.sprintf "%s %d: the substitution's launches" name n)
+      int
+      ~than:(blocks + int_of_float (Float.ceil (!total /. (budget -. !unit))))
+      !count;
+    Printf.printf "%s %d: %d launches, %d substituting\n" name n
+      (Array.length launches) !count
+  in
+  List.iter line
+    [
+      ("float32", D.Any D.Float32, 800);
+      ("float32", D.Any D.Float32, 6000);
+      ("complex64", D.Any D.Complex64, 400);
+      ("complex64", D.Any D.Complex64, 4100);
+    ];
+  expect (output ())
+  @@ __POS_OF__
+       {|
+    float32 800: 2010 launches, 10 substituting
+    float32 6000: 63106 launches, 296 substituting
+    complex64 400: 1219 launches, 4 substituting
+    complex64 4100: 63820 launches, 153 substituting
+  |}
+
 (* eig plans below the orders the mli states and declines above them, within 3%,
-   for w alone and with v; the limits, here the least so that plans stay small,
-   move no decline. *)
+   for w alone and with v. *)
 let test_eig_frontier () =
   let check (name, dt, vectors, order) =
     let below = order * 97 / 100 and above = order * 103 / 100 in
@@ -1951,10 +2082,7 @@ let test_eig_frontier () =
       Printf.sprintf "%s of order %d%s" name n
         (if vectors then " with v" else "")
     in
-    let plans n =
-      schur ~sweeps:0 ~shifts:0 (fun () ->
-          limited ~qr:0 (fun () -> Option.is_some (eig_plans ~vectors dt n)))
-    in
+    let plans n = least (fun () -> Option.is_some (eig_plans ~vectors dt n)) in
     equal ~msg:(msg below ^ " plans") bool true (plans below);
     equal ~msg:(msg above ^ " plans") bool false (plans above)
   in
@@ -1962,13 +2090,20 @@ let test_eig_frontier () =
     [
       ("float32", D.Any D.Float32, false, 6300);
       ("complex64", D.Any D.Complex64, false, 4400);
-      ("float32", D.Any D.Float32, true, 780);
-      ("complex64", D.Any D.Complex64, true, 390);
+      ("float32", D.Any D.Float32, true, 6100);
+      ("complex64", D.Any D.Complex64, true, 4200);
     ]
 
-let eig_declines () =
-  group "eig's declines"
-    [ test "past the orders the interface states" test_eig_frontier ]
+let eig_vectors () =
+  group "eig's vectors"
+    [
+      cases "across the back substitution's blocks" ~id:pp_dt floats
+        test_eig_wide;
+      cases "no bit follows where a block's launch ends" ~id:pp_dt floats
+        test_eig_blocks;
+      test "plans pack the substitution's launches" test_eig_vector_plans;
+      test "declines past the orders the interface states" test_eig_frontier;
+    ]
 
 let rest () =
   group "memory and declines"
@@ -1989,6 +2124,6 @@ let () =
          limits_and_reads ();
          eig_schur ();
          tall ();
-         eig_declines ();
+         eig_vectors ();
          rest ();
        ])

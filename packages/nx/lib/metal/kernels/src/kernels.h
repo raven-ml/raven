@@ -2790,8 +2790,10 @@ enum {
   X(sp_eig_w_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)             \
   X(sp_eig_norms_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_norms_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
-  X(sp_eig_vectors_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)       \
-  X(sp_eig_vectors_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)       \
+  X(sp_eig_xinit_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
+  X(sp_eig_xinit_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
+  X(sp_eig_block_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
+  X(sp_eig_block_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_finish, NX_FAMILY_EIG, NX_SP_HALF, NX_SP_EIG_WORDS)
 
 /* Most steps' threads a group; Jacobi's orders: eigh of order at most
@@ -3371,15 +3373,19 @@ enum {
    deflation with the next sweep's shifts, [pos] a position of a double-shift
    sweep of a block of 75 rows or less and [row] a row of such a block's
    start, and runs at most [epoch] windows' worth of 16 shifts, [aeds] early
-   deflations and [q] double-shift sweeps. finish reads [parts], 1 at
-   float32 and 2 at complex64. A unit is a matrix, a group a matrix; for in,
-   tr, big, scale and finish a row or column b n + j of matrix b, a group
-   each; for count, colcnt, norms and vectors, a thread each; for vcopy an
-   element of the panel's reflectors, a thread each. rows and finish take 2
-   NX_SP_HALF words of threadgroup memory; in, big, scale, qr and iso
-   NX_SP_HALF; hd NX_SP_HD_LDS bytes. hd's units are a matrix's at step 0,
-   else its tiles of NX_SP_THREADS rows by hd_width (sp_eig.h) columns of
-   the product, the tiles of rows first. */
+   deflations and [q] double-shift sweeps. block runs the row steps of the
+   back substitution's block [step], rows [r0, r1), whose lower row lies in
+   the [q] rows from row r1 − 1 − [from] down (sp_eig.h). finish reads
+   [parts], 1 at float32 and 2 at complex64. A unit is a matrix, a group a
+   matrix; for in, tr, big, scale and finish a row or column b n + j of
+   matrix b, a group each; for block a column c >= c0 = max(r0 − 1, 0) of
+   matrix b, b (n − c0) + c − c0, a group each; for count, colcnt and
+   norms, a thread each; for xinit an element of X, a thread each; for
+   vcopy an element of the panel's reflectors, a thread each. rows and
+   finish take 2 NX_SP_HALF words of threadgroup memory; block 4 words; in,
+   big, scale, qr and iso NX_SP_HALF; hd NX_SP_HD_LDS bytes. hd's units are
+   a matrix's at step 0, else its tiles of NX_SP_THREADS rows by hd_width
+   (sp_eig.h) columns of the product, the tiles of rows first. */
 enum {
   NX_SP_EIG_A,
   NX_SP_EIG_W,

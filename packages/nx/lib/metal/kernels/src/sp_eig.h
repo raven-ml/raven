@@ -2911,64 +2911,196 @@ static inline void eig_w(grp g, long gx, long ngx, device float *w,
 }
 
 static inline float cabs1(cf x) { return fabs_(x.re) + fabs_(x.im); }
-static inline void cscale(device cf *x, int k, float f) {
-  for (int i = 0; i <= k; i++) x[i] = cf(x[i]) * f;
+
+/* Vectors: X by blocked back substitution. X's columns are xTREVC3's
+   (one an eigenvalue; on reals a pair's real and imaginary parts in its
+   two columns), solved in blocks of EIG_VB rows from the bottom. A 2 x 2
+   block of S belongs to the block of its lower row, so block r, rows
+   [r0, r1), may solve row r0 − 1 too, and a group holds rows
+   [r0 − 1, r1), one a thread. A row of block r is block r's for column
+   c where it lies in [r0, r1) and is not the upper row of a 2 x 2 block
+   (or c's own pair) whose lower row r1 the block below solved, or where
+   it is r0 − 1 and this block solves it; each row has one owner. */
+#define EIG_VB (NX_SP_HALF - 1)
+
+/* x 2^e for e <= 0: past EIG_FLUSH every finite float flushes to zero,
+   and ldexp_ takes exponents down to about −500 alone. */
+#define EIG_FLUSH (-300)
+static inline cf eig_scaled(cf x, int e) {
+  return scaled(x, metal::max(e, EIG_FLUSH));
 }
 
-/* Vectors: X's column for eigenvalue [ki] of a matrix by back
-   substitution (xTREVC3), one thread each, the matrices' eigenvalues
-   from [first] to [count] − 1; on reals a pair's thread is its
-   second's, filling both columns (real and imaginary parts). */
+/* Whether row [k], the last of the rows a block holds, belongs to the
+   block below for a column whose eigenvalue's last row is [ki]. */
 template <class T>
-static inline void eig_vectors(grp g, long gx, long ngx, device uchar *wsp,
-                               int n, ulong per, long first, long count) {
+static inline bool eig_below(device const T *s, int n, int k, int ki,
+                             bool cplx) {
+  return !cplx && k + 1 <= ki && k + 1 < n && re(T(M(s, k + 1, k))) != 0;
+}
+
+/* The exponent table: a column's scale after each block, as a power of
+   two, n ⌈n / EIG_VB⌉ words at the scratch's start; P after it. */
+static inline device int *eig_scales(device cf *xs) { return (device int *)xs; }
+static inline ulong eig_scale_words(int n) {
+  return ((ulong(n) * ((n + EIG_VB - 1) / EIG_VB)) + 3) & ~ulong(3);
+}
+
+/* X zeroed but for each eigenvalue's own rows, set as xTREVC3 sets
+   them: 1, or a pair's x1 = 1 or −wi / c and x2 = wi / b · i or i. A
+   thread an element, the matrices' elements from [first] to [count] − 1,
+   column-major. */
+template <class T>
+static inline void eig_xinit(grp g, long gx, long ngx, device uchar *wsp,
+                             int n, ulong per, long first, long count) {
   const bool cplx = real_of<T>::cplx();
+  const bool small = is_small(count);
+  const long nn = long(n) * n;
+  for (long q = first + gx * g.nthr + g.tid; q < count; q += ngx * g.nthr) {
+    long b = q;
+    long e = split(b, nn, small);
+    const int k = int(split(e, n, small)), c = int(e);
+    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
+    device const T *s = ws.h;
+    device const float *wi = ws.wi;
+    float vr = 0, vi = 0;
+    if (cplx || wi[c] == 0) {
+      if (k == c) vr = 1;
+    } else {
+      /* Column top holds the pair's real parts, column ki its imaginary
+         parts. */
+      const int top = wi[c] > 0 ? c : c - 1, ki = top + 1;
+      const float bb = re(T(M(s, top, ki))), cc = re(T(M(s, ki, top)));
+      const bool by_b = fabs_(bb) >= fabs_(cc);
+      const cf x1 = by_b ? C(1, 0) : C(-wi[top] / cc, 0),
+               x2 = by_b ? C(0, wi[top] / bb) : C(0, 1);
+      const cf v = k == top ? x1 : k == ki ? x2 : C(0, 0);
+      vr = c == top ? v.re : v.im;
+    }
+    device T *xm = ws.x;
+    M(xm, k, c) = cplx ? elt<T>(vr, vi) : elt<T>(vr);
+  }
+}
+
+/* Column [c]'s element [k] of X as a complex number: on reals a pair's
+   parts from its columns [top] and [ki]. */
+template <class T>
+static inline cf eig_xat(device const T *xm, int n, int k, int top, int ki,
+                         bool cplx, bool pair) {
+  if (cplx) return C(re(T(M(xm, k, ki))), im(T(M(xm, k, ki))));
+  return C(re(T(M(xm, k, top))), pair ? re(T(M(xm, k, ki))) : 0.0f);
+}
+
+template <class T>
+static inline void eig_xput(device T *xm, int n, int k, int top, int ki,
+                            bool cplx, bool pair, cf v) {
+  if (cplx) {
+    M(xm, k, ki) = elt<T>(v.re, v.im);
+    return;
+  }
+  M(xm, k, top) = elt<T>(v.re);
+  if (pair) M(xm, k, ki) = elt<T>(v.im);
+}
+
+/* Block [r]'s rows of the back substitution, a group a column c >=
+   r0 − 1 of each matrix (units from [first] to [count] − 1), the row
+   steps whose lower row lies in the [q] rows from row r1 − 1 − [from]
+   down. A row step is xTREVC3's for a 1 x 1 or 2 x 2 block of S: every
+   thread reads the block's published rows and decides its solution and
+   the scalings alike, then scales its own row and subtracts the block's
+   columns of S from it. A scaling is xTREVC3's factor rounded down to a
+   power of two, so that it is exact; a column's exponent after each
+   block is kept in the table. The round that reaches r0 scales the rows
+   above to the block's exponent, writes P, block r's rows of c and zeros
+   elsewhere, NX_SP_HALF rows from r0 − 1, for the product that updates
+   the rows above; at r = 0 it brings each lower row from its owner's
+   exponent to the column's. On reals a pair's group is its second's,
+   writing both columns. */
+template <class T>
+static inline void eig_block(grp g, long gx, long ngx, threadgroup float *sh,
+                             device uchar *wsp, int n, ulong per, int r,
+                             int from, int q, long first, long count) {
+  const bool cplx = real_of<T>::cplx();
+  const int t = g.tid, nt = g.nthr;
   const float ulp = 2 * lim::eps();
   const float smlnum = lim::tiny() * (float(n) / ulp),
               bignum = (1 - ulp) / smlnum;
+  const int r0 = r * EIG_VB, r1 = metal::min(n, r0 + EIG_VB), lo = r0 - 1;
+  const int c0 = metal::max(lo, 0), blocks = (n + EIG_VB - 1) / EIG_VB;
+  const bool last = from + q >= r1 - r0;
+  const int k = lo + t;
   const bool small = is_small(count);
-  for (long q = first + gx * g.nthr + g.tid; q < count; q += ngx * g.nthr) {
-    long b = q;
-    const int ki = int(split(b, n, small));
+  for (long u = first + gx; u < count; u += ngx) {
+    long b = u;
+    const int c = c0 + int(split(b, n - c0, small));
     const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
     if (!ws.ok[0]) continue;
     device const T *s = ws.h;
     device const float *wr = ws.wr, *wi = ws.wi;
     device T *xm = ws.x;
-    device cf *x = ws.xs + ulong(ki) * n;
-    if (!cplx && wi[ki] > 0) continue; /* the pair's second does it */
-    const bool pair = !cplx && wi[ki] != 0;
-    const int top = pair ? ki - 1 : ki;
+    device int *tab = eig_scales(ws.xs) + ulong(c) * blocks;
+    device T *pm =
+        (device T *)((device int *)ws.xs + eig_scale_words(n)) +
+        ulong(c - c0) * NX_SP_HALF;
+    if (!cplx && wi[c] > 0) continue; /* the pair's second does it */
+    if (c < r0) {
+      /* Column r0 − 1 starts in the block above: none of its rows is
+         this block's. */
+      if (last) pm[t] = elt<T>(0.0f);
+      continue;
+    }
+    const bool pair = !cplx && wi[c] != 0;
+    const int ki = c, top = pair ? ki - 1 : ki;
+    const bool starts = ki < r1;
     const cf lambda = C(wr[top], wi[top]);
     const float smin = fmax_(ulp * cabs1(lambda), smlnum);
-    if (!pair) {
-      x[ki] = C(1, 0);
-      for (int k = 0; k < ki; k++)
-        x[k] = C(-re(T(M(s, k, ki))), -im(T(M(s, k, ki))));
-    } else {
-      const float bb = re(T(M(s, ki - 1, ki))), cc = re(T(M(s, ki, ki - 1)));
-      if (fabs_(bb) >= fabs_(cc)) {
-        x[ki - 1] = C(1, 0);
-        x[ki] = C(0, wi[top] / bb);
-      } else {
-        x[ki - 1] = C(-wi[top] / cc, 0);
-        x[ki] = C(0, 1);
+    const bool holds = k >= 0 && k < r1 && k <= ki &&
+                       !(k == r1 - 1 && eig_below(s, n, k, ki, cplx));
+    const int start = starts ? 0 : tab[r + 1];
+    const int base = from == 0 ? start : tab[r];
+    int de = 0;
+    cf xk = holds ? eig_xat(xm, n, k, top, ki, cplx, pair) : C(0, 0);
+    /* The own rows' terms on the block's rows below top. */
+    if (starts && from == 0 && holds && k < top) {
+      const cf x1 = eig_xat(xm, n, top, top, ki, cplx, pair);
+      xk -= x1 * C(re(T(M(s, k, top))), im(T(M(s, k, top))));
+      if (pair) {
+        const cf x2 = eig_xat(xm, n, ki, top, ki, cplx, pair);
+        xk -= x2 * C(re(T(M(s, k, ki))), 0);
       }
-      for (int k = 0; k < top; k++)
-        x[k] = (-cf(x[ki - 1])) * C(re(T(M(s, k, ki - 1))), 0) -
-               cf(x[ki]) * C(re(T(M(s, k, ki))), 0);
     }
-    for (int j = top - 1; j >= 0;) {
+    int j = metal::min(r1 - 1 - from, top - 1);
+    const int stop = r1 - 1 - from - q;
+    /* A first row whose block's lower row ran before: the block ran
+       there. A column's first row, top − 1, never is (S(top, top − 1)
+       is 0). */
+    if (j > stop && j >= r0 && j < top - 1 && eig_below(s, n, j, ki, cplx))
+      j--;
+    while (j > stop && j >= r0) {
       const bool block = !cplx && j > 0 && re(T(M(s, j, j - 1))) != 0;
       const int j0 = block ? j - 1 : j;
-      float xmax = 0;
+      barrier();
+      if (k == j0) sh[0] = xk.re, sh[1] = xk.im;
+      if (k == j) sh[2] = xk.re, sh[3] = xk.im;
+      barrier();
+      const cf xa = C(sh[0], sh[1]), xb = C(sh[2], sh[3]);
+      /* The exponents of the scalings that fire, which every row k <= ki
+         takes in turn, and the block's rows after them. */
+      int e = 0;
+      cf y0, y1;
+      float xmax;
       if (!block) {
         cf d = C(re(T(M(s, j, j))), im(T(M(s, j, j)))) - lambda;
         if (cabs1(d) < smin) d = C(smin, 0);
-        const float dm = cabs1(d), xj = cabs1(cf(x[j]));
-        if (dm < 1 && xj > 1 && xj > bignum * dm) cscale(x, ki, 1 / xj);
-        x[j] = cdiv(cf(x[j]), d);
-        xmax = cabs1(cf(x[j]));
+        const float dm = cabs1(d), xj = cabs1(xb);
+        cf v = xb;
+        if (dm < 1 && xj > 1 && xj > bignum * dm) {
+          const int e1 = -ilogb_(xj) - 1;
+          e += e1;
+          v = scaled(v, e1);
+        }
+        y1 = cdiv(v, d);
+        y0 = y1;
+        xmax = cabs1(y1);
       } else {
         /* The 2 x 2 block by elimination with complete pivoting
            (xLALN2). */
@@ -2993,44 +3125,93 @@ static inline void eig_vectors(grp g, long gx, long ngx, device uchar *wsp,
           u22 = e4[(1 - pr) * 2 + 1 - pc] - l21 * u12;
           if (cabs1(u22) < smin) u22 = C(smin, 0);
         }
-        cf b1 = x[j0 + pr], b2 = cf(x[j0 + 1 - pr]) - l21 * b1;
+        cf b1 = pr == 0 ? xa : xb, b2 = (pr == 0 ? xb : xa) - l21 * b1;
         const float bm = fmax_(cabs1(b1), cabs1(b2)),
                     um = fmin_(cabs1(u22), cabs1(u11));
         if (um < 1 && bm > 1 && bm > bignum * um) {
-          cscale(x, ki, 1 / bm);
-          b1 = b1 / bm;
-          b2 = b2 / bm;
+          const int e1 = -ilogb_(bm) - 1;
+          e += e1;
+          b1 = scaled(b1, e1);
+          b2 = scaled(b2, e1);
         }
-        const cf y2 = cdiv(b2, u22), y1 = cdiv(b1 - u12 * y2, u11);
-        x[j0 + 1 - pc] = y2;
-        x[j0 + pc] = y1;
-        xmax = fmax_(cabs1(y1), cabs1(y2));
+        const cf z2 = cdiv(b2, u22), z1 = cdiv(b1 - u12 * z2, u11);
+        /* Row j0 + pc takes z1, the other z2. */
+        y0 = pc == 0 ? z1 : z2;
+        y1 = pc == 0 ? z2 : z1;
+        xmax = fmax_(cabs1(z1), cabs1(z2));
         float emax = 0;
         for (int q4 = 0; q4 < 4; q4++) emax = fmax_(emax, cabs1(e4[q4]));
         if (xmax > 1 && emax > 1 && xmax > bignum / emax) {
-          cscale(x, ki, emax / bignum);
-          xmax *= emax / bignum;
+          const int e2 = ilogb_(emax) - ilogb_(bignum) - 1;
+          e += e2;
+          y0 = scaled(y0, e2);
+          y1 = scaled(y1, e2);
+          xmax = ldexp_(xmax, e2);
         }
       }
       const float cmax = fmax_(ws.cn[j], ws.cn[j0]);
       if (xmax > 1 && cmax > bignum / xmax) {
-        cscale(x, ki, 1 / xmax);
-        xmax = 1;
+        const int e3 = -ilogb_(xmax) - 1;
+        e += e3;
+        y0 = scaled(y0, e3);
+        y1 = scaled(y1, e3);
       }
-      for (int k = 0; k < j0; k++) {
-        x[k] -= cf(x[j]) * C(re(T(M(s, k, j))), im(T(M(s, k, j))));
-        if (block) x[k] -= cf(x[j0]) * C(re(T(M(s, k, j0))), 0);
+      de += e;
+      if (holds) {
+        if (k == j)
+          xk = y1;
+        else if (k == j0)
+          xk = y0;
+        else {
+          if (e != 0) xk = eig_scaled(xk, e);
+          if (k < j0) {
+            xk -= y1 * C(re(T(M(s, k, j))), im(T(M(s, k, j))));
+            if (block) xk -= y0 * C(re(T(M(s, k, j0))), 0);
+          }
+        }
       }
       j = j0 - 1;
     }
-    for (int k = 0; k < n; k++) {
-      const cf xk = k <= ki ? cf(x[k]) : C(0, 0);
+    if (holds) eig_xput(xm, n, k, top, ki, cplx, pair, xk);
+    /* Every thread has read the exponent before it moves. */
+    barrier();
+    if (t == 0) tab[r] = base + de;
+    if (!last) continue;
+    /* The rows above to the block's exponent, before the product adds
+       its terms at that exponent. */
+    const int dblock = base + de - start;
+    if (dblock != 0)
+      for (int i = t; i < lo; i += nt)
+        eig_xput(xm, n, i, top, ki, cplx, pair,
+                 eig_scaled(eig_xat(xm, n, i, top, ki, cplx, pair), dblock));
+    /* P, which only a product past row 1 reads; the scratch holds it
+       from order 128. */
+    if (r0 > 1) {
+      const bool mine =
+          holds && (k >= r0 || eig_below(s, n, k, ki, cplx));
+      const cf pv = mine ? xk : C(0, 0);
       if (cplx)
-        M(xm, k, ki) = elt<T>(xk.re, xk.im);
+        pm[t] = elt<T>(pv.re, pv.im);
+      else if (!pair)
+        pm[t] = elt<T>(pv.re);
       else {
-        M(xm, k, top) = elt<T>(xk.re);
-        if (pair) M(xm, k, ki) = elt<T>(xk.im);
+        pm[t - NX_SP_HALF] = elt<T>(pv.re);
+        pm[t] = elt<T>(pv.im);
       }
+    }
+    if (r != 0 || blocks == 1) continue;
+    /* Each lower row from its owner's exponent to the column's. */
+    const int fin = base + de;
+    for (int i = r1 - 1 + t; i <= ki; i += nt) {
+      const int hb = i / EIG_VB;
+      const int owner =
+          i == hb * EIG_VB + EIG_VB - 1 && eig_below(s, n, i, ki, cplx)
+              ? hb + 1
+              : hb;
+      const int sh_e = owner == 0 ? 0 : fin - tab[owner];
+      if (sh_e != 0)
+        eig_xput(xm, n, i, top, ki, cplx, pair,
+                 eig_scaled(eig_xat(xm, n, i, top, ki, cplx, pair), sh_e));
     }
   }
 }

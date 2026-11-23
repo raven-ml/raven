@@ -1546,10 +1546,12 @@ let orghr c ~wsp ~nb ~n ~per =
     j0 := !j0 - tnb
   done
 
-(* v from the Schur form S and Z: the column norms of S's strict upper part, X
-   by back substitution (xTREVC3), a thread an eigenvalue, Z X row-major into
-   the complex scratch by the contraction's product, then a group a column
-   normalised and the balancing undone into [v]. *)
+(* v from the Schur form S and Z: the column norms of S's strict upper part; X
+   by blocked back substitution, xTREVC3's within blocks of K.sp_half − 1 rows
+   from the bottom (sp_eig.h's eig_block), a group a column, each block's terms
+   on the rows above by the contraction's product; Z X row-major into the
+   complex scratch by the product; then a group a column normalised and the
+   balancing undone into [v]. *)
 let eig_vectors c ~v ~wsp ~nb ~n ~per =
   let f = c.f and nn = n * n in
   let words k = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:true in
@@ -1557,13 +1559,62 @@ let eig_vectors c ~v ~wsp ~nb ~n ~per =
    elementwise c k (words k) ~first:K.sp_eig_first ~last:K.sp_eig_count
      ~count:(nb * n) ~bytes:(n * f.t)
      ~links:(n * mac f));
-  (let k = pick f K.(Sp_eig_vectors_f32, Sp_eig_vectors_c64) in
+  (let k = pick f K.(Sp_eig_xinit_f32, Sp_eig_xinit_c64) in
    elementwise c k (words k) ~first:K.sp_eig_first ~last:K.sp_eig_count
-     ~count:(nb * n)
-     ~bytes:(n * (f.t + 8))
-     ~links:((n * n * 2 * mac f) + (n * (div_links + 8))));
+     ~count:(nb * nn) ~bytes:(f.t + 8)
+     ~links:(Plan.read_links + (2 * div_links)));
   let st = per / f.t and base = snd wsp in
   let at off = { at = base; off; s = st } in
+  let rows = K.sp_half - 1 in
+  let blocks = cdiv n rows in
+  (* The exponent table's words, rounded to 4, then P (sp_eig.h). *)
+  let table = ((n * blocks) + 3) land lnot 3 in
+  let p_off = (3 * nn) + (table * 4 / f.t) in
+  let k = pick f K.(Sp_eig_block_f32, Sp_eig_block_c64) in
+  (* A row step: a meeting and a read of the block's published rows, six
+     divisions, three scalings and two multiply-adds a thread. *)
+  let row =
+    barrier_links + Plan.read_links + (6 * div_links) + 3 + (2 * mac f)
+  in
+  let q = Int.min rows c.lim.steps in
+  for r = blocks - 1 downto 0 do
+    let r0 = r * rows and r1 = Int.min n ((r + 1) * rows) in
+    let c0 = Int.max (r0 - 1) 0 in
+    let above = Int.max (r0 - 1) 0 in
+    (* A unit: its rows loaded and stored, its steps, and in the round that ends
+       the block, the rows above rescaled, P written and, at r = 0, the lower
+       rows rescaled. *)
+    let chain steps ~last =
+      (2 * Plan.read_links) + (steps * row)
+      + (if last then pass above ~ops:(Plan.read_links + mac f) else 0)
+      + if last && r = 0 then pass n ~ops:(Plan.read_links + mac f) else 0
+    in
+    let bytes steps ~last =
+      (K.sp_half * steps * f.t)
+      + (3 * K.sp_half * f.t)
+      + (if last then 2 * above * f.t else 0)
+      + if last && r = 0 then 2 * n * f.t else 0
+    in
+    let len = r1 - r0 in
+    for round = 0 to cdiv len q - 1 do
+      let from = round * q in
+      let last = from + q >= len in
+      let steps = Int.min q (len - from) in
+      let l = words k in
+      set l K.sp_eig_step r;
+      set l K.sp_eig_from from;
+      set l K.sp_eig_q q;
+      column_step c k l ~nb ~n:(n - c0) ~shared:(4 * 4)
+        ~chain:(chain steps ~last) ~bytes:(bytes steps ~last)
+    done;
+    (* X[0, r0 − 1) x [r0 − 1, n) −= S[0, r0 − 1) x [r0 − 1, r1) P *)
+    if r0 > 1 then
+      product c ~nb
+        ~y:(at ((2 * nn) + (c0 * n)), n, As_is)
+        ~a:(at (c0 * n), n, As_is)
+        ~m:(at p_off, K.sp_half, As_is)
+        ~rows:(r0 - 1) ~cols:(n - c0) ~k:(r1 - c0) ~init:true
+  done;
   (* Z at n², X at 2 n², the scratch at 3 n², Z X written row-major. *)
   product c ~nb
     ~y:(at (3 * nn), n, Adjoint)
