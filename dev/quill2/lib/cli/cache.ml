@@ -105,7 +105,7 @@ let setup_ml libraries =
   let names = String.concat "; " (List.map (Printf.sprintf "%S") libraries) in
   Printf.sprintf
     "let () = Quill_runner.init ~interfaces:Embedded.v ~libraries:[ %s ] \
-     ~printers:[]\n"
+     ~printers:[] ~observers:[] ~waits:[]\n"
     names
 
 let dune_project = ("dune-project", "(lang dune 3.6)\n")

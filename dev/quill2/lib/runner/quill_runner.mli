@@ -23,9 +23,29 @@
     {[
     let () =
       Quill_runner.init ~interfaces:Embedded.v ~libraries:[ "cmarkit"; "nx" ]
-        ~printers:[ "Nx.pp" ];
+        ~printers:[ "Nx.pp" ] ~observers:[] ~waits:[];
       Quill_runner.serve ()
-    ]} *)
+    ]}
+
+    {b Live sessions.} The runner keeps a checkpoint after every cell, so that a
+    change to a cell runs only the cells from it down, from a state equal to a
+    fresh run's ({!Quill_protocol.Restore}). To tell whether a value changed in
+    place, it hashes what toplevel names reach, following their types. A library
+    gives it, for each abstract type whose values it cannot read, an
+    {e observer}, as it gives printers for the answers: a function [t -> int]
+    whose result changes exactly when the state of the value that results depend
+    on changes. Without one, a value reaching unreadable state, such as C memory
+    or a weak array, counts as changed at every restore: slower, never wrong. A
+    library that runs work in the background gives a {e wait}, a function
+    [unit -> unit] that returns once that work is done and raises its failures,
+    and every cell ends with it, so that a failure belongs to the cell that
+    started the work.
+
+    Answers name the weak type variables the compiler named [_weak1], [_weak2],
+    … in the order the runner first prints them, so a restored session names
+    them as a fresh run does. Error messages and [#show] name them as the
+    compiler does, from a counter a restore cannot roll back: there the numbers
+    can differ from a fresh run's. *)
 
 (** {1:serving Serving cells} *)
 
@@ -34,23 +54,31 @@ val started : unit -> bool
     arguments are {!Quill_protocol.child_argument} and a directory. *)
 
 val init :
-  interfaces:string -> libraries:string list -> printers:string list -> unit
-(** [init ~interfaces ~libraries ~printers] prepares this process to serve cells
-    when {!started} holds, and does nothing otherwise. It moves to the directory
-    of the command line, takes the channel to quill off the standard
-    descriptors, which then read nothing and write to standard error, and sets
-    up the toplevel. [interfaces] is the value [v] of the module {!interfaces}
-    generated for the runner, [libraries] the findlib names of the libraries it
-    offers, which a cell's [#require] may name, and [printers] the values
-    installed as toplevel printers, as [#install_printer] does. A printer that
+  interfaces:string ->
+  libraries:string list ->
+  printers:string list ->
+  observers:string list ->
+  waits:string list ->
+  unit
+(** [init ~interfaces ~libraries ~printers ~observers ~waits] prepares this
+    process to serve cells when {!started} holds, and does nothing otherwise. It
+    moves to the directory of the command line, takes the channel to quill off
+    the standard descriptors, which then read nothing and write to standard
+    error, and sets up the toplevel. [interfaces] is the value [v] of the module
+    {!interfaces} generated for the runner, [libraries] the findlib names of the
+    libraries it offers, which a cell's [#require] may name, [printers] the
+    values installed as toplevel printers, as [#install_printer] does,
+    [observers] the observers, each a value of type [t -> int] for an abstract
+    type [t], and [waits] the waits, each of type [unit -> unit]. A value that
     does not install is reported to quill when {!serve} starts.
 
     Raises [Invalid_argument] if called twice. *)
 
 val serve : unit -> 'a
 (** [serve ()] tells quill the runner is ready, with the libraries it offers,
-    then runs each cell quill sends until quill closes the channel, and exits 0.
-    When {!started} does not hold, it says how to use the runner and exits 2.
+    then answers each request quill sends until quill closes the channel, and
+    exits 0. A runner that cannot run cells says why and exits 1. When
+    {!started} does not hold, it says how to use the runner and exits 2.
 
     Raises [Invalid_argument] if {!started} holds and {!init} was not called. *)
 

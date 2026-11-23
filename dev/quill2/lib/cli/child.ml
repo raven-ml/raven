@@ -55,7 +55,8 @@ let ready ~exe pid replies =
                (died pid))
       | Ready (Ok libraries) -> Ok libraries
       | Ready (Error e) -> fail ("cannot run cells: " ^ e)
-      | Ran _ -> fail "answered before it was ready")
+      | Ran _ | Restored _ | Replace _ | Forgot ->
+          fail "answered before it was ready")
 
 let spawn ~exe ~dir =
   let request_out, request_in = Unix.pipe ~cloexec:true () in
@@ -84,5 +85,6 @@ let run t cell =
   Quill_protocol.write_request t.requests (Run cell);
   match Quill_protocol.read_reply t.replies with
   | Ran outcome -> Ok outcome
-  | Ready _ -> Error "the cell's process answered out of turn"
+  | Ready _ | Restored _ | Replace _ | Forgot ->
+      Error "the cell's process answered out of turn"
   | exception End_of_file -> Error ("the cell's process " ^ died t.pid)

@@ -21,7 +21,7 @@ type session = {
 
 let session = ref None
 
-let init ~interfaces ~libraries ~printers =
+let init ~interfaces ~libraries ~printers ~observers ~waits =
   if Option.is_some !session then invalid_arg "Quill_runner.init: called twice";
   if started () then begin
     Sys.chdir Sys.argv.(2);
@@ -38,7 +38,7 @@ let init ~interfaces ~libraries ~printers =
     Out_channel.set_buffered stdout false;
     Out_channel.set_buffered stderr false;
     let ready =
-      Eval.init ~interfaces ~libraries ~printers
+      Eval.init ~interfaces ~libraries ~printers ~observers ~waits
       |> Result.map (fun () -> libraries)
     in
     session := Some { requests; replies; ready }
@@ -75,6 +75,7 @@ let capture () : Eval.capture =
   { start; length; stop }
 
 let exit_usage = 2
+let exit_not_ready = 1
 
 let serve () =
   match !session with
@@ -84,17 +85,35 @@ let serve () =
         Sys.argv.(0) Sys.argv.(0);
       exit exit_usage
   | None -> invalid_arg "Quill_runner.serve: init was not called"
-  | Some s ->
-      Quill_protocol.write_version s.replies;
-      Quill_protocol.write_reply s.replies (Ready s.ready);
-      let capture = capture () in
-      let rec loop () =
-        match Quill_protocol.read_request s.requests with
-        | Run cell ->
-            Quill_protocol.write_reply s.replies (Ran (Eval.cell capture cell));
-            loop ()
-        | exception End_of_file -> exit 0
+  | Some s -> (
+      (* Checkpoint 0 is taken here, once every library linked into the runner
+         has initialized. *)
+      let cells =
+        Result.bind s.ready (fun libraries ->
+            Result.map
+              (fun cells -> (libraries, cells))
+              (Checkpoints.create (capture ())))
       in
-      loop ()
+      Quill_protocol.write_version s.replies;
+      Quill_protocol.write_reply s.replies (Ready (Result.map fst cells));
+      match cells with
+      | Error _ -> exit exit_not_ready
+      | Ok (_, cells) ->
+          let reply : Quill_protocol.request -> Quill_protocol.reply = function
+            | Run cell -> Ran (Checkpoints.run cells cell)
+            | Restore { cell; cells = sources } ->
+                Checkpoints.restore cells ~cell ~cells:sources
+            | Forget k ->
+                Checkpoints.forget cells k;
+                Forgot
+          in
+          let rec loop () =
+            match Quill_protocol.read_request s.requests with
+            | request ->
+                Quill_protocol.write_reply s.replies (reply request);
+                loop ()
+            | exception End_of_file -> exit 0
+          in
+          loop ())
 
 let interfaces = Interfaces.generate

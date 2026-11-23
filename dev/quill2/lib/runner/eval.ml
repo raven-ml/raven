@@ -138,6 +138,13 @@ let divert_exceptions () =
           Format.pp_print_flush report_ppf ()
       | phrase -> default ppf phrase
 
+(* Answers name weak type variables as the runner numbers them, which a restore
+   rolls back. *)
+let rename_weak () =
+  let default = !Toploop.print_out_phrase in
+  Toploop.print_out_phrase :=
+    fun ppf phrase -> default ppf (Globals.rename_weak phrase)
+
 (* Phrases *)
 
 let refused =
@@ -205,6 +212,23 @@ let raised ~located (phrase : Parsetree.toplevel_phrase) =
       Format.asprintf "%a:@\n%s" Location.print_loc loc report
   | _ -> report
 
+(* [track env phrase] mirrors in [Globals] what [phrase], a directive that ran,
+   did to the toplevel's printers. *)
+let track env (phrase : Parsetree.toplevel_phrase) =
+  match phrase with
+  | Ptop_dir
+      {
+        pdir_name = { txt = ("install_printer" | "remove_printer") as dir; _ };
+        pdir_arg = Some { pdira_desc = Pdir_ident lid; _ };
+        _;
+      } -> (
+      match Globals.printer env lid with
+      | None -> ()
+      | Some p ->
+          if dir = "install_printer" then Globals.installed p
+          else Globals.removed p)
+  | _ -> ()
+
 (* [execute ~located phrase] runs [phrase] and is its failure's report, if any.
    A directive reports its failure on the formatter it is given.
 
@@ -227,10 +251,12 @@ let execute ~located phrase =
   | Parsetree.Ptop_dir _ -> (
       let b = Buffer.create 64 in
       let ppf = Format.formatter_of_buffer b in
+      let env = !Toploop.toplevel_env in
       match Toploop.execute_phrase true ppf phrase with
       | ok ->
           Format.pp_print_flush ppf ();
           if ok then (
+            track env phrase;
             print_string (Buffer.contents b);
             None)
           else Some (Buffer.contents b)
@@ -241,12 +267,28 @@ let execute ~located phrase =
       | false -> Some (raised ~located phrase)
       | exception exn -> rejected exn)
 
+(* Stop *)
+
+(* [stopping] is set when Stop, a SIGINT, reaches the runner during a cell.
+   [Sys.Break] is raised only while a phrase's code runs, when the toplevel
+   catches it as that phrase's exception; outside that code, in typing, in
+   printing or between phrases, the cell stops before its next phrase. *)
+let stopping = ref false
+
+let interrupt _ =
+  stopping := true;
+  if !Toploop.may_trace then raise Sys.Break
+
 (* A cell reads as a script does: phrases need no [;;] between them, and a
-   syntax error anywhere stops the cell before any phrase runs. *)
+   syntax error anywhere stops the cell before any phrase runs. Each phrase
+   reads names in the environment before it. *)
 let phrases ~located lexbuf =
+  let reads = ref [] in
   let rec run = function
     | [] -> None
+    | _ when !stopping -> None
     | phrase :: rest -> (
+        reads := Reads.of_phrase !Toploop.toplevel_env phrase @ !reads;
         let error =
           match screen phrase with
           | Run -> execute ~located phrase
@@ -256,9 +298,35 @@ let phrases ~located lexbuf =
         flush_formatters ();
         match error with None -> run rest | Some _ -> error)
   in
-  match !Toploop.parse_use_file lexbuf with
-  | phrases -> run phrases
-  | exception exn -> Some (report exn)
+  let error =
+    match !Toploop.parse_use_file lexbuf with
+    | phrases -> run phrases
+    | exception exn -> Some (report exn)
+  in
+  (error, !reads)
+
+(* Waits *)
+
+(* The values of type [unit -> unit] each cell ends with, so that work a cell
+   started and a failure it raises belong to that cell. *)
+let waits = ref []
+
+let exception_text exn =
+  Buffer.clear exception_report;
+  let direct =
+    report_to_string (fun ppf -> Toploop.print_exception_outcome ppf exn)
+  in
+  direct ^ Buffer.contents exception_report
+
+(* [wait ()] runs every wait, and is the report of the first that raised. *)
+let wait () =
+  List.fold_left
+    (fun error w ->
+      match w () with
+      | () -> error
+      | exception exn ->
+          if Option.is_some error then error else Some (exception_text exn))
+    None !waits
 
 (* A [.fails] cell's locations are relative to it: the toplevel's own input name
    prints them as [Line 1, characters 8-9]. *)
@@ -272,13 +340,17 @@ let lexbuf (c : cell) =
 
 let cell capture c =
   let lexbuf = lexbuf c in
+  stopping := false;
   marks := [];
   capture_length := capture.length;
   capture.start ();
-  let error = phrases ~located:(not c.fails) lexbuf in
+  let error, reads = phrases ~located:(not c.fails) lexbuf in
+  let waited = wait () in
   flush_formatters ();
   let text = capture.stop () in
-  { outputs = outputs text (List.rev !marks); error }
+  let error = if Option.is_some error then error else waited in
+  ( { outputs = outputs text (List.rev !marks); error; stopped = !stopping },
+    reads )
 
 (* Setup *)
 
@@ -289,14 +361,18 @@ let install_printer name =
     match Longident.unflatten (String.split_on_char '.' name) with
     | None -> false
     | Some lid ->
-        Toploop.execute_phrase false ppf
-          (Ptop_dir
-             {
-               pdir_name = Location.mknoloc "install_printer";
-               pdir_arg =
-                 Some { pdira_desc = Pdir_ident lid; pdira_loc = Location.none };
-               pdir_loc = Location.none;
-             })
+        let phrase =
+          Parsetree.Ptop_dir
+            {
+              pdir_name = Location.mknoloc "install_printer";
+              pdir_arg =
+                Some { pdira_desc = Pdir_ident lid; pdira_loc = Location.none };
+              pdir_loc = Location.none;
+            }
+        in
+        let ok = Toploop.execute_phrase false ppf phrase in
+        if ok then track !Toploop.toplevel_env phrase;
+        ok
   in
   Format.pp_print_flush ppf ();
   if ok then Ok ()
@@ -304,7 +380,71 @@ let install_printer name =
     Error
       (Printf.sprintf "printer %s: %s" name (String.trim (Buffer.contents b)))
 
-let init ~interfaces ~libraries ~printers =
+(* [lookup env name] is the type and the value of the value [name] names. *)
+let lookup env name =
+  match Longident.unflatten (String.split_on_char '.' name) with
+  | None -> Error (name ^ " is not the name of a value")
+  | Some lid -> (
+      match Env.find_value_by_name lid env with
+      | exception Not_found -> Error (name ^ " is unbound")
+      | path, vd -> Ok (vd.val_type, Toploop.eval_value_path env path))
+
+(* An arrow's argument is a [Tpoly] node, which a monomorphic one wraps with no
+   variables. *)
+let arrow env ty =
+  let mono ty = match Types.get_desc ty with Tpoly (ty, []) -> ty | _ -> ty in
+  match Types.get_desc (Ctype.expand_head env ty) with
+  | Tarrow (Nolabel, arg, res, _) -> Some (mono arg, res)
+  | _ -> None
+
+let is env p ty =
+  match Types.get_desc (Ctype.expand_head env ty) with
+  | Tconstr (q, [], _) -> Path.same p q
+  | _ -> false
+
+let abstract env ty =
+  match Types.get_desc (Ctype.expand_head env ty) with
+  | Tconstr (p, _, _) -> (
+      match Env.find_type p env with
+      | { type_kind = Type_abstract _; type_manifest = None; _ } -> Some p
+      | _ -> None
+      | exception Not_found -> None)
+  | _ -> None
+
+let ( let* ) = Result.bind
+
+(* An observer is a value of type [t -> int] for an abstract [t]. *)
+let observer env name =
+  let* ty, v = lookup env name in
+  match arrow env ty with
+  | Some (arg, res) when is env Predef.path_int res -> (
+      match abstract env arg with
+      | Some p ->
+          Ok (Env.normalize_type_path None env p, (Obj.obj v : Obj.t -> int))
+      | None ->
+          Error
+            (Printf.sprintf "observer %s: %s is not abstract" name
+               (Format.asprintf "%a" Printtyp.type_expr arg)))
+  | _ -> Error (Printf.sprintf "observer %s: its type is not t -> int" name)
+
+let wait_hook env name =
+  let* ty, v = lookup env name in
+  match arrow env ty with
+  | Some (arg, res)
+    when is env Predef.path_unit arg && is env Predef.path_unit res ->
+      Ok (Obj.obj v : unit -> unit)
+  | _ -> Error (Printf.sprintf "wait %s: its type is not unit -> unit" name)
+
+let all f names =
+  List.fold_left
+    (fun acc name ->
+      let* xs = acc in
+      let* x = f name in
+      Ok (x :: xs))
+    (Ok []) names
+  |> Result.map List.rev
+
+let init ~interfaces ~libraries ~printers ~observers ~waits:names =
   offered := offered_modules (Interfaces.install interfaces);
   linked := libraries;
   Topeval.init ();
@@ -312,8 +452,14 @@ let init ~interfaces ~libraries ~printers =
   Location.input_lexbuf := None;
   Location.input_phrase_buffer := None;
   divert_exceptions ();
+  rename_weak ();
   watch_displays Format.std_formatter;
   watch_displays Format.err_formatter;
-  List.fold_left
-    (fun acc name -> Result.bind acc (fun () -> install_printer name))
-    (Ok ()) printers
+  Sys.set_signal Sys.sigint (Signal_handle interrupt);
+  let env = !Toploop.toplevel_env in
+  let* _ = all install_printer printers in
+  let* observers = all (observer env) observers in
+  let* hooks = all (wait_hook env) names in
+  Walk.observe observers;
+  waits := hooks;
+  Ok ()

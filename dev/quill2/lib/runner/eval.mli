@@ -35,19 +35,30 @@ val init :
   interfaces:string ->
   libraries:string list ->
   printers:string list ->
+  observers:string list ->
+  waits:string list ->
   (unit, string) result
-(** [init ~interfaces ~libraries ~printers] sets up the toplevel: [interfaces]
-    is the value of the module the runner's build generates for it, [libraries]
-    the findlib names of the libraries the runner links, and [printers] the
-    values installed as toplevel printers, as [#install_printer] does. [Error]
-    names a printer that does not install, with the toplevel's report. Call
-    [init] once, before {!cell}. *)
+(** [init ~interfaces ~libraries ~printers ~observers ~waits] sets up the
+    toplevel: [interfaces] is the value of the module the runner's build
+    generates for it, [libraries] the findlib names of the libraries the runner
+    links, [printers] the values installed as toplevel printers, as
+    [#install_printer] does, [observers] the values of type [t -> int] that
+    {!Walk.observe} calls on values of an abstract type [t], and [waits] the
+    values of type [unit -> unit] that every cell ends with. It makes SIGINT
+    stop the running cell. [Error] names a value that does not install, with the
+    reason. Call [init] once, before {!cell}. *)
 
-val cell : capture -> Quill_protocol.cell -> Quill_protocol.outcome
-(** [cell capture c] runs the phrases of [c]. Locations in its error name the
-    notebook's file and lines when [c] does not have [fails], and are relative
-    to the cell ([Line 1] is its first line) when it does, so that a stored
-    error does not change when text above the cell moves.
+val cell :
+  capture -> Quill_protocol.cell -> Quill_protocol.outcome * Ident.t list
+(** [cell capture c] runs the phrases of [c], then each wait, and is what it did
+    and the names it read ({!Reads}). A wait that raises fails the cell unless a
+    phrase failed first. Locations in its error name the notebook's file and
+    lines when [c] does not have [fails], and are relative to the cell ([Line 1]
+    is its first line) when it does, so that a stored error does not change when
+    text above the cell moves.
+
+    A SIGINT while the cell runs stops it: [Sys.Break] is raised while a
+    phrase's code runs, and elsewhere the cell stops before its next phrase.
 
     [#require "LIB"] does nothing when the runner links [LIB] and fails the cell
     otherwise. [#load], [#load_rec], [#use], [#mod_use], [#use_output],

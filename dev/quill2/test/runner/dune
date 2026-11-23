@@ -1,0 +1,8 @@
+; The runner through its protocol, as quill drives it. support/ holds a
+; runner that links a library with an observer and a wait.
+
+(test
+ (name test_quill_runner)
+ (modules test_quill_runner)
+ (deps support/runner.bc.exe)
+ (libraries quill_protocol unix windtrap))

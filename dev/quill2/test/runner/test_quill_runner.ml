@@ -1,0 +1,1372 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+open Windtrap
+module P = Quill_protocol
+
+(* Runners *)
+
+let exe = "support/runner.bc.exe"
+
+type runner = { pid : int; requests : out_channel; replies : in_channel }
+
+let environment ~observers =
+  let ours v =
+    String.starts_with ~prefix:"OCAMLRUNPARAM=" v
+    || String.starts_with ~prefix:"QUILL_TEST_OBSERVERS=" v
+  in
+  Unix.environment () |> Array.to_list
+  |> List.filter (fun v -> not (ours v))
+  |> List.cons ("QUILL_TEST_OBSERVERS=" ^ if observers then "1" else "0")
+  |> Array.of_list
+
+let spawn ~observers =
+  let request_out, request_in = Unix.pipe ~cloexec:true () in
+  let reply_out, reply_in = Unix.pipe ~cloexec:true () in
+  let pid =
+    Unix.create_process_env exe
+      [| exe; P.child_argument; "." |]
+      (environment ~observers) request_out reply_in Unix.stderr
+  in
+  Unix.close request_out;
+  Unix.close reply_in;
+  let r =
+    {
+      pid;
+      requests = Unix.out_channel_of_descr request_in;
+      replies = Unix.in_channel_of_descr reply_out;
+    }
+  in
+  (match P.read_version r.replies with
+  | Ok () -> ()
+  | Error e -> failf "the runner %s" e);
+  match P.read_reply r.replies with
+  | Ready (Ok _) -> r
+  | Ready (Error e) -> failf "the runner cannot run cells: %s" e
+  | _ -> failf "the runner answered before it was ready"
+
+let close r =
+  close_out_noerr r.requests;
+  close_in_noerr r.replies;
+  (try Unix.kill r.pid Sys.sigkill with Unix.Unix_error _ -> ());
+  ignore (Unix.waitpid [] r.pid)
+
+let send r request = P.write_request r.requests request
+
+let reply r =
+  match P.read_reply r.replies with
+  | reply -> reply
+  | exception End_of_file -> failf "the runner died"
+
+let ask r request =
+  send r request;
+  reply r
+
+(* Cells *)
+
+let cell i source =
+  { P.file = "nb.md"; line = 1 + (100 * i); source; fails = false }
+
+(* What a cell did, as a fresh run compares. *)
+type view = { text : string; error : string option; stopped : bool }
+
+(* Law 1 excludes weak type names in error messages: the compiler numbers them
+   with a counter a restore cannot roll back. [unweak] drops their numbers. *)
+let unweak s =
+  let b = Buffer.create (String.length s) in
+  let n = String.length s in
+  let rec copy i =
+    if i < n then
+      if String.starts_with ~prefix:"'_weak" (String.sub s i (n - i)) then (
+        Buffer.add_string b "'_weak";
+        digits (i + 6))
+      else (
+        Buffer.add_char b s.[i];
+        copy (i + 1))
+  and digits i =
+    if i < n && s.[i] >= '0' && s.[i] <= '9' then digits (i + 1) else copy i
+  in
+  copy 0;
+  Buffer.contents b
+
+let output = function
+  | P.Text s -> s
+  | Display { mime; data; _ } -> Printf.sprintf "[%s %s]" mime data
+
+let view (o : P.outcome) =
+  {
+    text = String.concat "" (List.map output o.outputs);
+    error = Option.map unweak o.error;
+    stopped = o.stopped;
+  }
+
+let pp_view ppf v =
+  Format.fprintf ppf "@[<v>%s%a%s@]" v.text
+    (Format.pp_print_option (fun ppf e -> Format.fprintf ppf "error: %s" e))
+    v.error
+    (if v.stopped then " (stopped)" else "")
+
+let views = list (Testable.make ~pp:pp_view ~equal:( = ))
+
+let run_cell r i source =
+  match ask r (Run (cell i source)) with
+  | Ran o -> o
+  | _ -> failf "the runner did not answer Run with Ran"
+
+let run_all r cells = List.mapi (fun i s -> view (run_cell r i s)) cells
+
+let with_runner ?(observers = true) f =
+  let r = spawn ~observers in
+  Fun.protect ~finally:(fun () -> close r) (fun () -> f r)
+
+let fresh cells = with_runner (fun r -> run_all r cells)
+
+(* Sessions *)
+
+(* A session drives a runner as the page does: after a change it restores, runs
+   the cells from the checkpoint it kept, and replaces the runner when told
+   to. *)
+type session = {
+  mutable runner : runner;
+  observers : bool;
+  mutable cells : string list;
+  mutable views : view list; (* Of the cells the runner ran last. *)
+}
+
+let take n l = List.filteri (fun i _ -> i < n) l
+let drop n l = List.filteri (fun i _ -> i >= n) l
+
+let run_from s kept =
+  let ran =
+    List.mapi
+      (fun i c -> view (run_cell s.runner (kept + i) c))
+      (drop kept s.cells)
+  in
+  s.views <- take kept s.views @ ran
+
+let with_session ?(observers = true) cells f =
+  let s = { runner = spawn ~observers; observers; cells; views = [] } in
+  Fun.protect
+    ~finally:(fun () -> close s.runner)
+    (fun () ->
+      run_from s 0;
+      f s)
+
+type step =
+  | Edit of int * string
+  | Insert of int * string
+  | Delete of int
+  | Forget of int
+
+(* [change s step] is the runner's reply to [step]. *)
+let change s step =
+  let restore cell cells =
+    s.cells <- cells;
+    let reply = ask s.runner (Restore { cell; cells }) in
+    (match reply with
+    | Restored { kept; _ } -> run_from s kept
+    | Replace _ ->
+        close s.runner;
+        s.runner <- spawn ~observers:s.observers;
+        run_from s 0
+    | _ -> failf "the runner did not answer Restore");
+    reply
+  in
+  let at k f = List.concat (List.mapi (fun i c -> f (i + 1 = k) c) s.cells) in
+  match step with
+  | Edit (k, source) ->
+      restore k (at k (fun here c -> [ (if here then source else c) ]))
+  | Insert (k, source) ->
+      restore k
+        (if k > List.length s.cells then s.cells @ [ source ]
+         else at k (fun here c -> if here then [ source; c ] else [ c ]))
+  | Delete k -> restore k (at k (fun here c -> if here then [] else [ c ]))
+  | Forget k -> ask s.runner (Forget k)
+
+let describe = function
+  | P.Restored { kept; moved } ->
+      let why =
+        match moved with
+        | None -> ""
+        | Some (Changed { name; bound; by }) ->
+            Printf.sprintf ", %s of cell %d changed%s" name bound
+              (match by with
+              | None -> ""
+              | Some c -> Printf.sprintf " by cell %d" c)
+        | Some (Unobservable { name; bound }) ->
+            Printf.sprintf ", %s of cell %d is unobservable" name bound
+        | Some (Retyped { name; bound }) ->
+            Printf.sprintf ", %s of cell %d was retyped" name bound
+      in
+      Printf.sprintf "kept %d%s" kept why
+  | Replace why -> "replace: " ^ why
+  | Forgot -> "forgot"
+  | Ready _ | Ran _ -> "out of turn"
+
+let pp_step ppf = function
+  | Edit (k, s) -> Format.fprintf ppf "edit %d: %S" k s
+  | Insert (k, s) -> Format.fprintf ppf "insert %d: %S" k s
+  | Delete k -> Format.fprintf ppf "delete %d" k
+  | Forget k -> Format.fprintf ppf "forget above %d" k
+
+(* Law 1: after each change, every cell's output is a fresh run's. The replies
+   are the runner's to the changes. *)
+let fresh_after ?observers cells steps =
+  with_session ?observers cells (fun s ->
+      equal ~msg:"the first run" views (fresh s.cells) s.views;
+      List.map
+        (fun step ->
+          let reply = change s step in
+          equal
+            ~msg:(Format.asprintf "after %a, %s" pp_step step (describe reply))
+            views (fresh s.cells) s.views;
+          reply)
+        steps)
+
+(* Counterexamples *)
+
+type example = { name : string; cells : string list; steps : step list }
+
+let examples =
+  [
+    {
+      name = "a float shadowed by a string";
+      cells = [ "let x = 1.5"; "let y = x +. 1."; "let x = \"s\"" ];
+      steps = [ Edit (2, "let y = x +. 2.") ];
+    };
+    {
+      name = "a list shadowed by an int";
+      cells = [ "let x = [10; 20]"; "let y = List.hd x"; "let x = 3" ];
+      steps = [ Edit (2, "let y = List.hd x + 1") ];
+    };
+    {
+      name = "a name shadowed twice";
+      cells =
+        [
+          "let a = 1";
+          "let a = a + 1";
+          "let a = string_of_int a\nlet b = a ^ \"!\"";
+        ];
+      steps = [ Edit (2, "let a = a + 10"); Edit (1, "let a = 100") ];
+    };
+    {
+      name = "a printer installed below a value";
+      cells =
+        [
+          "type t = A | B\n\
+           let pp ppf x = Format.fprintf ppf \"%s!\" (match x with A -> \"a\" \
+           | B -> \"b\")";
+          "let x = A";
+          "#install_printer pp";
+          "let y = B";
+        ];
+      steps = [ Edit (3, "let z = 1") ];
+    };
+    {
+      name = "a weak type fixed by a write";
+      cells =
+        [ "let r = ref []"; "let () = r := [1.5]"; "let n = List.length !r" ];
+      steps = [ Edit (2, "let s : string = List.hd !r") ];
+    };
+    {
+      name = "an include and an open shadowed";
+      cells =
+        [
+          "include struct let x = 1.5 end";
+          "open struct let o = [1; 2] end\nlet y = x +. 1.\nlet p = o";
+          "include struct let x = \"s\" end\nopen struct let o = 3 end";
+        ];
+      steps =
+        [
+          Edit
+            ( 2,
+              "open struct let o2 = [5] end\nlet y = x +. 2.\nlet p = List.hd o"
+            );
+        ];
+    };
+    {
+      name = "polymorphic and weak values";
+      cells =
+        [
+          "let id x = x\nlet pair = (id 1, id \"a\")";
+          "let l = List.map id [1.5]\nlet f = List.map id";
+          "let _ = f [1]";
+        ];
+      steps =
+        [
+          Edit (2, "let l = List.map id [\"s\"]\nlet f = List.map id");
+          Edit (3, "let _ = f [\"t\"]");
+        ];
+    };
+    {
+      name = "a warning disabled";
+      cells =
+        [
+          "let f = function Some x -> x";
+          "[@@@warning \"-8\"]";
+          "let g = function Some x -> x";
+        ];
+      steps = [ Edit (2, "let unit = ()") ];
+    };
+    {
+      name = "a write before a failure";
+      cells =
+        [
+          "let r = ref []";
+          "let () = r := [1.5]; failwith \"boom\"";
+          "let s : string = List.hd !r\nlet n = String.length s";
+        ];
+      steps = [ Edit (2, "let () = ()") ];
+    };
+    {
+      name = "a weak type unified through a module";
+      cells =
+        [
+          "module M = struct let r = ref [] end\nlet s = ref []";
+          "let k = 1";
+          "let () = M.r := [1.5]; s := !M.r";
+          "let n = List.length !s";
+        ];
+      steps =
+        [
+          Edit (3, "let () = M.r := [\"a\"]; s := [\"b\"]");
+          Edit (4, "let n = List.length !s + 1");
+        ];
+    };
+    {
+      name = "an array and a table written";
+      cells =
+        [
+          "let a = Array.make 2 0\nlet h = Hashtbl.create 1";
+          "let () = a.(0) <- 5; Hashtbl.replace h \"k\" 1";
+          "let s = a.(0) + Hashtbl.length h";
+        ];
+      steps = [ Edit (2, "let unit = ()") ];
+    };
+    {
+      name = "the default Random state";
+      cells =
+        [
+          "let () = Random.init 7";
+          "let a = Random.int 1000";
+          "let b = Random.int 1000";
+        ];
+      steps = [ Edit (3, "let b = Random.int 1000") ];
+    };
+    {
+      name = "the margin of the standard formatter";
+      cells =
+        [
+          "let () = Format.set_margin 80";
+          "let () = Format.set_margin 20";
+          "let l = List.init 12 (fun i -> i * 1000)";
+        ];
+      steps = [ Edit (2, "let unit = ()") ];
+    };
+    {
+      name = "an opened module's weak type";
+      cells =
+        [
+          "module M = struct let r = ref [] let x = 1.5 end";
+          "open M\nlet y = x +. 1.";
+          "let () = r := [1.5]\nlet x = \"s\"";
+          "let n = List.length !r";
+        ];
+      steps =
+        [
+          Edit (2, "open M\nlet y = x +. 2."); Edit (3, "let () = r := [\"a\"]");
+        ];
+    };
+    {
+      name = "a ref and its alias";
+      cells =
+        [
+          "let a = ref 0";
+          "let b = a";
+          "let () = a := 1";
+          "let s = !b";
+          "let () = a := 0";
+        ];
+      steps = [ Edit (1, "let a = ref (0)"); Edit (4, "let s = !b + 0") ];
+    };
+    {
+      name = "a write that restores the value";
+      cells = [ "let a = ref 0"; "let () = incr a"; "let s = !a" ];
+      steps = [ Edit (3, "let s = !a + 0"); Edit (1, "let a = ref 1") ];
+    };
+    {
+      name = "a weak array";
+      cells =
+        [
+          "let w = Weak.create 1\nlet k = ref 0";
+          "let () = Weak.set w 0 (Some k)";
+          "let s = Weak.check w 0";
+        ];
+      steps = [ Edit (2, "let () = ()") ];
+    };
+    {
+      name = "Hashtbl randomized";
+      cells =
+        [ "let () = Hashtbl.randomize ()"; "let r = Hashtbl.is_randomized ()" ];
+      steps = [ Edit (1, "let () = ()") ];
+    };
+    {
+      name = "a forced lazy";
+      cells =
+        [
+          "let a = ref 0\nlet l = lazy (incr a; !a)";
+          "let v = Lazy.force l";
+          "let s = !a";
+        ];
+      steps = [ Edit (2, "let v = 0") ];
+    };
+    {
+      name = "a Printexc printer";
+      cells =
+        [
+          "let () = Printexc.register_printer (fun _ -> Some \"custom\")";
+          "let s = Printexc.to_string Not_found";
+        ];
+      steps = [ Edit (1, "let () = ()") ];
+    };
+    {
+      name = "a type redefined";
+      cells = [ "type t = A"; "let x = A"; "let s = match x with A -> \"a\"" ];
+      steps = [ Edit (1, "type t = A | B") ];
+    };
+    {
+      name = "a counter in a closure";
+      cells =
+        [
+          "let gen = let n = ref 0 in fun () -> incr n; !n";
+          "let a = gen ()";
+          "let b = gen ()";
+        ];
+      steps = [ Edit (3, "let b = gen () + 0") ];
+    };
+    {
+      name = "a Printexc printer that writes a ref";
+      cells =
+        [
+          "let a = ref 0";
+          "let () = Printexc.register_printer (fun _ -> incr a; None)";
+          "let s = Printexc.to_string Exit";
+          "let n = !a";
+        ];
+      steps = [ Edit (2, "let () = ()") ];
+    };
+    {
+      name = "a later write to a table";
+      cells =
+        [
+          "let t = Hashtbl.create 8\nlet () = Hashtbl.replace t 1 \"one\"";
+          "let x = 3";
+          "let n = Hashtbl.length t";
+          "let () = Hashtbl.replace t 2 \"two\"";
+        ];
+      steps = [ Edit (2, "let x = 4") ];
+    };
+    {
+      name = "a weak type fixed through a weak array";
+      cells =
+        [
+          "let w = Weak.create 1\nlet k = ref 0";
+          "let () = Weak.set w 0 (Some k)";
+          "let n = 0";
+        ];
+      steps =
+        [
+          Edit (2, "let () = ()");
+          Edit
+            ( 3,
+              "let s = match Weak.get w 0 with Some r -> String.length r | \
+               None -> -1" );
+        ];
+    };
+    {
+      name = "a field swapped for another ref";
+      cells =
+        [
+          "type t = { mutable r : int ref }\nlet a = ref 0";
+          "let h = { r = a }";
+          "let () = h.r <- ref 0";
+          "let s = h.r == a";
+        ];
+      steps = [ Edit (3, "let () = ()") ];
+    };
+    {
+      name = "a field swapped, then the old ref written";
+      cells =
+        [
+          "type t = { mutable r : int ref }\nlet a = ref 0";
+          "let h = { r = a }";
+          "let () = h.r <- ref 0";
+          "let x = 1";
+          "let () = a := 5";
+          "let s = !(h.r)";
+        ];
+      steps = [ Edit (3, "let () = ()"); Edit (4, "let x = 2") ];
+    };
+    {
+      name = "an input channel";
+      cells =
+        [
+          "let ic = open_in \"data.txt\"";
+          "let l1 = input_line ic";
+          "let l2 = input_line ic";
+        ];
+      steps = [ Edit (3, "let l2 = input_line ic ^ \"\"") ];
+    };
+    {
+      name = "a module alias, forgotten above";
+      cells =
+        [
+          "module M = struct let x = ref 1 end";
+          "module N = M";
+          "module M = struct end";
+          "let () = incr N.x";
+          "let y = !N.x";
+        ];
+      steps =
+        [ Forget 4; Edit (5, "let y = !N.x + 0"); Edit (4, "let () = ()") ];
+    };
+    {
+      name = "a forced lazy, collected";
+      cells =
+        [
+          "let l = let l = lazy (Sys.opaque_identity 41 + 1) in ignore \
+           (Lazy.force l); l";
+          "let () = Gc.minor ()";
+          "let w = 1";
+        ];
+      steps = [ Edit (2, "let () = Gc.minor (); ()") ];
+    };
+    {
+      name = "a forced lazy float";
+      cells =
+        [
+          "let l = let l = lazy (Sys.opaque_identity 41.5 +. 1.) in ignore \
+           (Lazy.force l); l";
+          "let () = ()";
+          "let w = 1";
+        ];
+      steps = [ Edit (2, "let () = ()") ];
+    };
+    {
+      name = "a deleted write";
+      cells =
+        [ "let a = ref 0"; "let () = incr a"; "let () = incr a"; "let s = !a" ];
+      steps = [ Delete 2 ];
+    };
+    {
+      name = "a closure's ref swapped";
+      cells =
+        [
+          "let a = ref 0";
+          "let f = let r = ref a in fun () -> r";
+          "let () = (f ()) := ref 0";
+          "let s = !(f ()) == a";
+        ];
+      steps = [ Edit (3, "let () = ()") ];
+    };
+    {
+      name = "a domain-local slot";
+      cells =
+        [
+          "let k = Domain.DLS.new_key (fun () -> 0)";
+          "let () = Domain.DLS.set k 5";
+          "let v = Domain.DLS.get k";
+        ];
+      steps = [ Edit (2, "let () = ()") ];
+    };
+    {
+      name = "a forced lazy in a record, collected";
+      cells =
+        [
+          "type t = { mutable n : int; l : int Lazy.t }\n\
+           let r = { n = 0; l = lazy (Sys.opaque_identity 1) }\n\
+           let () = ignore (Lazy.force r.l)";
+          "let () = Gc.minor ()";
+          "let w = 1";
+        ];
+      steps = [ Edit (3, "let w = 2") ];
+    };
+    {
+      name = "a printer that reads a ref";
+      cells =
+        [
+          "let cfg = ref 3";
+          "let pp f (_ : Buffer.t) = Format.pp_print_string f (string_of_int \
+           !cfg);;\n\
+           #install_printer pp";
+          "let () = cfg := 9";
+          "let b = Buffer.create 1";
+        ];
+      steps = [ Edit (3, "let () = ()") ];
+    };
+    {
+      name = "a box set";
+      cells =
+        [
+          "let bx = Quill_test_box.make 0";
+          "let () = Quill_test_box.set bx 1";
+          "let v = Quill_test_box.get bx";
+        ];
+      steps =
+        [
+          Edit (3, "let v = Quill_test_box.get bx + 0"); Edit (2, "let () = ()");
+        ];
+    };
+    {
+      name = "an immutable value replaced in a ref";
+      cells =
+        [
+          "let r = ref ([1], ref 0)";
+          "let () = r := ([2], snd !r)";
+          "let v = List.hd (fst !r)";
+        ];
+      steps = [ Edit (2, "let () = ()") ];
+    };
+    {
+      name = "an immutable value replaced in an array";
+      cells =
+        [
+          "let a = [| (1, ref 0) |]";
+          "let () = a.(0) <- (5, snd a.(0))";
+          "let v = fst a.(0)";
+        ];
+      steps = [ Edit (2, "let () = ()") ];
+    };
+    {
+      name = "a Printexc printer that reads a ref";
+      cells =
+        [
+          "let a = ref 0";
+          "let () = Printexc.register_printer (fun _ -> Some (string_of_int \
+           !a))";
+          "let () = incr a";
+          "let s = Printexc.to_string Exit";
+        ];
+      steps = [ Edit (3, "let () = ()") ];
+    };
+    {
+      name = "a name bound twice in a cell";
+      cells =
+        [
+          "let bx = Quill_test_box.make 0\nlet bx = ref 1";
+          "let () = incr bx";
+          "let n = !bx";
+        ];
+      steps = [ Edit (2, "let () = ()") ];
+    };
+    {
+      name = "a constant constructor in a ref";
+      cells =
+        [
+          "type st = A | B\nlet s = ref A"; "let () = s := B"; "let v = !s = A";
+        ];
+      steps = [ Edit (2, "let () = ()") ];
+    };
+    {
+      name = "a recursive value in a ref and an array";
+      cells =
+        [
+          "type nat = Z | S of nat\nlet n = ref Z\nlet a = [| Z |]";
+          "let () = n := S Z; a.(0) <- S Z";
+          "let v = (!n, a.(0))";
+        ];
+      steps = [ Edit (2, "let () = ()") ];
+    };
+    {
+      name = "a module an include binds, shadowed";
+      cells =
+        [
+          "include struct module M = struct let x = 1 end end";
+          "let y = M.x";
+          "include struct module M = struct end end";
+        ];
+      steps = [ Edit (3, "let z = M.x") ];
+    };
+    {
+      name = "a recursive module, shadowed";
+      cells =
+        [
+          "module rec M : sig val x : int end = struct let x = 1 end";
+          "let y = M.x";
+          "module rec M : sig end = struct end";
+        ];
+      steps = [ Edit (3, "let z = M.x") ];
+    };
+    {
+      name = "a weak variable the user named";
+      cells = [ "let r : 'a list ref = ref []"; "let n = List.length !r" ];
+      steps = [ Edit (2, "let n = 0") ];
+    };
+    {
+      name = "a library's domain-local value";
+      cells = [ "let x = 1"; "let v = Quill_test_box.local ()" ];
+      steps = [ Edit (1, "let x = 2") ];
+    };
+  ]
+
+let counterexamples =
+  cases "every output is a fresh run's on the counterexamples"
+    ~id:(fun e -> e.name)
+    examples
+    (fun e -> ignore (fresh_after e.cells e.steps))
+
+let without_observers =
+  cases "without observers, every output is still a fresh run's"
+    ~id:(fun e -> e.name)
+    examples
+    (fun e -> ignore (fresh_after ~observers:false e.cells e.steps))
+
+(* The restore point *)
+
+type point = {
+  what : string;
+  observers : bool;
+  notebook : string list;
+  before : step list;
+  step : step;
+  expected : string;
+}
+
+let point ?(observers = true) ?(before = []) what notebook step expected =
+  { what; observers; notebook; before; step; expected }
+
+let points =
+  [
+    point "an edit keeps the checkpoint above it"
+      [ "let a = 1"; "let b = 2"; "let c = a + b" ]
+      (Edit (3, "let c = a * b"))
+      "kept 2";
+    point "an insertion keeps the checkpoint above it"
+      [ "let a = ref 0"; "let b = 2" ]
+      (Insert (2, "let c = !a"))
+      "kept 1";
+    point "an appended cell keeps the last checkpoint"
+      [ "let a = ref 0"; "let () = incr a" ]
+      (Insert (3, "let c = !a"))
+      "kept 2";
+    point "a deletion keeps the checkpoint above it"
+      [ "let a = ref 0"; "let () = incr a"; "let s = !a" ]
+      (Delete 3) "kept 2";
+    point "a value written below the checkpoint moves it before its cell"
+      [ "let a = ref 0"; "let () = incr a"; "let s = !a" ]
+      (Edit (2, "let () = ()"))
+      "kept 0, a of cell 1 changed by cell 2";
+    point "a value written but not read below does not move it"
+      [ "let a = ref 0"; "let b = ref 0"; "let () = incr a"; "let s = !b" ]
+      (Edit (3, "let () = ()"))
+      "kept 2";
+    point "a value read through a closure moves it"
+      [ "let a = ref 0"; "let f () = !a"; "let () = incr a"; "let s = f ()" ]
+      (Edit (3, "let () = ()"))
+      "kept 0, a of cell 1 changed by cell 3";
+    point "a value an installed printer reads moves it"
+      [
+        "let cfg = ref 3";
+        "let pp f (_ : Buffer.t) = Format.pp_print_string f (string_of_int \
+         !cfg);;\n\
+         #install_printer pp";
+        "let () = cfg := 9";
+        "let b = Buffer.create 1";
+      ]
+      (Edit (3, "let () = ()"))
+      "kept 0, cfg of cell 1 changed by cell 3";
+    point "a weak array is unobservable"
+      [ "let w = Weak.create 1"; "let n = 1"; "let s = Weak.length w" ]
+      (Edit (3, "let s = 0 + Weak.length w"))
+      "kept 0, w of cell 1 is unobservable";
+    point "a weak type fixed below the checkpoint moves it"
+      [ "let r = ref []"; "let () = ignore (!r = [1.5])"; "let n = 1" ]
+      (Edit (2, "let () = ()"))
+      "kept 0, r of cell 1 was retyped";
+    point "a weak type an instance stood for, fixed below, moves it"
+      [
+        "let wl = ref []";
+        "let wn = List.length !wl";
+        "let () = ignore (!wl = [ 2.5 ])";
+      ]
+      (Insert (3, "let n = 1"))
+      "kept 0, wl of cell 1 was retyped";
+    point "a weak type fixed above the checkpoint does not move it"
+      [ "let r = ref []"; "let () = ignore (!r = [1.5])"; "let n = 1" ]
+      (Edit (3, "let n = 2"))
+      "kept 2";
+    point "an observed value set below the checkpoint moves it"
+      [
+        "let bx = Quill_test_box.make 0";
+        "let () = Quill_test_box.set bx 1";
+        "let v = Quill_test_box.get bx";
+      ]
+      (Edit (2, "let () = ()"))
+      "kept 0, bx of cell 1 changed by cell 2";
+    point "an observed value left alone does not move it"
+      [
+        "let bx = Quill_test_box.make 0";
+        "let () = Quill_test_box.set bx 1";
+        "let v = Quill_test_box.get bx";
+      ]
+      (Edit (3, "let v = Quill_test_box.get bx + 0"))
+      "kept 2";
+    point ~observers:false "without its observer, a value is unobservable"
+      [
+        "let bx = Quill_test_box.make 0";
+        "let () = Quill_test_box.set bx 1";
+        "let v = Quill_test_box.get bx";
+      ]
+      (Edit (3, "let v = Quill_test_box.get bx + 0"))
+      "kept 0, bx of cell 1 is unobservable";
+    point "Hashtbl randomized since the checkpoint replaces the runner"
+      [ "let () = Hashtbl.randomize ()"; "let r = Hashtbl.is_randomized ()" ]
+      (Edit (1, "let () = ()"))
+      "replace: Hashtbl was randomized";
+    point "Hashtbl randomized above the checkpoint keeps it"
+      [ "let () = Hashtbl.randomize ()"; "let r = Hashtbl.is_randomized ()" ]
+      (Edit (2, "let r = 1"))
+      "kept 1";
+    point
+      "a Printexc printer registered since the checkpoint replaces the runner"
+      [ "let () = Printexc.register_printer (fun _ -> None)"; "let n = 1" ]
+      (Edit (1, "let () = ()"))
+      "replace: a printer was registered with Printexc";
+    point ~before:[ Forget 3 ]
+      "Forget above keeps the checkpoint the cell starts from"
+      [ "let a = 1"; "let b = 2"; "let c = 3" ]
+      (Edit (3, "let c = 4"))
+      "kept 2";
+    point ~before:[ Forget 3 ]
+      "an edit above a forgotten cell replaces the runner"
+      [ "let a = 1"; "let b = 2"; "let c = 3" ]
+      (Edit (2, "let b = 4"))
+      "replace: the checkpoint the change needs was forgotten by Forget above";
+    point "a name rebound in its cell is read under its last binding"
+      [
+        "let bx = Quill_test_box.make 0\n\
+         let m = Quill_test_box.get bx\n\
+         let bx = \"s\"";
+        "let n = m + String.length bx";
+      ]
+      (Edit (2, "let n = 0 + m + String.length bx"))
+      "kept 1";
+    point "a library's domain-local value keeps the checkpoint"
+      [ "let x = 1"; "let v = Quill_test_box.local ()" ]
+      (Edit (1, "let x = 2"))
+      "kept 0";
+    point "a domain-local value notebook code set replaces the runner"
+      [
+        "let k = Domain.DLS.new_key (fun () -> 0)";
+        "let () = Domain.DLS.set k 5";
+        "let v = Domain.DLS.get k";
+      ]
+      (Edit (2, "let () = ()"))
+      "replace: domain-local state that notebook code made changed";
+    point "a spawned domain replaces the runner"
+      [ "let d = Domain.spawn (fun () -> 1)"; "let v = Domain.join d" ]
+      (Edit (2, "let v = 0"))
+      "replace: a domain was spawned, so the runner cannot read the notebook's \
+       state";
+  ]
+
+let restore_points =
+  cases "the restore point"
+    ~id:(fun p -> p.what)
+    points
+    (fun p ->
+      with_session ~observers:p.observers p.notebook (fun s ->
+          List.iter (fun step -> ignore (change s step)) p.before;
+          equal string p.expected (describe (change s p.step))))
+
+(* Stop *)
+
+(* Stop is SIGINT, and a test knows that the cell runs when the cell writes to a
+   fifo: Windows has neither. *)
+let posix () =
+  if Sys.win32 then
+    skip ~reason:"Stop is SIGINT, which Windows does not send" ()
+
+(* [stop_running r i] runs a cell that writes to a fifo then loops, and stops it
+   once it wrote. *)
+let stop_running r i =
+  let dir = Filename.temp_dir "quill-stop" "" in
+  let fifo = Filename.concat dir "running" in
+  Unix.mkfifo fifo 0o600;
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.unlink fifo;
+      Unix.rmdir dir)
+    (fun () ->
+      let source =
+        Printf.sprintf
+          "let () =\n\
+          \  n := 1;\n\
+          \  Quill_test_box.later (fun () -> print_string \"waited\");\n\
+          \  let oc = open_out %S in\n\
+          \  output_char oc 'x';\n\
+          \  close_out oc;\n\
+          \  while true do incr n done"
+          fifo
+      in
+      send r (Run (cell i source));
+      let ic = open_in fifo in
+      ignore (input_char ic);
+      close_in ic;
+      Unix.kill r.pid Sys.sigint;
+      match reply r with
+      | Ran o -> o
+      | _ -> failf "the runner did not answer Run")
+
+let stops =
+  group "Stop"
+    [
+      test "stops a running cell, which keeps what it computed" (fun () ->
+          posix ();
+          with_runner (fun r ->
+              ignore (run_cell r 0 "let n = ref 0");
+              let o = stop_running r 1 in
+              equal bool true o.stopped;
+              equal (option string)
+                (Some
+                   "File \"nb.md\", lines 101-107, characters 0-27:\n\
+                    Interrupted.\n") o.error;
+              equal string "waited" (view o).text;
+              let after = run_cell r 2 "let ran = !n > 0" in
+              equal string "val ran : bool = true\n" (view after).text;
+              equal bool false after.stopped;
+              equal string "kept 2"
+                (describe (ask r (Restore { cell = 3; cells = [] })))));
+      test "does nothing between cells" (fun () ->
+          posix ();
+          with_runner (fun r ->
+              ignore (run_cell r 0 "let a = 1");
+              Unix.kill r.pid Sys.sigint;
+              equal string "forgot" (describe (ask r (Forget 1)));
+              let o = view (run_cell r 1 "let b = a + 1") in
+              equal views
+                [
+                  { text = "val b : int = 2\n"; error = None; stopped = false };
+                ]
+                [ o ]));
+    ]
+
+(* Forget *)
+
+let forgets =
+  test "Forget above frees a value only the forgotten checkpoints hold"
+    (fun () ->
+      with_runner (fun r ->
+          let cells =
+            [
+              "let big = Array.make 100_000 0";
+              "let w = Weak.create 1\nlet () = Weak.set w 0 (Some big)";
+              "let big = 0";
+            ]
+          in
+          ignore (run_all r cells);
+          let alive i =
+            (view
+               (run_cell r i
+                  "let () = Gc.full_major ()\nlet alive = Weak.check w 0"))
+              .text
+          in
+          equal string "val alive : bool = true\n" (alive 3);
+          equal string "forgot" (describe (ask r (Forget 4)));
+          equal string "val alive : bool = false\n" (alive 4)))
+
+(* Weak type names *)
+
+let weak_names =
+  cases "answers name weak type variables"
+    ~id:(fun (source, _) -> source)
+    [
+      ("let r = ref []", "val r : '_weak1 list ref = {contents = []}\n");
+      ( "let r : 'a list ref = ref []",
+        "val r : '_a list ref = {contents = []}\n" );
+    ]
+    (fun (source, expected) ->
+      with_runner (fun r ->
+          equal string expected (view (run_cell r 0 source)).text))
+
+(* Waits *)
+
+let waits =
+  cases "every cell ends with the waits"
+    ~id:(fun (what, _, _) -> what)
+    [
+      ( "output of work in flight belongs to its cell",
+        "let () = Quill_test_box.later (fun () -> print_string \"done\")",
+        { text = "done"; error = None; stopped = false } );
+      ( "a failure of work in flight fails its cell",
+        "let () = Quill_test_box.later (fun () -> failwith \"later\")",
+        {
+          text = "";
+          error = Some "Exception: Failure \"later\".\n";
+          stopped = false;
+        } );
+      ( "a cell's own failure comes first",
+        "let () = Quill_test_box.later (fun () -> failwith \"later\")\n\
+         let () = failwith \"now\"",
+        {
+          text = "";
+          error =
+            Some
+              "File \"nb.md\", line 2, characters 0-23:\n\
+               Exception: Failure \"now\".\n";
+          stopped = false;
+        } );
+    ]
+    (fun (_, source, expected) ->
+      with_runner (fun r ->
+          equal views [ expected ] [ view (run_cell r 0 source) ];
+          equal views
+            [ { text = "val x : int = 1\n"; error = None; stopped = false } ]
+            [ view (run_cell r 1 "let x = 1") ]))
+
+(* Random notebooks *)
+
+(* What a notebook exercises: the phrases that bind its names, and phrases that
+   read and write them. [r] is every theme's but the focuses'. *)
+type theme = { setup : string list; uses : string list }
+
+let refs =
+  {
+    setup = [ "let r = ref 0" ];
+    uses =
+      [
+        "let () = incr r";
+        "let f () = incr r; !r";
+        "let x = f ()";
+        "let n = !r";
+        "let q = r";
+        "let q = ref !r";
+        "let () = incr q";
+        "let qv = !q";
+        "let () = incr r; failwith \"boom\"";
+      ];
+  }
+
+let themes =
+  [
+    {
+      setup = [ "let hooks = ref []" ];
+      uses =
+        [
+          "let () = hooks := (fun () -> !r) :: !hooks";
+          "let hs = List.map (fun g -> g ()) !hooks";
+        ];
+    };
+    {
+      setup = [ "let h = Hashtbl.create 4" ];
+      uses =
+        [
+          "let () = Hashtbl.replace h \"k\" !r";
+          "let hv = Hashtbl.find_opt h \"k\"";
+          "let hn = Hashtbl.length h";
+        ];
+    };
+    {
+      setup = [ "exception E of int ref\nlet e = E r" ];
+      uses =
+        [
+          "let () = match e with E q -> incr q | _ -> ()";
+          "let ev = match e with E q -> !q | _ -> -1";
+        ];
+    };
+    {
+      setup =
+        [
+          "module type S = sig val c : int ref end\n\
+           let m = (module struct let c = ref 0 end : S)";
+        ];
+      uses =
+        [
+          "let () = let module M = (val m) in incr M.c";
+          "let mc = let module M = (val m) in !M.c";
+        ];
+    };
+    {
+      setup =
+        [
+          "let lz = lazy (incr r; !r)";
+          "let sq = Seq.memoize (Seq.map (fun i -> incr r; i) (List.to_seq [ \
+           1; 2 ]))";
+        ];
+      uses = [ "let lv = Lazy.force lz"; "let sl = List.of_seq sq" ];
+    };
+    {
+      setup = [ "let s1 = ref 0\nlet s2 = s1" ];
+      uses =
+        [
+          "let s2 = ref !s1";
+          "let () = incr s1";
+          "let same = s1 == s2";
+          "let sv = !s2";
+        ];
+    };
+    {
+      setup = [ "module M = struct let c = ref 0 end"; "module N = M" ];
+      uses =
+        [
+          "open M";
+          "let () = incr c";
+          "let () = incr N.c";
+          "let mv = !M.c";
+          "module M = struct end";
+          "include struct module M = struct let c = ref 5 end end";
+          "module rec M : sig end = struct end";
+        ];
+    };
+    {
+      setup = [ "let nr = ref ([ 1 ], ref 0)\nlet na = [| (1, ref 0) |]" ];
+      uses =
+        [
+          "let () = nr := ([ 2 ], snd !nr)";
+          "let nv = List.hd (fst !nr)";
+          "let () = na.(0) <- (5, snd na.(0))";
+          "let nav = fst na.(0)";
+        ];
+    };
+    {
+      setup =
+        [
+          "type st = A | B\n\
+           type nat = Z | S of nat\n\
+           let sr = ref A\n\
+           let so = ref (Some A)\n\
+           let sa = [| A |]\n\
+           let zr = ref Z\n\
+           let za = [| Z |]";
+        ];
+      uses =
+        [
+          "let () = sr := B; so := Some B; sa.(0) <- B";
+          "let () = zr := S !zr; za.(0) <- S za.(0)";
+          "let sv = (!sr = A, !so = Some A, sa.(0) = A)";
+          "let zv = (!zr = Z, za.(0) = Z)";
+        ];
+    };
+    {
+      setup =
+        [
+          "type t = A | B\nlet pp ppf (_ : t) = Format.fprintf ppf \"<%d>\" !r";
+          "#install_printer pp";
+        ];
+      uses = [ "#remove_printer pp"; "#install_printer pp"; "let a = A" ];
+    };
+    {
+      setup =
+        [
+          "let () = Printexc.register_printer (fun _ -> Some (string_of_int \
+           !r))";
+        ];
+      uses = [ "let es = Printexc.to_string Exit" ];
+    };
+    {
+      setup =
+        [
+          "let rb = Quill_test_box.make 0\n\
+           let rm = Quill_test_box.get rb\n\
+           let rb = ref 1";
+        ];
+      uses = [ "let () = incr rb"; "let rn = rm + !rb" ];
+    };
+    {
+      setup = [ "let ic = open_in \"data.txt\"" ];
+      uses =
+        [
+          "let line = input_line ic";
+          "let si = try input_line stdin with End_of_file -> \"eof\"";
+        ];
+    };
+    {
+      setup = [ "let bx = Quill_test_box.make 0" ];
+      uses =
+        [
+          "let () = Quill_test_box.set bx (Quill_test_box.get bx + 1)";
+          "let bv = Quill_test_box.get bx";
+          "let () = Quill_test_box.later (fun () -> incr r)";
+          "let () = Quill_test_box.later (fun () -> failwith \"later\")";
+        ];
+    };
+    {
+      setup = [ "let k = Domain.DLS.new_key (fun () -> 0)" ];
+      uses =
+        [
+          "let ri = Random.int 1000";
+          "let () = Random.init 3";
+          "let () = Format.set_margin 30";
+          "let big = List.init 12 (fun i -> i * 1000)";
+          "[@@@warning \"-8\"]";
+          "let g = function Some x -> x";
+          "let () = Domain.DLS.set k 5";
+          "let kv = Domain.DLS.get k";
+          "let lv = Quill_test_box.local ()";
+        ];
+    };
+  ]
+
+(* A focus is a theme whose binding comes first and one of whose phrases, its
+   key, a cell below holds; an insertion between the two then moves the restore
+   point for the focus's reason: a write, an unreadable value, a weak type
+   fixed, randomization. *)
+type focus = { theme : theme; key : string }
+
+let focuses =
+  [
+    { theme = { setup = []; uses = [] }; key = "let () = incr r" };
+    {
+      theme =
+        {
+          setup = [ "let w = Weak.create 1" ];
+          uses = [ "let () = Weak.set w 0 None"; "let wn = Weak.length w" ];
+        };
+      key = "let wc = Weak.check w 0";
+    };
+    {
+      theme =
+        {
+          setup = [ "let wl = ref []" ];
+          uses = [ "let ws : string list = !wl"; "let wn = List.length !wl" ];
+        };
+      key = "let () = ignore (!wl = [ 2.5 ])";
+    };
+    {
+      theme =
+        {
+          setup = [];
+          uses =
+            [
+              "let hr = Hashtbl.is_randomized ()";
+              "let () = Printexc.register_printer (fun _ -> None)";
+            ];
+        };
+      key = "let () = Hashtbl.randomize ()";
+    };
+  ]
+
+type notebook = { observed : bool; first : string list; changes : step list }
+
+let pp_notebook ppf nb =
+  Format.fprintf ppf "@[<v>observers: %b@,%a@,%a@]" nb.observed
+    (Format.pp_print_list (fun ppf c -> Format.fprintf ppf "%%%% cell@,%s" c))
+    nb.first
+    (Format.pp_print_list pp_step)
+    nb.changes
+
+let ( let+ ), ( and+ ), ( let* ) = Gen.(( let+ ), ( and+ ), ( let* ))
+
+let notebook =
+  let* focus =
+    Gen.frequency
+      [ (4, Gen.map Option.some (Gen.of_list focuses)); (1, Gen.constant None) ]
+  in
+  let* others = Gen.list ~size:(Gen.int_range 0 2) (Gen.of_list themes) in
+  let focused = Option.to_list (Option.map (fun f -> f.theme) focus) in
+  let chosen = focused @ (refs :: List.sort_uniq compare others) in
+  let setup = List.concat_map (fun t -> t.setup) chosen in
+  let uses = List.concat_map (fun t -> t.uses) chosen in
+  let cell pool =
+    Gen.map (String.concat "\n")
+      (Gen.list ~size:(Gen.int_range 1 2) (Gen.of_list pool))
+  in
+  (* A position is reduced modulo the notebook's length when the change applies,
+     so that it shrinks independently of the cells. *)
+  let change =
+    let+ kind = Gen.int_range 0 9
+    and+ at = Gen.int_range 1 12
+    and+ source = Gen.frequency [ (4, cell uses); (1, cell setup) ] in
+    match kind with
+    | 0 | 1 | 2 | 3 | 4 -> Edit (at, source)
+    | 5 | 6 -> Insert (at, source)
+    | 7 | 8 -> Delete at
+    | _ -> Forget at
+  in
+  let+ observed =
+    Gen.frequency [ (3, Gen.constant true); (1, Gen.constant false) ]
+  and+ used = Gen.list ~size:(Gen.int_range 1 4) (cell uses)
+  and+ key_at = Gen.nat
+  and+ insert_at = Gen.nat
+  and+ inserted = cell uses
+  and+ changes = Gen.list ~size:(Gen.int_range 1 2) change in
+  match focus with
+  | None -> { observed; first = setup @ used; changes }
+  | Some f ->
+      (* The key is cell [s + k + 1] of the notebook, below the [s] cells of
+         setup and [k] used cells; the insertion is at or above it. *)
+      let s = List.length setup and k = key_at mod (List.length used + 1) in
+      let used = take k used @ (f.key :: drop k used) in
+      let at = s + 1 + (insert_at mod (k + 1)) in
+      {
+        observed;
+        first = setup @ used;
+        changes = Insert (at, inserted) :: List.tl changes;
+      }
+
+(* [within n step] is [step] at a cell of a notebook of [n] cells. *)
+let within n = function
+  | Edit (k, s) -> if n = 0 then Insert (1, s) else Edit (1 + ((k - 1) mod n), s)
+  | Insert (k, s) -> Insert (1 + ((k - 1) mod (n + 1)), s)
+  | Delete k -> if n = 0 then Forget 1 else Delete (1 + ((k - 1) mod n))
+  | Forget k -> Forget (1 + ((k - 1) mod (n + 1)))
+
+let length_after n = function
+  | Edit _ | Forget _ -> n
+  | Insert _ -> n + 1
+  | Delete _ -> n - 1
+
+(* Each case starts a runner per change. Eighty cases reach every covered label
+   in all but about one run in a million, and take about 20 s on a quiet
+   machine, which a loaded one can triple; [--prop-count] runs more. *)
+let random_notebooks =
+  prop ~count:80 ~timeout:120.
+    "every output is a fresh run's on random notebooks"
+    (Gen.with_pp pp_notebook notebook) (fun nb ->
+      let _, steps =
+        List.fold_left
+          (fun (n, steps) step ->
+            let step = within n step in
+            (length_after n step, step :: steps))
+          (List.length nb.first, [])
+          nb.changes
+      in
+      let replies =
+        fresh_after ~observers:nb.observed nb.first (List.rev steps)
+      in
+      let any f = List.exists f replies in
+      cover "kept the checkpoint above the change"
+        (any (function P.Restored { moved = None; _ } -> true | _ -> false));
+      cover "moved by a changed value"
+        (any (function
+          | P.Restored { moved = Some (Changed _); _ } -> true
+          | _ -> false));
+      cover "moved by an unobservable value"
+        (any (function
+          | P.Restored { moved = Some (Unobservable _); _ } -> true
+          | _ -> false));
+      cover "moved by a weak type"
+        (any (function
+          | P.Restored { moved = Some (Retyped _); _ } -> true
+          | _ -> false));
+      cover "replaced the runner"
+        (any (function P.Replace _ -> true | _ -> false));
+      classify "forgot" (any (function P.Forgot -> true | _ -> false)))
+
+let () =
+  Out_channel.with_open_text "data.txt" (fun oc ->
+      output_string oc "one\ntwo\nthree\n");
+  exit
+  @@ run "quill_runner"
+       [
+         counterexamples;
+         without_observers;
+         restore_points;
+         stops;
+         forgets;
+         weak_names;
+         waits;
+         random_notebooks;
+       ]

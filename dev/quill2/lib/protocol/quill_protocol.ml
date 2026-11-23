@@ -4,7 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 let child_argument = "--quill-runner"
-let version = 1
+let version = 2
 
 type cell = { file : string; line : int; source : string; fails : bool }
 
@@ -12,9 +12,24 @@ type output =
   | Text of string
   | Display of { mime : string; data : string; text : string }
 
-type outcome = { outputs : output list; error : string option }
-type request = Run of cell
-type reply = Ready of (string list, string) result | Ran of outcome
+type outcome = { outputs : output list; error : string option; stopped : bool }
+
+type request =
+  | Run of cell
+  | Restore of { cell : int; cells : string list }
+  | Forget of int
+
+type moved =
+  | Changed of { name : string; bound : int; by : int option }
+  | Unobservable of { name : string; bound : int }
+  | Retyped of { name : string; bound : int }
+
+type reply =
+  | Ready of (string list, string) result
+  | Ran of outcome
+  | Restored of { kept : int; moved : moved option }
+  | Replace of string
+  | Forgot
 
 (* Version line *)
 

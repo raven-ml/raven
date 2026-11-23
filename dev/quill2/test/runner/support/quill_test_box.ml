@@ -1,0 +1,46 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(* The value lives in a weak array, which the walk cannot read; an integer there
+   is never collected. *)
+type t = { value : int Weak.t; mutable sets : int }
+
+let set_value b n = Weak.set b.value 0 (Some n)
+
+(* Every box made, so that [observe] can refuse anything else. *)
+let made = ref []
+
+let make n =
+  let b = { value = Weak.create 1; sets = 0 } in
+  set_value b n;
+  made := b :: !made;
+  b
+
+let get b = Option.get (Weak.get b.value 0)
+
+let set b n =
+  set_value b n;
+  b.sets <- b.sets + 1
+
+let observe b =
+  if not (List.memq b !made) then invalid_arg "Quill_test_box.observe";
+  b.sets
+
+(* Enough keys that the last one's index is past the domain-local array the
+   runtime starts with, so that its first [get] grows the array. *)
+let keys = Array.init 32 (fun i -> Domain.DLS.new_key (fun () -> i))
+let local () = Domain.DLS.get keys.(Array.length keys - 1)
+let pending = Queue.create ()
+let later f = Queue.add f pending
+
+let wait () =
+  let run first f =
+    match f () with
+    | () -> first
+    | exception exn -> if Option.is_some first then first else Some exn
+  in
+  let first = Queue.fold run None pending in
+  Queue.clear pending;
+  Option.iter raise first
