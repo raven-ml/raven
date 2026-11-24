@@ -679,14 +679,13 @@ let test_limits dt =
   b.around (fun () ->
       limited ~sweeps:1 (fun () ->
           List.iter
-            (fun rt ->
-              check_limit b rt ~dt ~n ~bad:(hermitian r dt n) ~good:(diagonal n))
+            (fun k ->
+              check_limit b k ~dt ~n ~bad:(hermitian r dt n) ~good:(diagonal n))
             [ Eigh true; Eigh false ];
           check_limit b (Eigh true) ~dt ~n:leaves ~bad:(hermitian r dt leaves)
             ~good:(diagonal leaves);
           List.iter
-            (fun rt ->
-              check_limit b rt ~dt ~n ~bad:(dense ()) ~good:(diagonal n))
+            (fun k -> check_limit b k ~dt ~n ~bad:(dense ()) ~good:(diagonal n))
             [ Svd (Some Reduced); Svd None ]);
       limited ~secular:1 (fun () ->
           check_limit b (Eigh true) ~dt ~n:leaves ~bad:(hermitian r dt leaves)
@@ -1309,7 +1308,7 @@ let law_eig_cut (((~dt, ~cls, ~n, ~seed) as m), epoch, allowance) =
   cover "one window an epoch" (epoch = Some 1);
   cover "the most windows an epoch" (epoch = Some (n / 16));
   cover "twice the largest step a launch" (allowance < 0.01);
-  cover "a share of the library's allowance" (allowance > 0.01 && allowance < 1.);
+  cover "part of the library's allowance" (allowance > 0.01 && allowance < 1.);
   cover "a block of one row" (cls = Split);
   let b = metal () in
   let x =
@@ -2488,7 +2487,7 @@ let rest () =
   group "memory and declines"
     [
       test "calls in a loop hold one call's workspace" test_memory;
-      cases "calls past the stated paths decline" ~id:pp_dt floats test_declines;
+      cases "calls past stated paths decline" ~id:pp_dt floats test_declines;
       prop ~count:30 "eig's values plan at every order to the stated one"
         eig_orders law_eig_orders;
     ]
