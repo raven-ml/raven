@@ -906,19 +906,29 @@ let one_run f n =
    it. *)
 let merge_most = 1 lsl 31
 
-(* sort_run's work on an element, all its levels, by width: what its bytes and
-   chain leave of its time. On the M1 Max, at the estimate's rates there (340
-   GB/s, 32 cores at 1.296 GHz), the strided runs bind, each element a line:
-   along the first axis of 16384 x 1024, float32 runs took 0.76 of the estimate
-   and int64 0.76; of 8192 x 1024, complex128 0.80 at 3100, which 3550 makes
-   0.76. float16 and uint8 ones took at most 0.32, and contiguous runs of 2^20
-   and 2^24 random or equal keys at most 0.78. A launch whose last wave holds
-   few groups takes that wave whole: 196 strided float32 groups, 6.1 waves, took
-   0.86 of an estimate that charged it by its groups. sort_merge counts none:
-   its bytes and chain alone bound it, its launches at most 0.52 of the estimate
-   over the same data, and 0.68 for the last pass along the first axis of a
-   1048576 x 4 float32 matrix. *)
-let w_run f = match f.width with 4 -> 1360 | 8 -> 400 | _ -> 3550
+(* sort_run's work on an element, all its levels, by width and by whether its
+   elements lie a line apart ([apart]): what its bytes and chain leave of its
+   time, at the estimate's rates on the M1 Max (340 GB/s, 32 cores at 1.296
+   GHz). Runs over random and all-equal keys, of 2^20 and 2^24 elements and of
+   39 to 4096 groups, took at most 0.78 of the estimate at 4 and 16 bytes; at 8,
+   0.51 with no work counted. Runs whose elements lie apart take more along the
+   first axis of a matrix: of 16384 x 1024, float32 0.76 at 1360 and int64 0.76
+   at 400; of 8192 x 1024, complex128 0.80 at 3100, which 3550 makes 0.76.
+   float16 and uint8 ones took at most 0.32 at 1360, so at most 0.51 at 850. A
+   launch whose last wave holds few groups takes that wave whole: 196 strided
+   float32 groups, 6.1 waves, took 0.86 of an estimate that charged it by its
+   groups. sort_merge counts none: its bytes and chain alone bound it, its
+   launches at most 0.52 of the estimate over the same data, and 0.68 for the
+   last pass along the first axis of a 1048576 x 4 float32 matrix. *)
+let w_run f ~apart =
+  match (f.width, apart) with
+  | 4, true when f.ebits = 32 -> 1360
+  | 4, _ -> 850
+  | 8, true -> 400
+  | 8, false -> 0
+  | _, true -> 3550
+  | _, false -> 3100
+
 let rec log2_up n = if n <= 1 then 0 else 1 + log2_up ((n + 1) / 2)
 
 (* A sort of [t] by runs of [4 g] elements, then passes that merge pairs of runs
@@ -990,7 +1000,8 @@ let merge c t ~g ~reuse =
      shared, a strided run along the first axis of a 16384 x 1024 float32 matrix
      took 0.84 of the estimate at the M1 Max's rates, and 4096 x 4096 sorted by
      runs in 23 ms where the block took 14. *)
-  let twice = if x_lines t r >= r then 2 else 1 in
+  let apart = x_lines t r >= r in
+  let twice = if apart then 2 else 1 in
   let runs = ceil_div t.n r and shared = r * (f.width + 2) in
   let rcost m =
     {
@@ -998,7 +1009,7 @@ let merge c t ~g ~reuse =
         (twice * m * x_lines t r * line) + (m * writes ~final:(passes = 0) r);
       lone = 0;
       lones = 0;
-      ops = m * r * w_run f;
+      ops = m * r * w_run f ~apart;
       chain = (2 * Plan.read_links) + rank_links;
     }
   in
