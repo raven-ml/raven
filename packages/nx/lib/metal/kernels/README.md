@@ -78,7 +78,8 @@ may launch: `fft_keys.exe` prints them from the planner into
 builds as rig makes them, once a process, each process with a bundle
 identifier of its own, so Metal's cache serves none of them warm.
 Beside each time it prints a library kernel's GPU code from `metal-tt`,
-a guide only. The times are the CPU's: a figure is the machine's own on
+a guide only. A process's first build also starts Metal's compiler,
+which no row holds: 33-37 ms on an M1 Max, a cost a process pays once. The times are the CPU's: a figure is the machine's own on
 AC power with a 1-minute load under 4 and an idle GPU.
 
 Each timed build is a row of `cold.tsv`: its median, spread, code, its
