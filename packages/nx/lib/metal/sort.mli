@@ -45,6 +45,39 @@ val unique :
 
     nx.metal has checked the call: its shapes fit. *)
 
+exception Too_long
+(** The exception {!order} raises where one unit of its work passes
+    {!Plan.allowed}[ ()]. *)
+
+val order :
+  Plan.builder ->
+  keys:int ->
+  bits:int ->
+  count:int ->
+  n:int ->
+  values:int ->
+  positions:int ->
+  unit
+(** [order b ~keys ~bits ~count ~n ~values ~positions] adds to [b], after its
+    other launches, those of a stable sort of [count] slices of [n] uint32 keys
+    below [2{^bits}] in [b]'s workspace, planned for {!Plan.gpu_of}[ b]. Slice
+    [z]'s keys lie from byte [keys + 4 n z]; its sorted keys go from byte
+    [values + 4 n z], and the position in the slice of each, as int64, from byte
+    [positions + 8 n z]. Equal keys keep their order. A slice of at most a
+    block's length sorts in a block, a longer one in [max 1 ⌈bits / 8⌉] radix
+    passes, with 64-bit counts where [n] is at least [2{^32}].
+
+    The keys', values' and positions' bytes share none. Past a block, the sort
+    takes the workspace of a radix sort of 4-byte elements and
+    [max 1 ⌈bits / 8⌉] key bytes (nx_metal.mli's Memory), its second buffer in
+    the positions where [n] is below [2{^32}]: pieces past [b]'s ({!Plan.take}),
+    given back once its launches are added ({!Plan.release}). It adds no launch
+    where [count] or [n] is [0].
+
+    Raises [Too_long] where one unit of its work passes {!Plan.allowed}[ ()],
+    and [Invalid_argument] if [bits] is not in \[0; 32\] or [count] or [n] is
+    negative. *)
+
 type format
 (** The type for how an element's bits become its key: kernels/keys.h's format
     of a dtype. *)

@@ -1328,6 +1328,51 @@ let sort ~gpu ~axis ~descending ~values ~positions x =
   of_facts ~gpu ~axis ~descending ~shares ~values:xs.dsts.(0)
     ~positions:xs.dsts.(1) xs.loads.(0)
 
+(* Orders *)
+
+(* Keys below 2^bits take uint32's format with ⌈bits / 8⌉ key bytes: the kernels
+   load 32-bit elements and rank only their low key bytes, which order them
+   where the bytes above are zero. *)
+let order b ~keys ~bits ~count ~n ~values ~positions =
+  if bits < 0 || bits > 32 then invalid_arg "Nx_metal.Sort.order: bits";
+  if count < 0 || n < 0 then invalid_arg "Nx_metal.Sort.order: count or n";
+  if count > 0 && n > 0 then begin
+    let f = { (format D.Uint32) with kbytes = Int.max 1 (ceil_div bits 8) } in
+    let k = Atomic.get wide_bound in
+    let wide = n >= 1 lsl k in
+    let ks = kernels f ~wide in
+    let ws = Plan.workspace b in
+    let kept = if count > 1 then [| (count, n, n, n) |] else [||] in
+    let t =
+      {
+        f;
+        descending = false;
+        n;
+        keep = n;
+        count;
+        sx = 1;
+        sv = 1;
+        sp = 1;
+        off_x = 0;
+        off_v = 0;
+        off_p = 0;
+        kept;
+        x = { slot = ws; at = keys };
+        values = Some { slot = ws; at = values };
+        positions = { slot = ws; at = positions };
+        order = None;
+        skew = 0;
+        wide;
+        carry = k;
+        huge = huge ~count kept;
+        axes = axes_constant b kept;
+      }
+    in
+    let c = { b; gpu = Plan.gpu_of b; seconds = 0.; split = false } in
+    if n <= cap ks then block c t ks
+    else radix c ws t ks ~reuse:(Some t.positions)
+  end
+
 (* Numberings *)
 
 (* The most parts a numbering's rows take, NX_UNIQUE_TILE rows or more each. *)
