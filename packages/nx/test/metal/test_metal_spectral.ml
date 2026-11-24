@@ -1264,6 +1264,30 @@ let test_eig_window dt =
               law_eig_spectrum b (one dt ~n ~seed:n))
             [ 80; 120 ]))
 
+(* Under the same window cap every sweep has 2 shifts, so with v each of its
+   windows logs an entry: on a dense matrix of order 300, a sweep's 128 entries
+   take 256 shifts, fewer than an epoch of 17 windows' 272, and a full log ends
+   launches. No bit follows: the results, which converge, are those of the
+   library's epoch. *)
+let test_eig_full_log dt =
+  let b = metal () in
+  let n = 300 in
+  let x =
+    of_values dt [| n; n |] (of_class (Random.State.make [| 31 |]) dt n Dense)
+  in
+  b.around (fun () ->
+      let want, _ = schur ~window:0 (fun () -> eig_ends b x) in
+      let got, counts = schur ~window:0 ~epoch:17 (fun () -> eig_ends b x) in
+      let msg = pp_dt dt ^ ", epochs of 17" in
+      equal
+        ~msg:(msg ^ ": eigenvalues that are numbers")
+        int (2 * n)
+        (numbers want.(0));
+      greater
+        ~msg:(msg ^ ": launches ended at " ^ ends.(6))
+        int ~than:0 counts.(6);
+      same_results ~msg want got)
+
 (* Matrices on which the multishift QR runs: dense, cyclic with noise and one
    that deflates early. *)
 let schur_inputs r dt =
@@ -1721,6 +1745,7 @@ let eig_schur () =
       prop "orders 1 to 3 and around 75" ~count:36 orders_case
         (on everything law_eig_orders);
       cases "undeflatable windows" ~id:pp_dt floats test_eig_window;
+      cases "a full log ends a launch" ~id:pp_dt floats test_eig_full_log;
       prop "no bit follows a launch's epoch or allowance" ~count:8
         ~examples:cut_examples cut_case law_eig_cut;
       cases "no bit follows where a launch ends" ~id:pp_dt floats test_eig_cuts;
