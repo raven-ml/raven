@@ -1931,7 +1931,9 @@ enum {
    and code bound no wider one's; sort_scatter's [w] variants carry 64-bit
    positions, for slices past NX_SORT_WIDE's bound. sort_run_E_G sorts
    runs of 4 G elements in a group of G threads, and sort_merge_E merges
-   pairs of runs, 4 G outputs a group of the threads its row names. */
+   pairs of runs, 4 G outputs a group of the threads its row names.
+   sort_block_entries_E and sort_scatter_entries_E sort an index scatter's
+   entries, keys of 4 or 8 bytes, each with a 4-byte payload word. */
 
 #define NX_SORT_WIDTHS(X, k)                                                   \
   X(k##_4, NX_FAMILY_SORT, NX_SORT_THREADS, NX_SORT_WORDS)                     \
@@ -1944,6 +1946,14 @@ enum {
   NX_SORT_WIDTHS(X, sort_count)                                                \
   NX_SORT_WIDTHS(X, sort_scatter)                                              \
   NX_SORT_WIDTHS(X, sort_scatter_wide)                                         \
+  X(sort_block_entries_4, NX_FAMILY_SORT, NX_SORT_THREADS, NX_ENTRY_WORDS)     \
+  X(sort_block_entries_8, NX_FAMILY_SORT, NX_SORT_THREADS, NX_ENTRY_WORDS)     \
+  X(sort_scatter_entries_4, NX_FAMILY_SORT, NX_SORT_THREADS, NX_ENTRY_WORDS)   \
+  X(sort_scatter_entries_8, NX_FAMILY_SORT, NX_SORT_THREADS, NX_ENTRY_WORDS)   \
+  X(sort_scatter_entries_wide_4, NX_FAMILY_SORT, NX_SORT_THREADS,              \
+    NX_ENTRY_WORDS)                                                            \
+  X(sort_scatter_entries_wide_8, NX_FAMILY_SORT, NX_SORT_THREADS,              \
+    NX_ENTRY_WORDS)                                                            \
   NX_SORT_WIDTHS(X, sort_round)                                                \
   NX_SORT_WIDTHS(X, sort_gather)                                               \
   X(sort_run_4_256, NX_FAMILY_SORT, 256, NX_SORT_WORDS)                        \
@@ -2021,7 +2031,8 @@ enum {
    [order]; sort_block sorts each slice's candidates; its slices' counts
    and places take 64 bits, and its passes' positions; its slices'
    offsets take 64-bit divisions; a run or merge launch writes the values
-   and positions. */
+   and positions; a device word bounds its live elements; it stores 32-bit
+   positions. */
 enum {
   NX_SORT_STORE = 1,
   NX_SORT_ORDERED = 2,
@@ -2029,6 +2040,8 @@ enum {
   NX_SORT_WIDE = 8,
   NX_SORT_HUGE = 16,
   NX_SORT_FINAL = 32,
+  NX_SORT_LIMITED = 64,
+  NX_SORT_NARROW = 128,
 };
 
 /* A kept axis of a sort's slices, NX_SORT_AXIS_WORDS words: its extent,
@@ -2053,7 +2066,8 @@ enum { NX_SORT_HOLDS = 8 };
    passes' buffers, each slice's elements then its positions, [stride] bytes a
    slice from the buffer's [e] word, a run or merge reading buffer 0 and writing
    buffer 1; a select's candidates, elements and positions apart; x's order
-   (under NX_SORT_ORDERED); the kept axes past NX_SORT_HOLDS. Then the elements
+   (under NX_SORT_ORDERED); the kept axes past NX_SORT_HOLDS; the device word
+   of a slice's live elements (under NX_SORT_LIMITED). Then the elements
    a slice keeps, the flags, the pass (a key byte, or a select's round), the
    launch's units from [first] to [end] - 1, a slice's [units] and their
    divisor, a slice's tiles, a part's [span] of tiles or the log2 of a merge's
@@ -2083,6 +2097,7 @@ enum {
   NX_SORT_CAND_P,
   NX_SORT_ORDER,
   NX_SORT_AXES,
+  NX_SORT_LIMIT,
   NX_SORT_KEEP,
   NX_SORT_FLAGS,
   NX_SORT_PASS,
@@ -2119,6 +2134,16 @@ enum {
   NX_SORT_KEPT,
   NX_SORT_HELD,
   NX_SORT_WORDS = NX_SORT_HELD + NX_SORT_AXIS_WORDS * NX_SORT_HOLDS,
+};
+
+/* An entries sort's parameters: a sort's, then its payload, the sorted
+   entries' payload, and the bytes from a pass buffer's first element to
+   its payload words. */
+enum {
+  NX_ENTRY_PAYLOAD = NX_SORT_WORDS,
+  NX_ENTRY_PAYLOAD_OUT,
+  NX_ENTRY_VAT,
+  NX_ENTRY_WORDS,
 };
 
 /* A slice's bin in sort_hist's counts: a 32-bit count, then its first

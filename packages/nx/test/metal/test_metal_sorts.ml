@@ -2142,6 +2142,406 @@ let test_order_refusals () =
     (function Invalid_argument _ -> true | _ -> false)
     (order ~bits:8 (-1))
 
+(* Entries *)
+
+module So = Nx_metal.Sort
+
+(* A sort of entries (Sort.entries): keys of [ekeys]' width below [targets],
+   drawn by [kdraw]; [live] of them, the host's count or, where [bound] is
+   given, a device word's under that bound; a payload of distinct words where
+   [payload]; the bounds of parts, positions' carry and path. *)
+type kdraw = K_random | K_equal | K_few | K_sorted | K_reversed
+
+type entries = {
+  ekeys : So.keys;
+  targets : int;
+  live : int;
+  bound : int option;
+  kdraw : kdraw;
+  payload : bool;
+  eparts : int;
+  ewide : int;
+  epath : So.path;
+  eseed : int;
+}
+
+let pp_entries ppf e =
+  Format.fprintf ppf
+    "%d entries%s of %s keys below %d, %s%s; parts %d, wide %d%s" e.live
+    (match e.bound with
+    | None -> ""
+    | Some b -> Printf.sprintf " counted on the device, bound %d" b)
+    (match e.ekeys with So.Keys_32 -> "32-bit" | Keys_64 -> "64-bit")
+    e.targets
+    (match e.kdraw with
+    | K_random -> "random"
+    | K_equal -> "equal"
+    | K_few -> "four values"
+    | K_sorted -> "sorted"
+    | K_reversed -> "reversed")
+    (if e.payload then ", a payload" else "")
+    e.eparts e.ewide
+    (match e.epath with
+    | So.Radix -> ", forced by radix"
+    | Block -> ", forced in a block"
+    | Estimate | Merge -> "")
+
+(* The entries the plan sizes for: the bound, or the host's count. *)
+let sized e = Option.value e.bound ~default:e.live
+
+(* [e]'s keys, [sized e] of them, each below [targets], and payload words,
+   distinct, among them all ones, the sign alone and a quiet NaN's bits, which
+   no launch may decode. *)
+let entry_inputs e =
+  let st = Random.State.make [| e.eseed |] in
+  let below () =
+    Int64.to_int (Random.State.int64 st (Int64.of_int e.targets))
+  in
+  let few = Array.init 4 (fun _ -> below ()) in
+  let n = sized e in
+  let spread i = (e.targets - 1) / Int.max 1 (n - 1) * i in
+  let keys =
+    Array.init n (fun i ->
+        match e.kdraw with
+        | K_random -> below ()
+        | K_equal -> few.(0)
+        | K_few -> few.(Random.State.int st 4)
+        | K_sorted -> spread i
+        | K_reversed -> spread (n - 1 - i))
+  in
+  let special = [| 0xFFFFFFFF; 0x80000000; 0x7FC00000 |] in
+  let payload =
+    Array.init n (fun i ->
+        if i < Array.length special then special.(i)
+        else i * 0x9E3779B1 land 0xFFFFFFFF lxor 0x5A5A5A5A)
+  in
+  (keys, payload)
+
+(* The first [live] entries stably sorted by key: each its key, index and
+   payload word. *)
+let entry_reference e keys payload =
+  let l = List.init e.live Fun.id in
+  List.map
+    (fun i -> (keys.(i), i, payload.(i)))
+    (List.stable_sort (fun a b -> compare keys.(a) keys.(b)) l)
+
+let u8_of st ?(garbage = false) bytes =
+  let d = S.device () in
+  let n = Int.max 8 (Bytes.length bytes) in
+  let a = A.create d D.Uint8 (Iarray.of_array [| n |]) in
+  let s =
+    if garbage then String.init n (fun _ -> Char.chr (Random.State.int st 256))
+    else Bytes.to_string bytes ^ String.make (n - Bytes.length bytes) '\000'
+  in
+  Rig.Buffer.blit_from_string s 0 (A.buffer a) 0 n;
+  a
+
+let bytes_of a = String.concat "" (Array.to_list (Support.elements (A.Any a)))
+
+(* With no entry, entries adds no launch. *)
+let entry_none e =
+  let d = S.device () in
+  let b = Plan.make ~gpu:(Nx_metal.gpu d) in
+  let r = { So.slot = Plan.workspace b; at = 0 } in
+  let count =
+    match e.bound with None -> So.Host 0 | Some _ -> So.Device (r, 0)
+  in
+  let payload = if e.payload then Some r else None in
+  (match So.entries b e.ekeys ~targets:e.targets ~count ?payload ~out:r r with
+  | Ok () -> ()
+  | Error a -> failf "entries: %a" Nx_array_support.pp_answer a);
+  equal ~msg:"launches" bool true (Option.is_none (Plan.finish_some b));
+  []
+
+(* The little-endian bytes of [words], each of [width] bytes. *)
+let words_of ~width words =
+  let b = Bytes.create (width * Array.length words) in
+  Array.iteri
+    (fun i w ->
+      if width = 4 then Bytes.set_int32_le b (4 * i) (Int32.of_int w)
+      else Bytes.set_int64_le b (8 * i) (Int64.of_int w))
+    words;
+  b
+
+(* Garbage in the workspace a builder's next pieces take: a copy of [junk]
+   there, given back. *)
+let fill_workspace b junk =
+  let bytes = L.numel (A.layout junk) in
+  let mark = Plan.mark b in
+  let at = Plan.take b bytes in
+  let u8 slot base =
+    Nx_metal.Moves.site_at ~slot ~base ~residue:0 (D.Any D.Uint8)
+      (L.contiguous (Iarray.of_array [| bytes |]))
+  in
+  ignore
+    (Nx_metal.Moves.launch b ~n:bytes
+       ~dst:(u8 (Plan.workspace b) at)
+       (u8 (Plan.slot b 4) 0));
+  Plan.release b mark
+
+(* The entries the GPU writes for [e], from [out] at layout's offsets. The
+   workspace entries takes, and [out], hold garbage first, so that a count, bin
+   or column no launch writes fails. *)
+let entry_run e keys payload =
+  let d = S.device () in
+  let st = Random.State.make [| e.eseed + 1 |] in
+  let n = sized e in
+  let kw = match e.ekeys with So.Keys_32 -> 4 | Keys_64 -> 8 in
+  let restore () =
+    Nx_metal.bound_sorts ~parts:256 ~wide:32;
+    So.bound_path Estimate
+  in
+  Fun.protect ~finally:restore @@ fun () ->
+  Nx_metal.bound_sorts ~parts:e.eparts ~wide:e.ewide;
+  So.bound_path e.epath;
+  if n = 0 then entry_none e
+  else
+    let lay = So.layout e.ekeys ~payload:e.payload ~count:n in
+    let out = u8_of st ~garbage:true (Bytes.create lay.bytes) in
+    let k = u8_of st (words_of ~width:kw keys) in
+    let p = u8_of st (words_of ~width:4 payload) in
+    let c = u8_of st (words_of ~width:8 [| e.live |]) in
+    let junk =
+      u8_of st ~garbage:true
+        (Bytes.create (So.entries_bytes e.ekeys ~payload:e.payload ~count:n))
+    in
+    let b = Plan.make ~gpu:(Nx_metal.gpu d) in
+    let region i = { So.slot = Plan.slot b i; at = 0 } in
+    fill_workspace b junk;
+    let count =
+      match e.bound with
+      | None -> So.Host e.live
+      | Some bound -> So.Device (region 3, bound)
+    in
+    let payload_at = if e.payload then Some (region 2) else None in
+    (match
+       So.entries b e.ekeys ~targets:e.targets ~count ?payload:payload_at
+         ~out:(region 0) (region 1)
+     with
+    | Ok () -> ()
+    | Error a -> failf "entries: %a" Nx_array_support.pp_answer a);
+    equal answer A.Done
+      (Nx_metal.call d ~written:[| A.Any out |]
+         ~read:[| A.Any k; A.Any p; A.Any c; A.Any junk |]
+         (Plan.finish b));
+    let o = bytes_of out in
+    let word bytes at =
+      if bytes = 4 then Int32.to_int (String.get_int32_le o at) land 0xFFFFFFFF
+      else Int64.to_int (String.get_int64_le o at)
+    in
+    List.init e.live (fun i ->
+        let pb = lay.position_bytes in
+        let pos = word pb (lay.positions + (pb * i)) in
+        let w =
+          if e.payload then word 4 (lay.payload + (4 * i)) else payload.(pos)
+        in
+        (word kw (lay.keys + (kw * i)), pos, w))
+
+(* sort.mli's entries: the first [live] entries, sorted stably by key, with each
+   one's index and payload word, by the block and by radix passes, counted on
+   the host or by a device word under a bound. *)
+let law_entries e =
+  ignore (backend ());
+  let n = sized e and cap = 4096 in
+  let radix = n > cap || e.epath = So.Radix in
+  let kbytes =
+    let rec go b =
+      if b < 8 && (e.targets - 1) lsr (8 * b) <> 0 then go (b + 1) else b
+    in
+    Int.max 1 (go 0)
+  in
+  cover "no entry" (e.live = 0);
+  cover "one entry" (e.live = 1);
+  cover "a block" (not radix);
+  cover "radix passes" radix;
+  cover "the block's cap" (n = cap);
+  cover "the cap and one" (n = cap + 1);
+  cover "a pass cut into parts" (radix && n > 2 * 2048 && e.eparts > 1);
+  cover "one key byte" (kbytes = 1);
+  cover "three key bytes" (kbytes = 3);
+  cover "past 2^32 targets" (kbytes > 4);
+  cover "no payload" (not e.payload);
+  cover "8-byte positions" (n >= 1 lsl e.ewide);
+  cover "a device count of none" (e.bound <> None && e.live = 0);
+  cover "a device count at the bound" (e.bound = Some e.live);
+  cover "a device count below the bound, past a block"
+    (radix && Option.fold ~none:false ~some:(fun b -> e.live < b) e.bound);
+  cover "ties" (e.kdraw = K_equal || e.kdraw = K_few);
+  let keys, payload = entry_inputs e in
+  equal
+    (list (triple int int int))
+    (entry_reference e keys payload)
+    (entry_run e keys payload)
+
+(* Entries about the block's cap and a few parts, of 1 to 8 key bytes; once in
+   three counted on the device, at 0, 1, the cap and its neighbours, or the
+   bound and the one below it. *)
+let entry_cases =
+  let open Gen in
+  with_pp pp_entries
+    (let* n =
+       frequency
+         [
+           (1, int_range 0 3);
+           (2, int_range 4 4095);
+           (1, of_list [ 4095; 4096; 4097 ]);
+           (3, int_range 4098 20000);
+         ]
+     in
+     let* bound =
+       frequency [ (2, constant None); (1, map Option.some (int_range 0 8)) ]
+     in
+     let* live =
+       match bound with
+       | None -> constant n
+       | Some _ -> of_list [ 0; 1; 4095; 4096; 4097; n - 1; n ]
+     in
+     let live = Int.max 0 (Int.min n live) in
+     let bound = Option.map (fun _ -> n) bound in
+     let* ekeys = of_list [ So.Keys_32; Keys_64 ] in
+     let+ targets =
+       match ekeys with
+       | So.Keys_32 ->
+           of_list
+             [ 1; 255; 256; 257; (1 lsl 16) + 1; (1 lsl 24) + 1; 1 lsl 32 ]
+       | Keys_64 -> of_list [ 2; (1 lsl 32) + 1; 1 lsl 40; max_int ]
+     and+ kdraw = of_list [ K_random; K_equal; K_few; K_sorted; K_reversed ]
+     and+ payload = frequency [ (3, constant true); (1, constant false) ]
+     and+ eparts = frequency [ (2, constant 256); (1, int_range 1 3) ]
+     and+ ewide = frequency [ (3, constant 32); (1, constant 12) ]
+     and+ epath =
+       frequency
+         [ (3, constant (So.Estimate : So.path)); (1, constant So.Radix) ]
+     and+ eseed = nat in
+     {
+       ekeys;
+       targets;
+       live;
+       bound;
+       kdraw;
+       payload;
+       eparts;
+       ewide;
+       epath;
+       eseed;
+     })
+
+(* Every cover of law_entries, so that each run reaches each of them. *)
+let entry_examples =
+  let e ?(keys = So.Keys_32) ?(targets = 1 lsl 20) ?bound ?(kdraw = K_random)
+      ?(payload = true) ?(parts = 256) ?(wide = 32)
+      ?(path = (So.Estimate : So.path)) live =
+    {
+      ekeys = keys;
+      targets;
+      live;
+      bound;
+      kdraw;
+      payload;
+      eparts = parts;
+      ewide = wide;
+      epath = path;
+      eseed = live;
+    }
+  in
+  [
+    e 0;
+    e ~targets:1 1;
+    e ~kdraw:K_few 4096;
+    e ~targets:256 4097;
+    e ~targets:((1 lsl 16) + 1) ~parts:2 ~kdraw:K_reversed 9000;
+    e ~keys:Keys_64 ~targets:(1 lsl 40) ~payload:false 5000;
+    e ~path:So.Radix ~kdraw:K_equal 100;
+    e ~wide:12 ~targets:((1 lsl 24) + 1) 6000;
+    e ~bound:9000 0;
+    e ~bound:9000 9000;
+    e ~bound:9000 4097;
+    e ~bound:4096 4095;
+  ]
+
+(* sort.mli's entries planned with no buffer: the kernels and launches at 16M
+   entries below 1M targets, at 4096 and 4097, with and without a payload, the
+   layouts' offsets and entries_bytes. Baselines. *)
+let test_entry_plans () =
+  let one ?(payload = true) ?(keys = So.Keys_32) ~targets count =
+    let what =
+      Printf.sprintf "%d below %d%s" count targets
+        (if payload then ", payload" else "")
+    in
+    let lay = So.layout keys ~payload ~count in
+    let b = Plan.make ~gpu:S.declared in
+    let region () =
+      { So.slot = Plan.workspace b; at = Plan.take b lay.bytes }
+    in
+    let out = region () and k = region () in
+    let p = if payload then Some (region ()) else None in
+    let own = Plan.mark b in
+    match
+      So.entries b keys ~targets ~count:(So.Host count) ?payload:p ~out k
+    with
+    | Error _ -> what ^ ": declined"
+    | Ok () -> (
+        match Plan.finish_some b with
+        | None -> what ^ ": no launch"
+        | Some c ->
+            at_most ~msg:(what ^ ", workspace") int
+              ~than:(So.entries_bytes keys ~payload ~count)
+              (workspace c - own);
+            let names = List.sort_uniq compare (runs c) in
+            Printf.sprintf
+              "%s: %s; keys %d, positions %d of %d bytes, payload %d, %d \
+               bytes; %d bytes past them"
+              what
+              (String.concat ", "
+                 (List.map
+                    (fun n ->
+                      Printf.sprintf "%s %d" n
+                        (List.length (List.filter (( = ) n) (runs c))))
+                    names))
+              lay.keys lay.positions lay.position_bytes lay.payload lay.bytes
+              (So.entries_bytes keys ~payload ~count))
+  in
+  let lines =
+    [
+      one ~targets:(1 lsl 20) (1 lsl 24);
+      one ~targets:(1 lsl 20) ~payload:false (1 lsl 24);
+      one ~targets:(1 lsl 20) 4096;
+      one ~targets:(1 lsl 20) 4097;
+      one ~targets:(1 lsl 20) ~payload:false 4097;
+      one ~keys:So.Keys_64 ~targets:(1 lsl 40) 4097;
+    ]
+  in
+  expect (String.concat "\n" lines)
+  @@ __POS_OF__
+       {|
+    16777216 below 1048576, payload: sort_count_4 3, sort_hist_4 1, sort_scatter_entries_4 3, zero 1; keys 0, positions 67108864 of 4 bytes, payload 134217728, 201326592 bytes; 209723904 bytes past them
+    16777216 below 1048576: sort_count_4 3, sort_hist_4 1, sort_scatter_4 3, zero 1; keys 0, positions 67108864 of 8 bytes, payload 201326592, 201326592 bytes; 142615040 bytes past them
+    4096 below 1048576, payload: sort_block_entries_4 1; keys 0, positions 16384 of 4 bytes, payload 32768, 49152 bytes; 0 bytes past them
+    4097 below 1048576, payload: sort_count_4 3, sort_hist_4 1, sort_scatter_entries_4 3, zero 1; keys 0, positions 16392 of 4 bytes, payload 32784, 49176 bytes; 61184 bytes past them
+    4097 below 1048576: sort_count_4 3, sort_hist_4 1, sort_scatter_4 3, zero 1; keys 0, positions 16392 of 8 bytes, payload 49168, 49168 bytes; 44800 bytes past them
+    4097 below 1099511627776, payload: sort_count_8 5, sort_hist_8 1, sort_scatter_entries_8 5, zero 1; keys 0, positions 32776 of 4 bytes, payload 49168, 65560 bytes; 85760 bytes past them
+    |}
+
+(* sort.mli's entries refuses a negative count or bound, no target, and 32-bit
+   keys past 2^32 targets. *)
+let test_entry_refusals () =
+  let refused what count ~targets keys =
+    raises_match ~msg:what
+      (function Invalid_argument _ -> true | _ -> false)
+      (fun () ->
+        let b = Plan.make ~gpu:S.declared in
+        let r = { So.slot = Plan.workspace b; at = 0 } in
+        So.entries b keys ~targets ~count ~out:r r)
+  in
+  refused "a negative count" (So.Host (-1)) ~targets:10 So.Keys_32;
+  refused "a negative bound"
+    (So.Device ({ So.slot = 0; at = 0 }, -1))
+    ~targets:10 So.Keys_32;
+  refused "no target" (So.Host 5) ~targets:0 So.Keys_32;
+  refused "32-bit keys past 2^32 targets" (So.Host 5)
+    ~targets:((1 lsl 32) + 1)
+    So.Keys_32
+
 (* Numbering *)
 
 (* [rows] rows of [w] int64 words, each one of [distinct] rows. *)
@@ -2544,6 +2944,16 @@ let () =
                test_order_refusals;
              test "orders to 2^32 keys plan the launches and workspace stated"
                test_order_plans;
+           ];
+         group "entries"
+           [
+             prop ~count:80 ~examples:entry_examples
+               "entries sort stably with their positions and payload, counted \
+                on the host or the device"
+               entry_cases law_entries;
+             test "entries plan the launches and layout stated" test_entry_plans;
+             test "entries refuse a negative count, no target and narrow keys"
+               test_entry_refusals;
            ];
          group "numbering"
            [
