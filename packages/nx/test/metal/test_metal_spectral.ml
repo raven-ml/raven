@@ -2371,9 +2371,9 @@ let test_eig_vector_plans () =
   @@ __POS_OF__
        {|
     float32 800: 2010 launches, 10 substituting
-    float32 6000: 63106 launches, 296 substituting
+    float32 6000: 22606 launches, 296 substituting
     complex64 400: 1219 launches, 4 substituting
-    complex64 4100: 63820 launches, 153 substituting
+    complex64 4100: 24955 launches, 153 substituting
   |}
 
 (* eig plans below the orders the mli states and declines above them, within 3%,
@@ -2391,10 +2391,10 @@ let test_eig_frontier () =
   in
   List.iter check
     [
-      ("float32", D.Any D.Float32, false, 6300);
-      ("complex64", D.Any D.Complex64, false, 4400);
-      ("float32", D.Any D.Float32, true, 6100);
-      ("complex64", D.Any D.Complex64, true, 4200);
+      ("float32", D.Any D.Float32, false, 10800);
+      ("complex64", D.Any D.Complex64, false, 5800);
+      ("float32", D.Any D.Float32, true, 9800);
+      ("complex64", D.Any D.Complex64, true, 5400);
     ]
 
 (* eig's last step, run alone on a workspace of two matrices of order 4 at

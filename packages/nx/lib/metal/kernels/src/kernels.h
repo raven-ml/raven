@@ -2784,6 +2784,8 @@ enum {
   X(sp_eig_hd_c64, NX_FAMILY_EIG_C64, NX_SP_THREADS, NX_SP_EIG_WORDS)         \
   X(sp_eig_vcopy_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_vcopy_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
+  X(sp_eig_clear_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
+  X(sp_eig_clear_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_qr_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)            \
   X(sp_eig_qr_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)            \
   X(sp_eig_w_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)             \
@@ -3363,7 +3365,8 @@ enum {
    Balancing: iso at most [q] isolations, of the columns where [from] is 1,
    of the rows where 0; rows at most [q] rows of at most [passes] passes. hd
    runs step [step] of the Hessenberg panel of columns [from, to); vcopy
-   stages the reflectors of the panel of columns [from, to); qr at most [q]
+   stages the reflectors of the panel of columns [from, to); clear zeroes H
+   below its subdiagonal where the iteration has not begun; qr at most [q]
    sweeps, [itq] max(10, h) in all. The multishift QR takes at most
    [ms_sweeps] (⌈m/16⌉ + 10) sweeps and [ms_shifts] m (m + 186) shifts times
    their blocks' order, m = max(10, h), and stops an early deflation's window
@@ -3380,10 +3383,11 @@ enum {
    matrix; for in, tr, big, scale and finish a row or column b n + j of
    matrix b, a group each; for block a column c >= c0 = max(r0 − 1, 0) of
    matrix b, b (n − c0) + c − c0, a group each; for count, colcnt and
-   norms, a thread each; for xinit an element of X, a thread each; for
-   vcopy an element of the panel's reflectors, a thread each. rows and
-   finish take 2 NX_SP_HALF words of threadgroup memory; block 4 words; in,
-   big, scale, qr and iso NX_SP_HALF; hd NX_SP_HD_LDS bytes. hd's units are
+   norms, a thread each; for xinit an element of X and for clear an element
+   of H, a thread each; for vcopy an element of the panel's reflectors, a
+   thread each. rows and finish take 2 NX_SP_HALF words of threadgroup
+   memory; block 4 words; in, big, scale, qr and iso NX_SP_HALF; hd
+   NX_SP_HD_LDS bytes. hd's units are
    a matrix's at step 0, else its tiles of NX_SP_THREADS rows by hd_width
    (sp_eig.h) columns of the product, the tiles of rows first. */
 enum {

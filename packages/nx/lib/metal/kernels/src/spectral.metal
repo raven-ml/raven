@@ -936,6 +936,16 @@ NX_KERNEL(NX_SP_HALF) void sp_eig_vcopy_c64(SP_ARGS(sp_eig_words)) {
                         int(w.to - w.from), ulong(w.per), w.first, w.count);
 }
 
+NX_KERNEL(NX_SP_HALF) void sp_eig_clear_f32(SP_ARGS(sp_eig_words)) {
+  sp::eig_clears<float>(SP_GRP, SP_UNITS, w.ws, int(w.n), ulong(w.per),
+                        w.first, w.count);
+}
+
+NX_KERNEL(NX_SP_HALF) void sp_eig_clear_c64(SP_ARGS(sp_eig_words)) {
+  sp::eig_clears<sp::cf>(SP_GRP, SP_UNITS, w.ws, int(w.n), ulong(w.per),
+                         w.first, w.count);
+}
+
 #define SP_EIG_QR(T, sfx)                                                     \
   NX_KERNEL(NX_SP_HALF) void sp_eig_qr_##sfx(SP_ARGS(sp_eig_words)) {        \
     const sp::ms_allowance al = {w.allow, w.win, w.aed, w.pos,               \

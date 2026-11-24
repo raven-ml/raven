@@ -791,6 +791,25 @@ static inline void eig_clear(grp g, device T *h, int n) {
   barrier();
 }
 
+/* eig_clear over the matrices' elements from [first] to [count] − 1,
+   column-major, a thread each, in each matrix whose iteration has not
+   begun: the multishift QR's start, so that no launch of it carries a
+   pass over H. */
+template <class T>
+static inline void eig_clears(grp g, long gx, long ngx, device uchar *wsp,
+                              int n, ulong per, long first, long count) {
+  const bool small = is_small(count);
+  const long nn = long(n) * n;
+  for (long q = first + gx * g.nthr + g.tid; q < count; q += ngx * g.nthr) {
+    long b = q;
+    long e = split(b, nn, small);
+    const int i = int(split(e, n, small)), j = int(e);
+    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
+    if (i > j + 1 && ws.st[NX_SP_EIG_PHASE] == NX_SP_EIG_BEGIN)
+      M(ws.h, i, j) = elt<T>(0);
+  }
+}
+
 /* Complex: single-shift QR sweeps (xLAHQR), at most [q] of them from
    the state [s]. H made upper triangular in columns [i1, i2] under
    [wantt], Z's rows [0, n) rotated where [z]. The state becomes FAILED
@@ -2633,7 +2652,8 @@ struct ms_allowance {
    small block's limit is [itq] max(10, k) sweeps on a block of order k. The
    limits: [lsw] sweeps, [lsw] + max(10, h) early deflations and [lsh] shifts
    times their blocks' order. The stop that ends the launch is counted in the
-   state's NX_SP_EIG_MS_ENDS words. */
+   state's NX_SP_EIG_MS_ENDS words. H is cleared below its subdiagonal before
+   the first launch (eig_clears). */
 template <class T>
 static inline void ms_epoch(grp g, threadgroup float *sh,
                             thread const eig_ws<T> &ws, bool wantt, int n,
@@ -2650,7 +2670,6 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
   nsmax -= nsmax % 2;
   qr_state s = state_of(st);
   if (s.phase == NX_SP_EIG_BEGIN) {
-    eig_clear(g, h, n);
     s.phase = NX_SP_EIG_RUN;
     if (t == 0) {
       st[NX_SP_EIG_MS_MODE] = NX_SP_MS_ITER;

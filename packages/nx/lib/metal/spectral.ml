@@ -1700,6 +1700,12 @@ let ms_row c ~n ~vectors =
    reserved too. *)
 let ms_qr c ~nb ~n ~vectors ~step_words =
   let f = c.f in
+  (* H cleared below its subdiagonal, a thread an element, so that no launch of
+     the QR carries a pass over n² elements. *)
+  (let k = pick f K.(Sp_eig_clear_f32, Sp_eig_clear_c64) in
+   elementwise c k (step_words k) ~first:K.sp_eig_first ~last:K.sp_eig_count
+     ~count:(nb * n * n)
+     ~bytes:f.t ~links:Plan.read_links);
   let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
   let shared = K.sp_half * 4 in
   let wave = Int.min nb (resident c k shared * Plan.cores c.gpu) in
@@ -1708,13 +1714,12 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
     fits c k ~shared ~groups:wave
       (busy ~threads:K.sp_half ~bytes ~chain:links wave)
   in
-  let start = pass (n * n) ~ops:2 in
   let window = ms_window c ~n and aed = ms_aed c ~n in
   let position = ms_position c ~n ~vectors and row = ms_row c ~n ~vectors in
   let largest =
     List.fold_left Int.max window [ aed; 75 * position; 75 * row ]
   in
-  let room = most ~fits:(fun l -> fits (start + l)) max_links in
+  let room = most ~fits max_links in
   if room <= largest then raise Decline;
   let allowance =
     let share = c.lim.schur.allowance in
@@ -1755,7 +1760,7 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
     set l K.sp_eig_aed aed;
     set l K.sp_eig_pos position;
     set l K.sp_eig_row row;
-    eig_step c k l ~nb ~shared ~chain:(start + allowance) ~bytes
+    eig_step c k l ~nb ~shared ~chain:allowance ~bytes
   done
 
 (* w, and v where given, of the [nb] n x n matrices at [a]: one group a matrix,
