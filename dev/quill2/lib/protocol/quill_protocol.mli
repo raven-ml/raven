@@ -15,10 +15,11 @@
     {!Ready} reply, once it has opened the capture. The parent then sends
     requests, one at a time, and ends the session by closing the runner's input.
     Each request is answered by one reply; a {!Run} is answered by a {!Mark} for
-    each display tag the cell opened or closed, then {!Ran}. Everything after
-    the version line is marshalled values, which only a peer of the same version
-    can read, so the parent reads the line before any value and stops when it is
-    not its own.
+    each display tag the cell opened or closed and an {!Input} for each input it
+    read, in the order the cell made them, then {!Ran}. Everything after the
+    version line is marshalled values, which only a peer of the same version can
+    read, so the parent reads the line before any value and stops when it is not
+    its own.
 
     {b Capture.} While a cell runs, the runner appends what it writes on its
     standard output and error to the capture, so that the text keeps the order
@@ -115,6 +116,13 @@ val feed : cut -> string -> unit
 val shown : cut -> output list
 (** [shown c] is {!outputs} of the bytes and marks given to [c]. *)
 
+(** {2:inputs Inputs} *)
+
+type input = Quill2.Session.read
+(** The type for an input a cell read, as the cell's library records it. *)
+
+(** {2:requests Requests and replies} *)
+
 type ended = {
   error : string option;
       (** The report of the failure that ended the cell, as the toplevel prints
@@ -124,11 +132,13 @@ type ended = {
 (** The type for how a cell ended. *)
 
 type request =
-  | Run of { cell : cell; unstop : bool }
+  | Run of { cell : cell; unstop : bool; values : (string * string) list }
       (** Run a cell below the latest checkpoint, then keep a checkpoint after
           it. With [unstop], a Stop that reached the runner before the request
           is forgotten: the parent sends it after a Stop that arrived once the
-          previous cell had ended. *)
+          previous cell had ended. [values] are the values of inputs that
+          readers set, by label, as text; the cell reads every other input as
+          its default. A run of the file sends none. *)
   | Restore of { cell : int; cells : string list }
       (** Cell [cell] is the first that changed, was inserted or was deleted,
           and the notebook's cells are now [cells], by their source. Go back to
@@ -161,6 +171,9 @@ type reply =
   | Mark of mark
       (** A display tag of the running cell opened or closed. Sent before the
           cell writes any byte after the tag's place. *)
+  | Input of input
+      (** The running cell read an input for the first time. Sent before the
+          read returns. *)
   | Ran of ended  (** The requested cell ended. *)
   | Restored of { kept : int; moved : moved option }
       (** The runner went back to checkpoint [kept]: the parent runs the cells

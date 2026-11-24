@@ -90,14 +90,32 @@ type nav = { href : string; title : string }
     output is one a run stores. *)
 type mark =
   | Running  (** The cell is running: its outputs so far. *)
-  | Stale
-      (** The outputs came from other code than the cell's or the cells' above
-          it. *)
+  | Stale of string
+      (** The outputs came from other code or values than the cell's and the
+          cells' above it, as the string says when it is not empty. *)
   | Blocked of string
       (** A cell above failed, as the string says, so the cell has not run. *)
   | Off_file of string
       (** The outputs came from a state that a run of the file does not make, as
           the string says, such as a cell above that was stopped. *)
+
+(** The type for the controls of inputs. *)
+type control =
+  | Range of { min : string; max : string; step : string }
+      (** A slider between two numbers, by steps of [step], a number or [any].
+      *)
+  | Checkbox  (** A checkbox, checked when the value is [true]. *)
+  | Menu of string list  (** A menu of these choices, in this order. *)
+  | Field  (** A text field. *)
+
+type input = {
+  label : string;
+  control : control;
+  value : string;
+  note : string option;  (** Text shown beside the control. *)
+}
+(** The type for an input a cell read, which a live page shows as a control
+    holding [value]. *)
 
 type page = {
   title : string;  (** The title, as text, without a number. *)
@@ -127,18 +145,21 @@ type page = {
 val render :
   ?book:book ->
   ?marks:(int * mark) list ->
+  ?inputs:(int * input list) list ->
   link:(dest -> (string, string) result) ->
   Quill_doc.t ->
   (page, Quill_doc.error list) result
-(** [render ?book ?marks ~link t] is the page of [t]. [marks] gives the marks of
-    cells by their index; a marked cell's element has [data-mark] set to
-    [running], [stale], [blocked] or [off-file], and its outputs start with a
-    paragraph of class [mark] that says it. [link d] is the URL of [d.path],
-    percent-encoded, and the page appends [#] and [d.fragment] percent-encoded
-    again; [Error msg] is an error at the destination. A fragment alone, [#a],
-    must name an anchor of [t]; [book] checks those between its pages. The
-    index's page shows its lists as the table of contents, each ordered item
-    with its chapter's number.
+(** [render ?book ?marks ?inputs ~link t] is the page of [t]. [marks] gives the
+    marks of cells by their index; a marked cell's element has [data-mark] set
+    to [running], [stale], [blocked] or [off-file], and its outputs start with a
+    paragraph of class [mark] that says it. [inputs] gives the inputs of cells
+    by their index; each is a [<label>] of class [input] whose [data-input] is
+    the input's label, holding the label, the control and its note in a
+    [<small>], after the mark. [link d] is the URL of [d.path], percent-encoded,
+    and the page appends [#] and [d.fragment] percent-encoded again; [Error msg]
+    is an error at the destination. A fragment alone, [#a], must name an anchor
+    of [t]; [book] checks those between its pages. The index's page shows its
+    lists as the table of contents, each ordered item with its chapter's number.
 
     [t]'s stored outputs are shown as they are: a caller that refuses a stale
     notebook checks {!Quill_doc.stale}.

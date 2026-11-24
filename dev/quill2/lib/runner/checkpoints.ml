@@ -253,8 +253,8 @@ let create capture =
       t)
     (Globals.init ())
 
-let run t cell =
-  let ended, reads = Eval.cell t.capture cell in
+let run t ~values cell =
+  let ended, reads = Eval.cell t.capture ~values cell in
   take t ~reads;
   ended
 

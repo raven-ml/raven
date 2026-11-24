@@ -251,7 +251,8 @@ body {
 }
 
 /* A live page marks the outputs a run would not store, dims those that wait
-   for a run, and outlines the cell Shift-Enter runs from. */
+   for a run, shows the controls of inputs, and outlines the cell Shift-Enter
+   runs from. */
 
 .quill .mark {
   color: var(--muted);
@@ -269,6 +270,22 @@ body {
 
 .quill .cell:is([data-mark="stale"], [data-mark="blocked"]) .outputs > :not(.mark) {
   opacity: 0.55;
+}
+
+.quill .input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  font: 0.875rem/1.5 var(--sans);
+}
+
+.quill .input output {
+  font-family: var(--mono);
+}
+
+.quill .input small {
+  color: var(--muted);
 }
 
 .quill .cell.selected > :first-child {

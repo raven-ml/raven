@@ -6,10 +6,11 @@
 (** Global state that results depend on, which a checkpoint saves.
 
     {!save} takes and {!restore} puts back the toplevel's printers, the
-    observers and waits its directives installed ({!Hooks}), warnings and flags,
-    the names of weak type variables in answers, the standard formatters'
-    geometry, the default [Random] state, [Printexc]'s recording of backtraces
-    and the working directory.
+    observers and waits its directives installed ({!Hooks}), the labels of the
+    inputs declared ({!Quill2.Input}), warnings and flags, the names of weak
+    type variables in answers, the standard formatters' geometry, the default
+    [Random] state, [Printexc]'s recording of backtraces and the working
+    directory.
 
     Three parts have no inverse, so {!restore} cannot put them back: [Hashtbl]'s
     randomization, [Printexc]'s printers, and the domain-local slots that

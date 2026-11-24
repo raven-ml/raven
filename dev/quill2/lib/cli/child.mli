@@ -24,21 +24,29 @@ val spawn : exe:string -> dir:string -> (t, string) result
 val libraries : t -> string list
 (** [libraries t] is the findlib names of the libraries [t] offers. *)
 
+type shown = {
+  outputs : Quill_protocol.output list;
+  inputs : Quill_protocol.input list;  (** The inputs read, in order. *)
+}
+(** The type for what a cell showed. *)
+
 val run :
-  ?progress:(Quill_protocol.output list -> unit) ->
+  ?progress:(shown -> unit) ->
   unstop:bool ->
+  values:(string * string) list ->
   t ->
   Quill_protocol.cell ->
-  Quill_protocol.output list * (Quill_protocol.ended, string) result
-(** [run ~progress ~unstop t c] runs [c] in [t], below its latest checkpoint,
-    first forgetting a Stop that reached [t] before when [unstop], and is what
-    [c] showed and how it ended. [Error] says how the runner died, from a call
-    to [exit] in the cell to a crash in C code or {!abort}; the outputs are then
-    what [c] showed until it died.
+  shown * (Quill_protocol.ended, string) result
+(** [run ~progress ~unstop ~values t c] runs [c] in [t], below its latest
+    checkpoint, with the values of inputs [values], by label, first forgetting a
+    Stop that reached [t] before when [unstop], and is what [c] showed and how
+    it ended. [Error] says how the runner died, from a call to [exit] in the
+    cell to a crash in C code or {!abort}; what [c] showed is then what it
+    showed until it died.
 
     [progress] is given what [c] showed so far each time it changed, a tenth of
     a second apart at most often, while [c] runs: text as it reaches the
-    capture, displays as their tags open and close. *)
+    capture, displays as their tags open and close, inputs as they are read. *)
 
 val restore :
   t -> cell:int -> cells:string list -> (Quill_protocol.reply, string) result

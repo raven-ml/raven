@@ -152,6 +152,21 @@ let cells page =
   in
   go 0 []
 
+(* [outputs element] is [element] without the controls of inputs, which a live
+   page shows and a run never stores. *)
+let rec outputs element =
+  let control = "<label class=\"input\"" and close = "</label>\n" in
+  match find_from element 0 control with
+  | None -> element
+  | Some a -> (
+      match find_from element a close with
+      | None -> failf "a control does not end in %S" element
+      | Some b ->
+          let b = b + String.length close in
+          outputs
+            (String.sub element 0 a
+            ^ String.sub element b (String.length element - b)))
+
 let marked element =
   let head = String.sub element 0 (String.index element '\n') in
   Option.is_some (find_from head 0 "data-mark=")
@@ -176,6 +191,16 @@ let row ?(fields = fun _ -> []) name status raw = { name; raw; status; fields }
 let sandbox = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 let post_headers l = [ ("Origin", origin l); ("X-Quill-Token", l.token) ]
 let with_token l path = strf "%s?t=%s" path l.token
+
+(* [set l label value] sets the input [label] to [value], as its control
+   does. *)
+let set l label value =
+  let r =
+    exchange l.port
+      (request l ~headers:(post_headers l) ~body:value "POST"
+         ("/input?label=" ^ label))
+  in
+  equal ~msg:"the value is accepted" int 204 r.status
 
 let rows =
   [
@@ -238,6 +263,13 @@ let rows =
         request l ~headers:(post_headers l) ~body:"first" "POST" "/run");
     row "a run of a negative cell" 400 (fun l ->
         request l ~headers:(post_headers l) ~body:"-1" "POST" "/run");
+    row "a value of no input" 400 (fun l ->
+        request l ~headers:(post_headers l) ~body:"0.5" "POST" "/input");
+    row "a value of an input"
+      ~fields:(fun _ -> [ ("content-security-policy", sandbox) ])
+      204
+      (fun l ->
+        request l ~headers:(post_headers l) ~body:"0.5" "POST" "/input?label=lr");
     row "the script, which is public"
       ~fields:(fun _ ->
         [
@@ -816,6 +848,10 @@ let sources =
     "let f a = let b = 1 in a";
   ]
 
+(* A cell that reads an input. *)
+let reading =
+  "let () = x := !x + Quill2.Input.int ~min:0 ~max:9 ~default:1 \"n\""
+
 (* A notebook as its cells, each with the paragraphs of prose above it, after a
    first cell that binds [x]. *)
 type model = (int * string) list
@@ -829,16 +865,33 @@ let of_model (m : model) =
   "# Notebook\n\n" ^ cell "let x = ref 0" ^ "\n"
   ^ String.concat "\n" (List.map (fun (n, c) -> prose n ^ fence c) m)
 
-type action = Run of int | Edit of int * string | Prose of int | Fresh
+type action =
+  | Run of int
+  | Edit of int * string
+  | Prose of int
+  | Fresh
+  | Set of string
 
 let pp_action ppf = function
   | Run i -> Format.fprintf ppf "run from %d" i
   | Edit (i, s) -> Format.fprintf ppf "edit %d to %S" i s
   | Prose i -> Format.fprintf ppf "add prose above %d" i
   | Fresh -> Format.fprintf ppf "run fresh"
+  | Set v -> Format.fprintf ppf "set n to %s" v
 
 let cell_count = 4
-let source = Gen.of_list ~pp:Format.pp_print_string sources
+
+(* Cells that read an input and cells that break are drawn often enough that a
+   value set reaches a reader, and a run blocks the cells below a break. *)
+let source =
+  Gen.with_pp Format.pp_print_string
+    (Gen.frequency
+       [
+         (3, Gen.of_list sources);
+         (2, Gen.constant reading);
+         (1, Gen.constant breaking);
+       ])
+
 let index = Gen.int_range 0 (cell_count - 1)
 
 let action =
@@ -849,6 +902,10 @@ let action =
          (3, Gen.map (fun (i, s) -> Edit (i, s)) (Gen.pair index source));
          (2, Gen.map (fun i -> Prose i) index);
          (1, Gen.constant Fresh);
+         ( 3,
+           Gen.map
+             (fun v -> Set v)
+             (Gen.frequency [ (3, Gen.constant "5"); (1, Gen.constant "1") ]) );
        ])
 
 let case =
@@ -874,10 +931,18 @@ let act l m = function
       m
   | Edit (i, s) -> save l (update m i (fun (n, _) -> (n, s)))
   | Prose i -> save l (update m i (fun (n, c) -> (n + 1, c)))
+  | Set v ->
+      set l "n" v;
+      settle l;
+      m
 
 let unmarked_is_fresh =
   prop "An unmarked output is a fresh run's" ~count:25 case
   @@ fun (start, actions) ->
+  (* A notebook that reads an input runs, then sets it, last. *)
+  let actions =
+    if List.mem reading start then actions @ [ Run 0; Set "5" ] else actions
+  in
   let start = List.map (fun c -> (0, c)) start in
   let dir = temp_dir () in
   let final, live =
@@ -896,6 +961,8 @@ let unmarked_is_fresh =
   in
   let fresh = stored dir (of_model above) in
   cover "a cell is marked" (List.exists marked live);
+  cover "a set reached a cell that read it"
+    (List.exists (fun c -> Option.is_some (find_from c 0 "n = 5 here")) live);
   cover "a cell that ran is unmarked"
     (List.exists
        (fun c -> (not (marked c)) && Option.is_some (find_from c 0 "<samp>"))
@@ -903,7 +970,8 @@ let unmarked_is_fresh =
   let compared = List.filteri (fun i _ -> i < List.length fresh) live in
   List.iteri
     (fun i (live, fresh) ->
-      if not (marked live) then equal ~msg:(strf "cell %d" i) string fresh live)
+      if not (marked live) then
+        equal ~msg:(strf "cell %d" i) string fresh (outputs live))
     (List.combine compared fresh);
   match breaks with
   | None -> ()
@@ -919,6 +987,221 @@ let unmarked_is_fresh =
           if failed then contains ~msg ~sub:"data-mark=\"blocked\"" c
           else equal ~msg bool true (marked c))
         below
+
+(* Inputs *)
+
+let lr = "let lr = Quill2.Input.float ~min:0. ~max:1. ~default:0.001 \"lr\""
+
+(* A cell that counts its runs in the file [runs]. *)
+let counting =
+  "let () = Out_channel.with_open_gen [ Open_append; Open_creat ] 0o644 \
+   \"runs\" (fun oc -> output_char oc 'x')"
+
+let off_file = "data-mark=\"off-file\""
+
+(* quill run gives every input its default, whatever the page set. *)
+let run_defaults =
+  test "quill run stores what defaults compute, and no input" @@ fun () ->
+  let dir = temp_dir () in
+  let source = notebook [ lr; "let y = lr *. 2." ] in
+  with_live ~dir source (fun l ->
+      posted l "/run" "0";
+      settle l;
+      set l "lr" "0.5";
+      settle l);
+  ignore (stored dir source);
+  let file = read (Filename.concat dir "nb.md") in
+  contains ~sub:"val lr : float = 0.001" file;
+  contains ~sub:"val y : float = 0.002" file;
+  not_contains ~sub:"quill.input" file;
+  not_contains ~sub:"0.5" file
+
+(* A value set runs from the first cell that read its input, keeps the cells
+   above, and marks the outputs it reaches off the file, naming the input; its
+   default clears the marks. *)
+let input_runs =
+  test "A value set runs from the first cell that read it" @@ fun () ->
+  let dir = temp_dir () in
+  with_live ~dir (notebook [ counting; lr; "let y = lr *. 2." ]) @@ fun l ->
+  posted l "/run" "0";
+  settle l;
+  set l "lr" "0.5";
+  settle l;
+  equal ~msg:"runs of the cell above" string "x"
+    (read (Filename.concat dir "runs"));
+  (match cells (page l) with
+  | [ above; read; below ] ->
+      equal ~msg:"the cell above is marked" bool false (marked above);
+      contains ~sub:"val lr : float = 0.5" read;
+      contains ~sub:"val y : float = 1." below;
+      List.iter
+        (fun c ->
+          contains ~sub:off_file c;
+          contains ~sub:"lr = 0.5 here; the file has 0.001" c)
+        [ read; below ]
+  | cs -> failf "the page has %d cells" (List.length cs));
+  set l "lr" "0.001";
+  settle l;
+  equal ~msg:"runs of the cell above" string "x"
+    (read (Filename.concat dir "runs"));
+  match cells (page l) with
+  | [ _; read; below ] ->
+      equal ~msg:"marked" (list bool) [ false; false ]
+        (List.map marked [ read; below ]);
+      contains ~sub:"val y : float = 0.002" below
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+(* Values belong to the session: an edit and Run fresh read them. *)
+let input_kept =
+  test "A value set outlives an edit and Run fresh" @@ fun () ->
+  let dir = temp_dir () in
+  with_live ~dir (notebook [ lr; "let y = lr *. 2." ]) @@ fun l ->
+  posted l "/run" "0";
+  settle l;
+  set l "lr" "0.5";
+  settle l;
+  write (Filename.concat dir "nb.md") (notebook [ lr; "let y = lr *. 3." ]);
+  settle l;
+  (match cells (page l) with
+  | [ _; below ] ->
+      contains ~sub:"val y : float = 1.5" below;
+      contains ~sub:off_file below
+  | cs -> failf "the page has %d cells" (List.length cs));
+  posted l "/fresh" "";
+  settle l;
+  match cells (page l) with
+  | [ read; below ] ->
+      contains ~sub:"val lr : float = 0.5" read;
+      contains ~sub:"val y : float = 1.5" below
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+(* The page shows a control for each input a cell read, and a value posted from
+   it runs the notebook. *)
+let input_control =
+  test "The page shows a control, a value set runs, and a value refused says so"
+  @@ fun () ->
+  with_live (notebook [ lr ]) @@ fun l ->
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  posted l "/run" "0";
+  let _, ran = until e (printed "val lr : float = 0.001") in
+  contains ~sub:"data-input=\"lr\"" ran;
+  contains ~sub:"type=\"range\"" ran;
+  contains ~sub:"value=\"0.001\"" ran;
+  set l "lr" "0.25";
+  let _, again = until e (printed "val lr : float = 0.25") in
+  contains ~sub:"value=\"0.25\"" again;
+  set l "lr" "1.5";
+  let _, refused = until e (printed "val lr : float = 0.001") in
+  contains ~sub:"value=\"1.5\"" refused;
+  contains ~sub:"1.5 is outside 0..1; using the default" refused;
+  settle l
+
+(* A cell whose runner dies after a read still shows the read, its control and
+   its mark. *)
+let input_died =
+  test "A cell that exits after reading an input shows the read" @@ fun () ->
+  let source =
+    "let () = Printf.printf \"lr=%g\\n%!\" (Quill2.Input.float ~min:0. ~max:1. \
+     ~default:0.001 \"lr\"); exit 0"
+  in
+  with_live (notebook [ source ]) @@ fun l ->
+  set l "lr" "0.5";
+  posted l "/run" "0";
+  settle l;
+  match cells (page l) with
+  | [ c ] ->
+      contains ~sub:"lr=0.5" c;
+      contains ~sub:"data-input=\"lr\"" c;
+      contains ~sub:"lr = 0.5 here; the file has 0.001" c
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+(* A cell that read an input before a value was set, and that no run read again,
+   says so, and its control shows the value set. *)
+let input_stopped =
+  test "A cell stopped after a value was set for what it read says so"
+  @@ fun () ->
+  let source =
+    lr
+    ^ "\n\
+       let () = print_string \"before\\n\"; flush stdout; while true do () done"
+  in
+  with_live (notebook [ source ]) @@ fun l ->
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  posted l "/run" "0";
+  ignore (until e (printed "before\n</samp>"));
+  set l "lr" "0.5";
+  posted l "/stop" "";
+  settle l;
+  match cells (page l) with
+  | [ c ] ->
+      contains ~sub:"data-mark=\"stale\"" c;
+      contains ~sub:"lr was set to 0.5" c;
+      contains ~sub:"value=\"0.5\"" c
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+(* An edit below a reader that a Stop left stale runs from the reader. The
+   reader spins on its first run only. *)
+let input_edit_below =
+  test "An edit below a stale reader runs from the reader" @@ fun () ->
+  let reader =
+    lr
+    ^ "\n\
+       let () = print_string \"before\\n\"; flush stdout; if not \
+       (Sys.file_exists \"ran\") then (close_out (open_out \"ran\"); while \
+       true do () done)"
+  in
+  with_live (notebook [ reader; "let y = 1"; "let z = lr *. 2." ]) @@ fun l ->
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  posted l "/run" "0";
+  ignore (until e (printed "before\n</samp>"));
+  set l "lr" "0.5";
+  posted l "/stop" "";
+  settle l;
+  write
+    (Filename.concat l.dir "nb.md")
+    (notebook [ reader; "let y = 1"; "let z = lr *. 3." ]);
+  settle l;
+  match cells (page l) with
+  | [ read; _; below ] ->
+      contains ~sub:"val lr : float = 0.5" read;
+      contains ~sub:"val z : float = 1.5" below;
+      not_contains ~sub:"data-mark=\"stale\"" below
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+(* A value set while its reader runs, before the read, runs the reader again
+   once it ends. The cell blocks on [gate] its first time only. *)
+let input_during =
+  test "A value set while its reader runs, before it read, runs it again"
+  @@ fun () ->
+  let gate = Filename.concat (temp_dir ()) "gate" in
+  Unix.mkfifo gate 0o600;
+  let source =
+    strf
+      "let () = print_string \"before\\n\"; flush stdout; if Sys.file_exists \
+       %S then (ignore (input_line (open_in %S)); Sys.remove %S)\n\
+       %s"
+      gate gate gate lr
+  in
+  with_live (notebook [ source ]) @@ fun l ->
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  posted l "/run" "0";
+  ignore (until e (printed "<samp>before"));
+  set l "lr" "0.5";
+  open_gate gate;
+  settle l;
+  match cells (page l) with
+  | [ c ] ->
+      contains ~sub:"val lr : float = 0.5" c;
+      contains ~sub:"lr = 0.5 here; the file has 0.001" c
+  | cs -> failf "the page has %d cells" (List.length cs)
 
 (* A cell that counts its runs in the file [runs], and warns. *)
 let counted =
@@ -964,4 +1247,15 @@ let () =
          group "Streaming" [ streaming; replacing ];
          group "Stopping" [ stopping; stop_before; stop_late; second_stop ];
          group "Runs" [ fresh_is_run; blocked; prose_above; unmarked_is_fresh ];
+         group "Inputs"
+           [
+             run_defaults;
+             input_runs;
+             input_kept;
+             input_control;
+             input_died;
+             input_stopped;
+             input_edit_below;
+             input_during;
+           ];
        ])

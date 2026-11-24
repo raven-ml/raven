@@ -6,12 +6,13 @@
 (** Runners: the programs that run a notebook's cells.
 
     A runner is a bytecode executable that links the OCaml toplevel, this
-    library and the libraries its cells may use. quill starts a fresh one for
-    each run, in the notebook's directory with an empty standard input, and
-    sends it the cells one by one over the wire of {!Quill_protocol}. Cells type
-    against interfaces embedded in the runner, which its build generates with
-    {!interfaces}, so a cell sees exactly the code linked with it. Killing the
-    runner frees everything the cells made.
+    library and the libraries its cells may use, [quill2] among them
+    ({!Quill2}). quill starts a fresh one for each run, in the notebook's
+    directory with an empty standard input, and sends it the cells one by one
+    over the wire of {!Quill_protocol}, each with the values of the inputs a
+    reader set ({!Quill2.Input}). Cells type against interfaces embedded in the
+    runner, which its build generates with {!interfaces}, so a cell sees exactly
+    the code linked with it. Killing the runner frees everything the cells made.
 
     A runner's program calls {!init}, then {!serve}. A library [LIB.top] linked
     into it installs its toplevel printers, observers and waits while it
@@ -138,12 +139,13 @@ val interfaces :
   (string, string) result
 (** [interfaces ?tops ~exe ~object_file ~root ()] is the text of the module
     whose value [v] a runner passes to {!init}. [exe] is a bytecode executable
-    linked with [-linkall] against exactly the libraries the runner offers.
-    [object_file] is the object file the compiler wrote, beside its [.cmt], for
-    a module compiled against those libraries and the [LIB.top] libraries the
-    runner links, and [root] the directory the relative directories of that
-    [.cmt]'s load path start from: the root of the dune workspace that builds
-    it.
+    linked with [-linkall] against exactly the libraries the runner offers, and
+    against [quill2], which every runner offers: [Error] says when [exe] does
+    not link it. [object_file] is the object file the compiler wrote, beside its
+    [.cmt], for a module compiled against those libraries and the [LIB.top]
+    libraries the runner links, and [root] the directory the relative
+    directories of that [.cmt]'s load path start from: the root of the dune
+    workspace that builds it.
 
     [tops] is [(full, runner)], two bytecode executables linked with [-linkall]:
     [full] against the offered libraries and the [LIB.top] libraries, [runner]

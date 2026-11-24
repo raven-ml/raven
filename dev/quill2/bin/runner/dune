@@ -10,12 +10,12 @@
  (modules env)
  (modes byte)
  (link_flags (:standard -linkall))
- (libraries nx))
+ (libraries quill2 nx))
 
 (library
  (name nx_runner_libs)
  (modules nx_runner_libs)
- (libraries nx nx.top))
+ (libraries quill2 nx nx.top))
 
 (executable
  (name full)

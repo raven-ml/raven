@@ -26,7 +26,9 @@
     from a run, and a file the notebook shows when it is a regular file under
     the notebook's directory, links resolved. The server serves no other file.
     [POST /run], whose body is a cell's index from 0, runs from that cell;
-    [POST /stop] stops; [POST /fresh] runs every cell in a new runner.
+    [POST /input?label=L], whose body is a value as text, sets the input [L]
+    ({!Session.set}); [POST /stop] stops; [POST /fresh] runs every cell in a new
+    runner.
 
     Every response carries [Referrer-Policy: no-referrer],
     [X-Content-Type-Options: nosniff] and [Cache-Control: no-store]. The page

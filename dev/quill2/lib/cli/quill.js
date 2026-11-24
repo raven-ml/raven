@@ -1,5 +1,6 @@
 // The live page. The server renders every cell; this script swaps what the
-// server streams into the page, and sends Shift-Enter, Stop and Run fresh.
+// server streams into the page, and sends Shift-Enter, inputs' values, Stop
+// and Run fresh.
 
 "use strict";
 
@@ -66,6 +67,26 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || !event.shiftKey || selected === null) return;
   event.preventDefault();
   post("/run", selected);
+});
+
+// Inputs. A control sends its value once it is set: a slider when it is
+// let go, and shows its value while it moves.
+
+function inputOf(event) {
+  return event.target.closest("main [data-input]");
+}
+
+document.addEventListener("input", (event) => {
+  const output = inputOf(event)?.querySelector("output");
+  if (output) output.textContent = event.target.value;
+});
+
+document.addEventListener("change", (event) => {
+  const input = inputOf(event);
+  if (!input) return;
+  const t = event.target;
+  const value = t.type === "checkbox" ? String(t.checked) : t.value;
+  post("/input?label=" + encodeURIComponent(input.dataset.input), value);
 });
 
 // What the server streams.

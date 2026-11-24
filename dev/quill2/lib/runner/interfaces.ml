@@ -83,6 +83,9 @@ let embedded ?tops exe =
       in
       (offered, List.filter added (imports full))
 
+(* The unit of the library notebook code calls, which every runner offers. *)
+let notebook_unit = "Quill2"
+
 let generate ?tops ~exe ~object_file ~root () =
   let dirs = load_path ~object_file ~root in
   let own = Filename.dirname object_file in
@@ -98,6 +101,12 @@ let generate ?tops ~exe ~object_file ~root () =
   let offered, added = embedded ?tops exe in
   let* offered = found offered in
   let* added = found added in
+  let* () =
+    if List.mem_assoc notebook_unit offered then Ok ()
+    else
+      Error
+        (Printf.sprintf "%s does not link quill2, which every runner offers" exe)
+  in
   let embedded =
     {
       units = offered @ added;

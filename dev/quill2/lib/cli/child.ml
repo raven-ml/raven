@@ -169,7 +169,7 @@ let ready ~exe t =
           | None -> ended ()
           | Some (Ready (Ok libraries)) -> Ok { t with libraries }
           | Some (Ready (Error e)) -> fail ("cannot run cells: " ^ e)
-          | Some (Mark _ | Ran _ | Restored _ | Replace _ | Forgot) ->
+          | Some (Mark _ | Input _ | Ran _ | Restored _ | Replace _ | Forgot) ->
               fail "answered before it was ready"))
 
 (* The capture is a file quill creates, so that it reads what a cell writes as
@@ -242,12 +242,18 @@ let send t request =
   | () -> true
   | exception Sys_error _ -> false
 
+type shown = {
+  outputs : Quill_protocol.output list;
+  inputs : Quill_protocol.input list;
+}
+
 (* Each round reads the capture's size before the replies, so every mark at an
    offset below that size was sent before the replies were read, and is among
    them: a cut at that size never shows a display's text as plain text. *)
-let run ?progress ~unstop t cell =
+let run ?progress ~unstop ~values t cell =
   Unix.ftruncate t.capture 0;
-  let sent = send t (Run { cell; unstop }) in
+  let sent = send t (Run { cell; unstop; values }) in
+  let inputs = ref [] in
   let cut = Quill_protocol.cut () in
   let fed = ref 0 and grew = ref true in
   let feed size =
@@ -257,7 +263,7 @@ let run ?progress ~unstop t cell =
   in
   let outputs size =
     feed size;
-    Quill_protocol.shown cut
+    { outputs = Quill_protocol.shown cut; inputs = List.rev !inputs }
   in
   let rec decoded () =
     match take t with
@@ -266,10 +272,14 @@ let run ?progress ~unstop t cell =
         grew := true;
         decoded ()
     | Some (Ran ended) -> `Ran ended
+    | Some (Input i) ->
+        inputs := i :: !inputs;
+        grew := true;
+        decoded ()
     | Some (Ready _ | Restored _ | Replace _ | Forgot) -> `Out_of_turn
     | None -> `More
   in
-  let shown = ref [] in
+  let shown = ref { outputs = []; inputs = [] } in
   let rec loop () =
     let size = capture_size t in
     let open_ = sent && receive t ~timeout:0. in
@@ -287,7 +297,7 @@ let run ?progress ~unstop t cell =
             feed size;
             if !grew then begin
               grew := false;
-              let now = Quill_protocol.shown cut in
+              let now = outputs size in
               if now <> !shown then begin
                 shown := now;
                 f now
@@ -302,6 +312,6 @@ let restore t ~cell ~cells =
   let sent = send t (Restore { cell; cells }) in
   match if sent then next t take else None with
   | Some ((Restored _ | Replace _) as reply) -> Ok reply
-  | Some (Ready _ | Mark _ | Ran _ | Forgot) ->
+  | Some (Ready _ | Mark _ | Input _ | Ran _ | Forgot) ->
       Error "the runner answered out of turn"
   | None -> Error ("the runner " ^ died t)

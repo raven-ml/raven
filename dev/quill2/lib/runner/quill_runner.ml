@@ -77,11 +77,12 @@ let capture file replies : (Eval.capture, string) result =
       in
       let length () = (Unix.fstat fd).st_size in
       let mark m = Quill_protocol.write_reply replies (Mark m) in
+      let input i = Quill_protocol.write_reply replies (Input i) in
       let stop () =
         Unix.dup2 ~cloexec:false saved_out Unix.stdout;
         Unix.dup2 ~cloexec:false saved_err Unix.stderr
       in
-      Ok { start; length; mark; stop }
+      Ok { start; length; mark; input; stop }
 
 let ( let* ) = Result.bind
 let exit_usage = 2
@@ -121,9 +122,9 @@ let serve () =
       | Error _ -> exit exit_not_ready
       | Ok cells ->
           let reply : Quill_protocol.request -> Quill_protocol.reply = function
-            | Run { cell; unstop } ->
+            | Run { cell; unstop; values } ->
                 if unstop then Eval.unstop ();
-                Ran (Checkpoints.run cells cell)
+                Ran (Checkpoints.run cells ~values cell)
             | Restore { cell; cells = sources } ->
                 Checkpoints.restore cells ~cell ~cells:sources
             | Forget k ->

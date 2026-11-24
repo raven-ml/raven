@@ -26,6 +26,7 @@ type capture = {
   mark : Quill_protocol.mark -> unit;
       (** [mark m] sends [m] to quill, before the cell writes any byte after it.
       *)
+  input : Quill_protocol.input -> unit;  (** [input i] sends [i] to quill. *)
   stop : unit -> unit;  (** [stop ()] restores standard output and error. *)
 }
 (** The type for capturing a cell's output. *)
@@ -51,17 +52,24 @@ val unstop : unit -> unit
     cell's [Ran] is sent: a later SIGINT is for the cell the parent asks for
     next. *)
 
-val cell : capture -> Quill_protocol.cell -> Quill_protocol.ended * Ident.t list
-(** [cell capture c] runs the phrases of [c], then each wait, and is how it
-    ended and the names it read ({!Reads}). Each display tag it opens or closes
-    on the standard formatters is a {!Quill_protocol.mark} given to
-    [capture.mark]. A wait that raises is called again until it returns, or
-    until Stop has reached the cell, and each exception it raised fails the
-    cell: its report follows that of the phrase that failed, if one did, and
-    those of the earlier waits. Locations name the cell, as
-    {!Quill_protocol.cell.name} gives it, and count its lines from 1, so that
-    what a cell shows does not change when text above it moves; a [.fails]
-    cell's name the toplevel's input ([Line 1] is the cell's first line).
+val cell :
+  capture ->
+  values:(string * string) list ->
+  Quill_protocol.cell ->
+  Quill_protocol.ended * Ident.t list
+(** [cell capture ~values c] runs the phrases of [c], then each wait, and is how
+    it ended and the names it read ({!Reads}). Each display tag it opens or
+    closes on the standard formatters is a {!Quill_protocol.mark} given to
+    [capture.mark]. [values] are the values of inputs, by label
+    ({!Quill2.Session.set}); the first read of each input, in the cell's phrases
+    or its waits, goes to [capture.input] before the read returns. A wait that
+    raises is called again until it returns, or until Stop has reached the cell,
+    and each exception it raised fails the cell: its report follows that of the
+    phrase that failed, if one did, and those of the earlier waits. Locations
+    name the cell, as {!Quill_protocol.cell.name} gives it, and count its lines
+    from 1, so that what a cell shows does not change when text above it moves;
+    a [.fails] cell's name the toplevel's input ([Line 1] is the cell's first
+    line).
 
     A SIGINT while the cell runs stops it: [Sys.Break] is raised while a
     phrase's code runs, and elsewhere the cell stops before its next phrase. A

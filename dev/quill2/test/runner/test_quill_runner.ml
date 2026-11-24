@@ -35,9 +35,8 @@ let environment ~observers =
   |> List.cons ("QUILL_TEST_OBSERVERS=" ^ if observers then "1" else "0")
   |> Array.of_list
 
-(* [launch exe ~observers] starts the runner [exe] and is it, with what it
-   answered once ready. *)
-let launch exe ~observers =
+(* [start exe ~observers] starts the runner [exe], whose answers are unread. *)
+let start exe ~observers =
   let request_out, request_in = Unix.pipe ~cloexec:true () in
   let reply_out, reply_in = Unix.pipe ~cloexec:true () in
   let capture = Filename.temp_file "quill-test" ".out" in
@@ -48,20 +47,12 @@ let launch exe ~observers =
   in
   Unix.close request_out;
   Unix.close reply_in;
-  let r =
-    {
-      pid;
-      requests = Unix.out_channel_of_descr request_in;
-      replies = Unix.in_channel_of_descr reply_out;
-      capture;
-    }
-  in
-  (match P.read_version r.replies with
-  | Ok () -> ()
-  | Error e -> failf "the runner %s" e);
-  match P.read_reply r.replies with
-  | Ready ready -> (r, ready)
-  | _ -> failf "the runner answered before it was ready"
+  {
+    pid;
+    requests = Unix.out_channel_of_descr request_in;
+    replies = Unix.in_channel_of_descr reply_out;
+    capture;
+  }
 
 let close r =
   close_out_noerr r.requests;
@@ -69,6 +60,43 @@ let close r =
   (try Unix.kill r.pid Sys.sigkill with Unix.Unix_error _ -> ());
   ignore (Unix.waitpid [] r.pid);
   Sys.remove r.capture
+
+(* A runner's start takes most of a test's time. A spare runner of each
+   executable and observer setting starts while the one taken works, so that
+   tests wait for no start; a spare has done nothing, as one started on demand
+   has not. *)
+let spares : ((string * bool) * runner) list ref = ref []
+
+(* The spares close as the process that started them ends, which removes their
+   captures. *)
+let closing = ref false
+
+let close_spares () =
+  List.iter (fun (_, r) -> close r) !spares;
+  spares := []
+
+(* [launch exe ~observers] is a runner of [exe] that has done nothing, with what
+   it answered once ready. *)
+let launch exe ~observers =
+  let key = (exe, observers) in
+  if not !closing then begin
+    closing := true;
+    at_exit close_spares
+  end;
+  let r =
+    match List.assoc_opt key !spares with
+    | Some r ->
+        spares := List.remove_assoc key !spares;
+        r
+    | None -> start exe ~observers
+  in
+  spares := (key, start exe ~observers) :: !spares;
+  (match P.read_version r.replies with
+  | Ok () -> ()
+  | Error e -> failf "the runner %s" e);
+  match P.read_reply r.replies with
+  | Ready ready -> (r, ready)
+  | _ -> failf "the runner answered before it was ready"
 
 let spawn ?(exe = box) ~observers () =
   match launch exe ~observers with
@@ -118,17 +146,37 @@ let output = function
   | P.Text s -> s
   | Display { mime; data; _ } -> Printf.sprintf "[%s %s]" mime data
 
+let pp_control ppf = function
+  | Quill2.Session.Float { min; max; step } ->
+      Format.fprintf ppf "float %g %g%a" min max
+        (Format.pp_print_option (fun ppf -> Format.fprintf ppf " by %g"))
+        step
+  | Int { min; max } -> Format.fprintf ppf "int %d %d" min max
+  | Bool -> Format.fprintf ppf "bool"
+  | Choice cs -> Format.fprintf ppf "choice %s" (String.concat "|" cs)
+  | Text -> Format.fprintf ppf "text"
+
+let read (i : P.input) =
+  Format.asprintf "[read %s = %S, default %S, %a%a]" i.label i.value i.default
+    pp_control i.control
+    (Format.pp_print_option (fun ppf -> Format.fprintf ppf ", refused %S"))
+    i.refused
+
 (* What a cell did, as quill assembles it from the capture, the marks and how
    the cell ended. *)
 type outcome = {
   outputs : P.output list;
+  inputs : P.input list;
   error : string option;
   stopped : bool;
 }
 
+(* The inputs a cell read follow its text. *)
 let view (o : outcome) =
   {
-    text = String.concat "" (List.map output o.outputs);
+    text =
+      String.concat "" (List.map output o.outputs)
+      ^ String.concat "" (List.map read o.inputs);
     error = Option.map unweak o.error;
     stopped = o.stopped;
   }
@@ -141,59 +189,78 @@ let pp_view ppf v =
 
 let views = list (Testable.make ~pp:pp_view ~equal:( = ))
 
-(* [ended r] reads the marks of the running cell, then how it ended. *)
+(* [ended r] reads the marks and inputs of the running cell, then how it
+   ended. *)
 let ended r =
-  let rec marks acc =
+  let rec marks acc inputs =
     match reply r with
-    | P.Mark m -> marks (m :: acc)
+    | P.Mark m -> marks (m :: acc) inputs
+    | Input i -> marks acc (i :: inputs)
     | Ran { error; stopped } ->
         let text = In_channel.with_open_bin r.capture In_channel.input_all in
-        { outputs = P.outputs text (List.rev acc); error; stopped }
-    | _ -> failf "the runner did not answer Run with marks and Ran"
+        {
+          outputs = P.outputs text (List.rev acc);
+          inputs = List.rev inputs;
+          error;
+          stopped;
+        }
+    | _ -> failf "the runner did not answer Run with marks, inputs and Ran"
   in
-  marks []
+  marks [] []
 
-let start_cell ?(unstop = false) r c =
+let start_cell ?(unstop = false) ?(values = []) r c =
   Out_channel.with_open_bin r.capture ignore;
-  send r (Run { cell = c; unstop })
+  send r (Run { cell = c; unstop; values })
 
-let run_cell r source =
-  start_cell r (cell source);
+let run_cell ?values r source =
+  start_cell ?values r (cell source);
   ended r
 
-let run_all r cells = List.map (fun s -> view (run_cell r s)) cells
+let run_all ?values r cells =
+  List.map (fun s -> view (run_cell ?values r s)) cells
 
 let with_runner ?exe ?(observers = true) f =
   let r = spawn ?exe ~observers () in
   Fun.protect ~finally:(fun () -> close r) (fun () -> f r)
 
-let fresh ?exe cells = with_runner ?exe (fun r -> run_all r cells)
+let fresh ?exe ?values cells =
+  with_runner ?exe (fun r -> run_all ?values r cells)
 
 (* Sessions *)
 
 (* A session drives a runner as the page does: after a change it restores, runs
-   the cells from the checkpoint it kept, and replaces the runner when told
-   to. *)
+   the cells from the checkpoint it kept, and replaces the runner when told to.
+   It keeps the values set for inputs, and a value set runs from the first cell
+   that read its input. *)
 type session = {
   mutable runner : runner;
   exe : string;
   observers : bool;
   mutable cells : string list;
+  mutable values : (string * string) list;
   mutable views : view list; (* Of the cells the runner ran last. *)
+  mutable read : P.input list list; (* By those cells. *)
 }
 
 let take n l = List.filteri (fun i _ -> i < n) l
 let drop n l = List.filteri (fun i _ -> i >= n) l
 
 let run_from s kept =
-  let ran =
-    List.map (fun c -> view (run_cell s.runner c)) (drop kept s.cells)
-  in
-  s.views <- take kept s.views @ ran
+  let ran = List.map (run_cell ~values:s.values s.runner) (drop kept s.cells) in
+  s.views <- take kept s.views @ List.map view ran;
+  s.read <- take kept s.read @ List.map (fun o -> o.inputs) ran
 
 let with_session ?(exe = box) ?(observers = true) cells f =
   let s =
-    { runner = spawn ~exe ~observers (); exe; observers; cells; views = [] }
+    {
+      runner = spawn ~exe ~observers ();
+      exe;
+      observers;
+      cells;
+      values = [];
+      views = [];
+      read = [];
+    }
   in
   Fun.protect
     ~finally:(fun () -> close s.runner)
@@ -206,8 +273,10 @@ type step =
   | Insert of int * string
   | Delete of int
   | Forget of int
+  | Set of string * string
 
-(* [change s step] is the runner's reply to [step]. *)
+(* [change s step] is the runner's reply to [step], if [step] asks it anything:
+   a value set for an input no cell read asks nothing. *)
 let change s step =
   let restore cell cells =
     s.cells <- cells;
@@ -219,7 +288,7 @@ let change s step =
         s.runner <- spawn ~exe:s.exe ~observers:s.observers ();
         run_from s 0
     | _ -> failf "the runner did not answer Restore");
-    reply
+    Some reply
   in
   let at k f = List.concat (List.mapi (fun i c -> f (i + 1 = k) c) s.cells) in
   match step with
@@ -230,7 +299,13 @@ let change s step =
         (if k > List.length s.cells then s.cells @ [ source ]
          else at k (fun here c -> if here then [ source; c ] else [ c ]))
   | Delete k -> restore k (at k (fun here c -> if here then [] else [ c ]))
-  | Forget k -> ask s.runner (Forget k)
+  | Forget k -> Some (ask s.runner (Forget k))
+  | Set (label, value) -> (
+      s.values <- (label, value) :: List.remove_assoc label s.values;
+      let reads = List.exists (fun (i : P.input) -> i.label = label) in
+      match List.find_index reads s.read with
+      | None -> None
+      | Some i -> restore (i + 1) s.cells)
 
 let describe = function
   | P.Restored { kept; moved } ->
@@ -250,27 +325,83 @@ let describe = function
       Printf.sprintf "kept %d%s" kept why
   | Replace why -> "replace: " ^ why
   | Forgot -> "forgot"
-  | Ready _ | Mark _ | Ran _ -> "out of turn"
+  | Ready _ | Mark _ | Input _ | Ran _ -> "out of turn"
 
 let pp_step ppf = function
   | Edit (k, s) -> Format.fprintf ppf "edit %d: %S" k s
   | Insert (k, s) -> Format.fprintf ppf "insert %d: %S" k s
   | Delete k -> Format.fprintf ppf "delete %d" k
   | Forget k -> Format.fprintf ppf "forget above %d" k
+  | Set (label, v) -> Format.fprintf ppf "set %s to %S" label v
 
-(* Law 1: after each change, every cell's output is a fresh run's. The replies
-   are the runner's to the changes. *)
-let fresh_after ?exe ?observers cells steps =
-  with_session ?exe ?observers cells (fun s ->
-      equal ~msg:"the first run" views (fresh ?exe s.cells) s.views;
-      List.map
-        (fun step ->
-          let reply = change s step in
-          equal
-            ~msg:(Format.asprintf "after %a, %s" pp_step step (describe reply))
-            views (fresh ?exe s.cells) s.views;
-          reply)
-        steps)
+(* [observers cells steps] are the observer settings a notebook runs under: with
+   observers and, when it names the box or installs an observer, without. The
+   runner without observers lacks only the box's, so a notebook that does
+   neither runs the same in both. *)
+let observers cells steps =
+  let sources =
+    cells
+    @ List.filter_map
+        (function Edit (_, s) | Insert (_, s) -> Some s | _ -> None)
+        steps
+  in
+  let has sub s =
+    let n = String.length sub in
+    let rec at i =
+      i + n <= String.length s && (String.sub s i n = sub || at (i + 1))
+    in
+    at 0
+  in
+  let observes s = has "Quill_test_box" s || has "#install_observer" s in
+  if List.exists observes sources then [ true; false ] else [ true ]
+
+(* Law 1: after each change, every cell's output is a fresh run's, given the
+   same values of inputs. A session runs for each of [observers], all given the
+   same changes, so that they share the fresh runs, which take most of the time.
+   A fresh run is spawned only for cells and values that no fresh run has run
+   yet: an observed session's first run, or its run in the runner that replaced
+   its own, is one. The result pairs each change with the runners' replies, if
+   it asked them anything, in the order of [observers]. *)
+let fresh_after ?exe ?(observers = [ true ]) cells steps =
+  let rec sessions acc f = function
+    | o :: os ->
+        with_session ?exe ~observers:o cells (fun s -> sessions (s :: acc) f os)
+    | [] -> f (List.rev acc)
+  in
+  let known = ref None in
+  let expect started (s : session) =
+    let key = (s.cells, s.values) in
+    let v =
+      match (!known, List.find_opt (fun s -> s.observers) started) with
+      | Some (k, v), _ when k = key -> v
+      | _, Some s -> s.views
+      | _, None -> fresh ?exe ~values:s.values s.cells
+    in
+    known := Some (key, v);
+    v
+  in
+  let replaced s = function Some (P.Replace _) -> [ s ] | _ -> [] in
+  let check ss =
+    let first = expect ss (List.hd ss) in
+    List.iter (fun s -> equal ~msg:"the first run" views first s.views) ss;
+    List.map
+      (fun step ->
+        let replies = List.map (fun s -> change s step) ss in
+        let started = List.concat (List.map2 replaced ss replies) in
+        let expected = expect started (List.hd ss) in
+        let replied = Option.fold ~none:"no cell read it" ~some:describe in
+        List.iter2
+          (fun s reply ->
+            equal
+              ~msg:
+                (Format.asprintf "after %a, %s%s" pp_step step (replied reply)
+                   (if s.observers then "" else ", without observers"))
+              views expected s.views)
+          ss replies;
+        (step, replies))
+      steps
+  in
+  sessions [] check observers
 
 (* Counterexamples *)
 
@@ -815,16 +946,14 @@ let examples =
   ]
 
 let counterexamples =
-  cases "every output is a fresh run's on the counterexamples"
+  cases
+    "every output is a fresh run's on the counterexamples, and without \
+     observers on those that observe"
     ~id:(fun e -> e.name)
     examples
-    (fun e -> ignore (fresh_after e.cells e.steps))
-
-let without_observers =
-  cases "without observers, every output is still a fresh run's"
-    ~id:(fun e -> e.name)
-    examples
-    (fun e -> ignore (fresh_after ~observers:false e.cells e.steps))
+    (fun e ->
+      ignore
+        (fresh_after ~observers:(observers e.cells e.steps) e.cells e.steps))
 
 (* The restore point *)
 
@@ -1013,7 +1142,9 @@ let restore_points =
     (fun p ->
       with_session ~observers:p.observers p.notebook (fun s ->
           List.iter (fun step -> ignore (change s step)) p.before;
-          equal string p.expected (describe (change s p.step))))
+          match change s p.step with
+          | Some reply -> equal string p.expected (describe reply)
+          | None -> failf "%a asks the runner nothing" pp_step p.step))
 
 (* Stop *)
 
@@ -1790,7 +1921,7 @@ let observed_by_cells =
     ]
     (fun p ->
       match fresh_after p.notebook [ p.step ] with
-      | [ reply ] -> equal string p.expected (describe reply)
+      | [ (_, [ Some reply ]) ] -> equal string p.expected (describe reply)
       | _ -> failf "one change gives one reply")
 
 (* nx *)
@@ -1838,7 +1969,7 @@ let nx_points =
     ]
     (fun p ->
       match fresh_after ~exe:nx p.notebook [ p.step ] with
-      | [ reply ] -> equal string p.expected (describe reply)
+      | [ (_, [ Some reply ]) ] -> equal string p.expected (describe reply)
       | _ -> failf "one change gives one reply")
 
 let nx_checks =
@@ -1869,6 +2000,213 @@ let nx_checks =
       None;
     ]
     errors
+
+(* Inputs *)
+
+let lr = "let lr = Quill2.Input.float ~min:0. ~max:1. ~default:0.5 \"lr\""
+
+let read_lr ?refused value =
+  read
+    {
+      label = "lr";
+      control = Float { min = 0.; max = 1.; step = None };
+      default = "0.5";
+      value;
+      refused;
+    }
+
+(* A cell reads an input as the value set for its label when the input takes it,
+   and as its default otherwise. *)
+let input_values =
+  let row name source values text = (name, source, values, text) in
+  cases "an input is the value set, if it takes it, or its default"
+    ~id:(fun (name, _, _, _) -> name)
+    [
+      row "a float without a value" lr []
+        ("val lr : float = 0.5\n" ^ read_lr "0.5");
+      row "a float set" lr
+        [ ("lr", "0.25") ]
+        ("val lr : float = 0.25\n" ^ read_lr "0.25");
+      row "a float set to its bound" lr
+        [ ("lr", "1") ]
+        ("val lr : float = 1.\n" ^ read_lr "1");
+      row "a float set above its range" lr
+        [ ("lr", "1.5") ]
+        ("val lr : float = 0.5\n" ^ read_lr ~refused:"1.5" "0.5");
+      row "a float set to nan" lr
+        [ ("lr", "nan") ]
+        ("val lr : float = 0.5\n" ^ read_lr ~refused:"nan" "0.5");
+      row "a float set to text" lr
+        [ ("lr", "fast") ]
+        ("val lr : float = 0.5\n" ^ read_lr ~refused:"fast" "0.5");
+      row "another label set" lr
+        [ ("mu", "0.25") ]
+        ("val lr : float = 0.5\n" ^ read_lr "0.5");
+      row "a float by steps"
+        "let lr = Quill2.Input.float ~step:0.25 ~min:0. ~max:1. ~default:0.5 \
+         \"lr\""
+        [ ("lr", "0.75") ]
+        "val lr : float = 0.75\n\
+         [read lr = \"0.75\", default \"0.5\", float 0 1 by 0.25]";
+      row "an exact float"
+        "let lr = Quill2.Input.float ~min:0. ~max:1. ~default:0.1 \"lr\"" []
+        "val lr : float = 0.1\n[read lr = \"0.1\", default \"0.1\", float 0 1]";
+      row "an int set" "let n = Quill2.Input.int ~min:1 ~max:9 ~default:3 \"n\""
+        [ ("n", "7") ]
+        "val n : int = 7\n[read n = \"7\", default \"3\", int 1 9]";
+      row "an int set below its range"
+        "let n = Quill2.Input.int ~min:1 ~max:9 ~default:3 \"n\""
+        [ ("n", "0") ]
+        "val n : int = 3\n\
+         [read n = \"3\", default \"3\", int 1 9, refused \"0\"]";
+      row "an int set to a float"
+        "let n = Quill2.Input.int ~min:1 ~max:9 ~default:3 \"n\""
+        [ ("n", "7.5") ]
+        "val n : int = 3\n\
+         [read n = \"3\", default \"3\", int 1 9, refused \"7.5\"]";
+      row "a bool set" "let b = Quill2.Input.bool ~default:false \"b\""
+        [ ("b", "true") ]
+        "val b : bool = true\n[read b = \"true\", default \"false\", bool]";
+      row "a choice set"
+        "let o = Quill2.Input.choice ~default:\"sgd\" [ \"sgd\"; \"adam\" ] \
+         \"o\""
+        [ ("o", "adam") ]
+        "val o : string = \"adam\"\n\
+         [read o = \"adam\", default \"sgd\", choice sgd|adam]";
+      row "a choice set to another string"
+        "let o = Quill2.Input.choice ~default:\"sgd\" [ \"sgd\"; \"adam\" ] \
+         \"o\""
+        [ ("o", "lion") ]
+        "val o : string = \"sgd\"\n\
+         [read o = \"sgd\", default \"sgd\", choice sgd|adam, refused \"lion\"]";
+      row "a text set" "let t = Quill2.Input.text ~default:\"\" \"t\""
+        [ ("t", "two\nlines") ]
+        "val t : string = \"two\\nlines\"\n\
+         [read t = \"two\\nlines\", default \"\", text]";
+      row "an input read twice in a cell"
+        "let a = Quill2.Input.int ~min:1 ~max:9 ~default:3 \"n\"\n\
+         let b = Quill2.Input.int ~min:1 ~max:9 ~default:3 \"n\""
+        [ ("n", "4") ]
+        "val a : int = 4\n\
+         val b : int = 4\n\
+         [read n = \"4\", default \"3\", int 1 9]";
+    ]
+    (fun (_, source, values, text) ->
+      with_runner (fun r ->
+          equal string text (view (run_cell ~values r source)).text))
+
+(* A label names one input: declared again with another kind, range or default,
+   it fails the cell; declared again alike, it reads the input. *)
+let declarations =
+  let float_lr = lr in
+  let int_lr = "let lr = Quill2.Input.int ~min:0 ~max:1 ~default:0 \"lr\"" in
+  let wider_lr =
+    "let lr = Quill2.Input.float ~min:0. ~max:2. ~default:0.5 \"lr\""
+  in
+  cases "a label names one input"
+    ~id:(fun (name, _, _) -> name)
+    [
+      ("the same declaration", [ float_lr; float_lr ], None);
+      ("another kind", [ float_lr; int_lr ], Some "Invalid_argument");
+      ("another range", [ float_lr; wider_lr ], Some "Invalid_argument");
+      ( "another default",
+        [
+          float_lr;
+          "let lr = Quill2.Input.float ~min:0. ~max:1. ~default:0.25 \"lr\"";
+        ],
+        Some "Invalid_argument" );
+      ( "another step",
+        [
+          float_lr;
+          "let lr = Quill2.Input.float ~step:0.1 ~min:0. ~max:1. ~default:0.5 \
+           \"lr\"";
+        ],
+        Some "Invalid_argument" );
+      ( "another label",
+        [
+          float_lr; "let mu = Quill2.Input.int ~min:0 ~max:1 ~default:0 \"mu\"";
+        ],
+        None );
+    ]
+    (fun (_, cells, error) ->
+      match fresh cells with
+      | [ first; second ] -> (
+          equal ~msg:"the first declaration" (option string) None first.error;
+          match error with
+          | None -> equal ~msg:"the second" (option string) None second.error
+          | Some sub -> contains ~sub (Option.value ~default:"" second.error))
+      | vs -> failf "%d cells ran" (List.length vs))
+
+(* A read reaches quill as it happens, so that a cell whose runner dies after
+   the read still shows it. *)
+let streamed_reads =
+  test "a read reaches quill as it happens, before the runner dies" @@ fun () ->
+  with_runner @@ fun r ->
+  start_cell
+    ~values:[ ("lr", "0.5") ]
+    r
+    (cell
+       "let lr = Quill2.Input.float ~min:0. ~max:1. ~default:0.001 \"lr\"\n\
+        let () = print_string \"after\"; exit 0");
+  match reply r with
+  | P.Input i -> equal string "lr = 0.5" (i.label ^ " = " ^ i.value)
+  | other -> failf "the runner answered %s" (describe other)
+
+(* The labels declared are part of a checkpoint: a restore above a declaration
+   forgets the label, and one below it keeps it. *)
+let declared_labels =
+  let int_lr = "let lr = Quill2.Input.int ~min:0 ~max:1 ~default:0 \"lr\"" in
+  cases "a restore puts back the labels declared"
+    ~id:(fun (name, _, _) -> name)
+    [
+      ("above the declaration", Edit (1, int_lr), (0, None));
+      ("below the declaration", Edit (2, int_lr), (1, Some "Invalid_argument"));
+    ]
+    (fun (_, step, (kept, error)) ->
+      with_session [ lr; "let x = 1" ] (fun s ->
+          (match change s step with
+          | Some (P.Restored r) -> equal ~msg:"kept" int kept r.kept
+          | Some reply -> failf "the runner answered %s" (describe reply)
+          | None -> failf "the edit asked nothing");
+          let changed = List.nth s.views kept in
+          match error with
+          | None ->
+              equal ~msg:"the edited cell" (option string) None changed.error
+          | Some sub -> contains ~sub (Option.value ~default:"" changed.error)))
+
+(* A value set runs from the first cell that read its input, from the checkpoint
+   above it, and a value set for an input no cell read runs nothing. A read
+   counts whatever the cell did to the formatters. *)
+let input_changes =
+  let reading =
+    [
+      "let a = 1";
+      "let f () = Quill2.Input.int ~min:0 ~max:9 ~default:3 \"n\"";
+      "let b = f ()";
+      "let c = f () * 2";
+    ]
+  in
+  let untagged =
+    [
+      "let () = Format.pp_set_mark_tags Format.std_formatter false";
+      "let n = Quill2.Input.int ~min:0 ~max:9 ~default:3 \"n\"";
+    ]
+  in
+  cases "a value set runs from the first cell that read its input"
+    ~id:(fun (name, _, _, _) -> name)
+    [
+      ("the first reader", reading, Set ("n", "5"), Some "kept 2");
+      ("an input no cell read", reading, Set ("m", "5"), None);
+      ( "a reader that stopped marking tags",
+        untagged,
+        Set ("n", "5"),
+        Some "kept 1" );
+    ]
+    (fun (_, cells, step, expected) ->
+      with_session cells (fun s ->
+          let reply = change s step in
+          equal (option string) expected (Option.map describe reply);
+          equal views (fresh ~values:s.values s.cells) s.views))
 
 (* Random notebooks *)
 
@@ -2101,6 +2439,34 @@ let themes =
     };
   ]
 
+(* Inputs, read where they are declared, through a closure and a lazy value, and
+   declared again with another range. *)
+let inputs =
+  {
+    setup = [ lr ];
+    uses =
+      [
+        "let () = r := !r + int_of_float (10. *. lr)";
+        "let n = Quill2.Input.int ~min:0 ~max:9 ~default:3 \"n\"";
+        "let fb () = Quill2.Input.bool ~default:false \"b\"";
+        "let ib = fb ()";
+        "let nl = lazy (Quill2.Input.int ~min:0 ~max:9 ~default:3 \"n\")";
+        "let nv = Lazy.force nl + 1";
+        "let n = Quill2.Input.int ~min:0 ~max:5 ~default:3 \"n\"";
+      ];
+  }
+
+(* The values a change sets: in an input's range, out of it, and its default. *)
+let values =
+  [
+    ("lr", "0.25");
+    ("lr", "0.75");
+    ("lr", "0.5");
+    ("lr", "2");
+    ("n", "7");
+    ("b", "true");
+  ]
+
 (* A focus is a theme whose binding comes first and one of whose phrases, its
    key, a cell below holds; an insertion between the two then moves the restore
    point for the focus's reason: a write, an unreadable value, a weak type
@@ -2140,10 +2506,10 @@ let focuses =
     };
   ]
 
-type notebook = { observed : bool; first : string list; changes : step list }
+type notebook = { first : string list; changes : step list }
 
 let pp_notebook ppf nb =
-  Format.fprintf ppf "@[<v>observers: %b@,%a@,%a@]" nb.observed
+  Format.fprintf ppf "@[<v>%a@,%a@]"
     (Format.pp_print_list (fun ppf c -> Format.fprintf ppf "%%%% cell@,%s" c))
     nb.first
     (Format.pp_print_list pp_step)
@@ -2157,8 +2523,13 @@ let notebook =
       [ (4, Gen.map Option.some (Gen.of_list focuses)); (1, Gen.constant None) ]
   in
   let* others = Gen.list ~size:(Gen.int_range 0 2) (Gen.of_list themes) in
+  let* read = Gen.bool in
   let focused = Option.to_list (Option.map (fun f -> f.theme) focus) in
-  let chosen = focused @ (refs :: List.sort_uniq compare others) in
+  let chosen =
+    focused
+    @ (refs :: (if read then [ inputs ] else []))
+    @ List.sort_uniq compare others
+  in
   let setup = List.concat_map (fun t -> t.setup) chosen in
   let uses = List.concat_map (fun t -> t.uses) chosen in
   let cell pool =
@@ -2166,26 +2537,30 @@ let notebook =
       (Gen.list ~size:(Gen.int_range 1 2) (Gen.of_list pool))
   in
   (* A position is reduced modulo the notebook's length when the change applies,
-     so that it shrinks independently of the cells. *)
+     so that it shrinks independently of the cells. Only a notebook with inputs
+     sets values. *)
   let change =
-    let+ kind = Gen.int_range 0 9
+    let+ kind = Gen.int_range 0 (if read then 11 else 9)
     and+ at = Gen.int_range 1 12
-    and+ source = Gen.frequency [ (4, cell uses); (1, cell setup) ] in
+    and+ source = Gen.frequency [ (4, cell uses); (1, cell setup) ]
+    and+ label, value = Gen.of_list values in
     match kind with
     | 0 | 1 | 2 | 3 | 4 -> Edit (at, source)
     | 5 | 6 -> Insert (at, source)
     | 7 | 8 -> Delete at
-    | _ -> Forget at
+    | 9 -> Forget at
+    | _ -> Set (label, value)
   in
-  let+ observed =
-    Gen.frequency [ (3, Gen.constant true); (1, Gen.constant false) ]
-  and+ used = Gen.list ~size:(Gen.int_range 1 4) (cell uses)
+  let+ used = Gen.list ~size:(Gen.int_range 1 4) (cell uses)
   and+ key_at = Gen.nat
   and+ insert_at = Gen.nat
   and+ inserted = cell uses
-  and+ changes = Gen.list ~size:(Gen.int_range 1 2) change in
+  and+ changes = Gen.list ~size:(Gen.int_range 1 2) change
+  and+ label, value = Gen.of_list values in
+  (* A notebook with inputs sets one last. *)
+  let set = if read then [ Set (label, value) ] else [] in
   match focus with
-  | None -> { observed; first = setup @ used; changes }
+  | None -> { first = setup @ used; changes = changes @ set }
   | Some f ->
       (* The key is cell [s + k + 1] of the notebook, below the [s] cells of
          setup and [k] used cells; the insertion is at or above it. *)
@@ -2193,9 +2568,8 @@ let notebook =
       let used = take k used @ (f.key :: drop k used) in
       let at = s + 1 + (insert_at mod (k + 1)) in
       {
-        observed;
         first = setup @ used;
-        changes = Insert (at, inserted) :: List.tl changes;
+        changes = (Insert (at, inserted) :: List.tl changes) @ set;
       }
 
 (* [within n step] is [step] at a cell of a notebook of [n] cells. *)
@@ -2204,15 +2578,16 @@ let within n = function
   | Insert (k, s) -> Insert (1 + ((k - 1) mod (n + 1)), s)
   | Delete k -> if n = 0 then Forget 1 else Delete (1 + ((k - 1) mod n))
   | Forget k -> Forget (1 + ((k - 1) mod (n + 1)))
+  | Set _ as step -> step
 
 let length_after n = function
-  | Edit _ | Forget _ -> n
+  | Edit _ | Forget _ | Set _ -> n
   | Insert _ -> n + 1
   | Delete _ -> n - 1
 
 (* Each case starts a runner per change. Eighty cases reach every covered label
-   in all but about one run in a million, and take about 20 s on a quiet
-   machine, which a loaded one can triple; [--prop-count] runs more. *)
+   in all but about one run in a million, and take about 8 s on a quiet machine,
+   which a loaded one can triple; [--prop-count] runs more. *)
 let random_notebooks =
   prop ~count:80 ~timeout:120.
     "every output is a fresh run's on random notebooks"
@@ -2225,10 +2600,18 @@ let random_notebooks =
           (List.length nb.first, [])
           nb.changes
       in
+      let changes =
+        let steps = List.rev steps in
+        fresh_after ~observers:(observers nb.first steps) nb.first steps
+      in
       let replies =
-        fresh_after ~observers:nb.observed nb.first (List.rev steps)
+        List.concat_map (fun (_, r) -> List.filter_map Fun.id r) changes
       in
       let any f = List.exists f replies in
+      cover "a value set ran from a cell that read it"
+        (List.exists
+           (function Set _, [ Some (P.Restored _) ] -> true | _ -> false)
+           changes);
       cover "kept the checkpoint above the change"
         (any (function P.Restored { moved = None; _ } -> true | _ -> false));
       cover "moved by a changed value"
@@ -2254,7 +2637,6 @@ let () =
   @@ run "quill_runner"
        [
          counterexamples;
-         without_observers;
          restore_points;
          stops;
          displays;
@@ -2268,5 +2650,10 @@ let () =
          observed_by_cells;
          nx_points;
          nx_checks;
+         input_values;
+         declarations;
+         declared_labels;
+         input_changes;
+         streamed_reads;
          random_notebooks;
        ]

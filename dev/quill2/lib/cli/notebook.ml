@@ -239,8 +239,10 @@ let run ~runner ~libraries doc =
       let rec cells i regions figures = function
         | [] -> Ok (List.rev regions, figures)
         | c :: rest -> (
-            let outputs, ended = Child.run ~unstop:false child (request i c) in
-            match judge doc c outputs ended with
+            let shown, ended =
+              Child.run ~unstop:false ~values:[] child (request i c)
+            in
+            match judge doc c shown.outputs ended with
             | { failure = Some f; _ } -> Error (Failed f)
             | { region; figures = drawn; _ } ->
                 cells (i + 1) (region :: regions) (figures @ drawn) rest)

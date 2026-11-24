@@ -12,7 +12,7 @@
  (modules env)
  (modes byte)
  (link_flags (:standard -linkall))
- (libraries quill_test_box))
+ (libraries quill2 quill_test_box))
 
 (rule
  (with-stdout-to

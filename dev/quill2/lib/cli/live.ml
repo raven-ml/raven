@@ -173,6 +173,44 @@ let image t path =
 
 let script_path = "/quill.js"
 let assets_dir = "/_quill"
+let float_text = Quill2.Session.float_text
+
+let control : Quill2.Session.control -> Quill_html.control = function
+  | Float { min; max; step } ->
+      let step = Option.fold ~none:"any" ~some:float_text step in
+      Range { min = float_text min; max = float_text max; step }
+  | Int { min; max } ->
+      Range { min = string_of_int min; max = string_of_int max; step = "1" }
+  | Bool -> Checkbox
+  | Choice choices -> Menu choices
+  | Text -> Field
+
+(* Why the input refused the value set [v], whose default the cell read. *)
+let refusal (c : Quill2.Session.control) v =
+  let why =
+    match c with
+    | Float { min; max; _ } ->
+        strf "%s is outside %s..%s" v (float_text min) (float_text max)
+    | Int { min; max } -> strf "%s is outside %d..%d" v min max
+    | Bool -> strf "%s is not true or false" v
+    | Choice _ | Text (* A text field takes every string. *) ->
+        strf "%S is not a choice" v
+  in
+  why ^ "; using the default"
+
+(* [input values i] is the control of [i], which holds the value set for it, if
+   one is, and says when the read refused that value. *)
+let input values (i : Quill_protocol.input) =
+  let set = List.assoc_opt i.label values in
+  {
+    Quill_html.label = i.label;
+    control = control i.control;
+    value = Option.value ~default:i.value set;
+    note =
+      (match i.refused with
+      | Some v when set = Some v -> Some (refusal i.control v)
+      | _ -> None);
+  }
 
 (* [render t v] is the page of [v] and its cells' elements. Images are in the
    page as [data:] URLs, so the page needs no route to the notebook's files and
@@ -182,9 +220,14 @@ let render t (v : Session.view) =
   let marks =
     List.concat
       (List.mapi
-         (fun i (_, mark) ->
+         (fun i (_, mark, _) ->
            Option.fold ~none:[] ~some:(fun m -> [ (i, m) ]) mark)
          v.cells)
+  in
+  let inputs =
+    List.mapi
+      (fun i (_, _, read) -> (i, List.map (input v.values) read))
+      v.cells
   in
   let link (d : Quill_html.dest) =
     match (d.kind, List.assoc_opt d.path v.figures) with
@@ -196,8 +239,9 @@ let render t (v : Session.view) =
         | None -> Ok ("/" ^ encode d.path))
     | Link, _ -> Ok ("/" ^ encode d.path)
   in
-  let doc = Quill_doc.with_regions v.doc (List.map fst v.cells) in
-  match Quill_html.render ~marks ~link doc with
+  let regions = List.map (fun (region, _, _) -> region) v.cells in
+  let doc = Quill_doc.with_regions v.doc regions in
+  match Quill_html.render ~marks ~inputs ~link doc with
   | Error es ->
       let report =
         String.concat "\n"
@@ -258,7 +302,8 @@ let origins t = List.map (fun h -> "http://" ^ h) (hosts t)
 
 type sent = {
   doc : string option; (* The bytes of the notebook the page shows. *)
-  cells : (Quill_doc.region * Quill_html.mark option) list;
+  cells :
+    (Quill_doc.region * Quill_html.mark option * Quill_protocol.input list) list;
   status : bool * string;
 }
 
@@ -366,6 +411,16 @@ let post t reader oc (r : Http.request) =
                   Session.run t.session (i + 1);
                   ok ()
               | _ -> text oc 400 "/run takes a cell's index."))
+      | "/input" -> (
+          match
+            (List.assoc_opt "label" r.query, Http.body reader (http_limits t) r)
+          with
+          | _, Error e -> text oc e.status e.why
+          | None, Ok _ ->
+              text oc 400 "/input takes an input's label as its query's label."
+          | Some label, Ok value ->
+              Session.set t.session label value;
+              ok ())
       | "/stop" ->
           Session.stop t.session;
           ok ()

@@ -1,11 +1,13 @@
 ; The quill command, which is also the runner of a notebook that declares
-; no library. env.bc links no library: its cells see the standard library.
+; no library. env.bc links quill2 alone: its cells see the standard
+; library and quill2.
 
 (executable
  (name env)
  (modules env)
  (modes byte)
- (link_flags (:standard -linkall)))
+ (link_flags (:standard -linkall))
+ (libraries quill2))
 
 (rule
  (with-stdout-to

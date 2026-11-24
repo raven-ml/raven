@@ -512,7 +512,10 @@ let marked_page marks =
 let mark_rows =
   [
     (Quill_html.Running, "running", "<span class=\"eyebrow\">running</span></p>");
-    (Stale, "stale", "<span class=\"eyebrow\">stale</span></p>");
+    (Stale "", "stale", "<span class=\"eyebrow\">stale</span></p>");
+    ( Stale "lr was set to 0.5",
+      "stale",
+      "<span class=\"eyebrow\">stale</span> lr was set to 0.5</p>" );
     ( Blocked "cell 1 <failed>",
       "blocked",
       "<span class=\"eyebrow\">blocked</span> cell 1 &lt;failed&gt;</p>" );
@@ -525,7 +528,7 @@ let marks =
   group "marks"
     [
       cases "set the marked cell's data-mark and start its outputs"
-        ~id:(fun (_, kind, _) -> kind)
+        ~id:(fun (_, _, label) -> label)
         mark_rows
         (fun (mark, kind, label) ->
           let p = marked_page [ (1, mark) ] in
@@ -544,6 +547,37 @@ let marks =
       test "leave a page without marks as it was" (fun () ->
           equal (list string) (page cells_notebook).cells (marked_page []).cells);
     ]
+
+(* Controls *)
+
+(* A menu's options carry their choices as values, so that a choice with spaces
+   a browser would trim or collapse in an option's text posts back as it is. *)
+let controls =
+  test "a menu's options hold their choices as values, escaped" @@ fun () ->
+  let choices = [ " a"; "b  c"; "d<\"" ] in
+  let input =
+    {
+      Quill_html.label = "o";
+      control = Menu choices;
+      value = "b  c";
+      note = None;
+    }
+  in
+  match
+    Quill_html.render
+      ~inputs:[ (1, [ input ]) ]
+      ~link:site (parse cells_notebook)
+  with
+  | Error es -> failf "the notebook does not render:@\n%a" pp_errors es
+  | Ok p ->
+      in_order
+        ~subs:
+          [
+            "<option value=\" a\">";
+            "<option value=\"b  c\" selected>";
+            "<option value=\"d&lt;&quot;\">";
+          ]
+        (List.nth p.cells 1)
 
 (* Notes and alerts *)
 
@@ -1328,6 +1362,7 @@ let () =
          links;
          cells;
          marks;
+         controls;
          notes_and_alerts;
          rejections;
          escaping;

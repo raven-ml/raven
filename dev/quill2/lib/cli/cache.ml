@@ -21,16 +21,16 @@ let tops libraries =
       if is_top l || List.mem top libraries then None else Some top)
     libraries
 
-(* quill_libs links the declared libraries and each [LIB.top] installed, which
-   dune selects at every build: a [LIB.top] installed since is linked at the
-   next one, and one that does not link fails it. The runner embeds the
-   interfaces env.bc imports, the declared libraries' but the [.top] ones, and
-   those full.bc imports and own.bc does not: the [.top] libraries' and what
-   they link, without the runner library's own, which a [.top] links against
-   without requiring it. quill_libs's load path is where they are found.
-   quill_setup initializes the runner, and comes before quill_libs in the
-   runner's libraries so that it initializes before any [.top] does, and the
-   runner's directives exist when a [.top] calls them. *)
+(* quill_libs links quill2, the declared libraries and each [LIB.top] installed,
+   which dune selects at every build: a [LIB.top] installed since is linked at
+   the next one, and one that does not link fails it. The runner embeds the
+   interfaces env.bc imports, quill2's and the declared libraries' but the
+   [.top] ones, and those full.bc imports and own.bc does not: the [.top]
+   libraries' and what they link, without the runner library's own, which a
+   [.top] links against without requiring it. quill_libs's load path is where
+   they are found. quill_setup initializes the runner, and comes before
+   quill_libs in the runner's libraries so that it initializes before any [.top]
+   does, and the runner's directives exist when a [.top] calls them. *)
 
 let select i top =
   Printf.sprintf
@@ -54,13 +54,13 @@ let dune_file libraries =
  (modules env)
  (modes byte)
  (link_flags (:standard -linkall))
- (libraries %s))
+ (libraries quill2 %s))
 
 (library
  (name quill_libs)
  (modules quill_libs%s)
  (libraries
-  %s%s))
+  quill2 %s%s))
 
 (executable
  (name full)

@@ -5,6 +5,7 @@
   (language c)
   (names walk_stubs))
  (libraries
+  quill2
   quill_protocol
   compiler-libs.common
   compiler-libs.bytecomp

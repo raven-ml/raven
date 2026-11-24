@@ -4,7 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 let child_argument = "--quill-runner"
-let version = 6
+let version = 7
 
 type cell = { name : string; source : string; fails : bool }
 
@@ -16,10 +16,11 @@ type output =
   | Text of string
   | Display of { mime : string; id : string; data : string; text : string }
 
+type input = Quill2.Session.read
 type ended = { error : string option; stopped : bool }
 
 type request =
-  | Run of { cell : cell; unstop : bool }
+  | Run of { cell : cell; unstop : bool; values : (string * string) list }
   | Restore of { cell : int; cells : string list }
   | Forget of int
 
@@ -31,6 +32,7 @@ type moved =
 type reply =
   | Ready of (string list, string) result
   | Mark of mark
+  | Input of input
   | Ran of ended
   | Restored of { kept : int; moved : moved option }
   | Replace of string

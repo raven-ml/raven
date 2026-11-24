@@ -434,7 +434,20 @@ let book index ~read =
 (* Pages *)
 
 type nav = { href : string; title : string }
-type mark = Running | Stale | Blocked of string | Off_file of string
+type mark = Running | Stale of string | Blocked of string | Off_file of string
+
+type control =
+  | Range of { min : string; max : string; step : string }
+  | Checkbox
+  | Menu of string list
+  | Field
+
+type input = {
+  label : string;
+  control : control;
+  value : string;
+  note : string option;
+}
 
 type page = {
   title : string;
@@ -460,6 +473,7 @@ type state = {
   self : entry option;
   outline : outline;
   marks : (int * mark) list;
+  inputs : (int * input list) list;
   mutable cell : int;
   mutable cells : string list; (* The cells' elements so far, latest first. *)
   mutable notes : (string * int) list;
@@ -750,9 +764,40 @@ let outputs st n (cell : Quill_doc.cell) =
 
 let mark_html = function
   | Running -> ("running", "running", "")
-  | Stale -> ("stale", "stale", "")
+  | Stale why -> ("stale", "stale", why)
   | Blocked why -> ("blocked", "blocked", why)
   | Off_file why -> ("off-file", "off the file", why)
+
+(* An input's control is a label element that names it in [data-input], which
+   the live page's script reads when the control changes. *)
+let control_html (i : input) =
+  let control =
+    match i.control with
+    | Range { min; max; step } ->
+        strf
+          "<input type=\"range\" min=\"%s\" max=\"%s\" step=\"%s\" \
+           value=\"%s\"><output>%s</output>"
+          (escape min) (escape max) (escape step) (escape i.value)
+          (escape i.value)
+    | Checkbox ->
+        strf "<input type=\"checkbox\"%s>"
+          (if i.value = "true" then " checked" else "")
+    | Menu choices ->
+        let option c =
+          strf "<option value=\"%s\"%s>%s</option>" (escape c)
+            (if c = i.value then " selected" else "")
+            (escape c)
+        in
+        strf "<select>%s</select>" (String.concat "" (List.map option choices))
+    | Field -> strf "<input type=\"text\" value=\"%s\">" (escape i.value)
+  in
+  let note =
+    Option.fold ~none:""
+      ~some:(fun n -> strf "<small>%s</small>" (escape n))
+      i.note
+  in
+  strf "<label class=\"input\" data-input=\"%s\"><span>%s</span>%s%s</label>\n"
+    (escape i.label) (escape i.label) control note
 
 let cell_html st c (cell : Quill_doc.cell) =
   let n = st.cell in
@@ -786,12 +831,17 @@ let cell_html st c (cell : Quill_doc.cell) =
          class=\"language-ocaml\">%s</code></pre>\n"
         (highlight cell.source)
   in
+  let controls =
+    String.concat ""
+      (List.map control_html
+         (Option.value ~default:[] (List.assoc_opt n st.inputs)))
+  in
   let html =
     strf
       "<div class=\"cell\" data-cell=\"%d\"%s%s>\n\
-       %s<div class=\"outputs\">%s%s</div>\n\
+       %s<div class=\"outputs\">%s%s%s</div>\n\
        </div>\n"
-      n id marked code mark (outputs st n cell)
+      n id marked code mark controls (outputs st n cell)
   in
   st.cells <- html :: st.cells;
   C.string c html
@@ -996,7 +1046,7 @@ let render_page st t (h : head) =
     next;
   }
 
-let render ?book ?(marks = []) ~link t =
+let render ?book ?(marks = []) ?(inputs = []) ~link t =
   let self = Option.map (fun b -> page_of b t) book in
   let math = math_errors t in
   match head t with
@@ -1012,6 +1062,7 @@ let render ?book ?(marks = []) ~link t =
           self;
           outline;
           marks;
+          inputs;
           cell = 0;
           cells = [];
           notes = [];

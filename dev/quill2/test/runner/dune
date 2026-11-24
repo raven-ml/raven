@@ -11,4 +11,4 @@
   near/runner.bc.exe
   near/late.bc.exe
   ../../bin/runner/runner.bc.exe)
- (libraries quill_protocol unix windtrap))
+ (libraries quill2 quill_protocol unix windtrap))

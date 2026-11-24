@@ -14,9 +14,9 @@
     [LIB], and [LIB.top] when one is installed, which each build decides anew.
     [LIB.top] installs its printers as the runner starts, and one that does not
     link with the runner library fails the build. Cells see the interfaces of
-    the declared libraries and of what they link, and those of each [LIB.top],
-    declared or not, and what it links but the toplevel's own, which the scripts
-    it runs as it starts need.
+    [quill2], of the declared libraries and of what they link, and those of each
+    [LIB.top], declared or not, and what it links but the toplevel's own, which
+    the scripts it runs as it starts need.
 
     The first build of a declaration checks it before generating the project:
     each library must be installed, as [dune installed-libraries] lists them,

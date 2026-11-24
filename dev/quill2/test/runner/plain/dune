@@ -5,7 +5,8 @@
  (name env)
  (modules env)
  (modes byte)
- (link_flags (:standard -linkall)))
+ (link_flags (:standard -linkall))
+ (libraries quill2))
 
 (rule
  (with-stdout-to

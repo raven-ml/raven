@@ -15,13 +15,19 @@
     cell, when the session's runner is alive and has run a cell; a session that
     has run nothing runs nothing.
 
+    The session keeps a value for each input a reader set ({!set}), which every
+    cell it runs reads, whatever runner runs it; a run of the file reads none.
+
     A cell the runner ran, with what is now its request ({!Notebook.request}),
-    and with no change above it, shows its outputs from that run; every other
-    cell shows its region in the file. The marks say which outputs a fresh run
-    of the file would not store: {!Quill_html.Running} for the cell running,
-    [Off_file] for a cell at or below a cell the runs that built its checkpoint
-    stopped, [Blocked] for a cell below one that failed, and [Stale] for a
-    region of a file whose stamp does not hold. *)
+    and with no change above it, shows its outputs from that run and the inputs
+    it read; every other cell shows its region in the file. The marks say which
+    outputs a fresh run of the file would not store: {!Quill_html.Running} for
+    the cell running, [Off_file] for a cell at or below a cell that, in the runs
+    that built its checkpoint, was stopped or read an input away from its
+    default, [Blocked] for a cell below one that failed, and [Stale] for a cell
+    at or below one that read an input set to another value since it ran, as a
+    run that a Stop cancelled leaves it, and for a region of a file whose stamp
+    does not hold. *)
 
 type t
 (** The type for live notebooks. A thread of their own runs their cells. *)
@@ -43,6 +49,12 @@ val run : t -> int -> unit
 (** [run t k] asks for a run from cell [k], counting from 1. Cells above [k]
     that the runner has not run are run first. *)
 
+val set : t -> string -> string -> unit
+(** [set t label v] makes [v] the value of the input [label], as text
+    ({!Quill_protocol.input}), and asks for a run from the first cell that read
+    [label], if one did and [v] is not its value already. A value the input does
+    not take reads as its default. *)
+
 val fresh : t -> unit
 (** [fresh t] asks for a run of every cell in a new runner. *)
 
@@ -53,8 +65,11 @@ val stop : t -> unit
 
 type view = {
   doc : Quill_doc.t;  (** The notebook. *)
-  cells : (Quill_doc.region * Quill_html.mark option) list;
-      (** What each cell of [doc] shows, and its mark. *)
+  cells :
+    (Quill_doc.region * Quill_html.mark option * Quill_protocol.input list) list;
+      (** What each cell of [doc] shows, its mark, and the inputs it read. *)
+  values : (string * string) list;
+      (** The values set for inputs, by label, as text. *)
   figures : (string * string) list;
       (** The figures of the outputs from runs: paths relative to the notebook's
           directory, and bytes. *)

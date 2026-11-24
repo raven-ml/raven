@@ -5,12 +5,15 @@
 
 let strf = Printf.sprintf
 
-(* A cell the runner ran. [ended] is [None] while it runs. [off] says why its
-   outputs are off the file: each cell at or above it that was stopped in the
-   runs that built its checkpoint. *)
+(* A cell the runner ran, with the values of inputs it ran with. [ended] is
+   [None] while it runs. [off] says why its outputs are off the file: each cell
+   at or above it, in the runs that built its checkpoint, that was stopped or
+   read an input away from its default. *)
 type link = {
   request : Quill_protocol.cell;
+  values : (string * string) list;
   outputs : Quill_protocol.output list;
+  inputs : Quill_protocol.input list;
   ended : (Quill_protocol.ended, string) result option;
   stopped : bool;
   off : string list;
@@ -28,6 +31,7 @@ type t = {
   changed : Condition.t;
   mutable generation : int;
   mutable doc : Quill_doc.t;
+  mutable values : (string * string) list; (* Of inputs, by label. *)
   mutable child : Child.t option;
   mutable links : link list;
   mutable asked : ask option;
@@ -66,7 +70,9 @@ let requests doc =
 
 type view = {
   doc : Quill_doc.t;
-  cells : (Quill_doc.region * Quill_html.mark option) list;
+  cells :
+    (Quill_doc.region * Quill_html.mark option * Quill_protocol.input list) list;
+  values : (string * string) list;
   figures : (string * string) list;
   busy : bool;
   status : string;
@@ -74,16 +80,37 @@ type view = {
 
 let unended = Ok { Quill_protocol.error = None; stopped = false }
 
-(* [shown doc c l] is what cell [c] shows of [l], its mark, the figures it drew,
-   and whether the cells below it are blocked. *)
-let shown doc c l =
+(* [as_text i v] is the value [v] of the input [i] as the page says it. *)
+let as_text (i : Quill_protocol.input) v =
+  match i.control with Choice _ | Text -> strf "%S" v | _ -> v
+
+(* [unset values l] says that a value was set, since [l] ran, for an input it
+   read, if one was. *)
+let unset values (l : link) =
+  List.find_map
+    (fun (i : Quill_protocol.input) ->
+      match List.assoc_opt i.label values with
+      | Some v when List.assoc_opt i.label l.values <> Some v ->
+          Some (strf "%s was set to %s" i.label (as_text i v))
+      | _ -> None)
+    l.inputs
+
+(* [shown doc c l ~stale] is what cell [c] shows of [l], its mark, the figures
+   it drew, and whether the cells below it are blocked. [stale] says why a cell
+   at or above [l] is stale, if one is. *)
+let shown doc c l ~stale =
   let j =
     Notebook.judge doc c l.outputs (Option.value ~default:unended l.ended)
   in
-  match l.ended with
-  | None ->
+  match (l.ended, stale) with
+  | None, _ ->
       ({ j.region with error = None }, Some Quill_html.Running, j.figures, false)
-  | Some _ ->
+  | Some _, Some why ->
+      ( j.region,
+        Some (Quill_html.Stale why),
+        j.figures,
+        Option.is_some j.failure && not l.stopped )
+  | Some _, None ->
       let mark =
         if l.off = [] then None
         else Some (Quill_html.Off_file (String.concat "; " l.off))
@@ -96,21 +123,28 @@ let view_cells (t : t) =
     let mark =
       match blocked with
       | Some f -> Some (Quill_html.Blocked (strf "cell %d failed" f))
-      | None -> if Quill_doc.stale doc then Some Quill_html.Stale else None
+      | None -> if Quill_doc.stale doc then Some (Quill_html.Stale "") else None
     in
-    (c.region, mark)
+    (c.region, mark, [])
   in
-  let rec walk i blocked acc figures cells links =
+  (* A value set for an input a cell read, which no run read since, makes the
+     cell and the cells below it stale. *)
+  let rec walk i blocked stale acc figures cells links =
     match (cells, links) with
     | c :: cells, l :: links when l.request = Notebook.request i c ->
-        let region, mark, drawn, blocks = shown doc c l in
+        let stale =
+          match stale with Some _ -> stale | None -> unset t.values l
+        in
+        let region, mark, drawn, blocks = shown doc c l ~stale in
         walk (i + 1)
           (if blocks then Some i else None)
-          ((region, mark) :: acc) (drawn @ figures) cells links
+          stale
+          ((region, mark, l.inputs) :: acc)
+          (drawn @ figures) cells links
     | cells, _ ->
         (List.rev_append acc (List.map (from_file blocked) cells), figures)
   in
-  walk 1 None [] [] (Quill_doc.cells doc) t.links
+  walk 1 None None [] [] (Quill_doc.cells doc) t.links
 
 let view (t : t) =
   locked t @@ fun () ->
@@ -128,6 +162,7 @@ let view (t : t) =
   {
     doc = t.doc;
     cells;
+    values = t.values;
     figures;
     busy = t.working || Option.is_some t.asked;
     status;
@@ -185,6 +220,20 @@ let edit t doc =
       ask t (From d)
   | _ -> ());
   changed t
+
+(* [reads label l] holds when [l] read the input [label]. *)
+let reads label l =
+  List.exists (fun (i : Quill_protocol.input) -> i.label = label) l.inputs
+
+let set t label value =
+  locked t @@ fun () ->
+  if List.assoc_opt label t.values <> Some value then begin
+    t.values <- (label, value) :: List.remove_assoc label t.values;
+    Option.iter
+      (fun i -> ask t (From (i + 1)))
+      (List.find_index (reads label) t.links);
+    changed t
+  end
 
 let unreadable t report =
   locked t @@ fun () ->
@@ -271,6 +320,14 @@ let prepare t doc ~libraries ask =
         | Some d -> min k d
         | None -> k
       in
+      (* A run starts at the latest at the first stale cell. *)
+      let stale =
+        locked t @@ fun () ->
+        List.find_index (fun l -> Option.is_some (unset t.values l)) t.links
+      in
+      let from =
+        Option.fold ~none:from ~some:(fun j -> min from (j + 1)) stale
+      in
       if from > ran then true
       else
         let sources =
@@ -302,6 +359,16 @@ let blocks doc c l =
       && not l.stopped
 
 let set_last t l = t.links <- take (List.length t.links - 1) t.links @ [ l ]
+
+(* [away i] says that the cell read the input [i] away from its default, if it
+   did. *)
+let away (i : Quill_protocol.input) =
+  if i.value = i.default then None
+  else
+    Some
+      (strf "%s = %s here; the file has %s" i.label (as_text i i.value)
+         (as_text i i.default))
+
 let before_cell = ref ignore
 let after_cell = ref ignore
 
@@ -324,7 +391,9 @@ let rec run_cells t doc child =
     let link =
       {
         request = Notebook.request i c;
+        values = [];
         outputs = [];
+        inputs = [];
         ended = None;
         stopped = false;
         off;
@@ -338,28 +407,29 @@ let rec run_cells t doc child =
       if t.stopping || t.closed then `Stopped
       else if Option.is_some t.asked then `Asked
       else begin
+        let link = { link with values = t.values } in
         t.links <- t.links @ [ link ];
         t.in_cell <- Some i;
         changed t;
         let unstop = t.late_stop in
         t.late_stop <- false;
-        `Run unstop
+        `Run (unstop, link)
       end
     in
     match next with
     | `Stopped -> set_status t (strf "Stopped before cell %d." i)
     | `Asked -> ()
-    | `Run unstop -> run_link t doc child i link ~unstop
+    | `Run (unstop, link) -> run_link t doc child i link ~unstop
   end
 
 and run_link t doc child i link ~unstop =
-  let off = link.off in
-  let progress outputs =
+  let values = link.values in
+  let progress (shown : Child.shown) =
     locked t (fun () ->
-        set_last t { link with outputs };
+        set_last t { link with outputs = shown.outputs; inputs = shown.inputs };
         changed t)
   in
-  let outputs, ended = Child.run ~progress ~unstop child link.request in
+  let shown, ended = Child.run ~progress ~unstop ~values child link.request in
   !after_cell ();
   let continue =
     locked t @@ fun () ->
@@ -368,8 +438,22 @@ and run_link t doc child i link ~unstop =
     in
     (* The Stop was sent while the cell ran, and the runner took it after. *)
     if t.stopping && not stopped then t.late_stop <- true;
-    let off = if stopped then off @ [ strf "cell %d was stopped" i ] else off in
-    set_last t { link with outputs; ended = Some ended; stopped; off };
+    let off =
+      List.fold_left
+        (fun off why -> if List.mem why off then off else off @ [ why ])
+        link.off
+        ((if stopped then [ strf "cell %d was stopped" i ] else [])
+        @ List.filter_map away shown.inputs)
+    in
+    (* A value set while the cell ran, before it read it, runs it again, unless
+       a Stop cancelled the runs asked for. *)
+    let set_since (input : Quill_protocol.input) =
+      List.assoc_opt input.label values <> List.assoc_opt input.label t.values
+    in
+    if (not t.stopping) && List.exists set_since shown.inputs then
+      ask t (From i);
+    let outputs = shown.outputs and inputs = shown.inputs in
+    set_last t { link with outputs; inputs; ended = Some ended; stopped; off };
     t.in_cell <- None;
     if stopped then t.status <- strf "Stopped cell %d." i;
     changed t;
@@ -430,6 +514,7 @@ let create ~runner doc =
       changed = Condition.create ();
       generation = 0;
       doc;
+      values = [];
       child = None;
       links = [];
       asked = None;

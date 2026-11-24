@@ -255,6 +255,7 @@ type t = {
   steps : int;
   printers : printer list;
   hooks : Hooks.state;
+  labels : Quill2.Session.labels;
   std : geometry;
   err : geometry;
   random : Random.State.t;
@@ -296,6 +297,7 @@ let save () =
     steps = !Toploop.max_printer_steps;
     printers = !current;
     hooks = Hooks.save ();
+    labels = Quill2.Session.labels ();
     std = geometry Format.std_formatter;
     err = geometry Format.err_formatter;
     random = Random.get_state ();
@@ -318,6 +320,7 @@ let restore t =
   Toploop.max_printer_steps := t.steps;
   restore_printers t.printers;
   Hooks.restore t.hooks;
+  Quill2.Session.restore t.labels;
   set_geometry Format.std_formatter t.std;
   set_geometry Format.err_formatter t.err;
   (* [set_state] copies, so the saved state stays as it was for the next

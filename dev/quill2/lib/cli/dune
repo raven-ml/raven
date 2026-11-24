@@ -5,6 +5,7 @@
   quill_doc
   quill_html
   quill_protocol
+  quill2
   cmdliner
   compiler-libs.common
   threads.posix

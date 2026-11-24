@@ -58,7 +58,7 @@ fail before any cell runs.
   > SH
   $ chmod +x old-runner
   $ quill2 run --runner ./old-runner nx.md
-  nx.md: the runner ./old-runner speaks version 0 of quill's runner protocol and this quill speaks version 6: rebuild it against this quill
+  nx.md: the runner ./old-runner speaks version 0 of quill's runner protocol and this quill speaks version 7: rebuild it against this quill
   [1]
   $ quill2 run --runner true nx.md
   nx.md: the runner true exited with code 0 before it was ready

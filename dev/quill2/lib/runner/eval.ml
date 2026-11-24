@@ -9,6 +9,7 @@ type capture = {
   start : unit -> unit;
   length : unit -> int;
   mark : mark -> unit;
+  input : input -> unit;
   stop : unit -> unit;
 }
 
@@ -260,8 +261,8 @@ let execute ~located phrase =
    start of that phrase's code ({!Stop}). *)
 let stopping = ref false
 
-(* A Stop that reaches the runner while it sends a mark is raised once the mark
-   is sent, so that quill never reads half a message. *)
+(* A Stop that reaches the runner while it sends a mark or an input is raised
+   once it is sent, so that quill never reads half a message. *)
 let sending = ref false
 let deferred = ref false
 let break () = if !sending then deferred := true else raise Sys.Break
@@ -270,12 +271,12 @@ let interrupt _ =
   stopping := true;
   if !Toploop.may_trace then break () else Stop.miss ()
 
-let send m =
+let send deliver =
   match !current with
   | None -> ()
   | Some c ->
       sending := true;
-      Fun.protect ~finally:(fun () -> sending := false) (fun () -> c.mark m);
+      Fun.protect ~finally:(fun () -> sending := false) (fun () -> deliver c);
       if !deferred then begin
         deferred := false;
         raise Sys.Break
@@ -283,7 +284,8 @@ let send m =
 
 let watch_displays ppf =
   Format.pp_set_mark_tags ppf true;
-  Format.pp_set_formatter_stag_functions ppf (display_stags send)
+  Format.pp_set_formatter_stag_functions ppf
+    (display_stags (fun m -> send (fun c -> c.mark m)))
 
 (* A cell reads as a script does: phrases need no [;;] between them, and a
    syntax error anywhere stops the cell before any phrase runs. Each phrase
@@ -357,8 +359,11 @@ let unstop () =
   deferred := false;
   Stop.clear ()
 
-let cell capture c =
+let cell capture ~values c =
   let lexbuf = lexbuf c in
+  (* A read goes to quill as the cell makes it, so that a cell whose runner dies
+     after it still shows it. *)
+  Quill2.Session.set ~read:(fun r -> send (fun c -> c.input r)) values;
   current := Some capture;
   capture.start ();
   let error, reads = phrases ~located:(not c.fails) lexbuf in
