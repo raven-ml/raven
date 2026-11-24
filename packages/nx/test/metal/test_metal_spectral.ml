@@ -1594,6 +1594,12 @@ let test_eig_limits dt =
                 [ Eig true; Eig false ]))
         [ (0, 11); (20, 0) ])
 
+(* An MD5 of [y]'s float32 words. *)
+let digest y =
+  let buf = Buffer.create (4 * Array.length y) in
+  Array.iter (fun x -> Buffer.add_int32_le buf (Int32.bits_of_float x)) y;
+  Digest.to_hex (Digest.string (Buffer.contents buf))
+
 (* eig with v's bits, as baselines: a change to where the multishift QR applies
    its updates leaves them. Each result's float32 words as an MD5, of a dense
    matrix of order 96 and a cyclic one with noise of order 130 at the library's
@@ -1601,11 +1607,6 @@ let test_eig_limits dt =
    where an epoch spans launches. *)
 let test_eig_baselines () =
   let b = metal () in
-  let digest y =
-    let buf = Buffer.create (4 * Array.length y) in
-    Array.iter (fun x -> Buffer.add_int32_le buf (Int32.bits_of_float x)) y;
-    Digest.to_hex (Digest.string (Buffer.contents buf))
-  in
   b.around (fun () ->
       List.iter
         (fun dt ->
@@ -1648,6 +1649,58 @@ let test_eig_baselines () =
     complex64 cyclic with noise 130, cut: v 16016f1db5c44d098cab64d060ef2ef9
   |}
 
+(* A small block deflating beneath a large one: an upper Hessenberg matrix of
+   order 140, its entries in [0, 1), split at row 100 and balanced. The QR first
+   meets the 40 rows below the split, which the double-shift QR finishes,
+   updating the rows above them in their columns, then the 100 rows above the
+   split, which the multishift QR iterates on, updating the columns to their
+   right. With v, its results meet eig's relations, and at epochs of one window
+   and the least allowance they keep the bits of the library's limits, which are
+   a baseline. *)
+let test_eig_block_change () =
+  let b = metal () in
+  let n = 140 and split = 100 in
+  let r = Random.State.make [| 29 |] in
+  let hessenberg () =
+    Array.init (n * n) (fun p ->
+        let i = p / n and j = p mod n in
+        if j >= i - 1 && not (i = split && j = split - 1) then
+          real (Random.State.float r 1.)
+        else Complex.zero)
+  in
+  let rec draw tries =
+    if tries = 0 then failf "no split matrix balances clear of the factor";
+    match balanced n (hessenberg ()) with
+    | Some a -> a
+    | None -> draw (tries - 1)
+  in
+  let a = draw 16 in
+  b.around (fun () ->
+      List.iter
+        (fun dt ->
+          let x = of_values dt [| n; n |] a in
+          check_eig_on b dt ~n a;
+          let want = results b (Eig true) x in
+          let got =
+            schur ~epoch:1 ~allowance:1e-9 (fun () -> results b (Eig true) x)
+          in
+          same_results
+            ~msg:(pp_dt dt ^ ", epochs of 1 and the least allowance")
+            want got;
+          Printf.printf "%s: w %s\n%s: v %s\n" (pp_dt dt)
+            (digest want.(0))
+            (pp_dt dt)
+            (digest want.(1)))
+        floats);
+  expect (output ())
+  @@ __POS_OF__
+       {|
+    float32: w 79596a244538985f578cb3d1f7671c01
+    float32: v 1fe2428daa08ad279170b9e8142a5fe7
+    complex64: w 1d5cc909664bc2ae8280a20b7daa8136
+    complex64: v aa1265d496a62cde356b12df6254c7da
+  |}
+
 let eig_schur () =
   group "eig's multishift QR"
     [
@@ -1671,6 +1724,7 @@ let eig_schur () =
       cases "a matrix past a limit is NaN alone" ~id:pp_dt floats
         test_eig_limits;
       test "the bits of eig with v" test_eig_baselines;
+      test "a small block deflating beneath a large one" test_eig_block_change;
     ]
 
 (* Tall columns *)
