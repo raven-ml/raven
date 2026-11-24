@@ -166,8 +166,10 @@ let estimate e p ~bandwidth ?share ~cores ~op_rate l =
   Plan.estimate ~bandwidth ?share ~cores ~op_rate ~threads
     ~groups:(l.tiles, 1, p.ranges) ~resident:p.resident (weights ~cores e p l)
 
-(* The largest [j] in [0, most] with [fits j], for [fits] true up to some [j]
-   and false past it, [fits 0] taken true. *)
+(* A [j] in [0, most] with [fits j], [fits 0] taken true, by bisection: the
+   largest for [fits] true up to some [j] and false past it. [cut]'s [fits] is
+   not, as the rest window may fail where a larger one fits, so there [j] fits
+   but may not be the largest, and the windows may be more than the fewest. *)
 let largest fits most =
   let rec go lo hi =
     if lo >= hi then lo

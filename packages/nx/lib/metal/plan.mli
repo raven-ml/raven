@@ -140,7 +140,19 @@ type cost = {
           group shortens, in {e links}: a dependent [float32] operation is a
           link, and a dependent read of device memory {!read_links}. *)
 }
-(** The type for a launch's counts. *)
+(** The type for a launch's counts.
+
+    Where they are the launch's groups' own counts, as for copies, zeroing,
+    gathers, maps, reductions, scans, sorts and factorisations, {!seconds}
+    bounds the time of the most loaded core by construction, given that a core
+    runs at most [q] of the launch's groups, which the M1 Max's times show of
+    groups of equal cost. Two families' counts are no such bound: a
+    contraction's tiles count a staged slice once for each wave of groups that
+    shares it from the caches, and [1/g] of those bytes falls as [g] grows
+    within a band of [q], so such a launch of fewer groups can take longer than
+    its estimate; a Fourier transform's transposes count their smaller edge
+    tiles as their share of the others'. Their searches check the estimate of
+    each launch they issue ({!most}). *)
 
 val line : int
 (** [line] is 128, the bytes of the GPU's cache line. *)
@@ -294,7 +306,12 @@ val most : fits:(int -> bool) -> int -> int option
 (** [most ~fits groups] is the most groups up to [groups] that [fits], by
     bisection, for a [fits] that holds of every count below one it holds of, as
     one that bounds {!seconds} over a {!cost} stated as it says does. It is
-    [None] if [fits 1] does not hold. *)
+    [None] if [fits 1] does not hold.
+
+    A search over counts for which that fails, a contraction's tiles' among them
+    ({!cost}), checks each launch it issues instead: the contraction cuts its
+    tiles into windows of a size at which both a window and the last window, the
+    rest, fit. *)
 
 (** {1:calls Calls} *)
 
