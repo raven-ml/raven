@@ -748,8 +748,8 @@ def kernels_ml():
     out = [PREAMBLE, "(* Kernels *)\n"]
     out.append("type t =\n" + "".join(f"  | {constructor(r[0])}\n"
                                        for r in rows))
-    out.append("let all = [| " + "; ".join(constructor(r[0]) for r in rows)
-               + " |]\n")
+    out.append("let all =\n  [|\n" + "".join(f"    {constructor(r[0])};\n"
+                                            for r in rows) + "  |]\n")
     for what, f in [("index", lambda i, r: str(i)),
                     ("name", lambda i, r: f'"{r[0]}"'),
                     ("family", lambda i, r: str(facts[r[0]][0])),
