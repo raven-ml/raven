@@ -946,9 +946,13 @@ let own_estimate g (plan : Nx_metal.Plan.t) =
              ~op_rate:max_op_rate
              ~threads:(Nx_metal.Kernels.threads l.kernel)
              ~groups:l.groups ~resident:l.resident l.cost)
-      0. plan.launches
+      0.
+      (Nx_metal.Plan.unroll plan.runs)
   in
-  let fixed = Float.of_int (Array.length plan.launches) *. launch_cost g in
+  let fixed =
+    Float.of_int (Array.length (Nx_metal.Plan.unroll plan.runs))
+    *. launch_cost g
+  in
   (work +. fixed, fixed)
 
 (* The estimate of [c]'s launches at the M1 Max's rates, each with a launch's
@@ -963,7 +967,8 @@ let rec contraction_estimate name g c ~dst a b =
       ~segments:None ~acc:(acc c) ~dst:(A.Any d) ~init:None (operand a)
       (operand b)
   with
-  | Ok (Planned (Some plan)) when Array.exists is_vector plan.launches ->
+  | Ok (Planned (Some plan))
+    when Array.exists is_vector (Nx_metal.Plan.unroll plan.runs) ->
       own_estimate g plan
   | Ok (Recast { a = ca; b = cb; temp = _ }) ->
       mixed_estimate name g c ~dst (a, ca) (b, cb)
@@ -1055,13 +1060,15 @@ and tiled_contraction_estimate name g c ~dst a b =
                    ~cores:max_cores ~op_rate:max_op_rate
                    ~threads:(Nx_metal.Kernels.threads l.kernel)
                    ~groups:l.groups ~resident:l.resident l.cost)
-          0. plan.launches
+          0.
+          (Nx_metal.Plan.unroll plan.runs)
     | Ok (Planned None | Recast _) | Error _ ->
         failwith (name ^ ": the call plans nothing")
   in
   let launches =
     match call with
-    | Ok (Nx_metal.Contract.Planned (Some plan)) -> Array.length plan.launches
+    | Ok (Nx_metal.Contract.Planned (Some plan)) ->
+        Array.length (Nx_metal.Plan.unroll plan.runs)
     | _ -> 0
   in
   let fixed = Float.of_int launches *. launch_cost g in
@@ -1163,8 +1170,10 @@ let low_clock g =
                  ~op_rate:max_op_rate
                  ~threads:(Nx_metal.Kernels.threads l.kernel)
                  ~groups:l.groups ~resident:l.resident l.cost)
-          0. plan.launches
-        +. (Float.of_int (Array.length plan.launches) *. launch_cost g)
+          0.
+          (Nx_metal.Plan.unroll plan.runs)
+        +. Float.of_int (Array.length (Nx_metal.Plan.unroll plan.runs))
+           *. launch_cost g
     | Ok None | Error _ -> failwith "low clock: the copy plans nothing"
   in
   cold (strf "floor/copy-%d" bytes) run (wait_all [ y ]) estimate
@@ -1284,9 +1293,13 @@ let tiled_estimate name g e ~groups ~tile (plan : Nx_metal.Plan.t) =
                ~op_rate:max_op_rate
                ~threads:(Nx_metal.Kernels.threads l.kernel)
                ~groups:l.groups ~resident:l.resident l.cost)
-      0. plan.launches
+      0.
+      (Nx_metal.Plan.unroll plan.runs)
   in
-  let fixed = Float.of_int (Array.length plan.launches) *. launch_cost g in
+  let fixed =
+    Float.of_int (Array.length (Nx_metal.Plan.unroll plan.runs))
+    *. launch_cost g
+  in
   (tiles +. others +. fixed, fixed)
 
 let plan_of name = function
@@ -1671,16 +1684,19 @@ let check_reads name (plan : Nx_metal.Plan.t) =
         | Contract_scale ->
             true
         | _ -> false)
-      plan.launches
+      (Nx_metal.Plan.unroll plan.runs)
   in
   let reads =
-    Array.exists (fun l -> is_loader l || is_vector l) plan.launches
+    Array.exists
+      (fun l -> is_loader l || is_vector l)
+      (Nx_metal.Plan.unroll plan.runs)
   in
   if moves || not reads then
     failwith (name ^ ": the weight is not read where it lies")
 
 let decode_estimate name g c (plan : Nx_metal.Plan.t) =
-  if Array.exists is_vector plan.launches then own_estimate g plan
+  if Array.exists is_vector (Nx_metal.Plan.unroll plan.runs) then
+    own_estimate g plan
   else
     let (D.Any d) = c.dt in
     let e =

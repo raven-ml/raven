@@ -3491,9 +3491,9 @@ let test_long_call () =
         (fun i (p : P.part) ->
           let msg = Printf.sprintf "part %d" i in
           at_most ~msg:(msg ^ "'s launches") int ~than:P.part_launches
-            (Array.length p.run);
+            (Array.length (P.unroll p.runs));
           at_most ~msg:(msg ^ "'s seconds") float_exact ~than:P.part_budget
-            (Array.fold_left (fun t l -> t +. seconds l) 0. p.run))
+            (Array.fold_left (fun t l -> t +. seconds l) 0. (P.unroll p.runs)))
         planned.parts;
       (* A launch by its kernel, groups and words. *)
       let named (l : P.launch) =
@@ -3503,9 +3503,11 @@ let test_long_call () =
           x y z
           (Bytes.to_string l.words |> String.escaped)
       in
-      let runs = Array.map (fun (p : P.part) -> p.run) planned.parts in
+      let runs =
+        Array.map (fun (p : P.part) -> P.unroll p.runs) planned.parts
+      in
       equal ~msg:"the parts' launches" (array string)
-        (Array.map named planned.launches)
+        (Array.map named (P.unroll planned.runs))
         (Array.map named (Array.concat (Array.to_list runs)));
       let kind : P.slot -> string = function
         | Fresh _ -> "fresh"

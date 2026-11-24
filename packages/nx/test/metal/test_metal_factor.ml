@@ -582,7 +582,7 @@ let plan_of r ops =
 
 let launches r ops =
   match plan_of r ops with
-  | Ok (Some p) -> p.launches
+  | Ok (Some p) -> Plan.unroll p.runs
   | Ok None | Error _ -> [||]
 
 (* The least budget, within 1%, at which [r] on [ops] plans. *)

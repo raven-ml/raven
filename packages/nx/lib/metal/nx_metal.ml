@@ -46,9 +46,9 @@ let computing_family arch =
    ({!call}), in [buckets] caches by the facts' hash; in [constants] the
    constants' buffers by key; in [keys] the functions of the specialised steps'
    keys made, each of an image of its own; and in [key_subs] the submissions of
-   the calls that launch a key, with the keys they hold. Every call that uses
-   the workspace or the tickets names them as written, so rig orders those
-   calls. *)
+   the calls that launch a key, with the keys they hold; in [made] the count of
+   submissions made for calls. Every call that uses the workspace or the tickets
+   names them as written, so rig orders those calls. *)
 type device = {
   rig : Rig.t;
   image : Rig.Image.t;
@@ -60,6 +60,7 @@ type device = {
   constants : (string, Rig.Buffer.t) Cache.t;
   keys : (Kernels.t * int array, Rig.Image.func) Cache.t;
   key_subs : (int array, Sub.t * int) Cache.t;
+  made : int Atomic.t;
 }
 
 (* A map: its program, physically, its facts' key ({!Operands.t}) and the epoch
@@ -92,6 +93,7 @@ let load d =
             constants = Cache.make ();
             keys = Cache.make ();
             key_subs = Cache.make ();
+            made = Atomic.make 0;
           }
 
 (* Each device's [load], [None] where it does not compute. *)
@@ -288,16 +290,30 @@ let funcs dv (ps : Plan.part list) =
         prepare_family dv l.kernel
       end
   in
-  List.iter (fun (p : Plan.part) -> Array.iter note p.run) ps;
+  List.iter
+    (fun (p : Plan.part) ->
+      Array.iter (fun (r : Plan.run) -> Array.iter note r.launches) p.runs)
+    ps;
   let table = call_keys dv !keys in
   List.iter (fun k -> ignore (func dv k)) !fresh;
   fun (l : Plan.launch) ->
     if keyed l then List.assoc (l.kernel, l.constants) table
     else func dv l.kernel
 
-(* The launches of [p] that launch a key. *)
+(* The launches of [p] that launch a key. A loop: every call of a kept part
+   counts them, and a closure over a local function would allocate there. *)
 let keys (p : Plan.part) =
-  Array.fold_left (fun n l -> if keyed l then n + 1 else n) 0 p.run
+  let n = ref 0 in
+  for j = 0 to Array.length p.runs - 1 do
+    let r = p.runs.(j) in
+    for i = 0 to Array.length r.launches - 1 do
+      if keyed r.launches.(i) then n := !n + r.times
+    done
+  done;
+  !n
+
+(* The kernel of [p]'s first launch. *)
+let first (p : Plan.part) = Kernels.index p.runs.(0).launches.(0).kernel
 
 (* A submission holds its launches' functions, so those of parts that launch
    keys are kept in one cache, bounded by the keys they hold as well as by their
@@ -306,11 +322,12 @@ let kept_sub dv (p : Plan.part) =
   if not p.kept then None
   else if keys p > 0 then
     Option.map fst (Cache.find_by Plan.matches dv.key_subs p)
-  else Cache.find_by Plan.matches dv.subs.(Kernels.index p.run.(0).kernel) p
+  else Cache.find_by Plan.matches dv.subs.(first p) p
 
 (* [p]'s submission made with the functions [f], kept where [p] is. *)
 let made dv f (p : Plan.part) =
   let s = Sub.make dv.rig (Plan.parts f p) in
+  Atomic.incr dv.made;
   if not p.kept then s
   else
     let n = keys p in
@@ -320,7 +337,7 @@ let made dv f (p : Plan.part) =
            ~bytes:(Atomic.get keys_bound, snd)
            dv.key_subs (Plan.key p) (s, n))
     else
-      let cell = dv.subs.(Kernels.index p.run.(0).kernel) in
+      let cell = dv.subs.(first p) in
       Cache.keep ~count:kept_subs cell (Plan.key p) s
 
 (* [kept_sub]'s, or one made, without its option: a call of one kept part
@@ -332,8 +349,7 @@ let submission dv (p : Plan.part) =
     | Some (s, _) -> s
     | None -> made dv (funcs dv [ p ]) p
   else
-    let cell = dv.subs.(Kernels.index p.run.(0).kernel) in
-    match Cache.find_by Plan.matches cell p with
+    match Cache.find_by Plan.matches dv.subs.(first p) p with
     | Some s -> s
     | None -> made dv (funcs dv [ p ]) p
 
@@ -465,7 +481,20 @@ let issue_one dv ~written ~read (c : Plan.t) =
    metallib, it fixes no memory, its refs are ordered and name its slots from 0
    in the order its launches first use them ({!Plan.part}), and its blocks take
    no more bytes than part 1's, whose make was valid, or one launch's, far under
-   rig's bound (plan.ml's [cuts], {!Plan.finish}). *)
+   rig's bound (plan.ml's [cuts], {!Plan.finish}).
+
+   A part that is the one before it ({!Plan.finish}) takes that part's
+   submission and values again: a submission runs any number of submits, and a
+   submit copies the values before it returns.
+
+   No make then spaces the submits; rig's queue bounds the parts under way. On
+   Metal a submit waits until the device's parameter arena has room for its
+   values, and the arena is the least power of two from 1 MiB that holds twice
+   the largest submission the device ran: the parts under way take at most its
+   bytes, and at most 1,024 command buffers. The blocks rig keeps for later
+   submits are a set for each submit running on the host at once, and the door
+   submits a call's parts from one domain, one after the other: one set,
+   whatever the parts' count. *)
 let issue_parts dv ~written ~read (c : Plan.t) =
   let found = Array.map (kept_sub dv) c.parts in
   let unmade =
@@ -475,19 +504,26 @@ let issue_parts dv ~written ~read (c : Plan.t) =
   let owned = Array.make (Array.length c.slots) false in
   let buffers = bind_all dv ~written ~read c owned in
   Fun.protect ~finally:(fun () -> free_owned owned buffers) @@ fun () ->
+  let last = ref None in
   Array.iteri
     (fun i (p : Plan.part) ->
-      let s =
-        match found.(i) with
-        | Some s -> s
-        | None -> (
-            (* An earlier part of the same key may have kept one since. *)
-            match kept_sub dv p with
+      match !last with
+      | Some (q, s, buffers, args) when q == p ->
+          commit p (Rig.submit s ~buffers ~args)
+      | Some _ | None ->
+          let s =
+            match found.(i) with
             | Some s -> s
-            | None -> made dv f p)
-      in
-      let buffers = Array.map (fun k -> buffers.(k)) p.binds in
-      commit p (Rig.submit s ~buffers ~args:(Plan.args p)))
+            | None -> (
+                (* An earlier part of the same key may have kept one since. *)
+                match kept_sub dv p with
+                | Some s -> s
+                | None -> made dv f p)
+          in
+          let buffers = Array.map (fun k -> buffers.(k)) p.binds in
+          let args = Plan.args p in
+          last := Some (p, s, buffers, args);
+          commit p (Rig.submit s ~buffers ~args))
     c.parts
 
 let issue (dv, written, read, (c : Plan.t)) =
@@ -613,11 +649,12 @@ let bound_plans n =
 
 let plan_bytes (c : Plan.t) =
   let words n (l : Plan.launch) = n + Bytes.length l.words in
+  let words n (r : Plan.run) = Array.fold_left words n r.launches in
   let constant n : Plan.slot -> int = function
     | Constant { length; _ } -> n + length
     | Operand _ | Uploaded _ | Workspace | Tickets | Fresh _ -> n
   in
-  Array.fold_left constant (Array.fold_left words 0 c.launches) c.slots
+  Array.fold_left constant (Array.fold_left words 0 c.runs) c.slots
 
 let entry_bytes (k : call) answer =
   let plan =
@@ -1816,6 +1853,9 @@ let kept_calls d =
       Array.fold_left
         (fun n c -> n + Cache.count c)
         (Cache.count dv.key_subs) dv.subs
+
+let made_calls d =
+  match device d with None -> 0 | Some dv -> Atomic.get dv.made
 
 let kept_keys_on d =
   match device d with None -> 0 | Some dv -> Cache.count dv.keys

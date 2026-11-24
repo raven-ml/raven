@@ -716,7 +716,7 @@ let chunks (p : Plan.t) =
     (fun (l : Plan.launch) ->
       K.words l.kernel = K.words K.Contract_f32_64_kn_a
       && Bytes.get_int64_le l.words (8 * K.contract_length) > 0L)
-    p.launches
+    (Plan.unroll p.runs)
 
 (* The least budget, within 0.1%, at which [c]'s product plans. *)
 let least_budget c ~y a m =
@@ -924,7 +924,7 @@ let tile_of c ~y a m =
   in
   match planned c ~y a m with
   | None -> None
-  | Some p -> Array.find_map name p.launches
+  | Some p -> Array.find_map name (Plan.unroll p.runs)
 
 (* A product under [tri] on the tile of [extents]: an output inside the triangle
    has its chain's bits, one outside it y's bits as they were, in the tiles on

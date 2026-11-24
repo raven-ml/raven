@@ -283,9 +283,18 @@ type launch = {
 }
 (** The type for launches. *)
 
+type run = {
+  launches : launch array;  (** At least one, in order. *)
+  times : int;  (** The times they run in a row, at least one. *)
+}
+(** The type for runs: launches that run [times] times in a row, held once
+    ({!repeat}). *)
+
 type part = private {
-  run : launch array;
-      (** The part's launches, in order, at least one: a run of its call's. *)
+  runs : run array;
+      (** The part's launches, in order, at least one: a range of its call's, as
+          runs. A run of whole repetitions of a call's run holds that run's
+          launches. *)
   binds : int array;
       (** The call's slot of each of the part's slots, which its refs' slots
           number in the order its launches first name them. A call of one part
@@ -303,7 +312,7 @@ type part = private {
 (** The type for parts: the launches one submission runs. *)
 
 type t = private {
-  launches : launch array;  (** In order, at least one. *)
+  runs : run array;  (** The launches, in order, at least one. *)
   slots : slot array;  (** The slots refs name, by index. *)
   workspace : int;  (** The bytes of {!Workspace} the call takes. *)
   tickets : int;  (** The bytes of {!Tickets} the call takes. *)
@@ -415,6 +424,19 @@ val launch :
     [w] is not {!Kernels.words}[ k] words, if a ref's word is not among them, or
     if [refs] holds more than {!most_refs}. *)
 
+val repeat : builder -> times:int -> (unit -> unit) -> unit
+(** [repeat b ~times f] adds the launches [f ()] adds to [b], run [times] times
+    in a row, to [b], after the launches [b] holds when [repeat] is called;
+    launches added later follow them. [b] holds them once whatever [times], so a
+    call's host memory does not grow with it. {!traced} sees them [times] times.
+
+    Raises [Invalid_argument] if [times] is not positive or [f] calls [repeat]
+    on [b]. *)
+
+val unroll : run array -> launch array
+(** [unroll rs] is the launches of [rs] in the order they run, each run's
+    [times] times. *)
+
 val zero : builder -> slot:int -> at:int -> int -> unit
 (** [zero b ~slot ~at n] adds the launches that zero [n] bytes of the slot
     [slot] from byte [at], a 32-bit word a thread, each within {!allowed}[ ()],
@@ -445,6 +467,14 @@ val finish : ?most:int -> builder -> t
     several holds at least 199 launches, more bytes than any one launch, so no
     later part passes it.
 
+    Of a run of several times, a part takes whole repetitions, as many as keep
+    it within those bounds, but where it holds no launch and one repetition
+    passes them: it then takes the repetition's launches one at a time, and so
+    does the part after it to the repetition's end. So the parts that start a
+    repetition with nothing before it and that a bound ends within the run hold
+    the same launches: each such part is the one before it, the same value,
+    which a door submits again.
+
     Each part is keyed by its launches and kept where it has at most [most]
     launches (defaults to every count), those put first excepted, so that the
     submissions of calls whose launches grow with their extents stay few.
@@ -455,10 +485,12 @@ val finish : ?most:int -> builder -> t
     buffer of their peak, so that no other call writes it between two parts.
 
     The call holds at most [184 + 8 w + 40 r] bytes of host memory for each
-    launch of [w] words and [r] refs, [32] more where its threads are not its
-    kernel's, [128 + 16 s] for each part and [128 + 24 s] for the call, of [s]
-    slots, beside its slots' own bytes: about 47 MB for {!part_launches}
-    launches of 16 words and 4 refs.
+    launch of [w] words and [r] refs that it holds, a run's once whatever its
+    times, [32] more where its threads are not its kernel's, [40] for each run
+    of the call and of each part, [8 + 8 m] more for a part's run of [m]
+    launches that are not its call's run's, [128 + 16 s] for each part and
+    [128 + 24 s] for the call, of [s] slots, beside its slots' own bytes: about
+    47 MB for {!part_launches} launches of 16 words and 4 refs.
 
     Raises [Invalid_argument] if [b] has no launch, if a slot of [b] is in no
     launch's refs, since {!key} holds refs alone and the call would bind more
@@ -500,9 +532,9 @@ val unseen : (unit -> 'a) -> 'a
     that no call runs. *)
 
 val replay : t -> unit
-(** [replay c] records [c]'s launches for {!traced} as {!launch} did when [c]
-    was planned, those {!finish} put first excepted, so that a call that takes a
-    plan made before traces as the call that planned it. *)
+(** [replay c] records [c]'s launches for {!traced} as {!launch} and {!repeat}
+    did when [c] was planned, those {!finish} put first excepted, so that a call
+    that takes a plan made before traces as the call that planned it. *)
 
 val epoch : unit -> int
 (** [epoch ()] counts the changes to the bounds a plan reads: {!bound_fresh},
@@ -548,22 +580,23 @@ val bound_kept : launches:int -> unit
 val key : part -> int array
 (** [key p] names [p]'s submission: equal for parts whose launches have the same
     keys and refs, by the part's slots, in the same order, whatever their words'
-    values. *)
+    values and whatever runs hold them. *)
 
 val matches : int array -> part -> bool
 (** [matches k p] is [key p = k], and allocates nothing. *)
 
 val parts : (launch -> Rig.Image.func) -> part -> Rig.Submission.part array
-(** [parts f p] is the parts of [p]'s submission, one for each launch, [f l]
-    being the function of launch [l]'s key. A launch of a specialised step is
-    labelled by its key ({!label}), so that a profile names the step. *)
+(** [parts f p] is the parts of [p]'s submission, one for each launch as it runs
+    ({!unroll}), [f l] being the function of launch [l]'s key. A launch of a
+    specialised step is labelled by its key ({!label}), so that a profile names
+    the step. *)
 
 val label : Kernels.t -> int array -> string
 (** [label k cs] names the key of [k] and [cs]: [k]'s name, then each constant
     in decimal, separated by spaces. *)
 
 val args : part -> Rig.Submission.args array
-(** [args p] is the values of [p]'s launches, in order, as a submit of a
-    submission of [p]'s {!parts} passes them: each launch's groups, its threads,
-    its threadgroup memory bytes, and its words, little-endian, as rig reads
-    them. *)
+(** [args p] is the values of [p]'s launches as they run ({!unroll}), as a
+    submit of a submission of [p]'s {!parts} passes them: each launch's groups,
+    its threads, its threadgroup memory bytes, and its words, little-endian, as
+    rig reads them. *)

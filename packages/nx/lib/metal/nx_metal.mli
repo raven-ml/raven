@@ -1182,6 +1182,11 @@ val kept_calls : Rig.t -> int
 (** [kept_calls d] is the number of submissions kept for later calls on [d], [0]
     before [d]'s first call. *)
 
+val made_calls : Rig.t -> int
+(** [made_calls d] is the number of submissions made for calls on [d], kept or
+    not, [0] before [d]'s first call. A part submitted right after itself
+    ({!Plan.finish}) takes the one made for it. *)
+
 val kept_keys_on : Rig.t -> int
 (** [kept_keys_on d] is the number of specialised steps' keys whose functions
     [d] keeps for later calls, at most 256 or {!bound_keys}'s bound. *)

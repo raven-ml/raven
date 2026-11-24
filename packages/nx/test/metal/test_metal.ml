@@ -1190,7 +1190,7 @@ let test_tickets_door () =
               (Plan.seconds
                  ~threads:(Nx_metal.Kernels.threads l.kernel)
                  ~groups:l.groups ~resident:l.resident l.cost))
-        c.launches
+        (Plan.unroll c.runs)
     end;
     equal answer A.Done (Nx_metal.call d ~written:[| A.Any x |] ~read:[||] c);
     equal (array string) (Array.make n "\000\000\000\000") (elements x)
@@ -3773,7 +3773,7 @@ let test_split_budget () =
   let copy (l : Plan.launch) = is_copy (Nx_metal.Kernels.name l.kernel) in
   let launches =
     match plan () with
-    | Ok (Some (q : Plan.t)) -> Array.to_list q.launches
+    | Ok (Some (q : Plan.t)) -> Array.to_list (Plan.unroll q.runs)
     | Ok None -> failf "no launch"
     | Error e -> failf "answered %a" Nx_array_support.pp_answer e
   in
@@ -4380,7 +4380,7 @@ let law_one_term c =
                     || String.starts_with ~prefix:"loop_cast" n
                   then "a map's"
                   else n)
-                pl.launches))
+                (Plan.unroll pl.runs)))
     | Ok None -> [ "no plan" ]
     | Error _ -> [ "declined" ]
   in
@@ -4929,7 +4929,7 @@ let law_row_rule c =
         List.filter is_reduce_direct
           (List.map
              (fun (l : Plan.launch) -> Nx_metal.Kernels.name l.kernel)
-             (Array.to_list plan.launches))
+             (Array.to_list (Plan.unroll plan.runs)))
     | Ok None | Error _ -> []
   in
   (* A reduction's kernels in order: a Logsumexp's or Moments' second pass's
@@ -5336,7 +5336,7 @@ let seconds (l : Plan.launch) =
     ~groups:l.groups ~resident:l.resident l.cost
 
 let call_seconds (p : Plan.t) =
-  Array.fold_left (fun s l -> s +. seconds l) 0. p.launches
+  Array.fold_left (fun s l -> s +. seconds l) 0. (Plan.unroll p.runs)
 
 (* plan.mli: nx.metal plans every call within the time budget, splitting it into
    launches, which the planner would otherwise refuse, and a call whose launches
@@ -5353,9 +5353,11 @@ let law_budget c =
       cover "a call of several parts" (Array.length p.parts > 1);
       Array.iter
         (fun (q : Plan.part) ->
-          if Array.length q.run > 1 then
+          if Array.length (Plan.unroll q.runs) > 1 then
             at_most ~msg:"a part's estimate" float_exact ~than:part
-              (Array.fold_left (fun t l -> t +. seconds l) 0. q.run))
+              (Array.fold_left
+                 (fun t l -> t +. seconds l)
+                 0. (Plan.unroll q.runs)))
         p.parts)
     moves;
   let n = Array.fold_left ( * ) 1 c.shape in
@@ -5364,7 +5366,7 @@ let law_budget c =
   cover "a strided operand" (Option.is_some c.strides && n > 1);
   cover "a staged operand" (c.shared && k > 1 && n > 0);
   cover "tickets of their own" (c.tickets > 0);
-  let launches (p : Plan.t) = Array.length p.launches in
+  let launches (p : Plan.t) = Array.length (Plan.unroll p.runs) in
   cover "an output in several launches"
     (List.exists (fun p -> launches p > unsplit k) moves
     || List.exists (fun p -> launches p > 2) tickets);
@@ -5376,7 +5378,7 @@ let law_budget c =
           at_most
             ~msg:(Nx_metal.Kernels.name l.kernel)
             float_exact ~than:allowed (seconds l))
-        p.launches)
+        (Plan.unroll p.runs))
     (moves @ tickets)
 
 (* A copy of 2^32 elements or more, of a dtype of a byte or more, planned over
@@ -5420,7 +5422,7 @@ let law_huge c =
   let t = Nx_metal.Moves.launch b ~n ~dst:(site dst) (site src) in
   let p = Plan.finish b in
   cover "2^32 elements or more, planned" (n >= 1 lsl 32);
-  cover "an output in several launches" (Array.length p.launches > 1);
+  cover "an output in several launches" (Array.length (Plan.unroll p.runs) > 1);
   cover "a broadcast source" (c.step = 0);
   cover "a source of consecutive elements" (c.step = 1);
   cover "a reversed source" (c.step < 0);
@@ -5429,7 +5431,7 @@ let law_huge c =
       at_most
         ~msg:(Nx_metal.Kernels.name l.kernel)
         float_exact ~than:(Plan.allowed ()) (seconds l))
-    p.launches;
+    (Plan.unroll p.runs);
   equal ~msg:"the copy's seconds"
     (float_rel ~rel:1e-9 ~abs:0.)
     t (call_seconds p)
@@ -5895,7 +5897,7 @@ let reduce_groups (p : Plan.t) =
         let g, _, _ = l.groups in
         n + g
       else n)
-    0 p.launches
+    0 (Plan.unroll p.runs)
 
 (* The least budget, within 0.1 %, under which a sum of [c]'s shape is planned
    with its groups whole: one group of an output fits it, and an output's
@@ -6321,7 +6323,7 @@ let test_estimates () =
         +. Plan.seconds
              ~threads:(Nx_metal.Kernels.threads l.kernel)
              ~groups:l.groups ~resident:l.resident l.cost)
-      0. p.launches
+      0. (Plan.unroll p.runs)
   in
   let estimate ?(holds = 256) ?(into = f32) p r shape =
     match long_plan ~holds ~bare:true buffer p r ~into ~shape ~step:false with
@@ -6397,7 +6399,7 @@ let test_box_estimates () =
         let bytes =
           Array.fold_left
             (fun t (l : Plan.launch) -> t + l.cost.bytes)
-            0 p.launches
+            0 (Plan.unroll p.runs)
         in
         Float.of_int bytes /. Float.of_int (4 * (1 lsl 26))
     | Ok None | Error _ -> Float.nan
@@ -6446,19 +6448,19 @@ let test_row_estimates () =
               +. Plan.seconds
                    ~threads:(Nx_metal.Kernels.threads l.kernel)
                    ~groups:l.groups ~resident:l.resident l.cost)
-            0. p.launches
+            0. (Plan.unroll p.runs)
         in
         let bytes =
           Array.fold_left
             (fun t (l : Plan.launch) -> t + l.cost.bytes)
-            0 p.launches
+            0 (Plan.unroll p.runs)
         in
-        let n = Array.length p.launches in
+        let n = Array.length (Plan.unroll p.runs) in
         let operand = numel shape * D.bytes d 1 in
         let counted = bytes / operand in
         let line =
           Printf.sprintf "%s of %s %s: %.1f ms"
-            (Nx_metal.Kernels.name p.launches.(0).kernel)
+            (Nx_metal.Kernels.name (Plan.unroll p.runs).(0).kernel)
             (D.name d)
             (Format.asprintf "%a" pp_shape shape)
             (s *. 1e3)
@@ -6471,7 +6473,8 @@ let test_row_estimates () =
         less float_exact
           ~than:(Float.of_int counted +. 0.02)
           (Float.of_int bytes /. Float.of_int operand);
-        ((Nx_metal.Kernels.name p.launches.(0).kernel, n, counted), line)
+        ( (Nx_metal.Kernels.name (Plan.unroll p.runs).(0).kernel, n, counted),
+          line )
     | Ok None -> (("no plan", 0, 0), "")
     | Error _ -> (("declined", 0, 0), "")
   in
@@ -6541,7 +6544,7 @@ let test_short_runs () =
     | Ok (Some (p : Plan.t)) ->
         Array.fold_left
           (fun t (l : Plan.launch) -> t + l.cost.bytes)
-          0 p.launches
+          0 (Plan.unroll p.runs)
     | Ok None | Error _ -> 0
   in
   let holds _ = 1024 in
@@ -6617,7 +6620,9 @@ let far_map buffer ~xs ~shape ~offset =
     loop_map ~holds:(fun _ -> 1024) twice ~dsts:[| A.Any z |] [| Plain x |]
   with
   | Ok (Some (p : Plan.t)) ->
-      Array.fold_left (fun t (l : Plan.launch) -> t + l.cost.bytes) 0 p.launches
+      Array.fold_left
+        (fun t (l : Plan.launch) -> t + l.cost.bytes)
+        0 (Plan.unroll p.runs)
   | Ok None -> fail "no plan"
   | Error _ -> fail "declined"
 
@@ -6874,7 +6879,7 @@ let case_shared c =
   | Ok (Some (p : Plan.t)) ->
       Array.fold_left
         (fun m (l : Plan.launch) -> Int.max m l.shared)
-        0 p.launches
+        0 (Plan.unroll p.runs)
   | Ok None -> fail "no plan"
   | Error _ -> fail "declined"
 
@@ -7100,7 +7105,7 @@ let staged_shared ?(pad = false) (D.Any d as dt) shape ~strides ~offset =
   | Ok (Some (p : Plan.t)) ->
       Array.fold_left
         (fun m (l : Plan.launch) -> Int.max m l.shared)
-        0 p.launches
+        0 (Plan.unroll p.runs)
   | Ok None -> fail "no plan"
   | Error _ -> fail "declined"
 
@@ -7181,7 +7186,7 @@ let sum_call ?(exps = 0) ?(seed = 7) dev ~t n rows cols =
 let sum_launches ?exps ~t n rows cols =
   let p, z, loads = sum_call ?exps Rig.host ~t n rows cols in
   match loop_map ~holds:(fun _ -> 1024) p ~dsts:[| z |] loads with
-  | Ok (Some (p : Plan.t)) -> p.launches
+  | Ok (Some (p : Plan.t)) -> Plan.unroll p.runs
   | Ok None -> fail "no plan"
   | Error _ -> fail "declined"
 
@@ -7263,7 +7268,7 @@ let test_wide_values () =
   let p, z, loads = call Rig.host in
   (match loop_map ~holds:(fun _ -> 1024) p ~dsts:[| z |] loads with
   | Ok (Some (c : Plan.t)) ->
-      at_least ~msg:"launches" int ~than:2 (Array.length c.launches)
+      at_least ~msg:"launches" int ~than:2 (Array.length (Plan.unroll c.runs))
   | Ok None -> fail "no plan"
   | Error _ -> fail "declined");
   let run (module K : Nx_kernel.S) dev =
@@ -7525,7 +7530,7 @@ let padded_launches c =
       ~holds:(fun _ -> 1024)
       (padded_prog c) ~dsts:(Iarray.of_array dsts) (Iarray.of_array loads)
   with
-  | Ok (Some (p : Plan.t)) -> p.launches
+  | Ok (Some (p : Plan.t)) -> Plan.unroll p.runs
   | Ok None -> [||]
   | Error _ -> fail "declined"
 
@@ -8093,7 +8098,7 @@ let test_staged_launches () =
       let dsts, loads = staged_call Rig.host c in
       let launches =
         match loop_map ~holds:(fun _ -> 1024) (staged_prog c) ~dsts loads with
-        | Ok (Some (p : Plan.t)) -> Array.length p.launches
+        | Ok (Some (p : Plan.t)) -> Array.length (Plan.unroll p.runs)
         | Ok None | Error _ -> fail "no plan"
       in
       at_least int ~than:3 launches;
@@ -8139,16 +8144,18 @@ let test_tile_estimates () =
               +. Plan.seconds
                    ~threads:(Nx_metal.Kernels.threads l.kernel)
                    ~groups:l.groups ~resident:l.resident l.cost)
-            0. p.launches
+            0. (Plan.unroll p.runs)
         in
         let charged =
           Array.fold_left
             (fun t (l : Plan.launch) -> t + l.cost.bytes)
-            0 p.launches
+            0 (Plan.unroll p.runs)
         in
         Printf.sprintf "%s %s %dx%d: %d, %d, %.2fx, %.2f ms"
-          (Nx_metal.Kernels.name p.launches.(0).kernel)
-          (D.name d) n n (Array.length p.launches) p.launches.(0).shared
+          (Nx_metal.Kernels.name (Plan.unroll p.runs).(0).kernel)
+          (D.name d) n n
+          (Array.length (Plan.unroll p.runs))
+          (Plan.unroll p.runs).(0).shared
           (Float.of_int charged /. Float.of_int (3 * bytes))
           (s *. 1e3)
     | Ok None -> "no plan"
@@ -8346,7 +8353,7 @@ let law_lines c =
     | Ok (Some (p : Plan.t)) ->
         Array.fold_left
           (fun t (l : Plan.launch) -> t + l.cost.bytes)
-          0 p.launches
+          0 (Plan.unroll p.runs)
     | Ok None -> fail "no plan"
     | Error _ -> fail "declined"
   in
@@ -8511,7 +8518,7 @@ let law_grown_plans g =
         Option.map
           (fun (l : Plan.launch) ->
             Int64.to_int (Bytes.get_int64_le l.words (8 * word)))
-          (List.find_opt network (Array.to_list p.launches))
+          (List.find_opt network (Array.to_list (Plan.unroll p.runs)))
     | Ok None | Error _ -> None
   in
   (* A Logsumexp or Moments slice takes one pass up to its block's terms and
@@ -9884,11 +9891,11 @@ let law_loop_budget c =
       cover "a map" (c.family = 0);
       cover "a reduction" (c.family = 1);
       cover "a scan" (c.family = 2);
-      cover "several launches" (Array.length p.launches > 1);
+      cover "several launches" (Array.length (Plan.unroll p.runs) > 1);
       cover "merged apart"
         (Array.exists
            (fun (l : Plan.launch) -> l.kernel = Nx_metal.Kernels.Loop_merge)
-           p.launches);
+           (Plan.unroll p.runs));
       cover "a padded load"
         (c.lpadded && c.lshape.(Array.length c.lshape - 1) >= 2);
       cover "a map in parts, through temporaries"
@@ -9902,10 +9909,11 @@ let law_loop_budget c =
       cover "130 values held in several launches under a smaller budget"
         (c.lheld && c.family > 0
         && (match c.lbudget with Bound _ -> true | Library | Least -> false)
-        && Array.length p.launches > 1);
+        && Array.length (Plan.unroll p.runs) > 1);
       cover "a part of the most launches"
         (Array.exists
-           (fun (q : Plan.part) -> Array.length q.run = Plan.part_launches)
+           (fun (q : Plan.part) ->
+             Array.length (Plan.unroll q.runs) = Plan.part_launches)
            p.parts);
       let time (l : Plan.launch) =
         Plan.seconds
@@ -9919,15 +9927,15 @@ let law_loop_budget c =
             float_exact ~than:allowed (time l);
           at_most ~msg:"groups a core holds" int ~than:(c.lholds / 256)
             l.resident)
-        p.launches;
+        (Plan.unroll p.runs);
       Array.iter
         (fun (q : Plan.part) ->
-          at_most ~msg:"a part's launches" int ~than:Plan.part_launches
-            (Array.length q.run);
-          if Array.length q.run > 1 then
+          let n = Array.length (Plan.unroll q.runs) in
+          at_most ~msg:"a part's launches" int ~than:Plan.part_launches n;
+          if n > 1 then
             at_most ~msg:"a part's launches together" float_exact
               ~than:Plan.part_budget
-              (Array.fold_left (fun t l -> t +. time l) 0. q.run))
+              (Array.fold_left (fun t l -> t +. time l) 0. (Plan.unroll q.runs)))
         p.parts
 
 (* Contraction plans *)
@@ -18897,7 +18905,7 @@ let test_part_budget () =
         +. Plan.seconds
              ~threads:(Nx_metal.Kernels.threads l.kernel)
              ~groups:l.groups ~resident:l.resident l.cost)
-      0. c.launches
+      0. (Plan.unroll c.runs)
   in
   let part_seconds (p : Plan.part) =
     Array.fold_left
@@ -18906,7 +18914,7 @@ let test_part_budget () =
         +. Plan.seconds
              ~threads:(Nx_metal.Kernels.threads l.kernel)
              ~groups:l.groups ~resident:l.resident l.cost)
-      0. p.run
+      0. (Plan.unroll p.runs)
   in
   (match call within with
   | Ok (C.Planned (Some c)) ->
@@ -19012,7 +19020,7 @@ let launch_time (l : Plan.launch) =
 let cuts_examples =
   let heavy = (0, 4096, 0) and light = (0, 1, 1) in
   let one = { launches = [ heavy ]; most = 1; seconds = 1.; peak = 0 } in
-  let t = launch_time (plan_of one).launches.(0) in
+  let t = launch_time (Plan.unroll (plan_of one).runs).(0) in
   [
     {
       launches = [ heavy; heavy; heavy ] @ List.init 8 (fun _ -> light);
@@ -19053,28 +19061,32 @@ let law_cuts c =
   cover "one part" (List.length parts = 1);
   cover "several parts" (List.length parts > 1);
   cover "a part cut by its launches"
-    (List.exists (fun (p : Plan.part) -> Array.length p.run = c.most) parts);
+    (List.exists
+       (fun (p : Plan.part) -> Array.length (Plan.unroll p.runs) = c.most)
+       parts);
   equal ~msg:"the parts' launches are the call's, in order" bool true
-    (List.concat_map (fun (p : Plan.part) -> Array.to_list p.run) parts
-    |> List.for_all2 ( == ) (Array.to_list call.launches));
-  let first_bytes = run_bytes (List.hd parts).run in
+    (List.concat_map
+       (fun (p : Plan.part) -> Array.to_list (Plan.unroll p.runs))
+       parts
+    |> List.for_all2 ( == ) (Array.to_list (Plan.unroll call.runs)));
+  let first_bytes = run_bytes (Plan.unroll (List.hd parts).runs) in
   let by_seconds = ref false and by_bytes = ref false and commits = ref false in
   List.iteri
     (fun i (p : Plan.part) ->
-      let n = Array.length p.run in
+      let n = Array.length (Plan.unroll p.runs) in
       let msg = Printf.sprintf "part %d" i in
       at_most ~msg:(msg ^ "'s launches") int ~than:c.most n;
       if p.commits then commits := true;
       equal
         ~msg:(msg ^ " commits past commit_after")
         bool
-        (run_time p.run > Plan.commit_after)
+        (run_time (Plan.unroll p.runs) > Plan.commit_after)
         p.commits;
       if n > 1 then begin
         at_most ~msg:(msg ^ "'s seconds") float_exact ~than:c.seconds
-          (run_time p.run);
+          (run_time (Plan.unroll p.runs));
         if i > 0 then begin
-          let a, v = run_bytes p.run in
+          let a, v = run_bytes (Plan.unroll p.runs) in
           at_most ~msg:(msg ^ "'s parameters") int ~than:(fst first_bytes) a;
           at_most ~msg:(msg ^ "'s values") int ~than:(snd first_bytes) v
         end
@@ -19083,7 +19095,9 @@ let law_cuts c =
       (match List.nth_opt parts (i + 1) with
       | None -> ()
       | Some (q : Plan.part) ->
-          let longer = Array.append p.run [| q.run.(0) |] in
+          let longer =
+            Array.append (Plan.unroll p.runs) [| (Plan.unroll q.runs).(0) |]
+          in
           let a, v = run_bytes longer in
           let launches = n + 1 > c.most
           and seconds = run_time longer > c.seconds
@@ -19101,7 +19115,7 @@ let law_cuts c =
             (fun (r : Plan.ref) ->
               if not (List.mem r.slot !named) then named := r.slot :: !named)
             l.refs)
-        p.run;
+        (Plan.unroll p.runs);
       equal ~msg:(msg ^ "'s slots") (array int)
         (Array.of_list (List.rev !named))
         (if List.length parts = 1 then
@@ -19196,50 +19210,56 @@ let law_production c =
   cover "cut by seconds" c.heavy;
   cover "cut by launches" (not c.heavy);
   greater ~msg:"parts" int ~than:1 (Array.length call.parts);
-  let first = call.parts.(0).run in
+  let first = Plan.unroll call.parts.(0).runs in
   at_least ~msg:"the first part's launches" int ~than:199 (Array.length first);
   let fa, fv = run_bytes first in
   Array.iteri
     (fun i (p : Plan.part) ->
-      let a, v = run_bytes p.run in
+      let a, v = run_bytes (Plan.unroll p.runs) in
       let msg = Printf.sprintf "part %d" i in
       at_most ~msg:(msg ^ "'s parameters") int ~than:fa a;
       at_most ~msg:(msg ^ "'s values") int ~than:fv v;
       equal
         ~msg:(msg ^ " commits past commit_after")
         bool
-        (run_time p.run > Plan.commit_after)
+        (run_time (Plan.unroll p.runs) > Plan.commit_after)
         p.commits)
     call.parts
 
 (* A plan to weigh: [count] launches, each of a kernel and a count of refs drawn
    from [hseed], cut into parts of at most [part] launches. *)
-type held = { count : int; part : int; hseed : int }
+type held = { count : int; part : int; times : int; hseed : int }
 
 let pp_held ppf h =
-  Format.fprintf ppf "%d launches, parts of %d, seed %d" h.count h.part h.hseed
+  Format.fprintf ppf "%d launches %d times, parts of %d, seed %d" h.count
+    h.times h.part h.hseed
 
 let held =
   let open Gen in
   with_pp pp_held
     (let* count = int_range 1 2000 in
-     let+ part = int_range 1 count and+ hseed = nat in
-     { count; part; hseed })
+     let+ part = int_range 1 count
+     and+ times = frequency [ (1, constant 1); (1, int_range 2 300) ]
+     and+ hseed = nat in
+     { count; part; times; hseed })
 
 let held_kernels =
   Nx_metal.Kernels.[| Zero; Copy_run; Copy; La_trsm_f32; La_qr_panel_f32 |]
 
 (* plan.mli: a call holds at most [184 + 8 w + 40 r] bytes of host memory for
-   each launch of [w] words and [r] refs, [32] more where its threads are not
-   its kernel's, [128 + 16 s] for each part and [128 + 24 s] for the call, of
-   [s] slots, beside its slots' own bytes. Each launch here takes its own words,
-   refs, groups and cost, so none shares with another. What a call holds is the
-   live heap it adds, its builder collected. *)
+   each launch of [w] words and [r] refs that it holds, a run's once whatever
+   its times, [32] more where its threads are not its kernel's, [40] for each
+   run of the call and of each part, [8 + 8 m] more for a part's run of [m]
+   launches that are not its call's run's, [128 + 16 s] for each part and [128 +
+   24 s] for the call, of [s] slots, beside its slots' own bytes. Each launch
+   here takes its own words, refs, groups and cost, so none shares with another;
+   the launches run [times] times. What a call holds is the live heap it adds,
+   its builder collected. *)
 let held_plan h =
   let st = Random.State.make [| h.hseed |] in
   let b = Plan.make () in
   let bound = ref 0 in
-  for _ = 1 to h.count do
+  let launch () =
     let kernel = held_kernels.(Random.State.int st 5) in
     let w = Nx_metal.Kernels.words kernel in
     let r = 1 + Random.State.int st Plan.most_refs in
@@ -19254,7 +19274,11 @@ let held_plan h =
       ~threads ~cost:(cost ~bytes:4 ()) (Plan.words kernel) refs;
     bound :=
       !bound + 184 + (8 * w) + (40 * r) + if threads = most then 0 else 32
-  done;
+  in
+  Plan.repeat b ~times:h.times (fun () ->
+      for _ = 1 to h.count do
+        launch ()
+      done);
   (S.parted ~launches:h.part (fun () -> Plan.finish b), !bound)
 
 let live () =
@@ -19266,19 +19290,395 @@ let law_held h =
   let c, launches = held_plan h in
   let held = 8 * (live () - before) in
   let s = Array.length c.slots and parts = Array.length c.parts in
+  let own (r : Plan.run) =
+    if Array.exists (fun (q : Plan.run) -> q.launches == r.launches) c.runs then
+      40
+    else 48 + (8 * Array.length r.launches)
+  in
+  let runs =
+    Array.fold_left
+      (fun n (p : Plan.part) -> Array.fold_left (fun n r -> n + own r) n p.runs)
+      (40 * Array.length c.runs)
+      c.parts
+  in
   cover "one part" (parts = 1);
   cover "several parts" (parts > 1);
-  cover "a part a launch" (parts = h.count && parts > 1);
+  cover "a part a launch" (parts = h.count * h.times && parts > 1);
+  cover "repeated, in several parts" (h.times > 1 && parts > 1);
   at_most ~msg:"held bytes" int
-    ~than:(launches + (parts * (128 + (16 * s))) + 128 + (24 * s))
+    ~than:(launches + runs + (parts * (128 + (16 * s))) + 128 + (24 * s))
     held
 
 let held_examples =
   [
-    { count = 1; part = 1; hseed = 0 };
-    { count = 2000; part = 2000; hseed = 1 };
-    { count = 2000; part = 1; hseed = 2 };
+    { count = 1; part = 1; times = 1; hseed = 0 };
+    { count = 2000; part = 2000; times = 1; hseed = 1 };
+    { count = 2000; part = 1; times = 1; hseed = 2 };
+    { count = 3; part = 2; times = 300; hseed = 3 };
   ]
+
+(* Repeats *)
+
+(* A plan of runs, each of up to 4 launches of [planned_parts]'s kinds, run
+   [times] in a row, planned once by [Plan.repeat] and once by hand, cut into
+   parts of at most [rmost] launches and [rseconds] seconds and kept up to
+   [rkept] launches. *)
+type repeated = {
+  runs : ((int * int * int) list * int) list;
+  rmost : int;
+  rseconds : float;
+  rkept : int;
+}
+
+let pp_repeated ppf c =
+  Format.fprintf ppf "runs %a, parts of %d launches and %g s, kept to %d"
+    Format.(
+      pp_print_list ~pp_sep:pp_print_space (fun ppf (u, t) ->
+          fprintf ppf "%d x %d" (List.length u) t))
+    c.runs c.rmost c.rseconds c.rkept
+
+let repeated =
+  let open Gen in
+  let launch =
+    let+ k = int_range 0 2
+    and+ g = int_range 1 4096
+    and+ slot = int_range 0 4 in
+    (k, g, slot)
+  in
+  let run =
+    let+ unit = list ~size:(int_range 1 4) launch
+    and+ times =
+      frequency [ (1, constant 1); (2, int_range 2 8); (2, int_range 9 300) ]
+    in
+    (unit, times)
+  in
+  with_pp pp_repeated
+    (let+ runs = list ~size:(int_range 1 4) run
+     and+ rmost = int_range 1 12
+     and+ rseconds = float_range 2.1e-6 5e-4
+     and+ rkept = int_range 0 40 in
+     { runs; rmost; rseconds; rkept })
+
+(* Calls that reach law_repeat's rarer covers on every run: a unit longer than a
+   part between plain launches; a long run of units that fit a part, its parts
+   the same value. *)
+let repeated_examples =
+  let light = (0, 1, 1) and other = (1, 1, 2) in
+  [
+    {
+      runs = [ ([ light ], 1); ([ light; other; light ], 5); ([ other ], 1) ];
+      rmost = 2;
+      rseconds = 1.;
+      rkept = 40;
+    };
+    {
+      runs = [ ([ other; light ], 3); ([ light; other ], 200) ];
+      rmost = 7;
+      rseconds = 1.;
+      rkept = 6;
+    };
+  ]
+
+let repeated_plan c ~by_hand =
+  let b = Plan.make () in
+  let add (k, g, slot) =
+    let kernel = part_kernels.(k) in
+    let slot = if slot = 4 then Plan.workspace b else Plan.slot b slot in
+    Plan.launch b kernel ~groups:(g, 1, 1)
+      ~cost:(cost ~bytes:(4096 * g) ())
+      (Plan.words kernel)
+      [| { Plan.word = 0; slot; write = true } |]
+  in
+  List.iter
+    (fun (unit, times) ->
+      if by_hand then
+        for _ = 1 to times do
+          List.iter add unit
+        done
+      else Plan.repeat b ~times (fun () -> List.iter add unit))
+    c.runs;
+  S.parted ~launches:c.rmost ~seconds:c.rseconds (fun () ->
+      Plan.finish ~most:c.rkept b)
+
+let described (l : Plan.launch) =
+  let x, _, _ = l.groups in
+  Printf.sprintf "%s %d %s"
+    (Nx_metal.Kernels.name l.kernel)
+    x
+    (String.concat " "
+       (Array.to_list
+          (Array.map (fun (r : Plan.ref) -> string_of_int r.slot) l.refs)))
+
+(* plan.mli: a call holds a repeated run's launches once and runs them [times]
+   times in a row; [finish] cuts a run of several times on whole repetitions,
+   but in a part that holds no launch and that one repetition passes, and
+   consecutive parts of the same repetitions are one value; each part as
+   law_cuts states. *)
+let law_repeat c =
+  let call = repeated_plan c ~by_hand:false in
+  let plain = repeated_plan c ~by_hand:true in
+  let dispatched = Plan.unroll call.runs in
+  equal ~msg:"the launches run, as planned by hand" (list string)
+    (Array.to_list (Array.map described (Plan.unroll plain.runs)))
+    (Array.to_list (Array.map described dispatched));
+  let held = List.fold_left (fun n (u, _) -> n + List.length u) 0 c.runs in
+  equal ~msg:"the launches held, each run's once" int held
+    (Array.fold_left
+       (fun n (r : Plan.run) -> n + Array.length r.launches)
+       0 call.runs);
+  let parts = Array.to_list call.parts in
+  equal ~msg:"the parts' launches are the call's, in order" bool true
+    (List.concat_map
+       (fun (p : Plan.part) -> Array.to_list (Plan.unroll p.runs))
+       parts
+    |> List.for_all2 ( == ) (Array.to_list dispatched));
+  (* Where the call's [d]th launch lies: whether its run is of several times,
+     and the dispatch its repetition starts at. *)
+  let where d =
+    let rec go d at = function
+      | [] -> (false, at)
+      | (r : Plan.run) :: rest ->
+          let m = Array.length r.launches in
+          if d < r.times * m then (r.times > 1, at + (d / m * m))
+          else go (d - (r.times * m)) (at + (r.times * m)) rest
+    in
+    go d 0 (Array.to_list call.runs)
+  in
+  let unit_at d =
+    let rec go d = function
+      | [] -> [||]
+      | (r : Plan.run) :: rest ->
+          let m = Array.length r.launches in
+          if d < r.times * m then r.launches else go (d - (r.times * m)) rest
+    in
+    go d (Array.to_list call.runs)
+  in
+  let first_bytes = run_bytes (Plan.unroll (List.hd parts).runs) in
+  let shared = ref false and whole = ref false and mid = ref false in
+  let at = ref 0 in
+  List.iteri
+    (fun i (p : Plan.part) ->
+      let run = Plan.unroll p.runs in
+      let n = Array.length run in
+      let msg = Printf.sprintf "part %d" i in
+      at_most ~msg:(msg ^ "'s launches") int ~than:c.rmost n;
+      equal
+        ~msg:(msg ^ " commits past commit_after")
+        bool
+        (run_time run > Plan.commit_after)
+        p.commits;
+      equal ~msg:(msg ^ " kept by its launches") bool (n <= c.rkept) p.kept;
+      if n > 1 then begin
+        at_most ~msg:(msg ^ "'s seconds") float_exact ~than:c.rseconds
+          (run_time run);
+        if i > 0 then begin
+          let a, v = run_bytes run in
+          at_most ~msg:(msg ^ "'s parameters") int ~than:(fst first_bytes) a;
+          at_most ~msg:(msg ^ "'s values") int ~than:(snd first_bytes) v
+        end
+      end;
+      if Array.exists (fun (r : Plan.run) -> r.times > 1) p.runs then
+        whole := true;
+      let next = !at + n in
+      (match List.nth_opt parts (i + 1) with
+      | None -> ()
+      | Some (q : Plan.part) ->
+          (* The part ends where its next step passes a bound: the next
+             repetition whole where the next launch starts one, else the next
+             launch. *)
+          let repeats, rep = where next in
+          let starts = repeats && rep = next in
+          let step =
+            if starts then unit_at next else [| (Plan.unroll q.runs).(0) |]
+          in
+          let longer = Array.append run step in
+          let a, v = run_bytes longer in
+          let launches = Array.length longer > c.rmost
+          and seconds = run_time longer > c.rseconds
+          and bytes = i > 0 && (a > fst first_bytes || v > snd first_bytes) in
+          equal
+            ~msg:(msg ^ " ends where a bound stops it")
+            bool true
+            (launches || seconds || bytes);
+          (* A part ends within a repetition only where it took none of that run
+             whole. *)
+          if repeats && rep < next then begin
+            mid := true;
+            at_least
+              ~msg:(msg ^ " ends within a repetition it started in")
+              int ~than:rep !at
+          end;
+          let same =
+            match (p.runs, q.runs) with
+            | [| r |], [| s |] -> r.launches == s.launches && r.times = s.times
+            | _ -> false
+          in
+          if same then shared := true;
+          equal
+            ~msg:(msg ^ " is the next part where they repeat alike")
+            bool same (p == q));
+      at := next;
+      let named = ref [] in
+      Array.iter
+        (fun (l : Plan.launch) ->
+          Array.iter
+            (fun (r : Plan.ref) ->
+              if not (List.mem r.slot !named) then named := r.slot :: !named)
+            l.refs)
+        run;
+      equal ~msg:(msg ^ "'s slots") (array int)
+        (Array.of_list (List.rev !named))
+        (if List.length parts = 1 then
+           Array.init (Array.length call.slots) Fun.id
+         else p.binds);
+      equal ~msg:(msg ^ " matches its key") bool true
+        (Plan.matches (Plan.key p) p))
+    parts;
+  cover "several parts" (List.length parts > 1);
+  cover "a part of whole repetitions" !whole;
+  cover "a part the same value as the one before" !shared;
+  cover "a part that ends within a repetition" !mid
+
+(* plan.mli: at the library's bounds, a run of 10^7 launches, a pair repeated,
+   is held once and cut into parts of 10^5 launches, the first, one value for
+   every middle part and the last: the size of eig's reserved run at memory's
+   frontier. Planned only. *)
+let test_repeat_production () =
+  let b = Plan.make () in
+  let slot = Plan.slot b 0 in
+  let launch () =
+    Plan.launch b Nx_metal.Kernels.Zero ~groups:(1, 1, 1) ~cost:(cost ())
+      (Plan.words Nx_metal.Kernels.Zero)
+      [| { Plan.word = 0; slot; write = true } |]
+  in
+  launch ();
+  Plan.repeat b ~times:5_000_000 (fun () ->
+      launch ();
+      launch ());
+  let c = Plan.finish b in
+  let parts = Array.to_list c.parts in
+  equal ~msg:"parts" int 101 (List.length parts);
+  equal ~msg:"held launches" int 3
+    (Array.fold_left
+       (fun n (r : Plan.run) -> n + Array.length r.launches)
+       0 c.runs);
+  let distinct =
+    List.fold_left
+      (fun seen p -> if List.memq p seen then seen else p :: seen)
+      [] parts
+  in
+  equal ~msg:"distinct parts" int 3 (List.length distinct);
+  List.iter
+    (fun (p : Plan.part) ->
+      at_most ~msg:"a part's launches" int ~than:Plan.part_launches
+        (Array.fold_left
+           (fun n (r : Plan.run) -> n + (r.times * Array.length r.launches))
+           0 p.runs))
+    distinct
+
+(* plan.mli: a part's key is its launches' whatever runs hold them, and a repeat
+   traces and replays each repetition. *)
+let test_repeat_keys () =
+  let launch b slot =
+    Plan.launch b Nx_metal.Kernels.Zero ~groups:(1, 1, 1) ~cost:(cost ())
+      (Plan.words Nx_metal.Kernels.Zero)
+      [| { Plan.word = 0; slot; write = true } |]
+  in
+  let call ~repeat =
+    let b = Plan.make () in
+    let slot = Plan.slot b 0 in
+    if repeat then Plan.repeat b ~times:6 (fun () -> launch b slot)
+    else
+      for _ = 1 to 6 do
+        launch b slot
+      done;
+    S.parted ~launches:2 (fun () -> Plan.finish b)
+  in
+  let (r : Plan.t), traced = Plan.traced (fun () -> call ~repeat:true) in
+  let p = call ~repeat:false in
+  equal ~msg:"traced" int 6 (List.length traced);
+  equal ~msg:"parts" int 3 (Array.length r.parts);
+  Array.iteri
+    (fun i (q : Plan.part) ->
+      equal ~msg:"a repeated part matches the plain one's key" bool true
+        (Plan.matches (Plan.key p.parts.(i)) q);
+      equal ~msg:"a plain part matches the repeated one's key" bool true
+        (Plan.matches (Plan.key q) p.parts.(i)))
+    r.parts;
+  let (), replayed = Plan.traced (fun () -> Plan.replay r) in
+  equal ~msg:"replayed" int 6 (List.length replayed);
+  raises (Invalid_argument "Plan.repeat: times") (fun () ->
+      Plan.repeat (Plan.make ()) ~times:0 ignore);
+  raises (Invalid_argument "Plan.repeat: within a repeat") (fun () ->
+      let b = Plan.make () in
+      Plan.repeat b ~times:2 (fun () -> Plan.repeat b ~times:2 ignore))
+
+(* nx_metal.mli: a call computes alike whatever parts run it; a part the same
+   value as the one before runs its submission again. A swap of two arrays
+   through the workspace, repeated [times] times, leaves them swapped where
+   [times] is odd, cut into parts of two swaps, kept and with none kept. *)
+let test_repeat_door () =
+  let d = S.device () in
+  let n = 4096 in
+  let st = Random.State.make [| 17 |] in
+  let a = random_bytes st (4 * n) and b' = random_bytes st (4 * n) in
+  let array s =
+    let x = A.create d D.Int32 [| n |] in
+    Rig.Buffer.blit_from_string s 0 (A.buffer x) 0 (4 * n);
+    x
+  in
+  let bits x =
+    let s = Bytes.create (4 * n) in
+    Rig.Buffer.blit_to_bytes (A.buffer x) 0 s 0 (4 * n);
+    Bytes.unsafe_to_string s
+  in
+  let swaps times =
+    let x = array a and y = array b' in
+    let b = Plan.make () in
+    let sx = Plan.slot b 0 and sy = Plan.slot b 1 and ws = Plan.workspace b in
+    let at = Plan.take b (4 * n) in
+    let site slot base =
+      Nx_metal.Moves.site_at ~slot ~base ~residue:0 (D.Any D.Int32)
+        (L.contiguous [| n |])
+    in
+    let copy dst src = ignore (Nx_metal.Moves.launch b ~n ~dst src) in
+    Plan.repeat b ~times (fun () ->
+        copy (site ws at) (site sx 0);
+        copy (site sx 0) (site sy 0);
+        copy (site sy 0) (site ws at));
+    let c = S.parted ~launches:6 (fun () -> Plan.finish b) in
+    equal answer A.Done
+      (Nx_metal.call d ~written:[| A.Any x; A.Any y |] ~read:[||] c);
+    (c, (bits x, bits y))
+  in
+  let c, got = swaps 7 in
+  equal ~msg:"launches a swap" int 3 (Array.length c.runs.(0).launches);
+  greater ~msg:"parts" int ~than:2 (Array.length c.parts);
+  equal ~msg:"a middle part the one before" bool true
+    (c.parts.(1) == c.parts.(2));
+  equal ~msg:"7 swaps" (pair string string) (b', a) got;
+  equal ~msg:"6 swaps" (pair string string) (a, b') (snd (swaps 6));
+  (* Unkept, each part takes a submission of its own, but one the same as the
+     part before it takes that part's. *)
+  let fresh (c : Plan.t) =
+    let n = ref 0 in
+    Array.iteri
+      (fun i p -> if i = 0 || p != c.parts.(i - 1) then incr n)
+      c.parts;
+    !n
+  in
+  Fun.protect
+    ~finally:(fun () -> Nx_metal.bound_kept ~launches:max_int)
+    (fun () ->
+      Nx_metal.bound_kept ~launches:0;
+      let before = Nx_metal.made_calls d in
+      let c, got = swaps 9 in
+      let made = Nx_metal.made_calls d - before in
+      equal ~msg:"three middle parts one value" bool true
+        (c.parts.(1) == c.parts.(2) && c.parts.(2) == c.parts.(3));
+      equal ~msg:"9 swaps, none kept" (pair string string) (b', a) got;
+      equal ~msg:"submissions made" int (fresh c) made;
+      less ~msg:"submissions made" int ~than:(Array.length c.parts - 1) made)
 
 (* plan.mli: parts of the same kernels and refs share a key; a part keeps its
    submission by its own launches. *)
@@ -19352,7 +19752,7 @@ let swap_launches n =
   let p = P.v ~ins [| P.In 0; P.In 1 |] ~outs:[| 1; 0 |] in
   S.parted ~budget:swap_budget (fun () ->
       match moves_map p ~dsts:[| A.Any x; A.Any y |] [| Plain x; Plain y |] with
-      | Ok (Some (c : Plan.t)) -> Array.length c.launches
+      | Ok (Some (c : Plan.t)) -> Array.length (Plan.unroll c.runs)
       | Ok None | Error _ -> failwith "the moves planned no swap")
 
 (* The launches of a part: a third of a long swap's, so that it runs as three
@@ -19483,6 +19883,15 @@ let () =
              prop ~count:20 ~examples:held_examples
                "a plan holds its stated host bytes a launch" held law_held;
              test "parts of the same launches share a key" test_part_keys;
+             prop ~examples:repeated_examples
+               "a repeated run is held once and cut on whole repetitions"
+               repeated law_repeat;
+             test "a repeated part keys, traces and replays as its launches"
+               test_repeat_keys;
+             test "a run of 10^7 launches plans in three distinct parts"
+               test_repeat_production;
+             test "a repeated call computes alike over shared parts"
+               test_repeat_door;
              test "part bounds out of range are refused" test_part_bounds;
              prop
                ~examples:(List.map (fun r -> (Launches 2, r)) rotation_examples)

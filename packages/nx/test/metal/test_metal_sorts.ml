@@ -884,7 +884,7 @@ let stated (D.Any dt) ~n ~count ~keep ~copied =
 (* The kernels of [p]'s launches after its tickets' zeroing, but a sort kernel's
    launches past the first of a split, which start past its first unit. *)
 let runs (p : Plan.t) =
-  Array.to_list p.launches
+  Array.to_list (Plan.unroll p.runs)
   |> List.filteri (fun i _ -> i >= p.zeroing)
   |> List.filter_map (fun (l : Plan.launch) ->
       let name = K.name l.kernel in
@@ -942,7 +942,7 @@ let test_long_plans () =
     | Ok None -> what ^ ": no plan"
     | Error a -> failf "%s: %a" what Nx_array_support.pp_answer a
     | Ok (Some p) ->
-        let seconds = Array.map launch_seconds p.launches in
+        let seconds = Array.map launch_seconds (Plan.unroll p.runs) in
         let longest = Array.fold_left Float.max 0. seconds in
         let total = Array.fold_left ( +. ) 0. seconds in
         at_most
@@ -953,7 +953,9 @@ let test_long_plans () =
             at_most
               ~msg:(Printf.sprintf "%s, part %d" what i)
               float_exact ~than:Plan.part_budget
-              (Array.fold_left (fun t l -> t +. launch_seconds l) 0. q.run))
+              (Array.fold_left
+                 (fun t l -> t +. launch_seconds l)
+                 0. (Plan.unroll q.runs)))
           p.parts;
         let ks = runs p in
         let copy = String.starts_with ~prefix:"copy" in
@@ -984,7 +986,8 @@ let test_long_plans () =
           | n -> Printf.sprintf " in %d parts" n
         in
         Printf.sprintf "%s: %d launches%s, %.3f s, max %.2f ms, %d MiB" what
-          (Array.length p.launches) parts total (1e3 *. longest)
+          (Array.length (Plan.unroll p.runs))
+          parts total (1e3 *. longest)
           ((workspace p + mib - 1) / mib)
   in
   let f32 = D.Any D.Float32 in

@@ -73,8 +73,10 @@ type launch = {
   refs : ref array;
 }
 
+type run = { launches : launch array; times : int }
+
 type part = {
-  run : launch array;
+  runs : run array;
   binds : int array;
   local : int array;
   kept : bool;
@@ -82,7 +84,7 @@ type part = {
 }
 
 type t = {
-  launches : launch array;
+  runs : run array;
   slots : slot array;
   workspace : int;
   tickets : int;
@@ -219,10 +221,15 @@ let bound_parts ~launches ~seconds =
    carved as a stack: a call's launches run in order, each after the last, so a
    piece is free once the launches that use it are planned. A ticket word is
    zero at each launch's start, since the launch before left it zero, so every
-   launch takes its tickets from the slot's start. *)
+   launch takes its tickets from the slot's start.
+
+   [launched] holds the launches since the last repeat, [runs] the runs before
+   them, the latest first. *)
 
 type builder = {
   mutable launched : launch list;
+  mutable runs : run list;
+  mutable repeating : bool;
   mutable named : slot list;
   mutable count : int;
   mutable workspace_slot : int;
@@ -235,6 +242,8 @@ type builder = {
 let make () =
   {
     launched = [];
+    runs = [];
+    repeating = false;
     named = [];
     count = 0;
     workspace_slot = -1;
@@ -448,11 +457,81 @@ let zero b ~slot ~at bytes =
       launch b l.kernel ~groups:l.groups ~cost:l.cost l.words l.refs)
     (zeroing ~at slot bytes)
 
+(* Ends [b]'s run of the launches since the last repeat. *)
+let flush b =
+  match b.launched with
+  | [] -> ()
+  | l ->
+      b.runs <- { launches = Array.of_list (List.rev l); times = 1 } :: b.runs;
+      b.launched <- []
+
+(* The trace's entries before [rest], the latest first. *)
+let rec since rest l =
+  if l == rest then []
+  else match l with [] -> [] | x :: l -> x :: since rest l
+
+(* [f]'s launches are planned once, and traced once for each time they run. *)
+let repeat b ~times f =
+  if times < 1 then invalid_arg "Plan.repeat: times";
+  if b.repeating then invalid_arg "Plan.repeat: within a repeat";
+  let before = b.launched and seen = Domain.DLS.get trace in
+  b.launched <- [];
+  b.repeating <- true;
+  match f () with
+  | exception e ->
+      b.repeating <- false;
+      b.launched <- before;
+      raise e
+  | () -> (
+      b.repeating <- false;
+      let unit = b.launched in
+      b.launched <- before;
+      match unit with
+      | [] -> ()
+      | _ when times = 1 -> b.launched <- unit @ before
+      | _ -> (
+          flush b;
+          b.runs <-
+            { launches = Array.of_list (List.rev unit); times } :: b.runs;
+          match (seen, Domain.DLS.get trace) with
+          | Some rest, Some l ->
+              let once = since rest l in
+              let l = ref l in
+              for _ = 2 to times do
+                l := once @ !l
+              done;
+              Domain.DLS.set trace (Some !l)
+          | (None | Some _), _ -> ()))
+
+(* The count of dispatches of [runs]. *)
+let dispatches runs =
+  Array.fold_left (fun n r -> n + (r.times * Array.length r.launches)) 0 runs
+
+(* The elements of [per], one array for each run of [runs], each [times] times
+   in a row. *)
+let expand runs per =
+  let n = dispatches runs in
+  if n = 0 then [||]
+  else begin
+    let out = Array.make n per.(0).(0) and at = ref 0 in
+    Array.iteri
+      (fun j r ->
+        let m = Array.length r.launches in
+        for _ = 1 to r.times do
+          Array.blit per.(j) 0 out !at m;
+          at := !at + m
+        done)
+      runs;
+    out
+  end
+
+let unroll runs = expand runs (Array.map (fun r -> r.launches) runs)
+
 (* Refuses a slot of [slots] no launch's ref names, a ref that names no slot,
    and a ref that writes a constant. A key ({!key}) holds refs alone, so the
    submission of a call that named one more slot than its refs would take fewer
    buffers than the call binds. *)
-let check_named slots launched =
+let check_named slots runs =
   let n = Array.length slots in
   let named = Array.make n false in
   let name r =
@@ -464,7 +543,9 @@ let check_named slots launched =
     | Constant _ | Uploaded _ | Operand _ | Workspace | Tickets | Fresh _ -> ());
     named.(r.slot) <- true
   in
-  List.iter (fun l -> Array.iter name l.refs) launched;
+  Array.iter
+    (fun r -> Array.iter (fun l -> Array.iter name l.refs) r.launches)
+    runs;
   Array.iteri
     (fun i named ->
       if not named then
@@ -487,69 +568,127 @@ let[@inline] launch_seconds l =
   time ~threads:(Kernels.threads l.kernel) ~groups:l.groups ~resident:l.resident
     l.cost
 
-(* The end of the part of [launches] from [first]: as many launches as keep it
-   within its bounds and [arena] and [blocks] bytes, at least one. Cutting a
-   call allocates nothing until it is known to be of several parts. *)
-let part_end launches first ~arena ~blocks =
+(* A cut's state: the position of the next launch, launch [i] of repetition
+   [rep] of run [j], and the part's launches, seconds and bytes so far. *)
+type cursor = {
+  mutable j : int;
+  mutable rep : int;
+  mutable i : int;
+  mutable n : int;
+  mutable secs : float;
+  mutable a : int;
+  mutable g : int;
+}
+
+(* Moves [c] past its launch. *)
+let step runs c =
+  let r = runs.(c.j) in
+  c.i <- c.i + 1;
+  if c.i = Array.length r.launches then begin
+    c.i <- 0;
+    c.rep <- c.rep + 1;
+    if c.rep = r.times then begin
+      c.rep <- 0;
+      c.j <- c.j + 1
+    end
+  end
+
+(* Adds [l] to [c]'s part where the part holds no launch yet or [l] keeps it
+   within [most] launches, [allowed] seconds and [arena] and [blocks] bytes. *)
+let take_one c ~most ~allowed ~arena ~blocks l =
+  let s = c.secs +. launch_seconds l in
+  let a = c.a + arena_bytes l and g = c.g + block_bytes l in
+  let fits =
+    c.n = 0 || (c.n < most && s <= allowed && a <= arena && g <= blocks)
+  in
+  if fits then begin
+    c.n <- c.n + 1;
+    c.secs <- s;
+    c.a <- a;
+    c.g <- g
+  end;
+  fits
+
+(* Adds a repetition of [u] to [c]'s part where it keeps the part within its
+   bounds, its launches' seconds summed in order. *)
+let take_whole c ~most ~allowed ~arena ~blocks u =
+  let s = ref c.secs and a = ref c.a and g = ref c.g in
+  for k = 0 to Array.length u - 1 do
+    let l = u.(k) in
+    s := !s +. launch_seconds l;
+    a := !a + arena_bytes l;
+    g := !g + block_bytes l
+  done;
+  let m = Array.length u in
+  let fits = c.n + m <= most && !s <= allowed && !a <= arena && !g <= blocks in
+  if fits then begin
+    c.n <- c.n + m;
+    c.secs <- !s;
+    c.a <- !a;
+    c.g <- !g
+  end;
+  fits
+
+(* Cuts the part from [c]'s position, leaving [c] at the next part's first
+   launch with the part's sums: as many launches as keep it within its bounds
+   and [arena] and [blocks] bytes, at least one, and in a run that repeats,
+   whole repetitions, but where the part holds no launch and one repetition does
+   not fit. *)
+let cut runs c ~arena ~blocks =
   let most = Atomic.get part_launches_bound and allowed = part_allowed () in
-  let n = Array.length launches and l = launches.(first) in
-  let last = ref (first + 1) and fits = ref true in
-  let secs = ref (launch_seconds l) in
-  let a = ref (arena_bytes l) and g = ref (block_bytes l) in
-  while !fits && !last < n do
-    let l = launches.(!last) in
-    let s = launch_seconds l and la = arena_bytes l and lg = block_bytes l in
-    fits :=
-      !last - first < most
-      && !secs +. s <= allowed
-      && !a + la <= arena
-      && !g + lg <= blocks;
-    if !fits then begin
-      secs := !secs +. s;
-      a := !a + la;
-      g := !g + lg;
-      incr last
+  c.n <- 0;
+  c.secs <- 0.;
+  c.a <- 0;
+  c.g <- 0;
+  let fits = ref true in
+  while !fits && c.j < Array.length runs do
+    let r = runs.(c.j) in
+    let whole = r.times > 1 && c.i = 0 in
+    if whole && take_whole c ~most ~allowed ~arena ~blocks r.launches then begin
+      c.rep <- c.rep + 1;
+      if c.rep = r.times then begin
+        c.rep <- 0;
+        c.j <- c.j + 1
+      end
+    end
+    else if whole && c.n > 0 then fits := false
+    else if take_one c ~most ~allowed ~arena ~blocks r.launches.(c.i) then
+      step runs c
+    else fits := false
+  done
+
+(* The runs of [runs] from launch [i0] of repetition [rep0] of run [j0] to
+   before launch [i1] of repetition [rep1] of run [j1]: whole repetitions keep
+   their run's launches, with their count. *)
+let slice runs ~j0 ~rep0 ~i0 ~j1 ~rep1 ~i1 =
+  let out = ref [] in
+  let add u first last times =
+    if last > first then
+      let launches =
+        if first = 0 && last = Array.length u then u
+        else Array.sub u first (last - first)
+      in
+      out := { launches; times } :: !out
+  in
+  for j = j0 to Int.min j1 (Array.length runs - 1) do
+    let r = runs.(j) in
+    let m = Array.length r.launches in
+    let rep_a, i_a = if j = j0 then (rep0, i0) else (0, 0) in
+    let rep_b, i_b = if j = j1 then (rep1, i1) else (r.times, 0) in
+    if rep_a = 0 && i_a = 0 && rep_b = r.times then out := r :: !out
+    else if rep_a = rep_b then add r.launches i_a i_b 1
+    else begin
+      let whole = if i_a > 0 then rep_a + 1 else rep_a in
+      if i_a > 0 then add r.launches i_a m 1;
+      if rep_b > whole then add r.launches 0 m (rep_b - whole);
+      add r.launches 0 i_b 1
     end
   done;
-  !last
+  Array.of_list (List.rev !out)
 
-(* Whether the launches of [launches] from [first] to before [last] pass
-   {!commit_after} together. *)
-let commits launches first last =
-  let secs = ref 0. in
-  for i = first to last - 1 do
-    secs := !secs +. launch_seconds launches.(i)
-  done;
-  !secs > commit_after
-
-(* The first launch of each part of [launches], the first of which ends at
-   [first_end]. *)
-let starts launches first_end =
-  let total = Array.length launches in
-  let a = ref 0 and g = ref 0 in
-  for i = 0 to first_end - 1 do
-    a := !a + arena_bytes launches.(i);
-    g := !g + block_bytes launches.(i)
-  done;
-  let arena = !a and blocks = !g in
-  let next i = part_end launches i ~arena ~blocks in
-  let count = ref 1 and at = ref first_end in
-  while !at < total do
-    at := next !at;
-    incr count
-  done;
-  let starts = Array.make !count 0 in
-  at := first_end;
-  for k = 1 to !count - 1 do
-    starts.(k) <- !at;
-    at := next !at
-  done;
-  starts
-
-(* The part of [launches] from [first] to before [last], whose slots number the
-   call's [n] slots in the order its launches first name them. *)
-let part ~n ~kept launches first last =
-  let run = Array.sub launches first (last - first) in
+(* The part of [runs], whose slots number the call's [n] slots in the order its
+   launches first name them. *)
+let part ~n ~kept ~secs runs =
   let local = Array.make n (-1) and binds = ref [] and count = ref 0 in
   let name r =
     if local.(r.slot) < 0 then begin
@@ -558,31 +697,92 @@ let part ~n ~kept launches first last =
       incr count
     end
   in
-  Array.iter (fun l -> Array.iter name l.refs) run;
+  Array.iter
+    (fun r -> Array.iter (fun l -> Array.iter name l.refs) r.launches)
+    runs;
   {
-    run;
+    runs;
     binds = Array.of_list (List.rev !binds);
     local;
     kept;
-    commits = commits launches first last;
+    commits = secs > commit_after;
   }
 
+(* Whether [p] holds [runs]' launches: one run of whole repetitions of a call's
+   run, or the whole of it, in both. A part of a run's whole repetitions alone
+   holds that run's launches, and every other part its own. *)
+let alike (p : part) runs =
+  match (p.runs, runs) with
+  | [| r |], [| s |] -> r.launches == s.launches && r.times = s.times
+  | _ -> false
+
+(* The parts of a call of [n] slots after [first], which [c] ends, each within
+   the first's bytes. A part that holds the launches of the one before is that
+   part ({!alike}). A part that a bound ends within a run of several times is
+   taken again, uncut, by every later part that starts at the same launch of a
+   repetition and would end before the run's end: every such part starts on
+   nothing and walks the same launches. So a run's parts are as few as the
+   positions in a repetition at which its parts start. *)
+let later runs c first ~n ~zeroing ~kept_most =
+  let arena = c.a and blocks = c.g in
+  let parts = ref [ first ] and d = ref c.n and seen = Hashtbl.create 4 in
+  while c.j < Array.length runs do
+    let j0 = c.j and rep0 = c.rep and i0 = c.i in
+    let r = runs.(j0) in
+    match Hashtbl.find_opt seen (j0, i0) with
+    | Some (dr, i1, count, p) when rep0 + dr < r.times ->
+        c.rep <- rep0 + dr;
+        c.i <- i1;
+        d := !d + count;
+        parts := p :: !parts
+    | Some _ | None ->
+        cut runs c ~arena ~blocks;
+        let runs' = slice runs ~j0 ~rep0 ~i0 ~j1:c.j ~rep1:c.rep ~i1:c.i in
+        let p =
+          match !parts with
+          | q :: _ when alike q runs' -> q
+          | _ ->
+              let own = !d + c.n - Int.max !d zeroing in
+              part ~n ~kept:(own <= kept_most) ~secs:c.secs runs'
+        in
+        d := !d + c.n;
+        parts := p :: !parts;
+        if r.times > 1 && c.j = j0 then
+          Hashtbl.replace seen (j0, i0) (c.rep - rep0, c.i, c.n, p)
+  done;
+  List.rev !parts
+
 let finish ?(most = max_int) b =
-  if b.launched = [] then invalid_arg "Plan.finish: no launch";
+  let runs =
+    match (b.launched, b.runs) with
+    | [], [] -> invalid_arg "Plan.finish: no launch"
+    | [], runs -> runs
+    | l, runs -> { launches = Array.of_list (List.rev l); times = 1 } :: runs
+  in
+  let runs = Array.of_list (List.rev runs) in
   let slots = Array.of_list (List.rev b.named) in
-  check_named slots b.launched;
+  check_named slots runs;
   let tickets, zeroes =
     if b.tickets_slot < 0 || b.ticket_bytes <= Atomic.get tickets_bound then
-      (b.ticket_bytes, [])
+      (b.ticket_bytes, [||])
     else begin
       slots.(b.tickets_slot) <- Fresh b.ticket_bytes;
-      (0, zeroing b.tickets_slot b.ticket_bytes)
+      (0, Array.of_list (zeroing b.tickets_slot b.ticket_bytes))
     end
   in
-  let zeroing = List.length zeroes in
-  let launches = Array.of_list (zeroes @ List.rev b.launched) in
-  let first_end = part_end launches 0 ~arena:max_int ~blocks:max_int in
-  let several = first_end < Array.length launches in
+  let zeroing = Array.length zeroes in
+  let runs =
+    if zeroing = 0 then runs
+    else if runs.(0).times = 1 then begin
+      runs.(0) <-
+        { launches = Array.append zeroes runs.(0).launches; times = 1 };
+      runs
+    end
+    else Array.append [| { launches = zeroes; times = 1 } |] runs
+  in
+  let c = { j = 0; rep = 0; i = 0; n = 0; secs = 0.; a = 0; g = 0 } in
+  cut runs c ~arena:max_int ~blocks:max_int;
+  let several = c.j < Array.length runs in
   let workspace =
     if
       b.workspace_slot < 0
@@ -594,33 +794,30 @@ let finish ?(most = max_int) b =
     end
   in
   let kept_most = Int.min most (Atomic.get kept_bound) in
+  let n = Array.length slots in
   let parts =
     if not several then
-      let n = Array.length slots in
       let ids = Array.init n Fun.id in
       [|
         {
-          run = launches;
+          runs;
           binds = ids;
           local = ids;
-          kept = Array.length launches - zeroing <= kept_most;
-          commits = commits launches 0 (Array.length launches);
+          kept = dispatches runs - zeroing <= kept_most;
+          commits = c.secs > commit_after;
         };
       |]
     else
-      let n = Array.length slots and total = Array.length launches in
-      let starts = starts launches first_end in
-      Array.mapi
-        (fun i first ->
-          let last =
-            if i + 1 < Array.length starts then starts.(i + 1) else total
-          in
-          let own = last - Int.max first zeroing in
-          part ~n ~kept:(own <= kept_most) launches first last)
-        starts
+      let first =
+        part ~n
+          ~kept:(c.n - zeroing <= kept_most)
+          ~secs:c.secs
+          (slice runs ~j0:0 ~rep0:0 ~i0:0 ~j1:c.j ~rep1:c.rep ~i1:c.i)
+      in
+      Array.of_list (later runs c first ~n ~zeroing ~kept_most)
   in
   {
-    launches;
+    runs;
     slots;
     workspace;
     tickets;
@@ -630,57 +827,73 @@ let finish ?(most = max_int) b =
   }
 
 let finish_some ?most b =
-  if b.launched = [] then None else Some (finish ?most b)
+  match (b.launched, b.runs) with [], [] -> None | _ -> Some (finish ?most b)
 
-let replay c =
-  if Option.is_some (Domain.DLS.get trace) then
-    for i = c.zeroing to Array.length c.launches - 1 do
-      let l = c.launches.(i) in
-      let ticket r = r.slot = c.tickets_slot in
-      let tickets = c.tickets_slot >= 0 && Array.exists ticket l.refs in
-      record
-        {
-          kernel = l.kernel;
-          constants = l.constants;
-          groups = l.groups;
-          resident = l.resident;
-          tickets;
-          words = l.words;
-        }
-    done
+let replay (c : t) =
+  if Option.is_some (Domain.DLS.get trace) then begin
+    let d = ref 0 in
+    let ticket r = r.slot = c.tickets_slot in
+    let replayed l =
+      if !d >= c.zeroing then begin
+        let tickets = c.tickets_slot >= 0 && Array.exists ticket l.refs in
+        record
+          {
+            kernel = l.kernel;
+            constants = l.constants;
+            groups = l.groups;
+            resident = l.resident;
+            tickets;
+            words = l.words;
+          }
+      end;
+      incr d
+    in
+    Array.iter
+      (fun r ->
+        for _ = 1 to r.times do
+          Array.iter replayed r.launches
+        done)
+      c.runs
+  end
 
 (* Submissions
 
    A key is the count of launches, then each one's kernel, count of constants
    and its constants, count of refs and its refs, each a word, the part's slot
-   and 1 if written. *)
+   and 1 if written: of every dispatch, so that a part's key is its launches'
+   whatever runs hold them. *)
 
-let key p =
-  let ls = p.run in
+let key (p : part) =
+  let size n l = n + 3 + Array.length l.constants + (3 * Array.length l.refs) in
   let n =
     Array.fold_left
-      (fun n l -> n + 3 + Array.length l.constants + (3 * Array.length l.refs))
-      1 ls
+      (fun n r -> n + (r.times * Array.fold_left size 0 r.launches))
+      1 p.runs
   in
-  let k = Array.make n (Array.length ls) in
+  let k = Array.make n (dispatches p.runs) in
   let at = ref 1 in
+  let put l =
+    let m = Array.length l.constants in
+    k.(!at) <- Kernels.index l.kernel;
+    k.(!at + 1) <- m;
+    Array.blit l.constants 0 k (!at + 2) m;
+    at := !at + 2 + m;
+    k.(!at) <- Array.length l.refs;
+    at := !at + 1;
+    Array.iter
+      (fun r ->
+        k.(!at) <- r.word;
+        k.(!at + 1) <- p.local.(r.slot);
+        k.(!at + 2) <- Bool.to_int r.write;
+        at := !at + 3)
+      l.refs
+  in
   Array.iter
-    (fun l ->
-      let m = Array.length l.constants in
-      k.(!at) <- Kernels.index l.kernel;
-      k.(!at + 1) <- m;
-      Array.blit l.constants 0 k (!at + 2) m;
-      at := !at + 2 + m;
-      k.(!at) <- Array.length l.refs;
-      at := !at + 1;
-      Array.iter
-        (fun r ->
-          k.(!at) <- r.word;
-          k.(!at + 1) <- p.local.(r.slot);
-          k.(!at + 2) <- Bool.to_int r.write;
-          at := !at + 3)
-        l.refs)
-    ls;
+    (fun r ->
+      for _ = 1 to r.times do
+        Array.iter put r.launches
+      done)
+    p.runs;
   k
 
 let rec same_refs local k at refs j =
@@ -696,45 +909,52 @@ let rec same_constants k at cs j =
   j = Array.length cs
   || (k.(at) = cs.(j) && same_constants k (at + 1) cs (j + 1))
 
-(* Whether [p]'s launches from [i] match [k] from [at]. *)
-let rec same k at p i =
-  if i = Array.length p.run then at = Array.length k
+(* Whether [p]'s launches from launch [i] of repetition [rep] of run [j] match
+   [k] from [at]. *)
+let rec same k at (p : part) j rep i =
+  if j = Array.length p.runs then at = Array.length k
   else
-    let l = p.run.(i) in
-    let c = Array.length l.constants and m = Array.length l.refs in
-    let refs = at + 2 + c in
-    refs + 1 + (3 * m) <= Array.length k
-    && k.(at) = Kernels.index l.kernel
-    && k.(at + 1) = c
-    && same_constants k (at + 2) l.constants 0
-    && k.(refs) = m
-    && same_refs p.local k (refs + 1) l.refs 0
-    && same k (refs + 1 + (3 * m)) p (i + 1)
+    let r = p.runs.(j) in
+    if i = Array.length r.launches then
+      if rep + 1 = r.times then same k at p (j + 1) 0 0
+      else same k at p j (rep + 1) 0
+    else
+      let l = r.launches.(i) in
+      let c = Array.length l.constants and m = Array.length l.refs in
+      let refs = at + 2 + c in
+      refs + 1 + (3 * m) <= Array.length k
+      && k.(at) = Kernels.index l.kernel
+      && k.(at + 1) = c
+      && same_constants k (at + 2) l.constants 0
+      && k.(refs) = m
+      && same_refs p.local k (refs + 1) l.refs 0
+      && same k (refs + 1 + (3 * m)) p j rep (i + 1)
 
-let matches k p =
-  Array.length k > 0 && k.(0) = Array.length p.run && same k 1 p 0
+let matches k (p : part) =
+  Array.length k > 0 && k.(0) = dispatches p.runs && same k 1 p 0 0 0
 
 let label k constants =
   String.concat " "
     (Kernels.name k :: Array.to_list (Array.map string_of_int constants))
 
-let parts fs p =
-  Array.map
-    (fun l ->
-      let refs =
-        Array.map
-          (fun r ->
-            let slot = p.local.(r.slot) in
-            if r.write then Sub.write slot ~at:(8 * r.word)
-            else Sub.read slot ~at:(8 * r.word))
-          l.refs
-      in
-      let label =
-        if Array.length l.constants = 0 then None
-        else Some (label l.kernel l.constants)
-      in
-      Sub.launch ~refs ?label (fs l) ~params:(8 * Kernels.words l.kernel))
-    p.run
+(* A run's launches are made once, and each of its repetitions takes them. *)
+let parts fs (p : part) =
+  let sub l =
+    let refs =
+      Array.map
+        (fun r ->
+          let slot = p.local.(r.slot) in
+          if r.write then Sub.write slot ~at:(8 * r.word)
+          else Sub.read slot ~at:(8 * r.word))
+        l.refs
+    in
+    let label =
+      if Array.length l.constants = 0 then None
+      else Some (label l.kernel l.constants)
+    in
+    Sub.launch ~refs ?label (fs l) ~params:(8 * Kernels.words l.kernel)
+  in
+  expand p.runs (Array.map (fun r -> Array.map sub r.launches) p.runs)
 
 let launch_args l =
   {
@@ -744,4 +964,5 @@ let launch_args l =
     params = l.words;
   }
 
-let args p = Array.map launch_args p.run
+let args (p : part) =
+  expand p.runs (Array.map (fun r -> Array.map launch_args r.launches) p.runs)
