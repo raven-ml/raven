@@ -642,6 +642,15 @@ val key : launch -> (Kernels.t * int array) option
     function of the step's points, the path, its lines a group and those alone.
 *)
 
+val keys : unit -> (Kernels.t * int array) list
+(** [keys ()] is every key {!key} gives a launch of a plan, each once, in order,
+    and perhaps keys no plan reaches: each step of a line of one step, at any
+    count of lines on [Contiguous] and of two or more [Side_by_side], up to
+    {!side_most} points, on each pair of sides its kind reads and writes; and
+    each step of a long line on complex rows, at least its line's points over
+    its own. Each is a pipeline a call may build at its first launch. For
+    gen.py's timed builds and tests. *)
+
 val emit :
   ?wide:bool ->
   Plan.builder ->

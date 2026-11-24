@@ -1,2 +1,22 @@
 (executable
- (name fresh))
+ (name fresh)
+ (modules fresh))
+
+; The specialised steps' keys, which gen.py --sizes times: fft_keys.txt is
+; the list fft_keys prints, and dune promote updates it.
+
+(executable
+ (name fft_keys)
+ (modules fft_keys)
+ (libraries nx_metal))
+
+(rule
+ (with-stdout-to
+  fft_keys.gen
+  (run ./fft_keys.exe)))
+
+(rule
+ (alias runtest)
+ (package nx)
+ (action
+  (diff fft_keys.txt fft_keys.gen)))

@@ -1611,16 +1611,25 @@ let lone_key l ~lines =
    convolution took. *)
 let keys_seen = Hashtbl.create 64
 
+(* The keys gen.py times, each a pipeline a call may build. *)
+let keys_listed =
+  lazy
+    (let t = Hashtbl.create 8192 in
+     List.iter (fun k -> Hashtbl.replace t k ()) (F.keys ());
+     t)
+
 (* A step's key is a function of its points, path, lines a group, what its sides
    hold and its line's convolution alone: the key a call of as many lines of its
    points takes where it is contiguous, complex and of no convolution, and the
    key every other step of its points, path, lines, kinds and convolution takes,
-   a long line's included. *)
+   a long line's included; and one of [F.keys ()]. *)
 let check_key (l : F.launch) =
   let k = F.key l in
   match (k, l.work) with
   | None, _ -> ()
-  | Some (_, cs), Step { step; path; lines; _ } -> (
+  | Some ((_, cs) as listed), Step { step; path; lines; _ } -> (
+      equal ~msg:"a key F.keys lists" key k
+        (if Hashtbl.mem (Lazy.force keys_listed) listed then k else None);
       let open Nx_metal.Kernels in
       let kinds =
         ( cs.(fft_fc_halved),

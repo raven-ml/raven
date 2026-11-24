@@ -674,22 +674,27 @@ let group_lines ~path (s : step) n =
   let rec pow2 p = if p >= n then p else pow2 (2 * p) in
   Int.min most (pow2 1)
 
-let push_step acc ~line ~(step : step) ~path src dst =
+(* A step's group on [path] for [n] lines: the step the path takes, its lines,
+   threads, threadgroup memory and barriers a pass. *)
+let step_group ~path (step : step) n =
   let step =
     match path with Contiguous -> step | Side_by_side -> side_step step.l
   in
-  let one = Array.length line.steps = 1 in
-  let g = group_lines ~path step (count src.dims) in
+  let g = group_lines ~path step n in
   let in_simds t = Int.max simd ((t + simd - 1) / simd * simd) in
-  let threads, shared, tl, barriers =
-    match path with
-    | Contiguous -> (in_simds (g * step.tl), g * plane step, step.tl, 2)
-    | Side_by_side ->
-        let threads =
-          if g = side step.l then side_threads else in_simds (g * step.tl)
-        in
-        (threads, 4 * g * step.l, step.tl, 4)
+  match path with
+  | Contiguous -> (step, g, in_simds (g * step.tl), g * plane step, 2)
+  | Side_by_side ->
+      let threads =
+        if g = side step.l then side_threads else in_simds (g * step.tl)
+      in
+      (step, g, threads, 4 * g * step.l, 4)
+
+let push_step acc ~line ~(step : step) ~path src dst =
+  let step, g, threads, shared, barriers =
+    step_group ~path step (count src.dims)
   in
+  let one = Array.length line.steps = 1 and tl = step.tl in
   let fft = fft_ops step and n = Float.of_int line.n in
   let l = Float.of_int step.l in
   let once = fft_chain step ~tl ~simd:(threads / simd) ~barriers in
@@ -1631,16 +1636,16 @@ let halved_in_group ~line = line.real && Array.length line.steps = 1
    from bins where it writes floats, a c2r's; an odd line reads floats or a
    c2r's bins, and writes floats or an r2c's bins; an r2c's line of no point
    reads nothing. *)
-let step_sides ~line (l : launch) =
+let step_sides ~line ~src ~dst =
   let open Kernels in
-  let reads = l.src.width = real_width and writes = l.dst.width = real_width in
+  let reads = src.width = real_width and writes = dst.width = real_width in
   let halved =
     if not (halved_in_group ~line) then fft_halved_none
     else if reads then fft_halved_split
     else fft_halved_prepass
   in
   let input =
-    if l.src.points = 0 then fft_in_none
+    if src.points = 0 then fft_in_none
     else if reads then fft_in_real
     else if writes && not line.real then fft_in_bins
     else fft_in_complex
@@ -1656,10 +1661,10 @@ let step_sides ~line (l : launch) =
    none for a long line's steps. *)
 let conv ~line = if Array.length line.steps > 1 then Smooth else line.how
 
-let step_key (l : launch) ~line step ~path ~lines =
+let step_key ~src ~dst ~line step ~path ~lines =
   let open Kernels in
   let c = Array.make fft_fc_count 0 in
-  let halved, input, output = step_sides ~line l in
+  let halved, input, output = step_sides ~line ~src ~dst in
   c.(fft_fc_halved) <- halved;
   c.(fft_fc_input) <- input;
   c.(fft_fc_output) <- output;
@@ -1683,27 +1688,103 @@ let step_key (l : launch) ~line step ~path ~lines =
 (* What runs a step's launch, on sides it reads. *)
 type code = Unrun | S4096 | Key of (Kernels.t * int array)
 
-let step_code (l : launch) ~line ~step ~path ~lines =
-  if wide l.src || wide l.dst then Unrun
+let step_code ~src ~dst ~shared ~line ~step ~path ~lines =
+  if wide src || wide dst then Unrun
   else if
-    narrow l.src && narrow l.dst
-    && step_kernel ~line ~step ~path ~lines ~shared:l.shared
+    narrow src && narrow dst && step_kernel ~line ~step ~path ~lines ~shared
   then S4096
   else if key_step ~step ~path ~lines then
-    Key (step_key l ~line step ~path ~lines)
+    Key (step_key ~src ~dst ~line step ~path ~lines)
   else Unrun
+
+let launch_code (l : launch) = step_code ~src:l.src ~dst:l.dst ~shared:l.shared
 
 let key (l : launch) =
   match l.work with
   | Step { line; step; path; lines } -> (
-      match step_code l ~line ~step ~path ~lines with
+      match launch_code l ~line ~step ~path ~lines with
       | Key k -> Some k
       | S4096 | Unrun -> None)
   | Column_step _ | Transpose _ | Split _ | Prepass _ -> None
 
+(* The keys of [line]'s [step] on [path] from sides of [src] and [dst], each a
+   width and points, at each count of lines from [least] up: the lines a group
+   are [group_lines]', which stop growing at its most. *)
+let step_keys found ~line ~step ~path ~least (sw, sp) (dw, dp) =
+  let rec on c =
+    let side width points = packed ~width Operand ~first:0 [| c |] points in
+    let src = side sw sp and dst = side dw dp in
+    let s, lines, _, shared, _ = step_group ~path step c in
+    (match step_code ~src ~dst ~shared ~line ~step:s ~path ~lines with
+    | Key k -> Hashtbl.replace found k ()
+    | S4096 | Unrun -> ());
+    let _, most, _, _, _ = step_group ~path step (2 * c) in
+    if most > lines then on (2 * c)
+  in
+  on least
+
+(* A line of one step takes the contiguous step at any count of lines, and side
+   by side, up to [side_most] points, at two or more. A complex line's sides are
+   complex, or, where its points are odd, an r2c's floats and bins or a c2r's
+   bins and floats, a line of one point's floats also of no point, an r2c's of
+   none; a halved line's are an r2c's or a c2r's. A long line's step takes
+   complex rows, as many as its line's points over its own at least, its line
+   halved or not. *)
+let keys () =
+  let found = Hashtbl.create 4096 in
+  let c = width and r = real_width in
+  let short line sides =
+    let step = line.steps.(0) in
+    List.iter
+      (fun (src, dst) ->
+        step_keys found ~line ~step ~path:Contiguous ~least:1 src dst;
+        if step.l <= side_most then
+          step_keys found ~line ~step ~path:Side_by_side ~least:2 src dst)
+      sides
+  in
+  for n = 1 to most_points + 1 do
+    let line = make n ~real:false in
+    if Array.length line.steps = 1 then
+      short line
+        ([ ((c, n), (c, n)) ]
+        @ (if n mod 2 = 1 then
+             [ ((r, n), (c, (n / 2) + 1)); ((c, (n / 2) + 1), (r, n)) ]
+           else [])
+        @ if n = 1 then [ ((r, 0), (c, 1)) ] else []);
+    if n <= most_points then begin
+      let halved = make n ~real:true in
+      if Array.length halved.steps = 1 then
+        short halved [ ((r, 2 * n), (c, n + 1)); ((c, n + 1), (r, 2 * n)) ]
+    end
+  done;
+  (* The least rows each long step takes, by its points and whether its line is
+     halved, a halved line of at most [line_most / 2] points. *)
+  let least = Hashtbl.create 256 in
+  List.iter
+    (fun n ->
+      Array.iter
+        (fun (s : step) ->
+          List.iter
+            (fun real ->
+              if (not real) || 2 * n <= line_most then
+                let rows = n / s.l in
+                match Hashtbl.find_opt least (s.l, real) with
+                | Some (m, _) when m <= rows -> ()
+                | _ -> Hashtbl.replace least (s.l, real) (rows, n))
+            [ false; true ])
+        (factors n))
+    (smooth_between (most_points + 1) line_most);
+  Hashtbl.iter
+    (fun (l, real) (rows, n) ->
+      let line = { (make n ~real:false) with real } in
+      step_keys found ~line ~step:(step l) ~path:Contiguous ~least:rows (c, l)
+        (c, l))
+    least;
+  List.sort compare (List.of_seq (Hashtbl.to_seq_keys found))
+
 (* Whether [l], a step's launch, is one a kernel computes. *)
 let step_runs (l : launch) ~line ~step ~path ~lines =
-  step_code l ~line ~step ~path ~lines <> Unrun
+  launch_code l ~line ~step ~path ~lines <> Unrun
 
 (* Whether [l], a column step's launch, is one fft_c4096_first or fft_c4096_last
    computes. *)
@@ -1752,7 +1833,7 @@ let emit_step b ~inverse ~place (l : launch) ~line ~step ~path ~lines =
     ( Some (inner b step.l),
       if halved_in_group ~line then Some (halves b line.n) else None )
   in
-  match step_code l ~line ~step ~path ~lines with
+  match launch_code l ~line ~step ~path ~lines with
   | Unrun -> invalid_arg (Printf.sprintf "Fft.emit: a step of %d points" step.l)
   | S4096 ->
       launch_of b Fft_s4096 ~place ~read:true ~tables
