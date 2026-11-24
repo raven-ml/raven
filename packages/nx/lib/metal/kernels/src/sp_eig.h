@@ -27,7 +27,12 @@
                  the panels before it
      eig_vcopy   a Hessenberg panel's reflectors, for Z's block
                  reflector, the last panel first
+     eig_clear   H zeroed below its subdiagonal, the multishift QR's
+                 start
      eig_qr      at most q QR sweeps, then the state saved
+     eig_drain   the updates far from the multishift QR's windows that
+                 a launch of eig_qr logged, over the GPU, before the
+                 next launch of it
      eig_w       w, and NaN for a matrix whose iteration failed; for
                  tests, the counts of the stops that ended the
                  multishift QR's launches
@@ -47,8 +52,9 @@
    of launches.
 
    Workspace a matrix, [per] bytes apart, column-major (element (i, j)
-   at x[i + j n]): H, Z and X of n² elements, a complex scratch of n² for
-   the vectors' back substitution, τ of n elements, the Hessenberg
+   at x[i + j n]): H, Z and X of n² elements, a complex scratch of n², the
+   multishift QR's log, then the vectors' back substitution's, τ of n
+   elements, the Hessenberg
    panel's Y and V of n x NX_SP_TNB and its T of NX_SP_TNB x NX_SP_TNB,
    all column-major, then for
    each index scale, wr, wi, column norms; balancing's counts, n words;
@@ -1342,13 +1348,23 @@ static inline void lahqr(grp g, thread qr_state &s, bool wantt, int n, int lo,
    columns to its right and Z.
 
    Each update outside a window, U's or an early deflation's V, is the
-   one product ms_dot, an output's terms in ascending order.
+   one product ms_dot, an output's terms in ascending order. The group
+   applies the updates near the launch's windows: Uᴴ on a window's rows
+   up to the last column the launch's windows touch, U on the rows from
+   its first window's top, and an early deflation's V on the 16 rows
+   above its window, which the next sweep's shifts read. It logs the
+   rest (ms_log), which eig_drain applies over the GPU before the next
+   launch: an element's factors reach it in the same order and through
+   the same ms_dot either way, and no element takes both a left factor
+   by a column and a right one by a row in one drain, so the bits are
+   the group's alone.
 
    The state between launches is in the iteration's words. A launch
    spends an allowance (ms_allowance): it stops before a unit that would
-   pass it, at its caps of windows and early deflations, and at a
-   sweep's end. Each update is complete when its unit ends, so where a
-   launch ends changes no bit. */
+   pass it, at its cap of windows or a full log, after an early
+   deflation, whose rows above the next units read, and at a sweep's
+   end. Each update is complete when its drain ends, so where a launch
+   ends changes no bit. */
 
 #define MS_NMIN 75
 #define MS_NSR 16
@@ -1377,6 +1393,52 @@ template <class T> static inline ms_ws<T> ms_of(thread const eig_ws<T> &ws) {
   m.tw = ws.v;
   m.vw = ws.tt;
   return m;
+}
+
+/* The log of a launch's far updates, in the complex scratch, which the
+   QR leaves free: MS_LOGN entries of MS_LOGW words, then their factors,
+   [cap] elements. An entry: the factor's order nu, its first row (as a
+   left factor) or column (as a right one) f, the columns [l0, l1] its
+   left factor takes, the rows [r0, r1) its right factor takes, whether
+   Z's rows take it, and its offset in the factors, which hold it nu x nu
+   column-major. eig_qr empties it as a launch starts, and eig_drain
+   applies it in order. */
+#define MS_LOGN 128
+#define MS_LOGW 8
+
+template <class T> struct ms_log {
+  device int *hd;
+  device T *fs;
+  long cap;
+};
+
+template <class T>
+static inline ms_log<T> ms_log_of(thread const eig_ws<T> &ws, int n) {
+  ms_log<T> l;
+  l.hd = (device int *)ws.xs;
+  l.fs = (device T *)(l.hd + MS_LOGN * MS_LOGW);
+  l.cap = long((ulong(n) * n * sizeof(cf) - MS_LOGN * MS_LOGW * 4) /
+               sizeof(T));
+  return l;
+}
+
+/* Appends to [lg] the nu x nu factor at [u], its columns [us] apart, and
+   its bounds: every thread copies, thread 0 writes the entry. */
+template <class T>
+static inline void ms_append(grp g, thread const ms_log<T> &lg,
+                             thread int &entries, thread long &used,
+                             device const T *u, int us, int nu, int f, int l0,
+                             int l1, int r0, int r1, bool z) {
+  device T *dst = lg.fs + used;
+  for (int p = g.tid; p < nu * nu; p += g.nthr)
+    dst[p] = u[p % nu + (p / nu) * us];
+  if (g.tid == 0) {
+    device int *e = lg.hd + entries * MS_LOGW;
+    e[0] = nu, e[1] = f, e[2] = l0, e[3] = l1, e[4] = r0, e[5] = r1;
+    e[6] = int(z), e[7] = int(used);
+  }
+  entries++;
+  used += long(nu) * nu;
 }
 
 /* A reflector of order 2 or 3 (xLARFG), every thread alike: [a; x1; x2]
@@ -1509,14 +1571,17 @@ static inline cf ms_shift(device const float *wr, device const float *wi,
    accumulated): the chain of ns / 2 bulges of shifts [ks, ks + ns) moved
    down 2 · (ns / 2) rows from column [incol], H's entries in the window
    [max(ktop, incol), min(incol + kdu, kbot)] by the reflectors, the
-   others and Z by U. [v] keeps each bulge's reflector from one window to
-   the next: τ, then v's tail. */
+   others and Z by U: the group's columns before [ce] and rows from [r0],
+   the launch's band, and [lg]'s the rest. [v] keeps each bulge's
+   reflector from one window to the next: τ, then v's tail. */
 template <class T>
 static inline void ms_window(grp g, bool wantt, bool wantz, int n, int ktop,
                              int kbot, int ns, int incol, device T *h,
                              device T *z, device const float *wr,
                              device const float *wi, int ks, device T *u,
-                             thread T *vt, thread T *va, thread T *vb) {
+                             thread T *vt, thread T *va, thread T *vb, int ce,
+                             int r0, thread const ms_log<T> &lg,
+                             thread int &entries, thread long &used) {
   const int t = g.tid, nt = g.nthr;
   const float ulp = 2 * lim::eps(), smlnum = lim::tiny() * (float(n) / ulp);
   const int nbmps = ns / 2, kdu = 4 * nbmps, ndcol = incol + kdu;
@@ -1688,32 +1753,30 @@ static inline void ms_window(grp g, bool wantt, bool wantz, int n, int ktop,
   }
   barrier();
   /* U on the rest: Uᴴ on the window's rows to its right, U on the
-     columns of the rows above it and of Z. */
+     columns of the rows above it and of Z; here those before column ce
+     and the rows from r0, the log the others. */
   const int k1 = metal::max(1, ktop - incol);
   const int nu = (kdu - metal::max(0, ndcol - kbot)) - k1 + 1;
   if (nu <= 0) return;
   device const T *uk = &E1(u, MS_KDU, k1, k1);
   T x[MS_KDU];
   const int cend = wantt ? n : kbot;
-  for (int j = jbot + 1 + t; j <= cend; j += nt) {
+  for (int j = jbot + 1 + t; j <= metal::min(cend, ce - 1); j += nt) {
     for (int p = 0; p < nu; p++) x[p] = E1(h, n, incol + k1 + p, j);
     for (int r = 0; r < nu; r++)
       E1(h, n, incol + k1 + r, j) =
           ms_dot<T>(uk + r * MS_KDU, 1, (thread const T *)x, 1, nu, true);
   }
   const int rtop = wantt ? 1 : ktop;
-  for (int i = rtop + t; i < metal::max(ktop, incol); i += nt) {
+  for (int i = r0 + t; i < metal::max(ktop, incol); i += nt) {
     for (int p = 0; p < nu; p++) x[p] = E1(h, n, i, incol + k1 + p);
     for (int c = 0; c < nu; c++)
       E1(h, n, i, incol + k1 + c) =
           ms_dot<T>(uk + c * MS_KDU, 1, (thread const T *)x, 1, nu, false);
   }
-  for (int i = 1 + t; wantz && i <= n; i += nt) {
-    for (int p = 0; p < nu; p++) x[p] = E1(z, n, i, incol + k1 + p);
-    for (int c = 0; c < nu; c++)
-      E1(z, n, i, incol + k1 + c) =
-          ms_dot<T>(uk + c * MS_KDU, 1, (thread const T *)x, 1, nu, false);
-  }
+  if (ce <= cend || rtop < r0 || wantz)
+    ms_append(g, lg, entries, used, uk, MS_KDU, nu, incol + k1, ce, cend, rtop,
+              r0, wantz);
   barrier();
 }
 
@@ -2328,13 +2391,15 @@ static inline void ms_values(grp g, int jw, device const cf *tw, int kwtop,
 /* An early deflation (xLAQR3) of the active block [ktop, kbot]'s last
    [nw] rows: [ld] rows deflated, [ls] undeflated values for shifts in
    wr and wi before them. The window's Schur form stops after [window]
-   jw² bulge positions, its unconverged rows deflating nothing. */
+   jw² bulge positions, its unconverged rows deflating nothing. V on the
+   rest goes to [lg] but on the MS_NSR rows above the window. */
 template <class T>
 static inline void ms_aed(grp g, threadgroup float *sh, bool wantt, bool wantz,
                           int n, int ktop, int kbot, int nw, device T *h,
                           device T *z, device float *wr, device float *wi,
                           thread const ms_ws<T> &m, int window, thread int &ls,
-                          thread int &ld) {
+                          thread int &ld, thread const ms_log<T> &lg,
+                          thread int &entries, thread long &used) {
   const int t = g.tid, nt = g.nthr;
   const float ulp = 2 * lim::eps(), smlnum = lim::tiny() * (float(n) / ulp);
   const int jw = metal::min(nw, kbot - ktop + 1), kwtop = kbot - jw + 1;
@@ -2417,26 +2482,21 @@ static inline void ms_aed(grp g, threadgroup float *sh, bool wantt, bool wantz,
     }
     barrier();
     /* V on the rest: on the columns of the rows above the window and of
-       Z, Vᴴ on the window's rows to its right. */
+       Z, Vᴴ on the window's rows to its right; here the rows [band,
+       kwtop), whose trailing block the next sweep's shifts may read
+       (ms_shifts), the log the others. */
+    const int band = metal::max(ktop, kwtop - MS_NSR);
+    const int rtop = wantt ? 1 : ktop;
     T x[MS_NWMAX];
-    for (int i = (wantt ? 1 : ktop) + t; i < kwtop; i += nt) {
+    for (int i = band + t; i < kwtop; i += nt) {
       for (int p = 0; p < jw; p++) x[p] = E1(h, n, i, kwtop + p);
       for (int c = 0; c < jw; c++)
         E1(h, n, i, kwtop + c) = ms_dot<T>(&E1(vw, jw, 1, c + 1), 1,
                                            (thread const T *)x, 1, jw, false);
     }
-    for (int j = kbot + 1 + t; wantt && j <= n; j += nt) {
-      for (int p = 0; p < jw; p++) x[p] = E1(h, n, kwtop + p, j);
-      for (int r = 0; r < jw; r++)
-        E1(h, n, kwtop + r, j) = ms_dot<T>(&E1(vw, jw, 1, r + 1), 1,
-                                           (thread const T *)x, 1, jw, true);
-    }
-    for (int i = 1 + t; wantz && i <= n; i += nt) {
-      for (int p = 0; p < jw; p++) x[p] = E1(z, n, i, kwtop + p);
-      for (int c = 0; c < jw; c++)
-        E1(z, n, i, kwtop + c) = ms_dot<T>(&E1(vw, jw, 1, c + 1), 1,
-                                           (thread const T *)x, 1, jw, false);
-    }
+    if (rtop < band || (wantt && kbot < n) || wantz)
+      ms_append(g, lg, entries, used, vw, jw, jw, kwtop, kbot + 1,
+                wantt ? n : kbot, rtop, band, wantz);
     barrier();
   }
   ld = jw - ns;
@@ -2635,11 +2695,11 @@ template <class T> static inline device T *ms_bulges(thread const ms_ws<T> &m) {
 /* A launch's allowance of links a matrix and the units' charges against
    it: a window of MS_NSR shifts, an early deflation, a position of a
    small block's double-shift sweep and a row of a small block's start;
-   and its caps: [q] double-shift sweeps, [epoch] windows' worth of
-   MS_NSR shifts and [aeds] early deflations. */
+   and its caps: [q] double-shift sweeps and [epoch] windows' worth of
+   MS_NSR shifts. */
 struct ms_allowance {
   long allow, win, aed, pos, row;
-  int q, epoch, aeds;
+  int q, epoch;
 };
 
 /* One launch of the multishift QR on matrix [ws]'s H of rows [lo, hi] (from
@@ -2648,7 +2708,10 @@ struct ms_allowance {
    next sweep's shifts [al.aed], a double-shift sweep of a block of MS_NMIN
    rows or less [al.pos] a row of the block, a block's start [al.row] a row.
    The launch stops before a unit whose charge would pass [al.allow], at its
-   caps and at a sweep's end, and runs its first unit whatever its charge. A
+   cap of windows or before a window its log has no room for, after an early
+   deflation and at a sweep's end, and runs its first unit whatever its
+   charge. Its windows' band runs from its first window's top row to one past
+   the last column of the windows its cap allows. A
    small block's limit is [itq] max(10, k) sweeps on a block of order k. The
    limits: [lsw] sweeps, [lsw] + max(10, h) early deflations and [lsh] shifts
    times their blocks' order. The stop that ends the launch is counted in the
@@ -2692,23 +2755,37 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
   long sweeps = st[NX_SP_EIG_MS_SWEPT], done_aeds = st[NX_SP_EIG_MS_AEDS];
   ulong shifts = ulong(uint(st[NX_SP_EIG_MS_SHIFTED])) |
                  (ulong(uint(st[NX_SP_EIG_MS_SHIFTED_HI])) << 32);
-  int phase = s.phase, wins = 0, runs = 0, qleft = al.q, end = NX_SP_END_ALLOW;
+  int phase = s.phase, wins = 0, qleft = al.q, end = NX_SP_END_ALLOW;
   long spent = 0;
+  const ms_log<T> lg = ms_log_of(ws, n);
+  int entries = 0, ce = 0, r0 = 0;
+  long used = 0;
   for (;;) {
     if (mode == NX_SP_MS_SWEEP) {
       const long charge = (al.win * ns + MS_NSR - 1) / MS_NSR;
+      const int kdu = 2 * ns;
       if (wins >= MS_NSR * al.epoch) {
         end = NX_SP_END_WINDOWS;
         break;
       }
+      if (entries == MS_LOGN || used + long(kdu) * kdu > lg.cap) {
+        end = NX_SP_END_LOG;
+        break;
+      }
       if (spent > 0 && spent + charge > al.allow) break;
       spent += charge;
+      if (wins == 0) {
+        const int left = (kbot - 2 - incol) / ns + 1;
+        const int kw = metal::min((MS_NSR * al.epoch + ns - 1) / ns, left);
+        ce = metal::min(incol + ns * (kw - 1) + kdu, kbot) + 1;
+        r0 = metal::max(ktop, incol);
+      }
       T vt[MS_NSR / 2], va[MS_NSR / 2], vb[MS_NSR / 2];
       device T *bv = ms_bulges(m);
       for (int p = 0; p < MS_NSR / 2; p++)
         vt[p] = bv[p], va[p] = bv[MS_NSR / 2 + p], vb[p] = bv[MS_NSR + p];
       ms_window(g, wantt, wantt, n, ktop, kbot, ns, incol, h, z, ws.wr, ws.wi,
-                ks, m.u, vt, va, vb);
+                ks, m.u, vt, va, vb, ce, r0, lg, entries, used);
       if (t == 0)
         for (int p = 0; p < MS_NSR / 2; p++)
           bv[p] = vt[p], bv[MS_NSR / 2 + p] = va[p], bv[MS_NSR + p] = vb[p];
@@ -2767,10 +2844,6 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
       s.kdefl = 0;
       continue;
     }
-    if (runs == al.aeds) {
-      end = NX_SP_END_AEDS;
-      break;
-    }
     if (spent > 0 && spent + al.aed > al.allow) break;
     spent += al.aed;
     if (done_aeds >= lae) {
@@ -2800,9 +2873,8 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
     }
     int ls, ld;
     ms_aed(g, sh, wantt, wantt, n, ktop, kbot, nw, h, z, ws.wr, ws.wi, m,
-           window, ls, ld);
+           window, ls, ld, lg, entries, used);
     done_aeds++;
-    runs++;
     kbot -= ld;
     ks = kbot - ls + 1;
     if (ld == 0 || (100 * ld <= nw * MS_NIBBLE &&
@@ -2827,9 +2899,14 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
       }
     }
     ndfl = ld > 0 ? 1 : ndfl + 1;
+    /* The next unit reads the rows above the window, whose V is in the
+       log. */
+    end = NX_SP_END_AEDS;
+    break;
   }
   barrier();
   if (t == 0) {
+    st[NX_SP_EIG_MS_LOG] = entries;
     st[NX_SP_EIG_PHASE] = phase;
     st[NX_SP_EIG_I] = s.i;
     st[NX_SP_EIG_L] = s.l;
@@ -2867,6 +2944,8 @@ static inline void eig_qr(grp g, long gx, long ngx, threadgroup float *sh,
   for (long b = first + gx; b < count; b += ngx) {
     const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
     qr_state s = state_of(ws.st);
+    /* The drain before this launch applied the log. */
+    if (g.tid == 0) ws.st[NX_SP_EIG_MS_LOG] = 0;
     if (s.phase == NX_SP_EIG_DONE || s.phase == NX_SP_EIG_FAILED) continue;
     const int lo = ws.ok[2], hi = ws.ok[3], h = hi - lo + 1;
     if (h > MS_NMIN) {
@@ -2887,6 +2966,48 @@ static inline void eig_qr(grp g, long gx, long ngx, threadgroup float *sh,
       ws.st[NX_SP_EIG_KDEFL] = s.kdefl;
     }
     barrier();
+  }
+}
+
+/* Drain: the log of each matrix's last launch of the multishift QR
+   (ms_log) applied in order, a thread a unit: of each matrix's
+   [units] = 2n, or 3n with Z, unit k < n takes the left factors on H's
+   column k + 1, unit n + k the right ones on H's row k + 1 and unit 2n + k
+   those on Z's row k + 1, each where the entry's bounds take it, through
+   the group's ms_dot. The units from [first] to [count] − 1. */
+template <class T>
+static inline void eig_drain(grp g, long gx, long ngx, device uchar *wsp,
+                             int n, int vectors, ulong per, long first,
+                             long count) {
+  const bool small = is_small(count);
+  const long units = long(vectors ? 3 : 2) * n;
+  for (long q = first + gx * g.nthr + g.tid; q < count; q += ngx * g.nthr) {
+    long b = q;
+    const long u = split(b, units, small);
+    const int kind = int(u / n), k = int(u % n) + 1;
+    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
+    const ms_log<T> lg = ms_log_of(ws, n);
+    const int entries = ws.st[NX_SP_EIG_MS_LOG];
+    device T *m = kind == 2 ? ws.z : ws.h;
+    T x[MS_NWMAX];
+    for (int e = 0; e < entries; e++) {
+      device const int *d = lg.hd + e * MS_LOGW;
+      const int nu = d[0], f = d[1];
+      device const T *fu = lg.fs + d[7];
+      if (kind == 0) {
+        if (k < d[2] || k > d[3]) continue;
+        for (int p = 0; p < nu; p++) x[p] = E1(m, n, f + p, k);
+        for (int r = 0; r < nu; r++)
+          E1(m, n, f + r, k) =
+              ms_dot<T>(fu + r * nu, 1, (thread const T *)x, 1, nu, true);
+        continue;
+      }
+      if (kind == 1 ? k < d[4] || k >= d[5] : d[6] == 0) continue;
+      for (int p = 0; p < nu; p++) x[p] = E1(m, n, k, f + p);
+      for (int c = 0; c < nu; c++)
+        E1(m, n, k, f + c) =
+            ms_dot<T>(fu + c * nu, 1, (thread const T *)x, 1, nu, false);
+    }
   }
 }
 

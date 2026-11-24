@@ -2788,6 +2788,8 @@ enum {
   X(sp_eig_clear_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_qr_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)            \
   X(sp_eig_qr_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)            \
+  X(sp_eig_drain_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
+  X(sp_eig_drain_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_w_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)             \
   X(sp_eig_w_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)             \
   X(sp_eig_norms_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
@@ -3375,8 +3377,9 @@ enum {
    links a matrix, charging [win] a window of 16 shifts, [aed] an early
    deflation with the next sweep's shifts, [pos] a position of a double-shift
    sweep of a block of 75 rows or less and [row] a row of such a block's
-   start, and runs at most [epoch] windows' worth of 16 shifts, [aeds] early
-   deflations and [q] double-shift sweeps. block runs the row steps of the
+   start, and runs at most [epoch] windows' worth of 16 shifts and [q]
+   double-shift sweeps, ending after an early deflation; drain applies the
+   far updates the last launch of qr logged. block runs the row steps of the
    back substitution's block [step], rows [r0, r1), whose lower row lies in
    the [q] rows from row r1 − 1 − [from] down (sp_eig.h). finish reads
    [parts], 1 at float32 and 2 at complex64. A unit is a matrix, a group a
@@ -3384,11 +3387,12 @@ enum {
    matrix b, a group each; for block a column c >= c0 = max(r0 − 1, 0) of
    matrix b, b (n − c0) + c − c0, a group each; for count, colcnt and
    norms, a thread each; for xinit an element of X and for clear an element
-   of H, a thread each; for vcopy an element of the panel's reflectors, a
-   thread each. rows and finish take 2 NX_SP_HALF words of threadgroup
-   memory; block 4 words; in, big, scale, qr and iso NX_SP_HALF; hd
-   NX_SP_HD_LDS bytes. hd's units are
-   a matrix's at step 0, else its tiles of NX_SP_THREADS rows by hd_width
+   of H, a thread each; for drain a column or row of H or a row of Z of
+   matrix b, b u + k with u = 2n, or 3n with v, a thread each; for vcopy
+   an element of the panel's reflectors, a thread each. rows and finish
+   take 2 NX_SP_HALF words of threadgroup memory; block 4 words; in, big,
+   scale, qr and iso NX_SP_HALF; hd NX_SP_HD_LDS bytes. hd's units are a
+   matrix's at step 0, else its tiles of NX_SP_THREADS rows by hd_width
    (sp_eig.h) columns of the product, the tiles of rows first. */
 enum {
   NX_SP_EIG_A,
@@ -3408,7 +3412,6 @@ enum {
   NX_SP_EIG_MS_SHIFTS,
   NX_SP_EIG_EPOCH,
   NX_SP_EIG_WINDOW,
-  NX_SP_EIG_AEDS,
   NX_SP_EIG_ALLOW,
   NX_SP_EIG_WIN,
   NX_SP_EIG_AED,
@@ -3426,8 +3429,8 @@ enum {
    since its last deflation; then balancing's: its phase, the rows
    [k, l] it has left, its scaling's row [i], pass and whether the pass
    rescaled a row; then the Hessenberg steps' ticket; then the
-   multishift QR's, and the count of its launches that each stop
-   (NX_SP_END_*) ended. */
+   multishift QR's, its last launch's log entries (sp_eig.h's ms_log),
+   and the count of its launches that each stop (NX_SP_END_*) ended. */
 enum {
   NX_SP_EIG_PHASE,
   NX_SP_EIG_I,
@@ -3454,14 +3457,15 @@ enum {
   NX_SP_EIG_MS_AEDS,
   NX_SP_EIG_MS_SHIFTED,
   NX_SP_EIG_MS_SHIFTED_HI,
+  NX_SP_EIG_MS_LOG,
   NX_SP_EIG_MS_ENDS,
-  NX_SP_EIG_STATE = NX_SP_EIG_MS_ENDS + 6,
+  NX_SP_EIG_STATE = NX_SP_EIG_MS_ENDS + 7,
 };
 
 /* The stops that end a launch of the multishift QR, which its words
-   count from NX_SP_EIG_MS_ENDS: the allowance, the epoch's windows, the
-   early deflations' cap, a sweep's end, the double-shift sweeps' cap
-   [q], and the iteration's end, converged or failed. */
+   count from NX_SP_EIG_MS_ENDS: the allowance, the epoch's windows, an
+   early deflation, a sweep's end, the double-shift sweeps' cap [q], the
+   iteration's end, converged or failed, and a full log. */
 enum {
   NX_SP_END_ALLOW,
   NX_SP_END_WINDOWS,
@@ -3469,6 +3473,7 @@ enum {
   NX_SP_END_SWEEP,
   NX_SP_END_STEPS,
   NX_SP_END_DONE,
+  NX_SP_END_LOG,
 };
 
 /* The multishift QR's modes between launches: before an iteration's

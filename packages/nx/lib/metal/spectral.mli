@@ -30,11 +30,11 @@ val svd : gpu:Plan.gpu -> Operands.t -> (Plan.t option, Nx_array.answer) result
 
 val eig : gpu:Plan.gpu -> Operands.t -> (Plan.t option, Nx_array.answer) result
 (** [eig ~gpu xs] plans {!Nx_kernel.S.eig}: [w], then [v] where the call stores
-    it, then, for tests, an [int32] destination of [nb x 6] elements where [xs]
+    it, then, for tests, an [int32] destination of [nb x 7] elements where [xs]
     has one: each matrix's count of the multishift QR's launches that ended at
-    its allowance, at its epoch's windows, at its early deflations' cap, at a
-    sweep's end, at [bound_iterations]' [steps] double-shift sweeps, and at the
-    iteration's end. *)
+    its allowance, at its epoch's windows, after an early deflation, at a
+    sweep's end, at [bound_iterations]' [steps] double-shift sweeps, at the
+    iteration's end, and at a full log of far updates. *)
 
 (**/**)
 
@@ -47,6 +47,14 @@ val svd_of_facts :
 (** [svd_of_facts ~gpu ~s ~vectors a] is {!svd}'s plan of a call whose [s], [u]
     and [vh], and [a], have those facts. It reads no buffer, so tests plan calls
     of any extents. *)
+
+val eig_qr_fits :
+  gpu:Plan.gpu -> Nx_array.Dtype.any -> n:int -> vectors:bool -> bool
+(** [eig_qr_fits ~gpu dt ~n ~vectors] is [true] iff a launch on [gpu] of [eig]'s
+    multishift QR on one matrix of order [n] at [dt], with [v] where [vectors],
+    fits its largest unit within {!Plan.allowed} under the current limits: the
+    rule behind nx_metal.mli's decline orders. It plans no launch and makes no
+    array. *)
 
 val bound_iterations :
   sweeps:int -> steps:int -> qr:int -> passes:int -> secular:int -> unit

@@ -1002,17 +1002,19 @@
       shifts a sweep, chased as small bulges in windows of 32 rows, and an early
       deflation on a window of at most 32 rows at the active block's foot. A
       group a matrix runs the iteration and applies each window's and each early
-      deflation's transformation to the rest of [H] and to [Z] right after it.
+      deflation's transformation to the rows and columns near it, and a launch
+      over the GPU applies the rest to [H] and to [Z] before the group's next.
 
     A call declines where one step of one matrix is estimated past one launch's
     50 ms ({b Time}, above). [eig] declines for [w] alone past order about
-    10,800 at [float32] and 5,800 at [complex64], and with [v] past 9,800 and
-    5,400, where the largest step of its multishift QR, a window or an early
-    deflation with their updates, passes it. [eig] plans the launches its limits
-    below allow a matrix that does not converge, and computes a call however
-    many they are and whatever their estimate, past a call's 10 s ({b Time})
-    among them: a matrix that converges leaves the launches past its last empty.
-    Every other call of them declines. Each computes on [a′], as
+    167,000 at [float32] and 42,600 at [complex64], and with [v] past 111,000
+    and 28,400, where a double-shift sweep of a block of 75 rows or less, over
+    its rows and columns of [H] and [Z], passes it; its workspace (below) is
+    then about 560, 58, 250 and 26 GB a matrix. [eig] plans the launches its
+    limits below allow a matrix that does not converge, and computes a call
+    however many they are and whatever their estimate, past a call's 10 s
+    ({b Time}) among them: a matrix that converges leaves the launches past its
+    last empty. Every other call of them declines. Each computes on [a′], as
     {!section-matrices} states, and a matrix's results are a function of its
     values alone, whatever its batch. Jacobi iterates to 60 sweeps and a root of
     divide and conquer's secular equation to 30 steps. [eig]'s QR iterates on

@@ -117,12 +117,12 @@ let bound_schur ?epoch ?(allowance = 1.) ~sweeps ~shifts ~window () =
    floats of one. *)
 type fmt = { cx : bool; t : int; parts : int }
 
-let fmt_of (x : O.operand) =
-  match x.dtype with
+let fmt_of_dtype = function
   | D.Any D.Float32 -> Some { cx = false; t = 4; parts = 1 }
   | D.Any D.Complex64 -> Some { cx = true; t = 8; parts = 2 }
   | D.Any _ -> None
 
+let fmt_of (x : O.operand) = fmt_of_dtype x.dtype
 let pick f (f32, c64) = if f.cx then c64 else f32
 
 (* Calls *)
@@ -1646,26 +1646,37 @@ let ms_epoch c ~n =
    a row, its terms' products each a multiply-add. *)
 let ms_far c ~n ~terms = cdiv n K.sp_half * terms * ((terms * mac c.f) + 2)
 
+(* The far updates' log (sp_eig.h's ms_log) in the n² complex scratch: [ms_logn]
+   entries of 8 words, then their factors. *)
+let ms_logn = 128
+
+(* The rows or columns of a launch's band: those its windows' worth of [epoch]
+   times 16 shifts span past a window, at most n. *)
+let ms_band ~n ~epoch = Int.min n (16 * epoch)
+
 (* A window of a sweep of 16 shifts: 16 steps of 8 bulges, each a reflector, its
-   rows and the group's meetings, then U on the rows above the window, the
-   columns to its right and Z. *)
-let ms_window c ~n =
+   rows and the group's meetings, then U on the launch's band, its rows to the
+   right and the columns of its rows above, and U into the log. *)
+let ms_window c ~n ~epoch =
   (16 * 8 * (givens_links + (4 * barrier_links) + (12 * mac c.f)))
-  + (3 * ms_far c ~n ~terms:32)
+  + (2 * ms_far c ~n:(ms_band ~n ~epoch) ~terms:32)
+  + pass (32 * 32) ~ops:1
 
 (* An early deflation on 32 rows: the window's Schur form to its cap of [window]
    32² positions and the sweep that passes it, at most 32² / 2 swaps, the
-   window's Hessenberg form again, V on the rest; then the next sweep's shifts:
-   the Schur form of the trailing 16 rows to its cap of [window] 16² positions
-   and the sweep that passes it, and their sort. *)
-let ms_aed c ~n =
+   window's Hessenberg form again, V on the 16 rows above it and into the log;
+   then the next sweep's shifts: the Schur form of the trailing 16 rows to its
+   cap of [window] 16² positions and the sweep that passes it, and their
+   sort. *)
+let ms_aed c =
   let jw = 32 and ns = 16 in
   let position = givens_links + (3 * barrier_links) + (6 * mac c.f) in
   let schur j = ((c.lim.schur.window * j * j) + j) * position in
   schur jw
   + (jw * jw / 2 * (givens_links + (6 * barrier_links)))
   + (jw * (tree_links + (6 * barrier_links) + (2 * jw * mac c.f)))
-  + (3 * ms_far c ~n ~terms:jw)
+  + ms_far c ~n:ns ~terms:jw
+  + pass (jw * jw) ~ops:1
   + schur ns
   + (ns * ns * barrier_links)
 
@@ -1681,23 +1692,69 @@ let ms_row c ~n ~vectors =
   let rows = if vectors then 3 else 2 in
   (3 * barrier_links) + (rows * pass n ~ops:(2 * mac c.f))
 
+(* The multishift QR's launch of [nb] matrices: its kernel, a group's shared
+   bytes, the epoch, the elements a launch touches, its units' charges and the
+   most links a launch fits ([room]). The QR declines where [room] is at most
+   its largest unit. *)
+type ms_size = {
+  k : K.t;
+  shared : int;
+  epoch : int;
+  rows : int;
+  bytes : int;
+  window : int;
+  aed : int;
+  position : int;
+  row : int;
+  largest : int;
+  room : int;
+}
+
+let ms_size c ~nb ~n ~vectors =
+  let f = c.f in
+  let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
+  let shared = K.sp_half * 4 in
+  let wave = Int.min nb (resident c k shared * Plan.cores c.gpu) in
+  let epoch = ms_epoch c ~n in
+  let band = ms_band ~n ~epoch in
+  (* A launch's elements: a small block's sweeps over 75 rows and columns of H
+     and Z, or its windows' rows over their bands. *)
+  let rows = if vectors then 3 else 2 in
+  let bytes =
+    f.t * Int.max (rows * 75 * n) (16 * epoch * 32 * (32 + (2 * band)))
+  in
+  let fits links =
+    fits c k ~shared ~groups:wave
+      (busy ~threads:K.sp_half ~bytes ~chain:links wave)
+  in
+  let window = ms_window c ~n ~epoch and aed = ms_aed c in
+  let position = ms_position c ~n ~vectors and row = ms_row c ~n ~vectors in
+  let largest =
+    List.fold_left Int.max window [ aed; 75 * position; 75 * row ]
+  in
+  let room = most ~fits max_links in
+  { k; shared; epoch; rows; bytes; window; aed; position; row; largest; room }
+
 (* The QR past order 75 (sp_eig.h's ms_epoch). A launch spends an allowance of
    links on each matrix, each unit charging its worst weight: a window of 16
    shifts [ms_window] (one of fewer its share), an early deflation [ms_aed], a
    small block's double-shift sweep [ms_position] a row of the block, a small
    block's start [ms_row] a row. S stops before a unit that would pass the
-   allowance, after [k] windows' worth of shifts and [a] early deflations, and
-   at a sweep's end; so where a launch ends follows values alone. A launch that
-   stops before a unit has spent more than the allowance less the largest
-   charge, so a matrix that never converges takes at most its limits' charges
-   over that, the launches the caps and the sweeps' ends stop, and the one that
-   finishes. The limits: the sweeps' shifts, at most the shifts' limit over 2 or
-   the sweeps' times n rows, with 32 more a sweep, in windows of at least 2; as
-   many early deflations as sweeps and m more; at most qr max(10, j)
-   double-shift sweeps of a block of order j <= 75, so qr 75 n positions in all;
-   and n rows of blocks' starts. A launch of a step that resumes runs at most
-   the limits' [steps] of the double-shift sweeps, and the launches it stops are
-   reserved too. *)
+   allowance, after [epoch] windows' worth of shifts or where its log is full,
+   after an early deflation, and at a sweep's end; so where a launch ends
+   follows values alone. Each launch of S is followed by a drain of its log over
+   the GPU (sp_eig.h's eig_drain). A launch that stops before a unit has spent
+   more than the allowance less the largest charge, so a matrix that never
+   converges takes at most its limits' charges over that, the launches the caps,
+   the early deflations and the sweeps' ends stop, and the one that finishes. A
+   full log stops a launch after at least 256 shifts, or a 64th of its room's
+   elements less a window's. The limits: the sweeps' shifts, at most the shifts'
+   limit over 2 or the sweeps' times n rows, with 32 more a sweep, in windows of
+   at least 2; as many early deflations as sweeps and m more; at most qr max(10,
+   j) double-shift sweeps of a block of order j <= 75, so qr 75 n positions in
+   all; and n rows of blocks' starts. A launch of a step that resumes runs at
+   most the limits' [steps] of the double-shift sweeps, and the launches it
+   stops are reserved too. *)
 let ms_qr c ~nb ~n ~vectors ~step_words =
   let f = c.f in
   (* H cleared below its subdiagonal, a thread an element, so that no launch of
@@ -1706,21 +1763,23 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
    elementwise c k (step_words k) ~first:K.sp_eig_first ~last:K.sp_eig_count
      ~count:(nb * n * n)
      ~bytes:f.t ~links:Plan.read_links);
-  let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
-  let shared = K.sp_half * 4 in
-  let wave = Int.min nb (resident c k shared * Plan.cores c.gpu) in
-  let bytes = (if vectors then 5 else 4) * n * n * f.t in
-  let fits links =
-    fits c k ~shared ~groups:wave
-      (busy ~threads:K.sp_half ~bytes ~chain:links wave)
+  let {
+    k;
+    shared;
+    epoch;
+    rows;
+    bytes;
+    window;
+    aed;
+    position;
+    row;
+    largest;
+    room;
+  } =
+    ms_size c ~nb ~n ~vectors
   in
-  let window = ms_window c ~n and aed = ms_aed c ~n in
-  let position = ms_position c ~n ~vectors and row = ms_row c ~n ~vectors in
-  let largest =
-    List.fold_left Int.max window [ aed; 75 * position; 75 * row ]
-  in
-  let room = most ~fits max_links in
   if room <= largest then raise Decline;
+  let kd = pick f K.(Sp_eig_drain_f32, Sp_eig_drain_c64) in
   let allowance =
     let share = c.lim.schur.allowance in
     if share >= 1. then room
@@ -1728,8 +1787,8 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
       Int.min room
         (Int.max (2 * largest) (Float.to_int (share *. Float.of_int room)))
   in
-  let epoch = ms_epoch c ~n in
-  let a = Int.min 16 (allowance / aed) in
+  let cap = ((n * n * 8) - (ms_logn * 8 * 4)) / f.t in
+  let per_stop = Int.min (16 * epoch) (Int.min 256 ((cap - 1024) / 64)) in
   let m = Int.max 10 n in
   let sweeps = c.lim.schur.ms_sweeps * (cdiv m 16 + 10) in
   let shifts = c.lim.schur.ms_shifts * m * (m + 186) in
@@ -1747,20 +1806,28 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
   let stepped = if q < max_links then cdiv (c.lim.qr * 10 * n) q else 0 in
   let launches =
     cdiv charges (allowance - largest)
-    + cdiv swept (16 * epoch)
-    + cdiv aeds a + sweeps + stepped + 1
+    + cdiv swept per_stop + aeds + sweeps + stepped + 1
   in
+  (* A drain's thread walks the log: its entries, and terms of at most 1024
+     (epoch + 1) elements, the windows' worth of [epoch] times 16 shifts and one
+     window of fewer, each of its outputs a product. *)
+  let terms = Int.min cap (1024 * (epoch + 1)) in
+  let walk = (ms_logn * 2) + (terms * mac f) in
+  let outputs = Int.min n (32 * (epoch + 1)) in
   for _ = 1 to launches do
     let l = step_words k in
     set l K.sp_eig_q q;
     set l K.sp_eig_epoch epoch;
-    set l K.sp_eig_aeds a;
     set l K.sp_eig_allow allowance;
     set l K.sp_eig_win window;
     set l K.sp_eig_aed aed;
     set l K.sp_eig_pos position;
     set l K.sp_eig_row row;
-    eig_step c k l ~nb ~shared ~chain:allowance ~bytes
+    eig_step c k l ~nb ~shared ~chain:allowance ~bytes;
+    elementwise c kd (step_words kd) ~first:K.sp_eig_first ~last:K.sp_eig_count
+      ~count:(nb * rows * n)
+      ~bytes:(2 * outputs * f.t)
+      ~links:walk
   done
 
 (* w, and v where given, of the [nb] n x n matrices at [a]: one group a matrix,
@@ -1918,6 +1985,15 @@ let svd ~gpu (xs : O.t) =
     if Array.length xs.dsts > 1 then Some (xs.dsts.(1), xs.dsts.(2)) else None
   in
   svd_of_facts ~gpu ~s:xs.dsts.(0) ?vectors xs.loads.(0)
+
+let eig_qr_fits ~gpu dtype ~n ~vectors =
+  match fmt_of_dtype dtype with
+  | None -> false
+  | Some f -> (
+      let c = { b = Plan.make ~gpu; f; lim = Atomic.get limits; gpu } in
+      match ms_size c ~nb:1 ~n ~vectors with
+      | s -> s.room > s.largest
+      | exception Decline -> false)
 
 let eig ~gpu (xs : O.t) =
   let x = xs.loads.(0) and w = xs.dsts.(0) in

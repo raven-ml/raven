@@ -506,7 +506,7 @@ struct sp_eig_words {
   device float *v;
   device uchar *ws;
   long n, vectors, from, to, itq, q, parts, per, passes, ms_sweeps, ms_shifts,
-      epoch, window, aeds, allow, win, aed, pos, row, step, first, count;
+      epoch, window, allow, win, aed, pos, row, step, first, count;
   device int *ends;
 };
 NX_FIELD(sp_eig_words, a, NX_SP_EIG_A);
@@ -526,7 +526,6 @@ NX_FIELD(sp_eig_words, ms_sweeps, NX_SP_EIG_MS_SWEEPS);
 NX_FIELD(sp_eig_words, ms_shifts, NX_SP_EIG_MS_SHIFTS);
 NX_FIELD(sp_eig_words, epoch, NX_SP_EIG_EPOCH);
 NX_FIELD(sp_eig_words, window, NX_SP_EIG_WINDOW);
-NX_FIELD(sp_eig_words, aeds, NX_SP_EIG_AEDS);
 NX_FIELD(sp_eig_words, allow, NX_SP_EIG_ALLOW);
 NX_FIELD(sp_eig_words, win, NX_SP_EIG_WIN);
 NX_FIELD(sp_eig_words, aed, NX_SP_EIG_AED);
@@ -948,8 +947,8 @@ NX_KERNEL(NX_SP_HALF) void sp_eig_clear_c64(SP_ARGS(sp_eig_words)) {
 
 #define SP_EIG_QR(T, sfx)                                                     \
   NX_KERNEL(NX_SP_HALF) void sp_eig_qr_##sfx(SP_ARGS(sp_eig_words)) {        \
-    const sp::ms_allowance al = {w.allow, w.win, w.aed, w.pos,               \
-                                 w.row, int(w.q), int(w.epoch), int(w.aeds)}; \
+    const sp::ms_allowance al = {w.allow, w.win, w.aed, w.pos,                \
+                                 w.row,   int(w.q), int(w.epoch)};            \
     sp::eig_qr<T>(SP_GRP, SP_UNITS, (threadgroup float *)lds, w.ws,           \
                   int(w.vectors), int(w.n), int(w.itq), int(w.q), al,         \
                   int(w.ms_sweeps), int(w.ms_shifts), int(w.window),          \
@@ -960,6 +959,16 @@ SP_EIG_QR(float, f32)
 SP_EIG_QR(sp::cf, c64)
 
 #undef SP_EIG_QR
+
+NX_KERNEL(NX_SP_HALF) void sp_eig_drain_f32(SP_ARGS(sp_eig_words)) {
+  sp::eig_drain<float>(SP_GRP, SP_UNITS, w.ws, int(w.n), int(w.vectors),
+                       ulong(w.per), w.first, w.count);
+}
+
+NX_KERNEL(NX_SP_HALF) void sp_eig_drain_c64(SP_ARGS(sp_eig_words)) {
+  sp::eig_drain<sp::cf>(SP_GRP, SP_UNITS, w.ws, int(w.n), int(w.vectors),
+                        ulong(w.per), w.first, w.count);
+}
 
 NX_KERNEL(NX_SP_HALF) void sp_eig_w_f32(SP_ARGS(sp_eig_words)) {
   sp::eig_w<float>(SP_GRP, SP_UNITS, w.w, w.ends, w.ws, int(w.n),

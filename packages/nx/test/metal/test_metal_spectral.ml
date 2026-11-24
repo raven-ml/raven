@@ -110,10 +110,11 @@ let ends =
   [|
     "its allowance";
     "its epoch's windows";
-    "its early deflations' cap";
+    "an early deflation";
     "a sweep's end";
     "its double-shift sweeps' cap";
     "the iteration's end";
+    "a full log";
   |]
 
 let eig_ends (b : Support.backend) (A.Any x) =
@@ -1292,7 +1293,7 @@ let cut_case =
      (m, (if e = 0 then None else Some e), allowance))
 
 (* An epoch of any length and any allowance give the library's bits: a launch
-   ends at its allowance, at its windows' and early deflations' caps and at a
+   ends at its allowance, at its windows' cap, after an early deflation and at a
    sweep's end, and no bit follows where. The named examples take epochs of 1, 2
    and the most windows on a dense matrix of order 96 and a cyclic one with
    noise of order 130, each allowance with the library's epoch, the least
@@ -1653,9 +1654,10 @@ let test_eig_baselines () =
    meets the 40 rows below the split, which the double-shift QR finishes,
    updating the rows above them in their columns, then the 100 rows above the
    split, which the multishift QR iterates on, updating the columns to their
-   right. With v, its results meet eig's relations, and at epochs of one window
-   and the least allowance they keep the bits of the library's limits, which are
-   a baseline. *)
+   right. With v, its results meet eig's relations, and at epochs of one window,
+   the least allowance and one double-shift sweep a launch they keep the bits of
+   the library's limits, which are a baseline; launches end at the small block's
+   sweeps and after the large one's early deflations, so both blocks ran. *)
 let test_eig_block_change () =
   let b = metal () in
   let n = 140 and split = 100 in
@@ -1680,12 +1682,20 @@ let test_eig_block_change () =
           let x = of_values dt [| n; n |] a in
           check_eig_on b dt ~n a;
           let want = results b (Eig true) x in
-          let got =
-            schur ~epoch:1 ~allowance:1e-9 (fun () -> results b (Eig true) x)
+          let msg = pp_dt dt ^ ", epochs of 1 and the least allowance" in
+          let got, counts =
+            limited ~steps:1 (fun () ->
+                schur ~epoch:1 ~allowance:1e-9 (fun () -> eig_ends b x))
           in
-          same_results
-            ~msg:(pp_dt dt ^ ", epochs of 1 and the least allowance")
-            want got;
+          (* Only a block of at most 75 rows runs double-shift sweeps, and only
+             a larger one early deflations. *)
+          greater
+            ~msg:(msg ^ ": launches ended at " ^ ends.(4))
+            int ~than:0 counts.(4);
+          greater
+            ~msg:(msg ^ ": launches ended after " ^ ends.(2))
+            int ~than:0 counts.(2);
+          same_results ~msg want got;
           Printf.printf "%s: w %s\n%s: v %s\n" (pp_dt dt)
             (digest want.(0))
             (pp_dt dt)
@@ -2369,14 +2379,15 @@ let test_eig_vector_plans () =
   expect (output ())
   @@ __POS_OF__
        {|
-    float32 800: 2010 launches, 10 substituting
-    float32 6000: 22606 launches, 296 substituting
-    complex64 400: 1219 launches, 4 substituting
-    complex64 4100: 24955 launches, 153 substituting
+    float32 800: 3579 launches, 10 substituting
+    float32 6000: 30344 launches, 296 substituting
+    complex64 400: 1985 launches, 4 substituting
+    complex64 4100: 22777 launches, 153 substituting
   |}
 
-(* eig plans below the orders the mli states and declines above them, within 3%,
-   for w alone and with v. *)
+(* eig's multishift QR fits a launch below the orders the mli states and not
+   above them, within 3%, for w alone and with v, by the planner's own rule:
+   planning near the orders would take minutes. *)
 let test_eig_frontier () =
   let check (name, dt, vectors, order) =
     let below = order * 97 / 100 and above = order * 103 / 100 in
@@ -2384,16 +2395,16 @@ let test_eig_frontier () =
       Printf.sprintf "%s of order %d%s" name n
         (if vectors then " with v" else "")
     in
-    let plans n = least (fun () -> Option.is_some (eig_plans ~vectors dt n)) in
-    equal ~msg:(msg below ^ " plans") bool true (plans below);
-    equal ~msg:(msg above ^ " plans") bool false (plans above)
+    let fits n = Nx_metal.Spectral.eig_qr_fits ~gpu:declared dt ~n ~vectors in
+    equal ~msg:(msg below ^ " fits") bool true (fits below);
+    equal ~msg:(msg above ^ " fits") bool false (fits above)
   in
   List.iter check
     [
-      ("float32", D.Any D.Float32, false, 10800);
-      ("complex64", D.Any D.Complex64, false, 5800);
-      ("float32", D.Any D.Float32, true, 9800);
-      ("complex64", D.Any D.Complex64, true, 5400);
+      ("float32", D.Any D.Float32, false, 167000);
+      ("complex64", D.Any D.Complex64, false, 42600);
+      ("float32", D.Any D.Float32, true, 111000);
+      ("complex64", D.Any D.Complex64, true, 28400);
     ]
 
 (* eig's last step, run alone on a workspace of two matrices of order 4 at
