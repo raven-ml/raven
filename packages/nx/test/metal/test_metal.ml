@@ -19002,16 +19002,21 @@ let law_k_window_bits w =
   cover "several windows" (List.exists (fun t -> word t K.simt_first > 0) sums);
   cover "chunks of k" (List.exists (fun t -> word t K.simt_length > 0) sums)
 
+(* The budget of the calls of 2^20 terms below: 1.04 ms, their prepass's least
+   unit, with a margin. *)
+let kwindowed_long = 1.25e-3
+
 (* Calls that a budget cuts into several windows, and into chunks of k: a group
    of 2^20 terms, 2^19 complex ones, in 64 ranges, whose threads take longer
-   than 1.25 ms, past its prepass's launches. *)
+   than [kwindowed_long], past its prepass's launches. *)
 let kwindowed_examples =
+  let long = kwindowed_long in
   [
     { kc = kbits_of K_f32 2 64 64 64 3; kallowed = 3e-5 };
     { kc = kbits_of K_int 2 64 64 64 3; kallowed = 3e-5 };
-    { kc = kbits_of ~kids:One K_f32 1 2 2 (1 lsl 20) 1; kallowed = 1.25e-3 };
-    { kc = kbits_of ~kids:One K_complex 1 1 2 (1 lsl 19) 1; kallowed = 1.25e-3 };
-    { kc = kbits_of ~kids:One K_int 1 2 2 (1 lsl 20) 1; kallowed = 1.25e-3 };
+    { kc = kbits_of ~kids:One K_f32 1 2 2 (1 lsl 20) 1; kallowed = long };
+    { kc = kbits_of ~kids:One K_complex 1 1 2 (1 lsl 19) 1; kallowed = long };
+    { kc = kbits_of ~kids:One K_int 1 2 2 (1 lsl 20) 1; kallowed = long };
   ]
 
 (* Contraction windows *)
