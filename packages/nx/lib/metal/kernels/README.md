@@ -79,15 +79,15 @@ builds as rig makes them, once a process, each process with a bundle
 identifier of its own, so Metal's cache serves none of them warm.
 Beside each time it prints a library kernel's GPU code from `metal-tt`,
 a guide only. A process's first build also starts Metal's compiler,
-which no row holds: 33-37 ms on an M1 Max, a cost a process pays once. The times are the CPU's: a figure is the machine's own on
-AC power with a 1-minute load under 4 and an idle GPU.
+which no row holds: 33-37 ms on an M1 Max, a cost a process pays once.
+The times are the CPU's: a figure is the machine's own on AC power with
+a 1-minute load under 4 and an idle GPU.
 
 Each timed build is a row of `cold.tsv`: its median, spread, code, its
 function's module hash, the machine, the load and the date. A row whose
 module hash is not its function's in the committed metallib is stale. A
 change re-times the builds it makes stale, `gen.py --sizes --stale`, by
-families and `--count N` so that each run fits a hold of the Metal
-lock.
+families and `--count N` so that each run fits the time given to it.
 
 The library's metallib is 9,816,432 bytes (copy 4,736, copy_8 to copy_64
 4,448 to 4,464 each, copy_run 4,544, copy_rows 8,320, copy_rows_wide
