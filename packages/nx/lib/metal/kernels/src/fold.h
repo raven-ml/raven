@@ -593,13 +593,12 @@ block_tree(bool w, reduction r, threadgroup uint *scratch, st x, uint s,
   return load_work(scratch + s * NX_LOOP_STATE);
 }
 
-/* Output [o]'s [m] states at [g], merged by the pairwise tree in place,
-   the group's threads merging a level's pairs side by side, then sent
-   out. Every thread of the group calls it; the states are read through
+/* An output's [m] states at [g], merged by the pairwise tree in place,
+   the group's threads merging a level's pairs side by side: the merged
+   state. Every thread of the group calls it; the states are read through
    coherent pointers, after the ticket or the launch that wrote them. */
-static inline void put_parts(thread const loop &c, reduction r,
-                             coherent(device) device uint *g, u64 o, u64 m,
-                             u64 n) {
+static inline st parts_tree(thread const loop &c, reduction r,
+                            coherent(device) device uint *g, u64 m) {
   for (u64 step = 1; step < m; step *= 2) {
     for (u64 k = 2 * step * c.me; k + step < m; k += 2 * step * TB)
       store_work(g + k * NX_LOOP_STATE,
@@ -607,7 +606,15 @@ static inline void put_parts(thread const loop &c, reduction r,
                        load_work(g + (k + step) * NX_LOOP_STATE)));
     threadgroup_barrier(mem_flags::mem_device);
   }
-  if (c.me == 0) finish(c, r.rk, r.ct, r.fin, r.carrier, o, n, load_work(g));
+  return load_work(g);
+}
+
+/* Output [o]'s [m] states at [g], of [n] terms, merged and sent out. */
+static inline void put_parts(thread const loop &c, reduction r,
+                             coherent(device) device uint *g, u64 o, u64 m,
+                             u64 n) {
+  const st x = parts_tree(c, r, g, m);
+  if (c.me == 0) finish(c, r.rk, r.ct, r.fin, r.carrier, o, n, x);
 }
 
 /* Carries */

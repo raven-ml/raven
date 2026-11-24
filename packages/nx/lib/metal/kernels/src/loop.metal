@@ -717,45 +717,43 @@ static inline void reduce_mode(thread const loop &c, threadgroup uint *scratch,
           : direct    ? direct_lane_tree(r, state, span, l)
                       : lane_tree(c.V == 4, r, state, span, l);
 
-  /* An output of one block: its state, in its first lane. */
-  if (g == 1) {
-    if (l != 0 || u >= units) return;
-    if (once) put_centered(c, r.fin, r.carrier, o, len, state, cc);
-    else finish(c, r.rk, r.ct, r.fin, r.carrier, o, len, state);
-    return;
+  /* The output's state, and whether this thread puts it: an output of
+     one block's, in its first lane; else a unit's, in its first slot,
+     after the group's blocks by the pairwise tree, put where the output
+     has one group; else a part in the workspace, and the group that
+     takes the output's ticket last merges its parts and puts them.
+     Several groups an output hold one unit, of 16 blocks. The kernel
+     puts from one site, so that it holds one copy of finish. */
+  st out = state;
+  bool put = l == 0 && u < units;
+  if (g > 1) {
+    /* The scratch lies over the planes: every thread's runs end before
+       a state goes in. */
+    out = F::centered ? direct_blocks<float>(r.rk, scratch, state, s, j, l, g,
+                                             count)
+          : direct ? direct_block_tree(r, scratch, state, s, j, l, g, count)
+                   : block_tree(c.V == 4, r, scratch, state, s, j, l, g, count);
+    put = put && j == 0;
   }
-
-  /* The group's blocks by the pairwise tree. The scratch lies over the
-     planes: every thread's runs end before a state goes in. */
-  const st mine =
-      F::centered ? direct_blocks<float>(r.rk, scratch, state, s, j, l, g,
-                                         count)
-      : direct    ? direct_block_tree(r, scratch, state, s, j, l, g, count)
-                  : block_tree(c.V == 4, r, scratch, state, s, j, l, g, count);
-
-  /* A unit's state, in its first slot: out where the output has one
-     group; else a part in the workspace, and the group that takes the
-     output's ticket last merges its parts. Several groups an output hold
-     one unit, of 16 blocks. */
-  const bool first = l == 0 && j == 0 && u < units;
-  if (m == 1) {
-    if (!first) return;
-    if (once) put_centered(c, r.fin, r.carrier, o, len, mine, cc);
-    else finish(c, r.rk, r.ct, r.fin, r.carrier, o, len, mine);
-    return;
+  if (g > 1 && m > 1) {
+    /* Written through a coherent pointer, so that the fence before the
+       ticket makes the part visible to the group that merges it. */
+    coherent(device) device uint *parts =
+        (coherent(device) device uint *)work_at(c, NX_LOOP_PARTIALS, o * m);
+    if (put) store_work(parts + q * NX_LOOP_STATE, out);
+    if (apart || u >= units) return;
+    device atomic_uint *tickets =
+        (device atomic_uint *)buffer_at(c, int(hd(c, NX_LOOP_TICKETS)));
+    const u64 o0 = hd(c, NX_LOOP_FIRST) / m;
+    if (!nx_last(tickets + (o - o0), uint(m), c.me,
+                 scratch + 16 * NX_LOOP_STATE))
+      return;
+    out = parts_tree(c, r, parts, m);
+    put = c.me == 0;
   }
-  /* Written through a coherent pointer, so that the fence before the
-     ticket makes the part visible to the group that merges it. */
-  coherent(device) device uint *parts =
-      (coherent(device) device uint *)work_at(c, NX_LOOP_PARTIALS, o * m);
-  if (first) store_work(parts + q * NX_LOOP_STATE, mine);
-  if (apart || u >= units) return;
-  device atomic_uint *tickets =
-      (device atomic_uint *)buffer_at(c, int(hd(c, NX_LOOP_TICKETS)));
-  const u64 o0 = hd(c, NX_LOOP_FIRST) / m;
-  if (!nx_last(tickets + (o - o0), uint(m), c.me, scratch + 16 * NX_LOOP_STATE))
-    return;
-  put_parts(c, r, parts, o, m, len);
+  if (!put) return;
+  if (once) put_centered(c, r.fin, r.carrier, o, len, out, cc);
+  else finish(c, r.rk, r.ct, r.fin, r.carrier, o, len, out);
 }
 
 /* Outputs from NX_LOOP_FIRST, a group each: its NX_LOOP_GROUPS parts

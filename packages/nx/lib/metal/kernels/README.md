@@ -78,7 +78,7 @@ none of them warm. Beside each time it prints the kernel's GPU code
 from `metal-tt`, a guide only. The times are the CPU's: run it on an
 otherwise idle machine.
 
-The library's metallib is 9,715,354 bytes (copy 4,736, copy_8 to copy_64
+The library's metallib is 9,770,048 bytes (copy 4,736, copy_8 to copy_64
 4,448 to 4,464 each, copy_run 4,544, copy_rows 8,320, copy_rows_wide
 8,192, copy_step_8 to copy_step_64 7,136 to 7,200 each, zero 3,552,
 widen 9,728; the casts' 50 kernels 7,536 to 18,464 each, a byte source
