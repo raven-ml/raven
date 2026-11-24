@@ -71,12 +71,22 @@ does not cover, from the dependencies `metal -MD` reports.
 
 `gen.py --sizes` bounds a first call: it times each kernel's cold
 pipeline build on an M1 Max, at each value of its function constants,
-and fails past 1.03 s. `cold.m`, a program `gen.py` compiles with
-`xcrun clang`, makes the builds as rig makes them, once a process, each
-process with a bundle identifier of its own, so Metal's cache serves
-none of them warm. Beside each time it prints the kernel's GPU code
-from `metal-tt`, a guide only. The times are the CPU's: run it on an
-otherwise idle machine.
+and fails past 1.03 s. A specialised step's values are the keys a plan
+may launch: `fft_keys.exe` prints them from the planner into
+`fft_keys.txt`, which runtest checks and `dune promote` updates.
+`cold.m`, a program `gen.py` compiles with `xcrun clang`, makes the
+builds as rig makes them, once a process, each process with a bundle
+identifier of its own, so Metal's cache serves none of them warm.
+Beside each time it prints a library kernel's GPU code from `metal-tt`,
+a guide only. The times are the CPU's: a figure is the machine's own on
+AC power with a 1-minute load under 4 and an idle GPU.
+
+Each timed build is a row of `cold.tsv`: its median, spread, code, its
+function's module hash, the machine, the load and the date. A row whose
+module hash is not its function's in the committed metallib is stale. A
+change re-times the builds it makes stale, `gen.py --sizes --stale`, by
+families and `--count N` so that each run fits a hold of the Metal
+lock.
 
 The library's metallib is 9,816,432 bytes (copy 4,736, copy_8 to copy_64
 4,448 to 4,464 each, copy_run 4,544, copy_rows 8,320, copy_rows_wide

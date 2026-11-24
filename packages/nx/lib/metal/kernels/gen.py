@@ -5,7 +5,8 @@
 harness to their metallibs, and write kernels.ml, src/kernels.h as the
 host plans with it.
 
-    uv run packages/nx/lib/metal/kernels/gen.py [--check | --sizes [NAME...]]
+    uv run packages/nx/lib/metal/kernels/gen.py
+        [--check | --sizes [--stale] [--count N] [NAME...]]
 
 The toolchain is Xcode's Metal toolchain, through xcrun, at the version
 VERSION pins: the script refuses another metal or metallib, since another
@@ -55,26 +56,42 @@ writes nothing, and fails if any differs from the committed file.
 --sizes times each kernel's cold pipeline build on an M1 Max, the GPU
 the bound is stated at, and fails if a build takes more than
 MOST_COLD_MS. A program of its own, cold.m, which xcrun's clang compiles,
-builds each kernel of the committed library as rig does at a call's
-first launch, once for each value of its function constants, which are
-bools. Each of COLD_ROUNDS runs, the second in reverse order of kernels
-and of each kernel's values, is a fresh process with a bundle identifier
-no run used before, so Metal's cache for it starts empty and serves no
-build warm; the run deletes it after.
-A run's first build, of the library's stamp, starts Metal's compiler and
-is not timed. It prints each build's median, the runs' spread and its
-bytes of applegpu_g13s code from the toolchain's metal-tt, a guide: on
-an M1 Max a cold build took 5-11 ms a KiB, by the code. Then it prints
-each family's sums, and writes nothing. NAMEs choose kernels or
-families. The times are the CPU's, so the machine must be otherwise
-idle, and --sizes takes a little more than COLD_ROUNDS times the sum of
-the builds it prints. fft_steps.metallib's kernels are not timed: their
-constants are a plan's points and radices, which only the host lists.
+builds each kernel of the committed metallibs as rig does at a call's
+first launch: a library kernel once for each value of its function
+constants, which are bools, and a specialised step once for each key a
+plan may launch, of fft_keys.txt, which fft_keys.exe prints from the
+planner and runtest checks. Each of COLD_ROUNDS runs, the second in
+reverse order of builds and of each kernel's values, is a fresh process
+for each metallib, with a bundle identifier no run used before, so
+Metal's cache for it starts empty and serves no build warm; the run
+deletes it after. A process's first build, of its metallib's stamp,
+starts Metal's compiler, and is timed apart. It prints each build's
+median, the runs' spread and a library kernel's bytes of applegpu_g13s
+code from the toolchain's metal-tt, a guide: on an M1 Max a cold build
+took 5-11 ms a KiB, by the code. Then it prints each family's sums.
+NAMEs choose kernels or families; --stale chooses, among them, the
+builds whose rows of the record are missing or stale, and --count N the
+first N, so that a run fits a hold.
+
+--sizes writes the builds it times to the record, cold.tsv, in place of
+their rows: a row a build, with its values, median, spread, code, its
+function's module hash, the machine, the 1-minute load when the run
+began, and the date. A row whose module hash is not its function's in
+the committed metallib is stale. The record drops a kernel no metallib
+holds and a key fft_keys.txt no longer lists, and it is written whether
+or not the builds pass, so that it shows the builds past the bound. The
+times are the CPU's: a figure is the machine's own on AC power with a
+1-minute load under 4 and an idle GPU, and another load can only slow
+a build, so a row past the bound under load shows nothing until it is
+timed idle. --sizes takes a little more than COLD_ROUNDS times the sum
+of the builds it prints.
 """
 
 import argparse
+import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -385,7 +402,9 @@ def check(path, lib, irs, rows, stamp):
 # GPUs nx.metal computes on, at whose rates the bound is stated. A call's
 # first launch waits at most 1.5 s for its pipelines. Kernels that build
 # at once share the CPU, which slows each build up to 1.45 times, so a
-# kernel's build alone may take at most 1.5 / 1.45 s, MOST_COLD_MS.
+# kernel's build alone may take at most 1.5 / 1.45 s, MOST_COLD_MS. A
+# process's first build also starts Metal's compiler, which no row
+# holds: --sizes prints its time apart, a cost a process pays once.
 COLD_GPU = "Apple M1 Max"
 MOST_COLD_MS = 1030
 COLD_ROUNDS = 3
@@ -402,6 +421,19 @@ COLD_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 </dict>
 </plist>
 """
+
+# The record of cold builds: a row a build, which --sizes writes.
+COLD_RECORD = "lib/metal/kernels/cold.tsv"
+COLD_COLUMNS = ["kernel", "values", "ms", "spread", "kib", "module",
+                "machine", "load", "date"]
+# A row's module hash is the first MODULE_DIGITS digits of its function's.
+MODULE_DIGITS = 16
+# --sizes prints the slowest SIZES_SHOWN builds; the record holds them all.
+SIZES_SHOWN = 60
+# The specialised steps' keys a plan may launch, as fft_keys.exe prints
+# them and runtest checks: a line each, a kernel's function, then its
+# constants' values by index.
+FFT_KEYS = "lib/metal/kernels/fft_keys.txt"
 
 # The code Metal compiles for an M1 Max's GPU, by the toolchain's metal-tt
 # offline, which --sizes prints as a guide beside each build's time.
@@ -482,11 +514,12 @@ def user_cache():
 
 def cold_round(source, directory, lib, warm, names, down):
     """One run of the timer cold.m, [source], over [names] of the metallib
-    at [lib], after an untimed build of [warm]: each build's ms, by (name,
-    values). Each kernel's values go from the last down if [down]. The
-    timer is linked with a bundle identifier of its own, so Metal's cache
-    for it starts empty and holds no build that could serve one warm; the
-    cache is deleted after."""
+    at [lib], after a build of [warm]: that build's ms, which starts
+    Metal's compiler, and each other build's, by (name, values). Each
+    kernel's values go from the last down if [down]. The timer is linked
+    with a bundle identifier of its own, so Metal's cache for it starts
+    empty and holds no build that could serve one warm; the cache is
+    deleted after."""
     d = Path(directory)
     bundle = f"org.raven.nx-metal-cold.{uuid.uuid4().hex}"
     cache = user_cache() / bundle
@@ -508,7 +541,71 @@ def cold_round(source, directory, lib, warm, names, down):
     if lines[0][1] != COLD_GPU:
         sys.exit(f"the GPU is {lines[0][1]!r}, not {COLD_GPU!r}, at whose "
                  "rates the bound is stated")
-    return {(n, v): float(ms) for ms, n, v in lines[1:]}
+    return float(lines[1][1]), {(n, v): float(ms) for ms, n, v in lines[2:]}
+
+
+def machine():
+    """The Mac and its system, as a row of the record names them."""
+    model = run(["sysctl", "-n", "hw.model"]).strip()
+    version = run(["sw_vers", "-productVersion"]).strip()
+    build = run(["sw_vers", "-buildVersion"]).strip()
+    return f"{model} macOS {version} ({build})"
+
+
+def read_record():
+    """The record's rows, each a dict of COLD_COLUMNS, by (kernel,
+    values); none if it does not exist."""
+    path = nx / COLD_RECORD
+    if not path.exists():
+        return {}
+    lines = path.read_text().splitlines()
+    if not lines or lines[0].split("\t") != COLD_COLUMNS:
+        sys.exit(f"{path}: its header is not {' '.join(COLD_COLUMNS)}")
+    rows = {}
+    for line in lines[1:]:
+        fields = line.split("\t")
+        if len(fields) != len(COLD_COLUMNS):
+            sys.exit(f"{path}: a row of {len(fields)} fields: {line!r}")
+        row = dict(zip(COLD_COLUMNS, fields))
+        rows[(row["kernel"], row["values"])] = row
+    return rows
+
+
+def write_record(rows):
+    """Writes [rows], by (kernel, values), to the record, in that order."""
+    out = ["\t".join(COLD_COLUMNS)]
+    out += ["\t".join(rows[k][c] for c in COLD_COLUMNS) for k in sorted(rows)]
+    (nx / COLD_RECORD).write_text("\n".join(out) + "\n")
+
+
+def fft_keys():
+    """Each key of FFT_KEYS, in its order: its kernel and its values as
+    cold.m prints them, "0=4096,1=256,..."."""
+    out = []
+    for line in (nx / FFT_KEYS).read_text().splitlines():
+        name, *values = line.split(" ")
+        out.append((name, ",".join(f"{i}={v}" for i, v in enumerate(values))))
+    return out
+
+
+def stale_builds(builds, record, modules):
+    """The builds of [builds] whose rows of [record] are missing or stale
+    against [modules], each function's module hash by name: a kernel's
+    whose values cold.m enumerates, [(name, None)], where its rows' module
+    is not its function's; a key's, [(name, values)], where it has no row
+    or one of another module."""
+    held = {}
+    for (n, _), row in record.items():
+        held.setdefault(n, set()).add(row["module"])
+
+    def fresh(n, v):
+        h = modules[n][:MODULE_DIGITS]
+        if v is None:
+            return held.get(n) == {h}
+        row = record.get((n, v))
+        return row is not None and row["module"] == h
+
+    return [(n, v) for n, v in builds if not fresh(n, v)]
 
 
 def values_of(text):
@@ -518,64 +615,124 @@ def values_of(text):
     return tuple(tuple(map(int, p.split("="))) for p in text.split(","))
 
 
-def sizes(families, chosen):
-    """Prints, for each build of each kernel of the committed library that
-    [chosen] names, by its name or its family's (every kernel if [chosen]
-    is empty), its median cold build over COLD_ROUNDS runs, their spread,
-    and its code, the slowest first, then each family's sums; fails if a
-    median passes MOST_COLD_MS. [families] holds each kernel's family
-    name, by name."""
+def sizes(families, chosen, stale, count):
+    """Prints, for each build that [chosen] names, by its kernel's name or
+    its family's (every build if [chosen] is empty), and, if [stale], whose
+    rows of the record are missing or stale, the first [count] of them if
+    it is not None, its median cold build over COLD_ROUNDS runs, their
+    spread, and its code, the slowest first, then each family's sums;
+    writes those builds' rows of the record; fails if a median passes
+    MOST_COLD_MS. A build is a library kernel's, at each value of its
+    constants, or a specialised step's key of FFT_KEYS. [families] holds
+    each kernel's family name, by name."""
     unknown = [c for c in chosen
                if c not in families and c not in families.values()]
     if unknown:
         sys.exit(f"no kernel or family named {' '.join(unknown)}")
-    names = [n for n in sorted(families)
-             if not chosen or n in chosen or families[n] in chosen]
-    path = METALLIBS[0][0]
-    lib = (nx / path).read_bytes()
-    warm = next(n for n in functions(lib) if n.startswith("nx_metal_sources_"))
+    steps = {n for n, f in families.items() if f == STEPS_FAMILY}
+    keys = fft_keys()
+    strays = sorted({n for n, _ in keys} - steps)
+    if strays:
+        sys.exit(f"{FFT_KEYS}: keys of {' '.join(strays)}, no step's kernel")
+    paths = {holds: path for path, _, _, holds in METALLIBS
+             if holds in (LIBRARY, STEPS)}
+    libs = {holds: (nx / path).read_bytes() for holds, path in paths.items()}
+    modules = {}
+    for lib in libs.values():
+        modules.update(hashes(lib))
+    missing = sorted(set(families) - set(modules))
+    if missing:
+        sys.exit(f"no module hash for {' '.join(missing)}")
+    listed = set(keys)
+    record = {k: row for k, row in read_record().items()
+              if k[0] in families and (k[0] not in steps or k in listed)}
+    every = [(n, None) for n in sorted(families) if n not in steps] + keys
+    builds = [(n, v) for n, v in every
+              if not chosen or n in chosen or families[n] in chosen]
+    if stale:
+        builds = stale_builds(builds, record, modules)
+    if count is not None:
+        builds = builds[:count]
+    load = os.getloadavg()[0]
+    host = machine()
+    date = datetime.datetime.now(datetime.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%MZ")
     start = time.monotonic()
     times = {}
+    starts = []
     with tempfile.TemporaryDirectory() as directory:
         d = Path(directory)
-        (d / "in.metallib").write_bytes(lib)
-        for i in range(COLD_ROUNDS):
-            down = i % 2 == 1
-            order = names[::-1] if down else names
-            for key, ms in cold_round(COLD_SOURCE, d, d / "in.metallib", warm,
-                                      order, down).items():
-                times.setdefault(key, []).append(ms)
+        for holds in (LIBRARY, STEPS):
+            args = [n if v is None else f"{n}:{v}" for n, v in builds
+                    if (n in steps) == (holds == STEPS)]
+            if not args:
+                continue
+            lib = d / f"{holds}.metallib"
+            lib.write_bytes(libs[holds])
+            warm = next(n for n in functions(libs[holds])
+                        if n.startswith("nx_metal_sources_"))
+            for i in range(COLD_ROUNDS):
+                down = i % 2 == 1
+                order = args[::-1] if down else args
+                begun, builds_ms = cold_round(COLD_SOURCE, d, lib, warm,
+                                              order, down)
+                starts.append(begun)
+                for key, ms in builds_ms.items():
+                    times.setdefault(key, []).append(ms)
     timed = time.monotonic() - start
+    library = libs[LIBRARY]
     plain = [n for (n, v) in times if v == "-"]
-    code = code_sizes(lib, plain)
+    code = {(n, "-"): kib for n, kib in code_sizes(library, plain).items()}
     for n, v in times:
-        if v != "-":
-            code[(n, v)] = specialised_size(lib, n, values_of(v))
-    builds = []
+        if v != "-" and n not in steps:
+            code[(n, v)] = specialised_size(library, n, values_of(v))
+    out = []
     for (n, v), ms in times.items():
         ms = sorted(ms)
         median = ms[len(ms) // 2]
-        kib = code[n if v == "-" else (n, v)] / 1024
-        builds.append((median, (ms[-1] - ms[0]) / median, kib, n, v))
-    builds.sort(key=lambda b: -b[0])
-    print(f"{path} on an {COLD_GPU}: cold builds, median of {COLD_ROUNDS}, "
-          f"and {SIZES_ARCH} code")
-    print(f"  {'kernel':<36} {'family':<28} {'values':<8} {'ms':>7} "
-          f"{'spread':>6} {'KiB':>7}")
-    for median, spread, kib, n, v in builds:
-        print(f"  {n:<36} {families[n]:<28} {v:<8} {median:>7.1f} "
-              f"{spread:>6.1%} {kib:>7.1f}")
+        kib = code[(n, v)] / 1024 if (n, v) in code else None
+        out.append((median, (ms[-1] - ms[0]) / median, kib, n, v))
+    out.sort(key=lambda b: -b[0])
+    whole = {n for n, v in builds if v is None}
+    record = {k: row for k, row in record.items() if k[0] not in whole}
+    for median, spread, kib, n, v in out:
+        record[(n, v)] = dict(zip(COLD_COLUMNS, [
+            n, v, f"{median:.1f}", f"{spread:.3f}",
+            "-" if kib is None else f"{kib:.1f}",
+            modules[n][:MODULE_DIGITS], host, f"{load:.2f}", date]))
+    write_record(record)
+    print(f"cold builds on an {COLD_GPU}, median of {COLD_ROUNDS}, and "
+          f"{SIZES_ARCH} code (none for a step's key)")
+    print(f"  {'kernel':<36} {'family':<28} {'ms':>7} {'spread':>6} "
+          f"{'KiB':>7}  values")
+    for median, spread, kib, n, v in out[:SIZES_SHOWN]:
+        k = "-" if kib is None else f"{kib:.1f}"
+        print(f"  {n:<36} {families[n]:<28} {median:>7.1f} {spread:>6.1%} "
+              f"{k:>7}  {v}")
+    if len(out) > SIZES_SHOWN:
+        print(f"  ... {len(out) - SIZES_SHOWN} faster builds in "
+              f"{COLD_RECORD}")
     sums = {}
-    for median, _, kib, n, _ in builds:
-        count, ms, k = sums.get(families[n], (0, 0, 0))
-        sums[families[n]] = (count + 1, ms + median, k + kib)
+    for median, _, kib, n, _ in out:
+        c, ms, k = sums.get(families[n], (0, 0, 0))
+        sums[families[n]] = (c + 1, ms + median, k + (kib or 0))
     print(f"  {'family':<36} {'builds':>7} {'s':>7} {'KiB':>7}")
     for f in sorted(sums, key=lambda f: -sums[f][1]):
-        count, ms, kib = sums[f]
-        print(f"  {f:<36} {count:>7} {ms / 1000:>7.2f} {kib:>7.1f}")
-    print(f"  {len(builds)} builds timed in {timed:.0f} s")
+        c, ms, kib = sums[f]
+        print(f"  {f:<36} {c:>7} {ms / 1000:>7.2f} {kib:>7.1f}")
+    print(f"  {len(out)} builds timed in {timed:.0f} s at load {load:.2f}, "
+          f"written to {COLD_RECORD}")
+    if starts:
+        print(f"  a process's first build, which starts Metal's compiler: "
+              f"{min(starts):.1f} to {max(starts):.1f} ms over "
+              f"{len(starts)} processes")
+    left = stale_builds(every, record, modules)
+    if left:
+        print(f"  the record lacks or holds stale rows of {len(left)} "
+              "kernels and keys, of "
+              + " ".join(sorted({families[n] for n, _ in left})))
     over = [f"{n}" + ("" if v == "-" else f"[{v}]")
-            for median, _, _, n, v in builds if median > MOST_COLD_MS]
+            for median, _, _, n, v in out if median > MOST_COLD_MS]
     if over:
         sys.exit(f"{len(over)} builds take more than {MOST_COLD_MS} ms cold "
                  f"on an {COLD_GPU}: {' '.join(over)}")
@@ -776,7 +933,7 @@ def kernels_ml():
     steps = value[STEPS_FAMILY]
     family_name = {value[n]: n for n in names if n.startswith("NX_FAMILY_")}
     families = {name: family_name[family]
-                for name, (family, _, _) in facts.items() if family != steps}
+                for name, (family, _, _) in facts.items()}
     return text, {holds: {name: (threads, words)
                           for name, (family, threads, words) in facts.items()
                           if (family == steps) == (holds == STEPS)}
@@ -792,17 +949,26 @@ def main():
     modes.add_argument("--sizes", action="store_true",
                        help="time each kernel's cold build on an "
                        f"{COLD_GPU}, print its GPU code beside it, and fail "
-                       f"past {MOST_COLD_MS} ms; write nothing")
+                       f"past {MOST_COLD_MS} ms; write their rows of "
+                       f"{COLD_RECORD}")
+    parser.add_argument("--stale", action="store_true",
+                        help="with --sizes, time only the builds whose rows "
+                        "of the record are missing or stale")
+    parser.add_argument("--count", type=int, metavar="N",
+                        help="with --sizes, time only the first N builds")
     parser.add_argument("names", nargs="*", metavar="NAME",
                         help="with --sizes, the kernels or families to time "
                         "(default: every kernel)")
     args = parser.parse_args()
-    if args.names and not args.sizes:
-        parser.error("a NAME goes with --sizes")
+    if not args.sizes and (args.names or args.stale
+                           or args.count is not None):
+        parser.error("a NAME, --stale or --count goes with --sizes")
+    if args.count is not None and args.count < 1:
+        parser.error("--count takes a positive N")
     pinned()
     text, rows, families = kernels_ml()
     if args.sizes:
-        sizes(families, args.names)
+        sizes(families, args.names, args.stale, args.count)
         return
     built = {KERNELS_ML: text.encode()}
     for path, units, sources, holds in METALLIBS:
