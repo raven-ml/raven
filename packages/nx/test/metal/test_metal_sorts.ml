@@ -1355,13 +1355,13 @@ let law_overlaps o =
         meet (reach (A.layout x) bits) (reach (A.layout values) bits)
     | Over _ -> meet (reach (A.layout x) bits) (reach (A.layout positions) 64)
   in
-  (* Over one buffer, of one dtype and layout, as the door sees it. *)
+  (* Over one buffer, of one width and layout, as the door sees it: x of float64
+     is identical to positions at its bytes. *)
   let identical =
     match o.place with
     | Same | Positions -> true
     | Apart _ | Beside _ | Shifted _ -> L.equal (A.layout x) (A.layout values)
-    | Over _ ->
-        o.o_dt = D.Any D.Int64 && L.equal (A.layout x) (A.layout positions)
+    | Over _ -> bits = 64 && L.equal (A.layout x) (A.layout positions)
   in
   let xh = Support.host x in
   let axis = if o.count = 1 then 0 else 1 in
