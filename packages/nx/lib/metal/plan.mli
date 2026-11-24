@@ -117,14 +117,20 @@ val most_refs : int
 
 type cost = {
   bytes : int;
-      (** The launch's device-memory traffic, read and written: a whole {!line}
-          for each access whose line no neighbouring thread shares. *)
+      (** The device-memory traffic of the launch's groups, read and written, as
+          their count times a group's, the last counted as a full one: a whole
+          {!line} for each access whose line no neighbouring thread shares. *)
+  lone : int;
+      (** The traffic one group moves past its share of [bytes], which the core
+          that runs it takes whole: the lines at a launch's two ends, a table
+          its groups read once from memory, a combining group's reads of the
+          others' results. *)
   ops : int;
-      (** The launch's work, of all its threads together, in [float32]
-          operations: one a lane and a cycle. A family weighs its other
-          operations, a 64-bit division or a barrier, by the cycles it measured
-          them to take, and counts a thread that has no work in a group that has
-          some as working, since it holds its lane. *)
+      (** The work of the launch's groups, as their count times a group's, in
+          [float32] operations: one a lane and a cycle. A family weighs its
+          other operations, a 64-bit division or a barrier, by the cycles it
+          measured them to take, and counts a thread that has no work in a group
+          that has some as working, since it holds its lane. *)
   chain : int;
       (** The longest sequence of dependent steps one group runs, which no other
           group shortens, in {e links}: a dependent [float32] operation is a
@@ -229,15 +235,19 @@ val seconds :
     [g] groups of [threads] threads, the product of [groups], of which a core
     holds [resident] at once (defaults to [1]), and cost [c]: {!dispatch}, plus
     [c.chain] at {!lane_rate} for each wave of [resident * cores] groups, plus
-    the time of [c.bytes] and [c.ops]:
-    - for [g < cores], [c.bytes] at {!bandwidth} and [c.ops] over the lanes its
-      groups fill, [threads] up to {!lanes} a group, at {!op_rate};
-    - otherwise that of the [q = ceil (g / cores)] groups a core runs, each of
-      [1/g] of [c]: their bytes at {!core_share} and their ops over the lanes
-      [min q resident] groups of [threads] fill, up to {!lanes}, at {!op_rate}.
+    the time of [c.bytes], [c.lone] and [c.ops]:
+    - for [g < cores], [c.bytes + c.lone] at {!bandwidth} and [c.ops] over the
+      lanes its groups fill, [threads] up to {!lanes} a group, at {!op_rate};
+    - otherwise that of the core that runs [q = ceil (g / cores)] groups, each
+      of [1/g] of [c.bytes] and [c.ops], and [c.lone]: their bytes and [c.lone]
+      at {!core_share}, and their ops over the lanes [min q resident] groups of
+      [threads] fill, up to {!lanes}, at {!op_rate}.
 
-    At a fixed cost a group, a launch of more groups takes no less time, and one
-    of [k * cores + 1] to [(k + 1) * cores] groups the same. *)
+    At a group's cost and [c.lone] that do not fall as [g] grows, a launch of
+    more groups takes no less time, and for [k >= 1] one of [k * cores + 1] to
+    [(k + 1) * cores] groups the same. So a [fits] that bounds [seconds] at the
+    groups of each count holds of every count below one it holds of, as {!most}
+    needs. *)
 
 val estimate :
   bandwidth:float ->
@@ -277,8 +287,9 @@ val resident : granted:(Kernels.t -> int) -> Kernels.t -> shared:int -> int
 
 val most : fits:(int -> bool) -> int -> int option
 (** [most ~fits groups] is the most groups up to [groups] that [fits], by
-    bisection, for a [fits] that holds of every count below one it holds of. It
-    is [None] if [fits 1] does not hold. *)
+    bisection, for a [fits] that holds of every count below one it holds of, as
+    one that bounds {!seconds} over a {!cost} stated as it says does. It is
+    [None] if [fits 1] does not hold. *)
 
 (** {1:calls Calls} *)
 
@@ -453,10 +464,10 @@ val unroll : run array -> launch array
 (** [unroll rs] is the launches of [rs] in the order they run, each run's
     [times] times. *)
 
-val zero : builder -> slot:int -> at:int -> int -> unit
+val zero : builder -> slot:int -> at:int -> int -> float
 (** [zero b ~slot ~at n] adds the launches that zero [n] bytes of the slot
     [slot] from byte [at], a 32-bit word a thread, each within {!allowed}[ ()],
-    to [b], after its other launches.
+    to [b], after its other launches, and is their {!seconds} together.
 
     Raises [Invalid_argument] if [at] or [n] is negative or not a multiple of 4.
 *)

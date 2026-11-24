@@ -344,8 +344,8 @@ let units c k ~total ~shared ~cost ~words ~refs =
 (* Zeroes [bytes] of the workspace from [p]. *)
 let zero c p bytes =
   if bytes > 0 then begin
-    c.seconds <- c.seconds +. (float (bytes + (2 * line)) /. Plan.bandwidth);
-    Plan.zero c.b ~slot:p.slot ~at:p.at (4 * ceil_div bytes 4)
+    c.seconds <-
+      c.seconds +. Plan.zero c.b ~slot:p.slot ~at:p.at (4 * ceil_div bytes 4)
   end
 
 (* Sorts *)
@@ -513,7 +513,7 @@ let block ?select c t ks =
   let phases = t.f.width / 4 in
   let eb = ebytes t.f in
   let cost m =
-    let slices = Int.min (per * m) t.count in
+    let slices = per * m in
     let reads =
       match select with
       | None -> slices * x_lines t t.n
@@ -522,6 +522,7 @@ let block ?select c t ks =
     let n = match select with None -> t.n | Some _ -> t.keep in
     {
       Plan.bytes = (reads + (slices * out_lines t n)) * line;
+      lone = 0;
       ops =
         m * cap * (w_load + (passes * (w_block_rank + (phases * w_block_move))));
       chain = (2 * Plan.read_links) + (passes * rank_links);
@@ -555,7 +556,7 @@ let select c ws t ks =
   let chunk = Int.min t.n K.sort_chunk in
   let tickets = Plan.tickets_slot b in
   let bins = 256 * if t.wide then 8 else 4 in
-  let launch k ~pass ~shared ~ops ~bytes ~chain refs =
+  let launch k ~pass ~shared ~ops ~bytes ~lone ~chain refs =
     let w = words k t ~extra:0 in
     set w K.sort_hist sel.at;
     set w K.sort_cand cand.at;
@@ -564,7 +565,7 @@ let select c ws t ks =
     set w K.sort_units chunks;
     set w K.sort_units_div (Plan.divisor chunks);
     set w K.sort_pbytes pb;
-    let cost m = { Plan.bytes = m * bytes; ops = m * ops; chain } in
+    let cost m = { Plan.bytes = m * bytes; lone; ops = m * ops; chain } in
     units c k ~total:(t.count * chunks) ~shared ~cost
       ~words:(fun ~first ~stop ->
         let w = ranged w ~first ~stop in
@@ -577,6 +578,7 @@ let select c ws t ks =
   for r = 0 to t.f.kbytes + pb - 1 do
     launch ks.round ~pass:r ~shared:round_shared ~ops:(K.sort_chunk * w_round)
       ~bytes:(reads + bins)
+      ~lone:(bins + (2 * line))
       ~chain:(Plan.read_links + combine_links)
       [
         write K.sort_hist sel;
@@ -585,7 +587,7 @@ let select c ws t ks =
   done;
   launch ks.gather ~pass:0 ~shared:gather_shared ~ops:(K.sort_chunk * w_gather)
     ~bytes:(reads + (run_lines (cap * (eb + 8)) * line))
-    ~chain:Plan.read_links
+    ~lone:0 ~chain:Plan.read_links
     [
       write K.sort_hist sel; write K.sort_cand cand; write K.sort_cand_p cand_p;
     ];
@@ -660,6 +662,7 @@ let radix c ws t ks ~reuse =
   let hcost m =
     {
       Plan.bytes = m * ((x_lines t chunk * line) + (kb * 256 * bin));
+      lone = kb * 256 * bin;
       ops = m * K.sort_chunk * (w_load + (kb * w_hist));
       chain = Plan.read_links + (kb * combine_links);
     }
@@ -698,11 +701,9 @@ let radix c ws t ks ~reuse =
   let fields = fields t.f ~wide:t.wide in
   let reads ~elements = Int.max (x_lines t items * line) (items * elements) in
   let ccost m =
-    let slices = ceil_div m parts + 1 in
     {
-      Plan.bytes =
-        (m * (reads ~elements:eb + (256 * entry)))
-        + (slices * parts * 256 * entry * 2);
+      Plan.bytes = m * (reads ~elements:eb + (256 * entry * 3));
+      lone = parts * 256 * entry * 2;
       ops = m * ((items * w_count) + (256 * 8));
       chain =
         Plan.read_links + (ceil_div parts 8 * Plan.read_links) + parts + 16;
@@ -717,6 +718,7 @@ let radix c ws t ks ~reuse =
     in
     {
       Plan.bytes = m * (reads ~elements:(eb + pbuf) + writes);
+      lone = 0;
       ops = m * items * (w_load + w_scatter_rank + (fields * w_scatter_move));
       chain = Plan.read_links + (span * rank_links);
     }
@@ -989,7 +991,12 @@ let unique ~holds ~ids ~first ~counts ~count keys =
   (* Each launch of [k] over [total] units: [per] the cost of one. *)
   let launch k ~total ~(per : Plan.cost) refs =
     let cost m =
-      { Plan.bytes = m * per.bytes; ops = m * per.ops; chain = per.chain }
+      {
+        Plan.bytes = m * per.bytes;
+        lone = per.lone;
+        ops = m * per.ops;
+        chain = per.chain;
+      }
     in
     units c k ~total ~shared:(unique_shared k) ~cost
       ~words:(fun ~first ~stop ->
@@ -1005,6 +1012,7 @@ let unique ~holds ~ids ~first ~counts ~count keys =
       ~per:
         {
           Plan.bytes = K.sort_threads * 6 * line;
+          lone = 0;
           ops = K.sort_threads * w_unique;
           chain = 4 * Plan.read_links;
         }
@@ -1116,18 +1124,20 @@ let unique ~holds ~ids ~first ~counts ~count keys =
       let row =
         if Option.is_some skeys then 16 else 8 + (2 * w * gather_lines * line)
       in
-      let per_part ~extra =
+      let per_part ~extra ~lone =
         {
           Plan.bytes = span * (row + extra);
+          lone;
           ops = span * w_unique;
           chain = Plan.read_links + combine_links;
         }
       in
-      launch K.Unique_count ~total:parts ~per:(per_part ~extra:0)
+      launch K.Unique_count ~total:parts
+        ~per:(per_part ~extra:0 ~lone:(16 * parts))
         (uw K.unique_heads heads :: tickets :: uw K.unique_k k
        :: uw K.unique_gstart gstart :: rows);
       launch K.Unique_heads ~total:parts
-        ~per:(per_part ~extra:(3 * line))
+        ~per:(per_part ~extra:(3 * line) ~lone:(16 * wparts))
         (ur K.unique_heads heads :: tickets :: uw K.unique_gid gid
          :: uw K.unique_gfirst gfirst :: uw K.unique_gstart gstart
          :: uw K.unique_bits bits :: uw K.unique_set set_bits :: key_words
@@ -1136,6 +1146,7 @@ let unique ~holds ~ids ~first ~counts ~count keys =
         ~per:
           {
             Plan.bytes = wspan * 12;
+            lone = 0;
             ops = wspan * unique_rank_ops;
             chain = (3 * Plan.read_links) + combine_links;
           }

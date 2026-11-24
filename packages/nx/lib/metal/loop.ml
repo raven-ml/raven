@@ -1299,6 +1299,7 @@ let plane_bytes v = v * threads * 4
 let mode_cost =
   {
     Plan.bytes = Plan.line * threads;
+    lone = 0;
     ops = 2 * threads * K.loop_most * costly;
     chain = 16 * K.loop_most * fold_links;
   }
@@ -1319,6 +1320,7 @@ let elements ?(extra = 0) ?padded ~stores ~wide ~ext (t : tape) os =
     let run =
       {
         Plan.bytes = bytes + mode_cost.bytes;
+        lone = 0;
         ops = (e * (body_ops + epi_ops)) + mode_cost.ops;
         chain = (K.loop_most * (body_chain + epi_chain)) + mode_cost.chain;
       }
@@ -2320,7 +2322,7 @@ let map_launches ~holds (p : P.t) ~shape ops outs =
     let kernel = map_kernel ~wide ~padded v in
     seconds ~groups
       ~resident:(Plan.resident ~granted:holds kernel ~shared)
-      { Plan.bytes = groups * bytes; ops = groups * ops; chain }
+      { Plan.bytes = groups * bytes; lone = 0; ops = groups * ops; chain }
   in
   (* Reading loads first hides their latency, 4 elements a thread spread the
      dispatch. A map takes the build of the lower estimate: its loads read
@@ -2455,7 +2457,7 @@ let map_launches ~holds (p : P.t) ~shape ops outs =
     let estimate h shared groups (bytes, ops, chain) =
       let resident = Plan.resident ~granted:holds (kernel_of mode h) ~shared in
       seconds ~groups ~resident
-        { Plan.bytes = groups * bytes; ops = groups * ops; chain }
+        { Plan.bytes = groups * bytes; lone = 0; ops = groups * ops; chain }
     in
     let tiling =
       match mode with Cast _ -> None | _ -> tiling ~wide ~v ~planes w wops
@@ -2506,7 +2508,7 @@ let map_launches ~holds (p : P.t) ~shape ops outs =
     | None ->
         table ?staged w wops ~ofield:Fun.id wouts ~dfield:(fun k -> nl + k) t h
   in
-  let cost g = { Plan.bytes = g * bytes; ops = g * ops; chain } in
+  let cost g = { Plan.bytes = g * bytes; lone = 0; ops = g * ops; chain } in
   launches ~holds mode ~total ~step:1 ~shared ~fields
     ~tickets:(fun _ _ -> 0)
     ~table ~h ~cost ()
@@ -2976,6 +2978,7 @@ let merge_launches ~holds ~outputs ~m ~put_bytes ~fields ~table h =
   let cost n =
     {
       Plan.bytes = n * ((m * state_bytes) + put_bytes);
+      lone = 0;
       ops = n * m * fold_ops;
       chain = levels_of m * ((2 * Plan.read_links) + fold_links);
     }
@@ -3305,6 +3308,7 @@ let reduce_launches ?(once = false) ~holds (p : P.t) w ops dsts ~k ~carrier
   let group_cost ~rn ~merges n =
     {
       Plan.bytes = n * ((rn * run_bytes) + puts + (2 * state_bytes));
+      lone = (if merges then m * state_bytes else 0);
       ops = n * rn * run_ops;
       chain =
         ((rn * run_chain)
@@ -3800,6 +3804,7 @@ let scan_launches ~holds (p : P.t) w ops outs ~k ~carrier ~rk ~units ~terms
   let cost_of s rn n =
     {
       Plan.bytes = n * rn * sk.tile_bytes;
+      lone = 0;
       ops = n * rn * run_ops;
       chain = rn * run_chain s;
     }
@@ -3848,6 +3853,7 @@ let carries_launches ~holds w ops outs ~carrier ~rk ~slices ~terms ~chunks
   let cost cn n =
     {
       Plan.bytes = n * threads * ((2 * (cn + 1) * state_bytes) + Plan.line);
+      lone = 0;
       ops = n * threads * cn * fold_ops;
       chain = (cn + 1) * ((2 * Plan.read_links) + fold_links);
     }
@@ -3883,6 +3889,7 @@ let chain_launches ~holds w ops outs ~(r : Nx_kernel.reduction) ~slices ~terms
   let cost cn n =
     {
       Plan.bytes = n * threads * ((6 * cn * net_bytes) + Plan.line);
+      lone = 0;
       ops = n * threads * cn * 2 * join_ops r;
       chain =
         Plan.read_links + (cn * ((2 * (fold_links + 8)) + (2 * Plan.read_links)));
@@ -3946,6 +3953,7 @@ let network_launches ~holds (p : P.t) w ops outs ~k ~carrier ~slices ~terms
   let cost ~ops ~chain g n =
     {
       Plan.bytes = n * g * sk.tile_bytes;
+      lone = 0;
       ops = n * g * ops;
       chain = (3 * Plan.read_links) + (g * chain);
     }

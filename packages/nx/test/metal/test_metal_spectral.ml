@@ -1092,7 +1092,7 @@ let test_tall_plans () =
               at_most ~msg:(what ^ ", a launch") float_exact ~than:Plan.budget
                 (Plan.seconds ~threads:(K.threads l.kernel) ~groups:l.groups
                    ~resident:l.resident l.cost))
-            p.launches)
+            (Plan.unroll p.runs))
     (List.concat_map
        (fun k -> D.[ (Any Float32, k); (Any Complex64, k) ])
        [ 1; 4; 32; 256 ])

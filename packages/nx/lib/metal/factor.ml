@@ -173,7 +173,7 @@ let copy_words l = { w = Bytes.copy l.w; refs = l.refs }
 (* Launches *)
 
 (* A launch's counts. *)
-let cost ~bytes ~ops ~chain = { Plan.bytes; ops; chain }
+let cost ~bytes ~lone ~ops ~chain = { Plan.bytes; lone; ops; chain }
 
 (* The links of a dependent division or square root, and of a group's meeting:
    estimates. *)
@@ -242,16 +242,17 @@ let launches c k l ~first ~last ~count ~per ?(shared = 0) cost =
 (* The counts of [g] groups of a kernel of [threads] that touches [bytes] and
    runs [chain] links a thread. *)
 let busy ~threads ~bytes ~chain g =
-  cost ~bytes:(g * bytes) ~ops:(g * threads * chain) ~chain
+  cost ~bytes:(g * bytes) ~lone:0 ~ops:(g * threads * chain) ~chain
 
 (* An element kernel's launches over [count] elements, each touching [bytes]: a
-   line at each end of a launch's run, a dependent read and a few operations a
-   thread. *)
+   line at each end of a launch's run, whole, a dependent read and a few
+   operations a thread. *)
 let elementwise c k l ~first ~last ~count ~bytes =
   let per = K.la_threads in
   launches c k l ~first ~last ~count ~per (fun g ->
       cost
-        ~bytes:((g * per * bytes) + (2 * Plan.line))
+        ~bytes:(g * per * bytes)
+        ~lone:(2 * Plan.line)
         ~ops:(g * per * 8)
         ~chain:(Plan.read_links + 8))
 
@@ -304,7 +305,11 @@ let zero c at ~bytes =
     let per = K.threads K.Zero in
     let resident = Plan.resident ~granted:c.holds K.Zero ~shared:0 in
     let cost g =
-      cost ~bytes:((4 * g * per) + (2 * Plan.line)) ~ops:(g * per * 8) ~chain:8
+      cost
+        ~bytes:(4 * g * per)
+        ~lone:(2 * Plan.line)
+        ~ops:(g * per * 8)
+        ~chain:8
     in
     let fits g =
       Plan.seconds ~threads:per ~groups:(g, 1, 1) ~resident (cost g)

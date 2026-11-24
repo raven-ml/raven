@@ -158,34 +158,37 @@ let read ~width ~unit s =
   else if abs s * width < Plan.line then abs s * width
   else width / unit * Plan.line
 
-(* The cost of copying [m] elements in [groups] groups of [per] threads of
-   [work] operations each from a source whose innermost axis has extent [e] and
-   stride [s]: the destination's bytes and the source's, two lines at each run
-   of the innermost axis and at the destination's ends, and each thread's work,
-   the last group's idle ones included. *)
-let cost ~work ~m ~per ~groups ~width ~unit (e, s) =
-  let runs = ((m + e - 1) / e) + 1 in
+(* The cost of a copy of [n] elements, in [groups] groups of [per] threads of
+   [work] operations each, from a source whose innermost axis has extent [e] and
+   stride [s], read in loads of [unit] bytes: each group's elements' bytes at
+   the destination and the source, [per] of them or the copy's [n] where it has
+   fewer, and its share of two lines at each end of a run of the innermost axis,
+   at that over [e] runs a group; the lines of the run a group's elements may
+   start within and of the destination's ends, whole; and each thread's work,
+   the last group's idle ones included, and [extra] operations more an
+   element. *)
+let cost ?(extra = 0) ~work ~per ~n ~groups ~width ~unit (e, s) =
+  let k = Int.min per n in
+  let ends = ((2 * Plan.line * k) + e - 1) / e in
   {
-    Plan.bytes =
-      (m * (width + read ~width ~unit s)) + (2 * Plan.line * (runs + 1));
-    ops = per * groups * work;
+    Plan.bytes = groups * ((k * (width + read ~width ~unit s)) + ends);
+    lone = 6 * Plan.line;
+    ops = groups * ((per * work) + (k * extra));
     chain = 0;
   }
 
-(* The most elements up to [n], and at least one, that a launch of groups of
-   [per] threads copies within {!Plan.allowed}, by [cost] with [extra]
-   operations more an element and {!Plan.seconds}. A launch of one that does not
-   fit is {!Plan.launch}'s to refuse. *)
-let most ?(extra = 0) ~work ~per ~width ~unit ~n inner =
-  let fits m =
-    let groups = (m + per - 1) / per in
-    let c = cost ~work ~m ~per ~groups ~width ~unit inner in
+(* The most elements of [n] in whole groups of [per] threads, and at least a
+   group, that a launch copies within {!Plan.allowed}, by [cost] and
+   {!Plan.seconds}. A launch of one group that does not fit is {!Plan.launch}'s
+   to refuse. *)
+let most ?extra ~work ~per ~width ~unit ~n inner =
+  let fits groups =
     Plan.seconds ~threads:per ~groups:(groups, 1, 1)
-      { c with ops = c.ops + (m * extra) }
+      (cost ?extra ~work ~per ~n ~groups ~width ~unit inner)
     <= Plan.allowed ()
   in
-  let top = Int.max 1 (Int.min n (Plan.most_groups * per)) in
-  Option.value (Plan.most ~fits top) ~default:1
+  let top = Int.max 1 (Int.min ((n + per - 1) / per) Plan.most_groups) in
+  per * Option.value (Plan.most ~fits top) ~default:1
 
 (* Adds the launches of copy_run that copy the [n] consecutive elements of [src]
    from its position 0 into those of [dst]: the blocks of
@@ -213,7 +216,9 @@ let launch_run b ~n ~dst src =
     Plan.set w Kernels.copy_run_head head;
     Plan.set w Kernels.copy_run_shift shift;
     let groups = (m + per - 1) / per in
-    let cost = cost ~work ~m ~per ~groups ~width ~unit:width (pieces, 1) in
+    let cost =
+      cost ~work ~per ~n:pieces ~groups ~width ~unit:width (pieces, 1)
+    in
     seconds := !seconds +. Plan.seconds ~threads:per ~groups:(groups, 1, 1) cost;
     Plan.launch b Kernels.Copy_run ~groups:(groups, 1, 1) ~cost w
       [|
@@ -252,7 +257,7 @@ let launch_elements b ~n ~dst src =
     Plan.set w Kernels.copy_units (src.width / unit);
     if rank <= Kernels.copy_holds then axes w ~at:Kernels.copy_held l;
     let groups = (m + per - 1) / per in
-    let cost = cost ~work ~m ~per ~groups ~width:src.width ~unit inner in
+    let cost = cost ~work ~per ~n ~groups ~width:src.width ~unit inner in
     seconds := !seconds +. Plan.seconds ~threads:per ~groups:(groups, 1, 1) cost;
     Plan.launch b kernel ~groups:(groups, 1, 1) ~cost w
       (Array.append
@@ -452,8 +457,9 @@ let launch_rows b ~n ~dst src (rows, l) =
     if rank <= Kernels.copy_rows_holds then
       row_axes w ~at:Kernels.copy_rows_held ~width:src.width rows l;
     let groups = (m + per - 1) / per in
-    let cost = cost ~work ~m ~per ~groups ~width ~unit:width inner in
-    let cost = { cost with ops = cost.ops + (m * extra) } in
+    let cost =
+      cost ~extra ~work ~per ~n:pieces ~groups ~width ~unit:width inner
+    in
     seconds := !seconds +. Plan.seconds ~threads:per ~groups:(groups, 1, 1) cost;
     Plan.launch b kernel ~groups:(groups, 1, 1) ~cost w
       (Array.append
@@ -528,7 +534,7 @@ let widen b ~dst ~slot (A.Any x as ax) l =
     if rank <= Kernels.copy_holds then axes w ~at:Kernels.copy_held l;
     let groups = (m + per - 1) / per in
     Plan.launch b Kernels.Widen ~groups:(groups, 1, 1)
-      ~cost:(cost ~work ~m ~per ~groups ~width:1 ~unit:1 inner)
+      ~cost:(cost ~work ~per ~n ~groups ~width:1 ~unit:1 inner)
       w
       (Array.append
          [|

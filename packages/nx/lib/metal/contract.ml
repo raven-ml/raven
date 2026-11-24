@@ -151,6 +151,7 @@ let weights ~cores e p l =
   let casts = if e.source > 0 then groups * (bm + bn) * c * cast_ops else 0 in
   {
     Plan.bytes = (reads_a * c * read) + (reads_b * c * read_b) + sums;
+    lone = 0;
     ops = (groups * bm * bn * c * derate p.tile) + casts;
     chain = c;
   }
@@ -194,8 +195,14 @@ let windows e p ~total ~chunks ~length size =
    [most] terms or a range's, else one unit's over chunks of as many spans as
    fit. *)
 let cut e p ~total ~allowed ?most u =
-  let fits ~tiles ~chunk ~length =
+  let fit ~tiles ~chunk ~length =
     seconds e p { first = 0; tiles; chunk; length; seconds = 0. } <= allowed
+  in
+  (* Windows of [tiles] fit where the last, the rest, fits too: a wave's slices
+     weigh on fewer groups in it, so it may take longer. *)
+  let fits ~tiles ~chunk ~length =
+    let rest = total mod tiles in
+    fit ~tiles ~chunk ~length && (rest = 0 || fit ~tiles:rest ~chunk ~length)
   in
   let whole = whole e p in
   let spans = ceil_div whole span in
@@ -551,25 +558,25 @@ module Vector = struct
     if v.kn then kn_threads * Int.min (v.width * v.pass) 8 * 4 else 0
 
   (* The weights of [tiles] column groups of [v] in a call of [e.k] terms: each
-     pass reads its columns' weight at DRAM's rate, which errs high where the
-     caches keep a column group's weight for its other passes, which the M1's
-     are not shown to; a pass's rows' terms and outputs' float32 sums. A lane
-     decodes each of its terms once a pass and adds its product to each row's
-     sum; its chain is a load and a span's fused multiply-adds for each of its
-     spans, then the halving. *)
+     pass reads its column groups' weights, each rounded up to a byte, at DRAM's
+     rate, which errs high where the caches keep a column group's weight for its
+     other passes, which the M1's are not shown to; a pass's rows' terms and
+     outputs' float32 sums. A lane decodes each of its terms once a pass and
+     adds its product to each row's sum; its chain is a load and a span's fused
+     multiply-adds for each of its spans, then the halving. *)
   let weights key (e : extents) v ~tiles =
     let p = passes v in
     let cols = tiles * group_cols v in
     let elements = cols * e.k in
-    let weight =
-      Float.to_int (Float.ceil (float_of_int elements *. key_bytes key))
-    in
+    let group = float_of_int (group_cols v * e.k) *. key_bytes key in
+    let weight = tiles * Float.to_int (Float.ceil group) in
     let reads = (p * weight) + (tiles * v.rows * e.k * 4) in
     let sums = cols * v.rows * 4 in
     let steps = ceil_div v.spans v.lanes in
     let rec log2 s = if s <= 1 then 0 else 1 + log2 (s / 2) in
     {
       Plan.bytes = reads + sums;
+      lone = 0;
       ops =
         p * elements
         * ((match key with
@@ -873,8 +880,10 @@ let finish_threads = K.threads K.Contract_finish
 
 let finish_cost ~cols ~ranges ~bytes rows =
   let gx = ceil_div cols finish_threads in
+  let group = (Int.min cols finish_threads * bytes) + (2 * Plan.line) in
   {
-    Plan.bytes = (rows * cols * bytes) + (2 * Plan.line * rows);
+    Plan.bytes = gx * rows * group;
+    lone = 0;
     ops = gx * rows * finish_threads * (finish_ops + (range_ops * ranges));
     chain = (2 * Plan.read_links) + ranges;
   }
@@ -1124,12 +1133,14 @@ let scale_ops = 1024
 let scale_axis_ops = 4096
 let scale_threads = K.threads K.Contract_scale
 
-(* The cost of scaling [m] elements of a layout of [rank] axes, in [groups]
-   groups: the float32 written, the element's and its scale's bytes or a line
-   where neighbours share none, and each thread's work. *)
-let scale_cost ~m ~groups ~rank ~read =
+(* The cost of scaling in [groups] groups of a layout of [rank] axes: each
+   group's elements' float32 written and their and their scales' bytes or a line
+   where neighbours share none, two lines at each end of the launch, whole, and
+   each thread's work. *)
+let scale_cost ~groups ~rank ~read =
   {
-    Plan.bytes = (m * (4 + read)) + (4 * Plan.line);
+    Plan.bytes = groups * scale_threads * (4 + read);
+    lone = 4 * Plan.line;
     ops = groups * scale_threads * (scale_ops + ((rank - 1) * scale_axis_ops));
     chain = 0;
   }
@@ -1209,7 +1220,7 @@ let scaled b ops (A.Any x as ax) (s : Nx_kernel.scale) groups =
   let fits m =
     let groups = ceil_div m scale_threads in
     Plan.seconds ~threads:scale_threads ~groups:(groups, 1, 1)
-      (scale_cost ~m ~groups ~rank ~read)
+      (scale_cost ~groups ~rank ~read)
     <= Plan.allowed ()
   in
   let most = largest fits n in
@@ -1230,7 +1241,7 @@ let scaled b ops (A.Any x as ax) (s : Nx_kernel.scale) groups =
     if rank <= K.scale_holds then scale_axes w ~at:K.scale_held src sc;
     let groups = ceil_div m scale_threads in
     Plan.launch b K.Contract_scale ~groups:(groups, 1, 1)
-      ~cost:(scale_cost ~m ~groups ~rank ~read)
+      ~cost:(scale_cost ~groups ~rank ~read)
       w
       (Array.append
          [|
@@ -1509,6 +1520,7 @@ let buckets_cost ~rows ~ids_r ~buckets ~bound ~sort =
   in
   {
     Plan.bytes = (rows * (id + 4)) + (chunks * rows * 8) + listed;
+    lone = 0;
     ops =
       nt
       * ((per * bucket_ops)
@@ -1831,12 +1843,13 @@ type banded = { line : A.any; stride : int; g : int; group : int; bytes : int }
 
 let band_threads = K.threads K.Contract_band
 
-(* A band launch's cost over [elements] terms in [groups] groups: each term's
-   source bytes [read], or a line where its neighbours share none, and its cast
-   written at [width] bytes, and {!cast_ops} a thread. *)
-let band_cost ~elements ~groups ~read ~width =
+(* A band launch's cost in [groups] groups: each thread's term's source bytes
+   [read], or a line where its neighbours share none, and its cast written at
+   [width] bytes, and {!cast_ops} a thread. *)
+let band_cost ~groups ~read ~width =
   {
-    Plan.bytes = elements * (read + width);
+    Plan.bytes = groups * band_threads * (read + width);
+    lone = 0;
     ops = groups * band_threads * cast_ops;
     chain = 0;
   }
@@ -1857,9 +1870,8 @@ let band_most stage (d : banded) ranges =
     let length = q * span in
     let groups = band_groups d ~ranges length in
     let x, y, z = groups in
-    let elements = ranges * d.g * length in
     Plan.seconds ~threads:band_threads ~groups
-      (band_cost ~elements ~groups:(x * y * z) ~read:(band_read d) ~width)
+      (band_cost ~groups:(x * y * z) ~read:(band_read d) ~width)
     <= Plan.allowed ()
   in
   let most = d.bytes / (ranges * d.g * width * span) in
@@ -1889,10 +1901,7 @@ let band_launch b ops stage ~k ~spans ~ranges ~length ~at ~chunk (d : banded) =
   let groups = band_groups d ~ranges length in
   let gx, gy, gz = groups in
   let cost =
-    band_cost
-      ~elements:(ranges * d.g * length)
-      ~groups:(gx * gy * gz)
-      ~read:(band_read d) ~width:(width stage)
+    band_cost ~groups:(gx * gy * gz) ~read:(band_read d) ~width:(width stage)
   in
   Plan.launch b K.Contract_band ~groups ~cost w
     [|
@@ -2990,6 +2999,7 @@ let simt_cost ?(listed = false) ~n ~wa ~wb ~ranges ~terms ~chunk count =
     Plan.bytes =
       (groups * terms * ((simt_threads * wb) + (rows * wa) + entry))
       + (groups * simt_threads * sums);
+    lone = 0;
     ops = groups * simt_threads * (simt_index_ops + (terms * simt_ops));
     chain = (2 * terms) + Plan.read_links;
   }
@@ -3141,31 +3151,38 @@ let compact b ~allowed ~ids:(slot, at, iz, ir) ~batch ~k ~inner ~extent ~groups
   let words = batch * parts * groups in
   let chunks = ceil_div (parts * groups) K.compact_chunk in
   let cper = K.compact_chunk / nt in
+  (* Each phase's groups counted whole: a word a thread, a part a group, a batch
+     element a group, and a part a SIMD-group. *)
+  let placing = ceil_div (batch * parts) (nt / 32) in
   let phases =
     [
       ( over words,
         {
-          Plan.bytes = 4 * words;
+          Plan.bytes = over words * nt * 4;
+          lone = 0;
           ops = over words * nt * step_ops;
           chain = Plan.read_links;
         } );
       ( batch * parts,
         {
-          Plan.bytes = batch * k * (id + 4);
+          Plan.bytes = batch * parts * part * (id + 4);
+          lone = 0;
           ops = batch * parts * nt * per * compact_ops;
           chain = per * Plan.read_links;
         } );
       ( batch,
         {
-          Plan.bytes = (8 * words) + (8 * batch * (groups + 1));
+          Plan.bytes = batch * ((8 * parts * groups) + (8 * (groups + 1)));
+          lone = 0;
           ops = batch * nt * chunks * ((2 * cper * step_ops) + scan_ops);
           chain = chunks * ((2 * cper * Plan.read_links) + scan_links);
         } );
-      ( ceil_div (batch * parts) (nt / 32),
+      ( placing,
         {
           Plan.bytes =
-            (batch * k * (id + 4)) + (batch * parts * steps * Plan.line);
-          ops = ceil_div (batch * parts) (nt / 32) * nt * steps * place_ops;
+            placing * (nt / 32) * ((part * (id + 4)) + (steps * Plan.line));
+          lone = 0;
+          ops = placing * nt * steps * place_ops;
           chain = steps * ((2 * Plan.read_links) + 64);
         } );
     ]
@@ -3647,13 +3664,16 @@ let copy_threads = K.threads K.Contract_copy
 
 (* The cost of copying [rows] rows of [cols] elements of [parts] float32 parts,
    their columns [sc] elements apart: each part read, a line where neighbours
-   share none, and written, and two lines at each row's ends. *)
+   share none, and written, and two lines at each end of a group's run of a row,
+   each group a row's first [copy_threads] columns' cost. *)
 let copy_cost ~cols ~parts ~sc rows =
   let gx = ceil_div cols copy_threads in
   let e = 4 * parts in
   let read = if abs sc <= 1 then e else Int.min Plan.line (abs sc * e) in
+  let group = (Int.min cols copy_threads * (read + e)) + (4 * Plan.line) in
   {
-    Plan.bytes = (rows * cols * (read + e)) + (4 * Plan.line * rows);
+    Plan.bytes = gx * rows * group;
+    lone = 0;
     ops = gx * rows * copy_threads * copy_ops;
     chain = Plan.read_links;
   }

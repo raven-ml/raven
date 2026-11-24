@@ -557,7 +557,7 @@ let fft_chain s ~tl ~simd ~barriers =
    operations, the launch's tables. *)
 let split ~name ~threads ~bytes ~ops ~chain ~tables blocks =
   let cost first c =
-    { Plan.bytes = bytes first c + tables; ops = c * ops; chain }
+    { Plan.bytes = bytes first c + tables; lone = 0; ops = c * ops; chain }
   in
   let seconds first c =
     Plan.seconds ~threads ~groups:(c, 1, 1) (cost first c)
@@ -625,7 +625,12 @@ let push acc ~work ~src ~dst ~threads ~shared ~bytes ~ops ~chain ~tables blocks
     acc.whole <-
       acc.whole
       +. Plan.seconds ~threads ~groups:(blocks, 1, 1)
-           { Plan.bytes = bytes 0 blocks + tables; ops = blocks * ops; chain };
+           {
+             Plan.bytes = bytes 0 blocks + tables;
+             lone = 0;
+             ops = blocks * ops;
+             chain;
+           };
   if blocks > 0 && not acc.tally then
     List.iter
       (fun (first_group, groups, cost, seconds) ->

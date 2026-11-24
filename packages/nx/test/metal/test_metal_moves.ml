@@ -76,21 +76,27 @@ let law_gather c =
      Iarray.exists (fun s -> s < 0) (L.strides (A.layout x)));
   agree_bits Support.cpu metal call
 
-(* At a budget a few units fill, a gather runs as many launches, which give the
+(* The least budget that holds a group of any gather the generator draws: 256
+   units of 16 bytes, each read a line apart with its position, and a run's
+   lines each, 2.9 us of bytes, the atomic writes' 1.4 us of work, a gather's
+   two dependent reads and the dispatch, 7.7 us. *)
+let cut_budget = 1e-5
+
+(* At a budget a few groups fill, a gather runs as many launches, which give the
    bits of one. *)
 let law_cut c =
   let metal = backend () in
   let call b = some (gather_on b ~axis:c.axis c.idx c.x) in
   let (), ls =
     Plan.traced (fun () ->
-        bounded 5e-6 (fun () -> agree_bits Support.cpu metal call))
+        bounded cut_budget (fun () -> agree_bits Support.cpu metal call))
   in
   cover "several launches" (moves ls > 1)
 
 (* The widest gather the generator draws, 40 positions along the first axis of
-   [3; 3000] float32 elements: 120,000 elements, which a few units of 5 us do
-   not hold, so that each run reaches law_cut's cover. Drawn, a gather takes
-   several launches about one time in twenty. *)
+   [3; 3000] float32 elements: 120,000 elements, which a few groups of 10 us do
+   not hold, so that each run reaches law_cut's cover, which a drawn gather
+   reaches in a few cases of a hundred. *)
 let cut_example =
   let rs = Random.State.make [| 1 |] in
   let d = D.Any D.Float32 in

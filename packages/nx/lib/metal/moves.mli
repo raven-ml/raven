@@ -53,7 +53,10 @@ val moved : Nx_kernel.Prog.t -> int -> int option
 val launch : Plan.builder -> n:int -> dst:site -> site -> float
 (** [launch b ~n ~dst src] adds to [b] the launches that copy [src]'s [n]
     elements, in C order, into consecutive ones of [dst] from its position 0, as
-    {!map} copies an output, and is their {!Plan.seconds} together. *)
+    {!map} copies an output, and is their {!Plan.seconds} together. Each launch
+    but the last takes as many whole groups as keep it within {!Plan.allowed},
+    and the last the rest, so a copy of fewer elements than one launch takes
+    takes one. *)
 
 val bound_copy : wide:int -> unit
 (** [bound_copy ~wide] is {!Nx_metal.bound_copy}. *)

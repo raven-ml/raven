@@ -1031,13 +1031,13 @@ let test_long_plans () =
     float32 32768x65536: 1041 launches in 6 parts, 49.564 s, max 49.97 ms, 16641 MiB
     float32 268435456: 168 launches, 6.776 s, max 49.97 ms, 2049 MiB
     float32 2147483648: declined
-    int64 16777216: 34 launches, 1.059 s, max 47.24 ms, 385 MiB
-    complex128 8388608: 66 launches, 1.737 s, max 48.18 ms, 321 MiB
+    int64 16777216: 34 launches, 1.060 s, max 47.24 ms, 385 MiB
+    complex128 8388608: 66 launches, 1.738 s, max 48.18 ms, 321 MiB
     uint8 16777216: 5 launches, 0.105 s, max 49.04 ms, 1 MiB
     int4 16777216: 5 launches, 0.105 s, max 48.95 ms, 1 MiB
     float32 4096x4096 axis 0: 5 launches, 0.242 s, max 49.97 ms, 0 MiB
     float32 16384x1024 axis 0: 23 launches, 0.927 s, max 49.96 ms, 265 MiB
-    float32 65536x32768 axis 0: 2506 launches in 13 parts, 118.008 s, max 49.75 ms, 33025 MiB
+    float32 65536x32768 axis 0: 2506 launches in 13 parts, 118.009 s, max 49.75 ms, 33025 MiB
     |}
 
 (* Numbering *)

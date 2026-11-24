@@ -59,7 +59,7 @@ type traced = {
   words : Bytes.t;
 }
 
-type cost = { bytes : int; ops : int; chain : int }
+type cost = { bytes : int; lone : int; ops : int; chain : int }
 
 type launch = {
   kernel : Kernels.t;
@@ -169,16 +169,18 @@ let[@inline] rated ~bandwidth ~share ~cores ~op_rate ~threads ~groups:(x, y, z)
   in
   if groups < cores then
     let filled = groups * Int.min lanes threads in
-    (float c.bytes /. bandwidth)
+    (float (c.bytes + c.lone) /. bandwidth)
     +. (float c.ops /. (float filled *. op_rate))
     +. chain
   else
-    (* The most loaded core runs [q] groups, each an equal share of [c]. *)
+    (* The most loaded core runs [q] groups, each a group's share of [c], and
+       [c.lone]. A share is exact where [c] is [groups] times a group's, so the
+       estimate does not fall as [groups] grows by an ulp either. *)
     let q = (groups + cores - 1) / cores in
-    let part = float q /. float groups in
     let filled = Int.min lanes (Int.min q resident * threads) in
-    (part *. float c.bytes /. share)
-    +. (part *. float c.ops /. (float filled *. op_rate))
+    let q = float q and g = float groups in
+    (((q *. (float c.bytes /. g)) +. float c.lone) /. share)
+    +. (q *. (float c.ops /. g) /. (float filled *. op_rate))
     +. chain
 
 let[@inline] time ~threads ~groups ~resident c =
@@ -435,24 +437,28 @@ let launch b kernel ~groups ?(shared = 0) ?(resident = 1) ?threads
    takes before its axes, measured at 101 operations. *)
 let zero_ops = 128
 
-(* The cost of zeroing [n] words in [groups] groups of [per] threads: each
-   word's 4 bytes and a line at each end, and each thread's work. *)
-let zero_cost ~per ~groups n =
-  { bytes = (4 * n) + (2 * line); ops = zero_ops * per * groups; chain = 0 }
+(* The cost of zeroing in [groups] groups of [per] threads: each group's words,
+   a line at each end of the launch, and each thread's work. *)
+let zero_cost ~per ~groups =
+  {
+    bytes = 4 * per * groups;
+    lone = 2 * line;
+    ops = zero_ops * per * groups;
+    chain = 0;
+  }
 
 (* The launches that zero the [bytes] of the slot [slot], one word a thread,
-   each of as many words as fit {!allowed} by {!seconds}, and at least one. *)
+   each of as many whole groups as fit {!allowed} by {!seconds}, and at least
+   one. *)
 let zeroing ?(at = 0) slot bytes =
   let per = Kernels.threads Kernels.Zero in
-  let fits n =
-    let groups = (n + per - 1) / per in
-    time ~threads:per ~groups:(groups, 1, 1) ~resident:1
-      (zero_cost ~per ~groups n)
+  let count = bytes / 4 in
+  let fits g =
+    time ~threads:per ~groups:(g, 1, 1) ~resident:1 (zero_cost ~per ~groups:g)
     <= allowed ()
   in
-  let top = Int.max 1 (Int.min (bytes / 4) (most_groups * per)) in
-  let most = Option.value (most ~fits top) ~default:1 in
-  let count = bytes / 4 in
+  let top = Int.max 1 (Int.min ((count + per - 1) / per) most_groups) in
+  let most = per * Option.value (most ~fits top) ~default:1 in
   let piece first =
     let n = Int.min most (count - first) in
     let words = words Kernels.Zero in
@@ -466,7 +472,7 @@ let zeroing ?(at = 0) slot bytes =
       groups = (groups, 1, 1);
       shared = 0;
       resident = 1;
-      cost = zero_cost ~per ~groups n;
+      cost = zero_cost ~per ~groups;
       words;
       refs = [| { word = Kernels.zero_dst; slot; write = true } |];
     }
@@ -476,10 +482,12 @@ let zeroing ?(at = 0) slot bytes =
 let zero b ~slot ~at bytes =
   if at < 0 || at mod 4 <> 0 || bytes < 0 || bytes mod 4 <> 0 then
     invalid_arg "Plan.zero";
-  List.iter
-    (fun (l : launch) ->
-      launch b l.kernel ~groups:l.groups ~cost:l.cost l.words l.refs)
-    (zeroing ~at slot bytes)
+  let threads = Kernels.threads Kernels.Zero in
+  List.fold_left
+    (fun s (l : launch) ->
+      launch b l.kernel ~groups:l.groups ~cost:l.cost l.words l.refs;
+      s +. time ~threads ~groups:l.groups ~resident:1 l.cost)
+    0. (zeroing ~at slot bytes)
 
 (* Ends [b]'s run of the launches since the last repeat. *)
 let flush b =

@@ -131,7 +131,7 @@ let overlapped_links = Plan.read_links / 4
 
 (* The operations of a multiply-add of the format: four at complex64. *)
 let mac f = if f.cx then 4 else 1
-let cost ~bytes ~ops ~chain = { Plan.bytes; ops; chain }
+let cost ~bytes ~ops ~chain = { Plan.bytes; lone = 0; ops; chain }
 
 (* The counts of [g] groups of [threads] that each touch [bytes] and run [chain]
    links a thread. *)

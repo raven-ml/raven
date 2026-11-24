@@ -43,7 +43,8 @@ let backend () =
   | Some b -> b
   | None -> skip ~reason:"no Metal GPU nx.metal computes on" ()
 
-let cost ?(bytes = 0) ?(ops = 0) ?(chain = 0) () = { Plan.bytes; ops; chain }
+let cost ?(bytes = 0) ?(lone = 0) ?(ops = 0) ?(chain = 0) () =
+  { Plan.bytes; lone; ops; chain }
 
 (* The planners, over the facts of a call of [dsts], [loads] and [carry]. *)
 let facts ?carry ~dsts loads = Nx_metal.Operands.v ?carry ~dsts loads
@@ -138,11 +139,16 @@ let pp_rotation ppf c =
     | Some t -> Printf.sprintf ", launches of %g s" t)
     c.seed
 
+(* The least budget that holds a group of a copy of contiguous elements:
+   copy_run's 256 blocks of 16 bytes read and written, a line at each end of the
+   launch and of the group, and 128 operations a thread, 3.8e-7 s past the
+   dispatch. *)
+let least_budget = Plan.dispatch +. 4e-7
+
 (* Budgets of launches that copy from tens to thousands of contiguous elements,
-   past what one group of the copy takes: past a launch's dispatch by 0.3 to 1.5
+   past what one group of the copy takes: past a launch's dispatch by 0.4 to 1.5
    us. *)
-let small_budget =
-  Gen.float_range (Plan.dispatch +. 3e-7) (Plan.dispatch +. 1.5e-6)
+let small_budget = Gen.float_range least_budget (Plan.dispatch +. 1.5e-6)
 
 let rotation =
   let open Gen in
@@ -161,8 +167,8 @@ let rotation =
      { dt; outputs; shape; fresh; budget; seed })
 
 (* Rotations whose outputs each take several copy launches, of elements of 1, 4
-   and 16 bytes at the least budget: the generator draws one in a few cases of a
-   hundred, and some seeds none. *)
+   and 16 bytes at the least budget, a group of 4096 bytes a launch: the
+   generator draws one in a few cases of a hundred, and some seeds none. *)
 let rotation_examples =
   let dt name =
     let rec find i = function
@@ -172,12 +178,12 @@ let rotation_examples =
     in
     find 0 rotatable
   in
-  let budget = Some (Plan.dispatch +. 3e-7) in
+  let budget = Some least_budget in
   [
     {
       dt = dt "int8";
       outputs = 1;
-      shape = [| 3000 |];
+      shape = [| 12000 |];
       fresh = false;
       budget;
       seed = 1;
@@ -420,7 +426,7 @@ let source_examples =
   [
     c ~width:0 ~src_at:7 ~dst_at:5 ~src_base:0 ~rows:1 ~cols:4 ~gap:0 1;
     c ~width:4 ~src_at:0 ~dst_at:0 ~src_base:8 ~rows:1 ~cols:5000 ~gap:0
-      ~sbudget:(Plan.dispatch +. 3e-7) 2;
+      ~sbudget:least_budget 2;
     c ~width:2 ~src_at:1 ~dst_at:0 ~src_base:0 ~rows:3 ~cols:5 ~gap:2 3;
   ]
 
@@ -611,26 +617,28 @@ let law_source ?(narrow = (1 lsl 32) - 256) c =
   in
   equal (array string) want (elements whole)
 
-(* The seconds {!Plan.seconds} gives a launch of one group of copy threads of
-   64-bit indices over two axes, with 16 KiB of traffic: by nx_metal.mli, 128
-   operations a thread and 4096 for its inner axis. The planner bounds a
-   launch's elements more cautiously, so launches within it copy one element or
-   block, or a few. *)
-let one_group =
-  Plan.seconds ~threads:256 ~groups:(1, 1, 1)
-    { Plan.bytes = 16 * 1024; ops = 256 * (128 + 4096); chain = 0 }
+(* The bound of [law_source_wide]'s 32-bit indices, [2^12 - 256] elements: 15
+   groups of 256. A launch holds whole groups, and its estimate grows by waves
+   of 7 groups (one a core of the M1's 7) past its first 7, so budgets stop a
+   launch at 7 or 14 groups but hardly at 15: the bound lies past two waves and
+   under three, so that a launch of one or two ends under it and the copy goes
+   on past it. *)
+let wide_elements = 12
 
-(* Budgets just past the planner's estimate of a launch of 64-bit indices over
-   two axes, 10.4 us: a dispatch and 4224 operations a thread, over two rounds
-   of 128 lanes. Their launches copy a few to a few hundred elements, so that a
-   copy past element 256 starts with launches of 32-bit indices. *)
-let few_budget = Gen.float_range 1.05e-5 1.15e-5
+(* Budgets that hold one or two waves of a copy of elements apart under
+   [wide_elements], and no more, within the planner's estimates of the sources
+   [source_wide] draws, at every destination byte modulo 16: of one axis, from
+   past their dearest group, 2.71 us, copy_step's of 3839 bytes into a
+   destination 2 bytes past 16, to under their least three waves, 3.15 us; of
+   two, whose inner axis weighs a 64-bit division a thread, from 9.62 to 24.3
+   us. *)
+let waves_budget ~axes =
+  if axes = 1 then Gen.float_range 2.8e-6 3.1e-6
+  else Gen.float_range 1e-5 2.4e-5
 
-(* Sources whose elements are apart, of 255 to 257 elements in a row, or of 65
-   to 8000: around and past the 256 elements of 32-bit indices [law_source_wide]
-   bounds launches to, under the budgets of sources whose elements are apart:
-   [source]'s, drawn for its own layout, may be a contiguous source's, too small
-   for one element apart. *)
+(* Sources whose elements are apart, of 3839 to 3841 elements in a row, around
+   the bound of [wide_elements], or of 65 to 8000 in up to 4 rows, past it in
+   about a quarter of the draws, under budgets of one or two waves. *)
 let source_wide =
   let open Gen in
   with_pp pp_source
@@ -638,15 +646,18 @@ let source_wide =
      let* step = int_range 2 3 in
      let* near = frequency [ (1, constant true); (2, constant false) ] in
      let* rows = if near then constant 1 else int_range 1 4 in
-     let* sbudget = option (frequency [ (1, few_budget); (2, apart_budget) ]) in
-     let+ cols =
-       if near then of_list [ 255; 256; 257 ] else int_range 65 2000
+     let* gap = if near then constant 0 else int_range 0 3 in
+     let* cols =
+       if near then of_list [ 3839; 3840; 3841 ] else int_range 65 2000
      in
-     { c with rows; cols; step; sbudget })
+     (* Rows no gap apart merge into one axis. *)
+     let axes = if rows > 1 && gap > 0 then 2 else 1 in
+     let+ sbudget = option (waves_budget ~axes) in
+     { c with rows; cols; step; gap; sbudget })
 
-(* A copy past element 256 in launches of one or a few elements, whose first
-   ones take 32-bit indices and end at element 256, whatever the margin of
-   {!few_budget}'s draws over the planner's estimate. *)
+(* A copy past element 3840 in launches of whole waves, whose first two take
+   32-bit indices: 2 rows of 1950 float32 elements 3 apart, in launches of 7, 7
+   and 2 groups. *)
 let wide_examples =
   [
     {
@@ -657,21 +668,22 @@ let wide_examples =
       src_base = 0;
       dst_base = 0;
       rows = 2;
-      cols = 150;
+      cols = 1950;
       step = 3;
       gap = 1;
-      sbudget = Some one_group;
+      sbudget = Some 1.5e-5;
       sseed = 1;
     };
   ]
 
-(* [law_source] where a launch's indices take 64 bits past its element 256. *)
+(* [law_source] where a launch's indices take 64 bits past its element
+   [2^wide_elements - 256]. *)
 let law_source_wide c =
   Fun.protect
     ~finally:(fun () -> Nx_metal.bound_copy ~wide:32)
     (fun () ->
-      Nx_metal.bound_copy ~wide:9;
-      law_source ~narrow:256 c)
+      Nx_metal.bound_copy ~wide:wide_elements;
+      law_source ~narrow:((1 lsl wide_elements) - 256) c)
 
 (* A source of rows: [outer] blocks of [nrows] rows of [cols] elements of
    [widths.(rw)] bytes, a row [gap] elements past the previous one's end and a
@@ -732,11 +744,20 @@ let pp_rows ppf c =
     | Some t -> Printf.sprintf ", launches of %g s" t)
     c.rseed
 
-(* Budgets of launches that copy rows: a launch's fixed cost and work for one
-   block, 0.5 us on the M1 Max at 256 operations a thread, and room for tens to
-   a few thousand blocks. *)
+(* Budgets of launches that copy rows, from past the dearest group of the rows
+   [rows_source] draws, as a launch holds whole groups, with room for tens to a
+   few thousand blocks. That group, 1.62 us past the dispatch, holds 256 blocks
+   of 16 bytes of uint8 rows of 31 bytes, 40 rows in each of 3 blocks of rows,
+   each block weighing the two lines of the row end it crosses. *)
 let rows_budget =
-  Gen.float_range (Plan.dispatch +. 8e-7) (Plan.dispatch +. 1.5e-6)
+  Gen.float_range (Plan.dispatch +. 1.7e-6) (Plan.dispatch +. 3e-6)
+
+(* Budgets of launches that copy every other element of rows, from past the
+   dearest group of the rows [steps_source] draws: 3.67 us past the dispatch,
+   uint8 rows of 96 elements, 40 rows in each of 3 blocks of rows, each block
+   also weighing its share of the elements copy_step copies one at a time. *)
+let steps_budget =
+  Gen.float_range (Plan.dispatch +. 3.8e-6) (Plan.dispatch +. 6e-6)
 
 (* Rows of 16, 17 or 210 bytes, or any from 16 to 300, rounded up to elements,
    of 2 elements or more: a row of one element is no row. Rows within axes more
@@ -788,7 +809,7 @@ let rows_source =
        rseed;
      })
 
-(* [rows] under the bound of {!law_rows_wide}, with budgets past the planner's
+(* [rows] under a bound of {!law_rows_wide}, with budgets past the planner's
    estimate of a launch of 64-bit byte indices over three axes, 18.4 us, but for
    rows within axes more. *)
 let budgets_wide rows =
@@ -798,13 +819,44 @@ let budgets_wide rows =
      let+ rbudget = option (float_range 2e-5 5e-5) in
      { c with rbudget = (if c.deep > 0 then None else rbudget) })
 
-let rows_wide = budgets_wide rows_source
+(* The bound of [law_rows_wide]'s 32-bit byte indices for rows of consecutive
+   elements, [2^15 - 256] bytes. A launch holds whole groups of 256 blocks of 16
+   bytes, 4096 bytes, and its estimate grows by waves of 7 groups past its first
+   7, so a budget of one wave stops a launch at 7 groups or fewer, 28672 bytes
+   at most: the bound lies past one wave and under two, so that such a launch
+   ends under it while a row of a few groups passes it. *)
+let wide_bytes = 15
 
-(* Rows the draws reach a few times in 300: 32 bytes, under the bound of
+(* Budgets that hold one wave of a copy of the rows [rows_long] draws, and no
+   more, within the planner's estimates: from past their dearest group, 9.48 us,
+   to under their least two waves, 19.0 us. *)
+let wave_budget = Gen.float_range 1e-5 1.85e-5
+
+(* Two or three rows of 30000 to 36000 bytes, around and past the bound of
+   [wide_bytes], whole or in launches of a wave: a row past the bound, in a
+   launch that ends under it, in about a quarter of the draws. *)
+let rows_long =
+  let open Gen in
+  with_pp pp_rows
+    (let* c = rows_source in
+     let w = widths.(c.rw) in
+     let* bytes = int_range 30000 36000 in
+     let* nrows = int_range 2 3 in
+     let+ rbudget = option wave_budget in
+     let cols = (bytes + w - 1) / w in
+     { c with deep = 0; outer = 1; nrows; cols; rbudget })
+
+let rows_wide =
+  Gen.with_pp pp_rows
+    (Gen.frequency [ (3, budgets_wide rows_source); (1, rows_long) ])
+
+(* Rows the draws reach a few times in 300: 32 bytes, under the bounds of
    {!law_rows_wide}; rows of rows whose blocks of the destination cross from one
    block of rows into the next; the most axes the launch's parameters hold, 7,
-   and one more, which a constant holds; and rows of 272 bytes, past that bound,
-   in launches of a block each, which end under it. *)
+   and one more, which a constant holds; two uint8 rows of 32520 bytes, past the
+   bound of [wide_bytes], in launches of 7, 7 and 2 groups, the first of which
+   ends under it; and rows of 210 bytes, which the draws of [rows_wide] reach in
+   about one in 20. *)
 let rows_examples =
   let c =
     {
@@ -831,8 +883,21 @@ let rows_examples =
     { c with outer = 2; nrows = 3; cols = 17 };
     { c with deep = held - 3; outer = 2; cols = 17 };
     { c with deep = held - 2; outer = 2; cols = 17; flip = true };
-    { c with cols = 272; rbudget = Some one_group };
+    { c with cols = 32520; rbudget = Some 1.4e-5 };
+    { c with cols = 210 };
   ]
+
+(* Rows that few draws cut into several launches, as a launch holds whole groups
+   of 256 blocks: 3 blocks of 40 uint8 rows of 300 bytes, 9 groups, under the
+   least budget [rows_budget] draws, which holds about 6 of them. *)
+let rows_several =
+  {
+    (List.hd rows_examples) with
+    outer = 3;
+    nrows = 40;
+    cols = 300;
+    rbudget = Some (Plan.dispatch +. 1.7e-6);
+  }
 
 (* nx_metal.mli: a copy of rows of 16 bytes or more runs copy_rows, or copy_step
    for rows of every other element ([rstep] 2), and gives the destination the
@@ -991,13 +1056,13 @@ let law_rows ?(narrow = (1 lsl 32) - 256) c =
       (row_bytes > narrow && List.exists (fun t -> not (wide t)) launches)
   end
 
-(* [law_rows] where a launch's byte indices take 64 bits past byte 256. *)
-let law_rows_wide c =
+(* [law_rows] where byte indices take 64 bits past [2^wide - 256]. *)
+let law_rows_wide ~wide c =
   Fun.protect
     ~finally:(fun () -> Nx_metal.bound_copy ~wide:32)
     (fun () ->
-      Nx_metal.bound_copy ~wide:9;
-      law_rows ~narrow:256 c)
+      Nx_metal.bound_copy ~wide;
+      law_rows ~narrow:((1 lsl wide) - 256) c)
 
 (* Rows of every other element: under 16 bytes; of one element under, at or over
    the least bytes copy_step takes a row of the width at, where it has one; of a
@@ -1027,20 +1092,32 @@ let steps_source =
              ]
      in
      let* nrows = frequency [ (1, constant 1); (3, int_range 2 40) ] in
-     let+ gap =
+     let* gap =
        if c.flip then int_range 0 20
        else frequency [ (1, constant 0); (3, int_range 1 20) ]
      in
-     { c with rstep = 2; cols = Int.max 2 cols; nrows; gap })
+     let+ rbudget =
+       match c.rbudget with
+       | None -> constant None
+       | Some _ -> map Option.some steps_budget
+     in
+     { c with rstep = 2; cols = Int.max 2 cols; nrows; gap; rbudget })
 
 let steps_wide = budgets_wide steps_source
 
+(* The bound of [law_rows_wide]'s 32-bit byte indices for rows of every other
+   element, [2^9 - 256] bytes: copy_step takes only a copy whose bytes fit it,
+   so the copy of a few short rows passes it. *)
+let wide_steps = 9
+
 (* Rows of every other element of the most axes the launch's parameters hold, 7,
-   and of one more; and, under the bound of {!law_rows_wide}, whose draws reach
-   few, two rows into a destination on 16 bytes: at each width copy_step takes,
-   of one element under, at and over its least bytes, or of 72 and 264 bytes
-   where it has none, and of 32 bytes; of uint8 rows of 9 bytes; and of complex
-   elements. *)
+   and of one more; and, under the bound of [wide_steps], whose draws reach few,
+   two rows into a destination on 16 bytes: at each width copy_step takes, of
+   one element under, at and over its least bytes, or of 72 and 264 bytes where
+   it has none, and of 32 bytes; of uint8 rows of 9 bytes; of complex elements;
+   uint8 rows of 97 bytes 3 apart, whose blocks past the first row lie 3 bytes
+   past 16 in the source and take three aligned words; and one such row from its
+   buffer's byte 1. *)
 let steps_examples =
   let c = { (List.hd rows_examples) with rstep = 2 } in
   let complex =
@@ -1063,7 +1140,32 @@ let steps_examples =
         in
         List.map (fun cols -> { c with rw; cols }) (near @ [ 32 / w ]))
       [ 0; 1; 2; 3 ]
-  @ [ { c with rw = 0; cols = 9 }; { c with rw = 3; rdt = complex; cols = 9 } ]
+  @ [
+      { c with rw = 0; cols = 9 };
+      { c with rw = 3; rdt = complex; cols = 9 };
+      { c with rw = 0; cols = 97; gap = 3 };
+      { c with rw = 0; nrows = 1; cols = 97; rbase = 1 };
+    ]
+
+(* Rows of every other element that few draws cut into several launches: 3
+   blocks of 40 uint8 rows of 300 elements, past the bound of [wide_steps], so
+   copied an element a thread under 64-bit indices, whose launch at 20 us holds
+   one wave of 7 groups of its 141. *)
+let steps_several =
+  {
+    (List.hd rows_examples) with
+    rstep = 2;
+    outer = 3;
+    nrows = 40;
+    cols = 300;
+    rbudget = Some 2e-5;
+  }
+
+(* Rows of every other element that few draws cut into several launches of
+   copy_step: 3 blocks of 40 uint8 rows of 1200 elements, 36 groups of 256
+   blocks, under the least budget [steps_budget] draws. *)
+let steps_parted =
+  { steps_several with cols = 1200; rbudget = Some (Plan.dispatch +. 3.8e-6) }
 
 (* Each operand another output's destination shares memory with is first copied
    into workspace: two launches for it, one for an output whose operand is its
@@ -5143,6 +5245,7 @@ type waved = {
   wthreads : int;
   wresident : int;
   wbytes : int;
+  wlone : int;
   wops : int;
   wlinks : int;
 }
@@ -5150,8 +5253,9 @@ type waved = {
 let pp_waved ppf c =
   Format.fprintf ppf
     "%d and %d groups of %d threads, %d a core, each of %d bytes, %d ops, %d \
-     links"
+     links, and %d bytes one group's"
     c.wgroups (c.wgroups + 1) c.wthreads c.wresident c.wbytes c.wops c.wlinks
+    c.wlone
 
 let waved =
   let open Gen in
@@ -5167,9 +5271,10 @@ let waved =
      and+ wthreads = of_list [ 1; 32; 64; 128; 256; 1024 ]
      and+ wresident = int_range 1 24
      and+ wbytes = int_range 0 1_000_000
+     and+ wlone = frequency [ (1, constant 0); (1, int_range 0 1_000_000) ]
      and+ wops = int_range 0 1_000_000
      and+ wlinks = int_range 0 1000 in
-     { wgroups; wthreads; wresident; wbytes; wops; wlinks })
+     { wgroups; wthreads; wresident; wbytes; wlone; wops; wlinks })
 
 let waved_examples =
   [
@@ -5178,6 +5283,7 @@ let waved_examples =
       wthreads = 1024;
       wresident = 1;
       wbytes = 4096;
+      wlone = 0;
       wops = 4096;
       wlinks = 10;
     };
@@ -5186,19 +5292,22 @@ let waved_examples =
       wthreads = 128;
       wresident = 3;
       wbytes = 1;
+      wlone = 0;
       wops = 1;
       wlinks = 0;
     };
   ]
 
-(* plan.mli: at a fixed cost a group, a launch of more groups takes no less
-   time; from [k * cores + 1] to [(k + 1) * cores] groups, a partial wave to a
-   whole one, the same; and at a whole number of waves of groups of at least
-   {!Plan.lanes} threads, its counts at the device's rates. *)
+(* plan.mli: at a fixed cost a group and a fixed lone part, a launch of more
+   groups takes no less time; from [k * cores + 1] to [(k + 1) * cores] groups,
+   a partial wave to a whole one, the same; and at a whole number of waves of
+   groups of at least {!Plan.lanes} threads, its counts at the device's
+   rates. *)
 let law_waves c =
   let seconds g =
     Plan.seconds ~threads:c.wthreads ~groups:(g, 1, 1) ~resident:c.wresident
-      (cost ~bytes:(g * c.wbytes) ~ops:(g * c.wops) ~chain:c.wlinks ())
+      (cost ~bytes:(g * c.wbytes) ~lone:c.wlone ~ops:(g * c.wops)
+         ~chain:c.wlinks ())
   in
   let g = c.wgroups in
   let now = seconds g and next = seconds (g + 1) in
@@ -5208,16 +5317,16 @@ let law_waves c =
   cover "whole waves of groups" whole;
   cover "whole waves of full groups" (whole && c.wthreads >= Plan.lanes);
   cover "groups to the wave's end" ((g + 1) mod Plan.cores = 0);
-  (* [q / g] of a cost of [g] groups rounds by an ulp either way. *)
-  at_least ~msg:"one group more" float_exact ~than:(now *. (1. -. 1e-12)) next;
+  at_least ~msg:"one group more" float_exact ~than:now next;
   if g >= Plan.cores && not whole then
-    equal ~msg:"a wave's last group" (float_rel ~rel:1e-12 ~abs:0.) now next;
+    equal ~msg:"a wave's last group" float_exact now next;
   if whole && c.wthreads >= Plan.lanes then begin
     let wave = c.wresident * Plan.cores in
     let rates =
       Plan.dispatch
       +. Float.of_int (g * c.wbytes)
          /. (Float.of_int Plan.cores *. Plan.core_share)
+      +. (Float.of_int c.wlone /. Plan.core_share)
       +. Float.of_int (g * c.wops)
          /. (Float.of_int (Plan.cores * Plan.lanes) *. Plan.op_rate)
       +. (Float.of_int ((g + wave - 1) / wave * c.wlinks) /. Plan.lane_rate)
@@ -5323,7 +5432,9 @@ let budgeted =
 (* Copies of 16^4 strided elements under a launch's budget of 3e-5 s, which take
    several launches an output: of one output; of three that share a buffer,
    staged; and of one under a part's bound of that one launch's budget, which
-   cuts it into parts. *)
+   cuts it into parts. And a float32 copy of 100851 elements stepping by 2 under
+   5.2993e-6 s, whose last launch has fewer groups than the others in as many
+   waves: a cost that counts elements makes it the dearer. *)
 let budget_examples =
   let c ?(outputs = 1) ?(shared = false) ?call () =
     {
@@ -5337,7 +5448,22 @@ let budget_examples =
       call;
     }
   in
-  [ c (); c ~outputs:3 ~shared:true (); c ~call:3e-5 () ]
+  let float32 =
+    Option.get (List.find_index (( = ) (D.Any D.Float32)) rotatable)
+  in
+  let remainder =
+    {
+      dt = float32;
+      outputs = 1;
+      shape = [| 100851 |];
+      strides = Some [| 2 |];
+      shared = false;
+      tickets = 0;
+      budget = Some 5.2993e-6;
+      call = None;
+    }
+  in
+  [ c (); c ~outputs:3 ~shared:true (); c ~call:3e-5 (); remainder ]
 
 (* An array of [dt] and [shape] over one element of [b]. *)
 let broadcast dt shape b =
@@ -5399,8 +5525,7 @@ let plans ?call c =
       Plan.set w Nx_metal.Kernels.zero_dst at;
       Plan.set w Nx_metal.Kernels.zero_count 1;
       Plan.launch b Nx_metal.Kernels.Zero ~groups:(1, 1, 1)
-        ~cost:{ Plan.bytes = 4; ops = 0; chain = 0 }
-        w
+        ~cost:(cost ~bytes:4 ()) w
         [|
           {
             Plan.word = Nx_metal.Kernels.zero_dst;
@@ -5530,7 +5655,7 @@ let law_huge c =
    more: one load an element of an integer or a float, two of a complex number,
    stored on half its width. A transpose of 64 rows of 128 elements steps 128
    elements, and its launches may count at most two lines more a run of 64
-   elements, and six more a launch. *)
+   elements: a launch's six lines more are its lone, past its bytes. *)
 let test_strided_reads () =
   let rows = 64 and cols = 128 in
   let n = rows * cols in
@@ -5552,13 +5677,12 @@ let test_strided_reads () =
       let charged =
         Array.fold_left
           (fun t (l : Plan.launch) -> t + l.cost.bytes)
-          0 p.launches
+          0 (Plan.unroll p.runs)
       in
       let reads = n * ((D.bits dt / 8) + (loads * Plan.line)) in
-      let ends = 6 * Plan.line * Array.length p.launches in
       at_least ~msg:(D.name dt) int ~than:reads charged;
       at_most ~msg:(D.name dt) int
-        ~than:(reads + (2 * Plan.line * (n / rows)) + ends)
+        ~than:(reads + (2 * Plan.line * (n / rows)))
         charged)
     [
       (D.Any D.Uint8, 1);
@@ -5574,10 +5698,10 @@ let test_strided_reads () =
    operations more, and a block's elements more for as many groups of 32 blocks
    as the fewer of such blocks and groups, at least as many as the groups that
    hold one; its blocks share the weight, rounded up, beside its threads' 128
-   operations and 64 for the axis before its row. The blocks are counted here
-   one by one: rows of 97 and 104 bytes of uint8 (104 into a destination one
-   byte past 16, where every row's end crosses), and of 49 uint16 and float32
-   elements. *)
+   operations and 64 for the axis before its row, each launch's last group of
+   blocks counted as a full one. The blocks are counted here one by one: rows of
+   97 and 104 bytes of uint8 (104 into a destination one byte past 16, where
+   every row's end crosses), and of 49 uint16 and float32 elements. *)
 let test_step_serial () =
   let run = Nx_metal.Kernels.copy_run_bytes in
   List.iter
@@ -5613,31 +5737,148 @@ let test_step_serial () =
         (serial + Int.min serial ((blocks + 31) / 32)) * (run / w)
       in
       let share = ((elements * 512) + blocks - 1) / blocks in
-      let threads =
+      let threads, groups =
         Array.fold_left
-          (fun t (l : Plan.launch) ->
+          (fun (t, g) (l : Plan.launch) ->
             let x, y, z = l.groups and per, _, _ = l.threads in
-            t + (x * y * z * per))
-          0 p.launches
+            (t + (x * y * z * per), g + (x * y * z)))
+          (0, 0) (Plan.unroll p.runs)
       in
+      let per = threads / groups in
       let msg = Printf.sprintf "%s rows of %d bytes" (D.name dt) row in
       Array.iter
         (fun (l : Plan.launch) ->
           equal ~msg string
             (Printf.sprintf "copy_step_%d" (8 * w))
             (Nx_metal.Kernels.name l.kernel))
-        p.launches;
+        (Plan.unroll p.runs);
       equal ~msg int
-        ((threads * (128 + 64)) + (blocks * share))
+        ((threads * (128 + 64)) + (groups * Int.min per blocks * share))
         (Array.fold_left
            (fun t (l : Plan.launch) -> t + l.cost.ops)
-           0 p.launches))
+           0 (Plan.unroll p.runs)))
     [
       (D.Any D.Uint8, 97, 0);
       (D.Any D.Uint8, 104, 1);
       (D.Any D.Uint16, 49, 0);
       (D.Any D.Float32, 49, 4);
     ]
+
+(* The launches of a copy of [n] elements of [dt] over the workspace from a
+   source that steps by [step], planned under the budget in force. *)
+let copy_launches (D.Any dt) ~step n =
+  let b = Plan.make () in
+  let ws = Plan.workspace b in
+  let site l =
+    Nx_metal.Moves.site_at ~slot:ws ~base:0 ~residue:0 (D.Any dt) l
+  in
+  let offset = if step < 0 then (n - 1) * -step else 0 in
+  let src =
+    L.v ~offset ~strides:(Iarray.of_list [ step ]) (Iarray.of_list [ n ])
+  in
+  let dst = L.contiguous (Iarray.of_list [ n ]) in
+  ignore (Nx_metal.Moves.launch b ~n ~dst:(site dst) (site src) : float);
+  Plan.unroll (Plan.finish b).runs
+
+(* A copy of [fn] elements from a source that does not step by one element,
+   whose launches copy an element a thread, under a launch's budget drawn near
+   the library's. *)
+type fewer = { fdt : int; fn : int; fstep : int; fbudget : float }
+
+let pp_fewer ppf c =
+  let (D.Any dt) = List.nth rotatable c.fdt in
+  Format.fprintf ppf "%s, %d elements stepping by %d, %g s" (D.name dt) c.fn
+    c.fstep c.fbudget
+
+let fewer =
+  let open Gen in
+  with_pp pp_fewer
+    (let+ fdt = int_range 0 (List.length rotatable - 1)
+     and+ fn = int_range (1 lsl 30) (1 lsl 34)
+     and+ fstep = of_list ~pp:Format.pp_print_int [ 0; 2; -2; 3 ]
+     and+ fbudget = float_range 0.04 0.05 in
+     { fdt; fn; fstep; fbudget })
+
+(* plan.mli: [most] finds the most groups that fit for a cost whose fits hold of
+   every count below one they hold of, which moves.mli's copies state. So a copy
+   of fewer elements than one of its launches holds takes one launch that fits,
+   and a copy of a launch's elements and such fewer takes two: here, the fewest
+   whole groups of that launch's wave count, whose share of a fixed cost is the
+   largest. A copy's work a thread grows where its indices take 64 bits, past
+   about 2^32 elements or bytes, so every copy here runs under bound_copy's
+   least bound: each, of 2^30 elements or of a launch's, takes 64-bit indices
+   and copies an element a thread, none taking copy_step's blocks. *)
+let law_fewer c =
+  let dt = List.nth rotatable c.fdt in
+  Fun.protect ~finally:(fun () -> Nx_metal.bound_copy ~wide:32) @@ fun () ->
+  Nx_metal.bound_copy ~wide:9;
+  bounded c.fbudget (fun () ->
+      let first = (copy_launches dt ~step:c.fstep c.fn).(0) in
+      let per = Nx_metal.Kernels.threads first.kernel in
+      let g, _, _ = first.groups in
+      let q = (g + Plan.cores - 1) / Plan.cores in
+      let fewest = (Plan.cores * (q - 1)) + 1 in
+      cover "fewer groups in the launch's wave count" (fewest < g);
+      let check n count =
+        let ls = copy_launches dt ~step:c.fstep n in
+        equal ~msg:"launches" int count (Array.length ls);
+        Array.iter
+          (fun l ->
+            at_most ~msg:"a launch's estimate" float_exact
+              ~than:(Plan.allowed ()) (seconds l))
+          ls
+      in
+      if fewest < g then begin
+        check (fewest * per) 1;
+        check ((g + fewest) * per) 2
+      end)
+
+(* plan.mli: [zero] zeroes its bytes in launches each within [allowed ()], a
+   word a thread, and is their seconds together. *)
+type zeroing = { words : int; zbudget : float }
+
+let pp_zeroing ppf c = Format.fprintf ppf "%d words, %g s" c.words c.zbudget
+
+let zeroing =
+  let open Gen in
+  with_pp pp_zeroing
+    (frequency
+       [
+         ( 1,
+           let+ words = int_range 1 (1 lsl 16)
+           and+ zbudget = float_range 3e-6 1e-5 in
+           { words; zbudget } );
+         ( 1,
+           let+ words = int_range 1 (1 lsl 34)
+           and+ zbudget = float_range 0.04 0.05 in
+           { words; zbudget } );
+       ])
+
+(* A zeroing of a launch of 9218 words, 37 groups the last of 2, and one of
+   9216, 36 whole groups, the dearer when a cost counts its words. *)
+let zeroing_examples = [ { words = 18434; zbudget = 4.2269e-6 } ]
+
+let law_zero c =
+  bounded c.zbudget (fun () ->
+      let b = Plan.make () in
+      let t = Plan.zero b ~slot:(Plan.workspace b) ~at:0 (4 * c.words) in
+      let ls = Plan.unroll (Plan.finish b).runs in
+      let count (l : Plan.launch) =
+        Int64.to_int
+          (Bytes.get_int64_le l.words (8 * Nx_metal.Kernels.zero_count))
+      in
+      cover "several launches" (Array.length ls > 1);
+      equal ~msg:"words zeroed" int c.words
+        (Array.fold_left (fun t l -> t + count l) 0 ls);
+      Array.iter
+        (fun l ->
+          at_most ~msg:"a launch's estimate" float_exact ~than:(Plan.allowed ())
+            (seconds l))
+        ls;
+      equal ~msg:"the zeroing's seconds"
+        (float_rel ~rel:1e-9 ~abs:0.)
+        t
+        (Array.fold_left (fun t l -> t +. seconds l) 0. ls))
 
 (* Tickets *)
 
@@ -17402,7 +17643,7 @@ let terms_plan (k, n) =
         String.starts_with ~prefix:"contract_mv_"
           (Nx_metal.Kernels.name l.kernel)
       in
-      if Array.exists vector p.launches then "the vector kernels"
+      if Array.exists vector (Plan.unroll p.runs) then "the vector kernels"
       else "the tiles"
 
 (* nx_metal.mli: a float16 call the vector kernels take, of 256 columns, takes
@@ -19911,22 +20152,27 @@ let () =
                "a copy of 64-bit indices, under bound_copy, gives the elements \
                 of 32-bit ones"
                source_wide law_source_wide;
-             prop ~count:300 ~examples:rows_examples
+             prop ~count:300
+               ~examples:(rows_several :: rows_examples)
                "a copy of rows of 16 bytes or more runs copy_rows and gives \
                 its elements"
                rows_source law_rows;
-             prop ~count:200 ~examples:rows_examples
+             prop ~count:260 ~examples:rows_examples
                "a copy of rows of 64-bit byte indices, under bound_copy, gives \
                 its elements"
-               rows_wide law_rows_wide;
-             prop ~count:300 ~examples:steps_examples
+               rows_wide
+               (law_rows_wide ~wide:wide_bytes);
+             prop ~count:300
+               ~examples:(steps_parted :: steps_examples)
                "a copy of every other element in rows of its width's least \
                 bytes runs copy_step and gives its elements"
                steps_source law_rows;
-             prop ~count:100 ~examples:steps_examples
+             prop ~count:100
+               ~examples:(steps_several :: steps_examples)
                "a copy of every other element past bound_copy's bound copies \
                 an element a thread and gives its elements"
-               steps_wide law_rows_wide;
+               steps_wide
+               (law_rows_wide ~wide:wide_steps);
              test "an operand another output writes is staged in workspace"
                test_staged;
              test "a broadcast operand stages the elements it reads"
@@ -20019,6 +20265,12 @@ let () =
              test "a strided copy counts a line a load" test_strided_reads;
              test "copy_step weighs the elements it copies one at a time"
                test_step_serial;
+             prop
+               "a copy of fewer elements than a launch holds takes one launch"
+               fewer law_fewer;
+             prop ~examples:zeroing_examples
+               "a zeroing keeps each launch within the time budget" zeroing
+               law_zero;
            ];
          group "harness"
            [

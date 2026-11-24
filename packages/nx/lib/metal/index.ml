@@ -170,26 +170,21 @@ let division ~wide = if wide then Plan.wide_divide_ops else Plan.divide_ops
 let axis_ops ~wide = division ~wide + 48
 let atomic_ops = 512
 
-(* The most units of [count] whose launch of groups of [threads] threads and
-   [per] units, of [resident] a core, [cost m groups] for [m] units, fits
-   {!Plan.allowed}; 0 where a unit's does not. *)
+(* The most units of [count], in whole groups of [threads] threads and [per]
+   units, of [resident] a core, whose launch fits {!Plan.allowed}, at [cost u
+   groups] for [groups] groups of [u] units, [per] or [count] where it is fewer;
+   0 where a group's does not. *)
 let most ~threads ~per ~resident ~count cost =
-  let seconds m =
-    let groups = (m + per - 1) / per in
-    Plan.seconds ~threads ~groups:(groups, 1, 1) ~resident (cost m groups)
+  let u = Int.min per count in
+  let fits groups =
+    Plan.seconds ~threads ~groups:(groups, 1, 1) ~resident (cost u groups)
+    <= Plan.allowed ()
   in
-  let allowed = Plan.allowed () in
-  if seconds count <= allowed then count
-  else if seconds 1 > allowed then 0
+  if count <= 0 then per
   else
-    (* [lo] fits and [hi] does not. *)
-    let rec search lo hi =
-      if hi - lo <= 1 then lo
-      else
-        let mid = lo + ((hi - lo) / 2) in
-        if seconds mid <= allowed then search mid hi else search lo mid
-    in
-    search 1 count
+    match Plan.most ~fits ((count + per - 1) / per) with
+    | None -> 0
+    | Some groups -> Int.min count (groups * per)
 
 exception Over_budget
 
@@ -197,16 +192,17 @@ exception Over_budget
 let fitting f = try f () with Over_budget -> Error A.Declined
 
 (* Adds the launches of [k] over the units [first] (defaults to 0) to [count] -
-   1, [per] a group (a thread each by default), in pieces that each fit
-   {!Plan.allowed}: [words] with each piece's first unit and end at the words
-   [at], and [refs]. Raises [Over_budget] where a unit's launch passes the
-   budget. *)
+   1, [per] a group (a thread each by default), in pieces of whole groups that
+   each fit {!Plan.allowed} at {!most}'s cost: [words] with each piece's first
+   unit and end at the words [at], and [refs]. Raises [Over_budget] where a
+   group's launch passes the budget. *)
 let launches b k ?per ?(shared = 0) ?(first = 0) ~at:(wf, wc) ~resident ~cost
     ~count words refs =
   let threads = K.threads k in
   let per = Option.value per ~default:threads in
   let piece = most ~threads ~per ~resident ~count:(count - first) cost in
   if piece = 0 then raise Over_budget;
+  let u = Int.min per (count - first) in
   let at = ref first in
   while !at < count do
     let m = Int.min piece (count - !at) in
@@ -215,7 +211,7 @@ let launches b k ?per ?(shared = 0) ?(first = 0) ~at:(wf, wc) ~resident ~cost
     Plan.set w wc (!at + m);
     let groups = (m + per - 1) / per in
     Plan.launch b k ~groups:(groups, 1, 1) ~shared ~resident
-      ~cost:(cost m groups) w refs;
+      ~cost:(cost u groups) w refs;
     at := !at + m
   done
 
@@ -242,22 +238,27 @@ let read_bytes ~mode ~unit inner =
   | Copy | Gather _ ->
       if abs inner.ss <= 1 then unit else Int.min Plan.line (abs inner.ss * unit)
 
-(* The cost of [m] units in [groups] groups of a move of [u]'s units: each
-   unit's bytes written and read, a gather's positions, a line at each end of
-   each run of the innermost axis, and each thread's work; a gather's thread
-   reads its position, then its unit. *)
-let move_cost ~mode (u : units) m groups =
+(* The cost of [groups] groups of [per] units of a move of [u]'s units: each
+   unit's bytes written and read and a gather's positions; a line at each end of
+   each run of the innermost axis, and a gather's position a run where it
+   changes along runs, a group's share at [per / e] runs a group and two runs'
+   whole, the run a group's units may start within and the destination's ends;
+   and each thread's work. A gather's thread reads its position, then its
+   unit. *)
+let move_cost ~mode (u : units) per groups =
   let r = Array.length u.axes in
   let inner = if r = 0 then ax 1 ~sd:0 ~ss:0 ~si:0 else u.axes.(r - 1) in
   let unit = if u.bytes = 0 then 4 else u.bytes in
-  let runs = (m / inner.e) + 2 in
-  let idx =
+  let ends, idx =
     match mode with
-    | Copy | Fill _ -> 0
+    | Copy | Fill _ -> (2 * Plan.line, 0)
     | Gather { narrow; _ } ->
-        if inner.si = 0 then runs * Plan.line
-        else m * Int.min Plan.line (position_bytes ~narrow * abs inner.si)
+        if inner.si = 0 then (3 * Plan.line, 0)
+        else
+          ( 2 * Plan.line,
+            per * Int.min Plan.line (position_bytes ~narrow * abs inner.si) )
   in
+  let share = ((ends * per) + inner.e - 1) / inner.e in
   let wide = is_wide (count_of u.axes) in
   let ops =
     unit_ops
@@ -266,7 +267,8 @@ let move_cost ~mode (u : units) m groups =
   in
   {
     Plan.bytes =
-      (m * (unit + read_bytes ~mode ~unit inner)) + idx + (2 * Plan.line * runs);
+      groups * ((per * (unit + read_bytes ~mode ~unit inner)) + idx + share);
+    lone = 2 * ends;
     ops = K.threads K.Move * groups * ops;
     chain =
       (match mode with Fill _ -> 0 | Copy -> 1 | Gather _ -> 2)
@@ -429,25 +431,26 @@ let bound ?(runs = K.runs_chunk) ?(region = Plan.kept_workspace) ?(narrow = 31)
    and stores, 5 shuffles and the SIMD-groups' maxima. *)
 let runs_ops = 512
 
-(* The cost of [groups] groups of runs over [n] entries a row from a source
-   [stride] entries apart: each entry's read and write, a line at each end of a
-   group's, and each thread's work; a thread reads its entries, then steps 16
-   maxima, 5 shuffles, a barrier and 8 maxima. *)
-let runs_cost ~stride ~n m groups =
-  let entries = Int.min (m * Atomic.get chunk_bound) (m * n) in
+(* The cost of [groups] groups of [per] runs over [n] entries a row from a
+   source [stride] entries apart: each entry's read and write, a line at each
+   end of a group's, and each thread's work; a thread reads its entries, then
+   steps 16 maxima, 5 shuffles, a barrier and 8 maxima. *)
+let runs_cost ~stride ~n per groups =
+  let entries = Int.min (per * Atomic.get chunk_bound) (per * n) in
+  let read = Int.min Plan.line (8 * abs stride) in
   {
-    Plan.bytes =
-      (entries * (8 + Int.min Plan.line (8 * abs stride)))
-      + (4 * Plan.line * groups);
+    Plan.bytes = groups * ((entries * (8 + read)) + (4 * Plan.line));
+    lone = 0;
     ops = K.threads K.Runs * groups * runs_ops;
     chain = Plan.read_links + 64;
   }
 
-(* The cost of [m] entries of runs_carry: each entry read and written and its
-   chunk's carry. *)
-let carry_cost m groups =
+(* The cost of [groups] groups of [per] entries of runs_carry: each entry read
+   and written and its chunk's carry. *)
+let carry_cost per groups =
   {
-    Plan.bytes = (m * 16) + (2 * Plan.line * groups);
+    Plan.bytes = groups * ((per * 16) + (2 * Plan.line));
+    lone = 0;
     ops = K.threads K.Runs_carry * groups * unit_ops;
     chain = 2 * Plan.read_links;
   }
@@ -575,14 +578,15 @@ let runs b ~ops ~at ~rows ~k starts ends =
     carry ~bottom:(l = 0) ~dst:(below l) ~stride (n, chunks, top)
   done
 
-(* The cost of [m] positions of [width] bytes in [groups] groups of a range
-   gather of [k] runs a row: each position's write, the start and end it finds,
-   the rows' maxima once, a halving's step of work each, and a chain of a read a
-   step. *)
-let positions_cost ~width ~k ~rows m groups =
+(* The cost of [groups] groups of [per] positions of [width] bytes of a range
+   gather of [k] runs a row: each position's write and the start and end it
+   finds; the rows' maxima once, whole; a halving's step of work each, and a
+   chain of a read a step. *)
+let positions_cost ~width ~k ~rows per groups =
   let steps = log2 (2 * k) + 1 in
   {
-    Plan.bytes = (m * (width + (2 * Plan.line))) + Int.min (m * 8) (rows * k * 8);
+    Plan.bytes = groups * per * (width + (2 * Plan.line));
+    lone = Int.min (groups * per * 8) (rows * k * 8);
     ops = K.threads K.Runs_positions * groups * (unit_ops + (32 * steps));
     chain = (steps + 2) * Plan.read_links;
   }
@@ -923,14 +927,14 @@ let add_links ~narrow = if narrow then 8 else 0
 let step_ops k = match k with K.Fold_w -> 176 | K.Fold_n -> 160 | _ -> 64
 let step_links k = match k with K.Fold_w -> 20 | K.Fold_n -> 6 | _ -> 10
 
-(* The cost of [m] elements of [width] bytes, [narrow] floats or not, in
-   [groups] groups of kernel [k]'s fold of [rank] axes over [l] tap numbers,
+(* The cost of [groups] groups of [per] elements of [width] bytes, [narrow]
+   floats or not, of kernel [k]'s fold of [rank] axes over [l] tap numbers,
    whose windows [wins] read at most [reads] taps an element: each element's
    write, its reads of x and, where [resume], of its sum; a division an axis and
    each division of a scan of a window's taps for its first tap and, where
    [resume], two more scans for its seek; a step of each scan and of each window
    a read; and a chain of a read, its addition and its windows' steps a tap. *)
-let fold_cost k ~wide ~rank ~width ~narrow ~wins ~reads ~resume ~l m groups =
+let fold_cost k ~wide ~rank ~width ~narrow ~wins ~reads ~resume ~l per groups =
   let reads = Int.min l reads in
   let w = List.length wins in
   let scans = if resume then 3 else 1 in
@@ -946,8 +950,10 @@ let fold_cost k ~wide ~rank ~width ~narrow ~wins ~reads ~resume ~l m groups =
   in
   {
     Plan.bytes =
-      (m * width * (1 + (2 * reads) + Bool.to_int resume))
-      + (2 * Plan.line * groups);
+      groups
+      * ((per * width * (1 + (2 * reads) + Bool.to_int resume))
+        + (2 * Plan.line));
+    lone = 0;
     ops = K.threads K.Fold_n * groups * ops;
     chain =
       ((reads + 1) * Plan.read_links)
