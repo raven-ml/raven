@@ -217,9 +217,8 @@ let format (type v s) (dt : (v, s) D.t) =
    one. *)
 let ebytes f = Int.max 1 (f.ebits / 8)
 
-(* Writes [f]'s words: a real element's NaN key and the flips of its sign, and
-   the bits every key is xored with. *)
-let set_key w f ~descending =
+let put_key w ~at f ~descending ~nan_greatest =
+  let set w i v = set w (at + i) v and set64 w i v = set64 w (at + i) v in
   let bits = Int.min f.ebits 64 in
   let mask = if bits >= 64 then -1L else Int64.(pred (shift_left 1L bits)) in
   let sign = Int64.shift_left 1L (bits - 1) in
@@ -230,16 +229,16 @@ let set_key w f ~descending =
     else if f.kbytes >= 8 then -1L
     else Int64.(pred (shift_left 1L (8 * f.kbytes)))
   in
-  set w K.sort_kind f.kind;
-  set w K.sort_ebits f.ebits;
-  set w K.sort_kbytes f.kbytes;
-  set64 w K.sort_nan_abs nan_abs;
-  set64 w K.sort_kmask mask;
-  set64 w K.sort_flip (if float || signed then sign else 0L);
-  set64 w K.sort_flip_signed
+  set w K.key_kind f.kind;
+  set w K.key_ebits f.ebits;
+  set w K.key_kbytes f.kbytes;
+  set64 w K.key_nan_abs nan_abs;
+  set64 w K.key_kmask (if descending && nan_greatest then 0L else mask);
+  set64 w K.key_flip (if float || signed then sign else 0L);
+  set64 w K.key_flip_signed
     (if float then mask else if signed then sign else 0L);
-  set64 w K.sort_dmask_lo dmask_lo;
-  set64 w K.sort_dmask_hi (if descending && f.kbytes = 16 then -1L else 0L)
+  set64 w K.key_dmask_lo dmask_lo;
+  set64 w K.key_dmask_hi (if descending && f.kbytes = 16 then -1L else 0L)
 
 (* Kernels by width *)
 
@@ -450,7 +449,7 @@ let axes_constant b kept =
    more. *)
 let words k t ~extra =
   let w = Plan.words k in
-  set_key w t.f ~descending:t.descending;
+  put_key w ~at:K.sort_key t.f ~descending:t.descending ~nan_greatest:false;
   set w K.sort_x t.x.at;
   Option.iter (fun v -> set w K.sort_values v.at) t.values;
   set w K.sort_positions t.positions.at;

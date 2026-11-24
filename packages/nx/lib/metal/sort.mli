@@ -45,6 +45,21 @@ val unique :
 
     nx.metal has checked the call: its shapes fit. *)
 
+type format
+(** The type for how an element's bits become its key: kernels/keys.h's format
+    of a dtype. *)
+
+val format : ('v, 's) Nx_array.Dtype.t -> format
+(** [format dt] is [dt]'s key format. *)
+
+val put_key :
+  Bytes.t -> at:int -> format -> descending:bool -> nan_greatest:bool -> unit
+(** [put_key w ~at f ~descending ~nan_greatest] writes the words of [f]'s keys
+    into [w] from word [at], in {!Kernels.key_kind}'s order: the ascending keys,
+    or their complements where [descending]. Every NaN keys above every number
+    in ascending keys, and in descending ones below, or above where
+    [nan_greatest]: a scatter's [Min] keeps the least number or a NaN. *)
+
 (**/**)
 
 val of_facts :

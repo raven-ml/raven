@@ -44,20 +44,14 @@
    digits adds once a distinct digit of a SIMD-group, by the lowest lane
    of the digit's peers (device.h's nx_peers).
 
-   Keys. An element's key is an unsigned integer in the contract's order:
-   an unsigned integer its bits; a signed one its bits with the sign
-   flipped; a boolean 1 where not zero; a float its bits with every bit
-   flipped where the sign is set and the sign flipped elsewhere, so -0 sits
-   below +0, and every NaN, a magnitude past [nan_abs], all ones, above
-   +inf and equal; a complex number its real part's key above its
-   imaginary part's, all ones where either is a NaN. A descending sort
-   complements the keys: an ascending stable sort of them gives the
-   reversed order with equal elements in increasing position. The format
-   is the launch's words, the same for every element, so its branches are
-   uniform. */
+   Keys. An element's key is keys.h's, a NaN's all ones, a complex128's
+   at twice a complex64's width. A descending sort complements the keys:
+   an ascending stable sort of them gives the reversed order with equal
+   elements in increasing position. */
 
 #include "device.h"
 #include "values.h"
+#include "keys.h"
 
 using namespace metal;
 
@@ -235,48 +229,7 @@ static inline uint kbyte(u128 k, uint p) {
   return uint((p < 8 ? k.lo : k.hi) >> (8 * (p & 7))) & 255;
 }
 
-static inline bool fnan32(uint b, uint nan_abs) {
-  return (b & 0x7FFFFFFFu) > nan_abs;
-}
-static inline uint fkey32(uint b) {
-  return (b & 0x80000000u) != 0 ? ~b : b | 0x80000000u;
-}
-static inline bool fnan64(ulong b, ulong nan_abs) {
-  return (b & 0x7FFFFFFFFFFFFFFFul) > nan_abs;
-}
-static inline ulong fkey64(ulong b) {
-  return (b >> 63) != 0 ? ~b : b | (1ul << 63);
-}
-
-/* A real element's key is its bits xored with [flip_signed] where its
-   sign is set and [flip] where not, or [kmask] where its magnitude is past
-   [nan_abs]: the flips are the sign and all ones for a float, the sign
-   twice for a signed integer, zero for the others, and [nan_abs] all ones
-   for every non-float. A boolean's bits are first 1 where not zero. */
-static inline uint key_of(constant sort_words &w, uint b) {
-  if (w.kind == NX_SORT_BOOL) b = b != 0 ? 1u : 0u;
-  const uint sign = 1u << (uint(w.ebits) - 1);
-  const uint k = (b & ~sign) > uint(w.nan_abs)
-                     ? uint(w.kmask)
-                     : b ^ ((b & sign) != 0 ? uint(w.flip_signed) : uint(w.flip));
-  return k ^ uint(w.dmask_lo);
-}
-
-static inline ulong key_of(constant sort_words &w, ulong b) {
-  ulong k;
-  if (w.kind == NX_SORT_COMPLEX) {
-    const uint re = uint(b), im = uint(b >> 32), nan = uint(w.nan_abs);
-    k = fnan32(re, nan) || fnan32(im, nan)
-            ? ~0ul
-            : ulong(fkey32(re)) << 32 | ulong(fkey32(im));
-  } else {
-    const ulong sign = 1ul << 63;
-    k = (b & ~sign) > w.nan_abs ? w.kmask
-                                : b ^ ((b & sign) != 0 ? w.flip_signed : w.flip);
-  }
-  return k ^ w.dmask_lo;
-}
-
+/* A complex128's key, keys.h's for a complex64's at twice its width. */
 static inline u128 key_of(constant sort_words &w, u128 e) {
   u128 k;
   if (fnan64(e.lo, w.nan_abs) || fnan64(e.hi, w.nan_abs)) {

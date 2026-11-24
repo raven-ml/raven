@@ -1999,6 +1999,24 @@ enum {
   NX_SORT_COMPLEX,
 };
 
+/* A key's words (keys.h), which a sort's and a scatter's parameters each
+   hold in this order: its format, its element's bits, its bytes, the
+   magnitude past which a float is NaN, the key of a NaN, the bits a key
+   flips where its sign is clear and where it is set, and the bits a
+   descending key flips, low and high. */
+enum {
+  NX_KEY_KIND,
+  NX_KEY_EBITS,
+  NX_KEY_KBYTES,
+  NX_KEY_NAN_ABS,
+  NX_KEY_KMASK,
+  NX_KEY_FLIP,
+  NX_KEY_FLIP_SIGNED,
+  NX_KEY_DMASK_LO,
+  NX_KEY_DMASK_HI,
+  NX_KEY_WORDS,
+};
+
 /* A sort's flags: it stores the values; its first pass reads x through
    [order]; sort_block sorts each slice's candidates; its slices' counts
    and places take 64 bits, and its passes' positions; its slices'
@@ -2079,16 +2097,17 @@ enum {
   NX_SORT_PBYTES,
   NX_SORT_CARRY,
   NX_SORT_SKEW,
-  NX_SORT_KIND,
-  NX_SORT_EBITS,
-  NX_SORT_KBYTES,
-  NX_SORT_NAN_ABS,
-  NX_SORT_KMASK,
-  NX_SORT_FLIP,
-  NX_SORT_FLIP_SIGNED,
-  NX_SORT_DMASK_LO,
-  NX_SORT_DMASK_HI,
-  NX_SORT_N,
+  NX_SORT_KEY,
+  NX_SORT_KIND = NX_SORT_KEY + NX_KEY_KIND,
+  NX_SORT_EBITS = NX_SORT_KEY + NX_KEY_EBITS,
+  NX_SORT_KBYTES = NX_SORT_KEY + NX_KEY_KBYTES,
+  NX_SORT_NAN_ABS = NX_SORT_KEY + NX_KEY_NAN_ABS,
+  NX_SORT_KMASK = NX_SORT_KEY + NX_KEY_KMASK,
+  NX_SORT_FLIP = NX_SORT_KEY + NX_KEY_FLIP,
+  NX_SORT_FLIP_SIGNED = NX_SORT_KEY + NX_KEY_FLIP_SIGNED,
+  NX_SORT_DMASK_LO = NX_SORT_KEY + NX_KEY_DMASK_LO,
+  NX_SORT_DMASK_HI = NX_SORT_KEY + NX_KEY_DMASK_HI,
+  NX_SORT_N = NX_SORT_KEY + NX_KEY_WORDS,
   NX_SORT_N_DIV,
   NX_SORT_COUNT,
   NX_SORT_SX,

@@ -177,6 +177,7 @@ METALLIBS = [
         "lib/metal/kernels/src/fold.h",
         "lib/metal/kernels/src/values.h",
         "lib/metal/kernels/src/direct.h",
+        "lib/metal/kernels/src/keys.h",
         "lib/metal/kernels/src/copy.metal",
         "lib/metal/kernels/src/loop.metal",
         "lib/metal/kernels/src/direct.metal",

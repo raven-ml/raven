@@ -31,6 +31,7 @@
      %{dep:kernels/src/fold.h}
      %{dep:kernels/src/values.h}
      %{dep:kernels/src/direct.h}
+     %{dep:kernels/src/keys.h}
      %{dep:kernels/src/copy.metal}
      %{dep:kernels/src/loop.metal}
      %{dep:kernels/src/direct.metal}
