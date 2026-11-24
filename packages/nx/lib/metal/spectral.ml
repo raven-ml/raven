@@ -1643,13 +1643,15 @@ let ms_epoch c ~n =
   else Int.max 1 (Int.min 16 (n / 16))
 
 (* A term of a product (sp_eig.h's ms_dot): its multiply-add after the fetch of
-   its factor's element and its operand's, each from cache. *)
-let term_links c = mac c.f + (2 * Plan.fetch_links)
+   its factor's element and its operand's, each from cache. A fetch's links are
+   a group's alone on a core, so they are charged [resident] times, the groups a
+   core of the launch holds. *)
+let term_links c ~resident = mac c.f + (2 * resident * Plan.fetch_links)
 
 (* The links of [rows] rows a thread of an update by a factor of [terms]
    columns: a row's operands read, then [terms] outputs of [terms] terms. *)
-let ms_far c ~rows ~terms =
-  rows * (Plan.read_links + (terms * terms * term_links c))
+let ms_far c ~resident ~rows ~terms =
+  rows * (Plan.read_links + (terms * terms * term_links c ~resident))
 
 (* The far updates' log (sp_eig.h's ms_log) in the n² complex scratch: [ms_logn]
    entries of 8 words, then their factors. *)
@@ -1674,9 +1676,9 @@ let ms_sweeps c = barrier_links + (2 * 8 * (Plan.read_links + (3 * mac c.f)))
    U on the launch's band and U into the log. A thread's rows to the right and
    above the window span fewer than the band's, so it takes at most one more
    than its share of the band. *)
-let ms_window c ~n ~epoch =
+let ms_window c ~resident ~n ~epoch =
   (16 * ((8 * ms_bulge c) + ms_sweeps c))
-  + ms_far c ~rows:(cdiv (ms_band ~n ~epoch) K.sp_half + 1) ~terms:32
+  + ms_far c ~resident ~rows:(cdiv (ms_band ~n ~epoch) K.sp_half + 1) ~terms:32
   + pass (32 * 32) ~ops:1
 
 (* An early deflation on 32 rows: the window's Schur form to its cap of [window]
@@ -1685,14 +1687,14 @@ let ms_window c ~n ~epoch =
    then the next sweep's shifts: the Schur form of the trailing 16 rows to its
    cap of [window] 16² positions and the sweep that passes it, and their
    sort. *)
-let ms_aed c =
+let ms_aed c ~resident =
   let jw = 32 and ns = 16 in
   let position = givens_links + (3 * barrier_links) + (6 * mac c.f) in
   let schur j = ((c.lim.schur.window * j * j) + j) * position in
   schur jw
   + (jw * jw / 2 * (givens_links + (6 * barrier_links)))
   + (jw * (tree_links + (6 * barrier_links) + (2 * jw * mac c.f)))
-  + ms_far c ~rows:(cdiv ns K.sp_half) ~terms:jw
+  + ms_far c ~resident ~rows:(cdiv ns K.sp_half) ~terms:jw
   + pass (jw * jw) ~ops:1
   + schur ns
   + (ns * ns * barrier_links)
@@ -1731,7 +1733,8 @@ let ms_size c ~nb ~n ~vectors =
   let f = c.f in
   let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
   let shared = K.sp_half * 4 in
-  let wave = Int.min nb (resident c k shared * Plan.cores c.gpu) in
+  let resident = resident c k shared in
+  let wave = Int.min nb (resident * Plan.cores c.gpu) in
   let epoch = ms_epoch c ~n in
   let band = ms_band ~n ~epoch in
   (* A launch's elements: a small block's sweeps over 75 rows and columns of H
@@ -1744,7 +1747,8 @@ let ms_size c ~nb ~n ~vectors =
     fits c k ~shared ~groups:wave
       (busy ~threads:K.sp_half ~bytes ~chain:links wave)
   in
-  let window = ms_window c ~n ~epoch and aed = ms_aed c in
+  let window = ms_window c ~resident ~n ~epoch in
+  let aed = ms_aed c ~resident in
   let position = ms_position c ~n ~vectors and row = ms_row c ~n ~vectors in
   let largest =
     List.fold_left Int.max window [ aed; 75 * position; 75 * row ]
@@ -1828,10 +1832,12 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
   (* A drain's thread walks the log: each entry's header fetched and tested, and
      for an entry it takes, its operands read; then the terms of at most the
      factors' 1024 elements of each of epoch + 1 windows, the windows' worth of
-     [epoch] times 16 shifts and one window of fewer. *)
+     [epoch] times 16 shifts and one window of fewer. Its fetches are charged at
+     the drain's resident groups a core. *)
+  let resident = resident c kd 0 in
   let terms = Int.min cap (1024 * (epoch + 1)) in
-  let entry = 2 + Plan.fetch_links + Plan.read_links in
-  let walk = (ms_logn * entry) + (terms * term_links c) in
+  let entry = 2 + (resident * Plan.fetch_links) + Plan.read_links in
+  let walk = (ms_logn * entry) + (terms * term_links c ~resident) in
   let outputs = Int.min n (32 * (epoch + 1)) in
   for _ = 1 to launches do
     let l = step_words k in
