@@ -69,6 +69,15 @@ stamp covers are listed by hand in `gen.py` and the dune rules, so
 `gen.py` refuses a unit that includes, outside the SDK, a file its stamp
 does not cover, from the dependencies `metal -MD` reports.
 
+`gen.py --sizes` bounds a first call: it times each kernel's cold
+pipeline build on an M1 Max, at each value of its function constants,
+and fails past 1.03 s. `cold.m`, a program `gen.py` compiles with
+`xcrun clang`, makes the builds as rig makes them, once a process, each
+process with a bundle identifier of its own, so Metal's cache serves
+none of them warm. Beside each time it prints the kernel's GPU code
+from `metal-tt`, a guide only. The times are the CPU's: run it on an
+otherwise idle machine.
+
 The library's metallib is 9,715,354 bytes (copy 4,736, copy_8 to copy_64
 4,448 to 4,464 each, copy_run 4,544, copy_rows 8,320, copy_rows_wide
 8,192, copy_step_8 to copy_step_64 7,136 to 7,200 each, zero 3,552,

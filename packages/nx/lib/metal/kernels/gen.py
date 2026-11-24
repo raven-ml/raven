@@ -5,7 +5,7 @@
 harness to their metallibs, and write kernels.ml, src/kernels.h as the
 host plans with it.
 
-    uv run packages/nx/lib/metal/kernels/gen.py [--check | --sizes]
+    uv run packages/nx/lib/metal/kernels/gen.py [--check | --sizes [NAME...]]
 
 The toolchain is Xcode's Metal toolchain, through xcrun, at the version
 VERSION pins: the script refuses another metal or metallib, since another
@@ -52,13 +52,23 @@ a copy of its sources under another directory, and refuses one whose
 builds differ. --check builds every metallib and kernels.ml in memory,
 writes nothing, and fails if any differs from the committed file.
 
---sizes compiles each kernel of the committed library for an M1 Max's
-GPU, applegpu_g13s, with the toolchain's metal-tt, as Metal compiles a
-pipeline at a call's first launch. It prints each kernel's bytes of GPU
-code and each family's sum, writes nothing, and fails if a kernel has
-more than 100 KiB. A pipeline's first compile takes about 5-13 ms a KiB
-on an M1 Max, so the bound keeps a kernel's first call near a second.
-It takes about 25 s and several cores.
+--sizes times each kernel's cold pipeline build on an M1 Max, the GPU
+the bound is stated at, and fails if a build takes more than
+MOST_COLD_MS. A program of its own, cold.m, which xcrun's clang compiles,
+builds each kernel of the committed library as rig does at a call's
+first launch, once for each value of its function constants, which are
+bools. Each of COLD_ROUNDS runs, the second in reverse order, is a fresh
+process with a bundle identifier no run used before, so Metal's cache
+for it starts empty and serves no build warm; the run deletes it after.
+A run's first build, of the library's stamp, starts Metal's compiler and
+is not timed. It prints each build's median, the runs' spread and its
+bytes of applegpu_g13s code from the toolchain's metal-tt, a guide: on
+an M1 Max a cold build took 5-11 ms a KiB, by the code. Then it prints
+each family's sums, and writes nothing. NAMEs choose kernels or
+families. The times are the CPU's, so the machine must be otherwise
+idle, and --sizes takes a little more than COLD_ROUNDS times the sum of
+the builds it prints. fft_steps.metallib's kernels are not timed: their
+constants are a plan's points and radices, which only the host lists.
 """
 
 import argparse
@@ -71,6 +81,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 
 nx = Path(__file__).resolve().parents[3]
 
@@ -366,15 +378,33 @@ def check(path, lib, irs, rows, stamp):
     print(f"  {len(lib)} bytes")
 
 
-# GPU code
+# Cold compiles
 
-# --sizes compiles every kernel of the library for the GPU of an M1 Max,
-# as Metal would at a first call, and measures each one's code. A
-# pipeline's first compile takes time about proportional to its code,
-# 5-13 ms a KiB on an M1 Max, so a kernel of more than MOST_CODE bytes
-# makes a first call wait for about a second or more.
+# --sizes times each kernel's cold pipeline build on an M1 Max, one of the
+# GPUs nx.metal computes on, at whose rates the bound is stated. A call's
+# first launch waits at most 1.5 s for its pipelines. Kernels that build
+# at once share the CPU, which slows each build up to 1.45 times, so a
+# kernel's build alone may take at most 1.5 / 1.45 s, MOST_COLD_MS.
+COLD_GPU = "Apple M1 Max"
+MOST_COLD_MS = 1030
+COLD_ROUNDS = 3
+COLD_SOURCE = Path(__file__).resolve().parent / "cold.m"
+CLANG = ["xcrun", "-sdk", "macosx", "clang", "-fobjc-arc", "-O2", "-Wall",
+         "-Werror", "-framework", "Foundation", "-framework", "Metal"]
+COLD_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" \
+"http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>{}</string>
+</dict>
+</plist>
+"""
+
+# The code Metal compiles for an M1 Max's GPU, by the toolchain's metal-tt
+# offline, which --sizes prints as a guide beside each build's time.
 SIZES_ARCH = "applegpu_g13s"
-MOST_CODE = 100 * 1024
 METAL_TT = ["xcrun", "-sdk", "macosx", "metal-tt"]
 OBJDUMP = ["xcrun", "-sdk", "macosx", "metal-objdump"]
 
@@ -384,6 +414,8 @@ def code_sizes(lib, names):
     its SIZES_ARCH code, from an archive of their pipelines that metal-tt
     compiles offline. The archive's objects name their modules, whose
     hashes are the metallib's functions' HASH tags."""
+    if not names:
+        return {}
     with tempfile.TemporaryDirectory() as directory:
         d = Path(directory)
         source, archive, spec = (d / "in.metallib", d / "out.metallib",
@@ -415,27 +447,134 @@ def code_sizes(lib, names):
     return out
 
 
-def sizes(families):
-    """Prints the code of each kernel of the committed library and each
-    family's sum, the largest first, and fails if a kernel's passes
-    MOST_CODE. [families] holds each kernel's family name, by name."""
+def specialised_size(lib, name, values):
+    """The bytes of SIZES_ARCH code of the kernel [name] of the metallib
+    [lib] specialised by [values], each bool constant's (index, value):
+    the archive holds that one pipeline."""
+    with tempfile.TemporaryDirectory() as directory:
+        d = Path(directory)
+        source, archive, spec = (d / "in.metallib", d / "out.metallib",
+                                 d / "pipelines.mtlp-json")
+        source.write_bytes(lib)
+        spec.write_text(json.dumps({
+            "libraries": {
+                "paths": [{"label": "nx", "path": str(source)}],
+                "specialized_functions": [{
+                    "label": "nxc", "function": f"alias:nx#{name}",
+                    "constant_values": [
+                        {"id_type": "FunctionConstantIndex",
+                         "id": {"data": i}, "value_type": "ConstantBool",
+                         "value": {"data": bool(v)}} for i, v in values]}]},
+            "pipelines": {"compute_pipelines": [
+                {"compute_function": f"alias:nxc#{name}",
+                 "support_indirect_command_buffers": True}]}}))
+        run([*METAL_TT, "-arch", SIZES_ARCH, str(source), str(spec), "-o",
+             str(archive)])
+        objects = run([*OBJDUMP, "--build-table=object", str(archive)])
+    return sum(int(s) for s in
+               re.findall(r"\(file offset:\d+, size:(\d+)\)", objects))
+
+
+def user_cache():
+    return Path(run(["getconf", "DARWIN_USER_CACHE_DIR"]).strip())
+
+
+def cold_round(source, directory, lib, warm, names):
+    """One run of the timer cold.m, [source], over [names] of the metallib
+    at [lib], after an untimed build of [warm]: each build's ms, by (name,
+    values). The timer is linked with a bundle identifier of its own, so
+    Metal's cache for it starts empty and holds no build that could serve
+    one warm; the cache is deleted after."""
+    d = Path(directory)
+    bundle = f"org.raven.nx-metal-cold.{uuid.uuid4().hex}"
+    cache = user_cache() / bundle
+    if cache.exists():
+        sys.exit(f"{cache} exists before its run")
+    plist, exe = d / "Info.plist", d / "cold"
+    plist.write_text(COLD_PLIST.format(bundle))
+    run([*CLANG, str(source), "-o", str(exe),
+         f"-Wl,-sectcreate,__TEXT,__info_plist,{plist}"])
+    try:
+        r = subprocess.run([str(exe), str(lib), warm, *names],
+                           capture_output=True, text=True)
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
+    if r.returncode:
+        sys.exit(r.stderr.strip())
+    lines = [line.split("\t") for line in r.stdout.splitlines()]
+    if lines[0][1] != COLD_GPU:
+        sys.exit(f"the GPU is {lines[0][1]!r}, not {COLD_GPU!r}, at whose "
+                 "rates the bound is stated")
+    return {(n, v): float(ms) for ms, n, v in lines[1:]}
+
+
+def values_of(text):
+    """The (index, value) pairs of the timer's [text]: "-" or "0=1,2=0"."""
+    if text == "-":
+        return ()
+    return tuple(tuple(map(int, p.split("="))) for p in text.split(","))
+
+
+def sizes(families, chosen):
+    """Prints, for each build of each kernel of the committed library that
+    [chosen] names, by its name or its family's (every kernel if [chosen]
+    is empty), its median cold build over COLD_ROUNDS runs, their spread,
+    and its code, the slowest first, then each family's sums; fails if a
+    median passes MOST_COLD_MS. [families] holds each kernel's family
+    name, by name."""
+    unknown = [c for c in chosen
+               if c not in families and c not in families.values()]
+    if unknown:
+        sys.exit(f"no kernel or family named {' '.join(unknown)}")
+    names = [n for n in sorted(families)
+             if not chosen or n in chosen or families[n] in chosen]
     path = METALLIBS[0][0]
-    code = code_sizes((nx / path).read_bytes(), sorted(families))
-    print(f"{path}, {SIZES_ARCH} code")
-    print(f"  {'kernel':<36} {'family':<28} {'KiB':>7}")
-    for name in sorted(code, key=lambda n: -code[n]):
-        print(f"  {name:<36} {families[name]:<28} {code[name] / 1024:>7.1f}")
+    lib = (nx / path).read_bytes()
+    warm = next(n for n in functions(lib) if n.startswith("nx_metal_sources_"))
+    start = time.monotonic()
+    times = {}
+    with tempfile.TemporaryDirectory() as directory:
+        d = Path(directory)
+        (d / "in.metallib").write_bytes(lib)
+        for i in range(COLD_ROUNDS):
+            order = names[::-1] if i % 2 else names
+            for key, ms in cold_round(COLD_SOURCE, d, d / "in.metallib", warm,
+                                      order).items():
+                times.setdefault(key, []).append(ms)
+    timed = time.monotonic() - start
+    plain = [n for (n, v) in times if v == "-"]
+    code = code_sizes(lib, plain)
+    for n, v in times:
+        if v != "-":
+            code[(n, v)] = specialised_size(lib, n, values_of(v))
+    builds = []
+    for (n, v), ms in times.items():
+        ms = sorted(ms)
+        median = ms[len(ms) // 2]
+        kib = code[n if v == "-" else (n, v)] / 1024
+        builds.append((median, (ms[-1] - ms[0]) / median, kib, n, v))
+    builds.sort(key=lambda b: -b[0])
+    print(f"{path} on an {COLD_GPU}: cold builds, median of {COLD_ROUNDS}, "
+          f"and {SIZES_ARCH} code")
+    print(f"  {'kernel':<36} {'family':<28} {'values':<8} {'ms':>7} "
+          f"{'spread':>6} {'KiB':>7}")
+    for median, spread, kib, n, v in builds:
+        print(f"  {n:<36} {families[n]:<28} {v:<8} {median:>7.1f} "
+              f"{spread:>6.1%} {kib:>7.1f}")
     sums = {}
-    for name, c in code.items():
-        sums[families[name]] = sums.get(families[name], 0) + c
-    print(f"  {'family':<36} {'kernels':>7} {'KiB':>7}")
-    for f in sorted(sums, key=lambda f: -sums[f]):
-        count = sum(1 for n in families if families[n] == f)
-        print(f"  {f:<36} {count:>7} {sums[f] / 1024:>7.1f}")
-    over = sorted(n for n in code if code[n] > MOST_CODE)
+    for median, _, kib, n, _ in builds:
+        count, ms, k = sums.get(families[n], (0, 0, 0))
+        sums[families[n]] = (count + 1, ms + median, k + kib)
+    print(f"  {'family':<36} {'builds':>7} {'s':>7} {'KiB':>7}")
+    for f in sorted(sums, key=lambda f: -sums[f][1]):
+        count, ms, kib = sums[f]
+        print(f"  {f:<36} {count:>7} {ms / 1000:>7.2f} {kib:>7.1f}")
+    print(f"  {len(builds)} builds timed in {timed:.0f} s")
+    over = [f"{n}" + ("" if v == "-" else f"[{v}]")
+            for median, _, _, n, v in builds if median > MOST_COLD_MS]
     if over:
-        sys.exit(f"{len(over)} kernels have more than {MOST_CODE // 1024} KiB "
-                 f"of {SIZES_ARCH} code: {' '.join(over)}")
+        sys.exit(f"{len(over)} builds take more than {MOST_COLD_MS} ms cold "
+                 f"on an {COLD_GPU}: {' '.join(over)}")
 
 
 # kernels.ml
@@ -647,13 +786,19 @@ def main():
     modes.add_argument("--check", action="store_true",
                        help="fail if a committed file differs; write nothing")
     modes.add_argument("--sizes", action="store_true",
-                       help="print each kernel's GPU code and fail past "
-                       f"{MOST_CODE // 1024} KiB; write nothing")
+                       help="time each kernel's cold build on an "
+                       f"{COLD_GPU}, print its GPU code beside it, and fail "
+                       f"past {MOST_COLD_MS} ms; write nothing")
+    parser.add_argument("names", nargs="*", metavar="NAME",
+                        help="with --sizes, the kernels or families to time "
+                        "(default: every kernel)")
     args = parser.parse_args()
+    if args.names and not args.sizes:
+        parser.error("a NAME goes with --sizes")
     pinned()
     text, rows, families = kernels_ml()
     if args.sizes:
-        sizes(families)
+        sizes(families, args.names)
         return
     built = {KERNELS_ML: text.encode()}
     for path, units, sources, holds in METALLIBS:
