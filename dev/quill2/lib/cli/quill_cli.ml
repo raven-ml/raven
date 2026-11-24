@@ -162,8 +162,10 @@ let open_cmd =
         "Prints the address of the page, on 127.0.0.1, and serves it until \
          interrupted. Nothing runs until Shift-Enter in the page runs from a \
          cell, or Run fresh runs every cell; then saving the notebook runs \
-         from its first changed cell. Outputs a run of the file would not \
-         store are marked.";
+         from its first changed cell. A cell's code edits in the page, which \
+         writes it to the notebook when it loses the focus, and Shift-Enter \
+         also runs from it; outputs in the file are written only by $(b,quill \
+         run). Outputs a run of the file would not store are marked.";
     ]
   in
   let file = Arg.(required & pos 0 (some file) None & info [] ~docv:"FILE") in
@@ -216,5 +218,6 @@ let connections = Live.connections
 let await_connections = Live.await_connections
 let before_cell = Session.before_cell
 let after_cell = Session.after_cell
+let writing = Notebook.writing
 let is_ppx name = Option.map Meta.is_ppx (Meta.find name)
 let locks = Cache.locks

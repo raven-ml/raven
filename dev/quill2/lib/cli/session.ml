@@ -23,8 +23,10 @@ type ask = From of int | Fresh
 
 (* [links] are the cells the runner ran, from the first; while [child] lives,
    its checkpoints are theirs. After the runner died they stay, to be shown,
-   until the next run. [working] holds while the thread runs what was asked, and
-   [in_cell] while a cell runs. *)
+   until the next run. [ran] is the requests of the notebook the links ran from,
+   which places them in a notebook changed since: the links agree with its first
+   cells. [working] holds while the thread runs what was asked, and [in_cell]
+   while a cell runs. *)
 type t = {
   runner : string list -> (string, string) result;
   lock : Mutex.t;
@@ -34,6 +36,7 @@ type t = {
   mutable values : (string * string) list; (* Of inputs, by label. *)
   mutable child : Child.t option;
   mutable links : link list;
+  mutable ran : Quill_protocol.cell list;
   mutable asked : ask option;
   mutable working : bool;
   mutable in_cell : int option;
@@ -117,6 +120,56 @@ let shown doc c l ~stale =
       in
       (j.region, mark, j.figures, Option.is_some j.failure && not l.stopped)
 
+(* [moves a b] maps each position in [a], from 0, to its place in [b], when it
+   has one: the cells of [a] and [b] that a longest common subsequence pairs, by
+   source and [.fails], and inside each hunk between them of as many cells on
+   both sides, the cells in turn. Other cells of [a] are gone. *)
+let moves (a : Quill_protocol.cell list) (b : Quill_protocol.cell list) =
+  let a = Array.of_list a and b = Array.of_list b in
+  let n = Array.length a and m = Array.length b in
+  let same i j = a.(i).source = b.(j).source && a.(i).fails = b.(j).fails in
+  let moved = Array.make n None in
+  (* The cells both begin and end with pair as they are, and the table spans the
+     cells between: [lcs.(i).(j)] is the length of a longest common subsequence
+     of the cells of [a] from [p + i] and of [b] from [p + j]. *)
+  let p = ref 0 in
+  while !p < min n m && same !p !p do
+    moved.(!p) <- Some !p;
+    incr p
+  done;
+  let p = !p and q = ref 0 in
+  while p + !q < min n m && same (n - 1 - !q) (m - 1 - !q) do
+    moved.(n - 1 - !q) <- Some (m - 1 - !q);
+    incr q
+  done;
+  let n' = n - p - !q and m' = m - p - !q in
+  let lcs = Array.make_matrix (n' + 1) (m' + 1) 0 in
+  for i = n' - 1 downto 0 do
+    for j = m' - 1 downto 0 do
+      lcs.(i).(j) <-
+        (if same (p + i) (p + j) then lcs.(i + 1).(j + 1) + 1
+         else max lcs.(i + 1).(j) lcs.(i).(j + 1))
+    done
+  done;
+  let hunk i0 i j0 j =
+    if i - i0 = j - j0 then
+      for k = 0 to i - i0 - 1 do
+        moved.(p + i0 + k) <- Some (p + j0 + k)
+      done
+  in
+  let rec walk i0 j0 i j =
+    if i = n' || j = m' then hunk i0 n' j0 m'
+    else if same (p + i) (p + j) then begin
+      hunk i0 i j0 j;
+      moved.(p + i) <- Some (p + j);
+      walk (i + 1) (j + 1) (i + 1) (j + 1)
+    end
+    else if lcs.(i + 1).(j) >= lcs.(i).(j + 1) then walk i0 j0 (i + 1) j
+    else walk i0 j0 i (j + 1)
+  in
+  walk 0 0 0 0;
+  moved
+
 let view_cells (t : t) =
   let doc = t.doc in
   let from_file blocked (c : Quill_doc.cell) =
@@ -126,6 +179,25 @@ let view_cells (t : t) =
       | None -> if Quill_doc.stale doc then Some (Quill_html.Stale "") else None
     in
     (c.region, mark, [])
+  in
+  (* Below the first changed cell, a link shows its outputs where its cell now
+     is, running or stale, so that a change never hides a running cell. *)
+  let changed k figures out links =
+    let cells = Array.of_list (Quill_doc.cells doc) in
+    let moved = moves t.ran (requests doc) in
+    let why = strf "the notebook changed at cell %d since it ran" (k + 1) in
+    let place l (d, figures) =
+      match if k + d < Array.length moved then moved.(k + d) else None with
+      | Some j when j < Array.length cells ->
+          let region, mark, drawn, _ =
+            shown doc cells.(j) l ~stale:(Some why)
+          in
+          out.(j) <- (region, mark, l.inputs);
+          (d + 1, drawn @ figures)
+      | _ -> (d + 1, figures)
+    in
+    let _, figures = List.fold_left (Fun.flip place) (0, figures) links in
+    (Array.to_list out, figures)
   in
   (* A value set for an input a cell read, which no run read since, makes the
      cell and the cells below it stale. *)
@@ -141,8 +213,12 @@ let view_cells (t : t) =
           stale
           ((region, mark, l.inputs) :: acc)
           (drawn @ figures) cells links
-    | cells, _ ->
-        (List.rev_append acc (List.map (from_file blocked) cells), figures)
+    | cells, links ->
+        let out =
+          Array.of_list
+            (List.rev_append acc (List.map (from_file blocked) cells))
+        in
+        changed (i - 1) figures out links
   in
   walk 1 None None [] [] (Quill_doc.cells doc) t.links
 
@@ -221,6 +297,12 @@ let edit t doc =
   | _ -> ());
   changed t
 
+let write ?run t doc =
+  locked t @@ fun () ->
+  t.doc <- doc;
+  Option.iter (fun k -> ask t (From k)) run;
+  changed t
+
 (* [reads label l] holds when [l] read the input [label]. *)
 let reads label l =
   List.exists (fun (i : Quill_protocol.input) -> i.label = label) l.inputs
@@ -278,6 +360,7 @@ let replace t doc ~libraries why =
     t.child <- None;
     t.late_stop <- false;
     t.links <- [];
+    t.ran <- requests doc;
     changed t;
     old
   in
@@ -337,6 +420,7 @@ let prepare t doc ~libraries ask =
         | Ok (Restored { kept; moved }) ->
             locked t (fun () ->
                 t.links <- take kept t.links;
+                t.ran <- requests doc;
                 t.note <- moved_note kept moved;
                 changed t);
             true
@@ -406,19 +490,27 @@ let rec run_cells t doc child =
       locked t @@ fun () ->
       if t.stopping || t.closed then `Stopped
       else if Option.is_some t.asked then `Asked
-      else begin
-        let link = { link with values = t.values } in
-        t.links <- t.links @ [ link ];
-        t.in_cell <- Some i;
-        changed t;
-        let unstop = t.late_stop in
-        t.late_stop <- false;
-        `Run (unstop, link)
-      end
+      else
+        match
+          first_difference (take i (requests doc)) (take i (requests t.doc))
+        with
+        | Some d -> `Changed d
+        | None -> begin
+            let link = { link with values = t.values } in
+            t.links <- t.links @ [ link ];
+            t.ran <- requests doc;
+            t.in_cell <- Some i;
+            changed t;
+            let unstop = t.late_stop in
+            t.late_stop <- false;
+            `Run (unstop, link)
+          end
     in
     match next with
     | `Stopped -> set_status t (strf "Stopped before cell %d." i)
     | `Asked -> ()
+    | `Changed d ->
+        set_status t (strf "Cell %d changed: Shift-Enter runs from it." d)
     | `Run (unstop, link) -> run_link t doc child i link ~unstop
   end
 
@@ -517,6 +609,7 @@ let create ~runner doc =
       values = [];
       child = None;
       links = [];
+      ran = requests doc;
       asked = None;
       working = false;
       in_cell = None;

@@ -18,13 +18,16 @@ type limits = {
   idle : float;
 }
 
+(* The largest body: a cell's source, which a page sends whole. *)
+let max_body = 1_048_576
+
 (* A page holds one connection to its events, and makes one at a time for the
    rest. *)
 let default_limits =
   {
     line = 8192;
     fields = 64;
-    body = 4096;
+    body = max_body;
     head = 10.;
     send = 10.;
     connections = 64;
@@ -45,9 +48,11 @@ type t = {
   images : (string, stat * string) Hashtbl.t;
       (* The [data:] URL of each image file read, with its file's [stat_key]. *)
   lock : Mutex.t; (* Guards [images]. *)
-  reading : Mutex.t; (* Guards [stat], held while the file is read. *)
+  reading : Mutex.t;
+      (* Guards [stat], held while any file is read or the notebook written:
+         closing a descriptor on the notebook in this process would drop an
+         edit's lock. *)
   mutable stat : stat; (* Of the file, last read. *)
-  mutable closed : bool;
   mutable threads : Thread.t list;
 }
 
@@ -145,8 +150,9 @@ let read_image path =
 
 (* [image t path] is the [data:] URL of the image [path], relative to the
    notebook's directory, when it is a regular file under that directory, links
-   resolved. *)
+   resolved. It reads under [reading], since the image can be the notebook. *)
 let image t path =
+  Mutex.protect t.reading @@ fun () ->
   let file = Filename.concat (notebook_dir t) path in
   match (Unix.realpath file, Unix.realpath (notebook_dir t)) with
   | real, dir when String.starts_with ~prefix:(Filename.concat dir "") real -> (
@@ -315,7 +321,10 @@ let push t oc (v : Session.view) sent =
   let same_page =
     sent.doc = Some bytes && List.length sent.cells = List.length v.cells
   in
-  if not same_page then Http.event oc "page" (fst (render t v))
+  if not same_page then begin
+    Http.event oc "file" (Notebook.digest bytes);
+    Http.event oc "page" (fst (render t v))
+  end
   else begin
     let changed =
       List.combine sent.cells v.cells
@@ -349,6 +358,51 @@ let stream t oc =
   loop 0
     (push t oc (Session.view t.session)
        { doc = None; cells = []; status = (false, "") })
+
+(* The file *)
+
+(* How often the server looks at the notebook's file. *)
+let watch_interval = 0.2
+
+let report_error = function
+  | Notebook.Malformed es ->
+      String.concat "\n" (List.map (Format.asprintf "%a" Quill_doc.pp_error) es)
+  | Failed m -> m
+
+(* [check t] reads the file when it changed since it was last read. One check
+   runs at a time, so that once {!settle}'s check returns, every change seen is
+   in the session. *)
+let check t =
+  Mutex.protect t.reading @@ fun () ->
+  let key = stat_key t.file in
+  if key <> t.stat then begin
+    t.stat <- key;
+    match Notebook.read t.file with
+    | Ok doc ->
+        let shown = (Session.view t.session).doc in
+        if Quill_doc.to_string doc <> Quill_doc.to_string shown then
+          Session.edit t.session doc
+    | Error e -> Session.unreadable t.session (report_error e)
+  end
+
+(* [write_change t ~digest ?run change] writes [change] against the bytes
+   [digest] names, and makes the result the session's notebook, with a run from
+   cell [run] when given. The session takes it before the file is read again, so
+   that a later save wins. A refusal reads the file now, so that the page is
+   sent what it holds. *)
+let write_change t ~digest ?run change =
+  let written =
+    Mutex.protect t.reading @@ fun () ->
+    let written = Notebook.write_change t.file ~digest change in
+    Result.iter (Session.write ?run t.session) written;
+    written
+  in
+  match written with
+  | Ok _ -> Ok ()
+  | Error (Notebook.Failed _) as e ->
+      check t;
+      Result.map ignore e
+  | Error (Malformed _) as e -> Result.map ignore e
 
 (* Requests *)
 
@@ -390,7 +444,14 @@ let get t oc (r : Http.request) =
           :: common)
         (fst (render t (Session.view t.session)))
   | None when path = "/events" -> stream t oc
-  | None -> file oc path (In_channel.with_open_bin t.file In_channel.input_all)
+  | None ->
+      (* Under [reading], since closing a descriptor on the file would drop the
+         lock of an edit being written. *)
+      let bytes =
+        Mutex.protect t.reading (fun () ->
+            In_channel.with_open_bin t.file In_channel.input_all)
+      in
+      file oc path bytes
 
 let post t reader oc (r : Http.request) =
   let token = Http.header r "x-quill-token" in
@@ -421,6 +482,40 @@ let post t reader oc (r : Http.request) =
           | Some label, Ok value ->
               Session.set t.session label value;
               ok ())
+      | "/edit" | "/add" | "/delete" -> (
+          let cell =
+            Option.bind (List.assoc_opt "cell" r.query) int_of_string_opt
+          in
+          match
+            ( cell,
+              List.assoc_opt "digest" r.query,
+              Http.body reader (http_limits t) r )
+          with
+          | _, _, Error e -> text oc e.status e.why
+          | (None | Some _), None, Ok _ ->
+              text oc 400
+                (r.path
+               ^ " takes the digest of the bytes the page shows as its query's \
+                  digest.")
+          | Some i, Some digest, Ok body when i >= 0 -> (
+              let run =
+                if r.path = "/edit" && List.mem_assoc "run" r.query then
+                  Some (i + 1)
+                else None
+              in
+              let change : Notebook.change =
+                match r.path with
+                | "/edit" -> Source (i, body)
+                | "/add" -> Add_below i
+                | _ -> Delete i
+              in
+              match write_change t ~digest ?run change with
+              | Ok () -> ok ()
+              | Error (Malformed _ as e) -> text oc 400 (report_error e)
+              | Error (Failed _ as e) -> text oc 409 (report_error e))
+          | _, Some _, Ok _ ->
+              text oc 400 (r.path ^ " takes a cell's index as its query's cell.")
+          )
       | "/stop" ->
           Session.stop t.session;
           ok ()
@@ -513,39 +608,16 @@ let serve t =
   in
   loop ()
 
-(* The file *)
-
-(* How often the server looks at the notebook's file. *)
-let watch_interval = 0.2
-
-let report_error = function
-  | Notebook.Malformed es ->
-      String.concat "\n" (List.map (Format.asprintf "%a" Quill_doc.pp_error) es)
-  | Failed m -> m
-
-(* [check t] reads the file when it changed since it was last read. One check
-   runs at a time, so that once {!settle}'s check returns, every change seen is
-   in the session. *)
-let check t =
-  Mutex.protect t.reading @@ fun () ->
-  let key = stat_key t.file in
-  if key <> t.stat then begin
-    t.stat <- key;
-    match Notebook.read t.file with
-    | Ok doc ->
-        let shown = (Session.view t.session).doc in
-        if Quill_doc.to_string doc <> Quill_doc.to_string shown then
-          Session.edit t.session doc
-    | Error e -> Session.unreadable t.session (report_error e)
-  end
-
+(* The watcher waits on [t.wake], which {!close} writes, so that closing does
+   not wait for its next look. *)
 let watch t =
   let rec loop () =
-    Thread.delay watch_interval;
-    if not t.closed then begin
-      check t;
-      loop ()
-    end
+    match Unix.select [ fst t.wake ] [] [] watch_interval with
+    | [], _, _ ->
+        check t;
+        loop ()
+    | _ -> ()
+    | exception Unix.Unix_error (EINTR, _, _) -> loop ()
   in
   loop ()
 
@@ -604,7 +676,6 @@ let start ?(limits = default_limits) ~runner file =
                 lock = Mutex.create ();
                 reading = Mutex.create ();
                 stat = stat_key file;
-                closed = false;
                 threads = [];
               }
             in
@@ -612,7 +683,6 @@ let start ?(limits = default_limits) ~runner file =
             Ok t)
 
 let close t =
-  t.closed <- true;
   ignore (Unix.write_substring (snd t.wake) "x" 0 1);
   Session.close t.session;
   List.iter Thread.join t.threads;

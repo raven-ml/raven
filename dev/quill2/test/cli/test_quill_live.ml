@@ -177,6 +177,34 @@ let page l =
   r.body
 
 let settle l = Quill_cli.settle l.live
+let nb l = Filename.concat l.dir "nb.md"
+
+(* The digest the page holds of the bytes it was shown. *)
+let hex s = Digest.BLAKE128.to_hex (Digest.BLAKE128.string s)
+
+(* [edit_raw l ?run ?digest i source] is the request that writes [source] as
+   cell [i]'s, from 0, against the bytes [digest] names: those of the file now
+   by default. *)
+let edit_raw l ?(run = false) ?digest i source =
+  let digest = match digest with Some d -> d | None -> hex (read (nb l)) in
+  request l
+    ~headers:[ ("Origin", origin l); ("X-Quill-Token", l.token) ]
+    ~body:source "POST"
+    (strf "/edit?cell=%d&digest=%s%s" i digest (if run then "&run" else ""))
+
+let edit l ?run ?digest i source =
+  exchange l.port (edit_raw l ?run ?digest i source)
+
+(* [cell_op l ?digest op i] adds an empty cell below cell [i], from 0, when [op]
+   is ["add"], and deletes cell [i] when it is ["delete"], against the bytes
+   [digest] names: those of the file now by default. *)
+let cell_op l ?digest op i =
+  let digest = match digest with Some d -> d | None -> hex (read (nb l)) in
+  exchange l.port
+    (request l
+       ~headers:[ ("Origin", origin l); ("X-Quill-Token", l.token) ]
+       ~body:"" "POST"
+       (strf "/%s?cell=%d&digest=%s" op i digest))
 
 (* Access *)
 
@@ -592,11 +620,14 @@ let opened e =
     (List.assoc_opt "content-type" headers)
 
 let stream_start =
-  test "The stream starts with the page and the status" @@ fun () ->
+  test "The stream starts with the digest, the page and the status" @@ fun () ->
   with_live (notebook [ "let x = 1" ]) @@ fun l ->
   let e = events l in
   Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
   opened e;
+  equal ~msg:"the digest of the page's bytes" (pair string string)
+    ("file", hex (read (nb l)))
+    (event e);
   let name, data = event e in
   equal string "page" name;
   contains ~sub:(cell_start 0) data;
@@ -858,8 +889,11 @@ type model = (int * string) list
 
 let prose n = String.concat "" (List.init n (fun _ -> "Some prose.\n\n"))
 
+(* A cell the page added has no line. *)
 let fence c =
-  if c = failing then "```ocaml {.run .fails}\n" ^ c ^ "\n```\n" else cell c
+  if c = failing then "```ocaml {.run .fails}\n" ^ c ^ "\n```\n"
+  else if c = "" then "```ocaml {.run}\n```\n"
+  else cell c
 
 let of_model (m : model) =
   "# Notebook\n\n" ^ cell "let x = ref 0" ^ "\n"
@@ -868,6 +902,9 @@ let of_model (m : model) =
 type action =
   | Run of int
   | Edit of int * string
+  | Page of int * string * bool
+  | Add of int
+  | Delete of int
   | Prose of int
   | Fresh
   | Set of string
@@ -875,6 +912,11 @@ type action =
 let pp_action ppf = function
   | Run i -> Format.fprintf ppf "run from %d" i
   | Edit (i, s) -> Format.fprintf ppf "edit %d to %S" i s
+  | Page (i, s, run) ->
+      Format.fprintf ppf "edit %d to %S in the page%s" i s
+        (if run then ", Shift-Enter" else "")
+  | Add i -> Format.fprintf ppf "add a cell below %d in the page" i
+  | Delete i -> Format.fprintf ppf "delete %d in the page" i
   | Prose i -> Format.fprintf ppf "add prose above %d" i
   | Fresh -> Format.fprintf ppf "run fresh"
   | Set v -> Format.fprintf ppf "set n to %s" v
@@ -900,6 +942,12 @@ let action =
        [
          (4, Gen.map (fun i -> Run i) index);
          (3, Gen.map (fun (i, s) -> Edit (i, s)) (Gen.pair index source));
+         ( 3,
+           Gen.map
+             (fun (i, s, run) -> Page (i, s, run))
+             (Gen.triple index source Gen.bool) );
+         (1, Gen.map (fun i -> Add i) index);
+         (1, Gen.map (fun i -> Delete i) index);
          (2, Gen.map (fun i -> Prose i) index);
          (1, Gen.constant Fresh);
          ( 3,
@@ -908,10 +956,22 @@ let action =
              (Gen.frequency [ (3, Gen.constant "5"); (1, Gen.constant "1") ]) );
        ])
 
+(* A change the page writes and does not run, which leaves the cells below it
+   showing their runs. *)
+let unrun =
+  Gen.with_pp pp_action
+    (Gen.frequency
+       [
+         (2, Gen.map (fun (i, s) -> Page (i, s, false)) (Gen.pair index source));
+         (1, Gen.map (fun i -> Add i) index);
+         (1, Gen.map (fun i -> Delete i) index);
+       ])
+
 let case =
-  Gen.pair
+  Gen.triple
     (Gen.list ~size:(Gen.constant cell_count) source)
     (Gen.list ~size:(Gen.int_range 1 4) action)
+    (Gen.option unrun)
 
 let update l i f = List.mapi (fun j y -> if j = i then f y else y) l
 
@@ -920,7 +980,20 @@ let save l m =
   settle l;
   m
 
-let act l m = function
+(* [page_op l m op i] posts [op] on the page's cell of the model's cell [i], and
+   checks that the file is then the model [m]. *)
+let page_op l m op i =
+  let r = cell_op l op (i + 1) in
+  equal ~msg:(strf "%s is written: %s" op r.body) int 204 r.status;
+  equal ~msg:"the file" string (of_model m) (read (nb l));
+  settle l;
+  m
+
+(* Actions name cells of the model they were drawn for; adds and deletes change
+   its length, so an index wraps. *)
+let rec act l m action =
+  let wrap i = i mod List.length m in
+  match action with
   | Run i ->
       posted l "/run" (string_of_int i);
       settle l;
@@ -930,6 +1003,34 @@ let act l m = function
       settle l;
       m
   | Edit (i, s) -> save l (update m i (fun (n, _) -> (n, s)))
+  | Page (i, s, run) ->
+      (* A page edit writes the source and keeps the info string, which the
+         model derives from the source: a [.fails] change is a save. *)
+      let i = wrap i in
+      if s = failing || snd (List.nth m i) = failing then act l m (Edit (i, s))
+      else begin
+        let r = edit l ~run (i + 1) (s ^ "\n") in
+        equal ~msg:(strf "the edit is written: %s" r.body) int 204 r.status;
+        let m = update m i (fun (n, _) -> (n, s)) in
+        equal ~msg:"the file" string (of_model m) (read (nb l));
+        settle l;
+        m
+      end
+  | Add i ->
+      let i = wrap i in
+      page_op l
+        (List.concat
+           (List.mapi (fun j c -> if j = i then [ c; (0, "") ] else [ c ]) m))
+        "add" i
+  | Delete i when wrap i = List.length m - 1 ->
+      (* The model holds no prose below its last cell. *)
+      act l m (Run 0)
+  | Delete i ->
+      (* The deleted cell's prose stays, above the next cell. *)
+      let i = wrap i in
+      let n, _ = List.nth m i in
+      let m = List.filteri (fun j _ -> j <> i) m in
+      page_op l (update m i (fun (k, c) -> (k + n, c))) "delete" i
   | Prose i -> save l (update m i (fun (n, c) -> (n + 1, c)))
   | Set v ->
       set l "n" v;
@@ -938,11 +1039,16 @@ let act l m = function
 
 let unmarked_is_fresh =
   prop "An unmarked output is a fresh run's" ~count:25 case
-  @@ fun (start, actions) ->
-  (* A notebook that reads an input runs, then sets it, last. *)
+  @@ fun (start, actions, last) ->
+  (* A notebook that reads an input runs, then sets it; a case may end on a run,
+     then a change the page does not run. *)
   let actions =
     if List.mem reading start then actions @ [ Run 0; Set "5" ] else actions
   in
+  let actions =
+    match last with Some a -> actions @ [ Run 0; a ] | None -> actions
+  in
+  cover "the page ends on a change it did not run" (Option.is_some last);
   let start = List.map (fun c -> (0, c)) start in
   let dir = temp_dir () in
   let final, live =
@@ -961,6 +1067,12 @@ let unmarked_is_fresh =
   in
   let fresh = stored dir (of_model above) in
   cover "a cell is marked" (List.exists marked live);
+  cover "the page edited a cell"
+    (List.exists
+       (function Page (_, s, _) -> s <> failing | _ -> false)
+       actions);
+  cover "the page added or deleted a cell"
+    (List.exists (function Add _ | Delete _ -> true | _ -> false) actions);
   cover "a set reached a cell that read it"
     (List.exists (fun c -> Option.is_some (find_from c 0 "n = 5 here")) live);
   cover "a cell that ran is unmarked"
@@ -976,8 +1088,12 @@ let unmarked_is_fresh =
   match breaks with
   | None -> ()
   | Some k ->
+      (* A failure a change made stale blocks nothing: the cells below it are
+         stale too. *)
       let failed =
-        Option.is_some (find_from (List.nth live k) 0 "Exception: Failure")
+        let c = List.nth live k in
+        Option.is_some (find_from c 0 "Exception: Failure")
+        && Option.is_none (find_from c 0 "data-mark=\"stale\"")
       in
       let below = List.filteri (fun i _ -> i > k) live in
       cover "a cell below a failure is blocked" (failed && below <> []);
@@ -1236,6 +1352,536 @@ let prose_above =
   equal (list bool) [ false; false; false ] (List.map marked live);
   equal (list string) (stored dir (of_model after)) live
 
+(* Editing *)
+
+(* A notebook as lines: prose, blank lines and cells, whose fences are of either
+   character, 3 to 5 of it, indented 0 to 3 spaces, some with a region, some
+   right after a cell or right before one, all in one line ending, with or
+   without a final newline and a stamp. *)
+type fenced = {
+  indent : int;
+  fence : string;
+  lines : string list;  (** The source's lines. *)
+  region : bool;
+}
+
+type item = Text of string | Cell of fenced
+type shape = { nl : string; items : item list; final : bool }
+
+(* The cell the page adds. *)
+let added = { indent = 0; fence = "```"; lines = []; region = false }
+
+let fenced_cells sh =
+  List.filter_map (function Cell f -> Some f | Text _ -> None) sh.items
+
+let lines_of = function
+  | Text s -> [ s ]
+  | Cell f ->
+      let pad = String.make f.indent ' ' in
+      let written l = if l = "" then "" else pad ^ l in
+      ((pad ^ f.fence ^ "ocaml {.run}") :: List.map written f.lines)
+      @ [ pad ^ f.fence ]
+      @ if f.region then [ ""; "```output"; "1"; "```" ] else []
+
+let render sh =
+  String.concat sh.nl (List.concat_map lines_of sh.items)
+  ^ if sh.final then sh.nl else ""
+
+(* [prose s] is the HTML of the blocks of the notebook [s] other than its cells,
+   if it reads. *)
+let prose s =
+  match Quill_doc.of_string ~file:"nb.md" s with
+  | Error _ -> None
+  | Ok t ->
+      let doc = Quill_doc.doc t in
+      let keep = function
+        | Quill_doc.Cell _ | Cmarkit.Block.Blank_line _ -> false
+        | _ -> true
+      in
+      let bs =
+        match Cmarkit.Doc.block doc with
+        | Cmarkit.Block.Blocks (bs, _) -> bs
+        | b -> [ b ]
+      in
+      let block =
+        Cmarkit.Block.Blocks (List.filter keep bs, Cmarkit.Meta.none)
+      in
+      let doc = Cmarkit.Doc.make ~defs:(Cmarkit.Doc.defs doc) block in
+      Some (Cmarkit_html.of_doc ~safe:false doc)
+
+(* [reads sh] holds when the bytes of [sh] read as its cells. *)
+let reads sh =
+  match Quill_doc.of_string ~file:"nb.md" (render sh) with
+  | Error _ -> false
+  | Ok t ->
+      let as_read (c : Quill_doc.cell) = (c.source, List.length c.region.outputs)
+      and as_drawn f =
+        ( String.concat "" (List.map (fun l -> l ^ "\n") f.lines),
+          if f.region then 1 else 0 )
+      in
+      List.equal ( = )
+        (List.map as_read (Quill_doc.cells t))
+        (List.map as_drawn (fenced_cells sh))
+
+let pool =
+  [
+    "let x = 1";
+    "";
+    "  let y = 2";
+    "(* ``` ~~~ *)";
+    "\tlet z = 3";
+    "``";
+    "```";
+    "~~~~";
+    "   ```";
+    "    ```";
+    "```  ";
+  ]
+
+let lines = Gen.list ~size:(Gen.int_range 0 3) (Gen.of_list pool)
+
+let fenced =
+  Gen.map
+    (fun ((indent, c, extra), (lines, region)) ->
+      { indent; fence = String.make (3 + extra) c; lines; region })
+    (Gen.pair
+       (Gen.triple (Gen.int_range 0 3)
+          (Gen.of_list [ '`'; '~' ])
+          (Gen.int_range 0 2))
+       (Gen.pair lines Gen.bool))
+
+(* Prose that a cell between keeps apart: paragraphs, list items and their
+   continuations, indented code and quotes. *)
+let prose_lines =
+  Gen.list ~size:(Gen.int_range 0 3)
+    (Gen.of_list
+       [ ""; ""; "Some prose."; "- item"; "  more"; "    code"; "> quote" ])
+
+let stamp = "<!-- quill " ^ String.make 32 '0' ^ " -->"
+
+let shape =
+  Gen.such_that reads
+    (Gen.map
+       (fun ((nl, chunks, tail), (stamped, final)) ->
+         let chunk (text, f) = List.map (fun s -> Text s) text @ [ Cell f ] in
+         let items =
+           (Text "# Notebook" :: List.concat_map chunk chunks)
+           @ List.map (fun s -> Text s) tail
+           @ if stamped then [ Text ""; Text stamp ] else []
+         in
+         { nl; items; final })
+       (Gen.pair
+          (Gen.triple
+             (Gen.of_list [ "\n"; "\r\n" ])
+             (Gen.list ~size:(Gen.int_range 1 4) (Gen.pair prose_lines fenced))
+             prose_lines)
+          (Gen.pair Gen.bool Gen.bool)))
+
+(* Operations name a cell by an index that wraps, since adds and deletes change
+   the count. *)
+type op = Source of int * string list | Add of int | Delete of int
+
+let pp_op ppf = function
+  | Source (i, ls) ->
+      Format.fprintf ppf "cell %d to %S" i (String.concat "\n" ls)
+  | Add i -> Format.fprintf ppf "add below %d" i
+  | Delete i -> Format.fprintf ppf "delete %d" i
+
+let op =
+  let i = Gen.int_range 0 3 in
+  Gen.frequency
+    [
+      (3, Gen.map (fun (i, ls) -> Source (i, ls)) (Gen.pair i lines));
+      (1, Gen.map (fun i -> Add i) i);
+      (2, Gen.map (fun i -> Delete i) i);
+    ]
+
+let splice_case =
+  Gen.with_pp
+    (fun ppf (sh, ops) ->
+      Format.fprintf ppf "%S, then %a" (render sh)
+        (Format.pp_print_list pp_op)
+        ops)
+    (Gen.pair shape (Gen.list ~size:(Gen.int_range 1 6) op))
+
+(* [at sh i] is the position in [sh.items] of its cell [i], from 0. *)
+let at sh i =
+  let rec go p n = function
+    | Cell _ :: _ when n = i -> p
+    | Cell _ :: rest -> go (p + 1) (n + 1) rest
+    | Text _ :: rest -> go (p + 1) n rest
+    | [] -> invalid_arg "at"
+  in
+  go 0 0 sh.items
+
+let blank = function Text "" -> true | _ -> false
+
+(* [changed op sh] is [sh] with the change [op] makes to its lines. A deleted
+   cell takes the blank lines above it when a blank line or the end follows it,
+   and leaves them when a line of text does. *)
+let changed op sh =
+  let items = Array.of_list sh.items in
+  let n = Array.length items in
+  let keep first last =
+    List.filteri (fun j _ -> j < first || j > last) sh.items
+  in
+  match op with
+  | Source (i, lines) ->
+      let p = at sh i in
+      let items =
+        List.mapi
+          (fun j it ->
+            match it with Cell f when j = p -> Cell { f with lines } | _ -> it)
+          sh.items
+      in
+      { sh with items }
+  | Add i ->
+      let p = at sh i in
+      let items =
+        List.concat
+          (List.mapi
+             (fun j it -> if j = p then [ it; Text ""; Cell added ] else [ it ])
+             sh.items)
+      in
+      { sh with items }
+  | Delete i ->
+      let p = at sh i in
+      if p + 1 < n && not (blank items.(p + 1)) then
+        { sh with items = keep p p }
+      else
+        let rec up q = if q > 0 && blank items.(q - 1) then up (q - 1) else q in
+        { sh with items = keep (up p) p }
+
+(* [step l sh op] applies [op] through the page: it is written when the cells
+   then read as changed and every other block as before, and refused, the file
+   untouched, otherwise. *)
+let step l sh op =
+  let n = List.length (fenced_cells sh) in
+  if n = 0 then sh
+  else
+    let op =
+      match op with
+      | Source (i, ls) -> Source (i mod n, ls)
+      | Add i -> Add (i mod n)
+      | Delete i -> Delete (i mod n)
+    in
+    let r =
+      match op with
+      | Source (i, ls) ->
+          edit l i (String.concat "" (List.map (fun l -> l ^ "\n") ls))
+      | Add i -> cell_op l "add" i
+      | Delete i -> cell_op l "delete" i
+    in
+    let sh' = changed op sh in
+    let kept = reads sh' && prose (render sh') = prose (render sh) in
+    let kind =
+      match op with
+      | Source _ -> "an edit"
+      | Add _ -> "an add"
+      | Delete _ -> "a delete"
+    in
+    cover (kind ^ " is written") kept;
+    cover "an edit is refused" ((not kept) && kind = "an edit");
+    cover "a delete is refused" ((not kept) && kind = "a delete");
+    cover "a change in CRLF is written" (kept && sh.nl = "\r\n");
+    cover "a change without a final newline is written" (kept && not sh.final);
+    if kept then begin
+      equal ~msg:(strf "%s is written: %s" kind r.body) int 204 r.status;
+      equal ~msg:"the file" string (render sh') (read (nb l));
+      sh'
+    end
+    else begin
+      equal ~msg:(strf "%s is refused: %s" kind r.body) int 400 r.status;
+      equal ~msg:"the file" string (render sh) (read (nb l));
+      sh
+    end
+
+let splices =
+  prop
+    "An edit, an add or a delete splices the file and keeps every other block"
+    ~count:100 splice_case
+  @@ fun (sh, ops) ->
+  with_live (render sh) @@ fun l -> ignore (List.fold_left (step l) sh ops)
+
+(* [start_run file] starts [quill run] on [file] in another process, its output
+   to a log. *)
+let start_run file =
+  let log = Filename.concat (temp_dir ()) "log" in
+  let fd = Unix.openfile log [ O_WRONLY; O_CREAT; O_CLOEXEC ] 0o600 in
+  let pid =
+    Unix.create_process runner
+      [| runner; "run"; "--runner"; runner; file |]
+      Unix.stdin fd fd
+  in
+  Unix.close fd;
+  (pid, log)
+
+(* [finish run] waits for [run] to end, and is its exit code and its log. *)
+let finish (pid, log) =
+  match Unix.waitpid [] pid with
+  | _, WEXITED code -> (code, read log)
+  | _ -> failf "quill run was killed: %s" (read log)
+
+let shift_enter =
+  test "Shift-Enter after an edit runs from the edited cell" @@ fun () ->
+  let dir = temp_dir () in
+  with_live ~dir (notebook [ counting; "let y = 1"; "let z = y + 1" ])
+  @@ fun l ->
+  posted l "/run" "0";
+  settle l;
+  let r = edit l ~run:true 1 "let y = 10\n" in
+  equal ~msg:"the edit is written" int 204 r.status;
+  equal ~msg:"the file" string
+    (notebook [ counting; "let y = 10"; "let z = y + 1" ])
+    (read (nb l));
+  settle l;
+  equal ~msg:"runs of the cell above" string "x"
+    (read (Filename.concat dir "runs"));
+  match cells (page l) with
+  | [ above; edited; below ] ->
+      equal ~msg:"marked" (list bool) [ false; false; false ]
+        (List.map marked [ above; edited; below ]);
+      contains ~sub:"val y : int = 10" edited;
+      contains ~sub:"val z : int = 11" below
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+let stale =
+  cases "A change against bytes the file no longer holds is refused" ~id:fst
+    [
+      ("an edit", fun l digest -> edit l ~digest 1 "let y = 4\n");
+      ("an add", fun l digest -> cell_op l ~digest "add" 1);
+      ("a delete", fun l digest -> cell_op l ~digest "delete" 1);
+    ]
+  @@ fun (_, change) ->
+  with_live (notebook [ "let x = 1"; "let y = 2 (* two *)" ]) @@ fun l ->
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  let _, seen = until e (fun (n, _) -> n = "file") in
+  let saved = notebook [ "let x = 1"; "let y = 3 (* three *)" ] in
+  write (nb l) saved;
+  let r = change l seen in
+  equal ~msg:"refused" int 409 r.status;
+  equal ~msg:"the file" string saved (read (nb l));
+  ignore (until e (fun ev -> ev = ("file", hex saved)));
+  let name, data = event e in
+  equal ~msg:"pushed" string "page" name;
+  contains ~sub:"(* three *)" (List.nth (cells data) 1)
+
+(* Leaving a cell writes it and runs nothing: the cells from it down are stale
+   until Shift-Enter. *)
+let saved =
+  test "An edit without Shift-Enter runs nothing" @@ fun () ->
+  let dir = temp_dir () in
+  with_live ~dir (notebook [ "let y = 1"; "let z = y + 1"; counting ])
+  @@ fun l ->
+  posted l "/run" "0";
+  settle l;
+  let r = edit l 0 "let y = 10\n" in
+  equal ~msg:"the edit is written" int 204 r.status;
+  settle l;
+  equal ~msg:"runs of the cell below" string "x"
+    (read (Filename.concat dir "runs"));
+  List.iter (fun c -> contains ~sub:"data-mark=\"stale\"" c) (cells (page l))
+
+(* A delete runs nothing, and the next run starts at the first changed cell,
+   above the cell it was asked from: the deleted binding is gone. *)
+let deleted =
+  test "A run after a delete starts at the first changed cell" @@ fun () ->
+  let dir = temp_dir () in
+  with_live ~dir
+    (notebook [ counting; "let y = 1"; "let w = 0"; "let z = y + 1" ])
+  @@ fun l ->
+  posted l "/run" "0";
+  settle l;
+  equal ~msg:"the delete" int 204 (cell_op l "delete" 1).status;
+  settle l;
+  equal ~msg:"runs of the first cell" string "x"
+    (read (Filename.concat dir "runs"));
+  posted l "/run" "2";
+  settle l;
+  equal ~msg:"runs of the first cell" string "x"
+    (read (Filename.concat dir "runs"));
+  match cells (page l) with
+  | [ _; _; z ] ->
+      equal ~msg:"marked" bool false (marked z);
+      contains ~sub:"Unbound value y" z
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+(* [gated gate] is a cell that prints, waits for [gate] its first time only, and
+   prints again. *)
+let gated gate =
+  strf
+    "let () = print_string \"before\\n\"; flush stdout; if Sys.file_exists %S \
+     then (ignore (input_line (open_in %S)); Sys.remove %S); print_string \
+     \"after\\n\""
+    gate gate gate
+
+let fifo () =
+  let gate = Filename.concat (temp_dir ()) "gate" in
+  Unix.mkfifo gate 0o600;
+  gate
+
+let has sub s = Option.is_some (find_from s 0 sub)
+
+(* A delete and an add keep the count of cells; each cell that ran shows its own
+   outputs, and the added one none. *)
+let placed =
+  test "A cell's outputs follow it through a delete and an add" @@ fun () ->
+  with_live (notebook [ "let a = 1"; "let b = 2"; "let c = 3"; "let d = 4" ])
+  @@ fun l ->
+  posted l "/run" "0";
+  settle l;
+  equal ~msg:"the delete" int 204 (cell_op l "delete" 1).status;
+  equal ~msg:"the add" int 204 (cell_op l "add" 1).status;
+  settle l;
+  match cells (page l) with
+  | [ a; c; e; d ] ->
+      contains ~sub:"val a : int = 1" a;
+      contains ~sub:"val c : int = 3" c;
+      equal ~msg:"outputs of the added cell" bool false (has "<samp>" e);
+      contains ~sub:"val d : int = 4" d
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+let placed_running =
+  test "A running cell stays marked where it moves" @@ fun () ->
+  let gate = fifo () in
+  with_live
+    (notebook
+       [ "let a = 1"; "let b = 2"; gated gate; "let d = 4"; "let e = 5" ])
+  @@ fun l ->
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  posted l "/run" "0";
+  ignore (until e (printed "<samp>before"));
+  equal ~msg:"the delete" int 204 (cell_op l "delete" 1).status;
+  equal ~msg:"the add" int 204 (cell_op l "add" 2).status;
+  let _, data =
+    until e (fun (n, d) -> n = "page" && List.length (cells d) = 5)
+  in
+  let running = List.map (has "data-mark=\"running\"") (cells data) in
+  equal ~msg:"running" (list bool) [ false; true; false; false; false ] running;
+  contains ~sub:"<samp>before" (List.nth (cells data) 1);
+  open_gate gate;
+  settle l;
+  match cells (page l) with
+  | [ _; g; d; _; _ ] ->
+      contains ~sub:"before\nafter\n</samp>" g;
+      contains ~sub:"data-mark=\"stale\"" g;
+      equal ~msg:"outputs of cell 3" bool false (has "<samp>" d)
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+(* A notebook keeps its mode through an edit. *)
+let mode =
+  cases "An edit keeps the notebook's mode" ~id:(strf "0o%o")
+    [ 0o644; 0o664; 0o600 ]
+  @@ fun perm ->
+  with_live (notebook [ "let x = 1" ]) @@ fun l ->
+  Unix.chmod (nb l) perm;
+  equal ~msg:"the edit" int 204 (edit l 0 "let x = 2\n").status;
+  equal ~msg:"the mode" int perm (Unix.stat (nb l)).st_perm
+
+(* A cell whose source changes while it runs shows its outputs as they come,
+   then is stale; a save from the editor then runs it again. The cell blocks on
+   [gate] its first time only. *)
+let changed_while_running =
+  cases "A cell changed while it runs shows its outputs" ~id:fst
+    [
+      ( "in the page",
+        fun l source ->
+          equal ~msg:"the edit is written" int 204
+            (edit l 1 (source ^ "\n")).status );
+      ( "in the editor",
+        fun l source -> write (nb l) (notebook [ "let x = 1"; source ]) );
+    ]
+  @@ fun (how, change) ->
+  let gate = fifo () in
+  let source = gated gate in
+  with_live (notebook [ "let x = 1"; source ]) @@ fun l ->
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  posted l "/run" "0";
+  ignore (until e (printed "<samp>before"));
+  change l (source ^ " (* changed *)");
+  let _, data =
+    until e (fun (n, d) ->
+        n = "page" && Option.is_some (find_from d 0 "(* changed *)"))
+  in
+  let running = List.nth (cells data) 1 in
+  contains ~msg:"while it runs" ~sub:"data-mark=\"running\"" running;
+  contains ~msg:"while it runs" ~sub:"<samp>before" running;
+  open_gate gate;
+  settle l;
+  let ran = List.nth (cells (page l)) 1 in
+  contains ~sub:"before\nafter\n</samp>" ran;
+  if how = "in the page" then contains ~sub:"data-mark=\"stale\"" ran
+  else equal ~msg:"ran again" bool false (marked ran)
+
+let edit_during =
+  test "An edit during a run waits for the running cell" @@ fun () ->
+  let gate = Filename.concat (temp_dir ()) "gate" in
+  Unix.mkfifo gate 0o600;
+  let dir = temp_dir () in
+  with_live ~dir (notebook [ counting; gated gate; "let z = 1" ]) @@ fun l ->
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  posted l "/run" "0";
+  ignore (until e (printed "<samp>before"));
+  let r = edit l ~run:true 2 "let z = 2\n" in
+  equal ~msg:"the edit is written" int 204 r.status;
+  equal ~msg:"the file" string
+    (notebook [ counting; gated gate; "let z = 2" ])
+    (read (nb l));
+  open_gate gate;
+  settle l;
+  equal ~msg:"runs of the first cell" string "x"
+    (read (Filename.concat dir "runs"));
+  match cells (page l) with
+  | [ _; running; edited ] ->
+      equal ~msg:"the running cell is marked" bool false (marked running);
+      contains ~sub:"before\nafter\n</samp>" running;
+      contains ~sub:"val z : int = 2" edited
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+let edit_holds =
+  test ~timeout:60. "A run's write is refused while an edit writes" @@ fun () ->
+  with_live (notebook [ "let x = 1" ]) @@ fun l ->
+  held Quill_cli.writing @@ fun ~reached ~release ->
+  let s = connect l.port in
+  let ic = Unix.in_channel_of_descr s in
+  Fun.protect ~finally:(fun () -> close_in_noerr ic) @@ fun () ->
+  let raw = edit_raw l 0 "let x = 2\n" in
+  ignore (Unix.write_substring s raw 0 (String.length raw));
+  reached ();
+  let code, log = finish (start_run (nb l)) in
+  equal ~msg:"quill run's exit" int 1 code;
+  contains ~sub:"another quill is writing it" log;
+  release ();
+  equal ~msg:"the edit" int 204 (parse (In_channel.input_all ic)).status;
+  equal ~msg:"the file" string (notebook [ "let x = 2" ]) (read (nb l))
+
+let run_refused =
+  test ~timeout:60. "A run's write is refused once an edit wrote" @@ fun () ->
+  let gate = Filename.concat (temp_dir ()) "gate" in
+  Unix.mkfifo gate 0o600;
+  let waiting = strf "let () = ignore (input_line (open_in %S))" gate in
+  with_live (notebook [ "let x = 1"; waiting ]) @@ fun l ->
+  let run = start_run (nb l) in
+  (* The open returns once the run's second cell opens the gate: the run has
+     read the file. *)
+  let fd = Unix.openfile gate [ O_WRONLY; O_CLOEXEC ] 0 in
+  let r = edit l 0 "let x = 2\n" in
+  ignore (Unix.write_substring fd "go\n" 0 3);
+  Unix.close fd;
+  let code, log = finish run in
+  equal ~msg:"the edit" int 204 r.status;
+  equal ~msg:"quill run's exit" int 1 code;
+  contains ~sub:"the file changed during the run; nothing was written" log;
+  equal ~msg:"the file" string (notebook [ "let x = 2"; waiting ]) (read (nb l))
+
 let () =
   exit
     (run "quill_live"
@@ -1257,5 +1903,20 @@ let () =
              input_stopped;
              input_edit_below;
              input_during;
+           ];
+         group "Editing"
+           [
+             splices;
+             shift_enter;
+             saved;
+             deleted;
+             stale;
+             changed_while_running;
+             placed;
+             placed_running;
+             mode;
+             edit_during;
+             edit_holds;
+             run_refused;
            ];
        ])

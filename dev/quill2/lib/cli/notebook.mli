@@ -4,14 +4,19 @@
   ---------------------------------------------------------------------------*)
 
 (** Notebook files on disk: reading them, running their cells, and writing what
-    a run produced.
+    a run produced or an edit to a cell's source.
 
     A writer writes a notebook only if the file still holds the bytes it read:
     new figures first, named by their contents so that none is overwritten, then
-    the notebook, to a temporary file in its directory renamed over it, then it
-    deletes the figures nothing references. A writer holds an advisory lock on
-    the notebook while it writes, so a second writer is refused. Readers take no
-    lock. *)
+    the notebook, to a temporary file in its directory, of the notebook's mode,
+    synced to disk and renamed over it, then it deletes the figures nothing
+    references. A writer holds an advisory lock on the notebook while it writes,
+    so a writer in another process is refused; writers in one process take turns
+    themselves. Readers take no lock.
+
+    The rule holds between writers that take the lock. An editor that takes no
+    lock and saves between a writer's check of the bytes and its rename is
+    overwritten. *)
 
 type error =
   | Malformed of Quill_doc.error list  (** The notebook does not parse. *)
@@ -82,10 +87,45 @@ val result : run -> Quill_doc.t
 
 val write : run -> (unit, error) result
 (** [write r] writes [r]'s notebook and figures under the rules above. [Error]
-    if the notebook changed since it was read, or another writer holds it. *)
+    if the notebook changed since it was read, another writer holds it, or the
+    file system refuses a write. *)
 
 val diff : run -> string option
 (** [diff r] is [None] when writing [r] would change no byte of the notebook or
     of its figure directory, and otherwise a report of the differences: each
     cell whose region changes, stored lines against this run's, and the figure
     files that would be added or removed. *)
+
+(** {1:edits Edits} *)
+
+val digest : string -> string
+(** [digest s] is the hex {!Digest.BLAKE128} of the bytes [s], as
+    {!write_change} takes it. *)
+
+(** The type for changes to a notebook's cells, each naming a cell by its index
+    in {!Quill_doc.cells}, from 0. *)
+type change =
+  | Source of int * string
+      (** The cell's source becomes this one ({!Quill_doc.with_source}). *)
+  | Add_below of int
+      (** An empty cell follows the cell ({!Quill_doc.with_cell_below}). *)
+  | Delete of int
+      (** The cell and its region go ({!Quill_doc.without_cell}). *)
+
+val write_change :
+  string -> digest:string -> change -> (Quill_doc.t, error) result
+(** [write_change file ~digest c] writes the change [c] to the notebook [file],
+    under the rules above, the bytes read being those whose {!val-digest} is
+    [digest], and is the notebook written. Only the bytes [c] names change: the
+    other cells' outputs, the figures and the stamp stay, so the stored outputs
+    are stale until a run writes them. [Error (Failed _)] when the file does not
+    hold those bytes, has no such cell, another writer holds it, or the file
+    system refuses the write; [Error (Malformed _)] when the cell cannot take
+    [c]. *)
+
+(**/**)
+
+val writing : (unit -> unit) ref
+(** [writing] is called by a writer that holds a notebook's lock and found the
+    bytes it read, before it writes, for tests to hold it there. It is [ignore]
+    by default. *)

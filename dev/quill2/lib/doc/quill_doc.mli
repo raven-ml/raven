@@ -50,9 +50,11 @@
     holding only [:::], reserved for containers; and a stamp before the last
     line, which would otherwise stay behind as the author's text.
 
-    {b Round trip.} A document keeps the bytes it was read from, and
-    {!with_regions} changes it by splicing new bytes into regions and the stamp.
-    Nothing renders Markdown back, so a run never touches the author's bytes. *)
+    {b Round trip.} A document keeps the bytes it was read from. {!with_regions}
+    changes it by splicing new bytes into regions and the stamp, and
+    {!with_source} into one cell's source; {!with_cell_below} and
+    {!without_cell} add and remove a cell's bytes. Nothing renders Markdown
+    back, so a run never touches the author's bytes. *)
 
 (** {1:locations Locations and errors} *)
 
@@ -194,3 +196,41 @@ val with_regions : t -> region list -> t
     Raises [Invalid_argument] if [rs] and [cells t] differ in length, or if a
     figure's alt text holds a newline or U+0000 or is not valid UTF-8, which the
     parser replaces. *)
+
+val with_source : t -> int -> string -> (t, error) result
+(** [with_source t i s] is [t] with [s] as the source of its cell of index [i]
+    in {!cells}, from 0. The bytes between the cell's fences hold the lines of
+    [s], each one that is not empty after the opening fence's indentation, and
+    each ending with the opening fence line's line ending. Every other byte is
+    kept, the stamp included, so the result is {!stale} when [s] differs from
+    the cell's source. A source equal to the cell's keeps its bytes.
+
+    [Error] at the cell's fence when [s] is not empty and does not end with a
+    newline, holds a carriage return, has a line that closes the cell's fence,
+    or otherwise would not read back as [s] with the blocks other than cells as
+    they were, locations and layout aside.
+
+    Raises [Invalid_argument] if [i] is not the index of a cell. *)
+
+val with_cell_below : t -> int -> (t, error) result
+(** [with_cell_below t i] is [t] with an empty cell, [```ocaml {.run}] and a
+    closing fence, after its cell of index [i] in {!cells} and that cell's
+    region, a blank line between them, in the line ending of the region's last
+    line. Every other byte is kept, the stamp included. [Error] at the cell when
+    the result would not read as [t]'s cells with the empty one and its other
+    blocks as they were, locations and layout aside.
+
+    Raises [Invalid_argument] if [i] is not the index of a cell. *)
+
+val without_cell : t -> int -> (t, error) result
+(** [without_cell t i] is [t] without its cell of index [i] in {!cells} and that
+    cell's region. The blank lines above the cell go with it, back to the last
+    line of text above, when a blank line or the end of the file follows it;
+    otherwise its lines go and the blank lines above stay. Every other byte is
+    kept, the stamp included. So [without_cell] undoes {!with_cell_below} below
+    a cell that a blank line or the end of the file follows. [Error] at the cell
+    when the result would not read as [t]'s other cells and its other blocks as
+    they were, locations and layout aside: when the blocks around the cell would
+    join, as two paragraphs or a list and the text below it do.
+
+    Raises [Invalid_argument] if [i] is not the index of a cell. *)

@@ -55,6 +55,13 @@ let line_end s i =
   let rec loop i = if i >= n || is_line_break s.[i] then i else loop (i + 1) in
   loop i
 
+(* [line_start s i] is the position where the line holding [i] starts. *)
+let line_start s i =
+  let rec loop i =
+    if i > 0 && not (is_line_break s.[i - 1]) then loop (i - 1) else i
+  in
+  loop i
+
 (* [newline_at s i] is the line ending that starts at [i], if any. *)
 let newline_at s i =
   let n = String.length s in
@@ -260,10 +267,30 @@ let parse_attributes s =
 
 (* Documents *)
 
-type slot = { cell : cell; info : string; first : int; last : int; nl : string }
-(* A cell, its fence's info string, and its region's bytes \[[first];[last]\) in
-   the file: from the end of the cell's closing fence line to the end of the
-   region's last line. A new region uses the line ending [nl]. *)
+type code = {
+  code_first : int;
+  code_last : int;
+  pad : string;
+  fence : string;
+  code_nl : string;
+}
+(* A cell's source in the file: the bytes \[[code_first];[code_last]\), the
+   lines between its fences. Each line is written after [pad], the opening
+   fence's indentation, and ends with [code_nl], the opening fence line's line
+   ending. [fence] is the opening fence's characters, such as [```]. *)
+
+type slot = {
+  cell : cell;
+  info : string;
+  first : int;
+  last : int;
+  nl : string;
+  code : code;
+}
+(* A cell, its fence's info string, its source's bytes, and its region's bytes
+   \[[first];[last]\) in the file: from the end of the cell's closing fence line
+   to the end of the region's last line. A new region uses the line ending
+   [nl]. *)
 
 type stamp = { hex : string; first : int; last : int; prev : int }
 (* The stamp, on the bytes \[[first];[last]\), and [prev] the end of the content
@@ -402,7 +429,11 @@ let source r meta =
 
 type fence =
   | Code
-  | Cell_fence of { info : string node; attributes : string }
+  | Cell_fence of {
+      info : string node;
+      attributes : string;
+      fenced : Block.Code_block.fenced_layout;
+    }
   | Output_fence
   | Error_fence
   | Stray_attributes of Meta.t
@@ -414,12 +445,12 @@ let fence_kind cb =
   | `Indented, _ | _, None -> Code
   | `Fenced _, Some ("output", _) -> Output_fence
   | `Fenced _, Some ("error", _) -> Error_fence
-  | `Fenced _, Some ((info, meta) as node) -> (
+  | `Fenced fenced, Some ((info, meta) as node) -> (
       if not (String.contains info '{') then Code
       else
         match Block.Code_block.language_of_info_string info with
         | Some ("ocaml", rest) when String.starts_with ~prefix:"{" rest ->
-            Cell_fence { info = node; attributes = rest }
+            Cell_fence { info = node; attributes = rest; fenced }
         | _ -> Stray_attributes meta)
 
 let fence_text cb =
@@ -770,7 +801,21 @@ let cell_loc r l =
     last = last - start;
   }
 
-let read_cell r cb meta (info, info_meta) attributes parts =
+(* [code r fenced l] is where the source of the cell at [l], under the fence
+   [fenced], is in the file. A cell's fence is closed: an open one is an
+   error. *)
+let code r (fenced : Block.Code_block.fenced_layout) l =
+  let opening_end = line_end r.text (Textloc.first_byte l) in
+  let code_nl = Option.value ~default:r.nl (newline_at r.text opening_end) in
+  {
+    code_first = opening_end + String.length code_nl;
+    code_last = line_start r.text (Textloc.last_byte l);
+    pad = String.make fenced.indent ' ';
+    fence = fst fenced.opening_fence;
+    code_nl;
+  }
+
+let read_cell r cb fenced meta (info, info_meta) attributes parts =
   let region = read_region r parts in
   match parse_attributes attributes with
   | Error message ->
@@ -799,7 +844,10 @@ let read_cell r cb meta (info, info_meta) attributes parts =
       in
       let nl = Option.value ~default:r.nl (newline_at r.text first) in
       let block = Cell (cell, Meta.make ~textloc:(Textloc.span l last_l) ()) in
-      Some ({ cell; info; first; last; nl }, info_meta, block)
+      Some
+        ( { cell; info; first; last; nl; code = code r fenced l },
+          info_meta,
+          block )
 
 (* [read_blocks r bs] is the top-level blocks [bs] with each cell and its region
    as one [Cell] block, and the cells' slots with the meta of their info
@@ -812,9 +860,9 @@ let read_blocks r bs =
         match b with
         | Block.Code_block (cb, meta) -> (
             match fence_kind cb with
-            | Cell_fence { info; attributes } -> (
+            | Cell_fence { info; attributes; fenced } -> (
                 let parts, rest = take_region r rest in
-                match read_cell r cb meta info attributes parts with
+                match read_cell r cb fenced meta info attributes parts with
                 | Some (slot, info_meta, cell) ->
                     loop (cell :: blocks) ((slot, info_meta) :: slots) rest
                 | None -> loop (b :: blocks) slots rest)
@@ -982,6 +1030,156 @@ let splice s edits =
   let pos = List.fold_left add 0 edits in
   Buffer.add_substring b s pos (String.length s - pos);
   Buffer.contents b
+
+(* Sources *)
+
+(* [source_lines s] is the lines of the source [s], each without its newline. *)
+let source_lines s =
+  match List.rev (String.split_on_char '\n' s) with
+  | "" :: rev -> List.rev rev
+  | rev -> List.rev rev
+
+(* [written code l] is the line [l] of a source as the file holds it. *)
+let written code l = if l = "" then "" else code.pad ^ l
+
+(* [closes code l] holds when the line [l] of the file closes the fence: up to
+   three spaces, at least as many of the fence's character, then blanks. *)
+let closes code l =
+  let n = String.length l in
+  let rec skip p i = if i < n && p l.[i] then skip p (i + 1) else i in
+  let start = min (skip (( = ) ' ') 0) 3 in
+  let stop = skip (( = ) code.fence.[0]) start in
+  stop - start >= String.length code.fence && skip is_blank stop = n
+
+(* [reads_as cells t] holds when the cells of [t] are [cells]. Locations move
+   with the lines. *)
+let reads_as expected t =
+  List.equal
+    (fun (a : cell) (b : cell) -> { a with loc = b.loc } = b)
+    expected (cells t)
+
+(* [prose t] is the HTML of [t]'s blocks other than its cells: what a reader
+   sees of them, locations and layout aside. *)
+let prose t =
+  let keep = function Cell _ | Block.Blank_line _ -> false | _ -> true in
+  let bs =
+    match Doc.block t.doc with Block.Blocks (bs, _) -> bs | b -> [ b ]
+  in
+  let block = Block.Blocks (List.filter keep bs, Meta.none) in
+  Cmarkit_html.of_doc ~safe:false (Doc.make ~defs:(Doc.defs t.doc) block)
+
+(* [spliced t edit cells] is [t] with [edit] spliced in, if it reads back with
+   the cells [cells] and its other blocks as they were: removing a cell can join
+   the blocks around it, and adding one can split them. *)
+let spliced t edit expected =
+  match of_string ~file:t.file (splice t.text [ edit ]) with
+  | Ok t' when reads_as expected t' && String.equal (prose t) (prose t') ->
+      Some t'
+  | _ -> None
+
+let slot_at name t i =
+  match List.nth_opt t.slots i with
+  | Some s when i >= 0 -> s
+  | _ -> invalid_arg (Printf.sprintf "Quill_doc.%s: no cell of index %d" name i)
+
+let with_source (t : t) i source =
+  let slot = slot_at "with_source" t i in
+  let error message = Error { loc = slot.cell.loc; message } in
+  let lines = List.map (written slot.code) (source_lines source) in
+  if String.equal source slot.cell.source then Ok t
+  else if source <> "" && not (String.ends_with ~suffix:"\n" source) then
+    error "the source's last line does not end with a newline"
+  else if String.contains source '\r' then
+    error
+      "the source holds a carriage return, which Markdown reads as a newline"
+  else
+    match List.find_index (closes slot.code) lines with
+    | Some k ->
+        error
+          (Printf.sprintf "line %d of the source closes the cell's fence, %s"
+             (k + 1) slot.code.fence)
+    | None -> (
+        let bytes =
+          String.concat "" (List.map (fun l -> l ^ slot.code.code_nl) lines)
+        in
+        let first = slot.code.code_first and last = slot.code.code_last in
+        let expected =
+          List.mapi
+            (fun j (s : slot) ->
+              if j = i then { s.cell with source } else s.cell)
+            t.slots
+        in
+        match spliced t (~first, ~last, ~bytes) expected with
+        | Some t' -> Ok t'
+        | None -> error "the source does not read back as written")
+
+let empty_cell loc =
+  {
+    loc;
+    source = "";
+    fails = false;
+    hide = false;
+    id = None;
+    caption = None;
+    region = { outputs = []; error = None };
+  }
+
+let with_cell_below (t : t) i =
+  let slot = slot_at "with_cell_below" t i in
+  let nl = slot.nl in
+  let bytes = nl ^ nl ^ "```ocaml {.run}" ^ nl ^ "```" in
+  let expected =
+    List.concat
+      (List.mapi
+         (fun j (s : slot) ->
+           if j = i then [ s.cell; empty_cell s.cell.loc ] else [ s.cell ])
+         t.slots)
+  in
+  match spliced t (~first:slot.last, ~last:slot.last, ~bytes) expected with
+  | Some t' -> Ok t'
+  | None ->
+      Error
+        { loc = slot.cell.loc; message = "a cell below this one does not read" }
+
+(* [content_end s p] is where the last line before the line starting at [p] that
+   is not blank ends, if one is. *)
+let rec content_end s p =
+  if p = 0 then None
+  else
+    let crlf = p >= 2 && s.[p - 2] = '\r' && s.[p - 1] = '\n' in
+    let stop = p - if crlf then 2 else 1 in
+    let start = line_start s stop in
+    let rec blank i = i >= stop || (is_blank s.[i] && blank (i + 1)) in
+    if blank start then content_end s start else Some stop
+
+(* A deleted cell takes the blank lines above it, so that the blank lines below
+   it keep the blocks around it apart. A line of text right below it takes its
+   place, and the blank lines above stay. *)
+let without_cell (t : t) i =
+  let slot = slot_at "without_cell" t i in
+  let opening =
+    line_start t.text (slot.code.code_first - String.length slot.code.code_nl)
+  in
+  let edit =
+    match content_end t.text opening with
+    | Some first when not (line_follows t.text slot.last) ->
+        (~first, ~last:slot.last, ~bytes:"")
+    | _ ->
+        let nl = newline_at t.text slot.last in
+        let last = slot.last + Option.fold ~none:0 ~some:String.length nl in
+        (~first:opening, ~last, ~bytes:"")
+  in
+  let expected =
+    List.filteri (fun j _ -> j <> i) (List.map (fun s -> s.cell) t.slots)
+  in
+  match spliced t edit expected with
+  | Some t' -> Ok t'
+  | None ->
+      Error
+        {
+          loc = slot.cell.loc;
+          message = "the text around this cell reads otherwise without it";
+        }
 
 (* An alternative text reads back as written when it is one line of valid UTF-8
    without U+0000, which the parser replaces. *)

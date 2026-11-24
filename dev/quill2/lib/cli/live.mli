@@ -17,18 +17,33 @@
 
     {b Resources.} [GET /] is the page, rendered by {!Quill_html} as a static
     page is, with what the session shows and its marks; it loads [/quill.js],
-    which swaps what [GET /events] streams. [/events] is a stream of Server-Sent
-    Events: [page], the whole page, when the stream starts and whenever the
-    notebook changes; [cell], one cell's element, when what it shows changes, at
-    most one in flight; and [status], the line [busy] or [idle] then the
-    session's status. [/_quill/] holds the stylesheet and its fonts, and the
-    notebook's name its source. Images are in the page as [data:] URLs: a figure
-    from a run, and a file the notebook shows when it is a regular file under
-    the notebook's directory, links resolved. The server serves no other file.
-    [POST /run], whose body is a cell's index from 0, runs from that cell;
+    which swaps what [GET /events] streams and edits a cell's code in a
+    textarea. [/events] is a stream of Server-Sent Events: [file], the
+    {!Notebook.val-digest} of the notebook's bytes the page shows, then [page],
+    the whole page, when the stream starts and whenever the notebook changes;
+    [cell], one cell's element, when what it shows changes, at most one in
+    flight; and [status], the line [busy] or [idle] then the session's status.
+    [/_quill/] holds the stylesheet and its fonts, and the notebook's name its
+    source. Images are in the page as [data:] URLs: a figure from a run, and a
+    file the notebook shows when it is a regular file under the notebook's
+    directory, links resolved. The server serves no other file. [POST /run],
+    whose body is a cell's index from 0, runs from that cell;
     [POST /input?label=L], whose body is a value as text, sets the input [L]
     ({!Session.set}); [POST /stop] stops; [POST /fresh] runs every cell in a new
     runner.
+
+    [POST /edit?cell=I&digest=D], whose body is a source, each line ending with
+    a newline, writes it as the source of the cell of index [I], from 0;
+    [POST /add?cell=I&digest=D] adds an empty cell below it, and
+    [POST /delete?cell=I&digest=D] deletes it, its region included. Each writes
+    over the bytes whose digest is [D] ({!Notebook.write_change}), makes the
+    result the session's notebook and runs nothing ({!Session.write}), except
+    that [&run] in an edit's query runs from the cell. It is answered 204 once
+    written. A file that no longer holds those bytes, or that another quill
+    writes, is answered 409 and read again, so that the page is sent what it
+    holds; a change the cell cannot take is answered 400. Either way the file is
+    unchanged. The server's own writes take turns, and it reads the file only
+    between them.
 
     Every response carries [Referrer-Policy: no-referrer],
     [X-Content-Type-Options: nosniff] and [Cache-Control: no-store]. The page
@@ -64,7 +79,7 @@ type limits = {
 (** The type for the limits of what clients may hold. *)
 
 val default_limits : limits
-(** [default_limits] is 8 KiB per line, 64 fields, a 4 KiB body, 10 seconds for
+(** [default_limits] is 8 KiB per line, 64 fields, a 1 MiB body, 10 seconds for
     a request and for a write, 64 connections, and a comment after 15 idle
     seconds. *)
 

@@ -11,7 +11,8 @@
     byte of the notebook or its figure directory. [quill open FILE] serves the
     notebook's live page on 127.0.0.1 until interrupted: cells run from the
     page, outputs stream as they are written, and saving the file runs from its
-    first changed cell. [quill open] is not supported on Windows.
+    first changed cell, as does editing a cell's code in the page, which writes
+    only its source. [quill open] is not supported on Windows.
 
     Errors and warnings name the notebook's lines, wherever they point. Values
     that hold a location, [__FILE__], [__LINE__], [__LOC__] and
@@ -84,6 +85,10 @@ val before_cell : (unit -> unit) ref
 val after_cell : (unit -> unit) ref
 (** [after_cell] is called by a page's session once the runner answered a cell,
     before the session takes the answer. It is [ignore] by default. *)
+
+val writing : (unit -> unit) ref
+(** [writing] is called by a writer that holds a notebook's lock and found the
+    bytes it read, before it writes. It is [ignore] by default. *)
 
 val declaration : Quill_doc.t -> (string list, Quill_doc.error list) result
 (** [declaration doc] is the sorted libraries [doc] declares, or each misplaced

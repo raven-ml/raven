@@ -27,4 +27,4 @@
  (enabled_if
   (<> %{os_type} Win32))
  (deps ../../bin/quill/main.bc.exe)
- (libraries quill_cli quill_doc quill_html unix windtrap))
+ (libraries cmarkit quill_cli quill_doc quill_html unix windtrap))

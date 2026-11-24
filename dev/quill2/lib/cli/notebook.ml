@@ -15,16 +15,55 @@ let at (c : Quill_doc.cell) message =
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 
-(* [write_file path s] writes [s] to [path] through a temporary file in the same
-   directory renamed over it, so a reader sees the old bytes or the new ones,
-   never a part. *)
-let write_file path s =
-  let dir = Filename.dirname path in
-  let tmp =
-    Filename.temp_file ~temp_dir:dir ("." ^ Filename.basename path) ".tmp"
+(* [temp_file path perm] is a file created for writing beside [path], its name
+   and a descriptor on it. *)
+let temp_file path perm =
+  let names = Random.State.make_self_init () in
+  let rec create () =
+    let name =
+      Printf.sprintf ".%s.%06x.tmp" (Filename.basename path)
+        (Random.State.bits names land 0xffffff)
+    in
+    let tmp = Filename.concat (Filename.dirname path) name in
+    match Unix.openfile tmp [ O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC ] perm with
+    | fd -> (tmp, fd)
+    | exception Unix.Unix_error (EEXIST, _, _) -> create ()
   in
-  Out_channel.with_open_bin tmp (fun oc -> Out_channel.output_string oc s);
-  Sys.rename tmp path
+  create ()
+
+(* [write_file path s] writes [s] to [path] through a temporary file in the same
+   directory, synced, then renamed over it, so a reader sees the old bytes or
+   the new ones, never a part. The file keeps the mode it had; a new one takes
+   the process's default. *)
+let write_file path s =
+  let mode =
+    match Unix.stat path with
+    | st -> Some st.st_perm
+    | exception Unix.Unix_error (ENOENT, _, _) -> None
+  in
+  let tmp, fd = temp_file path (Option.value ~default:0o666 mode) in
+  match
+    Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
+    Option.iter (Unix.fchmod fd) mode;
+    let n = String.length s in
+    let rec write off =
+      if off < n then write (off + Unix.write_substring fd s off (n - off))
+    in
+    write 0;
+    Unix.fsync fd
+  with
+  | () -> Sys.rename tmp path
+  | exception e ->
+      Sys.remove tmp;
+      raise e
+
+(* [writing_to file f] is [f ()], a failure of the file system an error. *)
+let writing_to file f =
+  match f () with
+  | v -> v
+  | exception Unix.Unix_error (e, _, arg) ->
+      failed "%s: %s" (if arg = "" then file else arg) (Unix.error_message e)
+  | exception Sys_error e -> failed "%s" e
 
 let read file =
   match read_file file with
@@ -281,24 +320,41 @@ let holds r (path, bytes) =
 
 (* Writing *)
 
-let with_lock file f =
+let writing = ref ignore
+
+(* [locked_bytes fd] is the bytes of the file open on [fd]. *)
+let locked_bytes fd =
+  ignore (Unix.lseek fd 0 SEEK_SET);
+  In_channel.input_all (Unix.in_channel_of_descr fd)
+
+(* [with_lock file f] is [f bytes], run holding a lock on [file], whose bytes
+   are [bytes] then. A process's locks on a file go with the first descriptor it
+   closes on it, so the bytes are read through the locked one. A file renamed
+   over [file] while it was being locked is locked anew. *)
+let rec with_lock file f =
   match Unix.openfile file [ O_RDWR; O_CLOEXEC ] 0 with
   | exception Unix.Unix_error (e, _, _) ->
       failed "%s: %s" file (Unix.error_message e)
   | fd -> (
-      Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
+      let close () = Unix.close fd in
       match Unix.lockf fd F_TLOCK 0 with
       | exception Unix.Unix_error _ ->
+          close ();
           failed "%s: another quill is writing it" file
-      | () -> f ())
+      | () when not (Cache.locks fd file) ->
+          close ();
+          with_lock file f
+      | () -> Fun.protect ~finally:close (fun () -> f (locked_bytes fd)))
 
 let write r =
   let file = Quill_doc.file r.doc in
   let dir = notebook_dir r in
-  with_lock file @@ fun () ->
-  if read_file file <> Quill_doc.to_string r.doc then
+  with_lock file @@ fun bytes ->
+  if bytes <> Quill_doc.to_string r.doc then
     failed "%s: the file changed during the run; nothing was written" file
   else begin
+    !writing ();
+    writing_to file @@ fun () ->
     let figures = Filename.concat dir (figure_dir r) in
     if r.figures <> [] && not (Sys.file_exists figures) then
       Sys.mkdir figures 0o755;
@@ -316,6 +372,37 @@ let write r =
       Sys.rmdir figures;
     Ok ()
   end
+
+let digest s = Digest.BLAKE128.to_hex (Digest.BLAKE128.string s)
+
+type change = Source of int * string | Add_below of int | Delete of int
+
+let write_change file ~digest:read change =
+  with_lock file @@ fun bytes ->
+  if digest bytes <> read then
+    failed "%s: the file changed since it was read; nothing was written" file
+  else
+    let* doc =
+      Result.map_error
+        (fun es -> Malformed es)
+        (Quill_doc.of_string ~file bytes)
+    in
+    let i = match change with Source (i, _) | Add_below i | Delete i -> i in
+    if i < 0 || i >= List.length (Quill_doc.cells doc) then
+      failed "%s has no cell %d; nothing was written" file (i + 1)
+    else
+      let changed =
+        match change with
+        | Source (i, source) -> Quill_doc.with_source doc i source
+        | Add_below i -> Quill_doc.with_cell_below doc i
+        | Delete i -> Quill_doc.without_cell doc i
+      in
+      let* changed = Result.map_error (fun e -> Malformed [ e ]) changed in
+      !writing ();
+      writing_to file @@ fun () ->
+      if Quill_doc.to_string changed <> bytes then
+        write_file file (Quill_doc.to_string changed);
+      Ok changed
 
 (* Differences *)
 
