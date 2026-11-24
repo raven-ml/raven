@@ -79,10 +79,11 @@ val of_facts :
 
 val bound_sorts : parts:int -> wide:int -> unit
 (** [bound_sorts ~parts ~wide] makes a radix pass cut a slice into at most
-    [parts] parts in place of {!Kernels.sort_parts}, and a slice of at least
-    [2{^wide}] elements take 64-bit positions and counts whose low words carry
-    at bit [wide], in place of [2{^32}] and 32. It applies to calls planned
-    after it returns. For tests.
+    [parts] parts in place of {!Kernels.sort_parts}, more only where a part's
+    launch would pass {!Plan.allowed}[ ()], and a slice of at least [2{^wide}]
+    elements take 64-bit positions and counts whose low words carry at bit
+    [wide], in place of [2{^32}] and 32. It applies to calls planned after it
+    returns. For tests.
 
     Raises [Invalid_argument] if [parts] is not in \[1; {!Kernels.sort_parts}\]
     or [wide] not in \[1; 32\]. *)

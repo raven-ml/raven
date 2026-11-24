@@ -892,11 +892,12 @@
       launch zeroes the digit counts, one counts the digits of every byte of the
       keys, then each byte takes a launch that moves the elements, after one
       that counts where a slice has several parts: [2 + k] or [2 + 2k] launches.
-      A byte that every key of a slice shares is skipped within its launches. By
-      runs and merges, a launch sorts each run of [R] elements of a slice in a
-      group, [R] 4096 for elements of at most 4 bytes and 1024 for wider ones,
-      then each of [M = ⌈log2 ⌈n / R⌉⌉] launches merges pairs of runs into one:
-      [1 + M] launches.
+      A slice takes parts enough for a few groups a core, at most 256, and more
+      where a part's launch would pass 50 ms. A byte that every key of a slice
+      shares is skipped within its launches. By runs and merges, a launch sorts
+      each run of [R] elements of a slice in a group, [R] 4096 for elements of
+      at most 4 bytes and 1024 for wider ones, then each of [M = ⌈log2 ⌈n / R⌉⌉]
+      launches merges pairs of runs into one: [1 + M] launches.
 
     Where a slice's elements, of a byte or more, are not contiguous, as along
     the first axis of a matrix, a sort copies its slices contiguous into
@@ -1209,10 +1210,11 @@ include Nx_kernel.S
 
 val bound_sorts : parts:int -> wide:int -> unit
 (** [bound_sorts ~parts ~wide] makes a radix pass cut a slice into at most
-    [parts] parts in place of 256, and a slice of at least [2{^wide}] elements
-    take 64-bit positions and counts whose low words carry at bit [wide], in
-    place of [2{^32}] and 32, so that tests reach them with small arrays. It
-    applies to calls planned after it returns.
+    [parts] parts in place of 256, more only where a part's launch would pass
+    its budget, and a slice of at least [2{^wide}] elements take 64-bit
+    positions and counts whose low words carry at bit [wide], in place of
+    [2{^32}] and 32, so that tests reach them with small arrays. It applies to
+    calls planned after it returns.
 
     Raises [Invalid_argument] if [parts] is not in \[1; 256\] or [wide] not in
     \[1; 32\]. *)

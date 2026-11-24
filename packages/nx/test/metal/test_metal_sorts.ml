@@ -1454,9 +1454,9 @@ let overlap_examples =
 let mib = 1024 * 1024
 
 (* nx_metal.mli's workspace bytes of a sort of [count] slices of [n] keeping
-   [keep], its pieces rounded up to 256 bytes: at most 256 parts a slice, and
-   the copy where x is copied. *)
-let stated (D.Any dt) ~n ~count ~keep ~copied ~merged =
+   [keep], its pieces rounded up to 256 bytes: [parts] parts a slice, and the
+   copy where x is copied. *)
+let stated (D.Any dt) ~n ~count ~keep ~parts ~copied ~merged =
   let e = Int.max 1 (D.bits dt / 8) and k = key_bytes (D.Any dt) in
   let big = n >= 1 lsl 32 in
   let c = cap (D.Any dt) in
@@ -1479,7 +1479,7 @@ let stated (D.Any dt) ~n ~count ~keep ~copied ~merged =
     copy
     + piece (count * k * 256 * if big then 16 else 8)
     + piece (count * 4)
-    + piece (count * 256 * 256 * if big then 8 else 4)
+    + piece (count * parts * 256 * if big then 8 else 4)
     + (if k >= 2 then buffer else 0)
     + if k >= 3 then buffer else 0
 
@@ -1493,6 +1493,18 @@ let runs (p : Plan.t) =
       let past () = Bytes.get_int64_le l.words (8 * K.sort_first) > 0L in
       if String.starts_with ~prefix:"sort_" name && past () then None
       else Some name)
+
+(* The parts a slice of [p]'s radix passes takes, as its scatters' words give
+   them, 1 where it scatters none. *)
+let slice_parts (p : Plan.t) =
+  match
+    Array.find_opt
+      (fun (l : Plan.launch) ->
+        String.starts_with ~prefix:"sort_scatter" (K.name l.kernel))
+      (Plan.unroll p.runs)
+  with
+  | None -> 1
+  | Some l -> Int64.to_int (Bytes.get_int64_le l.words (8 * K.sort_units))
 
 (* The workspace bytes of [p]: the device's, or a buffer of its own. *)
 let workspace (p : Plan.t) =
@@ -1597,7 +1609,8 @@ let test_long_plans () =
           ~msg:(what ^ ", launches by nx_metal.mli")
           int (List.length path) (List.length ks);
         at_most ~msg:(what ^ ", workspace") int
-          ~than:(stated dt ~n ~count ~keep ~copied ~merged)
+          ~than:
+            (stated dt ~n ~count ~keep ~parts:(slice_parts p) ~copied ~merged)
           (workspace p);
         let parts =
           match Array.length p.parts with
@@ -1627,6 +1640,8 @@ let test_long_plans () =
       one f32 [| 1 lsl 15; 1 lsl 16 |];
       one f32 [| 1 lsl 28 |];
       one f32 [| 1 lsl 31 |];
+      one f32 [| (1 lsl 31) + 1 |];
+      one (D.Any D.Uint8) [| 1 lsl 33 |];
       one ~force:Merge f32 [| 1 lsl 31 |];
       one ~force:Merge f32 [| (1 lsl 31) + 1 |];
       one ~force:Radix f32 [| 64; 16384 |];
@@ -1671,6 +1686,8 @@ let test_long_plans () =
     float32 32768x65536: merges 248 in 2 parts, 12.281 s, max 49.99 ms, 16384 MiB
     float32 268435456: merges 118, 5.507 s, max 50.00 ms, 2048 MiB
     float32 2147483648: merges 1074 in 6 parts, 53.132 s, max 50.00 ms, 16384 MiB
+    float32 2147483649: radix 1294 in 6 parts, 55.088 s, max 49.99 ms, 16387 MiB
+    uint8 8589934592: radix 2577 in 13 parts, 71.790 s, max 49.97 ms, 33 MiB
     float32 2147483648 forced by merges: merges 1074 in 6 parts, 53.132 s, max 50.00 ms, 16384 MiB
     float32 2147483649 forced by merges: Nx_metal.Sort.bound_path
     float32 64x16384 forced by radix: radix 10, 0.028 s, max 6.08 ms, 9 MiB

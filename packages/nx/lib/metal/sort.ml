@@ -683,13 +683,18 @@ let select c ws t ks =
     ];
   block c t ks ~select:{ sel; cand; cand_p; pbytes = pb }
 
-(* The parts a pass cuts a slice of [tiles] tiles into, of [span] tiles each,
-   with parts enough for a few groups a core across the slices, at most the
-   bound's a slice. *)
-let parts ~count ~tiles =
+(* The parts a pass cuts a slice of [tiles] tiles into, of [span] tiles each:
+   parts enough for a few groups a core across the slices, at most the bound's a
+   slice, and more where a part of [span] tiles does not [fit] a launch, so that
+   a part's work is bounded whatever the slice's length. *)
+let parts ~count ~tiles ~fits =
   let most = Int.max 1 (ceil_div (Atomic.get parts_bound) count) in
-  let span = ceil_div tiles (Int.min tiles most) in
-  (ceil_div tiles span, span)
+  let rec go span =
+    let parts = ceil_div tiles span in
+    if span = 1 || fits ~parts ~span then (parts, span)
+    else go (ceil_div span 2)
+  in
+  go (ceil_div tiles (Int.min tiles most))
 
 (* A pass's buffers: elements, then positions. *)
 type buffer = { e : place; p : place }
@@ -702,11 +707,66 @@ let radix c ws t ks ~reuse =
   let kb = t.f.kbytes and eb = ebytes t.f in
   let tile = K.sort_threads * ks.tile_items in
   let tiles = ceil_div t.n tile in
-  let parts, span = parts ~count:t.count ~tiles in
-  let mark = Plan.mark b in
   let bin = 4 * if t.wide then K.sort_bin_wide else K.sort_bin in
   let entry = if t.wide then 8 else 4 in
   let pbuf = if t.wide then 8 else 4 in
+  let fields = fields t.f ~wide:t.wide in
+  let scatter_shared = scatter_shared t.f ks ~wide:t.wide in
+
+  (* The costs of a pass's launches of [m] parts of [span] tiles, [parts] a
+     slice. *)
+  let reads k shared m ~parts ~items ~elements =
+    let most =
+      in_wave ~gpu:c.gpu ~per_slice:parts
+        ~resident:(resident ~gpu:c.gpu k shared)
+    in
+    Int.max
+      (shared_lines t ~units:m ~per_slice:parts ~most items * line)
+      (m * items * elements)
+  in
+  let ccost ~parts ~span m =
+    let items = span * tile in
+    {
+      Plan.bytes =
+        reads ks.count count_shared m ~parts ~items ~elements:eb
+        + (m * 256 * entry * 3);
+      lone = parts * 256 * entry * 2;
+      lones = combiners ~units:parts m;
+      ops = m * ((items * w_count) + (256 * 8));
+      chain =
+        Plan.read_links + (ceil_div parts 8 * Plan.read_links) + parts + 16;
+    }
+  in
+  let edges = 2 * 256 * line * 2 in
+  let scost ~parts ~span m =
+    let items = span * tile in
+    let writes =
+      Int.max
+        ((items * (eb + pbuf)) + (span * edges))
+        ((out_lines t items * line) + (span * edges))
+    in
+    {
+      Plan.bytes =
+        reads ks.scatter scatter_shared m ~parts ~items ~elements:(eb + pbuf)
+        + (m * writes);
+      lone = 0;
+      lones = 0;
+      ops = m * items * (w_load + w_scatter_rank + (fields * w_scatter_move));
+      chain = Plan.read_links + (span * rank_links);
+    }
+  in
+  let fits k shared cost =
+    let resident = resident ~gpu:c.gpu k shared in
+    Plan.seconds ~gpu:c.gpu ~threads:(K.threads k) ~groups:(1, 1, 1) ~resident
+      (cost 1)
+    <= Plan.allowed ()
+  in
+  let parts, span =
+    parts ~count:t.count ~tiles ~fits:(fun ~parts ~span ->
+        fits ks.scatter scatter_shared (scost ~parts ~span)
+        && (parts = 1 || fits ks.count count_shared (ccost ~parts ~span)))
+  in
+  let mark = Plan.mark b in
   let hist = { slot = ws; at = Plan.take b (t.count * kb * 256 * bin) } in
   zero c hist (t.count * kb * 256 * bin);
   let meta = { slot = ws; at = Plan.take b (t.count * 4) } in
@@ -794,47 +854,7 @@ let radix c ws t ks ~reuse =
   set w K.sort_stride stride;
   set w K.sort_units parts;
   set w K.sort_units_div (Plan.divisor parts);
-  let items = span * tile in
-  let fields = fields t.f ~wide:t.wide in
-  let reads k shared m ~elements =
-    let most =
-      in_wave ~gpu:c.gpu ~per_slice:parts
-        ~resident:(resident ~gpu:c.gpu k shared)
-    in
-    Int.max
-      (shared_lines t ~units:m ~per_slice:parts ~most items * line)
-      (m * items * elements)
-  in
-  let ccost m =
-    {
-      Plan.bytes =
-        reads ks.count count_shared m ~elements:eb + (m * 256 * entry * 3);
-      lone = parts * 256 * entry * 2;
-      lones = combiners ~units:parts m;
-      ops = m * ((items * w_count) + (256 * 8));
-      chain =
-        Plan.read_links + (ceil_div parts 8 * Plan.read_links) + parts + 16;
-    }
-  in
-  let edges = 2 * 256 * line * 2 in
-  let scost m =
-    let writes =
-      Int.max
-        ((items * (eb + pbuf)) + (span * edges))
-        ((out_lines t items * line) + (span * edges))
-    in
-    {
-      Plan.bytes =
-        reads ks.scatter
-          (scatter_shared t.f ks ~wide:t.wide)
-          m ~elements:(eb + pbuf)
-        + (m * writes);
-      lone = 0;
-      lones = 0;
-      ops = m * items * (w_load + w_scatter_rank + (fields * w_scatter_move));
-      chain = Plan.read_links + (span * rank_links);
-    }
-  in
+  let ccost = ccost ~parts ~span and scost = scost ~parts ~span in
   let common = x_refs t @ [ read K.sort_hist hist; read K.sort_meta meta ] in
   for p = 0 to kb - 1 do
     let w = Bytes.copy w in
@@ -853,9 +873,8 @@ let radix c ws t ks ~reuse =
               ((write K.sort_counts cs :: ticket_ref :: common)
               @ List.map (fun (word, p) -> read word p) buffers)))
       counts;
-    units c ks.scatter ~total:(t.count * parts)
-      ~shared:(scatter_shared t.f ks ~wide:t.wide) ~cost:scost ~words:(ranged w)
-      ~refs:(fun ~first:_ ~stop:_ ->
+    units c ks.scatter ~total:(t.count * parts) ~shared:scatter_shared
+      ~cost:scost ~words:(ranged w) ~refs:(fun ~first:_ ~stop:_ ->
         Array.of_list
           (out_refs t
           @ (match counts with
