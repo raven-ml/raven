@@ -172,26 +172,20 @@ let cost ~work ~m ~per ~groups ~width ~unit (e, s) =
     chain = 0;
   }
 
-(* The most elements a launch of groups of [per] threads copies within
-   {!Plan.allowed}, by [cost]'s and {!Plan.seconds}' bounds, less one for
-   rounding: a dispatch, traffic of [m (width + read + 2 line / e) + 6 line]
-   bytes, and the work of [w] operations a thread, [work], and [x] more an
-   element, [extra]: [(m + per - 1) w / all + m x / all] seconds, where [all] is
-   [cores lanes op_rate], and [ceil (per / lanes) (w + x) / op_rate] more. *)
-let most ?(extra = 0) ~work ~per ~width ~unit (e, s) =
-  let line = float Plan.line in
-  let w = float work and x = float extra in
-  let all = float (Plan.cores * Plan.lanes) *. Plan.op_rate in
-  let bytes = float (width + read ~width ~unit s) +. (2. *. line /. float e) in
-  let per_element = (bytes /. Plan.bandwidth) +. ((w +. x) /. all) in
-  let rounds = float ((per + Plan.lanes - 1) / Plan.lanes) in
-  let fixed =
-    Plan.dispatch
-    +. (6. *. line /. Plan.bandwidth)
-    +. (float (per - 1) *. w /. all)
-    +. (rounds *. (w +. x) /. Plan.op_rate)
+(* The most elements up to [n], and at least one, that a launch of groups of
+   [per] threads copies within {!Plan.allowed}, by [cost] with [extra]
+   operations more an element and {!Plan.seconds}. A launch of one that does not
+   fit is {!Plan.launch}'s to refuse. *)
+let most ?(extra = 0) ~work ~per ~width ~unit ~n inner =
+  let fits m =
+    let groups = (m + per - 1) / per in
+    let c = cost ~work ~m ~per ~groups ~width ~unit inner in
+    Plan.seconds ~threads:per ~groups:(groups, 1, 1)
+      { c with ops = c.ops + (m * extra) }
+    <= Plan.allowed ()
   in
-  Int.max 1 (Float.to_int ((Plan.allowed () -. fixed) /. per_element) - 1)
+  let top = Int.max 1 (Int.min n (Plan.most_groups * per)) in
+  Option.value (Plan.most ~fits top) ~default:1
 
 (* Adds the launches of copy_run that copy the [n] consecutive elements of [src]
    from its position 0 into those of [dst]: the blocks of
@@ -206,7 +200,7 @@ let launch_run b ~n ~dst src =
   let shift = (place src - head + width) mod width in
   let pieces = if bytes = 0 then 0 else (head + bytes + width - 1) / width in
   let work = element_ops in
-  let piece = most ~work ~per ~width ~unit:width (pieces, 1) in
+  let piece = most ~work ~per ~width ~unit:width ~n:pieces (pieces, 1) in
   let first = ref 0 and seconds = ref 0. in
   while !first < pieces do
     let m = Int.min piece (pieces - !first) in
@@ -243,7 +237,7 @@ let launch_elements b ~n ~dst src =
   let inner = (L.dim l (rank - 1), L.stride l (rank - 1)) in
   let tail = tail b l in
   let work = work ~ops:element_ops ~n ~rank in
-  let piece = most ~work ~per ~width:src.width ~unit inner in
+  let piece = most ~work ~per ~width:src.width ~unit ~n inner in
   let first = ref 0 and seconds = ref 0. in
   while !first < n do
     let m = Int.min piece (n - !first) in
@@ -428,7 +422,7 @@ let launch_rows b ~n ~dst src (rows, l) =
       ((serial * serial_ops) + pieces - 1) / pieces
   in
   let inner = (Int.max 1 (row / width), if rows = Consecutive then 1 else 2) in
-  let piece = most ~extra ~work ~per ~width ~unit:width inner in
+  let piece = most ~extra ~work ~per ~width ~unit:width ~n:pieces inner in
   (* copy_rows compares coordinates with extents in 32 bits, so an extent past
      them, the row's in bytes included, takes copy_rows_wide in every launch. *)
   let narrow = Atomic.get narrow_most in
@@ -517,7 +511,7 @@ let widen b ~dst ~slot (A.Any x as ax) l =
   let inner = (L.dim l (rank - 1), L.stride l (rank - 1)) in
   let tail = tail b l in
   let work = work ~ops:widen_ops ~n ~rank in
-  let piece = most ~work ~per ~width:1 ~unit:1 inner in
+  let piece = most ~work ~per ~width:1 ~unit:1 ~n inner in
   let (D.Any to_) = twin (D.Any (A.dtype x)) in
   let codes = D.code (A.dtype x) + (256 * D.code to_) in
   let first = ref 0 in

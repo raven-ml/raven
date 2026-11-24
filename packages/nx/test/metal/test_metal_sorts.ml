@@ -1018,26 +1018,26 @@ let test_long_plans () =
   expect (String.concat "\n" lines)
   @@ __POS_OF__
        {|
-    float32 4096x4096: 3 launches, 0.116 s, max 49.99 ms, 0 MiB
-    float32 524288x4096: 299 launches in 2 parts, 14.908 s, max 49.99 ms, 0 MiB
-    complex128 8192x2048: 14 launches, 0.670 s, max 49.78 ms, 0 MiB
-    int4 4096x4096: 1 launches, 0.032 s, max 31.91 ms, 0 MiB
-    float32 16777216 keep 1024: 10 launches, 0.077 s, max 9.70 ms, 1 MiB
-    float32 64x262144 keep 8: 10 launches, 0.082 s, max 9.70 ms, 4 MiB
-    float32 2147483648 keep 1024: 224 launches in 2 parts, 10.984 s, max 50.00 ms, 1 MiB
-    float32 16777216: 14 launches, 0.408 s, max 49.99 ms, 129 MiB
-    float32 16777216 keep 8388608: 14 launches, 0.408 s, max 49.99 ms, 257 MiB
-    float32 1024x16384: 10 launches, 0.371 s, max 49.96 ms, 137 MiB
-    float32 32768x65536: 953 launches in 5 parts, 47.455 s, max 50.00 ms, 16641 MiB
-    float32 268435456: 148 launches, 7.021 s, max 50.00 ms, 2049 MiB
+    float32 4096x4096: 3 launches, 0.117 s, max 49.86 ms, 0 MiB
+    float32 524288x4096: 301 launches in 2 parts, 14.998 s, max 49.86 ms, 0 MiB
+    complex128 8192x2048: 14 launches, 0.672 s, max 49.93 ms, 0 MiB
+    int4 4096x4096: 1 launches, 0.032 s, max 32.39 ms, 0 MiB
+    float32 16777216 keep 1024: 10 launches, 0.079 s, max 9.95 ms, 1 MiB
+    float32 64x262144 keep 8: 10 launches, 0.085 s, max 9.95 ms, 4 MiB
+    float32 2147483648 keep 1024: 233 launches in 2 parts, 11.233 s, max 49.99 ms, 1 MiB
+    float32 16777216: 14 launches, 0.430 s, max 47.64 ms, 129 MiB
+    float32 16777216 keep 8388608: 14 launches, 0.430 s, max 47.64 ms, 257 MiB
+    float32 1024x16384: 10 launches, 0.390 s, max 49.56 ms, 137 MiB
+    float32 32768x65536: 1041 launches in 6 parts, 49.564 s, max 49.97 ms, 16641 MiB
+    float32 268435456: 168 launches, 6.776 s, max 49.97 ms, 2049 MiB
     float32 2147483648: declined
-    int64 16777216: 34 launches, 1.012 s, max 49.89 ms, 385 MiB
-    complex128 8388608: 50 launches, 1.656 s, max 49.95 ms, 321 MiB
-    uint8 16777216: 5 launches, 0.101 s, max 49.90 ms, 1 MiB
-    int4 16777216: 5 launches, 0.100 s, max 49.82 ms, 1 MiB
-    float32 4096x4096 axis 0: 5 launches, 0.223 s, max 49.97 ms, 0 MiB
-    float32 16384x1024 axis 0: 19 launches, 0.828 s, max 49.99 ms, 265 MiB
-    float32 65536x32768 axis 0: 2133 launches in 11 parts, 106.274 s, max 49.99 ms, 33025 MiB
+    int64 16777216: 34 launches, 1.059 s, max 47.24 ms, 385 MiB
+    complex128 8388608: 66 launches, 1.737 s, max 48.18 ms, 321 MiB
+    uint8 16777216: 5 launches, 0.105 s, max 49.04 ms, 1 MiB
+    int4 16777216: 5 launches, 0.105 s, max 48.95 ms, 1 MiB
+    float32 4096x4096 axis 0: 5 launches, 0.242 s, max 49.97 ms, 0 MiB
+    float32 16384x1024 axis 0: 23 launches, 0.927 s, max 49.96 ms, 265 MiB
+    float32 65536x32768 axis 0: 2506 launches in 13 parts, 118.008 s, max 49.75 ms, 33025 MiB
     |}
 
 (* Numbering *)

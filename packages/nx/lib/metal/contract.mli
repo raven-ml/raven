@@ -172,11 +172,12 @@ val estimate :
   extents ->
   t ->
   bandwidth:float ->
+  ?share:float ->
   cores:int ->
   op_rate:float ->
   launch ->
   float
-(** [estimate e p ~bandwidth ~cores ~op_rate l] is [l]'s estimate by
+(** [estimate e p ~bandwidth ~share ~cores ~op_rate l] is [l]'s estimate by
     {!Plan.estimate} with these rates, its wave of [cores] cores, for the bench,
     which checks each launch against the M1 Max's. *)
 

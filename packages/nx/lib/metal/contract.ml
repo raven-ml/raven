@@ -160,8 +160,8 @@ let seconds e p l =
   let w = weights ~cores:Plan.cores e p l in
   Plan.seconds ~threads ~groups ~resident:p.resident w
 
-let estimate e p ~bandwidth ~cores ~op_rate l =
-  Plan.estimate ~bandwidth ~cores ~op_rate ~threads
+let estimate e p ~bandwidth ?share ~cores ~op_rate l =
+  Plan.estimate ~bandwidth ?share ~cores ~op_rate ~threads
     ~groups:(l.tiles, 1, p.ranges) ~resident:p.resident (weights ~cores e p l)
 
 (* The largest [j] in [0, most] with [fits j], for [fits] true up to some [j]

@@ -115,6 +115,17 @@ type t = {
    0.5 s after which Apple7's watchdog has ended a command buffer. A larger
    budget must keep it.
 
+   A launch of at least as many groups as cores takes the time of its most
+   loaded core, which runs [q] of its groups: on the M1 Max, the 4 groups of a
+   launch's last wave took a whole wave's time. q is counted at the M1's 7
+   cores, the fewest of the family's GPUs, so that a GPU of more runs no more
+   groups a core. That core reads its groups' bytes at its share of the
+   bandwidth. The least share among the M1 to M4 GPUs, base, Pro, Max and Ultra,
+   is the 18-core M3 Pro's: 0.85 of 150 GB/s over 18 cores, 7.1 GB/s, against
+   the M1's 8.3. The 0.85 is the M1's fraction above, assumed of every GPU. A
+   launch of fewer groups than cores takes its bytes at the whole bandwidth: no
+   reading yet gives what a group alone reaches.
+
    A launch has a fixed cost, the command processor's, which no count of the
    launch's states. It bounds microseconds: a choice between plans of different
    launch counts. Measured on the M1 Max, scaled to the M1 by the clock alone
@@ -125,6 +136,7 @@ type t = {
 let line = 128
 let bandwidth = 0.85 *. 68.25e9
 let cores = 7
+let core_share = 0.85 *. 150.0e9 /. 18.
 let lanes = 128
 let nominal_clock = 1.278e9
 let op_rate = 0.91 *. nominal_clock
@@ -148,22 +160,38 @@ let dispatch = margin *. 1.37e-6
 (* {!estimate} and {!seconds} without their optional argument, inlined, so that
    a caller here that compares or sums the result boxes no float and no
    option. *)
-let[@inline] rated ~bandwidth ~cores ~op_rate ~threads ~groups:(x, y, z)
+let[@inline] rated ~bandwidth ~share ~cores ~op_rate ~threads ~groups:(x, y, z)
     ~resident c =
   let groups = x * y * z in
-  let filled = Int.min (Int.min groups cores * lanes) (groups * threads) in
   let wave = resident * cores in
-  let waves = (groups + wave - 1) / wave in
-  (float c.bytes /. bandwidth)
-  +. (float c.ops /. (float filled *. op_rate))
-  +. (float waves *. float c.chain /. lane_rate)
+  let chain =
+    float ((groups + wave - 1) / wave) *. float c.chain /. lane_rate
+  in
+  if groups < cores then
+    let filled = groups * Int.min lanes threads in
+    (float c.bytes /. bandwidth)
+    +. (float c.ops /. (float filled *. op_rate))
+    +. chain
+  else
+    (* The most loaded core runs [q] groups, each an equal share of [c]. *)
+    let q = (groups + cores - 1) / cores in
+    let part = float q /. float groups in
+    let filled = Int.min lanes (Int.min q resident * threads) in
+    (part *. float c.bytes /. share)
+    +. (part *. float c.ops /. (float filled *. op_rate))
+    +. chain
 
 let[@inline] time ~threads ~groups ~resident c =
-  dispatch +. rated ~bandwidth ~cores ~op_rate ~threads ~groups ~resident c
+  dispatch
+  +. rated ~bandwidth ~share:core_share ~cores ~op_rate ~threads ~groups
+       ~resident c
 
-let[@inline] estimate ~bandwidth ~cores ~op_rate ~threads ~groups
-    ?(resident = 1) c =
-  rated ~bandwidth ~cores ~op_rate ~threads ~groups ~resident c
+let estimate ~bandwidth ?share ~cores ~op_rate ~threads ~groups ?(resident = 1)
+    c =
+  let share =
+    match share with Some s -> s | None -> bandwidth /. float cores
+  in
+  rated ~bandwidth ~share ~cores ~op_rate ~threads ~groups ~resident c
 
 let seconds ~threads ~groups ?(resident = 1) c =
   time ~threads ~groups ~resident c
@@ -413,21 +441,17 @@ let zero_cost ~per ~groups n =
   { bytes = (4 * n) + (2 * line); ops = zero_ops * per * groups; chain = 0 }
 
 (* The launches that zero the [bytes] of the slot [slot], one word a thread,
-   each within {!allowed}: as many words as {!seconds}' bounds leave, less one
-   for rounding. The bounds are {!dispatch}; on the work, [(n + per - 1) w /
-   (cores lanes op_rate) + ceil (per / lanes) w / op_rate] at [w] = {!zero_ops};
-   and on the traffic, [(4 n + 2 line) / bandwidth]. *)
+   each of as many words as fit {!allowed} by {!seconds}, and at least one. *)
 let zeroing ?(at = 0) slot bytes =
   let per = Kernels.threads Kernels.Zero in
-  let w = float zero_ops in
-  let word = (4. /. bandwidth) +. (w /. (float (cores * lanes) *. op_rate)) in
-  let fixed =
-    dispatch
-    +. (float (2 * line) /. bandwidth)
-    +. (float (per - 1) *. w /. (float (cores * lanes) *. op_rate))
-    +. (float ((per + lanes - 1) / lanes) *. w /. op_rate)
+  let fits n =
+    let groups = (n + per - 1) / per in
+    time ~threads:per ~groups:(groups, 1, 1) ~resident:1
+      (zero_cost ~per ~groups n)
+    <= allowed ()
   in
-  let most = Int.max 1 (Float.to_int ((allowed () -. fixed) /. word) - 1) in
+  let top = Int.max 1 (Int.min (bytes / 4) (most_groups * per)) in
+  let most = Option.value (most ~fits top) ~default:1 in
   let count = bytes / 4 in
   let piece first =
     let n = Int.min most (count - first) in

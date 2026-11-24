@@ -107,11 +107,12 @@ val most_refs : int
 
     A launch states its {!cost} in counts its family can make; {!seconds} alone
     turns them into time, on the M1's of 7 cores, taken to be the slowest GPU
-    nx.metal computes on. The estimate is meant to err high: it adds the times
-    of the launch's traffic, its work and its longest chain, which the GPU
-    overlaps, and each rate is one a launch reaches at best. The rates below are
-    measured, on the M1 Max, where they say so. A family's weights, the counts
-    it gives an operation, are its estimates where it does not state a
+    nx.metal computes on, with a core reading at the least share of its GPU's
+    bandwidth known ({!core_share}). The estimate is meant to err high: it adds
+    the times of the launch's traffic, its work and its longest chain, which the
+    GPU overlaps, and each rate is one a launch reaches at best. The rates below
+    are measured, on the M1 Max, where they say so. A family's weights, the
+    counts it gives an operation, are its estimates where it does not state a
     measurement. *)
 
 type cost = {
@@ -140,7 +141,14 @@ val bandwidth : float
     a source whose reads share none. *)
 
 val cores : int
-(** [cores] is 7, the M1's GPU cores, each of which runs a group whole. *)
+(** [cores] is 7, the M1's GPU cores, each of which runs a group whole: the
+    fewest of the family's GPUs. *)
+
+val core_share : float
+(** [core_share] is about 7.08e9 bytes a second, the least share of its GPU's
+    bandwidth a core reads at among the M1 to M4 GPUs: the 18-core M3 Pro's,
+    0.85 of its 150 GB/s over its cores. The 0.85 is {!bandwidth}'s fraction,
+    assumed of every GPU. *)
 
 val lanes : int
 (** [lanes] is 128, the lanes of a core. *)
@@ -218,15 +226,22 @@ val allowed : unit -> float
 val seconds :
   threads:int -> groups:int * int * int -> ?resident:int -> cost -> float
 (** [seconds ~threads ~groups ~resident c] estimates the time of a launch over
-    [groups] of [threads] threads, of which a core holds [resident] at once
-    (defaults to [1]), and cost [c]: {!dispatch}; plus [c.bytes] at
-    {!bandwidth}; plus [c.ops] over the lanes the launch can fill, the [threads]
-    of its groups up to {!lanes} a group and {!cores} groups, at {!op_rate};
-    plus [c.chain] at {!lane_rate} for each wave of [resident * cores] groups.
-*)
+    [g] groups of [threads] threads, the product of [groups], of which a core
+    holds [resident] at once (defaults to [1]), and cost [c]: {!dispatch}, plus
+    [c.chain] at {!lane_rate} for each wave of [resident * cores] groups, plus
+    the time of [c.bytes] and [c.ops]:
+    - for [g < cores], [c.bytes] at {!bandwidth} and [c.ops] over the lanes its
+      groups fill, [threads] up to {!lanes} a group, at {!op_rate};
+    - otherwise that of the [q = ceil (g / cores)] groups a core runs, each of
+      [1/g] of [c]: their bytes at {!core_share} and their ops over the lanes
+      [min q resident] groups of [threads] fill, up to {!lanes}, at {!op_rate}.
+
+    At a fixed cost a group, a launch of more groups takes no less time, and one
+    of [k * cores + 1] to [(k + 1) * cores] groups the same. *)
 
 val estimate :
   bandwidth:float ->
+  ?share:float ->
   cores:int ->
   op_rate:float ->
   threads:int ->
@@ -234,11 +249,12 @@ val estimate :
   ?resident:int ->
   cost ->
   float
-(** [estimate ~bandwidth ~cores ~op_rate ~threads ~groups ~resident c] is
-    {!seconds} less {!dispatch} on a GPU of [bandwidth] bytes a second and
-    [cores] cores of {!lanes} lanes of [op_rate] [float32] operations a second,
-    for the bench, which checks a launch's time on the M1 Max against it plus
-    the fixed cost it measures there. [seconds] is it at the M1's plus
+(** [estimate ~bandwidth ~share ~cores ~op_rate ~threads ~groups ~resident c] is
+    {!seconds} less {!dispatch} on a GPU of [bandwidth] bytes a second, [share]
+    of them a core's (defaults to [bandwidth /. float cores]), and [cores] cores
+    of {!lanes} lanes of [op_rate] [float32] operations a second, for the bench,
+    which checks a launch's time on the M1 Max against it plus the fixed cost it
+    measures there. {!seconds} is it at the M1's rates and {!core_share}, plus
     {!dispatch}. *)
 
 val holds : threads:int -> int -> int

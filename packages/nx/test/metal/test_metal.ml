@@ -5136,6 +5136,95 @@ let law_narrow c =
   at_least ~msg:"the work over the lanes" float_exact ~than:all got;
   at_least ~msg:"the chain" float_exact ~than:chain got
 
+(* Launches of [groups] and [groups + 1] groups, each group of the same [bytes],
+   [ops] and [links], of [threads] threads, [resident] a core. *)
+type waved = {
+  wgroups : int;
+  wthreads : int;
+  wresident : int;
+  wbytes : int;
+  wops : int;
+  wlinks : int;
+}
+
+let pp_waved ppf c =
+  Format.fprintf ppf
+    "%d and %d groups of %d threads, %d a core, each of %d bytes, %d ops, %d \
+     links"
+    c.wgroups (c.wgroups + 1) c.wthreads c.wresident c.wbytes c.wops c.wlinks
+
+let waved =
+  let open Gen in
+  with_pp pp_waved
+    (let+ wgroups =
+       frequency
+         [
+           (2, int_range 1 (Plan.cores - 1));
+           (2, map (fun k -> k * Plan.cores) (int_range 1 40));
+           (1, map (fun k -> (k * Plan.cores) - 1) (int_range 1 40));
+           (3, int_range Plan.cores 2000);
+         ]
+     and+ wthreads = of_list [ 1; 32; 64; 128; 256; 1024 ]
+     and+ wresident = int_range 1 24
+     and+ wbytes = int_range 0 1_000_000
+     and+ wops = int_range 0 1_000_000
+     and+ wlinks = int_range 0 1000 in
+     { wgroups; wthreads; wresident; wbytes; wops; wlinks })
+
+let waved_examples =
+  [
+    {
+      wgroups = 196;
+      wthreads = 1024;
+      wresident = 1;
+      wbytes = 4096;
+      wops = 4096;
+      wlinks = 10;
+    };
+    {
+      wgroups = Plan.cores;
+      wthreads = 128;
+      wresident = 3;
+      wbytes = 1;
+      wops = 1;
+      wlinks = 0;
+    };
+  ]
+
+(* plan.mli: at a fixed cost a group, a launch of more groups takes no less
+   time; from [k * cores + 1] to [(k + 1) * cores] groups, a partial wave to a
+   whole one, the same; and at a whole number of waves of groups of at least
+   {!Plan.lanes} threads, its counts at the device's rates. *)
+let law_waves c =
+  let seconds g =
+    Plan.seconds ~threads:c.wthreads ~groups:(g, 1, 1) ~resident:c.wresident
+      (cost ~bytes:(g * c.wbytes) ~ops:(g * c.wops) ~chain:c.wlinks ())
+  in
+  let g = c.wgroups in
+  let now = seconds g and next = seconds (g + 1) in
+  let whole = g mod Plan.cores = 0 in
+  cover "fewer groups than cores" (g < Plan.cores);
+  cover "a partial wave's groups" (g >= Plan.cores && not whole);
+  cover "whole waves of groups" whole;
+  cover "whole waves of full groups" (whole && c.wthreads >= Plan.lanes);
+  cover "groups to the wave's end" ((g + 1) mod Plan.cores = 0);
+  (* [q / g] of a cost of [g] groups rounds by an ulp either way. *)
+  at_least ~msg:"one group more" float_exact ~than:(now *. (1. -. 1e-12)) next;
+  if g >= Plan.cores && not whole then
+    equal ~msg:"a wave's last group" (float_rel ~rel:1e-12 ~abs:0.) now next;
+  if whole && c.wthreads >= Plan.lanes then begin
+    let wave = c.wresident * Plan.cores in
+    let rates =
+      Plan.dispatch
+      +. Float.of_int (g * c.wbytes)
+         /. (Float.of_int Plan.cores *. Plan.core_share)
+      +. Float.of_int (g * c.wops)
+         /. (Float.of_int (Plan.cores * Plan.lanes) *. Plan.op_rate)
+      +. (Float.of_int ((g + wave - 1) / wave * c.wlinks) /. Plan.lane_rate)
+    in
+    equal ~msg:"whole waves" (float_rel ~rel:1e-12 ~abs:0.) rates now
+  end
+
 (* The planning of a call does not touch its device, so plans of arrays on the
    host are the plans of the GPU's: C-contiguous destinations, the operands
    themselves where they share a buffer, of operands strided or broadcast, under
@@ -6495,7 +6584,7 @@ let test_row_estimates () =
     [
       ("loop_row_argmax_f32", 1, 2);
       ("loop_row_sum_f32", 1, 2);
-      ("loop_row_sum_bf16", 1, 2);
+      ("loop_row_sum_bf16", 2, 2);
       ("loop_row_max_f16", 1, 1);
       ("loop_row_logsumexp_f32", 2, 4);
       ("loop_row_moments_f32", 2, 4);
@@ -6504,12 +6593,12 @@ let test_row_estimates () =
   expect (String.concat "\n" (List.map snd rows))
   @@ __POS_OF__
        {|
-    loop_row_argmax_f32 of float32 8192x8192: 28.1 ms
-    loop_row_sum_f32 of float32 8192x8192: 28.1 ms
-    loop_row_sum_bf16 of bfloat16 16384x8192: 49.0 ms
-    loop_row_max_f16 of float16 8192x8192: 14.9 ms
-    loop_row_logsumexp_f32 of float32 8192x8192: 72.1 ms
-    loop_row_moments_f32 of float32 8192x8192: 63.3 ms
+    loop_row_argmax_f32 of float32 8192x8192: 29.7 ms
+    loop_row_sum_f32 of float32 8192x8192: 29.7 ms
+    loop_row_sum_bf16 of bfloat16 16384x8192: 50.7 ms
+    loop_row_max_f16 of float16 8192x8192: 15.3 ms
+    loop_row_logsumexp_f32 of float32 8192x8192: 75.3 ms
+    loop_row_moments_f32 of float32 8192x8192: 66.5 ms
     |}
 
 (* The lines of Plan.line bytes that [a]'s elements touch, from a buffer that
@@ -8174,10 +8263,10 @@ let test_tile_estimates () =
   expect (String.concat "\n" rows)
   @@ __POS_OF__
        {|
-    loop_map_direct32_tiled float32 1024x1024: 1, 4224, 2.00x, 1.15 ms
-    loop_map_direct32_tiled float32 8192x8192: 2, 4224, 2.00x, 72.91 ms
-    loop_map_direct16_f16_tiled float16 8192x8192: 2, 4224, 4.00x, 93.99 ms
-    loop_map_direct8_tiled uint8 8192x8192: 2, 4224, 8.00x, 79.92 ms
+    loop_map_direct32_tiled float32 1024x1024: 1, 4224, 2.00x, 1.22 ms
+    loop_map_direct32_tiled float32 8192x8192: 2, 4224, 2.00x, 77.62 ms
+    loop_map_direct16_f16_tiled float16 8192x8192: 2, 4224, 4.00x, 98.69 ms
+    loop_map_direct8_tiled uint8 8192x8192: 2, 4224, 8.00x, 84.66 ms
     |}
 
 (* A loop over one operand of [lshape] at strides [lstrides] (0 at an extent of
@@ -10079,8 +10168,8 @@ let law_plan c =
 
 let estimate e p l =
   Plan.dispatch
-  +. C.estimate e p ~bandwidth:Plan.bandwidth ~cores:Plan.cores
-       ~op_rate:Plan.op_rate l
+  +. C.estimate e p ~bandwidth:Plan.bandwidth ~share:Plan.core_share
+       ~cores:Plan.cores ~op_rate:Plan.op_rate l
 
 (* The estimate of [tiles] tiles over a chunk of [length] terms, whole ranges at
    [0], resuming at [chunk > 0]. *)
@@ -13340,7 +13429,7 @@ let rwindowed_examples =
     { rc = rbits_of 1 16 64 4096 2; rallowed = 3e-5 };
     { rc = rbits_of ~rstage:1 ~rnk:true 1 16 64 4096 2; rallowed = 3e-5 };
     { rc = rbits_of 2 512 256 64 2; rallowed = 3e-5 };
-    { rc = rbits_of ~rint:true 1 16 9 4096 2; rallowed = 3e-5 };
+    { rc = rbits_of ~rint:true 1 16 9 4096 2; rallowed = 6e-5 };
     { rc = rbits_of ~rint:true 2 300 64 64 3; rallowed = 3e-5 };
     { rc = rbits_of 1 16 129 4096 2; rallowed = 3e-5 };
   ]
@@ -18673,14 +18762,14 @@ let law_k_window_bits w =
 
 (* Calls that a budget cuts into several windows, and into chunks of k: a group
    of 2^20 terms, 2^19 complex ones, in 64 ranges, whose threads take longer
-   than 1 ms, past its prepass's launches. *)
+   than 1.25 ms, past its prepass's launches. *)
 let kwindowed_examples =
   [
     { kc = kbits_of K_f32 2 64 64 64 3; kallowed = 3e-5 };
     { kc = kbits_of K_int 2 64 64 64 3; kallowed = 3e-5 };
-    { kc = kbits_of ~kids:One K_f32 1 2 2 (1 lsl 20) 1; kallowed = 1e-3 };
-    { kc = kbits_of ~kids:One K_complex 1 1 2 (1 lsl 19) 1; kallowed = 1e-3 };
-    { kc = kbits_of ~kids:One K_int 1 2 2 (1 lsl 20) 1; kallowed = 1e-3 };
+    { kc = kbits_of ~kids:One K_f32 1 2 2 (1 lsl 20) 1; kallowed = 1.25e-3 };
+    { kc = kbits_of ~kids:One K_complex 1 1 2 (1 lsl 19) 1; kallowed = 1.25e-3 };
+    { kc = kbits_of ~kids:One K_int 1 2 2 (1 lsl 20) 1; kallowed = 1.25e-3 };
   ]
 
 (* Contraction windows *)
@@ -19917,6 +20006,9 @@ let () =
              prop ~examples:narrow_examples
                "an estimate is at least the time its counts take" narrow
                law_narrow;
+             prop ~examples:waved_examples
+               "at a fixed cost a group, an estimate takes whole waves" waved
+               law_waves;
              prop "each launch keeps within the time budget"
                ~examples:budget_examples budgeted law_budget;
              prop
