@@ -57,9 +57,10 @@ the bound is stated at, and fails if a build takes more than
 MOST_COLD_MS. A program of its own, cold.m, which xcrun's clang compiles,
 builds each kernel of the committed library as rig does at a call's
 first launch, once for each value of its function constants, which are
-bools. Each of COLD_ROUNDS runs, the second in reverse order, is a fresh
-process with a bundle identifier no run used before, so Metal's cache
-for it starts empty and serves no build warm; the run deletes it after.
+bools. Each of COLD_ROUNDS runs, the second in reverse order of kernels
+and of each kernel's values, is a fresh process with a bundle identifier
+no run used before, so Metal's cache for it starts empty and serves no
+build warm; the run deletes it after.
 A run's first build, of the library's stamp, starts Metal's compiler and
 is not timed. It prints each build's median, the runs' spread and its
 bytes of applegpu_g13s code from the toolchain's metal-tt, a guide: on
@@ -479,12 +480,13 @@ def user_cache():
     return Path(run(["getconf", "DARWIN_USER_CACHE_DIR"]).strip())
 
 
-def cold_round(source, directory, lib, warm, names):
+def cold_round(source, directory, lib, warm, names, down):
     """One run of the timer cold.m, [source], over [names] of the metallib
     at [lib], after an untimed build of [warm]: each build's ms, by (name,
-    values). The timer is linked with a bundle identifier of its own, so
-    Metal's cache for it starts empty and holds no build that could serve
-    one warm; the cache is deleted after."""
+    values). Each kernel's values go from the last down if [down]. The
+    timer is linked with a bundle identifier of its own, so Metal's cache
+    for it starts empty and holds no build that could serve one warm; the
+    cache is deleted after."""
     d = Path(directory)
     bundle = f"org.raven.nx-metal-cold.{uuid.uuid4().hex}"
     cache = user_cache() / bundle
@@ -495,7 +497,8 @@ def cold_round(source, directory, lib, warm, names):
     run([*CLANG, str(source), "-o", str(exe),
          f"-Wl,-sectcreate,__TEXT,__info_plist,{plist}"])
     try:
-        r = subprocess.run([str(exe), str(lib), warm, *names],
+        r = subprocess.run([str(exe), *(["-r"] if down else []), str(lib),
+                            warm, *names],
                            capture_output=True, text=True)
     finally:
         shutil.rmtree(cache, ignore_errors=True)
@@ -537,9 +540,10 @@ def sizes(families, chosen):
         d = Path(directory)
         (d / "in.metallib").write_bytes(lib)
         for i in range(COLD_ROUNDS):
-            order = names[::-1] if i % 2 else names
+            down = i % 2 == 1
+            order = names[::-1] if down else names
             for key, ms in cold_round(COLD_SOURCE, d, d / "in.metallib", warm,
-                                      order).items():
+                                      order, down).items():
                 times.setdefault(key, []).append(ms)
     timed = time.monotonic() - start
     plain = [n for (n, v) in times if v == "-"]

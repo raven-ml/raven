@@ -3,10 +3,13 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* gen.py --sizes's timer: cold LIB WARM NAME... loads the metallib LIB on
-   the default GPU, builds WARM's pipeline untimed, then builds each NAME's
-   pipeline once for each value of its function constants, as rig builds
-   one at a call's first launch, and prints the time each build took.
+/* gen.py --sizes's timer: cold [-r] LIB WARM NAME... loads the metallib
+   LIB on the default GPU, builds WARM's pipeline untimed, then builds each
+   NAME's pipeline once for each value of its function constants, as rig
+   builds one at a call's first launch, and prints the time each build
+   took. A kernel's values go from all false up, or with -r from all true
+   down, so that a share of work one value's build leaves to the next shows
+   in the spread of runs in both orders.
 
    It prints "device\t<name>", then for each build "<ms>\t<NAME>\t<values>",
    where <values> is "-" for a function that declares no constant, else
@@ -25,6 +28,7 @@
 #import <Metal/Metal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 static void refuse(const char *what, NSError *error) {
@@ -102,8 +106,13 @@ static void timed(id<MTLLibrary> library, NSString *name,
 }
 
 int main(int argc, char **argv) {
+  bool down = argc > 1 && strcmp(argv[1], "-r") == 0;
+  if (down) {
+    argv++;
+    argc--;
+  }
   if (argc < 3) {
-    fprintf(stderr, "usage: cold LIB WARM NAME...\n");
+    fprintf(stderr, "usage: cold [-r] LIB WARM NAME...\n");
     return 2;
   }
   @autoreleasepool {
@@ -138,8 +147,9 @@ int main(int argc, char **argv) {
           return 1;
         }
         NSArray<MTLFunctionConstant *> *cs = constants(fn, argv[i]);
-        for (unsigned long set = 0; set < (1ul << cs.count); set++)
-          timed(library, name, cs, set);
+        unsigned long sets = 1ul << cs.count;
+        for (unsigned long k = 0; k < sets; k++)
+          timed(library, name, cs, down ? sets - 1 - k : k);
       }
     }
   }
