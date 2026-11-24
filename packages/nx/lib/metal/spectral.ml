@@ -1642,9 +1642,14 @@ let ms_epoch c ~n =
   if c.lim.schur.epoch > 0 then c.lim.schur.epoch
   else Int.max 1 (Int.min 16 (n / 16))
 
-(* The links of an update of [terms] columns of n rows by one product, a thread
-   a row, its terms' products each a multiply-add. *)
-let ms_far c ~n ~terms = cdiv n K.sp_half * terms * ((terms * mac c.f) + 2)
+(* A term of a product (sp_eig.h's ms_dot): its multiply-add after the fetch of
+   its factor's element and its operand's, each from cache. *)
+let term_links c = mac c.f + (2 * Plan.fetch_links)
+
+(* The links of [rows] rows a thread of an update by a factor of [terms]
+   columns: a row's operands read, then [terms] outputs of [terms] terms. *)
+let ms_far c ~rows ~terms =
+  rows * (Plan.read_links + (terms * terms * term_links c))
 
 (* The far updates' log (sp_eig.h's ms_log) in the n² complex scratch: [ms_logn]
    entries of 8 words, then their factors. *)
@@ -1654,12 +1659,24 @@ let ms_logn = 128
    times 16 shifts span past a window, at most n. *)
 let ms_band ~n ~epoch = Int.min n (16 * epoch)
 
-(* A window of a sweep of 16 shifts: 16 steps of 8 bulges, each a reflector, its
-   rows and the group's meetings, then U on the launch's band, its rows to the
-   right and the columns of its rows above, and U into the log. *)
+(* A bulge's step of a window (sp_eig.h's ms_window): 8 meetings; 5 dependent
+   reads, of its last row's element, of the reflector's head, of the rows it
+   updates on the right, of thread 0's column on the left and of the deflation
+   test's elements; its reflector; and 10 multiply-adds. *)
+let ms_bulge c =
+  givens_links + (8 * barrier_links) + (5 * Plan.read_links) + (10 * mac c.f)
+
+(* After a step's bulges, a meeting, then a column of the window and a row of U
+   through its 8 bulges, each a dependent read and 3 multiply-adds. *)
+let ms_sweeps c = barrier_links + (2 * 8 * (Plan.read_links + (3 * mac c.f)))
+
+(* A window of a sweep of 16 shifts: 16 steps of 8 bulges and their sweeps, then
+   U on the launch's band and U into the log. A thread's rows to the right and
+   above the window span fewer than the band's, so it takes at most one more
+   than its share of the band. *)
 let ms_window c ~n ~epoch =
-  (16 * 8 * (givens_links + (4 * barrier_links) + (12 * mac c.f)))
-  + (2 * ms_far c ~n:(ms_band ~n ~epoch) ~terms:32)
+  (16 * ((8 * ms_bulge c) + ms_sweeps c))
+  + ms_far c ~rows:(cdiv (ms_band ~n ~epoch) K.sp_half + 1) ~terms:32
   + pass (32 * 32) ~ops:1
 
 (* An early deflation on 32 rows: the window's Schur form to its cap of [window]
@@ -1675,7 +1692,7 @@ let ms_aed c =
   schur jw
   + (jw * jw / 2 * (givens_links + (6 * barrier_links)))
   + (jw * (tree_links + (6 * barrier_links) + (2 * jw * mac c.f)))
-  + ms_far c ~n:ns ~terms:jw
+  + ms_far c ~rows:(cdiv ns K.sp_half) ~terms:jw
   + pass (jw * jw) ~ops:1
   + schur ns
   + (ns * ns * barrier_links)
@@ -1808,11 +1825,13 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
     cdiv charges (allowance - largest)
     + cdiv swept per_stop + aeds + sweeps + stepped + 1
   in
-  (* A drain's thread walks the log: its entries, and terms of at most 1024
-     (epoch + 1) elements, the windows' worth of [epoch] times 16 shifts and one
-     window of fewer, each of its outputs a product. *)
+  (* A drain's thread walks the log: each entry's header fetched and tested, and
+     for an entry it takes, its operands read; then the terms of at most the
+     factors' 1024 elements of each of epoch + 1 windows, the windows' worth of
+     [epoch] times 16 shifts and one window of fewer. *)
   let terms = Int.min cap (1024 * (epoch + 1)) in
-  let walk = (ms_logn * 2) + (terms * mac f) in
+  let entry = 2 + Plan.fetch_links + Plan.read_links in
+  let walk = (ms_logn * entry) + (terms * term_links c) in
   let outputs = Int.min n (32 * (epoch + 1)) in
   for _ = 1 to launches do
     let l = step_words k in

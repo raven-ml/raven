@@ -2404,10 +2404,10 @@ let test_eig_vector_plans () =
   expect (output ())
   @@ __POS_OF__
        {|
-    float32 800: 3579 launches, 10 substituting
-    float32 6000: 30344 launches, 296 substituting
-    complex64 400: 1985 launches, 4 substituting
-    complex64 4100: 22777 launches, 153 substituting
+    float32 800: 3589 launches, 10 substituting
+    float32 6000: 44316 launches, 296 substituting
+    complex64 400: 1991 launches, 4 substituting
+    complex64 4100: 32887 launches, 153 substituting
   |}
 
 (* eig's multishift QR fits a launch below the orders the mli states and not

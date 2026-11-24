@@ -110,6 +110,9 @@ type t = {
    472 ns, measured on the M1 Max at 1.296 GHz in a lone thread, rounded to 25e6
    links a second and 16 links a read.
 
+   A read that hits cache takes at most 2.3 links in eig's products, two reads a
+   term, in a group alone on its core, rounded to 3.
+
    The rates hold at the GPU's sustained clock. A launch issued after idle
    starts lower, at down to about 0.3 of it, so its work can take up to about 3
    times its estimate. The budget leaves that margin: 50 ms is a tenth of the
@@ -146,6 +149,7 @@ let nominal_clock = 1.278e9
 let op_rate = 0.91 *. nominal_clock
 let lane_rate = 25.0e6
 let read_links = 16
+let fetch_links = 3
 let divide_ops = 16
 let wide_divide_ops = 96
 let native_divide_ops = 4096
