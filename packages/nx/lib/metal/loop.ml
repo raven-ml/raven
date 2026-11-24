@@ -1007,17 +1007,27 @@ let most_groups ?threads ~gpu ~total ~step ~resident cost =
    [ofield k], each in [staged] staged, and destinations [dsts]
    whose fields are [dfield k], and [t]'s tape; and the header words it
    sets. *)
-(* Pushes onto [ws] the walk [w]'s extents, then their divisors, and
-   sets the header [h]'s rank and indices. *)
+(* Whether the header [h] is of 64-bit indices. *)
+let is_wide h = h.(0) land K.loop_wide <> 0
+
+(* [e]'s divisor for a loop of 64-bit indices where [wide], whose kernel divides
+   by device.h's nx_divide, else for device.h's divide. *)
+let divisor ~wide e =
+  if not wide then Int64.of_int (Plan.divisor e)
+  else if e < 1 then 0L
+  else Fft.divisor e
+
+(* Pushes onto [ws] the walk [w]'s extents, then their divisors, and sets the
+   header [h]'s rank and indices. *)
 let push_walk ws w h =
   h.(K.loop_rank - K.loop_mode) <- Array.length w.ext;
   Array.iter (push_int ws) w.ext;
-  Array.iter (fun e -> push_int ws (Plan.divisor e)) w.ext;
+  Array.iter (fun e -> push ws (divisor ~wide:(is_wide h) e)) w.ext;
   h.(K.loop_numel - K.loop_mode) <- Array.fold_left ( * ) 1 w.ext
 
 (* Pushes onto [ws] the descriptor of [o] over the walk [w], its buffer that of
-   field [fld]. *)
-let push_descriptor ws w (o : operand) ~fld =
+   field [fld], of a loop of 64-bit indices where [wide]. *)
+let push_descriptor ws w (o : operand) ~fld ~wide =
   let padded = match o.access with Pad _ -> 1 | Strided _ -> 0 in
   let b = bits o.dtype in
   let phase = if b < 8 then fst (low_bit o b) mod 32 else 0 in
@@ -1045,7 +1055,7 @@ let push_descriptor ws w (o : operand) ~fld =
               r.c1;
               r.c2;
             ];
-          push_int ws (Plan.divisor (r.interior + 1)))
+          push ws (divisor ~wide (r.interior + 1)))
         reads
 
 (* A staged load's stage, [j] from 0, in its descriptor at word [d] of [ws]:
@@ -1067,7 +1077,7 @@ let table ?(staged = [||]) w (ops : operand array) ~ofield
     Array.iteri
       (fun k (o : operand) ->
         Bytes.set_int64_le ws.b (8 * (at + k)) (Int64.of_int ws.n);
-        push_descriptor ws w o ~fld:(fld k))
+        push_descriptor ws w o ~fld:(fld k) ~wide:(is_wide h))
       os
   in
   tables K.loop_loads ops ofield;
@@ -1181,7 +1191,7 @@ let direct_table ?(staged = [||]) w (ops : operand array) (dst : operand) f
       push ws 0L
     done;
     let o = if k = 0 then dst else ops.(form_load f (k - 1)) in
-    push_descriptor ws w (slot_operand f k o) ~fld:k
+    push_descriptor ws w (slot_operand f k o) ~fld:k ~wide:(is_wide h)
   done;
   h.(K.loop_loads - K.loop_mode) <- ws.n;
   for a = 0 to Array.length ops - 1 do
@@ -1578,6 +1588,16 @@ let launches ?(first = 0) ?(most = max_int) ~gpu mode ~total ~step ~shared
       seti h K.loop_end (first + n);
       let words = Plan.words kernel in
       Array.iteri (fun i x -> Plan.set words (K.loop_mode + i) x) h;
+      (* The groups' and segments' divisors for nx_divide: 64-bit words, which
+         an int does not hold. *)
+      List.iter
+        (fun (word, value) ->
+          Bytes.set_int64_le words (8 * word)
+            (divisor ~wide:true h.(value - K.loop_mode)))
+        [
+          (K.loop_groups_divisor, K.loop_groups);
+          (K.loop_segments_divisor, K.loop_segments);
+        ];
       let held = String.length table <= 8 * K.loop_holds in
       if held then
         Bytes.blit_string table 0 words (8 * K.loop_held) (String.length table);

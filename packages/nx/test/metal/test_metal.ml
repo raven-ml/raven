@@ -6644,6 +6644,63 @@ let test_no_term () =
       equal ~msg:"float32" answer A.Done (reduce D.Float32 r))
     [ Nx_kernel.Logsumexp; Moments; Monoid Sum; Monoid Prod ]
 
+(* A reduction of 2^32 indices or more takes 64-bit indices (loop_reduce_wide).
+   [x], a few int64 values, broadcast along an axis of [n] so that the walk's
+   indices pass 2^32, sums to [n x] exactly and has [x] as its maximum: along
+   the last axis, whose extent passes 2^32, so that the walk divides by it, and
+   along the first, so that the walk divides indices past 2^32 by the kept
+   axis's extent. *)
+let test_reduce_wide () =
+  let b = backend () in
+  let xs = [| 7L; -3L; 1_048_583L |] in
+  let id = P.v ~ins:[| D.Any D.Int64 |] [| P.In 0 |] ~outs:[| 0 |] in
+  let ints y =
+    Array.map (fun e -> String.get_int64_le e 0) (Support.elements (A.Any y))
+  in
+  let reduce ~name ~shape ~axis ~strides =
+    let k = shape.(1 - axis) and n = shape.(axis) in
+    let h = A.create Rig.host D.Int64 (Iarray.of_list [ k ]) in
+    Rig.Buffer.blit_from_string
+      (String.concat ""
+         (List.init k (fun j ->
+              let s = Bytes.create 8 in
+              Bytes.set_int64_le s 0 xs.(j);
+              Bytes.to_string s)))
+      0 (A.buffer h) 0 (8 * k);
+    let x =
+      A.v D.Int64
+        (L.v ~offset:0 ~strides:(Iarray.of_array strides)
+           (Iarray.of_array shape))
+        (A.buffer (A.to_device b.device h))
+    in
+    let dst () = A.create b.device D.Int64 (Iarray.of_list [ k ]) in
+    let sum = dst () and max = dst () in
+    let got, launches =
+      Plan.traced (fun () ->
+          Nx_metal.reduce id ~shape:(Iarray.of_array shape) ~axes:[| axis |]
+            [| (Monoid Sum, 0); (Monoid Max, 0) |]
+            ~dsts:[| A.Any sum; A.Any max |] [| Nx_kernel.Plain x |])
+    in
+    equal ~msg:name answer A.Done got;
+    equal
+      ~msg:(name ^ ": a 64-bit index reduction")
+      bool true
+      (List.exists
+         (fun (t : Plan.traced) -> t.kernel = Nx_metal.Kernels.Loop_reduce_wide)
+         launches);
+    let want = Array.sub xs 0 k in
+    equal ~msg:(name ^ ": sums") (array int64)
+      (Array.map (fun x -> Int64.mul (Int64.of_int n) x) want)
+      (ints sum);
+    equal ~msg:(name ^ ": maxima") (array int64) want (ints max)
+  in
+  reduce ~name:"2 rows of 2^32 + 1"
+    ~shape:[| 2; (1 lsl 32) + 1 |]
+    ~axis:1 ~strides:[| 1; 0 |];
+  reduce ~name:"2^31 + 1 rows of 3, along the rows"
+    ~shape:[| (1 lsl 31) + 1; 3 |]
+    ~axis:0 ~strides:[| 0; 1 |]
+
 (* Scans by their length *)
 
 (* nx_metal.mli's [n] for a scan of [p]'s output 0: the nodes past its loads
@@ -21427,6 +21484,8 @@ let () =
                test_resident;
              test "a reduction of no term declines as one of a term does"
                test_no_term;
+             test "a reduction past 2^32 indices sums and maxes exactly"
+               test_reduce_wide;
              prop ~count:100 ~examples:short_rows_examples
                "a reduction of 1 to 16 terms an output has nx.cpu's bits"
                short_rows law_short_rows;

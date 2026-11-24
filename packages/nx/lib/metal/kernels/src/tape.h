@@ -28,7 +28,8 @@
    element, so that positions from it are not negative: below 2^32
    elements, a position is a 32-bit sum, its coordinates divided by the
    host's divisors, and only the address adds 64 bits. NX_LOOP_WIDE takes
-   64-bit indices and positions throughout.
+   64-bit indices and positions throughout, divided by the host's 64-bit
+   divisors (nx_divide), since the GPU divides integers in software.
 
    A value is held as its dtype's element exactly: a narrow float as its
    code, an integer of 16 bits or fewer sign- or zero-extended to 32, a
@@ -457,8 +458,8 @@ coordinate(thread const loop &c, u64 L, int a) {
     for (int k = rank - 1; k > a; k--) l = divide(l, div[k]);
     return l - divide(l, div[a]) * uint(ext[a]);
   }
-  for (int k = rank - 1; k > a; k--) L /= ext[k];
-  return L % ext[a];
+  for (int k = rank - 1; k > a; k--) L = nx_divide(L, ext[k], div[k]);
+  return L - nx_divide(L, ext[a], div[a]) * ext[a];
 }
 
 /* The position of a plain operand's element at loop index [L]: its
@@ -480,7 +481,7 @@ place(thread const loop &c, constant u64 *d, u64 L) {
   }
   long at = long(d[1]);
   for (int k = rank - 1; k > 0; k--) {
-    const u64 q = L / ext[k];
+    const u64 q = nx_divide(L, ext[k], div[k]);
     at += long(L - q * ext[k]) * long(st[k]);
     L = q;
   }
@@ -526,8 +527,10 @@ static inline long padded_place(thread const loop &c, constant u64 *d,
     /* An axis without an interior takes no division. */
     const long s = a[1] + 1;
     if (s > 1) {
-      if (q < 0 || q % s != 0) return -1;
-      q /= s;
+      if (q < 0) return -1;
+      const long d = long(nx_divide(u64(q), u64(s), u64(a[7])));
+      if (q != d * s) return -1;
+      q = d;
     }
     if (q < 0 || q >= a[2]) return -1;
     at += q * a[3];

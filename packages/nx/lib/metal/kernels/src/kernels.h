@@ -440,7 +440,8 @@ enum { NX_CAST_BYTES = 64, NX_CAST_NIBBLES };
    addresses, the address of a constant tail, the header's words from
    NX_LOOP_MODE, then NX_LOOP_HOLDS words that hold the loop's table where
    it fits them; past them the tail holds it. The table holds the loop's
-   extents, then each extent's divisor, then its operands' descriptors and
+   extents, then each extent's divisor (device.h's divide, or nx_divide's
+   where the loop is NX_LOOP_WIDE), then its operands' descriptors and
    its tape, which the header points at by word. A group has
    NX_LOOP_THREADS threads, each of [v] elements of a tile, at most
    NX_LOOP_MOST. A reduction keeps nx.cpu's lane order: blocks of
@@ -488,10 +489,12 @@ enum {
   NX_LOOP_TERMS,     /* a row's terms */
   NX_LOOP_SEGMENT,   /* an output's terms at most: a segment of a row */
   NX_LOOP_SEGMENTS,  /* a row's segments */
+  NX_LOOP_SEGMENTS_DIVISOR, /* nx_divide's divisor of NX_LOOP_SEGMENTS */
   NX_LOOP_OUTPUTS,   /* the outputs: rows times segments */
   NX_LOOP_GROUP,     /* a reduction's blocks a group, a power of two; a
                         scan's threads a chunk */
   NX_LOOP_GROUPS,    /* an output's groups */
+  NX_LOOP_GROUPS_DIVISOR, /* nx_divide's divisor of NX_LOOP_GROUPS */
   NX_LOOP_SPAN,      /* a reduction's lanes an output: NX_LOOP_LANES, or
                         for an output of at most half as many terms, the
                         least power of two at or past them */
@@ -691,8 +694,8 @@ enum {
    or a padded one's fill (two words), its rank r and,
    per axis of the operand, NX_LOOP_PAD words: its lo, its interior, its
    extent, its stride, the loop axes it reads (the second << 16, 0xffff
-   for none), their coefficients, and the divisor (divide) of its
-   interior + 1. */
+   for none), their coefficients, and the divisor of its interior + 1
+   (divide, or nx_divide where the loop is NX_LOOP_WIDE). */
 enum { NX_LOOP_PAD = 8 };
 
 /* An instruction: its op, then its planes d, a, b and c of 12 bits from

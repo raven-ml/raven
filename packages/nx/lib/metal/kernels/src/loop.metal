@@ -617,8 +617,10 @@ static inline void reduce_mode(thread const loop &c, threadgroup uint *scratch,
     r.ct = NX_LOOP_F32;
   }
   const u64 g = hd(c, NX_LOOP_GROUP), m = hd(c, NX_LOOP_GROUPS);
+  const u64 dm = hd(c, NX_LOOP_GROUPS_DIVISOR);
   const u64 O = hd(c, NX_LOOP_OUTPUTS), R = hd(c, NX_LOOP_TERMS);
   const u64 SEG = hd(c, NX_LOOP_SEGMENT), segs = hd(c, NX_LOOP_SEGMENTS);
+  const u64 ds = hd(c, NX_LOOP_SEGMENTS_DIVISOR);
   const u64 mode = hd(c, NX_LOOP_MODE);
   const bool apart = (mode & NX_LOOP_APART) != 0;
   const bool pieces = (mode & NX_LOOP_PIECES) != 0;
@@ -631,9 +633,10 @@ static inline void reduce_mode(thread const loop &c, threadgroup uint *scratch,
                     (NX_LOOP_LANES / span) +
                 c.me % NX_LOOP_LANES / span,
             j = s % g;
-  const u64 o = u / m, q = u % m, b = q * g + j;
-  const u64 start = (o % segs) * SEG, len = min(SEG, R - min(R, start));
-  const u64 row = o / segs * R, end = u < units ? row + start + len : 0;
+  const u64 o = nx_divide(u, m, dm), q = u - o * m, b = q * g + j;
+  const u64 os = nx_divide(o, segs, ds);
+  const u64 start = (o - os * segs) * SEG, len = min(SEG, R - min(R, start));
+  const u64 row = os * R, end = u < units ? row + start + len : 0;
   const uint tp = uint(hd(c, NX_LOOP_TERM)), cp = uint(hd(c, NX_LOOP_CENTER));
   const bool centered = r.rk == NX_LOOP_EXPS || r.rk == NX_LOOP_SQUARES;
   const u64 body = body_at(c), nbody = hd(c, NX_LOOP_BODY);
@@ -744,7 +747,7 @@ static inline void reduce_mode(thread const loop &c, threadgroup uint *scratch,
     if (apart || u >= units) return;
     device atomic_uint *tickets =
         (device atomic_uint *)buffer_at(c, int(hd(c, NX_LOOP_TICKETS)));
-    const u64 o0 = hd(c, NX_LOOP_FIRST) / m;
+    const u64 o0 = nx_divide(hd(c, NX_LOOP_FIRST), m, dm);
     if (!nx_last(tickets + (o - o0), uint(m), c.me,
                  scratch + 16 * NX_LOOP_STATE))
       return;
@@ -763,7 +766,8 @@ static inline void merge_mode(thread const loop &c, uint gid) {
   const u64 m = hd(c, NX_LOOP_GROUPS), R = hd(c, NX_LOOP_TERMS);
   const u64 SEG = hd(c, NX_LOOP_SEGMENT), segs = hd(c, NX_LOOP_SEGMENTS);
   const u64 o = hd(c, NX_LOOP_FIRST) + gid;
-  const u64 start = (o % segs) * SEG, len = min(SEG, R - min(R, start));
+  const u64 k = o - nx_divide(o, segs, hd(c, NX_LOOP_SEGMENTS_DIVISOR)) * segs;
+  const u64 start = k * SEG, len = min(SEG, R - min(R, start));
   put_parts(c, r,
             (coherent(device) device uint *)work_at(c, NX_LOOP_PARTIALS, o * m),
             o, m, len);
@@ -829,7 +833,8 @@ static inline void scan_mode(thread const loop &c, uint gid) {
   const uint l = c.me % S, first_item = c.me - l;
   const u64 SV = u64(S) * c.V;
   const u64 u = (hd(c, NX_LOOP_FIRST) + gid) * per + c.me / S;
-  const u64 slice = u / chunks, k = u % chunks;
+  const u64 slice = nx_divide(u, chunks, hd(c, NX_LOOP_SEGMENTS_DIVISOR));
+  const u64 k = u - slice * chunks;
   const u64 start = k * CH, len = u < units ? min(CH, R - start) : 0;
   const u64 first = slice * R + start;
   st s = empty(r.rk);
@@ -1011,11 +1016,12 @@ static inline void network_mode(thread const loop &c, threadgroup float *sc,
   const u64 nepi = hd(c, NX_LOOP_EPILOGUE);
   const uint S = uint(hd(c, NX_LOOP_GROUP)), W = TB / S, T = S * c.V;
   const uint w = c.me % W, l = c.me / W;
-  const u64 group = hd(c, NX_LOOP_FIRST) + gid, b = group % blocks;
-  const u64 slice = group / blocks * W + w;
+  const u64 group = hd(c, NX_LOOP_FIRST) + gid;
+  const u64 gb = nx_divide(group, blocks, hd(c, NX_LOOP_SEGMENTS_DIVISOR));
+  const u64 b = group - gb * blocks, slice = gb * W + w;
   const bool live = slice < units;
   const u64 base = slice * R, end = live ? base + R : 0;
-  const u64 T0 = b * BL, t0 = T0 / T;
+  const u64 T0 = b * BL, t0 = b * tiles;
   threadgroup float *mine = sc + w * net_words(L);
   device float *centers = (device float *)work_byte(c, NX_LOOP_CENTERS);
   device net *ends = (device net *)work_byte(c, NX_LOOP_TOTALS) + slice * blocks;
