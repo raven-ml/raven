@@ -1232,6 +1232,10 @@ let table ?(staged = [||]) w (ops : operand array) ~ofield
   h.(K.loop_table - K.loop_mode) <- ws.n;
   Bytes.sub_string ws.b 0 (8 * ws.n)
 
+(* The tape of a table whose kernel runs none. [table] only reads it, so one
+   serves every call, and a call allocates no empty tape. *)
+let no_tape = tape ()
+
 (* The direct form [f]'s operand count and operand [j]'s load (kernels.h,
    NX_LOOP_DIRECT). *)
 let form_count f = (f lsr K.direct_count) land 3
@@ -4724,7 +4728,7 @@ let direct_scan_launches ~gpu w ops outs ~carrier ~rk ~slices ~units ~terms
   seti h K.scan_divisor (Plan.divisor (if stepping then chunks else slices));
   seti h K.scan_slices slices;
   let table =
-    table w ops ~ofield:Fun.id outs ~dfield:(fun j -> nl + j) (tape ()) h
+    table w ops ~ofield:Fun.id outs ~dfield:(fun j -> nl + j) no_tape h
   in
   (* A staged group stages a tile in a row of NX_SCAN_TILE + 1 words a chunk, an
      Arg's positions in as many again; a cols group a tile of NX_SCAN_COLS_ROWS
@@ -4805,7 +4809,7 @@ let carries_launches ~gpu w ops outs ~carrier ~rk ~slices ~terms ~chunks ~carry
   seti h K.loop_partials running;
   seti h K.loop_carry carry;
   let table =
-    table w ops ~ofield:Fun.id outs ~dfield:(fun j -> nl + j) (tape ()) h
+    table w ops ~ofield:Fun.id outs ~dfield:(fun j -> nl + j) no_tape h
   in
   (* [n] groups of [cn] chunks each, and the running state's read and write. *)
   let cost cn n =
@@ -4840,7 +4844,7 @@ let chain_launches ~gpu w ops outs ~(r : Nx_kernel.reduction) ~slices ~terms
   seti h K.loop_totals 0;
   seti h K.loop_partials levels;
   let table =
-    table w ops ~ofield:Fun.id outs ~dfield:(fun j -> nl + j) (tape ()) h
+    table w ops ~ofield:Fun.id outs ~dfield:(fun j -> nl + j) no_tape h
   in
   (* [n] groups of [cn] blocks each: a block's total read and its end written, a
      join on average for its set low bits and one for its end, and the levels
