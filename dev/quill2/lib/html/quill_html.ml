@@ -434,7 +434,14 @@ let book index ~read =
 (* Pages *)
 
 type nav = { href : string; title : string }
-type mark = Running | Stale of string | Blocked of string | Off_file of string
+
+type mark =
+  | Running
+  | Queued
+  | Stale of string
+  | Blocked of string
+  | Off_file of string
+  | Stopped
 
 type control =
   | Range of { min : string; max : string; step : string }
@@ -446,6 +453,7 @@ type input = {
   label : string;
   control : control;
   value : string;
+  default : string;
   note : string option;
 }
 
@@ -474,6 +482,8 @@ type state = {
   outline : outline;
   marks : (int * mark) list;
   inputs : (int * input list) list;
+  times : (int * float) list;
+  actions : bool;
   mutable cell : int;
   mutable cells : string list; (* The cells' elements so far, latest first. *)
   mutable notes : (string * int) list;
@@ -762,25 +772,65 @@ let outputs st n (cell : Quill_doc.cell) =
   in
   String.concat "" (html cell.region.outputs) ^ error
 
-let mark_html = function
-  | Running -> ("running", "running", "")
-  | Stale why -> ("stale", "stale", why)
-  | Blocked why -> ("blocked", "blocked", why)
-  | Off_file why -> ("off-file", "off the file", why)
+(* A mark is its [data-mark], its label, and its reason, or [""]. *)
+let mark_html m =
+  match m with
+  | Running -> ("running", "Running", "")
+  | Queued -> ("queued", "Queued", "")
+  | Stale why -> ("stale", "Stale", why)
+  | Blocked why -> ("blocked", "Blocked", if why = "" then "" else "by " ^ why)
+  | Off_file why -> ("off-file", "Off the file", why)
+  | Stopped -> ("stopped", "Stopped", "")
 
-(* An input's control is a label element that names it in [data-input], which
-   the live page's script reads when the control changes. *)
+(* Icons of a cell's actions, drawn in the text's colour. *)
+let run_icon =
+  "<svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M4.5 \
+   2.5v11l9-5.5z\" fill=\"currentColor\"/></svg>"
+
+let delete_icon =
+  "<svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M2.5 4h11M6 \
+   4V2.5h4V4M4 4l.75 9.5h6.5L12 4M6.75 6.5v4.5M9.25 6.5v4.5\"/></svg>"
+
+(* [add_html ~label] is the line that adds a cell, with its button. *)
+let add_html ~label =
+  strf
+    "<div class=\"insert\"><button type=\"button\" class=\"add\" \
+     aria-label=\"%s\">+ Cell</button></div>\n"
+    label
+
+(* [tools n] is the toolbar of cell [n], from 0. *)
+let tools n =
+  let button kind icon what =
+    let name = strf "%s cell %d" what (n + 1) in
+    strf
+      "<button type=\"button\" class=\"%s\" aria-label=\"%s\" \
+       title=\"%s\">%s</button>"
+      kind name name icon
+  in
+  strf "<span class=\"tools\"><span>Cell %d</span>%s%s</span>" (n + 1)
+    (button "run" run_icon "Run to")
+    (button "delete" delete_icon "Delete")
+
+(* [duration s] is [s] seconds, to two figures. *)
+let duration s =
+  if s < 10. then strf "%.1f s" s
+  else if s < 60. then strf "%.0f s" s
+  else strf "%d min %d s" (truncate s / 60) (truncate s mod 60)
+
+(* An input's control sits in an element that names it in [data-input], which
+   the live page's script reads when the control changes. The label holds only
+   the input's name and its control, which it names. *)
 let control_html (i : input) =
   let control =
     match i.control with
     | Range { min; max; step } ->
         strf
           "<input type=\"range\" min=\"%s\" max=\"%s\" step=\"%s\" \
-           value=\"%s\"><output>%s</output>"
+           value=\"%s\" aria-valuetext=\"%s\"></label><output>%s</output>"
           (escape min) (escape max) (escape step) (escape i.value)
-          (escape i.value)
+          (escape i.value) (escape i.value)
     | Checkbox ->
-        strf "<input type=\"checkbox\"%s>"
+        strf "<input type=\"checkbox\"%s></label>"
           (if i.value = "true" then " checked" else "")
     | Menu choices ->
         let option c =
@@ -788,16 +838,20 @@ let control_html (i : input) =
             (if c = i.value then " selected" else "")
             (escape c)
         in
-        strf "<select>%s</select>" (String.concat "" (List.map option choices))
-    | Field -> strf "<input type=\"text\" value=\"%s\">" (escape i.value)
+        strf "<select>%s</select></label>"
+          (String.concat "" (List.map option choices))
+    | Field ->
+        strf "<input type=\"text\" value=\"%s\"></label>" (escape i.value)
   in
   let note =
     Option.fold ~none:""
       ~some:(fun n -> strf "<small>%s</small>" (escape n))
       i.note
   in
-  strf "<label class=\"input\" data-input=\"%s\"><span>%s</span>%s%s</label>\n"
-    (escape i.label) (escape i.label) control note
+  strf
+    "<div class=\"input\" data-input=\"%s\"><label><span>%s</span>%s<button \
+     type=\"button\" class=\"reset\" data-default=\"%s\">Reset</button>%s</div>\n"
+    (escape i.label) (escape i.label) control (escape i.default) note
 
 let cell_html st c (cell : Quill_doc.cell) =
   let n = st.cell in
@@ -812,23 +866,51 @@ let cell_html st c (cell : Quill_doc.cell) =
     | Some id when not has_figure -> strf " id=\"%s\"" (escape id)
     | _ -> ""
   in
-  let marked, mark =
-    match List.assoc_opt n st.marks with
-    | None -> ("", "")
-    | Some m ->
-        let kind, label, why = mark_html m in
-        let why = if why = "" then "" else " " ^ escape why in
-        ( strf " data-mark=\"%s\"" kind,
-          strf "<p class=\"mark\"><span class=\"eyebrow\">%s</span>%s</p>\n"
-            label why )
+  let mark = List.assoc_opt n st.marks in
+  let marked =
+    Option.fold ~none:""
+      ~some:(fun m ->
+        let kind, _, _ = mark_html m in
+        strf " data-mark=\"%s\"" kind)
+      mark
   in
+  (* A reason the cell above showed already is for screen readers, and the
+     label's title. *)
+  let repeated =
+    n > 0 && mark <> None && List.assoc_opt (n - 1) st.marks = mark
+  in
+  let state =
+    let label =
+      Option.fold ~none:""
+        ~some:(fun m ->
+          let _, label, why = mark_html m in
+          let why = escape why in
+          if why = "" then strf "<strong>%s</strong>" label
+          else if repeated then
+            strf
+              "<strong title=\"%s\">%s</strong> <span class=\"why \
+               hidden\">%s</span>"
+              why label why
+          else
+            strf "<strong>%s</strong> <span class=\"why\">%s</span>" label why)
+        mark
+    and time =
+      Option.fold ~none:""
+        ~some:(fun s -> strf "<span class=\"time\">%s</span>" (duration s))
+        (List.assoc_opt n st.times)
+    (* A live page's cell has its actions at the end of its state's row. *)
+    and tools = if st.actions then tools n else "" in
+    if label = "" && time = "" && tools = "" then ""
+    else strf "<p class=\"state\">%s%s%s</p>\n" label time tools
+  in
+  (* A live page's cell is its group's one tab stop, so its code is not. *)
   let code =
     if cell.hide then
       strf "<template data-cell>%s</template>\n" (escape cell.source)
     else
       strf
-        "<pre class=\"code\" tabindex=\"0\"><code \
-         class=\"language-ocaml\">%s</code></pre>\n"
+        "<pre class=\"code\"%s><code class=\"language-ocaml\">%s</code></pre>\n"
+        (if st.actions then "" else " tabindex=\"0\"")
         (highlight cell.source)
   in
   let controls =
@@ -836,12 +918,18 @@ let cell_html st c (cell : Quill_doc.cell) =
       (List.map control_html
          (Option.value ~default:[] (List.assoc_opt n st.inputs)))
   in
+  let group, add =
+    if not st.actions then ("", "")
+    else
+      ( strf " role=\"group\" aria-label=\"Cell %d\"" (n + 1),
+        add_html ~label:(strf "Add a cell below cell %d" (n + 1)) )
+  in
   let html =
     strf
-      "<div class=\"cell\" data-cell=\"%d\"%s%s>\n\
+      "<div class=\"cell\" data-cell=\"%d\"%s%s%s>\n\
        %s<div class=\"outputs\">%s%s%s</div>\n\
-       </div>\n"
-      n id marked code mark controls (outputs st n cell)
+       %s</div>\n"
+      n id marked group code state controls (outputs st n cell) add
   in
   st.cells <- html :: st.cells;
   C.string c html
@@ -1027,6 +1115,10 @@ let render_page st t (h : head) =
     (Cmarkit_renderer.compose base r)
     (Buffer.create 4096) (Quill_doc.doc t);
   let lede, body = !parts in
+  let body =
+    if st.actions && st.cell = 0 then body ^ add_html ~label:"Add a cell"
+    else body
+  in
   let previous, next = neighbours st h.title_meta in
   let description =
     match h.lede with
@@ -1046,7 +1138,8 @@ let render_page st t (h : head) =
     next;
   }
 
-let render ?book ?(marks = []) ?(inputs = []) ~link t =
+let render ?book ?(marks = []) ?(inputs = []) ?(times = []) ?(actions = false)
+    ~link t =
   let self = Option.map (fun b -> page_of b t) book in
   let math = math_errors t in
   match head t with
@@ -1063,6 +1156,8 @@ let render ?book ?(marks = []) ?(inputs = []) ~link t =
           outline;
           marks;
           inputs;
+          times;
+          actions;
           cell = 0;
           cells = [];
           notes = [];

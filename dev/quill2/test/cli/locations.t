@@ -1,6 +1,7 @@
 Locations in what quill prints and stores count the notebook's lines, even
-when they point into another cell. Values name the cell and count its own
-lines, so they do not change when text above the cell moves.
+when they point into another cell, and then name the cell and its own line.
+Values name the cell and count its own lines, so they do not change when
+text above the cell moves.
 
   $ cat > types.md <<'MD'
   > # Types
@@ -25,11 +26,11 @@ lines, so they do not change when text above the cell moves.
   > ```
   > MD
   $ quill2 run types.md
-  File "types.md", line 19, characters 10-11:
+  File "types.md", line 19 (cell 4, line 2), characters 10-11:
   Error: The value a has type t/2 but an expression was expected of type t
-         File "types.md", line 12, characters 0-10:
+         File "types.md", line 12 (cell 3, line 1), characters 0-10:
            Definition of type t
-         File "types.md", line 4, characters 0-10:
+         File "types.md", line 4 (cell 1, line 1), characters 0-10:
            Definition of type t/2
   [1]
 
@@ -50,6 +51,6 @@ lines, so they do not change when text above the cell moves.
   > ```
   > MD
   $ quill2 run values.md
-  File "values.md", line 13, characters 0-12:
+  File "values.md", line 13 (cell 2, line 3), characters 0-12:
   Exception: Assert_failure ("values.md, cell 2", 2, 2).
   [1]

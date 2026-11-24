@@ -127,7 +127,6 @@ let header r name = List.assoc_opt name r.headers
 (* Cells of a page *)
 
 let cell_start i = strf "<div class=\"cell\" data-cell=\"%d\"" i
-let cell_end = "</div>\n</div>\n"
 
 let find_from s i sub =
   let n = String.length sub in
@@ -138,38 +137,93 @@ let find_from s i sub =
   in
   go i
 
+let at s i sub =
+  i + String.length sub <= String.length s
+  && String.sub s i (String.length sub) = sub
+
+(* [element_end page a] is the end of the [<div>] that starts at [a], with the
+   newline after it, or [None]. Outputs are escaped, so every [<div] in a cell
+   opens an element. *)
+let element_end page a =
+  let close = "</div>\n" in
+  let rec go i depth =
+    if i >= String.length page then None
+    else if at page i "<div" then go (i + 4) (depth + 1)
+    else if at page i close then
+      if depth = 1 then Some (i + String.length close)
+      else go (i + String.length close) (depth - 1)
+    else go (i + 1) depth
+  in
+  go a 0
+
 (* [cells page] is the element of each cell in the HTML [page]. *)
 let cells page =
   let rec go i acc =
     match find_from page 0 (cell_start i) with
     | None -> List.rev acc
     | Some a -> (
-        match find_from page a cell_end with
+        match element_end page a with
         | None -> failf "cell %d of the page does not end" i
-        | Some b ->
-            go (i + 1)
-              (String.sub page a (b + String.length cell_end - a) :: acc))
+        | Some b -> go (i + 1) (String.sub page a (b - a) :: acc))
   in
   go 0 []
 
-(* [outputs element] is [element] without the controls of inputs, which a live
-   page shows and a run never stores. *)
-let rec outputs element =
-  let control = "<label class=\"input\"" and close = "</label>\n" in
-  match find_from element 0 control with
+(* [cut element start stop] is [element] without each run from [start] to the
+   next [stop]. *)
+let rec cut element start stop =
+  match find_from element 0 start with
   | None -> element
   | Some a -> (
-      match find_from element a close with
-      | None -> failf "a control does not end in %S" element
+      match find_from element a stop with
+      | None -> failf "%S does not end in %S" start element
       | Some b ->
-          let b = b + String.length close in
-          outputs
+          let b = b + String.length stop in
+          cut
             (String.sub element 0 a
-            ^ String.sub element b (String.length element - b)))
+            ^ String.sub element b (String.length element - b))
+            start stop)
+
+(* [outputs element] is [element] as a run's page shows it: without the controls
+   of inputs, the time its run took and the cell's actions, which a live page
+   shows and a run never stores, and with its code a tab stop. *)
+let outputs element =
+  let element = cut element "<div class=\"input\"" "</div>\n" in
+  let element = cut element "<span class=\"tools\">" "</button></span>" in
+  let element = cut element "<span class=\"time\">" "</span>" in
+  let element = cut element "<p class=\"state\"></p>\n" "\n" in
+  let element = cut element "<div class=\"insert\">" "</div>\n" in
+  let group = " role=\"group\" aria-label=\"" in
+  let element =
+    match find_from element 0 group with
+    | None -> element
+    | Some i -> (
+        match find_from element (i + String.length group) "\"" with
+        | None -> element
+        | Some j ->
+            String.sub element 0 i
+            ^ String.sub element (j + 1) (String.length element - j - 1))
+  in
+  let code = "<pre class=\"code\"" in
+  match find_from element 0 code with
+  | None -> element
+  | Some i ->
+      let j = i + String.length code in
+      String.sub element 0 j ^ " tabindex=\"0\""
+      ^ String.sub element j (String.length element - j)
 
 let marked element =
   let head = String.sub element 0 (String.index element '\n') in
   Option.is_some (find_from head 0 "data-mark=")
+
+(* [mark_of element] is the cell's [data-mark], or [""]. *)
+let mark_of element =
+  let head = String.sub element 0 (String.index element '\n') in
+  let attr = "data-mark=\"" in
+  match find_from head 0 attr with
+  | None -> ""
+  | Some i ->
+      let i = i + String.length attr in
+      String.sub head i (String.index_from head i '"' - i)
 
 let page l =
   let r = get l "/" in
@@ -195,16 +249,18 @@ let edit_raw l ?(run = false) ?digest i source =
 let edit l ?run ?digest i source =
   exchange l.port (edit_raw l ?run ?digest i source)
 
-(* [cell_op l ?digest op i] adds an empty cell below cell [i], from 0, when [op]
-   is ["add"], and deletes cell [i] when it is ["delete"], against the bytes
-   [digest] names: those of the file now by default. *)
-let cell_op l ?digest op i =
+(* [cell_op l ?digest ?above op i] adds an empty cell below cell [i], from 0, or
+   above it when [above], when [op] is ["add"], and deletes cell [i] when it is
+   ["delete"], against the bytes [digest] names: those of the file now by
+   default. *)
+let cell_op l ?digest ?(above = false) op i =
   let digest = match digest with Some d -> d | None -> hex (read (nb l)) in
   exchange l.port
     (request l
        ~headers:[ ("Origin", origin l); ("X-Quill-Token", l.token) ]
        ~body:"" "POST"
-       (strf "/%s?cell=%d&digest=%s" op i digest))
+       (strf "/%s?cell=%d&digest=%s%s" op i digest
+          (if above then "&above" else "")))
 
 (* Access *)
 
@@ -369,6 +425,7 @@ let small =
     body = 16;
     head = 0.5;
     send = 0.5;
+    send_buffer = None;
     connections = 8;
     idle = 0.3;
   }
@@ -466,15 +523,38 @@ let connections =
   Quill_cli.await_connections l.live 1;
   equal ~msg:"freed" bool false (refused l)
 
+(* The buffers of a page's connection: its receive buffer, set before it
+   connects so that the window it offers stays small, and the server's send
+   buffer, large enough that loopback fills both at once. Linux doubles a buffer
+   it is given, and macOS raises a loopback receive buffer to about 20 segments,
+   320 KiB. *)
+let receive_buffer = 4096
+let send_buffer = 65_536
+
+(* The bytes a server's channel holds before it writes. *)
+let channel = 65_536
+
+(* More bytes than the buffers and the channel hold. The stream sends fewer
+   events the less often it wakes, but its last event alone holds the cell's
+   whole output, so a write of it waits and the page is dropped however few
+   events it sends. *)
+let unbuffered = 1 lsl 20
+
 let dropped =
   test ~timeout:30. "A page that does not read its events is dropped"
   @@ fun () ->
-  let limits = { small with head = 30.; connections = 2 } in
+  let limits =
+    { small with head = 30.; connections = 2; send_buffer = Some send_buffer }
+  in
   with_live ~limits
-    (notebook [ "let () = print_string (String.make 2_000_000 'x')" ])
+    (notebook [ strf "let () = print_string (String.make %d 'x')" unbuffered ])
   @@ fun l ->
-  let e = connect l.port in
-  Unix.setsockopt_int e SO_RCVBUF 4096;
+  let e = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
+  Unix.setsockopt_int e SO_RCVBUF receive_buffer;
+  Unix.connect e (ADDR_INET (Unix.inet_addr_loopback, l.port));
+  less ~msg:"the page's receive buffer" int
+    ~than:(unbuffered - channel - (2 * send_buffer))
+    (Unix.getsockopt_int e SO_RCVBUF);
   Fun.protect ~finally:(fun () -> Unix.close e) @@ fun () ->
   let raw = request l "GET" (with_token l "/events") in
   ignore (Unix.write_substring e raw 0 (String.length raw));
@@ -619,6 +699,17 @@ let opened e =
   equal ~msg:"type" (option string) (Some "text/event-stream")
     (List.assoc_opt "content-type" headers)
 
+(* [ran l] holds when the session ran anything, as the status a stream starts
+   with says. *)
+let ran l =
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  ignore (event e : string * string);
+  ignore (event e : string * string);
+  let _, status = event e in
+  not (String.ends_with ~suffix:"Nothing has run." status)
+
 let stream_start =
   test "The stream starts with the digest, the page and the status" @@ fun () ->
   with_live (notebook [ "let x = 1" ]) @@ fun l ->
@@ -716,20 +807,22 @@ let spin =
   "let () = print_string \"before\\n\"; flush stdout; while true do () done"
 
 let stopping =
-  test "Stop stops the running cell and marks the cells below it off the file"
+  test
+    "Stop stops the running cell, keeps what it printed, and marks the cells \
+     below it off the file"
   @@ fun () ->
   with_live (notebook [ "let x = 1"; spin; "let y = x" ]) @@ fun l ->
   let e = events l in
   Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
   opened e;
-  posted l "/run" "0";
+  posted l "/run" "2";
   ignore (until e (printed "<samp>before"));
   posted l "/stop" "";
   settle l;
   let stopped = cells (page l) in
-  equal (list bool) [ false; true; true ] (List.map marked stopped);
-  contains ~sub:"data-mark=\"off-file\"" (List.nth stopped 1);
-  contains ~sub:"data-mark=\"stale\"" (List.nth stopped 2);
+  equal (list string) [ ""; "stopped"; "stale" ] (List.map mark_of stopped);
+  contains ~sub:"<samp>before" (List.nth stopped 1);
+  not_contains ~sub:"class=\"error\"" (List.nth stopped 1);
   posted l "/run" "2";
   settle l;
   let below = cells (page l) in
@@ -807,7 +900,7 @@ let second_stop =
   posted l "/stop" "";
   settle l;
   match cells (page l) with
-  | [ c ] -> contains ~sub:"data-mark=\"off-file\"" c
+  | [ c ] -> equal ~msg:"the mark" string "stopped" (mark_of c)
   | cs -> failf "the page has %d cells" (List.length cs)
 
 (* Runs *)
@@ -851,7 +944,7 @@ let fresh_is_run =
     with_live ~dir source @@ fun l ->
     posted l "/fresh" "";
     settle l;
-    cells (page l)
+    List.map outputs (cells (page l))
   in
   equal (list string) (stored dir source) live
 
@@ -901,6 +994,9 @@ let of_model (m : model) =
 
 type action =
   | Run of int
+  | Run_all
+  | All
+  | Stop
   | Edit of int * string
   | Page of int * string * bool
   | Add of int
@@ -910,7 +1006,10 @@ type action =
   | Set of string
 
 let pp_action ppf = function
-  | Run i -> Format.fprintf ppf "run from %d" i
+  | Run i -> Format.fprintf ppf "run to %d" i
+  | Run_all -> Format.fprintf ppf "run to the last cell"
+  | All -> Format.fprintf ppf "run all"
+  | Stop -> Format.fprintf ppf "run to the last cell and stop"
   | Edit (i, s) -> Format.fprintf ppf "edit %d to %S" i s
   | Page (i, s, run) ->
       Format.fprintf ppf "edit %d to %S in the page%s" i s
@@ -940,7 +1039,10 @@ let action =
   Gen.with_pp pp_action
     (Gen.frequency
        [
-         (4, Gen.map (fun i -> Run i) index);
+         (3, Gen.map (fun i -> Run i) index);
+         (2, Gen.constant Run_all);
+         (2, Gen.constant All);
+         (1, Gen.constant Stop);
          (3, Gen.map (fun (i, s) -> Edit (i, s)) (Gen.pair index source));
          ( 3,
            Gen.map
@@ -968,10 +1070,25 @@ let unrun =
        ])
 
 let case =
-  Gen.triple
+  Gen.quad
     (Gen.list ~size:(Gen.constant cell_count) source)
     (Gen.list ~size:(Gen.int_range 1 4) action)
-    (Gen.option unrun)
+    (Gen.option unrun) Gen.bool
+
+(* [bare s] is the notebook [s] without the regions and the stamp a run
+   stores. *)
+let bare s =
+  let rec go = function
+    | "" :: ("```output" | "```error") :: rest -> go (region rest)
+    | "" :: l :: rest when String.starts_with ~prefix:"<!-- quill " l -> go rest
+    | l :: rest -> l :: go rest
+    | [] -> []
+  and region = function
+    | "```" :: rest -> rest
+    | _ :: rest -> region rest
+    | [] -> []
+  in
+  String.concat "\n" (go (String.split_on_char '\n' s))
 
 let update l i f = List.mapi (fun j y -> if j = i then f y else y) l
 
@@ -984,8 +1101,9 @@ let save l m =
    checks that the file is then the model [m]. *)
 let page_op l m op i =
   let r = cell_op l op (i + 1) in
-  equal ~msg:(strf "%s is written: %s" op r.body) int 204 r.status;
-  equal ~msg:"the file" string (of_model m) (read (nb l));
+  let ok = if op = "delete" then 200 else 204 in
+  equal ~msg:(strf "%s is written: %s" op r.body) int ok r.status;
+  equal ~msg:"the file" string (of_model m) (bare (read (nb l)));
   settle l;
   m
 
@@ -998,8 +1116,22 @@ let rec act l m action =
       posted l "/run" (string_of_int i);
       settle l;
       m
+  | Run_all ->
+      (* The page's last cell, after the one binding [x]. *)
+      posted l "/run" (string_of_int (List.length m));
+      settle l;
+      m
   | Fresh ->
       posted l "/fresh" "";
+      settle l;
+      m
+  | All ->
+      posted l "/all" "";
+      settle l;
+      m
+  | Stop ->
+      posted l "/run" (string_of_int (List.length m));
+      posted l "/stop" "";
       settle l;
       m
   | Edit (i, s) -> save l (update m i (fun (n, _) -> (n, s)))
@@ -1012,7 +1144,7 @@ let rec act l m action =
         let r = edit l ~run (i + 1) (s ^ "\n") in
         equal ~msg:(strf "the edit is written: %s" r.body) int 204 r.status;
         let m = update m i (fun (n, _) -> (n, s)) in
-        equal ~msg:"the file" string (of_model m) (read (nb l));
+        equal ~msg:"the file" string (of_model m) (bare (read (nb l)));
         settle l;
         m
       end
@@ -1039,22 +1171,29 @@ let rec act l m action =
 
 let unmarked_is_fresh =
   prop "An unmarked output is a fresh run's" ~count:25 case
-  @@ fun (start, actions, last) ->
+  @@ fun (start, actions, last, from_store) ->
   (* A notebook that reads an input runs, then sets it; a case may end on a run,
      then a change the page does not run. *)
   let actions =
-    if List.mem reading start then actions @ [ Run 0; Set "5" ] else actions
+    if List.mem reading start then actions @ [ Run_all; Set "5" ] else actions
   in
   let actions =
-    match last with Some a -> actions @ [ Run 0; a ] | None -> actions
+    match last with Some a -> actions @ [ Run_all; a ] | None -> actions
   in
   cover "the page ends on a change it did not run" (Option.is_some last);
+  (* A file [quill run] stored, its stamp current, opens with its outputs. *)
+  let from_store = from_store && not (List.mem breaking start) in
+  cover "the page opens a file a run stored" from_store;
   let start = List.map (fun c -> (0, c)) start in
   let dir = temp_dir () in
-  let final, live =
-    with_live ~dir (of_model start) @@ fun l ->
+  if from_store then ignore (stored dir (of_model start));
+  let opened =
+    if from_store then read (Filename.concat dir "nb.md") else of_model start
+  in
+  let final, live, ran =
+    with_live ~dir opened @@ fun l ->
     let final = List.fold_left (act l) start actions in
-    (final, cells (page l))
+    (final, cells (page l), ran l)
   in
   (* The page's cell of the first breaking cell, after the cell binding [x]. *)
   let breaks =
@@ -1065,7 +1204,23 @@ let unmarked_is_fresh =
     | None -> final
     | Some k -> List.filteri (fun i _ -> i < k - 1) final
   in
-  let fresh = stored dir (of_model above) in
+  (* Locations count the file's lines, stored outputs included: the reference
+     runs the file the page left, up to its breaking cell. *)
+  let reference =
+    let file = Filename.concat dir "nb.md" in
+    let text = read file in
+    match (from_store, breaks) with
+    | false, _ -> of_model above
+    | true, None -> text
+    | true, Some k ->
+        let doc =
+          require_ok
+            ~pp:(Format.pp_print_list Quill_doc.pp_error)
+            (Quill_doc.of_string ~file text)
+        in
+        String.sub text 0 (Quill_doc.cell_end doc (k - 1)) ^ "\n"
+  in
+  let fresh = stored dir reference in
   cover "a cell is marked" (List.exists marked live);
   cover "the page edited a cell"
     (List.exists
@@ -1079,10 +1234,16 @@ let unmarked_is_fresh =
     (List.exists
        (fun c -> (not (marked c)) && Option.is_some (find_from c 0 "<samp>"))
        live);
+  (* Before any run, a cell without outputs shows none of a run's, and Law 1
+     says nothing of it. *)
+  let counts c =
+    ran
+    || Option.is_none (find_from (outputs c) 0 "<div class=\"outputs\"></div>")
+  in
   let compared = List.filteri (fun i _ -> i < List.length fresh) live in
   List.iteri
     (fun i (live, fresh) ->
-      if not (marked live) then
+      if (not (marked live)) && counts live then
         equal ~msg:(strf "cell %d" i) string fresh (outputs live))
     (List.combine compared fresh);
   match breaks with
@@ -1101,7 +1262,7 @@ let unmarked_is_fresh =
         (fun i c ->
           let msg = strf "cell %d, below the failing cell %d" (k + 1 + i) k in
           if failed then contains ~msg ~sub:"data-mark=\"blocked\"" c
-          else equal ~msg bool true (marked c))
+          else equal ~msg bool true (marked c || not (counts c)))
         below
 
 (* Inputs *)
@@ -1121,7 +1282,7 @@ let run_defaults =
   let dir = temp_dir () in
   let source = notebook [ lr; "let y = lr *. 2." ] in
   with_live ~dir source (fun l ->
-      posted l "/run" "0";
+      posted l "/run" "1";
       settle l;
       set l "lr" "0.5";
       settle l);
@@ -1139,7 +1300,7 @@ let input_runs =
   test "A value set runs from the first cell that read it" @@ fun () ->
   let dir = temp_dir () in
   with_live ~dir (notebook [ counting; lr; "let y = lr *. 2." ]) @@ fun l ->
-  posted l "/run" "0";
+  posted l "/run" "2";
   settle l;
   set l "lr" "0.5";
   settle l;
@@ -1172,7 +1333,7 @@ let input_kept =
   test "A value set outlives an edit and Run fresh" @@ fun () ->
   let dir = temp_dir () in
   with_live ~dir (notebook [ lr; "let y = lr *. 2." ]) @@ fun l ->
-  posted l "/run" "0";
+  posted l "/run" "1";
   settle l;
   set l "lr" "0.5";
   settle l;
@@ -1274,7 +1435,7 @@ let input_edit_below =
   let e = events l in
   Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
   opened e;
-  posted l "/run" "0";
+  posted l "/run" "2";
   ignore (until e (printed "before\n</samp>"));
   set l "lr" "0.5";
   posted l "/stop" "";
@@ -1328,12 +1489,14 @@ let counted =
 let blocked =
   test "A cell that fails blocks the cells below it" @@ fun () ->
   with_live (notebook [ "let a = 1"; breaking; "let b = 2" ]) @@ fun l ->
-  posted l "/run" "0";
+  posted l "/run" "2";
   settle l;
   match cells (page l) with
   | [ a; _; b ] ->
       equal ~msg:"the first cell is marked" bool false (marked a);
-      contains ~sub:"data-mark=\"blocked\"" b
+      contains ~sub:"data-mark=\"blocked\"" b;
+      contains
+        ~sub:"<strong>Blocked</strong> <span class=\"why\">by cell 2</span>" b
   | cs -> failf "the page has %d cells" (List.length cs)
 
 let prose_above =
@@ -1342,10 +1505,10 @@ let prose_above =
   let dir = temp_dir () in
   let after, live =
     with_live ~dir (of_model before) @@ fun l ->
-    posted l "/run" "0";
+    posted l "/run" "2";
     settle l;
     let after = save l [ (0, "let y = 1"); (2, counted) ] in
-    let live = cells (page l) in
+    let live = List.map outputs (cells (page l)) in
     equal ~msg:"runs of cell 3" string "x" (read (Filename.concat dir "runs"));
     (after, live)
   in
@@ -1479,12 +1642,17 @@ let shape =
 
 (* Operations name a cell by an index that wraps, since adds and deletes change
    the count. *)
-type op = Source of int * string list | Add of int | Delete of int
+type op =
+  | Source of int * string list
+  | Add of int
+  | Above of int
+  | Delete of int
 
 let pp_op ppf = function
   | Source (i, ls) ->
       Format.fprintf ppf "cell %d to %S" i (String.concat "\n" ls)
   | Add i -> Format.fprintf ppf "add below %d" i
+  | Above i -> Format.fprintf ppf "add above %d" i
   | Delete i -> Format.fprintf ppf "delete %d" i
 
 let op =
@@ -1493,6 +1661,7 @@ let op =
     [
       (3, Gen.map (fun (i, ls) -> Source (i, ls)) (Gen.pair i lines));
       (1, Gen.map (fun i -> Add i) i);
+      (1, Gen.map (fun i -> Above i) i);
       (2, Gen.map (fun i -> Delete i) i);
     ]
 
@@ -1544,6 +1713,15 @@ let changed op sh =
              sh.items)
       in
       { sh with items }
+  | Above i ->
+      let p = at sh i in
+      let items =
+        List.concat
+          (List.mapi
+             (fun j it -> if j = p then [ Cell added; Text ""; it ] else [ it ])
+             sh.items)
+      in
+      { sh with items }
   | Delete i ->
       let p = at sh i in
       if p + 1 < n && not (blank items.(p + 1)) then
@@ -1563,6 +1741,7 @@ let step l sh op =
       match op with
       | Source (i, ls) -> Source (i mod n, ls)
       | Add i -> Add (i mod n)
+      | Above i -> Above (i mod n)
       | Delete i -> Delete (i mod n)
     in
     let r =
@@ -1570,6 +1749,7 @@ let step l sh op =
       | Source (i, ls) ->
           edit l i (String.concat "" (List.map (fun l -> l ^ "\n") ls))
       | Add i -> cell_op l "add" i
+      | Above i -> cell_op l "add" i ~above:true
       | Delete i -> cell_op l "delete" i
     in
     let sh' = changed op sh in
@@ -1577,7 +1757,7 @@ let step l sh op =
     let kind =
       match op with
       | Source _ -> "an edit"
-      | Add _ -> "an add"
+      | Add _ | Above _ -> "an add"
       | Delete _ -> "a delete"
     in
     cover (kind ^ " is written") kept;
@@ -1586,7 +1766,8 @@ let step l sh op =
     cover "a change in CRLF is written" (kept && sh.nl = "\r\n");
     cover "a change without a final newline is written" (kept && not sh.final);
     if kept then begin
-      equal ~msg:(strf "%s is written: %s" kind r.body) int 204 r.status;
+      let ok = if kind = "a delete" then 200 else 204 in
+      equal ~msg:(strf "%s is written: %s" kind r.body) int ok r.status;
       equal ~msg:"the file" string (render sh') (read (nb l));
       sh'
     end
@@ -1602,6 +1783,92 @@ let splices =
     ~count:100 splice_case
   @@ fun (sh, ops) ->
   with_live (render sh) @@ fun l -> ignore (List.fold_left (step l) sh ops)
+
+(* [undo l r] posts, against the file's bytes now, the change that undoes the
+   delete answered by [r]: its body is the index the cell had, the offset of the
+   bytes it removed from the end of the cell above, a newline, and those
+   bytes. *)
+let undo l (r : response) =
+  let i = String.index r.body '\n' in
+  let cell, at =
+    Scanf.sscanf (String.sub r.body 0 i) "%d %d" (fun c a -> (c, a))
+  in
+  let text = String.sub r.body (i + 1) (String.length r.body - i - 1) in
+  exchange l.port
+    (request l ~headers:(post_headers l) ~body:text "POST"
+       (strf "/insert?cell=%d&at=%d&digest=%s" cell at (hex (read (nb l)))))
+
+let undo_after_edit =
+  test "A delete is undone after an edit of the cell above" @@ fun () ->
+  let source =
+    "# T\n\n" ^ cell "let a = 1" ^ "\nMiddle.\n\n" ^ cell "let b = 2"
+    ^ "\nEnd.\n"
+  in
+  with_live source @@ fun l ->
+  let r = cell_op l "delete" 1 in
+  equal ~msg:(strf "the delete: %s" r.body) int 200 r.status;
+  let e = edit l 0 "let a = 1\nlet a2 = 2\n" in
+  equal ~msg:(strf "the edit: %s" e.body) int 204 e.status;
+  let u = undo l r in
+  equal ~msg:(strf "the undo: %s" u.body) int 204 u.status;
+  equal ~msg:"the file" string
+    ("# T\n\n"
+    ^ cell "let a = 1\nlet a2 = 2"
+    ^ "\nMiddle.\n\n" ^ cell "let b = 2" ^ "\nEnd.\n")
+    (read (nb l))
+
+let add_source =
+  test "An add writes its body as the new cell's source" @@ fun () ->
+  with_live (notebook [ "let x = 1" ]) @@ fun l ->
+  let r =
+    exchange l.port
+      (request l ~headers:(post_headers l) ~body:"let k = 1\n" "POST"
+         (strf "/add?cell=0&digest=%s" (hex (read (nb l)))))
+  in
+  equal ~msg:(strf "the add: %s" r.body) int 204 r.status;
+  equal ~msg:"the file" string
+    (notebook [ "let x = 1"; "let k = 1" ])
+    (read (nb l))
+
+let malformed_named =
+  test "A refused change names the notebook by its name" @@ fun () ->
+  with_live (notebook [ "let x = 1" ]) @@ fun l ->
+  let r = edit l 0 "let x = 2" in
+  equal ~msg:"refused" int 400 r.status;
+  contains ~sub:"nb.md" r.body;
+  not_contains ~sub:l.dir r.body
+
+let first_cell =
+  cases "A notebook without cells takes one at its end" ~id:String.escaped
+    [ "# Notebook\n"; "# Notebook"; "# Notebook\r\n\nSome prose.\r\n" ]
+  @@ fun source ->
+  with_live source @@ fun l ->
+  let r = cell_op l "add" 0 ~above:true in
+  equal ~msg:(strf "the add: %s" r.body) int 204 r.status;
+  let nl = if String.contains source '\r' then "\r\n" else "\n" in
+  let lead = if String.ends_with ~suffix:nl source then nl else nl ^ nl in
+  equal ~msg:"the file" string
+    (source ^ lead ^ "```ocaml {.run}" ^ nl ^ "```" ^ nl)
+    (read (nb l))
+
+let undone =
+  prop "Undoing a delete restores the file's bytes" ~count:50
+    (Gen.pair shape (Gen.int_range 0 3))
+  @@ fun (sh, i) ->
+  let before = render sh in
+  with_live before @@ fun l ->
+  let i = i mod List.length (fenced_cells sh) in
+  let r = cell_op l "delete" i in
+  cover "a delete is undone" (r.status = 200);
+  cover "a cell with a region is undone"
+    (r.status = 200 && (List.nth (fenced_cells sh) i).region);
+  cover "a CRLF file is undone" (r.status = 200 && sh.nl = "\r\n");
+  if r.status = 200 then begin
+    let u = undo l r in
+    equal ~msg:(strf "the undo: %s" u.body) int 204 u.status;
+    equal ~msg:"the file" string before (read (nb l))
+  end
+  else equal ~msg:(strf "the delete is refused: %s" r.body) int 400 r.status
 
 (* [start_run file] starts [quill run] on [file] in another process, its output
    to a log. *)
@@ -1623,11 +1890,11 @@ let finish (pid, log) =
   | _ -> failf "quill run was killed: %s" (read log)
 
 let shift_enter =
-  test "Shift-Enter after an edit runs from the edited cell" @@ fun () ->
+  test "Shift-Enter after an edit runs to the edited cell" @@ fun () ->
   let dir = temp_dir () in
   with_live ~dir (notebook [ counting; "let y = 1"; "let z = y + 1" ])
   @@ fun l ->
-  posted l "/run" "0";
+  posted l "/run" "2";
   settle l;
   let r = edit l ~run:true 1 "let y = 10\n" in
   equal ~msg:"the edit is written" int 204 r.status;
@@ -1639,10 +1906,13 @@ let shift_enter =
     (read (Filename.concat dir "runs"));
   match cells (page l) with
   | [ above; edited; below ] ->
-      equal ~msg:"marked" (list bool) [ false; false; false ]
+      equal ~msg:"marked" (list bool) [ false; false; true ]
         (List.map marked [ above; edited; below ]);
       contains ~sub:"val y : int = 10" edited;
-      contains ~sub:"val z : int = 11" below
+      contains ~sub:"val z : int = 2" below;
+      contains
+        ~sub:"<strong>Stale</strong> <span class=\"why\">cell 2 changed</span>"
+        below
   | cs -> failf "the page has %d cells" (List.length cs)
 
 let stale =
@@ -1675,7 +1945,7 @@ let saved =
   let dir = temp_dir () in
   with_live ~dir (notebook [ "let y = 1"; "let z = y + 1"; counting ])
   @@ fun l ->
-  posted l "/run" "0";
+  posted l "/run" "2";
   settle l;
   let r = edit l 0 "let y = 10\n" in
   equal ~msg:"the edit is written" int 204 r.status;
@@ -1692,9 +1962,9 @@ let deleted =
   with_live ~dir
     (notebook [ counting; "let y = 1"; "let w = 0"; "let z = y + 1" ])
   @@ fun l ->
-  posted l "/run" "0";
+  posted l "/run" "3";
   settle l;
-  equal ~msg:"the delete" int 204 (cell_op l "delete" 1).status;
+  equal ~msg:"the delete" int 200 (cell_op l "delete" 1).status;
   settle l;
   equal ~msg:"runs of the first cell" string "x"
     (read (Filename.concat dir "runs"));
@@ -1724,15 +1994,259 @@ let fifo () =
 
 let has sub s = Option.is_some (find_from s 0 sub)
 
+(* Running *)
+
+(* A cell that counts its runs in the file [name]. *)
+let count name =
+  strf
+    "let () = Out_channel.with_open_gen [ Open_append; Open_creat ] 0o644 %S \
+     (fun oc -> output_char oc 'x')"
+    name
+
+let runs l name =
+  let file = Filename.concat l.dir name in
+  if Sys.file_exists file then read file else ""
+
+let run_to =
+  test "A run to a cell stops there, and the cells below stay stale"
+  @@ fun () ->
+  with_live (notebook [ count "a"; "let y = 1"; count "c" ]) @@ fun l ->
+  posted l "/run" "2";
+  settle l;
+  equal ~msg:"the edit" int 204 (edit l 1 "let y = 2\n").status;
+  posted l "/run" "1";
+  settle l;
+  equal ~msg:"runs of the first cell" string "x" (runs l "a");
+  equal ~msg:"runs of the last cell" string "x" (runs l "c");
+  match cells (page l) with
+  | [ a; y; c ] ->
+      equal ~msg:"marks" (list string) [ ""; ""; "stale" ]
+        (List.map mark_of [ a; y; c ]);
+      contains ~sub:"val y : int = 2" y;
+      contains
+        ~sub:"<strong>Stale</strong> <span class=\"why\">cell 2 changed</span>"
+        c
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+let past_placed =
+  test "An earlier run's outputs stay at their cells when a cell is added above"
+  @@ fun () ->
+  let print s = strf "let () = print_string %S" s in
+  with_live
+    (notebook [ "let a = 1"; "let b = 2"; print "C-out"; print "D-out" ])
+  @@ fun l ->
+  posted l "/run" "3";
+  settle l;
+  posted l "/run" "1";
+  settle l;
+  let r = cell_op l "add" 1 in
+  equal ~msg:(strf "the add: %s" r.body) int 204 r.status;
+  settle l;
+  posted l "/run" "2";
+  settle l;
+  match cells (page l) with
+  | [ _; _; _; c; d ] ->
+      contains ~sub:"C-out" c;
+      not_contains ~sub:"D-out" c;
+      not_contains ~sub:"edited since it ran" c;
+      contains ~sub:"D-out" d
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+let renumbered =
+  test "A stale reason names its cell where the cell now is" @@ fun () ->
+  with_live (notebook [ "let a = 1"; "let b = 2"; "let c = 3"; "let d = 4" ])
+  @@ fun l ->
+  posted l "/run" "3";
+  settle l;
+  equal ~msg:"the edit" int 204 (edit l ~run:true 1 "let b = 3\n").status;
+  settle l;
+  let r = cell_op l "delete" 0 in
+  equal ~msg:(strf "the delete: %s" r.body) int 200 r.status;
+  settle l;
+  match cells (page l) with
+  | [ b; c; d ] ->
+      contains ~sub:"a cell above changed" b;
+      List.iter
+        (fun cell ->
+          contains ~sub:"cell 1 changed" cell;
+          not_contains ~sub:"cell 2 changed" cell)
+        [ c; d ]
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+let never_run =
+  test "A notebook that never ran shows no marks" @@ fun () ->
+  with_live (notebook [ "let x = 1"; "let y = 2" ]) @@ fun l ->
+  List.iter
+    (fun c -> equal ~msg:"marked" bool false (marked c))
+    (cells (page l))
+
+(* Once anything ran, a cell without outputs is one a run never reached: blank
+   and unmarked, it would read as a run that printed nothing. *)
+let unreached =
+  test "A cell no run reached is marked once anything ran" @@ fun () ->
+  with_live (notebook [ "let x = 1"; "let y = x"; "let z = y" ]) @@ fun l ->
+  posted l "/run" "0";
+  settle l;
+  equal ~msg:"a run to the first cell" (list string) [ ""; "stale"; "stale" ]
+    (List.map mark_of (cells (page l)));
+  with_live (notebook [ "let x = 1"; "let y : string = x"; "let z = 3" ])
+  @@ fun l ->
+  posted l "/run" "2";
+  settle l;
+  equal ~msg:"a failure" (list string) [ ""; ""; "blocked" ]
+    (List.map mark_of (cells (page l)));
+  equal ~msg:"the edit" int 204 (edit l 0 "let x = 2\n").status;
+  equal ~msg:"an edit above the failure" (list string)
+    [ "stale"; "stale"; "stale" ]
+    (List.map mark_of (cells (page l)))
+
+let edited_reason =
+  test "An edited cell is stale as edited, and the cells below by it"
+  @@ fun () ->
+  with_live (notebook [ "let x = 1"; "let y = x"; "let z = y" ]) @@ fun l ->
+  posted l "/run" "2";
+  settle l;
+  equal ~msg:"the edit" int 204 (edit l 1 "let y = x + 1\n").status;
+  match cells (page l) with
+  | [ _; y; z ] ->
+      contains
+        ~sub:
+          "<strong>Stale</strong> <span class=\"why\">edited since it \
+           ran</span>"
+        y;
+      contains
+        ~sub:"<strong>Stale</strong> <span class=\"why\">cell 2 changed</span>"
+        z
+  | cs -> failf "the page has %d cells" (List.length cs)
+
+(* A cell that runs for 0.15 s of processor time. *)
+let slow =
+  "let () = let t = Sys.time () in while Sys.time () -. t < 0.15 do () done"
+
+let run_end =
+  test "A run to the last cell runs each cell not yet run, once" @@ fun () ->
+  with_live (notebook [ count "a"; slow; count "c" ]) @@ fun l ->
+  posted l "/run" "0";
+  settle l;
+  equal ~msg:"runs of the last cell" string "" (runs l "c");
+  posted l "/run" "2";
+  settle l;
+  equal ~msg:"runs of the first cell" string "x" (runs l "a");
+  equal ~msg:"runs of the last cell" string "x" (runs l "c");
+  let cells = cells (page l) in
+  List.iteri
+    (fun i c -> equal ~msg:(strf "cell %d's mark" i) string "" (mark_of c))
+    cells;
+  (* Only a run's lower bound is certain: a quick cell may take 0.1 s on a
+     loaded machine, so only the slow cell's time is checked. *)
+  contains ~msg:"the slow cell's duration" ~sub:"<span class=\"time\">"
+    (List.nth cells 1)
+
+(* A cell that counts its runs in [b], prints, then spins until the file [go]
+   exists. *)
+let until_go =
+  count "b"
+  ^ "\n\
+     let () = print_string \"before\\n\"; flush stdout; while not \
+     (Sys.file_exists \"go\") do () done"
+
+let run_all =
+  test "Run all reruns a stopped cell and the cells below it" @@ fun () ->
+  with_live (notebook [ "let x = 1"; until_go; "let y = x" ]) @@ fun l ->
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  posted l "/run" "2";
+  ignore (until e (printed "<samp>before"));
+  posted l "/stop" "";
+  settle l;
+  write (Filename.concat l.dir "go") "";
+  posted l "/all" "";
+  settle l;
+  equal ~msg:"runs of the stopped cell" string "xx" (runs l "b");
+  equal (list string) [ ""; ""; "" ] (List.map mark_of (cells (page l)))
+
+let queued =
+  test "A run marks the cells it has yet to reach as queued" @@ fun () ->
+  let gate = fifo () in
+  with_live (notebook [ gated gate; "let y = 1"; "let z = 2" ]) @@ fun l ->
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  posted l "/run" "1";
+  ignore (until e (printed "<samp>before"));
+  let shown = cells (page l) in
+  equal ~msg:"marks" (list string)
+    [ "running"; "queued"; "stale" ]
+    (List.map mark_of shown);
+  contains ~sub:"<strong>Queued</strong>" (List.nth shown 1);
+  open_gate gate;
+  settle l;
+  equal ~msg:"marks" (list string) [ ""; ""; "stale" ]
+    (List.map mark_of (cells (page l)))
+
+(* [replace s a b] is [s] with its first [a] replaced by [b]. *)
+let replace s a b =
+  match find_from s 0 a with
+  | None -> failf "%S holds no %S" s a
+  | Some i ->
+      let j = i + String.length a in
+      String.sub s 0 i ^ b ^ String.sub s j (String.length s - j)
+
+let initial =
+  cases "An unopened page marks the stored outputs once the file changed"
+    ~id:fst
+    [ ("as its run stored it", false); ("changed since its run", true) ]
+  @@ fun (_, change) ->
+  let dir = temp_dir () in
+  ignore (stored dir (notebook [ "let x = 1"; "let y = x + 1" ]));
+  let ran = read (Filename.concat dir "nb.md") in
+  let source = if change then replace ran "x + 1" "x + 2" else ran in
+  with_live ~dir source @@ fun l ->
+  let shown = cells (page l) in
+  contains ~sub:"val y : int = 2" (List.nth shown 1);
+  List.iter
+    (fun c ->
+      if change then
+        contains ~sub:"<strong>Stale</strong><span class=\"tools\">" c
+      else equal ~msg:"marked" bool false (marked c))
+    shown
+
+let ordered =
+  test "A change names the bytes it wrote, so the next one can follow it"
+  @@ fun () ->
+  with_live (notebook [ "let x = 1"; "let y = 2" ]) @@ fun l ->
+  let r = edit l 0 "let x = 10\n" in
+  equal ~msg:"the edit" int 204 r.status;
+  let written = header r "x-quill-digest" in
+  equal ~msg:"the digest" (option string) (Some (hex (read (nb l)))) written;
+  let r = cell_op l ?digest:written "add" 0 in
+  equal ~msg:(strf "the add: %s" r.body) int 204 r.status;
+  equal ~msg:"the file" string
+    ("# Notebook\n\n"
+    ^ String.concat "\n" [ cell "let x = 10"; fence ""; cell "let y = 2" ])
+    (read (nb l))
+
+let located =
+  test "An error names the notebook by its name, the cell and its line"
+  @@ fun () ->
+  with_live (notebook [ "let x = 1"; "let y : string = x" ]) @@ fun l ->
+  posted l "/run" "1";
+  settle l;
+  let c = List.nth (cells (page l)) 1 in
+  contains
+    ~sub:"File &quot;nb.md&quot;, line 8 (cell 2, line 1), characters 17-18:" c;
+  not_contains ~sub:l.dir c
+
 (* A delete and an add keep the count of cells; each cell that ran shows its own
    outputs, and the added one none. *)
 let placed =
   test "A cell's outputs follow it through a delete and an add" @@ fun () ->
   with_live (notebook [ "let a = 1"; "let b = 2"; "let c = 3"; "let d = 4" ])
   @@ fun l ->
-  posted l "/run" "0";
+  posted l "/run" "3";
   settle l;
-  equal ~msg:"the delete" int 204 (cell_op l "delete" 1).status;
+  equal ~msg:"the delete" int 200 (cell_op l "delete" 1).status;
   equal ~msg:"the add" int 204 (cell_op l "add" 1).status;
   settle l;
   match cells (page l) with
@@ -1753,9 +2267,9 @@ let placed_running =
   let e = events l in
   Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
   opened e;
-  posted l "/run" "0";
+  posted l "/run" "4";
   ignore (until e (printed "<samp>before"));
-  equal ~msg:"the delete" int 204 (cell_op l "delete" 1).status;
+  equal ~msg:"the delete" int 200 (cell_op l "delete" 1).status;
   equal ~msg:"the add" int 204 (cell_op l "add" 2).status;
   let _, data =
     until e (fun (n, d) -> n = "page" && List.length (cells d) = 5)
@@ -1802,7 +2316,7 @@ let changed_while_running =
   let e = events l in
   Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
   opened e;
-  posted l "/run" "0";
+  posted l "/run" "1";
   ignore (until e (printed "<samp>before"));
   change l (source ^ " (* changed *)");
   let _, data =
@@ -1828,7 +2342,7 @@ let edit_during =
   let e = events l in
   Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
   opened e;
-  posted l "/run" "0";
+  posted l "/run" "2";
   ignore (until e (printed "<samp>before"));
   let r = edit l ~run:true 2 "let z = 2\n" in
   equal ~msg:"the edit is written" int 204 r.status;
@@ -1904,9 +2418,29 @@ let () =
              input_edit_below;
              input_during;
            ];
+         group "Running"
+           [
+             run_to;
+             edited_reason;
+             past_placed;
+             never_run;
+             unreached;
+             renumbered;
+             run_end;
+             run_all;
+             queued;
+             initial;
+             ordered;
+             located;
+           ];
          group "Editing"
            [
              splices;
+             first_cell;
+             undone;
+             undo_after_edit;
+             add_source;
+             malformed_named;
              shift_enter;
              saved;
              deleted;

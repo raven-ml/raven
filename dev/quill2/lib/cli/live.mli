@@ -27,23 +27,27 @@
     source. Images are in the page as [data:] URLs: a figure from a run, and a
     file the notebook shows when it is a regular file under the notebook's
     directory, links resolved. The server serves no other file. [POST /run],
-    whose body is a cell's index from 0, runs from that cell;
-    [POST /input?label=L], whose body is a value as text, sets the input [L]
-    ({!Session.set}); [POST /stop] stops; [POST /fresh] runs every cell in a new
-    runner.
+    whose body is a cell's index from 0, runs to that cell ({!Session.run});
+    [POST /all] runs every cell ({!Session.all}); [POST /input?label=L], whose
+    body is a value as text, sets the input [L] ({!Session.set}); [POST /stop]
+    stops; [POST /fresh] runs every cell in a new runner.
 
-    [POST /edit?cell=I&digest=D], whose body is a source, each line ending with
-    a newline, writes it as the source of the cell of index [I], from 0;
-    [POST /add?cell=I&digest=D] adds an empty cell below it, and
-    [POST /delete?cell=I&digest=D] deletes it, its region included. Each writes
-    over the bytes whose digest is [D] ({!Notebook.write_change}), makes the
-    result the session's notebook and runs nothing ({!Session.write}), except
-    that [&run] in an edit's query runs from the cell. It is answered 204 once
-    written. A file that no longer holds those bytes, or that another quill
-    writes, is answered 409 and read again, so that the page is sent what it
-    holds; a change the cell cannot take is answered 400. Either way the file is
-    unchanged. The server's own writes take turns, and it reads the file only
-    between them.
+    A source is a body each of whose lines ends with a newline.
+    [POST /edit?cell=I&digest=D] writes its source as the source of the cell of
+    index [I], from 0; [POST /add?cell=I&digest=D] adds a cell of its source,
+    empty by default, below it, or above it with [&above];
+    [POST /delete?cell=I&digest=D] deletes it, its region included; and
+    [POST /insert?cell=I&at=A&digest=D] inserts its bytes as the cell [I], [A]
+    bytes after the end of the cell above. Each writes over the bytes whose
+    digest is [D] ({!Notebook.write_change}), makes the result the session's
+    notebook and runs nothing ({!Session.write}), except that [&run] in an
+    edit's query runs to the cell. It is answered 204 once written, with
+    [X-Quill-Digest] the digest of the bytes written; a delete is answered 200,
+    its body the insert that undoes it: [I A], a newline, and the bytes. A file
+    that no longer holds those bytes, or that another quill writes, is answered
+    409 and read again, so that the page is sent what it holds; a change the
+    cell cannot take is answered 400. Either way the file is unchanged. The
+    server's own writes take turns, and it reads the file only between them.
 
     Every response carries [Referrer-Policy: no-referrer],
     [X-Content-Type-Options: nosniff] and [Cache-Control: no-store]. The page
@@ -54,10 +58,11 @@
 
     {b Limits.} A request's head and body must arrive within {!limits.head}, and
     a write to a client that waits {!limits.send} drops it, so that a page that
-    stops reading its events lets its connection go. A request over the limits
-    is answered 414, 431, 411, 413, 400 or 408, and closed. A connection past
-    {!limits.connections} is answered 503 unread, and so is one no thread can be
-    started for.
+    stops reading its events lets its connection go. A channel retries a write
+    that waited with one byte, so a drop takes up to twice {!limits.send}. A
+    request over the limits is answered 414, 431, 411, 413, 400 or 408, and
+    closed. A connection past {!limits.connections} is answered 503 unread, and
+    so is one no thread can be started for.
 
     {b The file.} The server reads the notebook a few times a second, and a
     change is an {!Session.edit}. *)
@@ -70,7 +75,12 @@ type limits = {
   fields : int;  (** The header fields of a request. *)
   body : int;  (** The bytes of a request's body. *)
   head : float;  (** The seconds a request has to arrive, body included. *)
-  send : float;  (** The seconds a write to a client may wait. *)
+  send : float;
+      (** The seconds a write to a client may wait; a drop takes up to twice
+          this. *)
+  send_buffer : int option;
+      (** The bytes of a connection's send buffer, or [None] for the system's.
+      *)
   connections : int;  (** The connections handled at once. *)
   idle : float;
       (** The seconds a stream of events waits for a change before it sends a
@@ -80,8 +90,8 @@ type limits = {
 
 val default_limits : limits
 (** [default_limits] is 8 KiB per line, 64 fields, a 1 MiB body, 10 seconds for
-    a request and for a write, 64 connections, and a comment after 15 idle
-    seconds. *)
+    a request and for a write, the system's send buffers, 64 connections, and a
+    comment after 15 idle seconds. *)
 
 val start :
   ?limits:limits ->

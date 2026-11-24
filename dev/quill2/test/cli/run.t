@@ -52,7 +52,7 @@ notebook is not written.
   > ```
   > MD
   $ quill2 run fail.md
-  File "fail.md", line 2, characters 12-15:
+  File "fail.md", line 2 (cell 1, line 1), characters 12-15:
   Error: This constant has type string but an expression was expected of type
            int
   [1]
@@ -90,7 +90,7 @@ A refused directive fails its cell.
   > ```
   > MD
   $ quill2 run load.md
-  File "load.md", line 2, characters 0-16:
+  File "load.md", line 2 (cell 1, line 1), characters 0-16:
   Error: #load is not available: a cell sees exactly what the runner links.
   [1]
 

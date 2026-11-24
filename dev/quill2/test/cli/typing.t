@@ -16,7 +16,7 @@ the third cell cannot read r at type string.
   > ```
   > MD
   $ quill2 run weak.md
-  File "weak.md", line 10, characters 23-33:
+  File "weak.md", line 10 (cell 3, line 1), characters 23-33:
   Error: This expression has type float but an expression was expected of type
            string
   [1]

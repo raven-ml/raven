@@ -511,17 +511,22 @@ let marked_page marks =
 
 let mark_rows =
   [
-    (Quill_html.Running, "running", "<span class=\"eyebrow\">running</span></p>");
-    (Stale "", "stale", "<span class=\"eyebrow\">stale</span></p>");
+    (Quill_html.Running, "running", "<strong>Running</strong></p>");
+    (Queued, "queued", "<strong>Queued</strong></p>");
+    (Stale "", "stale", "<strong>Stale</strong></p>");
     ( Stale "lr was set to 0.5",
       "stale",
-      "<span class=\"eyebrow\">stale</span> lr was set to 0.5</p>" );
-    ( Blocked "cell 1 <failed>",
+      "<strong>Stale</strong> <span class=\"why\">lr was set to 0.5</span></p>"
+    );
+    ( Blocked "cell <1>",
       "blocked",
-      "<span class=\"eyebrow\">blocked</span> cell 1 &lt;failed&gt;</p>" );
+      "<strong>Blocked</strong> <span class=\"why\">by cell \
+       &lt;1&gt;</span></p>" );
     ( Off_file "cell 1 was stopped",
       "off-file",
-      "<span class=\"eyebrow\">off the file</span> cell 1 was stopped</p>" );
+      "<strong>Off the file</strong> <span class=\"why\">cell 1 was \
+       stopped</span></p>" );
+    (Stopped, "stopped", "<strong>Stopped</strong></p>");
   ]
 
 let marks =
@@ -539,13 +544,87 @@ let marks =
                  "<div class=\"cell\" data-cell=\"1\" data-mark=\"%s\">" kind)
             c;
           in_order
-            ~subs:[ "<div class=\"outputs\"><p class=\"mark\">"; label ]
+            ~subs:[ "<div class=\"outputs\"><p class=\"state\">"; label ]
             c;
           List.iteri
             (fun i c -> if i <> 1 then not_contains ~sub:"data-mark" c)
             p.cells);
       test "leave a page without marks as it was" (fun () ->
           equal (list string) (page cells_notebook).cells (marked_page []).cells);
+      test "show a time after the mark, and a time alone unmarked" (fun () ->
+          match
+            Quill_html.render
+              ~marks:[ (1, Stale "cell 1 changed") ]
+              ~times:[ (1, 0.25); (2, 75.) ]
+              ~link:site (parse cells_notebook)
+          with
+          | Error es -> failf "the notebook does not render:@\n%a" pp_errors es
+          | Ok p ->
+              contains
+                ~sub:
+                  "<p class=\"state\"><strong>Stale</strong> <span \
+                   class=\"why\">cell 1 changed</span><span class=\"time\">0.2 \
+                   s</span></p>"
+                (List.nth p.cells 1);
+              contains
+                ~sub:
+                  "<p class=\"state\"><span class=\"time\">1 min 15 \
+                   s</span></p>"
+                (List.nth p.cells 2);
+              not_contains ~sub:"data-mark" (List.nth p.cells 2));
+      test "show a reason the cell above showed only to screen readers"
+        (fun () ->
+          let why = Quill_html.Blocked "cell 1" in
+          let p = marked_page [ (1, why); (2, why); (3, Stale "cell 1") ] in
+          contains
+            ~sub:"<strong>Blocked</strong> <span class=\"why\">by cell 1</span>"
+            (List.nth p.cells 1);
+          contains
+            ~sub:
+              "<strong title=\"by cell 1\">Blocked</strong> <span class=\"why \
+               hidden\">by cell 1</span>"
+            (List.nth p.cells 2);
+          contains
+            ~sub:"<strong>Stale</strong> <span class=\"why\">cell 1</span>"
+            (List.nth p.cells 3));
+    ]
+
+(* Actions *)
+
+let acting body =
+  match Quill_html.render ~actions:true ~link:site (parse body) with
+  | Ok p -> p
+  | Error es -> failf "the notebook does not render:@\n%a" pp_errors es
+
+let actions =
+  group "actions"
+    [
+      test
+        "name each cell, give it Run and Delete beside its state, and an add \
+         below" (fun () ->
+          let p = acting cells_notebook in
+          List.iteri
+            (fun i c ->
+              let n = i + 1 in
+              in_order
+                ~subs:
+                  [
+                    Printf.sprintf "role=\"group\" aria-label=\"Cell %d\">" n;
+                    "<div class=\"outputs\"><p class=\"state\">";
+                    "<span class=\"tools\">";
+                    Printf.sprintf "aria-label=\"Run to cell %d\"" n;
+                    Printf.sprintf "aria-label=\"Delete cell %d\"" n;
+                    "</span></p>";
+                    Printf.sprintf "aria-label=\"Add a cell below cell %d\"" n;
+                  ]
+                c;
+              not_contains ~sub:"<pre class=\"code\" tabindex" c)
+            p.cells);
+      test "end a page without cells with an add" (fun () ->
+          let p = acting "# T\n\nProse.\n" in
+          contains ~sub:"class=\"add\" aria-label=\"Add a cell\"" p.body);
+      test "add nothing without actions" (fun () ->
+          not_contains ~sub:"class=\"add\"" (page "# T\n\nProse.\n").body);
     ]
 
 (* Controls *)
@@ -560,6 +639,7 @@ let controls =
       Quill_html.label = "o";
       control = Menu choices;
       value = "b  c";
+      default = " a";
       note = None;
     }
   in
@@ -1308,6 +1388,11 @@ let colour_tokens css =
 
 let control_tokens = [ "accent" ]
 
+(* A token [--on-x] colours text on the fill [--x], and is checked on it
+   alone. *)
+let on_fill t = String.starts_with ~prefix:"on-" t
+let page_text = List.filter (fun t -> not (on_fill t)) (colour_tokens css)
+
 (* Each scheme overrides the light tokens: dark ones under the reader's
    preference, white backgrounds in print. *)
 let schemes =
@@ -1348,7 +1433,19 @@ let colours =
                (fun t -> not (List.mem t found))
                [ "text"; "muted"; "accent"; "note"; "caution"; "hl-keyword" ]));
       cases "sets text at 4.5:1 on both backgrounds" ~id:fst schemes
-        (check_contrast ~minimum:4.5 (colour_tokens css));
+        (check_contrast ~minimum:4.5 page_text);
+      cases "sets text on a fill at 4.5:1 on the fill" ~id:fst schemes
+        (fun (scheme, tokens) ->
+          let fills = List.filter on_fill (colour_tokens css) in
+          equal ~msg:"text on a fill" bool true (fills <> []);
+          List.iter
+            (fun t ->
+              let fill = String.sub t 3 (String.length t - 3) in
+              at_least
+                ~msg:(Printf.sprintf "%s: --%s on --%s" scheme t fill)
+                (float 1e-9) ~than:4.5
+                (contrast (List.assoc t tokens) (List.assoc fill tokens)))
+            fills);
       cases "sets controls at 3:1 on both backgrounds" ~id:fst schemes
         (check_contrast ~minimum:3. control_tokens);
     ]
@@ -1362,6 +1459,7 @@ let () =
          links;
          cells;
          marks;
+         actions;
          controls;
          notes_and_alerts;
          rejections;

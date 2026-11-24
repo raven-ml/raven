@@ -160,12 +160,13 @@ let open_cmd =
       `S Manpage.s_description;
       `P
         "Prints the address of the page, on 127.0.0.1, and serves it until \
-         interrupted. Nothing runs until Shift-Enter in the page runs from a \
-         cell, or Run fresh runs every cell; then saving the notebook runs \
-         from its first changed cell. A cell's code edits in the page, which \
-         writes it to the notebook when it loses the focus, and Shift-Enter \
-         also runs from it; outputs in the file are written only by $(b,quill \
-         run). Outputs a run of the file would not store are marked.";
+         interrupted. Nothing runs until the page runs to a cell, or runs \
+         every cell; then saving the notebook runs again to the last cell the \
+         page ran, from its first changed cell. A cell's code edits in the \
+         page, which writes it to the notebook when it loses the focus; \
+         outputs in the file are written only by $(b,quill run). Outputs a run \
+         of the file would not store are marked. Press ? in the page for its \
+         keys.";
     ]
   in
   let file = Arg.(required & pos 0 (some file) None & info [] ~docv:"FILE") in
@@ -199,6 +200,7 @@ type limits = Live.limits = {
   body : int;
   head : float;
   send : float;
+  send_buffer : int option;
   connections : int;
   idle : float;
 }

@@ -48,7 +48,12 @@ type limits = {
   fields : int;  (** The header fields of a request. *)
   body : int;  (** The bytes of a request's body. *)
   head : float;  (** The seconds a request has to arrive, body included. *)
-  send : float;  (** The seconds a write to a client may wait. *)
+  send : float;
+      (** The seconds a write to a client may wait; a drop takes up to twice
+          this. *)
+  send_buffer : int option;
+      (** The bytes of a connection's send buffer, or [None] for the system's.
+      *)
   connections : int;  (** The connections handled at once. *)
   idle : float;
       (** The seconds a stream of events waits for a change before it sends a

@@ -1082,6 +1082,8 @@ let slot_at name t i =
   | Some s when i >= 0 -> s
   | _ -> invalid_arg (Printf.sprintf "Quill_doc.%s: no cell of index %d" name i)
 
+let cell_end t i = (slot_at "cell_end" t i).last
+
 let with_source (t : t) i source =
   let slot = slot_at "with_source" t i in
   let error message = Error { loc = slot.cell.loc; message } in
@@ -1124,10 +1126,12 @@ let empty_cell loc =
     region = { outputs = []; error = None };
   }
 
+let empty_fence nl = "```ocaml {.run}" ^ nl ^ "```"
+
 let with_cell_below (t : t) i =
   let slot = slot_at "with_cell_below" t i in
   let nl = slot.nl in
-  let bytes = nl ^ nl ^ "```ocaml {.run}" ^ nl ^ "```" in
+  let bytes = nl ^ nl ^ empty_fence nl in
   let expected =
     List.concat
       (List.mapi
@@ -1140,6 +1144,69 @@ let with_cell_below (t : t) i =
   | None ->
       Error
         { loc = slot.cell.loc; message = "a cell below this one does not read" }
+
+(* A cell above another goes at the start of its opening fence's line, a blank
+   line between them. A notebook without cells takes one at its end. *)
+let with_cell_above (t : t) i =
+  let first, bytes, loc =
+    match t.slots with
+    | [] when i = 0 ->
+        let n = String.length t.text in
+        let lead =
+          if n = 0 then ""
+          else if is_line_break t.text.[n - 1] then t.nl
+          else t.nl ^ t.nl
+        in
+        let loc =
+          { file = t.file; first_line = 1; first = 0; last_line = 1; last = 0 }
+        in
+        (n, lead ^ empty_fence t.nl ^ t.nl, loc)
+    | _ ->
+        let slot = slot_at "with_cell_above" t i in
+        let opening =
+          line_start t.text
+            (slot.code.code_first - String.length slot.code.code_nl)
+        in
+        (opening, empty_fence slot.nl ^ slot.nl ^ slot.nl, slot.cell.loc)
+  in
+  let expected =
+    let cells = List.map (fun s -> s.cell) t.slots in
+    List.filteri (fun j _ -> j < i) cells
+    @ (empty_cell loc :: List.filteri (fun j _ -> j >= i) cells)
+  in
+  match spliced t (~first, ~last:first, ~bytes) expected with
+  | Some t' -> Ok t'
+  | None -> Error { loc; message = "a cell above this one does not read" }
+
+let with_cell_bytes (t : t) ~at s =
+  if at < 0 || at > String.length t.text then
+    invalid_arg (Printf.sprintf "Quill_doc.with_cell_bytes: no byte %d" at);
+  let before = List.map (fun s -> s.cell) t.slots in
+  let same (a : cell) (b : cell) = { a with loc = b.loc } = b in
+  let without j l = List.filteri (fun k _ -> k <> j) l in
+  let one_more after =
+    List.length after = List.length before + 1
+    && List.exists
+         (fun j -> List.equal same before (without j after))
+         (List.init (List.length after) Fun.id)
+  in
+  match
+    of_string ~file:t.file (splice t.text [ (~first:at, ~last:at, ~bytes:s) ])
+  with
+  | Ok t' when one_more (cells t') && String.equal (prose t) (prose t') -> Ok t'
+  | _ ->
+      let loc =
+        { file = t.file; first_line = 1; first = 0; last_line = 1; last = 0 }
+      in
+      Error
+        {
+          loc;
+          message =
+            Printf.sprintf
+              "the bytes at %d do not read as one more cell with the other \
+               blocks as they were"
+              at;
+        }
 
 (* [content_end s p] is where the last line before the line starting at [p] that
    is not blank ends, if one is. *)

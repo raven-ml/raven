@@ -14,6 +14,7 @@ type limits = {
   body : int;
   head : float;
   send : float;
+  send_buffer : int option;
   connections : int;
   idle : float;
 }
@@ -30,6 +31,7 @@ let default_limits =
     body = max_body;
     head = 10.;
     send = 10.;
+    send_buffer = None;
     connections = 64;
     idle = 15.;
   }
@@ -212,6 +214,7 @@ let input values (i : Quill_protocol.input) =
     Quill_html.label = i.label;
     control = control i.control;
     value = Option.value ~default:i.value set;
+    default = i.default;
     note =
       (match i.refused with
       | Some v when set = Some v -> Some (refusal i.control v)
@@ -223,16 +226,23 @@ let input values (i : Quill_protocol.input) =
    a figure a loop redraws needs no file. An image that is not a regular file
    under the notebook's directory links to a path the server does not serve. *)
 let render t (v : Session.view) =
-  let marks =
+  (* A run under a tenth of a second shows no time: it would print 0.0 s under
+     every cell that defines a value. *)
+  let shown_time = 0.1 in
+  let by_cell f =
     List.concat
       (List.mapi
-         (fun i (_, mark, _) ->
-           Option.fold ~none:[] ~some:(fun m -> [ (i, m) ]) mark)
+         (fun i c -> Option.fold ~none:[] ~some:(fun x -> [ (i, x) ]) (f c))
          v.cells)
+  in
+  let marks = by_cell (fun (c : Session.cell) -> c.mark) in
+  let times =
+    by_cell (fun (c : Session.cell) ->
+        Option.bind c.took (fun s -> if s < shown_time then None else Some s))
   in
   let inputs =
     List.mapi
-      (fun i (_, _, read) -> (i, List.map (input v.values) read))
+      (fun i (c : Session.cell) -> (i, List.map (input v.values) c.inputs))
       v.cells
   in
   let link (d : Quill_html.dest) =
@@ -245,9 +255,9 @@ let render t (v : Session.view) =
         | None -> Ok ("/" ^ encode d.path))
     | Link, _ -> Ok ("/" ^ encode d.path)
   in
-  let regions = List.map (fun (region, _, _) -> region) v.cells in
+  let regions = List.map (fun (c : Session.cell) -> c.region) v.cells in
   let doc = Quill_doc.with_regions v.doc regions in
-  match Quill_html.render ~marks ~inputs ~link doc with
+  match Quill_html.render ~marks ~inputs ~times ~actions:true ~link doc with
   | Error es ->
       let report =
         String.concat "\n"
@@ -308,38 +318,31 @@ let origins t = List.map (fun h -> "http://" ^ h) (hosts t)
 
 type sent = {
   doc : string option; (* The bytes of the notebook the page shows. *)
-  cells :
-    (Quill_doc.region * Quill_html.mark option * Quill_protocol.input list) list;
+  cells : string list; (* The cells' elements. *)
   status : bool * string;
 }
 
 let status_data (busy, status) = (if busy then "busy\n" else "idle\n") ^ status
 
-(* [push t oc v sent] sends what [v] changes from [sent]. *)
+(* [push t oc v sent] sends what [v] changes from [sent]. Cells are compared by
+   their elements, since a cell's element shows what the cell above it shows. *)
 let push t oc (v : Session.view) sent =
   let bytes = Quill_doc.to_string v.doc in
+  let page, cells = render t v in
   let same_page =
-    sent.doc = Some bytes && List.length sent.cells = List.length v.cells
+    sent.doc = Some bytes && List.length sent.cells = List.length cells
   in
   if not same_page then begin
     Http.event oc "file" (Notebook.digest bytes);
-    Http.event oc "page" (fst (render t v))
+    Http.event oc "page" page
   end
-  else begin
-    let changed =
-      List.combine sent.cells v.cells
-      |> List.mapi (fun i (was, now) -> if was <> now then Some i else None)
-      |> List.filter_map Fun.id
-    in
-    if changed <> [] then
-      let _, elements = render t v in
-      List.iter
-        (fun i -> Option.iter (Http.event oc "cell") (List.nth_opt elements i))
-        changed
-  end;
+  else
+    List.iter2
+      (fun was now -> if was <> now then Http.event oc "cell" now)
+      sent.cells cells;
   let status = (v.busy, v.status) in
   if status <> sent.status then Http.event oc "status" (status_data status);
-  { doc = Some bytes; cells = v.cells; status }
+  { doc = Some bytes; cells; status }
 
 (* A stream writes only on a change, so a page closed while nothing changes
    would hold its connection forever: after [t.limits.idle] seconds without one,
@@ -364,9 +367,15 @@ let stream t oc =
 (* How often the server looks at the notebook's file. *)
 let watch_interval = 0.2
 
+(* A report names the notebook by its name, as the page does. *)
 let report_error = function
   | Notebook.Malformed es ->
-      String.concat "\n" (List.map (Format.asprintf "%a" Quill_doc.pp_error) es)
+      let named (e : Quill_doc.error) =
+        let file = Filename.basename e.loc.file in
+        Format.asprintf "%a" Quill_doc.pp_error
+          { e with loc = { e.loc with file } }
+      in
+      String.concat "\n" (List.map named es)
   | Failed m -> m
 
 (* [check t] reads the file when it changed since it was last read. One check
@@ -386,23 +395,20 @@ let check t =
   end
 
 (* [write_change t ~digest ?run change] writes [change] against the bytes
-   [digest] names, and makes the result the session's notebook, with a run from
-   cell [run] when given. The session takes it before the file is read again, so
+   [digest] names, and makes the result the session's notebook, with a run to
+   cell [run] when given; it is the notebook written and, for a delete, the
+   change that undoes it. The session takes it before the file is read again, so
    that a later save wins. A refusal reads the file now, so that the page is
    sent what it holds. *)
 let write_change t ~digest ?run change =
   let written =
     Mutex.protect t.reading @@ fun () ->
     let written = Notebook.write_change t.file ~digest change in
-    Result.iter (Session.write ?run t.session) written;
+    Result.iter (fun (doc, _) -> Session.write ?run t.session doc) written;
     written
   in
-  match written with
-  | Ok _ -> Ok ()
-  | Error (Notebook.Failed _) as e ->
-      check t;
-      Result.map ignore e
-  | Error (Malformed _) as e -> Result.map ignore e
+  (match written with Error (Notebook.Failed _) -> check t | _ -> ());
+  written
 
 (* Requests *)
 
@@ -482,42 +488,71 @@ let post t reader oc (r : Http.request) =
           | Some label, Ok value ->
               Session.set t.session label value;
               ok ())
-      | "/edit" | "/add" | "/delete" -> (
-          let cell =
-            Option.bind (List.assoc_opt "cell" r.query) int_of_string_opt
+      | "/edit" | "/add" | "/delete" | "/insert" -> (
+          let number name =
+            match
+              Option.bind (List.assoc_opt name r.query) int_of_string_opt
+            with
+            | Some i when i >= 0 -> Some i
+            | _ -> None
+          in
+          let change body : (Notebook.change, string) result =
+            match (r.path, number "cell", number "at") with
+            | _, None, _ ->
+                Error (r.path ^ " takes a cell's index as its query's cell.")
+            | "/insert", Some cell, Some at ->
+                Ok (Insert { cell; at; text = body })
+            | "/insert", Some _, None ->
+                Error "/insert takes a byte's offset as its query's at."
+            | "/edit", Some i, _ -> Ok (Source (i, body))
+            | "/add", Some i, _ when List.mem_assoc "above" r.query ->
+                Ok (Add_above (i, body))
+            | "/add", Some i, _ -> Ok (Add_below (i, body))
+            | _, Some i, _ -> Ok (Delete i)
+          in
+          let run =
+            if r.path = "/edit" && List.mem_assoc "run" r.query then
+              Option.map succ (number "cell")
+            else None
           in
           match
-            ( cell,
-              List.assoc_opt "digest" r.query,
-              Http.body reader (http_limits t) r )
+            (List.assoc_opt "digest" r.query, Http.body reader (http_limits t) r)
           with
-          | _, _, Error e -> text oc e.status e.why
-          | (None | Some _), None, Ok _ ->
+          | _, Error e -> text oc e.status e.why
+          | None, Ok _ ->
               text oc 400
                 (r.path
                ^ " takes the digest of the bytes the page shows as its query's \
                   digest.")
-          | Some i, Some digest, Ok body when i >= 0 -> (
-              let run =
-                if r.path = "/edit" && List.mem_assoc "run" r.query then
-                  Some (i + 1)
-                else None
-              in
-              let change : Notebook.change =
-                match r.path with
-                | "/edit" -> Source (i, body)
-                | "/add" -> Add_below i
-                | _ -> Delete i
-              in
-              match write_change t ~digest ?run change with
-              | Ok () -> ok ()
-              | Error (Malformed _ as e) -> text oc 400 (report_error e)
-              | Error (Failed _ as e) -> text oc 409 (report_error e))
-          | _, Some _, Ok _ ->
-              text oc 400 (r.path ^ " takes a cell's index as its query's cell.")
-          )
+          | Some digest, Ok body -> (
+              match change body with
+              | Error why -> text oc 400 why
+              | Ok change -> (
+                  match write_change t ~digest ?run change with
+                  | Error (Malformed _ as e) -> text oc 400 (report_error e)
+                  | Error (Failed _ as e) -> text oc 409 (report_error e)
+                  | Ok (doc, undo) -> (
+                      (* The digest of the bytes written lets the page send its
+                         next change before the page it streams arrives. A
+                         delete answers the insert that undoes it. *)
+                      let headers =
+                        ( "X-Quill-Digest",
+                          Notebook.digest (Quill_doc.to_string doc) )
+                        :: sandboxed
+                      in
+                      match undo with
+                      | Some (Insert { cell; at; text }) ->
+                          Http.respond oc 200
+                            ~headers:
+                              (("Content-Type", "text/plain; charset=utf-8")
+                              :: headers)
+                            (strf "%d %d\n%s" cell at text)
+                      | _ -> Http.respond oc 204 ~headers ""))))
       | "/stop" ->
           Session.stop t.session;
+          ok ()
+      | "/all" ->
+          Session.all t.session;
           ok ()
       | "/fresh" ->
           Session.fresh t.session;
@@ -544,9 +579,10 @@ let route t reader oc (r : Http.request) =
     | _ -> text oc 405 "This server answers GET and POST."
 
 (* [handle t fd] answers the request on [fd], then closes it. The head and body
-   must arrive within [t.limits.head], and a write that waits [t.limits.send]
-   fails, so that no client holds a connection by being slow: a page that stops
-   reading its events is dropped. *)
+   must arrive within [t.limits.head], and a write that waits [t.limits.send],
+   then again for the one byte a channel retries, fails, so that no client holds
+   a connection by being slow: a page that stops reading its events is
+   dropped. *)
 let free t =
   Mutex.protect t.slots @@ fun () ->
   Atomic.decr t.connected;
@@ -560,13 +596,16 @@ let handle t fd =
   @@ fun () ->
   try
     Unix.setsockopt_float fd SO_SNDTIMEO t.limits.send;
+    Option.iter (Unix.setsockopt_int fd SO_SNDBUF) t.limits.send_buffer;
     let reader =
       Http.reader fd ~deadline:(Unix.gettimeofday () +. t.limits.head)
     in
     match Http.read reader (http_limits t) with
     | Error e -> text oc e.status e.why
     | Ok r -> route t reader oc r
-  with Sys_error _ | Sys_blocked_io | Unix.Unix_error _ -> ()
+  with Sys_error _ | Sys_blocked_io | Unix.Unix_error _ -> (
+    (* The close would flush what the failed write left, and wait again. *)
+    try Unix.shutdown fd SHUTDOWN_ALL with Unix.Unix_error _ -> ())
 
 (* [refuse fd] answers a connection over the limit, without reading it, and
    closes it. The answer fits an empty socket's buffer, so the write does not

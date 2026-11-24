@@ -30,7 +30,8 @@ val read : string -> (Quill_doc.t, error) result
 (** {1:cells Cells} *)
 
 val request : int -> Quill_doc.cell -> Quill_protocol.cell
-(** [request i c] is the request that runs [c], the [i]th cell from 1. *)
+(** [request i c] is the request that runs [c], the [i]th cell from 1. Its name
+    is [FILE, cell i], [FILE] the notebook's name without its directory. *)
 
 type judged = {
   region : Quill_doc.region;
@@ -57,7 +58,9 @@ val judge :
     ended, as {!Child.run} gives them. A [text/plain] display is text, and an
     SVG or PNG display a figure. Each location in its text and error that names
     a cell of [doc], as [File "nb.md, cell 3", line 2] does, names the file at
-    that cell's line, whichever cell it points into. *)
+    that cell's line, then the cell and its line, whichever cell it points into:
+    [File "nb.md", line 12 (cell 3, line 2)]. The file is named without its
+    directory, here and in the region's other reports. *)
 
 (** {1:runs Runs} *)
 
@@ -107,21 +110,39 @@ val digest : string -> string
 type change =
   | Source of int * string
       (** The cell's source becomes this one ({!Quill_doc.with_source}). *)
-  | Add_below of int
-      (** An empty cell follows the cell ({!Quill_doc.with_cell_below}). *)
+  | Add_below of int * string
+      (** A cell of this source follows the cell ({!Quill_doc.with_cell_below}).
+      *)
+  | Add_above of int * string
+      (** A cell of this source precedes the cell, or ends a notebook without
+          cells when the index is [0] ({!Quill_doc.with_cell_above}). *)
   | Delete of int
       (** The cell and its region go ({!Quill_doc.without_cell}). *)
+  | Insert of { cell : int; at : int; text : string }
+      (** The bytes [text], which read as one more cell, go [at] bytes after the
+          end of the cell above [cell] ({!Quill_doc.cell_end}), or after the
+          file's start when [cell] is [0] ({!Quill_doc.with_cell_bytes}). *)
 
 val write_change :
-  string -> digest:string -> change -> (Quill_doc.t, error) result
+  string ->
+  digest:string ->
+  change ->
+  (Quill_doc.t * change option, error) result
 (** [write_change file ~digest c] writes the change [c] to the notebook [file],
     under the rules above, the bytes read being those whose {!val-digest} is
-    [digest], and is the notebook written. Only the bytes [c] names change: the
-    other cells' outputs, the figures and the stamp stay, so the stored outputs
-    are stale until a run writes them. [Error (Failed _)] when the file does not
-    hold those bytes, has no such cell, another writer holds it, or the file
-    system refuses the write; [Error (Malformed _)] when the cell cannot take
-    [c]. *)
+    [digest], and is the notebook written and, for a delete, the change that
+    undoes it. Only the bytes [c] names change: the other cells' outputs, the
+    figures and the stamp stay, so the stored outputs are stale until a run
+    writes them.
+
+    A delete's undo is the [Insert] of the bytes it removed, at the cell's
+    index, which gives back the bytes read. Placed from the end of the cell
+    above, it still gives the cell back after a change to another cell.
+
+    [Error (Failed _)] when the file does not hold those bytes, has no such cell
+    or byte, another writer holds it, or the file system refuses the write;
+    [Error (Malformed _)] when the notebook cannot take [c]. Reports name the
+    file by its name, without its directory. *)
 
 (**/**)
 

@@ -8,8 +8,14 @@ type error = Malformed of Quill_doc.error list | Failed of string
 let failed fmt = Printf.ksprintf (fun s -> Error (Failed s)) fmt
 let ( let* ) = Result.bind
 
+(* Stored text names the notebook relative to its directory, so that it does not
+   depend on the path quill was given. *)
+let name (loc : Quill_doc.loc) = Filename.basename loc.file
+
 let at (c : Quill_doc.cell) message =
-  Format.asprintf "%a:@\nError: %s" Quill_doc.pp_loc c.loc message
+  Format.asprintf "%a:@\nError: %s" Quill_doc.pp_loc
+    { c.loc with file = name c.loc }
+    message
 
 (* Files *)
 
@@ -115,7 +121,8 @@ let starts_at s i sub =
 
 (* [place doc s] makes each location in [s] that names a cell of [doc], as [File
    "nb.md, cell 3", line 2] and [File "nb.md, cell 3", lines 2-4] print them,
-   name the file at the cell's lines: the runner counts each cell's lines from
+   name the file at the cell's lines, then the cell and its own lines: [File
+   "nb.md", line 12 (cell 3, line 2)]. The runner counts each cell's lines from
    1. Any other text is kept. *)
 let place doc s =
   let starts =
@@ -124,7 +131,7 @@ let place doc s =
          (fun (c : Quill_doc.cell) -> c.loc.first_line)
          (Quill_doc.cells doc))
   in
-  let file = Quill_doc.file doc in
+  let file = Filename.basename (Quill_doc.file doc) in
   let prefix = "File \"" ^ file ^ ", cell " in
   let n = String.length s in
   let b = Buffer.create n in
@@ -138,12 +145,18 @@ let place doc s =
     let line = "\", line " and lines = "\", lines " in
     if starts_at s i line then
       let* l, j = digits s (i + String.length line) in
-      Some (Printf.sprintf "File \"%s\", line %d" file (l + by), j)
+      Some
+        ( Printf.sprintf "File \"%s\", line %d (cell %d, line %d)" file (l + by)
+            k l,
+          j )
     else if starts_at s i lines then
       let* l, j = digits s (i + String.length lines) in
       let* () = if starts_at s j "-" then Some () else None in
       let* m, j = digits s (j + 1) in
-      Some (Printf.sprintf "File \"%s\", lines %d-%d" file (l + by) (m + by), j)
+      Some
+        ( Printf.sprintf "File \"%s\", lines %d-%d (cell %d, lines %d-%d)" file
+            (l + by) (m + by) k l m,
+          j )
     else None
   in
   let rec go i =
@@ -228,7 +241,7 @@ let judge doc (c : Quill_doc.cell) outputs ended =
 
 let request i (c : Quill_doc.cell) =
   {
-    Quill_protocol.name = cell_name c.loc.file i;
+    Quill_protocol.name = cell_name (name c.loc) i;
     source = c.source;
     fails = c.fails;
   }
@@ -375,34 +388,93 @@ let write r =
 
 let digest s = Digest.BLAKE128.to_hex (Digest.BLAKE128.string s)
 
-type change = Source of int * string | Add_below of int | Delete of int
+type change =
+  | Source of int * string
+  | Add_below of int * string
+  | Add_above of int * string
+  | Delete of int
+  | Insert of { cell : int; at : int; text : string }
+
+(* [start doc cell] is where the bytes of an insert as cell [cell] count from:
+   the end of the cell above, or the file's start. *)
+let start doc cell = if cell = 0 then 0 else Quill_doc.cell_end doc (cell - 1)
+
+(* [removal before after cell] is the insert that gives back [before] from
+   [after], which lacks one run of its bytes, the cell [cell]. The longest
+   common prefix places it: if [before] is [a ^ r ^ b] and [after] is [a ^ b],
+   and the prefix runs [q] bytes into [r ^ b], then [r ^ b] and [b] agree on
+   those [q] bytes, so the [String.length r] bytes after the prefix, inserted
+   there, give [before]. *)
+let removal before after cell =
+  let bytes = Quill_doc.to_string after in
+  let n = String.length bytes in
+  let rec common i =
+    if i < n && before.[i] = bytes.[i] then common (i + 1) else i
+  in
+  let at = common 0 in
+  Insert
+    {
+      cell;
+      at = at - start after cell;
+      text = String.sub before at (String.length before - n);
+    }
 
 let write_change file ~digest:read change =
+  let shown = Filename.basename file in
   with_lock file @@ fun bytes ->
   if digest bytes <> read then
-    failed "%s: the file changed since it was read; nothing was written" file
+    failed "%s changed since the page showed it; nothing was written" shown
   else
     let* doc =
       Result.map_error
         (fun es -> Malformed es)
         (Quill_doc.of_string ~file bytes)
     in
-    let i = match change with Source (i, _) | Add_below i | Delete i -> i in
-    if i < 0 || i >= List.length (Quill_doc.cells doc) then
-      failed "%s has no cell %d; nothing was written" file (i + 1)
+    let cells = Quill_doc.cells doc in
+    let n = List.length cells in
+    let exists i = i >= 0 && i < n in
+    let valid =
+      match change with
+      | Source (i, _) | Add_below (i, _) | Delete i -> exists i
+      | Add_above (i, _) -> exists i || (i = 0 && n = 0)
+      | Insert { cell; at; _ } ->
+          (cell = 0 || exists (cell - 1))
+          && cell <= n && at >= 0
+          && start doc cell + at <= String.length bytes
+    in
+    if not valid then
+      match change with
+      | Insert { cell; at; _ } ->
+          failed "%s has no place %d bytes below cell %d; nothing was written"
+            shown at cell
+      | Source (i, _) | Add_below (i, _) | Add_above (i, _) | Delete i ->
+          failed "%s has no cell %d; nothing was written" shown (i + 1)
     else
+      (* An added cell takes its source once its fences are written. *)
+      let filled j source added =
+        if source = "" then added
+        else Result.bind added (fun d -> Quill_doc.with_source d j source)
+      in
       let changed =
         match change with
         | Source (i, source) -> Quill_doc.with_source doc i source
-        | Add_below i -> Quill_doc.with_cell_below doc i
+        | Add_below (i, s) -> filled (i + 1) s (Quill_doc.with_cell_below doc i)
+        | Add_above (i, s) -> filled i s (Quill_doc.with_cell_above doc i)
         | Delete i -> Quill_doc.without_cell doc i
+        | Insert { cell; at; text } ->
+            Quill_doc.with_cell_bytes doc ~at:(start doc cell + at) text
       in
       let* changed = Result.map_error (fun e -> Malformed [ e ]) changed in
+      let written = Quill_doc.to_string changed in
+      let undo =
+        match change with
+        | Delete i -> Some (removal bytes changed i)
+        | Source _ | Add_below _ | Add_above _ | Insert _ -> None
+      in
       !writing ();
       writing_to file @@ fun () ->
-      if Quill_doc.to_string changed <> bytes then
-        write_file file (Quill_doc.to_string changed);
-      Ok changed
+      if written <> bytes then write_file file written;
+      Ok (changed, undo)
 
 (* Differences *)
 

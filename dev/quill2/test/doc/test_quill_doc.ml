@@ -819,6 +819,15 @@ let writing =
           equal (list region)
             [ { outputs = [ Figure f ]; error = None } ]
             (regions t));
+      cases "a cell ends at its region's last line, or its fence's"
+        ~id:(fun (s, _) -> String.escaped s)
+        [
+          ("```ocaml {.run}\nx\n```\n\nText.\n", "```ocaml {.run}\nx\n```");
+          ( "```ocaml {.run}\r\nx\r\n```\r\n\r\n```output\r\na\r\n```\r\n",
+            "```ocaml {.run}\r\nx\r\n```\r\n\r\n```output\r\na\r\n```" );
+        ]
+        (fun (s, before) ->
+          equal int (String.length before) (Quill_doc.cell_end (parse s) 0));
       test "a document without cells is unchanged" (fun () ->
           equal string "Text.\n" (written "Text.\n" []));
       test "a document without cells loses its stamp" (fun () ->

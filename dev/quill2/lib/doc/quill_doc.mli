@@ -52,9 +52,10 @@
 
     {b Round trip.} A document keeps the bytes it was read from. {!with_regions}
     changes it by splicing new bytes into regions and the stamp, and
-    {!with_source} into one cell's source; {!with_cell_below} and
-    {!without_cell} add and remove a cell's bytes. Nothing renders Markdown
-    back, so a run never touches the author's bytes. *)
+    {!with_source} into one cell's source; {!with_cell_below},
+    {!with_cell_above}, {!with_cell_bytes} and {!without_cell} add and remove a
+    cell's bytes. Nothing renders Markdown back, so a run never touches the
+    author's bytes. *)
 
 (** {1:locations Locations and errors} *)
 
@@ -219,6 +220,36 @@ val with_cell_below : t -> int -> (t, error) result
     line. Every other byte is kept, the stamp included. [Error] at the cell when
     the result would not read as [t]'s cells with the empty one and its other
     blocks as they were, locations and layout aside.
+
+    Raises [Invalid_argument] if [i] is not the index of a cell. *)
+
+val with_cell_above : t -> int -> (t, error) result
+(** [with_cell_above t i] is [t] with an empty cell, as {!with_cell_below}
+    writes it, at the start of the line of the opening fence of its cell of
+    index [i] in {!cells}, a blank line between them, in that line's line
+    ending. When [t] has no cell and [i] is [0], the cell ends [t], after a
+    blank line. Every other byte is kept, the stamp included. [Error] at the
+    cell when the result would not read as [t]'s cells with the empty one and
+    its other blocks as they were, locations and layout aside.
+
+    Raises [Invalid_argument] if [i] is not the index of a cell, nor [0] in a
+    [t] without cells. *)
+
+val with_cell_bytes : t -> at:int -> string -> (t, error) result
+(** [with_cell_bytes t ~at s] is [t] with the bytes [s] inserted before its byte
+    [at], from 0, when the result reads as [t]'s cells with one more and its
+    other blocks as they were, locations and layout aside; [Error] otherwise. It
+    undoes {!without_cell}: the bytes [without_cell] removed, inserted where
+    they were, give back the bytes before the delete.
+
+    Raises [Invalid_argument] if [at] is not in \[[0];[n]\], [n] the length of
+    {!to_string}[ t]. *)
+
+val cell_end : t -> int -> int
+(** [cell_end t i] is the byte, from 0, where the last line of the cell of index
+    [i] in {!cells} ends, before its line ending: the last line of its region,
+    or its closing fence when it has no region. A change to another cell's bytes
+    below it keeps it.
 
     Raises [Invalid_argument] if [i] is not the index of a cell. *)
 

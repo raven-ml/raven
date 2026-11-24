@@ -6,13 +6,15 @@
 (** A live notebook: the file as last read, one runner kept across runs, and
     what each cell shows.
 
-    The runner keeps a checkpoint after each cell it ran. A run from cell [k]
-    goes back to the latest checkpoint above [k] whose values the cells below
-    read are as it left them ({!Child.restore}), then runs every cell from there
-    to the end. A run stops at a cell that fails as a run of the file would
-    stop, at a stopped cell, and before the next cell once another run is asked
-    for or the notebook changed at or above it. A change to the file runs from
-    its first changed cell, when the session's runner is alive and has run a
+    The runner keeps a checkpoint after each cell it ran. A run to cell [k] goes
+    back to the latest checkpoint above [k], and above every cell that changed
+    or that read an input set since, whose values the cells below read are as it
+    left them ({!Child.restore}), then runs every cell from there to [k]. A run
+    stops at a cell that fails as a run of the file would stop, at a stopped
+    cell, and before the next cell once another run is asked for or the notebook
+    changed at or above it. The last cell of the last run is the session's
+    {e target}. A change to the file at or above the target runs from its first
+    changed cell to the target, when the session's runner is alive and has run a
     cell; a session that has run nothing runs nothing. A change the page wrote
     ({!write}) runs nothing unless it asks.
 
@@ -26,14 +28,22 @@
     the cell a longest common subsequence of the cells it ran in and of the
     cells now pairs it with, by source and [.fails]; or, in a run of changed
     cells between two such pairs that holds as many cells on both sides, the
-    cell in its place. Every other cell shows its region in the file. The marks
-    say which outputs a fresh run of the file would not store:
-    {!Quill_html.Running} for the cell running, [Off_file] for a cell at or
-    below a cell that, in the runs that built its checkpoint, was stopped or
-    read an input away from its default, [Blocked] for a cell below one that
-    failed, and [Stale] for a cell at or below one that read an input set to
-    another value since it ran, as a run that a Stop cancelled leaves it, and
-    for a region of a file whose stamp does not hold. *)
+    cell in its place. Below the cells a run reached, a cell an earlier run
+    reached shows that run's outputs, placed the same way, [Stale] until it runs
+    again. Every other cell shows its region in the file. The marks say which
+    outputs a fresh run of the file would not store, and why:
+    {!Quill_html.Running} for the cell running, [Queued] for a cell the run in
+    progress has yet to reach, [Stopped] for a stopped cell, which shows what it
+    printed and no error, [Off_file] for a cell at or below a cell that, in the
+    runs that built its checkpoint, read an input away from its default, and
+    below one that was stopped, [Blocked] for a cell below one that failed, and
+    [Stale] for a cell at or below one that changed, ran again or read an input
+    set to another value since it ran, as a run that a Stop cancelled leaves it,
+    with the reason "edited since it ran" for a cell whose source changed, and
+    for a region of a file whose stamp does not hold. A file whose stamp holds
+    shows its regions unmarked. Until a run, such regions are [Stale] without a
+    reason, and the status says once that the outputs are older than the file.
+*)
 
 type t
 (** The type for live notebooks. A thread of their own runs their cells. *)
@@ -50,36 +60,48 @@ val edit : t -> Quill_doc.t -> unit
 
 val write : ?run:int -> t -> Quill_doc.t -> unit
 (** [write ~run t doc] makes [doc], a change the page wrote, the notebook. It
-    runs nothing, unless [run] asks for a run from cell [run], counting from 1,
-    as {!val-run} does, in the same step. *)
+    runs nothing, unless [run] asks for a run to cell [run], counting from 1, as
+    {!val-run} does, in the same step. *)
 
 val unreadable : t -> string -> unit
 (** [unreadable t report] says that the file changed into something that does
     not read, for the reason [report]; the notebook stays as it was. *)
 
 val run : t -> int -> unit
-(** [run t k] asks for a run from cell [k], counting from 1. Cells above [k]
-    that the runner has not run are run first. *)
+(** [run t k] asks for a run to cell [k], counting from 1, which runs [k] and
+    the cells above it that the runner has not run, changed, or that read an
+    input set since. A [k] past the last cell runs to the end. *)
 
 val set : t -> string -> string -> unit
 (** [set t label v] makes [v] the value of the input [label], as text
     ({!Quill_protocol.input}), and asks for a run from the first cell that read
-    [label], if one did and [v] is not its value already. A value the input does
-    not take reads as its default. *)
+    [label] to the target, if one did and [v] is not its value already. A value
+    the input does not take reads as its default. *)
+
+val all : t -> unit
+(** [all t] asks for a run to the end, which runs every cell [run] would, and
+    every cell from the first that was stopped, so that the run completes. *)
 
 val fresh : t -> unit
-(** [fresh t] asks for a run of every cell in a new runner. *)
+(** [fresh t] asks for a run of every cell in a new runner, to the end. *)
 
 val stop : t -> unit
 (** [stop t] cancels the runs asked for, and stops the running cell: the first
     [stop] interrupts it, and a second, before it stopped, kills the runner,
     whose replacement runs from the first cell. *)
 
+type cell = {
+  region : Quill_doc.region;  (** What the cell shows. *)
+  mark : Quill_html.mark option;
+  inputs : Quill_protocol.input list;  (** The inputs it read. *)
+  took : float option;
+      (** How long the run it shows took, in seconds, once it ended. *)
+}
+(** The type for what a cell shows. *)
+
 type view = {
   doc : Quill_doc.t;  (** The notebook. *)
-  cells :
-    (Quill_doc.region * Quill_html.mark option * Quill_protocol.input list) list;
-      (** What each cell of [doc] shows, its mark, and the inputs it read. *)
+  cells : cell list;  (** What each cell of [doc] shows. *)
   values : (string * string) list;
       (** The values set for inputs, by label, as text. *)
   figures : (string * string) list;
