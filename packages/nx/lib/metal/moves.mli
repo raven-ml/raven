@@ -94,3 +94,23 @@ val widen :
     of {!twin}'s dtype of [dst] from its position 0, each within
     {!Plan.allowed}[ ()]. Each cast keeps its value. [l] reaches positions of
     [x]'s layout alone. *)
+
+(**/**)
+
+val cost :
+  ?extra:int ->
+  work:int ->
+  per:int ->
+  n:int ->
+  groups:int ->
+  width:int ->
+  unit:int ->
+  int * int ->
+  Plan.cost
+(** [cost ~extra ~work ~per ~n ~groups ~width ~unit (e, s)] is the cost a copy
+    of [n] elements of [width] bytes, read in loads of [unit] bytes, states for
+    a launch of [groups] groups of [per] threads of [work] operations each and
+    [extra] (defaults to [0]) more an element, from a source whose innermost
+    axis has extent [e] and steps by [s] elements. For tests. *)
+
+(**/**)

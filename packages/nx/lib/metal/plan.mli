@@ -622,6 +622,10 @@ val bound_kept : launches:int -> unit
 
     Raises [Invalid_argument] if [launches] is negative. *)
 
+val zero_cost : per:int -> groups:int -> cost
+(** [zero_cost ~per ~groups] is the cost {!zero} states for a launch of [groups]
+    groups of [per] threads, a word a thread. For tests. *)
+
 (**/**)
 
 (** {1:submissions Submissions} *)

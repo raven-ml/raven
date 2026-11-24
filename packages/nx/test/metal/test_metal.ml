@@ -5894,6 +5894,96 @@ let law_zero c =
         t
         (Array.fold_left (fun t l -> t +. seconds l) 0. ls))
 
+(* A launch of [m] elements of a zeroing, or of a copy of [n] elements of
+   [width] bytes and [work] operations a thread from a source whose innermost
+   axis has extent [e] and steps by [s]. *)
+type copying = { work : int; cn : int; width : int; ce : int; cs : int }
+type more = { copy : copying option; m : int }
+
+let pp_more ppf c =
+  match c.copy with
+  | None -> Format.fprintf ppf "a zeroing launch of %d words" c.m
+  | Some y ->
+      Format.fprintf ppf
+        "a copy launch of %d of %d elements of %d bytes, %d operations, from \
+         runs of %d stepping by %d"
+        c.m y.cn y.width y.work y.ce y.cs
+
+let copy_threads = Nx_metal.Kernels.(threads Copy)
+let zero_threads = Nx_metal.Kernels.(threads Zero)
+
+(* Launches of [g] groups, the last full or of one element, [g] drawn at the
+   counts where a launch's time could fall: about the cores' count and at each
+   end of a wave count. *)
+let more =
+  let open Gen in
+  let k = Plan.cores in
+  with_pp pp_more
+    (let* zeroing = bool in
+     let per = if zeroing then zero_threads else copy_threads in
+     let* g =
+       frequency
+         [
+           (1, of_list ~pp:Format.pp_print_int [ 1; k - 1; k; k + 1 ]);
+           (1, map (fun q -> q * k) (int_range 2 40));
+           (1, map (fun q -> (q * k) + 1) (int_range 1 40));
+           (1, int_range 1 600);
+         ]
+     in
+     let* full = bool in
+     let m = if full then g * per else ((g - 1) * per) + 1 in
+     if zeroing then constant { copy = None; m }
+     else
+       let+ work = int_range 64 4096
+       and+ n = map (fun x -> m + 1 + x) (int_range 0 1_000_000)
+       and+ width = of_list ~pp:Format.pp_print_int [ 1; 2; 4; 8; 16 ]
+       and+ e = frequency [ (1, int_range 1 300); (1, constant max_int) ]
+       and+ s = of_list ~pp:Format.pp_print_int [ 0; 2; -2; 3; 1000 ] in
+       { copy = Some { work; cn = n; width; ce = Int.min e n; cs = s }; m })
+
+(* Zeroing launches of a group fewer than cores, as many and one more, which the
+   generator draws once in 16 cases each. *)
+let more_examples =
+  List.map
+    (fun g -> { copy = None; m = g * zero_threads })
+    [ Plan.cores - 1; Plan.cores; Plan.cores + 1 ]
+
+(* plan.mli: a cost of whole groups, each and its lone part not falling as the
+   groups grow, takes no less time for more groups, so a launch of an element
+   more takes no less time: where the element starts a group, at a wave count's
+   end or within one, where [q/g] of a count of elements would fall. Here the
+   two costs that search their groups by it, a zeroing's ({!Plan.zero_cost}) and
+   a copy's ({!Nx_metal.Moves.cost}). *)
+let law_more c =
+  let per = match c.copy with None -> zero_threads | Some _ -> copy_threads in
+  let cost groups =
+    match c.copy with
+    | None -> Plan.zero_cost ~per ~groups
+    | Some y ->
+        Nx_metal.Moves.cost ~work:y.work ~per ~n:y.cn ~groups ~width:y.width
+          ~unit:y.width (y.ce, y.cs)
+  in
+  let seconds m =
+    let g = (m + per - 1) / per in
+    let c = cost g in
+    (Plan.seconds ~threads:per ~groups:(g, 1, 1) c, c)
+  in
+  let g = (c.m + per - 1) / per in
+  let starts = c.m mod per = 0 in
+  let k = Plan.cores in
+  let now, stated = seconds c.m and next, _ = seconds (c.m + 1) in
+  cover "a zeroing" (c.copy = None);
+  cover "a copy" (c.copy <> None);
+  cover "a last group of one element" (c.m mod per = 1);
+  cover "a group fewer than cores" (g = k - 1);
+  cover "groups as many as cores" (g = k);
+  cover "a group more than cores" (g = k + 1);
+  cover "an element that starts a wave count" (starts && g mod k = 0 && g > k);
+  cover "an element that starts a group within a wave count"
+    (starts && g mod k <> 0 && g > k);
+  cover "a lone part" (stated.Plan.lone > 0 && stated.lones > 0);
+  at_least ~msg:"an element more" float_exact ~than:now next
+
 (* Tickets *)
 
 let read_word b at =
@@ -20290,6 +20380,10 @@ let () =
              prop ~examples:zeroing_examples
                "a zeroing keeps each launch within the time budget" zeroing
                law_zero;
+             prop ~examples:more_examples
+               "a zeroing's or a copy's launch of an element more takes no \
+                less time"
+               more law_more;
            ];
          group "harness"
            [
