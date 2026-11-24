@@ -2120,7 +2120,13 @@ let work_group (l : F.launch) =
     | Split _ | Prepass _ -> l.cost.bytes / l.groups
   in
   let cost : P.cost =
-    { bytes; lone = 0; ops = l.cost.ops / l.groups; chain = l.cost.chain }
+    {
+      bytes;
+      lone = 0;
+      lones = 0;
+      ops = l.cost.ops / l.groups;
+      chain = l.cost.chain;
+    }
   in
   P.seconds ~threads:l.threads ~groups:(1, 1, 1) cost
 

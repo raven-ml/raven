@@ -173,6 +173,7 @@ let cost ?(extra = 0) ~work ~per ~n ~groups ~width ~unit (e, s) =
   {
     Plan.bytes = groups * ((k * (width + read ~width ~unit s)) + ends);
     lone = 6 * Plan.line;
+    lones = 1;
     ops = groups * ((per * work) + (k * extra));
     chain = 0;
   }

@@ -3934,6 +3934,11 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `nx.metal` bounds each launch's time by its most loaded core, so a
+  `Contracting` `contract` at batch 1 declines from 7-15 % fewer terms, where
+  its prepass's listing passes a launch's time: from 7.59e7 terms at 16 output
+  groups, where it was 8.21e7. None of the 3,814 calls of nx's Metal suites
+  newly declines.
 - `Nx_metal.computes_on` is true on every Apple GPU family from Apple7 on,
   so an M2 or a later Mac computes with nx.metal's kernels, where only the
   M1's did. They are checked on M1 and M2 GPUs; on a later family the GPU may

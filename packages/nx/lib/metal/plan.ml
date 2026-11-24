@@ -59,7 +59,7 @@ type traced = {
   words : Bytes.t;
 }
 
-type cost = { bytes : int; lone : int; ops : int; chain : int }
+type cost = { bytes : int; lone : int; lones : int; ops : int; chain : int }
 
 type launch = {
   kernel : Kernels.t;
@@ -169,17 +169,19 @@ let[@inline] rated ~bandwidth ~share ~cores ~op_rate ~threads ~groups:(x, y, z)
   in
   if groups < cores then
     let filled = groups * Int.min lanes threads in
-    (float (c.bytes + c.lone) /. bandwidth)
+    (float (c.bytes + (c.lones * c.lone)) /. bandwidth)
     +. (float c.ops /. (float filled *. op_rate))
     +. chain
   else
     (* The most loaded core runs [q] groups, each a group's share of [c], and
-       [c.lone]. A share is exact where [c] is [groups] times a group's, so the
-       estimate does not fall as [groups] grows by an ulp either. *)
+       [c.lone] for each of them that moves it. A share is exact where [c] is
+       [groups] times a group's, so the estimate does not fall as [groups] grows
+       by an ulp either. *)
     let q = (groups + cores - 1) / cores in
     let filled = Int.min lanes (Int.min q resident * threads) in
+    let lone = float (Int.min q c.lones * c.lone) in
     let q = float q and g = float groups in
-    (((q *. (float c.bytes /. g)) +. float c.lone) /. share)
+    (((q *. (float c.bytes /. g)) +. lone) /. share)
     +. (q *. (float c.ops /. g) /. (float filled *. op_rate))
     +. chain
 
@@ -443,6 +445,7 @@ let zero_cost ~per ~groups =
   {
     bytes = 4 * per * groups;
     lone = 2 * line;
+    lones = 1;
     ops = zero_ops * per * groups;
     chain = 0;
   }

@@ -81,7 +81,7 @@
     their section keeps ({b Time}), whose launches, and so whose words, grow
     with their extents: each takes a submission of its own, which no later call
     reuses. A call's plan holds host memory for each launch: about 200 bytes, 8
-    more for each of its words and 40 for each buffer it addresses, so about 47
+    more for each of its words and 40 for each buffer it addresses, so about 48
     MB for 10{^ 5} launches of 16 words and 4 buffers. On a Mac that memory is
     the GPU's too, so where a section states the largest array a call takes, it
     states one that leaves that room. Beside its arrays, a kernel takes

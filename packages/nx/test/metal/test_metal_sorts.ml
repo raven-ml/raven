@@ -905,7 +905,9 @@ let launch_seconds (l : Plan.launch) =
   Plan.seconds ~threads:(K.threads l.kernel) ~groups:l.groups
     ~resident:l.resident l.cost
 
-let test_long_plans () =
+(* The plan of a sort of [shape] along [axis] keeping [keep] of each slice, of
+   C-contiguous operands: planning touches no device, so it runs without one. *)
+let plan_of ~axis ~keep dt shape =
   let operand buffer dt shape =
     {
       Nx_metal.Operands.dtype = dt;
@@ -916,28 +918,28 @@ let test_long_plans () =
       pad = None;
     }
   in
+  let y = Array.copy shape in
+  y.(axis) <- keep;
+  Nx_metal.Sort.of_facts
+    ~holds:(fun k -> K.threads k)
+    ~axis ~descending:false ~shares:false ~values:(operand 0 dt y)
+    ~positions:(operand 1 (D.Any D.Int64) y)
+    (operand 2 dt shape)
+
+let test_long_plans () =
   let one ?(axis = -1) ?keep (D.Any d as dt) shape =
     let r = Array.length shape in
     let axis = if axis < 0 then r - 1 else axis in
     let n = shape.(axis) in
     let keep = Option.value keep ~default:n in
     let count = Array.fold_left ( * ) 1 shape / n in
-    let y = Array.copy shape in
-    y.(axis) <- keep;
     let what =
       Printf.sprintf "%s %s%s%s" (D.name d)
         (String.concat "x" (Array.to_list (Array.map string_of_int shape)))
         (if axis <> r - 1 then Printf.sprintf " axis %d" axis else "")
         (if keep < n then Printf.sprintf " keep %d" keep else "")
     in
-    let got =
-      Nx_metal.Sort.of_facts
-        ~holds:(fun k -> K.threads k)
-        ~axis ~descending:false ~shares:false ~values:(operand 0 dt y)
-        ~positions:(operand 1 (D.Any D.Int64) y)
-        (operand 2 dt shape)
-    in
-    match got with
+    match plan_of ~axis ~keep dt shape with
     | Error A.Declined -> what ^ ": declined"
     | Ok None -> what ^ ": no plan"
     | Error a -> failf "%s: %a" what Nx_array_support.pp_answer a
@@ -1023,12 +1025,12 @@ let test_long_plans () =
     complex128 8192x2048: 14 launches, 0.672 s, max 49.93 ms, 0 MiB
     int4 4096x4096: 1 launches, 0.032 s, max 32.39 ms, 0 MiB
     float32 16777216 keep 1024: 10 launches, 0.079 s, max 9.95 ms, 1 MiB
-    float32 64x262144 keep 8: 10 launches, 0.085 s, max 9.95 ms, 4 MiB
+    float32 64x262144 keep 8: 10 launches, 0.085 s, max 9.96 ms, 4 MiB
     float32 2147483648 keep 1024: 233 launches in 2 parts, 11.233 s, max 49.99 ms, 1 MiB
     float32 16777216: 14 launches, 0.430 s, max 47.64 ms, 129 MiB
     float32 16777216 keep 8388608: 14 launches, 0.430 s, max 47.64 ms, 257 MiB
     float32 1024x16384: 10 launches, 0.390 s, max 49.56 ms, 137 MiB
-    float32 32768x65536: 1041 launches in 6 parts, 49.564 s, max 49.97 ms, 16641 MiB
+    float32 32768x65536: 1042 launches in 6 parts, 49.586 s, max 49.97 ms, 16641 MiB
     float32 268435456: 168 launches, 6.776 s, max 49.97 ms, 2049 MiB
     float32 2147483648: declined
     int64 16777216: 34 launches, 1.060 s, max 47.24 ms, 385 MiB
@@ -1037,7 +1039,7 @@ let test_long_plans () =
     int4 16777216: 5 launches, 0.105 s, max 48.95 ms, 1 MiB
     float32 4096x4096 axis 0: 5 launches, 0.242 s, max 49.97 ms, 0 MiB
     float32 16384x1024 axis 0: 23 launches, 0.927 s, max 49.96 ms, 265 MiB
-    float32 65536x32768 axis 0: 2506 launches in 13 parts, 118.009 s, max 49.75 ms, 33025 MiB
+    float32 65536x32768 axis 0: 2506 launches in 13 parts, 118.030 s, max 49.89 ms, 33025 MiB
     |}
 
 (* Numbering *)
@@ -1173,6 +1175,43 @@ let numberings =
      and+ nseed = nat in
      { rows; w; distinct; nparts; nwide; nbudget; nseed })
 
+(* A combining kernel's group combines a slice where the slice's last unit lies
+   in its launch, and any of the launch's groups may be the one, so plan.mli's
+   [lones] of the launch's cost is at least the slices whose last unit it holds:
+   a core may run all of their combiners. *)
+let law_combiners c =
+  with_bounds c @@ fun () ->
+  let shape = Array.append c.slices [| c.n |] in
+  let axis = Array.length c.slices in
+  match plan_of ~axis ~keep:c.keep c.dt shape with
+  | Error A.Declined | Ok None -> assume false
+  | Error a -> failf "%a" Nx_array_support.pp_answer a
+  | Ok (Some p) ->
+      let word (l : Plan.launch) i =
+        Int64.to_int (Bytes.get_int64_le l.words (8 * i))
+      in
+      let combining = [ "sort_hist"; "sort_count"; "sort_round" ] in
+      let combines name =
+        List.exists (fun prefix -> String.starts_with ~prefix name) combining
+      in
+      Array.iter
+        (fun (l : Plan.launch) ->
+          let name = K.name l.kernel in
+          if combines name then begin
+            let units = word l K.sort_units in
+            let first = word l K.sort_first and stop = word l K.sort_end in
+            let slices = (stop / units) - (first / units) in
+            let groups, _, _ = l.groups in
+            List.iter
+              (fun prefix -> cover prefix (String.starts_with ~prefix name))
+              combining;
+            cover "several combiners on a core"
+              (slices > 1 && groups >= Plan.cores);
+            cover "a launch from within a slice" (first mod units <> 0);
+            at_least ~msg:name int ~than:slices l.cost.lones
+          end)
+        (Plan.unroll p.runs)
+
 let gpu name f =
   test name (fun () ->
       ignore (backend ());
@@ -1263,6 +1302,9 @@ let () =
                  ignore (backend ());
                  S.parted ~seconds:(2. *. Plan.dispatch) (fun () ->
                      law_splits ~parted:true c));
+             prop ~count:60 ~examples:split_examples
+               "a combining launch charges each slice it may combine" splits
+               law_combiners;
              prop ~count:40 ~examples:mask_examples
                "slices of different passes give nx.cpu's bits" masks (fun c ->
                  ignore (backend ());

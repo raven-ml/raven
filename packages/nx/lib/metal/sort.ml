@@ -523,6 +523,7 @@ let block ?select c t ks =
     {
       Plan.bytes = (reads + (slices * out_lines t n)) * line;
       lone = 0;
+      lones = 0;
       ops =
         m * cap * (w_load + (passes * (w_block_rank + (phases * w_block_move))));
       chain = (2 * Plan.read_links) + (passes * rank_links);
@@ -540,6 +541,11 @@ let pbytes n =
    its slices'. *)
 let ticket_words ~units ~first ~stop =
   ((stop - 1) / units) - (first / units) + 1
+
+(* The groups of a launch of [m] units, [units] a slice, that may combine a
+   slice: those whose slice's last unit lies in it, at most one in each [units]
+   units. *)
+let combiners ~units m = ceil_div m units
 
 (* A select of each slice's [keep] first elements, then their block sort. *)
 let select c ws t ks =
@@ -565,7 +571,10 @@ let select c ws t ks =
     set w K.sort_units chunks;
     set w K.sort_units_div (Plan.divisor chunks);
     set w K.sort_pbytes pb;
-    let cost m = { Plan.bytes = m * bytes; lone; ops = m * ops; chain } in
+    let cost m =
+      let lones = if lone = 0 then 0 else combiners ~units:chunks m in
+      { Plan.bytes = m * bytes; lone; lones; ops = m * ops; chain }
+    in
     units c k ~total:(t.count * chunks) ~shared ~cost
       ~words:(fun ~first ~stop ->
         let w = ranged w ~first ~stop in
@@ -663,6 +672,7 @@ let radix c ws t ks ~reuse =
     {
       Plan.bytes = m * ((x_lines t chunk * line) + (kb * 256 * bin));
       lone = kb * 256 * bin;
+      lones = combiners ~units:chunks m;
       ops = m * K.sort_chunk * (w_load + (kb * w_hist));
       chain = Plan.read_links + (kb * combine_links);
     }
@@ -704,6 +714,7 @@ let radix c ws t ks ~reuse =
     {
       Plan.bytes = m * (reads ~elements:eb + (256 * entry * 3));
       lone = parts * 256 * entry * 2;
+      lones = combiners ~units:parts m;
       ops = m * ((items * w_count) + (256 * 8));
       chain =
         Plan.read_links + (ceil_div parts 8 * Plan.read_links) + parts + 16;
@@ -719,6 +730,7 @@ let radix c ws t ks ~reuse =
     {
       Plan.bytes = m * (reads ~elements:(eb + pbuf) + writes);
       lone = 0;
+      lones = 0;
       ops = m * items * (w_load + w_scatter_rank + (fields * w_scatter_move));
       chain = Plan.read_links + (span * rank_links);
     }
@@ -994,6 +1006,7 @@ let unique ~holds ~ids ~first ~counts ~count keys =
       {
         Plan.bytes = m * per.bytes;
         lone = per.lone;
+        lones = per.lones;
         ops = m * per.ops;
         chain = per.chain;
       }
@@ -1013,6 +1026,7 @@ let unique ~holds ~ids ~first ~counts ~count keys =
         {
           Plan.bytes = K.sort_threads * 6 * line;
           lone = 0;
+          lones = 0;
           ops = K.sort_threads * w_unique;
           chain = 4 * Plan.read_links;
         }
@@ -1124,10 +1138,12 @@ let unique ~holds ~ids ~first ~counts ~count keys =
       let row =
         if Option.is_some skeys then 16 else 8 + (2 * w * gather_lines * line)
       in
+      (* The call's last part to finish combines, one group a call. *)
       let per_part ~extra ~lone =
         {
           Plan.bytes = span * (row + extra);
           lone;
+          lones = 1;
           ops = span * w_unique;
           chain = Plan.read_links + combine_links;
         }
@@ -1147,6 +1163,7 @@ let unique ~holds ~ids ~first ~counts ~count keys =
           {
             Plan.bytes = wspan * 12;
             lone = 0;
+            lones = 0;
             ops = wspan * unique_rank_ops;
             chain = (3 * Plan.read_links) + combine_links;
           }

@@ -144,7 +144,7 @@ let unit_cost ~bytes ~tk ~dk ~c ~mask ~x =
     + if x then 4 * K.att_rows * tk else 0
   in
   let chain = blocks * (dkp + 64 + c + 96 + (4 * Plan.read_links)) in
-  { Plan.bytes = traffic + (2 * Plan.line); lone = 0; ops; chain }
+  { Plan.bytes = traffic + (2 * Plan.line); lone = 0; lones = 0; ops; chain }
 
 let shape_of a = Iarray.to_array (L.shape a)
 
@@ -244,6 +244,7 @@ let launch_units b k ~shared ~holds ~units ~pieces ~blocks ~(cost : Plan.cost) w
     {
       Plan.bytes = m * pieces * cost.bytes;
       lone = 0;
+      lones = 0;
       ops = m * pieces * cost.ops;
       chain = cost.chain;
     }

@@ -43,8 +43,8 @@ let backend () =
   | Some b -> b
   | None -> skip ~reason:"no Metal GPU nx.metal computes on" ()
 
-let cost ?(bytes = 0) ?(lone = 0) ?(ops = 0) ?(chain = 0) () =
-  { Plan.bytes; lone; ops; chain }
+let cost ?(bytes = 0) ?(lone = 0) ?(lones = 1) ?(ops = 0) ?(chain = 0) () =
+  { Plan.bytes; lone; lones; ops; chain }
 
 (* The planners, over the facts of a call of [dsts], [loads] and [carry]. *)
 let facts ?carry ~dsts loads = Nx_metal.Operands.v ?carry ~dsts loads
@@ -5239,13 +5239,16 @@ let law_narrow c =
   at_least ~msg:"the chain" float_exact ~than:chain got
 
 (* Launches of [groups] and [groups + 1] groups, each group of the same [bytes],
-   [ops] and [links], of [threads] threads, [resident] a core. *)
+   [ops] and [links], of [threads] threads, [resident] a core, and one group in
+   each [units] of the launch's of [lone] bytes more, as a combining group of
+   each slice of [units] groups. *)
 type waved = {
   wgroups : int;
   wthreads : int;
   wresident : int;
   wbytes : int;
   wlone : int;
+  wunits : int;
   wops : int;
   wlinks : int;
 }
@@ -5253,9 +5256,9 @@ type waved = {
 let pp_waved ppf c =
   Format.fprintf ppf
     "%d and %d groups of %d threads, %d a core, each of %d bytes, %d ops, %d \
-     links, and %d bytes one group's"
+     links, and %d bytes one group's in %d"
     c.wgroups (c.wgroups + 1) c.wthreads c.wresident c.wbytes c.wops c.wlinks
-    c.wlone
+    c.wlone c.wunits
 
 let waved =
   let open Gen in
@@ -5272,9 +5275,12 @@ let waved =
      and+ wresident = int_range 1 24
      and+ wbytes = int_range 0 1_000_000
      and+ wlone = frequency [ (1, constant 0); (1, int_range 0 1_000_000) ]
+     and+ wunits =
+       frequency
+         [ (1, constant max_int); (1, int_range 1 4); (1, int_range 5 300) ]
      and+ wops = int_range 0 1_000_000
      and+ wlinks = int_range 0 1000 in
-     { wgroups; wthreads; wresident; wbytes; wlone; wops; wlinks })
+     { wgroups; wthreads; wresident; wbytes; wlone; wunits; wops; wlinks })
 
 let waved_examples =
   [
@@ -5284,6 +5290,7 @@ let waved_examples =
       wresident = 1;
       wbytes = 4096;
       wlone = 0;
+      wunits = max_int;
       wops = 4096;
       wlinks = 10;
     };
@@ -5293,32 +5300,39 @@ let waved_examples =
       wresident = 3;
       wbytes = 1;
       wlone = 0;
+      wunits = max_int;
       wops = 1;
       wlinks = 0;
     };
   ]
 
-(* plan.mli: at a fixed cost a group and a fixed lone part, a launch of more
-   groups takes no less time; from [k * cores + 1] to [(k + 1) * cores] groups,
-   a partial wave to a whole one, the same; and at a whole number of waves of
+(* plan.mli: at a fixed cost a group, a fixed lone part and lone groups that do
+   not fall, a launch of more groups takes no less time; from [k * cores + 1] to
+   [(k + 1) * cores] groups, a partial wave to a whole one, the same where the
+   lone groups the loaded core may run are; and at a whole number of waves of
    groups of at least {!Plan.lanes} threads, its counts at the device's
    rates. *)
 let law_waves c =
+  let lones g = ((g - 1) / c.wunits) + 1 in
   let seconds g =
     Plan.seconds ~threads:c.wthreads ~groups:(g, 1, 1) ~resident:c.wresident
-      (cost ~bytes:(g * c.wbytes) ~lone:c.wlone ~ops:(g * c.wops)
-         ~chain:c.wlinks ())
+      (cost ~bytes:(g * c.wbytes) ~lone:c.wlone ~lones:(lones g)
+         ~ops:(g * c.wops) ~chain:c.wlinks ())
   in
   let g = c.wgroups in
   let now = seconds g and next = seconds (g + 1) in
   let whole = g mod Plan.cores = 0 in
+  let q = (g + Plan.cores - 1) / Plan.cores in
+  let loaded = Int.min q (lones g) in
   cover "fewer groups than cores" (g < Plan.cores);
   cover "a partial wave's groups" (g >= Plan.cores && not whole);
   cover "whole waves of groups" whole;
   cover "whole waves of full groups" (whole && c.wthreads >= Plan.lanes);
   cover "groups to the wave's end" ((g + 1) mod Plan.cores = 0);
+  cover "several lone groups on the loaded core"
+    (g >= Plan.cores && c.wlone > 0 && loaded > 1);
   at_least ~msg:"one group more" float_exact ~than:now next;
-  if g >= Plan.cores && not whole then
+  if g >= Plan.cores && (not whole) && loaded = Int.min q (lones (g + 1)) then
     equal ~msg:"a wave's last group" float_exact now next;
   if whole && c.wthreads >= Plan.lanes then begin
     let wave = c.wresident * Plan.cores in
@@ -5326,7 +5340,7 @@ let law_waves c =
       Plan.dispatch
       +. Float.of_int (g * c.wbytes)
          /. (Float.of_int Plan.cores *. Plan.core_share)
-      +. (Float.of_int c.wlone /. Plan.core_share)
+      +. (Float.of_int (loaded * c.wlone) /. Plan.core_share)
       +. Float.of_int (g * c.wops)
          /. (Float.of_int (Plan.cores * Plan.lanes) *. Plan.op_rate)
       +. (Float.of_int ((g + wave - 1) / wave * c.wlinks) /. Plan.lane_rate)
@@ -19582,7 +19596,7 @@ let held =
 let held_kernels =
   Nx_metal.Kernels.[| Zero; Copy_run; Copy; La_trsm_f32; La_qr_panel_f32 |]
 
-(* plan.mli: a call holds at most [184 + 8 w + 40 r] bytes of host memory for
+(* plan.mli: a call holds at most [192 + 8 w + 40 r] bytes of host memory for
    each launch of [w] words and [r] refs that it holds, a run's once whatever
    its times, [32] more where its threads are not its kernel's, [40] for each
    run of the call and of each part, [8 + 8 m] more for a part's run of [m]
@@ -19609,7 +19623,7 @@ let held_plan h =
       ~groups:(Sys.opaque_identity 1, 1, 1)
       ~threads ~cost:(cost ~bytes:4 ()) (Plan.words kernel) refs;
     bound :=
-      !bound + 184 + (8 * w) + (40 * r) + if threads = most then 0 else 32
+      !bound + 192 + (8 * w) + (40 * r) + if threads = most then 0 else 32
   in
   Plan.repeat b ~times:h.times (fun () ->
       for _ = 1 to h.count do

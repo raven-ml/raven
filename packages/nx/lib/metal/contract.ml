@@ -152,6 +152,7 @@ let weights ~cores e p l =
   {
     Plan.bytes = (reads_a * c * read) + (reads_b * c * read_b) + sums;
     lone = 0;
+    lones = 0;
     ops = (groups * bm * bn * c * derate p.tile) + casts;
     chain = c;
   }
@@ -577,6 +578,7 @@ module Vector = struct
     {
       Plan.bytes = reads + sums;
       lone = 0;
+      lones = 0;
       ops =
         p * elements
         * ((match key with
@@ -884,6 +886,7 @@ let finish_cost ~cols ~ranges ~bytes rows =
   {
     Plan.bytes = gx * rows * group;
     lone = 0;
+    lones = 0;
     ops = gx * rows * finish_threads * (finish_ops + (range_ops * ranges));
     chain = (2 * Plan.read_links) + ranges;
   }
@@ -1141,6 +1144,7 @@ let scale_cost ~groups ~rank ~read =
   {
     Plan.bytes = groups * scale_threads * (4 + read);
     lone = 4 * Plan.line;
+    lones = 1;
     ops = groups * scale_threads * (scale_ops + ((rank - 1) * scale_axis_ops));
     chain = 0;
   }
@@ -1521,6 +1525,7 @@ let buckets_cost ~rows ~ids_r ~buckets ~bound ~sort =
   {
     Plan.bytes = (rows * (id + 4)) + (chunks * rows * 8) + listed;
     lone = 0;
+    lones = 0;
     ops =
       nt
       * ((per * bucket_ops)
@@ -1850,6 +1855,7 @@ let band_cost ~groups ~read ~width =
   {
     Plan.bytes = groups * band_threads * (read + width);
     lone = 0;
+    lones = 0;
     ops = groups * band_threads * cast_ops;
     chain = 0;
   }
@@ -3000,6 +3006,7 @@ let simt_cost ?(listed = false) ~n ~wa ~wb ~ranges ~terms ~chunk count =
       (groups * terms * ((simt_threads * wb) + (rows * wa) + entry))
       + (groups * simt_threads * sums);
     lone = 0;
+    lones = 0;
     ops = groups * simt_threads * (simt_index_ops + (terms * simt_ops));
     chain = (2 * terms) + Plan.read_links;
   }
@@ -3160,6 +3167,7 @@ let compact b ~allowed ~ids:(slot, at, iz, ir) ~batch ~k ~inner ~extent ~groups
         {
           Plan.bytes = over words * nt * 4;
           lone = 0;
+          lones = 0;
           ops = over words * nt * step_ops;
           chain = Plan.read_links;
         } );
@@ -3167,6 +3175,7 @@ let compact b ~allowed ~ids:(slot, at, iz, ir) ~batch ~k ~inner ~extent ~groups
         {
           Plan.bytes = batch * parts * part * (id + 4);
           lone = 0;
+          lones = 0;
           ops = batch * parts * nt * per * compact_ops;
           chain = per * Plan.read_links;
         } );
@@ -3174,6 +3183,7 @@ let compact b ~allowed ~ids:(slot, at, iz, ir) ~batch ~k ~inner ~extent ~groups
         {
           Plan.bytes = batch * ((8 * parts * groups) + (8 * (groups + 1)));
           lone = 0;
+          lones = 0;
           ops = batch * nt * chunks * ((2 * cper * step_ops) + scan_ops);
           chain = chunks * ((2 * cper * Plan.read_links) + scan_links);
         } );
@@ -3182,6 +3192,7 @@ let compact b ~allowed ~ids:(slot, at, iz, ir) ~batch ~k ~inner ~extent ~groups
           Plan.bytes =
             placing * (nt / 32) * ((part * (id + 4)) + (steps * Plan.line));
           lone = 0;
+          lones = 0;
           ops = placing * nt * steps * place_ops;
           chain = steps * ((2 * Plan.read_links) + 64);
         } );
@@ -3674,6 +3685,7 @@ let copy_cost ~cols ~parts ~sc rows =
   {
     Plan.bytes = gx * rows * group;
     lone = 0;
+    lones = 0;
     ops = gx * rows * copy_threads * copy_ops;
     chain = Plan.read_links;
   }

@@ -173,7 +173,8 @@ let copy_words l = { w = Bytes.copy l.w; refs = l.refs }
 (* Launches *)
 
 (* A launch's counts. *)
-let cost ~bytes ~lone ~ops ~chain = { Plan.bytes; lone; ops; chain }
+(* A launch's cost; its [lone] is the lines at its two ends, of one group. *)
+let cost ~bytes ~lone ~ops ~chain = { Plan.bytes; lone; lones = 1; ops; chain }
 
 (* The links of a dependent division or square root, and of a group's meeting:
    estimates. *)

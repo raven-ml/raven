@@ -269,6 +269,7 @@ let move_cost ~mode (u : units) per groups =
     Plan.bytes =
       groups * ((per * (unit + read_bytes ~mode ~unit inner)) + idx + share);
     lone = 2 * ends;
+    lones = 1;
     ops = K.threads K.Move * groups * ops;
     chain =
       (match mode with Fill _ -> 0 | Copy -> 1 | Gather _ -> 2)
@@ -441,6 +442,7 @@ let runs_cost ~stride ~n per groups =
   {
     Plan.bytes = groups * ((entries * (8 + read)) + (4 * Plan.line));
     lone = 0;
+    lones = 0;
     ops = K.threads K.Runs * groups * runs_ops;
     chain = Plan.read_links + 64;
   }
@@ -451,6 +453,7 @@ let carry_cost per groups =
   {
     Plan.bytes = groups * ((per * 16) + (2 * Plan.line));
     lone = 0;
+    lones = 0;
     ops = K.threads K.Runs_carry * groups * unit_ops;
     chain = 2 * Plan.read_links;
   }
@@ -587,6 +590,7 @@ let positions_cost ~width ~k ~rows per groups =
   {
     Plan.bytes = groups * per * (width + (2 * Plan.line));
     lone = Int.min (groups * per * 8) (rows * k * 8);
+    lones = 1;
     ops = K.threads K.Runs_positions * groups * (unit_ops + (32 * steps));
     chain = (steps + 2) * Plan.read_links;
   }
@@ -954,6 +958,7 @@ let fold_cost k ~wide ~rank ~width ~narrow ~wins ~reads ~resume ~l per groups =
       * ((per * width * (1 + (2 * reads) + Bool.to_int resume))
         + (2 * Plan.line));
     lone = 0;
+    lones = 0;
     ops = K.threads K.Fold_n * groups * ops;
     chain =
       ((reads + 1) * Plan.read_links)

@@ -125,6 +125,10 @@ type cost = {
           that runs it takes whole: the lines at a launch's two ends, a table
           its groups read once from memory, a combining group's reads of the
           others' results. *)
+  lones : int;
+      (** The groups that each move [lone], at most the launch's: one for its
+          ends or a table, a combining group for each slice it combines, as any
+          of the groups may be the combiner and a core may run several. *)
   ops : int;
       (** The work of the launch's groups, as their count times a group's, in
           [float32] operations: one a lane and a cycle. A family weighs its
@@ -236,18 +240,19 @@ val seconds :
     holds [resident] at once (defaults to [1]), and cost [c]: {!dispatch}, plus
     [c.chain] at {!lane_rate} for each wave of [resident * cores] groups, plus
     the time of [c.bytes], [c.lone] and [c.ops]:
-    - for [g < cores], [c.bytes + c.lone] at {!bandwidth} and [c.ops] over the
-      lanes its groups fill, [threads] up to {!lanes} a group, at {!op_rate};
+    - for [g < cores], [c.bytes] and [c.lones] times [c.lone] at {!bandwidth},
+      and [c.ops] over the lanes its groups fill, [threads] up to {!lanes} a
+      group, at {!op_rate};
     - otherwise that of the core that runs [q = ceil (g / cores)] groups, each
-      of [1/g] of [c.bytes] and [c.ops], and [c.lone]: their bytes and [c.lone]
-      at {!core_share}, and their ops over the lanes [min q resident] groups of
-      [threads] fill, up to {!lanes}, at {!op_rate}.
+      of [1/g] of [c.bytes] and [c.ops], and [min q c.lones] of them [c.lone]
+      each: their bytes at {!core_share}, and their ops over the lanes
+      [min q resident] groups of [threads] fill, up to {!lanes}, at {!op_rate}.
 
-    At a group's cost and [c.lone] that do not fall as [g] grows, a launch of
-    more groups takes no less time, and for [k >= 1] one of [k * cores + 1] to
-    [(k + 1) * cores] groups the same. So a [fits] that bounds [seconds] at the
-    groups of each count holds of every count below one it holds of, as {!most}
-    needs. *)
+    At a group's cost, [c.lone] and [c.lones] that do not fall as [g] grows, and
+    [c.lones <= g], a launch of more groups takes no less time, and for [k >= 1]
+    one of [k * cores + 1] to [(k + 1) * cores] groups the same where
+    [min q c.lones] is. So a [fits] that bounds [seconds] at the groups of each
+    count holds of every count below one it holds of, as {!most} needs. *)
 
 val estimate :
   bandwidth:float ->
@@ -511,13 +516,13 @@ val finish : ?most:int -> builder -> t
     more, and a call of more than one part, takes its workspace as a {!Fresh}
     buffer of their peak, so that no other call writes it between two parts.
 
-    The call holds at most [184 + 8 w + 40 r] bytes of host memory for each
+    The call holds at most [192 + 8 w + 40 r] bytes of host memory for each
     launch of [w] words and [r] refs that it holds, a run's once whatever its
     times, [32] more where its threads are not its kernel's, [40] for each run
     of the call and of each part, [8 + 8 m] more for a part's run of [m]
     launches that are not its call's run's, [128 + 16 s] for each part and
     [128 + 24 s] for the call, of [s] slots, beside its slots' own bytes: about
-    47 MB for {!part_launches} launches of 16 words and 4 refs.
+    48 MB for {!part_launches} launches of 16 words and 4 refs.
 
     Raises [Invalid_argument] if [b] has no launch, if a slot of [b] is in no
     launch's refs, since {!key} holds refs alone and the call would bind more
