@@ -10019,12 +10019,13 @@ let law_loop_budget c =
         (Plan.unroll p.runs);
       Array.iter
         (fun (q : Plan.part) ->
-          let n = Array.length (Plan.unroll q.runs) in
-          at_most ~msg:"a part's launches" int ~than:Plan.part_launches n;
-          if n > 1 then
+          let ls = Plan.unroll q.runs in
+          at_most ~msg:"a part's launches" int ~than:Plan.part_launches
+            (Array.length ls);
+          if Array.length ls > 1 then
             at_most ~msg:"a part's launches together" float_exact
               ~than:Plan.part_budget
-              (Array.fold_left (fun t l -> t +. time l) 0. (Plan.unroll q.runs)))
+              (Array.fold_left (fun t l -> t +. time l) 0. ls))
         p.parts
 
 (* Contraction plans *)

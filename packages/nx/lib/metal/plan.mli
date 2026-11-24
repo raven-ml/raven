@@ -488,8 +488,8 @@ val finish : ?most:int -> builder -> t
     passes them: it then takes the repetition's launches one at a time, and so
     does the part after it to the repetition's end. So the parts that start a
     repetition with nothing before it and that a bound ends within the run hold
-    the same launches: each such part is the one before it, the same value,
-    which a door submits again.
+    the same launches: each such part after the first is the one before it, the
+    same value, which a door submits again.
 
     Each part is keyed by its launches and kept where it has at most [most]
     launches (defaults to every count), those put first excepted, so that the

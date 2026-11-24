@@ -531,25 +531,34 @@ let repeat b ~times f =
 let dispatches runs =
   Array.fold_left (fun n r -> n + (r.times * Array.length r.launches)) 0 runs
 
-(* The elements of [per], one array for each run of [runs], each [times] times
-   in a row. *)
-let expand runs per =
+(* [f] of each launch of [runs] as they run: each run's launches mapped once,
+   then copied for its later repetitions, into the one array the result is. *)
+let expand runs f =
   let n = dispatches runs in
   if n = 0 then [||]
   else begin
-    let out = Array.make n per.(0).(0) and at = ref 0 in
-    Array.iteri
-      (fun j r ->
-        let m = Array.length r.launches in
-        for _ = 1 to r.times do
-          Array.blit per.(j) 0 out !at m;
-          at := !at + m
-        done)
-      runs;
+    let lead = ref 0 in
+    while runs.(!lead).times = 0 || Array.length runs.(!lead).launches = 0 do
+      incr lead
+    done;
+    let first = f runs.(!lead).launches.(0) in
+    let out = Array.make n first and at = ref 0 in
+    for j = 0 to Array.length runs - 1 do
+      let r = runs.(j) in
+      let m = if r.times = 0 then 0 else Array.length r.launches in
+      let start = !at in
+      for i = 0 to m - 1 do
+        if start + i > 0 then out.(start + i) <- f r.launches.(i)
+      done;
+      for k = 1 to r.times - 1 do
+        Array.blit out start out (start + (k * m)) m
+      done;
+      at := start + (r.times * m)
+    done;
     out
   end
 
-let unroll runs = expand runs (Array.map (fun r -> r.launches) runs)
+let unroll runs = expand runs Fun.id
 
 (* Refuses a slot of [slots] no launch's ref names, a ref that names no slot,
    and a ref that writes a constant. A key ({!key}) holds refs alone, so the
@@ -978,7 +987,7 @@ let parts fs (p : part) =
     in
     Sub.launch ~refs ?label (fs l) ~params:(8 * Kernels.words l.kernel)
   in
-  expand p.runs (Array.map (fun r -> Array.map sub r.launches) p.runs)
+  expand p.runs sub
 
 let launch_args l =
   {
@@ -988,5 +997,4 @@ let launch_args l =
     params = l.words;
   }
 
-let args (p : part) =
-  expand p.runs (Array.map (fun r -> Array.map launch_args r.launches) p.runs)
+let args (p : part) = expand p.runs launch_args
