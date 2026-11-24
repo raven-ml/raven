@@ -79,7 +79,10 @@ builds as rig makes them, once a process, each process with a bundle
 identifier of its own, so Metal's cache serves none of them warm.
 Beside each time it prints a library kernel's GPU code from `metal-tt`,
 a guide only. A process's first build also starts Metal's compiler,
-which no row holds: 33-37 ms on an M1 Max, a cost a process pays once.
+which no row holds: 33-37 ms on an M1 Max, once a process. Builds that
+share the CPU slow each other up to 1.45 times, so a first launch waits
+for its pipelines at most 1.45 x 1.03 s plus the compiler's start,
+1.53 s, the start only in a process's first call.
 The times are the CPU's: a figure is the machine's own on AC power with
 a 1-minute load under 4 and an idle GPU.
 

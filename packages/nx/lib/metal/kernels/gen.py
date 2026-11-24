@@ -399,12 +399,14 @@ def check(path, lib, irs, rows, stamp):
 # Cold compiles
 
 # --sizes times each kernel's cold pipeline build on an M1 Max, one of the
-# GPUs nx.metal computes on, at whose rates the bound is stated. A call's
-# first launch waits at most 1.5 s for its pipelines. Kernels that build
-# at once share the CPU, which slows each build up to 1.45 times, so a
-# kernel's build alone may take at most 1.5 / 1.45 s, MOST_COLD_MS. A
-# process's first build also starts Metal's compiler, which no row
-# holds: --sizes prints its time apart, a cost a process pays once.
+# GPUs nx.metal computes on, at whose rates the bound is stated. A
+# kernel's build alone may take at most MOST_COLD_MS. Kernels that build
+# at once share the CPU, which slows each build up to 1.45 times, and a
+# process's first build also starts Metal's compiler, 33-37 ms on an M1
+# Max, which no row holds: --sizes prints its time apart. So a call's
+# first launch waits for its pipelines at most 1.45 MOST_COLD_MS plus the
+# compiler's start, 1.45 x 1030 + 37 = 1531 ms, the start only in a
+# process's first call.
 COLD_GPU = "Apple M1 Max"
 MOST_COLD_MS = 1030
 COLD_ROUNDS = 3
