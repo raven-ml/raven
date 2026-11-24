@@ -189,29 +189,27 @@ let finish dv ((k, cs) as key) image ~threads =
       | Some _ | None -> Cache.keep ~count:(Atomic.get keys_bound) dv.keys key f
       )
 
-(* The function of each key of [launches], each with its groups' threads, in a
-   table of the call's own: those [dv] keeps, found, then the others, all
-   started before any is waited for. The table holds them while the call makes
-   its parts, so that a key [dv] drops meanwhile ([keys_bound]) is not made
-   again. *)
-let call_keys dv (launches : (Kernels.t * int array * int) list) =
-  let table = Hashtbl.create 8 and todo = ref [] in
-  let add (k, cs, threads) =
-    let key = (k, cs) in
-    if not (Hashtbl.mem table key || List.mem_assoc key !todo) then
-      match Cache.find dv.keys key with
-      | Some f -> Hashtbl.replace table key f
-      | None -> todo := (key, threads) :: !todo
+(* The function of each key of [keys], each with its groups' threads, in a list
+   of the call's own: those [dv] keeps, found, then the others, all started
+   before any is waited for. The list holds them while the call makes its parts,
+   so that a key [dv] drops meanwhile ([keys_bound]) is not made again. A call
+   has few distinct keys. *)
+let call_keys dv (keys : ((Kernels.t * int array) * int) list) =
+  let kept, todo =
+    List.partition_map
+      (fun (key, threads) ->
+        match Cache.find dv.keys key with
+        | Some f -> Left (key, f)
+        | None -> Right (key, threads))
+      keys
   in
-  List.iter add launches;
   let started =
-    List.map (fun (key, threads) -> (key, start dv key, threads)) !todo
+    List.map (fun (key, threads) -> (key, start dv key, threads)) todo
   in
-  List.iter
-    (fun (key, image, threads) ->
-      Hashtbl.replace table key (finish dv key image ~threads))
-    started;
-  table
+  List.fold_left
+    (fun found (key, image, threads) ->
+      (key, finish dv key image ~threads) :: found)
+    kept started
 
 (* The threads Metal lets a group of [k]'s pipeline on [dv] have, which its
    registers bound. *)
@@ -268,29 +266,26 @@ let keyed (l : Plan.launch) = Array.length l.constants > 0
    kernel first used in a later part compiles while the GPU waits behind the
    earlier ones. *)
 let funcs dv (ps : Plan.part list) =
-  let used = Array.make (Array.length Kernels.all) false in
-  let seen = Hashtbl.create 8 and keys = ref [] in
+  let fresh = ref [] and keys = ref [] in
   let note (l : Plan.launch) =
     if keyed l then begin
       let key = (l.kernel, l.constants) in
-      if not (Hashtbl.mem seen key) then begin
-        Hashtbl.add seen key ();
+      if not (List.mem_assoc key !keys) then
         let threads, _, _ = l.threads in
-        keys := (l.kernel, l.constants, threads) :: !keys
-      end
+        keys := (key, threads) :: !keys
     end
     else
-      let i = Kernels.index l.kernel in
-      if not used.(i) then begin
-        used.(i) <- true;
+      let ready = Atomic.get dv.funcs.(Kernels.index l.kernel) in
+      if Option.is_none ready && not (List.memq l.kernel !fresh) then begin
+        fresh := l.kernel :: !fresh;
         prepare_family dv l.kernel
       end
   in
   List.iter (fun (p : Plan.part) -> Array.iter note p.run) ps;
   let table = call_keys dv !keys in
-  Array.iteri (fun i u -> if u then ignore (func dv Kernels.all.(i))) used;
+  List.iter (fun k -> ignore (func dv k)) !fresh;
   fun (l : Plan.launch) ->
-    if keyed l then Hashtbl.find table (l.kernel, l.constants)
+    if keyed l then List.assoc (l.kernel, l.constants) table
     else func dv l.kernel
 
 (* The launches of [p] that launch a key. *)
@@ -321,8 +316,19 @@ let made dv f (p : Plan.part) =
       let cell = dv.subs.(Kernels.index p.run.(0).kernel) in
       Cache.keep ~count:kept_subs cell (Plan.key p) s
 
-let submission dv p =
-  match kept_sub dv p with Some s -> s | None -> made dv (funcs dv [ p ]) p
+(* [kept_sub]'s, or one made, without its option: a call of one kept part
+   allocates only what finding it does. *)
+let submission dv (p : Plan.part) =
+  if not p.kept then made dv (funcs dv [ p ]) p
+  else if keys p > 0 then
+    match Cache.find_by Plan.matches dv.key_subs p with
+    | Some (s, _) -> s
+    | None -> made dv (funcs dv [ p ]) p
+  else
+    let cell = dv.subs.(Kernels.index p.run.(0).kernel) in
+    match Cache.find_by Plan.matches cell p with
+    | Some s -> s
+    | None -> made dv (funcs dv [ p ]) p
 
 (* Constants
 
@@ -1776,14 +1782,16 @@ let prepare d calls =
   match device d with
   | None -> invalid_arg "Nx_metal.prepare: no Metal device nx.metal computes on"
   | Some dv ->
+      let add keys (l : Fft.launch) =
+        match Fft.key l with
+        | Some key when not (List.mem_assoc key keys) ->
+            (key, l.threads) :: keys
+        | Some _ | None -> keys
+      in
       let keys =
-        List.concat_map
-          (fun (c : Fft.call) ->
-            List.filter_map
-              (fun (l : Fft.launch) ->
-                Option.map (fun (k, cs) -> (k, cs, l.threads)) (Fft.key l))
-              (Array.to_list c.launches))
-          calls
+        List.fold_left
+          (fun keys (c : Fft.call) -> Array.fold_left add keys c.launches)
+          [] calls
       in
       ignore (call_keys dv keys)
 
