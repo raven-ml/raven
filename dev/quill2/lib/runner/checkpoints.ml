@@ -357,7 +357,8 @@ let go_back t k =
 let restore t ~cell ~cells =
   if not (Walk.alone ()) then
     Replace
-      "a domain was spawned, so the runner cannot read the notebook's state"
+      "another domain is running, so the runner cannot read the notebook's \
+       state"
   else
     match point t (min (cell - 1) (last t)) None cells with
     | None ->

@@ -3,9 +3,11 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* A bijector is its maps as closures, with the name [pp] prints. *)
+(* A bijector is its maps as closures, with the name [pp] prints. [holds] are
+   the caller's values the closures hold, which a donation can end. *)
 type ('f, 'd) t = {
   name : string;
+  holds : (float, 'f, 'd) Nx.t list;
   image : Support.t -> int array -> Support.t;
       (* the image of a support of coordinates, for values of a shape *)
   bounds :
@@ -27,6 +29,12 @@ let bounds b lh = b.bounds lh
 let fixed lo hi (l, _) = (Nx.full_like l lo, Nx.full_like l hi)
 let monotone f (l, h) = (f l, f h)
 let pp ppf b = Format.pp_print_string ppf b.name
+let holds b = b.holds
+
+let ended b =
+  List.fold_left
+    (fun n x -> if Option.is_some (Nx.Prim.dead x) then n + 1 else n)
+    0 b.holds
 
 (* Helpers *)
 
@@ -80,6 +88,7 @@ let shape_with_last k f fn s =
 let identity =
   {
     name = "identity";
+    holds = [];
     image = (fun s _ -> s);
     bounds = Fun.id;
     forward = (fun u -> (u, Nx.zeros_like u));
@@ -100,6 +109,7 @@ let exp =
   in
   {
     name = "exp";
+    holds = [];
     image =
       (fun s _ ->
         match s with
@@ -131,7 +141,15 @@ let greater ~low =
     | _ -> Support.Greater (lowest low)
   in
   let bounds = monotone (fun x -> Nx.add low (Nx.exp x)) in
-  { name = "greater"; image; bounds; forward; inverse; shape = Fun.id }
+  {
+    name = "greater";
+    holds = [ low ];
+    image;
+    bounds;
+    forward;
+    inverse;
+    shape = Fun.id;
+  }
 
 (* [high - exp u], the mirror of [greater]: decreasing, so an image's bounds
    swap. *)
@@ -155,7 +173,15 @@ let less ~high =
     | _ -> Support.Less (highest high)
   in
   let bounds (l, h) = (Nx.sub high (Nx.exp h), Nx.sub high (Nx.exp l)) in
-  { name = "less"; image; bounds; forward; inverse; shape = Fun.id }
+  {
+    name = "less";
+    holds = [ high ];
+    image;
+    bounds;
+    forward;
+    inverse;
+    shape = Fun.id;
+  }
 
 let interval ~low ~high =
   let forward u =
@@ -188,7 +214,15 @@ let interval ~low ~high =
   let bounds =
     monotone (fun x -> Nx.add low (Nx.mul (Nx.sub high low) (Nx.sigmoid x)))
   in
-  { name = "interval"; image; bounds; forward; inverse; shape = Fun.id }
+  {
+    name = "interval";
+    holds = [ low; high ];
+    image;
+    bounds;
+    forward;
+    inverse;
+    shape = Fun.id;
+  }
 
 let affine ~loc ~scale =
   let forward u =
@@ -217,7 +251,15 @@ let affine ~loc ~scale =
     let a = Nx.add loc (Nx.mul scale l) and b = Nx.add loc (Nx.mul scale h) in
     (Nx.minimum a b, Nx.maximum a b)
   in
-  { name = "affine"; image; bounds; forward; inverse; shape = Fun.id }
+  {
+    name = "affine";
+    holds = [ loc; scale ];
+    image;
+    bounds;
+    forward;
+    inverse;
+    shape = Fun.id;
+  }
 
 let affine_tril ~loc ~scale_tril =
   let lower = Nx.tril scale_tril in
@@ -250,6 +292,7 @@ let affine_tril ~loc ~scale_tril =
   in
   {
     name = "affine_tril";
+    holds = [ loc; scale_tril ];
     image = (fun _ _ -> Support.Real);
     bounds = (fun lh -> fixed Float.neg_infinity Float.infinity lh);
     forward;
@@ -322,6 +365,7 @@ let sum_to_zero =
   in
   {
     name = "sum_to_zero";
+    holds = [];
     image = (fun _ _ -> Support.Sum_to_zero);
     bounds = (fun lh -> fixed Float.neg_infinity Float.infinity lh);
     forward;
@@ -351,6 +395,7 @@ let simplex =
   in
   {
     name = "simplex";
+    holds = [];
     image = (fun _ s -> Support.Simplex (last_dim s));
     bounds = (fun lh -> fixed 0. 1. lh);
     forward;
@@ -408,7 +453,7 @@ let ordered =
   in
   let image _ _ = Support.Ordered in
   let bounds lh = fixed Float.neg_infinity Float.infinity lh in
-  { name = "ordered"; image; bounds; forward; inverse; shape }
+  { name = "ordered"; holds = []; image; bounds; forward; inverse; shape }
 
 (* Cholesky factors of correlations *)
 
@@ -504,7 +549,7 @@ let cholesky_corr =
   in
   let image _ s = Support.Correlation_cholesky (last_dim s) in
   let bounds lh = fixed (-1.) 1. lh in
-  { name = "cholesky_corr"; image; bounds; forward; inverse; shape }
+  { name = "cholesky_corr"; holds = []; image; bounds; forward; inverse; shape }
 
 (* Composition *)
 
@@ -518,6 +563,7 @@ let compose b c =
   in
   {
     name = Printf.sprintf "compose(%s, %s)" b.name c.name;
+    holds = b.holds @ c.holds;
     image = (fun s shape -> b.image (c.image s (b.shape shape)) shape);
     bounds = (fun lh -> b.bounds (c.bounds lh));
     forward;

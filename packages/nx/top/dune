@@ -2,5 +2,5 @@
  (name nx_top)
  (public_name nx.top)
  (modules nx_top)
- (libraries nx compiler-libs)
+ (libraries nx rig rig.top compiler-libs)
  (modes byte))

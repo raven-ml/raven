@@ -6,7 +6,12 @@
 (** The implementation of {!Norn.Gaussian}, with the flat rows the samplers
     move in. *)
 
-type ('u, 'f, 'd) t
+type ('u, 'f, 'd) t = private {
+  mean : 'u;
+  scale : 'u;
+  directions : 'u;
+  variances : (float, 'f, 'd) Nx.t;
+}
 
 (** {1:constructors Constructors} *)
 

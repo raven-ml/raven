@@ -150,3 +150,9 @@ val pp : Format.formatter -> ('x, 'f, 'd) t -> unit
 val check : ?unless:'d Nx.bool_t -> string -> ('x, 'f, 'd) t -> ('x, 'f, 'd) t
 
 val valid : ('x, 'f, 'd) t -> 'd Nx.bool_t
+
+(** {1:holds The caller's values} *)
+
+val ended : ('x, 'f, 'd) t -> int
+(** [ended d] is the number of the tensors of its caller that [d] holds, those
+    its constructor and combinators took and its bijectors', that have ended. *)

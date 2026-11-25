@@ -1,0 +1,11 @@
+; norn.top outside a notebook's runner: the toplevel has no
+; #install_observer, and norn.top installs nothing.
+
+(test
+ (name test_top)
+ (package norn)
+ (modes byte_complete)
+ (link_flags (:standard -linkall))
+ (libraries compiler-libs.toplevel norn norn.top nx windtrap)
+ (action
+  (run %{dep:test_top.bc.exe})))

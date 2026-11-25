@@ -2701,7 +2701,11 @@ let of_io d r ~access n =
   end;
   m
 
-let set_device_budget (d, n) = d.budget <- n
+let set_device_budget (d, n) =
+  if d.budget <> n then begin
+    d.budget <- n;
+    d.budgets <- d.budgets + 1
+  end
 
 let set_budget d n =
   Dev.check_held "set_budget";

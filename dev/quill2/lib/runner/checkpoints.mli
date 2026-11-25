@@ -21,7 +21,13 @@
     checkpoint before the cell that bound it, and so does a weak type variable
     of that cell's that a later cell fixed; the reads are then those of the
     cells below that point, and it repeats. A restore never undoes the types a
-    phrase that ran fixed. *)
+    phrase that ran fixed.
+
+    Values change only while a cell runs. A thread that a cell started and that
+    runs on after it can write them between cells, after the walk that a
+    checkpoint or a restore takes: {!restore} does not detect such a thread, and
+    a session with one need not equal a fresh run. Another domain that runs is
+    detected ({!Walk.alone}). *)
 
 type t
 (** The type for a runner's cells and checkpoints. *)
@@ -44,7 +50,7 @@ val restore : t -> cell:int -> cells:string list -> Quill_protocol.reply
 (** [restore t ~cell ~cells] goes back for a change at cell [cell], the
     notebook's cells being now [cells], and discards the later checkpoints. It
     is [Restored] with the checkpoint it went back to, or [Replace], with [t]
-    unchanged, when a domain was spawned ({!Walk.alone}), when the checkpoint it
+    unchanged, when another domain runs ({!Walk.alone}), when the checkpoint it
     needs was forgotten, or when state without an inverse changed since that
     checkpoint was taken. *)
 

@@ -33,12 +33,23 @@ type ('f, 'd) tails = {
   above : bool;
 }
 
+(* A tensor of the caller's that a distribution holds: its name, dtype and shape
+   for [describe], and the value, which a donation can end. *)
+type 'd param = {
+  name : string;
+  dt : string;
+  dims : int array;
+  x : 'd Nx.packed;
+}
+
 (* A distribution is its family's operations as closures, with its domain checks
    and whether they have run ([checked]). [descr] names it in [pp] and in
-   errors. *)
+   errors. [holds] are the caller's tensors the closures hold: its parameters,
+   its combinators' and its bijectors'. *)
 type ('x, 'f, 'd) t = {
   family : string;
   descr : string;
+  holds : 'd param list;
   dtype : (float, 'f) Nx.dtype;
   shape : int array;
   checks : 'd check list;
@@ -126,11 +137,12 @@ let describe family params =
   Printf.sprintf "%s(%s)" family
     (String.concat ", "
        (List.map
-          (fun (name, dt, s) ->
-            Printf.sprintf "%s: %s [%s]" name dt (shape_string s))
+          (fun p ->
+            Printf.sprintf "%s: %s [%s]" p.name p.dt (shape_string p.dims))
           params))
 
-let param name x = (name, Nx.Dtype.name (Nx.dtype x), Nx.shape x)
+let param name x =
+  { name; dt = Nx.Dtype.name (Nx.dtype x); dims = Nx.shape x; x = Nx.P x }
 
 (* Domains *)
 
@@ -889,6 +901,7 @@ let continuous ~family ~params ~shape ~checks ~support ~factors ~draw ~coords
   {
     family;
     descr = describe family params;
+    holds = params;
     dtype;
     shape;
     checks;
@@ -1671,6 +1684,7 @@ let discrete ~family ~kind ~params ~shape ~checks ~support ~bounds ~factors
   {
     family;
     descr = describe family params;
+    holds = params;
     dtype;
     shape;
     checks;
@@ -1932,6 +1946,7 @@ let transform b d =
     d with
     family = "transform";
     descr = Format.asprintf "transform %a %s" Bij.pp b d.descr;
+    holds = List.map (param "bijector") (Bij.holds b) @ d.holds;
     shape;
     support = (fun () -> Bij.image b (d.support ()) shape);
     factors;
@@ -2160,9 +2175,8 @@ let truncated ?low ?high d =
     d with
     family;
     descr = Printf.sprintf "%s %s" (describe family bound_params) d.descr;
-    shape =
-      broadcast family
-        (d.shape :: List.map (fun (_, _, s) -> s) bound_params);
+    holds = bound_params @ d.holds;
+    shape = broadcast family (d.shape :: List.map (fun p -> p.dims) bound_params);
     checks = d.checks @ bound_checks @ [ mass ];
     support = (fun () -> Bij.image coords Support.Real [||]);
     bounds = coord_bounds d.at d.dtype coords;
@@ -2260,6 +2274,7 @@ let mixture ~logits d =
       Printf.sprintf "mixture(logits: %s [%d], %s)"
         (Nx.Dtype.name (Nx.dtype logits))
         k d.descr;
+    holds = param "logits" logits :: d.holds;
     shape = rest;
     checks =
       d.checks
@@ -2434,6 +2449,7 @@ let hmm ~initial ~transition n d =
         k
         (Nx.Dtype.name (Nx.dtype transition))
         k k n d.descr;
+    holds = param "initial" initial :: param "transition" transition :: d.holds;
     shape = Array.append [| n |] rest;
     checks =
       d.checks
@@ -2496,6 +2512,12 @@ let membership d x =
   | None ->
       invalid_argf "Norn.Dist.membership: %s is not a mixture or an hmm"
         d.family
+
+let ended d =
+  List.fold_left
+    (fun n { x = Nx.P x; _ } ->
+      if Option.is_some (Nx.Prim.dead x) then n + 1 else n)
+    0 d.holds
 
 let family d = d.family
 let kind d = d.kind

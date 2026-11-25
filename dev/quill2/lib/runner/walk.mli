@@ -18,13 +18,14 @@
     [==] between them, which the manual leaves to the implementation, can differ
     from a fresh run's.
 
-    The walk follows a value's type. At an abstract type that has an
-    {{!observers}observer}, it calls the observer instead of reading the value;
-    below an abstract type without one, and inside closures, where values carry
-    no type, it reads the representation. What the representation does not show
-    (weak arrays, ephemerons, continuations, custom blocks other than bigarrays,
-    boxed integers and the standard channels) makes a fingerprint {e opaque}:
-    always changed. *)
+    The walk follows a value's type, and reads a private abbreviation as the
+    type it abbreviates. At an abstract type that has an {{!observers}observer},
+    it calls the observer instead of reading the value; below an abstract type
+    without one, and inside closures, where values carry no type, it reads the
+    representation. What the representation does not show (weak arrays,
+    ephemerons, continuations, custom blocks other than bigarrays, boxed
+    integers and the standard channels) makes a fingerprint {e opaque}: always
+    changed. *)
 
 (** {1:observers Observers} *)
 
@@ -79,13 +80,13 @@ val fingerprints : (Obj.t option * shape) array -> fingerprint array
 
     The walk first empties the minor heap, then runs without allocating on the
     OCaml heap or running OCaml code; the observers run after it. No other
-    thread may run OCaml code meanwhile. Once a domain other than the first was
-    spawned, the walk does not run and every fingerprint is opaque (see
-    {!alone}). *)
+    thread may run OCaml code meanwhile. While another domain runs, the walk
+    does not run and every fingerprint is opaque (see {!alone}). *)
 
 val alone : unit -> bool
-(** [alone ()] is [true] while no domain but the first was ever spawned. Another
-    domain could run OCaml code during the walk and move a block it reads. *)
+(** [alone ()] is [true] when no domain but the calling one runs: every other
+    domain spawned has terminated, as {!Domain.join} waits for. Another domain
+    could run OCaml code during the walk and move a block it reads. *)
 
 val unchanged : was:fingerprint -> fingerprint -> bool
 (** [unchanged ~was now] is [true] when the value whose fingerprint was [was] is

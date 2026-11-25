@@ -158,6 +158,8 @@ type device = {
       (** The counters its driver measures around a timed launch, with how
           many values each has ({!Rig_edge.type-facts}). *)
   mutable budget : int; [@atomic]  (** {!Rig.budget}. *)
+  mutable budgets : int; [@atomic]
+      (** The times [budget] changed, each under its lock. *)
   mutable closing : int; [@atomic]
       (** The closes of this machine's host under way: each adds one under
           the table's lock and takes it back with one atomic step. *)

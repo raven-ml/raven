@@ -105,6 +105,8 @@ let word = Memory.word
 exception Lost = Dev.Lost
 
 let lost = Dev.lost
+let changes d = d.budgets + if Dev.is_lost d then 1 else 0
+
 let close d =
   Dev.check_close d;
   Profile.read_closing d;

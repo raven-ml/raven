@@ -196,6 +196,17 @@ module Bij : sig
 
   val pp : Format.formatter -> ('f, 'd) t -> unit
   (** [pp ppf b] formats [b]'s name, such as [exp] or [compose(exp, affine)]. *)
+
+  (**/**)
+
+  (** For [norn.top]'s observer. *)
+
+  val ended : ('f, 'd) t -> int
+  (** [ended b] is the number of the values [b] holds of its caller, the tensors
+      its constructor took and its parts', that have ended ({!Nx.Prim.dead}),
+      each counted once per place it holds it. *)
+
+  (**/**)
 end
 
 module Stats : sig
@@ -1140,6 +1151,17 @@ module Dist : sig
       domain, a scalar over all of [d]'s parameters: under {!Rune.val-vmap}, one
       per lane. NaN is in no domain. It reads the checks {!check} runs, raises
       nothing and ignores whether [d] was checked. *)
+
+  (**/**)
+
+  (** For [norn.top]'s observer. *)
+
+  val ended : ('x, 'f, 'd) t -> int
+  (** [ended d] is the number of the values [d] holds of its caller, the tensors
+      its constructor and its combinators took and its bijectors', that have
+      ended ({!Nx.Prim.dead}), each counted once per place it holds it. *)
+
+  (**/**)
 end
 
 module Gaussian : sig
@@ -1163,9 +1185,16 @@ module Gaussian : sig
       [z] to the Gaussian. A kernel moving with unit metric on
       [fun z -> lp (color z) + log |det|] moves with covariance [Σ] on [lp]. *)
 
-  type ('u, 'f, 'd) t
+  type ('u, 'f, 'd) t = private {
+    mean : 'u;  (** The mean [m]. *)
+    scale : 'u;  (** The scale [S]. *)
+    directions : 'u;
+        (** The directions [u_j], each tensor with a leading axis of [k]. *)
+    variances : (float, 'f, 'd) Nx.t;  (** The variances [v_j], shape [[k]]. *)
+  }
   (** The type for Gaussians over ['u] whose log densities have element type
-      ['f]. *)
+      ['f]. Gaussians stacked on the chain axis have it before each of these
+      axes. *)
 
   (** {1:constructors Constructors} *)
 

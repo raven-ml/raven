@@ -44,6 +44,15 @@ val shape : ('f, 'd) t -> int array -> int array
 
 val pp : Format.formatter -> ('f, 'd) t -> unit
 
+(** {1:holds The caller's values} *)
+
+val holds : ('f, 'd) t -> (float, 'f, 'd) Nx.t list
+(** [holds b] are the tensors of its caller that [b] holds: those its
+    constructor took, and its parts'. *)
+
+val ended : ('f, 'd) t -> int
+(** [ended b] is the number of [holds b] that have ended. *)
+
 (** {1:images Images} *)
 
 val image : ('f, 'd) t -> Support.t -> int array -> Support.t

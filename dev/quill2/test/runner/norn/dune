@@ -1,0 +1,45 @@
+; A runner laid out as quill builds the runner of a notebook that declares
+; norn: it links norn, and norn.top, nx.top and rig.top install their
+; observers.
+
+(executable
+ (name env)
+ (modules env)
+ (modes byte)
+ (link_flags (:standard -linkall))
+ (libraries quill2 norn))
+
+(library
+ (name quill_test_norn_libs)
+ (modules quill_test_norn_libs)
+ (libraries quill2 norn nx.top norn.top))
+
+(executable
+ (name full)
+ (modules full)
+ (modes byte)
+ (link_flags (:standard -linkall))
+ (libraries quill_runner quill_test_norn_libs))
+
+(rule
+ (with-stdout-to
+  embedded.ml
+  (run
+   %{exe:../../../bin/interfaces/interfaces.bc.exe}
+   %{dep:env.bc}
+   %{cmo:quill_test_norn_libs}
+   %{workspace_root}
+   %{dep:full.bc}
+   %{dep:../../../bin/runner/own.bc})))
+
+(library
+ (name quill_test_norn_setup)
+ (modules quill_test_norn_setup embedded)
+ (libraries quill_runner))
+
+(executable
+ (name runner)
+ (modules runner)
+ (modes byte_complete)
+ (link_flags (:standard -linkall))
+ (libraries quill_runner quill_test_norn_setup quill_test_norn_libs))

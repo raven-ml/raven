@@ -2870,6 +2870,11 @@ end
 
 (**/**)
 
+val changes : t -> int
+(** [changes d] is the number of times [d]'s budget changed, plus one once [d]
+    is lost: it never decreases, and grows each time {!budget}[ d] or
+    {!lost}[ d] changes. [nx.top] sums it over a set's devices. *)
+
 (** The times of a run's steps, which [Rig_program.time] reads. *)
 module Timer : sig
   type t

@@ -55,6 +55,12 @@
     value reaching unreadable state, such as C memory or a weak array, counts as
     changed at every restore: slower, never wrong.
 
+    The state equals a fresh run's when only cells change it. A thread a cell
+    started that runs on after the cell can write values between cells, which a
+    restore may not see: the runner does not detect such threads. While a domain
+    a cell spawned runs, the runner cannot read values, and each change starts a
+    fresh runner.
+
     Code that runs work in the background gives a {e wait}, a function
     [unit -> unit] that returns once that work is done and raises its failures,
     each at one call. Every cell ends by calling each wait until it returns, so

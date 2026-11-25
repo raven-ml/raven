@@ -113,8 +113,10 @@ let rec shape_of env ~inside visiting ty =
   | Skip when inside -> Repr
   | shape -> shape
 
+(* A private abbreviation is expanded too: its values are those of the type it
+   abbreviates, as [Nx.Rng.key] is an array. *)
 and type_shape env ~inside visiting ty =
-  match get_desc (Ctype.expand_head env ty) with
+  match get_desc (Ctype.expand_head_opt env ty) with
   | Tpoly (ty, []) -> type_shape env ~inside visiting ty
   | Ttuple tys ->
       let fields =
@@ -201,66 +203,64 @@ external walk :
 
 let channels = [| Obj.repr stdin; Obj.repr stdout; Obj.repr stderr |]
 
-(* Another domain may run OCaml code during the walk, and a block it allocated
-   may move under it. *)
-let spawned = ref false
-let () = Domain.before_first_spawn (fun () -> spawned := true)
-let alone () = not !spawned
+(* The walk reads the heap while no other domain runs, which it checks once the
+   minor heap is empty: such a domain could run OCaml code and move a block
+   under it. A joined domain no longer counts: [Domain.join] returns once the
+   runtime has counted the domain's end. *)
+let alone () = Domain.count () = 1
 
 let fingerprints roots =
-  if !spawned then Array.map (fun _ -> { reading = Opaque; names = [] }) roots
-  else
-    let n = Array.length roots in
-    (* Filled after creation, so that a float root never makes a float array. *)
-    let values = Array.make n (Obj.repr 0) in
-    let shapes = Array.make n Skip in
-    Array.iteri
-      (fun i (v, shape) ->
-        Option.iter
-          (fun v ->
-            values.(i) <- v;
-            shapes.(i) <- shape)
-          v)
-      roots;
-    let ints, observed, named = walk values shapes channels in
-    let seen = Array.make n [] in
-    let given = Array.make n [] in
-    let failed = Array.make n false in
-    for k = (Array.length observed / 3) - 1 downto 0 do
-      let root : int = Obj.obj observed.(3 * k) in
-      let i : int = Obj.obj observed.((3 * k) + 1) in
-      let v = observed.((3 * k) + 2) in
-      given.(root) <- v :: given.(root);
-      match (snd !observers.(i)) v with
-      | x -> seen.(root) <- x :: seen.(root)
-      | exception _ -> failed.(root) <- true
-    done;
-    let names = Array.make n [] in
-    for k = (Array.length named / 2) - 1 downto 0 do
-      let root = named.(2 * k) in
-      names.(root) <- named.((2 * k) + 1) :: names.(root)
-    done;
-    let kept vs =
-      let w = Weak.create (List.length vs) in
-      List.iteri (fun j v -> Weak.set w j (Some v)) vs;
-      w
-    in
-    Array.mapi
-      (fun i (v, _) ->
-        let reading =
-          if Option.is_none v then Gone
-          else if ints.((3 * i) + 2) <> 0 || failed.(i) then Opaque
-          else
-            Hash
-              {
-                h1 = ints.(3 * i);
-                h2 = ints.((3 * i) + 1);
-                observed = seen.(i);
-                kept = kept given.(i);
-              }
-        in
-        { reading; names = names.(i) })
-      roots
+  let n = Array.length roots in
+  (* Filled after creation, so that a float root never makes a float array. *)
+  let values = Array.make n (Obj.repr 0) in
+  let shapes = Array.make n Skip in
+  Array.iteri
+    (fun i (v, shape) ->
+      Option.iter
+        (fun v ->
+          values.(i) <- v;
+          shapes.(i) <- shape)
+        v)
+    roots;
+  let ints, observed, named = walk values shapes channels in
+  let seen = Array.make n [] in
+  let given = Array.make n [] in
+  let failed = Array.make n false in
+  for k = (Array.length observed / 3) - 1 downto 0 do
+    let root : int = Obj.obj observed.(3 * k) in
+    let i : int = Obj.obj observed.((3 * k) + 1) in
+    let v = observed.((3 * k) + 2) in
+    given.(root) <- v :: given.(root);
+    match (snd !observers.(i)) v with
+    | x -> seen.(root) <- x :: seen.(root)
+    | exception _ -> failed.(root) <- true
+  done;
+  let names = Array.make n [] in
+  for k = (Array.length named / 2) - 1 downto 0 do
+    let root = named.(2 * k) in
+    names.(root) <- named.((2 * k) + 1) :: names.(root)
+  done;
+  let kept vs =
+    let w = Weak.create (List.length vs) in
+    List.iteri (fun j v -> Weak.set w j (Some v)) vs;
+    w
+  in
+  Array.mapi
+    (fun i (v, _) ->
+      let reading =
+        if Option.is_none v then Gone
+        else if ints.((3 * i) + 2) <> 0 || failed.(i) then Opaque
+        else
+          Hash
+            {
+              h1 = ints.(3 * i);
+              h2 = ints.((3 * i) + 1);
+              observed = seen.(i);
+              kept = kept given.(i);
+            }
+      in
+      { reading; names = names.(i) })
+    roots
 
 let opaque f = match f.reading with Opaque -> true | Gone | Hash _ -> false
 let names f = f.names

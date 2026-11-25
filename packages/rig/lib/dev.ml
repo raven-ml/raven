@@ -217,6 +217,7 @@ let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
     capability;
     counters;
     budget;
+    budgets = 0;
     closing = 0;
     locals = [];
     live;

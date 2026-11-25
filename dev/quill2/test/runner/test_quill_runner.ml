@@ -14,6 +14,7 @@ module P = Quill_protocol
    links it before the runner. *)
 let box = "support/runner.bc.exe"
 let nx = "../../bin/runner/runner.bc.exe"
+let norn = "norn/runner.bc.exe"
 let near = "near/runner.bc.exe"
 let near_late = "near/late.bc.exe"
 
@@ -1130,11 +1131,19 @@ let points =
       ]
       (Edit (2, "let () = ()"))
       "replace: domain-local state that notebook code made changed";
-    point "a spawned domain replaces the runner"
-      [ "let d = Domain.spawn (fun () -> 1)"; "let v = Domain.join d" ]
-      (Edit (2, "let v = 0"))
-      "replace: a domain was spawned, so the runner cannot read the notebook's \
-       state";
+    point "a domain joined in its cell keeps the checkpoint"
+      [ "let v = Domain.join (Domain.spawn (fun () -> 1))"; "let w = v + 1" ]
+      (Edit (2, "let w = v + 2"))
+      "kept 1";
+    point "a domain still running replaces the runner"
+      [
+        "let m = Mutex.create ()\nlet () = Mutex.lock m";
+        "let d = Domain.spawn (fun () -> Mutex.lock m)";
+        "let n = 1";
+      ]
+      (Edit (3, "let n = 2"))
+      "replace: another domain is running, so the runner cannot read the \
+       notebook's state";
   ]
 
 let restore_points =
@@ -2009,6 +2018,14 @@ let nx_points =
         ]
         (Edit (3, "let s = Nx.mul M.t M.t"))
         "kept 2";
+      point "keys, arrays under a private type, are observed as arrays"
+        [
+          "#require \"nx\"";
+          "let keys = Nx.Rng.split (Nx.Rng.key 0)";
+          "let w = Nx.Rng.to_tensor keys.(0)";
+        ]
+        (Edit (3, "let w = Nx.Rng.to_tensor keys.(1)"))
+        "kept 2";
     ]
     (fun p ->
       match fresh_after ~exe:nx p.notebook [ p.step ] with
@@ -2673,6 +2690,29 @@ let random_notebooks =
         (any (function P.Replace _ -> true | _ -> false));
       classify "forgot" (any (function P.Forgot -> true | _ -> false)))
 
+(* A Gaussian holds the structure its caller gave, which may hold a mutable
+   place: a write there changes the Gaussian. *)
+let norn_points =
+  test "a write into a Gaussian's mean moves the restore point" @@ fun () ->
+  let notebook =
+    [
+      "#require \"norn\"";
+      "let u : (Nx.host Nx.float64_t ref, Nx.host) Nx.Ptree.t =\n\
+      \  Nx.Ptree.v (fun c r -> ref (Nx.Ptree.Walk.tensor c !r))";
+      "let g =\n\
+      \  Norn.Gaussian.diagonal u Nx.float64\n\
+      \    ~mean:(ref (Nx.zeros Nx.float64 [| 2 |]))\n\
+      \    ~scale:(ref (Nx.ones Nx.float64 [| 2 |]))";
+      "let m = !(Norn.Gaussian.mean u g)";
+      "let () = Norn.Gaussian.mean u g := Nx.ones Nx.float64 [| 2 |]";
+    ]
+  in
+  let step = Edit (4, "let m = Nx.neg !(Norn.Gaussian.mean u g)") in
+  match fresh_after ~exe:norn notebook [ step ] with
+  | [ (_, [ Some reply ]) ] ->
+      equal string "kept 2, g of cell 3 changed by cell 5" (describe reply)
+  | _ -> failf "one change gives one reply"
+
 let () =
   Out_channel.with_open_text "data.txt" (fun oc ->
       output_string oc "one\ntwo\nthree\n");
@@ -2694,6 +2734,7 @@ let () =
          observed_by_cells;
          nx_points;
          nx_checks;
+         norn_points;
          input_values;
          declarations;
          declared_labels;

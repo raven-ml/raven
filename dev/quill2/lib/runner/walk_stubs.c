@@ -9,7 +9,10 @@
    one root after another, with one table of visited blocks for all of them.
    It first empties the minor heap, then allocates nothing on the OCaml heap
    and calls no OCaml code until the walk ends, so no block it holds moves or
-   dies. Its table and its stack are malloc'd.
+   dies. It walks only while no other domain runs, which it reads once the
+   minor heap is empty, holding the domain lock: no domain can start then but
+   from this one. Otherwise every root is opaque. Its table and its stack are
+   malloc'd.
 
    The hash is a pre-order encoding: an immediate is its word; a block met for
    the first time is its tag, its size and then its contents; a block met
@@ -47,6 +50,8 @@
    every later one are opaque. */
 
 #define CAML_NAME_SPACE
+/* For caml_domain_alone, which domain.h declares only to the runtime. */
+#define CAML_INTERNALS
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +59,7 @@
 #include <caml/alloc.h>
 #include <caml/bigarray.h>
 #include <caml/custom.h>
+#include <caml/domain.h>
 #include <caml/memory.h>
 #include <caml/minor_gc.h>
 #include <caml/mlvalues.h>
@@ -367,7 +373,8 @@ CAMLprim value quill_walk(value values, value shapes, value channels) {
   w.records.size = sizeof(record);
   w.names.size = 2 * sizeof(uint32_t);
   w.named = calloc(roots + 1, sizeof(uint32_t));
-  w.failed = out == NULL || w.named == NULL || !table_init(&w.seen, 1024);
+  w.failed = out == NULL || w.named == NULL || !table_init(&w.seen, 1024) ||
+             !caml_domain_alone();
 
   for (mlsize_t r = 0; r < roots && out != NULL; r++) {
     w.h = hash_seed;

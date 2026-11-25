@@ -1,0 +1,9 @@
+; Devices in a toplevel. Compiled against the toplevel's interfaces without
+; linking them: the toplevel that loads it has them.
+
+(library
+ (name rig_top)
+ (public_name rig.top)
+ (modules rig_top)
+ (libraries rig compiler-libs)
+ (modes byte))

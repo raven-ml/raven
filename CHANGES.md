@@ -85,6 +85,12 @@ All notable changes to this project will be documented in this file.
 
 ### Norn
 
+- New `norn.top`, whose `Norn_top.observe` and `Norn_top.observe_bij` count
+  the tensors a distribution or a bijector holds of its caller that have
+  ended. It installs them with `#install_observer` where the toplevel has it,
+  as a notebook's runner does, so a session holding a distribution restores.
+- `Gaussian.t` is a private record: `mean`, `scale`, `directions` and
+  `variances` read the representation the module's documentation states.
 - `Dist.cauchy`, `Dist.half_cauchy` and `Dist.student_t` give a finite
   derivative in `scale`, under `Rune.grad` and `Rune.jvp` alike, far in their
   tails at scales near the least normal float, as `1e-308`, where it was `inf`.
@@ -3919,6 +3925,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `nx.top` offers `Nx_top.observe_devices`, the state of a device set's
+  devices, and installs it as the observer of `Nx.Devices.t`; it links
+  `rig.top`, which observes `Rig.t`.
 - `nx.top` offers `Nx_top.observe`, whether an array has ended, and
   `Nx_top.wait`, which is `Nx.wait_checks`, and installs them with
   `#install_observer` and `#install_wait` where the toplevel has them, as a
@@ -6478,6 +6487,11 @@ its lock and from samples the dashboard saw arrive.
 
 ### Talon
 
+- New `talon.top`, whose `Talon_top.observe` and `observe_column` observe a
+  table and a column as never changing, since columns are immutable. It
+  installs them with `#install_observer` where the toplevel has it, as a
+  notebook's runner does, so a session holding a table or a column restores
+  after reads that count its nulls.
 - `Expr.median` and `Expr.quantile` interpolate as `Nx.quantile` does. Between
   an infinite and a finite value they give the infinity, where they gave NaN,
   and the median of `[-max_float; max_float]` is `0`, where it was `inf`.

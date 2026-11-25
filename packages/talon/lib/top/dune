@@ -1,0 +1,9 @@
+; Tables in a toplevel. Compiled against the toplevel's interfaces without
+; linking them: the toplevel that loads it has them.
+
+(library
+ (name talon_top)
+ (public_name talon.top)
+ (modules talon_top)
+ (libraries talon compiler-libs)
+ (modes byte))

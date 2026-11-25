@@ -37,9 +37,16 @@ let install_if_present directive m f =
   | _ -> ()
 
 let observe x = match Nx.Prim.dead x with None -> 0 | Some _ -> 1
+
+(* A set's devices are fixed at its mint: its state is theirs. Each device's
+   count of changes only grows, so their sum grows whenever one changes. *)
+let observe_devices s =
+  List.fold_left (fun n d -> n + Rig.changes d) 0 (Nx.Devices.to_list s)
+
 let wait = Nx.wait_checks
 
 let () =
   install_printer "Nx" "pp";
   install_if_present "install_observer" "Nx_top" "observe";
+  install_if_present "install_observer" "Nx_top" "observe_devices";
   install_if_present "install_wait" "Nx_top" "wait"

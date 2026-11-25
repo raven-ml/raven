@@ -1,0 +1,9 @@
+; Distributions and bijectors in a toplevel. Compiled against the toplevel's
+; interfaces without linking them: the toplevel that loads it has them.
+
+(library
+ (name norn_top)
+ (public_name norn.top)
+ (modules norn_top)
+ (libraries norn compiler-libs)
+ (modes byte))

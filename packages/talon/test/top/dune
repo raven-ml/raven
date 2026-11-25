@@ -1,0 +1,11 @@
+; talon.top outside a notebook's runner: the toplevel has no
+; #install_observer, and talon.top installs nothing.
+
+(test
+ (name test_top)
+ (package talon)
+ (modes byte_complete)
+ (link_flags (:standard -linkall))
+ (libraries compiler-libs.toplevel talon talon.top nx windtrap)
+ (action
+  (run %{dep:test_top.bc.exe})))
