@@ -326,7 +326,7 @@ let wpr2 c =
 let started hold (c : Chip.t) =
   if Chip.booted c then Driver.renew hold else Ok ()
 
-let device ~word ~on g ~gsp ~hold ~tables (c : Chip.t) =
+let device ~wrap ~word ~on g ~gsp ~hold ~tables (c : Chip.t) =
   let* () =
     match c.family with
     | Blackwell ->
@@ -365,47 +365,49 @@ let device ~word ~on g ~gsp ~hold ~tables (c : Chip.t) =
   let flush = Option.bind page host in
   match
     Rig_nv.make ~word
-      {
-        key = on.key;
-        index = g.index;
-        rm;
-        device;
-        subdevice;
-        vaspace;
-        gpu;
-        budget = protect g (fun () -> (Memory.capacity g.memory).total);
-        available =
-          (fun () -> protect g (fun () -> (Memory.capacity g.memory).free));
-        granules = Memory.granules;
-        cache_bytes;
-        doorbell = Window.address c.regs + doorbell_at;
-        clock = Registers (Window.address c.regs);
-        flush;
-        (* [start] maps the memory BAR uncached. *)
-        combines = false;
-        alloc = alloc g;
-        (* A GPU taken physically would keep writing the process's pages after
-           its death: it maps no host memory. *)
-        map_host =
-          (match Function.addressing g.fn with
-          | Machine.Physical -> None
-          | Iommu -> Some (map_host g));
-        reaches = reaches on ~index:g.index;
-        map_peer = map_peer g;
-        free = free g;
-        bus = Some (Function.bus g.fn);
-        dma = dma g;
-        register = (fun _ -> Ok ());
-        unregister = (fun _ -> Ok ());
-        check = check g gsp;
-        hang_ms = Some Driver.hang_ms;
-        (* The hold's stop, which runs the hold's release after the
-           function's. A stop that raised before the releases returned leaves
-           them to the hold, which the next open, reset or change of any of
-           the driver's functions, or the exit, ends, so that no open finds
-           it part-way. *)
-        stop = (fun () -> Driver.stop hold);
-      }
+      (wrap
+         ({
+            key = on.key;
+            index = g.index;
+            rm;
+            device;
+            subdevice;
+            vaspace;
+            gpu;
+            budget = protect g (fun () -> (Memory.capacity g.memory).total);
+            available =
+              (fun () -> protect g (fun () -> (Memory.capacity g.memory).free));
+            granules = Memory.granules;
+            cache_bytes;
+            doorbell = Window.address c.regs + doorbell_at;
+            clock = Registers (Window.address c.regs);
+            flush;
+            (* [start] maps the memory BAR uncached. *)
+            combines = false;
+            alloc = alloc g;
+            (* A GPU taken physically would keep writing the process's pages
+               after its death: it maps no host memory. *)
+            map_host =
+              (match Function.addressing g.fn with
+              | Machine.Physical -> None
+              | Iommu -> Some (map_host g));
+            reaches = reaches on ~index:g.index;
+            map_peer = map_peer g;
+            free = free g;
+            bus = Some (Function.bus g.fn);
+            dma = dma g;
+            register = (fun _ -> Ok ());
+            unregister = (fun _ -> Ok ());
+            check = check g gsp;
+            hang_ms = Some Driver.hang_ms;
+            (* The hold's stop, which runs the hold's release after the
+               function's. A stop that raised before the releases returned
+               leaves them to the hold, which the next open, reset or change of
+               any of the driver's functions, or the exit, ends, so that no open
+               finds it part-way. *)
+            stop = (fun () -> Driver.stop hold);
+          }
+           : _ Rig_nv.path))
   with
   | Ok _ as d -> d
   | Error _ as e ->
@@ -452,7 +454,7 @@ let start h (c : Chip.t) (fw : Images.t) fwsec ~failed ~lock =
 (* The GPU's registers and doorbell are written from the process and from C: a
    machine whose windows the process does not map is refused before the first
    write. *)
-let boot ~word ~on ~firmware ~index h fn =
+let boot ~wrap ~word ~on ~firmware ~index h fn =
   let machine = Function.machine fn in
   let* c = Chip.of_function fn in
   let* () =
@@ -496,16 +498,16 @@ let boot ~word ~on ~firmware ~index h fn =
       names = Some { regions = Handles.empty; next = 1 };
     }
   in
-  match device ~word ~on g ~gsp ~hold:h ~tables c with
+  match device ~wrap ~word ~on g ~gsp ~hold:h ~tables c with
   | Ok d ->
       learn on index (Memory.reach g.memory);
       Ok d
   | Error why | (exception Rig_nv.Fault why) -> Error why
 
-let open_ ?(machine = Machine.this) ~word ~firmware i =
+let open_ ?(machine = Machine.this) ~wrap ~word ~firmware i =
   Rig_nv.Lock.guarded "Rig_nv_pci.gpu" @@ fun () ->
   let on = known machine in
-  Driver.open_ gpus machine i (boot ~word ~on ~firmware ~index:i)
+  Driver.open_ gpus machine i (boot ~wrap ~word ~on ~firmware ~index:i)
 
 (* Changes to the machine *)
 
@@ -528,15 +530,18 @@ let system_firmware = "/lib/firmware"
    it. *)
 let driver = (module Rig_nv : Rig_edge.Driver with type t = Rig_nv.t)
 
-let gpu ?machine ?(firmware = []) i : Rig_nv.t Rig_edge.opener =
+type mem = Memory.region
+
+let gpu_with ?machine ?(firmware = []) ~wrap i : Rig_nv.t Rig_edge.opener =
   let rig = Option.to_list (Firmware.directory ()) in
   let firmware = firmware @ rig @ [ system_firmware ] in
   {
     name = device_name i;
     driver;
-    make = (fun ~word -> open_ ?machine ~word ~firmware i);
+    make = (fun ~word -> open_ ?machine ~wrap ~word ~firmware i);
   }
 
+let gpu ?machine ?firmware i = gpu_with ?machine ?firmware ~wrap:Fun.id i
 let gsp_firmware = Images.gsp_image
 
 module Rpc = Rpc

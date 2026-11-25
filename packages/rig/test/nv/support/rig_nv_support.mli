@@ -26,6 +26,12 @@ val path : unit -> path option
 val opener : int -> Rig_nv.t Rig_edge.opener
 (** [opener i] opens GPU [i] on GPU [0]'s path. *)
 
+val opener_with :
+  wrap:(Rig_nv.gpu -> Rig_nv.rm -> Rig_nv.rm) -> int -> Rig_nv.t Rig_edge.opener
+(** [opener_with ~wrap i] is {!opener}[ i], whose device calls the RM
+    [wrap gpu rm] in place of the path's [rm], with [gpu] what the path read of
+    the GPU. *)
+
 val firmware : unit -> string list option
 (** [firmware ()] is the directories an open over PCI reads NVIDIA's firmware
     from, the variable [RIG_NV_PCI_FIRMWARE]'s, separated by [:], then rig's

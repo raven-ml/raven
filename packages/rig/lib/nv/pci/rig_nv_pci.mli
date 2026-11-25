@@ -281,6 +281,19 @@ val taken : unit -> int
    library's opens hold, for the suites that check that a stop gives back
    every range its open took. *)
 
+type mem
+(* The type for the memory of this library's paths. *)
+
+val gpu_with :
+  ?machine:Rig_pci.Machine.t ->
+  ?firmware:string list ->
+  wrap:(mem Rig_nv.path -> mem Rig_nv.path) ->
+  int ->
+  Rig_nv.t Rig_edge.opener
+(* [gpu_with ~machine ~firmware ~wrap i] is {!gpu}[ ~machine ~firmware i], whose
+   make hands {!Rig_nv.make} the path [wrap p] in place of the path [p] it made,
+   for the suites that watch a path's calls. *)
+
 (* Boot reports, for the suites that check, without a GPU, what an open
    loads to boot a GPU and whether it refuses the GPU for its chip, its VBIOS
    or its firmware, from what the open reads before the boot writes. Making

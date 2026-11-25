@@ -2696,43 +2696,85 @@ let stop_beside_running () =
   S.free_launches l;
   List.iter (N.free t.g) [ w; marked ]
 
-(* While another process's kernel holds the compute engine, a reset of the
-   compute channel of a device waiting on a word ends that channel's work, and
-   none of the kernel's. The reset is the one the stop sends: a group may leave
-   the engine between its preempt and its reset, and the reset then lands on a
-   channel that waits while another process holds the engine. *)
-let reset_beside_running () =
-  beside_kernel @@ fun () ->
+(* [with_resets f] is [f t reset] on a device [t] whose path's RM records the
+   compute channels [t] makes, each the parent of an object of the GPU's compute
+   class. [reset ()] resets each of them with the path's reset, the one the stop
+   sends, and fails the test if the RM refuses one. *)
+let with_resets f =
   let compute = ref [] in
-  let wrap (p : _ N.path) =
+  let wrap (gpu : N.gpu) (rm : N.rm) =
     let alloc ~parent cls q =
-      if cls = p.gpu.compute_class then compute := parent :: !compute;
-      p.rm.alloc ~parent cls q
+      if cls = gpu.compute_class then compute := parent :: !compute;
+      rm.alloc ~parent cls q
     in
-    { p with rm = { p.rm with alloc } }
+    { rm with alloc }
   in
-  let t = handed ~make:(Rig_nv_nvidia.gpu_with 0 ~wrap).make () in
+  let t = handed ~make:(S.opener_with ~wrap 0).make () in
   let rm, _, _ = N.rm t.g in
-  let l = S.launches t.g in
-  let w = alloc t.g Pinned 8 in
-  let marked = alloc t.g Pinned 8 in
   let reset ch =
-    match (require_some ~msg:"the path's reset" rm.reset) ch with
+    match rm.reset ch with
     | Ok () -> ()
     | Error (N.Lacking e | Timed_out e | Refused e) ->
         failf "the reset of channel 0x%x: %s" ch e
   in
+  f t (fun () -> List.iter reset !compute)
+
+(* A reset of the compute channel of a device waiting on a word ends that
+   channel's work: the wait met after the reset, the release queued behind it
+   never runs. *)
+let reset_waiting () =
+  with_resets @@ fun t reset ->
+  let l = S.launches t.g in
+  let w = alloc t.g Pinned 8 in
+  let marked = alloc t.g Pinned 8 in
   Fun.protect
     ~finally:(fun () -> S.stop_driver t.g)
     (fun () ->
       ignore (waiting t l ~w ~marked : int);
-      List.iter reset !compute;
+      reset ();
       H.set64 (host w) 1;
       still ~msg:"the reset channel's work" int 0
         (fun () -> H.get64 (host marked))
         ~ms:200);
   S.free_launches l;
   List.iter (N.free t.g) [ w; marked ]
+
+(* A reset of the compute channel of a device whose kernel runs ends the kernel:
+   the kernel's flag set after the reset, the release queued behind it never
+   runs. The GPU computes after. *)
+let reset_running () =
+  with_resets @@ fun t reset ->
+  let k = S.kernels t in
+  let l = S.launches t.g in
+  let flag = alloc t.g Pinned 8 in
+  let marked = alloc t.g Pinned 8 in
+  H.set64 (host flag) 0;
+  H.set64 (host marked) 0;
+  Fun.protect
+    ~finally:(fun () -> S.stop_driver t.g)
+    (fun () ->
+      releasing flag 1 (fun () ->
+          let spin =
+            S.launch l k "spin" ~blocks:1 [ address flag; 10 * second ]
+          in
+          let v = Rig.Point.value (S.submit t [| S.words spin |]) in
+          let queued = S.words (release l (address marked) 7) in
+          ignore (S.submit t [| queued |] : Rig.Point.t);
+          held_at t.g (v - 1) ~ms:20;
+          reset ());
+      still ~msg:"the work queued behind the kernel" int 0
+        (fun () -> H.get64 (host marked))
+        ~ms:200);
+  S.free_launches l;
+  List.iter (N.free t.g) [ flag; marked ];
+  launch ()
+
+(* While another process's kernel holds the compute engine, a reset of the
+   compute channel of a device waiting on a word ends that channel's work, and
+   none of the kernel's. The reset is the one the stop sends: a group may leave
+   the engine between its preempt and its reset, and the reset then lands on a
+   channel that waits while another process holds the engine. *)
+let reset_beside_running () = beside_kernel reset_waiting
 
 (* While a device's kernel holds the compute engine, another process's kernel is
    queued for it: the stop of the device leaves its word at the last value, and
@@ -2832,6 +2874,13 @@ let timeline =
         "stop of a device running short grids leaves the word at the last \
          value, and its queued work never runs (sampled)"
         (stop_grids ~blocks:short_grid ~grids:short_grids);
+      test
+        "a reset of a waiting device's compute channel ends its work (sampled)"
+        reset_waiting;
+      test
+        "a reset of a running device's compute channel ends its kernel, and \
+         the GPU computes after (sampled)"
+        reset_running;
       test
         "stop of a waiting device beside another process's running kernel ends \
          none of that kernel's work (sampled)"

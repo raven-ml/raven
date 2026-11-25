@@ -67,6 +67,12 @@ let opener i =
   | Some Pci -> Rig_nv_pci.gpu ~firmware:(given ()) i
   | Some Kernel | None -> Rig_nv_nvidia.gpu i
 
+let opener_with ~wrap i =
+  let rm (p : _ N.path) = { p with rm = wrap p.gpu p.rm } in
+  match path () with
+  | Some Pci -> Rig_nv_pci.gpu_with ~firmware:(given ()) ~wrap:rm i
+  | Some Kernel | None -> Rig_nv_nvidia.gpu_with ~wrap:rm i
+
 (* The GPU *)
 
 module D = N
