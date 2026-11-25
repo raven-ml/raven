@@ -1058,9 +1058,9 @@ let reads_as expected t =
     (fun (a : cell) (b : cell) -> { a with loc = b.loc } = b)
     expected (cells t)
 
-(* [prose t] is the HTML of [t]'s blocks other than its cells: what a reader
-   sees of them, locations and layout aside. *)
-let prose t =
+(* [prose_html t] is the HTML of [t]'s blocks other than its cells: what a
+   reader sees of them, locations and layout aside. *)
+let prose_html t =
   let keep = function Cell _ | Block.Blank_line _ -> false | _ -> true in
   let bs =
     match Doc.block t.doc with Block.Blocks (bs, _) -> bs | b -> [ b ]
@@ -1073,7 +1073,8 @@ let prose t =
    the blocks around it, and adding one can split them. *)
 let spliced t edit expected =
   match of_string ~file:t.file (splice t.text [ edit ]) with
-  | Ok t' when reads_as expected t' && String.equal (prose t) (prose t') ->
+  | Ok t'
+    when reads_as expected t' && String.equal (prose_html t) (prose_html t') ->
       Some t'
   | _ -> None
 
@@ -1145,11 +1146,27 @@ let with_cell_below (t : t) i =
       Error
         { loc = slot.cell.loc; message = "a cell below this one does not read" }
 
+(* [content_end t] is where the line of [t]'s last block ends, before the line
+   breaks and the stamp after it. *)
+let content_end (t : t) =
+  match t.stamp with
+  | Some s -> s.prev
+  | None ->
+      let n = ref (String.length t.text) in
+      while !n > 0 && is_line_break t.text.[!n - 1] do
+        decr n
+      done;
+      !n
+
 (* A cell above another goes at the start of its opening fence's line, a blank
-   line between them. A notebook without cells takes one at its end. *)
+   line between them. A notebook without cells takes one at its end, and one
+   with cells after its last block, a blank line between them. *)
 let with_cell_above (t : t) i =
   let first, bytes, loc =
     match t.slots with
+    | _ :: _ when i = List.length t.slots ->
+        let last = List.nth t.slots (i - 1) in
+        (content_end t, t.nl ^ t.nl ^ empty_fence t.nl, last.cell.loc)
     | [] when i = 0 ->
         let n = String.length t.text in
         let lead =
@@ -1193,7 +1210,9 @@ let with_cell_bytes (t : t) ~at s =
   match
     of_string ~file:t.file (splice t.text [ (~first:at, ~last:at, ~bytes:s) ])
   with
-  | Ok t' when one_more (cells t') && String.equal (prose t) (prose t') -> Ok t'
+  | Ok t'
+    when one_more (cells t') && String.equal (prose_html t) (prose_html t') ->
+      Ok t'
   | _ ->
       let loc =
         { file = t.file; first_line = 1; first = 0; last_line = 1; last = 0 }
@@ -1279,3 +1298,156 @@ let with_regions (t : t) rs =
   match of_string ~file:t.file text with
   | Ok t -> t
   | Error _ -> assert false
+
+(* Prose *)
+
+(* [bounds name t k] is the bytes \[[first];[last]\) of the prose block [k]:
+   from the end of the cell above, or the file's start, to the start of the
+   opening fence's line of the cell below, or else to the end of the text before
+   the stamp, or the file's end. *)
+let bounds name t k =
+  let n = List.length t.slots in
+  if k < 0 || k > n then
+    invalid_arg (Printf.sprintf "Quill_doc.%s: no block %d" name k);
+  let first = if k = 0 then 0 else (List.nth t.slots (k - 1)).last in
+  let last =
+    if k < n then
+      let s = List.nth t.slots k in
+      line_start t.text (s.code.code_first - String.length s.code.code_nl)
+    else
+      match t.stamp with
+      | Some s -> max first s.prev
+      | None -> String.length t.text
+  in
+  (first, last)
+
+let blank_span s first last =
+  let rec go i = i >= last || (is_blank s.[i] && go (i + 1)) in
+  go first
+
+(* [content s first last] is where the text of the bytes \[[first];[last]\) of
+   [s] starts and ends: the start of their first line that is not blank and the
+   end of their last, or [None] when every line is blank. *)
+let content s first last =
+  let rec lines i found =
+    if i >= last then found
+    else
+      let e = min last (line_end s i) in
+      let found = if blank_span s i e then found else (i, e) :: found in
+      match newline_at s e with
+      | Some nl -> lines (e + String.length nl) found
+      | None -> found
+  in
+  match lines first [] with
+  | [] -> None
+  | (_, last) :: _ as found -> Some (fst (List.hd (List.rev found)), last)
+
+(* [unix_lines s] is [s] with each line ending a newline. *)
+let unix_lines s =
+  let n = String.length s in
+  let b = Buffer.create n in
+  let rec go i =
+    if i < n then
+      match newline_at s i with
+      | Some nl ->
+          Buffer.add_char b '\n';
+          go (i + String.length nl)
+      | None ->
+          Buffer.add_char b s.[i];
+          go (i + 1)
+  in
+  go 0;
+  Buffer.contents b
+
+let block_text t k =
+  let first, last = bounds "prose" t k in
+  match content t.text first last with
+  | None -> ""
+  | Some (c, d) -> unix_lines (String.sub t.text c (d - c))
+
+let prose t = List.init (List.length t.slots + 1) (block_text t)
+
+(* [trim_blank_lines s] is [s] without the blank lines that start and end it. *)
+let trim_blank_lines s =
+  let blank l = String.for_all is_blank l in
+  let rec drop = function l :: ls when blank l -> drop ls | ls -> ls in
+  let lines = String.split_on_char '\n' s in
+  String.concat "\n" (List.rev (drop (List.rev (drop lines))))
+
+(* [line_of s p] is the line, from 1, that holds the byte [p] of [s]. *)
+let line_of s p =
+  let rec go i line =
+    if i >= p then line
+    else
+      match newline_at s i with
+      | Some nl -> go (i + String.length nl) (line + 1)
+      | None -> go (i + 1) line
+  in
+  go 0 1
+
+(* [blocks_html t] is the HTML of each prose block of [t], read with the link
+   definitions of the whole document. *)
+let blocks_html t =
+  let html group =
+    let block = Block.Blocks (List.rev group, Meta.none) in
+    Cmarkit_html.of_doc ~safe:false (Doc.make ~defs:(Doc.defs t.doc) block)
+  in
+  let rec go group acc = function
+    | [] -> List.rev (html group :: acc)
+    | Cell _ :: rest -> go [] (html group :: acc) rest
+    | Block.Blank_line _ :: rest -> go group acc rest
+    | b :: rest -> go (b :: group) acc rest
+  in
+  go [] []
+    (match Doc.block t.doc with Block.Blocks (bs, _) -> bs | b -> [ b ])
+
+(* [prose_edit t k text] is the edit that makes [text] the text of block [k]. A
+   text replaces the old one's lines. A block that was empty takes a blank line
+   from each cell beside it, and a block emptied keeps one between its cells. *)
+let prose_edit t k text =
+  let first, last = bounds "with_prose" t k in
+  let n = List.length t.slots in
+  let nl = t.nl in
+  let bytes = String.concat nl (String.split_on_char '\n' text) in
+  let above = if k > 0 then nl ^ nl else "" in
+  let below =
+    if k < n then nl ^ nl else if Option.is_some t.stamp then "" else nl
+  in
+  match content t.text first last with
+  | Some (c, d) when text <> "" -> (~first:c, ~last:d, ~bytes)
+  | Some _ when k = 0 -> (~first, ~last, ~bytes:"")
+  | Some _ -> (~first, ~last, ~bytes:below)
+  | None -> (~first, ~last, ~bytes:(above ^ bytes ^ below))
+
+let err_code_cell = "Text can't hold a code cell; add one with + Code"
+
+let with_prose t k s =
+  let first, _ = bounds "with_prose" t k in
+  let line = line_of t.text first + if k > 0 then 1 else 0 in
+  let loc =
+    { file = t.file; first_line = line; first = 0; last_line = line; last = 0 }
+  in
+  let error message = Error { loc; message } in
+  let text = trim_blank_lines s in
+  let written (c : cell) =
+    { c with loc; region = { outputs = []; error = None } }
+  in
+  let regions t = List.map (fun (c : cell) -> c.region) (cells t) in
+  let hex t = Option.map (fun (s : stamp) -> s.hex) t.stamp in
+  let others t = List.filteri (fun j _ -> j <> k) (blocks_html t) in
+  if String.contains s '\r' then
+    error "the text holds a carriage return, which Markdown reads as a newline"
+  else if String.equal text (block_text t k) then Ok t
+  else
+    match of_string ~file:t.file (splice t.text [ prose_edit t k text ]) with
+    | Error (e :: _) -> Error e
+    | Error [] -> error "the text does not read"
+    | Ok t' when List.map written (cells t) <> List.map written (cells t') ->
+        error err_code_cell
+    | Ok t' when regions t <> regions t' ->
+        error "the text reads as outputs of the cell above"
+    | Ok t' when hex t <> hex t' ->
+        error "the text holds a stamp, which runs write"
+    | Ok t' when others t <> others t' ->
+        error "the text changes how the text of another block reads"
+    | Ok t' -> Ok t'

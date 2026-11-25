@@ -172,6 +172,17 @@ let ready ~exe t =
           | Some (Mark _ | Input _ | Ran _ | Restored _ | Replace _ | Forgot) ->
               fail "answered before it was ready"))
 
+(* Without accept4, as on macOS, [Unix.accept] sets the accepted socket's
+   close-on-exec flag only once accept returned and the runtime lock is taken
+   again, and a process another thread starts in between inherits the socket. A
+   runner that inherits a page's socket keeps the page from ever reading the end
+   of its answer. [descriptors] keeps accepts and process starts apart.
+   [Unix.pipe] and [Unix.socket] set the flag without releasing the lock, so
+   they need no such care; holding [descriptors] while making them costs
+   nothing. *)
+let descriptors = Mutex.create ()
+let creating f = Mutex.protect descriptors f
+
 (* The capture is a file quill creates, so that it reads what a cell writes as
    the cell writes it. Its name is removed once the runner opened it. *)
 let spawn ~exe ~dir =
@@ -182,18 +193,26 @@ let spawn ~exe ~dir =
           try Sys.remove path with Sys_error _ -> ())
       @@ fun () ->
       let capture = Unix.openfile path [ O_RDWR; O_CLOEXEC ] 0 in
-      let request_out, request_in = Unix.pipe ~cloexec:true () in
-      let reply_out, reply_in = Unix.pipe ~cloexec:true () in
-      match
-        Unix.create_process_env exe
-          [| exe; Quill_protocol.child_argument; dir; path |]
-          (environment ()) request_out reply_in Unix.stderr
-      with
-      | exception Unix.Unix_error (e, _, _) ->
-          List.iter Unix.close
-            [ capture; request_out; request_in; reply_out; reply_in ];
+      let started =
+        creating @@ fun () ->
+        let request_out, request_in = Unix.pipe ~cloexec:true () in
+        let reply_out, reply_in = Unix.pipe ~cloexec:true () in
+        match
+          Unix.create_process_env exe
+            [| exe; Quill_protocol.child_argument; dir; path |]
+            (environment ()) request_out reply_in Unix.stderr
+        with
+        | exception Unix.Unix_error (e, _, _) ->
+            List.iter Unix.close
+              [ request_out; request_in; reply_out; reply_in ];
+            Error e
+        | pid -> Ok (pid, request_out, request_in, reply_out, reply_in)
+      in
+      match started with
+      | Error e ->
+          Unix.close capture;
           Error (Printf.sprintf "the runner %s: %s" exe (Unix.error_message e))
-      | pid ->
+      | Ok (pid, request_out, request_in, reply_out, reply_in) ->
           Unix.close request_out;
           Unix.close reply_in;
           ready ~exe

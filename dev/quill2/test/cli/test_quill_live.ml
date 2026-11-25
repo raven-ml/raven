@@ -183,10 +183,67 @@ let rec cut element start stop =
             ^ String.sub element b (String.length element - b))
             start stop)
 
+(* [cut_attr element start] is [element] without each attribute that starts with
+   [start], such as an error's [id]. *)
+let rec cut_attr element start =
+  match find_from element 0 start with
+  | None -> element
+  | Some a ->
+      let b = String.index_from element (a + String.length start) '"' + 1 in
+      cut_attr
+        (String.sub element 0 a
+        ^ String.sub element b (String.length element - b))
+        start
+
+(* [text_of html] is the text of [html], its tags removed and its character
+   references read. *)
+let text_of html =
+  let b = Buffer.create (String.length html) in
+  let rec go i =
+    if i < String.length html then
+      match html.[i] with
+      | '<' -> go (String.index_from html i '>' + 1)
+      | '&' ->
+          let j = String.index_from html i ';' in
+          Buffer.add_string b
+            (match String.sub html (i + 1) (j - i - 1) with
+            | "amp" -> "&"
+            | "lt" -> "<"
+            | "gt" -> ">"
+            | "quot" -> "\""
+            | e -> failf "unexpected &%s;" e);
+          go (j + 1)
+      | c ->
+          Buffer.add_char b c;
+          go (i + 1)
+  in
+  go 0;
+  Buffer.contents b
+
+(* [plain_code element] is [element] with its code highlighted as a static page
+   does, without the underline of its error. *)
+let plain_code element =
+  let open_code = "<pre class=\"code\"" and close = "</code></pre>" in
+  match find_from element 0 open_code with
+  | None -> element
+  | Some a ->
+      let b = Option.get (find_from element a close) in
+      let start = String.index_from element a '>' + 1 in
+      let code = String.sub element start (b - start) in
+      let source = text_of code in
+      String.sub element 0 a
+      ^ "<pre class=\"code\"><code class=\"language-ocaml\">"
+      ^ Quill_html.highlight source
+      ^ String.sub element b (String.length element - b)
+
 (* [outputs element] is [element] as a run's page shows it: without the controls
-   of inputs, the time its run took and the cell's actions, which a live page
-   shows and a run never stores, and with its code a tab stop. *)
+   of inputs, the time its run took, the cell's actions and the links to its
+   error, which a live page shows and a run never stores, and with its code a
+   tab stop. *)
 let outputs element =
+  let element = plain_code element in
+  let element = cut_attr element " aria-describedby=\"" in
+  let element = cut_attr element " id=\"error-" in
   let element = cut element "<div class=\"input\"" "</div>\n" in
   let element = cut element "<span class=\"tools\">" "</button></span>" in
   let element = cut element "<span class=\"time\">" "</span>" in
@@ -232,6 +289,11 @@ let page l =
 
 let settle l = Quill_cli.settle l.live
 let nb l = Filename.concat l.dir "nb.md"
+
+let parse_nb l =
+  match Quill_doc.of_string ~file:(nb l) (read (nb l)) with
+  | Ok t -> t
+  | Error _ -> failf "%S does not read" (read (nb l))
 
 (* The digest the page holds of the bytes it was shown. *)
 let hex s = Digest.BLAKE128.to_hex (Digest.BLAKE128.string s)
@@ -709,6 +771,50 @@ let ran l =
   ignore (event e : string * string);
   let _, status = event e in
   not (String.ends_with ~suffix:"Nothing has run." status)
+
+(* Descriptors. [inherited ()] is the descriptors above 2 that a process started
+   now holds, as a shell that looks for each of the caller's says. *)
+let inherited () =
+  let top =
+    Sys.readdir "/dev/fd" |> Array.to_list
+    |> List.filter_map int_of_string_opt
+    |> List.fold_left max 2
+  in
+  let script =
+    Printf.sprintf
+      "n=3; while [ $n -le %d ]; do [ -e /dev/fd/$n ] && echo $n; n=$((n + \
+       1)); done"
+      top
+  in
+  let ic = Unix.open_process_args_in "/bin/sh" [| "/bin/sh"; "-c"; script |] in
+  let out = In_channel.input_all ic in
+  match Unix.close_process_in ic with
+  | WEXITED 0 ->
+      List.filter_map int_of_string_opt (String.split_on_char '\n' out)
+  | _ -> failf "the shell that looks for descriptors failed: %s" out
+
+(* [leaked f] is the descriptors that a process started by the [probe] [f] calls
+   holds, and one started before [f] did not. *)
+let leaked f =
+  if Sys.win32 then skip ~reason:"no /dev/fd" ();
+  let before = inherited () in
+  f (fun () -> List.filter (fun n -> not (List.mem n before)) (inherited ()))
+
+(* A page's connection, its stream of events, and the server's own socket and
+   pipes stay out of a process started while they are open. *)
+let descriptors =
+  test "A page's descriptors stay out of the processes started meanwhile"
+  @@ fun () ->
+  let found =
+    leaked @@ fun probe ->
+    with_live (notebook [ "let x = 1" ]) @@ fun l ->
+    let e = events l in
+    Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+    opened e;
+    ignore (until e (fun (n, _) -> n = "status"));
+    probe ()
+  in
+  equal (list int) [] found
 
 let stream_start =
   test "The stream starts with the digest, the page and the status" @@ fun () ->
@@ -1495,8 +1601,8 @@ let blocked =
   | [ a; _; b ] ->
       equal ~msg:"the first cell is marked" bool false (marked a);
       contains ~sub:"data-mark=\"blocked\"" b;
-      contains
-        ~sub:"<strong>Blocked</strong> <span class=\"why\">by cell 2</span>" b
+      contains ~sub:"<span class=\"why\" id=\"why-2\">Blocked by cell 2</span>"
+        b
   | cs -> failf "the page has %d cells" (List.length cs)
 
 let prose_above =
@@ -1777,6 +1883,29 @@ let step l sh op =
       sh
     end
 
+(* An add above the cell past the last follows the notebook's last block, a
+   blank line between them, before the line breaks and the stamp after it. *)
+let added_last =
+  let empty = "```ocaml {.run}\n```" in
+  let x = "# T\n\n```ocaml {.run}\nlet x = 1\n```\n" in
+  let stamp = "<!-- quill " ^ String.make 32 '0' ^ " -->\n" in
+  cases "An add past the last cell ends the notebook" ~id:fst
+    [
+      ("after text", (x ^ "\nEnd.\n", x ^ "\nEnd.\n\n" ^ empty ^ "\n"));
+      ( "after text without a final newline",
+        (x ^ "\nEnd.", x ^ "\nEnd.\n\n" ^ empty) );
+      ("after the last cell", (x, x ^ "\n" ^ empty ^ "\n"));
+      ( "after text and blank lines",
+        (x ^ "\nEnd.\n\n\n\n", x ^ "\nEnd.\n\n" ^ empty ^ "\n\n\n\n") );
+      ( "before a stamp",
+        (x ^ "\nEnd.\n\n" ^ stamp, x ^ "\nEnd.\n\n" ^ empty ^ "\n\n" ^ stamp) );
+    ]
+  @@ fun (_, (before, after)) ->
+  with_live before @@ fun l ->
+  let r = cell_op l "add" 1 ~above:true in
+  equal ~msg:(strf "the add: %s" r.body) int 204 r.status;
+  equal ~msg:"the file" string after (read (nb l))
+
 let splices =
   prop
     "An edit, an add or a delete splices the file and keeps every other block"
@@ -1911,7 +2040,7 @@ let shift_enter =
       contains ~sub:"val y : int = 10" edited;
       contains ~sub:"val z : int = 2" below;
       contains
-        ~sub:"<strong>Stale</strong> <span class=\"why\">cell 2 changed</span>"
+        ~sub:"<span class=\"why\" id=\"why-2\">Stale · cell 2 changed</span>"
         below
   | cs -> failf "the page has %d cells" (List.length cs)
 
@@ -2024,8 +2153,7 @@ let run_to =
         (List.map mark_of [ a; y; c ]);
       contains ~sub:"val y : int = 2" y;
       contains
-        ~sub:"<strong>Stale</strong> <span class=\"why\">cell 2 changed</span>"
-        c
+        ~sub:"<span class=\"why\" id=\"why-2\">Stale · cell 2 changed</span>" c
   | cs -> failf "the page has %d cells" (List.length cs)
 
 let past_placed =
@@ -2100,6 +2228,25 @@ let unreached =
     [ "stale"; "stale"; "stale" ]
     (List.map mark_of (cells (page l)))
 
+(* Once anything ran, a cell of a file whose stamp does not hold says why it is
+   stale: one that stores outputs was not run since the file changed, and one
+   that stores none was not run yet. *)
+let unrun_reasons =
+  test "A cell no run reached says whether it stores outputs" @@ fun () ->
+  let stored = cell "let y = x" ^ "\n```output\nval y : int = 1\n```\n" in
+  with_live
+    ("# Notebook\n\n" ^ cell "let x = 1" ^ "\n" ^ stored ^ "\n"
+   ^ cell "let z = 3")
+  @@ fun l ->
+  posted l "/run" "0";
+  settle l;
+  match cells (page l) with
+  | [ _; y; z ] ->
+      contains ~msg:"outputs"
+        ~sub:">Stale · not run since the file changed</span>" y;
+      contains ~msg:"none" ~sub:">Stale · not run yet</span>" z
+  | cs -> failf "the page has %d cells" (List.length cs)
+
 let edited_reason =
   test "An edited cell is stale as edited, and the cells below by it"
   @@ fun () ->
@@ -2111,12 +2258,10 @@ let edited_reason =
   | [ _; y; z ] ->
       contains
         ~sub:
-          "<strong>Stale</strong> <span class=\"why\">edited since it \
-           ran</span>"
+          "<span class=\"why\" id=\"why-1\">Stale · edited since it ran</span>"
         y;
       contains
-        ~sub:"<strong>Stale</strong> <span class=\"why\">cell 2 changed</span>"
-        z
+        ~sub:"<span class=\"why\" id=\"why-2\">Stale · cell 2 changed</span>" z
   | cs -> failf "the page has %d cells" (List.length cs)
 
 (* A cell that runs for 0.15 s of processor time. *)
@@ -2179,7 +2324,8 @@ let queued =
   equal ~msg:"marks" (list string)
     [ "running"; "queued"; "stale" ]
     (List.map mark_of shown);
-  contains ~sub:"<strong>Queued</strong>" (List.nth shown 1);
+  contains ~sub:"<span class=\"why\" id=\"why-1\">Queued</span>"
+    (List.nth shown 1);
   open_gate gate;
   settle l;
   equal ~msg:"marks" (list string) [ ""; ""; "stale" ]
@@ -2207,8 +2353,7 @@ let initial =
   contains ~sub:"val y : int = 2" (List.nth shown 1);
   List.iter
     (fun c ->
-      if change then
-        contains ~sub:"<strong>Stale</strong><span class=\"tools\">" c
+      if change then contains ~sub:"\">Stale</span>" c
       else equal ~msg:"marked" bool false (marked c))
     shown
 
@@ -2237,6 +2382,240 @@ let located =
   contains
     ~sub:"File &quot;nb.md&quot;, line 8 (cell 2, line 1), characters 17-18:" c;
   not_contains ~sub:l.dir c
+
+let underlined =
+  test "An error underlines the characters it names" @@ fun () ->
+  with_live (notebook [ "let x = 1"; "let y : string =\n  x" ]) @@ fun l ->
+  posted l "/run" "1";
+  settle l;
+  let c = List.nth (cells (page l)) 1 in
+  contains ~sub:"<pre class=\"code\" data-error=\"19-20\">" c;
+  contains ~sub:"<span class=\"error-at\" aria-describedby=\"error-1\">x</span>"
+    c;
+  contains ~sub:"<pre class=\"error\" tabindex=\"0\" id=\"error-1\">" c
+
+let fails_cell source = "```ocaml {.run .fails}\n" ^ source ^ "\n```\n"
+
+let underlined_fails =
+  test "A .fails cell's error underlines the characters it names" @@ fun () ->
+  with_live ("# Notebook\n\n" ^ fails_cell "let y : string = 1") @@ fun l ->
+  posted l "/run" "0";
+  settle l;
+  contains ~sub:"<pre class=\"code\" data-error=\"17-18\">"
+    (List.hd (cells (page l)))
+
+(* The span is the run's: code changed outside the page never shows the span of
+   the code that ran before it. *)
+let underline_outside =
+  test "An error never underlines code changed outside the page by its old span"
+  @@ fun () ->
+  with_live (notebook [ "let x = 1"; "let y : string =\n  x" ]) @@ fun l ->
+  posted l "/run" "1";
+  settle l;
+  write
+    (Filename.concat l.dir "nb.md")
+    (notebook [ "let x = 1"; "let y : string =\n  1 + x" ]);
+  settle l;
+  not_contains ~sub:"data-error=\"19-20\"" (List.nth (cells (page l)) 1)
+
+(* Prose *)
+
+let prose_raw l ?digest k text =
+  let digest = match digest with Some d -> d | None -> hex (read (nb l)) in
+  request l ~headers:(post_headers l) ~body:text "POST"
+    (strf "/prose?block=%d&digest=%s" k digest)
+
+let write_prose l ?digest k text = exchange l.port (prose_raw l ?digest k text)
+
+let prose_source =
+  "# Notebook\n\nIntro.\n\n" ^ cell counting ^ "\nMiddle.\n\n"
+  ^ cell "let y = 2" ^ "\nEnd.\n"
+
+let replaced s a b =
+  match find_from s 0 a with
+  | None -> failf "%S holds no %S" s a
+  | Some i ->
+      String.sub s 0 i ^ b
+      ^ String.sub s
+          (i + String.length a)
+          (String.length s - i - String.length a)
+
+(* A prose edit runs nothing and marks nothing, and the page shows the block as
+   a static page renders it. *)
+let prose_written =
+  test "A prose edit writes its block and runs and marks nothing" @@ fun () ->
+  with_live prose_source @@ fun l ->
+  posted l "/run" "2";
+  settle l;
+  let ran = read (nb l) in
+  let r = write_prose l 1 "Middle, *edited*.\n" in
+  equal ~msg:(strf "the edit: %s" r.body) int 204 r.status;
+  equal ~msg:"the digest" (option string)
+    (Some (hex (read (nb l))))
+    (header r "x-quill-digest");
+  equal ~msg:"the file" string
+    (replaced ran "Middle." "Middle, *edited*.")
+    (read (nb l));
+  settle l;
+  equal ~msg:"runs" string "x" (runs l "runs");
+  let shown = page l in
+  equal ~msg:"marked" (list bool) [ false; false ]
+    (List.map marked (cells shown));
+  in_order
+    ~subs:
+      [
+        "<div class=\"prose\" data-prose=\"1\"";
+        "<p>Middle, <em>edited</em>.</p>";
+        "<template>Middle, *edited*.</template>";
+      ]
+    shown
+
+(* A refusal leads with why, and names the line of the text that holds what it
+   refuses, also as [X-Quill-Line], when the text read alone places it. *)
+let refused_as l k text why line =
+  let before = read (nb l) in
+  let r = write_prose l k text in
+  equal ~msg:(strf "the edit: %s" r.body) int 400 r.status;
+  Option.iter (fun why -> equal ~msg:"why" string why r.body) why;
+  equal ~msg:"the line" (option string) line (header r "x-quill-line");
+  equal ~msg:"the file" string before (read (nb l))
+
+let prose_refused =
+  cases "A prose edit that changes a cell is refused, the file kept" ~id:fst
+    [
+      ( "a cell",
+        ( 1,
+          "Text.\n\n" ^ cell "let z = 3",
+          Some
+            "Text can't hold a code cell; add one with + Code (line 3 of this \
+             text)",
+          Some "3" ) );
+      ("an open fence", (1, "```\nopen", None, None));
+      ("a region", (1, "```output\n1\n```", None, None));
+    ]
+  @@ fun (_, (k, text, why, line)) ->
+  with_live prose_source @@ fun l -> refused_as l k text why line
+
+let prose_unrendered =
+  cases "A prose edit the page cannot render is refused" ~id:fst
+    [
+      ( "no title",
+        ( 0,
+          "No title.",
+          "A page starts with its title, a # heading (line 1 of this text)",
+          "1" ) );
+      ( "math",
+        ( 1,
+          "Some $x$.",
+          "Math is not rendered yet; put it in backquotes for now (line 1 of \
+           this text)",
+          "1" ) );
+      ( "math on a later line",
+        ( 1,
+          "One.\n\nSome $x$ and $y$.",
+          "Math is not rendered yet; put it in backquotes for now (line 3 of \
+           this text)",
+          "3" ) );
+    ]
+  @@ fun (_, (k, text, why, line)) ->
+  with_live prose_source @@ fun l -> refused_as l k text (Some why) (Some line)
+
+let prose_stale =
+  test "A prose edit against bytes the file moved past is refused" @@ fun () ->
+  with_live prose_source @@ fun l ->
+  let digest = hex (read (nb l)) in
+  equal ~msg:"the first" int 204 (write_prose l ~digest 1 "One.").status;
+  let r = write_prose l ~digest 2 "Two." in
+  equal ~msg:(strf "the second: %s" r.body) int 409 r.status;
+  contains ~sub:"One." (read (nb l));
+  not_contains ~sub:"Two." (read (nb l))
+
+let texts =
+  Gen.of_list
+    [
+      "";
+      "Some prose.";
+      "Two\n\nparagraphs.";
+      "- item\n  more";
+      "    code";
+      "> quote";
+      "```ocaml\nlet listing = 1\n```";
+      "```ocaml {.run}\nlet z = 3\n```";
+      "<!-- open";
+    ]
+
+let prose_case =
+  Gen.with_pp
+    (fun ppf (sh, (k, s)) ->
+      Format.fprintf ppf "%S in block %d of %S" s k (render sh))
+    (Gen.pair shape (Gen.pair (Gen.int_range 0 5) texts))
+
+let as_written (c : Quill_doc.cell) = (c.source, c.fails, c.hide, c.id)
+
+(* An edit of one prose block through the page changes no other block and no
+   cell, or is refused and changes nothing. *)
+let own_block =
+  prop "A prose edit changes only its own block" ~count:50 prose_case
+  @@ fun (sh, (k, text)) ->
+  with_live (render sh) @@ fun l ->
+  let before = Quill_doc.prose (parse_nb l) in
+  let cells_before = List.map as_written (Quill_doc.cells (parse_nb l)) in
+  let k = k mod List.length before in
+  let r = write_prose l k text in
+  let after = parse_nb l in
+  if r.status = 204 then begin
+    cover "written" true;
+    cover "written in CRLF" (sh.nl = "\r\n");
+    let written = Quill_doc.prose after in
+    List.iteri
+      (fun j b ->
+        if j <> k then
+          equal ~msg:(strf "block %d" j) string b (List.nth written j))
+      before;
+    equal ~msg:"the cells"
+      (list (quad string bool bool (option string)))
+      cells_before
+      (List.map as_written (Quill_doc.cells after))
+  end
+  else begin
+    cover "refused" true;
+    equal ~msg:(strf "refused: %s" r.body) int 400 r.status;
+    equal ~msg:"the blocks" (list string) before (Quill_doc.prose after)
+  end
+
+(* An edit of a failed cell leaves its error naming bytes of the code that ran,
+   which the cell no longer holds. *)
+let underline_kept =
+  test "An error is underlined only while its cell holds the code that ran"
+  @@ fun () ->
+  with_live (notebook [ "let x = 1"; "let y : string =\n  x" ]) @@ fun l ->
+  posted l "/run" "1";
+  settle l;
+  equal ~msg:"the edit" int 204
+    (edit l 1 "(* *) let y : string =\n  x\n").status;
+  settle l;
+  let c = List.nth (cells (page l)) 1 in
+  contains ~sub:"<pre class=\"error\"" c;
+  not_contains ~sub:"data-error" c;
+  not_contains ~sub:"error-at" c
+
+(* Highlighting *)
+
+let highlight_raw l ?(query = "") body =
+  request l ~headers:(post_headers l) ~body "POST" ("/highlight" ^ query)
+
+let highlighted =
+  cases "The page highlights code as static pages do" ~id:fst
+    [
+      ("code", ("", "let s = \"a\" (* <b> *)", None));
+      ("an error's bytes", ("?error=4-5", "let s = 1", Some (4, 5)));
+      ("an error past the code", ("?error=40-50", "let s = 1", Some (40, 50)));
+    ]
+  @@ fun (_, (query, code, error)) ->
+  with_live (notebook [ "let x = 1" ]) @@ fun l ->
+  let r = exchange l.port (highlight_raw l ~query code) in
+  equal ~msg:"status" int 200 r.status;
+  equal ~msg:"the code" string (Quill_html.highlight ?error code) r.body
 
 (* A delete and an add keep the count of cells; each cell that ran shows its own
    outputs, and the added one none. *)
@@ -2403,7 +2782,7 @@ let () =
          access;
          images;
          group "Limits" [ over_limits; connections; closed_streams; dropped ];
-         group "Events" [ stream_start; stream_edit ];
+         group "Events" [ stream_start; stream_edit; descriptors ];
          group "Streaming" [ streaming; replacing ];
          group "Stopping" [ stopping; stop_before; stop_late; second_stop ];
          group "Runs" [ fresh_is_run; blocked; prose_above; unmarked_is_fresh ];
@@ -2418,6 +2797,15 @@ let () =
              input_edit_below;
              input_during;
            ];
+         group "Highlighting" [ highlighted ];
+         group "Prose"
+           [
+             prose_written;
+             prose_refused;
+             prose_unrendered;
+             prose_stale;
+             own_block;
+           ];
          group "Running"
            [
              run_to;
@@ -2425,6 +2813,7 @@ let () =
              past_placed;
              never_run;
              unreached;
+             unrun_reasons;
              renumbered;
              run_end;
              run_all;
@@ -2432,10 +2821,15 @@ let () =
              initial;
              ordered;
              located;
+             underlined;
+             underline_kept;
+             underlined_fails;
+             underline_outside;
            ];
          group "Editing"
            [
              splices;
+             added_last;
              first_cell;
              undone;
              undo_after_edit;

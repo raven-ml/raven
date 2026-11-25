@@ -193,20 +193,49 @@ let token s i =
       else (None, j)
   | _ -> (None, i + 1)
 
-let to_html s =
-  let b = Buffer.create (2 * String.length s) in
+let to_html ?error ?(described_by = "") s =
+  let n = String.length s in
+  let b = Buffer.create (2 * n) in
+  let first, last =
+    match error with
+    | Some (a, z) when 0 <= a && a < z && a < n -> (a, min z n)
+    | _ -> (-1, -1)
+  in
+  let open_error () =
+    Buffer.add_string b "<span class=\"error-at\"";
+    if described_by <> "" then begin
+      Buffer.add_string b " aria-describedby=\"";
+      add_escaped b described_by;
+      Buffer.add_string b "\""
+    end;
+    Buffer.add_string b ">"
+  in
+  let piece kind i j =
+    let text = String.sub s i (j - i) in
+    match kind with
+    | None -> add_escaped b text
+    | Some k ->
+        Buffer.add_string b "<span class=\"";
+        Buffer.add_string b (class_name k);
+        Buffer.add_string b "\">";
+        add_escaped b text;
+        Buffer.add_string b "</span>"
+  in
+  (* A token the underline starts or ends in is cut there, so that the spans
+     nest. *)
+  let rec pieces kind = function
+    | i :: (j :: _ as rest) ->
+        if i = first then open_error ();
+        piece kind i j;
+        if j = last then Buffer.add_string b "</span>";
+        pieces kind rest
+    | [ _ ] | [] -> ()
+  in
   let rec loop i =
-    if i < String.length s then begin
+    if i < n then begin
       let kind, j = token s i in
-      let text = String.sub s i (j - i) in
-      (match kind with
-      | None -> add_escaped b text
-      | Some k ->
-          Buffer.add_string b "<span class=\"";
-          Buffer.add_string b (class_name k);
-          Buffer.add_string b "\">";
-          add_escaped b text;
-          Buffer.add_string b "</span>");
+      let cuts = List.filter (fun c -> i < c && c < j) [ first; last ] in
+      pieces kind ((i :: cuts) @ [ j ]);
       loop j
     end
   in

@@ -262,10 +262,10 @@ body {
   white-space: nowrap;
 }
 
-/* A live page labels each cell's state above its outputs in a small tag,
+/* A live page says each cell's state above its outputs, in a line of text,
    with the cell's actions at the row's right end, and shows the controls of
-   inputs. Outputs keep full contrast: the tag's text carries the state, and
-   colour only repeats it. */
+   inputs. Outputs keep full contrast: the text carries the state, and colour
+   only repeats it. */
 
 .quill .state {
   display: flex;
@@ -277,30 +277,42 @@ body {
   margin: 0;
 }
 
-.quill .state strong {
-  --tag: var(--muted);
-  border: 1px solid var(--tag);
-  border-radius: 999px;
-  color: var(--tag);
-  font-size: 0.75rem;
+.quill .cell {
+  --state: var(--muted);
+}
+
+.quill .state .why {
+  color: var(--state);
   font-weight: 500;
-  line-height: 1.4;
-  padding: 0 0.5rem;
 }
 
-.quill .cell:is([data-mark="blocked"], [data-mark="off-file"]) .state strong {
-  --tag: var(--warning);
-}
-
-.quill .cell:is([data-mark="running"], [data-mark="queued"]) .state strong,
-.quill .state .edit {
-  --tag: var(--accent);
-}
-
-/* An edited cell's tag replaces its mark. */
+/* A reason the cell above says already shows only on a selected or hovered
+   cell, or when the cell above is edited, and an edited cell's state replaces
+   its reason. Its rail shows the edit: the word is for screen readers. */
+.quill .state .why.hidden:not(.exposed),
 .quill .state.edited > :not(.edit, .tools),
 .quill .state:not(.edited) > .edit {
   display: none;
+}
+
+.live .quill .cell:is(.selected, :hover) .state:not(.edited) > .why.hidden {
+  display: inline;
+}
+
+.quill .state .why.edit {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The bytes an error names. */
+.quill .error-at {
+  text-decoration: underline wavy var(--caution);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.2em;
 }
 
 .quill .input {
@@ -345,55 +357,175 @@ html.live {
   scroll-padding-top: var(--bar, 3.5rem);
 }
 
+.live .quill {
+  --gap: 2.5rem;
+}
+
 .live .quill .cell {
   position: relative;
-  margin-bottom: 2.5rem;
+  margin-bottom: var(--gap);
 }
 
-/* Each state has its own cue. A hovered cell, or one that holds the focus or
-   is selected, shows its actions and the line that adds a cell below it; a
-   selected cell, a rule in the accent colour at its left; a cell in command
-   mode, a ring; an edited one, its textarea's ring. A running cell's rule
-   moves. */
+/* A cell whose outputs are not a fresh run's has a rail at its left, of a
+   pattern for each state. Cells of one state next to each other share one
+   rail, across the text between them, with the patterns of each piece in
+   step. A stopped range starts with a square. */
 
-.live .quill .cell::before {
+.live .quill :is(.cell[data-mark], .prose:has(+ .cell[data-joined])) {
+  --rail: linear-gradient(var(--state), var(--state));
+}
+
+.live .quill :is(.cell[data-mark="queued"], .prose:has(+ .cell[data-joined][data-mark="queued"])) {
+  --state: var(--muted);
+  --rail: repeating-linear-gradient(var(--state) 0 3px, transparent 0 6px);
+}
+
+.live .quill :is(.cell[data-mark="running"], .prose:has(+ .cell[data-joined][data-mark="running"])) {
+  --state: var(--accent);
+  --rail: repeating-linear-gradient(var(--state) 0 6px, var(--accent-soft) 0 12px);
+}
+
+.live .quill :is(.cell[data-mark="stale"], .prose:has(+ .cell[data-joined][data-mark="stale"])) {
+  --state: var(--warning);
+  --rail: repeating-linear-gradient(var(--state) 0 6px, transparent 0 10px);
+}
+
+.live .quill :is(.cell[data-mark="blocked"], .prose:has(+ .cell[data-joined][data-mark="blocked"])) {
+  --state: var(--caution);
+  --rail: repeating-linear-gradient(var(--state) 0 8px, transparent 0 11px, var(--state) 0 13px, transparent 0 16px);
+}
+
+.live .quill :is(.cell[data-mark="off-file"], .prose:has(+ .cell[data-joined][data-mark="off-file"])) {
+  --state: var(--important);
+  --rail: repeating-linear-gradient(var(--state) 0 2px, transparent 0 4px, var(--state) 0 6px, transparent 0 12px);
+}
+
+.live .quill :is(.cell[data-mark="stopped"], .prose:has(+ .cell[data-joined][data-mark="stopped"])) {
+  --state: var(--muted);
+}
+
+.live .quill .cell:has(> .outputs > .state.edited) {
+  --state: var(--accent);
+  --rail: linear-gradient(var(--state), var(--state));
+}
+
+.live .quill :is(.cell[data-mark], .cell:has(> .outputs > .state.edited), .prose:has(+ .cell[data-joined]))::before {
   content: "";
   position: absolute;
-  inset: 0 auto 0 -0.75rem;
+  inset: calc(-1 * var(--reach, 0px)) auto 0 -0.75rem;
   width: 3px;
-  border-radius: 2px;
+  background: var(--rail) fixed;
 }
 
-.live .quill .cell.selected::before {
-  background: var(--accent);
+/* A joined piece reaches up to the piece above it. */
+.live .quill :is(.cell[data-joined], .prose:has(+ .cell[data-joined])) {
+  --reach: var(--gap);
 }
 
 .live .quill .cell[data-mark="running"]::before {
-  background: linear-gradient(var(--accent) 40%, var(--accent-soft) 50%, var(--accent) 60%) 0 0 / 100% 300%;
-  animation: quill-running 1.5s linear infinite;
+  animation: quill-running 0.8s linear infinite;
 }
 
 @keyframes quill-running {
   to {
-    background-position: 0 100%;
+    background-position: 0 12px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .live .quill .cell[data-mark="running"]::before {
     animation: none;
-    background: var(--accent);
   }
 }
 
-.live .quill .cell:focus {
-  outline: none;
+.live .quill .cell[data-mark="stopped"]:not([data-joined])::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(-0.75rem - 3px);
+  width: 9px;
+  height: 9px;
+  border-radius: 1px;
+  background: var(--state);
+}
+
+/* A selected cell has a quiet ring, a cell in command mode a strong one, and
+   an edited cell its textarea's. A hovered cell, or one that holds the focus
+   or is selected, shows its actions and the line that adds below it. */
+
+.live .quill :is(.cell, .prose).selected {
+  outline: 1px solid var(--accent-soft);
+  outline-offset: 0.375rem;
+  border-radius: 4px;
 }
 
 .live .quill .cell:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 0.375rem;
   border-radius: 4px;
+}
+
+/* While edited, the textarea's ring is the cell's only one. */
+.live .quill :is(.cell, .prose).selected:has(textarea:focus) {
+  outline: none;
+}
+
+/* Text: each block of a live page's Markdown lays out its blocks on the page's
+   grid, and edits in place. */
+
+.live .quill > .prose {
+  grid-column: wide;
+  display: grid;
+  grid-template-columns: subgrid;
+  position: relative;
+  margin: 0 0 1rem;
+  cursor: text;
+}
+
+.live .quill > .prose[hidden] {
+  display: none;
+}
+
+:where(.live .quill > .prose) > * {
+  grid-column: prose;
+  min-width: 0;
+  margin: 0 0 1rem;
+}
+
+:where(.live .quill > .prose) > :last-child {
+  margin-bottom: 0;
+}
+
+:where(.live .quill > .prose) > :is(pre, .table) {
+  grid-column: wide;
+}
+
+:where(.live .quill > .prose) > .notes {
+  grid-column: notes;
+}
+
+.live .quill > .prose:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0.375rem;
+  border-radius: 4px;
+}
+
+.live .quill > .prose.editing > :not(textarea, .note) {
+  display: none;
+}
+
+.live .quill > .prose > textarea {
+  field-sizing: content;
+  min-height: calc(3lh + 1.5rem);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  box-sizing: border-box;
+  color: var(--text);
+  font: 0.875rem/1.5 var(--mono);
+  padding: 0.75rem 1rem;
+  resize: none;
+  width: 100%;
 }
 
 .live .quill .cell:not(.selected, :hover, :focus-within) :is(.tools, .insert) {
@@ -442,7 +574,8 @@ html.live {
   padding-right: 7rem;
 }
 
-.live .quill .state:not(.edited, :has(> strong:not(.edit), > .time)) {
+/* An edited cell's state shows no tag: its rail shows the edit. */
+.live .quill .state:is(.edited, :not(:has(> .why:not(.hidden, .edit), > .time))) {
   margin: 0.25rem 0 0;
 }
 
@@ -458,8 +591,13 @@ html.live {
 }
 
 /* Without a tag, the actions centre on the gap above the row. */
-.live .quill .state:not(.edited, :has(> strong:not(.edit), > .time)) > .tools {
+.live .quill .state:is(.edited, :not(:has(> .why:not(.hidden, .edit), > .time))) > .tools {
   top: -0.125rem;
+}
+
+/* Just after a delete, no Delete sits where the deleted cell's was. */
+.live.deleting .quill .tools .delete {
+  visibility: hidden;
 }
 
 .live .quill .tools span {
@@ -488,9 +626,11 @@ html.live {
 .live .quill .insert {
   position: absolute;
   inset: 100% 0 auto;
-  height: 2.5rem;
-  display: grid;
-  place-items: center;
+  height: var(--gap);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .live .quill .insert::before {
@@ -505,7 +645,7 @@ html.live {
   inset: auto;
 }
 
-.live .quill .add {
+.live .quill :is(.add, .text) {
   position: relative;
   border-radius: 999px;
   color: var(--muted);
@@ -513,13 +653,13 @@ html.live {
   padding: 0 0.75rem;
 }
 
-.live .quill .add:hover {
+.live .quill :is(.add, .text):hover {
   color: var(--text);
 }
 
 /* Reset and the choices of a note are quiet text buttons. */
 
-.live .quill :is(.reset, .cell > .note button, .detached button) {
+.live .quill :is(.reset, .to, :is(.cell, .prose) > .note button, .detached button) {
   background: none;
   border-color: transparent;
   color: var(--accent);
@@ -538,17 +678,35 @@ html.live {
   color: var(--muted);
 }
 
-/* The live page edits a cell's code in a textarea with the box's metrics, so
-   nothing moves when editing starts, and its focus ring over the cell's
-   rule. */
+/* The live page edits a cell's code in a textarea of the code box's metrics,
+   so nothing moves when editing starts. Its text is transparent, over a copy
+   of the box that shows it highlighted. */
 
-.quill .cell > textarea {
+.quill .editor {
+  display: grid;
+}
+
+.quill .editor > * {
+  grid-area: 1 / 1;
+}
+
+.quill .editor > pre {
+  border-color: var(--edge);
+  overflow: hidden;
+}
+
+.live .quill .editor code:empty::before {
+  content: "\200b";
+}
+
+.quill .editor > textarea {
   display: block;
-  background: var(--surface);
-  border: 1px solid var(--edge);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 4px;
   box-sizing: border-box;
-  color: var(--text);
+  caret-color: var(--text);
+  color: transparent;
   font: 0.875rem/1.25 var(--mono);
   margin: 0;
   overflow: auto hidden;
@@ -559,27 +717,36 @@ html.live {
   width: 100%;
 }
 
-.quill .cell > textarea::placeholder {
+/* While an input method composes, the textarea shows its own text: the copy
+   lags behind it, and the composition's mark is in the text's colour. */
+.live .quill .editor.composing > textarea {
+  color: var(--text);
+}
+
+.live .quill .editor.composing > pre > code {
+  visibility: hidden;
+}
+
+.quill :is(.editor, .prose) > textarea::placeholder {
   color: var(--muted);
 }
 
-.quill .cell > textarea:focus {
+.quill :is(.editor, .prose) > textarea:focus {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 /* A touch screen has no hover: each cell shows a compact Run, and the
-   selected cell its other actions. Every target is 44 px, the pill that adds
-   a cell by its hit area, and the code is 16 px, under which a phone zooms
-   into a textarea. */
+   selected cell its other actions, in places kept for them, so that Run does
+   not move between a touch and its click. The reason takes the row's width,
+   with Run to here at its end, and the actions a row of their own below it.
+   Every target is 44 px, the pills that add a cell or text on the row below
+   the cell, and the code is 16 px, under which a phone zooms into a
+   textarea. */
 
 @media (pointer: coarse) {
-  .live .quill .cell {
-    margin-bottom: 2.75rem;
-  }
-
-  .live .quill .insert {
-    height: 2.75rem;
+  .live .quill {
+    --gap: 2.75rem;
   }
 
   .live .quill .cell:not(.selected, :hover, :focus-within) .tools {
@@ -587,7 +754,7 @@ html.live {
   }
 
   .live .quill .cell:not(.selected, :focus-within) .tools > :not(.run) {
-    display: none;
+    visibility: hidden;
   }
 
   .live .quill .cell:not(.selected, :focus-within) .insert {
@@ -601,18 +768,65 @@ html.live {
     min-width: 44px;
   }
 
-  .live .quill .state {
-    padding-right: 9rem;
+  .live .quill .state,
+  .live .quill .state:is(.edited, :not(:has(> .why:not(.hidden, .edit), > .time))) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    margin: 0;
+    padding-right: 0;
   }
 
-  .live .quill .add::after {
-    content: "";
+  .live .quill .tools,
+  .live .quill .state:is(.edited, :not(:has(> .why:not(.hidden, .edit), > .time))) > .tools {
+    position: static;
+    flex-basis: 100%;
+    justify-content: flex-end;
+    transform: none;
+  }
+
+  .live .quill .state > .why {
+    flex: 1 1 0;
+  }
+
+  /* A row that would hold only Run takes no line on an unselected cell: Run
+     sits at the top right of the outputs, which leave it room, so that the code
+     and its outputs read as one. A selected cell's row holds its actions, with
+     Run in the same place, at their right. */
+  .live .quill .tools > .run {
+    order: 1;
+  }
+
+  .live .quill .state:is(.edited, :not(:has(> .why:not(.hidden, .edit), > .time))) {
+    display: block;
+    position: relative;
+    height: 44px;
+  }
+
+  .live .quill .state:is(.edited, :not(:has(> .why:not(.hidden, .edit), > .time))) > .tools {
     position: absolute;
-    inset: -10px 0;
+    top: 0;
+    right: 0;
   }
 
-  .live .quill .cell > :is(textarea, pre.code),
-  .live .quill .cell > pre.code code {
+  .live .quill .cell:not(.selected, :focus-within)
+    .state:not(.edited, :has(> .why:not(.hidden, .edit), > .time)):not(:last-child) {
+    height: 0;
+  }
+
+  .live .quill .cell:not(.selected, :focus-within)
+    .state:not(.edited, :has(> .why:not(.hidden, .edit), > .time)) + * {
+    padding-right: calc(44px + 1rem);
+  }
+
+  .live .quill :is(.add, .text) {
+    min-height: 44px;
+    padding: 0 1rem;
+  }
+
+  .live .quill :is(.cell, .editor) > pre.code,
+  .live .quill :is(.cell, .editor) > pre.code code,
+  .live .quill :is(.editor, .prose) > textarea {
     font-size: 1rem;
   }
 }
@@ -627,7 +841,7 @@ html.live {
 /* A note is one line of text and its choices; a detached box puts its text
    on a line of its own. */
 
-.live .quill :is(.cell > .note, .detached) {
+.live .quill :is(:is(.cell, .prose) > .note, .detached) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -638,7 +852,7 @@ html.live {
   font: 0.875rem/1.5 var(--sans);
 }
 
-.live .quill :is(.cell > .note, .detached) p {
+.live .quill :is(:is(.cell, .prose) > .note, .detached) p {
   margin: 0;
 }
 

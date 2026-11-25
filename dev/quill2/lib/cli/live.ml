@@ -256,8 +256,11 @@ let render t (v : Session.view) =
     | Link, _ -> Ok ("/" ^ encode d.path)
   in
   let regions = List.map (fun (c : Session.cell) -> c.region) v.cells in
+  let errors = by_cell (fun (c : Session.cell) -> c.error_at) in
   let doc = Quill_doc.with_regions v.doc regions in
-  match Quill_html.render ~marks ~inputs ~times ~actions:true ~link doc with
+  match
+    Quill_html.render ~marks ~inputs ~times ~errors ~actions:true ~link doc
+  with
   | Error es ->
       let report =
         String.concat "\n"
@@ -410,6 +413,56 @@ let write_change t ~digest ?run change =
   (match written with Error (Notebook.Failed _) -> check t | _ -> ());
   written
 
+(* [unrendered t ~digest change] is why the page could not render the notebook a
+   prose edit [change] against the bytes [digest] would write: a page that does
+   not render shows no text to edit back. *)
+let unrendered t ~digest (change : Notebook.change) =
+  match change with
+  | Prose (k, text) -> (
+      let doc = (Session.view t.session).doc in
+      let fits = k >= 0 && k <= List.length (Quill_doc.cells doc) in
+      if (not fits) || Notebook.digest (Quill_doc.to_string doc) <> digest then
+        None
+      else
+        match Quill_doc.with_prose doc k text with
+        | Error _ -> None
+        | Ok doc -> (
+            match Quill_html.render ~link:(fun _ -> Ok "") doc with
+            | Ok _ -> None
+            | Error es -> Some (Notebook.Malformed es)))
+  | Source _ | Add_below _ | Add_above _ | Delete _ | Insert _ -> None
+
+(* [refusal s es] is why the text [s] of a prose block was refused, each message
+   once, and the line of [s], from 1, that holds what the first refuses, when
+   [s] read alone places it: the opening fence of a cell, or what the page
+   cannot render. *)
+let refusal s (es : Quill_doc.error list) =
+  let add messages (e : Quill_doc.error) =
+    if List.mem e.message messages then messages else messages @ [ e.message ]
+  in
+  let messages = List.fold_left add [] es in
+  let first = match messages with m :: _ -> m | [] -> "" in
+  let named (e : Quill_doc.error) =
+    if e.message = first then Some e.loc.first_line else None
+  in
+  let line =
+    match Quill_doc.of_string ~file:"text.md" s with
+    | Error _ -> None
+    | Ok alone -> (
+        match Quill_doc.cells alone with
+        | c :: _ -> Some c.loc.first_line
+        | [] -> (
+            match Quill_html.render ~link:(fun _ -> Ok "") alone with
+            | Ok _ -> None
+            | Error es -> List.find_map named es))
+  in
+  let why = String.concat ". " (List.map String.capitalize_ascii messages) in
+  match line with
+  | None -> (why, [])
+  | Some l ->
+      ( strf "%s (line %d of this text)" why l,
+        [ ("X-Quill-Line", string_of_int l) ] )
+
 (* Requests *)
 
 let http_limits t =
@@ -488,7 +541,19 @@ let post t reader oc (r : Http.request) =
           | Some label, Ok value ->
               Session.set t.session label value;
               ok ())
-      | "/edit" | "/add" | "/delete" | "/insert" -> (
+      | "/highlight" -> (
+          match Http.body reader (http_limits t) r with
+          | Error e -> text oc e.status e.why
+          | Ok body ->
+              let error =
+                Option.bind (List.assoc_opt "error" r.query) (fun s ->
+                    Scanf.sscanf_opt s "%d-%d%!" (fun a b -> (a, b)))
+              in
+              Http.respond oc 200
+                ~headers:
+                  (("Content-Type", "text/html; charset=utf-8") :: sandboxed)
+                (Quill_html.highlight ?error body))
+      | "/edit" | "/add" | "/delete" | "/insert" | "/prose" -> (
           let number name =
             match
               Option.bind (List.assoc_opt name r.query) int_of_string_opt
@@ -498,6 +563,11 @@ let post t reader oc (r : Http.request) =
           in
           let change body : (Notebook.change, string) result =
             match (r.path, number "cell", number "at") with
+            | "/prose", _, _ -> (
+                match number "block" with
+                | Some k -> Ok (Prose (k, body))
+                | None ->
+                    Error "/prose takes a block's index as its query's block.")
             | _, None, _ ->
                 Error (r.path ^ " takes a cell's index as its query's cell.")
             | "/insert", Some cell, Some at ->
@@ -528,7 +598,19 @@ let post t reader oc (r : Http.request) =
               match change body with
               | Error why -> text oc 400 why
               | Ok change -> (
-                  match write_change t ~digest ?run change with
+                  match
+                    match unrendered t ~digest change with
+                    | Some e -> Error e
+                    | None -> write_change t ~digest ?run change
+                  with
+                  | Error (Malformed es) when r.path = "/prose" ->
+                      let why, headers = refusal body es in
+                      Http.respond oc 400
+                        ~headers:
+                          (("Content-Type", "text/plain; charset=utf-8")
+                           :: headers
+                          @ sandboxed)
+                        why
                   | Error (Malformed _ as e) -> text oc 400 (report_error e)
                   | Error (Failed _ as e) -> text oc 409 (report_error e)
                   | Ok (doc, undo) -> (
@@ -621,10 +703,17 @@ let refuse fd =
    with Unix.Unix_error _ -> ());
   Unix.close fd
 
+(* The listening socket does not block, so that no accept waits while it holds
+   {!Child.creating}: [select] may say a connection waits when it has gone. An
+   accepted socket takes the listening one's O_NONBLOCK, which its handler does
+   not expect. *)
 let accept t =
-  match Unix.accept ~cloexec:true t.socket with
-  | exception Unix.Unix_error ((EINTR | EAGAIN | ECONNABORTED), _, _) -> ()
+  match Child.creating (fun () -> Unix.accept ~cloexec:true t.socket) with
+  | exception
+      Unix.Unix_error ((EINTR | EAGAIN | EWOULDBLOCK | ECONNABORTED), _, _) ->
+      ()
   | fd, _ -> (
+      Unix.clear_nonblock fd;
       if Atomic.fetch_and_add t.connected 1 >= t.limits.connections then begin
         free t;
         refuse fd
@@ -667,8 +756,11 @@ let settle t =
 (* Starting and stopping *)
 
 let listen () =
-  let socket = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
+  let socket =
+    Child.creating (fun () -> Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0)
+  in
   match
+    Unix.set_nonblock socket;
     Unix.bind socket (ADDR_INET (Unix.inet_addr_loopback, 0));
     Unix.listen socket 64;
     Unix.getsockname socket
@@ -710,7 +802,7 @@ let start ?(limits = default_limits) ~runner file =
                 socket;
                 port;
                 token = token ();
-                wake = Unix.pipe ~cloexec:true ();
+                wake = Child.creating (Unix.pipe ~cloexec:true);
                 images = Hashtbl.create 16;
                 lock = Mutex.create ();
                 reading = Mutex.create ();

@@ -506,7 +506,9 @@
   dune
   cmarkit
   cmdliner
-  (windtrap :with-test)))
+  (windtrap :with-test)
+  (jsont :with-test)
+  (bytesrw :with-test)))
 
 (package
  (name rig)

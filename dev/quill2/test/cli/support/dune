@@ -1,0 +1,5 @@
+; Headless Chrome over its DevTools pipe, for the live page's suite.
+
+(library
+ (name quill_devtools)
+ (libraries unix jsont jsont.bytesrw))

@@ -52,10 +52,10 @@
 
     {b Round trip.} A document keeps the bytes it was read from. {!with_regions}
     changes it by splicing new bytes into regions and the stamp, and
-    {!with_source} into one cell's source; {!with_cell_below},
-    {!with_cell_above}, {!with_cell_bytes} and {!without_cell} add and remove a
-    cell's bytes. Nothing renders Markdown back, so a run never touches the
-    author's bytes. *)
+    {!with_source} into one cell's source, and {!with_prose} into the text
+    between two cells; {!with_cell_below}, {!with_cell_above},
+    {!with_cell_bytes} and {!without_cell} add and remove a cell's bytes.
+    Nothing renders Markdown back, so a run never touches the author's bytes. *)
 
 (** {1:locations Locations and errors} *)
 
@@ -228,12 +228,14 @@ val with_cell_above : t -> int -> (t, error) result
     writes it, at the start of the line of the opening fence of its cell of
     index [i] in {!cells}, a blank line between them, in that line's line
     ending. When [t] has no cell and [i] is [0], the cell ends [t], after a
-    blank line. Every other byte is kept, the stamp included. [Error] at the
-    cell when the result would not read as [t]'s cells with the empty one and
-    its other blocks as they were, locations and layout aside.
+    blank line. When [i] is the number of [t]'s cells, the cell follows the last
+    line of [t]'s last block, a blank line between them, before the line breaks
+    and the stamp that end [t]. Every other byte is kept, the stamp included.
+    [Error] at the cell when the result would not read as [t]'s cells with the
+    empty one and its other blocks as they were, locations and layout aside.
 
-    Raises [Invalid_argument] if [i] is not the index of a cell, nor [0] in a
-    [t] without cells. *)
+    Raises [Invalid_argument] if [i] is not the index of a cell nor the number
+    of cells. *)
 
 val with_cell_bytes : t -> at:int -> string -> (t, error) result
 (** [with_cell_bytes t ~at s] is [t] with the bytes [s] inserted before its byte
@@ -265,3 +267,34 @@ val without_cell : t -> int -> (t, error) result
     join, as two paragraphs or a list and the text below it do.
 
     Raises [Invalid_argument] if [i] is not the index of a cell. *)
+
+(** {1:prose Prose} *)
+
+val prose : t -> string list
+(** [prose t] is the text of each of [t]'s prose blocks, in file order: the
+    Markdown before its first cell, between each two cells, and after its last,
+    without the stamp. Block [k] precedes the cell of index [k] in {!cells}, so
+    a document of [n] cells has [n + 1] blocks. A block's text runs from the
+    start of its first line that is not blank to the end of its last one, its
+    lines separated by [\n] whatever the file's line ending; it is [""] when
+    every line of the block is blank. *)
+
+val with_prose : t -> int -> string -> (t, error) result
+(** [with_prose t k s] is [t] with [s] as the text of its prose block [k], as
+    {!prose} counts them. The blank lines that start and end [s] are dropped,
+    and its lines are written in [t]'s line ending. The blank lines around the
+    block's text stay; an empty block that takes text gets a blank line on each
+    side that meets a cell; a block whose text becomes empty leaves one blank
+    line between its cells. Every other byte is kept, the stamp included, so a
+    notebook that is not {!stale} stays so. A text equal to the block's keeps
+    its bytes.
+
+    [Error] at the block's first line when [s] holds a carriage return, and when
+    the result does not read back with every other block as it was: with the
+    message [Text can't hold a code cell; add one with + Code] when it would
+    add, remove or change a cell, its region aside; and with other messages when
+    it would change a cell's region or the stamp, or how the text of another
+    block reads. [Error] is the result's first error when it does not read.
+
+    Raises [Invalid_argument] if [k] is not in \[[0];[n]\], [n] the number of
+    {!cells}. *)

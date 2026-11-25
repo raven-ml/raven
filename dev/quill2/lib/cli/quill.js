@@ -4,7 +4,9 @@
 //
 // The keyboard has two modes. In command mode the focus is on a cell's
 // element, and letters act on the cell. In edit mode it is on the cell's
-// textarea. Only the selected cell is a tab stop.
+// textarea. Command mode visits cells and blocks of text, the Markdown between
+// two cells, in file order; only the selected one is a tab stop. A block of
+// text edits in place.
 
 "use strict";
 
@@ -22,7 +24,8 @@ document.documentElement.classList.add("live");
 // the first page gives the digest of the bytes it shows.
 
 // The writes, by the digest each was sent against: [to], the digest it
-// answered, and how it moved the cells, by [by] from the cell [at] on.
+// answered, how it moved the cells, by [by] from the cell [at] on, and how it
+// moved the blocks of text, [prose], likewise.
 const writes = new Map();
 let last = null; // The digest the last write answered.
 let queue = Promise.resolve();
@@ -36,55 +39,73 @@ function failure(why) {
   return { ok: false, status: 0, text: async () => why };
 }
 
-// [where target] gives, when called, the index of the cell [target] names, and
-// the digest of the bytes the index counts in; null once a write deleted the
-// cell. [target] is an element, which once no longer shown keeps its index as
-// it was, an [{ index, digest }], or null for the top of the notebook.
-function where(target) {
-  const indexOf = (element) => {
-    if (!element) return 0;
-    return Number(cellOf(element)?.dataset.cell ?? element.index);
-  };
+// [indexOf element] is the index of the cell, or of the block of text, that
+// holds [element], or else the index it kept.
+function indexOf(element) {
+  if (!element) return 0;
+  return Number(cellOf(element)?.dataset.cell ?? blockOf(element)?.dataset.prose ?? element.index);
+}
+
+// [where target prose] gives, when called, the index of the cell [target]
+// names, or of the block of text when [prose], and the digest of the bytes the
+// index counts in; null once a write deleted it. [target] is an element, which
+// once no longer shown keeps its index as it was, an [{ index, digest }], or
+// null for the top of the notebook. A target with [position] names a place
+// between cells, which outlives the cell below it and stays above a cell
+// added there.
+function where(target, prose = false) {
   const fixed = target?.digest ? target : { index: indexOf(target), digest: shownDigest };
   return () => {
+    // An index taken before the stream's first page counts in its bytes, which
+    // the HTML the page loaded showed.
+    fixed.digest ??= shownDigest;
     const now = target?.isConnected ? { index: indexOf(target), digest: shownDigest } : fixed;
     let { index, digest } = now;
     const seen = new Set();
     while (digest !== last && writes.has(digest) && !seen.has(digest)) {
       seen.add(digest);
       const write = writes.get(digest);
-      if (write.by < 0 && index === write.at) return null;
-      if (index > write.at || (index === write.at && write.by > 0)) index += write.by;
+      const { at, by } = prose ? write.prose : write;
+      // A deleted cell joins the texts above and below it into one.
+      const gone = index === at || (prose && index === at + 1);
+      if (by < 0 && gone && !target?.position) return null;
+      if (index > at || (index === at && by > 0 && !target?.position)) index += by;
       digest = write.to;
     }
     return { index, digest };
   };
 }
 
-// [send path body target moves] posts [body] to [path] once the requests
+// [adds at block] moves the cells from [at] and the blocks from [block] down.
+const adds = (at, block) => ({ at, by: 1, prose: { at: block, by: 1 } });
+
+// [send path body target moves prose] posts [body] to [path] once the requests
 // before it are answered. With [target], [path] and [body] may be functions of
-// the cell [where] gives then, and [moves] of its index is how the change
-// moves the cells. A change the file moved past forgets the deleted cell.
-function send(path, body = "", target, moves) {
-  const find = target !== undefined ? where(target) : null;
+// what [where target prose] gives then, and [moves] of its index is how the
+// change moves the cells and blocks. A change the file moved past, or one
+// other than a delete or a restore, forgets the deleted cells.
+function send(path, body = "", target, moves, prose = false) {
+  const find = target !== undefined ? where(target, prose) : null;
   queue = queue.then(async () => {
     await firstPage;
     const cell = find ? find() : {};
     if (!cell) return failure("the cell is gone.");
     const value = (f) => (typeof f === "function" ? f(cell) : f);
     const init = { method: "POST", headers: { "X-Quill-Token": token }, body: value(body) };
+    const url = value(path);
     let response;
     try {
-      response = await fetch(value(path), init);
+      response = await fetch(url, init);
     } catch {
       return failure("quill is not answering.");
     }
     if (response.status === 409) forget();
     const to = response.ok ? response.headers.get("X-Quill-Digest") : null;
     if (to) {
-      writes.set(cell.digest, { to, at: 0, by: 0, ...moves?.(cell.index) });
+      writes.set(cell.digest, { to, at: 0, by: 0, prose: { at: 0, by: 0 }, ...moves?.(cell.index) });
       last = to;
     }
+    if (to && !/^\/(delete|insert)\?/.test(url)) forget();
     response.cell = cell;
     return response;
   });
@@ -143,10 +164,18 @@ new ResizeObserver(() => {
 }).observe(bar);
 
 // [say text actions] shows [text] in the bar, with a button for each pair
-// [label, onclick] of [actions]. A focused button it replaces gives the focus
-// to the selected cell.
+// [label, onclick] of [actions], or, with no text, the last delete's Undo
+// while there is one: a phone has no Z. A focused button it replaces gives the
+// focus to the selected cell.
 function say(text, actions = []) {
-  if (notice.contains(document.activeElement)) cellAt(selected)?.focus();
+  if (notice.contains(document.activeElement)) itemAt(selected)?.focus();
+  if (text === "" && undos.length > 0) {
+    text = `Deleted cell ${undos.at(-1).index + 1}.`;
+    actions = [
+      ["Undo", restore],
+      ["Dismiss", forget],
+    ];
+  }
   notice.replaceChildren(text, ...actions.map(([l, f]) => button(l, f)));
 }
 
@@ -155,11 +184,13 @@ const keys = [
   ["Shift-Enter", "Run to this cell, then select the next one"],
   ["Alt-Enter", "Run to this cell, then add a cell below"],
   ["Ctrl-Shift-Enter", "Run all, rerunning a stopped cell"],
-  ["Up, Down, K, J", "Select the cell above or below"],
-  ["Enter", "Edit the selected cell"],
+  ["Up, Down, K, J", "Select the cell or text above or below"],
+  ["Enter", "Edit the selected cell or text"],
   ["Esc", "Stop editing; Esc then Tab leaves the cell"],
-  ["Tab, Shift-Tab", "While editing, indent or outdent the lines"],
+  ["Tab, Shift-Tab", "While editing code, indent or outdent the lines"],
+  ["Ctrl-/, Cmd-/", "While editing code, comment or uncomment the lines"],
   ["A, B", "Add a cell above or below, and edit it"],
+  ["T", "Edit the text below the cell, or the selected text, on a new paragraph"],
   ["D D", "Delete the cell"],
   ["Z", "Restore the deleted cell"],
   ["I I", "Stop the run"],
@@ -176,7 +207,8 @@ const sheet = make("dialog", { className: "sheet" }, { "aria-label": "Keyboard s
 ]);
 document.body.append(sheet);
 
-// Cells. The selected cell is kept by its index, which outlives its element.
+// Cells and blocks of text. The selected one is kept by its key, its kind and
+// index, which outlive its element.
 
 let selected = null;
 
@@ -185,29 +217,51 @@ const cells = () => [...document.querySelectorAll("main .cell[data-cell]")];
 const cellAt = (i) => document.querySelector(`main .cell[data-cell="${i}"]`);
 const number = (cell) => Number(cell.dataset.cell) + 1;
 const cellOf = (e) => e?.closest?.("main .cell[data-cell]");
-const textarea = (cell) => cell?.querySelector(":scope > textarea");
+const textarea = (cell) => cell?.querySelector(":scope > .editor > textarea");
+const blockOf = (e) => e?.closest?.("main .prose");
+const blockAt = (k) => document.querySelector(`main .prose[data-prose="${k}"]`);
+const markdownOf = (block) => block.querySelector(":scope > template").content.textContent;
+const items = () => [...document.querySelectorAll("main :is(.cell[data-cell], .prose:not([hidden]))")];
+const keyOf = (e) => (e.matches(".cell") ? `cell ${e.dataset.cell}` : `prose ${e.dataset.prose}`);
+const itemAt = (key) => items().find((e) => keyOf(e) === key);
+const itemOf = (e) => cellOf(e) ?? blockOf(e);
 
-// [rove cell] makes the selected cell, or the first when none is, the one tab
-// stop among the cells, with its buttons and inputs after it.
-function rove(cell) {
-  const i = cell.dataset.cell;
-  const on = selected === null ? i === "0" : i === selected;
-  cell.tabIndex = on ? 0 : -1;
-  cell.classList.toggle("selected", i === selected);
-  for (const e of cell.querySelectorAll("button, input, select, a, .outputs pre")) e.tabIndex = on ? 0 : -1;
+// [rove item first] makes [item] the one tab stop among the cells and blocks
+// when it is selected, or when none is and it is the [first], with a cell's
+// buttons and inputs after it.
+function rove(item, first) {
+  const on = selected === null ? first : keyOf(item) === selected;
+  item.tabIndex = on ? 0 : -1;
+  item.classList.toggle("selected", keyOf(item) === selected);
+  if (!item.matches(".cell")) return;
+  for (const e of item.querySelectorAll("button, input, select, a, .outputs pre")) e.tabIndex = on ? 0 : -1;
 }
 
-function select(cell, focus = true) {
-  selected = cell ? cell.dataset.cell : null;
-  for (const c of cells()) rove(c);
-  if (cell && focus) cell.focus();
+function roveAll() {
+  const all = items();
+  for (const e of all) rove(e, e === all[0]);
 }
 
-// [decorate cell] links the locations in a cell's errors, and makes it a tab
-// stop when selected. The server gives the cell its actions.
+function select(item, focus = true) {
+  selected = item ? keyOf(item) : null;
+  roveAll();
+  if (item && focus) item.focus();
+}
+
+// [decorate cell] links the locations in a cell's errors. The server gives the
+// cell its actions.
 function decorate(cell) {
   for (const samp of cell.querySelectorAll(".outputs pre.error samp")) locate(samp);
-  rove(cell);
+}
+
+// A link to another site opens in a new tab, which keeps the live page.
+function decorateAll() {
+  for (const c of cells()) decorate(c);
+  for (const a of document.querySelectorAll("main a[href]")) {
+    const away = /^https?:$/.test(a.protocol) && a.origin !== location.origin;
+    if (away) Object.assign(a, { target: "_blank", rel: "noopener" });
+  }
+  roveAll();
 }
 
 // [locate samp] makes each location in an error that names a cell's line,
@@ -228,10 +282,10 @@ function locate(samp) {
   }
 }
 
-// Editing. A cell's code becomes a textarea on Enter or a click. A textarea
-// knows the source its text is based on, [base]. A changed text is written
-// when it loses the focus, on Esc, and by a run of its cell; the server then
-// sends the cell back highlighted.
+// Editing. A cell's code becomes a textarea on Enter or a click, over a copy
+// of the code that shows its text highlighted. A textarea knows the source its
+// text is based on, [base]. A changed text is written when it loses the
+// focus, on Esc, and by a run of its cell.
 
 const codeOf = (pre) => pre.querySelector("code").textContent;
 
@@ -249,38 +303,144 @@ function edit(cell, line) {
   if (pre) {
     const props = { spellcheck: false, placeholder: "Empty cell: press Enter to edit" };
     ta = make("textarea", props, { "aria-label": `Code of cell ${number(cell)}` });
-    Object.assign(ta, { pre, index: Number(cell.dataset.cell), base: codeOf(pre) });
+    const shade = make("pre", { className: "code" }, { "aria-hidden": "true" }, [make("code")]);
+    shade.firstChild.innerHTML = pre.firstChild.innerHTML;
+    const box = make("div", { className: "editor" }, {}, [shade, ta]);
+    Object.assign(ta, { pre, box, shade, autos: [], index: Number(cell.dataset.cell), base: codeOf(pre) });
     ta.value = shown(ta.base);
     fit(ta);
-    pre.replaceWith(ta);
+    pre.replaceWith(box);
   }
   if (!ta) return;
   ta.focus();
-  if (!line) return;
+  if (line) pick(ta, line);
+}
+
+// [pick ta line] selects the line [line] of [ta], from 1.
+function pick(ta, line) {
   const lines = ta.value.split("\n");
   const start = lines.slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0);
   ta.setSelectionRange(start, start + (lines[line - 1] ?? "").length);
 }
 
+// [chars text bytes] is how many characters of [text] its first [bytes] bytes
+// of UTF-8 hold: the server counts bytes, a textarea characters.
+function chars(text, bytes) {
+  const head = new TextEncoder().encode(text).slice(0, bytes);
+  return new TextDecoder().decode(head).length;
+}
+
+// [editError cell line] edits [cell] with the characters its error names
+// selected, while its code is the code that ran, or else its line [line].
+function editError(cell, line) {
+  edit(cell, line);
+  const ta = textarea(cell);
+  const span = ta?.pre.dataset.error?.split("-");
+  if (!span || changed(ta)) return;
+  ta.setSelectionRange(chars(ta.value, Number(span[0])), chars(ta.value, Number(span[1])));
+}
+
 const refusedText = "The file changed since the page showed it. Your text is kept, unwritten.";
 
-// [flag ta] shows the textarea's state in its cell: "Edited" in place of the
-// cell's mark while its text differs from the file, and why a write failed,
-// with the choice a refused one left.
-function flag(ta) {
-  const cell = ta.closest(".cell");
-  const state = cell?.querySelector(":scope > .outputs > .state");
-  if (state && !state.querySelector(".edit")) {
-    state.prepend(make("strong", { className: "edit", textContent: "Edited" }));
+// [point code i] is the text node of [code] that holds its character [i], and
+// the offset of [i] in it.
+function point(code, i) {
+  const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+  let node = walk.nextNode();
+  while (node && i > node.length) {
+    i -= node.length;
+    node = walk.nextNode();
   }
-  state?.classList.toggle("edited", changed(ta));
-  cell?.querySelector(":scope > .note")?.remove();
-  const why = ta.refused ? refusedText : ta.failed;
+  return node ? [node, i] : [code, code.childNodes.length];
+}
+
+// [piece code from to] is a copy of what [code] shows from its character
+// [from] to [to], highlighting included.
+function piece(code, from, to) {
+  const range = document.createRange();
+  range.setStart(...point(code, from));
+  range.setEnd(...point(code, to));
+  return range.cloneContents();
+}
+
+// [splice code text] shows [text] in [code], keeping what [code] shows of the
+// text [text] starts and ends with: only the span that changed is plain.
+function splice(code, text) {
+  const old = code.textContent;
+  const most = Math.min(old.length, text.length);
+  let head = 0;
+  while (head < most && old[head] === text[head]) head++;
+  let tail = 0;
+  while (tail < most - head && old[old.length - 1 - tail] === text[text.length - 1 - tail]) tail++;
+  const before = piece(code, 0, head);
+  const after = piece(code, old.length - tail, old.length);
+  code.replaceChildren(before, text.slice(head, text.length - tail), after);
+}
+
+// [paint ta] shows [ta]'s text in the copy under it: at once, the span that
+// changed plain, then as the server highlights it, if the text is the same
+// then. One request goes at a time, and the text that changed while it went
+// goes next.
+async function paint(ta) {
+  const code = ta.shade.firstChild;
+  splice(code, sourceOf(ta));
+  if (ta.asking) return;
+  ta.asking = true;
+  let text = null;
+  let html = null;
+  while (html !== undefined && text !== sourceOf(ta)) {
+    text = sourceOf(ta);
+    html = await highlight(ta, text);
+  }
+  ta.asking = false;
+  if (html !== undefined && sourceOf(ta) === text) code.innerHTML = html;
+}
+
+// [highlight ta text] is [text] as the server highlights it, or undefined.
+// The error stays underlined while the code up to its end is the code that
+// ran.
+async function highlight(ta, text) {
+  const ran = codeOf(ta.pre);
+  const error = ta.pre.dataset.error;
+  const end = chars(ran, Number(error?.split("-")[1]));
+  const query = error && text.startsWith(ran.slice(0, end)) ? `?error=${error}` : "";
+  const init = { method: "POST", headers: { "X-Quill-Token": token }, body: text };
+  const response = await fetch("/highlight" + query, init).catch(() => null);
+  if (!response?.ok) return undefined;
+  return response.text();
+}
+
+// [note ta why actions] shows below [ta] why its text was not written, with a
+// button for each pair [label, onclick] of [actions], or no note without
+// [why].
+function note(ta, why, actions = []) {
+  const at = ta.box ?? ta;
+  if (at.nextElementSibling?.matches(".note")) at.nextElementSibling.remove();
   if (!why) return;
-  const actions = (ta.refused ?? []).map(([l, f]) => button(l, f));
-  const note = make("div", { className: "note" }, { role: "alert" }, [make("p", { textContent: why })]);
-  note.append(...actions);
-  ta.after(note);
+  const children = [make("p", { textContent: why }), ...actions.map(([l, f]) => button(l, f))];
+  at.after(make("div", { className: "note" }, { role: "alert" }, children));
+}
+
+// [flag ta] shows the textarea's state: "Edited" in place of its cell's
+// reason while its text differs from the file, in the cell's description too,
+// and why a write failed, with the choice a refused one left.
+function flag(ta) {
+  const cell = cellOf(ta);
+  const state = cell?.querySelector(":scope > .outputs > .state");
+  const id = `edit-${cell?.dataset.cell}`;
+  if (state && !state.querySelector(".edit")) {
+    state.prepend(make("span", { className: "why edit", id, textContent: "Edited" }));
+  }
+  if (state) {
+    state.classList.toggle("edited", changed(ta));
+    const ids = (cell.getAttribute("aria-describedby") ?? "").replace(/edit-\d+ ?/, "");
+    cell.setAttribute("aria-describedby", (changed(ta) ? `${id} ` : "") + ids);
+    // The cell below shows the reason it hid as this cell's while this one's
+    // edit replaces it.
+    const next = `.cell[data-cell="${number(cell)}"] > .outputs > .state > .why.hidden`;
+    cell.parentElement.querySelector(next)?.classList.toggle("exposed", changed(ta));
+  }
+  note(ta, ta.refused ? refusedText : ta.failed, ta.refused ?? []);
 }
 
 function resolve(ta) {
@@ -314,7 +474,7 @@ async function write(ta, run) {
   };
   const useFile = () => {
     resolve(ta);
-    ta.replaceWith(ta.pre);
+    ta.box.replaceWith(ta.pre);
   };
   ta.refused = [
     ["Write mine", writeMine],
@@ -332,46 +492,231 @@ let swapping = false;
 function leave(ta) {
   if (swapping || document.activeElement === ta || !ta.isConnected) return;
   if (ta.pending || ta.refused || ta.detached) return;
+  if (blockOf(ta)) return changed(ta) ? writeText(ta) : closeText(ta);
+  finish(ta);
   if (changed(ta)) write(ta, false);
-  else ta.replaceWith(ta.pre);
+  else ta.box.replaceWith(ta.pre);
 }
 
 // [insert ta text] types [text] over the selection, as the browser's undo
-// keeps it.
+// keeps it when [ta] has the focus.
 function insert(ta, text) {
-  const typed = document.execCommand("insertText", false, text);
+  const typed = document.activeElement === ta && document.execCommand("insertText", false, text);
   if (!typed) ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, "end");
   fit(ta);
   flag(ta);
 }
 
-// [indent ta out] indents the selected lines by two spaces, or outdents them
-// when [out]. A caret alone, indenting, types two spaces.
-function indent(ta, out) {
+// [lines ta f] replaces the lines the selection touches by [f] of them, and
+// selects them.
+function lines(ta, f) {
   const [v, s, e] = [ta.value, ta.selectionStart, ta.selectionEnd];
-  if (s === e && !out) return insert(ta, "  ");
   const a = v.lastIndexOf("\n", s - 1) + 1;
   let b = v.indexOf("\n", e);
   if (b < 0) b = v.length;
   if (e > s && v[e - 1] === "\n") b = e - 1;
-  const lines = v.slice(a, b).split("\n");
-  const text = lines.map((l) => (out ? l.replace(/^ {1,2}/, "") : "  " + l)).join("\n");
+  const text = f(v.slice(a, b).split("\n")).join("\n");
   ta.setSelectionRange(a, b);
   insert(ta, text);
   ta.setSelectionRange(a, a + text.length);
 }
 
-// Enter keeps the line's indentation.
-function newline(ta) {
+// [indent ta out] indents the selected lines by two spaces, or outdents them
+// when [out]. A caret alone, indenting, types two spaces.
+function indent(ta, out) {
+  if (ta.selectionStart === ta.selectionEnd && !out) return insert(ta, "  ");
+  lines(ta, (ls) => ls.map((l) => (out ? l.replace(/^ {1,2}/, "") : "  " + l)));
+}
+
+// [comment ta] wraps the selected lines, after their indentation, in one
+// comment, or, when they are one comment, unwraps it.
+function comment(ta) {
+  lines(ta, (ls) => {
+    const [, lead, body, trail] = ls.join("\n").match(/^(\s*)([\s\S]*?)(\s*)$/);
+    if (body === "") return ls;
+    const close = [...lex(body)].find((k) => k.t === "*)" && k.depth === 0);
+    const one = body.startsWith("(*") && close?.at === body.length - 2;
+    const inner = body.slice(2, -2).replace(/^ /, "").replace(/ $/, "");
+    return (lead + (one ? inner : `(* ${body} *)`) + trail).split("\n");
+  });
+}
+
+// Indentation is two spaces a level. A line that ends with a word or bracket
+// of [opens] opens a level. A line that starts with a closer of [pairs] goes
+// to the indentation of its opener's line; a case, "|", to its match's
+// column, or one level in from a match that does not start its line; [else]
+// to its [if]'s column, or its [then]'s when that starts its line; and [with]
+// to its [try]'s or [match]'s column. A "|" that starts a longer operator, as
+// "|>" does, is no case.
+const opens = /(=|->|[([{]|\[\||\b(begin|struct|sig|object|do|then|else|try|match|function|with))\s*$/;
+const pairs = {
+  ")": ["("],
+  "]": ["["],
+  "|]": ["[|"],
+  "}": ["{"],
+  end: ["begin", "struct", "sig", "object"],
+  done: ["do"],
+  in: ["let"],
+  else: ["if"],
+  with: ["try", "match"],
+  "|": ["match", "function", "try"],
+};
+const words = /\b(?:begin|struct|sig|object|end|do|done|let|in|match|function|try|if|then|else|with)\b/;
+
+// What OCaml reads as one token that holds no bracket or keyword: a string, a
+// quoted string such as {id|…|id}, or a character, such as '"' or '\''.
+const string = String.raw`"(?:\\[\s\S]|[^"\\])*"`;
+const quoted = String.raw`\{([a-z_]*)\|[\s\S]*?\|\1\}`;
+const character = String.raw`'(?:\\(?:[\\'"ntbr ]|\d{3}|x[0-9a-fA-F]{2}|o[0-3][0-7]{2})|[^\\'\n])'`;
+const brackets = String.raw`\(\*|\*\)|\[\||\|\]|[()[\]{}]`;
+const lexeme = new RegExp(`${string}|${quoted}|${character}|${brackets}|${words.source}`, "g");
+
+// [lex code] is each bracket, keyword, and comment opener and closer of
+// [code], as [{ t, at, depth }], [depth] being how many comments hold it. It
+// skips literals, in comments too, as OCaml reads them.
+function* lex(code) {
+  let depth = 0;
+  for (const m of code.matchAll(lexeme)) {
+    const t = m[0];
+    if (t.length > 1 && `"'{`.includes(t[0])) continue;
+    if (t === "(*") depth++;
+    if (t === "*)" && depth > 0) depth--;
+    yield { t, at: m.index, depth };
+  }
+}
+
+// [column before closer] is the column a line that starts with [closer] takes
+// after the code [before], or null when [closer] has no opener there.
+function column(before, closer) {
+  const stack = [];
+  let previous = null;
+  for (const { t, at: index, depth } of lex(before)) {
+    if (depth > 0 || t === "(*" || t === "*)") continue;
+    // A [then] belongs to the nearest [if]. A [with] closes nothing: a match's
+    // cases follow it.
+    if (t === "then") {
+      const open = stack.findLast((o) => o.t === "if");
+      if (open) open.then = index;
+    }
+    if (t === "then" || t === "with") continue;
+    // An [if] after an [else] on its line takes the [else]'s place, so that
+    // the [else]s of a chain align.
+    const chained = t === "if" && previous?.t === "else" && !before.slice(previous.at, index).includes("\n");
+    const at = chained ? previous.at : index;
+    previous = { t, at: index };
+    if (!pairs[t]) {
+      stack.push({ t, at });
+      continue;
+    }
+    let top = stack.pop();
+    while (top && !pairs[t].includes(top.t)) top = stack.pop();
+  }
+  const open = stack.findLast((o) => pairs[closer].includes(o.t));
+  if (!open) return null;
+  const start = (i) => before.lastIndexOf("\n", i - 1) + 1;
+  const indent = (i) => before.slice(start(i)).match(/^ */)[0].length;
+  const leads = (i) => i === start(i) + indent(i);
+  if (closer === "else" && open.then !== undefined && leads(open.then)) return open.then - start(open.then);
+  if (closer === "else" || closer === "with") return open.at - start(open.at);
+  if (closer !== "|" || leads(open.at)) return indent(open.at);
+  return indent(open.at) + 2;
+}
+
+// [dedent ta word] moves the caret's line to its closer's column, when it
+// holds only a closing bracket, or with [word], a closing word or a case's
+// "|" and the space or line end that completes it.
+function dedent(ta, word) {
   const v = ta.value;
-  const start = v.lastIndexOf("\n", ta.selectionStart - 1) + 1;
-  insert(ta, "\n" + v.slice(start, ta.selectionStart).match(/^ */)[0]);
+  const at = ta.selectionStart;
+  const start = v.lastIndexOf("\n", at - 1) + 1;
+  const m = v.slice(start, at).match(word ? /^( *)(end|done|in|else|with|\|) ?$/ : /^( *)(\)|\]|\|\]|\})$/);
+  const to = m && column(v.slice(0, start), m[2]);
+  if (to === null || to === m[1].length) return;
+  ta.setSelectionRange(start, start + m[1].length);
+  insert(ta, " ".repeat(to));
+  const caret = at - m[1].length + to;
+  ta.setSelectionRange(caret, caret);
+}
+
+// Enter puts a closing word under its opener, then starts the next line at
+// the line's indentation, a level in after a line that opens one. A line of
+// spaces alone is left empty. In an empty pair the page typed, the closer goes
+// on a line of its own, at the opener's line's indentation.
+function newline(ta) {
+  dedent(ta, true);
+  const v = ta.value;
+  const at = ta.selectionStart;
+  const start = v.lastIndexOf("\n", at - 1) + 1;
+  const line = v.slice(start, at);
+  const indent = line.match(/^ */)[0];
+  const inner = indent + (opens.test(line) ? "  " : "");
+  const paired = ta.autos.at(-1) === v.length - at && v[at] !== '"' && closers[v[at - 1]] === v[at];
+  if (paired && at === ta.selectionEnd) {
+    ta.autos.pop();
+    insert(ta, "\n" + inner + "\n" + indent);
+    ta.setSelectionRange(at + 1 + inner.length, at + 1 + inner.length);
+    return;
+  }
+  const rest = v.slice(ta.selectionEnd).split("\n")[0];
+  if (line !== "" && line.trim() === "" && rest === "") ta.setSelectionRange(start, at);
+  insert(ta, "\n" + inner);
+}
+
+// [finish ta] puts a closing word that ends its line under its opener when
+// editing ends, as a space or Enter after it does.
+function finish(ta) {
+  const rest = ta.value.slice(ta.selectionEnd).split("\n")[0];
+  if (rest.trim() === "") dedent(ta, true);
+}
+
+// Brackets. An opener types its closer too, at a line's end or before a closer
+// or a space, and a quote after no letter does; typing a closer the page typed
+// steps over it. [ta.autos] holds where each closer the page typed is, as its
+// distance from the text's end.
+const closers = { "(": ")", "[": "]", "{": "}", '"': '"' };
+
+// [pair ta key] is what typing [key] does in [ta] when it opens or closes a
+// pair, or null when it only types.
+function pair(ta, key) {
+  const [v, at] = [ta.value, ta.selectionStart];
+  const auto = ta.autos.at(-1) === v.length - at;
+  if (v[at] === key && auto && Object.values(closers).includes(key)) return () => step(ta);
+  const room = at === ta.selectionEnd && /^[\n)\]} ]?$/.test(v.slice(at, at + 1));
+  if (!closers[key] || !room || (key === '"' && /\w/.test(v[at - 1] ?? ""))) return null;
+  return () => {
+    insert(ta, key + closers[key]);
+    ta.setSelectionRange(at + 1, at + 1);
+    ta.autos.push(v.length - at + 1);
+  };
+}
+
+// [unpair ta] is what Backspace does between an opener and the closer the page
+// typed for it: it deletes both.
+function unpair(ta) {
+  const [v, at] = [ta.value, ta.selectionStart];
+  const auto = ta.autos.at(-1) === v.length - at;
+  if (!auto || at !== ta.selectionEnd || closers[v[at - 1]] !== v[at]) return null;
+  return () => {
+    ta.autos.pop();
+    ta.setSelectionRange(at - 1, at + 1);
+    insert(ta, "");
+  };
+}
+
+// A closer stepped over that starts its line puts the line under its opener,
+// as a typed one does.
+function step(ta) {
+  const at = ta.selectionStart + 1;
+  ta.autos.pop();
+  ta.setSelectionRange(at, at);
+  dedent(ta, false);
 }
 
 // [run cell all] runs to [cell], or every cell when [all], once its text is
 // written.
 function run(cell, all = false) {
   const ta = textarea(cell);
+  if (ta) finish(ta);
   const unwritten = ta && changed(ta) && !ta.detached;
   if (unwritten && !all) return write(ta, true);
   if (unwritten) write(ta, false);
@@ -379,13 +724,98 @@ function run(cell, all = false) {
   else send("/run", ({ index }) => String(index), cell);
 }
 
+// Text. A block of text becomes a textarea of its Markdown on Enter or a
+// double click outside its links, and is written as code is, when it loses the
+// focus or on Esc. A text the server refuses stays in its textarea, with why.
+
+// [editText block more at] edits the block of text [block], on a new first
+// paragraph when [more], with the caret at the index [at] of its Markdown when
+// given, or else at its end.
+function editText(block, more = false, at = null) {
+  let ta = block.querySelector(":scope > textarea");
+  if (!ta) {
+    ta = make("textarea", { className: "text", placeholder: "Text, in Markdown" }, { "aria-label": "Text" });
+    Object.assign(ta, { index: Number(block.dataset.prose), base: markdownOf(block) });
+    ta.value = ta.base;
+    block.append(ta);
+  }
+  block.hidden = false;
+  block.classList.add("editing");
+  if (more && ta.value !== "") ta.value = "\n\n" + ta.value;
+  ta.focus();
+  const caret = at ?? (more ? 0 : ta.value.length);
+  ta.setSelectionRange(caret, caret);
+}
+
+// [sourceAt block node offset] is the index in [block]'s Markdown of the
+// character [offset] of its text node [node], found by matching its text
+// nodes in order, or null where the Markdown does not hold that text as shown.
+function sourceAt(block, node, offset) {
+  const markdown = markdownOf(block);
+  const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let from = 0;
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const at = markdown.indexOf(n.textContent, from);
+    if (n === node) return at < 0 ? null : at + offset;
+    if (at >= 0 && n.textContent.trim() !== "") from = at + n.textContent.length;
+  }
+  return null;
+}
+
+// A block left empty hides again, and gives its selection to the cell above.
+function closeText(ta) {
+  const block = blockOf(ta);
+  note(ta, null);
+  ta.remove();
+  block.classList.remove("editing");
+  block.hidden = markdownOf(block) === "";
+  if (block.hidden && keyOf(block) === selected) select(cellAt(ta.index - 1) ?? items()[0]);
+}
+
+async function writeText(ta) {
+  const base = ta.base;
+  Object.assign(ta, { was: base, base: ta.value, pending: true });
+  const path = ({ index, digest }) => `/prose?block=${index}&digest=${digest}`;
+  const response = await send(path, ta.value, ta, null, true);
+  Object.assign(ta, { was: null, pending: false, failed: null });
+  // A refusal names the line of the text that holds what it refuses.
+  if (!response.ok) {
+    ta.base = base;
+    const why = response.status === 409 ? "The file changed since the page showed it" : await response.text();
+    ta.failed = `${why.replace(/\.$/, "")}. Your text is kept, unwritten; leaving it writes it again.`;
+    const line = Number(response.headers?.get("X-Quill-Line"));
+    if (line > 0) pick(ta, line);
+  }
+  if (ta.isConnected) flag(ta);
+  else placeText(ta, main());
+}
+
+// [placeText ta main] puts the textarea [ta] of a block of text in [main], in
+// the block that holds its base, or its base before a write on its way,
+// nearest its own, or else, saying so, in the block at its index.
+function placeText(ta, main) {
+  const blocks = [...main.querySelectorAll(".prose[data-prose]")];
+  const ours = blocks.filter((b) => [ta.base, ta.was].includes(markdownOf(b)));
+  const far = (b) => Math.abs(Number(b.dataset.prose) - ta.index);
+  const home = ours.sort((x, y) => far(x) - far(y))[0] ?? blocks[Math.min(ta.index, blocks.length - 1)];
+  if (ours.length === 0) ta.failed = "This text changed in the file. Leaving yours writes it over the file's.";
+  ta.index = Number(home.dataset.prose);
+  home.hidden = false;
+  home.classList.add("editing");
+  home.append(ta);
+  flag(ta);
+}
+
 // Adding and deleting. A cell a change wrote is edited or selected once the
 // page of the bytes it wrote shows it, which may come before or after its
-// answer. A deleted cell is remembered by the change that restores it, until
-// another delete, a restore that succeeds, or a change the file moved past.
+// answer. Each deleted cell is remembered by the change that restores it, the
+// last deleted on top, until a restore that succeeds, a change other than a
+// delete or a restore, a change the file moved past, or Dismiss.
 
 let added = null;
-let undo = null;
+const undos = [];
+let deleting = 0;
+let removing = Promise.resolve(); // The last delete, until its cell is remembered.
 
 // [arrive response at then] waits for [response]'s page, then calls [then] on
 // the cell at [at]; [arrive()] checks the page shown.
@@ -400,48 +830,70 @@ function arrive(response, at, then) {
 }
 
 function forget() {
-  if (!undo) return;
-  undo = null;
+  if (undos.length === 0) return;
+  undos.length = 0;
   say("");
 }
 
-async function addAt(cell, above = false) {
-  const moves = (index) => ({ at: above ? index : index + 1, by: 1 });
+// [addAt target above atEnd] adds a cell below the cell [target], or above it
+// when [above]; with [atEnd], [target] is the last block of text, and the cell
+// goes after it.
+async function addAt(target, above = false, atEnd = false) {
+  const moves = (index) => adds(above ? index : index + 1, index + 1);
   const path = ({ index, digest }) => `/add?cell=${index}&digest=${digest}${above ? "&above" : ""}`;
-  const response = await send(path, "", cell, moves);
+  const response = await send(path, "", target, moves, atEnd);
   if (!response.ok) return say(`No cell was added: ${await response.text()}`);
   arrive(response, moves(response.cell.index).at, edit);
 }
 
-async function remove(cell) {
+// A restore asked for before a delete's answer waits for it.
+function remove(cell) {
+  removing = removeCell(cell);
+  return removing;
+}
+
+async function removeCell(cell) {
   const path = ({ index, digest }) => `/delete?cell=${index}&digest=${digest}`;
-  const response = await send(path, "", cell, (index) => ({ at: index, by: -1 }));
+  const moves = (index) => ({ at: index, by: -1, prose: { at: index, by: -1 } });
+  document.documentElement.classList.add("deleting");
+  const response = await send(path, "", cell, moves);
   const body = await response.text();
   const n = (response.cell?.index ?? Number(cell.dataset.cell)) + 1;
-  if (!response.ok) return say(`Cell ${n} was not deleted: ${body}`);
+  if (!response.ok) {
+    document.documentElement.classList.remove("deleting");
+    return say(`Cell ${n} was not deleted: ${body}`);
+  }
   // The answer is the deleted cell's index, where its text goes back, and the
   // text: "3 12\n…".
   const [, index, at, text] = body.match(/^(\d+) (\d+)\n([\s\S]*)$/);
   const digest = response.headers.get("X-Quill-Digest");
-  undo = { index: Number(index), digest, at, text };
-  say(`Deleted cell ${n}.`, [["Undo", restore]]);
+  undos.push({ index: Number(index), digest, at, text, position: true });
+  say("");
+  arrive(response, Math.max(0, Number(index) - 1), deleted);
+}
+
+// Once the page shows a delete, the cell above is selected, and for a second
+// no Delete shows, so that a second click where the deleted cell's Delete was
+// deletes nothing.
+function deleted(above) {
+  if (above) select(above);
+  clearTimeout(deleting);
+  deleting = setTimeout(() => document.documentElement.classList.remove("deleting"), 1000);
 }
 
 async function restore() {
-  const deleted = undo;
-  if (!deleted || deleted.sending) return;
-  deleted.sending = true;
+  await removing;
+  const deleted = undos.pop();
+  if (!deleted) return;
   const path = ({ index, digest }) => `/insert?cell=${index}&at=${deleted.at}&digest=${digest}`;
-  const moves = (index) => ({ at: index, by: 1 });
+  const moves = (index) => adds(index, index + 1);
   const response = await send(path, deleted.text, deleted, moves);
-  deleted.sending = false;
-  const n = deleted.index + 1;
+  const more = () => (undos.length > 0 ? [["Undo", restore]] : []);
   if (!response.ok) {
-    const again = undo === deleted ? [["Undo", restore]] : [];
-    return say(`Cell ${n} was not restored: ${await response.text()}`, again);
+    undos.push(deleted);
+    return say(`Cell ${deleted.index + 1} was not restored: ${await response.text()}`, more());
   }
-  if (undo === deleted) undo = null;
-  say(`Restored cell ${response.cell.index + 1}.`);
+  say(`Restored cell ${response.cell.index + 1}.`, more());
   arrive(response, response.cell.index, select);
 }
 
@@ -456,9 +908,10 @@ function twice(key) {
   return again;
 }
 
-function move(cell, by) {
-  const all = cells();
-  const next = all[all.indexOf(cell) + by];
+// [move item by among] selects the item [by] places from [item] in [among],
+// the cells and blocks by default.
+function move(item, by, among = items()) {
+  const next = among[among.indexOf(item) + by];
   if (next) select(next);
   return next;
 }
@@ -469,31 +922,62 @@ function runKey(event, cell) {
   say("");
   run(cell);
   if (event.altKey) return addAt(cell);
-  if (event.ctrlKey || event.metaKey || !move(cell, 1)) select(cell);
+  if (event.ctrlKey || event.metaKey || !move(cell, 1, cells())) select(cell);
+}
+
+// In a block's textarea, Esc writes it and selects the block, Shift-Enter
+// writes it and selects what follows, and Ctrl/Cmd-Enter writes it and stays.
+function textKey(event, ta) {
+  const block = blockOf(ta);
+  const mod = event.ctrlKey || event.metaKey;
+  const enter = event.key === "Enter" && !event.altKey;
+  if (event.key === "Escape") select(block);
+  if (enter && event.shiftKey && !mod && !move(block, 1)) select(block);
+  if (enter && mod && !event.shiftKey && changed(ta)) writeText(ta);
+  if (event.key === "Escape" || (enter && event.shiftKey !== mod)) event.preventDefault();
 }
 
 function editKey(event, ta) {
   const plain = !(event.ctrlKey || event.metaKey || event.altKey);
-  const act = {
+  if (event.key === "Escape") finish(ta);
+  const keyed = {
     Escape: () => select(cellOf(ta)),
-    Tab: () => plain && indent(ta, event.shiftKey),
-    Enter: () => plain && !event.shiftKey && newline(ta),
+    Backspace: plain && unpair(ta),
+    Tab: plain && (() => indent(ta, event.shiftKey)),
+    Enter: plain && !event.shiftKey && (() => newline(ta)),
+    "/": (event.ctrlKey || event.metaKey) && (() => comment(ta)),
   }[event.key];
-  if (act) event.preventDefault();
-  act?.();
+  const act = keyed || (plain && pair(ta, event.key));
+  if (!act) return;
+  event.preventDefault();
+  act();
 }
 
-function commandKey(event, cell) {
+// [addNear block below] adds a cell below the block of text [block], or above
+// it: next to the cell on that side, after the last block, or else next to
+// the cell on the other side.
+function addNear(block, below) {
+  const k = Number(block.dataset.prose);
+  const next = cellAt(k);
+  const previous = cellAt(k - 1);
+  if (below && !next && previous) return addAt(block, true, true);
+  if (below ? next || !previous : !previous) return addAt(next, true);
+  return addAt(previous, false);
+}
+
+function commandKey(event, item) {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const cell = item.matches(".cell") ? item : null;
   const act = {
-    ArrowUp: () => move(cell, -1),
-    k: () => move(cell, -1),
-    ArrowDown: () => move(cell, 1),
-    j: () => move(cell, 1),
-    Enter: () => edit(cell),
-    a: () => addAt(cell, true),
-    b: () => addAt(cell),
-    d: () => twice("d") && remove(cell),
+    ArrowUp: () => move(item, -1),
+    k: () => move(item, -1),
+    ArrowDown: () => move(item, 1),
+    j: () => move(item, 1),
+    Enter: () => (cell ? edit(cell) : editText(item)),
+    a: () => (cell ? addAt(cell, true) : addNear(item, false)),
+    b: () => (cell ? addAt(cell) : addNear(item, true)),
+    t: () => editText(cell ? blockAt(number(cell)) : item, true),
+    d: () => cell && twice("d") && remove(cell),
     z: () => restore(),
   }[event.key];
   if (!act) return;
@@ -524,7 +1008,9 @@ function pageKey(event) {
 document.addEventListener("keydown", (event) => {
   keyed = true;
   const cell = cellOf(event.target);
-  const ta = event.target.matches?.("main .cell > textarea") ? event.target : null;
+  const ta = event.target.matches?.("main .editor > textarea") ? event.target : null;
+  const text = event.target.matches?.("main .prose > textarea") ? event.target : null;
+  const item = itemOf(event.target);
   const mod = event.shiftKey || event.ctrlKey || event.metaKey || event.altKey;
   if (pageKey(event)) {
     event.preventDefault();
@@ -533,22 +1019,30 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "Enter" && cell && mod) return runKey(event, cell);
   if (ta) return editKey(event, ta);
-  if (cell && event.target === cell) commandKey(event, cell);
+  if (text) return textKey(event, text);
+  if (item && event.target === item) commandKey(event, item);
 });
 
 // The pointer: a click on code edits it, unless it selects text; elsewhere
-// in a cell it selects the cell.
+// in a cell, or on text outside its links, it selects the cell or block. A
+// double click on text edits it.
 
 document.addEventListener("click", (event) => {
   const to = event.target.closest("a[data-line]");
-  const act = event.target.closest("main :is(.tools button, .add)");
+  const act = event.target.closest("main :is(.tools button, .add, .to, .text)");
   const of = cellOf(act);
+  const block = blockOf(event.target);
   if (!notice.contains(event.target)) say("");
   if (act?.matches(".run")) return run(of);
   if (act?.matches(".delete")) return remove(of);
+  if (act?.matches(".to[data-edit]")) return editError(cellAt(act.dataset.edit));
+  if (act?.matches(".to")) return run(cellAt(act.dataset.to));
+  if (act?.matches(".text")) return editText(blockAt(Number(of.dataset.cell) + 1), true);
   if (act) return addAt(of, !of);
+  const quiet = !event.target.closest("a, button, textarea") && getSelection().isCollapsed;
+  if (block && quiet) return select(block);
   if (to || event.target === state) event.preventDefault();
-  if (to) return edit(cellAt(to.dataset.cell), Number(to.dataset.line));
+  if (to) return editError(cellAt(to.dataset.cell), Number(to.dataset.line));
   if (event.target === state) {
     if (named) select(cellAt(named - 1));
     return;
@@ -560,14 +1054,33 @@ document.addEventListener("click", (event) => {
   select(cell);
 });
 
+// A double click on text edits it with the caret where it was clicked.
+document.addEventListener("dblclick", (event) => {
+  const block = blockOf(event.target);
+  if (!block || event.target.closest("a, button, textarea")) return;
+  const point = document.caretPositionFromPoint?.(event.clientX, event.clientY);
+  editText(block, false, point && sourceAt(block, point.offsetNode, point.offset));
+});
+
 document.addEventListener("focusin", (event) => {
-  const cell = cellOf(event.target);
-  if (cell && cell.dataset.cell !== selected) select(cell, false);
+  const item = itemOf(event.target);
+  if (item && keyOf(item) !== selected) select(item, false);
 });
 
 document.addEventListener("focusout", (event) => {
-  if (event.target.matches("main .cell > textarea")) leave(event.target);
+  if (event.target.matches("main :is(.editor, .prose) > textarea")) leave(event.target);
 });
+
+// While an input method composes, the textarea shows its own text.
+document.addEventListener("compositionstart", (event) => event.target.box?.classList.add("composing"));
+document.addEventListener("compositionend", (event) => event.target.box?.classList.remove("composing"));
+
+// The copy under a textarea scrolls with it.
+function follow(event) {
+  if (event.target.shade) event.target.shade.scrollLeft = event.target.scrollLeft;
+}
+
+document.addEventListener("scroll", follow, true);
 
 // [place ta main] puts the textarea [ta] in [main], a page the server sent, in
 // place of the code of the cell whose code is the source [ta] is based on, or
@@ -594,8 +1107,9 @@ function place(ta, main) {
   const source = codeOf(home.pre);
   if (shown(source) === ta.value) ta.base = source;
   Object.assign(ta, { pre: home.pre, index: Number(home.cell.dataset.cell) });
-  home.pre.replaceWith(ta);
+  home.pre.replaceWith(ta.box);
   flag(ta);
+  paint(ta);
 }
 
 // [detach ta main] keeps [ta] in [main] below the cell it was in, in a box of
@@ -606,7 +1120,7 @@ function detach(ta, main) {
     ta.detached = true;
     const keep = async () => {
       const path = ({ index, digest }) => `/add?cell=${index}&digest=${digest}`;
-      const moves = (index) => ({ at: index + 1, by: 1 });
+      const moves = (index) => adds(index + 1, index + 1);
       const response = await send(path, sourceOf(ta), ta, moves);
       if (response.ok) box.remove();
       else say(`Your text was not written: ${await response.text()}`);
@@ -614,7 +1128,7 @@ function detach(ta, main) {
     const why = `Cell ${ta.index + 1} changed in the file. Your text is kept here, unwritten.`;
     box = make("div", { className: "cell detached" }, {}, [
       make("p", { textContent: why }, { role: "alert" }),
-      ta,
+      ta.box,
       button("Write as a new cell", keep),
       button("Discard", () => box.remove()),
     ]);
@@ -636,6 +1150,7 @@ function swap(replace, same = false) {
   const ta = had instanceof HTMLTextAreaElement && had;
   const at = ta && [ta.selectionStart, ta.selectionEnd, ta.scrollTop];
   const index = cellOf(had)?.dataset.cell;
+  const text = had === blockOf(had) ? had.dataset.prose : null;
   const name = had?.getAttribute?.("aria-label");
   swapping = true;
   try {
@@ -648,6 +1163,7 @@ function swap(replace, same = false) {
     if (ta) [ta.selectionStart, ta.selectionEnd, ta.scrollTop] = at;
     return;
   }
+  if (text !== null) blockAt(text)?.focus({ preventScroll: true });
   const cell = index !== undefined && (cellAt(index) ?? cellAt(index - 1));
   if (!cell) return;
   const named = [...cell.querySelectorAll("[aria-label]")];
@@ -687,9 +1203,15 @@ function setInput(t) {
   send("/input?label=" + encodeURIComponent(label), tidy(t));
 }
 
+// Typing a closing bracket, a case, or the space after a closing word, can
+// move the line; then the code is painted.
 document.addEventListener("input", (event) => {
   const t = event.target;
-  if (t.matches("main .cell > textarea")) {
+  const typed = event.inputType === "insertText" ? event.data : null;
+  if (t.shade && typed === " ") dedent(t, true);
+  if (t.shade && [")", "]", "}"].includes(typed)) dedent(t, false);
+  if (t.shade) paint(t);
+  if (t.matches("main :is(.editor, .prose) > textarea")) {
     fit(t);
     flag(t);
     return;
@@ -763,7 +1285,7 @@ function tick() {
   for (const i of since.keys()) if (!running.some((c) => c.dataset.cell === i)) since.delete(i);
   for (const cell of running) {
     if (!since.has(cell.dataset.cell)) since.set(cell.dataset.cell, Date.now());
-    const label = cell.querySelector(":scope > .outputs > .state > strong:not(.edit)");
+    const label = cell.querySelector(":scope > .outputs > .state > .why:not(.edit)");
     if (label) label.textContent = `Running · ${seconds(since.get(cell.dataset.cell))}`;
   }
 }
@@ -788,14 +1310,16 @@ events.addEventListener("page", (event) => {
   shownDigest = next;
   pageShown();
   swap(() => {
-    for (const ta of document.querySelectorAll("main .cell > textarea")) if (keeps(ta)) place(ta, fresh);
+    for (const ta of document.querySelectorAll("main :is(.editor, .prose) > textarea")) {
+      if (keeps(ta)) (blockOf(ta) ? placeText : place)(ta, fresh);
+    }
     const old = cellOf(document.activeElement);
     if (old) keepInputs(old, fresh.querySelector(`.cell[data-cell="${old.dataset.cell}"]`));
     main().replaceWith(fresh);
-    for (const c of cells()) decorate(c);
+    decorateAll();
   });
-  // A selected cell past the last gives its selection to the last.
-  select(selected === null ? null : (cellAt(selected) ?? cells().at(-1)), false);
+  // A selection that is gone goes to the last cell.
+  select(selected === null ? null : (itemAt(selected) ?? cells().at(-1)), false);
   arrive();
   tick();
 });
@@ -814,13 +1338,14 @@ function swapCell(data) {
     old.replaceWith(cell);
     if (ta && keeps(ta)) place(ta, main());
     decorate(cell);
+    roveAll();
   }, true);
   // A streaming cell's output follows its tail, unless the author scrolled up,
   // and a selected cell below it holding the focus stays in view.
   const now = [...cell.querySelectorAll(".outputs > pre.output")].pop();
   if (now && follow && cell.dataset.mark === "running") now.scrollTop = now.scrollHeight;
-  const chosen = cellAt(selected);
-  const above = Number(cell.dataset.cell) < Number(selected);
+  const chosen = itemAt(selected);
+  const above = items().indexOf(cell) < items().indexOf(chosen);
   if (above && chosen?.contains(document.activeElement)) chosen.scrollIntoView({ block: "nearest" });
   tick();
 }
@@ -853,4 +1378,4 @@ events.addEventListener("error", () => {
   tick();
 });
 
-for (const c of cells()) decorate(c);
+decorateAll();

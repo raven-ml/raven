@@ -16,6 +16,13 @@
 type t
 (** The type for a running runner. *)
 
+val creating : (unit -> 'a) -> 'a
+(** [creating f] is [f ()], run while no other [creating] runs. A thread accepts
+    a connection, or starts a process, in [creating]: where the system has no
+    [accept4], [Unix.accept] sets the accepted socket's close-on-exec flag only
+    after accepting it, and a process started meanwhile would inherit the
+    socket. *)
+
 val spawn : exe:string -> dir:string -> (t, string) result
 (** [spawn ~exe ~dir] starts the runner [exe] in directory [dir] and waits until
     it is ready. [Error] says why it is not: it speaks another protocol or none,

@@ -127,6 +127,11 @@ type ended = {
   error : string option;
       (** The report of the failure that ended the cell, as the toplevel prints
           it. *)
+  at : (int * int) option;
+      (** The bytes of the cell's source, from [fst] to before [snd], that the
+          failure's first location names, when it names the cell: what the type
+          checker or the parser points at, the phrase that raised, or the
+          directive refused. *)
   stopped : bool;  (** A Stop reached the runner while the cell ran. *)
 }
 (** The type for how a cell ended. *)

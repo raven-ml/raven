@@ -28,3 +28,13 @@
   (<> %{os_type} Win32))
  (deps ../../bin/quill/main.bc.exe)
  (libraries cmarkit quill_cli quill_doc quill_html unix windtrap))
+
+; The live page in headless Chrome, which the suite skips without.
+
+(test
+ (name test_quill_page)
+ (modules test_quill_page)
+ (enabled_if
+  (<> %{os_type} Win32))
+ (deps ../../bin/quill/main.bc.exe)
+ (libraries jsont quill_cli quill_devtools unix windtrap))

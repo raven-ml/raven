@@ -128,7 +128,7 @@ let check_cmd =
    but this wait. No thread blocks the signals: a runner inherits the mask of
    the thread that starts it, and must take SIGINT. *)
 let until_quit () =
-  let r, w = Unix.pipe ~cloexec:true () in
+  let r, w = Child.creating (Unix.pipe ~cloexec:true) in
   let quit =
     Sys.Signal_handle (fun _ -> ignore (Unix.write_substring w "x" 0 1))
   in

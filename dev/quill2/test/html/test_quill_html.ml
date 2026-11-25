@@ -220,6 +220,47 @@ let tokens =
     ("~x", "label");
   ]
 
+(* [spans h] is each byte of the text of the HTML [h] and the classes of the
+   spans that hold it, innermost first. *)
+let spans h =
+  let n = String.length h in
+  let class_of tag =
+    match occurrences ~sub:"class=\"" tag with
+    | [] -> ""
+    | i :: _ ->
+        let i = i + String.length "class=\"" in
+        String.sub tag i (String.index_from tag i '"' - i)
+  in
+  let rec loop i stack acc =
+    if i >= n then List.rev acc
+    else if h.[i] = '<' then
+      let j = String.index_from h i '>' in
+      let tag = String.sub h (i + 1) (j - i - 1) in
+      if tag = "/span" then loop (j + 1) (List.tl stack) acc
+      else loop (j + 1) (class_of tag :: stack) acc
+    else if h.[i] = '&' then
+      loop (String.index_from h i ';' + 1) stack (stack :: acc)
+    else loop (i + 1) stack (stack :: acc)
+  in
+  loop 0 [] []
+
+(* [colours h] is the [hl-] class that colours each byte of [h]'s text, or
+   [""]. *)
+let colours h =
+  let hl c = String.starts_with ~prefix:"hl-" c in
+  List.map
+    (fun stack -> Option.value ~default:"" (List.find_opt hl stack))
+    (spans h)
+
+(* [underline h] is the text of [h] that its [error-at] span holds. *)
+let underline h =
+  let text = text_of_html h in
+  let held = List.map (List.mem "error-at") (spans h) in
+  String.concat ""
+    (List.filteri
+       (fun i _ -> List.nth held i)
+       (List.init (String.length text) (fun i -> String.make 1 text.[i])))
+
 let highlight =
   group "highlight"
     [
@@ -237,6 +278,26 @@ let highlight =
           equal string (span ^ escape s ^ "</span>") (Quill_html.highlight s));
       test "leaves names and operators as text" (fun () ->
           equal string "x |&gt; f.y" (Quill_html.highlight "x |> f.y"));
+      prop "underlines the bytes an error names, and colours them as without"
+        (Gen.triple ocaml Gen.nat Gen.nat) (fun (s, a, b) ->
+          let n = String.length s in
+          let a = if n = 0 then 0 else a mod n in
+          let b = if n = 0 then 0 else a + 1 + (b mod (n - a)) in
+          let h = Quill_html.highlight ~error:(a, b) s in
+          let c = Array.of_list (colours (Quill_html.highlight s)) in
+          cover "an underline that starts inside a coloured token"
+            (a > 0 && a < n && c.(a) <> "" && c.(a - 1) = c.(a));
+          equal ~msg:"the text" string s (text_of_html h);
+          equal ~msg:"the colours" (list string)
+            (colours (Quill_html.highlight s))
+            (colours h);
+          equal ~msg:"the underline" string
+            (String.sub s a (b - a))
+            (underline h));
+      test "underlines nothing outside the source" (fun () ->
+          equal string
+            (Quill_html.highlight "let x")
+            (Quill_html.highlight ~error:(7, 9) "let x"));
     ]
 
 (* Pages *)
@@ -509,33 +570,34 @@ let marked_page marks =
   | Ok p -> p
   | Error es -> failf "the notebook does not render:@\n%a" pp_errors es
 
+(* A mark's reason is one line of text: its state, then why. *)
 let mark_rows =
   [
-    (Quill_html.Running, "running", "<strong>Running</strong></p>");
-    (Queued, "queued", "<strong>Queued</strong></p>");
-    (Stale "", "stale", "<strong>Stale</strong></p>");
-    ( Stale "lr was set to 0.5",
-      "stale",
-      "<strong>Stale</strong> <span class=\"why\">lr was set to 0.5</span></p>"
-    );
-    ( Blocked "cell <1>",
-      "blocked",
-      "<strong>Blocked</strong> <span class=\"why\">by cell \
-       &lt;1&gt;</span></p>" );
+    (Quill_html.Running, "running", "Running");
+    (Queued, "queued", "Queued");
+    (Stale "", "stale", "Stale");
+    (Stale "lr was set to 0.5", "stale", "Stale · lr was set to 0.5");
+    (Blocked "cell <1>", "blocked", "Blocked by cell &lt;1&gt;");
     ( Off_file "cell 1 was stopped",
       "off-file",
-      "<strong>Off the file</strong> <span class=\"why\">cell 1 was \
-       stopped</span></p>" );
-    (Stopped, "stopped", "<strong>Stopped</strong></p>");
+      "Off the file · cell 1 was stopped" );
+    (Stopped, "stopped", "Stopped");
   ]
+
+let why n text =
+  Printf.sprintf "<span class=\"why\" id=\"why-%d\">%s</span>" n text
+
+let hidden_why n text =
+  Printf.sprintf "<span class=\"why hidden\" id=\"why-%d\">%s</span>" n text
 
 let marks =
   group "marks"
     [
-      cases "set the marked cell's data-mark and start its outputs"
-        ~id:(fun (_, _, label) -> label)
+      cases
+        "set the marked cell's data-mark and start its outputs with its reason"
+        ~id:(fun (_, _, text) -> text)
         mark_rows
-        (fun (mark, kind, label) ->
+        (fun (mark, kind, text) ->
           let p = marked_page [ (1, mark) ] in
           let c = List.nth p.cells 1 in
           starts_with
@@ -544,49 +606,59 @@ let marks =
                  "<div class=\"cell\" data-cell=\"1\" data-mark=\"%s\">" kind)
             c;
           in_order
-            ~subs:[ "<div class=\"outputs\"><p class=\"state\">"; label ]
+            ~subs:[ "<div class=\"outputs\"><p class=\"state\">"; why 1 text ]
             c;
           List.iteri
             (fun i c -> if i <> 1 then not_contains ~sub:"data-mark" c)
             p.cells);
       test "leave a page without marks as it was" (fun () ->
           equal (list string) (page cells_notebook).cells (marked_page []).cells);
-      test "show a time after the mark, and a time alone unmarked" (fun () ->
+      test
+        "show a time after the reason, a time alone unmarked, and a stop's in \
+         it" (fun () ->
           match
             Quill_html.render
-              ~marks:[ (1, Stale "cell 1 changed") ]
-              ~times:[ (1, 0.25); (2, 75.) ]
+              ~marks:[ (1, Stale "cell 1 changed"); (3, Stopped) ]
+              ~times:[ (1, 0.25); (2, 75.); (3, 12.) ]
               ~link:site (parse cells_notebook)
           with
           | Error es -> failf "the notebook does not render:@\n%a" pp_errors es
           | Ok p ->
               contains
                 ~sub:
-                  "<p class=\"state\"><strong>Stale</strong> <span \
-                   class=\"why\">cell 1 changed</span><span class=\"time\">0.2 \
-                   s</span></p>"
+                  ("<p class=\"state\">"
+                  ^ why 1 "Stale · cell 1 changed"
+                  ^ "<span class=\"time\">0.2 s</span></p>")
                 (List.nth p.cells 1);
               contains
                 ~sub:
                   "<p class=\"state\"><span class=\"time\">1 min 15 \
                    s</span></p>"
                 (List.nth p.cells 2);
-              not_contains ~sub:"data-mark" (List.nth p.cells 2));
-      test "show a reason the cell above showed only to screen readers"
-        (fun () ->
-          let why = Quill_html.Blocked "cell 1" in
-          let p = marked_page [ (1, why); (2, why); (3, Stale "cell 1") ] in
-          contains
-            ~sub:"<strong>Blocked</strong> <span class=\"why\">by cell 1</span>"
-            (List.nth p.cells 1);
-          contains
-            ~sub:
-              "<strong title=\"by cell 1\">Blocked</strong> <span class=\"why \
-               hidden\">by cell 1</span>"
-            (List.nth p.cells 2);
-          contains
-            ~sub:"<strong>Stale</strong> <span class=\"why\">cell 1</span>"
-            (List.nth p.cells 3));
+              not_contains ~sub:"data-mark" (List.nth p.cells 2);
+              contains
+                ~sub:
+                  ("<p class=\"state\">" ^ why 3 "Stopped after 12 s" ^ "</p>")
+                (List.nth p.cells 3));
+      test "join a range of one state, its reason once at its head" (fun () ->
+          let p =
+            marked_page
+              [
+                (0, Stale "cell 1 changed");
+                (1, Stale "cell 1 changed");
+                (2, Stale "edited since it ran");
+                (3, Blocked "cell 3");
+              ]
+          in
+          let c i = List.nth p.cells i in
+          not_contains ~sub:"data-joined" (c 0);
+          contains ~sub:(why 0 "Stale · cell 1 changed") (c 0);
+          contains ~sub:"data-mark=\"stale\" data-joined>" (c 1);
+          contains ~sub:(hidden_why 1 "Stale · cell 1 changed") (c 1);
+          contains ~sub:"data-mark=\"stale\" data-joined>" (c 2);
+          contains ~sub:(why 2 "Stale · edited since it ran") (c 2);
+          contains ~sub:"data-mark=\"blocked\">" (c 3);
+          contains ~sub:(why 3 "Blocked by cell 3") (c 3));
     ]
 
 (* Actions *)
@@ -609,7 +681,7 @@ let actions =
               in_order
                 ~subs:
                   [
-                    Printf.sprintf "role=\"group\" aria-label=\"Cell %d\">" n;
+                    Printf.sprintf "role=\"group\" aria-label=\"Cell %d\"" n;
                     "<div class=\"outputs\"><p class=\"state\">";
                     "<span class=\"tools\">";
                     Printf.sprintf "aria-label=\"Run to cell %d\"" n;
@@ -620,11 +692,156 @@ let actions =
                 c;
               not_contains ~sub:"<pre class=\"code\" tabindex" c)
             p.cells);
+      test "give a range's head Run to here, to the range's last cell"
+        (fun () ->
+          let stale = Quill_html.Stale "cell 1 changed" in
+          let p =
+            match
+              Quill_html.render ~actions:true
+                ~marks:[ (1, stale); (2, stale); (3, Quill_html.Running) ]
+                ~link:site (parse cells_notebook)
+            with
+            | Ok p -> p
+            | Error es ->
+                failf "the notebook does not render:@\n%a" pp_errors es
+          in
+          let to_here = "class=\"to\"" in
+          contains
+            ~sub:
+              "<button type=\"button\" class=\"to\" data-to=\"2\" \
+               aria-label=\"Run to cell 3\">Run to here</button>"
+            (List.nth p.cells 1);
+          not_contains ~sub:to_here (List.nth p.cells 2);
+          not_contains ~sub:to_here (List.nth p.cells 3);
+          contains ~sub:"aria-describedby=\"why-1\"" (List.nth p.cells 1);
+          contains ~sub:"aria-describedby=\"why-2\"" (List.nth p.cells 2));
+      test
+        "give a blocked range's head Edit for the cell that failed, and its \
+         cells no time" (fun () ->
+          let blocked = Quill_html.Blocked "cell 2" in
+          let p =
+            match
+              Quill_html.render ~actions:true
+                ~marks:[ (2, blocked); (3, blocked) ]
+                ~times:[ (1, 0.5); (2, 4.8); (3, 1.2) ]
+                ~link:site (parse cells_notebook)
+            with
+            | Ok p -> p
+            | Error es ->
+                failf "the notebook does not render:@\n%a" pp_errors es
+          in
+          let head = List.nth p.cells 2 in
+          contains
+            ~sub:
+              "<button type=\"button\" class=\"to\" data-edit=\"1\">Edit cell \
+               2</button>"
+            head;
+          not_contains ~sub:"Run to here" head;
+          not_contains ~sub:"class=\"time\"" head;
+          not_contains ~sub:"class=\"time\"" (List.nth p.cells 3));
+      test "offer code and text below each cell" (fun () ->
+          let p = acting cells_notebook in
+          List.iteri
+            (fun i c ->
+              in_order
+                ~subs:
+                  [
+                    Printf.sprintf
+                      "aria-label=\"Add a cell below cell %d\">+ Code</button>"
+                      (i + 1);
+                    Printf.sprintf
+                      "class=\"text\" aria-label=\"Add text below cell %d\">+ \
+                       Text</button>"
+                      (i + 1);
+                  ]
+                c)
+            p.cells);
+      test "underline the bytes of a cell's error, described by the error"
+        (fun () ->
+          match
+            Quill_html.render ~actions:true
+              ~errors:[ (3, (0, 1)) ]
+              ~link:site (parse cells_notebook)
+          with
+          | Error es -> failf "the notebook does not render:@\n%a" pp_errors es
+          | Ok p ->
+              let c = List.nth p.cells 3 in
+              in_order
+                ~subs:
+                  [
+                    "aria-describedby=\"error-3\"";
+                    "<pre class=\"code\" data-error=\"0-1\">";
+                    "<span class=\"error-at\" aria-describedby=\"error-3\">";
+                    "<pre class=\"error\" tabindex=\"0\" id=\"error-3\">";
+                  ]
+                c);
       test "end a page without cells with an add" (fun () ->
           let p = acting "# T\n\nProse.\n" in
           contains ~sub:"class=\"add\" aria-label=\"Add a cell\"" p.body);
       test "add nothing without actions" (fun () ->
           not_contains ~sub:"class=\"add\"" (page "# T\n\nProse.\n").body);
+    ]
+
+(* Prose *)
+
+let prose_notebook =
+  "# T\n\n\
+   The lede.\n\n\
+   More.\n\n\
+   ```ocaml {.run}\n\
+   let x = 1\n\
+   ```\n\n\
+   ```ocaml {.run}\n\
+   let y = 2\n\
+   ```\n\n\
+   See <!-- a comment --> [OCaml](https://ocaml.org) & *more*.\n"
+
+let prose_page =
+  group "prose"
+    [
+      test "wraps each block of a live page, its text in a template" (fun () ->
+          let p = acting prose_notebook in
+          equal ~msg:"blocks" int 3 (List.length p.prose);
+          List.iteri
+            (fun k b ->
+              starts_with
+                ~prefix:
+                  (Printf.sprintf
+                     "<div class=\"prose\" data-prose=\"%d\" role=\"group\" \
+                      aria-label=\"Text\""
+                     k)
+                b;
+              contains ~sub:b p.body)
+            p.prose;
+          contains
+            ~sub:
+              "<template>See &lt;!-- a comment --&gt; \
+               [OCaml](https://ocaml.org) &amp; *more*.</template></div>"
+            (List.nth p.prose 2));
+      test "holds the title and lede in the first block, once" (fun () ->
+          let p = acting prose_notebook in
+          in_order
+            ~subs:[ "<header>"; "<h1 id=\"t\">T</h1>"; "The lede."; "More." ]
+            (List.hd p.prose);
+          let html = Quill_html.document ~assets:Embedded ~source:"nb.md" p in
+          equal ~msg:"titles" int 1 (List.length (occurrences ~sub:"<h1" html)));
+      test "hides an empty block" (fun () ->
+          let p = acting prose_notebook in
+          contains ~sub:"aria-label=\"Text\" hidden>" (List.nth p.prose 1);
+          not_contains ~sub:"hidden>" (List.nth p.prose 2));
+      test "renders a block as the static page does" (fun () ->
+          let live = List.nth (acting prose_notebook).prose 2 in
+          let inner =
+            String.sub live
+              (String.index live '>' + 2)
+              (List.hd (occurrences ~sub:"<template>" live)
+              - String.index live '>' - 2)
+          in
+          contains ~sub:inner (page prose_notebook).body);
+      test "leaves a static page unwrapped" (fun () ->
+          let p = page prose_notebook in
+          equal ~msg:"blocks" (list string) [] p.prose;
+          not_contains ~sub:"class=\"prose\"" p.body);
     ]
 
 (* Controls *)
@@ -696,7 +913,7 @@ let notes_and_alerts =
 (* Rejections *)
 
 let err_title = "a page starts with its title, a # heading"
-let err_math = "math is not rendered yet: write it as code"
+let err_math = "math is not rendered yet; put it in backquotes for now"
 
 let rejections =
   group "rejections"
@@ -1460,6 +1677,7 @@ let () =
          cells;
          marks;
          actions;
+         prose_page;
          controls;
          notes_and_alerts;
          rejections;

@@ -394,6 +394,7 @@ type change =
   | Add_above of int * string
   | Delete of int
   | Insert of { cell : int; at : int; text : string }
+  | Prose of int * string
 
 (* [start doc cell] is where the bytes of an insert as cell [cell] count from:
    the end of the cell above, or the file's start. *)
@@ -436,7 +437,8 @@ let write_change file ~digest:read change =
     let valid =
       match change with
       | Source (i, _) | Add_below (i, _) | Delete i -> exists i
-      | Add_above (i, _) -> exists i || (i = 0 && n = 0)
+      | Add_above (i, _) -> exists i || i = n
+      | Prose (k, _) -> k >= 0 && k <= n
       | Insert { cell; at; _ } ->
           (cell = 0 || exists (cell - 1))
           && cell <= n && at >= 0
@@ -447,6 +449,8 @@ let write_change file ~digest:read change =
       | Insert { cell; at; _ } ->
           failed "%s has no place %d bytes below cell %d; nothing was written"
             shown at cell
+      | Prose (k, _) ->
+          failed "%s has no text block %d; nothing was written" shown k
       | Source (i, _) | Add_below (i, _) | Add_above (i, _) | Delete i ->
           failed "%s has no cell %d; nothing was written" shown (i + 1)
     else
@@ -463,13 +467,14 @@ let write_change file ~digest:read change =
         | Delete i -> Quill_doc.without_cell doc i
         | Insert { cell; at; text } ->
             Quill_doc.with_cell_bytes doc ~at:(start doc cell + at) text
+        | Prose (k, text) -> Quill_doc.with_prose doc k text
       in
       let* changed = Result.map_error (fun e -> Malformed [ e ]) changed in
       let written = Quill_doc.to_string changed in
       let undo =
         match change with
         | Delete i -> Some (removal bytes changed i)
-        | Source _ | Add_below _ | Add_above _ | Insert _ -> None
+        | Source _ | Add_below _ | Add_above _ | Insert _ | Prose _ -> None
       in
       !writing ();
       writing_to file @@ fun () ->

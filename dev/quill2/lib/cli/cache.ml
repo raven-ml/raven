@@ -239,7 +239,9 @@ let dune ~show dir args =
     Array.of_list (("dune" :: args) @ [ "--root"; dir; "--no-print-directory" ])
   in
   let spawned =
-    try Ok (Unix.create_process "dune" args null out out)
+    try
+      Ok
+        (Child.creating (fun () -> Unix.create_process "dune" args null out out))
     with Unix.Unix_error (e, _, _) -> Error e
   in
   Unix.close out;

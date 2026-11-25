@@ -34,11 +34,17 @@
 
 (** {1:highlighting Highlighting} *)
 
-val highlight : string -> string
-(** [highlight s] is the OCaml source [s] as HTML: each token of the manual's
-    lexical conventions that pages colour is a [<span>] whose class names its
-    kind, and the rest is escaped text. The text of the result is [s], byte for
-    byte, whether [s] lexes or not. *)
+val highlight : ?error:int * int -> string -> string
+(** [highlight ?error s] is the OCaml source [s] as HTML: each token of the
+    manual's lexical conventions that pages colour is a [<span>] whose class
+    names its kind, and the rest is escaped text. The text of the result is [s],
+    byte for byte, whether [s] lexes or not.
+
+    [error], [(first, last)], names the bytes \[[first];[last]\) of [s] that an
+    error points at: they are also in one [<span class="error-at">], the spans
+    of the tokens it starts or ends in cut there, so that every byte keeps its
+    colour. Bytes past [s] are left out, and an empty range underlines nothing.
+*)
 
 (** {1:books Books} *)
 
@@ -87,7 +93,9 @@ type nav = { href : string; title : string }
 
 (** The type for marks on a cell's outputs. A page that shows outputs a run of
     the notebook would not store, as a live page does, marks them; an unmarked
-    output is one a run stores. *)
+    output is one a run stores. Each mark's reason reads as its state, then why:
+    [Running], [Queued], [Stale · cell 3 changed], [Blocked by cell 4],
+    [Off the file · lr = 0.5 here; the file has 0.001], [Stopped after 12 s]. *)
 type mark =
   | Running  (** The cell is running: its outputs so far. *)
   | Queued  (** The run in progress has yet to reach the cell. *)
@@ -134,6 +142,10 @@ type page = {
   cells : string list;
       (** The element of each cell, in order, as [body] holds it, so that a live
           page can replace one cell's element. *)
+  prose : string list;
+      (** With [actions], the element of each prose block, in order, as [body]
+          holds it ({!Quill_doc.prose}); the first holds the title and the lede.
+          Without, [[]]. *)
   contents : (string * string) list;
       (** The [##] headings, in order: each anchor and its text as HTML, with
           its number in a numbered chapter. The text holds no link, so a site
@@ -153,34 +165,49 @@ val render :
   ?marks:(int * mark) list ->
   ?inputs:(int * input list) list ->
   ?times:(int * float) list ->
+  ?errors:(int * (int * int)) list ->
   ?actions:bool ->
   link:(dest -> (string, string) result) ->
   Quill_doc.t ->
   (page, Quill_doc.error list) result
-(** [render ?book ?marks ?inputs ?times ?actions ~link t] is the page of [t].
-    [inputs] gives the inputs of cells by their index; the outputs of such a
-    cell start with an element of class [input] for each, whose [data-input] is
-    the input's label, holding a [<label>] of the label and the control, a Reset
-    button whose [data-default] is the default, and the note in a [<small>].
+(** [render ?book ?marks ?inputs ?times ?errors ?actions ~link t] is the page of
+    [t]. [inputs] gives the inputs of cells by their index; the outputs of such
+    a cell start with an element of class [input] for each, whose [data-input]
+    is the input's label, holding a [<label>] of the label and the control, a
+    Reset button whose [data-default] is the default, and the note in a
+    [<small>].
+
     [marks] gives the marks of cells by their index, and [times] how long their
-    runs took, in seconds; a marked cell's element has [data-mark] set to
-    [running], [queued], [stale], [blocked], [off-file] or [stopped]. A cell
-    with a mark or a time shows them, before its inputs, in a paragraph of class
-    [state]: the mark's label in a [<strong>], such as [Stale], then its reason
-    in a [<span>] of class [why], as [Stale cell 3 changed] and
-    [Blocked by cell 4] read, then the time in a [<span>] of class [time]. A
-    cell whose mark is the cell above's gives the reason also as the label's
-    [title], and its [why] has the class [hidden], for screen readers alone.
-    With [actions], [false] by default, each cell is a [group] named [Cell n]
-    and its code no tab stop; its [state] paragraph is always there and ends
-    with a [<span>] of class [tools], holding [Cell n] and the buttons of class
-    [run] and [delete]; and the cell ends with an element of class [insert]
-    holding a button of class [add]. A page without cells ends with such an
-    element. [link d] is the URL of [d.path], percent-encoded, and the page
-    appends [#] and [d.fragment] percent-encoded again; [Error msg] is an error
-    at the destination. A fragment alone, [#a], must name an anchor of [t];
-    [book] checks those between its pages. The index's page shows its lists as
-    the table of contents, each ordered item with its chapter's number.
+    runs took, in seconds. A marked cell's element has [data-mark] set to
+    [running], [queued], [stale], [blocked], [off-file] or [stopped]; one whose
+    cell above has a mark of the same kind continues its range, and has
+    [data-joined]. A cell with a mark or a time shows them, before its inputs,
+    in a paragraph of class [state]: the mark's reason in a [<span>] of class
+    [why] and id [why-n], then the time in a [<span>] of class [time], which a
+    stopped cell's reason holds instead. A reason the cell above shows already
+    has the class [hidden] as well, for screen readers alone.
+
+    With [actions], [false] by default, each cell is a [group] named [Cell n],
+    its code no tab stop, described by its reason and its error, if any; its
+    [state] paragraph is always there and ends with a [<span>] of class [tools],
+    holding [Cell n] and the buttons of class [run] and [delete]; the head of a
+    range that is stale, blocked, off the file or stopped has a button of class
+    [to] before them, whose [data-to] is the index of the range's last cell; and
+    the cell ends with an element of class [insert] holding a button of class
+    [add] and one of class [text]. A page without cells ends with such an
+    element, without [text]. [errors] gives, by a cell's index, the bytes of its
+    source that its error points at: its code underlines them as {!highlight}
+    does, described by its error, whose id is [error-n], and has [data-error]
+    set to [first-last]. Each prose block is an element of class [prose],
+    [data-prose] its index in {!Quill_doc.prose}, a [group] named [Text],
+    holding the blocks it renders, then its text in a [<template>]; an empty one
+    has [hidden]. The title and the lede are in the first, in a [<header>].
+
+    [link d] is the URL of [d.path], percent-encoded, and the page appends [#]
+    and [d.fragment] percent-encoded again; [Error msg] is an error at the
+    destination. A fragment alone, [#a], must name an anchor of [t]; [book]
+    checks those between its pages. The index's page shows its lists as the
+    table of contents, each ordered item with its chapter's number.
 
     [t]'s stored outputs are shown as they are: a caller that refuses a stale
     notebook checks {!Quill_doc.stale}.
@@ -208,13 +235,14 @@ val document :
   string
 (** [document ?lang ?script ~assets ~source p] is a complete HTML document for
     [p]: its title, lede and body in a column, the previous and next pages, and
-    a Source link to [source]. [lang] is its language, a BCP 47 tag such as
-    [en]; without it, the document declares none. Its Content Security Policy
-    allows nothing from another host. Without [script] it runs no script; with
-    it, it loads the script at the URL [script], deferred, and its policy allows
-    scripts and connections from the document's own origin only. Its colours
-    follow the reader's light or dark preference, light without one; a
-    [@media print] sheet prints it on white. *)
+    a Source link to [source]. The title and lede of a page with [prose] are in
+    its body. [lang] is its language, a BCP 47 tag such as [en]; without it, the
+    document declares none. Its Content Security Policy allows nothing from
+    another host. Without [script] it runs no script; with it, it loads the
+    script at the URL [script], deferred, and its policy allows scripts and
+    connections from the document's own origin only. Its colours follow the
+    reader's light or dark preference, light without one; a [@media print] sheet
+    prints it on white. *)
 
 val files : (string * string) list
 (** [files] is [quill.css] and the fonts it loads beside it: each path relative

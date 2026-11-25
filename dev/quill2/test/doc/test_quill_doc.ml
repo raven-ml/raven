@@ -957,11 +957,210 @@ let staleness =
             ("```ocaml {.run}\nx\nocaml {.run}y\n```\n\n" ^ stamp ^ "\n"));
     ]
 
+(* Prose *)
+
+(* [normal s] is [s] without the blank lines that start and end it, as a prose
+   block holds it. *)
+let normal s =
+  let blank l = String.for_all (fun c -> c = ' ' || c = '\t') l in
+  let rec drop = function l :: ls when blank l -> drop ls | ls -> ls in
+  let lines = String.split_on_char '\n' s in
+  String.concat "\n" (List.rev (drop (List.rev (drop lines))))
+
+let texts =
+  Gen.of_list
+    [
+      "";
+      "\n";
+      "Some *prose*.";
+      "\n\nTwo\n\nparagraphs.\n\n";
+      "- An item.\n  more";
+      "    indented";
+      "Trailing  ";
+      "## Heading";
+      "> A quote.";
+      "```ocaml\nlet listing = 1\n```";
+      "<!-- A comment. -->";
+      "```ocaml {.run}\nlet cell_z = 3\n```";
+    ]
+
+let written_prose t k s =
+  match Quill_doc.with_prose t k s with
+  | Ok t -> t
+  | Error e -> failf "block %d does not take %S: %a" k s Quill_doc.pp_error e
+
+let prose_refused t k s =
+  match Quill_doc.with_prose t k s with
+  | Ok t' -> failf "block %d takes %S: %S" k s (Quill_doc.to_string t')
+  | Error (e : Quill_doc.error) -> e.message
+
+(* A cell as the author wrote it, which a prose edit keeps. *)
+let as_written (c : Quill_doc.cell) = (c.source, c.fails, c.hide, c.id)
+let as_written_t = quad string bool bool (option string)
+let code_cell = "Text can't hold a code cell; add one with + Code"
+
+let two_cells =
+  "# T\n\n\
+   Intro.\n\n\
+   ```ocaml {.run}\n\
+   let x = 1\n\
+   ```\n\n\
+   Middle with [a].\n\n\
+   ```ocaml {.run}\n\
+   let y = 2\n\
+   ```\n"
+
+let ran nb = Quill_doc.with_regions (parse ~file:nb.file nb.text) nb.regions
+
+let prose_tests =
+  group "prose"
+    [
+      cases "prose gives the text before, between and after the cells"
+        ~id:(fun (s, _) -> Printf.sprintf "%S" s)
+        [
+          ("Text.\n", [ "Text." ]);
+          ("", [ "" ]);
+          ( "\n\
+             # T\n\n\
+             Intro.\n\n\
+             ```ocaml {.run}\n\
+             x\n\
+             ```\n\n\
+             ```output\n\
+             1\n\
+             ```\n\n\n\
+             Mid\r\n\
+             dle\n\
+            \  \n\
+             ```ocaml {.run}\n\
+             y\n\
+             ```\n\n" ^ stamp_of hex ^ "\n",
+            [ "# T\n\nIntro."; "Mid\ndle"; "" ] );
+          ("```ocaml {.run}\nx\n```\nTrailing  \n\n\n", [ ""; "Trailing  " ]);
+        ]
+        (fun (s, blocks) ->
+          equal (list string) blocks (Quill_doc.prose (parse s)));
+      prop "prose has a block more than cells, and its own text keeps the bytes"
+        notebook (fun nb ->
+          let t = ran nb in
+          let blocks = Quill_doc.prose t in
+          cover "a cell" (nb.regions <> []);
+          cover "an empty block" (List.mem "" blocks);
+          equal ~msg:"blocks" int
+            (List.length (Quill_doc.cells t) + 1)
+            (List.length blocks);
+          List.iteri (fun k s -> equal doc t (written_prose t k s)) blocks);
+      prop "a text written reads back, and the cells and other blocks stay"
+        (Gen.with_pp
+           (fun ppf (nb, (k, s)) ->
+             Format.fprintf ppf "%S in block %d of %a" s k pp_notebook nb)
+           (Gen.pair notebook (Gen.pair (Gen.int_range 0 6) texts)))
+        (fun (nb, (k, s)) ->
+          let t = ran nb in
+          let blocks = Quill_doc.prose t in
+          let k = k mod List.length blocks in
+          let old = List.nth blocks k in
+          match Quill_doc.with_prose t k s with
+          | Error e ->
+              cover "a text holding a cell is refused" (e.message = code_cell)
+          | Ok t' ->
+              cover "written" true;
+              cover "written in CRLF" nb.crlf;
+              cover "into an empty block" (old = "" && normal s <> "");
+              cover "emptying a block" (old <> "" && normal s = "");
+              cover "after the last cell" (k > 0 && k = List.length blocks - 1);
+              equal ~msg:"blocks" (list string)
+                (List.mapi (fun j b -> if j = k then normal s else b) blocks)
+                (Quill_doc.prose t');
+              let cells t = List.map as_written (Quill_doc.cells t) in
+              equal ~msg:"cells" (list as_written_t) (cells t) (cells t');
+              equal ~msg:"regions" (list region) (regions t) (regions t');
+              equal ~msg:"stale" bool false (Quill_doc.stale t');
+              (* A file without a line break left writes [\n]. *)
+              let broken = String.contains (Quill_doc.to_string t') '\n' in
+              if old <> "" && normal s <> "" && broken then
+                equal ~msg:"the old text back" doc t (written_prose t' k old));
+      cases "with_prose writes the block's bytes"
+        ~id:(fun (s, k, text, _) ->
+          Printf.sprintf "%S in block %d of %S" text k s)
+        [
+          ( "# T\n\n```ocaml {.run}\nx\n```\n\n```ocaml {.run}\ny\n```\n",
+            1,
+            "Hi",
+            "# T\n\n```ocaml {.run}\nx\n```\n\nHi\n\n```ocaml {.run}\ny\n```\n"
+          );
+          ( "# T\n\n\
+             ```ocaml {.run}\n\
+             x\n\
+             ```\n\n\n\
+             Hi\n\n\n\
+             ```ocaml {.run}\n\
+             y\n\
+             ```\n",
+            1,
+            "\n\n",
+            "# T\n\n```ocaml {.run}\nx\n```\n\n```ocaml {.run}\ny\n```\n" );
+          ( "# T\n\n\
+             ```ocaml {.run}\n\
+             x\n\
+             ```\n\n\n\
+             Hi\n\n\n\
+             ```ocaml {.run}\n\
+             y\n\
+             ```\n",
+            1,
+            "Ho\nhum\n",
+            "# T\n\n\
+             ```ocaml {.run}\n\
+             x\n\
+             ```\n\n\n\
+             Ho\n\
+             hum\n\n\n\
+             ```ocaml {.run}\n\
+             y\n\
+             ```\n" );
+          ( "# T\n\n```ocaml {.run}\nx\n```\n\n" ^ stamp_of hex ^ "\n",
+            1,
+            "End",
+            "# T\n\n```ocaml {.run}\nx\n```\n\nEnd\n\n" ^ stamp_of hex ^ "\n" );
+          ( "# T\n\n```ocaml {.run}\nx\n```",
+            1,
+            "End",
+            "# T\n\n```ocaml {.run}\nx\n```\n\nEnd\n" );
+          ("# T\r\n\r\nA\r\n", 0, "# T\n\nB\nC", "# T\r\n\r\nB\r\nC\r\n");
+        ]
+        (fun (s, k, text, bytes) ->
+          equal string bytes
+            (Quill_doc.to_string (written_prose (parse s) k text)));
+      cases "with_prose refuses a text that changes another block"
+        ~id:(fun (k, s, _) -> Printf.sprintf "%S in block %d" s k)
+        [
+          (1, "```ocaml {.run}\nlet z = 3\n```", Some code_cell);
+          (1, "Text.\n\n<!-- open", None);
+          (1, "```ocaml {.hide}\nlet z = 3\n```", None);
+          (1, "```\nopen", None);
+          (1, "```output\n1\n```", None);
+          (2, "[a]: https://ocaml.org", None);
+          (2, stamp_of hex, None);
+          (1, "a\rb", None);
+        ]
+        (fun (k, s, message) ->
+          let why = prose_refused (parse two_cells) k s in
+          Option.iter (fun m -> equal string m why) message);
+      test "with_prose takes a block of the document" (fun () ->
+          let t = parse two_cells in
+          raises_match (Exn.invalid_arg ~sub:"block") (fun () ->
+              Quill_doc.with_prose t 3 "x");
+          raises_match (Exn.invalid_arg ~sub:"block") (fun () ->
+              Quill_doc.with_prose t (-1) "x"));
+    ]
+
 let () =
   exit
     (run "quill_doc"
        [
          laws;
+         prose_tests;
          group "text" [ stored_text_cases ];
          errors_tests;
          reading;

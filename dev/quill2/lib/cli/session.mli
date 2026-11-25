@@ -92,6 +92,10 @@ val stop : t -> unit
 
 type cell = {
   region : Quill_doc.region;  (** What the cell shows. *)
+  error_at : (int * int) option;
+      (** The bytes of the cell's source, from [fst] to before [snd], that the
+          error [region] shows names, when it is the failure of a run of that
+          source in this session. *)
   mark : Quill_html.mark option;
   inputs : Quill_protocol.input list;  (** The inputs it read. *)
   took : float option;

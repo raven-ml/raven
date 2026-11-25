@@ -263,4 +263,66 @@ let lock_cases =
       equal bool expected (Quill_cli.locks fd path))
 
 let locks = group "lock files" [ lock_cases ]
-let () = exit (run "quill_cli" [ declaration; metas; locks ])
+
+(* Descriptors. [inherited ()] is the descriptors above 2 that a process started
+   now holds, as a shell that looks for each of the caller's says. *)
+let inherited () =
+  let top =
+    Sys.readdir "/dev/fd" |> Array.to_list
+    |> List.filter_map int_of_string_opt
+    |> List.fold_left max 2
+  in
+  let script =
+    Printf.sprintf
+      "n=3; while [ $n -le %d ]; do [ -e /dev/fd/$n ] && echo $n; n=$((n + \
+       1)); done"
+      top
+  in
+  let ic = Unix.open_process_args_in "/bin/sh" [| "/bin/sh"; "-c"; script |] in
+  let out = In_channel.input_all ic in
+  match Unix.close_process_in ic with
+  | WEXITED 0 ->
+      List.filter_map int_of_string_opt (String.split_on_char '\n' out)
+  | _ -> failf "the shell that looks for descriptors failed: %s" out
+
+(* [leaked f] is the descriptors that a process started by the [probe] [f] calls
+   holds, and one started before [f] did not. *)
+let leaked f =
+  if Sys.win32 then skip ~reason:"no /dev/fd" ();
+  let before = inherited () in
+  f (fun () -> List.filter (fun n -> not (List.mem n before)) (inherited ()))
+
+let probe_sees =
+  test "A process holds an inheritable descriptor open when it starts"
+  @@ fun () ->
+  let found =
+    leaked @@ fun probe ->
+    let d = Unix.dup ~cloexec:false Unix.stdin in
+    Fun.protect ~finally:(fun () -> Unix.close d) probe
+  in
+  equal ~msg:"descriptors" int 1 (List.length found)
+
+let channels =
+  cases "A file quill opens stays out of the processes started meanwhile"
+    ~id:fst
+    [
+      ( "read by the standard library",
+        fun path probe -> In_channel.with_open_bin path (fun _ -> probe ()) );
+      ( "written by the standard library",
+        fun path probe -> Out_channel.with_open_bin path (fun _ -> probe ()) );
+      ( "opened by open_in",
+        fun path probe ->
+          let ic = open_in_bin path in
+          Fun.protect ~finally:(fun () -> close_in ic) probe );
+      ( "opened by open_out",
+        fun path probe ->
+          let oc = open_out_bin path in
+          Fun.protect ~finally:(fun () -> close_out oc) probe );
+    ]
+    (fun (_, opened) ->
+      let path = Filename.concat (temp_dir ()) "f" in
+      Out_channel.with_open_bin path (fun oc -> output_string oc "x");
+      equal (list int) [] (leaked (opened path)))
+
+let descriptors = group "descriptors" [ probe_sees; channels ]
+let () = exit (run "quill_cli" [ declaration; metas; locks; descriptors ])

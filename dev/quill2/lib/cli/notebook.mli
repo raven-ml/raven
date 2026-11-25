@@ -114,14 +114,18 @@ type change =
       (** A cell of this source follows the cell ({!Quill_doc.with_cell_below}).
       *)
   | Add_above of int * string
-      (** A cell of this source precedes the cell, or ends a notebook without
-          cells when the index is [0] ({!Quill_doc.with_cell_above}). *)
+      (** A cell of this source precedes the cell, or, when the index is the
+          number of cells, follows the notebook's last block
+          ({!Quill_doc.with_cell_above}). *)
   | Delete of int
       (** The cell and its region go ({!Quill_doc.without_cell}). *)
   | Insert of { cell : int; at : int; text : string }
       (** The bytes [text], which read as one more cell, go [at] bytes after the
           end of the cell above [cell] ({!Quill_doc.cell_end}), or after the
           file's start when [cell] is [0] ({!Quill_doc.with_cell_bytes}). *)
+  | Prose of int * string
+      (** The prose block of this index, the one above the cell of that index or
+          below the last, takes this text ({!Quill_doc.with_prose}). *)
 
 val write_change :
   string ->

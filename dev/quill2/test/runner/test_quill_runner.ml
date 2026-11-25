@@ -168,6 +168,7 @@ type outcome = {
   outputs : P.output list;
   inputs : P.input list;
   error : string option;
+  at : (int * int) option;
   stopped : bool;
 }
 
@@ -196,12 +197,13 @@ let ended r =
     match reply r with
     | P.Mark m -> marks (m :: acc) inputs
     | Input i -> marks acc (i :: inputs)
-    | Ran { error; stopped } ->
+    | Ran { error; at; stopped } ->
         let text = In_channel.with_open_bin r.capture In_channel.input_all in
         {
           outputs = P.outputs text (List.rev acc);
           inputs = List.rev inputs;
           error;
+          at;
           stopped;
         }
     | _ -> failf "the runner did not answer Run with marks, inputs and Ran"
@@ -1713,6 +1715,47 @@ let waits =
             [ { text = "val x : int = 1\n"; error = None; stopped = false } ]
             [ view (run_cell r "let x = 1") ]))
 
+(* Where a failure is *)
+
+(* A failure names the bytes of the cell its first location names: what the type
+   checker or the parser points at, the phrase that raised, or the refused
+   directive. A [.fails] cell's locations are the toplevel's own, and still name
+   its bytes. *)
+let error_spans =
+  cases "A failure names the bytes of the cell it is in"
+    ~id:(fun (n, _, _, _) -> n)
+    [
+      ("a type error", false, "let y : string = 1", Some (17, 18));
+      ( "a type error in a .fails cell",
+        true,
+        "let y : string = 1",
+        Some (17, 18) );
+      ( "a type error on a later line",
+        false,
+        "let a = 1\nlet b : string =\n  a",
+        Some (29, 30) );
+      ("an unbound value", false, "let a = 1\nlet b = c", Some (18, 19));
+      ( "an exception",
+        false,
+        "let a = 1\nlet () = failwith \"no\"",
+        Some (10, 32) );
+      ("a refused directive", false, "#load \"x.cma\"", Some (0, 13));
+      ("a syntax error", false, "let a = 1\nlet b = )", Some (18, 19));
+      ( "a type error after multi-byte text",
+        false,
+        "let s = \"\xc3\xa9\"\nlet y : string = 1",
+        Some (30, 31) );
+      ("a cell that ran", false, "let a = 1", None);
+    ]
+  @@ fun (_, fails, source, expected) ->
+  with_runner @@ fun r ->
+  start_cell r { (cell source) with fails };
+  let o = ended r in
+  equal
+    ~msg:(Option.value ~default:"no error" o.error)
+    (option (pair int int))
+    expected o.at
+
 (* Directives *)
 
 let not_ready exe =
@@ -2637,6 +2680,7 @@ let () =
   @@ run "quill_runner"
        [
          counterexamples;
+         error_spans;
          restore_points;
          stops;
          displays;

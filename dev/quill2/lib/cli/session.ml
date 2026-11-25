@@ -96,6 +96,7 @@ let requests doc =
 
 type cell = {
   region : Quill_doc.region;
+  error_at : (int * int) option;
   mark : Quill_html.mark option;
   inputs : Quill_protocol.input list;
   took : float option;
@@ -110,7 +111,7 @@ type view = {
   status : string;
 }
 
-let unended = Ok { Quill_protocol.error = None; stopped = false }
+let unended = Ok { Quill_protocol.error = None; at = None; stopped = false }
 
 (* [as_text i v] is the value [v] of the input [i] as the page says it. *)
 let as_text (i : Quill_protocol.input) v =
@@ -150,7 +151,17 @@ let shown doc c l ~stale =
   let blocks =
     Option.is_some l.ended && Option.is_some j.failure && not l.stopped
   in
-  ({ region; mark; inputs = l.inputs; took = l.took }, j.figures, blocks)
+  (* The bytes an error names are those of the code that ran. *)
+  let error_at =
+    match l.ended with
+    | Some (Ok e)
+      when l.request.source = c.source && Option.is_some region.error ->
+        e.at
+    | _ -> None
+  in
+  ( { region; error_at; mark; inputs = l.inputs; took = l.took },
+    j.figures,
+    blocks )
 
 (* [moves a b] maps each position in [a], from 0, to its place in [b], when it
    has one: the cells of [a] and [b] that a longest common subsequence pairs, by
@@ -244,16 +255,20 @@ let view_cells (t : t) =
   let doc = t.doc in
   let cells = Array.of_list (Quill_doc.cells doc) in
   let n = Array.length cells in
-  let unrun =
+  (* Once anything ran, a cell the file stores outputs for was not run since the
+     file changed, and one it stores none for was not run yet. *)
+  let unrun c =
     if not (Quill_doc.stale doc) then None
     else if t.status = never_ran then Some (Quill_html.Stale "")
-    else Some (Quill_html.Stale "not run since the file changed")
+    else if stores c then
+      Some (Quill_html.Stale "not run since the file changed")
+    else Some (Quill_html.Stale "not run yet")
   in
   let out =
     Array.map
       (fun (c : Quill_doc.cell) ->
-        let mark = if stores c || started t then unrun else None in
-        { region = c.region; mark; inputs = []; took = None })
+        let mark = if stores c || started t then unrun c else None in
+        { region = c.region; error_at = None; mark; inputs = []; took = None })
       cells
   in
   let figures = ref [] in
@@ -794,7 +809,7 @@ let create ~runner doc =
    of its own, which each change writes. Every change moves the generation, so a
    readable pipe ends the wait. *)
 let await ?(until = infinity) t g =
-  let r, w = Unix.pipe ~cloexec:true () in
+  let r, w = Child.creating (Unix.pipe ~cloexec:true) in
   let ready () = t.generation > g || t.closed in
   Fun.protect ~finally:(fun () ->
       locked t (fun () -> t.awaiting <- List.filter (( != ) w) t.awaiting);

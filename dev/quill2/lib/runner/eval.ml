@@ -138,7 +138,31 @@ let at loc fmt =
     (fun s -> Format.asprintf "%a:@\nError: %s@\n" Location.print_loc loc s)
     fmt
 
-type screened = Run | Skip | Fail of string
+(* A failure: its report, and the bytes of the cell it names. *)
+type failure = { report : string; span : (int * int) option }
+
+(* [span loc] is the bytes of the running cell that [loc] names, when it names
+   that cell: {!lexbuf} gives the cell's locations its name. *)
+let span (loc : Location.t) =
+  let first = loc.loc_start.pos_cnum and last = loc.loc_end.pos_cnum in
+  let ours = loc.loc_start.pos_fname = !Location.input_name in
+  if ours && 0 <= first && first < last then Some (first, last) else None
+
+(* [located exn] is the bytes of the cell that the error [exn] names. *)
+let located exn =
+  match Location.error_of_exn exn with
+  | Some (`Ok e) -> span e.main.loc
+  | Some `Already_displayed | None -> None
+
+let failed exn = { report = report exn; span = located exn }
+
+type screened = Run | Skip | Fail of failure
+
+(* [refuse loc fmt] fails the phrase at [loc] with the message [fmt]. *)
+let refuse loc fmt =
+  Format.kasprintf
+    (fun s -> Fail { report = at loc "%s" s; span = span loc })
+    fmt
 
 (* [screen phrase] decides what to do with [phrase] before running it: a refused
    directive fails, and so does a [#require] of a library the runner does not
@@ -147,10 +171,8 @@ let screen (phrase : Parsetree.toplevel_phrase) =
   match phrase with
   | Ptop_dir { pdir_name = { txt; _ }; pdir_loc; _ } when List.mem txt refused
     ->
-      Fail
-        (at pdir_loc
-           "#%s is not available: a cell sees exactly what the runner links."
-           txt)
+      refuse pdir_loc
+        "#%s is not available: a cell sees exactly what the runner links." txt
   | Ptop_dir
       {
         pdir_name = { txt = "require"; _ };
@@ -164,28 +186,31 @@ let screen (phrase : Parsetree.toplevel_phrase) =
           | [] -> "no library"
           | libs -> String.concat ", " libs
         in
-        Fail
-          (at pdir_loc "this runner does not link %s; it links %s." lib links)
+        refuse pdir_loc "this runner does not link %s; it links %s." lib links
   | Ptop_dir { pdir_name = { txt = "require"; _ }; pdir_loc; _ } ->
-      Fail
-        (at pdir_loc
-           "#require takes a library's name as a string, as in #require \"nx\".")
+      refuse pdir_loc
+        "#require takes a library's name as a string, as in #require \"nx\"."
   | _ -> Run
 
 let flush_formatters () =
   Format.pp_print_flush Format.std_formatter ();
   Format.pp_print_flush Format.err_formatter ()
 
-(* [raised ~located phrase] is the report of the exception [phrase] raised,
-   after the phrase's location when [located]: the toplevel prints none. *)
+(* [raised ~located phrase] is the failure of the exception [phrase] raised, at
+   the phrase, whose location the report starts with when [located]: the
+   toplevel prints none. *)
 let raised ~located (phrase : Parsetree.toplevel_phrase) =
   let report = Buffer.contents exception_report in
   match phrase with
-  | Ptop_def (first :: _ as items) when located ->
+  | Ptop_def (first :: _ as items) ->
       let last = List.nth items (List.length items - 1) in
       let loc = { first.pstr_loc with loc_end = last.pstr_loc.loc_end } in
-      Format.asprintf "%a:@\n%s" Location.print_loc loc report
-  | _ -> report
+      let report =
+        if not located then report
+        else Format.asprintf "%a:@\n%s" Location.print_loc loc report
+      in
+      { report; span = span loc }
+  | _ -> { report; span = None }
 
 (* [track env phrase] mirrors in [Globals] what [phrase], a directive that ran,
    did to the toplevel's printers. *)
@@ -219,12 +244,12 @@ let execute ~located phrase =
   Buffer.clear exception_report;
   (* The report prints types, so it is made before they are undone. *)
   let rejected exn =
-    let report = report exn in
+    let failure = failed exn in
     Btype.backtrack snapshot;
-    Some report
+    Some failure
   in
   match phrase with
-  | Parsetree.Ptop_dir { pdir_arg; _ } -> (
+  | Parsetree.Ptop_dir { pdir_arg; pdir_loc; _ } -> (
       let b = Buffer.create 64 in
       let ppf = Format.formatter_of_buffer b in
       let env = !Toploop.toplevel_env in
@@ -235,7 +260,7 @@ let execute ~located phrase =
             track env phrase;
             print_string (Buffer.contents b);
             None)
-          else Some (Buffer.contents b)
+          else Some { report = Buffer.contents b; span = span pdir_loc }
       | exception Location.Error ({ main; _ } as e)
         when Location.is_none main.loc ->
           let loc =
@@ -304,7 +329,7 @@ let phrases ~located lexbuf =
           match screen phrase with
           | Run -> execute ~located phrase
           | Skip -> None
-          | Fail report -> Some report
+          | Fail failure -> Some failure
         in
         flush_formatters ();
         match error with None -> run rest | Some _ -> error)
@@ -312,7 +337,7 @@ let phrases ~located lexbuf =
   let error =
     match !Toploop.parse_use_file lexbuf with
     | phrases -> run phrases
-    | exception exn -> Some (report exn)
+    | exception exn -> Some (failed exn)
   in
   (error, !reads)
 
@@ -366,17 +391,19 @@ let cell capture ~values c =
   Quill2.Session.set ~read:(fun r -> send (fun c -> c.input r)) values;
   current := Some capture;
   capture.start ();
-  let error, reads = phrases ~located:(not c.fails) lexbuf in
+  let failure, reads = phrases ~located:(not c.fails) lexbuf in
   let waited = wait () in
   flush_formatters ();
   capture.stop ();
   current := None;
+  let reports = Option.to_list (Option.map (fun f -> f.report) failure) in
   let error =
-    match Option.to_list error @ waited with
+    match reports @ waited with
     | [] -> None
     | reports -> Some (String.concat "" reports)
   in
-  ({ error; stopped = !stopping }, reads)
+  let at = Option.bind failure (fun f -> f.span) in
+  ({ error; at; stopped = !stopping }, reads)
 
 (* Setup *)
 

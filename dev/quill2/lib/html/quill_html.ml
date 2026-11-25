@@ -6,7 +6,7 @@
 open Cmarkit
 module C = Cmarkit_renderer.Context
 
-let highlight = Highlight.to_html
+let highlight ?error s = Highlight.to_html ?error s
 let strf = Printf.sprintf
 
 let escape s =
@@ -33,7 +33,7 @@ let in_file_order es =
   List.stable_sort compare es
 
 let err_title = "a page starts with its title, a # heading"
-let err_math = "math is not rendered yet: write it as code"
+let err_math = "math is not rendered yet; put it in backquotes for now"
 
 (* Paths and destinations *)
 
@@ -465,6 +465,7 @@ type page = {
   description : string;
   body : string;
   cells : string list;
+  prose : string list;
   contents : (string * string) list;
   previous : nav option;
   next : nav option;
@@ -483,9 +484,12 @@ type state = {
   marks : (int * mark) list;
   inputs : (int * input list) list;
   times : (int * float) list;
+  spans : (int * (int * int)) list; (* The bytes each cell's error names. *)
   actions : bool;
   mutable cell : int;
   mutable cells : string list; (* The cells' elements so far, latest first. *)
+  mutable prose : string list;
+      (* The prose blocks' elements so far, likewise. *)
   mutable notes : (string * int) list;
   mutable pending : (int * Block.Footnote.t) list;
   mutable contents : (string * string) list;
@@ -743,9 +747,12 @@ let figure_html st n (cell : Quill_doc.cell) img =
   in
   strf "<figure%s>%s%s</figure>\n" id img caption
 
-let pre cls text =
-  strf "<pre class=\"%s\" tabindex=\"0\"><samp>%s</samp></pre>\n" cls
+let pre ?(id = "") cls text =
+  let id = if id = "" then "" else strf " id=\"%s\"" id in
+  strf "<pre class=\"%s\" tabindex=\"0\"%s><samp>%s</samp></pre>\n" cls id
     (escape text)
+
+let error_id n = strf "error-%d" n
 
 (* A cell with an id or a caption shows its first figure as a figure. *)
 let outputs st n (cell : Quill_doc.cell) =
@@ -765,22 +772,22 @@ let outputs st n (cell : Quill_doc.cell) =
         figure_html st n cell (img f) :: List.map output rest
     | o :: rest -> output o :: html rest
   in
+  let id = if st.actions then error_id n else "" in
   let error =
     Option.fold ~none:""
-      ~some:(fun (e : Quill_doc.text) -> pre "error" (e :> string))
+      ~some:(fun (e : Quill_doc.text) -> pre ~id "error" (e :> string))
       cell.region.error
   in
   String.concat "" (html cell.region.outputs) ^ error
 
-(* A mark is its [data-mark], its label, and its reason, or [""]. *)
-let mark_html m =
-  match m with
-  | Running -> ("running", "Running", "")
-  | Queued -> ("queued", "Queued", "")
-  | Stale why -> ("stale", "Stale", why)
-  | Blocked why -> ("blocked", "Blocked", if why = "" then "" else "by " ^ why)
-  | Off_file why -> ("off-file", "Off the file", why)
-  | Stopped -> ("stopped", "Stopped", "")
+(* A mark's kind, its [data-mark]. *)
+let kind = function
+  | Running -> "running"
+  | Queued -> "queued"
+  | Stale _ -> "stale"
+  | Blocked _ -> "blocked"
+  | Off_file _ -> "off-file"
+  | Stopped -> "stopped"
 
 (* Icons of a cell's actions, drawn in the text's colour. *)
 let run_icon =
@@ -791,12 +798,21 @@ let delete_icon =
   "<svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M2.5 4h11M6 \
    4V2.5h4V4M4 4l.75 9.5h6.5L12 4M6.75 6.5v4.5M9.25 6.5v4.5\"/></svg>"
 
-(* [add_html ~label] is the line that adds a cell, with its button. *)
-let add_html ~label =
+(* [add_html ?text ~label] is the line that adds a cell, with its button, and
+   the button that adds text, named [text], when given. *)
+let add_html ?text ~label () =
+  let text =
+    Option.fold ~none:""
+      ~some:
+        (strf
+           "<button type=\"button\" class=\"text\" aria-label=\"%s\">+ \
+            Text</button>")
+      text
+  in
   strf
     "<div class=\"insert\"><button type=\"button\" class=\"add\" \
-     aria-label=\"%s\">+ Cell</button></div>\n"
-    label
+     aria-label=\"%s\">+ Code</button>%s</div>\n"
+    label text
 
 (* [tools n] is the toolbar of cell [n], from 0. *)
 let tools n =
@@ -816,6 +832,36 @@ let duration s =
   if s < 10. then strf "%.1f s" s
   else if s < 60. then strf "%.0f s" s
   else strf "%d min %d s" (truncate s / 60) (truncate s mod 60)
+
+(* [reason ~took m] is the reason of the mark [m] of a cell whose run took
+   [took] seconds, if it ended. *)
+let reason ~took = function
+  | Running -> "Running"
+  | Queued -> "Queued"
+  | Stale "" -> "Stale"
+  | Stale why -> "Stale · " ^ why
+  | Blocked "" -> "Blocked"
+  | Blocked why -> "Blocked by " ^ why
+  | Off_file "" -> "Off the file"
+  | Off_file why -> "Off the file · " ^ why
+  | Stopped -> (
+      match took with
+      | Some s -> "Stopped after " ^ duration s
+      | None -> "Stopped")
+
+(* Ranges: the cells next to each other whose marks are of one kind. *)
+
+let kind_at st n = Option.map kind (List.assoc_opt n st.marks)
+
+let reason_at st n =
+  Option.map
+    (reason ~took:(List.assoc_opt n st.times))
+    (List.assoc_opt n st.marks)
+
+(* [range_end st n] is the last cell of the range that holds the marked cell
+   [n]. *)
+let rec range_end st n =
+  if kind_at st (n + 1) = kind_at st n then range_end st (n + 1) else n
 
 (* An input's control sits in an element that names it in [data-input], which
    the live page's script reads when the control changes. The label holds only
@@ -867,51 +913,70 @@ let cell_html st c (cell : Quill_doc.cell) =
     | _ -> ""
   in
   let mark = List.assoc_opt n st.marks in
+  let joined = n > 0 && mark <> None && kind_at st (n - 1) = kind_at st n in
   let marked =
     Option.fold ~none:""
       ~some:(fun m ->
-        let kind, _, _ = mark_html m in
-        strf " data-mark=\"%s\"" kind)
+        strf " data-mark=\"%s\"%s" (kind m)
+          (if joined then " data-joined" else ""))
       mark
   in
-  (* A reason the cell above showed already is for screen readers, and the
-     label's title. *)
-  let repeated =
-    n > 0 && mark <> None && List.assoc_opt (n - 1) st.marks = mark
+  (* A reason the cell above shows already is for screen readers. *)
+  let why =
+    match reason_at st n with
+    | None -> ""
+    | Some text ->
+        let hidden = n > 0 && reason_at st (n - 1) = Some text in
+        strf "<span class=\"why%s\" id=\"why-%d\">%s</span>"
+          (if hidden then " hidden" else "")
+          n (escape text)
+  in
+  (* The head of a range that a run would update runs to the range's end. A run
+     would fail again at the cell above a blocked range, whose head edits it
+     instead. *)
+  let to_here =
+    match mark with
+    | Some (Blocked _) when st.actions && not joined ->
+        strf
+          "<button type=\"button\" class=\"to\" data-edit=\"%d\">Edit cell \
+           %d</button>"
+          (n - 1) n
+    | Some (Stale _ | Off_file _ | Stopped) when st.actions && not joined ->
+        let last = range_end st n in
+        strf
+          "<button type=\"button\" class=\"to\" data-to=\"%d\" \
+           aria-label=\"Run to cell %d\">Run to here</button>"
+          last (last + 1)
+    | _ -> ""
   in
   let state =
-    let label =
-      Option.fold ~none:""
-        ~some:(fun m ->
-          let _, label, why = mark_html m in
-          let why = escape why in
-          if why = "" then strf "<strong>%s</strong>" label
-          else if repeated then
-            strf
-              "<strong title=\"%s\">%s</strong> <span class=\"why \
-               hidden\">%s</span>"
-              why label why
-          else
-            strf "<strong>%s</strong> <span class=\"why\">%s</span>" label why)
-        mark
-    and time =
-      Option.fold ~none:""
-        ~some:(fun s -> strf "<span class=\"time\">%s</span>" (duration s))
-        (List.assoc_opt n st.times)
+    (* A blocked cell's time is of a run whose outputs the failure above
+       outdates, and a stopped cell's is in its reason. *)
+    let time =
+      match (mark, List.assoc_opt n st.times) with
+      | Some (Stopped | Blocked _), _ | _, None -> ""
+      | _, Some s -> strf "<span class=\"time\">%s</span>" (duration s)
     (* A live page's cell has its actions at the end of its state's row. *)
     and tools = if st.actions then tools n else "" in
-    if label = "" && time = "" && tools = "" then ""
-    else strf "<p class=\"state\">%s%s%s</p>\n" label time tools
+    if why = "" && time = "" && tools = "" then ""
+    else strf "<p class=\"state\">%s%s%s%s</p>\n" why to_here time tools
   in
   (* A live page's cell is its group's one tab stop, so its code is not. *)
+  let failed = Option.is_some cell.region.error in
+  let error =
+    if st.actions && failed then List.assoc_opt n st.spans else None
+  in
   let code =
     if cell.hide then
       strf "<template data-cell>%s</template>\n" (escape cell.source)
     else
       strf
-        "<pre class=\"code\"%s><code class=\"language-ocaml\">%s</code></pre>\n"
+        "<pre class=\"code\"%s%s><code class=\"language-ocaml\">%s</code></pre>\n"
         (if st.actions then "" else " tabindex=\"0\"")
-        (highlight cell.source)
+        (Option.fold ~none:""
+           ~some:(fun (a, b) -> strf " data-error=\"%d-%d\"" a b)
+           error)
+        (Highlight.to_html ?error ~described_by:(error_id n) cell.source)
   in
   let controls =
     String.concat ""
@@ -921,8 +986,19 @@ let cell_html st c (cell : Quill_doc.cell) =
   let group, add =
     if not st.actions then ("", "")
     else
-      ( strf " role=\"group\" aria-label=\"Cell %d\"" (n + 1),
-        add_html ~label:(strf "Add a cell below cell %d" (n + 1)) )
+      let ids =
+        (if mark = None then [] else [ strf "why-%d" n ])
+        @ if failed then [ error_id n ] else []
+      in
+      let described =
+        if ids = [] then ""
+        else strf " aria-describedby=\"%s\"" (String.concat " " ids)
+      in
+      ( strf " role=\"group\" aria-label=\"Cell %d\"%s" (n + 1) described,
+        add_html
+          ~text:(strf "Add text below cell %d" (n + 1))
+          ~label:(strf "Add a cell below cell %d" (n + 1))
+          () )
   in
   let html =
     strf
@@ -1083,10 +1159,28 @@ let neighbours st meta =
       (Option.map nav previous, Option.map nav next)
   | _ -> (None, None)
 
+(* [header_html ~number ~anchor ~title ~lede] is a page's header: its chapter's
+   number, its title and its lede. *)
+let header_html ~number ~anchor ~title ~lede =
+  let eyebrow =
+    Option.fold ~none:""
+      ~some:(fun n -> strf "<p class=\"eyebrow\">Chapter %s</p>\n" (escape n))
+      number
+  in
+  let lede =
+    Option.fold ~none:"" ~some:(strf "<p class=\"lede\">%s</p>\n") lede
+  in
+  strf "<header>\n%s<h1 id=\"%s\">%s</h1>\n%s</header>\n" eyebrow
+    (escape anchor) (escape title) lede
+
 (* The lede and the body are rendered in one pass over [t], so that they number
    footnotes and cells as one page. *)
 let render_page st t (h : head) =
   let parts = ref (None, "") in
+  let texts = Array.of_list (Quill_doc.prose t) in
+  let number =
+    Option.bind st.self (fun e -> Option.map string_of_int e.chapter)
+  in
   let doc c _ =
     let b = C.buffer c in
     let take () =
@@ -1102,12 +1196,45 @@ let render_page st t (h : head) =
         h.lede
     in
     flush_notes st c;
+    (* A live page holds its title and lede in its first prose block, and each
+       block, the Markdown between two cells, in an element of its own. *)
+    if st.actions then begin
+      let notes = take () in
+      C.string c
+        (header_html ~number ~anchor:(anchor h.heading) ~title:h.title ~lede);
+      C.string c notes
+    end;
+    let body = Buffer.create 4096 in
+    let wrap () =
+      let k = List.length st.prose in
+      let html = take () in
+      let hidden = if String.trim html = "" then " hidden" else "" in
+      let block =
+        strf
+          "<div class=\"prose\" data-prose=\"%d\" role=\"group\" \
+           aria-label=\"Text\"%s>\n\
+           %s<template>%s</template></div>\n"
+          k hidden html
+          (escape texts.(k))
+      in
+      st.prose <- block :: st.prose;
+      Buffer.add_string body block
+    in
     List.iter
       (fun bl ->
-        C.block c bl;
+        (match bl with
+        | Quill_doc.Cell _ when st.actions ->
+            wrap ();
+            C.block c bl;
+            Buffer.add_string body (take ())
+        | _ -> C.block c bl);
         flush_notes st c)
       h.rest;
-    parts := (lede, take ());
+    if st.actions then begin
+      wrap ();
+      parts := (lede, Buffer.contents body)
+    end
+    else parts := (lede, take ());
     true
   in
   let r = Cmarkit_renderer.make ~inline:(inline st) ~block:(block st) ~doc () in
@@ -1116,7 +1243,7 @@ let render_page st t (h : head) =
     (Buffer.create 4096) (Quill_doc.doc t);
   let lede, body = !parts in
   let body =
-    if st.actions && st.cell = 0 then body ^ add_html ~label:"Add a cell"
+    if st.actions && st.cell = 0 then body ^ add_html ~label:"Add a cell" ()
     else body
   in
   let previous, next = neighbours st h.title_meta in
@@ -1128,18 +1255,19 @@ let render_page st t (h : head) =
   {
     title = h.title;
     anchor = anchor h.heading;
-    number = Option.bind st.self (fun e -> Option.map string_of_int e.chapter);
+    number;
     lede;
     description;
     body;
     cells = List.rev st.cells;
+    prose = List.rev st.prose;
     contents = List.rev st.contents;
     previous;
     next;
   }
 
-let render ?book ?(marks = []) ?(inputs = []) ?(times = []) ?(actions = false)
-    ~link t =
+let render ?book ?(marks = []) ?(inputs = []) ?(times = []) ?(errors = [])
+    ?(actions = false) ~link t =
   let self = Option.map (fun b -> page_of b t) book in
   let math = math_errors t in
   match head t with
@@ -1157,9 +1285,11 @@ let render ?book ?(marks = []) ?(inputs = []) ?(times = []) ?(actions = false)
           marks;
           inputs;
           times;
+          spans = errors;
           actions;
           cell = 0;
           cells = [];
+          prose = [];
           notes = [];
           pending = [];
           contents = [];
@@ -1243,7 +1373,7 @@ let nav_html rel label = function
          class=\"eyebrow\">%s</span>%s</a>\n"
         rel rel (escape n.href) label (escape n.title)
 
-let document ?lang ?script ~assets ~source p =
+let document ?lang ?script ~assets ~source (p : page) =
   let style =
     match assets with
     | Embedded -> strf "<style>\n%s</style>" (stylesheet data_uri)
@@ -1254,13 +1384,10 @@ let document ?lang ?script ~assets ~source p =
         in
         strf "<link rel=\"stylesheet\" href=\"%squill.css\">" (escape dir)
   in
-  let eyebrow =
-    Option.fold ~none:""
-      ~some:(fun n -> strf "<p class=\"eyebrow\">Chapter %s</p>\n" (escape n))
-      p.number
-  in
-  let lede =
-    Option.fold ~none:"" ~some:(strf "<p class=\"lede\">%s</p>\n") p.lede
+  let header =
+    if p.prose <> [] then ""
+    else
+      header_html ~number:p.number ~anchor:p.anchor ~title:p.title ~lede:p.lede
   in
   let html =
     Option.fold ~none:"<html>"
@@ -1291,11 +1418,8 @@ let document ?lang ?script ~assets ~source p =
         ~some:(fun url ->
           strf "\n<script src=\"%s\" defer></script>" (escape url))
         script;
-      "\n</head>\n<body>\n<main class=\"quill\">\n<header>\n";
-      eyebrow;
-      strf "<h1 id=\"%s\">%s</h1>\n" (escape p.anchor) (escape p.title);
-      lede;
-      "</header>\n";
+      "\n</head>\n<body>\n<main class=\"quill\">\n";
+      header;
       p.body;
       pager;
       strf "<footer><a href=\"%s\">Source</a></footer>\n" (escape source);
