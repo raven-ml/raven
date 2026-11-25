@@ -842,6 +842,25 @@ let one_tap =
    reaches the kernel of two windowed axes. *)
 let two_windows = { one_tap with size = [| 2; 3 |]; fseed = 4 }
 
+(* A fold of 256 int32 elements, one group's, under a window of 32 taps, at a
+   budget between the launches of a resumed range of 16 taps over one element
+   (27.9 us) and over the group's 256 (28.5 us): the group fits ranges of 8
+   (18.1 us), and a range sized by one element's launch passes the budget at the
+   group's. *)
+let group_range =
+  {
+    fshape = [| 1; 256 |];
+    flo = [| 0; 0 |];
+    fhi = [| 0; 0 |];
+    size = [| 1; 32 |];
+    step = [| 1; 1 |];
+    dil = [| 1; 1 |];
+    fdt = D.Any D.Int32;
+    budget = 2.82e-5;
+    taps = 31;
+    fseed = 5;
+  }
+
 (* A fold of 2,000 elements under windows of 1,000 taps on the second axis,
    under the least budget the generator draws: the middle elements read 1,000
    taps, a chain tens of times the budget's, so the taps run in several ranges,
@@ -1431,13 +1450,26 @@ let () =
          group "folds"
            [
              prop "a fold in ranges of taps agrees with nx.cpu"
-               ~examples:[ narrow_divisions; one_tap; two_windows; late_first ]
+               ~examples:
+                 [
+                   narrow_divisions;
+                   one_tap;
+                   two_windows;
+                   late_first;
+                   group_range;
+                 ]
                (Gen.with_pp pp_tapped tapped_gen)
                law_tapped;
              prop
                "a fold in ranges of taps, a part a launch, agrees with nx.cpu"
-               ~examples:[ narrow_divisions; one_tap; two_windows; late_first ]
-               (Gen.with_pp pp_tapped tapped_gen) (fun c ->
+               ~examples:
+                 [
+                   narrow_divisions;
+                   one_tap;
+                   two_windows;
+                   late_first;
+                   group_range;
+                 ] (Gen.with_pp pp_tapped tapped_gen) (fun c ->
                  parted (fun () -> law_tapped c));
              test "a fold's element first read past the first range agrees"
                test_late_first;

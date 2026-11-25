@@ -1218,10 +1218,11 @@ let fold ~ops (pad : Nx_kernel.pad) ~dst x =
       let cost ~resume ~l =
         fold_cost k ~wide ~rank:r ~width ~narrow ~wins ~reads ~resume ~l
       in
-      (* Tap numbers in ranges as long as an element's launch allows. A range of
-         every tap is the call's one launch, which resumes no sum. *)
+      (* Tap numbers in ranges as long as a group's launch allows, of the call's
+         elements up to a group's. A range of every tap is the call's one
+         launch, which resumes no sum. *)
       let fits l =
-        most ~threads ~per:threads ~resident ~count:1
+        most ~threads ~per:threads ~resident ~count:n
           (cost ~resume:(l < total) ~l)
         > 0
       in
