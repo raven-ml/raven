@@ -2344,8 +2344,9 @@ let slices_examples =
    each launch's estimate lies within the budget, so its bytes within what the
    budget moves at the bandwidth; and the substitution packs its units, each
    launch but a block's last holding more than the budget less one unit's share,
-   so that its launches number at most its blocks and its estimates over
-   that. *)
+   so that its launches number at most its blocks and its estimates over that.
+   Its blocks are, for each block of 512 columns from the right, those of 127
+   rows from the bottom up to the block's last column. *)
 let test_eig_vector_plans () =
   let line (name, dt, n) =
     let kb =
@@ -2364,7 +2365,12 @@ let test_eig_vector_plans () =
         ~resident:l.resident cost
     in
     let budget = Plan.allowed () in
-    let blocks = (n + 126) / 127 in
+    let bw = Int.min n 512 in
+    let blocks = ref 0 in
+    for j = 0 to ((n + bw - 1) / bw) - 1 do
+      blocks := !blocks + ((n - (j * bw) + 126) / 127)
+    done;
+    let blocks = !blocks in
     let total = ref 0. and unit = ref 0. and count = ref 0 in
     Array.iter
       (fun (l : Plan.launch) ->
@@ -2404,10 +2410,10 @@ let test_eig_vector_plans () =
   expect (output ())
   @@ __POS_OF__
        {|
-    float32 800: 3589 launches, 10 substituting
-    float32 6000: 44316 launches, 296 substituting
-    complex64 400: 1883 launches, 4 substituting
-    complex64 4100: 31818 launches, 153 substituting
+    float32 800: 3615 launches, 10 substituting
+    float32 6000: 45827 launches, 308 substituting
+    complex64 400: 1889 launches, 4 substituting
+    complex64 4100: 32619 launches, 273 substituting
   |}
 
 (* eig's multishift QR fits a launch below the orders the mli states and not
@@ -2442,11 +2448,13 @@ let test_eig_finish_nan () =
   let b = metal () in
   let n = 4 and tnb = K.sp_tnb in
   let nn = n * n in
-  (* In 4-byte words, at complex64: H, Z and X, then Z X. *)
-  let xs = 6 * nn in
-  let scale = (8 * nn) + (2 * n) + (4 * n * tnb) + (2 * tnb * tnb) in
+  (* In 4-byte words, at complex64: H, which holds Z X; at order 4 a scratch of
+     n² elements; τ, Y, V and T; the reals and the words; then X. *)
+  let xs = 0 in
+  let scale = (4 * nn) + (2 * n) + (4 * n * tnb) + (2 * tnb * tnb) in
   let ok = scale + (5 * n) in
-  let per = (((ok + 4 + K.sp_eig_state) * 4) + 255) / 256 * 256 in
+  let x = (((ok + 4 + K.sp_eig_state) * 4) + 15) / 16 * 16 in
+  let per = (x + (8 * nn) + 255) / 256 * 256 in
   let ws = Array.make (per / 4) 0l in
   let word = Int32.bits_of_float in
   for i = 0 to n - 1 do
@@ -2507,9 +2515,33 @@ let test_eig_finish_nan () =
         (Array.make (2 * nn) (-1.))
         (Array.sub got (2 * nn) (2 * nn)))
 
+(* eig at complex64 past order 75 with v given over a's own memory gives the
+   bits of the call whose v is its own: eig reads a before it first writes v,
+   where it forms Z (sp_eig.h). *)
+let test_eig_shared_v () =
+  let b = metal () in
+  let module Kn = (val b.kernels) in
+  let n = 100 in
+  let r = Random.State.make [| 31 |] in
+  let el _ =
+    let u () = Random.State.float r 2. -. 1. in
+    { Complex.re = u (); im = u () }
+  in
+  let a =
+    A.of_array D.Complex64 (Iarray.of_array [| n; n |]) (Array.init (n * n) el)
+  in
+  b.around (fun () ->
+      let want = results b (Eig true) (A.Any a) in
+      let x = Support.on b a in
+      let w = A.create b.device D.Complex64 (Iarray.of_array [| n |]) in
+      equal ~msg:"eig's answer" answer A.Done (Kn.eig ~w ~v:x x);
+      equal ~msg:"w" same_bits want.(0) (bits (A.Any w));
+      equal ~msg:"v" same_bits want.(1) (bits (A.Any x)))
+
 let eig_vectors () =
   group "eig's vectors"
     [
+      test "v over a's memory gives its own v's bits" test_eig_shared_v;
       cases "across the back substitution's blocks" ~id:pp_dt floats
         test_eig_wide;
       prop "no bit follows where a round of the substitution ends" ~count:4

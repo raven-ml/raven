@@ -37,6 +37,11 @@
                  tests, the counts of the stops that ended the
                  multishift QR's launches
 
+   Z lives in v's memory, its matrix's first n² elements of T,
+   column-major, until eig_finish overwrites it. eig_in and eig_rows are
+   the steps that read a, and eig_scale's Z = I, after them, the first
+   that writes v, so a v that shares a's memory gives the same results.
+
    No value depends on where a launch ends: a launch reads every value
    it needs from the workspace, and the sweeps' state is the loop's own.
 
@@ -52,14 +57,15 @@
    of launches.
 
    Workspace a matrix, [per] bytes apart, column-major (element (i, j)
-   at x[i + j n]): H, Z and X of n² elements, a complex scratch of n², the
-   multishift QR's log, then the vectors' back substitution's, τ of n
-   elements, the Hessenberg
-   panel's Y and V of n x NX_SP_TNB and its T of NX_SP_TNB x NX_SP_TNB,
-   all column-major, then for
-   each index scale, wr, wi, column norms; balancing's counts, n words;
-   four words (ok, the scale's exponent, lo, hi) and the state of
-   balancing and the iteration, NX_SP_EIG_STATE words.
+   at x[i + j n]): H of n² elements, Z X row-major in its place for
+   eig_finish; the scratch (eig_scratch); τ of n elements, the
+   Hessenberg panel's Y and V of n x NX_SP_TNB and its T of NX_SP_TNB x
+   NX_SP_TNB; for each index scale, wr, wi, column norms; balancing's
+   counts, n words; four words (ok, the scale's exponent, lo, hi) and
+   the state of balancing and the iteration, NX_SP_EIG_STATE words; then
+   from the next 16 bytes X, n x NX_SP_TNB without the vectors, and with
+   them X's block and one Y block, or two past one block of columns
+   (eig_bw), n x (eig_bw + 1) each.
 
    This follows nx.amd's sp_eig.h. */
 
@@ -118,27 +124,70 @@ static inline T ms_dot(P u, int us, Q x, int xs, int terms, bool cj) {
 
 template <class T> struct eig_ws {
   device T *h, *z, *x;
-  device cf *xs;
-  device T *t;
+  device uchar *s;
+  device int *perm;
   device T *tau, *y, *v, *tt;
   device float *scale, *wr, *wi, *cn;
   device int *cnt, *ok, *st;
 };
 
-/* Matrix [b]'s workspace, [tb] an element's bytes: a step of parts alone
-   takes its format's workspace as T = float. */
+/* The scratch's users take it one at a time: isolation's permutation
+   of a's rows and columns, n words; past order MS_NMIN, the multishift QR's log
+   (ms_log), MS_LOGN entries of MS_LOGW words, then at most MS_LOGN
+   factors of order MS_KDU, within 8 n² bytes; and the back
+   substitution's exponent table and, past EIG_VB rows, P, a row of
+   NX_SP_HALF a column of a block of columns (eig_block). */
+#define MS_NMIN 75
+#define MS_LOGN 128
+#define MS_LOGW 8
+#define MS_KDU 32
+#define EIG_VB (NX_SP_HALF - 1)
+#define EIG_BW 512
+
+/* The columns of the back substitution's blocks, from the right: n − k bw
+   down to n − (k + 1) bw or 0, and the column before, which a pair may
+   share with the block to its left. */
+static inline int eig_bw(int n) { return metal::min(n, EIG_BW); }
+
+/* The exponent table's words: a block's columns ⌈n / EIG_VB⌉, rounded up
+   to 4. */
+static inline ulong eig_scale_words(int n) {
+  return ((ulong(eig_bw(n) + 1) * ((n + EIG_VB - 1) / EIG_VB)) + 3) &
+         ~ulong(3);
+}
+
+/* The log's factors' elements of [tb] bytes, past order MS_NMIN. */
+static inline long eig_log_cap(int n, int tb) {
+  const long all = (long(n) * n * 8 - MS_LOGN * MS_LOGW * 4) / tb;
+  return metal::min(all, long(MS_LOGN) * MS_KDU * MS_KDU);
+}
+
+/* The scratch's bytes, the most of its users', rounded up to 16. */
+static inline ulong eig_scratch(int n, int tb) {
+  const ulong perm = ulong(n) * 4;
+  const ulong log =
+      n > MS_NMIN ? MS_LOGN * MS_LOGW * 4 + ulong(eig_log_cap(n, tb)) * tb : 0;
+  const ulong subst =
+      eig_scale_words(n) * 4 +
+      (n > EIG_VB ? ulong(NX_SP_HALF) * (eig_bw(n) + 1) * tb : 0);
+  return (metal::max(metal::max(perm, log), subst) + 15) & ~ulong(15);
+}
+
+/* Matrix [b]'s workspace, its Z in [v] where given, [tb] an element's
+   bytes: a step of parts alone takes its format's workspace as T =
+   float. */
 template <class T>
 static inline eig_ws<T> eig_of(device uchar *base, long b, int n, ulong per,
+                               device float *v = nullptr,
                                int tb = sizeof(T)) {
   eig_ws<T> ws;
   const ulong nn = ulong(n) * n;
   device uchar *p = base + ulong(b) * per;
   ws.h = (device T *)p;
-  ws.z = (device T *)(p += nn * tb);
-  ws.x = (device T *)(p += nn * tb);
-  ws.xs = (device cf *)(p += nn * tb);
-  ws.t = (device T *)ws.xs;
-  ws.tau = (device T *)(ws.xs + nn);
+  ws.z = v ? (device T *)(v + 2 * ulong(b) * nn) : nullptr;
+  ws.s = p + nn * tb;
+  ws.perm = (device int *)ws.s;
+  ws.tau = (device T *)(ws.s + eig_scratch(n, tb));
   ws.y = (device T *)((device uchar *)ws.tau + ulong(n) * tb);
   ws.v = (device T *)((device uchar *)ws.y + ulong(n) * NX_SP_TNB * tb);
   ws.tt = (device T *)((device uchar *)ws.v + ulong(n) * NX_SP_TNB * tb);
@@ -150,6 +199,8 @@ static inline eig_ws<T> eig_of(device uchar *base, long b, int n, ulong per,
   ws.cnt = (device int *)(ws.cn + n);
   ws.ok = ws.cnt + n;
   ws.st = ws.ok + 4;
+  const ulong xo = (device uchar *)(ws.st + NX_SP_EIG_STATE) - p;
+  ws.x = (device T *)(p + ((xo + 15) & ~ulong(15)));
   return ws;
 }
 
@@ -166,7 +217,7 @@ static inline eig_ws<T> eig_of(device uchar *base, long b, int n, ulong per,
      eig_count   each row's nonzeros off the diagonal
      eig_iso     at most q isolations of a row, then of a column
      eig_colcnt  each column's nonzeros off the diagonal in rows [k, l]
-     eig_tr      each row of the isolated H into a column of a copy
+     eig_perm    isolation's permutation of a's rows and columns
      eig_rows    at most q rows of the scaling's passes, into D alone
      eig_big     D applied to each column, and its largest part
      eig_scale   H scaled into the safe range, τ zeroed, Z = I
@@ -396,18 +447,31 @@ static inline int dexp(device const float *scale, int k, int l, int p) {
   return p < k || p > l || k == l ? 0 : ilogb_(scale[p]);
 }
 
-/* Transpose: row j of H, isolated, into column j of the copy t, so that
-   scaling reads a row as a column. A group a row, unit b n + j. */
+/* Permutation: π with H(i, j) = a(π(i), π(j)) flushed wherever scaling
+   reads H's rows, row i of [lo, hi] at columns from lo, which every swap
+   of isolation exchanged whole. The swaps compose in the order isolation
+   made them, rows' from n − 1 down, then columns' from 0 up: swap s
+   exchanges π's entries at its two indices. A group a matrix, its first
+   thread composing, unit b. */
 template <class T>
-static inline void eig_tr(grp g, long gx, long ngx, device uchar *wsp, int n,
-                          ulong per, long first, long count) {
-  const bool small = is_small(count);
-  for (long u = first + gx; u < count; u += ngx) {
-    long b = u;
-    const int j = int(split(b, n, small));
+static inline void eig_perm(grp g, long gx, long ngx, device uchar *wsp,
+                            int n, ulong per, long first, long count) {
+  for (long b = first + gx; b < count; b += ngx) {
     const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
     if (ws.st[NX_SP_EIG_BAL] != NX_SP_BAL_SCALE) continue;
-    for (int p = g.tid; p < n; p += g.nthr) M(ws.t, p, j) = T(M(ws.h, j, p));
+    for (int p = g.tid; p < n; p += g.nthr) ws.perm[p] = p;
+    barrier();
+    const int lo = ws.ok[2], hi = ws.ok[3];
+    if (g.tid == 0) {
+      auto swap = [&](int i) {
+        const int k = int(ws.scale[i]), x = ws.perm[i];
+        ws.perm[i] = ws.perm[k];
+        ws.perm[k] = x;
+      };
+      for (int i = n - 1; i > hi; i--) swap(i);
+      for (int i = 0; i < lo; i++) swap(i);
+    }
+    barrier();
   }
 }
 
@@ -415,16 +479,16 @@ static inline void eig_tr(grp g, long gx, long ngx, device uchar *wsp, int n,
    of [k, l] as xGEBAL scales it, or, past l, the pass's end: another
    pass where this one rescaled a row and fewer than [passes] ran, else
    done. D stays in scale and H unscaled: a step reads column i from H
-   and row i from the copy t, each element scaled by D⁻¹ · D as it is
-   read, and big applies D once, so that each element of D⁻¹ H D is
-   rounded once. Where eager scaling would have flushed an element in
+   and row i from a through π (eig_perm), flushed as eig_in flushes it,
+   each element scaled by D⁻¹ · D as it is read, and big applies D once,
+   so that each element of D⁻¹ H D is rounded once. Where eager scaling would have flushed an element in
    one pass and scaled it back in a later one, this keeps it. One group
    a matrix; [sh] and [si] a float and an int a thread. */
 template <class T>
 static inline void eig_rows(grp g, long gx, long ngx, threadgroup float *sh,
-                            threadgroup int *si, device uchar *wsp, int n,
-                            ulong per, int passes, int q, long first,
-                            long count) {
+                            threadgroup int *si, device const T *a,
+                            device uchar *wsp, int n, ulong per, int passes,
+                            int q, long first, long count) {
   const int t = g.tid, nt = g.nthr;
   const float ulp = 2 * lim::eps();
   const float sfmin1 = lim::tiny() / ulp, sfmax1 = 1 / sfmin1,
@@ -432,7 +496,7 @@ static inline void eig_rows(grp g, long gx, long ngx, threadgroup float *sh,
   for (long b = first + gx; b < count; b += ngx) {
     const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
     if (ws.st[NX_SP_EIG_BAL] != NX_SP_BAL_SCALE) continue;
-    device T *a = ws.h;
+    device const T *h = ws.h;
     const int k = ws.st[NX_SP_EIG_BK], l = ws.st[NX_SP_EIG_BL];
     int i = ws.st[NX_SP_EIG_BI], pass = ws.st[NX_SP_EIG_BPASS],
         noconv = ws.st[NX_SP_EIG_BNOCONV], phase = NX_SP_BAL_SCALE;
@@ -450,10 +514,11 @@ static inline void eig_rows(grp g, long gx, long ngx, threadgroup float *sh,
          copy, as eager scaling would have left them. */
       const int ei = dexp(ws.scale, k, l, i);
       auto col = [&](int p) {
-        return scaled(T(M(a, p, i)), ei - dexp(ws.scale, k, l, p));
+        return scaled(T(M(h, p, i)), ei - dexp(ws.scale, k, l, p));
       };
+      device const T *ar = a + (ulong(b) * n + ulong(ws.perm[i])) * ulong(n);
       auto row_at = [&](int p) {
-        return scaled(T(M(ws.t, p, i)), dexp(ws.scale, k, l, p) - ei);
+        return scaled(flush(T(ar[ws.perm[p]])), dexp(ws.scale, k, l, p) - ei);
       };
       float c = bnorm_by<T>(g, l - k + 1, [&](long q) { return col(k + int(q)); },
                             sh);
@@ -537,15 +602,15 @@ static inline void eig_big(grp g, long gx, long ngx, threadgroup float *sh,
    the others. */
 template <class T>
 static inline void eig_scale(grp g, long gx, long ngx, threadgroup float *sh,
-                             device uchar *wsp, int vectors, int n, ulong per,
-                             long first, long count) {
+                             device uchar *wsp, device float *v, int n,
+                             ulong per, long first, long count) {
   const int t = g.tid, nt = g.nthr;
   const float ulp = 2 * lim::eps();
   const bool small = is_small(count);
   for (long u = first + gx; u < count; u += ngx) {
     long b = u;
     const int j = int(split(b, n, small));
-    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
+    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per, v);
     const bool ok = ws.ok[0];
     int e = 0;
     if (ok) {
@@ -558,7 +623,7 @@ static inline void eig_scale(grp g, long gx, long ngx, threadgroup float *sh,
         M(ws.h, i, j) = scaled(T(M(ws.h, i, j)), e);
       if (t == 0) ws.tau[j] = elt<T>(0);
       if (t == 0 && j == 0) ws.st[NX_SP_EIG_TICKET] = 0;
-      for (int i = t; vectors && i < n; i += nt)
+      for (int i = t; v && i < n; i += nt)
         M(ws.z, i, j) = elt<T>(float(i == j));
     }
     barrier();
@@ -1366,11 +1431,9 @@ static inline void lahqr(grp g, thread qr_state &s, bool wantt, int n, int lo,
    end. Each update is complete when its drain ends, so where a launch
    ends changes no bit. */
 
-#define MS_NMIN 75
 #define MS_NSR 16
 #define MS_NWR 16
 #define MS_NWMAX 32
-#define MS_KDU 32
 #define MS_NIBBLE 14
 #define MS_KEXNW 5
 #define MS_KEXSH 6
@@ -1395,17 +1458,14 @@ template <class T> static inline ms_ws<T> ms_of(thread const eig_ws<T> &ws) {
   return m;
 }
 
-/* The log of a launch's far updates, in the complex scratch, which the
-   QR leaves free: MS_LOGN entries of MS_LOGW words, then their factors,
+/* The log of a launch's far updates, in the scratch, which the QR
+   leaves free: MS_LOGN entries of MS_LOGW words, then their factors,
    [cap] elements. An entry: the factor's order nu, its first row (as a
    left factor) or column (as a right one) f, the columns [l0, l1] its
    left factor takes, the rows [r0, r1) its right factor takes, whether
    Z's rows take it, and its offset in the factors, which hold it nu x nu
    column-major. eig_qr empties it as a launch starts, and eig_drain
    applies it in order. */
-#define MS_LOGN 128
-#define MS_LOGW 8
-
 template <class T> struct ms_log {
   device int *hd;
   device T *fs;
@@ -1415,10 +1475,9 @@ template <class T> struct ms_log {
 template <class T>
 static inline ms_log<T> ms_log_of(thread const eig_ws<T> &ws, int n) {
   ms_log<T> l;
-  l.hd = (device int *)ws.xs;
+  l.hd = (device int *)ws.s;
   l.fs = (device T *)(l.hd + MS_LOGN * MS_LOGW);
-  l.cap = long((ulong(n) * n * sizeof(cf) - MS_LOGN * MS_LOGW * 4) /
-               sizeof(T));
+  l.cap = eig_log_cap(n, sizeof(T));
   return l;
 }
 
@@ -2938,11 +2997,12 @@ static inline void ms_epoch(grp g, threadgroup float *sh,
    all, m = max(10, h). One group a matrix. */
 template <class T>
 static inline void eig_qr(grp g, long gx, long ngx, threadgroup float *sh,
-                          device uchar *wsp, int vectors, int n, int itq, int q,
-                          ms_allowance al, int ms_sweeps, int ms_shifts,
+                          device uchar *wsp, device float *v, int n, int itq,
+                          int q, ms_allowance al, int ms_sweeps, int ms_shifts,
                           int window, ulong per, long first, long count) {
+  const bool vectors = v != nullptr;
   for (long b = first + gx; b < count; b += ngx) {
-    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
+    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per, v);
     qr_state s = state_of(ws.st);
     /* The drain before this launch applied the log. */
     if (g.tid == 0) ws.st[NX_SP_EIG_MS_LOG] = 0;
@@ -2950,13 +3010,12 @@ static inline void eig_qr(grp g, long gx, long ngx, threadgroup float *sh,
     const int lo = ws.ok[2], hi = ws.ok[3], h = hi - lo + 1;
     if (h > MS_NMIN) {
       const long m = metal::max(10, h);
-      ms_epoch(g, sh, ws, vectors != 0, n, lo, hi, itq, al,
+      ms_epoch(g, sh, ws, vectors, n, lo, hi, itq, al,
                long(ms_sweeps) * ((m + 15) / 16 + 10),
                long(ms_shifts) * m * (m + 186), window);
       continue;
     }
-    lahqr(g, s, vectors != 0, n, lo, hi, ws.h, ws.wr, ws.wi,
-          vectors ? ws.z : nullptr, itq, q);
+    lahqr(g, s, vectors, n, lo, hi, ws.h, ws.wr, ws.wi, ws.z, itq, q);
     barrier();
     if (g.tid == 0) {
       ws.st[NX_SP_EIG_PHASE] = s.phase;
@@ -2977,15 +3036,15 @@ static inline void eig_qr(grp g, long gx, long ngx, threadgroup float *sh,
    the group's ms_dot. The units from [first] to [count] − 1. */
 template <class T>
 static inline void eig_drain(grp g, long gx, long ngx, device uchar *wsp,
-                             int n, int vectors, ulong per, long first,
+                             device float *v, int n, ulong per, long first,
                              long count) {
   const bool small = is_small(count);
-  const long units = long(vectors ? 3 : 2) * n;
+  const long units = long(v ? 3 : 2) * n;
   for (long q = first + gx * g.nthr + g.tid; q < count; q += ngx * g.nthr) {
     long b = q;
     const long u = split(b, units, small);
     const int kind = int(u / n), k = int(u % n) + 1;
-    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
+    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per, v);
     const ms_log<T> lg = ms_log_of(ws, n);
     const int entries = ws.st[NX_SP_EIG_MS_LOG];
     device T *m = kind == 2 ? ws.z : ws.h;
@@ -3061,7 +3120,6 @@ static inline float cabs1(cf x) { return fabs_(x.re) + fabs_(x.im); }
    c where it lies in [r0, r1) and is not the upper row of a 2 x 2 block
    (or c's own pair) whose lower row r1 the block below solved, or where
    it is r0 − 1 and this block solves it; each row has one owner. */
-#define EIG_VB (NX_SP_HALF - 1)
 
 /* x 2^e for e <= 0: past EIG_FLUSH every finite float flushes to zero,
    and ldexp_ takes exponents down to about −500 alone. */
@@ -3079,26 +3137,44 @@ static inline bool eig_below(device const T *s, int n, int k, int ki,
 }
 
 /* The exponent table: a column's scale after each block, as a power of
-   two, n ⌈n / EIG_VB⌉ words at the scratch's start; P after it. */
-static inline device int *eig_scales(device cf *xs) { return (device int *)xs; }
-static inline ulong eig_scale_words(int n) {
-  return ((ulong(n) * ((n + EIG_VB - 1) / EIG_VB)) + 3) & ~ulong(3);
+   two, at the scratch's start; P after it. */
+static inline device int *eig_scales(device uchar *s) {
+  return (device int *)s;
+}
+
+/* Column block [kb]'s columns [j0, j1) and its first column c0 = max(j0
+   − 1, 0). */
+struct eig_cols {
+  int j0, j1, c0;
+};
+
+static inline eig_cols eig_cols_of(int n, int kb) {
+  const int j1 = n - kb * eig_bw(n), j0 = metal::max(j1 - eig_bw(n), 0);
+  return {j0, j1, metal::max(j0 - 1, 0)};
+}
+
+/* X's block of columns [j0 − 1, j1), n rows each: column c of X at
+   column c − j0 + 1 of the block, so that M(xb, i, c) is X(i, c). */
+template <class P> static inline P eig_xb(P x, int n, int j0) {
+  return x - long(j0 - 1) * n;
 }
 
 /* X zeroed but for each eigenvalue's own rows, set as xTREVC3 sets
-   them: 1, or a pair's x1 = 1 or −wi / c and x2 = wi / b · i or i. A
-   thread an element, the matrices' elements from [first] to [count] − 1,
-   column-major. */
+   them: 1, or a pair's x1 = 1 or −wi / c and x2 = wi / b · i or i, over
+   column block [kb]'s columns from c0. A thread an element, the
+   matrices' elements from [first] to [count] − 1, column-major. */
 template <class T>
 static inline void eig_xinit(grp g, long gx, long ngx, device uchar *wsp,
-                             int n, ulong per, long first, long count) {
+                             int n, int kb, ulong per, long first,
+                             long count) {
   const bool cplx = real_of<T>::cplx();
   const bool small = is_small(count);
-  const long nn = long(n) * n;
+  const eig_cols cs = eig_cols_of(n, kb);
+  const long els = long(n) * (cs.j1 - cs.c0);
   for (long q = first + gx * g.nthr + g.tid; q < count; q += ngx * g.nthr) {
     long b = q;
-    long e = split(b, nn, small);
-    const int k = int(split(e, n, small)), c = int(e);
+    long e = split(b, els, small);
+    const int k = int(split(e, n, small)), c = cs.c0 + int(e);
     const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
     device const T *s = ws.h;
     device const float *wi = ws.wi;
@@ -3116,7 +3192,7 @@ static inline void eig_xinit(grp g, long gx, long ngx, device uchar *wsp,
       const cf v = k == top ? x1 : k == ki ? x2 : C(0, 0);
       vr = c == top ? v.re : v.im;
     }
-    device T *xm = ws.x;
+    device T *xm = eig_xb(ws.x, n, cs.j0);
     M(xm, k, c) = cplx ? elt<T>(vr, vi) : elt<T>(vr);
   }
 }
@@ -3142,7 +3218,8 @@ static inline void eig_xput(device T *xm, int n, int k, int top, int ki,
 }
 
 /* Block [r]'s rows of the back substitution, a group a column c >=
-   r0 − 1 of each matrix (units from [first] to [count] − 1), the row
+   max(r0 − 1, j0 − 1) of column block [kb] of each matrix (units from
+   [first] to [count] − 1), the row
    steps whose lower row lies in the [q] rows from row r1 − 1 − [from]
    down. A row step is xTREVC3's for a 1 x 1 or 2 x 2 block of S: every
    thread reads the block's published rows and decides its solution and
@@ -3154,38 +3231,47 @@ static inline void eig_xput(device T *xm, int n, int k, int top, int ki,
    elsewhere, NX_SP_HALF rows from r0 − 1, for the product that updates
    the rows above; at r = 0 it brings each lower row from its owner's
    exponent to the column's. On reals a pair's group is its second's,
-   writing both columns. */
+   writing both columns; column j0 − 1 is the block's only as a pair's
+   first, and column j1 − 1 as a pair's first is the block's to the
+   right. */
 template <class T>
 static inline void eig_block(grp g, long gx, long ngx, threadgroup float *sh,
-                             device uchar *wsp, int n, ulong per, int r,
-                             int from, int q, long first, long count) {
+                             device uchar *wsp, int n, ulong per, int kb,
+                             int r, int from, int q, long first, long count) {
   const bool cplx = real_of<T>::cplx();
   const int t = g.tid, nt = g.nthr;
   const float ulp = 2 * lim::eps();
   const float smlnum = lim::tiny() * (float(n) / ulp),
               bignum = (1 - ulp) / smlnum;
   const int r0 = r * EIG_VB, r1 = metal::min(n, r0 + EIG_VB), lo = r0 - 1;
-  const int c0 = metal::max(lo, 0), blocks = (n + EIG_VB - 1) / EIG_VB;
+  const eig_cols cs = eig_cols_of(n, kb);
+  const int c0 = metal::max(lo, cs.c0), blocks = (n + EIG_VB - 1) / EIG_VB;
   const bool last = from + q >= r1 - r0;
   const int k = lo + t;
   const bool small = is_small(count);
   for (long u = first + gx; u < count; u += ngx) {
     long b = u;
-    const int c = c0 + int(split(b, n - c0, small));
+    const int c = c0 + int(split(b, cs.j1 - c0, small));
     const eig_ws<T> ws = eig_of<T>(wsp, b, n, per);
     if (!ws.ok[0]) continue;
     device const T *s = ws.h;
     device const float *wr = ws.wr, *wi = ws.wi;
-    device T *xm = ws.x;
-    device int *tab = eig_scales(ws.xs) + ulong(c) * blocks;
+    device T *xm = eig_xb(ws.x, n, cs.j0);
+    device int *tab = eig_scales(ws.s) + ulong(c - cs.j0 + 1) * blocks;
     device T *pm =
-        (device T *)((device int *)ws.xs + eig_scale_words(n)) +
+        (device T *)((device int *)ws.s + eig_scale_words(n)) +
         ulong(c - c0) * NX_SP_HALF;
-    if (!cplx && wi[c] > 0) continue; /* the pair's second does it */
-    if (c < r0) {
-      /* Column r0 − 1 starts in the block above: none of its rows is
-         this block's. */
-      if (last) pm[t] = elt<T>(0.0f);
+    if (!cplx && wi[c] > 0) {
+      /* The pair's second does it, or for column j1 − 1 the block to the
+         right did. */
+      if (c == cs.j1 - 1 && last && r0 > 1) pm[t] = elt<T>(0.0f);
+      continue;
+    }
+    if (c < r0 || c < cs.j0) {
+      /* Column r0 − 1 starts in the block above, and column j0 − 1 not
+         as a pair's first is the block's to the left: none of its rows
+         is this block's. */
+      if (last && r0 > 1) pm[t] = elt<T>(0.0f);
       continue;
     }
     const bool pair = !cplx && wi[c] != 0;
@@ -3324,8 +3410,7 @@ static inline void eig_block(grp g, long gx, long ngx, threadgroup float *sh,
       for (int i = t; i < lo; i += nt)
         eig_xput(xm, n, i, top, ki, cplx, pair,
                  eig_scaled(eig_xat(xm, n, i, top, ki, cplx, pair), dblock));
-    /* P, which only a product past row 1 reads; the scratch holds it
-       from order 128. */
+    /* P, which only a product past row 1 reads. */
     if (r0 > 1) {
       const bool mine =
           holds && (k >= r0 || eig_below(s, n, k, ki, cplx));
@@ -3356,6 +3441,52 @@ static inline void eig_block(grp g, long gx, long ngx, threadgroup float *sh,
   }
 }
 
+/* Z's columns [j0, j1) of column block [kb] from its Y = Z(:, 0:j1)
+   X(0:j1, [j0 − 1, j1)), the products of Y's blocks kb mod 2, after X's
+   block in the workspace; on reals, column j1 − 1, where it is a pair's
+   first whose second is j1, from the block to the right's Y, its first
+   column, the pair's whole: this block's X left that column out, and Z's
+   column j1 was gone when this block's product ran. A thread an element
+   of the matrices' columns, column-major, from [first] to [count] − 1. */
+template <class T>
+static inline void eig_zcopy(grp g, long gx, long ngx, device uchar *wsp,
+                             device float *v, int n, int kb, ulong per,
+                             long first, long count) {
+  const bool cplx = real_of<T>::cplx();
+  const bool small = is_small(count);
+  const eig_cols cs = eig_cols_of(n, kb);
+  const long blk = long(n) * (eig_bw(n) + 1);
+  const long els = long(n) * (cs.j1 - cs.j0);
+  for (long q = first + gx * g.nthr + g.tid; q < count; q += ngx * g.nthr) {
+    long b = q;
+    long e = split(b, els, small);
+    const int i = int(split(e, n, small)), c = cs.j0 + int(e);
+    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per, v);
+    device const T *y = ws.x + blk * (1 + kb % 2);
+    const bool right = !cplx && kb > 0 && c == cs.j1 - 1 && ws.wi[c] > 0;
+    M(ws.z, i, c) = right ? T((ws.x + blk * (1 + (kb - 1) % 2))[i])
+                          : T(M(eig_xb(y, n, cs.j0), i, c));
+  }
+}
+
+/* Z X, which the substitution's copies left in Z, into H's place
+   row-major for eig_finish. A thread an element, the matrices' elements
+   from [first] to [count] − 1, column-major. */
+template <class T>
+static inline void eig_zx(grp g, long gx, long ngx, device uchar *wsp,
+                          device float *v, int n, ulong per, long first,
+                          long count) {
+  const bool small = is_small(count);
+  const long nn = long(n) * n;
+  for (long q = first + gx * g.nthr + g.tid; q < count; q += ngx * g.nthr) {
+    long b = q;
+    long e = split(b, nn, small);
+    const int i = int(split(e, n, small)), j = int(e);
+    const eig_ws<T> ws = eig_of<T>(wsp, b, n, per, v);
+    ws.h[ulong(i) * n + j] = M(ws.z, i, j);
+  }
+}
+
 /* The column norms of S's strict upper part, which back substitution
    reads to avoid overflow: one thread a column. */
 template <class T>
@@ -3381,7 +3512,7 @@ static inline cf zx_at(device const float *y, int n, int i, int j, bool cplx,
   return C(y[ulong(i) * n + j], pair ? y[ulong(i) * n + j + 1] : 0.0f);
 }
 
-/* Finish: [vo], from Z X row-major in the complex scratch, columns
+/* Finish: [vo], from Z X row-major in H's place (eig_zx), columns
    made of largest |re| + |im| 1, the balancing undone, unit norm and
    largest element real; NaN where the matrix failed. A group a column
    b n + j of matrix b, its rows split over the threads, its sums and
@@ -3400,14 +3531,14 @@ static inline void eig_finish(grp g, long gx, long ngx, threadgroup float *sh,
     long b = u;
     const int j = int(split(b, n, small));
     const eig_ws<float> ws =
-        eig_of<float>(wsp, b, n, per, (cplx ? 2 : 1) * sizeof(float));
+        eig_of<float>(wsp, b, n, per, nullptr, (cplx ? 2 : 1) * sizeof(float));
     device float *v = vo + 2 * ulong(b) * nn;
     if (!ws.ok[0]) {
       for (int i = t; i < n; i += nt)
         v[2 * (ulong(i) * n + j)] = v[2 * (ulong(i) * n + j) + 1] = nan_();
       continue;
     }
-    device const float *y = (device const float *)ws.xs;
+    device const float *y = (device const float *)ws.h;
     const int lo = ws.ok[2], hi = ws.ok[3];
     device const float *wi = ws.wi, *scale = ws.scale;
     if (!cplx && wi[j] < 0) continue;

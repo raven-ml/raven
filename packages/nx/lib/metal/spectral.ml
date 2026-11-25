@@ -476,9 +476,15 @@ let dc_per n =
 (* The real format divide and conquer computes in. *)
 let real = { cx = false; t = 4; parts = 1 }
 
-(* A matrix of a product: [nb] of them in the workspace from byte [at], the
-   first at element [off] past it, each [s] elements apart. *)
-type operand = { at : int; off : int; s : int }
+(* A matrix of a product: [nb] of them, the first at element [off] of [on], each
+   [s] elements apart; [on] the workspace from a byte, or a call's operand. *)
+type on = Work of int | Operand of int
+type operand = { on : on; off : int; s : int }
+
+let matrix x dt l =
+  match x.on with
+  | Work at -> Contract.work ~at dt l
+  | Operand k -> Contract.operand k dt l
 
 (* [y <- op(a) op(m)], or [y <- y − op(a) op(m)] where [init], over the [nb]
    matrices: rows x cols outputs of [k] terms, each operand row-major of its
@@ -493,7 +499,7 @@ let gemm c ~nb ~y ~a ~m ~rows ~cols ~k ~lda ~ldb ~ldc ~opa ~opb ~init =
           ~strides:(Iarray.of_array [| x.s; rs; cs |])
           (Iarray.of_array [| nb; r; cl |])
       in
-      Contract.work ~at:x.at dt l
+      matrix x dt l
     in
     let op o x ~ld ~r ~cl =
       if o = 0 then view x ~rs:ld ~cs:1 ~r ~cl else view x ~rs:1 ~cs:ld ~r ~cl
@@ -611,7 +617,7 @@ let tridiagonal c ~a ~tw ~tp ~nb ~n =
     let mt = n - r0 in
     (* A22 −= V Wᴴ + W Vᴴ, through row-major views of the column-major
        matrices. *)
-    let at off = { at = base; off; s = st } in
+    let at off = { on = Work base; off; s = st } in
     let a22 = at (r0 + (r0 * n)) and wv = at (nn + r0) in
     let vv = at (r0 + (!j0 * n)) in
     gemm c ~nb ~y:a22 ~a:wv ~m:vv ~rows:mt ~cols:mt ~k:nbk ~lda:n ~ldb:n ~ldc:n
@@ -861,7 +867,7 @@ let back c ~tw ~tp ~z ~nb ~n =
   let vco = nn + (n * tnb) in
   let tto = vco + (n * tnb) in
   let go = tto + (tnb * tnb) in
-  let at off = { at = base; off; s = st } in
+  let at off = { on = Work base; off; s = st } in
   let j0 = ref ((n - 1) / tnb * tnb) in
   while !j0 >= 0 do
     let nbk = Int.min tnb (n - !j0) and m = n - !j0 - 1 in
@@ -897,8 +903,8 @@ let back c ~tw ~tp ~z ~nb ~n =
            ((nbk * (nbk - 1) / 2 * (mac f + overlapped_links))
            + (nbk * 2 * barrier_links))
          ~bytes:(3 * tnb * tnb * t));
-      let wv = at nn and zs = { at = zb; off = !j0 + 1; s = nn } in
-      let w2 = { at = snd w2; off = 0; s = tnb * n } in
+      let wv = at nn and zs = { on = Work zb; off = !j0 + 1; s = nn } in
+      let w2 = { on = Work (snd w2); off = 0; s = tnb * n } in
       gemm c ~nb ~y:wv ~a:vc ~m:zs ~rows:nbk ~cols:n ~k:m ~lda:nbk ~ldb:n ~ldc:n
         ~opa:2 ~opb:1 ~init:false;
       gemm c ~nb ~y:w2 ~a:tm ~m:wv ~rows:nbk ~cols:n ~k:nbk ~lda:tnb ~ldb:n
@@ -1245,26 +1251,75 @@ let svd_values c ~a ~s ~nb ~m ~n =
 
 (* eig *)
 
-(* A matrix's workspace (sp_eig.h): H, Z and X of n² elements, a complex scratch
-   of n², τ, the Hessenberg panel's Y, V and T, four arrays of n reals, four
-   words and the iteration's state. *)
-let eig_per f n =
-  let tnb = K.sp_tnb in
-  r256
-    ((3 * n * n * f.t)
-    + (n * n * 8)
-    + (((n * ((2 * tnb) + 1)) + (tnb * tnb)) * f.t)
-    + (5 * n * 4)
-    + ((4 + K.sp_eig_state) * 4))
+(* The multishift QR's log of its far updates past order 75 (sp_eig.h's ms_log):
+   [ms_logn] entries of 8 words, then at most [ms_logn] factors of order 32, its
+   [log_cap] elements within 8 n² bytes. *)
+let ms_logn = 128
 
-(* eig's words, every step's: [a], [w] and [ws] where given. *)
-let eig_words c k ~a ~w ~wsp ~n ~per ~vectors =
+let log_cap f n =
+  Int.min (((n * n * 8) - (ms_logn * 8 * 4)) / f.t) (ms_logn * 32 * 32)
+
+let log_bytes f n =
+  if n <= 75 then 0 else (ms_logn * 8 * 4) + (log_cap f n * f.t)
+
+(* The back substitution's blocks of rows (sp_eig.h's EIG_VB); its blocks of
+   [eig_bw n] columns from the right (sp_eig.h's eig_bw), each with the column
+   before it; and the words of its exponent table, a block's column's exponent
+   after each block of rows, rounded up to 4. *)
+let eig_vb = K.sp_half - 1
+let eig_bw n = Int.min n 512
+let scale_words n = (((eig_bw n + 1) * cdiv n eig_vb) + 3) land lnot 3
+
+(* A matrix's workspace (sp_eig.h's eig_of), in elements from its start: H of
+   n²; the scratch, the most of isolation's permutation, n words, the log, and
+   the exponent table and past [eig_vb] rows P, a row of K.sp_half a block's
+   column, rounded up to 16 bytes; τ at [tau]; the Hessenberg panel's Y and V of
+   n x 32 from [y] and its T of 32 x 32; four arrays of n reals, n counts, four
+   words and the iteration's state; then at [x], 16 bytes aligned, n x 32
+   elements for the Hessenberg steps' partials and the panel's Tᴴ Vᴴ H, and with
+   the vectors X's block and Y's, two past one block of columns, n x (eig_bw n +
+   1) each. [per] is in bytes. Z lives in v. *)
+type eig_layout = { tau : int; y : int; x : int; per : int }
+
+let eig_layout f n ~vectors =
+  let nn = n * n and t = f.t and tnb = K.sp_tnb in
+  let scratch =
+    r16
+      (List.fold_left Int.max (n * 4)
+         [
+           log_bytes f n;
+           ((scale_words n * 4)
+           + if n > eig_vb then K.sp_half * (eig_bw n + 1) * t else 0);
+         ])
+  in
+  let tau = nn + (scratch / t) in
+  let y = tau + n in
+  let ends =
+    ((y + (2 * n * tnb) + (tnb * tnb)) * t)
+    + (5 * n * 4)
+    + ((4 + K.sp_eig_state) * 4)
+  in
+  let x = r16 ends / t in
+  let blocks = 1 + Int.min 2 (cdiv n (eig_bw n)) in
+  let xs = if vectors then blocks * n * (eig_bw n + 1) else n * tnb in
+  { tau; y; x; per = r256 ((x + Int.max xs (n * tnb)) * t) }
+
+(* Z, in [v]'s memory: its matrices' first n² elements, column-major. *)
+let z_of c (v : O.operand) ~n =
+  {
+    on = Operand v.buffer;
+    off = L.offset v.layout * 8 / c.f.t;
+    s = n * n * 8 / c.f.t;
+  }
+
+(* eig's words, every step's: [a], [w], [v] and [ws] where given. *)
+let eig_words c k ~a ~w ~v ~wsp ~n ~per =
   let l = words k in
   Option.iter (fun a -> address l K.sp_eig_a a ~write:false) a;
   Option.iter (fun w -> address l K.sp_eig_w w ~write:true) w;
+  Option.iter (fun v -> address l K.sp_eig_v v ~write:true) v;
   address l K.sp_eig_ws wsp ~write:true;
   set l K.sp_eig_n n;
-  set l K.sp_eig_vectors (Bool.to_int vectors);
   set l K.sp_eig_itq c.lim.qr;
   set l K.sp_eig_parts c.f.parts;
   set l K.sp_eig_per per;
@@ -1308,13 +1363,14 @@ let scale_links = 2 * 4 * 206
 let scaled_ops = 8
 
 (* Load and balance: a into H, flushed; isolation, at most n + 1 steps of rows
-   and n + 1 of columns, each O(n) with the counts; H's rows copied into
-   columns; at most the limit's passes of scaling, n + 1 steps each, each step
-   reading a column and a row, each element scaled as it is read; D applied and
-   the scaling into the safe range; τ zeroed and, for the vectors, Z = I. *)
-let balance c ~a ~wsp ~nb ~n ~per ~vectors =
+   and n + 1 of columns, each O(n) with the counts; its permutation composed,
+   one thread a matrix; at most the limit's passes of scaling, n + 1 steps each,
+   each step reading a column of H and a row of a through the permutation, each
+   element scaled as it is read; D applied and the scaling into the safe range;
+   τ zeroed and, for the vectors, Z = I in [v]. *)
+let balance c ~a ~v ~wsp ~nb ~n ~per =
   let f = c.f in
-  let words k a = eig_words c k ~a ~w:None ~wsp ~n ~per ~vectors in
+  let words k a = eig_words c k ~a ~w:None ~v:None ~wsp ~n ~per in
   let small = K.sp_half * 4 and two = 2 * K.sp_half * 4 in
   (let k = pick f K.(Sp_eig_in_f32, Sp_eig_in_c64) in
    column_step c k (words k (Some a)) ~nb ~n ~shared:small
@@ -1338,14 +1394,15 @@ let balance c ~a ~wsp ~nb ~n ~per ~vectors =
    elementwise c k (words k None) ~first:K.sp_eig_first ~last:K.sp_eig_count
      ~count:(nb * n) ~bytes:(n * f.t) ~links:(2 * n));
   iso true;
-  (let k = pick f K.(Sp_eig_tr_f32, Sp_eig_tr_c64) in
-   column_step c k (words k None) ~nb ~n ~shared:0
-     ~chain:(pass n ~ops:2 + Plan.read_links)
-     ~bytes:(n * (Plan.line + f.t)));
+  (let k = pick f K.(Sp_eig_perm_f32, Sp_eig_perm_c64) in
+   eig_step c k (words k None) ~nb ~shared:0
+     ~chain:(pass n ~ops:1 + (n * ((2 * Plan.read_links) + 2)))
+     ~bytes:(12 * n));
+  (* A row's element read through the permutation: its index, then it. *)
   (let k = pick f K.(Sp_eig_rows_f32, Sp_eig_rows_c64) in
-   let reduce = pass n ~ops:((2 * mac f) + scaled_ops) + tree_links in
-   eig_resumed c k (words k None) ~nb ~shared:two
-     ~bytes:(4 * n * (f.t + 4))
+   let reduce = pass n ~ops:((2 * mac f) + scaled_ops + 2) + tree_links in
+   eig_resumed c k (words k (Some a)) ~nb ~shared:two
+     ~bytes:(4 * n * (f.t + 8))
      ~step:((6 * reduce) + scale_links + (2 * barrier_links))
      ~total:(c.lim.passes * (n + 1)));
   (let k = pick f K.(Sp_eig_big_f32, Sp_eig_big_c64) in
@@ -1353,9 +1410,11 @@ let balance c ~a ~wsp ~nb ~n ~per ~vectors =
      ~chain:(pass n ~ops:(2 + scaled_ops) + tree_links)
      ~bytes:(n * ((2 * f.t) + 4)));
   let k = pick f K.(Sp_eig_scale_f32, Sp_eig_scale_c64) in
-  column_step c k (words k None) ~nb ~n ~shared:small
+  column_step c k
+    (eig_words c k ~a:None ~w:None ~v ~wsp ~n ~per)
+    ~nb ~n ~shared:small
     ~chain:(pass n ~ops:6 + tree_links + (2 * barrier_links))
-    ~bytes:((2 + Bool.to_int vectors) * n * f.t)
+    ~bytes:((2 + Bool.to_int (Option.is_some v)) * n * f.t)
 
 (* A QR sweep over an active block of [n] rows at most: its bulge chased down,
    each step a reflector of three and its application to H's rows and columns
@@ -1385,7 +1444,7 @@ let product c ~nb ~y ~a ~m ~rows ~cols ~k ~init =
           ~strides:(Iarray.of_array [| x.s; rs; cs |])
           (Iarray.of_array [| nb; r; cl |])
       in
-      Contract.work ~at:x.at dt l
+      matrix x dt l
     in
     let adjoint (_, _, side) = side = Adjoint in
     let k' = if c.f.cx then 2 * k else k in
@@ -1413,23 +1472,23 @@ let hd_pass len ~ops = cdiv len K.sp_threads * ops
    then its products. A step's launch runs its units' share of the product, each
    a chain of a unit's columns, and the last unit of each matrix the group's
    step over the panel's columns, after the waves of units before it. *)
-let hessenberg c ~wsp ~nb ~n ~per =
+let hessenberg c ~wsp ~nb ~n ~lay =
   let f = c.f and t = c.f.t and tnb = K.sp_tnb and threads = K.sp_threads in
-  let nn = n * n and m = mac c.f in
+  let m = mac c.f and per = lay.per in
   let k = pick f K.(Sp_eig_hd_f32, Sp_eig_hd_c64) in
   let shared = K.sp_hd_lds in
   let resident = resident c k shared in
   let tiles = cdiv n threads in
   let st = per / t and base = snd wsp in
-  let at off = { at = base; off; s = st } in
-  let yo = (3 * nn) + (2 * nn / f.parts) + n in
-  let vo = yo + (n * tnb) and tto = yo + (2 * n * tnb) and xo = 2 * nn in
+  let at off = { on = Work base; off; s = st } in
+  let yo = lay.y and xo = lay.x in
+  let vo = yo + (n * tnb) and tto = yo + (2 * n * tnb) in
   let cols = n - 1 in
   let j0 = ref 0 in
   while !j0 < cols do
     let nbk = Int.min tnb (cols - !j0) in
     for i = 0 to nbk do
-      let l = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:false in
+      let l = eig_words c k ~a:None ~w:None ~v:None ~wsp ~n ~per in
       set l K.sp_eig_from !j0;
       set l K.sp_eig_to (!j0 + nbk);
       set l K.sp_eig_step i;
@@ -1500,21 +1559,20 @@ let hessenberg c ~wsp ~nb ~n ~per =
    applied to Z = I, the last panel first, on Z's rows and columns past the
    panel's first unit. sp_eig.h's eig_vcopy stages Vc in V's place, G = Vcᴴ Vc
    takes Y's, larft makes T, then W = Vcᴴ Z takes X's, W2 = T W Y's, and Z −= Vc
-   W2. *)
-let orghr c ~wsp ~nb ~n ~per =
-  let f = c.f and t = c.f.t and nn = n * n and tnb = K.sp_tnb in
+   W2, Z at [z]. *)
+let orghr c ~z ~wsp ~nb ~n ~lay =
+  let f = c.f and t = c.f.t and tnb = K.sp_tnb and per = lay.per in
   let st = per / t and base = snd wsp in
-  let at off = { at = base; off; s = st } in
-  let tauo = (3 * nn) + (2 * nn / f.parts) in
-  let yo = tauo + n in
-  let vo = yo + (n * tnb) and tto = yo + (2 * n * tnb) and xo = 2 * nn in
+  let at off = { on = Work base; off; s = st } in
+  let tauo = lay.tau and yo = lay.y and xo = lay.x in
+  let vo = yo + (n * tnb) and tto = yo + (2 * n * tnb) in
   let cols = n - 1 in
   let j0 = ref ((cols - 1) / tnb * tnb) in
   while !j0 >= 0 do
     let nbk = Int.min tnb (cols - !j0) and m = n - !j0 - 1 in
     if nbk > 0 then begin
       (let k = pick f K.(Sp_eig_vcopy_f32, Sp_eig_vcopy_c64) in
-       let l = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:true in
+       let l = eig_words c k ~a:None ~w:None ~v:None ~wsp ~n ~per in
        set l K.sp_eig_from !j0;
        set l K.sp_eig_to (!j0 + nbk);
        elementwise c k l ~first:K.sp_eig_first ~last:K.sp_eig_count
@@ -1535,7 +1593,8 @@ let orghr c ~wsp ~nb ~n ~per =
          ~chain:(nbk * ((nbk * mac f) + (2 * barrier_links)))
          ~bytes:(3 * tnb * tnb * t));
       let r0 = !j0 + 1 in
-      let zs = at (nn + r0 + (r0 * n)) and wv = at xo and w2 = at yo in
+      let zs = { z with off = z.off + r0 + (r0 * n) } in
+      let wv = at xo and w2 = at yo in
       gemm c ~nb ~y:wv ~a:vc ~m:zs ~rows:nbk ~cols:m ~k:m ~lda:nbk ~ldb:n ~ldc:m
         ~opa:2 ~opb:1 ~init:false;
       gemm c ~nb ~y:w2 ~a:tm ~m:wv ~rows:nbk ~cols:m ~k:nbk ~lda:tnb ~ldb:m
@@ -1546,84 +1605,107 @@ let orghr c ~wsp ~nb ~n ~per =
     j0 := !j0 - tnb
   done
 
-(* v from the Schur form S and Z: the column norms of S's strict upper part; X
-   by blocked back substitution, xTREVC3's within blocks of K.sp_half − 1 rows
-   from the bottom (sp_eig.h's eig_block), a group a column, each block's terms
-   on the rows above by the contraction's product; Z X row-major into the
-   complex scratch by the product; then a group a column normalised and the
-   balancing undone into [v]. *)
-let eig_vectors c ~v ~wsp ~nb ~n ~per =
-  let f = c.f and nn = n * n in
-  let words k = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors:true in
+(* v from the Schur form S and Z: the column norms of S's strict upper part;
+   then for each block of [eig_bw n] columns J = [j0, j1) from the right, with
+   the column before it, X(:, [j0 − 1, j1)) by blocked back substitution,
+   xTREVC3's within blocks of K.sp_half − 1 rows from the bottom (sp_eig.h's
+   eig_block), a group a column, each block of rows' terms on the rows above by
+   the contraction's product; Y = Z(:, 0:j1) X(0:j1, [j0 − 1, j1)) by the
+   product into one of two blocks in turn, Z at [z], and Y over Z's columns J
+   (sp_eig.h's eig_zcopy), which no block to the left reads. Then Z X row-major
+   into H's place, and a group a column normalised and the balancing undone into
+   [v], over Z. *)
+let eig_vectors c ~v ~z ~wsp ~nb ~n ~lay =
+  let f = c.f and nn = n * n and per = lay.per in
+  let words ?v k = eig_words c k ~a:None ~w:None ~v ~wsp ~n ~per in
   (let k = pick f K.(Sp_eig_norms_f32, Sp_eig_norms_c64) in
    elementwise c k (words k) ~first:K.sp_eig_first ~last:K.sp_eig_count
      ~count:(nb * n) ~bytes:(n * f.t)
      ~links:(n * mac f));
-  (let k = pick f K.(Sp_eig_xinit_f32, Sp_eig_xinit_c64) in
-   elementwise c k (words k) ~first:K.sp_eig_first ~last:K.sp_eig_count
-     ~count:(nb * nn) ~bytes:(f.t + 8)
-     ~links:(Plan.read_links + (2 * div_links)));
   let st = per / f.t and base = snd wsp in
-  let at off = { at = base; off; s = st } in
-  let rows = K.sp_half - 1 in
-  let blocks = cdiv n rows in
-  (* The exponent table's words, rounded to 4, then P (sp_eig.h). *)
-  let table = ((n * blocks) + 3) land lnot 3 in
-  let p_off = (3 * nn) + (table * 4 / f.t) in
-  let k = pick f K.(Sp_eig_block_f32, Sp_eig_block_c64) in
+  let at off = { on = Work base; off; s = st } in
+  let rows = eig_vb and bw = eig_bw n in
+  (* P after the exponent table, in the scratch (sp_eig.h). *)
+  let p_off = nn + (scale_words n * 4 / f.t) in
+  (* X's block, then Y's two, n x (bw + 1) each: X(:, j) of block [j0, j1) at
+     column j − j0 + 1. *)
+  let blk = n * (bw + 1) in
+  let col base j0 j = at (base + ((j - j0 + 1) * n)) in
+  let kb = pick f K.(Sp_eig_block_f32, Sp_eig_block_c64) in
   (* A row step: a meeting and a read of the block's published rows, six
      divisions, three scalings and two multiply-adds a thread. *)
   let row =
     barrier_links + Plan.read_links + (6 * div_links) + 3 + (2 * mac f)
   in
   let q = Int.min rows c.lim.steps in
-  for r = blocks - 1 downto 0 do
-    let r0 = r * rows and r1 = Int.min n ((r + 1) * rows) in
-    let c0 = Int.max (r0 - 1) 0 in
-    let above = Int.max (r0 - 1) 0 in
-    (* A unit: its rows loaded and stored, its steps, and in the round that ends
-       the block, the rows above rescaled, P written and, at r = 0, the lower
-       rows rescaled. *)
-    let chain steps ~last =
-      (2 * Plan.read_links) + (steps * row)
-      + (if last then pass above ~ops:(Plan.read_links + mac f) else 0)
-      + if last && r = 0 then pass n ~ops:(Plan.read_links + mac f) else 0
+  for j = 0 to cdiv n bw - 1 do
+    let j1 = n - (j * bw) in
+    let j0 = Int.max 0 (j1 - bw) in
+    let cb = Int.max (j0 - 1) 0 in
+    let words ?v k =
+      let l = words ?v k in
+      set l K.sp_eig_col j;
+      l
     in
-    let bytes steps ~last =
-      (K.sp_half * steps * f.t)
-      + (3 * K.sp_half * f.t)
-      + (if last then 2 * above * f.t else 0)
-      + if last && r = 0 then 2 * n * f.t else 0
-    in
-    let len = r1 - r0 in
-    for round = 0 to cdiv len q - 1 do
-      let from = round * q in
-      let last = from + q >= len in
-      let steps = Int.min q (len - from) in
-      let l = words k in
-      set l K.sp_eig_step r;
-      set l K.sp_eig_from from;
-      set l K.sp_eig_q q;
-      column_step c k l ~nb ~n:(n - c0) ~shared:(4 * 4)
-        ~chain:(chain steps ~last) ~bytes:(bytes steps ~last)
+    (let k = pick f K.(Sp_eig_xinit_f32, Sp_eig_xinit_c64) in
+     elementwise c k (words k) ~first:K.sp_eig_first ~last:K.sp_eig_count
+       ~count:(nb * n * (j1 - cb))
+       ~bytes:(f.t + 8)
+       ~links:(Plan.read_links + (2 * div_links)));
+    for r = (j1 - 1) / rows downto 0 do
+      let r0 = r * rows and r1 = Int.min n ((r + 1) * rows) in
+      let s0 = Int.max (r0 - 1) 0 in
+      let c0 = Int.max s0 cb in
+      (* A unit: its rows loaded and stored, its steps, and in the round that
+         ends the block, the rows above rescaled, P written and, at r = 0, the
+         lower rows rescaled. *)
+      let chain steps ~last =
+        (2 * Plan.read_links) + (steps * row)
+        + (if last then pass s0 ~ops:(Plan.read_links + mac f) else 0)
+        + if last && r = 0 then pass n ~ops:(Plan.read_links + mac f) else 0
+      in
+      let bytes steps ~last =
+        (K.sp_half * steps * f.t)
+        + (3 * K.sp_half * f.t)
+        + (if last then 2 * s0 * f.t else 0)
+        + if last && r = 0 then 2 * n * f.t else 0
+      in
+      let len = r1 - r0 in
+      for round = 0 to cdiv len q - 1 do
+        let from = round * q in
+        let last = from + q >= len in
+        let steps = Int.min q (len - from) in
+        let l = words kb in
+        set l K.sp_eig_step r;
+        set l K.sp_eig_from from;
+        set l K.sp_eig_q q;
+        column_step c kb l ~nb ~n:(j1 - c0) ~shared:(4 * 4)
+          ~chain:(chain steps ~last) ~bytes:(bytes steps ~last)
+      done;
+      (* X[0, r0 − 1) x [c0, j1) −= S[0, r0 − 1) x [r0 − 1, r1) P *)
+      if r0 > 1 then
+        product c ~nb
+          ~y:(col lay.x j0 c0, n, As_is)
+          ~a:(at (s0 * n), n, As_is)
+          ~m:(at p_off, K.sp_half, As_is)
+          ~rows:(r0 - 1) ~cols:(j1 - c0) ~k:(r1 - s0) ~init:true
     done;
-    (* X[0, r0 − 1) x [r0 − 1, n) −= S[0, r0 − 1) x [r0 − 1, r1) P *)
-    if r0 > 1 then
-      product c ~nb
-        ~y:(at ((2 * nn) + (c0 * n)), n, As_is)
-        ~a:(at (c0 * n), n, As_is)
-        ~m:(at p_off, K.sp_half, As_is)
-        ~rows:(r0 - 1) ~cols:(n - c0) ~k:(r1 - c0) ~init:true
+    let y = lay.x + (blk * (1 + (j mod 2))) in
+    product c ~nb
+      ~y:(col y j0 cb, n, As_is)
+      ~a:(z, n, As_is)
+      ~m:(col lay.x j0 cb, n, As_is)
+      ~rows:n ~cols:(j1 - cb) ~k:j1 ~init:false;
+    let k = pick f K.(Sp_eig_zcopy_f32, Sp_eig_zcopy_c64) in
+    elementwise c k (words ~v k) ~first:K.sp_eig_first ~last:K.sp_eig_count
+      ~count:(nb * n * (j1 - j0))
+      ~bytes:(2 * f.t) ~links:(Plan.read_links + 4)
   done;
-  (* Z at n², X at 2 n², the scratch at 3 n², Z X written row-major. *)
-  product c ~nb
-    ~y:(at (3 * nn), n, Adjoint)
-    ~a:(at nn, n, As_is)
-    ~m:(at (2 * nn), n, As_is)
-    ~rows:n ~cols:n ~k:n ~init:false;
+  (let k = pick f K.(Sp_eig_zx_f32, Sp_eig_zx_c64) in
+   elementwise c k (words ~v k) ~first:K.sp_eig_first ~last:K.sp_eig_count
+     ~count:(nb * nn) ~bytes:(2 * f.t) ~links:Plan.read_links);
   let k = K.Sp_eig_finish in
-  let l = words k in
-  address l K.sp_eig_v v ~write:true;
+  let l = words ~v k in
   (* Six passes over the column's rows, five of them a tree, and the swaps' one
      thread. *)
   column_step c k l ~nb ~n
@@ -1652,10 +1734,6 @@ let term_links c ~resident = mac c.f + (2 * resident * Plan.fetch_links)
    columns: a row's operands read, then [terms] outputs of [terms] terms. *)
 let ms_far c ~resident ~rows ~terms =
   rows * (Plan.read_links + (terms * terms * term_links c ~resident))
-
-(* The far updates' log (sp_eig.h's ms_log) in the n² complex scratch: [ms_logn]
-   entries of 8 words, then their factors. *)
-let ms_logn = 128
 
 (* The rows or columns of a launch's band: those its windows' worth of [epoch]
    times 16 shifts span past a window, at most n. *)
@@ -1781,7 +1859,8 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
   (* H cleared below its subdiagonal, a thread an element, so that no launch of
      the QR carries a pass over n² elements. *)
   (let k = pick f K.(Sp_eig_clear_f32, Sp_eig_clear_c64) in
-   elementwise c k (step_words k) ~first:K.sp_eig_first ~last:K.sp_eig_count
+   elementwise c k (step_words ~z:false k) ~first:K.sp_eig_first
+     ~last:K.sp_eig_count
      ~count:(nb * n * n)
      ~bytes:f.t ~links:Plan.read_links);
   let {
@@ -1808,7 +1887,7 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
       Int.min room
         (Int.max (2 * largest) (Float.to_int (share *. Float.of_int room)))
   in
-  let cap = ((n * n * 8) - (ms_logn * 8 * 4)) / f.t in
+  let cap = log_cap f n in
   let per_stop = Int.min (16 * epoch) (Int.min 256 ((cap - 1024) / 64)) in
   let m = Int.max 10 n in
   let sweeps = c.lim.schur.ms_sweeps * (cdiv m 16 + 10) in
@@ -1840,7 +1919,7 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
   let walk = (ms_logn * entry) + (terms * term_links c ~resident) in
   let outputs = Int.min n (32 * (epoch + 1)) in
   for _ = 1 to launches do
-    let l = step_words k in
+    let l = step_words ~z:true k in
     set l K.sp_eig_q q;
     set l K.sp_eig_epoch epoch;
     set l K.sp_eig_allow allowance;
@@ -1849,7 +1928,8 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
     set l K.sp_eig_pos position;
     set l K.sp_eig_row row;
     eig_step c k l ~nb ~shared ~chain:allowance ~bytes;
-    elementwise c kd (step_words kd) ~first:K.sp_eig_first ~last:K.sp_eig_count
+    elementwise c kd (step_words ~z:true kd) ~first:K.sp_eig_first
+      ~last:K.sp_eig_count
       ~count:(nb * rows * n)
       ~bytes:(2 * outputs * f.t)
       ~links:walk
@@ -1863,13 +1943,17 @@ let ms_qr c ~nb ~n ~vectors ~step_words =
 let eig_run c ~a ~w ~v ~ends ~nb ~n =
   let f = c.f in
   let vectors = Option.is_some v in
-  let per = eig_per f n in
+  let lay = eig_layout f n ~vectors in
+  let per = lay.per in
   let wsp = ws c (nb * per) in
   let nn = n * n in
-  let step_words k = eig_words c k ~a:None ~w:None ~wsp ~n ~per ~vectors in
-  balance c ~a ~wsp ~nb ~n ~per ~vectors;
-  hessenberg c ~wsp ~nb ~n ~per;
-  if vectors then orghr c ~wsp ~nb ~n ~per;
+  let vp = Option.map (of_array c) v in
+  let step_words ~z k =
+    eig_words c k ~a:None ~w:None ~v:(if z then vp else None) ~wsp ~n ~per
+  in
+  balance c ~a ~v:vp ~wsp ~nb ~n ~per;
+  hessenberg c ~wsp ~nb ~n ~lay;
+  Option.iter (fun v -> orghr c ~z:(z_of c v ~n) ~wsp ~nb ~n ~lay) v;
   (if n > 75 then ms_qr c ~nb ~n ~vectors ~step_words
    else
      let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
@@ -1886,17 +1970,19 @@ let eig_run c ~a ~w ~v ~ends ~nb ~n =
      let q = most ~fits (Int.max 1 limit) in
      let q = Int.min q c.lim.steps in
      for _ = 1 to Int.max 1 (cdiv limit q) do
-       let l = step_words k in
+       let l = step_words ~z:true k in
        set l K.sp_eig_q q;
        eig_step c k l ~nb ~shared:0 ~chain:(q * sweep) ~bytes
      done);
   (let k = pick f K.(Sp_eig_w_f32, Sp_eig_w_c64) in
-   let l = eig_words c k ~a:None ~w:(Some w) ~wsp ~n ~per ~vectors in
+   let l = eig_words c k ~a:None ~w:(Some w) ~v:None ~wsp ~n ~per in
    Option.iter (fun e -> address l K.sp_eig_ends e ~write:true) ends;
    eig_step c k l ~nb ~shared:0
      ~chain:(pass n ~ops:8 + (3 * barrier_links))
      ~bytes:(4 * n * 8));
-  Option.iter (fun v -> eig_vectors c ~v ~wsp ~nb ~n ~per) v
+  Option.iter
+    (fun v -> eig_vectors c ~v:(of_array c v) ~z:(z_of c v ~n) ~wsp ~nb ~n ~lay)
+    v
 
 (* Calls *)
 
@@ -2030,7 +2116,6 @@ let eig ~gpu (xs : O.t) =
     routine ~gpu x @@ fun c ->
     eig_run c
       ~a:(source c x ~nb ~rows:n ~cols:n)
-      ~w:(of_array c w)
-      ~v:(Option.map (of_array c) v)
+      ~w:(of_array c w) ~v
       ~ends:(Option.map (of_array c) ends)
       ~nb ~n

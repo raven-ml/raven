@@ -636,24 +636,36 @@ type t =
   | Sp_eig_colcnt_c64
   | Sp_eig_iso_f32
   | Sp_eig_iso_c64
+  | Sp_eig_perm_f32
+  | Sp_eig_perm_c64
   | Sp_eig_rows_f32
   | Sp_eig_rows_c64
   | Sp_eig_big_f32
   | Sp_eig_big_c64
   | Sp_eig_scale_f32
   | Sp_eig_scale_c64
-  | Sp_eig_hess_f32
-  | Sp_eig_hess_c64
-  | Sp_eig_orghr_f32
-  | Sp_eig_orghr_c64
+  | Sp_eig_hd_f32
+  | Sp_eig_hd_c64
+  | Sp_eig_vcopy_f32
+  | Sp_eig_vcopy_c64
+  | Sp_eig_clear_f32
+  | Sp_eig_clear_c64
   | Sp_eig_qr_f32
   | Sp_eig_qr_c64
+  | Sp_eig_drain_f32
+  | Sp_eig_drain_c64
   | Sp_eig_w_f32
   | Sp_eig_w_c64
   | Sp_eig_norms_f32
   | Sp_eig_norms_c64
-  | Sp_eig_vectors_f32
-  | Sp_eig_vectors_c64
+  | Sp_eig_xinit_f32
+  | Sp_eig_xinit_c64
+  | Sp_eig_block_f32
+  | Sp_eig_block_c64
+  | Sp_eig_zcopy_f32
+  | Sp_eig_zcopy_c64
+  | Sp_eig_zx_f32
+  | Sp_eig_zx_c64
   | Sp_eig_finish
   | Attention_tile_f32_64_32
   | Attention_tile_f32_64_64
@@ -683,7 +695,7 @@ type t =
   | Attention_tile_bf16_w_64
   | Attention_tile_bf16_w_128
 
-let all = [| Copy; Copy_8; Copy_16; Copy_32; Copy_64; Copy_run; Copy_rows; Copy_rows_wide; Copy_step_8; Copy_step_16; Copy_step_32; Copy_step_64; Widen; Zero; Loop_map_v4; Loop_map_v1; Loop_map_tiled; Loop_map_padded; Loop_map_direct; Loop_map_direct_tiled; Loop_map_direct32; Loop_map_direct32_tiled; Loop_map_direct32_long; Loop_map_direct32_long_tiled; Loop_map_direct16_bf16; Loop_map_direct16_bf16_tiled; Loop_map_direct16_bf16_long; Loop_map_direct16_bf16_long_tiled; Loop_map_direct16_f16; Loop_map_direct16_f16_tiled; Loop_map_direct16_f16_long; Loop_map_direct16_f16_long_tiled; Loop_map_direct8; Loop_map_direct8_tiled; Loop_cast_f32_8; Loop_cast_f32_16; Loop_cast_f32_32; Loop_cast_f32_64; Loop_cast_f16_8; Loop_cast_f16_16; Loop_cast_f16_32; Loop_cast_f16_64; Loop_cast_bf16_8; Loop_cast_bf16_16; Loop_cast_bf16_32; Loop_cast_bf16_64; Loop_cast_i64_8; Loop_cast_i64_16; Loop_cast_i64_32; Loop_cast_u64_8; Loop_cast_u64_16; Loop_cast_u64_32; Loop_cast_i32_8; Loop_cast_i32_16; Loop_cast_i32_32; Loop_cast_i32_64; Loop_cast_u32_8; Loop_cast_u32_16; Loop_cast_u32_32; Loop_cast_u32_64; Loop_cast_i16_8; Loop_cast_i16_16; Loop_cast_i16_32; Loop_cast_i16_64; Loop_cast_u16_8; Loop_cast_u16_16; Loop_cast_u16_32; Loop_cast_u16_64; Loop_cast_c64_8; Loop_cast_c64_16; Loop_cast_c64_32; Loop_cast_c64_64; Loop_cast_bit_8; Loop_cast_bit_16; Loop_cast_bit_32; Loop_cast_bit_64; Loop_cast_byte_8; Loop_cast_byte_16; Loop_cast_byte_32; Loop_cast_byte_64; Loop_cast_nibble_8; Loop_cast_nibble_16; Loop_cast_nibble_32; Loop_cast_nibble_64; Loop_map_direct32_flat; Loop_map_direct32_long_flat; Loop_map_wide; Loop_reduce_v4; Loop_reduce_v1; Loop_reduce_direct; Loop_reduce_centered; Loop_row_sum_f32; Loop_row_sum_bf16; Loop_row_sum_f16; Loop_row_max_f32; Loop_row_max_bf16; Loop_row_max_f16; Loop_row_min_f32; Loop_row_min_bf16; Loop_row_min_f16; Loop_row_argmax_f32; Loop_row_argmax_bf16; Loop_row_argmax_f16; Loop_row_argmin_f32; Loop_row_argmin_bf16; Loop_row_argmin_f16; Loop_row_logsumexp_f32; Loop_row_moments_f32; Loop_reduce_wide; Loop_merge; Loop_scan_v4; Loop_scan_v1; Loop_scan_wide; Loop_carries; Loop_network_v4; Loop_network_v1; Loop_network_wide; Contract_f32_64_kn_a; Contract_f32_64_kn_e; Contract_f32_64_kn_n; Contract_f32_32_kn_a; Contract_f32_32_kn_e; Contract_f32_32_kn_n; Contract_f32_16_kn_a; Contract_f32_16_kn_e; Contract_f32_16_kn_n; Contract_f32_64_nk; Contract_f32_32_nk; Contract_f32_16_nk; Contract_f16_64_kn_a; Contract_f16_64_kn_e; Contract_f16_64_kn_n; Contract_f16_32_kn_a; Contract_f16_32_kn_e; Contract_f16_32_kn_n; Contract_f16_16_kn_a; Contract_f16_16_kn_e; Contract_f16_16_kn_n; Contract_f16_64_nk; Contract_f16_32_nk; Contract_f16_16_nk; Contract_bf16_64_kn_a; Contract_bf16_64_kn_e; Contract_bf16_64_kn_n; Contract_bf16_32_kn_a; Contract_bf16_32_kn_e; Contract_bf16_32_kn_n; Contract_bf16_16_kn_a; Contract_bf16_16_kn_e; Contract_bf16_16_kn_n; Contract_bf16_64_nk; Contract_bf16_32_nk; Contract_bf16_16_nk; Contract_c64_64_kn_a; Contract_c64_64_kn_e; Contract_c64_64_kn_n; Contract_c64_32_kn_a; Contract_c64_32_kn_e; Contract_c64_32_kn_n; Contract_c64_16_kn_a; Contract_c64_16_kn_e; Contract_c64_16_kn_n; Contract_c64_64_nk; Contract_c64_32_nk; Contract_c64_16_nk; Contract_i8_64_kn; Contract_i8_32_kn; Contract_i8_16_kn; Contract_i8_64_kn_n; Contract_i8_32_kn_n; Contract_i8_16_kn_n; Contract_i8_64_nk; Contract_i8_32_nk; Contract_i8_16_nk; Contract_finish; Contract_scale; Contract_band; Contract_simt; Contract_finish_int; Contract_compact; Contract_buckets; Contract_rows_f32_32_kn; Contract_rows_f32_16_kn; Contract_rows_f32_32_kn_n; Contract_rows_f32_16_kn_n; Contract_rows_f32_32_nk; Contract_rows_f32_16_nk; Contract_rows_f16_32_kn; Contract_rows_f16_16_kn; Contract_rows_f16_32_kn_n; Contract_rows_f16_16_kn_n; Contract_rows_f16_32_nk; Contract_rows_f16_16_nk; Contract_rows_bf16_32_kn; Contract_rows_bf16_16_kn; Contract_rows_bf16_32_kn_n; Contract_rows_bf16_16_kn_n; Contract_rows_bf16_32_nk; Contract_rows_bf16_16_nk; Contract_rows_c64_32_kn; Contract_rows_c64_16_kn; Contract_rows_c64_32_kn_n; Contract_rows_c64_16_kn_n; Contract_rows_c64_32_nk; Contract_rows_c64_16_nk; Contract_ld_e2m1_by_exp_f32_32_kn; Contract_ld_e2m1_by_exp_f32_16_kn; Contract_rows_ld_e2m1_by_exp_f32_32_kn; Contract_rows_ld_e2m1_by_exp_f32_16_kn; Contract_ld_e2m1_by_exp_f32_32_nk; Contract_ld_e2m1_by_exp_f32_16_nk; Contract_rows_ld_e2m1_by_exp_f32_32_nk; Contract_rows_ld_e2m1_by_exp_f32_16_nk; Contract_ld_e2m1_by_exp_f16_32_kn; Contract_ld_e2m1_by_exp_f16_16_kn; Contract_rows_ld_e2m1_by_exp_f16_32_kn; Contract_rows_ld_e2m1_by_exp_f16_16_kn; Contract_ld_e2m1_by_exp_f16_32_nk; Contract_ld_e2m1_by_exp_f16_16_nk; Contract_rows_ld_e2m1_by_exp_f16_32_nk; Contract_rows_ld_e2m1_by_exp_f16_16_nk; Contract_ld_e2m1_by_exp_bf16_32_kn; Contract_ld_e2m1_by_exp_bf16_16_kn; Contract_rows_ld_e2m1_by_exp_bf16_32_kn; Contract_rows_ld_e2m1_by_exp_bf16_16_kn; Contract_ld_e2m1_by_exp_bf16_32_nk; Contract_ld_e2m1_by_exp_bf16_16_nk; Contract_rows_ld_e2m1_by_exp_bf16_32_nk; Contract_rows_ld_e2m1_by_exp_bf16_16_nk; Contract_ld_i8_by_f16_f32_32_kn; Contract_ld_i8_by_f16_f32_16_kn; Contract_rows_ld_i8_by_f16_f32_32_kn; Contract_rows_ld_i8_by_f16_f32_16_kn; Contract_ld_i8_by_f16_f32_32_nk; Contract_ld_i8_by_f16_f32_16_nk; Contract_rows_ld_i8_by_f16_f32_32_nk; Contract_rows_ld_i8_by_f16_f32_16_nk; Contract_ld_i8_by_f16_f16_32_kn; Contract_ld_i8_by_f16_f16_16_kn; Contract_rows_ld_i8_by_f16_f16_32_kn; Contract_rows_ld_i8_by_f16_f16_16_kn; Contract_ld_i8_by_f16_f16_32_nk; Contract_ld_i8_by_f16_f16_16_nk; Contract_rows_ld_i8_by_f16_f16_32_nk; Contract_rows_ld_i8_by_f16_f16_16_nk; Contract_ld_i8_by_f16_bf16_32_kn; Contract_ld_i8_by_f16_bf16_16_kn; Contract_rows_ld_i8_by_f16_bf16_32_kn; Contract_rows_ld_i8_by_f16_bf16_16_kn; Contract_ld_i8_by_f16_bf16_32_nk; Contract_ld_i8_by_f16_bf16_16_nk; Contract_rows_ld_i8_by_f16_bf16_32_nk; Contract_rows_ld_i8_by_f16_bf16_16_nk; Contract_ld_i8_by_f32_f32_32_kn; Contract_ld_i8_by_f32_f32_16_kn; Contract_rows_ld_i8_by_f32_f32_32_kn; Contract_rows_ld_i8_by_f32_f32_16_kn; Contract_ld_i8_by_f32_f32_32_nk; Contract_ld_i8_by_f32_f32_16_nk; Contract_rows_ld_i8_by_f32_f32_32_nk; Contract_rows_ld_i8_by_f32_f32_16_nk; Contract_ld_i8_by_f32_f16_32_kn; Contract_ld_i8_by_f32_f16_16_kn; Contract_rows_ld_i8_by_f32_f16_32_kn; Contract_rows_ld_i8_by_f32_f16_16_kn; Contract_ld_i8_by_f32_f16_32_nk; Contract_ld_i8_by_f32_f16_16_nk; Contract_rows_ld_i8_by_f32_f16_32_nk; Contract_rows_ld_i8_by_f32_f16_16_nk; Contract_ld_i8_by_f32_bf16_32_kn; Contract_ld_i8_by_f32_bf16_16_kn; Contract_rows_ld_i8_by_f32_bf16_32_kn; Contract_rows_ld_i8_by_f32_bf16_16_kn; Contract_ld_i8_by_f32_bf16_32_nk; Contract_ld_i8_by_f32_bf16_16_nk; Contract_rows_ld_i8_by_f32_bf16_32_nk; Contract_rows_ld_i8_by_f32_bf16_16_nk; Contract_mv_f32_f32_r1_nk; Contract_mv_f32_f16_r1_nk; Contract_mv_f32_bf16_r1_nk; Contract_mv_f32_f16_r1_nk_typed; Contract_mv_f32_bf16_r1_nk_typed; Contract_mv_f16_f32_r1_nk; Contract_mv_f16_f16_r1_nk; Contract_mv_f16_bf16_r1_nk; Contract_mv_f16_f16_r1_nk_typed; Contract_mv_f16_bf16_r1_nk_typed; Contract_mv_f16_f32_r2_nk; Contract_mv_f16_f16_r2_nk; Contract_mv_f16_bf16_r2_nk; Contract_mv_f16_f16_r2_nk_typed; Contract_mv_f16_bf16_r2_nk_typed; Contract_mv_bf16_f32_r1_nk; Contract_mv_bf16_f16_r1_nk; Contract_mv_bf16_bf16_r1_nk; Contract_mv_bf16_f16_r1_nk_typed; Contract_mv_bf16_bf16_r1_nk_typed; Contract_mv_bf16_f32_r2_nk; Contract_mv_bf16_f16_r2_nk; Contract_mv_bf16_bf16_r2_nk; Contract_mv_bf16_f16_r2_nk_typed; Contract_mv_bf16_bf16_r2_nk_typed; Contract_mv_e2m1_f32_r1_nk; Contract_mv_e2m1_f16_r1_nk; Contract_mv_e2m1_bf16_r1_nk; Contract_mv_e2m1_f16_r1_nk_typed; Contract_mv_e2m1_bf16_r1_nk_typed; Contract_mv_i8f16_f32_r1_nk; Contract_mv_i8f16_f16_r1_nk; Contract_mv_i8f16_bf16_r1_nk; Contract_mv_i8f16_f16_r1_nk_typed; Contract_mv_i8f16_bf16_r1_nk_typed; Contract_mv_i8f32_f32_r1_nk; Contract_mv_i8f32_f16_r1_nk; Contract_mv_i8f32_bf16_r1_nk; Contract_mv_i8f32_f16_r1_nk_typed; Contract_mv_i8f32_bf16_r1_nk_typed; Contract_mv_e2m1_f32_r1_nk_w32; Contract_mv_e2m1_f16_r1_nk_w32; Contract_mv_e2m1_bf16_r1_nk_w32; Contract_mv_e2m1_f16_r1_nk_typed_w32; Contract_mv_e2m1_bf16_r1_nk_typed_w32; Contract_mv_i8f16_f32_r1_nk_w32; Contract_mv_i8f16_f16_r1_nk_w32; Contract_mv_i8f16_bf16_r1_nk_w32; Contract_mv_i8f16_f16_r1_nk_typed_w32; Contract_mv_i8f16_bf16_r1_nk_typed_w32; Contract_mv_i8f32_f32_r1_nk_w32; Contract_mv_i8f32_f16_r1_nk_w32; Contract_mv_i8f32_bf16_r1_nk_w32; Contract_mv_i8f32_f16_r1_nk_typed_w32; Contract_mv_i8f32_bf16_r1_nk_typed_w32; Contract_mv_f32_f32_r1_kn; Contract_mv_f32_f16_r1_kn; Contract_mv_f32_bf16_r1_kn; Contract_mv_f32_f16_r1_kn_typed; Contract_mv_f32_bf16_r1_kn_typed; Contract_mv_f16_f32_r1_kn; Contract_mv_f16_f16_r1_kn; Contract_mv_f16_bf16_r1_kn; Contract_mv_f16_f16_r1_kn_typed; Contract_mv_f16_bf16_r1_kn_typed; Contract_mv_bf16_f32_r1_kn; Contract_mv_bf16_f16_r1_kn; Contract_mv_bf16_bf16_r1_kn; Contract_mv_bf16_f16_r1_kn_typed; Contract_mv_bf16_bf16_r1_kn_typed; Contract_mv_e2m1_f32_r1_kn; Contract_mv_e2m1_f16_r1_kn; Contract_mv_e2m1_bf16_r1_kn; Contract_mv_e2m1_f16_r1_kn_typed; Contract_mv_e2m1_bf16_r1_kn_typed; Contract_mv_e2m1_f32_r4_kn; Contract_mv_e2m1_f16_r4_kn; Contract_mv_e2m1_bf16_r4_kn; Contract_mv_e2m1_f16_r4_kn_typed; Contract_mv_e2m1_bf16_r4_kn_typed; Contract_mv_i8f16_f32_r1_kn; Contract_mv_i8f16_f16_r1_kn; Contract_mv_i8f16_bf16_r1_kn; Contract_mv_i8f16_f16_r1_kn_typed; Contract_mv_i8f16_bf16_r1_kn_typed; Contract_mv_i8f16_f32_r4_kn; Contract_mv_i8f16_f16_r4_kn; Contract_mv_i8f16_bf16_r4_kn; Contract_mv_i8f16_f16_r4_kn_typed; Contract_mv_i8f16_bf16_r4_kn_typed; Contract_mv_i8f32_f32_r1_kn; Contract_mv_i8f32_f16_r1_kn; Contract_mv_i8f32_bf16_r1_kn; Contract_mv_i8f32_f16_r1_kn_typed; Contract_mv_i8f32_bf16_r1_kn_typed; Contract_mv_i8f32_f32_r4_kn; Contract_mv_i8f32_f16_r4_kn; Contract_mv_i8f32_bf16_r4_kn; Contract_mv_i8f32_f16_r4_kn_typed; Contract_mv_i8f32_bf16_r4_kn_typed; Contract_f32_64_kn_e_band; Contract_f32_32_kn_e_band; Contract_f32_16_kn_e_band; Contract_f32_64_kn_n_band; Contract_f32_32_kn_n_band; Contract_f32_16_kn_n_band; Contract_f32_64_nk_band; Contract_f32_32_nk_band; Contract_f32_16_nk_band; Contract_rows_f32_32_kn_band; Contract_rows_f32_16_kn_band; Contract_rows_f32_32_kn_n_band; Contract_rows_f32_16_kn_n_band; Contract_rows_f32_32_nk_band; Contract_rows_f32_16_nk_band; Contract_f16_64_kn_e_band; Contract_f16_32_kn_e_band; Contract_f16_16_kn_e_band; Contract_f16_64_kn_n_band; Contract_f16_32_kn_n_band; Contract_f16_16_kn_n_band; Contract_f16_64_nk_band; Contract_f16_32_nk_band; Contract_f16_16_nk_band; Contract_rows_f16_32_kn_band; Contract_rows_f16_16_kn_band; Contract_rows_f16_32_kn_n_band; Contract_rows_f16_16_kn_n_band; Contract_rows_f16_32_nk_band; Contract_rows_f16_16_nk_band; Contract_bf16_64_kn_e_band; Contract_bf16_32_kn_e_band; Contract_bf16_16_kn_e_band; Contract_bf16_64_kn_n_band; Contract_bf16_32_kn_n_band; Contract_bf16_16_kn_n_band; Contract_bf16_64_nk_band; Contract_bf16_32_nk_band; Contract_bf16_16_nk_band; Contract_rows_bf16_32_kn_band; Contract_rows_bf16_16_kn_band; Contract_rows_bf16_32_kn_n_band; Contract_rows_bf16_16_kn_n_band; Contract_rows_bf16_32_nk_band; Contract_rows_bf16_16_nk_band; Contract_ld_e2m1_by_exp_f32_32_kn_band; Contract_ld_e2m1_by_exp_f32_16_kn_band; Contract_rows_ld_e2m1_by_exp_f32_32_kn_band; Contract_rows_ld_e2m1_by_exp_f32_16_kn_band; Contract_ld_e2m1_by_exp_f32_32_nk_band; Contract_ld_e2m1_by_exp_f32_16_nk_band; Contract_rows_ld_e2m1_by_exp_f32_32_nk_band; Contract_rows_ld_e2m1_by_exp_f32_16_nk_band; Contract_ld_i8_by_f16_f32_32_kn_band; Contract_ld_i8_by_f16_f32_16_kn_band; Contract_rows_ld_i8_by_f16_f32_32_kn_band; Contract_rows_ld_i8_by_f16_f32_16_kn_band; Contract_ld_i8_by_f16_f32_32_nk_band; Contract_ld_i8_by_f16_f32_16_nk_band; Contract_rows_ld_i8_by_f16_f32_32_nk_band; Contract_rows_ld_i8_by_f16_f32_16_nk_band; Contract_ld_i8_by_f32_f32_32_kn_band; Contract_ld_i8_by_f32_f32_16_kn_band; Contract_rows_ld_i8_by_f32_f32_32_kn_band; Contract_rows_ld_i8_by_f32_f32_16_kn_band; Contract_ld_i8_by_f32_f32_32_nk_band; Contract_ld_i8_by_f32_f32_16_nk_band; Contract_rows_ld_i8_by_f32_f32_32_nk_band; Contract_rows_ld_i8_by_f32_f32_16_nk_band; Fft_t_cpc; Fft_t_cpc_w; Fft_t_rpr; Fft_t_rpr_w; Fft_t_rpc; Fft_t_rpc_w; Fft_t_bpc; Fft_t_bpc_w; Fft_t_ctc; Fft_t_ctc_w; Fft_t_cph; Fft_t_cph_w; Fft_t_cpr; Fft_t_cpr_w; Fft_t_cic; Fft_t_cic_w; Fft_t_ric; Fft_t_ric_w; Fft_t_bic; Fft_t_bic_w; Fft_t_ckc; Fft_t_ckc_w; Fft_t_coc; Fft_t_coc_w; Fft_t_coh; Fft_t_coh_w; Fft_t_cor; Fft_t_cor_w; Fft_split; Fft_split_w; Fft_prepass; Fft_prepass_w; Fft_s4096; Fft_c4096_first; Fft_c4096_last; Fft_step_p8; Fft_step_p16; Fft_side_p8; Fft_side_p16; Sort_block_4; Sort_block_8; Sort_block_16; Sort_hist_4; Sort_hist_8; Sort_hist_16; Sort_count_4; Sort_count_8; Sort_count_16; Sort_scatter_4; Sort_scatter_8; Sort_scatter_16; Sort_scatter_wide_4; Sort_scatter_wide_8; Sort_scatter_wide_16; Sort_round_4; Sort_round_8; Sort_round_16; Sort_gather_4; Sort_gather_8; Sort_gather_16; Unique_count; Unique_heads; Unique_rank; Unique_ids; La_trsm_f32; La_trsm_c64; La_lu_panel_f32; La_lu_panel_c64; La_chol_f32; La_chol_c64; La_qr_panel_f32; La_qr_panel_c64; La_gather; La_chol_finish; La_diag_zero; La_nan_where; La_qr_out; La_dense_v; La_iota; Contract_f32_rt_64_kn_a; Contract_f32_rt_64_kn_e; Contract_f32_rt_64_kn_n; Contract_f32_rt_32_kn_a; Contract_f32_rt_32_kn_e; Contract_f32_rt_32_kn_n; Contract_f32_rt_16_kn_a; Contract_f32_rt_16_kn_e; Contract_f32_rt_16_kn_n; Contract_f32_rt_64_nk; Contract_f32_rt_32_nk; Contract_f32_rt_16_nk; Contract_f32_neg_64_kn_a; Contract_f32_neg_64_kn_e; Contract_f32_neg_64_kn_n; Contract_f32_neg_32_kn_a; Contract_f32_neg_32_kn_e; Contract_f32_neg_32_kn_n; Contract_f32_neg_16_kn_a; Contract_f32_neg_16_kn_e; Contract_f32_neg_16_kn_n; Contract_f32_neg_64_nk; Contract_f32_neg_32_nk; Contract_f32_neg_16_nk; Contract_copy; Move; Move_fill; Runs; Runs_carry; Runs_positions; Fold_0; Fold_1; Fold_2; Fold_3; Fold_n; Fold_w; Sp_eigh_jacobi_f32; Sp_eigh_jacobi_c64; Sp_svd_jacobi_f32; Sp_svd_jacobi_c64; Sp_td_stage; Sp_td_step_f32; Sp_td_step_c64; Sp_td_hemv; Sp_td_diag; Sp_td_vcopy; Sp_td_zinit; Sp_td_out; Sp_dc_leaves; Sp_dc_scatter; Sp_dc_prepare; Sp_dc_deflate; Sp_dc_rotate; Sp_dc_rank; Sp_dc_gather; Sp_dc_secular; Sp_dc_product; Sp_dc_sort; Sp_dc_place; Sp_larft; Sp_tri_bounds; Sp_tri_bisect; Sp_eye; Sp_bd_stage; Sp_bd_left_f32; Sp_bd_left_c64; Sp_bd_wh; Sp_bd_lsum; Sp_bd_lfin; Sp_bd_lscale; Sp_bd_whc; Sp_bd_whfin; Sp_bd_updl; Sp_bd_right_f32; Sp_bd_right_c64; Sp_bd_wn; Sp_bd_updr; Sp_bd_tgk; Sp_bd_values; Sp_bd_ginit; Sp_bd_gen; Sp_bd_apply; Sp_bd_xinit; Sp_bd_vcopy; Sp_bd_rank; Sp_bd_out; Sp_eig_in_f32; Sp_eig_in_c64; Sp_eig_count_f32; Sp_eig_count_c64; Sp_eig_colcnt_f32; Sp_eig_colcnt_c64; Sp_eig_iso_f32; Sp_eig_iso_c64; Sp_eig_rows_f32; Sp_eig_rows_c64; Sp_eig_big_f32; Sp_eig_big_c64; Sp_eig_scale_f32; Sp_eig_scale_c64; Sp_eig_hess_f32; Sp_eig_hess_c64; Sp_eig_orghr_f32; Sp_eig_orghr_c64; Sp_eig_qr_f32; Sp_eig_qr_c64; Sp_eig_w_f32; Sp_eig_w_c64; Sp_eig_norms_f32; Sp_eig_norms_c64; Sp_eig_vectors_f32; Sp_eig_vectors_c64; Sp_eig_finish; Attention_tile_f32_64_32; Attention_tile_f32_64_64; Attention_tile_f32_64_128; Attention_tile_f32_128_32; Attention_tile_f32_128_64; Attention_tile_f32_128_128; Attention_tile_f32_w_32; Attention_tile_f32_w_64; Attention_tile_f32_w_128; Attention_tile_f16_64_32; Attention_tile_f16_64_64; Attention_tile_f16_64_128; Attention_tile_f16_128_32; Attention_tile_f16_128_64; Attention_tile_f16_128_128; Attention_tile_f16_w_32; Attention_tile_f16_w_64; Attention_tile_f16_w_128; Attention_tile_bf16_64_32; Attention_tile_bf16_64_64; Attention_tile_bf16_64_128; Attention_tile_bf16_128_32; Attention_tile_bf16_128_64; Attention_tile_bf16_128_128; Attention_tile_bf16_w_32; Attention_tile_bf16_w_64; Attention_tile_bf16_w_128 |]
+let all = [| Copy; Copy_8; Copy_16; Copy_32; Copy_64; Copy_run; Copy_rows; Copy_rows_wide; Copy_step_8; Copy_step_16; Copy_step_32; Copy_step_64; Widen; Zero; Loop_map_v4; Loop_map_v1; Loop_map_tiled; Loop_map_padded; Loop_map_direct; Loop_map_direct_tiled; Loop_map_direct32; Loop_map_direct32_tiled; Loop_map_direct32_long; Loop_map_direct32_long_tiled; Loop_map_direct16_bf16; Loop_map_direct16_bf16_tiled; Loop_map_direct16_bf16_long; Loop_map_direct16_bf16_long_tiled; Loop_map_direct16_f16; Loop_map_direct16_f16_tiled; Loop_map_direct16_f16_long; Loop_map_direct16_f16_long_tiled; Loop_map_direct8; Loop_map_direct8_tiled; Loop_cast_f32_8; Loop_cast_f32_16; Loop_cast_f32_32; Loop_cast_f32_64; Loop_cast_f16_8; Loop_cast_f16_16; Loop_cast_f16_32; Loop_cast_f16_64; Loop_cast_bf16_8; Loop_cast_bf16_16; Loop_cast_bf16_32; Loop_cast_bf16_64; Loop_cast_i64_8; Loop_cast_i64_16; Loop_cast_i64_32; Loop_cast_u64_8; Loop_cast_u64_16; Loop_cast_u64_32; Loop_cast_i32_8; Loop_cast_i32_16; Loop_cast_i32_32; Loop_cast_i32_64; Loop_cast_u32_8; Loop_cast_u32_16; Loop_cast_u32_32; Loop_cast_u32_64; Loop_cast_i16_8; Loop_cast_i16_16; Loop_cast_i16_32; Loop_cast_i16_64; Loop_cast_u16_8; Loop_cast_u16_16; Loop_cast_u16_32; Loop_cast_u16_64; Loop_cast_c64_8; Loop_cast_c64_16; Loop_cast_c64_32; Loop_cast_c64_64; Loop_cast_bit_8; Loop_cast_bit_16; Loop_cast_bit_32; Loop_cast_bit_64; Loop_cast_byte_8; Loop_cast_byte_16; Loop_cast_byte_32; Loop_cast_byte_64; Loop_cast_nibble_8; Loop_cast_nibble_16; Loop_cast_nibble_32; Loop_cast_nibble_64; Loop_map_direct32_flat; Loop_map_direct32_long_flat; Loop_map_wide; Loop_reduce_v4; Loop_reduce_v1; Loop_reduce_direct; Loop_reduce_centered; Loop_row_sum_f32; Loop_row_sum_bf16; Loop_row_sum_f16; Loop_row_max_f32; Loop_row_max_bf16; Loop_row_max_f16; Loop_row_min_f32; Loop_row_min_bf16; Loop_row_min_f16; Loop_row_argmax_f32; Loop_row_argmax_bf16; Loop_row_argmax_f16; Loop_row_argmin_f32; Loop_row_argmin_bf16; Loop_row_argmin_f16; Loop_row_logsumexp_f32; Loop_row_moments_f32; Loop_reduce_wide; Loop_merge; Loop_scan_v4; Loop_scan_v1; Loop_scan_wide; Loop_carries; Loop_network_v4; Loop_network_v1; Loop_network_wide; Contract_f32_64_kn_a; Contract_f32_64_kn_e; Contract_f32_64_kn_n; Contract_f32_32_kn_a; Contract_f32_32_kn_e; Contract_f32_32_kn_n; Contract_f32_16_kn_a; Contract_f32_16_kn_e; Contract_f32_16_kn_n; Contract_f32_64_nk; Contract_f32_32_nk; Contract_f32_16_nk; Contract_f16_64_kn_a; Contract_f16_64_kn_e; Contract_f16_64_kn_n; Contract_f16_32_kn_a; Contract_f16_32_kn_e; Contract_f16_32_kn_n; Contract_f16_16_kn_a; Contract_f16_16_kn_e; Contract_f16_16_kn_n; Contract_f16_64_nk; Contract_f16_32_nk; Contract_f16_16_nk; Contract_bf16_64_kn_a; Contract_bf16_64_kn_e; Contract_bf16_64_kn_n; Contract_bf16_32_kn_a; Contract_bf16_32_kn_e; Contract_bf16_32_kn_n; Contract_bf16_16_kn_a; Contract_bf16_16_kn_e; Contract_bf16_16_kn_n; Contract_bf16_64_nk; Contract_bf16_32_nk; Contract_bf16_16_nk; Contract_c64_64_kn_a; Contract_c64_64_kn_e; Contract_c64_64_kn_n; Contract_c64_32_kn_a; Contract_c64_32_kn_e; Contract_c64_32_kn_n; Contract_c64_16_kn_a; Contract_c64_16_kn_e; Contract_c64_16_kn_n; Contract_c64_64_nk; Contract_c64_32_nk; Contract_c64_16_nk; Contract_i8_64_kn; Contract_i8_32_kn; Contract_i8_16_kn; Contract_i8_64_kn_n; Contract_i8_32_kn_n; Contract_i8_16_kn_n; Contract_i8_64_nk; Contract_i8_32_nk; Contract_i8_16_nk; Contract_finish; Contract_scale; Contract_band; Contract_simt; Contract_finish_int; Contract_compact; Contract_buckets; Contract_rows_f32_32_kn; Contract_rows_f32_16_kn; Contract_rows_f32_32_kn_n; Contract_rows_f32_16_kn_n; Contract_rows_f32_32_nk; Contract_rows_f32_16_nk; Contract_rows_f16_32_kn; Contract_rows_f16_16_kn; Contract_rows_f16_32_kn_n; Contract_rows_f16_16_kn_n; Contract_rows_f16_32_nk; Contract_rows_f16_16_nk; Contract_rows_bf16_32_kn; Contract_rows_bf16_16_kn; Contract_rows_bf16_32_kn_n; Contract_rows_bf16_16_kn_n; Contract_rows_bf16_32_nk; Contract_rows_bf16_16_nk; Contract_rows_c64_32_kn; Contract_rows_c64_16_kn; Contract_rows_c64_32_kn_n; Contract_rows_c64_16_kn_n; Contract_rows_c64_32_nk; Contract_rows_c64_16_nk; Contract_ld_e2m1_by_exp_f32_32_kn; Contract_ld_e2m1_by_exp_f32_16_kn; Contract_rows_ld_e2m1_by_exp_f32_32_kn; Contract_rows_ld_e2m1_by_exp_f32_16_kn; Contract_ld_e2m1_by_exp_f32_32_nk; Contract_ld_e2m1_by_exp_f32_16_nk; Contract_rows_ld_e2m1_by_exp_f32_32_nk; Contract_rows_ld_e2m1_by_exp_f32_16_nk; Contract_ld_e2m1_by_exp_f16_32_kn; Contract_ld_e2m1_by_exp_f16_16_kn; Contract_rows_ld_e2m1_by_exp_f16_32_kn; Contract_rows_ld_e2m1_by_exp_f16_16_kn; Contract_ld_e2m1_by_exp_f16_32_nk; Contract_ld_e2m1_by_exp_f16_16_nk; Contract_rows_ld_e2m1_by_exp_f16_32_nk; Contract_rows_ld_e2m1_by_exp_f16_16_nk; Contract_ld_e2m1_by_exp_bf16_32_kn; Contract_ld_e2m1_by_exp_bf16_16_kn; Contract_rows_ld_e2m1_by_exp_bf16_32_kn; Contract_rows_ld_e2m1_by_exp_bf16_16_kn; Contract_ld_e2m1_by_exp_bf16_32_nk; Contract_ld_e2m1_by_exp_bf16_16_nk; Contract_rows_ld_e2m1_by_exp_bf16_32_nk; Contract_rows_ld_e2m1_by_exp_bf16_16_nk; Contract_ld_i8_by_f16_f32_32_kn; Contract_ld_i8_by_f16_f32_16_kn; Contract_rows_ld_i8_by_f16_f32_32_kn; Contract_rows_ld_i8_by_f16_f32_16_kn; Contract_ld_i8_by_f16_f32_32_nk; Contract_ld_i8_by_f16_f32_16_nk; Contract_rows_ld_i8_by_f16_f32_32_nk; Contract_rows_ld_i8_by_f16_f32_16_nk; Contract_ld_i8_by_f16_f16_32_kn; Contract_ld_i8_by_f16_f16_16_kn; Contract_rows_ld_i8_by_f16_f16_32_kn; Contract_rows_ld_i8_by_f16_f16_16_kn; Contract_ld_i8_by_f16_f16_32_nk; Contract_ld_i8_by_f16_f16_16_nk; Contract_rows_ld_i8_by_f16_f16_32_nk; Contract_rows_ld_i8_by_f16_f16_16_nk; Contract_ld_i8_by_f16_bf16_32_kn; Contract_ld_i8_by_f16_bf16_16_kn; Contract_rows_ld_i8_by_f16_bf16_32_kn; Contract_rows_ld_i8_by_f16_bf16_16_kn; Contract_ld_i8_by_f16_bf16_32_nk; Contract_ld_i8_by_f16_bf16_16_nk; Contract_rows_ld_i8_by_f16_bf16_32_nk; Contract_rows_ld_i8_by_f16_bf16_16_nk; Contract_ld_i8_by_f32_f32_32_kn; Contract_ld_i8_by_f32_f32_16_kn; Contract_rows_ld_i8_by_f32_f32_32_kn; Contract_rows_ld_i8_by_f32_f32_16_kn; Contract_ld_i8_by_f32_f32_32_nk; Contract_ld_i8_by_f32_f32_16_nk; Contract_rows_ld_i8_by_f32_f32_32_nk; Contract_rows_ld_i8_by_f32_f32_16_nk; Contract_ld_i8_by_f32_f16_32_kn; Contract_ld_i8_by_f32_f16_16_kn; Contract_rows_ld_i8_by_f32_f16_32_kn; Contract_rows_ld_i8_by_f32_f16_16_kn; Contract_ld_i8_by_f32_f16_32_nk; Contract_ld_i8_by_f32_f16_16_nk; Contract_rows_ld_i8_by_f32_f16_32_nk; Contract_rows_ld_i8_by_f32_f16_16_nk; Contract_ld_i8_by_f32_bf16_32_kn; Contract_ld_i8_by_f32_bf16_16_kn; Contract_rows_ld_i8_by_f32_bf16_32_kn; Contract_rows_ld_i8_by_f32_bf16_16_kn; Contract_ld_i8_by_f32_bf16_32_nk; Contract_ld_i8_by_f32_bf16_16_nk; Contract_rows_ld_i8_by_f32_bf16_32_nk; Contract_rows_ld_i8_by_f32_bf16_16_nk; Contract_mv_f32_f32_r1_nk; Contract_mv_f32_f16_r1_nk; Contract_mv_f32_bf16_r1_nk; Contract_mv_f32_f16_r1_nk_typed; Contract_mv_f32_bf16_r1_nk_typed; Contract_mv_f16_f32_r1_nk; Contract_mv_f16_f16_r1_nk; Contract_mv_f16_bf16_r1_nk; Contract_mv_f16_f16_r1_nk_typed; Contract_mv_f16_bf16_r1_nk_typed; Contract_mv_f16_f32_r2_nk; Contract_mv_f16_f16_r2_nk; Contract_mv_f16_bf16_r2_nk; Contract_mv_f16_f16_r2_nk_typed; Contract_mv_f16_bf16_r2_nk_typed; Contract_mv_bf16_f32_r1_nk; Contract_mv_bf16_f16_r1_nk; Contract_mv_bf16_bf16_r1_nk; Contract_mv_bf16_f16_r1_nk_typed; Contract_mv_bf16_bf16_r1_nk_typed; Contract_mv_bf16_f32_r2_nk; Contract_mv_bf16_f16_r2_nk; Contract_mv_bf16_bf16_r2_nk; Contract_mv_bf16_f16_r2_nk_typed; Contract_mv_bf16_bf16_r2_nk_typed; Contract_mv_e2m1_f32_r1_nk; Contract_mv_e2m1_f16_r1_nk; Contract_mv_e2m1_bf16_r1_nk; Contract_mv_e2m1_f16_r1_nk_typed; Contract_mv_e2m1_bf16_r1_nk_typed; Contract_mv_i8f16_f32_r1_nk; Contract_mv_i8f16_f16_r1_nk; Contract_mv_i8f16_bf16_r1_nk; Contract_mv_i8f16_f16_r1_nk_typed; Contract_mv_i8f16_bf16_r1_nk_typed; Contract_mv_i8f32_f32_r1_nk; Contract_mv_i8f32_f16_r1_nk; Contract_mv_i8f32_bf16_r1_nk; Contract_mv_i8f32_f16_r1_nk_typed; Contract_mv_i8f32_bf16_r1_nk_typed; Contract_mv_e2m1_f32_r1_nk_w32; Contract_mv_e2m1_f16_r1_nk_w32; Contract_mv_e2m1_bf16_r1_nk_w32; Contract_mv_e2m1_f16_r1_nk_typed_w32; Contract_mv_e2m1_bf16_r1_nk_typed_w32; Contract_mv_i8f16_f32_r1_nk_w32; Contract_mv_i8f16_f16_r1_nk_w32; Contract_mv_i8f16_bf16_r1_nk_w32; Contract_mv_i8f16_f16_r1_nk_typed_w32; Contract_mv_i8f16_bf16_r1_nk_typed_w32; Contract_mv_i8f32_f32_r1_nk_w32; Contract_mv_i8f32_f16_r1_nk_w32; Contract_mv_i8f32_bf16_r1_nk_w32; Contract_mv_i8f32_f16_r1_nk_typed_w32; Contract_mv_i8f32_bf16_r1_nk_typed_w32; Contract_mv_f32_f32_r1_kn; Contract_mv_f32_f16_r1_kn; Contract_mv_f32_bf16_r1_kn; Contract_mv_f32_f16_r1_kn_typed; Contract_mv_f32_bf16_r1_kn_typed; Contract_mv_f16_f32_r1_kn; Contract_mv_f16_f16_r1_kn; Contract_mv_f16_bf16_r1_kn; Contract_mv_f16_f16_r1_kn_typed; Contract_mv_f16_bf16_r1_kn_typed; Contract_mv_bf16_f32_r1_kn; Contract_mv_bf16_f16_r1_kn; Contract_mv_bf16_bf16_r1_kn; Contract_mv_bf16_f16_r1_kn_typed; Contract_mv_bf16_bf16_r1_kn_typed; Contract_mv_e2m1_f32_r1_kn; Contract_mv_e2m1_f16_r1_kn; Contract_mv_e2m1_bf16_r1_kn; Contract_mv_e2m1_f16_r1_kn_typed; Contract_mv_e2m1_bf16_r1_kn_typed; Contract_mv_e2m1_f32_r4_kn; Contract_mv_e2m1_f16_r4_kn; Contract_mv_e2m1_bf16_r4_kn; Contract_mv_e2m1_f16_r4_kn_typed; Contract_mv_e2m1_bf16_r4_kn_typed; Contract_mv_i8f16_f32_r1_kn; Contract_mv_i8f16_f16_r1_kn; Contract_mv_i8f16_bf16_r1_kn; Contract_mv_i8f16_f16_r1_kn_typed; Contract_mv_i8f16_bf16_r1_kn_typed; Contract_mv_i8f16_f32_r4_kn; Contract_mv_i8f16_f16_r4_kn; Contract_mv_i8f16_bf16_r4_kn; Contract_mv_i8f16_f16_r4_kn_typed; Contract_mv_i8f16_bf16_r4_kn_typed; Contract_mv_i8f32_f32_r1_kn; Contract_mv_i8f32_f16_r1_kn; Contract_mv_i8f32_bf16_r1_kn; Contract_mv_i8f32_f16_r1_kn_typed; Contract_mv_i8f32_bf16_r1_kn_typed; Contract_mv_i8f32_f32_r4_kn; Contract_mv_i8f32_f16_r4_kn; Contract_mv_i8f32_bf16_r4_kn; Contract_mv_i8f32_f16_r4_kn_typed; Contract_mv_i8f32_bf16_r4_kn_typed; Contract_f32_64_kn_e_band; Contract_f32_32_kn_e_band; Contract_f32_16_kn_e_band; Contract_f32_64_kn_n_band; Contract_f32_32_kn_n_band; Contract_f32_16_kn_n_band; Contract_f32_64_nk_band; Contract_f32_32_nk_band; Contract_f32_16_nk_band; Contract_rows_f32_32_kn_band; Contract_rows_f32_16_kn_band; Contract_rows_f32_32_kn_n_band; Contract_rows_f32_16_kn_n_band; Contract_rows_f32_32_nk_band; Contract_rows_f32_16_nk_band; Contract_f16_64_kn_e_band; Contract_f16_32_kn_e_band; Contract_f16_16_kn_e_band; Contract_f16_64_kn_n_band; Contract_f16_32_kn_n_band; Contract_f16_16_kn_n_band; Contract_f16_64_nk_band; Contract_f16_32_nk_band; Contract_f16_16_nk_band; Contract_rows_f16_32_kn_band; Contract_rows_f16_16_kn_band; Contract_rows_f16_32_kn_n_band; Contract_rows_f16_16_kn_n_band; Contract_rows_f16_32_nk_band; Contract_rows_f16_16_nk_band; Contract_bf16_64_kn_e_band; Contract_bf16_32_kn_e_band; Contract_bf16_16_kn_e_band; Contract_bf16_64_kn_n_band; Contract_bf16_32_kn_n_band; Contract_bf16_16_kn_n_band; Contract_bf16_64_nk_band; Contract_bf16_32_nk_band; Contract_bf16_16_nk_band; Contract_rows_bf16_32_kn_band; Contract_rows_bf16_16_kn_band; Contract_rows_bf16_32_kn_n_band; Contract_rows_bf16_16_kn_n_band; Contract_rows_bf16_32_nk_band; Contract_rows_bf16_16_nk_band; Contract_ld_e2m1_by_exp_f32_32_kn_band; Contract_ld_e2m1_by_exp_f32_16_kn_band; Contract_rows_ld_e2m1_by_exp_f32_32_kn_band; Contract_rows_ld_e2m1_by_exp_f32_16_kn_band; Contract_ld_e2m1_by_exp_f32_32_nk_band; Contract_ld_e2m1_by_exp_f32_16_nk_band; Contract_rows_ld_e2m1_by_exp_f32_32_nk_band; Contract_rows_ld_e2m1_by_exp_f32_16_nk_band; Contract_ld_i8_by_f16_f32_32_kn_band; Contract_ld_i8_by_f16_f32_16_kn_band; Contract_rows_ld_i8_by_f16_f32_32_kn_band; Contract_rows_ld_i8_by_f16_f32_16_kn_band; Contract_ld_i8_by_f16_f32_32_nk_band; Contract_ld_i8_by_f16_f32_16_nk_band; Contract_rows_ld_i8_by_f16_f32_32_nk_band; Contract_rows_ld_i8_by_f16_f32_16_nk_band; Contract_ld_i8_by_f32_f32_32_kn_band; Contract_ld_i8_by_f32_f32_16_kn_band; Contract_rows_ld_i8_by_f32_f32_32_kn_band; Contract_rows_ld_i8_by_f32_f32_16_kn_band; Contract_ld_i8_by_f32_f32_32_nk_band; Contract_ld_i8_by_f32_f32_16_nk_band; Contract_rows_ld_i8_by_f32_f32_32_nk_band; Contract_rows_ld_i8_by_f32_f32_16_nk_band; Fft_t_cpc; Fft_t_cpc_w; Fft_t_rpr; Fft_t_rpr_w; Fft_t_rpc; Fft_t_rpc_w; Fft_t_bpc; Fft_t_bpc_w; Fft_t_ctc; Fft_t_ctc_w; Fft_t_cph; Fft_t_cph_w; Fft_t_cpr; Fft_t_cpr_w; Fft_t_cic; Fft_t_cic_w; Fft_t_ric; Fft_t_ric_w; Fft_t_bic; Fft_t_bic_w; Fft_t_ckc; Fft_t_ckc_w; Fft_t_coc; Fft_t_coc_w; Fft_t_coh; Fft_t_coh_w; Fft_t_cor; Fft_t_cor_w; Fft_split; Fft_split_w; Fft_prepass; Fft_prepass_w; Fft_s4096; Fft_c4096_first; Fft_c4096_last; Fft_step_p8; Fft_step_p16; Fft_side_p8; Fft_side_p16; Sort_block_4; Sort_block_8; Sort_block_16; Sort_hist_4; Sort_hist_8; Sort_hist_16; Sort_count_4; Sort_count_8; Sort_count_16; Sort_scatter_4; Sort_scatter_8; Sort_scatter_16; Sort_scatter_wide_4; Sort_scatter_wide_8; Sort_scatter_wide_16; Sort_round_4; Sort_round_8; Sort_round_16; Sort_gather_4; Sort_gather_8; Sort_gather_16; Unique_count; Unique_heads; Unique_rank; Unique_ids; La_trsm_f32; La_trsm_c64; La_lu_panel_f32; La_lu_panel_c64; La_chol_f32; La_chol_c64; La_qr_panel_f32; La_qr_panel_c64; La_gather; La_chol_finish; La_diag_zero; La_nan_where; La_qr_out; La_dense_v; La_iota; Contract_f32_rt_64_kn_a; Contract_f32_rt_64_kn_e; Contract_f32_rt_64_kn_n; Contract_f32_rt_32_kn_a; Contract_f32_rt_32_kn_e; Contract_f32_rt_32_kn_n; Contract_f32_rt_16_kn_a; Contract_f32_rt_16_kn_e; Contract_f32_rt_16_kn_n; Contract_f32_rt_64_nk; Contract_f32_rt_32_nk; Contract_f32_rt_16_nk; Contract_f32_neg_64_kn_a; Contract_f32_neg_64_kn_e; Contract_f32_neg_64_kn_n; Contract_f32_neg_32_kn_a; Contract_f32_neg_32_kn_e; Contract_f32_neg_32_kn_n; Contract_f32_neg_16_kn_a; Contract_f32_neg_16_kn_e; Contract_f32_neg_16_kn_n; Contract_f32_neg_64_nk; Contract_f32_neg_32_nk; Contract_f32_neg_16_nk; Contract_copy; Move; Move_fill; Runs; Runs_carry; Runs_positions; Fold_0; Fold_1; Fold_2; Fold_3; Fold_n; Fold_w; Sp_eigh_jacobi_f32; Sp_eigh_jacobi_c64; Sp_svd_jacobi_f32; Sp_svd_jacobi_c64; Sp_td_stage; Sp_td_step_f32; Sp_td_step_c64; Sp_td_hemv; Sp_td_diag; Sp_td_vcopy; Sp_td_zinit; Sp_td_out; Sp_dc_leaves; Sp_dc_scatter; Sp_dc_prepare; Sp_dc_deflate; Sp_dc_rotate; Sp_dc_rank; Sp_dc_gather; Sp_dc_secular; Sp_dc_product; Sp_dc_sort; Sp_dc_place; Sp_larft; Sp_tri_bounds; Sp_tri_bisect; Sp_eye; Sp_bd_stage; Sp_bd_left_f32; Sp_bd_left_c64; Sp_bd_wh; Sp_bd_lsum; Sp_bd_lfin; Sp_bd_lscale; Sp_bd_whc; Sp_bd_whfin; Sp_bd_updl; Sp_bd_right_f32; Sp_bd_right_c64; Sp_bd_wn; Sp_bd_updr; Sp_bd_tgk; Sp_bd_values; Sp_bd_ginit; Sp_bd_gen; Sp_bd_apply; Sp_bd_xinit; Sp_bd_vcopy; Sp_bd_rank; Sp_bd_out; Sp_eig_in_f32; Sp_eig_in_c64; Sp_eig_count_f32; Sp_eig_count_c64; Sp_eig_colcnt_f32; Sp_eig_colcnt_c64; Sp_eig_iso_f32; Sp_eig_iso_c64; Sp_eig_perm_f32; Sp_eig_perm_c64; Sp_eig_rows_f32; Sp_eig_rows_c64; Sp_eig_big_f32; Sp_eig_big_c64; Sp_eig_scale_f32; Sp_eig_scale_c64; Sp_eig_hd_f32; Sp_eig_hd_c64; Sp_eig_vcopy_f32; Sp_eig_vcopy_c64; Sp_eig_clear_f32; Sp_eig_clear_c64; Sp_eig_qr_f32; Sp_eig_qr_c64; Sp_eig_drain_f32; Sp_eig_drain_c64; Sp_eig_w_f32; Sp_eig_w_c64; Sp_eig_norms_f32; Sp_eig_norms_c64; Sp_eig_xinit_f32; Sp_eig_xinit_c64; Sp_eig_block_f32; Sp_eig_block_c64; Sp_eig_zcopy_f32; Sp_eig_zcopy_c64; Sp_eig_zx_f32; Sp_eig_zx_c64; Sp_eig_finish; Attention_tile_f32_64_32; Attention_tile_f32_64_64; Attention_tile_f32_64_128; Attention_tile_f32_128_32; Attention_tile_f32_128_64; Attention_tile_f32_128_128; Attention_tile_f32_w_32; Attention_tile_f32_w_64; Attention_tile_f32_w_128; Attention_tile_f16_64_32; Attention_tile_f16_64_64; Attention_tile_f16_64_128; Attention_tile_f16_128_32; Attention_tile_f16_128_64; Attention_tile_f16_128_128; Attention_tile_f16_w_32; Attention_tile_f16_w_64; Attention_tile_f16_w_128; Attention_tile_bf16_64_32; Attention_tile_bf16_64_64; Attention_tile_bf16_64_128; Attention_tile_bf16_128_32; Attention_tile_bf16_128_64; Attention_tile_bf16_128_128; Attention_tile_bf16_w_32; Attention_tile_bf16_w_64; Attention_tile_bf16_w_128 |]
 
 let index = function
   | Copy -> 0
@@ -1305,52 +1317,64 @@ let index = function
   | Sp_eig_colcnt_c64 -> 616
   | Sp_eig_iso_f32 -> 617
   | Sp_eig_iso_c64 -> 618
-  | Sp_eig_rows_f32 -> 619
-  | Sp_eig_rows_c64 -> 620
-  | Sp_eig_big_f32 -> 621
-  | Sp_eig_big_c64 -> 622
-  | Sp_eig_scale_f32 -> 623
-  | Sp_eig_scale_c64 -> 624
-  | Sp_eig_hess_f32 -> 625
-  | Sp_eig_hess_c64 -> 626
-  | Sp_eig_orghr_f32 -> 627
-  | Sp_eig_orghr_c64 -> 628
-  | Sp_eig_qr_f32 -> 629
-  | Sp_eig_qr_c64 -> 630
-  | Sp_eig_w_f32 -> 631
-  | Sp_eig_w_c64 -> 632
-  | Sp_eig_norms_f32 -> 633
-  | Sp_eig_norms_c64 -> 634
-  | Sp_eig_vectors_f32 -> 635
-  | Sp_eig_vectors_c64 -> 636
-  | Sp_eig_finish -> 637
-  | Attention_tile_f32_64_32 -> 638
-  | Attention_tile_f32_64_64 -> 639
-  | Attention_tile_f32_64_128 -> 640
-  | Attention_tile_f32_128_32 -> 641
-  | Attention_tile_f32_128_64 -> 642
-  | Attention_tile_f32_128_128 -> 643
-  | Attention_tile_f32_w_32 -> 644
-  | Attention_tile_f32_w_64 -> 645
-  | Attention_tile_f32_w_128 -> 646
-  | Attention_tile_f16_64_32 -> 647
-  | Attention_tile_f16_64_64 -> 648
-  | Attention_tile_f16_64_128 -> 649
-  | Attention_tile_f16_128_32 -> 650
-  | Attention_tile_f16_128_64 -> 651
-  | Attention_tile_f16_128_128 -> 652
-  | Attention_tile_f16_w_32 -> 653
-  | Attention_tile_f16_w_64 -> 654
-  | Attention_tile_f16_w_128 -> 655
-  | Attention_tile_bf16_64_32 -> 656
-  | Attention_tile_bf16_64_64 -> 657
-  | Attention_tile_bf16_64_128 -> 658
-  | Attention_tile_bf16_128_32 -> 659
-  | Attention_tile_bf16_128_64 -> 660
-  | Attention_tile_bf16_128_128 -> 661
-  | Attention_tile_bf16_w_32 -> 662
-  | Attention_tile_bf16_w_64 -> 663
-  | Attention_tile_bf16_w_128 -> 664
+  | Sp_eig_perm_f32 -> 619
+  | Sp_eig_perm_c64 -> 620
+  | Sp_eig_rows_f32 -> 621
+  | Sp_eig_rows_c64 -> 622
+  | Sp_eig_big_f32 -> 623
+  | Sp_eig_big_c64 -> 624
+  | Sp_eig_scale_f32 -> 625
+  | Sp_eig_scale_c64 -> 626
+  | Sp_eig_hd_f32 -> 627
+  | Sp_eig_hd_c64 -> 628
+  | Sp_eig_vcopy_f32 -> 629
+  | Sp_eig_vcopy_c64 -> 630
+  | Sp_eig_clear_f32 -> 631
+  | Sp_eig_clear_c64 -> 632
+  | Sp_eig_qr_f32 -> 633
+  | Sp_eig_qr_c64 -> 634
+  | Sp_eig_drain_f32 -> 635
+  | Sp_eig_drain_c64 -> 636
+  | Sp_eig_w_f32 -> 637
+  | Sp_eig_w_c64 -> 638
+  | Sp_eig_norms_f32 -> 639
+  | Sp_eig_norms_c64 -> 640
+  | Sp_eig_xinit_f32 -> 641
+  | Sp_eig_xinit_c64 -> 642
+  | Sp_eig_block_f32 -> 643
+  | Sp_eig_block_c64 -> 644
+  | Sp_eig_zcopy_f32 -> 645
+  | Sp_eig_zcopy_c64 -> 646
+  | Sp_eig_zx_f32 -> 647
+  | Sp_eig_zx_c64 -> 648
+  | Sp_eig_finish -> 649
+  | Attention_tile_f32_64_32 -> 650
+  | Attention_tile_f32_64_64 -> 651
+  | Attention_tile_f32_64_128 -> 652
+  | Attention_tile_f32_128_32 -> 653
+  | Attention_tile_f32_128_64 -> 654
+  | Attention_tile_f32_128_128 -> 655
+  | Attention_tile_f32_w_32 -> 656
+  | Attention_tile_f32_w_64 -> 657
+  | Attention_tile_f32_w_128 -> 658
+  | Attention_tile_f16_64_32 -> 659
+  | Attention_tile_f16_64_64 -> 660
+  | Attention_tile_f16_64_128 -> 661
+  | Attention_tile_f16_128_32 -> 662
+  | Attention_tile_f16_128_64 -> 663
+  | Attention_tile_f16_128_128 -> 664
+  | Attention_tile_f16_w_32 -> 665
+  | Attention_tile_f16_w_64 -> 666
+  | Attention_tile_f16_w_128 -> 667
+  | Attention_tile_bf16_64_32 -> 668
+  | Attention_tile_bf16_64_64 -> 669
+  | Attention_tile_bf16_64_128 -> 670
+  | Attention_tile_bf16_128_32 -> 671
+  | Attention_tile_bf16_128_64 -> 672
+  | Attention_tile_bf16_128_128 -> 673
+  | Attention_tile_bf16_w_32 -> 674
+  | Attention_tile_bf16_w_64 -> 675
+  | Attention_tile_bf16_w_128 -> 676
 
 let name = function
   | Copy -> "copy"
@@ -1972,24 +1996,36 @@ let name = function
   | Sp_eig_colcnt_c64 -> "sp_eig_colcnt_c64"
   | Sp_eig_iso_f32 -> "sp_eig_iso_f32"
   | Sp_eig_iso_c64 -> "sp_eig_iso_c64"
+  | Sp_eig_perm_f32 -> "sp_eig_perm_f32"
+  | Sp_eig_perm_c64 -> "sp_eig_perm_c64"
   | Sp_eig_rows_f32 -> "sp_eig_rows_f32"
   | Sp_eig_rows_c64 -> "sp_eig_rows_c64"
   | Sp_eig_big_f32 -> "sp_eig_big_f32"
   | Sp_eig_big_c64 -> "sp_eig_big_c64"
   | Sp_eig_scale_f32 -> "sp_eig_scale_f32"
   | Sp_eig_scale_c64 -> "sp_eig_scale_c64"
-  | Sp_eig_hess_f32 -> "sp_eig_hess_f32"
-  | Sp_eig_hess_c64 -> "sp_eig_hess_c64"
-  | Sp_eig_orghr_f32 -> "sp_eig_orghr_f32"
-  | Sp_eig_orghr_c64 -> "sp_eig_orghr_c64"
+  | Sp_eig_hd_f32 -> "sp_eig_hd_f32"
+  | Sp_eig_hd_c64 -> "sp_eig_hd_c64"
+  | Sp_eig_vcopy_f32 -> "sp_eig_vcopy_f32"
+  | Sp_eig_vcopy_c64 -> "sp_eig_vcopy_c64"
+  | Sp_eig_clear_f32 -> "sp_eig_clear_f32"
+  | Sp_eig_clear_c64 -> "sp_eig_clear_c64"
   | Sp_eig_qr_f32 -> "sp_eig_qr_f32"
   | Sp_eig_qr_c64 -> "sp_eig_qr_c64"
+  | Sp_eig_drain_f32 -> "sp_eig_drain_f32"
+  | Sp_eig_drain_c64 -> "sp_eig_drain_c64"
   | Sp_eig_w_f32 -> "sp_eig_w_f32"
   | Sp_eig_w_c64 -> "sp_eig_w_c64"
   | Sp_eig_norms_f32 -> "sp_eig_norms_f32"
   | Sp_eig_norms_c64 -> "sp_eig_norms_c64"
-  | Sp_eig_vectors_f32 -> "sp_eig_vectors_f32"
-  | Sp_eig_vectors_c64 -> "sp_eig_vectors_c64"
+  | Sp_eig_xinit_f32 -> "sp_eig_xinit_f32"
+  | Sp_eig_xinit_c64 -> "sp_eig_xinit_c64"
+  | Sp_eig_block_f32 -> "sp_eig_block_f32"
+  | Sp_eig_block_c64 -> "sp_eig_block_c64"
+  | Sp_eig_zcopy_f32 -> "sp_eig_zcopy_f32"
+  | Sp_eig_zcopy_c64 -> "sp_eig_zcopy_c64"
+  | Sp_eig_zx_f32 -> "sp_eig_zx_f32"
+  | Sp_eig_zx_c64 -> "sp_eig_zx_c64"
   | Sp_eig_finish -> "sp_eig_finish"
   | Attention_tile_f32_64_32 -> "attention_tile_f32_64_32"
   | Attention_tile_f32_64_64 -> "attention_tile_f32_64_64"
@@ -2639,24 +2675,36 @@ let family = function
   | Sp_eig_colcnt_c64 -> 70
   | Sp_eig_iso_f32 -> 69
   | Sp_eig_iso_c64 -> 70
+  | Sp_eig_perm_f32 -> 69
+  | Sp_eig_perm_c64 -> 70
   | Sp_eig_rows_f32 -> 69
   | Sp_eig_rows_c64 -> 70
   | Sp_eig_big_f32 -> 69
   | Sp_eig_big_c64 -> 70
   | Sp_eig_scale_f32 -> 69
   | Sp_eig_scale_c64 -> 70
-  | Sp_eig_hess_f32 -> 69
-  | Sp_eig_hess_c64 -> 70
-  | Sp_eig_orghr_f32 -> 69
-  | Sp_eig_orghr_c64 -> 70
+  | Sp_eig_hd_f32 -> 69
+  | Sp_eig_hd_c64 -> 70
+  | Sp_eig_vcopy_f32 -> 69
+  | Sp_eig_vcopy_c64 -> 70
+  | Sp_eig_clear_f32 -> 69
+  | Sp_eig_clear_c64 -> 70
   | Sp_eig_qr_f32 -> 69
   | Sp_eig_qr_c64 -> 70
+  | Sp_eig_drain_f32 -> 69
+  | Sp_eig_drain_c64 -> 70
   | Sp_eig_w_f32 -> 69
   | Sp_eig_w_c64 -> 70
   | Sp_eig_norms_f32 -> 69
   | Sp_eig_norms_c64 -> 70
-  | Sp_eig_vectors_f32 -> 69
-  | Sp_eig_vectors_c64 -> 70
+  | Sp_eig_xinit_f32 -> 69
+  | Sp_eig_xinit_c64 -> 70
+  | Sp_eig_block_f32 -> 69
+  | Sp_eig_block_c64 -> 70
+  | Sp_eig_zcopy_f32 -> 69
+  | Sp_eig_zcopy_c64 -> 70
+  | Sp_eig_zx_f32 -> 69
+  | Sp_eig_zx_c64 -> 70
   | Sp_eig_finish -> 71
   | Attention_tile_f32_64_32 -> 72
   | Attention_tile_f32_64_64 -> 72
@@ -3306,24 +3354,36 @@ let threads = function
   | Sp_eig_colcnt_c64 -> 128
   | Sp_eig_iso_f32 -> 128
   | Sp_eig_iso_c64 -> 128
+  | Sp_eig_perm_f32 -> 128
+  | Sp_eig_perm_c64 -> 128
   | Sp_eig_rows_f32 -> 128
   | Sp_eig_rows_c64 -> 128
   | Sp_eig_big_f32 -> 128
   | Sp_eig_big_c64 -> 128
   | Sp_eig_scale_f32 -> 128
   | Sp_eig_scale_c64 -> 128
-  | Sp_eig_hess_f32 -> 128
-  | Sp_eig_hess_c64 -> 128
-  | Sp_eig_orghr_f32 -> 128
-  | Sp_eig_orghr_c64 -> 128
+  | Sp_eig_hd_f32 -> 256
+  | Sp_eig_hd_c64 -> 256
+  | Sp_eig_vcopy_f32 -> 128
+  | Sp_eig_vcopy_c64 -> 128
+  | Sp_eig_clear_f32 -> 128
+  | Sp_eig_clear_c64 -> 128
   | Sp_eig_qr_f32 -> 128
   | Sp_eig_qr_c64 -> 128
+  | Sp_eig_drain_f32 -> 128
+  | Sp_eig_drain_c64 -> 128
   | Sp_eig_w_f32 -> 128
   | Sp_eig_w_c64 -> 128
   | Sp_eig_norms_f32 -> 128
   | Sp_eig_norms_c64 -> 128
-  | Sp_eig_vectors_f32 -> 128
-  | Sp_eig_vectors_c64 -> 128
+  | Sp_eig_xinit_f32 -> 128
+  | Sp_eig_xinit_c64 -> 128
+  | Sp_eig_block_f32 -> 128
+  | Sp_eig_block_c64 -> 128
+  | Sp_eig_zcopy_f32 -> 128
+  | Sp_eig_zcopy_c64 -> 128
+  | Sp_eig_zx_f32 -> 128
+  | Sp_eig_zx_c64 -> 128
   | Sp_eig_finish -> 128
   | Attention_tile_f32_64_32 -> 128
   | Attention_tile_f32_64_64 -> 128
@@ -3965,33 +4025,45 @@ let words = function
   | Sp_bd_vcopy -> 27
   | Sp_bd_rank -> 23
   | Sp_bd_out -> 31
-  | Sp_eig_in_f32 -> 16
-  | Sp_eig_in_c64 -> 16
-  | Sp_eig_count_f32 -> 16
-  | Sp_eig_count_c64 -> 16
-  | Sp_eig_colcnt_f32 -> 16
-  | Sp_eig_colcnt_c64 -> 16
-  | Sp_eig_iso_f32 -> 16
-  | Sp_eig_iso_c64 -> 16
-  | Sp_eig_rows_f32 -> 16
-  | Sp_eig_rows_c64 -> 16
-  | Sp_eig_big_f32 -> 16
-  | Sp_eig_big_c64 -> 16
-  | Sp_eig_scale_f32 -> 16
-  | Sp_eig_scale_c64 -> 16
-  | Sp_eig_hess_f32 -> 16
-  | Sp_eig_hess_c64 -> 16
-  | Sp_eig_orghr_f32 -> 16
-  | Sp_eig_orghr_c64 -> 16
-  | Sp_eig_qr_f32 -> 16
-  | Sp_eig_qr_c64 -> 16
-  | Sp_eig_w_f32 -> 16
-  | Sp_eig_w_c64 -> 16
-  | Sp_eig_norms_f32 -> 16
-  | Sp_eig_norms_c64 -> 16
-  | Sp_eig_vectors_f32 -> 16
-  | Sp_eig_vectors_c64 -> 16
-  | Sp_eig_finish -> 16
+  | Sp_eig_in_f32 -> 26
+  | Sp_eig_in_c64 -> 26
+  | Sp_eig_count_f32 -> 26
+  | Sp_eig_count_c64 -> 26
+  | Sp_eig_colcnt_f32 -> 26
+  | Sp_eig_colcnt_c64 -> 26
+  | Sp_eig_iso_f32 -> 26
+  | Sp_eig_iso_c64 -> 26
+  | Sp_eig_perm_f32 -> 26
+  | Sp_eig_perm_c64 -> 26
+  | Sp_eig_rows_f32 -> 26
+  | Sp_eig_rows_c64 -> 26
+  | Sp_eig_big_f32 -> 26
+  | Sp_eig_big_c64 -> 26
+  | Sp_eig_scale_f32 -> 26
+  | Sp_eig_scale_c64 -> 26
+  | Sp_eig_hd_f32 -> 26
+  | Sp_eig_hd_c64 -> 26
+  | Sp_eig_vcopy_f32 -> 26
+  | Sp_eig_vcopy_c64 -> 26
+  | Sp_eig_clear_f32 -> 26
+  | Sp_eig_clear_c64 -> 26
+  | Sp_eig_qr_f32 -> 26
+  | Sp_eig_qr_c64 -> 26
+  | Sp_eig_drain_f32 -> 26
+  | Sp_eig_drain_c64 -> 26
+  | Sp_eig_w_f32 -> 26
+  | Sp_eig_w_c64 -> 26
+  | Sp_eig_norms_f32 -> 26
+  | Sp_eig_norms_c64 -> 26
+  | Sp_eig_xinit_f32 -> 26
+  | Sp_eig_xinit_c64 -> 26
+  | Sp_eig_block_f32 -> 26
+  | Sp_eig_block_c64 -> 26
+  | Sp_eig_zcopy_f32 -> 26
+  | Sp_eig_zcopy_c64 -> 26
+  | Sp_eig_zx_f32 -> 26
+  | Sp_eig_zx_c64 -> 26
+  | Sp_eig_finish -> 26
   | Attention_tile_f32_64_32 -> 57
   | Attention_tile_f32_64_64 -> 57
   | Attention_tile_f32_64_128 -> 57
@@ -5139,6 +5211,8 @@ let sp_shared = 1024
 let sp_td_t1 = 1024
 let sp_td_t2 = 1280
 let sp_td_lds = 1536
+let sp_hd_flag = 1536
+let sp_hd_lds = 1552
 let sp_dc_product_lds = 8320
 let sp_dc_lds = 16
 let sp_secular = 8
@@ -5464,21 +5538,31 @@ let sp_bd_out_count = 30
 let sp_bd_out_words = 31
 let sp_eig_a = 0
 let sp_eig_w = 1
-let sp_eig_zx = 2
-let sp_eig_v = 3
-let sp_eig_ws = 4
-let sp_eig_n = 5
-let sp_eig_vectors = 6
-let sp_eig_from = 7
-let sp_eig_to = 8
-let sp_eig_itq = 9
-let sp_eig_q = 10
-let sp_eig_parts = 11
-let sp_eig_per = 12
-let sp_eig_passes = 13
-let sp_eig_first = 14
-let sp_eig_count = 15
-let sp_eig_words = 16
+let sp_eig_v = 2
+let sp_eig_ws = 3
+let sp_eig_n = 4
+let sp_eig_from = 5
+let sp_eig_to = 6
+let sp_eig_itq = 7
+let sp_eig_q = 8
+let sp_eig_parts = 9
+let sp_eig_per = 10
+let sp_eig_passes = 11
+let sp_eig_ms_sweeps = 12
+let sp_eig_ms_shifts = 13
+let sp_eig_epoch = 14
+let sp_eig_window = 15
+let sp_eig_allow = 16
+let sp_eig_win = 17
+let sp_eig_aed = 18
+let sp_eig_pos = 19
+let sp_eig_row = 20
+let sp_eig_step = 21
+let sp_eig_col = 22
+let sp_eig_first = 23
+let sp_eig_count = 24
+let sp_eig_ends = 25
+let sp_eig_words = 26
 let sp_eig_phase = 0
 let sp_eig_i = 1
 let sp_eig_l = 2
@@ -5490,7 +5574,33 @@ let sp_eig_bl = 7
 let sp_eig_bi = 8
 let sp_eig_bpass = 9
 let sp_eig_bnoconv = 10
-let sp_eig_state = 11
+let sp_eig_ticket = 11
+let sp_eig_ms_mode = 12
+let sp_eig_ms_kbot = 13
+let sp_eig_ms_ktop = 14
+let sp_eig_ms_ndfl = 15
+let sp_eig_ms_ndec = 16
+let sp_eig_ms_nw = 17
+let sp_eig_ms_ns = 18
+let sp_eig_ms_ks = 19
+let sp_eig_ms_incol = 20
+let sp_eig_ms_swept = 21
+let sp_eig_ms_aeds = 22
+let sp_eig_ms_shifted = 23
+let sp_eig_ms_shifted_hi = 24
+let sp_eig_ms_log = 25
+let sp_eig_ms_ends = 26
+let sp_eig_state = 33
+let sp_end_allow = 0
+let sp_end_windows = 1
+let sp_end_aeds = 2
+let sp_end_sweep = 3
+let sp_end_steps = 4
+let sp_end_done = 5
+let sp_end_log = 6
+let sp_ms_iter = 0
+let sp_ms_sweep = 1
+let sp_ms_small = 2
 let sp_bal_start = 0
 let sp_bal_rows = 1
 let sp_bal_wait = 2

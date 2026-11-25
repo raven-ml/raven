@@ -994,23 +994,25 @@
     - [eig], with [v] or without: each matrix balanced, reduced to Hessenberg
       form [H = Qᴴ b Q] in panels of 32 columns and to Schur form [H = Z S Zᴴ]
       by shifted QR, then for [v] the eigenvectors of [S] by back substitution
-      in blocks of 127 rows from the bottom, a group a column, each block's
-      terms on the rows above added by a product, then multiplied by [Z] and the
-      balancing undone. [H] of order at most 75 iterates by the double-shift QR
-      in a group. Past 75 it iterates by the multishift QR with early deflation
-      of Braman, Byers and Mathias (SIAM J. Matrix Anal. Appl. 23(4), 2002): 16
-      shifts a sweep, chased as small bulges in windows of 32 rows, and an early
-      deflation on a window of at most 32 rows at the active block's foot. A
-      group a matrix runs the iteration and applies each window's and each early
-      deflation's transformation to the rows and columns near it, and a launch
-      over the GPU applies the rest to [H] and to [Z] before the group's next.
+      in blocks of 127 rows from the bottom and of 512 columns from the right, a
+      group a column, each block of rows' terms on the rows above added by a
+      product, each block of columns multiplied by [Z]'s columns to its last,
+      and the balancing undone. [H] of order at most 75 iterates by the
+      double-shift QR in a group. Past 75 it iterates by the multishift QR with
+      early deflation of Braman, Byers and Mathias (SIAM J. Matrix Anal. Appl.
+      23(4), 2002): 16 shifts a sweep, chased as small bulges in windows of 32
+      rows, and an early deflation on a window of at most 32 rows at the active
+      block's foot. A group a matrix runs the iteration and applies each
+      window's and each early deflation's transformation to the rows and columns
+      near it, and a launch over the GPU applies the rest to [H] and to [Z]
+      before the group's next.
 
     A call declines where one step of one matrix is estimated past one launch's
     50 ms ({b Time}, above). [eig] declines for [w] alone past order about
     167,000 at [float32] and 42,600 at [complex64], and with [v] past 111,000
     and 28,400, where a double-shift sweep of a block of 75 rows or less, over
     its rows and columns of [H] and [Z], passes it; its workspace (below) is
-    then about 560, 58, 250 and 26 GB a matrix. [eig] plans the launches its
+    then about 112, 15, 50 and 7 GB a matrix. [eig] plans the launches its
     limits below allow a matrix that does not converge, and computes a call
     however many they are and whatever their estimate, past a call's 10 s
     ({b Time}) among them: a matrix that converges leaves the launches past its
@@ -1058,11 +1060,18 @@
     bytes with [v], its products' copies included; [svd]'s [s] alone past 32
     rows or columns, [M (k + 1) + 2 k] elements of [a]'s dtype, [7 k] floats,
     [6 k] ints and 88 bytes a matrix, [M = max(m, n)], and past [M] of 65,536,
-    [max(2, k - 1) ⌈M / 65,536⌉] elements more; [eig], [3 n² + 129 n + 17,408]
-    elements, [2 n² + 6 n] floats and 256 bytes of the iteration's state a
-    matrix. An [a] that is not C-contiguous is copied first, flushed, into [m n]
-    elements more a matrix. Alignment adds at most 512 bytes a matrix and 2 KiB
-    a call. *)
+    [max(2, k - 1) ⌈M / 65,536⌉] elements more; [eig], [n² + 161 n + 17,408]
+    elements for [w] alone, and with [v] [n² + 1,668 n + 17,408] past order 512
+    and at most [3 n² + 131 n + 17,408] up to it, [6 n] floats and 256 bytes of
+    the iteration's state a matrix, and a scratch, the largest of [4 n] bytes,
+    past order 75 [min(8 n², 4,096 + 2{^17} t)] bytes, and [4 (b + 1) ⌈n / 127⌉]
+    bytes and past order 127 [128 (b + 1)] elements more, [t] an element's bytes
+    and [b = min(n, 512)]; [eig] forms [Z] in [v]'s memory. A matrix's [a],
+    results and workspace then take about [8 n²] bytes at [float32] for [w]
+    alone, [16 n²] with [v], and [16 n²] and [24 n²] at [complex64], 48 GiB from
+    order about 80,300, 56,800, 56,800 and 46,300. An [a] that is not
+    C-contiguous is copied first, flushed, into [m n] elements more a matrix.
+    Alignment adds at most 512 bytes a matrix and 2 KiB a call. *)
 
 (** {1:attention Attention}
 

@@ -2772,8 +2772,8 @@ enum {
   X(sp_eig_colcnt_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)        \
   X(sp_eig_iso_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)           \
   X(sp_eig_iso_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)           \
-  X(sp_eig_tr_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)            \
-  X(sp_eig_tr_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)            \
+  X(sp_eig_perm_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)          \
+  X(sp_eig_perm_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)          \
   X(sp_eig_rows_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)          \
   X(sp_eig_rows_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)          \
   X(sp_eig_big_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)           \
@@ -2798,6 +2798,10 @@ enum {
   X(sp_eig_xinit_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_block_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
   X(sp_eig_block_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
+  X(sp_eig_zcopy_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
+  X(sp_eig_zcopy_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)         \
+  X(sp_eig_zx_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)            \
+  X(sp_eig_zx_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)            \
   X(sp_eig_finish, NX_FAMILY_EIG, NX_SP_HALF, NX_SP_EIG_WORDS)
 
 /* Most steps' threads a group; Jacobi's orders: eigh of order at most
@@ -3363,7 +3367,8 @@ enum {
 /* eig's steps: [a] the n x n matrices (row-major), [w] the eigenvalues
    (complex), [v] the vectors (complex), [ws] the workspace, [per] bytes a
    matrix; for tests, w's step writes [ends], where not null, the NX_SP_END_*
-   counts of each matrix's launches. [vectors] is 1 where Z is formed.
+   counts of each matrix's launches. scale, qr and drain form Z in [v]
+   where it is not null.
    Balancing: iso at most [q] isolations, of the columns where [from] is 1,
    of the rows where 0; rows at most [q] rows of at most [passes] passes. hd
    runs step [step] of the Hessenberg panel of columns [from, to); vcopy
@@ -3379,15 +3384,18 @@ enum {
    sweep of a block of 75 rows or less and [row] a row of such a block's
    start, and runs at most [epoch] windows' worth of 16 shifts and [q]
    double-shift sweeps, ending after an early deflation; drain applies the
-   far updates the last launch of qr logged. block runs the row steps of the
-   back substitution's block [step], rows [r0, r1), whose lower row lies in
-   the [q] rows from row r1 − 1 − [from] down (sp_eig.h). finish reads
-   [parts], 1 at float32 and 2 at complex64. A unit is a matrix, a group a
-   matrix; for in, tr, big, scale and finish a row or column b n + j of
-   matrix b, a group each; for block a column c >= c0 = max(r0 − 1, 0) of
-   matrix b, b (n − c0) + c − c0, a group each; for count, colcnt and
-   norms, a thread each; for xinit an element of X and for clear an element
-   of H, a thread each; for drain a column or row of H or a row of Z of
+   far updates the last launch of qr logged. xinit, block and zcopy work on
+   the back substitution's block of columns [col], [j0, j1) (sp_eig.h's
+   eig_cols_of): block runs the row steps of its block of rows [step], rows
+   [r0, r1), whose lower row lies in the [q] rows from row r1 − 1 − [from]
+   down (sp_eig.h). finish reads [parts], 1 at float32 and 2 at complex64. A
+   unit is a matrix, a group a matrix; for in, big, scale and finish a
+   row or column b n + j of matrix b, a group each; for block a column c >=
+   c0 = max(r0 − 1, j0 − 1, 0) below j1 of matrix b, b (j1 − c0) + c − c0, a
+   group each; for count, colcnt and norms, a thread each; for xinit an
+   element of X's columns from max(j0 − 1, 0) below j1, for zcopy one of Z's
+   columns [j0, j1), for zx one of Z and for clear one of H, a thread each,
+   column-major; for drain a column or row of H or a row of Z of
    matrix b, b u + k with u = 2n, or 3n with v, a thread each; for vcopy
    an element of the panel's reflectors, a thread each. rows and finish
    take 2 NX_SP_HALF words of threadgroup memory; block 4 words; in, big,
@@ -3400,7 +3408,6 @@ enum {
   NX_SP_EIG_V,
   NX_SP_EIG_WS,
   NX_SP_EIG_N,
-  NX_SP_EIG_VECTORS,
   NX_SP_EIG_FROM,
   NX_SP_EIG_TO,
   NX_SP_EIG_ITQ,
@@ -3418,6 +3425,7 @@ enum {
   NX_SP_EIG_POS,
   NX_SP_EIG_ROW,
   NX_SP_EIG_STEP,
+  NX_SP_EIG_COL,
   NX_SP_EIG_FIRST,
   NX_SP_EIG_COUNT,
   NX_SP_EIG_ENDS,
