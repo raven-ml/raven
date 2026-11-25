@@ -121,6 +121,10 @@ let image t path =
 (* Pages *)
 
 let script_path = "/quill.js"
+
+(* The live page's script starts with the static page's, which shows figure
+   groups and follows a book's pages on ← and →. *)
+let script = Quill_html.script ^ List.assoc "quill.js" Live_assets.files
 let assets_dir = "/_quill"
 let float_text = Quill2.Session.float_text
 
@@ -441,8 +445,7 @@ let get t oc (r : Http.request) =
   in
   match asset with
   | Some bytes -> file oc path bytes
-  | None when path = script_path ->
-      file oc path (List.assoc "quill.js" Live_assets.files)
+  | None when path = script_path -> file oc path script
   | None when not private_path -> text oc 404 "Not found."
   | None when not authorized ->
       text oc 403 "Open the page through the link quill printed."

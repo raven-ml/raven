@@ -12,14 +12,14 @@
 
     {b Cells.} A top-level fenced block whose info string is [ocaml] followed by
     attributes in braces, [{.run …}], is a {!cell}. The attributes are [.run],
-    [.hide], [.fails], [#id] and [caption="…"], each at most once, the id
-    holding only letters, digits, [-] and [_], the caption no backtick and no
-    double quote. Cells' ids and math fences' labels are unique, and none is a
-    heading's anchor. [.run] is required, and an [ocaml] block without
-    attributes is a listing, shown and never run. Any other attribute,
-    attributes on another language, and a cell inside a list or a quote are
-    errors. GitHub reads the info string's first word, so a cell highlights as
-    OCaml there.
+    [.hide], [.fails], [.states], [#id] and [caption="…"], each at most once,
+    the id holding only letters, digits, [-] and [_], the caption no backtick
+    and no double quote; [.states] needs a caption. Cells' ids and math fences'
+    labels are unique, and none is a heading's anchor. [.run] is required, and
+    an [ocaml] block without attributes is a listing, shown and never run. Any
+    other attribute, attributes on another language, and a cell inside a list
+    or a quote are errors. GitHub reads the info string's first word, so a cell
+    highlights as OCaml there.
 
     {b Regions.} The blocks after a cell, each after a blank line, while each is
     an [output] fence, an [error] fence, or a paragraph holding one image whose
@@ -142,12 +142,18 @@ type cell = {
   source : string;  (** The cell's text, each line ending with a newline. *)
   fails : bool;  (** [.fails]: the cell must fail. *)
   hide : bool;  (** [.hide]: pages omit the cell's code. *)
+  states : bool;
+      (** [.states]: the cell's figures are a group of which a page shows one at
+          a time, the reader choosing it by its title, its display's text. The
+          titles share a row of buttons above the figure, so each names the
+          value that varies, briefly: [lr = 0.5], not
+          [learning rate 0.5, after sixty steps]. *)
   id : string option;
       (** [#id]: the anchor of the cell's figure, unique among the cells' ids
           and the headings' anchors. *)
   caption : string option;
       (** [caption]: the caption of its figure. A cell with an [id] or a caption
-          draws exactly one figure. *)
+          draws at least one figure; its figures are one figure of the page. *)
   region : region;  (** The region the file stores. *)
 }
 (** The type for cells. *)

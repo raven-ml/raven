@@ -1,6 +1,6 @@
 (test
  (name test_quill_html)
- (libraries quill_doc quill_html windtrap)
+ (libraries quill_doc quill_html unix windtrap)
  (action
   (progn
    (run %{test} --corrected)

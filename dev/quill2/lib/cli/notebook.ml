@@ -179,15 +179,48 @@ let place doc s =
 
 (* Judging *)
 
+(* [group_error c titles] says why the [titles] of the figures of the [.states]
+   cell [c] make no group, if they do not: a page names each figure of a group
+   by its title, on a control that shows it. *)
+let group_error c titles =
+  let rec twice = function
+    | t :: (t' :: _ as rest) -> if t = t' then Some t else twice rest
+    | _ -> None
+  in
+  let error msg = Some (at c msg) in
+  let few n =
+    error
+      (Printf.sprintf
+         "this .states cell draws %s: a group switches between two or more" n)
+  in
+  match (titles, twice (List.sort String.compare titles)) with
+  | [], _ -> few "no figure"
+  | [ _ ], _ -> few "one figure"
+  | _ when List.mem "" titles ->
+      error
+        "this .states cell draws a figure without a title: its display's text \
+         names the figure"
+  | _, Some t ->
+      error
+        (Printf.sprintf
+           "this .states cell draws two figures titled %S: a page names each \
+            by its title"
+           t)
+  | _, None -> None
+
 (* [judge doc c outputs ended] is the region of [c] for what it showed and how
    it ended, the figures it drew, and why a run stops at [c], if it does. The
-   region's error is the cell's, or else why the run stops. *)
+   region's error is the cell's, or else why the run stops. A figure's alt text
+   is the cell's caption, or else its display's text; in a group, where the
+   caption is the group's, its display's text. *)
 let judge doc (c : Quill_doc.cell) outputs ended =
   let place = place doc in
   let unshown = ref None in
   let figure ~mime ~data ~text =
     let alt =
-      match c.caption with Some caption -> caption | None -> one_line text
+      match c.caption with
+      | Some caption when not c.states -> caption
+      | _ -> one_line text
     in
     match format_of_mime mime with
     | Some format ->
@@ -215,6 +248,11 @@ let judge doc (c : Quill_doc.cell) outputs ended =
   in
   let items = List.filter_map item outputs in
   let figures = List.filter_map snd items in
+  let titles =
+    List.filter_map
+      (function Quill_doc.Figure f, _ -> Some f.alt | Text _, _ -> None)
+      items
+  in
   let error =
     match ended with
     | Ok { Quill_protocol.error; _ } -> Option.map place error
@@ -226,6 +264,7 @@ let judge doc (c : Quill_doc.cell) outputs ended =
     | None, Some e, false -> Some e
     | None, Some _, true -> None
     | None, None, true -> Some (at c "this .fails cell succeeded")
+    | None, None, false when c.states -> group_error c titles
     | None, None, false when (c.id <> None || c.caption <> None) && figures = []
       ->
         Some (at c "this cell has an #id or a caption and draws no figure")

@@ -592,6 +592,7 @@ type page = {
   description : string;
   body : string;
   math : bool;
+  controls : bool;
   cells : string list;
   prose : string list;
   contents : heading list;
@@ -634,6 +635,8 @@ type state = {
   mutable pending : (int * Block.Footnote.t) list;
   mutable contents : heading list;
   mutable math : bool; (* Whether the page shows math so far. *)
+  mutable controls : bool;
+      (* Whether the page shows code or a figure group so far. *)
   mutable errors : error list;
 }
 
@@ -714,13 +717,16 @@ let located st kind d meta =
 
 let url st kind d meta = (located st kind d meta).url
 
-(* [img_html r ~alt ~title] is the image at [r]. A known natural width is a
+(* [img_html ?shown r ~alt ~title] is the image at [r], of the class [shown]
+   when [shown], the figure of a group shown first. A known natural width is a
    property the stylesheet reads. *)
-let img_html (r : resolved) ~alt ~title =
+let img_html ?(shown = false) (r : resolved) ~alt ~title =
   let width =
     Option.fold ~none:"" ~some:(strf " style=\"--natural: %gpx\"") r.width
   in
-  strf "<img src=\"%s\" alt=\"%s\"%s%s>" (escape r.url) (escape alt) title width
+  strf "<img%s src=\"%s\" alt=\"%s\"%s%s>"
+    (if shown then " class=\"shown\"" else "")
+    (escape r.url) (escape alt) title width
 
 let err_ref = "a § link names a numbered chapter, section, figure or equation"
 
@@ -820,10 +826,10 @@ let image st c l ld meta =
 (* Frames *)
 
 (* quill.css keeps a framed image at least [floor_share] of its natural width.
-   The narrowest column a page supports is a 320 px screen less its 16 px
+   The narrowest column a page supports is a 320 px screen less its 15 px
    gutters. *)
 let floor_share = 0.75
-let narrowest_column = 288.
+let narrowest_column = 290.
 
 (* Math *)
 
@@ -1136,7 +1142,7 @@ let heading st c h =
     st.contents <- { level; anchor = a; html } :: st.contents
   end
 
-let code_block c cb =
+let code_block st c cb =
   let code =
     String.concat ""
       (List.map (fun (l, _) -> l ^ "\n") (Block.Code_block.code cb))
@@ -1147,6 +1153,7 @@ let code_block c cb =
     | Some (info, _) ->
         Option.map fst (Block.Code_block.language_of_info_string info)
   in
+  st.controls <- true;
   C.string c "<pre class=\"code\" tabindex=\"0\"><code";
   Option.iter
     (fun l -> C.string c (strf " class=\"language-%s\"" (escape l)))
@@ -1168,7 +1175,7 @@ let figure_img st (cell : Quill_doc.cell) f =
    stylesheet compares with its column to show that it is cut. A frame that can
    scroll sideways, where its floor is wider than the narrowest column, is a tab
    stop, so that keys scroll it. *)
-let frame_html imgs =
+let frame_html ?(group = false) imgs =
   let floor =
     List.fold_left
       (fun acc ((r : resolved), _) ->
@@ -1185,17 +1192,49 @@ let frame_html imgs =
         (if f > narrowest_column then " tabindex=\"0\"" else "")
         ^ strf " style=\"--floor: %gpx\"" f
   in
-  let img (r, alt) = img_html r ~alt ~title:"" in
+  let img i (r, alt) = img_html ~shown:(group && i = 0) r ~alt ~title:"" in
   strf "<div class=\"frame\"%s>%s</div>" attrs
-    (String.concat "" (List.map img imgs))
+    (String.concat "" (List.mapi img imgs))
 
-(* [figure_html st key ~id ~caption imgs] is a figure: the images [imgs] in a
-   frame, then the figure's number and its caption. *)
-let figure_html st key ~id:anchor ~caption imgs =
+(* [switchable imgs] is whether the images [imgs] of a [.states] cell are a
+   group the reader switches: two or more, each titled by its alt text, no title
+   twice. A run stores only such groups; a live page also shows outputs a run
+   did not store, such as those stored before the cell took [.states], which
+   show as one figure. *)
+let switchable imgs =
+  let titles = List.map snd imgs in
+  List.length titles >= 2
+  && (not (List.mem "" titles))
+  && List.length (List.sort_uniq String.compare titles) = List.length titles
+
+(* [switch_html imgs] is the radio group that shows one of [imgs] at a time,
+   each radio named by its image's title, the first checked and the group's one
+   tab stop. *)
+let switch_html imgs =
+  let radio i (_, title) =
+    strf
+      "<button type=\"button\" role=\"radio\" aria-checked=\"%b\" \
+       tabindex=\"%d\">%s</button>"
+      (i = 0)
+      (if i = 0 then 0 else -1)
+      (escape title)
+  in
+  strf
+    "<div class=\"switch\" role=\"radiogroup\" aria-label=\"Figure \
+     shown\">%s</div>"
+    (String.concat "" (List.mapi radio imgs))
+
+(* [figure_html ?states st key ~id ~caption imgs] is a figure: the images [imgs]
+   in a frame, then the figure's number and its caption. With [states], images
+   that make a group come after the row of buttons that switches them. *)
+let figure_html ?(states = false) st key ~id:anchor ~caption imgs =
+  let group = states && switchable imgs in
+  if group then st.controls <- true;
   let id_attr =
     Option.fold ~none:""
       ~some:(fun a -> strf " id=\"%s\"" (escape (id st a)))
       anchor
+    ^ if group then " class=\"states\"" else ""
   in
   let caption =
     match caption with
@@ -1208,7 +1247,9 @@ let figure_html st key ~id:anchor ~caption imgs =
         in
         strf "<figcaption>%s%s</figcaption>" number (escape caption)
   in
-  strf "<figure%s>%s%s</figure>\n" id_attr (frame_html imgs) caption
+  strf "<figure%s>%s%s%s</figure>\n" id_attr
+    (if group then switch_html imgs else "")
+    (frame_html ~group imgs) caption
 
 (* [pre ?id cls text] is [text] in a box, a tab stop, since a long line scrolls
    it sideways. *)
@@ -1268,7 +1309,8 @@ let outputs st n (cell : Quill_doc.cell) =
         (frame_html [ img f ] ^ "\n") :: html shown rest
     | Figure _ :: rest when shown -> html shown rest
     | Figure _ :: rest ->
-        figure_html st (Of_cell n) ~id:cell.id ~caption:cell.caption figures
+        figure_html ~states:cell.states st (Of_cell n) ~id:cell.id
+          ~caption:cell.caption figures
         :: html true rest
   in
   let id = if st.actions then error_id n else "" in
@@ -1465,6 +1507,7 @@ let cell_html st c (cell : Quill_doc.cell) =
   let error =
     if st.actions && failed then List.assoc_opt n st.spans else None
   in
+  if not cell.hide then st.controls <- true;
   let code =
     if cell.hide then
       strf "<template data-cell>%s</template>\n" (escape cell.source)
@@ -1640,7 +1683,7 @@ let block st c = function
       cell_html st c cell;
       true
   | Block.Code_block (cb, _) ->
-      code_block c cb;
+      code_block st c cb;
       true
   | Block.Ext_math_block (cb, meta) ->
       display_math st c cb meta;
@@ -1819,6 +1862,7 @@ let state ?book ?article ?(marks = []) ?(inputs = []) ?(times = [])
     pending = [];
     contents = [];
     math = false;
+    controls = false;
     errors = [];
   }
 
@@ -1926,6 +1970,7 @@ let render_page st t (h : head) =
     description;
     body;
     math = st.math;
+    controls = st.controls;
     cells = List.rev st.cells;
     prose = List.rev st.prose;
     contents;
@@ -2036,6 +2081,9 @@ let render_book ~link b =
           index with
           body = printed ^ String.concat "" (List.map fst parts);
           math = index.math || List.exists (fun (p : page) -> p.math) chapters;
+          controls =
+            index.controls
+            || List.exists (fun (p : page) -> p.controls) chapters;
           cells = List.concat_map (fun (p : page) -> p.cells) chapters;
           contents = [];
           toc = Some (toc_html b ~href ~current:None ~outline);
@@ -2105,6 +2153,24 @@ let font_faces url faces =
   String.concat "" (List.map face faces)
 
 let asset file = List.assoc file Assets.files
+
+(* [newlines s] is [s] with each CR LF and each lone CR as LF, as HTML reads a
+   page before a browser hashes its scripts: a checkout that ends lines with CR
+   LF would otherwise give a script a hash the browser never computes. *)
+let newlines s =
+  let b = Buffer.create (String.length s) in
+  let n = String.length s in
+  for i = 0 to n - 1 do
+    match s.[i] with
+    | '\r' when i + 1 < n && s.[i + 1] = '\n' -> ()
+    | '\r' -> Buffer.add_char b '\n'
+    | c -> Buffer.add_char b c
+  done;
+  Buffer.contents b
+
+let script = newlines (asset "page.js")
+let sha256 = Sha256.string
+let script_source s = strf "'sha256-%s'" (base64 (sha256 s))
 let stylesheet url faces = font_faces url faces ^ asset "quill.css"
 let data_uri file = "data:font/woff2;base64," ^ base64 (asset file)
 
@@ -2119,6 +2185,18 @@ let nav_html rel label = function
         "<a class=\"%s\" rel=\"%s\" href=\"%s\"><span \
          class=\"eyebrow\">%s</span>%s</a>\n"
         rel rel (escape n.href) label (escape n.title)
+
+(* [scripts ?script p] is the head's scripts and its policy's sources for them:
+   the script at the URL [script], from the page's origin, or else quill's
+   script inline when [p] has something it acts on, allowed by its hash. *)
+let scripts ?script:url (p : page) =
+  match url with
+  | Some url ->
+      (strf "\n<script src=\"%s\" defer></script>" (escape url), script_csp)
+  | None when p.controls || p.previous <> None || p.next <> None ->
+      ( strf "\n<script>%s</script>" script,
+        strf "%s; script-src %s" csp (script_source script) )
+  | None -> ("", csp)
 
 let document ?lang ?script ?one_page ?download ~assets ~source (p : page) =
   let style =
@@ -2162,6 +2240,7 @@ let document ?lang ?script ?one_page ?download ~assets ~source (p : page) =
       download
   in
   let main = [ header; p.body; pager; footer; "</main>\n" ] in
+  let script, policy = scripts ?script p in
   (* A book's page holds its contents after the column, which the stylesheet
      sets beside it on a wide screen. *)
   let body =
@@ -2197,16 +2276,13 @@ let document ?lang ?script ?one_page ?download ~assets ~source (p : page) =
        "\n<head>\n<meta charset=\"utf-8\">\n";
        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n";
        strf "<meta http-equiv=\"Content-Security-Policy\" content=\"%s\">\n"
-         (if Option.is_some script then script_csp else csp);
+         policy;
        "<meta name=\"color-scheme\" content=\"light dark\">\n";
        strf "<title>%s</title>\n" (escape p.title);
        strf "<meta name=\"description\" content=\"%s\">\n"
          (escape p.description);
        style;
-       Option.fold ~none:""
-         ~some:(fun url ->
-           strf "\n<script src=\"%s\" defer></script>" (escape url))
-         script;
+       script;
        "\n</head>\n<body>\n";
      ]
     @ body @ [ "</body>\n</html>\n" ])

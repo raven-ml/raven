@@ -1,6 +1,7 @@
 // The live page. The server renders every cell; this script swaps in what the
 // server streams, gives each code cell its actions and the keyboard, edits a
 // cell's code in a textarea, and sends edits, runs, inputs' values and Stop.
+// The server sends it after the static page's script, page.js.
 //
 // The keyboard has two modes. In command mode the focus is on a cell's
 // element, and letters act on the cell. In edit mode it is on the cell's

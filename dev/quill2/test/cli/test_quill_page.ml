@@ -104,10 +104,12 @@ let eval_in b expr =
 
 let eval p = eval_in p.b
 
-let text p expr =
-  match eval p expr with
+let text_in b expr =
+  match eval_in b expr with
   | Jsont.String (s, _) -> s
   | v -> failf "%s is %s, not text" expr (Devtools.show v)
+
+let text p = text_in p.b
 
 let holds p expr =
   match eval p ("Boolean(" ^ expr ^ ")") with
@@ -227,6 +229,7 @@ let keys =
     ("ArrowDown", ("ArrowDown", 40, ""));
     ("ArrowUp", ("ArrowUp", 38, ""));
     ("ArrowRight", ("ArrowRight", 39, ""));
+    ("ArrowLeft", ("ArrowLeft", 37, ""));
     ("Backspace", ("Backspace", 8, ""));
   ]
 
@@ -271,7 +274,7 @@ let type_text p s =
     (fun c -> press p (if c = '\n' then "Enter" else String.make 1 c))
     s
 
-let centre p selector =
+let centre_in b selector =
   let expr =
     strf
       "(() => { const e = document.querySelector(%S); if (!e) return null; \
@@ -280,21 +283,23 @@ let centre p selector =
        2]; })()"
       selector
   in
-  match eval p expr with
+  match eval_in b expr with
   | Jsont.Array ([ Jsont.Number (x, _); Jsont.Number (y, _) ], _) -> (x, y)
   | _ -> failf "the page has no %s" selector
 
-(* [click_at ?count p (x, y)] moves the pointer to [(x, y)] and clicks there
-   [count] times, a double click when [count] is [2]. *)
-let click_at ?(count = 1) p (x, y) =
+let centre p = centre_in p.b
+
+(* [click_at_in ?count b (x, y)] moves the pointer of [b]'s page to [(x, y)] and
+   clicks there [count] times, a double click when [count] is [2]. *)
+let click_at_in ?(count = 1) b (x, y) =
   ignore
-    (call p "Input.dispatchMouseEvent"
+    (call_in b "Input.dispatchMouseEvent"
        [ ("type", J.string "mouseMoved"); ("x", J.number x); ("y", J.number y) ]);
   for n = 1 to count do
     List.iter
       (fun kind ->
         ignore
-          (call p "Input.dispatchMouseEvent"
+          (call_in b "Input.dispatchMouseEvent"
              [
                ("type", J.string kind);
                ("x", J.number x);
@@ -305,22 +310,26 @@ let click_at ?(count = 1) p (x, y) =
       [ "mousePressed"; "mouseReleased" ]
   done
 
+let click_at ?count p = click_at_in ?count p.b
+
 (* [click ?count p selector] clicks the middle of [selector]. *)
 let click ?count p selector = click_at ?count p (centre p selector)
+let click_in b selector = click_at_in b (centre_in b selector)
 
-(* [touching p f] calls [f] while [p] takes touches as a phone does. *)
-let touching p f =
+(* [touching_in b f] calls [f] while [b] takes touches as a phone does. *)
+let touching_in b f =
   let touch on =
     ignore
-      (call p "Emulation.setTouchEmulationEnabled"
+      (call_in b "Emulation.setTouchEmulationEnabled"
          [ ("enabled", J.bool on); ("maxTouchPoints", J.number 1.) ])
   in
   touch true;
   Fun.protect ~finally:(fun () -> touch false) f
 
-(* [tap p selector] touches the middle of [selector] and lifts. *)
-let tap p selector =
-  let x, y = centre p selector in
+let touching p = touching_in p.b
+
+(* [tap_at_in b (x, y)] touches [(x, y)] on [b]'s page and lifts. *)
+let tap_at_in b (x, y) =
   let point =
     J.object'
       [ J.mem (J.name "x") (J.number x); J.mem (J.name "y") (J.number y) ]
@@ -328,9 +337,12 @@ let tap p selector =
   List.iter
     (fun (kind, points) ->
       ignore
-        (call p "Input.dispatchTouchEvent"
+        (call_in b "Input.dispatchTouchEvent"
            [ ("type", J.string kind); ("touchPoints", J.list points) ]))
     [ ("touchStart", [ point ]); ("touchEnd", []) ]
+
+(* [tap p selector] touches the middle of [selector] and lifts. *)
+let tap p selector = tap_at_in p.b (centre p selector)
 
 (* What the page shows *)
 
@@ -1270,13 +1282,15 @@ let static source =
   | Ok page -> page
   | Error e -> failf "%s does not export: %s" file e
 
-let viewport b ~width ~mobile =
+(* [viewport ?scale b ~width ~mobile] makes [b]'s screen [width] wide, of
+   [scale] device pixels a CSS pixel, 1 by default. *)
+let viewport ?(scale = 1.) b ~width ~mobile =
   ignore
     (call_in b "Emulation.setDeviceMetricsOverride"
        [
          ("width", J.number (Float.of_int width));
          ("height", J.number 800.);
-         ("deviceScaleFactor", J.number 1.);
+         ("deviceScaleFactor", J.number scale);
          ("mobile", J.bool mobile);
        ])
 
@@ -1303,7 +1317,7 @@ let frames b =
   | Jsont.String (s, _) -> s
   | v -> failf "the frames are %s" (Devtools.show v)
 
-(* Two figures, 640 and 300 px wide: on a 320 px screen, whose column is 288 px,
+(* Two figures, 640 and 300 px wide: on a 320 px screen, whose column is 290 px,
    the first's floor of 480 px is cut and the second's of 225 px fits. *)
 let cut_and_whole =
   "# Two\n\nA cut figure, then a whole one.\n\n"
@@ -1335,10 +1349,10 @@ let long_row =
   "# Long\n\nA long result.\n\n"
   ^ cell "let () = print_string (String.make 200 'x')"
 
-(* [open_static b ~width ~mobile page] shows the static [page] on a screen
-   [width] wide, and waits for its images. *)
-let open_static b ~width ~mobile page =
-  viewport b ~width ~mobile;
+(* [open_static ?scale b ~width ~mobile page] shows the static [page] on a
+   screen [width] wide, and waits for its images. *)
+let open_static ?scale b ~width ~mobile page =
+  viewport ?scale b ~width ~mobile;
   ignore (call_in b "Page.navigate" [ ("url", J.string ("file://" ^ page)) ]);
   settled b
     "document.readyState === 'complete' && document.querySelector('main') && \
@@ -1482,19 +1496,391 @@ let picture b ~x ~y ~width ~height =
   | Jsont.String (s, _) -> s
   | v -> failf "the picture is %s" (Devtools.show v)
 
-(* [strip b e] is a picture of the right 1rem of the element [e]. *)
-let strip b e =
+(* [strip ?width ?inset b e] is a picture of a strip [width] wide, 1rem by
+   default, that ends [inset] left of the right edge of the element [e], 0 by
+   default. *)
+let strip ?(width = 16.) ?(inset = 0.) b e =
   let r side = px b (strf "%s.getBoundingClientRect().%s" e side) in
-  picture b ~x:(r "right" -. 16.) ~y:(r "top") ~width:16. ~height:(r "height")
+  picture b
+    ~x:(r "right" -. inset -. width)
+    ~y:(r "top") ~width ~height:(r "height")
 
-(* [shaded b e] is whether the element [e] shows a shade at its right edge:
-   whether its right edge changes when its background goes. *)
-let shaded b e =
-  let shown = strip b e in
-  ignore (eval_in b (e ^ ".style.background = 'none'; true"));
-  let bare = strip b e in
+(* [shaded ?bare ?width ?inset b e] is whether the element [e] shows a shade in
+   the strip of [strip ?width ?inset]: whether the strip changes when its
+   background becomes [bare], none by default. *)
+let shaded ?(bare = "none") ?width ?inset b e =
+  let shown = strip ?width ?inset b e in
+  ignore (eval_in b (strf "%s.style.background = %S; true" e bare));
+  let bare = strip ?width ?inset b e in
   ignore (eval_in b (e ^ ".style.background = ''; true"));
   shown <> bare
+
+(* Figure groups and quill's script *)
+
+(* A cell that defines [show title], which displays a figure whose text body,
+   and the text drawn in it, is [title]. *)
+let titled =
+  {|let show title =
+  let svg = Printf.sprintf {svg|<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><text x="4" y="30">%s</text></svg>|svg} title in
+  Format.printf "%a@."
+    (fun ppf () ->
+      Format.pp_open_stag ppf
+        (Format.String_tag ("quill.display\nimage/svg+xml\n\n" ^ svg));
+      Format.pp_print_string ppf title;
+      Format.pp_close_stag ppf ())
+    ()|}
+
+(* A notebook whose second cell draws a group of three figures. *)
+let rates =
+  "# Rates\n\nThree rates, one at a time.\n\n" ^ cell titled
+  ^ "\n\
+     ```ocaml {.run .states #fig-rates caption=\"The fit for each rate.\"}\n\
+     let () = List.iter (fun lr -> show (Printf.sprintf \"lr = %g\" lr)) [ \
+     0.05; 0.5; 0.85 ]\n\
+     ```\n"
+
+let titles = [ "lr = 0.05"; "lr = 0.5"; "lr = 0.85" ]
+
+(* [texts b expr] is the value of [expr], an array of strings, on [b]'s page. *)
+let texts b expr =
+  let text = function
+    | Jsont.String (s, _) -> s
+    | v -> failf "%s holds %s" expr (Devtools.show v)
+  in
+  match eval_in b expr with
+  | Jsont.Array (vs, _) -> List.map text vs
+  | v -> failf "%s is %s" expr (Devtools.show v)
+
+(* [shown_figures b] is the titles of the figures that show on [b]'s page. *)
+let shown_figures b =
+  texts b
+    "[...document.querySelectorAll('main figure img')].filter(i => \
+     getComputedStyle(i).display !== 'none').map(i => i.alt)"
+
+(* [checked b] is the titles of the checked radios on [b]'s page. *)
+let checked b =
+  texts b
+    "[...document.querySelectorAll('main .switch [role=radio]')].filter(b => \
+     b.getAttribute('aria-checked') === 'true').map(b => b.textContent)"
+
+(* [stops b] is the tab index of each of the group's radios on [b]'s page. *)
+let stops b =
+  texts b
+    "[...document.querySelectorAll('main .switch [role=radio]')].map(b => \
+     String(b.tabIndex))"
+
+let display b selector =
+  match
+    eval_in b
+      (strf
+         "[...document.querySelectorAll(%S)].map(e => \
+          getComputedStyle(e).display).join(' ')"
+         selector)
+  with
+  | Jsont.String (s, _) -> s
+  | v -> failf "%s shows as %s" selector (Devtools.show v)
+
+let button i = strf "main .switch button:nth-child(%d)" (i + 1)
+
+(* [without_script b f] calls [f] while [b]'s pages run no script. *)
+let without_script b f =
+  let set off =
+    ignore
+      (call_in b "Emulation.setScriptExecutionDisabled"
+         [ ("value", J.bool off) ])
+  in
+  set true;
+  Fun.protect ~finally:(fun () -> set false) f
+
+(* [printed b f] calls [f] while [b]'s page shows as printed. *)
+let printed b f =
+  let media m =
+    ignore (call_in b "Emulation.setEmulatedMedia" [ ("media", J.string m) ])
+  in
+  media "print";
+  Fun.protect ~finally:(fun () -> media "") f
+
+(* A book of two chapters, the first with a listing. *)
+let two_chapters () =
+  let dir = temp_dir () in
+  Unix.mkdir (Filename.concat dir "chapters") 0o755;
+  let put path s = write (Filename.concat dir path) s in
+  put "index.md"
+    "# Book\n\n\
+     Two chapters.\n\n\
+     1. [One](chapters/one.md)\n\
+     2. [Two](chapters/two.md)\n";
+  put "chapters/one.md"
+    ("# One\n\n\
+      The first.\n\n\
+      ```ocaml\n\
+      let one = 1\n\
+      ```\n\n\
+      ```ocaml\n\
+      let long = \"" ^ String.make 200 'x' ^ "\"\n```\n");
+  put "chapters/two.md" "# Two\n\nThe second.\n";
+  let site = Filename.concat dir "site" in
+  (match Quill_cli.export_site ~dir:site (Filename.concat dir "index.md") with
+  | Ok _ -> ()
+  | Error e -> failf "the book does not export: %s" e);
+  site
+
+let path b =
+  match eval_in b "location.pathname" with
+  | Jsont.String (s, _) -> s
+  | v -> failf "the page is at %s" (Devtools.show v)
+
+let groups =
+  group "Figure groups and keys"
+    [
+      test "A group shows one figure, and a chosen title shows its own"
+        (fun () ->
+          let b = browser () in
+          let page = static rates in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          equal ~msg:"the buttons" (list string) titles
+            (texts b
+               "[...document.querySelectorAll('main .switch button')].map(b => \
+                b.textContent)");
+          equal ~msg:"shown first" (list string) [ "lr = 0.05" ]
+            (shown_figures b);
+          equal ~msg:"checked first" (list string) [ "lr = 0.05" ] (checked b);
+          click_in b (button 2);
+          equal ~msg:"shown" (list string) [ "lr = 0.85" ] (shown_figures b);
+          equal ~msg:"checked" (list string) [ "lr = 0.85" ] (checked b);
+          open_static b ~width:320 ~mobile:true page;
+          equal ~msg:"the page's width at 320 px" int 320 (page_width b);
+          click_in b (button 1);
+          equal ~msg:"shown at 320 px" (list string) [ "lr = 0.5" ]
+            (shown_figures b));
+      test
+        "A group's titles are one radio group, one tab stop, whose arrows \
+         choose the figure" (fun () ->
+          let b = browser () in
+          let page = static rates in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          equal ~msg:"the group's role" string "radiogroup"
+            (text_in b
+               "document.querySelector('main .switch').getAttribute('role')");
+          equal ~msg:"the tab stops" (list string) [ "0"; "-1"; "-1" ] (stops b);
+          ignore
+            (eval_in b
+               "document.querySelector('main .cell[data-cell=\"1\"] \
+                .copy').focus()");
+          press_in b "Tab";
+          equal ~msg:"the focus" string "lr = 0.05"
+            (text_in b "document.activeElement.textContent");
+          equal ~msg:"its outline" string "solid"
+            (text_in b
+               "document.activeElement.matches(':focus-visible') && \
+                getComputedStyle(document.activeElement).outlineStyle");
+          let key k title =
+            press_in b k;
+            equal ~msg:k (list string) [ title ] (shown_figures b);
+            equal ~msg:(k ^ ", checked") (list string) [ title ] (checked b);
+            equal ~msg:(k ^ ", the focus") string title
+              (text_in b "document.activeElement.textContent")
+          in
+          key "ArrowRight" "lr = 0.5";
+          key "ArrowDown" "lr = 0.85";
+          key "ArrowRight" "lr = 0.05";
+          key "ArrowLeft" "lr = 0.85";
+          key "ArrowUp" "lr = 0.5";
+          equal ~msg:"the tab stops after" (list string) [ "-1"; "0"; "-1" ]
+            (stops b);
+          press_in b "Tab";
+          equal ~msg:"Tab leaves the group" bool false
+            (match
+               eval_in b "document.activeElement.matches('.switch > *')"
+             with
+            | Jsont.Bool (v, _) -> v
+            | v -> failf "%s" (Devtools.show v));
+          press_in ~shift:true b "Tab";
+          equal ~msg:"Shift-Tab returns to the checked one" string "lr = 0.5"
+            (text_in b "document.activeElement.textContent");
+          click_in b (button 2);
+          press_in b " ";
+          equal ~msg:"Space keeps it checked" (list string) [ "lr = 0.85" ]
+            (checked b));
+      test
+        "Without script and in print, a group shows every figure under its \
+         caption" (fun () ->
+          let b = browser () in
+          let page = static rates in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          without_script b (fun () ->
+              open_static b ~width:1280 ~mobile:false page;
+              equal ~msg:"shown without script" (list string) titles
+                (shown_figures b);
+              equal ~msg:"the buttons without script" string "none"
+                (display b "main .switch");
+              equal ~msg:"copy buttons" string "" (display b "main .copy");
+              in_order ~msg:"the figure"
+                ~subs:(titles @ [ "The fit for each rate." ])
+                (text_in b
+                   "[...document.querySelectorAll('main figure :is(img, \
+                    figcaption)')].map(e => e.alt ?? e.textContent).join(' ')"));
+          open_static b ~width:1280 ~mobile:false page;
+          click_in b (button 2);
+          printed b (fun () ->
+              equal ~msg:"shown in print" (list string) titles (shown_figures b);
+              equal ~msg:"the buttons in print" string "none"
+                (display b "main .switch");
+              equal ~msg:"copy buttons in print" string "none none"
+                (display b "main .copy")));
+      test "A block's copy button copies its code" (fun () ->
+          let b = browser () in
+          let page = static rates in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          ignore
+            (Devtools.call b.chrome "Browser.grantPermissions"
+               [
+                 ( "permissions",
+                   J.list
+                     [
+                       J.string "clipboardReadWrite";
+                       J.string "clipboardSanitizedWrite";
+                     ] );
+               ]);
+          open_static b ~width:1280 ~mobile:false page;
+          ignore
+            (call_in b "Input.dispatchMouseEvent"
+               [
+                 ("type", J.string "mouseMoved");
+                 ("x", J.number 1.);
+                 ("y", J.number 1.);
+               ]);
+          equal ~msg:"hidden away from the pointer" string "0"
+            (text_in b
+               "getComputedStyle(document.querySelector('main .copy')).opacity");
+          click_in b "main .cell[data-cell=\"1\"] .copy";
+          settled b
+            "document.querySelector('main .cell[data-cell=\"1\"] \
+             .copy').textContent === 'Copied'";
+          equal ~msg:"said politely" string "Copied"
+            (text_in b
+               "[...document.querySelectorAll('[role=status]')].map(s => \
+                s.textContent).join('|')");
+          equal ~msg:"the clipboard" string
+            "let () = List.iter (fun lr -> show (Printf.sprintf \"lr = %g\" \
+             lr)) [ 0.05; 0.5; 0.85 ]\n"
+            (text_in b "navigator.clipboard.readText()"));
+      test
+        "Left and Right follow a book's pages while the page, or a box that \
+         does not scroll, has the focus" (fun () ->
+          let b = browser () in
+          let site = two_chapters () in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false
+            (Filename.concat site "chapters/one.html");
+          press_in b "ArrowRight";
+          settled b
+            "location.pathname.endsWith('/chapters/two.html') && \
+             document.readyState === 'complete'";
+          press_in b "ArrowLeft";
+          settled b
+            "location.pathname.endsWith('/chapters/one.html') && \
+             document.readyState === 'complete'";
+          (* A box that scrolls keeps its keys, and so does a key with a
+             modifier: the link is not followed. *)
+          ignore
+            (eval_in b
+               "window.followed = 0; document.querySelectorAll('.pager \
+                a').forEach(a => a.addEventListener('click', e => { \
+                followed++; e.preventDefault() })); true");
+          ignore
+            (eval_in b "document.querySelectorAll('main pre.code')[1].focus()");
+          press_in b "ArrowRight";
+          ignore (eval_in b "document.activeElement.blur()");
+          press_in ~shift:true b "ArrowRight";
+          equal ~msg:"followed" int 0
+            (match eval_in b "followed" with
+            | Jsont.Number (n, _) -> int_of_float n
+            | v -> failf "followed is %s" (Devtools.show v));
+          equal ~msg:"the page" bool true
+            (String.ends_with ~suffix:"/chapters/one.html" (path b));
+          (* A box that does not scroll across leaves them to the page. *)
+          ignore
+            (eval_in b "document.querySelectorAll('main pre.code')[0].focus()");
+          press_in b "ArrowRight";
+          equal ~msg:"followed from a box that fits" int 1
+            (match eval_in b "followed" with
+            | Jsont.Number (n, _) -> int_of_float n
+            | v -> failf "followed is %s" (Devtools.show v)));
+      test
+        "On a phone, a tap where a hidden copy button lies focuses the code, \
+         and the button then shows, inside a one-line box, over none of its \
+         text, with a 44 px target" (fun () ->
+          let b = browser () in
+          let page =
+            static "# One\n\nOne line.\n\n```ocaml\nlet x = 1\n```\n"
+          in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:390 ~mobile:true page;
+          touching_in b @@ fun () ->
+          let rect e =
+            match
+              eval_in b
+                (strf
+                   "(() => { const r = %s.getBoundingClientRect(); return \
+                    [r.left, r.top, r.right, r.bottom]; })()"
+                   e)
+            with
+            | Jsont.Array
+                ( [
+                    Jsont.Number (l, _);
+                    Jsont.Number (t, _);
+                    Jsont.Number (r, _);
+                    Jsont.Number (b, _);
+                  ],
+                  _ ) ->
+                (l, t, r, b)
+            | v -> failf "%s is at %s" e (Devtools.show v)
+          in
+          let button = "document.querySelector('main .copy')" in
+          let l, t, r, bottom = rect button in
+          tap_at_in b ((l +. r) /. 2., (t +. bottom) /. 2.);
+          equal ~msg:"the focus" string "code" (focused b);
+          equal ~msg:"the button" string "Copy"
+            (text_in b (button ^ ".textContent"));
+          equal ~msg:"shown" string "1"
+            (text_in b (strf "getComputedStyle(%s).opacity" button));
+          let bl, bt, br, bb = rect "document.querySelector('main pre.code')" in
+          let l, t, r, bottom = rect button in
+          at_least ~msg:"its top" px_float ~than:(bt +. 1.) t;
+          at_most ~msg:"its bottom" px_float ~than:(bb -. 1.) bottom;
+          at_least ~msg:"its left" px_float ~than:(bl +. 1.) l;
+          at_most ~msg:"its right" px_float ~than:(br -. 1.) r;
+          let range =
+            "(() => { const r = document.createRange(); \
+             r.selectNodeContents(document.querySelector('main pre.code \
+             code')); return r; })()"
+          in
+          let _, _, text_right, _ = rect range in
+          less ~msg:"the text's end" px_float ~than:l text_right;
+          let target x y =
+            text_in b (strf "document.elementFromPoint(%g, %g).className" x y)
+          in
+          equal ~msg:"its target, 10 px above" string "copy"
+            (target ((l +. r) /. 2.) (t -. 9.));
+          equal ~msg:"its target, 10 px below" string "copy"
+            (target ((l +. r) /. 2.) (bottom +. 9.));
+          equal ~msg:"its height" (float 0.01) 24. (bottom -. t);
+          at_least ~msg:"its target's height" px_float ~than:44.
+            (px b
+               (strf "parseFloat(getComputedStyle(%s, '::before').height)"
+                  button)));
+      test "The live page switches a group its run shows" (fun () ->
+          with_page rates @@ fun p ->
+          click p ".live-bar button.primary";
+          until p
+            "document.querySelectorAll('main .switch button').length === 3";
+          click p (button 1);
+          equal ~msg:"shown" (list string) [ "lr = 0.5" ] (shown_figures p.b);
+          equal ~msg:"checked" (list string) [ "lr = 0.5" ] (checked p.b));
+    ]
 
 let static_page =
   group "A static page"
@@ -1525,6 +1911,26 @@ let static_page =
           settled b
             "[...document.querySelectorAll('main .frame')].every(f => \
              getComputedStyle(f).getPropertyValue('--fade') === '1')");
+      test "A 480 px figure, as hugin draws by default, fits a 390 px phone"
+        (fun () ->
+          let b = browser () in
+          let page =
+            static
+              ("# One\n\nA figure.\n\n"
+              ^ cell
+                  {|let band = {svg|<svg xmlns="http://www.w3.org/2000/svg" width="480" height="80"><rect width="480" height="80" fill="#888"/></svg>|svg}
+let show ppf () =
+  Format.pp_open_stag ppf
+    (Format.String_tag ("quill.display\nimage/svg+xml\n\n" ^ band));
+  Format.pp_print_string ppf "a band";
+  Format.pp_close_stag ppf ()
+let () = Format.printf "%a@." show ()|}
+              )
+          in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:390 ~mobile:true page;
+          equal ~msg:"cut" string "[false]" (cues b);
+          equal ~msg:"scrolls" string {|[[false,"0"]]|} (frames b));
       test "A cut frame shows it under its image, and a whole one shows nothing"
         (fun () ->
           let b = browser () in
@@ -1543,11 +1949,15 @@ let static_page =
           let page = static long_row in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           open_static b ~width:1280 ~mobile:false page;
-          (* The code's box comes first, then the result's. *)
-          press_in b "Tab";
-          equal ~msg:"the first stop" string "code" (focused b);
-          press_in b "Tab";
-          equal ~msg:"the second stop" string "result" (focused b);
+          (* The code's box comes first, its copy button, then the result's. *)
+          let stops =
+            List.init 3 (fun _ ->
+                press_in b "Tab";
+                focused b)
+          in
+          equal ~msg:"the stops" (list string)
+            [ "code"; "copy"; "result" ]
+            stops;
           for _ = 1 to 3 do
             press_in b "ArrowRight"
           done;
@@ -1558,14 +1968,15 @@ let static_page =
           let page = static wide in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           open_static b ~width:320 ~mobile:true page;
-          (* The code's box, the cell's other output, then the frame. *)
+          (* The code's box, its copy button, the cell's other output, then the
+             frame. *)
           let stops =
-            List.init 3 (fun _ ->
+            List.init 4 (fun _ ->
                 press_in b "Tab";
                 focused b)
           in
           equal ~msg:"the stops" (list string)
-            [ "code"; "result"; "frame" ]
+            [ "code"; "copy"; "result"; "frame" ]
             stops;
           for _ = 1 to 3 do
             press_in b "ArrowRight"
@@ -1816,6 +2227,32 @@ let static_page =
           less ~msg:"the wide one's overflow" px_float ~than:20. (overflow 1);
           equal ~msg:"the narrow one's shade" bool false (shaded b (formula 0));
           equal ~msg:"the wide one's shade" bool true (shaded b (formula 1)));
+      test
+        "A code box that fits shows no shade at twice the pixels, off the \
+         pixel grid, and one that scrolls shows its shade up to its border"
+        (fun () ->
+          let b = browser () in
+          let page = static long_row in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          (* At 1279 px the column starts half a pixel off the grid. *)
+          open_static ~scale:2. b ~width:1279 ~mobile:false page;
+          equal ~msg:"the column's left" (float 0.01) 149.5
+            (px b
+               "document.querySelector('main \
+                pre.code').getBoundingClientRect().left");
+          let box ?width ?inset kind =
+            shaded ~bare:"var(--box)" ?width ?inset b
+              (strf "document.querySelector('main pre.%s')" kind)
+          in
+          equal ~msg:"the code's shade" bool false (box "code");
+          equal ~msg:"the result's shade" bool true (box "result");
+          (* The shade meets the border: the pixel inside it is shaded, on and
+             off the grid. *)
+          equal ~msg:"the result's shade at its border, off the grid" bool true
+            (box ~width:1. ~inset:1. "result");
+          viewport ~scale:2. b ~width:1280 ~mobile:false;
+          equal ~msg:"the result's shade at its border" bool true
+            (box ~width:1. ~inset:1. "result"));
       test "A fraction centres a radical under its bar, inline and displayed"
         (fun () ->
           let b = browser () in
@@ -1973,4 +2410,5 @@ let () =
          comments;
          rail_cases;
          static_page;
+         groups;
        ])

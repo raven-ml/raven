@@ -4,10 +4,22 @@
 (env
  (_
   (binaries
-   (../../bin/runner/runner.bc.exe as nx-runner))))
+   (../../bin/runner/runner.bc.exe as nx-runner)
+   (quill_policy.exe as quill-policy))))
 
 (cram
  (deps %{bin:quill2} %{bin:nx-runner}))
+
+; Checks a page's Content Security Policy against its scripts.
+
+(executable
+ (name quill_policy)
+ (modules quill_policy)
+ (libraries quill_html))
+
+(cram
+ (applies_to html)
+ (deps %{bin:quill-policy}))
 
 ; Live pages are not supported on Windows.
 

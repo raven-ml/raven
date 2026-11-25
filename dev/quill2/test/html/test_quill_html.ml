@@ -590,6 +590,10 @@ let one_cell ?(attrs = "") outputs =
 
 let output_fence s = "```output\n" ^ s ^ "```"
 
+(* [titled title h] is the stored figure of digest [h] whose alt text is
+   [title]. *)
+let titled title h = Printf.sprintf "![%s](nb.figures/%s.svg)" title h
+
 let outputs_and_figures =
   group "outputs and figures"
     [
@@ -680,16 +684,16 @@ let outputs_and_figures =
             attrs)
         [
           (None, "", [ "<div class=\"frame\">"; "<div class=\"frame\">" ]);
-          ( Some 384.,
+          ( Some 386.,
             "",
             [
-              "<div class=\"frame\" style=\"--floor: 288px\">";
+              "<div class=\"frame\" style=\"--floor: 289.5px\">";
               "<div class=\"frame\">";
             ] );
-          ( Some 385.,
+          ( Some 387.,
             "",
             [
-              "<div class=\"frame\" tabindex=\"0\" style=\"--floor: 288.75px\">";
+              "<div class=\"frame\" tabindex=\"0\" style=\"--floor: 290.25px\">";
               "<div class=\"frame\">";
             ] );
           ( Some 2000.,
@@ -698,13 +702,13 @@ let outputs_and_figures =
               "<div class=\"frame\" tabindex=\"0\" style=\"--floor: 1500px\">";
               "<div class=\"frame\">";
             ] );
-          ( Some 384.,
+          ( Some 386.,
             " caption=\"Two\"",
-            [ "<div class=\"frame\" style=\"--floor: 288px\">" ] );
-          ( Some 385.,
+            [ "<div class=\"frame\" style=\"--floor: 289.5px\">" ] );
+          ( Some 387.,
             " caption=\"Two\"",
             [
-              "<div class=\"frame\" tabindex=\"0\" style=\"--floor: 288.75px\">";
+              "<div class=\"frame\" tabindex=\"0\" style=\"--floor: 290.25px\">";
             ] );
         ]
         (fun (width, attrs, expected) ->
@@ -752,6 +756,58 @@ let outputs_and_figures =
               ]
             p.body;
           equal int 1 (List.length (occurrences ~sub:"<figure" p.body)));
+      test "makes a .states cell's figures a group, its titles on buttons"
+        (fun () ->
+          let p =
+            one_cell ~attrs:" .states #rates caption=\"Two rates\""
+              [
+                output_fence "before\n";
+                titled "lr = 0.05" hex;
+                titled "lr < 1" hex2;
+              ]
+          in
+          in_order
+            ~subs:
+              [
+                "before";
+                "<figure id=\"rates\" class=\"states\">";
+                "<div class=\"switch\" role=\"radiogroup\" aria-label=\"Figure \
+                 shown\">";
+                "<button type=\"button\" role=\"radio\" aria-checked=\"true\" \
+                 tabindex=\"0\">lr = 0.05</button>";
+                "<button type=\"button\" role=\"radio\" aria-checked=\"false\" \
+                 tabindex=\"-1\">lr &lt; 1</button>";
+                "</div><div class=\"frame\">";
+                Printf.sprintf
+                  "<img class=\"shown\" src=\"u:nb.figures/%s.svg\" alt=\"lr = \
+                   0.05\">"
+                  hex;
+                Printf.sprintf
+                  "<img src=\"u:nb.figures/%s.svg\" alt=\"lr &lt; 1\">" hex2;
+                "</div><figcaption>";
+                "Two rates";
+                "</figcaption></figure>";
+              ]
+            p.body;
+          equal ~msg:"the page has controls" bool true p.controls);
+      cases
+        "shows a .states cell's figures as one figure when they make no group"
+        ~id:(String.concat ", ")
+        [
+          [ "lr = 1" ];
+          [ "lr = 1"; "lr = 1" ];
+          [ "lr = 1"; "" ];
+          [ "a"; "b"; "a" ];
+        ]
+        (fun titles ->
+          let hexes = [ hex; hex2; hex ] in
+          let p =
+            one_cell ~attrs:" .states caption=\"Rates\""
+              (List.mapi (fun i t -> titled t (List.nth hexes i)) titles)
+          in
+          contains ~sub:"<figure><div class=\"frame\"><img src=" p.body;
+          not_contains ~sub:"switch" p.body;
+          not_contains ~sub:"shown" p.body);
       test "leaves an unlabelled cell's figures as images, each in a frame"
         (fun () ->
           let p = one_cell [ figure_of_hex hex; figure_of_hex hex2 ] in
@@ -2225,6 +2281,27 @@ let small =
 let document assets =
   Quill_html.document ~assets ~source:"small.md" (page small)
 
+(* [policy d] is the Content Security Policy of the document [d]. *)
+let policy d =
+  let key = "http-equiv=\"Content-Security-Policy\" content=\"" in
+  match occurrences ~sub:key d with
+  | [ i ] ->
+      let start = i + String.length key in
+      String.sub d start (String.index_from d start '"' - start)
+  | is -> failf "the document has %d policies" (List.length is)
+
+(* [inline_scripts d] is the text of each [<script>] of [d] without attributes,
+   in order. *)
+let inline_scripts d =
+  List.map
+    (fun i ->
+      let start = i + String.length "<script>" in
+      let stop =
+        List.find (fun j -> j > start) (occurrences ~sub:"</script>" d)
+      in
+      String.sub d start (stop - start))
+    (occurrences ~sub:"<script>" d)
+
 let quoted_urls s =
   List.map
     (fun i ->
@@ -2247,11 +2324,63 @@ let documents =
               (Printf.sprintf
                  "content=\"%s; script-src 'self'; connect-src 'self'\"" csp)
             d);
-      test "is a page with a policy that allows no script" (fun () ->
-          let d = document Embedded in
+      cases "runs no script on a page with nothing for it to act on"
+        ~id:String.escaped
+        [
+          "# T\n\nLede.\n\nText.\n";
+          "# T\n\n\
+           Lede.\n\n\
+           ```ocaml {.run .hide}\n\
+           1\n\
+           ```\n\n\
+           ```output\n\
+           - : int = 1\n\
+           ```\n";
+        ] (fun md ->
+          let d =
+            Quill_html.document ~assets:Embedded ~source:"t.md" (page md)
+          in
           starts_with ~prefix:"<!doctype html>" d;
-          contains ~sub:(Printf.sprintf "content=\"%s\"" csp) d;
+          equal ~msg:"the policy" string csp (policy d);
           not_contains ~sub:"<script" d);
+      cases
+        "holds quill's script on a page with code, a group or a neighbour, \
+         allowed by its hash alone"
+        ~id:fst
+        [
+          ("a cell", page small);
+          ("a listing", page "# T\n\nLede.\n\n```ocaml\nlet x = 1\n```\n");
+          ( "a group",
+            one_cell ~attrs:" .states caption=\"Rates\""
+              [ titled "a" hex; titled "b" hex2 ] );
+          ( "a neighbour",
+            render ~book:(the_book ())
+              (parse ~file:"book/index.md"
+                 (List.assoc "book/index.md" book_files)) );
+        ]
+        (fun (_, p) ->
+          let d = Quill_html.document ~assets:Embedded ~source:"t.md" p in
+          equal ~msg:"the scripts" (list string) [ Quill_html.script ]
+            (inline_scripts d);
+          equal ~msg:"the policy" string
+            (Printf.sprintf "%s; script-src %s" csp
+               (Quill_html.script_source Quill_html.script))
+            (policy d));
+      test
+        "holds a script that HTML reads as its bytes: no carriage return, \
+         which HTML reads as a newline before hashing, and no end tag or \
+         comment opening" (fun () ->
+          let script = String.lowercase_ascii Quill_html.script in
+          List.iter
+            (fun sub -> not_contains ~sub script)
+            [ "\r"; "</script"; "<!--" ]);
+      test "holds no other script than the one it loads" (fun () ->
+          let d =
+            Quill_html.document ~script:"/quill.js" ~assets:Embedded
+              ~source:"small.md" (page small)
+          in
+          equal (list string) [] (inline_scripts d);
+          equal int 1 (List.length (occurrences ~sub:"<script" d)));
       test "holds the title, lede, body and Source link" (fun () ->
           in_order
             ~subs:
@@ -2354,7 +2483,21 @@ let documents =
               ~assets:(Shared { dir = "_quill" })
               ~source:"small.md" (page small)
           in
-          expect d
+          let elide ~sub ~by s =
+            match occurrences ~sub s with
+            | [ i ] ->
+                String.sub s 0 i ^ by
+                ^ String.sub s
+                    (i + String.length sub)
+                    (String.length s - i - String.length sub)
+            | is -> failf "%d occurrences of %S" (List.length is) sub
+          in
+          expect
+            (d
+            |> elide ~sub:Quill_html.script ~by:"SCRIPT"
+            |> elide
+                 ~sub:(Quill_html.script_source Quill_html.script)
+                 ~by:"'sha256-HASH'")
           @@ __POS_OF__
                {|
             <!doctype html>
@@ -2362,11 +2505,12 @@ let documents =
             <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; base-uri 'none'; form-action 'none'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; base-uri 'none'; form-action 'none'; script-src 'sha256-HASH'">
             <meta name="color-scheme" content="light dark">
             <title>Small</title>
             <meta name="description" content="A page with one cell.">
             <link rel="stylesheet" href="_quill/quill.css">
+            <script>SCRIPT</script>
             </head>
             <body>
             <main class="quill">
@@ -2396,6 +2540,83 @@ let documents =
             </body>
             </html>
             |});
+    ]
+
+(* SHA-256 *)
+
+let to_hex s =
+  String.concat ""
+    (List.map
+       (fun c -> Printf.sprintf "%02x" (Char.code c))
+       (List.of_seq (String.to_seq s)))
+
+(* [on_path name] is the executable [name] on [PATH], if there is one. *)
+let on_path name =
+  let sep = if Sys.win32 then ';' else ':' in
+  let name = if Sys.win32 then name ^ ".exe" else name in
+  String.split_on_char sep (Option.value ~default:"" (Sys.getenv_opt "PATH"))
+  |> List.find_map (fun dir ->
+      let file = Filename.concat dir name in
+      if dir <> "" && Sys.file_exists file then Some file else None)
+
+(* [openssl exe s] is the SHA-256 digest of [s] that the openssl program [exe]
+   computes. *)
+let openssl exe s =
+  let ic, oc =
+    Unix.open_process_args exe [| exe; "dgst"; "-sha256"; "-binary" |]
+  in
+  output_string oc s;
+  close_out oc;
+  let digest = In_channel.input_all ic in
+  match Unix.close_process (ic, oc) with
+  | WEXITED 0 -> digest
+  | _ -> failf "%s dgst failed" exe
+
+let sha256 =
+  group "sha256"
+    [
+      cases "gives FIPS 180-4's digests"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ( "empty",
+            "",
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          );
+          ( "abc",
+            "abc",
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+          );
+          ( "448 bits",
+            "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+          );
+          ( "896 bits",
+            "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+            "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+          );
+          ( "a million a",
+            String.make 1_000_000 'a',
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+          );
+        ]
+        (fun (_, message, digest) ->
+          equal string digest (to_hex (Quill_html.sha256 message)));
+      prop "agrees with openssl"
+        (Gen.string_of ~size:(Gen.int_range 0 200) Gen.char)
+        (fun s ->
+          let exe =
+            match on_path "openssl" with
+            | Some exe -> exe
+            | None -> skip ~reason:"no openssl on PATH" ()
+          in
+          let n = String.length s mod 64 in
+          cover ~share:0.05 "the length's bits spill into a block of their own"
+            (n >= 56);
+          cover ~share:0.2 "more than one block" (String.length s >= 64);
+          equal string (to_hex (openssl exe s)) (to_hex (Quill_html.sha256 s)));
+      test "names an inline script by its hash in base64" (fun () ->
+          equal string "'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='"
+            (Quill_html.script_source ""));
     ]
 
 (* Colours *)
@@ -2551,5 +2772,6 @@ let () =
          escaping;
          books;
          documents;
+         sha256;
          colours;
        ])

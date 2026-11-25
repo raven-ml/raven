@@ -9,7 +9,7 @@ notebook that does not read is refused before anything is served.
   $ printf '```ocaml {.run .bogus}\n1\n```\n' > bad.md
   $ quill2 open bad.md
   File "bad.md", line 1, characters 3-22:
-  Error: unknown attribute .bogus: a cell takes .run, .hide, .fails, #id and caption="…"
+  Error: unknown attribute .bogus: a cell takes .run, .hide, .fails, .states, #id and caption="…"
   [2]
 
   $ cat > nb.md <<'MD'

@@ -473,6 +473,10 @@ let error_rows =
       (1, 3, 1, 20),
       ".foo" );
     ("attribute twice", "```ocaml {.run .run}\nx\n```\n", (1, 3, 1, 20), "twice");
+    ( ".states without a caption",
+      "```ocaml {.run .states #g}\nx\n```\n",
+      (1, 3, 1, 26),
+      "caption" );
     ("no .run", "```ocaml {.hide}\nx\n```\n", (1, 3, 1, 16), ".run");
     ( "unclosed caption",
       "```ocaml {.run caption=\"a}\nx\n```\n",
@@ -833,14 +837,15 @@ let reading =
           let c =
             one_cell
               "Intro.\n\n\
-               ```ocaml {.run .hide .fails #fig caption=\"A b.\"}\n\
+               ```ocaml {.run .hide .fails .states #fig caption=\"A b.\"}\n\
                let x = 1\n\n\
                let y = 2\n\
                ```\n"
           in
-          equal span (3, 0, 3, 48) (loc_span c.loc);
+          equal span (3, 0, 3, 56) (loc_span c.loc);
           equal string "let x = 1\n\nlet y = 2\n" c.source;
-          equal (pair bool bool) (true, true) (c.hide, c.fails);
+          equal (triple bool bool bool) (true, true, true)
+            (c.hide, c.fails, c.states);
           equal (option string) (Some "fig") c.id;
           equal (option string) (Some "A b.") c.caption);
       test "a cell without attributes is a listing" (fun () ->

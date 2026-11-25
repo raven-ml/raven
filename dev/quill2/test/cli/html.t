@@ -1,5 +1,6 @@
 quill html writes a notebook's page beside it: one file, which loads
-nothing from another host and runs no script.
+nothing from another host, connects nowhere, and runs no script but
+quill's own, inline, which its policy allows by its hash.
 
   $ export XDG_CACHE_HOME=$PWD/cache
   $ cat > plain.md <<'MD'
@@ -24,9 +25,22 @@ nothing from another host and runs no script.
   quill: plain.md: 1 cell, 1 figure
   $ quill2 html plain.md
   quill: wrote plain.html
-  $ grep -c '<script' plain.html
-  0
+  $ grep -o 'Content-Security-Policy" content="[^"]*' plain.html | sed "s/sha256-[^']*/sha256-HASH/"
+  Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; base-uri 'none'; form-action 'none'; script-src 'sha256-HASH'
+  $ quill-policy plain.html
+  plain.html: allows exactly its scripts (1)
+  $ sed 's/<script>/<script>;/' plain.html > edited.html
+  $ quill-policy edited.html > /dev/null
   [1]
+
+A checkout that turns each line's end into CR LF changes no script for the
+browser, which reads CR LF as a newline before hashing.
+
+  $ awk '{ printf "%s\r\n", $0 }' plain.html > crlf.html
+  $ cmp -s plain.html crlf.html || echo differs
+  differs
+  $ quill-policy crlf.html
+  crlf.html: allows exactly its scripts (1)
   $ grep -o ' \(src\|href\)="[^"#][^",;]*' plain.html | sort -u
    href="data.csv
    href="data:text/markdown
@@ -161,6 +175,16 @@ an index.
   site/index.html
   site/index.md
   $ cmp book/chapters/one.md site/chapters/one.md
+
+Each page's policy allows exactly its scripts: quill's on a page with
+code or a neighbour, and none on a page with neither.
+
+  $ quill-policy list.html $(find site -name '*.html' | sort)
+  list.html: allows exactly its scripts (0)
+  site/book.html: allows exactly its scripts (0)
+  site/chapters/one.html: allows exactly its scripts (1)
+  site/chapters/two.html: allows exactly its scripts (1)
+  site/index.html: allows exactly its scripts (1)
 
 An image whose width quill reads keeps three quarters of it: 6pt is 8px.
 

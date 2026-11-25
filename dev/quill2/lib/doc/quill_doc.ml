@@ -179,6 +179,7 @@ type cell = {
   source : string;
   fails : bool;
   hide : bool;
+  states : bool;
   id : string option;
   caption : string option;
   region : region;
@@ -190,18 +191,26 @@ type attributes = {
   run : bool;
   hide : bool;
   fails : bool;
+  states : bool;
   id : string option;
   caption : string option;
 }
 
 let no_attributes =
-  { run = false; hide = false; fails = false; id = None; caption = None }
+  {
+    run = false;
+    hide = false;
+    fails = false;
+    states = false;
+    id = None;
+    caption = None;
+  }
 
 let err_twice name = Printf.sprintf "the attribute %s appears twice" name
 
 let err_unknown name =
   Printf.sprintf
-    "unknown attribute %s: a cell takes .run, .hide, .fails, #id and \
+    "unknown attribute %s: a cell takes .run, .hide, .fails, .states, #id and \
      caption=\"…\""
     name
 
@@ -219,7 +228,8 @@ let is_id s =
 let err_id = "an #id holds only letters, digits, - and _"
 
 (* [parse_attributes s] reads [s], the braces after [ocaml] and what they hold:
-   [.run], [.hide], [.fails], [#id] and [caption="…"], separated by blanks. *)
+   [.run], [.hide], [.fails], [.states], [#id] and [caption="…"], separated by
+   blanks. *)
 let parse_attributes s =
   let n = String.length s in
   let caption_start = "caption=\"" in
@@ -243,6 +253,8 @@ let parse_attributes s =
       | ".hide" -> loop { a with hide = true } j
       | ".fails" when a.fails -> Error (err_twice ".fails")
       | ".fails" -> loop { a with fails = true } j
+      | ".states" when a.states -> Error (err_twice ".states")
+      | ".states" -> loop { a with states = true } j
       | w when String.length w > 1 && w.[0] = '#' ->
           let id = String.sub w 1 (String.length w - 1) in
           if Option.is_some a.id then Error (err_twice "#id")
@@ -263,6 +275,8 @@ let parse_attributes s =
   else
     match loop no_attributes 1 with
     | Ok a when not a.run -> Error "a cell needs .run: ocaml {.run …}"
+    | Ok a when a.states && Option.is_none a.caption ->
+        Error ".states groups a captioned cell's figures: give it caption=\"…\""
     | r -> r
 
 (* Documents *)
@@ -1083,6 +1097,7 @@ let read_cell r cb fenced meta (info, info_meta) attributes parts =
           source = fence_text cb;
           fails = a.fails;
           hide = a.hide;
+          states = a.states;
           id = a.id;
           caption = a.caption;
           region;
@@ -1377,6 +1392,7 @@ let empty_cell loc =
     source = "";
     fails = false;
     hide = false;
+    states = false;
     id = None;
     caption = None;
     region = { outputs = []; error = None };

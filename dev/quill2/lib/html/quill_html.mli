@@ -37,6 +37,17 @@
     a page that is not a numbered chapter numbers no figure, as it numbers no
     section, so that a number names one figure in the whole book.
 
+    {b Figure groups.} The figures of a [.states] cell, two or more whose alt
+    texts are their titles, none twice, are a group: a [<figure class="states">]
+    whose images follow a [<div class="switch">], a radio group of buttons, one
+    per image in order, each named by its image's title and checked when its
+    image shows. The first is checked, the group's one tab stop, and its image
+    has the class [shown]. With {!script}, the page shows only the [shown]
+    image, and a radio chosen, by a click or by the arrow keys, shows its own;
+    without script, and in print, every image shows. Other figures of a
+    [.states] cell, as a live page shows before the cell runs again, are one
+    figure.
+
     {b Alerts.} A blockquote whose first line is [[!NOTE]], [[!TIP]],
     [[!IMPORTANT]], [[!WARNING]] or [[!CAUTION]] is an alert of that kind, as on
     GitHub. Its title is the kind's name, followed, when its first sentence is
@@ -150,7 +161,7 @@ type resolved = { url : string; width : float option }
     frame where the column is narrower, so that its text stays legible. Its
     frame has [style="--floor: Fpx"], [F] the widest such floor of its images:
     in a narrower column the frame is cut, and shows it with a faded right edge
-    and "scroll →" under it. A frame is a tab stop when [F] exceeds 288, the
+    and "scroll →" under it. A frame is a tab stop when [F] exceeds 290, the
     column of a 320 px screen, where it can scroll. *)
 
 val normalize : string -> string
@@ -230,6 +241,9 @@ type page = {
       (** The lede as text, or else the title: a [<meta name="description">]. *)
   body : string;  (** HTML: the notebook after its title and lede. *)
   math : bool;  (** Whether [body] or [lede] shows math. *)
+  controls : bool;
+      (** Whether [body] shows code or a figure group, which {!script} acts on.
+      *)
   cells : string list;
       (** The element of each cell, in order, as [body] holds it, so that a live
           page can replace one cell's element. *)
@@ -361,14 +375,34 @@ val document :
     otherwise, under a [Contents] heading, a [Contents] link at the top of the
     page leading to it.
 
-    Its Content Security Policy allows nothing from another host. Without
-    [script] it runs no script; with it, it loads the script at the URL
-    [script], deferred, and its policy allows scripts and connections from the
-    document's own origin only. Its colours follow the reader's light or dark
-    preference, light without one; a [@media print] sheet prints it on white,
-    without its navigation. *)
+    Its Content Security Policy allows nothing from another host. With [script],
+    it loads the script at the URL [script], deferred, and its policy allows
+    scripts and connections from the document's own origin only. Without, it
+    allows no connection: a page with {!field-controls} or a previous or next
+    page holds {!script} in its head, and its policy allows that script alone,
+    by its SHA-256 hash; any other page runs no script. Its colours follow the
+    reader's light or dark preference, light without one; a [@media print] sheet
+    prints it on white, without its navigation. *)
+
+val script : string
+(** [script] is the script of quill's pages, which read whole without it. It
+    gives each block of code a button that copies it, and says that it did in a
+    polite live region; shows one image of a figure group at a time, as its
+    radios choose; and, while the focus is on the page itself or on a box that
+    does not scroll sideways, follows the [rel="prev"] and [rel="next"] links of
+    the pager on ← and →. Its lines end with LF alone, as HTML reads them, so
+    that its hash is the one a browser computes. *)
 
 val files : (string * string) list
 (** [files] is [quill.css] and the fonts it loads beside it: each path relative
     to the directory of [Shared], and the file's bytes. A site with its own
     layout loads [quill.css] for pages to look as quill's. *)
+
+(**/**)
+
+val sha256 : string -> string
+(** [sha256 s] is the SHA-256 digest of [s], 32 bytes. *)
+
+val script_source : string -> string
+(** [script_source s] is the source of a Content Security Policy that allows the
+    inline script [s]: ['sha256-B'], [B] the base64 of {!sha256}[ s]. *)

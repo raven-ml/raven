@@ -7,6 +7,7 @@
  (target assets.ml)
  (deps
   quill.css
+  page.js
   (glob_files fonts/*.woff2))
  (action
   (with-stdout-to

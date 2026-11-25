@@ -99,7 +99,7 @@ A malformed notebook exits 2, and so does a malformed command line.
   $ printf '```ocaml {.run .bogus}\n1\n```\n' > bad.md
   $ quill2 run bad.md
   File "bad.md", line 1, characters 3-22:
-  Error: unknown attribute .bogus: a cell takes .run, .hide, .fails, #id and caption="…"
+  Error: unknown attribute .bogus: a cell takes .run, .hide, .fails, .states, #id and caption="…"
   [2]
   $ quill2 run --bogus plain.md 2>&1 | head -1
   Usage: quill run [--help] [--rebuild] [--runner=EXE] [OPTION]… FILE…
