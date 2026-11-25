@@ -1069,9 +1069,11 @@
     and [b = min(n, 512)]; [eig] forms [Z] in [v]'s memory. A matrix's [a],
     results and workspace then take about [8 n²] bytes at [float32] for [w]
     alone, [16 n²] with [v], and [16 n²] and [24 n²] at [complex64], 48 GiB from
-    order about 80,300, 56,800, 56,800 and 46,300. An [a] that is not
-    C-contiguous is copied first, flushed, into [m n] elements more a matrix.
-    Alignment adds at most 512 bytes a matrix and 2 KiB a call. *)
+    order about 80,300, 56,800, 56,800 and 46,300. At [complex64], [v] may be
+    [a] itself, since [eig] reads [a] only before it first writes [v], and a
+    matrix then takes [8 n²] bytes less. An [a] that is not C-contiguous is
+    copied first, flushed, into [m n] elements more a matrix. Alignment adds at
+    most 512 bytes a matrix and 2 KiB a call. *)
 
 (** {1:attention Attention}
 
