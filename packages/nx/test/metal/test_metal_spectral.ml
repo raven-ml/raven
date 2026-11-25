@@ -1949,9 +1949,15 @@ let tall () =
    82 n] floats, [8 n] ints and 24 bytes with [v], alignment at most 512 bytes a
    matrix and 2 KiB a call; an [a] that is not C-contiguous [m n] elements more
    a matrix, for its copy. svd's values past 32 take [M (k + 1) + 2 k] elements,
-   [7 k] floats, [6 k] ints and 88 bytes a matrix; eig, with [v] or without, [3
-   n² + 129 n + 17,408] elements, [2 n² + 6 n] floats and 256 bytes; alignment
-   at most 256 bytes a matrix and 1 KiB a call. *)
+   [7 k] floats, [6 k] ints and 88 bytes a matrix; alignment at most 256 bytes a
+   matrix and 1 KiB a call. eig takes [n² + 97 n + 1,024] elements for [w]
+   alone, and with [v] at most [3 n² + 97 n + 1,024] up to order 512 and [n² +
+   1,604 n + 1,024] past it, [4 n] floats, [n] ints, 148 bytes, a scratch, the
+   largest of [4 n] bytes, past order 75 [min(8 n², 4,096 + 2{^17} t)] bytes,
+   and [4 (b + 1) ⌈n / 127⌉] bytes and past order 127 [128 (b + 1)] elements
+   more, [b = min(n, 512)], and for its products at most [n² + 641 n +
+   1,171,456] elements; alignment at most 512 bytes a matrix and 2 KiB a
+   call. *)
 let test_memory () =
   let b = metal () in
   let module Kn = (val b.kernels) in
@@ -1995,25 +2001,41 @@ let test_memory () =
           equal answer A.Done (Kn.eigh ~w ~v a);
           wait v);
       List.iter
-        (fun n ->
-          let nb = 3 in
+        (fun (n, nb) ->
           let a = make D.Float32 [| nb; n; n |]
           and w = make D.Complex64 [| nb; n |]
           and v = make D.Complex64 [| nb; n; n |] in
-          let elements = (3 * n * n) + (129 * n) + 17_408 in
-          let floats = (2 * n * n) + (6 * n) in
-          let per = (4 * (elements + floats)) + 256 + 256 in
+          let t = 4 and bw = Int.min n 512 in
+          let scratch =
+            List.fold_left Int.max (4 * n)
+              [
+                (if n > 75 then Int.min (8 * n * n) (4096 + (131_072 * t))
+                 else 0);
+                ((4 * (bw + 1) * ((n + 126) / 127))
+                + if n > 127 then 128 * (bw + 1) * t else 0);
+              ]
+          in
+          let products = (n * n) + (641 * n) + 1_171_456 in
+          let per elements =
+            (t * (elements + products)) + (4 * 5 * n) + 148 + scratch + 512
+          in
+          let alone = per ((n * n) + (97 * n) + 1_024) in
+          let with_v =
+            per
+              (if n <= 512 then (3 * n * n) + (97 * n) + 1_024
+               else (n * n) + (1_604 * n) + 1_024)
+          in
           Kernels_cases.loop_held b
-            ~bound:((nb * per) + 1024)
+            ~bound:((nb * alone) + 2048)
             (fun () ->
               equal answer A.Done (Kn.eig ~w a);
               wait w);
           Kernels_cases.loop_held b
-            ~bound:((nb * per) + 1024)
+            ~bound:((nb * with_v) + 2048)
             (fun () ->
               equal answer A.Done (Kn.eig ~w ~v a);
               wait v))
-        [ 16; 80 ])
+        [ (16, 3); (80, 3); (520, 1) ])
 
 (* Declines *)
 
@@ -2087,28 +2109,31 @@ let eig_plans ?(vectors = true) (D.Any dt) n =
 (* Under the least limits, so that plans stay small; no decline moves. *)
 let least f = schur ~sweeps:0 ~shifts:0 (fun () -> limited ~qr:0 f)
 
-(* eig with v of order 800 at float32 and 400 at complex64, seven and four
-   blocks of the back substitution, past the orders at which a thread a column
-   once declined. The matrix is upper triangular, of distinct diagonal values on
-   a grid of 1/64 and entries in ±1 above, and on reals a 2 x 2 block [α 1/2;
-   −1/2 α] at rows 401-402: balancing isolates every other row and leaves the
-   block, balanced, unscaled, so D = I. Its eigenvalues are the diagonal's and α
-   ± i/2, w is read off the diagonal, and sorted, the k-th value of w is within
-   g max|λ| + h of the k-th of them, under half their spacing. Each of 64
-   columns of v spread over the blocks, and the pair's, has norm within g of 1
-   and ‖a v_j − w_j v_j‖₂ <= (g ‖a‖_F + h) ‖v_j‖₂, computed in double, whose
-   rounding is far below g at these orders. *)
+(* eig with v of order 800 at float32 and 600 at complex64, seven and five
+   blocks of rows of the back substitution and two of 512 columns, past the
+   orders at which a thread a column once declined. The matrix is upper
+   triangular, of distinct diagonal values on a grid of 1/64 and entries in ±1
+   above, and on reals 2 x 2 blocks [α 1/2; −1/2 α] at rows 287-288, across the
+   boundary of the blocks of columns, and 401-402: balancing isolates the rows
+   outside 287 to 402, and the QR, every other subdiagonal zero, leaves the
+   blocks at their rows. Its eigenvalues are the diagonal's and α ± i/2, w is
+   read off the diagonal, each pair's at its rows, and sorted, the k-th value of
+   w is within g max|λ| + h of the k-th of them, under half their spacing. Each
+   of 64 columns of v spread over the blocks, and the pairs', has norm within g
+   of 1 and ‖a v_j − w_j v_j‖₂ <= (g ‖a‖_F + h) ‖v_j‖₂, computed in double,
+   whose rounding is far below g at these orders. *)
 let test_eig_wide dt =
   let b = metal () in
-  let n = if is_complex dt then 400 else 800 in
+  let n = if is_complex dt then 600 else 800 in
   let r = Random.State.make [| 5 |] in
   let real_dt = not (is_complex dt) in
+  let pairs = if real_dt then [ n - 513; 401 ] else [] in
   let a = Array.make (n * n) Complex.zero in
   let want = ref [] in
   let i = ref 0 in
   while !i < n do
     let diag = real (float_of_int (!i - (n / 2)) /. 64.) in
-    if real_dt && !i = 401 then begin
+    if List.mem !i pairs then begin
       a.((!i * n) + !i) <- diag;
       a.((!i * n) + !i + 1) <- real 0.5;
       a.(((!i + 1) * n) + !i) <- real (-0.5);
@@ -2150,7 +2175,18 @@ let test_eig_wide dt =
             ~residual:(Complex.norm (Complex.sub z y))
             (fun () -> Printf.sprintf "eigenvalue %d" k))
         (List.combine (sorted (Array.to_list w)) (sorted !want));
-      let pair = List.filter (fun j -> j < n) [ 401; 402 ] in
+      List.iter
+        (fun p ->
+          let at im = { (a.((p * n) + p)) with im } in
+          List.iter
+            (fun (j, y) ->
+              worse worst
+                ~bound:((g *. largest) +. h)
+                ~residual:(Complex.norm (Complex.sub w.(j) y))
+                (fun () -> Printf.sprintf "w_%d, of the pair at %d" j p))
+            [ (p, at 0.5); (p + 1, at (-0.5)) ])
+        pairs;
+      let pair = List.concat_map (fun p -> [ p; p + 1 ]) pairs in
       let columns = List.init 64 (fun k -> k * n / 64) @ pair in
       List.iter
         (fun j ->
@@ -2515,28 +2551,35 @@ let test_eig_finish_nan () =
         (Array.make (2 * nn) (-1.))
         (Array.sub got (2 * nn) (2 * nn)))
 
-(* eig at complex64 past order 75 with v given over a's own memory gives the
-   bits of the call whose v is its own: eig reads a before it first writes v,
-   where it forms Z (sp_eig.h). *)
+(* eig at complex64 with v given as a itself gives the bits of the call whose v
+   is its own, as the interface states, for a batch of two matrices at an order
+   the double-shift QR iterates and one past 75, where the multishift QR
+   does. *)
 let test_eig_shared_v () =
   let b = metal () in
   let module Kn = (val b.kernels) in
-  let n = 100 in
   let r = Random.State.make [| 31 |] in
   let el _ =
     let u () = Random.State.float r 2. -. 1. in
     { Complex.re = u (); im = u () }
   in
-  let a =
-    A.of_array D.Complex64 (Iarray.of_array [| n; n |]) (Array.init (n * n) el)
-  in
-  b.around (fun () ->
-      let want = results b (Eig true) (A.Any a) in
-      let x = Support.on b a in
-      let w = A.create b.device D.Complex64 (Iarray.of_array [| n |]) in
-      equal ~msg:"eig's answer" answer A.Done (Kn.eig ~w ~v:x x);
-      equal ~msg:"w" same_bits want.(0) (bits (A.Any w));
-      equal ~msg:"v" same_bits want.(1) (bits (A.Any x)))
+  let nb = 2 in
+  List.iter
+    (fun n ->
+      let a =
+        A.of_array D.Complex64
+          (Iarray.of_array [| nb; n; n |])
+          (Array.init (nb * n * n) el)
+      in
+      b.around (fun () ->
+          let msg s = Printf.sprintf "order %d: %s" n s in
+          let want = results b (Eig true) (A.Any a) in
+          let x = Support.on b a in
+          let w = A.create b.device D.Complex64 (Iarray.of_array [| nb; n |]) in
+          equal ~msg:(msg "eig's answer") answer A.Done (Kn.eig ~w ~v:x x);
+          equal ~msg:(msg "w") same_bits want.(0) (bits (A.Any w));
+          equal ~msg:(msg "v") same_bits want.(1) (bits (A.Any x))))
+    [ 40; 100 ]
 
 let eig_vectors () =
   group "eig's vectors"

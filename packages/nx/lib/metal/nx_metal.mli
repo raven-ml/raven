@@ -51,7 +51,7 @@
     0.3 ms. A map's tiles, its padded loads and its direct maps of 32 bits, of a
     narrow float or of bytes have functions of their own, so that a map that
     takes none of them runs none of their code: they hold 0.66 MB of the
-    metallib's 9.5 MB, and maps compile about as fast for them. The matrix
+    metallib's 9.7 MB, and maps compile about as fast for them. The matrix
     routines' own [float32] tiles hold 0.24 MB of it, in two sets of 0.12 MB:
     the negated tiles, which a routine's negated product alone takes, and the
     tiles that read a routine's options, which only a product takes that fills
@@ -1012,7 +1012,7 @@
     167,000 at [float32] and 42,600 at [complex64], and with [v] past 111,000
     and 28,400, where a double-shift sweep of a block of 75 rows or less, over
     its rows and columns of [H] and [Z], passes it; its workspace (below) is
-    then about 112, 15, 50 and 7 GB a matrix. [eig] plans the launches its
+    then about 223, 29, 99 and 13 GB a matrix. [eig] plans the launches its
     limits below allow a matrix that does not converge, and computes a call
     however many they are and whatever their estimate, past a call's 10 s
     ({b Time}) among them: a matrix that converges leaves the launches past its
@@ -1060,20 +1060,22 @@
     bytes with [v], its products' copies included; [svd]'s [s] alone past 32
     rows or columns, [M (k + 1) + 2 k] elements of [a]'s dtype, [7 k] floats,
     [6 k] ints and 88 bytes a matrix, [M = max(m, n)], and past [M] of 65,536,
-    [max(2, k - 1) ⌈M / 65,536⌉] elements more; [eig], [n² + 161 n + 17,408]
-    elements for [w] alone, and with [v] [n² + 1,668 n + 17,408] past order 512
-    and at most [3 n² + 131 n + 17,408] up to it, [6 n] floats and 256 bytes of
-    the iteration's state a matrix, and a scratch, the largest of [4 n] bytes,
-    past order 75 [min(8 n², 4,096 + 2{^17} t)] bytes, and [4 (b + 1) ⌈n / 127⌉]
-    bytes and past order 127 [128 (b + 1)] elements more, [t] an element's bytes
-    and [b = min(n, 512)]; [eig] forms [Z] in [v]'s memory. A matrix's [a],
-    results and workspace then take about [8 n²] bytes at [float32] for [w]
-    alone, [16 n²] with [v], and [16 n²] and [24 n²] at [complex64], 48 GiB from
-    order about 80,300, 56,800, 56,800 and 46,300. At [complex64], [v] may be
-    [a] itself, since [eig] reads [a] only before it first writes [v], and a
-    matrix then takes [8 n²] bytes less. An [a] that is not C-contiguous is
-    copied first, flushed, into [m n] elements more a matrix. Alignment adds at
-    most 512 bytes a matrix and 2 KiB a call. *)
+    [max(2, k - 1) ⌈M / 65,536⌉] elements more; [eig], [n² + 97 n + 1,024]
+    elements for [w] alone, and with [v] at most [3 n² + 97 n + 1,024] up to
+    order 512 and [n² + 1,604 n + 1,024] past it, [4 n] floats, [n] ints and 148
+    bytes of the iteration's state a matrix, a scratch, the largest of [4 n]
+    bytes, past order 75 [min(8 n², 4,096 + 2{^17} t)] bytes, and
+    [4 (b + 1) ⌈n / 127⌉] bytes and past order 127 [128 (b + 1)] elements more,
+    [t] an element's bytes and [b = min(n, 512)], and for its products' sums and
+    copies at most [n² + 641 n + 1,171,456] elements a matrix; [eig] forms [Z]
+    in [v]'s memory. A matrix's [a], results and workspace then take about
+    [12 n²] bytes at [float32] for [w] alone, [20 n²] with [v], and [24 n²] and
+    [32 n²] at [complex64], 48 GiB from order about 65,500, 50,800, 46,300 and
+    40,100. At [complex64], [v] may be [a] itself, since [eig] reads [a] only
+    before it first writes [v], and a matrix then takes [8 n²] bytes less. An
+    [a] that is not C-contiguous is copied first, flushed, into [m n] elements
+    more a matrix. Alignment adds at most 512 bytes a matrix and 2 KiB a call.
+*)
 
 (** {1:attention Attention}
 
