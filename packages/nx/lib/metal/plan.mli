@@ -563,13 +563,16 @@ type traced = {
   kernel : Kernels.t;
   constants : int array;
   groups : int * int * int;
+  threads : int;
   resident : int;
+  cost : cost;
   tickets : bool;
   words : Bytes.t;
 }
-(** The type for a launch {!traced} saw: its kernel and constants, its groups,
-    the groups a core holds at once by its plan, whether it takes tickets, and
-    its parameters as {!launch} took them, which nothing writes. *)
+(** The type for a launch {!traced} saw: its kernel and constants, its groups
+    and a group's threads, the groups a core holds at once by its plan, its
+    cost, whether it takes tickets, and its parameters as {!launch} took them,
+    which nothing writes. *)
 
 val traced : (unit -> 'a) -> 'a * traced list
 (** [traced f] is [f ()] and the launches the calling domain planned or replayed

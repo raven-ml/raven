@@ -41,3 +41,16 @@ val parted :
     within [budget] seconds where given ({!Nx_metal.Plan.bound_budget}), and the
     library's bounds restored once no [parted] runs. Domains that run [parted]
     at once share the bounds of the first, so each must give the same. *)
+
+(** {1:budgets Budgets} *)
+
+val at_budgets : (unit -> string array array) -> unit
+(** [at_budgets f] checks that [f], a call answering its destinations' elements
+    ({!Nx_kernels_support.elements}), runs under {!parted} at each budget its
+    launches' groups fit, no launch refused, with the elements of [f] unbounded.
+    The budgets are a group's time, that of a launch of [cores - 1], [cores] and
+    [cores + 1] groups ({!Nx_metal.Plan.cores}), and the longest of [f]'s
+    launches. A group's cost is its launch's over its groups, the last counted
+    whole, with the launch's [lone] and at most one of its [lones], as a launch
+    costs its groups' count times a group's. It covers a call cut into more
+    launches than unbounded, within a property. *)

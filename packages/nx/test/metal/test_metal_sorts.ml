@@ -1175,6 +1175,39 @@ let numberings =
      and+ nseed = nat in
      { rows; w; distinct; nparts; nwide; nbudget; nseed })
 
+(* Budgets down to a group's *)
+
+(* The slices of 16 elements a block sort's group holds: its 4096 elements. *)
+let block_slices = 256
+
+(* plan.mli's whole groups: at each budget from one group's time of each launch
+   up, a block sort of [g] groups of 256 slices of 16 float32 elements, the last
+   group of one slice, runs, with the bits of its unbounded sort. *)
+let law_block_wave (g, seed) =
+  let b = backend () in
+  let n = 16 and rows = (block_slices * (g - 1)) + 1 in
+  let st = Random.State.make [| seed |] in
+  let x =
+    Support.on b
+      (A.of_array D.Float32 [| rows; n |]
+         (Array.init (rows * n) (fun _ -> Random.State.float st 2. -. 1.)))
+  in
+  let shape = Iarray.of_list [ rows; n ] in
+  S.at_budgets (fun () ->
+      let values = A.create b.device D.Float32 shape
+      and positions = A.create b.device D.Int64 shape in
+      match Nx_metal.sort ~axis:1 ~descending:false ~values ~positions x with
+      | A.Done ->
+          [|
+            Support.elements (A.Any values); Support.elements (A.Any positions);
+          |]
+      | r -> failf "nx.metal answered %a" Nx_array_support.pp_answer r)
+
+let block_waves =
+  Gen.pair
+    (Gen.of_list ~pp:Format.pp_print_int Plan.[ cores - 1; cores; cores + 1 ])
+    Gen.int
+
 (* A combining kernel's group combines a slice where the slice's last unit lies
    in its launch, and any of the launch's groups may be the one, so plan.mli's
    [lones] of the launch's cost is at least the slices whose last unit it holds:
@@ -1305,6 +1338,10 @@ let () =
              prop ~count:60 ~examples:split_examples
                "a combining launch charges each slice it may combine" splits
                law_combiners;
+             prop
+               "a block sort of a wave of groups runs at each budget its \
+                groups fit, with its bits"
+               block_waves law_block_wave;
              prop ~count:40 ~examples:mask_examples
                "slices of different passes give nx.cpu's bits" masks (fun c ->
                  ignore (backend ());

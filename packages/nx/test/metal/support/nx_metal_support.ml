@@ -85,3 +85,72 @@ let parted ?budget ?(launches = Nx_metal.Plan.part_launches)
         end)
   in
   Fun.protect ~finally:restore f
+
+(* Budgets *)
+
+(* [g] groups of [l]'s: its cost over its groups, the last counted whole, times
+   [g], with its [lone] and at most [g] of its [lones]. *)
+let groups g (l : Nx_metal.Plan.traced) =
+  let x, y, z = l.groups in
+  let n = x * y * z in
+  let share v = g * ((v + n - 1) / n) in
+  {
+    l.cost with
+    bytes = share l.cost.bytes;
+    ops = share l.cost.ops;
+    lones = Int.min g l.cost.lones;
+  }
+
+(* The most of [time l] over [ls]. *)
+let most time ls = List.fold_left (fun t l -> Float.max t (time l)) 0. ls
+
+(* Budgets: a group's time; a launch's of [cores - 1], [cores] and [cores + 1]
+   groups, about the wave at which Plan.seconds turns from the GPU's bandwidth
+   to a core's share; the longest launch's. *)
+let at_budgets f =
+  let module Plan = Nx_metal.Plan in
+  let want, ls = Plan.traced f in
+  let of_groups g (l : Plan.traced) =
+    Plan.seconds ~threads:l.threads ~groups:(g, 1, 1) ~resident:l.resident
+      (groups g l)
+  in
+  let longest (l : Plan.traced) =
+    Plan.seconds ~threads:l.threads ~groups:l.groups ~resident:l.resident l.cost
+  in
+  let one = most (of_groups 1) ls in
+  let waves =
+    List.map
+      (fun g -> most (of_groups g) ls)
+      Plan.[ cores - 1; cores; cores + 1 ]
+  in
+  let ts =
+    List.filter (fun t -> t <= Plan.budget) (one :: most longest ls :: waves)
+  in
+  let cut = ref false in
+  List.iter
+    (fun t ->
+      let got, cs = Plan.traced (fun () -> parted ~budget:t f) in
+      if List.length cs > List.length ls then cut := true;
+      let kernels =
+        String.concat ", "
+          (List.map
+             (fun (l : Plan.traced) -> Nx_metal.Kernels.name l.kernel)
+             cs)
+      in
+      let figures =
+        String.concat ", "
+          (List.map
+             (fun (l : Plan.traced) ->
+               let x, y, z = l.groups in
+               Printf.sprintf "%s of %d groups, %g s a group"
+                 (Nx_metal.Kernels.name l.kernel)
+                 (x * y * z)
+                 (of_groups 1 l))
+             ls)
+      in
+      let msg =
+        Printf.sprintf "at %g s, launches %s; unbounded %s" t kernels figures
+      in
+      Windtrap.(equal ~msg (array (array string)) want got))
+    (List.sort_uniq Float.compare ts);
+  Windtrap.cover "a call cut into more launches" !cut

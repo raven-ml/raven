@@ -6434,6 +6434,35 @@ let law_summed c =
       (Kernels_cases.bits_of (Support.host got))
   done
 
+(* plan.mli's whole groups: at each budget from one group's time of each launch
+   up, a float32 sum of one output of [g] groups of [block_terms] terms, its
+   last group of one term, which takes tickets unbounded, runs, with the bits of
+   its unbounded sum. *)
+let law_sum_wave (g, seed) =
+  let b = backend () in
+  let module K = (val b.kernels) in
+  let terms = (block_terms * (g - 1)) + 1 in
+  let shape = Iarray.of_list [ 1; terms ] in
+  let id = P.v ~ins:[| D.Any D.Float32 |] [| P.In 0 |] ~outs:[| 0 |] in
+  let st = Random.State.make [| seed |] in
+  let x =
+    Support.on b
+      (A.of_array D.Float32 [| 1; terms |]
+         (Array.init terms (fun _ -> Random.State.float st 2. -. 1.)))
+  in
+  S.at_budgets (fun () ->
+      let d = A.create b.device D.Float32 (Iarray.of_list [ 1 ]) in
+      equal answer A.Done
+        (K.reduce id ~shape ~axes:[| 1 |]
+           [| (Monoid Sum, 0) |]
+           ~dsts:[| A.Any d |] [| Nx_kernel.Plain x |]);
+      [| elements d |])
+
+let sum_waves =
+  Gen.pair
+    (Gen.of_list ~pp:Format.pp_print_int Plan.[ cores - 1; cores; cores + 1 ])
+    Gen.int
+
 (* A reduction of no term into some elements declines where the reduction of one
    term does, at float64, and gives the identity elsewhere (loop.mli). *)
 let test_no_term () =
@@ -20486,6 +20515,10 @@ let () =
                "a sum's last group sees every group's state, from 1 to 128 \
                 groups an output"
                summed law_summed;
+             prop
+               "a sum of a wave of groups runs at each budget its groups fit, \
+                with its bits"
+               sum_waves law_sum_wave;
              test "a launch counts a core's groups by its pipeline's threads"
                test_resident;
              test "a reduction of no term declines as one of a term does"

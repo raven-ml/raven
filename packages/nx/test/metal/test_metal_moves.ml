@@ -1358,6 +1358,132 @@ let test_cuts () =
     ];
   greater ~msg:"fill launches" int ~than:1 (fills ls)
 
+(* Budgets down to a group's *)
+
+(* A call of one family's launches, over [g] groups of its units: a gather of
+   [dt] elements, an assembly of int8 elements without a fill or with a fill of
+   as many, a range gather's positions of [dt] or its runs, 4 a group, and a
+   fold of a window of [taps] taps. *)
+type family =
+  | Gathered of D.any
+  | Copied
+  | Filled
+  | Positioned of D.any
+  | Ran
+  | Folded of int
+
+type wave = { family : family; g : int; wseed : int }
+
+let pp_wave ppf c =
+  let name = function
+    | Gathered (D.Any dt) -> "a gather of " ^ D.name dt
+    | Copied -> "a copy"
+    | Filled -> "a fill"
+    | Positioned (D.Any dt) -> "positions of " ^ D.name dt
+    | Ran -> "runs"
+    | Folded taps -> Printf.sprintf "a fold of %d taps" taps
+  in
+  Format.fprintf ppf "%s over %d groups (seed %d)" (name c.family) c.g c.wseed
+
+(* The runs a range gather's group holds under [bound_index ~runs]. *)
+let group_runs = 4
+
+let wave_gen =
+  let open Gen in
+  let dt =
+    of_list ~pp:pp_dtype [ D.Any D.Float32; D.Any D.Int8; D.Any D.Int4 ]
+  in
+  let folded =
+    let+ taps = int_range 1 40 in
+    Folded taps
+  in
+  let+ family =
+    one_of
+      [
+        map (fun d -> Gathered d) dt;
+        constant Copied;
+        constant Filled;
+        map (fun d -> Positioned d) dt;
+        constant Ran;
+        folded;
+      ]
+  and+ g = of_list ~pp:Format.pp_print_int Plan.[ cores - 1; cores; cores + 1 ]
+  and+ wseed = int in
+  { family; g; wseed }
+
+(* [c]'s call on [b]: [g] groups of units, the last of one. *)
+let wave_on (b : Support.backend) c =
+  let units per = (per * (c.g - 1)) + 1 in
+  let rs = Random.State.make [| c.wseed |] in
+  let ranges rdt ~k ~size =
+    { lead = 1; k; n = 12; cells = 1; size; rdt; rseed = c.wseed }
+  in
+  match c.family with
+  | Gathered dt ->
+      let n = units (K.threads K.Move) and d = 50 in
+      let x = operand dt [| d |] (plain 1) (fun _ -> element dt rs) in
+      let idx =
+        A.Any
+          (A.of_array D.Int64 [| n |]
+             (Array.init n (fun _ -> Int64.of_int (Random.State.int rs d))))
+      in
+      some (gather_on b ~axis:0 idx x)
+  | Copied | Filled -> (
+      let w = units (K.threads K.Move) in
+      let piece =
+        operand (D.Any D.Int8) [| 1; w |] (plain 2) (fun _ ->
+            element (D.Any D.Int8) rs)
+      in
+      let piece = Support.on b (A.expect D.Int8 piece) in
+      let cols = if c.family = Filled then 2 * w else w in
+      let dst = A.create b.device D.Int8 (Iarray.of_list [ 1; cols ]) in
+      let region =
+        Iarray.of_list
+          [
+            { M.start = 0; count = 1; step = 1 };
+            { M.start = 0; count = w; step = 1 };
+          ]
+      in
+      let module Kn = (val b.kernels) in
+      match Kn.assemble ~fill:0 ~dst (Iarray.of_list [ (region, piece) ]) with
+      | A.Done -> [| A.Any dst |]
+      | r -> failf "the kernels answered %a" Nx_array_support.pp_answer r)
+  | Positioned rdt ->
+      ranges_on b (ranges rdt ~k:40 ~size:(units (K.threads K.Runs_positions)))
+  | Ran ->
+      Nx_metal.bound_index ~runs:group_runs ();
+      Fun.protect
+        ~finally:(fun () -> Nx_metal.bound_index ())
+        (fun () ->
+          ranges_on b (ranges (D.Any D.Float32) ~k:(units group_runs) ~size:24))
+  | Folded taps -> (
+      let n = units (K.threads K.Fold_2) in
+      let f =
+        {
+          one_tap with
+          fshape = [| 1; n |];
+          size = [| 1; taps |];
+          fseed = c.wseed;
+        }
+      in
+      let xs = Result.get_ok (Nx_kernel.Shape.padded (pad_of f) f.fshape) in
+      let (A.Any x) = operand f.fdt xs (plain 4) (fun _ -> element f.fdt rs) in
+      let module Kn = (val b.kernels) in
+      let x = Support.on b x in
+      let dst = A.create b.device (A.dtype x) (Iarray.of_array f.fshape) in
+      match Kn.fold (pad_of f) ~dst x with
+      | A.Done -> [| A.Any dst |]
+      (* No destination, which at_budgets reports with its budget. *)
+      | A.Declined -> [||]
+      | r -> failf "the kernels answered %a" Nx_array_support.pp_answer r)
+
+(* plan.mli's whole groups: at each budget from one group's time of each of its
+   launches up, a call of [g] groups, its last group of one unit, runs, with the
+   bits of its unbounded call. *)
+let law_wave c =
+  let metal = backend () in
+  S.at_budgets (fun () -> Array.map elements (wave_on metal c))
+
 (* Declines *)
 
 (* Under a budget no unit's launch fits, every call declines. *)
@@ -1492,5 +1618,10 @@ let () =
                test_many_cuts;
            ];
          test "launches cut by the budget give nx.cpu's bits" test_cuts;
+         prop
+           "a call of a wave of groups runs at each budget its groups fit, \
+            with its bits"
+           (Gen.with_pp pp_wave wave_gen)
+           law_wave;
          test "a call no unit's launch fits declines" test_declines;
        ])

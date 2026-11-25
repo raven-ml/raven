@@ -48,18 +48,19 @@ let bound_kept ~launches =
   renew ()
 
 type ref = { word : int; slot : int; write : bool }
+type cost = { bytes : int; lone : int; lones : int; ops : int; chain : int }
 
 (* A launch {!traced} saw. *)
 type traced = {
   kernel : Kernels.t;
   constants : int array;
   groups : int * int * int;
+  threads : int;
   resident : int;
+  cost : cost;
   tickets : bool;
   words : Bytes.t;
 }
-
-type cost = { bytes : int; lone : int; lones : int; ops : int; chain : int }
 
 type launch = {
   kernel : Kernels.t;
@@ -425,7 +426,8 @@ let launch b kernel ~groups ?(shared = 0) ?(resident = 1) ?threads
   if Option.is_some (Domain.DLS.get trace) then begin
     let ticket r = r.slot = b.tickets_slot in
     let tickets = b.tickets_slot >= 0 && Array.exists ticket refs in
-    record { kernel; constants; groups; resident; tickets; words }
+    record
+      { kernel; constants; groups; threads; resident; cost; tickets; words }
   end;
   let threads =
     if threads = most then group_threads.(Kernels.index kernel)
@@ -873,6 +875,11 @@ let finish ?(most = max_int) b =
 let finish_some ?most b =
   match (b.launched, b.runs) with [], [] -> None | _ -> Some (finish ?most b)
 
+(* A group's threads in launch [l]. *)
+let launch_threads (l : launch) =
+  let x, y, z = l.threads in
+  x * y * z
+
 let replay (c : t) =
   if Option.is_some (Domain.DLS.get trace) then begin
     let d = ref 0 in
@@ -885,7 +892,9 @@ let replay (c : t) =
             kernel = l.kernel;
             constants = l.constants;
             groups = l.groups;
+            threads = launch_threads l;
             resident = l.resident;
+            cost = l.cost;
             tickets;
             words = l.words;
           }

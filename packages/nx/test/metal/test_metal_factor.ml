@@ -1351,6 +1351,49 @@ let law_solve_bits (b : Support.backend) c =
       in
       same "solve" (of_values c.dt [| c.n; c.r |] x) y.(0)
 
+(* Budgets down to a group's *)
+
+(* Calls whose elementwise and zeroing steps run [g] groups of [K.la_threads]
+   units, the last of one: an LU without columns (its permutation's iota), a
+   complete QR of one row and no column (its outputs), and a triangular solve of
+   order 1 into a right side whose elements step apart (its zeroing, its
+   diagonal's zeros and its NaNs), each of that many units in a batch. *)
+let wave_calls g =
+  let n = (K.la_threads * (g - 1)) + 1 in
+  let rs = Random.State.make [| g |] in
+  let x s v =
+    Elements.operand (D.Any D.Float32) s v (fun _ ->
+        Elements.element (D.Any D.Float32) rs)
+  in
+  let solve =
+    Solve { triangle = Nx_kernel.Lower; adjoint = false; unit_diagonal = false }
+  in
+  [
+    (Lu, [| x [| 1; n; 0 |] (Elements.plain 3) |]);
+    (Qr Nx_kernel.Complete, [| x [| n; 1; 0 |] (Elements.plain 3) |]);
+    ( solve,
+      [|
+        x [| n; 1; 1 |] (Elements.plain 3);
+        x [| n; 1; 1 |] { (Elements.plain 3) with stepped = true };
+      |] );
+  ]
+
+(* plan.mli's whole groups: at each budget from one group's time of each launch
+   up, the calls of [g] groups, each last group of one unit, run, with the bits
+   of their unbounded calls. *)
+let law_wave b g =
+  List.iter
+    (fun (r, ops) ->
+      Nx_metal_support.at_budgets (fun () ->
+          match run b r ops with
+          | Some y -> Array.map Support.elements y
+          | None -> fail "nx.metal declined"))
+    (wave_calls g)
+
+(* Group counts about a wave of the M1's cores. *)
+let waves =
+  Gen.of_list ~pp:Format.pp_print_int Plan.[ cores - 1; cores; cores + 1 ]
+
 let laws () =
   (* [f] on the cases [held] holds. *)
   let on held f x =
@@ -1444,6 +1487,11 @@ let laws () =
                      law_split_parts b c)));
           prop "every launch is within the budget, without the GPU" several
             law_budget;
+          prop
+            "an elementwise or zeroing step of a wave of groups runs at each \
+             budget its groups fit, with its bits"
+            waves
+            (on (fun _ -> true) law_wave);
           prop "every tall LU's launch is within the budget, without the GPU"
             tall
             (law_budget ~only:(String.equal "lu"));
