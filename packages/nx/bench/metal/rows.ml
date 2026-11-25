@@ -2614,6 +2614,36 @@ let fold_patch = fold_run ~size:16 ~step:16 ~by:0 [| 16; 64; 256; 256 |]
    since the dilation divides the step. *)
 let fold_s2 = fold_run ~size:3 ~step:2 ~by:1 [| 32; 64; 128; 128 |]
 
+(* The fold into a fresh float32 [180002] of two windows of 60001 taps at
+   dilation 2 and step 60001. The step is no multiple of the dilation, so each
+   element finds its first tap by a scan of up to 60001 taps, the cost of a
+   whole launch: one that resumed a sum would scan three times and pass the
+   budget, so the call plans its taps whole. *)
+let fold_scan ~check g =
+  let taps = 60001 in
+  let window = { A.Move.axis = 0; size = taps; step = taps; dilation = 2 } in
+  let pad =
+    {
+      K.lo = Iarray.of_list [ 0 ];
+      hi = Iarray.of_list [ 0 ];
+      interior = Iarray.of_list [ 0 ];
+      windows = Iarray.of_list [ window ];
+    }
+  in
+  let ys = [| (3 * taps) - 1 |] in
+  let xs =
+    match K.Shape.padded pad ys with
+    | Ok xs -> xs
+    | Error e -> invalid_arg ("Rows.fold_scan: " ^ e)
+  in
+  let x = typed D.Float32 g ~seed:1 xs in
+  let dst = A.create g D.Float32 (Iarray.of_array ys) in
+  move_run ~check "fold_scan"
+    ~dst:(fun (d, _) -> A.Any d)
+    ~host:(fun (d, x) -> (fresh_like d, on_host x))
+    (dst, x)
+    (fun (module Kn : K.S) (dst, x) -> Kn.fold pad ~dst x)
+
 (* Slows: each row's time over its floor's on the M1 Max, rounded down, at most
    the measured ratio, so that a case issues enough calls: gather_rand's a
    random read of each of 16M elements, take_along's of 256K, ranges' the
@@ -2666,6 +2696,9 @@ let moves =
     move_row ~slow:6 "fold_s2_f32" "fold_s2" f32
       ~bytes:(4 * ((32 * 64 * 128 * 128) + (32 * 64 * 64 * 64 * 9)))
       fold_s2;
+    move_row ~slow:4000 "fold_scan_f32" "fold_scan" f32
+      ~bytes:(4 * ((2 * 60001) + 180002))
+      fold_scan;
   ]
 
 (* Spectral routines *)

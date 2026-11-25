@@ -1218,9 +1218,12 @@ let fold ~ops (pad : Nx_kernel.pad) ~dst x =
       let cost ~resume ~l =
         fold_cost k ~wide ~rank:r ~width ~narrow ~wins ~reads ~resume ~l
       in
-      (* Tap numbers in ranges as long as an element's launch allows. *)
+      (* Tap numbers in ranges as long as an element's launch allows. A range of
+         every tap is the call's one launch, which resumes no sum. *)
       let fits l =
-        most ~threads ~per:threads ~resident ~count:1 (cost ~resume:true ~l) > 0
+        most ~threads ~per:threads ~resident ~count:1
+          (cost ~resume:(l < total) ~l)
+        > 0
       in
       let rec range l = if l <= 1 || fits l then l else range ((l + 1) / 2) in
       let l = range total in

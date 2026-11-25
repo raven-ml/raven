@@ -900,13 +900,14 @@ let test_negative_zero () =
   greater ~msg:"tap ranges" int ~than:1 (List.length (ranges_of ls));
   equal (array string) (Array.make n (f32 (-0.))) (elements (A.Any dst))
 
-(* A fold of 200 float16 elements under one window of 40 taps at step 20, whose
+(* A fold of 800 float16 elements under one window of 400 taps at step 20, whose
    dilation of 1 divides its step, so that the taps reading an element are those
-   congruent to it modulo 20, cut into ranges of a few taps by a small budget.
-   An element at a multiple of 20 past 40 is read by taps 0 and 20 alone, so a
-   range from a tap in 21 to 39 finds none of its taps past the last: it keeps
-   the sum the ranges before it left. Float16 sums in float32 hold no subnormal,
-   which the GPU flushes. *)
+   congruent to it modulo 20, at most 20 of them. At 20 us its launch of every
+   tap (36.6 us) and resumed ranges of 13 (28.6 us) pass the budget, and ranges
+   of 7 (19.0 us) fit. Element 20 is read by taps 0 and 20 alone, so a range
+   from a tap in 21 to 39 finds none of its taps past the last: it keeps the sum
+   the ranges before it left. Float16 sums in float32 hold no subnormal, which
+   the GPU flushes. *)
 let test_past_last () =
   let metal = backend () in
   let pad =
@@ -915,10 +916,10 @@ let test_past_last () =
       hi = Iarray.of_list [ 0 ];
       interior = Iarray.of_list [ 0 ];
       windows =
-        Iarray.of_list [ { M.axis = 0; size = 40; step = 20; dilation = 1 } ];
+        Iarray.of_list [ { M.axis = 0; size = 400; step = 20; dilation = 1 } ];
     }
   in
-  let shape = [| 200 |] in
+  let shape = [| 800 |] in
   let xs = Result.get_ok (Nx_kernel.Shape.padded pad shape) in
   let rs = Random.State.make [| 3 |] in
   let x =
@@ -927,12 +928,52 @@ let test_past_last () =
   in
   let (), ls =
     Plan.traced (fun () ->
-        bounded 1e-5 (fun () ->
+        bounded 2e-5 (fun () ->
             agree Support.cpu metal (fun b -> fold_into b pad shape x)))
   in
   let starts = ranges_of ls in
   let late = List.filter (fun s -> s >= 21 && s <= 39) starts in
   greater ~msg:"ranges from a tap in 21 to 39" int ~than:0 (List.length late)
+
+(* The fold of bench row move/fold_scan_f32, planned on the host under the
+   library's budget: two windows of 60001 taps at dilation 2 and step 60001 into
+   180002 float32 elements. The step is no multiple of the dilation, so each
+   element scans up to 60001 taps for its first, a group's launch of every tap
+   taking about 32 ms of the 50. A resumed range scans three times, about 97 ms
+   whatever its taps, so the call plans every tap in each launch. *)
+let test_scan_whole () =
+  let taps = 60001 in
+  let pad =
+    {
+      Nx_kernel.lo = Iarray.of_list [ 0 ];
+      hi = Iarray.of_list [ 0 ];
+      interior = Iarray.of_list [ 0 ];
+      windows =
+        Iarray.of_list
+          [ { M.axis = 0; size = taps; step = taps; dilation = 2 } ];
+    }
+  in
+  let shape = [| (3 * taps) - 1 |] in
+  let xs = Result.get_ok (Nx_kernel.Shape.padded pad shape) in
+  let x = A.create Rig.host D.Float32 (Iarray.of_array xs) in
+  let dst = A.create Rig.host D.Float32 (Iarray.of_array shape) in
+  match Nx_metal.Index.fold ~ops:[| A.Any dst; A.Any x |] pad ~dst x with
+  | Error r -> failf "the fold answered %a" Nx_array_support.pp_answer r
+  | Ok None -> fail "the fold planned nothing"
+  | Ok (Some p) ->
+      let word (l : Plan.launch) i =
+        Int64.to_int (Bytes.get_int64_le l.words (8 * i))
+      in
+      let ranges =
+        List.sort_uniq compare
+          (List.filter_map
+             (fun (l : Plan.launch) ->
+               if List.mem l.kernel fold_kernels then
+                 Some (word l K.fold_t0, word l K.fold_t1)
+               else None)
+             (Array.to_list (Plan.unroll p.runs)))
+      in
+      equal (list (pair int int)) [ (0, taps) ] ranges
 
 (* Folds of 2 elements whose padded positions and steps pass 2^31 divide in 64
    bits and give nx.cpu's bits: by an interior of 2^31 under two windows of 2
@@ -1402,6 +1443,8 @@ let () =
                test_late_first;
              test "a fold of -0 taps in ranges gives -0" test_negative_zero;
              test "a fold past 2^31 divides in 64 bits" test_wide;
+             test "a fold whose scan takes a launch plans its taps whole"
+               test_scan_whole;
              test
                "a fold's range from a tap past every tap reading an element \
                 keeps its sum"
