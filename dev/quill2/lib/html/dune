@@ -1,7 +1,7 @@
 (library
  (name quill_html)
  (public_name quill2.html)
- (libraries quill_doc cmarkit))
+ (libraries quill_doc quill_math cmarkit))
 
 (rule
  (target assets.ml)

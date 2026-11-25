@@ -1,0 +1,23 @@
+; The math font in lib/html/fonts is made by math_font.py from the characters
+; the converter shows, which math_chars.exe prints into math_chars.printed.
+; runtest fails, naming the command that makes the font again, when the font
+; was not made from them.
+
+(executable
+ (name math_chars)
+ (libraries quill_math))
+
+(rule
+ (with-stdout-to
+  math_chars.printed
+  (run %{exe:math_chars.exe})))
+
+(rule
+ (alias runtest)
+ (deps math_chars.txt ../lib/html/fonts/math-400.woff2)
+ (action
+  (run
+   %{exe:math_chars.exe}
+   check
+   math_chars.txt
+   ../lib/html/fonts/math-400.woff2)))

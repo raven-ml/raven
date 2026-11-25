@@ -44,6 +44,23 @@
     emphasis starts the first paragraph and either ends with [.], [!] or [?] or
     is the whole paragraph: [**Never** run this.] has no title.
 
+    {b Math.} Inline math, [$`…`$], and displayed math, a [math] fence, are
+    MathML, as {!Quill_math.to_mathml} writes it, drawn in quill's math font.
+    Inline math shows its {!Quill_math.formula.pieces}, so that a line breaks
+    between them. They are [aria-hidden], after the whole formula in a
+    [<math class="whole">], which only assistive technology reads. The last
+    element and the text that touches it after, up to a space, are in a
+    [<span class="glue">], which keeps them on one line. A displayed equation is
+    a [<div class="equation">] holding its [<math>] in a
+    [<div class="formula">]; a labelled one, [```math {#eq-x}], has the label's
+    anchor and is numbered as captioned figures are, its number in a
+    [<span class="eq-number">] after the formula: [(2)] on a page alone, [(3.2)]
+    in the third numbered chapter. A displayed formula scrolls only across, and
+    its box holds all of its ink. A formula, or an inline piece, that may be
+    wider than the narrowest column by its estimated width is a tab stop, so
+    that keys scroll it: an inline one scrolls in a [<span class="scroll">],
+    which the whole formula names.
+
     Headings carry the anchors {!Quill_doc.doc} gives them. Footnotes follow the
     paragraph that cites them.
 
@@ -54,12 +71,14 @@
 
     {b References.} A link whose text is [§] reads as its target's number. To a
     captioned figure of a cell, named by the cell's [#id], it reads [Figure 2]
-    on any page; in a book it reaches the targets {!book} lists.
+    on any page, and to a labelled equation [Equation 2]; in a book it reaches
+    the targets {!book} lists.
 
     {b Rejected.} A notebook that does not start with a [#] heading, blank lines
     and comments aside; an image whose destination has a scheme, since a page
-    loads nothing from another host; a [§] link to anything else; and math,
-    inline or displayed, until pages render it. *)
+    loads nothing from another host; a [§] link to anything else; and a formula
+    that {!Quill_math.to_mathml} rejects, at the line and columns its error
+    names. *)
 
 (** {1:highlighting Highlighting} *)
 
@@ -94,12 +113,13 @@ val book :
     chapters, counted through the index; an unordered list's are unnumbered. A
     [##] heading starts a part. In a numbered chapter, [##] and [###] headings
     are numbered sections ([3.2], [3.2.1]), except a [###] before the chapter's
-    first [##], and captioned figures are numbered with the chapter's number
-    ([Figure 3.4]).
+    first [##], and captioned figures and labelled equations are numbered with
+    the chapter's number ([Figure 3.4], [(3.4)]).
 
     A link whose text is [§] reads, on a page of the book, as its target's
     number: [§3.2] for a section, [Chapter 3] for a chapter, [Figure 3.4] for a
-    figure. A [§] link to a target without a number is an error.
+    figure, [Equation 3.4] for an equation. A [§] link to a target without a
+    number is an error.
 
     [Error] lists, in file order: what is wrong with the index; an [Error msg]
     of [read], at the link; each chapter's parse errors; and each link between
@@ -194,19 +214,22 @@ type heading = {
   html : string;
       (** The text as HTML, with its number in a numbered chapter. It holds no
           link, so a site may make the entry one: a link reads as its text, a
-          [§] link as its target's number, an image as its alternative text, and
-          footnote references are left out. *)
+          [§] link as its target's number, an image as its alternative text,
+          math as its TeX, and footnote references are left out. *)
 }
 (** The type for the headings of a page's outline. *)
 
 type page = {
-  title : string;  (** The title, as text, without a number. *)
+  title : string;
+      (** The title, as text, without a number: math reads as its TeX. *)
+  title_html : string;  (** The title as HTML, without a number. *)
   anchor : string;  (** The title's anchor: the top of the page. *)
   number : string option;  (** A numbered chapter's number, such as [3]. *)
   lede : string option;  (** The lede, as HTML without its [<p>]. *)
   description : string;
       (** The lede as text, or else the title: a [<meta name="description">]. *)
   body : string;  (** HTML: the notebook after its title and lede. *)
+  math : bool;  (** Whether [body] or [lede] shows math. *)
   cells : string list;
       (** The element of each cell, in order, as [body] holds it, so that a live
           page can replace one cell's element. *)
@@ -310,7 +333,8 @@ val render_book :
 type assets =
   | Embedded
       (** quill's stylesheet and fonts are in the document, which is one file
-          when [link] gave only [data:] URLs. *)
+          when [link] gave only [data:] URLs. The math font is there only when
+          the page shows {!field-math}. *)
   | Shared of { dir : string }
       (** In the {!files}, under [dir], relative to the document: such as
           [../../_quill]. *)

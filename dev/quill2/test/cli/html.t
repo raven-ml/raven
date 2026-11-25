@@ -145,6 +145,7 @@ an index.
   $ quill2 html book/index.md -o site
   quill: wrote site: 4 pages
   $ find site -type f | sort
+  site/_quill/fonts/math-400.woff2
   site/_quill/fonts/mono-400.woff2
   site/_quill/fonts/sans-400-italic.woff2
   site/_quill/fonts/sans-400.woff2

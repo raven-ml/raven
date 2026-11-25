@@ -1221,10 +1221,190 @@ let notes_and_alerts =
           contains ~sub:"[!NOTE] Careful." p.body);
     ]
 
+(* Math *)
+
+let math_error s =
+  match errors (parse s) with
+  | [ e ] -> (e.loc.first_line, e.loc.first, e.loc.last, e.message)
+  | es -> failf "%S: %d errors" s (List.length es)
+
+let fraction = "<mfrac><mi>a</mi><mi>b</mi></mfrac>"
+
+(* A displayed equation as {!untabbed} shows it. *)
+let equation ?(attrs = "") ?(number = "") body =
+  Printf.sprintf
+    "<div class=\"equation\"%s><div class=\"eq-row\"><div \
+     class=\"formula\"><math display=\"block\">%s</math></div>%s</div></div>"
+    attrs body number
+
+(* [untabbed html] is [html] without its formulas' tab stops, which follow a
+   formula's estimated width. *)
+let untabbed html =
+  let formula = "class=\"formula\"" and tab = " tabindex=\"0\"" in
+  let at i pre =
+    i + String.length pre <= String.length html
+    && String.sub html i (String.length pre) = pre
+  in
+  let b = Buffer.create (String.length html) in
+  let rec go i =
+    if i >= String.length html then Buffer.contents b
+    else if at i formula && at (i + String.length formula) tab then (
+      Buffer.add_string b formula;
+      go (i + String.length formula + String.length tab))
+    else (
+      Buffer.add_char b html.[i];
+      go (i + 1))
+  in
+  go 0
+
+let eq_number n = Printf.sprintf "<span class=\"eq-number\">(%s)</span>" n
+
+let math =
+  group "math"
+    [
+      test "renders inline math as MathML" (fun () ->
+          let p = page "# T\n\nLede.\n\nSo $`x^2`$ and $`` a`b ``$ hold.\n" in
+          contains ~sub:"So <math><msup><mi>x</mi><mn>2</mn></msup></math> and"
+            p.body;
+          contains ~sub:"<math><mi>a</mi><mi>`</mi><mi>b</mi></math> hold"
+            p.body;
+          equal bool true p.math);
+      test
+        "shows cut inline math as hidden pieces after its whole, which a wide \
+         piece's tab stop names" (fun () ->
+          let p = page "# T\n\nLede.\n\nSo $`a=b`$ holds.\n" in
+          let whole =
+            "<math><mi>a</mi><mo form=\"infix\">=</mo><mi>b</mi></math>"
+          in
+          let id =
+            "math-" ^ String.sub (Digest.to_hex (Digest.string whole)) 0 8
+          in
+          contains
+            ~sub:
+              (Printf.sprintf
+                 "So <math class=\"whole\" id=\"%s\"><mi>a</mi><mo \
+                  form=\"infix\">=</mo><mi>b</mi></math><math \
+                  aria-hidden=\"true\"><mi>a</mi><mo \
+                  form=\"infix\">=</mo></math><math \
+                  aria-hidden=\"true\"><mi>b</mi></math> holds"
+                 id)
+            p.body;
+          let sum n = String.concat "" (List.init n (fun _ -> "x")) in
+          let wide = page ("# T\n\nLede.\n\nSo $`" ^ sum 40 ^ "`$ holds.\n") in
+          contains ~sub:"So <span class=\"scroll\" tabindex=\"0\"><math>"
+            wide.body;
+          let cut =
+            page ("# T\n\nLede.\n\nSo $`a = " ^ sum 40 ^ "`$ holds.\n")
+          in
+          in_order
+            ~subs:
+              [
+                "<math class=\"whole\" id=\"math-";
+                "<span class=\"scroll\" tabindex=\"0\" role=\"group\" \
+                 aria-labelledby=\"math-";
+                "<math aria-hidden=\"true\"><mi>x</mi>";
+              ]
+            cut.body);
+      test "shows no math on a page without it" (fun () ->
+          let p = page "# T\n\nLede.\n\nA price, \\$5, and `$x$` in code.\n" in
+          not_contains ~sub:"<math" p.body;
+          contains ~sub:"A price, $5, and <code>$x$</code> in code." p.body;
+          equal bool false p.math);
+      test "shows math in the lede and in headings" (fun () ->
+          let p = page "# The $`n`$ page\n\nOf $`k`$.\n\n## Size $`m`$\n" in
+          equal string "The n page" p.title;
+          equal (option string)
+            (Some "Of <span class=\"glue\"><math><mi>k</mi></math>.</span>")
+            p.lede;
+          contains ~sub:"Size <math><mi>m</mi></math></h2>" p.body;
+          equal bool true p.math);
+      test "shows a title's math in its heading, and its TeX as text" (fun () ->
+          let p =
+            page "# Why $`\\frac{1}{n}`$\n\nLede.\n\n## Size $`\\sqrt{x}`$\n"
+          in
+          let frac = "<math><mfrac><mn>1</mn><mi>n</mi></mfrac></math>" in
+          equal string "Why \\frac{1}{n}" p.title;
+          equal string ("Why " ^ frac) p.title_html;
+          equal (list string) [ "Size \\sqrt{x}" ]
+            (List.map (fun (h : Quill_html.heading) -> h.html) p.contents);
+          equal bool true p.math;
+          let d = Quill_html.document ~assets:Embedded ~source:"t.md" p in
+          contains ~sub:"<title>Why \\frac{1}{n}</title>" d;
+          contains ~sub:(">Why " ^ frac ^ "</h1>") d);
+      test "shows a math span it reads as text as its source" (fun () ->
+          let p = page "# T\n\nLede.\n\nFrom $$ x $$ on.\n" in
+          contains ~sub:"<p>From $$ x $$ on.</p>" p.body;
+          equal bool false p.math);
+      test "renders a math fence as a displayed equation" (fun () ->
+          let p = page "# T\n\n```math\n\\frac{a}\n  {b}\n```\n" in
+          contains ~sub:(equation fraction) (untabbed p.body);
+          equal bool true p.math);
+      test
+        "makes an equation a tab stop where it may not fit the narrowest column"
+        (fun () ->
+          let tab tex =
+            let body = (page ("# T\n\n```math\n" ^ tex ^ "\n```\n")).body in
+            contains_sub ~sub:"tabindex" body
+          in
+          let sum n = String.concat "+" (List.init n (fun _ -> "x")) in
+          equal ~msg:"x" bool false (tab "x");
+          equal ~msg:"8 terms, about 220 px" bool false (tab (sum 8));
+          equal ~msg:"10 terms, about 280 px" bool true (tab (sum 10));
+          equal ~msg:"40 terms" bool true (tab (sum 40)));
+      test "numbers labelled equations alone, in order" (fun () ->
+          let p =
+            page
+              "# T\n\n\
+               ```math {#eq-a}\n\
+               x\n\
+               ```\n\n\
+               ```math\n\
+               y\n\
+               ```\n\n\
+               ```math {#eq-b}\n\
+               \\frac{a}{b}\n\
+               ```\n\n\
+               See [§](#eq-b) and [§](#eq-a).\n"
+          in
+          in_order
+            ~subs:
+              [
+                equation ~attrs:" id=\"eq-a\"" ~number:(eq_number "1")
+                  "<mi>x</mi>";
+                equation "<mi>y</mi>";
+                equation ~attrs:" id=\"eq-b\"" ~number:(eq_number "2") fraction;
+                "<a href=\"#eq-b\" class=\"ref\">Equation 2</a> and <a \
+                 href=\"#eq-a\" class=\"ref\">Equation 1</a>";
+              ]
+            (untabbed p.body));
+      cases "reports a formula's error at its line and columns" ~id:fst
+        [
+          ("# T\n\nSo $`x^`$.\n", (3, 6, 7, "^ needs an argument after it"));
+          ("# T\n\nSo $`` x^ ``$.\n", (3, 8, 9, "^ needs an argument after it"));
+          ( "# T\n\nOne\n$`\\frac{a}\n{\\label{b}}`$\n",
+            ( 5,
+              1,
+              7,
+              "quill's math has no \\label: label a displayed equation on its \
+               fence, ```math {#eq-x}" ) );
+          ( "# T\n\n```math\nx\n  \\operatorname{f}\n```\n",
+            ( 5,
+              2,
+              15,
+              "quill's math has no \\operatorname: write an upright name as \
+               \\mathrm{name}" ) );
+          ( "# T\n\n> ```math\n> \\left(x\n> ```\n",
+            (4, 2, 7, "this \\left is never closed by \\right") );
+        ]
+        (fun (s, expected) ->
+          equal (quad int int int string) expected (math_error s));
+      test "reports an error in a heading's math once" (fun () ->
+          equal int 1 (List.length (errors (parse "# T\n\n## A $`\\foo`$\n"))));
+    ]
+
 (* Rejections *)
 
 let err_title = "a page starts with its title, a # heading"
-let err_math = "math is not rendered yet; put it in backquotes for now"
 
 let rejections =
   group "rejections"
@@ -1235,13 +1415,13 @@ let rejections =
           equal (list string) [ err_title ] (messages (parse s)));
       test "accepts a setext title" (fun () ->
           equal string "T" (page "T\n=\n").title);
-      test "rejects inline and displayed math" (fun () ->
-          equal (list string) [ err_math; err_math ]
-            (messages (parse "# T\n\nSo $x$.\n\n$$\ny\n$$\n")));
-      test "rejects a § link outside a book to anything but a figure" (fun () ->
+      test
+        "rejects a § link outside a book to anything but a figure or an \
+         equation" (fun () ->
           equal (list string)
             (List.init 3 (fun _ ->
-                 "outside a book, a § link names a captioned figure's cell"))
+                 "outside a book, a § link names a captioned figure's cell or \
+                  a labelled equation"))
             (messages
                (parse
                   "# T\n\n\
@@ -1615,8 +1795,69 @@ let books =
           in_order ~subs:[ "Early"; "1.1 Sec"; "1.1.1 Sub" ] body;
           not_contains ~sub:"1.0" body;
           equal (list string)
-            [ "a § link names a numbered chapter, section or figure" ]
+            [ "a § link names a numbered chapter, section, figure or equation" ]
             (messages ~book:b (chapter b "c.md")));
+      test "numbers a numbered chapter's equations with its number" (fun () ->
+          let files =
+            [
+              ("index.md", "# B\n\n- [P](p.md)\n\n1. [A](a.md)\n2. [C](c.md)\n");
+              ("p.md", "# P\n\n```math {#eq-p}\np\n```\n");
+              ( "a.md",
+                "# A\n\n```math {#eq-x}\nx\n```\n\n```math {#eq-y}\ny\n```\n" );
+              ( "c.md",
+                "# C\n\n\
+                 ```math {#eq-z}\n\
+                 z\n\
+                 ```\n\n\
+                 See [§](a.md#eq-y) and [§](#eq-z).\n" );
+            ]
+          in
+          let b =
+            match read_book ~files "index.md" with
+            | Ok b -> b
+            | Error es -> failf "%a" pp_errors es
+          in
+          contains ~sub:(eq_number "1.2") (book_page b "a.md").body;
+          let c = book_page b "c.md" in
+          contains
+            ~sub:
+              (equation ~attrs:" id=\"eq-z\"" ~number:(eq_number "2.1")
+                 "<mi>z</mi>")
+            (untabbed c.body);
+          contains ~sub:"See Equation 1.2 and Equation 2.1."
+            (text_of_html c.body);
+          contains
+            ~sub:(equation ~attrs:" id=\"eq-p\"" "<mi>p</mi>")
+            (untabbed (book_page b "p.md").body);
+          let whole =
+            require_ok ~pp:pp_errors (Quill_html.render_book ~link:site b)
+          in
+          in_order
+            ~subs:
+              [
+                equation ~attrs:" id=\"p/eq-p\"" "<mi>p</mi>";
+                equation ~attrs:" id=\"a/eq-y\"" ~number:(eq_number "1.2")
+                  "<mi>y</mi>";
+                "<a href=\"#a/eq-y\" class=\"ref\">Equation 1.2</a>";
+              ]
+            (untabbed whole.body);
+          equal bool true whole.math);
+      test "rejects a § link to an equation of an unnumbered chapter" (fun () ->
+          let files =
+            [
+              ("index.md", "# B\n\n- [P](p.md)\n\n1. [A](a.md)\n");
+              ("p.md", "# P\n\n```math {#eq-p}\np\n```\n");
+              ("a.md", "# A\n\n[§](p.md#eq-p)\n");
+            ]
+          in
+          let b =
+            match read_book ~files "index.md" with
+            | Ok b -> b
+            | Error es -> failf "%a" pp_errors es
+          in
+          equal (list string)
+            [ "a § link names a numbered chapter, section, figure or equation" ]
+            (messages ~book:b (chapter b "a.md")));
       test "numbers nothing in an unnumbered chapter" (fun () ->
           let p = book_page (the_book ()) "book/chapters/preface.md" in
           equal
@@ -1680,7 +1921,8 @@ let books =
           in
           equal (list string)
             (List.init 4 (fun _ ->
-                 "a § link names a numbered chapter, section or figure"))
+                 "a § link names a numbered chapter, section, figure or \
+                  equation"))
             (messages ~book:b (chapter b "a.md")));
       test "reports what is wrong with the index, in file order" (fun () ->
           let files =
@@ -1806,7 +2048,7 @@ let books =
           contains ~sub:"<figcaption>Cap</figcaption>" p.body;
           not_contains ~sub:"Figure" (text_of_html p.body);
           equal (list string)
-            [ "a § link names a numbered chapter, section or figure" ]
+            [ "a § link names a numbered chapter, section, figure or equation" ]
             (messages ~book:b (chapter b "a.md")));
       cases "tells an index by its shape"
         [
@@ -2022,13 +2264,19 @@ let documents =
                 "href=\"small.md\">Source</a>";
               ]
             (document Embedded));
-      test "embeds its fonts as data: URLs, under 300 KB" (fun () ->
-          let d = document Embedded in
-          let urls = quoted_urls d in
+      test "embeds its text fonts as data: URLs" (fun () ->
+          let urls = quoted_urls (document Embedded) in
           equal int 5 (List.length urls);
           List.iter
             (fun u -> starts_with ~prefix:"data:font/woff2;base64," u)
-            urls;
+            urls);
+      test "embeds the math font too on a page with math, under 300 KB"
+        (fun () ->
+          let p = page "# T\n\nSo $`x^2`$.\n" in
+          let d = Quill_html.document ~assets:Embedded ~source:"t.md" p in
+          let urls = quoted_urls d in
+          equal int 6 (List.length urls);
+          contains ~sub:"font-family: \"Quill Math\"" d;
           let total = List.fold_left (fun n u -> n + String.length u) 0 urls in
           less int ~than:300_000 total);
       test "loads quill.css from the shared directory" (fun () ->
@@ -2057,7 +2305,7 @@ let documents =
       test "gives quill.css and every file it loads" (fun () ->
           let css = List.assoc "quill.css" Quill_html.files in
           let urls = quoted_urls css in
-          equal int 5 (List.length urls);
+          equal int 6 (List.length urls);
           List.iter
             (fun u -> is_some ~msg:u (List.assoc_opt u Quill_html.files))
             urls);
@@ -2298,6 +2546,7 @@ let () =
          prose_page;
          controls;
          notes_and_alerts;
+         math;
          rejections;
          escaping;
          books;

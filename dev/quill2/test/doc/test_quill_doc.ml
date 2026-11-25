@@ -555,6 +555,34 @@ let error_rows =
       "# A\n\n# A\n\n```ocaml {.run #a-1}\nx\n```\n",
       (5, 3, 5, 20),
       "heading" );
+    ( "a math fence with words after it",
+      "```math eq-x\nx\n```\n",
+      (1, 3, 1, 12),
+      "{#eq-x}" );
+    ( "a math fence with a bad label",
+      "```math {#eq.x}\nx\n```\n",
+      (1, 3, 1, 15),
+      "letters" );
+    ( "a math fence with an empty label",
+      "```math {#}\nx\n```\n",
+      (1, 3, 1, 11),
+      "letters" );
+    ( "an equation's label twice",
+      "```math {#eq-x}\nx\n```\n\n```math {#eq-x}\ny\n```\n",
+      (5, 3, 5, 15),
+      "taken" );
+    ( "an equation's label of a cell",
+      "```ocaml {.run #a}\nx\n```\n\n```math {#a}\ny\n```\n",
+      (5, 3, 5, 12),
+      "taken" );
+    ( "a cell's id of an equation",
+      "```math {#a}\ny\n```\n\n```ocaml {.run #a}\nx\n```\n",
+      (5, 3, 5, 18),
+      "taken" );
+    ( "an equation's label of a heading",
+      "# Intro\n\n```math {#intro}\ny\n```\n",
+      (3, 3, 3, 16),
+      "heading" );
   ]
 
 let error_cases =
@@ -599,6 +627,10 @@ let accepted_rows =
     "# Stra\xc3\x9fe\n\n```ocaml {.run #strasse}\nx\n```\n";
     "```ocaml {.run #Fig_1-a}\nx\n```\n";
     "```ocaml {.run #\xc3\xa9t\xc3\xa9}\nx\n```\n";
+    "```\n$x$\n```\n";
+    "```math\nx\n```\n";
+    "```math {#eq-x}\nx\n```\n";
+    "~~~math   {#eq-x}\nx\n~~~\n";
   ]
 
 let accepted_cases =
@@ -655,6 +687,136 @@ let errors_tests =
           let e = { Quill_doc.loc; message = "m" } in
           equal string "File \"nb.md\", line 1, characters 0-2:\nError: m"
             (Format.asprintf "%a" Quill_doc.pp_error e));
+    ]
+
+(* Math *)
+
+(* [spans s] is the TeX of each inline math span of [s] written [$`…`$]. *)
+let spans s =
+  let inline _ acc = function
+    | Cmarkit.Inline.Ext_math_span (m, _) ->
+        Cmarkit.Folder.ret (Quill_doc.inline_math m :: acc)
+    | _ -> Cmarkit.Folder.default
+  in
+  let folder = Cmarkit.Folder.make ~inline () in
+  List.rev (Cmarkit.Folder.fold_doc folder [] (Quill_doc.doc (parse s)))
+
+let labels s =
+  let block _ acc = function
+    | Cmarkit.Block.Ext_math_block (cb, _) ->
+        Cmarkit.Folder.ret (Quill_doc.math_label cb :: acc)
+    | _ -> Cmarkit.Folder.default
+  in
+  let folder = Cmarkit.Folder.make ~block () in
+  List.rev (Cmarkit.Folder.fold_doc folder [] (Quill_doc.doc (parse s)))
+
+(* What GitHub does with a source, where it was observed: it draws math between
+   bare dollars, which quill rejects, or as quill does, from [$`…`$], or shows
+   text. *)
+type github = Bare_math | Same_math | Shows_text | Unobserved
+
+(* Each source, what GitHub does with it, and the spans [of_string] rejects, as
+   (first line, first byte, last line, byte after the last). *)
+let bare_dollars =
+  [
+    ({|$\{a, b\}$|}, Bare_math, [ (1, 0, 1, 10) ]);
+    ({|$\|x\| \, y \; z$|}, Bare_math, [ (1, 0, 1, 17) ]);
+    ({|$a \\ b$|}, Bare_math, [ (1, 0, 1, 8) ]);
+    ( {|$$\begin{pmatrix} a & b \\ c & d\end{pmatrix}$$|},
+      Bare_math,
+      [ (1, 0, 1, 47) ] );
+    ("$$\nx\n$$", Bare_math, [ (1, 0, 3, 2) ]);
+    ("$x$", Bare_math, [ (1, 0, 1, 3) ]);
+    ("$$x$", Bare_math, [ (1, 0, 1, 4) ]);
+    ("$x$$", Bare_math, [ (1, 0, 1, 4) ]);
+    ({|$\$5 + x$|}, Shows_text, [ (1, 0, 1, 9) ]);
+    ("matrix $$a$$ inline", Shows_text, [ (1, 7, 1, 12) ]);
+    ("$5-$10", Shows_text, [ (1, 0, 1, 4) ]);
+    ("$5/$10", Shows_text, [ (1, 0, 1, 4) ]);
+    ("$HOME/$PATH", Shows_text, [ (1, 0, 1, 7) ]);
+    ("$x$1", Shows_text, [ (1, 0, 1, 3) ]);
+    ("$x$a", Shows_text, [ (1, 0, 1, 3) ]);
+    ({|$`\{a\} \\ \|x\| \, y`$|}, Same_math, []);
+    ("$$ x $$", Unobserved, []);
+    ("[a](u$x$.md)", Shows_text, []);
+    ("[a](https://x.org/?$filter=a&$top=5)", Shows_text, []);
+    ({|[a](u "$x$")|}, Shows_text, []);
+    ("![a](u$x$.png)", Shows_text, []);
+    ("[a][r]\n\n[r]: u$x$.md", Shows_text, []);
+    ("<https://x.org/$x$>", Shows_text, []);
+    ("a <!-- $x$ --> b", Shows_text, []);
+    ("[$x$](u.md)", Bare_math, [ (1, 1, 1, 4) ]);
+    ("[a](u$x$.md) and $y$", Bare_math, [ (1, 17, 1, 20) ]);
+    ({|\\$x$|}, Unobserved, [ (1, 2, 1, 5) ]);
+    ("$``x`$", Unobserved, [ (1, 0, 1, 6) ]);
+    ("So $`a`b`$.", Unobserved, [ (1, 3, 1, 10) ]);
+    ("$a$ and $b$", Unobserved, [ (1, 0, 1, 3); (1, 8, 1, 11) ]);
+    ("a $x\ny$ b", Unobserved, [ (1, 2, 2, 2) ]);
+    ("# The $n$ page", Unobserved, [ (1, 6, 1, 9) ]);
+    ("- a $x$", Unobserved, [ (1, 4, 1, 7) ]);
+    ("> a $x$", Unobserved, [ (1, 4, 1, 7) ]);
+    ("| a | b |\n|---|---|\n| $x$ | y |", Unobserved, [ (3, 2, 3, 5) ]);
+    ("| a | b |\n|---|---|\n| $a | b$ |", Unobserved, []);
+    ("$`x`$ and $`` a`b ``$", Same_math, []);
+    ({|A price, \$5, and \$10.|}, Shows_text, []);
+    ("From $5 to $10.", Unobserved, []);
+    ("It costs $5.", Unobserved, []);
+    ({|\$x$|}, Unobserved, []);
+    ("$ x$", Unobserved, []);
+    ("a $x\n$ b", Unobserved, []);
+    ("$$$x$$$", Unobserved, []);
+    ("`$x$` in code", Unobserved, []);
+    ("`a $` b$", Unobserved, []);
+  ]
+
+let bare_dollar_spans =
+  cases "rejects math between bare dollars"
+    ~id:(fun (s, _, _) -> String.escaped s)
+    bare_dollars
+    (fun (source, github, expected) ->
+      let rejected =
+        match Quill_doc.of_string ~file (source ^ "\n") with
+        | Ok _ -> []
+        | Error es ->
+            List.iter
+              (fun (e : Quill_doc.error) ->
+                contains ~sub:"$`…`$" e.message;
+                contains ~sub:{|\$|} e.message)
+              es;
+            List.map (fun (e : Quill_doc.error) -> loc_span e.loc) es
+      in
+      equal (list span) expected rejected;
+      match github with
+      | Bare_math ->
+          equal ~msg:"GitHub draws math between bare dollars" bool true
+            (rejected <> [])
+      | Same_math ->
+          equal ~msg:"GitHub draws math as quill does" (list span) [] rejected
+      | Shows_text | Unobserved -> ())
+
+let math_tests =
+  group "math"
+    [
+      bare_dollar_spans;
+      cases "reads the TeX of inline math" ~id:fst
+        [
+          ("$`x^2`$", Some "x^2");
+          ("$` x `$", Some "x");
+          ("$`  x  `$", Some " x ");
+          ("$` `$", Some " ");
+          ("$`` a`b ``$", Some "a`b");
+          ("$`a\nb`$", Some "a b");
+        ]
+        (fun (s, expected) ->
+          equal (list (option string)) [ expected ] (spans (s ^ "\n")));
+      cases "reads the label of a math fence" ~id:fst
+        [
+          ("```math\nx\n```", None);
+          ("```math {#eq-x}\nx\n```", Some "eq-x");
+          ("~~~ math {#Fig_1}\nx\n~~~", Some "Fig_1");
+        ]
+        (fun (s, expected) ->
+          equal (list (option string)) [ expected ] (labels (s ^ "\n")));
     ]
 
 (* Reading *)
@@ -1163,6 +1325,7 @@ let () =
          prose_tests;
          group "text" [ stored_text_cases ];
          errors_tests;
+         math_tests;
          reading;
          writing;
          staleness;

@@ -30,6 +30,7 @@
   --serif: "Quill Serif", Georgia, serif;
   --sans: "Quill Sans", system-ui, sans-serif;
   --mono: "Quill Mono", ui-monospace, Menlo, Consolas, monospace;
+  --math: "Quill Math", math;
   /* About 66 characters of running text a line. */
   --measure: 31rem;
   --main: 980px;
@@ -118,8 +119,8 @@ body {
   margin: 0 0 var(--block);
 }
 
-.quill > :is(.cell, pre, .table, figure, .pager, footer),
-.quill > article > :is(.cell, pre, .table, figure) {
+.quill > :is(.cell, pre, .table, figure, .equation, .pager, footer),
+.quill > article > :is(.cell, pre, .table, figure, .equation) {
   grid-column: wide;
 }
 
@@ -601,7 +602,7 @@ html.live {
   margin-bottom: 0;
 }
 
-:where(.live .quill > .prose) > :is(pre, .table, figure) {
+:where(.live .quill > .prose) > :is(pre, .table, figure, .equation) {
   grid-column: wide;
 }
 
@@ -1464,6 +1465,235 @@ html.live {
   font-size: 0.875rem;
 }
 
+/* Math. Engines lay out MathML Core with the font's MATH table; the rules
+   below add what an engine lacks, each in the engines that lack it. */
+
+/* A word in a formula, such as a function's name or a text, never breaks,
+   even where the formula is wider than its box. Math is set larger than the
+   text, so that the math font's x-height matches the text's. */
+.quill math {
+  font-family: var(--math);
+  font-size: 1.09em;
+  white-space: nowrap;
+}
+
+/* Inline math comes in pieces, one math element each, so that a line breaks
+   between them. A piece wider than its line scrolls sideways in its own box.
+   The math element lays out as one inline box, as an inline-block does, and
+   stays on the line's baseline. */
+.quill math:not([display="block"]) {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* A piece of inline math that may be wider than its line scrolls in a span,
+   which keeps the line's baseline. */
+.quill .scroll {
+  display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.quill .scroll > math {
+  max-width: none;
+  overflow: visible;
+}
+
+/* The whole of inline math cut into pieces, which only assistive technology
+   reads, in place of the pieces it hides. */
+.quill math.whole {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Inline math's last piece and the text that touches it after. */
+.quill .glue {
+  white-space: nowrap;
+}
+
+/* A displayed equation is centred on the measure, its number at the right
+   edge. One wider than the measure reaches across the wide column, as a table
+   does, and one wider than that scrolls sideways in its box. */
+.quill .eq-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
+  align-items: center;
+  width: fit-content;
+  min-width: min(100%, var(--measure));
+  max-width: 100%;
+}
+
+/* A formula's box shows a shade at each edge where more of it lies, and covers
+   that scroll with the formula hide each shade once that edge shows, as a
+   code box does. Each cover is solid across its shade's width, so that none
+   of a shade shows on a formula that fits. Each shade starts a pixel in: a
+   cover, drawn with what scrolls, snaps to the device's pixels apart from
+   the box, and would leave a shade's edge uncovered. The box scrolls only
+   across: a formula's boxes reach a few pixels past its ink, and a wheel
+   over it would scroll them instead of the page. The padding holds the ink
+   past the formula's boxes, and an accent that its nudge moves past the
+   formula's end. */
+.quill .eq-row > .formula {
+  grid-column: 2;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem;
+  background:
+    linear-gradient(to right, var(--bg) 50%, transparent) 0 0 / 2rem 100% no-repeat local,
+    linear-gradient(to left, var(--bg) 50%, transparent) 100% 0 / 2rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--shade), transparent) 1px 0 / calc(1rem - 1px) 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--shade), transparent) calc(100% - 1px) 0 / calc(1rem - 1px) 100% no-repeat scroll;
+}
+
+.quill .eq-number {
+  grid-column: 3;
+  justify-self: end;
+  padding-left: 1rem;
+}
+
+/* TeX puts a little space on each side of a fraction. */
+.quill math mfrac {
+  padding-inline: 0.12em;
+}
+
+/* STIX keeps its primes, sized and raised for a script, in ss04. */
+.quill math mo.prime {
+  font-feature-settings: "ss04";
+}
+
+/* A subscript after ℓ starts under its foot, 0.14em of the base's size before
+   its advance: 0.2em of the script's. */
+.quill math :is(msub, msubsup) > .tuck + * {
+  margin-inline-start: -0.2em;
+}
+
+/* \! is a negative thin space, which mspace cannot hold. */
+.quill math .back {
+  margin-left: -0.1667em;
+}
+
+/* An accent keeps its base's size, as an overscript would not, and over an
+   italic letter moves right with its slant: n1 to n3 by the letter's lean.
+   \vec's arrow is a full arrow, scaled to an accent. */
+.quill math mo:is(.accent, .vec) {
+  math-depth: 0;
+  --nudge: 0em;
+  --lower: 0em;
+  --scale: 1;
+}
+
+.quill math mo.n1 { --nudge: 0.07em; }
+.quill math mo.n2 { --nudge: 0.14em; }
+.quill math mo.n3 { --nudge: 0.21em; }
+.quill math mo.vec { --scale: 0.75; }
+
+/* WebKit: draws the low accents an x-height above their place. */
+@supports (-webkit-backdrop-filter: blur(1px)) {
+  .quill math mo.low {
+    --lower: 0.431em;
+  }
+
+  .quill math mo:is(.accent, .vec) {
+    transform: scale(var(--scale)) translate(var(--nudge), var(--lower));
+  }
+}
+
+/* Firefox applies italic correction itself, and only \vec needs a scale. */
+@supports (-moz-appearance: none) {
+  .quill math mo.vec {
+    transform: scale(0.75);
+  }
+}
+
+/* Chromium: no italic correction on accents, no wide hat or tilde, and no
+   menclose. It sizes a radical by its surd's widest form, 1.212em wide, and
+   leaves after a smaller surd the rest of that width: after the base glyph,
+   0.794em wide, and after the first larger form, 1.041em. The radical's
+   width drops that rest, so that it ends where its radicand does wherever it
+   sits: in a row, a fraction's part, a script's base or another radical. */
+@supports (not (-webkit-backdrop-filter: blur(1px))) and (not (-moz-appearance: none)) {
+  .quill math :is(msqrt, mroot).surd-0 { width: calc-size(auto, size - 0.418em); }
+  .quill math :is(msqrt, mroot).surd-1 { width: calc-size(auto, size - 0.171em); }
+
+  .quill math mo:is(.accent, .vec) {
+    transform: scale(var(--scale)) translate(var(--nudge), 0);
+  }
+
+  .quill math mo.hat-1 { transform: scale(1.9, 1); }
+  .quill math mo.hat-2 { transform: scale(3.9, 1); }
+  .quill math mo.hat-3 { transform: scale(5.8, 1); }
+  .quill math mo.hat-4 { transform: scale(7.8, 1); }
+  .quill math mo.tilde-2 { transform: scale(2, 1.1); }
+  .quill math mo.tilde-3 { transform: scale(3, 1.1); }
+  .quill math mo.tilde-4 { transform: scale(4, 1.1); }
+
+  .quill math menclose.over {
+    border-top: 0.065em solid;
+    padding-top: 0.1em;
+  }
+
+  .quill math menclose.under {
+    border-bottom: 0.065em solid;
+    padding-bottom: 0.1em;
+  }
+
+  .quill math mtable:is(.cases, .aligned) > mtr > mtd:nth-child(even) {
+    text-align: -webkit-left;
+  }
+
+  .quill math mtable.aligned > mtr > mtd:nth-child(odd) {
+    text-align: -webkit-right;
+  }
+}
+
+/* MathML Core has no columnalign. A matrix's columns are centred and
+   spaced; cases puts a value and its condition flush left; aligned pairs
+   columns, the first of each pair flush right against the second, and
+   leaves 2em between pairs. */
+.quill math mtable.matrix > mtr > mtd {
+  padding-left: 0.4em;
+  padding-right: 0.4em;
+}
+
+.quill math mtable.matrix > mtr > mtd:first-child {
+  padding-left: 0;
+}
+
+.quill math mtable.matrix > mtr > mtd:last-child {
+  padding-right: 0;
+}
+
+.quill math mtable.cases > mtr > mtd {
+  padding-left: 0;
+  padding-right: 0;
+  text-align: left;
+}
+
+.quill math mtable.cases > mtr > mtd + mtd {
+  padding-left: 1em;
+}
+
+.quill math mtable.aligned > mtr > mtd {
+  padding: 0.7ex 0;
+}
+
+.quill math mtable.aligned > mtr > mtd:nth-child(odd) {
+  text-align: right;
+}
+
+.quill math mtable.aligned > mtr > mtd:nth-child(even) {
+  text-align: left;
+}
+
+.quill math mtable.aligned > mtr > mtd:nth-child(odd):not(:first-child) {
+  padding-left: 2em;
+}
+
 /* Print: the same page on white, with notes after their paragraph, code
    wrapped, a long output's first lines in its place, and no code, figure or
    alert split across pages. */
@@ -1486,7 +1716,7 @@ html.live {
     overflow-wrap: anywhere;
   }
 
-  .quill :is(pre, figure, .alert) {
+  .quill :is(pre, figure, .alert, .equation) {
     break-inside: avoid;
   }
 

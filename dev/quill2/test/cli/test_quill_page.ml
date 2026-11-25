@@ -714,8 +714,8 @@ let text_edits =
           "```ocaml {.run}" "\n\n```ocaml {.run}\nlet w = 1\n```" );
       ( "Math in text is refused, and the text kept",
         refused
-          "Math is not rendered yet; put it in backquotes for now (line 1 of \
-           this text)"
+          "GitHub reads $…$ apart from quill: write math as $`…`$, and a \
+           dollar as \\$ (line 1 of this text)"
           "End. $x$" " $x$" );
       ( "+ Text puts the caret on a new first paragraph of the text below",
         fun p ->
@@ -1358,6 +1358,144 @@ let page_width b =
   | Jsont.Number (w, _) -> int_of_float w
   | v -> failf "the page's width is %s" (Devtools.show v)
 
+(* A fraction, a radical, and a fraction between parentheses that grow, beside
+   one between parentheses that do not. *)
+let formulas =
+  "# Math\n\n\
+   A fraction, $`\\frac{a}{b}`$, and a radical, $`\\sqrt{x^2}`$.\n\n\
+   ```math\n\
+   \\left( \\frac{a}{b} \\right) = ( \\frac{a}{b} )\n\
+   ```\n"
+
+let long_sum = String.concat " + " (List.init 30 (fun k -> strf "a_{%d}" k))
+
+(* A short formula; a long one, which breaks; and a fraction as wide, which
+   cannot. *)
+let long_inline =
+  "# Long\n\nA lede.\n\nA short $`x^2`$ formula.\n\nA long one, $`" ^ long_sum
+  ^ "`$, in a sentence.\n\nA fraction, $`\\frac{" ^ long_sum
+  ^ "}{2}`$, in a sentence.\n"
+
+(* Formulas to measure, each in its own paragraph after the lede: a cut one, a
+   sum with scripts, a line with and without math, radicals, ℓ; then a narrow
+   and a wide displayed equation. *)
+let math_layout =
+  "# Layout\n\n\
+   A lede.\n\n\
+   Cut $`a = b + c - \\frac{1}{n}`$ here.\n\n\
+   Sum $`\\sum_{i=1}^n x_{t+1}`$ and $`i = 1`$.\n\n\
+   A word $`\\theta`$ here.\n\n\
+   A word here.\n\n\
+   Roots $`\\sqrt{2\\pi}\\sigma`$, $`\\sqrt{\\frac12}y`$, $`\\sqrt[3]{x}y`$, \
+   $`\\sqrt{\\sqrt{x}}y`$, $`\\sqrt{x}`$.\n\n\
+   Loss $`\\partial\\ell_i`$.\n\n\
+   ```math\n\
+   x = 1\n\
+   ```\n\n\
+   ```math\n\
+   \\sum_{i=1}^n i^2 = \\frac{n(n+1)(2n+1)}{6} \\qquad \\int_0^\\infty \
+   e^{-x^2}dx = \\frac{\\sqrt\\pi}{2} \\qquad \\prod_{k=1}^K p_k \\quad \
+   \\bigcup_{i\\in I} A_i\n\
+   ```\n"
+
+(* Two formulas at 390 px, whose formula box holds 350 px: the first, 333 px
+   wide, fits; the second, 368 px wide, does not. *)
+let shades =
+  let formula quads =
+    "```math\nx"
+    ^ String.concat "" (List.init quads (fun _ -> "\\quad"))
+    ^ " x\n```\n"
+  in
+  "# Shades\n\nA lede.\n\n" ^ formula 18 ^ "\n" ^ formula 20
+
+(* Displayed equations of many kinds, each narrower than the column at 1280 px,
+   after a paragraph that holds attention's fraction inline. *)
+let equations =
+  let fence tex = "```math\n" ^ tex ^ "\n```\n\n" in
+  "# Equations\n\nAttention, $`\\frac{QK^\\top}{\\sqrt{d_k}}`$, inline.\n\n"
+  ^ String.concat ""
+      (List.map fence
+         [
+           {|\forall\epsilon>0,\ \exists\delta>0: |x-y|<\delta \implies |f(x)-f(y)|<\epsilon|};
+           {|A\subseteq B,\ x\in A\cap B,\ a\le b\ne c\approx d,\ f:X\to Y,\ x\mapsto x^2|};
+           {|\left( x \right) \quad \left( \frac{a}{b} \right)|};
+           {|\sqrt[3]{22} \quad \sqrt[n]{x^2+y^2}|};
+           {|\sqrt{f_c} \quad \sqrt{x} \quad \sqrt{b^2-4ac}|};
+           {|\sqrt{\frac{\sum (x_i-\bar x)^2}{\int_0^1 \frac{f(t)}{1+t^2}\,dt}}|};
+           {|\hat{a} \quad \hat{A} \quad \hat{\imath} \quad \widehat{ABC}|};
+           {|f'(x) + f''(x) + g'''(t)|};
+           {|x_{i,j}^{(k)} \quad e^{-\frac{x^2}{2\sigma^2}} \quad a^{b^c} \quad W_{ij}^\top|};
+           {|\frac{\partial\mathcal{L}}{\partial\theta} = \frac{1}{n}\sum_{i=1}^n \frac{\partial \ell_i}{\partial\theta}|};
+           {|\sum_{i=1}^n i^2 = \frac{n(n+1)(2n+1)}{6} \qquad \int_0^\infty e^{-x^2}dx = \frac{\sqrt\pi}{2} \qquad \prod_{k=1}^K p_k|};
+           {|\left\{\frac ab\right\} \left[\frac12\right] \left|\frac xy\right| \left\langle\frac uv\right\rangle \left\lfloor\frac n2\right\rfloor \left(\sum_{k=0}^\infty \frac{x^k}{k!}\right)|};
+           {|\mathbf y = \mathbf W\mathbf x + \mathbf b,\ \mathbb E[X],\ \mathcal N(\mu,\sigma^2)|};
+           {|\hat x\ \bar x\ \tilde x\ \vec v\ \dot x\ \ddot x\ \check x\ \breve x\ \widetilde{abc}\ \overline{AB}\ \hat\theta\ \bar X|};
+           {|\begin{pmatrix}a&b\\c&d\end{pmatrix} \begin{vmatrix}\frac12&x\\y&\frac34\end{vmatrix} \begin{Bmatrix}a\\b\\c\end{Bmatrix}|};
+           {||x| = \begin{cases} x & \text{if } x\ge0, \\ -x & \text{otherwise.}\end{cases}|};
+           {|\begin{aligned}(x+1)^2 &= (x+1)(x+1) \\ &= x^2+2x+1\end{aligned}|};
+           {|\mathrm{softmax}\left(\frac{QK^\top}{\sqrt{d_k}}\right)V|};
+         ])
+
+(* [measure b] names, on [b]'s page, the boxes of the formulas' parts. *)
+let measure b =
+  ignore
+    (eval_in b
+       "window.box = (s, i = 0) => document.querySelectorAll('main ' + \
+        s)[i].getBoundingClientRect(); true")
+
+(* [math_font b] waits for quill's math font on [b]'s page. *)
+let math_font b =
+  settled b
+    "[...document.fonts].some(f => f.family.includes('Quill Math') && f.status \
+     === 'loaded')"
+
+(* Lengths in CSS pixels, compared to a hundredth of one. *)
+let px_float = float 0.01
+
+let px b expr =
+  match eval_in b expr with
+  | Jsont.Number (n, _) -> n
+  | v -> failf "%s is %s" expr (Devtools.show v)
+
+(* [formula i] is the box of the page's [i]th displayed formula. *)
+let formula i =
+  strf "document.querySelectorAll('main .equation .formula')[%d]" i
+
+(* [picture b ~x ~y ~width ~height] is a picture of the region of [b]'s viewport
+   at [x], [y], in CSS pixels. *)
+let picture b ~x ~y ~width ~height =
+  let clip =
+    J.object'
+      [
+        J.mem (J.name "x") (J.number (x +. px b "scrollX"));
+        J.mem (J.name "y") (J.number (y +. px b "scrollY"));
+        J.mem (J.name "width") (J.number width);
+        J.mem (J.name "height") (J.number height);
+        J.mem (J.name "scale") (J.number 1.);
+      ]
+  in
+  match
+    Devtools.member "data"
+      (call_in b "Page.captureScreenshot"
+         [ ("format", J.string "png"); ("clip", clip) ])
+  with
+  | Jsont.String (s, _) -> s
+  | v -> failf "the picture is %s" (Devtools.show v)
+
+(* [strip b e] is a picture of the right 1rem of the element [e]. *)
+let strip b e =
+  let r side = px b (strf "%s.getBoundingClientRect().%s" e side) in
+  picture b ~x:(r "right" -. 16.) ~y:(r "top") ~width:16. ~height:(r "height")
+
+(* [shaded b e] is whether the element [e] shows a shade at its right edge:
+   whether its right edge changes when its background goes. *)
+let shaded b e =
+  let shown = strip b e in
+  ignore (eval_in b (e ^ ".style.background = 'none'; true"));
+  let bare = strip b e in
+  ignore (eval_in b (e ^ ".style.background = ''; true"));
+  shown <> bare
+
 let static_page =
   group "A static page"
     [
@@ -1433,6 +1571,387 @@ let static_page =
             press_in b "ArrowRight"
           done;
           settled b "document.activeElement.scrollLeft > 0");
+      test
+        "Inline math breaks between its pieces, and a piece wider than the \
+         column scrolls in its own box, a tab stop, on the line's baseline; \
+         assistive technology reads the whole formula" (fun () ->
+          let b = browser () in
+          let page = static long_inline in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:320 ~mobile:true page;
+          math_font b;
+          equal ~msg:"the page's width at 320 px" int 320 (page_width b);
+          let pieces =
+            "[...document.querySelectorAll('main \
+             p')[2].querySelectorAll('math:not(.whole)')]"
+          in
+          equal ~msg:"pieces hidden from assistive technology" bool true
+            (match
+               eval_in b
+                 (pieces
+                ^ ".every(m => m.getAttribute('aria-hidden') === 'true')")
+             with
+            | Jsont.Bool (v, _) -> v
+            | v -> failf "%s" (Devtools.show v));
+          equal ~msg:"the whole formula, read in their place" string
+            (match eval_in b (pieces ^ ".map(m => m.textContent).join('')") with
+            | Jsont.String (v, _) -> v
+            | v -> failf "%s" (Devtools.show v))
+            (match
+               eval_in b
+                 "[...document.querySelectorAll('main \
+                  p')[2].querySelectorAll('math.whole')].map(m => \
+                  m.getAttribute('aria-hidden') === null ? m.textContent : \
+                  '').join('|')"
+             with
+            | Jsont.String (v, _) -> v
+            | v -> failf "%s" (Devtools.show v));
+          greater ~msg:"lines of the long formula" int ~than:1
+            (int_of_float
+               (px b
+                  (pieces
+                 ^ ".reduce((s, m) => \
+                    s.add(Math.round(m.getBoundingClientRect().top)), new \
+                    Set()).size")));
+          at_most ~msg:"the long formula's right edge" px_float
+            ~than:
+              (px b
+                 "document.querySelectorAll('main \
+                  p')[2].getBoundingClientRect().right")
+            (px b
+               (pieces
+              ^ ".reduce((r, m) => Math.max(r, \
+                 m.getBoundingClientRect().right), 0)"));
+          let fraction =
+            "document.querySelectorAll('main p')[3].querySelector('.scroll')"
+          in
+          equal ~msg:"the fraction's tab stop" float_exact 0.
+            (px b (fraction ^ ".tabIndex"));
+          let low =
+            px b
+              (fraction ^ ".querySelector('mn').getBoundingClientRect().bottom")
+          in
+          greater ~msg:"the fraction scrolls" px_float
+            ~than:(px b (fraction ^ ".clientWidth"))
+            (px b (fraction ^ ".scrollWidth"));
+          at_most ~msg:"the fraction ends in the column" px_float
+            ~than:
+              (px b
+                 "document.querySelectorAll('main \
+                  p')[3].getBoundingClientRect().right")
+            (px b (fraction ^ ".getBoundingClientRect().right"));
+          (* A formula laid out as MathML lays it out, without a box, sits on
+             the baseline. *)
+          let short = "document.querySelectorAll('main p math')[0]" in
+          let boxed = px b (short ^ ".getBoundingClientRect().top") in
+          ignore
+            (eval_in b
+               (short
+              ^ ".style.cssText = 'display: math; overflow: visible; \
+                 max-width: none'; true"));
+          equal ~msg:"the short formula's top" (float 0.5)
+            (px b (short ^ ".getBoundingClientRect().top"))
+            boxed;
+          ignore (eval_in b (fraction ^ ".style.display = 'contents'; true"));
+          equal ~msg:"the fraction's baseline in its box" (float 0.5)
+            (px b
+               (fraction ^ ".querySelector('mn').getBoundingClientRect().bottom"))
+            low);
+      test
+        "Inline math set in pieces spaces and aligns as the whole formula, \
+         takes no space around a script's operators, and keeps the line's \
+         height" (fun () ->
+          let b = browser () in
+          let page = static math_layout in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          math_font b;
+          ignore
+            (eval_in b
+               "window.para = i => document.querySelectorAll('main p')[i]; \
+                window.cut = (() => { const ms = \
+                [...para(1).querySelectorAll('math:not(.whole)')]; const w = \
+                document.createElementNS('http://www.w3.org/1998/Math/MathML', \
+                'math'); for (const m of ms) for (const c of m.children) { \
+                const k = c.cloneNode(true); k.removeAttribute('form'); \
+                w.appendChild(k) } para(1).appendChild(w); const r = e => \
+                e.getBoundingClientRect(); return { pieces: ms.length, width: \
+                r(ms[ms.length - 1]).right - r(ms[0]).left, whole: r(w).width, \
+                bottom: r(ms[0].firstElementChild).bottom, whole_bottom: \
+                r(w.firstElementChild).bottom } })(); true");
+          equal ~msg:"pieces" float_exact 4. (px b "cut.pieces");
+          equal ~msg:"the pieces' width" (float 0.5) (px b "cut.whole")
+            (px b "cut.width");
+          equal ~msg:"the pieces' baseline" (float 0.5)
+            (px b "cut.whole_bottom") (px b "cut.bottom");
+          let gap a z =
+            px b
+              (strf
+                 "%s.getBoundingClientRect().left - \
+                  %s.getBoundingClientRect().right"
+                 z a)
+          in
+          let sub = "para(2).querySelector('msubsup > mrow')" in
+          equal ~msg:"around = in a script" (float 0.5) 0.
+            (gap (sub ^ ".children[0]") (sub ^ ".children[1]"));
+          let top = "para(2).querySelectorAll('math')[1]" in
+          greater ~msg:"around = in the line" px_float ~than:3.
+            (gap (top ^ ".children[0]") (top ^ ".children[1]"));
+          let size e =
+            px b (strf "parseFloat(getComputedStyle(%s).fontSize)" e)
+          in
+          equal ~msg:"math's size, of the text's" (float 0.001) 1.09
+            (size "para(3).querySelector('math')" /. size "para(3)");
+          equal ~msg:"a line's height with math" (float 0.5)
+            (px b "para(4).getBoundingClientRect().height")
+            (px b "para(3).getBoundingClientRect().height"));
+      test
+        "A radical ends where its radicand ends, and a subscript of ℓ starts \
+         under its foot" (fun () ->
+          let b = browser () in
+          let page = static math_layout in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          math_font b;
+          let roots =
+            "document.querySelectorAll('main p')[5].querySelectorAll('math')"
+          in
+          List.iter
+            (fun i ->
+              let m = strf "%s[%d]" roots i in
+              let radical = m ^ ".firstElementChild" in
+              (* The last atom under the radical, inside any radical it
+                 holds. *)
+              let radicand =
+                strf
+                  "(e => { while (e.tagName === 'msqrt' || e.tagName === \
+                   'mroot') e = e.tagName === 'mroot' ? e.firstElementChild : \
+                   e.lastElementChild; return e })(%s)"
+                  radical
+              in
+              equal
+                ~msg:(strf "after radical %d" i)
+                (float 0.5)
+                (px b (radicand ^ ".getBoundingClientRect().right"))
+                (px b
+                   (radical ^ ".nextElementSibling.getBoundingClientRect().left")))
+            [ 0; 1; 2; 3 ];
+          (* Inline math that ends with a radical ends where its radicand
+             does. *)
+          let last = strf "%s[4]" roots in
+          equal ~msg:"after the last radical" (float 0.5)
+            (px b
+               (last
+              ^ ".firstElementChild.lastElementChild.getBoundingClientRect().right"
+               ))
+            (px b
+               (strf
+                  "(m => { const r = document.createRange(); \
+                   r.setStartAfter(m); r.setEnd(m.nextSibling, 1); return \
+                   r.getBoundingClientRect().left })(%s)"
+                  last));
+          let ell =
+            "document.querySelectorAll('main p')[6].querySelector('msub')"
+          in
+          let em =
+            px b (strf "parseFloat(getComputedStyle(%s).fontSize)" ell)
+          in
+          at_most ~msg:"the subscript under ℓ's foot" px_float
+            ~than:
+              (px b (ell ^ ".children[0].getBoundingClientRect().right")
+              -. (0.1 *. em))
+            (px b (ell ^ ".children[1].getBoundingClientRect().left")));
+      test
+        "A displayed equation is centred on the measure, takes the wide column \
+         when wider, and scrolls with a shade, as a tab stop, when wider than \
+         that" (fun () ->
+          let b = browser () in
+          let page = static math_layout in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          math_font b;
+          let rect e side =
+            px b (strf "%s.getBoundingClientRect().%s" e side)
+          in
+          let centre e = (rect e "left" +. rect e "right") /. 2. in
+          equal ~msg:"the narrow one's centre" (float 1.)
+            (centre "document.querySelector('main p')")
+            (centre (formula 0 ^ ".firstElementChild"));
+          greater ~msg:"the wide one's right edge" px_float
+            ~than:(rect "document.querySelector('main p')" "right")
+            (rect (formula 1) "right");
+          at_most ~msg:"the wide one whole at 1280 px" px_float
+            ~than:(px b (formula 1 ^ ".clientWidth"))
+            (px b (formula 1 ^ ".scrollWidth"));
+          equal ~msg:"its shade at 1280 px" bool false (shaded b (formula 1));
+          open_static b ~width:390 ~mobile:true page;
+          math_font b;
+          equal ~msg:"the page's width at 390 px" int 390 (page_width b);
+          greater ~msg:"the wide one scrolls at 390 px" px_float
+            ~than:(px b (formula 1 ^ ".clientWidth"))
+            (px b (formula 1 ^ ".scrollWidth"));
+          equal ~msg:"its shade at 390 px" bool true (shaded b (formula 1));
+          equal ~msg:"tab stops" string "[-1,0]"
+            (match
+               eval_in b
+                 "JSON.stringify([...document.querySelectorAll('main .equation \
+                  .formula')].map(f => f.tabIndex))"
+             with
+            | Jsont.String (s, _) -> s
+            | v -> failf "the tab stops are %s" (Devtools.show v)));
+      test
+        "A formula just wider than its column shows a shade, and one just \
+         narrower none" (fun () ->
+          let b = browser () in
+          let page = static shades in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:390 ~mobile:true page;
+          math_font b;
+          let overflow i =
+            px b (formula i ^ ".scrollWidth")
+            -. px b (formula i ^ ".clientWidth")
+          in
+          equal ~msg:"the narrow one's overflow" (float 0.5) 0. (overflow 0);
+          greater ~msg:"the wide one's overflow" px_float ~than:0.5 (overflow 1);
+          less ~msg:"the wide one's overflow" px_float ~than:20. (overflow 1);
+          equal ~msg:"the narrow one's shade" bool false (shaded b (formula 0));
+          equal ~msg:"the wide one's shade" bool true (shaded b (formula 1)));
+      test "A fraction centres a radical under its bar, inline and displayed"
+        (fun () ->
+          let b = browser () in
+          let page = static equations in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          math_font b;
+          (* The bar spans the fraction's box less its even padding. The
+             radical's ink runs from the start of its box to the end of its
+             radicand. *)
+          List.iter
+            (fun (where, frac) ->
+              let bar =
+                px b
+                  (strf
+                     "(r => (r.left + r.right) / 2)(%s.getBoundingClientRect())"
+                     frac)
+              and radical =
+                px b
+                  (strf
+                     "(e => (e.getBoundingClientRect().left + \
+                      e.lastElementChild.getBoundingClientRect().right) / \
+                      2)(%s.lastElementChild)"
+                     frac)
+              in
+              equal
+                ~msg:(where ^ ", the radical's centre")
+                (float 0.5) bar radical)
+            [
+              ("inline", "document.querySelector('main p mfrac')");
+              ("displayed", formula 17 ^ ".querySelector('mfrac')");
+            ]);
+      test
+        "A displayed equation's box holds all of its ink, and a wheel over it \
+         scrolls the page" (fun () ->
+          let b = browser () in
+          let page = static equations in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          math_font b;
+          let count =
+            px b "document.querySelectorAll('main .equation .formula').length"
+          in
+          (* Each equation, and 1rem above and below it, pictured as its box
+             clips it and as it would be drawn without clipping. *)
+          for i = 0 to int_of_float count - 1 do
+            let f = formula i in
+            ignore
+              (eval_in b
+                 (strf
+                    "%s.scrollIntoView({block: 'center'}); %s.style.background \
+                     = 'none'; true"
+                    f f));
+            at_most
+              ~msg:(strf "equation %d's width" i)
+              px_float
+              ~than:(px b (f ^ ".clientWidth"))
+              (px b (f ^ ".scrollWidth"));
+            let r side = px b (strf "%s.getBoundingClientRect().%s" f side) in
+            let shot () =
+              picture b ~x:(r "left")
+                ~y:(r "top" -. 16.)
+                ~width:(r "width")
+                ~height:(r "height" +. 32.)
+            in
+            let clipped = shot () in
+            ignore (eval_in b (f ^ ".style.overflow = 'visible'; true"));
+            let drawn = shot () in
+            ignore
+              (eval_in b
+                 (strf "%s.style.overflow = ''; %s.style.background = ''; true"
+                    f f));
+            equal ~msg:(strf "equation %d's ink" i) bool true (clipped = drawn)
+          done;
+          (* The relations' boxes reach a few pixels past their ink. *)
+          let f = formula 1 in
+          ignore (eval_in b (f ^ ".scrollIntoView({block: 'center'}); true"));
+          let top = px b "scrollY" in
+          let centre axis =
+            px b
+              (strf "(r => r.%s + r.%s / 2)(%s.getBoundingClientRect())"
+                 (if axis = "x" then "left" else "top")
+                 (if axis = "x" then "width" else "height")
+                 f)
+          in
+          ignore
+            (call_in b "Input.dispatchMouseEvent"
+               [
+                 ("type", J.string "mouseWheel");
+                 ("x", J.number (centre "x"));
+                 ("y", J.number (centre "y"));
+                 ("deltaX", J.number 0.);
+                 ("deltaY", J.number 100.);
+               ]);
+          settled b (strf "scrollY !== %g || %s.scrollTop !== 0" top f);
+          equal ~msg:"the formula's scroll" px_float 0.
+            (px b (f ^ ".scrollTop"));
+          greater ~msg:"the page's scroll" px_float ~than:top (px b "scrollY"));
+      test
+        "Math lays out in quill's math font: a fraction stacked, a radical \
+         over its radicand, and parentheses that grow around a fraction"
+        (fun () ->
+          let b = browser () in
+          let page = static formulas in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          math_font b;
+          measure b;
+          let numerator = "box('mfrac > :first-child')"
+          and denominator = "box('mfrac > :last-child')" in
+          at_most ~msg:"the numerator above the denominator" px_float
+            ~than:(px b (denominator ^ ".top"))
+            (px b (numerator ^ ".bottom"));
+          let centre side = px b (strf "%s.left + %s.width / 2" side side) in
+          equal ~msg:"the numerator centred on the denominator" (float 0.5)
+            (centre denominator) (centre numerator);
+          let radical = "box('msqrt')"
+          and radicand = "box('msqrt > :first-child')" in
+          greater ~msg:"the surd before the radicand" px_float
+            ~than:(px b (radical ^ ".left") +. 5.)
+            (px b (radicand ^ ".left"));
+          less ~msg:"the bar above the radicand" px_float
+            ~than:(px b (radicand ^ ".top"))
+            (px b (radical ^ ".top"));
+          let grown = "box('.equation mo[fence]')"
+          and fraction = "box('.equation mfrac')"
+          and plain = "box('.equation mo[stretchy=\"false\"]')" in
+          at_most ~msg:"the grown ( reaches above the fraction" px_float
+            ~than:(px b (fraction ^ ".top") +. 1.)
+            (px b (grown ^ ".top"));
+          at_least ~msg:"the grown ( reaches below the fraction" px_float
+            ~than:(px b (fraction ^ ".bottom") -. 1.)
+            (px b (grown ^ ".bottom"));
+          greater ~msg:"the grown ( taller than a plain one" px_float
+            ~than:(1.5 *. px b (plain ^ ".height"))
+            (px b (grown ^ ".height")));
     ]
 
 let () =

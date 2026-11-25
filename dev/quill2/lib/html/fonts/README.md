@@ -1,5 +1,7 @@
 # Fonts
 
+## Text
+
 Subsets of IBM Plex, under the SIL Open Font License 1.1 (`OFL.txt`), for
 quill's pages: Serif SemiBold for headings, Sans Regular, Italic and
 SemiBold for text, and Mono Regular for code and outputs. Each holds Latin,
@@ -25,4 +27,29 @@ this directory:
 
 ```
 uv run --no-project --with fonttools==4.68.0 --with brotli==1.2.1 python -I subset.py PLEX .
+```
+
+## Math
+
+`math-400.woff2` is a subset of STIX Two Math, under the SIL Open Font
+License 1.1 (`OFL-math.txt`), holding the characters quill's formulas show,
+their size variants and the MATH table that lays them out. It keeps the
+`dtls`, `flac` and `ss04` features and drops the script-style alternates
+(`ssty`), which would double its size; pages ask `ss04` for primes. STIX
+Two reserves the font name "TM Math", so the subset is named Quill Math.
+
+The file is generated; never edit it. It comes from `STIXTwoMath-Regular.ttf`
+of release `v2.13b171` of <https://github.com/stipub/stixfonts>, SHA-256
+`49b22767985171bce579307b21d98f4d35012fa39e316acc4ffcab8644dfb69b`, which
+the script checks. The script makes the font from the characters the
+converter shows, which `dune build @dev/quill2/gen/runtest` prints, and
+writes them, stamped with a digest of the font, to
+`dev/quill2/gen/math_chars.txt`. The tests fail, naming the command, when the
+converter shows other characters or the font was not made from that list.
+Make it again with HarfBuzz 14.2.0's `hb-subset` on the `PATH`, from the
+repository's root:
+
+```
+uv run --no-project --with fonttools==4.68.0 --with brotli==1.2.1 \
+  python -I dev/quill2/gen/math_font.py STIXTwoMath-Regular.ttf
 ```

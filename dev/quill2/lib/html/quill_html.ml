@@ -33,7 +33,6 @@ let in_file_order es =
   List.stable_sort compare es
 
 let err_title = "a page starts with its title, a # heading"
-let err_math = "math is not rendered yet; put it in backquotes for now"
 
 (* Paths and destinations *)
 
@@ -152,7 +151,25 @@ let is_ordered l =
 let block_meta b =
   Block.meta ~ext:(function Quill_doc.Cell (_, m) -> m | _ -> Meta.none) b
 
+(* [math_text m] is the text of the math span [m]: the TeX of [$`…`$], and the
+   source of a span between bare dollars, which a page reads as text. *)
+let math_text m =
+  match Quill_doc.inline_math m with
+  | Some tex -> tex
+  | None ->
+      let dollars = if Inline.Math_span.display m then "$$" else "$" in
+      dollars ^ Inline.Math_span.tex m ^ dollars
+
+(* [plain i] is the text of [i]: math reads as its TeX. *)
 let plain i =
+  let inline _ = function
+    | Inline.Ext_math_span (m, meta) ->
+        Mapper.ret (Inline.Text (math_text m, meta))
+    | _ -> Mapper.default
+  in
+  let i =
+    Option.value ~default:i (Mapper.map_inline (Mapper.make ~inline ()) i)
+  in
   let lines = Inline.to_plain_text ~break_on_soft:false i in
   String.concat " " (List.map (String.concat "") lines)
 
@@ -202,17 +219,6 @@ let fold_doc ~block ~inline acc t =
     (Folder.make ~block_ext_default ~block ~inline ())
     acc (Quill_doc.doc t)
 
-let math_errors t =
-  let block acc = function
-    | Block.Ext_math_block (_, meta) -> Some (error meta err_math :: acc)
-    | _ -> None
-  in
-  let inline acc = function
-    | Inline.Ext_math_span (_, meta) -> Some (error meta err_math :: acc)
-    | _ -> None
-  in
-  List.rev (fold_doc ~block ~inline [] t)
-
 (* Authored figures *)
 
 let title_text lines =
@@ -239,14 +245,16 @@ let first_byte meta = Textloc.first_byte (Meta.textloc meta)
    paragraph's first byte. *)
 type figure_key = Of_cell of int | Of_image of int
 
-(* [anchors] are the headings' anchors and the cells' ids; [sections] number
-   anchors, as [3.2], in a numbered chapter, and [figures] are the captioned
-   figures with their numbers, as [3.4] in a numbered chapter and [4] on a page
+(* [anchors] are the headings' anchors, the cells' ids and the equations'
+   labels; [sections] number anchors, as [3.2], in a numbered chapter; and
+   [figures] are the captioned figures and [equations] the labels of equations,
+   with their numbers, as [3.4] in a numbered chapter and [4] on a page
    alone. *)
 type outline = {
   anchors : string list;
   sections : (string * string) list;
   figures : (figure_key * string option) list;
+  equations : (string * string option) list;
 }
 
 (* How a page numbers its sections and figures: alone, as a numbered chapter of
@@ -293,7 +301,20 @@ let number_sections n headings =
   in
   List.filter_map number headings
 
-let number_figures numbering keys =
+(* [labels t] is the labels of [t]'s displayed equations, in file order. *)
+let labels t =
+  let block acc = function
+    | Block.Ext_math_block (cb, _) ->
+        Some
+          (Option.fold ~none:acc
+             ~some:(fun l -> l :: acc)
+             (Quill_doc.math_label cb))
+    | _ -> None
+  in
+  List.rev (fold_doc ~block ~inline:(fun _ _ -> None) [] t)
+
+(* [numbered numbering keys] is [keys] with their numbers, in order. *)
+let numbered numbering keys =
   let number k key =
     match numbering with
     | Alone -> (key, Some (string_of_int (k + 1)))
@@ -305,15 +326,17 @@ let number_figures numbering keys =
 let outline numbering t (h : head) =
   let headings = headings t and cells = Quill_doc.cells t in
   let ids = List.filter_map (fun (c : Quill_doc.cell) -> c.id) cells in
+  let labels = labels t in
   let sections =
     match numbering with
     | Chapter n -> number_sections n headings
     | Alone | Unnumbered -> []
   in
   {
-    anchors = List.map snd headings @ ids;
+    anchors = List.map snd headings @ ids @ labels;
     sections;
-    figures = number_figures numbering (figure_keys t h.rest);
+    figures = numbered numbering (figure_keys t h.rest);
+    equations = numbered numbering labels;
   }
 
 (* Books *)
@@ -562,11 +585,13 @@ type heading = { level : int; anchor : string; html : string }
 
 type page = {
   title : string;
+  title_html : string;
   anchor : string;
   number : string option;
   lede : string option;
   description : string;
   body : string;
+  math : bool;
   cells : string list;
   prose : string list;
   contents : heading list;
@@ -608,6 +633,7 @@ type state = {
   mutable notes : (string * int) list;
   mutable pending : (int * Block.Footnote.t) list;
   mutable contents : heading list;
+  mutable math : bool; (* Whether the page shows math so far. *)
   mutable errors : error list;
 }
 
@@ -696,8 +722,11 @@ let img_html (r : resolved) ~alt ~title =
   in
   strf "<img src=\"%s\" alt=\"%s\"%s%s>" (escape r.url) (escape alt) title width
 
-let err_ref = "a § link names a numbered chapter, section or figure"
-let err_ref_page = "outside a book, a § link names a captioned figure's cell"
+let err_ref = "a § link names a numbered chapter, section, figure or equation"
+
+let err_ref_page =
+  "outside a book, a § link names a captioned figure's cell or a labelled \
+   equation"
 
 let figure_number (e : entry) id =
   let rec index i = function
@@ -736,10 +765,14 @@ let reference st d =
   | Some (e, None) -> chapter e
   | Some (e, Some f) when f = e.title_anchor -> chapter e
   | Some (e, Some f) -> (
-      match (List.assoc_opt f e.outline.sections, figure_number e f) with
-      | Some n, _ -> Ok ("§" ^ n)
-      | None, Some n -> Ok ("Figure " ^ n)
-      | None, None -> Error err)
+      let equation = Option.join (List.assoc_opt f e.outline.equations) in
+      match
+        (List.assoc_opt f e.outline.sections, figure_number e f, equation)
+      with
+      | Some n, _, _ -> Ok ("§" ^ n)
+      | None, Some n, _ -> Ok ("Figure " ^ n)
+      | None, None, Some n -> Ok ("Equation " ^ n)
+      | None, None, None -> Error err)
 
 let is_reference l = plain (Inline.Link.text l) = "§"
 
@@ -784,6 +817,222 @@ let image st c l ld meta =
   let alt = plain (Inline.Link.text l) in
   C.string c (img_html (located st Image d dmeta) ~alt ~title:(title_attr ld))
 
+(* Frames *)
+
+(* quill.css keeps a framed image at least [floor_share] of its natural width.
+   The narrowest column a page supports is a 320 px screen less its 16 px
+   gutters. *)
+let floor_share = 0.75
+let narrowest_column = 288.
+
+(* Math *)
+
+(* [math_loc lines ~offset ~at e] is where the error [e] of a formula is, when
+   its TeX starts at byte [offset] of its [lines] joined by one byte each: the
+   line and columns [e] names, or else [at]. *)
+let math_loc lines ~offset ~at (e : Quill_math.error) =
+  let first = e.first + offset and last = e.last + offset in
+  let rec find start = function
+    | [] -> None
+    | [ line ] -> Some (start, line)
+    | ((text, _) as line) :: rest ->
+        let next = start + String.length text + 1 in
+        if first < next then Some (start, line) else find next rest
+  in
+  match find 0 lines with
+  | Some (start, (text, meta)) when not (Meta.is_none meta) ->
+      let l = Quill_doc.loc_of_meta meta in
+      let col = first - start in
+      let col_last = max col (min (last - start) (String.length text)) in
+      {
+        l with
+        first = l.first + col;
+        last_line = l.first_line;
+        last = l.first + col_last;
+      }
+  | _ -> Quill_doc.loc_of_meta at
+
+let convert ~display tex lines ~offset ~at =
+  match Quill_math.to_mathml ~display tex with
+  | Ok f -> Ok f
+  | Error e ->
+      let loc = math_loc lines ~offset ~at e in
+      Error ({ loc; message = e.message } : error)
+
+(* [inline_formula m meta] is the MathML of the math span [m], or its error;
+   [None] for a spelling {!Quill_doc.of_string} rejects. *)
+let inline_formula m meta =
+  let lines = List.map snd (Inline.Math_span.tex_layout m) in
+  let raw = Inline.Math_span.tex m in
+  let convert tex =
+    let offset = (String.length raw - String.length tex) / 2 in
+    convert ~display:false tex lines ~offset ~at:meta
+  in
+  Option.map convert (Quill_doc.inline_math m)
+
+let display_formula cb meta =
+  let lines = Block.Code_block.code cb in
+  let tex = String.concat "\n" (List.map fst lines) in
+  convert ~display:true tex lines ~offset:0 ~at:meta
+
+(* [formula_errors t] is the errors of [t]'s formulas, in file order, for a page
+   that does not render. *)
+let formula_errors t =
+  let add acc = function Ok _ -> acc | Error e -> e :: acc in
+  let block acc = function
+    | Block.Ext_math_block (cb, meta) ->
+        Some (add acc (display_formula cb meta))
+    | _ -> None
+  in
+  let inline acc = function
+    | Inline.Ext_math_span (m, meta) ->
+        Some (Option.fold ~none:acc ~some:(add acc) (inline_formula m meta))
+    | _ -> None
+  in
+  List.rev (fold_doc ~block ~inline [] t)
+
+(* A heading's text renders twice, in the page and in its outline, and reports
+   once. *)
+let report_once st e =
+  if not (List.mem e st.errors) then st.errors <- e :: st.errors
+
+(* quill.css sets math at [math_scale] of the text's size, and pads a displayed
+   formula's box by [frame_padding] rem in all. A rem is about [rem_px] pixels,
+   and an equation's number takes about [number_rem] and [digit_rem] per
+   character. *)
+let math_scale = 1.09
+let frame_padding = 0.5
+let rem_px = 16.
+let number_rem = 1.
+let digit_rem = 0.6
+
+(* The share of the narrowest column above which an equation's estimated width
+   makes it a tab stop. The estimate is within about 15% of the width, and a
+   needless tab stop costs less than a missing one. *)
+let tab_share = 0.85
+
+(* [may_scroll f] is whether the formula [f] may be wider than the narrowest
+   column, by its estimated width. *)
+let may_scroll (f : Quill_math.formula) =
+  math_scale *. f.width *. rem_px >= tab_share *. narrowest_column
+
+(* [with_attrs attrs mathml] is the [<math>] element [mathml] with the
+   attributes [attrs] added. *)
+let with_attrs attrs mathml =
+  "<math" ^ attrs ^ String.sub mathml 5 (String.length mathml - 5)
+
+(* [inline_parts st f] is the elements that show the inline formula [f]. A
+   formula cut into pieces shows them hidden from assistive technology, after
+   its whole, which only assistive technology reads. A piece that may scroll
+   scrolls in a span that is a tab stop, named by the whole formula. *)
+let inline_parts st (f : Quill_math.formula) =
+  let scroll attrs m =
+    strf "<span class=\"scroll\" tabindex=\"0\"%s>%s</span>" attrs m
+  in
+  match f.pieces with
+  | [] -> [ (if may_scroll f then scroll "" f.mathml else f.mathml) ]
+  | pieces ->
+      let whole_id =
+        id st ("math-" ^ String.sub (Digest.to_hex (Digest.string f.mathml)) 0 8)
+      in
+      let piece (p : Quill_math.formula) =
+        let m = with_attrs " aria-hidden=\"true\"" p.mathml in
+        if may_scroll p then
+          scroll
+            (strf " role=\"group\" aria-labelledby=\"%s\"" (escape whole_id))
+            m
+        else m
+      in
+      with_attrs (strf " class=\"whole\" id=\"%s\"" (escape whole_id)) f.mathml
+      :: List.map piece pieces
+
+(* [inline_math st c m meta ~after] renders the math span [m], then the text
+   [after] that touches it. A browser may break a line between a math element
+   and the text after it, even before a word joiner, so the formula's last
+   element and [after] are glued in a span. *)
+let inline_math st c m meta ~after =
+  match inline_formula m meta with
+  | None -> C.string c (escape (math_text m ^ after))
+  | Some (Error e) ->
+      report_once st e;
+      C.string c (escape after)
+  | Some (Ok f) -> (
+      st.math <- true;
+      match List.rev (inline_parts st f) with
+      | [] -> ()
+      | last :: rest ->
+          List.iter (C.string c) (List.rev rest);
+          if after = "" then C.string c last
+          else (
+            C.string c "<span class=\"glue\">";
+            C.string c last;
+            C.string c (escape after);
+            C.string c "</span>"))
+
+(* [glued st c is] renders the inlines [is], each math span with the text that
+   touches it after, up to a space. *)
+let rec glued st c = function
+  | [] -> ()
+  | Inline.Ext_math_span (m, meta) :: Inline.Text (s, tmeta) :: rest ->
+      let k =
+        Option.value ~default:(String.length s) (String.index_opt s ' ')
+      in
+      inline_math st c m meta ~after:(String.sub s 0 k);
+      if k < String.length s then
+        C.inline c (Inline.Text (String.sub s k (String.length s - k), tmeta));
+      glued st c rest
+  | Inline.Ext_math_span (m, meta) :: rest ->
+      inline_math st c m meta ~after:"";
+      glued st c rest
+  | i :: rest ->
+      C.inline c i;
+      glued st c rest
+
+(* A displayed equation with a label has the label's anchor, and its number
+   after it, where its page numbers it. Its formula is in a box that scrolls
+   sideways, a tab stop where its estimated width, with its number's, may not
+   fit the narrowest column. *)
+let display_math st c cb meta =
+  match display_formula cb meta with
+  | Error e -> report_once st e
+  | Ok f ->
+      st.math <- true;
+      let label = Quill_doc.math_label cb in
+      let id_attr =
+        Option.fold ~none:""
+          ~some:(fun l -> strf " id=\"%s\"" (escape (id st l)))
+          label
+      in
+      let number =
+        match
+          Option.bind label (fun l -> List.assoc_opt l st.outline.equations)
+        with
+        | Some (Some n) -> Some (strf "(%s)" n)
+        | _ -> None
+      in
+      let width =
+        (math_scale *. f.width) +. frame_padding
+        +. Option.fold ~none:0.
+             ~some:(fun n ->
+               number_rem +. (digit_rem *. float (String.length n)))
+             number
+      in
+      let tab =
+        if width *. rem_px >= tab_share *. narrowest_column then
+          " tabindex=\"0\""
+        else ""
+      in
+      let number =
+        Option.fold ~none:""
+          ~some:(fun n -> strf "<span class=\"eq-number\">%s</span>" (escape n))
+          number
+      in
+      C.string c
+        (strf
+           "<div class=\"equation\"%s><div class=\"eq-row\"><div \
+            class=\"formula\"%s>%s</div>%s</div></div>\n"
+           id_attr tab f.mathml number)
+
 (* A footnote is numbered when first cited, and shown after the top-level block
    that cites it. *)
 let note_ref st c l fn =
@@ -823,6 +1072,14 @@ let inline st c = function
           true
       | _ -> false)
   | Inline.Raw_html _ -> true
+  | Inline.Ext_math_span (m, meta) ->
+      inline_math st c m meta ~after:"";
+      true
+  | Inline.Inlines (is, _)
+    when List.exists (function Inline.Ext_math_span _ -> true | _ -> false) is
+    ->
+      glued st c is;
+      true
   | _ -> false
 
 (* Blocks *)
@@ -848,6 +1105,7 @@ let unlinked st defs i =
     | Inline.Image (l, meta) -> text (plain (Inline.Link.text l)) meta
     | Inline.Autolink (a, meta) -> text (fst (Inline.Autolink.link a)) meta
     | Inline.Raw_html _ -> Mapper.delete
+    | Inline.Ext_math_span (m, meta) -> text (math_text m) meta
     | _ -> Mapper.default
   in
   Mapper.map_inline (Mapper.make ~inline ()) i
@@ -904,12 +1162,6 @@ let figure_img st (cell : Quill_doc.cell) f =
     { kind = Image; path = Quill_doc.figure_path st.doc f; fragment = None }
   in
   (resolve st dest ~report:(report_at st cell.loc), f.Quill_doc.alt)
-
-(* quill.css keeps a framed image at least [floor_share] of its natural width.
-   The narrowest column a page supports is a 320 px screen less its 16 px
-   gutters. *)
-let floor_share = 0.75
-let narrowest_column = 288.
 
 (* [frame_html imgs] is the images [imgs], each where it is with its alternative
    text, in a frame whose [--floor] is the widest of their floors, which the
@@ -1390,6 +1642,9 @@ let block st c = function
   | Block.Code_block (cb, _) ->
       code_block c cb;
       true
+  | Block.Ext_math_block (cb, meta) ->
+      display_math st c cb meta;
+      true
   | Block.Html_block _ -> true
   | Block.Ext_table _ as b ->
       C.string c "<div class=\"table\" tabindex=\"0\">\n";
@@ -1475,7 +1730,7 @@ let neighbours st meta =
   | _ -> (None, None)
 
 (* [header_html ?level ~number ~anchor ~title ~lede] is a page's header: its
-   chapter's number, its title, a heading of [level], and its lede. *)
+   chapter's number, its title, HTML in a heading of [level], and its lede. *)
 let header_html ?(level = 1) ~number ~anchor ~title ~lede () =
   let eyebrow =
     Option.fold ~none:""
@@ -1486,7 +1741,7 @@ let header_html ?(level = 1) ~number ~anchor ~title ~lede () =
     Option.fold ~none:"" ~some:(strf "<p class=\"lede\">%s</p>\n") lede
   in
   strf "<header>\n%s<h%d id=\"%s\">%s</h%d>\n%s</header>\n" eyebrow level
-    (escape anchor) (escape title) level lede
+    (escape anchor) title level lede
 
 let rec split_while p = function
   | x :: rest when p x ->
@@ -1563,13 +1818,14 @@ let state ?book ?article ?(marks = []) ?(inputs = []) ?(times = [])
     notes = [];
     pending = [];
     contents = [];
+    math = false;
     errors = [];
   }
 
 (* The lede and the body are rendered in one pass over [t], so that they number
    footnotes and cells as one page. *)
 let render_page st t (h : head) =
-  let parts = ref (None, "") in
+  let parts = ref ("", None, "") in
   let texts = Array.of_list (Quill_doc.prose t) in
   let number = Option.map string_of_int st.self.chapter in
   let doc c _ =
@@ -1579,6 +1835,8 @@ let render_page st t (h : head) =
       Buffer.clear b;
       s
     in
+    C.inline c (Block.Heading.inline h.heading);
+    let title = take () in
     let lede =
       Option.map
         (fun p ->
@@ -1592,7 +1850,7 @@ let render_page st t (h : head) =
     if st.actions then begin
       let notes = take () in
       C.string c
-        (header_html ~number ~anchor:(anchor h.heading) ~title:h.title ~lede ());
+        (header_html ~number ~anchor:(anchor h.heading) ~title ~lede ());
       C.string c notes
     end;
     let body = Buffer.create 4096 in
@@ -1623,16 +1881,16 @@ let render_page st t (h : head) =
       h.rest;
     if st.actions then begin
       wrap ();
-      parts := (lede, Buffer.contents body)
+      parts := (title, lede, Buffer.contents body)
     end
-    else parts := (lede, take ());
+    else parts := (title, lede, take ());
     true
   in
   let r = Cmarkit_renderer.make ~inline:(inline st) ~block:(block st) ~doc () in
   Cmarkit_renderer.buffer_add_doc
     (Cmarkit_renderer.compose base r)
     (Buffer.create 4096) (Quill_doc.doc t);
-  let lede, body = !parts in
+  let title_html, lede, body = !parts in
   let body =
     if st.actions && st.cell = 0 then body ^ add_html ~label:"Add a cell" ()
     else body
@@ -1661,11 +1919,13 @@ let render_page st t (h : head) =
   in
   {
     title = h.title;
+    title_html;
     anchor = anchor h.heading;
     number;
     lede;
     description;
     body;
+    math = st.math;
     cells = List.rev st.cells;
     prose = List.rev st.prose;
     contents;
@@ -1674,16 +1934,14 @@ let render_page st t (h : head) =
     next;
   }
 
-(* [page_errors st t page] is [page], or the errors met rendering it. *)
-let page_errors st t page =
-  match in_file_order (math_errors t @ List.rev st.errors) with
-  | [] -> Ok page
-  | es -> Error es
+(* [page_errors st page] is [page], or the errors met rendering it. *)
+let page_errors st page =
+  match in_file_order (List.rev st.errors) with [] -> Ok page | es -> Error es
 
 let render ?book ?marks ?inputs ?times ?errors ?actions ~link t =
   let self = Option.map (fun b -> page_of b t) book in
   match head t with
-  | Error e -> Error (in_file_order (e :: math_errors t))
+  | Error e -> Error (in_file_order (e :: formula_errors t))
   | Ok h ->
       let path = normalize (Quill_doc.file t) in
       let self =
@@ -1693,7 +1951,7 @@ let render ?book ?marks ?inputs ?times ?errors ?actions ~link t =
         state ?book ?marks ?inputs ?times ?errors ?actions ~link ~self t
       in
       let page = render_page st t h in
-      page_errors st t page
+      page_errors st page
 
 (* [unique ~taken anchors] is [anchors], each repeat of an anchor or of one of
    [taken] given the next free suffix [-n]. *)
@@ -1728,12 +1986,12 @@ let render_book ~link b =
     | Ok h -> (
         let st = state ~book:b ~article ~link ~self:e e.doc in
         let page = render_page st e.doc h in
-        match page_errors st e.doc page with
+        match page_errors st page with
         | Error es -> Error es
         | Ok p ->
             let header =
               header_html ~level:2 ~number:p.number ~anchor:(id st p.anchor)
-                ~title:p.title ~lede:p.lede ()
+                ~title:p.title_html ~lede:p.lede ()
             in
             let sections =
               List.filter (fun (h : heading) -> h.level = 2) p.contents
@@ -1741,7 +1999,7 @@ let render_book ~link b =
             Ok
               ( strf "<article id=\"%s\">\n%s%s</article>\n" (escape article.id)
                   header p.body,
-                (p.cells, (e.path, outline_html ~id:(id st) sections)) ))
+                (p, (e.path, outline_html ~id:(id st) sections)) ))
   in
   let index = render ~book:b ~link b.index.doc in
   let chapters = List.map chapter b.chapters in
@@ -1772,11 +2030,13 @@ let render_book ~link b =
            </nav>\n"
           (toc_items ~index:false b ~href ~current:None ~outline:(fun _ -> ""))
       in
+      let chapters = List.map (fun (_, (p, _)) -> p) parts in
       Ok
         {
           index with
           body = printed ^ String.concat "" (List.map fst parts);
-          cells = List.concat_map (fun (_, (cells, _)) -> cells) parts;
+          math = index.math || List.exists (fun (p : page) -> p.math) chapters;
+          cells = List.concat_map (fun (p : page) -> p.cells) chapters;
           contents = [];
           toc = Some (toc_html b ~href ~current:None ~outline);
           previous = None;
@@ -1794,7 +2054,7 @@ let csp =
 
 let script_csp = csp ^ "; script-src 'self'; connect-src 'self'"
 
-let faces =
+let text_faces =
   [
     ("Quill Serif", 600, "normal", "fonts/serif-600.woff2");
     ("Quill Sans", 400, "normal", "fonts/sans-400.woff2");
@@ -1802,6 +2062,10 @@ let faces =
     ("Quill Sans", 600, "normal", "fonts/sans-600.woff2");
     ("Quill Mono", 400, "normal", "fonts/mono-400.woff2");
   ]
+
+(* The math face is the largest; a page embeds it only when it shows math. *)
+let math_face = ("Quill Math", 400, "normal", "fonts/math-400.woff2")
+let faces = text_faces @ [ math_face ]
 
 let base64 s =
   let alphabet =
@@ -1826,7 +2090,7 @@ let base64 s =
   loop 0;
   Buffer.contents b
 
-let font_faces url =
+let font_faces url faces =
   let face (family, weight, style, file) =
     strf
       "@font-face {\n\
@@ -1841,11 +2105,11 @@ let font_faces url =
   String.concat "" (List.map face faces)
 
 let asset file = List.assoc file Assets.files
-let stylesheet url = font_faces url ^ asset "quill.css"
+let stylesheet url faces = font_faces url faces ^ asset "quill.css"
 let data_uri file = "data:font/woff2;base64," ^ base64 (asset file)
 
 let files =
-  ("quill.css", stylesheet Fun.id)
+  ("quill.css", stylesheet Fun.id faces)
   :: List.map (fun (_, _, _, f) -> (f, asset f)) faces
 
 let nav_html rel label = function
@@ -1859,7 +2123,9 @@ let nav_html rel label = function
 let document ?lang ?script ?one_page ?download ~assets ~source (p : page) =
   let style =
     match assets with
-    | Embedded -> strf "<style>\n%s</style>" (stylesheet data_uri)
+    | Embedded ->
+        let faces = if p.math then faces else text_faces in
+        strf "<style>\n%s</style>" (stylesheet data_uri faces)
     | Shared { dir } ->
         let dir =
           if dir = "" || String.ends_with ~suffix:"/" dir then dir
@@ -1870,8 +2136,8 @@ let document ?lang ?script ?one_page ?download ~assets ~source (p : page) =
   let header =
     if p.prose <> [] then ""
     else
-      header_html ~number:p.number ~anchor:p.anchor ~title:p.title ~lede:p.lede
-        ()
+      header_html ~number:p.number ~anchor:p.anchor ~title:p.title_html
+        ~lede:p.lede ()
   in
   let html =
     Option.fold ~none:"<html>"

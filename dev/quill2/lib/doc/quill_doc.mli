@@ -14,10 +14,12 @@
     attributes in braces, [{.run …}], is a {!cell}. The attributes are [.run],
     [.hide], [.fails], [#id] and [caption="…"], each at most once, the id
     holding only letters, digits, [-] and [_], the caption no backtick and no
-    double quote. [.run] is required, and an [ocaml] block without attributes is
-    a listing, shown and never run. Any other attribute, attributes on another
-    language, and a cell inside a list or a quote are errors. GitHub reads the
-    info string's first word, so a cell highlights as OCaml there.
+    double quote. Cells' ids and math fences' labels are unique, and none is a
+    heading's anchor. [.run] is required, and an [ocaml] block without
+    attributes is a listing, shown and never run. Any other attribute,
+    attributes on another language, and a cell inside a list or a quote are
+    errors. GitHub reads the info string's first word, so a cell highlights as
+    OCaml there.
 
     {b Regions.} The blocks after a cell, each after a blank line, while each is
     an [output] fence, an [error] fence, or a paragraph holding one image whose
@@ -29,6 +31,22 @@
     [NAME.figures/HEX.svg] and [NAME.figures/HEX.png], [HEX] the lowercase hex
     {!Digest.BLAKE128} of the file's bytes. An image's destination is that path
     with each byte of [NAME] outside [A-Za-z0-9-._~] percent-encoded.
+
+    {b Math.} Inline math is written [$`…`$] and displayed math is a [math]
+    fence, whose info string may add a label, [```math {#eq-x}], the equation's
+    anchor as a cell's [#id] is the figure's. GitHub also draws math between
+    bare dollars, but applies Markdown's backslash escapes inside it, so that
+    [\\] and [\{] lose their backslash there. In a paragraph, a heading or a
+    table cell, these are errors:
+    - a run of one or two [$] followed by a character other than a space, a
+      tab or a line break, up to the next run of [$] that such a character
+      precedes, as in [$x$], [$$x$], [$x$$] and [$5-$10];
+    - a run of two [$] followed by a line break, up to the next run of [$].
+
+    A [$] escaped as [\$]; in a code span, in [$`…`$], in a link's or an
+    image's destination or title, in an autolink or in raw HTML; and a run of
+    three or more, are text and open nothing, as is every [$] those rules
+    leave: [$5 and $10] and [$$ x $$] are text.
 
     {b Anchors.} A heading's anchor is GitHub's: its text with ASCII letters in
     lowercase, each space a [-], and ASCII punctuation other than [-] and [_]
@@ -137,6 +155,18 @@ type cell = {
 type Cmarkit.Block.t +=
   | Cell of cell Cmarkit.node
         (** A cell with its region, in the tree {!doc} gives. *)
+
+(** {1:math Math} *)
+
+val inline_math : Cmarkit.Inline.Math_span.t -> string option
+(** [inline_math m] is the TeX of the math span [m] written [$`…`$]: the text of
+    its code span, without the space at each end when both ends have one and it
+    is not all spaces. It is [None] for a span between bare dollars, which
+    {!of_string} rejects or, as [$$ x $$], reads as text. *)
+
+val math_label : Cmarkit.Block.Code_block.t -> string option
+(** [math_label cb] is the label of the math fence [cb], [eq-x] for
+    [```math {#eq-x}], if it has one. *)
 
 (** {1:docs Documents} *)
 

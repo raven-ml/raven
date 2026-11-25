@@ -2474,6 +2474,26 @@ let prose_written =
       ]
     shown
 
+let prose_math =
+  test "A prose edit shows its math as a static page does" @@ fun () ->
+  with_live prose_source @@ fun l ->
+  let text = "Middle, $`x^2`$.\n\n```math {#eq-y}\n\\sqrt{y}\n```\n" in
+  let r = write_prose l 1 text in
+  equal ~msg:(strf "the edit: %s" r.body) int 204 r.status;
+  settle l;
+  in_order
+    ~subs:
+      [
+        "<div class=\"prose\" data-prose=\"1\"";
+        "<p>Middle, <span \
+         class=\"glue\"><math><msup><mi>x</mi><mn>2</mn></msup></math>.</span></p>";
+        "<div class=\"equation\" id=\"eq-y\"><div class=\"eq-row\"><div \
+         class=\"formula\"><math display=\"block\"><msqrt \
+         class=\"surd-0\"><mi>y</mi></msqrt></math></div><span \
+         class=\"eq-number\">(1)</span></div></div>";
+      ]
+    (page l)
+
 (* A refusal leads with why, and names the line of the text that holds what it
    refuses, also as [X-Quill-Line], when the text read alone places it. *)
 let refused_as l k text why line =
@@ -2511,14 +2531,19 @@ let prose_unrendered =
       ( "math",
         ( 1,
           "Some $x$.",
-          "Math is not rendered yet; put it in backquotes for now (line 1 of \
-           this text)",
+          "GitHub reads $…$ apart from quill: write math as $`…`$, and a \
+           dollar as \\$ (line 1 of this text)",
           "1" ) );
+      ( "a formula with an error",
+        ( 1,
+          "One.\n\nSome $`x^`$.",
+          "^ needs an argument after it (line 3 of this text)",
+          "3" ) );
       ( "math on a later line",
         ( 1,
           "One.\n\nSome $x$ and $y$.",
-          "Math is not rendered yet; put it in backquotes for now (line 3 of \
-           this text)",
+          "GitHub reads $…$ apart from quill: write math as $`…`$, and a \
+           dollar as \\$ (line 3 of this text)",
           "3" ) );
     ]
   @@ fun (_, (k, text, why, line)) ->
@@ -2805,6 +2830,7 @@ let () =
          group "Prose"
            [
              prose_written;
+             prose_math;
              prose_refused;
              prose_unrendered;
              prose_stale;

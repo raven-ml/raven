@@ -385,8 +385,8 @@ let unrendered t ~digest (change : Notebook.change) =
 
 (* [refusal s es] is why the text [s] of a prose block was refused, each message
    once, and the line of [s], from 1, that holds what the first refuses, when
-   [s] read alone places it: the opening fence of a cell, or what the page
-   cannot render. *)
+   [s] read alone places it: the opening fence of a cell, or what the file or
+   the page refuses. *)
 let refusal s (es : Quill_doc.error list) =
   let add messages (e : Quill_doc.error) =
     if List.mem e.message messages then messages else messages @ [ e.message ]
@@ -398,7 +398,7 @@ let refusal s (es : Quill_doc.error list) =
   in
   let line =
     match Quill_doc.of_string ~file:"text.md" s with
-    | Error _ -> None
+    | Error es -> List.find_map named es
     | Ok alone -> (
         match Quill_doc.cells alone with
         | c :: _ -> Some c.loc.first_line

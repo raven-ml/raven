@@ -383,6 +383,8 @@ type reader = {
   figure_prefix : string; (* [NAME.figures/], percent-encoded *)
   defs : Label.defs;
   nl : string;
+  mutable labels : (string * Meta.t) list;
+      (* Math fences' labels, latest first. *)
   mutable errors : error list;
 }
 
@@ -557,6 +559,245 @@ let check_html_block r lines meta =
   then report r meta "this comment is never closed: end it with -->"
   else report r meta err_raw_html
 
+(* Math *)
+
+(* [backtick_run s i] is the length of the run of backticks at [i] in [s]. *)
+let backtick_run s i =
+  let rec go j = if j < String.length s && s.[j] = '`' then go (j + 1) else j in
+  go i - i
+
+(* [has_run s n] is [true] when [s] holds a run of exactly [n] backticks. *)
+let has_run s n =
+  let rec go i =
+    if i >= String.length s then false
+    else
+      let k = backtick_run s i in
+      if k = n then true else go (i + max k 1)
+  in
+  go 0
+
+(* cmarkit reads [$`…`$] as a math span whose text is the code span between the
+   dollars. The code span's text drops one space at each end when both ends have
+   one and it is not all spaces. *)
+let inline_math m =
+  if Inline.Math_span.display m then None
+  else
+    let s = Inline.Math_span.tex m in
+    let n = String.length s in
+    let run = backtick_run s 0 in
+    let closing =
+      let rec go j = if j > 0 && s.[j - 1] = '`' then go (j - 1) else j in
+      n - go n
+    in
+    if run = 0 || run = n || closing <> run then None
+    else
+      let code = String.sub s run (n - (2 * run)) in
+      let k = String.length code in
+      if has_run code run then None
+      else if
+        k >= 2
+        && code.[0] = ' '
+        && code.[k - 1] = ' '
+        && not (String.for_all (fun c -> c = ' ') code)
+      then Some (String.sub code 1 (k - 2))
+      else Some code
+
+let err_dollar =
+  "GitHub reads $…$ apart from quill: write math as $`…`$, and a dollar as \\$"
+
+(* Bare dollars *)
+
+(* [run s c i stop] is the length of the run of [c] at [i], before [stop]. *)
+let run s c i stop =
+  let rec go j = if j < stop && s.[j] = c then go (j + 1) else j in
+  go i - i
+
+(* [after_backticks s i stop] is the byte after the code span whose backticks
+   start at [i], or after the backticks when no run of as many closes them. *)
+let after_backticks s i stop =
+  let n = run s '`' i stop in
+  let rec close j =
+    if j >= stop then i + n
+    else if s.[j] = '`' then
+      let k = run s '`' j stop in
+      if k = n then j + k else close (j + k)
+    else close (j + 1)
+  in
+  close (i + n)
+
+(* [quill_math_end s i stop] is the byte after [$`…`$] at [i], if it is. *)
+let quill_math_end s i stop =
+  if i + 1 >= stop || s.[i + 1] <> '`' then None
+  else
+    let n = run s '`' (i + 1) stop in
+    let e = after_backticks s (i + 1) stop in
+    if e > i + 1 + n && e < stop && s.[e] = '$' then Some (e + 1) else None
+
+let is_space_or_break c = is_blank c || is_line_break c
+
+(* [bare_math s first stop] is the spans of [s] between [first] and [stop] that
+   GitHub may draw as math, as [(first, last)] byte ranges: a run of one or two
+   dollars that a character other than a space follows, up to the next run of
+   dollars that such a character precedes; and a run of two that a line break
+   follows, GitHub's displayed math, up to the next run of dollars. Escaped
+   dollars, those in code spans and in [$`…`$], and runs of three or more are
+   text. *)
+let bare_math s first stop =
+  let rec closer ~display j =
+    if j >= stop then None
+    else
+      match s.[j] with
+      | '\\' -> closer ~display (j + 2)
+      | '`' -> closer ~display (after_backticks s j stop)
+      | '$' ->
+          let k = run s '$' j stop in
+          if display || not (is_space_or_break s.[j - 1]) then Some (j + k)
+          else closer ~display (j + k)
+      | _ -> closer ~display (j + 1)
+  in
+  (* [opening i n] is whether the run of [n] dollars at [i] opens math, and
+     whether as displayed math. *)
+  let opening i n =
+    if n > 2 || i + n >= stop then None
+    else if n = 2 && is_line_break s.[i + n] then Some true
+    else if is_space_or_break s.[i + n] then None
+    else Some false
+  in
+  let rec scan i spans =
+    if i >= stop then List.rev spans
+    else
+      match s.[i] with
+      | '\\' -> scan (i + 2) spans
+      | '`' -> scan (after_backticks s i stop) spans
+      | '$' -> (
+          match quill_math_end s i stop with
+          | Some e -> scan e spans
+          | None -> (
+              let n = run s '$' i stop in
+              match opening i n with
+              | None -> scan (i + n) spans
+              | Some display -> (
+                  match closer ~display (i + n) with
+                  | Some last -> scan last ((i, last) :: spans)
+                  | None -> scan (i + n) spans)))
+      | _ -> scan (i + 1) spans
+  in
+  scan first []
+
+(* [table_cells s first stop] is the byte ranges of the cells of the table rows
+   between [first] and [stop]: each line cut at its unescaped pipes. *)
+let table_cells s first stop =
+  let rec go i start acc =
+    if i >= stop then List.rev ((start, stop) :: acc)
+    else
+      match s.[i] with
+      | '\\' -> go (i + 2) start acc
+      | '|' -> go (i + 1) (i + 1) ((start, i) :: acc)
+      | c when is_line_break c -> go (i + 1) (i + 1) ((start, i) :: acc)
+      | _ -> go (i + 1) start acc
+  in
+  go first first []
+
+(* [line_of s i] is the number of the line that holds byte [i], from 1. *)
+let line_of s i =
+  let rec go j line =
+    if j >= i then line
+    else
+      match newline_at s j with
+      | Some nl -> go (j + String.length nl) (line + 1)
+      | None -> go (j + 1) line
+  in
+  go 0 1
+
+(* [byte_range meta] is the bytes [meta] spans, if it has a location. *)
+let byte_range meta =
+  let l = Meta.textloc meta in
+  if Textloc.is_none l then None
+  else Some (Textloc.first_byte l, Textloc.last_byte l + 1)
+
+(* [no_math b] is the byte ranges of the block [b] where GitHub reads no math:
+   the destinations and titles of links and images, after their text, autolinks,
+   and raw HTML. *)
+let no_math b =
+  let inline f acc = function
+    | Inline.Autolink (_, meta) | Inline.Raw_html (_, meta) ->
+        Folder.ret (Option.to_list (byte_range meta) @ acc)
+    | Inline.Link (l, meta) | Inline.Image (l, meta) ->
+        let text = Inline.Link.text l in
+        let tail =
+          match (byte_range meta, byte_range (Inline.meta text)) with
+          | Some (_, stop), Some (_, text_stop) -> Some (text_stop, stop)
+          | whole, _ -> whole
+        in
+        Folder.ret (Folder.fold_inline f (Option.to_list tail @ acc) text)
+    | _ -> Folder.default
+  in
+  Folder.fold_block (Folder.make ~inline ()) [] b
+
+(* [without ranges holes] is [ranges] less the byte ranges [holes]. *)
+let without ranges holes =
+  let cut (first, stop) (hole_first, hole_stop) =
+    if hole_stop <= first || hole_first >= stop then [ (first, stop) ]
+    else
+      List.filter
+        (fun (a, b) -> a < b)
+        [ (first, hole_first); (hole_stop, stop) ]
+  in
+  List.fold_left
+    (fun ranges hole -> List.concat_map (fun r -> cut r hole) ranges)
+    ranges holes
+
+let check_bare_dollars r b meta ~table =
+  let l = Meta.textloc meta in
+  let first = Textloc.first_byte l and stop = Textloc.last_byte l + 1 in
+  let ranges =
+    if table then table_cells r.text first stop else [ (first, stop) ]
+  in
+  let ranges = without ranges (no_math b) in
+  let report_span (first, last) =
+    let loc =
+      {
+        file = Textloc.file l;
+        first_line = line_of r.text first;
+        first = first - line_start r.text first;
+        last_line = line_of r.text (last - 1);
+        last = last - line_start r.text (last - 1);
+      }
+    in
+    r.errors <- { loc; message = err_dollar } :: r.errors
+  in
+  List.iter
+    (fun (first, stop) -> List.iter report_span (bare_math r.text first stop))
+    ranges
+
+(* A math fence's info string is [math], or [math] and a label in braces. *)
+let label_of_info info =
+  match Block.Code_block.language_of_info_string info with
+  | Some ("math", "") -> Ok None
+  | Some ("math", rest) ->
+      let n = String.length rest in
+      if n >= 3 && rest.[0] = '{' && rest.[1] = '#' && rest.[n - 1] = '}' then
+        let id = String.sub rest 2 (n - 3) in
+        if id <> "" && is_id id then Ok (Some id) else Error err_id
+      else
+        Error "a math fence takes only a label after a space: ```math {#eq-x}"
+  | _ -> Ok None
+
+let math_label cb =
+  match Block.Code_block.info_string cb with
+  | None -> None
+  | Some (info, _) -> Option.join (Result.to_option (label_of_info info))
+
+let check_math_fence r cb meta =
+  match Block.Code_block.info_string cb with
+  | None -> ()
+  | Some (info, info_meta) -> (
+      match label_of_info info with
+      | Ok None -> ()
+      | Ok (Some id) -> r.labels <- (id, info_meta) :: r.labels
+      | Error message ->
+          report r (if Meta.is_none info_meta then meta else info_meta) message)
+
 let check_fence r cb meta =
   match fence_kind cb with
   | Code -> ()
@@ -616,8 +857,13 @@ let checker r =
   let block _ () b =
     (match b with
     | Block.Code_block (cb, meta) -> check_fence r cb meta
+    | Block.Ext_math_block (cb, meta) -> check_math_fence r cb meta
     | Block.Html_block (lines, meta) -> check_html_block r lines meta
-    | Block.Paragraph (p, _) -> check_colons r (Block.Paragraph.inline p)
+    | Block.Paragraph (p, meta) ->
+        check_colons r (Block.Paragraph.inline p);
+        check_bare_dollars r b meta ~table:false
+    | Block.Heading (_, meta) -> check_bare_dollars r b meta ~table:false
+    | Block.Ext_table (_, meta) -> check_bare_dollars r b meta ~table:true
     | _ -> ());
     Folder.default
   in
@@ -695,21 +941,29 @@ let with_anchors b =
   let b = Mapper.map_block (Mapper.make ~block ()) b in
   (Option.value ~default:Block.empty b, List.rev !anchors)
 
-(* A cell's id names its figure's anchor, so no other cell and no heading takes
-   it. *)
+(* A cell's id names its figure's anchor and a math fence's label its
+   equation's, so no other cell, equation or heading takes it. *)
 let check_ids r headings slots =
-  let check seen ((s : slot), meta) =
-    match s.cell.id with
-    | None -> seen
-    | Some id ->
-        if List.mem id seen then
-          report r meta
-            (Printf.sprintf "the id %s is taken by an earlier cell" id)
-        else if List.mem id headings then
-          report r meta (Printf.sprintf "the id %s is a heading's anchor" id);
-        id :: seen
+  let check seen (id, meta) =
+    if List.mem id seen then
+      report r meta
+        (Printf.sprintf "the id %s is taken by an earlier cell or equation" id)
+    else if List.mem id headings then
+      report r meta (Printf.sprintf "the id %s is a heading's anchor" id);
+    id :: seen
   in
-  ignore (List.fold_left check [] slots)
+  let ids =
+    List.filter_map
+      (fun ((s : slot), meta) -> Option.map (fun id -> (id, meta)) s.cell.id)
+      slots
+  in
+  let by_position (_, m0) (_, m1) =
+    Int.compare
+      (Textloc.first_byte (Meta.textloc m0))
+      (Textloc.first_byte (Meta.textloc m1))
+  in
+  let ids = List.stable_sort by_position (ids @ r.labels) in
+  ignore (List.fold_left check [] ids)
 
 (* Cells and regions *)
 
@@ -913,6 +1167,7 @@ let of_string ~file s =
       figure_prefix = percent_encode figure_dir ^ "/";
       defs = Doc.defs doc;
       nl = Doc.nl doc;
+      labels = [];
       errors = [];
     }
   in
