@@ -151,6 +151,62 @@ let held dt r =
   | D.Any D.Int4 -> extend 4
   | D.Any _ -> r
 
+(* Keys
+
+   An interpreter's pipeline is made for a key (tape.h's Keys), the values of
+   its function constants by index (kernels.h): the classes of kinds its tape
+   holds, which it compiles, and for a scan its chain; a direct reduction's, its
+   terms' compute type and width. A key is the constants' values, 1 or 0, a set
+   of indices as bits while it grows. *)
+
+let bit i = 1 lsl i
+
+let key_of set =
+  Array.init K.keys (fun i -> if set land bit i <> 0 then 1 else 0)
+
+(* Whether float32's kind [u] or [b] is a costly one (tape.h's REAL1S and
+   REAL2S). Prog takes Asinh, Acosh and Atanh at complex dtypes alone, Idiv and
+   the bits' kinds at integers alone and Threefry at uint64. *)
+let slow_unary : P.unary -> bool = function
+  | Recip | Sqrt | Exp | Exp2 | Log | Log2 | Log1p | Expm1 | Sin | Cos | Tan
+  | Asin | Acos | Atan | Sinh | Cosh | Tanh | Erf ->
+      true
+  | Neg | Abs | Sign | Floor | Ceil | Round | Trunc -> false
+  | Asinh | Acosh | Atanh -> raise Declined
+
+let slow_binary : P.binary -> bool = function
+  | Fdiv | Mod | Pow | Atan2 -> true
+  | Add | Sub | Mul | Maximum | Minimum -> false
+  | Idiv | And | Or | Xor | Threefry -> raise Declined
+
+(* The class of [node]'s kind computed at [ct] (tape.h's Keys), the index of the
+   constant under which an interpreter compiles it; [-1] for a kind every
+   interpreter compiles and for a node of no kind. Prog takes Fma at real dtypes
+   alone. *)
+let class_of ct (node : P.node) =
+  match node with
+  | Op1 ((Copy | Cast | Bitcast), _, _)
+  | Op3 (Where, _, _, _)
+  | In _ | Coord _ | Const _ ->
+      -1
+  | Op1 (Unary u, _, _) ->
+      if ct = K.loop_c64 then K.key_c64s
+      else if ct = K.loop_i64 || ct = K.loop_u64 then K.key_i64
+      else if ct = K.loop_f32 && slow_unary u then K.key_slow
+      else -1
+  | Op2 (op, _, _) -> (
+      if ct = K.loop_c64 then K.key_c64
+      else if ct = K.loop_i64 || ct = K.loop_u64 then K.key_i64
+      else if ct <> K.loop_f32 then -1
+      else
+        match op with
+        | Binary b when slow_binary b -> K.key_slow
+        | Binary _ | Compare _ -> -1)
+  | Op3 (Fma, _, _, _) ->
+      if ct = K.loop_c64 then raise Declined
+      else if ct = K.loop_i64 || ct = K.loop_u64 then K.key_i64
+      else -1
+
 (* Words *)
 
 (* Words as they grow: [n] little-endian words of [b]. *)
@@ -219,11 +275,19 @@ let release pl p n = Bytes.fill pl.used p n '\000'
 
 (* Tapes *)
 
-type tape = { pro : words; body : words; epi : words; pl : planes }
+(* A tape: its prologue's, body's and epilogue's words, its planes, and the
+   classes of its kinds ({!class_of}), a bit each. *)
+type tape = {
+  pro : words;
+  body : words;
+  epi : words;
+  pl : planes;
+  mutable classes : int;
+}
 
 let tape () =
   let w () = words_for 8 in
-  { pro = w (); body = w (); epi = w (); pl = planes () }
+  { pro = w (); body = w (); epi = w (); pl = planes (); classes = 0 }
 
 let ins ws op ~d ~a ~b ~c =
   let f x s = Int64.shift_left (Int64.of_int x) s in
@@ -232,7 +296,11 @@ let ins ws op ~d ~a ~b ~c =
       logor (of_int op)
         (logor (f d 16) (logor (f a 28) (logor (f b 40) (f c 52)))))
 
-let kind ws ct k ~d ~a ~b ~c = ins ws ((ct lsl 7) lor k) ~d ~a ~b ~c
+(* The body's kind [k] of [node] computed at [ct], its class noted. *)
+let kind t ct node k ~d ~a ~b ~c =
+  let cl = class_of ct node in
+  if cl >= 0 then t.classes <- t.classes lor bit cl;
+  ins t.body ((ct lsl 7) lor k) ~d ~a ~b ~c
 
 (* Plane [a] of [from] cast to [into] in plane [d]: between float32 and a narrow
    float, which rounds once from the float32 or widens exactly, the encode or
@@ -386,11 +454,11 @@ let lower t (p : P.t) ~roots ~load ~axis ~out ~eager =
           if narrow_float dt then begin
             let c = code dt in
             ins t.body K.loop_decode ~d:v.plane ~a:(arg a) ~b:c ~c:0;
-            kind t.body K.loop_f32 k ~d:v.plane ~a:v.plane ~b:0 ~c:0;
+            kind t K.loop_f32 (node i) k ~d:v.plane ~a:v.plane ~b:0 ~c:0;
             ins t.body K.loop_encode ~d:v.plane ~a:v.plane ~b:c ~c:0
           end
           else begin
-            kind t.body ct k ~d:v.plane ~a:(arg a) ~b:0 ~c:0;
+            kind t ct (node i) k ~d:v.plane ~a:(arg a) ~b:0 ~c:0;
             if narrow_int dt then
               ins t.body K.loop_wrap ~d:v.plane ~a:v.plane ~b:(code dt) ~c:0
           end
@@ -405,7 +473,7 @@ let lower t (p : P.t) ~roots ~load ~axis ~out ~eager =
             let c = code dt and q = temp () in
             ins t.body K.loop_decode ~d:v.plane ~a:(arg a) ~b:c ~c:0;
             ins t.body K.loop_decode ~d:q ~a:(arg b) ~b:c ~c:0;
-            kind t.body K.loop_f32 k ~d:v.plane ~a:v.plane ~b:q ~c:0;
+            kind t K.loop_f32 (node i) k ~d:v.plane ~a:v.plane ~b:q ~c:0;
             free_temp q;
             if binary then
               ins t.body K.loop_encode ~d:v.plane ~a:v.plane ~b:c ~c:0
@@ -414,11 +482,11 @@ let lower t (p : P.t) ~roots ~load ~axis ~out ~eager =
             let q = temp () in
             ins t.body K.loop_truth ~d:v.plane ~a:(arg a) ~b:0 ~c:0;
             ins t.body K.loop_truth ~d:q ~a:(arg b) ~b:0 ~c:0;
-            kind t.body K.loop_u32 k ~d:v.plane ~a:v.plane ~b:q ~c:0;
+            kind t K.loop_u32 (node i) k ~d:v.plane ~a:v.plane ~b:q ~c:0;
             free_temp q
           end
           else begin
-            kind t.body ct k ~d:v.plane ~a:(arg a) ~b:(arg b) ~c:0;
+            kind t ct (node i) k ~d:v.plane ~a:(arg a) ~b:(arg b) ~c:0;
             if binary && narrow_int dt then
               ins t.body K.loop_wrap ~d:v.plane ~a:v.plane ~b:(code dt) ~c:0
           end
@@ -446,13 +514,13 @@ let lower t (p : P.t) ~roots ~load ~axis ~out ~eager =
               | D.Any D.Bfloat16 -> K.loop_fma_bf16
               | _ -> K.loop_fma_narrow
             in
-            kind t.body K.loop_f32 fma ~d:v.plane ~a:v.plane ~b:q ~c:r;
+            kind t K.loop_f32 (node i) fma ~d:v.plane ~a:v.plane ~b:q ~c:r;
             free_temp q;
             free_temp r;
             ins t.body K.loop_encode ~d:v.plane ~a:v.plane ~b:cd ~c:0
           end
           else begin
-            kind t.body ct k ~d:v.plane ~a:(arg a) ~b:(arg b) ~c:(arg c);
+            kind t ct (node i) k ~d:v.plane ~a:(arg a) ~b:(arg b) ~c:(arg c);
             if narrow_int dt then
               ins t.body K.loop_wrap ~d:v.plane ~a:v.plane ~b:(code dt) ~c:0
           end
@@ -768,6 +836,7 @@ type field = { target : target; at : int; write : bool }
 
 type launch = {
   kernel : K.t;
+  constants : int array;  (** Its key's. *)
   groups : int;
   shared : int;
   resident : int;
@@ -1566,15 +1635,100 @@ let kernel_of mode h =
   | Merge -> K.Loop_merge
   | Carries -> K.Loop_carries
 
+(* The classes the interpreters of [v] elements a thread compile: at 4, word
+   kinds alone, of which float32's costly ones are a class. *)
+let classes_at v =
+  if v = K.loop_most then bit K.key_slow
+  else bit K.key_c64 lor bit K.key_c64s lor bit K.key_i64 lor bit K.key_slow
+
+(* The classes of [t] at [v] elements a thread. *)
+let tape_classes v (t : tape) =
+  if t.classes land lnot (classes_at v) <> 0 then
+    invalid_arg "Loop: a tape of 4 elements a thread holds a kind of 1";
+  t.classes
+
+(* The key of a launch of [mode] of header [h] and tape [t], whose direct load,
+   if any, has [bits] bits: an interpreter's, its tape's classes and, for a
+   scan, its chain by its reduction's compute type; a direct reduction's, its
+   terms' compute type and width; none for a kernel of the library. *)
+let key ?(bits = 32) mode h (t : tape) =
+  let v = h.(0) land 0xff in
+  let ct = (h.(K.loop_reduction - K.loop_mode) lsr 8) land 0xff in
+  match mode with
+  | Map | Reduce | Network -> key_of (tape_classes v t)
+  | Scan ->
+      let chain =
+        if ct = K.loop_i32 then bit K.key_chain_int
+        else if ct = K.loop_u32 then bit K.key_chain_uint
+        else if ct = K.loop_f32 then 0
+        else if v = K.loop_most then
+          invalid_arg "Loop: a scan of 4 elements a thread folds no word"
+        else bit K.key_generic
+      in
+      key_of (tape_classes v t lor chain)
+  | Reduce_direct ->
+      let terms =
+        if ct = K.loop_i32 then bit K.key_int
+        else if ct = K.loop_f32 then 0
+        else bit K.key_uint
+      in
+      let width =
+        if bits = 32 then 0
+        else if bits = 16 then bit K.key_bits16
+        else bit K.key_bits8
+      in
+      key_of (terms lor width)
+  | Reduce_centered -> key_of (if bits = 32 then 0 else bit K.key_bits16)
+  | Direct | Cast _ | Reduce_row _ | Merge | Scan_direct | Carries -> [||]
+
+(* The sets of [mask]'s bits. *)
+let subsets mask =
+  List.filter (fun s -> s land lnot mask = 0) (List.init (mask + 1) Fun.id)
+
+let cross a b = List.concat_map (fun x -> List.map (fun y -> x lor y) b) a
+
+(* The keys of [k] that {!key} gives, as sets. *)
+let key_sets k =
+  let tape v = subsets (classes_at v) in
+  let chains = [ 0; bit K.key_chain_int; bit K.key_chain_uint ] in
+  let folds = bit K.key_generic :: chains in
+  match (k : K.t) with
+  | Loop_map_v1 | Loop_map_wide | Loop_reduce_v1 | Loop_reduce_wide
+  | Loop_network_v1 | Loop_network_wide ->
+      tape 1
+  | Loop_map_v4 | Loop_map_tiled | Loop_map_padded | Loop_reduce_v4
+  | Loop_network_v4 ->
+      tape K.loop_most
+  | Loop_scan_v1 | Loop_scan_wide -> cross (tape 1) folds
+  | Loop_scan_v4 -> cross (tape K.loop_most) chains
+  | Loop_reduce_direct ->
+      cross
+        [ 0; bit K.key_int; bit K.key_uint ]
+        [ 0; bit K.key_bits16; bit K.key_bits8 ]
+  | Loop_reduce_centered -> [ 0; bit K.key_bits16 ]
+  | k ->
+      if Plan.specialised k && K.family k <> K.family_fft_steps then
+        invalid_arg ("Loop.keys: no keys of " ^ K.name k);
+      []
+
+let keys () =
+  Array.to_list K.all
+  |> List.concat_map (fun k ->
+      List.map
+        (fun cs -> (k, cs))
+        (List.sort_uniq compare (List.map key_of (key_sets k))))
+
 (* The launches of [mode] over groups [first] to [total] - 1, [step] at a time
    at least and at most [most], each of [cost n] for its [n] groups and [tickets
-   first n] tickets, from the header [h] and the table [table], each kernel's
-   groups held as [holds] says. *)
-let launches ?(first = 0) ?(most = max_int) ~gpu mode ~total ~step ~shared
-    ~fields ~tickets ~table ~h ~cost () =
+   first n] tickets, from the header [h] and the table [table], of the key [key]
+   (none by default), each kernel's groups held as [gpu] grants. *)
+let launches ?(first = 0) ?(most = max_int) ?(key = [||]) ~gpu mode ~total
+    ~step ~shared ~fields ~tickets ~table ~h ~cost () =
   let kernel = kernel_of mode h in
   let threads = K.threads kernel in
-  let resident = Plan.resident ~gpu kernel ~shared in
+  let resident =
+    Plan.resident_of kernel ~granted:(Plan.granted gpu kernel key) ~shared
+  in
   let most =
     Int.min most
       (most_groups ~threads ~gpu ~total:(total - first) ~step ~resident cost)
@@ -1604,6 +1758,7 @@ let launches ?(first = 0) ?(most = max_int) ~gpu mode ~total ~step ~shared
       let l =
         {
           kernel;
+          constants = key;
           groups = n;
           shared;
           resident;
@@ -1788,8 +1943,8 @@ let emit_passes b ~base (passes : pass list) =
           in
           [ { Plan.word = K.loop_tail; slot; write = false } ]
     in
-    Plan.launch b l.kernel ~groups:(l.groups, 1, 1) ~shared:l.shared
-      ~resident:l.resident ~cost:l.cost w
+    Plan.launch b l.kernel ~constants:l.constants ~groups:(l.groups, 1, 1)
+      ~shared:l.shared ~resident:l.resident ~cost:l.cost w
       (Array.of_list (refs @ tail))
   in
   let site (o : operand) shape =
@@ -2376,8 +2531,10 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
       map_cost ~dispatch ~v ~planes:shared ~wide ~padded w wops wouts t
     in
     let kernel = map_kernel ~wide ~padded v in
+    let cs = key_of (tape_classes v t) in
     seconds ~gpu ~groups
-      ~resident:(Plan.resident ~gpu kernel ~shared)
+      ~resident:
+        (Plan.resident_of kernel ~granted:(Plan.granted gpu kernel cs) ~shared)
       {
         Plan.bytes = groups * bytes;
         lone = 0;
@@ -2399,8 +2556,9 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
   let lean = (not wide) && lean_from ~padded:true all 0 in
   let gains t v =
     let kernel = map_kernel ~wide ~padded v in
-    Plan.resident ~gpu kernel ~shared:(t.pl.top * plane_bytes v)
-    < Plan.resident ~gpu kernel ~shared:0
+    let granted = Plan.granted gpu kernel (key_of (tape_classes v t)) in
+    Plan.resident_of kernel ~granted ~shared:(t.pl.top * plane_bytes v)
+    < Plan.resident_of kernel ~granted ~shared:0
     || (v = 1 && lean_loop ~padded:true ~wide t all)
   in
   (* A cast's kernel is named from the first build, before the choice, which
@@ -2517,7 +2675,9 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
     let flat_groups = ceil_div n (v * threads) in
     let untiled = map_cost ~dispatch ~v ~planes ~wide ~padded w wops wouts t in
     let estimate h shared groups (bytes, ops, chain) =
-      let resident = Plan.resident ~gpu (kernel_of mode h) ~shared in
+      let kernel = kernel_of mode h in
+      let granted = Plan.granted gpu kernel (key mode h t) in
+      let resident = Plan.resident_of kernel ~granted ~shared in
       seconds ~gpu ~groups ~resident
         {
           Plan.bytes = groups * bytes;
@@ -2579,7 +2739,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
   let cost g =
     { Plan.bytes = g * bytes; lone = 0; lones = 0; ops = g * ops; chain }
   in
-  launches ~gpu mode ~total ~step:1 ~shared ~fields
+  launches ~key:(key mode h t) ~gpu mode ~total ~step:1 ~shared ~fields
     ~tickets:(fun _ _ -> 0)
     ~table ~h ~cost ()
 
@@ -2984,17 +3144,19 @@ let batched ~time ~total ~steps ~batch ~rn =
    less than a wave, which splitting fills. Also whether a unit's steps took
    several pieces. Raises [Over_budget] where one step of one group exceeds a
    launch. *)
-let stepped ?(word = K.loop_segment) ~gpu mode ~total ~steps ~first ~shared
-    ~fields ~table ~h ~cost () =
+let stepped ?(word = K.loop_segment) ?(key = [||]) ~gpu mode ~total ~steps
+    ~first ~shared ~fields ~table ~h ~cost () =
   let kernel = kernel_of mode h in
   let threads = K.threads kernel in
-  let resident = Plan.resident ~gpu kernel ~shared in
+  let resident =
+    Plan.resident_of kernel ~granted:(Plan.granted gpu kernel key) ~shared
+  in
   let time n r = seconds ~threads ~gpu ~groups:n ~resident (cost r n) in
   let fits n r = time n r <= Plan.allowed () in
   let whole () =
     seti h word (first 0);
     seti h K.loop_runs steps;
-    ( launches ~gpu mode ~total ~step:1 ~shared ~fields ~table ~h
+    ( launches ~key ~gpu mode ~total ~step:1 ~shared ~fields ~table ~h
         ~cost:(cost steps)
         ~tickets:(fun _ _ -> 0)
         (),
@@ -3032,8 +3194,8 @@ let stepped ?(word = K.loop_segment) ~gpu mode ~total ~steps ~first ~shared
                 let r = Int.min rn (steps - (c * rn)) in
                 seti h word (first (c * rn));
                 seti h K.loop_runs r;
-                launches ~first:at ~gpu mode ~total:(at + n) ~most:n ~step:n
-                  ~shared ~fields ~table ~h ~cost:(cost r)
+                launches ~first:at ~key ~gpu mode ~total:(at + n) ~most:n
+                  ~step:n ~shared ~fields ~table ~h ~cost:(cost r)
                   ~tickets:(fun _ _ -> 0)
                   ()
               in
@@ -3395,7 +3557,16 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
     }
   in
   let total = ceil_div (outputs * m) per in
-  let resident = Plan.resident ~gpu (kernel_of mode h) ~shared in
+  let key =
+    match form with
+    | Some f ->
+        key ~bits:(bits ops.((f lsr K.direct_operands) land 3).dtype) mode h t
+    | None -> key mode h t
+  in
+  let kernel = kernel_of mode h in
+  let resident =
+    Plan.resident_of kernel ~granted:(Plan.granted gpu kernel key) ~shared
+  in
   let one_fits =
     seconds ~gpu ~groups:1 ~resident (group_cost ~rn:runs ~merges:false 1)
     <= Plan.allowed ()
@@ -3416,7 +3587,7 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
   in
   if once && not (m = 1 && ticketed) then raise Not_once;
   if ticketed then
-    ( launches ~gpu mode ~total
+    ( launches ~key ~gpu mode ~total
         ~step:(if m > 1 then m else 1)
         ~shared ~fields ~table ~h
         ~cost:(group_cost ~rn:runs ~merges:(m > 1))
@@ -3428,7 +3599,7 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
        output's [m] each. *)
     h.(0) <- h.(0) lor K.loop_apart;
     let parts =
-      launches ~gpu mode ~total ~step:1 ~shared ~fields ~table ~h
+      launches ~key ~gpu mode ~total ~step:1 ~shared ~fields ~table ~h
         ~cost:(group_cost ~rn:runs ~merges:false)
         ~tickets:(fun _ _ -> 0)
         ()
@@ -3443,7 +3614,7 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
     h.(0) <- h.(0) lor K.loop_pieces;
     if m > 1 then h.(0) <- h.(0) lor K.loop_apart;
     let parts, _ =
-      stepped ~word:K.loop_from ~gpu mode ~total ~steps:runs ~first:Fun.id
+      stepped ~word:K.loop_from ~key ~gpu mode ~total ~steps:runs ~first:Fun.id
         ~shared ~fields ~table ~h
         ~cost:(fun rn -> group_cost ~rn ~merges:false)
         ()
@@ -3768,6 +3939,7 @@ let join_ops (r : Nx_kernel.reduction) =
    of its epilogue. *)
 type scan_kernel = {
   h : int array;
+  key : int array;
   table : string;
   fields : field array;
   shared : int;
@@ -3839,6 +4011,7 @@ let scan_kernel ~gpu (p : P.t) w ops outs ~k ~carrier ~mode ~rk ~units ~terms
   in
   {
     h;
+    key = key mode h t;
     table;
     fields;
     shared = (t.pl.top * plane_bytes v) + scratch;
@@ -3885,7 +4058,11 @@ let scan_launches ~gpu (p : P.t) w ops outs ~k ~carrier ~rk ~units ~terms
       chain = rn * run_chain s;
     }
   in
-  let resident = Plan.resident ~gpu (kernel_of Scan sk.h) ~shared:sk.shared in
+  let resident =
+    let kernel = kernel_of Scan sk.h in
+    Plan.resident_of kernel ~granted:(Plan.granted gpu kernel sk.key)
+      ~shared:sk.shared
+  in
   let fits s =
     seconds ~gpu ~groups:1 ~resident (cost_of s 1 1) <= Plan.allowed ()
   in
@@ -3895,7 +4072,7 @@ let scan_launches ~gpu (p : P.t) w ops outs ~k ~carrier ~rk ~units ~terms
   seti sk.h K.loop_group s;
   let runs = ceil_div len (s * v) in
   seti sk.h K.loop_runs runs;
-  stepped ~gpu Scan
+  stepped ~key:sk.key ~gpu Scan
     ~total:(ceil_div units (threads / s))
     ~steps:runs
     ~first:(fun r -> r * s * v)
@@ -4198,7 +4375,9 @@ let network_launches ~gpu (p : P.t) w ops outs ~k ~carrier ~slices ~terms ~side
     }
   in
   let resident =
-    Plan.resident ~gpu (kernel_of Network sk.h) ~shared:sk.shared
+    let kernel = kernel_of Network sk.h in
+    Plan.resident_of kernel ~granted:(Plan.granted gpu kernel sk.key)
+      ~shared:sk.shared
   in
   let fits g =
     seconds ~gpu ~groups:1 ~resident (cost ~ops:down_ops ~chain:down_chain g 1)
@@ -4221,8 +4400,8 @@ let network_launches ~gpu (p : P.t) w ops outs ~k ~carrier ~slices ~terms ~side
   seti h K.loop_runs runs;
   seti h K.loop_centers chained;
   let pass h ~total ~cost =
-    launches ~gpu Network ~total ~step:1 ~shared:sk.shared ~fields:sk.fields
-      ~table:sk.table ~h ~cost
+    launches ~key:sk.key ~gpu Network ~total ~step:1 ~shared:sk.shared
+      ~fields:sk.fields ~table:sk.table ~h ~cost
       ~tickets:(fun _ _ -> 0)
       ()
   in

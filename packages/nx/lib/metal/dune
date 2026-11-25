@@ -26,6 +26,7 @@
      %{dep:kernels/gen.py}
      %{dep:kernels/src/kernels.h}
      %{dep:kernels/src/device.h}
+     %{dep:kernels/src/loop.h}
      %{dep:kernels/src/tape.h}
      %{dep:kernels/src/fold.h}
      %{dep:kernels/src/values.h}
@@ -71,3 +72,102 @@
      %{dep:kernels/src/device.h}
      %{dep:kernels/src/fft.h}
      %{dep:kernels/src/fft_steps.metal})))))
+
+; Each mode's interpreters' metallib as the value Loop_<mode>_metallib.metallib,
+; checked as the library's: their pipelines are made a key at a time.
+
+(rule
+ (target loop_map_metallib.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (chdir
+    %{workspace_root}
+    (run
+     %{exe:kernels/fresh.exe}
+     %{dep:kernels/loop_map.metallib}
+     %{dep:kernels/gen.py}
+     %{dep:kernels/src/kernels.h}
+     %{dep:kernels/src/device.h}
+     %{dep:kernels/src/loop.h}
+     %{dep:kernels/src/fold.h}
+     %{dep:kernels/src/tape.h}
+     %{dep:kernels/src/values.h}
+     %{dep:../kernel/nx_kernel.h}
+     %{dep:../kernel/nx_kinds.h}
+     %{dep:../kernel/nx_kinds_real.h}
+     %{dep:../kernel/nx_kinds_complex.h}
+     %{dep:../array/nx_dtype.h}
+     %{dep:kernels/src/loop_map.metal})))))
+
+(rule
+ (target loop_reduce_metallib.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (chdir
+    %{workspace_root}
+    (run
+     %{exe:kernels/fresh.exe}
+     %{dep:kernels/loop_reduce.metallib}
+     %{dep:kernels/gen.py}
+     %{dep:kernels/src/kernels.h}
+     %{dep:kernels/src/device.h}
+     %{dep:kernels/src/loop.h}
+     %{dep:kernels/src/fold.h}
+     %{dep:kernels/src/tape.h}
+     %{dep:kernels/src/values.h}
+     %{dep:../kernel/nx_kernel.h}
+     %{dep:../kernel/nx_kinds.h}
+     %{dep:../kernel/nx_kinds_real.h}
+     %{dep:../kernel/nx_kinds_complex.h}
+     %{dep:../array/nx_dtype.h}
+     %{dep:kernels/src/loop_reduce.metal})))))
+
+(rule
+ (target loop_scan_metallib.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (chdir
+    %{workspace_root}
+    (run
+     %{exe:kernels/fresh.exe}
+     %{dep:kernels/loop_scan.metallib}
+     %{dep:kernels/gen.py}
+     %{dep:kernels/src/kernels.h}
+     %{dep:kernels/src/device.h}
+     %{dep:kernels/src/loop.h}
+     %{dep:kernels/src/fold.h}
+     %{dep:kernels/src/tape.h}
+     %{dep:kernels/src/values.h}
+     %{dep:../kernel/nx_kernel.h}
+     %{dep:../kernel/nx_kinds.h}
+     %{dep:../kernel/nx_kinds_real.h}
+     %{dep:../kernel/nx_kinds_complex.h}
+     %{dep:../array/nx_dtype.h}
+     %{dep:kernels/src/loop_scan.metal})))))
+
+(rule
+ (target loop_network_metallib.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (chdir
+    %{workspace_root}
+    (run
+     %{exe:kernels/fresh.exe}
+     %{dep:kernels/loop_network.metallib}
+     %{dep:kernels/gen.py}
+     %{dep:kernels/src/kernels.h}
+     %{dep:kernels/src/device.h}
+     %{dep:kernels/src/loop.h}
+     %{dep:kernels/src/fold.h}
+     %{dep:kernels/src/tape.h}
+     %{dep:kernels/src/values.h}
+     %{dep:../kernel/nx_kernel.h}
+     %{dep:../kernel/nx_kinds.h}
+     %{dep:../kernel/nx_kinds_real.h}
+     %{dep:../kernel/nx_kinds_complex.h}
+     %{dep:../array/nx_dtype.h}
+     %{dep:kernels/src/loop_network.metal})))))

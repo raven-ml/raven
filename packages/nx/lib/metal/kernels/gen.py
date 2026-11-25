@@ -20,13 +20,15 @@ below forbid, reading each unit's IR:
 
 - static threadgroup memory: a group's threadgroup memory is its one
   dynamic binding, of the bytes its launch states;
-- for the library and the steps, a kernel whose parameter bytes differ from
-  its row of kernels.h, or whose [[max_total_threads_per_threadgroup(n)]],
-  where it states one, differs from its row's threads, or a kernel the
-  table lacks or a row the metallib lacks: the steps' metallib holds the
-  rows of NX_FAMILY_FFT_STEPS, the library every other. A kernel that
-  states no bound lets its registers set its pipeline's limit, which the
-  host reads and checks against its row's threads.
+- for every metallib but the harness's, a kernel whose parameter bytes
+  differ from its row of kernels.h, or whose
+  [[max_total_threads_per_threadgroup(n)]], where it states one, differs
+  from its row's threads, or a kernel the table lacks or a row the
+  metallib lacks: the steps' metallib holds the rows of
+  NX_FAMILY_FFT_STEPS, each interpreters' metallib the rows of its
+  NX_FAMILY_TAPE_ family, the library every other. A kernel that states
+  no bound lets its registers set its pipeline's limit, which the host
+  reads and checks against its row's threads.
 
 It prints each kernel's bytes in the metallib, its function's module, and
 each metallib's total.
@@ -58,17 +60,18 @@ the bound is stated at, and fails if a build takes more than
 MOST_COLD_MS. A program of its own, cold.m, which xcrun's clang compiles,
 builds each kernel of the committed metallibs as rig does at a call's
 first launch: a library kernel once for each value of its function
-constants, which are bools, and a specialised step once for each key a
-plan may launch, of fft_keys.txt, which fft_keys.exe prints from the
-planner and runtest checks. Each of COLD_ROUNDS runs, the second in
+constants, which are bools, and a keyed kernel, a specialised step or an
+interpreter, once for each key a plan may launch, of fft_keys.txt and
+loop_keys.txt, which fft_keys.exe and loop_keys.exe print from the
+planners and runtest checks. Each of COLD_ROUNDS runs, the second in
 reverse order of builds and of each kernel's values, is a fresh process
 for each metallib, with a bundle identifier no run used before, so
 Metal's cache for it starts empty and serves no build warm; the run
 deletes it after. A process's first build, of its metallib's stamp,
 starts Metal's compiler, and is timed apart. It prints each build's
-median, the runs' spread and a library kernel's bytes of applegpu_g13s
-code from the toolchain's metal-tt, a guide: on an M1 Max a cold build
-took 5-11 ms a KiB, by the code. Then it prints each family's sums.
+median, the runs' spread and, but for a step's, its bytes of
+applegpu_g13s code from the toolchain's metal-tt, a guide: on an M1 Max
+a cold build took 5-11 ms a KiB, by the code. Then it prints each family's sums.
 NAMEs choose kernels or families; --stale chooses, among them, the
 builds whose rows of the record are missing or stale, and --count N the
 first N, so that a run fits a hold.
@@ -78,7 +81,7 @@ their rows: a row a build, with its values, median, spread, code, its
 function's module hash, the machine, the 1-minute load when the run
 began, and the date. A row whose module hash is not its function's in
 the committed metallib is stale. The record drops a kernel no metallib
-holds and a key fft_keys.txt no longer lists, and it is written whether
+holds and a key the keys' files no longer list, and it is written whether
 or not the builds pass, so that it shows the builds past the bound. The
 times are the CPU's: a figure is the machine's own on AC power with a
 1-minute load under 4 and an idle GPU, and another load can only slow
@@ -121,11 +124,33 @@ METALLIB = ["xcrun", "-sdk", "macosx", "metallib"]
 INCLUDES = ["lib/metal/kernels/src", "lib/array", "lib/kernel"]
 
 # Each metallib: its path, its units, the sources its stamp covers, in the
-# order of the dune rule that checks it, and the families of kernels.h's
-# rows it holds: every family but STEPS, STEPS alone, or no row (the
-# harness). A unit compiles alone.
-LIBRARY, STEPS = "library", "steps"
+# order of the dune rule that checks it, and the family of kernels.h's rows
+# it holds: a keyed family's, whose pipelines are made a key at a time,
+# every other family's (LIBRARY), or no row (None, the harness). A unit
+# compiles alone.
+LIBRARY = "library"
 STEPS_FAMILY = "NX_FAMILY_FFT_STEPS"
+
+# The sources an interpreters' metallib reads beside its unit.
+TAPE_SOURCES = [
+    "lib/metal/kernels/gen.py",
+    "lib/metal/kernels/src/kernels.h",
+    "lib/metal/kernels/src/device.h",
+    "lib/metal/kernels/src/loop.h",
+    "lib/metal/kernels/src/fold.h",
+    "lib/metal/kernels/src/tape.h",
+    "lib/metal/kernels/src/values.h",
+    "lib/kernel/nx_kernel.h",
+    "lib/kernel/nx_kinds.h",
+    "lib/kernel/nx_kinds_real.h",
+    "lib/kernel/nx_kinds_complex.h",
+    "lib/array/nx_dtype.h",
+]
+
+# Each mode's interpreters: its metallib's name, unit and family.
+TAPES = [("map", "NX_FAMILY_TAPE_MAP"), ("reduce", "NX_FAMILY_TAPE_REDUCE"),
+         ("scan", "NX_FAMILY_TAPE_SCAN"),
+         ("network", "NX_FAMILY_TAPE_NETWORK")]
 
 METALLIBS = [
     ("lib/metal/kernels/nx_metal.metallib", [
@@ -143,6 +168,7 @@ METALLIBS = [
         "lib/metal/kernels/gen.py",
         "lib/metal/kernels/src/kernels.h",
         "lib/metal/kernels/src/device.h",
+        "lib/metal/kernels/src/loop.h",
         "lib/metal/kernels/src/tape.h",
         "lib/metal/kernels/src/fold.h",
         "lib/metal/kernels/src/values.h",
@@ -178,7 +204,11 @@ METALLIBS = [
         "lib/metal/kernels/src/device.h",
         "lib/metal/kernels/src/fft.h",
         "lib/metal/kernels/src/fft_steps.metal",
-    ], STEPS),
+    ], STEPS_FAMILY),
+    *[(f"lib/metal/kernels/loop_{mode}.metallib",
+       [f"lib/metal/kernels/src/loop_{mode}.metal"],
+       TAPE_SOURCES + [f"lib/metal/kernels/src/loop_{mode}.metal"], family)
+      for mode, family in TAPES],
     ("test/metal/support/harness.metallib", [
         "test/metal/support/harness.metal",
     ], [
@@ -432,10 +462,11 @@ COLD_COLUMNS = ["kernel", "values", "ms", "spread", "kib", "module",
 MODULE_DIGITS = 16
 # --sizes prints the slowest SIZES_SHOWN builds; the record holds them all.
 SIZES_SHOWN = 60
-# The specialised steps' keys a plan may launch, as fft_keys.exe prints
-# them and runtest checks: a line each, a kernel's function, then its
-# constants' values by index.
-FFT_KEYS = "lib/metal/kernels/fft_keys.txt"
+# The keys a plan may launch, the specialised steps' and the
+# interpreters', as fft_keys.exe and loop_keys.exe print them and runtest
+# checks: a line each, a kernel's function, then its constants' values by
+# index.
+KEYS = ["lib/metal/kernels/fft_keys.txt", "lib/metal/kernels/loop_keys.txt"]
 
 # The code Metal compiles for an M1 Max's GPU, by the toolchain's metal-tt
 # offline, which --sizes prints as a guide beside each build's time.
@@ -517,11 +548,12 @@ def user_cache():
 def cold_round(source, directory, lib, warm, names, down):
     """One run of the timer cold.m, [source], over [names] of the metallib
     at [lib], after a build of [warm]: that build's ms, which starts
-    Metal's compiler, and each other build's, by (name, values). Each
-    kernel's values go from the last down if [down]. The timer is linked
-    with a bundle identifier of its own, so Metal's cache for it starts
-    empty and holds no build that could serve one warm; the cache is
-    deleted after."""
+    Metal's compiler; each other build's, by (name, values); and the
+    values of the constants each build's function declares, by (name,
+    values). Each kernel's values go from the last down if [down]. The
+    timer is linked with a bundle identifier of its own, so Metal's cache
+    for it starts empty and holds no build that could serve one warm; the
+    cache is deleted after."""
     d = Path(directory)
     bundle = f"org.raven.nx-metal-cold.{uuid.uuid4().hex}"
     cache = user_cache() / bundle
@@ -543,7 +575,9 @@ def cold_round(source, directory, lib, warm, names, down):
     if lines[0][1] != COLD_GPU:
         sys.exit(f"the GPU is {lines[0][1]!r}, not {COLD_GPU!r}, at whose "
                  "rates the bound is stated")
-    return float(lines[1][1]), {(n, v): float(ms) for ms, n, v in lines[2:]}
+    builds = lines[2:]
+    return (float(lines[1][1]), {(n, v): float(ms) for ms, n, v, _ in builds},
+            {(n, v): d for _, n, v, d in builds})
 
 
 def machine():
@@ -580,13 +614,16 @@ def write_record(rows):
     (nx / COLD_RECORD).write_text("\n".join(out) + "\n")
 
 
-def fft_keys():
-    """Each key of FFT_KEYS, in its order: its kernel and its values as
-    cold.m prints them, "0=4096,1=256,..."."""
+def keys():
+    """Each key of KEYS' files, in their order: its kernel and its values,
+    "0=4096,1=256,...", which cold.m reads as rig does: each constant its
+    function declares takes its index's value."""
     out = []
-    for line in (nx / FFT_KEYS).read_text().splitlines():
-        name, *values = line.split(" ")
-        out.append((name, ",".join(f"{i}={v}" for i, v in enumerate(values))))
+    for path in KEYS:
+        for line in (nx / path).read_text().splitlines():
+            name, *values = line.split(" ")
+            out.append((name,
+                        ",".join(f"{i}={v}" for i, v in enumerate(values))))
     return out
 
 
@@ -625,19 +662,20 @@ def sizes(families, chosen, stale, count):
     spread, and its code, the slowest first, then each family's sums;
     writes those builds' rows of the record; fails if a median passes
     MOST_COLD_MS. A build is a library kernel's, at each value of its
-    constants, or a specialised step's key of FFT_KEYS. [families] holds
-    each kernel's family name, by name."""
+    constants, or a keyed kernel's key of KEYS. [families] holds each
+    kernel's family name, by name."""
     unknown = [c for c in chosen
                if c not in families and c not in families.values()]
     if unknown:
         sys.exit(f"no kernel or family named {' '.join(unknown)}")
-    steps = {n for n, f in families.items() if f == STEPS_FAMILY}
-    keys = fft_keys()
-    strays = sorted({n for n, _ in keys} - steps)
-    if strays:
-        sys.exit(f"{FFT_KEYS}: keys of {' '.join(strays)}, no step's kernel")
     paths = {holds: path for path, _, _, holds in METALLIBS
-             if holds in (LIBRARY, STEPS)}
+             if holds is not None}
+    keyed = {n for n, f in families.items() if f in paths}
+    every_key = keys()
+    strays = sorted({n for n, _ in every_key} - keyed)
+    if strays:
+        sys.exit(f"{' '.join(KEYS)}: keys of {' '.join(strays)}, no keyed "
+                 "kernel")
     libs = {holds: (nx / path).read_bytes() for holds, path in paths.items()}
     modules = {}
     for lib in libs.values():
@@ -645,10 +683,11 @@ def sizes(families, chosen, stale, count):
     missing = sorted(set(families) - set(modules))
     if missing:
         sys.exit(f"no module hash for {' '.join(missing)}")
-    listed = set(keys)
+    listed = set(every_key)
     record = {k: row for k, row in read_record().items()
-              if k[0] in families and (k[0] not in steps or k in listed)}
-    every = [(n, None) for n in sorted(families) if n not in steps] + keys
+              if k[0] in families and (k[0] not in keyed or k in listed)}
+    every = [(n, None) for n in sorted(families) if n not in keyed]
+    every += every_key
     builds = [(n, v) for n, v in every
               if not chosen or n in chosen or families[n] in chosen]
     if stale:
@@ -661,12 +700,14 @@ def sizes(families, chosen, stale, count):
         "%Y-%m-%dT%H:%MZ")
     start = time.monotonic()
     times = {}
+    declared = {}
     starts = []
     with tempfile.TemporaryDirectory() as directory:
         d = Path(directory)
-        for holds in (LIBRARY, STEPS):
+        for holds in libs:
             args = [n if v is None else f"{n}:{v}" for n, v in builds
-                    if (n in steps) == (holds == STEPS)]
+                    if families[n] == holds
+                    or (holds == LIBRARY and n not in keyed)]
             if not args:
                 continue
             lib = d / f"{holds}.metallib"
@@ -676,9 +717,10 @@ def sizes(families, chosen, stale, count):
             for i in range(COLD_ROUNDS):
                 down = i % 2 == 1
                 order = args[::-1] if down else args
-                begun, builds_ms = cold_round(COLD_SOURCE, d, lib, warm,
-                                              order, down)
+                begun, builds_ms, given = cold_round(COLD_SOURCE, d, lib,
+                                                     warm, order, down)
                 starts.append(begun)
+                declared.update(given)
                 for key, ms in builds_ms.items():
                     times.setdefault(key, []).append(ms)
     timed = time.monotonic() - start
@@ -686,8 +728,10 @@ def sizes(families, chosen, stale, count):
     plain = [n for (n, v) in times if v == "-"]
     code = {(n, "-"): kib for n, kib in code_sizes(library, plain).items()}
     for n, v in times:
-        if v != "-" and n not in steps:
-            code[(n, v)] = specialised_size(library, n, values_of(v))
+        if v == "-" or families[n] == STEPS_FAMILY:
+            continue
+        lib = libs[families[n]] if n in keyed else library
+        code[(n, v)] = specialised_size(lib, n, values_of(declared[(n, v)]))
     out = []
     for (n, v), ms in times.items():
         ms = sorted(ms)
@@ -890,9 +934,9 @@ def constructor(name):
 
 
 def kernels_ml():
-    """kernels.ml's text; each kernel's (threads, words) by name, for the
-    library and the steps; and each library kernel's family, by name, as
-    its NX_FAMILY_ constant's name."""
+    """kernels.ml's text; each kernel's (threads, words) by name, by the
+    metallib that holds it, its keyed family's name or LIBRARY; and each
+    kernel's family, by name, as its NX_FAMILY_ constant's name."""
     rows = table()
     if any(len(r) != 4 for r in rows):
         sys.exit("kernels.h: a row of NX_METAL_KERNELS is not "
@@ -932,14 +976,16 @@ def kernels_ml():
         v = value[name]
         out.append(f"let {ocaml} = {v if v >= 0 else f'({v})'}")
     text = "\n".join(out) + "\n"
-    steps = value[STEPS_FAMILY]
     family_name = {value[n]: n for n in names if n.startswith("NX_FAMILY_")}
     families = {name: family_name[family]
                 for name, (family, _, _) in facts.items()}
-    return text, {holds: {name: (threads, words)
-                          for name, (family, threads, words) in facts.items()
-                          if (family == steps) == (holds == STEPS)}
-                  for holds in (LIBRARY, STEPS)}, families
+    keyed = {holds for _, _, _, holds in METALLIBS
+             if holds not in (None, LIBRARY)}
+    rows = {}
+    for name, (_, threads, words) in facts.items():
+        holds = families[name] if families[name] in keyed else LIBRARY
+        rows.setdefault(holds, {})[name] = (threads, words)
+    return text, rows, families
 
 
 def main():

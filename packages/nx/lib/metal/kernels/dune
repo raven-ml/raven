@@ -2,12 +2,13 @@
  (name fresh)
  (modules fresh))
 
-; The specialised steps' keys, which gen.py --sizes times: fft_keys.txt is
-; the list fft_keys prints, and dune promote updates it.
+; The specialised kernels' keys, which gen.py --sizes times: fft_keys.txt
+; and loop_keys.txt are the lists fft_keys and loop_keys print, and dune
+; promote updates them.
 
-(executable
- (name fft_keys)
- (modules fft_keys)
+(executables
+ (names fft_keys loop_keys)
+ (modules fft_keys loop_keys)
  (libraries nx_metal))
 
 (rule
@@ -20,3 +21,14 @@
  (package nx)
  (action
   (diff fft_keys.txt fft_keys.gen)))
+
+(rule
+ (with-stdout-to
+  loop_keys.gen
+  (run ./loop_keys.exe)))
+
+(rule
+ (alias runtest)
+ (package nx)
+ (action
+  (diff loop_keys.txt loop_keys.gen)))

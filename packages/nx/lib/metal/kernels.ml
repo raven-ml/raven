@@ -2753,10 +2753,10 @@ let family = function
   | Copy_step_64 -> 1
   | Widen -> 1
   | Zero -> 0
-  | Loop_map_v4 -> 2
-  | Loop_map_v1 -> 2
-  | Loop_map_tiled -> 2
-  | Loop_map_padded -> 2
+  | Loop_map_v4 -> 5
+  | Loop_map_v1 -> 5
+  | Loop_map_tiled -> 5
+  | Loop_map_padded -> 5
   | Loop_map_direct -> 2
   | Loop_map_direct_tiled -> 2
   | Loop_map_direct32 -> 2
@@ -2773,650 +2773,650 @@ let family = function
   | Loop_map_direct16_f16_long_tiled -> 2
   | Loop_map_direct8 -> 2
   | Loop_map_direct8_tiled -> 2
-  | Loop_cast_f32_8 -> 7
-  | Loop_cast_f32_16 -> 7
-  | Loop_cast_f32_32 -> 7
-  | Loop_cast_f32_64 -> 7
-  | Loop_cast_f16_8 -> 7
-  | Loop_cast_f16_16 -> 7
-  | Loop_cast_f16_32 -> 7
-  | Loop_cast_f16_64 -> 7
-  | Loop_cast_bf16_8 -> 7
-  | Loop_cast_bf16_16 -> 7
-  | Loop_cast_bf16_32 -> 7
-  | Loop_cast_bf16_64 -> 7
-  | Loop_cast_i64_8 -> 7
-  | Loop_cast_i64_16 -> 7
-  | Loop_cast_i64_32 -> 7
-  | Loop_cast_u64_8 -> 7
-  | Loop_cast_u64_16 -> 7
-  | Loop_cast_u64_32 -> 7
-  | Loop_cast_i32_8 -> 7
-  | Loop_cast_i32_16 -> 7
-  | Loop_cast_i32_32 -> 7
-  | Loop_cast_i32_64 -> 7
-  | Loop_cast_u32_8 -> 7
-  | Loop_cast_u32_16 -> 7
-  | Loop_cast_u32_32 -> 7
-  | Loop_cast_u32_64 -> 7
-  | Loop_cast_i16_8 -> 7
-  | Loop_cast_i16_16 -> 7
-  | Loop_cast_i16_32 -> 7
-  | Loop_cast_i16_64 -> 7
-  | Loop_cast_u16_8 -> 7
-  | Loop_cast_u16_16 -> 7
-  | Loop_cast_u16_32 -> 7
-  | Loop_cast_u16_64 -> 7
-  | Loop_cast_c64_8 -> 7
-  | Loop_cast_c64_16 -> 7
-  | Loop_cast_c64_32 -> 7
-  | Loop_cast_c64_64 -> 7
-  | Loop_cast_bit_8 -> 7
-  | Loop_cast_bit_16 -> 7
-  | Loop_cast_bit_32 -> 7
-  | Loop_cast_bit_64 -> 7
-  | Loop_cast_byte_8 -> 7
-  | Loop_cast_byte_16 -> 7
-  | Loop_cast_byte_32 -> 7
-  | Loop_cast_byte_64 -> 7
-  | Loop_cast_nibble_8 -> 7
-  | Loop_cast_nibble_16 -> 7
-  | Loop_cast_nibble_32 -> 7
-  | Loop_cast_nibble_64 -> 7
+  | Loop_cast_f32_8 -> 10
+  | Loop_cast_f32_16 -> 10
+  | Loop_cast_f32_32 -> 10
+  | Loop_cast_f32_64 -> 10
+  | Loop_cast_f16_8 -> 10
+  | Loop_cast_f16_16 -> 10
+  | Loop_cast_f16_32 -> 10
+  | Loop_cast_f16_64 -> 10
+  | Loop_cast_bf16_8 -> 10
+  | Loop_cast_bf16_16 -> 10
+  | Loop_cast_bf16_32 -> 10
+  | Loop_cast_bf16_64 -> 10
+  | Loop_cast_i64_8 -> 10
+  | Loop_cast_i64_16 -> 10
+  | Loop_cast_i64_32 -> 10
+  | Loop_cast_u64_8 -> 10
+  | Loop_cast_u64_16 -> 10
+  | Loop_cast_u64_32 -> 10
+  | Loop_cast_i32_8 -> 10
+  | Loop_cast_i32_16 -> 10
+  | Loop_cast_i32_32 -> 10
+  | Loop_cast_i32_64 -> 10
+  | Loop_cast_u32_8 -> 10
+  | Loop_cast_u32_16 -> 10
+  | Loop_cast_u32_32 -> 10
+  | Loop_cast_u32_64 -> 10
+  | Loop_cast_i16_8 -> 10
+  | Loop_cast_i16_16 -> 10
+  | Loop_cast_i16_32 -> 10
+  | Loop_cast_i16_64 -> 10
+  | Loop_cast_u16_8 -> 10
+  | Loop_cast_u16_16 -> 10
+  | Loop_cast_u16_32 -> 10
+  | Loop_cast_u16_64 -> 10
+  | Loop_cast_c64_8 -> 10
+  | Loop_cast_c64_16 -> 10
+  | Loop_cast_c64_32 -> 10
+  | Loop_cast_c64_64 -> 10
+  | Loop_cast_bit_8 -> 10
+  | Loop_cast_bit_16 -> 10
+  | Loop_cast_bit_32 -> 10
+  | Loop_cast_bit_64 -> 10
+  | Loop_cast_byte_8 -> 10
+  | Loop_cast_byte_16 -> 10
+  | Loop_cast_byte_32 -> 10
+  | Loop_cast_byte_64 -> 10
+  | Loop_cast_nibble_8 -> 10
+  | Loop_cast_nibble_16 -> 10
+  | Loop_cast_nibble_32 -> 10
+  | Loop_cast_nibble_64 -> 10
   | Loop_map_direct32_flat -> 2
   | Loop_map_direct32_long_flat -> 2
   | Loop_map_wide -> 5
-  | Loop_reduce_v4 -> 3
-  | Loop_reduce_v1 -> 3
-  | Loop_reduce_direct -> 3
-  | Loop_reduce_centered -> 3
-  | Loop_row_sum_f32 -> 6
-  | Loop_row_sum_bf16 -> 6
-  | Loop_row_sum_f16 -> 6
-  | Loop_row_max_f32 -> 6
-  | Loop_row_max_bf16 -> 6
-  | Loop_row_max_f16 -> 6
-  | Loop_row_min_f32 -> 6
-  | Loop_row_min_bf16 -> 6
-  | Loop_row_min_f16 -> 6
-  | Loop_row_argmax_f32 -> 6
-  | Loop_row_argmax_bf16 -> 6
-  | Loop_row_argmax_f16 -> 6
-  | Loop_row_argmin_f32 -> 6
-  | Loop_row_argmin_bf16 -> 6
-  | Loop_row_argmin_f16 -> 6
-  | Loop_row_logsumexp_f32 -> 6
-  | Loop_row_moments_f32 -> 6
-  | Loop_reduce_wide -> 5
+  | Loop_reduce_v4 -> 6
+  | Loop_reduce_v1 -> 6
+  | Loop_reduce_direct -> 6
+  | Loop_reduce_centered -> 6
+  | Loop_row_sum_f32 -> 9
+  | Loop_row_sum_bf16 -> 9
+  | Loop_row_sum_f16 -> 9
+  | Loop_row_max_f32 -> 9
+  | Loop_row_max_bf16 -> 9
+  | Loop_row_max_f16 -> 9
+  | Loop_row_min_f32 -> 9
+  | Loop_row_min_bf16 -> 9
+  | Loop_row_min_f16 -> 9
+  | Loop_row_argmax_f32 -> 9
+  | Loop_row_argmax_bf16 -> 9
+  | Loop_row_argmax_f16 -> 9
+  | Loop_row_argmin_f32 -> 9
+  | Loop_row_argmin_bf16 -> 9
+  | Loop_row_argmin_f16 -> 9
+  | Loop_row_logsumexp_f32 -> 9
+  | Loop_row_moments_f32 -> 9
+  | Loop_reduce_wide -> 6
   | Loop_merge -> 3
-  | Loop_scan_v4 -> 4
-  | Loop_scan_v1 -> 4
-  | Loop_scan_wide -> 5
+  | Loop_scan_v4 -> 7
+  | Loop_scan_v1 -> 7
+  | Loop_scan_wide -> 7
   | Loop_scan_direct -> 4
   | Loop_carries -> 4
-  | Loop_network_v4 -> 4
-  | Loop_network_v1 -> 4
-  | Loop_network_wide -> 5
-  | Contract_f32_64_kn_a -> 8
-  | Contract_f32_64_kn_e -> 8
-  | Contract_f32_64_kn_n -> 8
-  | Contract_f32_32_kn_a -> 8
-  | Contract_f32_32_kn_e -> 8
-  | Contract_f32_32_kn_n -> 8
-  | Contract_f32_16_kn_a -> 8
-  | Contract_f32_16_kn_e -> 8
-  | Contract_f32_16_kn_n -> 8
-  | Contract_f32_64_nk -> 9
-  | Contract_f32_32_nk -> 9
-  | Contract_f32_16_nk -> 9
-  | Contract_f16_64_kn_a -> 10
-  | Contract_f16_64_kn_e -> 10
-  | Contract_f16_64_kn_n -> 10
-  | Contract_f16_32_kn_a -> 10
-  | Contract_f16_32_kn_e -> 10
-  | Contract_f16_32_kn_n -> 10
-  | Contract_f16_16_kn_a -> 10
-  | Contract_f16_16_kn_e -> 10
-  | Contract_f16_16_kn_n -> 10
-  | Contract_f16_64_nk -> 11
-  | Contract_f16_32_nk -> 11
-  | Contract_f16_16_nk -> 11
-  | Contract_bf16_64_kn_a -> 12
-  | Contract_bf16_64_kn_e -> 12
-  | Contract_bf16_64_kn_n -> 12
-  | Contract_bf16_32_kn_a -> 12
-  | Contract_bf16_32_kn_e -> 12
-  | Contract_bf16_32_kn_n -> 12
-  | Contract_bf16_16_kn_a -> 12
-  | Contract_bf16_16_kn_e -> 12
-  | Contract_bf16_16_kn_n -> 12
-  | Contract_bf16_64_nk -> 13
-  | Contract_bf16_32_nk -> 13
-  | Contract_bf16_16_nk -> 13
-  | Contract_c64_64_kn_a -> 17
-  | Contract_c64_64_kn_e -> 17
-  | Contract_c64_64_kn_n -> 17
-  | Contract_c64_32_kn_a -> 17
-  | Contract_c64_32_kn_e -> 17
-  | Contract_c64_32_kn_n -> 17
-  | Contract_c64_16_kn_a -> 17
-  | Contract_c64_16_kn_e -> 17
-  | Contract_c64_16_kn_n -> 17
-  | Contract_c64_64_nk -> 18
-  | Contract_c64_32_nk -> 18
-  | Contract_c64_16_nk -> 18
-  | Contract_i8_64_kn -> 14
-  | Contract_i8_32_kn -> 14
-  | Contract_i8_16_kn -> 14
-  | Contract_i8_64_kn_n -> 14
-  | Contract_i8_32_kn_n -> 14
-  | Contract_i8_16_kn_n -> 14
-  | Contract_i8_64_nk -> 15
-  | Contract_i8_32_nk -> 15
-  | Contract_i8_16_nk -> 15
-  | Contract_finish -> 16
-  | Contract_scale -> 19
-  | Contract_band -> 19
-  | Contract_simt -> 20
-  | Contract_finish_int -> 20
-  | Contract_compact -> 20
-  | Contract_buckets -> 21
-  | Contract_rows_f32_32_kn -> 21
-  | Contract_rows_f32_16_kn -> 21
-  | Contract_rows_f32_32_kn_n -> 21
-  | Contract_rows_f32_16_kn_n -> 21
-  | Contract_rows_f32_32_nk -> 21
-  | Contract_rows_f32_16_nk -> 21
-  | Contract_rows_f16_32_kn -> 21
-  | Contract_rows_f16_16_kn -> 21
-  | Contract_rows_f16_32_kn_n -> 21
-  | Contract_rows_f16_16_kn_n -> 21
-  | Contract_rows_f16_32_nk -> 21
-  | Contract_rows_f16_16_nk -> 21
-  | Contract_rows_bf16_32_kn -> 21
-  | Contract_rows_bf16_16_kn -> 21
-  | Contract_rows_bf16_32_kn_n -> 21
-  | Contract_rows_bf16_16_kn_n -> 21
-  | Contract_rows_bf16_32_nk -> 21
-  | Contract_rows_bf16_16_nk -> 21
-  | Contract_rows_c64_32_kn -> 21
-  | Contract_rows_c64_16_kn -> 21
-  | Contract_rows_c64_32_kn_n -> 21
-  | Contract_rows_c64_16_kn_n -> 21
-  | Contract_rows_c64_32_nk -> 21
-  | Contract_rows_c64_16_nk -> 21
-  | Contract_ld_e2m1_by_exp_f32_32_kn -> 22
-  | Contract_ld_e2m1_by_exp_f32_16_kn -> 22
-  | Contract_rows_ld_e2m1_by_exp_f32_32_kn -> 22
-  | Contract_rows_ld_e2m1_by_exp_f32_16_kn -> 22
-  | Contract_ld_e2m1_by_exp_f32_32_nk -> 23
-  | Contract_ld_e2m1_by_exp_f32_16_nk -> 23
-  | Contract_rows_ld_e2m1_by_exp_f32_32_nk -> 23
-  | Contract_rows_ld_e2m1_by_exp_f32_16_nk -> 23
-  | Contract_ld_e2m1_by_exp_f16_32_kn -> 24
-  | Contract_ld_e2m1_by_exp_f16_16_kn -> 24
-  | Contract_rows_ld_e2m1_by_exp_f16_32_kn -> 24
-  | Contract_rows_ld_e2m1_by_exp_f16_16_kn -> 24
-  | Contract_ld_e2m1_by_exp_f16_32_nk -> 25
-  | Contract_ld_e2m1_by_exp_f16_16_nk -> 25
-  | Contract_rows_ld_e2m1_by_exp_f16_32_nk -> 25
-  | Contract_rows_ld_e2m1_by_exp_f16_16_nk -> 25
-  | Contract_ld_e2m1_by_exp_bf16_32_kn -> 26
-  | Contract_ld_e2m1_by_exp_bf16_16_kn -> 26
-  | Contract_rows_ld_e2m1_by_exp_bf16_32_kn -> 26
-  | Contract_rows_ld_e2m1_by_exp_bf16_16_kn -> 26
-  | Contract_ld_e2m1_by_exp_bf16_32_nk -> 27
-  | Contract_ld_e2m1_by_exp_bf16_16_nk -> 27
-  | Contract_rows_ld_e2m1_by_exp_bf16_32_nk -> 27
-  | Contract_rows_ld_e2m1_by_exp_bf16_16_nk -> 27
-  | Contract_ld_i8_by_f16_f32_32_kn -> 28
-  | Contract_ld_i8_by_f16_f32_16_kn -> 28
-  | Contract_rows_ld_i8_by_f16_f32_32_kn -> 28
-  | Contract_rows_ld_i8_by_f16_f32_16_kn -> 28
-  | Contract_ld_i8_by_f16_f32_32_nk -> 29
-  | Contract_ld_i8_by_f16_f32_16_nk -> 29
-  | Contract_rows_ld_i8_by_f16_f32_32_nk -> 29
-  | Contract_rows_ld_i8_by_f16_f32_16_nk -> 29
-  | Contract_ld_i8_by_f16_f16_32_kn -> 30
-  | Contract_ld_i8_by_f16_f16_16_kn -> 30
-  | Contract_rows_ld_i8_by_f16_f16_32_kn -> 30
-  | Contract_rows_ld_i8_by_f16_f16_16_kn -> 30
-  | Contract_ld_i8_by_f16_f16_32_nk -> 31
-  | Contract_ld_i8_by_f16_f16_16_nk -> 31
-  | Contract_rows_ld_i8_by_f16_f16_32_nk -> 31
-  | Contract_rows_ld_i8_by_f16_f16_16_nk -> 31
-  | Contract_ld_i8_by_f16_bf16_32_kn -> 32
-  | Contract_ld_i8_by_f16_bf16_16_kn -> 32
-  | Contract_rows_ld_i8_by_f16_bf16_32_kn -> 32
-  | Contract_rows_ld_i8_by_f16_bf16_16_kn -> 32
-  | Contract_ld_i8_by_f16_bf16_32_nk -> 33
-  | Contract_ld_i8_by_f16_bf16_16_nk -> 33
-  | Contract_rows_ld_i8_by_f16_bf16_32_nk -> 33
-  | Contract_rows_ld_i8_by_f16_bf16_16_nk -> 33
-  | Contract_ld_i8_by_f32_f32_32_kn -> 34
-  | Contract_ld_i8_by_f32_f32_16_kn -> 34
-  | Contract_rows_ld_i8_by_f32_f32_32_kn -> 34
-  | Contract_rows_ld_i8_by_f32_f32_16_kn -> 34
-  | Contract_ld_i8_by_f32_f32_32_nk -> 35
-  | Contract_ld_i8_by_f32_f32_16_nk -> 35
-  | Contract_rows_ld_i8_by_f32_f32_32_nk -> 35
-  | Contract_rows_ld_i8_by_f32_f32_16_nk -> 35
-  | Contract_ld_i8_by_f32_f16_32_kn -> 36
-  | Contract_ld_i8_by_f32_f16_16_kn -> 36
-  | Contract_rows_ld_i8_by_f32_f16_32_kn -> 36
-  | Contract_rows_ld_i8_by_f32_f16_16_kn -> 36
-  | Contract_ld_i8_by_f32_f16_32_nk -> 37
-  | Contract_ld_i8_by_f32_f16_16_nk -> 37
-  | Contract_rows_ld_i8_by_f32_f16_32_nk -> 37
-  | Contract_rows_ld_i8_by_f32_f16_16_nk -> 37
-  | Contract_ld_i8_by_f32_bf16_32_kn -> 38
-  | Contract_ld_i8_by_f32_bf16_16_kn -> 38
-  | Contract_rows_ld_i8_by_f32_bf16_32_kn -> 38
-  | Contract_rows_ld_i8_by_f32_bf16_16_kn -> 38
-  | Contract_ld_i8_by_f32_bf16_32_nk -> 39
-  | Contract_ld_i8_by_f32_bf16_16_nk -> 39
-  | Contract_rows_ld_i8_by_f32_bf16_32_nk -> 39
-  | Contract_rows_ld_i8_by_f32_bf16_16_nk -> 39
-  | Contract_mv_f32_f32_r1_nk -> 40
-  | Contract_mv_f32_f16_r1_nk -> 40
-  | Contract_mv_f32_bf16_r1_nk -> 40
-  | Contract_mv_f32_f16_r1_nk_typed -> 40
-  | Contract_mv_f32_bf16_r1_nk_typed -> 40
-  | Contract_mv_f16_f32_r1_nk -> 41
-  | Contract_mv_f16_f16_r1_nk -> 41
-  | Contract_mv_f16_bf16_r1_nk -> 41
-  | Contract_mv_f16_f16_r1_nk_typed -> 41
-  | Contract_mv_f16_bf16_r1_nk_typed -> 41
-  | Contract_mv_f16_f32_r2_nk -> 41
-  | Contract_mv_f16_f16_r2_nk -> 41
-  | Contract_mv_f16_bf16_r2_nk -> 41
-  | Contract_mv_f16_f16_r2_nk_typed -> 41
-  | Contract_mv_f16_bf16_r2_nk_typed -> 41
-  | Contract_mv_bf16_f32_r1_nk -> 42
-  | Contract_mv_bf16_f16_r1_nk -> 42
-  | Contract_mv_bf16_bf16_r1_nk -> 42
-  | Contract_mv_bf16_f16_r1_nk_typed -> 42
-  | Contract_mv_bf16_bf16_r1_nk_typed -> 42
-  | Contract_mv_bf16_f32_r2_nk -> 42
-  | Contract_mv_bf16_f16_r2_nk -> 42
-  | Contract_mv_bf16_bf16_r2_nk -> 42
-  | Contract_mv_bf16_f16_r2_nk_typed -> 42
-  | Contract_mv_bf16_bf16_r2_nk_typed -> 42
-  | Contract_mv_e2m1_f32_r1_nk -> 43
-  | Contract_mv_e2m1_f16_r1_nk -> 43
-  | Contract_mv_e2m1_bf16_r1_nk -> 43
-  | Contract_mv_e2m1_f16_r1_nk_typed -> 43
-  | Contract_mv_e2m1_bf16_r1_nk_typed -> 43
-  | Contract_mv_i8f16_f32_r1_nk -> 44
-  | Contract_mv_i8f16_f16_r1_nk -> 44
-  | Contract_mv_i8f16_bf16_r1_nk -> 44
-  | Contract_mv_i8f16_f16_r1_nk_typed -> 44
-  | Contract_mv_i8f16_bf16_r1_nk_typed -> 44
-  | Contract_mv_i8f32_f32_r1_nk -> 45
-  | Contract_mv_i8f32_f16_r1_nk -> 45
-  | Contract_mv_i8f32_bf16_r1_nk -> 45
-  | Contract_mv_i8f32_f16_r1_nk_typed -> 45
-  | Contract_mv_i8f32_bf16_r1_nk_typed -> 45
-  | Contract_mv_e2m1_f32_r1_nk_w32 -> 46
-  | Contract_mv_e2m1_f16_r1_nk_w32 -> 46
-  | Contract_mv_e2m1_bf16_r1_nk_w32 -> 46
-  | Contract_mv_e2m1_f16_r1_nk_typed_w32 -> 46
-  | Contract_mv_e2m1_bf16_r1_nk_typed_w32 -> 46
-  | Contract_mv_i8f16_f32_r1_nk_w32 -> 47
-  | Contract_mv_i8f16_f16_r1_nk_w32 -> 47
-  | Contract_mv_i8f16_bf16_r1_nk_w32 -> 47
-  | Contract_mv_i8f16_f16_r1_nk_typed_w32 -> 47
-  | Contract_mv_i8f16_bf16_r1_nk_typed_w32 -> 47
-  | Contract_mv_i8f32_f32_r1_nk_w32 -> 48
-  | Contract_mv_i8f32_f16_r1_nk_w32 -> 48
-  | Contract_mv_i8f32_bf16_r1_nk_w32 -> 48
-  | Contract_mv_i8f32_f16_r1_nk_typed_w32 -> 48
-  | Contract_mv_i8f32_bf16_r1_nk_typed_w32 -> 48
-  | Contract_mv_f32_f32_r1_kn -> 40
-  | Contract_mv_f32_f16_r1_kn -> 40
-  | Contract_mv_f32_bf16_r1_kn -> 40
-  | Contract_mv_f32_f16_r1_kn_typed -> 40
-  | Contract_mv_f32_bf16_r1_kn_typed -> 40
-  | Contract_mv_f16_f32_r1_kn -> 41
-  | Contract_mv_f16_f16_r1_kn -> 41
-  | Contract_mv_f16_bf16_r1_kn -> 41
-  | Contract_mv_f16_f16_r1_kn_typed -> 41
-  | Contract_mv_f16_bf16_r1_kn_typed -> 41
-  | Contract_mv_bf16_f32_r1_kn -> 42
-  | Contract_mv_bf16_f16_r1_kn -> 42
-  | Contract_mv_bf16_bf16_r1_kn -> 42
-  | Contract_mv_bf16_f16_r1_kn_typed -> 42
-  | Contract_mv_bf16_bf16_r1_kn_typed -> 42
-  | Contract_mv_e2m1_f32_r1_kn -> 43
-  | Contract_mv_e2m1_f16_r1_kn -> 43
-  | Contract_mv_e2m1_bf16_r1_kn -> 43
-  | Contract_mv_e2m1_f16_r1_kn_typed -> 43
-  | Contract_mv_e2m1_bf16_r1_kn_typed -> 43
-  | Contract_mv_e2m1_f32_r4_kn -> 43
-  | Contract_mv_e2m1_f16_r4_kn -> 43
-  | Contract_mv_e2m1_bf16_r4_kn -> 43
-  | Contract_mv_e2m1_f16_r4_kn_typed -> 43
-  | Contract_mv_e2m1_bf16_r4_kn_typed -> 43
-  | Contract_mv_i8f16_f32_r1_kn -> 44
-  | Contract_mv_i8f16_f16_r1_kn -> 44
-  | Contract_mv_i8f16_bf16_r1_kn -> 44
-  | Contract_mv_i8f16_f16_r1_kn_typed -> 44
-  | Contract_mv_i8f16_bf16_r1_kn_typed -> 44
-  | Contract_mv_i8f16_f32_r4_kn -> 44
-  | Contract_mv_i8f16_f16_r4_kn -> 44
-  | Contract_mv_i8f16_bf16_r4_kn -> 44
-  | Contract_mv_i8f16_f16_r4_kn_typed -> 44
-  | Contract_mv_i8f16_bf16_r4_kn_typed -> 44
-  | Contract_mv_i8f32_f32_r1_kn -> 45
-  | Contract_mv_i8f32_f16_r1_kn -> 45
-  | Contract_mv_i8f32_bf16_r1_kn -> 45
-  | Contract_mv_i8f32_f16_r1_kn_typed -> 45
-  | Contract_mv_i8f32_bf16_r1_kn_typed -> 45
-  | Contract_mv_i8f32_f32_r4_kn -> 45
-  | Contract_mv_i8f32_f16_r4_kn -> 45
-  | Contract_mv_i8f32_bf16_r4_kn -> 45
-  | Contract_mv_i8f32_f16_r4_kn_typed -> 45
-  | Contract_mv_i8f32_bf16_r4_kn_typed -> 45
-  | Contract_f32_64_kn_e_band -> 73
-  | Contract_f32_32_kn_e_band -> 73
-  | Contract_f32_16_kn_e_band -> 73
-  | Contract_f32_64_kn_n_band -> 73
-  | Contract_f32_32_kn_n_band -> 73
-  | Contract_f32_16_kn_n_band -> 73
-  | Contract_f32_64_nk_band -> 73
-  | Contract_f32_32_nk_band -> 73
-  | Contract_f32_16_nk_band -> 73
-  | Contract_rows_f32_32_kn_band -> 73
-  | Contract_rows_f32_16_kn_band -> 73
-  | Contract_rows_f32_32_kn_n_band -> 73
-  | Contract_rows_f32_16_kn_n_band -> 73
-  | Contract_rows_f32_32_nk_band -> 73
-  | Contract_rows_f32_16_nk_band -> 73
-  | Contract_f16_64_kn_e_band -> 74
-  | Contract_f16_32_kn_e_band -> 74
-  | Contract_f16_16_kn_e_band -> 74
-  | Contract_f16_64_kn_n_band -> 74
-  | Contract_f16_32_kn_n_band -> 74
-  | Contract_f16_16_kn_n_band -> 74
-  | Contract_f16_64_nk_band -> 74
-  | Contract_f16_32_nk_band -> 74
-  | Contract_f16_16_nk_band -> 74
-  | Contract_rows_f16_32_kn_band -> 74
-  | Contract_rows_f16_16_kn_band -> 74
-  | Contract_rows_f16_32_kn_n_band -> 74
-  | Contract_rows_f16_16_kn_n_band -> 74
-  | Contract_rows_f16_32_nk_band -> 74
-  | Contract_rows_f16_16_nk_band -> 74
-  | Contract_bf16_64_kn_e_band -> 75
-  | Contract_bf16_32_kn_e_band -> 75
-  | Contract_bf16_16_kn_e_band -> 75
-  | Contract_bf16_64_kn_n_band -> 75
-  | Contract_bf16_32_kn_n_band -> 75
-  | Contract_bf16_16_kn_n_band -> 75
-  | Contract_bf16_64_nk_band -> 75
-  | Contract_bf16_32_nk_band -> 75
-  | Contract_bf16_16_nk_band -> 75
-  | Contract_rows_bf16_32_kn_band -> 75
-  | Contract_rows_bf16_16_kn_band -> 75
-  | Contract_rows_bf16_32_kn_n_band -> 75
-  | Contract_rows_bf16_16_kn_n_band -> 75
-  | Contract_rows_bf16_32_nk_band -> 75
-  | Contract_rows_bf16_16_nk_band -> 75
-  | Contract_ld_e2m1_by_exp_f32_32_kn_band -> 76
-  | Contract_ld_e2m1_by_exp_f32_16_kn_band -> 76
-  | Contract_rows_ld_e2m1_by_exp_f32_32_kn_band -> 76
-  | Contract_rows_ld_e2m1_by_exp_f32_16_kn_band -> 76
-  | Contract_ld_e2m1_by_exp_f32_32_nk_band -> 76
-  | Contract_ld_e2m1_by_exp_f32_16_nk_band -> 76
-  | Contract_rows_ld_e2m1_by_exp_f32_32_nk_band -> 76
-  | Contract_rows_ld_e2m1_by_exp_f32_16_nk_band -> 76
-  | Contract_ld_i8_by_f16_f32_32_kn_band -> 77
-  | Contract_ld_i8_by_f16_f32_16_kn_band -> 77
-  | Contract_rows_ld_i8_by_f16_f32_32_kn_band -> 77
-  | Contract_rows_ld_i8_by_f16_f32_16_kn_band -> 77
-  | Contract_ld_i8_by_f16_f32_32_nk_band -> 77
-  | Contract_ld_i8_by_f16_f32_16_nk_band -> 77
-  | Contract_rows_ld_i8_by_f16_f32_32_nk_band -> 77
-  | Contract_rows_ld_i8_by_f16_f32_16_nk_band -> 77
-  | Contract_ld_i8_by_f32_f32_32_kn_band -> 78
-  | Contract_ld_i8_by_f32_f32_16_kn_band -> 78
-  | Contract_rows_ld_i8_by_f32_f32_32_kn_band -> 78
-  | Contract_rows_ld_i8_by_f32_f32_16_kn_band -> 78
-  | Contract_ld_i8_by_f32_f32_32_nk_band -> 78
-  | Contract_ld_i8_by_f32_f32_16_nk_band -> 78
-  | Contract_rows_ld_i8_by_f32_f32_32_nk_band -> 78
-  | Contract_rows_ld_i8_by_f32_f32_16_nk_band -> 78
-  | Fft_t_cpc -> 49
-  | Fft_t_cpc_w -> 50
-  | Fft_t_rpr -> 49
-  | Fft_t_rpr_w -> 50
-  | Fft_t_rpc -> 49
-  | Fft_t_rpc_w -> 50
-  | Fft_t_bpc -> 49
-  | Fft_t_bpc_w -> 50
-  | Fft_t_ctc -> 49
-  | Fft_t_ctc_w -> 50
-  | Fft_t_cph -> 49
-  | Fft_t_cph_w -> 50
-  | Fft_t_cpr -> 49
-  | Fft_t_cpr_w -> 50
-  | Fft_t_cic -> 49
-  | Fft_t_cic_w -> 50
-  | Fft_t_ric -> 49
-  | Fft_t_ric_w -> 50
-  | Fft_t_bic -> 49
-  | Fft_t_bic_w -> 50
-  | Fft_t_ckc -> 49
-  | Fft_t_ckc_w -> 50
-  | Fft_t_coc -> 49
-  | Fft_t_coc_w -> 50
-  | Fft_t_coh -> 49
-  | Fft_t_coh_w -> 50
-  | Fft_t_cor -> 49
-  | Fft_t_cor_w -> 50
-  | Fft_split -> 49
-  | Fft_split_w -> 50
-  | Fft_prepass -> 49
-  | Fft_prepass_w -> 50
-  | Fft_s4096 -> 49
-  | Fft_c4096_first -> 49
-  | Fft_c4096_last -> 49
-  | Fft_step_p8 -> 60
-  | Fft_step_p16 -> 60
-  | Fft_side_p8 -> 60
-  | Fft_side_p16 -> 60
-  | Sort_block_4 -> 51
-  | Sort_block_8 -> 51
-  | Sort_block_16 -> 51
-  | Sort_hist_4 -> 51
-  | Sort_hist_8 -> 51
-  | Sort_hist_16 -> 51
-  | Sort_count_4 -> 51
-  | Sort_count_8 -> 51
-  | Sort_count_16 -> 51
-  | Sort_scatter_4 -> 51
-  | Sort_scatter_8 -> 51
-  | Sort_scatter_16 -> 51
-  | Sort_scatter_wide_4 -> 51
-  | Sort_scatter_wide_8 -> 51
-  | Sort_scatter_wide_16 -> 51
-  | Sort_round_4 -> 51
-  | Sort_round_8 -> 51
-  | Sort_round_16 -> 51
-  | Sort_gather_4 -> 51
-  | Sort_gather_8 -> 51
-  | Sort_gather_16 -> 51
-  | Unique_count -> 51
-  | Unique_heads -> 51
-  | Unique_rank -> 51
-  | Unique_ids -> 51
-  | La_trsm_f32 -> 52
-  | La_trsm_c64 -> 53
-  | La_lu_panel_f32 -> 52
-  | La_lu_panel_c64 -> 53
-  | La_chol_f32 -> 52
-  | La_chol_c64 -> 53
-  | La_qr_panel_f32 -> 52
-  | La_qr_panel_c64 -> 53
-  | La_gather -> 54
-  | La_chol_finish -> 54
-  | La_diag_zero -> 54
-  | La_nan_where -> 54
-  | La_qr_out -> 54
-  | La_dense_v -> 54
-  | La_iota -> 54
-  | Contract_f32_rt_64_kn_a -> 55
-  | Contract_f32_rt_64_kn_e -> 55
-  | Contract_f32_rt_64_kn_n -> 55
-  | Contract_f32_rt_32_kn_a -> 55
-  | Contract_f32_rt_32_kn_e -> 55
-  | Contract_f32_rt_32_kn_n -> 55
-  | Contract_f32_rt_16_kn_a -> 55
-  | Contract_f32_rt_16_kn_e -> 55
-  | Contract_f32_rt_16_kn_n -> 55
-  | Contract_f32_rt_64_nk -> 56
-  | Contract_f32_rt_32_nk -> 56
-  | Contract_f32_rt_16_nk -> 56
-  | Contract_f32_neg_64_kn_a -> 57
-  | Contract_f32_neg_64_kn_e -> 57
-  | Contract_f32_neg_64_kn_n -> 57
-  | Contract_f32_neg_32_kn_a -> 57
-  | Contract_f32_neg_32_kn_e -> 57
-  | Contract_f32_neg_32_kn_n -> 57
-  | Contract_f32_neg_16_kn_a -> 57
-  | Contract_f32_neg_16_kn_e -> 57
-  | Contract_f32_neg_16_kn_n -> 57
-  | Contract_f32_neg_64_nk -> 58
-  | Contract_f32_neg_32_nk -> 58
-  | Contract_f32_neg_16_nk -> 58
-  | Contract_copy -> 59
-  | Move -> 61
-  | Move_fill -> 61
-  | Runs -> 61
-  | Runs_carry -> 61
-  | Runs_positions -> 61
-  | Fold_0 -> 61
-  | Fold_1 -> 61
-  | Fold_2 -> 61
-  | Fold_3 -> 61
-  | Fold_n -> 61
-  | Fold_w -> 61
-  | Sp_eigh_jacobi_f32 -> 62
-  | Sp_eigh_jacobi_c64 -> 63
-  | Sp_svd_jacobi_f32 -> 64
-  | Sp_svd_jacobi_c64 -> 65
-  | Sp_td_stage -> 66
-  | Sp_td_step_f32 -> 62
-  | Sp_td_step_c64 -> 63
-  | Sp_td_hemv -> 66
-  | Sp_td_diag -> 66
-  | Sp_td_vcopy -> 66
-  | Sp_td_zinit -> 66
-  | Sp_td_out -> 66
-  | Sp_dc_leaves -> 66
-  | Sp_dc_scatter -> 66
-  | Sp_dc_prepare -> 66
-  | Sp_dc_deflate -> 66
-  | Sp_dc_rotate -> 66
-  | Sp_dc_rank -> 66
-  | Sp_dc_gather -> 66
-  | Sp_dc_secular -> 66
-  | Sp_dc_product -> 66
-  | Sp_dc_sort -> 66
-  | Sp_dc_place -> 66
-  | Sp_larft -> 67
-  | Sp_tri_bounds -> 67
-  | Sp_tri_bisect -> 67
-  | Sp_eye -> 67
-  | Sp_bd_stage -> 68
-  | Sp_bd_left_f32 -> 64
-  | Sp_bd_left_c64 -> 65
-  | Sp_bd_wh -> 68
-  | Sp_bd_lsum -> 68
-  | Sp_bd_lfin -> 68
-  | Sp_bd_lscale -> 68
-  | Sp_bd_whc -> 68
-  | Sp_bd_whfin -> 68
-  | Sp_bd_updl -> 68
-  | Sp_bd_right_f32 -> 64
-  | Sp_bd_right_c64 -> 65
-  | Sp_bd_wn -> 68
-  | Sp_bd_updr -> 68
-  | Sp_bd_tgk -> 68
-  | Sp_bd_values -> 68
-  | Sp_bd_ginit -> 68
-  | Sp_bd_gen -> 68
-  | Sp_bd_apply -> 68
-  | Sp_bd_xinit -> 68
-  | Sp_bd_vcopy -> 68
-  | Sp_bd_rank -> 68
-  | Sp_bd_out -> 68
-  | Sp_eig_in_f32 -> 69
-  | Sp_eig_in_c64 -> 70
-  | Sp_eig_count_f32 -> 69
-  | Sp_eig_count_c64 -> 70
-  | Sp_eig_colcnt_f32 -> 69
-  | Sp_eig_colcnt_c64 -> 70
-  | Sp_eig_iso_f32 -> 69
-  | Sp_eig_iso_c64 -> 70
-  | Sp_eig_perm_f32 -> 69
-  | Sp_eig_perm_c64 -> 70
-  | Sp_eig_rows_f32 -> 69
-  | Sp_eig_rows_c64 -> 70
-  | Sp_eig_big_f32 -> 69
-  | Sp_eig_big_c64 -> 70
-  | Sp_eig_scale_f32 -> 69
-  | Sp_eig_scale_c64 -> 70
-  | Sp_eig_hd_f32 -> 69
-  | Sp_eig_hd_c64 -> 70
-  | Sp_eig_vcopy_f32 -> 69
-  | Sp_eig_vcopy_c64 -> 70
-  | Sp_eig_clear_f32 -> 69
-  | Sp_eig_clear_c64 -> 70
-  | Sp_eig_qr_f32 -> 69
-  | Sp_eig_qr_c64 -> 70
-  | Sp_eig_drain_f32 -> 69
-  | Sp_eig_drain_c64 -> 70
-  | Sp_eig_w_f32 -> 69
-  | Sp_eig_w_c64 -> 70
-  | Sp_eig_norms_f32 -> 69
-  | Sp_eig_norms_c64 -> 70
-  | Sp_eig_xinit_f32 -> 69
-  | Sp_eig_xinit_c64 -> 70
-  | Sp_eig_block_f32 -> 69
-  | Sp_eig_block_c64 -> 70
-  | Sp_eig_zcopy_f32 -> 69
-  | Sp_eig_zcopy_c64 -> 70
-  | Sp_eig_zx_f32 -> 69
-  | Sp_eig_zx_c64 -> 70
-  | Sp_eig_finish -> 71
-  | Attention_tile_f32_64_32 -> 72
-  | Attention_tile_f32_64_64 -> 72
-  | Attention_tile_f32_64_128 -> 72
-  | Attention_tile_f32_128_32 -> 72
-  | Attention_tile_f32_128_64 -> 72
-  | Attention_tile_f32_128_128 -> 72
-  | Attention_tile_f32_w_32 -> 72
-  | Attention_tile_f32_w_64 -> 72
-  | Attention_tile_f32_w_128 -> 72
-  | Attention_tile_f16_64_32 -> 72
-  | Attention_tile_f16_64_64 -> 72
-  | Attention_tile_f16_64_128 -> 72
-  | Attention_tile_f16_128_32 -> 72
-  | Attention_tile_f16_128_64 -> 72
-  | Attention_tile_f16_128_128 -> 72
-  | Attention_tile_f16_w_32 -> 72
-  | Attention_tile_f16_w_64 -> 72
-  | Attention_tile_f16_w_128 -> 72
-  | Attention_tile_bf16_64_32 -> 72
-  | Attention_tile_bf16_64_64 -> 72
-  | Attention_tile_bf16_64_128 -> 72
-  | Attention_tile_bf16_128_32 -> 72
-  | Attention_tile_bf16_128_64 -> 72
-  | Attention_tile_bf16_128_128 -> 72
-  | Attention_tile_bf16_w_32 -> 72
-  | Attention_tile_bf16_w_64 -> 72
-  | Attention_tile_bf16_w_128 -> 72
+  | Loop_network_v4 -> 8
+  | Loop_network_v1 -> 8
+  | Loop_network_wide -> 8
+  | Contract_f32_64_kn_a -> 11
+  | Contract_f32_64_kn_e -> 11
+  | Contract_f32_64_kn_n -> 11
+  | Contract_f32_32_kn_a -> 11
+  | Contract_f32_32_kn_e -> 11
+  | Contract_f32_32_kn_n -> 11
+  | Contract_f32_16_kn_a -> 11
+  | Contract_f32_16_kn_e -> 11
+  | Contract_f32_16_kn_n -> 11
+  | Contract_f32_64_nk -> 12
+  | Contract_f32_32_nk -> 12
+  | Contract_f32_16_nk -> 12
+  | Contract_f16_64_kn_a -> 13
+  | Contract_f16_64_kn_e -> 13
+  | Contract_f16_64_kn_n -> 13
+  | Contract_f16_32_kn_a -> 13
+  | Contract_f16_32_kn_e -> 13
+  | Contract_f16_32_kn_n -> 13
+  | Contract_f16_16_kn_a -> 13
+  | Contract_f16_16_kn_e -> 13
+  | Contract_f16_16_kn_n -> 13
+  | Contract_f16_64_nk -> 14
+  | Contract_f16_32_nk -> 14
+  | Contract_f16_16_nk -> 14
+  | Contract_bf16_64_kn_a -> 15
+  | Contract_bf16_64_kn_e -> 15
+  | Contract_bf16_64_kn_n -> 15
+  | Contract_bf16_32_kn_a -> 15
+  | Contract_bf16_32_kn_e -> 15
+  | Contract_bf16_32_kn_n -> 15
+  | Contract_bf16_16_kn_a -> 15
+  | Contract_bf16_16_kn_e -> 15
+  | Contract_bf16_16_kn_n -> 15
+  | Contract_bf16_64_nk -> 16
+  | Contract_bf16_32_nk -> 16
+  | Contract_bf16_16_nk -> 16
+  | Contract_c64_64_kn_a -> 20
+  | Contract_c64_64_kn_e -> 20
+  | Contract_c64_64_kn_n -> 20
+  | Contract_c64_32_kn_a -> 20
+  | Contract_c64_32_kn_e -> 20
+  | Contract_c64_32_kn_n -> 20
+  | Contract_c64_16_kn_a -> 20
+  | Contract_c64_16_kn_e -> 20
+  | Contract_c64_16_kn_n -> 20
+  | Contract_c64_64_nk -> 21
+  | Contract_c64_32_nk -> 21
+  | Contract_c64_16_nk -> 21
+  | Contract_i8_64_kn -> 17
+  | Contract_i8_32_kn -> 17
+  | Contract_i8_16_kn -> 17
+  | Contract_i8_64_kn_n -> 17
+  | Contract_i8_32_kn_n -> 17
+  | Contract_i8_16_kn_n -> 17
+  | Contract_i8_64_nk -> 18
+  | Contract_i8_32_nk -> 18
+  | Contract_i8_16_nk -> 18
+  | Contract_finish -> 19
+  | Contract_scale -> 22
+  | Contract_band -> 22
+  | Contract_simt -> 23
+  | Contract_finish_int -> 23
+  | Contract_compact -> 23
+  | Contract_buckets -> 24
+  | Contract_rows_f32_32_kn -> 24
+  | Contract_rows_f32_16_kn -> 24
+  | Contract_rows_f32_32_kn_n -> 24
+  | Contract_rows_f32_16_kn_n -> 24
+  | Contract_rows_f32_32_nk -> 24
+  | Contract_rows_f32_16_nk -> 24
+  | Contract_rows_f16_32_kn -> 24
+  | Contract_rows_f16_16_kn -> 24
+  | Contract_rows_f16_32_kn_n -> 24
+  | Contract_rows_f16_16_kn_n -> 24
+  | Contract_rows_f16_32_nk -> 24
+  | Contract_rows_f16_16_nk -> 24
+  | Contract_rows_bf16_32_kn -> 24
+  | Contract_rows_bf16_16_kn -> 24
+  | Contract_rows_bf16_32_kn_n -> 24
+  | Contract_rows_bf16_16_kn_n -> 24
+  | Contract_rows_bf16_32_nk -> 24
+  | Contract_rows_bf16_16_nk -> 24
+  | Contract_rows_c64_32_kn -> 24
+  | Contract_rows_c64_16_kn -> 24
+  | Contract_rows_c64_32_kn_n -> 24
+  | Contract_rows_c64_16_kn_n -> 24
+  | Contract_rows_c64_32_nk -> 24
+  | Contract_rows_c64_16_nk -> 24
+  | Contract_ld_e2m1_by_exp_f32_32_kn -> 25
+  | Contract_ld_e2m1_by_exp_f32_16_kn -> 25
+  | Contract_rows_ld_e2m1_by_exp_f32_32_kn -> 25
+  | Contract_rows_ld_e2m1_by_exp_f32_16_kn -> 25
+  | Contract_ld_e2m1_by_exp_f32_32_nk -> 26
+  | Contract_ld_e2m1_by_exp_f32_16_nk -> 26
+  | Contract_rows_ld_e2m1_by_exp_f32_32_nk -> 26
+  | Contract_rows_ld_e2m1_by_exp_f32_16_nk -> 26
+  | Contract_ld_e2m1_by_exp_f16_32_kn -> 27
+  | Contract_ld_e2m1_by_exp_f16_16_kn -> 27
+  | Contract_rows_ld_e2m1_by_exp_f16_32_kn -> 27
+  | Contract_rows_ld_e2m1_by_exp_f16_16_kn -> 27
+  | Contract_ld_e2m1_by_exp_f16_32_nk -> 28
+  | Contract_ld_e2m1_by_exp_f16_16_nk -> 28
+  | Contract_rows_ld_e2m1_by_exp_f16_32_nk -> 28
+  | Contract_rows_ld_e2m1_by_exp_f16_16_nk -> 28
+  | Contract_ld_e2m1_by_exp_bf16_32_kn -> 29
+  | Contract_ld_e2m1_by_exp_bf16_16_kn -> 29
+  | Contract_rows_ld_e2m1_by_exp_bf16_32_kn -> 29
+  | Contract_rows_ld_e2m1_by_exp_bf16_16_kn -> 29
+  | Contract_ld_e2m1_by_exp_bf16_32_nk -> 30
+  | Contract_ld_e2m1_by_exp_bf16_16_nk -> 30
+  | Contract_rows_ld_e2m1_by_exp_bf16_32_nk -> 30
+  | Contract_rows_ld_e2m1_by_exp_bf16_16_nk -> 30
+  | Contract_ld_i8_by_f16_f32_32_kn -> 31
+  | Contract_ld_i8_by_f16_f32_16_kn -> 31
+  | Contract_rows_ld_i8_by_f16_f32_32_kn -> 31
+  | Contract_rows_ld_i8_by_f16_f32_16_kn -> 31
+  | Contract_ld_i8_by_f16_f32_32_nk -> 32
+  | Contract_ld_i8_by_f16_f32_16_nk -> 32
+  | Contract_rows_ld_i8_by_f16_f32_32_nk -> 32
+  | Contract_rows_ld_i8_by_f16_f32_16_nk -> 32
+  | Contract_ld_i8_by_f16_f16_32_kn -> 33
+  | Contract_ld_i8_by_f16_f16_16_kn -> 33
+  | Contract_rows_ld_i8_by_f16_f16_32_kn -> 33
+  | Contract_rows_ld_i8_by_f16_f16_16_kn -> 33
+  | Contract_ld_i8_by_f16_f16_32_nk -> 34
+  | Contract_ld_i8_by_f16_f16_16_nk -> 34
+  | Contract_rows_ld_i8_by_f16_f16_32_nk -> 34
+  | Contract_rows_ld_i8_by_f16_f16_16_nk -> 34
+  | Contract_ld_i8_by_f16_bf16_32_kn -> 35
+  | Contract_ld_i8_by_f16_bf16_16_kn -> 35
+  | Contract_rows_ld_i8_by_f16_bf16_32_kn -> 35
+  | Contract_rows_ld_i8_by_f16_bf16_16_kn -> 35
+  | Contract_ld_i8_by_f16_bf16_32_nk -> 36
+  | Contract_ld_i8_by_f16_bf16_16_nk -> 36
+  | Contract_rows_ld_i8_by_f16_bf16_32_nk -> 36
+  | Contract_rows_ld_i8_by_f16_bf16_16_nk -> 36
+  | Contract_ld_i8_by_f32_f32_32_kn -> 37
+  | Contract_ld_i8_by_f32_f32_16_kn -> 37
+  | Contract_rows_ld_i8_by_f32_f32_32_kn -> 37
+  | Contract_rows_ld_i8_by_f32_f32_16_kn -> 37
+  | Contract_ld_i8_by_f32_f32_32_nk -> 38
+  | Contract_ld_i8_by_f32_f32_16_nk -> 38
+  | Contract_rows_ld_i8_by_f32_f32_32_nk -> 38
+  | Contract_rows_ld_i8_by_f32_f32_16_nk -> 38
+  | Contract_ld_i8_by_f32_f16_32_kn -> 39
+  | Contract_ld_i8_by_f32_f16_16_kn -> 39
+  | Contract_rows_ld_i8_by_f32_f16_32_kn -> 39
+  | Contract_rows_ld_i8_by_f32_f16_16_kn -> 39
+  | Contract_ld_i8_by_f32_f16_32_nk -> 40
+  | Contract_ld_i8_by_f32_f16_16_nk -> 40
+  | Contract_rows_ld_i8_by_f32_f16_32_nk -> 40
+  | Contract_rows_ld_i8_by_f32_f16_16_nk -> 40
+  | Contract_ld_i8_by_f32_bf16_32_kn -> 41
+  | Contract_ld_i8_by_f32_bf16_16_kn -> 41
+  | Contract_rows_ld_i8_by_f32_bf16_32_kn -> 41
+  | Contract_rows_ld_i8_by_f32_bf16_16_kn -> 41
+  | Contract_ld_i8_by_f32_bf16_32_nk -> 42
+  | Contract_ld_i8_by_f32_bf16_16_nk -> 42
+  | Contract_rows_ld_i8_by_f32_bf16_32_nk -> 42
+  | Contract_rows_ld_i8_by_f32_bf16_16_nk -> 42
+  | Contract_mv_f32_f32_r1_nk -> 43
+  | Contract_mv_f32_f16_r1_nk -> 43
+  | Contract_mv_f32_bf16_r1_nk -> 43
+  | Contract_mv_f32_f16_r1_nk_typed -> 43
+  | Contract_mv_f32_bf16_r1_nk_typed -> 43
+  | Contract_mv_f16_f32_r1_nk -> 44
+  | Contract_mv_f16_f16_r1_nk -> 44
+  | Contract_mv_f16_bf16_r1_nk -> 44
+  | Contract_mv_f16_f16_r1_nk_typed -> 44
+  | Contract_mv_f16_bf16_r1_nk_typed -> 44
+  | Contract_mv_f16_f32_r2_nk -> 44
+  | Contract_mv_f16_f16_r2_nk -> 44
+  | Contract_mv_f16_bf16_r2_nk -> 44
+  | Contract_mv_f16_f16_r2_nk_typed -> 44
+  | Contract_mv_f16_bf16_r2_nk_typed -> 44
+  | Contract_mv_bf16_f32_r1_nk -> 45
+  | Contract_mv_bf16_f16_r1_nk -> 45
+  | Contract_mv_bf16_bf16_r1_nk -> 45
+  | Contract_mv_bf16_f16_r1_nk_typed -> 45
+  | Contract_mv_bf16_bf16_r1_nk_typed -> 45
+  | Contract_mv_bf16_f32_r2_nk -> 45
+  | Contract_mv_bf16_f16_r2_nk -> 45
+  | Contract_mv_bf16_bf16_r2_nk -> 45
+  | Contract_mv_bf16_f16_r2_nk_typed -> 45
+  | Contract_mv_bf16_bf16_r2_nk_typed -> 45
+  | Contract_mv_e2m1_f32_r1_nk -> 46
+  | Contract_mv_e2m1_f16_r1_nk -> 46
+  | Contract_mv_e2m1_bf16_r1_nk -> 46
+  | Contract_mv_e2m1_f16_r1_nk_typed -> 46
+  | Contract_mv_e2m1_bf16_r1_nk_typed -> 46
+  | Contract_mv_i8f16_f32_r1_nk -> 47
+  | Contract_mv_i8f16_f16_r1_nk -> 47
+  | Contract_mv_i8f16_bf16_r1_nk -> 47
+  | Contract_mv_i8f16_f16_r1_nk_typed -> 47
+  | Contract_mv_i8f16_bf16_r1_nk_typed -> 47
+  | Contract_mv_i8f32_f32_r1_nk -> 48
+  | Contract_mv_i8f32_f16_r1_nk -> 48
+  | Contract_mv_i8f32_bf16_r1_nk -> 48
+  | Contract_mv_i8f32_f16_r1_nk_typed -> 48
+  | Contract_mv_i8f32_bf16_r1_nk_typed -> 48
+  | Contract_mv_e2m1_f32_r1_nk_w32 -> 49
+  | Contract_mv_e2m1_f16_r1_nk_w32 -> 49
+  | Contract_mv_e2m1_bf16_r1_nk_w32 -> 49
+  | Contract_mv_e2m1_f16_r1_nk_typed_w32 -> 49
+  | Contract_mv_e2m1_bf16_r1_nk_typed_w32 -> 49
+  | Contract_mv_i8f16_f32_r1_nk_w32 -> 50
+  | Contract_mv_i8f16_f16_r1_nk_w32 -> 50
+  | Contract_mv_i8f16_bf16_r1_nk_w32 -> 50
+  | Contract_mv_i8f16_f16_r1_nk_typed_w32 -> 50
+  | Contract_mv_i8f16_bf16_r1_nk_typed_w32 -> 50
+  | Contract_mv_i8f32_f32_r1_nk_w32 -> 51
+  | Contract_mv_i8f32_f16_r1_nk_w32 -> 51
+  | Contract_mv_i8f32_bf16_r1_nk_w32 -> 51
+  | Contract_mv_i8f32_f16_r1_nk_typed_w32 -> 51
+  | Contract_mv_i8f32_bf16_r1_nk_typed_w32 -> 51
+  | Contract_mv_f32_f32_r1_kn -> 43
+  | Contract_mv_f32_f16_r1_kn -> 43
+  | Contract_mv_f32_bf16_r1_kn -> 43
+  | Contract_mv_f32_f16_r1_kn_typed -> 43
+  | Contract_mv_f32_bf16_r1_kn_typed -> 43
+  | Contract_mv_f16_f32_r1_kn -> 44
+  | Contract_mv_f16_f16_r1_kn -> 44
+  | Contract_mv_f16_bf16_r1_kn -> 44
+  | Contract_mv_f16_f16_r1_kn_typed -> 44
+  | Contract_mv_f16_bf16_r1_kn_typed -> 44
+  | Contract_mv_bf16_f32_r1_kn -> 45
+  | Contract_mv_bf16_f16_r1_kn -> 45
+  | Contract_mv_bf16_bf16_r1_kn -> 45
+  | Contract_mv_bf16_f16_r1_kn_typed -> 45
+  | Contract_mv_bf16_bf16_r1_kn_typed -> 45
+  | Contract_mv_e2m1_f32_r1_kn -> 46
+  | Contract_mv_e2m1_f16_r1_kn -> 46
+  | Contract_mv_e2m1_bf16_r1_kn -> 46
+  | Contract_mv_e2m1_f16_r1_kn_typed -> 46
+  | Contract_mv_e2m1_bf16_r1_kn_typed -> 46
+  | Contract_mv_e2m1_f32_r4_kn -> 46
+  | Contract_mv_e2m1_f16_r4_kn -> 46
+  | Contract_mv_e2m1_bf16_r4_kn -> 46
+  | Contract_mv_e2m1_f16_r4_kn_typed -> 46
+  | Contract_mv_e2m1_bf16_r4_kn_typed -> 46
+  | Contract_mv_i8f16_f32_r1_kn -> 47
+  | Contract_mv_i8f16_f16_r1_kn -> 47
+  | Contract_mv_i8f16_bf16_r1_kn -> 47
+  | Contract_mv_i8f16_f16_r1_kn_typed -> 47
+  | Contract_mv_i8f16_bf16_r1_kn_typed -> 47
+  | Contract_mv_i8f16_f32_r4_kn -> 47
+  | Contract_mv_i8f16_f16_r4_kn -> 47
+  | Contract_mv_i8f16_bf16_r4_kn -> 47
+  | Contract_mv_i8f16_f16_r4_kn_typed -> 47
+  | Contract_mv_i8f16_bf16_r4_kn_typed -> 47
+  | Contract_mv_i8f32_f32_r1_kn -> 48
+  | Contract_mv_i8f32_f16_r1_kn -> 48
+  | Contract_mv_i8f32_bf16_r1_kn -> 48
+  | Contract_mv_i8f32_f16_r1_kn_typed -> 48
+  | Contract_mv_i8f32_bf16_r1_kn_typed -> 48
+  | Contract_mv_i8f32_f32_r4_kn -> 48
+  | Contract_mv_i8f32_f16_r4_kn -> 48
+  | Contract_mv_i8f32_bf16_r4_kn -> 48
+  | Contract_mv_i8f32_f16_r4_kn_typed -> 48
+  | Contract_mv_i8f32_bf16_r4_kn_typed -> 48
+  | Contract_f32_64_kn_e_band -> 76
+  | Contract_f32_32_kn_e_band -> 76
+  | Contract_f32_16_kn_e_band -> 76
+  | Contract_f32_64_kn_n_band -> 76
+  | Contract_f32_32_kn_n_band -> 76
+  | Contract_f32_16_kn_n_band -> 76
+  | Contract_f32_64_nk_band -> 76
+  | Contract_f32_32_nk_band -> 76
+  | Contract_f32_16_nk_band -> 76
+  | Contract_rows_f32_32_kn_band -> 76
+  | Contract_rows_f32_16_kn_band -> 76
+  | Contract_rows_f32_32_kn_n_band -> 76
+  | Contract_rows_f32_16_kn_n_band -> 76
+  | Contract_rows_f32_32_nk_band -> 76
+  | Contract_rows_f32_16_nk_band -> 76
+  | Contract_f16_64_kn_e_band -> 77
+  | Contract_f16_32_kn_e_band -> 77
+  | Contract_f16_16_kn_e_band -> 77
+  | Contract_f16_64_kn_n_band -> 77
+  | Contract_f16_32_kn_n_band -> 77
+  | Contract_f16_16_kn_n_band -> 77
+  | Contract_f16_64_nk_band -> 77
+  | Contract_f16_32_nk_band -> 77
+  | Contract_f16_16_nk_band -> 77
+  | Contract_rows_f16_32_kn_band -> 77
+  | Contract_rows_f16_16_kn_band -> 77
+  | Contract_rows_f16_32_kn_n_band -> 77
+  | Contract_rows_f16_16_kn_n_band -> 77
+  | Contract_rows_f16_32_nk_band -> 77
+  | Contract_rows_f16_16_nk_band -> 77
+  | Contract_bf16_64_kn_e_band -> 78
+  | Contract_bf16_32_kn_e_band -> 78
+  | Contract_bf16_16_kn_e_band -> 78
+  | Contract_bf16_64_kn_n_band -> 78
+  | Contract_bf16_32_kn_n_band -> 78
+  | Contract_bf16_16_kn_n_band -> 78
+  | Contract_bf16_64_nk_band -> 78
+  | Contract_bf16_32_nk_band -> 78
+  | Contract_bf16_16_nk_band -> 78
+  | Contract_rows_bf16_32_kn_band -> 78
+  | Contract_rows_bf16_16_kn_band -> 78
+  | Contract_rows_bf16_32_kn_n_band -> 78
+  | Contract_rows_bf16_16_kn_n_band -> 78
+  | Contract_rows_bf16_32_nk_band -> 78
+  | Contract_rows_bf16_16_nk_band -> 78
+  | Contract_ld_e2m1_by_exp_f32_32_kn_band -> 79
+  | Contract_ld_e2m1_by_exp_f32_16_kn_band -> 79
+  | Contract_rows_ld_e2m1_by_exp_f32_32_kn_band -> 79
+  | Contract_rows_ld_e2m1_by_exp_f32_16_kn_band -> 79
+  | Contract_ld_e2m1_by_exp_f32_32_nk_band -> 79
+  | Contract_ld_e2m1_by_exp_f32_16_nk_band -> 79
+  | Contract_rows_ld_e2m1_by_exp_f32_32_nk_band -> 79
+  | Contract_rows_ld_e2m1_by_exp_f32_16_nk_band -> 79
+  | Contract_ld_i8_by_f16_f32_32_kn_band -> 80
+  | Contract_ld_i8_by_f16_f32_16_kn_band -> 80
+  | Contract_rows_ld_i8_by_f16_f32_32_kn_band -> 80
+  | Contract_rows_ld_i8_by_f16_f32_16_kn_band -> 80
+  | Contract_ld_i8_by_f16_f32_32_nk_band -> 80
+  | Contract_ld_i8_by_f16_f32_16_nk_band -> 80
+  | Contract_rows_ld_i8_by_f16_f32_32_nk_band -> 80
+  | Contract_rows_ld_i8_by_f16_f32_16_nk_band -> 80
+  | Contract_ld_i8_by_f32_f32_32_kn_band -> 81
+  | Contract_ld_i8_by_f32_f32_16_kn_band -> 81
+  | Contract_rows_ld_i8_by_f32_f32_32_kn_band -> 81
+  | Contract_rows_ld_i8_by_f32_f32_16_kn_band -> 81
+  | Contract_ld_i8_by_f32_f32_32_nk_band -> 81
+  | Contract_ld_i8_by_f32_f32_16_nk_band -> 81
+  | Contract_rows_ld_i8_by_f32_f32_32_nk_band -> 81
+  | Contract_rows_ld_i8_by_f32_f32_16_nk_band -> 81
+  | Fft_t_cpc -> 52
+  | Fft_t_cpc_w -> 53
+  | Fft_t_rpr -> 52
+  | Fft_t_rpr_w -> 53
+  | Fft_t_rpc -> 52
+  | Fft_t_rpc_w -> 53
+  | Fft_t_bpc -> 52
+  | Fft_t_bpc_w -> 53
+  | Fft_t_ctc -> 52
+  | Fft_t_ctc_w -> 53
+  | Fft_t_cph -> 52
+  | Fft_t_cph_w -> 53
+  | Fft_t_cpr -> 52
+  | Fft_t_cpr_w -> 53
+  | Fft_t_cic -> 52
+  | Fft_t_cic_w -> 53
+  | Fft_t_ric -> 52
+  | Fft_t_ric_w -> 53
+  | Fft_t_bic -> 52
+  | Fft_t_bic_w -> 53
+  | Fft_t_ckc -> 52
+  | Fft_t_ckc_w -> 53
+  | Fft_t_coc -> 52
+  | Fft_t_coc_w -> 53
+  | Fft_t_coh -> 52
+  | Fft_t_coh_w -> 53
+  | Fft_t_cor -> 52
+  | Fft_t_cor_w -> 53
+  | Fft_split -> 52
+  | Fft_split_w -> 53
+  | Fft_prepass -> 52
+  | Fft_prepass_w -> 53
+  | Fft_s4096 -> 52
+  | Fft_c4096_first -> 52
+  | Fft_c4096_last -> 52
+  | Fft_step_p8 -> 63
+  | Fft_step_p16 -> 63
+  | Fft_side_p8 -> 63
+  | Fft_side_p16 -> 63
+  | Sort_block_4 -> 54
+  | Sort_block_8 -> 54
+  | Sort_block_16 -> 54
+  | Sort_hist_4 -> 54
+  | Sort_hist_8 -> 54
+  | Sort_hist_16 -> 54
+  | Sort_count_4 -> 54
+  | Sort_count_8 -> 54
+  | Sort_count_16 -> 54
+  | Sort_scatter_4 -> 54
+  | Sort_scatter_8 -> 54
+  | Sort_scatter_16 -> 54
+  | Sort_scatter_wide_4 -> 54
+  | Sort_scatter_wide_8 -> 54
+  | Sort_scatter_wide_16 -> 54
+  | Sort_round_4 -> 54
+  | Sort_round_8 -> 54
+  | Sort_round_16 -> 54
+  | Sort_gather_4 -> 54
+  | Sort_gather_8 -> 54
+  | Sort_gather_16 -> 54
+  | Unique_count -> 54
+  | Unique_heads -> 54
+  | Unique_rank -> 54
+  | Unique_ids -> 54
+  | La_trsm_f32 -> 55
+  | La_trsm_c64 -> 56
+  | La_lu_panel_f32 -> 55
+  | La_lu_panel_c64 -> 56
+  | La_chol_f32 -> 55
+  | La_chol_c64 -> 56
+  | La_qr_panel_f32 -> 55
+  | La_qr_panel_c64 -> 56
+  | La_gather -> 57
+  | La_chol_finish -> 57
+  | La_diag_zero -> 57
+  | La_nan_where -> 57
+  | La_qr_out -> 57
+  | La_dense_v -> 57
+  | La_iota -> 57
+  | Contract_f32_rt_64_kn_a -> 58
+  | Contract_f32_rt_64_kn_e -> 58
+  | Contract_f32_rt_64_kn_n -> 58
+  | Contract_f32_rt_32_kn_a -> 58
+  | Contract_f32_rt_32_kn_e -> 58
+  | Contract_f32_rt_32_kn_n -> 58
+  | Contract_f32_rt_16_kn_a -> 58
+  | Contract_f32_rt_16_kn_e -> 58
+  | Contract_f32_rt_16_kn_n -> 58
+  | Contract_f32_rt_64_nk -> 59
+  | Contract_f32_rt_32_nk -> 59
+  | Contract_f32_rt_16_nk -> 59
+  | Contract_f32_neg_64_kn_a -> 60
+  | Contract_f32_neg_64_kn_e -> 60
+  | Contract_f32_neg_64_kn_n -> 60
+  | Contract_f32_neg_32_kn_a -> 60
+  | Contract_f32_neg_32_kn_e -> 60
+  | Contract_f32_neg_32_kn_n -> 60
+  | Contract_f32_neg_16_kn_a -> 60
+  | Contract_f32_neg_16_kn_e -> 60
+  | Contract_f32_neg_16_kn_n -> 60
+  | Contract_f32_neg_64_nk -> 61
+  | Contract_f32_neg_32_nk -> 61
+  | Contract_f32_neg_16_nk -> 61
+  | Contract_copy -> 62
+  | Move -> 64
+  | Move_fill -> 64
+  | Runs -> 64
+  | Runs_carry -> 64
+  | Runs_positions -> 64
+  | Fold_0 -> 64
+  | Fold_1 -> 64
+  | Fold_2 -> 64
+  | Fold_3 -> 64
+  | Fold_n -> 64
+  | Fold_w -> 64
+  | Sp_eigh_jacobi_f32 -> 65
+  | Sp_eigh_jacobi_c64 -> 66
+  | Sp_svd_jacobi_f32 -> 67
+  | Sp_svd_jacobi_c64 -> 68
+  | Sp_td_stage -> 69
+  | Sp_td_step_f32 -> 65
+  | Sp_td_step_c64 -> 66
+  | Sp_td_hemv -> 69
+  | Sp_td_diag -> 69
+  | Sp_td_vcopy -> 69
+  | Sp_td_zinit -> 69
+  | Sp_td_out -> 69
+  | Sp_dc_leaves -> 69
+  | Sp_dc_scatter -> 69
+  | Sp_dc_prepare -> 69
+  | Sp_dc_deflate -> 69
+  | Sp_dc_rotate -> 69
+  | Sp_dc_rank -> 69
+  | Sp_dc_gather -> 69
+  | Sp_dc_secular -> 69
+  | Sp_dc_product -> 69
+  | Sp_dc_sort -> 69
+  | Sp_dc_place -> 69
+  | Sp_larft -> 70
+  | Sp_tri_bounds -> 70
+  | Sp_tri_bisect -> 70
+  | Sp_eye -> 70
+  | Sp_bd_stage -> 71
+  | Sp_bd_left_f32 -> 67
+  | Sp_bd_left_c64 -> 68
+  | Sp_bd_wh -> 71
+  | Sp_bd_lsum -> 71
+  | Sp_bd_lfin -> 71
+  | Sp_bd_lscale -> 71
+  | Sp_bd_whc -> 71
+  | Sp_bd_whfin -> 71
+  | Sp_bd_updl -> 71
+  | Sp_bd_right_f32 -> 67
+  | Sp_bd_right_c64 -> 68
+  | Sp_bd_wn -> 71
+  | Sp_bd_updr -> 71
+  | Sp_bd_tgk -> 71
+  | Sp_bd_values -> 71
+  | Sp_bd_ginit -> 71
+  | Sp_bd_gen -> 71
+  | Sp_bd_apply -> 71
+  | Sp_bd_xinit -> 71
+  | Sp_bd_vcopy -> 71
+  | Sp_bd_rank -> 71
+  | Sp_bd_out -> 71
+  | Sp_eig_in_f32 -> 72
+  | Sp_eig_in_c64 -> 73
+  | Sp_eig_count_f32 -> 72
+  | Sp_eig_count_c64 -> 73
+  | Sp_eig_colcnt_f32 -> 72
+  | Sp_eig_colcnt_c64 -> 73
+  | Sp_eig_iso_f32 -> 72
+  | Sp_eig_iso_c64 -> 73
+  | Sp_eig_perm_f32 -> 72
+  | Sp_eig_perm_c64 -> 73
+  | Sp_eig_rows_f32 -> 72
+  | Sp_eig_rows_c64 -> 73
+  | Sp_eig_big_f32 -> 72
+  | Sp_eig_big_c64 -> 73
+  | Sp_eig_scale_f32 -> 72
+  | Sp_eig_scale_c64 -> 73
+  | Sp_eig_hd_f32 -> 72
+  | Sp_eig_hd_c64 -> 73
+  | Sp_eig_vcopy_f32 -> 72
+  | Sp_eig_vcopy_c64 -> 73
+  | Sp_eig_clear_f32 -> 72
+  | Sp_eig_clear_c64 -> 73
+  | Sp_eig_qr_f32 -> 72
+  | Sp_eig_qr_c64 -> 73
+  | Sp_eig_drain_f32 -> 72
+  | Sp_eig_drain_c64 -> 73
+  | Sp_eig_w_f32 -> 72
+  | Sp_eig_w_c64 -> 73
+  | Sp_eig_norms_f32 -> 72
+  | Sp_eig_norms_c64 -> 73
+  | Sp_eig_xinit_f32 -> 72
+  | Sp_eig_xinit_c64 -> 73
+  | Sp_eig_block_f32 -> 72
+  | Sp_eig_block_c64 -> 73
+  | Sp_eig_zcopy_f32 -> 72
+  | Sp_eig_zcopy_c64 -> 73
+  | Sp_eig_zx_f32 -> 72
+  | Sp_eig_zx_c64 -> 73
+  | Sp_eig_finish -> 74
+  | Attention_tile_f32_64_32 -> 75
+  | Attention_tile_f32_64_64 -> 75
+  | Attention_tile_f32_64_128 -> 75
+  | Attention_tile_f32_128_32 -> 75
+  | Attention_tile_f32_128_64 -> 75
+  | Attention_tile_f32_128_128 -> 75
+  | Attention_tile_f32_w_32 -> 75
+  | Attention_tile_f32_w_64 -> 75
+  | Attention_tile_f32_w_128 -> 75
+  | Attention_tile_f16_64_32 -> 75
+  | Attention_tile_f16_64_64 -> 75
+  | Attention_tile_f16_64_128 -> 75
+  | Attention_tile_f16_128_32 -> 75
+  | Attention_tile_f16_128_64 -> 75
+  | Attention_tile_f16_128_128 -> 75
+  | Attention_tile_f16_w_32 -> 75
+  | Attention_tile_f16_w_64 -> 75
+  | Attention_tile_f16_w_128 -> 75
+  | Attention_tile_bf16_64_32 -> 75
+  | Attention_tile_bf16_64_64 -> 75
+  | Attention_tile_bf16_64_128 -> 75
+  | Attention_tile_bf16_128_32 -> 75
+  | Attention_tile_bf16_128_64 -> 75
+  | Attention_tile_bf16_128_128 -> 75
+  | Attention_tile_bf16_w_32 -> 75
+  | Attention_tile_bf16_w_64 -> 75
+  | Attention_tile_bf16_w_128 -> 75
 
 let threads = function
   | Copy -> 256
@@ -4841,80 +4841,83 @@ let family_copy = 1
 let family_map = 2
 let family_reduce = 3
 let family_scan = 4
-let family_wide = 5
-let family_row = 6
-let family_cast = 7
-let family_contract_f32_kn = 8
-let family_contract_f32_nk = 9
-let family_contract_f16_kn = 10
-let family_contract_f16_nk = 11
-let family_contract_bf16_kn = 12
-let family_contract_bf16_nk = 13
-let family_contract_i8_kn = 14
-let family_contract_i8_nk = 15
-let family_finish = 16
-let family_contract_c64_kn = 17
-let family_contract_c64_nk = 18
-let family_contract_scale = 19
-let family_contract_simt = 20
-let family_contract_rows = 21
-let family_loader_e2m1_by_exp_f32_kn = 22
-let family_loader_e2m1_by_exp_f32_nk = 23
-let family_loader_e2m1_by_exp_f16_kn = 24
-let family_loader_e2m1_by_exp_f16_nk = 25
-let family_loader_e2m1_by_exp_bf16_kn = 26
-let family_loader_e2m1_by_exp_bf16_nk = 27
-let family_loader_i8_by_f16_f32_kn = 28
-let family_loader_i8_by_f16_f32_nk = 29
-let family_loader_i8_by_f16_f16_kn = 30
-let family_loader_i8_by_f16_f16_nk = 31
-let family_loader_i8_by_f16_bf16_kn = 32
-let family_loader_i8_by_f16_bf16_nk = 33
-let family_loader_i8_by_f32_f32_kn = 34
-let family_loader_i8_by_f32_f32_nk = 35
-let family_loader_i8_by_f32_f16_kn = 36
-let family_loader_i8_by_f32_f16_nk = 37
-let family_loader_i8_by_f32_bf16_kn = 38
-let family_loader_i8_by_f32_bf16_nk = 39
-let family_contract_mv_f32 = 40
-let family_contract_mv_f16 = 41
-let family_contract_mv_bf16 = 42
-let family_contract_mv_e2m1 = 43
-let family_contract_mv_i8f16 = 44
-let family_contract_mv_i8f32 = 45
-let family_contract_mv_e2m1_w32 = 46
-let family_contract_mv_i8f16_w32 = 47
-let family_contract_mv_i8f32_w32 = 48
-let family_fft = 49
-let family_fft_wide = 50
-let family_sort = 51
-let family_factor_f32 = 52
-let family_factor_c64 = 53
-let family_factor = 54
-let family_contract_f32_rt_kn = 55
-let family_contract_f32_rt_nk = 56
-let family_contract_f32_neg_kn = 57
-let family_contract_f32_neg_nk = 58
-let family_contract_copy = 59
-let family_fft_steps = 60
-let family_index = 61
-let family_eigh_f32 = 62
-let family_eigh_c64 = 63
-let family_svd_f32 = 64
-let family_svd_c64 = 65
-let family_eigh = 66
-let family_spectral = 67
-let family_svd = 68
-let family_eig_f32 = 69
-let family_eig_c64 = 70
-let family_eig = 71
-let family_attention = 72
-let family_contract_f32_band = 73
-let family_contract_f16_band = 74
-let family_contract_bf16_band = 75
-let family_loader_e2m1_by_exp_band = 76
-let family_loader_i8_by_f16_band = 77
-let family_loader_i8_by_f32_band = 78
+let family_tape_map = 5
+let family_tape_reduce = 6
+let family_tape_scan = 7
+let family_tape_network = 8
+let family_row = 9
+let family_cast = 10
+let family_contract_f32_kn = 11
+let family_contract_f32_nk = 12
+let family_contract_f16_kn = 13
+let family_contract_f16_nk = 14
+let family_contract_bf16_kn = 15
+let family_contract_bf16_nk = 16
+let family_contract_i8_kn = 17
+let family_contract_i8_nk = 18
+let family_finish = 19
+let family_contract_c64_kn = 20
+let family_contract_c64_nk = 21
+let family_contract_scale = 22
+let family_contract_simt = 23
+let family_contract_rows = 24
+let family_loader_e2m1_by_exp_f32_kn = 25
+let family_loader_e2m1_by_exp_f32_nk = 26
+let family_loader_e2m1_by_exp_f16_kn = 27
+let family_loader_e2m1_by_exp_f16_nk = 28
+let family_loader_e2m1_by_exp_bf16_kn = 29
+let family_loader_e2m1_by_exp_bf16_nk = 30
+let family_loader_i8_by_f16_f32_kn = 31
+let family_loader_i8_by_f16_f32_nk = 32
+let family_loader_i8_by_f16_f16_kn = 33
+let family_loader_i8_by_f16_f16_nk = 34
+let family_loader_i8_by_f16_bf16_kn = 35
+let family_loader_i8_by_f16_bf16_nk = 36
+let family_loader_i8_by_f32_f32_kn = 37
+let family_loader_i8_by_f32_f32_nk = 38
+let family_loader_i8_by_f32_f16_kn = 39
+let family_loader_i8_by_f32_f16_nk = 40
+let family_loader_i8_by_f32_bf16_kn = 41
+let family_loader_i8_by_f32_bf16_nk = 42
+let family_contract_mv_f32 = 43
+let family_contract_mv_f16 = 44
+let family_contract_mv_bf16 = 45
+let family_contract_mv_e2m1 = 46
+let family_contract_mv_i8f16 = 47
+let family_contract_mv_i8f32 = 48
+let family_contract_mv_e2m1_w32 = 49
+let family_contract_mv_i8f16_w32 = 50
+let family_contract_mv_i8f32_w32 = 51
+let family_fft = 52
+let family_fft_wide = 53
+let family_sort = 54
+let family_factor_f32 = 55
+let family_factor_c64 = 56
+let family_factor = 57
+let family_contract_f32_rt_kn = 58
+let family_contract_f32_rt_nk = 59
+let family_contract_f32_neg_kn = 60
+let family_contract_f32_neg_nk = 61
+let family_contract_copy = 62
+let family_fft_steps = 63
+let family_index = 64
+let family_eigh_f32 = 65
+let family_eigh_c64 = 66
+let family_svd_f32 = 67
+let family_svd_c64 = 68
+let family_eigh = 69
+let family_spectral = 70
+let family_svd = 71
+let family_eig_f32 = 72
+let family_eig_c64 = 73
+let family_eig = 74
+let family_attention = 75
+let family_contract_f32_band = 76
+let family_contract_f16_band = 77
+let family_contract_bf16_band = 78
+let family_loader_e2m1_by_exp_band = 79
+let family_loader_i8_by_f16_band = 80
+let family_loader_i8_by_f32_band = 81
 let axis_extent = 0
 let axis_stride = 1
 let axis_divisor = 2
@@ -5085,6 +5088,18 @@ let loop_i32 = 2
 let loop_u32 = 3
 let loop_i64 = 4
 let loop_u64 = 5
+let key_c64 = 0
+let key_i64 = 1
+let key_slow = 2
+let key_int = 3
+let key_uint = 4
+let key_bits16 = 5
+let key_bits8 = 6
+let key_c64s = 7
+let key_generic = 9
+let key_chain_int = 10
+let key_chain_uint = 11
+let keys = 12
 let loop_load = 1024
 let loop_coord = 1025
 let loop_const = 1026

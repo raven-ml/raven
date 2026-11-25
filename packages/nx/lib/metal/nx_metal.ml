@@ -45,11 +45,11 @@ let computing_family arch =
    submissions of the calls made, by their key ({!Plan.key}), a cache for each
    first kernel; in [plans] the maps' plans, by their program and facts
    ({!call}), in [buckets] caches by the facts' hash; in [constants] the
-   constants' buffers by key; in [keys] the functions of the specialised steps'
-   keys made, each of an image of its own; and in [key_subs] the submissions of
-   the calls that launch a key, with the keys they hold; in [made] the count of
-   submissions made for calls. Every call that uses the workspace or the tickets
-   names them as written, so rig orders those calls. *)
+   constants' buffers by key; in [keys] the functions of the specialised
+   kernels' keys made, each of an image of its own; and in [key_subs] the
+   submissions of the calls that launch a key, with the keys they hold; in
+   [made] the count of submissions made for calls. Every call that uses the
+   workspace or the tickets names them as written, so rig orders those calls. *)
 type device = {
   rig : Rig.t;
   image : Rig.Image.t;
@@ -123,55 +123,16 @@ let func_of image funcs k =
 
 let func dv k = func_of dv.image dv.funcs k
 
-(* The threads Metal lets a group of [k]'s pipeline in [image] have, which its
-   registers bound. *)
-let granted image funcs k =
-  match Rig.Image.threads (func_of image funcs k) with
-  | Some t -> t
-  | None -> Kernels.threads k
-
-(* A device of a family nx.metal computes on, which loads the metallib. *)
-let load d =
-  if not (computing_family (Rig.arch d)) then None
-  else
-    match Rig.Image.load d Metallib.metallib with
-    | Error _ -> None
-    | Ok image ->
-        let n = Array.length Kernels.all in
-        let funcs = Array.init n (fun _ -> Atomic.make None) in
-        let gpu =
-          Plan.gpu ~cores:Plan.fewest_cores ~granted:(granted image funcs)
-        in
-        Some
-          {
-            rig = d;
-            image;
-            funcs;
-            gpu;
-            workspace = Atomic.make (Rig.Buffer.create d 0);
-            tickets = Atomic.make (Rig.Buffer.create d 0);
-            subs = Array.init n (fun _ -> Cache.make ());
-            plans = Array.init buckets (fun _ -> Cache.make ());
-            constants = Cache.make ();
-            keys = Cache.make ();
-            key_subs = Cache.make ();
-            made = Atomic.make 0;
-          }
-
-(* Each device's [load], [None] where it does not compute. *)
-let devices = Rig.Local.new_key load
-let device d = Rig.Local.get devices d
-let computes_on d = Option.is_some (device d)
-
 (* Keys
 
-   A specialised step's pipeline is made for its key, its function and its
-   function constants' values: an image of the steps' metallib behind a header
-   of those values (rig_metal.mli, Specialised metallibs), the bytes "RMSC",
-   their count and each value, 32-bit little-endian words. A device keeps the
-   functions of the [kept_keys] keys made last; one it dropped is made again,
-   from Metal's cache where it holds it. A call starts its new keys together, so
-   that Metal makes their pipelines concurrently, then waits for each. *)
+   A specialised kernel's pipeline ({!Plan.specialised}) is made for its key,
+   its function and its function constants' values: an image of its family's
+   metallib, the FFT's steps' or an interpreters', behind a header of those
+   values (rig_metal.mli, Specialised metallibs), the bytes "RMSC", their count
+   and each value, 32-bit little-endian words. A device keeps the functions of
+   the [kept_keys] keys made last; one it dropped is made again, from Metal's
+   cache where it holds it. A call starts its new keys together, so that Metal
+   makes their pipelines concurrently, then waits for each. *)
 let kept_keys = 256
 
 (* The keys a device keeps, [kept_keys] but in tests. *)
@@ -191,9 +152,19 @@ let header constants =
     constants;
   Bytes.unsafe_to_string b
 
+(* The metallib of the specialised kernel [k]'s family. *)
+let keyed_metallib k =
+  let f = Kernels.family k in
+  if f = Kernels.family_fft_steps then Fft_metallib.metallib
+  else if f = Kernels.family_tape_map then Loop_map_metallib.metallib
+  else if f = Kernels.family_tape_reduce then Loop_reduce_metallib.metallib
+  else if f = Kernels.family_tape_scan then Loop_scan_metallib.metallib
+  else if f = Kernels.family_tape_network then Loop_network_metallib.metallib
+  else invalid_arg ("Nx_metal: no key of " ^ Kernels.name k)
+
 (* Loads [k]'s image specialised by [cs] and starts making its pipeline. *)
-let start dv (k, cs) =
-  match Rig.Image.load dv.rig (header cs ^ Fft_metallib.metallib) with
+let start rig (k, cs) =
+  match Rig.Image.load rig (header cs ^ keyed_metallib k) with
   | Error why -> failwith ("nx.metal: " ^ why)
   | Ok image ->
       Rig.Image.prepare image (Kernels.name k);
@@ -201,10 +172,10 @@ let start dv (k, cs) =
 
 (* The function of key [(k, cs)] from its started [image], whose groups take
    [threads] threads, kept. *)
-let finish dv ((k, cs) as key) image ~threads =
+let finish keys ((k, cs) as key) image ~threads =
   let what = Plan.label k cs in
   match Rig.Image.resolve image (Kernels.name k) with
-  | None -> failwith ("nx.metal: the steps' metallib has no kernel " ^ what)
+  | None -> failwith ("nx.metal: no metallib of keys holds " ^ what)
   | Some f -> (
       match Rig.Image.threads f with
       | Some t when t < threads ->
@@ -212,8 +183,7 @@ let finish dv ((k, cs) as key) image ~threads =
             (Printf.sprintf
                "nx.metal: %s's groups hold at most %d threads, not %d" what t
                threads)
-      | Some _ | None -> Cache.keep ~count:(Atomic.get keys_bound) dv.keys key f
-      )
+      | Some _ | None -> Cache.keep ~count:(Atomic.get keys_bound) keys key f)
 
 (* The function of each key of [keys], each with its groups' threads, in a list
    of the call's own: those [dv] keeps, found, then the others, all started
@@ -230,12 +200,61 @@ let call_keys dv (keys : ((Kernels.t * int array) * int) list) =
       keys
   in
   let started =
-    List.map (fun (key, threads) -> (key, start dv key, threads)) todo
+    List.map (fun (key, threads) -> (key, start dv.rig key, threads)) todo
   in
   List.fold_left
     (fun found (key, image, threads) ->
-      (key, finish dv key image ~threads) :: found)
+      (key, finish dv.keys key image ~threads) :: found)
     kept started
+
+(* The threads Metal lets a group of [k]'s pipeline specialised by [cs] have,
+   which its registers bound, [cs] empty for a kernel of the library, on the
+   device of [rig] whose library is [image] and [funcs] and whose keys are
+   [keys]: a planner that weighs a key makes its pipeline, which the call
+   launches. *)
+let granted rig image funcs keys k cs =
+  let f =
+    if Array.length cs = 0 then func_of image funcs k
+    else
+      let key = (k, cs) in
+      match Cache.find keys key with
+      | Some f -> f
+      | None -> finish keys key (start rig key) ~threads:(Kernels.threads k)
+  in
+  match Rig.Image.threads f with Some t -> t | None -> Kernels.threads k
+
+(* A device of a family nx.metal computes on, which loads the metallib. *)
+let load d =
+  if not (computing_family (Rig.arch d)) then None
+  else
+    match Rig.Image.load d Metallib.metallib with
+    | Error _ -> None
+    | Ok image ->
+        let n = Array.length Kernels.all in
+        let funcs = Array.init n (fun _ -> Atomic.make None) in
+        let keys = Cache.make () in
+        let granted = granted d image funcs keys in
+        let gpu = Plan.gpu ~cores:Plan.fewest_cores ~granted in
+        Some
+          {
+            rig = d;
+            image;
+            funcs;
+            gpu;
+            workspace = Atomic.make (Rig.Buffer.create d 0);
+            tickets = Atomic.make (Rig.Buffer.create d 0);
+            subs = Array.init n (fun _ -> Cache.make ());
+            plans = Array.init buckets (fun _ -> Cache.make ());
+            constants = Cache.make ();
+            keys;
+            key_subs = Cache.make ();
+            made = Atomic.make 0;
+          }
+
+(* Each device's [load], [None] where it does not compute. *)
+let devices = Rig.Local.new_key load
+let device d = Rig.Local.get devices d
+let computes_on d = Option.is_some (device d)
 
 (* [cell]'s buffer of at least [need] bytes, grown to twice its length or [need]
    by [make], at most [cap]. A race stores only a larger one, so it never
@@ -1905,7 +1924,10 @@ let resolved d k =
   match device d with
   | None ->
       invalid_arg "Nx_metal.resolved: no Metal device nx.metal computes on"
-  | Some dv -> Option.is_some (Atomic.get dv.funcs.(Kernels.index k))
+  | Some dv ->
+      if Plan.specialised k then
+        Option.is_some (Cache.find_by (fun (k', _) k -> k' = k) dv.keys k)
+      else Option.is_some (Atomic.get dv.funcs.(Kernels.index k))
 
 let gpu d =
   match device d with

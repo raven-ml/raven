@@ -66,14 +66,19 @@ enum {
   NX_FAMILY_TRUNK,
   /* The copies of maps that move bits. */
   NX_FAMILY_COPY,
-  /* Loops' maps. */
+  /* Loops' maps that run no tape: direct maps and casts. */
   NX_FAMILY_MAP,
-  /* Loops' reductions, which scans of several chunks a slice also run. */
+  /* Loops' merges of an output's groups. */
   NX_FAMILY_REDUCE,
-  /* Loops' scans. */
+  /* Loops' scans' carries, and scans of a direct term (direct.metal). */
   NX_FAMILY_SCAN,
-  /* Loops of 64-bit indices, past 2^32 elements. */
-  NX_FAMILY_WIDE,
+  /* The tape's interpreters, a metallib for each mode (loop_map.metal,
+     loop_reduce.metal, loop_scan.metal, loop_network.metal), whose
+     pipelines are made a key at a time (Keys). */
+  NX_FAMILY_TAPE_MAP,
+  NX_FAMILY_TAPE_REDUCE,
+  NX_FAMILY_TAPE_SCAN,
+  NX_FAMILY_TAPE_NETWORK,
   /* Direct reductions of a float load along its row, a kernel for each
      reduction and dtype. */
   NX_FAMILY_ROW,
@@ -400,10 +405,10 @@ enum { NX_CAST_BYTES = 64, NX_CAST_NIBBLES };
     NX_LOOP_WORDS)
 
 #define NX_METAL_LOOP_KERNELS(X)                                              \
-  X(loop_map_v4, NX_FAMILY_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)               \
-  X(loop_map_v1, NX_FAMILY_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)               \
-  X(loop_map_tiled, NX_FAMILY_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)            \
-  X(loop_map_padded, NX_FAMILY_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)           \
+  X(loop_map_v4, NX_FAMILY_TAPE_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)          \
+  X(loop_map_v1, NX_FAMILY_TAPE_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)          \
+  X(loop_map_tiled, NX_FAMILY_TAPE_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)       \
+  X(loop_map_padded, NX_FAMILY_TAPE_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)      \
   X(loop_map_direct, NX_FAMILY_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)           \
   X(loop_map_direct_tiled, NX_FAMILY_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)     \
   X(loop_map_direct32, NX_FAMILY_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)         \
@@ -419,22 +424,25 @@ enum { NX_CAST_BYTES = 64, NX_CAST_NIBBLES };
   X(loop_map_direct32_flat, NX_FAMILY_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)    \
   X(loop_map_direct32_long_flat, NX_FAMILY_MAP, NX_LOOP_THREADS,              \
     NX_LOOP_WORDS)                                                             \
-  X(loop_map_wide, NX_FAMILY_WIDE, NX_LOOP_THREADS, NX_LOOP_WORDS)            \
-  X(loop_reduce_v4, NX_FAMILY_REDUCE, NX_LOOP_THREADS, NX_LOOP_WORDS)         \
-  X(loop_reduce_v1, NX_FAMILY_REDUCE, NX_LOOP_THREADS, NX_LOOP_WORDS)         \
-  X(loop_reduce_direct, NX_FAMILY_REDUCE, NX_LOOP_THREADS, NX_LOOP_WORDS)     \
-  X(loop_reduce_centered, NX_FAMILY_REDUCE, NX_LOOP_THREADS, NX_LOOP_WORDS)   \
+  X(loop_map_wide, NX_FAMILY_TAPE_MAP, NX_LOOP_THREADS, NX_LOOP_WORDS)        \
+  X(loop_reduce_v4, NX_FAMILY_TAPE_REDUCE, NX_LOOP_THREADS, NX_LOOP_WORDS)    \
+  X(loop_reduce_v1, NX_FAMILY_TAPE_REDUCE, NX_LOOP_THREADS, NX_LOOP_WORDS)    \
+  X(loop_reduce_direct, NX_FAMILY_TAPE_REDUCE, NX_LOOP_THREADS,               \
+    NX_LOOP_WORDS)                                                            \
+  X(loop_reduce_centered, NX_FAMILY_TAPE_REDUCE, NX_LOOP_THREADS,             \
+    NX_LOOP_WORDS)                                                            \
   NX_METAL_ROW_KERNELS(NX_ROW_ROW, X)                                         \
-  X(loop_reduce_wide, NX_FAMILY_WIDE, NX_LOOP_THREADS, NX_LOOP_WORDS)         \
+  X(loop_reduce_wide, NX_FAMILY_TAPE_REDUCE, NX_LOOP_THREADS, NX_LOOP_WORDS)  \
   X(loop_merge, NX_FAMILY_REDUCE, NX_LOOP_THREADS, NX_LOOP_WORDS)             \
-  X(loop_scan_v4, NX_FAMILY_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)             \
-  X(loop_scan_v1, NX_FAMILY_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)             \
-  X(loop_scan_wide, NX_FAMILY_WIDE, NX_LOOP_THREADS, NX_LOOP_WORDS)           \
+  X(loop_scan_v4, NX_FAMILY_TAPE_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)        \
+  X(loop_scan_v1, NX_FAMILY_TAPE_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)        \
+  X(loop_scan_wide, NX_FAMILY_TAPE_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)      \
   X(loop_scan_direct, NX_FAMILY_SCAN, NX_SCAN_THREADS, NX_LOOP_WORDS)         \
   X(loop_carries, NX_FAMILY_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)             \
-  X(loop_network_v4, NX_FAMILY_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)          \
-  X(loop_network_v1, NX_FAMILY_SCAN, NX_LOOP_THREADS, NX_LOOP_WORDS)          \
-  X(loop_network_wide, NX_FAMILY_WIDE, NX_LOOP_THREADS, NX_LOOP_WORDS)
+  X(loop_network_v4, NX_FAMILY_TAPE_NETWORK, NX_LOOP_THREADS, NX_LOOP_WORDS)  \
+  X(loop_network_v1, NX_FAMILY_TAPE_NETWORK, NX_LOOP_THREADS, NX_LOOP_WORDS)  \
+  X(loop_network_wide, NX_FAMILY_TAPE_NETWORK, NX_LOOP_THREADS,               \
+    NX_LOOP_WORDS)
 
 /* A loop's parameters are NX_LOOP_WORDS words: NX_LOOP_BUFFERS buffer
    addresses, the address of a constant tail, the header's words from
@@ -717,6 +725,25 @@ enum {
 };
 enum { NX_LOOP_F32, NX_LOOP_C64, NX_LOOP_I32, NX_LOOP_U32, NX_LOOP_I64,
        NX_LOOP_U64 };
+
+/* Keys: the indices of the bool function constants the tape's
+   interpreters declare, each a class of what a pipeline compiles (tape.h,
+   Keys). A launch of an interpreter gives NX_KEYS values, those of the
+   constants its function does not declare 0. */
+enum {
+  NX_KEY_C64 = 0,         /* complex64's arithmetic and comparisons */
+  NX_KEY_I64 = 1,         /* the 64-bit integers' kinds and Threefry */
+  NX_KEY_SLOW = 2,        /* float32's costly kinds */
+  NX_KEY_INT = 3,         /* a direct reduction's terms at int32 */
+  NX_KEY_UINT = 4,        /* ... at uint32; else at float32 */
+  NX_KEY_BITS16 = 5,      /* a direct reduction's elements of 16 bits */
+  NX_KEY_BITS8 = 6,       /* ... of 8 bits; else of 32 */
+  NX_KEY_C64S = 7,        /* complex64's other kinds */
+  NX_KEY_GENERIC = 9,     /* a scan's chain by the generic fold */
+  NX_KEY_CHAIN_INT = 10,  /* ... by the word chain at int32 */
+  NX_KEY_CHAIN_UINT = 11, /* ... at uint32; else at float32 */
+  NX_KEYS = 12
+};
 enum {
   NX_LOOP_LOAD = 1024, /* d: load a's element */
   NX_LOOP_COORD,       /* d: the index along loop axis a */

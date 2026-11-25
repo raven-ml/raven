@@ -39,28 +39,34 @@
     so for the pipelines of all of them before its first. A contraction's family
     is its operands' dtype and [b]'s layout ({!section-contractions}). The first
     time a machine runs this version of them, a family's functions compiled
-    together took about 2.6 s for maps, 0.5 s for casts ({b Time}), 3.7 s for
-    reductions, 0.6 s for direct reductions along a row, 6 s for scans, 6.5 s
-    for loops of any mode whose indices, or an operand's span of elements, reach
-    [2{^32}], and 22.7 s for attention's ({!section-attention}), whose first
+    together took about 0.5 s for casts ({b Time}), 0.6 s for direct reductions
+    along a row and 22.7 s for attention's ({!section-attention}), whose first
     call waits up to 1.5 s for its own function. Metal keeps pipelines across
     processes. On an M1 Max, a process's first call, a [float32] contraction of
     64 rows, columns and terms, takes about 220 ms where Metal's cache holds
     none of its pipelines and 150 ms where it holds them; the first call of
     another family, about 45 ms and 5 ms; and a call whose pipelines are made,
-    0.3 ms. A map's tiles, its padded loads and its direct maps of 32 bits, of a
-    narrow float or of bytes have functions of their own, so that a map that
-    takes none of them runs none of their code: they hold 0.66 MB of the
-    metallib's 9.7 MB, and maps compile about as fast for them. The matrix
-    routines' own [float32] tiles hold 0.24 MB of it, in two sets of 0.12 MB:
-    the negated tiles, which a routine's negated product alone takes, and the
-    tiles that read a routine's options, which only a product takes that fills
-    one triangle of its output or starts its first range of sums from that
-    output.
+    0.3 ms. A map's direct forms of 32 bits, of a narrow float or of bytes have
+    functions of their own, so that a map that takes none of them runs none of
+    their code: they hold 0.44 MB of the metallib's 7.8 MB. The matrix routines'
+    own [float32] tiles hold 0.24 MB of it, in two sets of 0.12 MB: the negated
+    tiles, which a routine's negated product alone takes, and the tiles that
+    read a routine's options, which only a product takes that fills one triangle
+    of its output or starts its first range of sums from that output.
+
+    The loops' interpreters, which run a map's, a reduction's, a scan's or a
+    network's program, are specialised ({!Plan.specialised}): Metal compiles a
+    pipeline of one for each {e key}, the classes of kinds the program holds
+    (complex64's binary kinds, its unary kinds, 64-bit integers' kinds and
+    [float32]'s costly kinds) and, for a scan, how it folds its chain, so that a
+    pipeline holds the code of its calls' kinds alone. A call that plans with an
+    interpreter makes the pipeline of each key it weighs while it plans, one
+    after another, since a key's registers bound the groups a core holds, and
+    starts no other key's.
 
     A kernel's work on [d] is one submission ({!Rig.Submission}) of
-    {e launches}, each of one GPU function of the metallib, which run in order,
-    or several such submissions in order ({b Time}). A kernel allocates
+    {e launches}, each of one GPU function of nx.metal's metallibs, which run in
+    order, or several such submissions in order ({b Time}). A kernel allocates
     {e words} on the OCaml heap, a number its operands' extents do not change,
     and keeps none once it returns but the submissions it keeps for later calls
     on [d]: for each GPU function, those of at most 64 calls or parts of calls
@@ -1280,8 +1286,10 @@ val made_calls : Rig.t -> int
     ({!Plan.finish}) takes the one made for it. *)
 
 val kept_keys_on : Rig.t -> int
-(** [kept_keys_on d] is the number of specialised steps' keys whose functions
-    [d] keeps for later calls, at most 256 or {!bound_keys}'s bound. *)
+(** [kept_keys_on d] is the number of specialised kernels' keys whose functions
+    [d] keeps for later calls, at most 256 or {!bound_keys}'s bound. Each holds
+    a copy of its family's metallib, 0.28 MB to 0.52 MB, beside its pipeline: up
+    to about 130 MB of host memory at 256 keys, their pipelines aside. *)
 
 val kept_call_keys_on : Rig.t -> int
 (** [kept_call_keys_on d] is the number of keys that the submissions kept for
@@ -1318,15 +1326,19 @@ val bound_constants : int -> unit
     Raises [Invalid_argument] if [n] is negative or above 64 MiB. *)
 
 val resolved : Rig.t -> Kernels.t -> bool
-(** [resolved d k] is [true] iff a call on [d] waited for [k]'s pipeline.
+(** [resolved d k] is [true] iff a call on [d] waited for [k]'s pipeline: for a
+    specialised kernel ({!Plan.specialised}), the pipeline of one of its keys
+    that [d] keeps ({!kept_keys_on}).
 
     Raises [Invalid_argument] if nx.metal does not compute on [d]. *)
 
 val gpu : Rig.t -> Plan.gpu
 (** [gpu d] is the GPU nx.metal plans [d]'s calls for: {!Plan.fewest_cores}
     cores, and the threads Metal lets a group of each kernel's pipeline on [d]
-    have, which its registers bound, and by which nx.metal counts the groups of
-    a kernel a core holds at once.
+    have, specialised by its constants ({!Plan.specialised}), which its
+    registers bound, and by which nx.metal counts the groups of a kernel a core
+    holds at once. Its {!Plan.granted} makes a key's pipeline that [d] does not
+    keep.
 
     Raises [Invalid_argument] if nx.metal does not compute on [d]. *)
 

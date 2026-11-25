@@ -49,7 +49,7 @@ let cost ?(bytes = 0) ?(lone = 0) ?(lones = 1) ?(ops = 0) ?(chain = 0) () =
 (* A GPU of the family's fewest cores on which a group of each kernel [k] has
    [holds k] threads, and the one on which it has its declared threads. *)
 let fewest holds = Plan.gpu ~cores:Plan.fewest_cores ~granted:holds
-let declared = fewest Nx_metal.Kernels.threads
+let declared = fewest (fun k _ -> Nx_metal.Kernels.threads k)
 
 (* The planners, over the facts of a call of [dsts], [loads] and [carry], for
    [fewest holds]. *)
@@ -3994,7 +3994,7 @@ let test_split_budget () =
       (List.map (fun x -> Nx_kernel.Plain x) (Array.to_list xs)
       @ [ Nx_kernel.Plain a ])
   in
-  let plan () = loop_map ~holds:(fun _ -> 256) p ~dsts loads in
+  let plan () = loop_map ~holds:(fun _ _ -> 256) p ~dsts loads in
   let time (l : Plan.launch) =
     Plan.seconds ~gpu:declared
       ~threads:(Nx_metal.Kernels.threads l.kernel)
@@ -4594,7 +4594,7 @@ let law_one_term c =
     let z = A.v d (L.contiguous (Iarray.of_array out)) (A.buffer h) in
     match
       loop_reduce
-        ~holds:(fun _ -> 1024)
+        ~holds:(fun _ _ -> 1024)
         p ~shape:(Iarray.of_array c.oshape) ~axes:(Iarray.of_array c.oaxes)
         [| (Nx_kernel.Monoid c.monoid, 0) |]
         ~dsts:[| A.Any z |] [| Nx_kernel.Plain x |]
@@ -5311,8 +5311,9 @@ let test_most_refs () =
   let launch n () =
     let ref i = { Plan.word = i; slot = i; write = i = 0 } in
     let refs = Array.init n ref in
-    Plan.launch (Plan.make ~gpu:declared) k ~groups:(1, 1, 1) ~cost:(cost ())
-      (Plan.words k) refs
+    Plan.launch (Plan.make ~gpu:declared) k ~groups:(1, 1, 1)
+      ~constants:(Array.make Nx_metal.Kernels.keys 0)
+      ~cost:(cost ()) (Plan.words k) refs
   in
   equal ~msg:"most refs" int 13 Plan.most_refs;
   launch 13 ();
@@ -5466,7 +5467,8 @@ let waved_examples =
    its counts at the GPU's rates. *)
 let law_waves c =
   let cores = c.wcores in
-  let gpu = Plan.gpu ~cores ~granted:Nx_metal.Kernels.threads in
+  let granted k _ = Nx_metal.Kernels.threads k in
+  let gpu = Plan.gpu ~cores ~granted in
   let lones g = ((g - 1) / c.wunits) + 1 in
   let seconds g =
     Plan.seconds ~gpu ~threads:c.wthreads ~groups:(g, 1, 1)
@@ -6815,7 +6817,7 @@ let long_plan ?(holds = 256) ?(carried = false) ?(bare = false) buffer p
       Some (A.Any (A.v c (L.v ~strides:ones shape) buffer))
   in
   loop_scan ?carry
-    ~holds:(fun _ -> holds)
+    ~holds:(fun _ _ -> holds)
     p ~axis:0 (r, 0) ~dsts:(Iarray.of_array dsts) loads
 
 let pp_shape ppf s =
@@ -6998,7 +7000,7 @@ let test_costly_maps () =
       let (A.Any x) = array () in
       match
         loop_map
-          ~holds:(fun _ -> 256)
+          ~holds:(fun _ _ -> 256)
           (exps f32 nodes)
           ~dsts:[| array () |]
           [| Nx_kernel.Plain x |]
@@ -7128,7 +7130,7 @@ let test_box_estimates () =
     let z = A.v D.Float32 (L.contiguous (Iarray.of_array kept)) outputs in
     match
       loop_reduce
-        ~holds:(fun _ -> 1024)
+        ~holds:(fun _ _ -> 1024)
         (identity (D.Any D.Float32))
         ~shape:(Iarray.of_array shape) ~axes:(Iarray.of_list [ axis ])
         [| (Monoid Sum, 0) |]
@@ -7173,7 +7175,7 @@ let test_row_estimates () =
     in
     match
       loop_reduce
-        ~holds:(fun _ -> 1024)
+        ~holds:(fun _ _ -> 1024)
         (identity dt) ~shape:(Iarray.of_array shape)
         ~axes:(Iarray.of_list [ rank - 1 ])
         [| (r, 0) |]
@@ -7286,7 +7288,7 @@ let test_short_runs () =
           0 (Plan.unroll p.runs)
     | Ok None | Error _ -> 0
   in
-  let holds _ = 1024 in
+  let holds _ _ = 1024 in
   let add =
     P.v ~ins:[| D.Any f32; D.Any f32 |]
       [| P.In 0; In 1; Op2 (Binary Add, 0, 1) |]
@@ -7356,7 +7358,7 @@ let far_map buffer ~xs ~shape ~offset =
     A.v f32 (L.v ~offset ~strides:(L.strides (L.contiguous shape)) shape) buffer
   in
   match
-    loop_map ~holds:(fun _ -> 1024) twice ~dsts:[| A.Any z |] [| Plain x |]
+    loop_map ~holds:(fun _ _ -> 1024) twice ~dsts:[| A.Any z |] [| Plain x |]
   with
   | Ok (Some (p : Plan.t)) ->
       Array.fold_left
@@ -7614,7 +7616,7 @@ let staged_run (module K : Nx_kernel.S) dev c =
 (* The most threadgroup memory a launch of [c]'s host plan takes. *)
 let case_shared c =
   let dsts, loads = staged_call Rig.host c in
-  match loop_map ~holds:(fun _ -> 1024) (staged_prog c) ~dsts loads with
+  match loop_map ~holds:(fun _ _ -> 1024) (staged_prog c) ~dsts loads with
   | Ok (Some (p : Plan.t)) ->
       Array.fold_left
         (fun m (l : Plan.launch) -> Int.max m l.shared)
@@ -7839,7 +7841,7 @@ let staged_shared ?(pad = false) (D.Any d as dt) shape ~strides ~offset =
       ~outs:[| 2 |]
   in
   match
-    loop_map ~holds:(fun _ -> 1024) p ~dsts:[| A.Any z |] [| Plain x; ly |]
+    loop_map ~holds:(fun _ _ -> 1024) p ~dsts:[| A.Any z |] [| Plain x; ly |]
   with
   | Ok (Some (p : Plan.t)) ->
       Array.fold_left
@@ -7924,7 +7926,7 @@ let sum_call ?(exps = 0) ?(seed = 7) dev ~t n rows cols =
 (* The launches of the host plan of [sum_call]. *)
 let sum_launches ?exps ~t n rows cols =
   let p, z, loads = sum_call ?exps Rig.host ~t n rows cols in
-  match loop_map ~holds:(fun _ -> 1024) p ~dsts:[| z |] loads with
+  match loop_map ~holds:(fun _ _ -> 1024) p ~dsts:[| z |] loads with
   | Ok (Some (p : Plan.t)) -> Plan.unroll p.runs
   | Ok None -> fail "no plan"
   | Error _ -> fail "declined"
@@ -8005,7 +8007,7 @@ let test_wide_values () =
       Iarray.of_list [ Nx_kernel.Plain x ] )
   in
   let p, z, loads = call Rig.host in
-  (match loop_map ~holds:(fun _ -> 1024) p ~dsts:[| z |] loads with
+  (match loop_map ~holds:(fun _ _ -> 1024) p ~dsts:[| z |] loads with
   | Ok (Some (c : Plan.t)) ->
       at_least ~msg:"launches" int ~than:2 (Array.length (Plan.unroll c.runs))
   | Ok None -> fail "no plan"
@@ -8266,7 +8268,7 @@ let padded_launches c =
   let dsts, loads = padded_call Rig.host c in
   match
     loop_map
-      ~holds:(fun _ -> 1024)
+      ~holds:(fun _ _ -> 1024)
       (padded_prog c) ~dsts:(Iarray.of_array dsts) (Iarray.of_array loads)
   with
   | Ok (Some (p : Plan.t)) -> Plan.unroll p.runs
@@ -8836,7 +8838,7 @@ let test_staged_launches () =
   bounded 30e-6 (fun () ->
       let dsts, loads = staged_call Rig.host c in
       let launches =
-        match loop_map ~holds:(fun _ -> 1024) (staged_prog c) ~dsts loads with
+        match loop_map ~holds:(fun _ _ -> 1024) (staged_prog c) ~dsts loads with
         | Ok (Some (p : Plan.t)) -> Array.length (Plan.unroll p.runs)
         | Ok None | Error _ -> fail "no plan"
       in
@@ -8870,7 +8872,7 @@ let test_tile_estimates () =
     in
     match
       loop_map
-        ~holds:(fun _ -> 1024)
+        ~holds:(fun _ _ -> 1024)
         add
         ~dsts:[| at 2 [ n; 1 ] |]
         [| Plain x; Plain y |]
@@ -9080,12 +9082,12 @@ let law_lines c =
   let planned =
     if c.lsum then
       loop_reduce
-        ~holds:(fun _ -> 1024)
+        ~holds:(fun _ _ -> 1024)
         p ~shape:(Iarray.of_array c.lshape)
         ~axes:[| r - 1 |]
         [| (Nx_kernel.Monoid Sum, 0) |]
         ~dsts:[| A.Any z |] [| Plain x |]
-    else loop_map ~holds:(fun _ -> 1024) p ~dsts:[| A.Any z |] [| Plain x |]
+    else loop_map ~holds:(fun _ _ -> 1024) p ~dsts:[| A.Any z |] [| Plain x |]
   in
   let charged =
     match planned with
@@ -10807,9 +10809,8 @@ let test_resident () =
       List.iter
         (fun (t : Plan.traced) ->
           let k = t.kernel in
-          let most =
-            Plan.granted (Nx_metal.gpu b.device) k / Nx_metal.Kernels.threads k
-          in
+          let granted = Plan.granted (Nx_metal.gpu b.device) k t.constants in
+          let most = granted / Nx_metal.Kernels.threads k in
           at_most ~msg:(Nx_metal.Kernels.name k) int ~than:most t.resident)
         traced)
     calls
@@ -11053,7 +11054,7 @@ let loop_plan c =
     | 3 when D.equal_witness dt D.Float32 <> None -> Moments
     | _ -> Monoid Max
   in
-  let holds _ = c.lholds in
+  let holds _ _ = c.lholds in
   let plan () =
     match c.family with
     | 0 ->
@@ -21265,6 +21266,171 @@ let test_parts_kept () =
       Nx_metal.bound_kept ~launches:0;
       equal ~msg:"none kept" (pair string string) (b, a) (run ()))
 
+(* Keys
+
+   An interpreter's launch names the key its pipeline is made for: the classes
+   of kinds its tape runs, which tape.h compiles under their constants
+   (kernels.h's Keys), and no other. *)
+
+module Kn = Nx_metal.Kernels
+
+(* float32's costly kinds, tape.h's REAL1S and REAL2S, by their codes: Recip,
+   Sqrt to Tanh and Erf among the op1s; Fdiv, Mod, Pow and Atan2 among the
+   op2s. *)
+let slow_codes =
+  List.map (( + ) Kn.loop_unary) (1 :: 23 :: List.init 16 (( + ) 4))
+  @ List.map (( + ) Kn.loop_binary) [ 3; 5; 6; 7 ]
+
+(* The class of a kind's op, by its compute type and code; none for a kind every
+   interpreter compiles. *)
+let class_of_op op =
+  let ct = op lsr 7 and code = op land 0x7f in
+  if ct = Kn.loop_c64 then
+    Some (if code < Kn.loop_binary then Kn.key_c64s else Kn.key_c64)
+  else if ct = Kn.loop_i64 || ct = Kn.loop_u64 then Some Kn.key_i64
+  else if ct = Kn.loop_f32 && List.mem code slow_codes then Some Kn.key_slow
+  else None
+
+let tape_kernel k =
+  let f = Kn.family k in
+  f = Kn.family_tape_map || f = Kn.family_tape_reduce || f = Kn.family_tape_scan
+  || f = Kn.family_tape_network
+
+let launch_word (l : Plan.launch) i =
+  Int64.to_int (Bytes.get_int64_le l.words (8 * i))
+
+(* Launch [l]'s table, as the interpreter reads it: the constant its tail names,
+   or else its held words. *)
+let table (p : Plan.t) (l : Plan.launch) =
+  match Array.find_opt (fun (r : Plan.ref) -> r.word = Kn.loop_tail) l.refs with
+  | None -> Bytes.sub_string l.words (8 * Kn.loop_held) (8 * Kn.loop_holds)
+  | Some r -> (
+      match p.slots.(r.slot) with
+      | Constant c ->
+          let b = c.bytes () in
+          String.init (Bigarray.Array1.dim b) (fun i -> Char.chr b.{i})
+      | _ -> failf "%s's tail names no constant" (Kn.name l.kernel))
+
+(* The ops of launch [l]'s tape, its prologue's, body's and epilogue's. A
+   constant's two words are no op. *)
+let tape_ops (p : Plan.t) (l : Plan.launch) =
+  let table = table p l in
+  let at = launch_word l Kn.loop_tape in
+  let n =
+    launch_word l Kn.loop_prologue
+    + launch_word l Kn.loop_body
+    + launch_word l Kn.loop_epilogue
+  in
+  let op i =
+    Int64.to_int (String.get_int64_le table (8 * (at + i))) land 0xffff
+  in
+  let rec go i acc =
+    if i >= n then acc
+    else if op i = Kn.loop_const then go (i + 3) acc
+    else go (i + 1) (op i :: acc)
+  in
+  go 0 []
+
+(* The bits of an element of the load launch [l]'s direct form reads, by its
+   descriptor's dtype. *)
+let direct_bits (p : Plan.t) (l : Plan.launch) =
+  let table = table p l in
+  let at i = Int64.to_int (String.get_int64_le table (8 * i)) in
+  let k = (launch_word l Kn.loop_direct lsr Kn.direct_operands) land 3 in
+  let code = at (at (launch_word l Kn.loop_loads + k)) land 0xff in
+  match D.of_code code with
+  | Some (D.Any d) -> D.bits d
+  | None -> failf "%s's direct load has no dtype %d" (Kn.name l.kernel) code
+
+(* The key launch [l] of [p] runs: an interpreter's, by its tape's kinds and,
+   for a scan, its chain by its reduction's compute type; a direct reduction's,
+   by its terms' compute type and the width of the elements it reads, 32, 16 or
+   8 bits. *)
+let tape_key (p : Plan.t) (l : Plan.launch) =
+  let key = Array.make Kn.keys 0 in
+  let ct = (launch_word l Kn.loop_reduction lsr 8) land 0xff in
+  let width ~narrowest =
+    match direct_bits p l with
+    | 32 -> ()
+    | 16 -> key.(Kn.key_bits16) <- 1
+    | 8 when narrowest = 8 -> key.(Kn.key_bits8) <- 1
+    | b -> failf "%s reads elements of %d bits" (Kn.name l.kernel) b
+  in
+  (match l.kernel with
+  | Kn.Loop_reduce_direct ->
+      if ct = Kn.loop_i32 then key.(Kn.key_int) <- 1
+      else if ct <> Kn.loop_f32 then key.(Kn.key_uint) <- 1;
+      width ~narrowest:8
+  | Kn.Loop_reduce_centered -> width ~narrowest:16
+  | _ ->
+      List.iter
+        (fun op ->
+          if op < Kn.loop_load then
+            Option.iter (fun c -> key.(c) <- 1) (class_of_op op))
+        (tape_ops p l);
+      if Kn.family l.kernel = Kn.family_tape_scan then
+        if ct = Kn.loop_i32 then key.(Kn.key_chain_int) <- 1
+        else if ct = Kn.loop_u32 then key.(Kn.key_chain_uint) <- 1
+        else if ct <> Kn.loop_f32 then key.(Kn.key_generic) <- 1);
+  key
+
+let plain_holds k _ = Kn.threads k
+
+(* A map of a drawn program and a sum or a scan of its first output along its
+   last axis, planned without a device. *)
+let law_keys ((Kernels_cases.Pair (x, _) as pair), seed, mode) =
+  let shape = L.shape (A.layout x) in
+  let length = if mode = Kernels_cases.Long then Some 400 else None in
+  let p, types, _, loads =
+    Kernels_cases.split_program ?length ~padded:(mode = Padded) Support.cpu
+      (pair, seed)
+  in
+  let dst o =
+    let (D.Any d) = types.(o) in
+    A.Any (A.create Rig.host d shape)
+  in
+  let dsts = Array.map dst (Iarray.to_array p.outs) in
+  let classes = ref [] in
+  let check = function
+    | Error _ | Ok None -> ()
+    | Ok (Some (plan : Plan.t)) ->
+        Array.iter
+          (fun (l : Plan.launch) ->
+            if tape_kernel l.kernel then begin
+              let want = tape_key plan l in
+              Array.iteri
+                (fun i v -> if v = 1 then classes := i :: !classes)
+                want;
+              equal ~msg:(Kn.name l.kernel) (array int) want l.constants
+            end)
+          plan.launches
+  in
+  check
+    (loop_map ~holds:plain_holds p ~dsts:(Iarray.of_array dsts)
+       (Iarray.of_array loads));
+  let rank = Iarray.length shape in
+  let (D.Any d0) = types.(Iarray.get p.outs 0) in
+  let numeric = not (D.is D.Boolean d0) in
+  if rank > 0 && numeric then begin
+    let one = P.v ~ins:p.ins p.nodes ~outs:(Iarray.sub p.outs ~pos:0 ~len:1) in
+    let axis = rank - 1 in
+    let reduced = Iarray.mapi (fun i e -> if i = axis then 1 else e) shape in
+    let r = A.Any (A.create Rig.host d0 reduced) in
+    check
+      (loop_reduce ~holds:plain_holds one ~shape ~axes:(Iarray.of_list [ axis ])
+         (Iarray.of_list [ (Nx_kernel.Monoid Sum, 0) ])
+         ~dsts:(Iarray.of_list [ r ]) (Iarray.of_array loads));
+    check
+      (loop_scan ~holds:plain_holds one ~axis (Nx_kernel.Monoid Sum, 0)
+         ~dsts:(Iarray.of_list [ A.Any (A.create Rig.host d0 shape) ])
+         (Iarray.of_array loads))
+  end;
+  let has c = List.mem c !classes in
+  cover "a costly float32 kind" (has Kn.key_slow);
+  cover "a complex64 kind" (has Kn.key_c64 || has Kn.key_c64s);
+  cover "a 64-bit integer kind" (has Kn.key_i64);
+  cover "a scan's chain" (has Kn.key_chain_int || has Kn.key_chain_uint)
+
 let () =
   exit
     (run "nx_metal"
@@ -21988,5 +22154,12 @@ let () =
                decline_cases test_declines;
              test "a contraction past 10 s runs in parts, one within in one"
                test_part_budget;
+           ];
+         group "keys"
+           [
+             prop ~count:300
+               "an interpreter's key holds the classes of its tape's kinds and \
+                its scan's chain, and no other"
+               Kernels_cases.split_cases law_keys;
            ];
        ])

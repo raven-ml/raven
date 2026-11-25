@@ -21,7 +21,8 @@ module K = Nx_metal.Kernels
 
 (* A GPU of the family's fewest cores on which a group of each kernel has its
    declared threads. *)
-let declared = Plan.gpu ~cores:Plan.fewest_cores ~granted:K.threads
+let declared =
+  Plan.gpu ~cores:Plan.fewest_cores ~granted:(fun k _ -> K.threads k)
 
 open Linalg_cases
 open Linalg_laws

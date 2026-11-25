@@ -185,7 +185,7 @@ let busy ~threads ~bytes ~chain g =
 (* The groups of [k] a core holds of [shared] bytes. A kernel Metal grants fewer
    threads than its group declines the call. *)
 let resident c k shared =
-  if Plan.granted c.gpu k < K.threads k then raise Decline;
+  if Plan.granted c.gpu k [||] < K.threads k then raise Decline;
   Plan.resident ~gpu:c.gpu k ~shared
 
 (* The most of [n] that [fits], or the call declines. *)

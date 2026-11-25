@@ -6,10 +6,18 @@
 (** Maps, reductions and scans of programs: plans of the loop kernels, which run
     a tape the program is lowered to (nx_metal.mli's Loops).
 
-    Each plan takes [gpu], the GPU it is for, on which {!Plan.granted}[ gpu k]
+    Each plan takes [gpu], the GPU it is for, on which
+    {!Plan.granted}[ gpu k cs], the threads Metal lets a group of [k]'s pipeline
+    specialised by the constants [cs] have (none for a kernel of the library),
     is at least {!Kernels.threads}[ k]: a group runs on one core, so a core
     holds as many threads of [k] at once, and a launch's estimated time counts
-    its groups' waves by it and by {!Plan.cores}[ gpu]. *)
+    its groups' waves by it and by {!Plan.cores}[ gpu].
+
+    A loop kernel that runs a tape is specialised, as an FFT's steps are
+    ({!Plan.launch}): its key, {!Kernels.keys} values by index of kernels.h's
+    Keys, each [1] or [0], names the classes of kinds its tape holds, which its
+    pipeline compiles, and for a scan its chain; a direct reduction's names its
+    terms' compute type and width. *)
 
 val map :
   gpu:Plan.gpu ->
@@ -47,6 +55,10 @@ val scan :
 (** [scan ~gpu p ~axis (r, k) xs] plans the scan by [r] of [p]'s output [k]
     along [axis] into [xs]' destinations, from its carry where it has one. It is
     [Ok None] for a call of no element and declines as {!map} does. *)
+
+val keys : unit -> (Kernels.t * int array) list
+(** [keys ()] is each key a plan may launch, by kernel in {!Kernels.all}'s
+    order, then by its constants' values. *)
 
 val bound_direct : bool -> unit
 (** [bound_direct b] is nx_metal.mli's [bound_direct]. *)

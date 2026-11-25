@@ -12,14 +12,18 @@
    list. Its values go from all false up, or with -r from all true down,
    so that a share of work one value's build leaves to the next shows in
    the spread of runs in both orders. NAME:VALUES is built once, at VALUES,
-   each of its constants' index and value, "0=4096,1=256", which may be
-   of any integer type and are given as rig gives them, a 32-bit word.
+   indices and their values, "0=4096,1=256", read as rig reads a
+   specialised metallib's: each constant the function declares takes the
+   value of its index, a 32-bit word at the constant's type, and the
+   values of other indices are ignored.
 
    It prints "device\t<name>", then "start\t<ms>", WARM's build, then for
-   each build "<ms>\t<NAME>\t<values>",
-   where <values> is "-" for a function that declares no constant, else
-   each constant's index and value, by index, "0=1,2=0". Any refusal of
-   Metal's exits 1 with its reason.
+   each build "<ms>\t<NAME>\t<values>\t<declared>", where <values> is
+   VALUES as given, or, for a NAME alone, the values built, and <declared>
+   the values of the constants the function declares; each is "-" for a
+   function that declares no constant, else each constant's index and
+   value, by index, "0=1,2=0". Any refusal of Metal's exits 1 with its
+   reason.
 
    Each NAME[:VALUES] is built once: a second build in this process would
    come from Metal's cache. gen.py makes each run cold by giving this program a
@@ -73,7 +77,8 @@ static NSArray<MTLFunctionConstant *> *constants(id<MTLFunction> fn) {
    where [vs] is nil, and prints the time from asking for the function to
    the pipeline, with [values], their text. */
 static void timed(id<MTLLibrary> library, NSString *name,
-                  MTLFunctionConstantValues *vs, const char *values) {
+                  MTLFunctionConstantValues *vs, const char *values,
+                  const char *declared) {
   const char *n = name.UTF8String;
   uint64_t t = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
   id<MTLFunction> fn;
@@ -86,7 +91,7 @@ static void timed(id<MTLLibrary> library, NSString *name,
   }
   (void)pipeline(library.device, fn, n);
   uint64_t ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - t;
-  printf("%.2f\t%s\t%s\n", (double)ns / 1e6, n, values);
+  printf("%.2f\t%s\t%s\t%s\n", (double)ns / 1e6, n, values, declared);
   fflush(stdout);
 }
 
@@ -101,7 +106,7 @@ static void each_bool(id<MTLLibrary> library, NSString *name,
       exit(2);
     }
   if (cs.count == 0) {
-    timed(library, name, nil, "-");
+    timed(library, name, nil, "-", "-");
     return;
   }
   unsigned long sets = 1ul << cs.count;
@@ -115,39 +120,54 @@ static void each_bool(id<MTLLibrary> library, NSString *name,
       [text appendFormat:@"%s%lu=%d", i ? "," : "",
                          (unsigned long)cs[i].index, v];
     }
-    timed(library, name, vs, text.UTF8String);
+    timed(library, name, vs, text.UTF8String, text.UTF8String);
   }
 }
 
-/* Builds [name] at [values], "0=4096,1=256", a value for each of its
-   constants [cs] and no other, each a 32-bit word set at its constant's
-   type, as rig sets them. */
+/* Whether [t] is a type rig gives a constant's value at: a 32-bit word
+   read as a bool, a char, a short or an int, signed or not. */
+static bool word_type(MTLDataType t) {
+  return t == MTLDataTypeBool || t == MTLDataTypeChar ||
+         t == MTLDataTypeUChar || t == MTLDataTypeShort ||
+         t == MTLDataTypeUShort || t == MTLDataTypeInt ||
+         t == MTLDataTypeUInt;
+}
+
+/* Builds [name] at [values], "0=4096,1=256", as rig does: each of its
+   constants [cs] at the value of its index, a 32-bit word set at its
+   constant's type, and the values of indices it declares no constant at
+   ignored. A constant without a value, or of a type rig gives none, exits
+   2. It prints [values] as given, then the values of [cs]. */
 static void given(id<MTLLibrary> library, NSString *name,
                   NSArray<MTLFunctionConstant *> *cs, const char *values) {
   const char *n = name.UTF8String;
-  MTLFunctionConstantValues *vs = [[MTLFunctionConstantValues alloc] init];
-  NSMutableString *text = [NSMutableString string];
-  NSArray<NSString *> *pairs =
-      [@(values) componentsSeparatedByString:@","];
-  if (pairs.count != cs.count) {
-    fprintf(stderr, "cold: %s: %lu values for %lu constants\n", n,
-            (unsigned long)pairs.count, (unsigned long)cs.count);
-    exit(2);
-  }
-  for (NSUInteger i = 0; i < cs.count; i++) {
+  NSMutableDictionary<NSNumber *, NSNumber *> *by =
+      [NSMutableDictionary dictionary];
+  for (NSString *pair in [@(values) componentsSeparatedByString:@","]) {
     unsigned long k;
     uint32_t v;
-    if (sscanf(pairs[i].UTF8String, "%lu=%u", &k, &v) != 2 ||
-        k != cs[i].index) {
-      fprintf(stderr, "cold: %s: no value of constant %s (%lu) at %s\n", n,
-              cs[i].name.UTF8String, (unsigned long)cs[i].index,
-              pairs[i].UTF8String);
+    if (sscanf(pair.UTF8String, "%lu=%u", &k, &v) != 2) {
+      fprintf(stderr, "cold: %s: no index and value in %s\n", n,
+              pair.UTF8String);
       exit(2);
     }
-    [vs setConstantValue:&v type:cs[i].type atIndex:k];
-    [text appendFormat:@"%s%lu=%u", i ? "," : "", k, v];
+    by[@(k)] = @(v);
   }
-  timed(library, name, vs, text.UTF8String);
+  MTLFunctionConstantValues *vs = [[MTLFunctionConstantValues alloc] init];
+  NSMutableString *text = [NSMutableString string];
+  for (NSUInteger i = 0; i < cs.count; i++) {
+    NSNumber *got = by[@(cs[i].index)];
+    if (got == nil || !word_type(cs[i].type)) {
+      fprintf(stderr, "cold: %s: no value of constant %s (%lu) as rig gives\n",
+              n, cs[i].name.UTF8String, (unsigned long)cs[i].index);
+      exit(2);
+    }
+    uint32_t v = got.unsignedIntValue;
+    [vs setConstantValue:&v type:cs[i].type atIndex:cs[i].index];
+    [text appendFormat:@"%s%lu=%u", i ? "," : "", (unsigned long)cs[i].index,
+                       v];
+  }
+  timed(library, name, vs, values, text.length ? text.UTF8String : "-");
 }
 
 int main(int argc, char **argv) {

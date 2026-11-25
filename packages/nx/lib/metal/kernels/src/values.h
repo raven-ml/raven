@@ -17,6 +17,15 @@
 
 typedef ulong u64;
 
+/* The linkage of the casts, reads and writes, which switch over every
+   dtype: in line, or out of line in a unit that defines NX_VALUES_CALLS,
+   an interpreter, whose call sites would otherwise each hold a copy. */
+#ifdef NX_VALUES_CALLS
+#define NX_VALUES_CALL static inline __attribute__((noinline))
+#else
+#define NX_VALUES_CALL static inline
+#endif
+
 /* A value of up to four words, as held: [lo] its words 0 and 1, [hi] its
    words 2 and 3. */
 struct held {
@@ -170,7 +179,7 @@ static inline held cast_real(int from, int to, u64 x) {
   return held_of(of_raw(to, u64(s)), 0);
 }
 
-static inline held cast(int from, int to, held x) {
+NX_VALUES_CALL held cast(int from, int to, held x) {
   if (from == to) return x;
   if (from != NX_COMPLEX64) {
     if (to != NX_COMPLEX64) return cast_real(from, to, x.lo);
@@ -184,7 +193,7 @@ static inline held cast(int from, int to, held x) {
 }
 
 /* [x] of [from] read in [to], of one width. */
-static inline held bitcast(int from, int to, held x) {
+NX_VALUES_CALL held bitcast(int from, int to, held x) {
   if (bits_of(from) == 128) return x;
   return held_of(of_raw(to, raw_of(from, x.lo)), 0);
 }
@@ -194,7 +203,7 @@ static inline held bitcast(int from, int to, held x) {
 /* The held value of [dt] at element [p] of [b], a bit [phase] past it for
    a dtype of fewer than 8 bits. Elements of 32 bits or more read as their
    32-bit words: a complex64's lie on 4 bytes alone. */
-static inline held read(device const uchar *b, u64 p, uint phase, int dt) {
+NX_VALUES_CALL held read(device const uchar *b, u64 p, uint phase, int dt) {
   held h = held_of(0, 0);
   switch (bits_of(dt)) {
   case 1: {
@@ -243,7 +252,7 @@ static inline void store_bits(device uchar *base, u64 bit, uint bits, uint v) {
 }
 
 /* Stores [h] of [dt] at element [p] of [b], a bit [phase] past it. */
-static inline void write(device uchar *b, u64 p, uint phase, int dt, held h) {
+NX_VALUES_CALL void write(device uchar *b, u64 p, uint phase, int dt, held h) {
   const uint n = bits_of(dt);
   switch (n) {
   case 1:

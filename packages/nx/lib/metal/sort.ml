@@ -285,12 +285,9 @@ let held f ks ~wide =
 let scatter_shared f ks ~wide =
   (K.sort_threads * ks.tile_items * 4 * held f ks ~wide) + K.sort_scatter_rest
 
-(* The groups of [k] a core of [gpu] holds at once: {!Plan.holds}, at most its
-   registers' share, {!Plan.granted} threads, and at least one. *)
-let resident ~gpu k shared =
-  let threads = K.threads k in
-  Int.max 1
-    (Int.min (Plan.holds ~threads shared) (Plan.granted gpu k / threads))
+(* The groups of [k] a core of [gpu] holds at once ({!Plan.resident}), and at
+   least one. *)
+let resident ~gpu k shared = Int.max 1 (Plan.resident ~gpu k ~shared)
 
 (* Launches
 

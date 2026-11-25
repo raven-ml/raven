@@ -259,22 +259,25 @@ val allowed : unit -> float
 
 type gpu
 (** The type for the GPU a call is planned for: its cores, and the threads Metal
-    lets a group of each kernel's pipeline have. A core's threads, threadgroup
-    memory and lanes are taken to be the same on every GPU of nx.metal. *)
+    lets a group of each kernel's pipeline have, specialised by its function
+    constants' values ({!specialised}). A core's threads, threadgroup memory and
+    lanes are taken to be the same on every GPU of nx.metal. *)
 
-val gpu : cores:int -> granted:(Kernels.t -> int) -> gpu
+val gpu : cores:int -> granted:(Kernels.t -> int array -> int) -> gpu
 (** [gpu ~cores ~granted] is a GPU of [cores] cores, each of which runs a group
-    whole, on which Metal lets a group of [k]'s pipeline have [granted k]
-    threads, which its registers bound.
+    whole, on which Metal lets a group of [k]'s pipeline specialised by the
+    constants [cs] have [granted k cs] threads, which its registers bound; [cs]
+    is empty for a kernel of the library.
 
     Raises [Invalid_argument] if [cores] is not positive. *)
 
 val cores : gpu -> int
 (** [cores g] is [g]'s cores. *)
 
-val granted : gpu -> Kernels.t -> int
-(** [granted g k] is the threads Metal lets a group of [k]'s pipeline have on
-    [g]. *)
+val granted : gpu -> Kernels.t -> int array -> int
+(** [granted g k cs] is the threads Metal lets a group of [k]'s pipeline
+    specialised by the constants [cs] have on [g], [cs] empty for a kernel of
+    the library. *)
 
 val seconds :
   gpu:gpu ->
@@ -326,18 +329,22 @@ val holds : threads:int -> int -> int
     threadgroup memory bytes a core holds at once by its 3072 threads and 64 KiB
     of threadgroup memory, a group's rounded up to 16 bytes. *)
 
+val resident_of : Kernels.t -> granted:int -> shared:int -> int
+(** [resident_of k ~granted ~shared] is the groups of [k] a core holds at once
+    when Metal lets a group of [k]'s pipeline have [granted] threads, which its
+    registers bound, and each takes [shared] bytes of threadgroup memory:
+    {!holds} at [k]'s threads, bounded by [granted]. A group runs on one core,
+    so the core holds that many threads of it at once. It is at least [1] where
+    [granted] is at least {!Kernels.threads}[ k], as resolving a pipeline
+    checks, and [shared] is at most {!group_memory}. *)
+
 val resident : gpu:gpu -> Kernels.t -> shared:int -> int
-(** [resident ~gpu k ~shared] is the groups of [k] a core of [gpu] holds at once
-    when each takes [shared] bytes of threadgroup memory: {!holds} at [k]'s
-    threads, bounded by its registers. {!granted}[ gpu k] is the threads Metal
-    lets a group of [k]'s pipeline have, which its registers bound: a group runs
-    on one core, so the core holds that many threads of it at once. It is at
-    least [1] where {!granted}[ gpu k] is at least {!Kernels.threads}[ k], as
-    resolving a pipeline checks, and [shared] is at most {!group_memory}. It is
-    [1] for a kernel whose threads are declared its most, as the factorisations'
-    and the spectral routines' are, since Metal grants it exactly those: their
-    estimates count one group a core at a time, which errs high, by up to
-    {!holds} times for a step its chain bounds. *)
+(** [resident ~gpu k ~shared] is {!resident_of}[ k] at {!granted}[ gpu k [||]],
+    for a kernel of the library. It is [1] for a kernel whose threads are
+    declared its most, as the factorisations' and the spectral routines' are,
+    since Metal grants it exactly those: their estimates count one group a core
+    at a time, which errs high, by up to {!holds} times for a step its chain
+    bounds. *)
 
 val most : fits:(int -> bool) -> int -> int option
 (** [most ~fits groups] is the most groups up to [groups] that [fits], by
@@ -355,9 +362,9 @@ val most : fits:(int -> bool) -> int -> int option
 type launch = {
   kernel : Kernels.t;
   constants : int array;
-      (** The values of its kernel's function constants, a specialised step's
-          ({!Kernels.family_fft_steps}), by index; none for every other kernel.
-          A kernel and its constants are a {e key}. *)
+      (** The values of its kernel's function constants, a specialised kernel's
+          ({!specialised}), by index; none for every other kernel. A kernel and
+          its constants are a {e key}. *)
   groups : int * int * int;  (** The groups along x, y and z. *)
   threads : int * int * int;  (** A group's threads along x, y and z. *)
   shared : int;  (** The threadgroup memory bytes of a group. *)
@@ -483,6 +490,12 @@ val most_groups : int
 (** [most_groups] is [2{^32} - 1], the most groups of a launch along an axis: a
     kernel reads its group's index as 32 bits. *)
 
+val specialised : Kernels.t -> bool
+(** [specialised k] is [true] iff [k]'s function takes function constants, so
+    that its pipeline is made for a key: an FFT's specialised step
+    ({!Kernels.family_fft_steps}) and a loop kernel that runs a tape (a family
+    [Kernels.family_tape_]). *)
+
 val launch :
   builder ->
   Kernels.t ->
@@ -505,9 +518,9 @@ val launch :
 
     Raises [Invalid_argument] if an axis of [groups] is not positive or above
     {!most_groups}, if [shared] is negative or above {!group_memory}, if
-    [constants] is empty for a specialised step or not empty for another kernel,
-    if [threads] is not positive or above {!Kernels.threads}[ k], if [resident]
-    is not positive or more groups than a core's 3072 threads or 64 KiB of
+    [constants] is empty for a specialised kernel or not empty for another, if
+    [threads] is not positive or above {!Kernels.threads}[ k], if [resident] is
+    not positive or more groups than a core's 3072 threads or 64 KiB of
     threadgroup memory hold, a group's rounded up to 16 bytes, if a count of
     [cost] is negative, if the launch's {!seconds} on [b]'s gpu exceed
     {!allowed}[ ()], if [w] is not {!Kernels.words}[ k] words, if a ref's word
@@ -684,8 +697,8 @@ val matches : int array -> part -> bool
 val parts : (launch -> Rig.Image.func) -> part -> Rig.Submission.part array
 (** [parts f p] is the parts of [p]'s submission, one for each launch as it runs
     ({!unroll}), [f l] being the function of launch [l]'s key. A launch of a
-    specialised step is labelled by its key ({!label}), so that a profile names
-    the step. *)
+    specialised kernel is labelled by its key ({!label}), so that a profile
+    names it. *)
 
 val label : Kernels.t -> int array -> string
 (** [label k cs] names the key of [k] and [cs]: [k]'s name, then each constant

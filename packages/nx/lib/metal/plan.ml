@@ -165,7 +165,7 @@ let commit_after = part_budget /. 256.
 let margin = 1.48 *. (1.296 /. 1.278)
 let dispatch = margin *. 1.37e-6
 
-type gpu = { cores : int; granted : Kernels.t -> int }
+type gpu = { cores : int; granted : Kernels.t -> int array -> int }
 
 let gpu ~cores ~granted =
   if cores < 1 then invalid_arg "Plan.gpu: cores";
@@ -216,9 +216,12 @@ let holds ~threads shared =
   if shared = 0 then by_threads
   else Int.min by_threads (core_memory / ((shared + 15) land lnot 15))
 
-let resident ~gpu k ~shared =
+let resident_of k ~granted ~shared =
   let threads = Kernels.threads k in
-  Int.min (holds ~threads shared) (gpu.granted k / threads)
+  Int.min (holds ~threads shared) (granted / threads)
+
+let resident ~gpu k ~shared =
+  resident_of k ~granted:(gpu.granted k [||]) ~shared
 
 let most ~fits groups =
   if fits groups then Some groups
@@ -410,9 +413,13 @@ let axis_fits n = n > 0 && n <= most_groups
    launch's values take none of their own. *)
 let group_threads = Array.map (fun k -> (Kernels.threads k, 1, 1)) Kernels.all
 
-(* A specialised step's function takes its constants, every other kernel
-   none. *)
-let specialised k = Kernels.family k = Kernels.family_fft_steps
+let specialised k =
+  let f = Kernels.family k in
+  f = Kernels.family_fft_steps
+  || f = Kernels.family_tape_map
+  || f = Kernels.family_tape_reduce
+  || f = Kernels.family_tape_scan
+  || f = Kernels.family_tape_network
 
 let launch b kernel ~groups ?(shared = 0) ?(resident = 1) ?threads
     ?(constants = [||]) ~cost words refs =

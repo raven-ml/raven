@@ -25,6 +25,19 @@ with `-fno-fast-math` and `-ffp-contract=off`, warnings as errors, and
 into a sum the source does not write as an `fma`. `metallib` links a
 library's units into one metallib.
 
+A kernel that reads function constants is specialised: Metal builds its
+pipeline for a key, the constants' values, which a plan chooses, so the
+pipeline compiles only the code the plan's calls run. Each family of
+them is a metallib of its own, which rig loads behind a key's values:
+the transforms' steps (`fft_steps.metallib`) and the loops' interpreters,
+one metallib a mode (`loop_map`, `loop_reduce`, `loop_scan`,
+`loop_network`), each a unit that includes `src/loop.h`. An
+interpreter's key holds the classes of kinds its tape holds
+(complex64's binary kinds, its unary kinds, 64-bit integers' kinds,
+float32's costly kinds) and, for a scan, how it folds its chain; a
+direct reduction's, its terms' compute type and width. The library's
+kernels read no constant.
+
 A kernel reads its parameters as a struct of 64-bit fields at
 `[[buffer(0)]]`, whose size Metal states, so rig checks each launch's
 parameters against it. A field that addresses a buffer is a pointer into
@@ -71,9 +84,10 @@ does not cover, from the dependencies `metal -MD` reports.
 
 `gen.py --sizes` bounds a first call: it times each kernel's cold
 pipeline build on an M1 Max, at each value of its function constants,
-and fails past 1.03 s. A specialised step's values are the keys a plan
-may launch: `fft_keys.exe` prints them from the planner into
-`fft_keys.txt`, which runtest checks and `dune promote` updates.
+and fails past 1.03 s. A specialised kernel's values are the keys a plan
+may launch: `fft_keys.exe` and `loop_keys.exe` print them from the
+planners into `fft_keys.txt` and `loop_keys.txt`, which runtest checks
+and `dune promote` updates.
 `cold.m`, a program `gen.py` compiles with `xcrun clang`, makes the
 builds as rig makes them, once a process, each process with a bundle
 identifier of its own, so Metal's cache serves none of them warm.
@@ -92,13 +106,15 @@ module hash is not its function's in the committed metallib is stale. A
 change re-times the builds it makes stale, `gen.py --sizes --stale`, by
 families and `--count N` so that each run fits the time given to it.
 
-The library's metallib is 9,816,432 bytes (copy 4,736, copy_8 to copy_64
+The library's metallib is 7,767,673 bytes (copy 4,736, copy_8 to copy_64
 4,448 to 4,464 each, copy_run 4,544, copy_rows 8,320, copy_rows_wide
 8,192, copy_step_8 to copy_step_64 7,136 to 7,200 each, zero 3,552,
-widen 9,728; the casts' 50 kernels 7,536 to 18,464 each, a byte source
+widen 9,728; the casts' 50 kernels 7,536 to 18,480 each, a byte source
 class's with its tables; the contraction's 354 kernels 4.0 MB, the
 spectral routines' 89 0.75 MB, attention's 27 0.64 MB, the transforms'
 35 0.26 MB, the sorts' 25 0.27 MB, the matrix routines' 15 0.22 MB, the
 gathers, assemblies and folds' 11 (fold 6, runs 3, move 2) 0.1 MB, the
-loops the rest, of which the flat direct maps of 32 bits take 12,768 and
-19,520); the harness's, 16,555.
+loops the rest, of which the flat direct maps of 32 bits take 12,784 and
+19,520); the interpreters', 517,192 for maps, 497,459 for reductions,
+363,495 for scans and 342,065 for networks; the steps', 280,817; the
+harness's, 16,555.

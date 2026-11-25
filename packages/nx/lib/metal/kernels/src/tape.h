@@ -42,6 +42,16 @@
 #ifndef NX_METAL_TAPE_H
 #define NX_METAL_TAPE_H
 
+/* A unit of the tape's interpreters defines NX_TAPE_CALLS before its
+   first include, so that the value paths are each called out of line
+   (values.h's NX_VALUES_CALLS). */
+#ifdef NX_TAPE_CALLS
+#ifdef NX_METAL_VALUES_H
+#error "a unit of NX_TAPE_CALLS includes tape.h first"
+#endif
+#define NX_VALUES_CALLS
+#endif
+
 #include "device.h"
 
 #include "nx_kernel.h"
@@ -304,15 +314,19 @@ lanes32_of(uint base, uint off, uint step, uint end, uint V) {
     }                                                                          \
     ALL put<T>(c, d, i, nx_##n##_##S(x[v], y[v], z[v]));                       \
   }
+/* A costly kind's elements one at a time, its loop rolled: unrolled over
+   4 elements a thread, its code would be 4 copies of the kind. */
+#define ROLLED _Pragma("clang loop unroll(disable)")
 #define S1(S, T, U, n)                                                         \
   static inline void k_##n##_##S(thread const loop &c, uint d, uint a, uint,  \
                                  uint) {                                       \
-    EACH put<T>(c, d, i, nx_##n##_##S(get<T>(c, a, i)));                       \
+    ROLLED EACH put<T>(c, d, i, nx_##n##_##S(get<T>(c, a, i)));                \
   }
 #define S2(S, T, U, n)                                                         \
   static inline void k_##n##_##S(thread const loop &c, uint d, uint a, uint b, \
                                  uint) {                                       \
-    EACH put<T>(c, d, i, nx_##n##_##S(get<T>(c, a, i), get<T>(c, b, i)));      \
+    ROLLED EACH put<T>(c, d, i,                                                \
+                       nx_##n##_##S(get<T>(c, a, i), get<T>(c, b, i)));        \
   }
 #define SC(S, T, U, n)                                                         \
   static inline void k_##n##_##S(thread const loop &c, uint d, uint a, uint b, \
@@ -408,13 +422,9 @@ static inline void k_fma_bf16(thread const loop &c, uint d, uint a, uint b,
   case (CT_##S << 7) + NX_LOOP_TERNARY + NX_OP3_##U:                           \
     k_##n##_##S(c, d, a, b, e);                                                \
     return;
-#define D_REAL(S, T)                                                           \
-  REAL1F(C1, S, T) REAL1S(C1, S, T) REAL2F(C2, S, T) REAL2S(C2, S, T)          \
-  COMPARE(C2, S, T) C3(S, T, FMA, fma)
 #define D_INT(S, T)                                                            \
   INT1F(C1, S, T) INT1S(C1, S, T) INT2F(C2, S, T) INT2S(C2, S, T)              \
   COMPARE(C2, S, T) C3(S, T, FMA, fma)
-#define D_CPLX(S, T) CPLX1(C1, S, T) CPLX2(C2, S, T) COMPARE(C2, S, T)
 
 /* The kinds of op [op] (kernels.h), in two switches. A word's kinds, at
    float32, int32 and uint32, are those a kernel of 4 elements a thread
@@ -423,11 +433,26 @@ static inline void k_fma_bf16(thread const loop &c, uint d, uint a, uint b,
    bfloat16 or float16 (a lean tape, loop.ml). A tape of anything else
    runs at 1 a thread, so that the kernels of 4, which keep 4 elements'
    values live, hold no rare path's registers and a core holds 1024 of
-   their threads. The tape's runner is their one caller. */
+   their threads. The tape's runner is their one caller.
+
+   Keys. Each class of kinds below is compiled where its function constant
+   (kernels.h, Keys) is true, and an interpreter's pipeline is made for
+   the classes its tape holds (loop.ml, classes), so that it compiles no
+   other: float32's costly kinds ([key_slow]), complex64's arithmetic and
+   comparisons ([key_c64]) and its other kinds ([key_c64s]), and the
+   64-bit integers' kinds and Threefry ([key_i64]). A tape's kind of a
+   class its key lacks would run nothing. */
+constant bool key_c64 [[function_constant(NX_KEY_C64)]];
+constant bool key_c64s [[function_constant(NX_KEY_C64S)]];
+constant bool key_i64 [[function_constant(NX_KEY_I64)]];
+constant bool key_slow [[function_constant(NX_KEY_SLOW)]];
+
 static inline void word_kind(thread const loop &c, int op, uint d, uint a,
                              uint b, uint e) {
+  if (key_slow) switch (op) { REAL1S(C1, f32, float) REAL2S(C2, f32, float) }
   switch (op) {
-    D_REAL(f32, float) D_INT(i32, int) D_INT(u32, uint)
+    REAL1F(C1, f32, float) REAL2F(C2, f32, float) COMPARE(C2, f32, float)
+    C3(f32, float, FMA, fma) D_INT(i32, int) D_INT(u32, uint)
   case (NX_LOOP_F32 << 7) + NX_LOOP_FMA_NARROW:
     k_fma_narrow(c, d, a, b, e);
     return;
@@ -439,11 +464,12 @@ static inline void word_kind(thread const loop &c, int op, uint d, uint a,
 
 static inline void kind(thread const loop &c, int op, uint d, uint a, uint b,
                         uint e) {
-  switch (op) {
-    D_CPLX(c64, nx_c64) D_INT(i64, long) D_INT(u64, u64)
-    C2(u64, u64, THREEFRY, threefry)
-  default: word_kind(c, op, d, a, b, e);
+  if (key_c64s) switch (op) { CPLX1(C1, c64, nx_c64) }
+  if (key_c64) switch (op) { CPLX2(C2, c64, nx_c64) COMPARE(C2, c64, nx_c64) }
+  if (key_i64) switch (op) {
+    D_INT(i64, long) D_INT(u64, u64) C2(u64, u64, THREEFRY, threefry)
   }
+  word_kind(c, op, d, a, b, e);
 }
 
 /* Walks */
@@ -1017,7 +1043,11 @@ static inline void constants(thread const loop &c) {
 }
 
 /* Runs the tape's [n] words from [from]: its loads, stores and selections
-   in line, the kinds through their switch. */
+   in line, the kinds through their switch. [V] is the loop's [c.V], a
+   template parameter, so that each kernel's runner is a function of its
+   own and one of 4 elements a thread holds no call of [kind]: the GPU's
+   compiler then sees none of its code. */
+template <uint V>
 static inline void run(thread const loop &c, lanes x, u64 from, u64 n) {
   for (u64 at = from; at < from + n; at++) {
     const u64 t = c.t[at];
@@ -1025,7 +1055,7 @@ static inline void run(thread const loop &c, lanes x, u64 from, u64 n) {
     const uint d = uint((t >> 16) & 0xfff), a = uint((t >> 28) & 0xfff);
     const uint b = uint((t >> 40) & 0xfff), e = uint((t >> 52) & 0xfff);
     if (op < NX_LOOP_LOAD) {
-      if (c.V == 4) word_kind(c, op, d, a, b, e);
+      if (V == 4) word_kind(c, op, d, a, b, e);
       else kind(c, op, d, a, b, e);
       continue;
     }
@@ -1044,7 +1074,7 @@ static inline void run(thread const loop &c, lanes x, u64 from, u64 n) {
     }
     case NX_LOOP_WHERE2:
     case NX_LOOP_WHERE4: {
-      if (c.V == 4) break;
+      if (V == 4) break;
       const uint m = op == NX_LOOP_WHERE2 ? 2 : 4;
       EACH put_held(c, d, i, m, get_held(c, WORD(c, a, i) != 0 ? b : e, i, m));
       break;
@@ -1058,7 +1088,7 @@ static inline void run(thread const loop &c, lanes x, u64 from, u64 n) {
     case NX_LOOP_DECODE:
     case NX_LOOP_ENCODE: {
       if (b != NX_BFLOAT16 && b != NX_FLOAT16) {
-        if (c.V != 4) each_op(c, x, op, d, a, b, e);
+        if (V != 4) each_op(c, x, op, d, a, b, e);
         break;
       }
       uint y[NX_LOOP_MOST];
@@ -1081,7 +1111,7 @@ static inline void run(thread const loop &c, lanes x, u64 from, u64 n) {
         uint y[NX_LOOP_MOST];
         ALL y[v] = WORD(c, a, i);
         ALL WORD(c, d, i) = y[v];
-      } else if (c.V != 4)
+      } else if (V != 4)
         each_op(c, x, op, d, a, b, e);
       break;
     case NX_LOOP_WRAP: {
@@ -1091,7 +1121,7 @@ static inline void run(thread const loop &c, lanes x, u64 from, u64 n) {
       break;
     }
     default:
-      if (c.V != 4) each_op(c, x, op, d, a, b, e);
+      if (V != 4) each_op(c, x, op, d, a, b, e);
     }
   }
 }
