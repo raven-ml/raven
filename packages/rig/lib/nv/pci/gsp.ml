@@ -928,6 +928,20 @@ let boost g ~client subdevice =
   control g ~client subdevice Defs.nv2080_ctrl_cmd_internal_perf_boost_set_2x
     (Some p)
 
+(* Resets the compute channel [ch] for the reason DEFAULT. Release 570 has no
+   KILL_PROCESS, and VERIF and MMU_FLT name other causes; for DEFAULT the GSP
+   records Xid 43 in its own journal. NVIDIA's RM checks the reason, copies
+   [bIsRcPending] from its record of the channel and sends the command to the
+   GSP (kchannelCtrlCmdResetChannel_IMPL). In release 570.144 that record starts
+   false and is only ever set false (kernel_channel.c), so the RM sends false,
+   as the zeroed [p] does, with subdevice instance 0. *)
+let reset g ~client ch =
+  let module P = Defs.Reset_channel in
+  let p = Rig_nv.params P.sizeof in
+  Rig_nv.set p P.engine_id Defs.nv2080_engine_type_graphics;
+  Rig_nv.set p P.reset_reason Defs.nv906f_ctrl_cmd_reset_channel_reason_default;
+  control g ~client ch Defs.nv906f_ctrl_cmd_reset_channel (Some p)
+
 (* A client's RM, which handles each command as NVIDIA's RM does beside a
    GSP, from the flags of its exported method tables (g_*_nvoc.c) and the
    command's handler: it answers some itself, translates others, and sends
@@ -965,10 +979,7 @@ let client_rm g ~client ~locate =
        runlist preemption event, which only the kernel may
        (subdeviceCtrlCmdFifoDisableChannels_IMPL). *)
     disable = forward Defs.nv2080_ctrl_cmd_fifo_disable_channels;
-    (* NVIDIA's RM fills a reset's [bIsRcPending] from the errors it has read
-       before it sends the reset to the GSP (kchannelCtrlCmdResetChannel_IMPL),
-       which this path does not: a stop waits for the GSP's preemption. *)
-    reset = None;
+    reset = reset g ~client;
     free = Some (fun ~parent:_ obj -> free g ~client obj);
   }
 

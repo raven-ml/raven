@@ -188,7 +188,7 @@ type rm = {
   mmu_faults : int -> params -> (unit, refusal) result;
   preempt : int -> params -> (unit, refusal) result;
   disable : int -> params -> (unit, refusal) result;
-  reset : (int -> (unit, refusal) result) option;
+  reset : int -> (unit, refusal) result;
   free : (parent:int -> int -> (unit, refusal) result) option;
 }
 
@@ -1960,29 +1960,28 @@ let holds l s =
   | Ok () | Error (Lacking _ | Refused _) -> false
   | exception Fault _ -> false
 
-(* Ends the kernels of [l]'s channel groups that hold the compute engine, where
-   the path resets channels. The channels' unregistration and frees otherwise
-   wait for such a kernel up to the RM's timeout, after which the RM ends it:
-   UVM's unregistration stops a channel once it idles
-   ([NVA06F_CTRL_CMD_STOP_CHANNEL]), and the RM cannot preempt the kernel before
-   it ends. With driver 615.71.09 on an RTX 5000 Ada that wait took 4.0 s. Each
-   group is first kept off the runlist ([scheduling]) and added to [off], so
-   that one the preempt takes off the engine stays off. A group whose preempt
-   timed out holds the engine, so its reset ends that group's kernel alone,
-   unless the group leaves the engine between the preempt's timeout and the
-   reset. A refused reset leaves the wait. *)
+(* Ends the kernels of [l]'s channel groups that hold the compute engine. The
+   channels' unregistration and frees otherwise wait for such a kernel up to the
+   RM's timeout, after which the RM ends it: UVM's unregistration stops a
+   channel once it idles ([NVA06F_CTRL_CMD_STOP_CHANNEL]), and the RM cannot
+   preempt the kernel before it ends. With driver 615.71.09 on an RTX 5000 Ada
+   that wait took 4.0 s. Over PCI the GSP's free of a group still on the runlist
+   waits as well: with GSP-RM 570.144 on that GPU it took 1 s for a group whose
+   work waited and 5 s for one whose kernel ran. Each group is first kept off
+   the runlist ([scheduling]) and added to [off], so that one the preempt takes
+   off the engine stays off. A group whose preempt timed out holds the engine,
+   so its reset ends that group's kernel alone, unless the group leaves the
+   engine between the preempt's timeout and the reset. A refused reset leaves
+   the wait. *)
 let reset_held l off =
-  match l.path.rm.reset with
-  | None -> ()
-  | Some reset ->
-      let reset_set s =
-        off := s :: !off;
-        scheduling l s ~on:false;
-        if holds l s then
-          try ignore (reset s.handles.(0) : (unit, refusal) result)
-          with Fault _ -> ()
-      in
-      List.iter reset_set l.sets
+  let reset_set s =
+    off := s :: !off;
+    scheduling l s ~on:false;
+    if holds l s then
+      try ignore (l.path.rm.reset s.handles.(0) : (unit, refusal) result)
+      with Fault _ -> ()
+  in
+  List.iter reset_set l.sets
 
 (* Ends the kernels of [d]'s channel groups that hold the compute engine if its
    work runs ([reset_held]), then answers whether the path unregistered every

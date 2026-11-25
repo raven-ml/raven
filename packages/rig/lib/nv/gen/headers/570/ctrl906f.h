@@ -28,3 +28,12 @@
 #define NV906F_CTRL_CMD_RESET_CHANNEL_REASON_VERIF               1
 
 #define NV906F_CTRL_CMD_RESET_CHANNEL_REASON_MMU_FLT             2
+
+#define NV906F_CTRL_CMD_RESET_CHANNEL                            (0x906f0102) /* finn: Evaluated from "((FINN_GF100_CHANNEL_GPFIFO_GPFIFO_INTERFACE_ID << 8) | NV906F_CTRL_CMD_RESET_CHANNEL_PARAMS_MESSAGE_ID)" */
+
+typedef struct NV906F_CTRL_CMD_RESET_CHANNEL_PARAMS {
+    NvU32  engineID;
+    NvU32  subdeviceInstance;
+    NvU32  resetReason;
+    NvBool bIsRcPending;
+} NV906F_CTRL_CMD_RESET_CHANNEL_PARAMS;

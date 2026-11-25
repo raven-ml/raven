@@ -409,20 +409,24 @@ val capability : t -> Rig_nv_abi.Gpu.t
     The RM ends the channels' work by preempting it, and stops a channel once it
     idles. With release 615.71.09 a channel group leaves the compute engine only
     once its kernel ends, so a kernel that runs holds off both up to the RM's
-    timeout. Where the path resets channels ({!field-reset}) and the word is
-    below the last submitted value, the stop therefore first keeps each group's
-    channels from being scheduled again ({!field-disable}), then preempts the
-    group, waiting at most 1 ms ({!field-preempt}), and resets the compute
-    channel of each group whose preempt timed out: that group's kernel holds the
-    compute engine, and the reset ends it at once. A group that waits, or whose
-    kernel ends within the wait, leaves the engine and is not reset. It starts
-    no other work, unless the RM refused to keep its channels off, as one that
-    runs on the CPU does. Channels the stop kept off and does not free are
-    scheduled again, and those the RM did not stop finish their work. On
-    NVIDIA's kernel driver the reset's reason is [KILL_PROCESS] from release
-    610, for which the RM logs no error, and [DEFAULT] before it, for which the
-    RM logs Xid 43 to the system's log, an error after which NVIDIA rates the
-    GPU healthy. Over PCI the path has no reset, and the stop waits.
+    timeout. Where the word is below the last submitted value, the stop
+    therefore first keeps each group's channels from being scheduled again
+    ({!field-disable}), then preempts the group, waiting at most 1 ms
+    ({!field-preempt}), and resets the compute channel of each group whose
+    preempt timed out ({!field-reset}): that group's kernel holds the compute
+    engine, and the reset ends it at once. A group that waits, or whose kernel
+    ends within the wait, leaves the engine and is not reset. It starts no other
+    work, unless the RM refused to keep its channels off, as one that runs on
+    the CPU does. A refused reset leaves the kernel to hold off the frees.
+    Channels the stop kept off and does not free are scheduled again, and those
+    the RM did not stop finish their work. On NVIDIA's kernel driver the reset's
+    reason is [KILL_PROCESS] from release 610, for which the RM logs no error,
+    and [DEFAULT] before it, for which the RM logs Xid 43 to the system's log,
+    an error after which NVIDIA rates the GPU healthy. Over PCI the reason is
+    [DEFAULT], since the GSP's release, 570.144, has no [KILL_PROCESS]: the GSP
+    records Xid 43 in its own journal, which no system log receives. There the
+    GSP's free of a group left on the runlist waits even when the group's work
+    only waits, and the first steps spare that wait.
 
     Once the word shows the last value and {!val-stop} has returned, no work
     of the device writes it. A channel's release of a value follows its work,
@@ -535,12 +539,12 @@ type rm = {
           on the GPU of the subdevice [subdevice], or schedules them again, as
           [p] says ([NV2080_CTRL_CMD_FIFO_DISABLE_CHANNELS]), or is the RM's
           refusal. *)
-  reset : (int -> (unit, refusal) result) option;
-      (** [Some f] if the path resets channels, where [f ch] ends the work of
-          the compute channel [ch] at once, and no other channel group's,
-          whether or not [ch] holds the compute engine
+  reset : int -> (unit, refusal) result;
+      (** [reset ch] ends the work of the compute channel [ch] at once, and no
+          other channel group's, whether or not [ch] holds the compute engine
           ([NV906F_CTRL_CMD_RESET_CHANNEL]), for a reason the path picks, or is
-          the RM's refusal; [None] if it does not ({!section-faults}). *)
+          the RM's refusal: [Refused] from a path that cannot reset channels
+          ({!section-faults}). *)
   free : (parent:int -> int -> (unit, refusal) result) option;
       (** [Some f] if the RM frees objects before it stops, where [f ~parent
           obj] frees [obj] and every object under it, or is the RM's refusal;

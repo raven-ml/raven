@@ -27,6 +27,7 @@
    Copyright (c) 2005-2024 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2006-2022 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2006-2024 NVIDIA CORPORATION & AFFILIATES
+   Copyright (c) 2007-2023 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2008-2025 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2009-2022 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2014-2023 NVIDIA CORPORATION & AFFILIATES
@@ -159,6 +160,8 @@ let nv2080_ctrl_perf_boost_duration_infinite = 0xffffffff
 let nva06c_ctrl_cmd_gpfifo_schedule = 0xa06c0101
 let nva06c_ctrl_cmd_preempt = 0xa06c0105
 let nv2080_ctrl_cmd_fifo_disable_channels = 0x2080110b
+let nv906f_ctrl_cmd_reset_channel = 0x906f0102
+let nv906f_ctrl_cmd_reset_channel_reason_default = 0
 let nv83de_ctrl_cmd_debug_read_all_sm_error_states = 0x83de030c
 let nv83de_ctrl_cmd_debug_read_mmu_fault_info = 0x83de0328
 let nv0090_ctrl_cmd_program_vidmem_promote = 0x900107
@@ -472,6 +475,12 @@ module Promote_entry = struct
   let buffer_id = (0x1c, 2)
   let b_initialize = (0x1e, 1)
   let b_nonmapped = (0x1f, 1)
+end
+
+module Reset_channel = struct
+  let sizeof = 16
+  let engine_id = (0, 4)
+  let reset_reason = (8, 4)
 end
 
 module Reserved_pdes = struct

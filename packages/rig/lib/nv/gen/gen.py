@@ -495,6 +495,7 @@ PCI_SOURCES = {
     "ctrla06c.h": R570 + SDK + "ctrl/ctrla06c.h",
     "ctrl0090.h": R570 + SDK + "ctrl/ctrl0090.h",
     "ctrl83dedebug.h": R570 + SDK + "ctrl/ctrl83de/ctrl83dedebug.h",
+    "ctrl906f.h": R570 + SDK + "ctrl/ctrl906f.h",
     "g_chipset_nvoc.h": R570 + "src/nvidia/generated/g_chipset_nvoc.h",
     "gpu_acpi_data.h": R570 + "src/nvidia/inc/kernel/gpu/gpu_acpi_data.h",
     "ctrl0073system.h": R570 + "src/common/sdk/nvidia/inc/ctrl/ctrl0073/ctrl0073system.h",
@@ -673,6 +674,7 @@ PCI_CONSTANTS += [
     "NV2080_CTRL_PERF_BOOST_FLAGS_CMD_BOOST_TO_MAX", "NV2080_CTRL_PERF_BOOST_FLAGS_CUDA_YES",
     "NV2080_CTRL_PERF_BOOST_FLAGS_CUDA_PRIORITY_HIGH", "NV2080_CTRL_PERF_BOOST_DURATION_INFINITE",
     "NVA06C_CTRL_CMD_GPFIFO_SCHEDULE", "NVA06C_CTRL_CMD_PREEMPT", "NV2080_CTRL_CMD_FIFO_DISABLE_CHANNELS",
+    "NV906F_CTRL_CMD_RESET_CHANNEL", "NV906F_CTRL_CMD_RESET_CHANNEL_REASON_DEFAULT",
     "NV83DE_CTRL_CMD_DEBUG_READ_ALL_SM_ERROR_STATES",
     "NV83DE_CTRL_CMD_DEBUG_READ_MMU_FAULT_INFO", "NV0090_CTRL_CMD_PROGRAM_VIDMEM_PROMOTE",
     "NVOS04_FLAGS_CHANNEL_USERD_INDEX_PAGE_FIXED_TRUE", "NV_VIRTUAL_FUNCTION_DOORBELL_RUNLIST_DOORBELL_ENABLE",
@@ -790,6 +792,7 @@ PCI_STRUCTS = {
                                                          "entryCount", "promoteEntry"]),
     "NV2080_CTRL_GPU_PROMOTE_CTX_BUFFER_ENTRY": ("Promote_entry", [
         "gpuPhysAddr", "gpuVirtAddr", "size", "physAttr", "bufferId", "bInitialize", "bNonmapped"]),
+    "NV906F_CTRL_CMD_RESET_CHANNEL_PARAMS": ("Reset_channel", ["engineID", "resetReason"]),
     "NV90F1_CTRL_VASPACE_COPY_SERVER_RESERVED_PDES_PARAMS": ("Reserved_pdes", [
         "pageSize", "virtAddrLo", "virtAddrHi", "numLevelsToCopy", "levels", "levels__physAddress",
         "levels__size", "levels__aperture", "levels__pageShift"]),

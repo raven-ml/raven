@@ -250,7 +250,7 @@ let rm c =
     mmu_faults = control D.nv83de_ctrl_cmd_debug_read_mmu_fault_info;
     preempt = control D.nva06c_ctrl_cmd_preempt;
     disable = control D.nv2080_ctrl_cmd_fifo_disable_channels;
-    reset = Some reset;
+    reset;
     free = Some free;
   }
 
