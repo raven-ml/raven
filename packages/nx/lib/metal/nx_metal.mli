@@ -1012,7 +1012,7 @@
     167,000 at [float32] and 42,600 at [complex64], and with [v] past 111,000
     and 28,400, where a double-shift sweep of a block of 75 rows or less, over
     its rows and columns of [H] and [Z], passes it; its workspace (below) is
-    then about 223, 29, 99 and 13 GB a matrix. [eig] plans the launches its
+    then about 112, 15, 50 and 7 GB a matrix. [eig] plans the launches its
     limits below allow a matrix that does not converge, and computes a call
     however many they are and whatever their estimate, past a call's 10 s
     ({b Time}) among them: a matrix that converges leaves the launches past its
@@ -1067,15 +1067,14 @@
     bytes, past order 75 [min(8 n², 4,096 + 2{^17} t)] bytes, and
     [4 (b + 1) ⌈n / 127⌉] bytes and past order 127 [128 (b + 1)] elements more,
     [t] an element's bytes and [b = min(n, 512)], and for its products' sums and
-    copies at most [n² + 641 n + 1,171,456] elements a matrix; [eig] forms [Z]
-    in [v]'s memory. A matrix's [a], results and workspace then take about
-    [12 n²] bytes at [float32] for [w] alone, [20 n²] with [v], and [24 n²] and
-    [32 n²] at [complex64], 48 GiB from order about 65,500, 50,800, 46,300 and
-    40,100. At [complex64], [v] may be [a] itself, since [eig] reads [a] only
-    before it first writes [v], and a matrix then takes [8 n²] bytes less. An
-    [a] that is not C-contiguous is copied first, flushed, into [m n] elements
-    more a matrix. Alignment adds at most 512 bytes a matrix and 2 KiB a call.
-*)
+    copies at most [641 n + 1,171,456] elements a matrix; [eig] forms [Z] in
+    [v]'s memory. A matrix's [a], results and workspace then take about [8 n²]
+    bytes at [float32] for [w] alone, [16 n²] with [v], and [16 n²] and [24 n²]
+    at [complex64], 48 GiB from order about 80,300, 56,800, 56,800 and 46,300.
+    At [complex64], [v] may be [a] itself, since [eig] reads [a] only before it
+    first writes [v], and a matrix then takes [8 n²] bytes less. An [a] that is
+    not C-contiguous is copied first, flushed, into [m n] elements more a
+    matrix. Alignment adds at most 512 bytes a matrix and 2 KiB a call. *)
 
 (** {1:attention Attention}
 

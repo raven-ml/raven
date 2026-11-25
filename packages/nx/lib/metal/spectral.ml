@@ -1270,6 +1270,17 @@ let eig_vb = K.sp_half - 1
 let eig_bw n = Int.min n 512
 let scale_words n = (((eig_bw n + 1) * cdiv n eig_vb) + 3) land lnot 3
 
+(* [f c0 cw] over [w] columns in blocks of [cw <= eig_bw n] from [c0]. A product
+   that subtracts from its destination takes its sums in workspace, an element
+   an output (contract.mli), so H's and Z's updates run a block of columns at a
+   time, their sums at most n x 512 elements. *)
+let by_cols n w f =
+  let c0 = ref 0 in
+  while !c0 < w do
+    f !c0 (Int.min (eig_bw n) (w - !c0));
+    c0 := !c0 + eig_bw n
+  done
+
 (* A matrix's workspace (sp_eig.h's eig_of), in elements from its start: H of
    n²; the scratch, the most of isolation's permutation, n words, the log, and
    the exponent table and past [eig_vb] rows P, a row of K.sp_half a block's
@@ -1530,11 +1541,12 @@ let hessenberg c ~wsp ~nb ~n ~lay =
       let r0 = !j0 + 1 and w = n - jn in
       let rows = n - r0 in
       let h off = (at off, n, As_is) in
-      product c ~nb
-        ~y:(h (jn * n))
-        ~a:(at yo, n, As_is)
-        ~m:(at (vo + jn), n, Adjoint)
-        ~rows:n ~cols:w ~k:nbk ~init:true;
+      by_cols n w (fun c0 cw ->
+          product c ~nb
+            ~y:(h ((jn + c0) * n))
+            ~a:(at yo, n, As_is)
+            ~m:(at (vo + jn + c0), n, Adjoint)
+            ~rows:n ~cols:cw ~k:nbk ~init:true);
       product c ~nb
         ~y:(at yo, nbk, As_is)
         ~a:(at (vo + r0), n, Adjoint)
@@ -1545,11 +1557,12 @@ let hessenberg c ~wsp ~nb ~n ~lay =
         ~a:(at tto, tnb, Adjoint)
         ~m:(at yo, nbk, As_is)
         ~rows:nbk ~cols:w ~k:nbk ~init:false;
-      product c ~nb
-        ~y:(h (r0 + (jn * n)))
-        ~a:(at (vo + r0), n, As_is)
-        ~m:(at xo, nbk, As_is)
-        ~rows ~cols:w ~k:nbk ~init:true
+      by_cols n w (fun c0 cw ->
+          product c ~nb
+            ~y:(h (r0 + ((jn + c0) * n)))
+            ~a:(at (vo + r0), n, As_is)
+            ~m:(at (xo + (c0 * nbk)), nbk, As_is)
+            ~rows ~cols:cw ~k:nbk ~init:true)
     end;
     j0 := jn
   done
@@ -1599,8 +1612,13 @@ let orghr c ~z ~wsp ~nb ~n ~lay =
         ~opa:2 ~opb:1 ~init:false;
       gemm c ~nb ~y:w2 ~a:tm ~m:wv ~rows:nbk ~cols:m ~k:nbk ~lda:tnb ~ldb:m
         ~ldc:m ~opa:0 ~opb:0 ~init:false;
-      gemm c ~nb ~y:zs ~a:w2 ~m:vc ~rows:m ~cols:m ~k:nbk ~lda:m ~ldb:nbk ~ldc:n
-        ~opa:1 ~opb:1 ~init:true
+      (* Z's columns, the rows of its row-major view, in blocks. *)
+      by_cols n m (fun i0 ci ->
+          gemm c ~nb
+            ~y:{ zs with off = zs.off + (i0 * n) }
+            ~a:{ w2 with off = w2.off + i0 }
+            ~m:vc ~rows:ci ~cols:m ~k:nbk ~lda:m ~ldb:nbk ~ldc:n ~opa:1 ~opb:1
+            ~init:true)
     end;
     j0 := !j0 - tnb
   done
@@ -1690,12 +1708,12 @@ let eig_vectors c ~v ~z ~wsp ~nb ~n ~lay =
           ~m:(at p_off, K.sp_half, As_is)
           ~rows:(r0 - 1) ~cols:(j1 - c0) ~k:(r1 - s0) ~init:true
     done;
+    (* Yᵀ = X(0:j1, [j0 − 1, j1))ᵀ Z(:, 0:j1)ᵀ through row-major views, whose
+       terms and columns are contiguous, so the product reads X and Z where they
+       lie: Z as the left operand would be copied, n x j1 elements. *)
     let y = lay.x + (blk * (1 + (j mod 2))) in
-    product c ~nb
-      ~y:(col y j0 cb, n, As_is)
-      ~a:(z, n, As_is)
-      ~m:(col lay.x j0 cb, n, As_is)
-      ~rows:n ~cols:(j1 - cb) ~k:j1 ~init:false;
+    gemm c ~nb ~y:(col y j0 cb) ~a:(col lay.x j0 cb) ~m:z ~rows:(j1 - cb)
+      ~cols:n ~k:j1 ~lda:n ~ldb:n ~ldc:n ~opa:0 ~opb:0 ~init:false;
     let k = pick f K.(Sp_eig_zcopy_f32, Sp_eig_zcopy_c64) in
     elementwise c k (words ~v k) ~first:K.sp_eig_first ~last:K.sp_eig_count
       ~count:(nb * n * (j1 - j0))

@@ -1666,7 +1666,7 @@ let test_eig_baselines () =
     float32 cyclic with noise 130, cut: w 3d8294e7cac8f3c95fb26a4a3be60a11
     float32 cyclic with noise 130, cut: v a815d1f9e905954323343cbf2a6543bb
     complex64 dense 96: w 98315da8ed456ee010ab5d20255a215f
-    complex64 dense 96: v ac2b2547ea96061d18f1e8537f7605fe
+    complex64 dense 96: v 4ee856e78b0b2c12c47d6186737d4ed7
     complex64 cyclic with noise 130: w 638f2bba8e5ea1b2d49b90f1f8676feb
     complex64 cyclic with noise 130: v 16016f1db5c44d098cab64d060ef2ef9
     complex64 cyclic with noise 130, cut: w 638f2bba8e5ea1b2d49b90f1f8676feb
@@ -1731,7 +1731,7 @@ let test_eig_block_change () =
     float32: w 79596a244538985f578cb3d1f7671c01
     float32: v 1fe2428daa08ad279170b9e8142a5fe7
     complex64: w 1d5cc909664bc2ae8280a20b7daa8136
-    complex64: v aa1265d496a62cde356b12df6254c7da
+    complex64: v c808a3c967aea52d31471b2091f246dd
   |}
 
 let eig_schur () =
@@ -1955,9 +1955,8 @@ let tall () =
    1,604 n + 1,024] past it, [4 n] floats, [n] ints, 148 bytes, a scratch, the
    largest of [4 n] bytes, past order 75 [min(8 n², 4,096 + 2{^17} t)] bytes,
    and [4 (b + 1) ⌈n / 127⌉] bytes and past order 127 [128 (b + 1)] elements
-   more, [b = min(n, 512)], and for its products at most [n² + 641 n +
-   1,171,456] elements; alignment at most 512 bytes a matrix and 2 KiB a
-   call. *)
+   more, [b = min(n, 512)], and for its products at most [641 n + 1,171,456]
+   elements; alignment at most 512 bytes a matrix and 2 KiB a call. *)
 let test_memory () =
   let b = metal () in
   let module Kn = (val b.kernels) in
@@ -2015,7 +2014,7 @@ let test_memory () =
                 + if n > 127 then 128 * (bw + 1) * t else 0);
               ]
           in
-          let products = (n * n) + (641 * n) + 1_171_456 in
+          let products = (641 * n) + 1_171_456 in
           let per elements =
             (t * (elements + products)) + (4 * 5 * n) + 148 + scratch + 512
           in
@@ -2446,10 +2445,10 @@ let test_eig_vector_plans () =
   expect (output ())
   @@ __POS_OF__
        {|
-    float32 800: 3615 launches, 10 substituting
-    float32 6000: 45827 launches, 308 substituting
-    complex64 400: 1889 launches, 4 substituting
-    complex64 4100: 32619 launches, 273 substituting
+    float32 800: 3688 launches, 10 substituting
+    float32 6000: 54843 launches, 308 substituting
+    complex64 400: 1888 launches, 4 substituting
+    complex64 4100: 36660 launches, 273 substituting
   |}
 
 (* eig's multishift QR fits a launch below the orders the mli states and not
