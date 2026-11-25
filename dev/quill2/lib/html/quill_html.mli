@@ -13,24 +13,53 @@
     page's title; the paragraph after it, if any, is its lede. Neither is in the
     body. Each cell is one element [data-cell="n"], [n] its index in
     {!Quill_doc.cells}, holding its code, highlighted by {!highlight}, then one
-    element holding its stored outputs: text in a box that scrolls sideways,
-    figures as images with their stored alternative text, and a [.fails] cell's
-    error marked as one. A [.hide] cell's source is in a [<template data-cell>]
-    in place of its code. A captioned figure is a [<figure>] with its caption,
-    its anchor the cell's [#id]. A blockquote whose first line is [[!NOTE]],
-    [[!TIP]], [[!IMPORTANT]], [[!WARNING]] or [[!CAUTION]] is an alert of that
-    kind, as on GitHub. Headings carry the anchors {!Quill_doc.doc} gives them.
-    Footnotes follow the paragraph that cites them.
+    element holding its stored outputs: figures as images with their stored
+    alternative text, each in a [<div class="frame">], a [.fails] cell's error
+    marked as one, and text. A text of up to three lines is a
+    [<pre class="result">], shown under the code without a box; a longer one is
+    a [<pre class="output">] in a box that scrolls sideways and, past fifteen
+    lines, down. Each text is a tab stop, so that keys scroll it. A text of [n]
+    lines, more than fifteen, is followed by a [<pre class="output excerpt">] of
+    its first fifteen lines, hidden on screen and from screen readers, then by
+    [<p class="lines" data-more="m">n lines</p>], [m] the lines past the
+    fifteenth: printed, the excerpt replaces the box, and the note says how many
+    more lines the notebook holds. On a touch screen, the box scrolls down only
+    once tapped, so that a swipe across it scrolls the page. A [.hide] cell's
+    source is in a [<template data-cell>] in place of its code.
+
+    {b Figures.} A cell with an [#id] or a caption shows its figures together in
+    one [<figure>], at the place of the first, its anchor the cell's [#id] and
+    its caption after the images. An image alone in its paragraph whose link has
+    a title, [![alt](bowl.svg "The loss bowl")], is an {e authored figure}: a
+    [<figure>] holding the image, its title the caption. Each captioned figure,
+    of a cell or authored, is numbered in the page's order: [Figure 2] on a page
+    alone, and [Figure 3.2] in the third numbered chapter of a book. In a book,
+    a page that is not a numbered chapter numbers no figure, as it numbers no
+    section, so that a number names one figure in the whole book.
+
+    {b Alerts.} A blockquote whose first line is [[!NOTE]], [[!TIP]],
+    [[!IMPORTANT]], [[!WARNING]] or [[!CAUTION]] is an alert of that kind, as on
+    GitHub. Its title is the kind's name, followed, when its first sentence is
+    strong emphasis, by that text, which leaves the paragraph. The strong
+    emphasis starts the first paragraph and either ends with [.], [!] or [?] or
+    is the whole paragraph: [**Never** run this.] has no title.
+
+    Headings carry the anchors {!Quill_doc.doc} gives them. Footnotes follow the
+    paragraph that cites them.
 
     {b Links.} The page passes each relative destination of a link or an image,
     figures included, to the [link] function its caller gives: the caller
     decides where the file is on its site, or inlines it. A destination with a
     scheme, or starting with [/], is kept as it is.
 
+    {b References.} A link whose text is [§] reads as its target's number. To a
+    captioned figure of a cell, named by the cell's [#id], it reads [Figure 2]
+    on any page; in a book it reaches the targets {!book} lists.
+
     {b Rejected.} A notebook that does not start with a [#] heading, blank lines
     and comments aside; an image whose destination has a scheme, since a page
-    loads nothing from another host; and math, inline or displayed, until pages
-    render it. *)
+    loads nothing from another host; a [§] link to anything else; and math,
+    inline or displayed, until pages render it. *)
 
 (** {1:highlighting Highlighting} *)
 
@@ -65,11 +94,12 @@ val book :
     chapters, counted through the index; an unordered list's are unnumbered. A
     [##] heading starts a part. In a numbered chapter, [##] and [###] headings
     are numbered sections ([3.2], [3.2.1]), except a [###] before the chapter's
-    first [##], and captioned figures are numbered figures ([Figure 3.4]).
+    first [##], and captioned figures are numbered with the chapter's number
+    ([Figure 3.4]).
 
     A link whose text is [§] reads, on a page of the book, as its target's
     number: [§3.2] for a section, [Chapter 3] for a chapter, [Figure 3.4] for a
-    figure. A [§] link to an unnumbered target, or outside a book, is an error.
+    figure. A [§] link to a target without a number is an error.
 
     [Error] lists, in file order: what is wrong with the index; an [Error msg]
     of [read], at the link; each chapter's parse errors; and each link between
@@ -77,6 +107,11 @@ val book :
 
 val chapters : book -> Quill_doc.t list
 (** [chapters b] is the chapters of [b], in the index's order. *)
+
+val is_index : Quill_doc.t -> bool
+(** [is_index t] is [true] when [t] has the shape of an index: it holds no cell,
+    at least one list, and besides its title only headings, paragraphs and lists
+    each of whose items is a single link to a [.md] file. *)
 
 (** {1:pages Pages} *)
 
@@ -86,6 +121,28 @@ type dest = { kind : kind; path : string; fragment : string option }
 (** The type for relative destinations. [path] is percent-decoded and relative
     to the directory of {!Quill_doc.file}, so a figure's is its
     {!Quill_doc.figure_path}; [fragment] is percent-decoded, without its [#]. *)
+
+type resolved = { url : string; width : float option }
+(** The type for a destination as the page shows it: its URL, percent-encoded,
+    and for an image, the natural width in CSS pixels at which it shows unscaled
+    when the caller knows it. An image with a width has [style="--natural: Wpx"]
+    and keeps at least three quarters of that width, scrolling sideways in its
+    frame where the column is narrower, so that its text stays legible. Its
+    frame has [style="--floor: Fpx"], [F] the widest such floor of its images:
+    in a narrower column the frame is cut, and shows it with a faded right edge
+    and "scroll →" under it. A frame is a tab stop when [F] exceeds 288, the
+    column of a 320 px screen, where it can scroll. *)
+
+val normalize : string -> string
+(** [normalize p] is [p] without empty and [.] segments, each [..] removing the
+    segment before it: [a/./b/../c] is [a/c]. A relative path keeps the [..]
+    that climb above its first segment, [a/../../c] is [../c]; an absolute one
+    drops them. *)
+
+val join : string -> string -> string
+(** [join dir p] is the path [p] from the directory [dir], {!normalize}d, as
+    {!book} and {!render} resolve a destination: [join "a/b" "../c"] is [a/c].
+    An absolute [p], or an empty [dir], is [p] normalized. *)
 
 type nav = { href : string; title : string }
 (** The type for links to a neighbouring page of a book: [href] as [link] gave
@@ -131,6 +188,17 @@ type input = {
 (** The type for an input a cell read, which a live page shows as a control
     holding [value]. *)
 
+type heading = {
+  level : int;  (** 2 or 3. *)
+  anchor : string;
+  html : string;
+      (** The text as HTML, with its number in a numbered chapter. It holds no
+          link, so a site may make the entry one: a link reads as its text, a
+          [§] link as its target's number, an image as its alternative text, and
+          footnote references are left out. *)
+}
+(** The type for the headings of a page's outline. *)
+
 type page = {
   title : string;  (** The title, as text, without a number. *)
   anchor : string;  (** The title's anchor: the top of the page. *)
@@ -146,17 +214,20 @@ type page = {
       (** With [actions], the element of each prose block, in order, as [body]
           holds it ({!Quill_doc.prose}); the first holds the title and the lede.
           Without, [[]]. *)
-  contents : (string * string) list;
-      (** The [##] headings, in order: each anchor and its text as HTML, with
-          its number in a numbered chapter. The text holds no link, so a site
-          may make each entry one: a link reads as its text, a [§] link as its
-          target's number, an image as its alternative text, and footnote
-          references are left out. *)
+  contents : heading list;  (** The [##] and [###] headings, in order. *)
+  toc : string option;
+      (** In a book, the book's contents as an HTML list: the index, then each
+          chapter with its number, under the titles of the parts, each a link as
+          [link] gave it. On a page of the book, the page's link has
+          [aria-current="page"] and is followed by a list of the page's
+          {!field-contents}, each a link to its heading, on a chapter's page;
+          the index's headings are its parts. On the book's one page, each
+          chapter is followed by its [##] headings. Outside a book, [None]. *)
   previous : nav option;
   next : nav option;
       (** In a book, the pages before and after: the index comes before the
-          first chapter, and nothing after the last. Outside a book, both are
-          [None]. *)
+          first chapter, and nothing after the last. Outside a book, and on the
+          book's one page, both are [None]. *)
 }
 (** The type for the parts of a page. *)
 
@@ -167,7 +238,7 @@ val render :
   ?times:(int * float) list ->
   ?errors:(int * (int * int)) list ->
   ?actions:bool ->
-  link:(dest -> (string, string) result) ->
+  link:(dest -> (resolved, string) result) ->
   Quill_doc.t ->
   (page, Quill_doc.error list) result
 (** [render ?book ?marks ?inputs ?times ?errors ?actions ~link t] is the page of
@@ -203,8 +274,8 @@ val render :
     holding the blocks it renders, then its text in a [<template>]; an empty one
     has [hidden]. The title and the lede are in the first, in a [<header>].
 
-    [link d] is the URL of [d.path], percent-encoded, and the page appends [#]
-    and [d.fragment] percent-encoded again; [Error msg] is an error at the
+    [link d] is [d.path] as the page shows it, and the page appends [#] and
+    [d.fragment] percent-encoded to its URL; [Error msg] is an error at the
     destination. A fragment alone, [#a], must name an anchor of [t]; [book]
     checks those between its pages. The index's page shows its lists as the
     table of contents, each ordered item with its chapter's number.
@@ -215,6 +286,24 @@ val render :
     Raises [Invalid_argument] if [book] is given and [Quill_doc.file t] names
     neither the index nor a chapter, paths compared without their [.] segments
     and with each [..] segment removing the one before it. *)
+
+val render_book :
+  link:(dest -> (resolved, string) result) ->
+  book ->
+  (page, Quill_doc.error list) result
+(** [render_book ~link b] is the whole of [b] on one page, to print, read
+    offline and search with the browser. Its title, lede and {!field-toc} are
+    the index's, without the index's lists, and its body holds a
+    [<nav class="chapters">] that lists the parts and chapters as the contents
+    do, shown only in print, then each chapter as its page shows it, in order,
+    each in an [<article>]: the chapter's header, its title an [<h2>], then its
+    body with each heading one level lower, down to [<h6>]. The article's id [c]
+    is the anchor of the chapter's title, made unique in the book as headings'
+    anchors are in a page, and each anchor [a] of the chapter is [c/a]. A link
+    to a page of the book, or to one of its anchors, points to that article or
+    to [c/a]. Each destination given to [link] is relative to the directory of
+    the index's file. [Error] lists each chapter's errors, as {!render} reports
+    them. *)
 
 (** {1:documents Documents} *)
 
@@ -229,20 +318,31 @@ type assets =
 val document :
   ?lang:string ->
   ?script:string ->
+  ?one_page:string ->
+  ?download:string ->
   assets:assets ->
   source:string ->
   page ->
   string
-(** [document ?lang ?script ~assets ~source p] is a complete HTML document for
-    [p]: its title, lede and body in a column, the previous and next pages, and
-    a Source link to [source]. The title and lede of a page with [prose] are in
-    its body. [lang] is its language, a BCP 47 tag such as [en]; without it, the
-    document declares none. Its Content Security Policy allows nothing from
-    another host. Without [script] it runs no script; with it, it loads the
-    script at the URL [script], deferred, and its policy allows scripts and
-    connections from the document's own origin only. Its colours follow the
-    reader's light or dark preference, light without one; a [@media print] sheet
-    prints it on white. *)
+(** [document ?lang ?script ?one_page ?download ~assets ~source p] is a complete
+    HTML document for [p]: its title, lede and body in a column, the previous
+    and next pages, and a Source link to [source], which saves the file under
+    the name [download] when it is given. The title and lede of a page with
+    [prose] are in its body. [lang] is its language, a BCP 47 tag such as [en];
+    without it, the document declares none.
+
+    A page with a {!field-toc} carries it in a [<nav id="contents">], followed
+    by a link to [one_page] when given, the URL of the book on one page. The
+    navigation sits beside the column when the screen holds both, and after it
+    otherwise, under a [Contents] heading, a [Contents] link at the top of the
+    page leading to it.
+
+    Its Content Security Policy allows nothing from another host. Without
+    [script] it runs no script; with it, it loads the script at the URL
+    [script], deferred, and its policy allows scripts and connections from the
+    document's own origin only. Its colours follow the reader's light or dark
+    preference, light without one; a [@media print] sheet prints it on white,
+    without its navigation. *)
 
 val files : (string * string) list
 (** [files] is [quill.css] and the fonts it loads beside it: each path relative

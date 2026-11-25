@@ -234,7 +234,7 @@ function rove(item, first) {
   item.tabIndex = on ? 0 : -1;
   item.classList.toggle("selected", keyOf(item) === selected);
   if (!item.matches(".cell")) return;
-  for (const e of item.querySelectorAll("button, input, select, a, .outputs pre")) e.tabIndex = on ? 0 : -1;
+  for (const e of item.querySelectorAll("button, input, select, a, .outputs :is(pre, .frame)[tabindex]")) e.tabIndex = on ? 0 : -1;
 }
 
 function roveAll() {

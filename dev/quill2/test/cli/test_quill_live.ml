@@ -1029,7 +1029,11 @@ let stored dir source =
       ~pp:(Format.pp_print_list Quill_doc.pp_error)
       (Quill_doc.of_string ~file (read file))
   in
-  match Quill_html.render ~link:(fun d -> Ok d.path) doc with
+  match
+    Quill_html.render
+      ~link:(fun d -> Ok { Quill_html.url = d.path; width = None })
+      doc
+  with
   | Ok p -> p.cells
   | Error _ -> failf "%s does not render" file
 

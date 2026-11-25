@@ -17,6 +17,11 @@
   --important: #7444c9;
   --warning: #865700;
   --caution: #b4232c;
+  --note-tint: #eaf0f5;
+  --tip-tint: #ebf1eb;
+  --important-tint: #f2eef6;
+  --warning-tint: #f3f0e8;
+  --caution-tint: #f6eceb;
   --hl-keyword: #8a2fa8;
   --hl-string: #2b6a1c;
   --hl-number: #9c4600;
@@ -25,8 +30,20 @@
   --serif: "Quill Serif", Georgia, serif;
   --sans: "Quill Sans", system-ui, sans-serif;
   --mono: "Quill Mono", ui-monospace, Menlo, Consolas, monospace;
-  --measure: 68ch;
+  /* About 66 characters of running text a line. */
+  --measure: 31rem;
   --main: 980px;
+  /* The one gap between a page's blocks. */
+  --block: 1.25rem;
+  --shade: color-mix(in srgb, var(--text) 30%, transparent);
+}
+
+/* The alpha of a cut frame's right edge, which its scroll raises to 1 at its
+   end where the browser has scroll timelines. */
+@property --fade {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
 }
 
 @media screen and (prefers-color-scheme: dark) {
@@ -45,11 +62,17 @@
     --important: #b896ff;
     --warning: #e0a83a;
     --caution: #ff7b72;
+    --note-tint: #1f252c;
+    --tip-tint: #1d281e;
+    --important-tint: #26232c;
+    --warning-tint: #2a2519;
+    --caution-tint: #2d201e;
     --hl-keyword: #d59bf0;
     --hl-string: #9fd38a;
     --hl-number: #f0a868;
     --hl-name: #7cc4f0;
     --hl-label: #e8c070;
+    --shade: rgb(0 0 0 / 0.6);
   }
 }
 
@@ -66,7 +89,9 @@ body {
 }
 
 /* The page is a grid: prose in a column of the measure, notes beside it
-   when the main width holds both, and wide blocks across the two. */
+   when the main width holds both, and wide blocks across the two. A book's
+   contents take a side column only from 64rem, where the main width still
+   holds the notes. */
 
 .quill {
   display: grid;
@@ -79,25 +104,43 @@ body {
   overflow-wrap: break-word;
 }
 
-@media (min-width: 60rem) {
+@media (min-width: 48rem) {
   .quill {
     grid-template-columns: [wide-start prose-start] minmax(0, var(--measure)) [prose-end notes-start] minmax(0, 1fr) [notes-end wide-end];
     column-gap: 2.5rem;
   }
 }
 
-.quill > * {
+.quill > *,
+.quill > article > * {
   grid-column: prose;
   min-width: 0;
-  margin: 0 0 1rem;
+  margin: 0 0 var(--block);
 }
 
-.quill > :is(.cell, pre, .table, .pager, footer) {
+.quill > :is(.cell, pre, .table, figure, .pager, footer),
+.quill > article > :is(.cell, pre, .table, figure) {
   grid-column: wide;
 }
 
-.quill > .notes {
+.quill > .notes,
+.quill > article > .notes {
   grid-column: notes;
+}
+
+/* On a book's one page, each chapter is an article on the page's grid. */
+.quill > article {
+  grid-column: wide;
+  display: grid;
+  grid-template-columns: subgrid;
+  border-top: 1px solid var(--rule);
+  margin: 2rem 0 0;
+  padding-top: 2.5rem;
+}
+
+.quill > article > header h2 {
+  font-size: 2rem;
+  margin: 0 0 1rem;
 }
 
 /* Type */
@@ -213,8 +256,16 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* A box that scrolls shows a shade at the edge where more lies, and a cover
+   that scrolls with its text hides the shade once the end shows. */
 .quill pre {
-  background: var(--surface);
+  --box: var(--surface);
+  background:
+    linear-gradient(to left, var(--box) 40%, transparent) 100% 0 / 2rem 100% no-repeat local,
+    linear-gradient(to top, var(--box) 40%, transparent) 0 100% / 100% 2rem no-repeat local,
+    radial-gradient(farthest-side at 100% 50%, var(--shade), transparent) 100% 0 / 1rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, var(--shade), transparent) 0 100% / 100% 1rem no-repeat scroll,
+    var(--box);
   border: 1px solid var(--rule);
   border-radius: 4px;
   line-height: 1.25;
@@ -225,17 +276,19 @@ body {
 }
 
 .quill > pre {
-  margin-bottom: 1rem;
+  margin-bottom: var(--block);
 }
 
 .quill .cell {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
-  margin-bottom: 1.25rem;
+  margin-bottom: var(--block);
 }
 
 .quill .outputs {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
 }
 
@@ -243,13 +296,65 @@ body {
   display: none;
 }
 
+/* A hidden cell without outputs shows nothing, and takes no gap. */
+.quill .cell:not(:has(> :not(template, .outputs:empty))) {
+  display: none;
+}
+
 .quill pre.output {
-  background: var(--bg);
+  --box: var(--bg);
   border-left: 3px solid var(--edge);
 }
 
+/* A long output scrolls in a box of 15 lines, the count of its lines under
+   it. On a touch screen the box scrolls down only once tapped, so that a
+   swipe across it moves the page. */
+.quill .outputs > pre.output {
+  max-height: calc(15 * 1.25em + 1.5rem);
+  overflow-y: auto;
+}
+
+/* A long output's first lines, which print in its place. */
+.quill pre.excerpt {
+  display: none;
+}
+
+.quill .lines {
+  color: var(--muted);
+  font: 0.8125rem/1.5 var(--sans);
+  margin: -0.25rem 0 0;
+}
+
+@media (pointer: coarse) {
+  .quill .outputs > pre.output:not(:focus) {
+    overflow-y: hidden;
+  }
+
+  .quill .outputs > pre.output:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .quill .lines::after {
+    content: " · tap the box to scroll";
+  }
+
+  .quill pre.output:focus + .excerpt + .lines::after {
+    content: "";
+  }
+}
+
+/* A result of up to three lines reads under its code, its text aligned with
+   the code's, a rule at its left. */
+.quill pre.result {
+  background: none;
+  border: 0;
+  border-left: 3px solid var(--rule);
+  padding: 0.125rem calc(1rem - 2px);
+}
+
 .quill pre.error {
-  background: var(--bg);
+  --box: var(--bg);
   border-color: var(--caution);
   border-left-width: 3px;
   color: var(--caution);
@@ -496,7 +601,7 @@ html.live {
   margin-bottom: 0;
 }
 
-:where(.live .quill > .prose) > :is(pre, .table) {
+:where(.live .quill > .prose) > :is(pre, .table, figure) {
   grid-column: wide;
 }
 
@@ -831,12 +936,6 @@ html.live {
   }
 }
 
-/* A long output scrolls in a box of about 30 lines. */
-
-.live .quill .outputs > pre.output {
-  max-height: calc(30 * 1.25em + 1.5rem);
-  overflow-y: auto;
-}
 
 /* A note is one line of text and its choices; a detached box puts its text
    on a line of its own. */
@@ -979,14 +1078,109 @@ html.live {
   padding: 0.25rem 0;
 }
 
-.quill figure {
+.quill .outputs > figure {
   margin: 0;
+}
+
+/* An image keeps three quarters of its natural width, where quill knows it,
+   so that its text stays legible. A frame's --floor is the widest of its
+   images' floors; in a column narrower than that, the frame is cut: it
+   scrolls sideways, its right edge fades into the page, and "scroll →" shows
+   under it. --cut is positive exactly then, 100cqw being the column's width.
+   Where the browser has scroll timelines, the fade lifts over the last 3rem
+   of the scroll. */
+.quill :is(.outputs, figure) {
+  container-type: inline-size;
+}
+
+.quill .frame {
+  --cut: calc((var(--floor, 0px) - 100cqw) * 1000);
+  position: relative;
+  overflow-x: auto;
+  padding-bottom: clamp(0px, var(--cut), 1.75rem);
+  mask-image: linear-gradient(to left, rgb(0 0 0 / var(--fade)), #000 clamp(0px, var(--cut), 3rem));
+}
+
+/* The cue sits in the frame's bottom padding, out of the flow, so that it
+   takes no width among a figure's images. */
+.quill .frame::after {
+  content: "scroll →";
+  content: "scroll →" / "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: clamp(0px, var(--cut), 1.5rem);
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--muted);
+  font: 0.8125rem/1.5rem var(--sans);
+}
+
+@supports (animation-timeline: scroll()) {
+  .quill .frame {
+    animation: quill-fade linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: calc(100% - 3rem) 100%;
+  }
+}
+
+@keyframes quill-fade {
+  from {
+    --fade: 0;
+  }
+
+  to {
+    --fade: 1;
+  }
+}
+
+.quill .frame > img {
+  display: block;
+}
+
+.quill .frame > img[style] {
+  min-width: calc(0.75 * var(--natural));
+}
+
+/* A figure's images sit side by side as small multiples, each at its natural
+   width up to the main width. */
+.quill figure > .frame {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: flex-start;
 }
 
 .quill figcaption {
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
   margin-top: 0.5rem;
+  max-width: calc(var(--measure) / 0.875);
+}
+
+/* Where the page has a note column, a figure no wider than the measure puts
+   its caption there: the frame takes at least the measure, and the caption
+   at least the note column, so the two share a line only then. The caption's
+   text is 0.875 of the body's. */
+@media (min-width: 48rem) {
+  .quill figure {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    column-gap: 2.5rem;
+  }
+
+  .quill figure > .frame {
+    flex: 0 0 auto;
+    min-width: min(100%, var(--measure));
+    max-width: 100%;
+  }
+
+  .quill figcaption {
+    flex: 1 1 0;
+    min-width: calc(100% - 2.5rem - var(--measure) / 0.875 - 1px);
+  }
 }
 
 .hl-comment { color: var(--muted); }
@@ -1002,10 +1196,11 @@ html.live {
   overflow-x: auto;
 }
 
+/* A table takes the width of its text: a narrow one stays in the prose
+   column, a wide one reaches across the wide column. */
 .quill table {
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
-  min-width: 100%;
 }
 
 .quill :is(th, td) {
@@ -1030,8 +1225,10 @@ html.live {
 /* Alerts */
 
 .quill .alert {
+  background: var(--alert-tint);
   border-left: 3px solid var(--alert);
-  padding: 0.25rem 0 0.25rem 1rem;
+  border-radius: 0 4px 4px 0;
+  padding: 0.75rem 1rem;
 }
 
 .quill .alert > :last-child {
@@ -1048,11 +1245,23 @@ html.live {
   margin-top: 0;
 }
 
-.quill .alert.note { --alert: var(--note); }
-.quill .alert.tip { --alert: var(--tip); }
-.quill .alert.important { --alert: var(--important); }
-.quill .alert.warning { --alert: var(--warning); }
-.quill .alert.caution { --alert: var(--caution); }
+/* A titled alert names its kind small, before its title. */
+.quill .alert-title .kind {
+  font: 0.75rem var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-right: 0.5em;
+}
+
+.quill .alert-title .title {
+  color: var(--text);
+}
+
+.quill .alert.note { --alert: var(--note); --alert-tint: var(--note-tint); }
+.quill .alert.tip { --alert: var(--tip); --alert-tint: var(--tip-tint); }
+.quill .alert.important { --alert: var(--important); --alert-tint: var(--important-tint); }
+.quill .alert.warning { --alert: var(--warning); --alert-tint: var(--warning-tint); }
+.quill .alert.caution { --alert: var(--caution); --alert-tint: var(--caution-tint); }
 
 /* Footnotes */
 
@@ -1089,6 +1298,145 @@ html.live {
   min-width: 2em;
 }
 
+/* A book's contents: beside the page when the screen holds both, after it
+   otherwise, a link at the top of the page leading there. */
+
+.quill .to-contents {
+  font-size: 0.875rem;
+  margin-bottom: 1.5rem;
+}
+
+.contents {
+  box-sizing: border-box;
+  max-width: var(--main);
+  margin: 0 auto;
+  padding: 0 16px 4rem;
+  color: var(--text);
+  font: 0.875rem/1.5 var(--sans);
+}
+
+.contents-title {
+  font: 600 1.25rem/1.25 var(--serif);
+  margin: 0 0 1rem;
+}
+
+.contents ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.contents li {
+  margin: 0.25rem 0;
+}
+
+.contents ol ol {
+  border-left: 1px solid var(--rule);
+  margin: 0.25rem 0 0.5rem 0.25rem;
+  padding-left: 0.75rem;
+}
+
+.contents a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.contents a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.contents a[aria-current="page"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.contents .number {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.8em;
+  margin-right: 0.4em;
+}
+
+.contents .part {
+  color: var(--muted);
+  font: 0.75rem var(--mono);
+  letter-spacing: 0.08em;
+  margin-top: 1rem;
+  text-transform: uppercase;
+}
+
+.contents :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* A book's one page lists its parts and chapters first, only in print. */
+.quill .chapters {
+  display: none;
+}
+
+.quill .chapters ol {
+  list-style: none;
+  padding-left: 0;
+}
+
+.quill .chapters .part {
+  color: var(--muted);
+  font: 0.75rem var(--mono);
+  letter-spacing: 0.08em;
+  margin-top: 1rem;
+  text-transform: uppercase;
+}
+
+.quill .chapters a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.quill .chapters .number {
+  display: inline-block;
+  min-width: 2em;
+}
+
+.contents .one-page {
+  border-top: 1px solid var(--rule);
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+}
+
+@media (min-width: 64rem) {
+  .book {
+    display: grid;
+    grid-template-columns: [side] 14rem [main] minmax(0, var(--main));
+    column-gap: 1.5rem;
+    justify-content: center;
+  }
+
+  .contents-title {
+    display: none;
+  }
+
+  .book > main {
+    grid-area: 1 / main;
+    margin: 0;
+  }
+
+  .book > .contents {
+    grid-area: 1 / side;
+    align-self: start;
+    position: sticky;
+    top: 0;
+    max-height: 100vh;
+    overflow-y: auto;
+    padding: 2.5rem 0 2rem 16px;
+  }
+
+  .quill .to-contents {
+    display: none;
+  }
+}
+
 /* Previous, next and the source */
 
 .quill .pager {
@@ -1117,7 +1465,8 @@ html.live {
 }
 
 /* Print: the same page on white, with notes after their paragraph, code
-   wrapped, and each cell on one page. */
+   wrapped, a long output's first lines in its place, and no code, figure or
+   alert split across pages. */
 
 @media print {
   :root {
@@ -1132,13 +1481,17 @@ html.live {
   }
 
   .quill pre {
+    background: var(--box);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
-  .quill .cell,
-  .quill figure {
+  .quill :is(pre, figure, .alert) {
     break-inside: avoid;
+  }
+
+  .quill pre.code {
+    break-after: avoid;
   }
 
   .quill :is(h2, h3, h4) {
@@ -1153,11 +1506,54 @@ html.live {
 
   .quill .pager,
   .live-bar,
+  .contents,
+  .quill .to-contents,
   .quill :is(.tools, .insert, .reset) {
     display: none;
   }
 
-  .live .quill .outputs > pre.output {
-    max-height: none;
+  .book {
+    display: block;
+  }
+
+  .quill > article {
+    display: block;
+    break-before: page;
+    border: 0;
+  }
+
+  .quill .outputs > pre.output:has(+ pre.excerpt) {
+    display: none;
+  }
+
+  .quill pre.excerpt {
+    display: block;
+  }
+
+  .quill .chapters {
+    display: block;
+  }
+
+  .quill .frame {
+    animation: none;
+    mask-image: none;
+    padding-bottom: 0;
+  }
+
+  .quill .frame::after {
+    display: none;
+  }
+
+  .quill .frame > img[style] {
+    min-width: 0;
+  }
+
+  .quill .lines {
+    font-size: 0;
+  }
+
+  .quill .lines::before {
+    content: "… " attr(data-more) " more lines in the notebook";
+    font-size: 0.8125rem;
   }
 }

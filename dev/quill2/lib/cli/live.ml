@@ -47,8 +47,9 @@ type t = {
   port : int;
   token : string;
   wake : Unix.file_descr * Unix.file_descr; (* Written to stop the server. *)
-  images : (string, stat * string) Hashtbl.t;
-      (* The [data:] URL of each image file read, with its file's [stat_key]. *)
+  images : (string, stat * (string * float option)) Hashtbl.t;
+      (* The [data:] URL and natural width of each image file read, with its
+         file's [stat_key]. *)
   lock : Mutex.t; (* Guards [images]. *)
   reading : Mutex.t;
       (* Guards [stat], held while any file is read or the notebook written:
@@ -80,56 +81,6 @@ let same a b =
   String.iteri (fun i c -> d := !d lor (Char.code c lxor Char.code b.[i])) a;
   !d = 0
 
-(* Data URIs *)
-
-let base64 s =
-  let alphabet =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-  in
-  let n = String.length s in
-  let b = Buffer.create ((n + 2) / 3 * 4) in
-  let byte i = if i < n then Char.code s.[i] else 0 in
-  let rec loop i =
-    if i < n then begin
-      let v = (byte i lsl 16) lor (byte (i + 1) lsl 8) lor byte (i + 2) in
-      let digit k =
-        Buffer.add_char b alphabet.[(v lsr (18 - (6 * k))) land 63]
-      in
-      digit 0;
-      digit 1;
-      if i + 1 < n then digit 2 else Buffer.add_char b '=';
-      if i + 2 < n then digit 3 else Buffer.add_char b '=';
-      loop (i + 3)
-    end
-  in
-  loop 0;
-  Buffer.contents b
-
-let media_type path =
-  match String.lowercase_ascii (Filename.extension path) with
-  | ".svg" -> "image/svg+xml"
-  | ".png" -> "image/png"
-  | ".jpg" | ".jpeg" -> "image/jpeg"
-  | ".gif" -> "image/gif"
-  | ".webp" -> "image/webp"
-  | ".css" -> "text/css; charset=utf-8"
-  | ".woff2" -> "font/woff2"
-  | ".js" -> "text/javascript; charset=utf-8"
-  | ".md" -> "text/markdown; charset=utf-8"
-  | _ -> "application/octet-stream"
-
-(* [encode path] percent-encodes [path] for a URL, keeping its [/]. *)
-let encode path =
-  let keep = function
-    | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '.' | '_' | '~' | '/' -> true
-    | _ -> false
-  in
-  String.concat ""
-    (List.map
-       (fun c ->
-         if keep c then String.make 1 c else strf "%%%02X" (Char.code c))
-       (List.of_seq (String.to_seq path)))
-
 (* Images *)
 
 let stat_key file =
@@ -139,43 +90,33 @@ let stat_key file =
 
 let notebook_dir t = Filename.dirname t.file
 
-(* [read_image path] is the bytes of [path] when it is a regular file. It opens
-   without blocking, so that a FIFO is refused, not waited on. *)
-let read_image path =
-  let fd = Unix.openfile path [ O_RDONLY; O_NONBLOCK; O_CLOEXEC ] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
-  if (Unix.fstat fd).st_kind <> S_REG then None
-  else begin
-    Unix.clear_nonblock fd;
-    Some (In_channel.input_all (Unix.in_channel_of_descr fd))
-  end
-
 (* [image t path] is the [data:] URL of the image [path], relative to the
-   notebook's directory, when it is a regular file under that directory, links
-   resolved. It reads under [reading], since the image can be the notebook. *)
+   notebook's directory, and its natural width, when it is a regular file under
+   that directory, links resolved. It reads under [reading], since the image can
+   be the notebook. *)
 let image t path =
   Mutex.protect t.reading @@ fun () ->
   let file = Filename.concat (notebook_dir t) path in
-  match (Unix.realpath file, Unix.realpath (notebook_dir t)) with
-  | real, dir when String.starts_with ~prefix:(Filename.concat dir "") real -> (
+  match Web.under ~dir:(notebook_dir t) file with
+  | None -> None
+  | Some real -> (
       let key = stat_key real in
       let cached =
         Mutex.protect t.lock (fun () -> Hashtbl.find_opt t.images real)
       in
       match cached with
       | Some (k, url) when k = key && Option.is_some key -> Some url
-      | _ ->
-          Option.map
-            (fun bytes ->
+      | _ -> (
+          match Web.read_regular real with
+          | exception (Unix.Unix_error _ | Sys_error _) -> None
+          | None -> None
+          | Some bytes ->
               let url =
-                strf "data:%s;base64,%s" (media_type path) (base64 bytes)
+                (Web.data_url path bytes, Web.natural_width path bytes)
               in
               Mutex.protect t.lock (fun () ->
                   Hashtbl.replace t.images real (key, url));
-              url)
-            (read_image real))
-  | _ -> None
-  | exception (Unix.Unix_error _ | Sys_error _) -> None
+              Some url))
 
 (* Pages *)
 
@@ -245,15 +186,20 @@ let render t (v : Session.view) =
       (fun i (c : Session.cell) -> (i, List.map (input v.values) c.inputs))
       v.cells
   in
-  let link (d : Quill_html.dest) =
+  let link (d : Quill_html.dest) : (Quill_html.resolved, string) result =
+    let served = "/" ^ Web.encode d.path in
     match (d.kind, List.assoc_opt d.path v.figures) with
     | Image, Some bytes ->
-        Ok (strf "data:%s;base64,%s" (media_type d.path) (base64 bytes))
+        Ok
+          {
+            url = Web.data_url d.path bytes;
+            width = Web.natural_width d.path bytes;
+          }
     | Image, None -> (
         match image t d.path with
-        | Some url -> Ok url
-        | None -> Ok ("/" ^ encode d.path))
-    | Link, _ -> Ok ("/" ^ encode d.path)
+        | Some (url, width) -> Ok { url; width }
+        | None -> Ok { url = served; width = None })
+    | Link, _ -> Ok { url = served; width = None }
   in
   let regions = List.map (fun (c : Session.cell) -> c.region) v.cells in
   let errors = by_cell (fun (c : Session.cell) -> c.error_at) in
@@ -286,7 +232,8 @@ let render t (v : Session.view) =
       ( Quill_html.document
           ~script:(strf "%s?t=%s" script_path t.token)
           ~assets:(Shared { dir = assets_dir })
-          ~source:(strf "%s?t=%s" (encode (Filename.basename t.file)) t.token)
+          ~source:
+            (strf "%s?t=%s" (Web.encode (Filename.basename t.file)) t.token)
           page,
         page.cells )
 
@@ -311,7 +258,7 @@ let text oc status body =
 
 let file oc path bytes =
   Http.respond oc 200
-    ~headers:(("Content-Type", media_type path) :: sandboxed)
+    ~headers:(("Content-Type", Web.media_type path) :: sandboxed)
     bytes
 
 let hosts t = [ strf "127.0.0.1:%d" t.port; strf "localhost:%d" t.port ]
@@ -416,6 +363,10 @@ let write_change t ~digest ?run change =
 (* [unrendered t ~digest change] is why the page could not render the notebook a
    prose edit [change] against the bytes [digest] would write: a page that does
    not render shows no text to edit back. *)
+(* Checking that a change renders needs no URL. *)
+let unlinked _ : (Quill_html.resolved, string) result =
+  Ok { url = ""; width = None }
+
 let unrendered t ~digest (change : Notebook.change) =
   match change with
   | Prose (k, text) -> (
@@ -427,7 +378,7 @@ let unrendered t ~digest (change : Notebook.change) =
         match Quill_doc.with_prose doc k text with
         | Error _ -> None
         | Ok doc -> (
-            match Quill_html.render ~link:(fun _ -> Ok "") doc with
+            match Quill_html.render ~link:unlinked doc with
             | Ok _ -> None
             | Error es -> Some (Notebook.Malformed es)))
   | Source _ | Add_below _ | Add_above _ | Delete _ | Insert _ -> None
@@ -452,7 +403,7 @@ let refusal s (es : Quill_doc.error list) =
         match Quill_doc.cells alone with
         | c :: _ -> Some c.loc.first_line
         | [] -> (
-            match Quill_html.render ~link:(fun _ -> Ok "") alone with
+            match Quill_html.render ~link:unlinked alone with
             | Ok _ -> None
             | Error es -> List.find_map named es))
   in

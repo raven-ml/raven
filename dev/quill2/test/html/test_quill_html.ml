@@ -13,7 +13,10 @@ let parse ?(file = "nb.md") s =
   | Error es -> failf "%S does not parse:@\n%a" s pp_errors es
 
 (* A site that puts each file at its path, marked. *)
-let site (d : Quill_html.dest) = Ok ("u:" ^ d.path)
+let resolved url : (Quill_html.resolved, string) result =
+  Ok { url; width = None }
+
+let site (d : Quill_html.dest) = resolved ("u:" ^ d.path)
 
 let render ?book ?(link = site) t =
   match Quill_html.render ?book ~link t with
@@ -82,6 +85,11 @@ let text_of_html h =
   in
   loop 0;
   Buffer.contents b
+
+let contents (p : Quill_html.page) =
+  List.map
+    (fun (h : Quill_html.heading) -> (h.level, h.anchor, text_of_html h.html))
+    p.contents
 
 let hex = "0123456789abcdef0123456789abcdef"
 
@@ -321,15 +329,14 @@ let pages =
           equal (option string) None p.lede);
       test "skips blank lines and comments before the title" (fun () ->
           equal string "T" (page "\n<!-- c -->\n\n# T\n").title);
-      test "lists the ## headings as contents" (fun () ->
-          let p = page "# T\n\n## A\n\nx\n\n### B\n\n## C `x`\n\n## A\n" in
-          let contents =
-            List.map (fun (a, h) -> (a, text_of_html h)) p.contents
+      test "lists the ## and ### headings as contents" (fun () ->
+          let p =
+            page "# T\n\n## A\n\nx\n\n### B\n\n#### D\n\n## C `x`\n\n## A\n"
           in
           equal
-            (list (pair string string))
-            [ ("a", "A"); ("c-x", "C x"); ("a-1", "A") ]
-            contents);
+            (list (triple int string string))
+            [ (2, "a", "A"); (3, "b", "B"); (2, "c-x", "C x"); (2, "a-1", "A") ]
+            (contents p));
       test "keeps links, images and footnote references out of the contents"
         (fun () ->
           let p =
@@ -339,7 +346,7 @@ let pages =
                ## A[^n] [l](x.md) <https://a.org> ![i](p.png) <!-- c -->\n\n\
                [^n]: N.\n"
           in
-          let html = snd (List.hd p.contents) in
+          let html = (List.hd p.contents).html in
           List.iter (fun sub -> not_contains ~sub html) [ "<a"; "<img"; "<sup" ];
           equal string "A l https://a.org i" (String.trim (text_of_html html));
           in_order ~subs:[ "note-ref"; "href=\"u:x.md\""; "<img" ] p.body);
@@ -388,7 +395,7 @@ let given_links () =
   let given = ref [] in
   let link (d : Quill_html.dest) =
     given := d :: !given;
-    Ok ("u:" ^ d.path)
+    resolved ("u:" ^ d.path)
   in
   let p = render ~link (parse links_notebook) in
   (p, List.rev !given)
@@ -438,7 +445,7 @@ let links =
           let given = ref [] in
           let link (d : Quill_html.dest) =
             given := d.path :: !given;
-            Ok "x"
+            resolved "x"
           in
           ignore (render ~link t);
           equal (list string)
@@ -545,7 +552,12 @@ let cells =
       test "marks a failing cell's error" (fun () ->
           let p = page cells_notebook in
           in_order
-            ~subs:[ "data-cell=\"3\""; "class=\"error\""; "Error: wrong type" ]
+            ~subs:
+              [
+                "data-cell=\"3\"";
+                "<pre class=\"error\" tabindex=\"0\"><samp>";
+                "Error: wrong type";
+              ]
             p.body);
       test "gives a cell without outputs an empty outputs element" (fun () ->
           let p = page "# T\n\n```ocaml {.run}\nx\n```\n" in
@@ -561,6 +573,260 @@ let cells =
                   (Printf.sprintf "<div class=\"cell\" data-cell=\"%d\"" i)
                 c)
             p.cells);
+    ]
+
+(* Outputs and figures *)
+
+let hex2 = "fedcba9876543210fedcba9876543210"
+let figure_of_hex h = Printf.sprintf "![a figure](nb.figures/%s.svg)" h
+
+(* [one_cell ?attrs outputs] is a page of one cell, of attributes [attrs] after
+   [.run], whose region holds [outputs], given as stored blocks. *)
+let one_cell ?(attrs = "") outputs =
+  page
+    (String.concat "\n\n"
+       (("# T\n\nLede.\n\n```ocaml {.run" ^ attrs ^ "}\nx\n```") :: outputs)
+    ^ "\n")
+
+let output_fence s = "```output\n" ^ s ^ "```"
+
+let outputs_and_figures =
+  group "outputs and figures"
+    [
+      cases "shows a text of up to three lines as a result, unboxed"
+        ~id:String.escaped
+        [
+          "val x : int = 1\n";
+          "a\tb\n";
+          "- : string = \"\"\n";
+          "val points : Hugin.t = <abstr>\nval truth : Hugin.t = <abstr>\n";
+          "a\nb\nc\n";
+        ] (fun text ->
+          let p = one_cell [ output_fence text ] in
+          contains
+            ~sub:
+              (Printf.sprintf
+                 "<pre class=\"result\" tabindex=\"0\"><samp>%s</samp></pre>"
+                 (escape text))
+            p.body;
+          not_contains ~sub:"class=\"output\"" p.body);
+      cases "shows a longer text in a box" ~id:String.escaped
+        [ "a\nb\nc\nd\n"; "val xs : int list =\n  [1;\n   2;\n   3]\n" ]
+        (fun text ->
+          let p = one_cell [ output_fence text ] in
+          contains
+            ~sub:
+              (Printf.sprintf
+                 "<pre class=\"output\" tabindex=\"0\"><samp>%s</samp></pre>"
+                 (escape text))
+            p.body;
+          not_contains ~sub:"class=\"result\"" p.body);
+      cases "counts the lines of a text taller than its box" ~id:fst
+        [
+          ("15 lines", (15, None));
+          ( "16 lines",
+            (16, Some "<p class=\"lines\" data-more=\"1\">16 lines</p>") );
+          ( "200 lines",
+            (200, Some "<p class=\"lines\" data-more=\"185\">200 lines</p>") );
+        ]
+        (fun (_, (n, note)) ->
+          let lines k =
+            String.concat "" (List.init k (Printf.sprintf "%d\n"))
+          in
+          let p = one_cell [ output_fence (lines n) ] in
+          match note with
+          | None ->
+              not_contains ~sub:"class=\"lines\"" p.body;
+              not_contains ~sub:"excerpt" p.body
+          | Some note ->
+              in_order
+                ~subs:
+                  [
+                    Printf.sprintf
+                      "<pre class=\"output\" \
+                       tabindex=\"0\"><samp>%s</samp></pre>"
+                      (lines n);
+                    Printf.sprintf
+                      "<pre class=\"output excerpt\" \
+                       aria-hidden=\"true\"><samp>%s</samp></pre>"
+                      (lines 15);
+                    note;
+                  ]
+                p.body);
+      test "gives an image the natural width its caller knows" (fun () ->
+          let link (d : Quill_html.dest) : (Quill_html.resolved, string) result
+              =
+            let width =
+              if String.ends_with ~suffix:(hex ^ ".svg") d.path then Some 653.
+              else None
+            in
+            Ok { url = "u:" ^ d.path; width }
+          in
+          let p =
+            require_ok ~pp:pp_errors
+              (Quill_html.render ~link
+                 (parse
+                    ("# T\n\nLede.\n\n```ocaml {.run}\nx\n```\n\n"
+                   ^ figure_of_hex hex ^ "\n\n" ^ figure_of_hex hex2 ^ "\n")))
+          in
+          contains ~sub:"alt=\"a figure\" style=\"--natural: 653px\">" p.body;
+          equal int 1 (List.length (occurrences ~sub:"--natural" p.body)));
+      cases
+        "gives a frame its floor, and a tab stop when it can scroll on a 320 \
+         px screen"
+        ~id:(fun (w, attrs, _) ->
+          Printf.sprintf "%s%s"
+            (Option.fold ~none:"unknown" ~some:string_of_float w)
+            attrs)
+        [
+          (None, "", [ "<div class=\"frame\">"; "<div class=\"frame\">" ]);
+          ( Some 384.,
+            "",
+            [
+              "<div class=\"frame\" style=\"--floor: 288px\">";
+              "<div class=\"frame\">";
+            ] );
+          ( Some 385.,
+            "",
+            [
+              "<div class=\"frame\" tabindex=\"0\" style=\"--floor: 288.75px\">";
+              "<div class=\"frame\">";
+            ] );
+          ( Some 2000.,
+            "",
+            [
+              "<div class=\"frame\" tabindex=\"0\" style=\"--floor: 1500px\">";
+              "<div class=\"frame\">";
+            ] );
+          ( Some 384.,
+            " caption=\"Two\"",
+            [ "<div class=\"frame\" style=\"--floor: 288px\">" ] );
+          ( Some 385.,
+            " caption=\"Two\"",
+            [
+              "<div class=\"frame\" tabindex=\"0\" style=\"--floor: 288.75px\">";
+            ] );
+        ]
+        (fun (width, attrs, expected) ->
+          let link (d : Quill_html.dest) : (Quill_html.resolved, string) result
+              =
+            let width =
+              if String.ends_with ~suffix:(hex ^ ".svg") d.path then width
+              else None
+            in
+            Ok { url = "u:" ^ d.path; width }
+          in
+          let p =
+            require_ok ~pp:pp_errors
+              (Quill_html.render ~link
+                 (parse
+                    ("# T\n\nLede.\n\n```ocaml {.run" ^ attrs ^ "}\nx\n```\n\n"
+                   ^ figure_of_hex hex ^ "\n\n" ^ figure_of_hex hex2 ^ "\n")))
+          in
+          let tag i =
+            String.sub p.body i (String.index_from p.body i '>' - i + 1)
+          in
+          equal (list string) expected
+            (List.map tag (occurrences ~sub:"<div class=\"frame\"" p.body)));
+      test "shows a captioned cell's figures together, at the first" (fun () ->
+          let p =
+            one_cell ~attrs:" #rates caption=\"Three rates\""
+              [
+                output_fence "before\n";
+                figure_of_hex hex;
+                output_fence "between\nlines\n";
+                figure_of_hex hex2;
+              ]
+          in
+          in_order
+            ~subs:
+              [
+                "before";
+                "<figure id=\"rates\"><div class=\"frame\">";
+                Printf.sprintf "nb.figures/%s.svg" hex;
+                Printf.sprintf "nb.figures/%s.svg" hex2;
+                "</div><figcaption>";
+                "Three rates";
+                "</figure>";
+                "between";
+              ]
+            p.body;
+          equal int 1 (List.length (occurrences ~sub:"<figure" p.body)));
+      test "leaves an unlabelled cell's figures as images, each in a frame"
+        (fun () ->
+          let p = one_cell [ figure_of_hex hex; figure_of_hex hex2 ] in
+          not_contains ~sub:"<figure" p.body;
+          equal int 2 (List.length (occurrences ~sub:"<img" p.body));
+          equal int 2
+            (List.length (occurrences ~sub:"<div class=\"frame\"><img" p.body)));
+      test "makes an image alone with a title an authored figure" (fun () ->
+          let p =
+            page
+              "# T\n\nLede.\n\n![The bowl](bowl.svg \"The loss & its bowl\")\n"
+          in
+          in_order
+            ~subs:
+              [
+                "<figure><div class=\"frame\">";
+                "<img src=\"u:bowl.svg\" alt=\"The bowl\">";
+                "</div><figcaption>";
+                "Figure 1";
+                "The loss &amp; its bowl";
+                "</figcaption></figure>";
+              ]
+            p.body;
+          not_contains ~sub:"title=" p.body;
+          not_contains ~sub:"<p><img" p.body);
+      cases "leaves other images inline" ~id:String.escaped
+        [
+          "![The bowl](bowl.svg)\n";
+          "See ![The bowl](bowl.svg \"Bowl\").\n";
+          "- ![The bowl](bowl.svg \"Bowl\")\n";
+          "> ![The bowl](bowl.svg \"Bowl\")\n";
+        ] (fun md ->
+          let p = page ("# T\n\nLede.\n\n" ^ md) in
+          not_contains ~sub:"<figure" p.body;
+          contains ~sub:"<img src=\"u:bowl.svg\"" p.body);
+      test "numbers captioned figures of cells and authors in order" (fun () ->
+          let p =
+            page
+              (String.concat "\n"
+                 [
+                   "# T";
+                   "";
+                   "Lede.";
+                   "";
+                   "![a](a.svg \"First\")";
+                   "";
+                   "```ocaml {.run #c caption=\"Second\"}";
+                   "x";
+                   "```";
+                   "";
+                   figure_line;
+                   "";
+                   "```ocaml {.run #d}";
+                   "x";
+                   "```";
+                   "";
+                   figure_line;
+                   "";
+                   "![b](b.svg \"Third\")";
+                   "";
+                   "See [§](#c).";
+                   "";
+                 ])
+          in
+          let body = text_of_html p.body in
+          in_order
+            ~subs:
+              [
+                "Figure 1 First";
+                "Figure 2 Second";
+                "Figure 3 Third";
+                "See Figure 2.";
+              ]
+            body;
+          equal int 3 (List.length (occurrences ~sub:"<figcaption>" p.body)));
     ]
 
 (* Marks *)
@@ -904,6 +1170,51 @@ let notes_and_alerts =
           in
           in_order ~subs:[ cls; "Careful." ] p.body;
           not_contains ~sub:"[!" p.body);
+      cases "titles an alert by the strong emphasis that starts it"
+        ~id:String.escaped
+        [
+          "> [!WARNING]\n\
+           > **Above 0.82 it *diverges*.** Every step overshoots.\n";
+          "> [!WARNING]\n\
+           >\n\
+           > **Above 0.82 it *diverges*.**\n\
+           > Every step overshoots.\n";
+        ] (fun md ->
+          let p = page ("# T\n\nLede.\n\n" ^ md) in
+          in_order
+            ~subs:
+              [
+                "<div class=\"alert warning\" role=\"note\">";
+                "<p class=\"alert-title\"><span class=\"kind\">Warning</span> \
+                 <span class=\"title\">Above 0.82 it \
+                 <em>diverges</em>.</span></p>";
+                "<p>Every step overshoots.</p>";
+              ]
+            p.body;
+          equal int 1 (List.length (occurrences ~sub:"diverges" p.body)));
+      test "titles an alert by strong emphasis alone in its paragraph"
+        (fun () ->
+          let p =
+            page "# T\n\nLede.\n\n> [!TIP]\n> **Fewer steps**\n>\n> Body.\n"
+          in
+          in_order
+            ~subs:
+              [ "<span class=\"title\">Fewer steps</span></p>"; "<p>Body.</p>" ]
+            p.body);
+      cases "titles an alert by its kind alone otherwise"
+        ~id:(fun (md, _) -> String.escaped md)
+        [
+          ( "> [!NOTE]\n> It is *not* **bold**.\n",
+            "<p>It is <em>not</em> <strong>bold</strong>.</p>" );
+          ( "> [!NOTE]\n> **Never** run this.\n",
+            "<p><strong>Never</strong> run this.</p>" );
+          ( "> [!NOTE]\n> **Never**\n> run this.\n",
+            "<p><strong>Never</strong>\nrun this.</p>" );
+        ]
+        (fun (md, body) ->
+          let p = page ("# T\n\nLede.\n\n" ^ md) in
+          contains ~sub:"<p class=\"alert-title\">Note</p>" p.body;
+          contains ~sub:body p.body);
       test "keeps a quote whose marker has text after it" (fun () ->
           let p = page "# T\n\n> [!NOTE] Careful.\n" in
           contains ~sub:"<blockquote>" p.body;
@@ -927,10 +1238,18 @@ let rejections =
       test "rejects inline and displayed math" (fun () ->
           equal (list string) [ err_math; err_math ]
             (messages (parse "# T\n\nSo $x$.\n\n$$\ny\n$$\n")));
-      test "rejects a § link outside a book" (fun () ->
+      test "rejects a § link outside a book to anything but a figure" (fun () ->
           equal (list string)
-            [ "a § link reads as its target's number only in a book" ]
-            (messages (parse "# T\n\n## A\n\n[§](#a)\n")));
+            (List.init 3 (fun _ ->
+                 "outside a book, a § link names a captioned figure's cell"))
+            (messages
+               (parse
+                  "# T\n\n\
+                   ## A\n\n\
+                   ```ocaml {.run #c}\n\
+                   x\n\
+                   ```\n\n\
+                   [§](#a) [§](#c) [§](other.md#f)\n")));
       test "rejects an image with a scheme, at its destination" (fun () ->
           let t =
             parse "# T\n\nLede.\n\nA ![logo][l].\n\n[l]: https://x.org/a.png\n"
@@ -1119,7 +1438,7 @@ let figure_texts (alt, caption) =
       equal (list string) [ stored_alt ]
         (elements ~start:"alt=\"" ~stop:"\"" body);
       equal (list string)
-        [ Option.get cell.caption ]
+        [ "Figure 1 " ^ Option.get cell.caption ]
         (elements ~start:"<figcaption>" ~stop:"</figcaption>" body);
       only_renderer_tags body
 
@@ -1186,6 +1505,55 @@ let book_errors ~files index =
   | Ok _ -> fail "the book reads"
   | Error es -> List.map (fun (e : Quill_doc.error) -> e.message) es
 
+(* A book whose two chapters share a title, with notes, figures and links
+   between its pages, for its one page. *)
+let whole_files =
+  [
+    ( "book/index.md",
+      "# Raven\n\n\
+       All of raven.\n\n\
+       - [Preface](chapters/preface.md)\n\n\
+       ## Arrays\n\n\
+       1. [Arrays](chapters/arrays.md)\n\
+       2. [Again](chapters/again.md)\n" );
+    ( "book/chapters/preface.md",
+      "# Preface\n\n\
+       Why[^n].\n\n\
+       ## Readers\n\n\
+       See [arrays](arrays.md#views), [the top](../index.md), [the \
+       parts](../index.md#arrays) and [data](data/x.csv).\n\n\
+       [^n]: A note.\n" );
+    ( "book/chapters/arrays.md",
+      List.assoc "book/chapters/arrays.md" book_files
+      ^ "\nA note[^n].\n\n[^n]: Here.\n" );
+    ( "book/chapters/again.md",
+      "# Arrays\n\n\
+       Again[^n], from [§](arrays.md#strides-fig) and [§](arrays.md).\n\n\
+       ## Layout\n\n\
+       [^n]: Another.\n" );
+  ]
+
+let whole_book () =
+  match read_book ~files:whole_files "book/index.md" with
+  | Ok b -> b
+  | Error es -> failf "the book does not read:@\n%a" pp_errors es
+
+let whole () =
+  require_ok ~pp:pp_errors (Quill_html.render_book ~link:site (whole_book ()))
+
+(* [attribute_values ~name h] is the value of each attribute [name] of [h]. *)
+let attribute_values ~name h =
+  let start = " " ^ name ^ "=\"" in
+  List.map
+    (fun i ->
+      let i = i + String.length start in
+      String.sub h i (String.index_from h i '"' - i))
+    (occurrences ~sub:start h)
+
+let duplicates l =
+  List.sort_uniq compare
+    (List.filter (fun x -> List.length (List.filter (( = ) x) l) > 1) l)
+
 let books =
   group "books"
     [
@@ -1212,13 +1580,15 @@ let books =
                ]));
       test "numbers a numbered chapter's sections and figures" (fun () ->
           let p = book_page (the_book ()) "book/chapters/arrays.md" in
-          let contents =
-            List.map (fun (a, h) -> (a, text_of_html h)) p.contents
-          in
           equal
-            (list (pair string string))
-            [ ("layout", "1.1 Layout"); ("views", "1.2 Views") ]
-            contents;
+            (list (triple int string string))
+            [
+              (2, "layout", "1.1 Layout");
+              (3, "strides", "1.1.1 Strides");
+              (2, "views", "1.2 Views");
+              (3, "slices", "1.2.1 Slices");
+            ]
+            (contents p);
           in_order
             ~subs:
               [
@@ -1250,9 +1620,9 @@ let books =
       test "numbers nothing in an unnumbered chapter" (fun () ->
           let p = book_page (the_book ()) "book/chapters/preface.md" in
           equal
-            (list (pair string string))
-            [ ("readers", "Readers") ]
-            (List.map (fun (a, h) -> (a, text_of_html h)) p.contents));
+            (list (triple int string string))
+            [ (2, "readers", "Readers") ]
+            (contents p));
       test "reads § links as their targets' numbers" (fun () ->
           let p = book_page (the_book ()) "book/chapters/broad casting.md" in
           contains
@@ -1383,6 +1753,195 @@ let books =
             (Option.map (fun (n : Quill_html.nav) -> n.title) index.next);
           equal (option string) (Some "1")
             (render ~book:b (parse ~file:"b/./x/../a.md" "# A\n")).number);
+      test "carries the book's contents, the page marked with its outline"
+        (fun () ->
+          let p = book_page (the_book ()) "book/chapters/arrays.md" in
+          let toc = Option.get p.toc in
+          in_order
+            ~subs:
+              [
+                "<a href=\"u:../index.md\">Raven</a>";
+                "<a href=\"u:preface.md\">Preface</a>";
+                "<li class=\"part\">Arrays</li>";
+                "<a href=\"u:arrays.md\" aria-current=\"page\"><span \
+                 class=\"number\">1</span> Arrays</a>";
+                "<a href=\"#layout\"><span class=\"number\">1.1</span> Layout";
+                "<a href=\"#strides\"><span class=\"number\">1.1.1</span> \
+                 Strides";
+                "<a href=\"#views\">";
+                "<a href=\"u:broad casting.md\"><span \
+                 class=\"number\">2</span> Broadcasting</a>";
+              ]
+            toc;
+          equal int 1 (List.length (occurrences ~sub:"aria-current" toc));
+          not_contains ~sub:"#readers" toc);
+      test "leaves the index's parts out of its outline" (fun () ->
+          let b = the_book () in
+          let p =
+            render ~book:b
+              (parse ~file:"book/index.md"
+                 (List.assoc "book/index.md" book_files))
+          in
+          let toc = Option.get p.toc in
+          contains ~sub:"aria-current=\"page\">Raven</a></li>" toc;
+          not_contains ~sub:"href=\"#arrays\"" toc);
+      test "has no contents outside a book" (fun () ->
+          equal (option string) None (page "# T\n\n## A\n").toc);
+      test "leaves the figures of an unnumbered chapter unnumbered" (fun () ->
+          let files =
+            [
+              ("index.md", "# B\n\n- [P](p.md)\n1. [A](a.md)\n");
+              ( "p.md",
+                "# P\n\n```ocaml {.run #f caption=\"Cap\"}\nx\n```\n\n"
+                ^ figure_of "p" ^ "\n" );
+              ("a.md", "# A\n\nLede.\n\n[§](p.md#f)\n");
+            ]
+          in
+          let b =
+            match read_book ~files "index.md" with
+            | Ok b -> b
+            | Error es -> failf "%a" pp_errors es
+          in
+          let p = book_page b "p.md" in
+          contains ~sub:"<figcaption>Cap</figcaption>" p.body;
+          not_contains ~sub:"Figure" (text_of_html p.body);
+          equal (list string)
+            [ "a § link names a numbered chapter, section or figure" ]
+            (messages ~book:b (chapter b "a.md")));
+      cases "tells an index by its shape"
+        [
+          ("# B\n\n- [A](a.md)\n", true);
+          ("# B\n\nAll of B.\n\n## Part\n\n1. [A](a.md)\n2. [C](c/c.md)\n", true);
+          ("# B\n\n- [O](../o.md)\n", true);
+          ("# B\n\nNo list.\n", false);
+          ("# B\n\n- [A](a.md)\n- text\n", false);
+          ("# B\n\n- [A](a.md#x)\n", false);
+          ("# B\n\n- [A](a.txt)\n", false);
+          ("# B\n\n- [A](a.md)\n\n> quote\n", false);
+          ("# B\n\n- [A](a.md)\n\n```ocaml {.run}\nx\n```\n", false);
+          ("- [A](a.md)\n", false);
+        ]
+        ~id:(fun (s, _) -> String.escaped s)
+        (fun (s, expected) ->
+          equal bool expected (Quill_html.is_index (parse ~file:"i.md" s)));
+      test "puts each chapter in an article, its headings one level lower"
+        (fun () ->
+          let p = whole () in
+          equal string "Raven" p.title;
+          equal (option string) (Some "All of raven.") p.lede;
+          in_order
+            ~subs:
+              [
+                "<article id=\"preface\">";
+                "<h2 id=\"preface/preface\">Preface</h2>";
+                "<h3 id=\"preface/readers\">Readers</h3>";
+                "</article>";
+                "<article id=\"arrays\">";
+                "Chapter 1";
+                "<h2 id=\"arrays/arrays\">Arrays</h2>";
+                "<h3 id=\"arrays/layout\"><span class=\"number\">1.1</span> \
+                 Layout</h3>";
+                "<h4 id=\"arrays/strides\">";
+                "<figure id=\"arrays/strides-fig\">";
+                "Figure 1.1";
+                "<article id=\"arrays-1\">";
+                "Chapter 2";
+                "<h3 id=\"arrays-1/layout\">";
+              ]
+            p.body;
+          not_contains ~sub:"<h1" p.body;
+          not_contains ~sub:"toc" p.body;
+          equal
+            (pair (option nav) (option nav))
+            (None, None) (p.previous, p.next));
+      test "lists its parts and chapters first, for print" (fun () ->
+          let p = whole () in
+          starts_with ~prefix:"<nav class=\"chapters\"" p.body;
+          let list =
+            String.sub p.body 0 (List.hd (occurrences ~sub:"</nav>" p.body))
+          in
+          in_order
+            ~subs:
+              [
+                "<a href=\"#preface\">Preface</a>";
+                "<li class=\"part\">Arrays</li>";
+                "<a href=\"#arrays\"><span class=\"number\">1</span> Arrays</a>";
+                "<a href=\"#arrays-1\"><span class=\"number\">2</span> \
+                 Arrays</a>";
+              ]
+            list;
+          not_contains ~sub:"#raven" list);
+      test "points links between its pages within the page" (fun () ->
+          let p = whole () in
+          List.iter
+            (fun sub -> contains ~sub p.body)
+            [
+              "<a href=\"#arrays/views\">arrays</a>";
+              "<a href=\"#raven\">the top</a>";
+              "<a href=\"u:index.md#arrays\">the parts</a>";
+              "<a href=\"#arrays-1/fn.1\" role=\"doc-noteref\">";
+              "<a href=\"#arrays/strides-fig\" class=\"ref\">Figure 1.1</a>";
+              "<a href=\"#arrays\" class=\"ref\">Chapter 1</a>";
+            ];
+          in_order
+            ~subs:
+              [
+                "<a href=\"#raven\">Raven</a>";
+                "<a href=\"#preface\">Preface</a>";
+                "<a href=\"#arrays\">";
+                "<a href=\"#arrays-1\">";
+              ]
+            (Option.get p.toc);
+          not_contains ~sub:"aria-current" (Option.get p.toc);
+          in_order
+            ~subs:
+              [
+                "<a href=\"#preface\">Preface</a>";
+                "<a href=\"#preface/readers\">Readers</a>";
+                "<a href=\"#arrays\">";
+                "<a href=\"#arrays/layout\">";
+                "<a href=\"#arrays/views\">";
+                "<a href=\"#arrays-1\">";
+                "<a href=\"#arrays-1/layout\">";
+              ]
+            (Option.get p.toc);
+          not_contains ~sub:"#arrays/strides\"" (Option.get p.toc));
+      test "gives link its destinations from the index's directory" (fun () ->
+          let given = ref [] in
+          let link (d : Quill_html.dest) =
+            given := d.path :: !given;
+            resolved ("u:" ^ d.path)
+          in
+          let p =
+            require_ok ~pp:pp_errors
+              (Quill_html.render_book ~link (whole_book ()))
+          in
+          List.iter
+            (fun path -> is_true ~msg:path (List.mem path !given))
+            [
+              "chapters/data/x.csv";
+              Printf.sprintf "chapters/arrays.figures/%s.svg" hex;
+            ];
+          contains ~sub:"href=\"u:chapters/data/x.csv\"" p.body);
+      test "names every anchor once and links only to its anchors" (fun () ->
+          let d =
+            Quill_html.document
+              ~assets:(Shared { dir = "_quill" })
+              ~source:"index.md" (whole ())
+          in
+          let ids = attribute_values ~name:"id" d in
+          let fragments =
+            List.filter_map
+              (fun h ->
+                if String.starts_with ~prefix:"#" h then
+                  Some (String.sub h 1 (String.length h - 1))
+                else None)
+              (attribute_values ~name:"href" d)
+          in
+          equal (list string) [] (duplicates ids);
+          equal (list string) []
+            (List.filter (fun f -> not (List.mem f ids)) fragments);
+          less int ~than:(List.length fragments) 10);
       test "refuses to render a page it does not hold" (fun () ->
           let b = the_book () in
           raises_match Exn.invalid_arg (fun () ->
@@ -1502,6 +2061,45 @@ let documents =
           List.iter
             (fun u -> is_some ~msg:u (List.assoc_opt u Quill_html.files))
             urls);
+      test "saves the source under the name it is given" (fun () ->
+          let d =
+            Quill_html.document ~download:"sm\"all.md" ~assets:Embedded
+              ~source:"data:text/markdown;base64,eA==" (page small)
+          in
+          contains
+            ~sub:
+              "<a href=\"data:text/markdown;base64,eA==\" \
+               download=\"sm&quot;all.md\">Source</a>"
+            d;
+          not_contains ~sub:"download" (document Embedded));
+      test "holds a book's contents after the column, linked from the top"
+        (fun () ->
+          let p = book_page (the_book ()) "book/chapters/arrays.md" in
+          let d =
+            Quill_html.document ~one_page:"../book.html"
+              ~assets:(Shared { dir = "../_quill" })
+              ~source:"arrays.md" p
+          in
+          in_order
+            ~subs:
+              [
+                "<div class=\"book\">";
+                "<main class=\"quill\">";
+                "<a href=\"#contents\">Contents</a>";
+                ">Arrays</h1>";
+                "Source</a>";
+                "</main>";
+                "<nav class=\"contents\" id=\"contents\" \
+                 aria-label=\"Contents\">";
+                "<h2 class=\"contents-title\">Contents</h2>";
+                Option.get p.toc;
+                "<a href=\"../book.html\">";
+                "</nav>";
+              ]
+            d;
+          not_contains ~sub:"#contents" (document Embedded);
+          not_contains ~sub:"book.html"
+            (Quill_html.document ~assets:Embedded ~source:"arrays.md" p));
       test "shows a small page" (fun () ->
           let d =
             Quill_html.document
@@ -1537,7 +2135,7 @@ let documents =
             <div class="cell" data-cell="0">
             <pre class="code" tabindex="0"><code class="language-ocaml"><span class="hl-number">1</span> + <span class="hl-number">1</span>
             </code></pre>
-            <div class="outputs"><pre class="output" tabindex="0"><samp>- : int = 2
+            <div class="outputs"><pre class="result" tabindex="0"><samp>- : int = 2
             </samp></pre>
             </div>
             </div>
@@ -1665,6 +2263,25 @@ let colours =
             fills);
       cases "sets controls at 3:1 on both backgrounds" ~id:fst schemes
         (check_contrast ~minimum:3. control_tokens);
+      cases "sets an alert's text at 4.5:1 on its tint" ~id:fst schemes
+        (fun (scheme, tokens) ->
+          let colour name =
+            match List.assoc_opt name tokens with
+            | Some c -> c
+            | None -> failf "the %s scheme has no --%s" scheme name
+          in
+          List.iter
+            (fun kind ->
+              let kind = String.lowercase_ascii kind in
+              let tint = kind ^ "-tint" in
+              List.iter
+                (fun name ->
+                  at_least
+                    ~msg:(Printf.sprintf "%s: --%s on --%s" scheme name tint)
+                    (float 1e-9) ~than:4.5
+                    (contrast (colour name) (colour tint)))
+                [ kind; "text"; "muted"; "accent" ])
+            alert_kinds);
     ]
 
 let () =
@@ -1675,6 +2292,7 @@ let () =
          pages;
          links;
          cells;
+         outputs_and_figures;
          marks;
          actions;
          prose_page;

@@ -27,6 +27,18 @@ type error =
 val read : string -> (Quill_doc.t, error) result
 (** [read file] reads and parses the notebook [file]. *)
 
+val write_file : string -> string -> unit
+(** [write_file path s] writes [s] to [path] through a temporary file in the
+    same directory, synced, then renamed over it, so a reader sees the old bytes
+    or the new ones. The file keeps the mode it had; a new one takes the
+    process's default. It takes no lock.
+
+    Raises [Unix.Unix_error] or [Sys_error] if the file system refuses. *)
+
+val writing_to : string -> (unit -> ('a, error) result) -> ('a, error) result
+(** [writing_to file f] is [f ()], with a failure of the file system, named by
+    its path or else by [file], as [Error (Failed _)]. *)
+
 (** {1:cells Cells} *)
 
 val request : int -> Quill_doc.cell -> Quill_protocol.cell

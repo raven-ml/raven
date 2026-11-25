@@ -54,7 +54,9 @@ let normalize path =
   let p = String.concat "/" (loop [] (String.split_on_char '/' path)) in
   if absolute then "/" ^ p else p
 
-let join dir path = normalize (dir ^ "/" ^ path)
+let join dir path =
+  if dir = "" || String.starts_with ~prefix:"/" path then normalize path
+  else normalize (dir ^ "/" ^ path)
 
 let segments path =
   List.filter (fun s -> s <> "" && s <> ".") (String.split_on_char '/' path)
@@ -116,6 +118,7 @@ let fragment_href f =
 
 type kind = Link | Image
 type dest = { kind : kind; path : string; fragment : string option }
+type resolved = { url : string; width : float option }
 
 (* A destination is kept as it is when it has a scheme, starts with [/] or is
    empty; a fragment alone points into the page itself. *)
@@ -210,15 +213,46 @@ let math_errors t =
   in
   List.rev (fold_doc ~block ~inline [] t)
 
-(* Outlines: a page's anchors and, in a numbered chapter, its numbers *)
+(* Authored figures *)
+
+let title_text lines =
+  String.concat "\n" (List.map Block_line.tight_to_string lines)
+
+(* [authored defs p] is the image of the paragraph [p], its definition and its
+   title, when [p] holds one image whose link has a title and nothing else. *)
+let authored defs p =
+  match Inline.normalize (Block.Paragraph.inline p) with
+  | Inline.Image (l, meta) -> (
+      match Inline.Link.reference_definition defs l with
+      | Some (Link_definition.Def (ld, _)) ->
+          Option.map
+            (fun lines -> (l, ld, meta, title_text lines))
+            (Link_definition.title ld)
+      | _ -> None)
+  | _ -> None
+
+let first_byte meta = Textloc.first_byte (Meta.textloc meta)
+
+(* Outlines: a page's anchors and numbers *)
+
+(* A captioned figure: a cell's, by the cell's index, or an authored one, by its
+   paragraph's first byte. *)
+type figure_key = Of_cell of int | Of_image of int
 
 (* [anchors] are the headings' anchors and the cells' ids; [sections] number
-   anchors, as [3.2], and [figures] cell indices, as [3.4]. *)
+   anchors, as [3.2], in a numbered chapter, and [figures] are the captioned
+   figures with their numbers, as [3.4] in a numbered chapter and [4] on a page
+   alone. *)
 type outline = {
   anchors : string list;
   sections : (string * string) list;
-  figures : (int * string) list;
+  figures : (figure_key * string option) list;
 }
+
+(* How a page numbers its sections and figures: alone, as a numbered chapter of
+   a book, or as an unnumbered page of a book, which numbers nothing, so that a
+   number names one target in the whole book. *)
+type numbering = Alone | Chapter of int | Unnumbered
 
 let headings t =
   let block acc = function
@@ -226,6 +260,23 @@ let headings t =
     | _ -> None
   in
   List.rev (fold_doc ~block ~inline:(fun _ _ -> None) [] t)
+
+(* [figure_keys t rest] is the captioned figures of [t], whose blocks after its
+   title and lede are [rest], in file order. Cells and authored figures stand at
+   the top level. *)
+let figure_keys t rest =
+  let defs = Doc.defs (Quill_doc.doc t) in
+  let cells = ref 0 in
+  let key = function
+    | Quill_doc.Cell (c, _) ->
+        let i = !cells in
+        incr cells;
+        if Option.is_some c.caption then Some (Of_cell i) else None
+    | Block.Paragraph (p, meta) when Option.is_some (authored defs p) ->
+        Some (Of_image (first_byte meta))
+    | _ -> None
+  in
+  List.filter_map key rest
 
 let number_sections n headings =
   let section = ref 0 and subsection = ref 0 in
@@ -242,29 +293,28 @@ let number_sections n headings =
   in
   List.filter_map number headings
 
-let number_figures n cells =
-  let count = ref 0 in
-  let number i (c : Quill_doc.cell) =
-    if Option.is_none c.caption then None
-    else begin
-      incr count;
-      Some (i, strf "%d.%d" n !count)
-    end
+let number_figures numbering keys =
+  let number k key =
+    match numbering with
+    | Alone -> (key, Some (string_of_int (k + 1)))
+    | Chapter n -> (key, Some (strf "%d.%d" n (k + 1)))
+    | Unnumbered -> (key, None)
   in
-  List.filter_map Fun.id (List.mapi number cells)
+  List.mapi number keys
 
-let outline ?chapter t =
+let outline numbering t (h : head) =
   let headings = headings t and cells = Quill_doc.cells t in
   let ids = List.filter_map (fun (c : Quill_doc.cell) -> c.id) cells in
-  let anchors = List.map snd headings @ ids in
-  match chapter with
-  | None -> { anchors; sections = []; figures = [] }
-  | Some n ->
-      {
-        anchors;
-        sections = number_sections n headings;
-        figures = number_figures n cells;
-      }
+  let sections =
+    match numbering with
+    | Chapter n -> number_sections n headings
+    | Alone | Unnumbered -> []
+  in
+  {
+    anchors = List.map snd headings @ ids;
+    sections;
+    figures = number_figures numbering (figure_keys t h.rest);
+  }
 
 (* Books *)
 
@@ -279,20 +329,25 @@ type entry = {
   outline : outline;
 }
 
-type book = { index : entry; chapters : entry list }
+(* The index's parts and chapters, in order, as its contents list them. *)
+type toc_item = Part of string | Page of entry
+type book = { index : entry; chapters : entry list; toc : toc_item list }
 
 let chapters b = List.map (fun e -> e.doc) b.chapters
 let pages b = b.index :: b.chapters
 let find_entry b path = List.find_opt (fun e -> e.path = path) (pages b)
 
-let entry ?chapter ~path doc (h : head) =
+let entry numbering ~path doc (h : head) =
+  let chapter =
+    match numbering with Chapter n -> Some n | Alone | Unnumbered -> None
+  in
   {
     doc;
     path;
     title = h.title;
     title_anchor = anchor h.heading;
     chapter;
-    outline = outline ?chapter doc;
+    outline = outline numbering doc h;
   }
 
 type item = { meta : Meta.t; file : string; numbered : bool }
@@ -318,32 +373,62 @@ let item_link defs i =
       | _ -> None)
   | _ -> None
 
-(* [index_items index h] is the chapters that [index], whose head is [h], lists,
-   in order, and what is wrong with it. *)
+(* What an index lists, in order: the titles of its parts, and its items or what
+   is wrong with them. *)
+type listed = Part_title of string | Item of (item, error) result
+
+(* [index_items index h] is what [index], whose head is [h], lists. *)
+(* [chapter_path defs i] is the path the list item [i] links to, when it holds
+   one link to a [.md] file and nothing else. *)
+let chapter_path defs i =
+  match Option.map (fun (_, d) -> target Link d) (item_link defs i) with
+  | Some (Relative { path; fragment = None; _ })
+    when Filename.check_suffix path ".md" ->
+      Some path
+  | _ -> None
+
 let index_items index h =
   let defs = Doc.defs (Quill_doc.doc index) in
   let dir = Filename.dirname (Quill_doc.file index) in
   let item ~numbered (i, meta) =
-    match Option.map (fun (_, d) -> target Link d) (item_link defs i) with
-    | Some (Relative { path; fragment = None; _ })
-      when Filename.check_suffix path ".md" ->
+    match chapter_path defs i with
+    | Some path ->
         if String.contains path '\\' then Error (error meta err_separator)
         else if List.mem ".." (segments (normalize path)) then
           Error (error meta err_below)
         else Ok { meta; file = join dir path; numbered }
-    | _ -> Error (error meta err_item)
+    | None -> Error (error meta err_item)
   in
   let block = function
+    | Block.Heading (h, _) when Block.Heading.level h = 2 ->
+        [ Part_title (plain (Block.Heading.inline h)) ]
     | Block.Heading _ | Block.Paragraph _ | Block.Link_reference_definition _ ->
         []
     | b when is_aside b -> []
     | Block.List (l, _) ->
-        List.map (item ~numbered:(is_ordered l)) (Block.List'.items l)
+        List.map
+          (fun i -> Item (item ~numbered:(is_ordered l) i))
+          (Block.List'.items l)
     | Quill_doc.Cell (_, meta) ->
-        [ Error (error meta "an index holds no cell") ]
-    | b -> [ Error (error (block_meta b) err_index) ]
+        [ Item (Error (error meta "an index holds no cell")) ]
+    | b -> [ Item (Error (error (block_meta b) err_index)) ]
   in
   List.concat_map block h.rest
+
+let is_index t =
+  let defs = Doc.defs (Quill_doc.doc t) in
+  let is_chapter (i, _) = Option.is_some (chapter_path defs i) in
+  let fits = function
+    | Block.Heading _ | Block.Paragraph _ | Block.Link_reference_definition _ ->
+        true
+    | b when is_aside b -> true
+    | Block.List (l, _) -> List.for_all is_chapter (Block.List'.items l)
+    | _ -> false
+  in
+  let is_list = function Block.List _ -> true | _ -> false in
+  match head t with
+  | Error _ -> false
+  | Ok h -> List.exists is_list h.rest && List.for_all fits h.rest
 
 let err_twice = "this chapter is listed twice"
 let err_self = "an index does not list itself"
@@ -378,7 +463,11 @@ let read_chapters ~index ~read items =
           None
       | Ok (Ok doc) -> (
           match head doc with
-          | Ok h -> Some (entry ?chapter ~path:it.file doc h)
+          | Ok h ->
+              let numbering =
+                match chapter with Some n -> Chapter n | None -> Unnumbered
+              in
+              Some (entry numbering ~path:it.file doc h)
           | Error e ->
               inside := e :: !inside;
               None)
@@ -418,13 +507,25 @@ let book index ~read =
   | Error e -> Error [ e ]
   | Ok h -> (
       let path = normalize (Quill_doc.file index) in
+      let listed = index_items index h in
       let items, item_errors =
         List.partition_map
           (function Ok it -> Either.Left it | Error e -> Either.Right e)
-          (index_items index h)
+          (List.filter_map
+             (function Item r -> Some r | Part_title _ -> None)
+             listed)
       in
       let chapters, at_links, inside = read_chapters ~index:path ~read items in
-      let b = { index = entry ~path index h; chapters } in
+      let page = function
+        | Part_title title -> Some (Part title)
+        | Item (Ok it) ->
+            Option.map
+              (fun e -> Page e)
+              (List.find_opt (fun e -> e.path = it.file) chapters)
+        | Item (Error _) -> None
+      in
+      let toc = List.filter_map page listed in
+      let b = { index = entry Unnumbered ~path index h; chapters; toc } in
       match
         in_file_order (item_errors @ at_links) @ inside @ anchor_errors b
       with
@@ -457,6 +558,8 @@ type input = {
   note : string option;
 }
 
+type heading = { level : int; anchor : string; html : string }
+
 type page = {
   title : string;
   anchor : string;
@@ -466,20 +569,32 @@ type page = {
   body : string;
   cells : string list;
   prose : string list;
-  contents : (string * string) list;
+  contents : heading list;
+  toc : string option;
   previous : nav option;
   next : nav option;
 }
 
-(* The rendering of a page. [path] is its file, normalized, and [self] its entry
-   in [book]. [cell] is the index of the next cell, [notes] the numbers of the
-   footnotes cited so far, and [pending] those not yet shown, latest first. *)
+(* A chapter on the book's one page: [id] is its article's, [articles] the
+   article of each chapter by its path, with the index's title for the index,
+   and [index_file] the index's path. *)
+type article = {
+  id : string;
+  articles : (string * string) list;
+  index_file : string;
+}
+
+(* The rendering of a page. [path] is its file, normalized, and [self] its
+   entry, in [book] when there is one. [cell] is the index of the next cell,
+   [notes] the numbers of the footnotes cited so far, and [pending] those not
+   yet shown, latest first. *)
 type state = {
-  link : dest -> (string, string) result;
+  link : dest -> (resolved, string) result;
   doc : Quill_doc.t;
   path : string;
   book : book option;
-  self : entry option;
+  self : entry;
+  article : article option;
   outline : outline;
   marks : (int * mark) list;
   inputs : (int * input list) list;
@@ -492,7 +607,7 @@ type state = {
       (* The prose blocks' elements so far, likewise. *)
   mutable notes : (string * int) list;
   mutable pending : (int * Block.Footnote.t) list;
-  mutable contents : (string * string) list;
+  mutable contents : heading list;
   mutable errors : error list;
 }
 
@@ -501,35 +616,88 @@ let report st meta message = st.errors <- error meta message :: st.errors
 let report_at st (loc : Quill_doc.loc) message =
   st.errors <- { loc; message } :: st.errors
 
-(* [href st dest ~report] is the URL of [dest], or [""] after [report] is given
-   the error of [st.link]. *)
-let href st dest ~report =
+(* [id st a] is the id that the anchor [a] of the page has in the document: on
+   the book's one page, inside the chapter's article. *)
+let id st a = match st.article with None -> a | Some art -> art.id ^ "/" ^ a
+let note_id st n = id st (strf "fn.%d" n)
+let unresolved = { url = ""; width = None }
+
+(* [resolve st dest ~report] is what [st.link] gives for [dest], its URL with
+   the fragment, or no URL after [report] is given the error of [st.link]. On
+   the book's one page, [dest] is given to [st.link] relative to the index's
+   directory. *)
+let resolve st (dest : dest) ~report =
+  let dest =
+    match st.article with
+    | None -> dest
+    | Some art ->
+        let file = join (Filename.dirname st.path) dest.path in
+        { dest with path = relative ~from:art.index_file file }
+  in
   match st.link dest with
-  | Ok url -> url ^ Option.fold ~none:"" ~some:fragment_href dest.fragment
+  | Ok r ->
+      {
+        r with
+        url = r.url ^ Option.fold ~none:"" ~some:fragment_href dest.fragment;
+      }
   | Error msg ->
       report msg;
-      ""
+      unresolved
 
-(* [url st kind d meta] is the URL that the destination [d], written at [meta],
-   reads as on the page. *)
+let href st dest ~report = (resolve st dest ~report).url
+
+(* [within st dest] is the URL of [dest] when it is a page of the book or one of
+   its anchors, on the book's one page: a chapter's article or one of its
+   anchors, and the top for the index. The one page shows only the index's title
+   and lede, so an anchor of the index is on the index's page. *)
+let within st (dest : dest) =
+  match st.article with
+  | Some art when dest.kind = Link -> (
+      let file = join (Filename.dirname st.path) dest.path in
+      match List.assoc_opt file art.articles with
+      | None -> None
+      | Some _ when file = art.index_file && Option.is_some dest.fragment ->
+          None
+      | Some a when file = art.index_file -> Some (fragment_href a)
+      | Some a ->
+          Some
+            (fragment_href
+               (match dest.fragment with None -> a | Some f -> a ^ "/" ^ f)))
+  | _ -> None
+
 let err_image_host =
   "an image is a file beside the notebook: a page loads nothing from another \
    host"
 
-let url st kind d meta =
+(* [located st kind d meta] is what the destination [d], written at [meta],
+   reads as on the page. *)
+let located st kind d meta =
   match target kind d with
   | Kept d ->
       if kind = Image && Option.is_some (Quill_doc.scheme d) then
         report st meta err_image_host;
-      d
+      { url = d; width = None }
   | Here f ->
       if not (List.mem f st.outline.anchors) then
         report st meta (strf "this page has no anchor %s" f);
-      fragment_href f
-  | Relative dest -> href st dest ~report:(report st meta)
+      { url = fragment_href (id st f); width = None }
+  | Relative dest -> (
+      match within st dest with
+      | Some url -> { url; width = None }
+      | None -> resolve st dest ~report:(report st meta))
+
+let url st kind d meta = (located st kind d meta).url
+
+(* [img_html r ~alt ~title] is the image at [r]. A known natural width is a
+   property the stylesheet reads. *)
+let img_html (r : resolved) ~alt ~title =
+  let width =
+    Option.fold ~none:"" ~some:(strf " style=\"--natural: %gpx\"") r.width
+  in
+  strf "<img src=\"%s\" alt=\"%s\"%s%s>" (escape r.url) (escape alt) title width
 
 let err_ref = "a § link names a numbered chapter, section or figure"
-let err_ref_book = "a § link reads as its target's number only in a book"
+let err_ref_page = "outside a book, a § link names a captioned figure's cell"
 
 let figure_number (e : entry) id =
   let rec index i = function
@@ -539,34 +707,39 @@ let figure_number (e : entry) id =
   in
   Option.bind
     (index 0 (Quill_doc.cells e.doc))
-    (fun i -> List.assoc_opt i e.outline.figures)
+    (fun i -> Option.join (List.assoc_opt (Of_cell i) e.outline.figures))
 
 (* [reference st d] is the text of a [§] link to [d]: its target's number. *)
 let reference st d =
+  let err = if Option.is_some st.book then err_ref else err_ref_page in
   let chapter (e : entry) =
     match e.chapter with
     | Some n -> Ok (strf "Chapter %d" n)
-    | None -> Error err_ref
+    | None -> Error err
   in
-  match (st.book, st.self) with
-  | Some b, Some self -> (
-      let page, fragment =
-        match target Link d with
-        | Here f -> (Some self, Some f)
-        | Relative r ->
-            (find_entry b (join (Filename.dirname st.path) r.path), r.fragment)
-        | Kept _ -> (None, None)
-      in
-      match (page, fragment) with
-      | None, _ -> Error err_ref
-      | Some e, None -> chapter e
-      | Some (e : entry), Some f when f = e.title_anchor -> chapter e
-      | Some e, Some f -> (
-          match (List.assoc_opt f e.outline.sections, figure_number e f) with
-          | Some n, _ -> Ok ("§" ^ n)
-          | None, Some n -> Ok ("Figure " ^ n)
-          | None, None -> Error err_ref))
-  | _ -> Error err_ref_book
+  let page path =
+    match st.book with
+    | Some b -> find_entry b path
+    | None -> if path = st.path then Some st.self else None
+  in
+  let target =
+    match target Link d with
+    | Here f -> Some (st.self, Some f)
+    | Relative r ->
+        Option.map
+          (fun e -> (e, r.fragment))
+          (page (join (Filename.dirname st.path) r.path))
+    | Kept _ -> None
+  in
+  match target with
+  | None -> Error err
+  | Some (e, None) -> chapter e
+  | Some (e, Some f) when f = e.title_anchor -> chapter e
+  | Some (e, Some f) -> (
+      match (List.assoc_opt f e.outline.sections, figure_number e f) with
+      | Some n, _ -> Ok ("§" ^ n)
+      | None, Some n -> Ok ("Figure " ^ n)
+      | None, None -> Error err)
 
 let is_reference l = plain (Inline.Link.text l) = "§"
 
@@ -577,19 +750,19 @@ let dest_of ld meta =
   | None -> ("", meta)
   | Some (d, m) -> (d, if Textloc.is_none (Meta.textloc m) then meta else m)
 
-let title_attr c ld =
+let title_attr ld =
   match Link_definition.title ld with
-  | None -> ()
+  | None -> ""
   | Some lines ->
       let title =
         String.concat "\n" (List.map Block_line.tight_to_string lines)
       in
-      C.string c (strf " title=\"%s\"" (escape title))
+      strf " title=\"%s\"" (escape title)
 
 let link st c l ld meta =
   let d, dmeta = dest_of ld meta in
   C.string c (strf "<a href=\"%s\"" (escape (url st Link d dmeta)));
-  title_attr c ld;
+  C.string c (title_attr ld);
   if is_reference l then begin
     let text =
       match reference st d with
@@ -609,12 +782,7 @@ let link st c l ld meta =
 let image st c l ld meta =
   let d, dmeta = dest_of ld meta in
   let alt = plain (Inline.Link.text l) in
-  C.string c
-    (strf "<img src=\"%s\" alt=\"%s\""
-       (escape (url st Image d dmeta))
-       (escape alt));
-  title_attr c ld;
-  C.string c ">"
+  C.string c (img_html (located st Image d dmeta) ~alt ~title:(title_attr ld))
 
 (* A footnote is numbered when first cited, and shown after the top-level block
    that cites it. *)
@@ -633,9 +801,10 @@ let note_ref st c l fn =
   in
   C.string c
     (strf
-       "<sup class=\"note-ref\"><a href=\"#fn.%d\" \
+       "<sup class=\"note-ref\"><a href=\"%s\" \
         role=\"doc-noteref\">%d</a></sup>"
-       n n)
+       (escape (fragment_href (note_id st n)))
+       n)
 
 let inline st c = function
   | Inline.Link (l, meta) -> (
@@ -683,16 +852,22 @@ let unlinked st defs i =
   in
   Mapper.map_inline (Mapper.make ~inline ()) i
 
+(* On the book's one page, a chapter's headings are one level lower than on its
+   own page, under its title's [<h2>]. *)
+let tag_level st level =
+  if Option.is_some st.article then min 6 (level + 1) else level
+
 let heading st c h =
   let level = Block.Heading.level h and a = anchor h in
+  let tag = tag_level st level in
   let number =
     Option.fold ~none:"" ~some:number_span
       (List.assoc_opt a st.outline.sections)
   in
-  C.string c (strf "<h%d id=\"%s\">%s" level (escape a) number);
+  C.string c (strf "<h%d id=\"%s\">%s" tag (escape (id st a)) number);
   C.inline c (Block.Heading.inline h);
-  C.string c (strf "</h%d>\n" level);
-  if level = 2 then begin
+  C.string c (strf "</h%d>\n" tag);
+  if level = 2 || level = 3 then begin
     let b = C.buffer c in
     let start = Buffer.length b in
     C.string c number;
@@ -700,7 +875,7 @@ let heading st c h =
       (unlinked st (C.get_defs c) (Block.Heading.inline h));
     let html = Buffer.sub b start (Buffer.length b - start) in
     Buffer.truncate b start;
-    st.contents <- (a, html) :: st.contents
+    st.contents <- { level; anchor = a; html } :: st.contents
   end
 
 let code_block c cb =
@@ -722,31 +897,69 @@ let code_block c cb =
   C.string c (if lang = Some "ocaml" then highlight code else escape code);
   C.string c "</code></pre>\n"
 
-let figure_url st (cell : Quill_doc.cell) f =
+(* [figure_img st cell f] is where the image of the figure [f] of [cell] is, and
+   its alternative text. *)
+let figure_img st (cell : Quill_doc.cell) f =
   let dest =
     { kind = Image; path = Quill_doc.figure_path st.doc f; fragment = None }
   in
-  href st dest ~report:(report_at st cell.loc)
+  (resolve st dest ~report:(report_at st cell.loc), f.Quill_doc.alt)
 
-(* [figure_html st n cell img] is the figure of the cell [n], which has an id or
-   a caption: the image [img], then its number and caption. *)
-let figure_html st n (cell : Quill_doc.cell) img =
-  let id =
-    Option.fold ~none:"" ~some:(fun id -> strf " id=\"%s\"" (escape id)) cell.id
+(* quill.css keeps a framed image at least [floor_share] of its natural width.
+   The narrowest column a page supports is a 320 px screen less its 16 px
+   gutters. *)
+let floor_share = 0.75
+let narrowest_column = 288.
+
+(* [frame_html imgs] is the images [imgs], each where it is with its alternative
+   text, in a frame whose [--floor] is the widest of their floors, which the
+   stylesheet compares with its column to show that it is cut. A frame that can
+   scroll sideways, where its floor is wider than the narrowest column, is a tab
+   stop, so that keys scroll it. *)
+let frame_html imgs =
+  let floor =
+    List.fold_left
+      (fun acc ((r : resolved), _) ->
+        match (r.width, acc) with
+        | None, acc -> acc
+        | Some w, None -> Some (floor_share *. w)
+        | Some w, Some f -> Some (Float.max f (floor_share *. w)))
+      None imgs
+  in
+  let attrs =
+    match floor with
+    | None -> ""
+    | Some f ->
+        (if f > narrowest_column then " tabindex=\"0\"" else "")
+        ^ strf " style=\"--floor: %gpx\"" f
+  in
+  let img (r, alt) = img_html r ~alt ~title:"" in
+  strf "<div class=\"frame\"%s>%s</div>" attrs
+    (String.concat "" (List.map img imgs))
+
+(* [figure_html st key ~id ~caption imgs] is a figure: the images [imgs] in a
+   frame, then the figure's number and its caption. *)
+let figure_html st key ~id:anchor ~caption imgs =
+  let id_attr =
+    Option.fold ~none:""
+      ~some:(fun a -> strf " id=\"%s\"" (escape (id st a)))
+      anchor
   in
   let caption =
-    match cell.caption with
+    match caption with
     | None -> ""
     | Some caption ->
         let number =
           Option.fold ~none:""
             ~some:(fun n -> number_span ("Figure " ^ n))
-            (List.assoc_opt n st.outline.figures)
+            (Option.join (List.assoc_opt key st.outline.figures))
         in
         strf "<figcaption>%s%s</figcaption>" number (escape caption)
   in
-  strf "<figure%s>%s%s</figure>\n" id img caption
+  strf "<figure%s>%s%s</figure>\n" id_attr (frame_html imgs) caption
 
+(* [pre ?id cls text] is [text] in a box, a tab stop, since a long line scrolls
+   it sideways. *)
 let pre ?(id = "") cls text =
   let id = if id = "" then "" else strf " id=\"%s\"" id in
   strf "<pre class=\"%s\" tabindex=\"0\"%s><samp>%s</samp></pre>\n" cls id
@@ -754,23 +967,57 @@ let pre ?(id = "") cls text =
 
 let error_id n = strf "error-%d" n
 
-(* A cell with an id or a caption shows its first figure as a figure. *)
+(* A text of up to [result_lines] lines reads as a result; a longer one is in a
+   box that quill.css makes [box_lines] high. One taller than the box is
+   followed by its first [box_lines] lines, which print in its place, and by its
+   count of lines, with those the box does not show. *)
+let result_lines = 3
+let box_lines = 15
+
+let text_html (t : Quill_doc.text) =
+  let t = (t :> string) in
+  let lines =
+    List.length (String.split_on_char '\n' t)
+    - if String.ends_with ~suffix:"\n" t then 1 else 0
+  in
+  if lines <= result_lines then pre "result" t
+  else if lines <= box_lines then pre "output" t
+  else
+    let first =
+      String.split_on_char '\n' t
+      |> List.filteri (fun i _ -> i < box_lines)
+      |> List.map (fun l -> l ^ "\n")
+      |> String.concat ""
+    in
+    pre "output" t
+    ^ strf
+        "<pre class=\"output excerpt\" \
+         aria-hidden=\"true\"><samp>%s</samp></pre>\n"
+        (escape first)
+    ^ strf "<p class=\"lines\" data-more=\"%d\">%d lines</p>\n"
+        (lines - box_lines) lines
+
+(* A cell with an id or a caption shows its figures together, as one figure at
+   the place of the first. *)
 let outputs st n (cell : Quill_doc.cell) =
-  let img f =
-    strf "<img src=\"%s\" alt=\"%s\">"
-      (escape (figure_url st cell f))
-      (escape f.Quill_doc.alt)
-  in
-  let output = function
-    | Quill_doc.Text t -> pre "output" (t :> string)
-    | Quill_doc.Figure f -> img f ^ "\n"
-  in
+  let img f = figure_img st cell f in
   let labelled = Option.is_some cell.id || Option.is_some cell.caption in
-  let rec html = function
+  let figures =
+    if not labelled then []
+    else
+      List.filter_map
+        (function Quill_doc.Figure f -> Some (img f) | Text _ -> None)
+        cell.region.outputs
+  in
+  let rec html shown = function
     | [] -> []
-    | Quill_doc.Figure f :: rest when labelled ->
-        figure_html st n cell (img f) :: List.map output rest
-    | o :: rest -> output o :: html rest
+    | Quill_doc.Text t :: rest -> text_html t :: html shown rest
+    | Figure f :: rest when not labelled ->
+        (frame_html [ img f ] ^ "\n") :: html shown rest
+    | Figure _ :: rest when shown -> html shown rest
+    | Figure _ :: rest ->
+        figure_html st (Of_cell n) ~id:cell.id ~caption:cell.caption figures
+        :: html true rest
   in
   let id = if st.actions then error_id n else "" in
   let error =
@@ -778,7 +1025,7 @@ let outputs st n (cell : Quill_doc.cell) =
       ~some:(fun (e : Quill_doc.text) -> pre ~id "error" (e :> string))
       cell.region.error
   in
-  String.concat "" (html cell.region.outputs) ^ error
+  String.concat "" (html false cell.region.outputs) ^ error
 
 (* A mark's kind, its [data-mark]. *)
 let kind = function
@@ -907,9 +1154,9 @@ let cell_html st c (cell : Quill_doc.cell) =
       (function Quill_doc.Figure _ -> true | Text _ -> false)
       cell.region.outputs
   in
-  let id =
+  let id_attr =
     match cell.id with
-    | Some id when not has_figure -> strf " id=\"%s\"" (escape id)
+    | Some a when not has_figure -> strf " id=\"%s\"" (escape (id st a))
     | _ -> ""
   in
   let mark = List.assoc_opt n st.marks in
@@ -1005,7 +1252,7 @@ let cell_html st c (cell : Quill_doc.cell) =
       "<div class=\"cell\" data-cell=\"%d\"%s%s%s>\n\
        %s<div class=\"outputs\">%s%s%s</div>\n\
        %s</div>\n"
-      n id marked group code state controls (outputs st n cell) add
+      n id_attr marked group code state controls (outputs st n cell) add
   in
   st.cells <- html :: st.cells;
   C.string c html
@@ -1043,12 +1290,66 @@ let alert q =
           Some (cls, name, rest))
   | _ -> None
 
+let rec drop_space = function
+  | Inline.Break _ :: is -> drop_space is
+  | Inline.Text (s, m) :: is -> (
+      let n = String.length s in
+      let rec start i =
+        if i < n && (s.[i] = ' ' || s.[i] = '\t') then start (i + 1) else i
+      in
+      match start 0 with
+      | i when i = n -> drop_space is
+      | i -> Inline.Text (String.sub s i (n - i), m) :: is)
+  | is -> is
+
+(* [ends_sentence i] is [true] when the text of [i] ends with [.], [!] or
+   [?]. *)
+let ends_sentence i =
+  let lines = Inline.to_plain_text ~break_on_soft:false i in
+  let text =
+    String.trim (String.concat "\n" (List.map (String.concat "") lines))
+  in
+  text <> "" && String.contains ".!?" text.[String.length text - 1]
+
+(* [titled blocks] is the title of an alert whose [blocks] start with one, and
+   the blocks without it: strong emphasis that starts the first paragraph and is
+   its first sentence, ending with the sentence's mark or with the paragraph.
+   [**Never** run this.] has none. *)
+let titled blocks =
+  match drop_asides blocks with
+  | Block.Paragraph (p, meta) :: rest -> (
+      let inlines =
+        match Inline.normalize (Block.Paragraph.inline p) with
+        | Inline.Inlines (is, _) -> is
+        | i -> [ i ]
+      in
+      match inlines with
+      | Inline.Strong_emphasis (e, _) :: after -> (
+          let title = Inline.Emphasis.inline e in
+          match drop_space after with
+          | [] -> (Some title, rest)
+          | _ when not (ends_sentence title) -> (None, blocks)
+          | after ->
+              let p =
+                Block.Paragraph.make (Inline.Inlines (after, Meta.none))
+              in
+              (Some title, Block.Paragraph (p, meta) :: rest))
+      | _ -> (None, blocks))
+  | _ -> (None, blocks)
+
 let alert_html c (cls, name, blocks) =
-  C.string c
-    (strf
-       "<div class=\"alert %s\" role=\"note\">\n\
-        <p class=\"alert-title\">%s</p>\n"
-       cls name);
+  let title, blocks = titled blocks in
+  C.string c (strf "<div class=\"alert %s\" role=\"note\">\n" cls);
+  (match title with
+  | None -> C.string c (strf "<p class=\"alert-title\">%s</p>\n" name)
+  | Some title ->
+      C.string c
+        (strf
+           "<p class=\"alert-title\"><span class=\"kind\">%s</span> <span \
+            class=\"title\">"
+           name);
+      C.inline c title;
+      C.string c "</span></p>\n");
   List.iter (C.block c) blocks;
   C.string c "</div>\n"
 
@@ -1102,9 +1403,19 @@ let block st c = function
           true
       | None -> false)
   | Block.List (l, _) -> (
-      match (st.book, st.self) with
-      | Some b, Some e when e.path = b.index.path ->
+      match st.book with
+      | Some b when st.self.path = b.index.path ->
           contents_list st b c l;
+          true
+      | _ -> false)
+  | Block.Paragraph (p, meta) -> (
+      let key = Of_image (first_byte meta) in
+      match authored (C.get_defs c) p with
+      | Some (l, ld, image_meta, title)
+        when List.mem_assoc key st.outline.figures ->
+          let d, dmeta = dest_of ld image_meta in
+          let img = (located st Image d dmeta, plain (Inline.Link.text l)) in
+          C.string c (figure_html st key ~id:None ~caption:(Some title) [ img ]);
           true
       | _ -> false)
   | _ -> false
@@ -1118,9 +1429,10 @@ let rec flush_notes st c =
       let note (n, fn) =
         C.string c
           (strf
-             "<div class=\"note\" id=\"fn.%d\" role=\"doc-footnote\"><span \
+             "<div class=\"note\" id=\"%s\" role=\"doc-footnote\"><span \
               class=\"note-n\">%d</span>"
-             n n);
+             (escape (note_id st n))
+             n);
         C.block c (Block.Footnote.block fn);
         C.string c "</div>\n"
       in
@@ -1138,18 +1450,21 @@ let page_of b t =
         (strf "Quill_html.render: %s is not a page of the book"
            (Quill_doc.file t))
 
-let neighbours st meta =
-  let nav (e : entry) =
-    let dest =
-      { kind = Link; path = relative ~from:st.path e.path; fragment = None }
-    in
-    { href = href st dest ~report:(report st meta); title = e.title }
+(* [page_href st meta e] is the URL of the book's page [e] from the page [st]
+   renders, an error of [link] reported at [meta]. *)
+let page_href st meta (e : entry) =
+  let dest =
+    { kind = Link; path = relative ~from:st.path e.path; fragment = None }
   in
-  match (st.book, st.self) with
-  | Some b, Some self ->
+  href st dest ~report:(report st meta)
+
+let neighbours st meta =
+  match (st.book, st.article) with
+  | Some b, None ->
+      let nav (e : entry) = { href = page_href st meta e; title = e.title } in
       let rec find previous = function
         | [] -> (None, None)
-        | (e : entry) :: rest when e.path = self.path -> (
+        | (e : entry) :: rest when e.path = st.self.path -> (
             match rest with
             | next :: _ -> (previous, Some next)
             | [] -> (previous, None))
@@ -1159,9 +1474,9 @@ let neighbours st meta =
       (Option.map nav previous, Option.map nav next)
   | _ -> (None, None)
 
-(* [header_html ~number ~anchor ~title ~lede] is a page's header: its chapter's
-   number, its title and its lede. *)
-let header_html ~number ~anchor ~title ~lede =
+(* [header_html ?level ~number ~anchor ~title ~lede] is a page's header: its
+   chapter's number, its title, a heading of [level], and its lede. *)
+let header_html ?(level = 1) ~number ~anchor ~title ~lede () =
   let eyebrow =
     Option.fold ~none:""
       ~some:(fun n -> strf "<p class=\"eyebrow\">Chapter %s</p>\n" (escape n))
@@ -1170,17 +1485,93 @@ let header_html ~number ~anchor ~title ~lede =
   let lede =
     Option.fold ~none:"" ~some:(strf "<p class=\"lede\">%s</p>\n") lede
   in
-  strf "<header>\n%s<h1 id=\"%s\">%s</h1>\n%s</header>\n" eyebrow
-    (escape anchor) (escape title) lede
+  strf "<header>\n%s<h%d id=\"%s\">%s</h%d>\n%s</header>\n" eyebrow level
+    (escape anchor) (escape title) level lede
+
+let rec split_while p = function
+  | x :: rest when p x ->
+      let taken, rest = split_while p rest in
+      (x :: taken, rest)
+  | l -> ([], l)
+
+(* [outline_html ~id contents] is a page's outline: each [##] heading a link to
+   [id] of its anchor, holding the [###] headings that follow it. *)
+let outline_html ~id contents =
+  let link (h : heading) =
+    strf "<a href=\"%s\">%s</a>" (escape (fragment_href (id h.anchor))) h.html
+  in
+  let leaf h = strf "<li>%s</li>\n" (link h) in
+  let rec items = function
+    | [] -> []
+    | (h : heading) :: rest when h.level = 2 ->
+        let subs, rest = split_while (fun (h : heading) -> h.level = 3) rest in
+        let subs =
+          if subs = [] then ""
+          else strf "\n<ol>\n%s</ol>" (String.concat "" (List.map leaf subs))
+        in
+        strf "<li>%s%s</li>\n" (link h) subs :: items rest
+    | h :: rest -> leaf h :: items rest
+  in
+  if contents = [] then ""
+  else strf "\n<ol>\n%s</ol>" (String.concat "" (items contents))
+
+(* [toc_items b ~href ~current ~outline] is the items of [b]'s contents: the
+   index first with [~index:true], then each page [e], a link to [href e]
+   holding [outline e], under the titles of the parts. The page [current], if
+   any, is marked. *)
+let toc_items ~index (b : book) ~href ~current ~outline =
+  let page (e : entry) =
+    let here = current = Some e.path in
+    let number =
+      Option.fold ~none:""
+        ~some:(fun n -> number_span (string_of_int n))
+        e.chapter
+    in
+    strf "<li><a href=\"%s\"%s>%s%s</a>%s</li>\n"
+      (escape (href e))
+      (if here then " aria-current=\"page\"" else "")
+      number (escape e.title) (outline e)
+  in
+  let item = function
+    | Part title -> strf "<li class=\"part\">%s</li>\n" (escape title)
+    | Page e -> page e
+  in
+  let items = List.map item b.toc in
+  String.concat "" (if index then page b.index :: items else items)
+
+let toc_html b ~href ~current ~outline =
+  strf "<ol>\n%s</ol>\n" (toc_items ~index:true b ~href ~current ~outline)
+
+let state ?book ?article ?(marks = []) ?(inputs = []) ?(times = [])
+    ?(errors = []) ?(actions = false) ~link ~self t =
+  {
+    link;
+    doc = t;
+    path = normalize (Quill_doc.file t);
+    book;
+    self;
+    article;
+    outline = self.outline;
+    marks;
+    inputs;
+    times;
+    spans = errors;
+    actions;
+    cell = 0;
+    cells = [];
+    prose = [];
+    notes = [];
+    pending = [];
+    contents = [];
+    errors = [];
+  }
 
 (* The lede and the body are rendered in one pass over [t], so that they number
    footnotes and cells as one page. *)
 let render_page st t (h : head) =
   let parts = ref (None, "") in
   let texts = Array.of_list (Quill_doc.prose t) in
-  let number =
-    Option.bind st.self (fun e -> Option.map string_of_int e.chapter)
-  in
+  let number = Option.map string_of_int st.self.chapter in
   let doc c _ =
     let b = C.buffer c in
     let take () =
@@ -1201,7 +1592,7 @@ let render_page st t (h : head) =
     if st.actions then begin
       let notes = take () in
       C.string c
-        (header_html ~number ~anchor:(anchor h.heading) ~title:h.title ~lede);
+        (header_html ~number ~anchor:(anchor h.heading) ~title:h.title ~lede ());
       C.string c notes
     end;
     let body = Buffer.create 4096 in
@@ -1247,6 +1638,22 @@ let render_page st t (h : head) =
     else body
   in
   let previous, next = neighbours st h.title_meta in
+  let contents = List.rev st.contents in
+  (* The current chapter holds its outline. The index's headings are its parts,
+     which the contents show already. *)
+  let toc =
+    match (st.book, st.article) with
+    | Some b, None ->
+        let outline (e : entry) =
+          if e.path <> st.path || e.path = b.index.path then ""
+          else outline_html ~id:(id st) contents
+        in
+        Some
+          (toc_html b
+             ~href:(page_href st h.title_meta)
+             ~current:(Some st.path) ~outline)
+    | _ -> None
+  in
   let description =
     match h.lede with
     | Some p -> plain (Block.Paragraph.inline p)
@@ -1261,45 +1668,121 @@ let render_page st t (h : head) =
     body;
     cells = List.rev st.cells;
     prose = List.rev st.prose;
-    contents = List.rev st.contents;
+    contents;
+    toc;
     previous;
     next;
   }
 
-let render ?book ?(marks = []) ?(inputs = []) ?(times = []) ?(errors = [])
-    ?(actions = false) ~link t =
+(* [page_errors st t page] is [page], or the errors met rendering it. *)
+let page_errors st t page =
+  match in_file_order (math_errors t @ List.rev st.errors) with
+  | [] -> Ok page
+  | es -> Error es
+
+let render ?book ?marks ?inputs ?times ?errors ?actions ~link t =
   let self = Option.map (fun b -> page_of b t) book in
-  let math = math_errors t in
   match head t with
-  | Error e -> Error (in_file_order (e :: math))
-  | Ok h -> (
-      let outline = match self with Some e -> e.outline | None -> outline t in
+  | Error e -> Error (in_file_order (e :: math_errors t))
+  | Ok h ->
+      let path = normalize (Quill_doc.file t) in
+      let self =
+        match self with Some e -> e | None -> entry Alone ~path t h
+      in
       let st =
-        {
-          link;
-          doc = t;
-          path = normalize (Quill_doc.file t);
-          book;
-          self;
-          outline;
-          marks;
-          inputs;
-          times;
-          spans = errors;
-          actions;
-          cell = 0;
-          cells = [];
-          prose = [];
-          notes = [];
-          pending = [];
-          contents = [];
-          errors = [];
-        }
+        state ?book ?marks ?inputs ?times ?errors ?actions ~link ~self t
       in
       let page = render_page st t h in
-      match in_file_order (math @ List.rev st.errors) with
-      | [] -> Ok page
-      | es -> Error es)
+      page_errors st t page
+
+(* [unique ~taken anchors] is [anchors], each repeat of an anchor or of one of
+   [taken] given the next free suffix [-n]. *)
+let unique ~taken anchors =
+  let used = ref taken in
+  let free a =
+    let rec next n =
+      let c = strf "%s-%d" a n in
+      if List.mem c !used then next (n + 1) else c
+    in
+    let a = if List.mem a !used then next 1 else a in
+    used := a :: !used;
+    a
+  in
+  List.map free anchors
+
+let render_book ~link b =
+  let ids =
+    unique ~taken:[ b.index.title_anchor ]
+      (List.map (fun e -> e.title_anchor) b.chapters)
+  in
+  let articles =
+    (b.index.path, b.index.title_anchor)
+    :: List.map2 (fun (e : entry) a -> (e.path, a)) b.chapters ids
+  in
+  let chapter (e : entry) =
+    let article =
+      { id = List.assoc e.path articles; articles; index_file = b.index.path }
+    in
+    match head e.doc with
+    | Error err -> Error [ err ]
+    | Ok h -> (
+        let st = state ~book:b ~article ~link ~self:e e.doc in
+        let page = render_page st e.doc h in
+        match page_errors st e.doc page with
+        | Error es -> Error es
+        | Ok p ->
+            let header =
+              header_html ~level:2 ~number:p.number ~anchor:(id st p.anchor)
+                ~title:p.title ~lede:p.lede ()
+            in
+            let sections =
+              List.filter (fun (h : heading) -> h.level = 2) p.contents
+            in
+            Ok
+              ( strf "<article id=\"%s\">\n%s%s</article>\n" (escape article.id)
+                  header p.body,
+                (p.cells, (e.path, outline_html ~id:(id st) sections)) ))
+  in
+  let index = render ~book:b ~link b.index.doc in
+  let chapters = List.map chapter b.chapters in
+  let errors =
+    List.concat_map
+      (function Error es -> es | Ok _ -> [])
+      (Result.map (fun _ -> ()) index :: List.map (Result.map ignore) chapters)
+  in
+  match (index, errors) with
+  | Ok index, [] ->
+      let parts = List.filter_map Result.to_option chapters in
+      let outlines = List.map (fun (_, (_, o)) -> o) parts in
+      let outline (e : entry) =
+        Option.value ~default:"" (List.assoc_opt e.path outlines)
+      in
+      let href (e : entry) =
+        match List.assoc_opt e.path articles with
+        | Some a -> fragment_href a
+        | None -> fragment_href e.title_anchor
+      in
+      (* The screen shows the contents beside or after the page; a printed book
+         lists its parts and chapters on its first page. *)
+      let printed =
+        strf
+          "<nav class=\"chapters\" aria-label=\"Chapters\">\n\
+           <ol>\n\
+           %s</ol>\n\
+           </nav>\n"
+          (toc_items ~index:false b ~href ~current:None ~outline:(fun _ -> ""))
+      in
+      Ok
+        {
+          index with
+          body = printed ^ String.concat "" (List.map fst parts);
+          cells = List.concat_map (fun (_, (cells, _)) -> cells) parts;
+          contents = [];
+          toc = Some (toc_html b ~href ~current:None ~outline);
+          previous = None;
+          next = None;
+        }
+  | _ -> Error errors
 
 (* Documents *)
 
@@ -1373,7 +1856,7 @@ let nav_html rel label = function
          class=\"eyebrow\">%s</span>%s</a>\n"
         rel rel (escape n.href) label (escape n.title)
 
-let document ?lang ?script ~assets ~source (p : page) =
+let document ?lang ?script ?one_page ?download ~assets ~source (p : page) =
   let style =
     match assets with
     | Embedded -> strf "<style>\n%s</style>" (stylesheet data_uri)
@@ -1388,6 +1871,7 @@ let document ?lang ?script ~assets ~source (p : page) =
     if p.prose <> [] then ""
     else
       header_html ~number:p.number ~anchor:p.anchor ~title:p.title ~lede:p.lede
+        ()
   in
   let html =
     Option.fold ~none:"<html>"
@@ -1402,26 +1886,61 @@ let document ?lang ?script ~assets ~source (p : page) =
           (nav_html "prev" "Previous" previous)
           (nav_html "next" "Next" next)
   in
+  let download =
+    Option.fold ~none:""
+      ~some:(fun name -> strf " download=\"%s\"" (escape name))
+      download
+  in
+  let footer =
+    strf "<footer><a href=\"%s\"%s>Source</a></footer>\n" (escape source)
+      download
+  in
+  let main = [ header; p.body; pager; footer; "</main>\n" ] in
+  (* A book's page holds its contents after the column, which the stylesheet
+     sets beside it on a wide screen. *)
+  let body =
+    match p.toc with
+    | None -> "<main class=\"quill\">\n" :: main
+    | Some toc ->
+        let one_page =
+          Option.fold ~none:""
+            ~some:(fun url ->
+              strf
+                "<p class=\"one-page\"><a href=\"%s\">The book on one \
+                 page</a></p>\n"
+                (escape url))
+            one_page
+        in
+        [
+          "<div class=\"book\">\n<main class=\"quill\">\n";
+          "<p class=\"to-contents\"><a href=\"#contents\">Contents</a></p>\n";
+        ]
+        @ main
+        @ [
+            "<nav class=\"contents\" id=\"contents\" aria-label=\"Contents\">\n";
+            "<h2 class=\"contents-title\">Contents</h2>\n";
+            toc;
+            one_page;
+            "</nav>\n</div>\n";
+          ]
+  in
   String.concat ""
-    [
-      "<!doctype html>\n";
-      html;
-      "\n<head>\n<meta charset=\"utf-8\">\n";
-      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n";
-      strf "<meta http-equiv=\"Content-Security-Policy\" content=\"%s\">\n"
-        (if Option.is_some script then script_csp else csp);
-      "<meta name=\"color-scheme\" content=\"light dark\">\n";
-      strf "<title>%s</title>\n" (escape p.title);
-      strf "<meta name=\"description\" content=\"%s\">\n" (escape p.description);
-      style;
-      Option.fold ~none:""
-        ~some:(fun url ->
-          strf "\n<script src=\"%s\" defer></script>" (escape url))
-        script;
-      "\n</head>\n<body>\n<main class=\"quill\">\n";
-      header;
-      p.body;
-      pager;
-      strf "<footer><a href=\"%s\">Source</a></footer>\n" (escape source);
-      "</main>\n</body>\n</html>\n";
-    ]
+    ([
+       "<!doctype html>\n";
+       html;
+       "\n<head>\n<meta charset=\"utf-8\">\n";
+       "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n";
+       strf "<meta http-equiv=\"Content-Security-Policy\" content=\"%s\">\n"
+         (if Option.is_some script then script_csp else csp);
+       "<meta name=\"color-scheme\" content=\"light dark\">\n";
+       strf "<title>%s</title>\n" (escape p.title);
+       strf "<meta name=\"description\" content=\"%s\">\n"
+         (escape p.description);
+       style;
+       Option.fold ~none:""
+         ~some:(fun url ->
+           strf "\n<script src=\"%s\" defer></script>" (escape url))
+         script;
+       "\n</head>\n<body>\n";
+     ]
+    @ body @ [ "</body>\n</html>\n" ])

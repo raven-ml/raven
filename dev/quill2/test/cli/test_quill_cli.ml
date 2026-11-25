@@ -325,4 +325,203 @@ let channels =
       equal (list int) [] (leaked (opened path)))
 
 let descriptors = group "descriptors" [ probe_sees; channels ]
-let () = exit (run "quill_cli" [ declaration; metas; locks; descriptors ])
+(* Export *)
+
+let rec mkdir_p dir =
+  if not (Sys.file_exists dir) then begin
+    mkdir_p (Filename.dirname dir);
+    Sys.mkdir dir 0o755
+  end
+
+(* [tree files] is a new directory holding [files], each a path and its
+   bytes. *)
+let tree files =
+  let dir = temp_dir () in
+  List.iter
+    (fun (path, bytes) ->
+      let path = Filename.concat dir path in
+      mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun oc -> output_string oc bytes))
+    files;
+  dir
+
+let read_file path = In_channel.with_open_bin path In_channel.input_all
+
+let site_error =
+  require_error ~pp:(fun ppf n -> Format.fprintf ppf "%d pages" n)
+
+let page_error = require_error ~pp:Format.pp_print_string
+
+let index chapters =
+  "# B\n\n"
+  ^ String.concat ""
+      (List.mapi
+         (fun i c -> Printf.sprintf "%d. [C%d](%s)\n" (i + 1) i c)
+         chapters)
+
+let climbs =
+  test "refuses a file a book's page reaches above the book's directory"
+  @@ fun () ->
+  let dir =
+    tree
+      [
+        ("book/index.md", index [ "one.md" ]);
+        ("book/one.md", "# One\n\n[data](../book/data.csv)\n");
+        ("book/data.csv", "1\n");
+      ]
+  in
+  let out = Filename.concat dir "site/inner" in
+  let e =
+    site_error
+      (Quill_cli.export_site ~dir:out (Filename.concat dir "book/index.md"))
+  in
+  contains ~sub:"../book/data.csv leads outside the book's directory" e;
+  equal bool false (Sys.file_exists (Filename.concat dir "site"))
+
+let climbs_back =
+  test "copies a file a page reaches through .. inside the book" @@ fun () ->
+  let dir =
+    tree
+      [
+        ("book/index.md", index [ "bk/one.md" ]);
+        ("book/bk/one.md", "# One\n\n[data](../bk/data.csv)\n");
+        ("book/bk/data.csv", "1\n");
+      ]
+  in
+  let out = Filename.concat dir "site" in
+  let n =
+    require_ok ~pp:Format.pp_print_string
+      (Quill_cli.export_site ~dir:out (Filename.concat dir "book/index.md"))
+  in
+  equal int 3 n;
+  equal string "1\n" (read_file (Filename.concat out "bk/data.csv"));
+  contains ~sub:"href=\"../bk/data.csv\""
+    (read_file (Filename.concat out "bk/one.html"));
+  contains ~sub:"href=\"bk/data.csv\""
+    (read_file (Filename.concat out "book.html"));
+  let index = read_file (Filename.concat out "index.html") in
+  contains ~sub:"href=\"_quill/quill.css\"" index;
+  contains ~sub:"href=\"book.html\"" index
+
+let collides =
+  cases "refuses a linked file at the path of a page" ~id:fst
+    [
+      ("a chapter's page", ("two.html", "two.html"));
+      ("the index's page", ("index.html", "index.html"));
+      ("the book's one page", ("book.html", "book.html"));
+    ]
+    (fun (_, (link, page)) ->
+      let dir =
+        tree
+          [
+            ("book/index.md", index [ "one.md"; "two.md" ]);
+            ("book/one.md", Printf.sprintf "# One\n\n[x](%s)\n" link);
+            ("book/two.md", "# Two\n");
+            ("book/" ^ link, "<p>mine</p>\n");
+          ]
+      in
+      let out = Filename.concat dir "site" in
+      let e =
+        site_error
+          (Quill_cli.export_site ~dir:out (Filename.concat dir "book/index.md"))
+      in
+      contains ~sub:page e;
+      equal bool false (Sys.file_exists out))
+
+let missing =
+  cases "names the file a page refers to and cannot read" ~id:fst
+    [
+      ("a missing file", ("[x](gone.csv)", "gone.csv does not exist"));
+      ( "a file outside",
+        ("[x](../out.csv)", "../out.csv leads outside the notebook's directory")
+      );
+      ("a directory", ("[x](sub)", "sub is not a regular file"));
+      ( "a figure not written",
+        ( "```ocaml {.run}\nx\n```\n\n![x](nb.figures/" ^ String.make 32 'a'
+          ^ ".svg)",
+          "nb.figures/" ^ String.make 32 'a'
+          ^ ".svg does not exist; quill run writes the notebook's figures" ) );
+    ]
+    (fun (_, (md, message)) ->
+      (* Stamped, so that only the file is wrong. *)
+      let doc = parse ("# N\n\n" ^ md ^ "\n") in
+      let regions =
+        List.map (fun (c : Quill_doc.cell) -> c.region) (Quill_doc.cells doc)
+      in
+      let md = Quill_doc.to_string (Quill_doc.with_regions doc regions) in
+      let dir = tree [ ("out.csv", "1\n"); ("nb/nb.md", md) ] in
+      Sys.mkdir (Filename.concat dir "nb/sub") 0o755;
+      let e =
+        page_error (Quill_cli.export_page (Filename.concat dir "nb/nb.md"))
+      in
+      contains ~sub:message e)
+
+let book_is_chosen =
+  test "reports an index's own errors when asked for a site" @@ fun () ->
+  let dir = tree [ ("book/index.md", "# B\n\n1. [A](a.md)\n2. text\n") ] in
+  let e =
+    site_error
+      (Quill_cli.export_site
+         ~dir:(Filename.concat dir "site")
+         (Filename.concat dir "book/index.md"))
+  in
+  contains ~sub:"an item of an index is one link to a chapter's .md file" e
+
+(* [png w] is the start of a PNG [w] pixels wide and 1 high. *)
+let png w =
+  let b = Bytes.create 8 in
+  Bytes.set_int32_be b 0 w;
+  Bytes.set_int32_be b 4 1l;
+  "\x89PNG\r\n\x1a\n\000\000\000\013IHDR" ^ Bytes.to_string b
+  ^ "\008\006\000\000\000"
+
+let svg width =
+  Printf.sprintf "<?xml version=\"1.0\"?>\n<svg %s viewBox=\"0 0 9 9\"/>" width
+
+let widths =
+  cases "reads an image's natural width in CSS pixels"
+    ~id:(fun (path, bytes, _) ->
+      path ^ " "
+      ^ String.escaped (String.sub bytes 0 (min 60 (String.length bytes))))
+    [
+      ("a.png", png 640l, Some 640.);
+      ("a.png", png 1l, Some 1.);
+      ("a.png", png 16384l, Some 16384.);
+      ("a.png", png 16385l, None);
+      ("a.png", png 0l, None);
+      ("a.png", png Int32.max_int, None);
+      ("a.png", png Int32.min_int, None);
+      ("a.png", png (-1l), None);
+      ("a.png", String.sub (png 640l) 0 20, None);
+      ("a.png", "", None);
+      ("a.svg", svg "width=\"360\"", Some 360.);
+      ("a.svg", svg "width='360px'", Some 360.);
+      ("a.svg", svg "width=\" 360pt \"", Some 480.);
+      ("a.svg", svg "width=\"6pc\"", Some 96.);
+      ("a.svg", svg "width=\"1in\"", Some 96.);
+      ("a.svg", svg "width=\"2.54cm\"", Some 96.);
+      ("a.svg", svg "width=\"25.4mm\"", Some 96.);
+      ("a.svg", svg "width=\"50%\"", None);
+      ("a.svg", svg "width=\"20em\"", None);
+      ("a.svg", svg "stroke-width=\"3\"", None);
+      ("a.svg", svg "", None);
+      ("a.svg", svg "width=\"0\"", None);
+      ("a.svg", svg "width=\"-5\"", None);
+      ("a.svg", svg "width=\"1e9\"", None);
+      ("a.svg", svg "width=\"nan\"", None);
+      ("a.svg", svg "width=360", None);
+      ("a.svg", "<svg width=\"360\"", None);
+      ("a.svg", "\000\255 garbage <", None);
+      ("a.png", svg "width=\"360\"", None);
+      ("a.svg", png 640l, None);
+      ("a.gif", "GIF89a\001\000\001\000", None);
+    ]
+    (fun (path, bytes, expected) ->
+      equal (option (float 1e-9)) expected (Quill_cli.natural_width path bytes))
+
+let export =
+  group "export"
+    [ widths; climbs; climbs_back; collides; missing; book_is_chosen ]
+
+let () =
+  exit (run "quill_cli" [ declaration; metas; locks; descriptors; export ])

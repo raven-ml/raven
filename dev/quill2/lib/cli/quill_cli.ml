@@ -9,6 +9,7 @@ let exit_ok = 0
 let exit_failed = 1
 let exit_malformed = 2
 let exit_interrupted = 130
+let strf = Printf.sprintf
 
 (* [print_report s] prints [s] on its own lines. *)
 let print_report s =
@@ -172,9 +173,54 @@ let open_cmd =
   let file = Arg.(required & pos 0 (some file) None & info [] ~docv:"FILE") in
   Cmd.v (Cmd.info "open" ~doc ~man) Term.(const open_file $ runner_arg $ file)
 
+let err_site = "is a book's index: name the site's directory with -o DIR"
+
+let html_file output file =
+  let* doc = Notebook.read file in
+  match output with
+  | Some dir ->
+      let* pages = Export.site ~dir doc in
+      Printf.printf "quill: wrote %s: %d pages\n%!" dir pages;
+      exit_ok
+  | None when Quill_html.is_index doc ->
+      report (Failed (strf "%s %s" file err_site))
+  | None ->
+      let* path = Export.page doc in
+      Printf.printf "quill: wrote %s\n%!" path;
+      exit_ok
+
+let html_cmd =
+  let doc = "Write a notebook's page, or a book's site" in
+  let man =
+    [
+      `S Manpage.s_description;
+      `P
+        "Of a notebook $(i,NAME).md, writes $(i,NAME).html beside it: one file \
+         that reads complete with no network, its Source link holding the \
+         notebook. Of a book's index, writes a site into the directory $(b,-o) \
+         names: a page per chapter beside a copy of its notebook, the files \
+         they show and link to, quill's stylesheet and fonts under _quill/, \
+         and book.html, the whole book on one page.";
+      `P
+        "Runs no cell. Refuses a notebook whose cells or outputs changed since \
+         its last run, a figure whose bytes do not match its name, and a link \
+         to a file that is missing or lies outside the notebook's directory.";
+    ]
+  in
+  let file = Arg.(required & pos 0 (some file) None & info [] ~docv:"FILE") in
+  let output =
+    let doc =
+      "Read $(i,FILE) as a book's index, and write the book's site into the \
+       directory $(docv)."
+    in
+    Arg.(
+      value & opt (some string) None & info [ "o"; "output" ] ~docv:"DIR" ~doc)
+  in
+  Cmd.v (Cmd.info "html" ~doc ~man) Term.(const html_file $ output $ file)
+
 let cmd =
   let doc = "Notebooks that are pages" in
-  Cmd.group (Cmd.info "quill" ~doc) [ run_cmd; check_cmd; open_cmd ]
+  Cmd.group (Cmd.info "quill" ~doc) [ run_cmd; check_cmd; html_cmd; open_cmd ]
 
 (* Terminated or hung up, quill stops as when interrupted: the run unwinds,
    which kills the runner, and writes nothing. *)
@@ -205,13 +251,21 @@ type limits = Live.limits = {
   idle : float;
 }
 
+let error_text = function
+  | Notebook.Failed e -> e
+  | Malformed es ->
+      String.concat "\n" (List.map (Format.asprintf "%a" Quill_doc.pp_error) es)
+
 let open_live ?limits ~runner file =
   Live.start ?limits ~runner:(fun _ -> Ok runner) file
-  |> Result.map_error (function
-    | Notebook.Failed e -> e
-    | Malformed es ->
-        String.concat "\n"
-          (List.map (Format.asprintf "%a" Quill_doc.pp_error) es))
+  |> Result.map_error error_text
+
+let export_page file =
+  Result.bind (Notebook.read file) Export.page |> Result.map_error error_text
+
+let export_site ~dir file =
+  Result.bind (Notebook.read file) (Export.site ~dir)
+  |> Result.map_error error_text
 
 let live_url = Live.url
 let settle = Live.settle
@@ -221,5 +275,6 @@ let await_connections = Live.await_connections
 let before_cell = Session.before_cell
 let after_cell = Session.after_cell
 let writing = Notebook.writing
+let natural_width = Web.natural_width
 let is_ppx name = Option.map Meta.is_ppx (Meta.find name)
 let locks = Cache.locks

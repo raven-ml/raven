@@ -83,12 +83,14 @@ let browser =
 
 type page = { b : browser; live : Quill_cli.live; file : string }
 
-let call p meth params =
-  Devtools.call ~session:p.b.session p.b.chrome meth params
+let call_in b meth params =
+  Devtools.call ~session:b.session b.chrome meth params
 
-let eval p expr =
+let call p = call_in p.b
+
+let eval_in b expr =
   let r =
-    call p "Runtime.evaluate"
+    call_in b "Runtime.evaluate"
       [
         ("expression", J.string expr);
         ("returnByValue", J.bool true);
@@ -99,6 +101,8 @@ let eval p expr =
   | Jsont.Null _ -> ()
   | e -> failf "%s raised %s" expr (Devtools.show e));
   Devtools.member "value" (Devtools.member "result" r)
+
+let eval p = eval_in p.b
 
 let text p expr =
   match eval p expr with
@@ -222,12 +226,13 @@ let keys =
     ("Tab", ("Tab", 9, ""));
     ("ArrowDown", ("ArrowDown", 40, ""));
     ("ArrowUp", ("ArrowUp", 38, ""));
+    ("ArrowRight", ("ArrowRight", 39, ""));
     ("Backspace", ("Backspace", 8, ""));
   ]
 
 (* [press ?shift ?ctrl p key] presses and releases [key], a name of [keys] or a
    character. A key with Ctrl types nothing. *)
-let press ?(shift = false) ?(ctrl = false) p key =
+let press_in ?(shift = false) ?(ctrl = false) b key =
   let code, keycode, text =
     match List.assoc_opt key keys with
     | Some k -> k
@@ -244,7 +249,7 @@ let press ?(shift = false) ?(ctrl = false) p key =
   let modifiers = (if ctrl then 2 else 0) + if shift then 8 else 0 in
   let event kind extra =
     ignore
-      (call p "Input.dispatchKeyEvent"
+      (call_in b "Input.dispatchKeyEvent"
          ([
             ("type", J.string kind);
             ("key", J.string key);
@@ -257,6 +262,8 @@ let press ?(shift = false) ?(ctrl = false) p key =
   if text = "" then event "rawKeyDown" []
   else event "keyDown" [ ("text", J.string text) ];
   event "keyUp" []
+
+let press ?shift ?ctrl p key = press_in ?shift ?ctrl p.b key
 
 (* [type_text p s] types [s] a key at a time, a newline by Enter. *)
 let type_text p s =
@@ -1227,6 +1234,207 @@ let rail_cases =
       in
       with_page source f)
 
+(* A static page *)
+
+(* A cell that shows an image 640 px wide, whose floor is 480 px. *)
+let band =
+  {|let band = {svg|<svg xmlns="http://www.w3.org/2000/svg" width="640" height="80"><rect width="640" height="80" fill="#888"/></svg>|svg}
+let show ppf () =
+  Format.pp_open_stag ppf
+    (Format.String_tag ("quill.display\nimage/svg+xml\n\n" ^ band));
+  Format.pp_print_string ppf "a band";
+  Format.pp_close_stag ppf ()
+let () = Format.printf "%a@." show ()|}
+
+let wide =
+  "# Wide\n\nA figure alone, then one with a caption.\n\n" ^ cell band
+  ^ "\n\
+     ```ocaml {.run #band caption=\"A band.\"}\n\
+     let () = Format.printf \"%a@.\" show ()\n\
+     ```\n"
+
+(* [static source] is the file of the static page of the notebook [source], once
+   [quill run] has stored its outputs. *)
+let static source =
+  let file = Filename.concat (temp_dir ()) "nb.md" in
+  write file source;
+  let pid =
+    Unix.create_process runner
+      [| runner; "run"; "--runner"; runner; file |]
+      Unix.stdin Unix.stdout Unix.stderr
+  in
+  (match Unix.waitpid [] pid with
+  | _, WEXITED 0 -> ()
+  | _ -> failf "quill run of %S failed" source);
+  match Quill_cli.export_page file with
+  | Ok page -> page
+  | Error e -> failf "%s does not export: %s" file e
+
+let viewport b ~width ~mobile =
+  ignore
+    (call_in b "Emulation.setDeviceMetricsOverride"
+       [
+         ("width", J.number (Float.of_int width));
+         ("height", J.number 800.);
+         ("deviceScaleFactor", J.number 1.);
+         ("mobile", J.bool mobile);
+       ])
+
+(* [settled b expr] waits for [expr] to be [true] on [b]'s page. *)
+let settled b expr =
+  let deadline = Unix.gettimeofday () +. show_wait in
+  let rec go () =
+    match eval_in b ("Boolean(" ^ expr ^ ")") with
+    | Jsont.Bool (true, _) -> ()
+    | _ when Unix.gettimeofday () > deadline -> failf "never %s" expr
+    | _ ->
+        Unix.sleepf 0.02;
+        go ()
+  in
+  go ()
+
+let frames b =
+  match
+    eval_in b
+      "JSON.stringify([...document.querySelectorAll('main .frame')].map(f => \
+       [f.scrollWidth > f.clientWidth, \
+       getComputedStyle(f).getPropertyValue('--fade')]))"
+  with
+  | Jsont.String (s, _) -> s
+  | v -> failf "the frames are %s" (Devtools.show v)
+
+(* Two figures, 640 and 300 px wide: on a 320 px screen, whose column is 288 px,
+   the first's floor of 480 px is cut and the second's of 225 px fits. *)
+let cut_and_whole =
+  "# Two\n\nA cut figure, then a whole one.\n\n"
+  ^ cell
+      {|let band w = Printf.sprintf {svg|<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="80"><rect width="%d" height="80" fill="#888"/></svg>|svg} w w
+let show w ppf () =
+  Format.pp_open_stag ppf
+    (Format.String_tag ("quill.display\nimage/svg+xml\n\n" ^ band w));
+  Format.pp_print_string ppf "a band";
+  Format.pp_close_stag ppf ()
+let () = Format.printf "%a@." (show 640) ()|}
+  ^ "\n"
+  ^ cell {|let () = Format.printf "%a@." (show 300) ()|}
+
+(* [cues b] is, for each frame of the page, whether it shows that it is cut:
+   "scroll →" under it, with height. *)
+let cues b =
+  match
+    eval_in b
+      "JSON.stringify([...document.querySelectorAll('main .frame')].map(f => { \
+       const a = getComputedStyle(f, '::after'); return \
+       a.content.startsWith('\"scroll') && parseFloat(a.height) > 0 }))"
+  with
+  | Jsont.String (s, _) -> s
+  | v -> failf "the cues are %s" (Devtools.show v)
+
+(* A result of one line of 200 characters, wider than any column. *)
+let long_row =
+  "# Long\n\nA long result.\n\n"
+  ^ cell "let () = print_string (String.make 200 'x')"
+
+(* [open_static b ~width ~mobile page] shows the static [page] on a screen
+   [width] wide, and waits for its images. *)
+let open_static b ~width ~mobile page =
+  viewport b ~width ~mobile;
+  ignore (call_in b "Page.navigate" [ ("url", J.string ("file://" ^ page)) ]);
+  settled b
+    "document.readyState === 'complete' && document.querySelector('main') && \
+     [...document.images].every(i => i.complete)"
+
+let leave_static b =
+  viewport b ~width:1280 ~mobile:false;
+  ignore (call_in b "Page.navigate" [ ("url", J.string "about:blank") ])
+
+let focused b =
+  match eval_in b "document.activeElement.className" with
+  | Jsont.String (s, _) -> s
+  | v -> failf "the focus is on %s" (Devtools.show v)
+
+let page_width b =
+  match eval_in b "document.documentElement.scrollWidth" with
+  | Jsont.Number (w, _) -> int_of_float w
+  | v -> failf "the page's width is %s" (Devtools.show v)
+
+let static_page =
+  group "A static page"
+    [
+      test
+        "A wide figure scrolls in its frame, faded until its end, and the page \
+         keeps the screen's width" (fun () ->
+          let b = browser () in
+          let page = static wide in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:320 ~mobile:true page;
+          equal ~msg:"frames" int 2
+            (match
+               eval_in b "document.querySelectorAll('main .frame img').length"
+             with
+            | Jsont.Number (n, _) -> int_of_float n
+            | v -> failf "the frames are %s" (Devtools.show v));
+          equal ~msg:"the page's width at 320 px" int 320 (page_width b);
+          settled b
+            "[...document.querySelectorAll('main .frame')].every(f => \
+             getComputedStyle(f).getPropertyValue('--fade') === '0')";
+          equal ~msg:"each frame scrolls, faded" string
+            {|[[true,"0"],[true,"0"]]|} (frames b);
+          ignore
+            (eval_in b
+               "document.querySelectorAll('main .frame').forEach(f => \
+                f.scrollLeft = f.scrollWidth)");
+          settled b
+            "[...document.querySelectorAll('main .frame')].every(f => \
+             getComputedStyle(f).getPropertyValue('--fade') === '1')");
+      test "A cut frame shows it under its image, and a whole one shows nothing"
+        (fun () ->
+          let b = browser () in
+          let page = static cut_and_whole in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:320 ~mobile:true page;
+          equal ~msg:"cut, whole" string "[true,false]" (cues b);
+          viewport b ~width:1280 ~mobile:false;
+          settled b
+            "[...document.querySelectorAll('main .frame')].every(f => \
+             f.scrollWidth <= f.clientWidth)";
+          equal ~msg:"both whole at 1280 px" string "[false,false]" (cues b));
+      test "Tab reaches a one-line result, and the arrow keys scroll it"
+        (fun () ->
+          let b = browser () in
+          let page = static long_row in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          (* The code's box comes first, then the result's. *)
+          press_in b "Tab";
+          equal ~msg:"the first stop" string "code" (focused b);
+          press_in b "Tab";
+          equal ~msg:"the second stop" string "result" (focused b);
+          for _ = 1 to 3 do
+            press_in b "ArrowRight"
+          done;
+          settled b "document.activeElement.scrollLeft > 0");
+      test "Tab reaches a frame that scrolls, and the arrow keys scroll it"
+        (fun () ->
+          let b = browser () in
+          let page = static wide in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:320 ~mobile:true page;
+          (* The code's box, the cell's other output, then the frame. *)
+          let stops =
+            List.init 3 (fun _ ->
+                press_in b "Tab";
+                focused b)
+          in
+          equal ~msg:"the stops" (list string)
+            [ "code"; "result"; "frame" ]
+            stops;
+          for _ = 1 to 3 do
+            press_in b "ArrowRight"
+          done;
+          settled b "document.activeElement.scrollLeft > 0");
+    ]
+
 let () =
   exit
     (run "quill_page"
@@ -1245,4 +1453,5 @@ let () =
          composing;
          comments;
          rail_cases;
+         static_page;
        ])
