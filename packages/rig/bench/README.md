@@ -39,7 +39,11 @@ detached from amdgpu by an administrator, and root or VFIO access to it, as
 [../doc/06-gpus-without-a-driver.md](../doc/06-gpus-without-a-driver.md#preparing-the-machine)
 explains. On a machine whose GPU 0 is still attached, build `amd/pci` alone.
 The `amd` suite records its driver-less rows under the machine's key with
-`-pci` appended, as the head of `amd/bench_amd.ml` says.
+`-pci` appended, as the head of `amd/bench_amd.ml` says. Likewise, with GPU 0
+detached from NVIDIA's driver and the GSP's firmware found, in the
+directories `RIG_NV_PCI_FIRMWARE` names, rig's or `/lib/firmware`, the `nv`
+suite opens it over PCI and runs its driver-less rows alone, as the head of
+`nv/bench_nv.ml` says.
 
 [compare/README.md](compare/README.md) says how to run the comparison. The
 comment at the head of `remote/lan.sh` says what a two-machine run needs.

@@ -67,3 +67,10 @@ upload/nv/pinned-64K	alloc_words	exact	14
 upload/nv/pinned-64K	wall_time	batch=512	n=20	1.684e-05	1.676e-05 1.678e-05 1.679e-05 1.681e-05 1.681e-05 1.682e-05 1.682e-05 1.683e-05 1.683e-05 1.684e-05 1.684e-05 1.685e-05 1.685e-05 1.685e-05 1.685e-05 1.686e-05 1.686e-05 1.688e-05 1.690e-05 1.691e-05
 upload/nv/pinned-64K-16	alloc_words	exact	14
 upload/nv/pinned-64K-16	wall_time	batch=64	n=20	9.368e-05	9.362e-05 9.362e-05 9.364e-05 9.364e-05 9.365e-05 9.365e-05 9.366e-05 9.366e-05 9.366e-05 9.367e-05 9.368e-05 9.368e-05 9.368e-05 9.369e-05 9.369e-05 9.370e-05 9.372e-05 9.374e-05 9.375e-05 9.377e-05
+
+# machine: 83e4f30ba5340e6b-pci
+# host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
+# ocaml: 5.5.2 · 64-bit · release
+
+stop/running	wall_time	batch=1	n=11	3.524e+00	3.479e+00 3.488e+00 3.504e+00 3.504e+00 3.519e+00 3.524e+00 3.528e+00 3.536e+00 3.544e+00 3.548e+00 3.556e+00
+stop/waiting	wall_time	batch=1	n=11	2.884e+00	2.876e+00 2.880e+00 2.882e+00 2.884e+00 2.884e+00 2.884e+00 2.884e+00 2.888e+00 2.892e+00 2.896e+00 2.900e+00

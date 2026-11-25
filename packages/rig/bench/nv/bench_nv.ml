@@ -6,7 +6,14 @@
 (* GPU 0, opened through NVIDIA's kernel driver and rig. A row submits through
    Rig.submit and waits with Rig.Point.wait, as a program does. Memory rows call
    the driver. Each case opens its device in its own worker. Without an NVIDIA
-   GPU the suite has no rows. *)
+   GPU the suite has no rows.
+
+   With GPU 0 detached and the GSP's firmware found ({!Rig_nv_support.path}),
+   the suite opens it over PCI and runs its stop rows alone, holding the GPU's
+   function awake meanwhile ([awake]), which needs root. Driver-less is another
+   configuration of the machine, so its rows are recorded under a machine key of
+   their own, the host's with [-pci] appended, which the run sets
+   (THUMPER_MACHINE). *)
 
 module N = Rig_nv
 module B = Rig.Buffer
@@ -346,31 +353,31 @@ let image_rows =
     ]
 
 (* A device given up while its kernel runs, as a program gives up work that runs
-   too long: the device opens, launches [spin] over one block for 200 ms, then
-   loses the device and closes it, whose stop ends the kernel. The open is timed
-   too: each call needs a device whose kernel runs. A stop that waits for the
-   kernel takes the 200 ms instead, and its 20 calls stay within thumper's
-   deadline. *)
-let stop_rows =
-  let spin_ns = 200_000_000 in
-  let given_up () =
-    let t = dev () in
-    let image = get (Rig.Image.load t.d (Lazy.force cubin)) in
-    let fn = Option.get (Rig.Image.resolve image "spin") in
-    let flag = B.create t.d 8 in
-    B.fill flag '\000';
-    let params = Bytes.make 16 '\000' in
-    Bytes.set_int64_le params 8 (Int64.of_int spin_ns);
-    let one =
-      Sub.{ groups = (1, 1, 1); threads = (1, 1, 1); shared = 0; params }
-    in
-    let s =
-      Sub.make t.d [| Sub.launch ~refs:Sub.[| read 0 ~at:0 |] fn ~params:16 |]
-    in
-    ignore (Rig.submit s ~buffers:[| flag |] ~args:[| one |] : Rig.Point.t);
-    Rig.lose t.d "given up";
-    S.close t
+   too long: the device opens, launches [spin] over one block for [spin_ns],
+   then loses the device and closes it, whose stop ends the kernel. The open is
+   timed too: each call needs a device whose kernel runs. *)
+let given_up_running ~spin_ns () =
+  let t = dev () in
+  let image = get (Rig.Image.load t.d (Lazy.force cubin)) in
+  let fn = Option.get (Rig.Image.resolve image "spin") in
+  let flag = B.create t.d 8 in
+  B.fill flag '\000';
+  let params = Bytes.make 16 '\000' in
+  Bytes.set_int64_le params 8 (Int64.of_int spin_ns);
+  let one =
+    Sub.{ groups = (1, 1, 1); threads = (1, 1, 1); shared = 0; params }
   in
+  let s =
+    Sub.make t.d [| Sub.launch ~refs:Sub.[| read 0 ~at:0 |] fn ~params:16 |]
+  in
+  ignore (Rig.submit s ~buffers:[| flag |] ~args:[| one |] : Rig.Point.t);
+  Rig.lose t.d "given up";
+  S.close t
+
+(* Through NVIDIA's kernel driver the kernel of [running] spins 200 ms: a stop
+   that waits for the kernel takes the 200 ms instead, and its 20 calls stay
+   within thumper's deadline. *)
+let stop_rows =
   (* A device given up while a chain of grids runs, the work nx hands a GPU: the
      device opens, launches [grids] grids of [blocks] blocks that each spin
      [grid_ns], waits for the first, then loses the device and closes it. On an
@@ -404,19 +411,105 @@ let stop_rows =
     S.close t
   in
   Thumper.group "stop"
-    [ Thumper.bench "running" given_up; Thumper.bench "grids" given_up_grids ]
+    [
+      Thumper.bench "running" (given_up_running ~spin_ns:200_000_000);
+      Thumper.bench "grids" given_up_grids;
+    ]
+
+(* Over PCI the GSP's free of a channel group still on the runlist waits for the
+   group's work, so these rows time the stop that spares those waits, the open
+   included. [running] gives up a kernel that would spin [pci_spin_ns], past the
+   5 s after which the GSP's free ends it. Its stop finds the kernel running,
+   since the disable reaches the GSP by RPC well after the GPU schedules the
+   kernel, so a stop that does not reset the kernel waits for the GSP to end it:
+   on an RTX 5000 Ada about 4.1 s more than the 3.5 s of a call whose stop
+   resets it. [waiting] gives up a device whose queue waits on a word nobody
+   writes, as a program gives up a device whose work waits for an event that
+   never comes: the device opens, submits the wait, then loses the device and
+   closes it. A stop that left the waiting group on the runlist would wait for
+   the GSP's free of the group, which then takes 1 s. The rows measure time
+   alone. The open waits for the GSP by polling, and each iteration of a poll
+   allocates, 6 to 7 words while it waits for an answer. The number of
+   iterations follows the GPU's timing: over eight calls on an RTX 5000 Ada the
+   polls allocated 2.29 to 2.55 million words, the rest of the call 766 thousand
+   each time, a spread wider than the 5% an exact count may grow. *)
+let pci_spin_ns = 10_000_000_000
+
+let pci_stop_rows =
+  let given_up_waiting () =
+    let t = dev () in
+    let l = S.launches t.g in
+    let w = alloc t Pinned 8 in
+    H.set64 (host w) 0;
+    let wait = S.segment l (Abi.Method.acquire (Int (address w)) (Int 1)) in
+    let s = Sub.make t.d [| S.words wait |] in
+    ignore (Rig.submit s ~buffers:[||] ~args:[||] : Rig.Point.t);
+    Rig.lose t.d "given up";
+    S.close t;
+    S.free_launches l;
+    N.free t.g w
+  in
+  Thumper.group
+    ~metrics:[ Thumper.Metric.wall_time ]
+    "stop"
+    [
+      Thumper.bench "running" (given_up_running ~spin_ns:pci_spin_ns);
+      Thumper.bench "waiting" given_up_waiting;
+    ]
+
+(* Over PCI each call opens the GPU, which boots its GSP in about 3 s, so a run
+   holds only the stop's rows. A trial makes 15 calls, 11 of them samples: about
+   a minute for each row, and about 2 minutes for a [running] whose stop waits
+   for the GSP, which the deadline allows. *)
+let pci_config = Thumper.Config.(deadline 300. quick)
+
+(* [awake f] is [f ()] with GPU 0's function held awake: its runtime power
+   management off ([on] in its [power/control]), then set back as it was, even
+   when [f] raises. NVIDIA's udev rule sets [power/control] to [auto] whenever a
+   driver binds the function, vfio-pci's bind at the detach included, so over
+   PCI the function is under runtime power management unless a run holds it
+   awake. Between two calls vfio-pci suspends the function once the first closes
+   it, and an open that finds it suspended, or suspending, resumes it first: on
+   an RTX 5000 Ada that takes about 0.74 s of the open, and whether the suspend
+   lands before the next open depends on the machine's load. A write the system
+   refuses raises. *)
+let awake f =
+  let bus =
+    match Rig_nv_pci.buses () with
+    | Ok (bus :: _) -> bus
+    | Ok [] -> failwith "no NVIDIA GPU over PCI"
+    | Error why -> failwith why
+  in
+  let control = "/sys/bus/pci/devices/" ^ bus ^ "/power/control" in
+  let set v =
+    Out_channel.with_open_text control (fun oc ->
+        Out_channel.output_string oc v;
+        Out_channel.flush oc)
+  in
+  let old =
+    String.trim (In_channel.with_open_text control In_channel.input_all)
+  in
+  set "on";
+  Fun.protect ~finally:(fun () -> set old) f
 
 let () =
-  if Result.value (Rig_nv_nvidia.count ()) ~default:0 > 0 then
-    exit
-    @@ Thumper.run "rig_nv"
-         [
-           release_rows;
-           launch_rows;
-           upload_rows;
-           copy_rows;
-           alloc_rows;
-           map_host_rows;
-           image_rows;
-           stop_rows;
-         ]
+  match S.path () with
+  | Some S.Pci ->
+      Unix.putenv "THUMPER_MACHINE" (Thumper.Baseline.machine_key () ^ "-pci");
+      exit
+      @@ awake (fun () ->
+          Thumper.run ~config:pci_config "rig_nv" [ pci_stop_rows ])
+  | Some S.Kernel | None ->
+      if Result.value (Rig_nv_nvidia.count ()) ~default:0 > 0 then
+        exit
+        @@ Thumper.run "rig_nv"
+             [
+               release_rows;
+               launch_rows;
+               upload_rows;
+               copy_rows;
+               alloc_rows;
+               map_host_rows;
+               image_rows;
+               stop_rows;
+             ]
