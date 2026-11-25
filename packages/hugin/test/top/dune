@@ -1,0 +1,44 @@
+; hugin.top linked into a toplevel that has only the standard directives,
+; as the ocaml toplevel has. hugin_top_toplevel initializes the toplevel
+; before hugin.top initializes, as a toplevel that loads hugin.top has done,
+; and finds hugin's interfaces through the load path in the .cmt of
+; hugin_top_interfaces, compiled against hugin.
+
+(library
+ (name hugin_top_interfaces)
+ (modules hugin_top_interfaces)
+ (libraries hugin nx))
+
+(rule
+ (with-stdout-to
+  paths.ml
+  (progn
+   (echo "let cmo = {|%{cmo:hugin_top_interfaces}|}\n")
+   (echo "let root = {|%{workspace_root}|}\n"))))
+
+(library
+ (name hugin_top_toplevel)
+ (modules hugin_top_toplevel paths)
+ (libraries compiler-libs.toplevel))
+
+(test
+ (name test_top)
+ (package hugin)
+ (modules test_top)
+ (modes byte_complete)
+ (link_flags
+  (:standard -linkall))
+ (libraries
+  hugin_top_toplevel
+  compiler-libs.toplevel
+  hugin
+  hugin.top
+  nx
+  windtrap)
+ ; The toplevel reads the interfaces of its libraries through the load path
+ ; in the .cmt, from the build tree, which a sandbox holds only in part.
+ (deps
+  (sandbox none)
+  .hugin_top_interfaces.objs/byte/hugin_top_interfaces.cmt)
+ (action
+  (run %{dep:test_top.bc.exe})))

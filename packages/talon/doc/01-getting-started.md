@@ -56,7 +56,12 @@ table 5 rows × 4 columns
 ```
 
 `Column.of_tensor` makes a column of a 1-D nx tensor, sharing it; a `bool`
-tensor is packed into bits once. In quill, tables print the same way.
+tensor is packed into bits once.
+
+In a toplevel, `#require "talon.top"` installs `Talon.pp` as the printer of
+tables and `Talon.Query.pp` as that of queries, so an answer whose value is a
+table prints the same way. A Quill notebook that declares Talon with
+`#require "talon"` in its first cell links `talon.top`.
 
 ## Types and kinds
 

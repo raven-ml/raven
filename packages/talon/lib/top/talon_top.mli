@@ -6,9 +6,10 @@
 (** Tables in the toplevel.
 
     Linking [talon.top], or [#require "talon.top"] in a toplevel, installs
-    {!observe} and {!observe_column} with the directive [#install_observer]
-    where the toplevel has it, as a notebook's runner does. Elsewhere it does
-    nothing. *)
+    {!Talon.pp} and {!Talon.Query.pp} as the printers of tables and queries, so
+    that answers show a table's first and last rows and a query's plan. Where
+    the toplevel has the directive [#install_observer], as a notebook's runner
+    does, it also installs {!observe} and {!observe_column} with it. *)
 
 val observe : Talon.t -> int
 (** [observe t] is [0]. A table never changes: its columns are immutable and

@@ -3508,23 +3508,88 @@ let contains sub s =
   in
   loop 0
 
+(* Figures and the summaries pp's contract gives them. *)
+let summaries =
+  let dots () =
+    dot ~x:(num (f64 [| 1.; 2. |])) ~y:(num (f64 [| 1.; 2. |])) ()
+  in
+  let rects () = rect ~y:(num (f64 [| 1.; 2. |])) () in
+  let warned () =
+    dot
+      ~x:(num (f64 [| 1.; 2. |]))
+      ~y:(num (f64 [| 1.; 2. |]))
+      ~fill:(cat ~labels:[| "a" |] (i32 [| 0; 3 |]))
+      ()
+  in
+  [
+    ("a title", "Loss", fun () -> title "Loss" (other ()));
+    ( "the outermost of nested titles",
+      "Outer",
+      fun () -> title "Outer" (title "Inner" (other ())) );
+    ( "a newline as a space",
+      "Two lines",
+      fun () -> title "Two\nlines" (other ()) );
+    ( "CR LF as one space",
+      "Two lines",
+      fun () -> title "Two\r\nlines" (other ()) );
+    ( "a line separator as a space",
+      "Two lines",
+      fun () -> title "Two\u{2028}lines" (other ()) );
+    ( "a title a layer lifts from a later child",
+      "Second",
+      fun () -> layer [ other (); title "Second" (dots ()) ] );
+    ( "the outer of the titles a layer lifts",
+      "Top",
+      fun () ->
+        layer [ title "Top" (title "Under" (other ())); title "Top" (dots ()) ]
+    );
+    ( "a title under a name and a coord",
+      "Named",
+      fun () -> name "p" (coord (Coord.cartesian ()) (title "Named" (other ())))
+    );
+    ("an untitled mark", "Figure of line marks", other);
+    ( "a blank title as none",
+      "Figure of line marks",
+      fun () -> title " " (other ()) );
+    ( "panel titles in a grid as none",
+      "Figure of line and dot marks",
+      fun () -> grid [ [ title "a" (other ()); title "b" (dots ()) ] ] );
+    ( "kinds in the order they first appear",
+      "Figure of line, dot and rect marks",
+      fun () -> layer [ other (); dots (); other (); rects () ] );
+    ( "a bound title at its key's initial value",
+      "k = 2",
+      fun () ->
+        bind (View.number "k" ~init:2.) (fun k ->
+            title (Printf.sprintf "k = %g" k) (other ())) );
+    ( "the marks a bind draws",
+      "Figure of dot marks",
+      fun () -> bind (View.number "k" ~init:0.) (fun _ -> dots ()) );
+    ("an empty layer", "Figure", fun () -> layer []);
+    ( "a title with a warning",
+      "Loss (1 warning)",
+      fun () -> title "Loss" (warned ()) );
+    ("marks with a warning", "Figure of dot marks (1 warning)", warned);
+  ]
+
 let pps =
   group "pp"
     [
-      test "pp prints a one-line summary that counts the warnings" (fun () ->
-          let warned =
-            dot
-              ~x:(num (f64 [| 1.; 2. |]))
-              ~y:(num (f64 [| 1.; 2. |]))
-              ~fill:(cat ~labels:[| "a" |] (i32 [| 0; 3 |]))
-              ()
-          in
-          expect (Format.asprintf "%a@.%a" pp (other ()) pp warned)
-          @@ __POS_OF__
-               {|
-                 hugin figure
-                 hugin figure (1 warning)
-               |});
+      cases "pp prints a summary that names the figure where tags are not shown"
+        ~id:(fun (what, _, _) -> what)
+        summaries
+        (fun (_, expected, f) ->
+          equal string expected (Format.asprintf "%a" pp (f ())));
+      cases "pp_summary prints that summary where tags are shown"
+        ~id:(fun (what, _, _) -> what)
+        summaries
+        (fun (_, expected, f) ->
+          (* Format's default functions print a marked tag as [<tag>]. *)
+          let b = Buffer.create 64 in
+          let ppf = Format.formatter_of_buffer b in
+          Format.pp_set_mark_tags ppf true;
+          Format.fprintf ppf "%a@?" pp_summary (f ());
+          equal string expected (Buffer.contents b));
       test "pp is pp_with ()" (fun () ->
           equal (list text)
             (tags_of pp (other ()))

@@ -1,11 +1,44 @@
-; talon.top outside a notebook's runner: the toplevel has no
-; #install_observer, and talon.top installs nothing.
+; talon.top linked into a toplevel that has only the standard directives,
+; so it installs its printers and no observer. talon_top_toplevel
+; initializes the toplevel before talon.top initializes, as a toplevel that
+; loads talon.top has done, and finds talon's interfaces through the load
+; path in the .cmt of talon_top_interfaces, compiled against talon.
+
+(library
+ (name talon_top_interfaces)
+ (modules talon_top_interfaces)
+ (libraries talon))
+
+(rule
+ (with-stdout-to
+  paths.ml
+  (progn
+   (echo "let cmo = {|%{cmo:talon_top_interfaces}|}\n")
+   (echo "let root = {|%{workspace_root}|}\n"))))
+
+(library
+ (name talon_top_toplevel)
+ (modules talon_top_toplevel paths)
+ (libraries compiler-libs.toplevel))
 
 (test
  (name test_top)
  (package talon)
+ (modules test_top)
  (modes byte_complete)
- (link_flags (:standard -linkall))
- (libraries compiler-libs.toplevel talon talon.top nx windtrap)
+ (link_flags
+  (:standard -linkall))
+ (libraries
+  talon_top_toplevel
+  compiler-libs.toplevel
+  talon
+  talon.top
+  nx
+  windtrap)
+ ; The toplevel reads the interfaces of its libraries through the load path
+ ; in the .cmt, from the build tree, which a sandbox holds only in part.
+ (deps
+  (sandbox none)
+  .talon_top_interfaces.objs/byte/talon_top_interfaces.cmt)
  (action
   (run %{dep:test_top.bc.exe})))

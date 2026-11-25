@@ -282,9 +282,62 @@ let formatting =
           equal string s (Scanf.sscanf (show (Text.v s)) "(text %S)" Fun.id));
     ]
 
+(* Lines *)
+
+(* Valid UTF-8 strings of scalar values that are not newlines. *)
+let line =
+  let newline u =
+    match Uchar.to_int u with
+    | 0x0A | 0x0B | 0x0C | 0x0D | 0x85 | 0x2028 | 0x2029 -> true
+    | _ -> false
+  in
+  let encode us =
+    let b = Buffer.create 16 in
+    List.iter (Buffer.add_utf_8_uchar b) us;
+    Buffer.contents b
+  in
+  Gen.with_pp
+    (fun ppf s -> Format.fprintf ppf "%S" s)
+    (Gen.map
+       (fun us -> encode (List.filter (fun u -> not (newline u)) us))
+       (Gen.list ~size:(Gen.int_range 0 8) Gen.uchar))
+
+let newlines =
+  [ "\n"; "\x0B"; "\x0C"; "\r"; "\r\n"; "\u{85}"; "\u{2028}"; "\u{2029}" ]
+
+let lines =
+  group "lines"
+    [
+      prop "of a text with no newline is its characters" line (fun s ->
+          equal (list string) [ s ] (Text.lines (Text.v s)));
+      prop "splits at each newline" (Gen.pair line line) (fun (a, b) ->
+          List.iter
+            (fun nl ->
+              equal ~msg:(String.escaped nl) (list string) [ a; b ]
+                (Text.lines (Text.v (a ^ nl ^ b))))
+            newlines);
+      test "of the empty text is one empty line" (fun () ->
+          equal (list string) [ "" ] (Text.lines (Text.v "")));
+      test "counts CR before LF as one newline and LF before CR as two"
+        (fun () ->
+          equal (list string) [ "a"; "b" ] (Text.lines (Text.v "a\r\nb"));
+          equal (list string) [ "a"; ""; "b" ] (Text.lines (Text.v "a\n\rb")));
+      prop "drops styles" trees (fun t ->
+          equal (list string)
+            (Text.lines (text t))
+            (Text.lines (Text.bold (Text.color Color.red (text t)))));
+    ]
+
 let () =
   exit
     (run "hugin.text: Text"
        [
-         texts; concatenation; styling; scaling; equality; ordering; formatting;
+         texts;
+         concatenation;
+         styling;
+         scaling;
+         equality;
+         ordering;
+         formatting;
+         lines;
        ])

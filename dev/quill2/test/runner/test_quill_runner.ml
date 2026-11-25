@@ -9,12 +9,14 @@ module P = Quill_protocol
 (* Runners *)
 
 (* The runner most tests drive links quill_test_box; [nx] is the runner raven's
-   notebooks use, built as quill builds a notebook's that declares nx; [near]'s
-   library installs values as observers and waits that are not, and [near_late]
-   links it before the runner. *)
+   notebooks use, built as quill builds a notebook's that declares nx;
+   [printers] one that declares hugin and talon; [near]'s library installs
+   values as observers and waits that are not, and [near_late] links it before
+   the runner. *)
 let box = "support/runner.bc.exe"
 let nx = "../../bin/runner/runner.bc.exe"
 let norn = "norn/runner.bc.exe"
+let printers = "printers/runner.bc.exe"
 let near = "near/runner.bc.exe"
 let near_late = "near/late.bc.exe"
 
@@ -2731,6 +2733,95 @@ let norn_points =
       equal string "kept 2, g of cell 3 changed by cell 5" (describe reply)
   | _ -> failf "one change gives one reply"
 
+(* Printers *)
+
+let figure_source =
+  "Hugin.line ~y:(Hugin.num (Nx.create Nx.float64 [| 3 |] [| 1.; 3.; 2. |])) ()"
+
+let figure =
+  Hugin.line ~y:(Hugin.num (Nx.create Nx.float64 [| 3 |] [| 1.; 3.; 2. |])) ()
+
+let table_source =
+  "Talon.v [ (\"n\", Talon.Column.v Talon.Type.int64 [| 1; 2 |]) ]"
+
+let table = Talon.v [ ("n", Talon.Column.v Talon.Type.int64 [| 1; 2 |]) ]
+
+(* The data of the display tag [Hugin.pp] prints for [f]: the tag's lines
+   are [quill.display], the type and the id, then the data. *)
+let displayed f =
+  let tag = ref "" in
+  let ppf = Format.formatter_of_buffer (Buffer.create 64) in
+  Format.pp_set_tags ppf true;
+  Format.pp_set_formatter_stag_functions ppf
+    {
+      (Format.pp_get_formatter_stag_functions ppf ()) with
+      mark_open_stag =
+        (function Format.String_tag s -> tag := s; "" | _ -> "");
+    };
+  Format.fprintf ppf "%a@." Hugin.pp f;
+  let after s i = String.index_from s i '\n' + 1 in
+  let start = after !tag (after !tag (after !tag 0)) in
+  String.sub !tag start (String.length !tag - start)
+
+(* A display's data compared by digest, so that a failure prints no SVG. *)
+let digested =
+  List.map (function
+    | P.Display d ->
+        P.Display { d with data = Digest.to_hex (Digest.string d.data) }
+    | o -> o)
+
+(* An answer the toplevel prints as [prefix] and a value [pp] formats in a
+   vertical box: its lines start at the column [prefix] ends. *)
+let answer prefix pp v =
+  let lines = String.split_on_char '\n' (Format.asprintf "%a" pp v) in
+  let indent = "\n" ^ String.make (String.length prefix) ' ' in
+  prefix ^ String.concat indent lines ^ "\n"
+
+let printed =
+  group "A .top library's printers"
+    [
+      test "a cell whose value is a figure displays it" (fun () ->
+          with_runner ~exe:printers (fun r ->
+              let o = run_cell r ("let fig = " ^ figure_source) in
+              equal outputs_t
+                (digested
+                   [
+                     P.Text "val fig : Hugin.t = ";
+                     Display
+                       {
+                         mime = "image/svg+xml";
+                         id = "";
+                         data = displayed figure;
+                         text = "Figure of line marks";
+                       };
+                     Text "\n";
+                   ])
+                (digested o.outputs)));
+      test "a cell whose value is a table prints it" (fun () ->
+          with_runner ~exe:printers (fun r ->
+              equal string
+                (answer "val t : Talon.t = " Talon.pp table)
+                (view (run_cell r ("let t = " ^ table_source))).text));
+      test "a cell whose value is a query prints its plan" (fun () ->
+          let source = "let q = Talon.Query.of_table (" ^ table_source ^ ")" in
+          with_runner ~exe:printers (fun r ->
+              equal string
+                (answer "val q : Talon.Query.t = " Talon.Query.pp
+                   (Talon.Query.of_table table))
+                (view (run_cell r source)).text));
+      (* The runner cannot read a figure, which reaches its tensors' devices: an
+         edit below it runs again from its cell (Hugin_top). *)
+      test "a figure shows after a restore as in a fresh run" (fun () ->
+          let notebook = [ "let fig = " ^ figure_source; "let n = 1"; "fig" ] in
+          match
+            fresh_after ~exe:printers notebook [ Edit (2, "let n = 2") ]
+          with
+          | [ (_, [ Some reply ]) ] ->
+              equal string "kept 0, fig of cell 1 is unobservable"
+                (describe reply)
+          | _ -> failf "one change gives one reply");
+    ]
+
 let () =
   Out_channel.with_open_text "data.txt" (fun oc ->
       output_string oc "one\ntwo\nthree\n");
@@ -2753,6 +2844,7 @@ let () =
          nx_points;
          nx_checks;
          norn_points;
+         printed;
          input_values;
          declarations;
          declared_labels;

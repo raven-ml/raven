@@ -2066,11 +2066,29 @@ val pp_with :
     the aspect of {!save}'s default. [id] defaults to [""]. A display of a non-empty [id] replaces the earlier display
     of that id in its cell, so a figure printed in a loop redraws in place.
 
-    Formatters ignore the tag by default and print the summary alone, which
-    counts the drawing's warnings, as [hugin figure (2 warnings)].
+    The summary names the {!Theme.default} drawing, its {!bind}s at the initial
+    values of their keys, by its title: the outermost title that is not blank
+    among those drawn above the whole figure, with each newline a space. Titles
+    that {!layer} lifts from its children are among them; titles of a {!grid}'s
+    cells title its panels. A figure without one is named by the kinds of its
+    marks ({!Mark.v}'s [name]) in the order they first appear, as
+    [Figure of line and dot marks], or [Figure] when it has none. The count of
+    the drawing's warnings follows, as in [Loss (2 warnings)], so that a user
+    without the display sees that there are some.
+
+    Formatters ignore the tag by default and print the summary alone. The
+    formatter of the [ocaml] toplevel prints a tag as text, the SVG document
+    included: there, {!pp_summary} prints the summary alone.
 
     Raises [Invalid_argument] if [id] holds a newline, and what {!resolve},
     {!layout} and {!draw} raise. *)
+
+val pp_summary : Format.formatter -> t -> unit
+(** [pp_summary ppf f] prints the summary {!pp} prints inside its tag, with no
+    tag. It is the printer of figures where a formatter prints tags as text, as
+    the [ocaml] toplevel's does, which [hugin.top] installs there.
+
+    Raises what {!pp} raises. *)
 
 val pp : Format.formatter -> t -> unit
 (** [pp] is [pp_with ()], the printer for [#install_printer] and ["%a"]. *)

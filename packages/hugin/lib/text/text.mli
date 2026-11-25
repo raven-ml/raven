@@ -220,3 +220,13 @@ module Layout : sig
   val pp : Format.formatter -> t -> unit
   (** [pp ppf l] formats [l] for debugging: its box and its runs. *)
 end
+
+(**/**)
+
+(* For hugin, which names a figure by its title. *)
+
+val lines : t -> string list
+(** [lines t] is the characters of each line of [t] as UTF-8, without their
+    styles: [t] split at each newline ({!Layout.section-lines}), U+000D U+000A
+    counting as one. A text with [n] newlines has [n + 1] lines, and the empty
+    text one empty line. *)

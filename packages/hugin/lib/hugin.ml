@@ -88,6 +88,45 @@ let save ?(warn = Format.eprintf "%a@." pp_warning) ?view ?theme
   let data = write (Drawing.renderable d) in
   Out_channel.with_open_bin file (fun oc -> Out_channel.output_string oc data)
 
+(* Summaries *)
+
+(* [summary l warnings] names the figure laid out as [l] by its outermost title,
+   the last of the root's, else by the kinds of its marks in the order they
+   first appear, as [Figure of line, dot and rect marks]. Titles in a grid's
+   cells title its panels. *)
+let summary l warnings =
+  let root_title (g : Guide.t) =
+    match g.spec.kind with
+    | Title { text; _ } when Nx.Ptree.Path.equal g.spec.id Nx.Ptree.Path.root ->
+        Some (String.concat " " (Text.lines text))
+    | Title _ | Axis _ | Legend _ -> None
+  in
+  let title =
+    List.filter_map root_title (Layout.guides l)
+    |> List.rev
+    |> List.find_opt (fun s -> String.trim s <> "")
+  in
+  let kinds =
+    List.concat_map
+      (fun (_, (c : Resolved.cell)) ->
+        List.map (fun (o : Arrange.occ) -> o.mark.kind) c.content.occs)
+      (Layout.resolved l).cells
+    |> List.fold_left (fun ks k -> if List.mem k ks then ks else k :: ks) []
+  in
+  let name =
+    match (title, kinds) with
+    | Some s, _ -> s
+    | None, [] -> "Figure"
+    | None, [ k ] -> Printf.sprintf "Figure of %s marks" k
+    | None, last :: ks ->
+        let ks = String.concat ", " (List.rev ks) in
+        Printf.sprintf "Figure of %s and %s marks" ks last
+  in
+  match warnings with
+  | 0 -> name
+  | 1 -> name ^ " (1 warning)"
+  | n -> Printf.sprintf "%s (%d warnings)" name n
+
 (* The header of an SVG display tag in Quill's display protocol: the line
    [quill.display], the MIME type's line and the display id's line. The document
    follows. *)
@@ -101,13 +140,24 @@ let prose_width = 496. *. 0.75
 (* At the prose width, the aspect of [default_size]. *)
 let page_size = Size.figure prose_width (prose_width *. 2. /. 3.)
 
+(* The drawing of [r] at [size] in [Theme.default], and its summary. *)
+let summarized size r =
+  let l = layout ~theme:Theme.default size r in
+  let d = draw ~density:default_density l in
+  (d, summary l (List.length (Drawing.warnings d)))
+
+let pp_summary ppf f =
+  Format.pp_print_string ppf (snd (summarized page_size (resolve f)))
+
 let pp_with ?(id = "") ?(size = page_size) () =
   if String.contains id '\n' then
     Common.err "pp_with" "the display id %S holds a newline" id;
   fun ppf f ->
     let r = resolve f in
-    let drawn theme = draw ~density:default_density (layout ~theme size r) in
-    let light = drawn Theme.default and dark = drawn Theme.dark in
+    let light, summary = summarized size r in
+    let dark =
+      draw ~density:default_density (layout ~theme:Theme.dark size r)
+    in
     let lr = Drawing.renderable light in
     (* A mark that reads its theme may draw the schemes apart; the light one
        then displays alone. *)
@@ -115,12 +165,6 @@ let pp_with ?(id = "") ?(size = page_size) () =
       match Hugin_vg_svg.render ~dark:(Drawing.renderable dark) lr with
       | svg -> svg
       | exception Invalid_argument _ -> Hugin_vg_svg.render lr
-    in
-    let summary =
-      match List.length (Drawing.warnings light) with
-      | 0 -> "hugin figure"
-      | 1 -> "hugin figure (1 warning)"
-      | n -> Printf.sprintf "hugin figure (%d warnings)" n
     in
     Format.pp_open_stag ppf (Format.String_tag (svg_display id ^ svg));
     Format.pp_print_string ppf summary;

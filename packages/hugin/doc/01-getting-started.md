@@ -131,18 +131,27 @@ it. `Size.dpi 300.` is a density of 300 pixels per inch.
 
 ## Notebooks
 
-In a Quill notebook, a cell whose value is a figure shows the figure:
+In a Quill notebook that declares Hugin with `#require "hugin"` in its first
+cell, a cell whose value is a figure shows the figure:
 
 <!-- $MDX skip -->
 ```ocaml
 let fig = Hugin.(line ~y:(num curves) ())
 ```
 
-`Hugin.pp` renders the figure as SVG and hands it to the notebook. The
-figure is as wide as the page's prose, in the light theme or, on a screen
-that prefers a dark scheme, in `Theme.dark`, each on its own paper.
-`Hugin.pp_with ~size ()` prints at another size. Printed anywhere else, such
-as in a terminal toplevel, it is a one-line summary: `hugin figure`.
+The notebook's runner links `hugin.top`, which installs `Hugin.pp` as the
+printer of figures. `Hugin.pp` renders the figure as SVG and hands it to the
+notebook, with the figure's title as its text, which can stand for the image
+where it cannot be seen. The figure is as wide as the page's prose, in the
+light theme or, on a screen that prefers a dark scheme, in `Theme.dark`, each
+on its own paper. `Hugin.pp_with ~size ()` prints at another size. In a
+terminal toplevel, `#require "hugin.top"` installs `Hugin.pp_summary`, which
+prints that text alone: the title, or for an untitled figure the kinds of its
+marks, as `Figure of line marks`.
+
+A notebook cannot tell whether a figure changed, since a figure reaches the
+devices of the tensors it reads. After an edit below a cell that binds a
+figure, the notebook runs again from that cell instead of from the edited one.
 
 ## Errors and warnings
 

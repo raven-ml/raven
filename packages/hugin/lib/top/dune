@@ -1,0 +1,9 @@
+; Figures in a toplevel. Compiled against the toplevel's interfaces without
+; linking them: the toplevel that loads it has them.
+
+(library
+ (name hugin_top)
+ (public_name hugin.top)
+ (modules hugin_top)
+ (libraries hugin compiler-libs)
+ (modes byte))

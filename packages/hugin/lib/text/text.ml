@@ -140,6 +140,26 @@ let is_newline u =
   | 0x0A | 0x0B | 0x0C | 0x0D | 0x85 | 0x2028 | 0x2029 -> true
   | _ -> false
 
+let lines t =
+  let s = String.concat "" (List.map (fun sp -> sp.chars) t) in
+  let n = String.length s and line = Buffer.create 16 in
+  let rec loop i acc =
+    if i >= n then List.rev (Buffer.contents line :: acc)
+    else
+      let d = String.get_utf_8_uchar s i in
+      let u = Uchar.utf_decode_uchar d and len = Uchar.utf_decode_length d in
+      if not (is_newline u) then begin
+        Buffer.add_utf_8_uchar line u;
+        loop (i + len) acc
+      end
+      else
+        let crlf = Uchar.to_int u = 0x0D && i + 1 < n && s.[i + 1] = '\n' in
+        let ended = Buffer.contents line in
+        Buffer.clear line;
+        loop (i + if crlf then 2 else len) (ended :: acc)
+  in
+  loop 0 []
+
 (* The Default_Ignorable_Code_Point property of Unicode 16.0. *)
 let is_default_ignorable u =
   let c = Uchar.to_int u in

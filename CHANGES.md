@@ -325,6 +325,13 @@ All notable changes to this project will be documented in this file.
 
 ### Hugin
 
+- `Hugin.pp` names a figure by its title, or by the kinds of its marks when it
+  has none, as `Figure of line marks`, in place of `hugin figure`, so a
+  notebook's text for the figure says what it shows. `Hugin.pp_summary`
+  prints that text alone.
+- `hugin.top` installs a printer of figures: `Hugin.pp` in a notebook's
+  runner, which shows the figure, and elsewhere `Hugin.pp_summary`, since the
+  `ocaml` toplevel prints `Hugin.pp`'s tag as text.
 - `Theme.v`'s default palette is Tableau 10 darkened to read on white paper:
   each colour keeps its hue and contrasts at 3:1 or more, where five fell below
   it and yellow to 1.6:1. `Theme.dark` keeps `Scheme.tableau10`.
@@ -6490,11 +6497,12 @@ its lock and from samples the dashboard saw arrive.
 
 ### Talon
 
-- New `talon.top`, whose `Talon_top.observe` and `observe_column` observe a
-  table and a column as never changing, since columns are immutable. It
-  installs them with `#install_observer` where the toplevel has it, as a
-  notebook's runner does, so a session holding a table or a column restores
-  after reads that count its nulls.
+- New `talon.top`, which installs `Talon.pp` and `Talon.Query.pp` as the
+  toplevel printers of tables and queries. Its `Talon_top.observe` and
+  `observe_column` observe a table and a column as never changing, since
+  columns are immutable. It installs them with `#install_observer` where the
+  toplevel has it, as a notebook's runner does, so a session holding a table
+  or a column restores after reads that count its nulls.
 - `Expr.median` and `Expr.quantile` interpolate as `Nx.quantile` does. Between
   an infinite and a finite value they give the infinity, where they gave NaN,
   and the median of `[-max_float; max_float]` is `0`, where it was `inf`.
