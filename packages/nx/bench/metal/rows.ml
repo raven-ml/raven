@@ -2832,13 +2832,107 @@ let svdvals_row ~slow m n =
   let spec = strf "svdvals float32 %s" (dims [| m; n |]) in
   { name; bytes = 4 * ((m * n) + k); slow; make; spec }
 
+(* [x]'s elements as complex numbers, on the host. *)
+let complexes ~by x =
+  Nx.Repr.read ~by (Nx.cast Nx.complex64 x) (fun a ->
+      A.to_array (A.copy (A.to_device Rig.host a)))
+
+(* eig through Nx.eig, or Nx.eigvals where [values], of an [n] by [n] [dt]
+   matrix of fresh values, into fresh results each call, as a user calls it. The
+   check, by nx_metal.mli's bounds with g = γ(16n): w's sum within √n g ‖a‖_F of
+   a's trace, w being the eigenvalues of a + E with ‖E‖_F <= g ‖a‖_F; with
+   vectors, each of 16 columns spread over v of norm within g of 1 and ‖a v_j −
+   w_j v_j‖₂ <= g ‖a‖_F ‖v_j‖₂, computed in double. The bounds' h = ν(·) term is
+   dropped, as eigh_row's. *)
+let eig_row ~values ~slow dt n =
+  let name =
+    strf "eig/%s-%s%s" (dname dt)
+      (dims [| n; n |])
+      (if values then "-w" else "")
+  in
+  let make ~check g =
+    let module G = (val Nx.devices ~kernels:(module Nx_metal) [ g ]) in
+    let (A.Any x) = fresh g ~seed:1 dt [| n; n |] in
+    let xv = Nx.Repr.of_array G.v x in
+    let call () =
+      if values then (Nx.eigvals Nx.complex64 xv, None)
+      else
+        let w, v = Nx.eig Nx.complex64 xv in
+        (w, Some v)
+    in
+    let last = ref (call ()) in
+    let run () = last := call () in
+    let wait () =
+      let w, v = !last in
+      Nx.sync w;
+      Option.iter Nx.sync v
+    in
+    if check then begin
+      let a = complexes ~by:"Nx.eig" xv in
+      let w, v = !last in
+      let w = complexes ~by:"Nx.eig" w in
+      let g = gamma32 (16 * n) in
+      let fa = sqrt (Array.fold_left (fun s z -> s +. Complex.norm2 z) 0. a) in
+      let fail what got bound =
+        if not (got <= bound) then
+          failwith (strf "%s: %s is %g, past %g" name what got bound)
+      in
+      let sum = Array.fold_left Complex.add Complex.zero w in
+      let trace = ref Complex.zero in
+      for i = 0 to n - 1 do
+        trace := Complex.add !trace a.((i * n) + i)
+      done;
+      fail "|Σ w − tr a|"
+        (Complex.norm (Complex.sub sum !trace))
+        (sqrt (float n) *. g *. fa);
+      Option.iter
+        (fun v ->
+          let v = complexes ~by:"Nx.eig" v in
+          for c = 0 to 15 do
+            let j = c * n / 16 in
+            let len = ref 0. and res = ref 0. in
+            for i = 0 to n - 1 do
+              let vj = v.((i * n) + j) in
+              len := !len +. Complex.norm2 vj;
+              let s = ref (Complex.neg (Complex.mul w.(j) vj)) in
+              for p = 0 to n - 1 do
+                s :=
+                  Complex.add !s (Complex.mul a.((i * n) + p) v.((p * n) + j))
+              done;
+              res := !res +. Complex.norm2 !s
+            done;
+            fail (strf "|‖v_%d‖ − 1|" j) (Float.abs (sqrt !len -. 1.)) g;
+            fail
+              (strf "‖a v_%d − w_%d v_%d‖" j j j)
+              (sqrt !res)
+              (g *. fa *. sqrt !len)
+          done)
+        v
+    end;
+    { run; wait }
+  in
+  (* The operand's bytes and the results'. *)
+  let bytes =
+    (n * n * if dname dt = "complex64" then 8 else 4)
+    + (8 * n)
+    + if values then 0 else 8 * n * n
+  in
+  let spec =
+    strf "%s %s %s"
+      (if values then "eigvals" else "eig")
+      (dname dt)
+      (dims [| n; n |])
+  in
+  { name; bytes; slow; make; spec }
+
 (* eigh of order 2048 at most: a call of order 4096 takes 2-3 s, which a case's
    20 samples cannot fit in its 10 s. svdvals of 1024² takes past 0.5 s for the
    same reason, so the square row is 768². 2^20 x 8 sums its columns in chunks.
    Its words vary by up to about 90 a call: rig's cache takes back a call's
    result buffer only once the collector has collected it, which so few words a
    call do not bring about between every two calls, and a call that comes first
-   allocates from the driver. *)
+   allocates from the driver. eig of order 256: a call of order 520 takes 0.59
+   s, which a case's 23 batches cannot fit in its 10 s. *)
 let spectrals =
   [
     eigh_row ~values:true ~slow:4100 256;
@@ -2850,6 +2944,10 @@ let spectrals =
     svdvals_row ~slow:6600 20_000 256;
     svdvals_row ~slow:26000 768 768;
     svdvals_row ~slow:190 (1 lsl 20) 8;
+    eig_row ~values:true ~slow:15000 (D.Any D.Float32) 256;
+    eig_row ~values:false ~slow:13000 (D.Any D.Float32) 256;
+    eig_row ~values:true ~slow:22000 (D.Any D.Complex64) 256;
+    eig_row ~values:false ~slow:17000 (D.Any D.Complex64) 256;
   ]
 
 (* Attention *)
