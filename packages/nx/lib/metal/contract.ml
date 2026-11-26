@@ -2093,7 +2093,8 @@ let lower ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole ?band
       | _ -> None
     in
     let products = k > 0 && ((not segmented) || groups > 0) in
-    let apart = Option.is_none (strides_of dst dgroups) in
+    let dst_strides = strides_of dst dgroups in
+    let apart = Option.is_none dst_strides in
     if products && source > 0 && Option.is_none loading then begin
       let cast bd s x =
         if Option.is_some bd then None else cast_into stage s x
@@ -2112,7 +2113,7 @@ let lower ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole ?band
           let e = if is_banded then { base with source = 0 } else base in
           (e, tiled ~whole ?most ~segmented ~groups e, nk, cols_groups)
     in
-    match (strides_of dst dgroups, planned) with
+    match (dst_strides, planned) with
     | None, _ | _, None -> decline ()
     | Some ds, Some p ->
         let total = if segmented then p.padded else bt * p.padded in
