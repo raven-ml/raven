@@ -14820,7 +14820,12 @@ let law_mixed_pieces (w, p) =
     pieces_w ~p:cut_parts.(p) ~most:400 ~total ~lines:(Int.max line_a line_b)
       cut
   in
-  let want, _ = run () in
+  (* Under the default buffer the casts fit whole: the call is one piece, one
+     plan. *)
+  let want, uncut = run () in
+  equal ~msg:"a call whose casts fit is one plan" int
+    (if k = 0 then 0 else 1)
+    (contraction_plans uncut);
   let got, launches = pieced w_bytes run in
   let boxes = (cut w_bytes).boxes in
   let plans = contraction_plans launches in

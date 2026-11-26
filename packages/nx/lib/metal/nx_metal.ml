@@ -1052,186 +1052,13 @@ let cuts_of axes (x : Pieces.box) =
          | Some i -> [ (i, x.lo.(d), x.len.(d)) ]
          | None -> []))
 
-(* The call that {!Contract.call} names [r] in pieces: of [oa]'s and [ob]'s
-   casts into the dtypes [r.a] and [r.b], in pieces whose casts take one buffer
-   of at most {!pieces_bound} bytes ({!Pieces.cut}), a cast line that passes it
-   read through a band of the piece's call; but where the vector kernels take
-   the call, whose buffer holds one line of each cast operand at least: each
-   piece is a call of slices of the operands, the casts of the cast ones, and of
-   [init], [dst] and the ids, which keeps the whole call's choices ([~whole])
-   and so its bits. A piece is of at most {!Contract.most_outputs} outputs
-   ({!Pieces.refine}). Where [r.temp], the casts take half the buffer where
-   there are any, and each piece computes into a C-contiguous temporary of
-   [dst]'s dtype in the rest, then copies it into its slice of [dst]: the copy
-   is exact, so [dst] gets the bits a C-contiguous one gets. A piece's casts go
-   into its regions of the buffer, but where they would cast the slice the
-   previous piece cast. Every cast, piece and copy is planned before any is
-   submitted, so a plan that declines declines the call before any work; then
-   one door claims [written] and the buffer as written and [read] as read, and
-   submits each piece's casts, then its call, then its copy, in order: on one
-   device rig runs each submission after the ones before it, so a cast or a call
-   never overwrites what an earlier piece reads. A piece's call reads its slice
-   of [init] before its copy writes [dst] there, and the pieces partition the
-   outputs, so an [init] identical to [dst] is read before it is written. The
-   buffer is freed once submitted; rig keeps it until the work ends. [plan
-   ~whole ~dst ~init ~segments oa ob] plans one call, with its written and read
-   arrays. Each cast, piece and copy is a plan of its own, which runs as several
-   parts where its launches pass a part's seconds ({!Plan.finish}), so the
-   pieces together take no bound. *)
-let recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init ~plan
-    (r : Contract.recast) (oa : Nx_kernel.operand) (ob : Nx_kernel.operand) =
-  let ca = r.a and cb = r.b in
-  let g = geometry ~batch ~contracting ~segments oa.array ob.array in
-  let shape = shape_of dst in
-  let line axes cast (o : Nx_kernel.operand) =
-    match cast with
-    | None -> 0
-    | Some dt ->
-        let mapped i = Array.exists (fun a -> a = Some i) axes in
-        cast_bytes dt o.array (fun i -> not (mapped i))
-  in
-  let varies axes cast (o : Nx_kernel.operand) d =
-    let (A.Any x) = o.array in
-    match (cast, axes.(d)) with
-    | Some _, Some i -> A.Layout.stride (A.layout x) i <> 0
-    | _ -> false
-  in
-  let step d =
-    let block axes o =
-      match axes.(d) with Some i -> scale_block o i | None -> 1
-    in
-    let p = block g.a_axes oa and q = block g.b_axes ob in
-    let rec gcd a b = if b = 0 then a else gcd b (a mod b) in
-    p / gcd p q * q
-  in
-  let axes =
-    Array.mapi
-      (fun d extent ->
-        {
-          Pieces.extent;
-          a = varies g.a_axes ca oa d;
-          b = varies g.b_axes cb ob d;
-          step = step d;
-        })
-      shape
-  in
-  let la = line g.a_axes ca oa and lb = line g.b_axes cb ob in
-  (* The casts' share of the buffer, [w], and the temporary's. *)
-  let w, wt =
-    let w = Atomic.get pieces_bound in
-    if not r.temp then (w, 0)
-    else if la + lb > 0 then (w / 2, w - (w / 2))
-    else (w, w)
-  in
-  let bits = D.bits (A.dtype dst) in
-  let pieces =
-    let p =
-      Pieces.cut ~w ~batch:g.batch_axes ~rows:g.row_axes axes ~a:la ~b:lb
-    in
-    (* At most {!Contract.most_outputs} outputs, and a temporary of at most [wt]
-       bytes. *)
-    let most = Atomic.get Contract.most_outputs in
-    let most = if r.temp then Int.min most (8 * wt / bits) else most in
-    Array.of_list
-      (List.concat_map (Pieces.refine ~most axes) (Array.to_list p.boxes))
-  in
-  let product lo hi = Array.fold_left ( * ) 1 (Array.sub shape lo (hi - lo)) in
-  let nb = g.batch_axes and nr = g.batch_axes + g.row_axes in
-  let whole = (product 0 nb, product nb nr, product nr (Array.length shape)) in
-  let vector =
-    Contract.vectored ~whole ~batch ~contracting ~segments (ca, cb) oa ob
-  in
-  let can_a, can_b = Contract.bandable ~contracting oa ob in
-  (* A box past [w] reads each cast line that passes its share through a band
-     ({!Contract.band}), which takes the share: what the other's cast leaves
-     where that takes at most [w / 2], else [w / 2]. Only the box's one line of
-     an operand ({!Pieces.cut}) is banded, and never in a call the vector
-     kernels take or of terms in several runs of strides: such a line is cast
-     whole, and the other line's share is what it leaves, a byte at least (a
-     band then takes its least, a span of terms a range). Where neither can band
-     (each line's terms make several runs, or one's do beside several lines of
-     the other operand), both are cast whole, past [w]. *)
-  let bands (x : Pieces.box) =
-    let sa, sb = Pieces.bytes axes ~a:la ~b:lb x in
-    let one s l = l > 0 && s <= l in
-    let band_a = can_a && one sa la and band_b = can_b && one sb lb in
-    let share s = Int.max 1 (w - s) in
-    if vector || sa + sb <= w then (0, 0)
-    else if not band_a then if band_b then (0, share sa) else (0, 0)
-    else if not band_b then (share sb, 0)
-    else if 2 * sa <= w then (0, w - sa)
-    else if 2 * sb <= w then (w - sb, 0)
-    else (w / 2, w / 2)
-  in
-  let a_bytes, b_bytes =
-    Array.fold_left
-      (fun (ma, mb) x ->
-        let sa, sb = Pieces.bytes axes ~a:la ~b:lb x in
-        let ba, bb = bands x in
-        ( Int.max ma (if ba > 0 then 0 else sa),
-          Int.max mb (if bb > 0 then 0 else sb) ))
-      (0, 0) pieces
-  in
-  let at_b = round_up a_bytes region in
-  let at_t = round_up (at_b + b_bytes) region in
-  let size =
-    if not r.temp then at_b + b_bytes
-    else
-      Array.fold_left
-        (fun m (x : Pieces.box) ->
-          Int.max m (at_t + (((Array.fold_left ( * ) 1 x.len * bits) + 7) / 8)))
-        at_t pieces
-  in
-  let buffer = Rig.Buffer.create dv.rig size in
-  Fun.protect ~finally:(fun () -> ignore (Rig.Buffer.free buffer)) @@ fun () ->
-  let last = [| None; None |] in
-  let piece (x : Pieces.box) =
-    let ba, bb = bands x in
-    let operand side axes cast banded at (o : Nx_kernel.operand) =
-      let cuts = cuts_of axes x in
-      (* The slice's distinct elements: cuts along an axis of [o] of stride 0
-         read the same ones. A slice's axis of extent 1 may take stride 0, so
-         [o]'s own strides decide. *)
-      let (A.Any full) = o.array in
-      let seen =
-        List.filter
-          (fun (i, _, _) -> A.Layout.stride (A.layout full) i <> 0)
-          cuts
-      in
-      let o = slice_operand o cuts in
-      match cast with
-      | None -> (o, None)
-      | Some _ when banded ->
-          last.(side) <- None;
-          (o, None)
-      | Some dt ->
-          let c = cast_into buffer ~at dt o.array in
-          let again = last.(side) = Some seen in
-          last.(side) <- Some seen;
-          ({ o with array = c.view }, if again then None else Some c)
-    in
-    let oa, xa = operand 0 g.a_axes ca (ba > 0) 0 oa in
-    let ob, xb = operand 1 g.b_axes cb (bb > 0) at_b ob in
-    let all = Array.map Option.some (Array.init (Array.length shape) Fun.id) in
-    let part = slice dst (cuts_of all x) in
-    let dst =
-      if r.temp then temp_at buffer ~at:at_t (A.dtype dst) x.len else part
-    in
-    let copy = if r.temp then Some (A.Any dst, A.Any part) else None in
-    let init = Option.map (fun i -> slice i (cuts_of all x)) init in
-    let segments =
-      match (segments : _ Nx_kernel.segments option) with
-      | Some (Rows r) ->
-          Some
-            (Nx_kernel.Rows { r with ids = slice r.ids (cuts_of g.ids_axes x) })
-      | s -> s
-    in
-    let casts = List.filter_map Fun.id [ xa; xb ] in
-    let band =
-      if ba + bb = 0 then None else Some { Contract.a_band = ba; b_band = bb }
-    in
-    (casts, plan ~whole ?band ~dst ~init ~segments oa ob, copy)
-  in
+(* The door of a mixed call's pieces, [piece x] for each of [boxes] its casts,
+   its call ([plan]'s written and read arrays and answer) and its copy: every
+   cast, call and copy planned before any is submitted, so a plan that declines
+   declines the call before any work; then one door that claims [written] and
+   [buffer] as written and [read] as read, and submits each piece's casts, then
+   its call, then its copy, in order. *)
+let pieces_door dv ~written ~read buffer piece boxes =
   let cast_plan c =
     let (A.Any x) = c.from in
     let (A.Any y) = c.into in
@@ -1260,9 +1087,9 @@ let recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init ~plan
     | Some _ | None -> Ok None
   in
   let rec planned acc i =
-    if i = Array.length pieces then Ok (List.rev acc)
+    if i = Array.length boxes then Ok (List.rev acc)
     else
-      let casts, (w, rd, answer), copy = piece pieces.(i) in
+      let casts, (w, rd, answer), copy = piece boxes.(i) in
       match answer with
       | Error answer -> Error answer
       | Ok (Contract.Recast _) -> invalid_arg "Nx_metal.contract: a cast recast"
@@ -1304,6 +1131,228 @@ let recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init ~plan
         ~written:(Iarray.append written (Iarray.of_list [ bytes ]))
         ~read submit ()
 
+(* The call that {!Contract.call} names [r] in pieces: of [oa]'s and [ob]'s
+   casts into the dtypes [r.a] and [r.b], in pieces whose casts take one buffer
+   of at most {!pieces_bound} bytes ({!Pieces.cut}), a cast line that passes it
+   read through a band of the piece's call; but where the vector kernels take
+   the call, whose buffer holds one line of each cast operand at least: each
+   piece is a call of slices of the operands, the casts of the cast ones, and of
+   [init], [dst] and the ids, which keeps the whole call's choices ([~whole])
+   and so its bits. A piece is of at most {!Contract.most_outputs} outputs
+   ({!Pieces.refine}). Where [r.temp], the casts take half the buffer where
+   there are any, and each piece computes into a C-contiguous temporary of
+   [dst]'s dtype in the rest, then copies it into its slice of [dst]: the copy
+   is exact, so [dst] gets the bits a C-contiguous one gets. A piece's casts go
+   into its regions of the buffer, but where they would cast the slice the
+   previous piece cast. A call whose casts fit their share and whose outputs a
+   piece may hold is one piece, the call itself: its operands are cast whole and
+   it is planned once, without cuts or slices. Each piece is planned before any
+   is submitted ({!pieces_door}): on one device rig runs each submission after
+   the ones before it, so a cast or a call never overwrites what an earlier
+   piece reads. A piece's call reads its slice of [init] before its copy writes
+   [dst] there, and the pieces partition the outputs, so an [init] identical to
+   [dst] is read before it is written. The buffer is freed once submitted; rig
+   keeps it until the work ends. [plan ?whole ?band ~dst ~init ~segments oa ob]
+   plans one call, with its written and read arrays. Each cast, piece and copy
+   is a plan of its own, which runs as several parts where its launches pass a
+   part's seconds ({!Plan.finish}), so the pieces together take no bound. *)
+let recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init ~plan
+    (r : Contract.recast) (oa : Nx_kernel.operand) (ob : Nx_kernel.operand) =
+  let ca = r.a and cb = r.b in
+  let shape = shape_of dst in
+  let bits = D.bits (A.dtype dst) in
+  let cast_whole cast (o : Nx_kernel.operand) =
+    match cast with
+    | None -> 0
+    | Some dt -> cast_bytes dt o.array (fun _ -> true)
+  in
+  let sa = cast_whole ca oa and sb = cast_whole cb ob in
+  (* The casts' share of the buffer, [w], and the temporary's. *)
+  let w, wt =
+    let w = Atomic.get pieces_bound in
+    if not r.temp then (w, 0)
+    else if sa + sb > 0 then (w / 2, w - (w / 2))
+    else (w, w)
+  in
+  (* At most {!Contract.most_outputs} outputs a piece, and a temporary of at
+     most [wt] bytes. *)
+  let most =
+    let most = Atomic.get Contract.most_outputs in
+    if r.temp then Int.min most (8 * wt / bits) else most
+  in
+  let temp_bytes len = ((Array.fold_left ( * ) 1 len * bits) + 7) / 8 in
+  if sa + sb <= w && Array.fold_left ( * ) 1 shape <= most then
+    let at_b = round_up sa region in
+    let at_t = round_up (at_b + sb) region in
+    let size = if r.temp then at_t + temp_bytes shape else at_b + sb in
+    let buffer = Rig.Buffer.create dv.rig size in
+    Fun.protect ~finally:(fun () -> ignore (Rig.Buffer.free buffer))
+    @@ fun () ->
+    let operand at cast (o : Nx_kernel.operand) =
+      match cast with
+      | None -> (o, None)
+      | Some dt ->
+          let c = cast_into buffer ~at dt o.array in
+          ({ o with array = c.view }, Some c)
+    in
+    let piece () =
+      let oa, xa = operand 0 ca oa and ob, xb = operand at_b cb ob in
+      let into =
+        if r.temp then temp_at buffer ~at:at_t (A.dtype dst) shape else dst
+      in
+      let copy = if r.temp then Some (A.Any into, A.Any dst) else None in
+      let casts = List.filter_map Fun.id [ xa; xb ] in
+      (casts, plan ?whole:None ?band:None ~dst:into ~init ~segments oa ob, copy)
+    in
+    pieces_door dv ~written ~read buffer piece [| () |]
+  else
+    let g = geometry ~batch ~contracting ~segments oa.array ob.array in
+    let line axes cast (o : Nx_kernel.operand) =
+      match cast with
+      | None -> 0
+      | Some dt ->
+          let mapped i = Array.exists (fun a -> a = Some i) axes in
+          cast_bytes dt o.array (fun i -> not (mapped i))
+    in
+    let varies axes cast (o : Nx_kernel.operand) d =
+      let (A.Any x) = o.array in
+      match (cast, axes.(d)) with
+      | Some _, Some i -> A.Layout.stride (A.layout x) i <> 0
+      | _ -> false
+    in
+    let step d =
+      let block axes o =
+        match axes.(d) with Some i -> scale_block o i | None -> 1
+      in
+      let p = block g.a_axes oa and q = block g.b_axes ob in
+      let rec gcd a b = if b = 0 then a else gcd b (a mod b) in
+      p / gcd p q * q
+    in
+    let axes =
+      Array.mapi
+        (fun d extent ->
+          {
+            Pieces.extent;
+            a = varies g.a_axes ca oa d;
+            b = varies g.b_axes cb ob d;
+            step = step d;
+          })
+        shape
+    in
+    let la = line g.a_axes ca oa and lb = line g.b_axes cb ob in
+    let pieces =
+      let p =
+        Pieces.cut ~w ~batch:g.batch_axes ~rows:g.row_axes axes ~a:la ~b:lb
+      in
+      Array.of_list
+        (List.concat_map (Pieces.refine ~most axes) (Array.to_list p.boxes))
+    in
+    let product lo hi =
+      Array.fold_left ( * ) 1 (Array.sub shape lo (hi - lo))
+    in
+    let nb = g.batch_axes and nr = g.batch_axes + g.row_axes in
+    let whole =
+      (product 0 nb, product nb nr, product nr (Array.length shape))
+    in
+    let vector =
+      Contract.vectored ~whole ~batch ~contracting ~segments (ca, cb) oa ob
+    in
+    let can_a, can_b = Contract.bandable ~contracting oa ob in
+    (* A box past [w] reads each cast line that passes its share through a band
+       ({!Contract.band}), which takes the share: what the other's cast leaves
+       where that takes at most [w / 2], else [w / 2]. Only the box's one line
+       of an operand ({!Pieces.cut}) is banded, and never in a call the vector
+       kernels take or of terms in several runs of strides: such a line is cast
+       whole, and the other line's share is what it leaves, a byte at least (a
+       band then takes its least, a span of terms a range). Where neither can
+       band (each line's terms make several runs, or one's do beside several
+       lines of the other operand), both are cast whole, past [w]. *)
+    let bands (x : Pieces.box) =
+      let sa, sb = Pieces.bytes axes ~a:la ~b:lb x in
+      let one s l = l > 0 && s <= l in
+      let band_a = can_a && one sa la and band_b = can_b && one sb lb in
+      let share s = Int.max 1 (w - s) in
+      if vector || sa + sb <= w then (0, 0)
+      else if not band_a then if band_b then (0, share sa) else (0, 0)
+      else if not band_b then (share sb, 0)
+      else if 2 * sa <= w then (0, w - sa)
+      else if 2 * sb <= w then (w - sb, 0)
+      else (w / 2, w / 2)
+    in
+    let a_bytes, b_bytes =
+      Array.fold_left
+        (fun (ma, mb) x ->
+          let sa, sb = Pieces.bytes axes ~a:la ~b:lb x in
+          let ba, bb = bands x in
+          ( Int.max ma (if ba > 0 then 0 else sa),
+            Int.max mb (if bb > 0 then 0 else sb) ))
+        (0, 0) pieces
+    in
+    let at_b = round_up a_bytes region in
+    let at_t = round_up (at_b + b_bytes) region in
+    let size =
+      if not r.temp then at_b + b_bytes
+      else
+        Array.fold_left
+          (fun m (x : Pieces.box) -> Int.max m (at_t + temp_bytes x.len))
+          at_t pieces
+    in
+    let buffer = Rig.Buffer.create dv.rig size in
+    Fun.protect ~finally:(fun () -> ignore (Rig.Buffer.free buffer))
+    @@ fun () ->
+    let last = [| None; None |] in
+    let piece (x : Pieces.box) =
+      let ba, bb = bands x in
+      let operand side axes cast banded at (o : Nx_kernel.operand) =
+        let cuts = cuts_of axes x in
+        (* The slice's distinct elements: cuts along an axis of [o] of stride 0
+           read the same ones. A slice's axis of extent 1 may take stride 0, so
+           [o]'s own strides decide. *)
+        let (A.Any full) = o.array in
+        let seen =
+          List.filter
+            (fun (i, _, _) -> A.Layout.stride (A.layout full) i <> 0)
+            cuts
+        in
+        let o = slice_operand o cuts in
+        match cast with
+        | None -> (o, None)
+        | Some _ when banded ->
+            last.(side) <- None;
+            (o, None)
+        | Some dt ->
+            let c = cast_into buffer ~at dt o.array in
+            let again = last.(side) = Some seen in
+            last.(side) <- Some seen;
+            ({ o with array = c.view }, if again then None else Some c)
+      in
+      let oa, xa = operand 0 g.a_axes ca (ba > 0) 0 oa in
+      let ob, xb = operand 1 g.b_axes cb (bb > 0) at_b ob in
+      let all =
+        Array.map Option.some (Array.init (Array.length shape) Fun.id)
+      in
+      let part = slice dst (cuts_of all x) in
+      let dst =
+        if r.temp then temp_at buffer ~at:at_t (A.dtype dst) x.len else part
+      in
+      let copy = if r.temp then Some (A.Any dst, A.Any part) else None in
+      let init = Option.map (fun i -> slice i (cuts_of all x)) init in
+      let segments =
+        match (segments : _ Nx_kernel.segments option) with
+        | Some (Rows r) ->
+            Some
+              (Nx_kernel.Rows
+                 { r with ids = slice r.ids (cuts_of g.ids_axes x) })
+        | s -> s
+      in
+      let casts = List.filter_map Fun.id [ xa; xb ] in
+      let band =
+        if ba + bb = 0 then None else Some { Contract.a_band = ba; b_band = bb }
+      in
+      (casts, plan ?whole:(Some whole) ?band ~dst ~init ~segments oa ob, copy)
+    in
+    pieces_door dv ~written ~read buffer piece pieces
+
 (* The plan of a contraction into [dst], the door's operands [written] then
    [read]. *)
 let contract_call ?whole ?band ~batch ~contracting ~acc ~written ~read ~dst
@@ -1336,12 +1385,12 @@ let contract ~batch ~contracting ~segments ~acc ~dst ~init
         | Ok (Contract.Planned (Some c)) ->
             A.door ~written ~read issue (dv, written, read, c)
         | Ok (Contract.Recast r) ->
-            let plan ~whole ?band ~dst ~init ~segments oa ob =
+            let plan ?whole ?band ~dst ~init ~segments oa ob =
               let written = Iarray.of_list [ A.Any dst ] in
               let read = contract_reads ~init ~segments oa ob in
               ( written,
                 read,
-                contract_call ~whole ?band ~batch ~contracting ~acc ~written
+                contract_call ?whole ?band ~batch ~contracting ~acc ~written
                   ~read ~dst ~init ~segments oa ob )
             in
             recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init
