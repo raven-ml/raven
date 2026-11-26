@@ -1944,19 +1944,40 @@ let tall () =
 
 (* Memory *)
 
+(* The workspace bytes nx_metal.mli states for eig of one matrix of order [n] at
+   [t] bytes an element, with or without [vectors]: [n² + 97 n + 1,024] elements
+   for [w] alone, and with [v] at most [3 n² + 97 n + 1,024] up to order 512 and
+   [n² + 1,604 n + 1,024] past it, [4 n] floats, [n] ints, 148 bytes, a scratch,
+   the largest of [4 n] bytes, past order 75 [min(8 n², 4,096 + 2{^17} t)]
+   bytes, and [4 (b + 1) ⌈n / 127⌉] bytes and past order 127 [128 (b + 1)]
+   elements more, [b = min(n, 512)], for its products at most [641 n +
+   1,171,456] elements, and alignment at most 512 bytes. *)
+let eig_workspace ~t ~vectors n =
+  let bw = Int.min n 512 in
+  let scratch =
+    List.fold_left Int.max (4 * n)
+      [
+        (if n > 75 then Int.min (8 * n * n) (4096 + (131_072 * t)) else 0);
+        ((4 * (bw + 1) * ((n + 126) / 127))
+        + if n > 127 then 128 * (bw + 1) * t else 0);
+      ]
+  in
+  let products = (641 * n) + 1_171_456 in
+  let elements =
+    if not vectors then (n * n) + (97 * n) + 1_024
+    else if n <= 512 then (3 * n * n) + (97 * n) + 1_024
+    else (n * n) + (1_604 * n) + 1_024
+  in
+  (t * (elements + products)) + (4 * 5 * n) + 148 + scratch + 512
+
 (* eigh past 32 takes [n² + 161 n + 2048] elements, [3 n] floats, [6 n] ints and
    32 bytes a matrix for [w] alone, and [5 n² + 129 n + 2048] elements, [3 n² +
    82 n] floats, [8 n] ints and 24 bytes with [v], alignment at most 512 bytes a
    matrix and 2 KiB a call; an [a] that is not C-contiguous [m n] elements more
    a matrix, for its copy. svd's values past 32 take [M (k + 1) + 2 k] elements,
    [7 k] floats, [6 k] ints and 88 bytes a matrix; alignment at most 256 bytes a
-   matrix and 1 KiB a call. eig takes [n² + 97 n + 1,024] elements for [w]
-   alone, and with [v] at most [3 n² + 97 n + 1,024] up to order 512 and [n² +
-   1,604 n + 1,024] past it, [4 n] floats, [n] ints, 148 bytes, a scratch, the
-   largest of [4 n] bytes, past order 75 [min(8 n², 4,096 + 2{^17} t)] bytes,
-   and [4 (b + 1) ⌈n / 127⌉] bytes and past order 127 [128 (b + 1)] elements
-   more, [b = min(n, 512)], and for its products at most [641 n + 1,171,456]
-   elements; alignment at most 512 bytes a matrix and 2 KiB a call. *)
+   matrix and 1 KiB a call; eig as [eig_workspace] and alignment at most 2 KiB a
+   call. *)
 let test_memory () =
   let b = metal () in
   let module Kn = (val b.kernels) in
@@ -2004,26 +2025,8 @@ let test_memory () =
           let a = make D.Float32 [| nb; n; n |]
           and w = make D.Complex64 [| nb; n |]
           and v = make D.Complex64 [| nb; n; n |] in
-          let t = 4 and bw = Int.min n 512 in
-          let scratch =
-            List.fold_left Int.max (4 * n)
-              [
-                (if n > 75 then Int.min (8 * n * n) (4096 + (131_072 * t))
-                 else 0);
-                ((4 * (bw + 1) * ((n + 126) / 127))
-                + if n > 127 then 128 * (bw + 1) * t else 0);
-              ]
-          in
-          let products = (641 * n) + 1_171_456 in
-          let per elements =
-            (t * (elements + products)) + (4 * 5 * n) + 148 + scratch + 512
-          in
-          let alone = per ((n * n) + (97 * n) + 1_024) in
-          let with_v =
-            per
-              (if n <= 512 then (3 * n * n) + (97 * n) + 1_024
-               else (n * n) + (1_604 * n) + 1_024)
-          in
+          let alone = eig_workspace ~t:4 ~vectors:false n
+          and with_v = eig_workspace ~t:4 ~vectors:true n in
           Kernels_cases.loop_held b
             ~bound:((nb * alone) + 2048)
             (fun () ->
@@ -2375,6 +2378,32 @@ let slices_examples =
         ])
     floats
 
+(* eig's planned workspace, the device's workspace or the fresh buffer of its
+   peak (plan.mli's finish), within the bytes the mli states for one matrix and
+   a call's 2 KiB of alignment, at orders 2,048 and 4,100, w alone and with v.
+   Past order about 1,450 an n² term in the products' sums would pass the bound,
+   where test_memory's orders stay under its constant. Planning alone, no
+   GPU. *)
+let test_eig_planned_workspace () =
+  List.iter
+    (fun (name, dt, t) ->
+      List.iter
+        (fun (n, vectors) ->
+          let msg = Printf.sprintf "%s %d, v %b" name n vectors in
+          match least (fun () -> eig_plans ~vectors dt n) with
+          | None -> failf "%s: declined" msg
+          | Some p ->
+              let fresh =
+                Array.fold_left
+                  (fun m s -> match s with Plan.Fresh k -> m + k | _ -> m)
+                  0 p.slots
+              in
+              at_most ~msg int
+                ~than:(eig_workspace ~t ~vectors n + 2048)
+                (p.workspace + fresh))
+        [ (2048, false); (2048, true); (4100, false); (4100, true) ])
+    [ ("float32", D.Any D.Float32, 4); ("complex64", D.Any D.Complex64, 8) ]
+
 (* Planned on the host's facts past a thread's back substitution, eig with v:
    each launch's estimate lies within the budget, so its bytes within what the
    budget moves at the bandwidth; and the substitution packs its units, each
@@ -2590,6 +2619,8 @@ let eig_vectors () =
         ~examples:slices_examples slices_case law_eig_slices;
       test "a column of NaN stays in its matrix" test_eig_finish_nan;
       test "plans pack the substitution's launches" test_eig_vector_plans;
+      test "plans take the workspace the interface states"
+        test_eig_planned_workspace;
       test "declines past the orders the interface states" test_eig_frontier;
     ]
 
