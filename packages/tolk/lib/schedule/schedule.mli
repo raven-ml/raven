@@ -243,7 +243,11 @@ val create_linear_with_vars :
     on several devices, on two writes over one state, an effect listed over a
     state that needs it or a loop as {!Prepare.sequence} refuses, on a store
     through a bitcast into bytes that are no run of its storage
-    ({!Prepare.prepare_rangeify}), or as {!create_schedule} does. *)
+    ({!Prepare.prepare_rangeify}), on an argument of a call compiled on its
+    own that the call cannot take as it is and that it writes
+    ({!Shape.written_params}), that loops move along or that is a constant,
+    or whose copy cannot start where its parameter assumes
+    ({!Indexing.run_rangeify}), or as {!create_schedule} does. *)
 
 (**/**)
 

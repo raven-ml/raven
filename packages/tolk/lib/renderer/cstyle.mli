@@ -187,8 +187,9 @@ val hip : Helpers.Target.t -> Renderer.t
     threads on each axis, and a workgroup shares 64 KiB of memory. The tensor
     cores are those of the GPU ({!Tc.amd}). The 8-bit floats are the [fnuz] ones
     on ["gfx942"] and {!Dtype.fp8_ocp} on ["gfx950"], ["gfx1200"] and
-    ["gfx1201"], and none elsewhere. A conversion of a {!Dtype.Float32} to one
-    gives the value {!Dtype.truncate} gives. A load marked ["nontemporal"]
+    ["gfx1201"], and none elsewhere. A conversion to one from any type, of a
+    constant too, gives the value {!Dtype.truncate} gives, rounding once
+    ({!Decomp_dtype.narrow}). A load marked ["nontemporal"]
     bypasses the caches. A conversion to
     {!Dtype.Bfloat16} from an integer or a {!Dtype.Float32} rounds once, to
     nearest with ties to even, a NaN staying a NaN, and one from it to a

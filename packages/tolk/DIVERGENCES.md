@@ -8467,8 +8467,8 @@ reason and its pins.
   After state as its trip starts`, `› an After state's fixed runs at other
   offsets`, `› two fixed runs of an After state`, `› an After state's fixed
   run through a join`, `› a loop named by an older state, a run of the later`,
-  `› a bitcast run of an After state read each trip`, `› older and sibling
-  states' runs stay as they were`, `› two loops in sequence read their runs`,
+  `› a bitcast run of an After state read each trip`, `› an older state's run
+  stays as it was`, `› two loops in sequence read their runs`,
   `› a loop's older run of storage leaves the state before it`.
 
 ## D429. Withdrawn
