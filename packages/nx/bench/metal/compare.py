@@ -112,10 +112,12 @@ nx.metal writes: L, U and the rows' order (PyTorch's as pivots, which
 lu_unpack would expand to an m x m matrix). eigh, eigvalsh and svdvals
 are torch.linalg's on MPS and MLX's eigh, eigvalsh and svd without
 vectors on its CPU stream, since MLX's linalg has no GPU kernels: their
-bar is the faster of PyTorch on the GPU and MLX on the CPU. Each runs
-unchained: an output fed back as the operand would change the spectrum
-the row times. A move is the library's gather, take along an axis,
-concatenation or pad. Its indices are int64 in PyTorch, as in nx.metal's
+bar is the faster of PyTorch on the GPU and MLX on the CPU. eig and
+eigvals are torch.linalg's and MLX's on the CPU, where both run them:
+PyTorch has no MPS kernels for them. Each runs unchained: an output
+fed back as the operand would change the spectrum the row times. A
+move is the library's gather, take along an axis, concatenation or
+pad. Its indices are int64 in PyTorch, as in nx.metal's
 rows, and int32 in MLX, its default, so MLX's reads fewer bytes. The
 gathers whose output is smaller than their operand run as issued in
 PyTorch and chained by a dependence through their indices in MLX:
@@ -323,7 +325,7 @@ FOLD_N, FOLD_C, FOLD_HW, FOLD_K = 32, 64, 64, 3
 PATCH_N, PATCH_C, PATCH_HW, PATCH_K = 16, 64, 256, 16
 
 # The spectral routines' specs, `KIND DTYPE MxN`.
-SPECTRAL = ("eigh", "eigvalsh", "svdvals")
+SPECTRAL = ("eigh", "eigvalsh", "svdvals", "eig", "eigvals")
 
 
 def range_runs(runs, n):
@@ -575,8 +577,12 @@ def torch_row(spec):
         # eigh and eigvalsh read the operand's lower triangle, as nx.metal's
         # rows do.
         f = {"eigh": torch.linalg.eigh, "eigvalsh": torch.linalg.eigvalsh,
-             "svdvals": torch.linalg.svdvals}[kind]
-        return f, [torch_draw(shape(fields[1]), dt)], None
+             "svdvals": torch.linalg.svdvals, "eig": torch.linalg.eig,
+             "eigvals": torch.linalg.eigvals}[kind]
+        a = torch_draw(shape(fields[1]), dt)
+        # PyTorch has no MPS kernels for eig and eigvals: they run on the
+        # CPU, on a copy of the operand there.
+        return f, [a.cpu() if kind in ("eig", "eigvals") else a], None
     if kind == "move":
         return torch_move(fields[0], dt)
 
@@ -969,7 +975,9 @@ def mlx_row(spec):
         fs = {"eigh": lambda a: mx.linalg.eigh(a, stream=mx.cpu),
               "eigvalsh": lambda a: mx.linalg.eigvalsh(a, stream=mx.cpu),
               "svdvals": lambda a: mx.linalg.svd(a, compute_uv=False,
-                                                 stream=mx.cpu)}
+                                                 stream=mx.cpu),
+              "eig": lambda a: mx.linalg.eig(a, stream=mx.cpu),
+              "eigvals": lambda a: mx.linalg.eigvals(a, stream=mx.cpu)}
         return fs[kind], [mlx_draw(shape(fields[1]), dt, key)], None
     if kind == "move":
         return mlx_move(fields[0], dt, key)
