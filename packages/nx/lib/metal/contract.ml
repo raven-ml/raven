@@ -787,17 +787,16 @@ let fit (e : extents) p =
    before it where that one's stride is its stride times its extent. *)
 let run l axes =
   let extent = ref 1 and stride = ref 0 and runs = ref 0 in
-  Array.iter
-    (fun a ->
-      let e = L.dim l a in
-      if e = 0 then extent := 0
-      else if e > 1 then begin
-        let s = L.stride l a in
-        if !runs = 0 || !stride <> s * e then incr runs;
-        stride := s;
-        extent := !extent * e
-      end)
-    axes;
+  for i = 0 to Array.length axes - 1 do
+    let e = L.dim l axes.(i) in
+    if e = 0 then extent := 0
+    else if e > 1 then begin
+      let s = L.stride l axes.(i) in
+      if !runs = 0 || !stride <> s * e then incr runs;
+      stride := s;
+      extent := !extent * e
+    end
+  done;
   if !extent = 0 then Some (0, 0)
   else if !runs <= 1 then Some (!extent, if !extent > 1 then !stride else 0)
   else None
