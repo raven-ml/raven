@@ -14911,6 +14911,24 @@ let law_mixed_pieces (w, p) =
     (cut_into && Array.exists (fun (x, y) -> x + y > w_bytes) sizes);
   equal (array string) want got
 
+(* contract.mli: a contraction of no outputs is planned as nothing, so a mixed
+   one casts neither operand: no launch runs, whatever the terms. *)
+let mixed_empty (m, n) =
+  let d = S.device () and k = 300 in
+  let a = A.create d D.Int8 (Iarray.of_list [ m; k ]) in
+  let b = A.create d D.Bfloat16 (Iarray.of_list [ k; n ]) in
+  let dst = A.create d D.Float32 (Iarray.of_list [ m; n ]) in
+  let got, launches =
+    Plan.traced @@ fun () ->
+    Nx_metal.contract ~batch:(Iarray.of_list [])
+      ~contracting:(Iarray.of_list [ (1, 0) ])
+      ~segments:None ~acc:(D.Any D.Float32) ~dst ~init:None
+      { Nx_kernel.array = A.Any a; scale = None }
+      { Nx_kernel.array = A.Any b; scale = None }
+  in
+  equal answer A.Done got;
+  equal ~msg:"launches" int 0 (List.length launches)
+
 (* nx_metal.mli: a cast line past the buffer whose terms make several runs of
    strides is cast whole, and the call keeps its bits. a is [1; k1; k2] of
    strides [k1 k2; 1; k1]: its terms do not merge. Beside a b not cast, no band
@@ -19921,6 +19939,11 @@ let () =
                "a float32 contraction whose casts pass its buffer is cut into \
                 pieces of its bits"
                mixed_pieces_case law_mixed_pieces;
+             cases
+               ~id:(fun (m, n) -> Printf.sprintf "%d x %d" m n)
+               "a mixed contraction of no outputs casts nothing"
+               [ (0, 200); (200, 0) ]
+               mixed_empty;
              test "a cast line of several runs past the buffer is cast whole"
                (band_runs ~cast_b:false);
              test
