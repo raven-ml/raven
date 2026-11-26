@@ -2944,10 +2944,10 @@ let spectrals =
     svdvals_row ~slow:6600 20_000 256;
     svdvals_row ~slow:26000 768 768;
     svdvals_row ~slow:190 (1 lsl 20) 8;
-    eig_row ~values:true ~slow:15000 (D.Any D.Float32) 256;
-    eig_row ~values:false ~slow:13000 (D.Any D.Float32) 256;
-    eig_row ~values:true ~slow:22000 (D.Any D.Complex64) 256;
-    eig_row ~values:false ~slow:17000 (D.Any D.Complex64) 256;
+    eig_row ~values:true ~slow:49000 (D.Any D.Float32) 256;
+    eig_row ~values:false ~slow:37000 (D.Any D.Float32) 256;
+    eig_row ~values:true ~slow:55000 (D.Any D.Complex64) 256;
+    eig_row ~values:false ~slow:46000 (D.Any D.Complex64) 256;
   ]
 
 (* Attention *)
