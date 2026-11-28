@@ -72,7 +72,9 @@ starts Metal's compiler, and is timed apart. It prints each build's
 median, the runs' spread and, but for a step's, its bytes of
 applegpu_g13s code from the toolchain's metal-tt, a guide: on an M1 Max
 a cold build took 5-11 ms a KiB, by the code. Then it prints each family's sums.
-NAMEs choose kernels or families; --stale chooses, among them, the
+The code, which needs no GPU, is computed before any build is timed, at
+the constants each function declares in its metallib, and the builds
+cold.m makes must be those. NAMEs choose kernels or families; --stale chooses, among them, the
 builds whose rows of the record are missing or stale, and --count N the
 first N, so that a run fits a hold.
 
@@ -316,11 +318,30 @@ def copied(files, directory):
 # The metallib and the IR
 
 
-def tags(lib):
-    """Each function of the metallib [lib]: its tags, by tag. A
-    metallib's header is followed by its function list: a count, then for
-    each function its byte length and its tags, a 4-byte name and a 16-bit
-    length before each value, until ENDT."""
+# A metallib's header holds, after the function list's offset and size,
+# those of its public metadata and of its private metadata.
+PUBLIC_AT, PRIVATE_AT = 40, 56
+
+
+def placed(lib, i, end):
+    """The tags of [lib] from [i] to [end] or ENDT, a 4-byte name and a
+    16-bit length before each value: each value's (offset, length), by
+    tag."""
+    fields = {}
+    while i < end:
+        tag = lib[i:i + 4]
+        if tag == b"ENDT":
+            break
+        n, = struct.unpack_from("<H", lib, i + 4)
+        fields[tag] = (i + 6, n)
+        i += 6 + n
+    return fields
+
+
+def entries(lib):
+    """Each function of the metallib [lib]: where each of its tags' values
+    lies, by tag. A metallib's header is followed by its function list: a
+    count, then for each function its byte length and its tags."""
     if lib[:4] != b"MTLB":
         sys.exit("not a metallib")
     list_at, = struct.unpack_from("<Q", lib, 24)
@@ -329,18 +350,15 @@ def tags(lib):
     out = []
     for _ in range(count):
         length, = struct.unpack_from("<I", lib, at)
-        i, end = at + 4, at + length
-        fields = {}
-        while i < end:
-            tag = lib[i:i + 4]
-            if tag == b"ENDT":
-                break
-            n, = struct.unpack_from("<H", lib, i + 4)
-            fields[tag] = lib[i + 6:i + 6 + n]
-            i += 6 + n
-        out.append(fields)
-        at = end
+        out.append(placed(lib, at + 4, at + length))
+        at += length
     return out
+
+
+def tags(lib):
+    """Each function of the metallib [lib]: its tags, by tag."""
+    return [{tag: lib[i:i + n] for tag, (i, n) in fields.items()}
+            for fields in entries(lib)]
 
 
 def functions(lib):
@@ -360,6 +378,43 @@ def hashes(lib):
     upper-case hex, as metal-objdump prints a module's."""
     return {fields[b"NAME"].rstrip(b"\0").decode(): fields[b"HASH"].hex().upper()
             for fields in tags(lib) if b"NAME" in fields and b"HASH" in fields}
+
+
+def name_of(lib, fields):
+    """The name of the function of [lib] whose tags lie at [fields]."""
+    i, n = fields[b"NAME"]
+    return lib[i:i + n].rstrip(b"\0").decode()
+
+
+# MTLDataTypeBool, a function constant's type in a metallib's metadata.
+BOOL_TYPE = 53
+
+
+def constants(lib):
+    """Each function of the metallib [lib], by name: the (index, type) of
+    each function constant it declares, by index, as Metal reads them. A
+    function's public metadata, at its OFFT tag's first offset into the
+    section, is a byte length and tags; its CNST tag holds a 16-bit count,
+    then each constant's name, its MTLDataType, its 16-bit index and a
+    byte."""
+    public, = struct.unpack_from("<Q", lib, PUBLIC_AT)
+    out = {}
+    for fields in entries(lib):
+        i, _ = fields[b"OFFT"]
+        at = public + struct.unpack_from("<Q", lib, i)[0]
+        length, = struct.unpack_from("<I", lib, at)
+        cs = []
+        if b"CNST" in (meta := placed(lib, at + 4, at + 4 + length)):
+            i, _ = meta[b"CNST"]
+            count, = struct.unpack_from("<H", lib, i)
+            i += 2
+            for _ in range(count):
+                i = lib.index(b"\0", i) + 1
+                ty, index = struct.unpack_from("<BH", lib, i)
+                cs.append((index, ty))
+                i += 4
+        out[name_of(lib, fields)] = sorted(cs)
+    return out
 
 
 def kernels_of(ir):
@@ -513,6 +568,33 @@ def code_sizes(lib, names):
     return out
 
 
+def first_private(lib, name):
+    """[lib] with the function [name]'s private metadata read from the
+    section's first entry, which must hold the same bytes as its own. A
+    function's OFFT tag holds its private metadata's offset into the
+    section second, an entry of a byte length and its tags. This works
+    around a bug of the applegpu-nt that metal-tt runs, at the toolchain's
+    VERSION, 32023.864: it finds a specialised function's entry only among
+    the section's first ones and stops on another, though Metal reads
+    each, at loop_map_tiled's, the fourth of six, with "cannot find
+    private metadata at offset '24'"."""
+    private, = struct.unpack_from("<Q", lib, PRIVATE_AT)
+
+    def entry(offset):
+        length, = struct.unpack_from("<I", lib, private + offset)
+        return lib[private + offset:private + offset + 4 + length]
+
+    fields = next(f for f in entries(lib) if name_of(lib, f) == name)
+    i, _ = fields[b"OFFT"]
+    offset, = struct.unpack_from("<Q", lib, i + 8)
+    if entry(offset) != entry(0):
+        sys.exit(f"{name}: its private metadata is not the first "
+                 "function's, so metal-tt cannot specialise it")
+    out = bytearray(lib)
+    struct.pack_into("<Q", out, i + 8, 0)
+    return bytes(out)
+
+
 def specialised_size(lib, name, values):
     """The bytes of SIZES_ARCH code of the kernel [name] of the metallib
     [lib] specialised by [values], each bool constant's (index, value):
@@ -521,7 +603,7 @@ def specialised_size(lib, name, values):
         d = Path(directory)
         source, archive, spec = (d / "in.metallib", d / "out.metallib",
                                  d / "pipelines.mtlp-json")
-        source.write_bytes(lib)
+        source.write_bytes(first_private(lib, name))
         spec.write_text(json.dumps({
             "libraries": {
                 "paths": [{"label": "nx", "path": str(source)}],
@@ -654,6 +736,36 @@ def values_of(text):
     return tuple(tuple(map(int, p.split("="))) for p in text.split(","))
 
 
+def planned(builds, declares):
+    """Each build cold.m makes of [builds], by (name, values) as it prints
+    them, the values of the constants its function declares, as cold.m
+    prints them: a kernel alone, [(name, None)], at each value of its bool
+    constants, "-" for none; a key at its values, each constant taking its
+    index's. [declares] holds each function's constants, by name."""
+    out = {}
+    for n, v in builds:
+        cs = declares[n]
+        if v is None:
+            if any(ty != BOOL_TYPE for _, ty in cs):
+                sys.exit(f"{n}: a constant is no bool, so no value of it "
+                         "is cold.m's to list")
+            if not cs:
+                out[(n, "-")] = "-"
+                continue
+            for k in range(1 << len(cs)):
+                text = ",".join(f"{i}={(k >> j) & 1}"
+                                for j, (i, _) in enumerate(cs))
+                out[(n, text)] = text
+            continue
+        given = dict(values_of(v))
+        missing = [i for i, _ in cs if i not in given]
+        if missing:
+            sys.exit(f"{n}: the key {v} gives no value of constants "
+                     f"{missing}")
+        out[(n, v)] = ",".join(f"{i}={given[i]}" for i, _ in cs) or "-"
+    return out
+
+
 def sizes(families, chosen, stale, count):
     """Prints, for each build that [chosen] names, by its kernel's name or
     its family's (every build if [chosen] is empty), and, if [stale], whose
@@ -694,6 +806,19 @@ def sizes(families, chosen, stale, count):
         builds = stale_builds(builds, record, modules)
     if count is not None:
         builds = builds[:count]
+    declares = {}
+    for lib in libs.values():
+        declares.update(constants(lib))
+    made = planned(builds, declares)
+    # The code first: it needs no GPU, so a failure costs no timed round.
+    library = libs[LIBRARY]
+    plain = [n for (n, v) in made if v == "-"]
+    code = {(n, "-"): kib for n, kib in code_sizes(library, plain).items()}
+    for (n, v), values in made.items():
+        if v == "-" or families[n] == STEPS_FAMILY:
+            continue
+        lib = libs[families[n]] if n in keyed else library
+        code[(n, v)] = specialised_size(lib, n, values_of(values))
     load = os.getloadavg()[0]
     host = machine()
     date = datetime.datetime.now(datetime.timezone.utc).strftime(
@@ -724,14 +849,10 @@ def sizes(families, chosen, stale, count):
                 for key, ms in builds_ms.items():
                     times.setdefault(key, []).append(ms)
     timed = time.monotonic() - start
-    library = libs[LIBRARY]
-    plain = [n for (n, v) in times if v == "-"]
-    code = {(n, "-"): kib for n, kib in code_sizes(library, plain).items()}
-    for n, v in times:
-        if v == "-" or families[n] == STEPS_FAMILY:
-            continue
-        lib = libs[families[n]] if n in keyed else library
-        code[(n, v)] = specialised_size(lib, n, values_of(declared[(n, v)]))
+    if declared != made:
+        odd = sorted(set(declared.items()) ^ set(made.items()))
+        sys.exit(f"cold.m's builds and their constants are not those the "
+                 f"metallibs declare: {odd[:4]}")
     out = []
     for (n, v), ms in times.items():
         ms = sorted(ms)
