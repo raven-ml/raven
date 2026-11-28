@@ -6934,8 +6934,10 @@ its lock and from samples the dashboard saw arrive.
   `quill.protocol` and `quill.cli`.
 - `quill open` is not supported on Windows, where `quill serve` ran.
   `quill run`, `check` and `html` are.
-- quill depends on cmarkit and cmdliner, and no longer on ocamlfind,
-  bytesrw, jsont, mosaic, matrix, toffee or tree-sitter.
+- **Breaking:** quill needs OCaml 5.5, where it built on 5.4: the runner
+  counts domains with `Domain.count`.
+- quill depends on cmarkit 0.4.0 and cmdliner 2.0.0 or later, and no longer
+  on ocamlfind, bytesrw, jsont, mosaic, matrix, toffee or tree-sitter.
 - quill reads no old marker. To migrate a notebook, delete its stored
   outputs and run `quill run`:
   - `<!-- quill:cell id="…" -->` goes; `{.run #id}` anchors a cell's figure.
