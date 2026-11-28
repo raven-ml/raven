@@ -21485,7 +21485,8 @@ let test_direct_keys () =
   in
   let sum = Nx_kernel.Monoid Sum in
   case (D.Any D.Int32) sum ~into:D.Int32 Kn.Loop_reduce_direct [ Kn.key_int ];
-  case (D.Any D.Uint32) sum ~into:D.Uint32 Kn.Loop_reduce_direct [ Kn.key_uint ];
+  let u32 = D.Any D.Uint32 in
+  case u32 sum ~into:D.Uint32 Kn.Loop_reduce_direct [ Kn.key_uint ];
   case (D.Any D.Float32) sum ~into:D.Float32 Kn.Loop_reduce_direct [];
   case (D.Any D.Float16) sum ~into:D.Float32 Kn.Loop_reduce_direct
     [ Kn.key_bits16 ];
@@ -21564,8 +21565,9 @@ let of_one =
 
 (* Loop.mli: a key whose grant refuses it is asked once, and the plan takes the
    path ranked next, which launches it nowhere. A key of 4 elements a thread
-   always has one, its tape at 1; a key of 1 element a thread has one where the
-   plan ranked another, such as a map's at 4 elements a thread. *)
+   always has one, its tape at 1, and a direct or centered reduction's its tape;
+   a key of 1 element a thread has one where the plan ranked another, such as a
+   map's at 4 elements a thread. *)
 let law_refused case =
   List.iter
     (fun plan ->
@@ -21589,37 +21591,71 @@ let law_refused case =
           let resolved =
             match r with Ok (Some _) -> true | Ok None | Error _ -> false
           in
-          cover "a refused key of 4 elements a thread"
+          cover "a refused key whose kernel has a next path"
             (resolved && not (List.mem k of_one));
           cover "a refused key of 1 element a thread" (List.mem k of_one);
           equal ~msg:"keys refused but launched" (list string) []
             (labels (List.filter (( = ) target) (launched r)));
           if not (List.mem k of_one) then
-            equal ~msg:(Plan.label (fst target) (snd target)) bool true resolved)
+            let label = Plan.label (fst target) (snd target) in
+            equal ~msg:label bool true resolved)
     (key_plans case)
+
+(* A float16 array of [s] on the device, its elements' exponents below 16:
+   finite, of magnitude under 2, subnormals among them. *)
+let finite16 st s =
+  let x = A.create (S.device ()) D.Float16 (Iarray.of_array s) in
+  let b = A.buffer x in
+  let n = Rig.Buffer.length b in
+  let r = Bytes.of_string (random_bytes st n) in
+  for i = 0 to (n / 2) - 1 do
+    let hi = (2 * i) + 1 in
+    Bytes.set_uint8 r hi (Bytes.get_uint8 r hi land 0xbf)
+  done;
+  Rig.Buffer.blit_from_string (Bytes.to_string r) 0 b 0 n;
+  x
 
 (* nx_metal.mli: a call makes the pipelines of the keys it launches alone; a key
    the device refused is launched by no later call, which takes the path ranked
-   next and gives the same bits: a map of exp at 4 elements a thread, then at 1,
-   and a direct sum of int32, then by its tape. *)
+   next and gives the same bits: a map of (x + y) x, which no direct kernel
+   takes, at 4 elements a thread, then at 1;
+   a direct sum of int32, and of float16 into float32, and a centered
+   Logsumexp of float16 into float32, then by their tapes. A float32 sum's
+   terms, finite, show any change of their association in its bits. *)
 let test_refused_keys () =
   let b = backend () in
   let d = b.device in
   let st = Random.State.make [| 7 |] in
   let x = drawn st D.Float32 [| 8192 |] in
+  let y = drawn st D.Float32 [| 8192 |] in
   let i = drawn st D.Int32 [| 8; 4; 64 |] in
+  let h = finite16 st [| 8; 4; 64 |] in
   let f32 = D.Any D.Float32 in
-  let exp =
-    P.v ~ins:[| f32 |] [| P.In 0; Op1 (Unary Exp, f32, 0) |] ~outs:[| 1 |]
+  let fused =
+    P.v ~ins:[| f32; f32 |]
+      [| P.In 0; In 1; Op2 (Binary Add, 0, 1); Op2 (Binary Mul, 2, 0) |]
+      ~outs:[| 3 |]
   in
   let id = P.v ~ins:[| D.Any D.Int32 |] [| P.In 0 |] ~outs:[| 0 |] in
+  let id16 = P.v ~ins:[| D.Any D.Float16 |] [| P.In 0 |] ~outs:[| 0 |] in
+  let reduced r =
+    let y = A.create d D.Float32 [| 4 |] in
+    let a =
+      Nx_metal.reduce id16 ~shape:[| 8; 4; 64 |] ~axes:[| 0; 2 |]
+        [| (r, 0) |]
+        ~dsts:[| A.Any y |] [| Plain h |]
+    in
+    (a, elements y)
+  in
   let calls =
     [
-      ( "exp",
+      ( "map",
         fun () ->
-          let y = A.create d D.Float32 [| 8192 |] in
-          let a = Nx_metal.map exp ~dsts:[| A.Any y |] [| Plain x |] in
-          (a, elements y) );
+          let z = A.create d D.Float32 [| 8192 |] in
+          let a =
+            Nx_metal.map fused ~dsts:[| A.Any z |] [| Plain x; Plain y |]
+          in
+          (a, elements z) );
       ( "sum",
         fun () ->
           let y = A.create d D.Int32 [| 4 |] in
@@ -21629,6 +21665,8 @@ let test_refused_keys () =
               ~dsts:[| A.Any y |] [| Plain i |]
           in
           (a, elements y) );
+      ("float16 sum", fun () -> reduced (Monoid Sum));
+      ("float16 logsumexp", fun () -> reduced Logsumexp);
     ]
   in
   let keys traced =
@@ -21652,6 +21690,7 @@ let test_refused_keys () =
       let (got, want), traced = Plan.traced call in
       equal ~msg:what answer A.Done got;
       let first = keys traced in
+      equal ~msg:(what ^ ": no key launched") bool false (first = []);
       equal ~msg:(what ^ ": keys kept") int (List.length first)
         (Nx_metal.kept_keys_on d);
       List.iter
