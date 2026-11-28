@@ -2875,6 +2875,12 @@ val changes : t -> int
     is lost: it never decreases, and grows each time {!budget}[ d] or
     {!lost}[ d] changes. [nx.top] sums it over a set's devices. *)
 
+val devices : unit -> t list
+(** [devices ()] are {!host} then, in slot order, each device that holds a
+    slot ({!section-opening}), lost ones included. A device that left its
+    slot, as a closed one does once nothing of it remains to return, is not
+    among them. [rig.top] lists them as the instances of its observer. *)
+
 (** The times of a run's steps, which [Rig_program.time] reads. *)
 module Timer : sig
   type t

@@ -5,11 +5,11 @@
 
 /* The walk behind Walk.fingerprints.
 
-   quill_walk(values, shapes, channels) hashes the graph each root reaches,
-   one root after another, with one table of visited blocks for all of them.
-   It first empties the minor heap, then allocates nothing on the OCaml heap
-   and calls no OCaml code until the walk ends, so no block it holds moves or
-   dies. It walks only while no other domain runs, which it reads once the
+   quill_walk(values, shapes, channels, instances) hashes the graph each root
+   reaches, one root after another, with one table of visited blocks for all
+   of them. It first empties the minor heap, then allocates nothing on the
+   OCaml heap and calls no OCaml code until the walk ends, so no block it
+   holds moves or dies. It walks only while no other domain runs, which it reads once the
    minor heap is empty, holding the domain lock: no domain can start then but
    from this one. Otherwise every root is opaque. Its table and its stack are
    malloc'd.
@@ -30,6 +30,8 @@
    - Elements s: an array whose elements have shape s.
 
    By representation:
+   - an instance, a block that instances lists with an Observe shape: as that
+     shape, by identity;
    - a scannable block: its fields; a forced lazy is its value, since the GC
      may replace a reference to one by its value;
    - a closure: its code pointers and closure information as words, then its
@@ -158,6 +160,35 @@ static int table_reserve(table *t) {
   return 1;
 }
 
+/* Instances: blocks by address, sorted, each with its Observe shape. They do
+   not move while the walk runs. */
+
+typedef struct {
+  uintptr_t addr;
+  value shape;
+} instance;
+
+static int instance_order(const void *a, const void *b) {
+  uintptr_t x = ((const instance *)a)->addr, y = ((const instance *)b)->addr;
+  return (x > y) - (x < y);
+}
+
+/* [instances_of a n] are the blocks of [a], which holds value then shape for
+   each, sorted, and their number in [n]: NULL if they cannot be held. An
+   immediate has no identity and is left out. */
+static instance *instances_of(value a, size_t *n) {
+  size_t pairs = Wosize_val(a) / 2;
+  instance *t = malloc((pairs + 1) * sizeof(instance));
+  *n = 0;
+  if (t == NULL) return NULL;
+  for (size_t i = 0; i < pairs; i++) {
+    value v = Field(a, 2 * i);
+    if (Is_block(v)) t[(*n)++] = (instance){(uintptr_t)v, Field(a, 2 * i + 1)};
+  }
+  qsort(t, *n, sizeof(instance), instance_order);
+  return t;
+}
+
 /* Growable arrays of work and of recorded values. */
 
 typedef struct {
@@ -191,6 +222,8 @@ static int vec_push(vec *s, const void *x) {
 
 typedef struct {
   table seen;
+  instance *instances;
+  size_t n_instances;
   vec stack, records, names;
   uint32_t *named; /* per root, 1 + the last root that named it */
   value channels;
@@ -245,8 +278,33 @@ static void custom(walk *w, value v) {
   }
 }
 
+static void observe(walk *w, value v, value shape) {
+  record r = {v, w->root, (uint32_t)Int_val(Field(shape, 0))};
+  put(&w->h, Mark_observed);
+  put(&w->h, w->observations++);
+  if (!vec_push(&w->records, &r)) w->failed = 1;
+}
+
+/* [instance_shape w v] is the shape of the instance [v], or [Shape_repr]. */
+static value instance_shape(walk *w, value v) {
+  size_t lo = 0, hi = w->n_instances;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    uintptr_t a = w->instances[mid].addr;
+    if (a == (uintptr_t)v) return w->instances[mid].shape;
+    if (a < (uintptr_t)v) lo = mid + 1;
+    else hi = mid;
+  }
+  return Shape_repr;
+}
+
 /* [representation w v tag size] reads block [v] by representation. */
 static void representation(walk *w, value v, tag_t tag, mlsize_t size) {
+  value shape = instance_shape(w, v);
+  if (shape != Shape_repr) {
+    observe(w, v, shape);
+    return;
+  }
   switch (tag) {
   case Closure_tag: {
     mlsize_t env = Start_env_closinfo(Closinfo_val(v));
@@ -273,13 +331,6 @@ static void representation(walk *w, value v, tag_t tag, mlsize_t size) {
     if (tag < No_scan_tag) push_fields(w, v, 0, size, Val_unit);
     break;
   }
-}
-
-static void observe(walk *w, value v, value shape) {
-  record r = {v, w->root, (uint32_t)Int_val(Field(shape, 0))};
-  put(&w->h, Mark_observed);
-  put(&w->h, w->observations++);
-  if (!vec_push(&w->records, &r)) w->failed = 1;
 }
 
 static void visit(walk *w, value v, value shape) {
@@ -361,8 +412,9 @@ static void visit(walk *w, value v, value shape) {
   representation(w, block, tag, size);
 }
 
-CAMLprim value quill_walk(value values, value shapes, value channels) {
-  CAMLparam3(values, shapes, channels);
+CAMLprim value quill_walk(value values, value shapes, value channels,
+                          value instances) {
+  CAMLparam4(values, shapes, channels, instances);
   CAMLlocal4(ints, observed, names, result);
   caml_minor_collection();
 
@@ -373,8 +425,9 @@ CAMLprim value quill_walk(value values, value shapes, value channels) {
   w.records.size = sizeof(record);
   w.names.size = 2 * sizeof(uint32_t);
   w.named = calloc(roots + 1, sizeof(uint32_t));
-  w.failed = out == NULL || w.named == NULL || !table_init(&w.seen, 1024) ||
-             !caml_domain_alone();
+  w.instances = instances_of(instances, &w.n_instances);
+  w.failed = out == NULL || w.named == NULL || w.instances == NULL ||
+             !table_init(&w.seen, 1024) || !caml_domain_alone();
 
   for (mlsize_t r = 0; r < roots && out != NULL; r++) {
     w.h = hash_seed;
@@ -393,11 +446,12 @@ CAMLprim value quill_walk(value values, value shapes, value channels) {
     out[3 * r + 2] = w.opaque || w.failed;
   }
   table_free(&w.seen);
+  free(w.instances);
   free(w.stack.p);
   free(w.named);
 
   /* The recorded values are in the major heap, which no allocation moves,
-     and the roots still reach them. */
+     and the roots or the instances still reach them. */
   ints = caml_alloc(3 * roots, 0);
   for (mlsize_t r = 0; r < roots; r++) {
     int known = out != NULL;

@@ -18,6 +18,10 @@ val find : string -> t option
 (** [find name] is the description of the library [name], or [None] when no
     [META] file describes it or the file does not read. *)
 
+val requires : t -> string list
+(** [requires t] are the libraries [t] requires under no predicate: those its
+    [requires] fields without predicates name, in order. *)
+
 val is_ppx : t -> bool
 (** [is_ppx t] is [true] when [t] is a preprocessor: it sets [ppx], or
     [library_kind] to [ppx_rewriter] or [ppx_deriver]. *)

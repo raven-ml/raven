@@ -114,6 +114,17 @@ let find name =
           | entries -> subpackage entries path
           | exception (Exit | Sys_error _) -> None)
 
+(* A [requires] value separates names with blanks or commas. *)
+let requires t =
+  let blank = function ' ' | '\t' | '\n' | '\r' | ',' -> ' ' | c -> c in
+  let names value =
+    String.split_on_char ' ' (String.map blank value) |> List.filter (( <> ) "")
+  in
+  List.concat_map
+    (function
+      | Var { name = "requires"; preds = []; value } -> names value | _ -> [])
+    t
+
 let is_ppx t =
   List.exists
     (function

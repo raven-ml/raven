@@ -29,7 +29,12 @@
     of each notebook: the one [--runner EXE] names, which must link exactly the
     declared libraries; quill itself, which links no library, for a notebook
     that declares none; and otherwise the runner it builds for the declaration
-    and keeps in its cache, which [--rebuild] builds anew.
+    and keeps in its cache, which [--rebuild] builds anew. That runner links the
+    declared libraries, and the [LIB.top] of each library [LIB] it links,
+    declared or required by one that is, directly or not, when [LIB.top] is
+    installed: a top belongs to its library and applies wherever the library is
+    linked, so a notebook that declares only [talon] gets [nx.top] and [rig.top]
+    beside [talon.top].
 
     Exit codes: 0 when every cell behaved as declared and, for [check], nothing
     would change; 1 when a cell failed unexpectedly, a [.fails] cell succeeded,
@@ -123,6 +128,10 @@ val natural_width : string -> string -> float option
 val is_ppx : string -> bool option
 (** [is_ppx name] is whether the library [name] is a preprocessor, as its [META]
     file says, or [None] when no [META] file describes it. *)
+
+val tops : string list -> string list
+(** [tops libraries] are the [LIB.top] libraries the runner built for the
+    declaration [libraries] links besides those it names, in the order met. *)
 
 val locks : Unix.file_descr -> string -> bool
 (** [locks fd file] is [true] when [fd], open on [file], is still the file at

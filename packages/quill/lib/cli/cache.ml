@@ -12,25 +12,39 @@ let ( / ) = Filename.concat
    only beside the runner library. *)
 let is_top l = String.ends_with ~suffix:".top" l
 
-(* [tops libraries] is the [LIB.top] of each declared [LIB], unless the
-   declaration names it already. *)
+(* [closure libraries] are [libraries] and the libraries they require, directly
+   or not, as their META files say, each once, in the order first met. *)
+let closure libraries =
+  let rec visit seen = function
+    | [] -> List.rev seen
+    | l :: rest when List.mem l seen -> visit seen rest
+    | l :: rest ->
+        let requires = Option.fold ~none:[] ~some:Meta.requires (Meta.find l) in
+        visit (l :: seen) (requires @ rest)
+  in
+  visit [] libraries
+
+(* [tops libraries] is the [LIB.top] of each [LIB] the runner links that a META
+   file describes, unless the declaration names it already. A top belongs to its
+   library, and applies wherever the library is linked. *)
 let tops libraries =
   List.filter_map
     (fun l ->
       let top = l ^ ".top" in
-      if is_top l || List.mem top libraries then None else Some top)
-    libraries
+      if is_top l || List.mem top libraries || Option.is_none (Meta.find top)
+      then None
+      else Some top)
+    (closure libraries)
 
-(* quill_libs links quill, the declared libraries and each [LIB.top] installed,
-   which dune selects at every build: a [LIB.top] installed since is linked at
-   the next one, and one that does not link fails it. The runner embeds the
-   interfaces env.bc imports, quill's and the declared libraries' but the [.top]
-   ones, and those full.bc imports and own.bc does not: the [.top] libraries'
-   and what they link, without the runner library's own, which a [.top] links
-   against without requiring it. quill_libs's load path is where they are found.
-   quill_setup initializes the runner, and comes before quill_libs in the
-   runner's libraries so that it initializes before any [.top] does, and the
-   runner's directives exist when a [.top] calls them. *)
+(* quill_libs links quill, the declared libraries and each [LIB.top] of [tops],
+   which dune selects at every build: one that does not link fails it. The
+   runner embeds the interfaces env.bc imports, quill's and the declared
+   libraries' but the [.top] ones, and those full.bc imports and own.bc does
+   not: the [.top] libraries' and what they link, without the runner library's
+   own, which a [.top] links against without requiring it. quill_libs's load
+   path is where they are found. quill_setup initializes the runner, and comes
+   before quill_libs in the runner's libraries so that it initializes before any
+   [.top] does, and the runner's directives exist when a [.top] calls them. *)
 
 let select i top =
   Printf.sprintf

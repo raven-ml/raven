@@ -68,10 +68,12 @@ rule keeps stored outputs true.
   its cache, under `$XDG_CACHE_HOME/quill/runners` or
   `~/.cache/quill/runners`, or uses the one `--runner EXE` names.
 - **A runner is a toplevel.** Each cell's phrases are typed and run in
-  order, and the toplevel's answers are part of the output. A declared
-  library `LIB` brings its `LIB.top`, when installed, which installs its
-  printers: with `#require "hugin"`, a cell whose value is a figure shows
-  the figure.
+  order, and the toplevel's answers are part of the output. Each library
+  `LIB` the runner links, declared or required by a declared one, brings its
+  `LIB.top`, when installed, which installs its printers and observers: with
+  `#require "hugin"`, a cell whose value is a figure shows the figure, and
+  the runner links `nx.top` and `rig.top` too, since Hugin requires nx and
+  rig.
 - **Figures are files.** A printer that opens a display tag, such as
   `Hugin.pp`, makes a figure. `quill run` writes it to `NAME.figures/`
   beside the notebook, named by the digest of its bytes, and links it from

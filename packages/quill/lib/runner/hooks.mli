@@ -3,10 +3,10 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** The directives [#install_observer] and [#install_wait], and what they
-    installed.
+(** The directives [#install_observer], [#install_instances] and
+    [#install_wait], and what they installed.
 
-    Initializing this module adds both directives to the toplevel, so that they
+    Initializing this module adds the directives to the toplevel, so that they
     exist before a [LIB.top] linked after this library initializes and calls
     them. A directive resolves its path and checks the value's type when it
     runs, and installs the value once it has read it: a value whose reading
@@ -23,7 +23,7 @@ val start : unit -> string list
 (** {1:state State} *)
 
 type state
-(** The type for the observers and waits installed. *)
+(** The type for the observers, instances and waits installed. *)
 
 val save : unit -> state
 (** [save ()] is what is installed now. *)

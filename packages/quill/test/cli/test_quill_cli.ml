@@ -237,7 +237,43 @@ let meta_cases =
       setenv "OCAMLPATH" (Some dir);
       equal (option bool) expected (Quill_cli.is_ppx name))
 
-let metas = group "META" [ meta_cases ]
+(* Libraries a requires, directly or not: b and c, and a again through e. d is
+   required only under a predicate, and its top is not linked. *)
+let required =
+  [
+    ("a", {|requires = "b e"|});
+    ("b", {|requires = "c unix"
+package "top" ( requires = "b" )|});
+    ("c", {|requires(ppx_driver) = "d"
+package "top" ( )|});
+    ("d", {|package "top" ( )|});
+    ("e", {|requires = "a"|});
+  ]
+
+let top_cases =
+  cases "a runner links the .top of each library its declaration requires"
+    ~id:(fun (declared, _) -> String.concat ", " declared)
+    [
+      ([ "a" ], [ "b.top"; "c.top" ]);
+      ([ "a"; "c.top" ], [ "b.top" ]);
+      ([ "b.top" ], [ "c.top" ]);
+      ([ "c" ], [ "c.top" ]);
+      ([ "d" ], [ "d.top" ]);
+      ([ "missing" ], []);
+    ]
+    (fun (declared, expected) ->
+      let dir = temp_dir () in
+      List.iter
+        (fun (name, meta) ->
+          Sys.mkdir (Filename.concat dir name) 0o755;
+          Out_channel.with_open_bin
+            (Filename.concat (Filename.concat dir name) "META")
+            (fun oc -> output_string oc meta))
+        required;
+      setenv "OCAMLPATH" (Some dir);
+      equal (list string) expected (Quill_cli.tops declared))
+
+let metas = group "META" [ meta_cases; top_cases ]
 
 (* Lock files *)
 

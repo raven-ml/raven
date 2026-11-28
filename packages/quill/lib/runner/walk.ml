@@ -34,6 +34,9 @@ let observer env p =
   let p = Env.normalize_type_path None env p in
   Array.find_index (fun (q, _) -> Path.same p q) !observers
 
+let lists : (Path.t * (unit -> Obj.t list)) list ref = ref []
+let instances l = lists := l
+
 (* Shapes *)
 
 let immutable_predefs =
@@ -199,6 +202,7 @@ external walk :
   Obj.t array ->
   shape array ->
   Obj.t array ->
+  Obj.t array ->
   int array * Obj.t array * int array = "quill_walk"
 
 let channels = [| Obj.repr stdin; Obj.repr stdout; Obj.repr stderr |]
@@ -209,7 +213,27 @@ let channels = [| Obj.repr stdin; Obj.repr stdout; Obj.repr stderr |]
    runtime has counted the domain's end. *)
 let alone () = Domain.count () = 1
 
+(* [listed ()] are the instances that exist now, each followed by its observer's
+   shape, as walk_stubs.c reads them. A list that raises lists nothing: its
+   values are read by representation. Filled after creation, so that a float
+   instance never makes a float array. *)
+let listed () =
+  let of_list (p, list) =
+    match Array.find_index (fun (q, _) -> Path.same p q) !observers with
+    | None -> []
+    | Some i -> (
+        let shape = Obj.repr (Observe i) in
+        match list () with
+        | vs -> List.concat_map (fun v -> [ v; shape ]) vs
+        | exception _ -> [])
+  in
+  let all = List.concat_map of_list !lists in
+  let a = Array.make (List.length all) (Obj.repr 0) in
+  List.iteri (fun i v -> a.(i) <- v) all;
+  a
+
 let fingerprints roots =
+  let instances = listed () in
   let n = Array.length roots in
   (* Filled after creation, so that a float root never makes a float array. *)
   let values = Array.make n (Obj.repr 0) in
@@ -222,7 +246,7 @@ let fingerprints roots =
           shapes.(i) <- shape)
         v)
     roots;
-  let ints, observed, named = walk values shapes channels in
+  let ints, observed, named = walk values shapes channels instances in
   let seen = Array.make n [] in
   let given = Array.make n [] in
   let failed = Array.make n false in

@@ -10,13 +10,15 @@
     [XDG_CACHE_HOME] is unset or relative. [DIGEST] covers the declared
     libraries, the project quill generates for them, the version of the compiler
     quill was built with, the directory of its standard library and [OCAMLPATH].
-    The runner links the toplevel, the runner library, each declared library
-    [LIB], and [LIB.top] when one is installed, which each build decides anew.
-    [LIB.top] installs its printers as the runner starts, and one that does not
-    link with the runner library fails the build. Cells see the interfaces of
-    [quill], of the declared libraries and of what they link, and those of each
-    [LIB.top], declared or not, and what it links but the toplevel's own, which
-    the scripts it runs as it starts need.
+    The runner links the toplevel, the runner library, each declared library,
+    and [LIB.top] for each library [LIB] it links, declared or required by one
+    that is, directly or not, as [META] files say, when [LIB.top] is installed:
+    a top belongs to its library, and applies wherever the library is linked.
+    [LIB.top] installs its printers and observers as the runner starts, and one
+    that does not link with the runner library fails the build. Cells see the
+    interfaces of [quill], of the declared libraries and of what they link, and
+    those of each [LIB.top], declared or not, and what it links but the
+    toplevel's own, which the scripts it runs as it starts need.
 
     The first build of a declaration checks it before generating the project:
     each library must be installed, as [dune installed-libraries] lists them,
@@ -26,10 +28,11 @@
 
     Every later use runs [dune build] in the project first, so the runner
     follows the installed libraries: dune rebuilds it when one of them changes,
-    a [LIB.top] installed or removed included, and does nothing otherwise. A
-    lock beside the project serializes the quills that build it at once. A first
-    build that fails or is interrupted leaves neither the project nor its lock,
-    and an interrupted one stops dune. *)
+    and does nothing otherwise. A [LIB.top] installed or removed changes the
+    project, which quill then builds anew. A lock beside the project serializes
+    the quills that build it at once. A first build that fails or is interrupted
+    leaves neither the project nor its lock, and an interrupted one stops dune.
+*)
 
 val runner : rebuild:bool -> string list -> (string, string) result
 (** [runner ~rebuild libraries] is the path of the runner built for the
@@ -41,6 +44,10 @@ val runner : rebuild:bool -> string list -> (string, string) result
     which a first build showed as it ran. *)
 
 (**/**)
+
+val tops : string list -> string list
+(** [tops libraries] are the [LIB.top] libraries the runner for the declaration
+    [libraries] links besides those it names, in the order met. *)
 
 val locks : Unix.file_descr -> string -> bool
 (** [locks fd file] is [true] when [fd], open on [file], is still the file at

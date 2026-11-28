@@ -1,5 +1,7 @@
 ; A runner laid out as quill builds the runner of a notebook that declares
-; hugin and talon: hugin.top and talon.top install their printers.
+; hugin and talon: it links the .top of each library they require, so
+; hugin.top and talon.top install their printers, and nx.top and rig.top
+; their observers.
 
 (executable
  (name env)
@@ -12,7 +14,7 @@
 (library
  (name quill_test_printers_libs)
  (modules quill_test_printers_libs)
- (libraries quill hugin talon hugin.top talon.top))
+ (libraries quill hugin talon hugin.top talon.top nx.top rig.top))
 
 (executable
  (name full)

@@ -107,6 +107,11 @@ exception Lost = Dev.Lost
 let lost = Dev.lost
 let changes d = d.budgets + if Dev.is_lost d then 1 else 0
 
+let devices () =
+  let all = ref [] in
+  Dev.iter (fun d -> all := d :: !all);
+  host :: List.rev !all
+
 let close d =
   Dev.check_close d;
   Profile.read_closing d;

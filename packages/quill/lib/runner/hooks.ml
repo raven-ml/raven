@@ -10,15 +10,22 @@ let ( let* ) = Result.bind
 (* Each list is in the order of installation, so that the walk's observer
    indices stay those of the shapes it made before. *)
 type observer = { observed : Path.t; path : Path.t; observe : Obj.t -> int }
+type instances = { listed : Path.t; path : Path.t; list : unit -> Obj.t list }
 type wait = { path : Path.t; run : unit -> unit }
-type state = { observers : observer list; waits : wait list }
 
-let state = ref { observers = []; waits = [] }
+type state = {
+  observers : observer list;
+  instances : instances list;
+  waits : wait list;
+}
+
+let state = ref { observers = []; instances = []; waits = [] }
 let save () = !state
 
 let restore s =
   state := s;
-  Walk.observe (List.map (fun o -> (o.observed, o.observe)) s.observers)
+  Walk.observe (List.map (fun o -> (o.observed, o.observe)) s.observers);
+  Walk.instances (List.map (fun i -> (i.listed, i.list)) s.instances)
 
 let waits s = List.map (fun (w : wait) -> w.path) s.waits
 let wait () = List.map (fun w -> w.run) !state.waits
@@ -124,6 +131,41 @@ let check_observer env lid =
             restore { !state with observers = !state.observers @ [ o ] };
             Ok ())
 
+(* [check_instances env lid] checks that [lid] names a list of instances: a
+   function of type [unit -> t list] for a type [t] that has an observer, which
+   the walk calls on the values it lists. The observer is checked at
+   installation, since a [LIB.top] installs both as it initializes. *)
+let check_instances env lid =
+  let* path, ty = lookup env lid in
+  let head ty = Types.get_desc (Ctype.expand_head env ty) in
+  let listed =
+    match arrow env ty with
+    | Some (arg, res) when is env Predef.path_unit arg -> (
+        match head res with
+        | Tconstr (l, [ t ], _) when Path.same l Predef.path_list -> (
+            match head t with Tconstr (p, _, _) -> Some p | _ -> None)
+        | _ -> None)
+    | _ -> None
+  in
+  match listed with
+  | None ->
+      fail lid "instances have type unit -> t list, and these have type %s"
+        (type_text ty)
+  | Some p ->
+      let listed = Env.normalize_type_path None env p in
+      let observed o = Path.same o.observed listed in
+      Ok
+        (fun () ->
+          let installed (i : instances) = Path.same i.path path in
+          if not (List.exists observed !state.observers) then
+            fail lid "%s has no observer: install one first" (Path.name listed)
+          else if List.exists installed !state.instances then Ok ()
+          else
+            let list = Obj.obj (Toploop.eval_value_path env path) in
+            let i = { listed; path; list } in
+            restore { !state with instances = !state.instances @ [ i ] };
+            Ok ())
+
 (* [returns env ty] is false when [ty]'s result is a variable that every
    instance chooses and its argument does not hold: such a function cannot
    return. *)
@@ -185,6 +227,10 @@ let () =
     ~doc:
       "Tell whether values of an abstract type t changed with a function of \
        type t -> int.";
+  directive "install_instances" check_instances
+    ~doc:
+      "Observe the values of a function of type unit -> t list wherever they \
+       are met, for a type t that has an observer.";
   directive "install_wait" check_wait
     ~doc:"End every cell by calling a function of type unit -> unit."
 

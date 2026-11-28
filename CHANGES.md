@@ -6902,6 +6902,11 @@ its lock and from samples the dashboard saw arrive.
 
 ### Quill
 
+- `#install_instances M.f`, for `f : unit -> t list` and a type `t` with an
+  observer, makes the runner observe the values `f` lists wherever it meets
+  them, in closures and below abstract types too. `rig.top` lists the
+  devices, so an edit below a cell that binds a Hugin figure, or a closure
+  holding a tensor, no longer runs again from that cell.
 - **Breaking:** quill is rewritten around notebooks that are pages. A
   notebook is a Markdown file whose ```` ```ocaml {.run} ```` blocks are
   cells. `quill run FILE…` stores each cell's outputs under it, figures in
@@ -6916,8 +6921,8 @@ its lock and from samples the dashboard saw arrive.
   runner with the `dune` on `PATH` at run time and the `quill-interfaces`
   executable it installs; a notebook that declares no library runs in quill
   itself and needs neither. quill no longer loads raven's packages and their
-  printers into every notebook; each declared library's `LIB.top` installs
-  its own.
+  printers into every notebook; the `LIB.top` of each library the runner
+  links, declared or required by a declared one, installs its own.
 - Math is written `` $`…`$ `` inline and as a ```` ```math ```` fence, and
   pages draw it as MathML in a bundled subset of STIX Two Math. Math between
   bare dollars is an error. KaTeX and its CDN are gone.

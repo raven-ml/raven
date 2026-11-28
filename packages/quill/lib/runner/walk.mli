@@ -22,10 +22,10 @@
     type it abbreviates. At an abstract type that has an {{!observers}observer},
     it calls the observer instead of reading the value; below an abstract type
     without one, and inside closures, where values carry no type, it reads the
-    representation. What the representation does not show (weak arrays,
-    ephemerons, continuations, custom blocks other than bigarrays, boxed
-    integers and the standard channels) makes a fingerprint {e opaque}: always
-    changed. *)
+    representation, but for the values an observer's {!instances} list, which it
+    observes. What the representation does not show (weak arrays, ephemerons,
+    continuations, custom blocks other than bigarrays, boxed integers and the
+    standard channels) makes a fingerprint {e opaque}: always changed. *)
 
 (** {1:observers Observers} *)
 
@@ -42,6 +42,15 @@ val observe : (Path.t * (Obj.t -> int)) list -> unit
     another value of [p] with the same [f v] counts as a change, and so does a
     value the GC collected. Holding them weakly keeps no value alive, nor the
     device memory it holds. *)
+
+val instances : (Path.t * (unit -> Obj.t list)) list -> unit
+(** [instances lists] makes the walk observe, for each [(p, f)] of [lists], the
+    values [f ()] lists, by identity, wherever it reads one by representation,
+    as it observes a value of [p] it reaches by its type. The walk calls each
+    [f] before it reads anything. [p] is normalized and has an observer
+    ({!observe}); the [lists] of a [p] that has none are ignored. A value no [f]
+    lists is read by representation, and so are the values of an [f] that
+    raises. *)
 
 (** {1:shapes Shapes} *)
 
@@ -78,10 +87,11 @@ val fingerprints : (Obj.t option * shape) array -> fingerprint array
     walks over the same roots in the same order; roots added after them change
     no earlier root's fingerprint.
 
-    The walk first empties the minor heap, then runs without allocating on the
-    OCaml heap or running OCaml code; the observers run after it. No other
-    thread may run OCaml code meanwhile. While another domain runs, the walk
-    does not run and every fingerprint is opaque (see {!alone}). *)
+    The walk calls the lists of {!instances} and empties the minor heap first,
+    then runs without allocating on the OCaml heap or running OCaml code; the
+    observers run after it. No other thread may run OCaml code meanwhile. While
+    another domain runs, the walk does not run and every fingerprint is opaque
+    (see {!alone}). *)
 
 val alone : unit -> bool
 (** [alone ()] is [true] when no domain but the calling one runs: every other

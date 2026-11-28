@@ -28,6 +28,8 @@ let observe b =
   if not (List.memq b !made) then invalid_arg "Quill_test_box.observe";
   b.sets
 
+let all () = !made
+
 (* Enough keys that the last one's index is past the domain-local array the
    runtime starts with, so that its first [get] grows the array. *)
 let keys = Array.init 32 (fun i -> Domain.DLS.new_key (fun () -> i))

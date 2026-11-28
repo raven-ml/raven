@@ -25,6 +25,9 @@ val observe : t -> int
     Raises [Invalid_argument] if [b] is not a value {!make} returned, which only
     a caller that breaks the type system can give it. *)
 
+val all : unit -> t list
+(** [all ()] are the boxes {!make} returned, the latest first. *)
+
 val local : unit -> int
 (** [local ()] reads a domain-local value whose key this library made when it
     initialized, after a number of others. *)

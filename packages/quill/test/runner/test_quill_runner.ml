@@ -410,6 +410,13 @@ let fresh_after ?exe ?(observers = [ true ]) cells steps =
 
 (* Counterexamples *)
 
+(* A closure that holds a box: the walk reads it by representation, and observes
+   the box as one of its observer's instances. *)
+let box_closure =
+  "let g =\n\
+  \  let b = Quill_test_box.make 0 in\n\
+  \  fun n -> if n > 0 then Quill_test_box.set b n; Quill_test_box.get b"
+
 type example = { name : string; cells : string list; steps : step list }
 
 let examples =
@@ -859,6 +866,11 @@ let examples =
         ];
     };
     {
+      name = "a box in a closure, set";
+      cells = [ box_closure; "let s = g 1"; "let v = g 0" ];
+      steps = [ Edit (3, "let v = g 0 + 0"); Edit (2, "let s = 0") ];
+    };
+    {
       name = "an immutable value replaced in a ref";
       cells =
         [
@@ -1058,6 +1070,18 @@ let points =
       ]
       (Edit (3, "let v = Quill_test_box.get bx + 0"))
       "kept 0, bx of cell 1 is unobservable";
+    point "an instance in a closure left alone does not move it"
+      [ box_closure; "let () = ignore (g 1)"; "let v = g 0" ]
+      (Edit (3, "let v = g 0 + 0"))
+      "kept 2";
+    point "an instance in a closure set below the checkpoint moves it"
+      [ box_closure; "let () = ignore (g 1)"; "let v = g 0" ]
+      (Edit (2, "let () = ()"))
+      "kept 0, g of cell 1 changed by cell 2";
+    point ~observers:false "without its observer, an instance is unobservable"
+      [ box_closure; "let () = ignore (g 1)"; "let v = g 0" ]
+      (Edit (3, "let v = g 0 + 0"))
+      "kept 0, g of cell 1 is unobservable";
     point "a module's observed value left alone does not move it"
       [
         "module M = struct let bx = Quill_test_box.make 0 end";
@@ -1839,6 +1863,34 @@ let in_cells =
             stopped = false;
           };
         ] );
+      ( "instances of the wrong type fail the cell",
+        [ "let l (x : int) = [ x ];;\n#install_instances l" ],
+        [
+          {
+            text = "val l : int -> int list = <fun>\n";
+            error =
+              Some
+                "File \"nb.md\", line 2, characters 19-20:\n\
+                 Error: l: instances have type unit -> t list, and these have \
+                 type int -> int list\n";
+            stopped = false;
+          };
+        ] );
+      ( "instances of a type with no observer fail the cell",
+        [ weak_module ^ "\nlet l () = [ C.make () ];;\n#install_instances l" ],
+        [
+          {
+            text =
+              "module C : sig type t val make : unit -> t val count : t -> int \
+               end\n\
+               val l : unit -> C.t list = <fun>\n";
+            error =
+              Some
+                "File \"nb.md\", line 3, characters 19-20:\n\
+                 Error: l: C.t has no observer: install one first\n";
+            stopped = false;
+          };
+        ] );
       ( "an unbound wait fails the cell",
         [ "#install_wait nowhere" ],
         [
@@ -1952,6 +2004,20 @@ let in_cells =
     ]
     (fun (_, cells, expected) -> equal views expected (fresh cells))
 
+(* A module whose values reach weak arrays, with an observer and a list of the
+   values made, which a cell installs as instances; [all] is the list's body.
+   The module reaches the values it made: without instances, it is unobservable
+   itself. *)
+let listing ?(instances = true) all =
+  "module D : sig type t val make : unit -> t val count : t -> int val all : \
+   unit -> t list end = struct type t = int Weak.t let made = ref [] let make \
+   () = let w = Weak.create 1 in made := w :: !made; w let count _ = 0 let all \
+   () = " ^ all ^ " end;;\n#install_observer D.count"
+  ^ if instances then ";;\n#install_instances D.all" else ""
+
+let listed =
+  [ "let g = let d = D.make () in fun () -> D.count d"; "let v = g ()" ]
+
 let observed_by_cells =
   cases "a cell's observer"
     ~id:(fun p -> p.what)
@@ -1972,13 +2038,54 @@ let observed_by_cells =
         ]
         (Edit (1, weak_module ^ ";;\n#install_observer C.count"))
         "kept 0";
+      point "'s instances make a closure that holds one observable"
+        (listing "!made" :: listed)
+        (Edit (3, "let v = g () + 0"))
+        "kept 2";
+      point
+        "'s instances listed by a function that raises are read by \
+         representation"
+        (listing "failwith \"no list\"" :: listed)
+        (Edit (3, "let v = g () + 0"))
+        "kept 0, D of cell 1 is unobservable";
+      point "'s instances installed again by a cell that runs again do nothing"
+        (listing "!made" :: listed)
+        (Edit (1, listing "!made"))
+        "kept 0";
     ]
     (fun p ->
       match fresh_after p.notebook [ p.step ] with
       | [ (_, [ Some reply ]) ] -> equal string p.expected (describe reply)
       | _ -> failf "one change gives one reply")
 
+let removed_instances =
+  test "a restore above a cell's instances removes them" @@ fun () ->
+  match
+    fresh_after
+      (listing "!made" :: listed)
+      [
+        Edit (1, listing ~instances:false "!made"); Edit (3, "let v = g () + 0");
+      ]
+  with
+  | [ (_, [ Some first ]); (_, [ Some second ]) ] ->
+      equal (list string)
+        [ "kept 0"; "kept 0, D of cell 1 is unobservable" ]
+        [ describe first; describe second ]
+  | _ -> failf "each change gives one reply"
+
 (* nx *)
+
+(* [closing name] binds [f], a closure over an array on the software device
+   [name]: [f true] closes the device, and [f false] reads the array. *)
+let closing name =
+  Printf.sprintf
+    "let f =\n\
+    \  let d = Result.get_ok (Rig.software %S) in\n\
+    \  let module G = (val Nx.devices [ d ]) in\n\
+    \  let x = Nx.place G.on (Nx.arange Nx.float32 0 4 1) in\n\
+    \  fun close -> if close then (Rig.close d; 0.) else Nx.item [ 1 ] (Nx.add \
+     x x)"
+    name
 
 let nx_points =
   cases "nx's values through nx.top's observer"
@@ -2037,6 +2144,73 @@ let nx_points =
         ]
         (Edit (4, "let y = Nx.place (G.split ~axis:0) (Nx.mul x x)"))
         "kept 3";
+      point "a closure holding an array, edited below, keeps the checkpoint"
+        [
+          "#require \"nx\"";
+          "let f =\n\
+          \  let x = Nx.create Nx.float32 [| 2 |] [| 1.; 2. |] in\n\
+          \  fun () -> Nx.add x x";
+          "let y = f ()";
+        ]
+        (Edit (3, "let y = Nx.mul (f ()) (f ())"))
+        "kept 2";
+      point
+        "an abstract record holding an array, edited below, keeps the \
+         checkpoint"
+        [
+          "#require \"nx\"";
+          "module M : sig\n\
+          \  type t\n\
+          \  val v : t\n\
+          \  val get : t -> Nx.host Nx.float32_t\n\
+           end = struct\n\
+          \  type t = { x : Nx.host Nx.float32_t }\n\
+          \  let v = { x = Nx.ones Nx.float32 [| 2 |] }\n\
+          \  let get r = r.x\n\
+           end";
+          "let r = M.v";
+          "let y = Nx.add (M.get r) (M.get r)";
+        ]
+        (Edit (4, "let y = Nx.mul (M.get r) (M.get r)"))
+        "kept 3";
+      point "a device a closure reaches, lost below, moves the checkpoint"
+        [
+          "#require \"nx\"";
+          "let f =\n\
+          \  let d = Result.get_ok (Rig.software \"lost0\") in\n\
+          \  let module G = (val Nx.devices [ d ]) in\n\
+          \  let x = Nx.place G.on (Nx.arange Nx.float32 0 4 1) in\n\
+          \  fun lose ->\n\
+          \    if lose then Rig.lose d \"gone\";\n\
+          \    Nx.item [ 1 ] (Nx.add x x)";
+          "let z = try f true with Rig.Lost _ -> 0.";
+          "let y = f false";
+        ]
+        (Edit (3, "let z = 0."))
+        "kept 1, f of cell 2 changed by cell 3";
+      point "a device a closure reaches, closed below, moves the checkpoint"
+        [
+          "#require \"nx\"";
+          closing "closed0";
+          "let z = f true";
+          "let y = try f false with Rig.Lost _ -> 0.";
+        ]
+        (Edit (3, "let z = 0."))
+        "kept 1, f of cell 2 is unobservable";
+      point "a device that took a closed device's slot is observed"
+        [
+          "#require \"nx\"";
+          "let () = Rig.close (Result.get_ok (Rig.software \"reused0\"))";
+          "let g =\n\
+          \  let d = Result.get_ok (Rig.software \"reused1\") in\n\
+          \  let module G = (val Nx.devices [ d ]) in\n\
+          \  let x = Nx.place G.on (Nx.arange Nx.float32 0 4 1) in\n\
+          \  fun () -> Nx.item [ 1 ] (Nx.add x x)";
+          "let n = 1";
+          "let y = g ()";
+        ]
+        (Edit (5, "let y = g () +. 0."))
+        "kept 4";
       point "a set minted again prints as a fresh run's"
         [
           "#require \"nx\"";
@@ -2807,16 +2981,31 @@ let printed =
                 (answer "val q : Talon.Query.t = " Talon.Query.pp
                    (Talon.Query.of_table table))
                 (view (run_cell r source)).text));
-      (* The runner cannot read a figure, which reaches its tensors' devices: an
-         edit below it runs again from its cell (Hugin_top). *)
-      test "a figure shows after a restore as in a fresh run" (fun () ->
+      (* The runner declares hugin and talon, and links the .top of each library
+         they require: nx.top and rig.top, whose devices it observes wherever it
+         reads a figure or a closure by representation. *)
+      test "an array in a closure, edited below, keeps its checkpoint"
+        (fun () ->
+          let notebook =
+            [
+              "let f =\n\
+              \  let x = Nx.create Nx.float32 [| 2 |] [| 1.; 2. |] in\n\
+              \  fun () -> Nx.add x x";
+              "let n = 1";
+              "let y = f ()";
+            ]
+          in
+          match
+            fresh_after ~exe:printers notebook [ Edit (2, "let n = 2") ]
+          with
+          | [ (_, [ Some reply ]) ] -> equal string "kept 1" (describe reply)
+          | _ -> failf "one change gives one reply");
+      test "a figure, edited below, keeps its checkpoint" (fun () ->
           let notebook = [ "let fig = " ^ figure_source; "let n = 1"; "fig" ] in
           match
             fresh_after ~exe:printers notebook [ Edit (2, "let n = 2") ]
           with
-          | [ (_, [ Some reply ]) ] ->
-              equal string "kept 0, fig of cell 1 is unobservable"
-                (describe reply)
+          | [ (_, [ Some reply ]) ] -> equal string "kept 1" (describe reply)
           | _ -> failf "one change gives one reply");
     ]
 
@@ -2839,6 +3028,7 @@ let () =
          late;
          in_cells;
          observed_by_cells;
+         removed_instances;
          nx_points;
          nx_checks;
          norn_points;

@@ -149,9 +149,11 @@ terminal toplevel, `#require "hugin.top"` installs `Hugin.pp_summary`, which
 prints that text alone: the title, or for an untitled figure the kinds of its
 marks, as `Figure of line marks`.
 
-A notebook cannot tell whether a figure changed, since a figure reaches the
-devices of the tensors it reads. After an edit below a cell that binds a
-figure, the notebook runs again from that cell instead of from the edited one.
+After an edit below a cell that binds a figure, the notebook runs from the
+edited cell, unless a cell between them changed the figure, as one that
+frees or borrows a tensor the figure holds does. To tell, it hashes the data
+of the tensors a figure holds, so a figure of large tensors makes each edit
+slower.
 
 ## Errors and warnings
 

@@ -51,7 +51,11 @@
     module's values by the types of its signature. For an abstract type whose
     values it cannot read, it takes an {e observer}, as the toplevel takes
     printers for the answers: a function [t -> int] whose result changes exactly
-    when the state of the value that results depend on changes. Without one, a
+    when the state of the value that results depend on changes. Where a value
+    carries no type, below an abstract type without an observer or in a
+    closure's environment, the runner reads its representation, and observes
+    there the values a type's {e instances} list, a function [unit -> t list]
+    that lists values of [t], such as the devices of tensors. Without them, a
     value reaching unreadable state, such as C memory or a weak array, counts as
     changed at every restore: slower, never wrong.
 
@@ -82,22 +86,31 @@
     compiler does, from a counter a restore cannot roll back: there the numbers
     can differ from a fresh run's.
 
-    {b Directives.} The runner's toplevel has two directives besides the
+    {b Directives.} The runner's toplevel has three directives besides the
     standard ones, which a cell or a [LIB.top] calls as it calls
     [#install_printer]:
     - [#install_observer M.f] makes [f] the observer of [t], for
       [f : ('a, …) t -> int] with [t] abstract and polymorphic in its
       parameters, none weak, since the walk gives [f] every value of [t] it
       meets. A type has one observer.
+    - [#install_instances M.f] makes [f] list instances of [t], for
+      [f : unit -> … t list] with [t] a type that has an observer. Each time it
+      reads values, at each checkpoint and at each restore point it tries, the
+      runner calls [f] first. [f] must change nothing a cell reads, since a
+      fresh run does not call it there. The runner observes each block [f]
+      returns, by identity, wherever it meets it, typed or not; an immediate
+      value has no identity and is never an instance. A value [f] leaves out is
+      read by representation, and so is every value of an [f] that raises, which
+      lists nothing. A type can have several.
     - [#install_wait M.f] makes [f] a wait, for [f] of a type that
       [unit -> unit] is an instance of.
 
     Installing a value again does nothing. A directive given a value of another
     type, or naming nothing, fails the cell that runs it; one a [LIB.top] runs
-    stops the runner before any cell runs. A restore puts back the observers and
-    waits of its checkpoint, and every cell reads what the waits read. In other
-    toplevels the directives are absent, so a [LIB.top] calls them through
-    [Toploop.get_directive] when it finds them, as [nx.top] does:
+    stops the runner before any cell runs. A restore puts back the observers,
+    instances and waits of its checkpoint, and every cell reads what the waits
+    read. In other toplevels the directives are absent, so a [LIB.top] calls
+    them through [Toploop.get_directive] when it finds them, as [nx.top] does:
     {[
     let () =
       match Toploop.get_directive "install_wait" with

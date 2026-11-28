@@ -13,6 +13,8 @@
     text, and {!Hugin.pp}'s would print the figure's SVG document.
 
     It installs no observer of figures. A notebook's runner reads a figure by
-    its representation, which reaches the devices of the tensors it reads, and
-    cannot tell whether it changed: after an edit below a cell that binds a
-    figure, the runner runs again from that cell, not from the edited one. *)
+    its representation, and observes the devices of its tensors through
+    [rig.top], which it links because hugin links rig. An edit below a cell that
+    binds a figure then runs from the edited cell, unless a cell between them
+    changed the figure, as one that frees or borrows a tensor the figure holds
+    does. That read hashes the data of the figure's tensors at each edit. *)

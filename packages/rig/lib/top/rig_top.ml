@@ -17,8 +17,9 @@ let noloc txt =
 
 let path m f = Longident.Ldot (noloc (Longident.Lident m), noloc f)
 
-(* What [#install_observer M.f] does, where the toplevel has it: a notebook's
-   runner does, and the ocaml toplevel and utop do not. *)
+(* What [#install_observer M.f] and [#install_instances M.f] do, where the
+   toplevel has them: a notebook's runner does, and the ocaml toplevel and utop
+   do not. *)
 let install_if_present directive m f =
   match Toploop.get_directive directive with
   | Some (Directive_ident install) -> install (path m f)
@@ -26,4 +27,8 @@ let install_if_present directive m f =
 
 let lost = -1
 let observe d = match Rig.lost d with Some _ -> lost | None -> Rig.budget d
-let () = install_if_present "install_observer" "Rig_top" "observe"
+let devices = Rig.devices
+
+let () =
+  install_if_present "install_observer" "Rig_top" "observe";
+  install_if_present "install_instances" "Rig_top" "devices"
