@@ -21,9 +21,8 @@
  (modules talon_top_toplevel paths)
  (libraries compiler-libs.toplevel))
 
-(test
+(executable
  (name test_top)
- (package talon)
  (modules test_top)
  (modes byte_complete)
  (link_flags
@@ -34,11 +33,17 @@
   talon
   talon.top
   nx
-  windtrap)
- ; The toplevel reads the interfaces of its libraries through the load path
- ; in the .cmt, from the build tree, which a sandbox holds only in part.
+  windtrap))
+
+; The toplevel reads the interfaces of its libraries through the load path
+; in the .cmt, from the build tree, which a sandbox holds only in part; dune
+; sandboxes a test stanza, so the test runs from a rule.
+
+(rule
+ (alias runtest)
+ (package talon)
  (deps
   (sandbox none)
   .talon_top_interfaces.objs/byte/talon_top_interfaces.cmt)
  (action
-  (run %{dep:test_top.bc.exe})))
+  (run %{exe:test_top.bc.exe})))
