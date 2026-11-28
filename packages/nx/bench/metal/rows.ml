@@ -2696,7 +2696,7 @@ let moves =
     move_row ~slow:6 "fold_s2_f32" "fold_s2" f32
       ~bytes:(4 * ((32 * 64 * 128 * 128) + (32 * 64 * 64 * 64 * 9)))
       fold_s2;
-    move_row ~slow:4000 "fold_scan_f32" "fold_scan" f32
+    move_row ~slow:3796 "fold_scan_f32" "fold_scan" f32
       ~bytes:(4 * ((2 * 60001) + 180002))
       fold_scan;
   ]
