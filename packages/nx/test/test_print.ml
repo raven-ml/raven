@@ -32,18 +32,6 @@ let elements s =
   let body = String.sub body (open_ + 1) (String.length body - open_ - 2) in
   if body = "" then [] else List.map String.trim (String.split_on_char ',' body)
 
-(* [s] with each set's number written [n]: it depends on the order of the mints
-   in each worker. *)
-let unnumbered s =
-  let words = String.split_on_char ' ' s in
-  let number w = w <> "" && String.for_all (fun c -> c >= '0' && c <= '9') w in
-  let rec go = function
-    | "set" :: w :: rest when number w -> "set" :: "n" :: go rest
-    | w :: rest -> w :: go rest
-    | [] -> []
-  in
-  String.concat " " (go words)
-
 let ints s =
   let n = Array.fold_left ( * ) 1 s in
   Nx.reshape s (Nx.place Nx.Host.on (Nx.arange Nx.int32 0 n 1))
@@ -299,12 +287,18 @@ let test_scalar_stays () =
 
 (* Values of every kind *)
 
+(* A set prints as its devices, whichever mint made it: a print depends on
+   nothing but the value. *)
 let test_on_a_set () =
+  let names = String.concat "; " (List.map Rig.name [ m 0; m 1 ]) in
   let x = Nx.create Nx.float32 [| 2 |] [| 1.; 2. |] in
-  let s = printed (Nx.place (S2.split ~axis:0) x) in
-  equal string "float32 [2] on set n [m0; m1] [1, 2]" (unnumbered s);
-  not_equal ~msg:"a twin mint of the same devices" string s
-    (printed (Nx.place (Twin.split ~axis:0) x))
+  let expected = Printf.sprintf "float32 [2] on set [%s] [1, 2]" names in
+  equal string expected (printed (Nx.place (S2.split ~axis:0) x));
+  equal string expected (printed (Nx.place (Twin.split ~axis:0) x))
+
+let test_host_creation () =
+  equal string "float32 [2; 3]\n[[1, 1, 1],\n [1, 1, 1]]"
+    (printed (Nx.add (Nx.zeros Nx.float32 [| 2; 3 |]) (Nx.scalar Nx.float32 1.)))
 
 let test_dead () =
   let x = Nx.create Nx.float32 [| 2 |] [| 1.; 2. |] in
@@ -354,10 +348,10 @@ let test_unread () =
     A.to_device d (A.of_array D.Float32 (Iarray.of_list [ 2 ]) [| 1.; 2. |])
   in
   let x = Nx.Repr.of_shards sum (Iarray.of_list [ term (m 3); term off ]) in
-  expect (unnumbered (printed x))
+  expect (printed x)
   @@ __POS_OF__
        {|
-float32 [2] on set n [m3; nx-off-host], unread: Nx.pp: set n [m3; nx-off-host] has no kernels to compute Map; place the value on a set with kernels, mint the set with kernels, or apply the function where a compiler stages it
+float32 [2] on set [m3; nx-off-host], unread: Nx.pp: set [m3; nx-off-host] has no kernels to compute Map; place the value on a set with kernels, mint the set with kernels, or apply the function where a compiler stages it
 |}
 
 let test_failed_check () =
@@ -671,7 +665,8 @@ let () =
                test_vector_breaks;
              test "a 0-d value's element stays on its header's line"
                test_scalar_stays;
-             test "a value off the host names its set" test_on_a_set;
+             test "a value off the host names its set's devices" test_on_a_set;
+             test "a host creation prints as a host value" test_host_creation;
              test "a dead value prints what it was" test_dead;
              test "a traced value prints its interpretation" test_traced;
              test "a value on a lost device prints the loss, raising nothing"

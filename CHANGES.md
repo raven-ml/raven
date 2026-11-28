@@ -3925,6 +3925,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `Nx.pp` and the messages that name a set print it as its devices,
+  `on set [CUDA:0]`, without the number of its mint: a print depends on the
+  value alone, so a notebook that mints a set again prints as a fresh run.
 - `nx.top` offers `Nx_top.observe_devices`, the state of a device set's
   devices, and installs it as the observer of `Nx.Devices.t`; it links
   `rig.top`, which observes `Rig.t`.

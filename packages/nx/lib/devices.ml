@@ -97,10 +97,12 @@ let rig s k =
 let position s d = Array.find_index (Rig.equal d) s.rigs
 let kernels s = s.kernels
 
+(* A set prints as its devices, without its number: that counts the sets the
+   process minted before it, which a value does not depend on. *)
 let pp ppf s =
   if s.number = 0 then Format.pp_print_string ppf "host"
   else
-    Format.fprintf ppf "set %d [%a]" s.number
+    Format.fprintf ppf "set [%a]"
       (Format.pp_print_list
          ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
          (fun ppf d -> Format.pp_print_string ppf (Rig.name d)))

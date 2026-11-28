@@ -5943,11 +5943,11 @@ end
 (** {1:printing Printing} *)
 
 val pp : Format.formatter -> ('v, 's, 'd) t -> unit
-(** [pp ppf x] prints [x]'s dtype and shape, off the host [on] its set as
-    [set n [m0; m1]], [n] a number no other set of the process has, then
-    its elements as nested rows, as [float32 [3] [1, 2, 3]] or, 0-d,
-    [float32 [] 1.5]. From two axes on the elements start a line of their
-    own, one entry of each outer axis per line:
+(** [pp ppf x] prints [x]'s dtype and shape, [on] its set's devices off the
+    host, as [on set [CUDA:0; CUDA:1]], then its elements as nested rows, as
+    [float32 [3] [1, 2, 3]] or, 0-d, [float32 [] 1.5]. A print depends on the
+    value alone: two sets of the same devices print alike. From two axes on the
+    elements start a line of their own, one entry of each outer axis per line:
 
     {v
     float32 [2; 3]

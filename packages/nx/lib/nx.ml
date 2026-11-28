@@ -156,14 +156,19 @@ module type Devices = sig
   val split : axis:int -> d Placement.t
 end
 
+(* [split] applies [Devices.split] to the set alone, as [devices]'s below. *)
 module Host_set = struct
   type d = host
 
   let v = Devices.host
   let on = Devices.on v
-  let split ~axis = Devices.split ~by:"Nx.Placement.split" ~axis v
+  let split = Devices.split ~by:"Nx.Placement.split" v
 end
 
+(* [split] applies [Devices.split] to the set alone: a function written here
+   would hold this module's values, and through them every set it knows, so that
+   a reader of the set's module by its representation, as a notebook's runner,
+   would reach them. *)
 let devices ?kernels ds : (module Devices) =
   let v = Devices.mint ~by:"Nx.devices" ?kernels ds in
   (module struct
@@ -171,7 +176,7 @@ let devices ?kernels ds : (module Devices) =
 
     let v = v
     let on = Devices.on v
-    let split ~axis = Devices.split ~by:"Nx.Placement.split" ~axis v
+    let split = Devices.split ~by:"Nx.Placement.split" v
   end)
 
 let place p x = Eval.place ~by:"Nx.place" p x

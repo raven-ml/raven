@@ -2026,6 +2026,24 @@ let nx_points =
         ]
         (Edit (3, "let w = Nx.Rng.to_tensor keys.(1)"))
         "kept 2";
+      point "a set's module, its placement and its closure, is observed"
+        [
+          "#require \"nx\"";
+          "module G = (val Nx.devices [ Result.get_ok (Rig.software \"g0\") ])";
+          "let x = Nx.place G.on (Nx.arange Nx.float32 0 4 1)";
+          "let y = Nx.place (G.split ~axis:0) (Nx.add x x)";
+        ]
+        (Edit (4, "let y = Nx.place (G.split ~axis:0) (Nx.mul x x)"))
+        "kept 3";
+      point "a set minted again prints as a fresh run's"
+        [
+          "#require \"nx\"";
+          "let d = Result.get_ok (Rig.software \"g1\")";
+          "module G = (val Nx.devices [ d ])";
+          "let x = Nx.place G.on (Nx.arange Nx.float32 0 4 1)";
+        ]
+        (Edit (3, "module G = (val Nx.devices [ d ]) (* again *)"))
+        "kept 2";
     ]
     (fun p ->
       match fresh_after ~exe:nx p.notebook [ p.step ] with

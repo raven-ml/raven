@@ -61,6 +61,11 @@
     a cell spawned runs, the runner cannot read values, and each change starts a
     fresh runner.
 
+    A restore never resets a library's globals, such as a counter or a cache. An
+    output that shows one, such as a printer that numbers the objects made so
+    far, can differ from a fresh run's after a restore: the fix belongs in the
+    printer, which prints a value from the value alone.
+
     Code that runs work in the background gives a {e wait}, a function
     [unit -> unit] that returns once that work is done and raises its failures,
     each at one call. Every cell ends by calling each wait until it returns, so

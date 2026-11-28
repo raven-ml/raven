@@ -76,7 +76,8 @@ val kernels : 'd t -> (module Nx_kernel.S) option
 (** [kernels s] is who computes on [s] eagerly. It reads a field. *)
 
 val pp : Format.formatter -> 'd t -> unit
-(** [pp] formats a set as [set 2 [CUDA:0; CUDA:1]], {!val-host} as [host]. *)
+(** [pp] formats a set as its devices, [set [CUDA:0; CUDA:1]], {!val-host} as
+    [host]. *)
 
 (** {1:placements Placements} *)
 

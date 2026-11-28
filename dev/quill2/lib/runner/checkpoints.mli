@@ -27,7 +27,12 @@
     runs on after it can write them between cells, after the walk that a
     checkpoint or a restore takes: {!restore} does not detect such a thread, and
     a session with one need not equal a fresh run. Another domain that runs is
-    detected ({!Walk.alone}). *)
+    detected ({!Walk.alone}).
+
+    A restore never resets a library's globals, such as counters and caches: an
+    output that shows one, such as a printer that numbers the objects made so
+    far, need not equal a fresh run's after a restore. The fix belongs in the
+    printer. *)
 
 type t
 (** The type for a runner's cells and checkpoints. *)
