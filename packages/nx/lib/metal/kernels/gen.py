@@ -71,12 +71,13 @@ deletes it after. A process's first build, of its metallib's stamp,
 starts Metal's compiler, and is timed apart. It prints each build's
 median, the runs' spread and, but for a step's, its bytes of
 applegpu_g13s code from the toolchain's metal-tt, a guide: on an M1 Max
-a cold build took 5-11 ms a KiB, by the code. Then it prints each family's sums.
-The code, which needs no GPU, is computed before any build is timed, at
-the constants each function declares in its metallib, and the builds
-cold.m makes must be those. NAMEs choose kernels or families; --stale chooses, among them, the
-builds whose rows of the record are missing or stale, and --count N the
-first N, so that a run fits a hold.
+a cold build took 5-11 ms a KiB, by the code. Then it prints each
+family's sums. The code, which needs no GPU, is computed before any
+build is timed, at the constants each function declares in its
+metallib, and the builds cold.m makes must be those. NAMEs choose
+kernels or families; --stale chooses, among them, the builds whose rows
+of the record are missing or stale, and --count N the first N, so that
+a run fits a hold.
 
 --sizes writes the builds it times to the record, cold.tsv, in place of
 their rows: a row a build, with its values, median, spread, code, its
