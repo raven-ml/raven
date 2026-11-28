@@ -1,0 +1,66 @@
+; Runners laid out as quill builds them, linking quill_test_near.top,
+; whose module calls #install_observer and #install_wait on values of
+; other types as it initializes. runner.bc.exe initializes the runner
+; first and never gets ready; late.bc.exe links the .top library before
+; the runner, which finds the order wrong.
+
+(library
+ (name quill_test_near_top)
+ (modules quill_test_near_top)
+ (libraries compiler-libs.toplevel))
+
+(library
+ (name quill_test_near_libs)
+ (modules quill_test_near_libs)
+ (libraries quill quill_test_near_top))
+
+(executable
+ (name env)
+ (modules env)
+ (modes byte)
+ (link_flags (:standard -linkall))
+ (libraries quill))
+
+(executable
+ (name full)
+ (modules full)
+ (modes byte)
+ (link_flags (:standard -linkall))
+ (libraries quill_runner quill_test_near_libs))
+
+(executable
+ (name own)
+ (modules own)
+ (modes byte)
+ (link_flags (:standard -linkall))
+ (libraries quill_runner))
+
+(rule
+ (with-stdout-to
+  embedded.ml
+  (run
+   %{exe:../../../bin/interfaces/interfaces.bc.exe}
+   %{dep:env.bc}
+   %{cmo:quill_test_near_libs}
+   %{workspace_root}
+   %{dep:full.bc}
+   %{dep:own.bc})))
+
+(library
+ (name quill_test_near_setup)
+ (modules quill_test_near_setup embedded)
+ (libraries quill_runner))
+
+(executable
+ (name runner)
+ (modules runner)
+ (modes byte_complete)
+ (link_flags (:standard -linkall))
+ (libraries quill_runner quill_test_near_setup quill_test_near_libs))
+
+(executable
+ (name late)
+ (modules late)
+ (modes byte_complete)
+ (link_flags (:standard -linkall))
+ (libraries quill_test_near_libs quill_runner quill_test_near_setup))

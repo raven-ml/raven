@@ -61,7 +61,7 @@ let () = Hugin.(line ~x:(num x) ~y:(num y) () |> save "sine.png")
 | ᚨ   | [**brot**](packages/brot/)     | HF Tokenizers     | Fast, HuggingFace-compatible tokenization                |
 | ᛃ   | [**talon**](packages/talon/)   | pandas / Polars   | Dataframes with typed queries, CSV and Parquet           |
 | ᛞ   | [**hugin**](packages/hugin/)   | Matplotlib        | Publication-quality plotting                             |
-| ᛈ   | [**quill**](packages/quill/)   | Jupyter + IPython | Interactive REPL and markdown notebooks                  |
+| ᛈ   | [**quill**](packages/quill/)   | Jupyter           | Notebooks that are Markdown pages                        |
 | ᛗ   | [**munin**](packages/munin/)  | W&B / MLFlow      | Local experiment tracking with live TUI dashboard        |
 
 ### Contrib

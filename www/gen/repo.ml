@@ -385,7 +385,9 @@ let example_list dir =
                    (Cmarkit.Block.Table.rows t)
              | _ -> [])
     in
-    Sys.readdir dir |> Array.to_list |> List.filter (fun n -> Sys.is_directory (dir / n)) |> List.sort compare
+    (* A notebook NAME.md keeps its figures in NAME.figures, which is no example. *)
+    let figures n = Filename.check_suffix n ".figures" && Sys.file_exists (dir / (Filename.chop_suffix n ".figures" ^ ".md")) in
+    Sys.readdir dir |> Array.to_list |> List.filter (fun n -> Sys.is_directory (dir / n) && not (figures n)) |> List.sort compare
     |> List.map (fun name ->
            let readme = dir / name / "README.md" in
            let own =

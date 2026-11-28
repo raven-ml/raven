@@ -1,4 +1,0 @@
-(library
- (name quill_top)
- (public_name quill.top)
- (libraries quill compiler-libs.toplevel findlib unix threads.posix))

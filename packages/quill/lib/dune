@@ -1,3 +1,6 @@
+; What notebook code calls. It depends on nothing, so that a program
+; that links it outside quill computes what the file stores.
+
 (library
  (name quill)
  (public_name quill))

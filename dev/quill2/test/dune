@@ -1,3 +1,0 @@
-(test
- (name test_quill2)
- (libraries quill2 windtrap))

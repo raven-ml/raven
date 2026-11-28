@@ -1,0 +1,3 @@
+(library
+ (name quill_math)
+ (public_name quill.math))

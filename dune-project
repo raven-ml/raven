@@ -464,51 +464,41 @@
 (package
  (name quill)
  (dir packages/quill)
- (synopsis "Interactive REPL and markdown notebooks")
- (description
-  "Quill is a REPL and notebook environment for OCaml. Interactive toplevel with syntax highlighting, completion, and history. Markdown notebooks with a terminal UI, web frontend, batch evaluation, and watch mode.")
- (depends
-  (ocaml
-   (>= 5.4.0))
-  dune
-  ; cmarkit 0.4.0 parses a list that ends the file
-  (cmarkit
-   (>= 0.4.0))
-  (cmdliner
-   (>= 1.1.0))
-  ocamlfind
-  bytesrw
-  jsont
-  (mosaic
-   (>= 0.3.0))
-  (matrix
-   (>= 0.3.0))
-  (toffee
-   (>= 0.3.0))
-  tree-sitter
-  (windtrap
-   (and
-    :with-test
-    (>= 0.3.1)))
-  (mdx :with-test))
- (tags
-  (repl toplevel notebooks interactive-computing literate-programming)))
-
-(package
- (name quill2)
- (dir dev/quill2)
  (synopsis "Notebooks that are pages")
  (description
-  "quill2 runs Markdown notebooks whose OCaml cells declare the libraries they use, in a runner built for that declaration, and stores their outputs in the file.")
+  "quill runs Markdown notebooks whose OCaml cells declare the libraries they use, in a runner built for that declaration, and stores their outputs in the file.")
  (depends
+  ; the runner reads Domain.count, which OCaml 5.5 adds
   (ocaml
-   (>= 5.2.0))
+   (>= 5.5.0))
   dune
-  cmarkit
-  cmdliner
+  ; cmarkit 0.4.0 parses a list that ends the file, where older versions raised
+  (cmarkit
+   (>= 0.4.0))
+  ; the CLI's tests state cmdliner 2's usage text
+  (cmdliner
+   (>= 2.0.0))
   (windtrap :with-test)
   (jsont :with-test)
-  (bytesrw :with-test)))
+  (bytesrw :with-test)
+  (nx
+   (and
+    :with-test
+    (= :version)))
+  (norn
+   (and
+    :with-test
+    (= :version)))
+  (hugin
+   (and
+    :with-test
+    (= :version)))
+  (talon
+   (and
+    :with-test
+    (= :version))))
+ (tags
+  (notebooks literate-programming interactive-computing)))
 
 (package
  (name rig)

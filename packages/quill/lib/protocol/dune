@@ -1,0 +1,4 @@
+(library
+ (name quill_protocol)
+ (public_name quill.protocol)
+ (libraries quill))

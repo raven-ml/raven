@@ -1,57 +1,55 @@
 # Quill
 
-Interactive computing environment for OCaml.
+Notebooks that are pages, for OCaml.
 
-Quill is a REPL and notebook environment for OCaml. Run `quill` for an
-interactive toplevel with syntax highlighting, completion, and persistent
-history — or open a markdown file for a full notebook experience with a
-terminal UI, web frontend, or batch evaluator. Part of the Raven
-ecosystem.
+Quill is part of the Raven ecosystem. A notebook is a Markdown file whose
+`ocaml {.run}` blocks are cells. `quill run` stores each cell's outputs and
+figures in the file, under the cell, so the notebook reads as a finished
+page on GitHub and in any editor, and its diff shows what a change did.
 
 ## Features
 
-- Interactive REPL: `quill` launches a toplevel with syntax highlighting,
-  tab completion with ghost text, persistent history, smart phrase-aware
-  submission, and type inspection — no browser or file required
-- Markdown notebooks: notebooks are `.md` files whose code blocks marked
-  `{.run}` are cells — git-friendly, editor-agnostic, zero lock-in
-- Terminal UI: full-screen TUI for cell navigation, execution, and
-  output display — no browser required
-- Web frontend: `quill serve` opens a browser-based notebook with
-  CodeMirror 6 editor, real-time execution, autocompletion, and
-  diagnostics
-- Batch execution: `quill run` executes all cells and prints or saves
-  results
-- Live editing: `quill run --watch` re-executes on file change for a live
-  editing workflow
-- Output format: cell outputs stored as HTML comments, invisible in
-  rendered markdown
-- Raven integrated: Nx, Rune, Vega, Norn, Kaun, Hugin, Talon, Brot, Fehu,
-  and Mynd are pre-loaded when installed
+- Notebooks are CommonMark files; every byte outside a cell's outputs is
+  the author's, and a run never rewrites it
+- `quill check` fails when a notebook's stored outputs are out of date, so a
+  test suite or CI can hold them
+- The first cell declares the libraries the notebook uses with
+  `#require`, and its cells run in a program that links exactly those
+- Figures stored as SVG or PNG files beside the notebook, named by their
+  digest
+- Math written as `` $`…`$ `` and ```` ```math ```` blocks, drawn as MathML
+  with a bundled font
+- `quill html` writes a notebook's page, or a book's site, as files that
+  load nothing from another host
+- `quill open` serves a live page that runs cells, shows outputs as they
+  arrive and reruns from the first changed cell when the file is saved
 
 ## Quick Start
 
-<!-- $MDX skip -->
-```bash
-# Interactive REPL
-quill
+`hello.md`:
 
-# Open a notebook in the terminal UI
-quill note notebook.md
+````markdown
+# Hello
 
-# Open in the browser
-quill serve notebook.md
-
-# Execute all cells from the command line
-quill run notebook.md
-
-# Live-edit: outputs update on every save
-quill run -w notebook.md
+```ocaml {.run}
+let square x = x * x
+let () = Printf.printf "%d\n" (square 12)
 ```
+````
+
+```sh
+quill run hello.md     # store the outputs in hello.md
+quill check hello.md   # exit 1 if a run would change it
+quill html hello.md    # write hello.html
+quill open hello.md    # serve the live page on 127.0.0.1
+```
+
+See the [documentation](doc/index.md) and the examples,
+[hello.md](examples/hello.md) and [mnist.md](examples/mnist.md).
 
 ## Contributing
 
-See the [Raven monorepo README](../README.md) for contribution guidelines.
+See the [Raven monorepo README](../../README.md) for guidelines.
 
 ## License
 

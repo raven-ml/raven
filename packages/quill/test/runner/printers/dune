@@ -1,0 +1,47 @@
+; A runner laid out as quill builds the runner of a notebook that declares
+; hugin and talon: hugin.top and talon.top install their printers.
+
+(executable
+ (name env)
+ (modules env)
+ (modes byte)
+ (link_flags
+  (:standard -linkall))
+ (libraries quill hugin talon))
+
+(library
+ (name quill_test_printers_libs)
+ (modules quill_test_printers_libs)
+ (libraries quill hugin talon hugin.top talon.top))
+
+(executable
+ (name full)
+ (modules full)
+ (modes byte)
+ (link_flags
+  (:standard -linkall))
+ (libraries quill_runner quill_test_printers_libs))
+
+(rule
+ (with-stdout-to
+  embedded.ml
+  (run
+   %{exe:../../../bin/interfaces/interfaces.bc.exe}
+   %{dep:env.bc}
+   %{cmo:quill_test_printers_libs}
+   %{workspace_root}
+   %{dep:full.bc}
+   %{dep:../../../bin/runner/own.bc})))
+
+(library
+ (name quill_test_printers_setup)
+ (modules quill_test_printers_setup embedded)
+ (libraries quill_runner))
+
+(executable
+ (name runner)
+ (modules runner)
+ (modes byte_complete)
+ (link_flags
+  (:standard -linkall))
+ (libraries quill_runner quill_test_printers_setup quill_test_printers_libs))

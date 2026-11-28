@@ -142,9 +142,9 @@ jobs:
       # The steps under the sanitizers build in their own directory. A
       # library built there links AddressSanitizer's runtime, which a plain
       # process cannot load, and a later step that installs the package
-      # without rebuilding it, such as quill's preload, would load it. The
-      # sanitizers' options are the sanitize profile's (dune), whose env-vars
-      # replace the step's environment.
+      # without rebuilding it would load it. The sanitizers' options are the
+      # sanitize profile's (dune), whose env-vars replace the step's
+      # environment.
       - name: Test lz under the sanitizers
         if: ${{ !cancelled() && runner.os != 'Windows' && matrix.os != 'ubuntu-22.04' }}
         env:
@@ -336,8 +336,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # brot and lz admit 5.2; munin and quill 5.4, through matrix; the
-        # others 5.5.
+        # brot and lz admit 5.2; munin 5.4, through matrix; the others 5.5.
         ocaml-compiler:
           - '5.5'
           - '5.4'
@@ -437,10 +436,10 @@ jobs:
         run: bash .github/memcap.sh opam install -y --with-test hugin
 
       - name: Build and test quill
-        if: ${{ !cancelled() && matrix.ocaml-compiler == '5.4' }}
+        if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
         run: bash .github/memcap.sh opam install -y --with-test quill
 
-      # raven installs every package; brot, munin and quill join it here.
+      # raven installs every package; brot and munin join it here.
       - name: Build and test raven
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
         run: bash .github/memcap.sh opam install -y --with-test raven

@@ -1,7 +1,7 @@
 (lang dune 3.21)
 
 ; An executable records where the compiler that linked it keeps the standard
-; library, and a toplevel, such as quill's kernel or mdx's generator, loads it
+; library, and a toplevel, such as a quill runner or mdx's generator, loads it
 ; from there. dune builds the compiler inside _build, so that place differs
 ; between trees, while dune's shared cache keys a link by a command that names
 ; the compiler relative to _build. A tree then restored another tree's

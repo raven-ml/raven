@@ -1,0 +1,9 @@
+; hello.md stores its outputs, and quill check fails when a run would change
+; them. mnist.md downloads MNIST, which a test run cannot hold.
+
+(rule
+ (alias runtest)
+ (package quill)
+ (deps hello.md)
+ (action
+  (run %{bin:quill} check hello.md)))

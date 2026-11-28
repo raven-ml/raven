@@ -15,19 +15,20 @@ through tensors.
       │        │   Jera    │  numerical methods
       │        │  (SciPy)  │
       │        └─────┬─────┘
- ┌────┴──────────────┴─────┐ ┌────────┐ ┌────────┐ ┌───────┐ ┌─────────┐
- │          Rune           │ │ Talon  │ │  Brot  │ │ Hugin │ │  Quill  │
- │          (JAX)          │ │(Polars)│ │(HF Tok)│ │ (Mpl) │ │(Jupyter)│
- └────────────┬────────────┘ └───┬────┘ └───┬────┘ └───┬───┘ └────┬────┘
- ┌────────────┴──────────────────┴──────────┴──────────┴──────────┴────┐
- │                              Nx (NumPy)                             │
- └──────────────────────────────────┬──────────────────────────────────┘
-                              ┌─────┴─────┐
-                              │    Rig    │  devices and their work
-                              └───────────┘
+ ┌────┴──────────────┴─────┐ ┌────────┐ ┌────────┐ ┌───────┐
+ │          Rune           │ │ Talon  │ │  Brot  │ │ Hugin │
+ │          (JAX)          │ │(Polars)│ │(HF Tok)│ │ (Mpl) │
+ └────────────┬────────────┘ └───┬────┘ └───┬────┘ └───┬───┘
+ ┌────────────┴──────────────────┴──────────┴──────────┴───┐
+ │                        Nx (NumPy)                       │
+ └────────────────────────────┬────────────────────────────┘
+                        ┌─────┴─────┐
+                        │    Rig    │  devices and their work
+                        └───────────┘
 ```
 
-**Nx** is the foundation — every library operates on `Nx.t` tensors.
+**Nx** is the foundation. Every library in the diagram operates on `Nx.t`
+tensors.
 
 **Rig** sits under Nx. It opens devices such as GPUs, holds their memory,
 and orders the work they run. Libraries that face devices directly build
@@ -45,8 +46,11 @@ are typed records you define; optimizers come from **Vega**.
 interpolate and solve differential equations, with answers Rune
 differentiates. **Norn** builds on both for probabilistic inference.
 
-**Talon**, **Brot**, **Hugin**, and **Quill** each use Nx directly for
-their domain.
+**Talon**, **Brot** and **Hugin** each use Nx directly for their domain.
+
+**Quill** runs notebooks and depends on none of these libraries. A
+notebook's first cell declares the libraries it uses, and its cells run in a
+program that links exactly those.
 
 ## Which library do I need?
 
@@ -61,7 +65,7 @@ their domain.
 | Tokenize text for language models | [Brot](../../packages/brot/doc/index.md) |
 | Manipulate tabular data | [Talon](../../packages/talon/doc/index.md) |
 | Create plots and visualizations | [Hugin](../../packages/hugin/doc/index.md) |
-| Run code interactively (REPL or notebooks) | [Quill](../../packages/quill/doc/index.md) |
+| Write notebooks that run, check and publish | [Quill](../../packages/quill/doc/index.md) |
 
 ---
 
@@ -258,19 +262,18 @@ let () =
 
 [Hugin documentation →](../../packages/hugin/doc/index.md)
 
-## Quill: Interactive computing
+## Quill: Notebooks
 
-Interactive REPL and markdown notebooks. Launch `quill` for a toplevel
-with syntax highlighting, completion, and history, or open a markdown
-file for a full notebook experience. Terminal UI, web frontend, and
-batch mode with all Raven libraries pre-loaded.
+A notebook is a Markdown file whose `ocaml {.run}` blocks are cells. Quill
+stores each cell's outputs and figures in the file, under the cell, so the
+file reads as a finished page on GitHub and in any editor.
 
 <!-- $MDX skip -->
 ```bash
-quill                    # interactive REPL
-quill notebook.md        # notebook TUI
-quill serve notebook.md  # web frontend
-quill run notebook.md    # batch evaluation
+quill run notebook.md     # run the cells, store their outputs
+quill check notebook.md   # fail when the stored outputs are out of date
+quill html notebook.md    # write the notebook's page, notebook.html
+quill open notebook.md    # serve a live page that reruns on save
 ```
 
 [Quill documentation →](../../packages/quill/doc/index.md)

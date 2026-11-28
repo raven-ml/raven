@@ -1,4 +1,0 @@
-(test
- (name test_tui)
- (package quill)
- (libraries quill quill.markdown quill.tui unix windtrap))

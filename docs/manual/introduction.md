@@ -69,7 +69,7 @@ Raven is a comprehensive ecosystem that spans the entire scientific computing st
 
 **Tooling**
 - **Hugin**: Publication-quality plotting (Matplotlib equivalent)
-- **Quill**: Interactive notebooks as markdown files (Jupyter equivalent)
+- **Quill**: Notebooks that are Markdown pages (Jupyter equivalent)
 
 Libraries spanning the full scientific computing stack, all designed to work together seamlessly.
 
@@ -80,7 +80,7 @@ While we aim to feel familiar to Python users, Raven brings genuine innovations 
 
 **Rune** implements automatic differentiation using OCaml's effects system. As far as we know, it is the first project of this scale to use effects for autodiff, building on recent research, and implementing Jax's vision for functional numerical computation with a truly functional foundation.
 
-**Quill** rethinks notebooks. Notebooks are plain markdown files — git-friendly, readable without special tooling, and editable in any text editor. Quill runs them as a TUI in the terminal or as a web frontend in the browser, with all Raven packages pre-loaded and zero setup.
+**Quill** rethinks notebooks. A notebook is a Markdown file that GitHub and any editor read as it is. `quill run` stores each cell's outputs and figures in the file, `quill check` fails when they are out of date, `quill html` publishes the notebook as a page, and `quill open` serves a live page that reruns cells as the file changes. The first cell declares the libraries the notebook uses, and quill builds a runner that links exactly those.
 
 **Deployment** is where Raven's story diverges most from Python. The goal is to compile a whole application, model included, into one static binary holding the weights, the tokenizer, the inference engine and the GPU kernels, with nothing to install on the host beyond the GPU's kernel driver.
 

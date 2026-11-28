@@ -1,0 +1,17 @@
+; The runner through its protocol, as quill drives it. support/ holds a
+; runner that links a library with an observer and a wait, near/ two
+; whose library installs values as observers and waits that are not, and
+; nx-runner links nx and nx.top, norn/ norn and norn.top, and printers/
+; hugin, talon and their .top libraries.
+
+(test
+ (name test_quill_runner)
+ (modules test_quill_runner)
+ (deps
+  support/runner.bc.exe
+  near/runner.bc.exe
+  near/late.bc.exe
+  norn/runner.bc.exe
+  printers/runner.bc.exe
+  ../../bin/runner/runner.bc.exe)
+ (libraries quill quill_protocol hugin talon nx unix windtrap))

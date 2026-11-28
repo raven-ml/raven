@@ -14,10 +14,10 @@ All notable changes to this project will be documented in this file.
   the CPU skips and names why (`Tolk_engine.compiles`).
 - raven's packages need dune 3.22. Under dune 3.21, `dune build -p <pkg>
   @runtest` also ran other packages' cram tests, which failed.
-- brot, lz, munin and quill build on OCaml before 5.5: release builds, which
+- brot, lz and munin build on OCaml before 5.5: release builds, which
   opam's are, no longer pass OCaml 5.5's `-set-runtime-default` flag.
 - Each package declares the oldest OCaml it builds with: brot and lz 5.2,
-  munin and quill 5.4, which matrix needs, and the others 5.5, which the
+  munin 5.4, which matrix needs, and the others 5.5, which the
   polymorphic parameters of rig, nx, rune and vega need. talon, tolk, hugin,
   norn and jera declared 5.2, and lz 5.5.
 - **Breaking:** aion's `Roar` draws each object's order with
@@ -6897,105 +6897,55 @@ its lock and from samples the dashboard saw arrive.
   row-group pruning from statistics.
 - Later releases add windows, `ewm` and `cut`; ordered, as-of and interval
   joins; zoned time; hashing, sampling and folds; nested columns, `unnest`
-  and records; Parquet writing; Arrow IPC and JSON; Unicode case mapping; and
-  HTML display in Quill.
+  and records; Parquet writing; Arrow IPC and JSON; and Unicode case
+  mapping.
 
 ### Quill
 
-- quill depends on ocamlfind, whose `findlib` its toplevel links, and on
-  cmarkit 0.4.0, which parses a notebook ending in a list where older
-  versions raised.
-- **Breaking:** `Cell.clear_outputs` is removed: write `Cell.set_outputs []`.
-- **Breaking:** `Quill_top.load_package` returns `Not_installed` or `Failed`
-  instead of raising or printing. A raven package that does not load is
-  reported in one line, without its printers' or dependents' errors.
-- `quill run` names the notebook as given on the command line in its errors
-  and its `Updated` line, as `quill clean` does, where it named the absolute
-  path.
-- **Breaking:** A notebook's cells are its top-level code blocks marked to run,
-  as in ```` ```ocaml {.run} ````. Every other block, plain ```` ```ocaml ````
-  included, is text and never runs. A notebook from older Quill fails to load
-  until migrated with
-  `` sed -E -i.bak 's/^( {0,3})(`{3,}|~{3,})[[:blank:]]*ocaml[[:blank:]]*$/\1\2ocaml {.run}/' notebook.md ``.
-- **Breaking:** `Quill_markdown.of_string` returns a `result`, an error where it
-  raised for a notebook that stores figures as files. It and
-  `Quill_markdown.load` fail on a block that asks to run in another shape, such
-  as ```` ```{.ocaml .run} ````, or inside a list or quote, naming its line.
-- **Breaking:** `Quill.Kernel.t` is abstract and runs one language. Kernels are
-  built with `Kernel.make ~language`, and run cells with `Kernel.execute`, which
-  gives a cell in another language an `Error` output and a failed `Finished`.
-- **Breaking:** `Quill.Cell.code` takes a required `~language`, checked by the
-  new `Quill.Cell.is_language`, `Quill.Cell.is_ocaml` is removed, and
-  `Quill.Session.set_cell_kind` takes `` `Code language ``.
-- Saving a notebook that stores figures as files keeps a figure its text still
-  names, where it deleted the file under an output left in text.
-- `quill build` frames a code block in text like a code cell, with a copy
-  button. The terminal and web notebooks highlight only OCaml cells.
-- **Breaking:** `Quill_book.Build.build`, `Quill_book.Build.build_file` and
-  `Quill_tui.run` return `(unit, string) result`, an error for a notebook that
-  cannot be loaded.
-- `quill serve` and the terminal notebook refuse to save a notebook changed on
-  disk since they loaded or saved it, where they wrote over the change. Every
-  save replaces the file whole, so a crash leaves the old file or the new one.
-- Add `Quill_markdown.load` and `Quill_markdown.save`, which read and write a
-  notebook with the image files it stores beside it.
-- The web notebook starts sections at headings of the rendered text, never at
-  a `#` line in a code block, and no longer splits a text cell whose edits it
-  lost.
-- A `<!-- quill:cell -->` comment at the start of text stays in the notebook,
-  where loading took it as the text cell's id and saving dropped it. Text cell
-  ids saved before March 2026 now show as literal lines in the terminal UI.
-- Saving a code cell with a line of three or more backticks fences it with more,
-  where the line cut the cell on the next load.
-- In the terminal notebook, Ctrl+C interrupts the running cell without
-  quitting quill, Shift+Enter runs a cell in terminals that report it through
-  the kitty keyboard protocol, and F1 opens help while editing, where `?` is
-  now typed into the cell.
-- A cell that raises `Failure` or `Invalid_argument` shows its message as
-  written, as in `Exception: Failure: msg`, where the toplevel printed it as
-  a string literal with escaped newlines and quotes.
-- The server refuses a port another socket listens at on Windows, where a
-  second server could bind it.
-- The server's 30 s bound on a connection's reads and writes holds on Windows,
-  where it was 30 ms.
-- The kernel no longer turns markdown data URIs in the toplevel's output into
-  displays. Figures display through display tags, as `Hugin.pp` prints them.
-- `Quill_top.install_printer` returns the toplevel's report when a printer does
-  not install, and quill prints it instead of ignoring it. Quill installs
-  `Talon.pp` and `Talon.Query.pp`, and loads `talon.parquet`.
-- A cell displays the display tags it prints with `Format.printf` or
-  `Format.eprintf` where it prints them, so one cell can show several values.
-- A display with a non-empty id replaces the session's display with that id in
-  place, in any cell (`Quill.Cell.Display`'s `id`, `Quill.Doc.add_output`).
-- Printers display by opening a `Format.String_tag` display tag
-  (`Quill.Cell.output_of_tag`), without linking Quill.
-  `Quill.Cell.Display_tag` is removed.
-- The web notebook shows SVG displays holding any UTF-8: `Quill.Cell.Display`
-  holds images in base64, and the notebook no longer encodes SVG with `btoa`.
-- The terminal notebook's footer shows `Ctrl-C Interrupt` again while a cell
-  runs, in place of the run action. The footer redesign had dropped it, so
-  interrupting was only discoverable from the help screen.
-- Building quill no longer needs a node toolchain. The bundling rule for the
-  server frontend was a target, so a directory build such as
-  `dune build packages/quill` ran esbuild and failed without `node_modules`;
-  the rule now lives under the `assets` alias only, and
-  `dune build @assets --auto-promote` still refreshes the committed `dist/`.
-- Allow `quill file.md` without requiring `quill -- file.md` or `quill run file.md`.
-  The CLI now detects file arguments and routes them to the default TUI command.
-- Fix image Display outputs showing raw base64 text in markdown files. Images now
-  render as inline `<img>` tags with data URIs, visible in any markdown viewer.
-- Add `--figures` to `quill run --inplace`, which stores images as files in
-  `figures/<stem>/` beside the notebook. The notebook's first line records it,
-  so later runs, `quill clean`, `quill serve` and the terminal notebook keep it.
-- Improve table styling in the web notebook and book build with clean borders,
-  monospace font, and proper header treatment.
-- Resolve relative notebook paths to absolute and change into the notebook
-  directory before execution, so that relative file references in code cells
-  work correctly.
-- Add `vega` to the default Raven packages loaded in Quill kernels.
-- Remove `Quill_top.install_printer_fn`. It was unused and relied on
-  `Toploop.install_printer`, which was removed in OCaml 5.5. Use
-  `Quill_top.install_printer` instead.
+- **Breaking:** quill is rewritten around notebooks that are pages. A
+  notebook is a Markdown file whose ```` ```ocaml {.run} ```` blocks are
+  cells. `quill run FILE…` stores each cell's outputs under it, figures in
+  `NAME.figures/`, and a stamp on the last line; `quill check FILE…` fails
+  when a run would change the file; `quill html` writes a page, or a book's
+  site from an `index.md` that lists its chapters, without running cells;
+  `quill open FILE` serves a live page that reruns from the first changed
+  cell on save.
+- **Breaking:** A notebook's first cell declares its libraries with
+  `#require "LIB"`, and its cells run in a runner that links exactly those,
+  which quill builds and caches or `--runner EXE` names. quill builds a
+  runner with the `dune` on `PATH` at run time and the `quill-interfaces`
+  executable it installs; a notebook that declares no library runs in quill
+  itself and needs neither. quill no longer loads raven's packages and their
+  printers into every notebook; each declared library's `LIB.top` installs
+  its own.
+- Math is written `` $`…`$ `` inline and as a ```` ```math ```` fence, and
+  pages draw it as MathML in a bundled subset of STIX Two Math. Math between
+  bare dollars is an error. KaTeX and its CDN are gone.
+- **Breaking:** Removed: the terminal notebook and REPL (`quill`,
+  `quill FILE`), `quill serve` (now `quill open`, without `--port` or
+  directories), `quill build` (now `quill html`), `quill clean`, `quill.conf`
+  projects, and `quill run`'s printing to standard output (now `check`),
+  `--inplace` (the default), `--watch` (now `quill open`), `--prelude` (now
+  the first cell's `#require`s) and `--figures` (always). The libraries
+  `quill.markdown`, `quill.project`, `quill.top`, `quill.tui`,
+  `quill.server`, `quill.book` and `Quill`'s `Cell`, `Doc`, `Kernel`, `Eval`
+  and `Session` are removed. `quill` is now what cells call (`Quill.Input`),
+  beside `quill.doc`, `quill.html`, `quill.math`, `quill.runner`,
+  `quill.protocol` and `quill.cli`.
+- `quill open` is not supported on Windows, where `quill serve` ran.
+  `quill run`, `check` and `html` are.
+- quill depends on cmarkit and cmdliner, and no longer on ocamlfind,
+  bytesrw, jsont, mosaic, matrix, toffee or tree-sitter.
+- quill reads no old marker. To migrate a notebook, delete its stored
+  outputs and run `quill run`:
+  - `<!-- quill:cell id="…" -->` goes; `{.run #id}` anchors a cell's figure.
+  - `<!-- quill:output -->`…`<!-- /quill:output -->` and
+    `<!-- out:stdout -->` become the `output` and `error` fences a run
+    writes after the cell.
+  - `<!-- out:display MIME -->` becomes an image of `NAME.figures/` in the
+    cell's outputs, and `<!-- quill:figures … -->` goes.
+  - `$x$` and `$$x$$` become `` $`x`$ `` and a ```` ```math ```` fence.
+  - A `quill.conf` table of contents becomes a book's `index.md`.
 
 ## [1.0.0~alpha3] - 2026-03-14
 

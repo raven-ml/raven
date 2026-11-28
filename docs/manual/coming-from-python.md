@@ -13,7 +13,7 @@ This page maps Python scientific computing concepts to their Raven equivalents. 
 | HuggingFace Tokenizers | [Brot](../../packages/brot/doc/index.md) | BPE, WordPiece, Unigram; HF-compatible |
 | pandas / Polars | [Talon](../../packages/talon/doc/index.md) | Typed tables and queries; CSV and Parquet |
 | Matplotlib | [Hugin](../../packages/hugin/doc/index.md) | Figures from tensors, rendered to PNG, SVG and PDF |
-| Jupyter + IPython | [Quill](../../packages/quill/doc/index.md) | Interactive REPL and markdown notebooks |
+| Jupyter | [Quill](../../packages/quill/doc/index.md) | Notebooks that are Markdown pages, run and published |
 
 ## Key differences
 

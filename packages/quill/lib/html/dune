@@ -1,0 +1,15 @@
+(library
+ (name quill_html)
+ (public_name quill.html)
+ (libraries quill_doc quill_math cmarkit))
+
+(rule
+ (target assets.ml)
+ (deps
+  quill.css
+  page.js
+  (glob_files fonts/*.woff2))
+ (action
+  (with-stdout-to
+   %{target}
+   (run gen/embed.exe %{deps}))))

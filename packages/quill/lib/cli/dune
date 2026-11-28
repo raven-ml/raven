@@ -1,0 +1,22 @@
+(library
+ (name quill_cli)
+ (public_name quill.cli)
+ (libraries
+  quill_doc
+  quill_html
+  quill_protocol
+  quill
+  cmdliner
+  compiler-libs.common
+  threads.posix
+  unix))
+
+; The live page's script.
+
+(rule
+ (target live_assets.ml)
+ (deps quill.js)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ../html/gen/embed.exe %{deps}))))

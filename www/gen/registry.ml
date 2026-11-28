@@ -41,7 +41,7 @@ let groups =
       ] );
     ( "tools",
       [
-        v "quill" ~glyph:("ᛈ", "#10b981") ~like:"Jupyter" "An interactive REPL and notebooks as markdown files.";
+        v "quill" ~glyph:("ᛈ", "#10b981") ~like:"Jupyter" "Notebooks that are Markdown pages, their outputs stored in the file.";
         v "munin" ~glyph:("ᛗ", "#f97316") ~like:"W&B / MLflow" "Local experiment tracking with a live terminal dashboard.";
       ] );
   ]

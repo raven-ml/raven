@@ -1,0 +1,47 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(** The runners quill builds for declarations.
+
+    The runner for a declaration is a dune project quill generates in
+    [$XDG_CACHE_HOME/quill/runners/DIGEST/], or under [~/.cache] when
+    [XDG_CACHE_HOME] is unset or relative. [DIGEST] covers the declared
+    libraries, the project quill generates for them, the version of the compiler
+    quill was built with, the directory of its standard library and [OCAMLPATH].
+    The runner links the toplevel, the runner library, each declared library
+    [LIB], and [LIB.top] when one is installed, which each build decides anew.
+    [LIB.top] installs its printers as the runner starts, and one that does not
+    link with the runner library fails the build. Cells see the interfaces of
+    [quill], of the declared libraries and of what they link, and those of each
+    [LIB.top], declared or not, and what it links but the toplevel's own, which
+    the scripts it runs as it starts need.
+
+    The first build of a declaration checks it before generating the project:
+    each library must be installed, as [dune installed-libraries] lists them,
+    and none may be a preprocessor. It then says on standard error which
+    declaration it builds, shows dune's progress, and lists each library linked
+    with its installed version.
+
+    Every later use runs [dune build] in the project first, so the runner
+    follows the installed libraries: dune rebuilds it when one of them changes,
+    a [LIB.top] installed or removed included, and does nothing otherwise. A
+    lock beside the project serializes the quills that build it at once. A first
+    build that fails or is interrupted leaves neither the project nor its lock,
+    and an interrupted one stops dune. *)
+
+val runner : rebuild:bool -> string list -> (string, string) result
+(** [runner ~rebuild libraries] is the path of the runner built for the
+    declaration [libraries], which is not empty. With [rebuild], the project is
+    removed first and built as if for the first time. [Error] is a report ready
+    to print: dune is not on [PATH], a declared library is not installed, with
+    the installed names a typo away, or is a preprocessor, the build failed, or
+    the cache cannot be written. A later build's failure includes dune's output,
+    which a first build showed as it ran. *)
+
+(**/**)
+
+val locks : Unix.file_descr -> string -> bool
+(** [locks fd file] is [true] when [fd], open on [file], is still the file at
+    that path: neither removed nor replaced since it was opened. *)
