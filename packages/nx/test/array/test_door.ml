@@ -749,6 +749,73 @@ let test_ocaml_door_lost () =
         ());
   released (A.buffer y)
 
+(* [count] live arrays and a lost device's: the first live one written, the lost
+   one read first, then the other live ones. *)
+let lost_among count =
+  let d, _ = late () in
+  let x = on_late d [| 1.; 2. |] in
+  Rig.close d;
+  let live = Array.init count (fun _ -> A.Any (zeros [| 1 |])) in
+  let read = Array.append [| A.Any x |] (Array.sub live 1 (count - 1)) in
+  (Iarray.of_array [| live.(0) |], Iarray.of_array read, live)
+
+(* [A.door ~written ~read], its loss caught: [true] iff it raised Lost. *)
+let door_lost ~written ~read =
+  match
+    A.door ~written ~read (fun () -> fail "the door ran its function") ()
+  with
+  | _ -> false
+  | exception e when lost e -> true
+
+(* The longest stretch the door over [count] live arrays and a lost device's
+   holds the lock for, in ticks of CPU time as {!Nx_release_support.held}, and
+   the live arrays. *)
+let lost_held count =
+  let written, read, live = lost_among count in
+  let raised = ref false in
+  let call () = raised := door_lost ~written ~read in
+  call ();
+  Gc.full_major ();
+  let held = Nx_release_support.held ~runs:3 call in
+  equal ~msg:(strf "%d arrays: raised Lost" count) bool true !raised;
+  (held, live)
+
+(* Over many arrays, one of them a lost device's, the door raises Lost holding
+   the lock for no stretch longer than over max_operands arrays, which need no
+   tables, by more than the bound: it frees its tables, which grow with the
+   arrays, with the lock released, as on its way to Done. The raise itself may
+   take longer than the bound, as AddressSanitizer's clearing of the stack's
+   shadow does, but no longer over more arrays. *)
+let test_ocaml_door_lost_holds () =
+  let few, few_live = lost_held (A.max_operands - 1) in
+  let many, many_live = lost_held 32768 in
+  less int
+    ~msg:"the longest stretch held over 32768 arrays, in ticks of CPU time"
+    ~than:(few + Nx_release_support.bound ())
+    many;
+  all_released (Array.append few_live many_live)
+
+(* Over more than max_operands arrays, one of them a lost device's, the door
+   raises the loss whole and leaves no claim, whichever of its releases of the
+   lock another domain compacts the heap at, which moves the young exception it
+   holds. *)
+let test_ocaml_door_lost_compacted () =
+  let written, read, live = lost_among ((2 * A.max_operands) + 1) in
+  let ~releases, ~held:_, ~cpu:_ =
+    Nx_release_support.watch (fun () -> ignore (door_lost ~written ~read))
+  in
+  greater int ~msg:"releases" ~than:0 releases;
+  for release = 1 to releases do
+    let raised, compacted =
+      Nx_release_support.compacting ~release (fun () ->
+          door_lost ~written ~read)
+    in
+    let msg = Printf.sprintf "release %d of %d" release releases in
+    equal ~msg:(msg ^ ": compacted") bool true compacted;
+    equal ~msg:(msg ^ ": raised Lost") bool true raised
+  done;
+  all_released live
+
 (* Work pending on an array: the door runs its function at once, under the
    claims, and leaves the work for the device to order. *)
 let test_ocaml_door_pending () =
@@ -907,6 +974,14 @@ let tests =
           test_ocaml_door_holds;
         test "allocates nothing" test_door_allocates_nothing;
         test "raises Lost for a lost device's array" test_ocaml_door_lost;
+        test
+          "over many arrays, one a lost device's, holds the lock for no long \
+           stretch"
+          test_ocaml_door_lost_holds;
+        test
+          "over many arrays, one a lost device's, raises Lost whatever release \
+           a compaction lands at"
+          test_ocaml_door_lost_compacted;
         test "runs before work pending on its arrays" test_ocaml_door_pending;
         (* Each case runs its program 50 times on two domains, and --prop-count
            raises the 100 cases as it does a property's. Every command but make

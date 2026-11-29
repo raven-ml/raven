@@ -438,11 +438,13 @@ static void waits_runs(int n, const nx_operand *in, nx_array *out,
       if (!caml_result_is_exception(r)) continue;
       exn = exception_of(r);
       release_runs(n, out);
-      /* The frame goes before the roots under it: no collection runs
-         until the raise. */
-      CAMLdrop;
+      /* The operands' roots go from under the frame, which keeps [exn]
+         rooted while [scratch] is freed with the lock released; on the
+         OCaml door past NX_MAX_OPERANDS operands, [scratch] holds those
+         roots. The frame's drop would link them again, so the raise pops
+         it. */
       unlink_roots(n, out);
-      free(scratch);
+      nx_free_released(scratch);
       caml_raise(exn);
     }
   }
