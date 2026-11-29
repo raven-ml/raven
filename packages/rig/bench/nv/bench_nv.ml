@@ -434,12 +434,10 @@ let stop_rows =
    writes, as a program gives up a device whose work waits for an event that
    never comes: the device opens, submits the wait, then loses the device and
    closes it. A stop that left the waiting group on the runlist would wait for
-   the GSP's free of the group, which then takes 1 s. The rows measure time
-   alone. The open waits for the GSP by polling, and each iteration of a poll
-   allocates, 6 to 7 words while it waits for an answer. The number of
-   iterations follows the GPU's timing: over eight calls on an RTX 5000 Ada the
-   polls allocated 2.29 to 2.55 million words, the rest of the call 766 thousand
-   each time, a spread wider than the 5% an exact count may grow. *)
+   the GSP's free of the group, which then takes 1 s. The open and the stop wait
+   for the GSP by polling, whose iterations follow the GPU's timing and allocate
+   nothing while no answer has come: on an RTX 5000 Ada, calls after the first
+   differ by at most 231 words of 856 thousand. *)
 let pci_spin_ns = 10_000_000_000
 
 let pci_stop_rows =
@@ -456,9 +454,7 @@ let pci_stop_rows =
     S.free_launches l;
     N.free t.g w
   in
-  Thumper.group
-    ~metrics:[ Thumper.Metric.wall_time ]
-    "stop"
+  Thumper.group "stop"
     [
       Thumper.bench "running" (given_up_running ~spin_ns:pci_spin_ns);
       Thumper.bench "waiting" given_up_waiting;
