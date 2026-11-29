@@ -325,8 +325,9 @@ let spawn ~runner ~libraries doc =
 let run ~runner ~libraries doc =
   match spawn ~runner ~libraries doc with
   | Error e -> Error (Failed e)
-  | Ok child ->
-      Fun.protect ~finally:(fun () -> Child.kill child) @@ fun () ->
+  | Ok child -> (
+      (* Done with the runner, quill lets it exit; told to stop, or failing, it
+         kills it at once. *)
       let rec cells i regions figures = function
         | [] -> Ok (List.rev regions, figures)
         | c :: rest -> (
@@ -338,8 +339,15 @@ let run ~runner ~libraries doc =
             | { region; figures = drawn; _ } ->
                 cells (i + 1) (region :: regions) (figures @ drawn) rest)
       in
-      let* regions, figures = cells 1 [] [] (Quill_doc.cells doc) in
-      Ok { doc; result = Quill_doc.with_regions doc regions; figures }
+      match cells 1 [] [] (Quill_doc.cells doc) with
+      | exception e ->
+          let bt = Printexc.get_raw_backtrace () in
+          Child.kill child;
+          Printexc.raise_with_backtrace e bt
+      | ran ->
+          Child.close child;
+          let* regions, figures = ran in
+          Ok { doc; result = Quill_doc.with_regions doc regions; figures })
 
 (* Figure directory *)
 

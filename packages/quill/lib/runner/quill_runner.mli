@@ -12,7 +12,17 @@
     {!Quill_protocol}, each with the values of the inputs a reader set
     ({!Quill.Input}). Cells type against interfaces embedded in the runner,
     which its build generates with {!interfaces}, so a cell sees exactly the
-    code linked with it. Killing the runner frees everything the cells made.
+    code linked with it, each library as its installed toplevel shows it: the
+    library's private modules are unbound, and a type of its interface defined
+    as one of theirs is abstract, so answers print its values as [<abstr>]. This
+    holds for the libraries the runner offers and for those it links only
+    because an offered one requires them.
+
+    When quill is done with a runner it closes the channel, and the runner exits
+    0, which runs the [at_exit] functions its cells registered. quill kills a
+    runner that has not exited 2 seconds later, such as one whose cell or
+    [at_exit] function runs on. quill told to stop, by a signal, kills its
+    runner at once. Ending the runner frees everything the cells made.
 
     A runner's program calls {!init}, then {!serve}. A library [LIB.top] linked
     into it installs its toplevel printers, observers and waits while it
@@ -197,9 +207,14 @@ val interfaces :
     and only when its digest is the one the executables record; [Error] names
     the file whose digest differs. A unit whose library installs no [.cmi] is
     left out, as no toplevel could name it, and so are the modules compiled
-    beside [object_file], the build's own. The absolute directories of the load
-    path are embedded too, so that a [LIB.top] finds the toplevel scripts it
-    loads. *)
+    beside [object_file], the build's own, and a library's private modules. dune
+    builds a library with private modules into a [byte] directory, which holds
+    every interface, and copies the public ones to its sibling [public_cmi],
+    which is searched first; it installs the private ones in the library's
+    [.private]. A unit first found in such a [byte] directory or in a [.private]
+    one is private, whether the load path names it visible ([-I]) or hidden
+    ([-H]). The absolute directories of the load path are embedded too, so that
+    a [LIB.top] finds the toplevel scripts it loads. *)
 
 val interfaces_c :
   ?tops:string ->

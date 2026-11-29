@@ -3,10 +3,20 @@
 ; runner links it and nothing else, and installs its observer, its boxes
 ; as the observer's instances and its wait with the directives;
 ; QUILL_TEST_OBSERVERS=0 runs it without the observer and the instances.
+; Its private module Secret defines a type that its interface names, and so
+; does the private module Hidden of quill_test_inner, which the runner links
+; only because quill_test_box requires it.
+
+(library
+ (name quill_test_inner)
+ (modules quill_test_inner hidden)
+ (private_modules hidden))
 
 (library
  (name quill_test_box)
- (modules quill_test_box))
+ (modules quill_test_box secret)
+ (private_modules secret)
+ (libraries quill_test_inner))
 
 (executable
  (name env)

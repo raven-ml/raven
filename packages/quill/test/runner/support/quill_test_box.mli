@@ -47,3 +47,17 @@ val hold : signal:string -> until:string -> unit
 val held : unit -> unit
 (** [held ()] does what the last {!hold} asked for, once, and nothing otherwise.
     The runner calls it before each phrase is typed. *)
+
+type sealed = Secret.t
+(** The type for values of the library's private module [Secret], which code
+    outside the library cannot name or see through. *)
+
+val seal : int -> sealed
+(** [seal n] is a value of {!sealed}. *)
+
+type inner = Quill_test_inner.t
+(** The type for values of the private module of quill_test_inner, a library
+    that code linking this one reaches only through it. *)
+
+val inner : int -> inner
+(** [inner n] is a value of {!type-inner}. *)

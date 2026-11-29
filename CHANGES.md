@@ -6902,6 +6902,14 @@ its lock and from samples the dashboard saw arrive.
 
 ### Quill
 
+- Cells see each library as its installed toplevel does, including the
+  libraries a runner links only because another requires them: a private
+  module is unbound, and a type defined as one of its types prints as
+  `<abstr>`.
+- When done with a runner, quill closes its requests and lets it exit, so the
+  `at_exit` functions of its cells run, such as one that removes a temporary
+  directory. It kills a runner still running 2 seconds later, and kills it at
+  once when quill is told to stop.
 - `quill dune FILE…` prints the dune stanzas that check a package's pages in
   its tests: a runner for each distinct declaration, linking the `.top` of
   each library in its closure, and a check rule per page, for a

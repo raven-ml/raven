@@ -1856,6 +1856,52 @@ let toplevel_hidden =
         (Option.value ~default:"no error" v.error)
   | vs -> failf "%d cells ran" (List.length vs)
 
+(* A cell sees a library as its installed toplevel does: its private modules
+   are unbound and their types abstract, whether the runner offers the library
+   or links it only because an offered one requires it. *)
+let private_types =
+  cases "a type a library's private module defines prints as abstract"
+    ~id:Fun.id
+    [ "Quill_test_box.seal 1"; "Quill_test_box.inner 1" ]
+  @@ fun source ->
+  match fresh [ source ] with
+  | [ v ] -> contains ~sub:"= <abstr>" v.text
+  | vs -> failf "%d cells ran" (List.length vs)
+
+let private_names =
+  cases "a cell cannot name a library's private module"
+    ~id:(fun (exe, unit) -> exe ^ ", " ^ unit)
+    [
+      (box, "Quill_test_box__Secret");
+      (box, "Quill_test_inner__Hidden");
+      (nx, "Rig__Def");
+      (nx, "Nx_array__Shape");
+    ]
+  @@ fun (exe, unit) ->
+  match fresh ~exe [ "module M = " ^ unit ] with
+  | [ v ] ->
+      contains ~sub:("Unbound module " ^ unit)
+        (Option.value ~default:"no error" v.error)
+  | vs -> failf "%d cells ran" (List.length vs)
+
+(* Code compiled against the library with its private modules hidden ([-H])
+   sees through their types; a cell does not. *)
+let private_fields =
+  cases "a cell cannot reach into a type a private module defines" ~id:Fun.id
+    [
+      "(Quill_test_box.seal 1).Quill_test_box__Secret.hidden";
+      "fun (s : Quill_test_box.sealed) -> s.hidden";
+      "fun (s : Quill_test_box.inner) -> s.inside";
+    ]
+  @@ fun source ->
+  match fresh [ source ] with
+  | [ v ] -> contains ~sub:"Unbound" (Option.value ~default:"no error" v.error)
+  | vs -> failf "%d cells ran" (List.length vs)
+
+let private_modules =
+  group "a library's private modules"
+    [ private_types; private_names; private_fields ]
+
 (* A module whose abstract type reaches a weak array, which a cell observes. *)
 let weak_module =
   "module C : sig type t val make : unit -> t val count : t -> int end = \
@@ -3063,6 +3109,7 @@ let () =
          boot_first;
          boot_late;
          toplevel_hidden;
+         private_modules;
          unlinked;
          in_cells;
          observed_by_cells;

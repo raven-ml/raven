@@ -54,3 +54,11 @@ let held () =
       holding := None;
       Out_channel.with_open_bin signal (fun oc -> output_char oc 'x');
       In_channel.with_open_bin until (fun ic -> ignore (input_char ic))
+
+type sealed = Secret.t
+
+let seal = Secret.make
+
+type inner = Quill_test_inner.t
+
+let inner = Quill_test_inner.make

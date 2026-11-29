@@ -35,6 +35,7 @@
 (test
  (name test_quill_cli)
  (modules test_quill_cli)
+ (deps ../../bin/quill/main.bc.exe)
  (libraries quill_cli quill_doc unix windtrap))
 
 (test

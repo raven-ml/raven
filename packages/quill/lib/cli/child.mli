@@ -67,5 +67,11 @@ val interrupt : t -> unit
 val abort : t -> unit
 (** [abort t] kills [t] at once. A {!run} in progress returns [Error]. *)
 
+val close : t -> unit
+(** [close t] ends [t] once quill is done with it and frees what it holds. It
+    closes [t]'s requests, which makes a runner waiting for one exit 0 and run
+    its [at_exit] functions, and kills [t] if it has not exited 2 seconds later,
+    as when a cell runs on, or when the wait is interrupted. *)
+
 val kill : t -> unit
-(** [kill t] ends [t] and frees what it holds. *)
+(** [kill t] kills [t] at once and frees what it holds. *)

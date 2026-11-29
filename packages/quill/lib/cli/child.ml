@@ -35,30 +35,46 @@ let describe = function
 (* How often [reap] looks for the end of a runner. *)
 let reap_interval = 0.01
 
+(* The seconds a runner has, once its requests closed, to exit, which runs its
+   [at_exit] functions, before it is killed. *)
+let exit_grace = 2.
+
+(* [look t] is whether [t] runs, ended, or was reaped by another thread. It
+   holds [t.reaping] only for the look, so that a Stop can still signal a runner
+   that closed its replies and runs on. *)
+let look t =
+  Mutex.protect t.reaping @@ fun () ->
+  if t.reaped then `Reaped
+  else
+    match Unix.waitpid [ WNOHANG ] t.pid with
+    | 0, _ -> `Running
+    | _, status ->
+        t.reaped <- true;
+        `Ended status
+    | exception Unix.Unix_error (ECHILD, _, _) ->
+        t.reaped <- true;
+        `Reaped
+
 (* [reap t] waits for [t] to end and is how it ended, or [None] when another
-   thread reaped it. It polls, holding [t.reaping] only for each look, so that a
-   Stop can still signal a runner that closed its replies and runs on, and no
-   thread waits on a runner that does not die. *)
+   thread reaped it. It polls, so that no thread waits on a runner that does not
+   die. *)
 let rec reap t =
-  let look =
-    Mutex.protect t.reaping @@ fun () ->
-    if t.reaped then `Reaped
-    else
-      match Unix.waitpid [ WNOHANG ] t.pid with
-      | 0, _ -> `Running
-      | _, status ->
-          t.reaped <- true;
-          `Ended status
-      | exception Unix.Unix_error (ECHILD, _, _) ->
-          t.reaped <- true;
-          `Reaped
-  in
-  match look with
+  match look t with
   | `Ended status -> Some status
   | `Reaped -> None
   | `Running ->
       Unix.sleepf reap_interval;
       reap t
+
+(* [ends t ~by] waits until [t] ended or the time [by] passed, and is whether it
+   ended. *)
+let rec ends t ~by =
+  match look t with
+  | `Ended _ | `Reaped -> true
+  | `Running when Unix.gettimeofday () >= by -> false
+  | `Running ->
+      Unix.sleepf reap_interval;
+      ends t ~by
 
 (* [died t] waits for [t], whose replies ended, and says how it died. *)
 let died t =
@@ -77,6 +93,15 @@ let kill t =
   (try Unix.close t.capture with Unix.Unix_error _ -> ());
   abort t;
   ignore (reap t : Unix.process_status option)
+
+(* A runner that reads the end of its requests exits 0. The replies stay open
+   while it exits, so that what its [at_exit] functions write breaks no pipe.
+   The kill comes last however the wait ends, so that a Break during it leaves
+   no runner behind. *)
+let close t =
+  close_out_noerr t.requests;
+  Fun.protect ~finally:(fun () -> kill t) @@ fun () ->
+  ignore (ends t ~by:(Unix.gettimeofday () +. exit_grace) : bool)
 
 (* Replies *)
 

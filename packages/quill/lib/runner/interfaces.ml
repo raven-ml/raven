@@ -24,6 +24,31 @@ let imports exe =
   let crcs : Misc.crcs = Bytesections.read_section_struct toc ic CRCS in
   List.filter_map (fun (name, crc) -> Option.map (fun c -> (name, c)) crc) crcs
 
+(* A library's private modules are unbound in its installed toplevel, and their
+   types abstract. dune builds a library with private modules into [byte], which
+   holds every interface, and copies the public ones to its sibling
+   [public_cmi]; it installs the private ones in the library's [.private]. A
+   load path names either directory, visible or hidden ([-I], [-H]), as the
+   library is offered or only required, so [public_cmi] is searched before its
+   [byte], and a unit first found in such a [byte] or in a [.private] is
+   private. *)
+let private_dir = ".private"
+let byte_dir = "byte"
+let public_dir = "public_cmi"
+
+(* [public dir] is the [public_cmi] beside the [byte] directory [dir], if it
+   exists. *)
+let public dir =
+  if Filename.basename dir <> byte_dir then None
+  else
+    let p = Filename.concat (Filename.dirname dir) public_dir in
+    if Sys.file_exists p && Sys.is_directory p then Some p else None
+
+let is_private dir =
+  Filename.basename dir = private_dir || Option.is_some (public dir)
+
+(* [load_path ~object_file ~root] is the directories of [object_file]'s load
+   path, visible and hidden, each [byte] directory after its [public_cmi]. *)
 let load_path ~object_file ~root =
   let cmt =
     Cmt_format.read_cmt (Filename.remove_extension object_file ^ ".cmt")
@@ -32,7 +57,11 @@ let load_path ~object_file ~root =
   let resolve dir =
     if Filename.is_relative dir then Filename.concat root dir else dir
   in
-  List.map resolve (visible @ hidden)
+  List.concat_map
+    (fun dir ->
+      let dir = resolve dir in
+      match public dir with Some p -> [ p; dir ] | None -> [ dir ])
+    (visible @ hidden)
 
 (* [find dirs unit] is the first [.cmi] of [unit] in [dirs], under either of the
    names the compiler tries. *)
@@ -56,10 +85,12 @@ let same_dir a b =
   | exception Unix.Unix_error _ -> false
 
 (* [interface ~dirs ~own (unit, crc)] is the interface of [unit], found in
-   [dirs], unless it is compiled in [own], the build's own directory. *)
+   [dirs], unless it is compiled in [own], the build's own directory, or is a
+   library's private module. *)
 let interface ~dirs ~own (unit, crc) =
   match find dirs unit with
   | None -> Ok None
+  | Some path when is_private (Filename.dirname path) -> Ok None
   | Some path when same_dir (Filename.dirname path) own -> Ok None
   | Some path ->
       let cmi = Cmi_format.read_cmi path in
@@ -103,6 +134,7 @@ let notebook_unit = "Quill"
 let value ?tops ~exe ~object_file ~root () =
   let dirs = load_path ~object_file ~root in
   let own = Filename.dirname object_file in
+  let* offered, added = embedded ?tops exe in
   let found imports =
     List.fold_left
       (fun acc import ->
@@ -112,7 +144,6 @@ let value ?tops ~exe ~object_file ~root () =
       (Ok []) imports
     |> Result.map List.rev
   in
-  let* offered, added = embedded ?tops exe in
   let* offered = found offered in
   let* added = found added in
   let* () =

@@ -521,7 +521,7 @@ let replace t doc ~libraries why =
     changed t;
     old
   in
-  Option.iter Child.kill old;
+  Option.iter Child.close old;
   let started =
     Result.bind (t.runner libraries) (fun runner ->
         Notebook.spawn ~runner ~libraries doc)
