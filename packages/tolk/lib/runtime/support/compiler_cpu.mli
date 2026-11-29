@@ -14,8 +14,8 @@
     such as [truncf] for a truncation without SSE4.1 and [fmaf] for a fused
     multiply-add without FMA, which the process holds; the half conversions it
     would call from its own runtime, which no library of the process holds,
-    each object defines ({!clang}). The Clang run is {!Setting.cc} when the
-    compiler is made. *)
+    each object whose source names a half type defines ({!clang}). The Clang
+    run is {!Setting.cc} when the compiler is made. *)
 
 val clang : string -> Renderer.Compiler.t
 (** [clang arch] is the compiler of C source to objects for [arch], written
@@ -45,11 +45,15 @@ val clang : string -> Renderer.Compiler.t
     do not set [errno], so that a square root is one instruction. Clang fuses
     only the multiply-adds the source writes ([-ffp-contract=off]), and rounds
     each other product and sum to its type. For an x86_64 processor without
-    F16C, which converts no half in hardware, each object defines the
-    conversions between halves and floats that Clang calls ([__extendhfsf2] and
+    F16C, which converts no half in hardware, each object whose source names
+    a 16-bit float type, [__fp16] or [_Float16], defines the conversions
+    between halves and floats that Clang calls ([__extendhfsf2] and
     [__truncsfhf2]): IEEE's, rounding to nearest with ties to even, with
     subnormals and infinities, and a NaN made quiet with the high bits of its
-    payload, as the processors' conversions make it. On [arm64] the register
+    payload, as the processors' conversions make it. A source that holds a
+    half without naming either type, as through a [_Float16] literal or
+    built-in alone, names one, as in a declaration, to have them; otherwise
+    its object refers to them undefined. On [arm64] the register
     [x18] is left alone, since macOS and Windows clobber it, and LLVM's
     interleaved load combine, which combines loads that shuffles put together
     into wide loads, is off, since its time grows much faster than the lanes of
@@ -95,11 +99,12 @@ val clang : string -> Renderer.Compiler.t
     it runs for these options, which starts with its version and installation,
     of the commands of its compiler proper that compile a source of at most and
     of more than 400 000 bytes, of that length, and of the half conversions an
-    object defines: the commands name the processor and features they compile
-    for and every option, or are replaced by why Clang rejects them or does not
-    run. An object is read back only for its source, compiled by the same Clang
-    with the same options and conversions. A source's length counts without the
-    conversions. The table is named whatever {!Setting.ccache} holds.
+    object defines with the type names that select them: the commands name
+    the processor and features they compile for and every option, or are
+    replaced by why Clang rejects them or does not run. An object is read
+    back only for its source, compiled by the same Clang with the same options
+    and conversions. A source's length counts without the conversions. The
+    table is named whatever {!Setting.ccache} holds.
 
     The options depend on the release of LLVM that Clang states. Once per
     process, when the table or a compile first needs it, Clang's preprocessor

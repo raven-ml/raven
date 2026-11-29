@@ -700,8 +700,22 @@ __attribute__((visibility("hidden"))) _Float16 __truncsfhf2(float f) {
 }
 |}
 
-(* Whether an object for [arch] defines {!half_conversions}: an x86_64
-   processor without F16C, or a Clang that does not run. *)
+(* The types of 16-bit floats in C, which a source names to hold a half: only
+   such a source makes Clang call {!half_conversions}. *)
+let half_types = [ "__fp16"; "_Float16" ]
+
+(* Whether [s] holds [w] from some position. *)
+let holds s w =
+  let n = String.length w and m = String.length s in
+  let rec from i j = j = n || (s.[i + j] = w.[j] && from i (j + 1)) in
+  let rec at i = i + n <= m && (from i 0 || at (i + 1)) in
+  at 0
+
+let names_half src = List.exists (holds src) half_types
+
+(* Whether an object for [arch] defines {!half_conversions} where its source
+   names a half type: an x86_64 processor without F16C, or a Clang that does
+   not run. *)
 let converts_halves =
   per_clang @@ fun cc selected ->
   fst selected = "x86_64" && not (defines (macros cc selected) "__F16C__")
@@ -829,7 +843,9 @@ let clang arch =
           named (command ~long:false);
           named (command ~long:true);
           string_of_int long_source;
-          (if converts_halves cc arch then half_conversions else "");
+          (if converts_halves cc arch then
+             String.concat " " half_types ^ half_conversions
+           else "");
         ]
     in
     Printf.sprintf "compile_%s_obj_%s_%s" cc
@@ -841,7 +857,8 @@ let clang arch =
   let compile srcs =
     let long src = String.length src > long_source in
     let whole src =
-      if converts_halves cc arch then src ^ half_conversions else src
+      if names_half src && converts_halves cc arch then src ^ half_conversions
+      else src
     in
     let run longer =
       match List.filter (fun src -> long src = longer) srcs with

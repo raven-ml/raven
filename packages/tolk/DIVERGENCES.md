@@ -7984,21 +7984,37 @@ reason and its pins.
 - **tinygrad:** `runtime/support/compiler_cpu.py`
   (`ClangCompiler.compile`, which compiles the source alone).
 - **tolk:** `Compiler_cpu.clang` (`half_conversions`, `converts_halves`).
-- **Differs:** for an x86_64 processor without F16C, each object defines
-  `__extendhfsf2` and `__truncsfhf2`, the conversions between halves and
-  floats Clang calls there, rounding to nearest with ties to even. The
-  rendered source is unchanged; the conversions follow it at compile, and a
-  source's length class counts without them. A widened NaN is made quiet, as
-  F16C's and arm64's conversions make it.
+- **Differs:** for an x86_64 processor without F16C, each object whose
+  source names `__fp16` or `_Float16` defines `__extendhfsf2` and
+  `__truncsfhf2`, the conversions between halves and floats Clang calls
+  there, rounding to nearest with ties to even. The rendered source is
+  unchanged; the conversions follow it at compile, and a source's length
+  class counts without them. A widened NaN is made quiet, as F16C's and
+  arm64's conversions make it. Every half kernel the Clang renderer writes
+  names `__fp16`; a source that names neither type gets no conversions,
+  which on Clang 19 for `x86_64,x86-64` take 31.7 M of the 158.5 M
+  instructions of compiling matmul's float kernel (callgrind of
+  `clang -cc1`).
 - **Reason:** (c). rig takes a symbol the object does not define from the
   process (`Rig.section-host_symbols`). The C math library's functions Clang
   calls on such a processor, such as `truncf` without SSE4.1 and `fmaf`
   without FMA (D178), are there, but compiler-rt's conversions are in no
   library a raven process loads, so every program with a half cast failed to
   link on such a processor: on another machine's x86_64 host, whose baseline
-  `x86-64` has no F16C (D95).
+  `x86-64` has no F16C (D95). The conversions answer calls the backend adds,
+  so the compiler that adds them defines them, and only for a source that
+  can hold a half: in the renderer they would leave out a half source of
+  any other producer, and the renderer's own avoidances of compiler-rt
+  (bfloat16 held as integers, a double narrowed to a half through a float)
+  rewrite the kernel's operations instead. Defined once in the process, they
+  would need the executable to export them, and a process that loads
+  libgcc_s could bind its own. The float kernels' compile time is held by
+  `search/beam/r_32_3_2_4_3_400` in `bench/bench_tolk.ml`, a float32 search
+  whose candidates Clang compiles for `x86_64,x86-64`.
 - **Pinned by:** `Rune.jit on another machine's host › half casts give
-  eager's bits`.
+  eager's bits`; `Tolk.Compiler_cpu › half conversions › an object for a
+  processor without F16C defines the conversions iff its source names
+  __fp16 or _Float16`.
 
 ## D359. comgr compiles with LLVM's IR verifier on
 

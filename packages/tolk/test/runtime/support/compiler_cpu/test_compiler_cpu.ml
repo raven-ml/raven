@@ -856,9 +856,35 @@ let objects =
 (* Half conversions, run from a program for x86-64's baseline, which has no
    F16C. *)
 
+let rounded_half =
+  "_Float16 narrowed(float x) { return (_Float16)x; }\n"
+
+(* A bfloat16 copied as it is stored, which every Clang compiles: [__bf16]
+   names neither half type. *)
+let bfloat16_copy =
+  "void copy(__bf16 *restrict a, const __bf16 *restrict b) { *a = *b; }\n"
+
 let half_conversions =
   group "half conversions"
     [
+      (* objdump -d labels the functions an object defines, and names no
+         symbol a call refers to without -r: a mention of the conversion is
+         its definition. *)
+      cases
+        "an object for a processor without F16C defines the conversions iff \
+         its source names __fp16 or _Float16"
+        ~id:fst
+        [
+          ("add", (add, false));
+          ("half_casts", (half_casts, true));
+          ("rounded_half", (rounded_half, true));
+          ("bfloat16_copy", (bfloat16_copy, false));
+        ]
+        (fun (_, (src, defined)) ->
+          let text = disassembly x86 src in
+          equal ~msg:text (list string)
+            (if defined then [ "extendhfsf2"; "truncsfhf2" ] else [])
+            (named [ "extendhfsf2"; "truncsfhf2" ] text));
       test "every half widens to its float32" (fun () ->
           x86_host ();
           let halves = Lazy.force every_half in
