@@ -15,7 +15,7 @@ type buffer = Rig_edge.location
 
 external gpus : unit -> int = "caml_rig_metal_count"
 external open_device : nativeint -> int = "caml_rig_metal_open"
-external device_facts : int -> int * int = "caml_rig_metal_facts"
+external device_facts : int -> int * int * int = "caml_rig_metal_facts"
 external alloc_buffer : int -> int -> buffer option = "caml_rig_metal_alloc"
 
 (* The stub's answer is [Never], the first constant constructor, or a block of
@@ -350,7 +350,7 @@ let open_ ~word i =
     if self = -no_memory then raise Out_of_memory
     else if self < 0 then Error open_failures.(-self - 1)
     else
-      let family, budget = device_facts self in
+      let family, budget, cores = device_facts self in
       let word =
         {
           Rig_edge.address = None;
@@ -390,6 +390,7 @@ let open_ ~word i =
           granules = [ (0, 4) ];
           (* No public API of Metal states the GPU's caches. *)
           cache_bytes = None;
+          compute_units = (if cores > 0 then Some cores else None);
           counters = [];
           capability = Rig_metal_abi.declare cap;
           word;

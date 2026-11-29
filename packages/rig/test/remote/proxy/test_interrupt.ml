@@ -240,6 +240,7 @@ let account_named name : Wire.account =
     alignment = 1;
     granules = [ (0, 4) ];
     cache_bytes = None;
+    compute_units = None;
     reaches = [];
     reached_by = [];
   }

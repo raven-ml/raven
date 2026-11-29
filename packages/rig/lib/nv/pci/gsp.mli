@@ -121,6 +121,12 @@ val cache_bytes : t -> Rig_nv.rm -> subdevice:int -> (int option, string) result
     cache, from the RM's static memory-system configuration, or [None] if it
     states [0]. *)
 
+val compute_units :
+  t -> Rig_nv.rm -> subdevice:int -> (int option, string) result
+(** [compute_units g rm ~subdevice] is [Some n] with [n] the enabled SMs of the
+    GPU's graphics engine, from the RM's static SM order, or [None] if it states
+    [0]. *)
+
 (** {1:events Events} *)
 
 val check : t -> string option

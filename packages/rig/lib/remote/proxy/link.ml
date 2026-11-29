@@ -60,6 +60,7 @@ let add_account b (a : Wire.account) =
       add_u64 b g)
     a.granules;
   add_u64 b (Option.value a.cache_bytes ~default:0);
+  add_u64 b (Option.value a.compute_units ~default:0);
   add_list b add_u64 a.reaches;
   add_list b add_u64 a.reached_by
 
@@ -136,6 +137,7 @@ let account r : Wire.account =
         (from, u64 r))
   in
   let cache_bytes = match u64 r with 0 -> None | n -> Some n in
+  let compute_units = match u64 r with 0 -> None | n -> Some n in
   let reaches = list r u64 in
   let reached_by = list r u64 in
   {
@@ -146,6 +148,7 @@ let account r : Wire.account =
     alignment;
     granules;
     cache_bytes;
+    compute_units;
     reaches;
     reached_by;
   }

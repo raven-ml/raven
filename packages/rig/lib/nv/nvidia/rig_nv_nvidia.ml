@@ -74,6 +74,7 @@ type gpu = {
   facts : Rig_nv.gpu;
   budget : int;
   cache_bytes : int option;
+  compute_units : int option;
   clock : int; (* its timer's reader, for the process *)
   index : int; (* its number, in bus order *)
   mutable channels : (int * int) list; (* registered, with their ranges *)
@@ -947,6 +948,18 @@ let l2_bytes c subdevice =
   let* n = fb_fact c subdevice D.nv2080_ctrl_fb_info_index_l2cache_size in
   Ok (if n > 0 then Some n else None)
 
+(* The GPU's enabled SMs, 0 for none (ctrl2080gr.h,
+   NV2080_CTRL_CMD_GR_GET_GLOBAL_SM_ORDER's numSm, "Enabled SM count across all
+   GPCs"). The litter values count the SMs of the chip's design, the disabled
+   ones too. *)
+let enabled_sms c subdevice =
+  let (module R : D.RELEASE) = c.Rm.layouts in
+  let module G = R.Global_sm_order in
+  let p = params G.sizeof in
+  let* () = Rm.control c subdevice D.nv2080_ctrl_cmd_gr_get_global_sm_order p in
+  let n = get p G.num_sm in
+  Ok (if n > 0 then Some n else None)
+
 (* The GPUs made, by process and bus address, under [gpus_lock]: a child of
    fork makes its own, with its own client ([Rm.client]). *)
 let gpus : ((int * string) * gpu) list ref = ref []
@@ -1089,6 +1102,7 @@ let make_gpu c um ~dev ~index ~others ~pid bus =
     in
     let* budget = fb_info c subdevice D.nv2080_ctrl_fb_info_index_heap_size in
     let* cache_bytes = l2_bytes c subdevice in
+    let* compute_units = enabled_sms c subdevice in
     let module Gi = D.Gid_info in
     let gid = params Gi.sizeof in
     set gid Gi.flags
@@ -1134,6 +1148,7 @@ let make_gpu c um ~dev ~index ~others ~pid bus =
           };
         budget;
         cache_bytes;
+        compute_units;
         clock = clock c.ctl Rm.control_request c.root subdevice;
         index;
         channels = [];
@@ -1249,6 +1264,7 @@ let path g =
     available = (fun () -> heap_free g);
     granules;
     cache_bytes = g.cache_bytes;
+    compute_units = g.compute_units;
     doorbell = g.doorbell + doorbell_at;
     flush = g.flush;
     combines = true;

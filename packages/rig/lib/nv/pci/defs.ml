@@ -133,6 +133,7 @@ let ampere_dma_copy_b = 0xc7b5
 let blackwell_dma_copy_b = 0xcab5
 let nv2080_ctrl_cmd_internal_static_kgr_get_info = 0x20800a2a
 let nv2080_ctrl_cmd_internal_static_kgr_get_context_buffers_info = 0x20800a32
+let nv2080_ctrl_cmd_internal_static_kgr_get_global_sm_order = 0x20800a22
 let nv2080_ctrl_cmd_internal_memsys_get_static_config = 0x20800a1c
 let nv2080_ctrl_cmd_gpu_promote_ctx = 0x2080012b
 let nv2080_ctrl_cmd_fifo_get_device_info_table = 0x20801112
@@ -434,6 +435,16 @@ end
 module Internal_gr_info = struct
   let sizeof = 8
   let data = (4, 4)
+end
+
+module Static_sm_order = struct
+  let sizeof = 23072
+  let global_sm_order = (0, 0xb44, 8)
+end
+
+module Sm_order = struct
+  let sizeof = 2884
+  let num_sm = (0xb40, 2)
 end
 
 module Memsys_static_config = struct

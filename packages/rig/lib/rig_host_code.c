@@ -408,6 +408,12 @@ static void launch(const struct rig_part *p, uint8_t *args,
   rig_pool_run((int)threads, (int64_t)n, (int64_t)groups, body, &j);
 }
 
+/* The most threads a launch runs on, the host's compute units. */
+value caml_rig_host_compute_units(value v_unit) {
+  (void)v_unit;
+  return Val_int(rig_pool_performance_cores());
+}
+
 /* The host's state: its driver. Its word is slot 0's. The submitting thread
    runs the launches in order, then makes [v] observable, so every value is
    reached when its submit returns. */

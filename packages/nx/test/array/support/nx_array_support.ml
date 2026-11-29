@@ -180,6 +180,7 @@ module Driver = struct
       alignment = 64;
       granules = [ (0, 4) ];
       cache_bytes = None;
+      compute_units = None;
       counters = [];
       capability = Capability (capability_key, ());
       word = { at = late_word d.self; raw = 0 };

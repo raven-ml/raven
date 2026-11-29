@@ -125,6 +125,7 @@ let nv0080_ctrl_cmd_gpu_get_classlist = 0x800201
 let nv2080_ctrl_cmd_gpu_get_gid_info = 0x2080014a
 let nv2080_gpu_cmd_gpu_get_gid_flags_format_binary = 2
 let nv2080_ctrl_cmd_gr_get_info = 0x20801201
+let nv2080_ctrl_cmd_gr_get_global_sm_order = 0x2080121b
 let nv2080_ctrl_gr_info_index_litter_num_gpcs = 0x14
 let nv2080_ctrl_gr_info_index_litter_num_tpc_per_gpc = 0x17
 let nv2080_ctrl_gr_info_index_litter_num_sm_per_tpc = 0x20
@@ -494,6 +495,11 @@ end
 
 (* What differs between the releases. *)
 module type RELEASE = sig
+  module Global_sm_order : sig
+    val sizeof : int
+    val num_sm : int * int
+  end
+
   module Fb_get_info : sig
     val sizeof : int
     val fb_info_list_size : int * int
@@ -531,6 +537,11 @@ module type RELEASE = sig
 end
 
 module R570 : RELEASE = struct
+  module Global_sm_order = struct
+    let sizeof = 6168
+    let num_sm = (0x1800, 2)
+  end
+
   module Fb_get_info = struct
     let sizeof = 460
     let fb_info_list_size = (0, 4)
@@ -714,6 +725,11 @@ module R570 : RELEASE = struct
 end
 
 module R580 : RELEASE = struct
+  module Global_sm_order = struct
+    let sizeof = 9240
+    let num_sm = (0x2400, 2)
+  end
+
   module Fb_get_info = struct
     let sizeof = 1028
     let fb_info_list_size = (0, 4)
@@ -904,6 +920,11 @@ module R580 : RELEASE = struct
 end
 
 module R610 : RELEASE = struct
+  module Global_sm_order = struct
+    let sizeof = 9240
+    let num_sm = (0x2400, 2)
+  end
+
   module Fb_get_info = struct
     let sizeof = 1028
     let fb_info_list_size = (0, 4)
@@ -1098,6 +1119,11 @@ module R610 : RELEASE = struct
 end
 
 module R615 : RELEASE = struct
+  module Global_sm_order = struct
+    let sizeof = 10264
+    let num_sm = (0x2800, 2)
+  end
+
   module Fb_get_info = struct
     let sizeof = 1028
     let fb_info_list_size = (0, 4)

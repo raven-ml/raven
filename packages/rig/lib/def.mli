@@ -146,6 +146,9 @@ type device = {
   alignment : int;  (** {!Rig.alignment}. *)
   granules : (int * int) list;  (** {!Rig.granules}. *)
   cache_bytes : int option;  (** {!Rig.cache_bytes}. *)
+  compute_units : int option;
+      (** {!Rig.compute_units}, but [None] for the host, whose count
+          {!Dev.compute_units} asks of the pool. *)
   host_addresses : bool;  (** Whether the host addresses all its regions. *)
   mapped_memory : bool;  (** Whether its driver makes [Mapped] memory. *)
   key : int;

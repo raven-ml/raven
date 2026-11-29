@@ -56,6 +56,7 @@ let driver_facts () =
   equal ~msg:"the account's cache" (option int)
     (Some ((1 lsl 20) + 3))
     f.cache_bytes;
+  equal ~msg:"the account's units" (option int) (Some (8 + 3)) f.compute_units;
   equal ~msg:"no bus" (option string) None f.bus;
   equal ~msg:"no DMA to another machine's memory" (result pass string)
     (Error "memory of another machine: its agent describes it there")

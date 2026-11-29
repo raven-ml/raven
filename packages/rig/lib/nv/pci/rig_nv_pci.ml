@@ -338,6 +338,7 @@ let device ~wrap ~word ~on g ~gsp ~hold ~tables (c : Chip.t) =
   let* device, subdevice, vaspace = Gsp.objects rm in
   let* gpu = Gsp.gpu gsp rm ~subdevice in
   let* cache_bytes = Gsp.cache_bytes gsp rm ~subdevice in
+  let* compute_units = Gsp.compute_units gsp rm ~subdevice in
   (* The flush word's page lives with the GPU's memory until the hold's
      release frees it, as a device that fails to make does at once. A GPU
      whose BAR has no room for it opens placing nothing in the BAR. *)
@@ -379,6 +380,7 @@ let device ~wrap ~word ~on g ~gsp ~hold ~tables (c : Chip.t) =
               (fun () -> protect g (fun () -> (Memory.capacity g.memory).free));
             granules = Memory.granules;
             cache_bytes;
+            compute_units;
             doorbell = Window.address c.regs + doorbell_at;
             clock = Registers (Window.address c.regs);
             flush;

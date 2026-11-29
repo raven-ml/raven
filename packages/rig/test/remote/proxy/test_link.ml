@@ -231,12 +231,13 @@ let frame_w =
 
 let pp_account ppf (a : Wire.account) =
   let granule (from, g) = Printf.sprintf "(%d, %d)" from g in
+  let option = function None -> "none" | Some n -> string_of_int n in
   Format.fprintf ppf
-    "{id %d; %S; %S; budget %d; alignment %d; granules [%s]; cache %s; \
-     reaches [%s]; reached_by [%s]}"
+    "{id %d; %S; %S; budget %d; alignment %d; granules [%s]; cache %s; units \
+     %s; reaches [%s]; reached_by [%s]}"
     a.id a.name a.arch a.budget a.alignment
     (String.concat "; " (List.map granule a.granules))
-    (match a.cache_bytes with None -> "none" | Some n -> string_of_int n)
+    (option a.cache_bytes) (option a.compute_units)
     (String.concat "; " (List.map string_of_int a.reaches))
     (String.concat "; " (List.map string_of_int a.reached_by))
 
@@ -363,6 +364,7 @@ let echo_open kind =
         alignment = 16;
         granules = [ (0, 4) ];
         cache_bytes = None;
+        compute_units = None;
         reaches = [];
         reached_by = [];
       };
@@ -858,6 +860,16 @@ let transfer =
     (fun (src, dst, length) -> { Rig_remote_abi.src; dst; length })
     (Gen.triple id id (Gen.int_range 1 1_000_000))
 
+(* A count that crosses as a u64, [0] for [None]: none, any, and the bounds. *)
+let count =
+  let open Gen in
+  frequency
+    [
+      (1, constant None);
+      (2, map Option.some (int_range 1 1_000_000_000));
+      (1, of_list ~pp:Format.pp_print_int [ 1; max_int ] |> map Option.some);
+    ]
+
 let account_g =
   let open Gen in
   let* device_id = id in
@@ -870,13 +882,8 @@ let account_g =
   and+ budget = id
   and+ alignment = map (fun k -> 1 lsl k) (int_range 0 61)
   and+ granules = small_list (pair id id)
-  and+ cache_bytes =
-    frequency
-      [
-        (1, constant None);
-        (2, map Option.some (int_range 1 1_000_000_000));
-        (1, of_list ~pp:Format.pp_print_int [ 1; max_int ] |> map Option.some);
-      ]
+  and+ cache_bytes = count
+  and+ compute_units = count
   and+ reaches = peers
   and+ reached_by = peers in
   {
@@ -887,6 +894,7 @@ let account_g =
     alignment;
     granules;
     cache_bytes;
+    compute_units;
     reaches;
     reached_by;
   }
@@ -2021,6 +2029,7 @@ let answers_in_order () =
       alignment = 16;
       granules = [ (0, 4) ];
       cache_bytes = None;
+      compute_units = None;
       reaches = [];
       reached_by = [];
     }
@@ -2040,7 +2049,7 @@ let answers_in_order () =
   Domain.join d1;
   Domain.join d2;
   let large_bytes =
-    1 + 4 + 8 + (4 + String.length name) + 4 + 8 + 8 + (4 + 16) + 8 + 4 + 4
+    1 + 4 + 8 + (4 + String.length name) + 4 + 8 + 8 + (4 + 16) + 8 + 8 + 4 + 4
   in
   equal
     (list (option (pair int int)))

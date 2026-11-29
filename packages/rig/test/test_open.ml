@@ -32,8 +32,8 @@ let open_host machine name = Rig.open_host ~machine (polled name)
 
 (* A Polled device named [name] on the machine named [machine], whose host
    {!Support.machine} opens. *)
-let remote ?bus ?granules ?alignment ?cache_bytes machine name =
-  let p = P.make ?bus ?granules ?alignment ?cache_bytes () in
+let remote ?bus ?granules ?alignment ?cache_bytes ?compute_units machine name =
+  let p = P.make ?bus ?granules ?alignment ?cache_bytes ?compute_units () in
   opened (Rig.open_ ~machine:(Support.machine machine) (P.opener name p))
 
 (* [answers f rows] is [(what, f d)] for each device [(what, d)] of [rows]. *)
@@ -1416,6 +1416,36 @@ let cache_refused =
   refuses ~sub:"last-level cache" (P.make ~cache_bytes:n ())
     (Printf.sprintf "open:cache %d" n)
 
+(* [compute_units] *)
+
+let test_compute_units () =
+  let units = 46 in
+  equal
+    (list (pair string (option int)))
+    [
+      ("a software device, the host's", Rig.compute_units Rig.host);
+      ("a driver's device", Some units);
+      ("a driver's device, none stated", None);
+      ("an io device", None);
+      ("another machine's device", Some units);
+    ]
+    (answers Rig.compute_units
+       [
+         ("a software device, the host's", software "open:units-software");
+         ("a driver's device", fst (P.open_ ~compute_units:units "open:units"));
+         ("a driver's device, none stated", fst (P.open_ "open:units-none"));
+         ("an io device", io "open:units-io");
+         ( "another machine's device",
+           remote ~compute_units:units "units" "open:units-far" );
+       ])
+
+let units_refused =
+  cases ~id:string_of_int "compute units below 1 raise" [ 0; -1; min_int ]
+  @@ fun n ->
+  refuses ~sub:"compute units"
+    (P.make ~compute_units:n ())
+    (Printf.sprintf "open:units %d" n)
+
 (* [capability] *)
 
 let test_capability () =
@@ -1921,6 +1951,12 @@ let () =
              test "the host states a cache where its system states one"
                test_host_cache;
              cache_refused;
+           ];
+         group "compute_units"
+           [
+             test "a device states its driver's compute units"
+               test_compute_units;
+             units_refused;
            ];
          group "capability"
            [

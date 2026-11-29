@@ -13,6 +13,7 @@
   rig_metal_support
   rig_support
   threads.posix
+  unix
   windtrap)
  (deps
   (source_tree fixtures)))

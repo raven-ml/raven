@@ -459,6 +459,9 @@ let hosts () =
   equal ~msg:"cache" (option int)
     (Rig.cache_bytes Rig.host)
     (Rig.cache_bytes h);
+  equal ~msg:"units" (option int)
+    (Rig.compute_units Rig.host)
+    (Rig.compute_units h);
   equal bool true (Rig.equal h (Rig.host_of h));
   equal (list bool) [ false; false ]
     [ Rig.reaches h Rig.host; Rig.reaches Rig.host h ];
@@ -490,6 +493,7 @@ let devices () =
   equal ~msg:"arch" string (Rig.arch l0) (Rig.arch d0);
   equal ~msg:"budget" int (Rig.budget l0) (Rig.budget d0);
   equal ~msg:"cache" (option int) (Rig.cache_bytes l0) (Rig.cache_bytes d0);
+  equal ~msg:"units" (option int) (Rig.compute_units l0) (Rig.compute_units d0);
   equal ~msg:"computes" bool true (Rig.computes d0);
   equal ~msg:"reaches" bool (Rig.reaches l0 l1) (Rig.reaches d0 d1);
   List.iter (fun d -> equal bool true (Rig.equal h (Rig.host_of d))) ds;

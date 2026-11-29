@@ -146,6 +146,58 @@ let capacity =
             (reported p));
     ]
 
+(* Each GPU's units that each hold a whole group, from AMD's specifications of
+   its compute units: an R9700's 64 (gfx1201) and an RX 7900 XTX's 96 (gfx1100),
+   in work-group processors of two; an RX Vega 64's 64 (gfx900); and an MI300X's
+   304, 38 on each of its 8 dies (gfx942). *)
+let units =
+  let r9700 =
+    {
+      Gpu.target = (12, 0, 1);
+      gc = (12, 0, 1);
+      sdma = (7, 0, 1);
+      xccs = 1;
+      shader_engines = 4;
+      compute_units = 64;
+      array_units = 8;
+      scratch_slots = 32;
+    }
+  in
+  [
+    ("an R9700", r9700, 32);
+    ( "an RX 7900 XTX",
+      {
+        r9700 with
+        target = (11, 0, 0);
+        gc = (11, 0, 0);
+        sdma = (6, 0, 0);
+        shader_engines = 6;
+        compute_units = 96;
+      },
+      48 );
+    ( "an RX Vega 64",
+      {
+        r9700 with
+        target = (9, 0, 0);
+        gc = (9, 0, 1);
+        sdma = (4, 0, 0);
+        compute_units = 64;
+        array_units = 16;
+      },
+      64 );
+    ( "an MI300X",
+      {
+        r9700 with
+        target = (9, 4, 2);
+        gc = (9, 4, 3);
+        sdma = (4, 4, 2);
+        xccs = 8;
+        compute_units = 38;
+        array_units = 10;
+      },
+      304 );
+  ]
+
 let counts =
   [
     ("xccs", { gfx1201 with xccs = 0 });
@@ -157,6 +209,10 @@ let counts =
 let gpus =
   group "GPUs"
     [
+      cases "compute units"
+        ~id:(fun (name, _, n) -> strf "%s states %d compute units" name n)
+        units
+        (fun (_, gpu, n) -> equal int n (A.path_compute_units (path_of gpu)));
       cases "counts"
         ~id:(fun (field, _) -> strf "make refuses a GPU of %s below 1" field)
         counts

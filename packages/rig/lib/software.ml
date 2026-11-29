@@ -50,6 +50,8 @@ module D = struct
       granules = [ (0, Dev.word_bytes) ];
       (* Its memory is the host's, behind the host's caches. *)
       cache_bytes = Dev.host.Def.cache_bytes;
+      (* Its launches run on the host's pool, as the host's do. *)
+      compute_units = Dev.compute_units Dev.host;
       counters = [];
       capability = Capability (capability_key, ());
       word = { at = d.word; base = 0 };

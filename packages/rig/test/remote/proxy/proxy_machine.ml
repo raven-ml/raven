@@ -309,6 +309,7 @@ let account ?(reached_by = []) id ~reaches : Wire.account =
     alignment = 16 lsl id;
     granules = [ (0, 4); (1 lsl (16 + id), 1 lsl (16 + id)) ];
     cache_bytes = (if id = 0 then None else Some ((1 lsl 20) + id));
+    compute_units = (if id = 0 then None else Some (8 + id));
     reaches;
     reached_by;
   }

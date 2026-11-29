@@ -46,6 +46,7 @@ enum {
 
 #ifdef __APPLE__
 
+#include <IOKit/IOKitLib.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -370,15 +371,41 @@ static value location(id<MTLBuffer> b) {
   CAMLreturn(triple(address, host, handle));
 }
 
-/* The device's family and budget. */
+/* The GPU's cores, as the device's IORegistry entry states them in its
+   "gpu-core-count", or 0 where it states none: no entry, no such property,
+   or one that is not an integer of at least 1. Metal names the entry by
+   the device's registryID. Only the entry's own property is read, since a
+   parent's describes another object. MACH_PORT_NULL is IOKit's default
+   main port. */
+static intnat registry_cores(id<MTLDevice> device) {
+  CFMutableDictionaryRef match = IORegistryEntryIDMatching(device.registryID);
+  if (match == NULL) return 0;
+  /* The lookup consumes [match]. */
+  io_service_t entry = IOServiceGetMatchingService(MACH_PORT_NULL, match);
+  if (entry == IO_OBJECT_NULL) return 0;
+  CFTypeRef p = IORegistryEntryCreateCFProperty(
+      entry, CFSTR("gpu-core-count"), kCFAllocatorDefault, 0);
+  IOObjectRelease(entry);
+  if (p == NULL) return 0;
+  int64_t n = 0;
+  /* CFNumberGetValue is false for a value the type holds only roughly. */
+  int exact = CFGetTypeID(p) == CFNumberGetTypeID() &&
+              CFNumberGetValue((CFNumberRef)p, kCFNumberSInt64Type, &n);
+  CFRelease(p);
+  return exact && n >= 1 && n <= Max_long ? (intnat)n : 0;
+}
+
+/* The device's family, budget and cores (0 for none). */
 value caml_rig_metal_facts(value v_d) {
   CAMLparam1(v_d);
   CAMLlocal1(v);
   id<MTLDevice> device = Device_val(v_d)->run->device;
   intnat budget = (intnat)device.recommendedMaxWorkingSetSize;
-  v = caml_alloc_tuple(2);
+  intnat cores = registry_cores(device);
+  v = caml_alloc_tuple(3);
   Store_field(v, 0, Val_int(family(device)));
   Store_field(v, 1, Val_long(budget));
+  Store_field(v, 2, Val_long(cores));
   CAMLreturn(v);
 }
 

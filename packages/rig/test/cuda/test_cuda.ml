@@ -25,6 +25,7 @@ let code_of : Rig_edge.entry_answer -> int option = function
 
 let watchdog = 17 (* CU_DEVICE_ATTRIBUTE_KERNEL_EXEC_TIMEOUT *)
 let l2_cache_size = 38 (* CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE *)
+let multiprocessor_count = 16 (* CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT *)
 let second = 1_000_000_000
 let address r = Option.get (C.locate r).address
 let host r = Option.get (C.locate r).host
@@ -264,6 +265,9 @@ let facts () =
   equal (option int) ~msg:"the L2's bytes, as CUDA states them"
     (Some (S.attribute l2_cache_size))
     (Rig.cache_bytes d);
+  equal (option int) ~msg:"the SMs, as CUDA states them"
+    (Some (S.attribute multiprocessor_count))
+    (Rig.compute_units d);
   equal bool ~msg:"completion is the store" true (f.completion = Store);
   equal (list bool) ~msg:"waits on stores, hosts" [ true; true ]
     [ f.waits.stores; f.waits.hosts ];

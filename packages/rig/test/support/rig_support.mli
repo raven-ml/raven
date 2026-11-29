@@ -49,6 +49,7 @@ module Polled : sig
     ?alignment:int ->
     ?granules:(int * int) list ->
     ?cache_bytes:int ->
+    ?compute_units:int ->
     ?counters:(string * int) list ->
     ?budget:int ->
     ?memory:int ->
@@ -90,8 +91,8 @@ module Polled : sig
       and without [maps_host] (defaults to [true]) no host memory. Its facts
       state [alignment] (defaults to [4096]), and its regions start on a
       page, which may break a larger [alignment]. They state [granules]
-      (defaults to [[(0, 4)]]) as given. They state [cache_bytes]
-      (defaults to none) and [counters] (defaults to none) as given,
+      (defaults to [[(0, 4)]]) as given. They state [cache_bytes],
+      [compute_units] and [counters] (each defaults to none) as given,
       unchecked, though its [measures] is [NULL]. Its budget is
       [budget] (defaults to 1 GiB); it holds at most [memory] bytes of [Device]
       memory and [window] bytes of [Mapped] memory (default to [max_int]);
@@ -155,6 +156,7 @@ module Polled : sig
     ?alignment:int ->
     ?granules:(int * int) list ->
     ?cache_bytes:int ->
+    ?compute_units:int ->
     ?budget:int ->
     ?memory:int ->
     ?window:int ->

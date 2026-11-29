@@ -257,6 +257,14 @@ val capability : t -> Rig_amd_abi.Capability.t
        bytes as the kernel driver states them on the amdgpu path, [None]
        where it states no L2, and [None] on the PCI path, which reads
        neither;}
+    {- [compute_units], [Some n] with [n] the units of every die that each hold
+       a whole work-group ({!Rig.compute_units}), from the path's [gpu]: its
+       enabled compute units before GC 10, and from GC 10 its enabled
+       work-group processors, half its compute units. Code in WGP mode
+       ([COMPUTE_PGM_RSRC1]'s [WGP_MODE], LLVM's default) runs a group's waves
+       on both compute units of a processor, and code in CU mode on one, so the
+       processor holds every group whole in either mode. A planner for code
+       compiled in CU mode, as tolk's is, has two compute units to a unit;}
     {- [capability], {!capability}, declared with
        {!Rig_amd_abi.declare};}
     {- [word], the device's timeline word, as {b Word.} below states;}
@@ -815,7 +823,12 @@ end
     {- LLVM's
        {{:https://llvm.org/docs/AMDGPUUsage.html}User Guide for AMDGPU
        Backend}: code objects, kernel descriptors, the memory model of each
-       GFX version.}} *)
+       GFX version; [cumode], "When disabled native WGP wavefront execution
+       mode is used", and its default, "off"; Memory Model GFX10-GFX11 and
+       Memory Model GFX12: "In WGP wavefront execution mode the wavefronts of
+       a work-group are executed on the SIMDs of both CUs of the WGP", and "In
+       CU wavefront execution mode the wavefronts of a work-group are executed
+       on the SIMDs of a single CU of the WGP".}} *)
 
 (**/**)
 
@@ -870,6 +883,10 @@ val set_first_sizes :
 (* [path_capacity p] is the {!Rig.val-capacity} a device of the path [p]
    reports. *)
 val path_capacity : 'm path -> Rig_edge.capacity option
+
+(* [path_compute_units p] is the {!Rig.compute_units} a device of the path [p]
+   states. *)
+val path_compute_units : 'm path -> int
 
 (* [stale_filter g w] makes the next filter word [g] places, a drain's or a
    measured launch's, [w], in place of the one its filter wave stores. A

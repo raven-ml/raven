@@ -175,6 +175,7 @@ val capability : t -> Rig_cuda_abi.t
       | [alignment]      | [256], as CUDA aligns every allocation           |
       | [granules]       | [[(0, 256); (1048577, 2097152)]], measured below |
       | [cache_bytes]    | [CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE], [None] if 0 |
+      | [compute_units]  | [CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT], SMs  |
       | [capability]     | {!Rig_cuda_abi.t} ({!val-capability})            |
       | [word]           | The word [make] was given, registered            |
       | [bus]            | [cuDeviceGetPCIBusId], in lowercase              |

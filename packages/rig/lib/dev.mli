@@ -83,6 +83,11 @@ val is_host : device -> bool
 val is_io : device -> bool
 (** [is_io d] is [true] iff [d] is an io device. *)
 
+val compute_units : device -> int option
+(** [compute_units d] is {!Rig.compute_units}[ d]. The host's is asked of the
+    pool, so that rig's start does not take the pool's count; every other
+    device's is the one it opened with. *)
+
 val same_machine : device -> device -> bool
 (** [same_machine d d'] is [true] iff [d] and [d'] are devices of one
     machine. *)

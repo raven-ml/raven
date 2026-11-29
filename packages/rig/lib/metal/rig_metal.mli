@@ -166,6 +166,7 @@ val capability : t -> Rig_metal_abi.t
       | [host_addresses] | [true]                                         |
       | [alignment]      | [256] ({!section-memory})                      |
       | [cache_bytes]    | [None]: no API of Metal states it              |
+      | [compute_units]  | The GPU's cores, from the IORegistry           |
       | [capability]     | {!Rig_metal_abi.t} ({!val-capability})         |
       | [word]           | The word [make] was given, which no work reads |
       | [bus]            | [None]                                         |
@@ -183,6 +184,15 @@ val capability : t -> Rig_metal_abi.t
     the device's values start after the value it holds when [make] returns.
     Its location has a host address and no device address: only the
     completion handlers and {!stop} write it.
+
+    [compute_units] is the GPU's cores, a threadgroup running whole on one
+    ({!Rig.compute_units}). Metal states no count, but the GPU's entry in
+    macOS's I/O Registry does: the open finds the entry whose ID is the device's
+    [registryID] and reads that entry's [gpu-core-count]. Apple's GPU driver
+    publishes that property and Apple does not document it. [compute_units] is
+    [None] where the entry has no such property, where it is not an integer of
+    at least [1], and where the I/O Registry gives no entry; the device opens
+    either way.
 
     The device's queue waits only for the device's own work, so rig waits on
     the host for the points a submission waits for, before it hands the
@@ -515,7 +525,8 @@ val capability : t -> Rig_metal_abi.t
       ([newBufferWithLength:options:],
       [newBufferWithBytesNoCopy:length:options:deallocator:],
       [recommendedMaxWorkingSetSize], [maxBufferLength], [supportsFamily:],
-      [maxThreadsPerThreadgroup], [maxThreadgroupMemoryLength]),
+      [maxThreadsPerThreadgroup], [maxThreadgroupMemoryLength], [registryID]:
+      "Returns the IORegistry ID for the Metal device"),
       [MTLBuffer.h] ([gpuAddress], [contents]), [MTLLibrary.h]
       ([newLibraryWithData:error:], [functionNames], [newFunctionWithName:],
       [newFunctionWithName:constantValues:completionHandler:],
@@ -530,6 +541,11 @@ val capability : t -> Rig_metal_abi.t
       [setThreadgroupMemoryLength:atIndex:],
       [dispatchThreadgroups:threadsPerThreadgroup:]),
       [MTLIndirectCommandBuffer.h].
+    - Apple's IOKit framework header [IOKitLib.h] (macOS 26 SDK):
+      [IORegistryEntryIDMatching], which matches "a registered, active IOService
+      found with the given registry entry ID", [IOServiceGetMatchingService],
+      [IORegistryEntryCreateCFProperty] and [IOObjectRelease]. [gpu-core-count]
+      appears in none of Apple's documentation.
     - {{:https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/MTLBestPracticesGuide/Pipelines.html}
        Metal Best Practices Guide, Pipelines}: "Building these pipelines
       asynchronously maximizes performance and parallelism."

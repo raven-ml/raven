@@ -335,6 +335,21 @@ val cache_bytes : t -> int option
     [None]; for a device of another machine, that machine's device's. A
     driver's module states what its devices give. *)
 
+val compute_units : t -> int option
+(** [compute_units d] is [Some n] with [n] the number of [d]'s compute units,
+    and [None] where its driver does not know it. A launch's groups are spread
+    over a device's compute units: each group runs whole on one unit, and the
+    units run groups in parallel. A unit is the part of the device that holds a
+    whole group, whatever the code. A driver's device states [n] at open
+    ({!Rig_edge.type-facts}), and its driver's module names the unit. For
+    {!host} and a {!software} device, a unit is a thread a launch runs on, and a
+    launch of [g] groups runs on at most [min n g] threads
+    ({!section-host_launches}). [n] is then the host's performance cores, taken
+    once, at their first use ({!section-host_cores}); a host launch, a software
+    device's open or a call of [compute_units] may be that use. For an io
+    device, which runs no work, it is [None]; for a device of another machine,
+    that machine's device's. *)
+
 val capability : t -> 'a Type.Id.t -> 'a option
 (** [capability d k] is the record that [d]'s driver declares under [k]
     ({!Rig_edge.type-capability}), filled when [d] opened, or [None] if it
@@ -636,7 +651,7 @@ val word : int
     lock may be called from a callback at any point, and never raises it:
     {!name}, {!equal}, {!pp}, {!arch},
     {!computes}, {!runs_on_host}, {!alignment}, {!cache_bytes},
-    {!capability},
+    {!compute_units}, {!capability},
     {!host_of}, {!reaches}, {!submitted}, {!lost}, {!failure},
     {!budget}, {!allocated}, {!Point.val-device}, {!Point.value},
     {!Point.reached}, {!Point.submitted}, {!Point.pp}, the properties and

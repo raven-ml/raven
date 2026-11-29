@@ -92,6 +92,7 @@ let facts d =
     alignment = d.account.alignment;
     granules = d.account.granules;
     cache_bytes = d.account.cache_bytes;
+    compute_units = d.account.compute_units;
     counters = [];
     capability = Rig_remote_abi.declare d.capability;
     word = d.word;

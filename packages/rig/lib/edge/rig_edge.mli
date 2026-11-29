@@ -201,6 +201,10 @@ type 'region facts = {
       (** [Some n] with [n] the bytes of the device's last-level cache
           ([Rig.cache_bytes]), and [None] where the driver does not know it.
           [n] must be at least [1]. *)
+  compute_units : int option;
+      (** [Some n] with [n] the device's compute units ([Rig.compute_units]),
+          and [None] where the driver does not know them. [n] must be at least
+          [1]. *)
   counters : (string * int) list;
       (** The counters the device measures around each launch of a value
           that [submit] timed, each with how many values it has, at least
@@ -232,8 +236,9 @@ type 'region facts = {
 (** The type for the facts of a device. A {!Driver.Fault} while rig reads
     them makes the open return [Error]. The open raises [Invalid_argument]
     if [copy_engine] names no queue of [queues] or one whose [runs] lacks
-    [Copy], [hang_ms] or [cache_bytes] is below [1], [alignment] is not a power
-    of two, [granules] is empty, starts from other than [0], does not
+    [Copy], [hang_ms], [cache_bytes] or [compute_units] is below [1],
+    [alignment] is not a power of two, [granules] is empty, starts from
+    other than [0], does not
     increase or has a unit that is not a power of two of at least [4] or is
     below the one before,
     [edge] is [0n], or the state's first member is [NULL]. rig

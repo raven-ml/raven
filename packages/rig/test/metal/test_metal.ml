@@ -484,10 +484,35 @@ let no_capacity () =
   is_none ~msg:"capacity" (Rig.capacity d);
   greater int ~msg:"budget" ~than:0 (Rig.budget d)
 
+(* The GPUs that Apple's report of the machine lists, and the cores it states of
+   them, by the report's keys, which the system's language does not change. *)
+let stated_gpus () =
+  let ic =
+    Unix.open_process_args_in "/usr/sbin/system_profiler"
+      [| "system_profiler"; "-json"; "SPDisplaysDataType" |]
+  in
+  let lines = List.map String.trim (In_channel.input_lines ic) in
+  ignore (Unix.close_process_in ic : Unix.process_status);
+  let gpus = List.filter (String.starts_with ~prefix:{|"sppci_model"|}) lines in
+  let cores l = Scanf.sscanf_opt l {|"sppci_cores" : "%d"|} Fun.id in
+  (List.length gpus, List.filter_map cores lines)
+
+(* The device's compute units are its GPU's cores as system_profiler states them
+   on a Mac of one GPU, and none where it states none. *)
+let compute_units () =
+  S.with_ @@ fun { S.d; _ } ->
+  match stated_gpus () with
+  | 1, [ n ] ->
+      equal ~msg:"the GPU's cores" (option int) (Some n) (Rig.compute_units d)
+  | 1, [] ->
+      equal ~msg:"no cores stated" (option int) None (Rig.compute_units d)
+  | _ -> skip ~reason:"system_profiler lists other than one GPU" ()
+
 let work =
   group "work"
     [
       test "reports no capacity" no_capacity;
+      test "states its GPU's cores as the machine's report does" compute_units;
       prop ~count:50
         "a signaled value's submissions and every earlier one are written"
         (Gen.list ~size:(Gen.int_range 1 50) gen_submission)

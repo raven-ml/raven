@@ -1085,6 +1085,23 @@ let cache_bytes g (rm : Rig_nv.rm) ~subdevice =
   let n = Rig_nv.get p M.l2_cache_size in
   Ok (if n > 0 then Some n else None)
 
+(* The enabled SMs of the graphics engine, from the RM's static SM order:
+   another internal command, which NVIDIA's kernel RM sends the GSP to learn how
+   SMs map to GPCs (kgraphicsLoadStaticInfo_KERNEL), answered here on the
+   caller's client as the graphics information is. The litter values count the
+   chip's design, the disabled SMs too. *)
+let compute_units g (rm : Rig_nv.rm) ~subdevice =
+  let module S = Defs.Static_sm_order in
+  let module O = Defs.Sm_order in
+  let p = Rig_nv.params S.sizeof in
+  let* () =
+    Result.map_error why
+      (control g ~client:rm.client subdevice
+         Defs.nv2080_ctrl_cmd_internal_static_kgr_get_global_sm_order (Some p))
+  in
+  let n = Rig_nv.get p (elt S.global_sm_order 0 O.num_sm) in
+  Ok (if n > 0 then Some n else None)
+
 (* The golden context *)
 
 (* The golden channel: 32 entries, its USERD 0x100 into its page, of the

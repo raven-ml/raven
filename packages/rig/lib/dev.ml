@@ -101,6 +101,13 @@ external c_host_cache : unit -> int = "caml_rig_host_cache_bytes"
    ([rig_heap.c]). *)
 let host_cache_bytes () = match c_host_cache () with 0 -> None | n -> Some n
 
+(* The most threads a host launch runs on, the pool's performance cores
+   ([rig_host_code.c]). The pool takes them once, at its first use, so the host
+   asks the pool when asked: asked as rig starts, the count would ignore an
+   affinity the program sets later, which Linux's count reads. *)
+external host_compute_units : unit -> int = "caml_rig_host_compute_units"
+[@@noalloc]
+
 (* [c_next i] is the least index from [i] on of a published device, 0 for
    none. *)
 external c_next : int -> int = "caml_rig_next" [@@noalloc]
@@ -165,8 +172,8 @@ let no_waits = { Rig_edge.stores = false; hosts = false }
 
 let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
     ~completion ~waits ~hang_ms ~maps_host ~alignment ~granules ~cache_bytes
-    ~host_addresses ~mapped_memory ~word ~word_region ~key ~software ~fault
-    ~capability ~counters ~budget ~opened =
+    ~compute_units ~host_addresses ~mapped_memory ~word ~word_region ~key
+    ~software ~fault ~capability ~counters ~budget ~opened =
   let live =
     {
       c;
@@ -210,6 +217,7 @@ let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
     alignment;
     granules;
     cache_bytes;
+    compute_units;
     host_addresses;
     mapped_memory;
     key;
@@ -246,8 +254,9 @@ let host =
       ~c:(c_host_new "CPU") ~arch:Cpu.host_arch ~bus:None ~queues
       ~copy_engine:None ~completion:Rig_edge.Host ~waits:no_waits ~hang_ms:None
       ~maps_host:false ~alignment:malloc_alignment ~granules:[ (0, word_bytes) ]
-      ~cache_bytes:(host_cache_bytes ()) ~host_addresses:false
-      ~mapped_memory:false ~word:(Nativeint.to_int (c_slot_word 0))
+      ~cache_bytes:(host_cache_bytes ()) ~compute_units:None
+      ~host_addresses:false ~mapped_memory:false
+      ~word:(Nativeint.to_int (c_slot_word 0))
       ~word_region:None ~key:(-1)
       ~software:false
       ~fault:[%extension_constructor No_fault]
@@ -288,6 +297,11 @@ let () =
 
 let is_host d = match d.kind with Host -> true | _ -> false
 let is_io d = match d.kind with Io -> true | _ -> false
+
+let compute_units d =
+  match d.kind with
+  | Host -> Some (host_compute_units ())
+  | Driver _ | Io -> d.compute_units
 
 (* Whether [d] is lost. The host is never lost: a use of its memory reads no C
    record. *)
@@ -1361,6 +1375,12 @@ let driver_device (type a) (module D : Rig_edge.Driver with type t = a)
           "Rig.open_: %s's last-level cache is %d bytes, expected at least 1"
           name n)
     f.cache_bytes;
+  Option.iter
+    (fun n ->
+      if n < 1 then
+        invalid_argf "Rig.open_: %s has %d compute units, expected at least 1"
+          name n)
+    f.compute_units;
   List.iter
     (fun (counter, n) ->
       if n < 1 then
@@ -1404,7 +1424,8 @@ let driver_device (type a) (module D : Rig_edge.Driver with type t = a)
       ~completion:f.completion
       ~waits:f.waits ~hang_ms:f.hang_ms ~maps_host:f.maps_host
       ~alignment:f.alignment ~granules:f.granules ~cache_bytes:f.cache_bytes
-      ~host_addresses:f.host_addresses ~mapped_memory:f.mapped ~word
+      ~compute_units:f.compute_units ~host_addresses:f.host_addresses
+      ~mapped_memory:f.mapped ~word
       ~word_region:(Some (Region { m; h; rid; r = Some f.word; mapped = Never }))
       ~key:(Type.Id.uid D.key) ~software
       ~fault:[%extension_constructor D.Fault]
@@ -1472,8 +1493,8 @@ let open_io ~machine name =
     make_device ~index ~name:full ~machine ~kind:Io ~c ~arch:""
       ~bus:None ~queues:[||] ~copy_engine:None ~completion:Rig_edge.Host
       ~waits:no_waits ~hang_ms:None ~maps_host:false ~alignment:1
-      ~granules:[ (0, word_bytes) ] ~cache_bytes:None ~host_addresses:false
-      ~mapped_memory:false ~word:0
+      ~granules:[ (0, word_bytes) ] ~cache_bytes:None ~compute_units:None
+      ~host_addresses:false ~mapped_memory:false ~word:0
       ~word_region:None
       ~key:io_key ~software:false ~fault:[%extension_constructor No_fault]
       ~capability:None ~counters:[] ~budget:max_int ~opened

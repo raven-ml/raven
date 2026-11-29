@@ -85,9 +85,9 @@ let opens () =
       equal string ~msg:"the device of the first GPU that opens" name
         (Rig.name d)
 
-(* Each path's devices, opened and closed in turn: by bus, the device's name
-   and its last-level cache. *)
-let caches () =
+(* Each path's devices, opened and closed in turn: by bus, the device's name and
+   its fact [fact]. *)
+let stated fact =
   List.concat_map
     (fun (p : Rig_gpus.path) ->
       match p.gpus () with
@@ -101,15 +101,15 @@ let caches () =
                   Rig.close d;
                   None
               | Some bus, Ok d ->
-                  let c = Rig.cache_bytes d in
+                  let c = fact d in
                   Rig.close d;
                   Some (bus, (Rig.name d, c)))
             gpus)
     (Rig_gpus.paths ())
 
-(* The devices that two paths open of one GPU state its one cache. *)
-let same_cache () =
-  let stated = caches () in
+(* The devices that two paths open of one GPU state its one [fact]. *)
+let same fact () =
+  let stated = stated fact in
   let on bus =
     List.filter_map (fun (b, x) -> if b = bus then Some x else None) stated
   in
@@ -243,7 +243,9 @@ let () =
              test "first opens the first GPU that opens, or names each refusal"
                opens;
              test "the devices of one GPU state its last-level cache"
-               same_cache;
+               (same Rig.cache_bytes);
+             test "the devices of one GPU state its compute units"
+               (same Rig.compute_units);
            ];
          group "launches"
            [

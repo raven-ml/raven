@@ -839,6 +839,20 @@ let key = Type.Id.make ()
    space ([Rig_pci.Memory.alloc]). *)
 let region_alignment = 4096
 
+(* The units that hold a whole work-group, on every die: the compute units
+   before GC 10, and from GC 10 the work-group processors, between whose two
+   compute units code in WGP mode may share a group's waves. From GC 10 both
+   paths count the compute units two to each enabled processor: amdgpu's
+   gfx_v1[012]_0_get_cu_active_bitmap_per_sh, "if there is one WGP enabled, it
+   means 2 CUs will be enabled", under KFD's count, and [Boot.gpu]. An odd
+   count, which neither path reads, still holds a group in its last
+   processor. *)
+let group_units (gpu : Abi.Gpu.t) =
+  let cus = gpu.compute_units * gpu.xccs in
+  if gpu.gc < (10, 0, 0) then cus else (cus + 1) / 2
+
+let path_compute_units (p : _ path) = group_units p.gpu
+
 let facts g =
   {
     Rig_edge.arch = Abi.Gpu.processor g.gpu;
@@ -855,6 +869,7 @@ let facts g =
     alignment = region_alignment;
     granules = g.granules;
     cache_bytes = g.cache_bytes;
+    compute_units = Some (group_units g.gpu);
     capability = Abi.declare g.capability;
     counters = g.counters;
     word = g.word;

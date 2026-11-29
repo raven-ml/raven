@@ -25,6 +25,7 @@ let answer : type a. a Wire.request -> (a, string) result = function
             alignment = 16;
             granules = [ (0, 4) ];
             cache_bytes = None;
+            compute_units = None;
             reaches = [];
             reached_by = [];
           };

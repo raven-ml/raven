@@ -76,6 +76,7 @@ val capability : t -> Rig_remote_abi.t
       | [host_addresses] | [false]                                           |
       | [granules]       | The agent's device's [Rig.granules]               |
       | [cache_bytes]    | The agent's device's [Rig.cache_bytes]            |
+      | [compute_units]  | The agent's device's [Rig.compute_units]          |
       | [capability]     | {!capability} ({!Rig_remote_abi.declare})         |
       | [word]           | The word [make] was given                         |
       | [bus]            | [None]                                            |

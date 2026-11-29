@@ -102,6 +102,7 @@ val capability : t -> Rig_nv_abi.Gpu.t
       | [host_addresses] | [false]: the host does not address [Device] memory. |
       | [alignment] | [4096]: each path allocates whole pages of 4 KiB. |
       | [cache_bytes] | The path's {!field-cache_bytes}. |
+      | [compute_units] | The path's {!field-compute_units}, the enabled SMs. |
       | [capability] | {!val-capability} ({!Rig_nv_abi.declare}). |
       | [word] | The word [make] was given, mapped through the path. |
       | [bus] | The path's {!field-bus}. |
@@ -633,6 +634,9 @@ type 'm path = {
   cache_bytes : int option;
       (** [Some n] with [n] the bytes of the GPU's L2 cache, its last level,
           as the RM states it, or [None] where the RM states none. *)
+  compute_units : int option;
+      (** [Some n] with [n] the GPU's enabled SMs, as the RM states them, or
+          [None] where the RM states none. *)
   doorbell : int;
       (** The host address of the 4-byte register into which the device
           stores a channel's work submit token to wake the channel

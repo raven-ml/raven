@@ -797,6 +797,7 @@ let account s id d : Wire.account =
     alignment = Rig.alignment d;
     granules = Rig.granules d;
     cache_bytes = Rig.cache_bytes d;
+    compute_units = Rig.compute_units d;
     reaches = List.sort compare reaches;
     reached_by = List.sort compare reached_by;
   }

@@ -1,6 +1,6 @@
 ; The Mac's GPU, driven through Metal. The ring and the stubs that drive it
 ; for rig's tests are plain C; the other stubs are Objective-C over Metal on
-; macOS, and plain C elsewhere.
+; macOS, with IOKit for the GPU's cores, and plain C elsewhere.
 
 (library
  (name rig_metal)
@@ -29,7 +29,7 @@
     (echo "(-x objective-c -fblocks)"))
    (with-stdout-to
     frameworks.sexp
-    (echo "(-framework Metal -framework Foundation)")))))
+    (echo "(-framework Metal -framework Foundation -framework IOKit)")))))
 
 (rule
  (targets objc_flags.sexp frameworks.sexp)

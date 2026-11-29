@@ -206,6 +206,7 @@ module Driver = struct
     alignment : int;
     granules : (int * int) list;
     cache_bytes : int option;
+    compute_units : int option;
     counters : (string * int) list;
     budget : int;
     limits : kind -> int;
@@ -310,6 +311,7 @@ module Driver = struct
       alignment = d.alignment;
       granules = d.granules;
       cache_bytes = d.cache_bytes;
+      compute_units = d.compute_units;
       counters = d.counters;
       capability = d.capability;
       word =
@@ -643,7 +645,7 @@ module Polled = struct
   let make ?(capacity = 1024) ?grows ?(trim = true) ?(copies = true)
       ?(host_visible = true) ?(mapped = true) ?(addresses = true)
       ?(transport = false) ?(peers = true) ?(maps_host = true)
-      ?(alignment = 4096) ?(granules = [ (0, 4) ]) ?cache_bytes
+      ?(alignment = 4096) ?(granules = [ (0, 4) ]) ?cache_bytes ?compute_units
       ?(counters = []) ?(budget = 1 lsl 30) ?(memory = max_int)
       ?(window = max_int)
       ?(may_block = false) ?(completion = `Host) ?(waits_on = [])
@@ -672,6 +674,7 @@ module Polled = struct
         alignment;
         granules;
         cache_bytes;
+        compute_units;
         counters;
         budget;
         limits;
@@ -729,14 +732,14 @@ module Polled = struct
     }
 
   let open_ ?capacity ?grows ?trim ?copies ?host_visible ?mapped ?addresses
-      ?transport ?peers ?maps_host ?alignment ?granules ?cache_bytes ?budget
-      ?memory ?window ?may_block ?completion ?waits_on ?answer ?runs ?lag
-      ?timed ?hang_ms ?bus ?arch name =
+      ?transport ?peers ?maps_host ?alignment ?granules ?cache_bytes
+      ?compute_units ?budget ?memory ?window ?may_block ?completion ?waits_on
+      ?answer ?runs ?lag ?timed ?hang_ms ?bus ?arch name =
     let p =
       make ?capacity ?grows ?trim ?copies ?host_visible ?mapped ?addresses
-        ?transport ?peers ?maps_host ?alignment ?granules ?cache_bytes ?budget
-        ?memory ?window ?may_block ?completion ?waits_on ?answer ?runs ?lag
-        ?timed ?hang_ms ?bus ?arch ()
+        ?transport ?peers ?maps_host ?alignment ?granules ?cache_bytes
+        ?compute_units ?budget ?memory ?window ?may_block ?completion ?waits_on
+        ?answer ?runs ?lag ?timed ?hang_ms ?bus ?arch ()
     in
     match Rig.open_ (opener name p) with
     | Ok d -> (d, p)

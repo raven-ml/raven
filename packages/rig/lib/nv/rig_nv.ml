@@ -219,6 +219,7 @@ type 'm path = {
   available : unit -> int;
   granules : (int * int) list;
   cache_bytes : int option;
+  compute_units : int option;
   doorbell : int;
   flush : int option;
   combines : bool;
@@ -552,6 +553,7 @@ type 'm dev = {
   budget : int;
   granules : (int * int) list;
   cache_bytes : int option;
+  compute_units : int option;
   hang_ms : int option;
   maps_host : bool;
   mapped : bool; (* whether it offers [Bar] memory as [Mapped] memory *)
@@ -632,6 +634,7 @@ let facts (T d) =
     alignment = region_alignment;
     granules = d.granules;
     cache_bytes = d.cache_bytes;
+    compute_units = d.compute_units;
     counters = [];
     capability = Abi.declare d.capability;
     word = R d.word;
@@ -1354,6 +1357,7 @@ let start (type m) ~word (p : m path) (module R : D.RELEASE) ~taken =
         budget = p.budget;
         granules = p.granules;
         cache_bytes = p.cache_bytes;
+        compute_units = p.compute_units;
         hang_ms = p.hang_ms;
         maps_host = Option.is_some p.map_host;
         mapped = Option.is_some p.flush && p.combines;

@@ -627,6 +627,14 @@ let test_split g =
     calls;
   at_most ~msg:"calls" int ~than:groups (List.length calls)
 
+(* The host's and a software device's units are the threads its launches run on,
+   the pool's. *)
+let test_compute_units () =
+  let workers = Some (S.workers ()) in
+  equal ~msg:"the host's" (option int) workers (Rig.compute_units Rig.host);
+  equal ~msg:"a software device's" (option int) workers
+    (Rig.compute_units (Lazy.force software))
+
 let test_refused (_, shared, grid) =
   let empty = load "empty" in
   raises_match Exn.invalid_arg (fun () ->
@@ -935,6 +943,8 @@ let launch_tests =
         test_run_bound;
       prop "a launch runs every thread once, in calls of whole groups" grid_case
         test_split;
+      test "a device's compute units are the most threads a launch runs on"
+        test_compute_units;
       stateful ~domains:2 ~steps:0 ~count:30
         "launches from two domains each run every thread once" domain_commands;
       cases "a launch never runs with"
