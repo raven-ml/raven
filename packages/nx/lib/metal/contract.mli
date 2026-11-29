@@ -53,7 +53,8 @@ val threads : int
 val spread : stage -> tile -> int
 (** [spread s t] is [G]: 32 times the groups of [t] a core holds, by
     {!Plan.holds} of [b]'s [k] x [n] form's {!shared}, a constant of the
-    library. *)
+    library: the M1 Max's 32 cores whatever the GPU a call is planned for, so
+    that it fixes the ranges, and so the bits, of every GPU's calls. *)
 
 (** {1:plans Plans} *)
 
@@ -134,9 +135,10 @@ val big : int
 (** [big] is 96: a call takes 64 x 64 tiles where it has at least that many of
     them. *)
 
-val plan : extents -> t option
-(** [plan e] is the plan of [e], [None] where neither a launch of one tile over
-    whole ranges nor one over chunks of 32 terms fits {!Plan.allowed}[ ()]:
+val plan : gpu:Plan.gpu -> extents -> t option
+(** [plan ~gpu e] is the plan of [e] for [gpu], [None] where neither a launch of
+    one tile over whole ranges nor one over chunks of 32 terms fits
+    {!Plan.allowed}[ ()]:
     + [exchanged] where {!exchanges} and [e] is not {!extents.complex};
     + tiles of 16 x 64 where the tiles' rows are at most 16; else 64 x 64 where
       the call has at least {!big} of them, [batch] times the rows' and columns'
@@ -152,13 +154,13 @@ val plan : extents -> t option
       unit's 32 terms exceed it, the same in units of [tiles_n 2^swizzle] tiles,
       then of one tile.
 
-    Only the launches depend on [e.nk] and [e.source]. It allocates its launches
-    and touches no device. *)
+    Only the launches depend on [gpu], [e.nk] and [e.source]. It allocates its
+    launches and touches no device. *)
 
-val grouped : extents -> groups:int -> t option
-(** [grouped e ~groups] is the plan of a [Rows] call of [e], [b] of [groups]
-    groups, its rows those of every batch element in [batch groups + 1] buckets,
-    its last of the rows of no group, as {!plan} but for:
+val grouped : gpu:Plan.gpu -> extents -> groups:int -> t option
+(** [grouped ~gpu e ~groups] is the plan of a [Rows] call of [e], [b] of
+    [groups] groups, its rows those of every batch element in [batch groups + 1]
+    buckets, its last of the rows of no group, as {!plan} but for:
     + never [exchanged];
     + tiles of 32 x 64 ({!G32}) where [m >= 16 groups], else 16 x 64 ({!G16});
     + [tiles_m] the {!bound} of [batch m] rows in those buckets, of one batch
@@ -263,13 +265,14 @@ module Vector : sig
   (** [shared v] is a group's threadgroup memory bytes: a k x n one's 4 a sum of
       each thread, at most 8 sums, else 0. *)
 
-  val plan : extents -> key:key -> rows:bool -> kn:bool -> t option
-  (** [plan e ~key ~rows ~kn] is the vector plan of [e] over a weight of [key],
-      of a [Rows] call where [rows], of the k x n kernels where [kn], whose
-      launches each take the most column groups that keep its estimate within
-      {!Plan.allowed}[ ()], the last the rest; [None] where one column group
-      exceeds it. [e]'s [stage], [nk], [complex] and [source] do not enter it,
-      and [kn] only its launches, never [lanes] or [spans].
+  val plan :
+    gpu:Plan.gpu -> extents -> key:key -> rows:bool -> kn:bool -> t option
+  (** [plan ~gpu e ~key ~rows ~kn] is the vector plan for [gpu] of [e] over a
+      weight of [key], of a [Rows] call where [rows], of the k x n kernels where
+      [kn], whose launches each take the most column groups that keep its
+      estimate within {!Plan.allowed}[ ()], the last the rest; [None] where one
+      column group exceeds it. [e]'s [stage], [nk], [complex] and [source] do
+      not enter it, and [kn] only its launches, never [lanes] or [spans].
 
       Raises [Invalid_argument] where [kn] and [key] is scaled. *)
 
@@ -394,6 +397,7 @@ val vectored :
     as it is: the call of {!Recast}'s casts. *)
 
 val call :
+  gpu:Plan.gpu ->
   ?whole:int * int * int ->
   ?band:band ->
   ops:Nx_array.any array ->
@@ -407,14 +411,15 @@ val call :
   Nx_kernel.operand ->
   Nx_kernel.operand ->
   (planned, Nx_array.answer) result
-(** [call ~whole ~ops ~batch ~contracting ~segments ~acc ~dst ~init a b] plans
-    the contraction {!Nx_kernel.S.contract} states, its slots naming the call's
-    operands [ops] as the door numbers them ({!Plan.slot}): [dst], then the
-    arrays it reads. It plans copies of the operands and of [init] whose layouts
-    the tiles do not read, an integer call's widening of operands narrower than
-    a byte into bytes, the launches of {!plan}, and the finish, which adds the
-    ranges' sums in order, then [init] as the accumulator holds it, and casts
-    the sum into [dst], where the tiles do not store into [dst] themselves.
+(** [call ~gpu ~whole ~ops ~batch ~contracting ~segments ~acc ~dst ~init a b]
+    plans for [gpu] the contraction {!Nx_kernel.S.contract} states, its slots
+    naming the call's operands [ops] as the door numbers them ({!Plan.slot}):
+    [dst], then the arrays it reads. It plans copies of the operands and of
+    [init] whose layouts the tiles do not read, an integer call's widening of
+    operands narrower than a byte into bytes, the launches of {!plan}, and the
+    finish, which adds the ranges' sums in order, then [init] as the accumulator
+    holds it, and casts the sum into [dst], where the tiles do not store into
+    [dst] themselves.
 
     A [float32] call that would stage an unscaled operand not of its stage's
     dtype through no loader, its tiles holding products, is [Recast]: each such

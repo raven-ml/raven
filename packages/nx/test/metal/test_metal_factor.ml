@@ -563,20 +563,20 @@ let plan_of r ops =
     Nx_metal.Operands.v ~dsts:(Iarray.of_array dsts)
       (Iarray.of_array (Array.map (fun (A.Any x) -> Nx_kernel.Plain x) ops))
   in
-  let holds = K.threads in
+  let gpu = Nx_metal_support.declared in
   match r with
   | Cholesky t ->
-      F.cholesky ~holds t
+      F.cholesky ~gpu t
         (facts [| host dt (ok (Shape.cholesky (shape ops.(0)))) |])
   | Lu ->
       let sl, sp, sq = ok (Shape.lu (shape ops.(0))) in
-      F.lu ~holds (facts [| host dt sl; host i64 sp; host i64 sq |])
+      F.lu ~gpu (facts [| host dt sl; host i64 sp; host i64 sq |])
   | Qr f ->
       let sq, sr = ok (Shape.qr f (shape ops.(0))) in
-      F.qr ~holds (facts [| host dt sq; host dt sr |])
+      F.qr ~gpu (facts [| host dt sq; host dt sr |])
   | Solve { triangle; adjoint; unit_diagonal } ->
       let s = ok (Shape.solve_triangular (shape ops.(0)) (shape ops.(1))) in
-      F.solve_triangular ~holds triangle ~adjoint ~unit_diagonal
+      F.solve_triangular ~gpu triangle ~adjoint ~unit_diagonal
         (facts [| host dt s |])
   | Eigh _ | Svd _ | Eig _ -> invalid_arg "plan_of"
 
@@ -688,7 +688,8 @@ let law_budget ?only c =
                   at_most
                     ~msg:(strf "%s at %g s, launch %d" name t i)
                     float_exact ~than:t
-                    (Plan.seconds ~threads:(K.threads l.kernel) ~groups:l.groups
+                    (Plan.seconds ~gpu:Nx_metal_support.declared
+                       ~threads:(K.threads l.kernel) ~groups:l.groups
                        ~resident:l.resident l.cost))
                 (launches r ops)))
         [ Plan.budget; sqrt (least *. Plan.budget); least ])
@@ -1392,7 +1393,8 @@ let law_wave b g =
 
 (* Group counts about a wave of the M1's cores. *)
 let waves =
-  Gen.of_list ~pp:Format.pp_print_int Plan.[ cores - 1; cores; cores + 1 ]
+  Gen.of_list ~pp:Format.pp_print_int
+    Plan.[ fewest_cores - 1; fewest_cores; fewest_cores + 1 ]
 
 let laws () =
   (* [f] on the cases [held] holds. *)

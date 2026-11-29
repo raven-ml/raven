@@ -285,11 +285,12 @@ let held f ks ~wide =
 let scatter_shared f ks ~wide =
   (K.sort_threads * ks.tile_items * 4 * held f ks ~wide) + K.sort_scatter_rest
 
-(* The groups of [k] a core holds at once: {!Plan.holds}, at most its registers'
-   share, [holds k] threads, and at least one. *)
-let resident ~holds k shared =
+(* The groups of [k] a core of [gpu] holds at once: {!Plan.holds}, at most its
+   registers' share, {!Plan.granted} threads, and at least one. *)
+let resident ~gpu k shared =
   let threads = K.threads k in
-  Int.max 1 (Int.min (Plan.holds ~threads shared) (holds k / threads))
+  Int.max 1
+    (Int.min (Plan.holds ~threads shared) (Plan.granted gpu k / threads))
 
 (* Launches
 
@@ -301,20 +302,22 @@ exception Too_long
 
 type call = {
   b : Plan.builder;
-  holds : K.t -> int;
+  gpu : Plan.gpu;
   mutable seconds : float;
   mutable split : bool;
 }
 
-let call ~holds = { b = Plan.make (); holds; seconds = 0.; split = false }
+let call ~gpu = { b = Plan.make ~gpu; gpu; seconds = 0.; split = false }
 
 (* Adds the launches of [k] over [total] units, as many a launch as its estimate
    allows within {!Plan.allowed}: [cost m] a launch of [m] units, [words ~first
    ~stop] its words for units [first] to [stop - 1], and [refs ~first ~stop] its
    refs. Raises [Too_long] where one unit takes longer than a launch allows. *)
 let units c k ~total ~shared ~cost ~words ~refs =
-  let threads = K.threads k and resident = resident ~holds:c.holds k shared in
-  let seconds m = Plan.seconds ~threads ~groups:(m, 1, 1) ~resident (cost m) in
+  let threads = K.threads k and resident = resident ~gpu:c.gpu k shared in
+  let seconds m =
+    Plan.seconds ~gpu:c.gpu ~threads ~groups:(m, 1, 1) ~resident (cost m)
+  in
   let allowed = Plan.allowed () in
   if seconds 1 > allowed then raise Too_long;
   let total' = Int.min total Plan.most_groups in
@@ -823,7 +826,7 @@ let transpose c (o : Operands.operand) lx axis =
   Array.iteri (fun j a -> strides.(a) <- Iarray.get packed j) order;
   (at, L.v ~strides:(Iarray.of_array strides) (L.shape lx))
 
-let of_facts ~holds ~axis ~descending ~shares ~(values : Operands.operand)
+let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     ~(positions : Operands.operand) (x : Operands.operand) =
   let lx = x.layout and lv = values.layout and lp = positions.layout in
   let n = L.dim lx axis and keep = L.dim lv axis in
@@ -856,7 +859,7 @@ let of_facts ~holds ~axis ~descending ~shares ~(values : Operands.operand)
     | Estimate -> [ false ]
   in
   let plan copied =
-    let c = call ~holds in
+    let c = call ~gpu in
     let b = c.b in
     let place (o : Operands.operand) =
       { slot = Plan.slot b o.buffer; at = 0 }
@@ -931,7 +934,7 @@ let of_facts ~holds ~axis ~descending ~shares ~(values : Operands.operand)
     | Some c -> finish c ~kept:true
     | None -> Error A.Declined
 
-let sort ~holds ~axis ~descending ~values ~positions x =
+let sort ~gpu ~axis ~descending ~values ~positions x =
   let xs =
     Operands.v
       ~dsts:(Iarray.of_array [| A.Any values; A.Any positions |])
@@ -948,7 +951,7 @@ let sort ~holds ~axis ~descending ~values ~positions x =
     Rig.Buffer.share_byte bx (A.buffer values)
     || Rig.Buffer.share_byte bx (A.buffer positions)
   in
-  of_facts ~holds ~axis ~descending ~shares ~values:xs.dsts.(0)
+  of_facts ~gpu ~axis ~descending ~shares ~values:xs.dsts.(0)
     ~positions:xs.dsts.(1) xs.loads.(0)
 
 (* Numberings *)
@@ -962,7 +965,7 @@ let unique_shared = function
   | K.Unique_rank -> 4 * (K.sort_threads / 32)
   | _ -> 0
 
-let unique ~holds ~ids ~first ~counts ~count keys =
+let unique ~gpu ~ids ~first ~counts ~count keys =
   let lk = A.layout keys in
   let n = L.dim lk 0 and w = L.dim lk 1 in
   let m = L.dim (A.layout first) 0 in
@@ -974,7 +977,7 @@ let unique ~holds ~ids ~first ~counts ~count keys =
            [| A.Any ids; A.Any first; A.Any counts; A.Any count |])
       (Iarray.of_array [| Nx_kernel.Plain keys |])
   in
-  let c = call ~holds in
+  let c = call ~gpu in
   let b = c.b in
   let place (o : Operands.operand) =
     { slot = Plan.slot b o.buffer; at = 8 * L.offset o.layout }

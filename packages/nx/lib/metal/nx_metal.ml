@@ -38,8 +38,9 @@ let computing_family arch =
 
 (* What this library keeps for a device [rig]: the metallib's [image] and its
    kernels' functions by {!Kernels.index}, each resolved at its first use; the
-   workspace, which holds a call's temporaries, grown to {!Plan.kept_workspace}
-   bytes; the tickets, zero words that every call leaves zero, grown to
+   [gpu] its calls are planned for, of the family's fewest cores; the workspace,
+   which holds a call's temporaries, grown to {!Plan.kept_workspace} bytes; the
+   tickets, zero words that every call leaves zero, grown to
    {!Plan.kept_tickets} bytes, so no launch zeroes them; in [subs] the
    submissions of the calls made, by their key ({!Plan.key}), a cache for each
    first kernel; in [plans] the maps' plans, by their program and facts
@@ -53,6 +54,7 @@ type device = {
   rig : Rig.t;
   image : Rig.Image.t;
   funcs : Rig.Image.func option Atomic.t array;
+  gpu : Plan.gpu;
   workspace : Rig.Buffer.t Atomic.t;
   tickets : Rig.Buffer.t Atomic.t;
   subs : (int array, Sub.t) Cache.t array;
@@ -73,6 +75,61 @@ and entry = { answer : (Plan.t option, A.answer) result; bytes : int }
 (* The caches of map plans a device keeps, chosen by the facts' hash. *)
 let buckets = 256
 
+(* Pipelines
+
+   Metal makes a kernel's pipeline at its first resolve, in milliseconds for a
+   small kernel and a fifth of a second for a large one. A call prepares its
+   launches' families, so that Metal makes their pipelines concurrently, then
+   resolves its own launches' kernels alone, so that it waits for no other's.
+   Two domains may resolve one kernel at once; rig gives both one function. *)
+
+let resolve image k =
+  let what = Kernels.name k in
+  match Rig.Image.resolve image what with
+  | None -> failwith ("nx.metal: the metallib has no kernel " ^ what)
+  | Some f -> (
+      match Rig.Image.threads f with
+      | Some t when t < Kernels.threads k ->
+          failwith
+            (Printf.sprintf
+               "nx.metal: %s's groups hold at most %d threads, not %d" what t
+               (Kernels.threads k))
+      | Some _ | None -> f)
+
+(* Starts making the pipelines of [k]'s family where [k]'s is not made, [k]'s
+   first, so that a family larger than Metal compiles at once does not queue it
+   behind the others. *)
+let prepare_family image funcs k =
+  if Option.is_none (Atomic.get funcs.(Kernels.index k)) then begin
+    let fam = Kernels.family k in
+    Rig.Image.prepare image (Kernels.name k);
+    Array.iter
+      (fun j ->
+        if j <> k && Kernels.family j = fam then
+          Rig.Image.prepare image (Kernels.name j))
+      Kernels.all
+  end
+
+(* [k]'s function in [image], resolved once into [funcs]. *)
+let func_of image funcs k =
+  let cell = funcs.(Kernels.index k) in
+  match Atomic.get cell with
+  | Some f -> f
+  | None ->
+      prepare_family image funcs k;
+      let f = resolve image k in
+      Atomic.set cell (Some f);
+      f
+
+let func dv k = func_of dv.image dv.funcs k
+
+(* The threads Metal lets a group of [k]'s pipeline in [image] have, which its
+   registers bound. *)
+let granted image funcs k =
+  match Rig.Image.threads (func_of image funcs k) with
+  | Some t -> t
+  | None -> Kernels.threads k
+
 (* A device of a family nx.metal computes on, which loads the metallib. *)
 let load d =
   if not (computing_family (Rig.arch d)) then None
@@ -81,11 +138,16 @@ let load d =
     | Error _ -> None
     | Ok image ->
         let n = Array.length Kernels.all in
+        let funcs = Array.init n (fun _ -> Atomic.make None) in
+        let gpu =
+          Plan.gpu ~cores:Plan.fewest_cores ~granted:(granted image funcs)
+        in
         Some
           {
             rig = d;
             image;
-            funcs = Array.init n (fun _ -> Atomic.make None);
+            funcs;
+            gpu;
             workspace = Atomic.make (Rig.Buffer.create d 0);
             tickets = Atomic.make (Rig.Buffer.create d 0);
             subs = Array.init n (fun _ -> Cache.make ());
@@ -100,51 +162,6 @@ let load d =
 let devices = Rig.Local.new_key load
 let device d = Rig.Local.get devices d
 let computes_on d = Option.is_some (device d)
-
-(* Pipelines
-
-   Metal makes a kernel's pipeline at its first resolve, in milliseconds for a
-   small kernel and a fifth of a second for a large one. A call prepares its
-   launches' families, so that Metal makes their pipelines concurrently, then
-   resolves its own launches' kernels alone, so that it waits for no other's.
-   Two domains may resolve one kernel at once; rig gives both one function. *)
-
-let resolve dv k =
-  let what = Kernels.name k in
-  match Rig.Image.resolve dv.image what with
-  | None -> failwith ("nx.metal: the metallib has no kernel " ^ what)
-  | Some f -> (
-      match Rig.Image.threads f with
-      | Some t when t < Kernels.threads k ->
-          failwith
-            (Printf.sprintf
-               "nx.metal: %s's groups hold at most %d threads, not %d" what t
-               (Kernels.threads k))
-      | Some _ | None -> f)
-
-(* Starts making the pipelines of [k]'s family where [k]'s is not made, [k]'s
-   first, so that a family larger than Metal compiles at once does not queue it
-   behind the others. *)
-let prepare_family dv k =
-  if Option.is_none (Atomic.get dv.funcs.(Kernels.index k)) then begin
-    let fam = Kernels.family k in
-    Rig.Image.prepare dv.image (Kernels.name k);
-    Array.iter
-      (fun j ->
-        if j <> k && Kernels.family j = fam then
-          Rig.Image.prepare dv.image (Kernels.name j))
-      Kernels.all
-  end
-
-let func dv k =
-  let cell = dv.funcs.(Kernels.index k) in
-  match Atomic.get cell with
-  | Some f -> f
-  | None ->
-      prepare_family dv k;
-      let f = resolve dv k in
-      Atomic.set cell (Some f);
-      f
 
 (* Keys
 
@@ -220,13 +237,6 @@ let call_keys dv (keys : ((Kernels.t * int array) * int) list) =
       (key, finish dv key image ~threads) :: found)
     kept started
 
-(* The threads Metal lets a group of [k]'s pipeline on [dv] have, which its
-   registers bound. *)
-let threads_of dv k =
-  match Rig.Image.threads (func dv k) with
-  | Some t -> t
-  | None -> Kernels.threads k
-
 (* [cell]'s buffer of at least [need] bytes, grown to twice its length or [need]
    by [make], at most [cap]. A race stores only a larger one, so it never
    shrinks. A call whose buffer is large enough reads it without reaching here,
@@ -287,7 +297,7 @@ let funcs dv (ps : Plan.part list) =
       let ready = Atomic.get dv.funcs.(Kernels.index l.kernel) in
       if Option.is_none ready && not (List.memq l.kernel !fresh) then begin
         fresh := l.kernel :: !fresh;
-        prepare_family dv l.kernel
+        prepare_family dv.image dv.funcs l.kernel
       end
   in
   List.iter
@@ -615,8 +625,8 @@ let fits ~shape loads ~want dsts =
    elements whose ends lie on 16 bytes 16 bytes a thread, and other operands an
    element a thread; every other, the loop interpreter. *)
 let planned dv p xs =
-  match Moves.map p xs with
-  | Error A.Declined -> Loop.map ~holds:(threads_of dv) p xs
+  match Moves.map ~gpu:dv.gpu p xs with
+  | Error A.Declined -> Loop.map ~gpu:dv.gpu p xs
   | r -> r
 
 (* Plans
@@ -774,15 +784,14 @@ let reduce p ~shape ~axes rs ~dsts loads =
             | None -> A.Declined
             | Some dv -> (
                 live ~written:dsts ~read @@ fun () ->
-                let holds = threads_of dv in
                 let xs = Operands.v ~dsts loads in
-                match Loop.reduce ~holds p ~shape ~axes rs xs with
+                match Loop.reduce ~gpu:dv.gpu p ~shape ~axes rs xs with
                 | Error answer -> answer
                 | Ok _ -> map (identities p rs dsts) ~dsts [||])
           else
             run (A.device y) ~written:dsts ~read (fun dv ->
-                let holds = threads_of dv in
-                Loop.reduce ~holds p ~shape ~axes rs (Operands.v ~dsts loads))
+                Loop.reduce ~gpu:dv.gpu p ~shape ~axes rs
+                  (Operands.v ~dsts loads))
       | Ok _ | Error _ -> A.Shape_mismatch)
 
 (* Scans *)
@@ -806,8 +815,7 @@ let scan ?carry p ~axis ((r, k) as rk) ~dsts loads =
       | Ok want when carried && fits ~shape loads ~want dsts ->
           run (A.device y) ~written:dsts ~read:(load_arrays ?carry loads)
             (fun dv ->
-              Loop.scan ~holds:(threads_of dv) p ~axis rk
-                (Operands.v ?carry ~dsts loads))
+              Loop.scan ~gpu:dv.gpu p ~axis rk (Operands.v ?carry ~dsts loads))
       | Ok _ | Error _ -> A.Shape_mismatch)
 
 (* Contractions *)
@@ -1399,10 +1407,10 @@ let recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init ~plan
 
 (* The plan of a contraction into [dst], the door's operands [written] then
    [read]. *)
-let contract_call ?whole ?band ~batch ~contracting ~acc ~written ~read ~dst
+let contract_call ~gpu ?whole ?band ~batch ~contracting ~acc ~written ~read ~dst
     ~init ~segments oa ob =
   let ops = Iarray.to_array (Iarray.append written read) in
-  Contract.call ?whole ?band ~ops ~batch ~contracting ~segments ~acc
+  Contract.call ~gpu ?whole ?band ~ops ~batch ~contracting ~segments ~acc
     ~dst:(A.Any dst)
     ~init:(Option.map (fun i -> A.Any i) init)
     oa ob
@@ -1421,8 +1429,8 @@ let contract ~batch ~contracting ~segments ~acc ~dst ~init
         let read = contract_reads ~init ~segments oa ob in
         live ~written ~read @@ fun () ->
         match
-          contract_call ~batch ~contracting ~acc ~written ~read ~dst ~init
-            ~segments oa ob
+          contract_call ~gpu:dv.gpu ~batch ~contracting ~acc ~written ~read ~dst
+            ~init ~segments oa ob
         with
         | Error answer -> answer
         | Ok (Contract.Planned None) -> A.door ~written ~read nothing ()
@@ -1434,8 +1442,8 @@ let contract ~batch ~contracting ~segments ~acc ~dst ~init
               let read = contract_reads ~init ~segments oa ob in
               ( written,
                 read,
-                contract_call ?whole ?band ~batch ~contracting ~acc ~written
-                  ~read ~dst ~init ~segments oa ob )
+                contract_call ~gpu:dv.gpu ?whole ?band ~batch ~contracting ~acc
+                  ~written ~read ~dst ~init ~segments oa ob )
             in
             recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init
               ~plan r oa ob)
@@ -1447,16 +1455,17 @@ let contract ~batch ~contracting ~segments ~acc ~dst ~init
    workspace a piece of the call's. Any other declines. The door numbers [dst] 0
    and [x] 1, and a buffer takes the slot of its first operand
    ({!Plan.slot}). *)
-let fft_plan plan ~inverse ~axes ~dst x =
+let fft_plan ~gpu plan ~inverse ~axes ~dst x =
   let bases = (Fft.line_offset (A.buffer x), Fft.line_offset (A.buffer dst)) in
   match
-    plan ~bases ~axes:(Iarray.to_array axes) (A.layout x) ~dst:(A.layout dst)
+    plan ~gpu ~bases ~axes:(Iarray.to_array axes) (A.layout x)
+      ~dst:(A.layout dst)
   with
   | None -> Error A.Declined
   | Some call when not (Fft.runs call) -> Error A.Declined
   | Some call when Array.length call.launches = 0 -> Ok None
   | Some call ->
-      let b = Plan.make () in
+      let b = Plan.make ~gpu in
       let ws = if call.workspace > 0 then Plan.take b call.workspace else 0 in
       let place : Fft.buffer -> int * int = function
         | Operand when A.buffer x == A.buffer dst -> (Plan.slot b 0, 0)
@@ -1478,9 +1487,9 @@ let c2c (type s) direction ~axes ~(dst : (Complex.t, s) A.t)
       | D.Complex128 -> A.Declined
       | D.Complex64 ->
           run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ])
-            ~read:(Iarray.of_list [ A.Any x ]) (fun _ ->
+            ~read:(Iarray.of_list [ A.Any x ]) (fun dv ->
               let inverse = direction = Nx_kernel.Inverse in
-              fft_plan Fft.c2c ~inverse ~axes ~dst x))
+              fft_plan ~gpu:dv.gpu Fft.c2c ~inverse ~axes ~dst x))
 
 (* An r2c runs its plan's launches forward; a c2r, the inverse transform's real
    parts, runs them as an inverse. *)
@@ -1493,8 +1502,8 @@ let r2c (type c r) ~axes ~(dst : (Complex.t, c) A.t) (x : (float, r) A.t) =
       match (A.dtype x, A.dtype dst) with
       | D.Float32, D.Complex64 ->
           run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ])
-            ~read:(Iarray.of_list [ A.Any x ]) (fun _ ->
-              fft_plan Fft.r2c ~inverse:false ~axes ~dst x)
+            ~read:(Iarray.of_list [ A.Any x ]) (fun dv ->
+              fft_plan ~gpu:dv.gpu Fft.r2c ~inverse:false ~axes ~dst x)
       | _ -> A.Declined)
 
 let c2r (type c r) ~axes ~(dst : (float, r) A.t) (x : (Complex.t, c) A.t) =
@@ -1510,8 +1519,8 @@ let c2r (type c r) ~axes ~(dst : (float, r) A.t) (x : (Complex.t, c) A.t) =
         match (A.dtype x, A.dtype dst) with
         | D.Complex64, D.Float32 ->
             run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ])
-              ~read:(Iarray.of_list [ A.Any x ]) (fun _ ->
-                fft_plan Fft.c2r ~inverse:true ~axes ~dst x)
+              ~read:(Iarray.of_list [ A.Any x ]) (fun dv ->
+                fft_plan ~gpu:dv.gpu Fft.c2r ~inverse:true ~axes ~dst x)
         | _ -> A.Declined)
 
 (* Sorts and numberings *)
@@ -1531,8 +1540,7 @@ let sort ~axis ~descending ~values ~positions x =
           ~written:(Iarray.of_array [| A.Any values; A.Any positions |])
           ~read:(Iarray.of_array [| A.Any x |])
           (fun dv ->
-            Sort.sort ~holds:(threads_of dv) ~axis ~descending ~values
-              ~positions x)
+            Sort.sort ~gpu:dv.gpu ~axis ~descending ~values ~positions x)
     | Ok _ | Error _ -> A.Shape_mismatch
 
 (* A numbering's [size] is [first]'s length, and [counts] has [first]'s
@@ -1556,8 +1564,7 @@ let unique ~ids ~first ~counts ~count keys =
           (Iarray.of_array
              [| A.Any ids; A.Any first; A.Any counts; A.Any count |])
         ~read:(Iarray.of_array [| A.Any keys |])
-        (fun dv ->
-          Sort.unique ~holds:(threads_of dv) ~ids ~first ~counts ~count keys)
+        (fun dv -> Sort.unique ~gpu:dv.gpu ~ids ~first ~counts ~count keys)
   | Ok _ | Error _ -> A.Shape_mismatch
 
 (* Gathers and assemblies
@@ -1575,8 +1582,10 @@ let gather ~axis ~dst idx x =
   else
     let written = [| A.Any dst |] and read = [| A.Any idx; A.Any x |] in
     run (A.device dst) ~written:(Iarray.of_array written)
-      ~read:(Iarray.of_array read) (fun _ ->
-        Index.gather ~ops:(Array.append written read) ~axis ~dst idx x)
+      ~read:(Iarray.of_array read) (fun dv ->
+        Index.gather ~gpu:dv.gpu
+          ~ops:(Array.append written read)
+          ~axis ~dst idx x)
 
 let bound_index = Index.bound
 
@@ -1595,8 +1604,8 @@ let gather_ranges ~dst ~starts ~ends x =
     let written = [| A.Any dst |] in
     let read = [| A.Any starts; A.Any ends; A.Any x |] in
     run (A.device dst) ~written:(Iarray.of_array written)
-      ~read:(Iarray.of_array read) (fun _ ->
-        Index.gather_ranges
+      ~read:(Iarray.of_array read) (fun dv ->
+        Index.gather_ranges ~gpu:dv.gpu
           ~ops:(Array.append written read)
           ~dst ~starts ~ends x)
 
@@ -1609,9 +1618,9 @@ let assemble ~fill ~dst pieces =
   if not (fit want got) then A.Shape_mismatch
   else
     let read = Iarray.map (fun (_, x) -> A.Any x) pieces in
-    run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ]) ~read (fun _ ->
+    run (A.device dst) ~written:(Iarray.of_list [ A.Any dst ]) ~read (fun dv ->
         let ops = Array.append [| A.Any dst |] (Iarray.to_array read) in
-        Index.assemble ~ops ~fill ~dst pieces)
+        Index.assemble ~gpu:dv.gpu ~ops ~fill ~dst pieces)
 
 (* A fold adds: its dtype is one Prog.Add takes, and Metal computes on no
    float64 or complex128 value. *)
@@ -1626,8 +1635,8 @@ let fold p ~dst x =
     | _ ->
         let written = [| A.Any dst |] and read = [| A.Any x |] in
         run (A.device dst) ~written:(Iarray.of_array written)
-          ~read:(Iarray.of_array read) (fun _ ->
-            Index.fold ~ops:(Array.append written read) p ~dst x)
+          ~read:(Iarray.of_array read) (fun dv ->
+            Index.fold ~gpu:dv.gpu ~ops:(Array.append written read) p ~dst x)
 
 (* Families not yet computed here
 
@@ -1641,9 +1650,9 @@ let scatter _ ~unique:_ ~axis:_ ~dst ~into:_ _ _ =
 
 (* Matrix routines *)
 
-(* [plan] of the threads Metal lets each kernel's groups have, where the dtypes
-   are taken and [want], the shapes {!Nx_kernel.Shape} gives, are [got]: on
-   [written]'s first device through the door. *)
+(* [plan] of the GPU of [written]'s first device, where the dtypes are taken and
+   [want], the shapes {!Nx_kernel.Shape} gives, are [got]: on [written]'s first
+   device through the door. *)
 let routine ~takes want got ~(written : A.any iarray) ~(read : A.any iarray)
     plan =
   if not takes then A.Wrong_dtype
@@ -1651,7 +1660,7 @@ let routine ~takes want got ~(written : A.any iarray) ~(read : A.any iarray)
     match want with
     | Ok s when s = got ->
         let (A.Any y) = Iarray.get written 0 in
-        run (A.device y) ~written ~read (fun dv -> plan (threads_of dv))
+        run (A.device y) ~written ~read (fun dv -> plan dv.gpu)
     | Ok _ | Error _ -> A.Shape_mismatch
 
 let full a = Nx_kernel.full_precision (A.dtype a)
@@ -1661,8 +1670,8 @@ let cholesky t ~dst a =
   routine ~takes:(full a)
     (Nx_kernel.Shape.cholesky (shape_of a))
     (shape_of dst) ~written:[| A.Any dst |] ~read:[| A.Any a |]
-    (fun holds ->
-      Factor.cholesky ~holds t (Operands.v ~dsts:[| A.Any dst |] [| Plain a |]))
+    (fun gpu ->
+      Factor.cholesky ~gpu t (Operands.v ~dsts:[| A.Any dst |] [| Plain a |]))
 
 let lu ~lu ~pivots ~perm a =
   Nx_kernel.check_dst "nx.metal lu" "lu" lu;
@@ -1673,8 +1682,8 @@ let lu ~lu ~pivots ~perm a =
     (shape_of lu, shape_of pivots, shape_of perm)
     ~written:[| A.Any lu; A.Any pivots; A.Any perm |]
     ~read:[| A.Any a |]
-    (fun holds ->
-      Factor.lu ~holds
+    (fun gpu ->
+      Factor.lu ~gpu
         (Operands.v
            ~dsts:[| A.Any lu; A.Any pivots; A.Any perm |]
            [| Plain a |]))
@@ -1688,8 +1697,8 @@ let qr ~q ~r a =
   routine ~takes:(full a)
     (if fits Reduced then Ok got else Nx_kernel.Shape.qr Complete (shape_of a))
     got ~written:[| A.Any q; A.Any r |] ~read:[| A.Any a |]
-    (fun holds ->
-      Factor.qr ~holds (Operands.v ~dsts:[| A.Any q; A.Any r |] [| Plain a |]))
+    (fun gpu ->
+      Factor.qr ~gpu (Operands.v ~dsts:[| A.Any q; A.Any r |] [| Plain a |]))
 
 (* Whether [r], a result of floats or complex numbers, is of [a]'s precision. *)
 let paired a r = Nx_kernel.same_precision (A.dtype a) (A.dtype r)
@@ -1703,7 +1712,7 @@ let svd ~s ?vectors a =
     vectors;
   let shape f = Nx_kernel.Shape.svd f (shape_of a) in
   let takes = full a && paired a s in
-  let plan dsts holds = Spectral.svd ~holds (Operands.v ~dsts [| Plain a |]) in
+  let plan dsts gpu = Spectral.svd ~gpu (Operands.v ~dsts [| Plain a |]) in
   match vectors with
   | None ->
       routine ~takes
@@ -1722,7 +1731,7 @@ let eigh ~w ?v a =
   Option.iter (Nx_kernel.check_dst "nx.metal eigh" "v") v;
   let want = Nx_kernel.Shape.eigh (shape_of a) in
   let takes = full a && paired a w in
-  let plan dsts holds = Spectral.eigh ~holds (Operands.v ~dsts [| Plain a |]) in
+  let plan dsts gpu = Spectral.eigh ~gpu (Operands.v ~dsts [| Plain a |]) in
   match v with
   | None ->
       routine ~takes (Result.map fst want) (shape_of w) ~written:[| A.Any w |]
@@ -1740,7 +1749,7 @@ let eig ~w ?v a =
   let takes =
     full a && paired a w && Option.fold ~none:true ~some:(paired a) v
   in
-  let plan dsts holds = Spectral.eig ~holds (Operands.v ~dsts [| Plain a |]) in
+  let plan dsts gpu = Spectral.eig ~gpu (Operands.v ~dsts [| Plain a |]) in
   match v with
   | None ->
       routine ~takes (Result.map fst want) (shape_of w) ~written:[| A.Any w |]
@@ -1756,8 +1765,8 @@ let solve_triangular t ~adjoint ~unit_diagonal ~dst a b =
   routine ~takes:(full a)
     (Nx_kernel.Shape.solve_triangular (shape_of a) (shape_of b))
     (shape_of dst) ~written:[| A.Any dst |] ~read:[| A.Any a; A.Any b |]
-    (fun holds ->
-      Factor.solve_triangular ~holds t ~adjoint ~unit_diagonal
+    (fun gpu ->
+      Factor.solve_triangular ~gpu t ~adjoint ~unit_diagonal
         (Operands.v ~dsts:[| A.Any dst |] [| Plain a; Plain b |]))
 
 (* Attention *)
@@ -1819,7 +1828,7 @@ let attention (type w r c v s) (p : Nx_kernel.Prog.t) ~scale ~(o : (w, r) A.t)
                   Operands.v ~dsts:written
                     (Iarray.map (fun (A.Any x) -> Nx_kernel.Plain x) read)
                 in
-                Attention.plan ~holds:(threads_of dv) p ~scale
+                Attention.plan ~gpu:dv.gpu p ~scale
                   ~paged:(Option.is_some table)
                   ~lengths:(Option.is_some lengths) xs))
 
@@ -1897,10 +1906,10 @@ let resolved d k =
       invalid_arg "Nx_metal.resolved: no Metal device nx.metal computes on"
   | Some dv -> Option.is_some (Atomic.get dv.funcs.(Kernels.index k))
 
-let holds d k =
+let gpu d =
   match device d with
-  | None -> invalid_arg "Nx_metal.holds: no Metal device nx.metal computes on"
-  | Some dv -> threads_of dv k
+  | None -> invalid_arg "Nx_metal.gpu: no Metal device nx.metal computes on"
+  | Some dv -> dv.gpu
 
 let kept_constants d =
   match device d with None -> 0 | Some dv -> Cache.count dv.constants
@@ -1929,8 +1938,8 @@ let product ?(init_first = false) ?(neg = false) ?(conj_a = false)
     in
     go 0
   in
-  run (A.device yy) ~written:[| y |] ~read:[| a; m |] (fun _ ->
-      let b = Plan.make () in
+  run (A.device yy) ~written:[| y |] ~read:[| a; m |] (fun dv ->
+      let b = Plan.make ~gpu:dv.gpu in
       let arr k = Contract.array (first k) ops.(k) in
       match
         if not workspace then

@@ -10,6 +10,10 @@ let device () =
   | Some b -> b.device
   | None -> Windtrap.skip ~reason:"no Metal GPU nx.metal computes on" ()
 
+let declared =
+  Nx_metal.Plan.gpu ~cores:Nx_metal.Plan.fewest_cores
+    ~granted:Nx_metal.Kernels.threads
+
 let harness =
   lazy
     (match Rig.Image.load (device ()) Harness.metallib with
@@ -104,24 +108,26 @@ let groups g (l : Nx_metal.Plan.traced) =
 (* The most of [time l] over [ls]. *)
 let most time ls = List.fold_left (fun t l -> Float.max t (time l)) 0. ls
 
-(* Budgets: a group's time; a launch's of [cores - 1], [cores] and [cores + 1]
-   groups, about the wave at which Plan.seconds turns from the GPU's bandwidth
-   to a core's share; the longest launch's. *)
+(* Budgets, at the gpu the device's calls are planned for: a group's time; a
+   launch's of [cores - 1], [cores] and [cores + 1] groups, about the wave at
+   which Plan.seconds turns from the GPU's bandwidth to a core's share; the
+   longest launch's. *)
 let at_budgets f =
   let module Plan = Nx_metal.Plan in
+  let gpu = Nx_metal.gpu (device ()) in
+  let cores = Plan.cores gpu in
   let want, ls = Plan.traced f in
   let of_groups g (l : Plan.traced) =
-    Plan.seconds ~threads:l.threads ~groups:(g, 1, 1) ~resident:l.resident
+    Plan.seconds ~gpu ~threads:l.threads ~groups:(g, 1, 1) ~resident:l.resident
       (groups g l)
   in
   let longest (l : Plan.traced) =
-    Plan.seconds ~threads:l.threads ~groups:l.groups ~resident:l.resident l.cost
+    Plan.seconds ~gpu ~threads:l.threads ~groups:l.groups ~resident:l.resident
+      l.cost
   in
   let one = most (of_groups 1) ls in
   let waves =
-    List.map
-      (fun g -> most (of_groups g) ls)
-      Plan.[ cores - 1; cores; cores + 1 ]
+    List.map (fun g -> most (of_groups g) ls) [ cores - 1; cores; cores + 1 ]
   in
   let ts =
     List.filter (fun t -> t <= Plan.budget) (one :: most longest ls :: waves)

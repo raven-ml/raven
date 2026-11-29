@@ -236,10 +236,10 @@ let block_range = 0x1_0000_0000
 (* The launches of [units] units by [k] over [pieces] pieces of columns, each
    holding the most units whose estimate fits a launch, with words [w] but for
    the first unit. Raises [Too_long] where one unit's does not. *)
-let launch_units b k ~shared ~holds ~units ~pieces ~blocks ~(cost : Plan.cost) w
+let launch_units b k ~shared ~gpu ~units ~pieces ~blocks ~(cost : Plan.cost) w
     refs =
   let threads = K.threads k in
-  let resident = Plan.resident ~granted:holds k ~shared in
+  let resident = Plan.resident ~gpu k ~shared in
   let cost_of m =
     {
       Plan.bytes = m * pieces * cost.bytes;
@@ -250,7 +250,7 @@ let launch_units b k ~shared ~holds ~units ~pieces ~blocks ~(cost : Plan.cost) w
     }
   in
   let seconds m =
-    Plan.seconds ~threads ~groups:(m, pieces, 1) ~resident (cost_of m)
+    Plan.seconds ~gpu ~threads ~groups:(m, pieces, 1) ~resident (cost_of m)
   in
   let fits m = seconds m <= Plan.allowed () in
   (* A unit's estimate charges each of its [blocks] more than budget / 2^32, so
@@ -272,7 +272,7 @@ let launch_units b k ~shared ~holds ~units ~pieces ~blocks ~(cost : Plan.cost) w
     first := !first + m
   done
 
-let plan ~holds (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
+let plan ~gpu (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
   let q = xs.loads.(0) and k = xs.loads.(1) and v = xs.loads.(2) in
   let qs = shape_of q.layout in
   let leads = Array.length qs - 3 in
@@ -325,12 +325,12 @@ let plan ~holds (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
       | [] -> Ok None
       | _ ->
           Result.map Option.some
-            (Loop.temps ~holds p ~shape ~score:stored loads roots)
+            (Loop.temps ~gpu p ~shape ~score:stored loads roots)
     in
     match temps with
     | Error e -> Error e
     | Ok temps -> (
-        let b = Plan.make () in
+        let b = Plan.make ~gpu in
         let site o = site_of b ~leads o in
         let pool o =
           let s = site_of b ~leads:0 o in
@@ -485,7 +485,7 @@ let plan ~holds (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
                 words ~flags:(flags0 lor K.att_scores) ~msite:(no_site ~leads)
                   ~xsite:(no_site ~leads) ~scores:(Some at)
               in
-              launch_units b kern ~shared ~holds ~units ~pieces:1 ~blocks
+              launch_units b kern ~shared ~gpu ~units ~pieces:1 ~blocks
                 ~cost:(cost ~mask:false ~x:false)
                 w refs
           | None -> ());
@@ -516,7 +516,7 @@ let plan ~holds (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
           let w, refs =
             words ~flags:(flags0 lor mflag lor xflag) ~msite ~xsite ~scores:None
           in
-          launch_units b kern ~shared ~holds ~units ~pieces ~blocks
+          launch_units b kern ~shared ~gpu ~units ~pieces ~blocks
             ~cost:(cost ~mask:(mflag <> 0) ~x:(xflag <> 0))
             w refs;
           Ok (Plan.finish_some b)

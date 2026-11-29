@@ -17,42 +17,32 @@
     grants a kernel fewer threads than its group, and past the paths
     nx_metal.mli's Matrices states.
 
-    Each plan takes [holds], where [holds k] is the threads Metal lets a group
-    of [k]'s pipeline have ({!Loop.map}), and the call's facts ({!Operands}):
-    its destinations, then its operand. *)
+    Each plan takes [gpu], the GPU it is for ({!Loop.map}), and the call's facts
+    ({!Operands}): its destinations, then its operand. *)
 
-val eigh :
-  holds:(Kernels.t -> int) ->
-  Operands.t ->
-  (Plan.t option, Nx_array.answer) result
-(** [eigh ~holds xs] plans {!Nx_kernel.S.eigh}: [w], then [v] where the call
+val eigh : gpu:Plan.gpu -> Operands.t -> (Plan.t option, Nx_array.answer) result
+(** [eigh ~gpu xs] plans {!Nx_kernel.S.eigh}: [w], then [v] where the call
     stores it. *)
 
-val svd :
-  holds:(Kernels.t -> int) ->
-  Operands.t ->
-  (Plan.t option, Nx_array.answer) result
-(** [svd ~holds xs] plans {!Nx_kernel.S.svd}: [s], then [u] and [vh] where the
+val svd : gpu:Plan.gpu -> Operands.t -> (Plan.t option, Nx_array.answer) result
+(** [svd ~gpu xs] plans {!Nx_kernel.S.svd}: [s], then [u] and [vh] where the
     call stores them, its factors as their shapes state. *)
 
-val eig :
-  holds:(Kernels.t -> int) ->
-  Operands.t ->
-  (Plan.t option, Nx_array.answer) result
-(** [eig ~holds xs] plans {!Nx_kernel.S.eig}: [w], then [v] where the call
-    stores it. *)
+val eig : gpu:Plan.gpu -> Operands.t -> (Plan.t option, Nx_array.answer) result
+(** [eig ~gpu xs] plans {!Nx_kernel.S.eig}: [w], then [v] where the call stores
+    it. *)
 
 (**/**)
 
 val svd_of_facts :
-  holds:(Kernels.t -> int) ->
+  gpu:Plan.gpu ->
   s:Operands.operand ->
   ?vectors:Operands.operand * Operands.operand ->
   Operands.operand ->
   (Plan.t option, Nx_array.answer) result
-(** [svd_of_facts ~holds ~s ~vectors a] is {!svd}'s plan of a call whose [s],
-    [u] and [vh], and [a], have those facts. It reads no buffer, so tests plan
-    calls of any extents. *)
+(** [svd_of_facts ~gpu ~s ~vectors a] is {!svd}'s plan of a call whose [s], [u]
+    and [vh], and [a], have those facts. It reads no buffer, so tests plan calls
+    of any extents. *)
 
 val bound_iterations :
   sweeps:int -> steps:int -> qr:int -> passes:int -> secular:int -> unit

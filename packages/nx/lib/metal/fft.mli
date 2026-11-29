@@ -366,18 +366,19 @@ type call = private {
 (** The type for calls. *)
 
 val c2c :
+  gpu:Plan.gpu ->
   bases:int * int ->
   axes:int array ->
   Nx_array.Layout.t ->
   dst:Nx_array.Layout.t ->
   call option
-(** [c2c ~bases ~axes x ~dst] is the plan of a complex transform along [axes]
-    from an operand laid out as [x] into [dst], their buffers' first bytes at
-    bytes [bases] of a {!Plan.line} ({!line_offset}), or [None] where one of its
-    lines is Bluestein's with an [m] past {!bluestein_most} or takes more than
-    [2{^32}] real points, the most its steps are planned for, whatever
-    {!Plan.allowed}[ ()]: a call that declines plans no launch. A call with no
-    element plans no launch.
+(** [c2c ~gpu ~bases ~axes x ~dst] is the plan for [gpu] of a complex transform
+    along [axes] from an operand laid out as [x] into [dst], their buffers'
+    first bytes at bytes [bases] of a {!Plan.line} ({!line_offset}), or [None]
+    where one of its lines is Bluestein's with an [m] past {!bluestein_most} or
+    takes more than [2{^32}] real points, the most its steps are planned for,
+    whatever {!Plan.allowed}[ ()]: a call that declines plans no launch. A call
+    with no element plans no launch.
 
     Along an axis of [n] points, of {!line}[ n ~real:false], whose FFT's sides
     are the operand's or [dst]'s, by their {!access}:
@@ -483,14 +484,16 @@ val line_offset : Rig.Buffer.t -> int
     Raises as {!Rig.Buffer.aligned} does. *)
 
 val r2c :
+  gpu:Plan.gpu ->
   bases:int * int ->
   axes:int array ->
   Nx_array.Layout.t ->
   dst:Nx_array.Layout.t ->
   call option
-(** [r2c ~bases ~axes x ~dst] is the plan of a real transform along [axes] from
-    a [float32] operand laid out as [x] into [complex64] [dst], [n / 2 + 1] bins
-    along the last of [axes], [n] [x]'s extent there, or [None] as {!c2c}.
+(** [r2c ~gpu ~bases ~axes x ~dst] is the plan for [gpu] of a real transform
+    along [axes] from a [float32] operand laid out as [x] into [complex64]
+    [dst], [n / 2 + 1] bins along the last of [axes], [n] [x]'s extent there, or
+    [None] as {!c2c}.
 
     The last axis runs first, from [x] into [dst], by {!c2c}'s paths: a line of
     even [n] as the halved line {!line}[ (n / 2) ~real:true], of odd [n] as
@@ -510,14 +513,15 @@ val r2c :
     along the last of [axes]. *)
 
 val c2r :
+  gpu:Plan.gpu ->
   bases:int * int ->
   axes:int array ->
   Nx_array.Layout.t ->
   dst:Nx_array.Layout.t ->
   call option
-(** [c2r ~bases ~axes x ~dst] is the plan of the transform from [complex64] bins
-    laid out as [x], [n / 2 + 1] along the last of [axes], into [float32] [dst],
-    [n] [dst]'s extent there, or [None] as {!c2c}.
+(** [c2r ~gpu ~bases ~axes x ~dst] is the plan for [gpu] of the transform from
+    [complex64] bins laid out as [x], [n / 2 + 1] along the last of [axes], into
+    [float32] [dst], [n] [dst]'s extent there, or [None] as {!c2c}.
 
     With more than one axis, the others run first, as {!c2c}'s, from [x] into a
     C-contiguous copy of [x] in the workspace from its first byte, and the last
@@ -606,14 +610,15 @@ val bluestein_flush_scale : int -> float
     rounded up. For tests. *)
 
 val c2c_moved :
+  gpu:Plan.gpu ->
   bases:int * int ->
   axes:int array ->
   Nx_array.Layout.t ->
   dst:Nx_array.Layout.t ->
   call option
-(** [c2c_moved ~bases ~axes x ~dst] is {!c2c}'s plan with no column step: a line
-    that would take it takes the transposes. For tests, which hold the column
-    step's {!field-call.seconds} to its bound against theirs.
+(** [c2c_moved ~gpu ~bases ~axes x ~dst] is {!c2c}'s plan with no column step: a
+    line that would take it takes the transposes. For tests, which hold the
+    column step's {!field-call.seconds} to its bound against theirs.
 
     Raises as {!c2c} does. *)
 

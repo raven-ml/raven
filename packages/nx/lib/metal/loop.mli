@@ -6,45 +6,45 @@
 (** Maps, reductions and scans of programs: plans of the loop kernels, which run
     a tape the program is lowered to (nx_metal.mli's Loops).
 
-    Each plan takes [holds], where [holds k] is the threads Metal lets a group
-    of [k]'s pipeline have, at least {!Kernels.threads}[ k]: a group runs on one
-    core, so a core holds as many threads of [k] at once, and a launch's
-    estimated time counts its groups' waves by it. *)
+    Each plan takes [gpu], the GPU it is for, on which {!Plan.granted}[ gpu k]
+    is at least {!Kernels.threads}[ k]: a group runs on one core, so a core
+    holds as many threads of [k] at once, and a launch's estimated time counts
+    its groups' waves by it and by {!Plan.cores}[ gpu]. *)
 
 val map :
-  holds:(Kernels.t -> int) ->
+  gpu:Plan.gpu ->
   Nx_kernel.Prog.t ->
   Operands.t ->
   (Plan.t option, Nx_array.answer) result
-(** [map ~holds p xs] plans [p] from the loads of the call of facts [xs] into
-    its destinations ({!Operands}). It is [Error Declined] where a kind computes
-    on a float64 or complex128 value or a launch's least work exceeds
+(** [map ~gpu p xs] plans [p] from the loads of the call of facts [xs] into its
+    destinations ({!Operands}). It is [Error Declined] where a kind computes on
+    a float64 or complex128 value or a launch's least work exceeds
     {!Plan.allowed}, and for a call of no element where the call of one element
     is; it is [Ok None] for any other call of no element.
 
     nx.metal has checked the call: [p] and [xs] fit. *)
 
 val reduce :
-  holds:(Kernels.t -> int) ->
+  gpu:Plan.gpu ->
   Nx_kernel.Prog.t ->
   shape:int iarray ->
   axes:int iarray ->
   (Nx_kernel.reduction * int) iarray ->
   Operands.t ->
   (Plan.t option, Nx_array.answer) result
-(** [reduce ~holds p ~shape ~axes rs xs] plans the reductions [rs] of [p]'s
+(** [reduce ~gpu p ~shape ~axes rs xs] plans the reductions [rs] of [p]'s
     outputs over [axes] of a loop of [shape], of at least one term, into [xs]'
     destinations, {!destinations} each in order. It is [Ok None] where [shape]
     has no element and declines as {!map} does. *)
 
 val scan :
-  holds:(Kernels.t -> int) ->
+  gpu:Plan.gpu ->
   Nx_kernel.Prog.t ->
   axis:int ->
   Nx_kernel.reduction * int ->
   Operands.t ->
   (Plan.t option, Nx_array.answer) result
-(** [scan ~holds p ~axis (r, k) xs] plans the scan by [r] of [p]'s output [k]
+(** [scan ~gpu p ~axis (r, k) xs] plans the scan by [r] of [p]'s output [k]
     along [axis] into [xs]' destinations, from its carry where it has one. It is
     [Ok None] for a call of no element and declines as {!map} does. *)
 
@@ -68,14 +68,14 @@ type temps
 (** The type for planned maps of nodes into temporaries. *)
 
 val temps :
-  holds:(Kernels.t -> int) ->
+  gpu:Plan.gpu ->
   Nx_kernel.Prog.t ->
   shape:int array ->
   score:bool ->
   Operands.operand array ->
   int list ->
   (temps, Nx_array.answer) result
-(** [temps ~holds p ~shape ~score loads roots] plans the maps of [p]'s nodes
+(** [temps ~gpu p ~shape ~score loads roots] plans the maps of [p]'s nodes
     [roots], in order, into temporaries over a loop of [shape], [p]'s input [0]
     being the {e score} and its inputs from [1] the loads of facts [loads],
     whose buffers are the call's operands they name ({!Operands.operand}'s

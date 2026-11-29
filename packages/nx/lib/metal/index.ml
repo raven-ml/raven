@@ -174,10 +174,10 @@ let atomic_ops = 512
    units, of [resident] a core, whose launch fits {!Plan.allowed}, at [cost u
    groups] for [groups] groups of [u] units, [per] or [count] where it is fewer;
    0 where a group's does not. *)
-let most ~threads ~per ~resident ~count cost =
+let most ~gpu ~threads ~per ~resident ~count cost =
   let u = Int.min per count in
   let fits groups =
-    Plan.seconds ~threads ~groups:(groups, 1, 1) ~resident (cost u groups)
+    Plan.seconds ~gpu ~threads ~groups:(groups, 1, 1) ~resident (cost u groups)
     <= Plan.allowed ()
   in
   if count <= 0 then per
@@ -200,7 +200,10 @@ let launches b k ?per ?(shared = 0) ?(first = 0) ~at:(wf, wc) ~resident ~cost
     ~count words refs =
   let threads = K.threads k in
   let per = Option.value per ~default:threads in
-  let piece = most ~threads ~per ~resident ~count:(count - first) cost in
+  let piece =
+    most ~gpu:(Plan.gpu_of b) ~threads ~per ~resident ~count:(count - first)
+      cost
+  in
   if piece = 0 then raise Over_budget;
   let u = Int.min per (count - first) in
   let at = ref first in
@@ -368,12 +371,12 @@ let move b ~mode ~bits ~dst ~src ?sa axes =
 
 (* Gathers *)
 
-let gather ~ops ~axis ~dst idx x =
+let gather ~gpu ~ops ~axis ~dst idx x =
   let ys = shape_of dst in
   if numel ys = 0 then Ok None
   else
     fitting @@ fun () ->
-    let b = Plan.make () in
+    let b = Plan.make ~gpu in
     let ds = L.strides (L.contiguous (Iarray.of_array ys)) in
     let xs = strides_of x and is = strides_of idx in
     let axes =
@@ -595,12 +598,12 @@ let positions_cost ~width ~k ~rows per groups =
     chain = (steps + 2) * Plan.read_links;
   }
 
-let gather_ranges ~ops ~dst ~starts ~ends x =
+let gather_ranges ~gpu ~ops ~dst ~starts ~ends x =
   let ys = shape_of dst in
   if numel ys = 0 then Ok None
   else
     fitting @@ fun () ->
-    let b = Plan.make () in
+    let b = Plan.make ~gpu in
     let ws = Plan.workspace b in
     let sh = shape_of starts in
     let lead = Array.length sh - 1 in
@@ -786,13 +789,13 @@ let fill b ~d ~ys ~skip (type v s) (dst : (v, s) A.t) (v : v) =
       move b ~mode:(Fill { lo; hi }) ~bits ~dst:d ~src:d axes)
     boxes
 
-let assemble ~ops ~fill:v ~dst pieces =
+let assemble ~gpu ~ops ~fill:v ~dst pieces =
   let ys = shape_of dst in
   let n = numel ys in
   if n = 0 then Ok None
   else
     fitting @@ fun () ->
-    let b = Plan.make () in
+    let b = Plan.make ~gpu in
     let pieces = Iarray.to_list pieces in
     (* The first piece in place leaves its elements, every one of dst's. *)
     let pieces, covered =
@@ -1071,13 +1074,13 @@ let fold_moves b ~d ~src axes (type v s) (dst : (v, s) A.t) =
 let moves_of axes =
   Array.fold_left (fun m a -> m * List.length (landing a)) 1 axes
 
-let fold ~ops (pad : Nx_kernel.pad) ~dst x =
+let fold ~gpu ~ops (pad : Nx_kernel.pad) ~dst x =
   let ys = shape_of dst in
   let n = numel ys in
   if n = 0 then Ok None
   else
     fitting @@ fun () ->
-    let b = Plan.make () in
+    let b = Plan.make ~gpu in
     let r = Array.length ys in
     let xshape = shape_of x and xs = strides_of x in
     let empty = numel xshape = 0 in
@@ -1222,7 +1225,7 @@ let fold ~ops (pad : Nx_kernel.pad) ~dst x =
          elements up to a group's. A range of every tap is the call's one
          launch, which resumes no sum. *)
       let fits l =
-        most ~threads ~per:threads ~resident ~count:n
+        most ~gpu ~threads ~per:threads ~resident ~count:n
           (cost ~resume:(l < total) ~l)
         > 0
       in

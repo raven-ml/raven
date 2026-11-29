@@ -18,6 +18,11 @@ module L = Nx_array.Layout
 module Support = Nx_kernels_support
 module Plan = Nx_metal.Plan
 module K = Nx_metal.Kernels
+
+(* A GPU of the family's fewest cores on which a group of each kernel has its
+   declared threads. *)
+let declared = Plan.gpu ~cores:Plan.fewest_cores ~granted:K.threads
+
 open Linalg_cases
 open Linalg_laws
 
@@ -1080,7 +1085,7 @@ let test_tall_plans () =
       let m = (1 lsl 33) / (D.bytes d 1 * k) in
       let what = Printf.sprintf "%s %d x %d" (D.name d) m k in
       match
-        Nx_metal.Spectral.svd_of_facts ~holds:K.threads
+        Nx_metal.Spectral.svd_of_facts ~gpu:declared
           ~s:(facts 0 (D.Any D.Float32) [| k |])
           (facts 1 dt [| m; k |])
       with
@@ -1090,8 +1095,8 @@ let test_tall_plans () =
           Array.iter
             (fun (l : Plan.launch) ->
               at_most ~msg:(what ^ ", a launch") float_exact ~than:Plan.budget
-                (Plan.seconds ~threads:(K.threads l.kernel) ~groups:l.groups
-                   ~resident:l.resident l.cost))
+                (Plan.seconds ~gpu:declared ~threads:(K.threads l.kernel)
+                   ~groups:l.groups ~resident:l.resident l.cost))
             (Plan.unroll p.runs))
     (List.concat_map
        (fun k -> D.[ (Any Float32, k); (Any Complex64, k) ])

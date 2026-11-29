@@ -187,7 +187,7 @@ let planned_parts c ~values ~positions x =
   Plan.unseen (fun () ->
       match
         Nx_metal.Sort.sort
-          ~holds:(Nx_metal.holds (S.device ()))
+          ~gpu:(Nx_metal.gpu (S.device ()))
           ~axis:(axis c) ~descending:c.descending ~values ~positions x
       with
       | Ok (Some p) -> Array.length p.parts
@@ -902,7 +902,7 @@ let workspace (p : Plan.t) =
   p.workspace + !own
 
 let launch_seconds (l : Plan.launch) =
-  Plan.seconds ~threads:(K.threads l.kernel) ~groups:l.groups
+  Plan.seconds ~gpu:S.declared ~threads:(K.threads l.kernel) ~groups:l.groups
     ~resident:l.resident l.cost
 
 (* The plan of a sort of [shape] along [axis] keeping [keep] of each slice, of
@@ -920,9 +920,8 @@ let plan_of ~axis ~keep dt shape =
   in
   let y = Array.copy shape in
   y.(axis) <- keep;
-  Nx_metal.Sort.of_facts
-    ~holds:(fun k -> K.threads k)
-    ~axis ~descending:false ~shares:false ~values:(operand 0 dt y)
+  Nx_metal.Sort.of_facts ~gpu:S.declared ~axis ~descending:false ~shares:false
+    ~values:(operand 0 dt y)
     ~positions:(operand 1 (D.Any D.Int64) y)
     (operand 2 dt shape)
 
@@ -1205,7 +1204,8 @@ let law_block_wave (g, seed) =
 
 let block_waves =
   Gen.pair
-    (Gen.of_list ~pp:Format.pp_print_int Plan.[ cores - 1; cores; cores + 1 ])
+    (Gen.of_list ~pp:Format.pp_print_int
+       Plan.[ fewest_cores - 1; fewest_cores; fewest_cores + 1 ])
     Gen.int
 
 (* A combining kernel's group combines a slice where the slice's last unit lies
@@ -1239,7 +1239,7 @@ let law_combiners c =
               (fun prefix -> cover prefix (String.starts_with ~prefix name))
               combining;
             cover "several combiners on a core"
-              (slices > 1 && groups >= Plan.cores);
+              (slices > 1 && groups >= Plan.cores (Nx_metal.gpu (S.device ())));
             cover "a launch from within a slice" (first mod units <> 0);
             at_least ~msg:name int ~than:slices l.cost.lones
           end)

@@ -963,9 +963,9 @@ let rec contraction_estimate name g c ~dst a b =
   let batch, contracting = pairs c in
   let (A.Any d) = dst in
   match
-    Nx_metal.Contract.call ~ops:[| A.Any d; a; b |] ~batch ~contracting
-      ~segments:None ~acc:(acc c) ~dst:(A.Any d) ~init:None (operand a)
-      (operand b)
+    Nx_metal.Contract.call ~gpu:(Nx_metal.gpu g) ~ops:[| A.Any d; a; b |] ~batch
+      ~contracting ~segments:None ~acc:(acc c) ~dst:(A.Any d) ~init:None
+      (operand a) (operand b)
   with
   | Ok (Planned (Some plan))
     when Array.exists is_vector (Nx_metal.Plan.unroll plan.runs) ->
@@ -993,7 +993,12 @@ and mixed_estimate name g c ~dst (a, ca) (b, cb) =
             ~dsts:(Iarray.of_list [ A.Any y ])
             (Iarray.of_list [ plain ax ])
         in
-        match Nx_metal.Loop.map ~holds:Nx_metal.Kernels.threads p xs with
+        let gpu =
+          Nx_metal.Plan.gpu
+            ~cores:(Nx_metal.Plan.cores (Nx_metal.gpu g))
+            ~granted:Nx_metal.Kernels.threads
+        in
+        match Nx_metal.Loop.map ~gpu p xs with
         | Ok (Some plan) -> (A.Any y, own_estimate g plan)
         | Ok None | Error _ -> failwith (name ^ ": a cast plans nothing"))
   in
@@ -1025,7 +1030,9 @@ and tiled_contraction_estimate name g c ~dst a b =
     }
   in
   let p =
-    match C.plan e with Some p -> p | None -> failwith (name ^ ": no plan")
+    match C.plan ~gpu:(Nx_metal.gpu g) e with
+    | Some p -> p
+    | None -> failwith (name ^ ": no plan")
   in
   let tiles_kernel =
     if complex c then C.complex_kernel ~nk p.tile (C.fit e p)
@@ -1042,8 +1049,9 @@ and tiled_contraction_estimate name g c ~dst a b =
   let batch, contracting = pairs c in
   let call =
     let (A.Any dst) = dst in
-    C.call ~ops:[| A.Any dst; a; b |] ~batch ~contracting ~segments:None
-      ~acc:(acc c) ~dst:(A.Any dst) ~init:None (operand a) (operand b)
+    C.call ~gpu:(Nx_metal.gpu g) ~ops:[| A.Any dst; a; b |] ~batch ~contracting
+      ~segments:None ~acc:(acc c) ~dst:(A.Any dst) ~init:None (operand a)
+      (operand b)
   in
   let others =
     match call with
@@ -1161,7 +1169,10 @@ let low_clock g =
   let dsts = Iarray.of_list [ y ] and loads = Iarray.of_list [ plain x ] in
   let run () = done_ "low clock copy" (Nx_metal.map p ~dsts loads) in
   let estimate =
-    match Nx_metal.Moves.map p (Nx_metal.Operands.v ~dsts loads) with
+    match
+      Nx_metal.Moves.map ~gpu:(Nx_metal.gpu g) p
+        (Nx_metal.Operands.v ~dsts loads)
+    with
     | Ok (Some plan) ->
         Array.fold_left
           (fun s (l : Nx_metal.Plan.launch) ->
@@ -1271,7 +1282,8 @@ let contractions =
 let tiled_estimate name g e ~groups ~tile (plan : Nx_metal.Plan.t) =
   let module C = Nx_metal.Contract in
   let p =
-    match if groups > 0 then C.grouped e ~groups else C.plan e with
+    let gpu = Nx_metal.gpu g in
+    match if groups > 0 then C.grouped ~gpu e ~groups else C.plan ~gpu e with
     | Some p -> p
     | None -> failwith (name ^ ": no plan")
   in
@@ -1377,6 +1389,7 @@ let grouped_row ~slow c =
         plan_of name
           (let (A.Any dst) = dst in
            Nx_metal.Contract.call
+             ~gpu:(Nx_metal.gpu (A.device dst))
              ~ops:[| A.Any dst; a; b; A.Any ids |]
              ~batch:(Iarray.of_list [])
              ~contracting:(Iarray.of_list [ (1, if c.gnk then 2 else 1) ])
@@ -1621,8 +1634,10 @@ let decode_ops c ~dst ~ids a b scale =
   Array.of_list ((dst :: a :: b :: ids) @ [ scale ])
 
 let decode_plan name c ~dst ~ids a (b, scale) =
+  let (A.Any d) = dst in
   plan_of name
     (Nx_metal.Contract.call
+       ~gpu:(Nx_metal.gpu (A.device d))
        ~ops:(decode_ops c ~dst ~ids a b scale)
        ~batch:(Iarray.of_list []) ~contracting:(contracting c)
        ~segments:(segments c ids) ~acc:(D.Any D.Float32) ~dst ~init:None

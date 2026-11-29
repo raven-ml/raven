@@ -133,9 +133,9 @@ let view_of x =
 
 (* Calls *)
 
-(* A call under construction: its builder, format, batch, and the threads Metal
-   lets a group of each kernel have ({!Loop.map}'s [holds]). *)
-type call = { b : Plan.builder; f : fmt; batch : int; holds : K.t -> int }
+(* A call under construction: its builder, format, batch, and the GPU it is for
+   ({!Loop.map}'s [gpu]). *)
+type call = { b : Plan.builder; f : fmt; batch : int; gpu : Plan.gpu }
 
 (* A place: a slot and a byte in it. *)
 let place_of c v =
@@ -206,10 +206,10 @@ let undivided = -1
    group passes the budget. *)
 let divided c k l ~first ~last ~count ~per ~shared ~wide ~divisor cost =
   if count > 0 then begin
-    let resident = Plan.resident ~granted:c.holds k ~shared in
+    let resident = Plan.resident ~gpu:c.gpu k ~shared in
     let threads = K.threads k in
     let fits g =
-      Plan.seconds ~threads ~groups:(g, 1, 1) ~resident (cost g)
+      Plan.seconds ~gpu:c.gpu ~threads ~groups:(g, 1, 1) ~resident (cost g)
       <= Plan.allowed ()
     in
     let groups = cdiv count per in
@@ -304,7 +304,7 @@ let zero c at ~bytes =
   let count = bytes / 4 in
   if count > 0 then begin
     let per = K.threads K.Zero in
-    let resident = Plan.resident ~granted:c.holds K.Zero ~shared:0 in
+    let resident = Plan.resident ~gpu:c.gpu K.Zero ~shared:0 in
     let cost g =
       cost
         ~bytes:(4 * g * per)
@@ -313,7 +313,7 @@ let zero c at ~bytes =
         ~chain:8
     in
     let fits g =
-      Plan.seconds ~threads:per ~groups:(g, 1, 1) ~resident (cost g)
+      Plan.seconds ~gpu:c.gpu ~threads:per ~groups:(g, 1, 1) ~resident (cost g)
       <= Plan.allowed ()
     in
     let most =
@@ -507,7 +507,7 @@ let lu_panel c ~a ~m ~n ~c0 ~w:wd ~piv ~k ~perm ~src =
         lanes c ~rows:mp ~small:(mp <= 16 && wd <= 16) ~head ~bytes:(bytes mp)
       in
       let chain = steps * step_links c ~rows:mp ~g ~w:wd in
-      Plan.seconds ~threads ~groups:(1, 1, 1)
+      Plan.seconds ~gpu:c.gpu ~threads ~groups:(1, 1, 1)
         (busy ~threads ~bytes:(2 * mp * wd * f.bytes) ~chain 1)
       <= Plan.allowed ()
     in
@@ -536,10 +536,8 @@ let lu_panel c ~a ~m ~n ~c0 ~w:wd ~piv ~k ~perm ~src =
     let group_rows () =
       let fits per =
         let chain, bytes = step_cost ~p:(cdiv mp per) ~per in
-        let resident =
-          Plan.resident ~granted:c.holds kernel ~shared:spread_head
-        in
-        Plan.seconds ~threads ~groups:(1, 1, 1) ~resident
+        let resident = Plan.resident ~gpu:c.gpu kernel ~shared:spread_head in
+        Plan.seconds ~gpu:c.gpu ~threads ~groups:(1, 1, 1) ~resident
           (busy ~threads ~bytes ~chain 1)
         <= Plan.allowed ()
       in
@@ -854,7 +852,7 @@ let qr_panel c ~f:fv ~m ~n ~c0 ~w:wd ~tau ~k ?v ?t ?qr ~qc ?(ldto = 0) ?(st = 0)
       (steps * qr_step_links c ~rows:mp ~g:threads ~w:wd ~nblocks)
       + q_links threads
     in
-    Plan.seconds ~threads ~groups:(1, 1, 1)
+    Plan.seconds ~gpu:c.gpu ~threads ~groups:(1, 1, 1)
       (busy ~threads ~bytes:(2 * mp * wd * fm.bytes) ~chain 1)
     <= Plan.allowed ()
   in
@@ -1005,7 +1003,7 @@ let qr_panel c ~f:fv ~m ~n ~c0 ~w:wd ~tau ~k ?v ?t ?qr ~qc ?(ldto = 0) ?(st = 0)
     in
     let sum s k =
       let fits n =
-        Plan.seconds ~threads ~groups:(1, 1, 1) (sup_cost n 1)
+        Plan.seconds ~gpu:c.gpu ~threads ~groups:(1, 1, 1) (sup_cost n 1)
         <= Plan.allowed ()
       in
       let most_sups =
@@ -1174,26 +1172,26 @@ let qr_blocked c ~xv ~q:(qp, qv) ~r:rp ~m ~n ~qc ~k =
 
 (* Routines *)
 
-let call ~holds f ~batch = { b = Plan.make (); f; batch; holds }
+let call ~gpu f ~batch = { b = Plan.make ~gpu; f; batch; gpu }
 
 (* Plans [body c] of the operand [x]'s format, or declines a format the family
    has no arithmetic for and a call a step of which finds no launches. *)
-let routine ~holds x ~batch body =
+let routine ~gpu x ~batch body =
   match fmt_of x with
   | None -> Error A.Declined
   | Some f -> (
-      match body (call ~holds f ~batch) with
+      match body (call ~gpu f ~batch) with
       | r -> r
       | exception (Decline | Contract.Decline) -> Error A.Declined)
 
 (* Each routine's operands: its destinations, then its loads. *)
 
-let cholesky ~holds (t : Nx_kernel.triangle) (xs : O.t) =
+let cholesky ~gpu (t : Nx_kernel.triangle) (xs : O.t) =
   let dst = xs.dsts.(0) and x = xs.loads.(0) in
   let batch = batch_of x and n, _ = dims x in
   if batch = 0 || n = 0 then Ok None
   else
-    routine ~holds x ~batch @@ fun c ->
+    routine ~gpu x ~batch @@ fun c ->
     match view_of x with
     | None -> Error A.Declined
     | Some xv ->
@@ -1246,14 +1244,14 @@ let cholesky ~holds (t : Nx_kernel.triangle) (xs : O.t) =
         end;
         Ok (Plan.finish_some ~most:8 c.b)
 
-let lu ~holds (xs : O.t) =
+let lu ~gpu (xs : O.t) =
   let dst = xs.dsts.(0) and pivots = xs.dsts.(1) and perm = xs.dsts.(2) in
   let x = xs.loads.(0) in
   let batch = batch_of x and m, n = dims x in
   let k = Int.min m n in
   if batch = 0 || m = 0 then Ok None
   else
-    routine ~holds x ~batch @@ fun c ->
+    routine ~gpu x ~batch @@ fun c ->
     let pm = of_array c perm in
     if k = 0 then begin
       (* No column: perm alone, the identity. *)
@@ -1288,13 +1286,13 @@ let lu ~holds (xs : O.t) =
           end;
           Ok (Plan.finish_some ~most:8 c.b)
 
-let solve_triangular ~holds (t : Nx_kernel.triangle) ~adjoint ~unit_diagonal
+let solve_triangular ~gpu (t : Nx_kernel.triangle) ~adjoint ~unit_diagonal
     (xs : O.t) =
   let dst = xs.dsts.(0) and a = xs.loads.(0) and bm = xs.loads.(1) in
   let batch = batch_of bm and n, r = dims bm in
   if batch = 0 || n = 0 || r = 0 then Ok None
   else
-    routine ~holds a ~batch @@ fun c ->
+    routine ~gpu a ~batch @@ fun c ->
     match (view_of a, view_of bm) with
     | Some av, Some bv ->
         let op_upper = t = Upper <> adjoint in
@@ -1332,14 +1330,14 @@ let solve_triangular ~holds (t : Nx_kernel.triangle) ~adjoint ~unit_diagonal
         Ok (Plan.finish_some ~most:8 c.b)
     | _ -> Error A.Declined
 
-let qr ~holds (xs : O.t) =
+let qr ~gpu (xs : O.t) =
   let q = xs.dsts.(0) and r = xs.dsts.(1) and x = xs.loads.(0) in
   let batch = batch_of x and m, n = dims x in
   let k = Int.min m n in
   let _, qc = dims q in
   if batch = 0 || (m * qc) + (qc * n) = 0 then Ok None
   else
-    routine ~holds x ~batch @@ fun c ->
+    routine ~gpu x ~batch @@ fun c ->
     let qp = of_array c q and rp = of_array c r in
     let one_launch =
       n <= qr_width && m <= 1024

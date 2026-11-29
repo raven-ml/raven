@@ -976,7 +976,10 @@ let test_scan_whole () =
   let xs = Result.get_ok (Nx_kernel.Shape.padded pad shape) in
   let x = A.create Rig.host D.Float32 (Iarray.of_array xs) in
   let dst = A.create Rig.host D.Float32 (Iarray.of_array shape) in
-  match Nx_metal.Index.fold ~ops:[| A.Any dst; A.Any x |] pad ~dst x with
+  match
+    Nx_metal.Index.fold ~gpu:Nx_metal_support.declared
+      ~ops:[| A.Any dst; A.Any x |] pad ~dst x
+  with
   | Error r -> failf "the fold answered %a" Nx_array_support.pp_answer r
   | Ok None -> fail "the fold planned nothing"
   | Ok (Some p) ->
@@ -1407,7 +1410,9 @@ let wave_gen =
         constant Ran;
         folded;
       ]
-  and+ g = of_list ~pp:Format.pp_print_int Plan.[ cores - 1; cores; cores + 1 ]
+  and+ g =
+    of_list ~pp:Format.pp_print_int
+      Plan.[ fewest_cores - 1; fewest_cores; fewest_cores + 1 ]
   and+ wseed = int in
   { family; g; wseed }
 

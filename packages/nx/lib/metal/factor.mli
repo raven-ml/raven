@@ -14,39 +14,31 @@
     and for an operand whose batch axes do not merge into one (nx_metal.mli's
     Matrices).
 
-    Each plan takes [holds], where [holds k] is the threads Metal lets a group
-    of [k]'s pipeline have ({!Loop.map}), and the call's facts ({!Operands}):
-    its destinations, then its operands, in the order of {!Nx_kernel.S}'s
-    arguments. *)
+    Each plan takes [gpu], the GPU it is for ({!Loop.map}), and the call's facts
+    ({!Operands}): its destinations, then its operands, in the order of
+    {!Nx_kernel.S}'s arguments. *)
 
 val cholesky :
-  holds:(Kernels.t -> int) ->
+  gpu:Plan.gpu ->
   Nx_kernel.triangle ->
   Operands.t ->
   (Plan.t option, Nx_array.answer) result
-(** [cholesky ~holds t xs] plans {!Nx_kernel.S.cholesky}. *)
+(** [cholesky ~gpu t xs] plans {!Nx_kernel.S.cholesky}. *)
 
-val lu :
-  holds:(Kernels.t -> int) ->
-  Operands.t ->
-  (Plan.t option, Nx_array.answer) result
-(** [lu ~holds xs] plans {!Nx_kernel.S.lu}. *)
+val lu : gpu:Plan.gpu -> Operands.t -> (Plan.t option, Nx_array.answer) result
+(** [lu ~gpu xs] plans {!Nx_kernel.S.lu}. *)
 
-val qr :
-  holds:(Kernels.t -> int) ->
-  Operands.t ->
-  (Plan.t option, Nx_array.answer) result
-(** [qr ~holds xs] plans {!Nx_kernel.S.qr}, its factors as [q]'s shape states.
-*)
+val qr : gpu:Plan.gpu -> Operands.t -> (Plan.t option, Nx_array.answer) result
+(** [qr ~gpu xs] plans {!Nx_kernel.S.qr}, its factors as [q]'s shape states. *)
 
 val solve_triangular :
-  holds:(Kernels.t -> int) ->
+  gpu:Plan.gpu ->
   Nx_kernel.triangle ->
   adjoint:bool ->
   unit_diagonal:bool ->
   Operands.t ->
   (Plan.t option, Nx_array.answer) result
-(** [solve_triangular ~holds t ~adjoint ~unit_diagonal xs] plans
+(** [solve_triangular ~gpu t ~adjoint ~unit_diagonal xs] plans
     {!Nx_kernel.S.solve_triangular}. *)
 
 (**/**)

@@ -14,15 +14,15 @@
     grows with the extents runs as launches of ranges of its units. *)
 
 val sort :
-  holds:(Kernels.t -> int) ->
+  gpu:Plan.gpu ->
   axis:int ->
   descending:bool ->
   values:('v, 's) Nx_array.t ->
   positions:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   ('v, 's) Nx_array.t ->
   (Plan.t option, Nx_array.answer) result
-(** [sort ~holds ~axis ~descending ~values ~positions x] plans the sort of [x]'s
-    slices along [axis] into [values] and [positions], [holds] as {!Loop.map}
+(** [sort ~gpu ~axis ~descending ~values ~positions x] plans the sort of [x]'s
+    slices along [axis] into [values] and [positions], [gpu] as {!Loop.map}
     takes it. It is [Ok None] where no slice keeps an element, and
     [Error Declined] where the slices sort in a block or by radix and the values
     or positions share a byte with [x], or where one unit of every path's work
@@ -31,23 +31,23 @@ val sort :
     nx.metal has checked the call: its shapes fit. *)
 
 val unique :
-  holds:(Kernels.t -> int) ->
+  gpu:Plan.gpu ->
   ids:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   first:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   counts:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   count:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   (int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   (Plan.t option, Nx_array.answer) result
-(** [unique ~holds ~ids ~first ~counts ~count keys] plans the numbering of
-    [keys]' rows, [holds] as {!Loop.map} takes it. It is [Error Declined] where
-    one unit of its work passes {!Plan.allowed}[ ()].
+(** [unique ~gpu ~ids ~first ~counts ~count keys] plans the numbering of [keys]'
+    rows, [gpu] as {!Loop.map} takes it. It is [Error Declined] where one unit
+    of its work passes {!Plan.allowed}[ ()].
 
     nx.metal has checked the call: its shapes fit. *)
 
 (**/**)
 
 val of_facts :
-  holds:(Kernels.t -> int) ->
+  gpu:Plan.gpu ->
   axis:int ->
   descending:bool ->
   shares:bool ->
@@ -55,10 +55,10 @@ val of_facts :
   positions:Operands.operand ->
   Operands.operand ->
   (Plan.t option, Nx_array.answer) result
-(** [of_facts ~holds ~axis ~descending ~shares ~values ~positions x] is
-    {!sort}'s plan of a call whose values, positions and [x] have those facts,
-    [shares] whether [x] shares a byte with the values or positions. It reads no
-    buffer, so tests plan calls of any length. *)
+(** [of_facts ~gpu ~axis ~descending ~shares ~values ~positions x] is {!sort}'s
+    plan of a call whose values, positions and [x] have those facts, [shares]
+    whether [x] shares a byte with the values or positions. It reads no buffer,
+    so tests plan calls of any length. *)
 
 val bound_sorts : parts:int -> wide:int -> unit
 (** [bound_sorts ~parts ~wide] makes a radix pass cut a slice into at most

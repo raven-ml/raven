@@ -616,6 +616,12 @@ let large_raders = [ 3889; 4001 ]
 
 module F = Nx_metal.Fft
 
+(* A GPU of the family's fewest cores on which a group of each kernel has its
+   declared threads. *)
+let declared =
+  Nx_metal.Plan.gpu ~cores:Nx_metal.Plan.fewest_cores
+    ~granted:Nx_metal.Kernels.threads
+
 let int_array = array int
 
 (* The radices of a step of [l] points with its 2s [k] at a time: a [2^k] for
@@ -1130,9 +1136,9 @@ let pp_ccase ppf c =
 
 let plan_of c =
   match c.kind with
-  | C2c -> F.c2c ~bases:c.bases ~axes:c.axes c.x ~dst:c.dst
-  | R2c -> F.r2c ~bases:c.bases ~axes:c.axes c.x ~dst:c.dst
-  | C2r -> F.c2r ~bases:c.bases ~axes:c.axes c.x ~dst:c.dst
+  | C2c -> F.c2c ~gpu:declared ~bases:c.bases ~axes:c.axes c.x ~dst:c.dst
+  | R2c -> F.r2c ~gpu:declared ~bases:c.bases ~axes:c.axes c.x ~dst:c.dst
+  | C2r -> F.c2r ~gpu:declared ~bases:c.bases ~axes:c.axes c.x ~dst:c.dst
 
 (* A layout of [shape] whose axes lie in memory in [order], the innermost last,
    axis [a] [steps.(a)] times its packed stride, flipped where [flips],
@@ -1597,7 +1603,7 @@ let key =
    points, which takes the [Contiguous] step. *)
 let lone_key l ~lines =
   let x = packed [| lines; l |] in
-  match F.c2c ~bases:(0, 0) ~axes:[| 1 |] x ~dst:x with
+  match F.c2c ~gpu:declared ~bases:(0, 0) ~axes:[| 1 |] x ~dst:x with
   | Some { launches = [| l |]; _ } -> F.key l
   | Some _ | None -> fail "a call of a group's lines plans one launch"
 
@@ -1645,7 +1651,7 @@ let check_launch (l : F.launch) =
   at_most ~msg:"groups" int ~than:P.most_groups l.groups;
   at_most ~msg:"threadgroup memory" int ~than:P.group_memory l.shared;
   equal ~msg:"seconds" float_exact
-    (P.seconds ~threads:l.threads ~groups:(l.groups, 1, 1) l.cost)
+    (P.seconds ~gpu:declared ~threads:l.threads ~groups:(l.groups, 1, 1) l.cost)
     l.seconds;
   at_most ~msg:"seconds" float_exact ~than:(P.allowed ()) l.seconds;
   equal ~msg:"src's access" access (t_access (t_of l.src)) l.src.access;
@@ -2128,7 +2134,7 @@ let work_group (l : F.launch) =
       chain = l.cost.chain;
     }
   in
-  P.seconds ~threads:l.threads ~groups:(1, 1, 1) cost
+  P.seconds ~gpu:declared ~threads:l.threads ~groups:(1, 1, 1) cost
 
 (* Paths a drawn call takes in under 5% of cases. The full-budget law draws
    enough calls to reach each on every seed; the small-budget law, which draws
@@ -2568,7 +2574,8 @@ let twiddle_cases =
 
 let test_twiddle (n, split, groups, bytes) =
   match
-    F.c2c ~bases:(0, 0) ~axes:[| 0 |] (packed [| n |]) ~dst:(packed [| n |])
+    F.c2c ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] (packed [| n |])
+      ~dst:(packed [| n |])
   with
   | None -> fail "declined"
   | Some c -> (
@@ -2594,7 +2601,7 @@ let chain_cases = [ (1024, 2, 256, 16 + 73); (90, 14, 256, 16 + 65) ]
 
 let test_step_chain (n, lines, threads, chain) =
   let x = packed [| lines; n |] in
-  match F.c2c ~bases:(0, 0) ~axes:[| 1 |] x ~dst:x with
+  match F.c2c ~gpu:declared ~bases:(0, 0) ~axes:[| 1 |] x ~dst:x with
   | Some { launches = [| l |]; _ } ->
       equal ~msg:"threads" int threads l.threads;
       equal ~msg:"chain" int chain l.cost.chain
@@ -2614,7 +2621,7 @@ let tile_cases =
 
 let test_tiles (_, x, blocks) =
   match
-    F.c2c ~bases:(0, 0) ~axes:[| 0 |] x
+    F.c2c ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] x
       ~dst:(packed (Iarray.to_array (L.shape x)))
   with
   | None -> fail "declined"
@@ -2633,7 +2640,8 @@ let test_tiles (_, x, blocks) =
 let test_rader_planes (n, g) =
   let shape = [| n; 600 |] in
   match
-    F.c2c ~bases:(0, 0) ~axes:[| 0 |] (packed shape) ~dst:(packed shape)
+    F.c2c ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] (packed shape)
+      ~dst:(packed shape)
   with
   | None -> fail "declined"
   | Some c -> (
@@ -2663,9 +2671,12 @@ let test_wide (_, t, n, ps, wide) =
   in
   let plan =
     match t with
-    | C2c -> F.c2c ~bases:(0, 0) ~axes:[| 0 |] x ~dst:(packed [| n; 1 |])
+    | C2c ->
+        F.c2c ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] x
+          ~dst:(packed [| n; 1 |])
     | R2c ->
-        F.r2c ~bases:(0, 0) ~axes:[| 0 |] x ~dst:(packed [| (n / 2) + 1; 1 |])
+        F.r2c ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] x
+          ~dst:(packed [| (n / 2) + 1; 1 |])
     | C2r -> fail "no c2r case"
   in
   match plan with
@@ -2714,7 +2725,9 @@ let test_wide_prepass () =
   let x =
     L.v ~strides:(Iarray.of_array [| 1 lsl 12 |]) (Iarray.of_array [| h + 1 |])
   in
-  match F.c2r ~bases:(0, 0) ~axes:[| 0 |] x ~dst:(packed [| 2 * h |]) with
+  match
+    F.c2r ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] x ~dst:(packed [| 2 * h |])
+  with
   | None -> fail "declined"
   | Some c -> (
       match c.launches.(0).work with
@@ -2739,7 +2752,7 @@ let last_splits (c : F.call) =
 
 let test_last_split (_, n, split) =
   let x = packed [| n |] in
-  match F.c2c ~bases:(0, 0) ~axes:[| 0 |] x ~dst:x with
+  match F.c2c ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] x ~dst:x with
   | None -> fail "declined"
   | Some c ->
       equal ~msg:"the last transpose's split" (Windtrap.pair int int) split
@@ -2749,7 +2762,9 @@ let test_bluestein_last_split () =
   let n = 10007 in
   let line = F.line n ~real:false in
   let x = packed [| n |] in
-  match (line.steps, F.c2c ~bases:(0, 0) ~axes:[| 0 |] x ~dst:x) with
+  match
+    (line.steps, F.c2c ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] x ~dst:x)
+  with
   | [| s0; s1 |], Some c ->
       let splits = Array.of_list (last_splits c) in
       equal ~msg:"stage 1's last split" (Windtrap.pair int int) (s0.l, s1.l)
@@ -2775,14 +2790,14 @@ let test_order (n, q) =
   let line = F.line n ~real:false in
   equal ~msg:"steps" int q (Array.length line.steps);
   let x = packed [| n |] in
-  match F.c2c ~bases:(0, 0) ~axes:[| 0 |] x ~dst:x with
+  match F.c2c ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] x ~dst:x with
   | None -> fail "declined"
   | Some c -> check_digits ~msg:"line" line (works c)
 
 let c2c_refused =
   let shape = [| 4; 4 |] in
   let call axes x () =
-    ignore (F.c2c ~bases:(0, 0) ~axes x ~dst:(packed shape))
+    ignore (F.c2c ~gpu:declared ~bases:(0, 0) ~axes x ~dst:(packed shape))
   in
   [
     ("no axis", call [||] (packed shape));
@@ -2795,12 +2810,14 @@ let c2c_refused =
         ( Printf.sprintf "bases (%d, %d)" (fst bases) (snd bases),
           fun () ->
             ignore
-              (F.c2c ~bases ~axes:[| 0 |] (packed shape) ~dst:(packed shape)) ))
+              (F.c2c ~gpu:declared ~bases ~axes:[| 0 |] (packed shape)
+                 ~dst:(packed shape)) ))
       [ (128, 0); (-8, 0); (0, 128) ]
 
 let real_refused =
   let call f x dst () =
-    ignore (f ~bases:(0, 0) ~axes:[| 0 |] (packed x) ~dst:(packed dst))
+    ignore
+      (f ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] (packed x) ~dst:(packed dst))
   in
   [
     ("an r2c into n bins", call F.r2c [| 8 |] [| 8 |]);
@@ -2811,8 +2828,8 @@ let real_refused =
     ( "a c2r with no axis",
       fun () ->
         ignore
-          (F.c2r ~bases:(0, 0) ~axes:[||] (packed [| 5 |]) ~dst:(packed [| 8 |]))
-    );
+          (F.c2r ~gpu:declared ~bases:(0, 0) ~axes:[||] (packed [| 5 |])
+             ~dst:(packed [| 8 |])) );
   ]
 
 (* A real line of 8192 points is a halved one of 4096, in one group: its plane
@@ -2821,8 +2838,8 @@ let test_halved kind =
   let real = packed [| 8192 |] and bins = packed [| 4097 |] in
   let plan =
     match kind with
-    | R2c -> F.r2c ~bases:(0, 0) ~axes:[| 0 |] real ~dst:bins
-    | _ -> F.c2r ~bases:(0, 0) ~axes:[| 0 |] bins ~dst:real
+    | R2c -> F.r2c ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] real ~dst:bins
+    | _ -> F.c2r ~gpu:declared ~bases:(0, 0) ~axes:[| 0 |] bins ~dst:real
   in
   match plan with
   | None -> fail "declined"
@@ -2851,7 +2868,7 @@ let test_halved kind =
 (* An r2c of lines of no point stores a bin a line, from a step of one point. *)
 let test_no_point () =
   match
-    F.r2c ~bases:(0, 0) ~axes:[| 1 |]
+    F.r2c ~gpu:declared ~bases:(0, 0) ~axes:[| 1 |]
       (packed [| 3; 0 |])
       ~dst:(packed [| 3; 1 |])
   with
@@ -2921,7 +2938,7 @@ let start_cases =
 
 let side_step bases axis x =
   let dst = packed (Iarray.to_array (L.shape x)) in
-  match F.c2c ~bases ~axes:[| axis |] x ~dst with
+  match F.c2c ~gpu:declared ~bases ~axes:[| axis |] x ~dst with
   | Some
       { launches = [| { work = Step { path = Side_by_side; _ }; _ } as l |]; _ }
     ->
@@ -3146,8 +3163,8 @@ let law_column_bound c =
   cover "a flipped line axis" (Array.exists (fun (_, f) -> f = 2) c.sides);
   cover "bases off a line" (c.fbases <> (0, 0));
   match
-    ( F.c2c ~bases:c.fbases ~axes x ~dst,
-      F.c2c_moved ~bases:c.fbases ~axes x ~dst )
+    ( F.c2c ~gpu:declared ~bases:c.fbases ~axes x ~dst,
+      F.c2c_moved ~gpu:declared ~bases:c.fbases ~axes x ~dst )
   with
   | Some call, Some moved ->
       equal ~msg:"the column step" (list token)
@@ -3173,7 +3190,9 @@ let lone_cases =
 let test_lone (_, x, expected) =
   let shape = Iarray.to_array (L.shape x) in
   match
-    F.c2c ~bases:(0, 0) ~axes:[| Array.length shape - 1 |] x ~dst:(packed shape)
+    F.c2c ~gpu:declared ~bases:(0, 0)
+      ~axes:[| Array.length shape - 1 |]
+      x ~dst:(packed shape)
   with
   | None -> fail "declined"
   | Some call ->
@@ -3478,7 +3497,7 @@ let test_long_call () =
             l.seconds)
         call.launches;
       equal ~msg:"runs" bool true (F.runs call);
-      let b = P.make () in
+      let b = P.make ~gpu:declared in
       let ws = if call.workspace > 0 then P.take b call.workspace else 0 in
       let place : F.buffer -> int * int = function
         | Operand -> (P.slot b 1, 0)
@@ -3489,7 +3508,7 @@ let test_long_call () =
       let planned = P.finish b in
       greater ~msg:"parts" int ~than:1 (Array.length planned.parts);
       let seconds (l : P.launch) =
-        P.seconds
+        P.seconds ~gpu:declared
           ~threads:(Nx_metal.Kernels.threads l.kernel)
           ~groups:l.groups ~resident:l.resident l.cost
       in

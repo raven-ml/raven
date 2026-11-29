@@ -983,16 +983,16 @@ let traffics ~ext ~e (os : operand array) =
   done;
   !t
 
-let seconds ~groups ~resident cost =
-  Plan.seconds ~threads ~groups:(groups, 1, 1) ~resident cost
+let seconds ~gpu ~groups ~resident cost =
+  Plan.seconds ~gpu ~threads ~groups:(groups, 1, 1) ~resident cost
 
 exception Over_budget
 
 (* The most groups, at most [total], a launch whose cost [cost n] for [n] groups
    is within {!Plan.allowed}; a multiple of [step] where it is below [total].
    Raises [Over_budget] where [step] groups exceed it. *)
-let most_groups ~total ~step ~resident cost =
-  let fits n = seconds ~groups:n ~resident (cost n) <= Plan.allowed () in
+let most_groups ~gpu ~total ~step ~resident cost =
+  let fits n = seconds ~gpu ~groups:n ~resident (cost n) <= Plan.allowed () in
   if fits total then total
   else
     match Plan.most ~fits:(fun m -> fits (m * step)) (ceil_div total step) with
@@ -1309,7 +1309,7 @@ let mode_cost =
    lowered over a walk of extents [ext], its indices 64-bit where [wide]; 1
    where its destinations take no kernel of 4's stores ([stores]). A padded load
    is lean where [padded], a map's. *)
-let elements ?(extra = 0) ?padded ~stores ~wide ~ext (t : tape) os =
+let elements ~gpu ?(extra = 0) ?padded ~stores ~wide ~ext (t : tape) os =
   let planes = t.pl.top and rank = Array.length ext in
   let run_fits () =
     let e = K.loop_most * threads in
@@ -1327,7 +1327,7 @@ let elements ?(extra = 0) ?padded ~stores ~wide ~ext (t : tape) os =
         chain = (K.loop_most * (body_chain + epi_chain)) + mode_cost.chain;
       }
     in
-    seconds ~groups:1 ~resident:1 run <= Plan.allowed ()
+    seconds ~gpu ~groups:1 ~resident:1 run <= Plan.allowed ()
   in
   if
     stores
@@ -1556,12 +1556,12 @@ let kernel_of mode h =
    at least and at most [most], each of [cost n] for its [n] groups and [tickets
    first n] tickets, from the header [h] and the table [table], each kernel's
    groups held as [holds] says. *)
-let launches ?(first = 0) ?(most = max_int) ~holds mode ~total ~step ~shared
+let launches ?(first = 0) ?(most = max_int) ~gpu mode ~total ~step ~shared
     ~fields ~tickets ~table ~h ~cost () =
   let kernel = kernel_of mode h in
-  let resident = Plan.resident ~granted:holds kernel ~shared in
+  let resident = Plan.resident ~gpu kernel ~shared in
   let most =
-    Int.min most (most_groups ~total:(total - first) ~step ~resident cost)
+    Int.min most (most_groups ~gpu ~total:(total - first) ~step ~resident cost)
   in
   let rec go first acc =
     if first >= total then List.rev acc
@@ -1799,8 +1799,8 @@ let emit_passes b ~base (passes : pass list) =
 
 (* The plan of [passes], in order: the temporaries of [s] they name, then the
    passes ({!emit_passes}). *)
-let plan (s : stand_ins) (passes : pass list) =
-  let b = Plan.make () in
+let plan ~gpu (s : stand_ins) (passes : pass list) =
+  let b = Plan.make ~gpu in
   let named = named s passes in
   let base =
     Array.mapi (fun i n -> if named.(i) then Plan.take b n else 0) (sizes s)
@@ -2286,7 +2286,7 @@ let map_kernel ~wide ~padded v =
 
 (* The launches of a map of [p] over [ops] into [outs], on a loop of [shape]:
    tiles of the indices, as many a launch as its budget allows. *)
-let map_launches ~holds (p : P.t) ~shape ops outs =
+let map_launches ~gpu (p : P.t) ~shape ops outs =
   let p, ops = compact p ~roots:(List.init (Iarray.length p.outs) Fun.id) ops in
   let nl = Array.length ops in
   let needed k = identical outs ops.(k) in
@@ -2309,7 +2309,7 @@ let map_launches ~holds (p : P.t) ~shape ops outs =
       ~roots:(List.init (Iarray.length p.outs) Fun.id)
       ~load:Fun.id ~axis:(kernel_axis w) ~eager
       ~out:(fun k v -> ins t.body K.loop_store ~d:0 ~a:v.plane ~b:k ~c:0);
-    let v = elements ~padded:true ~stores:true ~wide ~ext:w.ext t all in
+    let v = elements ~gpu ~padded:true ~stores:true ~wide ~ext:w.ext t all in
     (t, v)
   in
   let padded = any_padded wops 0 in
@@ -2322,8 +2322,8 @@ let map_launches ~holds (p : P.t) ~shape ops outs =
       map_cost ~dispatch ~v ~planes:shared ~wide ~padded w wops wouts t
     in
     let kernel = map_kernel ~wide ~padded v in
-    seconds ~groups
-      ~resident:(Plan.resident ~granted:holds kernel ~shared)
+    seconds ~gpu ~groups
+      ~resident:(Plan.resident ~gpu kernel ~shared)
       {
         Plan.bytes = groups * bytes;
         lone = 0;
@@ -2345,8 +2345,8 @@ let map_launches ~holds (p : P.t) ~shape ops outs =
   let lean = (not wide) && lean_from ~padded:true all 0 in
   let gains t v =
     let kernel = map_kernel ~wide ~padded v in
-    Plan.resident ~granted:holds kernel ~shared:(t.pl.top * plane_bytes v)
-    < Plan.resident ~granted:holds kernel ~shared:0
+    Plan.resident ~gpu kernel ~shared:(t.pl.top * plane_bytes v)
+    < Plan.resident ~gpu kernel ~shared:0
     || (v = 1 && lean_loop ~padded:true ~wide t all)
   in
   (* A cast's kernel is named from the first build, before the choice, which
@@ -2463,8 +2463,8 @@ let map_launches ~holds (p : P.t) ~shape ops outs =
     let flat_groups = ceil_div n (v * threads) in
     let untiled = map_cost ~dispatch ~v ~planes ~wide ~padded w wops wouts t in
     let estimate h shared groups (bytes, ops, chain) =
-      let resident = Plan.resident ~granted:holds (kernel_of mode h) ~shared in
-      seconds ~groups ~resident
+      let resident = Plan.resident ~gpu (kernel_of mode h) ~shared in
+      seconds ~gpu ~groups ~resident
         {
           Plan.bytes = groups * bytes;
           lone = 0;
@@ -2525,7 +2525,7 @@ let map_launches ~holds (p : P.t) ~shape ops outs =
   let cost g =
     { Plan.bytes = g * bytes; lone = 0; lones = 0; ops = g * ops; chain }
   in
-  launches ~holds mode ~total ~step:1 ~shared ~fields
+  launches ~gpu mode ~total ~step:1 ~shared ~fields
     ~tickets:(fun _ _ -> 0)
     ~table ~h ~cost ()
 
@@ -2565,39 +2565,37 @@ let copies (p : P.t) ~shape ops outs ks =
 (* The passes of a map of [p]'s outputs [ks] into [outs], none of which is
    identical to a load: copies where each output moves bits, else one pass, else
    the outputs in halves. *)
-let rec halves ~holds (p : P.t) ~shape ops outs ks =
+let rec halves ~gpu (p : P.t) ~shape ops outs ks =
   match copies p ~shape ops outs ks with
   | Some cs -> [ { launches = []; work = 0; copies = cs } ]
   | None -> (
-      match map_launches ~holds (outputs p ks) ~shape ops (pick outs ks) with
+      match map_launches ~gpu (outputs p ks) ~shape ops (pick outs ks) with
       | ls -> [ { launches = ls; work = 0; copies = [] } ]
       | exception Too_wide when List.length ks > 1 ->
           let h = List.length ks / 2 in
-          halves ~holds p ~shape ops outs (List.filteri (fun i _ -> i < h) ks)
-          @ halves ~holds p ~shape ops outs
-              (List.filteri (fun i _ -> i >= h) ks))
+          halves ~gpu p ~shape ops outs (List.filteri (fun i _ -> i < h) ks)
+          @ halves ~gpu p ~shape ops outs (List.filteri (fun i _ -> i >= h) ks))
 
 (* A map's passes: one, else its outputs apart, each computed with the whole's
    bits. A destination identical to a load is written only after every launch
    that reads the load: such outputs go last, in one pass, else into temporaries
    copied into them at the end. Each pass's launches read an index's operands
    before they write it, so its launches split by indices keep that. *)
-let map_passes ~holds s (p : P.t) ~shape ops outs =
+let map_passes ~gpu s (p : P.t) ~shape ops outs =
   let all = List.init (Iarray.length p.outs) Fun.id in
-  match map_launches ~holds p ~shape ops outs with
+  match map_launches ~gpu p ~shape ops outs with
   | ls -> [ { launches = ls; work = 0; copies = [] } ]
   | exception Too_wide when List.length all > 1 ->
       let read k = Array.exists (identical [| outs.(k) |]) ops in
       let aliased, apart = List.partition read all in
       let first =
-        if apart = [] then [] else halves ~holds p ~shape ops outs apart
+        if apart = [] then [] else halves ~gpu p ~shape ops outs apart
       in
       if aliased = [] then first
       else
         let last =
           match
-            map_launches ~holds (outputs p aliased) ~shape ops
-              (pick outs aliased)
+            map_launches ~gpu (outputs p aliased) ~shape ops (pick outs aliased)
           with
           | ls -> [ { launches = ls; work = 0; copies = [] } ]
           | exception Too_wide ->
@@ -2612,8 +2610,8 @@ let map_passes ~holds s (p : P.t) ~shape ops outs =
                   ~outs:(Iarray.init m Fun.id)
               in
               let ks = List.init m Fun.id in
-              halves ~holds (outputs p aliased) ~shape ops ts ks
-              @ halves ~holds copy ~shape ts (pick outs aliased) ks
+              halves ~gpu (outputs p aliased) ~shape ops ts ks
+              @ halves ~gpu copy ~shape ts (pick outs aliased) ks
         in
         first @ last
 
@@ -2681,7 +2679,7 @@ let extents (p : P.t) ops shape =
    stand-ins of [s], and the rest: the largest cut whose first part one launch
    maps, else the widest load copied into a temporary. [None] where neither fits
    a launch. *)
-let part ~holds s (p : P.t) ~shape ops =
+let part ~gpu s (p : P.t) ~shape ops =
   let ext = extents p ops shape in
   let temp i = (P.dtype p i, ext.(i)) in
   let live = live_nodes p in
@@ -2697,7 +2695,7 @@ let part ~holds s (p : P.t) ~shape ops =
   let fits c =
     let p1, xs = first c in
     let ts, _ = temporaries (Temp (-1)) (List.map temp xs) in
-    match map_launches ~holds p1 ~shape ops ts with
+    match map_launches ~gpu p1 ~shape ops ts with
     | _ -> true
     | exception Too_wide -> false
   in
@@ -2736,7 +2734,7 @@ let part ~holds s (p : P.t) ~shape ops =
         ~ins:(Iarray.append p.ins (Iarray.of_list (List.map (P.dtype p) xs)))
         nodes ~outs:p.outs
     in
-    let ls = map_launches ~holds p1 ~shape ops ts in
+    let ls = map_launches ~gpu p1 ~shape ops ts in
     Some ({ launches = ls; work = 0; copies = [] }, p2, Array.append ops ts)
   end
   else
@@ -2764,7 +2762,7 @@ let part ~holds s (p : P.t) ~shape ops =
           (Iarray.of_list [ P.In 0 ])
           ~outs:(Iarray.of_list [ 0 ])
       in
-      match map_launches ~holds copy ~shape [| ops.(k) |] ts with
+      match map_launches ~gpu copy ~shape [| ops.(k) |] ts with
       | ls ->
           let ops = Array.copy ops in
           ops.(k) <- ts.(0);
@@ -2777,14 +2775,14 @@ let part ~holds s (p : P.t) ~shape ops =
    only move or a launch's least work exceeds the budget. Each part leaves fewer
    live computed nodes, or as many and one fewer padded load, so the parts
    end. *)
-let parted ~holds ?(fixed = stand_ins ()) ~close (p : P.t) ~shape ops final =
+let parted ~gpu ?(fixed = stand_ins ()) ~close (p : P.t) ~shape ops final =
   let cut () =
     let s = { sizes = fixed.sizes; count = fixed.count } in
     let rec go p ops parts =
-      match final ~holds s p ops with
-      | cs -> close s (List.rev_append parts cs)
+      match final ~gpu s p ops with
+      | cs -> close ~gpu s (List.rev_append parts cs)
       | exception Too_wide -> (
-          match part ~holds s p ~shape ops with
+          match part ~gpu s p ~shape ops with
           | None -> raise Declined
           | Some (c, p, ops) -> go p ops (c :: parts))
     in
@@ -2800,14 +2798,14 @@ let parted ~holds ?(fixed = stand_ins ()) ~close (p : P.t) ~shape ops final =
 let empty f = match Plan.unseen f with Ok _ -> Ok None | Error _ as e -> e
 let shape_of (o : Operands.operand) = Iarray.to_array (L.shape o.layout)
 
-let rec map ~holds (p : P.t) (xs : Operands.t) =
+let rec map ~gpu (p : P.t) (xs : Operands.t) =
   let shape = shape_of xs.dsts.(0) in
   if Array.exists (( = ) 0) shape then
-    empty (fun () -> map ~holds p (Operands.ones xs))
+    empty (fun () -> map ~gpu p (Operands.ones xs))
   else
     let outs = Array.map plain xs.dsts in
-    parted ~holds ~close:plan p ~shape (Array.map of_load xs.loads)
-      (fun ~holds s p ops -> map_passes ~holds s p ~shape ops outs)
+    parted ~gpu ~close:plan p ~shape (Array.map of_load xs.loads)
+      (fun ~gpu s p ops -> map_passes ~gpu s p ~shape ops outs)
 
 (* Reductions and scans *)
 
@@ -2932,15 +2930,15 @@ let batched ~time ~total ~steps ~batch ~rn =
    less than a wave, which splitting fills. Also whether a unit's steps took
    several pieces. Raises [Over_budget] where one step of one group exceeds a
    launch. *)
-let stepped ?(word = K.loop_segment) ~holds mode ~total ~steps ~first ~shared
+let stepped ?(word = K.loop_segment) ~gpu mode ~total ~steps ~first ~shared
     ~fields ~table ~h ~cost () =
-  let resident = Plan.resident ~granted:holds (kernel_of mode h) ~shared in
-  let time n r = seconds ~groups:n ~resident (cost r n) in
+  let resident = Plan.resident ~gpu (kernel_of mode h) ~shared in
+  let time n r = seconds ~gpu ~groups:n ~resident (cost r n) in
   let fits n r = time n r <= Plan.allowed () in
   let whole () =
     seti h word (first 0);
     seti h K.loop_runs steps;
-    ( launches ~holds mode ~total ~step:1 ~shared ~fields ~table ~h
+    ( launches ~gpu mode ~total ~step:1 ~shared ~fields ~table ~h
         ~cost:(cost steps)
         ~tickets:(fun _ _ -> 0)
         (),
@@ -2948,13 +2946,13 @@ let stepped ?(word = K.loop_segment) ~holds mode ~total ~steps ~first ~shared
   in
   let all_steps =
     if fits 1 steps then
-      Some (most_groups ~total ~step:1 ~resident (cost steps))
+      Some (most_groups ~gpu ~total ~step:1 ~resident (cost steps))
     else None
   in
   match all_steps with
   | Some n when n >= total -> whole ()
   | _ -> (
-      let batch = most_groups ~total ~step:1 ~resident (cost 1) in
+      let batch = most_groups ~gpu ~total ~step:1 ~resident (cost 1) in
       (* The most steps that fit [batch] groups, by bisection: [lo] fits, [hi]
          does not. *)
       let rec go lo hi =
@@ -2978,7 +2976,7 @@ let stepped ?(word = K.loop_segment) ~holds mode ~total ~steps ~first ~shared
                 let r = Int.min rn (steps - (c * rn)) in
                 seti h word (first (c * rn));
                 seti h K.loop_runs r;
-                launches ~first:at ~holds mode ~total:(at + n) ~most:n ~step:n
+                launches ~first:at ~gpu mode ~total:(at + n) ~most:n ~step:n
                   ~shared ~fields ~table ~h ~cost:(cost r)
                   ~tickets:(fun _ _ -> 0)
                   ()
@@ -2990,7 +2988,7 @@ let stepped ?(word = K.loop_segment) ~holds mode ~total ~steps ~first ~shared
 
 (* loop_merge's launches, a group for each of [outputs], each merging its
    output's [m] states into [put_bytes] of results. *)
-let merge_launches ~holds ~outputs ~m ~put_bytes ~fields ~table h =
+let merge_launches ~gpu ~outputs ~m ~put_bytes ~fields ~table h =
   let cost n =
     {
       Plan.bytes = n * ((m * state_bytes) + put_bytes);
@@ -3000,7 +2998,7 @@ let merge_launches ~holds ~outputs ~m ~put_bytes ~fields ~table h =
       chain = levels_of m * ((2 * Plan.read_links) + fold_links);
     }
   in
-  launches ~holds Merge ~total:outputs ~step:1 ~shared:0 ~fields ~table ~h ~cost
+  launches ~gpu Merge ~total:outputs ~step:1 ~shared:0 ~fields ~table ~h ~cost
     ~tickets:(fun _ _ -> 0)
     ()
 
@@ -3160,8 +3158,8 @@ let put_cost ~fin ~per ~outputs (dsts : operand array) =
    a group fits a launch. *)
 exception Not_once
 
-let reduce_launches ?(once = false) ~holds (p : P.t) w ops dsts ~k ~carrier
-    ~fold ~rows ~terms ~seg ~partials ~centers ~center () =
+let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
+    ~rows ~terms ~seg ~partials ~centers ~center () =
   let ops =
     match center with
     | Some c when fold.centered && not once -> Array.append ops [| c |]
@@ -3190,7 +3188,7 @@ let reduce_launches ?(once = false) ~holds (p : P.t) w ops dsts ~k ~carrier
     let term = Form.of_term t ~term:f.term in
     if fold.centered && not once then
       ins t.body K.loop_load ~d:f.center ~a:(nl - 1) ~b:0 ~c:0;
-    let v = elements ~stores:lean ~wide ~ext:w.ext t ops in
+    let v = elements ~gpu ~stores:lean ~wide ~ext:w.ext t ops in
     (t, f, v, term)
   in
   let t, f, v, term = fitted build ~needed:(fun _ -> false) in
@@ -3341,9 +3339,9 @@ let reduce_launches ?(once = false) ~holds (p : P.t) w ops dsts ~k ~carrier
     }
   in
   let total = ceil_div (outputs * m) per in
-  let resident = Plan.resident ~granted:holds (kernel_of mode h) ~shared in
+  let resident = Plan.resident ~gpu (kernel_of mode h) ~shared in
   let one_fits =
-    seconds ~groups:1 ~resident (group_cost ~rn:runs ~merges:false 1)
+    seconds ~gpu ~groups:1 ~resident (group_cost ~rn:runs ~merges:false 1)
     <= Plan.allowed ()
   in
   let ticketed =
@@ -3351,7 +3349,8 @@ let reduce_launches ?(once = false) ~holds (p : P.t) w ops dsts ~k ~carrier
     && (m = 1
        ||
        match
-         most_groups ~total ~step:m ~resident (group_cost ~rn:runs ~merges:true)
+         most_groups ~gpu ~total ~step:m ~resident
+           (group_cost ~rn:runs ~merges:true)
        with
        | _ -> true
        | exception Over_budget -> false)
@@ -3361,7 +3360,7 @@ let reduce_launches ?(once = false) ~holds (p : P.t) w ops dsts ~k ~carrier
   in
   if once && not (m = 1 && ticketed) then raise Not_once;
   if ticketed then
-    ( launches ~holds mode ~total
+    ( launches ~gpu mode ~total
         ~step:(if m > 1 then m else 1)
         ~shared ~fields ~table ~h
         ~cost:(group_cost ~rn:runs ~merges:(m > 1))
@@ -3373,12 +3372,12 @@ let reduce_launches ?(once = false) ~holds (p : P.t) w ops dsts ~k ~carrier
        output's [m] each. *)
     h.(0) <- h.(0) lor K.loop_apart;
     let parts =
-      launches ~holds mode ~total ~step:1 ~shared ~fields ~table ~h
+      launches ~gpu mode ~total ~step:1 ~shared ~fields ~table ~h
         ~cost:(group_cost ~rn:runs ~merges:false)
         ~tickets:(fun _ _ -> 0)
         ()
     in
-    ( parts @ merge_launches ~holds ~outputs ~m ~put_bytes ~fields ~table h,
+    ( parts @ merge_launches ~gpu ~outputs ~m ~put_bytes ~fields ~table h,
       partials_end )
   end
   else begin
@@ -3388,14 +3387,14 @@ let reduce_launches ?(once = false) ~holds (p : P.t) w ops dsts ~k ~carrier
     h.(0) <- h.(0) lor K.loop_pieces;
     if m > 1 then h.(0) <- h.(0) lor K.loop_apart;
     let parts, _ =
-      stepped ~word:K.loop_from ~holds mode ~total ~steps:runs ~first:Fun.id
+      stepped ~word:K.loop_from ~gpu mode ~total ~steps:runs ~first:Fun.id
         ~shared ~fields ~table ~h
         ~cost:(fun rn -> group_cost ~rn ~merges:false)
         ()
     in
     let held = List.fold_left (fun n l -> Int.max n l.groups) 0 parts in
     ( (if m > 1 then
-         parts @ merge_launches ~holds ~outputs ~m ~put_bytes ~fields ~table h
+         parts @ merge_launches ~gpu ~outputs ~m ~put_bytes ~fields ~table h
        else parts),
       partials_end + (held * threads * state_bytes) )
   end
@@ -3424,7 +3423,7 @@ let once_fold : Nx_kernel.reduction -> fold option = function
    blocks fit a group; else its centers pass, then its second. Its workspace
    holds each output's center, a float32, where a reduction's second pass reads
    it, then the partial states. *)
-let reduce_pass ~holds (p : P.t) ~shape ~axes rs ops outs =
+let reduce_pass ~gpu (p : P.t) ~shape ~axes rs ops outs =
   let rank = Array.length shape in
   let p, ops = compact p ~roots:(List.map snd (Array.to_list rs)) ops in
   let order, kept = order_of rank ~reduced:(Iarray.to_list axes) in
@@ -3451,7 +3450,7 @@ let reduce_pass ~holds (p : P.t) ~shape ~axes rs ops outs =
     | Some fold when few -> (
         let dsts = Array.sub outs firsts.(i) (destinations r) in
         match
-          reduce_launches ~once:true ~holds p w wops dsts ~k
+          reduce_launches ~once:true ~gpu p w wops dsts ~k
             ~carrier:(carrier_of p k r) ~fold ~rows ~terms ~seg:terms
             ~partials:0 ~centers:0 ~center:None ()
         with
@@ -3477,7 +3476,7 @@ let reduce_pass ~holds (p : P.t) ~shape ~axes rs ops outs =
           let fold = List.hd !folds in
           folds := List.tl !folds;
           let ls, e =
-            reduce_launches ~holds p w wops dsts ~k ~carrier ~fold ~rows ~terms
+            reduce_launches ~gpu p w wops dsts ~k ~carrier ~fold ~rows ~terms
               ~seg:terms ~partials ~centers:0 ~center ()
           in
           bytes := Int.max !bytes e;
@@ -3487,16 +3486,16 @@ let reduce_pass ~holds (p : P.t) ~shape ~axes rs ops outs =
   { launches = List.rev !rev; work = !bytes; copies = [] }
 
 (* A reduction's passes: one, else its reductions split in halves. *)
-let rec reduce_passes ~holds p ~shape ~axes rs ops outs =
-  match reduce_pass ~holds p ~shape ~axes rs ops outs with
+let rec reduce_passes ~gpu p ~shape ~axes rs ops outs =
+  match reduce_pass ~gpu p ~shape ~axes rs ops outs with
   | c -> [ c ]
   | exception Too_wide when Array.length rs > 1 ->
       let h = Array.length rs / 2 in
       let first = Array.sub rs 0 h
       and rest = Array.sub rs h (Array.length rs - h) in
       let d = Array.fold_left (fun n (r, _) -> n + destinations r) 0 first in
-      reduce_passes ~holds p ~shape ~axes first ops (Array.sub outs 0 d)
-      @ reduce_passes ~holds p ~shape ~axes rest ops
+      reduce_passes ~gpu p ~shape ~axes first ops (Array.sub outs 0 d)
+      @ reduce_passes ~gpu p ~shape ~axes rest ops
           (Array.sub outs d (Array.length outs - d))
 
 (* One-term reductions and scans
@@ -3628,11 +3627,11 @@ let of_one_term shape axes =
   done;
   !one
 
-let rec reduce ~holds (p : P.t) ~shape ~axes
+let rec reduce ~gpu (p : P.t) ~shape ~axes
     (rs : (Nx_kernel.reduction * int) iarray) (xs : Operands.t) =
   if Iarray.exists (( = ) 0) shape then
     empty (fun () ->
-        reduce ~holds p
+        reduce ~gpu p
           ~shape:(Iarray.map (fun _ -> 1) shape)
           ~axes rs (Operands.ones xs))
   else
@@ -3641,10 +3640,10 @@ let rec reduce ~holds (p : P.t) ~shape ~axes
     if of_one_term shape axes && Array.for_all is_monoid rs then
       let rank = Array.length shape and axes = Iarray.to_array axes in
       let outs = Array.map (seen ~rank ~axes) outs in
-      parted ~holds ~close:plan p ~shape (Array.map of_load xs.loads)
-        (fun ~holds s p ops ->
+      parted ~gpu ~close:plan p ~shape (Array.map of_load xs.loads)
+        (fun ~gpu s p ops ->
           let m, ops = one_term_map p ~rank rs ops outs in
-          map_passes ~holds s m ~shape ops outs)
+          map_passes ~gpu s m ~shape ops outs)
     else
       let shapes = Array.map shape_of xs.dsts in
       let strided =
@@ -3657,8 +3656,8 @@ let rec reduce ~holds (p : P.t) ~shape ~axes
          C-contiguous takes them in a C-contiguous temporary of the stand-ins,
          and a copy pass after the reduction's, a loop of [In], writes the
          temporary into it. *)
-      parted ~holds ~close:plan p ~shape (Array.map of_load xs.loads)
-        (fun ~holds s p ops ->
+      parted ~gpu ~close:plan p ~shape (Array.map of_load xs.loads)
+        (fun ~gpu s p ops ->
           let into = Array.copy outs in
           let copies =
             List.concat_map
@@ -3667,10 +3666,10 @@ let rec reduce ~holds (p : P.t) ~shape ~axes
                 let t = fresh s [ (o.dtype, shape) ] in
                 into.(j) <- t.(0);
                 let copy = P.v ~ins:[| o.dtype |] [| P.In 0 |] ~outs:[| 0 |] in
-                halves ~holds copy ~shape t [| o |] [ 0 ])
+                halves ~gpu copy ~shape t [| o |] [ 0 ])
               strided
           in
-          reduce_passes ~holds p ~shape ~axes rs ops into @ copies)
+          reduce_passes ~gpu p ~shape ~axes rs ops into @ copies)
 
 (* Scans *)
 
@@ -3724,8 +3723,8 @@ type scan_kernel = {
   epi_chain : int;
 }
 
-let scan_kernel (p : P.t) w ops outs ~k ~carrier ~mode ~rk ~units ~terms ~chunks
-    ~carry ~s ~scratch ~(r : Nx_kernel.reduction) =
+let scan_kernel ~gpu (p : P.t) w ops outs ~k ~carrier ~mode ~rk ~units ~terms
+    ~chunks ~carry ~s ~scratch ~(r : Nx_kernel.reduction) =
   let network = mode = Network in
   let len = if network then terms else Int.min terms K.loop_chunk in
   let wide = wide (units * len) (Array.append ops outs) in
@@ -3753,7 +3752,7 @@ let scan_kernel (p : P.t) w ops outs ~k ~carrier ~mode ~rk ~units ~terms ~chunks
     | Monoid _ | Logsumexp -> ());
     ( t,
       f,
-      elements ~extra:scratch ~stores:true ~wide ~ext:w.ext t
+      elements ~gpu ~extra:scratch ~stores:true ~wide ~ext:w.ext t
         (Array.append ops outs) )
   in
   let t, f, v = fitted build ~needed:(fun _ -> false) in
@@ -3809,11 +3808,11 @@ let spread ~base ~len links =
    {!spread} threads each from [base]: the body's terms, then the epilogue's
    stores of the results into [outs]. Also whether a chunk's runs took several
    pieces. *)
-let scan_launches ~holds (p : P.t) w ops outs ~k ~carrier ~rk ~units ~terms
+let scan_launches ~gpu (p : P.t) w ops outs ~k ~carrier ~rk ~units ~terms
     ~chunks ~carry ~base ~(r : Nx_kernel.reduction) =
   let sk =
-    scan_kernel p w ops outs ~k ~carrier ~mode:Scan ~rk ~units ~terms ~chunks
-      ~carry ~s:base ~scratch:0 ~r
+    scan_kernel ~gpu p w ops outs ~k ~carrier ~mode:Scan ~rk ~units ~terms
+      ~chunks ~carry ~s:base ~scratch:0 ~r
   in
   let v = sk.v and len = Int.min terms K.loop_chunk in
   (* A chunk's first thread folds its chunk's terms in order: a run of [s]
@@ -3830,17 +3829,17 @@ let scan_launches ~holds (p : P.t) w ops outs ~k ~carrier ~rk ~units ~terms
       chain = rn * run_chain s;
     }
   in
-  let resident =
-    Plan.resident ~granted:holds (kernel_of Scan sk.h) ~shared:sk.shared
+  let resident = Plan.resident ~gpu (kernel_of Scan sk.h) ~shared:sk.shared in
+  let fits s =
+    seconds ~gpu ~groups:1 ~resident (cost_of s 1 1) <= Plan.allowed ()
   in
-  let fits s = seconds ~groups:1 ~resident (cost_of s 1 1) <= Plan.allowed () in
   (* The spread, down to [base] where one run of it would take past a launch. *)
   let rec narrow s = if s <= base || fits s then s else narrow (s / 2) in
   let s = narrow (spread ~base ~len (sk.tape_chain / v)) in
   seti sk.h K.loop_group s;
   let runs = ceil_div len (s * v) in
   seti sk.h K.loop_runs runs;
-  stepped ~holds Scan
+  stepped ~gpu Scan
     ~total:(ceil_div units (threads / s))
     ~steps:runs
     ~first:(fun r -> r * s * v)
@@ -3851,8 +3850,8 @@ let scan_launches ~holds (p : P.t) w ops outs ~k ~carrier ~rk ~units ~terms
    start from, a thread a slice, its chunks in pieces where they take longer
    than a launch, its state between them in the workspace from byte
    [running]. *)
-let carries_launches ~holds w ops outs ~carrier ~rk ~slices ~terms ~chunks
-    ~carry ~running =
+let carries_launches ~gpu w ops outs ~carrier ~rk ~slices ~terms ~chunks ~carry
+    ~running =
   let nl = Array.length ops in
   let fields = fields ~shared:true ops outs in
   let nf = Array.length fields in
@@ -3880,14 +3879,14 @@ let carries_launches ~holds w ops outs ~carrier ~rk ~slices ~terms ~chunks
       chain = (cn + 1) * ((2 * Plan.read_links) + fold_links);
     }
   in
-  stepped ~holds Carries ~total:(ceil_div slices threads) ~steps:chunks
+  stepped ~gpu Carries ~total:(ceil_div slices threads) ~steps:chunks
     ~first:Fun.id ~shared:0 ~fields ~table ~h ~cost ()
 
 (* The launches that turn each slice's block totals into the network's results
    at its blocks' ends, a thread a slice, its blocks in pieces where they take
    longer than a launch; the totals at byte 0 of the workspace, the stream's
    levels from byte [levels]. *)
-let chain_launches ~holds w ops outs ~(r : Nx_kernel.reduction) ~slices ~terms
+let chain_launches ~gpu w ops outs ~(r : Nx_kernel.reduction) ~slices ~terms
     ~blocks ~levels =
   let nl = Array.length ops in
   let fields = fields ~shared:true ops outs in
@@ -3918,14 +3917,14 @@ let chain_launches ~holds w ops outs ~(r : Nx_kernel.reduction) ~slices ~terms
         Plan.read_links + (cn * ((2 * (fold_links + 8)) + (2 * Plan.read_links)));
     }
   in
-  stepped ~holds Carries ~total:(ceil_div slices threads) ~steps:blocks
+  stepped ~gpu Carries ~total:(ceil_div slices threads) ~steps:blocks
     ~first:Fun.id ~shared:0 ~fields ~table ~h ~cost ()
 
 (* The launches of Moments' centers: a map of [p]'s output [k] at each slice's
    term 0, cast to float32, over [loads] on a loop of [shape] with [axis] cut to
    its first index, into a word a slice from byte [at] of its pass's workspace,
    C-contiguous, the network's order of its slices. *)
-let centers_launches ~holds (p : P.t) ~k ~shape ~axis loads ~at =
+let centers_launches ~gpu (p : P.t) ~k ~shape ~axis loads ~at =
   let f32 = D.Any D.Float32 and n = Iarray.length p.nodes in
   let cast = P.Op1 (Cast, f32, Iarray.get p.outs k) in
   let p = P.v ~ins:p.ins (Iarray.append p.nodes [| cast |]) ~outs:[| n |] in
@@ -3936,7 +3935,7 @@ let centers_launches ~holds (p : P.t) ~k ~shape ~axis loads ~at =
   let dst =
     { c with offset = c.offset + word; lo = c.lo + word; hi = c.hi + word }
   in
-  map_launches ~holds p ~shape:heads loads [| dst |]
+  map_launches ~gpu p ~shape:heads loads [| dst |]
 
 (* A Logsumexp's or Moments' scan's launches over [slices] slices of [terms],
    [side] side by side a group. A slice is cut into blocks of [g] tiles, the
@@ -3945,8 +3944,8 @@ let centers_launches ~holds (p : P.t) ~k ~shape ~axis loads ~at =
    several takes an up pass, the blocks' chain, then a down pass, each block in
    parallel but the chain. Moments' centers come first, a map over [loads] on a
    loop of [shape]. *)
-let network_launches ~holds (p : P.t) w ops outs ~k ~carrier ~slices ~terms
-    ~side ~shape ~axis ~loads ~(r : Nx_kernel.reduction) =
+let network_launches ~gpu (p : P.t) w ops outs ~k ~carrier ~slices ~terms ~side
+    ~shape ~axis ~loads ~(r : Nx_kernel.reduction) =
   let s = threads / side in
   (* The threadgroup memory past the planes, for a block's tiles at one element
      a thread, the most. *)
@@ -3955,8 +3954,9 @@ let network_launches ~holds (p : P.t) w ops outs ~k ~carrier ~slices ~terms
     align16 (side * network_scratch (network_levels tiles))
   in
   let sk =
-    scan_kernel p w ops outs ~k ~carrier ~mode:Network ~rk:(reduction_code r)
-      ~units:slices ~terms ~chunks:1 ~carry:(-1) ~s ~scratch ~r
+    scan_kernel ~gpu p w ops outs ~k ~carrier ~mode:Network
+      ~rk:(reduction_code r) ~units:slices ~terms ~chunks:1 ~carry:(-1) ~s
+      ~scratch ~r
   in
   let v = sk.v and tile = s * sk.v in
   let tiles = ceil_div terms tile in
@@ -3983,10 +3983,10 @@ let network_launches ~holds (p : P.t) w ops outs ~k ~carrier ~slices ~terms
     }
   in
   let resident =
-    Plan.resident ~granted:holds (kernel_of Network sk.h) ~shared:sk.shared
+    Plan.resident ~gpu (kernel_of Network sk.h) ~shared:sk.shared
   in
   let fits g =
-    seconds ~groups:1 ~resident (cost ~ops:down_ops ~chain:down_chain g 1)
+    seconds ~gpu ~groups:1 ~resident (cost ~ops:down_ops ~chain:down_chain g 1)
     <= Plan.allowed ()
   in
   let rec pick g = if g = 1 || fits g then g else pick (g / 2) in
@@ -4006,14 +4006,14 @@ let network_launches ~holds (p : P.t) w ops outs ~k ~carrier ~slices ~terms
   seti h K.loop_runs runs;
   seti h K.loop_centers chained;
   let pass h ~total ~cost =
-    launches ~holds Network ~total ~step:1 ~shared:sk.shared ~fields:sk.fields
+    launches ~gpu Network ~total ~step:1 ~shared:sk.shared ~fields:sk.fields
       ~table:sk.table ~h ~cost
       ~tickets:(fun _ _ -> 0)
       ()
   in
   let groups = ceil_div slices side * blocks in
   let heads =
-    if moments then centers_launches ~holds p ~k ~shape ~axis loads ~at:chained
+    if moments then centers_launches ~gpu p ~k ~shape ~axis loads ~at:chained
     else []
   in
   let down =
@@ -4028,7 +4028,7 @@ let network_launches ~holds (p : P.t) w ops outs ~k ~carrier ~slices ~terms
       pass up ~total:groups ~cost:(cost ~ops:up_ops ~chain:up_chain runs)
     in
     let chain, _ =
-      chain_launches ~holds w ops outs ~r ~slices ~terms ~blocks ~levels:totals
+      chain_launches ~gpu w ops outs ~r ~slices ~terms ~blocks ~levels:totals
     in
     { launches = heads @ ups @ chain @ down; work; copies = [] }
   end
@@ -4038,8 +4038,8 @@ let network_launches ~holds (p : P.t) w ops outs ~k ~carrier ~slices ~terms
    each chunk into the workspace, its total, then folds a slice's totals in
    order from its carry into the states its chunks start from. A network's group
    scans a block of each of its slices' tiles in order in threadgroup memory. *)
-let scan_pass ?carry ~holds (p : P.t) ~shape ~axis
-    ((r : Nx_kernel.reduction), k) ops outs =
+let scan_pass ?carry ~gpu (p : P.t) ~shape ~axis ((r : Nx_kernel.reduction), k)
+    ops outs =
   let p, ops = compact p ~roots:[ k ] ops in
   let order, kept = order_of (Array.length shape) ~reduced:[ axis ] in
   let ops =
@@ -4064,7 +4064,7 @@ let scan_pass ?carry ~holds (p : P.t) ~shape ~axis
         | Pad _ -> false
       in
       let side = network_side ~stepping ~terms slices in
-      network_launches ~holds p w wops wouts ~k ~carrier ~slices ~terms ~side
+      network_launches ~gpu p w wops wouts ~k ~carrier ~slices ~terms ~side
         ~shape ~axis ~loads:ops ~r
   | Monoid _ | Arg _ ->
       let chunks = ceil_div terms K.loop_chunk in
@@ -4076,14 +4076,14 @@ let scan_pass ?carry ~holds (p : P.t) ~shape ~axis
         if chunks = 1 then ([], 0)
         else
           let ls, e =
-            reduce_launches ~holds p w wops wouts ~k ~carrier
+            reduce_launches ~gpu p w wops wouts ~k ~carrier
               ~fold:{ rk; fin = K.loop_put_total; centered = false }
               ~rows:slices ~terms ~seg:K.loop_chunk ~partials:(align16 totals)
               ~centers:0 ~center:None ()
           in
           let running = align16 totals in
           let cs, _ =
-            carries_launches ~holds w wops wouts ~carrier ~rk ~slices ~terms
+            carries_launches ~gpu w wops wouts ~carrier ~rk ~slices ~terms
               ~chunks ~carry ~running
           in
           (ls @ cs, Int.max e (running + (slices * state_bytes)))
@@ -4099,18 +4099,18 @@ let scan_pass ?carry ~holds (p : P.t) ~shape ~axis
       (* A chunk whose runs take several launches leaves its state in its
          total's place between them. *)
       let last, split =
-        scan_launches ~holds p w wops wouts ~k ~carrier ~rk ~units ~terms
-          ~chunks ~carry ~base ~r
+        scan_launches ~gpu p w wops wouts ~k ~carrier ~rk ~units ~terms ~chunks
+          ~carry ~base ~r
       in
       let work = if split then Int.max work totals else work in
       { launches = first @ last; work; copies = [] }
 
 (* A carry's stride along [axis] is 0, so that every index of a slice reads
    it. *)
-let rec scan ~holds (p : P.t) ~axis rk (xs : Operands.t) =
+let rec scan ~gpu (p : P.t) ~axis rk (xs : Operands.t) =
   let shape = shape_of xs.dsts.(0) in
   if Array.exists (( = ) 0) shape then
-    empty (fun () -> scan ~holds p ~axis rk (Operands.ones xs))
+    empty (fun () -> scan ~gpu p ~axis rk (Operands.ones xs))
   else
     let carry =
       Option.map
@@ -4127,14 +4127,14 @@ let rec scan ~holds (p : P.t) ~axis rk (xs : Operands.t) =
     let outs = Array.map plain xs.dsts in
     if shape.(axis) = 1 && is_monoid rk then
       let rank = Array.length shape in
-      parted ~holds ~close:plan p ~shape (Array.map of_load xs.loads)
-        (fun ~holds s p ops ->
+      parted ~gpu ~close:plan p ~shape (Array.map of_load xs.loads)
+        (fun ~gpu s p ops ->
           let m, ops = one_term_map p ~rank ?carry [| rk |] ops outs in
-          map_passes ~holds s m ~shape ops outs)
+          map_passes ~gpu s m ~shape ops outs)
     else
-      parted ~holds ~close:plan p ~shape (Array.map of_load xs.loads)
-        (fun ~holds _ p ops ->
-          [ scan_pass ?carry ~holds p ~shape ~axis rk ops outs ])
+      parted ~gpu ~close:plan p ~shape (Array.map of_load xs.loads)
+        (fun ~gpu _ p ops ->
+          [ scan_pass ?carry ~gpu p ~shape ~axis rk ops outs ])
 
 (* Temporaries of nodes
 
@@ -4153,7 +4153,7 @@ type temps = {
   roots : (int * int array) array;
 }
 
-let temps ~holds (p : P.t) ~shape ~score loads roots =
+let temps ~gpu (p : P.t) ~shape ~score loads roots =
   if Array.exists (fun e -> e <= 0) shape then
     invalid_arg "Loop.temps: a loop of no element";
   let fixed = stand_ins () in
@@ -4185,7 +4185,7 @@ let temps ~holds (p : P.t) ~shape ~score loads roots =
     | Strided s -> (o.offset * bits o.dtype / 8, s)
     | Pad _ -> invalid_arg "Loop.temps: a padded temporary"
   in
-  let close s passes =
+  let close ~gpu:_ s passes =
     {
       passes;
       sizes = sizes s;
@@ -4195,8 +4195,8 @@ let temps ~holds (p : P.t) ~shape ~score loads roots =
       roots = Array.map root outs;
     }
   in
-  parted ~holds ~fixed ~close q ~shape ops (fun ~holds s q ops ->
-      map_passes ~holds s q ~shape ops outs)
+  parted ~gpu ~fixed ~close q ~shape ops (fun ~gpu s q ops ->
+      map_passes ~gpu s q ~shape ops outs)
 
 let score_at b t =
   if t.score_buffer < 0 then invalid_arg "Loop.score_at: maps of no score";

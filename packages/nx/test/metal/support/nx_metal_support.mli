@@ -13,6 +13,11 @@ val device : unit -> Rig.t
     Metal GPU 0, on which nx.metal computes. It skips the test where there is
     none. *)
 
+val declared : Nx_metal.Plan.gpu
+(** [declared] is a GPU of {!Nx_metal.Plan.fewest_cores} cores on which a group
+    of each kernel has its declared threads ({!Nx_metal.Kernels.threads}): the
+    GPU of tests that plan without a device. *)
+
 (** {1:launches Launches} *)
 
 (** The type for a harness kernel's parameters, laid out in order as 8-byte
@@ -48,9 +53,9 @@ val at_budgets : (unit -> string array array) -> unit
 (** [at_budgets f] checks that [f], a call answering its destinations' elements
     ({!Nx_kernels_support.elements}), runs under {!parted} at each budget its
     launches' groups fit, no launch refused, with the elements of [f] unbounded.
-    The budgets are a group's time, that of a launch of [cores - 1], [cores] and
-    [cores + 1] groups ({!Nx_metal.Plan.cores}), and the longest of [f]'s
-    launches. A group's cost is its launch's over its groups, the last counted
-    whole, with the launch's [lone] and at most one of its [lones], as a launch
-    costs its groups' count times a group's. It covers a call cut into more
-    launches than unbounded, within a property. *)
+    The budgets, at {!Nx_metal.gpu}[ (device ())], are a group's time, that of a
+    launch of [cores - 1], [cores] and [cores + 1] groups of its cores, and the
+    longest of [f]'s launches. A group's cost is its launch's over its groups,
+    the last counted whole, with the launch's [lone] and at most one of its
+    [lones], as a launch costs its groups' count times a group's. It covers a
+    call cut into more launches than unbounded, within a property. *)

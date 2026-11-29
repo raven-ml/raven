@@ -182,9 +182,9 @@ let cost ?(extra = 0) ~work ~per ~n ~groups ~width ~unit (e, s) =
    group, that a launch copies within {!Plan.allowed}, by [cost] and
    {!Plan.seconds}. A launch of one group that does not fit is {!Plan.launch}'s
    to refuse. *)
-let most ?extra ~work ~per ~width ~unit ~n inner =
+let most ~gpu ?extra ~work ~per ~width ~unit ~n inner =
   let fits groups =
-    Plan.seconds ~threads:per ~groups:(groups, 1, 1)
+    Plan.seconds ~gpu ~threads:per ~groups:(groups, 1, 1)
       (cost ?extra ~work ~per ~n ~groups ~width ~unit inner)
     <= Plan.allowed ()
   in
@@ -197,6 +197,7 @@ let most ?extra ~work ~per ~width ~unit ~n inner =
    many a launch as keep it within the time budget, weighed as the elements of a
    copy of one axis; their estimated seconds are the result. *)
 let launch_run b ~n ~dst src =
+  let gpu = Plan.gpu_of b in
   let per = Kernels.threads Kernels.Copy_run in
   let width = Kernels.copy_run_bytes in
   let bytes = n * src.width in
@@ -204,7 +205,7 @@ let launch_run b ~n ~dst src =
   let shift = (place src - head + width) mod width in
   let pieces = if bytes = 0 then 0 else (head + bytes + width - 1) / width in
   let work = element_ops in
-  let piece = most ~work ~per ~width ~unit:width ~n:pieces (pieces, 1) in
+  let piece = most ~gpu ~work ~per ~width ~unit:width ~n:pieces (pieces, 1) in
   let first = ref 0 and seconds = ref 0. in
   while !first < pieces do
     let m = Int.min piece (pieces - !first) in
@@ -220,7 +221,8 @@ let launch_run b ~n ~dst src =
     let cost =
       cost ~work ~per ~n:pieces ~groups ~width ~unit:width (pieces, 1)
     in
-    seconds := !seconds +. Plan.seconds ~threads:per ~groups:(groups, 1, 1) cost;
+    seconds :=
+      !seconds +. Plan.seconds ~gpu ~threads:per ~groups:(groups, 1, 1) cost;
     Plan.launch b Kernels.Copy_run ~groups:(groups, 1, 1) ~cost w
       [|
         { Plan.word = Kernels.copy_run_dst; slot = dst.slot; write = true };
@@ -235,6 +237,7 @@ let launch_run b ~n ~dst src =
    within the time budget. Their axes are [src]'s coalesced, the runs along
    which a copy steps by one stride; their estimated seconds are the result. *)
 let launch_elements b ~n ~dst src =
+  let gpu = Plan.gpu_of b in
   let per = Kernels.threads Kernels.Copy in
   let unit = Int.min src.align dst.align in
   let ls = L.coalesce [| L.contiguous (L.shape src.layout); src.layout |] in
@@ -243,7 +246,7 @@ let launch_elements b ~n ~dst src =
   let inner = (L.dim l (rank - 1), L.stride l (rank - 1)) in
   let tail = tail b l in
   let work = work ~ops:element_ops ~n ~rank in
-  let piece = most ~work ~per ~width:src.width ~unit ~n inner in
+  let piece = most ~gpu ~work ~per ~width:src.width ~unit ~n inner in
   let first = ref 0 and seconds = ref 0. in
   while !first < n do
     let m = Int.min piece (n - !first) in
@@ -259,7 +262,8 @@ let launch_elements b ~n ~dst src =
     if rank <= Kernels.copy_holds then axes w ~at:Kernels.copy_held l;
     let groups = (m + per - 1) / per in
     let cost = cost ~work ~per ~n ~groups ~width:src.width ~unit inner in
-    seconds := !seconds +. Plan.seconds ~threads:per ~groups:(groups, 1, 1) cost;
+    seconds :=
+      !seconds +. Plan.seconds ~gpu ~threads:per ~groups:(groups, 1, 1) cost;
     Plan.launch b kernel ~groups:(groups, 1, 1) ~cost w
       (Array.append
          [|
@@ -395,6 +399,7 @@ let step_kernel = function
    where the bytes' indices and the extents fit 32 bits, and copy_rows_wide past
    them; their estimated seconds are the result. *)
 let launch_rows b ~n ~dst src (rows, l) =
+  let gpu = Plan.gpu_of b in
   let per = Kernels.threads Kernels.Copy_rows in
   let width = Kernels.copy_run_bytes in
   let bytes = n * src.width in
@@ -428,7 +433,7 @@ let launch_rows b ~n ~dst src (rows, l) =
       ((serial * serial_ops) + pieces - 1) / pieces
   in
   let inner = (Int.max 1 (row / width), if rows = Consecutive then 1 else 2) in
-  let piece = most ~extra ~work ~per ~width ~unit:width ~n:pieces inner in
+  let piece = most ~gpu ~extra ~work ~per ~width ~unit:width ~n:pieces inner in
   (* copy_rows compares coordinates with extents in 32 bits, so an extent past
      them, the row's in bytes included, takes copy_rows_wide in every launch. *)
   let narrow = Atomic.get narrow_most in
@@ -461,7 +466,8 @@ let launch_rows b ~n ~dst src (rows, l) =
     let cost =
       cost ~extra ~work ~per ~n:pieces ~groups ~width ~unit:width inner
     in
-    seconds := !seconds +. Plan.seconds ~threads:per ~groups:(groups, 1, 1) cost;
+    seconds :=
+      !seconds +. Plan.seconds ~gpu ~threads:per ~groups:(groups, 1, 1) cost;
     Plan.launch b kernel ~groups:(groups, 1, 1) ~cost w
       (Array.append
          [|
@@ -506,6 +512,7 @@ let twin (D.Any d as dt) =
   | _ -> dt
 
 let widen b ~dst ~slot (A.Any x as ax) l =
+  let gpu = Plan.gpu_of b in
   let per = Kernels.threads Kernels.Widen in
   let bits = D.bits (A.dtype x) in
   let at, _, phase = place ax in
@@ -518,7 +525,7 @@ let widen b ~dst ~slot (A.Any x as ax) l =
   let inner = (L.dim l (rank - 1), L.stride l (rank - 1)) in
   let tail = tail b l in
   let work = work ~ops:widen_ops ~n ~rank in
-  let piece = most ~work ~per ~width:1 ~unit:1 ~n inner in
+  let piece = most ~gpu ~work ~per ~width:1 ~unit:1 ~n inner in
   let (D.Any to_) = twin (D.Any (A.dtype x)) in
   let codes = D.code (A.dtype x) + (256 * D.code to_) in
   let first = ref 0 in
@@ -600,7 +607,7 @@ let stage b ~n src =
     dst
   end
 
-let map p (xs : Operands.t) =
+let map ~gpu p (xs : Operands.t) =
   match sources p xs with
   | None -> Error A.Declined
   | Some _ when not (contiguous xs) -> Error A.Declined
@@ -608,7 +615,7 @@ let map p (xs : Operands.t) =
       let n = L.numel xs.dsts.(0).layout in
       if n = 0 then Ok None
       else begin
-        let b = Plan.make () in
+        let b = Plan.make ~gpu in
         let srcs =
           List.mapi
             (fun k j ->

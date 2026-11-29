@@ -83,9 +83,9 @@ let pick f (f32, c64) = if f.cx then c64 else f32
 
 (* Calls *)
 
-(* A call under construction: its builder, format, limits, and the threads Metal
-   lets a group of each kernel have. *)
-type call = { b : Plan.builder; f : fmt; lim : limits; holds : K.t -> int }
+(* A call under construction: its builder, format, limits, and the GPU it is
+   for. *)
+type call = { b : Plan.builder; f : fmt; lim : limits; gpu : Plan.gpu }
 
 (* Raised while planning a call one of whose units alone passes the budget, or
    one of whose kernels Metal grants fewer threads than its group: the call
@@ -141,15 +141,15 @@ let busy ~threads ~bytes ~chain g =
 (* The groups of [k] a core holds of [shared] bytes. A kernel Metal grants fewer
    threads than its group declines the call. *)
 let resident c k shared =
-  if c.holds k < K.threads k then raise Decline;
-  Plan.resident ~granted:c.holds k ~shared
+  if Plan.granted c.gpu k < K.threads k then raise Decline;
+  Plan.resident ~gpu:c.gpu k ~shared
 
 (* The most of [n] that [fits], or the call declines. *)
 let most ~fits n =
   match Plan.most ~fits n with Some m -> m | None -> raise Decline
 
 let fits c k ~shared ~groups cost =
-  Plan.seconds ~threads:(K.threads k) ~groups:(groups, 1, 1)
+  Plan.seconds ~gpu:c.gpu ~threads:(K.threads k) ~groups:(groups, 1, 1)
     ~resident:(resident c k shared) cost
   <= Plan.allowed ()
 
@@ -203,7 +203,9 @@ let elementwise c k l ~first ~last ~count ~bytes ~links =
    finish every unit whatever its values. [cost g chain] counts [g] groups whose
    threads run [chain] links. *)
 let resumed c k l ~first ~last ~count ~per ~shared ~q ?start ~step ~total cost =
-  let wave = Int.min (cdiv count per) (resident c k shared * Plan.cores) in
+  let wave =
+    Int.min (cdiv count per) (resident c k shared * Plan.cores c.gpu)
+  in
   let fits r = fits c k ~shared ~groups:wave (cost wave (r * step)) in
   let r = Int.min (most ~fits total) c.lim.steps in
   for round = 1 to cdiv total r do
@@ -754,7 +756,8 @@ let divide c ~dw ~dp ~dsrc ~esrc ~dstride ~nb ~n =
          groups
      in
      let fits (x, y, z) =
-       Plan.seconds ~threads ~groups:(x, y, z) ~resident (cost (x * y * z))
+       Plan.seconds ~gpu:c.gpu ~threads ~groups:(x, y, z) ~resident
+         (cost (x * y * z))
        <= Plan.allowed ()
      in
      let launch ~tx ~ty ~z (x, y, g) =
@@ -1323,7 +1326,7 @@ let sweep_links c ~n ~vectors =
    i's: consecutive ranges, each as long as one wave of groups fits the
    budget. *)
 let column_ranges c k ~shared ~nb ~lo ~hi links =
-  let wave = Int.min nb (resident c k shared * Plan.cores) in
+  let wave = Int.min nb (resident c k shared * Plan.cores c.gpu) in
   let fits chain =
     fits c k ~shared ~groups:wave
       (busy ~threads:(K.threads k) ~bytes:0 ~chain wave)
@@ -1366,7 +1369,7 @@ let eig_values c ~a ~w ~nb ~n =
      (column_ranges c k ~shared ~nb ~lo:0 ~hi:(n - 1) (hess_links c ~n)));
   (let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
    let sweep = sweep_links c ~n ~vectors:false in
-   let wave = Int.min nb (resident c k 0 * Plan.cores) in
+   let wave = Int.min nb (resident c k 0 * Plan.cores c.gpu) in
    let bytes = 4 * nn * f.t in
    (* The estimate the launch's steps make of one wave, so that a slice that
       fits here fits there. *)
@@ -1439,30 +1442,30 @@ let source c (x : O.operand) ~nb ~rows ~cols =
 
 (* Plans [body c] of the operand [x]'s format, or declines a format the family
    has no arithmetic for, or a call one of whose units passes the budget. *)
-let routine ~holds (x : O.operand) body =
+let routine ~gpu (x : O.operand) body =
   match fmt_of x with
   | None -> Error A.Declined
   | Some f -> (
-      let c = { b = Plan.make (); f; lim = Atomic.get limits; holds } in
+      let c = { b = Plan.make ~gpu; f; lim = Atomic.get limits; gpu } in
       match body c with
       | () -> Ok (Plan.finish_some ~most:8 c.b)
       | exception (Decline | Contract.Decline) -> Error A.Declined)
 
 (* Each routine's operands: its destinations, then its load. *)
 
-let eigh ~holds (xs : O.t) =
+let eigh ~gpu (xs : O.t) =
   let x = xs.loads.(0) and w = xs.dsts.(0) in
   let v = if Array.length xs.dsts > 1 then Some xs.dsts.(1) else None in
   let nb = batch_of x and n, _ = dims x in
   if nb = 0 || n = 0 then Ok None
   else
-    routine ~holds x @@ fun c ->
+    routine ~gpu x @@ fun c ->
     let a = source c x ~nb ~rows:n ~cols:n in
     let w = of_array c w and v = Option.map (of_array c) v in
     if n <= K.sp_jacobi then eigh_jacobi c ~a ~w ~v ~nb ~n
     else eigh_large c ~a ~w ~v ~nb ~n
 
-let svd_of_facts ~holds ~s ?vectors x =
+let svd_of_facts ~gpu ~s ?vectors x =
   let nb = batch_of x and m, n = dims x in
   let k = Int.min m n in
   if nb = 0 then Ok None
@@ -1475,7 +1478,7 @@ let svd_of_facts ~holds ~s ?vectors x =
     (* Where k = 0, s holds nothing and the factors are identities: the call
        names neither a nor s, so that its submission binds only what its
        launches use. *)
-    routine ~holds x @@ fun c ->
+    routine ~gpu x @@ fun c ->
     if k = 0 then
       Option.iter
         (fun (u, vh) ->
@@ -1495,17 +1498,17 @@ let svd_of_facts ~holds ~s ?vectors x =
         ~a:(source c x ~nb ~rows:m ~cols:n)
         ~s:(of_array c s) ~nb ~m ~n
 
-let svd ~holds (xs : O.t) =
+let svd ~gpu (xs : O.t) =
   let vectors =
     if Array.length xs.dsts > 1 then Some (xs.dsts.(1), xs.dsts.(2)) else None
   in
-  svd_of_facts ~holds ~s:xs.dsts.(0) ?vectors xs.loads.(0)
+  svd_of_facts ~gpu ~s:xs.dsts.(0) ?vectors xs.loads.(0)
 
-let eig ~holds (xs : O.t) =
+let eig ~gpu (xs : O.t) =
   let x = xs.loads.(0) and w = xs.dsts.(0) in
   let nb = batch_of x and n, _ = dims x in
   if nb = 0 || n = 0 then Ok None
   else if Array.length xs.dsts > 1 then Error A.Declined
   else
-    routine ~holds x @@ fun c ->
+    routine ~gpu x @@ fun c ->
     eig_values c ~a:(source c x ~nb ~rows:n ~cols:n) ~w:(of_array c w) ~nb ~n

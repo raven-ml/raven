@@ -733,7 +733,7 @@ let c2r name ?(axes = [| 0 |]) ~n x =
 
 let plan c =
   let f = match c.kind with `C2c -> F.c2c | `R2c -> F.r2c | `C2r -> F.c2r in
-  match f ~bases:(0, 0) ~axes:c.axes c.x ~dst:c.dst with
+  match f ~gpu:S.declared ~bases:(0, 0) ~axes:c.axes c.x ~dst:c.dst with
   | Some call -> call
   | None -> failwith (c.name ^ ": declined")
 
@@ -927,7 +927,7 @@ let execute ?(fill = ignore) c (call : F.call) ~inverse ~wide
     in
     find 0 (written @ read_only)
   in
-  let b = P.make () in
+  let b = P.make ~gpu:S.declared in
   let place (s : F.buffer) =
     let at = match s with Workspace at -> at | Operand | Dst -> 0 in
     (P.slot b (number (key s)), at)
@@ -1652,7 +1652,7 @@ let test_unrun_step () =
       (Array.to_list (plan c).launches)
   in
   let emit (l : F.launch) =
-    F.emit (P.make ()) ~inverse:false ~place:(fun _ -> (0, 0)) l
+    F.emit (P.make ~gpu:S.declared) ~inverse:false ~place:(fun _ -> (0, 0)) l
   in
   let bluestein =
     steps (c2c "c2c of 2049" ~axes:[| 1 |] (packed [| 1; 2049 |]))
@@ -1794,7 +1794,7 @@ let run_call c (call : F.call) ~inverse operand =
       device_of d (Bytes.make (Int.max 16 call.workspace) '\000');
     |]
   in
-  let b = P.make () in
+  let b = P.make ~gpu:S.declared in
   (* A buffer's slot is its operand's number in the call below. *)
   let place (s : F.buffer) =
     let at = match s with Workspace at -> at | Operand | Dst -> 0 in
@@ -1998,7 +1998,9 @@ let wcase_shapes c =
 let wcase_plan c =
   let x, y = wcase_shapes c in
   let f = match c.kind with `C2c -> F.c2c | `R2c -> F.r2c | `C2r -> F.c2r in
-  Option.get (f ~bases:(0, 0) ~axes:[| c.axis |] (packed x) ~dst:(packed y))
+  Option.get
+    (f ~gpu:S.declared ~bases:(0, 0) ~axes:[| c.axis |] (packed x)
+       ~dst:(packed y))
 
 (* [c]'s call on the GPU from [x], the operand's bytes: its result's bytes. *)
 let wcase_run d c x =
@@ -2853,7 +2855,9 @@ let law_layout ?(parted = false) c =
   in
   let x = v ~offset:first strides c.shape in
   let call =
-    F.c2c ~bases:(c.at mod P.line, 0) ~axes:[| c.axis |] x ~dst:(packed c.shape)
+    F.c2c ~gpu:S.declared
+      ~bases:(c.at mod P.line, 0)
+      ~axes:[| c.axis |] x ~dst:(packed c.shape)
   in
   let launches = match call with Some c -> c.launches | None -> [||] in
   let tailed (s : F.side) = Array.length s.dims > held in

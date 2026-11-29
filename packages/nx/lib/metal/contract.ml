@@ -37,7 +37,9 @@ let shared ~nk s t =
 
 let threads = Kernels.contract_threads
 
-(* The cores of the M1 Max, the GPU whose waves G counts. *)
+(* The cores of the M1 Max, the GPU whose waves G counts. G fixes the ranges,
+   and so the bits, of every device's calls, which a call's extents and dtypes
+   alone set. *)
 let wave_cores = 32
 let spread s t = wave_cores * Plan.holds ~threads (shared ~nk:false s t)
 
@@ -157,10 +159,10 @@ let weights ~cores e p l =
     chain = c;
   }
 
-let seconds e p l =
+let seconds ~gpu e p l =
   let groups = (l.tiles, 1, p.ranges) in
-  let w = weights ~cores:Plan.cores e p l in
-  Plan.seconds ~threads ~groups ~resident:p.resident w
+  let w = weights ~cores:(Plan.cores gpu) e p l in
+  Plan.seconds ~gpu ~threads ~groups ~resident:p.resident w
 
 let estimate e p ~bandwidth ?share ~cores ~op_rate l =
   Plan.estimate ~bandwidth ?share ~cores ~op_rate ~threads
@@ -181,11 +183,11 @@ let largest fits most =
 
 (* Launches of [p]'s [total] tiles in windows of [size], the last the rest, each
    over [chunks] chunks of [length] terms. *)
-let windows e p ~total ~chunks ~length size =
+let windows ~gpu e p ~total ~chunks ~length size =
   let launch first chunk =
     let tiles = Int.min size (total - first) in
     let l = { first; tiles; chunk; length; seconds = 0. } in
-    { l with seconds = seconds e p l }
+    { l with seconds = seconds ~gpu e p l }
   in
   List.concat
     (List.init (ceil_div total size) (fun i ->
@@ -197,9 +199,10 @@ let windows e p ~total ~chunks ~length size =
    the span, are taken always: windows of as many units as fit over chunks of
    [most] terms or a range's, else one unit's over chunks of as many spans as
    fit. *)
-let cut e p ~total ~allowed ?most u =
+let cut ~gpu e p ~total ~allowed ?most u =
   let fit ~tiles ~chunk ~length =
-    seconds e p { first = 0; tiles; chunk; length; seconds = 0. } <= allowed
+    seconds ~gpu e p { first = 0; tiles; chunk; length; seconds = 0. }
+    <= allowed
   in
   (* Windows of [tiles] fit where the last, the rest, fits too: a wave's slices
      weigh on fewer groups in it, so it may take longer. *)
@@ -215,7 +218,8 @@ let cut e p ~total ~allowed ?most u =
     | 0 -> None
     | j ->
         Some
-          (windows e p ~total ~chunks:(ceil_div whole length) ~length (j * u))
+          (windows ~gpu e p ~total ~chunks:(ceil_div whole length) ~length
+             (j * u))
   in
   let deep most =
     let tiles = Int.min total u in
@@ -225,7 +229,7 @@ let cut e p ~total ~allowed ?most u =
     | q ->
         let length = q * span in
         let chunks = ceil_div whole length in
-        Some (windows e p ~total ~chunks ~length u)
+        Some (windows ~gpu e p ~total ~chunks ~length u)
   in
   match most with
   | Some most -> (
@@ -235,7 +239,7 @@ let cut e p ~total ~allowed ?most u =
   | None ->
       let wide j = fits ~tiles:(Int.min total (j * u)) ~chunk:0 ~length:0 in
       let j = largest wide (ceil_div total u) in
-      if j > 0 then Some (windows e p ~total ~chunks:1 ~length:0 (j * u))
+      if j > 0 then Some (windows ~gpu e p ~total ~chunks:1 ~length:0 (j * u))
       else deep (spans * span)
 
 (* The tile: 16 x 64 for few rows, 64 x 64 where the call has [tiles_64] of
@@ -262,14 +266,16 @@ let exchanges ~m ~n = n <= 16 && m > 16
    [block] or one tile; [None] where none fits. Where [most] is given, its value
    at [p]'s ranges bounds the chunks' terms and chunks are taken always
    ({!cut}). *)
-let launched ?most e p ~total ~block =
+let launched ~gpu ?most e p ~total ~block =
   if e.k = 0 || total = 0 then Some p
   else
     let allowed = Plan.allowed () in
     let g = spread e.stage p.tile in
     let most = match most with Some f -> Some (f p.ranges) | None -> None in
     match
-      List.find_map (cut e p ~total ~allowed ?most) [ lcm g block; block; 1 ]
+      List.find_map
+        (cut ~gpu e p ~total ~allowed ?most)
+        [ lcm g block; block; 1 ]
     with
     | None -> None
     | Some ls ->
@@ -283,7 +289,7 @@ let launched ?most e p ~total ~block =
    {!ranges_of}'s. Its exchange, tile and ranges are those of the call of
    [whole]'s batch, rows and columns, [e]'s own by default: a piece of a call
    keeps the call's ranges, and so its bits. *)
-let planned ?ranges ?whole ?most (e : extents) =
+let planned ~gpu ?ranges ?whole ?most (e : extents) =
   let wb, wm, wn =
     match whole with Some w -> w | None -> (e.batch, e.m, e.n)
   in
@@ -328,9 +334,9 @@ let planned ?ranges ?whole ?most (e : extents) =
       seconds = 0.;
     }
   in
-  launched ?most e p ~total:(e.batch * padded) ~block:(tiles_n lsl swizzle)
+  launched ~gpu ?most e p ~total:(e.batch * padded) ~block:(tiles_n lsl swizzle)
 
-let plan e = planned e
+let plan ~gpu e = planned ~gpu e
 
 (* The tile rows a Rows call's tiles take at most, for [rows] rows in [buckets]
    buckets, tiles of [bm] rows: a bucket of c rows takes ⌈c / bm⌉, and at most
@@ -338,7 +344,7 @@ let plan e = planned e
 let bound ~rows ~buckets bm =
   if rows = 0 then 0 else ceil_div rows bm + Int.min buckets rows - 1
 
-let grouped_of ?whole ?most (e : extents) ~groups =
+let grouped_of ~gpu ?whole ?most (e : extents) ~groups =
   let wb, wm, wn =
     match whole with Some w -> w | None -> (e.batch, e.m, e.n)
   in
@@ -372,15 +378,15 @@ let grouped_of ?whole ?most (e : extents) ~groups =
       seconds = 0.;
     }
   in
-  launched ?most e p ~total:padded ~block:tiles_n
+  launched ~gpu ?most e p ~total:padded ~block:tiles_n
 
-let grouped e ~groups = grouped_of e ~groups
+let grouped ~gpu e ~groups = grouped_of ~gpu e ~groups
 
 (* The tiles' plan of [e]: a Rows call's ([segmented]) of [groups] groups, or a
    plain one's, its chunks bounded by [most] ({!launched}). *)
-let tiled ?whole ?most ~segmented ~groups e =
-  if segmented then grouped_of ?whole ?most e ~groups
-  else planned ?whole ?most e
+let tiled ~gpu ?whole ?most ~segmented ~groups e =
+  if segmented then grouped_of ~gpu ?whole ?most e ~groups
+  else planned ~gpu ?whole ?most e
 
 (* Vector kernels
 
@@ -590,8 +596,8 @@ module Vector = struct
       chain = (steps * (span + Plan.read_links)) + log2 v.lanes;
     }
 
-  let seconds key e v ~tiles =
-    Plan.seconds ~threads:(group_threads v)
+  let seconds ~gpu key e v ~tiles =
+    Plan.seconds ~gpu ~threads:(group_threads v)
       ~groups:(passes v, tiles, 1)
       ~resident:v.resident (weights key e v ~tiles)
 
@@ -601,7 +607,7 @@ module Vector = struct
       ~resident:v.resident
       (weights key e v ~tiles:l.tiles)
 
-  let plan (e : extents) ~key ~rows ~kn =
+  let plan ~gpu (e : extents) ~key ~rows ~kn =
     let spans = ceil_div e.k span in
     let lanes = lanes_of spans in
     let v =
@@ -628,7 +634,7 @@ module Vector = struct
     in
     let total = e.batch * v.groups in
     let allowed = Plan.allowed () in
-    let fits tiles = seconds key e v ~tiles <= allowed in
+    let fits tiles = seconds ~gpu key e v ~tiles <= allowed in
     if total = 0 || e.m = 0 || e.k = 0 then Some v
     else
       match largest fits total with
@@ -642,7 +648,7 @@ module Vector = struct
               tiles;
               chunk = 0;
               length = 0;
-              seconds = seconds key e v ~tiles;
+              seconds = seconds ~gpu key e v ~tiles;
             }
           in
           let launches = Array.init (ceil_div total size) launch in
@@ -893,8 +899,8 @@ let finish_cost ~cols ~ranges ~bytes rows =
     chain = (2 * Plan.read_links) + ranges;
   }
 
-let finish_seconds ~cols ~ranges ~bytes rows =
-  Plan.seconds ~threads:finish_threads
+let finish_seconds ~gpu ~cols ~ranges ~bytes rows =
+  Plan.seconds ~gpu ~threads:finish_threads
     ~groups:(ceil_div cols finish_threads, rows, 1)
     (finish_cost ~cols ~ranges ~bytes rows)
 
@@ -943,7 +949,8 @@ let finish b ~allowed ~acc ?buckets ?listing ?(tri = 0) ~planes ~ranges ~plane
     if integer acc then (K.Contract_finish_int, 8) else (K.Contract_finish, 4)
   in
   let bytes = (sums * ranges) + width init + width (Some dst) in
-  let fits r = finish_seconds ~cols ~ranges ~bytes r <= allowed in
+  let gpu = Plan.gpu_of b in
+  let fits r = finish_seconds ~gpu ~cols ~ranges ~bytes r <= allowed in
   let most = largest fits total in
   if most = 0 then false
   else begin
@@ -1225,7 +1232,8 @@ let scaled b ops (A.Any x as ax) (s : Nx_kernel.scale) groups =
   in
   let fits m =
     let groups = ceil_div m scale_threads in
-    Plan.seconds ~threads:scale_threads ~groups:(groups, 1, 1)
+    Plan.seconds ~gpu:(Plan.gpu_of b) ~threads:scale_threads
+      ~groups:(groups, 1, 1)
       (scale_cost ~groups ~rank ~read)
     <= Plan.allowed ()
   in
@@ -1384,7 +1392,7 @@ let tile_launch b e p ~kernel ~shared ~a ~bv ~y:(slot, at) ~ystr ~narrow ~kinds
   in
   Plan.launch b kernel ~groups:(l.tiles, 1, p.ranges) ~shared
     ~resident:p.resident
-    ~cost:(weights ~cores:Plan.cores e p l)
+    ~cost:(weights ~cores:(Plan.cores (Plan.gpu_of b)) e p l)
     w (Array.of_list refs)
 
 (* The launches a call keeps a submission of: packs, a few windows and the
@@ -1552,8 +1560,11 @@ let buckets b ~allowed ~ids:(slot, at, iz, ir) ~rows ~m ~inner ~extent ~groups
     ~bm ~bound ~sort =
   let nb = (rows / m * groups) + 1 in
   let cost = buckets_cost ~rows ~ids_r:ir ~buckets:nb ~bound ~sort in
-  if Plan.seconds ~threads:buckets_threads ~groups:(1, 1, 1) cost > allowed then
-    decline ();
+  if
+    Plan.seconds ~gpu:(Plan.gpu_of b) ~threads:buckets_threads ~groups:(1, 1, 1)
+      cost
+    > allowed
+  then decline ();
   let ws = Plan.workspace b in
   let w = Plan.words K.Contract_buckets in
   let refs = ref [] in
@@ -1872,13 +1883,13 @@ let band_groups (d : banded) ~ranges length =
 (* The most terms of a chunk of [d]'s band at [ranges] ranges: a multiple of the
    span whose band, [ranges] [g] chunks, takes at most [bytes] and whose launch
    fits a launch's time; one span at least. *)
-let band_most stage (d : banded) ranges =
+let band_most ~gpu stage (d : banded) ranges =
   let width = width stage in
   let fits q =
     let length = q * span in
     let groups = band_groups d ~ranges length in
     let x, y, z = groups in
-    Plan.seconds ~threads:band_threads ~groups
+    Plan.seconds ~gpu ~threads:band_threads ~groups
       (band_cost ~groups:(x * y * z) ~read:(band_read d) ~width)
     <= Plan.allowed ()
   in
@@ -1976,8 +1987,8 @@ type loading = {
    the loader at every tile but 64 x 64. A piece of a call ([whole], {!call})
    takes the call's exchange, tile and ranges. An operand of [band] is a cast
    operand's line, read through its band ({!band_launch}). *)
-let lower ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole ?band
-    ~batch ~contracting ~dst ~init oa ob =
+let lower ~gpu ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole
+    ?band ~batch ~contracting ~dst ~init oa ob =
   let drop = Option.map (fun r -> r.b_axis) segments in
   let x = axes_of ?drop ~batch ~contracting ~dst oa ob in
   let { bt; m; n; k; ab; bb; ak; bk; af; bf; dgroups } = x in
@@ -2048,7 +2059,7 @@ let lower ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole ?band
         Some
           (fun ranges ->
             List.fold_left
-              (fun m d -> Int.min m (band_most stage d ranges))
+              (fun m d -> Int.min m (band_most ~gpu stage d ranges))
               max_int
               (List.filter_map Fun.id [ band_a; band_b ]))
     in
@@ -2089,7 +2100,7 @@ let lower ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole ?band
                   (layout (scale_of s))
                   lgroups
               in
-              match (st, tiled ~whole ?most ~segmented ~groups le) with
+              match (st, tiled ~gpu ~whole ?most ~segmented ~groups le) with
               | Some lsteps, Some lp ->
                   Option.map
                     (fun lkernel ->
@@ -2127,7 +2138,7 @@ let lower ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole ?band
       | None ->
           (* The tiles read a banded operand's casts, of the stage's dtype. *)
           let e = if is_banded then { base with source = 0 } else base in
-          (e, tiled ~whole ?most ~segmented ~groups e, nk, cols_groups)
+          (e, tiled ~gpu ~whole ?most ~segmented ~groups e, nk, cols_groups)
     in
     match (dst_strides, planned) with
     | None, _ | _, None -> decline ()
@@ -2140,7 +2151,7 @@ let lower ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole ?band
             && fits_32 p.cols_out && fits_32 p.tiles_m && fits_32 p.tiles_n
             && fits_32 ((bt * groups) + 1))
         then decline ();
-        let b = Plan.make () in
+        let b = Plan.make ~gpu in
         let allowed = Plan.allowed () in
         let whole = Array.for_all (fun l -> l.length = 0) p.launches in
         let acc_bits =
@@ -2746,7 +2757,7 @@ let vector_launched key ~other ~pass ~kn ~typed ~form ~k ~lanes =
           ("Contract.vector_launched: no twin of "
           ^ vector_name key ~other ~pass ~kn ~typed)
 
-let vector_call ~ops ?segments ?whole ~batch ~contracting ~dst ~init
+let vector_call ~gpu ~ops ?segments ?whole ~batch ~contracting ~dst ~init
     (oa : Nx_kernel.operand) (ob : Nx_kernel.operand) =
   let drop = Option.map (fun r -> r.b_axis) segments in
   let x = axes_of ?drop ~batch ~contracting ~dst oa.array ob.array in
@@ -2773,7 +2784,7 @@ let vector_call ~ops ?segments ?whole ~batch ~contracting ~dst ~init
         | None -> 0
       in
       let axis = Option.map (fun r -> r.b_axis) segments in
-      let b = Plan.make () in
+      let b = Plan.make ~gpu in
       let allowed = Plan.allowed () in
       (* The wider operand: in place, else copied or as its products, with a
          Rows call's groups after its batch. *)
@@ -2825,7 +2836,7 @@ let vector_call ~ops ?segments ?whole ~batch ~contracting ~dst ~init
         }
       in
       let v =
-        match Vector.plan e ~key:kkey ~rows ~kn with
+        match Vector.plan ~gpu e ~key:kkey ~rows ~kn with
         | Some v -> v
         | None -> decline ()
       in
@@ -3039,7 +3050,7 @@ let longest ~cap spans =
    most spans that fit; else [None]. A Contracting call's ([listed]) groups take
    ranges of their own, at most those of [k] terms, each of up to {!longest}
    spans. *)
-let simt_plan ?(listed = false) ~outputs ~n ~k ~span ~wa ~wb ~allowed () =
+let simt_plan ~gpu ?(listed = false) ~outputs ~n ~k ~span ~wa ~wb ~allowed () =
   let spans = ceil_div k span in
   let ranges = simt_ranges ~outputs ~spans in
   let whole =
@@ -3048,7 +3059,7 @@ let simt_plan ?(listed = false) ~outputs ~n ~k ~span ~wa ~wb ~allowed () =
   in
   let fits ~length ~chunk count =
     let terms = if length = 0 then whole else length in
-    Plan.seconds ~threads:simt_threads
+    Plan.seconds ~gpu ~threads:simt_threads
       ~groups:(ceil_div count simt_threads, 1, ranges)
       ~resident:simt_resident
       (simt_cost ~listed ~n ~wa ~wb ~ranges ~terms ~chunk count)
@@ -3203,7 +3214,10 @@ let compact b ~allowed ~ids:(slot, at, iz, ir) ~batch ~k ~inner ~extent ~groups
   let resident = Plan.holds ~threads:nt compact_shared in
   List.iter
     (fun (gx, cost) ->
-      if Plan.seconds ~threads:nt ~groups:(gx, 1, 1) ~resident cost > allowed
+      if
+        Plan.seconds ~gpu:(Plan.gpu_of b) ~threads:nt ~groups:(gx, 1, 1)
+          ~resident cost
+        > allowed
       then decline ())
     phases;
   List.iteri
@@ -3250,7 +3264,8 @@ let call_compact b ops ~allowed (ks : kseg) (x : axes) oa =
 (* The call. A Rows call's b reads its row's bucket's group; a Contracting
    call's outputs lead with its groups, each output summing its group's terms in
    its group's ranges. *)
-let simt ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob =
+let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob
+    =
   let drop = Option.map (fun r -> r.b_axis) rows in
   let x = axes_of ?drop ~batch ~contracting ~dst oa ob in
   let { bt; m; n; k; ab; bb; ak; bk; af; bf; dgroups } = x in
@@ -3293,7 +3308,7 @@ let simt ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob =
         && (Option.is_none kseg || fits_32 k))
     then decline ();
     let products = k > 0 && (Option.is_none rows || groups > 0) in
-    let b = Plan.make () in
+    let b = Plan.make ~gpu in
     let allowed = Plan.allowed () in
     let acc_code = match acc with D.Any d -> D.code d in
     let whole = integer acc in
@@ -3332,7 +3347,7 @@ let simt ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob =
       if not products then (0, None)
       else
         match
-          simt_plan ~listed ~outputs ~n:cols ~k ~span ~wa ~wb ~allowed ()
+          simt_plan ~gpu ~listed ~outputs ~n:cols ~k ~span ~wa ~wb ~allowed ()
         with
         | None -> decline ()
         | Some (ranges, spans, whole_terms, sweeps) ->
@@ -3510,7 +3525,7 @@ let vectored ~whole ~batch ~contracting ~segments cast oa ob =
   vector_takes ~cast ?segments:(rows_of segments) ~whole ~batch ~contracting oa
     ob
 
-let plan_call ?whole ?band ~ops ~batch ~contracting
+let plan_call ~gpu ?whole ?band ~ops ~batch ~contracting
     ~(segments : _ Nx_kernel.segments option) ~acc ~dst ~init
     (oa : Nx_kernel.operand) (ob : Nx_kernel.operand) =
   let all = oa.array :: ob.array :: dst :: Option.to_list init in
@@ -3535,8 +3550,8 @@ let plan_call ?whole ?band ~ops ~batch ~contracting
   in
   let simt_k kseg =
     Ok
-      (simt ~ops ~acc ~kseg ?sa:oa.scale ?sb:ob.scale ~batch ~contracting ~dst
-         ~init oa.array ob.array)
+      (simt ~gpu ~ops ~acc ~kseg ?sa:oa.scale ?sb:ob.scale ~batch ~contracting
+         ~dst ~init oa.array ob.array)
   in
   try
     match (kseg, oa.scale, ob.scale, acc) with
@@ -3556,8 +3571,8 @@ let plan_call ?whole ?band ~ops ~batch ~contracting
             when Option.is_none band
                  && vector_takes ?segments ?whole ~batch ~contracting oa ob
                  && hosted_scaled ->
-              vector_call ~ops ?segments ?whole ~batch ~contracting ~dst ~init
-                oa ob
+              vector_call ~gpu ~ops ?segments ?whole ~batch ~contracting ~dst
+                ~init oa ob
           | _ -> None
         in
         match vector with
@@ -3574,42 +3589,43 @@ let plan_call ?whole ?band ~ops ~batch ~contracting
                   else Int.max (width oa) (width ob)
                 in
                 Ok
-                  (lower ~ops ~stage:F32 ~complex:false ~source ?segments
+                  (lower ~gpu ~ops ~stage:F32 ~complex:false ~source ?segments
                      ?sa:oa.scale ?sb:ob.scale ?whole ?band ~batch ~contracting
                      ~dst ~init oa.array ob.array)
             | None, None, D.Any D.Float32, Some sa, Some sb
               when sa = sb && hosted dst
                    && Option.fold ~none:true ~some:hosted init ->
                 Ok
-                  (lower ~ops ~stage:sa ~complex:false ?segments ?whole ~batch
-                     ~contracting ~dst ~init oa.array ob.array)
+                  (lower ~gpu ~ops ~stage:sa ~complex:false ?segments ?whole
+                     ~batch ~contracting ~dst ~init oa.array ob.array)
             | None, None, D.Any D.Float32, _, _ when hosted_all ->
                 let a = oa.array and b = ob.array in
                 let source = Int.max (source_width a) (source_width b) in
                 Ok
-                  (lower ~ops ~stage:(converted a b) ~complex:false ~source
+                  (lower ~gpu ~ops ~stage:(converted a b) ~complex:false ~source
                      ?segments ?whole ?band ~batch ~contracting ~dst ~init a b)
             | None, None, D.Any D.Complex64, _, _
               when complex64 oa.array && complex64 ob.array && complex64 dst ->
                 Ok
-                  (lower ~ops ~stage:F32 ~complex:true ?segments ?whole ~batch
-                     ~contracting ~dst ~init oa.array ob.array)
+                  (lower ~gpu ~ops ~stage:F32 ~complex:true ?segments ?whole
+                     ~batch ~contracting ~dst ~init oa.array ob.array)
             | None, None, acc, _, _ when integer acc && hosted_all ->
                 if unsegmented && bytewise oa.array && bytewise ob.array then
                   Ok
-                    (lower ~ops ~stage:I8 ~complex:false ~acc ?whole ~batch
+                    (lower ~gpu ~ops ~stage:I8 ~complex:false ~acc ?whole ~batch
                        ~contracting ~dst ~init oa.array ob.array)
                 else
                   Ok
-                    (simt ~ops ~acc ?rows:segments ~batch ~contracting ~dst
+                    (simt ~gpu ~ops ~acc ?rows:segments ~batch ~contracting ~dst
                        ~init oa.array ob.array)
             | _ -> Error A.Declined))
   with Decline -> Error A.Declined
 
-let call ?whole ?band ~ops ~batch ~contracting ~segments ~acc ~dst ~init oa ob =
+let call ~gpu ?whole ?band ~ops ~batch ~contracting ~segments ~acc ~dst ~init oa
+    ob =
   match
-    plan_call ?whole ?band ~ops ~batch ~contracting ~segments ~acc ~dst ~init oa
-      ob
+    plan_call ~gpu ?whole ?band ~ops ~batch ~contracting ~segments ~acc ~dst
+      ~init oa ob
   with
   | Ok p -> Ok (Planned p)
   | Error e -> Error e
@@ -3706,7 +3722,7 @@ let copy b ~src ~dst =
     let sc = m_stride src 2 in
     let span ~start g = Int.min (g * copy_threads) (cols - start) in
     let fits ~g r =
-      Plan.seconds ~threads:copy_threads ~groups:(g, r, 1)
+      Plan.seconds ~gpu:(Plan.gpu_of b) ~threads:copy_threads ~groups:(g, r, 1)
         (copy_cost ~cols:(span ~start:0 g) ~parts ~sc r)
       <= Plan.allowed ()
     in
@@ -3890,7 +3906,7 @@ let product b o ~acc ~init ~y a m =
       }
     in
     let p =
-      match planned ?ranges:o.ranges e with
+      match planned ~gpu:(Plan.gpu_of b) ?ranges:o.ranges e with
       | Some p
         when fits_32 (batch * p.padded)
              && fits_32 (batch * p.rows_out)

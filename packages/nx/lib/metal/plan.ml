@@ -116,16 +116,16 @@ type t = {
    0.5 s after which Apple7's watchdog has ended a command buffer. A larger
    budget must keep it.
 
-   A launch of at least as many groups as cores takes the time of its most
-   loaded core, which runs [q] of its groups: on the M1 Max, the 4 groups of a
-   launch's last wave took a whole wave's time. q is counted at the M1's 7
-   cores, the fewest of the family's GPUs, so that a GPU of more runs no more
-   groups a core. That core reads its groups' bytes at its share of the
-   bandwidth. The least share among the M1 to M4 GPUs, base, Pro, Max and Ultra,
-   is the 18-core M3 Pro's: 0.85 of 150 GB/s over 18 cores, 7.1 GB/s, against
-   the M1's 8.3. The 0.85 is the M1's fraction above, assumed of every GPU. A
-   launch of fewer groups than cores takes its bytes at the whole bandwidth: no
-   reading yet gives what a group alone reaches.
+   A launch of at least as many groups as the cores of the GPU it is planned for
+   takes the time of its most loaded core, which runs [q] of its groups: on the
+   M1 Max, the 4 groups of a launch's last wave took a whole wave's time. A
+   device is planned for at the M1's 7 cores, the fewest of the family's GPUs,
+   so that a GPU of more runs no more groups a core. That core reads its groups'
+   bytes at its share of the bandwidth. The least share among the M1 to M4 GPUs,
+   base, Pro, Max and Ultra, is the 18-core M3 Pro's: 0.85 of 150 GB/s over 18
+   cores, 7.1 GB/s, against the M1's 8.3. The 0.85 is the M1's fraction above,
+   assumed of every GPU. A launch of fewer groups than cores takes its bytes at
+   the whole bandwidth: no reading yet gives what a group alone reaches.
 
    A launch has a fixed cost, the command processor's, which no count of the
    launch's states. It bounds microseconds: a choice between plans of different
@@ -136,7 +136,7 @@ type t = {
 
 let line = 128
 let bandwidth = 0.85 *. 68.25e9
-let cores = 7
+let fewest_cores = 7
 let core_share = 0.85 *. 150.0e9 /. 18.
 let lanes = 128
 let nominal_clock = 1.278e9
@@ -157,6 +157,15 @@ let part_launches = 100_000
 let commit_after = part_budget /. 256.
 let margin = 1.48 *. (1.296 /. 1.278)
 let dispatch = margin *. 1.37e-6
+
+type gpu = { cores : int; granted : Kernels.t -> int }
+
+let gpu ~cores ~granted =
+  if cores < 1 then invalid_arg "Plan.gpu: cores";
+  { cores; granted }
+
+let cores g = g.cores
+let granted g = g.granted
 
 (* {!estimate} and {!seconds} without their optional argument, inlined, so that
    a caller here that compares or sums the result boxes no float and no
@@ -186,10 +195,10 @@ let[@inline] rated ~bandwidth ~share ~cores ~op_rate ~threads ~groups:(x, y, z)
     +. (q *. (float c.ops /. g) /. (float filled *. op_rate))
     +. chain
 
-let[@inline] time ~threads ~groups ~resident c =
+let[@inline] time ~gpu ~threads ~groups ~resident c =
   dispatch
-  +. rated ~bandwidth ~share:core_share ~cores ~op_rate ~threads ~groups
-       ~resident c
+  +. rated ~bandwidth ~share:core_share ~cores:gpu.cores ~op_rate ~threads
+       ~groups ~resident c
 
 let estimate ~bandwidth ?share ~cores ~op_rate ~threads ~groups ?(resident = 1)
     c =
@@ -198,8 +207,8 @@ let estimate ~bandwidth ?share ~cores ~op_rate ~threads ~groups ?(resident = 1)
   in
   rated ~bandwidth ~share ~cores ~op_rate ~threads ~groups ~resident c
 
-let seconds ~threads ~groups ?(resident = 1) c =
-  time ~threads ~groups ~resident c
+let seconds ~gpu ~threads ~groups ?(resident = 1) c =
+  time ~gpu ~threads ~groups ~resident c
 
 (* rig rounds threadgroup memory to 16 bytes. *)
 let holds ~threads shared =
@@ -207,9 +216,9 @@ let holds ~threads shared =
   if shared = 0 then by_threads
   else Int.min by_threads (core_memory / ((shared + 15) land lnot 15))
 
-let resident ~granted k ~shared =
+let resident ~gpu k ~shared =
   let threads = Kernels.threads k in
-  Int.min (holds ~threads shared) (granted k / threads)
+  Int.min (holds ~threads shared) (gpu.granted k / threads)
 
 let most ~fits groups =
   if fits groups then Some groups
@@ -260,6 +269,7 @@ let bound_parts ~launches ~seconds =
    them, the latest first. *)
 
 type builder = {
+  gpu : gpu;
   mutable launched : launch list;
   mutable runs : run list;
   mutable repeating : bool;
@@ -272,8 +282,9 @@ type builder = {
   mutable ticket_bytes : int;
 }
 
-let make () =
+let make ~gpu =
   {
+    gpu;
     launched = [];
     runs = [];
     repeating = false;
@@ -285,6 +296,8 @@ let make () =
     peak = 0;
     ticket_bytes = 0;
   }
+
+let gpu_of b = b.gpu
 
 let add b s =
   b.named <- s :: b.named;
@@ -416,7 +429,7 @@ let launch b kernel ~groups ?(shared = 0) ?(resident = 1) ?threads
     invalid_arg "Plan.launch: resident";
   if cost.bytes < 0 || cost.ops < 0 || cost.chain < 0 then
     invalid_arg "Plan.launch: cost";
-  if time ~threads ~groups ~resident cost > allowed () then
+  if time ~gpu:b.gpu ~threads ~groups ~resident cost > allowed () then
     invalid_arg "Plan.launch: past the time budget";
   let n = Kernels.words kernel in
   if Bytes.length words <> 8 * n then invalid_arg "Plan.launch: words";
@@ -455,11 +468,12 @@ let zero_cost ~per ~groups =
 (* The launches that zero the [bytes] of the slot [slot], one word a thread,
    each of as many whole groups as fit {!allowed} by {!seconds}, and at least
    one. *)
-let zeroing ?(at = 0) slot bytes =
+let zeroing ~gpu ?(at = 0) slot bytes =
   let per = Kernels.threads Kernels.Zero in
   let count = bytes / 4 in
   let fits g =
-    time ~threads:per ~groups:(g, 1, 1) ~resident:1 (zero_cost ~per ~groups:g)
+    time ~gpu ~threads:per ~groups:(g, 1, 1) ~resident:1
+      (zero_cost ~per ~groups:g)
     <= allowed ()
   in
   let top = Int.max 1 (Int.min ((count + per - 1) / per) most_groups) in
@@ -491,8 +505,9 @@ let zero b ~slot ~at bytes =
   List.fold_left
     (fun s (l : launch) ->
       launch b l.kernel ~groups:l.groups ~cost:l.cost l.words l.refs;
-      s +. time ~threads ~groups:l.groups ~resident:1 l.cost)
-    0. (zeroing ~at slot bytes)
+      s +. time ~gpu:b.gpu ~threads ~groups:l.groups ~resident:1 l.cost)
+    0.
+    (zeroing ~gpu:b.gpu ~at slot bytes)
 
 (* Ends [b]'s run of the launches since the last repeat. *)
 let flush b =
@@ -610,9 +625,9 @@ let check_named slots runs =
 let arena_bytes l = (Bytes.length l.words + 255) land lnot 255
 let block_bytes l = 32 + (2 * Bytes.length l.words)
 
-let[@inline] launch_seconds l =
-  time ~threads:(Kernels.threads l.kernel) ~groups:l.groups ~resident:l.resident
-    l.cost
+let[@inline] launch_seconds ~gpu l =
+  time ~gpu ~threads:(Kernels.threads l.kernel) ~groups:l.groups
+    ~resident:l.resident l.cost
 
 (* A cut's state: the position of the next launch, launch [i] of repetition
    [rep] of run [j], and the part's launches, seconds and bytes so far. *)
@@ -641,8 +656,8 @@ let step runs c =
 
 (* Adds [l] to [c]'s part where the part holds no launch yet or [l] keeps it
    within [most] launches, [allowed] seconds and [arena] and [blocks] bytes. *)
-let take_one c ~most ~allowed ~arena ~blocks l =
-  let s = c.secs +. launch_seconds l in
+let take_one ~gpu c ~most ~allowed ~arena ~blocks l =
+  let s = c.secs +. launch_seconds ~gpu l in
   let a = c.a + arena_bytes l and g = c.g + block_bytes l in
   let fits =
     c.n = 0 || (c.n < most && s <= allowed && a <= arena && g <= blocks)
@@ -657,11 +672,11 @@ let take_one c ~most ~allowed ~arena ~blocks l =
 
 (* Adds a repetition of [u] to [c]'s part where it keeps the part within its
    bounds, its launches' seconds summed in order. *)
-let take_whole c ~most ~allowed ~arena ~blocks u =
+let take_whole ~gpu c ~most ~allowed ~arena ~blocks u =
   let s = ref c.secs and a = ref c.a and g = ref c.g in
   for k = 0 to Array.length u - 1 do
     let l = u.(k) in
-    s := !s +. launch_seconds l;
+    s := !s +. launch_seconds ~gpu l;
     a := !a + arena_bytes l;
     g := !g + block_bytes l
   done;
@@ -680,7 +695,7 @@ let take_whole c ~most ~allowed ~arena ~blocks u =
    and [arena] and [blocks] bytes, at least one, and in a run that repeats,
    whole repetitions, but where the part holds no launch and one repetition does
    not fit. *)
-let cut runs c ~arena ~blocks =
+let cut ~gpu runs c ~arena ~blocks =
   let most = Atomic.get part_launches_bound and allowed = part_allowed () in
   c.n <- 0;
   c.secs <- 0.;
@@ -690,7 +705,10 @@ let cut runs c ~arena ~blocks =
   while !fits && c.j < Array.length runs do
     let r = runs.(c.j) in
     let whole = r.times > 1 && c.i = 0 in
-    if whole && take_whole c ~most ~allowed ~arena ~blocks r.launches then begin
+    let took =
+      whole && take_whole ~gpu c ~most ~allowed ~arena ~blocks r.launches
+    in
+    if took then begin
       c.rep <- c.rep + 1;
       if c.rep = r.times then begin
         c.rep <- 0;
@@ -698,7 +716,7 @@ let cut runs c ~arena ~blocks =
       end
     end
     else if whole && c.n > 0 then fits := false
-    else if take_one c ~most ~allowed ~arena ~blocks r.launches.(c.i) then
+    else if take_one ~gpu c ~most ~allowed ~arena ~blocks r.launches.(c.i) then
       step runs c
     else fits := false
   done
@@ -769,7 +787,7 @@ let alike (p : part) runs =
    repetition and would end before the run's end: every such part starts on
    nothing and walks the same launches. So a run's parts are as few as the
    positions in a repetition at which its parts start. *)
-let later runs c first ~n ~zeroing ~kept_most =
+let later ~gpu runs c first ~n ~zeroing ~kept_most =
   let arena = c.a and blocks = c.g in
   let parts = ref [ first ] and d = ref c.n and seen = Hashtbl.create 4 in
   while c.j < Array.length runs do
@@ -782,7 +800,7 @@ let later runs c first ~n ~zeroing ~kept_most =
         d := !d + count;
         parts := p :: !parts
     | Some _ | None ->
-        cut runs c ~arena ~blocks;
+        cut ~gpu runs c ~arena ~blocks;
         let runs' = slice runs ~j0 ~rep0 ~i0 ~j1:c.j ~rep1:c.rep ~i1:c.i in
         let p =
           match !parts with
@@ -813,7 +831,7 @@ let finish ?(most = max_int) b =
       (b.ticket_bytes, [||])
     else begin
       slots.(b.tickets_slot) <- Fresh b.ticket_bytes;
-      (0, Array.of_list (zeroing b.tickets_slot b.ticket_bytes))
+      (0, Array.of_list (zeroing ~gpu:b.gpu b.tickets_slot b.ticket_bytes))
     end
   in
   let zeroing = Array.length zeroes in
@@ -827,7 +845,7 @@ let finish ?(most = max_int) b =
     else Array.append [| { launches = zeroes; times = 1 } |] runs
   in
   let c = { j = 0; rep = 0; i = 0; n = 0; secs = 0.; a = 0; g = 0 } in
-  cut runs c ~arena:max_int ~blocks:max_int;
+  cut ~gpu:b.gpu runs c ~arena:max_int ~blocks:max_int;
   let several = c.j < Array.length runs in
   let workspace =
     if
@@ -860,7 +878,7 @@ let finish ?(most = max_int) b =
           ~secs:c.secs
           (slice runs ~j0:0 ~rep0:0 ~i0:0 ~j1:c.j ~rep1:c.rep ~i1:c.i)
       in
-      Array.of_list (later runs c first ~n ~zeroing ~kept_most)
+      Array.of_list (later ~gpu:b.gpu runs c first ~n ~zeroing ~kept_most)
   in
   {
     runs;

@@ -1230,10 +1230,11 @@ val resolved : Rig.t -> Kernels.t -> bool
 
     Raises [Invalid_argument] if nx.metal does not compute on [d]. *)
 
-val holds : Rig.t -> Kernels.t -> int
-(** [holds d k] is the threads Metal lets a group of [k]'s pipeline on [d] have,
-    which its registers bound, and by which nx.metal counts the groups of [k] a
-    core holds at once.
+val gpu : Rig.t -> Plan.gpu
+(** [gpu d] is the GPU nx.metal plans [d]'s calls for: {!Plan.fewest_cores}
+    cores, and the threads Metal lets a group of each kernel's pipeline on [d]
+    have, which its registers bound, and by which nx.metal counts the groups of
+    a kernel a core holds at once.
 
     Raises [Invalid_argument] if nx.metal does not compute on [d]. *)
 

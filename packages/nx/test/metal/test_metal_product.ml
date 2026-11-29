@@ -608,7 +608,7 @@ let bounded t f =
 (* [c]'s product of [y], [a] and [m], each its own buffer, planned without
    running it: [None] where it raises. *)
 let planned c ~y a m =
-  let b = Plan.make () in
+  let b = Plan.make ~gpu:Nx_metal_support.declared in
   let o =
     {
       C.init_first = c.binit_first;
@@ -837,7 +837,7 @@ let test_negated (tile, (batch, rows, cols, k), lay_m) =
     }
   in
   equal ~msg:"the tile" string (tile_name tile)
-    (tile_name (Option.get (C.plan e)).tile);
+    (tile_name (Option.get (C.plan ~gpu:Nx_metal_support.declared e)).tile);
   let c =
     {
       bacc = F32;

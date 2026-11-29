@@ -1931,12 +1931,13 @@ let metal_prepared (b : Support.backend) =
     (Nx_metal.prepare b.device
        (List.filter_map
           (fun (plan, n) ->
+            let gpu = Nx_metal.gpu b.device in
             let line = Nx_array.Layout.contiguous [| n |]
             and bins = Nx_array.Layout.contiguous [| (n / 2) + 1 |] in
             match plan with
-            | `C2c -> Fft.c2c ~bases:(0, 0) ~axes:[| 0 |] line ~dst:line
-            | `R2c -> Fft.r2c ~bases:(0, 0) ~axes:[| 0 |] line ~dst:bins
-            | `C2r -> Fft.c2r ~bases:(0, 0) ~axes:[| 0 |] bins ~dst:line)
+            | `C2c -> Fft.c2c ~gpu ~bases:(0, 0) ~axes:[| 0 |] line ~dst:line
+            | `R2c -> Fft.r2c ~gpu ~bases:(0, 0) ~axes:[| 0 |] line ~dst:bins
+            | `C2r -> Fft.c2r ~gpu ~bases:(0, 0) ~axes:[| 0 |] bins ~dst:line)
           (List.concat_map
              (fun n -> [ (`C2c, n); (`R2c, n); (`C2r, n) ])
              metal_lengths)))

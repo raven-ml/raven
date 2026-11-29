@@ -46,19 +46,26 @@ let backend () =
 let cost ?(bytes = 0) ?(lone = 0) ?(lones = 1) ?(ops = 0) ?(chain = 0) () =
   { Plan.bytes; lone; lones; ops; chain }
 
-(* The planners, over the facts of a call of [dsts], [loads] and [carry]. *)
+(* A GPU of the family's fewest cores on which a group of each kernel [k] has
+   [holds k] threads, and the one on which it has its declared threads. *)
+let fewest holds = Plan.gpu ~cores:Plan.fewest_cores ~granted:holds
+let declared = fewest Nx_metal.Kernels.threads
+
+(* The planners, over the facts of a call of [dsts], [loads] and [carry], for
+   [fewest holds]. *)
 let facts ?carry ~dsts loads = Nx_metal.Operands.v ?carry ~dsts loads
 
 let loop_map ~holds p ~dsts loads =
-  Nx_metal.Loop.map ~holds p (facts ~dsts loads)
+  Nx_metal.Loop.map ~gpu:(fewest holds) p (facts ~dsts loads)
 
 let loop_reduce ~holds p ~shape ~axes rs ~dsts loads =
-  Nx_metal.Loop.reduce ~holds p ~shape ~axes rs (facts ~dsts loads)
+  Nx_metal.Loop.reduce ~gpu:(fewest holds) p ~shape ~axes rs (facts ~dsts loads)
 
 let loop_scan ?carry ~holds p ~axis rk ~dsts loads =
-  Nx_metal.Loop.scan ~holds p ~axis rk (facts ?carry ~dsts loads)
+  Nx_metal.Loop.scan ~gpu:(fewest holds) p ~axis rk (facts ?carry ~dsts loads)
 
-let moves_map p ~dsts loads = Nx_metal.Moves.map p (facts ~dsts loads)
+let moves_map p ~dsts loads =
+  Nx_metal.Moves.map ~gpu:declared p (facts ~dsts loads)
 
 (* Copies *)
 
@@ -1280,7 +1287,7 @@ let test_tickets_door () =
   in
   let call ?(split = false) () =
     let x = drawn st D.Int32 [| n |] in
-    let b = Plan.make () in
+    let b = Plan.make ~gpu:declared in
     tickets_into b ~n ~held:8000;
     let c = Plan.finish b in
     if split then begin
@@ -1289,7 +1296,7 @@ let test_tickets_door () =
         (fun i (l : Plan.launch) ->
           if i < c.zeroing then
             at_most ~msg:"a zeroing launch" float_exact ~than:(Plan.allowed ())
-              (Plan.seconds
+              (Plan.seconds ~gpu:declared
                  ~threads:(Nx_metal.Kernels.threads l.kernel)
                  ~groups:l.groups ~resident:l.resident l.cost))
         (Plan.unroll c.runs)
@@ -3868,7 +3875,7 @@ let test_split_budget () =
   in
   let plan () = loop_map ~holds:(fun _ -> 256) p ~dsts loads in
   let time (l : Plan.launch) =
-    Plan.seconds
+    Plan.seconds ~gpu:declared
       ~threads:(Nx_metal.Kernels.threads l.kernel)
       ~groups:l.groups ~resident:l.resident l.cost
   in
@@ -5021,7 +5028,7 @@ let law_row_rule c =
     in
     match
       loop_reduce
-        ~holds:(Nx_metal.holds (S.device ()))
+        ~holds:(Plan.granted (Nx_metal.gpu (S.device ())))
         p ~shape:(Iarray.of_array c.rshape) ~axes:(Iarray.of_array c.raxes)
         (Iarray.init n (fun i -> (c.red, i)))
         ~dsts
@@ -5135,7 +5142,7 @@ let domains_copy_alike =
 (* The time budget *)
 
 let launch_zero ~groups ?shared ?resident cost () =
-  let b = Plan.make () in
+  let b = Plan.make ~gpu:declared in
   Plan.launch b Nx_metal.Kernels.Zero ~groups ?shared ?resident ~cost
     (Plan.words Nx_metal.Kernels.Zero)
     [| { Plan.word = Nx_metal.Kernels.zero_dst; slot = 0; write = true } |]
@@ -5182,7 +5189,7 @@ let test_most_refs () =
   let launch n () =
     let ref i = { Plan.word = i; slot = i; write = i = 0 } in
     let refs = Array.init n ref in
-    Plan.launch (Plan.make ()) k ~groups:(1, 1, 1) ~cost:(cost ())
+    Plan.launch (Plan.make ~gpu:declared) k ~groups:(1, 1, 1) ~cost:(cost ())
       (Plan.words k) refs
   in
   equal ~msg:"most refs" int 13 Plan.most_refs;
@@ -5222,7 +5229,7 @@ let law_narrow c =
   cover "more groups than cores" (c.groups > 7);
   let ops = c.groups * c.threads * c.per in
   let got =
-    Plan.seconds ~threads:c.threads ~groups:(c.groups, 1, 1)
+    Plan.seconds ~gpu:declared ~threads:c.threads ~groups:(c.groups, 1, 1)
       (cost ~ops ~chain:c.links ())
   in
   let cycles = 1.278e9 in
@@ -5232,17 +5239,19 @@ let law_narrow c =
   let waves = (c.groups + 6) / 7 in
   let chain = Float.of_int (waves * c.links) /. Plan.lane_rate in
   equal ~msg:"a launch of no work" float_exact Plan.dispatch
-    (Plan.seconds ~threads:c.threads ~groups:(c.groups, 1, 1) (cost ()));
+    (Plan.seconds ~gpu:declared ~threads:c.threads ~groups:(c.groups, 1, 1)
+       (cost ()));
   at_least ~msg:"a dispatch" float_exact ~than:Plan.dispatch got;
   at_least ~msg:"a thread's work" float_exact ~than:a_thread got;
   at_least ~msg:"the work over the lanes" float_exact ~than:all got;
   at_least ~msg:"the chain" float_exact ~than:chain got
 
-(* Launches of [groups] and [groups + 1] groups, each group of the same [bytes],
-   [ops] and [links], of [threads] threads, [resident] a core, and one group in
-   each [units] of the launch's of [lone] bytes more, as a combining group of
-   each slice of [units] groups. *)
+(* Launches of [groups] and [groups + 1] groups on a GPU of [cores] cores, each
+   group of the same [bytes], [ops] and [links], of [threads] threads,
+   [resident] a core, and one group in each [units] of the launch's of [lone]
+   bytes more, as a combining group of each slice of [units] groups. *)
 type waved = {
+  wcores : int;
   wgroups : int;
   wthreads : int;
   wresident : int;
@@ -5255,21 +5264,37 @@ type waved = {
 
 let pp_waved ppf c =
   Format.fprintf ppf
-    "%d and %d groups of %d threads, %d a core, each of %d bytes, %d ops, %d \
-     links, and %d bytes one group's in %d"
-    c.wgroups (c.wgroups + 1) c.wthreads c.wresident c.wbytes c.wops c.wlinks
-    c.wlone c.wunits
+    "%d cores: %d and %d groups of %d threads, %d a core, each of %d bytes, %d \
+     ops, %d links, and %d bytes one group's in %d"
+    c.wcores c.wgroups (c.wgroups + 1) c.wthreads c.wresident c.wbytes c.wops
+    c.wlinks c.wlone c.wunits
+
+(* The cores of the Apple7 family's GPUs: the M1, M1 Pro, Max and Ultra. *)
+let apple7_cores = [ 7; 8; 14; 16; 24; 32; 48; 64 ]
+
+(* The most cores at which a launch of fewer groups than cores, its bytes at the
+   whole bandwidth, takes no longer than one of as many groups as cores, whose
+   loaded core reads its group at a core's share. *)
+let monotone_cores = 9
+let monotone_apple7 = List.filter (fun n -> n <= monotone_cores) apple7_cores
 
 let waved =
   let open Gen in
   with_pp pp_waved
-    (let+ wgroups =
+    (let* wcores =
+       frequency
+         [ (3, of_list monotone_apple7); (1, int_range 1 monotone_cores) ]
+     in
+     let+ wgroups =
        frequency
          [
-           (2, int_range 1 (Plan.cores - 1));
-           (2, map (fun k -> k * Plan.cores) (int_range 1 40));
-           (1, map (fun k -> (k * Plan.cores) - 1) (int_range 1 40));
-           (3, int_range Plan.cores 2000);
+           (2, int_range 1 (Int.max 1 (wcores - 1)));
+           (2, constant (Int.max 1 (wcores - 1)));
+           (2, constant wcores);
+           (2, constant (wcores + 1));
+           (2, map (fun k -> k * wcores) (int_range 1 40));
+           (1, map (fun k -> Int.max 1 ((k * wcores) - 1)) (int_range 1 40));
+           (3, int_range wcores 2000);
          ]
      and+ wthreads = of_list [ 1; 32; 64; 128; 256; 1024 ]
      and+ wresident = int_range 1 24
@@ -5280,11 +5305,22 @@ let waved =
          [ (1, constant max_int); (1, int_range 1 4); (1, int_range 5 300) ]
      and+ wops = int_range 0 1_000_000
      and+ wlinks = int_range 0 1000 in
-     { wgroups; wthreads; wresident; wbytes; wlone; wunits; wops; wlinks })
+     {
+       wcores;
+       wgroups;
+       wthreads;
+       wresident;
+       wbytes;
+       wlone;
+       wunits;
+       wops;
+       wlinks;
+     })
 
 let waved_examples =
   [
     {
+      wcores = 7;
       wgroups = 196;
       wthreads = 1024;
       wresident = 1;
@@ -5295,7 +5331,8 @@ let waved_examples =
       wlinks = 10;
     };
     {
-      wgroups = Plan.cores;
+      wcores = 7;
+      wgroups = 7;
       wthreads = 128;
       wresident = 3;
       wbytes = 1;
@@ -5306,43 +5343,50 @@ let waved_examples =
     };
   ]
 
-(* plan.mli: at a fixed cost a group, a fixed lone part and lone groups that do
-   not fall, a launch of more groups takes no less time; from [k * cores + 1] to
-   [(k + 1) * cores] groups, a partial wave to a whole one, the same where the
-   lone groups the loaded core may run are; and at a whole number of waves of
-   groups of at least {!Plan.lanes} threads, its counts at the device's
-   rates. *)
+(* plan.mli: on a GPU of at most 9 cores, at a fixed cost a group, a fixed lone
+   part and lone groups that do not fall, a launch of more groups takes no less
+   time, the first wave's last group included; past the first wave, from a
+   wave's first group to its last the same where the lone groups the loaded core
+   may run are; and at a whole number of waves of groups of at least
+   {!Plan.lanes} threads, its counts at the GPU's rates. *)
 let law_waves c =
+  let cores = c.wcores in
+  let gpu = Plan.gpu ~cores ~granted:Nx_metal.Kernels.threads in
   let lones g = ((g - 1) / c.wunits) + 1 in
   let seconds g =
-    Plan.seconds ~threads:c.wthreads ~groups:(g, 1, 1) ~resident:c.wresident
+    Plan.seconds ~gpu ~threads:c.wthreads ~groups:(g, 1, 1)
+      ~resident:c.wresident
       (cost ~bytes:(g * c.wbytes) ~lone:c.wlone ~lones:(lones g)
          ~ops:(g * c.wops) ~chain:c.wlinks ())
   in
   let g = c.wgroups in
   let now = seconds g and next = seconds (g + 1) in
-  let whole = g mod Plan.cores = 0 in
-  let q = (g + Plan.cores - 1) / Plan.cores in
+  let whole = g mod cores = 0 in
+  let q = (g + cores - 1) / cores in
   let loaded = Int.min q (lones g) in
-  cover "fewer groups than cores" (g < Plan.cores);
-  cover "a partial wave's groups" (g >= Plan.cores && not whole);
+  cover "an Apple7 GPU's cores" (List.mem cores apple7_cores);
+  cover "fewer groups than cores" (g < cores);
+  cover "one group fewer than cores" (g = cores - 1);
+  cover "as many groups as cores" (g = cores);
+  cover "one group more than cores" (g = cores + 1);
+  cover "a partial wave's groups" (g >= cores && not whole);
   cover "whole waves of groups" whole;
   cover "whole waves of full groups" (whole && c.wthreads >= Plan.lanes);
-  cover "groups to the wave's end" ((g + 1) mod Plan.cores = 0);
+  cover "groups to the wave's end" ((g + 1) mod cores = 0);
   cover "several lone groups on the loaded core"
-    (g >= Plan.cores && c.wlone > 0 && loaded > 1);
+    (g >= cores && c.wlone > 0 && loaded > 1);
   at_least ~msg:"one group more" float_exact ~than:now next;
-  if g >= Plan.cores && (not whole) && loaded = Int.min q (lones (g + 1)) then
+  if g >= cores && (not whole) && loaded = Int.min q (lones (g + 1)) then
     equal ~msg:"a wave's last group" float_exact now next;
   if whole && c.wthreads >= Plan.lanes then begin
-    let wave = c.wresident * Plan.cores in
+    let wave = c.wresident * cores in
+    let bandwidth = Float.of_int cores *. Plan.core_share in
     let rates =
       Plan.dispatch
-      +. Float.of_int (g * c.wbytes)
-         /. (Float.of_int Plan.cores *. Plan.core_share)
+      +. (Float.of_int (g * c.wbytes) /. bandwidth)
       +. (Float.of_int (loaded * c.wlone) /. Plan.core_share)
       +. Float.of_int (g * c.wops)
-         /. (Float.of_int (Plan.cores * Plan.lanes) *. Plan.op_rate)
+         /. (Float.of_int (cores * Plan.lanes) *. Plan.op_rate)
       +. (Float.of_int ((g + wave - 1) / wave * c.wlinks) /. Plan.lane_rate)
     in
     equal ~msg:"whole waves" (float_rel ~rel:1e-12 ~abs:0.) rates now
@@ -5533,7 +5577,7 @@ let plans ?call c =
   let tickets () =
     if c.tickets = 0 then []
     else begin
-      let b = Plan.make () in
+      let b = Plan.make ~gpu:declared in
       let at = Plan.tickets b c.tickets in
       let w = Plan.words Nx_metal.Kernels.Zero in
       Plan.set w Nx_metal.Kernels.zero_dst at;
@@ -5559,7 +5603,7 @@ let plans ?call c =
   match c.budget with None -> plan () | Some t -> bounded t plan
 
 let seconds (l : Plan.launch) =
-  Plan.seconds
+  Plan.seconds ~gpu:declared
     ~threads:(Nx_metal.Kernels.threads l.kernel)
     ~groups:l.groups ~resident:l.resident l.cost
 
@@ -5637,7 +5681,7 @@ let huge =
 let law_huge c =
   let (D.Any dt) = List.nth rotatable c.dt in
   let n = c.n in
-  let b = Plan.make () in
+  let b = Plan.make ~gpu:declared in
   let ws = Plan.workspace b in
   let site l =
     Nx_metal.Moves.site_at ~slot:ws ~base:0 ~residue:0 (D.Any dt) l
@@ -5675,7 +5719,7 @@ let test_strided_reads () =
   let n = rows * cols in
   List.iter
     (fun (D.Any dt, loads) ->
-      let b = Plan.make () in
+      let b = Plan.make ~gpu:declared in
       let ws = Plan.workspace b in
       let site l =
         Nx_metal.Moves.site_at ~slot:ws ~base:0 ~residue:0 (D.Any dt) l
@@ -5723,7 +5767,7 @@ let test_step_serial () =
       let w = D.bits dt / 8 in
       let rows = 4096 in
       let row = e * w and bytes = rows * e * w in
-      let b = Plan.make () in
+      let b = Plan.make ~gpu:declared in
       let ws = Plan.workspace b in
       let site ~residue l =
         Nx_metal.Moves.site_at ~slot:ws ~base:0 ~residue (D.Any dt) l
@@ -5781,7 +5825,7 @@ let test_step_serial () =
 (* The launches of a copy of [n] elements of [dt] over the workspace from a
    source that steps by [step], planned under the budget in force. *)
 let copy_launches (D.Any dt) ~step n =
-  let b = Plan.make () in
+  let b = Plan.make ~gpu:declared in
   let ws = Plan.workspace b in
   let site l =
     Nx_metal.Moves.site_at ~slot:ws ~base:0 ~residue:0 (D.Any dt) l
@@ -5830,8 +5874,8 @@ let law_fewer c =
       let first = (copy_launches dt ~step:c.fstep c.fn).(0) in
       let per = Nx_metal.Kernels.threads first.kernel in
       let g, _, _ = first.groups in
-      let q = (g + Plan.cores - 1) / Plan.cores in
-      let fewest = (Plan.cores * (q - 1)) + 1 in
+      let q = (g + Plan.cores declared - 1) / Plan.cores declared in
+      let fewest = (Plan.cores declared * (q - 1)) + 1 in
       cover "fewer groups in the launch's wave count" (fewest < g);
       let check n count =
         let ls = copy_launches dt ~step:c.fstep n in
@@ -5874,7 +5918,7 @@ let zeroing_examples = [ { words = 18434; zbudget = 4.2269e-6 } ]
 
 let law_zero c =
   bounded c.zbudget (fun () ->
-      let b = Plan.make () in
+      let b = Plan.make ~gpu:declared in
       let t = Plan.zero b ~slot:(Plan.workspace b) ~at:0 (4 * c.words) in
       let ls = Plan.unroll (Plan.finish b).runs in
       let count (l : Plan.launch) =
@@ -5917,7 +5961,7 @@ let zero_threads = Nx_metal.Kernels.(threads Zero)
    end of a wave count. *)
 let more =
   let open Gen in
-  let k = Plan.cores in
+  let k = Plan.cores declared in
   with_pp pp_more
     (let* zeroing = bool in
      let per = if zeroing then zero_threads else copy_threads in
@@ -5946,7 +5990,7 @@ let more =
 let more_examples =
   List.map
     (fun g -> { copy = None; m = g * zero_threads })
-    [ Plan.cores - 1; Plan.cores; Plan.cores + 1 ]
+    [ Plan.cores declared - 1; Plan.cores declared; Plan.cores declared + 1 ]
 
 (* plan.mli: a cost of whole groups, each and its lone part not falling as the
    groups grow, takes no less time for more groups, so a launch of an element
@@ -5966,11 +6010,11 @@ let law_more c =
   let seconds m =
     let g = (m + per - 1) / per in
     let c = cost g in
-    (Plan.seconds ~threads:per ~groups:(g, 1, 1) c, c)
+    (Plan.seconds ~gpu:declared ~threads:per ~groups:(g, 1, 1) c, c)
   in
   let g = (c.m + per - 1) / per in
   let starts = c.m mod per = 0 in
-  let k = Plan.cores in
+  let k = Plan.cores declared in
   let now, stated = seconds c.m and next, _ = seconds (c.m + 1) in
   cover "a zeroing" (c.copy = None);
   cover "a copy" (c.copy <> None);
@@ -6406,7 +6450,9 @@ let law_summed c =
     let run () = Plan.traced (fun () -> sum (module Nx_metal) b.device gx) in
     let got, traced =
       if c.apart && c.groups > 1 then
-        bounded (least_budget ~holds:(Nx_metal.holds b.device) c) run
+        bounded
+          (least_budget ~holds:(Plan.granted (Nx_metal.gpu b.device)) c)
+          run
       else run ()
     in
     let merged =
@@ -6460,7 +6506,8 @@ let law_sum_wave (g, seed) =
 
 let sum_waves =
   Gen.pair
-    (Gen.of_list ~pp:Format.pp_print_int Plan.[ cores - 1; cores; cores + 1 ])
+    (Gen.of_list ~pp:Format.pp_print_int
+       Plan.[ fewest_cores - 1; fewest_cores; fewest_cores + 1 ])
     Gen.int
 
 (* A reduction of no term into some elements declines where the reduction of one
@@ -6783,7 +6830,7 @@ let test_estimates () =
     Array.fold_left
       (fun t (l : Plan.launch) ->
         t
-        +. Plan.seconds
+        +. Plan.seconds ~gpu:declared
              ~threads:(Nx_metal.Kernels.threads l.kernel)
              ~groups:l.groups ~resident:l.resident l.cost)
       0. (Plan.unroll p.runs)
@@ -6908,7 +6955,7 @@ let test_row_estimates () =
           Array.fold_left
             (fun t (l : Plan.launch) ->
               t
-              +. Plan.seconds
+              +. Plan.seconds ~gpu:declared
                    ~threads:(Nx_metal.Kernels.threads l.kernel)
                    ~groups:l.groups ~resident:l.resident l.cost)
             0. (Plan.unroll p.runs)
@@ -8604,7 +8651,7 @@ let test_tile_estimates () =
           Array.fold_left
             (fun t (l : Plan.launch) ->
               t
-              +. Plan.seconds
+              +. Plan.seconds ~gpu:declared
                    ~threads:(Nx_metal.Kernels.threads l.kernel)
                    ~groups:l.groups ~resident:l.resident l.cost)
             0. (Plan.unroll p.runs)
@@ -9942,8 +9989,9 @@ let law_pieces s =
           A.Any (A.create b.device e [| s.pshape.(0); s.pshape.(2) |]))
     in
     let (A.Any x) = x in
-    loop_reduce ~holds:(Nx_metal.holds b.device) c.p
-      ~shape:(Iarray.of_array s.pshape) ~axes:[| 1 |]
+    loop_reduce
+      ~holds:(Plan.granted (Nx_metal.gpu b.device))
+      c.p ~shape:(Iarray.of_array s.pshape) ~axes:[| 1 |]
       [| (c.r, 0) |]
       ~dsts
       [| Nx_kernel.Plain (Support.on b x) |]
@@ -10038,7 +10086,9 @@ let test_resident () =
       List.iter
         (fun (t : Plan.traced) ->
           let k = t.kernel in
-          let most = Nx_metal.holds b.device k / Nx_metal.Kernels.threads k in
+          let most =
+            Plan.granted (Nx_metal.gpu b.device) k / Nx_metal.Kernels.threads k
+          in
           at_most ~msg:(Nx_metal.Kernels.name k) int ~than:most t.resident)
         traced)
     calls
@@ -10379,7 +10429,7 @@ let law_loop_budget c =
              Array.length (Plan.unroll q.runs) = Plan.part_launches)
            p.parts);
       let time (l : Plan.launch) =
-        Plan.seconds
+        Plan.seconds ~gpu:declared
           ~threads:(Nx_metal.Kernels.threads l.kernel)
           ~groups:l.groups ~resident:l.resident l.cost
       in
@@ -10401,6 +10451,117 @@ let law_loop_budget c =
               ~than:Plan.part_budget
               (Array.fold_left (fun t l -> t +. time l) 0. ls))
         p.parts
+
+(* Calls planned for other GPUs *)
+
+(* A call of [gfamily] 0 a sum along the last axis of [grows; gterms], 1 a
+   cumulative sum along it, 2 a product of it by [gterms; gcols], of float32
+   drawn from [gseed], planned for a GPU of [gcores] cores under a launch's
+   budget of [gbudget] seconds. *)
+type planned_for = {
+  gfamily : int;
+  grows : int;
+  gterms : int;
+  gcols : int;
+  gcores : int;
+  gbudget : float;
+  gseed : int;
+}
+
+let pp_planned_for ppf c =
+  Format.fprintf ppf "%s of %d x %d%s for %d cores at %g s, seed %d"
+    (match c.gfamily with
+    | 0 -> "a sum"
+    | 1 -> "a cumulative sum"
+    | _ -> "a product")
+    c.grows c.gterms
+    (if c.gfamily = 2 then Printf.sprintf " by %d" c.gcols else "")
+    c.gcores c.gbudget c.gseed
+
+let planned_for =
+  let open Gen in
+  with_pp pp_planned_for
+    (let+ gfamily = int_range 0 2
+     and+ grows = frequency [ (1, int_range 1 8); (2, int_range 9 1024) ]
+     and+ gterms = frequency [ (1, int_range 1 64); (2, int_range 65 4096) ]
+     and+ gcols = int_range 1 256
+     and+ gcores =
+       frequency
+         [ (1, of_list monotone_apple7); (3, int_range 1 monotone_cores) ]
+     and+ gbudget = map (fun e -> 10. ** e) (float_range (-5.) (-3.))
+     and+ gseed = int in
+     { gfamily; grows; gterms; gcols; gcores; gbudget; gseed })
+
+(* plan.mli, nx_metal.mli: a call's bits depend on its dtypes and extents alone,
+   so a call planned for a GPU of any cores, the device's threads a group, and
+   run on the device takes the bits of the one planned for the family's fewest
+   cores, whatever launches each takes. *)
+let law_planned_for c =
+  let b = backend () in
+  let d = b.device in
+  let granted = Plan.granted (Nx_metal.gpu d) in
+  let st = Random.State.make [| c.gseed |] in
+  let f32 = D.Float32 in
+  let operand shape =
+    Support.on b (A.expect f32 (net_operand st (D.Any f32) shape))
+  in
+  let x = operand [| c.grows; c.gterms |] in
+  let y = operand [| c.gterms; c.gcols |] in
+  let sum = (Nx_kernel.Monoid Sum, 0) in
+  let plan gpu =
+    match c.gfamily with
+    | 0 ->
+        let z = A.create d f32 (Iarray.of_list [ c.grows ]) in
+        ( z,
+          [ A.Any x ],
+          Nx_metal.Loop.reduce ~gpu (identity (D.Any f32))
+            ~shape:(Iarray.of_list [ c.grows; c.gterms ])
+            ~axes:[| 1 |] [| sum |]
+            (facts ~dsts:[| A.Any z |] [| Nx_kernel.Plain x |]) )
+    | 1 ->
+        let z = A.create d f32 (Iarray.of_list [ c.grows; c.gterms ]) in
+        ( z,
+          [ A.Any x ],
+          Nx_metal.Loop.scan ~gpu (identity (D.Any f32)) ~axis:1 sum
+            (facts ~dsts:[| A.Any z |] [| Nx_kernel.Plain x |]) )
+    | _ -> (
+        let z = A.create d f32 (Iarray.of_list [ c.grows; c.gcols ]) in
+        let operand a = { Nx_kernel.array = A.Any a; scale = None } in
+        ( z,
+          [ A.Any x; A.Any y ],
+          match
+            Nx_metal.Contract.call ~gpu
+              ~ops:[| A.Any z; A.Any x; A.Any y |]
+              ~batch:(Iarray.of_list [])
+              ~contracting:(Iarray.of_list [ (1, 0) ])
+              ~segments:None ~acc:(D.Any f32) ~dst:(A.Any z) ~init:None
+              (operand x) (operand y)
+          with
+          | Ok (Nx_metal.Contract.Planned p) -> Ok p
+          | Ok (Recast _) -> failf "%a: recast" pp_planned_for c
+          | Error a -> Error a ))
+  in
+  (* The launches and the elements of the call planned for [cores] cores, or
+     [None] where it declines. *)
+  let run cores =
+    let gpu = Plan.gpu ~cores ~granted in
+    match bounded c.gbudget (fun () -> plan gpu) with
+    | _, _, (Error _ | Ok None) -> None
+    | z, read, Ok (Some p) ->
+        let read = Iarray.of_list read in
+        equal ~msg:"the answer" answer A.Done
+          (Nx_metal.call d ~written:[| A.Any z |] ~read p);
+        Some (Array.length (Plan.unroll p.runs), elements z)
+  in
+  cover "a sum" (c.gfamily = 0);
+  cover "a cumulative sum" (c.gfamily = 1);
+  cover "a product" (c.gfamily = 2);
+  cover "an Apple7 GPU's cores" (List.mem c.gcores apple7_cores);
+  match (run Plan.fewest_cores, run c.gcores) with
+  | Some (n, want), Some (m, got) ->
+      cover "plans of other launch counts" (n <> m);
+      equal ~msg:"the elements" (array string) want got
+  | None, _ | _, None -> ()
 
 (* Contraction plans *)
 
@@ -10519,7 +10680,7 @@ let ruled (e : C.extents) =
     spans
 
 let planned e =
-  match C.plan e with
+  match C.plan ~gpu:declared e with
   | Some p -> p
   | None -> failf "%a has no plan under the library's budget" pp_extents e
 
@@ -10544,7 +10705,7 @@ let law_plan c =
 let estimate e p l =
   Plan.dispatch
   +. C.estimate e p ~bandwidth:Plan.bandwidth ~share:Plan.core_share
-       ~cores:Plan.cores ~op_rate:Plan.op_rate l
+       ~cores:(Plan.cores declared) ~op_rate:Plan.op_rate l
 
 (* The estimate of [tiles] tiles over a chunk of [length] terms, whole ranges at
    [0], resuming at [chunk > 0]. *)
@@ -10576,7 +10737,7 @@ let law_windows c =
   let allowed =
     Float.min Plan.budget (Float.max 1e-8 (lib.seconds /. Float.of_int c.cut))
   in
-  let got = bounded allowed (fun () -> C.plan c.e) in
+  let got = bounded allowed (fun () -> C.plan ~gpu:declared c.e) in
   let total = c.e.batch * lib.padded in
   let block = lib.tiles_n lsl lib.swizzle in
   let g = spread_of (c.e.stage, lib.tile) in
@@ -10693,7 +10854,7 @@ let grouped_call =
    every launch within the budget. *)
 let law_grouped_plan c =
   let e = c.ge and g = c.groups in
-  match C.grouped e ~groups:g with
+  match C.grouped ~gpu:declared e ~groups:g with
   | None -> fail "no plan"
   | Some p ->
       let tile = if e.m >= 16 * g then C.G32 else C.G16 in
@@ -10726,7 +10887,7 @@ let law_grouped_plan c =
         (fun (l : C.launch) ->
           at_most ~msg:"a launch" float_exact ~than:Plan.budget l.seconds)
         p.launches;
-      let other = C.grouped { e with nk = not e.nk } ~groups:g in
+      let other = C.grouped ~gpu:declared { e with nk = not e.nk } ~groups:g in
       equal ~msg:"another layout" (option string)
         (Some (shape p))
         (Option.map shape other)
@@ -13345,7 +13506,7 @@ let rows_plan ?stage c =
       source = 0;
     }
   in
-  match C.grouped e ~groups:c.rg with
+  match C.grouped ~gpu:declared e ~groups:c.rg with
   | Some p -> p
   | None -> failf "%a has no plan" pp_extents e
 
@@ -14769,7 +14930,7 @@ let law_mixed_casts w =
     let e =
       { C.batch = bt; m; n; k; stage; nk = c.vnk; complex = false; source = 0 }
     in
-    Option.map (fun (p : C.t) -> p.tile) (C.plan e)
+    Option.map (fun (p : C.t) -> p.tile) (C.plan ~gpu:declared e)
   in
   let tiled t = (cast_a || cast_b) && (not (ran launches)) && tile = Some t in
   cover "64 x 64 tiles, a cast" (tiled C.T64);
@@ -15322,7 +15483,9 @@ let law_mixed_pieces (w, p) =
       source = 0;
     }
   in
-  let ranges = match C.plan e with Some p -> p.ranges | None -> 1 in
+  let ranges =
+    match C.plan ~gpu:declared e with Some p -> p.ranges | None -> 1
+  in
   let sizes = Array.map (Pc.bytes axes ~a:line_a ~b:line_b) boxes in
   let shares =
     band_shares ~vector:ran ~w:w_bytes ~lines:(line_a, line_b) sizes
@@ -16853,7 +17016,9 @@ let test_vector_lanes (k, want) =
   in
   List.iter
     (fun kn ->
-      match C.Vector.plan e ~key:C.Vector.Dense_f16 ~rows:false ~kn with
+      match
+        C.Vector.plan ~gpu:declared e ~key:C.Vector.Dense_f16 ~rows:false ~kn
+      with
       | None -> fail "no plan"
       | Some p ->
           equal ~msg:"the lanes" int want p.lanes;
@@ -17262,7 +17427,7 @@ let law_vector_bits c =
           source = 0;
         }
       in
-      match C.Vector.plan e ~key ~rows:segmented ~kn:c.xkn with
+      match C.Vector.plan ~gpu:declared e ~key ~rows:segmented ~kn:c.xkn with
       | Some p -> bounded (0.6 *. p.seconds) f
       | None -> fail "no vector plan"
   in
@@ -17586,7 +17751,10 @@ let law_vector_bits c =
           source = 0;
         }
       in
-      match if segmented then C.grouped e ~groups:g else C.plan e with
+      match
+        if segmented then C.grouped ~gpu:declared e ~groups:g
+        else C.plan ~gpu:declared e
+      with
       | Some p -> p.ranges
       | None -> fail "no tiles' plan"
   in
@@ -17691,7 +17859,7 @@ let test_vector_terms (key, rows, kn, m) =
     }
   in
   let found =
-    match C.Vector.plan e ~key ~rows ~kn with
+    match C.Vector.plan ~gpu:declared e ~key ~rows ~kn with
     | Some v when Array.length v.launches > 0 -> "launches"
     | Some _ | None -> "no launch"
   in
@@ -17713,7 +17881,9 @@ let test_tiles_past_terms (key, rows, kn) =
   let e =
     { C.batch = 1; m; n = 8192; k; stage; nk = not kn; complex = false; source }
   in
-  let plan = if rows then C.grouped e ~groups:1 else C.plan e in
+  let plan =
+    if rows then C.grouped ~gpu:declared e ~groups:1 else C.plan ~gpu:declared e
+  in
   equal ~msg:"a plan" bool true (Option.is_some plan)
 
 let vector_terms_cases =
@@ -17761,7 +17931,7 @@ let terms_plan (k, n) =
   let dst = A.create dv D.Float32 (Iarray.of_list [ 1; n ]) in
   let operand x = { Nx_kernel.array = A.Any x; scale = None } in
   match
-    C.call
+    C.call ~gpu:(Nx_metal.gpu dv)
       ~ops:[| A.Any dst; A.Any a; A.Any b |]
       ~batch:(Iarray.of_list [])
       ~contracting:(Iarray.of_list [ (1, 0) ])
@@ -19331,7 +19501,7 @@ let test_part_budget () =
   let d = S.device () in
   let m = 2048 in
   let at k =
-    C.plan
+    C.plan ~gpu:(Nx_metal.gpu d)
       {
         C.batch = 1;
         m;
@@ -19360,7 +19530,7 @@ let test_part_budget () =
     in
     let dst = A.create d D.Float32 (Iarray.of_list [ m; m ]) in
     let x = wide row in
-    C.call
+    C.call ~gpu:(Nx_metal.gpu d)
       ~ops:[| A.Any dst; A.Any x; A.Any x |]
       ~batch:(Iarray.of_list [])
       ~contracting:(Iarray.of_list [ (1, 1) ])
@@ -19371,7 +19541,7 @@ let test_part_budget () =
     Array.fold_left
       (fun s (l : Plan.launch) ->
         s
-        +. Plan.seconds
+        +. Plan.seconds ~gpu:declared
              ~threads:(Nx_metal.Kernels.threads l.kernel)
              ~groups:l.groups ~resident:l.resident l.cost)
       0. (Plan.unroll c.runs)
@@ -19380,7 +19550,7 @@ let test_part_budget () =
     Array.fold_left
       (fun s (l : Plan.launch) ->
         s
-        +. Plan.seconds
+        +. Plan.seconds ~gpu:declared
              ~threads:(Nx_metal.Kernels.threads l.kernel)
              ~groups:l.groups ~resident:l.resident l.cost)
       0. (Plan.unroll p.runs)
@@ -19464,7 +19634,7 @@ let part_kernels =
   [| Nx_metal.Kernels.Zero; Nx_metal.Kernels.Copy_run; Nx_metal.Kernels.Copy |]
 
 let plan_of c =
-  let b = Plan.make () in
+  let b = Plan.make ~gpu:declared in
   if c.peak > 0 then ignore (Plan.take b c.peak);
   List.iter
     (fun (k, g, slot) ->
@@ -19478,7 +19648,7 @@ let plan_of c =
   Plan.finish b
 
 let launch_time (l : Plan.launch) =
-  Plan.seconds
+  Plan.seconds ~gpu:declared
     ~threads:(Nx_metal.Kernels.threads l.kernel)
     ~groups:l.groups ~resident:l.resident l.cost
 
@@ -19645,7 +19815,7 @@ let production_examples =
 (* The most bytes a one-group launch of [kernel] costs within [s] seconds. *)
 let bytes_within kernel s =
   let time bytes =
-    Plan.seconds
+    Plan.seconds ~gpu:declared
       ~threads:(Nx_metal.Kernels.threads kernel)
       ~groups:(1, 1, 1) ~resident:1 (cost ~bytes ())
   in
@@ -19662,7 +19832,7 @@ let bytes_within kernel s =
    later part passes it. Planned only. *)
 let law_production c =
   let st = Random.State.make [| c.pseed |] in
-  let b = Plan.make () in
+  let b = Plan.make ~gpu:declared in
   for _ = 1 to c.count do
     let kernel = part_kernels.(Random.State.int st 3) in
     let bytes =
@@ -19726,7 +19896,7 @@ let held_kernels =
    its builder collected. *)
 let held_plan h =
   let st = Random.State.make [| h.hseed |] in
-  let b = Plan.make () in
+  let b = Plan.make ~gpu:declared in
   let bound = ref 0 in
   let launch () =
     let kernel = held_kernels.(Random.State.int st 5) in
@@ -19849,7 +20019,7 @@ let repeated_examples =
   ]
 
 let repeated_plan c ~by_hand =
-  let b = Plan.make () in
+  let b = Plan.make ~gpu:declared in
   let add (k, g, slot) =
     let kernel = part_kernels.(k) in
     let slot = if slot = 4 then Plan.workspace b else Plan.slot b slot in
@@ -20013,7 +20183,7 @@ let law_repeat c =
    every middle part and the last: the size of eig's reserved run at memory's
    frontier. Planned only. *)
 let test_repeat_production () =
-  let b = Plan.make () in
+  let b = Plan.make ~gpu:declared in
   let slot = Plan.slot b 0 in
   let launch () =
     Plan.launch b Nx_metal.Kernels.Zero ~groups:(1, 1, 1) ~cost:(cost ())
@@ -20054,7 +20224,7 @@ let test_repeat_keys () =
       [| { Plan.word = 0; slot; write = true } |]
   in
   let call ~repeat =
-    let b = Plan.make () in
+    let b = Plan.make ~gpu:declared in
     let slot = Plan.slot b 0 in
     if repeat then Plan.repeat b ~times:6 (fun () -> launch b slot)
     else
@@ -20077,9 +20247,9 @@ let test_repeat_keys () =
   let (), replayed = Plan.traced (fun () -> Plan.replay r) in
   equal ~msg:"replayed" int 6 (List.length replayed);
   raises (Invalid_argument "Plan.repeat: times") (fun () ->
-      Plan.repeat (Plan.make ()) ~times:0 ignore);
+      Plan.repeat (Plan.make ~gpu:declared) ~times:0 ignore);
   raises (Invalid_argument "Plan.repeat: within a repeat") (fun () ->
-      let b = Plan.make () in
+      let b = Plan.make ~gpu:declared in
       Plan.repeat b ~times:2 (fun () -> Plan.repeat b ~times:2 ignore))
 
 (* nx_metal.mli: a call computes alike whatever parts run it; a part the same
@@ -20103,7 +20273,7 @@ let test_repeat_door () =
   in
   let swaps times =
     let x = array a and y = array b' in
-    let b = Plan.make () in
+    let b = Plan.make ~gpu:declared in
     let sx = Plan.slot b 0 and sy = Plan.slot b 1 and ws = Plan.workspace b in
     let at = Plan.take b (4 * n) in
     let site slot base =
@@ -20152,7 +20322,7 @@ let test_repeat_door () =
 (* plan.mli: parts of the same kernels and refs share a key; a part keeps its
    submission by its own launches. *)
 let test_part_keys () =
-  let b = Plan.make () in
+  let b = Plan.make ~gpu:declared in
   let slot = Plan.slot b 0 in
   for _ = 1 to 6 do
     Plan.launch b Nx_metal.Kernels.Zero ~groups:(1, 1, 1) ~cost:(cost ())
@@ -20788,6 +20958,8 @@ let () =
              prop ~examples:looped_examples
                "each launch of a loop keeps within the time budget" looped
                law_loop_budget;
+             prop "a call's bits do not change with the GPU it is planned for"
+               planned_for law_planned_for;
            ];
          group "contraction plans"
            [

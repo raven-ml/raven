@@ -106,14 +106,15 @@ val most_refs : int
     several launches.
 
     A launch states its {!cost} in counts its family can make; {!seconds} alone
-    turns them into time, on the M1's of 7 cores, taken to be the slowest GPU
-    nx.metal computes on, with a core reading at the least share of its GPU's
-    bandwidth known ({!core_share}). The estimate is meant to err high: it adds
-    the times of the launch's traffic, its work and its longest chain, which the
-    GPU overlaps, and each rate is one a launch reaches at best. The rates below
-    are measured, on the M1 Max, where they say so. A family's weights, the
-    counts it gives an operation, are its estimates where it does not state a
-    measurement. *)
+    turns them into time, on the GPU its call is planned for ({!type-gpu}), with
+    a core reading at the least share of its GPU's bandwidth known
+    ({!core_share}). A device plans as a GPU of {!fewest_cores} cores, the M1's,
+    taken to be the slowest GPU nx.metal computes on. The estimate is meant to
+    err high: it adds the times of the launch's traffic, its work and its
+    longest chain, which the GPU overlaps, and each rate is one a launch reaches
+    at best. The rates below are measured, on the M1 Max, where they say so. A
+    family's weights, the counts it gives an operation, are its estimates where
+    it does not state a measurement. *)
 
 type cost = {
   bytes : int;
@@ -162,9 +163,10 @@ val bandwidth : float
     Max reaches 0.93 of its own in a copy, and more counted in whole lines from
     a source whose reads share none. *)
 
-val cores : int
-(** [cores] is 7, the M1's GPU cores, each of which runs a group whole: the
-    fewest of the family's GPUs. *)
+val fewest_cores : int
+(** [fewest_cores] is 7, the M1's GPU cores, the fewest of the GPUs nx.metal
+    computes on. Every device is planned for at it, so that the estimates count
+    at least the groups any of them runs a core. *)
 
 val core_share : float
 (** [core_share] is about 7.08e9 bytes a second, the least share of its GPU's
@@ -245,26 +247,58 @@ val part_launches : int
 val allowed : unit -> float
 (** [allowed ()] is {!budget}, or less in tests ({!bound_budget}). *)
 
+type gpu
+(** The type for the GPU a call is planned for: its cores, and the threads Metal
+    lets a group of each kernel's pipeline have. A core's threads, threadgroup
+    memory and lanes are taken to be the same on every GPU of nx.metal. *)
+
+val gpu : cores:int -> granted:(Kernels.t -> int) -> gpu
+(** [gpu ~cores ~granted] is a GPU of [cores] cores, each of which runs a group
+    whole, on which Metal lets a group of [k]'s pipeline have [granted k]
+    threads, which its registers bound.
+
+    Raises [Invalid_argument] if [cores] is not positive. *)
+
+val cores : gpu -> int
+(** [cores g] is [g]'s cores. *)
+
+val granted : gpu -> Kernels.t -> int
+(** [granted g k] is the threads Metal lets a group of [k]'s pipeline have on
+    [g]. *)
+
 val seconds :
-  threads:int -> groups:int * int * int -> ?resident:int -> cost -> float
-(** [seconds ~threads ~groups ~resident c] estimates the time of a launch over
-    [g] groups of [threads] threads, the product of [groups], of which a core
-    holds [resident] at once (defaults to [1]), and cost [c]: {!dispatch}, plus
-    [c.chain] at {!lane_rate} for each wave of [resident * cores] groups, plus
-    the time of [c.bytes], [c.lone] and [c.ops]:
-    - for [g < cores], [c.bytes] and [c.lones] times [c.lone] at {!bandwidth},
-      and [c.ops] over the lanes its groups fill, [threads] up to {!lanes} a
-      group, at {!op_rate};
-    - otherwise that of the core that runs [q = ceil (g / cores)] groups, each
-      of [1/g] of [c.bytes] and [c.ops], and [min q c.lones] of them [c.lone]
-      each: their bytes at {!core_share}, and their ops over the lanes
+  gpu:gpu ->
+  threads:int ->
+  groups:int * int * int ->
+  ?resident:int ->
+  cost ->
+  float
+(** [seconds ~gpu ~threads ~groups ~resident c] estimates the time on [gpu] of a
+    launch over [g] groups of [threads] threads, the product of [groups], of
+    which a core holds [resident] at once (defaults to [1]), and cost [c]:
+    {!dispatch}, plus [c.chain] at {!lane_rate} for each wave of
+    [resident * cores gpu] groups, plus the time of [c.bytes], [c.lone] and
+    [c.ops]:
+    - for [g < cores gpu], [c.bytes] and [c.lones] times [c.lone] at
+      {!bandwidth}, and [c.ops] over the lanes its groups fill, [threads] up to
+      {!lanes} a group, at {!op_rate};
+    - otherwise that of the core that runs [q = ceil (g / cores gpu)] groups,
+      each of [1/g] of [c.bytes] and [c.ops], and [min q c.lones] of them
+      [c.lone] each: their bytes at {!core_share}, and their ops over the lanes
       [min q resident] groups of [threads] fill, up to {!lanes}, at {!op_rate}.
 
-    At a group's cost, [c.lone] and [c.lones] that do not fall as [g] grows, and
-    [c.lones <= g], a launch of more groups takes no less time, and for [k >= 1]
-    one of [k * cores + 1] to [(k + 1) * cores] groups the same where
-    [min q c.lones] is. So a [fits] that bounds [seconds] at the groups of each
-    count holds of every count below one it holds of, as {!most} needs. *)
+    At a group's cost, [c.lone] and [c.lones] that do not fall as [g] grows,
+    [c.lones <= g] and a [gpu] of at most 9 cores, a launch of more groups takes
+    no less time: a launch of [cores gpu - 1] groups reads their bytes at
+    {!bandwidth}, one of [cores gpu] reads one group's at {!core_share}, and
+    {!bandwidth} is 8.2 times {!core_share}, so [cores gpu - 1 <= 8.2]. For
+    [k >= 1], one of [k * cores gpu + 1] to [(k + 1) * cores gpu] groups takes
+    the same where [min q c.lones] is. So a [fits] that bounds [seconds] at the
+    groups of each count holds of every count below one it holds of, as {!most}
+    needs.
+
+    A planner passes [seconds] the [gpu] its builder is made for ({!make}),
+    since {!launch} refuses a launch past {!allowed}[ ()] at that one. *)
 
 val estimate :
   bandwidth:float ->
@@ -281,26 +315,26 @@ val estimate :
     of them a core's (defaults to [bandwidth /. float cores]), and [cores] cores
     of {!lanes} lanes of [op_rate] [float32] operations a second, for the bench,
     which checks a launch's time on the M1 Max against it plus the fixed cost it
-    measures there. {!seconds} is it at the M1's rates and {!core_share}, plus
-    {!dispatch}. *)
+    measures there. {!seconds} is it at {!op_rate}, {!core_share} and its gpu's
+    cores, plus {!dispatch}. *)
 
 val holds : threads:int -> int -> int
 (** [holds ~threads shared] is the most groups of [threads] threads and [shared]
     threadgroup memory bytes a core holds at once by its 3072 threads and 64 KiB
     of threadgroup memory, a group's rounded up to 16 bytes. *)
 
-val resident : granted:(Kernels.t -> int) -> Kernels.t -> shared:int -> int
-(** [resident ~granted k ~shared] is the groups of [k] a core holds at once when
-    each takes [shared] bytes of threadgroup memory: {!holds} at [k]'s threads,
-    bounded by its registers. [granted k] is the threads Metal lets a group of
-    [k]'s pipeline have, which its registers bound: a group runs on one core, so
-    the core holds that many threads of it at once. It is at least [1] where
-    [granted k] is at least {!Kernels.threads}[ k], as resolving a pipeline
-    checks, and [shared] is at most {!group_memory}. It is [1] for a kernel
-    whose threads are declared its most, as the factorisations' and the spectral
-    routines' are, since Metal grants it exactly those: their estimates count
-    one group a core at a time, which errs high, by up to {!holds} times for a
-    step its chain bounds. *)
+val resident : gpu:gpu -> Kernels.t -> shared:int -> int
+(** [resident ~gpu k ~shared] is the groups of [k] a core of [gpu] holds at once
+    when each takes [shared] bytes of threadgroup memory: {!holds} at [k]'s
+    threads, bounded by its registers. {!granted}[ gpu k] is the threads Metal
+    lets a group of [k]'s pipeline have, which its registers bound: a group runs
+    on one core, so the core holds that many threads of it at once. It is at
+    least [1] where {!granted}[ gpu k] is at least {!Kernels.threads}[ k], as
+    resolving a pipeline checks, and [shared] is at most {!group_memory}. It is
+    [1] for a kernel whose threads are declared its most, as the factorisations'
+    and the spectral routines' are, since Metal grants it exactly those: their
+    estimates count one group a core at a time, which errs high, by up to
+    {!holds} times for a step its chain bounds. *)
 
 val most : fits:(int -> bool) -> int -> int option
 (** [most ~fits groups] is the most groups up to [groups] that [fits], by
@@ -379,8 +413,11 @@ type t = private {
 type builder
 (** The type for calls being planned. *)
 
-val make : unit -> builder
-(** [make ()] is a call of no launch and no slot. *)
+val make : gpu:gpu -> builder
+(** [make ~gpu] is a call for [gpu] of no launch and no slot. *)
+
+val gpu_of : builder -> gpu
+(** [gpu_of b] is the gpu [b] is made for. *)
 
 val slot : builder -> int -> int
 (** [slot b k] is the index of a slot of [b] that holds the buffer of the call's
@@ -469,9 +506,9 @@ val launch :
     if [threads] is not positive or above {!Kernels.threads}[ k], if [resident]
     is not positive or more groups than a core's 3072 threads or 64 KiB of
     threadgroup memory hold, a group's rounded up to 16 bytes, if a count of
-    [cost] is negative, if the launch's {!seconds} exceed {!allowed}[ ()], if
-    [w] is not {!Kernels.words}[ k] words, if a ref's word is not among them, or
-    if [refs] holds more than {!most_refs}. *)
+    [cost] is negative, if the launch's {!seconds} on [b]'s gpu exceed
+    {!allowed}[ ()], if [w] is not {!Kernels.words}[ k] words, if a ref's word
+    is not among them, or if [refs] holds more than {!most_refs}. *)
 
 val repeat : builder -> times:int -> (unit -> unit) -> unit
 (** [repeat b ~times f] adds the launches [f ()] adds to [b], run [times] times

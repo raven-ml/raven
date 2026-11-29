@@ -6,8 +6,11 @@
 (** Maps that move bits: plans of the copy kernels. *)
 
 val map :
-  Nx_kernel.Prog.t -> Operands.t -> (Plan.t option, Nx_array.answer) result
-(** [map p xs] plans [p] into the destinations of the call of facts [xs]
+  gpu:Plan.gpu ->
+  Nx_kernel.Prog.t ->
+  Operands.t ->
+  (Plan.t option, Nx_array.answer) result
+(** [map ~gpu p xs] plans [p] into the destinations of the call of facts [xs]
     ({!Operands}), each C-contiguous, where each output is an operand's bits,
     the operand itself or a [Copy], a [Bitcast], or a [Cast] of it into its own
     dtype or between integers of one width, of a [Plain] load of a dtype of a
@@ -23,7 +26,8 @@ val map :
     is [Ok None] for a call of no element, and [Error Declined] for a
     destination that is not C-contiguous and for every other program.
 
-    nx.metal has checked the call: [p] and [xs] fit. *)
+    nx.metal has checked the call: [p] and [xs] fit. Its launches are planned
+    for [gpu]. *)
 
 (** {1:loops Copies in a loop}
 

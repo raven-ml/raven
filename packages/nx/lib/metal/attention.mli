@@ -14,14 +14,14 @@ val bound_offsets : int -> unit
 (** [bound_offsets n] is nx_metal.mli's [bound_offsets]. *)
 
 val plan :
-  holds:(Kernels.t -> int) ->
+  gpu:Plan.gpu ->
   Nx_kernel.Prog.t ->
   scale:float ->
   paged:bool ->
   lengths:bool ->
   Operands.t ->
   (Plan.t option, Nx_array.answer) result
-(** [plan ~holds p ~scale ~paged ~lengths xs] plans the attention by [p] of the
+(** [plan ~gpu p ~scale ~paged ~lengths xs] plans the attention by [p] of the
     call of facts [xs]: destinations [o] and [lse], then loads [q], [k] and [v],
     the table where [paged], the lengths where [lengths], and [p]'s loads. It is
     [Ok None] for a call of no row and [Error Declined] where a unit's estimate

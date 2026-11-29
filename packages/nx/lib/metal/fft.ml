@@ -555,7 +555,7 @@ let fft_chain s ~tl ~simd ~barriers =
    {!Plan.allowed}, each of the most blocks that fit from where the last ends:
    [bytes first c], the bytes of blocks [first] to [first + c - 1], a group's
    operations, the launch's tables. *)
-let split ~name ~threads ~bytes ~ops ~chain ~tables blocks =
+let split ~gpu ~name ~threads ~bytes ~ops ~chain ~tables blocks =
   let cost first c =
     {
       Plan.bytes = bytes first c + tables;
@@ -566,7 +566,7 @@ let split ~name ~threads ~bytes ~ops ~chain ~tables blocks =
     }
   in
   let seconds first c =
-    Plan.seconds ~threads ~groups:(c, 1, 1) (cost first c)
+    Plan.seconds ~gpu ~threads ~groups:(c, 1, 1) (cost first c)
   in
   let allowed = Plan.allowed () in
   let rec most first lo hi =
@@ -594,11 +594,12 @@ let per_block b _ c = c * b
 
 (* Planning *)
 
-(* The launches planned so far, the last first, the workspace's bytes, and the
-   byte from which the axis being planned takes its own. A [tally] plans no
-   launch: it sums each work's seconds as one launch, [whole]. Without
-   [columns], no line takes the column step. *)
+(* The GPU the call is for, the launches planned so far, the last first, the
+   workspace's bytes, and the byte from which the axis being planned takes its
+   own. A [tally] plans no launch: it sums each work's seconds as one launch,
+   [whole]. Without [columns], no line takes the column step. *)
 type acc = {
+  gpu : Plan.gpu;
   name : string;
   tally : bool;
   columns : bool;
@@ -609,8 +610,9 @@ type acc = {
   bases : int * int;
 }
 
-let start ?(columns = true) ~bases name =
+let start ~gpu ?(columns = true) ~bases name =
   {
+    gpu;
     bases;
     name;
     tally = false;
@@ -630,7 +632,7 @@ let push acc ~work ~src ~dst ~threads ~shared ~bytes ~ops ~chain ~tables blocks
   if blocks > 0 then
     acc.whole <-
       acc.whole
-      +. Plan.seconds ~threads ~groups:(blocks, 1, 1)
+      +. Plan.seconds ~gpu:acc.gpu ~threads ~groups:(blocks, 1, 1)
            {
              Plan.bytes = bytes 0 blocks + tables;
              lone = 0;
@@ -654,7 +656,8 @@ let push acc ~work ~src ~dst ~threads ~shared ~bytes ~ops ~chain ~tables blocks
             seconds;
           }
           :: acc.launches)
-      (split ~name:acc.name ~threads ~bytes ~ops ~chain ~tables blocks)
+      (split ~gpu:acc.gpu ~name:acc.name ~threads ~bytes ~ops ~chain ~tables
+         blocks)
 
 (* An inverse conjugates each point a launch loads and each it stores, a
    negation each: two operations a point, charged in both directions on every
@@ -1288,10 +1291,10 @@ let run acc ?(before = ignore) jobs =
     Some (finish acc)
   end
 
-let start_call ?columns name ~bases:((bx, bd) as bases) =
+let start_call ~gpu ?columns name ~bases:((bx, bd) as bases) =
   let line b = b >= 0 && b < Plan.line in
   if not (line bx && line bd) then invalid_arg (name ^ ": bases");
-  start ?columns ~bases name
+  start ~gpu ?columns ~bases name
 
 let line_offset b =
   if Rig.Buffer.aligned b ~at:0 Plan.line then 0
@@ -1305,11 +1308,11 @@ let line_offset b =
     (Plan.line - !x) mod Plan.line
   end
 
-let plan_c2c ~columns ~bases ~axes x ~dst =
+let plan_c2c ~columns ~gpu ~bases ~axes x ~dst =
   let name = "Fft.c2c" in
   if L.shape x <> L.shape dst then invalid_arg (name ^ ": shapes differ");
   check_axes name axes (L.rank x);
-  let acc = start_call ~columns name ~bases in
+  let acc = start_call ~gpu ~columns name ~bases in
   let last = Array.length axes - 1 in
   let on_dst = (dst, Dst, width) in
   let job i =
@@ -1338,14 +1341,14 @@ let bins shape axis =
 let real_line n =
   if n mod 2 = 0 then line (n / 2) ~real:true else line n ~real:false
 
-let r2c ~bases ~axes x ~dst =
+let r2c ~gpu ~bases ~axes x ~dst =
   let name = "Fft.r2c" in
   check_axes name axes (L.rank x);
   let last = Array.length axes - 1 in
   let a = axes.(last) in
   if L.shape dst <> bins (L.shape x) a then
     invalid_arg (name ^ ": shapes differ");
-  let acc = start_call name ~bases in
+  let acc = start_call ~gpu name ~bases in
   let n = L.dim x a in
   let reals = (x, Operand, real_width) and on_dst = (dst, Dst, width) in
   (* Lines of no point store a bin each from a step of one point; the other
@@ -1368,14 +1371,14 @@ let r2c ~bases ~axes x ~dst =
   in
   run acc jobs
 
-let c2r ~bases ~axes x ~dst =
+let c2r ~gpu ~bases ~axes x ~dst =
   let name = "Fft.c2r" in
   check_axes name axes (L.rank dst);
   let last = Array.length axes - 1 in
   let a = axes.(last) in
   if L.shape x <> bins (L.shape dst) a then
     invalid_arg (name ^ ": shapes differ");
-  let acc = start_call name ~bases in
+  let acc = start_call ~gpu name ~bases in
   let operand = (x, Operand, width) in
   (* The other axes into a C-contiguous copy at the workspace's first byte, the
      axes' own workspace past it. *)
