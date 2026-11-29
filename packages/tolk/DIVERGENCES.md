@@ -5777,11 +5777,12 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
   proper's own command saves the starts: Clang's driver starts a process for
   each of several sources (`clang -c a.c b.c` costs as many starts as
   `clang -c` per source).
-- **Reason:** (d): rune's compile bench rows `scan/checks-48`,
-  `scan/tridiagonal-100`, `devices/partials-16` and `model/schools-start`,
-  which compile 111, 52, 60 and 39 host kernels, most under 8 KB, where
-  Clang's start dominates. On fudge checks-48's 111 kernels took 2.4-3.5 s of
-  CPU as 111 runs and 0.54-0.65 s as one run of the compiler proper. A text
+- **Reason:** (d): rune's compile bench rows `scan/tridiagonal-100`,
+  `devices/partials-16` and `model/schools-start`, which compile 38, 38 and
+  26 host kernels, most under 8 KB, where Clang's start dominates. On fudge
+  tridiagonal-100's 38 kernels took 1.31-1.38 s of CPU as 38 runs and
+  0.54-0.56 s as one run of the compiler proper, and at fudge's default
+  `PARALLEL` of 14 a schedule's kernels make at most 14 runs. A text
   compiled once across workers: (d), its time to measure on fudge, with no
   bench row yet: tessera's cold training step compiled 5 of its 165 sources
   twice at 2 workers, each a compile that makes a binary already being
