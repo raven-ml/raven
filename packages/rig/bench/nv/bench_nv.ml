@@ -325,11 +325,18 @@ let alloc_rows =
       alloc "pinned-64MiB" Pinned (64 * mib);
     ]
 
+(* 64 KiB of written host pages mapped for the GPU, then freed. The call is
+   rig's fixed path, the RM's descriptor and unified memory's range and mapping
+   with their frees, plus the driver's work for each of the 16 pages, about 15%
+   of it: a regression in either shows, as a mapping made in pieces or pages
+   pinned twice would. Larger buffers time mostly that per-page work, whose cost
+   follows where the host placed the pages: over 256 MiB it moved from 16.7 to
+   27.1 ms between processes of one build. *)
 let map_host_rows =
-  let n = 256 * mib in
+  let n = 64 * kib in
   Thumper.group "map-host"
     [
-      row "256MiB"
+      row "64KiB"
         (fun () -> (dev (), touched n))
         (fun (t, p) ->
           N.free t.g
