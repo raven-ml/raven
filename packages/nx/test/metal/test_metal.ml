@@ -4506,13 +4506,15 @@ let columned =
       ]
   in
   (* Few rows take outputs on both sides of the few-term form's least, 1024,
-     alone or 3 a batch; 33 rows and the block's edge, which the row path takes,
-     enough outputs and few. *)
+     alone or 3 a batch, half the draws at least 1024 alone; 33 rows and the
+     block's edge, which the row path takes, enough outputs and few. *)
   let cols r =
-    of_list ~pp:Format.pp_print_int
-      (if r <= 17 then [ 1; 2; 33; 341; 342; 1023; 1024; 4097 ]
-       else if r = 33 then [ 2730; 2731; 8191; 8192 ]
-       else [ 2; 33 ])
+    let ints = of_list ~pp:Format.pp_print_int in
+    if r <= 17 then
+      frequency
+        [ (1, ints [ 1; 2; 33; 341; 342; 1023 ]); (1, ints [ 1024; 4097 ]) ]
+    else if r = 33 then ints [ 2730; 2731; 8191; 8192 ]
+    else ints [ 2; 33 ]
   in
   let view =
     frequency
@@ -4536,8 +4538,8 @@ let columned =
        in
        (rdt, red)
      in
-     (* The extremes' cases whose columns may hold their identity alone, a
-        quarter of the draws, so that every run reaches them. *)
+     (* The extremes' cases whose columns may hold their identity alone, and
+        float32's, a fifth of the draws each, so that every run reaches them. *)
      let* rdt, red =
        frequency
          [
@@ -4547,6 +4549,10 @@ let columned =
                  (D.Any D.Int32, Nx_kernel.Monoid Max);
                  (D.Any D.Uint32, Nx_kernel.Monoid Min);
                ] );
+           ( 1,
+             map
+               (fun r -> (D.Any D.Float32, r))
+               (of_list Nx_kernel.[ Monoid Sum; Monoid Max; Monoid Min ]) );
            (3, any);
          ]
      in
