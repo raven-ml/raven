@@ -10,8 +10,10 @@
    <= t2] of [a + t (b - a)], clamped to [0, 1]. Its contribution to the area
    (Green's theorem) is the segment from [p1] to [p2], inside the disc, and an
    arc of the circle for each part outside: from [a]'s radial projection onto
-   the circle to [p1]'s, and from [p2]'s to [b]'s. The pieces of all four edges
-   join into one closed curve, which bounds the cell's part inside the disc.
+   the circle to [p1]'s, and from [p2]'s to [b]'s, with a radial piece from each
+   of [p1] and [p2] to its projection, empty where the point is on the circle.
+   The pieces of all four edges join into one closed curve, which bounds the
+   cell's part inside the disc.
 
    Each term is taken about the cell's first corner [c0], so its size is the
    cell's: a segment from [p] to [q] adds [(p - c0) × (q - c0) / 2], and an arc
@@ -125,12 +127,20 @@ let edge r c0 a b =
   in
   let t2 = Nx.where crossing (clamp01 (Nx.div (Nx.sub root qb) qa)) nearest in
   let p1 = along a t1 d and p2 = along a t2 d in
+  let s1 = project r p1 and s2 = project r p2 in
+  (* The radial pieces cancel between the two edges of a corner inside. A [t]
+     clamped at a corner that the circle passes through, exactly or within
+     rounding, holds its point while the circle moves: the piece then joins the
+     point to the circle, so the curve stays closed and the derivative keeps
+     the arc. *)
   let term =
     Nx.add
-      (cross (sub p1 c0) (sub p2 c0))
       (Nx.add
-         (arc r c0 (project r a) (project r p1))
-         (arc r c0 (project r p2) (project r b)))
+         (cross (sub s1 c0) (sub p1 c0))
+         (Nx.add
+            (cross (sub p1 c0) (sub p2 c0))
+            (cross (sub p2 c0) (sub s2 c0))))
+      (Nx.add (arc r c0 (project r a) s1) (arc r c0 s2 (project r b)))
   in
   let q = along a nearest d in
   (term, dot q q)

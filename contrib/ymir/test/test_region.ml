@@ -510,6 +510,15 @@ let narrow =
           shapes_agree Nx.float8_e4m3fn 0x1p-5;
           shapes_agree Nx.float8_e5m2 0x1p-4);
       prop "a narrow float weighs at float32, rounded once"
+        ~examples:
+          [
+            (* The corner at row 12.5, column 18.5 lies 4e-7 inside the circle,
+               within float32's rounding of it. *)
+            ( 0,
+              ( (14., 14.),
+                4.393039517993924,
+                (0.0782641452147077, 0.3052783566061823) ) );
+          ]
         Gen.(
           pair (int_range 0 3)
             (triple centres (float_range 0.5 12.)
@@ -690,6 +699,72 @@ let derivatives =
             (float_rel ~rel:1e-4 ~abs:0.)
             (2. *. r *. Float.asin (w /. r))
             (Nx.item [] d));
+      cases "a circle through cell corners has the circumference as derivative"
+        ~id:(fun (name, _, _, _) -> name)
+        [
+          (* Cell corners lie at half-integers. About a corner, those at offsets
+             (±3, ±4), (±4, ±3), (±5, 0) and (0, ±5) are on the circle of radius
+             5, and twelve at offsets from (5, 12) to (13, 0) on that of radius
+             13. *)
+          ("radius 5 at float64", `F64, (20.5, 20.5), 5.);
+          ("radius 13 at float64", `F64, (20.5, 20.5), 13.);
+          ("radius 5 at float32", `F32, (20.5, 20.5), 5.);
+          (* The eight corners at offsets (±1.5, ±4.5) and (±4.5, ±1.5) from a
+             cell's centre are within float32's rounding of the circle of radius
+             √22.5 rounded to float32. *)
+          ("radius √22.5 at float32", `F32, (20., 20.), Float.sqrt 22.5);
+        ]
+        (fun (_, dtype, c, r) ->
+          let d (type e) (dt : (float, e) Nx.dtype) =
+            let g = plane_at dt [| 40; 40 |] in
+            let r = Nx.scalar dt r in
+            Nx.item []
+              (Nx.cast f64
+                 (Rune.grad'
+                    (fun r ->
+                      Nx.sum
+                        (Region.weights
+                           (Region.circle (at c) ~radius:(one r))
+                           g))
+                    r))
+          in
+          match dtype with
+          | `F64 ->
+              equal (float_rel ~rel:1e-10 ~abs:0.) (2. *. pi *. r) (d f64)
+          | `F32 ->
+              (* About forty cells each round some twenty terms of the cell's
+                 size, at float32's 6e-8: within 1e-5 of the 30. *)
+              let r = Nx.item [] (Nx.cast f64 (Nx.scalar Nx.float32 r)) in
+              equal (float_rel ~rel:1e-5 ~abs:0.) (2. *. pi *. r) (d Nx.float32));
+      cases "a circle through a cell corner has no derivative in its centre"
+        ~id:fst
+        [
+          (* The disc about (20.3, 20.1) of radius 5 passes through the corner
+             at offset (-4.8, 1.4) within rounding; inside the grid, its area
+             does not change as it moves. Forty cells each round some twenty
+             terms of the cell's size: within 1e-12 at float64 and 5e-5 at
+             float32. *)
+          ("float64", `F64);
+          ("float32", `F32);
+        ]
+        (fun (_, dtype) ->
+          let d (type e) (dt : (float, e) Nx.dtype) =
+            let g = plane_at dt [| 40; 40 |] in
+            Nx.to_array
+              (Rune.grad'
+                 (fun c ->
+                   Nx.cast f64
+                     (Nx.sum
+                        (Region.weights
+                           (Region.circle
+                              (Transform.shift (one c))
+                              ~radius:(one (Nx.scalar dt 5.)))
+                           g)))
+                 (Nx.create f64 [| 2 |] [| 20.3; 20.1 |]))
+          in
+          match dtype with
+          | `F64 -> equal (array (float 1e-12)) [| 0.; 0. |] (d f64)
+          | `F32 -> equal (array (float 5e-5)) [| 0.; 0. |] (d Nx.float32));
       prop "a circle tangent to a cell edge has a finite, exact derivative"
         Gen.(
           pair (int_range 15 25)

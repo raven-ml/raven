@@ -4,6 +4,9 @@ All notable changes to Ymir are documented in this file.
 
 ## Unreleased
 
+- `Region.weights`'s derivatives in a disc's, annulus's or ellipse's size and
+  centre keep the arc where the circle passes through a cell corner, exactly or
+  within rounding: a radius 5 about a corner gave the area's as 2π·5 − 1.
 - The massive neutrinos' part of `Cosmology.density_parameter Neutrinos` and
   its derivative along `m_nu` keep their precision at small masses: at
   y = m c²/(k_B T_ncdm T_CMB) = 0.016 the part held 2e-11 of itself in float64
