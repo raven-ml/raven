@@ -7,7 +7,7 @@ cells they cover, the GeoTIFF tags that state a grid, what a band's stored
 numbers measure, and the STAC items that list them. It is a project of its
 own in `contrib/`: its `dune-project` declares the opam package `jord`, and
 it keeps its own `CHANGES.md`, `README.md` and guide pages in `doc/`, which
-run under mdx.
+are quill notebooks that `dune` checks from this directory.
 
 - Changes go in `contrib/jord/CHANGES.md`.
 

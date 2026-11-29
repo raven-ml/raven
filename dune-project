@@ -15,8 +15,6 @@
 
 (bug_reports "https://github.com/raven-ml/raven/issues")
 
-(using mdx 0.4)
-
 (using directory-targets 0.1)
 
 (version 1.0.0~beta1)

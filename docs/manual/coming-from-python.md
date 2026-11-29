@@ -27,7 +27,6 @@ a = np.array([1, 2, 3])
 b = a + 1.5  # works
 ```
 
-<!-- $MDX skip -->
 ```ocaml
 (* OCaml: types must match *)
 let a = Nx.create Nx.int32 [| 3 |] [| 1l; 2l; 3l |]
@@ -46,7 +45,6 @@ NumPy uses Python lists. Nx uses OCaml arrays with `[| |]` syntax.
 x = np.array([[1, 2], [3, 4]])
 ```
 
-<!-- $MDX skip -->
 ```ocaml
 let x = Nx.create Nx.float32 [| 2; 2 |] [| 1.; 2.; 3.; 4. |]
 ```
@@ -61,7 +59,6 @@ x[:, 1]             # second column
 x[::2]              # every other row
 ```
 
-<!-- $MDX skip -->
 ```ocaml
 Nx.(slice [ R (0, 2); A ] x)          (* first two rows *)
 Nx.(slice [ A; I 1 ] x)               (* second column *)
@@ -79,7 +76,6 @@ x_torch = torch.from_numpy(x_np)
 x_torch.requires_grad_(True)
 ```
 
-<!-- $MDX skip -->
 ```ocaml
 (* Raven: just use Nx tensors directly *)
 let x = Nx.create Nx.float32 [| 2 |] [| 1.0; 2.0 |]
@@ -101,7 +97,6 @@ loss.backward()
 grads = params.grad
 ```
 
-<!-- $MDX skip -->
 ```ocaml
 (* Rune: JAX-style functional transforms over your own typed record *)
 let params_ptree = Nx.Ptree.instantiate (module Params)
@@ -127,7 +122,6 @@ class Model(nn.Module):
 model = Model()
 ```
 
-<!-- $MDX skip -->
 ```ocaml
 (* Kaun: a model is a typed record of layer records *)
 type ('a, 'd) model = { linear : ('a, 'd) Kaun.Linear.t }
@@ -149,7 +143,6 @@ np.random.seed(0)
 x = np.random.normal(size=3)
 ```
 
-<!-- $MDX skip -->
 ```ocaml
 let x = Nx.Rng.normal ~key:(Nx.Rng.key 0) Nx.float32 [| 3 |]
 
@@ -166,7 +159,6 @@ x = torch.tensor([1.0, 2.0]).to("cuda")
 y = x * 2
 ```
 
-<!-- $MDX skip -->
 ```ocaml
 module Gpu = (val Nx.devices [ Result.get_ok (Rig.open_ (Rig_cuda.gpu 0)) ])
 
@@ -189,7 +181,6 @@ data, and computes the query when it runs.
 df["bmi"] = df["weight"] / df["height"] ** 2
 ```
 
-<!-- $MDX skip -->
 ```ocaml
 (* Talon: a typed expression in a query *)
 let weight = Talon.Col.float "weight" and height = Talon.Col.float "height"
@@ -211,7 +202,6 @@ the result in them.
 blurred = F.gaussian_blur(img, kernel_size=9, sigma=1.5)
 ```
 
-<!-- $MDX skip -->
 ```ocaml
 (* Mynd: the same blur, with kernel_size = 2 radius + 1 *)
 let blurred =

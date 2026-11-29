@@ -236,45 +236,67 @@ let paragraphs blocks =
 let title path =
   match List.find_map heading (blocks path) with Some t -> t | None -> fail "%s: no heading" path
 
-(* mdx doesn't run a block that a [$MDX skip] comment precedes. *)
-let skipped = function
-  | Cmarkit.Block.Html_block (lines, _) ->
-      List.exists (fun l -> contains (Cmarkit.Block_line.to_string l) "$MDX skip") lines
-  | _ -> false
+(* Notebooks *)
 
-let ocaml_code = function
-  | Cmarkit.Block.Code_block (c, _) -> (
-      match Cmarkit.Block.Code_block.info_string c with
-      | Some (info, _) when Cmarkit.Block.Code_block.language_of_info_string info |> Option.map fst = Some "ocaml" ->
-          Some (Cmarkit.Block.Code_block.code c |> List.map Cmarkit.Block_line.to_string |> String.concat "\n")
-      | _ -> None)
-  | _ -> None
+(* The cells of the notebook [path], the [ocaml {.run}] blocks quill runs, each
+   line of their source ending with a newline. *)
+let cells path =
+  match Quill_doc.of_string ~file:path (read path) with
+  | Ok doc -> Quill_doc.cells doc
+  | Error es ->
+      fail "%s"
+        (Format.asprintf "%a" (Format.pp_print_list Quill_doc.pp_error) es)
 
-(* The first top-level [ocaml] block of a document that mdx runs, or of
-   its section whose heading's id is [section]. *)
+(* A notebook's first cell declares the libraries its cells use, with [#require]
+   lines alone. *)
+let declares (c : Quill_doc.cell) =
+  String.split_on_char '\n' c.source
+  |> List.for_all (fun l ->
+      let l = String.trim l in
+      l = "" || String.starts_with ~prefix:"#require " l)
+
+(* The cells of [path] that show code: all but its declaration and the hidden
+   ones. *)
+let code_cells path =
+  let cells =
+    match cells path with c :: rest when declares c -> rest | cells -> cells
+  in
+  List.filter (fun (c : Quill_doc.cell) -> not c.hide) cells
+
+(* The first cell of [path] that shows code, or of its section whose heading's
+   id is [section]. *)
 let tested_code ?section path =
-  let rec go ~skip = function
-    | [] -> fail "%s: no tested ocaml block" path
-    | b :: rest -> (
-        match ocaml_code b with Some src when not skip -> src | _ -> go ~skip:(skipped b) rest)
-  in
-  let blocks =
+  let after =
     match section with
-    | None -> blocks path
-    | Some id ->
-        (* The blocks after the heading whose id is [id]. *)
-        let doc = Cmarkit.Doc.of_string ~heading_auto_ids:true ~strict:false (read path) in
-        let blocks = match Cmarkit.Doc.block doc with Cmarkit.Block.Blocks (bs, _) -> bs | b -> [ b ] in
-        let rec after = function
-          | Cmarkit.Block.Heading (h, _) :: rest
-            when (match Cmarkit.Block.Heading.id h with Some (`Auto i | `Id i) -> i = id | None -> false) ->
-              rest
-          | _ :: rest -> after rest
-          | [] -> fail "%s: no section %s" path id
+    | None -> 0
+    | Some id -> (
+        let doc =
+          Cmarkit.Doc.of_string ~locs:true ~heading_auto_ids:true ~strict:false
+            (read path)
         in
-        after blocks
+        let blocks =
+          match Cmarkit.Doc.block doc with
+          | Cmarkit.Block.Blocks (bs, _) -> bs
+          | b -> [ b ]
+        in
+        let is_section = function
+          | Cmarkit.Block.Heading (h, meta) -> (
+              match Cmarkit.Block.Heading.id h with
+              | Some (`Auto i | `Id i) when i = id -> Some (line meta)
+              | _ -> None)
+          | _ -> None
+        in
+        match List.find_map is_section blocks with
+        | Some l -> l
+        | None -> fail "%s: no section %s" path id)
   in
-  go ~skip:false blocks
+  match
+    List.find_opt
+      (fun (c : Quill_doc.cell) -> c.loc.first_line > after)
+      (code_cells path)
+  with
+  | Some c -> String.sub c.source 0 (String.length c.source - 1)
+  | None -> fail "%s: no cell that shows code" path
 
 (* Posts: docs/blog/<date>-<slug>.md, where <date> is YYYY-MM or
    YYYY-MM-DD. An empty file is a draft. Each post's blurb is its entry in
@@ -342,22 +364,74 @@ let matches glob name =
       String.length name >= String.length pre + String.length post
       && String.starts_with ~prefix:pre name && String.ends_with ~suffix:post name
 
-(* The files of [dir] that its dune runs through mdx: those its mdx
-   stanza lists, or, without a list, all its Markdown. *)
-let mdx_files dir =
+(* The pages a rule of [dir]'s dune checks with [quill dune]: its [:pages], each
+   a file or a [glob_files], as paths relative to [dir]. *)
+let quill_pages dir =
   let file = dir / "dune" in
   if not (Sys.file_exists file) then []
   else
-    let markdown = Sys.readdir dir |> Array.to_list |> List.filter (fun f -> Filename.check_suffix f ".md") in
+    (* A page the site cannot read would silently say a checked page is
+       untested. *)
+    let unread what =
+      fail "%s: the pages of quill dune: cannot read %s" file what
+    in
+    let plain f = not (String.contains f '%' || String.contains f '*') in
+    let glob g =
+      let sub = Filename.dirname g and base = Filename.basename g in
+      let at = if sub = "." then dir else dir / sub in
+      if not (plain sub && Sys.file_exists at) then unread g
+      else
+        Sys.readdir at |> Array.to_list
+        |> List.filter (matches base)
+        |> List.sort compare
+        |> List.map (fun f -> if sub = "." then f else sub / f)
+    in
+    let page = function
+      | Atom f when plain f -> [ f ]
+      | Atom f -> unread f
+      | List [ Atom "glob_files"; Atom g ] -> glob g
+      | List (Atom f :: _) -> unread ("(" ^ f ^ " ...)")
+      | List _ -> unread "()"
+    in
+    let pages = function
+      | List (Atom ":pages" :: ps) -> Some (List.concat_map page ps)
+      | _ -> None
+    in
+    let runs_quill fields =
+      List.exists
+        (function
+          | List (Atom "action" :: a) ->
+              List.exists (mentions "%{bin:quill}") a
+              && List.exists (mentions "dune") a
+          | _ -> false)
+        fields
+    in
     parse_sexps ~file (read file)
     |> List.concat_map (function
-         | List (Atom "mdx" :: fields) -> (
-             match List.find_map (function List (Atom "files" :: fs) -> Some fs | _ -> None) fields with
-             | Some fs ->
-                 let globs = List.filter_map (function Atom f -> Some f | List _ -> None) fs in
-                 List.filter (fun f -> List.exists (fun g -> matches g f) globs) markdown
-             | None -> markdown)
-         | _ -> [])
+      | List (Atom "rule" :: fields) when runs_quill fields -> (
+          let deps =
+            List.concat_map
+              (function List (Atom "deps" :: deps) -> deps | _ -> [])
+              fields
+          in
+          match List.filter_map pages deps with
+          | [] -> unread "a rule without (:pages ...)"
+          | ps -> List.concat ps)
+      | _ -> [])
+
+(* A page is tested when a rule of its directory's dune, or of the one above,
+   checks it with quill, and it has a cell that shows code: the pages of
+   contrib/jord/doc are checked from contrib/jord/dune, beside its fixtures.
+   [file] is relative to [root]. *)
+let tested ~root file =
+  let dir = Filename.dirname file and name = Filename.basename file in
+  let checked =
+    List.mem name (quill_pages (root / dir))
+    || List.mem
+         (Filename.basename dir / name)
+         (quill_pages (root / Filename.dirname dir))
+  in
+  checked && code_cells (root / file) <> []
 
 (* A package's examples: the directories of [dir], sorted, each with what
    it shows: the first paragraph of its README.md, or else the last cell

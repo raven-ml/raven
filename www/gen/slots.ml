@@ -4,8 +4,8 @@
    - [release]: the newest version in CHANGES.md, as "beta 1".
    - [library-count]: how many core libraries there are, in words.
    - [tabs]: the landing page's code tabs, one per library in
-     [Registry.tabs], each the first tested block of its doc/index.md, or
-     of the section of a guide the registry names.
+     [Registry.tabs], each the first cell of its doc/index.md that shows
+     code, or of the section of a guide the registry names.
    - [excerpt FILE NAME]: the top-level definition NAME in FILE, verbatim
      and highlighted.
    - [libraries]: the landing page's cards, the core by group, then

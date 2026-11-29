@@ -4,20 +4,17 @@ This gets you from zero to computing gradients and training a model in five minu
 
 ## Setup
 
-<!-- $MDX skip -->
 ```bash
 opam install raven
 ```
 
 Create a `dune-project` and `dune` file:
 
-<!-- $MDX skip -->
 ```dune
 ; dune-project
 (lang dune 3.20)
 ```
 
-<!-- $MDX skip -->
 ```dune
 ; dune
 (executable
@@ -80,7 +77,6 @@ let () =
 
 Kaun provides layers, losses, and initializers. A model is a plain record with a hand-written `walk`, one line per field, instantiated by `Nx.Ptree.instantiate`. A layer's constructor draws its parameters from the key it is given. The training step is `value_and_grad` plus one Vega optimizer update, and the loop is a plain for loop, with no trainer and no layer type.
 
-<!-- $MDX skip -->
 ```ocaml
 open Kaun
 
@@ -143,7 +139,6 @@ let () =
 
 `Rune.jit` compiles a function, given its signature: one structure per argument, joined by `@->`, and the result's after `returns`. The step's code runs once, when the first call traces it, and later calls run the compiled program. Donating the state at the call, with `Nx.Ptree.donate`, lets the step write the next state into its memory. In Step 3, replace the step and the loop with:
 
-<!-- $MDX skip -->
 ```ocaml
   let st = Nx.Ptree.pair mlp (Vega.adam_ptree mlp) in
   let step =

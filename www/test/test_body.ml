@@ -7,13 +7,17 @@ let ( / ) = Filename.concat
    text, so that a file at [dir] lies outside it. *)
 let repo files =
   let dir = temp_dir ~prefix:"www" () in
+  let rec mkdir_p d =
+    if not (Sys.file_exists d) then (
+      mkdir_p (Filename.dirname d);
+      Sys.mkdir d 0o755)
+  in
   let write (path, text) =
     let file = dir / path in
-    if not (Sys.file_exists (Filename.dirname file)) then
-      Sys.mkdir (Filename.dirname file) 0o755;
+    mkdir_p (Filename.dirname file);
     Out_channel.with_open_bin file (fun oc -> output_string oc text)
   in
-  Sys.mkdir (dir / "repo") 0o755;
+  mkdir_p (dir / "repo");
   List.iter write files;
   { Body.root = dir / "repo"; site = (fun _ -> None) }
 
@@ -105,4 +109,101 @@ let slots =
           | es -> failf "%d errors" (List.length es));
     ]
 
-let () = exit (run "www" [ slots ])
+(* Notebooks *)
+
+let cell source = "```ocaml {.run}\n" ^ source ^ "```\n"
+let declaration = cell "#require \"nx\"\n"
+
+(* A rule that checks [pages] with quill, as a package's doc dune writes it. *)
+let quill_rule pages =
+  Printf.sprintf
+    "(rule\n\
+    \ (deps (:pages %s) (glob_files %%{workspace_root}/META.*))\n\
+    \ (action (with-stdout-to quill.inc\n\
+    \  (run %%{bin:quill} dune --package p %%{pages}))))\n"
+    pages
+
+let page = "# Page\n\n" ^ declaration ^ "\n" ^ cell "let x = 1\n"
+
+let tested =
+  cases "a page is tested when a rule checks it with quill and it shows code"
+    ~id:(fun (what, _, _, _) -> what)
+    [
+      ( "a glob of its directory",
+        "p/doc/a.md",
+        [ ("repo/p/doc/dune", quill_rule "(glob_files *.md)") ],
+        true );
+      ( "a file of its directory",
+        "p/README.md",
+        [ ("repo/p/dune", quill_rule "README.md") ],
+        true );
+      ( "a glob of the directory above",
+        "p/doc/a.md",
+        [ ("repo/p/dune", quill_rule "README.md (glob_files doc/*.md)") ],
+        true );
+      ( "another page",
+        "p/doc/a.md",
+        [ ("repo/p/doc/dune", quill_rule "b.md") ],
+        false );
+      ( "a rule that runs no quill",
+        "p/doc/a.md",
+        [
+          ( "repo/p/doc/dune",
+            "(rule (deps (:pages a.md)) (action (run cat %{pages})))\n" );
+        ],
+        false );
+      ("no rule", "p/doc/a.md", [], false);
+    ]
+  @@ fun (_, file, dunes, expected) ->
+  let env = repo (("repo/" ^ file, page) :: dunes) in
+  equal bool expected (Repo.tested ~root:env.root file)
+
+let unreadable =
+  cases "a rule whose pages the site cannot read fails, naming its dune"
+    ~id:Fun.id
+    [
+      "(glob_files_rec *.md)";
+      "%{deps}";
+      "(glob_files %{dir}/*.md)";
+      "(glob_files missing/*.md)";
+    ]
+  @@ fun pages ->
+  let env =
+    repo [ ("repo/p/doc/a.md", page); ("repo/p/doc/dune", quill_rule pages) ]
+  in
+  match Repo.tested ~root:env.root "p/doc/a.md" with
+  | tested -> failf "tested is %b" tested
+  | exception Failure m -> contains ~sub:(env.root / "p/doc/dune") m
+
+let only_declaration =
+  test "a page whose one cell declares its libraries is not tested" @@ fun () ->
+  let env =
+    repo
+      [
+        ("repo/p/doc/a.md", "# Page\n\n" ^ declaration);
+        ("repo/p/doc/dune", quill_rule "(glob_files *.md)");
+      ]
+  in
+  equal bool false (Repo.tested ~root:env.root "p/doc/a.md")
+
+let tab =
+  cases "a tab is the first cell that shows code" ~id:fst
+    [
+      ("the page's", (None, "let x = 1"));
+      ("its section's", (Some "later", "let y = 2"));
+    ]
+  @@ fun (_, (section, expected)) ->
+  let env =
+    repo
+      [
+        ( "repo/a.md",
+          "# Page\n\n" ^ declaration ^ "\n" ^ cell "let x = 1\n"
+          ^ "\n## Later\n\n```ocaml\nlet listed = 0\n```\n\n"
+          ^ "```ocaml {.run .hide}\nlet hidden = 0\n```\n\n"
+          ^ cell "let y = 2\n" );
+      ]
+  in
+  equal string expected (Repo.tested_code ?section (env.root / "a.md"))
+
+let notebooks = group "notebooks" [ tested; unreadable; only_declaration; tab ]
+let () = exit (run "www" [ slots; notebooks ])

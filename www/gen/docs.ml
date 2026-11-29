@@ -279,10 +279,10 @@ let build ~root ~layout ~pages ~body =
   in
   let render p =
     let b : Body.t = body p.file in
-    let tested = List.mem (Filename.basename p.file) (Repo.mdx_files (root / Filename.dirname p.file)) in
+    let tested = Repo.tested ~root p.file in
     let editline =
       sprintf {|<p class="caption editline"><span>%s</span><a class="u" href="%s/edit/main/%s">edit this page ↗</a></p>|}
-        (if tested then "this page is tested with mdx" else "") github p.file
+        (if tested then "this page is tested with quill" else "") github p.file
     in
     let crumbs, main, contents, rail_extra =
       match p.kind with

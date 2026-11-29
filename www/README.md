@@ -35,9 +35,10 @@ python3 -m http.server -d _build/default/www/site
    - `release`: the release the site is for, the newest version in
      `CHANGES.md`, as "beta 1";
    - `library-count`: the core libraries, counted, in words;
-   - `tabs`: the landing page's code tabs, each the first block mdx runs in a
-     library's `doc/index.md`, or in the section of a guide the registry
-     names (rune's shows a compiled training step);
+   - `tabs`: the landing page's code tabs, each the first `{.run}` cell that
+     shows code in a library's `doc/index.md`, after the cell of its
+     `#require` lines, or in the section of a guide the registry names
+     (rune's shows a compiled training step);
    - `excerpt FILE NAME`: a top-level definition, verbatim;
    - `libraries`: the core's cards by group, then contrib. `libraries index`
      is the docs landing's compact index, with the guides and examples each
@@ -97,7 +98,7 @@ python3 -m http.server -d _build/default/www/site
    - Its guides, `doc/NN-<slug>.md`, are `/docs/<lib>/<slug>/`, numbered,
      and named in the sidebar as the library's page links them.
    - A pager reads the manual, then each library, its page and its guides.
-   - A page that mdx runs says so.
+   - A page that quill checks, with a cell that shows code, says so.
 7. **The API reference is odoc's** (`gen/api.ml`). `dune build @doc-json`
    has odoc write each page of a package's API as JSON, its parts as HTML
    (odoc's format for embedding its pages in another site), into

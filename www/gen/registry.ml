@@ -55,10 +55,10 @@ let hidden = [ "raven"; "ppx_ptree"; "lz" ]
 (* Contrib packages and their glyphs; their one line is their synopsis. *)
 let contrib = [ ("fehu", Some "ᚠ"); ("ymir", None); ("jord", None); ("alda", None); ("mynd", None) ]
 
-(* The landing page's code tabs, in order, with what each library is. Each
-   tab shows the first tested ocaml block of the library's doc/index.md, or
-   of the section a tab names, as a guide of the library and a heading's
-   id. *)
+(* The landing page's code tabs, in order, with what each library is. Each tab
+   shows the first cell of the library's doc/index.md that shows code, after the
+   cell that declares its libraries, or the first of the section a tab names, as
+   a guide of the library and a heading's id. *)
 let tabs =
   [ ("nx", "n-dimensional arrays", None);
     ("rune", "automatic differentiation", Some ("06-compilation.md", "a-training-step"));

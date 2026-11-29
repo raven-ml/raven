@@ -23,10 +23,8 @@
 ; may start threads of its own, as rig's pool does (die_after_fork=0). A
 ; refused allocation returns NULL as libc's does (allocator_may_return_null=1).
 ;
-; Since dune 3.24 mdx's generator links with the profile's link_flags, so a
-; sanitizer's runtime reaches it and sanitized C can link into it. An mdx
-; stanza whose libraries hold C is still off under sanitize and tsan: no run
-; has shown it passes there on Linux.
+; The doc pages' rules are off under sanitize and tsan: the pages test
+; examples, which the libraries' own suites cover under the sanitizers.
 ;
 ; An odoc warning is an error in every profile, except in rig_amd_pci,
 ; rig_nv_pci and rig_mlx5, whose dune files say why.

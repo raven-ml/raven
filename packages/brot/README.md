@@ -23,7 +23,6 @@ tokenizers on most benchmarks.
 
 ## Quick Start
 
-<!-- $MDX skip -->
 ```ocaml
 open Brot
 

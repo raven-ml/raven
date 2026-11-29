@@ -9,6 +9,8 @@ All notable changes to this project will be documented in this file.
 
 ### General
 
+- quill checks the packages' guide pages and READMEs as notebooks, each
+  cell's answer stored under it, and no package needs `mdx` for its tests.
 - No package depends on `conf-clang`, for its tests either, since it fails to
   install on many systems. Where no Clang compiles, each test that compiles for
   the CPU skips and names why (`Tolk_engine.compiles`).

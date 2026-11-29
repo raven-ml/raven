@@ -104,7 +104,6 @@ Apple GPUs run through Metal, NVIDIA GPUs through CUDA, and AMD GPUs
 through Linux's `amdgpu`. Files and the devices of other machines open
 as devices too.
 
-<!-- $MDX skip -->
 ```ocaml
 let gpu = Result.get_ok (Rig.open_ (Rig_metal.gpu 0))
 let file = Rig_disk.buffer (Result.get_ok (Rig_disk.of_file "weights.bin"))
@@ -123,7 +122,6 @@ tensor type needed. Transformations work over any typed parameter
 structure through the `Nx.Ptree.S` interface; primed variants take a
 single tensor.
 
-<!-- $MDX skip -->
 ```ocaml
 let f x = Nx.add (Nx.mul x x) (Nx.sin x)
 let f' x = Rune.grad' f x
@@ -147,7 +145,6 @@ HuggingFace Hub integration. A model is a typed record
 you define — there is no layer object and no trainer. Training steps
 compose `Rune.value_and_grad` with a Vega optimizer update.
 
-<!-- $MDX skip -->
 ```ocaml
 open Kaun
 
@@ -172,7 +169,6 @@ tensors. A solve returns its answer with a status per lane and an error
 estimate against a stated tolerance, and Rune differentiates the answer
 through its own equation.
 
-<!-- $MDX skip -->
 ```ocaml
 open Jera
 
@@ -195,7 +191,6 @@ sampling, tempered SMC) over a structure of your own type, with
 diagnostics as values of that structure. `norn.model` turns one
 generative function into the densities the samplers need.
 
-<!-- $MDX skip -->
 ```ocaml
 let state = Norn.Nuts.init params log_density start
 let state = Norn.Nuts.warmup params log_density key ~steps:500 state
@@ -229,7 +224,6 @@ is a plan of verbs (`filter`, `derive`, `aggregate`, `join`, `sort`) over a
 table or a CSV or Parquet file, checked against the columns before any data
 is read. A numeric column becomes an Nx tensor without a copy.
 
-<!-- $MDX skip -->
 ```ocaml
 open Talon
 
@@ -248,7 +242,6 @@ Figures as values. Marks (lines, dots, rects, areas, text, images, contours)
 read Nx tensors through channels, compose into layers, grids and facets, and
 render to PNG, SVG or PDF with a bundled font.
 
-<!-- $MDX skip -->
 ```ocaml
 open Hugin
 
@@ -268,7 +261,6 @@ A notebook is a Markdown file whose `ocaml {.run}` blocks are cells. Quill
 stores each cell's outputs and figures in the file, under the cell, so the
 file reads as a finished page on GitHub and in any editor.
 
-<!-- $MDX skip -->
 ```bash
 quill run notebook.md     # run the cells, store their outputs
 quill check notebook.md   # fail when the stored outputs are out of date
