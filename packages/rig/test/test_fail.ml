@@ -602,6 +602,7 @@ let test_close_no_failure =
 (* A child of a process with no failure sees its inherited devices lost by the
    fork, which is no failure. *)
 let test_fork_no_failure () =
+  Support.needs_fork ();
   let d, _ = P.open_ "fail:forked" in
   child_case [ "forked"; "none" ] (fun () -> [ reason d; failure () ]) ()
 
