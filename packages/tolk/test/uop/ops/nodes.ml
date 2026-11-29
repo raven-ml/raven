@@ -1438,6 +1438,10 @@ let call_covers root calls =
   cover "a call's body left out" (calls = Ops.Skip && has_call root);
   cover "a call's body walked" (calls = Ops.Enter && has_call root)
 
+(* An effect whose handler resumes the walk that performed it on another
+   domain. *)
+type _ Effect.t += Move : bool Effect.t
+
 let walk_errors =
   group "Graphs"
     [
@@ -1477,6 +1481,43 @@ let walk_errors =
             match made with Some n when n < k -> () | _ -> from (k + 1)
           in
           from 1);
+      test
+        "a walk its gate moves to another domain keeps its order, as do later \
+         walks on each domain" (fun () ->
+          (* The gate moves the walk at its first node, after it took its
+             first arrays from this domain's pool: the chain's 40 sums then
+             grow its rows and pairs, and it gives everything back, on the
+             other domain. *)
+          let leaf = var "leaf" 0 4 in
+          let rec chain n u =
+            if n = 0 then u else chain (n - 1) Ops.O.(u + Ops.int n)
+          in
+          let root = chain 40 leaf in
+          let walk () = Ops.toposort ~calls:Enter root in
+          let order = walk () and moved = ref false in
+          let gate _ =
+            if !moved then true
+            else (
+              moved := true;
+              Effect.perform Move)
+          in
+          let elsewhere (type a) (e : a Effect.t) =
+            match e with
+            | Move ->
+                Some
+                  (fun (k : (a, _) Effect.Deep.continuation) ->
+                    Domain.join
+                      (Domain.spawn (fun () -> Effect.Deep.continue k true)))
+            | _ -> None
+          in
+          let walked =
+            Effect.Deep.try_with
+              (fun () -> Ops.toposort ~gate ~calls:Enter root)
+              () { effc = elsewhere }
+          in
+          equal uops order walked;
+          equal uops order (walk ());
+          equal uops order (Domain.join (Domain.spawn walk)));
     ]
 
 let toposorts =

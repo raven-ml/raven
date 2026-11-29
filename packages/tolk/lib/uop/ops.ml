@@ -1066,6 +1066,32 @@ module Pool = struct
         pool.top <- 0;
         p
 
+  (* A walk's hold of its domain's pools: the stacks of each, looked up once
+     when the walk starts and kept alive until it ends. *)
+  type lease = {
+    pools : held;
+    int_stacks : int array stack array;
+    pair_stacks : int array stack array;
+    node_stacks : t array stack array;
+  }
+
+  let leased pools =
+    {
+      pools;
+      int_stacks = stacks pools.ints;
+      pair_stacks = stacks pools.pairs;
+      node_stacks = stacks pools.nodes;
+    }
+
+  let lease () = leased (Domain.DLS.get held)
+
+  (* [l], or a lease of the current domain's pools where the walk has moved
+     to another domain, as an effect handler that resumes it elsewhere moves
+     it: a domain's stacks are only ever read and written by that domain. *)
+  let here l =
+    let pools = Domain.DLS.get held in
+    if pools == l.pools then l else leased pools
+
   (* The bits of the least power of two at least [n]. *)
   let bits n =
     let b = ref 0 in
@@ -1074,8 +1100,8 @@ module Pool = struct
     done;
     !b
 
-  let give pool a =
-    let stacks = stacks pool and b = bits (Array.length a) in
+  let give pool stacks a =
+    let b = bits (Array.length a) in
     let cell = Cell { a; next = Nil } in
     match cell with
     | Cell c ->
@@ -1103,40 +1129,42 @@ module Pool = struct
   let make_nodes n = Array.make n unset
 
   (* An array of at least [n] entries. *)
-  let ints n = take (stacks (Domain.DLS.get held).ints) (bits n) make_ints
+  let ints l n = take (here l).int_stacks (bits n) make_ints
 
   (* The largest array of at least [n] entries: a walk that outgrows its
      arrays takes the largest, which an earlier pass over the program left,
      rather than doubling them, each doubling a copy of what it holds. *)
-  let largest_ints n =
-    let pool = (Domain.DLS.get held).ints in
-    let stacks = stacks pool and b = bits n in
-    take stacks (largest stacks b pool.top) make_ints
+  let largest_ints l n =
+    let l = here l and b = bits n in
+    take l.int_stacks (largest l.int_stacks b l.pools.ints.top) make_ints
 
   (* Pairs of ints, each free, of at least [n] ints. *)
-  let pairs n = take (stacks (Domain.DLS.get held).pairs) (bits n) make_ints
+  let pairs l n = take (here l).pair_stacks (bits n) make_ints
 
-  let largest_pairs n =
-    let pool = (Domain.DLS.get held).pairs in
-    let stacks = stacks pool and b = bits n in
-    take stacks (largest stacks b pool.top) make_ints
+  let largest_pairs l n =
+    let l = here l and b = bits n in
+    take l.pair_stacks (largest l.pair_stacks b l.pools.pairs.top) make_ints
 
-  let nodes n = take (stacks (Domain.DLS.get held).nodes) (bits n) make_nodes
+  let nodes l n = take (here l).node_stacks (bits n) make_nodes
 
-  let largest_nodes n =
-    let pool = (Domain.DLS.get held).nodes in
-    let stacks = stacks pool and b = bits n in
-    take stacks (largest stacks b pool.top) make_nodes
+  let largest_nodes l n =
+    let l = here l and b = bits n in
+    take l.node_stacks (largest l.node_stacks b l.pools.nodes.top) make_nodes
 
-  let give_ints a = give (Domain.DLS.get held).ints a
+  let give_ints l a =
+    let l = here l in
+    give l.pools.ints l.int_stacks a
 
   (* Gives [a] back, each of its pairs free. *)
-  let give_pairs a = give (Domain.DLS.get held).pairs a
+  let give_pairs l a =
+    let l = here l in
+    give l.pools.pairs l.pair_stacks a
 
   (* Gives [a] back, of which the first [used] entries may be set. *)
-  let give_nodes a used =
+  let give_nodes l a used =
     Array.fill a 0 used unset;
-    give (Domain.DLS.get held).nodes a
+    let l = here l in
+    give l.pools.nodes l.node_stacks a
 
   (* Copies the first [n] entries of [src] to [dst]. [Array.blit] writes each
      int into an array of the major heap as it would a pointer. *)
@@ -1166,21 +1194,23 @@ module Local = struct
     width : int;
     stride : int;
     mutable moving : bool;
+    lease : Pool.lease;
   }
 
-  let create ~width ~iwidth =
-    let nodes = Pool.nodes (8 * width) in
+  let create lease ~width ~iwidth =
+    let nodes = Pool.nodes lease (8 * width) in
     let rows = Array.length nodes / width in
     {
-      slots = Pool.pairs 16;
+      slots = Pool.pairs lease 16;
       bits = 3;
       count = 0;
       rows;
       nodes;
-      ints = Pool.ints (rows * (iwidth + 1));
+      ints = Pool.ints lease (rows * (iwidth + 1));
       width;
       stride = iwidth + 1;
       moving = false;
+      lease;
     }
 
   (* The pair holding [id], or the free pair where it goes. *)
@@ -1201,7 +1231,7 @@ module Local = struct
      leaving the old ones free. While they move, [moving] keeps [release] from
      trusting the rows' pairs. *)
   let grow_slots t =
-    let slots = Pool.largest_pairs (4 lsl t.bits) in
+    let slots = Pool.largest_pairs t.lease (4 lsl t.bits) in
     let bits = Pool.bits (Array.length slots) - 1 in
     let mask = (1 lsl bits) - 1 and old = t.slots in
     t.moving <- true;
@@ -1219,20 +1249,20 @@ module Local = struct
     t.slots <- slots;
     t.bits <- bits;
     t.moving <- false;
-    Pool.give_pairs old
+    Pool.give_pairs t.lease old
 
   (* Moves the rows to the largest arrays the pool holds, each long enough for
      at least twice the rows. An array given back stops being the walk's before
      anything else can raise. *)
   let grow_rows t =
     let rows = 2 * t.rows in
-    let nodes = Pool.largest_nodes (rows * t.width)
-    and ints = Pool.largest_ints (rows * t.stride) in
+    let nodes = Pool.largest_nodes t.lease (rows * t.width)
+    and ints = Pool.largest_ints t.lease (rows * t.stride) in
     Array.blit t.nodes 0 nodes 0 (t.count * t.width);
     Pool.copy_ints t.ints ints (t.count * t.stride);
-    Pool.give_nodes t.nodes (t.count * t.width);
+    Pool.give_nodes t.lease t.nodes (t.count * t.width);
     t.nodes <- nodes;
-    Pool.give_ints t.ints;
+    Pool.give_ints t.lease t.ints;
     t.ints <- ints;
     t.rows <- min (Array.length nodes / t.width) (Array.length ints / t.stride)
 
@@ -1280,25 +1310,25 @@ module Local = struct
         Array.unsafe_set t.slots (2 * Array.unsafe_get t.ints (l * t.stride))
           Ids.free
       done;
-      Pool.give_pairs t.slots
+      Pool.give_pairs t.lease t.slots
     end;
-    Pool.give_nodes t.nodes (t.count * t.width);
-    Pool.give_ints t.ints
+    Pool.give_nodes t.lease t.nodes (t.count * t.width);
+    Pool.give_ints t.lease t.ints
 end
 
 (* A stack of entries of four ints, which pushing allocates nothing for. *)
 module Work = struct
-  type t = { mutable a : int array; mutable len : int }
+  type t = { mutable a : int array; mutable len : int; lease : Pool.lease }
 
-  let create () = { a = Pool.ints 64; len = 0 }
+  let create lease = { a = Pool.ints lease 64; len = 0; lease }
   let is_empty s = s.len = 0
   let length s = s.len / 4
 
   let push s w x y z =
     if s.len = Array.length s.a then begin
-      let a = Pool.largest_ints (2 * s.len) in
+      let a = Pool.largest_ints s.lease (2 * s.len) in
       Pool.copy_ints s.a a s.len;
-      Pool.give_ints s.a;
+      Pool.give_ints s.lease s.a;
       s.a <- a
     end;
     let a = s.a and i = s.len in
@@ -1313,7 +1343,7 @@ module Work = struct
   let set s e k x = Array.unsafe_set s.a ((4 * e) + k) x
   let top s k = Array.unsafe_get s.a (s.len - 4 + k)
   let drop s = s.len <- s.len - 4
-  let release s = Pool.give_ints s.a
+  let release s = Pool.give_ints s.lease s.a
 end
 
 (* Each node is pushed with a flag: unset, its sources are pushed after it; set,
@@ -1322,9 +1352,10 @@ end
    is done, and its number pushed on [order], from which the list is made last
    first, so that it is made once. *)
 let toposort ?gate ~calls root =
-  let seen = Local.create ~width:1 ~iwidth:1
-  and work = Work.create ()
-  and order = Work.create () in
+  let lease = Pool.lease () in
+  let seen = Local.create lease ~width:1 ~iwidth:1
+  and work = Work.create lease
+  and order = Work.create lease in
   let rec push_srcs = function
     | [] -> ()
     | s :: rest ->
@@ -1372,7 +1403,8 @@ let toposort ?gate ~calls root =
       reraise e
 
 let topovisit root f cache =
-  let seen = Local.create ~width:1 ~iwidth:0 and work = Work.create () in
+  let lease = Pool.lease () in
+  let seen = Local.create lease ~width:1 ~iwidth:0 and work = Work.create lease in
   let rec push_srcs = function
     | [] -> ()
     | s :: rest ->
@@ -4638,7 +4670,8 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
      is on the stack; its rewrite before the sources, [unset] before one is
      tried and [placeholder] when none applies; and, in the fixed-point
      rewrite, the first and last entries waiting for it. *)
-  let rows = Local.create ~width:3 ~iwidth:2 in
+  let lease = Pool.lease () in
+  let rows = Local.create lease ~width:3 ~iwidth:2 in
   let replaced l = Local.get rows l 1 in
   let is_replaced l =
     let r = replaced l in
@@ -4666,8 +4699,8 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
     let src = if body_skipped n then List.hd n.src :: srcs else srcs in
     kept_where_type n (v n.op ~src ~arg:n.arg)
   in
-  let work = Work.create () in
-  let waits = Work.create () in
+  let work = Work.create lease in
+  let waits = Work.create lease in
   let release () =
     Local.release rows;
     Work.release work;

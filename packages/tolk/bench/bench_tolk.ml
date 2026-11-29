@@ -28,6 +28,9 @@
    [outputs] builds and schedules a program of 2000 outputs of one element,
    each reading an earlier one: its cost is linear in the outputs.
 
+   [walks] times a walk of a small graph that exists already: the cost of a
+   walk's setup, which every pass over a graph pays.
+
    [chains] orders a kernel of one chain of 10,000 operations, whose steps tie
    in the linear order all down the chain, and renders a flat sum of 8,000
    loads, written as several functions: their costs grow with the chain, not
@@ -760,11 +763,31 @@ let chains =
     (staged ~setup:affine_chain "linearize" Linearizer.linearize
     @ [ bench ~setup:summed "render-sum" (fun l -> renderer.render l) ])
 
+(* [walks] times one walk of a graph its setup builds and keeps alive, so
+   that the walk makes no node: [toposort-6] orders a sink of six nodes, as
+   many as a walk's first arrays hold, so its words are the walk's own setup
+   (its hold of the domain's pool, its records and closures) and the list it
+   returns; its arrays come from the pool. Its count is exact, and a word more
+   for each walk is a regression. *)
+let walks =
+  Thumper.group "walks"
+    [
+      Thumper.bench_with_setup
+        ~budgets:[ Thumper.Budget.no_more_alloc_than 0. ]
+        ~setup:(fun () ->
+          let r0 = Ops.range ~axis_type:Weak (Int 4) [ 0 ]
+          and r1 = Ops.range ~axis_type:Weak (Int 4) [ 1 ] in
+          Ops.sink [ Ops.alu (Ops.alu r0 Add [ r1 ]) Mul [ r0 ] ])
+        "toposort-6"
+        (fun u -> Ops.toposort ~calls:Skip u);
+    ]
+
 let suite () =
   List.map (fun (name, _) -> program name) Programs.all
   @ [
       outputs;
       chains;
+      walks;
       lorenz;
       host;
       gpt_oss ();
