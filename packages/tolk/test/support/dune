@@ -40,6 +40,16 @@
   (language c)
   (names spawn_stubs)))
 
+; The signals the C library keeps for itself, for the CUDA compiler's suite.
+
+(library
+ (name tolk_signals)
+ (modules signals)
+ (wrapped false)
+ (foreign_stubs
+  (language c)
+  (names signals_stubs)))
+
 ; The law that a rewrite keeps the value, and the random expressions it is
 ; checked on, for the suites of Shape's rules and of Symbolic.
 

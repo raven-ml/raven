@@ -70,7 +70,8 @@ val call : t -> string -> string -> (string, string) result
     the system reaps a worker as it ends and its status is lost; an [Error] then
     says only that it ended. Elsewhere than on Windows a worker starts with
     every signal at its default action and none blocked, whatever this process
-    ignores or blocks.
+    ignores or blocks, but for the signals the C library keeps for itself, which
+    programs cannot set through it.
 
     A process whose standard input, output or error is closed compiles as one
     whose are open, and nothing it writes to a descriptor that takes their place

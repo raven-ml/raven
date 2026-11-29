@@ -9,7 +9,7 @@
  (name test_compiler_cuda)
  (modules test_compiler_cuda)
  (package tolk)
- (libraries windtrap tolk tolk_spawn unix)
+ (libraries windtrap tolk tolk_spawn tolk_signals unix)
  (deps
   (sandbox always)
   not_a_library)

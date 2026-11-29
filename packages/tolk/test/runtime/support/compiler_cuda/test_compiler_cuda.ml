@@ -309,15 +309,40 @@ let rec started_worker () =
       started_worker ()
   | workers -> failf "%d workers" (List.length workers)
 
+(* Linux's first real-time signal. *)
+let first_realtime = 32
+
+(* The bits, in a set of /proc/PID/status, of the signals the C library keeps
+   for itself: those from Linux's first real-time signal up to SIGRTMIN. A
+   program cannot set them, and glibc's posix_spawn may start a process with
+   them ignored. *)
+let libc_signals () =
+  match Signals.sigrtmin () with
+  | None -> failf "no SIGRTMIN on Linux"
+  | Some rtmin ->
+      let bit s = Int64.shift_left 1L (s - 1) in
+      List.init (rtmin - first_realtime) (fun i -> bit (first_realtime + i))
+      |> List.fold_left Int64.logor 0L
+
 (* The lines of Linux's /proc/PID/status for process [pid] that give the signals
-   it blocks and those it ignores. *)
+   it blocks and those it ignores, with the C library's own left out. *)
 let signal_sets pid =
   let status = Printf.sprintf "/proc/%d/status" pid in
+  let libc = libc_signals () in
+  let without_libc line =
+    match String.split_on_char '\t' line with
+    | [ name; set ] ->
+        let set = Int64.of_string ("0x" ^ set) in
+        let others = Int64.logand set (Int64.lognot libc) in
+        Printf.sprintf "%s\t%016Lx" name others
+    | _ -> failf "%S is no signal set" line
+  in
   In_channel.with_open_bin status In_channel.input_all
   |> String.split_on_char '\n'
   |> List.filter (fun l ->
       String.starts_with ~prefix:"SigBlk:" l
       || String.starts_with ~prefix:"SigIgn:" l)
+  |> List.map without_libc
 
 (* The files in NVRTC's cache of binaries, the directory the test's dune file
    names in CUDA_CACHE_PATH. *)
@@ -401,7 +426,7 @@ let process =
       no_library
       @@ test
            "a worker starts with every signal at its default action and none \
-            blocked" (fun () ->
+            blocked, but for the C library's own" (fun () ->
              if not (Sys.file_exists "/proc/self/status") then
                skip ~reason:"no /proc/PID/status: Linux only" ();
              kill_children ();
