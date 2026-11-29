@@ -23,7 +23,11 @@ the Raven ecosystem.
 
 ## Quick start
 
-```ocaml
+```ocaml {.run}
+#require "nx"
+```
+
+```ocaml {.run}
 let () =
   (* Five evenly spaced float32 values from 0 to 10, and their squares. *)
   let x = Nx.linspace Nx.float32 0. 10. 5 in
@@ -39,9 +43,7 @@ let () =
   Format.printf "matmul shape: %a@." Nx.pp_shape (Nx.shape c)
 ```
 
-It prints:
-
-```
+```output
 float32 [5] [0, 2.5, 5, 7.5, 10]
 float32 [5] [0, 6.25, 25, 56.25, 100]
 matmul shape: [3; 3]
@@ -66,3 +68,5 @@ independent keys from it. `Nx.Rng.uniform ~key dtype shape` draws values in
 - [Input/Output](04-io.md): images, NumPy, SafeTensors and GGUF files, and saving and loading values
 - [NumPy Comparison](05-numpy-comparison.md): side-by-side reference
 - [Structures](06-structures.md): records of arrays that transformations, optimizers and saving walk
+
+<!-- quill 88b8d5231cd10dc5ae5b7a96615a285a -->

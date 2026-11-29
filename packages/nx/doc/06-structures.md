@@ -6,7 +6,11 @@ A model, an optimizer state or a decoding cache is an ordinary OCaml record of a
 
 A structure is a module with a type `('a, 'd) t` and one function, `walk`, whose parameter `'a` marks where the arrays go. The second parameter, `'d`, is the device set of the record's arrays of a fixed type; a record whose every array is at `'a` ignores it. A dense layer holds a weight and an optional bias:
 
-```ocaml
+```ocaml {.run}
+#require "nx"
+```
+
+```ocaml {.run}
 module Linear = struct
   type ('a, _) t = { w : 'a; b : 'a option }
 
@@ -16,6 +20,15 @@ module Linear = struct
     let b = field c "b" (option leaf) b in
     { w; b }
 end
+```
+
+```output
+module Linear :
+  sig
+    type ('a, _) t = { w : 'a; b : 'a option; }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'e) t -> ('b, 'f) t
+  end
 ```
 
 `walk` visits each part of the value once with a cursor `c` and rebuilds the value from what each walk returns:
@@ -32,19 +45,33 @@ Every other operation of `Nx.Ptree` runs this function, so they all visit the pa
 
 `Nx.Ptree.instantiate` fixes the parameter to arrays and gives a description, a value that transformations, optimizers and saving take. A description is at one dtype and one device set, which its first use fixes:
 
-```ocaml
+```ocaml {.run}
 let linear = Nx.Ptree.instantiate (module Linear)
 
 let layer =
   { Linear.w = Nx.ones Nx.float32 [| 2; 3 |]; b = Some (Nx.zeros Nx.float32 [| 2 |]) }
 ```
 
+```output
+val linear :
+  ((('_weak1, '_weak2, '_weak3) Nx.t, '_weak3) Linear.t, '_weak3) Nx.Ptree.t =
+  <abstr>
+val layer : ((float, Nx.Dtype.float32_elt, Nx.host) Nx.t, 'a) Linear.t =
+  {Linear.w = float32 [2; 3]
+              [[1, 1, 1],
+               [1, 1, 1]];
+   b = Some float32 [2] [0, 0]}
+```
+
 `Nx.Ptree.map`, `map2` and `fold` pass every array its path. The function is polymorphic in the dtype, since the arrays of one value may have different dtypes:
 
-```ocaml
-# Nx.Ptree.fold linear
-    (fun path t acc -> (Nx.Ptree.Path.to_string path, Nx.numel t) :: acc)
-    layer [];;
+```ocaml {.run}
+Nx.Ptree.fold linear
+  (fun path t acc -> (Nx.Ptree.Path.to_string path, Nx.numel t) :: acc)
+  layer []
+```
+
+```output
 - : (string * int) list = [("b", 2); ("w", 6)]
 ```
 
@@ -54,7 +81,7 @@ A path is a list of segments, `Field name` for a named part and `Index i` for a 
 
 A record of layers walks each layer with the layer's own `walk`, so each path starts with the field name. `list` walks a list's elements at `Index 0`, `Index 1`, ... and records its length:
 
-```ocaml
+```ocaml {.run}
 module Mlp = struct
   type ('a, 'd) t = { layers : ('a, 'd) Linear.t list; out : ('a, 'd) Linear.t }
 
@@ -77,13 +104,62 @@ let params =
   { Mlp.layers = [ dense 4 8; dense 8 8 ]; out = dense ~bias:false 8 2 }
 ```
 
+```output
+module Mlp :
+  sig
+    type ('a, 'd) t = {
+      layers : ('a, 'd) Linear.t list;
+      out : ('a, 'd) Linear.t;
+    }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'e) t -> ('b, 'f) t
+  end
+val mlp :
+  ((('_weak4, '_weak5, '_weak6) Nx.t, '_weak6) Mlp.t, '_weak6) Nx.Ptree.t =
+  <abstr>
+val dense :
+  ?bias:bool ->
+  int -> int -> ((float, Nx.Dtype.float32_elt, Nx.host) Nx.t, 'a) Linear.t =
+  <fun>
+val params : ((float, Nx.Dtype.float32_elt, Nx.host) Nx.t, 'a) Mlp.t =
+  {Mlp.layers =
+    [{Linear.w =
+       float32 [8; 4]
+       [[1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1]];
+      b = Some float32 [8] [0, 0, 0, 0, 0, 0, 0, 0]};
+     {Linear.w =
+       float32 [8; 8]
+       [[1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1]];
+      b = Some float32 [8] [0, 0, 0, 0, 0, 0, 0, 0]}];
+   out =
+    {Linear.w =
+      float32 [2; 8]
+      [[1, 1, 1, 1, 1, 1, 1, 1],
+       [1, 1, 1, 1, 1, 1, 1, 1]];
+     b = None}}
+```
+
 Its arrays are at `layers.0.w`, `layers.0.b`, `layers.1.w`, `layers.1.b` and `out.w`.
 
 ## Masks and plans by path
 
 A path's segments are a variant, so a per-array decision is a pattern match. Freezing the first layer zeroes its gradients:
 
-```ocaml
+```ocaml {.run}
 let frozen path =
   match Nx.Ptree.Path.segments path with
   | Nx.Ptree.Path.Field "layers" :: Index 0 :: _ -> true
@@ -93,11 +169,21 @@ let masked grads =
   Nx.Ptree.map mlp (fun path g -> if frozen path then Nx.zeros_like g else g) grads
 ```
 
+```output
+val frozen : Nx.Ptree.Path.t -> bool = <fun>
+val masked :
+  (('_weak4, '_weak5, '_weak6) Nx.t, '_weak6) Mlp.t ->
+  (('_weak4, '_weak5, '_weak6) Nx.t, '_weak6) Mlp.t = <fun>
+```
+
 `Nx.Ptree.map2` zips two values of one structure. It raises when they differ, naming the first path where they do and what each value holds there:
 
-```ocaml
-# let no_bias = { params with Mlp.out = dense 8 2 } in
-  Nx.Ptree.map2 mlp (fun _ a _ -> a) params no_bias;;
+```ocaml {.run .fails}
+let no_bias = { params with Mlp.out = dense 8 2 } in
+Nx.Ptree.map2 mlp (fun _ a _ -> a) params no_bias
+```
+
+```error
 Exception:
 Invalid_argument
  "Nx.Ptree.map2: out.b: None in the first value, Some in the second".
@@ -107,23 +193,67 @@ Invalid_argument
 
 `walk` also changes what the parameter's positions hold, which is how a model is cast and how metadata shaped like the model is built. These operations take the structure's module, since only a module names the type constructor:
 
-```ocaml
+```ocaml {.run}
 let half = Nx.Ptree.cast (module Mlp) Nx.float16 params
 
 let sizes = Nx.Ptree.Payload.map (module Mlp) (fun _ t -> Nx.numel t) params
 (* sizes : (int, Nx.host) Mlp.t *)
 ```
 
+```output
+val half : ((float, Nx.Dtype.float16_elt, Nx.host) Nx.t, Nx.host) Mlp.t =
+  {Mlp.layers =
+    [{Linear.w =
+       float16 [8; 4]
+       [[1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1],
+        [1, 1, 1, 1]];
+      b = Some float16 [8] [0, 0, 0, 0, 0, 0, 0, 0]};
+     {Linear.w =
+       float16 [8; 8]
+       [[1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1]];
+      b = Some float16 [8] [0, 0, 0, 0, 0, 0, 0, 0]}];
+   out =
+    {Linear.w =
+      float16 [2; 8]
+      [[1, 1, 1, 1, 1, 1, 1, 1],
+       [1, 1, 1, 1, 1, 1, 1, 1]];
+     b = None}}
+val sizes : (int, 'a) Mlp.t =
+  {Mlp.layers = [{Linear.w = 32; b = Some 8}; {Linear.w = 64; b = Some 8}];
+   out = {Linear.w = 16; b = None}}
+```
+
 `sizes` is a record of the model's type holding integers, so a per-array learning rate, a sharding plan or a dimension count is a value of the model's own type. A total over the arrays is a fold over them:
 
-```ocaml
+```ocaml {.run}
 let total = Nx.Ptree.fold mlp (fun _ t acc -> Nx.numel t + acc) params 0
+```
+
+```output
+val total : int = 128
 ```
 
 `Nx.Ptree.fold` reads every array of a value, fixed ones included, each at its own dtype. `Nx.Ptree.Payload.fold` reads the payloads of one type at the parameter's positions, here the integers of `sizes`:
 
-```ocaml
+```ocaml {.run}
 let count = Nx.Ptree.Payload.fold (module Mlp) (fun _ n acc -> n + acc) sizes 0
+```
+
+```output
+val count : int = 128
 ```
 
 `Nx.Ptree.place` moves every array of a value to a placement on another device set, and changes the set in the value's type: `Nx.Ptree.place (module Mlp) Gpu.on params` for a set `Gpu` minted by `Nx.devices`.
@@ -132,7 +262,7 @@ let count = Nx.Ptree.Payload.fold (module Mlp) (fun _ n acc -> n + acc) sizes 0
 
 A part that is an array of one fixed type, such as a step counter, is walked with `tensor`; its set is the type's second parameter. An integer that changes what a compiled program computes, such as an attention window, is reported with `int`, and a bool is reported as `0` or `1`:
 
-```ocaml
+```ocaml {.run}
 module Block = struct
   type ('a, 'd) t = {
     proj : ('a, 'd) Linear.t;
@@ -149,11 +279,24 @@ module Block = struct
 end
 ```
 
+```output
+module Block :
+  sig
+    type ('a, 'd) t = {
+      proj : ('a, 'd) Linear.t;
+      steps : 'd Nx.int32_t;
+      window : int option;
+    }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'c) t -> ('b, 'd) t
+  end
+```
+
 `Nx.Ptree.map` and the transformations treat `steps` like any other array; `cast` and `Payload` keep it unchanged, and `place` places it. A compiled function keys its programs on every reported integer, so a block with another window compiles a program of its own.
 
 A variant names its case with `case` before walking the case's parts, with a tag that no other case of the type uses:
 
-```ocaml
+```ocaml {.run}
 module Weight = struct
   type ('a, _) t = Dense of 'a | Low_rank of { u : 'a; v : 'a }
 
@@ -171,28 +314,43 @@ module Weight = struct
 end
 ```
 
+```output
+module Weight :
+  sig
+    type ('a, _) t = Dense of 'a | Low_rank of { u : 'a; v : 'a; }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'e) t -> ('b, 'f) t
+  end
+```
+
 A dictionary reports its size with `int` and each key with `case` before walking that key's value with `field`.
 
 ## Tuples, lists and records without names
 
 The combinators are descriptions at one type: `Nx.Ptree.tensor` and `unit`, and `pair`, `triple`, `quad`, `option` and `list`, which build one from others. A pair walks its sides at `0` and `1`:
 
-```ocaml
-# let pairs = Nx.Ptree.(pair tensor (list tensor)) in
-  Nx.Ptree.fold pairs
-    (fun path _ acc -> Nx.Ptree.Path.to_string path :: acc)
-    (Nx.ones Nx.float32 [| 2 |], [ Nx.ones Nx.int32 [| 3 |] ])
-    [];;
+```ocaml {.run}
+let pairs = Nx.Ptree.(pair tensor (list tensor)) in
+Nx.Ptree.fold pairs
+  (fun path _ acc -> Nx.Ptree.Path.to_string path :: acc)
+  (Nx.ones Nx.float32 [| 2 |], [ Nx.ones Nx.int32 [| 3 |] ])
+  []
+```
+
+```output
 - : string list = ["1.0"; "0"]
 ```
 
 A triple walks its components at `0`, `1` and `2`, and a quadruple at `0` to `3`, as a loop's carry of a solution, a factor and a permutation:
 
-```ocaml
-# let carry = Nx.Ptree.(triple tensor tensor tensor) in
-  Nx.Ptree.visits carry
-    (Nx.ones Nx.float32 [| 3 |], Nx.eye Nx.float32 3, Nx.zeros Nx.int32 [| 3 |])
-  |> List.map (Format.asprintf "%a" Nx.Ptree.pp_visit);;
+```ocaml {.run}
+let carry = Nx.Ptree.(triple tensor tensor tensor) in
+Nx.Ptree.visits carry
+  (Nx.ones Nx.float32 [| 3 |], Nx.eye Nx.float32 3, Nx.zeros Nx.int32 [| 3 |])
+|> List.map (Format.asprintf "%a" Nx.Ptree.pp_visit)
+```
+
+```output
 - : string list = ["0: a leaf"; "1: a leaf"; "2: a leaf"]
 ```
 
@@ -200,9 +358,12 @@ A value of more parts is a record or a labelled tuple, described with `Nx.Ptree.
 
 A key, or a batch of keys, is `Nx.Rng.ptree`: one array at the root, rebuilt through `Nx.Rng.of_tensor`, which checks that its last axis holds a key's two words. As `tensor` and `unit` are, it is at every set, so one binding describes keys on the host and on any other set. A key is one visit, at the root:
 
-```ocaml
-# Nx.Ptree.visits Nx.Rng.ptree (Nx.Rng.key 7)
-  |> List.map (Format.asprintf "%a" Nx.Ptree.pp_visit);;
+```ocaml {.run}
+Nx.Ptree.visits Nx.Rng.ptree (Nx.Rng.key 7)
+|> List.map (Format.asprintf "%a" Nx.Ptree.pp_visit)
+```
+
+```output
 - : string list = ["the root: a leaf"]
 ```
 
@@ -210,7 +371,7 @@ A key, or a batch of keys, is `Nx.Rng.ptree`: one array at the root, rebuilt thr
 
 A record of a fixed type, such as a training state saved as one file or the result of a compiled function, has no parameter. Its parts often have a structure at one type and no module of their own: an optimizer state over a model, a cache index, or a list of models. `structure` walks such a part at the cursor's path, and `Nx.Ptree.v` makes the record's description from its walk:
 
-```ocaml
+```ocaml {.run}
 type train = {
   params : (Nx.host Nx.float32_t, Nx.host) Mlp.t;
   snapshots : (Nx.host Nx.float32_t, Nx.host) Mlp.t list;
@@ -226,21 +387,42 @@ let train =
       { params; snapshots })
 ```
 
+```output
+type train = {
+  params : (Nx.host Nx.float32_t, Nx.host) Mlp.t;
+  snapshots : (Nx.host Nx.float32_t, Nx.host) Mlp.t list;
+}
+val train : (train, Nx.host) Nx.Ptree.t = <abstr>
+```
+
 Its arrays are at `params.layers.0.w`, ..., `snapshots.0.layers.0.w`, ... A description is at one device set, so a walk that calls `structure` is too, and `Nx.Ptree.place` cannot move what it walks. A record that moves between sets is a module whose walk walks each part with the part's own walk, as `Nx.Rng.walk` walks a key.
 
 ## Testing a structure with visits
 
 The compiler checks the parameter's positions and nothing else: a `walk` that returns a fixed array without walking it, forgets to report an integer or a case, or reuses a case tag still compiles. A compiled function then freezes the array into its first program, or replays a program traced for other data. `Nx.Ptree.visits` lists what `walk` visits, each array and each report with its path, and a test compares it with what the structure should walk:
 
-```ocaml
+```ocaml {.run}
 let visits s x = List.map (Format.asprintf "%a" Nx.Ptree.pp_visit) (Nx.Ptree.visits s x)
 
 let block =
   { Block.proj = dense 2 2; steps = Nx.zeros Nx.int32 [||]; window = Some 4 }
 ```
 
-```ocaml
-# List.iter print_endline (visits (Nx.Ptree.instantiate (module Block)) block);;
+```output
+val visits : ('a, 'b) Nx.Ptree.t -> 'a -> string list = <fun>
+val block : ((float, Nx.Dtype.float32_elt, Nx.host) Nx.t, Nx.host) Block.t =
+  {Block.proj =
+    {Linear.w = float32 [2; 2]
+                [[1, 1],
+                 [1, 1]]; b = Some float32 [2] [0, 0]};
+   steps = int32 [] 0; window = Some 4}
+```
+
+```ocaml {.run}
+List.iter print_endline (visits (Nx.Ptree.instantiate (module Block)) block)
+```
+
+```output
 proj.w: a leaf
 proj.b: Some
 proj.b: a leaf
@@ -257,7 +439,6 @@ A structure's test checks these lines for each shape its values take: a present 
 The `ppx_ptree` package writes `walk` from the type. `[@@deriving ptree]` reads the type's parameters by position, the payload then the set, and walks each field under its name and each part by its type: the payload with `leaf`, a tensor type on the set with `tensor`, a key with `Nx.Rng.walk`, a module's `('a, 'd) M.t` with `M.walk`, options, lists and tuples as above, and a variant's case under the constructor's name. An `int` or a `bool` must say whether a compiled program depends on it: `[@ptree.int]` reports it, and `[@ptree.skip]` leaves data such as a name out of the walk.
 
 <!-- Not run: these pages are nx's tests, and the ppx_ptree package depends on nx, so running this block would make nx depend on ppx_ptree. -->
-<!-- $MDX skip -->
 ```ocaml
 module Block = struct
   type ('a, 'd) t = {
@@ -277,3 +458,5 @@ This `Block` visits what the hand-written one visits, and its test is the same; 
 
 - [Rune's transformations](../../rune/doc/02-derivatives.md) take structures, and `Rune.jit` takes a signature built from them, such as `Nx.Ptree.(tensor @-> caches @-> returns (pair tensor caches))`. A caller gives up an argument's arrays by donating them at the call, `Nx.Ptree.donate caches c`.
 - [Kaun's layers](../../kaun/doc/02-layers-and-models.md) each have a `walk`, and a model's is one line per field.
+
+<!-- quill f8453eb7ecf52ae361c6b98360f05439 -->

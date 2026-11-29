@@ -83,7 +83,10 @@
    (and
     :with-test
     (>= 0.3.1)))
-  (mdx :with-test)
+  (quill
+   (and
+    :with-test
+    (= :version)))
   (thumper
    (and
     :with-test

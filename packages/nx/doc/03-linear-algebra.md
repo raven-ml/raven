@@ -10,7 +10,11 @@ A function whose result is real while its operand may be complex, such as singul
 
 General matrix multiplication supporting batched inputs:
 
-```ocaml
+```ocaml {.run}
+#require "nx"
+```
+
+```ocaml {.run}
 let () =
   let a = Nx.Rng.uniform Nx.float32 [| 3; 4 |] in
   let b = Nx.Rng.uniform Nx.float32 [| 4; 2 |] in
@@ -18,15 +22,23 @@ let () =
   Printf.printf "result shape: [|%d; %d|]\n" (Nx.dim 0 c) (Nx.dim 1 c)
 ```
 
+```output
+result shape: [|3; 2|]
+```
+
 `matmul` supports batched matrix multiplication: leading dimensions are broadcast.
 
-```ocaml
+```ocaml {.run}
 let () =
   (* Batched: [|batch; m; k|] × [|batch; k; n|] → [|batch; m; n|] *)
   let a = Nx.Rng.uniform Nx.float32 [| 10; 3; 4 |] in
   let b = Nx.Rng.uniform Nx.float32 [| 10; 4; 2 |] in
-  let c = Nx.matmul a b in   (* [|10; 3; 2|] *)
-  ignore c
+  let c = Nx.matmul a b in
+  Format.printf "result shape: %a@." Nx.pp_shape (Nx.shape c)
+```
+
+```output
+result shape: [10; 3; 2]
 ```
 
 Inside a local open, `Nx.Infix.(a *@ b)` is `Nx.matmul a b`.
@@ -49,7 +61,6 @@ Inside a local open, `Nx.Infix.(a *@ b)` is `Nx.matmul a b`.
 
 A pattern names each operand's axes. Names are words separated by spaces. A name in the result keeps its axis, and the names after `|` are summed; each summed name appears in two operands or more and not in the result:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Matrix multiplication: j is summed *)
 let c = Nx.einsum (Nx.Pattern.v "i j, j k -> i k | j") [ a; b ]
@@ -63,7 +74,6 @@ let y = Nx.einsum (Nx.Pattern.v "i j, j k, k -> i | j k") [ a; b; v ]
 
 A name appears once in each operand, so a diagonal is read with `Nx.trace m` or `Nx.diagonal m`. A pattern of one operand rearranges it, with `Nx.rearrange`:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Transpose *)
 let t = Nx.rearrange (Nx.Pattern.v "i j -> j i") m
@@ -77,7 +87,6 @@ let t = Nx.rearrange (Nx.Pattern.v "i j -> j i") m
 
 Factor a symmetric positive-definite matrix: A = L·Lᵀ
 
-<!-- $MDX skip -->
 ```ocaml
 let l = Nx.cholesky a                        (* lower triangular by default *)
 let u = Nx.cholesky ~triangle:Nx.Upper a        (* upper triangular *)
@@ -87,7 +96,6 @@ let u = Nx.cholesky ~triangle:Nx.Upper a        (* upper triangular *)
 
 Factor A = Q·R where Q is orthogonal and R is upper triangular:
 
-<!-- $MDX skip -->
 ```ocaml
 let q, r = Nx.qr a                           (* reduced by default *)
 let q_full, r_full = Nx.qr ~factors:Nx.Complete a
@@ -100,7 +108,6 @@ with a unit diagonal and U upper triangular, so that the rows of A taken in
 the order `perm` are L·U. `det`, `slogdet`, `solve` and `inv` are computed from
 this factorization:
 
-<!-- $MDX skip -->
 ```ocaml
 let perm, l, u = Nx.lu a
 ```
@@ -109,7 +116,6 @@ let perm, l, u = Nx.lu a
 
 Singular value decomposition A = U·Σ·Vᴴ, the singular values in the dtype given first:
 
-<!-- $MDX skip -->
 ```ocaml
 let u, s, vh = Nx.svd Nx.float64 a   (* reduced factors *)
 let s_only = Nx.svdvals Nx.float64 a  (* singular values only *)
@@ -117,7 +123,6 @@ let s_only = Nx.svdvals Nx.float64 a  (* singular values only *)
 
 ### Eigendecomposition
 
-<!-- $MDX skip -->
 ```ocaml
 (* General: complex eigenvalues and eigenvectors *)
 let eigenvalues, eigenvectors = Nx.eig Nx.complex128 a
@@ -134,7 +139,6 @@ let eigenvalues_only = Nx.eigvalsh Nx.float64 a
 
 Solve A·x = b for x:
 
-<!-- $MDX skip -->
 ```ocaml
 let x = Nx.solve a b
 ```
@@ -144,7 +148,6 @@ let x = Nx.solve a b
 Solve a triangular system directly, skipping the factorization. Only the
 triangle named by `triangle` is read:
 
-<!-- $MDX skip -->
 ```ocaml
 let x = Nx.solve_triangular ~triangle:Nx.Upper r b
 ```
@@ -154,7 +157,6 @@ let x = Nx.solve_triangular ~triangle:Nx.Upper r b
 The least-squares solution of least norm, for a matrix of any shape and rank,
 with the residuals, the rank and the singular values:
 
-<!-- $MDX skip -->
 ```ocaml
 let x, residuals, rank, sv = Nx.lstsq Nx.float64 a b
 ```
@@ -163,7 +165,6 @@ let x, residuals, rank, sv = Nx.lstsq Nx.float64 a b
 
 Matrix inverse and pseudo-inverse:
 
-<!-- $MDX skip -->
 ```ocaml
 let a_inv = Nx.inv a          (* square; NaN for a matrix with a zero pivot *)
 let a_pinv = Nx.pinv a        (* works for any shape *)
@@ -173,7 +174,6 @@ let a_pinv = Nx.pinv a        (* works for any shape *)
 
 No linear-algebra function raises on the values of a matrix. A matrix on which a function is undefined, such as one that is not positive-definite given to `cholesky`, one with a zero pivot given to `solve` or `inv`, or one holding NaN or an infinity given to `svd`, `eig` or `eigh`, has NaN in every element of its float results, and a rank of -1 from `matrix_rank` or `lstsq`. Each matrix of a batch is computed on its own, so one failing matrix leaves the others unchanged, and any one element of a matrix's result tells whether it failed:
 
-<!-- $MDX skip -->
 ```ocaml
 let l = Nx.cholesky covariances                       (* [|batch; n; n|] *)
 let ok = Nx.all ~axes:[ -2; -1 ] (Nx.isfinite l)     (* [|batch|] *)
@@ -181,7 +181,6 @@ let ok = Nx.all ~axes:[ -2; -1 ] (Nx.isfinite l)     (* [|batch|] *)
 
 A caller that wants an exception checks, naming the matrix that failed:
 
-<!-- $MDX skip -->
 ```ocaml
 let () =
   Nx.check Nx.Ptree.unit ok () (fun i () ->
@@ -196,7 +195,6 @@ Outside a function's stated precondition, NaN or an infinity in an operand propa
 
 `vector_norm` takes the norm of the vectors along some axes, all of them by default, and `matrix_norm` that of each matrix of a batch. Both take the result's dtype first:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Vector norms *)
 let l2 = Nx.vector_norm Nx.float64 v                    (* L2 by default *)
@@ -213,7 +211,6 @@ let row_norms = Nx.vector_norm Nx.float64 ~axes:[ 1 ] m (* per-row L2 norm *)
 
 ### Other properties
 
-<!-- $MDX skip -->
 ```ocaml
 let d = Nx.det m                              (* determinant *)
 let sign, logdet = Nx.slogdet Nx.float64 m    (* sign, and log |det| in float64 *)
@@ -229,7 +226,6 @@ Nx provides complex, real and Hermitian discrete Fourier transforms, and the cos
 
 ### Basic FFT
 
-<!-- $MDX skip -->
 ```ocaml
 (* 1-D complex FFT and inverse *)
 let spectrum = Nx.fft x
@@ -247,7 +243,6 @@ let spectrum_nd = Nx.fft ~axes:[ 0; 1; 2 ] volume
 For real-valued inputs, `rfft` keeps only the bins from 0 to n/2 of the last
 axis, since the others are their conjugates:
 
-<!-- $MDX skip -->
 ```ocaml
 (* The first argument picks the output dtype, independent of the input's.
    Pair float32 with complex64 to keep a single-precision spectrum. *)
@@ -265,7 +260,6 @@ the n points of an odd-length signal.
 
 Frequency axes are constructed, so they take their dtype first. Ask for the same precision you transformed at and the frequency bins line up with the spectrum without a cast:
 
-<!-- $MDX skip -->
 ```ocaml
 let freqs = Nx.fftfreq Nx.float32 n    (* frequency bins for fft *)
 let rfreqs = Nx.rfftfreq Nx.float32 n  (* frequency bins for rfft *)
@@ -279,7 +273,6 @@ float arrays, and `complex` reassembles one. The first argument picks the
 result dtype, since leaving the complex domain has to name what to land in.
 `abs` takes floats and integers only:
 
-<!-- $MDX skip -->
 ```ocaml
 let mags = Nx.magnitude Nx.float64 spectrum  (* |z| per bin *)
 let phase = Nx.angle Nx.float64 spectrum     (* arg z, in [-π, π] *)
@@ -299,3 +292,5 @@ take first, and `conjugate` negates the imaginary parts.
 - [Array Operations](02-array-operations.md): reshaping, broadcasting, slicing
 - [Input/Output](04-io.md): reading and writing files
 - [NumPy Comparison](05-numpy-comparison.md): side-by-side reference
+
+<!-- quill 78f1837b3be558de5fa3a8551eb2677d -->

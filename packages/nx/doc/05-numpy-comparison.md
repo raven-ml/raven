@@ -36,7 +36,11 @@ If you notice an undocumented difference, please open an issue; it's probably a 
 ### Basic array creation
 
 **Nx:**
-```ocaml
+```ocaml {.run}
+#require "nx"
+```
+
+```ocaml {.run}
 (* Creating a zeros array *)
 let zeros = Nx.zeros Nx.float64 [|3; 3|]
 
@@ -51,6 +55,31 @@ let range = Nx.arange Nx.int32 0 10 1
 
 (* Creating an identity matrix *)
 let identity = Nx.eye Nx.float64 3
+```
+
+```output
+val zeros : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3; 3]
+  [[0, 0, 0],
+   [0, 0, 0],
+   [0, 0, 0]]
+val ones : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3; 3]
+  [[1, 1, 1],
+   [1, 1, 1],
+   [1, 1, 1]]
+val full : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3; 3]
+  [[5, 5, 5],
+   [5, 5, 5],
+   [5, 5, 5]]
+val range : (int32, Nx.Dtype.int32_elt, Nx.host) Nx.t =
+  int32 [10] [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+val identity : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3; 3]
+  [[1, 0, 0],
+   [0, 1, 0],
+   [0, 0, 1]]
 ```
 
 **NumPy:**
@@ -74,7 +103,7 @@ identity = np.identity(3)
 ### Advanced array creation
 
 **Nx:**
-```ocaml
+```ocaml {.run}
 (* Creating from existing data *)
 let data = [|1.0; 2.0; 3.0; 4.0|]
 let arr = Nx.create Nx.float64 [|2; 2|] data
@@ -82,6 +111,19 @@ let arr = Nx.create Nx.float64 [|2; 2|] data
 (* Creating using a function *)
 let init_arr = Nx.init Nx.float64 [|3; 3|] (fun idx ->
   float_of_int (idx.(0) + idx.(1)))
+```
+
+```output
+val data : float array = [|1.; 2.; 3.; 4.|]
+val arr : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 2]
+  [[1, 2],
+   [3, 4]]
+val init_arr : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3; 3]
+  [[0, 1, 2],
+   [1, 2, 3],
+   [2, 3, 4]]
 ```
 
 **NumPy:**
@@ -99,7 +141,6 @@ init_arr = np.fromfunction(lambda i, j: i + j, (3, 3))
 ### Basic operations
 
 **Nx:**
-<!-- $MDX skip -->
 ```ocaml
 (* Element-wise addition *)
 let result = Nx.add arr1 arr2
@@ -129,7 +170,6 @@ matmul_result = arr1 @ arr2  # or np.matmul(arr1, arr2)
 ### Array manipulation
 
 **Nx:**
-<!-- $MDX skip -->
 ```ocaml
 (* Reshape array *)
 let reshaped = Nx.reshape [|1; 6|] arr
@@ -162,7 +202,6 @@ concat = np.concatenate([arr1, arr2], axis=0)
 ## 4. Element access and slicing
 
 **Nx:**
-<!-- $MDX skip -->
 ```ocaml
 (* Get a single element *)
 let element = Nx.item [0; 1] arr
@@ -192,7 +231,6 @@ slice = arr[0]
 `np.quantile` gives NaN for every quantile of a lane that holds one.
 
 **Nx:**
-<!-- $MDX skip -->
 ```ocaml
 (* Sum of all elements *)
 let total = Nx.sum arr
@@ -233,7 +271,6 @@ quartiles = np.quantile(arr, [0.25, 0.5, 0.75], axis=0)
 ## 6. Linear algebra
 
 **Nx:**
-<!-- $MDX skip -->
 ```ocaml
 (* Matrix inverse *)
 let inv_a = Nx.inv a
@@ -266,7 +303,6 @@ eigenvalues, eigenvectors = np.linalg.eig(a)
 ## 7. Broadcasting
 
 **Nx:**
-<!-- $MDX skip -->
 ```ocaml
 (* Broadcast a smaller array to match dimensions *)
 let broadcasted = Nx.broadcast_to [|3; 3|] smaller_arr
@@ -287,7 +323,6 @@ result = matrix + vector
 ## 8. Conditional operations
 
 **Nx:**
-<!-- $MDX skip -->
 ```ocaml
 (* Create a boolean mask *)
 let mask = Nx.greater_s arr 0.5
@@ -312,7 +347,6 @@ first. `Nx.unique` numbers groups in order of first appearance, where
 `np.unique` numbers them in sorted order.
 
 **Nx:**
-<!-- $MDX skip -->
 ```ocaml
 (* Positions where a mask holds, and the elements there *)
 let hits = Nx.positions mask
@@ -404,22 +438,46 @@ shuffled = rng.permutation(a)
 ## 10. Real-world example: Linear regression
 
 **Nx:**
-```ocaml
-(* Generate sample data *)
-let x = Nx.linspace Nx.float64 0.0 10.0 100
-let y = Nx.(Infix.((x *$ 2.0) + Rng.normal float64 [| 100 |]))
+```ocaml {.run}
+(* Generate sample data, in a module so that only its types print *)
+module Data = struct
+  let x = Nx.linspace Nx.float64 0.0 10.0 100
+  let y = Nx.(Infix.((x *$ 2.0) + Rng.normal ~key:(Rng.key 0) float64 [| 100 |]))
 
-(* Reshape x for design matrix *)
-let x_design =
-  Nx.(concatenate ~axis:1 [ ones float64 [| 100; 1 |]; reshape [| 100; 1 |] x ])
+  (* Reshape x for design matrix *)
+  let x_design =
+    Nx.(concatenate ~axis:1 [ ones float64 [| 100; 1 |]; reshape [| 100; 1 |] x ])
+end
+
+open Data
 
 (* Compute coefficients using normal equation *)
-let xtx = Nx.matmul (Nx.transpose x_design) x_design
-let xty = Nx.matmul (Nx.transpose x_design) (Nx.reshape [| 100; 1 |] y)
-let coeffs = Nx.solve xtx xty
+let coeffs =
+  let xtx = Nx.matmul (Nx.transpose x_design) x_design in
+  let xty = Nx.matmul (Nx.transpose x_design) (Nx.reshape [| 100; 1 |] y) in
+  Nx.solve xtx xty
 
-(* Make predictions *)
-let y_pred = Nx.matmul x_design coeffs
+(* Make predictions, and print the first three *)
+let () =
+  let y_pred = Nx.matmul x_design coeffs in
+  Nx.print Nx.(slice [ R (0, 3) ] y_pred)
+```
+
+```output
+module Data :
+  sig
+    val x : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
+    val y : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
+    val x_design : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
+  end
+val coeffs : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 1]
+  [[-0.041536921],
+   [2.0240969]]
+float64 [3; 1]
+[[-0.041536921],
+ [0.16291731],
+ [0.36737155]]
 ```
 
 **NumPy:**
@@ -439,3 +497,5 @@ coeffs = np.linalg.solve(xtx, xty)
 # Make predictions
 y_pred = x_design @ coeffs
 ```
+
+<!-- quill 39873dab27e5e4a4d4cd5c99f4c0be82 -->

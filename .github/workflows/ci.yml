@@ -174,7 +174,7 @@ jobs:
       # windtrap tags parallel and which run 50 programs a case. The last
       # runtest runs every nx suite at its own counts, io's and array's again,
       # those laws among them. The documentation's examples run in the step
-      # above: the mdx stanzas are off under the sanitizers.
+      # above.
       - name: Test nx under the sanitizers
         if: ${{ !cancelled() && runner.os != 'Windows' && matrix.os != 'ubuntu-22.04' }}
         env:
