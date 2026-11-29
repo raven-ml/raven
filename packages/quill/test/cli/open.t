@@ -1,9 +1,12 @@
 quill open serves a notebook's live page until it is told to stop. A
 notebook that does not read is refused before anything is served.
+NO_COLOR makes the command line's messages plain wherever the test runs,
+with names in quotes: they are styled when TERM names a terminal.
 
+  $ export NO_COLOR=1
   $ quill open missing.md
   Usage: quill open [--help] [--runner=EXE] [OPTION]… FILE
-  quill: FILE argument: no missing.md file or directory
+  quill: FILE argument: no 'missing.md' file or directory
   [2]
 
   $ printf '```ocaml {.run .bogus}\n1\n```\n' > bad.md
@@ -21,7 +24,7 @@ notebook that does not read is refused before anything is served.
   > MD
   $ quill open nb.md bad.md
   Usage: quill open [--help] [--runner=EXE] [OPTION]… FILE
-  quill: too many arguments, don't know what to do with bad.md
+  quill: too many arguments, don't know what to do with 'bad.md'
   [2]
 
 The page's address is on 127.0.0.1 and carries a token. Interrupted,

@@ -15,8 +15,7 @@ notebook may declare it; its cells see nx and print its values.
   val t : (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = float32 [2] [1, 2]
   ```
   $ quill check --runner nx-runner nx.md
-  $ ls cache
-  ls: cache: No such file or directory
+  $ test -e cache
   [1]
 
 The runner links exactly the libraries the notebook declares: a declared

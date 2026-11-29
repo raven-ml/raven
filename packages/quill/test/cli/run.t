@@ -26,8 +26,7 @@ nothing.
   ```
   
   <!-- quill aaf484ca35359c1f56636486d0fcf400 -->
-  $ ls cache
-  ls: cache: No such file or directory
+  $ test -e cache
   [1]
 
 check passes after a run, and fails after an edit to a cell.

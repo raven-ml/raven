@@ -236,6 +236,5 @@ A page of the book whose name the site keeps for itself is refused.
   $ quill html book/index.md -o site2
   book.md belongs to the site: book.html is the book on one page, and _quill/ holds quill's files
   [1]
-  $ ls site2
-  ls: site2: No such file or directory
+  $ test -e site2
   [1]
