@@ -2016,6 +2016,7 @@ let range_strs =
       cases "is in the axis colour if color" ~id:show_axis_type
         (List.filter (fun a -> a <> Ops.Axis_type.Placeholder) axis_types)
         (fun a ->
+          Setting.context [ B (Setting.no_color, false) ] @@ fun () ->
           equal string
             (Helpers.colored (Ops.Axis_type.color a) "3")
             (Ops.range_str ~color:true (Ops.range ~axis_type:a (Int 4) [ 3 ])));
