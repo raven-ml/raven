@@ -664,7 +664,14 @@ let loops =
         monoid_row ~slow:1 "scan" f32 Max [| 1; 1 |] [ 1 ];
         monoid_row "scan" f32 Max [| 1024; 1024 |] [ 1 ];
         monoid_row "scan" f32 Max [| 4096; 4096 |] [ 1 ];
+        (* Down axis 0 of a contiguous operand, few terms an output over many
+           outputs: 9 over 2^20. *)
+        monoid_row "reduce" f32 Sum [| 9; 1 lsl 20 |] [ 0 ];
+        monoid_row "reduce" f32 Max [| 9; 1 lsl 20 |] [ 0 ];
+        monoid_row "reduce" f16 Sum [| 9; 1 lsl 20 |] [ 0 ];
       ];
+      (* An Arg of 16-bit terms along rows. *)
+      [ loop_row "reduce" "argmax" f16 [| 1024; 1024 |] ];
     ]
 
 (* Contractions *)

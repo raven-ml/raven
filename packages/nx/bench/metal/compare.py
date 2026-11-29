@@ -596,6 +596,9 @@ def torch_row(spec):
         if kind == "reduce" and monoid == "sum" and "," not in axes:
             acc = torch.float32
             return (lambda x: torch.sum(x, dim=axis, dtype=acc)), [x], None
+        if kind == "reduce" and monoid in ("max", "min") and "," not in axes:
+            f = torch.amax if monoid == "max" else torch.amin
+            return (lambda x: f(x, dim=axis)), [x], None
         if kind == "scan" and monoid == "max":
             return (lambda x: torch.cummax(x, dim=axis).values), [x], 0
         raise Unsupported(f"no {monoid} {kind}")
@@ -992,6 +995,9 @@ def mlx_row(spec):
         # MLX sums bfloat16 in float32 and rounds the sums to bfloat16.
         if kind == "reduce" and monoid == "sum" and "," not in axes:
             return (lambda x: mx.sum(x, axis=axis)), [x], None
+        if kind == "reduce" and monoid in ("max", "min") and "," not in axes:
+            f = mx.max if monoid == "max" else mx.min
+            return (lambda x: f(x, axis=axis)), [x], None
         if kind == "scan" and monoid == "max":
             return (lambda x: mx.cummax(x, axis=axis)), [x], 0
         raise Unsupported(f"no {monoid} {kind}")
