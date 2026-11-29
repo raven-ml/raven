@@ -49,10 +49,11 @@
     [Rune.jit Nx.Ptree.(instantiate (module Image) @-> list (v walk_band) @->
      tensor @-> returns tensor) Image.encode], a codec computes to the accuracy
     [Rune.jit] states: its sums may combine their terms in another order than
-    eager ones, so its results differ in their last bits, and a token whose
-    value lies that close to a boundary may differ. A program is traced per list
-    of bands and per shape, dtype and placement of the arguments, the codec's
-    included. *)
+    eager ones. Its results then differ from eager ones by the rounding of those
+    sums, which is relative to their terms, not to the result: a value near 0
+    may take the other sign, and a token whose value lies that close to a
+    boundary may differ. A program is traced per list of bands and per shape,
+    dtype and placement of the arguments, the codec's included. *)
 
 (** {1:bands Bands} *)
 

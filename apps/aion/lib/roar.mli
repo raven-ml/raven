@@ -39,12 +39,13 @@
     inputs' placement, from key [i] of [Nx.Rng.fold_in keys 0]. Its step-[s]
     tokens are {!Nx.Rng.categorical} from key [i] of
     [Nx.Rng.fold_in keys (s + 1)] of its [[|k; v|]] logits less each row's
-    largest, divided by the temperature. So an object's draws are a
-    function of its key, its inputs, the transformer's weights and dtype,
-    [reveal] and the temperature, and not of the objects drawn beside it, where
-    its logits are the same bit for bit in either batch. Logits that differ in
-    their last bits, as on another device set or possibly in a batch of another
-    size, can move a draw near a boundary between two tokens.
+    largest, divided by the temperature. So an object's draws are a function of
+    its key, its inputs, the transformer's weights and dtype, [reveal] and the
+    temperature, and not of the objects drawn beside it, where its logits are
+    the same bit for bit in either batch. Logits computed on another device set
+    or possibly in a batch of another size differ by the rounding of the
+    network's sums, which is relative to their terms, not to the logits, and can
+    move a draw near a boundary between two tokens.
 
     AION-1's code reveals the [n] tokens in near-equal counts, larger first. For
     a DESI spectrum from an object's Gaia XP coefficients, at eight steps:

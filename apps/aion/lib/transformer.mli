@@ -55,10 +55,11 @@
      @-> list (v Tokens.walk)
      @-> returns (instantiate (module Transformer.Encoding)))
      Transformer.encode], it computes to the accuracy [Rune.jit] states: its
-    sums may combine their terms in another order than eager ones, so its
-    results differ in their last bits.
-    A program is traced per list of modalities and per shape, dtype and
-    placement of the arguments, the transformer's included. *)
+    sums may combine their terms in another order than eager ones. Its results
+    then differ from eager ones by the rounding of those sums, which is relative
+    to their terms, not to the result: a value near 0 may take the other sign. A
+    program is traced per list of modalities and per shape, dtype and placement
+    of the arguments, the transformer's included. *)
 
 (** {1:transformers Transformers} *)
 
