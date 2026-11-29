@@ -33,8 +33,9 @@ the transforms' steps (`fft_steps.metallib`) and the loops' interpreters,
 one metallib a mode (`loop_map`, `loop_reduce`, `loop_scan`,
 `loop_network`), each a unit that includes `src/loop.h`. An
 interpreter's key holds the classes of kinds its tape holds
-(complex64's binary kinds, its unary kinds, 64-bit integers' kinds,
-float32's costly kinds) and, for a scan, how it folds its chain; a
+(complex64's binary kinds and negation, its other unary kinds, 64-bit
+integers' kinds, float32's costly kinds) and, for a scan, how it folds
+its chain; a
 direct reduction's, its terms' compute type and width. The library's
 kernels read no constant.
 

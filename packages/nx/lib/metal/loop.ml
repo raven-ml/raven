@@ -213,6 +213,7 @@ let class_of ct (node : P.node) =
   | Op3 (Where, _, _, _)
   | In _ | Coord _ | Const _ ->
       -1
+  | Op1 (Unary Neg, _, _) when ct = K.loop_c64 -> K.key_c64
   | Op1 (Unary u, _, _) ->
       if ct = K.loop_c64 then K.key_c64s
       else if ct = K.loop_i64 || ct = K.loop_u64 then K.key_i64
@@ -1679,10 +1680,22 @@ let classes_at v =
   if v = K.loop_most then bit K.key_slow
   else bit K.key_c64 lor bit K.key_c64s lor bit K.key_i64 lor bit K.key_slow
 
-(* The classes of [t] at [v] elements a thread. *)
-let tape_classes v (t : tape) =
+(* Whether one key of [mode]'s interpreters holds the classes [cs]: no complex64
+   kind beside a 64-bit integer kind, and no complex64 unary kind but in a
+   map's. A key of more builds cold in more than gen.py's bound, 1.03 s on an M1
+   Max, so a tape of them runs in parts ({!parted}), each a key of fewer. *)
+let admits mode cs =
+  let has k = cs land bit k <> 0 in
+  let complex = has K.key_c64 || has K.key_c64s in
+  let unary = match mode with Map -> false | _ -> has K.key_c64s in
+  not ((complex && has K.key_i64) || unary)
+
+(* The classes of [t] at [v] elements a thread, in a launch of [mode]. Raises
+   [Too_wide] where no key holds them ({!admits}). *)
+let tape_classes mode v (t : tape) =
   if t.classes land lnot (classes_at v) <> 0 then
     invalid_arg "Loop: a tape of 4 elements a thread holds a kind of 1";
+  if not (admits mode t.classes) then raise Too_wide;
   t.classes
 
 (* The key of a launch of [mode] of header [h] and tape [t], whose direct load,
@@ -1693,7 +1706,7 @@ let key ?(bits = 32) mode h (t : tape) =
   let v = h.(0) land 0xff in
   let ct = (h.(K.loop_reduction - K.loop_mode) lsr 8) land 0xff in
   match mode with
-  | Map | Reduce | Network -> key_of (tape_classes v t)
+  | Map | Reduce | Network -> key_of (tape_classes mode v t)
   | Scan ->
       let chain =
         if ct = K.loop_i32 then bit K.key_chain_int
@@ -1703,7 +1716,7 @@ let key ?(bits = 32) mode h (t : tape) =
           invalid_arg "Loop: a scan of 4 elements a thread folds no word"
         else bit K.key_generic
       in
-      key_of (tape_classes v t lor chain)
+      key_of (tape_classes mode v t lor chain)
   | Reduce_direct ->
       let terms =
         if ct = K.loop_i32 then bit K.key_int
@@ -1727,18 +1740,18 @@ let cross a b = List.concat_map (fun x -> List.map (fun y -> x lor y) b) a
 
 (* The keys of [k] that {!key} gives, as sets. *)
 let key_sets k =
-  let tape v = subsets (classes_at v) in
+  let tape mode v = List.filter (admits mode) (subsets (classes_at v)) in
   let chains = [ 0; bit K.key_chain_int; bit K.key_chain_uint ] in
   let folds = bit K.key_generic :: chains in
   match (k : K.t) with
-  | Loop_map_v1 | Loop_map_wide | Loop_reduce_v1 | Loop_reduce_wide
-  | Loop_network_v1 | Loop_network_wide ->
-      tape 1
-  | Loop_map_v4 | Loop_map_tiled | Loop_map_padded | Loop_reduce_v4
-  | Loop_network_v4 ->
-      tape K.loop_most
-  | Loop_scan_v1 | Loop_scan_wide -> cross (tape 1) folds
-  | Loop_scan_v4 -> cross (tape K.loop_most) chains
+  | Loop_map_v1 | Loop_map_wide -> tape Map 1
+  | Loop_reduce_v1 | Loop_reduce_wide -> tape Reduce 1
+  | Loop_network_v1 | Loop_network_wide -> tape Network 1
+  | Loop_map_v4 | Loop_map_tiled | Loop_map_padded -> tape Map K.loop_most
+  | Loop_reduce_v4 -> tape Reduce K.loop_most
+  | Loop_network_v4 -> tape Network K.loop_most
+  | Loop_scan_v1 | Loop_scan_wide -> cross (tape Scan 1) folds
+  | Loop_scan_v4 -> cross (tape Scan K.loop_most) chains
   | Loop_reduce_direct ->
       cross
         [ 0; bit K.key_int; bit K.key_uint ]
@@ -2556,7 +2569,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
       ~load:Fun.id ~axis:(kernel_axis w) ~eager
       ~out:(fun k v -> ins t.body K.loop_store ~d:0 ~a:v.plane ~b:k ~c:0);
     let v = elements ~gpu ~padded:true ~stores:true ~wide ~ext:w.ext t all in
-    let key v = key_of (tape_classes v t) in
+    let key v = key_of (tape_classes Map v t) in
     (t, resolved gpu v ~kernel:(map_kernel ~wide ~padded) ~key)
   in
   (* The estimate of a build [t] at [v] elements a thread, its group's planes
@@ -2569,7 +2582,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
     in
     let kernel = map_kernel ~wide ~padded v in
     rank_seconds gpu kernel
-      (key_of (tape_classes v t))
+      (key_of (tape_classes Map v t))
       ~shared ~groups
       {
         Plan.bytes = groups * bytes;
@@ -2592,7 +2605,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
   let lean = (not wide) && lean_from ~padded:true all 0 in
   let gains t v =
     let kernel = map_kernel ~wide ~padded v in
-    let cs = key_of (tape_classes v t) in
+    let cs = key_of (tape_classes Map v t) in
     ranked gpu kernel cs ~shared:(t.pl.top * plane_bytes v)
     < ranked gpu kernel cs ~shared:0
     || (v = 1 && lean_loop ~padded:true ~wide t all)
@@ -3448,7 +3461,7 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
       ins t.body K.loop_load ~d:f.center ~a:(nl - 1) ~b:0 ~c:0;
     let v = elements ~gpu ~stores:lean ~wide ~ext:w.ext t ops in
     let kernel v = kernel_of Reduce (header ~wide v) in
-    let key v = key_of (tape_classes v t) in
+    let key v = key_of (tape_classes Reduce v t) in
     (t, f, resolved gpu v ~kernel ~key, term)
   in
   let t, f, v, term = fitted build ~needed:(fun _ -> false) in

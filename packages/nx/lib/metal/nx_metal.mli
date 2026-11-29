@@ -57,10 +57,17 @@
     The loops' interpreters, which run a map's, a reduction's, a scan's or a
     network's program, are specialised ({!Plan.specialised}): Metal compiles a
     pipeline of one for each {e key}, the classes of kinds the program holds
-    (complex64's binary kinds, its unary kinds, 64-bit integers' kinds and
-    [float32]'s costly kinds) and, for a scan, how it folds its chain, so that a
-    pipeline holds the code of its calls' kinds alone. A call that plans with an
-    interpreter ranks its paths as if Metal granted each key's groups 1024
+    (complex64's binary kinds and negation, its other unary kinds, 64-bit
+    integers' kinds and [float32]'s costly kinds) and, for a scan, how it folds
+    its chain, so that a pipeline holds the code of its calls' kinds alone. No
+    key holds complex64's kinds beside 64-bit integers' kinds, nor, but a map's,
+    complex64's other unary kinds: on an M1 Max, where Metal's cache holds none
+    of them, a key's pipeline compiles in at most about 1 s, and one of more
+    classes would take up to 1.5 s. A program that computes such kinds together
+    runs in parts, each launch of a key's classes passing the values the next
+    reads through temporaries of every element, in the call's workspace or a
+    buffer of its own; the parts give one launch's bits. A call that plans with
+    an interpreter ranks its paths as if Metal granted each key's groups 1024
     threads, the most it grants, without making their pipelines, then makes the
     pipeline of each key it launches, one after another, and splits its work by
     the threads Metal grants that pipeline, which its registers bound. A key

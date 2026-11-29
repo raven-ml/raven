@@ -353,9 +353,10 @@ lanes32_of(uint base, uint off, uint step, uint end, uint V) {
   X(S, T, MAXIMUM, maximum) X(S, T, MINIMUM, minimum)
 #define REAL2S(X, S, T)                                                        \
   X(S, T, FDIV, fdiv) X(S, T, MOD, mod) X(S, T, POW, pow) X(S, T, ATAN2, atan2)
-#define CPLX1(X, S, T)                                                         \
-  X(S, T, NEG, neg) X(S, T, RECIP, recip) X(S, T, SIGN, sign)                  \
-  X(S, T, SQRT, sqrt) X(S, T, EXP, exp) X(S, T, EXP2, exp2) X(S, T, LOG, log)  \
+#define CPLX1F(X, S, T) X(S, T, NEG, neg)
+#define CPLX1S(X, S, T)                                                        \
+  X(S, T, RECIP, recip) X(S, T, SIGN, sign) X(S, T, SQRT, sqrt)                \
+  X(S, T, EXP, exp) X(S, T, EXP2, exp2) X(S, T, LOG, log)                      \
   X(S, T, LOG2, log2) X(S, T, SIN, sin) X(S, T, COS, cos) X(S, T, TAN, tan)    \
   X(S, T, ASIN, asin) X(S, T, ACOS, acos) X(S, T, ATAN, atan)                  \
   X(S, T, SINH, sinh) X(S, T, COSH, cosh) X(S, T, TANH, tanh)                  \
@@ -380,7 +381,8 @@ lanes32_of(uint base, uint off, uint step, uint end, uint V) {
 #define INT(S, T)                                                              \
   INT1F(K1, S, T) INT1S(S1, S, T) INT2F(K2, S, T) INT2S(S2, S, T)              \
   COMPARE(KC, S, T) K3(S, T, FMA, fma)
-#define CPLX(S, T) CPLX1(S1, S, T) CPLX2(S2, S, T) COMPARE(SC, S, T)
+#define CPLX(S, T)                                                             \
+  CPLX1F(S1, S, T) CPLX1S(S1, S, T) CPLX2(S2, S, T) COMPARE(SC, S, T)
 
 REAL(f32, float)
 CPLX(c64, nx_c64)
@@ -438,10 +440,10 @@ static inline void k_fma_bf16(thread const loop &c, uint d, uint a, uint b,
    Keys. Each class of kinds below is compiled where its function constant
    (kernels.h, Keys) is true, and an interpreter's pipeline is made for
    the classes its tape holds (loop.ml, classes), so that it compiles no
-   other: float32's costly kinds ([key_slow]), complex64's arithmetic and
-   comparisons ([key_c64]) and its other kinds ([key_c64s]), and the
-   64-bit integers' kinds and Threefry ([key_i64]). A tape's kind of a
-   class its key lacks would run nothing. */
+   other: float32's costly kinds ([key_slow]), complex64's arithmetic,
+   comparisons and negation ([key_c64]) and its other kinds ([key_c64s]),
+   and the 64-bit integers' kinds and Threefry ([key_i64]). A tape's kind
+   of a class its key lacks would run nothing. */
 constant bool key_c64 [[function_constant(NX_KEY_C64)]];
 constant bool key_c64s [[function_constant(NX_KEY_C64S)]];
 constant bool key_i64 [[function_constant(NX_KEY_I64)]];
@@ -464,8 +466,10 @@ static inline void word_kind(thread const loop &c, int op, uint d, uint a,
 
 static inline void kind(thread const loop &c, int op, uint d, uint a, uint b,
                         uint e) {
-  if (key_c64s) switch (op) { CPLX1(C1, c64, nx_c64) }
-  if (key_c64) switch (op) { CPLX2(C2, c64, nx_c64) COMPARE(C2, c64, nx_c64) }
+  if (key_c64s) switch (op) { CPLX1S(C1, c64, nx_c64) }
+  if (key_c64) switch (op) {
+    CPLX1F(C1, c64, nx_c64) CPLX2(C2, c64, nx_c64) COMPARE(C2, c64, nx_c64)
+  }
   if (key_i64) switch (op) {
     D_INT(i64, long) D_INT(u64, u64) C2(u64, u64, THREEFRY, threefry)
   }

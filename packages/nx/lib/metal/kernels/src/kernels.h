@@ -731,7 +731,7 @@ enum { NX_LOOP_F32, NX_LOOP_C64, NX_LOOP_I32, NX_LOOP_U32, NX_LOOP_I64,
    Keys). A launch of an interpreter gives NX_KEYS values, those of the
    constants its function does not declare 0. */
 enum {
-  NX_KEY_C64 = 0,         /* complex64's arithmetic and comparisons */
+  NX_KEY_C64 = 0,         /* complex64's arithmetic, comparisons, Neg */
   NX_KEY_I64 = 1,         /* the 64-bit integers' kinds and Threefry */
   NX_KEY_SLOW = 2,        /* float32's costly kinds */
   NX_KEY_INT = 3,         /* a direct reduction's terms at int32 */

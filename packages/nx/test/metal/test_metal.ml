@@ -7108,7 +7108,7 @@ let test_estimates () =
     a sum of 0 float32 Exps, 4097x16380: 0.33 s
     a sum of 1 float32 Exps, 33554432: 1.11 s
     a sum of 4 float32 Exps, 4097x3276: 5.27 s
-    a sum of 4 complex64 Exps, 4097x3276: 6.01 s
+    a sum of 4 complex64 Exps, 4097x3276: 1.26 s
     a sum of 2300 float32 Exps, 29165: 4.73 s
     |}
 
@@ -21273,12 +21273,17 @@ let slow_codes =
   List.map (( + ) Kn.loop_unary) (1 :: 23 :: List.init 16 (( + ) 4))
   @ List.map (( + ) Kn.loop_binary) [ 3; 5; 6; 7 ]
 
+(* Neg's code among the op1s. *)
+let neg_code = Kn.loop_unary
+
 (* The class of a kind's op, by its compute type and code; none for a kind every
-   interpreter compiles. *)
+   interpreter compiles. complex64's Neg is of its binary kinds' class. *)
 let class_of_op op =
   let ct = op lsr 7 and code = op land 0x7f in
   if ct = Kn.loop_c64 then
-    Some (if code < Kn.loop_binary then Kn.key_c64s else Kn.key_c64)
+    Some
+      (if code < Kn.loop_binary && code <> neg_code then Kn.key_c64s
+       else Kn.key_c64)
   else if ct = Kn.loop_i64 || ct = Kn.loop_u64 then Some Kn.key_i64
   else if ct = Kn.loop_f32 && List.mem code slow_codes then Some Kn.key_slow
   else None
@@ -21425,6 +21430,14 @@ let labels keys = List.map (fun (k, cs) -> Plan.label k cs) keys
 let declared k cs =
   if Array.length cs = 0 then Kn.threads k else Plan.most_threads
 
+(* nx_metal.mli: no key holds complex64's kinds beside 64-bit integers' kinds,
+   nor, but a map's, complex64's other unary kinds. *)
+let admitted k key =
+  let has c = key.(c) = 1 in
+  let complex = has Kn.key_c64 || has Kn.key_c64s in
+  let unary = has Kn.key_c64s && Kn.family k <> Kn.family_tape_map in
+  not ((complex && has Kn.key_i64) || unary)
+
 let law_keys case =
   let classes = ref [] in
   let all = Nx_metal.Loop.keys () in
@@ -21438,7 +21451,10 @@ let law_keys case =
               Array.iteri
                 (fun i v -> if v = 1 then classes := i :: !classes)
                 want;
-              equal ~msg:(Kn.name l.kernel) (array int) want l.constants
+              equal ~msg:(Kn.name l.kernel) (array int) want l.constants;
+              if not (admitted l.kernel want) then
+                failf "%s's key holds classes no key holds"
+                  (Plan.label l.kernel want)
             end)
           (Plan.unroll plan.runs);
         let unlisted = List.filter (fun k -> not (List.mem k all)) in
@@ -21453,6 +21469,133 @@ let law_keys case =
   cover "a 64-bit integer kind" (has Kn.key_i64);
   cover "a scan's chain" (has Kn.key_chain_int || has Kn.key_chain_uint);
   cover "a scan's generic fold" (has Kn.key_generic)
+
+(* Every launch a call [f] traced is of a key {!admitted} holds. *)
+let admitted_launches f =
+  let r, launches = Plan.traced f in
+  List.iter
+    (fun (l : Plan.traced) ->
+      if tape_kernel l.kernel && not (admitted l.kernel l.constants) then
+        failf "%s's key holds classes no key holds"
+          (Plan.label l.kernel l.constants))
+    launches;
+  r
+
+(* The bytes of contiguous [x]'s elements. *)
+let bytes_of x =
+  let count = Iarray.fold_left ( * ) 1 (L.shape (A.layout x)) in
+  let n = D.bytes (A.dtype x) count in
+  let s = Bytes.create n in
+  Rig.Buffer.blit_to_bytes (A.buffer x) 0 s 0 n;
+  Bytes.unsafe_to_string s
+
+(* nx_metal.mli: a program of kinds no key holds together runs in parts, whose
+   temporaries span every element and give one launch's bits. Each call is
+   checked against the same values computed by calls of one class each: a map of
+   complex64's exp beside int64's sum; complex64's sum of a cast of int64's
+   product, past 64 MiB of temporaries; a sum and a scan of complex64's exp. *)
+let test_class_rule () =
+  let st = Random.State.make [| 5 |] in
+  let c64 = D.Any D.Complex64 and i64 = D.Any D.Int64 in
+  let dev = S.device () in
+  let fresh dt shape = A.create dev dt (Iarray.of_array shape) in
+  let done_ msg r = equal ~msg answer A.Done r in
+  (* The first byte at which [got]'s buffer differs from [want]'s, so that a
+     failure prints an index, not 64 MiB. *)
+  let same msg want got =
+    let a = bytes_of want and b = bytes_of got in
+    equal ~msg int (String.length a) (String.length b);
+    let i = ref 0 in
+    while !i < String.length a && a.[!i] = b.[!i] do
+      incr i
+    done;
+    let at = if !i = String.length a then None else Some !i in
+    equal ~msg:(msg ^ ": first byte apart") (option int) None at
+  in
+  let exp = P.Op1 (Unary Exp, c64, 0) in
+  (* complex64's exp and int64's sum. *)
+  let z = drawn st D.Complex64 [| 4096 |] in
+  let a = drawn st D.Int64 [| 4096 |] and b = drawn st D.Int64 [| 4096 |] in
+  let ez = fresh D.Complex64 [| 4096 |] and ab = fresh D.Int64 [| 4096 |] in
+  let p =
+    P.v ~ins:[| c64; i64; i64 |]
+      [| P.In 0; In 1; In 2; Op1 (Unary Exp, c64, 0); Op2 (Binary Add, 1, 2) |]
+      ~outs:[| 3; 4 |]
+  in
+  done_ "exp beside a sum"
+    (admitted_launches (fun () ->
+         Nx_metal.map p ~dsts:[| A.Any ez; A.Any ab |]
+           [| Plain z; Plain a; Plain b |]));
+  let ez1 = fresh D.Complex64 [| 4096 |] and ab1 = fresh D.Int64 [| 4096 |] in
+  done_ "exp"
+    (Nx_metal.map
+       (P.v ~ins:[| c64 |] [| P.In 0; exp |] ~outs:[| 1 |])
+       ~dsts:[| A.Any ez1 |] [| Plain z |]);
+  done_ "sum"
+    (Nx_metal.map
+       (P.v ~ins:[| i64; i64 |]
+          [| P.In 0; In 1; Op2 (Binary Add, 0, 1) |]
+          ~outs:[| 2 |])
+       ~dsts:[| A.Any ab1 |] [| Plain a; Plain b |]);
+  same "exp" ez1 ez;
+  same "sum" ab1 ab;
+  (* z + complex64 (n * n), its temporaries past the workspace kept. *)
+  let n = (1 lsl 23) + 1 in
+  let z = drawn st D.Complex64 [| n |] and m = drawn st D.Int64 [| n |] in
+  let y = fresh D.Complex64 [| n |] in
+  let p =
+    P.v ~ins:[| c64; i64 |]
+      [|
+        P.In 0;
+        In 1;
+        Op2 (Binary Mul, 1, 1);
+        Op1 (Cast, c64, 2);
+        Op2 (Binary Add, 0, 3);
+      |]
+      ~outs:[| 4 |]
+  in
+  done_ "a chain"
+    (admitted_launches (fun () ->
+         Nx_metal.map p ~dsts:[| A.Any y |] [| Plain z; Plain m |]));
+  let mm = fresh D.Complex64 [| n |] and y1 = fresh D.Complex64 [| n |] in
+  done_ "the product"
+    (Nx_metal.map
+       (P.v ~ins:[| i64 |]
+          [| P.In 0; Op2 (Binary Mul, 0, 0); Op1 (Cast, c64, 1) |]
+          ~outs:[| 2 |])
+       ~dsts:[| A.Any mm |] [| Plain m |]);
+  done_ "the sum"
+    (Nx_metal.map
+       (P.v ~ins:[| c64; c64 |]
+          [| P.In 0; In 1; Op2 (Binary Add, 0, 1) |]
+          ~outs:[| 2 |])
+       ~dsts:[| A.Any y1 |] [| Plain z; Plain mm |]);
+  same "a chain" y1 y;
+  (* A sum and a scan of complex64's exp along rows of 333. *)
+  let z = drawn st D.Complex64 [| 16; 333 |] in
+  let ez = fresh D.Complex64 [| 16; 333 |] in
+  let id = P.v ~ins:[| c64 |] [| P.In 0 |] ~outs:[| 0 |] in
+  let pexp = P.v ~ins:[| c64 |] [| P.In 0; exp |] ~outs:[| 1 |] in
+  done_ "exp of the rows" (Nx_metal.map pexp ~dsts:[| A.Any ez |] [| Plain z |]);
+  let sum p x =
+    let r = fresh D.Complex64 [| 16 |] in
+    done_ "a sum"
+      (admitted_launches (fun () ->
+           Nx_metal.reduce p ~shape:[| 16; 333 |] ~axes:[| 1 |]
+             [| (Monoid Sum, 0) |]
+             ~dsts:[| A.Any r |] [| Plain x |]));
+    r
+  in
+  let scan p x =
+    let r = fresh D.Complex64 [| 16; 333 |] in
+    done_ "a scan"
+      (admitted_launches (fun () ->
+           Nx_metal.scan p ~axis:1 (Monoid Sum, 0) ~dsts:[| A.Any r |]
+             [| Plain x |]));
+    r
+  in
+  same "a sum of exp" (sum id ez) (sum pexp z);
+  same "a scan of exp" (scan id ez) (scan pexp z)
 
 (* nx_metal.mli: a direct reduction's key names its terms' compute type and the
    width of the elements it reads; a centered pass's, that width. Each case
@@ -22439,6 +22582,9 @@ let () =
                Kernels_cases.split_cases law_keys;
              test "a direct or centered reduction launches the key it names"
                test_direct_keys;
+             test
+               "kinds no key holds together run in parts, of one launch's bits"
+               test_class_rule;
              prop ~count:200
                "a plan asks the grant of the keys it launches alone"
                Kernels_cases.split_cases law_grants;
