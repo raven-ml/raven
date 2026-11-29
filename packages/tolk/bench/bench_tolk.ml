@@ -28,6 +28,9 @@
    [outputs] builds and schedules a program of 2000 outputs of one element,
    each reading an earlier one: its cost is linear in the outputs.
 
+   [writes] schedules a program of assignments into runs of storage and of
+   its states, as the launch law draws them.
+
    [walks] times a walk of a small graph that exists already: the cost of a
    walk's setup, which every pass over a graph pays.
 
@@ -727,6 +730,60 @@ let outputs =
             ~cores:Cores.host ~capturing:true (chained 2000));
     ]
 
+(* [writes] schedules a program of the kind the launch law draws: five
+   buffers of [n] or [4 n] floats, [out]'s four columns stored, marked
+   disjoint, each from a buffer times 2 plus 1; buffer 0 assigned a run of
+   [out]'s new state plus buffer 1, then its tail buffer 1's; buffer 2's
+   tail assigned that of buffer 3 reversed times a strided column of [out].
+   Its stores land in views of runs of storage and of a state. The schedule
+   cache is off, so every call schedules. *)
+let law_program n =
+  let dt = Dtype.Float32 in
+  let out = Ops.new_buffer ~slot:0 "CPU" (4 * n) dt in
+  let bufs = Array.init 4 (fun k -> Ops.new_buffer ~slot:(k + 1) "CPU" n dt) in
+  let cols = Shape.reshape out [ Int n; Int 4 ] in
+  let full x =
+    Shape.expand (Shape.reshape (Ops.cast x dt) [ Int 1 ]) [ Int n ]
+  in
+  let piece c =
+    let v = Ops.O.((bufs.(c) * full (Ops.float 2.)) + full (Ops.float 1.)) in
+    Ops.store
+      (Shape.shrink cols [ None; Some (Int c, Int (c + 1)) ])
+      (Shape.reshape v [ Int n; Int 1 ])
+  in
+  let out1 = Ops.after_disjoint out (List.init 4 piece) in
+  let run = Shape.shrink out1 [ Some (Int 0, Int n) ] in
+  let b0 = Ops.after bufs.(0) [ Ops.store bufs.(0) Ops.O.(run + bufs.(1)) ] in
+  let tail x = Shape.shrink x [ Some (Int 1, Int n) ] in
+  let b0 = Ops.after b0 [ Ops.store (tail b0) (tail bufs.(1)) ] in
+  let col =
+    Shape.reshape
+      (Shape.shrink
+         (Shape.reshape out1 [ Int n; Int 4 ])
+         [ None; Some (Int 2, Int 3) ])
+      [ Int n ]
+  in
+  let b2 =
+    Ops.after bufs.(2)
+      [
+        Ops.store (tail bufs.(2))
+          (tail Ops.O.(Shape.flip bufs.(3) [ 0 ] * col));
+      ]
+  in
+  Ops.sink [ out1; b0; b2 ]
+
+let writes =
+  Thumper.group "writes"
+    (staged
+       ~setup:(fun () -> law_program 5)
+       "schedule-law"
+       (fun big ->
+         Setting.context
+           [ B (Setting.scache, 0) ]
+           (fun () ->
+             Schedule.create_linear_with_vars ~capturing:true ~cores:Cores.host
+               big)))
+
 (* [chains] orders and renders kernels of one chain, each step read once by
    the next, for the host: [linearize] [chain_length] operations, a product
    and a sum a step, whose steps tie in the linear order all down the chain,
@@ -786,6 +843,7 @@ let suite () =
   List.map (fun (name, _) -> program name) Programs.all
   @ [
       outputs;
+      writes;
       chains;
       walks;
       lorenz;

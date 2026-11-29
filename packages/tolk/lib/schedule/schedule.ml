@@ -1370,9 +1370,8 @@ let view_param ctx b =
   replace p ~src:(src p @ [ whole ])
 
 (* The run of a buffer the movements and bitcasts [src] select, as [c] takes
-   it: a shrink of the buffer, whatever state it was read at, or of [over], a
-   state of the buffer. *)
-let run_of ?over c src =
+   it: the buffer and the run's first element. *)
+let run_of c src =
   if not (all_int (shape c)) then None
   else
     (* A store's run may start at bound variables, which its call knows: its
@@ -1383,14 +1382,14 @@ let run_of ?over c src =
     in
     match Prepare.contiguous_view src with
     | Some (buf, offset) when op buf = Op.Buffer && at offset ->
-        let n = max_numel src * element_size src / element_size buf in
-        Some
-          (bitcast
-             (shrink
-                (Option.value over ~default:buf)
-                [ Some (offset, Sint.(offset + Int n)) ])
-             (dtype src))
+        Some (buf, offset)
     | _ -> None
+
+(* The run [(buf, offset)] that [src] selects as a shrink of [x], the buffer
+   or a state of it. *)
+let shrunk x src (buf, offset) =
+  let n = max_numel src * element_size src / element_size buf in
+  bitcast (shrink x [ Some (offset, Sint.(offset + Int n)) ]) (dtype src)
 
 (* What the movements and bitcasts [a] read: storage or a state of it. *)
 let rec named a =
@@ -1442,10 +1441,11 @@ let view_of ctx c src =
   in
   if op buf <> Op.Buffer || reads_target () || overwritten () then None
   else
-    let view = Option.bind over (fun over -> run_of ~over c src) in
-    match (run_of c src, view) with
+    match (over, run_of c src) with
     | None, _ | _, None -> None
-    | Some run, Some view ->
+    | Some over, Some found ->
+        let view = shrunk over src found in
+        let run = shrunk (fst found) src found in
         (* A read of the same run of the state is no view of the storage:
            the destination alone takes the parameter. *)
         Option.iter
