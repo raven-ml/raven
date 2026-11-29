@@ -1469,6 +1469,75 @@ let test_eig_batch dt =
         (fun (n, a) -> check_batch b (Eig true) dt ~n a (of_class r dt n Dense))
         (List.filter (fun (n, _) -> n <= 160) (schur_inputs r dt)))
 
+(* Batches of matrices out of phase with each other: each place's class drawn
+   from those whose QRs take different courses (one that deflates at its first
+   early deflations, one whose shifts stall, a dense one, one split around a
+   row, a Jordan block), each with its own seed. *)
+let phases = [ Low_rank; Cyclic_noise; Dense; Split; Jordan ]
+
+let pp_mixed ppf (~dt, ~n, ~places) =
+  Format.fprintf ppf "%a, order %d, a batch of %d: %a" pp_dtype dt n
+    (Array.length places)
+    (Format.pp_print_list
+       ~pp_sep:(fun ppf () -> Format.pp_print_string ppf ", ")
+       (fun ppf (cls, seed) -> Format.fprintf ppf "%a %d" pp_cls cls seed))
+    (Array.to_list places)
+
+let mixed_case =
+  Gen.with_pp pp_mixed
+    (let open Gen in
+     let* dt = of_list ~pp:pp_dtype floats in
+     let* n = int_range 76 128 in
+     let* nb = of_list ~pp:Format.pp_print_int [ 2; 3; 7; 8 ] in
+     let+ places =
+       array ~size:(constant nb)
+         (pair (of_list ~pp:pp_cls phases) (int_range 0 1_000_000))
+     in
+     (~dt, ~n, ~places))
+
+(* Each matrix of a batch whose QRs stop at different units, at different
+   launches, gives the bits it gives alone. The named examples take batches of 2
+   and 8 at each dtype and of 33 at float32. *)
+let law_eig_mixed ((~dt, ~n, ~places) as c) =
+  let nb = Array.length places in
+  cover "a batch of 2" (nb = 2);
+  cover "a batch of 8 or more" (nb >= 8);
+  cover "a batch past 32" (nb > 32);
+  List.iter
+    (fun c -> cover (cls_name c) (Array.exists (fun (k, _) -> k = c) places))
+    phases;
+  cover "neighbours of other classes"
+    (Array.exists (fun (cls, _) -> cls <> fst places.(0)) places);
+  let b = metal () in
+  let mats =
+    Array.map
+      (fun (cls, seed) -> of_class (Random.State.make [| seed |]) dt n cls)
+      places
+  in
+  let all = Array.concat (Array.to_list mats) in
+  b.around (fun () ->
+      let y = results b (Eig true) (of_values dt [| nb; n; n |] all) in
+      Array.iteri
+        (fun at a ->
+          let alone = results b (Eig true) (of_values dt [| n; n |] a) in
+          Array.iteri
+            (fun k want ->
+              let per = Array.length want in
+              equal
+                ~msg:(Format.asprintf "%a: place %d, result %d" pp_mixed c at k)
+                same_bits (one_nan want)
+                (one_nan (Array.sub y.(k) (at * per) per)))
+            alone)
+        mats)
+
+let mixed_examples =
+  let mixed dt nb =
+    let places = Array.init nb (fun i -> (List.nth phases (i mod 5), 40 + i)) in
+    (~dt, ~n:80, ~places)
+  in
+  List.concat_map (fun dt -> [ mixed dt 2; mixed dt 8 ]) floats
+  @ [ mixed (D.Any D.Float32) 33 ]
+
 (* One matrix of order 2 to 130, or a batch of three dense ones, across the
    Hessenberg reduction's panels of 32 of its n − 1 columns. *)
 let panel_case =
@@ -1752,6 +1821,8 @@ let eig_schur () =
       cases "a tight reservation holds" ~id:pp_dt floats test_eig_tight;
       cases "no bit follows a matrix's place in its batch" ~id:pp_dt floats
         test_eig_batch;
+      prop "no bit follows the phases of a matrix's batch" ~count:4
+        ~examples:mixed_examples mixed_case law_eig_mixed;
       prop "values across Hessenberg's panels" ~count:24
         ~examples:panel_examples panel_case law_eig_panels;
       cases "a panel across isolated rows" ~id:pp_dt floats test_eig_isolated;
