@@ -340,38 +340,35 @@ let sequence g (m : Rpc.message) =
   ran
 
 (* Each message is handled, its fault recorded, before it is consumed, so an
-   exception between leaves it for the next drain. *)
-let drain g ~want =
-  let rec go () =
-    match Msgq.next g.q with
-    | None -> Ok None
-    | Some (Error why) ->
-        if g.fault = None then g.fault <- Some why;
-        Msgq.consume g.q;
-        Error why
-    | Some (Ok (m : Rpc.message)) -> (
-        let* () =
-          if m.fn <> Defs.nv_vgpu_msg_event_gsp_run_cpu_sequencer then begin
-            (match Rpc.fault m with
-            | Some f when g.fault = None -> g.fault <- Some f
-            | _ -> ());
-            (match Rpc.report m with
-            | Some (k, r) ->
-                g.reports <- (k, r) :: List.remove_assoc k g.reports
-            | None -> ());
-            Msgq.consume g.q;
-            Ok ()
-          end
-          else sequence g m
-        in
-        match want with
-        | Some fn when m.fn = fn ->
-            if m.result <> 0 then
-              Error (strf "the GSP failed call %d: 0x%x" fn m.result)
-            else Ok (Some m.body)
-        | _ -> go ())
-  in
-  go ()
+   exception between leaves it for the next drain. A drain that finds no message
+   allocates nothing, as [wait_for] polls it. *)
+let rec drain g ~want =
+  match Msgq.next g.q with
+  | None -> Ok None
+  | Some (Error why) ->
+      if g.fault = None then g.fault <- Some why;
+      Msgq.consume g.q;
+      Error why
+  | Some (Ok (m : Rpc.message)) -> (
+      let* () =
+        if m.fn <> Defs.nv_vgpu_msg_event_gsp_run_cpu_sequencer then begin
+          (match Rpc.fault m with
+          | Some f when g.fault = None -> g.fault <- Some f
+          | _ -> ());
+          (match Rpc.report m with
+          | Some (k, r) -> g.reports <- (k, r) :: List.remove_assoc k g.reports
+          | None -> ());
+          Msgq.consume g.q;
+          Ok ()
+        end
+        else sequence g m
+      in
+      match want with
+      | Some fn when m.fn = fn ->
+          if m.result <> 0 then
+            Error (strf "the GSP failed call %d: 0x%x" fn m.result)
+          else Ok (Some m.body)
+      | _ -> drain g ~want)
 
 (* Records a call the GSP left unanswered past its bound as the GPU's fault:
    the GSP's queue is then in a state no later call can trust, and each would
@@ -390,11 +387,14 @@ let unanswered g = function
       if g.fault = None then g.fault <- Some why;
       Error why
 
-(* [what] names the call in errors: its number, and what it asks. *)
+(* [what] names the call in errors: its number, and what it asks. [want] is made
+   once, before the poll, whose iterations then allocate nothing until a message
+   comes. *)
 let wait_for g ?(what = "") fn =
+  let want = Some fn in
   let found = ref (Error (strf "no answer to call %d%s" fn what)) in
   let answered () =
-    match drain g ~want:(Some fn) with
+    match drain g ~want with
     | Ok None -> false
     | Ok (Some body) ->
         found := Ok body;
