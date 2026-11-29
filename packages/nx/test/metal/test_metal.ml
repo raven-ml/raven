@@ -4506,8 +4506,9 @@ let columned =
       ]
   in
   (* Few rows take outputs on both sides of the few-term form's least, 1024,
-     alone or 3 a batch, half the draws at least 1024 alone; 33 rows and the
-     block's edge, which the row path takes, enough outputs and few. *)
+     alone or 3 a batch, half the draws at least 1024 alone; 33 rows on both
+     sides of the runtime form's, 8192; the block's edge few, so that a case
+     stays small. *)
   let cols r =
     let ints = of_list ~pp:Format.pp_print_int in
     if r <= 17 then
@@ -4582,7 +4583,8 @@ let columned =
    payloads, -0 and the lanes' starts included, and [bound_columns false] makes
    it run the row path. Over an array of 2 to 16 rows and at least 1024 outputs,
    or a batch of them, whole or with rows apart, it runs the column form with
-   its rows the lanes' bound, one pipeline a rows value; else the row path. *)
+   its rows the lanes' bound, one pipeline a rows value; over 17 to 1024 rows
+   and at least 8192 outputs, the column form of any rows; else the row path. *)
 let law_reduce_columns c =
   let (D.Any d) = c.rdt in
   let a, want, _, _ = reduced_run c ~direct:false in
@@ -4602,11 +4604,14 @@ let law_reduce_columns c =
   in
   let outputs = reduced_outputs c in
   let want_forms =
-    if terms >= 2 && terms <= 16 && outputs >= 1024 then [ terms ] else []
+    if terms >= 2 && terms <= 16 && outputs >= 1024 then [ terms ]
+    else if terms > 16 && terms <= 1024 && outputs >= 8192 then [ 0 ]
+    else []
   in
   if down || want_forms = [] then
     equal ~msg:"the column forms" (list int) want_forms forms;
   let few = List.exists (fun r -> r > 0) forms in
+  let runtime = List.mem 0 forms in
   let width = D.bits d in
   cover "1 row" (terms = 1);
   cover "2 rows" (terms = 2);
@@ -4623,11 +4628,13 @@ let law_reduce_columns c =
   cover "the few-term form at float32" (few && D.Any d = D.Any D.Float32);
   cover "a column all INT_MIN under Max or all 0 under Min"
     (few && match c.values with Among _ -> true | _ -> false);
+  cover "the runtime column form" runtime;
   cover "few rows at 1023 outputs, the row path"
     (down && terms >= 2 && terms <= 16 && outputs = 1023);
   cover "few rows at 1024 or 1026 outputs" (few && outputs <= 1026);
-  cover "33 rows at 8190 to 8193 outputs, the row path"
-    (down && terms = 33 && outputs >= 8190);
+  cover "33 rows at 8190 or 8191 outputs, the row path"
+    (down && terms = 33 && (outputs = 8190 || outputs = 8191));
+  cover "33 rows at 8192 or 8193 outputs" (runtime && outputs <= 8193);
   cover "a batch of columns" (few && Array.length c.rshape = 3);
   cover "columns of rows apart"
     (few && match c.rview with Rows _ -> true | _ -> false);
@@ -5041,7 +5048,8 @@ let one_axis c (A.Any x) =
 (* nx_metal.mli, Time: whether [c]'s reduction of [x] runs down columns: a Sum,
    Max or Min whose reduced axes of extent past 1 step through [x] as one axis
    of a stride other than 0 and 1, the last kept axis of extent past 1 of stride
-   1, of 2 to 16 terms an output over at least 1024 outputs. *)
+   1, of 2 to 16 terms an output over at least 1024 outputs, or 17 to 1024 over
+   at least 8192. *)
 let down_columns c (A.Any x) =
   let st = Iarray.to_array (L.strides (A.layout x)) in
   let big a = c.rshape.(a) > 1 in
@@ -5065,7 +5073,8 @@ let down_columns c (A.Any x) =
   && (let s = st.(List.nth rs (List.length rs - 1)) in
       s <> 0 && s <> 1)
   && (match List.rev ks with k :: _ -> st.(k) = 1 | [] -> false)
-  && terms >= 2 && terms <= 16 && outputs >= 1024
+  && ((terms >= 2 && terms <= 16 && outputs >= 1024)
+     || (terms > 16 && terms <= 1024 && outputs >= 8192))
 
 (* Reductions of a float32, bfloat16 or float16 load by each of Sum, Max, Min,
    Arg, Logsumexp and Moments. Where [along], the reduced axes are the last ones

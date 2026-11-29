@@ -1738,19 +1738,28 @@ let tape_classes mode v (t : tape) =
 
 (* The terms an output a direct reduction down columns takes a pipeline of: its
    few-term form's, from [few_columns_from] to NX_LOOP_LANES, each lane at most
-   one term, over at least [few_outputs] outputs, where it took at most 0.87 of
-   the row path's time on an M1 Max, by Sum, Max and Min at float32 and int32:
-   0.69 to 0.78 at 1024 outputs. *)
+   one term, over at least [few_outputs] outputs; past them, to [most_columns],
+   one pipeline of any terms (rows 0), over at least [many_outputs]. Past an
+   output's block of 1024 terms the row path's blocks fold in another order. The
+   outputs are where each form took at most 0.87 of the row path's time on an M1
+   Max, by Sum, Max and Min at float32 and int32: the few-term form 0.69 to 0.78
+   at 1024 outputs; the runtime one 0.42 to 0.54 at 8192, where at 1024 and 4096
+   outputs some counts of terms took 0.93 to 2.97. *)
 let few_columns_from = 2
 let few_columns = K.loop_lanes
+let most_columns = K.loop_block
 let few_outputs = 1024
+let many_outputs = 8192
 
 (* The rows value of a direct reduction of [terms] an output over [outputs]
-   outputs down columns: its few-term pipeline's, or none where the row path
-   takes it. *)
+   outputs down columns: its few-term pipeline's, 0 for the runtime one, or none
+   where the row path takes it. *)
 let column_rows ~terms ~outputs =
   if terms >= few_columns_from && terms <= few_columns && outputs >= few_outputs
   then Some terms
+  else if
+    terms > few_columns && terms <= most_columns && outputs >= many_outputs
+  then Some 0
   else None
 
 (* The key of a launch of [mode] of [v] elements a thread and tape [t], whose
@@ -1758,9 +1767,9 @@ let column_rows ~terms ~outputs =
    and whose map, outside tiles, takes quads where [quads]: an interpreter's,
    its tape's classes and, for a map, its quads or, for a scan, its chain by
    [ct]; a direct reduction's, its terms' compute type and width, and, where it
-   runs down columns, [column]: its terms an output; none for a kernel of the
-   library. But a column key, which is an array of its own, the key is
-   {!tape_key}'s shared array: never write it. *)
+   runs down columns, [column]: its terms an output, or 0 for any; none for a
+   kernel of the library. But a column key, which is an array of its own, the
+   key is {!tape_key}'s shared array: never write it. *)
 let key_at ?(bits = 32) ?column ~quads mode ~v ~ct (t : tape) =
   match mode with
   | Map ->
@@ -1792,7 +1801,7 @@ let key_at ?(bits = 32) ?column ~quads mode ~v ~ct (t : tape) =
       begin match column with
       | None -> tape_key t set
       | Some rows ->
-          if rows < few_columns_from || rows > few_columns then
+          if rows <> 0 && (rows < few_columns_from || rows > few_columns) then
             invalid_arg "Loop: no column pipeline of these rows";
           let k = key_of set in
           k.(K.key_columns) <- 1;
@@ -1862,12 +1871,15 @@ let key_sets k =
       []
 
 (* A direct reduction's keys of the column form: each of [k]'s at each rows
-   value of the few-term form. *)
+   value, 0 and the few-term form's. *)
 let column_keys k =
   match (k : K.t) with
   | Loop_reduce_direct ->
       let rows =
-        List.init (few_columns - few_columns_from + 1) (( + ) few_columns_from)
+        0
+        :: List.init
+             (few_columns - few_columns_from + 1)
+             (( + ) few_columns_from)
       in
       List.concat_map
         (fun set ->
