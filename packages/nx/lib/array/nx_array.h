@@ -215,11 +215,13 @@ NX_ARRAY_EXTERN void nx_let_collect(void);
 NX_ARRAY_EXTERN void nx_free_released(void *p);
 
 /* Allocates [n] bytes, at least one, as malloc does, NULL if host memory
-   runs out, and writes a byte of each of their pages with the domain lock
-   released: a table sized by a count of operands or items, whose pages
+   runs out, and writes a byte of each of their pages, all with the domain
+   lock released: a table sized by a count of operands or items, whose pages
    the system maps on their first write, zeroing each, and 2 MiB at once
    where it maps huge pages (Linux's transparent huge pages), longer than
-   the copy a held stretch allows. */
+   the copy a held stretch allows. An allocator may also take time in
+   proportion to [n], as AddressSanitizer's does, writing a byte of shadow
+   for every 8. */
 NX_ARRAY_EXTERN void *nx_alloc_released(size_t n);
 
 /* Releases the claims of the [n] operands a successful nx_read or

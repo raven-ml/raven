@@ -165,11 +165,12 @@ void nx_free_released(void *p) {
 #define PAGE_BYTES 4096
 
 void *nx_alloc_released(size_t n) {
-  uint8_t *p = malloc(n);
-  if (p == NULL) return NULL;
   caml_enter_blocking_section_no_pending();
-  for (size_t i = 0; i < n; i += PAGE_BYTES) p[i] = 0;
-  p[n - 1] = 0;
+  uint8_t *p = malloc(n);
+  if (p != NULL) {
+    for (size_t i = 0; i < n; i += PAGE_BYTES) p[i] = 0;
+    p[n - 1] = 0;
+  }
   caml_leave_blocking_section();
   return p;
 }

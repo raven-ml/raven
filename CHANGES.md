@@ -3934,6 +3934,10 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- A kernel call or `Nx_array.door` over more than `Nx_array.max_operands`
+  arrays allocates its tables with the domain lock released, so other domains
+  no longer wait on an allocator whose time grows with the arrays, as
+  AddressSanitizer's does.
 - `Nx.pp` and the messages that name a set print it as its devices,
   `on set [CUDA:0]`, without the number of its mint: a print depends on the
   value alone, so a notebook that mints a set again prints as a fresh run.
