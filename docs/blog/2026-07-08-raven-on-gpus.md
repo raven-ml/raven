@@ -78,10 +78,7 @@ The library table keeps growing. Alongside the compiler work, Raven gained three
 
 - **Munin** — local experiment tracking, the equivalent of Weights & Biases or MLflow without a server. The Outreachy dashboard evolved into a full tracking library: log metrics and artifacts from your training script, watch runs live in the terminal with `munin watch`, compare them with `munin compare`. Data is plain JSON on disk, so `jq` and shell scripts work out of the box. Useful for AI experiments, but equally for any kind of scientific experiment.
 
-<figure>
-<img src="../assets/munin.png" alt="munin watch dashboard">
-<figcaption><code>munin watch</code> monitoring a live training run — a CNN compiled with <code>Rune.jit</code> on Metal (~25 ms/step, ~5,100 images/s), with loss curves, hyperparameters, and system panels.</figcaption>
-</figure>
+![munin watch dashboard](../assets/munin.png "munin watch monitoring a live training run — a CNN compiled with Rune.jit on Metal (~25 ms/step, ~5,100 images/s), with loss curves, hyperparameters, and system panels.")
 
 - **Vega** — gradient-based optimizers and learning-rate schedules (SGD, Adam, AdamW, Lion, LAMB, Adafactor, ...), the equivalent of Optax. Optimizer state is shaped like your parameters, and everything threads through `jit` and `pmap`.
 - **Norn** — Markov chain Monte Carlo with automatic gradients via Rune: HMC and NUTS with Stan-style adaptation and convergence diagnostics. The equivalent of BlackJAX/PyMC.

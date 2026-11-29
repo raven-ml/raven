@@ -52,14 +52,35 @@ python3 -m http.server -d _build/default/www/site
      date for the NVIDIA columns. Each NVIDIA cell of the goal post must
      give the runs' cells, a clause for decode and for prefill where both
      runs exist.
-4. **Posts and docs are Markdown, rendered** (`gen/markdown.ml`).
+4. **Posts and docs are quill's documents** (`gen/body.ml`). quill reads
+   each (`Quill_doc`) and renders it (`Quill_html`), and the site shows it
+   in the site's faces and code colours and quill's dark colours, flush
+   with the site's edges, inside its header, footer and navigation.
+   - What quill refuses fails the build, every error named by its file and
+     line: raw HTML, math between bare dollars, links of other schemes.
    - A link to a file of the repository goes where the file is on the site,
      or to it on GitHub when the site doesn't show it, so the Markdown reads
      the same on GitHub and on the site. A link to a file that doesn't
      exist, or to a heading that doesn't, fails the build.
-   - OCaml is highlighted. A block of toplevel phrases shows each phrase and
-     its output, in the figure of the code before it. Blocks mdx runs and
-     shell commands can be copied.
+   - A slot in Markdown is a fence whose info string is `slot`, its one
+     line `excerpt FILE NAME`, at top level. It becomes an OCaml fence of the
+     definition, so the code is never copied into the Markdown:
+
+         ```slot
+         excerpt apps/gpt-oss/lib/gpt_oss.ml block
+         ```
+
+     FILE is a path in the repository; one outside it, a missing FILE or
+     NAME, fails the build at the slot's line. The site rule depends on FILE
+     (`dune`).
+   - Figures a post draws come from its numbers: a generator beside the post
+     (`docs/blog/figures/`) draws them in hugin's dark theme, on its paper,
+     so they read the same in every browser and on GitHub, `docs/assets/` holds them, runtest
+     fails when the two differ and `dune promote` updates the assets. The
+     post shows each as an authored figure,
+     `![alt](../assets/f.svg "caption")`.
+   - quill's script, served with its stylesheet and fonts under `/_quill/`,
+     gives each block of code a copy button, and ← and → follow the pager.
 5. **Posts.** Each `docs/blog/<date>-<slug>.md` becomes `/blog/<slug>/`, inside
    `pages/blog.html`'s head, header and footer, in the post layout: its
    title, date and reading time, a note that it records its date, and
@@ -92,11 +113,12 @@ python3 -m http.server -d _build/default/www/site
    - odoc warnings are errors in the repository, so a module with one has
      no page, and the site doesn't build until it is fixed.
 8. **HTML first; JS only adds.** Every page is complete without JavaScript;
-   `static/site.js` adds the copy buttons and the code tabs.
+   `static/site.js` adds the install line's copy button and the code tabs;
+   quill's script, the documents' copy buttons.
 9. **A missing fact fails the build.** Each of these stops the build:
    - a package the registry neither lists nor hides, or a page of the
      manual it doesn't order;
-   - a broken link in Markdown;
+   - what quill refuses in Markdown, and a broken link in it;
    - a tab without a tested block;
    - a missing definition;
    - an unknown slot;
@@ -115,9 +137,9 @@ python3 -m http.server -d _build/default/www/site
   and End, and activation on focus.
 - Fonts are self-hosted subsets, so a page makes no request to another
   host.
-- Code is highlighted at build time by `gen/highlight.ml`, following the
-  OCaml manual's lexical conventions; no highlighting library runs at build
-  or in the browser.
+- Code is highlighted at build time by quill's highlighter
+  (`Quill_html.highlight`), following the OCaml manual's lexical
+  conventions; no highlighting library runs in the browser.
 - The generator writes HTML as OCaml strings with explicit escaping. Slots
   are its only template mechanism.
 
@@ -129,13 +151,14 @@ python3 -m http.server -d _build/default/www/site
 - `pages/`: the hand-written pages:
   - `index.html`, `docs.html`, `blog.html`;
   - `roadmap.html`, `performance.html`, `sponsor.html`.
-- `gen/`: the generator:
+- `gen/`: the generator, its modules a library (`www_gen`) for the tests:
   - `www.ml`: builds every page, post, page of the docs and the feed,
     copies `static/` and `docs/assets/`, and checks;
   - `page.ml`: a page's sources, its staleness, filling its slots, and
     lending its head, header and footer to posts;
   - `slots.ml`: what slots are filled with;
-  - `markdown.ml`: the repository's Markdown as HTML, its links resolved;
+  - `body.ml`: the repository's Markdown through quill, its links
+    resolved;
   - `post.ml`: posts and the feed;
   - `docs.ml`: the manual, each library's page and guides, and the frame
     of the API's pages;
@@ -145,8 +168,8 @@ python3 -m http.server -d _build/default/www/site
   - `registry.ml`: what the site says about each package (glyph, colour,
     group, Python counterpart, one line), the packages it hides, and the
     order of the manual;
-  - `highlight.ml`: OCaml source as highlighted HTML, at build time;
   - `html.ml`: escaping, and a library's glyph.
+- `test/`: the tests of the Markdown's slots.
 - `static/`: the stylesheet (the design tokens and components, then the
   pages' classes), `site.js`, `raven.svg`, and the fonts. The fonts are
   Geist and Geist Mono, subset to the characters the site uses, and Noto

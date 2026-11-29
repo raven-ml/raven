@@ -1,3 +1,11 @@
+; The generator's modules are a library, so that tests reach them.
+
+(library
+ (name www_gen)
+ (modules :standard \ www)
+ (libraries cmarkit quill.doc quill.html))
+
 (executable
  (name www)
- (libraries cmarkit))
+ (modules www)
+ (libraries www_gen quill.doc quill.html))

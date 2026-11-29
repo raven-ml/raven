@@ -1,0 +1,27 @@
+; The post's figures. docs/assets, which the site copies, holds them: runtest
+; fails when they differ from what the generator draws, and `dune promote`
+; updates them.
+
+(executable
+ (name gpt_oss)
+ (libraries hugin hugin.vg.svg))
+
+(rule
+ (targets gpt-oss-decode.svg gpt-oss-tokenizers.svg gpt-oss-install.svg)
+ (action
+  (run ./gpt_oss.exe)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff ../../assets/gpt-oss-decode.svg gpt-oss-decode.svg)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff ../../assets/gpt-oss-tokenizers.svg gpt-oss-tokenizers.svg)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff ../../assets/gpt-oss-install.svg gpt-oss-install.svg)))

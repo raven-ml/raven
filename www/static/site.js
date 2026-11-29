@@ -27,34 +27,6 @@ document.addEventListener('DOMContentLoaded', () => {
     el.after(button, status);
   }
 
-  // A copy button in the caption of each code figure that offers one: it
-  // copies the figure's code.
-  for (const figure of document.querySelectorAll('figure[data-copy-code]')) {
-    const pre = figure.querySelector('pre');
-    const caption = figure.querySelector('figcaption');
-    if (!pre || !caption) continue;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'copy';
-    button.textContent = 'copy';
-    button.setAttribute('aria-label', 'copy code');
-    const status = document.createElement('span');
-    status.className = 'sr';
-    status.setAttribute('role', 'status');
-    button.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(pre.innerText);
-        button.textContent = 'copied';
-        status.textContent = 'Copied to clipboard';
-      } catch {
-        button.textContent = 'copy failed';
-        status.textContent = 'Could not copy';
-      }
-      setTimeout(() => { button.textContent = 'copy'; status.textContent = ''; }, 1600);
-    });
-    caption.append(button, status);
-  }
-
   // A sidebar taller than the window scrolls on its own: start it with the
   // current page in view.
   for (const nav of document.querySelectorAll('.docs > .sidebar')) {

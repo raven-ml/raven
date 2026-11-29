@@ -53,7 +53,7 @@ let tabs ~root =
 <pre class="panel-code" tabindex="0" role="region" aria-label="%s example">%s</pre>
 <div class="panel-foot caption"><span class="hide-sm">%s · like %s</span><a href="/docs/%s/" class="u">%s docs →</a></div>
 </section>|}
-      name (glyph e) name name (Highlight.to_html code) what (esc e.like) name name
+      name (glyph e) name name (Quill_html.highlight code) what (esc e.like) name name
   in
   concat_map tab Registry.tabs
 
@@ -470,7 +470,7 @@ let fill ~root ~page name args =
   | "uses", (_ :: _ as libs) -> uses ~page libs
   | "library-count", [] -> number_word (List.length Registry.entries)
   | "tabs", [] -> tabs ~root
-  | "excerpt", [ file; name ] -> Highlight.to_html (Repo.definition (root / file) name)
+  | "excerpt", [ file; name ] -> Quill_html.highlight (Repo.definition (root / file) name)
   | "libraries", [] -> libraries ~root
   | "libraries", [ "index" ] -> library_index ~root
   | "posts", [ "all" ] -> posts ~root None

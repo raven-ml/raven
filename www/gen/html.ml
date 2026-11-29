@@ -29,3 +29,12 @@ let glyph ?size (e : Registry.entry) =
   | None -> sprintf {|<span class="glyph" style="%s" aria-hidden="true"></span>|} size
 
 let github = "https://github.com/raven-ml/raven"
+
+(* Where the site serves quill's stylesheet, fonts and script, and the
+   head of a page that shows a document: the docs and the posts. *)
+let quill_dir = "_quill"
+let quill_script = "page.js"
+
+let quill_head =
+  sprintf {|<link rel="stylesheet" href="/%s/quill.css">
+<script src="/%s/%s" defer></script>|} quill_dir quill_dir quill_script

@@ -32,17 +32,16 @@ let minutes html =
   let words = List.length (List.filter (( <> ) "") (String.split_on_char ' ' (Buffer.contents text))) in
   max 1 ((words + 229) / 230)
 
-(* A post's page, and what [Markdown.render] found in it. Its code has no
-   copy buttons: a post's code is a record of its date. *)
-let page env ~layout ~prev ~next (p : Repo.post) =
-  let md = Markdown.render ~copy:false env ("docs/blog/" ^ p.slug ^ ".md") in
-  let body = md.body and contents = md.contents in
-  let toc = concat_map (fun (id, title) -> sprintf {|<a href="#%s">%s</a>|} (esc id) (esc title)) contents in
-  let link label (q : Repo.post option) cls =
+(* A post's page, from its rendered document. *)
+let page ~layout ~prev ~next (p : Repo.post) (b : Body.t) =
+  let body = b.body and contents = b.contents in
+  let toc = concat_map (fun (id, html) -> sprintf {|<a href="#%s">%s</a>|} (esc id) html) contents in
+  let link label (q : Repo.post option) attrs =
     match q with
-    | Some q -> sprintf {|<a href="/blog/%s/"%s><span class="caption">%s</span><span style="color: var(--text-0)">%s</span></a>|} q.slug cls label (esc q.title)
-    | None -> sprintf {|<a href="/blog/"%s><span class="caption">%s</span><span style="color: var(--text-0)">All posts</span></a>|} cls label
+    | Some q -> sprintf {|<a href="/blog/%s/"%s><span class="caption">%s</span><span style="color: var(--text-0)">%s</span></a>|} q.slug attrs label (esc q.title)
+    | None -> sprintf {|<a href="/blog/"%s><span class="caption">%s</span><span style="color: var(--text-0)">All posts</span></a>|} attrs label
   in
+  let lede = match b.lead with Some l -> sprintf {|<p class="lead prose md">%s</p>|} l | None -> "" in
   let main =
     sprintf
       {|<div class="pad post-wrap">
@@ -51,12 +50,14 @@ let page env ~layout ~prev ~next (p : Repo.post) =
 <nav aria-label="Breadcrumb" class="crumbs"><a href="/blog/">blog</a><span aria-hidden="true"> / </span><span aria-current="page">%s</span></nav>
 <h1 id="%s" class="h1-article">%s</h1>
 <p class="label"><time datetime="%s">%s</time> · %d min read</p>
+%s
 <p class="card small post-note">This post is a record of %s: its numbers and code are as of then, and the API may have changed since. <a href="/performance/">Current measurements →</a></p>
 <details class="phone-only docmenu"><summary>contents</summary><nav class="toc" aria-label="Contents, menu">%s</nav></details>
 </header>
 <div class="post-grid">
-<article class="post-body prose md">
-%s
+<article class="post-body">
+<div class="quill">
+%s</div>
 <div class="card post-support">
 <div class="stack" style="gap: 4px"><p class="h4">Raven is built in public.</p><p class="small">Sponsorship funds the road to 1.0.</p></div>
 <div class="links"><a href="/sponsor/" class="btn btn-1">sponsor raven</a><a href="/blog/feed.xml" class="btn btn-2">rss</a></div>
@@ -67,10 +68,10 @@ let page env ~layout ~prev ~next (p : Repo.post) =
 </div>
 </div>
 </div>|}
-      p.date (esc md.title_id) (esc p.title) p.date p.date (minutes body) (month_year p.date) toc body
-      (link "← older" prev "") (link "newer →" next {| class="next"|}) toc
+      p.date (esc b.title_id) b.title_html p.date p.date (minutes body) lede (month_year p.date) toc body
+      (link "← older" prev {| rel="prev"|}) (link "newer →" next {| class="next" rel="next"|}) toc
   in
-  (Page.with_main layout ~title:(p.title ^ " — raven blog") ~description:(Option.value p.blurb ~default:p.title) (`Main main), md)
+  Page.with_main ~head:quill_head layout ~title:(p.title ^ " — raven blog") ~description:(Option.value p.blurb ~default:p.title) (`Main main)
 
 (* The posts as RSS 2.0. *)
 let feed posts =

@@ -127,7 +127,7 @@ let names ~root pages =
       | Landing l ->
           List.iter
             (fun (text, dest) ->
-              let target = Markdown.normalize (Filename.dirname l.landing / dest) in
+              let target = Quill_html.join (Filename.dirname l.landing) dest in
               if List.mem target l.guides && not (Hashtbl.mem named target) then Hashtbl.add named target text)
             (links ~root l.landing)
       | _ -> ())
@@ -178,9 +178,9 @@ let crumbs parts =
   sprintf {|<nav aria-label="Breadcrumb" class="crumbs">%s</nav>|}
     (String.concat {|<span aria-hidden="true"> / </span>|} (List.mapi part (("docs", Some "/docs/") :: parts)))
 
-(* The contents: (id, text, its children). *)
+(* The contents: (id, HTML, its children). *)
 let toc contents =
-  let link cls (id, text) = sprintf {|<a href="#%s"%s>%s</a>|} (esc id) cls (esc text) in
+  let link cls (id, html) = sprintf {|<a href="#%s"%s>%s</a>|} (esc id) cls html in
   match contents with
   | [] -> ""
   | cs ->
@@ -200,12 +200,12 @@ let ptabs l ~at =
    head, header and footer of [layout]. *)
 (* [toc] is also offered on phones, where the rail is hidden, in a menu
    under the docs menu. *)
-let frame ~layout ~pages ~name ~lib ~url ~title ~description ~crumbs ~main ~toc ~rail =
+let frame ?head ~cls ~layout ~pages ~name ~lib ~url ~title ~description ~crumbs ~main ~toc ~rail () =
   let html =
     sprintf
       {|<div class="docs">
 %s
-<main id="content" class="article prose md">
+<main id="content" class="%s">
 %s
 <details class="docmenu"><summary>docs menu</summary>%s</details>
 %s%s
@@ -213,13 +213,13 @@ let frame ~layout ~pages ~name ~lib ~url ~title ~description ~crumbs ~main ~toc 
 <aside class="rail" aria-label="On this page">%s</aside>
 </div>|}
       (sidebar ~aria:"Documentation" ~pages ~name ~lib ~url)
-      crumbs
+      cls crumbs
       (sidebar ~aria:"Documentation, menu" ~pages ~name ~lib ~url)
       (match toc with "" -> "" | toc -> sprintf {|<details class="docmenu pagemenu"><summary>on this page</summary>%s</details>
 |} toc)
       main (toc ^ rail)
   in
-  Page.with_main layout ~title:(title ^ " — raven") ~description (`Around html)
+  Page.with_main ?head layout ~title:(title ^ " — raven") ~description (`Around html)
 
 let first_sentence s =
   let n = String.length s in
@@ -242,8 +242,24 @@ let examples_section l =
 <ul class="rows">%s</ul>
 |} (concat_map row l.examples)
 
-(* Each page as (its URL, its HTML, what Markdown.render found in it). *)
-let build ~root ~layout ~pages env =
+(* A document's title, lead and body as quill's page shows them, in
+   quill's type; [title] is false when the site shows the title. *)
+let sheet (b : Body.t) = sprintf {|<div class="quill">
+%s</div>|} b.body
+
+(* A page's lead paragraph, in the site's type, its links and code as an API
+   page's lead has them. *)
+let lead (b : Body.t) =
+  match b.lead with Some l -> sprintf {|<p class="lead prose md" style="color: var(--text-2)">%s</p>|} l | None -> ""
+
+(* A page's header in the site's type: its title, lead and [extra]. *)
+let header ?(extra = "") (b : Body.t) =
+  sprintf {|<header class="stack" style="gap: 14px"><h1 id="%s" class="h1-doc">%s</h1>%s%s</header>|} (esc b.title_id)
+    b.title_html (lead b) extra
+
+(* Each page as its HTML, given each page's rendered document by its
+   file. *)
+let build ~root ~layout ~pages ~body =
   let libs = List.filter_map (fun p -> match p.kind with Landing l -> Some l | _ -> None) pages in
   let name = names ~root pages in
   let sequence = List.filter (fun p -> match p.kind with Other _ -> false | _ -> true) pages in
@@ -258,49 +274,47 @@ let build ~root ~layout ~pages env =
     match List.assoc_opt p.url neighbours with
     | None | Some (None, None) -> ""
     | Some (prev, next) ->
-        let link cls caption = function Some q -> sprintf {|<a href="%s"%s><span class="caption">%s</span>%s</a>|} q.url cls caption (pager_label q) | None -> "<span></span>" in
-        sprintf {|<nav aria-label="Pages" class="pager">%s%s</nav>|} (link "" "← previous" prev) (link {| class="next"|} "next →" next)
+        let link attrs caption = function Some q -> sprintf {|<a href="%s"%s><span class="caption">%s</span>%s</a>|} q.url attrs caption (pager_label q) | None -> "<span></span>" in
+        sprintf {|<nav aria-label="Pages" class="pager">%s%s</nav>|} (link {| rel="prev"|} "← previous" prev) (link {| class="next" rel="next"|} "next →" next)
   in
   let render p =
-    let md = Markdown.render ~lead:true env p.file in
+    let b : Body.t = body p.file in
     let tested = List.mem (Filename.basename p.file) (Repo.mdx_files (root / Filename.dirname p.file)) in
     let editline =
       sprintf {|<p class="caption editline"><span>%s</span><a class="u" href="%s/edit/main/%s">edit this page ↗</a></p>|}
         (if tested then "this page is tested with mdx" else "") github p.file
     in
-    let lead = match md.lead with Some l -> sprintf {|<p class="lead" style="color: var(--text-2)">%s</p>|} l | None -> "" in
-    let crumbs, header, extra, contents, rail_extra =
+    let crumbs, main, contents, rail_extra =
       match p.kind with
-      | Manual ->
-          ( crumbs [ ("manual", None); (esc md.title, None) ],
-            sprintf {|<header class="stack" style="gap: 14px"><h1 id="%s" class="h1-doc">%s</h1>%s</header>|} (esc md.title_id) (esc md.title) lead,
-            "", md.contents, "" )
+      | Manual -> (crumbs [ ("manual", None); (esc b.title, None) ], header b ^ "\n" ^ sheet b, b.contents, "")
       | Guide (l, _) | Other l ->
           ( crumbs [ (l.name, Some (sprintf "/docs/%s/" l.name)); (esc (name p.file), None) ],
-            sprintf {|<header class="stack" style="gap: 14px"><h1 id="%s" class="h1-doc">%s</h1>%s%s</header>|} (esc md.title_id) (esc md.title) lead (ptabs l ~at:None),
-            "", md.contents, "" )
+            header ~extra:(ptabs l ~at:None) b ^ "\n" ^ sheet b,
+            b.contents,
+            "" )
       | Landing l ->
-          let examples = if l.examples = [] || List.mem "examples" md.ids then "" else examples_section l in
+          let examples = if l.examples = [] || List.mem "examples" b.ids then "" else examples_section l in
           ( crumbs [ (l.name, None) ],
             sprintf
               {|<header class="stack" style="gap: 20px">
 <div class="libhead">%s<div class="stack" style="gap: 2px"><h1 id="%s" class="h1-doc mono">%s</h1><span class="label">%s</span></div></div>
 %s%s
 </header>
-<div class="phone-only">%s</div>|}
-              (if l.rune then sprintf {|<span class="libmark">%s</span>|} l.glyph else "") (esc md.title_id) l.name l.label lead (ptabs l ~at:(Some "overview")) (facts ~libs l),
-            examples,
-            (md.contents @ if examples = "" then [] else [ ("examples", "Examples") ]),
+<div class="phone-only">%s</div>
+%s|}
+              (if l.rune then sprintf {|<span class="libmark">%s</span>|} l.glyph else "") (esc b.title_id) l.name l.label
+              (lead b) (ptabs l ~at:(Some "overview")) (facts ~libs l)
+              (sheet b ^ examples),
+            (b.contents @ if examples = "" then [] else [ ("examples", "Examples") ]),
             sprintf {|<div class="card" style="padding: 18px; gap: 10px">%s</div>|} (facts ~libs l) )
     in
     let lib = match p.kind with Manual -> None | Landing l | Guide (l, _) | Other l -> Some l.name in
-    let title = match p.kind with Manual -> md.title | Landing l -> l.name | Guide (l, _) | Other l -> sprintf "%s · %s" md.title l.name in
-    let contents = List.map (fun (id, text) -> (id, text, [])) contents in
+    let title = match p.kind with Manual -> b.title | Landing l -> l.name | Guide (l, _) | Other l -> sprintf "%s · %s" b.title l.name in
+    let contents = List.map (fun (id, html) -> (id, html, [])) contents in
     ( p,
-      frame ~layout ~pages ~name ~lib ~url:p.url ~title ~description:md.summary ~crumbs
-        ~main:(String.concat "\n" [ header; md.body ^ extra; pager p; editline ])
-        ~toc:(toc contents) ~rail:rail_extra,
-      md )
+      frame ~head:quill_head ~cls:"article" ~layout ~pages ~name ~lib ~url:p.url ~title ~description:b.summary ~crumbs
+        ~main:(String.concat "\n" [ main; pager p; editline ])
+        ~toc:(toc contents) ~rail:rail_extra () )
   in
   List.map render pages
 
@@ -320,11 +334,12 @@ let build_api ~root ~layout ~pages =
           in
           let title = if p.path = "" then sprintf "API · %s" l.name else sprintf "%s · %s" r.title l.name in
           ( p.url,
-            frame ~layout ~pages ~name ~lib:(Some l.name) ~url:p.url ~title ~description:r.summary
+            frame ~cls:"article prose md" ~layout ~pages ~name ~lib:(Some l.name) ~url:p.url ~title ~description:r.summary
               ~crumbs:(crumbs ((l.name, Some (sprintf "/docs/%s/" l.name)) :: r.crumbs))
               ~main:(header ^ sprintf {|
 <div class="api">%s</div>|} r.body)
-              ~toc:(toc r.contents) ~rail:"" ))
+              ~toc:(toc (List.map (fun (id, text, children) -> (id, esc text, List.map (fun (c, t) -> (c, esc t)) children)) r.contents))
+              ~rail:"" () ))
         (Api.render root ~shown:(List.map (fun l -> l.name) libs) l.name))
     libs
 

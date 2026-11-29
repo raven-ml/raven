@@ -8,6 +8,8 @@
    filled; releases run it. It fills every slot but the index, which reads
    the API reference that only the site rule builds. *)
 
+open Www_gen
+
 let ( / ) = Filename.concat
 
 let rec mkdir_p dir =
@@ -90,20 +92,28 @@ let site_url ~root ~docs ~posts path =
           if List.exists (fun (p : Repo.post) -> p.slug = slug) posts then Some ("/blog/" ^ slug ^ "/") else None
       | _ -> None)
 
-(* Links into rendered Markdown must name one of its headings. *)
-let check_links rendered =
-  let ids = List.map (fun (file, (md : Markdown.page)) -> (file, md.ids)) rendered in
+(* Each document, rendered, by its file. What quill refuses in any of
+   them fails the build, every error printed. *)
+let bodies env files =
+  let rendered = List.map (fun file -> (file, Body.render env file)) files in
+  let errors = List.concat_map (fun (_, r) -> match r with Error es -> es | Ok _ -> []) rendered in
+  if errors <> [] then (
+    List.iter (fun e -> Format.eprintf "%a@." Quill_doc.pp_error e) errors;
+    Repo.fail "%d errors in the Markdown" (List.length errors));
+  List.filter_map (fun (file, r) -> match r with Ok b -> Some (file, b) | Error _ -> None) rendered
+
+(* Links into a document must name one of its headings. *)
+let check_links bodies =
   let problems =
     List.concat_map
-      (fun (file, (md : Markdown.page)) ->
-        md.broken
-        @ List.filter_map
-            (fun (target, id) ->
-              match List.assoc_opt target ids with
-              | Some known when not (List.mem id known) -> Some (Printf.sprintf "%s: a link to #%s in %s, which has no such heading" file id target)
-              | _ -> None)
-            md.anchors)
-      rendered
+      (fun (file, (b : Body.t)) ->
+        List.filter_map
+          (fun (target, id) ->
+            match List.assoc_opt target bodies with
+            | Some (t : Body.t) when not (List.mem id t.ids) -> Some (Printf.sprintf "%s: a link to #%s in %s, which has no such heading" file id target)
+            | _ -> None)
+          b.anchors)
+      bodies
   in
   if problems <> [] then (
     List.iter (fun m -> prerr_endline ("www: " ^ m)) problems;
@@ -118,28 +128,25 @@ let build ~root ~site ~out =
       write (out / out_path name) (Page.fill page (Slots.fill ~root)))
     pages;
   let posts = Repo.posts root and docs = Docs.pages root in
-  let env = { Markdown.root; site = site_url ~root ~docs ~posts } in
+  let env = { Body.root; site = site_url ~root ~docs ~posts } in
+  let post_file (p : Repo.post) = "docs/blog/" ^ p.slug ^ ".md" in
+  let bodies = bodies env (List.map post_file posts @ List.map (fun (p : Docs.page) -> p.file) docs) in
+  check_links bodies;
+  let body file = List.assoc file bodies in
   let blog = Page.parse (site / "pages" / "blog.html") in
-  let posts_md =
-    List.mapi
-      (fun i (p : Repo.post) ->
-        let older = List.nth_opt posts (i + 1) and newer = if i = 0 then None else List.nth_opt posts (i - 1) in
-        let html, md = Post.page env ~layout:blog ~prev:older ~next:newer p in
-        let html = Page.fill { Page.file = "docs/blog/" ^ p.slug ^ ".md"; sources = []; html } (Slots.fill ~root) in
-        write (out / "blog" / p.slug / "index.html") html;
-        ("docs/blog/" ^ p.slug ^ ".md", md))
-      posts
-  in
+  List.iteri
+    (fun i (p : Repo.post) ->
+      let older = List.nth_opt posts (i + 1) and newer = if i = 0 then None else List.nth_opt posts (i - 1) in
+      let html = Post.page ~layout:blog ~prev:older ~next:newer p (body (post_file p)) in
+      let html = Page.fill { Page.file = post_file p; sources = []; html } (Slots.fill ~root) in
+      write (out / "blog" / p.slug / "index.html") html)
+    posts;
   write (out / "blog" / "feed.xml") (Post.feed posts);
-  let docs_md =
-    List.map
-      (fun ((p : Docs.page), html, md) ->
-        write (out / p.url / "index.html") html;
-        (p.file, md))
-      (Docs.build ~root ~layout:(Page.parse (site / "pages" / "docs.html")) ~pages:docs env)
-  in
-  check_links (posts_md @ docs_md);
+  List.iter
+    (fun ((p : Docs.page), html) -> write (out / p.url / "index.html") html)
+    (Docs.build ~root ~layout:(Page.parse (site / "pages" / "docs.html")) ~pages:docs ~body);
   List.iter (fun (url, html) -> write (out / url / "index.html") html) (Docs.build_api ~root ~layout:(Page.parse (site / "pages" / "docs.html")) ~pages:docs);
+  List.iter (fun (path, contents) -> write (out / Html.quill_dir / path) contents) ((Html.quill_script, Quill_html.script) :: Quill_html.files);
   copy_dir (root / "docs" / "assets") (out / "assets");
   copy_dir (site / "static") out
 

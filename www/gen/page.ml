@@ -83,8 +83,9 @@ let fill t fill =
 (* [t] with its title and description replaced, and its main element:
    its content with [~main], or the whole element, <main> included, with
    [~around]. This is how a generated page, a post or a page of the docs,
-   takes the head, header and footer of a hand-written one. *)
-let with_main t ~title ~description content =
+   takes the head, header and footer of a hand-written one. [head] goes in
+   the head before the site's stylesheet, whose rules then win. *)
+let with_main ?head t ~title ~description content =
   let replace s ~start ~stop ~inclusive by =
     match find_from s 0 start with
     | None -> Repo.fail "%s: no %s" t.file start
@@ -98,6 +99,13 @@ let with_main t ~title ~description content =
   in
   let html = replace t.html ~start:"<title>" ~stop:"</title>" ~inclusive:false (Html.esc title) in
   let html = replace html ~start:{|<meta name="description" content="|} ~stop:{|"|} ~inclusive:false (Html.esc description) in
+  let html =
+    match head with
+    | None -> html
+    | Some head ->
+        let site = {|<link rel="stylesheet" href="/style.css">|} in
+        replace html ~start:site ~stop:"" ~inclusive:true (head ^ "\n" ^ site)
+  in
   match content with
   | `Main main -> replace html ~start:{|<main id="content">|} ~stop:"</main>" ~inclusive:false ("\n" ^ main ^ "\n")
   | `Around element -> replace html ~start:{|<main id="content">|} ~stop:"</main>" ~inclusive:true element

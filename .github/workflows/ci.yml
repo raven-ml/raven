@@ -321,6 +321,12 @@ jobs:
           opam exec -- dune build --release packages/quill
           bash .github/memcap.sh opam exec -- dune build --release @packages/quill/runtest
 
+      # The site's generator and the figures the posts draw. The site itself
+      # needs odoc, which CI doesn't install; the check reads the same sources.
+      - name: Test the site and the posts' figures
+        if: ${{ !cancelled() }}
+        run: bash .github/memcap.sh opam exec -- dune build --release @www/runtest @www/check @docs/runtest
+
       # windtrap captures a test's output, so a sanitizer's report, written to
       # standard error as the process aborts, lands in the test's capture
       # under _tests in the build directory and in no failure block.

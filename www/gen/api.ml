@@ -124,11 +124,11 @@ let replace s ~sub ~by = replace_spans s ~open_:sub ~close:"" (fun _ -> by)
 (* The site's URL for odoc's relative link [href] from the page [p], or
    None when the site has no such page. *)
 let resolve ~exists p href =
-  if href = "" || href.[0] = '#' || Markdown.has_scheme href then Some href
+  if href = "" || href.[0] = '#' || Quill_doc.scheme href <> None then Some href
   else
     let path, frag = match String.index_opt href '#' with Some i -> (String.sub href 0 i, String.sub href i (String.length href - i)) | None -> (href, "") in
     let from = if p.path = "" then p.pkg else p.pkg ^ "/" ^ p.path in
-    let target = Markdown.normalize (from / path) in
+    let target = Quill_html.normalize (from / path) in
     let target = if Filename.basename target = "index.html" then Filename.dirname target else target in
     match String.split_on_char '/' target with
     | pkg :: rest ->
@@ -163,9 +163,35 @@ let name_anchors html =
   go 0;
   Buffer.contents b
 
+(* [html] with each src="..." and href="..." replaced by [resolve] of
+   it. *)
+let resolve_html resolve html =
+  let b = Buffer.create (String.length html) in
+  let n = String.length html in
+  let rec go i =
+    let at attr = i + String.length attr <= n && String.sub html i (String.length attr) = attr in
+    if i >= n then ()
+    else
+      match List.find_opt at [ {|src="|}; {|href="|} ] with
+      | Some attr -> (
+          let start = i + String.length attr in
+          match String.index_from_opt html start '"' with
+          | Some stop ->
+              Buffer.add_string b attr;
+              Buffer.add_string b (resolve (String.sub html start (stop - start)));
+              Buffer.add_char b '"';
+              go (stop + 1)
+          | None -> Buffer.add_string b (String.sub html i (n - i)))
+      | None ->
+          Buffer.add_char b html.[i];
+          go (i + 1)
+  in
+  go 0;
+  Buffer.contents b
+
 let rewrite ~exists p html =
   (* Links: to the site's pages, or to their text. *)
-  let html = Markdown.resolve_html (fun href -> match resolve ~exists p href with Some u -> u | None -> unlinked) html in
+  let html = resolve_html (fun href -> match resolve ~exists p href with Some u -> u | None -> unlinked) html in
   let html =
     replace_spans html ~open_:(sprintf {|<a href="%s"|} unlinked) ~close:"</a>" (fun inner ->
         match String.index_opt inner '>' with Some i -> String.sub inner (i + 1) (String.length inner - i - 1) | None -> inner)
@@ -195,7 +221,7 @@ let rewrite ~exists p html =
   let html =
     replace_spans html ~open_:{|<pre class="language-ocaml"><code>|} ~close:"</code></pre>" (fun code ->
         sprintf {|<figure class="code"><figcaption><span>ocaml</span></figcaption><pre tabindex="0" role="region" aria-label="OCaml code">%s</pre></figure>|}
-          (Highlight.to_html (unescape code)))
+          (Quill_html.highlight (unescape code)))
   in
   let text t = sprintf {|<figure class="code"><pre tabindex="0" role="region" aria-label="Text">%s</pre></figure>|} t in
   let html = replace_spans html ~open_:"<pre><code>" ~close:"</code></pre>" text in

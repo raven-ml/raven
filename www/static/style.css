@@ -12,18 +12,25 @@
   --line-1:#1f1f1d; --line-2:#262624; --line-3:#2f2e2b; --line-4:#3a3833; --field:#64615b;
   --text-0:#f3f2ee; --text-1:#ecebe6; --text-2:#c9c7c0; --text-3:#b8b6ae; --dim:#8f8c84;
   --amber:#e3a857; --amber-ring:#2a2115;
-  --raven:#3987e5; --ref:#d95926;
+  /* the data palette: hugin's dark theme's first two colours, as the
+     posts' charts draw them */
+  --raven:#4e79a7; --ref:#f28e2c;
   --r-sm:6px; --r-md:10px;
   --gutter:32px; --section-y:clamp(64px,7.8vw,112px); --hero-top:clamp(64px,8vw,112px);
   --mono:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
   --sans:Geist,ui-sans-serif,system-ui,-apple-system,sans-serif;
+  /* code's colours, under the names quill's highlighter reads */
+  --hl-keyword:#f0a46b; --hl-string:#a6d189; --hl-number:#d3a6f0; --hl-name:#85b8e6; --hl-label:#e6c86e; --hl-type-variable:#7fd3c4; --muted:var(--dim);
 }
 body{margin:0;background:var(--bg)}
-*{box-sizing:border-box}
+/* quill's documents share some of the site's class names and keep quill's
+   own rules: the site's rules below that would reach them say
+   :not(.quill *) */
+:not(.quill,.quill *){box-sizing:border-box}
 a{color:var(--text-1);text-decoration:none}
 a:hover{color:#fff}
 :focus-visible{outline:2px solid var(--text-1);outline-offset:2px;border-radius:2px}
-[role=tab]:focus-visible,[role=tabpanel]:focus-visible,pre[tabindex]:focus-visible,.out:focus-visible,.scroll:focus-visible{outline-offset:-2px}
+[role=tab]:focus-visible,[role=tabpanel]:focus-visible,pre[tabindex]:focus-visible,.scroll:focus-visible{outline-offset:-2px}
 input::placeholder{color:var(--dim);opacity:1}
 pre{margin:0;font-family:var(--mono)}
 code{font-family:var(--mono)}
@@ -33,7 +40,7 @@ code{font-family:var(--mono)}
 
 /* page */
 body{background:var(--bg);color:var(--text-1);font-family:var(--sans);font-size:17px;line-height:1.6;-webkit-font-smoothing:antialiased}
-.frame{max-width:1264px;margin:0 auto;border-left:1px solid var(--line-1);border-right:1px solid var(--line-1)}
+.frame:not(.quill *){max-width:1264px;margin:0 auto;border-left:1px solid var(--line-1);border-right:1px solid var(--line-1)}
 .pad{padding-left:var(--gutter);padding-right:var(--gutter)}
 .section{padding-top:var(--section-y);padding-bottom:var(--section-y);border-top:1px solid var(--line-1)}
 .hero{padding-top:var(--hero-top);padding-bottom:var(--section-y)}
@@ -75,8 +82,8 @@ body{background:var(--bg);color:var(--text-1);font-family:var(--sans);font-size:
 .btn-1:hover{color:var(--bg);background:#fff}
 .btn-2{border:1px solid var(--line-4);color:var(--text-1);background:none}
 .btn-2:hover{border-color:var(--text-3)}
-.copy{min-height:30px;padding:0 10px;background:none;border:1px solid var(--line-3);border-radius:var(--r-sm);color:var(--text-3);font-family:var(--mono);font-size:12px;cursor:pointer}
-.copy:hover{border-color:var(--line-4);color:var(--text-1)}
+.copy:not(.quill *){min-height:30px;padding:0 10px;background:none;border:1px solid var(--line-3);border-radius:var(--r-sm);color:var(--text-3);font-family:var(--mono);font-size:12px;cursor:pointer}
+.copy:not(.quill *):hover{border-color:var(--line-4);color:var(--text-1)}
 
 /* header */
 .hdr{display:flex;flex-wrap:wrap;align-items:center;gap:12px 32px;padding:16px var(--gutter);border-bottom:1px solid var(--line-1)}
@@ -120,31 +127,29 @@ a.card:hover .h3,a.card:hover .h4{text-decoration:underline;text-decoration-thic
 .glyph-row{display:flex;justify-content:space-between;align-items:flex-start;height:32px}
 
 /* code */
-.code{margin:0;background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r-md);overflow:hidden}
+.code:not(.quill *){margin:0;background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r-md);overflow:hidden}
 .code figcaption{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:38px;padding:4px 6px 4px 18px;border-bottom:1px solid var(--line-1);font-family:var(--mono);font-size:12px;color:var(--dim)}
 .code figcaption .note{padding-right:12px}
 .code figcaption > *{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .code figcaption > :first-child{min-width:0}
 .code figcaption > a,.code figcaption > button{flex:none;overflow:visible}
 .code pre{padding:18px;font-size:13.5px;line-height:1.7;color:var(--text-2);overflow-x:auto}
-.out{display:flex;gap:14px;padding:14px 18px;border-top:1px dashed #2a2927;background:#0f0f0e;font-family:var(--mono);font-size:13.5px;line-height:1.7;overflow-x:auto}
-.out > span{flex:none;color:var(--dim);font-size:12px;line-height:23px}
-.code .out pre{padding:0;overflow:visible;color:var(--text-2);font-size:13.5px;line-height:1.7}
-/* code: OCaml's tokens, as gen/highlight.ml classes them, and as odoc
-   classes them in signatures. Each colour
-   reads at 7:1 or more on --surface, and the comments' at 5.4:1. */
-.hl-k,.spec .keyword{color:#f0a46b}
+/* code: OCaml's tokens, as quill's highlighter classes them, and as odoc
+   classes them in signatures; .hl-b is the name a value specification
+   binds (gen/api.ml). Each colour reads at 7:1 or more on --surface, and
+   the comments' at 5.4:1. */
+.hl-keyword,.spec .keyword{color:var(--hl-keyword)}
 .hl-b{color:var(--text-0);font-weight:500}
-.hl-m,.spec .constructor,.spec .exception{color:#85b8e6}
-.hl-s{color:#a6d189}
-.hl-n{color:#d3a6f0}
-.hl-l,.spec .label,.spec .optlabel{color:#e6c86e}
-.hl-t,.spec .type-var{color:#7fd3c4}
-.hl-o,.spec .arrow{color:var(--text-3)}
-.hl-c{color:var(--dim)}
+.hl-capitalized,.hl-variant,.spec .constructor,.spec .exception{color:var(--hl-name)}
+.hl-string,.hl-char{color:var(--hl-string)}
+.hl-number{color:var(--hl-number)}
+.hl-label,.spec .label,.spec .optlabel{color:var(--hl-label)}
+.hl-type-variable,.spec .type-var{color:var(--hl-type-variable)}
+.spec .arrow{color:var(--text-3)}
+.hl-comment{color:var(--muted)}
 
 /* tables */
-.scroll{overflow-x:auto;border:1px solid var(--line-2);border-radius:var(--r-md)}
+.scroll:not(.quill *){overflow-x:auto;border:1px solid var(--line-2);border-radius:var(--r-md)}
 .tbl{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
 .tbl th,.tbl td{padding:12px 16px;border-bottom:1px solid var(--line-1);text-align:right;vertical-align:top}
 .tbl thead th{font-family:var(--mono);font-size:12px;font-weight:400;color:var(--dim);border-bottom:1px solid var(--line-2)}
@@ -189,7 +194,7 @@ a.card:hover .h3,a.card:hover .h4{text-decoration:underline;text-decoration-thic
 .docmenu{display:none}
 .article{display:flex;flex-direction:column;gap:20px;min-width:0}
 
-/* charts (validated pair: raven #3987e5, reference #d95926) */
+/* charts: raven in --raven, the reference in --ref */
 .bars{list-style:none;margin:0;padding:0;border-top:1px solid var(--line-2)}
 .bars > li{display:flex;flex-direction:column;gap:8px;padding:18px 0;border-bottom:1px solid var(--line-2)}
 .bar{display:grid;grid-template-columns:120px minmax(0,1fr) 120px;align-items:center;gap:12px}
@@ -404,9 +409,8 @@ html:not(.js) .hero-split{align-items:flex-start}
 .post-grid > .rail{padding-top:4px}
 .post-grid .toc .label{padding-left:16px;margin-bottom:8px}
 .post-body{display:flex;flex-direction:column;gap:20px;min-width:0;font-size:17px;line-height:1.65;color:var(--text-2)}
-.post-body h2.h2-doc{margin-top:28px}
 
-/* rendered Markdown: posts and the docs (gen/markdown.ml) */
+/* the API reference's text: odoc's HTML (gen/api.ml) */
 .md > *{margin:0}
 .md > h2.h2-doc{margin-top:28px}
 .md h3{margin:12px 0 0;font-size:20px;line-height:1.3;font-weight:500;color:var(--text-0)}
@@ -425,8 +429,6 @@ html:not(.js) .hero-split{align-items:flex-start}
 .md tr:last-child > *{border-bottom:0}
 .md img{max-width:100%;height:auto}
 .md hr{border:0;border-top:1px solid var(--line-2)}
-.md .code > pre + pre,.md .code > .out + pre{border-top:1px solid var(--line-1)}
-.hl-p{color:var(--dim);user-select:none}
 .article.md{color:var(--text-2)}
 .article.md > p:not([class]),.article.md > ul:not(.rows),.article.md > ol:not(.rows),.article.md > blockquote{max-width:36rem}
 .libhead{display:flex;align-items:center;gap:20px}
@@ -531,46 +533,19 @@ html:not(.js) .hero-split{align-items:flex-start}
 .inuse-list li{display:flex;flex-direction:column;gap:2px;padding:6px 0}
 .inuse-list .small{font-size:15px}
 .testimonial .quote-long{font-size:clamp(20px,1.9vw,24px);line-height:1.45;letter-spacing:-.01em}
-/* Figures for posts: a post's Markdown carries them as raw HTML, and these
-   rules give them the site's look. They reuse .bars, .bar, .code and .label as
-   they are. */
-
+/* The API reference's code figures (gen/api.ml). */
 .md figure{margin:8px 0}
-.md figcaption,.md .figcap{font-family:var(--mono);font-size:12.5px;line-height:1.6;color:var(--dim)}
-.md figure > figcaption:last-child{margin-top:12px}
-.bar .fill{display:block}
+.md figcaption{font-family:var(--mono);font-size:12.5px;line-height:1.6;color:var(--dim)}
 
-/* The numbers the post is about, each against its baseline. */
-.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-2)}
-.kpis > div{display:flex;flex-direction:column;gap:8px;padding:22px 18px 22px 0}
-.kpis > div + div{padding-left:18px;border-left:1px solid var(--line-2)}
-.kpis b{font-size:34px;line-height:1;letter-spacing:-.03em;font-weight:500;color:var(--text-0);font-variant-numeric:tabular-nums}
-.kpis b small{margin-left:4px;font-size:15px;letter-spacing:0;font-weight:400;color:var(--text-3)}
-.kpis span{font-size:14px;line-height:1.45;color:var(--text-3)}
-
-/* A bar chart: a legend, groups of bars, a caption. */
-.chart .legend{display:flex;flex-wrap:wrap;gap:8px 24px;margin-bottom:8px;font-family:var(--mono);font-size:12px;color:var(--text-3)}
-.chart .legend span{display:flex;align-items:center;gap:8px}
-.chart .legend i{width:12px;height:12px;border-radius:3px}
-.bars-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 12px;font-size:15px;color:var(--text-0)}
-.bars-head .caption{color:var(--text-3)}
-
-/* Two stacks side by side: what each needs to run. */
-.versus{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border:1px solid var(--line-2);border-radius:var(--r-md);overflow:hidden}
-.versus > div{display:flex;flex-direction:column;gap:14px;padding:22px 24px 24px}
-.versus > div + div{border-left:1px solid var(--line-2);background:var(--surface)}
-.versus > div + div .label{color:var(--raven)}
-.versus ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;font-family:var(--mono);font-size:13px;line-height:1.5;color:var(--text-1)}
-.versus li{display:flex;justify-content:space-between;gap:16px}
-.versus li span:last-child{color:var(--text-3);white-space:nowrap}
-.versus .total{display:flex;justify-content:space-between;align-items:baseline;margin:auto 0 0;padding-top:14px;border-top:1px solid var(--line-2);font-size:14px;color:var(--text-3)}
-.versus .total b{font-size:24px;font-weight:500;letter-spacing:-.02em;color:var(--text-0)}
-.versus figcaption{grid-column:1 / -1;padding:12px 24px;border-top:1px solid var(--line-2)}
-
-@media (max-width:899px){
-  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .kpis > div:nth-child(3){padding-left:0;border-left:0}
-  .kpis > div:nth-child(n+3){border-top:1px solid var(--line-2)}
-  .versus{grid-template-columns:minmax(0,1fr)}
-  .versus > div + div{border-left:0;border-top:1px solid var(--line-2)}
+/* documents: the docs' and the posts' Markdown as quill renders it
+   (quill.css, loaded before this sheet, reads only tokens), flush with the
+   site's edges, in the site's faces and text size, math aside, and on
+   screens in the site's surfaces, links and code colours, dark as the site
+   is, with a light shade where a box scrolls; print stays quill's light */
+.quill{margin:0;padding:0;font-size:17px;--gutter:0;--sans:inherit;--serif:var(--sans);--mono:inherit}
+@media screen{
+  .quill{color-scheme:dark;--bg:inherit;--surface:inherit;--accent:var(--text-1);--accent-soft:var(--dim);--shade:rgb(255 255 255 / .14);--hl-keyword:inherit;--hl-string:inherit;--hl-number:inherit;--hl-name:inherit;--hl-label:inherit}
+  .quill .hl-type-variable{color:var(--hl-type-variable)}
 }
+.quill a{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.quill a:hover,.quill a:focus-visible{text-decoration-thickness:2px;text-decoration-color:var(--text-1)}
