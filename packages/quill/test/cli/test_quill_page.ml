@@ -2415,6 +2415,45 @@ let islands =
      <script>quill.ready.then(() => { throw new Error(\"no\"); });</script>\n\
      ```\n"
 
+(* Two islands: the first resizes, from its observer, the box the observer
+   watches, three times, which the browser reports as an observer loop, and once
+   it has seen that report tells the page every 50 ms; the second throws null on
+   a message from the page, whose error event carries a null error as the loop's
+   does. *)
+let observer_islands =
+  "# Observers\n\nTwo islands.\n\n```ocaml {.run #one caption=\"One.\"}\n"
+  ^ band
+  ^ "\n\
+     let () = Quill.data \"[]\"\n\
+     ```\n\n\
+     ```html {.island .hide}\n\
+     <div id=\"box\" style=\"height: 40px\"></div>\n\
+     <script>\n\
+     addEventListener(\"error\", (e) => {\n\
+    \  if (e.message === \"ResizeObserver loop completed with undelivered \
+     notifications.\")\n\
+    \    setInterval(() => parent.postMessage(\"loop\", \"*\"), 50);\n\
+     });\n\
+     quill.ready.then(() => {\n\
+    \  const box = document.getElementById(\"box\");\n\
+    \  let n = 0;\n\
+    \  new ResizeObserver(() => {\n\
+    \    if (n < 3) box.style.height = `${50 + 10 * n++}px`;\n\
+    \  }).observe(box);\n\
+     });\n\
+     </script>\n\
+     ```\n\n\
+     ```ocaml {.run #two caption=\"Two.\"}\n\
+     let () = Format.printf \"%a@.\" show ()\n\
+     let () = Quill.data \"{}\"\n\
+     ```\n\n\
+     ```html {.island .hide}\n\
+     <div style=\"height: 30px\"></div>\n\
+     <script>\n\
+     addEventListener(\"message\", () => { throw null; });\n\
+     </script>\n\
+     ```\n"
+
 (* Three islands that keep their stills: the first loads an image from the
    page's directory, which its frame's policy blocks, and says so to the page
    every 50 ms; the second adds a script its policy does not allow; the third
@@ -2641,6 +2680,40 @@ let island_cases =
             (holds p
                "document.querySelector('main .island pre.code + p.state + \
                 iframe, main .island pre.code ~ iframe')"));
+      test
+        "An island whose observer loops keeps its frame; one that throws null \
+         once shown gives its still back" (fun () ->
+          let b = browser () in
+          let page = static observer_islands in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          ignore
+            (eval_in b
+               "window.heard = new Set(); addEventListener('message', (e) => \
+                typeof e.data === 'string' && heard.add(e.data)); 0");
+          (* Chrome runs no animation frame in a frame off the screen: a screen
+             as tall as the page shows every frame. *)
+          ignore
+            (call_in b "Emulation.setDeviceMetricsOverride"
+               [
+                 ("width", J.number 1280.);
+                 ("height", J.number 4000.);
+                 ("deviceScaleFactor", J.number 1.);
+                 ("mobile", J.bool false);
+               ]);
+          settled b "heard.has('loop')";
+          let frames = "[...document.querySelectorAll('main iframe.island')]" in
+          settled b
+            (frames ^ ".map(f => f.style.height).join(' ') === '70px 30px'");
+          equal ~msg:"the frames and their stills" (list string)
+            [ "true 70px none"; "true 30px none" ]
+            (frame_states b);
+          ignore
+            (eval_in b (frames ^ "[1].contentWindow.postMessage('throw', '*')"));
+          settled b ("!" ^ frames ^ "[1].classList.contains('shown')");
+          equal ~msg:"after the second throws" (list string)
+            [ "true 70px none"; "false  flex" ]
+            (frame_states b));
       test
         "An island that breaks its frame's policy or shows nothing keeps its \
          still, and its frame reaches no file" (fun () ->

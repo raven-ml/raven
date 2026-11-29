@@ -20,7 +20,21 @@
     failed = true;
     if (reported) parent.postMessage(-1, "*");
   };
-  addEventListener("error", fail);
+
+  // An exception the island's scripts raise reaches "error" with the value
+  // thrown as its error (HTML 8.1.4.6, "report an exception"), a syntax error
+  // as a SyntaxError; the scripts are inline, never muted. A resize observer
+  // that resizes what it observes leaves notifications for the next frame,
+  // which the browser reports with an ErrorEvent whose error it never sets
+  // (Resize Observer 3.4.6, "deliver resize loop error notification"). That
+  // is no failure. Its error is null, or undefined in an engine that keeps
+  // the IDL's default. A script that throws null or undefined raises such an
+  // error too: the message, which 3.4.6 fixes, tells the two apart.
+  const loop = "ResizeObserver loop completed with undelivered notifications.";
+  const raised = (event) => event.error != null || event.message !== loop;
+  addEventListener("error", (event) => {
+    if (raised(event)) fail();
+  });
   addEventListener("unhandledrejection", fail);
   addEventListener("securitypolicyviolation", fail);
   const ready = new Promise((resolve) => requestAnimationFrame(() => resolve()));

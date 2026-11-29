@@ -6904,6 +6904,8 @@ its lock and from samples the dashboard saw arrive.
 
 ### Quill
 
+- An island whose `ResizeObserver` resizes what it observes keeps its frame:
+  the browser's resize-loop notification is not an error the island raised.
 - Add islands: an `html {.island}` block after a captioned cell runs on the
   page in a sandboxed frame in place of the cell's figure, from the JSON the
   cell displayed with the new `Quill.data`, stored as `NAME.figures/HEX.json`.
