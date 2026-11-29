@@ -59,14 +59,10 @@ let dots =
 ```
 
 ```output
-val dots : Hugin.t = 
+val dots : Hugin.t =
 ```
 
 ![Figure of dot marks](02-marks.figures/b3adb98382873dfca9031f2040813436.svg)
-
-```output
-
-```
 
 `~fill` reads the `"color"` scale and `~size` the `"size"` scale, and each
 yields a legend. `~symbol` changes the dots' shape, by category or with a
@@ -99,14 +95,10 @@ val t : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
   float64 [11] [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 val level : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
   float64 [11] [0, 2, 2, 0, -3, -3, -1, 1, 2, 1, -2]
-val steps : Hugin.t = 
+val steps : Hugin.t =
 ```
 
 ![Figure of line marks](02-marks.figures/a1fb37ec1719e553eb75c13439c55e0e.svg)
-
-```output
-
-```
 
 `~dash` breaks a line into a dash pattern. A constant dashes every series,
 and a categorical channel gives each category a pattern of its own. Reading
@@ -123,14 +115,10 @@ let dashes =
 ```
 
 ```output
-val dashes : Hugin.t = 
+val dashes : Hugin.t =
 ```
 
 ![Figure of line marks](02-marks.figures/f682e85e0b9e63bd3cc19b812a58be1f.svg)
-
-```output
-
-```
 
 `Dash` has the patterns `solid`, `dashed`, `dotted` and `dash_dot`, and
 `Dash.v` makes one from alternating dash and gap lengths, in multiples of the
@@ -154,14 +142,10 @@ let band_figure =
 ```
 
 ```output
-val band_figure : Hugin.t = 
+val band_figure : Hugin.t =
 ```
 
 ![Figure of area and line marks](02-marks.figures/c6405ab5fe90174f9588993e055d1ccd.svg)
-
-```output
-
-```
 
 `layer` draws figures over one another on shared scales; [Composition and
 Layout](04-composition-and-layout.md) covers it.
@@ -185,14 +169,10 @@ let bars =
 ```
 
 ```output
-val bars : Hugin.t = 
+val bars : Hugin.t =
 ```
 
 ![Figure of rect marks](02-marks.figures/3283505303057e1fecb618b9bb12d9d9.svg)
-
-```output
-
-```
 
 A matrix is a heatmap: its rows and columns read through `dim`, its values
 through `~fill`, and a continuous colour scale yields a colour bar:
@@ -204,14 +184,10 @@ let heatmap =
 ```
 
 ```output
-val heatmap : Hugin.t = 
+val heatmap : Hugin.t =
 ```
 
 ![Figure of rect marks](02-marks.figures/23a7677bf2370e1a7481ce9e70120b58.svg)
-
-```output
-
-```
 
 With `~x2`, a row spans from `x` to `x2`. `Stats.histogram` counts values
 into bins and gives each bin's edges, so a histogram is a `rect` from edge to
@@ -224,14 +200,10 @@ let histogram_figure =
 ```
 
 ```output
-val histogram_figure : Hugin.t = 
+val histogram_figure : Hugin.t =
 ```
 
 ![Figure of rect marks](02-marks.figures/e1933bf4f6a8b4298419ec5d15db1040.svg)
-
-```output
-
-```
 
 With `~stack`, the lengths that share an x are laid end to end in the order
 of their rows, positive ones up from zero and negative ones down, so a matrix
@@ -249,14 +221,10 @@ let stacked =
 ```
 
 ```output
-val stacked : Hugin.t = 
+val stacked : Hugin.t =
 ```
 
 ![Figure of rect marks](02-marks.figures/155781c6d6884fe5e8581cad15bd891b.svg)
-
-```output
-
-```
 
 A rect without a y channel spans the whole height of its panel, which
 shades a range of x:
@@ -272,14 +240,10 @@ let span_figure =
 ```
 
 ```output
-val span_figure : Hugin.t = 
+val span_figure : Hugin.t =
 ```
 
 ![Figure of rect and line marks](02-marks.figures/e45fbe5e167689474f9935d546b353d6.svg)
-
-```output
-
-```
 
 ## Rules
 
@@ -298,14 +262,10 @@ let stems =
 ```
 
 ```output
-val stems : Hugin.t = 
+val stems : Hugin.t =
 ```
 
 ![Figure of rule and dot marks](02-marks.figures/5ce79d4dab8e1475dc3b158077f8251c.svg)
-
-```output
-
-```
 
 A rule from `~y` to `~y2` at each `~x` is an error bar:
 
@@ -322,14 +282,10 @@ let errorbars =
 ```
 
 ```output
-val errorbars : Hugin.t = 
+val errorbars : Hugin.t =
 ```
 
 ![Figure of rule and dot marks](02-marks.figures/25d003a0b96df837bd1891ac51fc15f3.svg)
-
-```output
-
-```
 
 `~dash` breaks rules as it breaks lines, so
 `rule ~y:(floats [| 0. |]) ~dash:(const Dash.dashed) ()` is a dashed
@@ -351,14 +307,10 @@ let abline_figure =
 ```
 
 ```output
-val abline_figure : Hugin.t = 
+val abline_figure : Hugin.t =
 ```
 
 ![Figure of dot and abline marks](02-marks.figures/b673e79d54d8e5318e267edc68e50d60.svg)
-
-```output
-
-```
 
 With channels of several values, as `~slope:(num slopes)`, it draws one line
 per row. `frame ()` outlines each panel's data area, under the axes:
@@ -382,14 +334,10 @@ let labelled_bars =
 ```
 
 ```output
-val labelled_bars : Hugin.t = 
+val labelled_bars : Hugin.t =
 ```
 
 ![Figure of rect and text marks](02-marks.figures/272a0b433aea82cc495ab541005b5177.svg)
-
-```output
-
-```
 
 `~text` also takes `strings`, `cat ~labels` or `const (Text.v "...")`.
 
@@ -407,14 +355,10 @@ let images =
 ```
 
 ```output
-val images : Hugin.t = 
+val images : Hugin.t =
 ```
 
 ![Figure of image marks](02-marks.figures/0ebc947e5276ad22ea2d183f6c47c7f0.svg)
-
-```output
-
-```
 
 An image covers `[0, w]` on x and `[0, h]` on y with its first row at the
 top, and has no axes, so marks layered over it draw in pixel coordinates.
@@ -435,13 +379,9 @@ let contour_figure =
 ```
 
 ```output
-val contour_figure : Hugin.t = 
+val contour_figure : Hugin.t =
 ```
 
 ![Figure of contour marks](02-marks.figures/8db067339a76c3aaa1d41268f96bc7b6.svg)
 
-```output
-
-```
-
-<!-- quill ae9c0739d209473e12afc4e635c59f60 -->
+<!-- quill 498baf063f036879884e55e66a1fbe14 -->

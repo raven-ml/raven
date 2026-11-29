@@ -6909,6 +6909,10 @@ its lock and from samples the dashboard saw arrive.
 
 ### Quill
 
+- An answer whose value displays, such as a figure, stores `val f : Hugin.t =`
+  without a trailing space and no empty `output` after the figure: the text
+  before a display drops the blanks that end it, and the display takes the
+  line feed after it.
 - An island whose `ResizeObserver` resizes what it observes keeps its frame:
   the browser's resize-loop notification is not an error the island raised.
 - Add islands: an `html {.island}` block after a captioned cell runs on the

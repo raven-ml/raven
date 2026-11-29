@@ -125,14 +125,10 @@ module Data :
     val rates : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
     val curves : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
   end
-val curves_figure : Hugin.t = 
+val curves_figure : Hugin.t =
 ```
 
 ![Figure of line marks](01-getting-started.figures/5b01177fb7e378bcaabba394b54ad714.svg)
-
-```output
-
-```
 
 `steps` has shape `[200]` and `curves` shape `[5; 200]`, so the mark has
 shape `[5; 200]`. A line draws one curve per index of its leading axes, in
@@ -152,14 +148,10 @@ let positive_half =
 ```
 
 ```output
-val positive_half : Hugin.t = 
+val positive_half : Hugin.t =
 ```
 
 ![Figure of line marks](01-getting-started.figures/9b663fdf1f5efffe4959f794dfb46825.svg)
-
-```output
-
-```
 
 ## Saving
 
@@ -252,4 +244,4 @@ let () =
     [ "sine.png"; "sine-titled.svg"; "column.pdf"; "panel.png"; "codes.png" ]
 ```
 
-<!-- quill 78de8b58c84544730d2db1a30b85fdbf -->
+<!-- quill 2bb4d365b7fcdbd2a3f8b5c465e8f149 -->

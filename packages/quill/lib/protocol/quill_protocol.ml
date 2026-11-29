@@ -59,10 +59,6 @@ type cut = {
    after it, and the marks taken up to its end. *)
 type piece = { out : output; is_final : bool; resume : int; taken : int }
 
-(* Bytes before [from] that a cut still reads: a display's alone check reads the
-   byte before its tag, which may open one byte before [from]. *)
-let kept_before = 2
-
 (* The bytes dropped at once from the start of [text]. *)
 let compact_bytes = 65536
 
@@ -86,6 +82,14 @@ let feed c s =
 
 let byte c i = Buffer.nth c.text (i - c.base)
 let sub c a b = Buffer.sub c.text (a - c.base) (b - a)
+
+(* [unblank c from e] is where the bytes from [from] to [e] end without the
+   spaces and tabs that end them: Format writes the space or the indent of a
+   break before a display's tag, which is laid out on its own. *)
+let rec unblank c from e =
+  if e > from && (byte c (e - 1) = ' ' || byte c (e - 1) = '\t') then
+    unblank c from (e - 1)
+  else e
 
 (* [pieces c] cuts the capture from [c.from] at the marks it reached. *)
 let pieces c =
@@ -116,9 +120,10 @@ let pieces c =
         List.rev_append acc rest
     | Closed _ :: rest -> outside acc from (taken + 1) rest
     | Opened { at; mime; id; data } :: rest ->
+        let e = unblank c from at in
         let acc =
-          if at > from then
-            { out = Text (sub c from at); is_final = true; resume = at; taken }
+          if e > from then
+            { out = Text (sub c from e); is_final = true; resume = at; taken }
             :: acc
           else acc
         in
@@ -129,14 +134,19 @@ let pieces c =
         List.rev ({ out; is_final = false; resume = len; taken } :: acc)
     | Opened _ :: rest -> inside acc opened (depth + 1) (taken + 1) rest
     | Closed stop :: rest when depth = 0 ->
-        (* A display alone on its line takes the line with it: the newline
-           printed after [Format.printf "%a@." pp v] is not text. *)
-        let alone =
-          (at = 0 || byte c (at - 1) = '\n') && stop < len && byte c stop = '\n'
+        (* The line feed after a display, [\n] or [\r\n], ends the display's
+           line: the one a toplevel prints after an answer is not text. A lone
+           [\r] at the end may yet be the start of one. *)
+        let cr = stop < len && byte c stop = '\r' in
+        let feed =
+          if stop < len && byte c stop = '\n' then 1
+          else if cr && stop + 1 < len && byte c (stop + 1) = '\n' then 2
+          else 0
         in
-        let resume = if alone then stop + 1 else stop in
+        let is_final = stop < len && not (cr && stop + 1 = len) in
         let out = Display { mime; id; data; text = sub c at stop } in
-        let piece = { out; is_final = stop < len; resume; taken = taken + 1 } in
+        let resume = stop + feed in
+        let piece = { out; is_final; resume; taken = taken + 1 } in
         outside (piece :: acc) resume (taken + 1) rest
     | Closed _ :: rest -> inside acc opened (depth - 1) (taken + 1) rest
   in
@@ -172,12 +182,11 @@ let settle c =
         rest
   in
   let rest = go 0 (pieces c) in
-  let keep = max 0 (c.from - kept_before) in
-  if keep - c.base > compact_bytes then begin
-    let bytes = sub c keep c.len in
+  if c.from - c.base > compact_bytes then begin
+    let bytes = sub c c.from c.len in
     Buffer.reset c.text;
     Buffer.add_string c.text bytes;
-    c.base <- keep
+    c.base <- c.from
   end;
   List.map (fun p -> p.out) rest
 

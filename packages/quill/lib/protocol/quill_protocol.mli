@@ -87,8 +87,11 @@ val outputs : string -> mark list -> output list
 (** [outputs capture marks] is what a cell showed, from the bytes [capture] it
     wrote and its [marks], in the order the runner sent them. The text between a
     tag's opening and its closing is that display's [text], and a display inside
-    another is part of the outer one's text; a tag still open runs to the end. A
-    display alone on its line takes the line's newline with it.
+    another is part of the outer one's text; a tag still open runs to the end.
+    The text before a display drops the spaces and tabs that end it, and a
+    display followed by a line feed, [\n] or [\r\n], takes it: the answer
+    [val x : t = ] and the newline after its displayed value leave [val x : t =]
+    and the display.
 
     A display whose id is not empty and is the id of an earlier display replaces
     that one, where it stood, and leaves its own place empty: a figure a loop

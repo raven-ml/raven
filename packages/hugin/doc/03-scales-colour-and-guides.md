@@ -42,14 +42,10 @@ let log_figure =
 ```
 
 ```output
-val log_figure : Hugin.t = 
+val log_figure : Hugin.t =
 ```
 
 ![Figure of line marks](03-scales-colour-and-guides.figures/795032242ee7ed157fa2a5f9b9e03324.svg)
-
-```output
-
-```
 
 The marks of a panel read one x and one y scale, and the scale's domain is
 fitted to the values of every channel that reads it. A `layer` of a line and
@@ -97,14 +93,10 @@ let domain_figure =
 ```
 
 ```output
-val domain_figure : Hugin.t = 
+val domain_figure : Hugin.t =
 ```
 
 ![Figure of line marks](03-scales-colour-and-guides.figures/20b5d565a4f95dc83e0efcda465c574f.svg)
-
-```output
-
-```
 
 Ticks are chosen to be round numbers whose labels do not overlap. `~ticks`
 replaces that choice, and `~notation` the way labels are written:
@@ -120,14 +112,10 @@ let ticks_figure =
 ```
 
 ```output
-val ticks_figure : Hugin.t = 
+val ticks_figure : Hugin.t =
 ```
 
 ![Figure of line marks](03-scales-colour-and-guides.figures/0a3ff83203db9cea45c2c760d74d63c3.svg)
-
-```output
-
-```
 
 The labels of the x axis read 10⁻⁴, 10⁻³ and 10⁻², and those of the y axis
 are percentages. A tick label names a value; a label that is not the value,
@@ -149,14 +137,10 @@ let time_figure =
 ```
 
 ```output
-val time_figure : Hugin.t = 
+val time_figure : Hugin.t =
 ```
 
 ![Figure of line marks](03-scales-colour-and-guides.figures/3e454d6077aab5c470e806be90dc46b8.svg)
-
-```output
-
-```
 
 Marks imply properties too: a bar implies `~zero:true` on its length's scale
 and padding on its band scale. A property set on a channel overrides what a
@@ -186,14 +170,10 @@ let shared_scale =
 ```
 
 ```output
-val shared_scale : Hugin.t = 
+val shared_scale : Hugin.t =
 ```
 
 ![Figure of line and dot marks](03-scales-colour-and-guides.figures/400309de2d757ad0ca0da31e7af6798a.svg)
-
-```output
-
-```
 
 The second panel reads `"lr"` on its x axis as well, so its axis and the
 colour bar show the same domain.
@@ -235,14 +215,10 @@ let diverging =
 ```
 
 ```output
-val diverging : Hugin.t = 
+val diverging : Hugin.t =
 ```
 
 ![Figure of rect marks](03-scales-colour-and-guides.figures/6e082baead753775bb0c4baab85c497f.svg)
-
-```output
-
-```
 
 Without a scheme, a continuous scale takes the theme's scheme, viridis by
 default, and a band scale the theme's palette. The default theme's palette
@@ -265,14 +241,10 @@ let contrast_figure =
 ```
 
 ```output
-val contrast_figure : Hugin.t = 
+val contrast_figure : Hugin.t =
 ```
 
 ![Figure of rect and text marks](03-scales-colour-and-guides.figures/453d072b09bbc31fc2f6fdc59c064de5.svg)
-
-```output
-
-```
 
 ## Axes and legends
 
@@ -298,14 +270,10 @@ let guides =
 ```
 
 ```output
-val guides : Hugin.t = 
+val guides : Hugin.t =
 ```
 
 ![Figure of dot marks](03-scales-colour-and-guides.figures/7b18e63bb772886d9dbd06e87b81a522.svg)
-
-```output
-
-```
 
 `~grid:true` draws lines across the panel at the axis's ticks, `~show:false`
 hides a guide, `~side` moves it, and `~title` titles it in place of its
@@ -330,13 +298,9 @@ let inside_legend =
 ```
 
 ```output
-val inside_legend : Hugin.t = 
+val inside_legend : Hugin.t =
 ```
 
 ![Figure of line marks](03-scales-colour-and-guides.figures/f41d527b976d2d0ab51509a030bd14c0.svg)
 
-```output
-
-```
-
-<!-- quill d113c4795ac1a78ebcc96a865c5d6b0b -->
+<!-- quill 6c1436ddcd6cc9576855ab77f578b855 -->

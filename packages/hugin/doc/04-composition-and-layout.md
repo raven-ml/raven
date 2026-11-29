@@ -45,14 +45,10 @@ let layers =
 ```
 
 ```output
-val layers : Hugin.t = 
+val layers : Hugin.t =
 ```
 
 ![Figure of area, line and rule marks](04-composition-and-layout.figures/8ca50b48e71b0cf188e61c5a3d9e2100.svg)
-
-```output
-
-```
 
 ## Grids
 
@@ -71,35 +67,28 @@ let grid_figure =
 ```
 
 ```output
-val decay : Hugin.t = 
+val decay : Hugin.t =
 ```
 
 ![Figure of line marks](04-composition-and-layout.figures/67b3c0868d5c8a1e94e38c5e5608e53d.svg)
 
 ```output
-
-val fast : Hugin.t = 
+val fast : Hugin.t =
 ```
 
 ![Figure of line marks](04-composition-and-layout.figures/dbbfc07ca67bd48b0b624edb54d5ae3e.svg)
 
 ```output
-
-val hist : Hugin.t = 
+val hist : Hugin.t =
 ```
 
 ![Figure of rect marks](04-composition-and-layout.figures/ea9b45c410b360b8de778a164c62d984.svg)
 
 ```output
-
-val grid_figure : Hugin.t = 
+val grid_figure : Hugin.t =
 ```
 
 ![Figure of line and rect marks](04-composition-and-layout.figures/1c43de06adb6ffd755eba736a97f2313.svg)
-
-```output
-
-```
 
 `layer []` is an empty cell. `~widths` and `~heights` weigh the columns and
 rows, and `span ~cols:2 f` makes `f` a cell two columns wide:
@@ -110,14 +99,10 @@ let spans =
 ```
 
 ```output
-val spans : Hugin.t = 
+val spans : Hugin.t =
 ```
 
 ![Figure of line and rect marks](04-composition-and-layout.figures/0d2c790d5a3f3963f827970f59cbcc4c.svg)
-
-```output
-
-```
 
 ## Which scales are shared
 
@@ -132,14 +117,10 @@ let shared_x =
 ```
 
 ```output
-val shared_x : Hugin.t = 
+val shared_x : Hugin.t =
 ```
 
 ![Figure of line marks](04-composition-and-layout.figures/b3b08051b7af1066e57e3e74d55f88e0.svg)
-
-```output
-
-```
 
 With one x scale, the two cells line up on one domain and the axis is
 labelled once, below the bottom cell. `` share [ ("color", `Independent) ] ``
@@ -161,14 +142,10 @@ let facets =
 ```
 
 ```output
-val facets : Hugin.t = 
+val facets : Hugin.t =
 ```
 
 ![Figure of line marks](04-composition-and-layout.figures/b7f89bd8ecf9d0beba6c452d31975ebb.svg)
-
-```output
-
-```
 
 A band scale with `~wrap` wraps the panels into rows of that many:
 `~fx:(dim ~scale:(Scale.band ~wrap:2 ()) 0)` puts the four panels in two rows.
@@ -188,14 +165,10 @@ let titled =
 ```
 
 ```output
-val titled : Hugin.t = 
+val titled : Hugin.t =
 ```
 
 ![Two decays](04-composition-and-layout.figures/121c79433ed5d1a2541477370b7cc16a.svg)
-
-```output
-
-```
 
 `coord` sets the coordinate system of a figure's panels.
 `Coord.cartesian ~aspect:1. ()` makes one unit of y as long as one unit of x,
@@ -209,14 +182,10 @@ let circle =
 ```
 
 ```output
-val circle : Hugin.t = 
+val circle : Hugin.t =
 ```
 
 ![Figure of line marks](04-composition-and-layout.figures/ca53cb0fbbd678ac0f33a9910a3d0ef0.svg)
-
-```output
-
-```
 
 ## Sizes
 
@@ -280,4 +249,4 @@ rendering.
 let () = List.iter Sys.remove [ "print-column.pdf"; "dark.png"; "slide.png" ]
 ```
 
-<!-- quill ffe7ed3a816473737e7405825b516a86 -->
+<!-- quill b65f735314a97b58780d91718d2ff6a4 -->

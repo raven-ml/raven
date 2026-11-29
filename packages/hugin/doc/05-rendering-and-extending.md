@@ -30,14 +30,10 @@ module Data :
     val steps : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
     val loss : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
   end
-val fig : Hugin.t = 
+val fig : Hugin.t =
 ```
 
 ![Figure of line marks](05-rendering-and-extending.figures/c64af8f5db82f533009fdb3be77093c4.svg)
-
-```output
-
-```
 
 ## Three stages
 
@@ -154,14 +150,10 @@ let () = save ~view:View.(set smoothing 0.1 empty) "smoothed.png" live
 
 ```output
 val smoothing : float Hugin.View.key = <abstr>
-val live : Hugin.t = 
+val live : Hugin.t =
 ```
 
 ![Figure of line marks](05-rendering-and-extending.figures/11b7055d7f04c7d5f479538251032e17.svg)
-
-```output
-
-```
 
 Every continuous scale has a zoom key without declaring one. Its value sets
 the scale's domain in place of the fitted one:
@@ -217,14 +209,10 @@ val needles :
   x:('a, float) Hugin.channel ->
   y:('b, float) Hugin.channel ->
   angle:(float, float) Hugin.channel -> unit -> Hugin.t = <fun>
-val needles_figure : Hugin.t = 
+val needles_figure : Hugin.t =
 ```
 
 ![Figure of needles marks](05-rendering-and-extending.figures/7549f3ab34a6feb75ed19b23ded43d9a.svg)
-
-```output
-
-```
 
 `Mark.points` gives each row's point on the page, in points, with the y
 axis pointing down, which is why the needle's tip subtracts the sine. A
@@ -238,4 +226,4 @@ like any other: they layer, facet and fit their x and y scales.
 let () = List.iter Sys.remove [ "smoothed.png"; "zoomed.png" ]
 ```
 
-<!-- quill d3c4e117f1b77aef9a29d12a7b431356 -->
+<!-- quill 98d23bfeb022fac38dac8cb8836c9180 -->

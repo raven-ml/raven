@@ -44,14 +44,10 @@ let sin_figure =
 ```
 
 ```output
-val sin_figure : Hugin.t = 
+val sin_figure : Hugin.t =
 ```
 
 ![Figure of line marks](06-porting.figures/14e9fc4198fea51e40d709ac0c03fe96.svg)
-
-```output
-
-```
 
 A legend entry comes from a category of a scale, so the label becomes a
 categorical channel: `strings [| "sin" |]` is one category, which the colour
@@ -157,4 +153,4 @@ A context preset of the first hugin scaled a theme it was given; a preset
 now is a theme, and `Theme.v` combines presets through their accessors, as
 [Composition and Layout](04-composition-and-layout.md) shows.
 
-<!-- quill 54e1222e8f478ab604852511b33bddbf -->
+<!-- quill 9ca95a83804088c575b770b120f9b5d9 -->

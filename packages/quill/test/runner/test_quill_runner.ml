@@ -1429,10 +1429,20 @@ let cuts =
     ( "displays of other ids stay",
       ("[1][2]", [ opened 0 "p" "1"; Closed 3; opened 3 "q" "2"; Closed 6 ]),
       [ shown "p" "1" "[1]"; shown "q" "2" "[2]" ] );
-    ( "a display alone on its line takes the newline",
+    ( "a display takes the line feed after it",
       ( "[1]\n[2]\nend\n",
         [ opened 0 "p" "1"; Closed 3; opened 4 "p" "2"; Closed 7 ] ),
       [ shown "p" "2" "[2]"; Text "end\n" ] );
+    ( "a display takes the CRLF after it",
+      ("[1]\r\nend\r\n", [ opened 0 "" "1"; Closed 3 ]),
+      [ shown "" "1" "[1]"; Text "end\r\n" ] );
+    ( "the text before a display drops the blanks that end it",
+      ( "a \t[1] b \n  [2]\n",
+        [ opened 3 "" "1"; Closed 6; opened 12 "" "2"; Closed 15 ] ),
+      [ P.Text "a"; shown "" "1" "[1]"; Text " b \n"; shown "" "2" "[2]" ] );
+    ( "blanks alone before a display are no text",
+      ("  [1]", [ opened 2 "" "1"; Closed 5 ]),
+      [ shown "" "1" "[1]" ] );
     ( "marks past the capture's end are ignored",
       ("ab", [ opened 1 "p" "1"; P.Closed 2; opened 5 "p" "2" ]),
       [ P.Text "a"; shown "p" "1" "b" ] );
@@ -1453,22 +1463,29 @@ let reference text marks =
   in
   let sub a b = String.sub text a (b - a) in
   let add_text acc a b = if b > a then P.Text (sub a b) :: acc else acc in
+  let rec unblank from e =
+    if e > from && (text.[e - 1] = ' ' || text.[e - 1] = '\t') then
+      unblank from (e - 1)
+    else e
+  in
   let rec outside acc from = function
     | [] -> List.rev (add_text acc from len)
     | P.Closed _ :: rest -> outside acc from rest
     | Opened { at; mime; id; data } :: rest ->
-        inside (add_text acc from at) (at, mime, id, data) 0 rest
+        inside (add_text acc from (unblank from at)) (at, mime, id, data) 0 rest
   and inside acc ((at, mime, id, data) as o) depth = function
     | [] -> List.rev (P.Display { mime; id; data; text = sub at len } :: acc)
     | Opened _ :: rest -> inside acc o (depth + 1) rest
     | Closed stop :: rest when depth = 0 ->
-        let alone =
-          (at = 0 || text.[at - 1] = '\n') && stop < len && text.[stop] = '\n'
+        let rest_text = String.sub text stop (len - stop) in
+        let feed =
+          if String.starts_with ~prefix:"\n" rest_text then 1
+          else if String.starts_with ~prefix:"\r\n" rest_text then 2
+          else 0
         in
         outside
           (P.Display { mime; id; data; text = sub at stop } :: acc)
-          (if alone then stop + 1 else stop)
-          rest
+          (stop + feed) rest
     | Closed _ :: rest -> inside acc o (depth - 1) rest
   in
   let cut = outside [] 0 marks in
@@ -1522,7 +1539,9 @@ let capture pieces ~open_last =
   (Buffer.contents b, List.rev !marks)
 
 let text_gen =
-  Gen.string_of ~size:(Gen.int_range 0 3) (Gen.of_list [ 'a'; '\n' ])
+  Gen.map (String.concat "")
+    (Gen.list ~size:(Gen.int_range 0 3)
+       (Gen.of_list [ "a"; " "; "\n"; "\r\n" ]))
 
 let id_gen = Gen.of_list [ ""; "p"; "q" ]
 
@@ -1563,10 +1582,20 @@ let streams =
           (function P.Opened { id; _ } -> id = "p" | _ -> false)
           marks)
     >= 2);
-  cover "a display is alone on its line"
+  cover "a line feed follows a display"
     (List.exists
        (function
          | P.Closed stop -> stop < len && text.[stop] = '\n' | _ -> false)
+       marks);
+  cover "a CRLF follows a display"
+    (List.exists
+       (function
+         | P.Closed stop -> stop + 1 < len && text.[stop] = '\r' | _ -> false)
+       marks);
+  cover "blanks precede a display"
+    (List.exists
+       (function
+         | P.Opened { at; _ } -> at > 0 && text.[at - 1] = ' ' | _ -> false)
        marks);
   cover "a display holds a display"
     (List.exists
@@ -1592,6 +1621,39 @@ let streams =
   in
   List.iter (fun step -> feed (!fed + step)) steps;
   feed (String.length text)
+
+(* Cells that install a printer displaying a [w] as its [n] letters. *)
+let display_printer =
+  [
+    {|type w = W of int
+let pp ppf (W n) =
+  Format.pp_open_stag ppf (Format.String_tag "quill.display\ntext/plain\n\nw");
+  Format.pp_print_string ppf (String.make n 'w');
+  Format.pp_close_stag ppf ()|};
+    "#install_printer pp";
+  ]
+
+(* Wider than a toplevel's margin, so that an answer breaks before it. *)
+let wide = 100
+let ws n = shown "" "w" (String.make n 'w')
+
+(* Cells, with what they show once [display_printer] ran. *)
+let answers =
+  [
+    ("an answer on one line", "let v = W 3", [ P.Text "val v : w ="; ws 3 ]);
+    ( "an answer that breaks before its value",
+      Printf.sprintf "let v = W %d" wide,
+      [ P.Text "val v : w =\n"; ws wide ] );
+    ( "two answers",
+      "let a = W 1\nlet b = W 2",
+      [ P.Text "val a : w ="; ws 1; Text "val b : w ="; ws 2 ] );
+    ( "a display inside a line",
+      {|let () = Format.printf "a %a b@." pp (W 3)|},
+      [ P.Text "a"; ws 3; Text " b\n" ] );
+    ( "a display at the end of a cell",
+      {|let () = Format.printf "a %a" pp (W 3)|},
+      [ P.Text "a"; ws 3 ] );
+  ]
 
 (* More text than a cut keeps before it drops what it cut. *)
 let long_text = 70_000
@@ -1697,9 +1759,17 @@ let displays =
                       data = "0.5";
                       text = "loss";
                     };
-                  Text "\n";
                 ]
                 o.outputs));
+      cases "a toplevel's displays leave no blanks around them"
+        ~id:(fun (n, _, _) -> n)
+        answers
+        (fun (_, source, expected) ->
+          with_runner (fun r ->
+              List.iter
+                (fun cell -> equal (option string) None (run_cell r cell).error)
+                display_printer;
+              equal outputs_t expected (run_cell r source).outputs));
     ]
 
 (* Forget *)
@@ -3170,7 +3240,7 @@ let printed =
               equal outputs_t
                 (digested
                    [
-                     P.Text "val fig : Hugin.t = ";
+                     P.Text "val fig : Hugin.t =";
                      Display
                        {
                          mime = "image/svg+xml";
@@ -3178,7 +3248,6 @@ let printed =
                          data = displayed figure;
                          text = "Figure of line marks";
                        };
-                     Text "\n";
                    ])
                 (digested o.outputs)));
       test "a cell whose value is a table prints it" (fun () ->
