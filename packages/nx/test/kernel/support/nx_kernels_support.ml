@@ -561,10 +561,34 @@ external ordered_into :
   unit = "nx_kernels_support_ordered"
 [@@noalloc]
 
+let flat = Float.Array.map_from_array Fun.id
+
+(* Float arrays by physical identity. *)
+module Same = Hashtbl.Make (struct
+  type t = float array
+
+  let equal = ( == )
+  let hash = Hashtbl.hash
+end)
+
+(* [flat] of each array of [xs], each array that several hold flattened once: a
+   contraction's outputs share the factors of a row of a and of a column of b.
+   Flattened per output, 257 × 260 outputs of depth 1030 took 1.1 GB. *)
+let flat_shared xs =
+  let seen = Same.create 64 in
+  Array.map
+    (fun x ->
+      match Same.find_opt seen x with
+      | Some f -> f
+      | None ->
+          let f = flat x in
+          Same.add seen x f;
+          f)
+    xs
+
 let ordered ~chain ~f32 ~init a b =
   let flags = (if f32 then 1 else 0) lor if chain then 2 else 0 in
-  let flat = Float.Array.map_from_array Fun.id in
   let init = flat (Option.value init ~default:[||]) in
   let sums = Float.Array.make (Array.length a) 0. in
-  ordered_into (Array.map flat a) (Array.map flat b) init flags sums;
+  ordered_into (flat_shared a) (flat_shared b) init flags sums;
   Float.Array.map_to_array Fun.id sums
