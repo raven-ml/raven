@@ -7,7 +7,11 @@ the result, and assertions on the number of matches.
 The examples join reaction-time trials with a table of subjects. Subject
 `s3` has no entry, and `s4` has no trials:
 
-```ocaml
+```ocaml {.run}
+#require "talon"
+```
+
+```ocaml {.run}
 open Talon
 
 let trials =
@@ -26,6 +30,15 @@ let subjects =
          ("id", Column.v Type.string [| "s1"; "s2"; "s4" |]);
          ("age", Column.v Type.uint8 [| 24; 31; 27 |]);
        ])
+```
+
+```output
+val trials : Talon.Query.t =
+  query → subject string, trial int16, rt float64
+  table (3 columns, 5 rows)
+val subjects : Talon.Query.t =
+  query → id string, age uint8
+  table (2 columns, 3 rows)
 ```
 
 ## Conditions
@@ -60,7 +73,7 @@ A comparison matches as the expression comparing the two columns would, in
 the total order that sorting uses, and never at a null. Trial windows on the
 left, each with the events it holds:
 
-```ocaml
+```ocaml {.run}
 let windows =
   Query.of_table
     (Talon.v
@@ -78,7 +91,25 @@ let in_windows =
   Query.(windows |> join ~on:Join.(le "start" "t" && gt "stop" "t") events)
 ```
 
-```text
+```output
+val windows : Talon.Query.t =
+  query → window int16, start float64, stop float64
+  table (3 columns, 2 rows)
+val events : Talon.Query.t = query → t float64
+                             table (1 column, 4 rows)
+val in_windows : Talon.Query.t =
+  query → window int16, start float64, stop float64, t float64
+  join ~on:(le "start" "t" && gt "stop" "t")
+  ├ table (3 columns, 2 rows)
+  └ table (1 column, 4 rows)
+```
+
+```ocaml {.run}
+Error.get_ok (Query.run in_windows)
+```
+
+```output
+- : Talon.t =
 table 2 rows × 4 columns
  window  start    stop      t
  int16   float64  float64   float64
@@ -108,13 +139,42 @@ the trials around it.
 
 `~kind` says which rows the join keeps. It defaults to `Inner`.
 
-```ocaml
+```ocaml {.run}
 let on = Join.eq "subject" "id"
 let inner = Query.(trials |> join ~on subjects)
 let left = Query.(trials |> join ~kind:Left ~on subjects)
 let full = Query.(trials |> join ~kind:Full ~on subjects)
 let semi = Query.(trials |> join ~kind:Semi ~on subjects)
 let anti = Query.(trials |> join ~kind:Anti ~on subjects)
+```
+
+```output
+val on : Talon.Join.cond = <abstr>
+val inner : Talon.Query.t =
+  query → subject string, trial int16, rt float64, age uint8
+  join ~on:(eq "subject" "id")
+  ├ table (3 columns, 5 rows)
+  └ table (2 columns, 3 rows)
+val left : Talon.Query.t =
+  query → subject string, trial int16, rt float64, age uint8
+  join ~on:(eq "subject" "id") ~kind:Left
+  ├ table (3 columns, 5 rows)
+  └ table (2 columns, 3 rows)
+val full : Talon.Query.t =
+  query → subject string, trial int16, rt float64, age uint8
+  join ~on:(eq "subject" "id") ~kind:Full
+  ├ table (3 columns, 5 rows)
+  └ table (2 columns, 3 rows)
+val semi : Talon.Query.t =
+  query → subject string, trial int16, rt float64
+  join ~on:(eq "subject" "id") ~kind:Semi
+  ├ table (3 columns, 5 rows)
+  └ table (2 columns, 3 rows)
+val anti : Talon.Query.t =
+  query → subject string, trial int16, rt float64
+  join ~on:(eq "subject" "id") ~kind:Anti
+  ├ table (3 columns, 5 rows)
+  └ table (2 columns, 3 rows)
 ```
 
 `Inner` keeps the matched pairs. `Left` also keeps each left row without a
@@ -182,11 +242,24 @@ have: `Any`, the default, `At_most_one`, `One` or `At_least_one`. A row with
 another number fails the run and names the side, the key and the count. A
 lookup table that must hold every key once is `~each_left:One`:
 
-```ocaml
+```ocaml {.run}
 let checked = Query.(trials |> join ~on ~each_left:One subjects)
 ```
 
-```text
+```output
+val checked : Talon.Query.t =
+  query → subject string, trial int16, rt float64, age uint8
+  join ~on:(eq "subject" "id") ~each_left:One
+  ├ table (3 columns, 5 rows)
+  └ table (2 columns, 3 rows)
+```
+
+```ocaml {.run}
+let () =
+  Format.printf "%a@." Error.pp (Result.get_error (Query.run checked))
+```
+
+```output
 join ~on:(eq "subject" "id") ~each_left:One: row 3: the left row whose "subject" is "s3" matches 0 rows, not one.
 ```
 
@@ -209,3 +282,5 @@ join: 1 problem
 
 The example [04-joins](../examples/04-joins/README.md) runs every join on this
 page.
+
+<!-- quill 077a8e5414c80d6ae81402118eeff1a2 -->

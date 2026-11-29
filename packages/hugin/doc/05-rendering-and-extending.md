@@ -4,12 +4,39 @@
 computes, how to inspect and reuse its output, how a viewer's settings reach
 a figure, and how to write a mark of your own.
 
-```ocaml
+```ocaml {.run}
+#require "hugin"
+#require "hugin.vg.raster"
+#require "hugin.vg.svg"
+#require "nx"
+```
+
+```ocaml {.run}
 open Hugin
 
-let steps = Nx.linspace Nx.float64 0. 100. 101
-let loss = Nx.add_s (Nx.exp (Nx.mul_s steps (-0.05))) 0.1
+module Data = struct
+  let steps = Nx.linspace Nx.float64 0. 100. 101
+  let loss = Nx.add_s (Nx.exp (Nx.mul_s steps (-0.05))) 0.1
+end
+
+open Data
+
 let fig = line ~x:(num steps) ~y:(num loss) ()
+```
+
+```output
+module Data :
+  sig
+    val steps : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
+    val loss : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
+  end
+val fig : Hugin.t = 
+```
+
+![Figure of line marks](05-rendering-and-extending.figures/c64af8f5db82f533009fdb3be77093c4.svg)
+
+```output
+
 ```
 
 ## Three stages
@@ -31,22 +58,37 @@ figure ── resolve ──▶ Resolved.t ── layout ──▶ Layout.t ─�
 `save` runs the three and writes a file. Each stage is a
 pure function of its arguments, so its output can be inspected:
 
-```ocaml
+```ocaml {.run}
 let resolved = resolve fig
 let y = Resolved.scale resolved (Scale.linear ~name:"y" ())
 ```
 
-```ocaml
-# Scale.domain y;;
-- : float Scale.domain = Scale.Floats (0.1, 1.1)
+```output
+val resolved : Hugin.Resolved.t = <abstr>
+val y : float Hugin.Scale.t = <abstr>
 ```
 
-```ocaml
+```ocaml {.run}
+Scale.domain y
+```
+
+```output
+- : float Hugin.Scale.domain = Scale.Floats (0.1, 1.1)
+```
+
+```ocaml {.run}
 let laid = layout (Size.figure 360. 240.) resolved
 ```
 
-```ocaml
-# Layout.size laid;;
+```output
+val laid : Hugin.Layout.t = <abstr>
+```
+
+```ocaml {.run}
+Layout.size laid
+```
+
+```output
 - : float * float = (360., 240.)
 ```
 
@@ -54,12 +96,19 @@ Each stage takes its previous output as `~prev` and returns it unchanged when
 its inputs are equal, so a program that redraws a figure on every event pays
 only for what changed:
 
-```ocaml
+```ocaml {.run}
 let again = resolve ~prev:resolved fig
 ```
 
-```ocaml
-# again == resolved;;
+```output
+val again : Hugin.Resolved.t = <abstr>
+```
+
+```ocaml {.run}
+again == resolved
+```
+
+```output
 - : bool = true
 ```
 
@@ -69,15 +118,18 @@ let again = resolve ~prev:resolved fig
 `hugin.vg.raster`, `hugin.vg.svg` and `hugin.vg.pdf` turn it into pixels or
 documents, here an RGBA tensor and an SVG string:
 
-```ocaml
-let drawing = draw ~density:2. laid
-let pixels = Hugin_vg_raster.render ~density:2. (Drawing.renderable drawing)
-let svg = Hugin_vg_svg.render (Drawing.renderable drawing)
+```ocaml {.run}
+let () =
+  let drawing = draw ~density:2. laid in
+  let pixels = Hugin_vg_raster.render ~density:2. (Drawing.renderable drawing) in
+  let svg = Hugin_vg_svg.render (Drawing.renderable drawing) in
+  Format.printf "pixels %a@.%s@." Nx.pp_shape (Nx.shape pixels)
+    (String.sub svg 0 (String.index svg '\n'))
 ```
 
-```ocaml
-# Nx.shape pixels;;
-- : int array = [|480; 720; 4|]
+```output
+pixels [480; 720; 4]
+<?xml version="1.0" encoding="UTF-8"?>
 ```
 
 `Drawing.warnings` lists the warnings of all three stages.
@@ -88,24 +140,39 @@ A *view* holds values that a viewer sets on a figure, such as a slider's
 position or a zoom. A key names a value, and `bind` builds the part of a
 figure that reads it:
 
-```ocaml
+```ocaml {.run}
 let smoothing = View.number "smoothing" ~init:0.5
 
-let noisy =
-  Nx.mul loss (Nx.exp (Nx.mul_s (Nx.Rng.normal ~key:(Nx.Rng.key 0) Nx.float64 [| 101 |]) 0.2))
-
 let live =
+  let noisy =
+    Nx.mul loss (Nx.exp (Nx.mul_s (Nx.Rng.normal ~key:(Nx.Rng.key 0) Nx.float64 [| 101 |]) 0.2))
+  in
   bind smoothing (fun alpha -> line ~y:(num (Nx.ewma ~alpha noisy)) ())
 
 let () = save ~view:View.(set smoothing 0.1 empty) "smoothed.png" live
 ```
 
+```output
+val smoothing : float Hugin.View.key = <abstr>
+val live : Hugin.t = 
+```
+
+![Figure of line marks](05-rendering-and-extending.figures/11b7055d7f04c7d5f479538251032e17.svg)
+
+```output
+
+```
+
 Every continuous scale has a zoom key without declaring one. Its value sets
 the scale's domain in place of the fitted one:
 
-```ocaml
+```ocaml {.run}
 let x_zoom = View.zoom (Scale.linear ~name:"x" ())
 let () = save ~view:View.(set x_zoom (Some (0., 20.)) empty) "zoomed.png" fig
+```
+
+```output
+val x_zoom : (float * float) option Hugin.View.key = <abstr>
 ```
 
 Views live outside figures and keys are identified by their names, so a
@@ -119,7 +186,7 @@ rows as a picture. `Mark.v` makes one, and the built-in marks are made the
 same way. This mark draws a needle at each point, in the direction of an
 angle that reads no scale:
 
-```ocaml
+```ocaml {.run}
 let angle = Role.value ~name:"angle"
 
 let needles ~x ~y ~angle:a () =
@@ -137,11 +204,26 @@ let needles ~x ~y ~angle:a () =
       in
       Picture.group (List.init (Mark.length rows) needle))
 
-let () =
+let needles_figure =
   let gx = Nx.reshape [| 1; 12 |] (Nx.linspace Nx.float64 0. 1. 12) in
   let gy = Nx.reshape [| 8; 1 |] (Nx.linspace Nx.float64 0. 1. 8) in
   let theta = Nx.mul_s (Nx.add gx gy) 3. in
-  needles ~x:(num gx) ~y:(num gy) ~angle:(num theta) () |> save "needles.png"
+  needles ~x:(num gx) ~y:(num gy) ~angle:(num theta) ()
+```
+
+```output
+val angle : (float, float) Hugin.Role.t = <abstr>
+val needles :
+  x:('a, float) Hugin.channel ->
+  y:('b, float) Hugin.channel ->
+  angle:(float, float) Hugin.channel -> unit -> Hugin.t = <fun>
+val needles_figure : Hugin.t = 
+```
+
+![Figure of needles marks](05-rendering-and-extending.figures/7549f3ab34a6feb75ed19b23ded43d9a.svg)
+
+```output
+
 ```
 
 `Mark.points` gives each row's point on the page, in points, with the y
@@ -149,3 +231,11 @@ axis pointing down, which is why the needle's tip subtracts the sine. A
 dropped row, or one outside the domain, is at NaN, and a path through NaN
 leaves a gap, so the mark needs no check of its own. The needles are a figure
 like any other: they layer, facet and fit their x and y scales.
+
+
+```ocaml {.run}
+(* The page's files are no longer needed. *)
+let () = List.iter Sys.remove [ "smoothed.png"; "zoomed.png" ]
+```
+
+<!-- quill d3c4e117f1b77aef9a29d12a7b431356 -->

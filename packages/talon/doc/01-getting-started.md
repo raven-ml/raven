@@ -5,14 +5,12 @@ when a query is wrong.
 
 ## Installation
 
-<!-- $MDX skip -->
 ```bash
 opam install talon
 ```
 
 Add the libraries you use to your `dune` file:
 
-<!-- $MDX skip -->
 ```dune
 (executable
  (name main)
@@ -25,7 +23,14 @@ A table is a list of named columns of equal length. `Column.v` makes a column
 of a type from an OCaml array, and `Column.of_options` does the same with a
 null for each `None`:
 
-```ocaml
+```ocaml {.run}
+#require "talon"
+#require "talon.csv"
+#require "talon.parquet"
+#require "nx"
+```
+
+```ocaml {.run}
 open Talon
 
 let day d = Option.get (Time.Date.of_civil (2024, 3, d))
@@ -44,7 +49,17 @@ let readings =
 let () = Format.printf "%a@." Talon.pp readings
 ```
 
-```text
+```output
+val day : int -> Talon.Time.date = <fun>
+val readings : Talon.t =
+  table 5 rows × 4 columns
+   station  day         temp      rain
+   string   date        float32   bool
+   oslo     2024-03-01  -3.50000  false
+   oslo     2024-03-02  -1.25000  true
+   lima     2024-03-01  22.00000  false
+   lima     2024-03-02         ∅  false
+   pune     2024-03-01  31.50000  true
 table 5 rows × 4 columns
  station  day         temp      rain
  string   date        float32   bool
@@ -73,9 +88,15 @@ read as. Several types share a kind: `int8` to `uint64` all read as `int`, and
 Code names kinds, never storage widths. `Column.options Kind.float` reads any
 float column:
 
-```ocaml
+```ocaml {.run}
 let temp = Talon.column readings "temp"
 let temps : float option array = Column.options Kind.float temp
+```
+
+```output
+val temp : Talon.Column.t = <abstr>
+val temps : float option array =
+  [|Some (-3.5); Some (-1.25); Some 22.; None; Some 31.5|]
 ```
 
 `Column.values` is the same for a column without nulls, and raises on a null.
@@ -86,7 +107,7 @@ A query describes a table to compute. It starts from a table or a file and
 goes through verbs, written inside `Query.( … )`, with expressions written
 inside `Expr.( … )`:
 
-```ocaml
+```ocaml {.run}
 let temp = Col.float "temp"
 
 let warm =
@@ -96,6 +117,15 @@ let warm =
     |> derive Expr.[ "temp_f" := (temp *. float 1.8) +. float 32. ])
 ```
 
+```output
+val temp : (float, Talon.Expr.row) Talon.Expr.t = <abstr>
+val warm : Talon.Query.t =
+  query → station string, day date, temp float32, rain bool, temp_f float32
+  derive ["temp_f" := temp *. 1.8 +. 32.]
+  └ filter (temp > 0.)
+    └ table (4 columns, 5 rows)
+```
+
 `Col.float "temp"` is a **handle**: it names a column and reads it as
 `float`. It is bound to no table, so a module of handles serves as a schema.
 `:=` names an output column.
@@ -103,11 +133,11 @@ let warm =
 Building `warm` read nothing. Printing it shows the plan and its schema,
 which the verbs inferred:
 
-```ocaml
+```ocaml {.run}
 let () = Format.printf "%a@." Query.pp warm
 ```
 
-```text
+```output
 query → station string, day date, temp float32, rain bool, temp_f float32
 derive ["temp_f" := temp *. 1.8 +. 32.]
 └ filter (temp > 0.)
@@ -116,16 +146,17 @@ derive ["temp_f" := temp *. 1.8 +. 32.]
 
 `Query.run` computes the rows:
 
-```ocaml
+```ocaml {.run}
 let warm_table = Error.get_ok (Query.run warm)
 ```
 
-```text
-table 2 rows × 5 columns
- station  day         temp     rain   temp_f
- string   date        float32  bool   float32
- lima     2024-03-01  22.0000  false  71.6000
- pune     2024-03-01  31.5000  true   88.7000
+```output
+val warm_table : Talon.t =
+  table 2 rows × 5 columns
+   station  day         temp     rain   temp_f
+   string   date        float32  bool   float32
+   lima     2024-03-01  22.0000  false  71.6000
+   pune     2024-03-01  31.5000  true   88.7000
 ```
 
 The filter dropped `lima`'s second day: its temperature is null, so
@@ -138,11 +169,14 @@ column they meet, so `temp_f` is `float32`.
 `Query.values` evaluates an expression on each row and decodes it to OCaml.
 `const f $ x $ y` applies an OCaml function to the values of a row:
 
-```ocaml
-# Query.values
-    Expr.(const (Printf.sprintf "%s %.1f") $ Col.string "station" $ temp)
-    warm;;
-- : (string array, Error.t) result = Ok [|"lima 22.0"; "pune 31.5"|]
+```ocaml {.run}
+Query.values
+  Expr.(const (Printf.sprintf "%s %.1f") $ Col.string "station" $ temp)
+  warm
+```
+
+```output
+- : (string array, Talon.Error.t) result = Ok [|"lima 22.0"; "pune 31.5"|]
 ```
 
 For numerical work, `Talon.to_tensor` copies numeric columns into an nx
@@ -151,9 +185,17 @@ buffer without a copy. A `bool` column keeps its values as `Nx.bit`, eight
 to a byte; `Nx.cast Nx.bool` gives one byte per value, which `Nx.where` takes
 as a condition:
 
-```ocaml
+```ocaml {.run}
 let m = Talon.to_tensor Nx.float32 [ "temp"; "temp_f" ] warm_table
 let rain = Column.to_tensor Nx.bit (Talon.column warm_table "rain")
+```
+
+```output
+val m : (float, Nx.Dtype.float32_elt, Nx.host) Nx.t =
+  float32 [2; 2]
+  [[22, 71.6],
+   [31.5, 88.7]]
+val rain : (bool, Nx.Dtype.bit_elt, Nx.host) Nx.t = bit [2] [false, true]
 ```
 
 ## Reading files
@@ -163,7 +205,7 @@ columns are known and whose rows a query reads when it runs. A CSV file's
 types are sniffed from its first rows, and a Parquet file's come from its
 footer:
 
-```ocaml
+```ocaml {.run}
 let ( let* ) = Result.bind
 let delay = Col.int "dep_delay"
 
@@ -178,6 +220,13 @@ let late_by_carrier () =
            Expr.[ "mean_delay" := mean delay; "flights" := rows ]
       |> join ~on:(Join.keys [ "carrier" ]) ~each_left:One (of_source carriers)
       |> sort [ Order.desc "mean_delay" ])
+```
+
+```output
+val ( let* ) : ('a, 'b) result -> ('a -> ('c, 'b) result) -> ('c, 'b) result =
+  <fun>
+val delay : (int, Talon.Expr.row) Talon.Expr.t = <abstr>
+val late_by_carrier : unit -> (Talon.Query.t, Talon.Error.t) result = <fun>
 ```
 
 - `~nulls:[ "NA" ]` reads the text `NA` as null.
@@ -243,3 +292,5 @@ first failure.
 The examples [01-tables](../examples/01-tables/README.md),
 [02-flights](../examples/02-flights/README.md) and
 [06-mistakes](../examples/06-mistakes/README.md) run this page's code.
+
+<!-- quill 07404fe147230653b5b76d92be07a60e -->

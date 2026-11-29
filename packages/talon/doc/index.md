@@ -10,7 +10,13 @@ becomes an nx tensor without a copy.
 Read flights from a CSV file and carriers from a Parquet file, average the
 late departures per carrier, and name each carrier:
 
-```ocaml
+```ocaml {.run}
+#require "talon"
+#require "talon.csv"
+#require "talon.parquet"
+```
+
+```ocaml {.run}
 open Talon
 
 let ( let* ) = Result.bind
@@ -28,6 +34,13 @@ let late_by_carrier () =
          (of_source carriers)
     |> sort [ Order.desc "mean_delay" ]
     |> run)
+```
+
+```output
+val ( let* ) : ('a, 'b) result -> ('a -> ('c, 'b) result) -> ('c, 'b) result =
+  <fun>
+val delay : (int, Talon.Expr.row) Talon.Expr.t = <abstr>
+val late_by_carrier : unit -> (Talon.t, Talon.Error.t) result = <fun>
 ```
 
 ```text
@@ -92,3 +105,5 @@ Worked problems from four domains:
   from an as-of join, with no leakage
 - [Catalogue Cut and Cross-Match](09-catalogue-cross-match.md): quality cuts
   and a sky match on the sphere
+
+<!-- quill c390611eadc68094c53a4247e0aafce8 -->

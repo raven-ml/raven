@@ -22,7 +22,7 @@ depends: [
   "rune" {= version & with-test}
   "vega" {= version & with-test}
   "windtrap" {with-test & >= "0.3.1"}
-  "mdx" {with-test}
+  "quill" {with-test & = version}
   "thumper" {with-test & >= "0.1.0"}
   "brot" {= version & with-dev-setup}
   "odoc" {with-doc}

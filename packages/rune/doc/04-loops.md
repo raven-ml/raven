@@ -12,7 +12,12 @@ state the rules.
 
 This scan computes the running product of its rows:
 
-```ocaml
+```ocaml {.run}
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 let xs = Nx.create Nx.float64 [| 4 |] [| 1.; 2.; 3.; 4. |]
 
 let running_product xs =
@@ -26,8 +31,25 @@ let total, prefixes = running_product xs
 let g = Rune.grad' (fun xs -> fst (running_product xs)) xs
 ```
 
-```ocaml
-# let () = Nx.print total; Nx.print prefixes; Nx.print g;;
+```output
+val xs : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4] [1, 2, 3, 4]
+val running_product :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val total : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [] 24
+val prefixes : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4] [1, 2, 6, 24]
+val g : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4] [24, 12, 8, 6]
+```
+
+```ocaml {.run}
+let () = Nx.print total; Nx.print prefixes; Nx.print g
+```
+
+```output
 float64 [] 24
 float64 [4] [1, 2, 6, 24]
 float64 [4] [24, 12, 8, 6]
@@ -44,7 +66,7 @@ then ran the step's transpose from the last step to the first.
 `iterate'` applies Newton's step for `√a` until the residual is below a
 tolerance, at most `max` times:
 
-```ocaml
+```ocaml {.run}
 let newton a =
   Rune.iterate' ~max:50
     ~until:(fun x -> Nx.all (Nx.less_s (Nx.abs Nx.Infix.((x * x) - a)) 1e-12))
@@ -54,8 +76,16 @@ let newton a =
 let roots = newton (Nx.create Nx.float64 [| 2 |] [| 4.; 9. |])
 ```
 
-```ocaml
-# let () = Nx.print roots;;
+```output
+val newton : (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t = <fun>
+val roots : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [2] [2, 3]
+```
+
+```ocaml {.run}
+let () = Nx.print roots
+```
+
+```output
 float64 [2] [2, 3]
 ```
 
@@ -63,13 +93,21 @@ Newton's method converges to `√4 = 2` and `√9 = 3`. Under a map each lane
 stops on its own test, and a lane that stopped keeps its carry while the
 others run:
 
-```ocaml
+```ocaml {.run}
 let lanes_apart =
   Rune.vmap' newton (Nx.create Nx.float64 [| 3 |] [| 1.; 16.; 1e6 |])
 ```
 
-```ocaml
-# let () = Nx.print lanes_apart;;
+```output
+val lanes_apart : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3] [1, 4, 1000]
+```
+
+```ocaml {.run}
+let () = Nx.print lanes_apart
+```
+
+```output
 float64 [3] [1, 4, 1000]
 ```
 
@@ -78,7 +116,7 @@ With too small a `max` the call raises, naming the first lane still
 running. `1` passes at once, and `16` still fails the test after three
 steps, so lane 1 is the first:
 
-```ocaml
+```ocaml {.run}
 let too_few () =
   Rune.vmap'
     (fun a ->
@@ -90,11 +128,18 @@ let too_few () =
     (Nx.create Nx.float64 [| 3 |] [| 1.; 16.; 1e6 |])
 ```
 
-```ocaml
-# let () =
-    match too_few () with
-    | _ -> print_endline "no error"
-    | exception Invalid_argument msg -> print_endline msg;;
+```output
+val too_few : unit -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+```
+
+```ocaml {.run}
+let () =
+  match too_few () with
+  | _ -> print_endline "no error"
+  | exception Invalid_argument msg -> print_endline msg
+```
+
+```output
 Rune.iterate': until is still false after max = 3 steps, in lane 1
 ```
 
@@ -105,7 +150,7 @@ Differentiating the Newton loop would differentiate every step it took. A
 residual, and takes the derivative from the residual: here
 `x² − a = 0` gives `dx/da = 1 / (2x)`. The solve is the same loop:
 
-```ocaml
+```ocaml {.run}
 let sqrt_root a =
   let residual x = Nx.Infix.((x * x) - a) in
   Rune.root Nx.Ptree.tensor ~residual (fun () -> newton a)
@@ -117,10 +162,21 @@ let checked =
   Rune.check_grads Nx.Ptree.tensor (fun a -> Nx.sum (sqrt_root a)) a
 ```
 
-```ocaml
-# let () =
-    Nx.print da;
-    print_endline (match checked with Ok () -> "ok" | Error msg -> msg);;
+```output
+val sqrt_root : (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t = <fun>
+val a : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [2] [4, 9]
+val da : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2] [0.25, 0.16666667]
+val checked : (unit, string) result = Ok ()
+```
+
+```ocaml {.run}
+let () =
+  Nx.print da;
+  print_endline (match checked with Ok () -> "ok" | Error msg -> msg)
+```
+
+```output
 float64 [2] [0.25, 0.16666667]
 ok
 ```
@@ -136,7 +192,7 @@ function's arguments and captures instead and computes its intermediates again
 in the backward pass, so it computes more and keeps less. Every transformation
 sees `remat s f` as it sees `f`, so the gradient is unchanged:
 
-```ocaml
+```ocaml {.run}
 let layer =
   Rune.remat
     Nx.Ptree.(tensor @-> returns tensor)
@@ -162,10 +218,28 @@ let gap =
   Nx.item [] (Nx.max (Nx.abs Nx.Infix.(Rune.grad' deep xs - Rune.grad' plain xs)))
 ```
 
-```ocaml
-# let () = Printf.printf "agree within 1e-12: %b\n" (gap < 1e-12);;
+```output
+val layer :
+  ('_weak1, '_weak2, '_weak3) Nx.t -> ('_weak1, '_weak2, '_weak3) Nx.t =
+  <fun>
+val deep :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val plain :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val gap : float = 0.
+```
+
+```ocaml {.run}
+let () = Printf.printf "agree within 1e-12: %b\n" (gap < 1e-12)
+```
+
+```output
 agree within 1e-12: true
 ```
 
 The derivatives of `remat s f` are `f`'s, so the two gradients agree to
 rounding.
+
+<!-- quill bbd524b6ae2dd2b07543bfe27c579af5 -->

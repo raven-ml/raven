@@ -12,7 +12,17 @@ source for the columns it needs, offers it the filters it may apply, and
 reads its rows batch by batch. Each place in a plan that reads a source is a
 read of its own, and a read of a file opens it again.
 
-```ocaml
+```ocaml {.run}
+#require "talon"
+#require "talon.csv"
+#require "talon.json"
+#require "talon.parquet"
+#require "talon.arrow"
+#require "bytesrw"
+#require "rig.disk"
+```
+
+```ocaml {.run}
 open Talon
 
 let ( let* ) = Result.bind
@@ -23,6 +33,13 @@ let late flights =
 let late_flights () =
   let* flights = Talon_csv.file ~nulls:[ "NA" ] "flights.csv" in
   Query.run (late flights)
+```
+
+```output
+val ( let* ) : ('a, 'b) result -> ('a -> ('c, 'b) result) -> ('c, 'b) result =
+  <fun>
+val late : Talon.Source.t -> Talon.Query.t = <fun>
+val late_flights : unit -> (Talon.t, Talon.Error.t) result = <fun>
 ```
 
 ## CSV
@@ -48,7 +65,7 @@ breaks and doubled quotes.
 
 To see or change a format, sniff it from a reader:
 
-```ocaml
+```ocaml {.run}
 let csv =
   String.concat "\n"
     [
@@ -63,7 +80,11 @@ let format = Error.get_ok (Talon_csv.sniff ~nulls:[ "NA" ] (reader ()))
 let () = Format.printf "%a@." Talon_csv.pp_format format
 ```
 
-```text
+```output
+val csv : string =
+  "station,day,temp,note\noslo,2024-03-01,-3.5,\noslo,2024-03-02,NA,\"sensor \"\"B\"\" offline\"\nlima,2024-03-01,22,\"humid, calm\""
+val reader : unit -> Bytesrw.Bytes.Reader.t = <fun>
+val format : Talon_csv.format = <abstr>
 csv (4 columns, separator ',', quote '"', header, nulls ["NA"]), types sniffed from 3 rows
   station string
   day date
@@ -75,18 +96,20 @@ csv (4 columns, separator ',', quote '"', header, nulls ["NA"]), types sniffed f
 `Talon_csv.format` states a whole format. `Talon_csv.decode` reads a reader
 into a table, and `Talon_csv.file ~format` reads a file as the format says:
 
-```ocaml
+```ocaml {.run}
 let format = Talon_csv.with_type "temp" (Type.Any Type.float32) format
 let readings = Error.get_ok (Talon_csv.decode format (reader ()))
 ```
 
-```text
-table 3 rows × 4 columns
- station  day         temp      note
- string   date        float32   string
- oslo     2024-03-01  -3.50000  ∅
- oslo     2024-03-02         ∅  sensor "B" offline
- lima     2024-03-01  22.00000  humid, calm
+```output
+val format : Talon_csv.format = <abstr>
+val readings : Talon.t =
+  table 3 rows × 4 columns
+   station  day         temp      note
+   string   date        float32   string
+   oslo     2024-03-01  -3.50000  ∅
+   oslo     2024-03-02         ∅  sensor "B" offline
+   lima     2024-03-01  22.00000  humid, calm
 ```
 
 A field that does not read as its column's type fails the read. The error
@@ -101,7 +124,7 @@ line 3, column 6: "warm": column "temp": cannot read as float64: not a number. D
 `decode` reads back. A field is quoted when it holds the separator, the
 quote or a line break, or when it is empty text:
 
-```ocaml
+```ocaml {.run}
 let buf = Buffer.create 256
 
 let () =
@@ -110,7 +133,15 @@ let () =
        (Bytesrw.Bytes.Writer.of_buffer buf))
 ```
 
-```text
+```output
+val buf : Buffer.t = <abstr>
+```
+
+```ocaml {.run}
+let () = print_string (Buffer.contents buf)
+```
+
+```output
 station,day,temp,note
 oslo,2024-03-01,-3.5,
 oslo,2024-03-02,,"sensor ""B"" offline"
@@ -127,7 +158,7 @@ framing from the first value and each column's type from the file's first
 `int64` when every value is an integer `int64` holds and as `float64` otherwise,
 and a column of mixed values as `string`, holding each value's JSON text:
 
-```ocaml
+```ocaml {.run}
 let events =
   {|{"id":1,"user":{"name":"ana"},"tags":["a","b"],"score":1.5}
 {"id":2,"user":null,"tags":[],"score":null}
@@ -138,7 +169,11 @@ let format = Error.get_ok (Talon_json.sniff (reader ()))
 let () = Format.printf "%a@." Talon_json.pp_format format
 ```
 
-```text
+```output
+val events : string =
+  "{\"id\":1,\"user\":{\"name\":\"ana\"},\"tags\":[\"a\",\"b\"],\"score\":1.5}\n{\"id\":2,\"user\":null,\"tags\":[],\"score\":null}\n"
+val reader : unit -> Bytesrw.Bytes.Reader.t = <fun>
+val format : Talon_json.format = <abstr>
 json (4 columns, lines), types sniffed from 2 rows
   id int64
   user record[name string]
@@ -152,12 +187,18 @@ or a datetime, which sniffing never infers, and `Talon_json.source` streams the
 rows in batches, so a large top-level array yields rows before its closing
 bracket is read:
 
-```ocaml
+```ocaml {.run}
 let table = Error.get_ok (Talon_json.decode format (reader ()))
 let () = Format.printf "%d rows@." (Talon.rows table)
 ```
 
-```text
+```output
+val table : Talon.t =
+  table 2 rows × 4 columns
+   id     user                 tags          score
+   int64  record[name string]  list[string]  float64
+       1  <record>             ["a"; "b"]    1.50000
+       2  ∅                    []                  ∅
 2 rows
 ```
 
@@ -182,7 +223,7 @@ strings as `string`, and other byte arrays as `binary`.
 `Talon_parquet.sniff` reads the format from a file's bytes, which
 `Rig_disk.of_file` opens and `Rig_disk.buffer` gives:
 
-```ocaml
+```ocaml {.run}
 let carriers () =
   let path = "carriers.parquet" in
   let* file = Rig_disk.of_file path |> Result.map_error (Error.v ~file:path) in
@@ -190,6 +231,10 @@ let carriers () =
   let* format = Talon_parquet.sniff bytes in
   Format.printf "%a@." Talon_parquet.pp_format format;
   Ok (Talon_parquet.source format bytes)
+```
+
+```output
+val carriers : unit -> (Talon.Source.t, Talon.Error.t) result = <fun>
 ```
 
 ```text
@@ -221,11 +266,15 @@ parquet (2 columns) ~filters:[carrier >= "F"]
 `Talon_parquet.format` states the format from the query's schema, with the
 codec and the row-group size talon uses, and defaults for both:
 
-```ocaml
+```ocaml {.run}
 let write_snapshot q =
   Out_channel.with_open_bin "snapshot.parquet" @@ fun oc ->
   let w = Bytesrw.Bytes.Writer.of_out_channel oc in
   Talon_parquet.encode (Talon_parquet.format (Query.schema q)) q w
+```
+
+```output
+val write_snapshot : Talon.Query.t -> (unit, Talon.Error.t) result = <fun>
 ```
 
 Every column is written optional, so a column with nulls and one without have
@@ -242,13 +291,16 @@ A dataset is often a directory of Parquet files, such as
 fold of one query per file. This section builds one, step by step, over a small
 dataset:
 
-```ocaml
+```ocaml {.run}
 let ( // ) a b = a ^ "/" ^ b
 
-let dataset = Filename.temp_dir "talon-guide" ""
+let dataset = "dataset"
+
+let mkdir dir = if not (Sys.file_exists dir) then Sys.mkdir dir 0o755
 
 let write_part path rows =
-  Sys.mkdir (Filename.dirname path) 0o755;
+  mkdir dataset;
+  mkdir (Filename.dirname path);
   Out_channel.with_open_bin path @@ fun oc ->
   let w = Bytesrw.Bytes.Writer.of_out_channel oc in
   let t =
@@ -265,6 +317,13 @@ let () =
   write_part (dataset // "year=2026" // "part-0.parquet") [ 6; 7; 8 ]
 ```
 
+```output
+val ( // ) : string -> string -> string = <fun>
+val dataset : string = "dataset"
+val mkdir : string -> unit = <fun>
+val write_part : string -> int list -> unit = <fun>
+```
+
 ### Listing
 
 Talon has no directory walk of its own: the listing is a few lines that
@@ -272,7 +331,7 @@ depend on the dataset, such as which files count. Sort the listing by a key
 built with `/`, so `year=1` sorts before `year=10` on every platform, and skip
 the entries a writer leaves behind:
 
-```ocaml
+```ocaml {.run}
 (* A name starting with [.] or [_] is a writer's bookkeeping, such as
    [_SUCCESS]. A directory [_key=value] holds a partition, not bookkeeping. *)
 let hidden ~directory name =
@@ -293,8 +352,17 @@ let paths root =
   List.map (( // ) root) (List.sort String.compare (walk root ""))
 ```
 
-```ocaml
-# paths dataset |> List.map (fun p -> String.sub p (String.length dataset) (String.length p - String.length dataset));;
+```output
+val hidden : directory:bool -> string -> bool = <fun>
+val walk : string -> string -> string list = <fun>
+val paths : string -> string list = <fun>
+```
+
+```ocaml {.run}
+paths dataset |> List.map (fun p -> String.sub p (String.length dataset) (String.length p - String.length dataset))
+```
+
+```output
 - : string list =
 ["/year=2024/part-0.parquet"; "/year=2025/part-0.parquet";
  "/year=2026/part-0.parquet"]
@@ -310,7 +378,7 @@ per path. Its values are text, percent-decoded, with
 `__HIVE_DEFAULT_PARTITION__` as null. Types are the caller's, through
 `Str.parse`, so a new directory cannot change a column's type:
 
-```ocaml
+```ocaml {.run}
 let manifest =
   let* t = Source.hive (paths dataset) in
   Query.of_table t
@@ -321,18 +389,45 @@ let manifest =
 let manifest = Error.get_ok manifest
 ```
 
+```output
+val manifest : (Talon.t, Talon.Error.t) result =
+  Ok
+   table 3 rows × 2 columns
+    path                              year
+    string                            int64
+    dataset/year=2024/part-0.parquet   2024
+    dataset/year=2025/part-0.parquet   2025
+    dataset/year=2026/part-0.parquet   2026
+val manifest : Talon.t =
+  table 3 rows × 2 columns
+   path                              year
+   string                            int64
+   dataset/year=2024/part-0.parquet   2024
+   dataset/year=2025/part-0.parquet   2025
+   dataset/year=2026/part-0.parquet   2026
+```
+
 ### Filter the manifest first
 
 `Talon_parquet.file` reads a file's footer when the source is built, and a
 source holds its file's mapping for as long as it lives. Filter the manifest
 before building the sources, so only the files a query can read cost one:
 
-```ocaml
+```ocaml {.run}
 let recent =
   Query.of_table manifest
   |> Query.filter Expr.(Col.int "year" >= int 2025)
   |> Query.run
   |> Error.get_ok
+```
+
+```output
+val recent : Talon.t =
+  table 2 rows × 2 columns
+   path                              year
+   string                            int64
+   dataset/year=2025/part-0.parquet   2025
+   dataset/year=2026/part-0.parquet   2026
 ```
 
 ### One query over the files
@@ -344,7 +439,7 @@ literals, and `Kit.union_all` appends the branches, casting each column to
 and a filter mixing partition and file columns reaches each file with the
 partition part folded away:
 
-```ocaml
+```ocaml {.run}
 let branch path year =
   let value =
     match year with Some y -> Expr.int y | None -> Expr.null
@@ -361,18 +456,32 @@ let everything =
        paths years))
 ```
 
-```ocaml
-# everything
-  |> Query.filter Expr.(Col.int "year" = int 2025 || Col.int "x" > int 7)
-  |> Query.run
-  |> Error.get_ok
-  |> Talon.rows;;
+```output
+val branch : string -> int option -> Talon.Query.t = <fun>
+val everything : Talon.Query.t =
+  query → x int64, year int64
+  append
+  ├ derive ["year" := store int64 2025]
+  │ └ parquet "dataset/year=2025/part-0.parquet" (1 column, 2 rows)
+  └ derive ["year" := store int64 2026]
+    └ parquet "dataset/year=2026/part-0.parquet" (1 column, 3 rows)
+```
+
+```ocaml {.run}
+everything
+|> Query.filter Expr.(Col.int "year" = int 2025 || Col.int "x" > int 7)
+|> Query.run
+|> Error.get_ok
+|> Talon.rows
+```
+
+```output
 - : int = 3
 ```
 
 The sample data is on disk until it is removed:
 
-```ocaml
+```ocaml {.run}
 let () =
   let rec remove path =
     if Sys.is_directory path then begin
@@ -390,10 +499,14 @@ let () =
 buffers are shared with the file where they can be, and the batches of the file
 become the batches of the source:
 
-```ocaml
+```ocaml {.run}
 let events_arrow () =
   let* events = Talon_arrow.file "events.arrow" in
   Query.run (Query.of_source events)
+```
+
+```output
+val events_arrow : unit -> (Talon.t, Talon.Error.t) result = <fun>
 ```
 
 Each Arrow type reads as the talon type that holds its values: dictionary
@@ -411,11 +524,15 @@ can be null.
 format from the query's schema, with the framing (a file by default, or a
 stream), the buffer compression and the number of rows of each record batch:
 
-```ocaml
+```ocaml {.run}
 let write_events q =
   Out_channel.with_open_bin "events.arrow" @@ fun oc ->
   let w = Bytesrw.Bytes.Writer.of_out_channel oc in
   Talon_arrow.encode (Talon_arrow.format (Query.schema q)) q w
+```
+
+```output
+val write_events : Talon.Query.t -> (unit, Talon.Error.t) result = <fun>
 ```
 
 A file's bytes depend only on its rows and its format. Custom metadata of the
@@ -437,7 +554,7 @@ not ship, a database cursor, a simulation. It takes a name, a schema, and a
 function from a request to the source's parts, each of which opens a reader
 of batches. This source counts from `0` in parts of 1,000 rows:
 
-```ocaml
+```ocaml {.run}
 let counter n =
   let schema = Schema.v [ ("i", Type.Any Type.int64) ] in
   let batch (req : Source.request) lo hi =
@@ -466,6 +583,14 @@ let total =
   Query.(of_source (counter 2500) |> aggregate ~by:[] Expr.[ "sum" := sum (Col.int "i") ])
 ```
 
+```output
+val counter : int -> Talon.Source.t = <fun>
+val total : Talon.Query.t =
+  query → sum int64
+  aggregate ~by:[] ["sum" := sum i]
+  └ counter (1 column, 2500 rows)
+```
+
 - A batch has the request's columns, in schema order. A query that only
   counts rows asks for none.
 - `~sorted` claims an order, which talon checks as rows arrive.
@@ -480,3 +605,5 @@ The example [05-formats](../examples/05-formats/README.md) reads and writes
 this page's CSV and reads a Parquet file, and
 [10-custom-source](../examples/10-custom-source/README.md) writes a source that
 applies filters itself.
+
+<!-- quill 7c78c826403a624c30c3218f1b7c7a7d -->

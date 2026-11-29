@@ -60,7 +60,6 @@ params = optax.apply_updates(params, updates)
 
 **Vega:**
 
-<!-- $MDX skip -->
 ```ocaml
 let state = Vega.adam_init model params in
 let params, state =
@@ -84,7 +83,6 @@ tx = optax.chain(
 
 **Vega:**
 
-<!-- $MDX skip -->
 ```ocaml
 let step (params, st) grads =
   let grads = Vega.clip_by_global_norm model ~max_norm:1.0 grads in

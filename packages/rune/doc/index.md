@@ -20,14 +20,28 @@ and programs.
 
 This program computes the gradient of `sum x²` at `x = [1; 2; 3]`:
 
-```ocaml
+```ocaml {.run}
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 let x = Nx.create Nx.float64 [| 3 |] [| 1.; 2.; 3. |]
 let loss x = Nx.sum Nx.Infix.(x * x)
 let g = Rune.grad Nx.Ptree.tensor loss x
 ```
 
-```ocaml
-# let () = Nx.print g;;
+```output
+val x : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [3] [1, 2, 3]
+val loss : ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t = <fun>
+val g : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [3] [2, 4, 6]
+```
+
+```ocaml {.run}
+let () = Nx.print g
+```
+
+```output
 float64 [3] [2, 4, 6]
 ```
 
@@ -60,7 +74,7 @@ A model with a weight and a bias has a pair of arrays as its parameters, so
 its structure is a pair. `value_and_grad` returns the loss beside the
 gradient, from one forward and one backward pass:
 
-```ocaml
+```ocaml {.run}
 let inputs = Nx.create Nx.float64 [| 3 |] [| 0.; 1.; 2. |]
 let targets = Nx.create Nx.float64 [| 3 |] [| 1.; 3.; 5. |]
 
@@ -75,8 +89,28 @@ let value, (gw, gb) =
   Rune.value_and_grad Nx.Ptree.(pair tensor tensor) mse (w, b)
 ```
 
-```ocaml
-# let () = Nx.print value; Nx.print gw; Nx.print gb;;
+```output
+val inputs : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3] [0, 1, 2]
+val targets : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3] [1, 3, 5]
+val mse :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val w : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [] 1
+val b : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [] 0
+val value : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [] 4.6666667
+val gw : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [] -5.3333333
+val gb : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [] -4
+```
+
+```ocaml {.run}
+let () = Nx.print value; Nx.print gw; Nx.print gb
+```
+
+```output
 float64 [] 4.6666667
 float64 [] -5.3333333
 float64 [] -4
@@ -96,7 +130,7 @@ structure per argument and one for the result, joined by `@->` and
 `returns`. The compiled function is
 bound once and called many times:
 
-```ocaml
+```ocaml {.run}
 let step =
   Rune.jit
     Nx.Ptree.(tensor @-> returns tensor)
@@ -105,8 +139,18 @@ let step =
 let w2 = step (step x)
 ```
 
-```ocaml
-# let () = Nx.print w2;;
+```output
+val step : (float, '_weak1, '_weak2) Nx.t -> (float, '_weak1, '_weak2) Nx.t =
+  <fun>
+val w2 : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3] [0.64, 1.28, 1.92]
+```
+
+```ocaml {.run}
+let () = Nx.print w2
+```
+
+```output
 float64 [3] [0.64, 1.28, 1.92]
 ```
 
@@ -137,3 +181,5 @@ is bound once.
   through rune.
 - [Callbacks](08-callbacks.md): a state from a solver outside nx, its
   adjoint solve as a custom rule, in a loop, under a gradient and compiled.
+
+<!-- quill 1c718ce5c268bd699b2b0b75f66ee1ec -->

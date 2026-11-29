@@ -12,7 +12,12 @@ value the function computes. The Totals section of
 Here each step of a scan adds the square of its carry to a total, as a
 regulariser would, and the caller collects it:
 
-```ocaml
+```ocaml {.run}
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 let penalty : (float, Nx.float64_elt, Nx.host) Rune.Total.t =
   Rune.Total.make ()
 
@@ -31,8 +36,21 @@ let final, collected =
   Rune.Total.collect penalty ~init:(Nx.scalar Nx.float64 0.) (fun () -> run xs)
 ```
 
-```ocaml
-# let () = Nx.print final; Nx.print collected;;
+```output
+val penalty : (float, Nx.float64_elt, Nx.host) Rune.Total.t = <abstr>
+val xs : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [3] [1, 2, 3]
+val run :
+  (float, Nx.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.float64_elt, Nx.host) Nx.t = <fun>
+val final : (float, Nx.float64_elt, Nx.host) Nx.t = float64 [] 6
+val collected : (float, Nx.float64_elt, Nx.host) Nx.t = float64 [] 46
+```
+
+```ocaml {.run}
+let () = Nx.print final; Nx.print collected
+```
+
+```output
 float64 [] 6
 float64 [] 46
 ```
@@ -46,7 +64,7 @@ steps written out one after another would make it.
 A compiled function adds its additions once per call, as the call returns,
 and computes their sums in its program:
 
-```ocaml
+```ocaml {.run}
 let compiled = Rune.jit' run
 
 let _, compiled_total =
@@ -54,8 +72,18 @@ let _, compiled_total =
       compiled xs)
 ```
 
-```ocaml
-# let () = Nx.print compiled_total;;
+```output
+val compiled :
+  (float, Nx.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.float64_elt, Nx.host) Nx.t = <fun>
+val compiled_total : (float, Nx.float64_elt, Nx.host) Nx.t = float64 [] 46
+```
+
+```ocaml {.run}
+let () = Nx.print compiled_total
+```
+
+```output
 float64 [] 46
 ```
 
@@ -64,7 +92,7 @@ Inside a map each lane makes the additions of the code it runs, and a
 `collect` outside the map receives each addition's lanes in turn, lane 0
 first:
 
-```ocaml
+```ocaml {.run}
 let batch = Nx.create Nx.float64 [| 2; 3 |] [| 1.; 2.; 3.; 0.; 0.; 1. |]
 
 let _, mapped_total =
@@ -72,8 +100,19 @@ let _, mapped_total =
       Rune.vmap' run batch)
 ```
 
-```ocaml
-# let () = Nx.print mapped_total;;
+```output
+val batch : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 3]
+  [[1, 2, 3],
+   [0, 0, 1]]
+val mapped_total : (float, Nx.float64_elt, Nx.host) Nx.t = float64 [] 47
+```
+
+```ocaml {.run}
+let () = Nx.print mapped_total
+```
+
+```output
 float64 [] 47
 ```
 
@@ -85,16 +124,25 @@ are `0`, `0` and `1`, so its additions come to `1`, and the total is `47`.
 An addition under a differentiation adds its value's primal, once per
 execution of the code that makes it:
 
-```ocaml
+```ocaml {.run}
 let _, grad_total =
   Rune.Total.collect penalty ~init:(Nx.scalar Nx.float64 0.) (fun () ->
       Rune.grad' run xs)
 ```
 
-```ocaml
-# let () = Nx.print grad_total;;
+```output
+val grad_total : (float, Nx.float64_elt, Nx.host) Nx.t = float64 [] 46
+```
+
+```ocaml {.run}
+let () = Nx.print grad_total
+```
+
+```output
 float64 [] 46
 ```
 
 `grad'` runs `run` once, and the scan's step makes its addition once per
 step, so the total is `46` again.
+
+<!-- quill b6fb7ef1323f87d8cd099b7f4f68726e -->

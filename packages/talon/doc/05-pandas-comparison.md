@@ -3,7 +3,13 @@
 This page translates common pandas code into talon. The examples share one
 small table of flights:
 
-```ocaml
+```ocaml {.run}
+#require "talon"
+#require "talon.csv"
+#require "talon.parquet"
+```
+
+```ocaml {.run}
 open Talon
 
 let flights =
@@ -28,6 +34,17 @@ let delay = Col.int "dep_delay"
 let distance = Col.int "distance"
 ```
 
+```output
+val flights : Talon.Query.t =
+  query → carrier string, origin string, dep_delay int64, distance int64
+  table (4 columns, 5 rows)
+val carriers : Talon.Query.t =
+  query → carrier string, name string
+  table (2 columns, 3 rows)
+val delay : (int, Talon.Expr.row) Talon.Expr.t = <abstr>
+val distance : (int, Talon.Expr.row) Talon.Expr.t = <abstr>
+```
+
 ## Key differences
 
 | | pandas | Talon |
@@ -48,7 +65,7 @@ df = pd.read_csv("flights.csv", na_values=["NA"])
 df = pd.read_parquet("carriers.parquet")
 ```
 
-```ocaml
+```ocaml {.run}
 let df =
   Talon.v
     [
@@ -61,6 +78,17 @@ let files () =
   let* flights = Talon_csv.file ~nulls:[ "NA" ] "flights.csv" in
   let* carriers = Talon_parquet.file "carriers.parquet" in
   Ok (Query.of_source flights, Query.of_source carriers)
+```
+
+```output
+val df : Talon.t =
+  table 2 rows × 2 columns
+   carrier  dep_delay
+   string   int64
+   AA               4
+   DL               ∅
+val files : unit -> (Talon.Query.t * Talon.Query.t, Talon.Error.t) result =
+  <fun>
 ```
 
 A file is a source: nothing is read until a query that uses it runs, and
@@ -79,12 +107,20 @@ then only the columns the query needs.
 | `df.head(10)`, `df.tail(10)` | `Kit.head 10`, `Kit.tail 10` |
 | `df.iloc[20:30]` | `Query.slice ~offset:20 ~length:10` |
 
-```ocaml
+```ocaml {.run}
 let late_from_jfk =
   Query.(
     flights
     |> filter Expr.(delay > int 15 && Col.string "origin" = string "JFK")
     |> select Expr.[ keep Sel.(names [ "carrier"; "dep_delay" ]) ])
+```
+
+```output
+val late_from_jfk : Talon.Query.t =
+  query → carrier string, dep_delay int64
+  select [keep (names ["carrier"; "dep_delay"])]
+  └ filter (dep_delay > 15 && origin = "JFK")
+    └ table (4 columns, 5 rows)
 ```
 
 A comparison with a null is null, and `filter` keeps only the rows where its
@@ -99,7 +135,7 @@ df["long"] = df.distance > 1500
 df["dep_delay"] = df.dep_delay.fillna(0)
 ```
 
-```ocaml
+```ocaml {.run}
 let derived =
   Query.(
     flights
@@ -109,6 +145,14 @@ let derived =
            "long" := distance > int 1500;
            "dep_delay" := coalesce [ delay; int 0 ];
          ])
+```
+
+```output
+val derived : Talon.Query.t =
+  query → carrier string, origin string, dep_delay int64, distance int64, hours float64, long bool
+  derive ["hours" := cast float64 dep_delay /. 60.; "long" := distance > 1500;
+          "dep_delay" := coalesce [dep_delay; 0]]
+  └ table (4 columns, 5 rows)
 ```
 
 `derive` adds columns, and an output named like an input column replaces it
@@ -125,7 +169,7 @@ df.groupby("carrier", sort=False).dep_delay.transform("mean")
 df.dep_delay.value_counts()
 ```
 
-```ocaml
+```ocaml {.run}
 let by_carrier =
   Query.(
     flights
@@ -135,6 +179,22 @@ let carrier_mean =
   Query.(flights |> derive Expr.[ "carrier_mean" := over ~by:[ "carrier" ] (mean delay) ])
 
 let counts = Kit.value_counts "dep_delay" flights
+```
+
+```output
+val by_carrier : Talon.Query.t =
+  query → carrier string, mean_delay float64, flights int64
+  aggregate ~by:["carrier"] ["mean_delay" := mean dep_delay; "flights" := rows]
+  └ table (4 columns, 5 rows)
+val carrier_mean : Talon.Query.t =
+  query → carrier string, origin string, dep_delay int64, distance int64, carrier_mean float64
+  derive ["carrier_mean" := over ~by:["carrier"] (mean dep_delay)]
+  └ table (4 columns, 5 rows)
+val counts : Talon.Query.t =
+  query → dep_delay int64, count int64
+  sort [desc "count"]
+  └ aggregate ~by:["dep_delay"] ["count" := rows]
+    └ table (4 columns, 5 rows)
 ```
 
 - Groups come in order of first appearance. A null key forms a group of its
@@ -175,9 +235,17 @@ Sorting is stable and puts nulls last in both directions, unless
 renamed on one side first, since a joined name appears once (the `join_asof`
 doc in [`talon.mli`](../lib/talon.mli)).
 
-```ocaml
+```ocaml {.run}
 let named =
   Query.(flights |> join ~on:(Join.keys [ "carrier" ]) ~each_left:One carriers)
+```
+
+```output
+val named : Talon.Query.t =
+  query → carrier string, origin string, dep_delay int64, distance int64, name string
+  join ~on:(keys ["carrier"]) ~each_left:One
+  ├ table (4 columns, 5 rows)
+  └ table (2 columns, 3 rows)
 ```
 
 `~each_left:One` checks that every flight finds exactly one carrier, and the
@@ -240,3 +308,5 @@ into a matrix requires.
 ## Not in Talon
 
 Talon has no row index and no in-place mutation, and reads no JSON files.
+
+<!-- quill cab64df2849c748507af15525a5554b5 -->

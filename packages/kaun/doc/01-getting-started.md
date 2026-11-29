@@ -4,14 +4,12 @@ This guide walks through the whole kaun pattern once: define a model as a record
 
 ## Installation
 
-<!-- $MDX skip -->
 ```bash
 opam install kaun vega
 ```
 
 Or build from source:
 
-<!-- $MDX skip -->
 ```bash
 git clone https://github.com/raven-ml/raven
 cd raven && dune build kaun
@@ -19,7 +17,6 @@ cd raven && dune build kaun
 
 Add to your `dune` file:
 
-<!-- $MDX skip -->
 ```dune
 (executable
  (name main)
@@ -32,7 +29,14 @@ Note the layering: kaun's library depends only on nx. Differentiation comes from
 
 A kaun layer is a plain record with a payload hole and an `apply` function; `('a, 'd) Linear.t` holds a weight matrix and an optional bias, arrays of type `'a` on the device set `'d` ([`Nx.host`](../../nx/doc/index.md) for the process's own memory). A model is a record of layers with one function, `walk`, that visits each field with the field's own `walk` and names it. `Nx.Ptree.instantiate` turns the module into a structure at its tensor type, which every Raven transformation, optimizer and saved file takes:
 
-```ocaml
+```ocaml {.run}
+#require "kaun"
+#require "vega"
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 open Kaun
 
 module Mlp = struct
@@ -50,13 +54,31 @@ end
 let mlp = Nx.Ptree.instantiate (module Mlp)
 ```
 
+```output
+module Mlp :
+  sig
+    type ('a, 'd) t = {
+      l1 : ('a, 'd) Kaun.Linear.t;
+      l2 : ('a, 'd) Kaun.Linear.t;
+    }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'c) t -> ('b, 'd) t
+    val apply :
+      ((float, 'a, 'b) Nx.t, 'b) t ->
+      (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t
+  end
+val mlp :
+  ((('_weak1, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t, '_weak3) Nx.Ptree.t =
+  <abstr>
+```
+
 `apply` is just a function — no base class, no forward method, no parameter registry. `walk` is what lets `Rune` differentiate your parameter values, `Vega` step them, and `Nx_io.Archive` save them under the names it gives (`l1.w`, `l1.b`, `l2.w`, `l2.b`). [Writing structures](../../nx/doc/06-structures.md) covers `walk` in full.
 
 ## Initialize parameters
 
 Constructors take `~key`, an `Nx.Rng.key`, and draw from it: equal keys give equal parameters, and the parameters lie where the key lies. `Nx.Rng.split` derives independent keys from one. `Linear.init` gives Glorot-uniform weights and zero bias:
 
-```ocaml
+```ocaml {.run}
 let () =
   let keys = Nx.Rng.split (Nx.Rng.key 42) in
   (* XOR dataset. *)
@@ -104,6 +126,18 @@ let () =
   done
 ```
 
+```output
+step  100  loss 0.005044
+step  200  loss 0.001668
+step  300  loss 0.000873
+step  400  loss 0.000547
+step  500  loss 0.000379
+[0, 0] -> 0.000
+[0, 1] -> 1.000
+[1, 0] -> 0.999
+[1, 1] -> 0.000
+```
+
 This is the complete program — it is [`examples/01-xor`](https://github.com/raven-ml/raven/tree/main/packages/kaun/examples/01-xor) nearly verbatim. Three things to notice:
 
 - **Every piece of training state is a value of your type.** Parameters, gradients, and the Adam moments (`ostate.mu`, `ostate.nu`) are all `(Nx.host Nx.float32_t, Nx.host) Mlp.t` values you can print, inspect, save, or swap.
@@ -114,7 +148,6 @@ This is the complete program — it is [`examples/01-xor`](https://github.com/ra
 
 For real datasets, `Data.batches2` cuts paired tensors into a `Seq.t` of minibatches, in order, and the epoch loop is ordinary `Seq` iteration. Each epoch below takes the examples in an order drawn by `Nx.Rng.permutation` from the scope that `Nx.Rng.with_key` opens, so every epoch has its own order and the run is reproducible:
 
-<!-- $MDX skip -->
 ```ocaml
 Nx.Rng.with_key (Nx.Rng.key 0) @@ fun () ->
 let train_x, train_y, test_x, test_y = Kaun_datasets.mnist () in
@@ -131,7 +164,6 @@ done
 
 where `step` now takes the batch as an argument so the loss closes over it:
 
-<!-- $MDX skip -->
 ```ocaml
 let step (params, ostate) (x, y) =
   let loss p = Loss.softmax_cross_entropy_sparse (Mlp.apply p x) y in
@@ -149,3 +181,5 @@ let step (params, ostate) (x, y) =
 - [Layers and Models](02-layers-and-models.md) — the full layer catalog, nesting records, stateful layers
 - [Training](03-training.md) — losses, data, metrics, clipping, schedules
 - [Saving and Pretrained Weights](04-saving-and-pretrained.md) — saving, resuming, loading GPT-2 from the Hub
+
+<!-- quill ef1e3765a3056c937350a16d6fcb8ae2 -->

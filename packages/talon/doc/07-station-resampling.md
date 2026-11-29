@@ -18,11 +18,21 @@ LIMA,2024-01-01,TMAX,268,
 LIMA,2024-01-01,TMIN,201,
 ```
 
-```ocaml
+```ocaml {.run}
+#require "talon"
+#require "talon.csv"
+```
+
+```ocaml {.run}
 open Talon
 
 let show q = Format.printf "%a@." Talon.pp (Error.get_ok (Query.run q))
 let path = "data/ghcn_daily.csv"
+```
+
+```output
+val show : Talon.Query.t -> unit = <fun>
+val path : string = "data/ghcn_daily.csv"
 ```
 
 ## Reading sentinels as null
@@ -33,14 +43,22 @@ blank field is null too, and `qflag` is blank where a reading passed every
 check. `Talon_csv.file` sniffs the format here, and each query that reads the
 source opens the file again:
 
-```ocaml
+```ocaml {.run}
 let daily = Error.get_ok (Talon_csv.file ~nulls:[ "-9999" ] path)
 ```
 
-```ocaml
-# #install_printer Schema.pp;;
-# Query.(schema (of_source daily));;
-- : Schema.t =
+```output
+val daily : Talon.Source.t = <abstr>
+```
+
+```ocaml {.run}
+#install_printer Schema.pp;;
+
+Query.(schema (of_source daily))
+```
+
+```output
+- : Talon.Schema.t =
 station string, date date, element string, value int64, qflag string
 ```
 
@@ -49,7 +67,7 @@ station string, date date, element string, value int64, qflag string
 A row with a flag failed a check, and the filter drops it. `value` counts
 tenths of a degree, so a cast and a division turn it into degrees:
 
-```ocaml
+```ocaml {.run}
 let clean =
   Query.(
     of_source daily
@@ -61,6 +79,15 @@ let clean =
          ])
 ```
 
+```output
+val clean : Talon.Query.t =
+  query → station string, date date, element string, value float64
+  select [keep (names ["station"; "date"; "element"]);
+          "value" := cast float64 value /. 10.]
+  └ filter (is_null qflag)
+    └ csv "data/ghcn_daily.csv" (5 columns)
+```
+
 ## One column per element
 
 `Kit.wider` gives each element its own column, one row per station and date.
@@ -69,7 +96,7 @@ schema is known before a row is read. This archive has two elements, and the
 cast below states them. `Kit.categorize` reads the dictionary from the data
 instead, running a query to do so:
 
-```ocaml
+```ocaml {.run}
 let elements = [| "TMAX"; "TMIN" |]
 
 let wide =
@@ -80,6 +107,21 @@ let wide =
            cast (Type.categorical elements) (Col.string "element");
        ]
   |> Kit.wider ~by:[ "station"; "date" ] ~key:"element" ~value:"value"
+```
+
+```output
+val elements : string array = [|"TMAX"; "TMIN"|]
+val wide : Talon.Query.t =
+  query → station string, date date, TMAX float64, TMIN float64
+  select [keep (names ["station"; "date"]); "TMAX" := within value "TMAX";
+          "TMIN" := within value "TMIN"]
+  └ filter (not (is_null value))
+    └ aggregate ~by:["station"; "date"] ["value" := pivot element value]
+      └ derive ["element" := cast categorical["TMAX", "TMIN"] element]
+        └ select [keep (names ["station"; "date"; "element"]);
+                  "value" := cast float64 value /. 10.]
+          └ filter (is_null qflag)
+            └ csv "data/ghcn_daily.csv" (5 columns)
 ```
 
 An element missing from `elements` fails the run, and the error names the step
@@ -93,7 +135,7 @@ the month is a group key. `count tmax` is the number of non-null values, the
 days with a usable maximum, and `mean` skips nulls. Here a month needs 25 such
 days, and its mean is null otherwise:
 
-```ocaml
+```ocaml {.run}
 let month = Expr.Temporal.floor (Time.Months 1) (Col.date "date")
 let tmax = Col.float "TMAX"
 let tmin = Col.float "TMIN"
@@ -115,8 +157,42 @@ let monthly =
     |> sort [ Order.asc "station"; Order.asc "month" ])
 ```
 
-```ocaml
-# let () = show monthly;;
+```output
+val month : (Talon.Time.date, Talon.Expr.row) Talon.Expr.t = <abstr>
+val tmax : (float, Talon.Expr.row) Talon.Expr.t = <abstr>
+val tmin : (float, Talon.Expr.row) Talon.Expr.t = <abstr>
+val enough : int = 25
+val monthly_mean :
+  ('a, Talon.Expr.row) Talon.Expr.t -> (float, Talon.Expr.agg) Talon.Expr.t =
+  <fun>
+val monthly : Talon.Query.t =
+  query → station string, month date, tmax float64, tmin float64, tmax_days int64, tmin_days int64
+  sort [asc "station"; asc "month"]
+  └ aggregate ~by:["station"; "month"] ["tmax" :=
+                                          if_ (count "TMAX" >= 25)
+                                            (mean "TMAX") null;
+                                        "tmin" :=
+                                          if_ (count "TMIN" >= 25)
+                                            (mean "TMIN") null;
+                                        "tmax_days" := count "TMAX";
+                                        "tmin_days" := count "TMIN"]
+    └ derive ["month" := Temporal.floor 1mo "date"]
+      └ select [keep (names ["station"; "date"]);
+                "TMAX" := within value "TMAX"; "TMIN" := within value "TMIN"]
+        └ filter (not (is_null value))
+          └ aggregate ~by:["station"; "date"] ["value" := pivot element value]
+            └ derive ["element" := cast categorical["TMAX", "TMIN"] element]
+              └ select [keep (names ["station"; "date"; "element"]);
+                        "value" := cast float64 value /. 10.]
+                └ filter (is_null qflag)
+                  └ csv "data/ghcn_daily.csv" (5 columns)
+```
+
+```ocaml {.run}
+let () = show monthly
+```
+
+```output
 table 4 rows × 6 columns
  station  month       tmax      tmin      tmax_days  tmin_days
  string   date        float64   float64   int64      int64
@@ -139,7 +215,7 @@ date minus seven days, up to its own. A window without `on` keys rows by their
 place and would reach back past a gap for seven rows. The filter comes after
 the `derive`, so each window sees every row of its station:
 
-```ocaml
+```ocaml {.run}
 let week = Expr.span (Time.Span.days 7)
 let feb d = Expr.date (Option.get (Time.Date.of_civil (2024, 2, d)))
 
@@ -162,8 +238,38 @@ let rolling =
     |> select Expr.[ keep Sel.(names [ "date"; "TMAX"; "tmax_7d"; "days_7d" ]) ])
 ```
 
-```ocaml
-# let () = show rolling;;
+```output
+val week : (Talon.Time.span, 'a) Talon.Expr.t = <abstr>
+val feb : int -> (Talon.Time.date, 'a) Talon.Expr.t = <fun>
+val last_week :
+  ('a, Talon.Expr.agg) Talon.Expr.t -> ('a, Talon.Expr.row) Talon.Expr.t =
+  <fun>
+val rolling : Talon.Query.t =
+  query → date date, TMAX float64, tmax_7d float64, days_7d int64
+  select [keep (names ["date"; "TMAX"; "tmax_7d"; "days_7d"])]
+  └ filter (station = "OSLO" && "date" >= 2024-02-03 && "date" <= 2024-02-09)
+    └ derive ["tmax_7d" :=
+                over ~by:["station"]
+                  (window ~on:"date" ~before:168h (mean "TMAX"));
+              "days_7d" :=
+                over ~by:["station"]
+                  (window ~on:"date" ~before:168h (count "TMAX"))]
+      └ select [keep (names ["station"; "date"]);
+                "TMAX" := within value "TMAX"; "TMIN" := within value "TMIN"]
+        └ filter (not (is_null value))
+          └ aggregate ~by:["station"; "date"] ["value" := pivot element value]
+            └ derive ["element" := cast categorical["TMAX", "TMIN"] element]
+              └ select [keep (names ["station"; "date"; "element"]);
+                        "value" := cast float64 value /. 10.]
+                └ filter (is_null qflag)
+                  └ csv "data/ghcn_daily.csv" (5 columns)
+```
+
+```ocaml {.run}
+let () = show rolling
+```
+
+```output
 table 5 rows × 4 columns
  date        TMAX     tmax_7d  days_7d
  date        float64  float64  int64
@@ -192,3 +298,5 @@ In [`talon.mli`](../lib/talon.mli):
 - what a failed run reports, the Running section of `Query`
 - `Expr.Temporal.floor`, the Time section of `Expr`
 - `over` and `window`, the Frames and Windows sections of `Expr`
+
+<!-- quill d764c68e951915c0ba167d3411bd86a2 -->

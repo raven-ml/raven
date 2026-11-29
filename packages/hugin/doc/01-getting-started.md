@@ -6,14 +6,12 @@ warnings Hugin reports.
 
 ## Installation
 
-<!-- $MDX skip -->
 ```bash
 opam install hugin
 ```
 
 Add the library to your `dune` file:
 
-<!-- $MDX skip -->
 ```dune
 (executable
  (name main)
@@ -25,12 +23,39 @@ and writes PNG, SVG and PDF itself.
 
 ## A first figure
 
-```ocaml
+```ocaml {.run}
+#require "hugin"
+#require "nx"
+```
+
+```ocaml {.run}
 open Hugin
 
 let x = Nx.linspace Nx.float64 0. 6.28 100
 
 let () = line ~x:(num x) ~y:(num (Nx.sin x)) () |> save "sine.png"
+```
+
+```output
+val x : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [100]
+  [0, 0.063434343, 0.12686869, 0.19030303, 0.25373737, 0.31717172,
+   0.38060606, 0.4440404, 0.50747475, 0.57090909, 0.63434343, 0.69777778,
+   0.76121212, 0.82464646, 0.88808081, 0.95151515, 1.0149495, 1.0783838,
+   1.1418182, 1.2052525, 1.2686869, 1.3321212, 1.3955556, 1.4589899,
+   1.5224242, 1.5858586, 1.6492929, 1.7127273, 1.7761616, 1.839596,
+   1.9030303, 1.9664646, 2.029899, 2.0933333, 2.1567677, 2.220202, 2.2836364,
+   2.3470707, 2.4105051, 2.4739394, 2.5373737, 2.6008081, 2.6642424,
+   2.7276768, 2.7911111, 2.8545455, 2.9179798, 2.9814141, 3.0448485,
+   3.1082828, 3.1717172, 3.2351515, 3.2985859, 3.3620202, 3.4254545,
+   3.4888889, 3.5523232, 3.6157576, 3.6791919, 3.7426263, 3.8060606,
+   3.8694949, 3.9329293, 3.9963636, 4.059798, 4.1232323, 4.1866667, 4.250101,
+   4.3135354, 4.3769697, 4.440404, 4.5038384, 4.5672727, 4.6307071,
+   4.6941414, 4.7575758, 4.8210101, 4.8844444, 4.9478788, 5.0113131,
+   5.0747475, 5.1381818, 5.2016162, 5.2650505, 5.3284848, 5.3919192,
+   5.4553535, 5.5187879, 5.5822222, 5.6456566, 5.7090909, 5.7725253,
+   5.8359596, 5.8993939, 5.9628283, 6.0262626, 6.089697, 6.1531313,
+   6.2165657, 6.28]
 ```
 
 `line` is a mark. Its labelled arguments are its *roles*, the slots it reads
@@ -41,7 +66,7 @@ extension.
 
 Wrappers take the figure last, so they chain with `|>`:
 
-```ocaml
+```ocaml {.run}
 let () =
   line ~x:(num ~title:"x" x) ~y:(num ~title:"sin x" (Nx.sin x)) ()
   |> title "A sine wave"
@@ -80,14 +105,33 @@ operation do, into the mark's *shape*. Each element of the shape is one
 *row*. One tensor holding five curves of 200 points is 1,000 rows of one
 `line`:
 
-```ocaml
-let steps = Nx.linspace Nx.float64 0. 1. 200
-let rates = Nx.create Nx.float64 [| 5; 1 |] [| 2.; 2.5; 3.; 3.5; 4. |]
-let curves = Nx.exp (Nx.neg (Nx.mul rates steps))
+```ocaml {.run}
+module Data = struct
+  let steps = Nx.linspace Nx.float64 0. 1. 200
+  let rates = Nx.create Nx.float64 [| 5; 1 |] [| 2.; 2.5; 3.; 3.5; 4. |]
+  let curves = Nx.exp (Nx.neg (Nx.mul rates steps))
+end
 
-let () =
+open Data
+
+let curves_figure =
   line ~x:(num steps) ~y:(num curves) ~stroke:(dim ~title:"rate" 0) ()
-  |> save "curves.png"
+```
+
+```output
+module Data :
+  sig
+    val steps : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
+    val rates : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
+    val curves : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
+  end
+val curves_figure : Hugin.t = 
+```
+
+![Figure of line marks](01-getting-started.figures/5b01177fb7e378bcaabba394b54ad714.svg)
+
+```output
+
 ```
 
 `steps` has shape `[200]` and `curves` shape `[5; 200]`, so the mark has
@@ -101,12 +145,20 @@ channel is false there, or if its scale cannot place it, such as a value
 that is not positive on a log scale. A row with a missing value is dropped,
 and a line breaks there:
 
-```ocaml
-let wave = Nx.sin (Nx.mul_s steps 12.)
-
-let () =
+```ocaml {.run}
+let positive_half =
+  let wave = Nx.sin (Nx.mul_s steps 12.) in
   line ~y:(num ~valid:(Nx.greater_s wave 0.) wave) ()
-  |> save "positive-half.png"
+```
+
+```output
+val positive_half : Hugin.t = 
+```
+
+![Figure of line marks](01-getting-started.figures/9b663fdf1f5efffe4959f794dfb46825.svg)
+
+```output
+
 ```
 
 ## Saving
@@ -115,7 +167,7 @@ let () =
 360 by 240 points by default, a point being 1/72 inch, and raster output is
 drawn at 2 pixels per point. `Size` changes the page:
 
-```ocaml
+```ocaml {.run}
 let () =
   line ~y:(num curves) ()
   |> save ~size:(Size.figure (Size.mm 85.) (Size.mm 60.)) "column.pdf"
@@ -134,7 +186,6 @@ it. `Size.dpi 300.` is a density of 300 pixels per inch.
 In a Quill notebook that declares Hugin with `#require "hugin"` in its first
 cell, a cell whose value is a figure shows the figure:
 
-<!-- $MDX skip -->
 ```ocaml
 let fig = Hugin.(line ~y:(num curves) ())
 ```
@@ -167,7 +218,7 @@ Problems with data values are *warnings*. Nothing is substituted for the
 values at fault, and the figure is still drawn. `save` prints each warning
 on standard error, or gives it to `~warn`:
 
-```ocaml
+```ocaml {.run}
 let warnings = ref []
 
 let () =
@@ -177,11 +228,28 @@ let () =
   |> save ~warn:(fun w -> warnings := w :: !warnings) "codes.png"
 ```
 
-```ocaml
-# List.iter (Format.printf "%a@." pp_warning) !warnings;;
+```output
+val warnings : '_weak1 list ref = {contents = []}
+```
+
+```ocaml {.run}
+List.iter (Format.printf "%a@." pp_warning) !warnings
+```
+
+```output
 root: fill: 1 code is outside its 2 labels
 - : unit = ()
 ```
 
 A warning names the node of the figure it concerns by its id, a path from
 the root of the figure: here the root, since the figure is one mark.
+
+
+```ocaml {.run}
+(* The page's files are no longer needed. *)
+let () =
+  List.iter Sys.remove
+    [ "sine.png"; "sine-titled.svg"; "column.pdf"; "panel.png"; "codes.png" ]
+```
+
+<!-- quill 78de8b58c84544730d2db1a30b85fdbf -->

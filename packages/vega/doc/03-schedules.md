@@ -12,7 +12,6 @@ a `Rune.jit`-compiled training step alike. In a structural loop, apply it to
 the optimizer state's own counter; `Schedule.eval` reads a schedule at a host
 step number:
 
-<!-- $MDX skip -->
 ```ocaml
 let lr = Vega.rate 0.001 in
 Printf.printf "step 1:   %f\n" (Vega.Schedule.eval lr 1);    (* 0.001 *)
@@ -21,7 +20,6 @@ Printf.printf "step 100: %f\n" (Vega.Schedule.eval lr 100)   (* 0.001 *)
 
 A step takes a schedule as its `~lr` and applies it to its state's counter:
 
-<!-- $MDX skip -->
 ```ocaml
 let sched = Vega.Schedule.cosine_decay ~init_value:1e-3 ~decay_steps:10000 () in
 Vega.adam_step model ~lr:sched st ~params ~grads
@@ -33,7 +31,6 @@ Vega.adam_step model ~lr:sched st ~params ~grads
 
 A fixed rate is `Vega.rate`, which rejects a negative value:
 
-<!-- $MDX skip -->
 ```ocaml
 Vega.rate 0.001
 ```
@@ -43,7 +40,6 @@ Vega.rate 0.001
 Linear interpolation from `init_value` to `end_value` over `steps`. Clamps
 to `end_value` after:
 
-<!-- $MDX skip -->
 ```ocaml
 Vega.Schedule.linear ~init_value:0.0 ~end_value:0.001 ~steps:1000
 (* step 1: ~0.0, step 500: ~0.0005, step 1000: 0.001, step 2000: 0.001 *)
@@ -55,7 +51,6 @@ Vega.Schedule.linear ~init_value:0.0 ~end_value:0.001 ~steps:1000
 
 Cosine annealing from `init_value` to `alpha * init_value` over `decay_steps`:
 
-<!-- $MDX skip -->
 ```ocaml
 Vega.Schedule.cosine_decay ~init_value:0.01 ~decay_steps:10000 ()
 (* Decays from 0.01 to 0.0 following a cosine curve *)
@@ -69,7 +64,6 @@ Vega.Schedule.cosine_decay ~init_value:0.01 ~decay_steps:10000 ~alpha:0.001 ()
 
 Multiply by `decay_rate` every `decay_steps`:
 
-<!-- $MDX skip -->
 ```ocaml
 Vega.Schedule.exponential_decay ~init_value:0.01 ~decay_rate:0.96 ~decay_steps:1000
 (* lr = 0.01 * 0.96^(step/1000) *)
@@ -80,7 +74,6 @@ Vega.Schedule.exponential_decay ~init_value:0.01 ~decay_rate:0.96 ~decay_steps:1
 Polynomial decay from `init_value` to `end_value`. `power` defaults to 1.0
 (linear). Clamps to `end_value` after `decay_steps`:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Linear decay (power=1) *)
 Vega.Schedule.polynomial_decay ~init_value:0.01 ~end_value:0.0 ~decay_steps:10000 ()
@@ -97,7 +90,6 @@ Vega.Schedule.polynomial_decay ~init_value:0.01 ~end_value:0.0 ~decay_steps:1000
 Cosine warmup from `init_value` to `peak_value` over `warmup_steps`. Clamps
 to `peak_value` after:
 
-<!-- $MDX skip -->
 ```ocaml
 Vega.Schedule.warmup_cosine ~init_value:0.0 ~peak_value:0.001 ~warmup_steps:1000
 ```
@@ -107,7 +99,6 @@ Vega.Schedule.warmup_cosine ~init_value:0.0 ~peak_value:0.001 ~warmup_steps:1000
 The most common schedule for transformer training: linear warmup followed
 by cosine decay:
 
-<!-- $MDX skip -->
 ```ocaml
 Vega.Schedule.warmup_cosine_decay
   ~init_value:0.0       (* start from 0 *)
@@ -125,7 +116,6 @@ Vega.Schedule.warmup_cosine_decay
 SGDR: cosine decay that periodically resets to the initial value. After each
 restart, the period is multiplied by `t_mul` and the peak by `m_mul`:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Fixed-period restarts *)
 Vega.Schedule.cosine_decay_restarts ~init_value:0.01 ~decay_steps:1000 ()
@@ -144,7 +134,6 @@ Vega.Schedule.cosine_decay_restarts ~init_value:0.01 ~decay_steps:1000
 The 1cycle policy: linear warmup from `max_value / div_factor` to `max_value`,
 then cosine decay to `max_value / final_div_factor`:
 
-<!-- $MDX skip -->
 ```ocaml
 Vega.Schedule.one_cycle ~max_value:0.01 ~total_steps:10000 ()
 
@@ -159,7 +148,6 @@ Vega.Schedule.one_cycle ~max_value:0.01 ~total_steps:10000
 
 A step function. `values` has one more element than `boundaries`:
 
-<!-- $MDX skip -->
 ```ocaml
 Vega.Schedule.piecewise_constant
   ~boundaries:[1000; 5000]
@@ -172,7 +160,6 @@ Vega.Schedule.piecewise_constant
 Sequence multiple schedules end-to-end. Each `(n, schedule)` pair runs
 `schedule` for `n` steps. Step numbers restart from 0 within each segment:
 
-<!-- $MDX skip -->
 ```ocaml
 Vega.Schedule.join [
   (1000, Vega.Schedule.linear ~init_value:0.0 ~end_value:0.001 ~steps:1000);
@@ -185,7 +172,6 @@ Vega.Schedule.join [
 Since `Schedule.t` is just a function on a scalar step tensor, you can write
 arbitrary ones with `Nx` arithmetic:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Step decay: halve every 1000 steps *)
 let step_decay : Vega.Schedule.t = fun step ->
@@ -198,7 +184,6 @@ let step_decay : Vega.Schedule.t = fun step ->
 Every step takes its learning rate as `~lr`, a function of the state's `step`
 counter, as a schedule is; the step applies it inside its own arithmetic:
 
-<!-- $MDX skip -->
 ```ocaml
 let sched =
   Vega.Schedule.warmup_cosine_decay
@@ -217,7 +202,6 @@ computed inside the compiled program and follows the state from call to call.
 A step that decays takes its weight decay the same way, as `~weight_decay`, a
 function of the counter. Here the decay rises from 0.04 to 0.4 over training:
 
-<!-- $MDX skip -->
 ```ocaml
 let wd = Vega.Schedule.linear ~init_value:0.04 ~end_value:0.4 ~steps:10000 in
 let step (params, st) =

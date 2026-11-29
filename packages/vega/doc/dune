@@ -1,8 +1,36 @@
-(mdx
- (files *.md)
- (package vega)
+; The pages are notebooks. quill dune writes a runner for each declaration
+; of the pages and a rule that checks each page in its runner. A build
+; without a quill that provides the recipe, such as another package's or
+; one with an older quill installed, has nothing to check here, and nor
+; does a sanitize or tsan build: no run has shown the pages pass there.
+
+(rule
  (enabled_if
   (and
+   %{bin-available:quill}
+   %{lib-available:quill.runner.boot}
    (<> %{profile} sanitize)
    (<> %{profile} tsan)))
- (libraries vega nx unix))
+ (deps
+  (:pages
+   (glob_files *.md))
+  (glob_files %{workspace_root}/META.*))
+ (action
+  (with-stdout-to
+   quill.inc
+   (run %{bin:quill} dune --package vega --metas %{workspace_root} %{pages}))))
+
+(rule
+ (enabled_if
+  (not
+   (and
+    %{bin-available:quill}
+    %{lib-available:quill.runner.boot}
+    (<> %{profile} sanitize)
+    (<> %{profile} tsan))))
+ (action
+  (write-file quill.inc "")))
+
+(subdir
+ quill
+ (dynamic_include ../quill.inc))

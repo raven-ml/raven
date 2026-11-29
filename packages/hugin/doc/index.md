@@ -10,24 +10,37 @@ font, and a figure renders to the same bytes every time.
 Five noisy training curves, one tensor of shape `[5; 200]`, drawn as five
 lines coloured by run:
 
-```ocaml
+```ocaml {.run}
+#require "hugin"
+#require "nx"
+```
+
+```ocaml {.run}
 open Hugin
 
-let steps = Nx.linspace Nx.float64 0. 1. 200
-
-let losses =
-  let rates = Nx.create Nx.float64 [| 5; 1 |] [| 2.; 2.5; 3.; 3.5; 4. |] in
-  let noise = Nx.Rng.normal ~key:(Nx.Rng.key 0) Nx.float64 [| 5; 200 |] in
-  Nx.add (Nx.exp (Nx.neg (Nx.mul rates steps))) (Nx.mul_s noise 0.01)
-
-let () =
+let runs =
+  let steps = Nx.linspace Nx.float64 0. 1. 200 in
+  let losses =
+    let rates = Nx.create Nx.float64 [| 5; 1 |] [| 2.; 2.5; 3.; 3.5; 4. |] in
+    let noise = Nx.Rng.normal ~key:(Nx.Rng.key 0) Nx.float64 [| 5; 200 |] in
+    Nx.add (Nx.exp (Nx.neg (Nx.mul rates steps))) (Nx.mul_s noise 0.01)
+  in
   line
     ~x:(num ~title:"progress" steps)
     ~y:(num ~title:"loss" losses)
     ~stroke:(dim ~title:"run" 0)
     ()
   |> title "Five runs"
-  |> save "runs.png"
+```
+
+```output
+val runs : Hugin.t = 
+```
+
+![Five runs](index.figures/3d8e13b8bf1a5f944d99d93308f89d02.svg)
+
+```output
+
 ```
 
 `num` reads a tensor as quantities and `dim 0` reads the index along axis 0
@@ -87,3 +100,5 @@ most programs link `hugin` alone.
   first hugin and its counterpart
 - [Examples](../examples/01-line/README.md): seventeen runnable figures,
   from a first line to a paper figure
+
+<!-- quill 7be6a0a9473a35e03022f63b38d455ad -->

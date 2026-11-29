@@ -15,7 +15,12 @@ key.
 
 This program counts the runs of three functions with a side effect:
 
-```ocaml
+```ocaml {.run}
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 let x = Nx.create Nx.float64 [| 4 |] [| 1.; 2.; 3.; 4. |]
 
 let runs = ref 0
@@ -53,9 +58,26 @@ let under_jit =
       ignore (compiled (Nx.ones Nx.float64 [| 2 |])))
 ```
 
-```ocaml
-# let () =
-    Printf.printf "grad %d, scan %d, jit %d\n" under_grad under_scan under_jit;;
+```output
+val x : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4] [1, 2, 3, 4]
+val runs : int ref = {contents = 0}
+val loss : ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t = <fun>
+val counted : (unit -> 'a) -> int = <fun>
+val under_grad : int = 2
+val under_scan : int = 1
+val compiled :
+  ('_weak1, '_weak2, '_weak3) Nx.t -> ('_weak1, '_weak2, '_weak3) Nx.t =
+  <fun>
+val under_jit : int = 2
+```
+
+```ocaml {.run}
+let () =
+  Printf.printf "grad %d, scan %d, jit %d\n" under_grad under_scan under_jit
+```
+
+```output
 grad 2, scan 1, jit 2
 ```
 
@@ -69,7 +91,7 @@ once for the three calls of shape `[4]` and once more for the new shape
 A stand-in has no elements, so `Nx.item` of one, or of a value computed from
 one, raises, naming the construct:
 
-```ocaml
+```ocaml {.run}
 let read_in_step () =
   Rune.scan' ~init:(Nx.scalar Nx.float64 0.)
     (fun acc row ->
@@ -78,11 +100,21 @@ let read_in_step () =
     x
 ```
 
-```ocaml
-# let () =
-    match read_in_step () with
-    | _ -> print_endline "no error"
-    | exception Invalid_argument msg -> print_endline msg;;
+```output
+val read_in_step :
+  unit ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+```
+
+```ocaml {.run}
+let () =
+  match read_in_step () with
+  | _ -> print_endline "no error"
+  | exception Invalid_argument msg -> print_endline msg
+```
+
+```output
 Nx.item: the value is traced by Rune.scan'
 ```
 
@@ -90,7 +122,7 @@ A branch on a value is written with `Nx.where`, which selects per element,
 or with `switch` or `cond`, which compute one branch (the Branches section of
 [`rune.mli`](../lib/rune.mli)). This step adds the rows below `2.5`:
 
-```ocaml
+```ocaml {.run}
 let summed =
   Rune.scan' ~init:(Nx.scalar Nx.float64 0.)
     (fun acc row ->
@@ -100,8 +132,18 @@ let summed =
     x
 ```
 
-```ocaml
-# let () = Nx.print (fst summed);;
+```output
+val summed :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  (float64 [] 3, float64 [4] [1, 3, 3, 3])
+```
+
+```ocaml {.run}
+let () = Nx.print (fst summed)
+```
+
+```output
 float64 [] 3
 ```
 
@@ -117,7 +159,7 @@ A traced function reads what it captures when it is traced. Under `jit` that
 is the first call of each key, so a `ref` read inside the function keeps the
 value it had then:
 
-```ocaml
+```ocaml {.run}
 let scale = ref 2.
 
 let scaled = Rune.jit' (fun x -> Nx.Infix.(x *$ !scale))
@@ -129,8 +171,21 @@ let () = scale := 10.
 let after = scaled x
 ```
 
-```ocaml
-# let () = Nx.print before; Nx.print after;;
+```output
+val scale : float ref = {contents = 2.}
+val scaled : (float, '_weak4, '_weak5) Nx.t -> (float, '_weak4, '_weak5) Nx.t =
+  <fun>
+val before : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4] [2, 4, 6, 8]
+val after : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4] [2, 4, 6, 8]
+```
+
+```ocaml {.run}
+let () = Nx.print before; Nx.print after
+```
+
+```output
 float64 [4] [2, 4, 6, 8]
 float64 [4] [2, 4, 6, 8]
 ```
@@ -149,7 +204,7 @@ asked of the maps around it, and code that acts only inside a map asks
 computing it, and `pp_program` prints it (the Inspecting a trace section of
 [`rune.mli`](../lib/rune.mli)). Here a function holds a scan:
 
-```ocaml
+```ocaml {.run}
 let cumulative x =
   snd
     (Rune.scan' ~init:(Nx.scalar Nx.float64 0.)
@@ -161,8 +216,18 @@ let cumulative x =
 let traced = Rune.program Nx.Ptree.tensor Nx.Ptree.tensor cumulative x
 ```
 
-```ocaml
-# let () = Format.printf "%a@." Rune.pp_program traced;;
+```output
+val cumulative :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val traced : Rune.program = <abstr>
+```
+
+```ocaml {.run}
+let () = Format.printf "%a@." Rune.pp_program traced
+```
+
+```output
 program (%0)
   %1 : float64 [] at CPU = Map [float64:0x0000000000000000] at CPU
   %2 : float64 [] at CPU, %3 : float64 [4] at CPU = scan 4 rows, init (%1), xs (%0), captures ()
@@ -178,3 +243,5 @@ program (%0)
 
 The scan is one equation of the program, with its step's program indented
 beneath it. The step was traced once, for all four rows.
+
+<!-- quill c56a5a58fe1f26af9633a22faafbee4f -->

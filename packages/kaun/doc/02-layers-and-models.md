@@ -11,7 +11,14 @@ Every parameterized layer module follows the same shape, with `Linear` as the re
 - an `apply` function — `Linear.apply p x` is `x @ p.wᵀ + p.b`, treating leading axes as batch axes;
 - a structure — one `walk` over the record's fields with an `Nx.Ptree.Walk` cursor, satisfying `Nx.Ptree.S`.
 
-```ocaml
+```ocaml {.run}
+#require "kaun"
+#require "vega"
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 open Kaun
 
 let () =
@@ -21,6 +28,10 @@ let () =
   let y = Linear.apply layer x in
   Format.printf "y has shape %a@." Nx.pp_shape (Nx.shape y)
   (* [8; 2] *)
+```
+
+```output
+y has shape [8; 2]
 ```
 
 There is nothing else to a layer: `layer.w` is an ordinary tensor you can read, and `{ layer with w = ... }` an ordinary record update.
@@ -52,7 +63,7 @@ Every `apply` is differentiable through rune, in both reverse and forward mode.
 
 Records nest into records. A model's `walk` visits each field with the field's own `walk`, under the field's name, so each leaf's path is the field name followed by the layer's path:
 
-```ocaml
+```ocaml {.run}
 module Mlp = struct
   type ('a, 'd) t = { l1 : ('a, 'd) Linear.t; l2 : ('a, 'd) Linear.t }
 
@@ -68,11 +79,29 @@ end
 let mlp = Nx.Ptree.instantiate (module Mlp)
 ```
 
+```output
+module Mlp :
+  sig
+    type ('a, 'd) t = {
+      l1 : ('a, 'd) Kaun.Linear.t;
+      l2 : ('a, 'd) Kaun.Linear.t;
+    }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'c) t -> ('b, 'd) t
+    val apply :
+      ((float, 'a, 'b) Nx.t, 'b) t ->
+      (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t
+  end
+val mlp :
+  ((('_weak1, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t, '_weak3) Nx.Ptree.t =
+  <abstr>
+```
+
 `mlp` is what `Rune.grad`, `Vega.adam_step`, `Nx_io.Archive.of_value` and friends take; its leaves are at `l1.w`, `l1.b`, `l2.w` and `l2.b`, which are also their names in a saved file. This scales without new concepts: a transformer block is a record of five layers, and a transformer is a record with a `block list` field, walked with `Nx.Ptree.Walk.list`. [`examples/04-gpt2`](https://github.com/raven-ml/raven/tree/main/packages/kaun/examples/04-gpt2) defines all of GPT-2 this way in ~150 lines.
 
 A CNN mixes parameterized and stateless pieces freely, since a forward pass is just function composition:
 
-```ocaml
+```ocaml {.run}
 module Cnn = struct
   type ('a, 'd) t = {
     c1 : ('a, 'd) Conv.t;
@@ -117,13 +146,30 @@ let () =
   (* [2; 10] *)
 ```
 
+```output
+module Cnn :
+  sig
+    type ('a, 'd) t = {
+      c1 : ('a, 'd) Kaun.Conv.t;
+      c2 : ('a, 'd) Kaun.Conv.t;
+      fc : ('a, 'd) Kaun.Linear.t;
+    }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'c) t -> ('b, 'd) t
+    val apply :
+      ((float, 'a, 'b) Nx.t, 'b) t ->
+      training:bool -> (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t
+  end
+logits: [2; 10]
+```
+
 Note the `~training` flag threaded to `Dropout.apply`: mode is an argument, not a mutable model state. Without `~key`, dropout draws from the scope `Nx.Rng.with_key` opens, which a host computation reads; a compiled step passes its own `~key`. This is [`examples/03-mnist-cnn`](https://github.com/raven-ml/raven/tree/main/packages/kaun/examples/03-mnist-cnn)'s model.
 
 ## Attention
 
 `Attention.t` is four `Linear` projections (query, key, value, output). Head counts are not parameters: `head_dim` is an argument of `apply`, like `eps` of `Layer_norm.apply`, and the layer reads the number of query heads and of key-value heads from the projection widths. `Attention.make ~kv_dim` makes the key and value projections narrower, which is grouped-query attention.
 
-```ocaml
+```ocaml {.run}
 let () =
   Nx.Rng.with_key (Nx.Rng.key 0) @@ fun () ->
   let attn = Attention.init ~key:(Nx.Rng.next_key ()) ~embed_dim:16 in
@@ -134,9 +180,13 @@ let () =
   (* [2; 5; 16] — same shape; the mask hides future positions *)
 ```
 
+```output
+y: [2; 5; 16]
+```
+
 `scaled_dot_product_attention` is the pure core — `softmax (q @ kᵀ / sqrt d) @ v`, no parameters, no head bookkeeping — computed by `Nx.attention`, in float16, bfloat16, float32 or float64. Leading axes broadcast, so stacked heads are just a batch axis. Use it directly for cross-attention, externally projected queries and keys, or custom masking via `?mask`:
 
-```ocaml
+```ocaml {.run}
 let () =
   Nx.Rng.with_key (Nx.Rng.key 0) @@ fun () ->
   let q = Nx.Rng.normal Nx.float32 [| 3; 8 |] in
@@ -147,11 +197,15 @@ let () =
   (* [3; 4] — one weighted average of value rows per query row *)
 ```
 
+```output
+y: [3; 4]
+```
+
 `?mask` says which keys each query may see, as `Nx.attention` takes it: Nx code over the coordinates of one query-key pair. `Nx.causal` lets query `i` see keys `j <= i`; a boolean array `b` of shape `[| seq; seq |]` is the mask `fun _ -> b`, one of `[| batch; seq; seq |]` is `fun _ -> Nx.reshape [| batch; 1; seq; seq |] b` (a mask's arrays align on the right of `[| batch; heads; seq; seq |]`). A query that sees no key yields zero and never `nan`. `?rope` takes a `Rope.t` schedule, built on the host and moved beside the model with `Rope.place`, and rotates queries and keys by position.
 
 Lanes of different lengths share a batch through `?lengths`, an int64 array of the batch's shape giving each lane's number of real tokens, which come first. No token sees a key at or past its lane's length and no value there is read, so a `nan` in the padding never reaches a real token, compiled or not. `Nx.causal` aligns the last query with the lane's last real key, as decoding needs; over lanes padded at the end it hides keys from real tokens, so causal attention over them is `fun p -> Nx.less_equal p.k p.q`:
 
-```ocaml
+```ocaml {.run}
 let () =
   Nx.Rng.with_key (Nx.Rng.key 0) @@ fun () ->
   let attn = Attention.init ~key:(Nx.Rng.next_key ()) ~embed_dim:16 in
@@ -163,6 +217,10 @@ let () =
   Format.printf "y: %a@." Nx.pp_shape (Nx.shape y)
 ```
 
+```output
+y: [2; 5; 16]
+```
+
 For autoregressive decoding, `Attention.cached` runs causal self-attention of a few new tokens over a functional key-value cache. The cache (`Attention.Cache`) is a flat pool of slots with no batch axis, and a `Cache_index.t`, built on the host and moved with `Cache_index.place`, says where the call's tokens sit: each token's position and the slot holding each position of each sequence. One contiguous run per sequence (`Cache_index.rows`), paged allocation and a prefix shared by two sequences are all values of a cache index, and the layer is the same for each. Over `Cache_index.whole`, which reads and keeps nothing, the same function is plain causal attention, so a model has one forward pass for training and decoding. Positions and slots enter as tensors, so a generation step keeps fixed shapes and compiles once; compiled with `Rune.jit` on `Nx.Ptree.(tensor @-> v Cache_index.walk @-> caches @-> returns (pair tensor caches))` and called with the caches donated (`Nx.Ptree.donate`), the old caches are consumed. A prompt fed whole, in chunks or token by token gives the same outputs.
 
 ## Stateful layers: Batch_norm
@@ -171,7 +229,7 @@ For autoregressive decoding, `Attention.cached` runs causal self-attention of a 
 
 `apply` in training mode normalizes with the current batch's statistics and returns updated running statistics; in eval mode it normalizes with the running statistics and returns them unchanged. A training step returns the updated statistics from the objective beside the loss, through `Rune.value_and_grad_aux`, which takes their structure and gives them back undifferentiated:
 
-```ocaml
+```ocaml {.run}
 module Net = struct
   type ('a, 'd) t = {
     l1 : ('a, 'd) Linear.t;
@@ -236,6 +294,30 @@ let () =
   Format.printf "eval predictions: %a@." Nx.pp_shape (Nx.shape pred)
 ```
 
+```output
+module Net :
+  sig
+    type ('a, 'd) t = {
+      l1 : ('a, 'd) Kaun.Linear.t;
+      bn : ('a, 'd) Kaun.Batch_norm.t;
+      l2 : ('a, 'd) Kaun.Linear.t;
+    }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'c) t -> ('b, 'd) t
+    val forward :
+      ((float, 'a, 'b) Nx.t, 'b) t ->
+      ((float, 'c, 'b) Nx.t, 'b) Kaun.Batch_norm.Stats.t ->
+      training:bool ->
+      (float, 'a, 'b) Nx.t ->
+      (float, 'a, 'b) Nx.t *
+      ((float, 'c, 'b) Nx.t, 'b) Kaun.Batch_norm.Stats.t
+  end
+val net :
+  ((('_weak4, '_weak5, '_weak6) Nx.t, '_weak6) Net.t, '_weak6) Nx.Ptree.t =
+  <abstr>
+eval predictions: [16; 1]
+```
+
 The loss never depends on `stats'`: training mode normalizes with the batch's statistics, so the running statistics are a side output, and `Rune.value_and_grad_aux` returns them as plain values. Statistics have their own `walk` (`Batch_norm.Stats` satisfies `Nx.Ptree.S` itself), so they are saved like parameters under their own field; see [Saving](04-saving-and-pretrained.md).
 
 `Batch_norm.init` builds float32 parameters and statistics. Cast the parameters with `Nx.Ptree.cast (module Batch_norm) dt` for other precisions and keep the statistics at float32. A half-precision moving average stalls short of its target, up to 5% at float16 and 39% at bfloat16 (see `Batch_norm.Stats`). `apply` is generic over float dtypes, and the statistics' dtype is independent of the parameters'. Half- and quarter-precision normalization computes at float32 and rounds once.
@@ -244,7 +326,7 @@ The loss never depends on `stats'`: training mode normalizes with the batch's st
 
 An initializer is a plain function from a key, fan geometry, dtype, and shape to a fresh tensor at the key's placement — `Init.t`. Layers accept one as `?w_init`/`?bias_init` and supply the fans from their own geometry:
 
-```ocaml
+```ocaml {.run}
 let () =
   (* He-normal weights for a ReLU network, no bias. *)
   let layer =
@@ -260,3 +342,5 @@ The named families (Glorot/Xavier, He/Kaiming, LeCun) are instances of `Init.var
 
 - [Training](03-training.md) — the composable training step, data, and metrics
 - [Saving and Pretrained Weights](04-saving-and-pretrained.md) — names, safetensors, the Hub
+
+<!-- quill 3f23e05d4dbc23ca4bf35b0699677135 -->

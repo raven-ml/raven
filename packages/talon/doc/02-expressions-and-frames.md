@@ -7,7 +7,11 @@ the frames they run in.
 
 The examples use a table of training losses, with one evaluation missing:
 
-```ocaml
+```ocaml {.run}
+#require "talon"
+```
+
+```ocaml {.run}
 open Talon
 
 let losses =
@@ -23,6 +27,23 @@ let losses =
 
 let step = Col.int "step"
 let loss = Col.float "loss"
+```
+
+```output
+val losses : Talon.t =
+  table 8 rows × 3 columns
+   run     step   loss
+   string  int32  float64
+   a         100  2.31000
+   a         200  1.87000
+   a         300  1.98000
+   a         400  1.55000
+   b         100  2.40000
+   b         200        ∅
+   b         300  1.71000
+   b         400  1.52000
+val step : (int, Talon.Expr.row) Talon.Expr.t = <abstr>
+val loss : (float, Talon.Expr.row) Talon.Expr.t = <abstr>
 ```
 
 ## Handles
@@ -42,17 +63,21 @@ another kind, is a problem that the verb reports.
 Every expression has a column type once its verb binds it, and the verb
 infers its output schema from them:
 
-```ocaml
-# #install_printer Schema.pp;;
-# Query.of_table losses
-  |> Query.derive
-       Expr.[
-         "next" := step + int 100;
-         "half" := loss /. float 2.;
-         "one" := int 1;
-       ]
-  |> Query.schema;;
-- : Schema.t =
+```ocaml {.run}
+#install_printer Schema.pp;;
+
+Query.of_table losses
+|> Query.derive
+     Expr.[
+       "next" := step + int 100;
+       "half" := loss /. float 2.;
+       "one" := int 1;
+     ]
+|> Query.schema
+```
+
+```output
+- : Talon.Schema.t =
 run string, step int32, loss float64, next int32, half float64, one int64
 ```
 
@@ -92,7 +117,7 @@ These functions handle nulls explicitly:
 | `if_ c a b` | `a` where `c` is `true`, `b` where it is `false` or null |
 | `is_in [ v0; v1 ] x` | `true` where `x` is one of the values, `false` elsewhere, null `x` included |
 
-```ocaml
+```ocaml {.run}
 let flags =
   Query.(
     of_table losses
@@ -105,7 +130,21 @@ let flags =
          ])
 ```
 
-```text
+```output
+val flags : Talon.Query.t =
+  query → loss float64, high bool, level string, filled float64
+  select ["loss" := loss; "high" := loss > 2.;
+          "level" := if_ (loss > 2.) "high" "low";
+          "filled" := coalesce [loss; 0.]]
+  └ table (3 columns, 8 rows)
+```
+
+```ocaml {.run}
+Error.get_ok (Query.run flags)
+```
+
+```output
+- : Talon.t =
 table 8 rows × 4 columns
  loss     high   level   filled
  float64  bool   string  float64
@@ -147,11 +186,36 @@ rows.
 `null_count`, `drop`, `rename`, `complete`, `one_hot`, `union`, `longer`,
 `wider` and `categorize`:
 
-```ocaml
+```ocaml {.run}
 let summary = Kit.describe (Query.of_table losses)
 ```
 
-```text
+```output
+val summary : Talon.Query.t =
+  query → column string, count int64, nulls int64, mean float64, std float64, min float64, q25 float64, median float64, q75 float64, max float64
+  append
+  ├ aggregate ~by:[] ["column" := "step"; "count" := count step;
+  │                   "nulls" := rows - count step; "mean" := mean step;
+  │                   "std" := std step; "min" := cast float64 (min step);
+  │                   "q25" := quantile 0.25 step; "median" := median step;
+  │                   "q75" := quantile 0.75 step;
+  │                   "max" := cast float64 (max step)]
+  │ └ #1 table (3 columns, 8 rows)
+  └ aggregate ~by:[] ["column" := "loss"; "count" := count loss;
+                      "nulls" := rows - count loss; "mean" := mean loss;
+                      "std" := std loss; "min" := cast float64 (min loss);
+                      "q25" := quantile 0.25 loss; "median" := median loss;
+                      "q75" := quantile 0.75 loss;
+                      "max" := cast float64 (max loss)]
+    └ #1
+```
+
+```ocaml {.run}
+Error.get_ok (Query.run summary)
+```
+
+```output
+- : Talon.t =
 table 2 rows × 10 columns
  column  count  nulls  mean       std         min        q25        median     q75        max
  string  int64  int64  float64    float64     float64    float64    float64    float64    float64
@@ -165,7 +229,7 @@ table 2 rows × 10 columns
 column, and `Kit.wider` undoes it. The columns of `wider` are its key's
 categorical dictionary, so its schema is known before any row is read:
 
-```ocaml
+```ocaml {.run}
 let readings =
   Query.of_table
     (Talon.v
@@ -181,7 +245,25 @@ let readings =
 let wide = Kit.wider ~by:[ "station" ] ~key:"element" ~value:"value" readings
 ```
 
-```text
+```output
+val readings : Talon.Query.t =
+  query → station string, element categorical["tmax", "tmin"], value float64
+  table (3 columns, 3 rows)
+val wide : Talon.Query.t =
+  query → station string, tmax float64, tmin float64
+  select [keep (names ["station"]); "tmax" := within value tmax;
+          "tmin" := within value tmin]
+  └ filter (not (is_null value))
+    └ aggregate ~by:["station"] ["value" := pivot element value]
+      └ table (3 columns, 3 rows)
+```
+
+```ocaml {.run}
+Error.get_ok (Query.run wide)
+```
+
+```output
+- : Talon.t =
 table 2 rows × 3 columns
  station  tmax     tmin
  string   float64  float64
@@ -219,7 +301,7 @@ shape is a type error.
 Reductions skip nulls, except `rows`, `count` and `n_unique`. Over no values,
 `sum`, `count` and `n_unique` are `0` and the others are null.
 
-```ocaml
+```ocaml {.run}
 let per_run =
   Query.(
     of_table losses
@@ -231,7 +313,20 @@ let per_run =
          ])
 ```
 
-```text
+```output
+val per_run : Talon.Query.t =
+  query → run string, evals int64, best float64, improved bool
+  aggregate ~by:["run"] ["evals" := count loss; "best" := min loss;
+                         "improved" := last loss < first loss]
+  └ table (3 columns, 8 rows)
+```
+
+```ocaml {.run}
+Error.get_ok (Query.run per_run)
+```
+
+```output
+- : Talon.t =
 table 2 rows × 4 columns
  run     evals  best     improved
  string  int64  float64  bool
@@ -256,7 +351,7 @@ Two row expressions use the frame's order: `shift n x` is `x` from `n` rows
 earlier, null past the edge, and `rank x` is `x`'s 1-based rank among the
 frame's non-null values, ties taking the lowest rank.
 
-```ocaml
+```ocaml {.run}
 let in_run e = Expr.over ~by:[ "run" ] ~order:[ Order.asc "step" ] e
 
 let progress =
@@ -270,7 +365,24 @@ let progress =
          ])
 ```
 
-```text
+```output
+val in_run : ('a, 'b) Talon.Expr.t -> ('a, Talon.Expr.row) Talon.Expr.t =
+  <fun>
+val progress : Talon.Query.t =
+  query → run string, step int32, loss float64, change float64, rank int64, z float64
+  derive ["change" :=
+            loss -. over ~by:["run"] ~order:[asc "step"] (shift 1 loss);
+          "rank" := over ~by:["run"] ~order:[asc "step"] (rank loss);
+          "z" := (loss -. over (mean loss)) /. over (std loss)]
+  └ table (3 columns, 8 rows)
+```
+
+```ocaml {.run}
+Error.get_ok (Query.run progress)
+```
+
+```output
+- : Talon.t =
 table 8 rows × 6 columns
  run     step   loss     change     rank   z
  string  int32  float64  float64    int64  float64
@@ -289,12 +401,20 @@ The change at `b`, step 300 is null because the loss before it is null.
 Frames nest. Inside `aggregate`, `over (min loss)` is the group's minimum on
 each of the group's rows, so this is the step of each run's best loss:
 
-```ocaml
+```ocaml {.run}
 let best_step =
   Query.(
     of_table losses
     |> aggregate ~by:[ "run" ]
          Expr.[ "best_step" := first (if_ (loss = over (min loss)) step null) ])
+```
+
+```output
+val best_step : Talon.Query.t =
+  query → run string, best_step int32
+  aggregate ~by:["run"] ["best_step" :=
+                           first (if_ (loss = over (min loss)) step null)]
+  └ table (3 columns, 8 rows)
 ```
 
 A whole-input `over` at the top of `derive` or `filter` needs every row
@@ -317,7 +437,7 @@ against its input: `Sel.all`, `Sel.names`, `Sel.prefix`, `Sel.suffix`,
 - `each sel { column }` applies a function that works on a column of any
   type.
 
-```ocaml
+```ocaml {.run}
 let standardize x = Expr.((x -. over (mean x)) /. over (std x))
 
 let standardized =
@@ -333,6 +453,21 @@ let nulls =
          Expr.[ each Sel.all { column = (fun n x -> n := rows - count x) } ])
 ```
 
+```output
+val standardize :
+  (float, Talon.Expr.row) Talon.Expr.t ->
+  (float, Talon.Expr.row) Talon.Expr.t = <fun>
+val standardized : Talon.Query.t =
+  query → run string, step int32, loss float64
+  derive ["loss" := (loss -. over (mean loss)) /. over (std loss)]
+  └ table (3 columns, 8 rows)
+val nulls : Talon.Query.t =
+  query → run int64, step int64, loss int64
+  aggregate ~by:[] ["run" := rows - count run; "step" := rows - count step;
+                    "loss" := rows - count loss]
+  └ table (3 columns, 8 rows)
+```
+
 ## OCaml functions
 
 `const f $ x $ y` applies an OCaml function to each row's values, and is null
@@ -340,7 +475,7 @@ where an argument is. `option x` passes nulls as `None`, and `of_option`
 turns `None` back into null. The result's type comes from what it meets, or
 from `store`:
 
-```ocaml
+```ocaml {.run}
 let labels =
   Query.(
     of_table losses
@@ -348,6 +483,13 @@ let labels =
          Expr.[
            "label" := store Type.string (const (Printf.sprintf "%s@%d") $ Col.string "run" $ step);
          ])
+```
+
+```output
+val labels : Talon.Query.t =
+  query → label string
+  select ["label" := store string (<const> $ run $ step)]
+  └ table (3 columns, 8 rows)
 ```
 
 `nx { f }` applies an elementwise nx function to numeric values, as in
@@ -366,7 +508,7 @@ language and its promises. A regex reads whole Unicode scalars, so `\w+`
 keeps a word with accented letters whole. A missing match or a group that
 did not participate is null.
 
-```ocaml
+```ocaml {.run}
 let lines =
   Talon.v
     [ ("line", Column.v Type.string
@@ -388,7 +530,25 @@ let ids =
 let () = Format.printf "%a@." Talon.pp (Error.get_ok ids)
 ```
 
-```text
+```output
+val lines : Talon.t =
+  table 4 rows × 1 column
+   line
+   string
+   id=42 from raven
+   no id here
+   id=7
+   café id=1234 ok
+val line : (string, Talon.Expr.row) Talon.Expr.t = <abstr>
+val ids : (Talon.t, Talon.Error.t) result =
+  Ok
+   table 4 rows × 3 columns
+    id      words                          masked
+    string  list[string]                   string
+    42      ["id"; "42"; "from"; "raven"]  id=4… from raven
+    ∅       ["no"; "id"; "here"]           no id here
+    7       ["id"; "7"]                    id=7…
+    1234    ["café"; "id"; "1234"; "ok"]   café id=1… ok
 table 4 rows × 3 columns
  id      words                          masked
  string  list[string]                   string
@@ -405,7 +565,7 @@ datetimes as one of two clocks: `Time.instant`, a point on the global timeline
 counted in UTC, and `Time.wall`, a local reading on no particular zone. The two
 never mix in a column or in an expression. `Expr.Temporal` computes with them:
 
-```ocaml
+```ocaml {.run}
 let at s = Option.get (Time.of_s (Int64.of_int s))
 
 let sessions =
@@ -432,7 +592,33 @@ let described =
          ])
 ```
 
-```text
+```output
+val at : int -> 'a Talon.Time.stamp = <fun>
+val sessions : Talon.t =
+  table 3 rows × 2 columns
+   file               start
+   string             datetime[ms, UTC]
+   sub-01_ses-01.nwb  2024-03-15T09:30:00Z
+   sub-01_ses-02.nwb  2024-03-16T09:32:03Z
+   sub-02_ses-01.nwb  2024-03-21T08:33:20Z
+val file : (string, Talon.Expr.row) Talon.Expr.t = <abstr>
+val start : (Talon.Time.instant, Talon.Expr.row) Talon.Expr.t = <abstr>
+val described : Talon.Query.t =
+  query → parts list[string], weekday int64, end datetime[ms, UTC], since duration[ms]
+  select ["parts" :=
+            Str.split (literal "_") (Str.replace (literal ".nwb") ~by:"" file);
+          "weekday" := Temporal.field `Weekday (Temporal.wall "UTC" start);
+          "end" := Temporal.add start 1h30m;
+          "since" := Temporal.diff start (over (min start))]
+  └ table (2 columns, 3 rows)
+```
+
+```ocaml {.run}
+Error.get_ok (Query.run described)
+```
+
+```output
+- : Talon.t =
 table 3 rows × 4 columns
  parts                 weekday  end                   since
  list[string]          int64    datetime[ms, UTC]     duration[ms]
@@ -455,7 +641,7 @@ one (each spring), so `localize` takes `~ambiguous` and `~gap` policies:
 order, `Temporal.localize_ordered` reads the repeated hour from the order of
 the rows, and the policies decide only what the order leaves open.
 
-```ocaml
+```ocaml {.run}
 let readings =
   Talon.v
     [ ("logged", Column.v (Type.wall Type.S)
@@ -471,6 +657,20 @@ let site_time =
              Temporal.localize (Tz.fixed (-25_200)) ~ambiguous:`Fail
                ~gap:`Fail (Col.wall "logged");
          ])
+```
+
+```output
+val readings : Talon.t =
+  table 2 rows × 1 column
+   logged
+   datetime[s]
+   2024-03-15T09:30:00
+   2024-03-16T09:32:03
+val site_time : Talon.Query.t =
+  query → instant datetime[s, UTC]
+  select ["instant" :=
+            Temporal.localize "-07:00" ~ambiguous:`Fail ~gap:`Fail logged]
+  └ table (1 column, 2 rows)
 ```
 
 ## How a query runs
@@ -496,3 +696,5 @@ The examples [03-expressions](../examples/03-expressions/README.md),
 [09-many-columns](../examples/09-many-columns/README.md) run expressions like
 these, and [11-nested-columns](../examples/11-nested-columns/README.md) builds
 list, tensor, record and extension columns.
+
+<!-- quill 3164ea861b1acbe0dc20f3a9be1f32b1 -->

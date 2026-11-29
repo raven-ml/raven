@@ -13,7 +13,6 @@ Vega provides gradient-based optimizers for OCaml. An optimizer steps a whole pa
 
 ## Quick start
 
-<!-- $MDX skip -->
 ```ocaml
 let () =
   let p = Nx.Ptree.tensor in
@@ -47,7 +46,6 @@ backward pass and the update compile into one program.
 The example below is a fragment: `Model`, `objective`, `inputs` and `targets`
 are the reader's, and it needs rune's `Rune.jit` on signatures.
 
-<!-- $MDX skip -->
 ```ocaml
 let model = Nx.Ptree.instantiate (module Model)
 let state = Nx.Ptree.pair model (Vega.adam_ptree model)

@@ -53,7 +53,14 @@ model = MLP()
 
 **kaun**
 
-```ocaml
+```ocaml {.run}
+#require "kaun"
+#require "vega"
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 open Kaun
 
 module Mlp = struct
@@ -82,6 +89,24 @@ let () =
   ignore y
 ```
 
+```output
+module Mlp :
+  sig
+    type ('a, 'd) t = {
+      l1 : ('a, 'd) Kaun.Linear.t;
+      l2 : ('a, 'd) Kaun.Linear.t;
+    }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'c) t -> ('b, 'd) t
+    val apply :
+      ((float, 'a, 'b) Nx.t, 'b) t ->
+      (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t
+  end
+val mlp :
+  ((('_weak1, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t, '_weak3) Nx.Ptree.t =
+  <abstr>
+```
+
 Where `nn.Module` registers parameters by reflection on attribute assignment, kaun asks you to write the record's `walk` by hand, one line per field, instantiated once by `Nx.Ptree.instantiate`. That is the entire cost, and it buys full typing: `model.l1.w` is a tensor field you can read directly, gradients of a model value have the model's own record type, and there is no string-keyed parameter store to drift out of sync.
 
 One deliberate difference: layer *hyper*-parameters that do not change the parameter shapes are arguments of `apply`, not stored configuration — `Attention.apply ~head_dim:64 ~mask`, `Layer_norm.apply ~eps:1e-5`.
@@ -105,7 +130,7 @@ def step(x, y):
 
 **kaun** — the step is a pure function from state to state:
 
-```ocaml
+```ocaml {.run}
 let step (params, ostate) (x, y) =
   let loss p = Loss.softmax_cross_entropy_sparse (Mlp.apply p x) y in
   let l, grads = Rune.value_and_grad mlp loss params in
@@ -113,6 +138,16 @@ let step (params, ostate) (x, y) =
     Vega.adamw_step mlp ~lr:(Vega.rate 1e-3) ostate ~params ~grads
   in
   ((params, ostate), Nx.item [] l)
+```
+
+```output
+val step :
+  ((float, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t *
+  (((float, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t, '_weak3) Vega.adam_state ->
+  (float, '_weak2, '_weak3) Nx.t * '_weak3 Nx.int64_t ->
+  (((float, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t *
+   (((float, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t, '_weak3) Vega.adam_state) *
+  float = <fun>
 ```
 
 Point-by-point:
@@ -141,7 +176,6 @@ with torch.no_grad():
 
 **kaun** — mode is an argument, statistics are a value:
 
-<!-- $MDX skip -->
 ```ocaml
 (* training *)
 let pred, stats' = Net.forward params stats ~training:true x in
@@ -165,7 +199,6 @@ for x, y in loader:
 
 **kaun** — for in-memory tensors, a `Seq.t` of minibatches:
 
-<!-- $MDX skip -->
 ```ocaml
 let order = Nx.Rng.permutation (Nx.dim 0 train_x) in
 let shuffled t = Nx.take ~axis:0 order t in
@@ -191,7 +224,6 @@ model.load_state_dict(ckpt["model"])
 
 **kaun** — `state_dict()` becomes `Nx_io.Archive.of_value` over your model's structure, which names each tensor by its path, and files are safetensors:
 
-<!-- $MDX skip -->
 ```ocaml
 let optim = Vega.adam_ptree mlp
 
@@ -222,7 +254,6 @@ model = AutoModel.from_pretrained("gpt2")
 
 **kaun**: there is no per-architecture loader. `kaun.hf` downloads the weights, and an importer you write builds your record from its entries, each read by the file's name with the shape and dtype it must have:
 
-<!-- $MDX skip -->
 ```ocaml
 let cfg = Gpt2.config_of_json (Kaun_hf.load_config "gpt2") in
 let params = Gpt2.of_hf cfg Nx.float32 (Kaun_hf.load_safetensors "gpt2")
@@ -267,3 +298,5 @@ A convolution's padding is `(lo, hi)` pairs. PyTorch's `padding=p` is `(p, p)` o
 | Pretrained | `from_pretrained("gpt2")` | `Kaun_hf.load_safetensors` + `Nx_io.Archive.float` per entry |
 | Seed | `torch.manual_seed(42)` | `Nx.Rng.key 42`, split into each constructor's `~key` |
 | Per-sample grads | `torch.func.vmap(grad(...))` | `Rune.vmap` of `Rune.grad` |
+
+<!-- quill 6810674ded492aba0a76e64d9d55b749 -->

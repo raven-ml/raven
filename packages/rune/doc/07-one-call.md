@@ -9,7 +9,12 @@ the section of [`rune.mli`](../lib/rune.mli) that states its rule.
 `f` sums the squares of a running sum. It is compiled once, and its body
 counts its own runs:
 
-```ocaml
+```ocaml {.run}
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 let runs = ref 0
 
 let f =
@@ -29,8 +34,22 @@ let g1 = Rune.grad' f xs
 let g2 = Rune.grad' f (Nx.create Nx.float64 [| 3 |] [| 0.; 0.; 1. |])
 ```
 
-```ocaml
-# let () = Nx.print g1; Nx.print g2; Printf.printf "%d run\n" !runs;;
+```output
+val runs : int ref = {contents = 0}
+val f :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val xs : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [3] [1, 2, 3]
+val g1 : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3] [20, 18, 12]
+val g2 : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [3] [2, 2, 2]
+```
+
+```ocaml {.run}
+let () = Nx.print g1; Nx.print g2; Printf.printf "%d run\n" !runs
+```
+
+```output
 float64 [3] [20, 18, 12]
 float64 [3] [2, 2, 2]
 1 run
@@ -64,7 +83,7 @@ recorded, the scan as one construct carrying its step's program. The step
 is traced once, for all three rows (the Tracing section). This is the
 program, as `Rune.program` shows it, the host printed as `CPU`:
 
-```ocaml
+```ocaml {.run}
 let body xs =
   let _, sums =
     Rune.scan' ~init:(Nx.scalar Nx.float64 0.)
@@ -76,10 +95,19 @@ let body xs =
   Nx.sum Nx.Infix.(sums * sums)
 ```
 
-```ocaml
-# let () =
-    Format.printf "%a@." Rune.pp_program
-      (Rune.program Nx.Ptree.tensor Nx.Ptree.tensor body xs);;
+```output
+val body :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+```
+
+```ocaml {.run}
+let () =
+  Format.printf "%a@." Rune.pp_program
+    (Rune.program Nx.Ptree.tensor Nx.Ptree.tensor body xs)
+```
+
+```output
 program (%0)
   %1 : float64 [] at CPU = Map [float64:0x0000000000000000] at CPU
   %2 : float64 [] at CPU, %3 : float64 [3] at CPU = scan 3 rows, init (%1), xs (%0), captures ()
@@ -138,3 +166,5 @@ the derived programs too, because the derivations are the same: reverse
 mode with a tangent on `xs`, of `float64 [3]` on the host. Its argument is
 fresh, as the first was, so it has the same layout, the compiled variants
 are found as well, and the call runs them.
+
+<!-- quill fb3f76bb6b1c4e124e1119b17f8ce86f -->

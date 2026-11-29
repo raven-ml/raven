@@ -6,7 +6,14 @@ A trained model is a set of tensors. Saving writes them to a file, each under a 
 
 The structure that the transformations and optimizers take, `Nx.Ptree.instantiate (module Mlp)`, names each tensor by its path, the fields that lead to it joined by `"."`:
 
-```ocaml
+```ocaml {.run}
+#require "kaun"
+#require "vega"
+#require "nx"
+#require "nx.io"
+```
+
+```ocaml {.run}
 open Kaun
 
 module Mlp = struct
@@ -24,13 +31,31 @@ end
 let mlp = Nx.Ptree.instantiate (module Mlp)
 ```
 
+```output
+module Mlp :
+  sig
+    type ('a, 'd) t = {
+      l1 : ('a, 'd) Kaun.Linear.t;
+      l2 : ('a, 'd) Kaun.Linear.t;
+    }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'c) t -> ('b, 'd) t
+    val apply :
+      ((float, 'a, 'b) Nx.t, 'b) t ->
+      (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t
+  end
+val mlp :
+  ((('_weak1, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t, '_weak3) Nx.Ptree.t =
+  <abstr>
+```
+
 Each layer's `walk` names its own fields (`w`, and `b` when the layer has a bias), so `mlp`'s tensors are `l1.w`, `l1.b`, `l2.w` and `l2.b`. A list element adds its index, so a model's third block is under `blocks.2`. An archive puts a whole structure under a prefix: `Nx_io.Archive.of_value ~prefix:"model" mlp` names the same tensors `model.l1.w`, ..., `model.l2.b`. Tensors may have different dtypes: each keeps its own in the file, and loading checks it. A tensor of a fixed type, walked with `Nx.Ptree.Walk.tensor`, is saved like the others.
 
 ## Saving and loading
 
 `Nx_io.Archive.of_value` turns a value into the archive of its tensors, and `Nx_io.save_safetensors` writes it. Reading back takes a value of the same shape, which a restart already holds: `Nx_io.Archive.to_value ~like` replaces its tensors with the archive's entries of the same names. `like` supplies the record, the list lengths, the options that are present, and each tensor's dtype, shape and placement, where the entry is placed; its tensors' elements are not read:
 
-```ocaml
+```ocaml {.run}
 let () =
   let init () =
     let keys = Nx.Rng.split (Nx.Rng.key 0) in
@@ -56,6 +81,14 @@ let () =
   Printf.printf "max difference: %g\n" (Nx.item [] d)
 ```
 
+```output
+model.l1.b
+model.l1.w
+model.l2.b
+model.l2.w
+max difference: 0
+```
+
 A value owns the names under its prefix, `model` here, and every name when it has none. Within them, reading back is strict, and fails with `Failure`, naming the entry, before any tensor is read:
 
 - when a tensor of `like` has no entry;
@@ -74,7 +107,7 @@ Loading reads the file's header. Where the system can map the file, each aligned
 
 Entries outside a value's prefix are ignored, so one file holds model parameters and optimizer state side by side, each under its own prefix, and `Nx_io.Archive.union` puts their archives together. An optimizer state is a structure too, `Vega.adam_ptree mlp`, whose tensors are `mu.l1.w`, ..., `nu.l2.b` and `step`. Saving and restoring the full training state:
 
-```ocaml
+```ocaml {.run}
 let () =
   let init () =
     let keys = Nx.Rng.split (Nx.Rng.key 0) in
@@ -107,6 +140,10 @@ let () =
   Printf.printf "resumed at step %d\n" (Int32.to_int (Nx.item [] ostate.step))
 ```
 
+```output
+resumed at step 0
+```
+
 The optimizer moments are named after the model's paths because their structure nests the model's. `Batch_norm` running statistics are saved the same way, under their own prefix, with `Nx.Ptree.instantiate (module Batch_norm.Stats)`. A training state saved as one value is a module whose `walk` visits each part with `Nx.Ptree.Walk.structure`, so its paths are `params.…` and `opt.mu.…`; see [Writing structures](../../nx/doc/06-structures.md).
 
 A section can be read into part of a model. A classifier saved under `model`, with fields `backbone` and `head`, gives its backbone to a new model through `Nx_io.Archive.to_value ~prefix:"model.backbone" backbone`: that value owns the names under `model.backbone`, and the old head's entries are left alone.
@@ -122,7 +159,7 @@ Both raise `Failure` naming the entry when it is missing or has another shape, s
 
 An importer has the outline of the function that initializes the model, with a name in the file where that one has an initializer. Here is a two-layer network whose file stores each weight as `[outputs; inputs]`, `Linear`'s layout:
 
-```ocaml
+```ocaml {.run}
 let mlp_of_file dt weights =
   let linear ~inputs ~outputs name =
     {
@@ -154,13 +191,20 @@ let () =
   Printf.printf "%g\n" (Nx.item [ 0; 0 ] y)
 ```
 
+```output
+val mlp_of_file :
+  (float, 'a) Nx.dtype ->
+  'b Nx_io.Archive.t -> ((float, 'a, 'b) Nx.t, 'c) Mlp.t = <fun>
+32
+```
+
 Each name is written at the field it fills. A rename is a different string at the field, a weight stored `[inputs; outputs]` is read through `Nx.matrix_transpose`, and a fused tensor is cut with `Nx.split`; both are views. Structure comes from the configuration and the dtype is an argument: at the file's own dtype every tensor is the file's entry and nothing is copied, and at another one each is cast as it is read. An importer allocates no model to start from. An importer that ties two weights binds the tensor once and uses it twice.
 
 ## Placing weights on a device
 
 A loaded archive holds host values. `Nx.place p x` is `x` at the placement `p` of a device set, a value with the same elements; the source is unchanged. A set is minted from rig devices with `Nx.devices`, as `module Gpu = (val Nx.devices [ gpu ])` for the GPU `Rig.open_ (Rig_metal.gpu 0)` opens, and its brand types every value placed there, so a model on the GPU cannot be mixed with host values by mistake. A GPU set computes under `Rune.jit`: prefill, decode and any other compiled function over the placed model read its arrays in place and share one copy. A set of NVIDIA GPUs of sm_89 minted with `~kernels:(module Nx_cuda)` also computes outside a compiled function. An importer places each leaf as it builds it:
 
-```ocaml
+```ocaml {.run}
 let mlp_of_file at dt weights =
   let place x = Nx.place at x in
   let linear ~inputs ~outputs name =
@@ -178,13 +222,19 @@ let mlp_of_file at dt weights =
   }
 ```
 
+```output
+val mlp_of_file :
+  'a Nx.Placement.t ->
+  (float, 'b) Nx.dtype ->
+  'c Nx_io.Archive.t -> ((float, 'b, 'a) Nx.t, 'd) Mlp.t = <fun>
+```
+
 Each leaf is read, cast if asked and placed before the next is touched, so the host holds at most one leaf's cast at a time and the model ends up as one copy, on the device. Placing on the GPU set is `mlp_of_file Gpu.on dt weights`, and keeping it on the host `mlp_of_file Nx.Host.on dt weights`. The examples' importers take the placement as a function of each leaf's role (a column or row projection, or experts) and of the axis that role's cut runs along in the leaf, so a placement that splits a model over several devices can cut each weight where it belongs. One device is `fun _ ~axis:_ -> p`. Their cache builders take the same function, with a `Kv_heads` role for the pools. Outside a compiled function, a GPU set without kernels computes nothing, so cast each leaf on the host and place its final form, or mint the set with kernels where its GPUs have them.
 
 ## Fetching from the Hub: kaun.hf
 
 The `kaun.hf` library fetches files from [HuggingFace Hub](https://huggingface.co) repositories into a local cache and loads a model's SafeTensors weights, single-file or sharded, as an `Nx_io.Archive.t`. Downloading shells out to `curl` (it must be on `PATH`). A download is written beside its cache path and renamed once complete, and cached files are served without touching the network.
 
-<!-- $MDX skip -->
 ```ocaml
 let weights = Kaun_hf.load_safetensors "gpt2" in
 List.iter print_endline (Nx_io.Archive.names weights)
@@ -197,7 +247,6 @@ List.iter print_endline (Nx_io.Archive.names weights)
 
 [`examples/04-gpt2`](https://github.com/raven-ml/raven/tree/main/packages/kaun/examples/04-gpt2) runs the whole pipeline: it defines GPT-2 as a record of kaun layers, loads the real weights, and generates text. Its importer is about fifty lines and differs from the two-layer one above in two ways: the file stores its weights `[inputs; outputs]`, as GPT-2's `Conv1D` layers hold them, so its `linear` reads each through `Nx.matrix_transpose`; and it stores each block's query, key and value projections as one `c_attn` tensor of shape `[n_embd; 3 * n_embd]`, where the model has three `Linear` layers. `Nx.split` cuts the fused weight and bias into three views:
 
-<!-- $MDX skip -->
 ```ocaml
 let fused = linear ~inputs:d ~outputs:(3 * d) (at "attn.c_attn") in
 let q, k, v =
@@ -214,7 +263,6 @@ in
 
 Entries the model does not use, such as attention mask buffers, are never read. The whole load is:
 
-<!-- $MDX skip -->
 ```ocaml
 let cfg = Gpt2.config_of_json (Kaun_hf.load_config "gpt2") in
 let params = Gpt2.of_hf cfg Nx.float32 (Kaun_hf.load_safetensors "gpt2")
@@ -226,3 +274,5 @@ There is no per-architecture loader in the library. [`examples/05-llama`](https:
 
 - [PyTorch Comparison](05-pytorch-comparison.md): `state_dict`, `torch.save`, and `from_pretrained` in kaun terms
 - [Layers and Models](02-layers-and-models.md): where the names come from
+
+<!-- quill 38fde3f9e042c292b3f6ff9f413eb13e -->

@@ -10,15 +10,34 @@ Maps section of [`rune.mli`](../lib/rune.mli) states the rules.
 `vmap'` maps a function of one array. Here the function normalises a vector
 to unit length, and the map applies it to each row of a batch:
 
-```ocaml
+```ocaml {.run}
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 let batch = Nx.create Nx.float64 [| 2; 2 |] [| 3.; 4.; 0.; 2. |]
 
 let unit_rows =
   Rune.vmap' (fun v -> Nx.Infix.(v / Nx.sqrt (Nx.sum (v * v)))) batch
 ```
 
-```ocaml
-# let () = Nx.print unit_rows;;
+```output
+val batch : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 2]
+  [[3, 4],
+   [0, 2]]
+val unit_rows : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 2]
+  [[0.6, 0.8],
+   [0, 1]]
+```
+
+```ocaml {.run}
+let () = Nx.print unit_rows
+```
+
+```output
 float64 [2; 2]
 [[0.6, 0.8],
  [0, 1]]
@@ -33,7 +52,7 @@ A map of a gradient gives one gradient per example. The weights `w` are
 captured, the same in every lane; each lane differentiates its own
 example's loss:
 
-```ocaml
+```ocaml {.run}
 let w = Nx.create Nx.float64 [| 2 |] [| 1.; 2. |]
 let xs = Nx.create Nx.float64 [| 3; 2 |] [| 1.; 0.; 0.; 1.; 1.; 1. |]
 
@@ -43,8 +62,25 @@ let per_example =
     xs
 ```
 
-```ocaml
-# let () = Nx.print per_example;;
+```output
+val w : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [2] [1, 2]
+val xs : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3; 2]
+  [[1, 0],
+   [0, 1],
+   [1, 1]]
+val per_example : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3; 2]
+  [[2, 0],
+   [0, 4],
+   [6, 6]]
+```
+
+```ocaml {.run}
+let () = Nx.print per_example
+```
+
+```output
 float64 [3; 2]
 [[2, 0],
  [0, 4],
@@ -61,7 +97,7 @@ A map's lanes are named by an axis. Inside the map of that name, `lanes`
 gathers every lane's value and `lane_index` gives the calling lane's
 position:
 
-```ocaml
+```ocaml {.run}
 let a = Rune.axis ()
 
 let centred =
@@ -77,8 +113,20 @@ let positions =
     batch
 ```
 
-```ocaml
-# let () = Nx.print centred; Nx.print positions;;
+```output
+val a : Rune.axis = <abstr>
+val centred : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 2]
+  [[1.5, 1],
+   [-1.5, -1]]
+val positions : Nx.host Nx.int32_t = int32 [2] [0, 1]
+```
+
+```ocaml {.run}
+let () = Nx.print centred; Nx.print positions
+```
+
+```output
 float64 [2; 2]
 [[1.5, 1],
  [-1.5, -1]]
@@ -99,15 +147,31 @@ of `n` lanes and `None` where none is around, where `lanes` and
 map of the pullback over the unit cotangents (the Functions of one array
 section of [`rune.mli`](../lib/rune.mli)):
 
-```ocaml
+```ocaml {.run}
 let h x = Nx.Infix.(x * x * Nx.sum x)
 let p = Nx.create Nx.float64 [| 2 |] [| 1.; 2. |]
 let forward = Rune.jacfwd' h p
 let backward = Rune.jacrev' h p
 ```
 
-```ocaml
-# let () = Nx.print forward; Nx.print backward;;
+```output
+val h : ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t = <fun>
+val p : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [2] [1, 2]
+val forward : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 2]
+  [[7, 1],
+   [4, 16]]
+val backward : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 2]
+  [[7, 1],
+   [4, 16]]
+```
+
+```ocaml {.run}
+let () = Nx.print forward; Nx.print backward
+```
+
+```output
 float64 [2; 2]
 [[7, 1],
  [4, 16]]
@@ -126,7 +190,7 @@ A lane's values have no elements to read, so an OCaml `if` cannot take one
 branch per lane. `cond` and `switch` give each lane its own branch's result (the
 Branches section of [`rune.mli`](../lib/rune.mli)).
 
-```ocaml
+```ocaml {.run}
 let signs = Nx.create Nx.float64 [| 3 |] [| -2.; 0.5; 4. |]
 
 let safe_log =
@@ -135,9 +199,21 @@ let safe_log =
     signs
 ```
 
-```ocaml
-# let () = Nx.print safe_log;;
+```output
+val signs : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3] [-2, 0.5, 4]
+val safe_log : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3] [-2, -0.69314718, 1.3862944]
+```
+
+```ocaml {.run}
+let () = Nx.print safe_log
+```
+
+```output
 float64 [3] [-2, -0.69314718, 1.3862944]
 ```
 
 The first lane is not positive and keeps `-2`; the others take `log`.
+
+<!-- quill 3f86187a8eaa2cbaaa1afb5e87a3e733 -->

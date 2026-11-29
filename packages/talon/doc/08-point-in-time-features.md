@@ -10,7 +10,12 @@ Each label records whether a customer left, stamped when the model would have
 been asked. The features are computed from the transactions. Day `d` below is
 `d` days after 1 January 2024:
 
-```ocaml
+```ocaml {.run}
+#require "talon"
+#require "nx"
+```
+
+```ocaml {.run}
 open Talon
 
 let ( let* ) = Result.bind
@@ -43,6 +48,37 @@ let at = Col.instant "at"
 let amount = Col.float "amount"
 ```
 
+```output
+val ( let* ) : ('a, 'b) result -> ('a -> ('c, 'b) result) -> ('c, 'b) result =
+  <fun>
+val show : Talon.Query.t -> unit = <fun>
+val jan_1 : int = 1704067200
+val day : int -> 'a Talon.Time.stamp = <fun>
+val stamps : int array -> Talon.Column.t = <fun>
+val transactions : Talon.t =
+  table 7 rows × 3 columns
+   user    ts                    amount
+   string  datetime[s, UTC]      float64
+   a       2024-01-02T00:00:00Z   10.00000
+   a       2024-01-04T00:00:00Z   20.00000
+   a       2024-01-10T00:00:00Z    5.00000
+   a       2024-01-21T00:00:00Z   30.00000
+   b       2024-01-03T00:00:00Z    7.00000
+   b       2024-01-16T00:00:00Z    1.00000
+   c       2024-01-06T00:00:00Z  100.00000
+val labels : Talon.t =
+  table 4 rows × 3 columns
+   user    at                    churned
+   string  datetime[s, UTC]      bool
+   a       2024-01-11T00:00:00Z  false
+   a       2024-01-21T00:00:00Z  true
+   b       2024-01-31T00:00:00Z  false
+   c       2024-01-05T00:00:00Z  true
+val ts : (Talon.Time.instant, Talon.Expr.row) Talon.Expr.t = <abstr>
+val at : (Talon.Time.instant, Talon.Expr.row) Talon.Expr.t = <abstr>
+val amount : (float, Talon.Expr.row) Talon.Expr.t = <abstr>
+```
+
 ## Features at each transaction
 
 A feature here is each customer's rolling total over the previous seven days,
@@ -51,7 +87,7 @@ keyed by the timestamp reduces the rows of its frame whose keys lie after the
 row's minus `~before` and up to its own, so it holds the seven days ending at
 the row:
 
-```ocaml
+```ocaml {.run}
 let week = Expr.span (Time.Span.days 7)
 let last_week r = Expr.(over ~by:[ "user" ] (window ~on:ts ~before:week r))
 
@@ -66,8 +102,25 @@ let features =
     |> Kit.drop Sel.(names [ "amount" ]))
 ```
 
-```ocaml
-# let () = show features;;
+```output
+val week : (Talon.Time.span, 'a) Talon.Expr.t = <abstr>
+val last_week :
+  ('a, Talon.Expr.agg) Talon.Expr.t -> ('a, Talon.Expr.row) Talon.Expr.t =
+  <fun>
+val features : Talon.Query.t =
+  query → user string, ts datetime[s, UTC], spend_7d float64, txs_7d int64
+  select [keep (names ["user"; "ts"; "spend_7d"; "txs_7d"])]
+  └ derive ["spend_7d" :=
+              over ~by:["user"] (window ~on:ts ~before:168h (sum amount));
+            "txs_7d" := over ~by:["user"] (window ~on:ts ~before:168h rows)]
+    └ table (3 columns, 7 rows)
+```
+
+```ocaml {.run}
+let () = show features
+```
+
+```output
 table 7 rows × 4 columns
  user    ts                    spend_7d   txs_7d
  string  datetime[s, UTC]      float64    int64
@@ -91,14 +144,49 @@ customer, the feature row with the latest timestamp not after the label's.
 so a transaction on day 20 cannot be the feature for a prediction on day 20. A
 left row with no pick stays, its right columns null:
 
-```ocaml
+```ocaml {.run}
 let joined =
   Query.of_table labels
   |> Kit.join_asof ~by:[ "user" ] ~strict:true ~on:("at", "ts") features
 ```
 
-```ocaml
-# let () = show joined;;
+```output
+val joined : Talon.Query.t =
+  query → user string, at datetime[s, UTC], churned bool, ts datetime[s, UTC], spend_7d float64, txs_7d int64
+  select [keep (names ["user"; "at"; "churned"; "ts"; "spend_7d"; "txs_7d"])]
+  └ join ~on:(keys ["row"]) ~kind:Left
+    ├ join ~on:position
+    │ ├ #1 table (3 columns, 4 rows)
+    │ └ select [keep (names ["row"])]
+    │   └ filter (side = 1)
+    │     └ derive ["row" :=
+    │       if_ (is_null key) null
+    │         (over ~by:["user"] ~order:[asc "key"; desc "side"]
+    │            (window (last j)))]
+    │       └ append
+    │         ├ select [keep (names ["user"]); "key" := at; "side" := 1;
+    │         │         "j" := store int64 null]
+    │         │ └ #1
+    │         └ select [keep (names ["user"]); "key" := ts; "side" := 0;
+    │                   "j" := if_ (is_null ts) null (window rows)]
+    │           └ #2 select [keep (names ["user"; "ts"; "spend_7d"; "txs_7d"])]
+    │             └ derive ["spend_7d" :=
+    │                         over ~by:["user"]
+    │                           (window ~on:ts ~before:168h (sum amount));
+    │                       "txs_7d" :=
+    │                         over ~by:["user"]
+    │                           (window ~on:ts ~before:168h rows)]
+    │               └ table (3 columns, 7 rows)
+    └ derive ["row" := window rows]
+      └ select [keep (names ["ts"; "spend_7d"; "txs_7d"])]
+        └ #2
+```
+
+```ocaml {.run}
+let () = show joined
+```
+
+```output
 table 4 rows × 6 columns
  user    at                    churned  ts                    spend_7d  txs_7d
  string  datetime[s, UTC]      bool     datetime[s, UTC]      float64   int64
@@ -120,7 +208,7 @@ name and `x` its expression. `if_` nulls the pick's columns where the
 comparison is false, and the row stays. Outputs of one verb read the input's
 columns, so `fresh` reads each pick's `ts` before it is replaced:
 
-```ocaml
+```ocaml {.run}
 let ttl = Expr.span (Time.Span.days 14)
 let fresh = Expr.(Temporal.diff at ts <= ttl)
 
@@ -134,8 +222,49 @@ let bounded =
        ]
 ```
 
-```ocaml
-# let () = show bounded;;
+```output
+val ttl : (Talon.Time.span, 'a) Talon.Expr.t = <abstr>
+val fresh : (bool, Talon.Expr.row) Talon.Expr.t = <abstr>
+val bounded : Talon.Query.t =
+  query → user string, at datetime[s, UTC], churned bool, ts datetime[s, UTC], spend_7d float64, txs_7d int64
+  derive ["ts" := if_ (Temporal.diff at ts <= 336h) ts null;
+          "spend_7d" := if_ (Temporal.diff at ts <= 336h) spend_7d null;
+          "txs_7d" := if_ (Temporal.diff at ts <= 336h) txs_7d null]
+  └ select [keep (names ["user"; "at"; "churned"; "ts"; "spend_7d"; "txs_7d"])]
+    └ join ~on:(keys ["row"]) ~kind:Left
+      ├ join ~on:position
+      │ ├ #1 table (3 columns, 4 rows)
+      │ └ select [keep (names ["row"])]
+      │   └ filter (side = 1)
+      │     └ derive ["row" :=
+      │                 if_ (is_null key) null
+      │                   (over ~by:["user"] ~order:[asc "key"; desc "side"]
+      │                      (window (last j)))]
+      │       └ append
+      │         ├ select [keep (names ["user"]); "key" := at; "side" := 1;
+      │         │         "j" := store int64 null]
+      │         │ └ #1
+      │         └ select [keep (names ["user"]); "key" := ts; "side" := 0;
+      │                   "j" := if_ (is_null ts) null (window rows)]
+      │           └ #2 select [keep (names
+      │                          ["user"; "ts"; "spend_7d"; "txs_7d"])]
+      │             └ derive ["spend_7d" :=
+      │                         over ~by:["user"]
+      │                           (window ~on:ts ~before:168h (sum amount));
+      │                       "txs_7d" :=
+      │                         over ~by:["user"]
+      │                           (window ~on:ts ~before:168h rows)]
+      │               └ table (3 columns, 7 rows)
+      └ derive ["row" := window rows]
+        └ select [keep (names ["ts"; "spend_7d"; "txs_7d"])]
+          └ #2
+```
+
+```ocaml {.run}
+let () = show bounded
+```
+
+```output
 table 4 rows × 6 columns
  user    at                    churned  ts                    spend_7d  txs_7d
  string  datetime[s, UTC]      bool     datetime[s, UTC]      float64   int64
@@ -157,7 +286,7 @@ on a customer it trained on. `Kit.folds ~by` adds a column `fold` that gives
 every row of a customer one of its `2` folds, and `~seed` repeats the
 assignment:
 
-```ocaml
+```ocaml {.run}
 let spend = Col.float "spend_7d"
 let txs = Col.int "txs_7d"
 
@@ -173,8 +302,66 @@ let training =
   |> Kit.folds ~seed:7 ~by:[ "user" ] 2
 ```
 
-```ocaml
-# let () = show training;;
+```output
+val spend : (float, Talon.Expr.row) Talon.Expr.t = <abstr>
+val txs : (int, Talon.Expr.row) Talon.Expr.t = <abstr>
+val training : Talon.Query.t =
+  query → known bool, spend_7d float64, txs_7d int64, user string, churned bool, fold int64
+  join ~on:(keys ["user"])
+  ├ #1 select ["known" := not (is_null spend_7d);
+  │            "spend_7d" := coalesce [spend_7d; 0.];
+  │            "txs_7d" := coalesce [txs_7d; 0];
+  │            keep (names ["user"; "churned"])]
+  │ └ derive ["ts" := if_ (Temporal.diff at ts <= 336h) ts null;
+  │           "spend_7d" := if_ (Temporal.diff at ts <= 336h) spend_7d null;
+  │           "txs_7d" := if_ (Temporal.diff at ts <= 336h) txs_7d null]
+  │   └ select [keep (names
+  │               ["user"; "at"; "churned"; "ts"; "spend_7d"; "txs_7d"])]
+  │     └ join ~on:(keys ["row"]) ~kind:Left
+  │       ├ join ~on:position
+  │       │ ├ #2 table (3 columns, 4 rows)
+  │       │ └ select [keep (names ["row"])]
+  │       │   └ filter (side = 1)
+  │       │     └ derive ["row" :=
+  │       │                 if_ (is_null key) null
+  │       │                   (over ~by:["user"]
+  │       │                      ~order:[asc "key"; desc "side"]
+  │       │                      (window (last j)))]
+  │       │       └ append
+  │       │         ├ select [keep (names ["user"]); "key" := at; "side" := 1;
+  │       │         │         "j" := store int64 null]
+  │       │         │ └ #2
+  │       │         └ select [keep (names ["user"]); "key" := ts; "side" := 0;
+  │       │                   "j" := if_ (is_null ts) null (window rows)]
+  │       │           └ #3 select [keep (names
+  │       │                          ["user"; "ts"; "spend_7d"; "txs_7d"])]
+  │       │             └ derive ["spend_7d" :=
+  │       │                         over ~by:["user"]
+  │       │                           (window ~on:ts ~before:168h (sum amount));
+  │       │                       "txs_7d" :=
+  │       │                         over ~by:["user"]
+  │       │                           (window ~on:ts ~before:168h rows)]
+  │       │               └ table (3 columns, 7 rows)
+  │       └ derive ["row" := window rows]
+  │         └ select [keep (names ["ts"; "spend_7d"; "txs_7d"])]
+  │           └ #3
+  └ select [keep (names ["user"; "fold"])]
+    └ derive ["fold" := (window rows - 1) * 2 / g]
+      └ sort [asc "h"]
+        └ derive ["h" := hash ~seed:7 (record ["user" := user])]
+          └ join ~on:all
+            ├ #4 aggregate ~by:["user"] []
+            │ └ select [keep (names ["user"])]
+            │   └ #1
+            └ aggregate ~by:[] ["g" := store int64 (<const> $ rows)]
+              └ #4
+```
+
+```ocaml {.run}
+let () = show training
+```
+
+```output
 table 4 rows × 6 columns
  known  spend_7d  txs_7d  user    churned  fold
  bool   float64   int64   string  bool     int64
@@ -190,7 +377,7 @@ table 4 rows × 6 columns
 features. Here fold 0 becomes the matrix, and the other fold is the same
 filter with `int 1`:
 
-```ocaml
+```ocaml {.run}
 let tensors =
   let* t = Query.run (Query.filter Expr.(Col.int "fold" = int 0) training) in
   let x = Talon.to_tensor Nx.float32 [ "known"; "spend_7d"; "txs_7d" ] t in
@@ -198,10 +385,18 @@ let tensors =
   Ok (Nx.shape x, Nx.shape y)
 ```
 
-```ocaml
-# let () =
-    let x, y = Error.get_ok tensors in
-    Format.printf "x %a, y %a@." Nx.pp_shape x Nx.pp_shape y;;
+```output
+val tensors : (int array * int array, Talon.Error.t) result =
+  Ok ([|3; 3|], [|3|])
+```
+
+```ocaml {.run}
+let () =
+  let x, y = Error.get_ok tensors in
+  Format.printf "x %a, y %a@." Nx.pp_shape x Nx.pp_shape y
+```
+
+```output
 x [3; 3], y [3]
 ```
 
@@ -219,3 +414,5 @@ In [`talon.mli`](../lib/talon.mli):
 - `Kit.folds`, the Randomness section of `Kit`
 - `Talon.to_tensor`, the Tables section; `Column.to_tensor`, the Tensors and
   ragged arrays section of `Column`
+
+<!-- quill bb3538e66a585218436cd27948e8dc60 -->

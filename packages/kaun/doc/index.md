@@ -20,7 +20,14 @@ The glue is `Nx.Ptree`, the traversal interface from [nx](../../nx/doc/index.md)
 
 Train a two-layer network on XOR — the model is a record, the training step is `value_and_grad` plus one optimizer update, and the loop is a plain `for` loop:
 
-```ocaml
+```ocaml {.run}
+#require "kaun"
+#require "vega"
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 open Kaun
 
 module Mlp = struct
@@ -67,6 +74,29 @@ let () =
   (* predictions approach [0; 1; 1; 0] *)
 ```
 
+```output
+module Mlp :
+  sig
+    type ('a, 'd) t = {
+      l1 : ('a, 'd) Kaun.Linear.t;
+      l2 : ('a, 'd) Kaun.Linear.t;
+    }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'c) t -> ('b, 'd) t
+    val apply :
+      ((float, 'a, 'b) Nx.t, 'b) t ->
+      (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t
+  end
+val mlp :
+  ((('_weak1, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t, '_weak3) Nx.Ptree.t =
+  <abstr>
+float32 [4; 1]
+[[0.00027548915],
+ [0.9996466],
+ [0.9998708],
+ [0.00023633268]]
+```
+
 `Vega` is composed purely in user code — kaun does not depend on it; add `vega` to your own project's dependencies.
 
 ## Libraries
@@ -84,3 +114,5 @@ let () =
 - [Training](03-training.md) — the composable training step, data, and metrics
 - [Saving and Pretrained Weights](04-saving-and-pretrained.md) — safetensors, the HuggingFace Hub, GPT-2
 - [PyTorch Comparison](05-pytorch-comparison.md) — mapping `nn.Module` vocabulary to kaun
+
+<!-- quill 43363629191f94ed57d93aa594baa770 -->

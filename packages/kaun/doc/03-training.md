@@ -10,7 +10,14 @@ Kaun's library depends only on nx; you differentiate with rune in your own code.
 
 Every training step in kaun has the same three lines: a loss closing over the batch, a `value_and_grad`, an optimizer update.
 
-```ocaml
+```ocaml {.run}
+#require "kaun"
+#require "vega"
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 open Kaun
 
 module Mlp = struct
@@ -36,18 +43,41 @@ let step (params, ostate) (x, y) =
   ((params, ostate), Nx.item [] l)
 ```
 
+```output
+module Mlp :
+  sig
+    type ('a, 'd) t = {
+      l1 : ('a, 'd) Kaun.Linear.t;
+      l2 : ('a, 'd) Kaun.Linear.t;
+    }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'c) t -> ('b, 'd) t
+    val apply :
+      ((float, 'a, 'b) Nx.t, 'b) t ->
+      (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t
+  end
+val mlp :
+  ((('_weak1, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t, '_weak3) Nx.Ptree.t =
+  <abstr>
+val step :
+  ((float, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t *
+  (((float, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t, '_weak3) Vega.adam_state ->
+  (float, '_weak2, '_weak3) Nx.t * '_weak3 Nx.int64_t ->
+  (((float, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t *
+   (((float, '_weak2, '_weak3) Nx.t, '_weak3) Mlp.t, '_weak3) Vega.adam_state) *
+  float = <fun>
+```
+
 The state is a pair `(params, ostate)` of ordinary values — parameters of type `(Nx.host Nx.float32_t, Nx.host) Mlp.t` on the host, optimizer state a record of like-shaped moments. Nothing is hidden: print a gradient leaf, swap the optimizer, or save everything mid-run.
 
 Because the step is yours, extensions are insertions, not configuration. Gradient clipping goes between the backward pass and the update:
 
-<!-- $MDX skip -->
 ```ocaml
 let grads = Vega.clip_by_global_norm mlp ~max_norm:1.0 grads in
 ```
 
 A learning-rate schedule maps a step counter to that step's rate, in tensor arithmetic, and the step applies it to the state's own counter — so the same line works in an eager loop and inside a jitted step:
 
-<!-- $MDX skip -->
 ```ocaml
 let sched =
   Vega.Schedule.cosine_decay ~init_value:1e-3 ~decay_steps:1000 ()
@@ -69,7 +99,7 @@ Vega's structural optimizers step whole parameter structures. Each keeps its sta
 
 Steps are pure: they consume a state and return `(params', state')`. AdamW's `weight_decay` defaults to `Vega.rate 0.01` and is decoupled — applied to the parameters directly rather than through the adaptive scaling. `~decays` picks the leaves that decay, such as kaun's weights `w` and `table` and not its biases and norm parameters.
 
-```ocaml
+```ocaml {.run}
 let () =
   Nx.Rng.with_key (Nx.Rng.key 0) @@ fun () ->
   let params =
@@ -86,6 +116,10 @@ let () =
     (Int32.to_int (Nx.item [] ostate.step))
 ```
 
+```output
+mu.l1.w: [16; 4]  step: 0
+```
+
 ## Losses
 
 A loss maps predictions and targets to a scalar tensor — the shape `Rune.grad` requires of an objective. Classification losses take raw logits and evaluate in log space, so they are finite and accurate at any logit magnitude:
@@ -99,7 +133,7 @@ A loss maps predictions and targets to a scalar tensor — the shape `Rune.grad`
 
 All reduce with `` `Mean`` by default (keeping the objective's scale independent of batch size); pass `~reduction:`` `Sum`` to add instead.
 
-```ocaml
+```ocaml {.run}
 let () =
   let logits =
     Nx.create Nx.float32 [| 2; 3 |] [| 2.0; -1.0; 0.5; 0.1; 3.0; -0.2 |]
@@ -109,11 +143,15 @@ let () =
   Printf.printf "loss = %.4f\n" (Nx.item [] l)
 ```
 
+```output
+loss = 0.1664
+```
+
 ## Data
 
 A dataset is a tensor — or a pair of tensors — whose axis 0 indexes examples. `Data.batches` and `Data.batches2` cut it into a standard `Seq.t` of minibatches; there is no iterator type of its own, so `Seq.map`, `Seq.take`, `Seq.fold_left` compose any further transformation:
 
-```ocaml
+```ocaml {.run}
 let () =
   let x = Nx.create Nx.float32 [| 10; 2 |] (Array.init 20 float_of_int) in
   let y = Nx.create Nx.int64 [| 10 |] (Array.init 10 Int64.of_int) in
@@ -125,9 +163,14 @@ let () =
      pass ~drop_last:true to drop it. *)
 ```
 
+```output
+batch: x [4; 2]  y [4]
+batch: x [4; 2]  y [4]
+batch: x [2; 2]  y [2]
+```
+
 Batches are views of the data, in order. A shuffled epoch takes the examples in an order drawn from a key, inputs and targets by the same order, then cuts them. Drawing epoch `e`'s order from `Nx.Rng.fold_in key e` makes the run reproducible, and lets a resumed run draw epoch `e` again on its own:
 
-<!-- $MDX skip -->
 ```ocaml
 let key = Nx.Rng.key 42 in
 let state = ref (params, Vega.adamw_init mlp params) in
@@ -147,7 +190,7 @@ The `kaun.datasets` library provides MNIST, Fashion-MNIST, and CIFAR-10 loaders 
 
 Metrics map a batch of predictions and integer labels to a plain `float` — evaluation summaries, never differentiated (train against `Loss`). Multiclass metrics share the sparse-label convention of `Loss.softmax_cross_entropy_sparse`: logits (or probabilities) in, int64 class indices as labels, argmax over the last axis as the predicted class:
 
-```ocaml
+```ocaml {.run}
 let () =
   let logits =
     Nx.create Nx.float32 [| 4; 3 |]
@@ -158,11 +201,16 @@ let () =
   Printf.printf "macro F1: %.2f\n" (Metric.f1 logits labels)
 ```
 
+```output
+accuracy: 0.75
+macro F1: 0.78
+```
+
 Available: `accuracy`, `top_k_accuracy`, `confusion_matrix`, `precision`, `recall`, `f1` (each `` `Macro`` or `` `Micro``), and `auc_roc`.
 
 Metrics are pure and hold no state; aggregation across batches is your fold. Batch means of `accuracy`, `top_k_accuracy`, and micro-averaged scores weighted by batch size equal the dataset value:
 
-```ocaml
+```ocaml {.run}
 let () =
   Nx.Rng.with_key (Nx.Rng.key 0) @@ fun () ->
   let params =
@@ -186,6 +234,10 @@ let () =
     (100. *. correct /. float_of_int total)
 ```
 
+```output
+test accuracy: 32.00%
+```
+
 **Warning.** `auc_roc` and macro-averaged scores do not decompose over batches: averaging per-batch values is not the dataset-level metric. Compute them once over the full evaluation set.
 
 ## Train vs. eval mode
@@ -207,3 +259,5 @@ For complete programs, see [`examples/02-mnist`](https://github.com/raven-ml/rav
 
 - [Saving and Pretrained Weights](04-saving-and-pretrained.md) — persisting parameters and optimizer state
 - [PyTorch Comparison](05-pytorch-comparison.md) — the same concepts in PyTorch vocabulary
+
+<!-- quill f98e6572a4e05325a91c309cacc5c6d1 -->

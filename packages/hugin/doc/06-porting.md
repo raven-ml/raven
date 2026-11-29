@@ -7,11 +7,13 @@ scales they concern: an axis label is the title of the channel that reads
 the axis's scale, a limit is the domain of that scale. This page maps each
 function of the first hugin to its counterpart.
 
-```ocaml
-open Hugin
+```ocaml {.run}
+#require "hugin"
+#require "nx"
+```
 
-let x = Nx.linspace Nx.float64 0. 6.28 100
-let y = Nx.sin x
+```ocaml {.run}
+open Hugin
 ```
 
 ## A ported plot
@@ -19,7 +21,6 @@ let y = Nx.sin x
 A line with a label, axis labels, a limit, a log scale and a legend in a
 corner:
 
-<!-- $MDX skip -->
 ```ocaml
 (* The first hugin *)
 Hugin.line ~x ~y ~label:"sin" ~line_style:`Dashed ()
@@ -28,8 +29,10 @@ Hugin.line ~x ~y ~label:"sin" ~line_style:`Dashed ()
 |> Hugin.render_png "sin.png"
 ```
 
-```ocaml
-let () =
+```ocaml {.run}
+let sin_figure =
+  let x = Nx.linspace Nx.float64 0. 6.28 100 in
+  let y = Nx.sin x in
   layer
     [
       line
@@ -38,7 +41,16 @@ let () =
         ~stroke:(strings [| "sin" |]) ~dash:(const Dash.dashed) ();
       legend ~side:(`Inside `Top_right) "color";
     ]
-  |> save "sin.png"
+```
+
+```output
+val sin_figure : Hugin.t = 
+```
+
+![Figure of line marks](06-porting.figures/14e9fc4198fea51e40d709ac0c03fe96.svg)
+
+```output
+
 ```
 
 A legend entry comes from a category of a scale, so the label becomes a
@@ -144,3 +156,5 @@ fixes them.
 A context preset of the first hugin scaled a theme it was given; a preset
 now is a theme, and `Theme.v` combines presets through their accessors, as
 [Composition and Layout](04-composition-and-layout.md) shows.
+
+<!-- quill 54e1222e8f478ab604852511b33bddbf -->

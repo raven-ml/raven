@@ -7,7 +7,6 @@ function.
 
 ## A training step
 
-<!-- $MDX skip -->
 ```ocaml
 let sched =
   Vega.Schedule.warmup_cosine_decay ~init_value:0.0 ~peak_value:1e-3
@@ -50,7 +49,6 @@ between the backward pass and the step:
 Your own transformation is a function over the structure, usually one
 `Nx.Ptree.map`. To centralize the gradients of every matrix, for instance:
 
-<!-- $MDX skip -->
 ```ocaml
 let centralize p grads =
   Nx.Ptree.map p
@@ -82,7 +80,6 @@ accepts, a function of the leaf's path and shape, by default every leaf.
 Biases and normalisation parameters are commonly left out by their field
 names:
 
-<!-- $MDX skip -->
 ```ocaml
 let decays path _ =
   match List.rev (Nx.Ptree.Path.segments path) with
@@ -107,7 +104,6 @@ description keeps the model's paths, so its half-precision draws are those of
 one step over the whole model, as the parts section of
 [`vega.mli`](../lib/vega.mli) states:
 
-<!-- $MDX skip -->
 ```ocaml
 let part name p =
   Nx.Ptree.v (fun c x -> Nx.Ptree.Walk.(field c name (structure p)) x)
@@ -140,7 +136,12 @@ it, and one function from a leaf's path to its part cuts the model. The parts
 section of [`vega.mli`](../lib/vega.mli) states the rules and their three
 limits.
 
-```ocaml
+```ocaml {.run}
+#require "vega"
+#require "nx"
+```
+
+```ocaml {.run}
 module Block = struct
   type ('a, _) t = { w : 'a; b : 'a }
 
@@ -202,24 +203,59 @@ let update (params, (muon, adamw)) grads =
   in
   (over w (over rest params), (muon, adamw))
 
-let params =
+let () =
   let block () =
     {
       Block.w = Nx.ones Nx.float32 [| 4; 4 |];
       b = Nx.zeros Nx.float32 [| 4 |];
     }
   in
-  {
-    Model.blocks = [ block (); block () ];
-    head = Nx.ones Nx.float32 [| 2; 4 |];
-  }
+  let params =
+    {
+      Model.blocks = [ block (); block () ];
+      head = Nx.ones Nx.float32 [| 2; 4 |];
+    }
+  in
+  let state =
+    ( Vega.muon_init part (only `Muon params),
+      Vega.adamw_init part (only `Adamw params) )
+  in
+  (* One step, the parameters standing in for their gradient. *)
+  ignore (update (params, state) params)
+```
 
-let state =
-  ( Vega.muon_init part (only `Muon params),
-    Vega.adamw_init part (only `Adamw params) )
-
-(* One step, the parameters standing in for their gradient. *)
-let params, state = update (params, state) params
+```output
+module Block :
+  sig
+    type ('a, _) t = { w : 'a; b : 'a; }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'e) t -> ('b, 'f) t
+  end
+module Model :
+  sig
+    type ('a, 'd) t = { blocks : ('a, 'd) Block.t list; head : 'a; }
+    val walk :
+      ('a, 'b, 'c, 'd) Nx.Ptree.Walk.cursor -> ('a, 'e) t -> ('b, 'f) t
+  end
+type leaf = Nx.host Nx.float32_t
+val model : ((leaf, Nx.host) Model.t, Nx.host) Nx.Ptree.t = <abstr>
+val part : ((leaf option, Nx.host) Model.t, Nx.host) Nx.Ptree.t = <abstr>
+val kind : Nx.Ptree.Path.t -> [> `Adamw | `Muon ] = <fun>
+val only : [> `Adamw | `Muon ] -> ('a, 'b) Model.t -> ('a option, 'b) Model.t =
+  <fun>
+val over : ('a option, 'b) Model.t -> ('a, 'b) Model.t -> ('a, 'b) Model.t =
+  <fun>
+val muon_lr : '_weak1 Vega.Schedule.t = <fun>
+val adamw_lr : '_weak2 Vega.Schedule.t = <fun>
+val update :
+  (leaf, Nx.host) Model.t *
+  (((leaf option, Nx.host) Model.t, Nx.host) Vega.sgd_state *
+   ((leaf option, Nx.host) Model.t, Nx.host) Vega.adam_state) ->
+  (leaf, Nx.host) Model.t ->
+  (leaf, Nx.host) Model.t *
+  (((leaf option, Nx.host) Model.t, Nx.host) Vega.sgd_state *
+   ((leaf option, Nx.host) Model.t, Nx.host) Vega.adam_state) =
+  <fun>
 ```
 
 `update` is one step of the whole model. `kind` puts each leaf in one part,
@@ -236,7 +272,6 @@ state type has its structure over the parameters' one: `sgd_ptree`,
 `adafactor_ptree` and `lbfgs_ptree`. A state's leaves are named by the field
 and the parameter's path:
 
-<!-- $MDX skip -->
 ```ocaml
 Nx.Ptree.visits (Vega.adam_ptree model) st
 (* mu.w, mu.b, nu.w, nu.b, step *)
@@ -246,7 +281,6 @@ Those names are the ones a saved file stores, and the structure is what a
 compiled step takes. With the state an argument of the step, donated at each
 call, a whole training step is one program that replays on every call:
 
-<!-- $MDX skip -->
 ```ocaml
 let state = Nx.Ptree.pair model (Vega.adam_ptree model)
 
@@ -281,7 +315,6 @@ wraps a step: it divides the gradients, applies the step if they are all
 finite, keeps the parameters and the whole optimizer state if not, and returns
 the scale for the next step:
 
-<!-- $MDX skip -->
 ```ocaml
 let model_state = Nx.Ptree.pair model (Vega.adam_ptree model)
 
@@ -300,3 +333,5 @@ parameters lie, `Vega.Loss_scale.dynamic Nx.Host.on` on the host. With
 - [Learning Rate Schedules](03-schedules.md) — decay, warmup, restarts, and composition
 - [Getting Started](01-getting-started.md) — parameters as a structure, your first optimizer
 - [Optax Comparison](04-optax-comparison.md) — mapping from Python's Optax to Vega
+
+<!-- quill d1604ee253bc746459f9e5e864ebc0d1 -->

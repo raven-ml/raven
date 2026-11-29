@@ -11,7 +11,12 @@ A call retraces exactly when its key is new to the compiled function. The key
 holds each array's dtype, shape and placement, so calls whose arrays differ only
 in their elements share it:
 
-```ocaml
+```ocaml {.run}
+#require "rune"
+#require "nx"
+```
+
+```ocaml {.run}
 let traces = ref 0
 
 let affine =
@@ -28,8 +33,18 @@ let () =
   ignore (affine (v 5))
 ```
 
-```ocaml
-# let () = Printf.printf "%d traces\n" !traces;;
+```output
+val traces : int ref = {contents = 0}
+val affine : (float, '_weak1, '_weak2) Nx.t -> (float, '_weak1, '_weak2) Nx.t =
+  <fun>
+val v : int -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+```
+
+```ocaml {.run}
+let () = Printf.printf "%d traces\n" !traces
+```
+
+```output
 2 traces
 ```
 
@@ -45,7 +60,7 @@ A compiled training step computes the loss, its gradient and the update in
 one program. The parameters are a pair, and the step's signature has one
 structure for them and one for its result:
 
-```ocaml
+```ocaml {.run}
 let params = Nx.Ptree.(pair tensor tensor)
 
 let inputs = Nx.create Nx.float64 [| 4 |] [| 0.; 1.; 2.; 3. |]
@@ -70,8 +85,45 @@ let loss, (w, b) =
   train 200 (Nx.scalar Nx.float64 0., Nx.scalar Nx.float64 0.)
 ```
 
-```ocaml
-# let () = Nx.print loss; Nx.print w; Nx.print b;;
+```output
+val params :
+  (('_weak3, '_weak4, '_weak5) Nx.t * ('_weak6, '_weak7, '_weak5) Nx.t,
+   '_weak5)
+  Nx.Ptree.t = <abstr>
+val inputs : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4] [0, 1, 2, 3]
+val targets : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4] [1, 3, 5, 7]
+val mse :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val step :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+  ((float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+   (float, Nx.Dtype.float64_elt, Nx.host) Nx.t) =
+  <fun>
+val train :
+  int ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+  ((float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+   (float, Nx.Dtype.float64_elt, Nx.host) Nx.t) =
+  <fun>
+val loss : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [] 2.4461198e-14
+val w : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [] 2.0000001
+val b : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [] 0.99999976
+```
+
+```ocaml {.run}
+let () = Nx.print loss; Nx.print w; Nx.print b
+```
+
+```output
 float64 [] 2.4461198e-14
 float64 [] 2.0000001
 float64 [] 0.99999976
@@ -90,7 +142,7 @@ into it. The donated value dies at the donation, and a later use raises
 consumed raises naming the entry point, here `Rune.jit'` (the Donation
 section of [`rune.mli`](../lib/rune.mli)):
 
-```ocaml
+```ocaml {.run}
 let decay = Rune.jit' (fun w -> Nx.Infix.(w *$ 0.5))
 
 let w = Nx.create Nx.float64 [| 3 |] [| 2.; 4.; 6. |]
@@ -99,17 +151,30 @@ let h = Nx.donate w
 let w' = decay h
 ```
 
-```ocaml
-# let () =
-    Nx.print w';
-    Printf.printf "equal: %b\n" (Nx.to_array kept = Nx.to_array w');
-    let tell x =
-      match Nx.to_array x with
-      | _ -> print_endline "alive"
-      | exception Invalid_argument msg -> print_endline msg
-    in
-    tell w;
-    tell h;;
+```output
+val decay : (float, '_weak8, '_weak9) Nx.t -> (float, '_weak8, '_weak9) Nx.t =
+  <fun>
+val w : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [3] [2, 4, 6]
+val kept : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3] [1, 2, 3]
+val h : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [3] [2, 4, 6]
+val w' : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [3] [1, 2, 3]
+```
+
+```ocaml {.run}
+let () =
+  Nx.print w';
+  Printf.printf "equal: %b\n" (Nx.to_array kept = Nx.to_array w');
+  let tell x =
+    match Nx.to_array x with
+    | _ -> print_endline "alive"
+    | exception Invalid_argument msg -> print_endline msg
+  in
+  tell w;
+  tell h
+```
+
+```output
 float64 [3] [1, 2, 3]
 equal: true
 Nx.to_array: float64 [3] was donated
@@ -126,7 +191,7 @@ A check (`Nx.check`) inside a compiled function is computed with the
 program, and the first that fails raises its exception as a check does: at
 once on the host, at the next wait on another set (the Checks section):
 
-```ocaml
+```ocaml {.run}
 let checked_log =
   Rune.jit' (fun x ->
       Nx.check Nx.Ptree.tensor (Nx.greater_s x 0.) x (fun i _ ->
@@ -134,11 +199,20 @@ let checked_log =
       Nx.log x)
 ```
 
-```ocaml
-# let () =
-    match checked_log (Nx.create Nx.float64 [| 3 |] [| 1.; -1.; 0. |]) with
-    | _ -> print_endline "no error"
-    | exception Failure msg -> print_endline msg;;
+```output
+val checked_log :
+  (float, '_weak10, '_weak11) Nx.t -> (float, '_weak10, '_weak11) Nx.t =
+  <fun>
+```
+
+```ocaml {.run}
+let () =
+  match checked_log (Nx.create Nx.float64 [| 3 |] [| 1.; -1.; 0. |]) with
+  | _ -> print_endline "no error"
+  | exception Failure msg -> print_endline msg
+```
+
+```output
 log of a nonpositive element at 1
 ```
 
@@ -152,18 +226,31 @@ of [`rune.mli`](../lib/rune.mli) states. Addition and multiplication are exact
 there, in the sense that a compiled call gives eager's bits for them, so a
 function of them does too:
 
-```ocaml
+```ocaml {.run}
 let poly x = Nx.Infix.((x * x * x) - (x *$ 3.) + x)
 let probe = Nx.create Nx.float64 [| 3 |] [| 0.1; 1.7; -2.3 |]
 let bits x = Array.map Int64.bits_of_float (Nx.to_array x)
 let exact = bits (Rune.jit' poly probe) = bits (poly probe)
 ```
 
-```ocaml
-# let () = Printf.printf "bit for bit: %b\n" exact;;
+```output
+val poly : (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t = <fun>
+val probe : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3] [0.1, 1.7, -2.3]
+val bits : (float, 'a, 'b) Nx.t -> int64 array = <fun>
+val exact : bool = true
+```
+
+```ocaml {.run}
+let () = Printf.printf "bit for bit: %b\n" exact
+```
+
+```output
 bit for bit: true
 ```
 
 The Numerics section names the other functions and draws that are exact, and
 the devices on which they are, and states the bound each other function
 holds, such as a sum, whose terms the compiler adds in an order of its own.
+
+<!-- quill 7ace312c61310e7dc190de85ebcd5e57 -->

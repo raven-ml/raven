@@ -5,14 +5,12 @@ state, and run optimization steps.
 
 ## Installation
 
-<!-- $MDX skip -->
 ```bash
 opam install vega
 ```
 
 Or build from source:
 
-<!-- $MDX skip -->
 ```bash
 git clone https://github.com/raven-ml/raven
 cd raven && dune build vega
@@ -20,7 +18,6 @@ cd raven && dune build vega
 
 Add to your `dune` file:
 
-<!-- $MDX skip -->
 ```dune
 (executable
  (name main)
@@ -32,7 +29,6 @@ Add to your `dune` file:
 Vega optimizers turn gradients into parameter updates. Here we minimize
 `f(x) = 0.5 * ||x||²` (whose gradient is simply `x`) using SGD:
 
-<!-- $MDX skip -->
 ```ocaml
 let () =
   (* The parameters are one tensor; this is its structure *)
@@ -73,7 +69,6 @@ A model's parameters are usually a record of tensors. Its structure comes from
 a `walk` that names each field, and `Nx.Ptree.instantiate` turns the module
 into the `Nx.Ptree.t` every optimizer takes:
 
-<!-- $MDX skip -->
 ```ocaml
 module Linear = struct
   type ('a, _) t = { w : 'a; b : 'a }
@@ -99,7 +94,6 @@ naming the first path at which they differ.
 Replace SGD with Adam for adaptive learning rates. Adam adjusts the effective
 step size per element using running moment estimates:
 
-<!-- $MDX skip -->
 ```ocaml
 let st = Vega.adam_init model params in
 let params, st = Vega.adam_step model ~lr:(Vega.rate 1e-3) st ~params ~grads
