@@ -1736,14 +1736,32 @@ let tape_classes mode v (t : tape) =
   if not (admits mode t.classes) then raise Too_wide;
   t.classes
 
+(* The terms an output a direct reduction down columns takes a pipeline of: its
+   few-term form's, from [few_columns_from] to NX_LOOP_LANES, each lane at most
+   one term, over at least [few_outputs] outputs, where it took at most 0.87 of
+   the row path's time on an M1 Max, by Sum, Max and Min at float32 and int32:
+   0.69 to 0.78 at 1024 outputs. *)
+let few_columns_from = 2
+let few_columns = K.loop_lanes
+let few_outputs = 1024
+
+(* The rows value of a direct reduction of [terms] an output over [outputs]
+   outputs down columns: its few-term pipeline's, or none where the row path
+   takes it. *)
+let column_rows ~terms ~outputs =
+  if terms >= few_columns_from && terms <= few_columns && outputs >= few_outputs
+  then Some terms
+  else None
+
 (* The key of a launch of [mode] of [v] elements a thread and tape [t], whose
    reduction's compute type is [ct], whose direct load, if any, has [bits] bits
    and whose map, outside tiles, takes quads where [quads]: an interpreter's,
    its tape's classes and, for a map, its quads or, for a scan, its chain by
-   [ct]; a direct reduction's, its terms' compute type and width; none for a
-   kernel of the library. The key is {!tape_key}'s shared array: never write
-   it. *)
-let key_at ?(bits = 32) ~quads mode ~v ~ct (t : tape) =
+   [ct]; a direct reduction's, its terms' compute type and width, and, where it
+   runs down columns, [column]: its terms an output; none for a kernel of the
+   library. But a column key, which is an array of its own, the key is
+   {!tape_key}'s shared array: never write it. *)
+let key_at ?(bits = 32) ?column ~quads mode ~v ~ct (t : tape) =
   match mode with
   | Map ->
       let q = if quads then bit K.key_quads else 0 in
@@ -1770,19 +1788,29 @@ let key_at ?(bits = 32) ~quads mode ~v ~ct (t : tape) =
         else if bits = 16 then bit K.key_bits16
         else bit K.key_bits8
       in
-      tape_key t (terms lor width)
+      let set = terms lor width in
+      begin match column with
+      | None -> tape_key t set
+      | Some rows ->
+          if rows < few_columns_from || rows > few_columns then
+            invalid_arg "Loop: no column pipeline of these rows";
+          let k = key_of set in
+          k.(K.key_columns) <- 1;
+          k.(K.key_rows) <- rows;
+          k
+      end
   | Reduce_centered -> tape_key t (if bits = 32 then 0 else bit K.key_bits16)
   | Direct | Cast _ | Reduce_row _ | Merge | Scan_direct | Carries -> [||]
 
 (* [key_at] of the launch of header [h]. *)
-let key ?bits mode h t =
+let key ?bits ?column mode h t =
   let v = h.(0) land 0xff in
   let quads =
     v = K.loop_most
     && h.(0) land K.loop_quads <> 0
     && h.(0) land K.loop_tiled = 0
   in
-  key_at ?bits ~quads mode ~v
+  key_at ?bits ?column ~quads mode ~v
     ~ct:((h.(K.loop_reduction - K.loop_mode) lsr 8) land 0xff)
     t
 
@@ -1791,6 +1819,21 @@ let subsets mask =
   List.filter (fun s -> s land lnot mask = 0) (List.init (mask + 1) Fun.id)
 
 let cross a b = List.concat_map (fun x -> List.map (fun y -> x lor y) b) a
+
+(* Whether a direct reduction's terms lie down columns of its load [o] over the
+   walk [w]: one reduced axis, the walk's last, of a stride other than 0 and 1,
+   after a kept axis along which [o] steps by one element, so that a simdgroup's
+   threads, an output each, read consecutive elements. *)
+let down_columns w (o : operand) =
+  let r = Array.length w.ext in
+  match o.access with
+  | Strided s ->
+      w.kept >= 1
+      && r = w.kept + 1
+      && s.(r - 2) = 1
+      && s.(r - 1) <> 1
+      && s.(r - 1) <> 0
+  | Pad _ -> false
 
 (* The keys of [k] that {!key} gives, as sets. *)
 let key_sets k =
@@ -1818,12 +1861,32 @@ let key_sets k =
         invalid_arg ("Loop.keys: no keys of " ^ K.name k);
       []
 
+(* A direct reduction's keys of the column form: each of [k]'s at each rows
+   value of the few-term form. *)
+let column_keys k =
+  match (k : K.t) with
+  | Loop_reduce_direct ->
+      let rows =
+        List.init (few_columns - few_columns_from + 1) (( + ) few_columns_from)
+      in
+      List.concat_map
+        (fun set ->
+          List.map
+            (fun r ->
+              let cs = key_of set in
+              cs.(K.key_columns) <- 1;
+              cs.(K.key_rows) <- r;
+              cs)
+            rows)
+        (key_sets k)
+  | _ -> []
+
 let keys () =
   Array.to_list K.all
   |> List.concat_map (fun k ->
       List.map
         (fun cs -> (k, cs))
-        (List.sort_uniq compare (List.map key_of (key_sets k))))
+        (List.sort_uniq compare (List.map key_of (key_sets k) @ column_keys k)))
 
 (* The launches of [mode] over groups [first] to [total] - 1, [step] at a time
    at least and at most [most], each of [cost n] for its [n] groups and [tickets
@@ -2555,6 +2618,14 @@ let direct = Atomic.make true
 
 let bound_direct b =
   Atomic.set direct b;
+  Plan.renew ()
+
+(* Whether a direct reduction down columns takes the column form: [false] in
+   tests that check it against the row path. *)
+let columns = Atomic.make true
+
+let bound_columns b =
+  Atomic.set columns b;
   Plan.renew ()
 
 (* The direct form of tape [t] over the walk [w] and the operands [all], where
@@ -3568,21 +3639,42 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
   in
   let h = header ~wide v in
   seti h K.loop_reduction word;
-  (* The mode and key of the direct form, or of the tape. A direct form whose
-     kernel's key the device refused runs as the tape, which folds its terms in
-     the same order. *)
-  let mode, key, form =
+  (* A direct Sum, Max or Min of [f], its load of [bits] bits, down columns, of
+     at most a block's terms an output, takes the column form, a thread an
+     output, at the key of its rows (column_rows), where the device grants it.
+     The key is an array of its own. *)
+  let column_key f ~bits =
+    let o = ops.((f lsr K.direct_operands) land 3) in
+    let fits =
+      (not once) && (not fold.centered) && Atomic.get columns
+      && (fold.rk = K.loop_sum || fold.rk = K.loop_max || fold.rk = K.loop_min)
+      && segs = 1 && down_columns w o
+    in
+    match if fits then column_rows ~terms ~outputs else None with
+    | None -> None
+    | Some r ->
+        let k = key ~bits ~column:r Reduce_direct h t in
+        if refused gpu (kernel_of Reduce_direct h) k then None else Some k
+  in
+  (* The mode and key of the column form, the direct form, or the tape, and
+     whether it is the column form. A direct form whose kernel's key the device
+     refused runs as the tape, which folds its terms in the same order. *)
+  let mode, key, form, column =
     match form with
-    | None -> (Reduce, key Reduce h t, None)
-    | Some f ->
+    | None -> (Reduce, key Reduce h t, None, false)
+    | Some f -> (
         let m =
           row_kernel ~rk:fold.rk ~ct:(compute carrier) ~how:(how_of f)
             ~axes:(Array.length w.ext - w.kept)
         in
         let bits = bits ops.((f lsr K.direct_operands) land 3).dtype in
         let cs = key ~bits m h t in
-        if refused gpu (kernel_of m h) cs then (Reduce, key Reduce h t, None)
-        else (m, cs, form)
+        if refused gpu (kernel_of m h) cs then
+          (Reduce, key Reduce h t, None, false)
+        else
+          match column_key f ~bits with
+          | Some k -> (Reduce_direct, k, form, true)
+          | None -> (m, cs, form, false))
   in
   if once && form = None then raise Not_once;
   (* A unit is [g] blocks of an output, a power of two up to its blocks; an
@@ -3627,154 +3719,184 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
   let shared =
     if form = None then Int.max (t.pl.top * plane_bytes v) scratch else scratch
   in
-  let dispatch = if form = None then dispatch else 0 in
-  (* A group's run: [g] blocks of its [per] outputs side by side, each output's
-     next 16 v terms or all it has. Its bytes are a share of its [runs] runs'
-     over the box of those outputs by their blocks' terms, which follow one
-     another (reduce_mode); its work and chain are 16 v terms of each slot's
-     lanes, so that a lane of fewer terms pays for its first place. A group's
-     chain is its runs', then its lanes' and blocks' trees and its finish. *)
-  let tile_bytes =
-    let b =
-      box ~ext:w.ext ~kept:w.kept ~outputs:per
-        ~terms:(Int.min len (g * K.loop_block))
+  if column then begin
+    (* A group's 256 threads put 256 outputs, each of its [terms]: a lane's term
+       a load, then the lanes' tree and the finish. *)
+    let cost n =
+      let b = box ~ext:w.ext ~kept:w.kept ~outputs:threads ~terms in
+      {
+        Plan.bytes =
+          n
+          * (box_traffics ~ext:w.ext b ops
+            + put_cost ~fin:fold.fin ~per:threads ~outputs dsts);
+        lone = 0;
+        lones = 0;
+        ops = n * threads * terms * fold_ops;
+        chain =
+          (ceil_div terms K.loop_lanes * fold_links)
+          + (levels_of K.loop_lanes * (fold_links + 8))
+          + (2 * Plan.read_links);
+      }
     in
-    ceil_div (box_traffics ~ext:w.ext b ops) runs
-  in
-  let tile_ops, tile_chain =
-    let o, c =
-      tape_cost ~dispatch ~rank:(Array.length w.ext) t.body ~from:0 t.body.n
-    in
-    (threads * v * o, v * c)
-  in
-  (* A run's bytes, operations and chain, a row's kernel's by its terms' work
-     ({!row_ops}), a second pass's by {!centered_ops}, after its first's where
-     [once]. *)
-  let row = match mode with Reduce_row _ -> true | _ -> false in
-  let how = match form with Some f -> how_of f | None -> K.direct_as_is in
-  let centered =
-    fold.centered && Option.is_some form
-    && match mode with Reduce_row _ | Reduce_centered -> true | _ -> false
-  in
-  let plain_bytes = if row then row_passes ~how * tile_bytes else tile_bytes in
-  let plain_ops =
-    if row then threads * v * row_ops ~how
-    else tile_ops + (threads * v * fold_ops)
-  in
-  let plain_chain =
-    if row then v * row_links ~how else tile_chain + (v * fold_links)
-  in
-  (* A centered fold runs its first pass where [once], then its second, which
-     reads the tile again but in a row's kernel. [how] holds only where [form]
-     does, as [row] and [centered] do. *)
-  let run_bytes =
-    if not centered then plain_bytes
-    else (if once then plain_bytes else 0) + (centered_passes ~how * tile_bytes)
-  in
-  let run_ops =
-    if not centered then plain_ops
-    else
-      (if once then plain_ops else 0)
-      + (if row then 0 else tile_ops)
-      + (threads * v * centered_ops ~how ~rk:fold.rk)
-  in
-  let run_chain =
-    if not centered then plain_chain
-    else
-      (if once then plain_chain else 0)
-      + (if row then 0 else tile_chain)
-      + (v * centered_links ~how ~rk:fold.rk)
-  in
-  (* A merge's group puts one output; a group of runs puts its [per] units'
-     outputs. *)
-  let put_bytes = Array.length dsts * Plan.line * pack in
-  let puts = put_cost ~fin:fold.fin ~per ~outputs dsts in
-  (* [n] groups of [rn] runs each; where [once], the center's trees too. Where
-     it [merges], each output's last group to finish merges its [m] states, so
-     the [n / m] outputs' merges may share a core. *)
-  let trees = if once then 2 else 1 in
-  let group_cost ~rn ~merges n =
-    {
-      Plan.bytes = n * ((rn * run_bytes) + puts + (2 * state_bytes));
-      lone = (if merges then m * state_bytes else 0);
-      lones = (if merges then ceil_div n m else 0);
-      ops = n * rn * run_ops;
-      chain =
-        ((rn * run_chain)
-        + (trees * levels_of span * (fold_links + 8))
-        + (trees * levels_of g * (fold_links + 8))
-        + (2 * Plan.read_links)
-        +
-        if merges then levels_of m * ((2 * Plan.read_links) + fold_links) else 0
-        );
-    }
-  in
-  let total = ceil_div (outputs * m) per in
-  let kernel = kernel_of mode h in
-  (* A pass [once] may yet raise [Not_once] and launch another key: it ranks its
-     own, and its launches ask the grant. *)
-  let resident =
-    if once then ranked gpu kernel key ~shared
-    else granted gpu kernel key ~shared
-  in
-  let one_fits =
-    seconds ~gpu ~groups:1 ~resident (group_cost ~rn:runs ~merges:false 1)
-    <= Plan.allowed ()
-  in
-  let ticketed =
-    one_fits
-    && (m = 1
-       ||
-       match
-         most_groups ~gpu ~total ~step:m ~resident
-           (group_cost ~rn:runs ~merges:true)
-       with
-       | _ -> true
-       | exception Over_budget -> false)
-  in
-  let partials_end =
-    if m > 1 then partials + (outputs * m * state_bytes) else partials
-  in
-  if once && not (m = 1 && ticketed) then raise Not_once;
-  if ticketed then
-    ( launches ~key ~gpu mode ~total
-        ~step:(if m > 1 then m else 1)
-        ~shared ~fields ~table ~h
-        ~cost:(group_cost ~rn:runs ~merges:(m > 1))
-        ~tickets:(fun _ n -> if m > 1 then n / m else 0)
-        (),
-      partials_end )
-  else if one_fits then begin
-    (* Apart: the groups leave their states, then loop_merge's groups merge an
-       output's [m] each. *)
-    h.(0) <- h.(0) lor K.loop_apart;
-    let parts =
-      launches ~key ~gpu mode ~total ~step:1 ~shared ~fields ~table ~h
-        ~cost:(group_cost ~rn:runs ~merges:false)
+    ( launches ~key ~gpu mode ~total:(ceil_div outputs threads) ~step:1 ~shared
+        ~fields ~table ~h ~cost
         ~tickets:(fun _ _ -> 0)
-        ()
-    in
-    ( parts @ merge_launches ~gpu ~outputs ~m ~put_bytes ~fields ~table h,
-      partials_end )
+        (),
+      partials )
   end
-  else begin
-    (* A group's runs past a launch: in pieces, each thread's state between them
-       in the workspace past the parts, then apart where an output has several
-       groups. *)
-    h.(0) <- h.(0) lor K.loop_pieces;
-    if m > 1 then h.(0) <- h.(0) lor K.loop_apart;
-    let parts, _ =
-      stepped ~word:K.loop_from ~key ~gpu mode ~total ~steps:runs ~first:Fun.id
-        ~shared ~fields ~table ~h
-        ~cost:(fun rn -> group_cost ~rn ~merges:false)
-        ()
+  else
+    let dispatch = if form = None then dispatch else 0 in
+    (* A group's run: [g] blocks of its [per] outputs side by side, each
+       output's next 16 v terms or all it has. Its bytes are a share of its
+       [runs] runs' over the box of those outputs by their blocks' terms, which
+       follow one another (reduce_mode); its work and chain are 16 v terms of
+       each slot's lanes, so that a lane of fewer terms pays for its first
+       place. A group's chain is its runs', then its lanes' and blocks' trees
+       and its finish. *)
+    let tile_bytes =
+      let b =
+        box ~ext:w.ext ~kept:w.kept ~outputs:per
+          ~terms:(Int.min len (g * K.loop_block))
+      in
+      ceil_div (box_traffics ~ext:w.ext b ops) runs
     in
-    let held = List.fold_left (fun n l -> Int.max n l.groups) 0 parts in
-    ( (if m > 1 then
-         parts @ merge_launches ~gpu ~outputs ~m ~put_bytes ~fields ~table h
-       else parts),
-      partials_end + (held * threads * state_bytes) )
-  end
+    let tile_ops, tile_chain =
+      let o, c =
+        tape_cost ~dispatch ~rank:(Array.length w.ext) t.body ~from:0 t.body.n
+      in
+      (threads * v * o, v * c)
+    in
+    (* A run's bytes, operations and chain, a row's kernel's by its terms' work
+       ({!row_ops}), a second pass's by {!centered_ops}, after its first's where
+       [once]. *)
+    let row = match mode with Reduce_row _ -> true | _ -> false in
+    let how = match form with Some f -> how_of f | None -> K.direct_as_is in
+    let centered =
+      fold.centered && Option.is_some form
+      && match mode with Reduce_row _ | Reduce_centered -> true | _ -> false
+    in
+    let plain_bytes =
+      if row then row_passes ~how * tile_bytes else tile_bytes
+    in
+    let plain_ops =
+      if row then threads * v * row_ops ~how
+      else tile_ops + (threads * v * fold_ops)
+    in
+    let plain_chain =
+      if row then v * row_links ~how else tile_chain + (v * fold_links)
+    in
+    (* A centered fold runs its first pass where [once], then its second, which
+       reads the tile again but in a row's kernel. [how] holds only where [form]
+       does, as [row] and [centered] do. *)
+    let run_bytes =
+      if not centered then plain_bytes
+      else
+        (if once then plain_bytes else 0) + (centered_passes ~how * tile_bytes)
+    in
+    let run_ops =
+      if not centered then plain_ops
+      else
+        (if once then plain_ops else 0)
+        + (if row then 0 else tile_ops)
+        + (threads * v * centered_ops ~how ~rk:fold.rk)
+    in
+    let run_chain =
+      if not centered then plain_chain
+      else
+        (if once then plain_chain else 0)
+        + (if row then 0 else tile_chain)
+        + (v * centered_links ~how ~rk:fold.rk)
+    in
+    (* A merge's group puts one output; a group of runs puts its [per] units'
+       outputs. *)
+    let put_bytes = Array.length dsts * Plan.line * pack in
+    let puts = put_cost ~fin:fold.fin ~per ~outputs dsts in
+    (* [n] groups of [rn] runs each; where [once], the center's trees too. Where
+       it [merges], each output's last group to finish merges its [m] states, so
+       the [n / m] outputs' merges may share a core. *)
+    let trees = if once then 2 else 1 in
+    let group_cost ~rn ~merges n =
+      {
+        Plan.bytes = n * ((rn * run_bytes) + puts + (2 * state_bytes));
+        lone = (if merges then m * state_bytes else 0);
+        lones = (if merges then ceil_div n m else 0);
+        ops = n * rn * run_ops;
+        chain =
+          ((rn * run_chain)
+          + (trees * levels_of span * (fold_links + 8))
+          + (trees * levels_of g * (fold_links + 8))
+          + (2 * Plan.read_links)
+          +
+          if merges then levels_of m * ((2 * Plan.read_links) + fold_links)
+          else 0);
+      }
+    in
+    let total = ceil_div (outputs * m) per in
+    let kernel = kernel_of mode h in
+    (* A pass [once] may yet raise [Not_once] and launch another key: it ranks
+       its own, and its launches ask the grant. *)
+    let resident =
+      if once then ranked gpu kernel key ~shared
+      else granted gpu kernel key ~shared
+    in
+    let one_fits =
+      seconds ~gpu ~groups:1 ~resident (group_cost ~rn:runs ~merges:false 1)
+      <= Plan.allowed ()
+    in
+    let ticketed =
+      one_fits
+      && (m = 1
+         ||
+         match
+           most_groups ~gpu ~total ~step:m ~resident
+             (group_cost ~rn:runs ~merges:true)
+         with
+         | _ -> true
+         | exception Over_budget -> false)
+    in
+    let partials_end =
+      if m > 1 then partials + (outputs * m * state_bytes) else partials
+    in
+    if once && not (m = 1 && ticketed) then raise Not_once;
+    if ticketed then
+      ( launches ~key ~gpu mode ~total
+          ~step:(if m > 1 then m else 1)
+          ~shared ~fields ~table ~h
+          ~cost:(group_cost ~rn:runs ~merges:(m > 1))
+          ~tickets:(fun _ n -> if m > 1 then n / m else 0)
+          (),
+        partials_end )
+    else if one_fits then begin
+      (* Apart: the groups leave their states, then loop_merge's groups merge an
+         output's [m] each. *)
+      h.(0) <- h.(0) lor K.loop_apart;
+      let parts =
+        launches ~key ~gpu mode ~total ~step:1 ~shared ~fields ~table ~h
+          ~cost:(group_cost ~rn:runs ~merges:false)
+          ~tickets:(fun _ _ -> 0)
+          ()
+      in
+      ( parts @ merge_launches ~gpu ~outputs ~m ~put_bytes ~fields ~table h,
+        partials_end )
+    end
+    else begin
+      (* A group's runs past a launch: in pieces, each thread's state between
+         them in the workspace past the parts, then apart where an output has
+         several groups. *)
+      h.(0) <- h.(0) lor K.loop_pieces;
+      if m > 1 then h.(0) <- h.(0) lor K.loop_apart;
+      let parts, _ =
+        stepped ~word:K.loop_from ~key ~gpu mode ~total ~steps:runs
+          ~first:Fun.id ~shared ~fields ~table ~h
+          ~cost:(fun rn -> group_cost ~rn ~merges:false)
+          ()
+      in
+      let held = List.fold_left (fun n l -> Int.max n l.groups) 0 parts in
+      ( (if m > 1 then
+           parts @ merge_launches ~gpu ~outputs ~m ~put_bytes ~fields ~table h
+         else parts),
+        partials_end + (held * threads * state_bytes) )
+    end
 
 let order_of rank ~reduced =
   let kept =

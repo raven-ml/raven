@@ -389,6 +389,11 @@ def name_of(lib, fields):
 
 # MTLDataTypeBool, a function constant's type in a metallib's metadata.
 BOOL_TYPE = 53
+UINT_TYPE = 33
+# A function constant's MTLDataType, as a pipelines script names its value's
+# type (metal-pipelines-script(5)), and the value's JSON.
+VALUE_TYPES = {BOOL_TYPE: ("ConstantBool", bool),
+               UINT_TYPE: ("ConstantUInt", int)}
 
 
 def constants(lib):
@@ -596,10 +601,16 @@ def first_private(lib, name):
     return bytes(out)
 
 
-def specialised_size(lib, name, values):
+def specialised_size(lib, name, values, types):
     """The bytes of SIZES_ARCH code of the kernel [name] of the metallib
-    [lib] specialised by [values], each bool constant's (index, value):
-    the archive holds that one pipeline."""
+    [lib] specialised by [values], each constant's (index, value), at its
+    MTLDataType in [types], by index: the archive holds that one
+    pipeline."""
+    def given(i, v):
+        ty, value = VALUE_TYPES[types[i]]
+        return {"id_type": "FunctionConstantIndex", "id": {"data": i},
+                "value_type": ty, "value": {"data": value(v)}}
+
     with tempfile.TemporaryDirectory() as directory:
         d = Path(directory)
         source, archive, spec = (d / "in.metallib", d / "out.metallib",
@@ -610,10 +621,7 @@ def specialised_size(lib, name, values):
                 "paths": [{"label": "nx", "path": str(source)}],
                 "specialized_functions": [{
                     "label": "nxc", "function": f"alias:nx#{name}",
-                    "constant_values": [
-                        {"id_type": "FunctionConstantIndex",
-                         "id": {"data": i}, "value_type": "ConstantBool",
-                         "value": {"data": bool(v)}} for i, v in values]}]},
+                    "constant_values": [given(i, v) for i, v in values]}]},
             "pipelines": {"compute_pipelines": [
                 {"compute_function": f"alias:nxc#{name}",
                  "support_indirect_command_buffers": True}]}}))
@@ -819,7 +827,8 @@ def sizes(families, chosen, stale, count):
         if v == "-" or families[n] == STEPS_FAMILY:
             continue
         lib = libs[families[n]] if n in keyed else library
-        code[(n, v)] = specialised_size(lib, n, values_of(values))
+        code[(n, v)] = specialised_size(lib, n, values_of(values),
+                                        dict(declares[n]))
     load = os.getloadavg()[0]
     host = machine()
     date = datetime.datetime.now(datetime.timezone.utc).strftime(

@@ -17,6 +17,7 @@ LOOP_KERNELS(loop_reduce, reduced)
    A Logsumexp's or Moments' second pass, with its first where it runs in
    one launch, takes a kernel of its own. */
 LOOP_KERNEL(loop_reduce_direct) {
+  if (key_columns) return column_mode(loop_of(w, pl, me, 4, false), gid);
   reduce_mode<by_registers, 4>(loop_of(w, pl, me, 4, false), pl, gid);
 }
 

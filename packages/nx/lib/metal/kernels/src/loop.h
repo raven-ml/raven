@@ -119,20 +119,13 @@ static inline uint extreme_key(int t, bool up) {
 }
 static inline uint extreme_key(uint t, bool up) { return t; }
 
-/* Lane terms [e0] to [e0] + K - 1, those below [n] unless [whole], each
-   taken by [how], folded into [a], [at] and [has] in order, as fold_words
-   folds them. An Arg's position is its term's index past the row, [base]
-   + 16 e. Where [plain], a float's terms are folded by plain adds and
-   comparisons, and [bad] set where a term is a NaN (direct_pass). */
-template <class T, class E, bool whole, bool plain, uint K>
+/* The K words [y] of loads of dtype [dt] taken by [how], as held_word's
+   words: by one switch a chunk rather than one a term. Where [plain], a
+   bfloat16's bits are shifted, its float's but at a NaN, which
+   direct_pass refolds. */
+template <bool plain, uint K>
 __attribute__((always_inline)) static inline void
-direct_fold(thread const loop &c, int rk, constant u64 *d, int dt, uint how,
-            uint e0, uint n, u64 L, bool along, uint p0, uint step, uint base,
-            thread T &a, thread uint &at, thread uint &has,
-            thread bool &bad) {
-  uint y[K];
-  direct_loads<E, whole, K>(c, d, e0, n, L, along, p0, step, y);
-  /* held_word's words, by one switch a chunk rather than one a term. */
+direct_words(int dt, uint how, thread uint *y) {
   switch (dt) {
   case NX_INT16:
 #pragma unroll
@@ -143,8 +136,6 @@ direct_fold(thread const loop &c, int rk, constant u64 *d, int dt, uint how,
     for (uint j = 0; j < K; j++) y[j] = uint(int(char(uchar(y[j]))));
     break;
   }
-  /* A bfloat16's bits shifted are its float's but at a NaN, which
-     direct_pass refolds. */
   switch (how) {
   case NX_DIRECT_TRUTH:
 #pragma unroll
@@ -162,6 +153,22 @@ direct_fold(thread const loop &c, int rk, constant u64 *d, int dt, uint how,
       y[j] = as_type<uint>(nx_metal_f16_to_float(ushort(y[j])));
     break;
   }
+}
+
+/* Lane terms [e0] to [e0] + K - 1, those below [n] unless [whole], each
+   taken by [how], folded into [a], [at] and [has] in order, as fold_words
+   folds them. An Arg's position is its term's index past the row, [base]
+   + 16 e. Where [plain], a float's terms are folded by plain adds and
+   comparisons, and [bad] set where a term is a NaN (direct_pass). */
+template <class T, class E, bool whole, bool plain, uint K>
+__attribute__((always_inline)) static inline void
+direct_fold(thread const loop &c, int rk, constant u64 *d, int dt, uint how,
+            uint e0, uint n, u64 L, bool along, uint p0, uint step, uint base,
+            thread T &a, thread uint &at, thread uint &has,
+            thread bool &bad) {
+  uint y[K];
+  direct_loads<E, whole, K>(c, d, e0, n, L, along, p0, step, y);
+  direct_words<plain, K>(dt, how, y);
   if (rk == NX_LOOP_SUM) {
 #pragma unroll
     for (uint j = 0; j < K; j++) {
@@ -455,10 +462,13 @@ static inline st centered_terms(thread const loop &c, int rk, st s,
 }
 
 /* State [a] then state [b] of a direct reduction [rk], as merge's: a
-   Moments' second sum in the position's word, as its float32's bits. */
+   Moments' second sum in the position's word, as its float32's bits.
+   Inlined, so that states merged in registers stay there: a call takes
+   their addresses, which puts them in memory. */
 template <class T>
-static inline void direct_merge(int rk, thread T &a, thread uint &at,
-                                thread uint &ah, T b, uint bt, uint bh) {
+__attribute__((always_inline)) static inline void
+direct_merge(int rk, thread T &a, thread uint &at, thread uint &ah, T b,
+             uint bt, uint bh) {
   switch (rk) {
   case NX_LOOP_SUM:
   case NX_LOOP_EXPS: a = c_add(a, b); return;
@@ -552,6 +562,134 @@ static inline st direct_block_tree(reduction r, threadgroup uint *scratch,
     return direct_blocks<int>(r.rk, scratch, x, s, j, l, g, count);
   default: return direct_blocks<uint>(r.rk, scratch, x, s, j, l, g, count);
   }
+}
+
+/* Columns
+
+   A direct Sum's, Max's or Min's column form: a thread takes one output,
+   [o] = (NX_LOOP_FIRST + group) 256 + thread, whose terms lie along the
+   loop's last axis, of stride [s1] in its load, from position [p0]. The
+   load's next output lies at the next position, so that a simdgroup's
+   loads read one line. Its 16 lanes are registers, lane l the terms
+   l + 16 e in order, as the row path's lane l of the output's one block;
+   their tree is direct_lanes': lane l with l + 8, 4, 2, 1. The row path's
+   span leaves out lanes that hold +0 or no term, which change no bit, so
+   the two give the same bits. The lanes' bound is [key_rows], the terms,
+   where a pipeline was made for them, else NX_LOOP_TERMS: with it known,
+   the compiler unrolls each lane and drops the empty ones. Its terms
+   come 16 at a time, one a lane, decoded by one switch (direct_words)
+   and folded by a reduction [RK] the pipeline compiles in: on an M1
+   Max, lanes that test their reduction and decode at each term take 5
+   times as long at 9 x 2^20. A lane's fold is direct_fold's: a Sum's
+   from +0; an extreme's from its first term, a later term taking its
+   place where its key passes (extreme_key). */
+constant bool key_columns [[function_constant(NX_KEY_COLUMNS)]];
+constant uint key_rows [[function_constant(NX_KEY_ROWS)]];
+
+/* A float sum's add with no choice of NaN (kept): the same bits but
+   where the sum is a NaN, which column_by then folds again. */
+static inline float plain_add(float a, float b) { return a + b; }
+static inline int plain_add(int a, int b) { return c_add(a, b); }
+static inline uint plain_add(uint a, uint b) { return c_add(a, b); }
+
+template <class T, class E, int RK, bool plain>
+static inline st column_lanes(thread const loop &c, constant u64 *d, int dt,
+                              uint how, uint rows, uint p0, uint s1) {
+  device const E *b = (device const E *)buffer_of(c, d);
+  const bool up = RK == NX_LOOP_MAX;
+  const st e = empty(RK);
+#define COLUMN_LANE(l)                                                         \
+  T a##l = as<T>(e.v);                                                         \
+  uint t##l = 0, h##l = e.has;
+  COLUMN_LANE(0) COLUMN_LANE(1) COLUMN_LANE(2) COLUMN_LANE(3)
+  COLUMN_LANE(4) COLUMN_LANE(5) COLUMN_LANE(6) COLUMN_LANE(7)
+  COLUMN_LANE(8) COLUMN_LANE(9) COLUMN_LANE(10) COLUMN_LANE(11)
+  COLUMN_LANE(12) COLUMN_LANE(13) COLUMN_LANE(14) COLUMN_LANE(15)
+#undef COLUMN_LANE
+  for (uint e0 = 0; e0 < rows; e0 += NX_LOOP_LANES) {
+    uint y[NX_LOOP_LANES];
+#pragma unroll
+    for (uint l = 0; l < NX_LOOP_LANES; l++)
+      y[l] = e0 + l < rows ? uint(b[p0 + (e0 + l) * s1]) : 0u;
+    direct_words<false, NX_LOOP_LANES>(dt, how, y);
+#define COLUMN_TAKE(l)                                                         \
+  if (e0 + l < rows) {                                                         \
+    const T x = as<T>(held_of(y[l], 0));                                       \
+    if (RK == NX_LOOP_SUM) a##l = plain ? plain_add(a##l, x) : c_add(a##l, x); \
+    else if (!h##l || (up ? extreme_key(x, up) > extreme_key(a##l, up)         \
+                          : extreme_key(x, up) < extreme_key(a##l, up))) {     \
+      a##l = x;                                                                \
+      h##l = 1;                                                                \
+    }                                                                          \
+  }
+    COLUMN_TAKE(0) COLUMN_TAKE(1) COLUMN_TAKE(2) COLUMN_TAKE(3)
+    COLUMN_TAKE(4) COLUMN_TAKE(5) COLUMN_TAKE(6) COLUMN_TAKE(7)
+    COLUMN_TAKE(8) COLUMN_TAKE(9) COLUMN_TAKE(10) COLUMN_TAKE(11)
+    COLUMN_TAKE(12) COLUMN_TAKE(13) COLUMN_TAKE(14) COLUMN_TAKE(15)
+#undef COLUMN_TAKE
+  }
+#define COLUMN_MERGE(x, y)                                                     \
+  if (plain && RK == NX_LOOP_SUM) a##x = plain_add(a##x, a##y);                \
+  else direct_merge(RK, a##x, t##x, h##x, a##y, t##y, h##y);
+  COLUMN_MERGE(0, 8) COLUMN_MERGE(1, 9) COLUMN_MERGE(2, 10)
+  COLUMN_MERGE(3, 11) COLUMN_MERGE(4, 12) COLUMN_MERGE(5, 13)
+  COLUMN_MERGE(6, 14) COLUMN_MERGE(7, 15)
+  COLUMN_MERGE(0, 4) COLUMN_MERGE(1, 5) COLUMN_MERGE(2, 6) COLUMN_MERGE(3, 7)
+  COLUMN_MERGE(0, 2) COLUMN_MERGE(1, 3)
+  COLUMN_MERGE(0, 1)
+#undef COLUMN_MERGE
+  st r = e;
+  r.v = of(a0);
+  r.has = h0;
+  return r;
+}
+
+/* The lanes of a Sum, Max or Min [rk] of T's, its loads of E: a Sum's by
+   plain adds, folded again with kept's NaNs where it ends a NaN. */
+template <class T, class E>
+static inline st column_by(thread const loop &c, int rk, constant u64 *d,
+                           int dt, uint how, uint rows, uint p0, uint s1) {
+  switch (rk) {
+  case NX_LOOP_SUM: {
+    const st r =
+        column_lanes<T, E, NX_LOOP_SUM, true>(c, d, dt, how, rows, p0, s1);
+    const T v = as<T>(r.v);
+    if (v == v) return r;
+    return column_lanes<T, E, NX_LOOP_SUM, false>(c, d, dt, how, rows, p0, s1);
+  }
+  case NX_LOOP_MAX:
+    return column_lanes<T, E, NX_LOOP_MAX, false>(c, d, dt, how, rows, p0, s1);
+  default:
+    return column_lanes<T, E, NX_LOOP_MIN, false>(c, d, dt, how, rows, p0, s1);
+  }
+}
+
+template <class T>
+static inline st column_terms(thread const loop &c, int rk, constant u64 *d,
+                              uint how, uint rows, uint p0, uint s1) {
+  const int dt = int(d[0] & 0xff);
+  if (key_bits16) return column_by<T, ushort>(c, rk, d, dt, how, rows, p0, s1);
+  if (key_bits8) return column_by<T, uchar>(c, rk, d, dt, how, rows, p0, s1);
+  return column_by<T, uint>(c, rk, d, dt, how, rows, p0, s1);
+}
+
+static inline void column_mode(thread const loop &c, uint gid) {
+  const reduction r = reduction_of(c);
+  const u64 O = hd(c, NX_LOOP_OUTPUTS), R = hd(c, NX_LOOP_TERMS);
+  const u64 o = (hd(c, NX_LOOP_FIRST) + gid) * NX_LOOP_THREADS + c.me;
+  if (o >= O) return;
+  const u64 f = hd(c, NX_LOOP_DIRECT);
+  constant u64 *d =
+      operand(c, NX_LOOP_LOADS, uint(f >> NX_DIRECT_OPERANDS) & 3);
+  const uint how = uint(f >> (NX_DIRECT_OPERANDS + 2)) & 3;
+  const int rank = int(hd(c, NX_LOOP_RANK));
+  const uint rows = key_rows != 0 ? key_rows : uint(R);
+  const uint p0 = uint(place(c, d, o * R)), s1 = uint(d[2 + rank - 1]);
+  st out;
+  if (key_int) out = column_terms<int>(c, r.rk, d, how, rows, p0, s1);
+  else if (key_uint) out = column_terms<uint>(c, r.rk, d, how, rows, p0, s1);
+  else out = column_terms<float>(c, r.rk, d, how, rows, p0, s1);
+  finish(c, r.rk, r.ct, r.fin, r.carrier, o, R, out);
 }
 
 /* Logsumexp's and Moments' first pass in the launch of their second

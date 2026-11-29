@@ -4471,6 +4471,192 @@ let law_reduce_direct c =
   cover "outputs of no term" (outputs > 0 && terms = 0);
   cover "no element" (numel c.rshape = 0)
 
+(* Column reductions *)
+
+(* [c]'s reduction as {!reduced_run}'s by the direct kernels, the column form
+   taken where [columns]. *)
+let columns_run c ~columns =
+  Fun.protect
+    ~finally:(fun () -> Nx_metal.bound_columns true)
+    (fun () ->
+      Nx_metal.bound_columns columns;
+      reduced_run c ~direct:true)
+
+(* Whether [t] is a launch of the column form, and its rows bound: the terms its
+   lanes' loops take, or 0 where they take the header's. *)
+let column_of (t : Plan.traced) =
+  if Nx_metal.Kernels.name t.kernel <> "loop_reduce_direct" then None
+  else if t.constants.(Nx_metal.Kernels.key_columns) = 0 then None
+  else Some t.constants.(Nx_metal.Kernels.key_rows)
+
+(* Reductions down columns: a Sum, Max or Min along the first axis of rows x
+   cols, or the middle axis of a batch of them, rows 1, 2, 16 and 17 as often as
+   all others together, 33, and the block's edge 1024 and 1025; the values
+   drawn, tied, or a column all INT_MIN at int32 or all 0 at uint32, which the
+   lanes' starts must not change. *)
+let columned =
+  let open Gen in
+  let rows =
+    frequency
+      [
+        (4, of_list ~pp:Format.pp_print_int [ 1; 2; 16; 17 ]);
+        (3, int_range 1 17);
+        (2, constant 33);
+        (1, of_list ~pp:Format.pp_print_int [ 1024; 1025 ]);
+      ]
+  in
+  (* Few rows take outputs on both sides of the few-term form's least, 1024,
+     alone or 3 a batch; 33 rows and the block's edge, which the row path takes,
+     enough outputs and few. *)
+  let cols r =
+    of_list ~pp:Format.pp_print_int
+      (if r <= 17 then [ 1; 2; 33; 341; 342; 1023; 1024; 4097 ]
+       else if r = 33 then [ 2730; 2731; 8191; 8192 ]
+       else [ 2; 33 ])
+  in
+  let view =
+    frequency
+      [
+        (6, constant Whole);
+        (1, map (fun p -> Rows p) (int_range 1 3));
+        (1, constant Stepped);
+        (1, constant Flipped);
+        (1, constant (Spread 1));
+      ]
+  in
+  with_pp pp_reduced
+    (let any =
+       let* rdt = of_list ~pp:Kernels_cases.pp_dtype direct_dtypes in
+       let (D.Any d) = rdt in
+       let+ red =
+         of_list
+           (List.filter
+              (fun r -> Nx_kernel.accepts r d)
+              Nx_kernel.[ Monoid Sum; Monoid Max; Monoid Min ])
+       in
+       (rdt, red)
+     in
+     (* The extremes' cases whose columns may hold their identity alone, a
+        quarter of the draws, so that every run reaches them. *)
+     let* rdt, red =
+       frequency
+         [
+           ( 1,
+             of_list
+               [
+                 (D.Any D.Int32, Nx_kernel.Monoid Max);
+                 (D.Any D.Uint32, Nx_kernel.Monoid Min);
+               ] );
+           (3, any);
+         ]
+     in
+     let* r = rows in
+     let* n = cols r in
+     let* batch = bool in
+     let rshape, raxes =
+       if batch && r <= 33 then ([| 3; r; n |], [| 1 |])
+       else ([| r; n |], [| 0 |])
+     in
+     let extreme =
+       match (rdt, red) with
+       | D.Any D.Int32, Nx_kernel.Monoid Max -> Some "\x00\x00\x00\x80"
+       | D.Any D.Uint32, Nx_kernel.Monoid Min -> Some "\x00\x00\x00\x00"
+       | _ -> None
+     in
+     let* values =
+       match extreme with
+       | Some v ->
+           frequency [ (3, constant (Among [ v ])); (1, constant Drawn) ]
+       | None -> of_list [ Drawn; Tied ]
+     in
+     let+ rview = view and+ rseed = nat in
+     { rdt; red; rshape; raxes; rview; values; rseed })
+
+(* A reduction down columns has the row path's bits and the tape's, NaN
+   payloads, -0 and the lanes' starts included, and [bound_columns false] makes
+   it run the row path. Over an array of 2 to 16 rows and at least 1024 outputs,
+   or a batch of them, whole or with rows apart, it runs the column form with
+   its rows the lanes' bound, one pipeline a rows value; else the row path. *)
+let law_reduce_columns c =
+  let (D.Any d) = c.rdt in
+  let a, want, _, _ = reduced_run c ~direct:false in
+  let a', rows, off, _ = columns_run c ~columns:false in
+  let a'', got, on, _ = columns_run c ~columns:true in
+  equal answer a a';
+  equal answer a a'';
+  equal ~msg:"the row path" (array (array string)) want rows;
+  equal ~msg:"the column form" (array (array string)) want got;
+  equal ~msg:"no column form where bound" (list int) []
+    (List.filter_map column_of off);
+  let forms = List.filter_map column_of on in
+  let terms = reduced_terms c in
+  let n = c.rshape.(Array.length c.rshape - 1) in
+  let down =
+    (match c.rview with Whole | Rows _ -> true | _ -> false) && n >= 2
+  in
+  let outputs = reduced_outputs c in
+  let want_forms =
+    if terms >= 2 && terms <= 16 && outputs >= 1024 then [ terms ] else []
+  in
+  if down || want_forms = [] then
+    equal ~msg:"the column forms" (list int) want_forms forms;
+  let few = List.exists (fun r -> r > 0) forms in
+  let width = D.bits d in
+  cover "1 row" (terms = 1);
+  cover "2 rows" (terms = 2);
+  cover "16 rows" (terms = 16);
+  cover "17 rows" (terms = 17);
+  cover "the few-term form" few;
+  cover "the few-term form at 32 bits" (few && width = 32);
+  cover "the few-term form at 16 bits" (few && width = 16);
+  cover "the few-term form at 8 bits" (few && width = 8);
+  List.iter
+    (fun red ->
+      cover ("the few-term form's " ^ reduction_name red) (few && c.red = red))
+    Nx_kernel.[ Monoid Sum; Monoid Max; Monoid Min ];
+  cover "the few-term form at float32" (few && D.Any d = D.Any D.Float32);
+  cover "a column all INT_MIN under Max or all 0 under Min"
+    (few && match c.values with Among _ -> true | _ -> false);
+  cover "few rows at 1023 outputs, the row path"
+    (down && terms >= 2 && terms <= 16 && outputs = 1023);
+  cover "few rows at 1024 or 1026 outputs" (few && outputs <= 1026);
+  cover "33 rows at 8190 to 8193 outputs, the row path"
+    (down && terms = 33 && outputs >= 8190);
+  cover "a batch of columns" (few && Array.length c.rshape = 3);
+  cover "columns of rows apart"
+    (few && match c.rview with Rows _ -> true | _ -> false);
+  cover "a batch of columns of rows apart"
+    (few
+    && Array.length c.rshape = 3
+    && match c.rview with Rows _ -> true | _ -> false);
+  cover "a view down columns" (forms <> [] && c.rview <> Whole)
+
+(* Two rows counts in one process take two few-term pipelines, each kept under
+   its rows: the second call does not run the first's. *)
+let test_columns_two_rows () =
+  let c rows =
+    {
+      rdt = D.Any D.Float32;
+      red = Nx_kernel.Monoid Sum;
+      rshape = [| rows; 4096 |];
+      raxes = [| 0 |];
+      rview = Whole;
+      values = Drawn;
+      rseed = rows;
+    }
+  in
+  List.iter
+    (fun rows ->
+      let _, want, _, _ = reduced_run (c rows) ~direct:false in
+      let _, got, on, _ = columns_run (c rows) ~columns:true in
+      let msg = Printf.sprintf "%d rows" rows in
+      equal ~msg (array (array string)) want got;
+      equal
+        ~msg:(Printf.sprintf "%d rows' form" rows)
+        (list int) [ rows ]
+        (List.filter_map column_of on))
+    [ 3; 5; 3 ]
+
 (* One-term reductions *)
 
 (* A reduction of one load by a monoid, each output of one term: of [odt] over
@@ -4846,6 +5032,35 @@ let one_axis c (A.Any x) =
   in
   rs <> [] && steps rs
 
+(* nx_metal.mli, Time: whether [c]'s reduction of [x] runs down columns: a Sum,
+   Max or Min whose reduced axes of extent past 1 step through [x] as one axis
+   of a stride other than 0 and 1, the last kept axis of extent past 1 of stride
+   1, of 2 to 16 terms an output over at least 1024 outputs. *)
+let down_columns c (A.Any x) =
+  let st = Iarray.to_array (L.strides (A.layout x)) in
+  let big a = c.rshape.(a) > 1 in
+  let rs = List.filter big (Array.to_list c.raxes) in
+  let ks =
+    List.filter
+      (fun a -> big a && not (Array.mem a c.raxes))
+      (List.init (Array.length c.rshape) Fun.id)
+  in
+  let rec steps = function
+    | a :: (b :: _ as rest) -> st.(a) = st.(b) * c.rshape.(b) && steps rest
+    | [ _ ] | [] -> true
+  in
+  let terms = reduced_terms c and outputs = reduced_outputs c in
+  let monoid =
+    match c.red with
+    | Monoid (Sum | Max | Min) -> true
+    | Monoid Prod | Arg _ | Logsumexp | Moments -> false
+  in
+  monoid && rs <> [] && steps rs
+  && (let s = st.(List.nth rs (List.length rs - 1)) in
+      s <> 0 && s <> 1)
+  && (match List.rev ks with k :: _ -> st.(k) = 1 | [] -> false)
+  && terms >= 2 && terms <= 16 && outputs >= 1024
+
 (* Reductions of a float32, bfloat16 or float16 load by each of Sum, Max, Min,
    Arg, Logsumexp and Moments. Where [along], the reduced axes are the last ones
    and the view keeps them one axis: whole or stepped past one reduced axis;
@@ -5110,9 +5325,10 @@ let reduced_examples =
 
 (* nx_metal.mli, Time: a direct reduction of a float32, bfloat16 or float16
    load, its pass's reduced axes one axis of every operand of the pass, runs the
-   kernel of its reduction and dtype, and any other direct reduction the generic
-   one: alone, and in a pass with a reduction of a load of another view, drawn
-   from [c]'s seed. *)
+   kernel of its reduction and dtype but where it runs down columns
+   ({!down_columns}), and any other direct reduction the generic one: alone, and
+   in a pass with a reduction of a load of another view, drawn from [c]'s
+   seed. *)
 let law_row_rule c =
   let st = Random.State.make [| c.rseed |] in
   let draw view =
@@ -5167,8 +5383,11 @@ let law_row_rule c =
   (* A reduction's kernels in order: a Logsumexp's or Moments' second pass's
      alone where its outputs have at most 16 blocks, else its first pass's then
      it; each kernel's launches one or more. *)
-  let wants one =
-    let first = if one then row_kernel c.rdt c.red else "loop_reduce_direct" in
+  let wants ?(columns = false) one =
+    let first =
+      if one && not columns then row_kernel c.rdt c.red
+      else "loop_reduce_direct"
+    in
     match c.red with
     | Logsumexp | Moments ->
         let second =
@@ -5186,10 +5405,11 @@ let law_row_rule c =
   in
   let alone = ran ~n:1 [ x ] in
   let one = one_axis c x in
+  let cx = down_columns c x and cy = down_columns c y in
   equal
     ~msg:(Format.asprintf "%a" pp_reduced c)
     (list string)
-    (if alone = [] then [] else wants one)
+    (if alone = [] then [] else wants ~columns:cx one)
     (runs alone);
   List.iter (fun k -> cover k (List.mem k alone)) row_kernels;
   cover "the generic kernel at a float load"
@@ -5197,7 +5417,8 @@ let law_row_rule c =
   let both = one && one_axis c y in
   let paired = ran ~n:2 [ x; y ] in
   equal ~msg:"two reductions in one pass" (list string)
-    (if paired = [] then [] else runs (wants both @ wants both))
+    (if paired = [] then []
+     else runs (wants ~columns:cx both @ wants ~columns:cy both))
     (runs paired);
   cover "two reductions in one pass by a row's kernel" (both && paired <> []);
   cover
@@ -21353,7 +21574,14 @@ let tape_key (p : Plan.t) (l : Plan.launch) =
   | Kn.Loop_reduce_direct ->
       if ct = Kn.loop_i32 then key.(Kn.key_int) <- 1
       else if ct <> Kn.loop_f32 then key.(Kn.key_uint) <- 1;
-      width ~narrowest:8
+      width ~narrowest:8;
+      (* The column form (law_reduce_columns says where it runs): its rows, the
+         terms an output up to 16, else 0. *)
+      if l.constants.(Kn.key_columns) = 1 then begin
+        let terms = launch_word l Kn.loop_terms in
+        key.(Kn.key_columns) <- 1;
+        key.(Kn.key_rows) <- (if terms <= 16 then terms else 0)
+      end
   | Kn.Loop_reduce_centered -> width ~narrowest:16
   | _ ->
       List.iter
@@ -22597,6 +22825,12 @@ let () =
                "a reduction of one load by Sum, Max, Min, Arg, Logsumexp or \
                 Moments has the tape's bits, and runs the tape where bound"
                reduced law_reduce_direct;
+             prop ~count:300
+               "a reduction down columns has the row path's and the tape's \
+                bits, and its few rows bound its lanes"
+               columned law_reduce_columns;
+             test "two rows counts take their own column pipelines"
+               test_columns_two_rows;
              prop ~count:300 ~examples:one_term_examples
                "an output of one term is its term folded from its monoid's \
                 start, with nx.cpu's bits"

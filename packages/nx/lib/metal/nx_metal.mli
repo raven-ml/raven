@@ -380,24 +380,32 @@
     work on a term, not the tape's: a read every 8 terms, a decode and a plain
     fold, then the term read again and folded by the tape's, so its operand's
     bytes count twice; a [float16] term's count once, folded by the tape's
-    alone. A direct [Logsumexp] or [Moments] whose outputs have at most 16
-    blocks runs in one launch: each output's group folds its maximum or its
-    mean, then reads its terms again and folds their exponentials or squared
-    deviations from it; else its second pass runs in launches after its first's,
-    reading the centers from workspace. The second pass's lanes fold by plain
-    additions, and again by the tape's where a sum ends a NaN, so it has the
-    tape's bits; its launch is weighed as a row's, an exponential at 32
-    operations, the refold a term at a time as a chain of dependent steps, after
-    its first pass's where they share it. A thread of any loop that would take 4
-    elements a run takes 1 where a run of 4, with the most work any loop's mode
-    adds to a run, would take a launch past 50 ms. A reduction's output whose
-    groups take longer than a launch allows leaves its groups' states in
-    workspace, and launches of a group each output merge them. A group whose
-    terms take longer than a launch allows runs in launches that each take a run
-    of each thread's terms, leaving its threads' states in workspace for the
-    next. A [Logsumexp] of [float32] terms plans to at least 2{^ 30.5} elements
-    down 8192 columns, its outputs side by side and its terms a row apart, along
-    rows of 4 terms and along rows of 8192.
+    alone. A direct [Monoid Sum], [Monoid Max] or [Monoid Min] runs
+    {e down columns} where its reduced axes step through its operand as one axis
+    of a stride other than 0 and 1, after a kept axis of stride 1, and each
+    output has 2 to 16 terms over at least 1024 outputs: a thread folds one
+    output's terms in 16 lanes of registers, lane [l] its terms [l], [l + 16],
+    ... in order, and merges its lanes as a row's lanes merge, so it has their
+    bits, while consecutive threads read consecutive elements. Each count of 2
+    to 16 terms takes a pipeline of its own, compiled for that count. A direct
+    [Logsumexp] or [Moments] whose outputs have at most 16 blocks runs in one
+    launch: each output's group folds its maximum or its mean, then reads its
+    terms again and folds their exponentials or squared deviations from it; else
+    its second pass runs in launches after its first's, reading the centers from
+    workspace. The second pass's lanes fold by plain additions, and again by the
+    tape's where a sum ends a NaN, so it has the tape's bits; its launch is
+    weighed as a row's, an exponential at 32 operations, the refold a term at a
+    time as a chain of dependent steps, after its first pass's where they share
+    it. A thread of any loop that would take 4 elements a run takes 1 where a
+    run of 4, with the most work any loop's mode adds to a run, would take a
+    launch past 50 ms. A reduction's output whose groups take longer than a
+    launch allows leaves its groups' states in workspace, and launches of a
+    group each output merge them. A group whose terms take longer than a launch
+    allows runs in launches that each take a run of each thread's terms, leaving
+    its threads' states in workspace for the next. A [Logsumexp] of [float32]
+    terms plans to at least 2{^ 30.5} elements down 8192 columns, its outputs
+    side by side and its terms a row apart, along rows of 4 terms and along rows
+    of 8192.
 
     A scan by a monoid along an axis of extent 1 runs as a map too: each result
     is its term at its carrier, folded into the carry, which comes first, where
@@ -1246,6 +1254,12 @@ val bound_direct : bool -> unit
     its tape where [b] is [false], so that tests check the two against each
     other; [true], the initial value, restores the library's rule. It applies to
     calls planned after it returns. *)
+
+val bound_columns : bool -> unit
+(** [bound_columns b] makes a direct reduction down columns run the row path
+    where [b] is [false], so that tests check the two against each other;
+    [true], the initial value, restores the library's rule. It applies to calls
+    planned after it returns. *)
 
 val bound_copy : wide:int -> unit
 (** [bound_copy ~wide] makes a copy of elements one at a time take 64-bit

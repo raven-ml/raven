@@ -726,10 +726,10 @@ enum {
 enum { NX_LOOP_F32, NX_LOOP_C64, NX_LOOP_I32, NX_LOOP_U32, NX_LOOP_I64,
        NX_LOOP_U64 };
 
-/* Keys: the indices of the bool function constants the tape's
-   interpreters declare, each a class of what a pipeline compiles (tape.h,
-   Keys). A launch of an interpreter gives NX_KEYS values, those of the
-   constants its function does not declare 0. */
+/* Keys: the indices of the function constants the tape's interpreters
+   declare, each a class of what a pipeline compiles (tape.h, Keys), a
+   bool but NX_KEY_ROWS, a uint. A launch of an interpreter gives NX_KEYS
+   values, those of the constants its function does not declare 0. */
 enum {
   NX_KEY_C64 = 0,         /* complex64's arithmetic, comparisons, Neg */
   NX_KEY_I64 = 1,         /* the 64-bit integers' kinds and Threefry */
@@ -743,7 +743,9 @@ enum {
   NX_KEY_GENERIC = 9,     /* a scan's chain by the generic fold */
   NX_KEY_CHAIN_INT = 10,  /* ... by the word chain at int32 */
   NX_KEY_CHAIN_UINT = 11, /* ... at uint32; else at float32 */
-  NX_KEYS = 12
+  NX_KEY_COLUMNS = 12,    /* a direct reduction's column form */
+  NX_KEY_ROWS = 13,       /* its terms an output, a uint, or 0 for any */
+  NX_KEYS = 14
 };
 enum {
   NX_LOOP_LOAD = 1024, /* d: load a's element */

@@ -2041,6 +2041,7 @@ let bound_kept = Plan.bound_kept
 let bound_iterations = Spectral.bound_iterations
 let bound_schur = Spectral.bound_schur
 let bound_direct = Loop.bound_direct
+let bound_columns = Loop.bound_columns
 let bound_copy = Moves.bound_copy
 let bound_fft_wide = Fft.bound_wide
 let bound_offsets = Attention.bound_offsets

@@ -1,93 +1,228 @@
-loop_map_v4 0 0 0 0 0 0 0 0 0 0 0 0
-loop_map_v4 0 0 0 0 0 0 0 0 1 0 0 0
-loop_map_v4 0 0 1 0 0 0 0 0 0 0 0 0
-loop_map_v4 0 0 1 0 0 0 0 0 1 0 0 0
-loop_map_v1 0 0 0 0 0 0 0 0 0 0 0 0
-loop_map_v1 0 0 0 0 0 0 0 1 0 0 0 0
-loop_map_v1 0 0 1 0 0 0 0 0 0 0 0 0
-loop_map_v1 0 1 0 0 0 0 0 0 0 0 0 0
-loop_map_v1 0 1 1 0 0 0 0 0 0 0 0 0
-loop_map_v1 1 0 0 0 0 0 0 0 0 0 0 0
-loop_map_v1 1 0 1 0 0 0 0 0 0 0 0 0
-loop_map_tiled 0 0 0 0 0 0 0 0 0 0 0 0
-loop_map_tiled 0 0 1 0 0 0 0 0 0 0 0 0
-loop_map_padded 0 0 0 0 0 0 0 0 0 0 0 0
-loop_map_padded 0 0 0 0 0 0 0 0 1 0 0 0
-loop_map_padded 0 0 1 0 0 0 0 0 0 0 0 0
-loop_map_padded 0 0 1 0 0 0 0 0 1 0 0 0
-loop_map_wide 0 0 0 0 0 0 0 0 0 0 0 0
-loop_map_wide 0 0 0 0 0 0 0 1 0 0 0 0
-loop_map_wide 0 0 1 0 0 0 0 0 0 0 0 0
-loop_map_wide 0 1 0 0 0 0 0 0 0 0 0 0
-loop_map_wide 0 1 1 0 0 0 0 0 0 0 0 0
-loop_map_wide 1 0 0 0 0 0 0 0 0 0 0 0
-loop_map_wide 1 0 1 0 0 0 0 0 0 0 0 0
-loop_reduce_v4 0 0 0 0 0 0 0 0 0 0 0 0
-loop_reduce_v4 0 0 1 0 0 0 0 0 0 0 0 0
-loop_reduce_v1 0 0 0 0 0 0 0 0 0 0 0 0
-loop_reduce_v1 0 0 1 0 0 0 0 0 0 0 0 0
-loop_reduce_v1 0 1 0 0 0 0 0 0 0 0 0 0
-loop_reduce_v1 1 0 0 0 0 0 0 0 0 0 0 0
-loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0
-loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0
-loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0
-loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0
-loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0
-loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0
-loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0
-loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0
-loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0
-loop_reduce_centered 0 0 0 0 0 0 0 0 0 0 0 0
-loop_reduce_centered 0 0 0 0 0 1 0 0 0 0 0 0
-loop_reduce_wide 0 0 0 0 0 0 0 0 0 0 0 0
-loop_reduce_wide 0 0 1 0 0 0 0 0 0 0 0 0
-loop_reduce_wide 0 1 0 0 0 0 0 0 0 0 0 0
-loop_reduce_wide 1 0 0 0 0 0 0 0 0 0 0 0
-loop_scan_v4 0 0 0 0 0 0 0 0 0 0 0 0
-loop_scan_v4 0 0 0 0 0 0 0 0 0 0 0 1
-loop_scan_v4 0 0 0 0 0 0 0 0 0 0 1 0
-loop_scan_v4 0 0 1 0 0 0 0 0 0 0 0 0
-loop_scan_v4 0 0 1 0 0 0 0 0 0 0 0 1
-loop_scan_v4 0 0 1 0 0 0 0 0 0 0 1 0
-loop_scan_v1 0 0 0 0 0 0 0 0 0 0 0 0
-loop_scan_v1 0 0 0 0 0 0 0 0 0 0 0 1
-loop_scan_v1 0 0 0 0 0 0 0 0 0 0 1 0
-loop_scan_v1 0 0 0 0 0 0 0 0 0 1 0 0
-loop_scan_v1 0 0 1 0 0 0 0 0 0 0 0 0
-loop_scan_v1 0 0 1 0 0 0 0 0 0 0 0 1
-loop_scan_v1 0 0 1 0 0 0 0 0 0 0 1 0
-loop_scan_v1 0 0 1 0 0 0 0 0 0 1 0 0
-loop_scan_v1 0 1 0 0 0 0 0 0 0 0 0 0
-loop_scan_v1 0 1 0 0 0 0 0 0 0 0 0 1
-loop_scan_v1 0 1 0 0 0 0 0 0 0 0 1 0
-loop_scan_v1 0 1 0 0 0 0 0 0 0 1 0 0
-loop_scan_v1 1 0 0 0 0 0 0 0 0 0 0 0
-loop_scan_v1 1 0 0 0 0 0 0 0 0 0 0 1
-loop_scan_v1 1 0 0 0 0 0 0 0 0 0 1 0
-loop_scan_v1 1 0 0 0 0 0 0 0 0 1 0 0
-loop_scan_wide 0 0 0 0 0 0 0 0 0 0 0 0
-loop_scan_wide 0 0 0 0 0 0 0 0 0 0 0 1
-loop_scan_wide 0 0 0 0 0 0 0 0 0 0 1 0
-loop_scan_wide 0 0 0 0 0 0 0 0 0 1 0 0
-loop_scan_wide 0 0 1 0 0 0 0 0 0 0 0 0
-loop_scan_wide 0 0 1 0 0 0 0 0 0 0 0 1
-loop_scan_wide 0 0 1 0 0 0 0 0 0 0 1 0
-loop_scan_wide 0 0 1 0 0 0 0 0 0 1 0 0
-loop_scan_wide 0 1 0 0 0 0 0 0 0 0 0 0
-loop_scan_wide 0 1 0 0 0 0 0 0 0 0 0 1
-loop_scan_wide 0 1 0 0 0 0 0 0 0 0 1 0
-loop_scan_wide 0 1 0 0 0 0 0 0 0 1 0 0
-loop_scan_wide 1 0 0 0 0 0 0 0 0 0 0 0
-loop_scan_wide 1 0 0 0 0 0 0 0 0 0 0 1
-loop_scan_wide 1 0 0 0 0 0 0 0 0 0 1 0
-loop_scan_wide 1 0 0 0 0 0 0 0 0 1 0 0
-loop_network_v4 0 0 0 0 0 0 0 0 0 0 0 0
-loop_network_v4 0 0 1 0 0 0 0 0 0 0 0 0
-loop_network_v1 0 0 0 0 0 0 0 0 0 0 0 0
-loop_network_v1 0 0 1 0 0 0 0 0 0 0 0 0
-loop_network_v1 0 1 0 0 0 0 0 0 0 0 0 0
-loop_network_v1 1 0 0 0 0 0 0 0 0 0 0 0
-loop_network_wide 0 0 0 0 0 0 0 0 0 0 0 0
-loop_network_wide 0 0 1 0 0 0 0 0 0 0 0 0
-loop_network_wide 0 1 0 0 0 0 0 0 0 0 0 0
-loop_network_wide 1 0 0 0 0 0 0 0 0 0 0 0
+loop_map_v4 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_map_v4 0 0 0 0 0 0 0 0 1 0 0 0 0 0
+loop_map_v4 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_map_v4 0 0 1 0 0 0 0 0 1 0 0 0 0 0
+loop_map_v1 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_map_v1 0 0 0 0 0 0 0 1 0 0 0 0 0 0
+loop_map_v1 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_map_v1 0 1 0 0 0 0 0 0 0 0 0 0 0 0
+loop_map_v1 0 1 1 0 0 0 0 0 0 0 0 0 0 0
+loop_map_v1 1 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_map_v1 1 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_map_tiled 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_map_tiled 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_map_padded 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_map_padded 0 0 0 0 0 0 0 0 1 0 0 0 0 0
+loop_map_padded 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_map_padded 0 0 1 0 0 0 0 0 1 0 0 0 0 0
+loop_map_wide 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_map_wide 0 0 0 0 0 0 0 1 0 0 0 0 0 0
+loop_map_wide 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_map_wide 0 1 0 0 0 0 0 0 0 0 0 0 0 0
+loop_map_wide 0 1 1 0 0 0 0 0 0 0 0 0 0 0
+loop_map_wide 1 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_map_wide 1 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_v4 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_v4 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_v1 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_v1 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_v1 0 1 0 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_v1 1 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 2
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 3
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 4
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 5
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 6
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 7
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 8
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 9
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 10
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 11
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 12
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 13
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 14
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 15
+loop_reduce_direct 0 0 0 0 0 0 0 0 0 0 0 0 1 16
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 0 0
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 2
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 3
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 4
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 5
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 6
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 7
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 8
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 9
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 10
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 11
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 12
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 13
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 14
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 15
+loop_reduce_direct 0 0 0 0 0 0 1 0 0 0 0 0 1 16
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 0 0
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 2
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 3
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 4
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 5
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 6
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 7
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 8
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 9
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 10
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 11
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 12
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 13
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 14
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 15
+loop_reduce_direct 0 0 0 0 0 1 0 0 0 0 0 0 1 16
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 0 0
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 2
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 3
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 4
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 5
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 6
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 7
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 8
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 9
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 10
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 11
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 12
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 13
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 14
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 15
+loop_reduce_direct 0 0 0 0 1 0 0 0 0 0 0 0 1 16
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 0 0
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 2
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 3
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 4
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 5
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 6
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 7
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 8
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 9
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 10
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 11
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 12
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 13
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 14
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 15
+loop_reduce_direct 0 0 0 0 1 0 1 0 0 0 0 0 1 16
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 0 0
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 2
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 3
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 4
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 5
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 6
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 7
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 8
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 9
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 10
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 11
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 12
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 13
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 14
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 15
+loop_reduce_direct 0 0 0 0 1 1 0 0 0 0 0 0 1 16
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 0 0
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 2
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 3
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 4
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 5
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 6
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 7
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 8
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 9
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 10
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 11
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 12
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 13
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 14
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 15
+loop_reduce_direct 0 0 0 1 0 0 0 0 0 0 0 0 1 16
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 0 0
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 2
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 3
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 4
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 5
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 6
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 7
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 8
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 9
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 10
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 11
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 12
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 13
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 14
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 15
+loop_reduce_direct 0 0 0 1 0 0 1 0 0 0 0 0 1 16
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 0 0
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 2
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 3
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 4
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 5
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 6
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 7
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 8
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 9
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 10
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 11
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 12
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 13
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 14
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 15
+loop_reduce_direct 0 0 0 1 0 1 0 0 0 0 0 0 1 16
+loop_reduce_centered 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_centered 0 0 0 0 0 1 0 0 0 0 0 0 0 0
+loop_reduce_wide 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_wide 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_wide 0 1 0 0 0 0 0 0 0 0 0 0 0 0
+loop_reduce_wide 1 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_scan_v4 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_scan_v4 0 0 0 0 0 0 0 0 0 0 0 1 0 0
+loop_scan_v4 0 0 0 0 0 0 0 0 0 0 1 0 0 0
+loop_scan_v4 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_scan_v4 0 0 1 0 0 0 0 0 0 0 0 1 0 0
+loop_scan_v4 0 0 1 0 0 0 0 0 0 0 1 0 0 0
+loop_scan_v1 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_scan_v1 0 0 0 0 0 0 0 0 0 0 0 1 0 0
+loop_scan_v1 0 0 0 0 0 0 0 0 0 0 1 0 0 0
+loop_scan_v1 0 0 0 0 0 0 0 0 0 1 0 0 0 0
+loop_scan_v1 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_scan_v1 0 0 1 0 0 0 0 0 0 0 0 1 0 0
+loop_scan_v1 0 0 1 0 0 0 0 0 0 0 1 0 0 0
+loop_scan_v1 0 0 1 0 0 0 0 0 0 1 0 0 0 0
+loop_scan_v1 0 1 0 0 0 0 0 0 0 0 0 0 0 0
+loop_scan_v1 0 1 0 0 0 0 0 0 0 0 0 1 0 0
+loop_scan_v1 0 1 0 0 0 0 0 0 0 0 1 0 0 0
+loop_scan_v1 0 1 0 0 0 0 0 0 0 1 0 0 0 0
+loop_scan_v1 1 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_scan_v1 1 0 0 0 0 0 0 0 0 0 0 1 0 0
+loop_scan_v1 1 0 0 0 0 0 0 0 0 0 1 0 0 0
+loop_scan_v1 1 0 0 0 0 0 0 0 0 1 0 0 0 0
+loop_scan_wide 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_scan_wide 0 0 0 0 0 0 0 0 0 0 0 1 0 0
+loop_scan_wide 0 0 0 0 0 0 0 0 0 0 1 0 0 0
+loop_scan_wide 0 0 0 0 0 0 0 0 0 1 0 0 0 0
+loop_scan_wide 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_scan_wide 0 0 1 0 0 0 0 0 0 0 0 1 0 0
+loop_scan_wide 0 0 1 0 0 0 0 0 0 0 1 0 0 0
+loop_scan_wide 0 0 1 0 0 0 0 0 0 1 0 0 0 0
+loop_scan_wide 0 1 0 0 0 0 0 0 0 0 0 0 0 0
+loop_scan_wide 0 1 0 0 0 0 0 0 0 0 0 1 0 0
+loop_scan_wide 0 1 0 0 0 0 0 0 0 0 1 0 0 0
+loop_scan_wide 0 1 0 0 0 0 0 0 0 1 0 0 0 0
+loop_scan_wide 1 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_scan_wide 1 0 0 0 0 0 0 0 0 0 0 1 0 0
+loop_scan_wide 1 0 0 0 0 0 0 0 0 0 1 0 0 0
+loop_scan_wide 1 0 0 0 0 0 0 0 0 1 0 0 0 0
+loop_network_v4 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_network_v4 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_network_v1 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_network_v1 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_network_v1 0 1 0 0 0 0 0 0 0 0 0 0 0 0
+loop_network_v1 1 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_network_wide 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+loop_network_wide 0 0 1 0 0 0 0 0 0 0 0 0 0 0
+loop_network_wide 0 1 0 0 0 0 0 0 0 0 0 0 0 0
+loop_network_wide 1 0 0 0 0 0 0 0 0 0 0 0 0 0

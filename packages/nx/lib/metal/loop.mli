@@ -68,6 +68,9 @@ val keys : unit -> (Kernels.t * int array) list
 val bound_direct : bool -> unit
 (** [bound_direct b] is nx_metal.mli's [bound_direct]. *)
 
+val bound_columns : bool -> unit
+(** [bound_columns b] is nx_metal.mli's [bound_columns]. *)
+
 val destinations : Nx_kernel.reduction -> int
 (** [destinations r] is the destinations a reduction by [r] writes: two for an
     [Arg] (the extreme and its position) and for [Moments] (the mean and the
