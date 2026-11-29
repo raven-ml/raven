@@ -143,4 +143,5 @@ let serve () =
           loop ())
 
 let interfaces = Interfaces.generate
+let interfaces_c = Interfaces.generate_c
 let before_phrase = Eval.before_phrase

@@ -8,141 +8,15 @@ let ( / ) = Filename.concat
 
 (* The project *)
 
-(* A [.top] library links against the toplevel without requiring it, so it links
-   only beside the runner library. *)
-let is_top l = String.ends_with ~suffix:".top" l
-
-(* [closure libraries] are [libraries] and the libraries they require, directly
-   or not, as their META files say, each once, in the order first met. *)
-let closure libraries =
-  let rec visit seen = function
-    | [] -> List.rev seen
-    | l :: rest when List.mem l seen -> visit seen rest
-    | l :: rest ->
-        let requires = Option.fold ~none:[] ~some:Meta.requires (Meta.find l) in
-        visit (l :: seen) (requires @ rest)
-  in
-  visit [] libraries
-
-(* [tops libraries] is the [LIB.top] of each [LIB] the runner links that a META
-   file describes, unless the declaration names it already. A top belongs to its
-   library, and applies wherever the library is linked. *)
-let tops libraries =
-  List.filter_map
-    (fun l ->
-      let top = l ^ ".top" in
-      if is_top l || List.mem top libraries || Option.is_none (Meta.find top)
-      then None
-      else Some top)
-    (closure libraries)
-
-(* quill_libs links quill, the declared libraries and each [LIB.top] of [tops],
-   which dune selects at every build: one that does not link fails it. The
-   runner embeds the interfaces env.bc imports, quill's and the declared
-   libraries' but the [.top] ones, and those full.bc imports and own.bc does
-   not: the [.top] libraries' and what they link, without the runner library's
-   own, which a [.top] links against without requiring it. quill_libs's load
-   path is where they are found. quill_setup initializes the runner, and comes
-   before quill_libs in the runner's libraries so that it initializes before any
-   [.top] does, and the runner's directives exist when a [.top] calls them. *)
-
-let select i top =
-  Printf.sprintf
-    "\n  (select top_%d.ml from (%s -> top_%d.linked.ml) (-> top_%d.absent.ml))"
-    i top i i
-
-let dune_file libraries =
-  let names = String.concat " " libraries in
-  let plain =
-    String.concat " " (List.filter (fun l -> not (is_top l)) libraries)
-  in
-  let tops = tops libraries in
-  let top_modules =
-    String.concat "" (List.mapi (fun i _ -> Printf.sprintf " top_%d" i) tops)
-  in
-  Printf.sprintf
-    {|; The runner quill builds for the declaration: %s.
-
-(executable
- (name env)
- (modules env)
- (modes byte)
- (link_flags (:standard -linkall))
- (libraries quill %s))
-
-(library
- (name quill_libs)
- (modules quill_libs%s)
- (libraries
-  quill %s%s))
-
-(executable
- (name full)
- (modules full)
- (modes byte)
- (link_flags (:standard -linkall))
- (libraries quill.runner quill_libs))
-
-(executable
- (name own)
- (modules own)
- (modes byte)
- (link_flags (:standard -linkall))
- (libraries quill.runner))
-
-(rule
- (with-stdout-to
-  embedded.ml
-  (run
-   %%{bin:quill-interfaces}
-   %%{dep:env.bc}
-   %%{cmo:quill_libs}
-   %%{workspace_root}
-   %%{dep:full.bc}
-   %%{dep:own.bc})))
-
-(library
- (name quill_setup)
- (modules quill_setup embedded)
- (libraries quill.runner))
-
-(executable
- (name runner)
- (modules runner)
- (modes byte_complete)
- (link_flags (:standard -linkall))
- (libraries quill.runner quill_setup quill_libs))
-|}
-    names plain top_modules names
-    (String.concat "" (List.mapi select tops))
-
-let setup_ml libraries =
-  let names = String.concat "; " (List.map (Printf.sprintf "%S") libraries) in
-  Printf.sprintf
-    "let () = Quill_runner.init ~interfaces:Embedded.v ~libraries:[ %s ] \
-     ~printers:[]\n"
-    names
-
+let tops libraries = Recipe.tops libraries
 let dune_project = ("dune-project", "(lang dune 3.6)\n")
 
 (* The project's files, by path. *)
 let files libraries =
-  let empty name = (name, "") in
   [
     dune_project;
-    ("dune", dune_file libraries);
-    ("quill_setup.ml", setup_ml libraries);
-    ("runner.ml", "let () = Quill_runner.serve ()\n");
+    ("dune", Recipe.runner ~name:"runner" ~libraries ~tops:(tops libraries));
   ]
-  @ List.map empty [ "env.ml"; "full.ml"; "own.ml"; "quill_libs.ml" ]
-  @ List.concat
-      (List.mapi
-         (fun i _ ->
-           [
-             empty (Printf.sprintf "top_%d.linked.ml" i);
-             empty (Printf.sprintf "top_%d.absent.ml" i);
-           ])
-         (tops libraries))
 
 (* The project's directory is named by what decides its contents: the
    declaration, through the files it generates, and the installed world the

@@ -1,5 +1,5 @@
 ; The runner through its protocol, as quill drives it. support/ holds a
-; runner that links a library with an observer and a wait, near/ two
+; runner that links a library with an observer and a wait, near/ four
 ; whose library installs values as observers and waits that are not, and
 ; nx-runner links nx and nx.top, norn/ norn and norn.top, and printers/
 ; hugin, talon and their .top libraries.
@@ -11,6 +11,9 @@
   support/runner.bc.exe
   near/runner.bc.exe
   near/late.bc.exe
+  near/boot.bc.exe
+  near/boot_late.bc.exe
+  near/unlinked.txt
   norn/runner.bc.exe
   printers/runner.bc.exe
   ../../bin/runner/runner.bc.exe)

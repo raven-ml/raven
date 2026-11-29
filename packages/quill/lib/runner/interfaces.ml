@@ -70,23 +70,37 @@ let interface ~dirs ~own (unit, crc) =
              "%s: not the interface of %s the program was linked against" path
              unit)
 
-(* [embedded ?tops exe] is what [exe] imports and, with [tops = (full, runner)],
-   what [full] imports and neither [exe] nor [runner] does. *)
+(* A compiler-libs unit that nothing refers to, which this program links only
+   under [-linkall]. *)
+let linkall_unit = "Maindriver"
+
+(* [embedded ?tops exe] is what [exe] imports and, with [tops = full], what
+   [full] imports and neither [exe] nor this program does. This program links
+   the runner library alone, whose closure, the toplevel's among it, a [LIB.top]
+   links against without requiring it. Without [-linkall] this program lacks the
+   closure's units it does not call, and cells would see them. *)
 let embedded ?tops exe =
   let offered = imports exe in
   match tops with
-  | None -> (offered, [])
-  | Some (full, runner) ->
-      let runner = imports runner in
-      let added (name, _) =
-        not (List.mem_assoc name offered || List.mem_assoc name runner)
-      in
-      (offered, List.filter added (imports full))
+  | None -> Ok (offered, [])
+  | Some full ->
+      let runner = Symtable.init_toplevel () in
+      if not (List.mem_assoc linkall_unit runner) then
+        Error
+          (Printf.sprintf
+             "%s: linked without -linkall, so it cannot tell the runner's \
+              units from the offered ones"
+             Sys.executable_name)
+      else
+        let added (name, _) =
+          not (List.mem_assoc name offered || List.mem_assoc name runner)
+        in
+        Ok (offered, List.filter added (imports full))
 
 (* The unit of the library notebook code calls, which every runner offers. *)
 let notebook_unit = "Quill"
 
-let generate ?tops ~exe ~object_file ~root () =
+let value ?tops ~exe ~object_file ~root () =
   let dirs = load_path ~object_file ~root in
   let own = Filename.dirname object_file in
   let found imports =
@@ -98,7 +112,7 @@ let generate ?tops ~exe ~object_file ~root () =
       (Ok []) imports
     |> Result.map List.rev
   in
-  let offered, added = embedded ?tops exe in
+  let* offered, added = embedded ?tops exe in
   let* offered = found offered in
   let* added = found added in
   let* () =
@@ -114,10 +128,87 @@ let generate ?tops ~exe ~object_file ~root () =
       directories = List.filter (fun d -> not (Filename.is_relative d)) dirs;
     }
   in
+  Ok (Marshal.to_string embedded [])
+
+let generate ?tops ~exe ~object_file ~root () =
+  let* v = value ?tops ~exe ~object_file ~root () in
   Ok
     (Printf.sprintf "(* Generated from %s. *)\n\nlet v = \"%s\"\n"
-       (Filename.basename exe)
-       (String.escaped (Marshal.to_string embedded [])))
+       (Filename.basename exe) (String.escaped v))
+
+(* The C file holds the marshalled pair of the value and the libraries, and the
+   primitive that copies it into a string: data and no other code, so that
+   nothing in it is reached from another library. The data is string literals,
+   which C compilers read far faster than a list of numbers. Each row of the
+   array is one literal of [chunk] bytes, the last one shorter, with room for
+   its final NUL: MSVC refuses a literal over 64 KiB. *)
+
+let boot_primitive = "quill_runner_boot_data"
+let chunk = 4096
+let bytes_per_line = 64
+
+(* [c_char b c] writes [c] as it reads in a C literal. Octal escapes take three
+   digits, so a digit after one is never read into it, and ['?'] is escaped so
+   that no trigraph forms. *)
+let c_char b c =
+  match c with
+  | '"' | '\\' | '?' -> Printf.bprintf b "\\%03o" (Char.code c)
+  | ' ' .. '~' -> Buffer.add_char b c
+  | c -> Printf.bprintf b "\\%03o" (Char.code c)
+
+let c_rows data =
+  let size = String.length data in
+  let rows = (size + chunk - 1) / chunk in
+  let b = Buffer.create (3 * size) in
+  for row = 0 to rows - 1 do
+    Buffer.add_string b "\n  {";
+    let stop = min size ((row + 1) * chunk) in
+    let start = ref (row * chunk) in
+    while !start < stop do
+      let len = min bytes_per_line (stop - !start) in
+      Buffer.add_string b "\n   \"";
+      String.iter (c_char b) (String.sub data !start len);
+      Buffer.add_char b '"';
+      start := !start + len
+    done;
+    Buffer.add_string b "},"
+  done;
+  (rows, Buffer.contents b)
+
+let generate_c ?tops ~libraries ~exe ~object_file ~root () =
+  let* v = value ?tops ~exe ~object_file ~root () in
+  let data = Marshal.to_string ((v, libraries) : string * string list) [] in
+  let rows, text = c_rows data in
+  Ok
+    (Printf.sprintf
+       {|/* Generated from %s: the interfaces and libraries of a runner, which
+   quill.runner.boot reads. */
+
+#define CAML_NAME_SPACE
+#include <string.h>
+#include <caml/mlvalues.h>
+#include <caml/alloc.h>
+
+#define CHUNK %d
+#define SIZE %d
+
+static const char data[%d][CHUNK + 1] = {%s
+};
+
+CAMLprim value %s(value unit)
+{
+  value s;
+  size_t at;
+  (void)unit;
+  s = caml_alloc_string(SIZE);
+  for (at = 0; at < SIZE; at += CHUNK)
+    memcpy(Bytes_val(s) + at, data[at / CHUNK],
+           SIZE - at < CHUNK ? SIZE - at : CHUNK);
+  return s;
+}
+|}
+       (Filename.basename exe) chunk (String.length data) rows text
+       boot_primitive)
 
 (* Installing *)
 

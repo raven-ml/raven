@@ -14,9 +14,11 @@
 type t
 (** The type for a library's description. *)
 
-val find : string -> t option
-(** [find name] is the description of the library [name], or [None] when no
-    [META] file describes it or the file does not read. *)
+val find : ?metas:string -> string -> t option
+(** [find ?metas name] is the description of the library [name], or [None] when
+    no [META] file describes it or the file does not read. A file
+    [metas/META.p], as dune writes at the root of a workspace for each of its
+    packages [p], describes [p] before the installed one. *)
 
 val requires : t -> string list
 (** [requires t] are the libraries [t] requires under no predicate: those its

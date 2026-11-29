@@ -6902,6 +6902,13 @@ its lock and from samples the dashboard saw arrive.
 
 ### Quill
 
+- `quill dune FILE…` prints the dune stanzas that check a package's pages in
+  its tests: a runner for each distinct declaration, linking the `.top` of
+  each library in its closure, and a check rule per page, for a
+  `dynamic_include`. Pages name their libraries once, in their first cell.
+- `quill.runner.boot` initializes a runner from C data its build links,
+  which `quill-interfaces --c` writes, so a runner needs no library of its
+  own.
 - `Quill_html.natural_width` measures an SVG or PNG, so a site's `link`
   function gives authored figures their width, and phones keep their text
   legible as on quill's own pages.

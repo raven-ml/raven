@@ -10,10 +10,12 @@
     [XDG_CACHE_HOME] is unset or relative. [DIGEST] covers the declared
     libraries, the project quill generates for them, the version of the compiler
     quill was built with, the directory of its standard library and [OCAMLPATH].
-    The runner links the toplevel, the runner library, each declared library,
-    and [LIB.top] for each library [LIB] it links, declared or required by one
-    that is, directly or not, as [META] files say, when [LIB.top] is installed:
-    a top belongs to its library, and applies wherever the library is linked.
+    The project holds the stanzas {!Recipe.runner} writes, so the runner is
+    built as [quill dune] builds a package's runners. It links the toplevel, the
+    runner library and [quill.runner.boot], each declared library, and [LIB.top]
+    for each library [LIB] it links, declared or required by one that is,
+    directly or not, as [META] files say, when [LIB.top] is installed: a top
+    belongs to its library, and applies wherever the library is linked.
     [LIB.top] installs its printers and observers as the runner starts, and one
     that does not link with the runner library fails the build. Cells see the
     interfaces of [quill], of the declared libraries and of what they link, and

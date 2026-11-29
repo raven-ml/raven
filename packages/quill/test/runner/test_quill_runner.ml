@@ -12,13 +12,16 @@ module P = Quill_protocol
    notebooks use, built as quill builds a notebook's that declares nx;
    [printers] one that declares hugin and talon; [near]'s library installs
    values as observers and waits that are not, and [near_late] links it before
-   the runner. *)
+   the runner; [near_boot] and [near_boot_late] are built on quill.runner.boot,
+   listed before and after it. *)
 let box = "support/runner.bc.exe"
 let nx = "../../bin/runner/runner.bc.exe"
 let norn = "norn/runner.bc.exe"
 let printers = "printers/runner.bc.exe"
 let near = "near/runner.bc.exe"
 let near_late = "near/late.bc.exe"
+let near_boot = "near/boot.bc.exe"
+let near_boot_late = "near/boot_late.bc.exe"
 
 (* A runner appends what its cells write to [capture], which [launch] made. *)
 type runner = {
@@ -1798,29 +1801,60 @@ let not_ready exe =
   close r;
   match ready with Ok _ -> failf "the runner got ready" | Error e -> e
 
+let near_misses_text =
+  "Quill_test_near_top.of_int: an observer has type t -> int for an abstract \
+   type t, and int is not abstract\n\
+   Quill_test_near_top.of_int_box: an observer takes every instance of its \
+   type, as 'a t -> int, and this one takes int Quill_test_near_top.box\n\
+   Quill_test_near_top.count: an observer has type t -> int, and this one has \
+   type int\n\
+   Quill_test_near_top.second: Quill_test_near_top.box has the observer \
+   Quill_test_near_top.first already\n\
+   Quill_test_near_top.until: a wait has type unit -> unit, and this one has \
+   type int -> unit"
+
+let late_text =
+  "Quill_test_near_top initialized before the runner, whose directives it may \
+   call: link the runner, and the library that calls Quill_runner.init, before \
+   every LIB.top"
+
 let near_misses =
   test "a .top library's observer or wait of another type stops the runner"
-  @@ fun () ->
-  equal string
-    "Quill_test_near_top.of_int: an observer has type t -> int for an abstract \
-     type t, and int is not abstract\n\
-     Quill_test_near_top.of_int_box: an observer takes every instance of its \
-     type, as 'a t -> int, and this one takes int Quill_test_near_top.box\n\
-     Quill_test_near_top.count: an observer has type t -> int, and this one \
-     has type int\n\
-     Quill_test_near_top.second: Quill_test_near_top.box has the observer \
-     Quill_test_near_top.first already\n\
-     Quill_test_near_top.until: a wait has type unit -> unit, and this one has \
-     type int -> unit"
-    (not_ready near)
+  @@ fun () -> equal string near_misses_text (not_ready near)
 
 let late =
   test "a .top library linked before the runner stops it" @@ fun () ->
+  equal string late_text (not_ready near_late)
+
+(* The .top library's directives reach the runner, and fail as they do in
+   [near], only when quill.runner.boot initialized it first. *)
+let boot_first =
+  test "quill.runner.boot listed first initializes the runner before a .top"
+  @@ fun () -> equal string near_misses_text (not_ready near_boot)
+
+let boot_late =
+  test "quill.runner.boot listed after a .top library stops the runner"
+  @@ fun () -> equal string late_text (not_ready near_boot_late)
+
+let unlinked =
+  test "interfaces refuses a program linked without -linkall" @@ fun () ->
   equal string
-    "Quill_test_near_top initialized before the runner, whose directives it \
-     may call: link the runner, and the library that calls Quill_runner.init, \
-     before every LIB.top"
-    (not_ready near_late)
+    "PROGRAM: linked without -linkall, so it cannot tell the runner's units \
+     from the offered ones"
+    (In_channel.with_open_bin "near/unlinked.txt" In_channel.input_all)
+
+(* A runner that links .top libraries links the toplevel, which it does not
+   offer. Maindriver is a unit of it that only [-linkall] links. *)
+let toplevel_hidden =
+  cases "a cell cannot name the toplevel its runner links"
+    ~id:(fun (exe, unit) -> exe ^ ", " ^ unit)
+    [ (nx, "Toploop"); (nx, "Maindriver"); (printers, "Toploop") ]
+  @@ fun (exe, unit) ->
+  match fresh ~exe [ "module T = " ^ unit ] with
+  | [ v ] ->
+      contains ~sub:("Unbound module " ^ unit)
+        (Option.value ~default:"no error" v.error)
+  | vs -> failf "%d cells ran" (List.length vs)
 
 (* A module whose abstract type reaches a weak array, which a cell observes. *)
 let weak_module =
@@ -3026,6 +3060,10 @@ let () =
          waits;
          near_misses;
          late;
+         boot_first;
+         boot_late;
+         toplevel_hidden;
+         unlinked;
          in_cells;
          observed_by_cells;
          removed_instances;

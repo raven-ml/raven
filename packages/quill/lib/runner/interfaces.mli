@@ -7,13 +7,23 @@
     generates, and its installation in the toplevel. *)
 
 val generate :
-  ?tops:string * string ->
+  ?tops:string ->
   exe:string ->
   object_file:string ->
   root:string ->
   unit ->
   (string, string) result
 (** [generate] is {!Quill_runner.interfaces}. *)
+
+val generate_c :
+  ?tops:string ->
+  libraries:string list ->
+  exe:string ->
+  object_file:string ->
+  root:string ->
+  unit ->
+  (string, string) result
+(** [generate_c] is {!Quill_runner.interfaces_c}. *)
 
 val install : string -> string list
 (** [install v] makes the typechecker read each unit's interface from [v], the

@@ -29,8 +29,7 @@
    %{dep:env.bc}
    %{cmo:quill_test_norn_libs}
    %{workspace_root}
-   %{dep:full.bc}
-   %{dep:../../../bin/runner/own.bc})))
+   %{dep:full.bc})))
 
 (library
  (name quill_test_norn_setup)

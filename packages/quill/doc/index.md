@@ -107,6 +107,56 @@ codes in [`quill_cli.mli`](../lib/cli/quill_cli.mli), pages and books in
 [`quill_math.mli`](../lib/math/quill_math.mli), and runners in
 [`quill_runner.mli`](../lib/runner/quill_runner.mli).
 
+## A package's pages
+
+A library's guide written as notebooks is checked by the library's own tests.
+`quill dune` prints, for the pages, a runner for each distinct declaration,
+built by dune as quill builds it, and a rule that checks each page in its
+runner. A package includes them from its `doc/dune`:
+
+```dune
+(rule
+ (enabled_if
+  (and %{bin-available:quill} %{lib-available:quill.runner.boot}))
+ (deps
+  (:pages
+   (glob_files *.md))
+  (glob_files %{workspace_root}/META.*))
+ (action
+  (with-stdout-to
+   quill.inc
+   (run %{bin:quill} dune --package PKG --metas %{workspace_root} %{pages}))))
+
+(rule
+ (enabled_if
+  (not
+   (and %{bin-available:quill} %{lib-available:quill.runner.boot})))
+ (action
+  (write-file quill.inc "")))
+
+(subdir
+ quill
+ (dynamic_include ../quill.inc))
+```
+
+`PKG` is the package whose tests run the pages, and which lists `quill` among
+its test dependencies. The pages' first cells are the only place the libraries
+are named: each runner links its declaration and the `.top` of each library in
+its closure, found from the `META` files dune writes at the workspace's root,
+or the installed ones. For pages in `DIR`, `dune build @DIR/runtest` checks
+them, and `quill run --runner _build/default/DIR/quill/runner_N.bc.exe PAGE`
+stores a page's outputs, `N` being the runner `quill.inc` names for the page's
+declaration.
+
+dune reads `quill.inc` in every build of the sources, another package's
+`@install` included. The second rule gives a build without quill, or with a
+quill older than `quill.runner.boot`, an empty file instead. The condition
+tests the installed library: under `-p PKG`, a library of another package
+resolves to the installed one, while `%{version:quill}` stays the version
+the sources declare. A plain `dune build` builds the runners, as it builds
+every executable, and each build runs `quill dune` once in every directory
+that includes its output.
+
 ## Libraries
 
 | Library | Module | Contents |
@@ -116,6 +166,7 @@ codes in [`quill_cli.mli`](../lib/cli/quill_cli.mli), pages and books in
 | `quill.html` | `Quill_html` | Pages and books as HTML |
 | `quill.math` | `Quill_math` | TeX formulas as MathML |
 | `quill.runner` | `Quill_runner` | Runners: the programs that run cells |
+| `quill.runner.boot` | `Quill_runner_boot` | A runner's initialization from the data its build links |
 | `quill.protocol` | `Quill_protocol` | The wire between quill and a runner |
 | `quill.cli` | `Quill_cli` | The `quill` command |
 

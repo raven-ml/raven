@@ -29,6 +29,18 @@
       Quill_runner.serve ()
     ]}
 
+    A runner that links [LIB.top] libraries is built most simply on
+    [quill.runner.boot], whose library calls {!init} as it initializes, with
+    interfaces and libraries read from C data the runner links
+    ({!interfaces_c}). Its program is [let () = Quill_runner.serve ()], and its
+    libraries are [quill.runner.boot] first, then this library, the offered
+    libraries and their [.top] libraries. dune links the executable's libraries
+    in that order, and so [quill.runner.boot], which no [LIB.top] requires,
+    initializes before every one. That order is dune's behaviour, not a rule it
+    states: {!serve} refuses a runner whose [LIB.top] initialized before
+    {!init}, so a runner linked in another order fails before any cell runs. The
+    command [quill dune] writes these stanzas for a package's pages.
+
     {b Locations.} A cell compiles as the file its request names, such as
     [nb.md, cell 3], with lines counted from the cell's first. Values that hold
     a location, [__FILE__], [__LINE__], [__LOC__] and the location in
@@ -155,7 +167,7 @@ val serve : unit -> 'a
 (** {1:building Building a runner} *)
 
 val interfaces :
-  ?tops:string * string ->
+  ?tops:string ->
   exe:string ->
   object_file:string ->
   root:string ->
@@ -171,12 +183,15 @@ val interfaces :
     directories of that [.cmt]'s load path start from: the root of the dune
     workspace that builds it.
 
-    [tops] is [(full, runner)], two bytecode executables linked with [-linkall]:
-    [full] against the offered libraries and the [LIB.top] libraries, [runner]
-    against this library alone. The interfaces [full] imports and [runner] does
-    not are embedded too, so that the scripts a [LIB.top] runs as it initializes
-    type, and cells do not see the toplevel's own modules unless the runner
-    offers them.
+    [tops] is a bytecode executable linked with [-linkall] against this library,
+    the offered libraries and the [LIB.top] libraries. The interfaces it imports
+    that [exe] does not, and that the program calling [interfaces] does not
+    link, are embedded too, so that the scripts a [LIB.top] runs as it
+    initializes type, and cells do not see the toplevel's own modules unless the
+    runner offers them. The calling program links this library with [-linkall]
+    and nothing a [LIB.top] adds, as [quill-interfaces] does: its units are the
+    toplevel's, which a [LIB.top] links against without requiring them. [Error]
+    says when the calling program was linked without [-linkall].
 
     Each interface is taken from the first [.cmi] of its name in that load path,
     and only when its digest is the one the executables record; [Error] names
@@ -185,6 +200,22 @@ val interfaces :
     beside [object_file], the build's own. The absolute directories of the load
     path are embedded too, so that a [LIB.top] finds the toplevel scripts it
     loads. *)
+
+val interfaces_c :
+  ?tops:string ->
+  libraries:string list ->
+  exe:string ->
+  object_file:string ->
+  root:string ->
+  unit ->
+  (string, string) result
+(** [interfaces_c ?tops ~libraries ~exe ~object_file ~root ()] is the text of a
+    C file that a runner built on [quill.runner.boot] links as a foreign stub.
+    It defines one array, the marshalled pair of the value {!interfaces} gives
+    the same arguments and the findlib names [libraries] the runner offers, and
+    the primitive [quill_runner_boot_data] that returns it as a string. It holds
+    no other code and declares nothing another library refers to.
+    [quill.runner.boot] passes the pair to {!init}, with no printers. *)
 
 (**/**)
 

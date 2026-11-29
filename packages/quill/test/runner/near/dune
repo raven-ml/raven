@@ -2,7 +2,10 @@
 ; whose module calls #install_observer and #install_wait on values of
 ; other types as it initializes. runner.bc.exe initializes the runner
 ; first and never gets ready; late.bc.exe links the .top library before
-; the runner, which finds the order wrong.
+; the runner, which finds the order wrong. boot.bc.exe and boot_late.bc.exe
+; are the same two on quill.runner.boot, which they list before and after
+; the .top library. unlinked.txt is what Quill_runner.interfaces returns to
+; a program linked without -linkall.
 
 (library
  (name quill_test_near_top)
@@ -28,13 +31,6 @@
  (link_flags (:standard -linkall))
  (libraries quill_runner quill_test_near_libs))
 
-(executable
- (name own)
- (modules own)
- (modes byte)
- (link_flags (:standard -linkall))
- (libraries quill_runner))
-
 (rule
  (with-stdout-to
   embedded.ml
@@ -43,8 +39,7 @@
    %{dep:env.bc}
    %{cmo:quill_test_near_libs}
    %{workspace_root}
-   %{dep:full.bc}
-   %{dep:own.bc})))
+   %{dep:full.bc})))
 
 (library
  (name quill_test_near_setup)
@@ -64,3 +59,55 @@
  (modes byte_complete)
  (link_flags (:standard -linkall))
  (libraries quill_test_near_libs quill_runner quill_test_near_setup))
+
+(rule
+ (with-stdout-to
+  boot_data.c
+  (run
+   %{exe:../../../bin/interfaces/interfaces.bc.exe}
+   --c
+   %{dep:env.bc}
+   %{cmo:quill_test_near_libs}
+   %{workspace_root}
+   %{dep:full.bc})))
+
+(rule
+ (copy boot_data.c boot_late_data.c))
+
+(executable
+ (name boot)
+ (modules boot)
+ (modes byte_complete)
+ (link_flags
+  (:standard -linkall))
+ (foreign_stubs
+  (language c)
+  (names boot_data))
+ (libraries quill_runner_boot quill_runner quill_test_near_libs))
+
+(executable
+ (name boot_late)
+ (modules boot_late)
+ (modes byte_complete)
+ (link_flags
+  (:standard -linkall))
+ (foreign_stubs
+  (language c)
+  (names boot_late_data))
+ (libraries quill_test_near_libs quill_runner_boot quill_runner))
+
+(executable
+ (name unlinked)
+ (modules unlinked)
+ (modes byte_complete)
+ (libraries quill_runner))
+
+(rule
+ (with-stdout-to
+  unlinked.txt
+  (run
+   %{exe:unlinked.bc.exe}
+   %{dep:env.bc}
+   %{cmo:quill_test_near_libs}
+   %{workspace_root}
+   %{dep:full.bc})))

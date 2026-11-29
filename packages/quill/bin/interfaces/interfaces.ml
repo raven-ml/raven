@@ -3,18 +3,26 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-let generate ?tops exe object_file root =
-  match Quill_runner.interfaces ?tops ~exe ~object_file ~root () with
+let usage =
+  "usage: quill-interfaces EXE OBJECT ROOT [FULL]\n\
+  \       quill-interfaces --c EXE OBJECT ROOT FULL [LIB…]"
+
+let print = function
   | Ok text -> print_string text
   | Error e ->
       prerr_endline ("quill-interfaces: " ^ e);
       exit 1
 
 let () =
-  match Sys.argv with
-  | [| _; exe; object_file; root |] -> generate exe object_file root
-  | [| _; exe; object_file; root; full; runner |] ->
-      generate ~tops:(full, runner) exe object_file root
+  match Array.to_list Sys.argv with
+  | [ _; exe; object_file; root ] ->
+      print (Quill_runner.interfaces ~exe ~object_file ~root ())
+  | [ _; exe; object_file; root; full ] ->
+      print (Quill_runner.interfaces ~tops:full ~exe ~object_file ~root ())
+  | _ :: "--c" :: exe :: object_file :: root :: full :: libraries ->
+      print
+        (Quill_runner.interfaces_c ~tops:full ~libraries ~exe ~object_file ~root
+           ())
   | _ ->
-      prerr_endline "usage: quill-interfaces EXE OBJECT ROOT [FULL RUNNER]";
+      prerr_endline usage;
       exit 2

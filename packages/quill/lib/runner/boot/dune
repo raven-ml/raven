@@ -1,0 +1,9 @@
+; Initializes a runner from the C data quill-interfaces --c writes, which
+; the runner links. Bytecode only, as runners are: its primitive is the
+; runner's, and no other program links it.
+
+(library
+ (name quill_runner_boot)
+ (public_name quill.runner.boot)
+ (modes byte)
+ (libraries quill.runner))

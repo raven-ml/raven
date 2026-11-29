@@ -1,0 +1,29 @@
+; quill dune's stanzas, built and run, as a package's pages use them.
+; nx.md declares nx, whose closure holds nx.top and rig.top: its stored
+; output is nx.top's printer's, and the runner serves no cell had a top
+; initialized before quill.runner.boot. plain.md declares nothing and runs
+; in quill. A build without a quill that provides the recipe, such as
+; another package's, has nothing to check here.
+
+(rule
+ (enabled_if
+  (and %{bin-available:quill} %{lib-available:quill.runner.boot}))
+ (deps
+  (:pages
+   (glob_files *.md))
+  (glob_files %{workspace_root}/META.*))
+ (action
+  (with-stdout-to
+   quill.inc
+   (run %{bin:quill} dune --package quill --metas %{workspace_root} %{pages}))))
+
+(rule
+ (enabled_if
+  (not
+   (and %{bin-available:quill} %{lib-available:quill.runner.boot})))
+ (action
+  (write-file quill.inc "")))
+
+(subdir
+ quill
+ (dynamic_include ../quill.inc))
