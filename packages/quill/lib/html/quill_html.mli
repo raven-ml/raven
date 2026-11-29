@@ -12,8 +12,8 @@
     {b What a page shows.} The notebook's first block is its [#] heading, the
     page's title; the paragraph after it, if any, is its lede. Neither is in the
     body. Each cell is one element [data-cell="n"], [n] its index in
-    {!Quill_doc.cells}, holding its code, highlighted by {!highlight}, then one
-    element holding its stored outputs: figures as images with their stored
+    {!Quill_doc.val-cells}, holding its code, highlighted by {!highlight}, then
+    one element holding its stored outputs: figures as images with their stored
     alternative text, each in a [<div class="frame">], a [.fails] cell's error
     marked as one, and text. A text of up to three lines is a
     [<pre class="result">], shown under the code without a box; a longer one is
@@ -83,7 +83,7 @@
     {b References.} A link whose text is [§] reads as its target's number. To a
     captioned figure of a cell, named by the cell's [#id], it reads [Figure 2]
     on any page, and to a labelled equation [Equation 2]; in a book it reaches
-    the targets {!book} lists.
+    the targets {!type-book} lists.
 
     {b Rejected.} A notebook that does not start with a [#] heading, blank lines
     and comments aside; an image whose destination has a scheme, since a page
@@ -116,7 +116,8 @@ val book :
   (book, Quill_doc.error list) result
 (** [book index ~read] is the book that [index] lists. A chapter is
     [Quill_doc.of_string ~file (read file)], [file] the link's destination,
-    percent-decoded, joined to the directory of the index's {!Quill_doc.file}.
+    percent-decoded, joined to the directory of the index's
+    {!Quill_doc.val-file}.
 
     An index holds no cell, only headings, paragraphs, and lists each of whose
     items is a single link to a [.md] file in the index's directory or below it,
@@ -150,7 +151,7 @@ type kind = Link | Image  (** Figures are images. *)
 
 type dest = { kind : kind; path : string; fragment : string option }
 (** The type for relative destinations. [path] is percent-decoded and relative
-    to the directory of {!Quill_doc.file}, so a figure's is its
+    to the directory of {!Quill_doc.val-file}, so a figure's is its
     {!Quill_doc.figure_path}; [fragment] is percent-decoded, without its [#]. *)
 
 type resolved = { url : string; width : float option }
@@ -172,8 +173,17 @@ val normalize : string -> string
 
 val join : string -> string -> string
 (** [join dir p] is the path [p] from the directory [dir], {!normalize}d, as
-    {!book} and {!render} resolve a destination: [join "a/b" "../c"] is [a/c].
-    An absolute [p], or an empty [dir], is [p] normalized. *)
+    {!val-book} and {!render} resolve a destination: [join "a/b" "../c"] is
+    [a/c]. An absolute [p], or an empty [dir], is [p] normalized. *)
+
+val natural_width : string -> string -> float option
+(** [natural_width path bytes] is the width in CSS pixels at which a page shows
+    the image [bytes] when nothing scales it, by [path]'s extension: an SVG
+    root's [width], in user units or an absolute length such as [pt], at 96
+    pixels to the inch, or a PNG's width in pixels. It is [None] for another
+    image, for a width that is relative, such as [%] or [em], or missing, and
+    for one that is not positive or exceeds 16384 pixels. A [link] function
+    gives it as an image's {!field-width}. *)
 
 type nav = { href : string; title : string }
 (** The type for links to a neighbouring page of a book: [href] as [link] gave
@@ -249,8 +259,8 @@ type page = {
           page can replace one cell's element. *)
   prose : string list;
       (** With [actions], the element of each prose block, in order, as [body]
-          holds it ({!Quill_doc.prose}); the first holds the title and the lede.
-          Without, [[]]. *)
+          holds it ({!Quill_doc.val-prose}); the first holds the title and the
+          lede. Without, [[]]. *)
   contents : heading list;  (** The [##] and [###] headings, in order. *)
   toc : string option;
       (** In a book, the book's contents as an HTML list: the index, then each
@@ -307,7 +317,7 @@ val render :
     source that its error points at: its code underlines them as {!highlight}
     does, described by its error, whose id is [error-n], and has [data-error]
     set to [first-last]. Each prose block is an element of class [prose],
-    [data-prose] its index in {!Quill_doc.prose}, a [group] named [Text],
+    [data-prose] its index in {!Quill_doc.val-prose}, a [group] named [Text],
     holding the blocks it renders, then its text in a [<template>]; an empty one
     has [hidden]. The title and the lede are in the first, in a [<header>].
 
@@ -396,7 +406,13 @@ val script : string
 val files : (string * string) list
 (** [files] is [quill.css] and the fonts it loads beside it: each path relative
     to the directory of [Shared], and the file's bytes. A site with its own
-    layout loads [quill.css] for pages to look as quill's. *)
+    layout loads [quill.css] for pages to look as quill's: a page's parts in an
+    element of class [quill] take quill's colours, faces and widths, whatever
+    custom properties of the same names the site's stylesheet sets on [:root].
+    The element's [color-scheme] picks the light or dark colours: the reader's
+    preference by default, and [@media screen { .quill { color-scheme: dark } }]
+    in the site's stylesheet keeps them dark on screens, print staying light. A
+    browser without CSS's [light-dark()] shows the light colours. *)
 
 (**/**)
 

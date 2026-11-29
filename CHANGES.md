@@ -6902,6 +6902,23 @@ its lock and from samples the dashboard saw arrive.
 
 ### Quill
 
+- `Quill_html.natural_width` measures an SVG or PNG, so a site's `link`
+  function gives authored figures their width, and phones keep their text
+  legible as on quill's own pages.
+- Code in a table cell no longer breaks mid-word: a table too wide for its
+  column scrolls in its box, shaded at the edge where more lies, as a
+  displayed formula is.
+- Tables read as GitHub reads them: a table's second row alone can be its
+  delimiter row, blanks around its dashes included (`| --- |`), and a row of
+  dashes in the body stays data.
+- A heading's anchor follows GitHub's rule for every character: lowercase,
+  then letters, marks, numbers, spaces, `-` and `_` kept, so `z = ±1` is
+  `z--1` and links to headings work on GitHub and on quill's pages alike.
+- `quill.css` colours follow the `color-scheme` of the element of class
+  `quill`, so a site keeps pages dark on screens with
+  `@media screen { .quill { color-scheme: dark } }`;
+  its root rule yields to a site's rules on the root, and a browser without
+  `light-dark()` shows the light colours.
 - `#install_instances M.f`, for `f : unit -> t list` and a type `t` with an
   observer, makes the runner observe the values `f` lists wherever it meets
   them, in closures and below abstract types too. `rig.top` lists the

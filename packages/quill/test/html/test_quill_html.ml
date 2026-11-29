@@ -2621,10 +2621,12 @@ let sha256 =
 
 (* Colours *)
 
-(* The colour tokens of the first [:root] block after [marker] in [css]. *)
+(* The colour tokens of the first root block after [marker] in [css]. *)
 let tokens_after marker css =
   let from = List.hd (occurrences ~sub:marker css) in
-  let start = List.find (fun i -> i >= from) (occurrences ~sub:":root {" css) in
+  let start =
+    List.find (fun i -> i >= from) (occurrences ~sub:":where(:root) {" css)
+  in
   let block = String.sub css start (String.index_from css start '}' - start) in
   let token line =
     match String.split_on_char ':' (String.trim line) with
@@ -2677,18 +2679,45 @@ let control_tokens = [ "accent" ]
 let on_fill t = String.starts_with ~prefix:"on-" t
 let page_text = List.filter (fun t -> not (on_fill t)) (colour_tokens css)
 
-(* Each scheme overrides the light tokens: dark ones under the reader's
-   preference, white backgrounds in print. *)
+(* [pick ~dark v] is the colour of the token value [v] in the dark or the light
+   scheme: [light-dark(l, d)] is [l] or [d]. *)
+let pick ~dark v =
+  let prefix = "light-dark(" in
+  if not (String.starts_with ~prefix v) then v
+  else
+    let args =
+      String.sub v (String.length prefix)
+        (String.length v - String.length prefix - 1)
+    in
+    (* The comma between the two colours lies outside any parentheses. *)
+    let depth = ref 0 and comma = ref None in
+    String.iteri
+      (fun i c ->
+        match c with
+        | '(' -> incr depth
+        | ')' -> decr depth
+        | ',' when !depth = 0 && !comma = None -> comma := Some i
+        | _ -> ())
+      args;
+    match !comma with
+    | None -> failf "a light-dark value without two colours: %s" v
+    | Some i ->
+        let l = String.sub args 0 i
+        and d = String.sub args (i + 1) (String.length args - i - 1) in
+        String.trim (if dark then d else l)
+
+(* The light and dark schemes, and print, which sets white backgrounds over the
+   light one. *)
 let schemes =
-  let light = tokens_after ":root {" css in
-  let over marker =
-    let tokens = tokens_after marker css in
-    tokens @ List.filter (fun (n, _) -> not (List.mem_assoc n tokens)) light
-  in
+  let tokens = tokens_after ".quill, :where(:root) {" css in
+  let scheme ~dark = List.map (fun (n, v) -> (n, pick ~dark v)) tokens in
+  let light = scheme ~dark:false in
+  let print = tokens_after "@media print" css in
   [
     ("light", light);
-    ("dark", over "@media screen and (prefers-color-scheme: dark)");
-    ("print", over "@media print");
+    ("dark", scheme ~dark:true);
+    ( "print",
+      print @ List.filter (fun (n, _) -> not (List.mem_assoc n print)) light );
   ]
 
 let check_contrast ~minimum names (scheme, tokens) =
@@ -2716,6 +2745,19 @@ let colours =
             (List.filter
                (fun t -> not (List.mem t found))
                [ "text"; "muted"; "accent"; "note"; "caution"; "hl-keyword" ]));
+      test "gives browsers without light-dark the light colours" (fun () ->
+          let light = List.assoc "light" schemes in
+          let fallback =
+            tokens_after "@supports not (color: light-dark(#000, #fff))" css
+          in
+          equal
+            (list (pair string string))
+            []
+            (List.filter
+               (fun (n, v) -> List.assoc_opt n fallback <> Some v)
+               (List.filter
+                  (fun (_, v) -> String.starts_with ~prefix:"#" v)
+                  light)));
       cases "sets text at 4.5:1 on both backgrounds" ~id:fst schemes
         (check_contrast ~minimum:4.5 page_text);
       cases "sets text on a fill at 4.5:1 on the fill" ~id:fst schemes
@@ -2753,10 +2795,63 @@ let colours =
             alert_kinds);
     ]
 
+(* [png w] is the start of a PNG [w] pixels wide and 1 high. *)
+let png w =
+  let b = Bytes.create 8 in
+  Bytes.set_int32_be b 0 w;
+  Bytes.set_int32_be b 4 1l;
+  "\x89PNG\r\n\x1a\n\000\000\000\013IHDR" ^ Bytes.to_string b
+  ^ "\008\006\000\000\000"
+
+let svg width =
+  Printf.sprintf "<?xml version=\"1.0\"?>\n<svg %s viewBox=\"0 0 9 9\"/>" width
+
+let widths =
+  cases "reads an image's natural width in CSS pixels"
+    ~id:(fun (path, bytes, _) ->
+      path ^ " "
+      ^ String.escaped (String.sub bytes 0 (min 60 (String.length bytes))))
+    [
+      ("a.png", png 640l, Some 640.);
+      ("a.png", png 1l, Some 1.);
+      ("a.png", png 16384l, Some 16384.);
+      ("a.png", png 16385l, None);
+      ("a.png", png 0l, None);
+      ("a.png", png Int32.max_int, None);
+      ("a.png", png Int32.min_int, None);
+      ("a.png", png (-1l), None);
+      ("a.png", String.sub (png 640l) 0 20, None);
+      ("a.png", "", None);
+      ("a.svg", svg "width=\"360\"", Some 360.);
+      ("a.svg", svg "width='360px'", Some 360.);
+      ("a.svg", svg "width=\" 360pt \"", Some 480.);
+      ("a.svg", svg "width=\"6pc\"", Some 96.);
+      ("a.svg", svg "width=\"1in\"", Some 96.);
+      ("a.svg", svg "width=\"2.54cm\"", Some 96.);
+      ("a.svg", svg "width=\"25.4mm\"", Some 96.);
+      ("a.svg", svg "width=\"50%\"", None);
+      ("a.svg", svg "width=\"20em\"", None);
+      ("a.svg", svg "stroke-width=\"3\"", None);
+      ("a.svg", svg "", None);
+      ("a.svg", svg "width=\"0\"", None);
+      ("a.svg", svg "width=\"-5\"", None);
+      ("a.svg", svg "width=\"1e9\"", None);
+      ("a.svg", svg "width=\"nan\"", None);
+      ("a.svg", svg "width=360", None);
+      ("a.svg", "<svg width=\"360\"", None);
+      ("a.svg", "\000\255 garbage <", None);
+      ("a.png", svg "width=\"360\"", None);
+      ("a.svg", png 640l, None);
+      ("a.gif", "GIF89a\001\000\001\000", None);
+    ]
+    (fun (path, bytes, expected) ->
+      equal (option (float 1e-9)) expected (Quill_html.natural_width path bytes))
+
 let () =
   exit
     (run "quill_html"
        [
+         widths;
          highlight;
          pages;
          links;

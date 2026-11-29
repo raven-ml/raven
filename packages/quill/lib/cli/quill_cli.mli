@@ -118,13 +118,6 @@ val export_site : dir:string -> string -> (int, string) result
     [dir], as [quill html index -o dir] does, and is the number of pages, or the
     errors it reports. *)
 
-val natural_width : string -> string -> float option
-(** [natural_width path bytes] is the width at which a page shows the image
-    [bytes] of [path] unscaled, in CSS pixels, as [quill html] gives it: an SVG
-    root's [width] in user units or an absolute length, at 96 pixels to the
-    inch, or a PNG's width. It is [None] for another image, for a relative or
-    missing width, and for one that is not positive or exceeds 16384 pixels. *)
-
 val is_ppx : string -> bool option
 (** [is_ppx name] is whether the library [name] is a preprocessor, as its [META]
     file says, or [None] when no [META] file describes it. *)

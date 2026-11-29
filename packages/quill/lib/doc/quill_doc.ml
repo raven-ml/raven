@@ -38,10 +38,6 @@ let is_hex = function '0' .. '9' | 'a' .. 'f' -> true | _ -> false
 let is_blank c = c = ' ' || c = '\t'
 let is_line_break c = c = '\n' || c = '\r'
 
-let is_ascii_punctuation = function
-  | '!' .. '/' | ':' .. '@' | '[' .. '`' | '{' .. '~' -> true
-  | _ -> false
-
 (* [before_line_breaks s i] is the last position at or before [i] that is not a
    line break, or [0]. *)
 let before_line_breaks s i =
@@ -931,19 +927,59 @@ let unique taken id =
   in
   if List.mem id taken then loop 1 else id
 
-(* [slug s] is GitHub's anchor for a heading whose text is [s]: ASCII letters in
-   lowercase, each space a [-], ASCII punctuation other than [-] and [_] and
-   control bytes dropped, other bytes kept. *)
+(* [find a n u] is the index of the record, of [n] ints from the first, of the
+   sorted array of records [a] whose first int is the greatest at or below [u],
+   or [-1]. *)
+let find a n u =
+  let rec go lo hi =
+    if lo > hi then hi
+    else
+      let mid = (lo + hi) / 2 in
+      if a.(mid * n) <= u then go (mid + 1) hi else go lo (mid - 1)
+  in
+  go 0 ((Array.length a / n) - 1)
+
+let is_kept u =
+  let i = find Slug_data.kept 2 u in
+  i >= 0 && u <= Slug_data.kept.((2 * i) + 1)
+
+(* [lower u] is the lowercase of [u], in UTF-8. *)
+let lower u =
+  match List.assoc_opt u (Array.to_list Slug_data.lower_long) with
+  | Some l -> l
+  | None ->
+      let r = Slug_data.lower and i = find Slug_data.lower 4 u in
+      let maps =
+        i >= 0
+        && u <= r.((4 * i) + 1)
+        && (u - r.(4 * i)) mod r.((4 * i) + 2) = 0
+      in
+      let l = if maps then u + r.((4 * i) + 3) else u in
+      let b = Buffer.create 4 in
+      Buffer.add_utf_8_uchar b (Uchar.of_int l);
+      Buffer.contents b
+
+(* [slug s] is GitHub's anchor for a heading whose text is [s]: [s] in
+   lowercase, without the characters other than letters, marks, numbers, spaces,
+   [-] and [_], each space a [-]. Bytes that are not UTF-8 are dropped. *)
 let slug s =
   let b = Buffer.create (String.length s) in
-  let add = function
-    | 'A' .. 'Z' as c -> Buffer.add_char b (Char.lowercase_ascii c)
-    | ' ' -> Buffer.add_char b '-'
-    | ('-' | '_') as c -> Buffer.add_char b c
-    | c when is_ascii_punctuation c || c < ' ' || c = '\x7f' -> ()
-    | c -> Buffer.add_char b c
+  let keep d =
+    let u = Uchar.to_int (Uchar.utf_decode_uchar d) in
+    if u = Char.code ' ' then Buffer.add_char b '-'
+    else if u = Char.code '-' || u = Char.code '_' || is_kept u then
+      Buffer.add_utf_8_uchar b (Uchar.of_int u)
   in
-  String.iter add s;
+  let rec each s i f =
+    if i < String.length s then begin
+      let d = String.get_utf_8_uchar s i in
+      if Uchar.utf_decode_is_valid d then f d;
+      each s (i + Uchar.utf_decode_length d) f
+    end
+  in
+  each s 0 (fun d ->
+      let l = lower (Uchar.to_int (Uchar.utf_decode_uchar d)) in
+      each l 0 keep);
   Buffer.contents b
 
 (* A heading's text is its plain text without its line breaks, as a page gives
@@ -971,6 +1007,73 @@ let with_anchors b =
   in
   let b = Mapper.map_block (Mapper.make ~block ()) b in
   (Option.value ~default:Block.empty b, List.rev !anchors)
+
+(* cmarkit 0.4.0, keeping the layout as [of_string] asks it to, reads a table's
+   delimiter row only when its cells hold no blanks, [|---|]: a row [| --- |]
+   stays data, and the row above it is no header. [delimiter c] is the separator
+   the cell [c] spells, if it does, as cmarkit reads [|---|]. *)
+let delimiter = function
+  | Inline.Text (s, meta), _ ->
+      let n = String.length s in
+      let left = n > 0 && s.[0] = ':' and right = n > 1 && s.[n - 1] = ':' in
+      let first = Bool.to_int left in
+      let dashes = String.sub s first (n - first - Bool.to_int right) in
+      if dashes = "" || not (String.for_all (Char.equal '-') dashes) then None
+      else
+        let align =
+          match (left, right) with
+          | false, false -> None
+          | true, true -> Some `Center
+          | true, false -> Some `Left
+          | false, true -> Some `Right
+        in
+        Some ((align, String.length dashes), meta)
+  | _ -> None
+
+(* [sep_text s] is the cell that spells the separator [s]. *)
+let sep_text ((align, dashes), meta) =
+  let l, r =
+    match align with
+    | None -> ("", "")
+    | Some `Left -> (":", "")
+    | Some `Right -> ("", ":")
+    | Some `Center -> (":", ":")
+  in
+  (Inline.Text (l ^ String.make dashes '-' ^ r, meta), ("", ""))
+
+let row_cells = function
+  | `Header cells | `Data cells -> cells
+  | `Sep seps -> List.map sep_text seps
+
+let row_seps row =
+  let ds = List.map delimiter (row_cells row) in
+  if ds <> [] && List.for_all Option.is_some ds then
+    Some (List.filter_map Fun.id ds)
+  else None
+
+(* [with_delimiters b] is [b] with its tables' rows read as GitHub reads them: a
+   table's second row is its delimiter row if its cells spell separators, and
+   then its first row is its header; every other row is data. *)
+let with_delimiters b =
+  let data ((row, meta), blanks) = ((`Data (row_cells row), meta), blanks) in
+  let rows = function
+    | ((first, m0), b0) :: (((second, m1), b1) :: rest as after) -> (
+        match row_seps second with
+        | Some seps ->
+            ((`Header (row_cells first), m0), b0)
+            :: ((`Sep seps, m1), b1)
+            :: List.map data rest
+        | None -> data ((first, m0), b0) :: List.map data after)
+    | rows -> List.map data rows
+  in
+  let block _ = function
+    | Block.Ext_table (t, meta) ->
+        let indent = Block.Table.indent t in
+        let t = Block.Table.make ~indent (rows (Block.Table.rows t)) in
+        Mapper.ret (Block.Ext_table (t, meta))
+    | _ -> Mapper.default
+  in
+  Option.value ~default:Block.empty (Mapper.map_block (Mapper.make ~block ()) b)
 
 (* A cell's id names its figure's anchor and a math fence's label its
    equation's, so no other cell, equation or heading takes it. *)
@@ -1203,7 +1306,7 @@ let of_string ~file s =
       errors = [];
     }
   in
-  let root, anchors = with_anchors (Doc.block doc) in
+  let root, anchors = with_anchors (with_delimiters (Doc.block doc)) in
   let bs = match root with Block.Blocks (bs, _) -> bs | b -> [ b ] in
   List.iter (check_closed r) bs;
   let bs, stamp = split_stamp r bs in

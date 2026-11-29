@@ -275,7 +275,6 @@ let await_connections = Live.await_connections
 let before_cell = Session.before_cell
 let after_cell = Session.after_cell
 let writing = Notebook.writing
-let natural_width = Web.natural_width
 let is_ppx name = Option.map Meta.is_ppx (Meta.find name)
 let tops = Cache.tops
 let locks = Cache.locks

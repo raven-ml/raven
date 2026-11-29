@@ -991,6 +991,71 @@ let reading =
             (list (option string))
             [ Some "a--b"; Some "a--b-1"; Some "quoted-it" ]
             (List.rev_map (Option.map (function `Auto id | `Id id -> id)) ids));
+      cases "doc's heading anchor is GitHub's"
+        ~id:(fun (heading, _) -> Printf.sprintf "%S" heading)
+        [
+          ("Filters near z = \xc2\xb11", "filters-near-z--1");
+          ("Ship it \xf0\x9f\x9a\x80", "ship-it-");
+          ("\xc3\x89T\xc3\x89 \xce\xa9", "\xc3\xa9t\xc3\xa9-\xcf\x89");
+          ("Stra\xc3\x9fe", "stra\xc3\x9fe");
+          ("1\xc2\xbd x\xcc\x83", "1\xc2\xbd-x\xcc\x83");
+          ("\xc4\xb0", "i\xcc\x87");
+          ("\xc4\x80\xc4\x81\xc4\x82", "\xc4\x81\xc4\x81\xc4\x83");
+          ("\xf0\x9e\xa4\xa1", "\xf0\x9e\xa5\x83");
+          ("a_b-c \xe2\x80\x94 d", "a_b-c--d");
+        ]
+        (fun (heading, expected) ->
+          let block _ ids = function
+            | Cmarkit.Block.Heading (h, _) ->
+                Cmarkit.Folder.ret (Cmarkit.Block.Heading.id h :: ids)
+            | _ -> Cmarkit.Folder.default
+          in
+          let ids =
+            Cmarkit.Folder.fold_doc
+              (Cmarkit.Folder.make ~block ())
+              []
+              (Quill_doc.doc (parse ("# " ^ heading ^ "\n")))
+          in
+          equal
+            (list (option string))
+            [ Some expected ]
+            (List.map (Option.map (function `Auto id | `Id id -> id)) ids));
+      cases "doc reads a table's second row alone as its delimiter row"
+        ~id:(fun (source, _) -> Printf.sprintf "%S" source)
+        (let delimited = [ "header"; "delimiters"; "data" ] in
+         [
+           ("| a |\n|---|\n| 1 |\n", delimited);
+           ("| a |\n| --- |\n| 1 |\n", delimited);
+           ("| a |\n|  :---:  |\n| 1 |\n", delimited);
+           ("| a |\n| ---: |\n| 1 |\n", delimited);
+           ("| a |\n|:--|\n| 1 |\n", delimited);
+           ( "| a | b |\n| - | - |\n| 1 | 2 |\n| - | - |\n| 3 | 4 |\n",
+             [ "header"; "delimiters"; "data"; "data"; "data" ] );
+           ( "| a |\n|---|\n| 1 |\n|:-:|\n| 2 |\n",
+             [ "header"; "delimiters"; "data"; "data"; "data" ] );
+           ("| 1 |\n| 2 |\n| - |\n", [ "data"; "data"; "data" ]);
+           ("|---|\n| 1 |\n", [ "data"; "data" ]);
+         ])
+        (fun (source, expected) ->
+          let kind ((row, _), _) =
+            match row with
+            | `Header _ -> "header"
+            | `Sep _ -> "delimiters"
+            | `Data _ -> "data"
+          in
+          let block _ kinds = function
+            | Cmarkit.Block.Ext_table (table, _) ->
+                Cmarkit.Folder.ret
+                  (List.map kind (Cmarkit.Block.Table.rows table) @ kinds)
+            | _ -> Cmarkit.Folder.default
+          in
+          let kinds =
+            Cmarkit.Folder.fold_doc
+              (Cmarkit.Folder.make ~block ())
+              []
+              (Quill_doc.doc (parse source))
+          in
+          equal (list string) expected kinds);
       test "figure_dir and figure_path name the figure directory" (fun () ->
           let t = parse ~file:"dir/nb.md" "" in
           let f =

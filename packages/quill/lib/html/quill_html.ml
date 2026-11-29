@@ -720,6 +720,96 @@ let url st kind d meta = (located st kind d meta).url
 (* [img_html ?shown r ~alt ~title] is the image at [r], of the class [shown]
    when [shown], the figure of a group shown first. A known natural width is a
    property the stylesheet reads. *)
+(* Natural widths *)
+
+let png_signature = "\x89PNG\r\n\x1a\n"
+
+(* The widest image a page shows at its natural width, in CSS pixels: past it a
+   width is a mistake, which a page shows as if it had none. *)
+let max_width = 16_384.
+let sane w = if w > 0. && w <= max_width then Some w else None
+
+(* A PNG's width is the first field of its IHDR chunk, after the signature, the
+   chunk's length and its type. *)
+let png_width bytes =
+  if
+    String.length bytes < 24
+    || (not (String.starts_with ~prefix:png_signature bytes))
+    || String.sub bytes 12 4 <> "IHDR"
+  then None
+  else sane (Int32.to_float (String.get_int32_be bytes 16))
+
+let is_space c = c = ' ' || c = '\t' || c = '\n' || c = '\r'
+
+(* [attribute tag name] is the value of the attribute [name], in double or
+   single quotes, in the start tag [tag], or [None]. *)
+let attribute tag name =
+  let n = String.length tag and k = String.length name in
+  let rec skip i = if i < n && is_space tag.[i] then skip (i + 1) else i in
+  let rec find i =
+    if i + k > n then None
+    else if
+      is_space tag.[i - 1]
+      && String.sub tag i k = name
+      &&
+      let j = skip (i + k) in
+      j < n && tag.[j] = '='
+    then
+      let j = skip (skip (i + k) + 1) in
+      if j >= n || (tag.[j] <> '"' && tag.[j] <> '\'') then None
+      else
+        match String.index_from_opt tag (j + 1) tag.[j] with
+        | None -> None
+        | Some e -> Some (String.sub tag (j + 1) (e - j - 1))
+    else find (i + 1)
+  in
+  find 1
+
+(* CSS pixels per unit of an absolute length: 96 to the inch. *)
+let units =
+  [
+    ("px", 1.);
+    ("pt", 96. /. 72.);
+    ("pc", 16.);
+    ("in", 96.);
+    ("cm", 96. /. 2.54);
+    ("mm", 96. /. 25.4);
+  ]
+
+(* An SVG's width is its root's [width], in user units or an absolute
+   length's. *)
+let svg_width bytes =
+  let ( let* ) = Option.bind in
+  let* start =
+    let rec find i =
+      match String.index_from_opt bytes i '<' with
+      | None -> None
+      | Some i
+        when i + 4 <= String.length bytes && String.sub bytes i 4 = "<svg" ->
+          Some i
+      | Some i -> find (i + 1)
+    in
+    find 0
+  in
+  let* stop = String.index_from_opt bytes start '>' in
+  let* w = attribute (String.sub bytes start (stop - start)) "width" in
+  let w = String.trim w in
+  let number, scale =
+    match List.find_opt (fun (u, _) -> String.ends_with ~suffix:u w) units with
+    | Some (u, scale) ->
+        (String.sub w 0 (String.length w - String.length u), scale)
+    | None -> (w, 1.)
+  in
+  match float_of_string_opt (String.trim number) with
+  | Some w -> sane (w *. scale)
+  | None -> None
+
+let natural_width path bytes =
+  match String.lowercase_ascii (Filename.extension path) with
+  | ".svg" -> svg_width bytes
+  | ".png" -> png_width bytes
+  | _ -> None
+
 let img_html ?(shown = false) (r : resolved) ~alt ~title =
   let width =
     Option.fold ~none:"" ~some:(strf " style=\"--natural: %gpx\"") r.width

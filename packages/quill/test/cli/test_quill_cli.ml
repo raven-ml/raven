@@ -503,61 +503,8 @@ let book_is_chosen =
   in
   contains ~sub:"an item of an index is one link to a chapter's .md file" e
 
-(* [png w] is the start of a PNG [w] pixels wide and 1 high. *)
-let png w =
-  let b = Bytes.create 8 in
-  Bytes.set_int32_be b 0 w;
-  Bytes.set_int32_be b 4 1l;
-  "\x89PNG\r\n\x1a\n\000\000\000\013IHDR" ^ Bytes.to_string b
-  ^ "\008\006\000\000\000"
-
-let svg width =
-  Printf.sprintf "<?xml version=\"1.0\"?>\n<svg %s viewBox=\"0 0 9 9\"/>" width
-
-let widths =
-  cases "reads an image's natural width in CSS pixels"
-    ~id:(fun (path, bytes, _) ->
-      path ^ " "
-      ^ String.escaped (String.sub bytes 0 (min 60 (String.length bytes))))
-    [
-      ("a.png", png 640l, Some 640.);
-      ("a.png", png 1l, Some 1.);
-      ("a.png", png 16384l, Some 16384.);
-      ("a.png", png 16385l, None);
-      ("a.png", png 0l, None);
-      ("a.png", png Int32.max_int, None);
-      ("a.png", png Int32.min_int, None);
-      ("a.png", png (-1l), None);
-      ("a.png", String.sub (png 640l) 0 20, None);
-      ("a.png", "", None);
-      ("a.svg", svg "width=\"360\"", Some 360.);
-      ("a.svg", svg "width='360px'", Some 360.);
-      ("a.svg", svg "width=\" 360pt \"", Some 480.);
-      ("a.svg", svg "width=\"6pc\"", Some 96.);
-      ("a.svg", svg "width=\"1in\"", Some 96.);
-      ("a.svg", svg "width=\"2.54cm\"", Some 96.);
-      ("a.svg", svg "width=\"25.4mm\"", Some 96.);
-      ("a.svg", svg "width=\"50%\"", None);
-      ("a.svg", svg "width=\"20em\"", None);
-      ("a.svg", svg "stroke-width=\"3\"", None);
-      ("a.svg", svg "", None);
-      ("a.svg", svg "width=\"0\"", None);
-      ("a.svg", svg "width=\"-5\"", None);
-      ("a.svg", svg "width=\"1e9\"", None);
-      ("a.svg", svg "width=\"nan\"", None);
-      ("a.svg", svg "width=360", None);
-      ("a.svg", "<svg width=\"360\"", None);
-      ("a.svg", "\000\255 garbage <", None);
-      ("a.png", svg "width=\"360\"", None);
-      ("a.svg", png 640l, None);
-      ("a.gif", "GIF89a\001\000\001\000", None);
-    ]
-    (fun (path, bytes, expected) ->
-      equal (option (float 1e-9)) expected (Quill_cli.natural_width path bytes))
-
 let export =
-  group "export"
-    [ widths; climbs; climbs_back; collides; missing; book_is_chosen ]
+  group "export" [ climbs; climbs_back; collides; missing; book_is_chosen ]
 
 let () =
   exit (run "quill_cli" [ declaration; metas; locks; descriptors; export ])

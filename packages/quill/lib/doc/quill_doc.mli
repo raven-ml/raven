@@ -5,10 +5,14 @@
 
 (** Notebooks: Markdown files whose OCaml cells run.
 
-    A notebook is a CommonMark file, read by {!Cmarkit} with its extensions
-    (tables, strikethrough, task lists, footnotes, math). On top of CommonMark,
-    quill gives meaning to three constructs and rejects a few others, each with
-    a located {!error}.
+    A notebook is a CommonMark file, read by [Cmarkit] with its extensions
+    (tables, strikethrough, task lists, footnotes, math). A table's rows are
+    read as GitHub reads them: its second row is its delimiter row when each of
+    its cells is a run of [-], with a colon at either end or both and blanks
+    around it, as in [| :--- |], and its first row is then its header; every
+    other row is data, a row of dashes included. On top of CommonMark, quill
+    gives meaning to three constructs and rejects a few others, each with a
+    located {!type-error}.
 
     {b Cells.} A top-level fenced block whose info string is [ocaml] followed by
     attributes in braces, [{.run …}], is a {!cell}. The attributes are [.run],
@@ -17,45 +21,45 @@
     and no double quote; [.states] needs a caption. Cells' ids and math fences'
     labels are unique, and none is a heading's anchor. [.run] is required, and
     an [ocaml] block without attributes is a listing, shown and never run. Any
-    other attribute, attributes on another language, and a cell inside a list
-    or a quote are errors. GitHub reads the info string's first word, so a cell
+    other attribute, attributes on another language, and a cell inside a list or
+    a quote are errors. GitHub reads the info string's first word, so a cell
     highlights as OCaml there.
 
     {b Regions.} The blocks after a cell, each after a blank line, while each is
     an [output] fence, an [error] fence, or a paragraph holding one image whose
     destination is in the notebook's figure directory, form the cell's
-    {!region}. Runs write regions; every other byte is the author's. An [output]
-    or [error] fence, or an image of the figure directory, outside a region is
-    an error, and so are an empty [output] or [error] fence and an [error] fence
-    that is not its region's last block. The figures of [NAME.md] are the files
-    [NAME.figures/HEX.svg] and [NAME.figures/HEX.png], [HEX] the lowercase hex
-    {!Digest.BLAKE128} of the file's bytes. An image's destination is that path
-    with each byte of [NAME] outside [A-Za-z0-9-._~] percent-encoded.
+    {!type-region}. Runs write regions; every other byte is the author's. An
+    [output] or [error] fence, or an image of the figure directory, outside a
+    region is an error, and so are an empty [output] or [error] fence and an
+    [error] fence that is not its region's last block. The figures of [NAME.md]
+    are the files [NAME.figures/HEX.svg] and [NAME.figures/HEX.png], [HEX] the
+    lowercase hex [Digest.BLAKE128] of the file's bytes. An image's destination
+    is that path with each byte of [NAME] outside [A-Za-z0-9-._~]
+    percent-encoded.
 
     {b Math.} Inline math is written [$`…`$] and displayed math is a [math]
     fence, whose info string may add a label, [```math {#eq-x}], the equation's
     anchor as a cell's [#id] is the figure's. GitHub also draws math between
     bare dollars, but applies Markdown's backslash escapes inside it, so that
-    [\\] and [\{] lose their backslash there. In a paragraph, a heading or a
-    table cell, these are errors:
-    - a run of one or two [$] followed by a character other than a space, a
-      tab or a line break, up to the next run of [$] that such a character
-      precedes, as in [$x$], [$$x$], [$x$$] and [$5-$10];
+    [\{] and a double backslash each lose a backslash there. In a paragraph, a
+    heading or a table cell, these are errors:
+    - a run of one or two [$] followed by a character other than a space, a tab
+      or a line break, up to the next run of [$] that such a character precedes,
+      as in [$x$], [$$x$], [$x$$] and [$5-$10];
     - a run of two [$] followed by a line break, up to the next run of [$].
 
-    A [$] escaped as [\$]; in a code span, in [$`…`$], in a link's or an
-    image's destination or title, in an autolink or in raw HTML; and a run of
-    three or more, are text and open nothing, as is every [$] those rules
-    leave: [$5 and $10] and [$$ x $$] are text.
+    A [$] escaped as [\$]; in a code span, in [$`…`$], in a link's or an image's
+    destination or title, in an autolink or in raw HTML; and a run of three or
+    more, are text and open nothing, as is every [$] those rules leave:
+    [$5 and $10] and [$$ x $$] are text.
 
-    {b Anchors.} A heading's anchor is GitHub's: its text with ASCII letters in
-    lowercase, each space a [-], and ASCII punctuation other than [-] and [_]
-    dropped; the [n]th repeat of an anchor [a] is [a-n]. Non-ASCII characters
-    stay as they are, so a heading with non-ASCII uppercase letters or
-    punctuation may have another anchor on GitHub.
+    {b Anchors.} A heading's anchor is GitHub's: its text in lowercase, without
+    the characters other than letters, marks, numbers, spaces, [-] and [_], each
+    space then a [-], so [z = ±1] is [z--1]; the [n]th repeat of an anchor [a]
+    is [a-n]. Letters, marks, numbers and lowercase are Unicode 15.1's.
 
     {b The stamp.} The last line of a notebook that ran, blank lines aside, is
-    [<!-- quill HEX -->], [HEX] the hex {!Digest.BLAKE128} of every cell's info
+    [<!-- quill HEX -->], [HEX] the hex [Digest.BLAKE128] of every cell's info
     string and source and every region's bytes, in order. A notebook is {!stale}
     when it has cells and its stamp is missing or does not digest them: any edit
     to a cell or a region makes it stale, and {!with_regions} makes it current.
@@ -198,19 +202,19 @@ val file : t -> string
 
 val doc : t -> Cmarkit.Doc.t
 (** [doc t] is the tree of [t], with locations: each cell and its region are one
-    {!Cell} block, each heading's {!Cmarkit.Block.Heading.id} is [`Id a], [a]
-    its anchor, and the stamp is not in it. *)
+    {!Cell} block, each heading's [Cmarkit.Block.Heading.id] is [`Id a], [a] its
+    anchor, and the stamp is not in it. *)
 
 val cells : t -> cell list
 (** [cells t] is the cells of [t], in file order. *)
 
 val figure_dir : t -> string
 (** [figure_dir t] is the figure directory of [t], [NAME.figures], relative to
-    the directory of {!file}. *)
+    the directory of {!val-file}. *)
 
 val figure_path : t -> figure -> string
 (** [figure_path t f] is the path of [f]'s file relative to the directory of
-    {!file}: [NAME.figures/HEX.svg] or [NAME.figures/HEX.png]. *)
+    {!val-file}: [NAME.figures/HEX.svg] or [NAME.figures/HEX.png]. *)
 
 val scheme : string -> string option
 (** [scheme d] is the scheme of the destination [d], in lowercase: the bytes
@@ -239,10 +243,10 @@ val with_regions : t -> region list -> t
 
 val with_source : t -> int -> string -> (t, error) result
 (** [with_source t i s] is [t] with [s] as the source of its cell of index [i]
-    in {!cells}, from 0. The bytes between the cell's fences hold the lines of
-    [s], each one that is not empty after the opening fence's indentation, and
-    each ending with the opening fence line's line ending. Every other byte is
-    kept, the stamp included, so the result is {!stale} when [s] differs from
+    in {!val-cells}, from 0. The bytes between the cell's fences hold the lines
+    of [s], each one that is not empty after the opening fence's indentation,
+    and each ending with the opening fence line's line ending. Every other byte
+    is kept, the stamp included, so the result is {!stale} when [s] differs from
     the cell's source. A source equal to the cell's keeps its bytes.
 
     [Error] at the cell's fence when [s] is not empty and does not end with a
@@ -254,7 +258,7 @@ val with_source : t -> int -> string -> (t, error) result
 
 val with_cell_below : t -> int -> (t, error) result
 (** [with_cell_below t i] is [t] with an empty cell, [```ocaml {.run}] and a
-    closing fence, after its cell of index [i] in {!cells} and that cell's
+    closing fence, after its cell of index [i] in {!val-cells} and that cell's
     region, a blank line between them, in the line ending of the region's last
     line. Every other byte is kept, the stamp included. [Error] at the cell when
     the result would not read as [t]'s cells with the empty one and its other
@@ -265,7 +269,7 @@ val with_cell_below : t -> int -> (t, error) result
 val with_cell_above : t -> int -> (t, error) result
 (** [with_cell_above t i] is [t] with an empty cell, as {!with_cell_below}
     writes it, at the start of the line of the opening fence of its cell of
-    index [i] in {!cells}, a blank line between them, in that line's line
+    index [i] in {!val-cells}, a blank line between them, in that line's line
     ending. When [t] has no cell and [i] is [0], the cell ends [t], after a
     blank line. When [i] is the number of [t]'s cells, the cell follows the last
     line of [t]'s last block, a blank line between them, before the line breaks
@@ -288,22 +292,22 @@ val with_cell_bytes : t -> at:int -> string -> (t, error) result
 
 val cell_end : t -> int -> int
 (** [cell_end t i] is the byte, from 0, where the last line of the cell of index
-    [i] in {!cells} ends, before its line ending: the last line of its region,
-    or its closing fence when it has no region. A change to another cell's bytes
-    below it keeps it.
+    [i] in {!val-cells} ends, before its line ending: the last line of its
+    region, or its closing fence when it has no region. A change to another
+    cell's bytes below it keeps it.
 
     Raises [Invalid_argument] if [i] is not the index of a cell. *)
 
 val without_cell : t -> int -> (t, error) result
-(** [without_cell t i] is [t] without its cell of index [i] in {!cells} and that
-    cell's region. The blank lines above the cell go with it, back to the last
-    line of text above, when a blank line or the end of the file follows it;
-    otherwise its lines go and the blank lines above stay. Every other byte is
-    kept, the stamp included. So [without_cell] undoes {!with_cell_below} below
-    a cell that a blank line or the end of the file follows. [Error] at the cell
-    when the result would not read as [t]'s other cells and its other blocks as
-    they were, locations and layout aside: when the blocks around the cell would
-    join, as two paragraphs or a list and the text below it do.
+(** [without_cell t i] is [t] without its cell of index [i] in {!val-cells} and
+    that cell's region. The blank lines above the cell go with it, back to the
+    last line of text above, when a blank line or the end of the file follows
+    it; otherwise its lines go and the blank lines above stay. Every other byte
+    is kept, the stamp included. So [without_cell] undoes {!with_cell_below}
+    below a cell that a blank line or the end of the file follows. [Error] at
+    the cell when the result would not read as [t]'s other cells and its other
+    blocks as they were, locations and layout aside: when the blocks around the
+    cell would join, as two paragraphs or a list and the text below it do.
 
     Raises [Invalid_argument] if [i] is not the index of a cell. *)
 
@@ -312,21 +316,21 @@ val without_cell : t -> int -> (t, error) result
 val prose : t -> string list
 (** [prose t] is the text of each of [t]'s prose blocks, in file order: the
     Markdown before its first cell, between each two cells, and after its last,
-    without the stamp. Block [k] precedes the cell of index [k] in {!cells}, so
-    a document of [n] cells has [n + 1] blocks. A block's text runs from the
+    without the stamp. Block [k] precedes the cell of index [k] in {!val-cells},
+    so a document of [n] cells has [n + 1] blocks. A block's text runs from the
     start of its first line that is not blank to the end of its last one, its
     lines separated by [\n] whatever the file's line ending; it is [""] when
     every line of the block is blank. *)
 
 val with_prose : t -> int -> string -> (t, error) result
 (** [with_prose t k s] is [t] with [s] as the text of its prose block [k], as
-    {!prose} counts them. The blank lines that start and end [s] are dropped,
-    and its lines are written in [t]'s line ending. The blank lines around the
-    block's text stay; an empty block that takes text gets a blank line on each
-    side that meets a cell; a block whose text becomes empty leaves one blank
-    line between its cells. Every other byte is kept, the stamp included, so a
-    notebook that is not {!stale} stays so. A text equal to the block's keeps
-    its bytes.
+    {!val-prose} counts them. The blank lines that start and end [s] are
+    dropped, and its lines are written in [t]'s line ending. The blank lines
+    around the block's text stay; an empty block that takes text gets a blank
+    line on each side that meets a cell; a block whose text becomes empty leaves
+    one blank line between its cells. Every other byte is kept, the stamp
+    included, so a notebook that is not {!stale} stays so. A text equal to the
+    block's keeps its bytes.
 
     [Error] at the block's first line when [s] holds a carriage return, and when
     the result does not read back with every other block as it was: with the
@@ -336,4 +340,4 @@ val with_prose : t -> int -> string -> (t, error) result
     block reads. [Error] is the result's first error when it does not read.
 
     Raises [Invalid_argument] if [k] is not in \[[0];[n]\], [n] the number of
-    {!cells}. *)
+    {!val-cells}. *)

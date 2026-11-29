@@ -1,32 +1,37 @@
-/* quill's pages. Colours, faces and widths are tokens on :root; the
-   rules below read only tokens. */
+/* quill's pages. Colours, faces and widths are tokens on :root, under
+   :where so that a site's rules on the root win, and on .quill, the element
+   holding a page, so that a site whose stylesheet sets tokens of the same
+   names on :root keeps quill's inside it; the rules below read only tokens.
+   Each colour is light-dark(LIGHT, DARK): the element's color-scheme picks
+   one, the reader's preference unless a site sets it on .quill, and print
+   sets light. */
 
-:root {
+.quill, :where(:root) {
   color-scheme: light dark;
-  --bg: #fbfbf9;
-  --surface: #f1f0eb;
-  --text: #1b1b18;
-  --muted: #5b5a54;
-  --rule: #dcdad2;
-  --edge: #85837d;
-  --accent: #1f4fc4;
-  --accent-soft: #c8d4f2;
-  --on-accent: #fbfbf9;
-  --note: #0b5cc2;
-  --tip: #1a7330;
-  --important: #7444c9;
-  --warning: #865700;
-  --caution: #b4232c;
-  --note-tint: #eaf0f5;
-  --tip-tint: #ebf1eb;
-  --important-tint: #f2eef6;
-  --warning-tint: #f3f0e8;
-  --caution-tint: #f6eceb;
-  --hl-keyword: #8a2fa8;
-  --hl-string: #2b6a1c;
-  --hl-number: #9c4600;
-  --hl-name: #17587f;
-  --hl-label: #775000;
+  --bg: light-dark(#fbfbf9, #161615);
+  --surface: light-dark(#f1f0eb, #21211f);
+  --text: light-dark(#1b1b18, #e9e7e1);
+  --muted: light-dark(#5b5a54, #a5a39b);
+  --rule: light-dark(#dcdad2, #3b3a36);
+  --edge: light-dark(#85837d, #6e6c66);
+  --accent: light-dark(#1f4fc4, #8ab4ff);
+  --accent-soft: light-dark(#c8d4f2, #33456e);
+  --on-accent: light-dark(#fbfbf9, #161615);
+  --note: light-dark(#0b5cc2, #6cb0ff);
+  --tip: light-dark(#1a7330, #5cc66f);
+  --important: light-dark(#7444c9, #b896ff);
+  --warning: light-dark(#865700, #e0a83a);
+  --caution: light-dark(#b4232c, #ff7b72);
+  --note-tint: light-dark(#eaf0f5, #1f252c);
+  --tip-tint: light-dark(#ebf1eb, #1d281e);
+  --important-tint: light-dark(#f2eef6, #26232c);
+  --warning-tint: light-dark(#f3f0e8, #2a2519);
+  --caution-tint: light-dark(#f6eceb, #2d201e);
+  --hl-keyword: light-dark(#8a2fa8, #d59bf0);
+  --hl-string: light-dark(#2b6a1c, #9fd38a);
+  --hl-number: light-dark(#9c4600, #f0a868);
+  --hl-name: light-dark(#17587f, #7cc4f0);
+  --hl-label: light-dark(#775000, #e8c070);
   --serif: "Quill Serif", Georgia, serif;
   --sans: "Quill Sans", system-ui, sans-serif;
   --mono: "Quill Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -39,7 +44,40 @@
   /* The page's side margin: a 390 px phone's column is then 360 px, the
      floor of a figure 480 px wide, the width hugin draws by default. */
   --gutter: 15px;
-  --shade: color-mix(in srgb, var(--text) 30%, transparent);
+  --shade: light-dark(color-mix(in srgb, var(--text) 30%, transparent), rgb(0 0 0 / 0.6));
+}
+
+/* Where a browser lacks light-dark(), a token holding one would be unset:
+   the light colours stand alone there. */
+@supports not (color: light-dark(#000, #fff)) {
+  .quill, :where(:root) {
+    color-scheme: light;
+    --bg: #fbfbf9;
+    --surface: #f1f0eb;
+    --text: #1b1b18;
+    --muted: #5b5a54;
+    --rule: #dcdad2;
+    --edge: #85837d;
+    --accent: #1f4fc4;
+    --accent-soft: #c8d4f2;
+    --on-accent: #fbfbf9;
+    --note: #0b5cc2;
+    --tip: #1a7330;
+    --important: #7444c9;
+    --warning: #865700;
+    --caution: #b4232c;
+    --note-tint: #eaf0f5;
+    --tip-tint: #ebf1eb;
+    --important-tint: #f2eef6;
+    --warning-tint: #f3f0e8;
+    --caution-tint: #f6eceb;
+    --hl-keyword: #8a2fa8;
+    --hl-string: #2b6a1c;
+    --hl-number: #9c4600;
+    --hl-name: #17587f;
+    --hl-label: #775000;
+    --shade: color-mix(in srgb, var(--text) 30%, transparent);
+  }
 }
 
 /* The alpha of a cut frame's right edge, which its scroll raises to 1 at its
@@ -63,36 +101,6 @@
   syntax: "<number>";
   inherits: false;
   initial-value: 0;
-}
-
-@media screen and (prefers-color-scheme: dark) {
-  :root {
-    --bg: #161615;
-    --surface: #21211f;
-    --text: #e9e7e1;
-    --muted: #a5a39b;
-    --rule: #3b3a36;
-    --edge: #6e6c66;
-    --accent: #8ab4ff;
-    --accent-soft: #33456e;
-    --on-accent: #161615;
-    --note: #6cb0ff;
-    --tip: #5cc66f;
-    --important: #b896ff;
-    --warning: #e0a83a;
-    --caution: #ff7b72;
-    --note-tint: #1f252c;
-    --tip-tint: #1d281e;
-    --important-tint: #26232c;
-    --warning-tint: #2a2519;
-    --caution-tint: #2d201e;
-    --hl-keyword: #d59bf0;
-    --hl-string: #9fd38a;
-    --hl-number: #f0a868;
-    --hl-name: #7cc4f0;
-    --hl-label: #e8c070;
-    --shade: rgb(0 0 0 / 0.6);
-  }
 }
 
 /* Page */
@@ -1351,10 +1359,6 @@ html.live {
 
 /* Tables */
 
-.quill .table {
-  overflow-x: auto;
-}
-
 /* A table takes the width of its text: a narrow one stays in the prose
    column, a wide one reaches across the wide column. */
 .quill table {
@@ -1380,6 +1384,12 @@ html.live {
 
 .quill :is(th, td).center { text-align: center; }
 .quill :is(th, td).right { text-align: right; }
+
+/* Code in a cell breaks only where its text does: a table too wide for its
+   column scrolls in its box. */
+.quill :is(th, td) code {
+  overflow-wrap: normal;
+}
 
 /* Alerts */
 
@@ -1686,26 +1696,30 @@ html.live {
   max-width: 100%;
 }
 
-/* A formula's box shows a shade at each edge where more of it lies, and covers
-   that scroll with the formula hide each shade once that edge shows, as a
-   code box does. Each cover is solid across its shade's width, so that none
-   of a shade shows on a formula that fits. Each shade starts a pixel in: a
+/* A formula's box and a table's show a shade at each edge where more of
+   them lies, and covers that scroll with the content hide each shade once
+   that edge shows, as a code box does: a cut table shows that it scrolls as
+   a formula does. Each cover is solid across its shade's width, so that none
+   of a shade shows on a box that fits. Each shade starts a pixel in: a
    cover, drawn with what scrolls, snaps to the device's pixels apart from
-   the box, and would leave a shade's edge uncovered. The box scrolls only
-   across: a formula's boxes reach a few pixels past its ink, and a wheel
-   over it would scroll them instead of the page. The padding holds the ink
-   past the formula's boxes, and an accent that its nudge moves past the
+   the box, and would leave a shade's edge uncovered. A formula's box scrolls
+   only across: a formula's boxes reach a few pixels past its ink, and a
+   wheel over it would scroll them instead of the page. The padding holds the
+   ink past the formula's boxes, and an accent that its nudge moves past the
    formula's end. */
-.quill .eq-row > .formula {
-  grid-column: 2;
+.quill :is(.eq-row > .formula, .table) {
   overflow-x: auto;
-  overflow-y: hidden;
-  padding: 0.25rem;
   background:
     linear-gradient(to right, var(--bg) 50%, transparent) 0 0 / 2rem 100% no-repeat local,
     linear-gradient(to left, var(--bg) 50%, transparent) 100% 0 / 2rem 100% no-repeat local,
     radial-gradient(farthest-side at 0 50%, var(--shade), transparent) 1px 0 / calc(1rem - 1px) 100% no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, var(--shade), transparent) calc(100% - 1px) 0 / calc(1rem - 1px) 100% no-repeat scroll;
+}
+
+.quill .eq-row > .formula {
+  grid-column: 2;
+  overflow-y: hidden;
+  padding: 0.25rem;
 }
 
 .quill .eq-number {
@@ -1857,7 +1871,8 @@ html.live {
    alert split across pages. */
 
 @media print {
-  :root {
+  .quill, :where(:root) {
+    color-scheme: light;
     --bg: #ffffff;
     --surface: #ffffff;
   }

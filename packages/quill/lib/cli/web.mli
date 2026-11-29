@@ -21,14 +21,6 @@ val data_url : string -> string -> string
 (** [data_url path bytes] is the [data:] URL of [bytes], of [path]'s
     {!media_type}, in base64. *)
 
-val natural_width : string -> string -> float option
-(** [natural_width path bytes] is the width in CSS pixels at which a page shows
-    the image [bytes] of [path]'s {!media_type} when nothing scales it: an SVG
-    root's [width], in user units or an absolute length such as [pt], at 96
-    pixels to the inch, or a PNG's width in pixels. It is [None] for another
-    image, for a width that is relative, such as [%] or [em], or missing, and
-    for one that is not positive or exceeds 16384 pixels. *)
-
 val encode : string -> string
 (** [encode path] is [path] percent-encoded for a URL, its [/] kept. *)
 

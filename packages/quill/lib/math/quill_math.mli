@@ -5,63 +5,61 @@
 
 (** TeX formulas as MathML Core.
 
-    {!to_mathml} turns a formula, written in a subset of TeX's math mode, into
-    a [<math>] element that a browser lays out with no script. The subset is
+    {!to_mathml} turns a formula, written in a subset of TeX's math mode, into a
+    [<math>] element that a browser lays out with no script. The subset is
     closed: what this preamble does not list is an error, never text.
 
     {b Characters.} A Latin letter is an italic variable; a run of digits, with
-    a decimal point between digits, is a number; [+ - * = < > : , ; ( ) [ ] |
-    / . ! ? @], the backquote and the double quote are the operators,
-    relations, punctuation and delimiters TeX makes them, [-] a minus sign and
-    [*] an asterisk operator. Spaces are ignored, as in TeX, and [~] is a space
-    that does not break. [$], [#] and [%] are errors that name their escapes. A
-    character beyond ASCII stands for the command that writes it, so [α] reads
-    as [\alpha] and [≤] as [\le]; any other is an error.
+    a decimal point between digits, is a number;
+    [+ - * = < > : , ; ( ) [ ] | / . ! ? @], the backquote and the double quote
+    are the operators, relations, punctuation and delimiters TeX makes them, [-]
+    a minus sign and [*] an asterisk operator. Spaces are ignored, as in TeX,
+    and [~] is a space that does not break. [$], [#] and [%] are errors that
+    name their escapes. A character beyond ASCII stands for the command that
+    writes it, so [α] reads as [\alpha] and [≤] as [\le]; any other is an error.
 
     {b Commands.}
     - Greek letters, [\alpha] to [\omega], their [\var] forms and the capitals
       that differ from Latin ones, [\Gamma] to [\Omega], upright as in TeX.
     - The symbols of LaTeX and amsmath: binary operators such as [\times],
       [\cdot] and [\oplus]; relations such as [\le], [\approx], [\in],
-      [\subseteq] and [\mid]; arrows such as [\to], [\Rightarrow] and
-      [\mapsto]; ordinary symbols such as [\infty], [\partial], [\nabla] and
-      [\emptyset]; delimiters such as [\{], [\langle] and [\lfloor]; dots,
-      [\ldots], [\cdots], [\vdots] and [\ddots]; and [\#], [\%], [\&], [\$]
-      and [\_].
+      [\subseteq] and [\mid]; arrows such as [\to], [\Rightarrow] and [\mapsto];
+      ordinary symbols such as [\infty], [\partial], [\nabla] and [\emptyset];
+      delimiters such as [\{], [\langle] and [\lfloor]; dots, [\ldots],
+      [\cdots], [\vdots] and [\ddots]; and [\#], [\%], [\&], [\$] and [\_].
     - Spaces: [\,], [\:], [\>], [\;], [\!], [\quad], [\qquad] and [\ ].
     - Scripts: [x_i], [x^2], [x_i^2], and primes, [f'] and [f''^2]. A second
       subscript or superscript on one base is an error, as in TeX.
     - Fractions and radicals: [\frac{a}{b}], [\sqrt{x}] and [\sqrt[n]{x}].
     - Big operators: [\sum], [\prod], [\coprod], [\bigcup], [\bigcap],
-      [\bigvee], [\bigwedge], [\bigoplus], [\bigotimes], [\bigodot],
-      [\biguplus] and [\bigsqcup], whose scripts are limits above and below in
-      displayed math; [\int], [\iint], [\iiint] and [\oint], whose scripts stay
-      beside them.
-    - Function names: [\sin], [\cos], [\tan], [\log], [\ln], [\exp] and the
-      rest of LaTeX's, upright, spaced from what follows; [\lim], [\max],
-      [\min], [\sup], [\inf], [\det], [\gcd], [\Pr], [\liminf] and [\limsup]
-      take limits as big operators do.
+      [\bigvee], [\bigwedge], [\bigoplus], [\bigotimes], [\bigodot], [\biguplus]
+      and [\bigsqcup], whose scripts are limits above and below in displayed
+      math; [\int], [\iint], [\iiint] and [\oint], whose scripts stay beside
+      them.
+    - Function names: [\sin], [\cos], [\tan], [\log], [\ln], [\exp] and the rest
+      of LaTeX's, upright, spaced from what follows; [\lim], [\max], [\min],
+      [\sup], [\inf], [\det], [\gcd], [\Pr], [\liminf] and [\limsup] take limits
+      as big operators do.
     - Delimiters that grow: [\left] and [\right], each followed by a delimiter
       or by [.] for none.
     - Text and alphabets: [\text{…}], upright text in which [\{], [\}], [\$],
-      [\%], [\&], [\#], [\_], [\ ] and [~] are its only markup; [\mathbf],
-      bold letters, digits and Greek; [\mathrm], upright letters; [\mathbb],
-      double-struck letters and digits; [\mathcal], calligraphic capitals.
-      Under an alphabet a run of letters is one word, and a character the
-      alphabet lacks stays as it is.
-    - Accents: [\hat], [\check], [\tilde], [\acute], [\grave], [\dot],
-      [\ddot], [\breve], [\bar], [\vec] and [\mathring]; [\widehat] and
-      [\widetilde], which widen with their base; [\overline] and
-      [\underline].
-    - Environments: [matrix], and [pmatrix], [bmatrix], [Bmatrix], [vmatrix]
-      and [Vmatrix] in their brackets; [cases]; and [aligned], whose columns
-      align right and left in turn. Cells are separated by [&] and rows by
-      [\\]; a last empty row is dropped.
+      [\%], [\&], [\#], [\_], [\ ] and [~] are its only markup; [\mathbf], bold
+      letters, digits and Greek; [\mathrm], upright letters; [\mathbb],
+      double-struck letters and digits; [\mathcal], calligraphic capitals. Under
+      an alphabet a run of letters is one word, and a character the alphabet
+      lacks stays as it is.
+    - Accents: [\hat], [\check], [\tilde], [\acute], [\grave], [\dot], [\ddot],
+      [\breve], [\bar], [\vec] and [\mathring]; [\widehat] and [\widetilde],
+      which widen with their base; [\overline] and [\underline].
+    - Environments: [matrix], and [pmatrix], [bmatrix], [Bmatrix], [vmatrix] and
+      [Vmatrix] in their brackets; [cases]; and [aligned], whose columns align
+      right and left in turn. Cells are separated by [&] and rows by a double
+      backslash; a last empty row is dropped.
 
-    {b Depth.} A formula nests at most 256 levels. The formula is one level,
-    and each group in braces, [\left…\right], cell, radical's index and
-    argument without braces is one level deeper than what holds it: [x] is one
-    level, [\frac{a}{b}] and [\sqrt x] two, [{{x}}] three.
+    {b Depth.} A formula nests at most 256 levels. The formula is one level, and
+    each group in braces, [\left…\right], cell, radical's index and argument
+    without braces is one level deeper than what holds it: [x] is one level,
+    [\frac{a}{b}] and [\sqrt x] two, [{{x}}] three.
 
     {b Shapes.} The element is MathML Core with classes for what Core lacks,
     which a page's stylesheet styles: [cases] and [aligned] tables, whose
@@ -70,11 +68,11 @@
     WebKit draws a line high, [n1] to [n3] for the italic letter under them,
     [vec]); [\widehat] and [\widetilde] ([hat-1] to [hat-4], [tilde-2] to
     [tilde-4], by the base's width); [\overline] and [\underline] as
-    [<menclose>] of class [over] and [under]; [\!] as an empty [<mrow>] of
-    class [back]; radicals by the form of the surd they take in quill's math
-    font ([surd-0] for its base glyph, [surd-1] for its first larger form),
-    after which Chromium leaves space; and [ℓ] before a subscript ([tuck]),
-    whose foot stands back from its advance. *)
+    [<menclose>] of class [over] and [under]; [\!] as an empty [<mrow>] of class
+    [back]; radicals by the form of the surd they take in quill's math font
+    ([surd-0] for its base glyph, [surd-1] for its first larger form), after
+    which Chromium leaves space; and [ℓ] before a subscript ([tuck]), whose foot
+    stands back from its advance. *)
 
 type error = {
   first : int;  (** The first byte of the formula the error names. *)

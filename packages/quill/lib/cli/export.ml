@@ -116,7 +116,7 @@ let page doc =
         Ok
           {
             Quill_html.url = Web.data_url d.path bytes;
-            width = Web.natural_width d.path bytes;
+            width = Quill_html.natural_width d.path bytes;
           }
     | Link -> Ok { Quill_html.url = Web.encode d.path; width = None }
   in
@@ -230,7 +230,7 @@ let site ~dir index =
           Hashtbl.replace copies target bytes;
           let width =
             match d.kind with
-            | Image -> Web.natural_width target bytes
+            | Image -> Quill_html.natural_width target bytes
             | Link -> None
           in
           Ok { Quill_html.url = Web.encode d.path; width }

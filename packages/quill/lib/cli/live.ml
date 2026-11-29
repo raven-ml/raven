@@ -112,7 +112,7 @@ let image t path =
           | None -> None
           | Some bytes ->
               let url =
-                (Web.data_url path bytes, Web.natural_width path bytes)
+                (Web.data_url path bytes, Quill_html.natural_width path bytes)
               in
               Mutex.protect t.lock (fun () ->
                   Hashtbl.replace t.images real (key, url));
@@ -197,7 +197,7 @@ let render t (v : Session.view) =
         Ok
           {
             url = Web.data_url d.path bytes;
-            width = Web.natural_width d.path bytes;
+            width = Quill_html.natural_width d.path bytes;
           }
     | Image, None -> (
         match image t d.path with
