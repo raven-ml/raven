@@ -257,6 +257,10 @@ val gpu : cores:int -> granted:(Kernels.t -> int) -> gpu
     whole, on which Metal lets a group of [k]'s pipeline have [granted k]
     threads, which its registers bound.
 
+    The planners keep their launches within {!allowed}[ ()] only on a GPU of at
+    most 9 cores, where {!seconds} does not fall as a launch's groups grow. On
+    more cores, a planner may raise [Invalid_argument] from {!launch}.
+
     Raises [Invalid_argument] if [cores] is not positive. *)
 
 val cores : gpu -> int
