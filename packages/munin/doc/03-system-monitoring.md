@@ -9,10 +9,44 @@ readings of its devices from what their library reports.
 
 The examples on this page share one store:
 
-```ocaml
+```ocaml {.run}
+#require "munin"
+#require "munin.sys"
+#require "unix"
+```
+
+```ocaml {.run}
+(* This page runs against a store in a fresh temporary directory that is
+   removed at exit, and its examples' temporary files go to the same
+   directory. *)
+let rec rm_rf path =
+  if Sys.is_directory path then begin
+    Array.iter (fun e -> rm_rf (Filename.concat path e)) (Sys.readdir path);
+    Sys.rmdir path
+  end
+  else Sys.remove path
+
+let () =
+  let dir = Filename.temp_dir "munin-doc" "" in
+  at_exit (fun () -> rm_rf dir);
+  let tmp = Filename.concat dir "tmp" in
+  Sys.mkdir tmp 0o700;
+  Filename.set_temp_dir_name tmp;
+  Unix.putenv "RAVEN_TRACKING_DIR" (Filename.concat dir "store")
+```
+
+```output
+val rm_rf : string -> unit = <fun>
+```
+
+```ocaml {.run}
 open Munin
 
 let store = Store.open_ ()
+```
+
+```output
+val store : Munin.Store.t = <abstr>
 ```
 
 ## Readings
@@ -26,15 +60,30 @@ per second over the window since the reading's previous call, such as the
 bytes read from disk per second. The first call starts the window and
 gives nothing:
 
-```ocaml
-# let host = Munin_sys.host ();;
+```ocaml {.run}
+let host = Munin_sys.host ()
+```
+
+```output
 val host : unit -> (string * float) list = <fun>
-# host ();;
+```
+
+```ocaml {.run}
+host ()
+```
+
+```output
 - : (string * float) list = []
-# Unix.sleepf 0.2;
-  let pairs = host () in
-  ( List.mem_assoc "sys/mem_total_bytes" pairs,
-    List.assoc "sys/interval_s" pairs > 0. );;
+```
+
+```ocaml {.run}
+Unix.sleepf 0.2;
+let pairs = host () in
+( List.mem_assoc "sys/mem_total_bytes" pairs,
+  List.assoc "sys/interval_s" pairs > 0. )
+```
+
+```output
 - : bool * bool = (true, true)
 ```
 
@@ -59,7 +108,7 @@ session's latest step, the step of its last metrics or resume, so that a
 reader can align the machine's state with the training (the sampling
 section of [`session.mli`](../lib/session.mli)).
 
-```ocaml
+```ocaml {.run}
 let sampled =
   Session.within (Session.start ~store ~experiment:"monitoring" ()) @@ fun s ->
   Session.sample s ~every:0.1 [ Munin_sys.host (); Munin_sys.process () ];
@@ -68,13 +117,20 @@ let sampled =
     Unix.sleepf 0.1;
     Session.log loss ~step (Float.of_int (5 - step))
   done;
-  Session.id s
+  s
 ```
 
-```ocaml
-# let h = History.read (Option.get (Store.run store sampled)) in
-  ( History.metrics h,
-    List.for_all (String.starts_with ~prefix:"sys/") (History.readings h) );;
+```output
+val sampled : Munin.Session.t = <abstr>
+```
+
+```ocaml {.run}
+let h = History.read (Option.get (Store.run store (Session.id sampled))) in
+( History.metrics h,
+  List.for_all (String.starts_with ~prefix:"sys/") (History.readings h) )
+```
+
+```output
 - : string list * bool = (["train/loss"], true)
 ```
 
@@ -96,16 +152,19 @@ library and gives what it read to `Munin_sys.device`, which turns a
 `Munin_sys.device` record into pairs under `dev/<name>/`. A field that is
 `None` gives no pair:
 
-```ocaml
-# let gpu =
-    Munin_sys.device "CUDA:0" (fun () ->
-        {
-          Munin_sys.unknown with
-          used = Some 1_073_741_824;
-          temperature = Some 61.;
-        })
-  in
-  gpu ();;
+```ocaml {.run}
+let gpu =
+  Munin_sys.device "CUDA:0" (fun () ->
+      {
+        Munin_sys.unknown with
+        used = Some 1_073_741_824;
+        temperature = Some 61.;
+      })
+in
+gpu ()
+```
+
+```output
 - : (string * float) list =
 [("dev/CUDA:0/used_bytes", 1073741824.); ("dev/CUDA:0/temperature_c", 61.)]
 ```
@@ -118,7 +177,6 @@ A program that computes on a set of rig devices reads from rig what it
 holds on each device and its budget there. This glue samples the machine,
 the process and every device of a set `devices` every 15 seconds:
 
-<!-- $MDX skip -->
 ```ocaml
 let every = 15.
 
@@ -153,7 +211,6 @@ total as `memory`, and the total less that free figure as `used`, which
 errs where the driver's figure errs, as rig's interface of each driver
 states. A program reads `memory d` in place of `held d` in `monitor`:
 
-<!-- $MDX skip -->
 ```ocaml
 let memory d () : Munin_sys.device =
   match Rig.capacity d with
@@ -171,7 +228,6 @@ On NVIDIA's kernel driver, `Rig_nv_nvidia.usage` also reads how busy the
 GPU's compute engine was over a window, by the GPU's index. A program
 that opened GPU `i` as the device `d` adds it to `d`'s reading:
 
-<!-- $MDX skip -->
 ```ocaml
 let nvidia i d () : Munin_sys.device =
   match Rig_nv_nvidia.usage ~window:every i with
@@ -183,3 +239,5 @@ let gpu_reading i d = Munin_sys.device (Rig.name d) (nvidia i d)
 
 rig reads no device's activity, temperature or power, so those fields
 stay `None`.
+
+<!-- quill 2f8cde8b59f433c3ed6ab883115503c5 -->

@@ -61,13 +61,20 @@ program checks the CRC-32 of a PNG `IEND` chunk, which the PNG
 specification gives as `ae426082`, and shows how a running value
 continues across pieces:
 
-```ocaml
-# let () =
-    Printf.printf "IEND: %08x\n" (Lz.Crc32.string "IEND");
-    let a = "first half, " and b = "second half" in
-    let whole = Lz.Crc32.string (a ^ b) in
-    let pieces = Lz.Crc32.string ~crc:(Lz.Crc32.string a) b in
-    Printf.printf "whole %08x, in pieces %08x\n" whole pieces;;
+```ocaml {.run}
+#require "lz"
+```
+
+```ocaml {.run}
+let () =
+  Printf.printf "IEND: %08x\n" (Lz.Crc32.string "IEND");
+  let a = "first half, " and b = "second half" in
+  let whole = Lz.Crc32.string (a ^ b) in
+  let pieces = Lz.Crc32.string ~crc:(Lz.Crc32.string a) b in
+  Printf.printf "whole %08x, in pieces %08x\n" whole pieces
+```
+
+```output
 IEND: ae426082
 whole 3b98f369, in pieces 3b98f369
 ```
@@ -75,3 +82,5 @@ whole 3b98f369, in pieces 3b98f369
 `Lz.Crc32.bigbytes` computes the same over a bigarray, and releases the
 domain lock on 1 MiB or more (the `Crc32` module in
 [`lz.mli`](../lib/lz.mli)).
+
+<!-- quill d8523bca8e9fffed5c1a15d4b3c1a132 -->

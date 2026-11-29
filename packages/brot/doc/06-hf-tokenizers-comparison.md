@@ -50,7 +50,6 @@ tokenizer = Tokenizer.from_file("tokenizer.json")
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let tokenizer = Brot.from_file "tokenizer.json" |> Result.get_ok
 ```
@@ -70,7 +69,6 @@ tokenizer = Tokenizer(BPE.from_file("vocab.json", "merges.txt"))
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let tokenizer =
   Brot.from_model_file
@@ -91,7 +89,6 @@ tokenizer.save("tokenizer.json")
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 Brot.save_pretrained tokenizer ~path:"./my_tokenizer"
 ```
@@ -117,7 +114,6 @@ output.attention_mask  # [1, 1, 1, 1, 1]
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let enc = Brot.encode tokenizer "Hello world!"
 let ids   = Encoding.ids enc            (* int array *)
@@ -137,7 +133,6 @@ ids = tokenizer.encode("Hello world!").ids
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let ids = Brot.encode_ids tokenizer "Hello world!"
 ```
@@ -154,7 +149,6 @@ output = tokenizer.encode("Hello world!", add_special_tokens=False)
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let enc = Brot.encode tokenizer ~add_special_tokens:false "Hello world!"
 ```
@@ -174,7 +168,6 @@ text_clean = tokenizer.decode([101, 7592, 2088, 999, 102], skip_special_tokens=T
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let text = Brot.decode tokenizer [| 101; 7592; 2088; 999; 102 |]
 let text_clean =
@@ -199,7 +192,6 @@ texts = tokenizer.decode_batch([[101, 7592, 102], [101, 2088, 102]])
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let texts =
   List.map (Brot.decode tokenizer)
@@ -222,7 +214,6 @@ for id in ids:
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let s =
   Array.fold_left
@@ -257,7 +248,6 @@ for enc in outputs:
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let encodings =
   Brot.encode_batch tokenizer
@@ -297,7 +287,6 @@ output = tokenizer.encode("Hello")
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let pad = Brot.padding ~pad_id:0 ~pad_token:"[PAD]" (`Fixed 128)
 let enc = Brot.encode tokenizer ~padding:pad "Hello"
@@ -325,7 +314,6 @@ output = tokenizer.encode("Very long text ...")
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let trunc = Brot.truncation 512
 let enc = Brot.encode tokenizer ~truncation:trunc "Very long text ..."
@@ -345,7 +333,6 @@ outputs = tokenizer.encode_batch(texts)
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let pad = Brot.padding ~pad_token:"[PAD]" ~pad_id:0 (`Fixed 512)
 let trunc = Brot.truncation 512
@@ -372,7 +359,6 @@ outputs = tokenizer.encode_batch([("premise1", "hyp1"), ("premise2", "hyp2")])
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 (* Single pair *)
 let enc = Brot.encode tokenizer ~pair:"hypothesis" "premise"
@@ -406,7 +392,6 @@ tokenizer.add_special_tokens([
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let tokenizer =
   Brot.bpe
@@ -436,7 +421,6 @@ tokenizer.unk_token       # "[UNK]"
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let pad = Brot.pad_token tokenizer  (* string option *)
 let bos = Brot.bos_token tokenizer  (* string option *)
@@ -458,7 +442,6 @@ output.special_tokens_mask  # [1, 0, 0, 0, 1]
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let mask = Encoding.special_tokens_mask enc  (* int array: 1 for special, 0 for content *)
 ```
@@ -474,7 +457,6 @@ output = tokenizer.encode("<|endoftext|> from a user")
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let enc = Brot.encode tokenizer ~match_special_tokens:false "<|endoftext|> from a user"
 ```
@@ -505,7 +487,6 @@ tokenizer.normalizer = normalizers.Sequence([
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let norm =
   Normalizer.sequence
@@ -557,7 +538,6 @@ tokenizer.pre_tokenizer = pre_tokenizers.Sequence([
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let pre =
   Pre_tokenizer.sequence
@@ -636,7 +616,6 @@ tokenizer.post_processor = processors.BertProcessing(
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let post =
   Post_processor.bert
@@ -668,7 +647,6 @@ tokenizer.decoder = decoders.WordPiece(prefix="##")
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let dec = Decoder.wordpiece ~prefix:"##" ()
 let tokenizer = Brot.wordpiece ~decoder:dec ()
@@ -702,7 +680,6 @@ tokenizer.decoder
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let norm = Brot.normalizer tokenizer     (* Normalizer.t option *)
 let pre  = Brot.pre_tokenizer tokenizer  (* Pre_tokenizer.t option *)
@@ -738,7 +715,6 @@ tokenizer.train(["corpus.txt"], trainer)
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let tokenizer =
   Brot.train_bpe
@@ -775,7 +751,6 @@ tokenizer.train(["corpus.txt"], trainer)
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let tokenizer =
   Brot.train_wordpiece
@@ -828,7 +803,6 @@ tokenizer.train_from_iterator(
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let texts = [ "Hello world"; "How are you?"; "Hello again" ]
 let tokenizer =
@@ -849,7 +823,6 @@ tokenizer.train(["more_data.txt"], trainer)
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let base = Brot.from_file "tokenizer.json" |> Result.get_ok
 let tokenizer =
@@ -873,7 +846,6 @@ tokenizer.id_to_token(101)            # str or None
 
 **Brot**
 
-<!-- $MDX skip -->
 ```ocaml
 let v     = Brot.vocab tokenizer         (* (string * int) list *)
 let size  = Brot.vocab_size tokenizer    (* int *)

@@ -8,7 +8,11 @@ in the Decoding and Encoding sections of [`lz.mli`](../lib/lz.mli).
 The programs on this page share two helpers, which copy between strings
 and byte bigarrays:
 
-```ocaml
+```ocaml {.run}
+#require "lz"
+```
+
+```ocaml {.run}
 let of_string s =
   Bigarray.Array1.init Bigarray.int8_unsigned Bigarray.c_layout
     (String.length s) (fun i -> Char.code s.[i])
@@ -19,6 +23,18 @@ let to_string ?len b =
 
 let bytes n =
   Bigarray.Array1.create Bigarray.int8_unsigned Bigarray.c_layout n
+```
+
+```output
+val of_string :
+  string ->
+  (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t =
+  <fun>
+val to_string : ?len:int -> (int, 'a, 'b) Bigarray.Array1.t -> string = <fun>
+val bytes :
+  int ->
+  (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t =
+  <fun>
 ```
 
 ## Sizing a destination
@@ -34,7 +50,7 @@ This program writes such a container, an 8-byte little-endian size
 followed by a Zstandard frame, and reads it back. It then reads two
 containers whose headers lie.
 
-```ocaml
+```ocaml {.run}
 let pack text =
   let b = Bytes.create 8 in
   Bytes.set_int64_le b 0 (Int64.of_int (String.length text));
@@ -55,16 +71,25 @@ let with_size n s =
   Bytes.to_string b
 ```
 
-```ocaml
-# let () =
-    let page = pack (String.make 1000 'a' ^ String.make 1000 'b') in
-    let show = function
-      | Ok s -> Printf.printf "ok, %d bytes\n" (String.length s)
-      | Error m -> print_endline m
-    in
-    show (unpack page);
-    show (unpack (with_size 1500 page));
-    show (unpack (with_size 3000 page));;
+```output
+val pack : string -> string = <fun>
+val unpack : string -> (string, string) result = <fun>
+val with_size : int -> string -> string = <fun>
+```
+
+```ocaml {.run}
+let () =
+  let page = pack (String.make 1000 'a' ^ String.make 1000 'b') in
+  let show = function
+    | Ok s -> Printf.printf "ok, %d bytes\n" (String.length s)
+    | Error m -> print_endline m
+  in
+  show (unpack page);
+  show (unpack (with_size 1500 page));
+  show (unpack (with_size 3000 page))
+```
+
+```output
 ok, 2000 bytes
 output too long at byte 7
 short: 2000 of 3000
@@ -87,7 +112,7 @@ level. Bytes that do not
 compress, such as these from a generator, come out a little longer than
 they went in, and `bound` leaves room for that:
 
-```ocaml
+```ocaml {.run}
 let noise n =
   let x = ref 12345 in
   String.init n (fun _ ->
@@ -95,16 +120,23 @@ let noise n =
       Char.chr (!x lsr 16 land 0xff))
 ```
 
-```ocaml
-# let () =
-    let src = of_string (noise 1000) in
-    let try_ size =
-      match Lz.Zstd.encode src (bytes size) with
-      | Some len -> Printf.printf "into %d bytes: %d written\n" size len
-      | None -> Printf.printf "into %d bytes: does not fit\n" size
-    in
-    try_ 1000;
-    try_ (Lz.Zstd.bound 1000);;
+```output
+val noise : int -> string = <fun>
+```
+
+```ocaml {.run}
+let () =
+  let src = of_string (noise 1000) in
+  let try_ size =
+    match Lz.Zstd.encode src (bytes size) with
+    | Some len -> Printf.printf "into %d bytes: %d written\n" size len
+    | None -> Printf.printf "into %d bytes: does not fit\n" size
+  in
+  try_ 1000;
+  try_ (Lz.Zstd.bound 1000)
+```
+
+```output
 into 1000 bytes: does not fit
 into 1021 bytes: 1014 written
 ```
@@ -131,23 +163,26 @@ at `consumed`.
 A container may hold zlib streams back to back, with no lengths between
 them. This program decodes two from one input:
 
-```ocaml
-# let () =
-    let first = "the first stream" and second = "and then the second" in
-    let z = Lz.Zlib.encode_string in
-    let src = of_string (z first ^ z second) in
-    let dst = bytes 64 in
-    let rec go off =
-      if off < Bigarray.Array1.dim src then
-        let n = Bigarray.Array1.dim src - off in
-        let rest = Bigarray.Array1.sub src off n in
-        match Lz.Zlib.decode rest dst with
-        | Ok { consumed; produced } ->
-            Printf.printf "at %d: %S\n" off (to_string ~len:produced dst);
-            go (off + consumed)
-        | Error e -> Format.printf "%a@." Lz.pp_error e
-    in
-    go 0;;
+```ocaml {.run}
+let () =
+  let first = "the first stream" and second = "and then the second" in
+  let z = Lz.Zlib.encode_string in
+  let src = of_string (z first ^ z second) in
+  let dst = bytes 64 in
+  let rec go off =
+    if off < Bigarray.Array1.dim src then
+      let n = Bigarray.Array1.dim src - off in
+      let rest = Bigarray.Array1.sub src off n in
+      match Lz.Zlib.decode rest dst with
+      | Ok { consumed; produced } ->
+          Printf.printf "at %d: %S\n" off (to_string ~len:produced dst);
+          go (off + consumed)
+      | Error e -> Format.printf "%a@." Lz.pp_error e
+  in
+  go 0
+```
+
+```output
 at 0: "the first stream"
 at 24: "and then the second"
 ```
@@ -162,19 +197,22 @@ member begins at the padding, so `decode` returns `Malformed` at its
 first byte, and leaves the destination unspecified. The bytes before
 that offset hold the members, and decode on their own:
 
-```ocaml
-# let () =
-    let gz = Lz.Gzip.encode_string "padded" in
-    let src = of_string (gz ^ String.make 512 '\000') in
-    let dst = bytes 64 in
-    match Lz.Gzip.decode src dst with
-    | Ok _ -> print_endline "ok"
-    | Error e -> (
-        Format.printf "%a@." Lz.pp_error e;
-        match Lz.Gzip.decode (Bigarray.Array1.sub src 0 e.at) dst with
-        | Ok { produced; _ } ->
-            Printf.printf "%S\n" (to_string ~len:produced dst)
-        | Error e -> Format.printf "%a@." Lz.pp_error e);;
+```ocaml {.run}
+let () =
+  let gz = Lz.Gzip.encode_string "padded" in
+  let src = of_string (gz ^ String.make 512 '\000') in
+  let dst = bytes 64 in
+  match Lz.Gzip.decode src dst with
+  | Ok _ -> print_endline "ok"
+  | Error e -> (
+      Format.printf "%a@." Lz.pp_error e;
+      match Lz.Gzip.decode (Bigarray.Array1.sub src 0 e.at) dst with
+      | Ok { produced; _ } ->
+          Printf.printf "%S\n" (to_string ~len:produced dst)
+      | Error e -> Format.printf "%a@." Lz.pp_error e)
+```
+
+```output
 malformed at byte 26: incorrect header check
 "padded"
 ```
@@ -190,25 +228,28 @@ from 1 to 12, default 3. LZ4 and Snappy have none. A higher level
 searches longer for matches. It takes more time, and usually writes fewer
 bytes:
 
-```ocaml
-# let () =
-    let words = [| "lz"; "decodes"; "the"; "stream"; "into"; "a"; "page" |] in
-    let x = ref 7 in
-    let word _ =
-      x := (!x * 1103515245 + 12345) land 0x7fffffff;
-      words.(!x lsr 16 mod Array.length words)
-    in
-    let text = String.concat " " (List.init 20000 word) in
-    List.iter
-      (fun level ->
-        Printf.printf "zstd level %2d: %d bytes\n" level
-          (String.length (Lz.Zstd.encode_string ~level text)))
-      [ 1; 3; 12 ];
-    List.iter
-      (fun level ->
-        Printf.printf "gzip level %2d: %d bytes\n" level
-          (String.length (Lz.Gzip.encode_string ~level text)))
-      [ 1; 6; 9 ];;
+```ocaml {.run}
+let () =
+  let words = [| "lz"; "decodes"; "the"; "stream"; "into"; "a"; "page" |] in
+  let x = ref 7 in
+  let word _ =
+    x := (!x * 1103515245 + 12345) land 0x7fffffff;
+    words.(!x lsr 16 mod Array.length words)
+  in
+  let text = String.concat " " (List.init 20000 word) in
+  List.iter
+    (fun level ->
+      Printf.printf "zstd level %2d: %d bytes\n" level
+        (String.length (Lz.Zstd.encode_string ~level text)))
+    [ 1; 3; 12 ];
+  List.iter
+    (fun level ->
+      Printf.printf "gzip level %2d: %d bytes\n" level
+        (String.length (Lz.Gzip.encode_string ~level text)))
+    [ 1; 6; 9 ]
+```
+
+```output
 zstd level  1: 17059 bytes
 zstd level  3: 16101 bytes
 zstd level 12: 13069 bytes
@@ -240,25 +281,28 @@ lock throughout (the Buffers and the domain lock section of
 [`lz.mli`](../lib/lz.mli)). This program decodes four pages on four
 domains:
 
-```ocaml
-# let () =
-    let page i =
-      String.concat "" (List.init 5000 (fun j -> string_of_int (i * j)))
-    in
-    let pages =
-      List.init 4 (fun i ->
-          (String.length (page i), Lz.Gzip.encode_string (page i)))
-    in
-    let decode (n, gz) () =
-      let dst = bytes n in
-      match Lz.Gzip.decode (of_string gz) dst with
-      | Ok { produced; _ } -> produced
-      | Error _ -> -1
-    in
-    let domains = List.map (fun p -> Domain.spawn (decode p)) pages in
-    List.iteri
-      (fun i d -> Printf.printf "page %d: %d bytes\n" i (Domain.join d))
-      domains;;
+```ocaml {.run}
+let () =
+  let page i =
+    String.concat "" (List.init 5000 (fun j -> string_of_int (i * j)))
+  in
+  let pages =
+    List.init 4 (fun i ->
+        (String.length (page i), Lz.Gzip.encode_string (page i)))
+  in
+  let decode (n, gz) () =
+    let dst = bytes n in
+    match Lz.Gzip.decode (of_string gz) dst with
+    | Ok { produced; _ } -> produced
+    | Error _ -> -1
+  in
+  let domains = List.map (fun p -> Domain.spawn (decode p)) pages in
+  List.iteri
+    (fun i d -> Printf.printf "page %d: %d bytes\n" i (Domain.join d))
+    domains
+```
+
+```output
 page 0: 5000 bytes
 page 1: 18890 bytes
 page 2: 19445 bytes
@@ -267,3 +311,5 @@ page 3: 21294 bytes
 
 Each domain owns its source and destination, so no buffer is shared and
 the four decodes need no lock of the program's own.
+
+<!-- quill fcab98fe3488bd7a43b81dde9de69d26 -->

@@ -9,7 +9,13 @@ compiles it and batches it.
 
 ## Quick start
 
-```ocaml
+```ocaml {.run}
+#require "jera"
+#require "nx"
+#require "rune"
+```
+
+```ocaml {.run}
 open Jera
 
 let () =
@@ -34,6 +40,12 @@ let () =
     |> Solution.get
   in
   Nx.print q
+```
+
+```output
+float64 [3] [1.259921, 2, 3]
+float64 [3] [0.20998684, 0.083333333, 0.037037037]
+float64 [] -0.99894981
 ```
 
 The [examples](../examples/01-roots/README.md) cover each family on small problems.
@@ -73,3 +85,5 @@ The [examples](../examples/01-roots/README.md) cover each family on small proble
 - **Batching.** Elementwise families treat every element as its own
   problem. `Rune.vmap` gives each lane of a structured solve its own
   problem and status, and `Rune.jit` compiles any of them.
+
+<!-- quill 2e64c09fd1139ffe2317826c846bd024 -->

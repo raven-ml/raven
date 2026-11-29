@@ -30,7 +30,11 @@ Key parameters:
 - `continuing_subword_prefix` — prefix for non-initial subwords
 - `end_of_word_suffix` — suffix marking word boundaries (e.g., `</w>`)
 
-```ocaml
+```ocaml {.run}
+#require "brot"
+```
+
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -48,9 +52,15 @@ let enc = encode tokenizer "hello world"
 let tokens = Encoding.tokens enc (* [| "hello"; " "; "world" |] *)
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array = [|"hello"; " "; "world"|]
+```
+
 Training BPE:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -63,6 +73,12 @@ let tokenizer =
 
 let size = vocab_size tokenizer
 let enc = encode tokenizer "The brown fox"
+```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val size : int = 74
+val enc : Brot.Encoding.t = <abstr>
 ```
 
 ## WordPiece
@@ -79,7 +95,7 @@ Key parameters:
 - `continuing_subword_prefix` — prefix for non-initial subwords (default: `##`)
 - `max_input_chars_per_word` — words longer than this become unknown (default: 100)
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -87,21 +103,29 @@ let tokenizer =
     ~vocab:
       [ ("[UNK]", 0); ("the", 1); ("cat", 2); ("play", 3);
         ("##ing", 4); ("##ed", 5); ("##s", 6); ("un", 7);
-        ("##happy", 8); ("##ly", 9) ]
+        ("##happi", 8); ("##ly", 9) ]
     ~pre:(Pre_tokenizer.whitespace)
     ~decoder:(Decoder.wordpiece ())
     ~unk_token:"[UNK]" ()
 
 let enc = encode tokenizer "the cat playing unhappily"
 let tokens = Encoding.tokens enc
-(* [| "the"; "cat"; "play"; "##ing"; "un"; "##happy"; "##ly" |] *)
+(* [| "the"; "cat"; "play"; "##ing"; "un"; "##happi"; "##ly" |] *)
 let decoded = decode tokenizer (Encoding.ids enc)
 (* "the cat playing unhappily" *)
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array =
+  [|"the"; "cat"; "play"; "##ing"; "un"; "##happi"; "##ly"|]
+val decoded : string = "the cat playing unhappily"
+```
+
 Training WordPiece:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -114,6 +138,12 @@ let tokenizer =
 
 let size = vocab_size tokenizer
 let enc = encode tokenizer "The brown fox"
+```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val size : int = 80
+val enc : Brot.Encoding.t = <abstr>
 ```
 
 ## Unigram
@@ -132,7 +162,7 @@ run of characters the vocabulary does not hold (`unk_id` names it by
 position, as a `tokenizer.json` does) — without one, meeting such a
 character is an error:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -145,6 +175,11 @@ let tokenizer =
     ~unk_token:"<unk>" ()
 
 let enc = encode tokenizer "the cat sat on"
+```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
 ```
 
 The segmentation maximizes the total score rather than taking the longest
@@ -165,7 +200,7 @@ production use with open vocabulary, prefer a subword algorithm.
 When no pre-tokenizer is specified, `word_level` defaults to
 `Pre_tokenizer.whitespace`.
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -183,6 +218,13 @@ let ids = Encoding.ids enc
 (* [| 1; 2; 3; 4; 5; 0 |] *)
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array = [|"the"; "cat"; "sat"; "on"; "a"; "[UNK]"|]
+val ids : int array = [|1; 2; 3; 4; 5; 0|]
+```
+
 ## Character-level
 
 Character-level tokenization maps each byte to a token with ID equal to
@@ -193,7 +235,7 @@ Constructor: `Brot.chars`.
 Useful as a byte-level fallback or for models that operate directly on
 characters:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer = chars ()
@@ -201,6 +243,13 @@ let tokenizer = chars ()
 let enc = encode tokenizer "Hi!"
 let tokens = Encoding.tokens enc (* [| "H"; "i"; "!" |] *)
 let ids = Encoding.ids enc       (* [| 72; 105; 33 |] *)
+```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array = [|"H"; "i"; "!"|]
+val ids : int array = [|72; 105; 33|]
 ```
 
 ## Quick reference
@@ -212,3 +261,5 @@ let ids = Encoding.ids enc       (* [| 72; 105; 33 |] *)
 | Unigram         | Probabilistic max-likelihood segmentation | 8K-32K        | T5, ALBERT, mBART, XLNet  | `unigram`    | —                 |
 | Word-level      | Whole words, no splitting                 | Varies        | Simple models             | `word_level` | `train_word_level` |
 | Character-level | Each byte is a token                      | 256           | Byte-level models         | `chars`      | —                 |
+
+<!-- quill 0f87bca7ae50848e10c9b12f11bbfd69 -->

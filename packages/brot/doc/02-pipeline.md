@@ -26,7 +26,11 @@ The tokens passed as `~added_tokens` are matched in the input ahead of the
 pre-tokenizer and the model, and emitted with their own ID. Only the text
 around them reaches the rest of the pipeline:
 
-```ocaml
+```ocaml {.run}
+#require "brot"
+```
+
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -36,6 +40,11 @@ let tokenizer =
     ()
 
 let ids = encode_ids tokenizer "a<|endoftext|>b" (* [| 0; 2; 1 |] *)
+```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val ids : int array = [|0; 2; 1|]
 ```
 
 A token that the model does not already hold is numbered from the end of the
@@ -68,7 +77,7 @@ Available normalizers:
 
 Compose normalizers with `sequence`:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let n =
@@ -79,15 +88,27 @@ let r1 = Normalizer.apply n "Café Résumé" (* "cafe resume" *)
 let r2 = Normalizer.apply n "HELLO"        (* "hello" *)
 ```
 
+```output
+val n : Brot.Normalizer.t = <abstr>
+val r1 : string = "cafe resume"
+val r2 : string = "hello"
+```
+
 The BERT normalizer combines several transforms:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let n = Normalizer.bert ~lowercase:true ()
 (* Lowercases, cleans control characters, pads CJK *)
 let r1 = Normalizer.apply n "Hello World" (* "hello world" *)
 let r2 = Normalizer.apply n "Café"        (* "cafe" *)
+```
+
+```output
+val n : Brot.Normalizer.t = <abstr>
+val r1 : string = "hello world"
+val r2 : string = "cafe"
 ```
 
 ## Pre-tokenization
@@ -116,7 +137,7 @@ Available pre-tokenizers:
 Use `pre_tokenize` to inspect how a pre-tokenizer splits text. It returns
 a list of `(piece, (start_offset, end_offset))` pairs:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let text = "Hello, world! How's it going?"
@@ -132,18 +153,41 @@ let punct_pieces =
   Pre_tokenizer.pre_tokenize (Pre_tokenizer.punctuation ()) text
 ```
 
+```output
+val text : string = "Hello, world! How's it going?"
+val whitespace_pieces : (string * (int * int)) list =
+  [("Hello", (0, 5)); (",", (5, 6)); ("world", (7, 12)); ("!", (12, 13));
+   ("How", (14, 17)); ("'", (17, 18)); ("s", (18, 19)); ("it", (20, 22));
+   ("going", (23, 28)); ("?", (28, 29))]
+val bert_pieces : (string * (int * int)) list =
+  [("Hello", (0, 5)); (",", (5, 6)); ("world", (7, 12)); ("!", (12, 13));
+   ("How", (14, 17)); ("'", (17, 18)); ("s", (18, 19)); ("it", (20, 22));
+   ("going", (23, 28)); ("?", (28, 29))]
+val punct_pieces : (string * (int * int)) list =
+  [("Hello", (0, 5)); (",", (5, 6)); (" world", (6, 12)); ("!", (12, 13));
+   (" How", (13, 17)); ("'", (17, 18)); ("s it going", (18, 28));
+   ("?", (28, 29))]
+```
+
 Compose pre-tokenizers with `sequence`. Each pre-tokenizer in the chain
 processes the pieces from the previous one:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let pre =
   Pre_tokenizer.sequence
-    [ Pre_tokenizer.whitespace_split; Pre_tokenizer.digits () ]
+    [ Pre_tokenizer.whitespace_split;
+      Pre_tokenizer.digits ~individual_digits:true () ]
 
 let pieces = Pre_tokenizer.pre_tokenize pre "order 42 shipped"
 (* [("order", _); ("4", _); ("2", _); ("shipped", _)] *)
+```
+
+```output
+val pre : Brot.Pre_tokenizer.t = <abstr>
+val pieces : (string * (int * int)) list =
+  [("order", (0, 5)); ("4", (6, 7)); ("2", (7, 8)); ("shipped", (9, 16))]
 ```
 
 ### Splitting on a regular expression
@@ -157,7 +201,7 @@ of its alternatives. Each match is a
 piece under `` `Isolated ``; the other behaviors treat a match as the delimiter,
 as `split` does.
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 (* Words with their leading space, digits one to three at a time, and
@@ -169,6 +213,13 @@ let pre =
 
 let pieces = Pre_tokenizer.pre_tokenize pre "pay  12345 now"
 (* [("pay", _); (" ", _); (" ", _); ("123", _); ("45", _); (" now", _)] *)
+```
+
+```output
+val pre : Brot.Pre_tokenizer.t = <abstr>
+val pieces : (string * (int * int)) list =
+  [("pay", (0, 3)); (" ", (3, 4)); (" ", (4, 5)); ("123", (5, 8));
+   ("45", (8, 10)); (" now", (10, 14))]
 ```
 
 `\s+(?!\S)` matches a run of whitespace only as far as the next character is
@@ -229,7 +280,7 @@ Available post-processors:
 - `template ~single ()` — custom template with `$A`, `$B`, and literal token placeholders
 - `sequence processors` — chain multiple post-processors
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -252,11 +303,18 @@ let pair = encode tokenizer ~pair:"how are you" "the cat sat"
 let type_ids = Encoding.type_ids pair
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val single : Brot.Encoding.t = <abstr>
+val pair : Brot.Encoding.t = <abstr>
+val type_ids : int array = [|0; 0; 0; 0; 0; 1; 1; 1; 1|]
+```
+
 The `template` post-processor gives full control over the format. Use `$A`
 and `$B` as sequence placeholders, and literal token names in brackets.
 Append `:N` to set type IDs:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -276,6 +334,13 @@ let tokenizer =
 let enc = encode tokenizer "hello world"
 let tokens = Encoding.tokens enc   (* [| "[BOS]"; "hello"; "world"; "[EOS]" |] *)
 let type_ids = Encoding.type_ids enc (* [| 0; 0; 0; 0 |] *)
+```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array = [|"[BOS]"; "hello"; "world"; "[EOS]"|]
+val type_ids : int array = [|0; 0; 0; 0|]
 ```
 
 ## Decoding
@@ -304,7 +369,7 @@ Available decoders:
 | `byte_level ()`           | Collapsing | Reverse GPT-2 byte-to-Unicode encoding            |
 | `fuse ()`                 | Collapsing | Concatenate all tokens with no delimiter          |
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 (* WordPiece decoder: strips ## prefix and joins subwords *)
@@ -318,6 +383,13 @@ let text2 = Decoder.decode seq [ "_Hello"; "_world" ]
 (* " Hello world" *)
 ```
 
+```output
+val wp : Brot.Decoder.t = <abstr>
+val text : string = "[CLS] playing cats [SEP]"
+val seq : Brot.Decoder.t = <abstr>
+val text2 : string = " Hello world"
+```
+
 When using `Brot.decode`, the tokenizer looks up token strings from the
 vocabulary and then applies the configured decoder automatically.
 
@@ -325,7 +397,7 @@ vocabulary and then applies the configured decoder automatically.
 
 Here is a complete BERT-style tokenizer using all 5 pipeline stages:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -356,3 +428,13 @@ let tokens = Encoding.tokens enc
 let text = decode tokenizer ~skip_special_tokens:true (Encoding.ids enc)
 (* "the cat played on a mat" *)
 ```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array =
+  [|"[CLS]"; "the"; "cat"; "play"; "##ed"; "on"; "a"; "mat"; "[SEP]"|]
+val text : string = "the cat played on a mat"
+```
+
+<!-- quill 9e0b7ded45b242618b9a6d8c380b950b -->

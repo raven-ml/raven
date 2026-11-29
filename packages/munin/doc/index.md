@@ -9,7 +9,6 @@ munin does.
 
 ## Installation
 
-<!-- $MDX skip -->
 ```sh
 opam install munin
 ```
@@ -17,7 +16,6 @@ opam install munin
 A program links the `munin` library, and `munin.sys` for readings of the
 machine:
 
-<!-- $MDX skip -->
 ```lisp
 (executable
  (name main)
@@ -29,7 +27,36 @@ machine:
 This program trains nothing. It logs a loss that falls as `100 / (step + 1)`
 for 100 steps, which is enough to show every part of a run:
 
-```ocaml
+```ocaml {.run}
+#require "munin"
+#require "unix"
+```
+
+```ocaml {.run}
+(* This page runs against a store in a fresh temporary directory that is
+   removed at exit, and its examples' temporary files go to the same
+   directory. *)
+let rec rm_rf path =
+  if Sys.is_directory path then begin
+    Array.iter (fun e -> rm_rf (Filename.concat path e)) (Sys.readdir path);
+    Sys.rmdir path
+  end
+  else Sys.remove path
+
+let () =
+  let dir = Filename.temp_dir "munin-doc" "" in
+  at_exit (fun () -> rm_rf dir);
+  let tmp = Filename.concat dir "tmp" in
+  Sys.mkdir tmp 0o700;
+  Filename.set_temp_dir_name tmp;
+  Unix.putenv "RAVEN_TRACKING_DIR" (Filename.concat dir "store")
+```
+
+```output
+val rm_rf : string -> unit = <fun>
+```
+
+```ocaml {.run}
 let () =
   let store = Munin.Store.open_ () in
   Munin.Session.within
@@ -76,23 +103,56 @@ exits (the preamble of
 A reader lists the store's runs, newest first, and folds a run's log into
 its history:
 
-```ocaml
-# let run = List.hd (Munin.Store.runs (Munin.Store.open_ ()));;
+```ocaml {.run}
+let run = List.hd (Munin.Store.runs (Munin.Store.open_ ()))
+```
+
+```output
 val run : Munin.Run.t = <abstr>
-# (Munin.Run.experiment run, Munin.Run.status run);;
+```
+
+```ocaml {.run}
+(Munin.Run.experiment run, Munin.Run.status run)
+```
+
+```output
 - : string * Munin.Run.status = ("quickstart", `Finished)
-# Munin.Run.params run;;
+```
+
+```ocaml {.run}
+Munin.Run.params run
+```
+
+```output
 - : (string * Munin.Value.t) list = [("lr", `Float 0.1); ("batch", `Int 32)]
-# let h = Munin.History.read run;;
+```
+
+```ocaml {.run}
+let h = Munin.History.read run
+```
+
+```output
 val h : Munin.History.t = <abstr>
-# Munin.Metric.length (Munin.History.series h "train/loss");;
+```
+
+```ocaml {.run}
+Munin.Metric.length (Munin.History.series h "train/loss")
+```
+
+```output
 - : int = 100
-# match Munin.History.(goal h "train/loss", stats h "train/loss") with
-  | Some g, Some st ->
-      Option.map
-        (fun (b : Munin.Metric.sample) -> (b.step, b.value))
-        (Munin.Metric.best g st)
-  | _ -> None;;
+```
+
+```ocaml {.run}
+match Munin.History.(goal h "train/loss", stats h "train/loss") with
+| Some g, Some st ->
+    Option.map
+      (fun (b : Munin.Metric.sample) -> (b.step, b.value))
+      (Munin.Metric.best g st)
+| _ -> None
+```
+
+```output
 - : (int * float) option = Some (99, 1.)
 ```
 
@@ -102,7 +162,6 @@ whole log once.
 
 The `munin` command prints the same from a shell:
 
-<!-- $MDX skip -->
 ```sh
 munin runs
 munin show 20261101T140307Z-a1f3c9e2
@@ -126,3 +185,5 @@ munin metrics 20261101T140307Z-a1f3c9e2 train/loss
 
 The `.mli` files in [`lib/`](../lib) state every rule these pages rely on,
 starting with [`munin.mli`](../lib/munin.mli).
+
+<!-- quill 23a92fba7d804d9e63716cd56515c6da -->

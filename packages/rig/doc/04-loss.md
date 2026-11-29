@@ -39,22 +39,30 @@ on several machines fails as a whole
 Closing a device loses it with the reason `"closed"`, and opening its name
 again makes a new device:
 
-```ocaml
-# open Rig;;
-# let () =
-    let a = Result.get_ok (software "A") in
-    let b = Result.get_ok (software "B") in
-    let x = Buffer.create a 4 in
-    close a;
-    (match Buffer.copy ~src:x ~dst:(Buffer.create b 4) with
-     | () -> print_endline "copied"
-     | exception (Lost _ as e) -> print_endline (Printexc.to_string e));
-    Printf.printf "lost: %s, failure: %b\n"
-      (Option.value (lost a) ~default:"no")
-      (Option.is_some (failure ()));
-    let a' = Result.get_ok (software "A") in
-    Printf.printf "A again: same device %b, submitted %d\n"
-      (equal a a') (submitted a');;
+```ocaml {.run}
+#require "rig"
+```
+
+```ocaml {.run}
+open Rig
+
+let () =
+  let a = Result.get_ok (software "A") in
+  let b = Result.get_ok (software "B") in
+  let x = Buffer.create a 4 in
+  close a;
+  (match Buffer.copy ~src:x ~dst:(Buffer.create b 4) with
+   | () -> print_endline "copied"
+   | exception (Lost _ as e) -> print_endline (Printexc.to_string e));
+  Printf.printf "lost: %s, failure: %b\n"
+    (Option.value (lost a) ~default:"no")
+    (Option.is_some (failure ()));
+  let a' = Result.get_ok (software "A") in
+  Printf.printf "A again: same device %b, submitted %d\n"
+    (equal a a') (submitted a')
+```
+
+```output
 A lost: closed
 lost: closed, failure: false
 A again: same device false, submitted 0
@@ -75,21 +83,32 @@ may call it while a wait blocks on the device, and the wait then raises
 A close bounded in time waits for the device's last point, then gives the
 device up if its work is still running:
 
-```ocaml
-# let close_within ~ns d =
-    (match Point.wait_for ~ns (Point.submitted d) with
-     | true -> ()
-     | false -> lose d "its work did not end in time"
-     | exception Lost _ -> ());
-    close d;;
-val close_within : ns:int -> t -> unit = <fun>
-# let () =
-    let c = Result.get_ok (software "C") in
-    close_within ~ns:1_000_000_000 c;
-    print_endline (Option.value (lost c) ~default:"live");;
+```ocaml {.run}
+let close_within ~ns d =
+  (match Point.wait_for ~ns (Point.submitted d) with
+   | true -> ()
+   | false -> lose d "its work did not end in time"
+   | exception Lost _ -> ());
+  close d
+```
+
+```output
+val close_within : ns:int -> Rig.t -> unit = <fun>
+```
+
+```ocaml {.run}
+let () =
+  let c = Result.get_ok (software "C") in
+  close_within ~ns:1_000_000_000 c;
+  print_endline (Option.value (lost c) ~default:"live")
+```
+
+```output
 closed
 ```
 
 A device whose work ended in time closes as any other, with the reason
 `"closed"`. One given up keeps the reason given to `Rig.lose`, and its loss
 is the process's failure if none came before.
+
+<!-- quill 31a5d47fd77f8f92583a5436053c770b -->

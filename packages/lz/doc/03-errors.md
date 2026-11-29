@@ -6,7 +6,11 @@ program reads untrusted input with bounded memory. The rules are in the
 Errors section of [`lz.mli`](../lib/lz.mli), in each format module's
 list of refusals, and in its `Decoder` module.
 
-```ocaml
+```ocaml {.run}
+#require "lz"
+```
+
+```ocaml {.run}
 let of_string s =
   Bigarray.Array1.init Bigarray.int8_unsigned Bigarray.c_layout
     (String.length s) (fun i -> Char.code s.[i])
@@ -25,6 +29,19 @@ let flip s i =
   Bytes.to_string b
 ```
 
+```output
+val of_string :
+  string ->
+  (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t =
+  <fun>
+val bytes :
+  int ->
+  (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t =
+  <fun>
+val show : (Lz.progress, Lz.error) result -> unit = <fun>
+val flip : string -> int -> string = <fun>
+```
+
 ## `at` and `why`
 
 A decode that fails returns `Error { at; why }`. `why` is one of four
@@ -39,17 +56,20 @@ error it meets.
 
 This program damages a zlib stream that holds 1,000 bytes in four ways:
 
-```ocaml
-# let () =
-    let text = String.concat "" (List.init 200 (Printf.sprintf "%04d\n")) in
-    let z = Lz.Zlib.encode_string text in
-    let n = String.length z in
-    let decode s = show (Lz.Zlib.decode (of_string s) (bytes 1000)) in
-    decode z;
-    decode (flip z 0);
-    decode (flip z (n - 2));
-    decode (String.sub z 0 (n - 1));
-    show (Lz.Zlib.decode (of_string z) (bytes 999));;
+```ocaml {.run}
+let () =
+  let text = String.concat "" (List.init 200 (Printf.sprintf "%04d\n")) in
+  let z = Lz.Zlib.encode_string text in
+  let n = String.length z in
+  let decode s = show (Lz.Zlib.decode (of_string s) (bytes 1000)) in
+  decode z;
+  decode (flip z 0);
+  decode (flip z (n - 2));
+  decode (String.sub z 0 (n - 1));
+  show (Lz.Zlib.decode (of_string z) (bytes 999))
+```
+
+```output
 ok, consumed 397, produced 1000
 malformed at byte 0: incorrect header check
 malformed at byte 393: incorrect data check
@@ -68,20 +88,23 @@ A step's `at` counts from the first byte its decoder took after it was
 made or last returned `Done`, so it names the same byte as a whole-buffer
 decode of the same input, however the input was cut into steps:
 
-```ocaml
-# let () =
-    let z = flip (Lz.Zlib.encode_string (String.make 1000 'x')) 8 in
-    let d = Lz.Zlib.decoder () in
-    let src = of_string z in
-    let step first len ~last =
-      Lz.Decoder.step d ~last (Bigarray.Array1.sub src first len) ignore
-    in
-    (match step 0 5 ~last:false with
-     | Ok (More k) -> Printf.printf "took %d\n" k
-     | _ -> ());
-    match step 5 (String.length z - 5) ~last:true with
-    | Error e -> Format.printf "step: %a@." Lz.pp_error e
-    | Ok _ -> ();;
+```ocaml {.run}
+let () =
+  let z = flip (Lz.Zlib.encode_string (String.make 1000 'x')) 8 in
+  let d = Lz.Zlib.decoder () in
+  let src = of_string z in
+  let step first len ~last =
+    Lz.Decoder.step d ~last (Bigarray.Array1.sub src first len) ignore
+  in
+  (match step 0 5 ~last:false with
+   | Ok (More k) -> Printf.printf "took %d\n" k
+   | _ -> ());
+  match step 5 (String.length z - 5) ~last:true with
+  | Error e -> Format.printf "step: %a@." Lz.pp_error e
+  | Ok _ -> ()
+```
+
+```output
 took 5
 step: malformed at byte 8: invalid literal/length code
 ```
@@ -111,13 +134,16 @@ frame's window size and content size, which size a decoder's buffer (the
 last section). A whole-buffer decode allocates no memory but its result,
 so the program bounds its memory by the destination it chooses.
 
-This Snappy block declares 2<sup>32</sup> - 1 decoded bytes in its
+This Snappy block declares $`2^{32} - 1`$ decoded bytes in its
 preamble and holds none:
 
-```ocaml
-# let () =
-    let block = "\xff\xff\xff\xff\x0f" in
-    show (Lz.Snappy.decode (of_string block) (bytes 1024));;
+```ocaml {.run}
+let () =
+  let block = "\xff\xff\xff\xff\x0f" in
+  show (Lz.Snappy.decode (of_string block) (bytes 1024))
+```
+
+```output
 output too long at byte 0
 ```
 
@@ -136,7 +162,7 @@ receives and stops past a limit of its own (the `Decoder` module of
 [`lz.mli`](../lib/lz.mli)). `gunzip_capped` raises from `f` once the
 output would pass `limit`, which leaves the decoder dead, and drops it:
 
-```ocaml
+```ocaml {.run}
 exception Over_limit
 
 let gunzip_capped ~limit s =
@@ -161,17 +187,25 @@ let gunzip_capped ~limit s =
   | exception Over_limit -> Error "over the limit"
 ```
 
-```ocaml
-# let () =
-    let gz = Lz.Gzip.encode_string (String.make 1_000_000 'a') in
-    let try_ limit =
-      Printf.printf "limit %d: " limit;
-      match gunzip_capped ~limit gz with
-      | Ok s -> Printf.printf "ok, %d bytes\n" (String.length s)
-      | Error m -> print_endline m
-    in
-    try_ 65536;
-    try_ 2_000_000;;
+```output
+exception Over_limit
+val gunzip_capped : limit:int -> string -> (string, string) result = <fun>
+```
+
+```ocaml {.run}
+let () =
+  let gz = Lz.Gzip.encode_string (String.make 1_000_000 'a') in
+  let try_ limit =
+    Printf.printf "limit %d: " limit;
+    match gunzip_capped ~limit gz with
+    | Ok s -> Printf.printf "ok, %d bytes\n" (String.length s)
+    | Error m -> print_endline m
+  in
+  try_ 65536;
+  try_ 2_000_000
+```
+
+```output
 limit 65536: over the limit
 limit 2000000: ok, 1000000 bytes
 ```
@@ -190,17 +224,20 @@ before any output. `Lz.Zstd.decoder ~window` bounds it, by default at
 
 This header declares a 2 GiB window, and holds no block:
 
-```ocaml
-# let () =
-    let header = "\x28\xb5\x2f\xfd\x00\xa8" in
-    let step d =
-      match Lz.Decoder.step d ~last:true (of_string header) ignore with
-      | Ok _ -> print_endline "ok"
-      | Error e -> Format.printf "%a@." Lz.pp_error e
-    in
-    step (Lz.Zstd.decoder ());
-    step (Lz.Zstd.decoder ~window:(1 lsl 20) ());
-    show (Lz.Zstd.decode (of_string header) (bytes 1024));;
+```ocaml {.run}
+let () =
+  let header = "\x28\xb5\x2f\xfd\x00\xa8" in
+  let step d =
+    match Lz.Decoder.step d ~last:true (of_string header) ignore with
+    | Ok _ -> print_endline "ok"
+    | Error e -> Format.printf "%a@." Lz.pp_error e
+  in
+  step (Lz.Zstd.decoder ());
+  step (Lz.Zstd.decoder ~window:(1 lsl 20) ());
+  show (Lz.Zstd.decode (of_string header) (bytes 1024))
+```
+
+```output
 unsupported at byte 5: Window_Size above the decoder's limit
 unsupported at byte 5: Window_Size above the decoder's limit
 truncated at byte 6
@@ -212,3 +249,5 @@ since its window is the destination, and finds the input cut short. A
 program that steps through Zstandard streams it does not trust sets
 `~window` to the most memory it will give one decoder. The frames lz
 writes, from `Lz.Zstd.encode` or an encoder, declare at most 4 MiB.
+
+<!-- quill be869dab9f67ed65b771808c5c110bc6 -->

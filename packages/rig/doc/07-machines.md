@@ -39,7 +39,6 @@ done ([`Rig_program`](../lib/program/rig_program.mli), "Rails").
 
 Follow one copy from this process's memory to `CUDA:3@h100-b`:
 
-<!-- $MDX skip -->
 ```ocaml
 Rig.Buffer.copy ~src:here ~dst:there
 ```
@@ -72,7 +71,6 @@ it uses across the two machines as on one
 
 `rig run` starts the job from `h100-a`:
 
-<!-- $MDX skip -->
 ```sh
 $ rig run --on h100-a,h100-b -- ./finetune.exe --config 70b.toml
 ```
@@ -85,7 +83,6 @@ not find it. The program joins the job with
 `Rig_remote.launched` ([`Rig_remote`](../lib/remote/rig_remote.mli),
 "Launchers"):
 
-<!-- $MDX skip -->
 ```ocaml
 let () =
   match Rig_remote.launched () with

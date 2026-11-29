@@ -10,13 +10,47 @@ specify the files.
 
 The examples on this page share one store and a helper that writes a file:
 
-```ocaml
+```ocaml {.run}
+#require "munin"
+#require "unix"
+```
+
+```ocaml {.run}
+(* This page runs against a store in a fresh temporary directory that is
+   removed at exit, and its examples' temporary files go to the same
+   directory. *)
+let rec rm_rf path =
+  if Sys.is_directory path then begin
+    Array.iter (fun e -> rm_rf (Filename.concat path e)) (Sys.readdir path);
+    Sys.rmdir path
+  end
+  else Sys.remove path
+
+let () =
+  let dir = Filename.temp_dir "munin-doc" "" in
+  at_exit (fun () -> rm_rf dir);
+  let tmp = Filename.concat dir "tmp" in
+  Sys.mkdir tmp 0o700;
+  Filename.set_temp_dir_name tmp;
+  Unix.putenv "RAVEN_TRACKING_DIR" (Filename.concat dir "store")
+```
+
+```output
+val rm_rf : string -> unit = <fun>
+```
+
+```ocaml {.run}
 open Munin
 
 let store = Store.open_ ()
 
 let write path text =
   Out_channel.with_open_bin path (fun oc -> output_string oc text)
+```
+
+```output
+val store : Munin.Store.t = <abstr>
+val write : string -> string -> unit = <fun>
 ```
 
 ## Publishing versions
@@ -27,7 +61,7 @@ version of `name`, produced by `s`'s run, and returns the version.
 values. A version never changes. This run publishes a checkpoint
 directory twice, and names the first one `best`:
 
-```ocaml
+```ocaml {.run}
 let train =
   Session.within (Session.start ~store ~experiment:"artifacts" ()) @@ fun s ->
   let dir = Filename.temp_dir "ckpt" "" in
@@ -40,18 +74,37 @@ let train =
   let first = checkpoint 100 in
   ignore (checkpoint 200);
   Store.set_alias store first "best";
-  Session.id s
+  s
 ```
 
-```ocaml
-# List.map
-    (fun a -> (Artifact.name a, Artifact.version a, Artifact.step a))
-    (Store.artifacts store);;
+```output
+val train : Munin.Session.t = <abstr>
+```
+
+```ocaml {.run}
+List.map
+  (fun a -> (Artifact.name a, Artifact.version a, Artifact.step a))
+  (Store.artifacts store)
+```
+
+```output
 - : (string * int * int option) list =
 [("model", 1, Some 100); ("model", 2, Some 200)]
-# Store.aliases store "model";;
+```
+
+```ocaml {.run}
+Store.aliases store "model"
+```
+
+```output
 - : (string * int) list = [("best", 1)]
-# Option.map Artifact.version (Store.artifact store "model" `Latest);;
+```
+
+```ocaml {.run}
+Option.map Artifact.version (Store.artifact store "model" `Latest)
+```
+
+```output
 - : int option = Some 2
 ```
 
@@ -69,16 +122,19 @@ A version's content is stored once, as a blob named by its digest. Two
 versions with the same bytes share one blob, and each is still a version
 of its own:
 
-```ocaml
-# let config = Filename.temp_file "config" ".yaml" in
-  write config "lr: 0.001\n";
-  Session.within (Session.start ~store ~experiment:"artifacts" ()) @@ fun s ->
-  let a = Session.log_artifact s ~name:"config" config in
-  let b = Session.log_artifact s ~name:"config" config in
-  ( Artifact.version a,
-    Artifact.version b,
-    Artifact.digest a = Artifact.digest b,
-    Artifact.path a = Artifact.path b );;
+```ocaml {.run}
+let config = Filename.temp_file "config" ".yaml" in
+write config "lr: 0.001\n";
+Session.within (Session.start ~store ~experiment:"artifacts" ()) @@ fun s ->
+let a = Session.log_artifact s ~name:"config" config in
+let b = Session.log_artifact s ~name:"config" config in
+( Artifact.version a,
+  Artifact.version b,
+  Artifact.digest a = Artifact.digest b,
+  Artifact.path a = Artifact.path b )
+```
+
+```output
 - : int * int * bool * bool = (1, 2, true, true)
 ```
 
@@ -91,7 +147,7 @@ A run that reads a version records it with `Session.use_artifact`. The
 version knows the run that produced it, and the using run's history lists
 what it used:
 
-```ocaml
+```ocaml {.run}
 let evaluation =
   Session.within
     (Session.start ~store ~experiment:"artifacts" ~name:"eval" ())
@@ -104,30 +160,58 @@ let evaluation =
       In_channel.input_all
   in
   Session.set_summary s [ ("weights", `String weights) ];
-  Session.id s
+  s
 ```
 
-```ocaml
-# let best = Option.get (Store.artifact store "model" (`Alias "best"));;
-val best : Artifact.t = <abstr>
-# Artifact.run best = train;;
+```output
+val evaluation : Munin.Session.t = <abstr>
+```
+
+```ocaml {.run}
+let best = Option.get (Store.artifact store "model" (`Alias "best"))
+```
+
+```output
+val best : Munin.Artifact.t = <abstr>
+```
+
+```ocaml {.run}
+Artifact.run best = Session.id train
+```
+
+```output
 - : bool = true
-# let h = History.read (Option.get (Store.run store evaluation));;
-val h : History.t = <abstr>
-# (History.uses h, History.summary h);;
-- : (string * int) list * (string * Value.t) list =
+```
+
+```ocaml {.run}
+let h = History.read (Option.get (Store.run store (Session.id evaluation)))
+```
+
+```output
+val h : Munin.History.t = <abstr>
+```
+
+```ocaml {.run}
+(History.uses h, History.summary h)
+```
+
+```output
+- : (string * int) list * (string * Munin.Value.t) list =
 ([("model", 1)], [("weights", `String "at 100")])
 ```
 
 A use is a record in the using run's log, so finding every run that used a
 version reads every log:
 
-```ocaml
-# List.filter_map
-    (fun r ->
-      if List.mem ("model", 1) (History.uses (History.read r)) then Run.name r
-      else None)
-    (Store.runs store);;
+```ocaml {.run}
+List.filter_map
+  (fun r ->
+    if List.mem ("model", 1) (History.uses (History.read r)) then Run.name r
+    else None)
+  (Store.runs store)
+```
+
+```output
 - : string list = ["eval"]
 ```
 
@@ -141,7 +225,7 @@ the log, even after a power loss. The run's latest checkpoint gives both
 the state and the step to resume from. Here a child process stands for a
 program killed after its checkpoint at step 20:
 
-```ocaml
+```ocaml {.run}
 let crashed =
   match Unix.fork () with
   | 0 ->
@@ -161,7 +245,11 @@ let crashed =
       List.find (fun r -> Run.experiment r = "checkpointed") (Store.runs store)
 ```
 
-```ocaml
+```output
+val crashed : Munin.Run.t = <abstr>
+```
+
+```ocaml {.run}
 let restart run =
   let mine =
     List.filter
@@ -181,13 +269,26 @@ let restart run =
 let () = restart crashed
 ```
 
-```ocaml
-# let h = History.read (Option.get (Store.run store (Run.id crashed)));;
-val h : History.t = <abstr>
-# ( Run.status (History.run h),
-    Metric.length (History.series h "train/loss"),
-    Metric.length (History.orphans h "train/loss") );;
-- : Run.status * int * int = (`Finished, 30, 9)
+```output
+val restart : Munin.Run.t -> unit = <fun>
+```
+
+```ocaml {.run}
+let h = History.read (Option.get (Store.run store (Run.id crashed)))
+```
+
+```output
+val h : Munin.History.t = <abstr>
+```
+
+```ocaml {.run}
+( Run.status (History.run h),
+  Metric.length (History.series h "train/loss"),
+  Metric.length (History.orphans h "train/loss") )
+```
+
+```output
+- : Munin.Run.status * int * int = (`Finished, 30, 9)
 ```
 
 `Store.artifacts ~name` lists a name's versions by number, so the last of
@@ -200,16 +301,33 @@ to 29 after it, and the resume made them orphans.
 Its number never names another version. Its blob stays until `Store.gc`
 finds that no version names it:
 
-```ocaml
-# let v2 = Option.get (Store.artifact store "model" (`Version 2)) in
-  Store.delete_artifact store v2;;
+```ocaml {.run}
+let v2 = Option.get (Store.artifact store "model" (`Version 2)) in
+Store.delete_artifact store v2
+```
+
+```output
 - : unit = ()
-# Option.map Artifact.version (Store.artifact store "model" `Latest);;
+```
+
+```ocaml {.run}
+Option.map Artifact.version (Store.artifact store "model" `Latest)
+```
+
+```output
 - : int option = Some 1
-# Store.gc store;;
+```
+
+```ocaml {.run}
+Store.gc store
+```
+
+```output
 - : int = 1
 ```
 
 `gc` waits for the publications in progress, and publications that start
 wait for it, so it never removes a blob a version is about to name (the
 blobs section of [`store_format.mli`](../lib/store_format.mli)).
+
+<!-- quill 235447af27646e55f2c6722f2391a456 -->

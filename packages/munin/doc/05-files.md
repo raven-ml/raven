@@ -6,7 +6,6 @@ program that follows it reads a store, and a shell reads most of it with
 `cat`, `tail`, `jq` and `b2sum`. This page reads the store the
 [examples](../examples) fill, from its root:
 
-<!-- $MDX skip -->
 ```sh
 cd "$(munin root)"
 ID=20261101T222946Z-302d08a4
@@ -21,7 +20,6 @@ every file. A run is the directory `runs/<id>/`, and its log is
 The first record is the run's start, with its experiment, params and
 provenance:
 
-<!-- $MDX skip -->
 ```sh
 $ head -n 1 runs/$ID/events.jsonl | jq -c .params
 {"tolerance":0.000001,"max_iter":500}
@@ -29,7 +27,6 @@ $ head -n 1 runs/$ID/events.jsonl | jq -c .params
 
 An ended run's last record is its end:
 
-<!-- $MDX skip -->
 ```sh
 $ tail -n 1 runs/$ID/events.jsonl | jq -r 'select(.type == "end") | .status'
 finished
@@ -42,7 +39,6 @@ two apart (the status section of
 [`store_format.mli`](../lib/store_format.mli) gives the whole rule,
 including when a reader cannot probe):
 
-<!-- $MDX skip -->
 ```sh
 flock -s -n runs/$ID/events.jsonl true && echo crashed || echo running
 ```
@@ -52,7 +48,6 @@ flock -s -n runs/$ID/events.jsonl true && echo crashed || echo running
 A `metrics` record holds samples of several keys at one step. The samples
 of `residual`, as step and value:
 
-<!-- $MDX skip -->
 ```sh
 $ jq -r 'select(.type == "metrics" and (.values | has("residual")))
          | [.step, .values.residual] | @tsv' runs/$ID/events.jsonl | head -3
@@ -66,7 +61,6 @@ of a later `resume` record (the reading section of
 [`store_format.mli`](../lib/store_format.mli)). This filter drops them as
 it meets each `resume`, and gives the series a reader of munin gets:
 
-<!-- $MDX skip -->
 ```sh
 jq -rn --arg k train/loss '
   reduce inputs as $r ([];
@@ -88,7 +82,6 @@ A writer appends whole lines, and a reader stops at the first line that is
 not whole. `tail -f` follows a run as it writes, and `jq` waits for each
 record's end before it prints it:
 
-<!-- $MDX skip -->
 ```sh
 tail -n +1 -f runs/$ID/events.jsonl | jq -c 'select(.type == "metrics") | [.step, .values]'
 ```
@@ -101,7 +94,6 @@ not fold a long log for them. The file is a hint: it holds when its
 log's length in bytes, and otherwise the reader folds the log (the stats
 section of [`store_format.mli`](../lib/store_format.mli)):
 
-<!-- $MDX skip -->
 ```sh
 $ [ "$(jq .length runs/$ID/stats.json)" -eq "$(wc -c < runs/$ID/events.jsonl)" ] \
     && jq -c '.keys.residual.finite.least' runs/$ID/stats.json
@@ -114,7 +106,6 @@ Each tag is the file `runs/<id>/tags/<digest>`, named by the BLAKE2b-256
 digest of the tag's bytes and holding those bytes without a line feed.
 `notes` holds the run's notes as UTF-8 text:
 
-<!-- $MDX skip -->
 ```sh
 for f in runs/$ID/tags/*; do cat "$f"; echo; done
 cat runs/$ID/notes
@@ -126,7 +117,6 @@ whose name starts with `.`, which readers ignore, then renames it to its
 digest (the annotations section of
 [`store_format.mli`](../lib/store_format.mli)):
 
-<!-- $MDX skip -->
 ```sh
 tag=baseline
 mkdir -p runs/$ID/tags
@@ -141,7 +131,6 @@ is a file under `artifacts/<name>/aliases/` that holds a version number.
 A deleted version's file holds `"deleted":true`. A version's content is
 the blob named by its digest:
 
-<!-- $MDX skip -->
 ```sh
 $ cat artifacts/analysis/aliases/reviewed
 1
@@ -158,7 +147,6 @@ its entries (the blobs section of
 
 The latest version of a name is its highest version not deleted:
 
-<!-- $MDX skip -->
 ```sh
 jq -r 'select(.deleted | not) | input_filename' artifacts/measurements/*.json \
   | sort -V | tail -n 1
@@ -170,7 +158,6 @@ When a run started in a git work tree with uncommitted changes, its
 directory holds `git.diff`. Applied to the commit its provenance names, it
 gives back the tracked files the run started from:
 
-<!-- $MDX skip -->
 ```sh
 git checkout "$(head -n 1 runs/$ID/events.jsonl | jq -r .provenance.git.commit)"
 git apply runs/$ID/git.diff

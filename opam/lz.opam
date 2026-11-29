@@ -16,7 +16,7 @@ depends: [
   "dune" {>= "3.22"}
   "windtrap" {with-test & >= "0.3.1"}
   "ppx_windtrap" {with-test & >= "0.3.1"}
-  "mdx" {with-test}
+  "quill" {with-test & = version}
   "thumper" {with-test & >= "0.1.0"}
   "odoc" {with-doc}
 ]

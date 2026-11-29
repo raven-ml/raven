@@ -21,7 +21,6 @@ terms.
 lz needs OCaml 5.5 or later. Install the `lz` package and add `lz` to your
 executable's `libraries`:
 
-<!-- $MDX skip -->
 ```sh
 $ opam install lz
 ```
@@ -40,23 +39,30 @@ It is built where bytesrw is installed, and a program adds it beside `lz`
 
 This program compresses a short text with gzip and decompresses it again:
 
-```ocaml
-# let () =
-    let text = String.concat "" (List.init 100 (Printf.sprintf "line %d\n")) in
-    let gz = Lz.Gzip.encode_string ~level:9 text in
-    let src =
-      Bigarray.Array1.init Bigarray.int8_unsigned Bigarray.c_layout
-        (String.length gz) (fun i -> Char.code gz.[i])
-    in
-    let dst =
-      Bigarray.Array1.create Bigarray.int8_unsigned Bigarray.c_layout
-        (String.length text)
-    in
-    match Lz.Gzip.decode src dst with
-    | Ok { consumed; produced } ->
-        Printf.printf "%d bytes, %d of gzip; read %d, wrote %d\n"
-          (String.length text) (String.length gz) consumed produced
-    | Error e -> Format.printf "%a@." Lz.pp_error e;;
+```ocaml {.run}
+#require "lz"
+```
+
+```ocaml {.run}
+let () =
+  let text = String.concat "" (List.init 100 (Printf.sprintf "line %d\n")) in
+  let gz = Lz.Gzip.encode_string ~level:9 text in
+  let src =
+    Bigarray.Array1.init Bigarray.int8_unsigned Bigarray.c_layout
+      (String.length gz) (fun i -> Char.code gz.[i])
+  in
+  let dst =
+    Bigarray.Array1.create Bigarray.int8_unsigned Bigarray.c_layout
+      (String.length text)
+  in
+  match Lz.Gzip.decode src dst with
+  | Ok { consumed; produced } ->
+      Printf.printf "%d bytes, %d of gzip; read %d, wrote %d\n"
+        (String.length text) (String.length gz) consumed produced
+  | Error e -> Format.printf "%a@." Lz.pp_error e
+```
+
+```output
 790 bytes, 173 of gzip; read 173, wrote 790
 ```
 
@@ -115,3 +121,5 @@ These pages show the rules at work, with programs:
 
 The [examples](../examples/README.md) teach one idea each, and run in the
 test suite.
+
+<!-- quill aedf13ebd05f1bccf51514cf1a0d3153 -->

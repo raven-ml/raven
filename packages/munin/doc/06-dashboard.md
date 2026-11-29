@@ -6,7 +6,6 @@ dashboard of [`munin_tui.mli`](../lib/tui/munin_tui.mli), which reads the
 store again once a second and never writes it. This page walks through a
 session over a sweep. Every rule it relies on is stated in that `.mli`.
 
-<!-- $MDX skip -->
 ```sh
 munin                 # the store's runs
 munin watch           # waits for a run that is still going
@@ -21,7 +20,6 @@ To try it, run the example that writes a sweep into a temporary store,
 starts a run that trains while you watch, and opens the dashboard on
 that store; `q` quits, ends the run and removes the store:
 
-<!-- $MDX skip -->
 ```sh
 dune exec packages/munin/examples/08-dashboard/main.exe
 ```
@@ -31,7 +29,6 @@ dune exec packages/munin/examples/08-dashboard/main.exe
 A sweep of six learning rates over a ResNet, one still training, and two
 older runs of an MLP, on a terminal of 120 columns:
 
-<!-- $MDX skip -->
 ```text
  ᛗ munin                                              8 runs · 2 experiments   ● 1 live   ✗ 2 failed   × 1 NaN   gpu-01
                                  │                                                          │
@@ -155,7 +152,6 @@ each drawn run's value at the cursor run's latest step. Here
 `amber-fox` and `dusty-mole` are overlaid, on a terminal without colour,
 where each overlay's line ends in its letter:
 
-<!-- $MDX skip -->
 ```text
 │ ━ tidy-otter 0.4077   b dusty-mole NaN                   │
 │ a amber-fox 0.3939   r others                            │
@@ -192,7 +188,6 @@ metric. Right of each is its latest value
 and, with an overlay, the difference to the first overlay at the latest
 step both logged:
 
-<!-- $MDX skip -->
 ```text
 │ ━ tidy-otter   ━ amber-fox                                     latest   vs amber-fox
 │
@@ -211,7 +206,6 @@ moment in every strip. After a resume, the readings of the steps it went
 back over are left out, as the metrics' are, so the strips show the
 history the run kept:
 
-<!-- $MDX skip -->
 ```text
 │ machine ────────────────────────────────────────────────────────────────────────────
 │  GPU busy        ⣼⣿⣾⣾⣿⣿⣿⣿⣿⣿⣿⣿⣷⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣾⣷⣷⣷⣿⣾⣾⣷⣷⣷⣿⣿⣾⣾⣿⣿⣿       97%

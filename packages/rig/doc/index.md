@@ -15,7 +15,6 @@ their own, and another machine's devices open through an agent running there.
 rig needs OCaml 5.5 or later. Install the `rig` package and add `rig` to your
 executable's `libraries`:
 
-<!-- $MDX skip -->
 ```sh
 $ opam install rig
 ```
@@ -41,20 +40,28 @@ This program copies one integer on a [software device](../lib/rig.mli),
 whose memory is the host's and whose work runs before `submit` returns. It
 runs on any machine.
 
-```ocaml
-# open Rig;;
-# let () =
-    let device = Result.get_ok (software "example") in
-    let src = Buffer.create device 4 in
-    let dst = Buffer.create device 4 in
-    Buffer.write src Bigarray.int32 (fun a -> a.{0} <- 42l);
-    let work =
-      Submission.(make device [| copy ~src:(Buffer src) ~dst:(Buffer dst) |])
-    in
-    let done_ = submit work ~buffers:[||] ~args:[||] in
-    Point.wait done_;
-    Buffer.read dst Bigarray.int32 (fun a ->
-        Printf.printf "copied %ld\n" a.{0});;
+```ocaml {.run}
+#require "rig"
+```
+
+```ocaml {.run}
+open Rig
+
+let () =
+  let device = Result.get_ok (software "example") in
+  let src = Buffer.create device 4 in
+  let dst = Buffer.create device 4 in
+  Buffer.write src Bigarray.int32 (fun a -> a.{0} <- 42l);
+  let work =
+    Submission.(make device [| copy ~src:(Buffer src) ~dst:(Buffer dst) |])
+  in
+  let done_ = submit work ~buffers:[||] ~args:[||] in
+  Point.wait done_;
+  Buffer.read dst Bigarray.int32 (fun a ->
+      Printf.printf "copied %ld\n" a.{0})
+```
+
+```output
 copied 42
 ```
 
@@ -95,7 +102,6 @@ every GPU, and the work may complete after `submit` returns.
 This function doubles the `n` floats of the device buffer `x`, `n` a multiple
 of 256, with the function `twice` of `binary`:
 
-<!-- $MDX skip -->
 ```ocaml
 let double d binary x n =
   let image = Rig.Image.load d binary |> Result.get_ok in
@@ -137,7 +143,6 @@ On a Mac, the binary is a metallib, compiled with
 `xcrun -sdk macosx metal -c twice.metal -o twice.air` and
 `xcrun -sdk macosx metallib twice.air -o twice.metallib` from:
 
-<!-- $MDX skip -->
 ```c
 struct args { device float *x; };
 kernel void twice(constant args &a [[buffer(0)]],
@@ -147,7 +152,6 @@ kernel void twice(constant args &a [[buffer(0)]],
 With CUDA, it can be PTX, which CUDA compiles for the GPU as it loads,
 made with `nvcc -ptx -o twice.ptx twice.cu` from:
 
-<!-- $MDX skip -->
 ```c
 extern "C" __global__ void twice(float *x) {
   x[blockIdx.x * blockDim.x + threadIdx.x] *= 2;
@@ -157,7 +161,6 @@ extern "C" __global__ void twice(float *x) {
 A program opens the GPU through its driver's opener, moves the floats to the
 GPU's memory, runs `double`, and copies them back:
 
-<!-- $MDX skip -->
 ```ocaml
 let () =
   let d = Rig.open_ (Rig_metal.gpu 0) |> Result.get_ok in
@@ -216,3 +219,5 @@ The numbered examples, from [01-add](../examples/01-add/), teach one idea
 each and run on any machine. [x-pci](../examples/x-pci/) needs Linux.
 [Hardware notes](hardware-notes.md) describe the hardware behaviour each
 driver relies on.
+
+<!-- quill bd0de7b1007da92631b7021ed55fa184 -->

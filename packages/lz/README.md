@@ -16,23 +16,30 @@ wrong, or the input's length when the input ends too soon.
 This program compresses a thousand rows with Zstandard and decompresses
 them into a destination of the rows' length:
 
-```ocaml
-# let () =
-    let text = String.concat "" (List.init 1000 (Printf.sprintf "row %d\n")) in
-    let zst = Lz.Zstd.encode_string text in
-    let src =
-      Bigarray.Array1.init Bigarray.int8_unsigned Bigarray.c_layout
-        (String.length zst) (fun i -> Char.code zst.[i])
-    in
-    let dst =
-      Bigarray.Array1.create Bigarray.int8_unsigned Bigarray.c_layout
-        (String.length text)
-    in
-    match Lz.Zstd.decode src dst with
-    | Ok { produced; _ } ->
-        Printf.printf "%d bytes, %d of zstd, %d decoded\n"
-          (String.length text) (String.length zst) produced
-    | Error e -> Format.printf "%a@." Lz.pp_error e;;
+```ocaml {.run}
+#require "lz"
+```
+
+```ocaml {.run}
+let () =
+  let text = String.concat "" (List.init 1000 (Printf.sprintf "row %d\n")) in
+  let zst = Lz.Zstd.encode_string text in
+  let src =
+    Bigarray.Array1.init Bigarray.int8_unsigned Bigarray.c_layout
+      (String.length zst) (fun i -> Char.code zst.[i])
+  in
+  let dst =
+    Bigarray.Array1.create Bigarray.int8_unsigned Bigarray.c_layout
+      (String.length text)
+  in
+  match Lz.Zstd.decode src dst with
+  | Ok { produced; _ } ->
+      Printf.printf "%d bytes, %d of zstd, %d decoded\n"
+        (String.length text) (String.length zst) produced
+  | Error e -> Format.printf "%a@." Lz.pp_error e
+```
+
+```output
 7890 bytes, 736 of zstd, 7890 decoded
 ```
 
@@ -74,3 +81,5 @@ LZW or LZF encoder, Snappy framing format, xz, bzip2 or Brotli.
 - [The benches](bench/README.md) time lz on three corpora of their own, and
   [lz against the vendors](bench/README.md#lz-against-the-vendors) compares
   each format's decode and encode with libdeflate, zstd, lz4 and snappy.
+
+<!-- quill 26c9907eede270c864a387a74d00c3cc -->

@@ -50,22 +50,30 @@ buffer reachable
 runs out of memory however large its budget, and one that lets them go can
 allocate far more than its budget over its life:
 
-```ocaml
-# open Rig;;
-# let () =
-    let d = Result.get_ok (software "M") in
-    let kib = 1024 in
-    set_budget d (1024 * kib);
-    for _ = 1 to 100 do
-      ignore (Sys.opaque_identity (Buffer.create d (256 * kib)))
-    done;
-    print_endline "100 buffers of 256 KiB allocated, none kept";
-    let live = List.init 4 (fun _ -> Buffer.create d (256 * kib)) in
-    (match Buffer.create d (256 * kib) with
-     | _ -> print_endline "allocated"
-     | exception Out_of_memory (_, n) ->
-         Printf.printf "out of memory: %d KiB\n" (n / kib));
-    ignore (Sys.opaque_identity live);;
+```ocaml {.run}
+#require "rig"
+```
+
+```ocaml {.run}
+open Rig
+
+let () =
+  let d = Result.get_ok (software "M") in
+  let kib = 1024 in
+  set_budget d (1024 * kib);
+  for _ = 1 to 100 do
+    ignore (Sys.opaque_identity (Buffer.create d (256 * kib)))
+  done;
+  print_endline "100 buffers of 256 KiB allocated, none kept";
+  let live = List.init 4 (fun _ -> Buffer.create d (256 * kib)) in
+  (match Buffer.create d (256 * kib) with
+   | _ -> print_endline "allocated"
+   | exception Out_of_memory (_, n) ->
+       Printf.printf "out of memory: %d KiB\n" (n / kib));
+  ignore (Sys.opaque_identity live)
+```
+
+```output
 100 buffers of 256 KiB allocated, none kept
 out of memory: 256 KiB
 ```
@@ -158,3 +166,5 @@ Neither case shows memory that the lost device only read while its use was
 unreached. Such memory still serves reads, and raises `Lost` for the uses that
 depend on every point until the device has stopped, which the Loss section of
 `rig.mli` lists.
+
+<!-- quill 589a3fa9f069d410a6b80820e0e7f7aa -->

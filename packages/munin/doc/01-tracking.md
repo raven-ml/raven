@@ -4,10 +4,43 @@ A run is one execution of a program. Its session writes it, and readers
 list it and fold its log. This page follows one store through the life of
 a few runs. Its examples open `Munin` and share one store:
 
-```ocaml
+```ocaml {.run}
+#require "munin"
+#require "unix"
+```
+
+```ocaml {.run}
+(* This page runs against a store in a fresh temporary directory that is
+   removed at exit, and its examples' temporary files go to the same
+   directory. *)
+let rec rm_rf path =
+  if Sys.is_directory path then begin
+    Array.iter (fun e -> rm_rf (Filename.concat path e)) (Sys.readdir path);
+    Sys.rmdir path
+  end
+  else Sys.remove path
+
+let () =
+  let dir = Filename.temp_dir "munin-doc" "" in
+  at_exit (fun () -> rm_rf dir);
+  let tmp = Filename.concat dir "tmp" in
+  Sys.mkdir tmp 0o700;
+  Filename.set_temp_dir_name tmp;
+  Unix.putenv "RAVEN_TRACKING_DIR" (Filename.concat dir "store")
+```
+
+```output
+val rm_rf : string -> unit = <fun>
+```
+
+```ocaml {.run}
 open Munin
 
 let store = Store.open_ ()
+```
+
+```output
+val store : Munin.Store.t = <abstr>
 ```
 
 ## Sessions
@@ -19,16 +52,23 @@ ends the run with `Session.finish`, which writes how it ended: finished,
 failed with an error, or killed. `Session.within` brackets a function with
 `finish`, so the run ends however the function returns:
 
-```ocaml
+```ocaml {.run}
 let diverged =
   let s = Session.start ~store ~experiment:"tracking" ~name:"diverged" () in
   (try Session.within s (fun _ -> failwith "loss is NaN") with Failure _ -> ());
-  Session.id s
+  s
 ```
 
-```ocaml
-# Run.status (Option.get (Store.run store diverged));;
-- : Run.status = `Failed "Failure(\"loss is NaN\")"
+```output
+val diverged : Munin.Session.t = <abstr>
+```
+
+```ocaml {.run}
+Run.status (Option.get (Store.run store (Session.id diverged)))
+```
+
+```output
+- : Munin.Run.status = `Failed "Failure(\"loss is NaN\")"
 ```
 
 `within` caught the exception, ended the run as failed with its text, and
@@ -60,7 +100,7 @@ step `s` pairs with that metric's latest sample at `s` (the reading
 section of [`store_format.mli`](../lib/store_format.mli)). This run logs a
 loss every step and an accuracy once an epoch, against the epoch:
 
-```ocaml
+```ocaml {.run}
 let epochs =
   Session.within (Session.start ~store ~experiment:"tracking" ~steps:300 ())
   @@ fun s ->
@@ -73,27 +113,46 @@ let epochs =
       [ (loss, Float.of_int (301 - step) /. 100.); (epoch, e) ];
     if step mod 100 = 0 then Session.log acc ~step (0.5 +. (e /. 10.))
   done;
-  Session.id s
+  s
+```
+
+```output
+val epochs : Munin.Session.t = <abstr>
 ```
 
 A reader finds the pairs from the two series. `Metric.step` and
 `Metric.value` index a series from 0 in log order:
 
-```ocaml
-# let h = History.read (Option.get (Store.run store epochs));;
-val h : History.t = <abstr>
-# History.step_metric h "val/acc";;
+```ocaml {.run}
+let h = History.read (Option.get (Store.run store (Session.id epochs)))
+```
+
+```output
+val h : Munin.History.t = <abstr>
+```
+
+```ocaml {.run}
+History.step_metric h "val/acc"
+```
+
+```output
 - : string option = Some "epoch"
-# let at series step =
-    let v = ref None in
-    for i = 0 to Metric.length series - 1 do
-      if Metric.step series i = step then v := Some (Metric.value series i)
-    done;
-    !v
-  in
-  let acc = History.series h "val/acc" and epoch = History.series h "epoch" in
-  List.init (Metric.length acc) (fun i ->
-      (at epoch (Metric.step acc i), Metric.value acc i));;
+```
+
+```ocaml {.run}
+let at series step =
+  let v = ref None in
+  for i = 0 to Metric.length series - 1 do
+    if Metric.step series i = step then v := Some (Metric.value series i)
+  done;
+  !v
+in
+let acc = History.series h "val/acc" and epoch = History.series h "epoch" in
+List.init (Metric.length acc) (fun i ->
+    (at epoch (Metric.step acc i), Metric.value acc i))
+```
+
+```output
 - : (float option * float) list =
 [(Some 1., 0.6); (Some 2., 0.7); (Some 3., 0.8)]
 ```
@@ -117,26 +176,65 @@ and costs only the new records, so a reader follows a live run by calling
 it at intervals. A reader sees each record once the call that wrote it
 returns:
 
-```ocaml
-# let s = Session.start ~store ~experiment:"tracking" ~name:"live" ();;
-val s : Session.t = <abstr>
-# let loss = Session.metric s "train/loss" in
-  for step = 0 to 9 do Session.log loss ~step 1. done;;
+```ocaml {.run}
+let s = Session.start ~store ~experiment:"tracking" ~name:"live" ()
+```
+
+```output
+val s : Munin.Session.t = <abstr>
+```
+
+```ocaml {.run}
+let loss = Session.metric s "train/loss" in
+for step = 0 to 9 do Session.log loss ~step 1. done
+```
+
+```output
 - : unit = ()
-# let h =
-    History.read ~series:[ "train/loss" ]
-      (Option.get (Store.run store (Session.id s)));;
-val h : History.t = <abstr>
-# (Run.status (History.run h), Metric.length (History.series h "train/loss"));;
-- : Run.status * int = (`Running, 10)
-# let loss = Session.metric s "train/loss" in
-  for step = 10 to 19 do Session.log loss ~step 0.5 done;
-  Session.finish s;;
+```
+
+```ocaml {.run}
+let h =
+  History.read ~series:[ "train/loss" ]
+    (Option.get (Store.run store (Session.id s)))
+```
+
+```output
+val h : Munin.History.t = <abstr>
+```
+
+```ocaml {.run}
+(Run.status (History.run h), Metric.length (History.series h "train/loss"))
+```
+
+```output
+- : Munin.Run.status * int = (`Running, 10)
+```
+
+```ocaml {.run}
+let loss = Session.metric s "train/loss" in
+for step = 10 to 19 do Session.log loss ~step 0.5 done;
+Session.finish s
+```
+
+```output
 - : unit = ()
-# let h = History.follow h;;
-val h : History.t = <abstr>
-# (Run.status (History.run h), Metric.length (History.series h "train/loss"));;
-- : Run.status * int = (`Finished, 20)
+```
+
+```ocaml {.run}
+let h = History.follow h
+```
+
+```output
+val h : Munin.History.t = <abstr>
+```
+
+```ocaml {.run}
+(Run.status (History.run h), Metric.length (History.series h "train/loss"))
+```
+
+```output
+- : Munin.Run.status * int = (`Finished, 20)
 ```
 
 The second `Session.metric` declares the key again and returns another
@@ -147,23 +245,30 @@ greatest and mean of its finite samples. A NaN or an infinity is counted
 apart and never becomes a least, greatest, mean or best value (the
 preamble of [`metric.mli`](../lib/metric.mli)):
 
-```ocaml
+```ocaml {.run}
 let nan_run =
   Session.within (Session.start ~store ~experiment:"tracking" ()) @@ fun s ->
   let loss = Session.metric s ~goal:`Minimize "train/loss" in
   List.iteri (fun step v -> Session.log loss ~step v) [ 2.; 1.; nan; 3. ];
-  Session.id s
+  s
 ```
 
-```ocaml
-# let h = History.read (Option.get (Store.run store nan_run)) in
-  let st = Option.get (History.stats h "train/loss") in
-  ( st.count,
-    Option.map (fun (n, (first : Metric.sample)) -> (n, first.step))
-      st.non_finite,
-    Option.map (fun (b : Metric.sample) -> b.value)
-      (Option.bind (History.goal h "train/loss") (fun g ->
-           Metric.best g st)) );;
+```output
+val nan_run : Munin.Session.t = <abstr>
+```
+
+```ocaml {.run}
+let h = History.read (Option.get (Store.run store (Session.id nan_run))) in
+let st = Option.get (History.stats h "train/loss") in
+( st.count,
+  Option.map (fun (n, (first : Metric.sample)) -> (n, first.step))
+    st.non_finite,
+  Option.map (fun (b : Metric.sample) -> b.value)
+    (Option.bind (History.goal h "train/loss") (fun g ->
+         Metric.best g st)) )
+```
+
+```output
 - : int * (int * int) option * float option = (4, Some (1, 2), Some 1.)
 ```
 
@@ -180,7 +285,7 @@ them out of series and statistics (the reading and resume sections of
 Here a child process stands for a program that logged steps 0 to 299 and
 was killed, with its state saved at step 200:
 
-```ocaml
+```ocaml {.run}
 let crashed =
   match Unix.fork () with
   | 0 ->
@@ -195,14 +300,21 @@ let crashed =
       List.find (fun r -> Run.experiment r = "resume") (Store.runs store)
 ```
 
-```ocaml
-# Run.status crashed;;
-- : Run.status = `Crashed
+```output
+val crashed : Munin.Run.t = <abstr>
+```
+
+```ocaml {.run}
+Run.status crashed
+```
+
+```output
+- : Munin.Run.status = `Crashed
 ```
 
 The restarted program resumes from step 200 and logs on from step 201:
 
-```ocaml
+```ocaml {.run}
 let () =
   Session.within (Session.resume crashed ~step:200) @@ fun s ->
   let loss = Session.metric s ~goal:`Minimize "train/loss" in
@@ -211,12 +323,21 @@ let () =
   done
 ```
 
-```ocaml
-# let h = History.read (Option.get (Store.run store (Run.id crashed)));;
-val h : History.t = <abstr>
-# ( Metric.length (History.series h "train/loss"),
-    Metric.length (History.orphans h "train/loss"),
-    List.map (fun (r : History.resume) -> r.step) (History.resumes h) );;
+```ocaml {.run}
+let h = History.read (Option.get (Store.run store (Run.id crashed)))
+```
+
+```output
+val h : Munin.History.t = <abstr>
+```
+
+```ocaml {.run}
+( Metric.length (History.series h "train/loss"),
+  Metric.length (History.orphans h "train/loss"),
+  List.map (fun (r : History.resume) -> r.step) (History.resumes h) )
+```
+
+```output
 - : int * int * int list = (400, 99, [200])
 ```
 
@@ -235,17 +356,25 @@ A summary holds what the program states about the run, such as a test
 score. `Session.set_summary` appends values, each replacing the run's
 earlier value of its key, and `History.summary` reads them:
 
-```ocaml
+```ocaml {.run}
 let scored =
   Session.within (Session.start ~store ~experiment:"tracking" ()) @@ fun s ->
   Session.set_summary s [ ("test/acc", `Float 0.91); ("note", `String "a") ];
   Session.set_summary s [ ("note", `String "early stop") ];
-  Session.id s
+  s
 ```
 
-```ocaml
-# History.summary (History.read (Option.get (Store.run store scored)));;
-- : (string * Value.t) list =
+```output
+val scored : Munin.Session.t = <abstr>
+```
+
+```ocaml {.run}
+History.summary
+  (History.read (Option.get (Store.run store (Session.id scored))))
+```
+
+```output
+- : (string * Munin.Value.t) list =
 [("note", `String "early stop"); ("test/acc", `Float 0.91)]
 ```
 
@@ -255,16 +384,19 @@ beside the log, and `History.stats_of` reads them without folding the log.
 A listing of many long runs shows each one's best values this way (the
 stats section of [`store_format.mli`](../lib/store_format.mli)):
 
-```ocaml
-# List.filter_map
-    (fun (key, (ks : History.key_stats)) ->
-      match ks.goal with
-      | None -> None
-      | Some goal ->
-          Option.map
-            (fun (b : Metric.sample) -> (key, b.step, b.value))
-            (Metric.best goal ks.stats))
-    (History.stats_of (Option.get (Store.run store epochs)));;
+```ocaml {.run}
+List.filter_map
+  (fun (key, (ks : History.key_stats)) ->
+    match ks.goal with
+    | None -> None
+    | Some goal ->
+        Option.map
+          (fun (b : Metric.sample) -> (key, b.step, b.value))
+          (Metric.best goal ks.stats))
+  (History.stats_of (Option.get (Store.run store (Session.id epochs))))
+```
+
+```output
 - : (string * int * float) list =
 [("train/loss", 300, 0.01); ("val/acc", 300, 0.8)]
 ```
@@ -278,13 +410,29 @@ ended (the annotations section of
 gives the first tags, `Store.add_tags` and `Store.remove_tags` change
 them, and `Store.set_notes` replaces the notes whole:
 
-```ocaml
-# Store.add_tags store epochs [ "baseline"; "cpu" ];;
+```ocaml {.run}
+Store.add_tags store (Session.id epochs) [ "baseline"; "cpu" ]
+```
+
+```output
 - : unit = ()
-# Store.set_notes store epochs (Some "Accuracy still rising at epoch 3.");;
+```
+
+```ocaml {.run}
+Store.set_notes store (Session.id epochs)
+  (Some "Accuracy still rising at epoch 3.")
+```
+
+```output
 - : unit = ()
-# let r = Option.get (Store.run store epochs) in
-  (Run.tags r, Run.notes r);;
+```
+
+```ocaml {.run}
+let r = Option.get (Store.run store (Session.id epochs)) in
+(Run.tags r, Run.notes r)
+```
+
+```output
 - : string list * string option =
 (["baseline"; "cpu"], Some "Accuracy still rising at epoch 3.")
 ```
@@ -295,7 +443,7 @@ them, and `Store.set_notes` replaces the notes whole:
 as an image of samples at the end of an epoch, and `History.files` lists
 them:
 
-```ocaml
+```ocaml {.run}
 let with_files =
   Session.within (Session.start ~store ~experiment:"tracking" ()) @@ fun s ->
   let path = Filename.temp_file "grid" ".ppm" in
@@ -304,13 +452,21 @@ let with_files =
         Printf.fprintf oc "P6\n1 1\n255\n%c%c%c" '\255' '\000' '\000');
     Session.log_file s ~step ~key:"samples/grid" path
   done;
-  Session.id s
+  s
 ```
 
-```ocaml
-# List.map
-    (fun (f : History.file) -> (f.key, f.step, Filename.basename f.path))
-    (History.files (History.read (Option.get (Store.run store with_files))));;
+```output
+val with_files : Munin.Session.t = <abstr>
+```
+
+```ocaml {.run}
+List.map
+  (fun (f : History.file) -> (f.key, f.step, Filename.basename f.path))
+  (History.files
+     (History.read (Option.get (Store.run store (Session.id with_files)))))
+```
+
+```output
 - : (string * int * string) list =
 [("samples/grid", 1, "1.ppm"); ("samples/grid", 2, "2.ppm")]
 ```
@@ -328,18 +484,25 @@ keeps the output of `git diff --binary HEAD`, so the code it ran can be
 recovered. `Provenance.detect` reads it from the process, and the program
 adds its seeds and the environment variables it wants kept:
 
-```ocaml
+```ocaml {.run}
 let seeded =
   let provenance =
     Provenance.detect ~seeds:[ ("init", 42); ("data", 7) ]
       ~capture_env:[ "OMP_NUM_THREADS" ] ()
   in
   Session.within (Session.start ~store ~experiment:"tracking" ~provenance ())
-  @@ Session.id
+  @@ Fun.id
 ```
 
-```ocaml
-# (Run.provenance (Option.get (Store.run store seeded))).seeds;;
+```output
+val seeded : Munin.Session.t = <abstr>
+```
+
+```ocaml {.run}
+(Run.provenance (Option.get (Store.run store (Session.id seeded)))).seeds
+```
+
+```output
 - : (string * int) list = [("init", 42); ("data", 7)]
 ```
 
@@ -347,7 +510,7 @@ A run may belong to another run of the store, its parent, such as the run
 that drives a sweep. `~parent` names it, and a reader finds a parent's
 runs by filtering the listing:
 
-```ocaml
+```ocaml {.run}
 let sweep =
   Session.within (Session.start ~store ~experiment:"sweep" ()) @@ fun sweep ->
   let parent = Session.id sweep in
@@ -360,16 +523,25 @@ let sweep =
       let loss = Session.metric s ~goal:`Minimize "train/loss" in
       Session.log loss ~step:0 (Float.abs (lr -. 0.01)))
     [ 0.1; 0.01; 0.001 ];
-  parent
+  sweep
 ```
 
-```ocaml
-# List.filter_map
-    (fun r ->
-      if Run.parent r <> Some sweep then None
-      else List.assoc_opt "lr" (Run.params r))
-    (Store.runs store);;
-- : Value.t list = [`Float 0.001; `Float 0.01; `Float 0.1]
+```output
+val sweep : Munin.Session.t = <abstr>
+```
+
+```ocaml {.run}
+List.filter_map
+  (fun r ->
+    if Run.parent r <> Some (Session.id sweep) then None
+    else List.assoc_opt "lr" (Run.params r))
+  (Store.runs store)
+```
+
+```output
+- : Munin.Value.t list = [`Float 0.001; `Float 0.01; `Float 0.1]
 ```
 
 The children are listed newest first, so the last one started comes first.
+
+<!-- quill 83c704c3a95b9d51463de203e137a1c0 -->

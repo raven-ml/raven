@@ -9,7 +9,13 @@ Decoders and encoders section of [`lz.mli`](../lib/lz.mli), and in its
 
 The programs on this page share these helpers:
 
-```ocaml
+```ocaml {.run}
+#require "lz"
+#require "lz.bytesrw"
+#require "bytesrw"
+```
+
+```ocaml {.run}
 let of_string s =
   Bigarray.Array1.init Bigarray.int8_unsigned Bigarray.c_layout
     (String.length s) (fun i -> Char.code s.[i])
@@ -27,6 +33,23 @@ let show = function
   | Error e -> Format.asprintf "Error: %a" Lz.pp_error e
 ```
 
+```output
+val of_string :
+  string ->
+  (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t =
+  <fun>
+val dim : ('a, 'b, 'c) Bigarray.Array1.t -> int = <fun>
+val to_string : (int, 'a, 'b) Bigarray.Array1.t -> string = <fun>
+val sub :
+  ('a, 'b, 'c) Bigarray.Array1.t -> int -> ('a, 'b, 'c) Bigarray.Array1.t =
+  <fun>
+val bytes :
+  int ->
+  (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t =
+  <fun>
+val show : (Lz.step, Lz.error) result -> string = <fun>
+```
+
 ## A step
 
 `Lz.Decoder.step d ~last src f` decodes from the start of `src`, applies
@@ -34,24 +57,27 @@ let show = function
 `src` it took. This program gives a gzip decoder one member in three
 pieces:
 
-```ocaml
-# let () =
-    let gz = Lz.Gzip.encode_string "a short note, decoded in steps\n" in
-    let n = String.length gz in
-    let pieces =
-      [ String.sub gz 0 5; String.sub gz 5 20; String.sub gz 25 (n - 25) ]
-    in
-    let d = Lz.Gzip.decoder () in
-    List.iteri
-      (fun i piece ->
-        let last = i = 2 in
-        let r =
-          Lz.Decoder.step d ~last (of_string piece) (fun run ->
-              Printf.printf "step %d, %2d bytes, run %S\n" i
-                (String.length piece) (to_string run))
-        in
-        print_endline ("  " ^ show r))
-      pieces;;
+```ocaml {.run}
+let () =
+  let gz = Lz.Gzip.encode_string "a short note, decoded in steps\n" in
+  let n = String.length gz in
+  let pieces =
+    [ String.sub gz 0 5; String.sub gz 5 20; String.sub gz 25 (n - 25) ]
+  in
+  let d = Lz.Gzip.decoder () in
+  List.iteri
+    (fun i piece ->
+      let last = i = 2 in
+      let r =
+        Lz.Decoder.step d ~last (of_string piece) (fun run ->
+            Printf.printf "step %d, %2d bytes, run %S\n" i
+              (String.length piece) (to_string run))
+      in
+      print_endline ("  " ^ show r))
+    pieces
+```
+
+```output
 step 0,  5 bytes, run ""
   More 5
 step 1, 20 bytes, run "a short note, "
@@ -76,16 +102,19 @@ stream ends at an exact byte, and its decoder returns `Done` there with or
 without `~last`. A program that does not know where its input ends steps
 with `~last:false`, and with `~last:true` on an empty input once it does:
 
-```ocaml
-# let () =
-    let gz = of_string (Lz.Gzip.encode_string "two calls") in
-    let d = Lz.Gzip.decoder () in
-    print_endline (show (Lz.Decoder.step d ~last:false gz ignore));
-    print_endline (show (Lz.Decoder.step d ~last:true (of_string "") ignore));
-    let cut = of_string (String.sub (Lz.Gzip.encode_string "cut") 0 12) in
-    let d = Lz.Gzip.decoder () in
-    print_endline (show (Lz.Decoder.step d ~last:false cut ignore));
-    print_endline (show (Lz.Decoder.step d ~last:true (of_string "") ignore));;
+```ocaml {.run}
+let () =
+  let gz = of_string (Lz.Gzip.encode_string "two calls") in
+  let d = Lz.Gzip.decoder () in
+  print_endline (show (Lz.Decoder.step d ~last:false gz ignore));
+  print_endline (show (Lz.Decoder.step d ~last:true (of_string "") ignore));
+  let cut = of_string (String.sub (Lz.Gzip.encode_string "cut") 0 12) in
+  let d = Lz.Gzip.decoder () in
+  print_endline (show (Lz.Decoder.step d ~last:false cut ignore));
+  print_endline (show (Lz.Decoder.step d ~last:true (of_string "") ignore))
+```
+
+```output
 More 29
 Done 0
 More 12
@@ -109,7 +138,7 @@ program keeps, or write them out, before it returns. The run is also part
 of the decoder's window, which later matches copy from, so `f` must not
 write it:
 
-```ocaml
+```ocaml {.run}
 let decode_string d s =
   let out = Buffer.create 4096 in
   let keep run = Buffer.add_string out (to_string run) in
@@ -120,6 +149,11 @@ let decode_string d s =
     | Error e -> Error e
   in
   go (of_string s)
+```
+
+```output
+val decode_string : Lz.Decoder.t -> string -> (string, Lz.error) result =
+  <fun>
 ```
 
 `decode_string` is correct because `keep` copies each run into `out`
@@ -134,7 +168,7 @@ long the file. `decode_channel` reads 64 KiB at a time with
 `In_channel.input_bigarray`, which returns 0 only at the end of the
 channel:
 
-```ocaml
+```ocaml {.run}
 let decode_channel d ic f =
   let buf = bytes 65536 in
   (* [buf]'s [len] bytes from [start] are read and not yet taken. *)
@@ -148,6 +182,16 @@ let decode_channel d ic f =
         go 0 n (n = 0)
   in
   go 0 0 false
+```
+
+```output
+val decode_channel :
+  Lz.Decoder.t ->
+  In_channel.t ->
+  (Lz.bigbytes -> unit) ->
+  ((int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t,
+   Lz.error)
+  result = <fun>
 ```
 
 `decode_channel` is correct for every format. When a step takes less than
@@ -169,7 +213,7 @@ of its input writes the input kept and the stream's end, and returns
 `encode_channel` reads from one channel and writes the stream to
 another:
 
-```ocaml
+```ocaml {.run}
 let encode_channel e ic oc =
   let buf = bytes 65536 in
   let write run = Out_channel.output_bigarray oc run 0 (dim run) in
@@ -184,32 +228,40 @@ let encode_channel e ic oc =
   go 0 0 false
 ```
 
+```output
+val encode_channel : Lz.Encoder.t -> In_channel.t -> Out_channel.t -> unit =
+  <fun>
+```
+
 This program compresses a file with `encode_channel` and decompresses it
 with `decode_channel`:
 
-```ocaml
-# let () =
-    let text =
-      String.concat "" (List.init 50_000 (Printf.sprintf "row %d\n"))
-    in
-    Out_channel.with_open_bin "rows.txt" (fun oc ->
-        Out_channel.output_string oc text);
-    In_channel.with_open_bin "rows.txt" (fun ic ->
-        Out_channel.with_open_bin "rows.txt.zst" (fun oc ->
-            encode_channel (Lz.Zstd.encoder ()) ic oc));
-    let out = Buffer.create (String.length text) in
-    let keep run = Buffer.add_string out (to_string run) in
-    let r =
-      In_channel.with_open_bin "rows.txt.zst" (fun ic ->
-          decode_channel (Lz.Zstd.decoder ()) ic keep)
-    in
-    (match r with
-     | Ok _ -> ()
-     | Error e -> Format.printf "%a@." Lz.pp_error e);
-    Printf.printf "%d bytes, same: %b\n" (String.length text)
-      (Buffer.contents out = text);
-    Sys.remove "rows.txt";
-    Sys.remove "rows.txt.zst";;
+```ocaml {.run}
+let () =
+  let text =
+    String.concat "" (List.init 50_000 (Printf.sprintf "row %d\n"))
+  in
+  Out_channel.with_open_bin "rows.txt" (fun oc ->
+      Out_channel.output_string oc text);
+  In_channel.with_open_bin "rows.txt" (fun ic ->
+      Out_channel.with_open_bin "rows.txt.zst" (fun oc ->
+          encode_channel (Lz.Zstd.encoder ()) ic oc));
+  let out = Buffer.create (String.length text) in
+  let keep run = Buffer.add_string out (to_string run) in
+  let r =
+    In_channel.with_open_bin "rows.txt.zst" (fun ic ->
+        decode_channel (Lz.Zstd.decoder ()) ic keep)
+  in
+  (match r with
+   | Ok _ -> ()
+   | Error e -> Format.printf "%a@." Lz.pp_error e);
+  Printf.printf "%d bytes, same: %b\n" (String.length text)
+    (Buffer.contents out = text);
+  Sys.remove "rows.txt";
+  Sys.remove "rows.txt.zst"
+```
+
+```output
 488890 bytes, same: true
 ```
 
@@ -229,19 +281,22 @@ or zlib decoder returns `Done k` at its stream's exact end, and the bytes
 from `k` on are the next stream's. This program decodes three zlib streams
 that follow one another in one input:
 
-```ocaml
-# let () =
-    let z = Lz.Zlib.encode_string in
-    let src = of_string (z "one" ^ z "two" ^ z "three") in
-    let d = Lz.Zlib.decoder () in
-    let rec go off =
-      if off < Bigarray.Array1.dim src then
-        match Lz.Decoder.step d ~last:true (sub src off) (fun run ->
-            Printf.printf "at %2d: %S\n" off (to_string run)) with
-        | Ok (Done k) -> go (off + k)
-        | r -> print_endline (show r)
-    in
-    go 0;;
+```ocaml {.run}
+let () =
+  let z = Lz.Zlib.encode_string in
+  let src = of_string (z "one" ^ z "two" ^ z "three") in
+  let d = Lz.Zlib.decoder () in
+  let rec go off =
+    if off < Bigarray.Array1.dim src then
+      match Lz.Decoder.step d ~last:true (sub src off) (fun run ->
+          Printf.printf "at %2d: %S\n" off (to_string run)) with
+      | Ok (Done k) -> go (off + k)
+      | r -> print_endline (show r)
+  in
+  go 0
+```
+
+```output
 at  0: "one"
 at 11: "two"
 at 22: "three"
@@ -258,16 +313,19 @@ that already reads and writes through bytesrw gets compression from one
 more function, and the filter does the staging and copying of the
 programs above:
 
-```ocaml
-# let () =
-    let text = String.concat "" (List.init 1000 (Printf.sprintf "line %d\n")) in
-    let compress = Lz_bytesrw.Zstd.compress_reads () in
-    let zst = Bytesrw.Bytes.Reader.filter_string [ compress ] text in
-    let decompress = Lz_bytesrw.Zstd.decompress_reads () in
-    let r = decompress (Bytesrw.Bytes.Reader.of_string zst) in
-    let back = Bytesrw.Bytes.Reader.to_string r in
-    Printf.printf "%d bytes, %d of zstd, same: %b\n" (String.length text)
-      (String.length zst) (back = text);;
+```ocaml {.run}
+let () =
+  let text = String.concat "" (List.init 1000 (Printf.sprintf "line %d\n")) in
+  let compress = Lz_bytesrw.Zstd.compress_reads () in
+  let zst = Bytesrw.Bytes.Reader.filter_string [ compress ] text in
+  let decompress = Lz_bytesrw.Zstd.decompress_reads () in
+  let r = decompress (Bytesrw.Bytes.Reader.of_string zst) in
+  let back = Bytesrw.Bytes.Reader.to_string r in
+  Printf.printf "%d bytes, %d of zstd, same: %b\n" (String.length text)
+    (String.length zst) (back = text)
+```
+
+```output
 8890 bytes, 735 of zstd, same: true
 ```
 
@@ -275,3 +333,5 @@ A decompressing filter raises `Bytesrw.Bytes.Stream.Error` with
 `Lz_bytesrw.Error e` where a decoder would return `Error e`, at the
 error's position in the compressed stream (the Errors section of
 [`lz_bytesrw.mli`](../lib/bytesrw/lz_bytesrw.mli)).
+
+<!-- quill 4ff159d62978fcb98a4b97cbe3854821 -->

@@ -5,14 +5,12 @@ to text, configuring the pipeline, and training tokenizers from scratch.
 
 ## Installation
 
-<!-- $MDX skip -->
 ```bash
 opam install brot
 ```
 
 Or build from source:
 
-<!-- $MDX skip -->
 ```bash
 git clone https://github.com/raven-ml/raven
 cd raven && dune build brot
@@ -23,7 +21,11 @@ cd raven && dune build brot
 A tokenizer converts text to token IDs and back. Build one from a
 vocabulary and merge rules, then encode and decode:
 
-```ocaml
+```ocaml {.run}
+#require "brot"
+```
+
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -35,7 +37,7 @@ let tokenizer =
     ~merges:
       [ ("h", "e"); ("l", "l"); ("ll", "o"); ("he", "llo");
         ("w", "o"); ("r", "l"); ("rl", "d"); ("wo", "rld") ]
-    ()
+    ~decoder:Decoder.fuse ()
 
 (* Encode text to an Encoding *)
 let encoding = encode tokenizer "hello world"
@@ -46,9 +48,17 @@ let tokens = Encoding.tokens encoding (* [| "hello"; " "; "world" |] *)
 let text = decode tokenizer ids (* "hello world" *)
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val encoding : Brot.Encoding.t = <abstr>
+val ids : int array = [|11; 4; 15|]
+val tokens : string array = [|"hello"; " "; "world"|]
+val text : string = "hello world"
+```
+
 `encode` returns an `Encoding.t`. For just the IDs, use `encode_ids`:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -63,6 +73,11 @@ let tokenizer =
     ()
 
 let ids = encode_ids tokenizer "hello world" (* [| 11; 4; 15 |] *)
+```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val ids : int array = [|11; 4; 15|]
 ```
 
 ## Encoding output
@@ -83,7 +98,7 @@ parallel array of the same length:
 `tokens`, `offsets` and `word_ids` are worked out the first time you read them,
 so encoding a corpus for its IDs alone costs none of them.
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -98,13 +113,28 @@ let tokenizer =
     ~unk_token:"[UNK]" ()
 
 let enc = encode tokenizer "the cat playing"
-(* tokens: [| "[CLS]"; "the"; "cat"; "play"; "##ing"; "[SEP]" |] *)
+let tokens = Encoding.tokens enc
 let ids = Encoding.ids enc
 let type_ids = Encoding.type_ids enc
 let attention_mask = Encoding.attention_mask enc
 let special_tokens_mask = Encoding.special_tokens_mask enc
 let offsets = Encoding.offsets enc
 let word_ids = Encoding.word_ids enc
+```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array =
+  [|"[CLS]"; "the"; "cat"; "play"; "##ing"; "[SEP]"|]
+val ids : int array = [|1; 3; 4; 5; 6; 2|]
+val type_ids : int array = [|0; 0; 0; 0; 0; 0|]
+val attention_mask : int array = [|1; 1; 1; 1; 1; 1|]
+val special_tokens_mask : int array = [|1; 0; 0; 0; 0; 1|]
+val offsets : (int * int) array =
+  [|(0, 0); (0, 3); (4, 7); (8, 12); (12, 15); (0, 0)|]
+val word_ids : int option array =
+  [|None; Some 0; Some 1; Some 2; Some 2; None|]
 ```
 
 See [Batch Processing](04-batch-processing.md) for a deeper look at encoding
@@ -122,7 +152,7 @@ Tokenization proceeds through up to 5 configurable stages:
 
 Each stage is optional. Here is a complete BERT-style pipeline:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -148,6 +178,13 @@ let text = decode tokenizer ~skip_special_tokens:true (Encoding.ids enc)
 (* "the cat sat" *)
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array = [|"[CLS]"; "the"; "cat"; "sat"; "[SEP]"|]
+val text : string = "the cat sat"
+```
+
 See [The Tokenization Pipeline](02-pipeline.md) for a detailed guide to each
 stage.
 
@@ -156,7 +193,7 @@ stage.
 Train a tokenizer from a text corpus. Brot supports training BPE,
 WordPiece and word-level tokenizers:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -172,6 +209,12 @@ let size = vocab_size tokenizer
 let enc = encode tokenizer "The quick fox"
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val size : int = 80
+val enc : Brot.Encoding.t = <abstr>
+```
+
 See [Choosing an Algorithm](05-algorithms.md) for guidance on which algorithm
 to use and how to configure training.
 
@@ -179,7 +222,6 @@ to use and how to configure training.
 
 Load a HuggingFace `tokenizer.json` file:
 
-<!-- $MDX skip -->
 ```ocaml
 open Brot
 
@@ -189,7 +231,6 @@ let encoding = encode tokenizer "Hello world!"
 
 Load from separate vocabulary and merges files:
 
-<!-- $MDX skip -->
 ```ocaml
 open Brot
 
@@ -207,7 +248,7 @@ configurations for BERT, GPT-2, and SentencePiece-style models.
 
 Encode multiple texts at once with padding to uniform length:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -229,6 +270,12 @@ let encodings =
 let lengths = List.map Encoding.length encodings
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val encodings : Brot.Encoding.t list = [<abstr>; <abstr>]
+val lengths : int list = [4; 4]
+```
+
 See [Batch Processing](04-batch-processing.md) for padding strategies,
 truncation, sentence pairs, and offset alignment.
 
@@ -238,3 +285,5 @@ truncation, sentence pairs, and offset alignment.
 - [Pretrained Tokenizers](03-pretrained.md) — loading, saving, and building known model pipelines
 - [Batch Processing](04-batch-processing.md) — padding, truncation, encoding metadata
 - [Choosing an Algorithm](05-algorithms.md) — BPE vs WordPiece vs Unigram and when to use each
+
+<!-- quill 22f1dffc33d1e05ee595f8f339ff7b74 -->

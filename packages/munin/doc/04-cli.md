@@ -26,7 +26,6 @@ name and tags, with `-` for an absent field. `--experiment E`,
 `--status S`, `--tag T` (repeated for every tag) and `--parent ID` keep
 the runs that match.
 
-<!-- $MDX skip -->
 ```sh
 $ munin runs --experiment optimisation
 20261101T222627Z-38b38cbb	finished	2026-11-01T22:26:27.558396Z	optimisation	conservative	-
@@ -39,7 +38,6 @@ The status is one of `running`, `silent`, `crashed`, `finished`, `failed`
 and `killed` (`Run.status` in [`run.mli`](../lib/run.mli)). The runs that
 died overnight are
 
-<!-- $MDX skip -->
 ```sh
 munin runs --status crashed
 ```
@@ -52,7 +50,6 @@ summary as
 `non_finite`. A field the run lacks prints no line, so `grep ^ended`
 tells whether the run ended:
 
-<!-- $MDX skip -->
 ```sh
 $ munin show 20261101T222626Z-007549cd
 id	20261101T222626Z-007549cd
@@ -82,7 +79,6 @@ statistics an ended run keeps beside its log, so it costs the same for a
 long run as for a short one (`History.stats_of` in
 [`history.mli`](../lib/history.mli)).
 
-<!-- $MDX skip -->
 ```sh
 $ munin metrics 20261101T222626Z-007549cd
 convergence_rate	metric	20	0.7265482042610354	-	0
@@ -93,7 +89,6 @@ residual	metric	20	0.002252805587295138	0.002252805587295138	0
 `munin metrics RUN KEY` prints the key's series, orphans left out: step,
 time and value, in log order.
 
-<!-- $MDX skip -->
 ```sh
 $ munin metrics 20261101T222626Z-007549cd residual | head -3
 25	2026-11-01T22:26:26.168807Z	0.7583887377325693
@@ -103,7 +98,6 @@ $ munin metrics 20261101T222626Z-007549cd residual | head -3
 
 The step of the least residual is
 
-<!-- $MDX skip -->
 ```sh
 munin metrics 20261101T222626Z-007549cd residual | sort -t "$(printf '\t')" -k3,3g | head -1 | cut -f1
 ```
@@ -114,7 +108,6 @@ each param the runs do not all give the same value, then a
 without a goal. A star marks the best of a row whose runs share a goal.
 A NaN or an infinity never takes the star.
 
-<!-- $MDX skip -->
 ```sh
 $ munin compare $(munin runs --parent 20261101T222627Z-02c598e9 | cut -f1)
 param.max_iter	200	100	50
@@ -128,7 +121,6 @@ metric.error	9.098581862777884	3.973154951711871	0.10272175958485176*
 name, version, digest, size in bytes, producing run, step, and the aliases
 that name it.
 
-<!-- $MDX skip -->
 ```sh
 $ munin artifacts
 analysis	1	blake2b-256:935ed569d42370a66d7ab37e632f62954422c1e3629b620e04c7f9da8554152e	25	20261101T222626Z-1b9947e6	-	reviewed
@@ -147,7 +139,6 @@ TAG...` removes them. `munin note RUN TEXT` replaces the run's notes,
 `munin note RUN` prints them, and `munin note --clear RUN` removes them.
 Each works while the run is written and after it ended.
 
-<!-- $MDX skip -->
 ```sh
 $ munin tag 20261101T222625Z-038c51d3 baseline
 $ munin note 20261101T222625Z-038c51d3 "Loss flat after step 60."
@@ -184,7 +175,6 @@ exits with status 1 if it found one (`Store.check` in
 `munin root` prints the store's directory, for the programs that read the
 files themselves ([Reading a store without munin](05-files.md)):
 
-<!-- $MDX skip -->
 ```sh
 ls "$(munin root)/runs"
 ```

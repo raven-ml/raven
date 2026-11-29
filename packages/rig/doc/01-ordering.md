@@ -37,7 +37,11 @@ show the same stamps a GPU's work would leave.
 Two software devices stand for two GPUs here. The helpers make a copy part and
 submit it:
 
-```ocaml
+```ocaml {.run}
+#require "rig"
+```
+
+```ocaml {.run}
 open Rig
 
 let copy src dst = Submission.(copy ~src:(Buffer src) ~dst:(Buffer dst))
@@ -46,17 +50,25 @@ let submit_parts d parts =
   submit (Submission.make d parts) ~buffers:[||] ~args:[||]
 ```
 
-```ocaml
-# let () =
-    let a = Result.get_ok (software "A") in
-    let b = Result.get_ok (software "B") in
-    let src = Buffer.of_string "hello, world" in
-    let x = Buffer.create a 12 and y = Buffer.create b 12 in
-    ignore (submit_parts a [| copy (Option.get (Buffer.borrow a src)) x |]);
-    ignore (submit_parts b [| copy (Option.get (Buffer.borrow b x)) y |]);
-    let out = Bytes.create 12 in
-    Buffer.blit_to_bytes y 0 out 0 12;
-    print_endline (Bytes.to_string out);;
+```output
+val copy : Rig.Buffer.t -> Rig.Buffer.t -> Rig.Submission.part = <fun>
+val submit_parts : Rig.t -> Rig.Submission.part array -> Rig.Point.t = <fun>
+```
+
+```ocaml {.run}
+let () =
+  let a = Result.get_ok (software "A") in
+  let b = Result.get_ok (software "B") in
+  let src = Buffer.of_string "hello, world" in
+  let x = Buffer.create a 12 and y = Buffer.create b 12 in
+  ignore (submit_parts a [| copy (Option.get (Buffer.borrow a src)) x |]);
+  ignore (submit_parts b [| copy (Option.get (Buffer.borrow b x)) y |]);
+  let out = Bytes.create 12 in
+  Buffer.blit_to_bytes y 0 out 0 12;
+  print_endline (Bytes.to_string out)
+```
+
+```output
 hello, world
 ```
 
@@ -73,12 +85,16 @@ no point. Software devices borrow any host memory, so `Buffer.borrow` returns
 An array that `Buffer.export` made follows only the work done when it was
 made:
 
-```ocaml
+```ocaml {.run}
 let read_too_soon d src =
   let x = Buffer.create host 4 in
   let a = Buffer.export x Bigarray.int32 in
   ignore (submit_parts d [| copy src (Option.get (Buffer.borrow d x)) |]);
   a.{0}
+```
+
+```output
+val read_too_soon : Rig.t -> Rig.Buffer.t -> int32 = <fun>
 ```
 
 On a software device this returns the copied integer, because the copy ran
@@ -89,8 +105,14 @@ a.{0})` in its place is correct: it follows `x`'s last write.
 Each `Buffer.of_bigarray` call makes an allocation with stamps of its own,
 even over bytes another call wraps:
 
-```ocaml
+```ocaml {.run}
 let twice ba = (Buffer.of_bigarray ba, Buffer.of_bigarray ba)
+```
+
+```output
+val twice :
+  ('a, 'b, Bigarray.c_layout) Bigarray.Array1.t ->
+  Rig.Buffer.t * Rig.Buffer.t = <fun>
 ```
 
 Work through one of the two buffers follows no work through the other, beyond
@@ -99,8 +121,12 @@ borrows.
 
 Polling memory that work writes through an exported array is incorrect:
 
-```ocaml
+```ocaml {.run}
 let rec spin flag = if flag.{0} = 0l then spin flag
+```
+
+```output
+val spin : (int32, 'a, 'b) Bigarray.Array1.t -> unit = <fun>
 ```
 
 As before, the read follows nothing, so seeing the flag set does not mean the
@@ -120,3 +146,5 @@ allocation, where either work writes it, are not ordered against each other
 either. The program orders them, such as by starting the second submit after
 the first has returned. The Order section states this, and the Domains
 section lists the few waits that hold a lock of rig's.
+
+<!-- quill 8290a696e858b291a9f77e5976cfcedf -->

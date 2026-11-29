@@ -1,11 +1,16 @@
 ; The pages are notebooks. quill dune writes a runner for each declaration
 ; of the pages and a rule that checks each page in its runner. A build
 ; without a quill that provides the recipe, such as another package's or
-; one with an older quill installed, has nothing to check here.
+; one with an older quill installed, has nothing to check here. The pages
+; test examples, so the sanitize and tsan profiles leave them out.
 
 (rule
  (enabled_if
-  (and %{bin-available:quill} %{lib-available:quill.runner.boot}))
+  (and
+   %{bin-available:quill}
+   %{lib-available:quill.runner.boot}
+   (<> %{profile} sanitize)
+   (<> %{profile} tsan)))
  (deps
   (:pages
    (glob_files *.md))
@@ -18,7 +23,11 @@
 (rule
  (enabled_if
   (not
-   (and %{bin-available:quill} %{lib-available:quill.runner.boot})))
+   (and
+    %{bin-available:quill}
+    %{lib-available:quill.runner.boot}
+    (<> %{profile} sanitize)
+    (<> %{profile} tsan))))
  (action
   (write-file quill.inc "")))
 

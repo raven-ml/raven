@@ -9,7 +9,6 @@ diagnostics come back as values of your structure, so
 
 ## Quick start
 
-<!-- $MDX skip -->
 ```ocaml
 module D = Norn.Dist
 module M = Norn_model

@@ -65,14 +65,12 @@ the pinned images into rig's directory
 runs as. A program that takes the GPU through VFIO runs as its user, who
 fetches the images once:
 
-<!-- $MDX skip -->
 ```sh
 $ rig firmware amd
 ```
 
 The opener then needs no directory:
 
-<!-- $MDX skip -->
 ```ocaml
 let gpu = Rig.open_ (Rig_amd_pci.gpu 0)
 ```

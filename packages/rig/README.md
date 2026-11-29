@@ -16,15 +16,23 @@ This program copies five bytes to a *software device*, a device whose memory
 is the host's and whose work runs before the call that submits it returns,
 and back again. It runs on any machine:
 
-```ocaml
-# open Rig;;
-# let () =
-    let d = Result.get_ok (software "M") in
-    let on_d = Buffer.create d 5 in
-    Buffer.blit_from_string "hello" 0 on_d 0 5;
-    let b = Bytes.create 5 in
-    Buffer.blit_to_bytes on_d 0 b 0 5;
-    print_endline (Bytes.to_string b);;
+```ocaml {.run}
+#require "rig"
+```
+
+```ocaml {.run}
+open Rig
+
+let () =
+  let d = Result.get_ok (software "M") in
+  let on_d = Buffer.create d 5 in
+  Buffer.blit_from_string "hello" 0 on_d 0 5;
+  let b = Bytes.create 5 in
+  Buffer.blit_to_bytes on_d 0 b 0 5;
+  print_endline (Bytes.to_string b)
+```
+
+```output
 hello
 ```
 
@@ -35,7 +43,6 @@ it, and whatever writes memory follows every use (the Order section of
 
 On a GPU, only the line that opens the device changes. On a Mac:
 
-<!-- $MDX skip -->
 ```ocaml
 let d = Result.get_ok (Rig.open_ (Rig_metal.gpu 0))
 ```
@@ -135,3 +142,5 @@ keeps its MIT licence in [`LICENSE-tinygrad`](LICENSE-tinygrad), the
 excerpts of LLVM keep theirs in [`LICENSE-llvm`](LICENSE-llvm), and the
 copy kernels in `lib/amd/kernel` and `lib/nv/kernel` keep theirs beside
 them.
+
+<!-- quill 4fc9d5e2e3265bf58fbce059eda648c3 -->

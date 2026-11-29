@@ -19,7 +19,13 @@ field serves a specific purpose in model input preparation:
 | `special_tokens_mask` | `int array`         | 1 for special tokens, 0 for content             |
 | `word_ids`            | `int option array`  | Source word index, or `None` for special tokens |
 
-```ocaml
+```ocaml {.run}
+#require "brot"
+#require "threads.posix"
+#require "unix"
+```
+
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -34,7 +40,7 @@ let tokenizer =
     ~unk_token:"[UNK]" ()
 
 let enc = encode tokenizer "the cat playing"
-(* tokens: [| "[CLS]"; "the"; "cat"; "play"; "##ing"; "[SEP]" |] *)
+let tokens = Encoding.tokens enc
 let ids = Encoding.ids enc
 let type_ids = Encoding.type_ids enc
 let attention_mask = Encoding.attention_mask enc
@@ -45,13 +51,28 @@ let word_ids = Encoding.word_ids enc
    "play" and "##ing" share word index 2 *)
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array =
+  [|"[CLS]"; "the"; "cat"; "play"; "##ing"; "[SEP]"|]
+val ids : int array = [|1; 3; 4; 5; 6; 2|]
+val type_ids : int array = [|0; 0; 0; 0; 0; 0|]
+val attention_mask : int array = [|1; 1; 1; 1; 1; 1|]
+val special_tokens_mask : int array = [|1; 0; 0; 0; 0; 1|]
+val offsets : (int * int) array =
+  [|(0, 0); (0, 3); (4, 7); (8, 12); (12, 15); (0, 0)|]
+val word_ids : int option array =
+  [|None; Some 0; Some 1; Some 2; Some 2; None|]
+```
+
 ## Sentence pairs
 
 Many NLP tasks (question answering, natural language inference, sentence
 similarity) operate on pairs of sentences. Use `encode ~pair` to encode
 both sequences together:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -67,9 +88,17 @@ let tokenizer =
     ~unk_token:"[UNK]" ()
 
 let enc = encode tokenizer ~pair:"how are you" "the cat sat"
-(* tokens: [| "[CLS]"; "the"; "cat"; "sat"; "[SEP]"; "how"; "are"; "you"; "[SEP]" |] *)
+let tokens = Encoding.tokens enc
 let type_ids = Encoding.type_ids enc
 (* [| 0; 0; 0; 0; 0; 1; 1; 1; 1 |] *)
+```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array =
+  [|"[CLS]"; "the"; "cat"; "sat"; "[SEP]"; "how"; "are"; "you"; "[SEP]"|]
+val type_ids : int array = [|0; 0; 0; 0; 0; 1; 1; 1; 1|]
 ```
 
 Type IDs distinguish the two sentences: 0 for the first sequence
@@ -81,7 +110,7 @@ final `[SEP]`).
 Encode multiple texts at once with `encode_batch`, or multiple sentence
 pairs with `encode_batch_pairs`:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -108,6 +137,13 @@ let pairs =
     [ ("the cat sat", "how are you"); ("good", "the cat") ]
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val encodings : Brot.Encoding.t list = [<abstr>; <abstr>; <abstr>]
+val lengths : int list = [4; 5; 3]
+val pairs : Brot.Encoding.t list = [<abstr>; <abstr>]
+```
+
 Both encode the batch on the calling domain. Where a program's work
 runs is the program's decision, so a batch reaches other domains only
 through an executor it is given: `exec n task` calls `task i` for each
@@ -126,7 +162,7 @@ it starts its domains, which keep that mask. That takes the
 `threads.posix` and `unix` libraries; on Windows, which has no signal
 masks, `signals` is `[]`.
 
-```ocaml
+```ocaml {.run}
 let spawn ~signals d n task =
   let next = Atomic.make 0 in
   let rec pull () =
@@ -150,6 +186,11 @@ let encodings =
     [ "the cat"; "the cat sat"; "good" ]
 ```
 
+```output
+val spawn : signals:int list -> int -> int -> (int -> 'a) -> unit = <fun>
+val encodings : Brot.Encoding.t list = [<abstr>; <abstr>; <abstr>]
+```
+
 A tokenizer keeps the pretoken caches and buffers its encodings use, up
 to `Domain.recommended_domain_count ()` sets, so a batch starts warm on
 any domain; an encoding that finds them all in use runs without one.
@@ -163,7 +204,7 @@ tokenizing a training corpus — `encode_batch_ids` writes the whole batch
 into a single `int32` buffer and reports how long each row is. It builds
 no encodings and allocates nothing per token.
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -183,11 +224,18 @@ let first_row_first_id = Int32.to_int (Bigarray.Array1.get ids 0) (* 2 *)
 let second_row_first_id = Int32.to_int (Bigarray.Array1.get ids 3) (* 2 *)
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val ids : Brot.ids = <abstr>
+val lengths : int array = [|3; 3|]
+val first_row_first_id : int = 2
+val second_row_first_id : int = 2
+```
+
 Row `i` starts at the sum of the lengths before it. Under a padding that
 makes the rows equal the buffer is rectangular, so it reaches `Nx`
 in one copy:
 
-<!-- $MDX skip -->
 ```ocaml
 let x =
   Nx.reshape
@@ -218,7 +266,7 @@ shorter sequences with padding tokens. Three strategies are available:
 
 Padding tokens have `attention_mask = 0` and `special_tokens_mask = 1`.
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -243,12 +291,23 @@ let batch2 =
 (* Pad to multiple of 4 — lengths rounded up to nearest multiple *)
 let batch3 =
   encode_batch tokenizer ~padding:(padding (`To_multiple 4)) texts
+
+let lengths = List.map (List.map Encoding.length) [ batch1; batch2; batch3 ]
+```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val texts : string list = ["the cat"; "the cat sat on a mat"; "cat"]
+val batch1 : Brot.Encoding.t list = [<abstr>; <abstr>; <abstr>]
+val batch2 : Brot.Encoding.t list = [<abstr>; <abstr>; <abstr>]
+val batch3 : Brot.Encoding.t list = [<abstr>; <abstr>; <abstr>]
+val lengths : int list list = [[6; 6; 6]; [8; 8; 8]; [4; 8; 4]]
 ```
 
 By default, padding is applied to the right. Use `` ~direction:`Left ``
 for left-padding, which is common for autoregressive generation:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -263,8 +322,16 @@ let encodings =
   encode_batch tokenizer
     ~padding:(padding ~direction:`Left (`Fixed 5))
     [ "the cat"; "the cat sat" ]
-(* tokens: [| "[PAD]"; "[PAD]"; "[PAD]"; "the"; "cat" |]
-           [| "[PAD]"; "[PAD]"; "the"; "cat"; "sat" |] *)
+
+let tokens = List.map Encoding.tokens encodings
+```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val encodings : Brot.Encoding.t list = [<abstr>; <abstr>]
+val tokens : string array list =
+  [[|"[PAD]"; "[PAD]"; "[PAD]"; "the"; "cat"|];
+   [|"[PAD]"; "[PAD]"; "the"; "cat"; "sat"|]]
 ```
 
 ## Truncation
@@ -272,7 +339,7 @@ let encodings =
 Truncation limits sequences to a maximum length. Excess tokens are
 trimmed from the specified direction:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -298,11 +365,20 @@ let tokens_left = Encoding.tokens enc_left
 (* [| "brown"; "fox"; "jumps"; "over" |] *)
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val text : string = "the quick brown fox jumps over"
+val enc_right : Brot.Encoding.t = <abstr>
+val tokens_right : string array = [|"the"; "quick"; "brown"; "fox"|]
+val enc_left : Brot.Encoding.t = <abstr>
+val tokens_left : string array = [|"brown"; "fox"; "jumps"; "over"|]
+```
+
 When using a post-processor that adds special tokens, account for the
 tokens it adds. Use `Post_processor.added_tokens` to calculate the
 budget:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let post = Post_processor.bert ~cls:("[CLS]", 1) ~sep:("[SEP]", 2)
@@ -310,12 +386,18 @@ let added_single = Post_processor.added_tokens post ~is_pair:false (* 2 *)
 let added_pair = Post_processor.added_tokens post ~is_pair:true    (* 3 *)
 ```
 
+```output
+val post : Brot.Post_processor.t = <abstr>
+val added_single : int = 2
+val added_pair : int = 3
+```
+
 ## Padding and truncation together
 
 The common pattern for model input: truncate long sequences and pad short
 ones to a uniform length:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -339,13 +421,19 @@ let encodings =
 let masks = List.map Encoding.attention_mask encodings
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val encodings : Brot.Encoding.t list = [<abstr>; <abstr>; <abstr>]
+val masks : int array list = [[|1; 1; 1; 1|]; [|1; 1; 1; 0|]; [|1; 0; 0; 0|]]
+```
+
 ## Offsets and alignment
 
 `Encoding.offsets` maps each token back to its `(start, end)` byte span
 in the original text. This is useful for tasks like named entity
 recognition where you need to extract the source text for each token:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -370,10 +458,20 @@ let start, end_ = offsets.(0)
 let source = String.sub text start (end_ - start) (* "hello" *)
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val text : string = "hello playing world"
+val enc : Brot.Encoding.t = <abstr>
+val offsets : (int * int) array = [|(0, 5); (6, 10); (10, 13); (14, 19)|]
+val start : int = 0
+val end_ : int = 5
+val source : string = "hello"
+```
+
 `Encoding.word_ids` groups subword tokens back to their source word.
 Tokens that belong to the same word share the same word index:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -391,3 +489,11 @@ let word_ids = Encoding.word_ids enc
    "play" and "##ing" share word index 2,
    indicating they come from the same source word *)
 ```
+
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val word_ids : int option array = [|Some 0; Some 1; Some 2; Some 2|]
+```
+
+<!-- quill 531818f17720b7c6329bae298e468d15 -->

@@ -32,32 +32,54 @@ one of them.
 This function adds one, modulo 256, to every byte of its argument, which it
 takes when it can:
 
-```ocaml
-# open Rig;;
-# let incr b =
-    let n = Buffer.length b in
-    let taken = Option.map List.hd (Buffer.take ~why:"donated to incr" [ b ]) in
-    let src = Option.value taken ~default:b in
-    let bytes = Bytes.create n in
-    Buffer.blit_to_bytes src 0 bytes 0 n;
-    let up ch = Char.chr ((Char.code ch + 1) land 255) in
-    let s = String.map up (Bytes.to_string bytes) in
-    let out = match taken with Some b -> b | None -> Buffer.create host n in
-    Buffer.blit_from_string s 0 out 0 n;
-    out;;
+```ocaml {.run}
+#require "rig"
+```
+
+```ocaml {.run}
+open Rig
+
+let incr b =
+  let n = Buffer.length b in
+  let taken = Option.map List.hd (Buffer.take ~why:"donated to incr" [ b ]) in
+  let src = Option.value taken ~default:b in
+  let bytes = Bytes.create n in
+  Buffer.blit_to_bytes src 0 bytes 0 n;
+  let up ch = Char.chr ((Char.code ch + 1) land 255) in
+  let s = String.map up (Bytes.to_string bytes) in
+  let out = match taken with Some b -> b | None -> Buffer.create host n in
+  Buffer.blit_from_string s 0 out 0 n;
+  out
+```
+
+```output
 val incr : Rig.Buffer.t -> Rig.Buffer.t = <fun>
-# let x = Buffer.of_string "abc" in
-  ignore (incr x);
-  Buffer.dead x;;
+```
+
+```ocaml {.run}
+let x = Buffer.of_string "abc" in
+ignore (incr x);
+Buffer.dead x
+```
+
+```output
 - : string option = Some "donated to incr"
-# let x = Buffer.of_string "abc" in
-  let k = Buffer.keep [ x ] in
-  ignore (incr x);
-  Buffer.release k;
-  Buffer.dead x;;
+```
+
+```ocaml {.run}
+let x = Buffer.of_string "abc" in
+let k = Buffer.keep [ x ] in
+ignore (incr x);
+Buffer.release k;
+Buffer.dead x
+```
+
+```output
 - : string option = None
 ```
 
 The first call writes over `x`'s memory, and `x` is dead from then on. In the
 second, the caller's keep refuses the take, so `incr` writes a new buffer and
 `x` stays live.
+
+<!-- quill 9943f42a5bc944c61f71805f8b7307d4 -->

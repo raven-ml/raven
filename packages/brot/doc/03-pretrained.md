@@ -10,7 +10,6 @@ HuggingFace models ship a `tokenizer.json` that contains the algorithm,
 vocabulary, merge rules, and full pipeline configuration. Load it with
 `from_file`:
 
-<!-- $MDX skip -->
 ```ocaml
 open Brot
 
@@ -22,7 +21,6 @@ let ids = Encoding.ids encoding
 `from_file` returns `(t, string) result`. Handle errors explicitly when
 the file may be missing or malformed:
 
-<!-- $MDX skip -->
 ```ocaml
 let tokenizer =
   match Brot.from_file "tokenizer.json" with
@@ -35,7 +33,6 @@ let tokenizer =
 Older models ship separate `vocab.json` and `merges.txt` files instead
 of a single `tokenizer.json`. Use `from_model_file`:
 
-<!-- $MDX skip -->
 ```ocaml
 open Brot
 
@@ -71,7 +68,6 @@ Whisper numbers its special tokens after its ranks, so they are added with
 `add_tokens`. It encodes transcripts with no special token matched, and
 drops the timestamp tokens, the ids from `<|0.00|>` on, before it decodes:
 
-<!-- $MDX skip -->
 ```ocaml
 let ranks =
   In_channel.with_open_bin "multilingual.tiktoken" In_channel.input_all
@@ -105,7 +101,6 @@ let decode t ids =
 cl100k_base and o200k_base give their specials' ids, which leave gaps, so
 they are passed as `~specials`:
 
-<!-- $MDX skip -->
 ```ocaml
 let o200k ~pattern ranks =
   Brot.of_tiktoken ~pattern ranks
@@ -125,7 +120,11 @@ BERT uses WordPiece with `##` continuation prefix, BERT normalization
 (lowercase, clean text, CJK padding), BERT pre-tokenization (whitespace +
 punctuation), and `[CLS]`/`[SEP]` post-processing:
 
-```ocaml
+```ocaml {.run}
+#require "brot"
+```
+
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -149,12 +148,20 @@ let decoded = decode tokenizer ~skip_special_tokens:true (Encoding.ids enc)
 (* "the cat is playing" *)
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array =
+  [|"[CLS]"; "the"; "cat"; "is"; "play"; "##ing"; "[SEP]"|]
+val decoded : string = "the cat is playing"
+```
+
 ### GPT-2
 
 GPT-2 uses BPE with byte-level pre-tokenization (no information loss,
 handles any Unicode input) and byte-level decoding:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -177,6 +184,13 @@ let tokens = Encoding.tokens enc (* [| "Hello"; "Ġworld" |] *)
 let decoded = decode tokenizer (Encoding.ids enc) (* "Hello world" *)
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+val tokens : string array = [|"Hello"; "Ġworld"|]
+val decoded : string = "Hello world"
+```
+
 ### SentencePiece-style (LLaMA, T5, ALBERT)
 
 SentencePiece models write spaces as a visible marker, `▁` (U+2581). The
@@ -184,7 +198,7 @@ normalizer prepends one to the text and turns every space into one; decoding
 turns them back into spaces and drops the one that was prepended. This is the
 pipeline LLaMA's `tokenizer.json` carries, minus the byte fallback:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -207,11 +221,15 @@ let tokenizer =
 let enc = encode tokenizer "the cat is playing"
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val enc : Brot.Encoding.t = <abstr>
+```
+
 ## Saving tokenizers
 
 Save a tokenizer in HuggingFace format for later use or sharing:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Save as tokenizer.json (full pipeline) *)
 Brot.save_pretrained tokenizer ~path:"./my_tokenizer"
@@ -225,7 +243,7 @@ let files = Brot.save_model_files tokenizer ~folder:"./model"
 Train a tokenizer from a text corpus. Configure the full pipeline
 alongside the training parameters:
 
-```ocaml
+```ocaml {.run}
 open Brot
 
 let tokenizer =
@@ -246,6 +264,14 @@ let size = vocab_size tokenizer
 let enc = encode tokenizer "The quick fox"
 ```
 
+```output
+val tokenizer : Brot.t = <abstr>
+val size : int = 120
+val enc : Brot.Encoding.t = <abstr>
+```
+
 See [Choosing an Algorithm](05-algorithms.md) for guidance on which algorithm
 to train and how to tune parameters like `vocab_size`, `min_frequency`,
 and algorithm-specific options.
+
+<!-- quill d2740c406319719375f4689210da571b -->
