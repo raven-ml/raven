@@ -24,8 +24,15 @@ module Sub = Rig.Submission
 
 let name = "nx.metal"
 
-(* The GPU family the metallib's kernels are checked on. *)
-let gpu_family = "Apple7"
+(* The first Apple GPU family the metallib's kernels compute on. *)
+let first_family = 7
+
+(* Whether [arch] names an Apple GPU family from [first_family] on, as
+   ["Apple8"] does. *)
+let computing_family arch =
+  match Scanf.sscanf_opt arch "Apple%u%!" Fun.id with
+  | Some f -> f >= first_family
+  | None -> false
 
 (* Devices *)
 
@@ -65,9 +72,9 @@ and entry = { answer : (Plan.t option, A.answer) result; bytes : int }
 (* The caches of map plans a device keeps, chosen by the facts' hash. *)
 let buckets = 256
 
-(* A device of the Apple7 family, which loads the metallib. *)
+(* A device of a family nx.metal computes on, which loads the metallib. *)
 let load d =
-  if not (String.equal (Rig.arch d) gpu_family) then None
+  if not (computing_family (Rig.arch d)) then None
   else
     match Rig.Image.load d Metallib.metallib with
     | Error _ -> None

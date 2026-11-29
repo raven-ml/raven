@@ -3934,6 +3934,11 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `Nx_metal.computes_on` is true on every Apple GPU family from Apple7 on,
+  so an M2 or a later Mac computes with nx.metal's kernels, where only the
+  M1's did. They are checked on M1 and M2 GPUs; on a later family the GPU may
+  keep `float32` and `bfloat16` subnormals and order the sums of a
+  contraction, a matrix routine or attention differently.
 - A kernel call or `Nx_array.door` over more than `Nx_array.max_operands`
   arrays allocates its tables with the domain lock released, and
   `Nx_array.door` frees its own released when it raises `Rig.Lost`. Other

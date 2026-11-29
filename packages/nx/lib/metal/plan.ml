@@ -93,20 +93,24 @@ type t = {
 
 (* Time budget
 
-   The M1 of 7 GPU cores is the Apple7 family's slowest. Its rates: 0.85 of its
-   LPDDR4X's 68.25 GB/s, since the M1 Max reaches 0.93 of its own 400 GB/s in a
-   copy, and 1.8 counted in whole lines from a source strided by a line; 0.91 of
-   a float32 operation a lane and a cycle, 128 lanes a core, at a nominal 1.278
-   GHz, the best case: 128 independent fmas a step, written out, reach 0.91 of
-   one a lane and a cycle in a full grid of the M1 Max, and the M1 is taken to
-   reach the same fraction; a dependent chain's 35.5 ns a link and a dependent
-   device read's 472 ns, measured on the M1 Max at 1.296 GHz in a lone thread,
-   rounded to 25e6 links a second and 16 links a read.
+   The M1 of 7 GPU cores is taken to be the slowest GPU nx.metal computes on. By
+   Apple's specifications, every Mac GPU of a later family has at least 8 cores
+   and 100 GB/s. Its clock, the rates below measured on the M1 Max, its dispatch
+   cost and the groups a core holds are taken to be at least the M1's, and its
+   watchdog at least Apple7's. The M1's rates: 0.85 of its LPDDR4X's 68.25 GB/s,
+   since the M1 Max reaches 0.93 of its own 400 GB/s in a copy, and 1.8 counted
+   in whole lines from a source strided by a line; 0.91 of a float32 operation a
+   lane and a cycle, 128 lanes a core, at a nominal 1.278 GHz, the best case:
+   128 independent fmas a step, written out, reach 0.91 of one a lane and a
+   cycle in a full grid of the M1 Max, and the M1 is taken to reach the same
+   fraction; a dependent chain's 35.5 ns a link and a dependent device read's
+   472 ns, measured on the M1 Max at 1.296 GHz in a lone thread, rounded to 25e6
+   links a second and 16 links a read.
 
    The rates hold at the GPU's sustained clock. A launch issued after idle
    starts lower, at down to about 0.3 of it, so its work can take up to about 3
    times its estimate. The budget leaves that margin: 50 ms is a tenth of the
-   0.5 s after which this family's watchdog has ended a command buffer. A larger
+   0.5 s after which Apple7's watchdog has ended a command buffer. A larger
    budget must keep it.
 
    A launch has a fixed cost, the command processor's, which no count of the

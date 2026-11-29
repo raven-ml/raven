@@ -37,7 +37,7 @@ let shared ~nk s t =
 
 let threads = Kernels.contract_threads
 
-(* The cores of the M1 Max, the family's GPU whose waves G counts. *)
+(* The cores of the M1 Max, the GPU whose waves G counts. *)
 let wave_cores = 32
 let spread s t = wave_cores * Plan.holds ~threads (shared ~nk:false s t)
 
@@ -3415,7 +3415,7 @@ let simt ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob =
 
 let complex64 x = code x = D.code D.Complex64
 
-(* Whether [x] is of a dtype Apple7 computes in: neither float64 nor
+(* Whether [x] is of a dtype the GPU computes in: neither float64 nor
    complex128. *)
 let hosted (A.Any x) =
   match A.dtype x with D.Float64 | D.Complex128 -> false | _ -> true

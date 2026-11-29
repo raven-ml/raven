@@ -1,8 +1,8 @@
-; nx.metal: nx's kernels for Apple GPUs of the Apple7 family, compiled ahead
-; of time into one metallib (kernels/) and embedded, planned in OCaml and
-; launched as rig's Launch parts, one submission a call. kernels/gen.py
-; writes kernels.ml from kernels/src/kernels.h, which the device code
-; reads. The library has no C: rig makes every Metal call.
+; nx.metal: nx's kernels for Apple GPUs of the Apple7 family or later,
+; compiled ahead of time into one metallib (kernels/) and embedded, planned
+; in OCaml and launched as rig's Launch parts, one submission a call.
+; kernels/gen.py writes kernels.ml from kernels/src/kernels.h, which the
+; device code reads. The library has no C: rig makes every Metal call.
 
 (library
  (name nx_metal)

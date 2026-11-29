@@ -106,12 +106,13 @@ val most_refs : int
     several launches.
 
     A launch states its {!cost} in counts its family can make; {!seconds} alone
-    turns them into time, on the family's slowest GPU, the M1's of 7 cores. The
-    estimate is meant to err high: it adds the times of the launch's traffic,
-    its work and its longest chain, which the GPU overlaps, and each rate is one
-    a launch reaches at best. The rates below are measured, on the M1 Max, where
-    they say so. A family's weights, the counts it gives an operation, are its
-    estimates where it does not state a measurement. *)
+    turns them into time, on the M1's of 7 cores, taken to be the slowest GPU
+    nx.metal computes on. The estimate is meant to err high: it adds the times
+    of the launch's traffic, its work and its longest chain, which the GPU
+    overlaps, and each rate is one a launch reaches at best. The rates below are
+    measured, on the M1 Max, where they say so. A family's weights, the counts
+    it gives an operation, are its estimates where it does not state a
+    measurement. *)
 
 type cost = {
   bytes : int;
@@ -377,8 +378,8 @@ val set : Bytes.t -> int -> int -> unit
 
 val group_memory : int
 (** [group_memory] is 32 KiB, the threadgroup memory a group of the Apple7
-    family holds. No kernel declares threadgroup memory of its own, so a launch
-    may take all of it. *)
+    family holds, taken to be what a group of a later family holds. No kernel
+    declares threadgroup memory of its own, so a launch may take all of it. *)
 
 val most_groups : int
 (** [most_groups] is [2{^32} - 1], the most groups of a launch along an axis: a

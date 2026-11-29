@@ -3,12 +3,17 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Kernels of {!Nx_kernel.S} for Apple GPUs of the Apple7 family.
+(** Kernels of {!Nx_kernel.S} for Apple GPUs of the Apple7 family or later.
 
-    [computes_on d] is [true] iff [d]'s processor ({!Rig.arch}) is ["Apple7"],
-    the GPU of an M1, M1 Pro, M1 Max or M1 Ultra, and this library's metallib
-    loads on [d]. Its kernels are checked on that family alone, so it computes
-    on no other. The first call for [d], of [computes_on] or of a kernel, loads
+    [computes_on d] is [true] iff [d]'s processor ({!Rig.arch}) is of an Apple
+    GPU family from ["Apple7"] on, such as ["Apple7"] for an M1 and ["Apple8"]
+    for an M2, and this library's metallib loads on [d]. Its kernels are checked
+    on GPUs of the Apple7 and Apple8 families, where every rule below holds. Two
+    rules rest on what the GPU does, so a later family may break them: it may
+    keep a [float32] or [bfloat16] subnormal ({b Subnormal numbers}), and its
+    matrix units may sum a tile's terms ({!section-contractions},
+    {!section-matrices}, {!section-attention}) in another order or with other
+    roundings. The first call for [d], of [computes_on] or of a kernel, loads
     the metallib, and a load that fails answers [false] from [computes_on] and
     [Declined] from a kernel, as every later call does. [computes_on d] raises
     {!Rig.Lost} if [d] is lost. Kernels claim through {!Nx_array.door} until
@@ -93,29 +98,30 @@
     {b Time.} Metal ends a command buffer that runs too long and the device is
     lost: every later call on [d] raises {!Rig.Lost}, and after repeated losses
     macOS may revoke the process's access to the GPU. Each launch's estimated
-    time on the slowest GPU of the family, an M1 of 7 cores, is at most 50 ms,
-    and longer work runs as several launches. The estimate bounds a launch
-    within its submission, and is meant to err high there; the submission's own
-    start, about 21 us of a lone call's 25 us on an M1 Max, is not estimated. It
-    adds the time of the launch's dispatch, 1.37 us at most for an empty kernel
-    in a chain of dependent dispatches on an M1 Max, the time of its memory
-    traffic at 58 GB/s, 0.85 of the M1's bandwidth, counting every 128-byte line
-    its operands' elements could touch wherever they lie, once for each run of
-    touches a line or less apart, so that a line read again after the launch has
-    moved others counts again, the time of its work over the lanes the launch
-    fills at 0.91 of a [float32] operation a lane and a cycle, the rate
-    independent [fma]s reach on an M1 Max, at the GPU's sustained clock, and the
-    time of its longest chain of dependent steps for each wave of the groups its
-    cores hold at once, as many as Metal lets a group of the kernel have
-    threads. A dependent step's time, a dependent read's and a padded load's
-    decode are measured, on an M1 Max; the operations each other section weighs
-    are estimates. A call whose launches are estimated to take longer than 10 s
-    together, or of more than 10{^ 5} launches, runs as several submissions in
-    order, each of at most 10 s and 10{^ 5} launches. Once a call has submitted
-    work estimated past 39 ms, it commits the GPU's work ({!Rig.Point.reached}),
-    so that a command buffer holds at most 20 s of one domain's calls.
+    time on an M1 of 7 cores, taken to be the slowest GPU nx.metal computes on,
+    is at most 50 ms, and longer work runs as several launches. The estimate
+    bounds a launch within its submission, and is meant to err high there; the
+    submission's own start, about 21 us of a lone call's 25 us on an M1 Max, is
+    not estimated. It adds the time of the launch's dispatch, 1.37 us at most
+    for an empty kernel in a chain of dependent dispatches on an M1 Max, the
+    time of its memory traffic at 58 GB/s, 0.85 of the M1's bandwidth, counting
+    every 128-byte line its operands' elements could touch wherever they lie,
+    once for each run of touches a line or less apart, so that a line read again
+    after the launch has moved others counts again, the time of its work over
+    the lanes the launch fills at 0.91 of a [float32] operation a lane and a
+    cycle, the rate independent [fma]s reach on an M1 Max, at the GPU's
+    sustained clock, and the time of its longest chain of dependent steps for
+    each wave of the groups its cores hold at once, as many as Metal lets a
+    group of the kernel have threads. A dependent step's time, a dependent
+    read's and a padded load's decode are measured, on an M1 Max; the operations
+    each other section weighs are estimates. A call whose launches are estimated
+    to take longer than 10 s together, or of more than 10{^ 5} launches, runs as
+    several submissions in order, each of at most 10 s and 10{^ 5} launches.
+    Once a call has submitted work estimated past 39 ms, it commits the GPU's
+    work ({!Rig.Point.reached}), so that a command buffer holds at most 20 s of
+    one domain's calls.
 
-    {b Float64 and complex128.} The family has no float64 arithmetic. A kernel
+    {b Float64 and complex128.} The GPU has no float64 arithmetic. A kernel
     declines every call that computes on a [float64] or [complex128] value:
     arithmetic, casts between them and another dtype, comparisons and extremes.
     Kernels that move bits alone compute at those dtypes.

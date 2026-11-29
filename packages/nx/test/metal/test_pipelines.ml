@@ -3,12 +3,12 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* nx.metal's pipelines and kept plans, skipping without a Metal GPU: a call's
-   first launch on a device waits for the pipelines of its own launches, and of
-   a kernel it weighs against them, and for no other's; a device keeps the plans
-   of maps of distinct shapes. Each test opens GPU 0 afresh, since a device
-   keeps a pipeline and a plan once made, and the process opens it for nothing
-   else. *)
+(* nx.metal's pipelines and kept plans, skipping without a Metal GPU: it
+   computes on the GPUs its .mli names; a call's first launch on a device waits
+   for the pipelines of its own launches, and of a kernel it weighs against
+   them, and for no other's; a device keeps the plans of maps of distinct
+   shapes. Each test opens GPU 0 afresh, since a device keeps a pipeline and a
+   plan once made, and the process opens it for nothing else. *)
 
 open Windtrap
 module A = Nx_array
@@ -22,18 +22,35 @@ let answer =
   Testable.make ~pp:Nx_array_support.pp_answer ~equal:(fun a b -> a = b)
 
 (* [f d] on GPU 0 opened afresh as [d], closed after. *)
-let fresh f =
+let opened f =
   if Sys.getenv_opt "NX_KERNELS" = Some "cpu" then
     skip ~reason:"NX_KERNELS=cpu" ();
   match Rig.open_ (Rig_metal.gpu 0) with
   | Error _ -> skip ~reason:"no Metal GPU" ()
-  | Ok d ->
-      Fun.protect
-        ~finally:(fun () -> Rig.close d)
-        (fun () ->
-          if not (Nx_metal.computes_on d) then
-            skip ~reason:"no Metal GPU nx.metal computes on" ();
-          f d)
+  | Ok d -> Fun.protect ~finally:(fun () -> Rig.close d) (fun () -> f d)
+
+(* [opened f] where nx.metal computes on the GPU. *)
+let fresh f =
+  opened (fun d ->
+      if not (Nx_metal.computes_on d) then
+        skip ~reason:"no Metal GPU nx.metal computes on" ();
+      f d)
+
+(* Whether nx_metal.mli promises to compute on a GPU of processor [arch]: an
+   Apple GPU family from Apple7 on. *)
+let promised arch =
+  match Scanf.sscanf_opt arch "Apple%u%!" Fun.id with
+  | Some family -> family >= 7
+  | None -> false
+
+(* The other tests skip where computes_on is false, so a GPU it should compute
+   on but does not would fail none of them. Stricter than the .mli, which allows
+   a metallib that fails to load: the one this library ships must load on every
+   GPU it promises. *)
+let test_computes_on () =
+  opened (fun d ->
+      let arch = Rig.arch d in
+      equal ~msg:arch bool (promised arch) (Nx_metal.computes_on d))
 
 let names ks = List.sort_uniq compare (List.map K.name ks)
 let made d = names (List.filter (Nx_metal.resolved d) (Array.to_list K.all))
@@ -220,6 +237,7 @@ let () =
   exit
     (run "nx_metal.pipelines"
        [
+         test "computes on an Apple GPU from Apple7 on" test_computes_on;
          test "a contraction makes its own launches' pipelines alone"
            test_contract;
          test "a cast waits for its own kernel alone" test_cast;

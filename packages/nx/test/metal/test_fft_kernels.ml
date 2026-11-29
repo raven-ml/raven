@@ -29,9 +29,9 @@ let low_mask = (1 lsl low_bits) - 1
 let f32 x = Int32.float_of_bits (Int32.bits_of_float x)
 let least_normal = Float.ldexp 1. (-126)
 
-(* Apple7 takes a subnormal operand as a zero of its sign, and gives a zero of
-   its sign for a result whose exact value lies below the least normal float32,
-   before rounding. *)
+(* The GPU, by nx_metal.mli's subnormal rule, takes a subnormal operand as a
+   zero of its sign, and gives a zero of its sign for a result whose exact value
+   lies below the least normal float32, before rounding. *)
 let flush x = if Float.abs x < least_normal then Float.copy_sign 0. x else x
 
 (* [x + c] rounded once to float32, [x] and [c] exact in a double: their sum as
@@ -57,7 +57,7 @@ let rounded x c =
     let other = r +. (2. *. d) in
     if f32 other = other && e > 0. = (d > 0.) then other else r
 
-(* [x + c] as Apple7 gives it, [x] and [c] exact in a double, as the product of
+(* [x + c] as the GPU gives it, [x] and [c] exact in a double, as the product of
    two float32s is. *)
 let summed x c =
   let s, e = two_sum x c in
