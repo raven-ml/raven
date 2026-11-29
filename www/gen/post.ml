@@ -1,21 +1,32 @@
-(* Blog posts: each docs/blog/<date>-<slug>.md rendered into the post
-   layout at /blog/<slug>/, inside the head, header and footer of
-   the blog's page, and the feed of them all. A post is a record of its
-   date: a note above it says so. *)
+(* Blog posts: each docs/blog/<date>-<slug>.md rendered into the post layout at
+   /blog/<slug>/, inside the head, header and footer of the blog's page, and the
+   feed of them all. A post is a record of its date: a note above it says so. *)
 
 open Html
 
 let months =
-  [| "January"; "February"; "March"; "April"; "May"; "June"; "July"; "August"; "September"; "October";
-     "November"; "December" |]
+  [|
+    "January";
+    "February";
+    "March";
+    "April";
+    "May";
+    "June";
+    "July";
+    "August";
+    "September";
+    "October";
+    "November";
+    "December";
+  |]
 
 (* "2026-07" or "2026-07-14": its month and year, "July 2026". *)
 let month_year date =
   let m = int_of_string (String.sub date 5 2) in
   months.(m - 1) ^ " " ^ String.sub date 0 4
 
-(* Minutes to read [html]'s text at 230 words a minute, at least one. Tags
-   count as spaces, so a figure's markup adds no words. *)
+(* Minutes to read [html]'s text at 230 words a minute, at least one. Tags count
+   as spaces, so a figure's markup adds no words. *)
 let minutes html =
   let text = Buffer.create (String.length html) in
   let in_tag = ref false in
@@ -29,19 +40,37 @@ let minutes html =
       | '\n' | '\t' -> Buffer.add_char text ' '
       | c -> if not !in_tag then Buffer.add_char text c)
     html;
-  let words = List.length (List.filter (( <> ) "") (String.split_on_char ' ' (Buffer.contents text))) in
+  let words =
+    List.length
+      (List.filter (( <> ) "")
+         (String.split_on_char ' ' (Buffer.contents text)))
+  in
   max 1 ((words + 229) / 230)
 
 (* A post's page, from its rendered document. *)
 let page ~layout ~prev ~next (p : Repo.post) (b : Body.t) =
   let body = b.body and contents = b.contents in
-  let toc = concat_map (fun (id, html) -> sprintf {|<a href="#%s">%s</a>|} (esc id) html) contents in
+  let toc =
+    concat_map
+      (fun (id, html) -> sprintf {|<a href="#%s">%s</a>|} (esc id) html)
+      contents
+  in
   let link label (q : Repo.post option) attrs =
     match q with
-    | Some q -> sprintf {|<a href="/blog/%s/"%s><span class="caption">%s</span><span style="color: var(--text-0)">%s</span></a>|} q.slug attrs label (esc q.title)
-    | None -> sprintf {|<a href="/blog/"%s><span class="caption">%s</span><span style="color: var(--text-0)">All posts</span></a>|} attrs label
+    | Some q ->
+        sprintf
+          {|<a href="/blog/%s/"%s><span class="caption">%s</span><span style="color: var(--text-0)">%s</span></a>|}
+          q.slug attrs label (esc q.title)
+    | None ->
+        sprintf
+          {|<a href="/blog/"%s><span class="caption">%s</span><span style="color: var(--text-0)">All posts</span></a>|}
+          attrs label
   in
-  let lede = match b.lead with Some l -> sprintf {|<p class="lead prose md">%s</p>|} l | None -> "" in
+  let lede =
+    match b.lead with
+    | Some l -> sprintf {|<p class="lead prose md">%s</p>|} l
+    | None -> ""
+  in
   let main =
     sprintf
       {|<div class="pad post-wrap">
@@ -68,23 +97,37 @@ let page ~layout ~prev ~next (p : Repo.post) (b : Body.t) =
 </div>
 </div>
 </div>|}
-      p.date (esc b.title_id) b.title_html p.date p.date (minutes body) lede (month_year p.date) toc body
-      (link "← older" prev {| rel="prev"|}) (link "newer →" next {| class="next" rel="next"|}) toc
+      p.date (esc b.title_id) b.title_html p.date p.date (minutes body) lede
+      (month_year p.date) toc body
+      (link "← older" prev {| rel="prev"|})
+      (link "newer →" next {| class="next" rel="next"|})
+      toc
   in
-  Page.with_main ~head:quill_head layout ~title:(p.title ^ " — raven blog") ~description:(Option.value p.blurb ~default:p.title) (`Main main)
+  Page.with_main ~head:quill_head layout
+    ~title:(p.title ^ " — raven blog")
+    ~description:(Option.value p.blurb ~default:p.title)
+    (`Main main)
 
 (* The posts as RSS 2.0. *)
 let feed posts =
   let date (p : Repo.post) =
-    let day = if String.length p.date = 10 then String.sub p.date 8 2 else "01" in
-    sprintf "%s %s %s 00:00:00 +0000" day (String.sub months.(int_of_string (String.sub p.date 5 2) - 1) 0 3) (String.sub p.date 0 4)
+    let day =
+      if String.length p.date = 10 then String.sub p.date 8 2 else "01"
+    in
+    sprintf "%s %s %s 00:00:00 +0000" day
+      (String.sub months.(int_of_string (String.sub p.date 5 2) - 1) 0 3)
+      (String.sub p.date 0 4)
   in
   let item (p : Repo.post) =
-    sprintf "<item><title>%s</title><link>https://raven-ml.dev/blog/%s/</link><guid>https://raven-ml.dev/blog/%s/</guid><pubDate>%s</pubDate>%s</item>\n"
+    sprintf
+      "<item><title>%s</title><link>https://raven-ml.dev/blog/%s/</link><guid>https://raven-ml.dev/blog/%s/</guid><pubDate>%s</pubDate>%s</item>\n"
       (esc p.title) p.slug p.slug (date p)
-      (match p.blurb with Some b -> sprintf "<description>%s</description>" (esc b) | None -> "")
+      (match p.blurb with
+      | Some b -> sprintf "<description>%s</description>" (esc b)
+      | None -> "")
   in
-  sprintf {|<?xml version="1.0" encoding="utf-8"?>
+  sprintf
+    {|<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0"><channel>
 <title>raven blog</title><link>https://raven-ml.dev/blog/</link><description>Notes from building Raven.</description>
 %s</channel></rss>

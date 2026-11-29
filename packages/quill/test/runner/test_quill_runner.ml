@@ -3126,8 +3126,8 @@ let table_source =
 
 let table = Talon.v [ ("n", Talon.Column.v Talon.Type.int64 [| 1; 2 |]) ]
 
-(* The data of the display tag [Hugin.pp] prints for [f]: the tag's lines
-   are [quill.display], the type and the id, then the data. *)
+(* The data of the display tag [Hugin.pp] prints for [f]: the tag's lines are
+   [quill.display], the type and the id, then the data. *)
 let displayed f =
   let tag = ref "" in
   let ppf = Format.formatter_of_buffer (Buffer.create 64) in
@@ -3136,7 +3136,11 @@ let displayed f =
     {
       (Format.pp_get_formatter_stag_functions ppf ()) with
       mark_open_stag =
-        (function Format.String_tag s -> tag := s; "" | _ -> "");
+        (function
+        | Format.String_tag s ->
+            tag := s;
+            ""
+        | _ -> "");
     };
   Format.fprintf ppf "%a@." Hugin.pp f;
   let after s i = String.index_from s i '\n' + 1 in

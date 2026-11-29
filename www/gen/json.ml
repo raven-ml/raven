@@ -1,13 +1,26 @@
-(* JSON, as much of it as odoc writes: enough to read the pages
-   [dune build @doc-json] makes. *)
+(* JSON, as much of it as odoc writes: enough to read the pages [dune build
+   @doc-json] makes. *)
 
-type t = Null | Bool of bool | Number of float | String of string | List of t list | Object of (string * t) list
+type t =
+  | Null
+  | Bool of bool
+  | Number of float
+  | String of string
+  | List of t list
+  | Object of (string * t) list
 
 let parse ~file s =
   let n = String.length s in
   let fail i what = Repo.fail "%s: at byte %d, %s" file i what in
-  let rec skip i = if i < n && (s.[i] = ' ' || s.[i] = '\n' || s.[i] = '\r' || s.[i] = '\t') then skip (i + 1) else i in
-  let expect i c = if i < n && s.[i] = c then i + 1 else fail i (Printf.sprintf "expected '%c'" c) in
+  let rec skip i =
+    if i < n && (s.[i] = ' ' || s.[i] = '\n' || s.[i] = '\r' || s.[i] = '\t')
+    then skip (i + 1)
+    else i
+  in
+  let expect i c =
+    if i < n && s.[i] = c then i + 1
+    else fail i (Printf.sprintf "expected '%c'" c)
+  in
   let hex i = int_of_string ("0x" ^ String.sub s i 4) in
   let string i =
     let b = Buffer.create 64 in
@@ -19,22 +32,43 @@ let parse ~file s =
         | '\\' -> (
             if i + 1 >= n then fail i "unterminated escape";
             match s.[i + 1] with
-            | 'n' -> Buffer.add_char b '\n'; go (i + 2)
-            | 't' -> Buffer.add_char b '\t'; go (i + 2)
-            | 'r' -> Buffer.add_char b '\r'; go (i + 2)
-            | 'b' -> Buffer.add_char b '\b'; go (i + 2)
-            | 'f' -> Buffer.add_char b '\012'; go (i + 2)
+            | 'n' ->
+                Buffer.add_char b '\n';
+                go (i + 2)
+            | 't' ->
+                Buffer.add_char b '\t';
+                go (i + 2)
+            | 'r' ->
+                Buffer.add_char b '\r';
+                go (i + 2)
+            | 'b' ->
+                Buffer.add_char b '\b';
+                go (i + 2)
+            | 'f' ->
+                Buffer.add_char b '\012';
+                go (i + 2)
             | 'u' ->
                 let u = hex (i + 2) in
-                if u >= 0xD800 && u <= 0xDBFF && i + 11 < n && s.[i + 6] = '\\' && s.[i + 7] = 'u' then (
+                if
+                  u >= 0xD800 && u <= 0xDBFF
+                  && i + 11 < n
+                  && s.[i + 6] = '\\'
+                  && s.[i + 7] = 'u'
+                then (
                   let lo = hex (i + 8) in
-                  Buffer.add_utf_8_uchar b (Uchar.of_int (0x10000 + ((u - 0xD800) lsl 10) + (lo - 0xDC00)));
+                  Buffer.add_utf_8_uchar b
+                    (Uchar.of_int
+                       (0x10000 + ((u - 0xD800) lsl 10) + (lo - 0xDC00)));
                   go (i + 12))
                 else (
                   Buffer.add_utf_8_uchar b (Uchar.of_int u);
                   go (i + 6))
-            | c -> Buffer.add_char b c; go (i + 2))
-        | c -> Buffer.add_char b c; go (i + 1)
+            | c ->
+                Buffer.add_char b c;
+                go (i + 2))
+        | c ->
+            Buffer.add_char b c;
+            go (i + 1)
     in
     go i
   in
@@ -72,7 +106,9 @@ let parse ~file s =
       | 'n' when i + 4 <= n && String.sub s i 4 = "null" -> (Null, i + 4)
       | _ ->
           let j = ref i in
-          while !j < n && String.contains "+-0123456789.eE" s.[!j] do incr j done;
+          while !j < n && String.contains "+-0123456789.eE" s.[!j] do
+            incr j
+          done;
           if !j = i then fail i "unexpected character"
           else (Number (float_of_string (String.sub s i (!j - i))), !j)
   in
@@ -80,5 +116,10 @@ let parse ~file s =
   if skip i <> n then fail i "trailing characters" else v
 
 let member k = function Object fs -> List.assoc_opt k fs | _ -> None
-let string_member ~file k v = match member k v with Some (String s) -> s | _ -> Repo.fail "%s: no string %s" file k
+
+let string_member ~file k v =
+  match member k v with
+  | Some (String s) -> s
+  | _ -> Repo.fail "%s: no string %s" file k
+
 let list_member k v = match member k v with Some (List l) -> l | _ -> []

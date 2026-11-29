@@ -21,14 +21,16 @@
  (name env)
  (modules env)
  (modes byte)
- (link_flags (:standard -linkall))
+ (link_flags
+  (:standard -linkall))
  (libraries quill))
 
 (executable
  (name full)
  (modules full)
  (modes byte)
- (link_flags (:standard -linkall))
+ (link_flags
+  (:standard -linkall))
  (libraries quill_runner quill_test_near_libs))
 
 (rule
@@ -50,14 +52,16 @@
  (name runner)
  (modules runner)
  (modes byte_complete)
- (link_flags (:standard -linkall))
+ (link_flags
+  (:standard -linkall))
  (libraries quill_runner quill_test_near_setup quill_test_near_libs))
 
 (executable
  (name late)
  (modules late)
  (modes byte_complete)
- (link_flags (:standard -linkall))
+ (link_flags
+  (:standard -linkall))
  (libraries quill_test_near_libs quill_runner quill_test_near_setup))
 
 (rule

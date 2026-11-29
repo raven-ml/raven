@@ -6,7 +6,8 @@
  (name env)
  (modules env)
  (modes byte)
- (link_flags (:standard -linkall))
+ (link_flags
+  (:standard -linkall))
  (libraries quill norn))
 
 (library
@@ -18,7 +19,8 @@
  (name full)
  (modules full)
  (modes byte)
- (link_flags (:standard -linkall))
+ (link_flags
+  (:standard -linkall))
  (libraries quill_runner quill_test_norn_libs))
 
 (rule
@@ -40,5 +42,6 @@
  (name runner)
  (modules runner)
  (modes byte_complete)
- (link_flags (:standard -linkall))
+ (link_flags
+  (:standard -linkall))
  (libraries quill_runner quill_test_norn_setup quill_test_norn_libs))
