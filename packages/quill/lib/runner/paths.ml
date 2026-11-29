@@ -18,6 +18,9 @@ let rec aliases env p lib m =
   | _ -> false
   | exception Not_found -> false
 
+(* The lookup can load [Lib]'s interface, which a restore keeps loaded, as it
+   keeps a cell's own loads. Printing with real paths reads the loaded set only
+   for spelling hints, so answers stay a fresh run's. *)
 let is_public env lib m =
   let lid =
     Longident.(Ldot (Location.mknoloc (Lident lib), Location.mknoloc m))
