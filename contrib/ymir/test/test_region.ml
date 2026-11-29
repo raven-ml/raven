@@ -117,7 +117,18 @@ let laws =
   group "Laws"
     [
       prop "weights sum to the disc's area and lie in [0, 1]"
-        (Gen.pair centres radii) (fun (c, r) ->
+        (* A quarter of the centres sit on a cell's row and a quarter of the
+           radii below 1e-3, so each cover misses 100 cases with probability at
+           most 0.75^100 = 3e-13. *)
+        Gen.(
+          let row =
+            with_pp (Testable.pp float_exact)
+              (map float_of_int (int_range 14 26))
+          in
+          pair
+            (frequency [ (3, centres); (1, pair row (float_range 14. 26.)) ])
+            (frequency [ (3, radii); (1, float_range 1e-9 1e-3) ]))
+        (fun (c, r) ->
           cover "cell-aligned centre" (fst c = Float.round (fst c));
           cover "tiny" (r < 1e-3);
           let w = Region.weights (circle c r) (plane [| 40; 40 |]) in
