@@ -959,6 +959,54 @@ let examples =
       steps = [ Edit (2, "let n = 0") ];
     };
     {
+      (* The first cell loads Shape's unit; a restore that undoes the cell keeps
+         the unit loaded, which a fresh run has not. *)
+      name = "a sibling's constructor after a restore keeps its unit loaded";
+      cells =
+        [
+          "let s = Quill_test_paths.Shape.Square";
+          "Quill_test_paths.Canvas.first";
+        ];
+      steps =
+        [
+          Edit (0, "let s = 0");
+          Edit (0, "let s = Quill_test_paths.Shape.Circle");
+        ];
+    };
+    {
+      name = "#show, an exception and a shadowing cell, each edited away";
+      cells =
+        [
+          "#show Quill_test_paths.Canvas";
+          "let e = (Failure \"x\", Some Quill_test_paths.Canvas.first)";
+          "exception E of Quill_test_paths.Shape.t\n\
+           let () = raise (E Quill_test_paths.Canvas.first)";
+          "module Quill_test_paths = struct module Shape = struct type t = int \
+           end end\n\
+           let f = Quill_test_paths__.Canvas.area";
+        ];
+      steps =
+        [ Edit (0, "let n = 0"); Edit (3, "let n = 1"); Edit (1, "let e = 0") ];
+    };
+    {
+      name = "a library's type answered across a cell that shadows the library";
+      cells =
+        [
+          "let a = Quill_test_paths.Canvas.area";
+          "module Quill_test_paths = struct module Shape = struct type t = int \
+           end end";
+          "a";
+        ];
+      steps =
+        [
+          Edit (1, "let n = 0");
+          Edit
+            ( 1,
+              "module Quill_test_paths = struct module Shape = struct type t = \
+               int end end" );
+        ];
+    };
+    {
       name = "a library's domain-local value";
       cells = [ "let x = 1"; "let v = Quill_test_box.local ()" ];
       steps = [ Edit (1, "let x = 2") ];
@@ -1692,6 +1740,86 @@ let answers =
     (fun (source, expected) ->
       with_runner (fun r ->
           equal string expected (view (run_cell r source)).text))
+
+(* Type paths *)
+
+(* Canvas's interface names Quill_test_paths__.Shape, the path through dune's
+   alias module, which the library's main module makes public as
+   Quill_test_paths.Shape. Hidden is a private module: no public module names
+   it, so its path stays as the compiler prints it, and a cell cannot read its
+   interface, so its value is <abstr>. A cell's own Quill_test_paths shadows the
+   library's, so Quill_test_paths.Shape no longer names the sibling and the path
+   stays, in a later cell as in the cell that shadows. Each case is the last
+   cell's output and error. *)
+let type_paths =
+  let shadow =
+    "module Quill_test_paths = struct module Shape = struct type t = int end \
+     end"
+  in
+  cases "answers name a public module for its alias module's path"
+    ~id:(fun (cells, _) -> String.concat " ;; " cells)
+    [
+      ( [ "Quill_test_paths.Canvas.area" ],
+        "- : Quill_test_paths.Shape.t -> float = <fun>\n" );
+      ( [ "Quill_test_paths.Canvas.first" ],
+        "- : Quill_test_paths.Shape.t = Quill_test_paths.Shape.Square\n" );
+      ( [ "Quill_test_paths.Canvas.unit" ],
+        "- : Quill_test_paths.Shape.size = {Quill_test_paths.Shape.side = 1.}\n"
+      );
+      ( [ "Quill_test_paths.Canvas.secret" ],
+        "- : Quill_test_paths__.Hidden.t -> int = <fun>\n" );
+      ( [ "Quill_test_paths.Canvas.token" ],
+        "- : Quill_test_paths__.Hidden.t = <abstr>\n" );
+      ( [ "raise Quill_test_paths.(Canvas.Bad Shape.Circle)" ],
+        "File \"nb.md\", line 1, characters 0-48:\n\
+         Exception: Quill_test_paths.Canvas.Bad Quill_test_paths.Shape.Circle.\n"
+      );
+      ( [ "#show Quill_test_paths.Canvas" ],
+        "module Canvas = Quill_test_paths.Canvas\n\
+         module Canvas = Quill_test_paths.Canvas\n\
+         module Canvas :\n\
+        \  sig\n\
+        \    val area : Quill_test_paths.Shape.t -> float\n\
+        \    val first : Quill_test_paths.Shape.t\n\
+        \    val unit : Quill_test_paths.Shape.size\n\
+        \    val secret : Quill_test_paths__.Hidden.t -> int\n\
+        \    val token : Quill_test_paths__.Hidden.t\n\
+        \    exception Bad of Quill_test_paths.Shape.t\n\
+        \    type Quill_test_paths.Shape.ext += Triangle\n\
+        \  end\n" );
+      ( [ "Quill_test_paths.Canvas.area 1." ],
+        "File \"nb.md\", line 1, characters 29-31:\n\
+         Error: The constant 1. has type float but an expression was expected \
+         of type\n\
+        \         Quill_test_paths.Shape.t = Quill_test_paths.Shape.t\n" );
+      ( [ "let e = (Failure \"x\", Some Quill_test_paths.Canvas.first)" ],
+        "val e : exn * Quill_test_paths.Shape.t option =\n\
+        \  (Failure \"x\", Some Quill_test_paths.Shape.Square)\n" );
+      ( [
+          "exception E of Quill_test_paths.Shape.t\n\
+           let () = raise (E Quill_test_paths.Canvas.first)";
+        ],
+        "exception E of Quill_test_paths.Shape.t\n\
+         File \"nb.md\", line 2, characters 0-48:\n\
+         Exception: E Quill_test_paths.Shape.Square.\n" );
+      ( [
+          shadow
+          ^ "\n\
+             let f = Quill_test_paths__.Canvas.area\n\
+             let g = (Quill_test_paths__.Canvas.first : \
+             Quill_test_paths__.Shape.t)";
+        ],
+        "module Quill_test_paths : sig module Shape : sig type t = int end end\n\
+         val f : Quill_test_paths__.Shape.t -> float = <fun>\n\
+         val g : Quill_test_paths__.Shape.t = Quill_test_paths__.Shape.Square\n"
+      );
+      ( [ "let a = Quill_test_paths.Canvas.area"; shadow; "a" ],
+        "- : Quill_test_paths__.Shape.t -> float = <fun>\n" );
+    ]
+    (fun (cells, expected) ->
+      with_runner (fun r ->
+          let last = List.nth (run_all r cells) (List.length cells - 1) in
+          equal string expected (last.text ^ Option.value ~default:"" last.error)))
 
 (* Weak type names *)
 
@@ -3102,6 +3230,7 @@ let () =
          displays;
          forgets;
          answers;
+         type_paths;
          weak_names;
          waits;
          near_misses;

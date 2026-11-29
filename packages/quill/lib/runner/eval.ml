@@ -417,6 +417,7 @@ let init ~interfaces ~libraries =
   Location.input_phrase_buffer := None;
   divert_exceptions ();
   rename_weak ();
+  Paths.install ();
   watch_displays Format.std_formatter;
   watch_displays Format.err_formatter;
   (* Stop is SIGINT, whatever mask the runner inherits from the thread that

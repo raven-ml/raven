@@ -108,6 +108,17 @@
     compiler does, from a counter a restore cannot roll back: there the numbers
     can differ from a fresh run's.
 
+    A path through a wrapped library's alias module, [Lib__.M…] or [Lib__M…], is
+    written [Lib.M…] when [Lib.M], looked up from the cell, is an alias of that
+    module. This holds for every type, value, constructor, field, exception,
+    extension and module the compiler prints: answers, [#show], exceptions'
+    reports, and the types and paths in errors and warnings. Text made as a
+    string stays, such as an installed printer's output or that of a printer
+    registered with {!Printexc.register_printer}. A private module has no such
+    alias, and a cell's own [Lib] shadows the library's, so their paths stay.
+    The lookup reads the session's environment, which a restore brings back, so
+    a restored session names paths as a fresh run does.
+
     {b Directives.} The runner's toplevel has three directives besides the
     standard ones, which a cell or a [LIB.top] calls as it calls
     [#install_printer]:

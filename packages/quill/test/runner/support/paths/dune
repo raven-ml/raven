@@ -1,0 +1,6 @@
+; quill_test_paths is a wrapped library whose public interface names a sibling
+; module's type through dune's alias module, and a private module's.
+
+(library
+ (name quill_test_paths)
+ (private_modules hidden))

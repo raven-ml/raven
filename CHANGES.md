@@ -6902,6 +6902,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Quill
 
+- Cells' answers, exceptions and errors name a wrapped library's public module
+  where the compiler names its alias module: `Lib__.M.t` and `Lib__M.E` print
+  as `Lib.M.t` and `Lib.M.E` when the cell's `Lib.M` is an alias of that module.
 - Cells see each library as its installed toplevel does, including the
   libraries a runner links only because another requires them: a private
   module is unbound, and a type defined as one of its types prints as
