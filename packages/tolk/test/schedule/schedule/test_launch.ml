@@ -1343,7 +1343,7 @@ let on_a_gpu kind =
 
 let () =
   exit
-  @@ run "Tolk.Launch"
+  @@ Workers.run ~preferred:4 ~one_domain:true "Tolk.Launch"
        [
          group "create_schedule › states"
            ([

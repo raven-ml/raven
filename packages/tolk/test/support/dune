@@ -1,7 +1,7 @@
 (library
  (name tolk_test)
  (modules golden dtypes interpreter kernel_graphs tensors uops kernel_opts
-  disk_cache args cores clang)
+  disk_cache args cores clang workers)
  (wrapped false)
  (libraries windtrap tolk tolk.engine rig unix))
 

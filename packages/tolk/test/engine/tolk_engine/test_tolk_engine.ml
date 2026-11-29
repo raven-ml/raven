@@ -4824,7 +4824,7 @@ let on_a_gpu kind =
 let () =
   Disk_cache.play parts;
   exit
-    (run "Tolk_engine"
+    (Workers.run ~preferred:4 ~one_domain:true "Tolk_engine"
        [
          compiles;
          targets;

@@ -1117,7 +1117,7 @@ let compiled kind =
 let () =
   Disk_cache.play [ ("launches", launches_of_cat) ];
   exit
-  @@ run "Tolk.Launch_law"
+  @@ Workers.run ~preferred:4 ~one_domain:false "Tolk.Launch_law"
        [
          group "create_linear_with_vars"
            [

@@ -12701,7 +12701,7 @@ let lane_indices =
 let () =
   Disk_cache.play (("breaking graph", lowers_a_breaking_graph) :: parts);
   exit
-    (run "Tolk.Codegen"
+    (Workers.run ~preferred:3 ~one_domain:true "Tolk.Codegen"
        (recorded_outputs
        @ [
            (* full_rewrite_to_sink: what a lowered kernel computes *)
