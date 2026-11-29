@@ -1856,9 +1856,9 @@ let toplevel_hidden =
         (Option.value ~default:"no error" v.error)
   | vs -> failf "%d cells ran" (List.length vs)
 
-(* A cell sees a library as its installed toplevel does: its private modules
-   are unbound and their types abstract, whether the runner offers the library
-   or links it only because an offered one requires it. *)
+(* A cell sees a library as its installed toplevel does: its private modules are
+   unbound and their types abstract, whether the runner offers the library or
+   links it only because an offered one requires it. *)
 let private_types =
   cases "a type a library's private module defines prints as abstract"
     ~id:Fun.id
@@ -1884,8 +1884,8 @@ let private_names =
         (Option.value ~default:"no error" v.error)
   | vs -> failf "%d cells ran" (List.length vs)
 
-(* Code compiled against the library with its private modules hidden ([-H])
-   sees through their types; a cell does not. *)
+(* Code compiled against the library with its private modules hidden ([-H]) sees
+   through their types; a cell does not. *)
 let private_fields =
   cases "a cell cannot reach into a type a private module defines" ~id:Fun.id
     [
