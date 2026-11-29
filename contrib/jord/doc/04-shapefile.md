@@ -6,8 +6,13 @@ attributes from their bytes
 on nothing beyond `jord`. Add `jord.shapefile` to an executable's
 `libraries`.
 
-```ocaml
-# open Jord;;
+```ocaml {.run}
+#require "jord"
+#require "jord.shapefile"
+```
+
+```ocaml {.run}
+open Jord
 ```
 
 ## Reading the files beside each other
@@ -16,14 +21,17 @@ A shapefile is several files with one base name. The `.prj` file states the
 system in WKT 1, which `Crs.of_wkt` reads, and the `.shp` and `.dbf` files
 hold the shapes and their attributes. This function reads all three:
 
-```ocaml
-# let read_shapefile base =
-    let read ext = In_channel.with_open_bin (base ^ ext) In_channel.input_all in
-    let ( let* ) = Result.bind in
-    let* crs = Crs.of_wkt (read ".prj") in
-    Jord_shapefile.read crs ~shp:(read ".shp") ~dbf:(read ".dbf");;
+```ocaml {.run}
+let read_shapefile base =
+  let read ext = In_channel.with_open_bin (base ^ ext) In_channel.input_all in
+  let ( let* ) = Result.bind in
+  let* crs = Crs.of_wkt (read ".prj") in
+  Jord_shapefile.read crs ~shp:(read ".shp") ~dbf:(read ".dbf")
+```
+
+```output
 val read_shapefile :
-  string -> (Polygons.t * (string * string array) list, string) result =
+  string -> (Jord.Polygons.t * (string * string array) list, string) result =
   <fun>
 ```
 
@@ -38,9 +46,14 @@ identifiers, and MODIS's sinusoid as PROJ writes it without them. Any
 other text is an `Error` (the Reading WKT section of
 [`crs.mli`](../lib/crs.mli)), such as a file in a European grid:
 
-```ocaml
-# Crs.of_wkt {|PROJCS["ETRS89_LAEA_Europe",GEOGCS["GCS_ETRS_1989"]]|};;
-- : (Crs.t, string) result =
+```ocaml {.run}
+Crs.of_wkt {|PROJCS["ETRS89_LAEA_Europe",GEOGCS["GCS_ETRS_1989"]]|}
+```
+
+```output
+- : (Jord.Crs.t, string) result =
 Error
  "PROJCS[\"ETRS89_LAEA_Europe\"] is not the WKT of WGS 84 or NAD83, of a UTM zone on them that Crs.of_epsg reads, or of MODIS's sinusoid"
 ```
+
+<!-- quill 352da79ede316c20a5cc684e7508ee40 -->

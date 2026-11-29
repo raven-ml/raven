@@ -13,7 +13,6 @@ for batch processing.
 `Collect.rollout` collects a fixed number of transitions. It resets the
 environment at the start and automatically on episode boundaries:
 
-<!-- $MDX skip -->
 ```ocaml
 open Fehu
 
@@ -32,7 +31,6 @@ let () = Nx.Rng.with_key (Nx.Rng.key 42) @@ fun () ->
 
 The returned trajectory contains parallel arrays:
 
-<!-- $MDX skip -->
 ```ocaml
 let n = Collect.length trajectory  (* 1024 *)
 let obs = trajectory.observations       (* 'obs array *)
@@ -66,7 +64,6 @@ The three components are:
 
 For a simple random policy, return `None` for both:
 
-<!-- $MDX skip -->
 ```ocaml
 let random_policy _obs =
   let act = Space.sample (Env.action_space env) in
@@ -75,7 +72,6 @@ let random_policy _obs =
 
 For a neural network policy with value head:
 
-<!-- $MDX skip -->
 ```ocaml
 let nn_policy obs =
   let logits, value = forward_pass model obs in
@@ -88,7 +84,6 @@ let nn_policy obs =
 
 `Collect.episodes` collects complete episodes, one trajectory per episode:
 
-<!-- $MDX skip -->
 ```ocaml
 let episodes = Collect.episodes env
   ~policy ~n_episodes:10
@@ -106,7 +101,6 @@ Each episode runs until termination, truncation, or `max_steps` (default
 
 `Collect.concat` merges multiple trajectories into one:
 
-<!-- $MDX skip -->
 ```ocaml
 let combined = Collect.concat [traj1; traj2; traj3]
 ```
@@ -120,7 +114,6 @@ storage. It stores individual transitions and supports uniform random sampling.
 
 ### Creating and filling
 
-<!-- $MDX skip -->
 ```ocaml
 open Fehu
 
@@ -147,7 +140,6 @@ When the buffer is full, new transitions overwrite the oldest ones.
 
 Draw a batch of transitions uniformly at random (with replacement):
 
-<!-- $MDX skip -->
 ```ocaml
 let batch = Nx.Rng.with_key (Nx.Rng.key 0) @@ fun () ->
   Buffer.sample buf ~batch_size:64
@@ -159,7 +151,6 @@ let _rew_0 = batch.(0).reward
 
 For structure-of-arrays form (more convenient for training):
 
-<!-- $MDX skip -->
 ```ocaml
 let (observations, actions, rewards,
      next_observations, terminated, truncated) =
@@ -169,7 +160,6 @@ let (observations, actions, rewards,
 
 ### Clearing
 
-<!-- $MDX skip -->
 ```ocaml
 Buffer.clear buf  (* removes all transitions, keeps storage allocated *)
 ```
@@ -186,7 +176,6 @@ handles the distinction between terminated and truncated episodes:
 
 ### Computing advantages
 
-<!-- $MDX skip -->
 ```ocaml
 open Fehu
 
@@ -205,7 +194,6 @@ With a value network, evaluate it on each step's final state.
 `trajectory.next_observations` holds that state even at a truncated step, where
 `values.(t + 1)` would belong to the next episode:
 
-<!-- $MDX skip -->
 ```ocaml
 let next_values = Array.map (estimate_value model) trajectory.next_observations
 
@@ -223,7 +211,6 @@ let advantages, returns = Gae.compute
 
 For simpler algorithms that do not need advantages:
 
-<!-- $MDX skip -->
 ```ocaml
 let rets = Gae.returns
   ~rewards:trajectory.rewards
@@ -236,7 +223,6 @@ let rets = Gae.returns
 
 Normalize to zero mean and unit variance for training stability:
 
-<!-- $MDX skip -->
 ```ocaml
 let normalized = Gae.normalize advantages
 (* or with custom epsilon *)
@@ -248,7 +234,6 @@ let normalized = Gae.normalize ~eps:1e-6 advantages
 `Eval.run` runs a deterministic or stochastic policy over multiple episodes
 and reports summary statistics:
 
-<!-- $MDX skip -->
 ```ocaml
 open Fehu
 
@@ -284,7 +269,6 @@ and default `max_steps` is 1000.
 
 A typical PPO-style training iteration using these utilities:
 
-<!-- $MDX skip -->
 ```ocaml
 open Fehu
 

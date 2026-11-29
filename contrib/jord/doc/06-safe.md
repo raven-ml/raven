@@ -9,8 +9,14 @@ from the file's bytes into `Sentinel2.metadata`, by `Jord_safe.l1c` and
 `Jord_safe.l2a` ([`jord_safe.mli`](../lib/safe/jord_safe.mli)). Add
 `jord.safe` to an executable's `libraries`.
 
-```ocaml
-# open Jord;;
+```ocaml {.run}
+#require "jord"
+#require "jord.safe"
+#require "nx"
+```
+
+```ocaml {.run}
+open Jord
 ```
 
 ## From the file to reflectance
@@ -18,13 +24,16 @@ from the file's bytes into `Sentinel2.metadata`, by `Jord_safe.l1c` and
 This program reads the metadata of a product of tile 33UUU, processed at
 baseline 05.10, which jord's tests hold:
 
-```ocaml
-# let metadata =
-    let xml =
-      In_channel.with_open_bin "../test/safe/mtd_n0510.xml" In_channel.input_all
-    in
-    Result.get_ok (Jord_safe.l2a xml);;
-val metadata : Sentinel2.metadata =
+```ocaml {.run}
+let metadata =
+  let xml =
+    In_channel.with_open_bin "../test/safe/mtd_n0510.xml" In_channel.input_all
+  in
+  Result.get_ok (Jord_safe.l2a xml)
+```
+
+```output
+val metadata : Jord.Sentinel2.metadata =
   {Sentinel2.baseline = "05.10"; quantification = 10000.;
    offsets =
     [(Sentinel2.B01, -1000); (Sentinel2.B02, -1000); (Sentinel2.B03, -1000);
@@ -52,13 +61,16 @@ val metadata : Sentinel2.metadata =
 `Sentinel2.reflectance` makes each band's decode from these values, and
 `Band.decode` applies it to the band's DNs:
 
-```ocaml
-# let () =
-    let red = Result.get_ok (Sentinel2.reflectance metadata B04) in
-    let dn = Nx.create Nx.uint16 [| 4 |] [| 0; 1000; 1500; 65535 |] in
-    let v, ok = Band.decode red Nx.float32 dn in
-    Nx.print v;
-    Nx.print ok;;
+```ocaml {.run}
+let () =
+  let red = Result.get_ok (Sentinel2.reflectance metadata B04) in
+  let dn = Nx.create Nx.uint16 [| 4 |] [| 0; 1000; 1500; 65535 |] in
+  let v, ok = Band.decode red Nx.float32 dn in
+  Nx.print v;
+  Nx.print ok
+```
+
+```output
 float32 [4] [0, 0, 0.05, 0]
 bool [4] [false, true, true, false]
 ```
@@ -79,9 +91,12 @@ half its maximum. `Sentinel2.reflectance` gives them to the band in
 micrometres, `CENTRAL` as its centre wavelength and `MAX` - `MIN` as its
 width:
 
-```ocaml
-# let red = Result.get_ok (Sentinel2.reflectance metadata B04) in
-  (red.center_wavelength, red.full_width_half_max);;
+```ocaml {.run}
+let red = Result.get_ok (Sentinel2.reflectance metadata B04) in
+(red.center_wavelength, red.full_width_half_max)
+```
+
+```output
 - : float option * float option = (Some 0.6646, Some 0.038)
 ```
 
@@ -132,25 +147,30 @@ of the views, B04's and B10's at detectors 7 and 8.
 This program computes the cut file's figures for B04, the largest
 difference between detectors 7 and 8 at a node that both see:
 
-```ocaml
-# let () =
-    let xml =
-      In_channel.with_open_bin "../test/safe/mtd_tl_n0510.xml"
-        In_channel.input_all
-    in
-    let t = Result.get_ok (Jord_safe.tile xml) in
-    let z, a = t.view in
-    let at x d = Nx.slice Nx.[ A; A; I (Sentinel2.index B04); I (d - 1) ] x in
-    let both = Nx.logical_and (Nx.isfinite (at z 7)) (Nx.isfinite (at z 8)) in
-    let largest d = Nx.item [] (Nx.max (Nx.where both d (Nx.zeros_like d))) in
-    let dz = Nx.abs (Nx.sub (at z 7) (at z 8)) in
-    let da = Nx.abs (Nx.sub (at a 7) (at a 8)) in
-    let da = Nx.minimum da (Nx.sub (Nx.full_like da 360.) da) in
-    Printf.printf "%.2f in zenith, %.0f in azimuth\n" (largest dz)
-      (largest da);;
+```ocaml {.run}
+let () =
+  let xml =
+    In_channel.with_open_bin "../test/safe/mtd_tl_n0510.xml"
+      In_channel.input_all
+  in
+  let t = Result.get_ok (Jord_safe.tile xml) in
+  let z, a = t.view in
+  let at x d = Nx.slice Nx.[ A; A; I (Sentinel2.index B04); I (d - 1) ] x in
+  let both = Nx.logical_and (Nx.isfinite (at z 7)) (Nx.isfinite (at z 8)) in
+  let largest d = Nx.item [] (Nx.max (Nx.where both d (Nx.zeros_like d))) in
+  let dz = Nx.abs (Nx.sub (at z 7) (at z 8)) in
+  let da = Nx.abs (Nx.sub (at a 7) (at a 8)) in
+  let da = Nx.minimum da (Nx.sub (Nx.full_like da 360.) da) in
+  Printf.printf "%.2f in zenith, %.0f in azimuth\n" (largest dz)
+    (largest da)
+```
+
+```output
 0.11 in zenith, 61 in azimuth
 ```
 
 The azimuth's difference is taken from 0° to 180°, as above, and a node
 one detector does not see is NaN in its angle arrays, which `both` leaves
 out.
+
+<!-- quill fafb7661ea2d88cb85d3790ff8a85d3e -->

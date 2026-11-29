@@ -25,7 +25,13 @@ and training loops.
 
 Create an environment, run a random agent, and evaluate:
 
-```ocaml
+```ocaml {.run}
+#require "fehu"
+#require "fehu.envs"
+#require "nx"
+```
+
+```ocaml {.run}
 open Fehu
 
 let () = Nx.Rng.with_key (Nx.Rng.key 42) @@ fun () ->
@@ -54,3 +60,5 @@ let () = Nx.Rng.with_key (Nx.Rng.key 42) @@ fun () ->
 - [Getting Started](01-getting-started.md) -- installation, environments, spaces, step loop
 - [Environments and Wrappers](02-environments.md) -- custom environments, wrappers, rendering, vectorized environments
 - [Collection and Evaluation](03-collection-and-evaluation.md) -- trajectory collection, replay buffers, GAE, evaluation
+
+<!-- quill ffeb5c3ee7342c92b10cefffaaa0e75a -->

@@ -6,8 +6,17 @@ nx.io reads and writes the file and its tags (`Nx_io.load_tiff` and
 into tags ([`jord_geotiff.mli`](../lib/geotiff/jord_geotiff.mli)). Add
 `jord.geotiff` and `nx.io` to an executable's `libraries`.
 
-```ocaml
-# open Jord;;
+```ocaml {.run}
+#require "jord"
+#require "jord.geotiff"
+#require "nx"
+#require "nx.io"
+```
+
+```ocaml {.run}
+open Jord
+
+#install_printer Crs.pp
 ```
 
 ## Writing and reading a grid
@@ -15,22 +24,26 @@ into tags ([`jord_geotiff.mli`](../lib/geotiff/jord_geotiff.mli)). Add
 This program writes a mask of 2 × 3 cells with its grid and a nodata value,
 then reads them back from the file:
 
-```ocaml
-# let () =
-    let grid =
-      Grid.v (Crs.utm ~zone:33 ~north:true) ~rows:2 ~cols:3
-        ~origin:(500000., 5800020.) ~row_step:(0., -10.) ~col_step:(10., 0.)
-    in
-    let mask = Nx.zeros Nx.uint8 [| 2; 3; 1 |] in
-    let written = Jord_geotiff.tags ~nodata:255. grid in
-    Nx_io.save_tiff ~tags:written "mask.tiff" mask;
-    let tags = Nx_io.Tiff.tags (List.hd (Nx_io.load_tiff "mask.tiff")) in
-    let back = Result.get_ok (Jord_geotiff.grid tags) in
-    Printf.printf "same grid: %b\n" (Grid.equal grid back);
-    match Jord_geotiff.nodata tags with
-    | Ok (Some v) -> Printf.printf "nodata: %g\n" v
-    | Ok None -> print_endline "no nodata"
-    | Error e -> print_endline e;;
+```ocaml {.run}
+let () =
+  let grid =
+    Grid.v (Crs.utm ~zone:33 ~north:true) ~rows:2 ~cols:3
+      ~origin:(500000., 5800020.) ~row_step:(0., -10.) ~col_step:(10., 0.)
+  in
+  let mask = Nx.zeros Nx.uint8 [| 2; 3; 1 |] in
+  let written = Jord_geotiff.tags ~nodata:255. grid in
+  Nx_io.save_tiff ~tags:written "mask.tiff" mask;
+  let tags = Nx_io.Tiff.tags (List.hd (Nx_io.load_tiff "mask.tiff")) in
+  Sys.remove "mask.tiff";
+  let back = Result.get_ok (Jord_geotiff.grid tags) in
+  Printf.printf "same grid: %b\n" (Grid.equal grid back);
+  match Jord_geotiff.nodata tags with
+  | Ok (Some v) -> Printf.printf "nodata: %g\n" v
+  | Ok None -> print_endline "no nodata"
+  | Error e -> print_endline e
+```
+
+```output
 same grid: true
 nodata: 255
 ```
@@ -53,7 +66,7 @@ gives the values it gives on the whole image, bit for bit (`window` in
 cells that jord's tests hold, through a partial file, as a program would
 fetch byte ranges of a remote one:
 
-```ocaml
+```ocaml {.run}
 let bytes =
   In_channel.with_open_bin "../test/geotiff/cog_overviews.tif"
     In_channel.input_all
@@ -84,28 +97,50 @@ let p, d =
 let src = Result.get_ok (Jord_geotiff.grid (Nx_io.Tiff.tags d))
 ```
 
+```output
+val bytes : string =
+  "II*\000\xC0\000\000\000GDAL_STRUCTURAL_METADATA_SIZE=000140 bytes\nLAYOUT=IFDS_BEFORE_DATA\nBLOCK_ORDER=ROW_MAJOR\nBLOCK_LEADER=SIZE_AS_UINT4\nBLOCK_TRAILER=LAST_4_BYTES_REPEATED\nKNOWN_INCOMPATIBLE_EDITION=NO\n \000\018\000\000\001\003\000\001\000\000\000K\000\000\000\001\001\003\000\001\000\000\0003\000\000\000\002\001\003\000\001\000\000\000\b\000\000\000\003\001\003\000\001\000\000\000\b\000\000\000\006\001\003\000\001\000\000\000\001\000\000\000\021\001\003\000\001\000\000\000\001\000\000\000\028\001\003\000\001\000\000\000\001\000\000\000=\001\003\000\001\000\000\000\001\000\000\000B\001\003\000\001\000\000\000\016"... (* string length 5898; truncated *)
+val fetched : int ref = {contents = 0}
+val fill : Nx_io.Partial.t -> (int * int) list -> Nx_io.Partial.t = <fun>
+val ifd : Nx_io.Partial.t -> Nx_io.Partial.t * Nx_io.Tiff.t = <fun>
+val block :
+  Nx_io.Partial.t ->
+  row:int ->
+  col:int ->
+  rows:int -> cols:int -> (int, Nx.Dtype.int8_unsigned_elt, Nx.host) Nx.t =
+  <fun>
+val p : Nx_io.Partial.t = <abstr>
+val d : Nx_io.Tiff.t = <abstr>
+val src : Jord.Grid.t =
+  {Grid.crs = WGS 84 / UTM zone 33N; rows = 51; cols = 75;
+   origin = (500000., 5300000.); row_step = (0., -10.); col_step = (10., 0.)}
+```
+
 The program's grid is 5 × 5 cells of 10 m inside the image, off its
 lattice, so each point lies inside a cell. The values are decoded to
 float64 and compared by their bits:
 
-```ocaml
-# let () =
-    let dst =
-      Grid.v src.crs ~rows:5 ~cols:5 ~origin:(500103.7, 5299896.9)
-        ~row_step:(0., -10.) ~col_step:(10., 0.)
-    in
-    let q = Warp.pixel src (Warp.centres ~at:Nx.Host.on src.crs dst) in
-    let row, col, rows, cols = Warp.window Bilinear src q in
-    let x' = Nx.cast Nx.float64 (block p ~row ~col ~rows ~cols) in
-    let v', ok' = Warp.bilinear ~row ~col src q x' in
-    let whole = Nx_io.load_tiff "../test/geotiff/cog_overviews.tif" in
-    let x = Nx.unpack Nx.uint8 (Nx_io.Tiff.samples (List.hd whole)) in
-    let v, ok = Warp.bilinear src q (Nx.cast Nx.float64 x) in
-    let bits a = Array.map Int64.bits_of_float (Nx.to_array a) in
-    Printf.printf "block (%d, %d) of %d x %d, %d of %d bytes\n" row col rows
-      cols !fetched (String.length bytes);
-    Printf.printf "the same bits: %b, the same mask: %b\n" (bits v = bits v')
-      (Nx.to_array ok = Nx.to_array ok');;
+```ocaml {.run}
+let () =
+  let dst =
+    Grid.v src.crs ~rows:5 ~cols:5 ~origin:(500103.7, 5299896.9)
+      ~row_step:(0., -10.) ~col_step:(10., 0.)
+  in
+  let q = Warp.pixel src (Warp.centres ~at:Nx.Host.on src.crs dst) in
+  let row, col, rows, cols = Warp.window Bilinear src q in
+  let x' = Nx.cast Nx.float64 (block p ~row ~col ~rows ~cols) in
+  let v', ok' = Warp.bilinear ~row ~col src q x' in
+  let whole = Nx_io.load_tiff "../test/geotiff/cog_overviews.tif" in
+  let x = Nx.unpack Nx.uint8 (Nx_io.Tiff.samples (List.hd whole)) in
+  let v, ok = Warp.bilinear src q (Nx.cast Nx.float64 x) in
+  let bits a = Array.map Int64.bits_of_float (Nx.to_array a) in
+  Printf.printf "block (%d, %d) of %d x %d, %d of %d bytes\n" row col rows
+    cols !fetched (String.length bytes);
+  Printf.printf "the same bits: %b, the same mask: %b\n" (bits v = bits v')
+    (Nx.to_array ok = Nx.to_array ok')
+```
+
+```output
 block (10, 10) of 6 x 6, 1355 of 5898 bytes
 the same bits: true, the same mask: true
 ```
@@ -127,7 +162,7 @@ corners `Warp.corners` gives (the Area rules section). Its origin is
 the image's top left corner in zone 34, rounded to the metre and moved
 one cell inside, and its last row passes the image's lower edge:
 
-```ocaml
+```ocaml {.run}
 let x =
   let whole = Nx_io.load_tiff "../test/geotiff/cog_overviews.tif" in
   let x = Nx.unpack Nx.uint8 (Nx_io.Tiff.samples (List.hd whole)) in
@@ -146,16 +181,42 @@ let dst =
   Grid.v zone34 ~rows:9 ~cols:4 ~origin:(ox, oy) ~row_step:(0., -60.)
     ~col_step:(60., 0.)
 
-let q = Warp.pixel src (Warp.corners ~at:Nx.Host.on src.crs dst)
+module Data = struct
+  let q = Warp.pixel src (Warp.corners ~at:Nx.Host.on src.crs dst)
+end
+
+open Data
 ```
 
-```ocaml
-# let () =
-    let v, fraction = Warp.average ~k:(Warp.span src q) src q x in
-    let cents a = Nx.div_s (Nx.round (Nx.mul_s a 100.)) 100. in
-    Printf.printf "origin (%.0f, %.0f)\n" ox oy;
-    Nx.print (Nx.round v);
-    Nx.print (cents fraction);;
+```output
+val x : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [51; 75]
+  [[0, 1, 2, ..., 72, 73, 74],
+   [75, 76, 77, ..., 147, 148, 149],
+   [150, 151, 152, ..., 222, 223, 224],
+   ...,
+   [86, 87, 88, ..., 158, 159, 160],
+   [161, 162, 163, ..., 233, 234, 235],
+   [236, 237, 238, ..., 57, 58, 59]]
+val zone34 : Jord.Crs.t = WGS 84 / UTM zone 34N
+val ox : float = 51302.
+val oy : float = 5317392.
+val dst : Jord.Grid.t =
+  {Grid.crs = WGS 84 / UTM zone 34N; rows = 9; cols = 4;
+   origin = (51302., 5317392.); row_step = (0., -60.); col_step = (60., 0.)}
+module Data : sig val q : Nx.Host.d Nx.float64_t end
+```
+
+```ocaml {.run}
+let () =
+  let v, fraction = Warp.average ~k:(Warp.span src q) src q x in
+  let cents a = Nx.div_s (Nx.round (Nx.mul_s a 100.)) 100. in
+  Printf.printf "origin (%.0f, %.0f)\n" ox oy;
+  Nx.print (Nx.round v);
+  Nx.print (cents fraction)
+```
+
+```output
 origin (51302, 5317392)
 float64 [9; 4]
 [[110, 120, 130, 133],
@@ -191,8 +252,11 @@ and `Warp.span` gives the least that holds every footprint's cells, from
 the corners and after the rule's own placement (the span section of
 [`warp.mli`](../lib/warp.mli)):
 
-```ocaml
-# Warp.span src q;;
+```ocaml {.run}
+Warp.span src q
+```
+
+```output
 - : int = 8
 ```
 
@@ -206,20 +270,23 @@ corners, and the rule runs on that block with its first cell as `~row`
 and `~col`, at the whole image's grid and corners, which gives the whole
 image's bits (the Windows section of [`warp.mli`](../lib/warp.mli)):
 
-```ocaml
-# let () =
-    let row, col, rows, cols = Warp.area_window src q in
-    fetched := 0;
-    let x' = block p ~row ~col ~rows ~cols in
-    let x' = Nx.cast Nx.float64 (Nx.reshape [| rows; cols |] x') in
-    let k = Warp.span src q in
-    let v', f' = Warp.average ~k ~row ~col src q x' in
-    let v, f = Warp.average ~k src q x in
-    let bits a = Array.map Int64.bits_of_float (Nx.to_array a) in
-    Printf.printf "block (%d, %d) of %d x %d, %d of %d bytes\n" row col rows
-      cols !fetched (String.length bytes);
-    Printf.printf "the same bits: %b, the same fraction: %b\n"
-      (bits v = bits v') (bits f = bits f');;
+```ocaml {.run}
+let () =
+  let row, col, rows, cols = Warp.area_window src q in
+  fetched := 0;
+  let x' = block p ~row ~col ~rows ~cols in
+  let x' = Nx.cast Nx.float64 (Nx.reshape [| rows; cols |] x') in
+  let k = Warp.span src q in
+  let v', f' = Warp.average ~k ~row ~col src q x' in
+  let v, f = Warp.average ~k src q x in
+  let bits a = Array.map Int64.bits_of_float (Nx.to_array a) in
+  Printf.printf "block (%d, %d) of %d x %d, %d of %d bytes\n" row col rows
+    cols !fetched (String.length bytes);
+  Printf.printf "the same bits: %b, the same fraction: %b\n"
+    (bits v = bits v') (bits f = bits f')
+```
+
+```output
 block (3, 6) of 48 x 29, 2079 of 5898 bytes
 the same bits: true, the same fraction: true
 ```
@@ -237,42 +304,46 @@ the program reads such a block in two parts and joins them. Here a global
 grid of 1° cells from 180° W is written as a tiled file, and a grid of
 2° cells from 178° E to 178° W is averaged from it:
 
-```ocaml
-# let () =
-    let world =
-      Grid.v Crs.lonlat ~rows:180 ~cols:360 ~origin:(-180., 90.)
-        ~row_step:(0., -1.) ~col_step:(1., 0.)
-    in
-    let x =
-      Nx.init Nx.uint8 [| 180; 360; 1 |] (fun a ->
-          (a.(0) + (3 * a.(1))) mod 251)
-    in
-    let tags = Jord_geotiff.tags world in
-    Nx_io.save_tiff ~tile:(32, 32) ~tags "world.tiff" x;
-    let d = List.hd (Nx_io.load_tiff "world.tiff") in
-    let dst =
-      Grid.v Crs.lonlat ~rows:2 ~cols:2 ~origin:(178., 2.) ~row_step:(0., -2.)
-        ~col_step:(2., 0.)
-    in
-    let q = Warp.pixel world (Warp.corners ~at:Nx.Host.on world.crs dst) in
-    let k = Warp.span world q in
-    let row, col, rows, cols = Warp.area_window world q in
-    let part col cols =
-      match Nx_io.Tiff.window d ~row ~col ~rows ~cols with
-      | Ok x -> Nx.cast Nx.float64 (Nx.unpack Nx.uint8 x)
-      | Error _ -> assert false
-    in
-    let x' =
-      if col + cols <= world.cols then part col cols
-      else
-        Nx.concatenate ~axis:1
-          [ part col (world.cols - col); part 0 (col + cols - world.cols) ]
-    in
-    let v', _ = Warp.average ~k ~row ~col world q x' in
-    let v, _ = Warp.average ~k world q (Nx.cast Nx.float64 x) in
-    let bits a = Array.map Int64.bits_of_float (Nx.to_array a) in
-    Printf.printf "k %d, block (%d, %d) of %d x %d\n" k row col rows cols;
-    Printf.printf "the same bits: %b\n" (bits v = bits v');;
+```ocaml {.run}
+let () =
+  let world =
+    Grid.v Crs.lonlat ~rows:180 ~cols:360 ~origin:(-180., 90.)
+      ~row_step:(0., -1.) ~col_step:(1., 0.)
+  in
+  let x =
+    Nx.init Nx.uint8 [| 180; 360; 1 |] (fun a ->
+        (a.(0) + (3 * a.(1))) mod 251)
+  in
+  let tags = Jord_geotiff.tags world in
+  Nx_io.save_tiff ~tile:(32, 32) ~tags "world.tiff" x;
+  let d = List.hd (Nx_io.load_tiff "world.tiff") in
+  let dst =
+    Grid.v Crs.lonlat ~rows:2 ~cols:2 ~origin:(178., 2.) ~row_step:(0., -2.)
+      ~col_step:(2., 0.)
+  in
+  let q = Warp.pixel world (Warp.corners ~at:Nx.Host.on world.crs dst) in
+  let k = Warp.span world q in
+  let row, col, rows, cols = Warp.area_window world q in
+  let part col cols =
+    match Nx_io.Tiff.window d ~row ~col ~rows ~cols with
+    | Ok x -> Nx.cast Nx.float64 (Nx.unpack Nx.uint8 x)
+    | Error _ -> assert false
+  in
+  let x' =
+    if col + cols <= world.cols then part col cols
+    else
+      Nx.concatenate ~axis:1
+        [ part col (world.cols - col); part 0 (col + cols - world.cols) ]
+  in
+  let v', _ = Warp.average ~k ~row ~col world q x' in
+  let v, _ = Warp.average ~k world q (Nx.cast Nx.float64 x) in
+  let bits a = Array.map Int64.bits_of_float (Nx.to_array a) in
+  Printf.printf "k %d, block (%d, %d) of %d x %d\n" k row col rows cols;
+  Printf.printf "the same bits: %b\n" (bits v = bits v');
+  Sys.remove "world.tiff"
+```
+
+```output
 k 3, block (88, 358) of 5 x 5
 the same bits: true
 ```
@@ -290,15 +361,21 @@ the raster's whole width.
 `Jord_geotiff.grid` refuses tags that do not state a grid jord can read,
 such as an image with no georeference at all:
 
-```ocaml
-# let () =
-    Nx_io.save_tiff "plain.tiff" (Nx.zeros Nx.uint8 [| 2; 3; 1 |]);
-    let tags = Nx_io.Tiff.tags (List.hd (Nx_io.load_tiff "plain.tiff")) in
-    match Jord_geotiff.grid tags with
-    | Ok _ -> print_endline "a grid"
-    | Error e -> print_endline e;;
+```ocaml {.run}
+let () =
+  Nx_io.save_tiff "plain.tiff" (Nx.zeros Nx.uint8 [| 2; 3; 1 |]);
+  let tags = Nx_io.Tiff.tags (List.hd (Nx_io.load_tiff "plain.tiff")) in
+  Sys.remove "plain.tiff";
+  match Jord_geotiff.grid tags with
+  | Ok _ -> print_endline "a grid"
+  | Error e -> print_endline e
+```
+
+```output
 GeoKeyDirectory (34735) is missing
 ```
 
 The Grids section of [`jord_geotiff.mli`](../lib/geotiff/jord_geotiff.mli)
 lists the tags and keys a grid is read from.
+
+<!-- quill 2260a9d36c4be31e09ae371b42f87dbb -->

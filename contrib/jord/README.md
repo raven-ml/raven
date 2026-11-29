@@ -47,7 +47,6 @@ jord is not in the opam repository yet, and it builds against raven's
 need). Outside it, opam pins raven's packages at `main`, and jord from
 its directory, and installs jord with the nx it needs:
 
-<!-- $MDX skip -->
 ```bash
 opam pin add -n git+https://github.com/raven-ml/raven.git#main
 opam pin add -n jord git+https://github.com/raven-ml/raven.git#main --subpath contrib/jord
@@ -58,17 +57,26 @@ opam install jord
 
 This program finds the cell of a 10 m grid that holds a point of Berlin:
 
-```ocaml
-# open Jord;;
-# let () =
-    let lonlat = Nx.create Nx.float64 [| 1; 2 |] [| 13.4; 52.5 |] in
-    let utm = Crs.utm_at ~lon:13.4 ~lat:52.5 in
-    let grid =
-      Grid.v utm ~rows:1000 ~cols:1000 ~origin:(388000., 5823000.)
-        ~row_step:(0., -10.) ~col_step:(10., 0.)
-    in
-    let xy = Crs.transform ~src:Crs.lonlat ~dst:utm lonlat in
-    Nx.print (Grid.pixel grid xy);;
+```ocaml {.run}
+#require "jord"
+#require "nx"
+```
+
+```ocaml {.run}
+open Jord
+
+let () =
+  let lonlat = Nx.create Nx.float64 [| 1; 2 |] [| 13.4; 52.5 |] in
+  let utm = Crs.utm_at ~lon:13.4 ~lat:52.5 in
+  let grid =
+    Grid.v utm ~rows:1000 ~cols:1000 ~origin:(388000., 5823000.)
+      ~row_step:(0., -10.) ~col_step:(10., 0.)
+  in
+  let xy = Crs.transform ~src:Crs.lonlat ~dst:utm lonlat in
+  Nx.print (Grid.pixel grid xy)
+```
+
+```output
 float64 [1; 2]
 [[514.47592, 339.07313]]
 ```
@@ -96,3 +104,5 @@ links no file reader.
 ## Licence
 
 ISC, as [LICENSE](LICENSE) states.
+
+<!-- quill 3b1a4775dc1d25b61787c76fe50b9367 -->

@@ -6,12 +6,23 @@ follows are in [`alda.mli`](../lib/alda.mli): the Classical designs section
 for IIR filters, the Kernels section for windowed sincs and the Tap
 designs section for linear-phase and minimum-phase taps.
 
-```ocaml
+```ocaml {.run}
+#require "alda"
+#require "nx"
+```
+
+```ocaml {.run}
 let rate = 8_000.
 let pi = Float.pi
 
 (* [peak a] is the largest magnitude of a float array. *)
 let peak a = Array.fold_left (fun m v -> Float.max m (Float.abs v)) 0. a
+```
+
+```output
+val rate : float = 8000.
+val pi : float = 3.14159265358979312
+val peak : float array -> float = <fun>
 ```
 
 ## Meeting a specification
@@ -21,7 +32,7 @@ band within a ripple and the stop band below a rejection, and the edges at
 which `Iir.design` places them. Here a low pass flat within 0.1 dB to
 1 kHz and 80 dB down from 1.5 kHz:
 
-```ocaml
+```ocaml {.run}
 let order, family, band =
   Alda.Iir.meet ~rate ~ripple:0.1 ~reject:80. `Elliptic
     (Alda.Iir.Lowpass { pass = 1000.; stop = 1500. })
@@ -36,13 +47,26 @@ let () =
   assert (order < butter)
 ```
 
+```output
+val order : int = 8
+val family : Alda.Iir.family =
+  Alda.Iir.Elliptic {Alda.Iir.ripple = 0.1; reject = 80.}
+val band : float Alda.Iir.band = Alda.Iir.Lowpass 1000.
+val elliptic : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4; 6]
+  [[0.17728852, 0.25894077, 0.17728852, 1, -1.4285018, 0.53473086],
+   [0.17728852, -0.02427124, 0.17728852, 1, -1.3840129, 0.65992416],
+   [0.17728852, -0.1368618, 0.17728852, 1, -1.3439157, 0.81359163],
+   [0.17728852, -0.17186157, 0.17728852, 1, -1.349432, 0.94180656]]
+```
+
 `Taps.meet` does the same for linear-phase taps, with tolerances in the
 gain's own units, 0.01 in the pass band and 10⁻⁴ (80 dB) in the stop band.
 It certifies the gain between every pair of frequencies on the designed
 taps, so the length it returns meets the bands everywhere, and the length
 two taps shorter is proved too short.
 
-```ocaml
+```ocaml {.run}
 let bands =
   Alda.Taps.
     [
@@ -54,12 +78,33 @@ let m = Alda.Taps.meet ~rate ~odd:true Alda.Taps.Symmetric bands
 let lowpass = Alda.Taps.equiripple Nx.float64 ~rate Alda.Taps.Symmetric bands m
 ```
 
+```output
+val bands : Alda.Taps.band list =
+  [{Alda.Taps.lo = 0.; hi = 1000.; gain = (1., 1.); tol = (0.01, 0.01)};
+   {Alda.Taps.lo = 1500.; hi = 4000.; gain = (0., 0.);
+    tol = (0.0001, 0.0001)}]
+val m : int = 55
+val lowpass : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [55]
+  [-0.00018618389, -0.00029250577, 2.4725515e-05, 0.00109335, 0.0025963086,
+   0.0033689647, 0.0020901813, -0.0013224461, -0.0048144399, -0.0051315092,
+   -0.00057043589, 0.0065142998, 0.010237599, 0.005565554, -0.0063103629,
+   -0.016653945, -0.014819768, 0.0021008409, 0.023531833, 0.030424581,
+   0.010039441, -0.029704219, -0.059008579, -0.042789908, 0.033995465,
+   0.15022824, 0.25545003, 0.29780017, 0.25545003, 0.15022824, 0.033995465,
+   -0.042789908, -0.059008579, -0.029704219, 0.010039441, 0.030424581,
+   0.023531833, 0.0021008409, -0.014819768, -0.016653945, -0.0063103629,
+   0.005565554, 0.010237599, 0.0065142998, -0.00057043589, -0.0051315092,
+   -0.0048144399, -0.0013224461, 0.0020901813, 0.0033689647, 0.0025963086,
+   0.00109335, 2.4725515e-05, -0.00029250577, -0.00018618389]
+```
+
 A tolerance linear in frequency states a relative error. A differentiator
 to 3 kHz within 0.1% of its gain `2π f` has the tolerance `2π f / 1000`
 from a band edge above zero, where the antisymmetric taps' gain is forced
 to zero:
 
-```ocaml
+```ocaml {.run}
 let differentiator =
   let lo = 100. and hi = 3000. in
   let bands =
@@ -77,13 +122,20 @@ let differentiator =
   Alda.Taps.equiripple Nx.float64 ~rate Alda.Taps.Antisymmetric bands m
 ```
 
+```output
+val differentiator : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [10]
+  [14.263659, -69.288652, 241.83802, -945.2533, 9987.9234, -9987.9234,
+   945.2533, -241.83802, 69.288652, -14.263659]
+```
+
 ## Responses
 
 The gain and phase of taps on the grid of an `n`-point transform, the
 frequencies `k rate / n` for `k ≤ n / 2` with half the rate included, are
 one `Nx.rfft`. Taps shorter than `n` are padded with zeros by `~s`.
 
-```ocaml
+```ocaml {.run}
 let n = 4096
 
 let gain_db taps =
@@ -97,12 +149,17 @@ let () =
   assert (Array.for_all (fun v -> v < -79.999) stop)
 ```
 
+```output
+val n : int = 4096
+val gain_db : (float, 'a, 'b) Nx.t -> float array = <fun>
+```
+
 A cascade's response is the product of its sections' responses, each the
 ratio of two polynomials in `z⁻¹ = e^(-2πi f / rate)`. Computing it section
 by section keeps each row's poles where the design put them; multiplying
 the rows into one polynomial first does not (the IIR filters section).
 
-```ocaml
+```ocaml {.run}
 (* [response c f] is the cascade's complex response at the frequencies [f],
    [[k]], as real and imaginary parts. *)
 let response c f =
@@ -135,6 +192,12 @@ let () =
   assert (g.(2) < 1.0001e-4)
 ```
 
+```output
+val response :
+  (float, 'a, 'b) Nx.t ->
+  (float, 'c, 'd) Nx.t -> (float, 'c, 'd) Nx.t * (float, 'c, 'd) Nx.t = <fun>
+```
+
 The group delay `-dφ/dω` of a polynomial `P(z⁻¹) = Σ pₖ z⁻ᵏ` is
 `Re (Σ k pₖ z⁻ᵏ / P)` samples (Smith, *Introduction to Digital Filters*,
 "Numerical Computation of Group Delay"): for taps, the transform of `k hₖ`
@@ -145,7 +208,7 @@ circle, the delay is infinite and the ratio gives an infinity or NaN.
 Keep it. A zero in its place would report a delay the filter does not
 have.
 
-```ocaml
+```ocaml {.run}
 (* [delay taps] is the group delay in samples on the transform's grid. *)
 let delay taps =
   let k = Nx.arange_f Nx.float64 0. (Float.of_int (Nx.dim 0 taps)) 1. in
@@ -161,6 +224,11 @@ let () =
   assert (Float.abs (d.(0) -. (Float.of_int (m - 1) /. 2.)) < 1e-9)
 ```
 
+```output
+val delay : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t -> float array =
+  <fun>
+```
+
 ## A notch's width
 
 The cookbook's notch and band pass reach half their peak power, -3 dB, at
@@ -169,7 +237,7 @@ notch of -3 dB width `b` at `freq` has `q = sin w / (2 tan (π b / rate))`
 (the Cookbook sections section). Taking `q` as `freq / b`, the definition
 an analog notch uses, gives a narrower notch at high frequencies:
 
-```ocaml
+```ocaml {.run}
 let notch_q ~freq ~width =
   sin (2. *. pi *. freq /. rate) /. (2. *. tan (pi *. width /. rate))
 
@@ -200,6 +268,12 @@ let () =
   assert (q < freq /. width)
 ```
 
+```output
+val notch_q : freq:float -> width:float -> float = <fun>
+val power : (float, 'a, 'b) Nx.t -> float -> float = <fun>
+val half : (float, 'a, 'b) Nx.t -> float -> float -> float = <fun>
+```
+
 ## Bessel's delay
 
 A Bessel low pass's delay at zero frequency is `ω₃ / Ω` for its edge's
@@ -224,7 +298,7 @@ step response, for which Bessel filters are chosen, degrades with it: an
 order-4 design's overshoot grows from the analog 0.8% to about 9% for an
 edge at a fifth of the rate. An edge well below the rate keeps both:
 
-```ocaml
+```ocaml {.run}
 (* [delay_at c f] is the cascade's group delay in samples at [f], each
    section's numerator's term less its denominator's. *)
 let delay_at c f =
@@ -259,6 +333,10 @@ let () =
   assert (Float.abs (delay_at c 0. -. want) < 1e-9 *. want)
 ```
 
+```output
+val delay_at : (float, 'a, 'b) Nx.t -> float -> float = <fun>
+```
+
 ## Filters from polynomials: Thiran's delay
 
 Linear prediction, Thiran's all-pass and all-pole delays and published
@@ -268,7 +346,7 @@ roots, which the eigenvalues of the companion matrix give
 maximally flat at zero frequency, `τ` samples there, with
 `aₖ = (-1)ᵏ C(N, k) Πᵢ (2τ + i) / (2τ + k + i)` over `i = 0 … N`.
 
-```ocaml
+```ocaml {.run}
 let thiran ~order ~tau =
   let binom n k =
     let r = ref 1. in
@@ -303,6 +381,12 @@ let () =
   assert (Float.abs (delay_at c 0. -. 12.) < 1e-6)
 ```
 
+```output
+val thiran :
+  order:int -> tau:float -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  <fun>
+```
+
 The companion matrix's eigenvalues lose digits as the order grows: against
 the roots computed at 60 digits, Thiran's denominator loses six at order
 10 and every digit at order 20. Up to order 10 the composition holds;
@@ -318,15 +402,18 @@ frequency is then 0 to rounding, and elsewhere the difference of the
 terms' gains; nothing rescales it, so a band pass's gain at its centre is a
 little below 1 when the two low passes' transition bands reach it.
 
-```ocaml
+```ocaml {.run}
 let sinc cutoff =
   Alda.Kernel.(Sinc { cutoff; half_width = 64.; window = Kaiser 8. })
 
-let band =
+let () =
   let taps c = Alda.Kernel.taps Nx.float64 (sinc c) in
-  Nx.sub (taps 0.2) (taps 0.1)
+  let band = Nx.sub (taps 0.2) (taps 0.1) in
+  assert (Float.abs (Nx.item [] (Nx.sum band)) < 1e-15)
+```
 
-let () = assert (Float.abs (Nx.item [] (Nx.sum band)) < 1e-15)
+```output
+val sinc : float -> Alda.Kernel.t = <fun>
 ```
 
 ## Savitzky-Golay at the ends
@@ -338,7 +425,7 @@ reads the first and last windows' polynomials off-centre: output `i < h`
 is the taps at position `i` over the first window. This needs a signal of
 at least `window` samples.
 
-```ocaml
+```ocaml {.run}
 let smooth ~window ~order x =
   let h = window / 2 and n = Nx.dim 0 x in
   let taps at =
@@ -361,12 +448,20 @@ let () =
   assert (Nx.item [] (Nx.max (Nx.abs (Nx.sub y x))) < 1e-12)
 ```
 
+```output
+val smooth :
+  window:int ->
+  order:int ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+```
+
 HTK's delta features are the regression `Σθ θ (c(t+θ) - c(t-θ)) / (2 Σθ θ²)`
 over `θ = 1 … Θ`, with the first and last frames replicated past the
 ends: the first derivative of a straight line's fit over `2Θ + 1` frames,
 ``fir ~edge:`Replicate ~ends:(Θ, Θ)`` of the centre's taps.
 
-```ocaml
+```ocaml {.run}
 let deltas ~theta c =
   let window = (2 * theta) + 1 in
   let taps =
@@ -382,6 +477,13 @@ let () =
   assert (Float.abs (d.(10) -. 20.) < 1e-12)
 ```
 
+```output
+val deltas :
+  theta:int ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+```
+
 ## Choosing the grid of a minimum-phase filter
 
 `Taps.minimum_phase` computes on the grid of the gain it is given. On that
@@ -391,7 +493,7 @@ grid, doubling the grid until the error is small enough. Here the
 minimum-phase version of the equiripple low pass above, its stop band held
 to 80 dB:
 
-```ocaml
+```ocaml {.run}
 let minimum_phase taps =
   let m = Nx.dim 0 taps in
   let rec go n =
@@ -408,7 +510,29 @@ let minimum_phase taps =
 let short = minimum_phase lowpass
 ```
 
+```output
+val minimum_phase :
+  (float, 'a, Nx.host) Nx.t -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  <fun>
+val short : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [55]
+  [0.0014933833, 0.0084147711, 0.027510459, 0.06550091, 0.12325349,
+   0.18980539, 0.24153549, 0.25039637, 0.19944623, 0.097124826, -0.02062318,
+   -0.10548366, -0.12276699, -0.072522479, 0.0091916211, 0.071660872,
+   0.080543329, 0.037992717, -0.021730512, -0.057561373, -0.049524976,
+   -0.0097263908, 0.029916013, 0.042349093, 0.02358862, -0.0078735905,
+   -0.02765962, -0.023841092, -0.003378218, 0.016214967, 0.021414836,
+   0.011620486, -0.0030823428, -0.011492344, -0.0095902584, -0.0016651271,
+   0.0049230458, 0.0059082696, 0.0023540313, -0.001699877, -0.0031338917,
+   -0.0017884481, 0.0003719087, 0.0014552629, 0.0010563652, 4.1787775e-05,
+   -0.00058293265, -0.00050881943, -9.1692386e-05, 0.0001971878,
+   0.00019583042, 4.975475e-05, -5.0460722e-05, -5.7838651e-05,
+   2.3191988e-05]
+```
+
 The same call gives a spectral factor. For taps `h` of nonnegative
 amplitude, the square root of their gain and `~length:((m + 1) / 2)` give
 the minimum-phase `f` with `h = f ∗ flip f`, the factor that a matched pair
 of filters splits `h` into.
+
+<!-- quill 30c44b77a330905b044846fda7179f63 -->

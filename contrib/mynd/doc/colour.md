@@ -12,15 +12,32 @@ The programs below work on a small image of encoded sRGB values in
 [`Mynd.convert`](../lib/mynd.mli), whose fractions the preamble of `Mynd`
 defines.
 
-```ocaml
-let img =
-  Nx.create Nx.float32 [| 4; 5; 3 |]
-    (Array.init 60 (fun k -> Float.of_int ((k * 37) mod 61) /. 60.))
+```ocaml {.run}
+#require "mynd"
+#require "nx"
+#require "rune"
+```
+
+```ocaml {.run}
+module Data = struct
+  let img =
+    Nx.create Nx.float32 [| 4; 5; 3 |]
+      (Array.init 60 (fun k -> Float.of_int ((k * 37) mod 61) /. 60.))
+end
+
+open Data
 
 (* [largest a] is the largest magnitude of a float array. *)
 let largest a = Array.fold_left (fun m v -> Float.max m (Float.abs v)) 0. a
 let floats x = Nx.to_array (Nx.cast Nx.float64 x)
 let distance a b = largest (floats (Nx.sub a b))
+```
+
+```output
+module Data : sig val img : (float, Nx.Dtype.float32_elt, Nx.host) Nx.t end
+val largest : float array -> float = <fun>
+val floats : ('a, 'b, 'c) Nx.t -> float array = <fun>
+val distance : ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t -> float = <fun>
 ```
 
 ## Brightness, contrast and saturation
@@ -34,7 +51,7 @@ for contrast, and each pixel's luma for saturation. Luma is a weighted
 sum of encoded values, which these are (the preamble of
 [`Mynd.Colour`](../lib/mynd.mli)).
 
-```ocaml
+```ocaml {.run}
 let clamp x = Nx.clamp ~min:0. ~max:1. x
 
 let factor x f = Nx.full_like x f
@@ -50,12 +67,22 @@ let saturation f x =
   clamp (Nx.lerp grey x (factor x f))
 ```
 
+```output
+val clamp : (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t = <fun>
+val factor : ('a, 'b, 'c) Nx.t -> 'a -> ('a, 'b, 'c) Nx.t = <fun>
+val brightness : float -> (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t =
+  <fun>
+val contrast : float -> (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t = <fun>
+val saturation : float -> (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t =
+  <fun>
+```
+
 A saturation of `0` gives every pixel its luma in all three channels. A
 grey has no colour to remove, and stays as it is under any saturation,
 since `Nx.lerp a a w` is `a` and the weighted sum of a grey is that grey
 (the preamble of [`Mynd.Colour`](../lib/mynd.mli)):
 
-```ocaml
+```ocaml {.run}
 let () =
   let grey = saturation 0. img in
   let g = Nx.split ~axis:(-1) 3 grey in
@@ -74,7 +101,7 @@ straight colours, before `premultiply` and after `unpremultiply`
 makes the colours linear, joins them and premultiplies, and reverses the
 steps after.
 
-```ocaml
+```ocaml {.run}
 let split x =
   match Nx.split_at ~axis:(-1) [ Nx.dim (-1) x - 1 ] x with
   | [ colour; alpha ] -> (colour, alpha)
@@ -94,6 +121,13 @@ let () =
   assert (distance (of_working (to_working rgba)) rgba < 1e-5)
 ```
 
+```output
+val split : ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t * ('a, 'b, 'c) Nx.t =
+  <fun>
+val to_working : (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t = <fun>
+val of_working : (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t = <fun>
+```
+
 ## Hue
 
 The hue of the HSV form is in turns (the preamble of
@@ -102,7 +136,7 @@ The hue of the HSV form is in turns (the preamble of
 so turning every colour by `d` turns is an addition. A whole turn gives
 the image back.
 
-```ocaml
+```ocaml {.run}
 let turn d x =
   match Nx.split ~axis:(-1) 3 (Mynd.Colour.to_hsv x) with
   | [ h; s; v ] -> Mynd.Colour.of_hsv (Nx.concatenate ~axis:(-1) [ Nx.add h d; s; v ])
@@ -115,6 +149,12 @@ let () =
   assert (distance (by 0.25) (by (-0.75)) < 1e-6)
 ```
 
+```output
+val turn :
+  (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t =
+  <fun>
+```
+
 The turn is differentiable in `d` and in the image. Where a colour
 crosses a sextant boundary of the hexagon of hues (the preamble of
 [`Mynd.Colour`](../lib/mynd.mli)), the derivative in
@@ -122,7 +162,7 @@ crosses a sextant boundary of the hexagon of hues (the preamble of
 ([`Mynd.Colour.of_hsv`](../lib/mynd.mli)), so a loss that turns colours
 by a learned `d` receives a gradient at every value of `d`:
 
-```ocaml
+```ocaml {.run}
 let () =
   let loss d = Nx.sum (turn d img) in
   let g = Rune.grad' loss (Nx.scalar Nx.float32 0.1) in
@@ -142,7 +182,7 @@ matrix (`feColorMatrix`, type `hueRotate`) that keeps the weighted sum
 linear values, where that sum is luminance. Each row sums to
 `1`, so greys stay grey.
 
-```ocaml
+```ocaml {.run}
 let hue_rotate degrees x =
   let a = Float.pi *. degrees /. 180. in
   let c = Float.cos a and s = Float.sin a in
@@ -168,6 +208,11 @@ let () =
   assert (distance (hue_rotate 75. grey) grey < 1e-6)
 ```
 
+```output
+val hue_rotate :
+  float -> (float, 'a, Nx.host) Nx.t -> (float, 'a, Nx.host) Nx.t = <fun>
+```
+
 The weights are rounded to three digits, so luminance is kept to that
 precision. Where exact luminance matters, turn by the HSV form and scale
 each colour by the ratio of its luminances before and after.
@@ -188,7 +233,7 @@ matrix away, the product of sRGB's matrix `M` to XYZ (the preamble of
 the whites, and `M`'s inverse. The constants are CSS Color Module Level
 4's.
 
-```ocaml
+```ocaml {.run}
 let mat a b =
   Array.init 3 (fun i ->
       Array.init 3 (fun j ->
@@ -235,5 +280,31 @@ let () =
   assert (Float.abs lab.(1) < 1e-9 && Float.abs lab.(2) < 1e-9)
 ```
 
+```output
+val mat : float array array -> float array array -> float array array = <fun>
+val srgb_to_xyz : float array array =
+  [|[|0.412390799265959507; 0.357584339383877958; 0.180480788401834291|];
+    [|0.212639005871510356; 0.715168678767755917; 0.0721923153607337137|];
+    [|0.0193308187155918493; 0.119194779794625991; 0.950532152249660589|]|]
+val xyz_to_srgb : float array array =
+  [|[|3.24096994190452126; -1.53738317757009346; -0.498610760293003275|];
+    [|-0.969243636280879839; 1.87596750150772063; 0.0415550574071756121|];
+    [|0.0556300796969936076; -0.203976958888976573; 1.05697151424287861|]|]
+val d65_to_d50 : float array array =
+  [|[|1.04792979254499685; 0.0229468706016096521; -0.0501922662892052424|];
+    [|0.0296278087700559897; 0.990434426753879937; -0.0170737990634188264|];
+    [|-0.00924304064620450408; 0.0150551914902981518; 0.751874281428137059|]|]
+val d65 : float array = [|0.95045592705167159; 1.; 1.08905775075987843|]
+val d50 : float array = [|0.964295676429567705; 1.; 0.82510460251046025|]
+val to_d50 : float array array =
+  [|[|1.04177153457142513; 0.0643281754339187078; -0.106099710005344072|];
+    [|0.00156573486622218734; 0.982233618338685721; 0.0162006467950920954|];
+    [|-0.00204801412419478718; 0.0103281734130556413; 0.991719840711139389|]|]
+val linear_to_lab_d50 :
+  (float, 'a, Nx.host) Nx.t -> (float, 'a, Nx.host) Nx.t = <fun>
+```
+
 The Bradford matrix maps D65's white onto D50's, so sRGB's white lands on
 `(100, 0, 0)` to rounding.
+
+<!-- quill 475c4941b79e12c916d3492875336ed9 -->

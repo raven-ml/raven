@@ -55,7 +55,6 @@ assert space.contains(sample)
 
 **Fehu**
 
-<!-- $MDX skip -->
 ```ocaml
 open Fehu
 
@@ -92,7 +91,6 @@ sample = space.sample()
 
 **Fehu**
 
-<!-- $MDX skip -->
 ```ocaml
 let space =
   Space.Box.create
@@ -115,7 +113,6 @@ space = gym.spaces.MultiBinary(4)  # {0,1}^4
 
 **Fehu**
 
-<!-- $MDX skip -->
 ```ocaml
 let space = Space.Multi_binary.create 4
 ```
@@ -132,7 +129,6 @@ space = gym.spaces.MultiDiscrete([3, 5, 2])  # 3 axes: {0..2}, {0..4}, {0..1}
 
 **Fehu**
 
-<!-- $MDX skip -->
 ```ocaml
 let space = Space.Multi_discrete.create [| 3; 5; 2 |]
 ```
@@ -155,7 +151,6 @@ space = gym.spaces.Dict({
 
 **Fehu**
 
-<!-- $MDX skip -->
 ```ocaml
 let space =
   Space.Tuple.create [
@@ -183,7 +178,6 @@ space = gym.spaces.Text(max_length=32, charset="abcdef")
 
 **Fehu**
 
-<!-- $MDX skip -->
 ```ocaml
 let space = Space.Sequence.create ~max_length:10 (Space.Discrete.create 5)
 let space = Space.Text.create ~charset:"abcdef" ~max_length:32 ()
@@ -193,7 +187,6 @@ let space = Space.Text.create ~charset:"abcdef" ~max_length:32 ()
 
 All space types share the same interface:
 
-<!-- $MDX skip -->
 ```ocaml
 let sample = Space.sample space           (* random element *)
 let valid  = Space.contains space sample  (* membership test *)
@@ -222,7 +215,6 @@ env = gym.make("CartPole-v1", render_mode="human")
 
 **Fehu** does not have a global registry. Environments are constructed directly:
 
-<!-- $MDX skip -->
 ```ocaml
 let env =
   Env.create
@@ -254,7 +246,6 @@ obs, reward, terminated, truncated, info = env.step(action)
 
 **Fehu** uses a record with named fields, and provides a convenience constructor with defaults:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Inside a step callback *)
 Env.step_result
@@ -294,7 +285,6 @@ env.close()
 
 **Fehu**
 
-<!-- $MDX skip -->
 ```ocaml
 let () =
   Nx.Rng.with_key (Nx.Rng.key 42) (fun () ->
@@ -334,7 +324,6 @@ for episode in range(10):
 
 **Fehu** -- manual loop or use `Collect.episodes`:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Manual *)
 let () =
@@ -389,7 +378,6 @@ env = NormalizeObservation(env, mean=0.0, std=1.0)
 
 **`map_observation`** -- transform observations:
 
-<!-- $MDX skip -->
 ```ocaml
 let normalized_env =
   Env.map_observation
@@ -402,7 +390,6 @@ let normalized_env =
 
 **`map_action`** -- transform actions before passing to the inner env:
 
-<!-- $MDX skip -->
 ```ocaml
 let remapped_env =
   Env.map_action
@@ -413,7 +400,6 @@ let remapped_env =
 
 **`map_reward`** -- transform rewards:
 
-<!-- $MDX skip -->
 ```ocaml
 let scaled_env =
   Env.map_reward
@@ -423,7 +409,6 @@ let scaled_env =
 
 **`clip_action`** -- clamp continuous actions to bounds:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Gymnasium *)
 (* from gymnasium.wrappers import ClipAction *)
@@ -435,7 +420,6 @@ let clipped_env = Env.clip_action env
 
 **`clip_observation`** -- clamp observations:
 
-<!-- $MDX skip -->
 ```ocaml
 let clipped_env =
   Env.clip_observation
@@ -446,7 +430,6 @@ let clipped_env =
 
 **`time_limit`** -- enforce maximum episode length:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Gymnasium *)
 (* from gymnasium.wrappers import TimeLimit *)
@@ -460,7 +443,6 @@ let limited_env = Env.time_limit ~max_episode_steps:200 env
 
 When the combinators are not enough, use `Env.wrap` directly:
 
-<!-- $MDX skip -->
 ```ocaml
 let custom_env =
   Env.wrap
@@ -481,7 +463,6 @@ let custom_env =
 
 Wrappers compose by chaining:
 
-<!-- $MDX skip -->
 ```ocaml
 let env =
   base_env
@@ -511,7 +492,6 @@ envs.close()
 
 **Fehu**
 
-<!-- $MDX skip -->
 ```ocaml
 let venv =
   Vec_env.create [env1; env2; env3; env4]
@@ -559,7 +539,6 @@ for step in range(2048):
 
 **Fehu** -- built-in:
 
-<!-- $MDX skip -->
 ```ocaml
 let trajectory =
   Collect.rollout env
@@ -573,7 +552,6 @@ let trajectory =
 
 `Collect.rollout` handles resets on episode boundaries automatically and returns a `Collect.t` record:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Collect.t fields: *)
 trajectory.observations       (* 'obs array *)
@@ -610,7 +588,6 @@ for _ in range(10):
 
 **Fehu** -- built-in:
 
-<!-- $MDX skip -->
 ```ocaml
 let episode_list =
   Collect.episodes env
@@ -623,7 +600,6 @@ let episode_list =
 
 Each element is one episode as a `Collect.t`. Concatenate them with `Collect.concat`:
 
-<!-- $MDX skip -->
 ```ocaml
 let all_transitions = Collect.concat episode_list
 ```
@@ -646,7 +622,6 @@ batch = buffer.sample(batch_size=256)
 
 **Fehu** -- built-in:
 
-<!-- $MDX skip -->
 ```ocaml
 let buf = Buffer.create ~capacity:100_000
 
@@ -671,7 +646,6 @@ let (observations, actions, rewards, next_observations, terminated, truncated) =
 
 ### 8.2 Buffer queries
 
-<!-- $MDX skip -->
 ```ocaml
 let n       = Buffer.size buf       (* current number of stored transitions *)
 let cap     = Buffer.capacity buf   (* maximum capacity *)
@@ -704,7 +678,6 @@ def compute_gae(rewards, values, dones, next_values, gamma=0.99, lam=0.95):
 
 **Fehu** -- built-in, with correct terminated/truncated handling:
 
-<!-- $MDX skip -->
 ```ocaml
 let (advantages, returns) =
   Gae.compute
@@ -719,7 +692,6 @@ let (advantages, returns) =
 
 With a value network, evaluate it on each step's final state:
 
-<!-- $MDX skip -->
 ```ocaml
 let next_values = Array.map (estimate_value model) trajectory.next_observations
 
@@ -752,7 +724,6 @@ def discounted_returns(rewards, dones, gamma=0.99):
 
 **Fehu**
 
-<!-- $MDX skip -->
 ```ocaml
 let mc_returns =
   Gae.returns
@@ -764,7 +735,6 @@ let mc_returns =
 
 ### 9.3 Normalization
 
-<!-- $MDX skip -->
 ```ocaml
 let normalized_advantages = Gae.normalize advantages
 let normalized_custom     = Gae.normalize ~eps:1e-5 advantages
@@ -786,7 +756,6 @@ mean_reward, std_reward = evaluate_policy(
 
 **Fehu** -- built-in:
 
-<!-- $MDX skip -->
 ```ocaml
 let stats =
   Eval.run env
@@ -820,7 +789,6 @@ frame = env.render()  # None for "human", np.ndarray for "rgb_array"
 
 **Fehu**
 
-<!-- $MDX skip -->
 ```ocaml
 let env =
   Env.create
@@ -839,7 +807,6 @@ Render modes are polymorphic variants: `` `Human ``, `` `Rgb_array ``, `` `Ansi 
 
 For `Rgb_array` environments, Fehu uses `Render.image`:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Render.image fields: *)
 (* width        : int                              *)
@@ -859,7 +826,6 @@ env = RecordVideo(env, video_folder="./videos")
 
 **Fehu** -- use `Render.rollout` or `Render.on_render`:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Run a policy and feed frames to a sink *)
 Render.rollout env
@@ -888,7 +854,6 @@ print(info.get("elapsed_steps", 0))
 
 **Fehu** uses typed `Info.t` dictionaries with `Value.t` values:
 
-<!-- $MDX skip -->
 ```ocaml
 let info = Info.of_list [
   ("elapsed_steps", Value.Int 42);

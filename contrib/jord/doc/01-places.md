@@ -4,8 +4,13 @@ The library `jord` holds the rules that need no file format.
 [`jord.mli`](../lib/jord.mli) lists its modules, and this page runs most
 of them on small arrays.
 
-```ocaml
-# open Jord;;
+```ocaml {.run}
+#require "jord"
+#require "nx"
+```
+
+```ocaml {.run}
+open Jord
 ```
 
 ## Systems
@@ -18,9 +23,12 @@ and New Zealand's national grids, NAD83's and GDA94's Albers' conics and
 WGS 84's Pseudo-Mercator, and refuses every other code (the Codes and text
 section), so that no data is read as if it were in one of these:
 
-```ocaml
-# Crs.of_epsg 32633;;
-- : (Crs.t, string) result =
+```ocaml {.run}
+Crs.of_epsg 32633
+```
+
+```output
+- : (Jord.Crs.t, string) result =
 Ok
  {Crs.datum = Crs.Wgs84;
   projection =
@@ -28,10 +36,22 @@ Ok
     (Crs.Transverse_mercator
       {Jord.Crs.lat0 = 0.; lon0 = 15.; k0 = 0.9996; false_easting = 500000.;
        false_northing = 0.})}
-# let () = Format.printf "%a@." Crs.pp (Crs.utm ~zone:33 ~north:false);;
+```
+
+```ocaml {.run}
+let () = Format.printf "%a@." Crs.pp (Crs.utm ~zone:33 ~north:false)
+```
+
+```output
 WGS 84 / UTM zone 33S
-# Crs.of_epsg 25835;;
-- : (Crs.t, string) result =
+```
+
+```ocaml {.run}
+Crs.of_epsg 25835
+```
+
+```output
+- : (Jord.Crs.t, string) result =
 Error "EPSG:25835 is not one of the systems Jord.Crs.of_epsg reads"
 ```
 
@@ -41,13 +61,16 @@ section of [`crs.mli`](../lib/crs.mli)). Zones 33N and 32N share WGS 84,
 so a point of zone 33N goes to zone 32N as its longitude and latitude
 would:
 
-```ocaml
-# let () =
-    let p = Nx.create Nx.float64 [| 1; 2 |] [| 500000.; 5800000. |] in
-    let z32 = Crs.utm ~zone:32 ~north:true in
-    let z33 = Crs.utm ~zone:33 ~north:true in
-    Nx.print (Crs.transform ~src:z33 ~dst:Crs.lonlat p);
-    Nx.print (Crs.transform ~src:z33 ~dst:z32 p);;
+```ocaml {.run}
+let () =
+  let p = Nx.create Nx.float64 [| 1; 2 |] [| 500000.; 5800000. |] in
+  let z32 = Crs.utm ~zone:32 ~north:true in
+  let z33 = Crs.utm ~zone:33 ~north:true in
+  Nx.print (Crs.transform ~src:z33 ~dst:Crs.lonlat p);
+  Nx.print (Crs.transform ~src:z33 ~dst:z32 p)
+```
+
+```output
 float64 [1; 2]
 [[15, 52.350293]]
 float64 [1; 2]
@@ -61,8 +84,8 @@ The point lies on zone 33's central meridian, 15°E, and 6° from zone 32's,
 From here on the toplevel prints each system as `Crs.pp` does, by its EPSG
 name:
 
-```ocaml
-# #install_printer Crs.pp;;
+```ocaml {.run}
+#install_printer Crs.pp
 ```
 
 ## Grids
@@ -72,18 +95,33 @@ pixel point to its system's plane (the preamble of
 [`grid.mli`](../lib/grid.mli)). `Grid.window` is a block of a grid's
 cells, as a tile of a larger image:
 
-```ocaml
-# let grid =
-    Grid.v (Crs.utm ~zone:33 ~north:true) ~rows:4 ~cols:4
-      ~origin:(500000., 5800040.) ~row_step:(0., -10.) ~col_step:(10., 0.);;
-val grid : Grid.t =
+```ocaml {.run}
+let grid =
+  Grid.v (Crs.utm ~zone:33 ~north:true) ~rows:4 ~cols:4
+    ~origin:(500000., 5800040.) ~row_step:(0., -10.) ~col_step:(10., 0.)
+```
+
+```output
+val grid : Jord.Grid.t =
   {Grid.crs = WGS 84 / UTM zone 33N; rows = 4; cols = 4;
    origin = (500000., 5800040.); row_step = (0., -10.); col_step = (10., 0.)}
-# let tile = Grid.window ~row:2 ~col:2 ~rows:2 ~cols:2 grid;;
-val tile : Grid.t =
+```
+
+```ocaml {.run}
+let tile = Grid.window ~row:2 ~col:2 ~rows:2 ~cols:2 grid
+```
+
+```output
+val tile : Jord.Grid.t =
   {Grid.crs = WGS 84 / UTM zone 33N; rows = 2; cols = 2;
    origin = (500020., 5800020.); row_step = (0., -10.); col_step = (10., 0.)}
-# let () = Nx.print (Grid.centres ~at:Nx.Host.on tile);;
+```
+
+```ocaml {.run}
+let () = Nx.print (Grid.centres ~at:Nx.Host.on tile)
+```
+
+```output
 float64 [2; 2; 2]
 [[[500025, 5800015],
   [500035, 5800015]],
@@ -102,17 +140,26 @@ points and offsets that cut it into rings and the rings into features (the
 preamble of [`polygons.mli`](../lib/polygons.mli)). This square of 24 m in
 `grid`'s system starts at the grid's corner:
 
-```ocaml
-# let square =
-    let pts =
-      [| 500000.; 5800040.; 500024.; 5800040.; 500024.; 5800016.;
-         500000.; 5800016. |]
-    in
-    Polygons.v grid.crs (Nx.create Nx.float64 [| 4; 2 |] pts)
-      ~rings:[| 0; 4 |] ~features:[| 0; 1 |];;
-val square : Polygons.t =
-  {Polygons.crs = WGS 84 / UTM zone 33N; points = <abstr>; rings = [|0; 4|];
-   features = [|0; 1|]}
+```ocaml {.run}
+let square =
+  let pts =
+    [| 500000.; 5800040.; 500024.; 5800040.; 500024.; 5800016.;
+       500000.; 5800016. |]
+  in
+  Polygons.v grid.crs (Nx.create Nx.float64 [| 4; 2 |] pts)
+    ~rings:[| 0; 4 |] ~features:[| 0; 1 |]
+```
+
+```output
+val square : Jord.Polygons.t =
+  {Polygons.crs = WGS 84 / UTM zone 33N;
+   points =
+    float64 [4; 2]
+    [[500000, 5800040],
+     [500024, 5800040],
+     [500024, 5800016],
+     [500000, 5800016]];
+   rings = [|0; 4|]; features = [|0; 1|]}
 ```
 
 `Rasterize.centres` gives the cells whose centre lies in the square, and
@@ -121,13 +168,28 @@ section of [`rasterize.mli`](../lib/rasterize.mli)). Each is a relation,
 the features' indices and the cells' flat indices, `row × cols + col` (the
 preamble):
 
-```ocaml
-# let print_relation (f, c) = Nx.print f; Nx.print c;;
+```ocaml {.run}
+let print_relation (f, c) = Nx.print f; Nx.print c
+```
+
+```output
 val print_relation : ('a, 'b, 'c) Nx.t * ('d, 'e, 'f) Nx.t -> unit = <fun>
-# let () = print_relation (Rasterize.centres grid square);;
+```
+
+```ocaml {.run}
+let () = print_relation (Rasterize.centres grid square)
+```
+
+```output
 int64 [4] [0, 0, 0, 0]
 int64 [4] [0, 1, 4, 5]
-# let () = print_relation (Rasterize.touched grid square);;
+```
+
+```ocaml {.run}
+let () = print_relation (Rasterize.touched grid square)
+```
+
+```output
 int64 [9] [0, 0, 0, 0, 0, 0, 0, 0, 0]
 int64 [9] [0, 1, 2, 4, 5, 6, 8, 9, 10]
 ```
@@ -143,8 +205,11 @@ square covers, the weights of an area-weighted mean, which the
 Compositions paragraph of [`rasterize.mli`](../lib/rasterize.mli)
 composes:
 
-```ocaml
-# let () = let _, _, area = Rasterize.areas grid square in Nx.print area;;
+```ocaml {.run}
+let () = let _, _, area = Rasterize.areas grid square in Nx.print area
+```
+
+```output
 float64 [9] [1, 1, 0.4, 1, 1, 0.4, 0.4, 0.4, 0.16]
 ```
 
@@ -158,21 +223,30 @@ cell's centre. `Warp.centres` takes the centres into the source's system,
 preamble of [`warp.mli`](../lib/warp.mli)). Here a source of 2 × 2 cells
 of 20 m is read on `grid`, whose cells are 10 m:
 
-```ocaml
-# let src =
-    Grid.v grid.crs ~rows:2 ~cols:2 ~origin:(500000., 5800040.)
-      ~row_step:(0., -20.) ~col_step:(20., 0.);;
-val src : Grid.t =
+```ocaml {.run}
+let src =
+  Grid.v grid.crs ~rows:2 ~cols:2 ~origin:(500000., 5800040.)
+    ~row_step:(0., -20.) ~col_step:(20., 0.)
+```
+
+```output
+val src : Jord.Grid.t =
   {Grid.crs = WGS 84 / UTM zone 33N; rows = 2; cols = 2;
    origin = (500000., 5800040.); row_step = (0., -20.); col_step = (20., 0.)}
-# let () =
-    let x = Nx.create Nx.float64 [| 2; 2 |] [| 0.; 1.; 2.; 3. |] in
-    let p = Warp.pixel src (Warp.centres ~at:Nx.Host.on src.crs grid) in
-    let near, _ = Warp.nearest src p x in
-    let lin, ok = Warp.bilinear src p x in
-    Nx.print near;
-    Nx.print lin;
-    Nx.print ok;;
+```
+
+```ocaml {.run}
+let () =
+  let x = Nx.create Nx.float64 [| 2; 2 |] [| 0.; 1.; 2.; 3. |] in
+  let p = Warp.pixel src (Warp.centres ~at:Nx.Host.on src.crs grid) in
+  let near, _ = Warp.nearest src p x in
+  let lin, ok = Warp.bilinear src p x in
+  Nx.print near;
+  Nx.print lin;
+  Nx.print ok
+```
+
+```output
 float64 [4; 4]
 [[0, 0, 1, 1],
  [0, 0, 1, 1],
@@ -214,23 +288,32 @@ its special values (the preamble of [`band.mli`](../lib/band.mli)).
 `Band.decode` gives the values and a mask of the DNs that are not
 special:
 
-```ocaml
-# let band =
-    { Band.name = Some "B04"; common_name = Some "red";
-      center_wavelength = Some 0.665; full_width_half_max = Some 0.038;
-      unit = None; kind = Measurement; scale = 1e-4; offset = -0.1;
-      nodata = Some 0.; saturated = Some 65535. };;
-val band : Band.t =
+```ocaml {.run}
+let band =
+  { Band.name = Some "B04"; common_name = Some "red";
+    center_wavelength = Some 0.665; full_width_half_max = Some 0.038;
+    unit = None; kind = Measurement; scale = 1e-4; offset = -0.1;
+    nodata = Some 0.; saturated = Some 65535. }
+```
+
+```output
+val band : Jord.Band.t =
   {Band.name = Some "B04"; common_name = Some "red";
    center_wavelength = Some 0.665; full_width_half_max = Some 0.038;
    unit = None; kind = Band.Measurement; scale = 0.0001; offset = -0.1;
    nodata = Some 0.; saturated = Some 65535.}
-# let () =
-    let dn = Nx.create Nx.uint16 [| 4 |] [| 0; 1000; 3000; 65535 |] in
-    let v, ok = Band.decode band Nx.float32 dn in
-    Nx.print v;
-    Nx.print ok;
-    Nx.print (Band.saturated band dn);;
+```
+
+```ocaml {.run}
+let () =
+  let dn = Nx.create Nx.uint16 [| 4 |] [| 0; 1000; 3000; 65535 |] in
+  let v, ok = Band.decode band Nx.float32 dn in
+  Nx.print v;
+  Nx.print ok;
+  Nx.print (Band.saturated band dn)
+```
+
+```output
 float32 [4] [0, 0, 0.2, 0]
 bool [4] [false, true, true, false]
 bool [4] [false, false, false, true]
@@ -252,22 +335,37 @@ Reflectance section of [`sentinel2.mli`](../lib/sentinel2.mli)).
 reflectance. [STAC items](05-stac.md) give the DNs' grids and
 [Sentinel-2 metadata](06-safe.md) reads these values from a product:
 
-```ocaml
-# let metadata =
-    { Sentinel2.baseline = "05.10"; quantification = 10000.;
-      offsets = [ (Sentinel2.B04, -1000) ]; nodata = 0; saturated = 65535;
-      wavelengths = [] };;
-val metadata : Sentinel2.metadata =
+```ocaml {.run}
+let metadata =
+  { Sentinel2.baseline = "05.10"; quantification = 10000.;
+    offsets = [ (Sentinel2.B04, -1000) ]; nodata = 0; saturated = 65535;
+    wavelengths = [] }
+```
+
+```output
+val metadata : Jord.Sentinel2.metadata =
   {Sentinel2.baseline = "05.10"; quantification = 10000.;
    offsets = [(Sentinel2.B04, -1000)]; nodata = 0; saturated = 65535;
    wavelengths = []}
-# let red : Band.t = Result.get_ok (Sentinel2.reflectance metadata B04);;
-val red : Band.t =
+```
+
+```ocaml {.run}
+let red : Band.t = Result.get_ok (Sentinel2.reflectance metadata B04)
+```
+
+```output
+val red : Jord.Band.t =
   {Band.name = Some "B04"; common_name = None; center_wavelength = None;
    full_width_half_max = None; unit = None; kind = Band.Measurement;
    scale = 0.0001; offset = -0.1; nodata = Some 0.; saturated = Some 65535.}
-# Sentinel2.reflectance metadata B08;;
-- : (Band.t, string) result =
+```
+
+```ocaml {.run}
+Sentinel2.reflectance metadata B08
+```
+
+```output
+- : (Jord.Band.t, string) result =
 Error "baseline 05.10 states offsets; none is given for B08"
 ```
 
@@ -278,15 +376,18 @@ classes a model rejects, here those of no data, defective data, and cloud
 of medium and high probability, as in the example of
 [`jord.mli`](../lib/jord.mli):
 
-```ocaml
-# let () =
-    let scl = Nx.create Nx.uint8 [| 5 |] [| 0; 4; 8; 9; 6 |] in
-    let masked =
-      Sentinel2.Scl.
-        [ No_data; Saturated_or_defective; Cloud_medium_probability;
-          Cloud_high_probability ]
-    in
-    Nx.print (Sentinel2.Scl.mem masked scl);;
+```ocaml {.run}
+let () =
+  let scl = Nx.create Nx.uint8 [| 5 |] [| 0; 4; 8; 9; 6 |] in
+  let masked =
+    Sentinel2.Scl.
+      [ No_data; Saturated_or_defective; Cloud_medium_probability;
+        Cloud_high_probability ]
+  in
+  Nx.print (Sentinel2.Scl.mem masked scl)
+```
+
+```output
 bool [5] [true, false, true, true, false]
 ```
 
@@ -295,9 +396,12 @@ bool [5] [true, false, true, true, false]
 providers it names hold γ⁰ as linear power (the Linear power paragraph of
 [`sentinel1.mli`](../lib/sentinel1.mli)):
 
-```ocaml
-# Sentinel1.of_name "VH";;
-- : Sentinel1.polarisation option = Some Sentinel1.VH
+```ocaml {.run}
+Sentinel1.of_name "VH"
+```
+
+```output
+- : Jord.Sentinel1.polarisation option = Some Sentinel1.VH
 ```
 
 `Landsat` states, for each sensor of Collection 2 Level-2, its bands as
@@ -313,8 +417,11 @@ read as bits (the Bitfield bands section of
 Sentinel-2, whose layers are files named by a code that the two products
 assign to different bands:
 
-```ocaml
-# (Hls.name L30 Nir_narrow, Hls.name S30 Nir_narrow);;
+```ocaml {.run}
+(Hls.name L30 Nir_narrow, Hls.name S30 Nir_narrow)
+```
+
+```output
 - : string * string = ("B05", "B8A")
 ```
 
@@ -322,12 +429,15 @@ assign to different bands:
 Quantities paragraph of [`hls.mli`](../lib/hls.mli) states, so
 `Band.decode` turns a reflective layer's DNs into reflectance:
 
-```ocaml
-# let () =
-    let dn = Nx.create Nx.int16 [| 3 |] [| -9999; 0; 1234 |] in
-    let v, ok = Band.decode (Hls.band S30 Red) Nx.float32 dn in
-    Nx.print v;
-    Nx.print ok;;
+```ocaml {.run}
+let () =
+  let dn = Nx.create Nx.int16 [| 3 |] [| -9999; 0; 1234 |] in
+  let v, ok = Band.decode (Hls.band S30 Red) Nx.float32 dn in
+  Nx.print v;
+  Nx.print ok
+```
+
+```output
 float32 [3] [0, 0, 0.1234]
 bool [3] [false, true, true]
 ```
@@ -339,15 +449,18 @@ keeps the pixels that are neither cloud nor shadow, and masks
 `Hls.Fmask.fill` with them, as the Bitfield bands section of
 [`band.mli`](../lib/band.mli) says a program must:
 
-```ocaml
-# let () =
-    let fmask = Nx.create Nx.uint8 [| 4 |] [| 0; 2; 100; 255 |] in
-    let cloud = Hls.Fmask.(any [ Cloud; Cloud_shadow ] fmask) in
-    let clear =
-      Nx.logical_not (Nx.logical_or (Hls.Fmask.fill fmask) cloud)
-    in
-    Nx.print cloud;
-    Nx.print clear;;
+```ocaml {.run}
+let () =
+  let fmask = Nx.create Nx.uint8 [| 4 |] [| 0; 2; 100; 255 |] in
+  let cloud = Hls.Fmask.(any [ Cloud; Cloud_shadow ] fmask) in
+  let clear =
+    Nx.logical_not (Nx.logical_or (Hls.Fmask.fill fmask) cloud)
+  in
+  Nx.print cloud;
+  Nx.print clear
+```
+
+```output
 bool [4] [false, true, false, true]
 bool [4] [true, false, true, false]
 ```
@@ -359,11 +472,20 @@ A product's identifier names its product, its tile and an instant
 (the Identity section of [`hls.mli`](../lib/hls.mli) says what the instant
 is):
 
-```ocaml
-# let id = Result.get_ok (Hls.id "HLS.S30.T21JVF.2026306T134221.v2.0");;
-val id : Hls.id =
+```ocaml {.run}
+let id = Result.get_ok (Hls.id "HLS.S30.T21JVF.2026306T134221.v2.0")
+```
+
+```output
+val id : Jord.Hls.id =
   {Hls.product = Hls.S30; tile = "21JVF"; stamp = 1793626941.}
-# Time.date id.stamp;;
+```
+
+```ocaml {.run}
+Time.date id.stamp
+```
+
+```output
 - : int * int * int = (2026, 11, 2)
 ```
 
@@ -374,11 +496,14 @@ indices at 250 m, and MOD09A1, surface reflectance at 500 m. Each product
 is one tile of MODLAND's sinusoidal tiling, and `Modis.tile` is that tile's
 grid on `Crs.modis` (the Tiles section of [`modis.mli`](../lib/modis.mli)):
 
-```ocaml
-# let () =
-    let tile = Modis.tile Mod09a1 ~h:18 ~v:4 in
-    let x, y = tile.origin in
-    Printf.printf "%d x %d cells from (%.3f, %.3f)\n" tile.rows tile.cols x y;;
+```ocaml {.run}
+let () =
+  let tile = Modis.tile Mod09a1 ~h:18 ~v:4 in
+  let x, y = tile.origin in
+  Printf.printf "%d x %d cells from (%.3f, %.3f)\n" tile.rows tile.cols x y
+```
+
+```output
 2400 x 2400 cells from (0.000, 5559752.598)
 ```
 
@@ -390,16 +515,19 @@ range of DNs its guide calls valid (the Bands section of
 [`modis.mli`](../lib/modis.mli)). This program keeps the NDVI values that
 decode and whose DNs lie in that range:
 
-```ocaml
-# let () =
-    let dn = Nx.create Nx.int16 [| 3 |] [| -3000; 5000; 12000 |] in
-    let ndvi, ok = Band.decode (Modis.band Mod13q1 Ndvi) Nx.float32 dn in
-    let lo, hi = Modis.valid_range Mod13q1 Ndvi in
-    let in_range =
-      Nx.logical_and (Nx.greater_equal_s dn lo) (Nx.less_equal_s dn hi)
-    in
-    Nx.print ndvi;
-    Nx.print (Nx.logical_and ok in_range);;
+```ocaml {.run}
+let () =
+  let dn = Nx.create Nx.int16 [| 3 |] [| -3000; 5000; 12000 |] in
+  let ndvi, ok = Band.decode (Modis.band Mod13q1 Ndvi) Nx.float32 dn in
+  let lo, hi = Modis.valid_range Mod13q1 Ndvi in
+  let in_range =
+    Nx.logical_and (Nx.greater_equal_s dn lo) (Nx.less_equal_s dn hi)
+  in
+  Nx.print ndvi;
+  Nx.print (Nx.logical_and ok in_range)
+```
+
+```output
 float32 [3] [0, 0.5, 1.2]
 bool [3] [false, true, false]
 ```
@@ -412,13 +540,16 @@ range's 10000.
 This program keeps the pixels that are clear or whose state is not set,
 and masks `Modis.State.fill`:
 
-```ocaml
-# let () =
-    let state = Nx.create Nx.uint16 [| 4 |] [| 0; 1; 2; 65535 |] in
-    let clear = Modis.State.(cloud [ Clear; Not_set ] state) in
-    let fill = Modis.State.fill state in
-    Nx.print clear;
-    Nx.print (Nx.logical_and clear (Nx.logical_not fill));;
+```ocaml {.run}
+let () =
+  let state = Nx.create Nx.uint16 [| 4 |] [| 0; 1; 2; 65535 |] in
+  let clear = Modis.State.(cloud [ Clear; Not_set ] state) in
+  let fill = Modis.State.fill state in
+  Nx.print clear;
+  Nx.print (Nx.logical_and clear (Nx.logical_not fill))
+```
+
+```output
 bool [4] [true, false, false, true]
 bool [4] [true, false, false, false]
 ```
@@ -426,3 +557,5 @@ bool [4] [true, false, false, false]
 DN 65535 is fill in this layer. Its cloud bits read as `Not_set`, so it is
 clear until the program masks the fill, as the Bitfield bands section of
 [`band.mli`](../lib/band.mli) says a program must.
+
+<!-- quill 3fa6b0506889c4665fed742e680d1db5 -->

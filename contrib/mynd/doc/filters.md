@@ -9,14 +9,31 @@ read past the border are in the section Reading outside the image of
 zero past the border, the Laplacian, rank, minimum and maximum filters,
 the bilateral filter and the discrete Gaussian.
 
-```ocaml
-let img =
-  Nx.create Nx.float64 [| 6; 8; 1 |]
-    (Array.init 48 (fun k -> Float.of_int ((k * 29) mod 47) /. 46.))
+```ocaml {.run}
+#require "mynd"
+#require "nx"
+#require "rune"
+```
+
+```ocaml {.run}
+module Data = struct
+  let img =
+    Nx.create Nx.float64 [| 6; 8; 1 |]
+      (Array.init 48 (fun k -> Float.of_int ((k * 29) mod 47) /. 46.))
+end
+
+open Data
 
 let largest a = Array.fold_left (fun m v -> Float.max m (Float.abs v)) 0. a
 let floats x = Nx.to_array (Nx.cast Nx.float64 x)
 let distance a b = largest (floats (Nx.sub a b))
+```
+
+```output
+module Data : sig val img : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t end
+val largest : float array -> float = <fun>
+val floats : ('a, 'b, 'c) Nx.t -> float array = <fun>
+val distance : ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t -> float = <fun>
 ```
 
 ## Box blur
@@ -27,10 +44,18 @@ are a column of `1 / k` times a row of `1 / k`, so it is two calls of
 ([`Mynd.Filter.correlate`](../lib/mynd.mli)), so the two differ from one
 call of `k²` products by rounding:
 
-```ocaml
+```ocaml {.run}
 let box edge k x =
   let w = Nx.full Nx.float64 [| k; 1 |] (1. /. Float.of_int k) in
   Mynd.Filter.correlate ~edge (Nx.reshape [| 1; k |] w) (Mynd.Filter.correlate ~edge w x)
+```
+
+```output
+val box :
+  [< Nx.extension ] ->
+  int ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
 ```
 
 For a large `k`, running sums cost two subtractions a pixel at any
@@ -38,7 +63,7 @@ extent. The image is extended as the window reads it, summed along each
 axis from a zero, and each window's sum is the difference of two running
 sums `k` apart:
 
-```ocaml
+```ocaml {.run}
 (* [cut ~axis lo hi x] is [x]'s elements [lo] to [hi - 1] along [axis]. *)
 let cut ~axis lo hi x =
   Nx.slice (List.init (Nx.ndim x + axis) (fun _ -> Nx.A) @ [ Nx.R (lo, hi) ]) x
@@ -57,6 +82,15 @@ let box_sums edge k x =
 let () = assert (distance (box `Replicate 5 img) (box_sums `Replicate 5 img) < 1e-12)
 ```
 
+```output
+val cut : axis:int -> int -> int -> ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t =
+  <fun>
+val window_sums : axis:int -> int -> ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t =
+  <fun>
+val box_sums :
+  Nx.extension -> int -> (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t = <fun>
+```
+
 The running sums grow along the image, so their differences carry the
 rounding of the largest of them. In float32, take the sums in float64.
 
@@ -71,7 +105,7 @@ An unsharp mask adds back `a` times the detail that a blur removes,
 `x + a (x - blur x)`, which is `Nx.lerp (blur x) x (1 + a)`. A flat
 region has no detail and stays flat:
 
-```ocaml
+```ocaml {.run}
 let sharpen a x =
   let blur = Mynd.Filter.gaussian ~edge:`Symmetric_half ~radius:4 (Nx.scalar Nx.float64 1.2) x in
   Nx.lerp blur x (Nx.full_like x (1. +. a))
@@ -79,6 +113,13 @@ let sharpen a x =
 let () =
   let flat = Nx.full Nx.float64 [| 5; 5; 1 |] 0.3 in
   assert (distance (sharpen 0.8 flat) flat < 1e-15)
+```
+
+```output
+val sharpen :
+  float ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
 ```
 
 ## A constant past the border
@@ -89,7 +130,7 @@ let () =
 correlate the image less `v` and add back `v` times the weights' sum,
 which a correlation of a constant image gives:
 
-```ocaml
+```ocaml {.run}
 let correlate_with_fill v k x =
   let s = Nx.item [] (Nx.sum k) in
   Nx.add_s (Mynd.Filter.correlate ~edge:`Zero k (Nx.sub_s x v)) (v *. s)
@@ -100,13 +141,20 @@ let () =
   assert (distance (correlate_with_fill 0.7 k flat) flat < 1e-15)
 ```
 
+```output
+val correlate_with_fill :
+  float ->
+  (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t =
+  <fun>
+```
+
 ## Laplacian
 
 The Laplacian `∂²/∂x² + ∂²/∂y²` of a smooth image is approximated by its
 second differences, the weights below. On `x² + y²` it is `4`, exactly,
 at every pixel whose window lies inside the image:
 
-```ocaml
+```ocaml {.run}
 let laplacian edge x =
   let w = Nx.create Nx.float64 [| 3; 3 |] [| 0.; 1.; 0.; 1.; -4.; 1.; 0.; 1.; 0. |] in
   Mynd.Filter.correlate ~edge w x
@@ -116,6 +164,13 @@ let () =
   let l = laplacian `Replicate bowl in
   let inside = Nx.slice [ Nx.R (1, 5); Nx.R (1, 6) ] l in
   assert (distance inside (Nx.full_like inside 4.) = 0.)
+```
+
+```output
+val laplacian :
+  [< Nx.extension ] ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
 ```
 
 Second differences amplify noise. Blurring first, by
@@ -130,7 +185,7 @@ rank `r` of each window sorted, its least element or its greatest. Rank
 ([`Mynd.Filter.median`](../lib/mynd.mli)), which `median` computes in
 less memory.
 
-```ocaml
+```ocaml {.run}
 let rank edge (kh, kw) r x =
   let w = Mynd.Filter.windows ~edge (kh, kw) x in
   let s = Nx.shape w in
@@ -144,6 +199,18 @@ let maximum edge size x = Nx.max ~axes:[ -2; -1 ] (Mynd.Filter.windows ~edge siz
 let () =
   assert (distance (rank `Periodic (3, 3) 4 img) (Mynd.Filter.median ~edge:`Periodic (3, 3) img) = 0.);
   assert (distance (rank `Replicate (3, 3) 0 img) (minimum `Replicate (3, 3) img) = 0.)
+```
+
+```output
+val rank :
+  [< Mynd.extension ] ->
+  int * int -> int -> ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t = <fun>
+val minimum :
+  [< Mynd.extension ] -> int * int -> ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t =
+  <fun>
+val maximum :
+  [< Mynd.extension ] -> int * int -> ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t =
+  <fun>
 ```
 
 Sorting stores `kh kw` elements a pixel, and the minimum and maximum read
@@ -161,7 +228,7 @@ regions and keeps their edges. The colour difference is one Euclidean
 distance across the channels, so the channels of a pixel share their
 weights and no colour bleeds across an edge into another channel.
 
-```ocaml
+```ocaml {.run}
 let bilateral edge ~radius ~space ~range x =
   let k = (2 * radius) + 1 in
   let w = Mynd.Filter.windows ~edge (k, k) x in
@@ -176,10 +243,20 @@ let bilateral edge ~radius ~space ~range x =
   Nx.div (Nx.sum ~axes:[ -2; -1 ] (Nx.mul weight w)) (Nx.sum ~axes:[ -2; -1 ] weight)
 ```
 
+```output
+val bilateral :
+  [< Mynd.extension ] ->
+  radius:int ->
+  space:float ->
+  range:float ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+```
+
 With an infinite range every colour weighs alike, and the filter is the
 Gaussian blur of the same deviation:
 
-```ocaml
+```ocaml {.run}
 let () =
   let b = bilateral `Replicate ~radius:3 ~space:1.1 ~range:Float.infinity img in
   let g = Mynd.Filter.gaussian ~edge:`Replicate ~radius:3 (Nx.scalar Nx.float64 1.1) img in
@@ -204,7 +281,7 @@ back onto those weights, so they sum to `1` exactly. The deviation is
 data, so the weights are differentiable in it, and their variance `σ²`
 has derivative `2σ`.
 
-```ocaml
+```ocaml {.run}
 let discrete ~radius sigma =
   let m = (2 * radius) + 1 in
   let theta j = 2. *. Float.pi *. Float.of_int j /. Float.of_int m in
@@ -235,6 +312,19 @@ let () =
   assert (Nx.shape b = Nx.shape img)
 ```
 
+```output
+val discrete :
+  radius:int ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val discrete_blur :
+  [< Nx.extension ] ->
+  radius:int ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+```
+
 The weights past `r` fold back onto those within it, so the radius must
 hold the kernel's tails, as for the sampled Gaussian.
 
@@ -245,7 +335,7 @@ Deviations are paired with the images (the preamble of
 deviation for each image, here uniformly from `(0.1, 2)`, blurs the
 batch in one call:
 
-```ocaml
+```ocaml {.run}
 let () =
   let batch = Nx.broadcast_to [| 4; 6; 8; 1 |] img in
   let sigmas = Nx.create Nx.float64 [| 4 |] (Array.init 4 (fun _ -> 0.1 +. Random.float 1.9)) in
@@ -257,3 +347,5 @@ A small deviation blurs little. Below `0.3` a neighbour one pixel away
 weighs under `e^(-1/2σ²)`, `0.39 %`, of the centre, and the two passes
 give all the neighbours together under `1.55 %` of a pixel's result. So
 the blur moves a pixel of an 8-bit image by under 4 levels.
+
+<!-- quill 8fccc2214b21952b7abd6bc916707274 -->

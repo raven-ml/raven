@@ -14,7 +14,6 @@ thresholds in its Tables section, the polygon rule in its Masks section.
 `Mynd_coco.box_detections_jsont` a results file. With val2017's
 annotations and a model's results on disk, the primary metric is:
 
-<!-- $MDX skip -->
 ```ocaml
 let read jsont file =
   In_channel.with_open_bin file In_channel.input_all
@@ -32,7 +31,14 @@ The programs below read a dataset of two images and two categories from
 a string. Each annotation's box is a corner, a width and a height. The
 first annotation's segmentation is a polygon, and the others have none:
 
-```ocaml
+```ocaml {.run}
+#require "mynd"
+#require "mynd.coco"
+#require "nx"
+#require "jsont.bytesrw"
+```
+
+```ocaml {.run}
 let decode jsont s =
   match Jsont_bytesrw.decode_string jsont s with
   | Ok v -> v
@@ -55,6 +61,28 @@ let d =
 let () = assert (Array.length d.annotations = 3)
 ```
 
+```output
+val decode : 'a Jsont.t -> string -> 'a = <fun>
+val d : Mynd_coco.dataset =
+  {Mynd_coco.images =
+    [|{Mynd_coco.id = 1; file_name = "a.jpg"; height = 40; width = 60};
+      {Mynd_coco.id = 2; file_name = "b.jpg"; height = 40; width = 60}|];
+   categories =
+    [|{Mynd_coco.id = 1; name = "cat"}; {Mynd_coco.id = 2; name = "dog"}|];
+   annotations =
+    [|{Mynd_coco.id = 1; image = 1; category = 1;
+       box = {Mynd_coco.x = 4.; y = 6.; w = 20.; h = 12.}; area = 240.;
+       crowd = false;
+       segmentation =
+        Mynd_coco.Polygons [[|4.; 6.; 24.; 6.; 24.; 18.; 4.; 18.|]]};
+      {Mynd_coco.id = 2; image = 1; category = 2;
+       box = {Mynd_coco.x = 30.; y = 10.; w = 16.; h = 16.}; area = 256.;
+       crowd = false; segmentation = Mynd_coco.Polygons []};
+      {Mynd_coco.id = 3; image = 2; category = 1;
+       box = {Mynd_coco.x = 10.; y = 10.; w = 30.; h = 20.}; area = 600.;
+       crowd = false; segmentation = Mynd_coco.Polygons []}|]}
+```
+
 ## Boxes from a model
 
 A detector gives each image's boxes as corners `x₀ y₀ x₁ y₁` in float32,
@@ -63,7 +91,7 @@ COCO's boxes in float32, the conversion published pipelines make before
 they write a results file, and each row becomes a detection of OCaml
 floats:
 
-```ocaml
+```ocaml {.run}
 let detections image boxes scores categories =
   let xywh = Nx.to_array (Nx.cast Nx.float64 (Mynd.Box.to_xywh boxes)) in
   Array.mapi
@@ -91,13 +119,34 @@ let dets =
        [| 0.7 |] [| 1 |])
 ```
 
+```output
+val detections :
+  int ->
+  (float, 'a, 'b) Nx.t ->
+  float array -> int array -> Mynd_coco.box Mynd_coco.detection array = <fun>
+val dets : Mynd_coco.box Mynd_coco.detection array =
+  [|{Mynd_coco.image = 1; category = 1; score = 0.9;
+     region = {Mynd_coco.x = 4.; y = 6.; w = 20.; h = 12.}};
+    {Mynd_coco.image = 1; category = 2; score = 0.8;
+     region = {Mynd_coco.x = 30.; y = 10.; w = 12.; h = 16.}};
+    {Mynd_coco.image = 1; category = 1; score = 0.3;
+     region = {Mynd_coco.x = 0.; y = 0.; w = 10.; h = 10.}};
+    {Mynd_coco.image = 2; category = 1; score = 0.7;
+     region = {Mynd_coco.x = 10.; y = 10.; w = 30.; h = 20.}}|]
+```
+
 The cat's two boxes are found above a false positive, and the dog's box
 covers three quarters of its annotation, an IoU of 0.75 that reaches six
 of the ten IoU thresholds. Its precision is that of one box found, and
 `summary` averages the two categories:
 
-```ocaml
-let e = Mynd_coco.evaluate_boxes d dets
+```ocaml {.run}
+module Data = struct
+  let e = Mynd_coco.evaluate_boxes d dets
+end
+
+open Data
+
 let s = Mynd_coco.summary e
 let print v = Printf.sprintf "%.3f" v
 
@@ -107,13 +156,23 @@ let () =
   assert (print s.ar1 = "0.800")
 ```
 
+```output
+module Data : sig val e : Mynd_coco.evaluation end
+val s : Mynd_coco.summary =
+  {Mynd_coco.ap = 0.799999999999999933; ap50 = 0.999999999999999889;
+   ap75 = 0.999999999999999889; ap_small = 0.799999999999999933;
+   ap_medium = nan; ap_large = nan; ar1 = 0.8; ar10 = 0.8; ar100 = 0.8;
+   ar_small = 0.8; ar_medium = nan; ar_large = nan}
+val print : float -> string = <fun>
+```
+
 The tables hold more than the twelve numbers. `e.precision` has axes
 IoU threshold, recall threshold, category, area range and limit, with
 NaN where no annotation of the category counts. Each category's AP is
 the mean of its defined entries over the first two axes, at range all
 (`0`) and limit 100 (`2`):
 
-```ocaml
+```ocaml {.run}
 let per_category (e : Mynd_coco.evaluation) =
   let p = Nx.slice [ Nx.A; Nx.A; Nx.A; Nx.I 0; Nx.I 2 ] e.precision in
   let defined = Nx.logical_not (Nx.isnan p) in
@@ -125,6 +184,11 @@ let () =
   assert (Array.map print ap = [| "1.000"; "0.600" |])
 ```
 
+```output
+val per_category :
+  Mynd_coco.evaluation -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+```
+
 The order of the categories is `e.categories`, by increasing id. This
 mean adds in nx's order; `summary` adds exactly.
 
@@ -134,7 +198,7 @@ The evaluator raises on a detection whose category the dataset does not
 list, so evaluating some categories filters both the dataset and the
 detections:
 
-```ocaml
+```ocaml {.run}
 let only keep (d : Mynd_coco.dataset) dets =
   let filter f a = Array.of_list (List.filter f (Array.to_list a)) in
   let kept_category (c : Mynd_coco.category) = keep c.id
@@ -153,6 +217,14 @@ let () =
   assert (print s.ap = "0.600")
 ```
 
+```output
+val only :
+  (int -> bool) ->
+  Mynd_coco.dataset ->
+  'a Mynd_coco.detection array ->
+  Mynd_coco.dataset * 'a Mynd_coco.detection array = <fun>
+```
+
 ## Masks
 
 A model that predicts masks gives them as booleans `[n; h; w; 1]`.
@@ -161,7 +233,7 @@ compares them with the masks of the annotations: polygons by
 `Mynd_coco.runs`, and the dataset's runs as they are. An annotation
 without a segmentation covers nothing, so this one is masked from its box:
 
-```ocaml
+```ocaml {.run}
 let box_mask ~height ~width (b : Mynd_coco.box) =
   Nx.init Nx.bool [| height; width; 1 |] (fun i ->
       let x = Float.of_int i.(1) and y = Float.of_int i.(0) in
@@ -169,21 +241,29 @@ let box_mask ~height ~width (b : Mynd_coco.box) =
 
 let runs_of b = Mynd.Rle.encode (box_mask ~height:40 ~width:60 b)
 
-let masked =
-  let mask (a : Mynd_coco.annotation) =
-    { a with segmentation = Mynd_coco.Runs (runs_of a.box) }
-  in
-  { d with annotations = Array.map mask d.annotations }
-
-let mask_dets =
-  Array.map
-    (fun (det : Mynd_coco.box Mynd_coco.detection) ->
-      { det with region = runs_of det.region })
-    dets
-
 let () =
+  let masked =
+    let mask (a : Mynd_coco.annotation) =
+      { a with segmentation = Mynd_coco.Runs (runs_of a.box) }
+    in
+    { d with annotations = Array.map mask d.annotations }
+  in
+  let mask_dets =
+    Array.map
+      (fun (det : Mynd_coco.box Mynd_coco.detection) ->
+        { det with region = runs_of det.region })
+      dets
+  in
   let s = Mynd_coco.(summary (evaluate_masks masked mask_dets)) in
   assert (print s.ap = "0.800")
+```
+
+```output
+val box_mask :
+  height:int ->
+  width:int -> Mynd_coco.box -> (bool, Nx.Dtype.bool_elt, Nx.host) Nx.t =
+  <fun>
+val runs_of : Mynd_coco.box -> Mynd.Rle.t = <fun>
 ```
 
 A mask detection's area, which picks its area range, is its pixel count.
@@ -198,7 +278,7 @@ its annotations by `Mynd_coco.runs`, the masks COCO's tools give and
 the models trained on COCO saw. `Mynd.Rle.decode` turns them into masks
 `[h; w; 1]`, and `Mynd.Box.of_xywh` turns the boxes into corners:
 
-```ocaml
+```ocaml {.run}
 let targets (d : Mynd_coco.dataset) (im : Mynd_coco.image) =
   let anns =
     List.filter
@@ -231,6 +311,14 @@ let () =
   assert (Nx.to_array boxes = [| 4.; 6.; 24.; 18.; 30.; 10.; 46.; 26. |])
 ```
 
+```output
+val targets :
+  Mynd_coco.dataset ->
+  Mynd_coco.image ->
+  string * Nx.host Nx.bool_t list *
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
+```
+
 The first annotation's polygon covers its 20 by 12 cells. Its second has
 no segmentation, so its mask is empty.
 
@@ -245,7 +333,7 @@ end lies above the centre and the other does not, and the centre lies
 left of the edge, which the sign of a cross product tells once it is
 read along the edge's direction:
 
-```ocaml
+```ocaml {.run}
 let fill ~height ~width (xy : float array) =
   let centres axis =
     Nx.init Nx.float64 [| height; width; 1 |] (fun i ->
@@ -272,12 +360,20 @@ let fill ~height ~width (xy : float array) =
   !inside
 ```
 
+```output
+val fill :
+  height:int ->
+  width:int -> float array -> (bool, Nx.Dtype.bool_elt, Nx.host) Nx.t = <fun>
+```
+
 On a triangle the two rules differ along the slanted edge:
 
-```ocaml
+```ocaml {.run}
 let () =
   let t = [| 2.2; 3.1; 20.7; 5.5; 9.9; 19.4 |] in
   let centre = Mynd.Rle.encode (fill ~height:23 ~width:31 t) in
   let coco = Mynd_coco.runs ~height:23 ~width:31 (Mynd_coco.Polygons [ t ]) in
   assert (centre.counts <> coco.counts)
 ```
+
+<!-- quill c5710e882a367c96e165446505a6ed84 -->

@@ -9,9 +9,17 @@ program fetches pages of items with the HTTP client it likes. Add
 executable's `libraries`. The toplevel prints each system as `Crs.pp`
 does, by its EPSG name:
 
-```ocaml
-# open Jord;;
-# #install_printer Crs.pp;;
+```ocaml {.run}
+#require "jord"
+#require "jord.stac"
+#require "jsont"
+#require "jsont.bytesrw"
+```
+
+```ocaml {.run}
+open Jord
+
+#install_printer Crs.pp
 ```
 
 ## An item and its grids
@@ -23,7 +31,7 @@ system and one asset. It is STAC 1.0, so its properties state the system
 as `proj:epsg`, and its asset states its shape, its transform and its band
 in `eo:bands`:
 
-```ocaml
+```ocaml {.run}
 let text =
   {|{"type": "Feature", "stac_version": "1.0.0",
      "id": "S2A_MSIL2A_20240629T102021_R065_T33UUU_20240629T161811",
@@ -49,12 +57,20 @@ let text =
                                       "full_width_half_max": 0.038}]}}}|}
 ```
 
+```output
+val text : string =
+  "{\"type\": \"Feature\", \"stac_version\": \"1.0.0\",\n     \"id\": \"S2A_MSIL2A_20240629T102021_R065_T33UUU_20240629T161811\",\n     \"collection\": \"sentinel-2-l2a\",\n     \"geometry\": {\"type\": \"Polygon\",\n                  \"coordinates\": [[[12.0047609, 53.2119778],\n                                   [13.6483415, 53"... (* string length 1474; truncated *)
+```
+
 The program decodes the text, then reads the item:
 
-```ocaml
-# let item =
-    let json = Result.get_ok (Jsont_bytesrw.decode_string Jsont.json text) in
-    Result.get_ok (Jord_stac.item json);;
+```ocaml {.run}
+let item =
+  let json = Result.get_ok (Jsont_bytesrw.decode_string Jsont.json text) in
+  Result.get_ok (Jord_stac.item json)
+```
+
+```output
 val item : Jord_stac.item =
   {Jord_stac.id = "S2A_MSIL2A_20240629T102021_R065_T33UUU_20240629T161811";
    collection = Some "sentinel-2-l2a"; datetime = Some 1719656421.024;
@@ -121,10 +137,19 @@ in Sentinel-1's `start_datetime` and `end_datetime`), and takes an offset
 off (`of_rfc3339` in [`time.mli`](../lib/time.mli)); `Time.date` gives an
 instant's day:
 
-```ocaml
-# Time.of_rfc3339 "2024-06-29 10:20:21+02:00";;
+```ocaml {.run}
+Time.of_rfc3339 "2024-06-29 10:20:21+02:00"
+```
+
+```output
 - : (float, string) result = Ok 1719649221.
-# Time.date 1719656421.024;;
+```
+
+```ocaml {.run}
+Time.date 1719656421.024
+```
+
+```output
 - : int * int * int = (2024, 6, 29)
 ```
 
@@ -205,3 +230,5 @@ preamble of [`jord_safe.mli`](../lib/safe/jord_safe.mli)), so a program
 reads the DNs with a reader of its own. Their widths differ from a
 product's: `B04_10m` states 0.342 µm, where Sentinel-2B's product metadata
 gives B04 646 to 685 nm, 0.039 µm.
+
+<!-- quill 4ed9c30bdc148c988cd1249810d5c5cc -->

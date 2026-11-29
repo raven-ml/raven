@@ -10,7 +10,13 @@ transforms and the warp in the preambles of `Mynd.Transform` and
 `Mynd.Sample`, boxes in the preamble of `Mynd.Box`, and the pairing of
 arrays in its section Batches.
 
-```ocaml
+```ocaml {.run}
+#require "mynd"
+#require "nx"
+#require "rune"
+```
+
+```ocaml {.run}
 let f64 shape a = Nx.create Nx.float64 shape a
 let floats x = Nx.to_array (Nx.cast Nx.float64 x)
 let mat a = f64 [| 3; 3 |] a
@@ -20,6 +26,18 @@ let near a b = Float.abs (a -. b) < 1e-9
    [h] rows and [w] columns: [m]'s inverse at the output's centres. *)
 let reads m (h, w) =
   Mynd.Transform.apply (Nx.inv m) (Mynd.Sample.centres Nx.float64 (h, w))
+```
+
+```output
+val f64 :
+  int array -> float array -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  <fun>
+val floats : ('a, 'b, 'c) Nx.t -> float array = <fun>
+val mat : float array -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val near : float -> float -> bool = <fun>
+val reads :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  int * int -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
 ```
 
 ## One transform for every kind
@@ -34,38 +52,91 @@ with `Mynd.Box.transform` and keypoints with `Mynd.Transform.apply`.
 The image below is 12 rows by 16 columns. Its mask is a block of pixels
 whose box is `4 3 10 7`, and it has two keypoints:
 
-```ocaml
+```ocaml {.run}
 let h, w = (12, 16)
 
-let image =
-  Nx.init Nx.float64 [| h; w; 3 |] (fun i ->
-      Float.of_int ((i.(0) * w) + i.(1) + i.(2)) /. 200.)
+module Data = struct
+  let image =
+    Nx.init Nx.float64 [| h; w; 3 |] (fun i ->
+        Float.of_int ((i.(0) * w) + i.(1) + i.(2)) /. 200.)
 
-let mask =
-  Nx.init Nx.bool [| h; w; 1 |] (fun i ->
-      i.(0) >= 3 && i.(0) < 7 && i.(1) >= 4 && i.(1) < 10)
+  let mask =
+    Nx.init Nx.bool [| h; w; 1 |] (fun i ->
+        i.(0) >= 3 && i.(0) < 7 && i.(1) >= 4 && i.(1) < 10)
+end
+
+open Data
 
 let box = f64 [| 1; 4 |] [| 4.; 3.; 10.; 7. |]
 let keypoints = f64 [| 2; 2 |] [| 5.5; 4.5; 9.; 6. |]
 let () = assert (floats (Mynd.Box.of_mask Nx.float64 mask) = floats box)
 ```
 
+```output
+val h : int = 12
+val w : int = 16
+module Data :
+  sig
+    val image : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
+    val mask : (bool, Nx.Dtype.bool_elt, Nx.host) Nx.t
+  end
+val box : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [1; 4]
+  [[4, 3, 10, 7]]
+val keypoints : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 2]
+  [[5.5, 4.5],
+   [9, 6]]
+```
+
 `Mynd.Transform.rotation` turns about the origin, the image's top-left
 corner. A turn about the image's centre moves the centre to the origin,
 turns and moves it back:
 
-```ocaml
+```ocaml {.run}
 let about (cx, cy) m =
   let t x y = Mynd.Transform.translation (f64 [| 2 |] [| x; y |]) in
   Nx.matmul (t cx cy) (Nx.matmul m (t (-.cx) (-.cy)))
 
 let turn a = Mynd.Transform.rotation (Nx.scalar Nx.float64 a)
 let m = about (8., 6.) (turn (Float.pi /. 6.))
-let at = reads m (h, w)
-let image' = Mynd.Sample.at ~edge:`Zero `Triangle image at
-let mask' = Mynd.Sample.nearest ~edge:`Zero mask at
+
+module Data = struct
+  let at = reads m (h, w)
+  let image' = Mynd.Sample.at ~edge:`Zero `Triangle image at
+  let mask' = Mynd.Sample.nearest ~edge:`Zero mask at
+end
+
+open Data
+
 let box' = Mynd.Box.transform m box
 let keypoints' = Mynd.Transform.apply m keypoints
+```
+
+```output
+val about :
+  float * float ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val turn : float -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val m : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3; 3]
+  [[0.8660254, -0.5, 4.0717968],
+   [0.5, 0.8660254, -3.1961524],
+   [0, 0, 1]]
+module Data :
+  sig
+    val at : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
+    val image' : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t
+    val mask' : (bool, Nx.Dtype.bool_elt, Nx.host) Nx.t
+  end
+val box' : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [1; 4]
+  [[4.0358984, 1.4019238, 11.232051, 7.8660254]]
+val keypoints' : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 2]
+  [[6.5849365, 3.4509619],
+   [8.8660254, 6.5]]
 ```
 
 A pixel of the moved mask is `true` when its centre's preimage lies in
@@ -73,7 +144,7 @@ the mask, so its centre lies in the moved box, and its cell within half a
 pixel of it. The moved mask's box therefore lies in the moved box grown
 by half a pixel on each side:
 
-```ocaml
+```ocaml {.run}
 let () =
   let b = floats (Mynd.Box.of_mask Nx.float64 mask') and t = floats box' in
   assert (b.(0) >= t.(0) -. 0.5 && b.(1) >= t.(1) -. 0.5);
@@ -89,10 +160,14 @@ The program checks each operation on an image of 3 rows and 5 columns:
 `nearest` at the positions the warp reads gives the operation's result,
 bit for bit.
 
-```ocaml
-let x =
-  Nx.init Nx.float64 [| 3; 5; 1 |] (fun i ->
-      Float.of_int ((i.(0) * 5) + i.(1)))
+```ocaml {.run}
+module Data = struct
+  let x =
+    Nx.init Nx.float64 [| 3; 5; 1 |] (fun i ->
+        Float.of_int ((i.(0) * 5) + i.(1)))
+end
+
+open Data
 
 let is_warp m size y =
   let r = Mynd.Sample.nearest ~edge:`Zero x (reads (mat m) size) in
@@ -124,6 +199,13 @@ let () =
             (Mynd.Sample.resize ~edge:`Replicate `Box (6, 15) x))
 ```
 
+```output
+module Data : sig val x : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t end
+val is_warp : float array -> int * int -> (float, 'a, 'b) Nx.t -> bool =
+  <fun>
+val exchange : ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t = <fun>
+```
+
 Resizing an image of `h` rows and `w` columns to `h'` and `w'` scales
 its positions by `w' / w` and `h' / h` under every kernel (the section
 Resizing of [`Mynd.Sample`](../lib/mynd.mli)), so its boxes move by
@@ -140,7 +222,7 @@ larger than the box the two moves give at once, so compose transforms
 first and move the box once. A square of side 2 turned twice by 45° has
 side 4, and turned once by 90° keeps side 2:
 
-```ocaml
+```ocaml {.run}
 let side b = let b = floats b in b.(2) -. b.(0)
 let square = f64 [| 1; 4 |] [| -1.; -1.; 1.; 1. |]
 
@@ -151,13 +233,20 @@ let () =
   assert (near (side twice) 4. && near (side once) 2.)
 ```
 
+```output
+val side : ('a, 'b, 'c) Nx.t -> float = <fun>
+val square : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [1; 4]
+  [[-1, -1, 1, 1]]
+```
+
 A box holds its object, but turning the box gives the box of the turned
 box, which can be much larger than the box of the turned object. A disc
 of radius 4 turned by 45° about its centre keeps a box of side 8, while
 its box's box grows to about 11.3. Moving the object's mask with the
 image and taking `Mynd.Box.of_mask` gives the object's box:
 
-```ocaml
+```ocaml {.run}
 let () =
   let disc =
     Nx.init Nx.bool [| 16; 16; 1 |] (fun i ->
@@ -178,7 +267,7 @@ that meets that line has an unbounded image and moves to NaN (the doc of
 first box lies left of `x = 4` and moves to a finite box, and the second
 crosses the line:
 
-```ocaml
+```ocaml {.run}
 let horizon = mat [| 1.; 0.; 0.; 0.; 1.; 0.; -0.25; 0.; 1. |]
 
 let () =
@@ -191,12 +280,20 @@ let () =
   assert (Float.is_nan b.(4))
 ```
 
+```output
+val horizon : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3; 3]
+  [[1, 0, 0],
+   [0, 1, 0],
+   [-0.25, 0, 1]]
+```
+
 The warped image may still show part of that object. Its mask, or a
 polygon drawn into a mask, moved with the image gives the box of the
 part that shows. The second box covers columns 3 to 5, which the warp
 shows from column 12 of a canvas 16 columns wide:
 
-```ocaml
+```ocaml {.run}
 let () =
   let object_mask =
     Nx.init Nx.bool [| 8; 8; 1 |] (fun i ->
@@ -218,7 +315,7 @@ that stays inside, and a box whose centre lies inside the crop, the rule
 of the SSD detector's random crops (Liu et al., "SSD: Single Shot
 MultiBox Detector", ECCV 2016). Each is a keep mask:
 
-```ocaml
+```ocaml {.run}
 let clip (h, w) b =
   let h = Float.of_int h and w = Float.of_int w in
   Nx.maximum_s (Nx.minimum b (f64 [| 4 |] [| w; h; w; h |])) 0.
@@ -241,13 +338,33 @@ let centred (h, w) b =
   inside 0 (Float.of_int w) &&& inside 1 (Float.of_int h)
 ```
 
+```output
+val clip :
+  int * int ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val column : int -> ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t = <fun>
+val ( &&& ) : ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t =
+  <fun>
+val large_enough :
+  least:float -> (float, 'a, 'b) Nx.t -> (bool, Nx.Dtype.bool_elt, 'b) Nx.t =
+  <fun>
+val mostly_inside :
+  share:float ->
+  int * int ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t -> Nx.host Nx.bool_t = <fun>
+val centred :
+  int * int -> (float, 'a, 'b) Nx.t -> (bool, Nx.Dtype.bool_elt, 'b) Nx.t =
+  <fun>
+```
+
 Each rule is written as comparisons that hold for a box to keep. A NaN
 fails every comparison, so a NaN box is dropped. A rule written as the
 negation of a rule that drops, such as "not narrower than one pixel",
 keeps it. The boxes below have been moved onto an image of 10 by 10: one
 inside, one mostly outside, one wholly outside and one NaN:
 
-```ocaml
+```ocaml {.run}
 let moved =
   f64 [| 4; 4 |]
     [| 2.; 2.; 6.; 5.; 8.; 1.; 14.; 4.; 12.; 0.; 15.; 3.; nan; nan; nan; nan |]
@@ -265,11 +382,35 @@ let () =
   assert (Nx.item [ 3 ] (Nx.logical_not narrow))
 ```
 
+```output
+val moved : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4; 4]
+  [[2, 2, 6, 5],
+   [8, 1, 14, 4],
+   [12, 0, 15, 3],
+   [nan, nan, nan, nan]]
+val size : int * int = (10, 10)
+val clipped : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4; 4]
+  [[2, 2, 6, 5],
+   [8, 1, 10, 4],
+   [10, 0, 10, 3],
+   [nan, nan, nan, nan]]
+val keep : (bool, Nx.Dtype.bool_elt, Nx.host) Nx.t =
+  bool [4] [true, false, false, false]
+```
+
 On the host, the kept rows are taken by their indices:
 
-```ocaml
+```ocaml {.run}
 let kept = Nx.take ~axis:0 (List.hd (Nx.nonzero keep)) clipped
 let () = assert (Nx.shape kept = [| 1; 4 |])
+```
+
+```output
+val kept : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [1; 4]
+  [[2, 2, 6, 5]]
 ```
 
 A batch whose images keep different numbers of boxes is filled out to
@@ -282,7 +423,7 @@ in the section Tangents and cotangents of
 [`rune.mli`](../../../packages/rune/lib/rune.mli)). Replacing the targets
 first gives a finite gradient:
 
-```ocaml
+```ocaml {.run}
 let pred = f64 [| 2; 1; 4 |] [| 0.; 0.; 2.; 2.; 1.; 1.; 3.; 3. |]
 let target = f64 [| 2; 1; 4 |] [| 0.5; 0.; 2.; 2.5; nan; nan; nan; nan |]
 let kept_rows = Nx.create Nx.bool [| 2; 1; 1 |] [| true; false |]
@@ -300,6 +441,26 @@ let () =
   assert (Array.for_all Float.is_finite g)
 ```
 
+```output
+val pred : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 1; 4]
+  [[[0, 0, 2, 2]],
+   [[1, 1, 3, 3]]]
+val target : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [2; 1; 4]
+  [[[0.5, 0, 2, 2.5]],
+   [[nan, nan, nan, nan]]]
+val kept_rows : (bool, Nx.Dtype.bool_elt, Nx.host) Nx.t =
+  bool [2; 1; 1]
+  [[[true]],
+   [[false]]]
+val unit_box : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4] [0, 0, 1, 1]
+val masked :
+  (float, 'a, Nx.host) Nx.t ->
+  (float, 'a, Nx.host) Nx.t -> (float, 'a, Nx.host) Nx.t = <fun>
+```
+
 ## Masks and the image's fill
 
 A warp reads outside the input wherever the output's positions map
@@ -307,7 +468,7 @@ there. Under `` `Zero ``, `Mynd.Sample.at` reads zero there and a mask
 read by `nearest` reads `false`. An image filled with a constant `c`
 reads `x - c` and adds `c` back, so that the area outside reads `c`:
 
-```ocaml
+```ocaml {.run}
 let filled c x at =
   Nx.add_s (Mynd.Sample.at ~edge:`Zero `Triangle (Nx.sub_s x c) at) c
 
@@ -317,12 +478,19 @@ let () =
   assert (Array.for_all (fun v -> v = 0.5) (floats r))
 ```
 
+```output
+val filled :
+  float ->
+  (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t =
+  <fun>
+```
+
 A warp that shrinks reads positions more than a pixel apart, so a thin
 part of a mask can vanish. Halving a mask reads the odd rows and columns
 of the input, and a pixel in an even row disappears. A program drops
 such an annotation or draws the transform again:
 
-```ocaml
+```ocaml {.run}
 let () =
   let dot = Nx.init Nx.bool [| 8; 8; 1 |] (fun i -> i.(0) = 2 && i.(1) = 2) in
   let half = Mynd.Transform.scaling (f64 [| 2 |] [| 0.5; 0.5 |]) in
@@ -344,7 +512,7 @@ flip. A point at `x = w` lies in no pixel, so a heatmap of `w` columns
 writes it to column `min ⌊x⌋ (w - 1)`. A point on the line where a crop
 cuts the canvas is visible in the crops on both sides.
 
-```ocaml
+```ocaml {.run}
 let visible (h, w) p =
   let p = floats p in
   let w = Float.of_int w and h = Float.of_int h in
@@ -362,17 +530,25 @@ let () =
   assert (visible (h, w) (Mynd.Transform.apply flip edges))
 ```
 
+```output
+val visible : int * int -> ('a, 'b, 'c) Nx.t -> bool = <fun>
+```
+
 A reflection exchanges left and right, so the keypoints named left and
 right swap names by the dataset's permutation. An affine transform
 reflects where the determinant of its top-left 2 by 2 block is below 0:
 
-```ocaml
+```ocaml {.run}
 let reflects m =
   Nx.item [] (Nx.det (Nx.slice [ Nx.R (0, 2); Nx.R (0, 2) ] m)) < 0.
 
 let () =
   assert (reflects (mat [| -1.; 0.; 16.; 0.; 1.; 0.; 0.; 0.; 1. |]));
   assert (not (reflects m))
+```
+
+```output
+val reflects : (float, 'a, 'b) Nx.t -> bool = <fun>
 ```
 
 ## Draws
@@ -385,7 +561,7 @@ its own, since the boxes pair with the transforms at their leading axes
 `t` frames, transforms `[v; 1; 3; 3]` move boxes `[v; t; q; 4]`, one
 transform for every frame of a video, and one `[3; 3]` moves them all:
 
-```ocaml
+```ocaml {.run}
 let key = Nx.Rng.key 7
 let n = 4
 let angles = Nx.mul_s (Nx.Rng.uniform ~key Nx.float64 [| n |]) (Float.pi /. 6.)
@@ -403,6 +579,37 @@ let () =
   assert (Nx.shape (Mynd.Box.transform per_video frames) = [| 2; 2; 2; 4 |])
 ```
 
+```output
+val key : Nx.host Nx.Rng.key = int32 [2] [0, 7]
+val n : int = 4
+val angles : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4] [0.38276302, 0.40658703, 0.07359464, 0.31044021]
+val per_image : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4; 3; 3]
+  [[[0.92763623, -0.37348497, 0],
+    [0.37348497, 0.92763623, 0],
+    [0, 0, 1]],
+   [[0.91847592, -0.3954769, 0],
+    [0.3954769, 0.91847592, 0],
+    [0, 0, 1]],
+   [[0.99729314, -0.073528225, 0],
+    [0.073528225, 0.99729314, 0],
+    [0, 0, 1]],
+   [[0.95219919, -0.30547784, 0],
+    [0.30547784, 0.95219919, 0],
+    [0, 0, 1]]]
+val boxes : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [4; 2; 4]
+  [[[0, 1, 2, 3],
+    [0, 1, 2, 3]],
+   [[1, 2, 3, 4],
+    [1, 2, 3, 4]],
+   [[2, 3, 4, 5],
+    [2, 3, 4, 5]],
+   [[3, 4, 5, 6],
+    [3, 4, 5, 6]]]
+```
+
 ## A detection recipe
 
 A detector's training recipe chains array operations: a colour
@@ -416,7 +623,7 @@ that leave the image.
 The image below is 40 by 40. It is placed on a canvas of 80 by 80 at an
 offset, cropped to 60 by 60, flipped and resized to 120 by 120:
 
-```ocaml
+```ocaml {.run}
 let shift x y = Mynd.Transform.translation (f64 [| 2 |] [| x; y |])
 let scaling sx sy = Mynd.Transform.scaling (f64 [| 2 |] [| sx; sy |])
 
@@ -457,6 +664,22 @@ let () =
   assert (Nx.to_array keep = [| true; false |])
 ```
 
+```output
+val shift : float -> float -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  <fun>
+val scaling : float -> float -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  <fun>
+val detection_step :
+  top:int ->
+  left:int ->
+  crop:int * int ->
+  flip:bool ->
+  (float, 'a, 'b) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, 'a, 'b) Nx.t * (float, Nx.Dtype.float64_elt, Nx.host) Nx.t *
+  (bool, Nx.Dtype.bool_elt, Nx.host) Nx.t = <fun>
+```
+
 A recipe that trains at several input sizes draws one size per batch and
 resizes the batch's images to it, and its boxes move by the scaling of
 that resize. A random crop that must hold some of the objects is drawn
@@ -474,7 +697,7 @@ A shear along `x` and then along `y` is the product of two
 `Mynd.Transform.shear` transforms. The program below draws the turn and
 a shear along `x`.
 
-```ocaml
+```ocaml {.run}
 let video_step ~key ~fill frames masks =
   let v = Nx.dim 0 frames and h = Nx.dim 2 frames and w = Nx.dim 3 frames in
   let draw k lo hi =
@@ -511,6 +734,16 @@ let () =
   assert (Nx.shape f = [| 2; 3; 8; 8; 3 |] && Nx.shape m = [| 2; 3; 8; 8; 1 |])
 ```
 
+```output
+val video_step :
+  key:Nx.host Nx.Rng.key ->
+  fill:(float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  ('a, 'b, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t * ('a, 'b, Nx.host) Nx.t =
+  <fun>
+```
+
 ## A transform from four point pairs
 
 A projective transform has eight parameters once `m₂₂` is `1`, so four
@@ -521,7 +754,7 @@ the second row, and `Nx.solve` solves the eight. Four pairs need no
 rescaling of the coordinates first, and float64 holds the fitted
 transform to well below a pixel at the sizes of photographs:
 
-```ocaml
+```ocaml {.run}
 let fit src dst =
   let row k =
     let x = src.(2 * k) and y = src.((2 * k) + 1) in
@@ -544,6 +777,12 @@ let () =
   assert (Array.for_all2 (fun a b -> Float.abs (a -. b) < 1e-6) got dst)
 ```
 
+```output
+val fit :
+  float array -> float array -> (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  <fun>
+```
+
 ## GIoU as a loss
 
 A detector matched to its targets trains on `1 - giou` of each matched
@@ -557,7 +796,7 @@ while its ordered corners have loss 0.75 and train. A head that predicts
 a centre and a positive width and height, such as through a sigmoid,
 gives boxes that are never inverted.
 
-```ocaml
+```ocaml {.run}
 let ordered b =
   let c k = column k b in
   Nx.stack ~axis:(-1)
@@ -579,6 +818,13 @@ let () =
   assert (near (Nx.item [] (giou_loss (ordered raw) target)) 0.75)
 ```
 
+```output
+val ordered : ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t = <fun>
+val giou_loss :
+  (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t =
+  <fun>
+```
+
 ## What mynd does and what the program does
 
 | mynd | the program |
@@ -589,3 +835,5 @@ let () =
 | boxes of masks, `Mynd.Box.of_mask` | redrawing a transform whose mask vanished |
 | keypoints moved, `Mynd.Transform.apply` | their visibility and the left and right permutation |
 | `Mynd.Box.giou` | ordering raw outputs, matching, and the loss's weights |
+
+<!-- quill c3487012ad5c18fdbbba0f678bb2a4d1 -->

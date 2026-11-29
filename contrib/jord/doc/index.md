@@ -54,17 +54,26 @@ item's JSON itself with `jsont` and `jsont.bytesrw`:
 
 This program finds the cell of a 10 m grid that holds a point of Berlin:
 
-```ocaml
-# open Jord;;
-# let () =
-    let lonlat = Nx.create Nx.float64 [| 1; 2 |] [| 13.4; 52.5 |] in
-    let utm = Crs.utm_at ~lon:13.4 ~lat:52.5 in
-    let grid =
-      Grid.v utm ~rows:1000 ~cols:1000 ~origin:(388000., 5823000.)
-        ~row_step:(0., -10.) ~col_step:(10., 0.)
-    in
-    let xy = Crs.transform ~src:Crs.lonlat ~dst:utm lonlat in
-    Nx.print (Grid.pixel grid xy);;
+```ocaml {.run}
+#require "jord"
+#require "nx"
+```
+
+```ocaml {.run}
+open Jord
+
+let () =
+  let lonlat = Nx.create Nx.float64 [| 1; 2 |] [| 13.4; 52.5 |] in
+  let utm = Crs.utm_at ~lon:13.4 ~lat:52.5 in
+  let grid =
+    Grid.v utm ~rows:1000 ~cols:1000 ~origin:(388000., 5823000.)
+      ~row_step:(0., -10.) ~col_step:(10., 0.)
+  in
+  let xy = Crs.transform ~src:Crs.lonlat ~dst:utm lonlat in
+  Nx.print (Grid.pixel grid xy)
+```
+
+```output
 float64 [1; 2]
 [[514.47592, 339.07313]]
 ```
@@ -123,3 +132,5 @@ that only computes links no file reader.
 
 [A Sentinel-2 scene, from catalogue to cloud mask](07-scene.md) traces one
 program through these libraries.
+
+<!-- quill 3b1a4775dc1d25b61787c76fe50b9367 -->

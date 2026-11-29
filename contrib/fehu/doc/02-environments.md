@@ -26,7 +26,6 @@ Both receive the environment handle as their first argument, which provides
 access to spaces and lifecycle state. Random keys are drawn from the implicit
 RNG scope (see below).
 
-<!-- $MDX skip -->
 ```ocaml
 open Fehu
 
@@ -57,7 +56,6 @@ Environments draw random keys from the implicit RNG scope established by
 `Nx.Rng.with_key`. Any call to `Space.sample` or other random operations inside
 `reset` and `step` callbacks will use this scope automatically:
 
-<!-- $MDX skip -->
 ```ocaml
 let make_noisy_env () =
   Env.create
@@ -84,7 +82,6 @@ transformations.
 
 Transform observations from reset and step:
 
-<!-- $MDX skip -->
 ```ocaml
 open Fehu
 
@@ -107,7 +104,6 @@ returning both. This allows wrappers to pass metadata through info.
 
 Transform actions before they reach the inner environment:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Remap discrete actions *)
 let env = Env.map_action
@@ -123,7 +119,6 @@ let env = Env.map_action
 
 Transform rewards after each step:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Scale rewards *)
 let env = Env.map_reward
@@ -136,7 +131,6 @@ let env = Env.map_reward
 Clamp continuous actions to the action space bounds. The wrapper relaxes the
 action space to accept any float values, then clips before forwarding:
 
-<!-- $MDX skip -->
 ```ocaml
 (* Works with Box action spaces *)
 let env = Env.clip_action env
@@ -146,7 +140,6 @@ let env = Env.clip_action env
 
 Clamp observations to specified bounds:
 
-<!-- $MDX skip -->
 ```ocaml
 let env = Env.clip_observation
   ~low:[| -1.0; -1.0 |]
@@ -159,7 +152,6 @@ let env = Env.clip_observation
 Enforce a maximum episode length. When the limit is reached, the step's
 `truncated` flag is set to true:
 
-<!-- $MDX skip -->
 ```ocaml
 let env = Env.time_limit ~max_episode_steps:200 env
 ```
@@ -170,7 +162,6 @@ For transformations that need full control over reset and step, use `Env.wrap`.
 The wrapper shares the inner environment's lifecycle (RNG, closed flag, reset
 flag):
 
-<!-- $MDX skip -->
 ```ocaml
 open Fehu
 
@@ -201,7 +192,6 @@ let with_episode_reward env =
 Environments support optional rendering via render modes. Pass
 `~render_mode` at creation time:
 
-<!-- $MDX skip -->
 ```ocaml
 let env = Fehu_envs.Grid_world.make
   ~render_mode:`Ansi ()
@@ -216,7 +206,6 @@ match Env.render env with
 
 `Render.rollout` runs a policy and feeds rendered frames to a sink function:
 
-<!-- $MDX skip -->
 ```ocaml
 open Fehu
 
@@ -234,7 +223,6 @@ Render.rollout env
 `Render.on_render` wraps an environment so that every frame after reset and
 step is passed to a sink:
 
-<!-- $MDX skip -->
 ```ocaml
 let env = Render.on_render
   ~sink:(fun img -> save_frame img)
@@ -246,7 +234,6 @@ let env = Render.on_render
 `Vec_env` runs multiple environment instances with batched inputs and outputs.
 Terminated or truncated episodes are automatically reset.
 
-<!-- $MDX skip -->
 ```ocaml
 open Fehu
 

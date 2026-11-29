@@ -14,7 +14,6 @@ mynd is a contrib package of raven. Install the `mynd` package and add
 `mynd` to your executable's `libraries`, with `nx.io` to read and write
 image files and `rune` to differentiate, as the other pages do:
 
-<!-- $MDX skip -->
 ```sh
 $ opam install mynd
 ```
@@ -27,11 +26,17 @@ $ opam install mynd
 
 ## A first program
 
+```ocaml {.run}
+#require "mynd"
+#require "nx"
+#require "nx.io"
+```
+
 The program below reads a photograph, makes it grey and writes the grey
 image. So that it runs without files of its own, this page first draws
 the photograph, a 32 by 48 pixel pattern of 8-bit RGB codes:
 
-```ocaml
+```ocaml {.run}
 let () =
   let pattern (i : int array) = ((i.(0) * 8) + (i.(1) * 5 * (i.(2) + 1))) mod 256 in
   Nx_io.save_png "photo.png" (Nx.init Nx.uint8 [| 32; 48; 3 |] pattern)
@@ -39,14 +44,17 @@ let () =
 
 The program:
 
-```ocaml
-# let () =
-    let img = Nx_io.load_image "photo.png" in
-    let x = Mynd.convert Nx.float32 img in
-    let grey = Mynd.Colour.luma x in
-    Nx_io.save_png "grey.png" (Mynd.convert Nx.uint8 grey);
-    Printf.printf "%d rows, %d columns, %d channel\n" (Nx.dim 0 grey)
-      (Nx.dim 1 grey) (Nx.dim 2 grey);;
+```ocaml {.run}
+let () =
+  let img = Nx_io.load_image "photo.png" in
+  let x = Mynd.convert Nx.float32 img in
+  let grey = Mynd.Colour.luma x in
+  Nx_io.save_png "grey.png" (Mynd.convert Nx.uint8 grey);
+  Printf.printf "%d rows, %d columns, %d channel\n" (Nx.dim 0 grey)
+    (Nx.dim 1 grey) (Nx.dim 2 grey)
+```
+
+```output
 32 rows, 48 columns, 1 channel
 ```
 
@@ -85,13 +93,18 @@ Axes before the last three are batch axes, and each index of them is an
 independent image. The same program makes every image of a batch grey,
 and the result for each image is the one it gets alone:
 
-```ocaml
+```ocaml {.run}
 let () =
   let x = Mynd.convert Nx.float32 (Nx_io.load_image "photo.png") in
   let batch = Nx.stack [ x; Nx.flip ~axes:[ 1 ] x ] in
   let grey = Mynd.Colour.luma batch in
   assert (Nx.shape grey = [| 2; 32; 48; 1 |]);
   assert (Nx.to_array (Nx.slice [ Nx.I 0 ] grey) = Nx.to_array (Mynd.Colour.luma x))
+```
+
+```ocaml {.run}
+(* The page's files are no longer needed. *)
+let () = List.iter Sys.remove [ "photo.png"; "grey.png" ]
 ```
 
 ## Further pages
@@ -116,3 +129,5 @@ Each rule of mynd's that these pages use is stated in
 [`nx.mli`](../../../packages/nx/lib/nx.mli), such as the reads and
 writes of positions outside an axis in its section Indexing and slicing.
 The pages link each where they use it.
+
+<!-- quill a5b27d47d1a84eedfee43f1ee60ec739 -->

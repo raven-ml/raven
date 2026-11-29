@@ -11,14 +11,23 @@ at the border and the structure tensor from `Mynd.Filter.gradient`,
 
 The programs below work on grey images of `float32` values in `[0, 1]`:
 
-```ocaml
-(* A dark image with a light square turned by 30°, [[48; 48; 1]]. *)
-let square =
-  let c = Float.cos (Float.pi /. 6.) and s = Float.sin (Float.pi /. 6.) in
-  Nx.init Nx.float32 [| 48; 48; 1 |] (fun i ->
-      let u = Float.of_int i.(1) +. 0.5 -. 24. and v = Float.of_int i.(0) +. 0.5 -. 24. in
-      let a = (c *. u) +. (s *. v) and b = (c *. v) -. (s *. u) in
-      if Float.abs a < 12. && Float.abs b < 12. then 0.8 else 0.1)
+```ocaml {.run}
+#require "mynd"
+#require "nx"
+```
+
+```ocaml {.run}
+module Data = struct
+  (* A dark image with a light square turned by 30°, [[48; 48; 1]]. *)
+  let square =
+    let c = Float.cos (Float.pi /. 6.) and s = Float.sin (Float.pi /. 6.) in
+    Nx.init Nx.float32 [| 48; 48; 1 |] (fun i ->
+        let u = Float.of_int i.(1) +. 0.5 -. 24. and v = Float.of_int i.(0) +. 0.5 -. 24. in
+        let a = (c *. u) +. (s *. v) and b = (c *. v) -. (s *. u) in
+        if Float.abs a < 12. && Float.abs b < 12. then 0.8 else 0.1)
+end
+
+open Data
 
 let largest a = Array.fold_left (fun m v -> Float.max m (Float.abs v)) 0. a
 let floats x = Nx.to_array (Nx.cast Nx.float64 x)
@@ -31,6 +40,15 @@ let pieces m =
   |> List.sort_uniq compare |> List.length
 ```
 
+```output
+module Data :
+  sig val square : (float, Nx.Dtype.float32_elt, Nx.host) Nx.t end
+val largest : float array -> float = <fun>
+val floats : ('a, 'b, 'c) Nx.t -> float array = <fun>
+val distance : ('a, 'b, 'c) Nx.t -> ('a, 'b, 'c) Nx.t -> float = <fun>
+val pieces : 'a Nx.bool_t -> int = <fun>
+```
+
 ## Gradients
 
 [`Mynd.Filter.gradient`](../lib/mynd.mli) gives the pair `(gx, gy)` in
@@ -39,8 +57,12 @@ values per pixel. A ramp that grows by `a` a column and `b` a row reads
 ([`Mynd.Filter.stencil`](../lib/mynd.mli)), so thresholds on the
 strength `Nx.hypot gx gy` mean the same under each:
 
-```ocaml
-let ramp = Nx.init Nx.float32 [| 6; 7; 1 |] (fun i -> (0.25 *. Float.of_int i.(1)) -. (0.125 *. Float.of_int i.(0)))
+```ocaml {.run}
+module Data = struct
+  let ramp = Nx.init Nx.float32 [| 6; 7; 1 |] (fun i -> (0.25 *. Float.of_int i.(1)) -. (0.125 *. Float.of_int i.(0)))
+end
+
+open Data
 
 let () =
   List.iter
@@ -49,6 +71,10 @@ let () =
       assert (distance gx (Nx.full_like gx 0.25) = 0.);
       assert (distance gy (Nx.full_like gy (-0.125)) = 0.))
     [ `Central; `Sobel; `Scharr ]
+```
+
+```output
+module Data : sig val ramp : (float, Nx.Dtype.float32_elt, Nx.host) Nx.t end
 ```
 
 Under `` `Antisymmetric_whole `` the pixel `i` past the border reads
@@ -68,7 +94,7 @@ blur by `¼ ½ ¼` along both axes widens the stencil by two pixels, so one
 gives a stencil of five pixels and two one of seven. The blur's weights
 sum to `1`, so the slope stays in values per pixel:
 
-```ocaml
+```ocaml {.run}
 let binomial edge x =
   let b = Nx.create Nx.float32 [| 3 |] [| 0.25; 0.5; 0.25 |] in
   x
@@ -82,6 +108,18 @@ let () =
   assert (distance gx (Nx.full_like gx 0.25) < 1e-6)
 ```
 
+```output
+val binomial :
+  [< Nx.extension ] ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
+val sobel5 :
+  [< Nx.extension ] ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t *
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
+```
+
 ## The Laplacian of a Gaussian
 
 The Laplacian `∂²/∂x² + ∂²/∂y²` of an image blurred by a Gaussian of
@@ -89,7 +127,7 @@ deviation `σ` responds to blobs of radius about `σ √2`. Multiplied by
 `σ²`, its response to a blob of matching size is the same at every
 scale, so responses at several deviations compare:
 
-```ocaml
+```ocaml {.run}
 let laplacian edge x =
   let w = Nx.create Nx.float32 [| 3; 3 |] [| 0.; 1.; 0.; 1.; -4.; 1.; 0.; 1.; 0. |] in
   Mynd.Filter.correlate ~edge w x
@@ -104,6 +142,18 @@ let () =
   assert (distance (log ~radius:6 1.5 flat) (Nx.zeros_like flat) < 1e-6)
 ```
 
+```output
+val laplacian :
+  [< Nx.extension ] ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
+val log :
+  radius:int ->
+  float ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
+```
+
 ## Canny's edges
 
 Canny's edges are the pixels where the strength of a Gaussian derivative
@@ -116,7 +166,7 @@ the low threshold, and the hysteresis keeps those joined to a *strong*
 pixel, one above the high threshold. Each stage is a call. The
 thresholds are arrays, so each image of a batch can have its own:
 
-```ocaml
+```ocaml {.run}
 (* Canny's edges of grey images [x], [[…; h; w; 1]], float32, values in
    [0, 1]. [sigma] is [[b'…]], in [x]'s dtype; [low] and [high] are
    strengths in values per pixel, as a scalar or [[n; 1; 1; 1]] for [x] of
@@ -138,6 +188,15 @@ let f32 = Nx.scalar Nx.float32
 let () =
   let e = canny ~radius:6 ~sigma:(f32 1.4) ~low:(f32 0.05) ~high:(f32 0.15) square in
   assert (pieces e = 1)
+```
+
+```output
+val canny :
+  radius:int ->
+  sigma:(float, 'a, 'b) Nx.t ->
+  low:(float, 'a, 'b) Nx.t ->
+  high:(float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t -> 'b Nx.bool_t = <fun>
+val f32 : float -> (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
 ```
 
 The square's border is a jump of height `0.7`, so at `σ = 1.4` its
@@ -172,7 +231,7 @@ A threshold relative to each image's own strengths takes a quantile of
 image's pixels, and `canny` takes them as thresholds. Halving an image
 halves its strengths and its quantiles, so its edges stay the same:
 
-```ocaml
+```ocaml {.run}
 let relative ~radius ~sigma q x =
   let edge = `Symmetric_whole in
   let b = Mynd.Filter.gaussian ~edge ~radius sigma x in
@@ -194,13 +253,20 @@ let () =
   assert (Nx.to_array (Nx.slice [ Nx.I 0 ] e) = Nx.to_array (Nx.slice [ Nx.I 1 ] e))
 ```
 
+```output
+val relative :
+  radius:int ->
+  sigma:(float, 'a, 'b) Nx.t ->
+  float -> (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t = <fun>
+```
+
 Where an image is a linear ramp, the strength is constant up to
 rounding away from the border, and rounding decides which pixels are
 maxima ([`Mynd.Filter.gradient_maxima`](../lib/mynd.mli)). The pixels
 kept have at most the ramp's strength, to rounding, so a low threshold
 above the ramp's slope removes them:
 
-```ocaml
+```ocaml {.run}
 let () =
   let ramp = Nx.init Nx.float32 [| 32; 48; 1 |] (fun i -> 0.004 *. Float.of_int i.(1)) in
   let e = canny ~radius:6 ~sigma:(f32 1.4) ~low:(f32 0.008) ~high:(f32 0.01) ramp in
@@ -222,7 +288,7 @@ the gradient and the thinning read. Then crop the candidates and the
 strong pixels before the hysteresis, so that edges join only through the
 image's own pixels:
 
-```ocaml
+```ocaml {.run}
 let canny_extended rule ~radius ~sigma ~low ~high x =
   let r = radius + 2 in
   let x' = Nx.extend ~axis:(-3) rule (r, r) (Nx.extend ~axis:(-2) rule (r, r) x) in
@@ -244,6 +310,15 @@ let () =
   assert (Nx.to_array (Nx.slice [ Nx.I 1 ] eb) = Nx.to_array e)
 ```
 
+```output
+val canny_extended :
+  Nx.extension ->
+  radius:int ->
+  sigma:(float, 'a, 'b) Nx.t ->
+  low:(float, 'a, 'b) Nx.t ->
+  high:(float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t -> 'b Nx.bool_t = <fun>
+```
+
 On the extended image the thinning compares the border pixels with the
 extension's, where `canny` compares no position outside the image
 ([`Mynd.Filter.gradient_maxima`](../lib/mynd.mli)). So under
@@ -258,7 +333,7 @@ along its two principal directions. Both are large at a corner, and one
 at an edge. Stacking the three products puts them on a batch axis, so one
 blur covers them, and Harris' response `det - k trace²` follows:
 
-```ocaml
+```ocaml {.run}
 let harris ~k x =
   let gx, gy = Mynd.Filter.gradient ~edge:`Symmetric_whole `Scharr x in
   let products = Nx.stack [ Nx.mul gx gx; Nx.mul gx gy; Nx.mul gy gy ] in
@@ -273,9 +348,18 @@ let () =
   assert (Nx.shape r = [| 48; 48; 1 |])
 ```
 
+```output
+val harris :
+  k:float ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
+```
+
 A gradient maps unlike a position under a warp. Let an affine warp move
 the content at each input position `p` to the output position `A p`, and
 let `L` be `A`'s linear part, its top-left 2×2 block. The gradient of the
 warped image at `A p` is then `L⁻ᵀ` times the gradient at `p`.
 `Mynd.Transform.apply` maps positions, and a program maps gradients by
 `L⁻ᵀ` with `Nx.matmul`.
+
+<!-- quill 273db4f6e91572989c1403371f062e9c -->

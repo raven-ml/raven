@@ -80,7 +80,12 @@ hold within rune's numerics. A mel product rounds as its matrix kernel
 does, so streamed features agree within one rounding of it. (The Streams
 section.) Below, frames fed in two chunks equal the whole call's.
 
-```ocaml
+```ocaml {.run}
+#require "alda"
+#require "nx"
+```
+
+```ocaml {.run}
 let grid = Alda.Frames.v ~edge:`Symmetric_whole ~ends:(3, 3) ~window:8 ~hop:2
 let x = Nx.init Nx.float32 [| 50 |] (fun i -> Float.of_int i.(0))
 
@@ -90,6 +95,16 @@ let () =
   let c = Alda.Frames.finish grid s in
   let streamed = Nx.concatenate ~axis:0 [ a; b; c ] in
   assert (Nx.to_array streamed = Nx.to_array (Alda.Frames.frames grid x))
+```
+
+```output
+val grid : [< Alda.edge > `Symmetric_whole ] Alda.Frames.t =
+  {Alda.Frames.edge = `Symmetric_whole; ends = (3, 3); window = 8; hop = 2}
+val x : (float, Nx.Dtype.float32_elt, Nx.host) Nx.t =
+  float32 [50]
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+   21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+   39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]
 ```
 
 Latency is stated as a release rule. An output leaves the feed after which
@@ -159,3 +174,5 @@ These designs are decided and await implementation:
 Proposed beyond these: a latency in samples for every stream with a rule
 for composing them, a cascade per signal in `sos`, and a matrix product in
 nx whose bits do not depend on the number of frames in a call.
+
+<!-- quill 518acfa840951d41047f07abf0f114d5 -->

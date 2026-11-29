@@ -12,7 +12,13 @@ Whisper reads 30 s of 16 kHz audio as 3000 frames of 80 or 128 log-mel
 bands. The program below computes them for one second of a 440 Hz tone
 padded to 30 s.
 
-```ocaml
+```ocaml {.run}
+#require "alda"
+#require "nx"
+#require "rune"
+```
+
+```ocaml {.run}
 let rate = 16_000.
 
 (* 400-sample frames every 160 samples (25 ms every 10 ms), centred on
@@ -22,11 +28,15 @@ let rate = 16_000.
 let grid =
   Alda.Frames.v ~edge:`Symmetric_whole ~ends:(200, 40) ~window:400 ~hop:160
 
-(* A Hann window of 400 points, periodic as spectral analysis needs, and
-   the [201; 80] bank of Slaney's mel scale with unit-area triangles over
-   the 201 bins of a 400-point transform. Both are host values. *)
-let win = Alda.Window.hann Nx.float32 Alda.Window.Periodic 400
-let bank = Alda.Mel.bank Nx.float32 Alda.Mel.Slaney Alda.Unit_area ~rate ~n:400 80
+module Data = struct
+  (* A Hann window of 400 points, periodic as spectral analysis needs, and
+     the [201; 80] bank of Slaney's mel scale with unit-area triangles over
+     the 201 bins of a 400-point transform. Both are host values. *)
+  let win = Alda.Window.hann Nx.float32 Alda.Window.Periodic 400
+  let bank = Alda.Mel.bank Nx.float32 Alda.Mel.Slaney Alda.Unit_area ~rate ~n:400 80
+end
+
+open Data
 
 (* Squared magnitudes, re² + im². *)
 let power z =
@@ -46,8 +56,32 @@ let tone =
   Nx.init Nx.float32 [| 16_000 |] (fun i ->
       0.5 *. Float.sin (2. *. Float.pi *. 440. *. Float.of_int i.(0) /. rate))
 
-let features = log_mel (Nx.pad [| (0, 480_000 - 16_000) |] 0. tone)
-let () = assert (Nx.shape features = [| 3000; 80 |])
+let () =
+  let features = log_mel (Nx.pad [| (0, 480_000 - 16_000) |] 0. tone) in
+  assert (Nx.shape features = [| 3000; 80 |])
+```
+
+```output
+val rate : float = 16000.
+val grid : [< Alda.edge > `Symmetric_whole ] Alda.Frames.t =
+  {Alda.Frames.edge = `Symmetric_whole; ends = (200, 40); window = 400;
+   hop = 160}
+module Data :
+  sig
+    val win : (float, Nx.Dtype.float32_elt, Nx.host) Nx.t
+    val bank : (float, Nx.Dtype.float32_elt, Nx.host) Nx.t
+  end
+val power :
+  (Complex.t, 'a, 'b) Nx.t -> (float, Nx.Dtype.float32_elt, 'b) Nx.t = <fun>
+val mel :
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
+val log_mel :
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
+val tone : (float, Nx.Dtype.float32_elt, Nx.host) Nx.t =
+  float32 [16000]
+  [0, 0.08596455, 0.16936897, ..., -0.24772933, -0.16936897, -0.08596455]
 ```
 
 A signal of `n` samples has `Frames.count grid n = n / 160` frames, 3000
@@ -64,7 +98,7 @@ of every split equal the whole call's bit for bit, and so do their
 transforms (the Streams section and the Framing a stream section of
 [`alda.mli`](../lib/alda.mli)).
 
-```ocaml
+```ocaml {.run}
 let streamed x =
   let n = Nx.dim 0 x in
   let rec go s j acc =
@@ -85,6 +119,12 @@ let () =
   assert (gap < 1e-5)
 ```
 
+```output
+val streamed :
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
+```
+
 The mel product is the one step whose bits depend on the call. A matrix
 product rounds as its kernel library's contraction does, which may depend
 on the number of frames it is given, so features computed a frame at a time
@@ -101,13 +141,19 @@ their maximum, applies an orthonormal type II transform and keeps the first
 13 coefficients, with no lifter. Kaldi takes the natural log instead and lifts the coefficients, so
 the two differ by more than a scale.
 
-```ocaml
+```ocaml {.run}
 let mfcc x =
   let db = Nx.mul_s (Nx.log10 (Nx.maximum_s (mel x) 1e-10)) 10. in
   let db = Nx.maximum db (Nx.sub_s (Nx.max db) 80.) in
   Nx.slice [ A; R (0, 13) ] (Nx.dct ~norm:Nx.Ortho db)
 
 let () = assert (Nx.shape (mfcc tone) = [| 100; 13 |])
+```
+
+```output
+val mfcc :
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
 ```
 
 ## Inverting a transform
@@ -117,7 +163,7 @@ spectra (`Alda.istft`, in the Short-time transforms section of
 [`alda.mli`](../lib/alda.mli)). For a signal's own spectra it is the signal
 at every sample a frame weighs, which under Whisper's grid is every sample.
 
-```ocaml
+```ocaml {.run}
 let () =
   let x = Nx.cast Nx.float64 tone in
   let win = Alda.Window.hann Nx.float64 Alda.Window.Periodic 400 in
@@ -140,7 +186,7 @@ products in float32. swr interpolates between phases when
 a ratio reduces to more than 1024 of them, as 44101 Hz does, which this
 composition does not.
 
-```ocaml
+```ocaml {.run}
 let rec gcd a b = if b = 0 then a else gcd b (a mod b)
 
 let swr_16k ~from x =
@@ -188,6 +234,12 @@ let () =
   assert (Nx.shape y = [| 16_000 |])
 ```
 
+```output
+val gcd : int -> int -> int = <fun>
+val swr_16k : from:int -> (float, 'a, 'b) Nx.t -> (float, 'a, 'b) Nx.t =
+  <fun>
+```
+
 ffmpeg then writes 16-bit samples, each `x · 32768` rounded to the nearest
 integer and clipped, which Whisper divides by 32768 again.
 
@@ -196,7 +248,7 @@ quality keeps the pass band to 0.9137 of the Nyquist frequency within
 2⁻²⁰ and rejects from the Nyquist frequency on by 120.4 dB;
 `Kernel.lowpass` designs the shortest Kaiser-windowed sinc that meets it.
 
-```ocaml
+```ocaml {.run}
 let hq =
   Alda.Kernel.lowpass ~rate:16_000. ~pass:(0.9137 *. 8000.) ~stop:8000.
     ~reject:120.4
@@ -209,6 +261,14 @@ let () =
   assert (Nx.shape (Alda.resample hq_16k x) = [| 16_000 |])
 ```
 
+```output
+val hq : Alda.Kernel.t =
+  Alda.Kernel.Sinc
+   {Alda.Kernel.cutoff = 0.478424999999999934; half_width = 97.;
+    window = Alda.Kernel.Kaiser 12.30934}
+val hq_16k : Alda.Resample.t = <abstr>
+```
+
 ## A learned equaliser, streamed
 
 A cascade of cookbook sections is an array of their parameters, so an
@@ -219,7 +279,7 @@ arrays (`Sos.steady` of zeros). Chunks of a multiple of 4096 samples give
 the whole call's bits, and the gradient of a loss flows through the
 carried state as through one call.
 
-```ocaml
+```ocaml {.run}
 let rate = 48_000.
 let centres = Nx.create Nx.float64 [| 3 |] [| 100.; 1000.; 8000. |]
 let q = Nx.full Nx.float64 [| 3 |] 1.
@@ -261,6 +321,35 @@ let () =
   assert (Nx.item [] (Nx.max (Nx.abs (Nx.sub g g'))) < 1e-12)
 ```
 
+```output
+val rate : float = 48000.
+val centres : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3] [100, 1000, 8000]
+val q : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = float64 [3] [1, 1, 1]
+val equaliser :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val signal : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [32768]
+  [-0.34091084, -0.42097022, 0.21083588, ..., -0.29749496, 0.60594566,
+   0.2929331]
+val state :
+  ((('_weak1, '_weak2, '_weak3) Nx.t, '_weak3) Alda.Sos.State.t, '_weak3)
+  Nx.Ptree.t = <abstr>
+val streamed :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+val gain : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [3] [3, -2, 6]
+val target : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
+  float64 [32768]
+  [-0.3159334, -0.38383583, 0.15895709, ..., -0.2448635, 0.71436317,
+   0.30841603]
+val loss :
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float64_elt, Nx.host) Nx.t = <fun>
+```
+
 ## Filters near z = ±1
 
 A section's poles near the unit circle at `z = 1` or `z = -1`, a narrow
@@ -271,7 +360,7 @@ much more (the IIR filters section of [`alda.mli`](../lib/alda.mli)). A
 float32 output differs from the float64 one by about a thousandth of the
 signal; design and run such filters in float64, coefficients included.
 
-```ocaml
+```ocaml {.run}
 let narrow dt =
   let p v = Nx.full dt [| 1 |] v in
   Alda.Biquad.peaking ~rate ~freq:(p 20.) ~q:(p 10.) ~gain:(p 12.)
@@ -282,6 +371,10 @@ let () =
   let norm a = Nx.item [] (Nx.sqrt (Nx.sum (Nx.square a))) in
   let rel = norm (Nx.sub (Nx.cast Nx.float64 y32) y64) /. norm y64 in
   assert (rel > 1e-4)
+```
+
+```output
+val narrow : (float, 'a) Nx.dtype -> (float, 'a, Nx.host) Nx.t = <fun>
 ```
 
 ## Defaults as arguments
@@ -303,7 +396,7 @@ writes librosa's `stft` and `melspectrogram` defaults as alda's arguments.
 
 At 22 050 Hz and `n_fft = 2048`, the default `melspectrogram` is:
 
-```ocaml
+```ocaml {.run}
 let n_fft = 2048
 
 let librosa_grid =
@@ -321,3 +414,14 @@ let () =
   let x = Nx.zeros Nx.float32 [| 22_050 |] in
   assert (Nx.shape (librosa_mel x) = [| (22_050 / 512) + 1; 128 |])
 ```
+
+```output
+val n_fft : int = 2048
+val librosa_grid : [< Alda.edge > `Zero ] Alda.Frames.t =
+  {Alda.Frames.edge = `Zero; ends = (1024, 1024); window = 2048; hop = 512}
+val librosa_mel :
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t ->
+  (float, Nx.Dtype.float32_elt, Nx.host) Nx.t = <fun>
+```
+
+<!-- quill 11d7d11a3d1c3fb46872b8403a61b866 -->
