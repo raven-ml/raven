@@ -462,13 +462,10 @@ static inline st centered_terms(thread const loop &c, int rk, st s,
 }
 
 /* State [a] then state [b] of a direct reduction [rk], as merge's: a
-   Moments' second sum in the position's word, as its float32's bits.
-   Inlined, so that states merged in registers stay there: a call takes
-   their addresses, which puts them in memory. */
+   Moments' second sum in the position's word, as its float32's bits. */
 template <class T>
-__attribute__((always_inline)) static inline void
-direct_merge(int rk, thread T &a, thread uint &at, thread uint &ah, T b,
-             uint bt, uint bh) {
+static inline void direct_merge(int rk, thread T &a, thread uint &at,
+                                thread uint &ah, T b, uint bt, uint bh) {
   switch (rk) {
   case NX_LOOP_SUM:
   case NX_LOOP_EXPS: a = c_add(a, b); return;
