@@ -3619,7 +3619,7 @@ let plan_call ~gpu ?whole ?band ~ops ~batch ~contracting
                     (simt ~gpu ~ops ~acc ?rows:segments ~batch ~contracting ~dst
                        ~init oa.array ob.array)
             | _ -> Error A.Declined))
-  with Decline -> Error A.Declined
+  with Decline | Moves.Over_budget -> Error A.Declined
 
 let call ~gpu ?whole ?band ~ops ~batch ~contracting ~segments ~acc ~dst ~init oa
     ob =

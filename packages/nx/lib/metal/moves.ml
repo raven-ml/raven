@@ -178,10 +178,11 @@ let cost ?(extra = 0) ~work ~per ~n ~groups ~width ~unit (e, s) =
     chain = 0;
   }
 
-(* The most elements of [n] in whole groups of [per] threads, and at least a
-   group, that a launch copies within {!Plan.allowed}, by [cost] and
-   {!Plan.seconds}. A launch of one group that does not fit is {!Plan.launch}'s
-   to refuse. *)
+exception Over_budget
+
+(* The most elements of [n] in whole groups of [per] threads that a launch
+   copies within {!Plan.allowed}, by [cost] and {!Plan.seconds}. Raises
+   [Over_budget] where one group does not fit. *)
 let most ~gpu ?extra ~work ~per ~width ~unit ~n inner =
   let fits groups =
     Plan.seconds ~gpu ~threads:per ~groups:(groups, 1, 1)
@@ -189,7 +190,9 @@ let most ~gpu ?extra ~work ~per ~width ~unit ~n inner =
     <= Plan.allowed ()
   in
   let top = Int.max 1 (Int.min ((n + per - 1) / per) Plan.most_groups) in
-  per * Option.value (Plan.most ~fits top) ~default:1
+  match Plan.most ~fits top with
+  | None -> raise Over_budget
+  | Some groups -> per * groups
 
 (* Adds the launches of copy_run that copy the [n] consecutive elements of [src]
    from its position 0 into those of [dst]: the blocks of
@@ -611,22 +614,25 @@ let map ~gpu p (xs : Operands.t) =
   match sources p xs with
   | None -> Error A.Declined
   | Some _ when not (contiguous xs) -> Error A.Declined
-  | Some js ->
+  | Some js -> (
       let n = L.numel xs.dsts.(0).layout in
       if n = 0 then Ok None
-      else begin
+      else
         let b = Plan.make ~gpu in
-        let srcs =
-          List.mapi
-            (fun k j ->
-              let src = site b xs.loads.(j) in
-              if staged xs k j then stage b ~n src else src)
-            js
-        in
-        List.iteri
-          (fun k src ->
-            ignore (launch b ~n ~dst:(site b xs.dsts.(k)) src : float))
-          srcs;
-        (* A copy in one launch an output and staged operand is kept. *)
-        Ok (Some (Plan.finish ~most:(2 * List.length js) b))
-      end
+        match
+          let srcs =
+            List.mapi
+              (fun k j ->
+                let src = site b xs.loads.(j) in
+                if staged xs k j then stage b ~n src else src)
+              js
+          in
+          List.iteri
+            (fun k src ->
+              ignore (launch b ~n ~dst:(site b xs.dsts.(k)) src : float))
+            srcs
+        with
+        | () ->
+            (* A copy in one launch an output and staged operand is kept. *)
+            Ok (Some (Plan.finish ~most:(2 * List.length js) b))
+        | exception Over_budget -> Error A.Declined)

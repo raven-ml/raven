@@ -520,4 +520,4 @@ let plan ~gpu (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
             ~cost:(cost ~mask:(mflag <> 0) ~x:(xflag <> 0))
             w refs;
           Ok (Plan.finish_some b)
-        with Too_long -> Error A.Declined)
+        with Too_long | Moves.Over_budget -> Error A.Declined)

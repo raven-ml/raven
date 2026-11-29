@@ -103,7 +103,8 @@ val emit : ?score:int -> Plan.builder -> temps -> (int * int array) array
     other pieces [t]'s launches take are given back ({!Plan.release}).
 
     Raises [Invalid_argument] if [score] is given and [t] was planned without
-    [score], or the other way round. *)
+    [score], or the other way round, and {!Moves.Over_budget} as {!Moves.launch}
+    does for a copy of [t]'s. *)
 
 (**/**)
 

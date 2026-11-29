@@ -2790,7 +2790,7 @@ let parted ~gpu ?(fixed = stand_ins ()) ~close (p : P.t) ~shape ops final =
   in
   match cut () with
   | r -> Ok r
-  | exception (Declined | Over_budget) -> Error A.Declined
+  | exception (Declined | Over_budget | Moves.Over_budget) -> Error A.Declined
 
 (* A call of no element answers as [f ()], the call of one, would
    ({!Operands.ones}): [Ok None] where its kinds compute, [Error Declined] where

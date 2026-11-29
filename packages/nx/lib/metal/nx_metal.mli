@@ -156,13 +156,14 @@
     a byte or more, into C-contiguous destinations; it runs every other program,
     and one into a destination that is not C-contiguous, as a loop ({!loops}).
     It copies an output in pieces, one launch each, within the time each launch
-    allows. An operand whose elements lie at consecutive positions is copied as
-    bytes, a thread an aligned block of 16 bytes of the destination, from one
-    aligned load of 16 bytes where the source's bytes lie at the destination's
-    address modulo 16, and from two otherwise; a block whose loads would leave
-    the run or its launch's part copies its bytes one at a time. 16 bytes weigh
-    128 operations. An operand whose innermost axis, once adjacent axes that
-    step alike are merged, is a row of consecutive elements of 16 bytes or more
+    allows, and runs as a loop a copy one group of which would take longer. An
+    operand whose elements lie at consecutive positions is copied as bytes, a
+    thread an aligned block of 16 bytes of the destination, from one aligned
+    load of 16 bytes where the source's bytes lie at the destination's address
+    modulo 16, and from two otherwise; a block whose loads would leave the run
+    or its launch's part copies its bytes one at a time. 16 bytes weigh 128
+    operations. An operand whose innermost axis, once adjacent axes that step
+    alike are merged, is a row of consecutive elements of 16 bytes or more
     beside other axes is copied as rows of bytes: a thread an aligned block of
     16 bytes of the destination, from at most two rows, each read by one or two
     aligned loads of 16 bytes where they lie within the bytes the operand's

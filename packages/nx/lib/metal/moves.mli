@@ -24,7 +24,8 @@ val map :
     holds fewer elements than the operand, and the operand's elements otherwise.
     A call of more launches than two an output takes a submission of its own. It
     is [Ok None] for a call of no element, and [Error Declined] for a
-    destination that is not C-contiguous and for every other program.
+    destination that is not C-contiguous, for every other program, and where a
+    launch of one group of a copy would take longer than {!Plan.allowed}[ ()].
 
     nx.metal has checked the call: [p] and [xs] fit. Its launches are planned
     for [gpu]. *)
@@ -54,13 +55,20 @@ val moved : Nx_kernel.Prog.t -> int -> int option
 (** [moved p k] is the operand whose bits [p]'s output [k] is, as {!map} takes
     it, if it is an operand's. *)
 
+exception Over_budget
+(** Raised by {!launch} and {!widen} where a launch of one group would take
+    longer than {!Plan.allowed}[ ()]. *)
+
 val launch : Plan.builder -> n:int -> dst:site -> site -> float
 (** [launch b ~n ~dst src] adds to [b] the launches that copy [src]'s [n]
     elements, in C order, into consecutive ones of [dst] from its position 0, as
     {!map} copies an output, and is their {!Plan.seconds} together. Each launch
     but the last takes as many whole groups as keep it within {!Plan.allowed},
     and the last the rest, so a copy of fewer elements than one launch takes
-    takes one. *)
+    takes one.
+
+    Raises {!Over_budget} where a launch of one group would take longer than
+    {!Plan.allowed}[ ()], having added none or some of the launches. *)
 
 val bound_copy : wide:int -> unit
 (** [bound_copy ~wide] is {!Nx_metal.bound_copy}. *)
@@ -97,7 +105,9 @@ val widen :
     positions [l] gives its indices, in C order of them, into consecutive bytes
     of {!twin}'s dtype of [dst] from its position 0, each within
     {!Plan.allowed}[ ()]. Each cast keeps its value. [l] reaches positions of
-    [x]'s layout alone. *)
+    [x]'s layout alone.
+
+    Raises {!Over_budget} as {!launch} does. *)
 
 (**/**)
 

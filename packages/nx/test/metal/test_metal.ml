@@ -306,6 +306,83 @@ let law_rotation c =
     (Array.init k (fun i -> was.((i + 1) mod k)))
     (Array.map elements xs)
 
+(* A copy under a budget near the least its copy kernels plan within *)
+
+(* A source of [layout]: 0 consecutive elements, 1 a transpose, 2 every other
+   element, 3 rows of a wider array, 4 a broadcast row. *)
+type tight = { tdt : int; layout : int; rows : int; cols : int; u : float }
+
+let pp_tight ppf c =
+  let (D.Any dt) = List.nth rotatable c.tdt in
+  Format.fprintf ppf "%s, layout %d, %d x %d, 2^%.2f its least budget"
+    (D.name dt) c.layout c.rows c.cols c.u
+
+let tight_copies =
+  let open Gen in
+  with_pp pp_tight
+    (let+ tdt = int_range 0 (List.length rotatable - 1)
+     and+ layout = int_range 0 4
+     and+ rows = int_range 1 40
+     and+ cols = int_range 1 80
+     and+ u = float_range (-1.) 1. in
+     { tdt; layout; rows; cols; u })
+
+(* The least budget, within 1 %, under which [plan ()] plans, by bisection. *)
+let least_planned plan =
+  let plans s = bounded s (fun () -> Result.is_ok (plan ())) in
+  let rec go lo hi =
+    if hi /. lo < 1.01 then hi
+    else
+      let m = sqrt (lo *. hi) in
+      if plans m then go lo m else go m hi
+  in
+  go Plan.dispatch Plan.budget
+
+(* nx_metal.mli: a copy takes launches within the time each allows, and runs as
+   a loop where one group of it would take longer; a loop declines where its
+   group's least work would. So under any budget a copy either gives its
+   source's elements or declines with its destination as it found it, and never
+   raises. *)
+let law_tight c =
+  let (D.Any dt) = List.nth rotatable c.tdt in
+  let st = Random.State.make [| c.rows; c.cols; c.layout |] in
+  let view x m = Option.get (A.move m x) in
+  let all n = { M.start = 0; count = n; step = 1 } in
+  let x =
+    match c.layout with
+    | 0 -> drawn st dt [| c.rows * c.cols |]
+    | 1 -> view (drawn st dt [| c.cols; c.rows |]) (M.Permute [| 1; 0 |])
+    | 2 ->
+        view
+          (drawn st dt [| 2 * c.rows * c.cols |])
+          (M.Slice [| { M.start = 1; count = c.rows * c.cols; step = 2 } |])
+    | 3 ->
+        view
+          (drawn st dt [| c.rows; c.cols + 3 |])
+          (M.Slice [| all c.rows; { M.start = 2; count = c.cols; step = 1 } |])
+    | _ -> view (drawn st dt [| 1; c.cols |]) (M.Broadcast [| c.rows; c.cols |])
+  in
+  let dst = drawn st dt (Iarray.to_array (L.shape (A.layout x))) in
+  let p = P.v ~ins:[| D.Any dt |] [| P.In 0 |] ~outs:[| 0 |] in
+  let dsts : A.any iarray = [| A.Any dst |] in
+  let loads : Nx_kernel.load iarray = [| Nx_kernel.Plain x |] in
+  let moves () =
+    Nx_metal.Moves.map ~gpu:(Nx_metal.gpu (S.device ())) p (facts ~dsts loads)
+  in
+  let s = least_planned moves *. (2. ** c.u) in
+  let kernels = bounded s moves in
+  cover "the copy kernels decline" (Result.is_error kernels);
+  cover "the copy kernels copy" (Result.is_ok kernels);
+  let was = elements dst in
+  let got = bounded s (fun () -> Nx_metal.map p ~dsts loads) in
+  classify "copied as a loop" (Result.is_error kernels && got = A.Done);
+  classify "declined" (got = A.Declined);
+  match got with
+  | A.Done -> equal (array string) (elements x) (elements dst)
+  | A.Declined ->
+      equal ~msg:"dst kept its bytes" (array string) was (elements dst)
+  | a -> failf "answered %a" Nx_array_support.pp_answer a
+
 (* Copies of any source *)
 
 let widths = [| 1; 2; 4; 8; 16 |]
@@ -20446,6 +20523,10 @@ let () =
            [
              prop "a copy keeps the bits around its destination" around
                law_around;
+             prop
+               "a copy under any budget gives its elements or declines, and \
+                never raises"
+               tight_copies law_tight;
              prop ~examples:rotation_examples
                "outputs that read each other's destinations get the operands \
                 the call found"
