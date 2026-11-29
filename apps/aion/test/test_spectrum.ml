@@ -488,25 +488,47 @@ let pad =
 
 (* Rows with a length each, the pixels past it holding Multimodal Universe's -1
    wavelengths or NaN, which an encode that read them would refuse. *)
-let with_lengths =
-  Gen.(
-    let* fs, vs, ms, ws = rows in
-    let m = Array.length ws.(0) in
-    let+ ls =
-      array
-        ~size:(constant (Array.length ws))
-        (frequency [ (2, int_range 1 m); (1, of_list [ 1; m ]) ])
-    and+ fill = of_list [ -1.; Float.nan ] in
-    let cut r l = Array.mapi (fun j x -> if j < l then x else fill) r in
-    ( Array.mapi (fun i f -> cut f ls.(i)) fs,
-      vs,
-      ms,
-      Array.mapi (fun i w -> cut w ls.(i)) ws,
-      ls ))
+let pp_lengths ppf (fs, vs, ms, ws, ls) =
+  let rows t = Testable.pp (array (array t)) in
+  Format.fprintf ppf
+    "@[<v>flux %a@,ivar %a@,mask %a@,wavelength %a@,lengths %a@]"
+    (rows float_exact) fs (rows float_exact) vs (rows bool) ms
+    (rows float_exact) ws
+    (Testable.pp (array int))
+    ls
 
+let with_lengths =
+  Gen.with_pp pp_lengths
+  @@ Gen.(
+       let* fs, vs, ms, ws = rows in
+       let m = Array.length ws.(0) in
+       let+ ls =
+         array
+           ~size:(constant (Array.length ws))
+           (frequency [ (2, int_range 1 m); (1, of_list [ 1; m ]) ])
+       and+ fill = of_list [ -1.; Float.nan ] in
+       let cut r l = Array.mapi (fun j x -> if j < l then x else fill) r in
+       ( Array.mapi (fun i f -> cut f ls.(i)) fs,
+         vs,
+         ms,
+         Array.mapi (fun i w -> cut w ls.(i)) ws,
+         ls ))
+
+(* Its rows pad as the rows alone, field by field: encoding a batch need not
+   give a row's tokens alone, since a sum's order of association may depend on
+   the batch's shape, and a latent value within rounding of zero gives either
+   bit. *)
 let lengths =
-  let t = random 9 in
-  prop "a row encodes as its first lengths.(i) pixels alone" with_lengths
+  prop "a row pads as its first lengths.(i) pixels alone"
+    ~examples:
+      [
+        ( [| [| 36.433860778808594; -1.; -1.; -1. |]; [| 0.; -1.; -1.; -1. |] |],
+          [| [| 94.88194274902344; 0.; 0.; 0. |]; [| 0.; 0.; 0.; 0. |] |],
+          Array.make 2 (Array.make 4 false),
+          [| [| 3467.80859375; -1.; -1.; -1. |]; [| 3450.; -1.; -1.; -1. |] |],
+          [| 1; 1 |] );
+      ]
+    with_lengths
     (fun (fs, vs, ms, ws, ls) ->
       let m = Array.length ws.(0) in
       cover "no pixel cut" (Array.exists (( = ) m) ls);
@@ -516,16 +538,24 @@ let lengths =
       let lengths =
         Nx.create Nx.int64 [| Array.length ls |] (Array.map Int64.of_int ls)
       in
-      let got = Spectrum.encode t (Spectrum.pad ~lengths Modality.Sdss x) in
+      let got = Spectrum.pad ~lengths Modality.Sdss x in
       Array.iteri
         (fun i l ->
           let row a = [| Array.sub a.(i) 0 l |] in
           let alone =
-            spectrum ~mask:(row ms) ~ivar:(row vs) (row fs) (row ws)
+            Spectrum.pad Modality.Sdss
+              (spectrum ~mask:(row ms) ~ivar:(row vs) (row fs) (row ws))
           in
-          equal (array int)
-            (ints (Spectrum.encode t (Spectrum.pad Modality.Sdss alone)))
-            (ints (Nx.slice [ R (i, i + 1) ] got)))
+          let at a = Nx.slice [ R (i, i + 1) ] a in
+          let same field =
+            equal (array float_exact)
+              (floats (field alone))
+              (floats (at (field got)))
+          in
+          same (fun x -> x.Spectrum.flux);
+          same (fun x -> x.ivar);
+          same (fun x -> x.wavelength);
+          equal (array bool) (bools alone.mask) (bools (at got.mask)))
         ls)
 
 (* Encoding and decoding *)

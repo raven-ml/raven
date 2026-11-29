@@ -64,7 +64,13 @@
      tensor @-> returns tensor) Spectrum.encode], a codec computes to the
     accuracy [Rune.jit] states: its sums may combine their terms in another
     order than eager ones, so its results differ in their last bits, and a token
-    whose value lies that close to a boundary may differ. *)
+    whose value lies that close to a boundary may differ.
+
+    Eagerly too, the networks' sums may associate in an order that depends on
+    the batch's shape. A row's latent vectors and decoded spectrum may then
+    differ from the row's alone by the rounding of those sums, which is relative
+    to their terms, not to the result: a latent value that close to 0 may take
+    the other sign, and its token the other bit. *)
 
 (** {1:spectra Spectra} *)
 
