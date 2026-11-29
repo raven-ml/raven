@@ -11,12 +11,19 @@
     (the index's, for a book), links resolved. The same sources give the same
     bytes. *)
 
+val islands : Quill_doc.t -> (unit, Notebook.error) result
+(** [islands doc] checks that a page can show each island of [doc]: its cell's
+    data files and its scripts' files are regular files in the notebook's
+    directory or below it, links resolved, and their bytes fit a frame
+    ({!Quill_html.islands}). *)
+
 val page : Quill_doc.t -> (string, Notebook.error) result
 (** [page doc] writes the page of [doc] to [NAME.html] beside [NAME.md], and is
     that path. The page is one file: quill's stylesheet and fonts, its images
-    and figures are [data:] URLs, and its Source link holds [NAME.md] as a
-    [data:text/markdown] URL that saves as [NAME.md]. A link to another local
-    file keeps its relative URL. *)
+    and figures are [data:] URLs, its islands' data and scripts are in their
+    frames, and its Source link holds [NAME.md] as a [data:text/markdown] URL
+    that saves as [NAME.md]. A link to another local file keeps its relative
+    URL. *)
 
 val site : dir:string -> Quill_doc.t -> (int, Notebook.error) result
 (** [site ~dir index] writes the site of the book [index] lists into the

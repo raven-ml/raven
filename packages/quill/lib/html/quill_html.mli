@@ -48,6 +48,30 @@
     [.states] cell, as a live page shows before the cell runs again, are one
     figure.
 
+    {b Islands.} An island, a {!Quill_doc.island}, runs in a frame whose
+    document holds, in a [<meta>], the policy of {!island_policy} but for its
+    sandbox and framing, so that a frame reaches no file of the page's
+    directory; quill's colour tokens for both schemes, with the system's faces,
+    since the frame loads no font; its cell's data, the JSON texts in display
+    order as one array in a [<script type="application/json">], each [<], U+2028
+    and U+2029 written [\u003c], [\u2028] and [\u2029]; quill's helper script,
+    which gives the island [quill.data()] and [quill.ready]; then the island's
+    HTML, each script with a [src] holding its file's text in its place. The
+    helper reports the frame's height to the page once the island's scripts, and
+    what they ran on [quill.ready], raised nothing and did nothing the frame's
+    policy blocks. On a static page, the frame is an
+    [<iframe class="island" sandbox="allow-scripts" srcdoc="…">] in the
+    [<figure>] of its cell, of class [with-island], after the frame of its
+    still, the cell's figure. It stays hidden over the still until {!script}
+    hears its first height, then takes the still's place, and gives it back if
+    the island raises an error later; without script and in print, the still
+    shows. The island's source follows its cell as a block of HTML code, unless
+    the island has [.hide]. With [actions], the island is a
+    [<div class="island">] whose [data-island-cell] is its cell's index, holding
+    its source and a button of class [run-island]; the cell's element has a
+    [data-island], its {!field-digest}, so that it changes when the frame does;
+    and the cell's figure stays.
+
     {b Alerts.} A blockquote whose first line is [[!NOTE]], [[!TIP]],
     [[!IMPORTANT]], [[!WARNING]] or [[!CAUTION]] is an alert of that kind, as on
     GitHub. Its title is the kind's name, followed, when its first sentence is
@@ -87,9 +111,12 @@
 
     {b Rejected.} A notebook that does not start with a [#] heading, blank lines
     and comments aside; an image whose destination has a scheme, since a page
-    loads nothing from another host; a [§] link to anything else; and a formula
-    that {!Quill_math.to_mathml} rejects, at the line and columns its error
-    names. *)
+    loads nothing from another host; a [§] link to anything else; a formula that
+    {!Quill_math.to_mathml} rejects, at the line and columns its error names;
+    and an island whose files cannot be its frame's, at its fence: a data file
+    that cannot be read or does not digest to its name, a script's file that
+    cannot be read, is not UTF-8, or holds a NUL byte, [</script] or [<!--] in
+    any case, and every island of a page rendered without [read]. *)
 
 (** {1:highlighting Highlighting} *)
 
@@ -144,6 +171,35 @@ val is_index : Quill_doc.t -> bool
 (** [is_index t] is [true] when [t] has the shape of an index: it holds no cell,
     at least one list, and besides its title only headings, paragraphs and lists
     each of whose items is a single link to a [.md] file. *)
+
+(** {1:islands Islands} *)
+
+type island = {
+  digest : string;
+      (** The lowercase hex SHA-256 of {!field-document}, which names it. *)
+  document : string;  (** The HTML document of the island's frame. *)
+  scripts : string list;
+      (** The texts of the document's scripts, in order: quill's helper, then
+          the island's, as a policy hashes them. *)
+}
+(** The type for islands, as their frames show them. *)
+
+val islands :
+  read:(string -> (string, string) result) ->
+  Quill_doc.t ->
+  (island list, Quill_doc.error list) result
+(** [islands ~read t] is the islands of [t], in order, as {!render} shows them.
+    [read p] is the bytes of the file [p], relative to the directory of
+    {!Quill_doc.val-file}, normalized: each data file of an island's cell and
+    each script's [src]. [Error] lists the islands whose files cannot be their
+    frames', as {!render} rejects them. *)
+
+val island_policy : island -> string
+(** [island_policy i] is the Content Security Policy of [i]'s frame served by
+    itself, as a header: a sandbox that allows scripts, so that the frame has an
+    opaque origin; its {!field-scripts} by their hashes; inline styles; images
+    and fonts from [data:] URLs alone; no connection; and framing only by a page
+    of its server's origin. *)
 
 (** {1:pages Pages} *)
 
@@ -252,11 +308,15 @@ type page = {
   body : string;  (** HTML: the notebook after its title and lede. *)
   math : bool;  (** Whether [body] or [lede] shows math. *)
   controls : bool;
-      (** Whether [body] shows code or a figure group, which {!script} acts on.
-      *)
+      (** Whether [body] shows code, a figure group or an island, which
+          {!script} acts on. *)
   cells : string list;
       (** The element of each cell, in order, as [body] holds it, so that a live
           page can replace one cell's element. *)
+  islands : island list;
+      (** The page's islands, in order. A site with its own layout allows their
+          {!field-scripts} in its page's policy, since a [srcdoc] frame inherits
+          it. *)
   prose : string list;
       (** With [actions], the element of each prose block, in order, as [body]
           holds it ({!Quill_doc.val-prose}); the first holds the title and the
@@ -285,15 +345,16 @@ val render :
   ?times:(int * float) list ->
   ?errors:(int * (int * int)) list ->
   ?actions:bool ->
+  ?read:(string -> (string, string) result) ->
   link:(dest -> (resolved, string) result) ->
   Quill_doc.t ->
   (page, Quill_doc.error list) result
-(** [render ?book ?marks ?inputs ?times ?errors ?actions ~link t] is the page of
-    [t]. [inputs] gives the inputs of cells by their index; the outputs of such
-    a cell start with an element of class [input] for each, whose [data-input]
-    is the input's label, holding a [<label>] of the label and the control, a
-    Reset button whose [data-default] is the default, and the note in a
-    [<small>].
+(** [render ?book ?marks ?inputs ?times ?errors ?actions ?read ~link t] is the
+    page of [t]. [read] reads the files of islands, as {!val-islands} does.
+    [inputs] gives the inputs of cells by their index; the outputs of such a
+    cell start with an element of class [input] for each, whose [data-input] is
+    the input's label, holding a [<label>] of the label and the control, a Reset
+    button whose [data-default] is the default, and the note in a [<small>].
 
     [marks] gives the marks of cells by their index, and [times] how long their
     runs took, in seconds. A marked cell's element has [data-mark] set to
@@ -335,10 +396,11 @@ val render :
     and with each [..] segment removing the one before it. *)
 
 val render_book :
+  ?read:(string -> (string, string) result) ->
   link:(dest -> (resolved, string) result) ->
   book ->
   (page, Quill_doc.error list) result
-(** [render_book ~link b] is the whole of [b] on one page, to print, read
+(** [render_book ?read ~link b] is the whole of [b] on one page, to print, read
     offline and search with the browser. Its title, lede and {!field-toc} are
     the index's, without the index's lists, and its body holds a
     [<nav class="chapters">] that lists the parts and chapters as the contents
@@ -348,9 +410,9 @@ val render_book :
     is the anchor of the chapter's title, made unique in the book as headings'
     anchors are in a page, and each anchor [a] of the chapter is [c/a]. A link
     to a page of the book, or to one of its anchors, points to that article or
-    to [c/a]. Each destination given to [link] is relative to the directory of
-    the index's file. [Error] lists each chapter's errors, as {!render} reports
-    them. *)
+    to [c/a]. Each destination given to [link], and each path given to [read],
+    is relative to the directory of the index's file. [Error] lists each
+    chapter's errors, as {!render} reports them. *)
 
 (** {1:documents Documents} *)
 
@@ -387,21 +449,27 @@ val document :
 
     Its Content Security Policy allows nothing from another host. With [script],
     it loads the script at the URL [script], deferred, and its policy allows
-    scripts and connections from the document's own origin only. Without, it
-    allows no connection: a page with {!field-controls} or a previous or next
-    page holds {!script} in its head, and its policy allows that script alone,
-    by its SHA-256 hash; any other page runs no script. Its colours follow the
-    reader's light or dark preference, light without one; a [@media print] sheet
-    prints it on white, without its navigation. *)
+    scripts, connections and frames from the document's own origin only: a live
+    page's islands are frames its server serves. Without, it allows no
+    connection and no frame other than [srcdoc]: a page with {!field-controls}
+    or a previous or next page holds {!script} in its head, and its policy
+    allows that script and the {!field-scripts} of its {!field-islands} alone,
+    by their SHA-256 hashes, each once, in the page's order; any other page runs
+    no script. Its colours follow the reader's light or dark preference, light
+    without one; a [@media print] sheet prints it on white, without its
+    navigation. *)
 
 val script : string
 (** [script] is the script of quill's pages, which read whole without it. It
     gives each block of code a button that copies it, and says that it did in a
     polite live region; shows one image of a figure group at a time, as its
-    radios choose; and, while the focus is on the page itself or on a box that
-    does not scroll sideways, follows the [rel="prev"] and [rel="next"] links of
-    the pager on ← and →. Its lines end with LF alone, as HTML reads them, so
-    that its hash is the one a browser computes. *)
+    radios choose; sizes an island's frame by the height the frame reports, a
+    finite number of pixels above 0 held to at most 4096, and only from the
+    frame itself, and shows it in place of its still; and, while the focus is on
+    the page itself or on a box that does not scroll sideways, follows the
+    [rel="prev"] and [rel="next"] links of the pager on ← and →. Its lines end
+    with LF alone, as HTML reads them, so that its hash is the one a browser
+    computes. *)
 
 val files : (string * string) list
 (** [files] is [quill.css] and the fonts it loads beside it: each path relative

@@ -2804,11 +2804,165 @@ let run_refused =
   contains ~sub:"the file changed during the run; nothing was written" log;
   equal ~msg:"the file" string (notebook [ "let x = 2"; waiting ]) (read (nb l))
 
+(* Islands *)
+
+let island_data = "[1, \"</script>\"]"
+let island_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+
+(* A captioned cell whose stored region holds a figure and data, then an
+   island. *)
+let island_notebook =
+  strf
+    "# Islands\n\n\
+     ```ocaml {.run caption=\"A box.\"}\n\
+     let x = 1\n\
+     ```\n\n\
+     ![a box](nb.figures/%s.svg)\n\n\
+     [data](nb.figures/%s.json)\n\n\
+     ```html {.island}\n\
+     <script>quill.ready.then(() => {});</script>\n\
+     ```\n"
+    (hex island_svg) (hex island_data)
+
+let with_islands f =
+  let dir = temp_dir () in
+  Unix.mkdir (Filename.concat dir "nb.figures") 0o755;
+  with_live ~dir
+    ~files:
+      [
+        ("nb.figures/" ^ hex island_svg ^ ".svg", island_svg);
+        ("nb.figures/" ^ hex island_data ^ ".json", island_data);
+      ]
+    island_notebook f
+
+(* [served_island l] is the island of the notebook [l] serves. *)
+let served_island l =
+  let read path =
+    match read (Filename.concat l.dir path) with
+    | bytes -> Ok bytes
+    | exception Sys_error e -> Error e
+  in
+  match Quill_html.islands ~read (parse_nb l) with
+  | Ok [ i ] -> i
+  | Ok is -> failf "%d islands" (List.length is)
+  | Error _ -> fail "the island is refused"
+
+let island_route =
+  group "Islands"
+    [
+      test
+        "An island of the notebook is served by its digest, without the token, \
+         sandboxed under its own policy" (fun () ->
+          with_islands @@ fun l ->
+          let i = served_island l in
+          let r = get l ("/island/" ^ i.digest) in
+          equal ~msg:"status" int 200 r.status;
+          equal ~msg:"type" (option string) (Some "text/html; charset=utf-8")
+            (header r "content-type");
+          equal ~msg:"policy" (option string)
+            (Some (Quill_html.island_policy i))
+            (header r "content-security-policy");
+          starts_with ~msg:"the policy's sandbox"
+            ~prefix:"sandbox allow-scripts;"
+            (Option.get (header r "content-security-policy"));
+          equal ~msg:"referrer policy" (option string) (Some "no-referrer")
+            (header r "referrer-policy");
+          is_none ~msg:"CORS" (header r "access-control-allow-origin");
+          equal ~msg:"the document" string i.document r.body;
+          not_contains ~msg:"the token" ~sub:l.token r.body);
+      cases "A digest that names no island of the notebook is not found" ~id:fst
+        [
+          ("another digest", fun _ -> String.make 64 'a');
+          ( "a digest in capitals",
+            fun (i : Quill_html.island) -> String.uppercase_ascii i.digest );
+          ( "a digest cut short",
+            fun (i : Quill_html.island) -> String.sub i.digest 0 63 );
+          ("a digest and a path", fun (i : Quill_html.island) -> i.digest ^ "/x");
+          ("no digest", fun _ -> "");
+        ]
+        (fun (_, name) ->
+          with_islands @@ fun l ->
+          let r = get l ("/island/" ^ name (served_island l)) in
+          equal int 404 r.status);
+      test "An island's digest is not found once the island is gone" (fun () ->
+          with_islands @@ fun l ->
+          let i = served_island l in
+          equal ~msg:"before" int 200 (get l ("/island/" ^ i.digest)).status;
+          let e = events l in
+          Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+          opened e;
+          let without =
+            String.sub island_notebook 0
+              (Option.get (find_from island_notebook 0 "```html"))
+          in
+          write (nb l) without;
+          ignore (until e (fun ev -> ev = ("file", hex without)));
+          equal ~msg:"after" int 404 (get l ("/island/" ^ i.digest)).status);
+      test
+        "An edit below a cell keeps its data and its still as a fresh run left \
+         them" (fun () ->
+          let svg =
+            {|<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>|}
+          in
+          let source =
+            strf
+              "# Kept\n\n\
+               ```ocaml {.run caption=\"A box.\"}\n\
+               let () =\n\
+              \  Format.printf \"%%a@.\" (fun ppf () ->\n\
+              \    Format.pp_open_stag ppf\n\
+              \      (Format.String_tag \
+               \"quill.display\\nimage/svg+xml\\n\\n%s\");\n\
+              \    Format.pp_close_stag ppf ()) ();\n\
+              \  Quill.data \"[1, 2]\"\n\
+               ```\n\n\
+               ```html {.island}\n\
+               <p>\n\
+               ```\n\n\
+               ```ocaml {.run}\n\
+               let y = 2\n\
+               ```\n"
+              (String.escaped svg)
+          in
+          with_live source @@ fun l ->
+          (* The frame's name and the still, as cell 0's element shows them. *)
+          let shown () =
+            let p = page l in
+            let from = Option.get (find_from p 0 (cell_start 0)) in
+            let upto = Option.get (find_from p from (cell_start 1)) in
+            let after key =
+              match find_from p from key with
+              | Some i when i < upto ->
+                  let start = i + String.length key in
+                  String.sub p start (String.index_from p start '"' - start)
+              | _ -> failf "cell 0 has no %s" key
+            in
+            (after "data-island=\"", after "<img src=\"")
+          in
+          posted l "/run" "1";
+          settle l;
+          let ((name, _) as fresh) = shown () in
+          let frame = (get l ("/island/" ^ name)).body in
+          contains ~msg:"the frame's data" ~sub:"[[1, 2]]" frame;
+          equal ~msg:"the edit" int 204
+            (edit l ~run:true 1 "let y = 3\n").status;
+          settle l;
+          contains ~msg:"the edit ran" ~sub:"val y : int = 3" (page l);
+          equal ~msg:"cell 0" (pair string string) fresh (shown ());
+          let r = get l ("/island/" ^ name) in
+          equal ~msg:"the frame is served" int 200 r.status;
+          equal ~msg:"the frame" string frame r.body);
+      test "The live page frames only its own origin" (fun () ->
+          with_islands @@ fun l ->
+          contains ~sub:"; frame-src 'self'\">" (page l));
+    ]
+
 let () =
   exit
     (run "quill_live"
        [
          access;
+         island_route;
          images;
          group "Limits" [ over_limits; connections; closed_streams; dropped ];
          group "Events" [ stream_start; stream_edit; descriptors ];

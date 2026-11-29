@@ -28,7 +28,9 @@ let summary doc =
   let cells = Quill_doc.cells doc in
   let figures =
     List.concat_map (fun (c : Quill_doc.cell) -> c.region.outputs) cells
-    |> List.filter (function Quill_doc.Figure _ -> true | Text _ -> false)
+    |> List.filter (function
+      | Quill_doc.Figure _ -> true
+      | Text _ | Data _ -> false)
   in
   let plural n word =
     Printf.sprintf "%d %s%s" n word (if n = 1 then "" else "s")
@@ -72,7 +74,9 @@ let run_file ~runner ~rebuild file =
 let check_file ~runner ~rebuild file =
   let* run = prepare ~runner ~rebuild file in
   match Notebook.diff run with
-  | None -> exit_ok
+  | None ->
+      let* () = Export.islands (Notebook.result run) in
+      exit_ok
   | Some diff ->
       print_report diff;
       exit_failed

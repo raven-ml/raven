@@ -34,6 +34,7 @@ let pp_output ppf = function
         (Digest.BLAKE128.to_hex f.digest)
         (match f.format with Svg -> "svg" | Png -> "png")
         f.alt
+  | Data d -> Format.fprintf ppf "Data %s" (Digest.BLAKE128.to_hex d)
 
 let pp_region ppf (r : Quill_doc.region) =
   Format.fprintf ppf "{outputs = [%a]; error = %a}"
@@ -133,8 +134,12 @@ let figure =
   Quill_doc.Figure
     { digest = Digest.BLAKE128.string (string_of_int seed); format; alt }
 
+let data =
+  let+ seed = Gen.small_int in
+  Quill_doc.Data (Digest.BLAKE128.string (string_of_int seed))
+
 let output =
-  Gen.one_of [ Gen.map (fun s -> Quill_doc.Text s) stored_text; figure ]
+  Gen.one_of [ Gen.map (fun s -> Quill_doc.Text s) stored_text; figure; data ]
 
 let region_gen =
   let+ outputs = Gen.list ~size:(Gen.int_range 0 3) output
@@ -616,10 +621,119 @@ let error_rows =
       "heading" );
   ]
 
+(* A captioned cell on lines 1 to 3, then a blank line: an island after it
+   starts on line 5. *)
+let captioned = "```ocaml {.run caption=\"C.\"}\nx\n```\n\n"
+let island html = "```html {.island}\n" ^ html ^ "\n```\n"
+
+let island_rows =
+  [
+    ("an island alone", island "<p>", (1, 0, 3, 3), "captioned cell");
+    ( "an island after a cell without a caption",
+      cell_src ^ "\n" ^ island "<p>",
+      (5, 0, 7, 3),
+      "captioned cell" );
+    ( "an island after text",
+      captioned ^ "Text.\n\n" ^ island "<p>",
+      (7, 0, 9, 3),
+      "captioned cell" );
+    ( "a second island after a cell",
+      captioned ^ island "<p>" ^ "\n" ^ island "<p>",
+      (9, 0, 11, 3),
+      "captioned cell" );
+    ( "an island in a list",
+      captioned ^ "- ```html {.island}\n  x\n  ```\n",
+      (5, 2, 7, 5),
+      "top level" );
+    ( "an unknown island attribute",
+      captioned ^ "```html {.island .run}\nx\n```\n",
+      (5, 3, 5, 22),
+      ".island and .hide" );
+    ( "html attributes without .island",
+      captioned ^ "```html {.hide}\nx\n```\n",
+      (5, 3, 5, 15),
+      ".island and .hide" );
+    ( ".island twice",
+      captioned ^ "```html {.island .island}\nx\n```\n",
+      (5, 3, 5, 25),
+      "twice" );
+    ( "an inline handler",
+      captioned ^ island "<p>\n<button onclick=\"go()\">Go</button>",
+      (7, 8, 7, 22),
+      "onclick" );
+    ( "an inline handler in capitals",
+      captioned ^ island "<svg ONLOAD=go()></svg>",
+      (6, 5, 6, 16),
+      "onload" );
+    ( "a src with a scheme",
+      captioned ^ island "<script src=\"https://cdn.org/d3.js\"></script>",
+      (6, 8, 6, 35),
+      "relative" );
+    ( "an absolute src",
+      captioned ^ island "<script src=\"/d3.js\"></script>",
+      (6, 8, 6, 20),
+      "relative" );
+    ( "a src with a query",
+      captioned ^ island "<script src=\"d3.js?v=7\"></script>",
+      (6, 8, 6, 23),
+      "relative" );
+    ( "a script with a src and text",
+      captioned ^ island "<script src=\"d3.js\">go()</script>",
+      (6, 0, 6, 0),
+      "text of its own" );
+    ( "a script holding <!--",
+      captioned ^ island "<script>if (a <!--b) go()</script>",
+      (6, 0, 6, 0),
+      "<!--" );
+    ( "a script never closed",
+      captioned ^ island "<script>go()",
+      (6, 0, 6, 0),
+      "never closed" );
+    ( "a comment never closed",
+      captioned ^ island "<p>\n<!-- a",
+      (7, 0, 7, 0),
+      "never closed" );
+    ( "a tag never closed",
+      captioned ^ island "<canvas id=\"a\"",
+      (6, 0, 6, 0),
+      "never closed" );
+    ( "a quoted value never closed",
+      captioned ^ island "<canvas id=\"a>",
+      (6, 8, 6, 8),
+      "never closed" );
+    ("a plaintext", captioned ^ island "<plaintext>", (6, 0, 6, 0), "plaintext");
+    ( "a link to the figure directory outside a region",
+      "[data](nb.figures/" ^ String.make 32 'a' ^ ".json)\n",
+      (1, 0, 1, 56),
+      "as its data" );
+    ( "a data line whose name is not a digest",
+      cell_src ^ "\n[data](nb.figures/x.json)\n",
+      (5, 0, 5, 25),
+      "HEX.json" );
+    ( "a data line of another text",
+      cell_src ^ "\n[the data](nb.figures/" ^ String.make 32 'a' ^ ".json)\n",
+      (5, 0, 5, 60),
+      "HEX.json" );
+  ]
+
+let island_accepted =
+  [
+    captioned ^ island "<p>x</p>";
+    captioned ^ "```html {.island .hide}\n<p>x</p>\n```\n";
+    captioned ^ "```html {.hide .island}\n<p>x</p>\n```\n";
+    captioned ^ "```output\n1\n```\n\n" ^ island "<p>x</p>";
+    captioned ^ island "<style>p::after { content: '<script' }</style>";
+    captioned ^ island "<!-- <script> -->";
+    captioned ^ island "<p title=\"onclick=go()\" data-on=\"x\">x</p>";
+    captioned ^ island "<p>1 < 2 and 3 > 2</p>";
+    captioned ^ island "<script src=\"lib/d3.v7.min.js\"></script>";
+    "```html\n<b onclick=\"go()\">\n```\n";
+  ]
+
 let error_cases =
   cases "of_string rejects"
     ~id:(fun (name, _, _, _) -> name)
-    error_rows
+    (error_rows @ island_rows)
     (fun (_, s, expected, word) ->
       match errors s with
       | [ e ] ->
@@ -695,8 +809,50 @@ let accepted_rows =
   ]
 
 let accepted_cases =
-  cases "of_string accepts" ~id:(Printf.sprintf "%S") accepted_rows (fun s ->
-      ignore (parse s))
+  cases "of_string accepts" ~id:(Printf.sprintf "%S")
+    (accepted_rows @ island_accepted) (fun s -> ignore (parse s))
+
+let pp_part ppf = function
+  | Quill_doc.Markup m -> Format.fprintf ppf "Markup %S" m
+  | Script t -> Format.fprintf ppf "Script %S" t
+  | Src p -> Format.fprintf ppf "Src %S" p
+
+let part = Testable.make ~pp:pp_part ~equal:( = )
+
+let island_parts =
+  cases "an island's HTML is cut at its scripts" ~id:fst
+    [
+      ( "a library, then an inline script",
+        ( "<canvas></canvas>\n\
+           <script src=\"a.js\"></script>\n\
+           <script>let p = \"</p>\";</script>",
+          Quill_doc.
+            [
+              Markup "<canvas></canvas>\n<script>";
+              Src "a.js";
+              Markup "</script>\n<script>";
+              Script "let p = \"</p>\";";
+              Markup "</script>\n";
+            ] ) );
+      ( "tags in capitals, attributes kept",
+        ( "<SCRIPT SRC='b.js' type=module></SCRIPT >",
+          [ Markup "<SCRIPT type=module>"; Src "b.js"; Markup "</SCRIPT >\n" ]
+        ) );
+      ( "a script that is no end tag inside raw text",
+        ( "<textarea></script></textarea><script>go()</script>",
+          [
+            Markup "<textarea></script></textarea><script>";
+            Script "go()";
+            Markup "</script>\n";
+          ] ) );
+    ]
+    (fun (_, (html, parts)) ->
+      match Quill_doc.islands (parse (captioned ^ island html)) with
+      | [ i ] ->
+          equal (list part) parts i.parts;
+          equal int 0 i.cell;
+          equal bool false i.hide
+      | is -> failf "%d islands" (List.length is))
 
 let errors_tests =
   group "errors"
@@ -704,6 +860,7 @@ let errors_tests =
       error_cases;
       beta_notebook;
       accepted_cases;
+      island_parts;
       test "lists every error in file order" (fun () ->
           let es = errors "<div>\n\n```\nx\n" in
           equal (list span)

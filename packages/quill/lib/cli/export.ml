@@ -99,6 +99,14 @@ let rendered r = Result.map_error (fun es -> Notebook.Malformed es) r
 
 (* Pages *)
 
+let islands doc =
+  let root = Filename.dirname (Quill_doc.file doc) in
+  let figures = [ Quill_html.normalize (Quill_doc.figure_dir doc) ] in
+  let read path =
+    check ~root ~within:"the notebook's directory" ~figures Link path
+  in
+  Result.map ignore (rendered (Quill_html.islands ~read doc))
+
 let page doc =
   let file = Quill_doc.file doc in
   let* () =
@@ -120,7 +128,10 @@ let page doc =
           }
     | Link -> Ok { Quill_html.url = Web.encode d.path; width = None }
   in
-  let* p = rendered (Quill_html.render ~link doc) in
+  let read path =
+    check ~root ~within:"the notebook's directory" ~figures Link path
+  in
+  let* p = rendered (Quill_html.render ~read ~link doc) in
   let name = Filename.basename file in
   let html =
     Quill_html.document ~assets:Embedded ~download:name
@@ -235,6 +246,13 @@ let site ~dir index =
           in
           Ok { Quill_html.url = Web.encode d.path; width }
   in
+  (* [read ~at path] is the bytes of the file an island of a page in the
+     directory [at] names, which the page holds. *)
+  let read ~at path =
+    let target = Quill_html.join at path in
+    if climbs target then Error (unread ~within:book_dir path Outside)
+    else check ~root ~within:book_dir ~figures Link target
+  in
   let render (p, doc) =
     let at = Filename.dirname p in
     Result.map
@@ -246,7 +264,7 @@ let site ~dir index =
             ~one_page:(up ^ one_page)
             ~source:(Web.encode (Filename.basename p))
             page ))
-      (Quill_html.render ~book:b ~link:(link ~at) doc)
+      (Quill_html.render ~book:b ~read:(read ~at) ~link:(link ~at) doc)
   in
   let rendered_pages = List.map render pages in
   let* pages_html =
@@ -254,7 +272,9 @@ let site ~dir index =
     | [] -> Ok (List.filter_map Result.to_option rendered_pages)
     | es -> Error (Notebook.Malformed es)
   in
-  let* whole = rendered (Quill_html.render_book ~link:(link ~at:"") b) in
+  let* whole =
+    rendered (Quill_html.render_book ~read:(read ~at:"") ~link:(link ~at:"") b)
+  in
   let whole =
     Quill_html.document
       ~assets:(Shared { dir = assets })

@@ -2391,6 +2391,307 @@ let () = Format.printf "%a@." show ()|}
             (px b (grown ^ ".height")));
     ]
 
+(* Islands *)
+
+(* Two captioned cells, each with an island after it: the first sets its height
+   from its cell's data, the second throws once ready. *)
+let islands =
+  "# Islands\n\nTwo islands.\n\n```ocaml {.run #one caption=\"One.\"}\n" ^ band
+  ^ "\n\
+     let () = Quill.data \"[3]\"\n\
+     ```\n\n\
+     ```html {.island .hide}\n\
+     <script>\n\
+     quill.ready.then(() => {\n\
+    \  document.body.style.height = quill.data()[0] * 41 + \"px\";\n\
+     });\n\
+     </script>\n\
+     ```\n\n\
+     ```ocaml {.run #two caption=\"Two.\"}\n\
+     let () = Format.printf \"%a@.\" show ()\n\
+     let () = Quill.data \"{}\"\n\
+     ```\n\n\
+     ```html {.island .hide}\n\
+     <script>quill.ready.then(() => { throw new Error(\"no\"); });</script>\n\
+     ```\n"
+
+(* Three islands that keep their stills: the first loads an image from the
+   page's directory, which its frame's policy blocks, and says so to the page
+   every 50 ms; the second adds a script its policy does not allow; the third
+   shows a line, then hides it, and reports a height of 0. *)
+let refused_islands =
+  let island k html =
+    strf
+      "```ocaml {.run #c%d caption=\"Cell %d.\"}\n\
+       let () = Format.printf \"%%a@.\" show ()\n\
+       let () = Quill.data \"[]\"\n\
+       ```\n\n\
+       ```html {.island .hide}\n\
+       %s\n\
+       ```\n"
+      k k html
+  in
+  "# Refused\n\nThree islands.\n\n```ocaml {.run}\n" ^ band ^ "\n```\n\n"
+  ^ island 1
+      "<script>\n\
+       addEventListener(\"securitypolicyviolation\", (e) =>\n\
+      \  setInterval(() =>\n\
+      \    parent.postMessage(`violation ${e.violatedDirective}`, \"*\"), 50));\n\
+       quill.ready.then(() => { new Image().src = \"x.png\"; });\n\
+       </script>\n\
+       <p>Shown.</p>"
+  ^ "\n"
+  ^ island 2
+      "<script>\n\
+       quill.ready.then(() => {\n\
+      \  const s = document.createElement(\"script\");\n\
+      \  s.textContent = \"document.body.style.height = '50px'\";\n\
+      \  document.body.append(s);\n\
+       });\n\
+       </script>\n\
+       <p>Shown.</p>"
+  ^ "\n"
+  ^ island 3
+      "<p id=\"shown\">Shown, then hidden.</p>\n\
+       <script>\n\
+       quill.ready.then(() =>\n\
+      \  setTimeout(() => { document.getElementById(\"shown\").hidden = true; \
+       }, 100));\n\
+       </script>"
+
+let base64 s =
+  let alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  in
+  let n = String.length s in
+  let b = Buffer.create ((n + 2) / 3 * 4) in
+  let byte i = if i < n then Char.code s.[i] else 0 in
+  let rec go i =
+    if i < n then begin
+      let v = (byte i lsl 16) lor (byte (i + 1) lsl 8) lor byte (i + 2) in
+      let digit k =
+        Buffer.add_char b alphabet.[(v lsr (18 - (6 * k))) land 63]
+      in
+      digit 0;
+      digit 1;
+      if i + 1 < n then digit 2 else Buffer.add_char b '=';
+      if i + 2 < n then digit 3 else Buffer.add_char b '=';
+      go (i + 3)
+    end
+  in
+  go 0;
+  Buffer.contents b
+
+(* The origin under which {!over_http} serves a page, which Chrome never
+   reaches. *)
+let test_origin = "http://quill.test"
+
+(* [over_http b file holds] shows the page [file] on [b] from
+   [test_origin/page.html], answering every other request of the origin with
+   404, until half a second after [holds] is true on the page, by when its
+   frames' helpers have reported, and is the paths of the requests besides the
+   page's and the icon Chrome asks for itself. *)
+let over_http b file holds =
+  let page = In_channel.with_open_bin file In_channel.input_all in
+  let pattern =
+    J.object' [ J.mem (J.name "urlPattern") (J.string (test_origin ^ "/*")) ]
+  in
+  ignore (call_in b "Fetch.enable" [ ("patterns", J.list [ pattern ]) ]);
+  Fun.protect ~finally:(fun () -> ignore (call_in b "Fetch.disable" []))
+  @@ fun () ->
+  ignore (Devtools.drain b.chrome);
+  ignore (eval_in b (strf "location.href = %S; 0" (test_origin ^ "/page.html")));
+  let others = ref [] and served = ref false in
+  let answer m =
+    match Devtools.member "method" m with
+    | Jsont.String ("Fetch.requestPaused", _) ->
+        let params = Devtools.member "params" m in
+        let url =
+          match Devtools.member "url" (Devtools.member "request" params) with
+          | Jsont.String (u, _) -> u
+          | v -> failf "a request of %s" (Devtools.show v)
+        in
+        let path =
+          String.sub url
+            (String.length test_origin)
+            (String.length url - String.length test_origin)
+        in
+        let status, body =
+          if path = "/page.html" then begin
+            served := true;
+            (200, page)
+          end
+          else if path = "/favicon.ico" then (404, "")
+          else begin
+            others := path :: !others;
+            (404, "")
+          end
+        in
+        ignore
+          (call_in b "Fetch.fulfillRequest"
+             [
+               ("requestId", Devtools.member "requestId" params);
+               ("responseCode", J.number (Float.of_int status));
+               ( "responseHeaders",
+                 J.list
+                   [
+                     J.object'
+                       [
+                         J.mem (J.name "name") (J.string "Content-Type");
+                         J.mem (J.name "value")
+                           (J.string "text/html; charset=utf-8");
+                       ];
+                   ] );
+               ("body", J.string (base64 body));
+             ])
+    | _ -> ()
+  in
+  let deadline = Unix.gettimeofday () +. show_wait in
+  (* Chrome answers no evaluation while it waits for the page, and its events
+     are read with the answer to a command: a command of the browser's own
+     brings them. *)
+  let pump () =
+    ignore (Devtools.call b.chrome "Browser.getVersion" []);
+    List.iter answer (Devtools.drain b.chrome)
+  in
+  let rec serve () =
+    pump ();
+    if !served then ()
+    else if Unix.gettimeofday () > deadline then
+      fail "Chrome never asked for the page"
+    else begin
+      Unix.sleepf 0.02;
+      serve ()
+    end
+  in
+  serve ();
+  let rec go () =
+    pump ();
+    let ready =
+      match
+        eval_in b
+          (strf "Boolean(location.origin === %S && (%s))" test_origin holds)
+      with
+      | Jsont.Bool (v, _) -> v
+      | _ -> false
+      | exception Failure _ -> false
+    in
+    if ready then ()
+    else if Unix.gettimeofday () > deadline then failf "never %s" holds
+    else begin
+      Unix.sleepf 0.02;
+      go ()
+    end
+  in
+  go ();
+  let until = Unix.gettimeofday () +. 0.5 in
+  while Unix.gettimeofday () < until do
+    pump ();
+    Unix.sleepf 0.02
+  done;
+  List.rev !others
+
+let frame_states b =
+  texts b
+    "[...document.querySelectorAll('main iframe.island')].map(f => \
+     `${f.classList.contains('shown')} ${f.style.height} \
+     ${getComputedStyle(f.previousElementSibling).display}`)"
+
+let island_cases =
+  group "Islands"
+    [
+      test
+        "An island's frame takes its still's place at the height it reports; \
+         one that throws keeps its still" (fun () ->
+          let b = browser () in
+          let page = static islands in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          settled b "document.querySelector('main iframe.island.shown')";
+          (* The second frame's helper would have reported by now. *)
+          Unix.sleepf 0.5;
+          equal ~msg:"the frames and their stills" (list string)
+            [ "true 123px none"; "false  flex" ]
+            (frame_states b);
+          ignore (eval_in b "window.postMessage(4000, '*')");
+          Unix.sleepf 0.2;
+          equal ~msg:"after the page's own message" (list string)
+            [ "true 123px none"; "false  flex" ]
+            (frame_states b));
+      test
+        "On the live page, an island runs on its Run, below its source, at the \
+         height it reports" (fun () ->
+          with_page islands @@ fun p ->
+          click p ".live-bar button.primary";
+          until p "document.querySelectorAll('main figure img').length === 2";
+          Quill_cli.settle p.live;
+          equal ~msg:"frames before the Run" int 0
+            (match
+               eval p "document.querySelectorAll('main .island iframe').length"
+             with
+            | Jsont.Number (n, _) -> Float.to_int n
+            | v -> failf "%s" (Devtools.show v));
+          click p "main .island .run-island";
+          until p "document.querySelector('main .island iframe.island.shown')";
+          equal ~msg:"the frame" string "123px /island/"
+            (text p
+               "(f => `${f.style.height} ${new URL(f.src).pathname.slice(0, \
+                8)}`)(document.querySelector('main .island iframe'))");
+          equal ~msg:"the source above it" bool true
+            (holds p
+               "document.querySelector('main .island pre.code + p.state + \
+                iframe, main .island pre.code ~ iframe')"));
+      test
+        "An island that breaks its frame's policy or shows nothing keeps its \
+         still, and its frame reaches no file" (fun () ->
+          let b = browser () in
+          let page = static refused_islands in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          (* Chrome runs no animation frame in a frame off the screen: a screen
+             as tall as the page shows every frame. *)
+          ignore
+            (call_in b "Emulation.setDeviceMetricsOverride"
+               [
+                 ("width", J.number 1280.);
+                 ("height", J.number 4000.);
+                 ("deviceScaleFactor", J.number 1.);
+                 ("mobile", J.bool false);
+               ]);
+          let requests =
+            over_http b page
+              "document.readyState === 'complete' && (window.heard ?? \
+               (window.heard = [], addEventListener('message', (e) => typeof \
+               e.data === 'string' && heard.push(e.data)), heard)).length > 0"
+          in
+          equal ~msg:"the requests besides the page" (list string) [] requests;
+          equal ~msg:"the frames and their stills" (list string)
+            [ "false  flex"; "false  flex"; "false  flex" ]
+            (frame_states b);
+          equal ~msg:"what the page heard" (list string) [ "violation img-src" ]
+            (texts b "[...new Set(window.heard)]"));
+      test "Without script and in print, an island's still shows" (fun () ->
+          let b = browser () in
+          let page = static islands in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          without_script b (fun () ->
+              open_static b ~width:1280 ~mobile:false page;
+              Unix.sleepf 0.5;
+              equal ~msg:"without script" (list string)
+                [ "false  flex"; "false  flex" ]
+                (frame_states b);
+              equal ~msg:"the frames' opacity" string "0 0"
+                (text_in b
+                   "[...document.querySelectorAll('main iframe.island')].map(f \
+                    => getComputedStyle(f).opacity).join(' ')"));
+          open_static b ~width:1280 ~mobile:false page;
+          settled b "document.querySelector('main iframe.island.shown')";
+          printed b (fun () ->
+              equal ~msg:"the frames in print" string "none none"
+                (display b "main iframe.island");
+              equal ~msg:"the stills in print" string "flex flex"
+                (display b "main .with-island > .frame")));
+    ]
+
 let () =
   exit
     (run "quill_page"
@@ -2411,4 +2712,5 @@ let () =
          rail_cases;
          static_page;
          groups;
+         island_cases;
        ])

@@ -79,8 +79,14 @@ rule keeps stored outputs true.
   beside the notebook, named by the digest of its bytes, and links it from
   the cell's outputs as an image whose alternative text is the text the
   printer gave it, a figure's title for `Hugin.pp`.
+- **Islands replace figures.** An `html {.island}` block after a captioned
+  cell is HTML and JavaScript that a page runs in place of the cell's
+  figure, from the JSON the cell displayed with `Quill.data`. Without
+  script, in print and on GitHub, the figure shows. See
+  [Islands](islands.md).
 - **A run writes only outputs.** The blocks after a cell that a run writes
-  are its region: `output` fences, an `error` fence and figure images.
+  are its region: `output` fences, an `error` fence, figure images and
+  data lines.
   Everything else is the author's, and a run never touches it.
 - **Cells declare what they expect.** `{.run .fails}` is a cell that must
   fail, and stores its error. `.hide` leaves the code off pages. `#id` and
@@ -161,7 +167,7 @@ that includes its output.
 
 | Library | Module | Contents |
 |---|---|---|
-| `quill` | `Quill` | What notebook code calls: inputs a reader sets on the live page |
+| `quill` | `Quill` | What notebook code calls: inputs a reader sets on the live page, and data for islands |
 | `quill.doc` | `Quill_doc` | Notebooks: parsing, cells, regions, the stamp |
 | `quill.html` | `Quill_html` | Pages and books as HTML |
 | `quill.math` | `Quill_math` | TeX formulas as MathML |

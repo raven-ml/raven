@@ -6,8 +6,11 @@
 (rule
  (target assets.ml)
  (deps
+  tokens.css
   quill.css
+  island.css
   page.js
+  island.js
   (glob_files fonts/*.woff2))
  (action
   (with-stdout-to

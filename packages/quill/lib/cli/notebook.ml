@@ -86,6 +86,7 @@ type run = {
 }
 
 let result r = r.result
+let json = "application/json"
 
 let format_of_mime = function
   | "image/svg+xml" -> Some Quill_doc.Svg
@@ -208,6 +209,16 @@ let group_error c titles =
            t)
   | _, None -> None
 
+(* [has_island doc c] is whether an island of [doc] follows the cell [c]. *)
+let has_island doc (c : Quill_doc.cell) =
+  let cells = Quill_doc.cells doc in
+  List.exists
+    (fun (i : Quill_doc.island) ->
+      match List.nth_opt cells i.cell with
+      | Some c' -> c'.loc = c.loc
+      | None -> false)
+    (Quill_doc.islands doc)
+
 (* [judge doc c outputs ended] is the region of [c] for what it showed and how
    it ended, the figures it drew, and why a run stops at [c], if it does. The
    region's error is the cell's, or else why the run stops. A figure's alt text
@@ -230,6 +241,16 @@ let judge doc (c : Quill_doc.cell) outputs ended =
         Some (Quill_doc.Figure f, Some (Quill_doc.figure_path doc f, data))
     | None when mime = "text/plain" ->
         Option.map (fun t -> (Quill_doc.Text t, None)) (Quill_doc.text data)
+    | None when mime = json -> (
+        match Quill.json_error data with
+        | None ->
+            let d = Digest.BLAKE128.string data in
+            Some (Quill_doc.Data d, Some (Quill_doc.data_path doc d, data))
+        | Some why ->
+            if Option.is_none !unshown then
+              unshown :=
+                Some (at c ("the cell displays data that is not JSON: " ^ why));
+            None)
     | None ->
         if Option.is_none !unshown then
           unshown :=
@@ -248,9 +269,13 @@ let judge doc (c : Quill_doc.cell) outputs ended =
   in
   let items = List.filter_map item outputs in
   let figures = List.filter_map snd items in
+  let drew =
+    List.exists (function Quill_doc.Figure _, _ -> true | _ -> false) items
+  in
   let titles =
     List.filter_map
-      (function Quill_doc.Figure f, _ -> Some f.alt | Text _, _ -> None)
+      (function
+        | Quill_doc.Figure f, _ -> Some f.alt | (Text _ | Data _), _ -> None)
       items
   in
   let error =
@@ -258,16 +283,24 @@ let judge doc (c : Quill_doc.cell) outputs ended =
     | Ok { Quill_protocol.error; _ } -> Option.map place error
     | Error died -> Some (at c died)
   in
+  let stores_data =
+    List.exists (function Quill_doc.Data _, _ -> true | _ -> false) items
+  in
   let failure =
     match (!unshown, error, c.fails) with
     | Some e, _, _ -> Some e
     | None, Some e, false -> Some e
     | None, Some _, true -> None
     | None, None, true -> Some (at c "this .fails cell succeeded")
-    | None, None, false when c.states -> group_error c titles
-    | None, None, false when (c.id <> None || c.caption <> None) && figures = []
-      ->
+    | None, None, false when c.states && group_error c titles <> None ->
+        group_error c titles
+    | None, None, false when (c.id <> None || c.caption <> None) && not drew ->
         Some (at c "this cell has an #id or a caption and draws no figure")
+    | None, None, false when has_island doc c && not stores_data ->
+        Some
+          (at c
+             "an island follows this cell, which stores no data: the island \
+              reads what Quill.data displays")
     | None, None, false -> None
   in
   let shown = match error with Some _ -> error | None -> failure in
@@ -359,6 +392,7 @@ let referenced r =
   |> List.concat_map (fun (c : Quill_doc.cell) -> c.region.outputs)
   |> List.filter_map (function
     | Quill_doc.Figure f -> Some (Quill_doc.figure_path r.result f)
+    | Data d -> Some (Quill_doc.data_path r.result d)
     | Text _ -> None)
   |> List.sort_uniq String.compare
 
@@ -566,6 +600,7 @@ let region_lines doc (r : Quill_doc.region) =
     | Quill_doc.Text s -> lines (s :> string)
     | Figure f ->
         [ Printf.sprintf "![%s](%s)" f.alt (Quill_doc.figure_path doc f) ]
+    | Data d -> [ Printf.sprintf "[data](%s)" (Quill_doc.data_path doc d) ]
   in
   List.concat_map output r.outputs
   @ match r.error with None -> [] | Some e -> "(error)" :: lines (e :> string)

@@ -1,85 +1,3 @@
-/* quill's pages. Colours, faces and widths are tokens on :root, under
-   :where so that a site's rules on the root win, and on .quill, the element
-   holding a page, so that a site whose stylesheet sets tokens of the same
-   names on :root keeps quill's inside it; the rules below read only tokens.
-   Each colour is light-dark(LIGHT, DARK): the element's color-scheme picks
-   one, the reader's preference unless a site sets it on .quill, and print
-   sets light. */
-
-.quill, :where(:root) {
-  color-scheme: light dark;
-  --bg: light-dark(#fbfbf9, #161615);
-  --surface: light-dark(#f1f0eb, #21211f);
-  --text: light-dark(#1b1b18, #e9e7e1);
-  --muted: light-dark(#5b5a54, #a5a39b);
-  --rule: light-dark(#dcdad2, #3b3a36);
-  --edge: light-dark(#85837d, #6e6c66);
-  --accent: light-dark(#1f4fc4, #8ab4ff);
-  --accent-soft: light-dark(#c8d4f2, #33456e);
-  --on-accent: light-dark(#fbfbf9, #161615);
-  --note: light-dark(#0b5cc2, #6cb0ff);
-  --tip: light-dark(#1a7330, #5cc66f);
-  --important: light-dark(#7444c9, #b896ff);
-  --warning: light-dark(#865700, #e0a83a);
-  --caution: light-dark(#b4232c, #ff7b72);
-  --note-tint: light-dark(#eaf0f5, #1f252c);
-  --tip-tint: light-dark(#ebf1eb, #1d281e);
-  --important-tint: light-dark(#f2eef6, #26232c);
-  --warning-tint: light-dark(#f3f0e8, #2a2519);
-  --caution-tint: light-dark(#f6eceb, #2d201e);
-  --hl-keyword: light-dark(#8a2fa8, #d59bf0);
-  --hl-string: light-dark(#2b6a1c, #9fd38a);
-  --hl-number: light-dark(#9c4600, #f0a868);
-  --hl-name: light-dark(#17587f, #7cc4f0);
-  --hl-label: light-dark(#775000, #e8c070);
-  --serif: "Quill Serif", Georgia, serif;
-  --sans: "Quill Sans", system-ui, sans-serif;
-  --mono: "Quill Mono", ui-monospace, Menlo, Consolas, monospace;
-  --math: "Quill Math", math;
-  /* About 66 characters of running text a line. */
-  --measure: 31rem;
-  --main: 980px;
-  /* The one gap between a page's blocks. */
-  --block: 1.25rem;
-  /* The page's side margin: a 390 px phone's column is then 360 px, the
-     floor of a figure 480 px wide, the width hugin draws by default. */
-  --gutter: 15px;
-  --shade: light-dark(color-mix(in srgb, var(--text) 30%, transparent), rgb(0 0 0 / 0.6));
-}
-
-/* Where a browser lacks light-dark(), a token holding one would be unset:
-   the light colours stand alone there. */
-@supports not (color: light-dark(#000, #fff)) {
-  .quill, :where(:root) {
-    color-scheme: light;
-    --bg: #fbfbf9;
-    --surface: #f1f0eb;
-    --text: #1b1b18;
-    --muted: #5b5a54;
-    --rule: #dcdad2;
-    --edge: #85837d;
-    --accent: #1f4fc4;
-    --accent-soft: #c8d4f2;
-    --on-accent: #fbfbf9;
-    --note: #0b5cc2;
-    --tip: #1a7330;
-    --important: #7444c9;
-    --warning: #865700;
-    --caution: #b4232c;
-    --note-tint: #eaf0f5;
-    --tip-tint: #ebf1eb;
-    --important-tint: #f2eef6;
-    --warning-tint: #f3f0e8;
-    --caution-tint: #f6eceb;
-    --hl-keyword: #8a2fa8;
-    --hl-string: #2b6a1c;
-    --hl-number: #9c4600;
-    --hl-name: #17587f;
-    --hl-label: #775000;
-    --shade: color-mix(in srgb, var(--text) 30%, transparent);
-  }
-}
-
 /* The alpha of a cut frame's right edge, which its scroll raises to 1 at its
    end where the browser has scroll timelines. */
 @property --fade {
@@ -1289,6 +1207,35 @@ html.live {
   color: var(--on-accent);
 }
 
+/* An island's frame lies hidden over its still until the frame reports its
+   height, then takes the still's place on screen. Print shows the still. */
+.quill .with-island {
+  position: relative;
+}
+
+.quill iframe.island {
+  display: block;
+  width: 100%;
+  border: 0;
+}
+
+.quill .with-island > iframe.island:not(.shown) {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.quill .with-island > iframe.island.shown {
+  flex: 1 0 100%;
+}
+
+.quill .with-island.ran > :is(.frame, .switch) {
+  display: none;
+}
+
 /* With script, a block of code sits in a box with a button that copies it,
    at its top right, shown under the pointer or the focus: on a touch screen,
    once the code is tapped, since a tap also hovers. Hidden, it takes no tap,
@@ -1905,6 +1852,14 @@ html.live {
 
   .quill .states > figcaption {
     break-before: avoid;
+  }
+
+  .quill iframe.island {
+    display: none;
+  }
+
+  .quill .with-island.ran > .frame {
+    display: flex;
   }
 
   .quill pre.code {

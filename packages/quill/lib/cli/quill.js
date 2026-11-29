@@ -1255,6 +1255,21 @@ document.addEventListener("click", (event) => {
   setInput(t);
 });
 
+// An island runs on its button, in a frame that its server serves sandboxed,
+// under the island's source: opening the page runs nothing. The frame is named
+// by the island's cell, whose element the page replaces when its data changes.
+document.addEventListener("click", (event) => {
+  const island = event.target.closest("main .island .run-island")?.closest(".island");
+  if (!island) return;
+  const name = cellAt(island.dataset.islandCell)?.dataset.island;
+  if (!name) return;
+  const frame = Object.assign(document.createElement("iframe"),
+    { className: "island", title: "Island", src: `/island/${name}` });
+  frame.setAttribute("sandbox", "allow-scripts");
+  island.querySelector(":scope > iframe")?.remove();
+  island.append(frame);
+});
+
 // [keepInputs old cell] moves into [cell] the control of [old] that has the
 // focus, in place of its new one. A cell that runs again shows its controls
 // only once it reads them: until then it keeps [old]'s.

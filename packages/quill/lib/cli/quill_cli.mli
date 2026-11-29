@@ -8,10 +8,12 @@
     [quill run FILE…] runs each notebook in a fresh runner and stores its
     outputs, figures and stamp. [quill check FILE…] runs each one and writes
     nothing; it exits 0 exactly when [quill run] would succeed and change no
-    byte of the notebook or its figure directory. [quill html FILE] writes the
-    notebook's static page beside it, one file, and refuses a book's index
-    ({!Quill_html.is_index}); [quill html INDEX -o DIR] writes the site of the
-    book [INDEX] lists. Neither runs a cell. [quill open FILE] serves the
+    byte of the notebook or its figure directory, and a page can show each of
+    its islands: their scripts' files and data files are in the notebook's
+    directory or below it, and fit a frame. It runs no island. [quill html FILE]
+    writes the notebook's static page beside it, one file, and refuses a book's
+    index ({!Quill_html.is_index}); [quill html INDEX -o DIR] writes the site of
+    the book [INDEX] lists. Neither runs a cell. [quill open FILE] serves the
     notebook's live page on 127.0.0.1 until interrupted: cells run from the
     page, outputs stream as they are written, and saving the file runs from its
     first changed cell, as does editing a cell's code in the page, which writes
@@ -61,8 +63,9 @@
     runner cannot be built or started, or does not link exactly the declared
     libraries, and for [html] when a notebook is stale or a file cannot be
     written; 2 for a malformed notebook, a misplaced [#require] included, a
-    notebook that is not a page, such as one linking to a missing file, or a
-    malformed command line; 130 when interrupted, with nothing written. *)
+    notebook that is not a page, such as one linking to a missing file, an
+    island whose script's file is missing, or a malformed command line; 130 when
+    interrupted, with nothing written. *)
 
 val main : unit -> unit
 (** [main ()] runs the command line and exits. *)

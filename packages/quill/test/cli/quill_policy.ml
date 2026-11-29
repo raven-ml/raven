@@ -4,13 +4,16 @@
   ---------------------------------------------------------------------------*)
 
 (* Checks that the Content Security Policy of each page named on the command
-   line allows exactly the page's scripts: each inline, by the hash a browser
-   computes, listed in the page's order without repeats. Prints a line for each
-   page, and exits 1 when one fails.
+   line allows exactly the page's scripts and those of its islands' frames,
+   which a frame's [srcdoc] holds and the page's policy governs: each inline, by
+   the hash a browser computes, listed in order, the page's first, without
+   repeats. Prints a line for each page, and exits 1 when one fails.
 
    It reads pages that quill writes, by the strings quill writes: one policy
-   [<meta>] in quill's spelling, and scripts as [<script>] without attributes.
-   It is not an HTML parser, and says another page fails. *)
+   [<meta>] in quill's spelling, scripts as [<script>] without attributes, a
+   frame's data as quill's one [<script type="application/json">], which runs
+   nothing, and [srcdoc] escaped with the four references quill writes. It is
+   not an HTML parser, and says another page fails. *)
 
 let strf = Printf.sprintf
 let read file = In_channel.with_open_bin file In_channel.input_all
@@ -51,25 +54,85 @@ let script_sources policy =
       | _ -> None)
   |> Option.value ~default:[]
 
-(* [scripts page] is the text of each script of [page], in order, or an error
-   for one that loads a file. *)
+let data_tag = "<script type=\"application/json\" id=\"quill-data\">"
+
+(* [scripts page] is the text of each script of [page] that runs, in order, or
+   an error for one that loads a file. *)
 let scripts page =
   let script i =
     let tag_end = String.index_from page i '>' in
-    if tag_end <> i + String.length "<script" then
+    let k = String.length data_tag in
+    let is_data =
+      i + k <= String.length page && String.sub page i k = data_tag
+    in
+    if tag_end <> i + String.length "<script" && not is_data then
       Error (strf "a script with attributes at byte %d" i)
     else
       let start = tag_end + 1 in
       match find ~from:start "</script>" page with
-      | Some stop -> Ok (String.sub page start (stop - start))
+      | Some _ when is_data -> Ok None
+      | Some stop -> Ok (Some (String.sub page start (stop - start)))
       | None -> Error (strf "an unclosed script at byte %d" i)
   in
   List.fold_right
     (fun i acc ->
       match (script i, acc) with
-      | Ok s, Ok ss -> Ok (s :: ss)
+      | Ok s, Ok ss -> Ok (Option.to_list s @ ss)
       | (Error _ as e), _ | _, (Error _ as e) -> e)
     (all "<script" page) (Ok [])
+
+(* [unescape s] is the attribute value [s] as HTML reads it. *)
+let unescape s =
+  let b = Buffer.create (String.length s) in
+  let rec go i =
+    if i >= String.length s then Ok (Buffer.contents b)
+    else if s.[i] <> '&' then (
+      Buffer.add_char b s.[i];
+      go (i + 1))
+    else
+      let j = String.index_from s i ';' in
+      match String.sub s i (j - i + 1) with
+      | "&amp;" ->
+          Buffer.add_char b '&';
+          go (j + 1)
+      | "&lt;" ->
+          Buffer.add_char b '<';
+          go (j + 1)
+      | "&gt;" ->
+          Buffer.add_char b '>';
+          go (j + 1)
+      | "&quot;" ->
+          Buffer.add_char b '"';
+          go (j + 1)
+      | r -> Error (strf "the reference %s in a srcdoc" r)
+  in
+  go 0
+
+(* [frames page] is the document of each [srcdoc] of [page], in order. *)
+let frames page =
+  let key = "srcdoc=\"" in
+  List.fold_right
+    (fun i acc ->
+      let start = i + String.length key in
+      let value =
+        String.sub page start (String.index_from page start '"' - start)
+      in
+      match (unescape value, acc) with
+      | Ok d, Ok ds -> Ok (d :: ds)
+      | (Error _ as e), _ | _, (Error _ as e) -> e)
+    (all key page) (Ok [])
+
+(* [all_scripts page] is the scripts of [page], then those of its frames. *)
+let all_scripts page =
+  match frames page with
+  | Error _ as e -> e
+  | Ok docs ->
+      List.fold_left
+        (fun acc doc ->
+          match (acc, scripts doc) with
+          | Ok ss, Ok more -> Ok (ss @ more)
+          | (Error _ as e), _ | _, (Error _ as e) -> e)
+        (scripts page) docs
 
 (* [newlines s] is [s] as HTML reads it before a browser hashes a script: each
    CR LF, and each lone CR, as LF. *)
@@ -89,7 +152,7 @@ let rec first_each = function
 
 let check file =
   let page = read file in
-  match (policy page, scripts page) with
+  match (policy page, all_scripts page) with
   | Error e, _ | _, Error e ->
       Printf.printf "%s: %s\n" file e;
       false

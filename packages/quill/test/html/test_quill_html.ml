@@ -2312,8 +2312,9 @@ let quoted_urls s =
 let documents =
   group "documents"
     [
-      test "loads a script it is given, deferred, from its own origin"
-        (fun () ->
+      test
+        "loads a script it is given, deferred, from its own origin, and frames \
+         from its origin" (fun () ->
           let d =
             Quill_html.document ~script:"/quill.js?t=a&b" ~assets:Embedded
               ~source:"small.md" (page small)
@@ -2322,7 +2323,9 @@ let documents =
           contains
             ~sub:
               (Printf.sprintf
-                 "content=\"%s; script-src 'self'; connect-src 'self'\"" csp)
+                 "content=\"%s; script-src 'self'; connect-src 'self'; \
+                  frame-src 'self'\""
+                 csp)
             d);
       cases "runs no script on a page with nothing for it to act on"
         ~id:String.escaped
@@ -2847,6 +2850,226 @@ let widths =
     (fun (path, bytes, expected) ->
       equal (option (float 1e-9)) expected (Quill_html.natural_width path bytes))
 
+(* Islands *)
+
+let digest s = Digest.BLAKE128.to_hex (Digest.BLAKE128.string s)
+
+(* [islanded cells] is a notebook of a captioned cell for each [(data, html)] of
+   [cells], its figure, its data files' links, then an island of [html], of
+   attributes [.island] and those of [html]'s first line when it starts with
+   one, and the files its islands read. *)
+let islanded ?(files = []) cells =
+  let cell k (data, attrs, html) =
+    String.concat "\n\n"
+      ([
+         Printf.sprintf "```ocaml {.run caption=\"Cell %d.\"}\nx\n```" k;
+         figure_line;
+       ]
+      @ List.map
+          (fun d -> Printf.sprintf "[data](nb.figures/%s.json)" (digest d))
+          data
+      @ [ Printf.sprintf "```html {.island%s}\n%s\n```" attrs html ])
+  in
+  let text =
+    String.concat "\n\n" ("# T\n\nLede." :: List.mapi cell cells) ^ "\n"
+  in
+  let data =
+    List.concat_map
+      (fun (data, _, _) ->
+        List.map (fun d -> ("nb.figures/" ^ digest d ^ ".json", d)) data)
+      cells
+  in
+  let read path =
+    match List.assoc_opt path (data @ files) with
+    | Some bytes -> Ok bytes
+    | None -> Error (path ^ ": no such file")
+  in
+  (parse text, read)
+
+let island_list (doc, read) =
+  match Quill_html.islands ~read doc with
+  | Ok is -> is
+  | Error es -> failf "the islands are refused:@\n%a" pp_errors es
+
+let island_page (doc, read) =
+  match Quill_html.render ~read ~link:site doc with
+  | Ok p -> Quill_html.document ~assets:Embedded ~source:"nb.md" p
+  | Error es -> failf "the page is refused:@\n%a" pp_errors es
+
+(* [data_script i] is the text of the script that holds [i]'s data. *)
+let data_script (i : Quill_html.island) =
+  let key = "<script type=\"application/json\" id=\"quill-data\">" in
+  match occurrences ~sub:key i.document with
+  | [ k ] ->
+      let start = k + String.length key in
+      let stop =
+        List.find (fun j -> j > start) (occurrences ~sub:"</script>" i.document)
+      in
+      String.sub i.document start (stop - start)
+  | ks -> failf "%d data scripts" (List.length ks)
+
+let lib = "function draw() { return 1; }\n"
+
+let two_islands =
+  islanded
+    ~files:[ ("lib.js", lib) ]
+    [
+      ( [ "[1]"; "{\"a\": 2}" ],
+        "",
+        "<script src=\"lib.js\"></script>\n<script>one()</script>" );
+      ( [ "[3]" ],
+        " .hide",
+        "<canvas></canvas>\n\
+         <script src=\"./lib.js\"></script>\n\
+         <script>two()</script>" );
+    ]
+
+let island_cases =
+  group "islands"
+    [
+      cases "a frame's data escapes <, U+2028 and U+2029, its other bytes kept"
+        ~id:fst
+        [
+          ("<", ("[\"</script>\"]", "[[\"\\u003c/script>\"]]"));
+          ("<!--", ("[\"<!--\"]", "[[\"\\u003c!--\"]]"));
+          ("U+2028", ("\"a\xe2\x80\xa8b\"", "[\"a\\u2028b\"]"));
+          ("U+2029", ("\"a\xe2\x80\xa9b\"", "[\"a\\u2029b\"]"));
+          ( "other characters",
+            ( "{ \"\xe2\x80\xa7\": \"&>\\u003c\xc3\xa9\" }",
+              "[{ \"\xe2\x80\xa7\": \"&>\\u003c\xc3\xa9\" }]" ) );
+        ]
+        (fun (_, (data, expected)) ->
+          match island_list (islanded [ ([ data ], "", "<p>") ]) with
+          | [ i ] -> equal string expected (data_script i)
+          | is -> failf "%d islands" (List.length is));
+      test "a frame's data holds each of its cell's data, in display order"
+        (fun () ->
+          match island_list two_islands with
+          | [ i; j ] ->
+              equal string "[[1],{\"a\": 2}]" (data_script i);
+              equal string "[[3]]" (data_script j)
+          | is -> failf "%d islands" (List.length is));
+      test
+        "a page's policy allows each script of its islands' frames by its \
+         hash, once, in order, and widens nothing else" (fun () ->
+          let d = island_page two_islands in
+          let helper, ones, twos =
+            match island_list two_islands with
+            | [ i; j ] -> (List.hd i.scripts, i.scripts, j.scripts)
+            | is -> failf "%d islands" (List.length is)
+          in
+          equal ~msg:"the first frame's scripts" (list string)
+            [ helper; lib; "one()" ] ones;
+          equal ~msg:"the second frame's scripts" (list string)
+            [ helper; lib; "two()" ] twos;
+          equal ~msg:"the policy" string
+            (Printf.sprintf "%s; script-src %s" csp
+               (String.concat " "
+                  (List.map Quill_html.script_source
+                     [ Quill_html.script; helper; lib; "one()"; "two()" ])))
+            (policy d));
+      test "a page holds each island's frame after its still, as srcdoc"
+        (fun () ->
+          in_order
+            ~subs:
+              (List.concat_map
+                 (fun (i : Quill_html.island) ->
+                   [
+                     "class=\"frame";
+                     "<iframe class=\"island\" sandbox=\"allow-scripts\"";
+                     "srcdoc=\"" ^ escape i.document ^ "\"";
+                   ])
+                 (island_list two_islands))
+            (island_page two_islands));
+      test "a static page shows an island's source unless it is .hide"
+        (fun () ->
+          let d = island_page two_islands in
+          equal ~msg:"the sources shown" int 1
+            (List.length (occurrences ~sub:"<code class=\"language-html\">" d));
+          let code src = "<code class=\"language-html\">" ^ escape src in
+          contains ~sub:(code "<script src=\"lib.js\"></script>") d;
+          not_contains ~sub:(code "<canvas></canvas>") d);
+      test
+        "a frame's document holds its policy, but for the sandbox and framing, \
+         before any script" (fun () ->
+          List.iter
+            (fun (i : Quill_html.island) ->
+              let meta =
+                Printf.sprintf
+                  "<meta http-equiv=\"Content-Security-Policy\" \
+                   content=\"default-src 'none'; script-src %s; style-src \
+                   'unsafe-inline'; img-src data:; font-src data:; base-uri \
+                   'none'; form-action 'none'\">"
+                  (String.concat " "
+                     (List.map Quill_html.script_source i.scripts))
+              in
+              in_order ~subs:[ "<head>"; meta; "<script" ] i.document;
+              equal ~msg:"policies" int 1
+                (List.length
+                   (occurrences ~sub:"Content-Security-Policy" i.document)))
+            (island_list two_islands));
+      test "a frame's own policy sandboxes it and allows its scripts alone"
+        (fun () ->
+          match island_list two_islands with
+          | i :: _ ->
+              equal string
+                (Printf.sprintf
+                   "sandbox allow-scripts; default-src 'none'; script-src %s; \
+                    style-src 'unsafe-inline'; img-src data:; font-src data:; \
+                    base-uri 'none'; form-action 'none'; frame-ancestors \
+                    'self'"
+                   (String.concat " "
+                      (List.map Quill_html.script_source i.scripts)))
+                (Quill_html.island_policy i)
+          | [] -> fail "no island");
+      test "an island's digest names its frame's document" (fun () ->
+          List.iter
+            (fun (i : Quill_html.island) ->
+              equal string (to_hex (Quill_html.sha256 i.document)) i.digest)
+            (island_list two_islands));
+      cases "an island is refused, at its fence," ~id:fst
+        [
+          ( "when a script's file is missing",
+            ( islanded [ ([ "1" ], "", "<script src=\"gone.js\"></script>") ],
+              "gone.js: no such file" ) );
+          ( "when a data file is missing",
+            ( ( fst (islanded [ ([ "1" ], "", "<p>") ]),
+                fun p -> Error (p ^ ": gone") ),
+              ".json: gone" ) );
+          ( "when a data file's bytes are not its digest's",
+            ( (fst (islanded [ ([ "1" ], "", "<p>") ]), fun _ -> Ok "2"),
+              "do not digest to its name" ) );
+          ( "when a script's file holds </script",
+            ( islanded
+                ~files:[ ("a.js", "let s = '</SCRIPT>';") ]
+                [ ([ "1" ], "", "<script src=\"a.js\"></script>") ],
+              "</script" ) );
+          ( "when a script's file holds <!--",
+            ( islanded
+                ~files:[ ("a.js", "if (a <!--b) f()") ]
+                [ ([ "1" ], "", "<script src=\"a.js\"></script>") ],
+              "<!--" ) );
+          ( "when a script's file is not UTF-8",
+            ( islanded
+                ~files:[ ("a.js", "\xff") ]
+                [ ([ "1" ], "", "<script src=\"a.js\"></script>") ],
+              "UTF-8" ) );
+        ]
+        (fun (_, ((doc, read), sub)) ->
+          match Quill_html.islands ~read doc with
+          | Ok _ -> fail "the island is taken"
+          | Error [ e ] ->
+              equal ~msg:"the line" int 13 e.loc.first_line;
+              contains ~sub e.message
+          | Error es -> failf "%d errors" (List.length es));
+      test "a page with an island and no reader is refused" (fun () ->
+          let doc, _ = islanded [ ([ "1" ], "", "<p>") ] in
+          match Quill_html.render ~link:site doc with
+          | Ok _ -> fail "the page renders"
+          | Error [ e ] -> contains ~sub:"reads no file" e.message
+          | Error es -> failf "%d errors" (List.length es));
+    ]
+
 let () =
   exit
     (run "quill_html"
@@ -2869,4 +3092,5 @@ let () =
          documents;
          sha256;
          colours;
+         island_cases;
        ])

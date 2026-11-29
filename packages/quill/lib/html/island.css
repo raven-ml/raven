@@ -1,0 +1,19 @@
+/* An island's frame, after the page's tokens. A frame loads no font, so its
+   faces are the system's; its colours are the page's, in the scheme the
+   frame is shown in. */
+
+:root {
+  --serif: Georgia, serif;
+  --sans: system-ui, sans-serif;
+  --mono: ui-monospace, Menlo, Consolas, monospace;
+}
+
+html, body {
+  margin: 0;
+}
+
+body {
+  font: 1rem/1.6 var(--sans);
+  color: var(--text);
+  background: var(--bg);
+}

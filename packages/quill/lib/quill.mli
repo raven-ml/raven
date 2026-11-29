@@ -62,7 +62,25 @@ module Input : sig
       Raises [Invalid_argument] if [label] names another input. *)
 end
 
+(** {1:data Data} *)
+
+val data : string -> unit
+(** [data s] displays the JSON text [s] as the cell's data, after what the cell
+    printed so far. An island, the [html {.island}] block after a captioned
+    cell, reads the cell's data in display order: [quill.data()] in its script
+    is an array of them, parsed. [quill run] stores [s] as a file of its own,
+    byte for byte, beside the cell's figures; outside quill, [data] does
+    nothing.
+
+    Raises [Invalid_argument] if [s] is not a JSON text (RFC 8259) in UTF-8,
+    which fails the cell. JSON has no form for [nan] or the infinities: the
+    writer of [s] chooses one, such as [null]. *)
+
 (**/**)
+
+val json_error : string -> string option
+(** [json_error s] says why [s] is not a JSON text in UTF-8, if it is not: the
+    byte where it stops being one, and what JSON expects there. *)
 
 (** The runner's side of inputs. A cell that calls this module itself can change
     what the runner records of its reads. *)

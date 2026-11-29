@@ -1,7 +1,7 @@
 // The script of quill's pages, which read whole without it. It gives each
-// block of code a copy button, shows one figure of a group at a time, and
-// takes ← and → to a book's previous and next pages. The live page's script
-// starts with it; its names stay in this block.
+// block of code a copy button, shows one figure of a group at a time, sizes
+// islands' frames, and takes ← and → to a book's previous and next pages. The
+// live page's script starts with it; its names stay in this block.
 
 "use strict";
 
@@ -39,6 +39,23 @@
     const button = event.target.closest("button");
     if (button?.matches("figure > .switch > button")) choose(button);
     else if (button?.matches(".code-box > .copy")) copy(button);
+  });
+
+  // An island's frame reports its height once its scripts ran, and then takes
+  // its still's place; a height of 0, of an island that shows nothing, or a
+  // negative one, from an island that failed, gives the still back. Any frame can post anything, so only a finite number from
+  // the frame's own window counts, held to [tallest] pixels.
+  const tallest = 4096;
+  addEventListener("message", (event) => {
+    const height = event.data;
+    if (typeof height !== "number" || !Number.isFinite(height)) return;
+    const frame = [...document.querySelectorAll("iframe.island")]
+      .find((f) => f.contentWindow === event.source);
+    if (!frame) return;
+    const shown = height > 0;
+    frame.style.height = shown ? `${Math.min(height, tallest)}px` : "";
+    frame.classList.toggle("shown", shown);
+    frame.parentElement.classList.toggle("ran", shown);
   });
 
   // In a group, the arrows choose the previous or next radio, round the end.

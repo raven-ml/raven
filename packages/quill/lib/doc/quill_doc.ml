@@ -153,7 +153,7 @@ let stored s =
 
 let text s = match stored s with "" -> None | t -> Some t
 
-type output = Text of text | Figure of figure
+type output = Text of text | Figure of figure | Data of Digest.BLAKE128.t
 type region = { outputs : output list; error : text option }
 
 let equal_output o0 o1 =
@@ -162,6 +162,7 @@ let equal_output o0 o1 =
   | Figure f0, Figure f1 ->
       Digest.BLAKE128.equal f0.digest f1.digest
       && f0.format = f1.format && String.equal f0.alt f1.alt
+  | Data d0, Data d1 -> Digest.BLAKE128.equal d0 d1
   | _ -> false
 
 let equal_region r0 r1 =
@@ -275,6 +276,268 @@ let parse_attributes s =
         Error ".states groups a captioned cell's figures: give it caption=\"…\""
     | r -> r
 
+(* Islands *)
+
+type part = Markup of string | Script of string | Src of string
+
+type island = {
+  loc : loc;
+  source : string;
+  hide : bool;
+  cell : int;
+  parts : part list;
+}
+
+type Block.t += Island of island node
+
+let err_island_attribute = "an island takes .island and .hide: html {.island}"
+
+(* [island_attributes s] is whether the braces [s] after [html] hold [.hide],
+   when they hold [.island] and at most [.hide] besides, each once. *)
+let island_attributes s =
+  let n = String.length s in
+  if n < 2 || s.[n - 1] <> '}' then Error err_island_attribute
+  else
+    let words =
+      String.split_on_char ' ' (String.sub s 1 (n - 2))
+      |> List.concat_map (String.split_on_char '\t')
+      |> List.filter (( <> ) "")
+    in
+    let rec loop ~island ~hide = function
+      | [] when island -> Ok hide
+      | [] -> Error err_island_attribute
+      | ".island" :: _ when island -> Error (err_twice ".island")
+      | ".island" :: rest -> loop ~island:true ~hide rest
+      | ".hide" :: _ when hide -> Error (err_twice ".hide")
+      | ".hide" :: rest -> loop ~island ~hide:true rest
+      | _ -> Error err_island_attribute
+    in
+    loop ~island:false ~hide:false words
+
+(* Reading an island's HTML. The reader finds what a page needs: each script's
+   text or [src], and each attribute name, to refuse inline handlers, which the
+   page's policy would not run. It follows HTML's tokenizer where an island can
+   tell: comments, the raw text of [script], [style] and the like, and quoted
+   attribute values. A script whose text holds [<!--] is refused, since HTML
+   then reads its end differently. *)
+
+(* An error on the bytes \[[first];[last]\) of an island's HTML. *)
+exception Html_error of int * int * string
+
+let html_error_on first last fmt =
+  Printf.ksprintf (fun m -> raise (Html_error (first, last, m))) fmt
+
+let html_error i fmt = html_error_on i i fmt
+
+(* [find_ci s sub i] is the first position of [sub], in lowercase, in [s] at or
+   after [i], ignoring ASCII case. *)
+let find_ci s sub i =
+  let n = String.length s and k = String.length sub in
+  let rec at j =
+    if j + k > n then None
+    else if String.lowercase_ascii (String.sub s j k) = sub then Some j
+    else at (j + 1)
+  in
+  at i
+
+let is_letter c = match c with 'a' .. 'z' | 'A' .. 'Z' -> true | _ -> false
+let is_html_space c = c = ' ' || c = '\t' || c = '\n' || c = '\x0c' || c = '\r'
+
+(* Elements whose text HTML reads raw, up to their end tag. *)
+let raw_text =
+  [
+    "style";
+    "textarea";
+    "title";
+    "xmp";
+    "iframe";
+    "noembed";
+    "noframes";
+    "noscript";
+  ]
+
+(* A [src] is a path relative to the notebook, spelled plainly. *)
+let is_src_char = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '.' | '~' | '/' -> true
+  | _ -> false
+
+let err_src =
+  "a script's src is a path relative to the notebook, of letters, digits, -, \
+   _, ., ~ and /"
+
+type attribute = {
+  name : string;
+  value : string;
+  lead : int;
+  first : int;
+  last : int;
+}
+(* An attribute named [name], in lowercase, of the value [value], on the bytes
+   \[[first];[last]\) of its tag, after the blanks from [lead]. *)
+
+let attribute_error (a : attribute) fmt = html_error_on a.first a.last fmt
+
+(* [start_tag s i] is the name, in lowercase, and the attributes of the start
+   tag at [i], and the byte after its [>]. *)
+let start_tag s i =
+  let n = String.length s in
+  let rec word j stop =
+    if j < n && not (stop s.[j]) then word (j + 1) stop else j
+  in
+  let name_end =
+    word (i + 1) (fun c -> is_html_space c || c = '/' || c = '>')
+  in
+  let name = String.lowercase_ascii (String.sub s (i + 1) (name_end - i - 1)) in
+  let rec attributes acc lead =
+    let j = word lead (fun c -> not (is_html_space c || c = '/')) in
+    if j >= n then html_error i "this tag is never closed: end it with >"
+    else if s.[j] = '>' then (List.rev acc, j + 1)
+    else
+      let first = j in
+      let name_end =
+        word (j + 1) (fun c -> is_html_space c || c = '/' || c = '>' || c = '=')
+      in
+      let name = String.lowercase_ascii (String.sub s j (name_end - j)) in
+      let k = word name_end (fun c -> not (is_html_space c)) in
+      if k < n && s.[k] = '=' then
+        let k = word (k + 1) (fun c -> not (is_html_space c)) in
+        if k < n && (s.[k] = '"' || s.[k] = '\'') then
+          match String.index_from_opt s (k + 1) s.[k] with
+          | None -> html_error first "this attribute's value is never closed"
+          | Some e ->
+              let value = String.sub s (k + 1) (e - k - 1) in
+              attributes
+                ({ name; value; lead; first; last = e + 1 } :: acc)
+                (e + 1)
+        else
+          let e = word k (fun c -> is_html_space c || c = '>') in
+          let value = String.sub s k (e - k) in
+          attributes ({ name; value; lead; first; last = e } :: acc) e
+      else
+        attributes
+          ({ name; value = ""; lead; first; last = name_end } :: acc)
+          name_end
+  in
+  let attrs, after = attributes [] name_end in
+  (name, attrs, after)
+
+(* [end_tag s name i] is where the end tag of [name] starts, at or after [i],
+   and the byte after its [>]. *)
+let end_tag s name i =
+  let n = String.length s in
+  let close = "</" ^ name in
+  let rec from j =
+    match find_ci s close j with
+    | None -> None
+    | Some k ->
+        let e = k + String.length close in
+        if e < n && (is_html_space s.[e] || s.[e] = '/' || s.[e] = '>') then
+          match String.index_from_opt s e '>' with
+          | Some gt -> Some (k, gt + 1)
+          | None -> None
+        else from (k + 1)
+  in
+  from i
+
+(* [html_parts s] is the HTML [s] cut into markup, scripts' texts and scripts'
+   sources, in order. *)
+let html_parts s =
+  let n = String.length s in
+  let parts = ref [] in
+  let markup = Buffer.create n in
+  let flush () =
+    if Buffer.length markup > 0 then begin
+      parts := Markup (Buffer.contents markup) :: !parts;
+      Buffer.clear markup
+    end
+  in
+  let add i j = Buffer.add_substring markup s i (j - i) in
+  let script i attrs after =
+    let src = List.find_opt (fun a -> a.name = "src") attrs in
+    (* The opening tag goes without its [src], which the page replaces with the
+       file's text. *)
+    (match src with
+    | None -> add i after
+    | Some a ->
+        add i a.lead;
+        add a.last after);
+    match end_tag s "script" after with
+    | None -> html_error i "this script is never closed: end it with </script>"
+    | Some (k, close_end) ->
+        let text = String.sub s after (k - after) in
+        if Option.is_some (find_ci text "<!--" 0) then
+          html_error i "a script's text holds no <!--, which HTML reads apart";
+        flush ();
+        (match src with
+        | None -> parts := Script text :: !parts
+        | Some a ->
+            if String.trim text <> "" then
+              html_error i "a script with a src holds no text of its own";
+            if
+              a.value = ""
+              || a.value.[0] = '/'
+              || not (String.for_all is_src_char a.value)
+            then attribute_error a "%s" err_src;
+            parts := Src a.value :: !parts);
+        add k close_end;
+        close_end
+  in
+  let rec loop i =
+    match String.index_from_opt s i '<' with
+    | None -> add i n
+    | Some j when j + 3 < n && String.sub s j 4 = "<!--" -> (
+        add i j;
+        match find_ci s "-->" (j + 2) with
+        | None -> html_error j "this comment is never closed: end it with -->"
+        | Some k ->
+            add j (k + 3);
+            loop (k + 3))
+    | Some j when j + 1 < n && is_letter s.[j + 1] ->
+        add i j;
+        let name, attrs, after = start_tag s j in
+        List.iter
+          (fun a ->
+            if
+              String.length a.name > 2 && String.starts_with ~prefix:"on" a.name
+            then
+              attribute_error a
+                "%s: an island takes no inline handler, which its page's \
+                 policy never runs; add a listener in its script"
+                a.name)
+          attrs;
+        if name = "plaintext" then html_error j "an island holds no plaintext";
+        if name = "script" then loop (script j attrs after)
+        else if List.mem name raw_text then (
+          match end_tag s name after with
+          | None ->
+              html_error j "this %s is never closed: end it with </%s>" name
+                name
+          | Some (_, close_end) ->
+              add j close_end;
+              loop close_end)
+        else begin
+          add j after;
+          loop after
+        end
+    | Some j
+      when j + 1 < n && (s.[j + 1] = '/' || s.[j + 1] = '!' || s.[j + 1] = '?')
+      -> (
+        add i j;
+        match String.index_from_opt s j '>' with
+        | None -> html_error j "this tag is never closed: end it with >"
+        | Some k ->
+            add j (k + 1);
+            loop (k + 1))
+    | Some j ->
+        add i (j + 1);
+        loop (j + 1)
+  in
+  match loop 0 with
+  | () ->
+      flush ();
+      Ok (List.rev !parts)
+  | exception Html_error (first, last, m) -> Error ((first, last), m)
+
 (* Documents *)
 
 type code = {
@@ -312,6 +575,7 @@ type t = {
   text : string;
   doc : Doc.t;
   slots : slot list;
+  islands : island list;
   stamp : stamp option;
   nl : string;
 }
@@ -320,6 +584,7 @@ let to_string t = t.text
 let file t = t.file
 let doc t = t.doc
 let cells t = List.map (fun (s : slot) -> s.cell) t.slots
+let islands t = t.islands
 let figure_dir t = t.figure_dir
 
 let figure_name f =
@@ -327,6 +592,8 @@ let figure_name f =
   Digest.BLAKE128.to_hex f.digest ^ ext
 
 let figure_path t f = t.figure_dir ^ "/" ^ figure_name f
+let data_name d = Digest.BLAKE128.to_hex d ^ ".json"
+let data_path t d = t.figure_dir ^ "/" ^ data_name d
 
 (* [percent_encode s] is [s] with each byte outside [A-Za-z0-9-._~] written
    [%XX], so that it reads back from a link destination as written: no byte ends
@@ -446,6 +713,7 @@ type fence =
       attributes : string;
       fenced : Block.Code_block.fenced_layout;
     }
+  | Island_fence of { attributes : string; info_meta : Meta.t }
   | Output_fence
   | Error_fence
   | Stray_attributes of Meta.t
@@ -463,6 +731,8 @@ let fence_kind cb =
         match Block.Code_block.language_of_info_string info with
         | Some ("ocaml", rest) when String.starts_with ~prefix:"{" rest ->
             Cell_fence { info = node; attributes = rest; fenced }
+        | Some ("html", rest) when String.starts_with ~prefix:"{" rest ->
+            Island_fence { attributes = rest; info_meta = meta }
         | _ -> Stray_attributes meta)
 
 let fence_text cb =
@@ -508,6 +778,27 @@ let figure r l =
         let digest = Digest.BLAKE128.of_hex hex in
         Some { digest; format; alt = alt_of_image l }
     | _ -> None
+
+let err_data r =
+  Printf.sprintf
+    "a cell's data is [data](%sHEX.json), HEX the lowercase hex digest of its \
+     bytes"
+    r.figure_prefix
+
+(* [data r l] is the digest of the data the link [l] names, if its text is
+   [data] and its file name a lowercase hex digest and [.json]. *)
+let data r l =
+  let dest = Option.value ~default:"" (link_dest r l) in
+  let dir = String.length r.figure_prefix in
+  let name = String.sub dest dir (String.length dest - dir) in
+  let ext = ".json" in
+  let text = Inline.to_plain_text ~break_on_soft:false (Inline.Link.text l) in
+  let hex = Filename.chop_suffix_opt ~suffix:ext name in
+  match (text, hex) with
+  | [ [ "data" ] ], Some hex
+    when String.length hex = hex_length && String.for_all is_hex hex ->
+      Some (Digest.BLAKE128.of_hex hex)
+  | _ -> None
 
 (* Checks *)
 
@@ -825,14 +1116,21 @@ let check_math_fence r cb meta =
       | Error message ->
           report r (if Meta.is_none info_meta then meta else info_meta) message)
 
+let err_island_place =
+  "an island stands at top level, directly after a captioned cell, whose \
+   figure is its still"
+
 let check_fence r cb meta =
   match fence_kind cb with
   | Code -> ()
   | Cell_fence _ ->
       report r meta
         "a cell stands at top level, outside lists, quotes and footnotes"
+  | Island_fence _ -> report r meta err_island_place
   | Stray_attributes meta ->
-      report r meta "only ocaml takes attributes, after a space: ocaml {.run …}"
+      report r meta
+        "only ocaml and html take attributes, after a space: ocaml {.run …}, \
+         html {.island}"
   | Output_fence ->
       report r meta
         "an output fence stands only after a cell, separated by a blank line"
@@ -876,6 +1174,16 @@ let check_image r l meta =
          "a figure of %s stands only after a cell, separated by a blank line"
          r.figure_prefix)
 
+let check_link r l meta =
+  let dest = link_dest r l in
+  check_dest r meta dest;
+  if in_figure_dir r dest then
+    report r meta
+      (Printf.sprintf
+         "a link to %s stands only after a cell, as its data, separated by a \
+          blank line"
+         r.figure_prefix)
+
 let check_raw_html r h meta =
   let h = String.concat "\n" (List.map Block_line.tight_to_string h) in
   if is_comment h then check_comment r h meta else report r meta err_raw_html
@@ -896,7 +1204,7 @@ let checker r =
   in
   let inline _ () i =
     (match i with
-    | Inline.Link (l, meta) -> check_dest r meta (link_dest r l)
+    | Inline.Link (l, meta) -> check_link r l meta
     | Inline.Image (l, meta) -> check_image r l meta
     | Inline.Autolink (a, meta) when not (Inline.Autolink.is_email a) ->
         check_dest r meta (Some (fst (Inline.Autolink.link a)))
@@ -1101,10 +1409,11 @@ let check_ids r headings slots =
 
 (* Cells and regions *)
 
-type part =
+type region_part =
   | Text_part of string
   | Error_part of string
   | Figure_part of Inline.Link.t
+  | Data_part of Inline.Link.t
 
 let region_part r b =
   match b with
@@ -1117,6 +1426,8 @@ let region_part r b =
       match Inline.normalize (Block.Paragraph.inline p) with
       | Inline.Image (l, _) when in_figure_dir r (link_dest r l) ->
           Some (Figure_part l, meta)
+      | Inline.Link (l, _) when in_figure_dir r (link_dest r l) ->
+          Some (Data_part l, meta)
       | _ -> None)
   | _ -> None
 
@@ -1171,6 +1482,12 @@ let read_region r parts =
         | Some f -> loop (Figure f :: outputs) rest
         | None ->
             report r meta err_name;
+            loop outputs rest)
+    | (Data_part l, meta) :: rest -> (
+        match data r l with
+        | Some d -> loop (Data d :: outputs) rest
+        | None ->
+            report r meta (err_data r);
             loop outputs rest)
   in
   loop [] parts
@@ -1238,13 +1555,58 @@ let read_cell r cb fenced meta (info, info_meta) attributes parts =
           info_meta,
           block )
 
+(* [read_island r cb meta info_meta attributes after] is the island of the fence
+   [cb], whose braces [attributes] are at [info_meta], that follows the cell
+   [after], given as its index and itself, when it follows one. Errors in its
+   HTML are at their line. *)
+let read_island r cb meta info_meta attributes after =
+  let fence_loc = loc_of_meta meta in
+  let source = fence_text cb in
+  (* [position i] is the line and column of the byte [i] of [source]. *)
+  let position i =
+    let line = ref (fence_loc.first_line + 1) and start = ref 0 in
+    String.iteri
+      (fun j c ->
+        if j < i && c = '\n' then begin
+          incr line;
+          start := j + 1
+        end)
+      source;
+    (!line, i - !start)
+  in
+  let at (first, last) message =
+    let first_line, first = position first
+    and last_line, last = position last in
+    let loc = { file = fence_loc.file; first_line; first; last_line; last } in
+    r.errors <- { loc; message } :: r.errors
+  in
+  match (island_attributes attributes, after) with
+  | Error message, _ ->
+      report r info_meta message;
+      None
+  | Ok _, None ->
+      report r meta err_island_place;
+      None
+  | Ok _, Some (_, (c : cell)) when Option.is_none c.caption ->
+      report r meta err_island_place;
+      None
+  | Ok hide, Some (cell, _) -> (
+      match html_parts source with
+      | Error (span, message) ->
+          at span message;
+          None
+      | Ok parts ->
+          let l = Meta.textloc meta in
+          Some { loc = cell_loc r l; source; hide; cell; parts })
+
 (* [read_blocks r bs] is the top-level blocks [bs] with each cell and its region
    as one [Cell] block, and the cells' slots with the meta of their info
    strings. *)
 let read_blocks r bs =
   let folder = checker r in
+  let islands = ref [] in
   let rec loop blocks slots = function
-    | [] -> (List.rev blocks, List.rev slots)
+    | [] -> (List.rev blocks, List.rev slots, List.rev !islands)
     | b :: rest -> (
         match b with
         | Block.Code_block (cb, meta) -> (
@@ -1254,6 +1616,17 @@ let read_blocks r bs =
                 match read_cell r cb fenced meta info attributes parts with
                 | Some (slot, info_meta, cell) ->
                     loop (cell :: blocks) ((slot, info_meta) :: slots) rest
+                | None -> loop (b :: blocks) slots rest)
+            | Island_fence { attributes; info_meta } -> (
+                let after =
+                  match drop_blanks blocks with
+                  | Cell (c, _) :: _ -> Some (List.length slots - 1, c)
+                  | _ -> None
+                in
+                match read_island r cb meta info_meta attributes after with
+                | Some island ->
+                    islands := island :: !islands;
+                    loop (Island (island, meta) :: blocks) slots rest
                 | None -> loop (b :: blocks) slots rest)
             | _ -> other blocks slots b rest)
         | _ -> other blocks slots b rest)
@@ -1310,14 +1683,14 @@ let of_string ~file s =
   let bs = match root with Block.Blocks (bs, _) -> bs | b -> [ b ] in
   List.iter (check_closed r) bs;
   let bs, stamp = split_stamp r bs in
-  let bs, slots = read_blocks r bs in
+  let bs, slots, islands = read_blocks r bs in
   check_ids r anchors slots;
   match r.errors with
   | [] ->
       let block = Block.Blocks (bs, Block.meta root) in
       let doc = Doc.make ~nl:r.nl ~defs:r.defs block in
       let slots = List.map fst slots in
-      Ok { file; figure_dir; text = s; doc; slots; stamp; nl = r.nl }
+      Ok { file; figure_dir; text = s; doc; slots; islands; stamp; nl = r.nl }
   | errors -> Error (List.stable_sort compare_error (List.rev errors))
 
 (* Writing *)
@@ -1365,6 +1738,8 @@ let render_region t nl r =
   let output = function
     | Text s -> block (fence nl "output" s)
     | Figure f -> block (image t f)
+    | Data d ->
+        block ("[data](" ^ percent_encode t.figure_dir ^ "/" ^ data_name d ^ ")")
   in
   List.iter output r.outputs;
   Option.iter (fun e -> block (fence nl "error" e)) r.error;
@@ -1448,6 +1823,21 @@ let reads_as expected t =
     (fun (a : cell) (b : cell) -> { a with loc = b.loc } = b)
     expected (cells t)
 
+(* [as_fence b] is [b], an island as the fence it was read from. *)
+let as_fence = function
+  | Island (i, meta) ->
+      let info = if i.hide then "html {.island .hide}" else "html {.island}" in
+      let lines =
+        match List.rev (String.split_on_char '\n' i.source) with
+        | "" :: rev -> List.rev rev
+        | rev -> List.rev rev
+      in
+      Block.Code_block
+        ( Block.Code_block.make ~info_string:(info, Meta.none)
+            (List.map (fun l -> (l, Meta.none)) lines),
+          meta )
+  | b -> b
+
 (* [prose_html t] is the HTML of [t]'s blocks other than its cells: what a
    reader sees of them, locations and layout aside. *)
 let prose_html t =
@@ -1455,7 +1845,9 @@ let prose_html t =
   let bs =
     match Doc.block t.doc with Block.Blocks (bs, _) -> bs | b -> [ b ]
   in
-  let block = Block.Blocks (List.filter keep bs, Meta.none) in
+  let block =
+    Block.Blocks (List.map as_fence (List.filter keep bs), Meta.none)
+  in
   Cmarkit_html.of_doc ~safe:false (Doc.make ~defs:(Doc.defs t.doc) block)
 
 (* [spliced t edit cells] is [t] with [edit] spliced in, if it reads back with
@@ -1661,7 +2053,7 @@ let without_cell (t : t) i =
 (* An alternative text reads back as written when it is one line of valid UTF-8
    without U+0000, which the parser replaces. *)
 let check_alt = function
-  | Text _ -> ()
+  | Text _ | Data _ -> ()
   | Figure f ->
       if String.exists is_line_break f.alt then
         invalid_arg
@@ -1787,7 +2179,7 @@ let blocks_html t =
     | [] -> List.rev (html group :: acc)
     | Cell _ :: rest -> go [] (html group :: acc) rest
     | Block.Blank_line _ :: rest -> go group acc rest
-    | b :: rest -> go (b :: group) acc rest
+    | b :: rest -> go (as_fence b :: group) acc rest
   in
   go [] []
     (match Doc.block t.doc with Block.Blocks (bs, _) -> bs | b -> [ b ])

@@ -149,7 +149,10 @@ let is_ordered l =
   match Block.List'.type' l with `Ordered _ -> true | `Unordered _ -> false
 
 let block_meta b =
-  Block.meta ~ext:(function Quill_doc.Cell (_, m) -> m | _ -> Meta.none) b
+  Block.meta
+    ~ext:(function
+      | Quill_doc.Cell (_, m) | Quill_doc.Island (_, m) -> m | _ -> Meta.none)
+    b
 
 (* [math_text m] is the text of the math span [m]: the TeX of [$`…`$], and the
    source of a span between bare dollars, which a page reads as text. *)
@@ -555,6 +558,227 @@ let book index ~read =
       | [] -> Ok b
       | errors -> Error errors)
 
+(* Assets and hashes *)
+
+let base64 s =
+  let alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  in
+  let n = String.length s in
+  let b = Buffer.create ((n + 2) / 3 * 4) in
+  let byte i = if i < n then Char.code s.[i] else 0 in
+  let rec loop i =
+    if i < n then begin
+      let v = (byte i lsl 16) lor (byte (i + 1) lsl 8) lor byte (i + 2) in
+      let digit k =
+        Buffer.add_char b alphabet.[(v lsr (18 - (6 * k))) land 63]
+      in
+      digit 0;
+      digit 1;
+      if i + 1 < n then digit 2 else Buffer.add_char b '=';
+      if i + 2 < n then digit 3 else Buffer.add_char b '=';
+      loop (i + 3)
+    end
+  in
+  loop 0;
+  Buffer.contents b
+
+let asset file = List.assoc file Assets.files
+
+(* [newlines s] is [s] with each CR LF and each lone CR as LF, as HTML reads a
+   page before a browser hashes its scripts: a checkout that ends lines with CR
+   LF would otherwise give a script a hash the browser never computes. *)
+let newlines s =
+  let b = Buffer.create (String.length s) in
+  let n = String.length s in
+  for i = 0 to n - 1 do
+    match s.[i] with
+    | '\r' when i + 1 < n && s.[i + 1] = '\n' -> ()
+    | '\r' -> Buffer.add_char b '\n'
+    | c -> Buffer.add_char b c
+  done;
+  Buffer.contents b
+
+let script = newlines (asset "page.js")
+let sha256 = Sha256.string
+let script_source s = strf "'sha256-%s'" (base64 (sha256 s))
+
+let hex s =
+  String.concat ""
+    (List.init (String.length s) (fun i -> strf "%02x" (Char.code s.[i])))
+
+(* Islands *)
+
+type island = { digest : string; document : string; scripts : string list }
+
+(* The frame of an island holds the page's tokens, in both schemes, with system
+   faces, since a frame loads no font, then the cell's data and the helper,
+   before the island's own HTML. *)
+let island_style = asset "tokens.css" ^ "\n" ^ asset "island.css"
+let island_helper = newlines (asset "island.js")
+
+(* [has_ci s sub] is whether [s] holds [sub], in lowercase, ignoring ASCII
+   case. *)
+let has_ci s sub =
+  let n = String.length s and k = String.length sub in
+  let rec at j =
+    j + k <= n && (String.lowercase_ascii (String.sub s j k) = sub || at (j + 1))
+  in
+  at 0
+
+(* [json_text b s] adds the JSON text [s] to [b] as the text of a script
+   element: each [<] escaped, since [</script] would end the element and [<!--]
+   change how HTML reads its end, and U+2028 and U+2029, which JavaScript read
+   as line breaks before 2019. JSON holds these characters only in strings,
+   where the escapes read the same. *)
+let json_text b s =
+  let n = String.length s in
+  let rec loop i =
+    if i < n then
+      if s.[i] = '<' then begin
+        Buffer.add_string b "\\u003c";
+        loop (i + 1)
+      end
+      else if
+        i + 2 < n
+        && s.[i] = '\xe2'
+        && s.[i + 1] = '\x80'
+        && (s.[i + 2] = '\xa8' || s.[i + 2] = '\xa9')
+      then begin
+        Buffer.add_string b
+          (if s.[i + 2] = '\xa8' then "\\u2028" else "\\u2029");
+        loop (i + 3)
+      end
+      else begin
+        Buffer.add_char b s.[i];
+        loop (i + 1)
+      end
+  in
+  loop 0
+
+(* [library_error text] says why the file [text] cannot be a script's text in a
+   frame, if it cannot. *)
+let library_error text =
+  if not (String.is_valid_utf_8 text) then Some "is not valid UTF-8"
+  else if String.contains text '\x00' then Some "holds a NUL byte"
+  else if has_ci text "</script" then
+    Some "holds </script, which would end its element"
+  else if has_ci text "<!--" then Some "holds <!--, which HTML reads apart"
+  else None
+
+(* [sources scripts] is the policy's sources for [scripts], in order, each
+   once. *)
+let sources scripts =
+  let rec dedup seen = function
+    | [] -> []
+    | s :: rest ->
+        let src = script_source s in
+        if List.mem src seen then dedup seen rest
+        else src :: dedup (src :: seen) rest
+  in
+  String.concat " " (dedup [] scripts)
+
+(* [frame_policy scripts] is the policy of a frame whose scripts are [scripts].
+   A frame's document holds it, so that a [srcdoc] frame, which the page's
+   policy also governs, reaches no more than a frame served alone: the page's
+   policy allows its own directory's styles, images and fonts. *)
+let frame_policy scripts =
+  strf
+    "default-src 'none'; script-src %s; style-src 'unsafe-inline'; img-src \
+     data:; font-src data:; base-uri 'none'; form-action 'none'"
+    (sources scripts)
+
+let err_data_digest path =
+  strf "%s: its bytes do not digest to its name; quill run writes it anew" path
+
+(* [assemble ~read doc i] is the island [i] of [doc] as its frame shows it.
+   [read] reads a file of the notebook's directory by its path. *)
+let assemble ~read doc (i : Quill_doc.island) =
+  let at message = Error ({ loc = i.loc; message } : error) in
+  let cell = List.nth (Quill_doc.cells doc) i.cell in
+  let datum d =
+    let path = Quill_doc.data_path doc d in
+    match read path with
+    | Error message -> at message
+    | Ok bytes when not (Digest.BLAKE128.equal (Digest.BLAKE128.string bytes) d)
+      ->
+        at (err_data_digest path)
+    | Ok bytes -> Ok bytes
+  in
+  let part (p : Quill_doc.part) =
+    match p with
+    | Markup m -> Ok (m, None)
+    | Script text -> Ok (text, Some text)
+    | Src src -> (
+        match read (normalize src) with
+        | Error message -> at message
+        | Ok bytes -> (
+            let text = newlines bytes in
+            match library_error text with
+            | Some why -> at (strf "the script %s %s" src why)
+            | None -> Ok (text, Some text)))
+  in
+  let all f l =
+    List.fold_right
+      (fun x acc ->
+        match (f x, acc) with
+        | Ok v, Ok vs -> Ok (v :: vs)
+        | (Error _ as e), Ok _ -> e
+        | _, (Error _ as e) -> e)
+      l (Ok [])
+  in
+  let data =
+    List.filter_map
+      (function Quill_doc.Data d -> Some d | Text _ | Figure _ -> None)
+      cell.region.outputs
+  in
+  match (all datum data, all part i.parts) with
+  | (Error _ as e), _ | _, (Error _ as e) -> e
+  | Ok data, Ok parts ->
+      let json = Buffer.create 256 in
+      Buffer.add_char json '[';
+      List.iteri
+        (fun k d ->
+          if k > 0 then Buffer.add_char json ',';
+          json_text json d)
+        data;
+      Buffer.add_char json ']';
+      let scripts = island_helper :: List.filter_map snd parts in
+      let document =
+        String.concat ""
+          ([
+             "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n";
+             "<meta http-equiv=\"Content-Security-Policy\" content=\"";
+             frame_policy scripts;
+             "\">\n<meta name=\"color-scheme\" content=\"light dark\">\n";
+             "<style>\n";
+             island_style;
+             "</style>\n<script type=\"application/json\" id=\"quill-data\">";
+             Buffer.contents json;
+             "</script>\n<script>";
+             island_helper;
+             "</script>\n</head>\n<body>\n";
+           ]
+          @ List.map fst parts @ [ "</body>\n</html>\n" ])
+      in
+      Ok { digest = hex (sha256 document); document; scripts }
+
+let no_reader = "this page reads no file for its islands: its caller gives none"
+
+let islands ~read doc =
+  let results = List.map (assemble ~read doc) (Quill_doc.islands doc) in
+  match
+    List.filter_map (function Error e -> Some e | Ok _ -> None) results
+  with
+  | [] -> Ok (List.filter_map Result.to_option results)
+  | es -> Error es
+
+(* A frame served alone also takes a sandbox and refuses framing by another
+   origin, which a policy in the document cannot say. *)
+let island_policy i =
+  strf "sandbox allow-scripts; %s; frame-ancestors 'self'"
+    (frame_policy i.scripts)
+
 (* Pages *)
 
 type nav = { href : string; title : string }
@@ -594,6 +818,7 @@ type page = {
   math : bool;
   controls : bool;
   cells : string list;
+  islands : island list;
   prose : string list;
   contents : heading list;
   toc : string option;
@@ -616,6 +841,7 @@ type article = {
    yet shown, latest first. *)
 type state = {
   link : dest -> (resolved, string) result;
+  read : (string -> (string, string) result) option;
   doc : Quill_doc.t;
   path : string;
   book : book option;
@@ -627,6 +853,8 @@ type state = {
   times : (int * float) list;
   spans : (int * (int * int)) list; (* The bytes each cell's error names. *)
   actions : bool;
+  mutable islands : (int * island) list;
+      (* The page's islands, by their cells' indices, in order. *)
   mutable cell : int;
   mutable cells : string list; (* The cells' elements so far, latest first. *)
   mutable prose : string list;
@@ -1317,14 +1545,31 @@ let switch_html imgs =
 (* [figure_html ?states st key ~id ~caption imgs] is a figure: the images [imgs]
    in a frame, then the figure's number and its caption. With [states], images
    that make a group come after the row of buttons that switches them. *)
-let figure_html ?(states = false) st key ~id:anchor ~caption imgs =
+let figure_html ?(states = false) ?island st key ~id:anchor ~caption imgs =
   let group = states && switchable imgs in
   if group then st.controls <- true;
+  let classes =
+    (if group then [ "states" ] else [])
+    @ if Option.is_some island then [ "with-island" ] else []
+  in
   let id_attr =
     Option.fold ~none:""
       ~some:(fun a -> strf " id=\"%s\"" (escape (id st a)))
       anchor
-    ^ if group then " class=\"states\"" else ""
+    ^
+    if classes = [] then ""
+    else strf " class=\"%s\"" (String.concat " " classes)
+  in
+  let frame =
+    match island with
+    | None -> ""
+    | Some (i : island) ->
+        st.controls <- true;
+        strf
+          "<iframe class=\"island\" sandbox=\"allow-scripts\" title=\"%s\" \
+           srcdoc=\"%s\"></iframe>"
+          (escape (Option.value ~default:"" caption))
+          (escape i.document)
   in
   let caption =
     match caption with
@@ -1337,9 +1582,9 @@ let figure_html ?(states = false) st key ~id:anchor ~caption imgs =
         in
         strf "<figcaption>%s%s</figcaption>" number (escape caption)
   in
-  strf "<figure%s>%s%s%s</figure>\n" id_attr
+  strf "<figure%s>%s%s%s%s</figure>\n" id_attr
     (if group then switch_html imgs else "")
-    (frame_html ~group imgs) caption
+    (frame_html ~group imgs) frame caption
 
 (* [pre ?id cls text] is [text] in a box, a tab stop, since a long line scrolls
    it sideways. *)
@@ -1389,17 +1634,21 @@ let outputs st n (cell : Quill_doc.cell) =
     if not labelled then []
     else
       List.filter_map
-        (function Quill_doc.Figure f -> Some (img f) | Text _ -> None)
+        (function
+          | Quill_doc.Figure f -> Some (img f) | Text _ | Data _ -> None)
         cell.region.outputs
   in
+  (* A live page runs an island where its source shows. *)
+  let island = if st.actions then None else List.assoc_opt n st.islands in
   let rec html shown = function
     | [] -> []
     | Quill_doc.Text t :: rest -> text_html t :: html shown rest
+    | Data _ :: rest -> html shown rest
     | Figure f :: rest when not labelled ->
         (frame_html [ img f ] ^ "\n") :: html shown rest
     | Figure _ :: rest when shown -> html shown rest
     | Figure _ :: rest ->
-        figure_html ~states:cell.states st (Of_cell n) ~id:cell.id
+        figure_html ~states:cell.states ?island st (Of_cell n) ~id:cell.id
           ~caption:cell.caption figures
         :: html true rest
   in
@@ -1535,7 +1784,7 @@ let cell_html st c (cell : Quill_doc.cell) =
   st.cell <- n + 1;
   let has_figure =
     List.exists
-      (function Quill_doc.Figure _ -> true | Text _ -> false)
+      (function Quill_doc.Figure _ -> true | Text _ | Data _ -> false)
       cell.region.outputs
   in
   let id_attr =
@@ -1632,15 +1881,45 @@ let cell_html st c (cell : Quill_doc.cell) =
           ~label:(strf "Add a cell below cell %d" (n + 1))
           () )
   in
+  (* A live page's cell names its island's frame, which changes with the cell's
+     data, so that the cell's element brings the new name. *)
+  let island =
+    match List.assoc_opt n st.islands with
+    | Some i when st.actions -> strf " data-island=\"%s\"" i.digest
+    | _ -> ""
+  in
   let html =
     strf
-      "<div class=\"cell\" data-cell=\"%d\"%s%s%s>\n\
+      "<div class=\"cell\" data-cell=\"%d\"%s%s%s%s>\n\
        %s<div class=\"outputs\">%s%s%s</div>\n\
        %s</div>\n"
-      n id_attr marked group code state controls (outputs st n cell) add
+      n id_attr marked group island code state controls (outputs st n cell) add
   in
   st.cells <- html :: st.cells;
   C.string c html
+
+(* [island_html st c i] is the island [i] where it stands. A static page shows
+   its source, unless [.hide] keeps it off, and runs it in its cell's figure. A
+   live page shows its source and a button that runs it below, in the frame its
+   cell's element names. *)
+let island_html st c (i : Quill_doc.island) =
+  let source =
+    strf "<pre class=\"code\"%s><code class=\"language-html\">%s</code></pre>\n"
+      (if st.actions then "" else " tabindex=\"0\"")
+      (escape i.source)
+  in
+  if st.actions then
+    C.string c
+      (strf
+         "<div class=\"island\" data-island-cell=\"%d\">\n\
+          %s<p class=\"state\"><button type=\"button\" \
+          class=\"run-island\">Run the island</button></p>\n\
+          </div>\n"
+         i.cell source)
+  else if not i.hide then begin
+    st.controls <- true;
+    C.string c source
+  end
 
 let alerts =
   [
@@ -1771,6 +2050,9 @@ let block st c = function
       true
   | Quill_doc.Cell (cell, _) ->
       cell_html st c cell;
+      true
+  | Quill_doc.Island (i, _) ->
+      island_html st c i;
       true
   | Block.Code_block (cb, _) ->
       code_block st c cb;
@@ -1931,9 +2213,10 @@ let toc_html b ~href ~current ~outline =
   strf "<ol>\n%s</ol>\n" (toc_items ~index:true b ~href ~current ~outline)
 
 let state ?book ?article ?(marks = []) ?(inputs = []) ?(times = [])
-    ?(errors = []) ?(actions = false) ~link ~self t =
+    ?(errors = []) ?(actions = false) ?read ~link ~self t =
   {
     link;
+    read;
     doc = t;
     path = normalize (Quill_doc.file t);
     book;
@@ -1945,6 +2228,7 @@ let state ?book ?article ?(marks = []) ?(inputs = []) ?(times = [])
     times;
     spans = errors;
     actions;
+    islands = [];
     cell = 0;
     cells = [];
     prose = [];
@@ -2063,17 +2347,40 @@ let render_page st t (h : head) =
     controls = st.controls;
     cells = List.rev st.cells;
     prose = List.rev st.prose;
+    islands = List.map snd st.islands;
     contents;
     toc;
     previous;
     next;
   }
 
+(* [read_islands st] puts the islands of [st.doc] in [st], each one that cannot
+   be shown an error. On the book's one page, [st.read] takes paths relative to
+   the index's directory, as [st.link] does. *)
+let read_islands st =
+  let read path =
+    match (st.read, st.article) with
+    | None, _ -> Error no_reader
+    | Some read, None -> read path
+    | Some read, Some art ->
+        read
+          (relative ~from:art.index_file (join (Filename.dirname st.path) path))
+  in
+  st.islands <-
+    List.filter_map
+      (fun (i : Quill_doc.island) ->
+        match assemble ~read st.doc i with
+        | Ok island -> Some (i.cell, island)
+        | Error e ->
+            st.errors <- e :: st.errors;
+            None)
+      (Quill_doc.islands st.doc)
+
 (* [page_errors st page] is [page], or the errors met rendering it. *)
 let page_errors st page =
   match in_file_order (List.rev st.errors) with [] -> Ok page | es -> Error es
 
-let render ?book ?marks ?inputs ?times ?errors ?actions ~link t =
+let render ?book ?marks ?inputs ?times ?errors ?actions ?read ~link t =
   let self = Option.map (fun b -> page_of b t) book in
   match head t with
   | Error e -> Error (in_file_order (e :: formula_errors t))
@@ -2083,8 +2390,9 @@ let render ?book ?marks ?inputs ?times ?errors ?actions ~link t =
         match self with Some e -> e | None -> entry Alone ~path t h
       in
       let st =
-        state ?book ?marks ?inputs ?times ?errors ?actions ~link ~self t
+        state ?book ?marks ?inputs ?times ?errors ?actions ?read ~link ~self t
       in
+      read_islands st;
       let page = render_page st t h in
       page_errors st page
 
@@ -2103,7 +2411,7 @@ let unique ~taken anchors =
   in
   List.map free anchors
 
-let render_book ~link b =
+let render_book ?read ~link b =
   let ids =
     unique ~taken:[ b.index.title_anchor ]
       (List.map (fun e -> e.title_anchor) b.chapters)
@@ -2119,7 +2427,8 @@ let render_book ~link b =
     match head e.doc with
     | Error err -> Error [ err ]
     | Ok h -> (
-        let st = state ~book:b ~article ~link ~self:e e.doc in
+        let st = state ~book:b ~article ?read ~link ~self:e e.doc in
+        read_islands st;
         let page = render_page st e.doc h in
         match page_errors st page with
         | Error es -> Error es
@@ -2175,6 +2484,7 @@ let render_book ~link b =
             index.controls
             || List.exists (fun (p : page) -> p.controls) chapters;
           cells = List.concat_map (fun (p : page) -> p.cells) chapters;
+          islands = List.concat_map (fun (p : page) -> p.islands) chapters;
           contents = [];
           toc = Some (toc_html b ~href ~current:None ~outline);
           previous = None;
@@ -2205,29 +2515,6 @@ let text_faces =
 let math_face = ("Quill Math", 400, "normal", "fonts/math-400.woff2")
 let faces = text_faces @ [ math_face ]
 
-let base64 s =
-  let alphabet =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-  in
-  let n = String.length s in
-  let b = Buffer.create ((n + 2) / 3 * 4) in
-  let byte i = if i < n then Char.code s.[i] else 0 in
-  let rec loop i =
-    if i < n then begin
-      let v = (byte i lsl 16) lor (byte (i + 1) lsl 8) lor byte (i + 2) in
-      let digit k =
-        Buffer.add_char b alphabet.[(v lsr (18 - (6 * k))) land 63]
-      in
-      digit 0;
-      digit 1;
-      if i + 1 < n then digit 2 else Buffer.add_char b '=';
-      if i + 2 < n then digit 3 else Buffer.add_char b '=';
-      loop (i + 3)
-    end
-  in
-  loop 0;
-  Buffer.contents b
-
 let font_faces url faces =
   let face (family, weight, style, file) =
     strf
@@ -2242,26 +2529,9 @@ let font_faces url faces =
   in
   String.concat "" (List.map face faces)
 
-let asset file = List.assoc file Assets.files
+let stylesheet url faces =
+  font_faces url faces ^ asset "tokens.css" ^ "\n" ^ asset "quill.css"
 
-(* [newlines s] is [s] with each CR LF and each lone CR as LF, as HTML reads a
-   page before a browser hashes its scripts: a checkout that ends lines with CR
-   LF would otherwise give a script a hash the browser never computes. *)
-let newlines s =
-  let b = Buffer.create (String.length s) in
-  let n = String.length s in
-  for i = 0 to n - 1 do
-    match s.[i] with
-    | '\r' when i + 1 < n && s.[i + 1] = '\n' -> ()
-    | '\r' -> Buffer.add_char b '\n'
-    | c -> Buffer.add_char b c
-  done;
-  Buffer.contents b
-
-let script = newlines (asset "page.js")
-let sha256 = Sha256.string
-let script_source s = strf "'sha256-%s'" (base64 (sha256 s))
-let stylesheet url faces = font_faces url faces ^ asset "quill.css"
 let data_uri file = "data:font/woff2;base64," ^ base64 (asset file)
 
 let files =
@@ -2277,15 +2547,19 @@ let nav_html rel label = function
         rel rel (escape n.href) label (escape n.title)
 
 (* [scripts ?script p] is the head's scripts and its policy's sources for them:
-   the script at the URL [script], from the page's origin, or else quill's
-   script inline when [p] has something it acts on, allowed by its hash. *)
+   the script at the URL [script], from the page's origin, with the frames of
+   islands the live server serves, or else quill's script inline when [p] has
+   something it acts on, and the scripts of its islands' frames, which inherit
+   the page's policy, each allowed by its hash. *)
 let scripts ?script:url (p : page) =
   match url with
   | Some url ->
-      (strf "\n<script src=\"%s\" defer></script>" (escape url), script_csp)
+      ( strf "\n<script src=\"%s\" defer></script>" (escape url),
+        script_csp ^ "; frame-src 'self'" )
   | None when p.controls || p.previous <> None || p.next <> None ->
+      let frames = List.concat_map (fun i -> i.scripts) p.islands in
       ( strf "\n<script>%s</script>" script,
-        strf "%s; script-src %s" csp (script_source script) )
+        strf "%s; script-src %s" csp (sources (script :: frames)) )
   | None -> ("", csp)
 
 let document ?lang ?script ?one_page ?download ~assets ~source (p : page) =

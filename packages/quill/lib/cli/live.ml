@@ -118,6 +118,28 @@ let image t path =
                   Hashtbl.replace t.images real (key, url));
               Some url))
 
+(* [file_bytes t path] is the bytes of the file [path], relative to the
+   notebook's directory, when it is a regular file under that directory, links
+   resolved. It reads under [reading], since the file can be the notebook. *)
+let file_bytes t path =
+  Mutex.protect t.reading @@ fun () ->
+  let file = Filename.concat (notebook_dir t) path in
+  match Web.under ~dir:(notebook_dir t) file with
+  | None -> Error (strf "%s leads outside the notebook's directory" path)
+  | Some real -> (
+      match Web.read_regular real with
+      | Some bytes -> Ok bytes
+      | None -> Error (strf "%s is not a regular file" path)
+      | exception (Unix.Unix_error _ | Sys_error _) ->
+          Error (strf "%s cannot be read" path))
+
+(* [reader t v] reads an island's file for the page of [v]: the data of a run
+   the file does not store yet, or else the file. *)
+let reader t (v : Session.view) path =
+  match List.assoc_opt path v.figures with
+  | Some bytes -> Ok bytes
+  | None -> file_bytes t path
+
 (* Pages *)
 
 let script_path = "/quill.js"
@@ -166,6 +188,11 @@ let input values (i : Quill_protocol.input) =
       | _ -> None);
   }
 
+(* [shown_doc v] is the notebook of [v] with the outputs the page shows. *)
+let shown_doc (v : Session.view) =
+  Quill_doc.with_regions v.doc
+    (List.map (fun (c : Session.cell) -> c.region) v.cells)
+
 (* [render t v] is the page of [v] and its cells' elements. Images are in the
    page as [data:] URLs, so the page needs no route to the notebook's files and
    a figure a loop redraws needs no file. An image that is not a regular file
@@ -205,11 +232,11 @@ let render t (v : Session.view) =
         | None -> Ok { url = served; width = None })
     | Link, _ -> Ok { url = served; width = None }
   in
-  let regions = List.map (fun (c : Session.cell) -> c.region) v.cells in
   let errors = by_cell (fun (c : Session.cell) -> c.error_at) in
-  let doc = Quill_doc.with_regions v.doc regions in
+  let doc = shown_doc v in
   match
-    Quill_html.render ~marks ~inputs ~times ~errors ~actions:true ~link doc
+    Quill_html.render ~marks ~inputs ~times ~errors ~actions:true
+      ~read:(reader t v) ~link doc
   with
   | Error es ->
       let report =
@@ -254,6 +281,17 @@ let sandboxed =
   ( "Content-Security-Policy",
     "default-src 'none'; style-src 'unsafe-inline'; sandbox" )
   :: common
+
+(* [island t hex] is the island of the page the server shows whose digest is
+   [hex], if there is one. *)
+let island t hex =
+  let v = Session.view t.session in
+  match Quill_html.islands ~read:(reader t v) (shown_doc v) with
+  | Ok islands ->
+      List.find_opt (fun (i : Quill_html.island) -> i.digest = hex) islands
+  | Error _ -> None
+
+let island_prefix = "/island/"
 
 let text oc status body =
   Http.respond oc status
@@ -382,7 +420,8 @@ let unrendered t ~digest (change : Notebook.change) =
         match Quill_doc.with_prose doc k text with
         | Error _ -> None
         | Ok doc -> (
-            match Quill_html.render ~link:unlinked doc with
+            let read = reader t (Session.view t.session) in
+            match Quill_html.render ~read ~link:unlinked doc with
             | Ok _ -> None
             | Error es -> Some (Notebook.Malformed es)))
   | Source _ | Add_below _ | Add_above _ | Delete _ | Insert _ -> None
@@ -443,21 +482,36 @@ let get t oc (r : Http.request) =
   let private_path =
     path = "/" || path = "/events" || path = "/" ^ Filename.basename t.file
   in
-  match asset with
-  | Some bytes -> file oc path bytes
-  | None when path = script_path -> file oc path script
-  | None when not private_path -> text oc 404 "Not found."
-  | None when not authorized ->
+  (* An island holds the notebook's data, but only a page that holds its digest
+     can name it, and its frame holds no token. *)
+  let framed =
+    if String.starts_with ~prefix:island_prefix path then
+      let n = String.length island_prefix in
+      island t (String.sub path n (String.length path - n))
+    else None
+  in
+  match (asset, framed) with
+  | Some bytes, _ -> file oc path bytes
+  | None, _ when path = script_path -> file oc path script
+  | None, Some i ->
+      Http.respond oc 200
+        ~headers:
+          (("Content-Type", "text/html; charset=utf-8")
+          :: ("Content-Security-Policy", Quill_html.island_policy i)
+          :: common)
+        i.document
+  | None, None when not private_path -> text oc 404 "Not found."
+  | None, None when not authorized ->
       text oc 403 "Open the page through the link quill printed."
-  | None when path = "/" ->
+  | None, None when path = "/" ->
       Http.respond oc 200
         ~headers:
           (("Content-Type", "text/html; charset=utf-8")
           :: ("Content-Security-Policy", "frame-ancestors 'none'")
           :: common)
         (fst (render t (Session.view t.session)))
-  | None when path = "/events" -> stream t oc
-  | None ->
+  | None, None when path = "/events" -> stream t oc
+  | None, None ->
       (* Under [reading], since closing a descriptor on the file would drop the
          lock of an edit being written. *)
       let bytes =

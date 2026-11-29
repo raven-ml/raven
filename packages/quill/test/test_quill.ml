@@ -80,4 +80,193 @@ let float_texts =
       | [ r ] -> equal string text r.default
       | rs -> failf "%d reads" (List.length rs))
 
-let () = exit (run "quill" [ defaults; refused; float_texts ])
+(* Data *)
+
+(* JSON texts, printed with each kind of blank between tokens, every escape, raw
+   UTF-8 and each form of number. *)
+type json =
+  | Atom of string
+  | Str of string
+  | Arr of json list
+  | Obj of (string * json) list
+
+let blank = Gen.of_list [ ""; " "; "\n"; "\t"; "\r\n"; "  " ]
+
+let piece =
+  Gen.of_list
+    [
+      "a";
+      " ";
+      "\\\"";
+      "\\\\";
+      "\\/";
+      "\\b";
+      "\\f";
+      "\\n";
+      "\\r";
+      "\\t";
+      "\\u00e9";
+      "\\uD83D\\uDE00";
+      "\xc3\xa9";
+      "\xe2\x80\xa8";
+      "\xf0\x9f\x98\x80";
+      "</script>";
+      "\x7f";
+    ]
+
+let str = Gen.map (String.concat "") (Gen.list ~size:(Gen.int_range 0 4) piece)
+
+let atom =
+  Gen.one_of
+    [
+      Gen.of_list [ "true"; "false"; "null"; "0"; "-0"; "1e3"; "2.5E-7" ];
+      Gen.map string_of_int Gen.int;
+      Gen.map (Printf.sprintf "%.17g") (Gen.such_that Float.is_finite Gen.float);
+    ]
+
+let rec json depth =
+  let open Gen in
+  if depth = 0 then
+    one_of [ map (fun a -> Atom a) atom; map (fun s -> Str s) str ]
+  else
+    let sub = json (depth - 1) in
+    let size = int_range 0 3 in
+    frequency
+      [
+        (1, json 0);
+        (2, map (fun l -> Arr l) (list ~size sub));
+        (2, map (fun l -> Obj l) (list ~size (pair str sub)));
+      ]
+
+(* [print j] is the text of [j], with the blanks [bs] drawn in turn. *)
+let print bs j =
+  let b = Buffer.create 64 and bs = ref bs in
+  let blank () =
+    match !bs with
+    | [] -> ()
+    | x :: rest ->
+        Buffer.add_string b x;
+        bs := rest @ [ x ]
+  in
+  let rec go = function
+    | Atom a -> Buffer.add_string b a
+    | Str s -> Buffer.add_string b ("\"" ^ s ^ "\"")
+    | Arr l ->
+        Buffer.add_char b '[';
+        blank ();
+        List.iteri
+          (fun i j ->
+            if i > 0 then (
+              Buffer.add_char b ',';
+              blank ());
+            go j;
+            blank ())
+          l;
+        Buffer.add_char b ']'
+    | Obj l ->
+        Buffer.add_char b '{';
+        blank ();
+        List.iteri
+          (fun i (k, j) ->
+            if i > 0 then (
+              Buffer.add_char b ',';
+              blank ());
+            go (Str k);
+            blank ();
+            Buffer.add_char b ':';
+            blank ();
+            go j;
+            blank ())
+          l;
+        Buffer.add_char b '}'
+  in
+  blank ();
+  go j;
+  blank ();
+  Buffer.contents b
+
+let quoted ppf s = Format.fprintf ppf "%S" s
+
+let texts =
+  Gen.with_pp quoted
+    (let open Gen in
+     let* depth = int_range 0 4 in
+     let+ j = json depth and+ bs = list ~size:(int_range 0 5) blank in
+     print bs j)
+
+(* An array or an object: its text ends with its closing bracket, blanks
+   aside. *)
+let containers =
+  Gen.with_pp quoted
+    (let open Gen in
+     let* depth = int_range 1 4 in
+     let+ j = json depth and+ bs = list ~size:(int_range 0 5) blank in
+     match j with Arr _ | Obj _ -> print bs j | j -> print bs (Arr [ j ]))
+
+(* [closing s] is the index of the last byte of [s] that is not a blank. *)
+let closing s =
+  let rec go i =
+    match s.[i] with ' ' | '\t' | '\n' | '\r' -> go (i - 1) | _ -> i
+  in
+  go (String.length s - 1)
+
+let not_json = Exn.invalid_arg ~sub:"not JSON"
+
+let data_cases =
+  group "Data"
+    [
+      prop "Quill.data takes every JSON text" texts (fun s ->
+          cover "an object" (String.contains s '{');
+          cover "an escape" (String.contains s '\\');
+          Quill.data s);
+      prop "Quill.data refuses an array or object cut before its end" containers
+        (fun s ->
+          for k = 0 to closing s do
+            raises_match
+              ~msg:(Printf.sprintf "%S" (String.sub s 0 k))
+              not_json
+              (fun () -> Quill.data (String.sub s 0 k))
+          done);
+      cases "Quill.data refuses" ~id:fst
+        [
+          ("an empty text", "");
+          ("blanks", " \n");
+          ("nan", "nan");
+          ("NaN", "NaN");
+          ("Infinity", "Infinity");
+          ("-Infinity", "[-Infinity]");
+          ("a trailing comma", "[1,]");
+          ("a key without a value", "{\"a\"}");
+          ("a key that is no string", "{a:1}");
+          ("a leading zero", "01");
+          ("a point without digits", "1.");
+          ("a leading point", ".5");
+          ("a plus sign", "+1");
+          ("a minus alone", "-");
+          ("an exponent without digits", "1e");
+          ("a single quote", "'a'");
+          ("an unknown escape", "\"\\x41\"");
+          ("a short \\u", "\"\\u12\"");
+          ("a raw newline in a string", "\"a\nb\"");
+          ("a raw tab in a string", "\"a\tb\"");
+          ("two texts", "[1] [2]");
+          ("a cut literal", "tru");
+          ("a comment", "[1] // one");
+          ("a vertical tab as a blank", "\x0b1");
+          ("a byte-order mark", "\xef\xbb\xbf1");
+          ("a NUL after the text", "1\x00");
+          ("a lone continuation byte", "\"\x80\"");
+          ("an overlong encoding", "\"\xc0\xaf\"");
+          ("a surrogate in UTF-8", "\"\xed\xa0\x80\"");
+          ("a cut sequence", "\"\xe2\x80\"");
+          ("100 000 opened arrays", String.make 100_000 '[');
+        ]
+        (fun (_, s) -> raises_match not_json (fun () -> Quill.data s));
+      test "Quill.data takes 100 000 nested arrays" (fun () ->
+          Quill.data (String.make 100_000 '[' ^ String.make 100_000 ']'));
+      test "Quill.data says at which byte a text stops being JSON" (fun () ->
+          raises_match (Exn.invalid_arg ~sub:"byte 3 is not a comma or ]")
+            (fun () -> Quill.data "[1 2]"));
+    ]
+
+let () = exit (run "quill" [ defaults; refused; float_texts; data_cases ])

@@ -121,6 +121,125 @@ module Input = struct
     read label Text ~default ~parse:Option.some ~text:Fun.id
 end
 
+(* Data *)
+
+(* [json_error s] says where [s] stops being a JSON text (RFC 8259), if it does.
+   The grammar is checked with an explicit stack of open containers, so that
+   nesting costs no OCaml stack. *)
+let json_error s =
+  let n = String.length s in
+  let exception Bad of int * string in
+  let bad i what = raise (Bad (i, what)) in
+  let rec space i =
+    if i < n then
+      match s.[i] with ' ' | '\t' | '\n' | '\r' -> space (i + 1) | _ -> i
+    else i
+  in
+  let is_digit i = i < n && s.[i] >= '0' && s.[i] <= '9' in
+  let rec digits i = if is_digit i then digits (i + 1) else i in
+  let is_hex c =
+    match c with '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false
+  in
+  let number i =
+    let i = if i < n && s.[i] = '-' then i + 1 else i in
+    let i =
+      if i < n && s.[i] = '0' then i + 1
+      else if is_digit i then digits i
+      else bad i "a digit"
+    in
+    let i =
+      if i < n && s.[i] = '.' then
+        if is_digit (i + 1) then digits (i + 1) else bad (i + 1) "a digit"
+      else i
+    in
+    if i < n && (s.[i] = 'e' || s.[i] = 'E') then
+      let i =
+        if i + 1 < n && (s.[i + 1] = '+' || s.[i + 1] = '-') then i + 2
+        else i + 1
+      in
+      if is_digit i then digits i else bad i "a digit"
+    else i
+  in
+  let rec string i =
+    if i >= n then bad i "a closing quote"
+    else
+      match s.[i] with
+      | '"' -> i + 1
+      | '\\' -> (
+          if i + 1 >= n then bad (i + 1) "an escape"
+          else
+            match s.[i + 1] with
+            | '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' -> string (i + 2)
+            | 'u' ->
+                if i + 5 < n && String.for_all is_hex (String.sub s (i + 2) 4)
+                then string (i + 6)
+                else bad (i + 2) "four hex digits"
+            | _ -> bad (i + 1) "an escape")
+      | '\x00' .. '\x1f' -> bad i "a character other than a control"
+      | _ -> string (i + 1)
+  in
+  let literal i word =
+    let k = String.length word in
+    if i + k <= n && String.sub s i k = word then i + k else bad i "a value"
+  in
+  (* [value stack i] reads a value at [i]; [after stack i] what follows one,
+     [stack] the open containers, innermost first: ['['] or ['{']. *)
+  let rec value stack i =
+    let i = space i in
+    if i >= n then bad i "a value"
+    else
+      match s.[i] with
+      | '{' ->
+          let j = space (i + 1) in
+          if j < n && s.[j] = '}' then after stack (j + 1)
+          else key ('{' :: stack) j
+      | '[' ->
+          let j = space (i + 1) in
+          if j < n && s.[j] = ']' then after stack (j + 1)
+          else value ('[' :: stack) j
+      | '"' -> after stack (string (i + 1))
+      | '-' | '0' .. '9' -> after stack (number i)
+      | 't' -> after stack (literal i "true")
+      | 'f' -> after stack (literal i "false")
+      | 'n' -> after stack (literal i "null")
+      | _ -> bad i "a value"
+  and key stack i =
+    let i = space i in
+    if i >= n || s.[i] <> '"' then bad i "a string, an object's key"
+    else
+      let i = space (string (i + 1)) in
+      if i < n && s.[i] = ':' then value stack (i + 1) else bad i "a colon"
+  and after stack i =
+    let i = space i in
+    match stack with
+    | [] -> if i = n then () else bad i "the end of the text"
+    | c :: up -> (
+        if i >= n then
+          bad i (if c = '[' then "a comma or ]" else "a comma or }")
+        else
+          match (c, s.[i]) with
+          | '[', ',' -> value stack (i + 1)
+          | '{', ',' -> key stack (i + 1)
+          | '[', ']' | '{', '}' -> after up (i + 1)
+          | '[', _ -> bad i "a comma or ]"
+          | _ -> bad i "a comma or }")
+  in
+  if not (String.is_valid_utf_8 s) then Some "it is not valid UTF-8"
+  else
+    match value [] 0 with
+    | () -> None
+    | exception Bad (i, what) -> Some (strf "byte %d is not %s" i what)
+
+let data_display = "quill.display\napplication/json\n\n"
+
+let data s =
+  match json_error s with
+  | Some why -> invalid_arg (strf "Quill.data: this is not JSON: %s" why)
+  | None ->
+      let ppf = Format.std_formatter in
+      Format.pp_open_stag ppf (Format.String_tag (data_display ^ s));
+      Format.pp_close_stag ppf ()
+
 module Session = struct
   type nonrec control = control =
     | Float of { min : float; max : float; step : float option }

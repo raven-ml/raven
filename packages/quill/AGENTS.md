@@ -30,3 +30,7 @@ its first cell declares.
   differs from what it writes. Never edit it by hand.
 - `quill open` is not supported on Windows; its crams and suites are off
   there. `test_quill_page` drives headless Chrome and skips without it.
+- The page's colour, face and width tokens live in `lib/html/tokens.css`,
+  which a page's stylesheet and every island's frame start with, so that
+  an island draws in the page's colours. A frame loads no font, so
+  `island.css` gives it the system's faces.

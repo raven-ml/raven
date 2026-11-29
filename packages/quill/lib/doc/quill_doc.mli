@@ -11,7 +11,7 @@
     its cells is a run of [-], with a colon at either end or both and blanks
     around it, as in [| :--- |], and its first row is then its header; every
     other row is data, a row of dashes included. On top of CommonMark, quill
-    gives meaning to three constructs and rejects a few others, each with a
+    gives meaning to four constructs and rejects a few others, each with a
     located {!type-error}.
 
     {b Cells.} A top-level fenced block whose info string is [ocaml] followed by
@@ -26,16 +26,30 @@
     highlights as OCaml there.
 
     {b Regions.} The blocks after a cell, each after a blank line, while each is
-    an [output] fence, an [error] fence, or a paragraph holding one image whose
-    destination is in the notebook's figure directory, form the cell's
-    {!type-region}. Runs write regions; every other byte is the author's. An
-    [output] or [error] fence, or an image of the figure directory, outside a
-    region is an error, and so are an empty [output] or [error] fence and an
-    [error] fence that is not its region's last block. The figures of [NAME.md]
-    are the files [NAME.figures/HEX.svg] and [NAME.figures/HEX.png], [HEX] the
-    lowercase hex [Digest.BLAKE128] of the file's bytes. An image's destination
-    is that path with each byte of [NAME] outside [A-Za-z0-9-._~]
-    percent-encoded.
+    an [output] fence, an [error] fence, a paragraph holding one image whose
+    destination is in the notebook's figure directory, or one holding a link
+    there, form the cell's {!type-region}. Runs write regions; every other byte
+    is the author's. An [output] or [error] fence, or an image of or a link to
+    the figure directory, outside a region is an error, and so are an empty
+    [output] or [error] fence and an [error] fence that is not its region's last
+    block. The figures of [NAME.md] are the files [NAME.figures/HEX.svg] and
+    [NAME.figures/HEX.png], and its data the files [NAME.figures/HEX.json],
+    [HEX] the lowercase hex [Digest.BLAKE128] of the file's bytes. A region
+    holds data as a paragraph of the link [[data](NAME.figures/HEX.json)]. An
+    image's or a link's destination is that path with each byte of [NAME]
+    outside [A-Za-z0-9-._~] percent-encoded.
+
+    {b Islands.} A top-level fenced block whose info string is [html {.island}]
+    or [html {.island .hide}] is an {!island}: HTML that a page runs in a
+    sandboxed frame. It stands directly after a captioned cell and its region,
+    blank lines aside, one to a cell. Its HTML is read as a browser reads it,
+    far enough to find each script's text and [src] and each attribute's name.
+    These are errors, at their line: an attribute whose name starts with [on],
+    an inline handler, which the page's policy would not run; a [src] that is
+    not a relative path of letters, digits, [-], [_], [.], [~] and [/], not
+    starting with [/]; a script with a [src] and text of its own; a script whose
+    text holds [<!--], which HTML reads apart; a tag, comment or element left
+    open; and a [<plaintext>]. GitHub shows an island as a block of HTML code.
 
     {b Math.} Inline math is written [$`…`$] and displayed math is a [math]
     fence, whose info string may add a label, [```math {#eq-x}], the equation's
@@ -134,6 +148,9 @@ val text : string -> text option
 type output =
   | Text of text  (** Text the cell printed. *)
   | Figure of figure  (** A figure the cell drew. *)
+  | Data of Digest.BLAKE128.t
+      (** A JSON text the cell displayed with [Quill.data], by the digest of its
+          file's bytes. *)
 
 type region = { outputs : output list; error : text option }
 (** The type for regions. [outputs] are in the order the cell produced them.
@@ -168,6 +185,32 @@ type cell = {
 type Cmarkit.Block.t +=
   | Cell of cell Cmarkit.node
         (** A cell with its region, in the tree {!doc} gives. *)
+
+(** {1:islands Islands} *)
+
+(** The type for the pieces of an island's HTML, in order. *)
+type part =
+  | Markup of string
+      (** HTML other than scripts' texts: each script's opening tag, without its
+          [src], and its end tag are markup. *)
+  | Script of string  (** The text of a script without a [src]. *)
+  | Src of string
+      (** The [src] of a script, a path relative to the notebook's directory:
+          its file's text is the script's. *)
+
+type island = {
+  loc : loc;  (** The opening fence. *)
+  source : string;  (** The fence's text, each line ending with a newline. *)
+  hide : bool;  (** [.hide]: static pages omit its source. *)
+  cell : int;
+      (** The index in {!val-cells} of the cell it follows, whose figure is the
+          island's still and whose data the island reads. *)
+  parts : part list;  (** Its HTML, cut at its scripts. *)
+}
+(** The type for islands. *)
+
+type Cmarkit.Block.t +=
+  | Island of island Cmarkit.node  (** An island, in the tree {!doc} gives. *)
 
 (** {1:math Math} *)
 
@@ -215,6 +258,13 @@ val figure_dir : t -> string
 val figure_path : t -> figure -> string
 (** [figure_path t f] is the path of [f]'s file relative to the directory of
     {!val-file}: [NAME.figures/HEX.svg] or [NAME.figures/HEX.png]. *)
+
+val data_path : t -> Digest.BLAKE128.t -> string
+(** [data_path t d] is the path of the data file of digest [d] relative to the
+    directory of {!val-file}: [NAME.figures/HEX.json]. *)
+
+val islands : t -> island list
+(** [islands t] is the islands of [t], in file order. *)
 
 val scheme : string -> string option
 (** [scheme d] is the scheme of the destination [d], in lowercase: the bytes

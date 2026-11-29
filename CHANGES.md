@@ -6904,6 +6904,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Quill
 
+- Add islands: an `html {.island}` block after a captioned cell runs on the
+  page in a sandboxed frame in place of the cell's figure, from the JSON the
+  cell displayed with the new `Quill.data`, stored as `NAME.figures/HEX.json`.
 - Cells' answers, exceptions and errors name a wrapped library's public module
   where the compiler names its alias module: `Lib__.M.t` and `Lib__M.E` print
   as `Lib.M.t` and `Lib.M.E` when the cell's `Lib.M` is an alias of that module.
