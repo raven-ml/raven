@@ -992,7 +992,7 @@
 
     A call declines where one step of one matrix is estimated past one launch's
     50 ms ({b Time}, above), as [eig]'s QR sweep is, a group a matrix, past an
-    order of about 3,400 at [float32] and 1,700 at [complex64]. Every other call
+    order of about 3,250 at [float32] and 1,660 at [complex64]. Every other call
     of them declines. Each computes on [a′], as {!section-matrices} states, and
     a matrix's results are a function of its values alone, whatever its batch.
 

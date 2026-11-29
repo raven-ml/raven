@@ -1323,20 +1323,20 @@ let sweep_links c ~n ~vectors =
   (n * step) + (n * 4)
 
 (* The columns of each launch of a step over columns [lo, hi), [links i] column
-   i's: consecutive ranges, each as long as one wave of groups fits the
-   budget. *)
-let column_ranges c k ~shared ~nb ~lo ~hi links =
+   i's and [bytes] each column's traffic, as {!eig_step} counts them:
+   consecutive ranges, each as long as one wave of groups fits the budget. *)
+let column_ranges c k ~shared ~nb ~lo ~hi ~bytes links =
   let wave = Int.min nb (resident c k shared * Plan.cores c.gpu) in
-  let fits chain =
+  let fits ~cols chain =
     fits c k ~shared ~groups:wave
-      (busy ~threads:(K.threads k) ~bytes:0 ~chain wave)
+      (busy ~threads:K.sp_half ~bytes:(cols * bytes) ~chain wave)
   in
   let rec go from acc =
     if from >= hi then List.rev acc
     else begin
-      if not (fits (links from)) then raise Decline;
+      if not (fits ~cols:1 (links from)) then raise Decline;
       let rec extend to_ chain =
-        if to_ < hi && fits (chain + links to_) then
+        if to_ < hi && fits ~cols:(to_ + 1 - from) (chain + links to_) then
           extend (to_ + 1) (chain + links to_)
         else (to_, chain)
       in
@@ -1366,7 +1366,9 @@ let eig_values c ~a ~w ~nb ~n =
        set l K.sp_eig_from from;
        set l K.sp_eig_to to_;
        eig_step c k l ~nb ~shared ~chain ~bytes:(4 * n * (to_ - from) * f.t))
-     (column_ranges c k ~shared ~nb ~lo:0 ~hi:(n - 1) (hess_links c ~n)));
+     (column_ranges c k ~shared ~nb ~lo:0 ~hi:(n - 1)
+        ~bytes:(4 * n * f.t)
+        (hess_links c ~n)));
   (let k = pick f K.(Sp_eig_qr_f32, Sp_eig_qr_c64) in
    let sweep = sweep_links c ~n ~vectors:false in
    let wave = Int.min nb (resident c k 0 * Plan.cores c.gpu) in

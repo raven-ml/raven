@@ -1201,11 +1201,38 @@ let test_declines dt =
       declines "an eigh of unmerged batch axes"
         (Kn.eigh ~w:(re [| 2; 2; 3 |]) unmerged))
 
+(* nx_metal.mli: eig's values of one matrix plan, without a device, at every
+   order to about 3,250 at float32 and 1,660 at complex64. *)
+let eig_orders =
+  let pp ppf (D.Any d, n) = Format.fprintf ppf "%s %d x %d" (D.name d) n n in
+  Gen.with_pp pp
+    (Gen.frequency
+       [
+         (1, Gen.map (fun n -> (D.Any D.Float32, n)) (Gen.int_range 1 3200));
+         (1, Gen.map (fun n -> (D.Any D.Complex64, n)) (Gen.int_range 1 1650));
+       ])
+
+let law_eig_orders (D.Any d, n) =
+  let host (D.Any d) s = A.Any (A.create Rig.host d (Iarray.of_array s)) in
+  let a = A.create Rig.host d (Iarray.of_list [ n; n ]) in
+  cover "past order 1000" (n > 1000);
+  match
+    Nx_metal.Spectral.eig ~gpu:declared
+      (Nx_metal.Operands.v
+         ~dsts:(Iarray.of_list [ host (D.Any D.Complex64) [| n |] ])
+         (Iarray.of_list [ Nx_kernel.Plain a ]))
+  with
+  | Ok (Some _) -> ()
+  | Ok None -> fail "no plan"
+  | Error a -> failf "%a" pp_answer a
+
 let rest () =
   group "memory and declines"
     [
       test "calls in a loop hold one call's workspace" test_memory;
       cases "calls past the stated paths decline" ~id:pp_dt floats test_declines;
+      prop ~count:30 "eig's values plan at every order to the stated one"
+        eig_orders law_eig_orders;
     ]
 
 let () =

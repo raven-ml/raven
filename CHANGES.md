@@ -3934,6 +3934,10 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `Nx_metal`'s `eig` computes every order to about 3,250 at `float32` and
+  1,660 at `complex64`. Its Hessenberg step sized its launches without their
+  memory traffic, so it declined about half the `float32` orders from 1,700
+  to 3,250; `nx_metal.mli` stated 3,400 and 1,700.
 - `nx.metal` bounds each launch's time by its most loaded core, so a
   `Contracting` `contract` at batch 1 declines from 7-15 % fewer terms, where
   its prepass's listing passes a launch's time: from 7.59e7 terms at 16 output
