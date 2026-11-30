@@ -4490,46 +4490,76 @@ let column_of (t : Plan.traced) =
   else Some t.constants.(Nx_metal.Kernels.key_rows)
 
 (* Reductions down columns: a Sum, Max or Min along the first axis of rows x
-   cols, or the middle axis of a batch of them, rows 1, 2, 16 and 17 as often as
-   all others together, 33, and the block's edge 1024 and 1025; the values
-   drawn, tied, or a column all INT_MIN at int32 or all 0 at uint32, which the
-   lanes' starts must not change. *)
+   cols, or the middle axis of a batch of 3 of them, drawn by where the forms
+   change, so that every cover of law_reduce_columns is drawn for 8 % of the
+   cases or more. Two-fifths take 2 to 16 rows, 2 and 16 as often as all others
+   between, over at least 1024 outputs, half of them 1024 to 1026, whole or with
+   rows apart: the few-term form. The others take such rows over 1023 outputs,
+   just under its least; 33 rows over 8190 to 8193, on both sides of the runtime
+   form's least; 1 or 17 rows, the forms' edges, or 1024 or 1025, the block's,
+   over outputs of either form and in any view; or 2 to 16 rows in any view,
+   stepped, flipped or broadcast ones off columns. The dtype is an extreme's
+   whose columns may hold their identity alone, float32, one of 16 or 8 bits, or
+   any; the values drawn, tied, or a column all INT_MIN at int32 or all 0 at
+   uint32, which the lanes' starts must not change. *)
 let columned =
   let open Gen in
-  let rows =
+  let ints = of_list ~pp:Format.pp_print_int in
+  let few = frequency [ (1, ints [ 2; 16 ]); (1, int_range 2 16) ] in
+  let down =
+    frequency
+      [ (1, constant Whole); (1, map (fun p -> Rows p) (int_range 1 3)) ]
+  in
+  let views =
+    frequency [ (2, down); (3, of_list [ Stepped; Flipped; Spread 1 ]) ]
+  in
+  let case r n ~batch rview =
+    if batch then ([| 3; r; n |], [| 1 |], rview)
+    else ([| r; n |], [| 0 |], rview)
+  in
+  let region =
     frequency
       [
-        (4, of_list ~pp:Format.pp_print_int [ 1; 2; 16; 17 ]);
-        (3, int_range 1 17);
-        (2, constant 33);
-        (1, of_list ~pp:Format.pp_print_int [ 1024; 1025 ]);
-      ]
-  in
-  (* Few rows take outputs on both sides of the few-term form's least, 1024,
-     alone or 3 a batch, half the draws at least 1024 alone; 33 rows on both
-     sides of the runtime form's, 8192; the block's edge few, so that a case
-     stays small. *)
-  let cols r =
-    let ints = of_list ~pp:Format.pp_print_int in
-    if r <= 17 then
-      frequency
-        [ (1, ints [ 1; 2; 33; 341; 342; 1023 ]); (1, ints [ 1024; 4097 ]) ]
-    else if r = 33 then ints [ 2730; 2731; 8191; 8192 ]
-    else ints [ 2; 33 ]
-  in
-  let view =
-    frequency
-      [
-        (6, constant Whole);
-        (1, map (fun p -> Rows p) (int_range 1 3));
-        (1, constant Stepped);
-        (1, constant Flipped);
-        (1, constant (Spread 1));
+        ( 20,
+          let* r = few in
+          let* batch = bool in
+          let* n =
+            if batch then ints [ 342; 1023; 4097 ] else ints [ 1024; 4097 ]
+          in
+          let+ v = down in
+          case r n ~batch v );
+        ( 4,
+          let* r = few in
+          let* batch = bool in
+          let+ v = down in
+          case r (if batch then 341 else 1023) ~batch v );
+        ( 8,
+          let* batch = bool in
+          let* n = if batch then ints [ 2730; 2731 ] else ints [ 8191; 8192 ] in
+          let+ v = down in
+          case 33 n ~batch v );
+        ( 8,
+          let* r = ints [ 1; 17 ] in
+          let* batch = bool in
+          let* n = ints [ 1; 2; 33; 341; 342; 1023; 1024; 4097 ] in
+          let+ v = views in
+          case r n ~batch v );
+        ( 3,
+          let* r = ints [ 1024; 1025 ] in
+          let* n = ints [ 2; 33 ] in
+          let+ v = views in
+          case r n ~batch:false v );
+        ( 7,
+          let* r = few in
+          let* batch = bool in
+          let* n = ints [ 1; 2; 33; 1024; 4097 ] in
+          let+ v = views in
+          case r n ~batch v );
       ]
   in
   with_pp pp_reduced
-    (let any =
-       let* rdt = of_list ~pp:Kernels_cases.pp_dtype direct_dtypes in
+    (let of_dtypes ds =
+       let* rdt = of_list ~pp:Kernels_cases.pp_dtype ds in
        let (D.Any d) = rdt in
        let+ red =
          of_list
@@ -4539,8 +4569,7 @@ let columned =
        in
        (rdt, red)
      in
-     (* The extremes' cases whose columns may hold their identity alone, and
-        float32's, a fifth of the draws each, so that every run reaches them. *)
+     let width w = List.filter (fun (D.Any d) -> D.bits d = w) direct_dtypes in
      let* rdt, red =
        frequency
          [
@@ -4550,20 +4579,13 @@ let columned =
                  (D.Any D.Int32, Nx_kernel.Monoid Max);
                  (D.Any D.Uint32, Nx_kernel.Monoid Min);
                ] );
-           ( 1,
-             map
-               (fun r -> (D.Any D.Float32, r))
-               (of_list Nx_kernel.[ Monoid Sum; Monoid Max; Monoid Min ]) );
-           (3, any);
+           (1, of_dtypes [ D.Any D.Float32 ]);
+           (1, of_dtypes (width 16));
+           (1, of_dtypes (width 8));
+           (1, of_dtypes direct_dtypes);
          ]
      in
-     let* r = rows in
-     let* n = cols r in
-     let* batch = bool in
-     let rshape, raxes =
-       if batch && r <= 33 then ([| 3; r; n |], [| 1 |])
-       else ([| r; n |], [| 0 |])
-     in
+     let* rshape, raxes, rview = region in
      let extreme =
        match (rdt, red) with
        | D.Any D.Int32, Nx_kernel.Monoid Max -> Some "\x00\x00\x00\x80"
@@ -4573,10 +4595,10 @@ let columned =
      let* values =
        match extreme with
        | Some v ->
-           frequency [ (3, constant (Among [ v ])); (1, constant Drawn) ]
+           frequency [ (7, constant (Among [ v ])); (1, constant Drawn) ]
        | None -> of_list [ Drawn; Tied ]
      in
-     let+ rview = view and+ rseed = nat in
+     let+ rseed = nat in
      { rdt; red; rshape; raxes; rview; values; rseed })
 
 (* A reduction down columns has the row path's bits and the tape's, NaN
