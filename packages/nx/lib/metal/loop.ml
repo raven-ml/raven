@@ -3733,21 +3733,28 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
   in
   if column then begin
     (* A group's 256 threads put 256 outputs, each of its [terms]: a lane's term
-       a load, then the lanes' tree and the finish. *)
+       a load, then the lanes' tree and the finish. A float Sum that ends a NaN
+       reads and folds its terms again by the tape's (loop.h, column_by), so its
+       pass counts twice: its loads, its work and its chain. *)
+    let passes =
+      if fold.rk = K.loop_sum && compute carrier = K.loop_f32 then 2 else 1
+    in
     let cost n =
       let b = box ~ext:w.ext ~kept:w.kept ~outputs:threads ~terms in
+      let pass =
+        (ceil_div terms K.loop_lanes * fold_links)
+        + (levels_of K.loop_lanes * (fold_links + 8))
+        + Plan.read_links
+      in
       {
         Plan.bytes =
           n
-          * (box_traffics ~ext:w.ext b ops
+          * ((passes * box_traffics ~ext:w.ext b ops)
             + put_cost ~fin:fold.fin ~per:threads ~outputs dsts);
         lone = 0;
         lones = 0;
-        ops = n * threads * terms * fold_ops;
-        chain =
-          (ceil_div terms K.loop_lanes * fold_links)
-          + (levels_of K.loop_lanes * (fold_links + 8))
-          + (2 * Plan.read_links);
+        ops = n * passes * threads * terms * fold_ops;
+        chain = (passes * pass) + Plan.read_links;
       }
     in
     ( launches ~key ~gpu mode ~total:(ceil_div outputs threads) ~step:1 ~shared

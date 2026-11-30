@@ -388,14 +388,16 @@
     [l] its terms [l], [l + 16], ... in order, and merges its lanes as a row's
     lanes merge, so it has their bits, while consecutive threads read
     consecutive elements. Each count of 2 to 16 terms takes a pipeline of its
-    own, compiled for that count. A direct [Logsumexp] or [Moments] whose
-    outputs have at most 16 blocks runs in one launch: each output's group folds
-    its maximum or its mean, then reads its terms again and folds their
-    exponentials or squared deviations from it; else its second pass runs in
-    launches after its first's, reading the centers from workspace. The second
-    pass's lanes fold by plain additions, and again by the tape's where a sum
-    ends a NaN, so it has the tape's bits; its launch is weighed as a row's, an
-    exponential at 32 operations, the refold a term at a time as a chain of
+    own, compiled for that count. A float sum's lanes fold by plain additions,
+    and again by the tape's where it ends a NaN, so its launch is weighed with
+    both passes, its operand's bytes counted twice. A direct [Logsumexp] or
+    [Moments] whose outputs have at most 16 blocks runs in one launch: each
+    output's group folds its maximum or its mean, then reads its terms again and
+    folds their exponentials or squared deviations from it; else its second pass
+    runs in launches after its first's, reading the centers from workspace. The
+    second pass's lanes fold by plain additions, and again by the tape's where a
+    sum ends a NaN, so it has the tape's bits; its launch is weighed as a row's,
+    an exponential at 32 operations, the refold a term at a time as a chain of
     dependent steps, after its first pass's where they share it. A thread of any
     loop that would take 4 elements a run takes 1 where a run of 4, with the
     most work any loop's mode adds to a run, would take a launch past 50 ms. A

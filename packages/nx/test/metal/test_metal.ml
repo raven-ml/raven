@@ -7384,6 +7384,67 @@ let test_box_estimates () =
     ~than:((2. *. 1.125) +. 0.25 +. 0.1)
     (charged [| 1 lsl 24; 4 |] 1)
 
+(* nx_metal.mli, Time: a float sum down columns is weighed with both its passes,
+   its operand's bytes counted twice; an integer sum and a Max once. Each sum or
+   Max along axis 0 of 9 x 2^20 runs the column form of 9 rows. A float sum's
+   work is twice an integer sum's of its width, and its bytes past that sum's
+   are its operand's once more, and at most half again for the lines its runs of
+   512 or 1024 bytes could touch; a float32 Max is charged as an int32 sum. A
+   call is only planned. *)
+let test_column_estimates () =
+  let buffer = Lazy.force long_buffer in
+  let n = 1 lsl 20 in
+  let outputs = Rig.Buffer.create Rig.host (4 * n) in
+  let shape = [| 9; n |] in
+  let charged (D.Any d as dt) r =
+    let x = A.v d (L.contiguous (Iarray.of_array shape)) buffer in
+    let (D.Any e) =
+      match r with Nx_kernel.Monoid Sum -> Nx_kernel.carrier dt | _ -> dt
+    in
+    let z = A.v e (L.contiguous (Iarray.of_list [ n ])) outputs in
+    match
+      loop_reduce ~gpu:(fixed 1024) (identity dt) ~shape:(Iarray.of_array shape)
+        ~axes:(Iarray.of_list [ 0 ])
+        [| (r, 0) |]
+        ~dsts:[| A.Any z |] [| Nx_kernel.Plain x |]
+    with
+    | Ok (Some p) ->
+        let launches = Plan.unroll p.runs in
+        let sum f =
+          Array.fold_left (fun t (l : Plan.launch) -> t + f l.cost) 0 launches
+        in
+        let forms =
+          List.filter_map
+            (fun (l : Plan.launch) ->
+              if l.constants = [||] then None
+              else if l.constants.(Nx_metal.Kernels.key_columns) = 0 then None
+              else Some l.constants.(Nx_metal.Kernels.key_rows))
+            (Array.to_list launches)
+        in
+        (forms, sum (fun c -> c.bytes), sum (fun c -> c.ops))
+    | Ok None | Error _ -> ([], 0, 0)
+  in
+  let f32 = charged (D.Any D.Float32) (Monoid Sum)
+  and i32 = charged (D.Any D.Int32) (Monoid Sum)
+  and f16 = charged (D.Any D.Float16) (Monoid Sum)
+  and i16 = charged (D.Any D.Int16) (Monoid Sum)
+  and max = charged (D.Any D.Float32) (Monoid Max) in
+  let forms (f, _, _) = f and bytes (_, b, _) = b and ops (_, _, o) = o in
+  equal
+    (list (list int))
+    [ [ 9 ]; [ 9 ]; [ 9 ]; [ 9 ]; [ 9 ] ]
+    (List.map forms [ f32; i32; f16; i16; max ]);
+  List.iter
+    (fun (fl, it, width) ->
+      let operand = Float.of_int (numel shape * width) in
+      let again = Float.of_int (bytes fl - bytes it) /. operand in
+      equal int (2 * ops it) (ops fl);
+      at_most float_exact ~than:again 1.;
+      at_most float_exact ~than:1.5 again)
+    [ (f32, i32, 4); (f16, i16, 2) ];
+  equal int (bytes i32) (bytes max);
+  equal int (ops i32) (ops max)
+
 (* nx_metal.mli, Time: a direct reduction along a row is weighed by its kernel's
    work on a term, its operand's bytes counted twice, a [float16] operand's
    once, a Logsumexp's or Moments' in one launch with its first pass four times,
@@ -23061,6 +23122,10 @@ let () =
                "reductions of outputs side by side and of few terms are \
                 charged the lines their groups touch"
                test_box_estimates;
+             test
+               "a float sum down columns is charged both its passes, its \
+                operand's bytes twice"
+               test_column_estimates;
              test "a loop's launches count every line their operands touch"
                test_short_runs;
              test
