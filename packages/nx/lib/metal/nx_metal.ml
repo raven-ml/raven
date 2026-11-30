@@ -232,6 +232,12 @@ let rec refuse refused key =
   if not (List.mem key ks || Atomic.compare_and_set refused ks (key :: ks)) then
     refuse refused key
 
+(* Whether [ks] holds the key [k] of the constants [cs], as [List.mem (k, cs)
+   ks] without the pair, since a plan asks it of each key it ranks. *)
+let rec is_refused k cs = function
+  | [] -> false
+  | (k', cs') :: ks -> (k' = k && cs' = cs) || is_refused k cs ks
+
 (* A key the device does not keep, which its gpu's grant raises ({!keyed_plan}).
    Loop's planners match only exceptions of their own, never all, so it reaches
    the call. *)
@@ -295,7 +301,7 @@ let grant_of s keys refused key image =
 let gpus_of rig image funcs keys refused starting =
   let ranked k cs =
     if Array.length cs = 0 then threads_of k (func_of image funcs k)
-    else if List.mem (k, cs) (Atomic.get refused) then 0
+    else if is_refused k cs (Atomic.get refused) then 0
     else Plan.most_threads
   in
   let kept k cs =

@@ -1570,6 +1570,30 @@ let bytes_form f =
   && each 0
   && not (long_kind (f land 0xffff))
 
+let pick ~v4 ~v1 ~wide_k ~wide v =
+  match (v, wide) with
+  | 1, true -> wide_k
+  | 4, false -> v4
+  | 1, false -> v1
+  | _ -> invalid_arg (Printf.sprintf "Loop: no kernel of v %d, wide %b" v wide)
+
+(* The kernel of a reduction, scan or network of [v] elements a thread, of
+   64-bit indices where [wide], read from no header. *)
+let tape_kernel mode ~wide v =
+  match mode with
+  | Reduce ->
+      pick ~v4:K.Loop_reduce_v4 ~v1:K.Loop_reduce_v1 ~wide_k:K.Loop_reduce_wide
+        ~wide v
+  | Scan ->
+      pick ~v4:K.Loop_scan_v4 ~v1:K.Loop_scan_v1 ~wide_k:K.Loop_scan_wide ~wide
+        v
+  | Network ->
+      pick ~v4:K.Loop_network_v4 ~v1:K.Loop_network_v1
+        ~wide_k:K.Loop_network_wide ~wide v
+  | Map | Direct | Cast _ | Reduce_direct | Reduce_centered | Reduce_row _
+  | Merge | Scan_direct | Carries ->
+      invalid_arg "Loop: no tape kernel of this mode"
+
 let kernel_of mode h =
   let v = h.(0) land 0xff and wide = h.(0) land K.loop_wide <> 0 in
   let tiled = h.(0) land K.loop_tiled <> 0 in
@@ -1577,14 +1601,7 @@ let kernel_of mode h =
   let b32 = h.(0) land K.loop_bits32 <> 0 in
   let b16 = h.(0) land K.loop_bits16 <> 0 in
   let b8 = h.(0) land K.loop_bits8 <> 0 in
-  let pick ~v4 ~v1 ~wide_k =
-    match (v, wide) with
-    | 1, true -> wide_k
-    | 4, false -> v4
-    | 1, false -> v1
-    | _ ->
-        invalid_arg (Printf.sprintf "Loop: no kernel of v %d, wide %b" v wide)
-  in
+  let pick ~v4 ~v1 ~wide_k = pick ~v4 ~v1 ~wide_k ~wide v in
   (* Tiles and direct maps run 4 elements a thread of 32-bit indices, and read
      no padded load. *)
   let lean what k =
@@ -1661,16 +1678,11 @@ let kernel_of mode h =
   | Direct -> lean "direct" K.Loop_map_direct
   | Cast _ when tiled -> invalid_arg "Loop: no cast kernel of tiles"
   | Cast k -> lean "cast" k
-  | Reduce ->
-      pick ~v4:K.Loop_reduce_v4 ~v1:K.Loop_reduce_v1 ~wide_k:K.Loop_reduce_wide
+  | Reduce | Scan | Network -> tape_kernel mode ~wide v
   | Reduce_direct -> K.Loop_reduce_direct
   | Reduce_centered -> K.Loop_reduce_centered
   | Reduce_row k -> k
-  | Scan -> pick ~v4:K.Loop_scan_v4 ~v1:K.Loop_scan_v1 ~wide_k:K.Loop_scan_wide
   | Scan_direct -> K.Loop_scan_direct
-  | Network ->
-      pick ~v4:K.Loop_network_v4 ~v1:K.Loop_network_v1
-        ~wide_k:K.Loop_network_wide
   | Merge -> K.Loop_merge
   | Carries -> K.Loop_carries
 
@@ -1703,13 +1715,12 @@ let tape_classes mode v (t : tape) =
   if not (admits mode t.classes) then raise Too_wide;
   t.classes
 
-(* The key of a launch of [mode] of header [h] and tape [t], whose direct load,
-   if any, has [bits] bits: an interpreter's, its tape's classes and, for a
-   scan, its chain by its reduction's compute type; a direct reduction's, its
-   terms' compute type and width; none for a kernel of the library. *)
-let key ?(bits = 32) mode h (t : tape) =
-  let v = h.(0) land 0xff in
-  let ct = (h.(K.loop_reduction - K.loop_mode) lsr 8) land 0xff in
+(* The key of a launch of [mode] of [v] elements a thread and tape [t], whose
+   reduction's compute type is [ct] and whose direct load, if any, has [bits]
+   bits: an interpreter's, its tape's classes and, for a scan, its chain by
+   [ct]; a direct reduction's, its terms' compute type and width; none for a
+   kernel of the library. *)
+let key_at ?(bits = 32) mode ~v ~ct (t : tape) =
   match mode with
   | Map | Reduce | Network -> key_of (tape_classes mode v t)
   | Scan ->
@@ -1736,6 +1747,13 @@ let key ?(bits = 32) mode h (t : tape) =
       key_of (terms lor width)
   | Reduce_centered -> key_of (if bits = 32 then 0 else bit K.key_bits16)
   | Direct | Cast _ | Reduce_row _ | Merge | Scan_direct | Carries -> [||]
+
+(* [key_at] of the launch of header [h]. *)
+let key ?bits mode h t =
+  key_at ?bits mode
+    ~v:(h.(0) land 0xff)
+    ~ct:((h.(K.loop_reduction - K.loop_mode) lsr 8) land 0xff)
+    t
 
 (* The sets of [mask]'s bits. *)
 let subsets mask =
@@ -3465,7 +3483,7 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
     if fold.centered && not once then
       ins t.body K.loop_load ~d:f.center ~a:(nl - 1) ~b:0 ~c:0;
     let v = elements ~gpu ~stores:lean ~wide ~ext:w.ext t ops in
-    let kernel v = kernel_of Reduce (header ~wide v) in
+    let kernel v = tape_kernel Reduce ~wide v in
     let key v = key_of (tape_classes Reduce v t) in
     (t, f, resolved gpu v ~kernel ~key, term)
   in
@@ -3489,13 +3507,13 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
   let word =
     reduction_word ~rk:fold.rk ~ct:(compute carrier) ~carrier ~fin:fold.fin
   in
+  let h = header ~wide v in
+  seti h K.loop_reduction word;
   (* A direct form whose kernel's key the device refused runs as the tape, which
      folds its terms in the same order. *)
   let form =
     match form with
     | Some f ->
-        let h = header ~wide v in
-        seti h K.loop_reduction word;
         let m = mode_of f in
         if refused gpu (kernel_of m h) (key ~bits:(bits_of f) m h t) then None
         else form
@@ -3516,11 +3534,9 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
   let runs = ceil_div (Int.min len K.loop_block) (K.loop_lanes * v) in
   let fields = fields ~shared:true ops (Array.map outputs_at dsts) in
   let nf = Array.length fields in
-  let h = header ~wide v in
   if once then h.(0) <- h.(0) lor K.loop_once;
   seti h K.loop_term f.term;
   seti h K.loop_center f.center;
-  seti h K.loop_reduction word;
   seti h K.loop_terms terms;
   seti h K.loop_segment seg;
   seti h K.loop_segments segs;
@@ -4060,12 +4076,8 @@ let scan_kernel ~gpu (p : P.t) w ops outs ~k ~carrier ~mode ~rk ~units ~terms
       elements ~gpu ~extra:scratch ~stores:true ~wide ~ext:w.ext t
         (Array.append ops outs)
     in
-    let kernel v = kernel_of mode (header ~wide v) in
-    let key v =
-      let h = header ~wide v in
-      seti h K.loop_reduction word;
-      key mode h t
-    in
+    let kernel v = tape_kernel mode ~wide v in
+    let key v = key_at mode ~v ~ct:((word lsr 8) land 0xff) t in
     (t, f, resolved gpu v ~kernel ~key)
   in
   let t, f, v = fitted build ~needed:(fun _ -> false) in
