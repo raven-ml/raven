@@ -1681,14 +1681,19 @@ let classes_at v =
   else bit K.key_c64 lor bit K.key_c64s lor bit K.key_i64 lor bit K.key_slow
 
 (* Whether one key of [mode]'s interpreters holds the classes [cs]: no complex64
-   kind beside a 64-bit integer kind, and no complex64 unary kind but in a
-   map's. A key of more builds cold in more than gen.py's bound, 1.03 s on an M1
-   Max, so a tape of them runs in parts ({!parted}), each a key of fewer. *)
+   kind beside a 64-bit integer kind; complex64's unary kinds alone, in a map's
+   key; and, but in a map's, no costly float32 kind beside a complex64 or 64-bit
+   integer kind. A key of more builds cold in more than gen.py's bound, 1.03 s
+   on an M1 Max, so a tape of them runs in parts ({!parted}), each a key of
+   fewer. *)
 let admits mode cs =
   let has k = cs land bit k <> 0 in
-  let complex = has K.key_c64 || has K.key_c64s in
-  let unary = match mode with Map -> false | _ -> has K.key_c64s in
-  not ((complex && has K.key_i64) || unary)
+  let map = match mode with Map -> true | _ -> false in
+  let either = has K.key_c64 || has K.key_i64 in
+  if has K.key_c64s then map && cs = bit K.key_c64s
+  else
+    let mixed = has K.key_c64 && has K.key_i64 in
+    not (mixed || (has K.key_slow && either && not map))
 
 (* The classes of [t] at [v] elements a thread, in a launch of [mode]. Raises
    [Too_wide] where no key holds them ({!admits}). *)

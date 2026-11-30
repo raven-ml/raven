@@ -3951,10 +3951,12 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
-- On nx.metal, a program that computes complex64 kinds beside 64-bit integer
-  kinds, or a reduction, scan or sort of complex64's unary kinds but `Neg`,
-  runs in parts, so its first call compiles each part's pipeline in about 1 s
-  at most on an M1 Max, where one pipeline of them all took up to 1.5 s.
+- On nx.metal, a program runs in parts where it computes complex64 kinds beside
+  64-bit integer kinds; complex64's unary kinds but `Neg` beside complex64
+  arithmetic or float32's costly kinds (transcendentals, roots, divisions), or
+  in a reduction or scan; or, in a reduction or scan, float32's costly kinds
+  beside complex64 or 64-bit integer kinds. Its first call then compiles each
+  part's pipeline in about 1 s at most on an M1 Max, where one took up to 1.5 s.
 - Add `Nx.Prim.Consumer.takes`: whether `Consumer.take` would give a
   consumer an operand's memory, asked before one runs. `nx.mli` now names
   what shares a value's memory and what leaves it unshared, as `Repr.read`.

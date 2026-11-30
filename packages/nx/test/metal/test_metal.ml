@@ -21430,13 +21430,19 @@ let labels keys = List.map (fun (k, cs) -> Plan.label k cs) keys
 let declared k cs =
   if Array.length cs = 0 then Kn.threads k else Plan.most_threads
 
-(* nx_metal.mli: no key holds complex64's kinds beside 64-bit integers' kinds,
-   nor, but a map's, complex64's other unary kinds. *)
+(* nx_metal.mli: no key holds complex64's kinds beside 64-bit integers' kinds;
+   complex64's other unary kinds share no key with another class, and no key but
+   a map's; and no key but a map's holds [float32]'s costly kinds beside
+   complex64's or 64-bit integers' kinds. *)
 let admitted k key =
   let has c = key.(c) = 1 in
-  let complex = has Kn.key_c64 || has Kn.key_c64s in
-  let unary = has Kn.key_c64s && Kn.family k <> Kn.family_tape_map in
-  not ((complex && has Kn.key_i64) || unary)
+  let map = Kn.family k = Kn.family_tape_map in
+  let others = Array.fold_left ( + ) 0 key - key.(Kn.key_c64s) > 0 in
+  let either = has Kn.key_c64 || has Kn.key_i64 in
+  if has Kn.key_c64s then map && not others
+  else
+    let mixed = has Kn.key_c64 && has Kn.key_i64 in
+    not (mixed || (has Kn.key_slow && either && not map))
 
 let law_keys case =
   let classes = ref [] in
@@ -21492,8 +21498,10 @@ let bytes_of x =
 (* nx_metal.mli: a program of kinds no key holds together runs in parts, whose
    temporaries span every element and give one launch's bits. Each call is
    checked against the same values computed by calls of one class each: a map of
-   complex64's exp beside int64's sum; complex64's sum of a cast of int64's
-   product, past 64 MiB of temporaries; a sum and a scan of complex64's exp. *)
+   complex64's exp beside int64's sum; a map of complex64's exp beside its
+   product and float32's sin; complex64's sum of a cast of int64's product, past
+   64 MiB of temporaries; a sum and a scan of complex64's exp; float32's sum of
+   a cast of int64's square times float32's exp. *)
 let test_class_rule () =
   let st = Random.State.make [| 5 |] in
   let c64 = D.Any D.Complex64 and i64 = D.Any D.Int64 in
@@ -21539,6 +21547,38 @@ let test_class_rule () =
        ~dsts:[| A.Any ab1 |] [| Plain a; Plain b |]);
   same "exp" ez1 ez;
   same "sum" ab1 ab;
+  (* complex64's exp beside its product and float32's sin. *)
+  let f32 = D.Any D.Float32 in
+  let x = drawn st D.Float32 [| 4096 |] in
+  let zz = fresh D.Complex64 [| 4096 |] and sx = fresh D.Float32 [| 4096 |] in
+  let p =
+    P.v ~ins:[| c64; f32 |]
+      [|
+        P.In 0;
+        In 1;
+        Op1 (Unary Exp, c64, 0);
+        Op2 (Binary Mul, 0, 0);
+        Op1 (Unary Sin, f32, 1);
+      |]
+      ~outs:[| 2; 3; 4 |]
+  in
+  done_ "exp beside a product and a sin"
+    (admitted_launches (fun () ->
+         Nx_metal.map p
+           ~dsts:[| A.Any ez; A.Any zz; A.Any sx |]
+           [| Plain z; Plain x |]));
+  let zz1 = fresh D.Complex64 [| 4096 |] and sx1 = fresh D.Float32 [| 4096 |] in
+  done_ "a product"
+    (Nx_metal.map
+       (P.v ~ins:[| c64 |] [| P.In 0; Op2 (Binary Mul, 0, 0) |] ~outs:[| 1 |])
+       ~dsts:[| A.Any zz1 |] [| Plain z |]);
+  done_ "a sin"
+    (Nx_metal.map
+       (P.v ~ins:[| f32 |] [| P.In 0; Op1 (Unary Sin, f32, 0) |] ~outs:[| 1 |])
+       ~dsts:[| A.Any sx1 |] [| Plain x |]);
+  same "exp beside a product" ez1 ez;
+  same "a product" zz1 zz;
+  same "a sin" sx1 sx;
   (* z + complex64 (n * n), its temporaries past the workspace kept. *)
   let n = (1 lsl 23) + 1 in
   let z = drawn st D.Complex64 [| n |] and m = drawn st D.Int64 [| n |] in
@@ -21595,7 +21635,45 @@ let test_class_rule () =
     r
   in
   same "a sum of exp" (sum id ez) (sum pexp z);
-  same "a scan of exp" (scan id ez) (scan pexp z)
+  same "a scan of exp" (scan id ez) (scan pexp z);
+  (* float32's sum of a cast of int64's square times float32's exp. *)
+  let a = drawn st D.Int64 [| 16; 333 |] in
+  let x = drawn st D.Float32 [| 16; 333 |] in
+  let sq = fresh D.Float32 [| 16; 333 |] in
+  done_ "the squares"
+    (Nx_metal.map
+       (P.v ~ins:[| i64 |]
+          [| P.In 0; Op2 (Binary Mul, 0, 0); Op1 (Cast, f32, 1) |]
+          ~outs:[| 2 |])
+       ~dsts:[| A.Any sq |] [| Plain a |]);
+  let sum ins nodes loads =
+    let r = fresh D.Float32 [| 16 |] in
+    let p = P.v ~ins nodes ~outs:[| Iarray.length nodes - 1 |] in
+    done_ "a sum of products"
+      (admitted_launches (fun () ->
+           Nx_metal.reduce p ~shape:[| 16; 333 |] ~axes:[| 1 |]
+             [| (Monoid Sum, 0) |]
+             ~dsts:[| A.Any r |] loads));
+    r
+  in
+  let mixed =
+    sum [| i64; f32 |]
+      [|
+        P.In 0;
+        In 1;
+        Op2 (Binary Mul, 0, 0);
+        Op1 (Cast, f32, 2);
+        Op1 (Unary Exp, f32, 1);
+        Op2 (Binary Mul, 3, 4);
+      |]
+      [| Plain a; Plain x |]
+  in
+  let parted =
+    sum [| f32; f32 |]
+      [| P.In 0; In 1; Op1 (Unary Exp, f32, 1); Op2 (Binary Mul, 0, 2) |]
+      [| Plain sq; Plain x |]
+  in
+  same "a sum of products" parted mixed
 
 (* nx_metal.mli: a direct reduction's key names its terms' compute type and the
    width of the elements it reads; a centered pass's, that width. Each case

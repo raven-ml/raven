@@ -60,22 +60,24 @@
     (complex64's binary kinds and negation, its other unary kinds, 64-bit
     integers' kinds and [float32]'s costly kinds) and, for a scan, how it folds
     its chain, so that a pipeline holds the code of its calls' kinds alone. No
-    key holds complex64's kinds beside 64-bit integers' kinds, nor, but a map's,
-    complex64's other unary kinds: on an M1 Max, where Metal's cache holds none
-    of them, a key's pipeline compiles in at most about 1 s, and one of more
-    classes would take up to 1.5 s. A program that computes such kinds together
-    runs in parts, each launch of a key's classes passing the values the next
-    reads through temporaries of every element, in the call's workspace or a
-    buffer of its own; the parts give one launch's bits. A call that plans with
-    an interpreter ranks its paths as if Metal granted each key's groups 1024
-    threads, the most it grants, without making their pipelines, then makes the
-    pipeline of each key it launches, one after another, and splits its work by
-    the threads Metal grants that pipeline, which its registers bound. A key
-    granted fewer threads than its groups take is refused for the life of the
-    process: the call takes the path ranked next, of 1 element a thread for 4
-    and a reduction's tape for its direct kernel, and declines only where no
-    path's key is granted. No bit depends on that path: reductions and scans
-    fold their terms in the order {b Association} states on each.
+    key holds complex64's kinds beside 64-bit integers' kinds; complex64's other
+    unary kinds share no key with another class, and no key but a map's; and no
+    key but a map's holds [float32]'s costly kinds beside complex64's or 64-bit
+    integers' kinds. On an M1 Max, where Metal's cache holds none of them, a
+    key's pipeline compiles in about 1 s at most, where one of more classes took
+    up to 1.5 s. A program that computes such kinds together runs in parts, each
+    launch of a key's classes passing the values the next reads through
+    temporaries of every element, in the call's workspace or a buffer of its
+    own; the parts give one launch's bits. A call that plans with an interpreter
+    ranks its paths as if Metal granted each key's groups 1024 threads, the most
+    it grants, without making their pipelines, then makes the pipeline of each
+    key it launches, one after another, and splits its work by the threads Metal
+    grants that pipeline, which its registers bound. A key granted fewer threads
+    than its groups take is refused for the life of the process: the call takes
+    the path ranked next, of 1 element a thread for 4 and a reduction's tape for
+    its direct kernel, and declines only where no path's key is granted. No bit
+    depends on that path: reductions and scans fold their terms in the order
+    {b Association} states on each.
 
     A kernel's work on [d] is one submission ({!Rig.Submission}) of
     {e launches}, each of one GPU function of nx.metal's metallibs, which run in
