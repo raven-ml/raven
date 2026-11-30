@@ -447,6 +447,51 @@ let examples =
     example ~dt:(D.Any D.Uint4) ~slices:[| 2 |] (2 * cap);
   ]
 
+(* Staged: slices along the first axis, of a byte or more and so strided, which
+   the sort copies contiguous first, under a budget below a launch's fixed cost
+   half the time, where no group of the copy fits, else up to 50 ms. *)
+let staged_gen =
+  let open Gen in
+  let* dt =
+    of_list ~pp:pp_any (List.filter (fun (D.Any d) -> D.bits d >= 8) D.all)
+  in
+  let cap = cap dt in
+  let* n =
+    frequency [ (3, int_range 2 64); (1, int_range (cap + 1) (2 * cap)) ]
+  in
+  let* count = int_range 2 8 in
+  let* budget =
+    let log lo hi =
+      map (fun u -> lo *. ((hi /. lo) ** u)) (float_range 0. 1.)
+    in
+    frequency
+      [
+        (1, log (Plan.dispatch /. 4.) (Plan.dispatch /. 1.01));
+        (1, log Plan.dispatch Plan.budget);
+      ]
+  in
+  let+ seed = nat in
+  {
+    (example ~dt ~slices:[| count |] ~outer:true ~plan:Transposed n) with
+    budget = Some budget;
+    seed;
+  }
+
+(* nx_metal.mli: a sort computes every layout of its operand, each launch, its
+   copy's included, within the time a launch allows. So under any budget a sort
+   that copies its slices first gives nx.cpu's answer or declines, and never
+   raises. *)
+let law_staged c =
+  let low = match c.budget with Some s -> s < Plan.dispatch | None -> false in
+  cover "below a launch's fixed cost" low;
+  let got = sorts ~declinable:true c in
+  cover "sorted" (Option.is_some got);
+  cover "declined" (Option.is_none got);
+  if low then equal ~msg:"sorted" bool false (Option.is_some got);
+  Option.iter (fun (got, want, _) -> agree (got, want)) got
+
+let staged = Gen.with_pp pp_case staged_gen
+
 (* Splits: slices whose kernels' launches split under a lowered budget, each
    launch a range of their groups. Block: many slices, 1 ms. Select: slices of 2
    or 3 chunks, 350 to 700 us, which the candidates' block sort, about 300 us a
@@ -1323,6 +1368,12 @@ let () =
                "split launches give nx.cpu's bits" splits (fun c ->
                  ignore (backend ());
                  law_splits c);
+             prop ~count:60
+               "a sort that copies its slices first, under any budget, sorts \
+                or declines, and never raises"
+               staged (fun c ->
+                 ignore (backend ());
+                 law_staged c);
              prop ~count:30 ~examples:split_examples
                "split launches cut into parts at every launch give nx.cpu's \
                 bits"

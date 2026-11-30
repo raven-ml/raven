@@ -797,7 +797,8 @@ let huge ~count kept =
 
 (* Copies x's slices along [axis], [o]'s elements at [lx], contiguous into the
    workspace, in C order of x's other axes then [axis]; is the copy's byte in
-   the workspace and x's layout there. *)
+   the workspace and x's layout there. Raises [Moves.Over_budget] as
+   {!Moves.launch} does. *)
 let transpose c (o : Operands.operand) lx axis =
   let b = c.b in
   let rank = L.rank lx in
@@ -825,6 +826,15 @@ let transpose c (o : Operands.operand) lx axis =
   let strides = Array.make rank 0 in
   Array.iteri (fun j a -> strides.(a) <- Iarray.get packed j) order;
   (at, L.v ~strides:(Iarray.of_array strides) (L.shape lx))
+
+(* The calls [plan] finds for each of a list of whether x is copied first,
+   without those whose copy has a group past a launch's time. *)
+let rec staged plan = function
+  | [] -> []
+  | copied :: rest -> (
+      match plan copied with
+      | Some c -> c :: staged plan rest
+      | None | (exception Moves.Over_budget) -> staged plan rest)
 
 let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     ~(positions : Operands.operand) (x : Operands.operand) =
@@ -930,7 +940,7 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
   if n = 0 || keep = 0 || count = 0 then Ok None
   else if shares && (n <= cap || radix_path) then Error A.Declined
   else
-    match List.fold_left least None (List.filter_map plan plans) with
+    match List.fold_left least None (staged plan plans) with
     | Some c -> finish c ~kept:true
     | None -> Error A.Declined
 
