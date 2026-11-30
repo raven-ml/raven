@@ -21495,31 +21495,33 @@ let bytes_of x =
   Rig.Buffer.blit_to_bytes (A.buffer x) 0 s 0 n;
   Bytes.unsafe_to_string s
 
+(* The first byte at which [got]'s buffer differs from [want]'s, so that a
+   failure prints an index, not 64 MiB. *)
+let same msg want got =
+  let a = bytes_of want and b = bytes_of got in
+  equal ~msg int (String.length a) (String.length b);
+  let i = ref 0 in
+  while !i < String.length a && a.[!i] = b.[!i] do
+    incr i
+  done;
+  let at = if !i = String.length a then None else Some !i in
+  equal ~msg:(msg ^ ": first byte apart") (option int) None at
+
 (* nx_metal.mli: a program of kinds no key holds together runs in parts, whose
    temporaries span every element and give one launch's bits. Each call is
    checked against the same values computed by calls of one class each: a map of
    complex64's exp beside int64's sum; a map of complex64's exp beside its
    product and float32's sin; complex64's sum of a cast of int64's product, past
    64 MiB of temporaries; a sum and a scan of complex64's exp; float32's sum of
-   a cast of int64's square times float32's exp. *)
+   a cast of int64's square times float32's exp; and Logsumexp scans, which run
+   by networks, of float32's real part of complex64's exp and of that
+   product. *)
 let test_class_rule () =
   let st = Random.State.make [| 5 |] in
   let c64 = D.Any D.Complex64 and i64 = D.Any D.Int64 in
   let dev = S.device () in
   let fresh dt shape = A.create dev dt (Iarray.of_array shape) in
   let done_ msg r = equal ~msg answer A.Done r in
-  (* The first byte at which [got]'s buffer differs from [want]'s, so that a
-     failure prints an index, not 64 MiB. *)
-  let same msg want got =
-    let a = bytes_of want and b = bytes_of got in
-    equal ~msg int (String.length a) (String.length b);
-    let i = ref 0 in
-    while !i < String.length a && a.[!i] = b.[!i] do
-      incr i
-    done;
-    let at = if !i = String.length a then None else Some !i in
-    equal ~msg:(msg ^ ": first byte apart") (option int) None at
-  in
   let exp = P.Op1 (Unary Exp, c64, 0) in
   (* complex64's exp and int64's sum. *)
   let z = drawn st D.Complex64 [| 4096 |] in
@@ -21674,7 +21676,137 @@ let test_class_rule () =
       [| P.In 0; In 1; Op1 (Unary Exp, f32, 1); Op2 (Binary Mul, 0, 2) |]
       [| Plain sq; Plain x |]
   in
-  same "a sum of products" parted mixed
+  same "a sum of products" parted mixed;
+  (* Logsumexp scans, by the odd/even network, of float32's real part of
+     complex64's exp, and of the products above. *)
+  let lse ins nodes loads =
+    let r = fresh D.Float32 [| 16; 333 |] in
+    let p = P.v ~ins nodes ~outs:[| Iarray.length nodes - 1 |] in
+    done_ "a Logsumexp scan"
+      (admitted_launches (fun () ->
+           Nx_metal.scan p ~axis:1 (Logsumexp, 0) ~dsts:[| A.Any r |] loads));
+    r
+  in
+  let real = Iarray.of_array [| P.In 0; exp; Op1 (Cast, f32, 1) |] in
+  let rz = fresh D.Float32 [| 16; 333 |] in
+  done_ "the real parts"
+    (Nx_metal.map
+       (P.v ~ins:[| c64 |] real ~outs:[| 2 |])
+       ~dsts:[| A.Any rz |] [| Plain z |]);
+  same "a scan of the real parts"
+    (lse [| f32 |] [| P.In 0 |] [| Plain rz |])
+    (lse [| c64 |] real [| Plain z |]);
+  same "a scan of products"
+    (lse [| f32; f32 |]
+       [| P.In 0; In 1; Op1 (Unary Exp, f32, 1); Op2 (Binary Mul, 0, 2) |]
+       [| Plain sq; Plain x |])
+    (lse [| i64; f32 |]
+       [|
+         P.In 0;
+         In 1;
+         Op2 (Binary Mul, 0, 0);
+         Op1 (Cast, f32, 2);
+         Op1 (Unary Exp, f32, 1);
+         Op2 (Binary Mul, 3, 4);
+       |]
+       [| Plain a; Plain x |])
+
+(* nx_metal.mli: a part passes the values the next reads through temporaries,
+   and the parts give one launch's bits, whatever the values' dtype. Each case's
+   first part computes int64's comparison, a bool, and a value of one dtype:
+   int64's square cast, or float32 elements cast or negated, among them -0,
+   infinities, subnormals and NaN payloads. complex64's exp, which shares no key
+   with int64's kinds, starts the second part. Each case is checked against its
+   two parts called one after another. *)
+let test_passed_nodes () =
+  let st = Random.State.make [| 7 |] in
+  let i64 = D.Any D.Int64 and f32 = D.Any D.Float32 in
+  let c64 = D.Any D.Complex64 and bool = D.Any D.Bool in
+  let shape = [| 4096 |] in
+  let dev = S.device () in
+  let fresh dt = A.create dev dt (Iarray.of_array shape) in
+  let done_ msg r = equal ~msg answer A.Done r in
+  let a = drawn st D.Int64 shape and z = drawn st D.Complex64 shape in
+  let x = drawn st D.Float32 shape in
+  let specials =
+    [
+      0x80000000l;
+      0l;
+      0x7f800000l;
+      0xff800000l;
+      0x7fc00001l;
+      0xffc00000l;
+      0x7f800001l;
+      0xffbfffffl;
+      0x00000001l;
+      0x80000001l;
+    ]
+  in
+  let b = Bytes.create (4 * List.length specials) in
+  List.iteri (fun i v -> Bytes.set_int32_le b (4 * i) v) specials;
+  Rig.Buffer.blit_from_string (Bytes.to_string b) 0 (A.buffer x) 0
+    (Bytes.length b);
+  let loads = Iarray.of_array Nx_kernel.[| Plain a; Plain x; Plain z |] in
+  let case ((D.Any dt as d), value) =
+    let name = D.name dt in
+    (* Nodes 0 to 5 are the first part, which [Exp] would join to int64's. *)
+    let nodes =
+      Iarray.of_array
+        [|
+          P.In 0;
+          In 1;
+          In 2;
+          Op2 (Binary Mul, 0, 0);
+          Op2 (Compare Less, 3, 0);
+          value;
+          Op1 (Unary Exp, c64, 2);
+          Op1 (Cast, c64, 5);
+          Op3 (Where, 4, 7, 6);
+        |]
+    in
+    let ins = Iarray.of_array [| i64; f32; c64 |] in
+    let got = fresh D.Complex64 in
+    done_ name
+      (admitted_launches (fun () ->
+           Nx_metal.map
+             (P.v ~ins nodes ~outs:[| 8 |])
+             ~dsts:[| A.Any got |] loads));
+    let less = fresh D.Bool and v = fresh dt in
+    let first = P.v ~ins (Iarray.sub nodes ~pos:0 ~len:6) ~outs:[| 4; 5 |] in
+    let r = Nx_metal.map first ~dsts:[| A.Any less; A.Any v |] loads in
+    done_ (name ^ ": the first part") r;
+    let second =
+      P.v ~ins:[| bool; d; c64 |]
+        [|
+          P.In 0;
+          In 1;
+          In 2;
+          Op1 (Unary Exp, c64, 2);
+          Op1 (Cast, c64, 1);
+          Op3 (Where, 0, 4, 3);
+        |]
+        ~outs:[| 5 |]
+    in
+    let want = fresh D.Complex64 in
+    let r =
+      Nx_metal.map second ~dsts:[| A.Any want |]
+        [| Plain less; Plain v; Plain z |]
+    in
+    done_ (name ^ ": the second part") r;
+    same name want got
+  in
+  let square d = (d, P.Op1 (Cast, d, 3)) and cast d = (d, P.Op1 (Cast, d, 1)) in
+  List.iter case
+    [
+      square bool;
+      square (D.Any D.Bit);
+      square (D.Any D.Int4);
+      square (D.Any D.Uint4);
+      cast (D.Any D.Float8_e4m3fn);
+      cast (D.Any D.Float8_e5m2);
+      cast (D.Any D.Float4_e2m1fn);
+      (f32, Op1 (Unary Neg, f32, 1));
+    ]
 
 (* nx_metal.mli: a direct reduction's key names its terms' compute type and the
    width of the elements it reads; a centered pass's, that width. Each case
@@ -22664,6 +22796,8 @@ let () =
              test
                "kinds no key holds together run in parts, of one launch's bits"
                test_class_rule;
+             test "a part passes values of every dtype, of one launch's bits"
+               test_passed_nodes;
              prop ~count:200
                "a plan asks the grant of the keys it launches alone"
                Kernels_cases.split_cases law_grants;
