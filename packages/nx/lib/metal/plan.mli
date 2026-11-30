@@ -182,6 +182,11 @@ val core_share : float
 val lanes : int
 (** [lanes] is 128, the lanes of a core. *)
 
+val most_threads : int
+(** [most_threads] is 1024, the most threads Metal lets a group of an Apple7
+    GPU's pipeline have: those of a kernel that declares no most of its own, as
+    the loops' interpreters, which run a tape, do. *)
+
 val nominal_clock : float
 (** [nominal_clock] is 1.278e9, the M1 GPU's cycles a second. *)
 
@@ -258,26 +263,46 @@ val allowed : unit -> float
 (** [allowed ()] is {!budget}, or less in tests ({!bound_budget}). *)
 
 type gpu
-(** The type for the GPU a call is planned for: its cores, and the threads Metal
-    lets a group of each kernel's pipeline have, specialised by its function
-    constants' values ({!specialised}). A core's threads, threadgroup memory and
-    lanes are taken to be the same on every GPU of nx.metal. *)
+(** The type for the GPU a call is planned for: its cores, and for each kernel's
+    pipeline, specialised by its function constants' values ({!specialised}),
+    the threads a plan ranks a group of it at and those Metal lets a group of it
+    have. A core's threads, threadgroup memory and lanes are taken to be the
+    same on every GPU of nx.metal. *)
 
-val gpu : cores:int -> granted:(Kernels.t -> int array -> int) -> gpu
-(** [gpu ~cores ~granted] is a GPU of [cores] cores, each of which runs a group
-    whole, on which Metal lets a group of [k]'s pipeline specialised by the
-    constants [cs] have [granted k cs] threads, which its registers bound; [cs]
-    is empty for a kernel of the library.
+val gpu :
+  cores:int ->
+  ?ranked:(Kernels.t -> int array -> int) ->
+  granted:(Kernels.t -> int array -> int) ->
+  unit ->
+  gpu
+(** [gpu ~cores ~ranked ~granted ()] is a GPU of [cores] cores, each of which
+    runs a group whole, on which a plan ranks a group of [k]'s pipeline
+    specialised by the constants [cs] at [ranked k cs] threads (defaults to
+    [granted k cs]) and Metal lets it have [granted k cs], which its registers
+    bound; [cs] is empty for a kernel of the library ({!ranked}, {!granted}).
 
     Raises [Invalid_argument] if [cores] is not positive. *)
 
 val cores : gpu -> int
 (** [cores g] is [g]'s cores. *)
 
+val ranked : gpu -> Kernels.t -> int array -> int
+(** [ranked g k cs] is the threads a plan ranks a group of [k]'s pipeline
+    specialised by the constants [cs] at on [g], at least {!granted}[ g k cs],
+    without making the pipeline of a key. Below {!Kernels.threads}[ k] it
+    reports the key refused. A planner ranks its paths by it alone. *)
+
 val granted : gpu -> Kernels.t -> int array -> int
 (** [granted g k cs] is the threads Metal lets a group of [k]'s pipeline
     specialised by the constants [cs] have on [g], [cs] empty for a kernel of
-    the library. *)
+    the library, which its registers bound, at most {!ranked}[ g k cs]. It may
+    make a key's pipeline. Where it is below {!Kernels.threads}[ k] it refuses
+    the key: {!ranked}[ g k cs] is too from then on. A planner asks it only of a
+    launch it takes. *)
+
+val probing : gpu -> gpu
+(** [probing g] is [g] whose {!granted} is its {!ranked}, for a plan made only
+    to learn whether it fits, which makes no key's pipeline. *)
 
 val seconds :
   gpu:gpu ->

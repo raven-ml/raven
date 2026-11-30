@@ -13,6 +13,7 @@ let device () =
 let declared =
   Nx_metal.Plan.gpu ~cores:Nx_metal.Plan.fewest_cores
     ~granted:(fun k _ -> Nx_metal.Kernels.threads k)
+    ()
 
 let harness =
   lazy

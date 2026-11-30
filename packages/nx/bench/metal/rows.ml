@@ -997,6 +997,7 @@ and mixed_estimate name g c ~dst (a, ca) (b, cb) =
           Nx_metal.Plan.gpu
             ~cores:(Nx_metal.Plan.cores (Nx_metal.gpu g))
             ~granted:(fun k _ -> Nx_metal.Kernels.threads k)
+            ()
         in
         match Nx_metal.Loop.map ~gpu p xs with
         | Ok (Some plan) -> (A.Any y, own_estimate g plan)

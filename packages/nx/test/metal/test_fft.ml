@@ -621,6 +621,7 @@ module F = Nx_metal.Fft
 let declared =
   Nx_metal.Plan.gpu ~cores:Nx_metal.Plan.fewest_cores
     ~granted:(fun k _ -> Nx_metal.Kernels.threads k)
+    ()
 
 let int_array = array int
 

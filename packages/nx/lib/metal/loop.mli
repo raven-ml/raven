@@ -6,18 +6,22 @@
 (** Maps, reductions and scans of programs: plans of the loop kernels, which run
     a tape the program is lowered to (nx_metal.mli's Loops).
 
-    Each plan takes [gpu], the GPU it is for, on which
-    {!Plan.granted}[ gpu k cs], the threads Metal lets a group of [k]'s pipeline
-    specialised by the constants [cs] have (none for a kernel of the library),
-    is at least {!Kernels.threads}[ k]: a group runs on one core, so a core
-    holds as many threads of [k] at once, and a launch's estimated time counts
-    its groups' waves by it and by {!Plan.cores}[ gpu].
-
     A loop kernel that runs a tape is specialised, as an FFT's steps are
     ({!Plan.launch}): its key, {!Kernels.keys} values by index of kernels.h's
     Keys, each [1] or [0], names the classes of kinds its tape holds, which its
     pipeline compiles, and for a scan its chain; a direct reduction's names its
-    terms' compute type and width. *)
+    terms' compute type and width.
+
+    Each plan takes [gpu], the GPU it is for. It ranks its paths by their keys'
+    {!Plan.ranked}, which makes no pipeline, then reads the {!Plan.granted} of
+    the key of each launch it takes alone, and splits that launch's work within
+    {!Plan.allowed} by the grant: a group runs on one core, so a core holds as
+    many threads of a kernel at once, and a launch's estimated time counts its
+    groups' waves by it and by {!Plan.cores}[ gpu]. A grant below the rank keeps
+    the path. A grant below {!Kernels.threads} refuses the key: the plan ranks
+    again, taking the path ranked next once {!Plan.ranked} reports the key
+    refused: 1 element a thread for 4, and a reduction's tape for its direct
+    kernel. It declines where no path's key resolves. *)
 
 val map :
   gpu:Plan.gpu ->

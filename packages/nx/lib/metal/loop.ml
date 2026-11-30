@@ -159,6 +159,30 @@ let held dt r =
    terms' compute type and width. A key is the constants' values, 1 or 0, a set
    of indices as bits while it grows. *)
 
+(* A key the plan ranked as resolving whose grant refused it. *)
+exception Refused
+
+(* Whether the device refused [k]'s key [cs]: its grant is below the threads of
+   [k]'s groups. *)
+let refused gpu k cs = Plan.ranked gpu k cs < K.threads k
+
+(* The groups of [k]'s key [cs] a core holds at [shared] bytes as a plan ranks
+   paths, which makes no pipeline: none for a refused key. *)
+let ranked gpu k cs ~shared =
+  let r = Plan.ranked gpu k cs in
+  if r < K.threads k then 0 else Plan.resident_of k ~granted:r ~shared
+
+(* The groups of [k]'s key [cs] a core holds at [shared] bytes by its grant,
+   which makes the pipeline: of a key a plan launches alone. Raises [Declined]
+   where the device refused the key before, since the plan then ranked no other
+   path, and [Refused] where its grant refuses it, so that the plan ranks
+   again. *)
+let granted gpu k cs ~shared =
+  if refused gpu k cs then raise Declined;
+  let g = Plan.granted gpu k cs in
+  if g < K.threads k then raise Refused;
+  Plan.resident_of k ~granted:g ~shared
+
 let bit i = 1 lsl i
 
 let key_of set =
@@ -1055,6 +1079,14 @@ let traffics ~ext ~e (os : operand array) =
 let seconds ?(threads = threads) ~gpu ~groups ~resident cost =
   Plan.seconds ~gpu ~threads ~groups:(groups, 1, 1) ~resident cost
 
+(* The estimate of [groups] groups of [k]'s key [cs] of [shared] bytes and
+   [cost] as a plan ranks paths ({!ranked}): [infinity] for a refused key, so
+   that a path that resolves ranks first. *)
+let rank_seconds gpu k cs ~shared ~groups cost =
+  match ranked gpu k cs ~shared with
+  | 0 -> infinity
+  | resident -> seconds ~gpu ~groups ~resident cost
+
 exception Over_budget
 
 (* The most groups, at most [total], a launch whose cost [cost n] for [n] groups
@@ -1419,6 +1451,12 @@ let elements ~gpu ?(extra = 0) ?padded ~stores ~wide ~ext (t : tape) os =
   else if (planes * plane_bytes 1) + extra <= Plan.group_memory then 1
   else raise Too_wide
 
+(* [v] elements a thread, or 1 where the device refused the key [key v] of the
+   kernel [kernel v] of 4: a tape of 4 runs at 1 too, in planes of fewer
+   bytes. *)
+let resolved gpu v ~kernel ~key =
+  if v = K.loop_most && refused gpu (kernel v) (key v) then 1 else v
+
 (* A header: its words from NX_LOOP_MODE, [v] and [wide] set. *)
 let header ?(wide = false) v =
   let h = Array.make (K.loop_held - K.loop_mode) 0 in
@@ -1722,13 +1760,11 @@ let keys () =
    at least and at most [most], each of [cost n] for its [n] groups and [tickets
    first n] tickets, from the header [h] and the table [table], of the key [key]
    (none by default), each kernel's groups held as [gpu] grants. *)
-let launches ?(first = 0) ?(most = max_int) ?(key = [||]) ~gpu mode ~total
-    ~step ~shared ~fields ~tickets ~table ~h ~cost () =
+let launches ?(first = 0) ?(most = max_int) ?(key = [||]) ~gpu mode ~total ~step
+    ~shared ~fields ~tickets ~table ~h ~cost () =
   let kernel = kernel_of mode h in
   let threads = K.threads kernel in
-  let resident =
-    Plan.resident_of kernel ~granted:(Plan.granted gpu kernel key) ~shared
-  in
+  let resident = granted gpu kernel key ~shared in
   let most =
     Int.min most
       (most_groups ~threads ~gpu ~total:(total - first) ~step ~resident cost)
@@ -2512,6 +2548,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
   and wouts = Array.sub all nl (Array.length outs) in
   let n = Array.fold_left ( * ) 1 w.ext in
   let wide = wide n all in
+  let padded = any_padded wops 0 in
   let build ~eager =
     let t = tape () in
     lower t p
@@ -2519,9 +2556,9 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
       ~load:Fun.id ~axis:(kernel_axis w) ~eager
       ~out:(fun k v -> ins t.body K.loop_store ~d:0 ~a:v.plane ~b:k ~c:0);
     let v = elements ~gpu ~padded:true ~stores:true ~wide ~ext:w.ext t all in
-    (t, v)
+    let key v = key_of (tape_classes v t) in
+    (t, resolved gpu v ~kernel:(map_kernel ~wide ~padded) ~key)
   in
-  let padded = any_padded wops 0 in
   (* The estimate of a build [t] at [v] elements a thread, its group's planes
      [planes]. *)
   let estimate t ~v ~planes =
@@ -2531,10 +2568,9 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
       map_cost ~dispatch ~v ~planes:shared ~wide ~padded w wops wouts t
     in
     let kernel = map_kernel ~wide ~padded v in
-    let cs = key_of (tape_classes v t) in
-    seconds ~gpu ~groups
-      ~resident:
-        (Plan.resident_of kernel ~granted:(Plan.granted gpu kernel cs) ~shared)
+    rank_seconds gpu kernel
+      (key_of (tape_classes v t))
+      ~shared ~groups
       {
         Plan.bytes = groups * bytes;
         lone = 0;
@@ -2556,9 +2592,9 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
   let lean = (not wide) && lean_from ~padded:true all 0 in
   let gains t v =
     let kernel = map_kernel ~wide ~padded v in
-    let granted = Plan.granted gpu kernel (key_of (tape_classes v t)) in
-    Plan.resident_of kernel ~granted ~shared:(t.pl.top * plane_bytes v)
-    < Plan.resident_of kernel ~granted ~shared:0
+    let cs = key_of (tape_classes v t) in
+    ranked gpu kernel cs ~shared:(t.pl.top * plane_bytes v)
+    < ranked gpu kernel cs ~shared:0
     || (v = 1 && lean_loop ~padded:true ~wide t all)
   in
   (* A cast's kernel is named from the first build, before the choice, which
@@ -2676,9 +2712,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
     let untiled = map_cost ~dispatch ~v ~planes ~wide ~padded w wops wouts t in
     let estimate h shared groups (bytes, ops, chain) =
       let kernel = kernel_of mode h in
-      let granted = Plan.granted gpu kernel (key mode h t) in
-      let resident = Plan.resident_of kernel ~granted ~shared in
-      seconds ~gpu ~groups ~resident
+      rank_seconds gpu kernel (key mode h t) ~shared ~groups
         {
           Plan.bytes = groups * bytes;
           lone = 0;
@@ -2909,7 +2943,7 @@ let part ~gpu s (p : P.t) ~shape ops =
   let fits c =
     let p1, xs = first c in
     let ts, _ = temporaries (Temp (-1)) (List.map temp xs) in
-    match map_launches ~gpu p1 ~shape ops ts with
+    match map_launches ~gpu:(Plan.probing gpu) p1 ~shape ops ts with
     | _ -> true
     | exception Too_wide -> false
   in
@@ -2987,9 +3021,11 @@ let part ~gpu s (p : P.t) ~shape ops =
    parts, then closed by [close] (as {!plan}), their temporaries numbered after
    [fixed]'s; [Error Declined] where a kind computes at a dtype whose values
    only move or a launch's least work exceeds the budget. Each part leaves fewer
-   live computed nodes, or as many and one fewer padded load, so the parts
+   live computed nodes, or as many and one fewer padded load, so the parts end.
+   A key whose grant refuses it plans the call again, ranked without it: each
+   such key is one fewer the device's gpu ranks as resolving, so the plans
    end. *)
-let parted ~gpu ?(fixed = stand_ins ()) ~close (p : P.t) ~shape ops final =
+let rec parted ~gpu ?(fixed = stand_ins ()) ~close (p : P.t) ~shape ops final =
   let cut () =
     let s = { sizes = fixed.sizes; count = fixed.count } in
     let rec go p ops parts =
@@ -3004,18 +3040,24 @@ let parted ~gpu ?(fixed = stand_ins ()) ~close (p : P.t) ~shape ops final =
   in
   match cut () with
   | r -> Ok r
+  | exception Refused -> parted ~gpu ~fixed ~close p ~shape ops final
   | exception (Declined | Over_budget | Moves.Over_budget) -> Error A.Declined
 
-(* A call of no element answers as [f ()], the call of one, would
+(* A call of no element answers as [f gpu], the call of one, would
    ({!Operands.ones}): [Ok None] where its kinds compute, [Error Declined] where
-   they do not. Its launches are not the call's, so no trace sees them. *)
-let empty f = match Plan.unseen f with Ok _ -> Ok None | Error _ as e -> e
+   they do not. Its launches are not the call's, so no trace sees them, and it
+   asks no grant ({!Plan.probing}). *)
+let empty ~gpu f =
+  match Plan.unseen (fun () -> f (Plan.probing gpu)) with
+  | Ok _ -> Ok None
+  | Error _ as e -> e
+
 let shape_of (o : Operands.operand) = Iarray.to_array (L.shape o.layout)
 
 let rec map ~gpu (p : P.t) (xs : Operands.t) =
   let shape = shape_of xs.dsts.(0) in
   if Array.exists (( = ) 0) shape then
-    empty (fun () -> map ~gpu p (Operands.ones xs))
+    empty ~gpu (fun gpu -> map ~gpu p (Operands.ones xs))
   else
     let outs = Array.map plain xs.dsts in
     parted ~gpu ~close:plan p ~shape (Array.map of_load xs.loads)
@@ -3148,9 +3190,7 @@ let stepped ?(word = K.loop_segment) ?(key = [||]) ~gpu mode ~total ~steps
     ~first ~shared ~fields ~table ~h ~cost () =
   let kernel = kernel_of mode h in
   let threads = K.threads kernel in
-  let resident =
-    Plan.resident_of kernel ~granted:(Plan.granted gpu kernel key) ~shared
-  in
+  let resident = granted gpu kernel key ~shared in
   let time n r = seconds ~threads ~gpu ~groups:n ~resident (cost r n) in
   let fits n r = time n r <= Plan.allowed () in
   let whole () =
@@ -3407,7 +3447,9 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
     if fold.centered && not once then
       ins t.body K.loop_load ~d:f.center ~a:(nl - 1) ~b:0 ~c:0;
     let v = elements ~gpu ~stores:lean ~wide ~ext:w.ext t ops in
-    (t, f, v, term)
+    let kernel v = kernel_of Reduce (header ~wide v) in
+    let key v = key_of (tape_classes v t) in
+    (t, f, resolved gpu v ~kernel ~key, term)
   in
   let t, f, v, term = fitted build ~needed:(fun _ -> false) in
   (* A Sum, Max, Min or Arg of one load at 4 elements a thread takes
@@ -3420,15 +3462,29 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
     then term
     else None
   in
-  if once && form = None then raise Not_once;
   let how_of f = Form.how_of (f lsr K.direct_operands) in
-  let mode =
-    match form with
-    | None -> Reduce
-    | Some f ->
-        row_kernel ~rk:fold.rk ~ct:(compute carrier) ~how:(how_of f)
-          ~axes:(Array.length w.ext - w.kept)
+  let mode_of f =
+    row_kernel ~rk:fold.rk ~ct:(compute carrier) ~how:(how_of f)
+      ~axes:(Array.length w.ext - w.kept)
   in
+  let bits_of f = bits ops.((f lsr K.direct_operands) land 3).dtype in
+  let word =
+    reduction_word ~rk:fold.rk ~ct:(compute carrier) ~carrier ~fin:fold.fin
+  in
+  (* A direct form whose kernel's key the device refused runs as the tape, which
+     folds its terms in the same order. *)
+  let form =
+    match form with
+    | Some f ->
+        let h = header ~wide v in
+        seti h K.loop_reduction word;
+        let m = mode_of f in
+        if refused gpu (kernel_of m h) (key ~bits:(bits_of f) m h t) then None
+        else form
+    | None -> None
+  in
+  if once && form = None then raise Not_once;
+  let mode = match form with None -> Reduce | Some f -> mode_of f in
   (* A unit is [g] blocks of an output, a power of two up to its blocks; an
      output of more than 16 blocks takes [m] groups. An output of at most half a
      slot's lanes of terms spans the least power of two lanes at or past them,
@@ -3446,8 +3502,7 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
   if once then h.(0) <- h.(0) lor K.loop_once;
   seti h K.loop_term f.term;
   seti h K.loop_center f.center;
-  seti h K.loop_reduction
-    (reduction_word ~rk:fold.rk ~ct:(compute carrier) ~carrier ~fin:fold.fin);
+  seti h K.loop_reduction word;
   seti h K.loop_terms terms;
   seti h K.loop_segment seg;
   seti h K.loop_segments segs;
@@ -3559,13 +3614,15 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
   let total = ceil_div (outputs * m) per in
   let key =
     match form with
-    | Some f ->
-        key ~bits:(bits ops.((f lsr K.direct_operands) land 3).dtype) mode h t
+    | Some f -> key ~bits:(bits_of f) mode h t
     | None -> key mode h t
   in
   let kernel = kernel_of mode h in
+  (* A pass [once] may yet raise [Not_once] and launch another key: it ranks its
+     own, and its launches ask the grant. *)
   let resident =
-    Plan.resident_of kernel ~granted:(Plan.granted gpu kernel key) ~shared
+    if once then ranked gpu kernel key ~shared
+    else granted gpu kernel key ~shared
   in
   let one_fits =
     seconds ~gpu ~groups:1 ~resident (group_cost ~rn:runs ~merges:false 1)
@@ -3857,7 +3914,7 @@ let of_one_term shape axes =
 let rec reduce ~gpu (p : P.t) ~shape ~axes
     (rs : (Nx_kernel.reduction * int) iarray) (xs : Operands.t) =
   if Iarray.exists (( = ) 0) shape then
-    empty (fun () ->
+    empty ~gpu (fun gpu ->
         reduce ~gpu p
           ~shape:(Iarray.map (fun _ -> 1) shape)
           ~axes rs (Operands.ones xs))
@@ -3956,6 +4013,9 @@ let scan_kernel ~gpu (p : P.t) w ops outs ~k ~carrier ~mode ~rk ~units ~terms
   let network = mode = Network in
   let len = if network then terms else Int.min terms K.loop_chunk in
   let wide = wide (units * len) (Array.append ops outs) in
+  let word =
+    reduction_word ~rk ~ct:(compute carrier) ~carrier ~fin:K.loop_put
+  in
   let build ~eager =
     let t = tape () in
     let f = fixed t ~carrier ~center:false ~result:true in
@@ -3978,10 +4038,17 @@ let scan_kernel ~gpu (p : P.t) w ops outs ~k ~carrier ~mode ~rk ~units ~terms
     | Arg _ -> store 1 ~plane:(f.result + 4) ~from:int64
     | Moments -> store 1 ~plane:(f.result + 4) ~from:float32
     | Monoid _ | Logsumexp -> ());
-    ( t,
-      f,
+    let v =
       elements ~gpu ~extra:scratch ~stores:true ~wide ~ext:w.ext t
-        (Array.append ops outs) )
+        (Array.append ops outs)
+    in
+    let kernel v = kernel_of mode (header ~wide v) in
+    let key v =
+      let h = header ~wide v in
+      seti h K.loop_reduction word;
+      key mode h t
+    in
+    (t, f, resolved gpu v ~kernel ~key)
   in
   let t, f, v = fitted build ~needed:(fun _ -> false) in
   let nl = Array.length ops in
@@ -3990,8 +4057,7 @@ let scan_kernel ~gpu (p : P.t) w ops outs ~k ~carrier ~mode ~rk ~units ~terms
   let h = header ~wide v in
   seti h K.loop_term f.term;
   seti h K.loop_result f.result;
-  seti h K.loop_reduction
-    (reduction_word ~rk ~ct:(compute carrier) ~carrier ~fin:K.loop_put);
+  seti h K.loop_reduction word;
   seti h K.loop_terms terms;
   seti h K.loop_segments chunks;
   seti h K.loop_outputs units;
@@ -4060,8 +4126,7 @@ let scan_launches ~gpu (p : P.t) w ops outs ~k ~carrier ~rk ~units ~terms
   in
   let resident =
     let kernel = kernel_of Scan sk.h in
-    Plan.resident_of kernel ~granted:(Plan.granted gpu kernel sk.key)
-      ~shared:sk.shared
+    granted gpu kernel sk.key ~shared:sk.shared
   in
   let fits s =
     seconds ~gpu ~groups:1 ~resident (cost_of s 1 1) <= Plan.allowed ()
@@ -4376,8 +4441,7 @@ let network_launches ~gpu (p : P.t) w ops outs ~k ~carrier ~slices ~terms ~side
   in
   let resident =
     let kernel = kernel_of Network sk.h in
-    Plan.resident_of kernel ~granted:(Plan.granted gpu kernel sk.key)
-      ~shared:sk.shared
+    granted gpu kernel sk.key ~shared:sk.shared
   in
   let fits g =
     seconds ~gpu ~groups:1 ~resident (cost ~ops:down_ops ~chain:down_chain g 1)
@@ -4515,7 +4579,7 @@ let scan_pass ?carry ~gpu (p : P.t) ~shape ~axis ((r : Nx_kernel.reduction), k)
 let rec scan ~gpu (p : P.t) ~axis rk (xs : Operands.t) =
   let shape = shape_of xs.dsts.(0) in
   if Array.exists (( = ) 0) shape then
-    empty (fun () -> scan ~gpu p ~axis rk (Operands.ones xs))
+    empty ~gpu (fun gpu -> scan ~gpu p ~axis rk (Operands.ones xs))
   else
     let carry =
       Option.map

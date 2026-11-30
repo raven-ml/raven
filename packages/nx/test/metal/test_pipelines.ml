@@ -5,10 +5,10 @@
 
 (* nx.metal's pipelines and kept plans, skipping without a Metal GPU: it
    computes on the GPUs its .mli names; a call's first launch on a device waits
-   for the pipelines of its own launches, and of a kernel it weighs against
-   them, and for no other's; a device keeps the plans of maps of distinct
-   shapes. Each test opens GPU 0 afresh, since a device keeps a pipeline and a
-   plan once made, and the process opens it for nothing else. *)
+   for the pipelines of its own launches, and of a library kernel it weighs
+   against them, and for no other's; a device keeps the plans of maps of
+   distinct shapes. Each test opens GPU 0 afresh, since a device keeps a
+   pipeline and a plan once made, and the process opens it for nothing else. *)
 
 open Windtrap
 module A = Nx_array
@@ -101,14 +101,13 @@ let test_cast () =
   expect (String.concat " " launched) @@ __POS_OF__ {|loop_cast_f32_16|};
   equal (list string) launched waited
 
-(* A transposed cast weighs its cast's kernel against a map's tiles, and the
-   map's tiles against its flat kernel. *)
+(* A transposed cast weighs its cast's kernel, of the library, against a map's
+   tiles, and the map's tiles against its flat kernel, an interpreter, whose
+   pipeline a plan ranks without making. *)
 let test_cast_transposed () =
   let launched, waited = cast ~transposed:true () in
   expect (String.concat " " launched) @@ __POS_OF__ {|loop_map_tiled|};
-  equal (list string)
-    (names [ K.Loop_cast_f32_16; Loop_map_v4; Loop_map_tiled ])
-    waited
+  equal (list string) (names [ K.Loop_cast_f32_16; Loop_map_tiled ]) waited
 
 (* An add of 1024 float32 elements runs its direct kernel flat. *)
 let test_direct_flat () =

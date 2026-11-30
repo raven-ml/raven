@@ -46,10 +46,11 @@ let computing_family arch =
    first kernel; in [plans] the maps' plans, by their program and facts
    ({!call}), in [buckets] caches by the facts' hash; in [constants] the
    constants' buffers by key; in [keys] the functions of the specialised
-   kernels' keys made, each of an image of its own; and in [key_subs] the
-   submissions of the calls that launch a key, with the keys they hold; in
-   [made] the count of submissions made for calls. Every call that uses the
-   workspace or the tickets names them as written, so rig orders those calls. *)
+   kernels' keys made, each of an image of its own; in [refused] the keys whose
+   grant refused them ({!gpu_of}); and in [key_subs] the submissions of the
+   calls that launch a key, with the keys they hold; in [made] the count of
+   submissions made for calls. Every call that uses the workspace or the tickets
+   names them as written, so rig orders those calls. *)
 type device = {
   rig : Rig.t;
   image : Rig.Image.t;
@@ -61,6 +62,7 @@ type device = {
   plans : (call, entry) Cache.t array;
   constants : (string, Rig.Buffer.t) Cache.t;
   keys : (Kernels.t * int array, Rig.Image.func) Cache.t;
+  refused : (Kernels.t * int array) list Atomic.t;
   key_subs : (int array, Sub.t * int) Cache.t;
   made : int Atomic.t;
 }
@@ -131,8 +133,10 @@ let func dv k = func_of dv.image dv.funcs k
    values (rig_metal.mli, Specialised metallibs), the bytes "RMSC", their count
    and each value, 32-bit little-endian words. A device keeps the functions of
    the [kept_keys] keys made last; one it dropped is made again, from Metal's
-   cache where it holds it. A call starts its new keys together, so that Metal
-   makes their pipelines concurrently, then waits for each. *)
+   cache where it holds it. A plan makes the pipeline of each key it launches,
+   one after another ({!holds}); a call of the FFT's steps starts its new keys
+   together, so that Metal makes their pipelines concurrently, then waits for
+   each. *)
 let kept_keys = 256
 
 (* The keys a device keeps, [kept_keys] but in tests. *)
@@ -170,20 +174,22 @@ let start rig (k, cs) =
       Rig.Image.prepare image (Kernels.name k);
       image
 
-(* The function of key [(k, cs)] from its started [image], whose groups take
+(* The function of key [(k, cs)] from its started [image]. *)
+let made (k, cs) image =
+  match Rig.Image.resolve image (Kernels.name k) with
+  | Some f -> f
+  | None -> failwith ("nx.metal: no metallib of keys holds " ^ Plan.label k cs)
+
+(* The function of key [key] from its started [image], whose groups take
    [threads] threads, kept. *)
 let finish keys ((k, cs) as key) image ~threads =
-  let what = Plan.label k cs in
-  match Rig.Image.resolve image (Kernels.name k) with
-  | None -> failwith ("nx.metal: no metallib of keys holds " ^ what)
-  | Some f -> (
-      match Rig.Image.threads f with
-      | Some t when t < threads ->
-          failwith
-            (Printf.sprintf
-               "nx.metal: %s's groups hold at most %d threads, not %d" what t
-               threads)
-      | Some _ | None -> Cache.keep ~count:(Atomic.get keys_bound) keys key f)
+  let f = made key image in
+  match Rig.Image.threads f with
+  | Some t when t < threads ->
+      failwith
+        (Printf.sprintf "nx.metal: %s's groups hold at most %d threads, not %d"
+           (Plan.label k cs) t threads)
+  | Some _ | None -> Cache.keep ~count:(Atomic.get keys_bound) keys key f
 
 (* The function of each key of [keys], each with its groups' threads, in a list
    of the call's own: those [dv] keeps, found, then the others, all started
@@ -207,21 +213,45 @@ let call_keys dv (keys : ((Kernels.t * int array) * int) list) =
       (key, finish dv.keys key image ~threads) :: found)
     kept started
 
-(* The threads Metal lets a group of [k]'s pipeline specialised by [cs] have,
-   which its registers bound, [cs] empty for a kernel of the library, on the
-   device of [rig] whose library is [image] and [funcs] and whose keys are
-   [keys]: a planner that weighs a key makes its pipeline, which the call
-   launches. *)
-let granted rig image funcs keys k cs =
-  let f =
-    if Array.length cs = 0 then func_of image funcs k
+(* Records [key] in [refused]. *)
+let rec refuse refused key =
+  let ks = Atomic.get refused in
+  if not (List.mem key ks || Atomic.compare_and_set refused ks (key :: ks)) then
+    refuse refused key
+
+(* The GPU nx.metal plans for on the device of [rig] whose library is [image]
+   and [funcs], whose keys are [keys] and whose refused keys are [refused]
+   ({!Plan.gpu}). A kernel of the library ranks and is granted the threads Metal
+   lets its pipeline have, which resolves it. A key ranks at the threads an
+   interpreter declares, its most, without its pipeline, so that a plan makes
+   only the pipelines of the keys it launches. Its grant makes the pipeline,
+   kept, and records the key refused where Metal grants its groups fewer threads
+   than they take, so that no later plan ranks it and its cold build is paid
+   once a process. *)
+let gpu_of rig image funcs keys refused =
+  let threads k f =
+    Option.value (Rig.Image.threads f) ~default:(Kernels.threads k)
+  in
+  let ranked k cs =
+    if Array.length cs = 0 then threads k (func_of image funcs k)
+    else if List.mem (k, cs) (Atomic.get refused) then 0
+    else Plan.most_threads
+  in
+  let granted k cs =
+    if Array.length cs = 0 then threads k (func_of image funcs k)
     else
       let key = (k, cs) in
       match Cache.find keys key with
-      | Some f -> f
-      | None -> finish keys key (start rig key) ~threads:(Kernels.threads k)
+      | Some f -> threads k f
+      | None ->
+          (* Kept once: [Cache.keep] adds an entry for each call. *)
+          let f = made key (start rig key) in
+          let t = threads k f in
+          if t < Kernels.threads k then refuse refused key
+          else ignore (Cache.keep ~count:(Atomic.get keys_bound) keys key f);
+          t
   in
-  match Rig.Image.threads f with Some t -> t | None -> Kernels.threads k
+  Plan.gpu ~cores:Plan.fewest_cores ~ranked ~granted ()
 
 (* A device of a family nx.metal computes on, which loads the metallib. *)
 let load d =
@@ -232,21 +262,20 @@ let load d =
     | Ok image ->
         let n = Array.length Kernels.all in
         let funcs = Array.init n (fun _ -> Atomic.make None) in
-        let keys = Cache.make () in
-        let granted = granted d image funcs keys in
-        let gpu = Plan.gpu ~cores:Plan.fewest_cores ~granted in
+        let keys = Cache.make () and refused = Atomic.make [] in
         Some
           {
             rig = d;
             image;
             funcs;
-            gpu;
+            gpu = gpu_of d image funcs keys refused;
             workspace = Atomic.make (Rig.Buffer.create d 0);
             tickets = Atomic.make (Rig.Buffer.create d 0);
             subs = Array.init n (fun _ -> Cache.make ());
             plans = Array.init buckets (fun _ -> Cache.make ());
             constants = Cache.make ();
             keys;
+            refused;
             key_subs = Cache.make ();
             made = Atomic.make 0;
           }
@@ -1901,6 +1930,7 @@ let forget_keys d =
       invalid_arg "Nx_metal.forget_keys: no Metal device nx.metal computes on"
   | Some dv ->
       Cache.clear dv.keys;
+      Atomic.set dv.refused [];
       Cache.clear dv.key_subs
 
 let prepare d calls =
@@ -1933,6 +1963,11 @@ let gpu d =
   match device d with
   | None -> invalid_arg "Nx_metal.gpu: no Metal device nx.metal computes on"
   | Some dv -> dv.gpu
+
+let refuse d k cs =
+  match device d with
+  | None -> invalid_arg "Nx_metal.refuse: no Metal device nx.metal computes on"
+  | Some dv -> refuse dv.refused (k, cs)
 
 let kept_constants d =
   match device d with None -> 0 | Some dv -> Cache.count dv.constants

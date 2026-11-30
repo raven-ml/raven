@@ -145,6 +145,7 @@ let bandwidth = 0.85 *. 68.25e9
 let fewest_cores = 7
 let core_share = 0.85 *. 150.0e9 /. 18.
 let lanes = 128
+let most_threads = 1024
 let nominal_clock = 1.278e9
 let op_rate = 0.91 *. nominal_clock
 let lane_rate = 25.0e6
@@ -165,14 +166,20 @@ let commit_after = part_budget /. 256.
 let margin = 1.48 *. (1.296 /. 1.278)
 let dispatch = margin *. 1.37e-6
 
-type gpu = { cores : int; granted : Kernels.t -> int array -> int }
+type gpu = {
+  cores : int;
+  ranked : Kernels.t -> int array -> int;
+  granted : Kernels.t -> int array -> int;
+}
 
-let gpu ~cores ~granted =
+let gpu ~cores ?ranked ~granted () =
   if cores < 1 then invalid_arg "Plan.gpu: cores";
-  { cores; granted }
+  { cores; ranked = Option.value ranked ~default:granted; granted }
 
 let cores g = g.cores
+let ranked g = g.ranked
 let granted g = g.granted
+let probing g = { g with granted = g.ranked }
 
 (* {!estimate} and {!seconds} without their optional argument, inlined, so that
    a caller here that compares or sums the result boxes no float and no option.

@@ -60,9 +60,15 @@
     (complex64's binary kinds, its unary kinds, 64-bit integers' kinds and
     [float32]'s costly kinds) and, for a scan, how it folds its chain, so that a
     pipeline holds the code of its calls' kinds alone. A call that plans with an
-    interpreter makes the pipeline of each key it weighs while it plans, one
-    after another, since a key's registers bound the groups a core holds, and
-    starts no other key's.
+    interpreter ranks its paths as if Metal granted each key's groups 1024
+    threads, the most it grants, without making their pipelines, then makes the
+    pipeline of each key it launches, one after another, and splits its work by
+    the threads Metal grants that pipeline, which its registers bound. A key
+    granted fewer threads than its groups take is refused for the life of the
+    process: the call takes the path ranked next, of 1 element a thread for 4
+    and a reduction's tape for its direct kernel, and declines only where no
+    path's key is granted. No bit depends on that path: reductions and scans
+    fold their terms in the order {b Association} states on each.
 
     A kernel's work on [d] is one submission ({!Rig.Submission}) of
     {e launches}, each of one GPU function of nx.metal's metallibs, which run in
@@ -1305,8 +1311,9 @@ val bound_keys : int -> unit
     Raises [Invalid_argument] if [n] is not in \[1; 256\]. *)
 
 val forget_keys : Rig.t -> unit
-(** [forget_keys d] drops the functions of the keys that [d] keeps and the
-    submissions it keeps that launch one, so that a test starts from none.
+(** [forget_keys d] drops the functions of the keys that [d] keeps, the
+    submissions it keeps that launch one and the keys it refused ({!refuse}), so
+    that a test starts from none.
 
     Raises [Invalid_argument] if nx.metal does not compute on [d]. *)
 
@@ -1334,11 +1341,19 @@ val resolved : Rig.t -> Kernels.t -> bool
 
 val gpu : Rig.t -> Plan.gpu
 (** [gpu d] is the GPU nx.metal plans [d]'s calls for: {!Plan.fewest_cores}
-    cores, and the threads Metal lets a group of each kernel's pipeline on [d]
-    have, specialised by its constants ({!Plan.specialised}), which its
-    registers bound, and by which nx.metal counts the groups of a kernel a core
-    holds at once. Its {!Plan.granted} makes a key's pipeline that [d] does not
-    keep.
+    cores, and the threads by which its plans rank a kernel's pipeline,
+    specialised by its constants ({!Plan.specialised}), and count the groups of
+    it a core holds at once. A key ranks at {!Plan.most_threads}, or [0] once
+    refused on [d], without its pipeline. Its {!Plan.granted} makes a key's
+    pipeline that [d] does not keep, and refuses the key on [d] ({!refuse})
+    where Metal grants its groups fewer threads than {!Kernels.threads}.
+
+    Raises [Invalid_argument] if nx.metal does not compute on [d]. *)
+
+val refuse : Rig.t -> Kernels.t -> int array -> unit
+(** [refuse d k cs] records [k]'s key [cs] refused on [d], as a grant below
+    {!Kernels.threads}[ k] does, so that tests reach the path a plan ranks next
+    without a compiler that refuses a key. It lasts until {!forget_keys}.
 
     Raises [Invalid_argument] if nx.metal does not compute on [d]. *)
 
