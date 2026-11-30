@@ -21542,7 +21542,7 @@ let law_short_grant case =
                 equal
                   ~msg:(Plan.label l.kernel l.constants)
                   int
-                  (Plan.resident_of ~granted:(Kn.threads l.kernel) l.kernel
+                  (Plan.resident_of l.kernel ~granted:(Kn.threads l.kernel)
                      ~shared:l.shared)
                   l.resident)
             (Plan.unroll p.runs))
@@ -21618,10 +21618,10 @@ let finite16 st s =
 (* nx_metal.mli: a call makes the pipelines of the keys it launches alone; a key
    the device refused is launched by no later call, which takes the path ranked
    next and gives the same bits: a map of (x + y) x, which no direct kernel
-   takes, at 4 elements a thread, then at 1;
-   a direct sum of int32, and of float16 into float32, and a centered
-   Logsumexp of float16 into float32, then by their tapes. A float32 sum's
-   terms, finite, show any change of their association in its bits. *)
+   takes, at 4 elements a thread, then at 1; a direct sum of int32, and of
+   float16 into float32, and a centered Logsumexp of float16 into float32, then
+   by their tapes. A float32 sum's terms, finite, show any change of their
+   association in its bits. *)
 let test_refused_keys () =
   let b = backend () in
   let d = b.device in
