@@ -21616,7 +21616,8 @@ let test_class_rule () =
   let ez = fresh D.Complex64 [| 16; 333 |] in
   let id = P.v ~ins:[| c64 |] [| P.In 0 |] ~outs:[| 0 |] in
   let pexp = P.v ~ins:[| c64 |] [| P.In 0; exp |] ~outs:[| 1 |] in
-  done_ "exp of the rows" (Nx_metal.map pexp ~dsts:[| A.Any ez |] [| Plain z |]);
+  let rows = Nx_metal.map pexp ~dsts:[| A.Any ez |] [| Plain z |] in
+  done_ "exp of the rows" rows;
   let sum p x =
     let r = fresh D.Complex64 [| 16 |] in
     done_ "a sum"
