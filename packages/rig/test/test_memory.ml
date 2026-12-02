@@ -1513,9 +1513,10 @@ let mibs_over bound =
 (* A large dropped host buffer the minor heap still holds returns at a minor
    collection and brings an eighth of a major cycle's work: beside 64 MiB live,
    256 dropped buffers of a MiB bring cycles at about an eighth of their bytes
-   over the bound, and the promotion of the buffer that crosses each bound; a
-   buffer in the major heap from birth would bring eight times that. The bytes
-   held of them stay within the bound. *)
+   over the bound, give or take [margin], and one more under way at the start.
+   The minor collection that the buffer crossing each bound brings runs before
+   its birth, so none is promoted; a buffer in the major heap from birth would
+   bring eight times that. The bytes held of them stay within the bound. *)
 let test_paced_host_young () =
   let heap = Array.make (8 * mib) 0. in
   Gc.full_major ();
@@ -1532,7 +1533,7 @@ let test_paced_host_young () =
   let cycles = (Gc.quick_stat ()).major_collections - before in
   ignore (Sys.opaque_identity heap);
   at_most ~msg:"major cycles over 256 MiB dropped young" float_exact
-    ~than:((margin *. (made /. bound *. ((1. /. 8.) +. (mib' /. bound)))) +. 2.)
+    ~than:((margin *. made /. bound /. 8.) +. 1.)
     (Float.of_int cycles);
   at_most ~msg:"bytes of dropped buffers held at once" float_exact
     ~than:((margin *. bound) +. (2. *. mib'))
@@ -1607,23 +1608,28 @@ let test_paced_host_returns () =
     ~than:(before + (n / 2))
     (Rig.allocated Rig.host)
 
-(* The garbage law of memory the host shares, from two of rig.mli's statements,
-   on one domain, where the ceiling never completes a cycle: dropped bytes that
-   reach the bound bring one cycle's work, and a dropped buffer returns with the
-   sweep after the marking that finds it. A share is the bound ([pace_bound])
-   over the bytes held live, or one buffer where that is more, since a buffer
-   brings at most one cycle. Dropped buffers then hold at most three shares (the
-   one charged toward the next cycle, the one dropped while a cycle marks, which
-   survives it, and the one found and waiting for the next sweep) and two
-   buffers more: one collected after the last drain, and the one in the cache or
-   being made. Counted as live, dropped bytes would raise the bound by
-   [custom_major_ratio] / 150 of themselves, and garbage G would obey only G <=
-   3r (heap + live + G): up to 7.3 times the heap and live bytes at the default
-   ratio, and without bound from twice it; the cases at twice the ratio are the
-   ones that tell such a pace from this one. Each case holds live memory of
-   eight floors, so that the bound is the share of the program's memory, and
-   drops buffers of a share of the bound over 24 bounds of churn, beside a heap
-   of 0 or 2M words, at the ratio or twice it. *)
+(* The garbage law of memory the host shares, from three of rig.mli's
+   statements, on one domain, where the ceiling never completes a cycle: dropped
+   bytes that reach the major heap bring one cycle's work once they reach the
+   bound ([pace_bound] over the bytes held live), a buffer counting at most the
+   bound, a dropped buffer there returns with the sweep after the marking that
+   finds it, and the bytes of buffers the minor heap holds bring a minor
+   collection, which returns the dropped ones, before they would pass the bound.
+   A buffer reaches the major heap only once a minor collection its birth did
+   not bring finds it live. Dropped buffers then hold at most three bounds in
+   the major heap, or three buffers where a buffer is more (the one charged
+   toward the next cycle, the one dropped while a cycle marks, which survives
+   it, and the one found and waiting for the next sweep), one bound in the minor
+   heap, or one buffer where that is more, and one buffer that a minor
+   collection returned and no allocation has taken again. For buffers of f bytes
+   and a bound B that is 3 max(B,f) + max(B,f) + f. Counted as live, dropped
+   bytes would raise the bound by [custom_major_ratio] / 150 of themselves, and
+   garbage G would obey only G <= 3r (heap + live + G): up to 7.3 times the heap
+   and live bytes at the default ratio, and without bound from twice it; the
+   cases at twice the ratio are the ones that tell such a pace from this one.
+   Each case holds live memory of eight floors, so that the bound is the share
+   of the program's memory, and drops buffers of a share of the bound over 24
+   bounds of churn, beside a heap of 0 or 2M words, at the ratio or twice it. *)
 let garbage_device = lazy (Result.get_ok (Rig.software "memory:garbage"))
 let garbage_shares = [| 0.125; 0.5; 1.; 2. |]
 
@@ -1644,11 +1650,11 @@ let garbage_churn d ~live share =
   let n = kib * Int.max 1 (int_of_float (share *. pace_bound live) / kib) in
   for i = 1 to int_of_float (24. /. share) do
     ignore (Sys.opaque_identity (dropped d n));
-    let cycle = Float.max (pace_bound live) (Float.of_int n) in
+    let slot = Float.max (pace_bound live) (Float.of_int n) in
     at_most
       ~msg:(Printf.sprintf "bytes dropped after %d buffers of %d" i n)
       float_exact
-      ~than:((3. *. cycle) +. Float.of_int (2 * n))
+      ~than:((3. *. slot) +. slot +. Float.of_int n)
       (Float.of_int (Rig.allocated d - live))
   done;
   ignore (Sys.opaque_identity held)
@@ -1675,17 +1681,18 @@ let garbage_law (share, words, raised) =
     (Rig.ceiling_cycles ());
   ignore (Sys.opaque_identity heap)
 
-(* A software device's buffer below the bound that dies young costs an eighth of
-   its share of a major cycle, at any heap, as a host buffer does: it starts in
-   the minor heap, returns at a minor collection, and counts an eighth of its
-   bytes at birth. Over 24 bounds of churn, cycles stay within an eighth of the
-   bounds and the promotion of the buffer live at each minor collection the
-   churn brings. A buffer in the major heap from birth would bring one cycle per
-   bound, three times the law's count at an eighth of the bound or less; the
-   cases there tell the two paces apart. The heaps are none and 16M words, whose
-   share of the program's memory is past the floor on any host whose last-level
-   cache is under about 70 MiB. *)
-let young_shares = [| 1. /. 32.; 0.125; 0.5 |]
+(* A software device's buffer that dies young costs an eighth of its share of a
+   major cycle, at any heap and any size, as a host buffer does: it starts in
+   the minor heap, counts an eighth of its bytes at birth, and returns at a
+   minor collection, which runs before the birth of a buffer whose bytes would
+   pass the bound, so that none is promoted. Over 24 bounds of churn, cycles
+   stay within an eighth of the bounds, give or take [margin], and one more
+   under way at the start. A buffer at the bound in the major heap from birth,
+   or promoted by the minor collection its birth brings, would bring a cycle's
+   work each, 24 against the law's 5.5; the cases there tell the paces apart.
+   The heaps are none and 16M words, whose share of the program's memory is past
+   the floor on any host whose last-level cache is under about 70 MiB. *)
+let young_shares = [| 1. /. 32.; 0.125; 0.5; 1.; 2. |]
 
 let young_cases =
   Gen.with_pp
@@ -1700,6 +1707,7 @@ let young_cases =
 let young_law (share, words) =
   let share = young_shares.(share) in
   cover ~share:0.2 "at an eighth of the bound or less" (share <= 0.125);
+  cover ~share:0.2 "at the bound or past it" (share >= 1.);
   cover ~share:0.2 "beside a heap" (words > 0);
   let d = Lazy.force garbage_device in
   let heap = Array.make words 0. in
@@ -1716,9 +1724,185 @@ let young_law (share, words) =
   ignore (Sys.opaque_identity heap);
   let made = Float.of_int (calls * n) in
   at_most ~msg:"major cycles over 24 bounds dropped young" float_exact
-    ~than:
-      ((margin *. (made /. bound *. ((1. /. 8.) +. (Float.of_int n /. bound))))
-      +. 2.)
+    ~than:((margin *. made /. bound /. 8.) +. 1.)
+    (Float.of_int cycles)
+
+(* The two laws above on one domain and on 16, each domain dropping buffers on a
+   software device of its own, below the bound and past it. A minor collection
+   stops every domain and empties every domain's young shares, so on 16 domains
+   a domain's dropped buffers return no later than on one: N buffers of f bytes
+   dropped young on each of d domains bring at most [margin] d N f / 8B major
+   cycles and one more under way at the start. One domain's dropped buffers hold
+   at most 3 max(B,f) + max(B,f) + f. On several domains OCaml 5.5 may complete
+   far fewer cycles than the pace asks for, so the ceiling bounds the garbage,
+   as rig.mli states: at a multiple k of 2, a device that d = 1 domain allocates
+   on holds at most 3 (k max(B,f) + d f). At a ratio of 1 the bound is the
+   device's room over 150, at most 1 MiB under a budget of 150 MiB, below the
+   floor of the program's memory, 4 MiB at least, so that buffers past it stay
+   small on any host. B is the room at the device's peak over 150 for the
+   cycles, and 1 MiB for the bytes held. Each run starts from a collection, and
+   each domain makes 24 bounds of buffers in it, 8 under the ceiling at 2, so
+   that 16 domains hold at most 384 MiB and the ceiling at 50 never completes a
+   cycle. *)
+let spread_budget = 150 * mib
+
+let spread_devices =
+  lazy
+    (Array.init 16 (fun i ->
+         let d =
+           Result.get_ok (Rig.software (Printf.sprintf "memory:spread-%d" i))
+         in
+         Rig.set_budget d spread_budget;
+         d))
+
+let spread_shares = [| 0.125; 2. |]
+
+let spread_cases =
+  Gen.with_pp
+    (fun ppf (share, domains, words) ->
+      Format.fprintf ppf "buffers of %g bounds on %d domains beside %d words"
+        spread_shares.(share) domains words)
+    Gen.(
+      triple
+        (int_range 0 (Array.length spread_shares - 1))
+        (of_list [ 1; 16 ])
+        (of_list [ 0; 16 * kib * kib ]))
+
+(* Runs [work d] for each of [ds] at once, the first on this domain and each
+   other on a domain of its own: their results, and the major cycles and minor
+   collections from the moment all began to the moment all ended. The other
+   domains wait at both moments, blocked, so that their start and end, whose
+   termination empties every minor heap, run no collection inside the count, and
+   a domain that waits takes no core from one that works. *)
+let on_domains ds work =
+  let others = Array.length ds - 1 in
+  let m = Mutex.create () and c = Condition.create () in
+  let began = ref 0 and ended = ref 0 in
+  let go = ref false and counted = ref false in
+  let signal f =
+    Mutex.protect m (fun () ->
+        f ();
+        Condition.broadcast c)
+  in
+  let wait p =
+    Mutex.protect m (fun () ->
+        while not (p ()) do
+          Condition.wait c m
+        done)
+  in
+  let run d () =
+    signal (fun () -> incr began);
+    wait (fun () -> !go);
+    Fun.protect
+      ~finally:(fun () ->
+        signal (fun () -> incr ended);
+        wait (fun () -> !counted))
+      (fun () -> work d)
+  in
+  let spawned =
+    Array.map (fun d -> Domain.spawn (run d)) (Array.sub ds 1 others)
+  in
+  let first, s, s' =
+    Fun.protect
+      ~finally:(fun () ->
+        signal (fun () ->
+            go := true;
+            counted := true))
+      (fun () ->
+        wait (fun () -> !began = others);
+        let s = Gc.quick_stat () in
+        signal (fun () -> go := true);
+        let first = work ds.(0) in
+        wait (fun () -> !ended = others);
+        (first, s, Gc.quick_stat ()))
+  in
+  let results = Array.append [| first |] (Array.map Domain.join spawned) in
+  ( results,
+    s'.major_collections - s.major_collections,
+    s'.minor_collections - s.minor_collections )
+
+(* [calls] buffers of [n] bytes dropped on [d]: the most it held after a
+   drop. *)
+let spread_churn n calls d =
+  let peak = ref 0 in
+  for _ = 1 to calls do
+    ignore (Sys.opaque_identity (dropped d n));
+    peak := Int.max !peak (Rig.allocated d)
+  done;
+  !peak
+
+(* The bound a device of the spread law paces by at [peak] bytes held. *)
+let spread_low peak = Float.of_int ((spread_budget - peak) / 150)
+
+(* Drains and frees the cache of each of the 16 spread devices after a
+   collection, in 4 rounds, since a chain of finalisers frees its memory a round
+   late, so that a run starts with no dropped buffer and none made since the
+   last cycle. A collected buffer's record waits on its device's list until a
+   call on that device moves its memory: left on the devices a run does not use
+   by the 16 domains of an earlier run, a few dozen records kept their pools and
+   the heap at 25 to 30 times its live words, and one domain's 12 buffers past
+   the bound ran 2 to 6 cycles, against 1 drained. *)
+let spread_settle () =
+  for _ = 1 to 4 do
+    Gc.full_major ();
+    Array.iter
+      (fun d ->
+        ignore (Sys.opaque_identity (B.create d 0));
+        Rig.free_cache d)
+      (Lazy.force spread_devices)
+  done
+
+let spread_law (share, domains, words) =
+  let share = spread_shares.(share) in
+  cover ~share:0.2 "below the bound" (share < 1.);
+  cover ~share:0.2 "past the bound" (share >= 1.);
+  cover ~share:0.2 "on 16 domains" (domains = 16);
+  cover ~share:0.2 "beside a heap" (words > 0);
+  let ds = Array.sub (Lazy.force spread_devices) 0 domains in
+  let heap = Array.make words 0. in
+  let high = Float.of_int (spread_budget / 150) in
+  let n = kib * (int_of_float (share *. high) / kib) in
+  let f = Float.of_int n in
+  let calls = int_of_float (24. /. share) in
+  let slot = Float.max high f in
+  let was = (Gc.get ()).custom_major_ratio in
+  Gc.set { (Gc.get ()) with custom_major_ratio = 1 };
+  let (peaks, cycles, _), ceiled =
+    Fun.protect
+      ~finally:(fun () ->
+        Gc.set { (Gc.get ()) with custom_major_ratio = was };
+        Rig.set_ceiling 50;
+        Array.iter Rig.free_cache ds)
+      (fun () ->
+        spread_settle ();
+        let dropped = on_domains ds (spread_churn n calls) in
+        if domains = 1 then (dropped, [||])
+        else begin
+          spread_settle ();
+          Rig.set_ceiling 2;
+          let peaks, _, _ = on_domains ds (spread_churn n (calls / 3)) in
+          (dropped, peaks)
+        end)
+  in
+  ignore (Sys.opaque_identity heap);
+  if domains = 1 then
+    at_most ~msg:"bytes held on one domain's device" float_exact
+      ~than:((3. *. slot) +. slot +. f)
+      (Float.of_int peaks.(0));
+  Array.iteri
+    (fun i peak ->
+      at_most
+        ~msg:(Printf.sprintf "bytes held on domain %d's device at k = 2" i)
+        float_exact
+        ~than:(3. *. ((2. *. slot) +. f))
+        (Float.of_int peak))
+    ceiled;
+  let low = spread_low (Array.fold_left Int.max 0 peaks) in
+  let made = domains * calls in
+  at_most
+    ~msg:(Printf.sprintf "major cycles over %d buffers of %d bytes" made n)
+    float_exact
+    ~than:((margin *. Float.of_int made *. f /. (8. *. low)) +. 1.)
     (Float.of_int cycles)
 
 (* The ceiling, from rig.mli's statement: once the buffers a device made since a
@@ -2639,13 +2823,17 @@ let tests =
            its cache as beside none"
           test_paced_beside_cache;
         prop
-          "a software device's dropped buffers hold three shares of the pace \
-           and two buffers at most"
+          "a software device's dropped buffers hold at most three bounds, a \
+           bound or one larger buffer, and a buffer"
           ~count:16 garbage_cases garbage_law;
         prop
           "a software device's buffer that dies young brings an eighth of its \
-           cycle at any heap"
-          ~count:6 young_cases young_law;
+           cycle at any heap and size"
+          ~count:10 young_cases young_law;
+        prop
+          "buffers dropped young pace cycles on one domain as on 16, under the \
+           ceiling there"
+          ~count:8 spread_cases spread_law;
         prop
           "a device's dropped buffers stay under three ceilings on one or two \
            domains"

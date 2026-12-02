@@ -20,6 +20,7 @@
 #include <caml/fail.h>
 #include <caml/gc_ctrl.h>
 #include <caml/memory.h>
+#include <caml/minor_gc.h>
 #include <caml/misc.h>
 #include <caml/mlvalues.h>
 #include <caml/signals.h>
@@ -339,20 +340,33 @@ static mlsize_t pace(mlsize_t mem, mlsize_t room, intnat live) {
 #define YOUNG_SHARE 8
 
 /* The bytes [*mem] and bound [*max] that the custom block of a buffer of
-   [*mem] bytes states so that it starts in the minor heap, below the bound
-   and at any size ("Pacing the collector"). The runtime only ever keeps a
-   block of [custom_minor_max_size] bytes young and paces by the ratio of the
-   two numbers alone, so a larger buffer states that many bytes of a bound
-   in proportion. Its share of a cycle at birth is charged here, before the
-   block exists, so that a collection the charge requests cannot promote it.
-   A buffer at least as large as the bound is left to the major heap, as it
-   would be promoted live with a full cycle's work. */
+   [*mem] bytes states so that it starts in the minor heap at any size
+   ("Pacing the collector"). The runtime only ever keeps a block of
+   [custom_minor_max_size] bytes young and paces by the ratio of the two
+   numbers alone, so a larger buffer states that many bytes of a bound in
+   proportion, its share kept below one. When the domain's young shares would
+   pass one with it, summed as the runtime sums them, the minor collection
+   runs here, before the block exists, and the runtime never asks for one
+   after it. The eighth of a cycle at birth is charged here too, so that a
+   collection the charge requests cannot promote the block. The collection
+   runs no OCaml code, and a caller holds every value it uses after this as a
+   root, as across any allocation. */
 static void start_young(mlsize_t *mem, mlsize_t *max) {
   uintnat young =
       atomic_load_explicit(&caml_custom_minor_max_bsz, memory_order_relaxed);
-  if (*mem <= young || young == 0 || *mem >= *max) return;
+  if (*mem <= young || young == 0) return;
+  mlsize_t stated = (mlsize_t)((double)*max / (double)*mem * (double)young);
+  /* A buffer at or past the bound states a share below one, so that the
+     runtime, which asks for a collection once the shares pass one, never
+     asks after this birth. A bound of [young + 1] bytes is the least that
+     gives such a share: the buffer still fills the minor bound alone, and
+     the next large buffer's birth runs the collection first. */
+  if (stated <= young) stated = young + 1;
+  if (Caml_state->extra_heap_resources_minor + (double)young / (double)stated >
+      1.0)
+    caml_minor_collection();
   caml_adjust_gc_speed(*mem, YOUNG_SHARE * *max);
-  *max = (mlsize_t)((double)*max / (double)*mem * (double)young);
+  *max = stated;
   *mem = young;
 }
 
@@ -621,15 +635,27 @@ static LINED(_Atomic intnat) heap_collected;
    buffers that died young, made after the previous cycle ended, which it
    never held: only the buffers made before it ended count as collected.
 
-   A buffer below the bound starts in the minor heap whatever its size, a host
-   buffer and a device's buffer alike ([start_young]). The runtime keeps young a custom block of at most
-   [custom_minor_max_size] bytes and allocates a larger one in the major heap,
-   so a dropped large buffer would wait for a major cycle, whose work is
-   marking the heap: at the default ratio, 3.4 bytes of heap per byte of
-   buffer, however large the heap. Results die young, so a dropped one returns
-   at the next minor collection instead. One that survives counts in the major
-   pace at promotion. Results held across a minor collection, such as one
-   operation's several columns, still wait for a cycle.
+   A buffer starts in the minor heap whatever its size, a host buffer and a
+   device's buffer alike ([start_young]). The runtime keeps young a custom
+   block of at most [custom_minor_max_size] bytes and allocates a larger one
+   in the major heap, so a dropped large buffer would wait for a major cycle,
+   whose work is marking the heap: at the default ratio, 3.4 bytes of heap per
+   byte of buffer, however large the heap. Results die young, so a dropped one
+   returns at the next minor collection instead. One that survives counts in
+   the major pace at promotion, at most a whole cycle. Results held across a
+   minor collection, such as one operation's several columns, still wait for a
+   cycle.
+
+   The young buffers' shares of the bound bring a minor collection once they
+   would pass one, and it runs before the buffer that would pass them, as the
+   minor heap collects before a block that does not fit. The runtime asks for
+   its collection after that block is made, and the collection then finds the
+   new buffer live and promotes it with its whole share: every second result
+   near the bound, and every result past it, would reach the major heap. So a
+   buffer's share stays below one, and a buffer counts in the major pace only
+   once a collection that its own birth did not bring finds it live. A minor
+   collection stops every domain: results past the bound bring one at each
+   result after a domain's first since the last.
 
    Only a major cycle returns a buffer dropped from the major heap, refreshes
    [heap_live] and trims what is kept for reuse. If only survivors brought
@@ -1195,8 +1221,8 @@ value caml_rig_heap_init(value v_kept_from) {
 /* The [n] bytes at [data], allocated from [base], as a [char] bigarray,
    which paces major cycles by the program's memory ([heap_cycle_bytes]),
    whatever its size, and minor collections by the same bound: the runtime
-   takes one bound for both. The block starts in the minor heap below the
-   bound ([start_young]). */
+   takes one bound for both. The block starts in the minor heap at any size
+   ([start_young]). */
 static value heap_bigarray(void *base, void *data, size_t n) {
   size_t f = heap_footprint(n);
   mlsize_t mem = f, max = heap_cycle_bytes();

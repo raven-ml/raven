@@ -1046,14 +1046,14 @@ val failure : unit -> string option
     {ul
     {- A dropped host buffer holds its memory until a collection frees it:
        a minor one for a buffer the minor heap still holds, and a major cycle
-       otherwise. A buffer starts in the minor heap, unless it holds more than
-       [custom_minor_max_size] ([Gc.control]) bytes and is as large as the
-       bound below, or that parameter is 0. Once the bytes of host buffers
-       that reached the major heap since the last cycle reach a bound, they
-       complete one cycle's work of the collector. A buffer that starts young
-       of more than [custom_minor_max_size] bytes counts an eighth of its bytes
-       at birth as well, so buffers that die young still bring a cycle per
-       eight bounds of them. The bound is
+       otherwise. A buffer starts in the minor heap at any size, unless
+       [custom_minor_max_size] ([Gc.control]) is 0. Once the bytes of host
+       buffers that reached the major heap since the last cycle reach a
+       bound, they complete one cycle's work of the collector, a buffer
+       counting at most the bound. A buffer that starts young of more than
+       [custom_minor_max_size] bytes counts an eighth of its bytes at birth
+       as well, so buffers that die young still bring a cycle per eight
+       bounds of them. The bound is
        [custom_major_ratio] / 150 of the program's memory, the allocating
        domain's major heap and the host buffers live at the last cycle, or
        half the host's last-level cache if that is more, and at least 4 MiB.
@@ -1069,11 +1069,16 @@ val failure : unit -> string option
        dropped memory between cycles and runs fewer of them.
        rig sets none of the runtime's parameters. The bytes of buffers the
        minor heap holds bring a minor collection once they reach the same
-       bound.}
+       bound, a buffer counting less than the bound. For a buffer of more
+       than [custom_minor_max_size] bytes, that collection runs before the
+       buffer is made, as the minor heap collects before a block that does
+       not fit: beyond its eighth, the buffer counts toward a major cycle
+       only once a minor collection that its birth did not bring finds it
+       live.}
     {- A dropped buffer of another device holds its memory until a
        collection frees it, as a host buffer does. It starts in the minor
-       heap, and counts an eighth of its bytes at birth, as a host buffer
-       does, against the bound below. A budget's {e room} is
+       heap and paces both collections as a host buffer does, against the
+       bound below. A budget's {e room} is
        the bytes it has left. Memory that counts in the host's budget, a
        driver's device's [Pinned] memory, brings a cycle as host buffers do,
        floors included, beside the bytes live in the host's budget at the
