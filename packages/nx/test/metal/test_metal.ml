@@ -22281,7 +22281,7 @@ let device_keys_hold =
     let k, cs, _ = device_key i in
     f d k cs
   in
-  stateful ~domains:2 ~count:2 "a device's refused and kept keys"
+  stateful ~domains:2 ~count:10 "a device's refused and kept keys"
     [
       command "fresh"
         (Gen.unit @-> makes dev)
