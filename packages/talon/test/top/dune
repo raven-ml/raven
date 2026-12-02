@@ -16,9 +16,14 @@
    (echo "let cmo = {|%{cmo:talon_top_interfaces}|}\n")
    (echo "let root = {|%{workspace_root}|}\n"))))
 
+; The library takes the modules the other stanzas leave, paths among them.
+; Naming paths would fail another package's build, which drops the rule above
+; but keeps a private library.
+
 (library
  (name talon_top_toplevel)
- (modules talon_top_toplevel paths)
+ (modules
+  (:standard \ talon_top_interfaces test_top))
  (libraries compiler-libs.toplevel))
 
 (executable

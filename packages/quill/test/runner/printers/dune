@@ -34,9 +34,14 @@
    %{workspace_root}
    %{dep:full.bc})))
 
+; The library takes the modules the other stanzas leave, embedded among them.
+; Naming embedded would fail another package's build, which drops the rule above
+; but keeps a private library.
+
 (library
  (name quill_test_printers_setup)
- (modules quill_test_printers_setup embedded)
+ (modules
+  (:standard \ env full quill_test_printers_libs runner))
  (libraries quill_runner))
 
 (executable

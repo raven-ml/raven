@@ -16,9 +16,14 @@
    (echo "let cmo = {|%{cmo:hugin_top_interfaces}|}\n")
    (echo "let root = {|%{workspace_root}|}\n"))))
 
+; The library takes the modules the other stanzas leave, paths among them.
+; Naming paths would fail another package's build, which drops the rule above
+; but keeps a private library.
+
 (library
  (name hugin_top_toplevel)
- (modules hugin_top_toplevel paths)
+ (modules
+  (:standard \ hugin_top_interfaces test_top))
  (libraries compiler-libs.toplevel))
 
 (executable

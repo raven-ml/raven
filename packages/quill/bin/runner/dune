@@ -36,9 +36,14 @@
    %{workspace_root}
    %{dep:full.bc})))
 
+; The library takes the modules the other stanzas leave, embedded among them.
+; Naming embedded would fail another package's build, which drops the rule above
+; but keeps a private library.
+
 (library
  (name nx_runner_setup)
- (modules nx_runner_setup embedded)
+ (modules
+  (:standard \ env full nx_runner_libs runner))
  (libraries quill_runner))
 
 (executable
