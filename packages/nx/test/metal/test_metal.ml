@@ -21711,6 +21711,130 @@ let test_class_rule () =
        |]
        [| Plain a; Plain x |])
 
+(* nx_metal.mli: a call starts the pipelines of the keys it launches together,
+   then waits for each. A call that finds none of its keys kept, as every call
+   under [bound_keys 1] after [forget_keys], gives the bits and the launches of
+   the same call that finds them kept: a map of complex64's exp beside int64's
+   sum, a sum of complex64's exp, a Logsumexp of float32's exp, and a Logsumexp
+   scan of float32's real part of complex64's exp. Each takes at least two
+   keys. *)
+let test_cold_calls () =
+  let st = Random.State.make [| 7 |] in
+  let c64 = D.Any D.Complex64 and i64 = D.Any D.Int64 in
+  let f32 = D.Any D.Float32 in
+  let d = S.device () in
+  let fresh dt shape = A.create d dt (Iarray.of_array shape) in
+  let z = drawn st D.Complex64 [| 16; 333 |] in
+  let a = drawn st D.Int64 [| 16; 333 |] in
+  let b = drawn st D.Int64 [| 16; 333 |] in
+  let x = drawn st D.Float32 [| 16; 333 |] in
+  let exp = P.Op1 (Unary Exp, c64, 0) in
+  let map () =
+    let ez = fresh D.Complex64 [| 16; 333 |] in
+    let ab = fresh D.Int64 [| 16; 333 |] in
+    let p =
+      P.v ~ins:[| c64; i64; i64 |]
+        [| P.In 0; In 1; In 2; exp; Op2 (Binary Add, 1, 2) |]
+        ~outs:[| 3; 4 |]
+    in
+    let r =
+      Nx_metal.map p ~dsts:[| A.Any ez; A.Any ab |]
+        [| Plain z; Plain a; Plain b |]
+    in
+    (r, [ bytes_of ez; bytes_of ab ])
+  in
+  let lse_exp () =
+    let r = fresh D.Float32 [| 16 |] in
+    let p =
+      P.v ~ins:[| f32 |] [| P.In 0; Op1 (Unary Exp, f32, 0) |] ~outs:[| 1 |]
+    in
+    let answer =
+      Nx_metal.reduce p ~shape:[| 16; 333 |] ~axes:[| 1 |]
+        [| (Logsumexp, 0) |]
+        ~dsts:[| A.Any r |] [| Plain x |]
+    in
+    (answer, [ bytes_of r ])
+  in
+  let sum_exp () =
+    let r = fresh D.Complex64 [| 16 |] in
+    let p = P.v ~ins:[| c64 |] [| P.In 0; exp |] ~outs:[| 1 |] in
+    let answer =
+      Nx_metal.reduce p ~shape:[| 16; 333 |] ~axes:[| 1 |]
+        [| (Monoid Sum, 0) |]
+        ~dsts:[| A.Any r |] [| Plain z |]
+    in
+    (answer, [ bytes_of r ])
+  in
+  let lse () =
+    let r = fresh D.Float32 [| 16; 333 |] in
+    let p =
+      P.v ~ins:[| c64 |] [| P.In 0; exp; Op1 (Cast, f32, 1) |] ~outs:[| 2 |]
+    in
+    let answer =
+      Nx_metal.scan p ~axis:1 (Logsumexp, 0) ~dsts:[| A.Any r |] [| Plain z |]
+    in
+    (answer, [ bytes_of r ])
+  in
+  let calls =
+    [
+      ("exp beside a sum", map);
+      ("a sum of exp", sum_exp);
+      ("a Logsumexp of exp", lse_exp);
+      ("a Logsumexp scan", lse);
+    ]
+  in
+  let launches traced =
+    List.map
+      (fun (t : Plan.traced) ->
+        let x, y, z = t.groups in
+        Printf.sprintf "%s %dx%dx%d" (Plan.label t.kernel t.constants) x y z)
+      traced
+  in
+  let keys traced =
+    List.sort_uniq compare
+      (List.filter_map
+         (fun (t : Plan.traced) ->
+           if Array.length t.constants = 0 then None
+           else Some (Plan.label t.kernel t.constants))
+         traced)
+  in
+  let apart a b =
+    let i = ref 0 in
+    while !i < String.length a && a.[!i] = b.[!i] do
+      incr i
+    done;
+    if !i = String.length a then None else Some !i
+  in
+  let restore () =
+    Nx_metal.bound_keys 256;
+    Nx_metal.bound_plans kept_plans;
+    Nx_metal.forget_keys d
+  in
+  Fun.protect ~finally:restore @@ fun () ->
+  Nx_metal.bound_plans 0;
+  List.iter
+    (fun (what, call) ->
+      Nx_metal.bound_keys 256;
+      ignore (call ());
+      let (got, want), warm = Plan.traced call in
+      equal ~msg:what answer A.Done got;
+      Nx_metal.bound_keys 1;
+      Nx_metal.forget_keys d;
+      let (got, bits), cold = Plan.traced call in
+      equal ~msg:(what ^ ", cold") answer A.Done got;
+      at_least ~msg:(what ^ ": keys") int ~than:2 (List.length (keys warm));
+      equal ~msg:(what ^ ": launches") (list string) (launches warm)
+        (launches cold);
+      equal ~msg:(what ^ ": sizes") (list int)
+        (List.map String.length want)
+        (List.map String.length bits);
+      equal
+        ~msg:(what ^ ": first bytes apart")
+        (list (option int))
+        (List.map (fun _ -> None) want)
+        (List.map2 apart want bits))
+    calls
+
 (* nx_metal.mli: a part passes the values the next reads through temporaries,
    and the parts give one launch's bits, whatever the values' dtype. Each case's
    first part computes int64's comparison, a bool, and a value of one dtype:
@@ -22060,6 +22184,95 @@ let test_refused_keys () =
           equal ~msg:(what ^ ": bits") (array string) want bits)
         first)
     calls
+
+(* Two keys of maps, each with the threads Metal grants its pipeline, which
+   Metal's cache holds once made. Domains force the keys one at a time
+   ({!shared_lock}). *)
+let device_keys =
+  lazy
+    (let d = S.device () in
+     let key k = List.find (fun (k', _) -> k' = k) (Nx_metal.Loop.keys ()) in
+     Array.map
+       (fun (k, cs) -> (k, cs, Plan.granted (Nx_metal.gpu d) k cs))
+       [| key Kn.Loop_map_v4; key Kn.Loop_map_v1 |])
+
+let device_key i =
+  Mutex.protect shared_lock (fun () -> (Lazy.force device_keys).(i))
+
+(* A device's keys as nx_metal.mli's gpu states them: those refused, and those
+   kept, by their index in [device_keys]. The device is one, so every value of a
+   program shares one. *)
+type key_state = { mutable refusals : int list; mutable keeps : int list }
+
+let key_state = { refusals = []; keeps = [] }
+let added i l = if List.mem i l then l else i :: l
+
+(* nx_metal.mli's gpu, on domains that rank, grant and refuse two keys at once:
+   a key ranks at Plan.most_threads until refused on the device, and at 0 from
+   then on; a grant is the threads Metal grants the key's pipeline, never above
+   its rank, and the device keeps the key once, whichever domains grant it. *)
+let device_keys_hold =
+  let key = Gen.int_range 0 1 in
+  let dev = abstract "d" in
+  let fresh () =
+    ignore (device_key 0);
+    let d = S.device () in
+    Nx_metal.forget_keys d;
+    d
+  in
+  let rank i h = if List.mem i h.refusals then 0 else Plan.most_threads in
+  let grant i h =
+    h.keeps <- added i h.keeps;
+    let _, _, t = device_key i in
+    t
+  in
+  let on f i d =
+    let k, cs, _ = device_key i in
+    f d k cs
+  in
+  stateful ~domains:2 ~count:2 "a device's refused and kept keys"
+    [
+      command "fresh"
+        (Gen.unit @-> makes dev)
+        (fun () ->
+          key_state.refusals <- [];
+          key_state.keeps <- [];
+          key_state)
+        fresh;
+      command "rank"
+        (key @-> dev ^-> returns int)
+        rank
+        (on (fun d -> Plan.ranked (Nx_metal.gpu d)));
+      command "grant"
+        (key @-> dev ^-> returns int)
+        grant
+        (on (fun d -> Plan.granted (Nx_metal.gpu d)));
+      command "refuse"
+        (key @-> dev ^-> returns unit)
+        (fun i h -> h.refusals <- added i h.refusals)
+        (on Nx_metal.refuse);
+      command "kept"
+        (dev ^-> returns int)
+        (fun h -> List.length h.keeps)
+        Nx_metal.kept_keys_on;
+    ]
+
+(* nx_metal.mli's gpu: a grant of a key whose pipeline a call started waits for
+   that pipeline. A key started on the device, then granted by two domains at
+   once, is made once and kept once. *)
+let test_started_key () =
+  let d = S.device () in
+  let k, cs, t = device_key 1 in
+  Nx_metal.forget_keys d;
+  let before = Nx_metal.started_keys d in
+  Nx_metal.start_key d k cs;
+  let grant () = Plan.granted (Nx_metal.gpu d) k cs in
+  let other = Domain.spawn grant in
+  let mine = grant () in
+  equal ~msg:"the other domain's grant" int t (Domain.join other);
+  equal ~msg:"this domain's grant" int t mine;
+  equal ~msg:"pipelines started" int 1 (Nx_metal.started_keys d - before);
+  equal ~msg:"keys kept" int 1 (Nx_metal.kept_keys_on d)
 
 let () =
   exit
@@ -22796,6 +23009,8 @@ let () =
              test
                "kinds no key holds together run in parts, of one launch's bits"
                test_class_rule;
+             test "a cold call gives a warm call's bits and launches"
+               test_cold_calls;
              test "a part passes values of every dtype, of one launch's bits"
                test_passed_nodes;
              prop ~count:200
@@ -22810,5 +23025,8 @@ let () =
                "a first call makes its launches' keys alone, and a refused \
                 key's call takes the next path and gives the same bits"
                test_refused_keys;
+             device_keys_hold;
+             test "two domains granting a started key make it once"
+               test_started_key;
            ];
        ])

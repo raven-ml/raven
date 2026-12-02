@@ -450,12 +450,6 @@ let launch b kernel ~groups ?(shared = 0) ?(resident = 1) ?threads
   if Array.exists (fun r -> r.word < 0 || r.word >= n) refs then
     invalid_arg "Plan.launch: a ref past the words";
   if Array.length refs > most_refs then invalid_arg "Plan.launch: refs";
-  if Option.is_some (Domain.DLS.get trace) then begin
-    let ticket r = r.slot = b.tickets_slot in
-    let tickets = b.tickets_slot >= 0 && Array.exists ticket refs in
-    record
-      { kernel; constants; groups; threads; resident; cost; tickets; words }
-  end;
   let threads =
     if threads = most then group_threads.(Kernels.index kernel)
     else (threads, 1, 1)
@@ -531,16 +525,11 @@ let flush b =
       b.runs <- { launches = Array.of_list (List.rev l); times = 1 } :: b.runs;
       b.launched <- []
 
-(* The trace's entries before [rest], the latest first. *)
-let rec since rest l =
-  if l == rest then []
-  else match l with [] -> [] | x :: l -> x :: since rest l
-
-(* [f]'s launches are planned once, and traced once for each time they run. *)
+(* [f]'s launches are planned once. *)
 let repeat b ~times f =
   if times < 1 then invalid_arg "Plan.repeat: times";
   if b.repeating then invalid_arg "Plan.repeat: within a repeat";
-  let before = b.launched and seen = Domain.DLS.get trace in
+  let before = b.launched in
   b.launched <- [];
   b.repeating <- true;
   match f () with
@@ -555,19 +544,10 @@ let repeat b ~times f =
       match unit with
       | [] -> ()
       | _ when times = 1 -> b.launched <- unit @ before
-      | _ -> (
+      | _ ->
           flush b;
           b.runs <-
-            { launches = Array.of_list (List.rev unit); times } :: b.runs;
-          match (seen, Domain.DLS.get trace) with
-          | Some rest, Some l ->
-              let once = since rest l in
-              let l = ref l in
-              for _ = 2 to times do
-                l := once @ !l
-              done;
-              Domain.DLS.set trace (Some !l)
-          | (None | Some _), _ -> ()))
+            { launches = Array.of_list (List.rev unit); times } :: b.runs)
 
 (* The count of dispatches of [runs]. *)
 let dispatches runs =
@@ -830,6 +810,40 @@ let later ~gpu runs c first ~n ~zeroing ~kept_most =
   done;
   List.rev !parts
 
+(* A group's threads in launch [l]. *)
+let launch_threads (l : launch) =
+  let x, y, z = l.threads in
+  x * y * z
+
+let replay (c : t) =
+  if Option.is_some (Domain.DLS.get trace) then begin
+    let d = ref 0 in
+    let ticket r = r.slot = c.tickets_slot in
+    let replayed l =
+      if !d >= c.zeroing then begin
+        let tickets = c.tickets_slot >= 0 && Array.exists ticket l.refs in
+        record
+          {
+            kernel = l.kernel;
+            constants = l.constants;
+            groups = l.groups;
+            threads = launch_threads l;
+            resident = l.resident;
+            cost = l.cost;
+            tickets;
+            words = l.words;
+          }
+      end;
+      incr d
+    in
+    Array.iter
+      (fun r ->
+        for _ = 1 to r.times do
+          Array.iter replayed r.launches
+        done)
+      c.runs
+  end
+
 let finish ?(most = max_int) b =
   let runs =
     match (b.launched, b.runs) with
@@ -894,52 +908,22 @@ let finish ?(most = max_int) b =
       in
       Array.of_list (later ~gpu:b.gpu runs c first ~n ~zeroing ~kept_most)
   in
-  {
-    runs;
-    slots;
-    workspace;
-    tickets;
-    parts;
-    zeroing;
-    tickets_slot = b.tickets_slot;
-  }
+  let call =
+    {
+      runs;
+      slots;
+      workspace;
+      tickets;
+      parts;
+      zeroing;
+      tickets_slot = b.tickets_slot;
+    }
+  in
+  replay call;
+  call
 
 let finish_some ?most b =
   match (b.launched, b.runs) with [], [] -> None | _ -> Some (finish ?most b)
-
-(* A group's threads in launch [l]. *)
-let launch_threads (l : launch) =
-  let x, y, z = l.threads in
-  x * y * z
-
-let replay (c : t) =
-  if Option.is_some (Domain.DLS.get trace) then begin
-    let d = ref 0 in
-    let ticket r = r.slot = c.tickets_slot in
-    let replayed l =
-      if !d >= c.zeroing then begin
-        let tickets = c.tickets_slot >= 0 && Array.exists ticket l.refs in
-        record
-          {
-            kernel = l.kernel;
-            constants = l.constants;
-            groups = l.groups;
-            threads = launch_threads l;
-            resident = l.resident;
-            cost = l.cost;
-            tickets;
-            words = l.words;
-          }
-      end;
-      incr d
-    in
-    Array.iter
-      (fun r ->
-        for _ = 1 to r.times do
-          Array.iter replayed r.launches
-        done)
-      c.runs
-  end
 
 (* Submissions
 

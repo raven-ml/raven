@@ -36,9 +36,19 @@ let computing_family arch =
 
 (* Devices *)
 
+(* The keys whose pipelines calls of any domain started, each with its image,
+   until a grant keeps or refuses it ({!grant_of}), and the count of images
+   started ({!started}). *)
+type starting = {
+  lock : Mutex.t;
+  mutable images : ((Kernels.t * int array) * Rig.Image.t) list;
+  mutable count : int;
+}
+
 (* What this library keeps for a device [rig]: the metallib's [image] and its
    kernels' functions by {!Kernels.index}, each resolved at its first use; the
-   [gpu] its calls are planned for, of the family's fewest cores; the workspace,
+   [gpu] its calls are planned for, of the family's fewest cores, and [making],
+   the same GPU whose grant makes a key's pipeline ({!gpus_of}); the workspace,
    which holds a call's temporaries, grown to {!Plan.kept_workspace} bytes; the
    tickets, zero words that every call leaves zero, grown to
    {!Plan.kept_tickets} bytes, so no launch zeroes them; in [subs] the
@@ -47,15 +57,17 @@ let computing_family arch =
    ({!call}), in [buckets] caches by the facts' hash; in [constants] the
    constants' buffers by key; in [keys] the functions of the specialised
    kernels' keys made, each of an image of its own; in [refused] the keys whose
-   grant refused them ({!gpu_of}); and in [key_subs] the submissions of the
-   calls that launch a key, with the keys they hold; in [made] the count of
-   submissions made for calls. Every call that uses the workspace or the tickets
-   names them as written, so rig orders those calls. *)
+   grant refused them; in [starting] the keys whose pipelines calls started and
+   no grant has kept or refused yet ({!started}); in [key_subs] the submissions
+   of the calls that launch a key, with the keys they hold; in [made] the count
+   of submissions made for calls. Every call that uses the workspace or the
+   tickets names them as written, so rig orders those calls. *)
 type device = {
   rig : Rig.t;
   image : Rig.Image.t;
   funcs : Rig.Image.func option Atomic.t array;
   gpu : Plan.gpu;
+  making : Plan.gpu;
   workspace : Rig.Buffer.t Atomic.t;
   tickets : Rig.Buffer.t Atomic.t;
   subs : (int array, Sub.t) Cache.t array;
@@ -63,6 +75,7 @@ type device = {
   constants : (string, Rig.Buffer.t) Cache.t;
   keys : (Kernels.t * int array, Rig.Image.func) Cache.t;
   refused : (Kernels.t * int array) list Atomic.t;
+  starting : starting;
   key_subs : (int array, Sub.t * int) Cache.t;
   made : int Atomic.t;
 }
@@ -133,10 +146,10 @@ let func dv k = func_of dv.image dv.funcs k
    values (rig_metal.mli, Specialised metallibs), the bytes "RMSC", their count
    and each value, 32-bit little-endian words. A device keeps the functions of
    the [kept_keys] keys made last; one it dropped is made again, from Metal's
-   cache where it holds it. A plan makes the pipeline of each key it launches,
-   one after another ({!holds}); a call of the FFT's steps starts its new keys
-   together, so that Metal makes their pipelines concurrently, then waits for
-   each. *)
+   cache where it holds it. A call starts the pipelines of the keys it launches
+   that the device does not keep together, so that Metal makes them
+   concurrently, then waits for each: a call of the FFT's steps as it submits
+   ({!funcs}), a loop's call as it plans ({!keyed_plan}). *)
 let kept_keys = 256
 
 (* The keys a device keeps, [kept_keys] but in tests. *)
@@ -219,39 +232,89 @@ let rec refuse refused key =
   if not (List.mem key ks || Atomic.compare_and_set refused ks (key :: ks)) then
     refuse refused key
 
-(* The GPU nx.metal plans for on the device of [rig] whose library is [image]
-   and [funcs], whose keys are [keys] and whose refused keys are [refused]
-   ({!Plan.gpu}). A kernel of the library ranks and is granted the threads Metal
-   lets its pipeline have, which resolves it. A key ranks at the threads an
-   interpreter declares, its most, without its pipeline, so that a plan makes
-   only the pipelines of the keys it launches. Its grant makes the pipeline,
-   kept, and records the key refused where Metal grants its groups fewer threads
-   than they take, so that no later plan ranks it and its cold build is paid
-   once a process. *)
-let gpu_of rig image funcs keys refused =
-  let threads k f =
-    Option.value (Rig.Image.threads f) ~default:(Kernels.threads k)
-  in
+(* A key the device does not keep, which its gpu's grant raises ({!keyed_plan}).
+   Loop's planners match only exceptions of their own, never all, so it reaches
+   the call. *)
+exception Unkept
+
+(* [key]'s image, whose pipeline Metal makes: that of the function [keys] keeps,
+   the one [s] holds, or one started and held, so that calls of two domains that
+   miss one key wait for one build. *)
+let started s keys rig key =
+  Mutex.protect s.lock @@ fun () ->
+  match Cache.find keys key with
+  | Some f -> Rig.Image.image f
+  | None -> (
+      match List.assoc_opt key s.images with
+      | Some image -> image
+      | None ->
+          let image = start rig key in
+          s.images <- (key, image) :: s.images;
+          s.count <- s.count + 1;
+          image)
+
+(* The threads Metal lets a group of [k]'s pipeline [f] have. *)
+let threads_of k f =
+  Option.value (Rig.Image.threads f) ~default:(Kernels.threads k)
+
+(* The threads of [key]'s made function [f], which it keeps in [keys] unless
+   [keys] has it, or where Metal grants its groups fewer threads than they take
+   records refused in [refused], so that no later plan ranks it and its cold
+   build is paid once a process. *)
+let made_grant keys refused ((k, _) as key) f =
+  let t = threads_of k f in
+  if t < Kernels.threads k then refuse refused key
+  else if Option.is_none (Cache.find keys key) then
+    ignore (Cache.keep ~count:(Atomic.get keys_bound) keys key f);
+  t
+
+(* The grant of [key], started in [s] as [image]: its pipeline waited for, then
+   kept or refused ({!made_grant}) as [image] leaves [s], under [s]'s lock, so
+   that a domain that misses the key finds it in [keys] or in [s]. *)
+let grant_of s keys refused key image =
+  let other (key', image') = not (key' = key && image' == image) in
+  let settle () = s.images <- List.filter other s.images in
+  match made key image with
+  | f ->
+      Mutex.protect s.lock @@ fun () ->
+      settle ();
+      made_grant keys refused key f
+  | exception e ->
+      let bt = Printexc.get_raw_backtrace () in
+      Mutex.protect s.lock settle;
+      Printexc.raise_with_backtrace e bt
+
+(* The GPUs nx.metal plans for on the device of [rig] whose library is [image]
+   and [funcs], whose keys are [keys], whose refused keys are [refused] and
+   whose started keys are [starting] ({!Plan.gpu}). A kernel of the library
+   ranks and is granted the threads Metal lets its pipeline have, which resolves
+   it. A key ranks at the threads an interpreter declares, its most, without its
+   pipeline, so that a plan makes only the pipelines of the keys it launches. A
+   kept key's grant is its threads. Another's raises {!Unkept} on the first GPU,
+   the calls', and on the second makes the pipeline ({!grant_of}). *)
+let gpus_of rig image funcs keys refused starting =
   let ranked k cs =
-    if Array.length cs = 0 then threads k (func_of image funcs k)
+    if Array.length cs = 0 then threads_of k (func_of image funcs k)
     else if List.mem (k, cs) (Atomic.get refused) then 0
     else Plan.most_threads
   in
-  let granted k cs =
-    if Array.length cs = 0 then threads k (func_of image funcs k)
+  let kept k cs =
+    if Array.length cs = 0 then threads_of k (func_of image funcs k)
     else
-      let key = (k, cs) in
-      match Cache.find keys key with
-      | Some f -> threads k f
-      | None ->
-          (* Kept once: [Cache.keep] adds an entry for each call. *)
-          let f = made key (start rig key) in
-          let t = threads k f in
-          if t < Kernels.threads k then refuse refused key
-          else ignore (Cache.keep ~count:(Atomic.get keys_bound) keys key f);
-          t
+      match Cache.find keys (k, cs) with
+      | Some f -> threads_of k f
+      | None -> raise Unkept
   in
-  Plan.gpu ~cores:Plan.fewest_cores ~ranked ~granted ()
+  let making k cs =
+    match kept k cs with
+    | t -> t
+    | exception Unkept ->
+        let key = (k, cs) in
+        grant_of starting keys refused key (started starting keys rig key)
+  in
+  let cores = Plan.fewest_cores in
+  ( Plan.gpu ~cores ~ranked ~granted:kept (),
+    Plan.gpu ~cores ~ranked ~granted:making () )
 
 (* A device of a family nx.metal computes on, which loads the metallib. *)
 let load d =
@@ -263,12 +326,15 @@ let load d =
         let n = Array.length Kernels.all in
         let funcs = Array.init n (fun _ -> Atomic.make None) in
         let keys = Cache.make () and refused = Atomic.make [] in
+        let starting = { lock = Mutex.create (); images = []; count = 0 } in
+        let gpu, making = gpus_of d image funcs keys refused starting in
         Some
           {
             rig = d;
             image;
             funcs;
-            gpu = gpu_of d image funcs keys refused;
+            gpu;
+            making;
             workspace = Atomic.make (Rig.Buffer.create d 0);
             tickets = Atomic.make (Rig.Buffer.create d 0);
             subs = Array.init n (fun _ -> Cache.make ());
@@ -276,6 +342,7 @@ let load d =
             constants = Cache.make ();
             keys;
             refused;
+            starting;
             key_subs = Cache.make ();
             made = Atomic.make 0;
           }
@@ -605,15 +672,72 @@ let live ~written ~read f =
 (* A call that refuses nothing: on [d], [plan] of its device through the door,
    claiming [written] and [read], its operands in that order. A plan of no
    launch, a call of no element, has no work. *)
+let issued dv ~written ~read = function
+  | Error answer -> answer
+  | Ok None -> A.door ~written ~read nothing ()
+  | Ok (Some c) -> A.door ~written ~read issue (dv, written, read, c)
+
 let run d ~written ~read plan =
   match device d with
   | None -> A.Declined
   | Some _ when refused ~written ~read -> A.door ~written ~read nothing ()
-  | Some dv -> (
-      match plan dv with
-      | Error answer -> answer
-      | Ok None -> A.door ~written ~read nothing ()
-      | Ok (Some c) -> A.door ~written ~read issue (dv, written, read, c))
+  | Some dv -> issued dv ~written ~read (plan dv)
+
+(* Cold calls
+
+   A plan asks the grant of each key it launches as it builds the launch, and
+   the grant sets how it splits the launch, so a call's keys are known only once
+   it is planned. A plan on the device's gpu raises {!Unkept} at a key the
+   device does not keep. The call then plans again under {!Plan.unseen},
+   granting each key its rank and noting the keys it asks, starts their
+   pipelines together, waits for each, and plans a third time with the grants
+   they got. A grant that refuses a key moves that plan to the path ranked next,
+   whose key, where the device does not keep it, is made then. *)
+
+(* [plan] on [dv] once [plan] of [dv]'s gpu raised {!Unkept}: of the grants of
+   the keys it asks, their pipelines started together. *)
+let cold dv plan =
+  let ranked = Plan.ranked dv.gpu and cores = Plan.cores dv.gpu in
+  let asked = ref [] in
+  let note k cs =
+    let key = (k, cs) in
+    if
+      Array.length cs > 0
+      && Option.is_none (Cache.find dv.keys key)
+      && not (List.mem key !asked)
+    then asked := key :: !asked;
+    ranked k cs
+  in
+  ignore
+    (Plan.unseen (fun () -> plan (Plan.gpu ~cores ~ranked ~granted:note ())));
+  let images =
+    List.map (fun key -> (key, started dv.starting dv.keys dv.rig key)) !asked
+  in
+  let grants =
+    List.map
+      (fun (key, image) ->
+        (key, grant_of dv.starting dv.keys dv.refused key image))
+      images
+  in
+  let granted k cs =
+    match List.assoc_opt (k, cs) grants with
+    | Some t -> t
+    | None -> Plan.granted dv.making k cs
+  in
+  plan (Plan.gpu ~cores ~ranked ~granted ())
+
+(* [plan] of [dv]'s gpu, or where it asks the grant of a key [dv] does not keep,
+   {!cold}. *)
+let keyed_plan dv plan =
+  match plan dv.gpu with r -> r | exception Unkept -> cold dv plan
+
+(* {!run} of a plan of a loop's call, which may launch keys: [plan] of the gpu
+   {!keyed_plan} gives it. *)
+let run_keyed d ~written ~read plan =
+  match device d with
+  | None -> A.Declined
+  | Some _ when refused ~written ~read -> A.door ~written ~read nothing ()
+  | Some dv -> issued dv ~written ~read (keyed_plan dv plan)
 
 let shape_of a = Iarray.to_array (A.Layout.shape (A.layout a))
 
@@ -674,7 +798,7 @@ let fits ~shape loads ~want dsts =
    element a thread; every other, the loop interpreter. *)
 let planned dv p xs =
   match Moves.map ~gpu:dv.gpu p xs with
-  | Error A.Declined -> Loop.map ~gpu:dv.gpu p xs
+  | Error A.Declined -> keyed_plan dv (fun gpu -> Loop.map ~gpu p xs)
   | r -> r
 
 (* Plans
@@ -833,13 +957,13 @@ let reduce p ~shape ~axes rs ~dsts loads =
             | Some dv -> (
                 live ~written:dsts ~read @@ fun () ->
                 let xs = Operands.v ~dsts loads in
-                match Loop.reduce ~gpu:dv.gpu p ~shape ~axes rs xs with
+                let plan gpu = Loop.reduce ~gpu p ~shape ~axes rs xs in
+                match keyed_plan dv plan with
                 | Error answer -> answer
                 | Ok _ -> map (identities p rs dsts) ~dsts [||])
           else
-            run (A.device y) ~written:dsts ~read (fun dv ->
-                Loop.reduce ~gpu:dv.gpu p ~shape ~axes rs
-                  (Operands.v ~dsts loads))
+            run_keyed (A.device y) ~written:dsts ~read (fun gpu ->
+                Loop.reduce ~gpu p ~shape ~axes rs (Operands.v ~dsts loads))
       | Ok _ | Error _ -> A.Shape_mismatch)
 
 (* Scans *)
@@ -861,9 +985,9 @@ let scan ?carry p ~axis ((r, k) as rk) ~dsts loads =
       in
       match Nx_kernel.Shape.scan ~axis shape with
       | Ok want when carried && fits ~shape loads ~want dsts ->
-          run (A.device y) ~written:dsts ~read:(load_arrays ?carry loads)
-            (fun dv ->
-              Loop.scan ~gpu:dv.gpu p ~axis rk (Operands.v ?carry ~dsts loads))
+          run_keyed (A.device y) ~written:dsts ~read:(load_arrays ?carry loads)
+            (fun gpu ->
+              Loop.scan ~gpu p ~axis rk (Operands.v ?carry ~dsts loads))
       | Ok _ | Error _ -> A.Shape_mismatch)
 
 (* Contractions *)
@@ -1871,13 +1995,12 @@ let attention (type w r c v s) (p : Nx_kernel.Prog.t) ~scale ~(o : (w, r) A.t)
                    @ Option.to_list (Option.map (fun l -> A.Any l) lengths)))
                 loads
             in
-            run (A.device o) ~written ~read (fun dv ->
+            run_keyed (A.device o) ~written ~read (fun gpu ->
                 let xs =
                   Operands.v ~dsts:written
                     (Iarray.map (fun (A.Any x) -> Nx_kernel.Plain x) read)
                 in
-                Attention.plan ~gpu:dv.gpu p ~scale
-                  ~paged:(Option.is_some table)
+                Attention.plan ~gpu p ~scale ~paged:(Option.is_some table)
                   ~lengths:(Option.is_some lengths) xs))
 
 module Kernels = Kernels
@@ -1933,6 +2056,17 @@ let forget_keys d =
       Atomic.set dv.refused [];
       Cache.clear dv.key_subs
 
+let start_key d k cs =
+  match device d with
+  | None ->
+      invalid_arg "Nx_metal.start_key: no Metal device nx.metal computes on"
+  | Some dv -> ignore (started dv.starting dv.keys dv.rig (k, cs))
+
+let started_keys d =
+  match device d with
+  | None -> 0
+  | Some dv -> Mutex.protect dv.starting.lock (fun () -> dv.starting.count)
+
 let prepare d calls =
   match device d with
   | None -> invalid_arg "Nx_metal.prepare: no Metal device nx.metal computes on"
@@ -1962,7 +2096,7 @@ let resolved d k =
 let gpu d =
   match device d with
   | None -> invalid_arg "Nx_metal.gpu: no Metal device nx.metal computes on"
-  | Some dv -> dv.gpu
+  | Some dv -> dv.making
 
 let refuse d k cs =
   match device d with

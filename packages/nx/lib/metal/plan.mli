@@ -653,18 +653,19 @@ type traced = {
     which nothing writes. *)
 
 val traced : (unit -> 'a) -> 'a * traced list
-(** [traced f] is [f ()] and the launches the calling domain planned or replayed
-    ({!replay}) while [f] ran, in order. For tests, which check the path a call
-    takes. *)
+(** [traced f] is [f ()] and the launches of the calls the calling domain
+    finished ({!finish}) or replayed ({!replay}) while [f] ran, in order: a plan
+    that raises before its {!finish} adds none. For tests, which check the path
+    a call takes. *)
 
 val unseen : (unit -> 'a) -> 'a
 (** [unseen f] is [f ()], whose launches {!traced} does not see: those of a plan
     that no call runs. *)
 
 val replay : t -> unit
-(** [replay c] records [c]'s launches for {!traced} as {!launch} and {!repeat}
-    did when [c] was planned, those {!finish} put first excepted, so that a call
-    that takes a plan made before traces as the call that planned it. *)
+(** [replay c] records [c]'s launches for {!traced} as {!finish} did when [c]
+    was planned, those it put first excepted, so that a call that takes a plan
+    made before traces as the call that planned it. *)
 
 val epoch : unit -> int
 (** [epoch ()] counts the changes to the bounds a plan reads: {!bound_fresh},

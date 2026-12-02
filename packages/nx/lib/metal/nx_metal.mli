@@ -70,12 +70,15 @@
     temporaries of every element, in the call's workspace or a buffer of its
     own; the parts give one launch's bits. A call that plans with an interpreter
     ranks its paths as if Metal granted each key's groups 1024 threads, the most
-    it grants, without making their pipelines, then makes the pipeline of each
-    key it launches, one after another, and splits its work by the threads Metal
-    grants that pipeline, which its registers bound. A key granted fewer threads
-    than its groups take is refused for the life of the process: the call takes
-    the path ranked next, of 1 element a thread for 4 and a reduction's tape for
-    its direct kernel, and declines only where no path's key is granted. No bit
+    it grants, without making their pipelines, then starts the pipelines of the
+    keys it launches together, waits for each, and splits its work by the
+    threads Metal grants each pipeline, which its registers bound. On an M1 Max,
+    where Metal's cache holds none of them and no other compile of nx.metal
+    runs, a call waits about as long as for the slowest of them: 850 ms for two
+    keys that compile in 820 and 670 ms alone. A key granted fewer threads than
+    its groups take is refused for the life of the process: the call takes the
+    path ranked next, of 1 element a thread for 4 and a reduction's tape for its
+    direct kernel, and declines only where no path's key is granted. No bit
     depends on that path: reductions and scans fold their terms in the order
     {b Association} states on each.
 
@@ -1326,6 +1329,19 @@ val forget_keys : Rig.t -> unit
 
     Raises [Invalid_argument] if nx.metal does not compute on [d]. *)
 
+val start_key : Rig.t -> Kernels.t -> int array -> unit
+(** [start_key d k cs] starts making on [d] the pipeline of [k]'s key [cs],
+    where [d] keeps none, as a call that misses the key does, and returns
+    without waiting. Until a grant of the key ({!gpu}) has waited for that
+    pipeline, every grant of it on [d] waits for the same one, so that tests
+    hold the grants of two domains while it is made.
+
+    Raises [Invalid_argument] if nx.metal does not compute on [d]. *)
+
+val started_keys : Rig.t -> int
+(** [started_keys d] is the number of keys' pipelines started on [d], by calls
+    and {!start_key}, [0] before [d]'s first call. *)
+
 val prepare : Rig.t -> Fft.call list -> unit
 (** [prepare d calls] makes on [d] the pipelines of every key [calls] launch
     that [d] does not keep, together, so that a test's first calls wait for
@@ -1354,8 +1370,9 @@ val gpu : Rig.t -> Plan.gpu
     specialised by its constants ({!Plan.specialised}), and count the groups of
     it a core holds at once. A key ranks at {!Plan.most_threads}, or [0] once
     refused on [d], without its pipeline. Its {!Plan.granted} makes a key's
-    pipeline that [d] does not keep, and refuses the key on [d] ({!refuse})
-    where Metal grants its groups fewer threads than {!Kernels.threads}.
+    pipeline that [d] does not keep, or waits for the one a call on [d] started,
+    and keeps the key once, or refuses it on [d] ({!refuse}) where Metal grants
+    its groups fewer threads than {!Kernels.threads}.
 
     Raises [Invalid_argument] if nx.metal does not compute on [d]. *)
 
