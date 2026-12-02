@@ -1740,7 +1740,8 @@ let tape_classes mode v (t : tape) =
    reduction's compute type is [ct] and whose direct load, if any, has [bits]
    bits: an interpreter's, its tape's classes and, for a scan, its chain by
    [ct]; a direct reduction's, its terms' compute type and width; none for a
-   kernel of the library. *)
+   kernel of the library. The key is {!tape_key}'s shared array: never write
+   it. *)
 let key_at ?(bits = 32) mode ~v ~ct (t : tape) =
   match mode with
   | Map | Reduce | Network -> tape_key t (tape_classes mode v t)
