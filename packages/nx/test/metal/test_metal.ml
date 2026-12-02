@@ -21721,6 +21721,7 @@ let test_cold_calls () =
   let a = drawn st D.Int64 [| 16; 333 |] in
   let b = drawn st D.Int64 [| 16; 333 |] in
   let x = drawn st D.Float32 [| 16; 333 |] in
+  let w = drawn st D.Complex64 [| 16; 333 |] in
   let exp = P.Op1 (Unary Exp, c64, 0) in
   let map () =
     let ez = fresh D.Complex64 [| 16; 333 |] in
@@ -21735,6 +21736,29 @@ let test_cold_calls () =
         [| Plain z; Plain a; Plain b |]
     in
     (r, [ bytes_of ez; bytes_of ab ])
+  in
+  let map_sin () =
+    let ez = fresh D.Complex64 [| 16; 333 |] in
+    let zw = fresh D.Complex64 [| 16; 333 |] in
+    let sx = fresh D.Float32 [| 16; 333 |] in
+    let p =
+      P.v ~ins:[| c64; c64; f32 |]
+        [|
+          P.In 0;
+          In 1;
+          In 2;
+          exp;
+          Op2 (Binary Mul, 0, 1);
+          Op1 (Unary Sin, f32, 2);
+        |]
+        ~outs:[| 3; 4; 5 |]
+    in
+    let r =
+      Nx_metal.map p
+        ~dsts:[| A.Any ez; A.Any zw; A.Any sx |]
+        [| Plain z; Plain w; Plain x |]
+    in
+    (r, [ bytes_of ez; bytes_of zw; bytes_of sx ])
   in
   let lse_exp () =
     let r = fresh D.Float32 [| 16 |] in
@@ -21771,6 +21795,7 @@ let test_cold_calls () =
   let calls =
     [
       ("exp beside a sum", map);
+      ("exp beside a product and a sine", map_sin);
       ("a sum of exp", sum_exp);
       ("a Logsumexp of exp", lse_exp);
       ("a Logsumexp scan", lse);
