@@ -4493,7 +4493,7 @@ let column_of (t : Plan.traced) =
    cols, or the middle axis of a batch of 3 of them, drawn by where the forms
    change, so that every cover of law_reduce_columns is drawn for 8 % of the
    cases or more. Two-fifths take 2 to 16 rows, 2 and 16 as often as all others
-   between, over at least 1024 outputs, half of them 1024 to 1026, whole or with
+   between, over at least 1024 outputs, 5/12 of them 1024 to 1026, whole or with
    rows apart: the few-term form. The others take such rows over 1023 outputs,
    just under its least; 33 rows over 8190 to 8193, on both sides of the runtime
    form's least; 1 or 17 rows, the forms' edges, or 1024 or 1025, the block's,

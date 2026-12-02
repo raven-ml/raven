@@ -572,9 +572,9 @@ static inline st direct_block_tree(reduction r, threadgroup uint *scratch,
    their tree is direct_lanes': lane l with l + 8, 4, 2, 1. The row path's
    span leaves out lanes that hold +0 or no term, which change no bit, so
    the two give the same bits. The lanes' bound is [key_rows], 2 to 16
-   terms, or, in the runtime form's pipeline of rows 0, NX_LOOP_TERMS,
-   17 to 1024: with it known, the compiler unrolls each lane and drops
-   the empty ones. Its terms come 16 at a time, one a lane, decoded by one
+   terms, which the compiler knows, so it unrolls each lane and drops the
+   empty ones; the runtime form's pipeline, of rows 0, takes NX_LOOP_TERMS,
+   17 to 1024. Its terms come 16 at a time, one a lane, decoded by one
    switch (direct_words) and folded by a reduction [RK] the pipeline
    compiles in: on an M1 Max, lanes that test their reduction and decode
    at each term take 5 times as long at 9 x 2^20. A lane's fold is
