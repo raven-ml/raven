@@ -3947,12 +3947,11 @@ its lock and from samples the dashboard saw arrive.
   the bandwidth, 7.08 GB/s, where it took the whole GPU's 58 GB/s, which a
   lone group does not reach (19.9 GB/s copied by one on an M1 Max). Such a
   launch could run past its budget. Calls of few groups split into more
-  launches: `eig` declines past an order of about 2,690 at `float32` and 1,530
-  at `complex64`, from 3,250 and 1,660, and a 1-D scan of 2^24 terms takes at
-  most 0.44 s by the estimate, from 0.43. An unscaled vector `contract` of
-  `float32`, `float16` or `bfloat16` takes the vector kernels to `K` of 2^20,
-  from 2^23 and 2^22, past which one column group no longer fits a launch: a
-  call with `K` between takes the tiles, and their bits.
+  launches: a 1-D scan of 2^24 terms takes at most 0.44 s by the estimate,
+  from 0.43. An unscaled vector `contract` of `float32`, `float16` or
+  `bfloat16` takes the vector kernels to `K` of 2^20, from 2^23 and 2^22, past
+  which one column group no longer fits a launch: a call with `K` between
+  takes the tiles, and their bits.
 - `nx.metal`'s FFT runs a line of one step side by side wherever no side is
   scattered or wide, where it moved the lines into rows when its estimate
   preferred that: moving takes a pass over memory each way, and side by side
@@ -3961,10 +3960,6 @@ its lock and from samples the dashboard saw arrive.
   about 2^30 elements down 8192 columns, 2^30.8 along rows of 4 and 2^32.8
   along rows of 8192: planned before and after this change, each shape plans
   to at least 2^30.5 elements, the most measured.
-- `Nx_metal`'s `eig` computes every order to about 3,250 at `float32` and
-  1,660 at `complex64`. Its Hessenberg step sized its launches without their
-  memory traffic, so it declined about half the `float32` orders from 1,700
-  to 3,250; `nx_metal.mli` stated 3,400 and 1,700.
 - `nx.metal` bounds each launch's time by its most loaded core, so a
   `Contracting` `contract` at batch 1 declines from 7-15 % fewer terms, where
   its prepass's listing passes a launch's time: from 7.59e7 terms at 16 output
@@ -4090,18 +4085,21 @@ its lock and from samples the dashboard saw arrive.
   `Contracting` segments. `c2c`, `r2c` and `c2r` compute `complex64` and
   `float32` transforms of lines of any length up to 524,288 points.
   `cholesky`, `lu`, `solve_triangular`, `qr`, `eigh`, `svd` of up to 32 rows
-  and columns and its values past them, and `eig`'s values compute at
-  `float32` and `complex64`. `attention` computes at a `float32` accumulator
-  of `float16`, `bfloat16` or `float32` operands, dense or paged, and declines
-  a keep other than the constant true. A call estimated past 10 s runs as
-  several submissions. `nx_metal.mli` states each kernel's association,
-  bounds, workspace and declines.
+  and columns and its values past them, and `eig`, its vectors included,
+  compute at `float32` and `complex64`. `attention` computes at a `float32`
+  accumulator of `float16`, `bfloat16` or `float32` operands, dense or paged,
+  and declines a keep other than the constant true. A call estimated past 10 s
+  runs as several submissions. `nx_metal.mli` states each kernel's
+  association, bounds, workspace and declines.
 - On an M1 Max, `nx.metal` runs at under half the speed of the faster of
   PyTorch and MLX on: windowed reductions and maps over padded views (0.02 to
   0.16), a chain of four fused maps (0.23 to 0.37), `where` and squared
   differences of 1M elements (0.26 to 0.30), `uint8` transposed adds of
   1024^2 (0.48), two-axis and real-output FFTs over 1024^2 (0.48 to 0.50),
-  `svd`'s values (0.23 to 0.44) and vectors (0.49 to 0.50), and attention:
+  `svd`'s values (0.23 to 0.44) and vectors (0.49 to 0.50), `eig` and
+  `eigvals` against PyTorch on the CPU, which has no Metal kernel for them
+  (0.09 to 0.32 at order 256; at `float32`, 0.17 to 0.21 at order 1024 and
+  0.24 to 0.29 on 40 matrices of order 256), and attention:
   0.43 to 0.48 at Whisper's encoder shapes, 0.36 to 0.44 at other unmasked
   prefills, 0.06 to 0.10 under a causal or windowed mask, and 0.06 to 0.26 on
   decode steps. A process's first call of a kernel that Metal's shader cache
