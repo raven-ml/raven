@@ -307,7 +307,7 @@ let gpus_of rig image funcs keys refused starting =
   let kept k cs =
     if Array.length cs = 0 then threads_of k (func_of image funcs k)
     else
-      match Cache.find keys (k, cs) with
+      match Cache.find_pair keys k cs with
       | Some f -> threads_of k f
       | None -> raise Unkept
   in

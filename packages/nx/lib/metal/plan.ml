@@ -177,8 +177,8 @@ let gpu ~cores ?ranked ~granted () =
   { cores; ranked = Option.value ranked ~default:granted; granted }
 
 let cores g = g.cores
-let ranked g = g.ranked
-let granted g = g.granted
+let ranked g k cs = g.ranked k cs
+let granted g k cs = g.granted k cs
 let probing g = { g with granted = g.ranked }
 
 (* {!estimate} and {!seconds} without their optional argument, inlined, so that

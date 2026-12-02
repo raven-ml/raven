@@ -14,6 +14,14 @@ let rec first_by f x = function
 
 let find_by f c x = first_by f x (Atomic.get c)
 
+let rec first_pair a b = function
+  | [] -> None
+  | ((a', b'), v) :: rest ->
+      if compare a' a = 0 && compare b' b = 0 then Some v
+      else first_pair a b rest
+
+let find_pair c a b = first_pair a b (Atomic.get c)
+
 (* The first of [es], at most [count] whose [size]s sum to at most [room], [es]
    itself where it has no more. *)
 let rec first count room size es =

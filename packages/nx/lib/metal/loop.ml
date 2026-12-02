@@ -186,7 +186,11 @@ let granted gpu k cs ~shared =
 let bit i = 1 lsl i
 
 let key_of set =
-  Array.init K.keys (fun i -> if set land bit i <> 0 then 1 else 0)
+  let k = Array.make K.keys 0 in
+  for i = 0 to K.keys - 1 do
+    if set land bit i <> 0 then k.(i) <- 1
+  done;
+  k
 
 (* Whether float32's kind [u] or [b] is a costly one (tape.h's REAL1S and
    REAL2S). Prog takes Asinh, Acosh and Atanh at complex dtypes alone, Idiv and
@@ -300,19 +304,39 @@ let release pl p n = Bytes.fill pl.used p n '\000'
 
 (* Tapes *)
 
-(* A tape: its prologue's, body's and epilogue's words, its planes, and the
-   classes of its kinds ({!class_of}), a bit each. *)
+(* A tape: its prologue's, body's and epilogue's words, its planes, the classes
+   of its kinds ({!class_of}), a bit each, and the set and key it named last
+   ({!tape_key}). *)
 type tape = {
   pro : words;
   body : words;
   epi : words;
   pl : planes;
   mutable classes : int;
+  mutable last_set : int;
+  mutable last_key : int array;
 }
 
 let tape () =
   let w () = words_for 8 in
-  { pro = w (); body = w (); epi = w (); pl = planes (); classes = 0 }
+  {
+    pro = w ();
+    body = w ();
+    epi = w ();
+    pl = planes ();
+    classes = 0;
+    last_set = -1;
+    last_key = [||];
+  }
+
+(* [key_of set], made once while [set] is the last [t] names: a plan names a
+   launch's key as it ranks, refuses and grants it. *)
+let tape_key t set =
+  if t.last_set <> set then begin
+    t.last_key <- key_of set;
+    t.last_set <- set
+  end;
+  t.last_key
 
 let ins ws op ~d ~a ~b ~c =
   let f x s = Int64.shift_left (Int64.of_int x) s in
@@ -1119,12 +1143,16 @@ let divisor ~wide e =
   else if e < 1 then 0L
   else Fft.divisor e
 
+(* Pushes onto [ws] [e]'s {!divisor}, without boxing a narrow loop's. *)
+let push_divisor ws ~wide e =
+  if wide then push ws (divisor ~wide e) else push_int ws (Plan.divisor e)
+
 (* Pushes onto [ws] the walk [w]'s extents, then their divisors, and sets the
    header [h]'s rank and indices. *)
 let push_walk ws w h =
   h.(K.loop_rank - K.loop_mode) <- Array.length w.ext;
   Array.iter (push_int ws) w.ext;
-  Array.iter (fun e -> push ws (divisor ~wide:(is_wide h) e)) w.ext;
+  Array.iter (fun e -> push_divisor ws ~wide:(is_wide h) e) w.ext;
   h.(K.loop_numel - K.loop_mode) <- Array.fold_left ( * ) 1 w.ext
 
 (* Pushes onto [ws] the descriptor of [o] over the walk [w], its buffer that of
@@ -1157,7 +1185,7 @@ let push_descriptor ws w (o : operand) ~fld ~wide =
               r.c1;
               r.c2;
             ];
-          push ws (divisor ~wide (r.interior + 1)))
+          push_divisor ws ~wide (r.interior + 1))
         reads
 
 (* A staged load's stage, [j] from 0, in its descriptor at word [d] of [ws]:
@@ -1452,12 +1480,6 @@ let elements ~gpu ?(extra = 0) ?padded ~stores ~wide ~ext (t : tape) os =
   else if (planes * plane_bytes 1) + extra <= Plan.group_memory then 1
   else raise Too_wide
 
-(* [v] elements a thread, or 1 where the device refused the key [key v] of the
-   kernel [kernel v] of 4: a tape of 4 runs at 1 too, in planes of fewer
-   bytes. *)
-let resolved gpu v ~kernel ~key =
-  if v = K.loop_most && refused gpu (kernel v) (key v) then 1 else v
-
 (* A header: its words from NX_LOOP_MODE, [v] and [wide] set. *)
 let header ?(wide = false) v =
   let h = Array.make (K.loop_held - K.loop_mode) 0 in
@@ -1699,13 +1721,12 @@ let classes_at v =
    on an M1 Max, so a tape of them runs in parts ({!parted}), each a key of
    fewer. *)
 let admits mode cs =
-  let has k = cs land bit k <> 0 in
   let map = match mode with Map -> true | _ -> false in
-  let either = has K.key_c64 || has K.key_i64 in
-  if has K.key_c64s then map && cs = bit K.key_c64s
+  let c64 = cs land bit K.key_c64 <> 0 and i64 = cs land bit K.key_i64 <> 0 in
+  if cs land bit K.key_c64s <> 0 then map && cs = bit K.key_c64s
   else
-    let mixed = has K.key_c64 && has K.key_i64 in
-    not (mixed || (has K.key_slow && either && not map))
+    let slow = cs land bit K.key_slow <> 0 in
+    not ((c64 && i64) || (slow && (c64 || i64) && not map))
 
 (* The classes of [t] at [v] elements a thread, in a launch of [mode]. Raises
    [Too_wide] where no key holds them ({!admits}). *)
@@ -1722,7 +1743,7 @@ let tape_classes mode v (t : tape) =
    kernel of the library. *)
 let key_at ?(bits = 32) mode ~v ~ct (t : tape) =
   match mode with
-  | Map | Reduce | Network -> key_of (tape_classes mode v t)
+  | Map | Reduce | Network -> tape_key t (tape_classes mode v t)
   | Scan ->
       let chain =
         if ct = K.loop_i32 then bit K.key_chain_int
@@ -1732,7 +1753,7 @@ let key_at ?(bits = 32) mode ~v ~ct (t : tape) =
           invalid_arg "Loop: a scan of 4 elements a thread folds no word"
         else bit K.key_generic
       in
-      key_of (tape_classes mode v t lor chain)
+      tape_key t (tape_classes mode v t lor chain)
   | Reduce_direct ->
       let terms =
         if ct = K.loop_i32 then bit K.key_int
@@ -1744,8 +1765,8 @@ let key_at ?(bits = 32) mode ~v ~ct (t : tape) =
         else if bits = 16 then bit K.key_bits16
         else bit K.key_bits8
       in
-      key_of (terms lor width)
-  | Reduce_centered -> key_of (if bits = 32 then 0 else bit K.key_bits16)
+      tape_key t (terms lor width)
+  | Reduce_centered -> tape_key t (if bits = 32 then 0 else bit K.key_bits16)
   | Direct | Cast _ | Reduce_row _ | Merge | Scan_direct | Carries -> [||]
 
 (* [key_at] of the launch of header [h]. *)
@@ -1816,14 +1837,12 @@ let launches ?(first = 0) ?(most = max_int) ?(key = [||]) ~gpu mode ~total ~step
       Array.iteri (fun i x -> Plan.set words (K.loop_mode + i) x) h;
       (* The groups' and segments' divisors for nx_divide: 64-bit words, which
          an int does not hold. *)
-      List.iter
-        (fun (word, value) ->
-          Bytes.set_int64_le words (8 * word)
-            (divisor ~wide:true h.(value - K.loop_mode)))
-        [
-          (K.loop_groups_divisor, K.loop_groups);
-          (K.loop_segments_divisor, K.loop_segments);
-        ];
+      Bytes.set_int64_le words
+        (8 * K.loop_groups_divisor)
+        (divisor ~wide:true h.(K.loop_groups - K.loop_mode));
+      Bytes.set_int64_le words
+        (8 * K.loop_segments_divisor)
+        (divisor ~wide:true h.(K.loop_segments - K.loop_mode));
       let held = String.length table <= 8 * K.loop_holds in
       if held then
         Bytes.blit_string table 0 words (8 * K.loop_held) (String.length table);
@@ -2565,6 +2584,21 @@ let map_kernel ~wide ~padded v =
   else if padded then K.Loop_map_padded
   else K.Loop_map_v4
 
+(* [v] elements a thread of a launch of [mode] and tape [t], whose reduction's
+   compute type is [ct], or 1 where the device refused its kernel's key at 4: a
+   tape of 4 runs at 1 too, in planes of fewer bytes. *)
+let resolved gpu mode ~wide ~padded ~ct v t =
+  if v <> K.loop_most then v
+  else
+    let kernel =
+      match mode with
+      | Map -> map_kernel ~wide ~padded v
+      | Reduce | Scan | Network | Direct | Cast _ | Reduce_direct
+      | Reduce_centered | Reduce_row _ | Merge | Scan_direct | Carries ->
+          tape_kernel mode ~wide v
+    in
+    if refused gpu kernel (key_at mode ~v ~ct t) then 1 else v
+
 (* The launches of a map of [p] over [ops] into [outs], on a loop of [shape]:
    tiles of the indices, as many a launch as its budget allows. *)
 let map_launches ~gpu (p : P.t) ~shape ops outs =
@@ -2592,8 +2626,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
       ~load:Fun.id ~axis:(kernel_axis w) ~eager
       ~out:(fun k v -> ins t.body K.loop_store ~d:0 ~a:v.plane ~b:k ~c:0);
     let v = elements ~gpu ~padded:true ~stores:true ~wide ~ext:w.ext t all in
-    let key v = key_of (tape_classes Map v t) in
-    (t, resolved gpu v ~kernel:(map_kernel ~wide ~padded) ~key)
+    (t, resolved gpu Map ~wide ~padded ~ct:0 v t)
   in
   (* The estimate of a build [t] at [v] elements a thread, its group's planes
      [planes]. *)
@@ -2605,7 +2638,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
     in
     let kernel = map_kernel ~wide ~padded v in
     rank_seconds gpu kernel
-      (key_of (tape_classes Map v t))
+      (tape_key t (tape_classes Map v t))
       ~shared ~groups
       {
         Plan.bytes = groups * bytes;
@@ -2628,7 +2661,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
   let lean = (not wide) && lean_from ~padded:true all 0 in
   let gains t v =
     let kernel = map_kernel ~wide ~padded v in
-    let cs = key_of (tape_classes Map v t) in
+    let cs = tape_key t (tape_classes Map v t) in
     ranked gpu kernel cs ~shared:(t.pl.top * plane_bytes v)
     < ranked gpu kernel cs ~shared:0
     || (v = 1 && lean_loop ~padded:true ~wide t all)
@@ -3483,9 +3516,7 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
     if fold.centered && not once then
       ins t.body K.loop_load ~d:f.center ~a:(nl - 1) ~b:0 ~c:0;
     let v = elements ~gpu ~stores:lean ~wide ~ext:w.ext t ops in
-    let kernel v = tape_kernel Reduce ~wide v in
-    let key v = key_of (tape_classes Reduce v t) in
-    (t, f, resolved gpu v ~kernel ~key, term)
+    (t, f, resolved gpu Reduce ~wide ~padded:false ~ct:0 v t, term)
   in
   let t, f, v, term = fitted build ~needed:(fun _ -> false) in
   (* A Sum, Max, Min or Arg of one load at 4 elements a thread takes
@@ -3499,28 +3530,28 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
     else None
   in
   let how_of f = Form.how_of (f lsr K.direct_operands) in
-  let mode_of f =
-    row_kernel ~rk:fold.rk ~ct:(compute carrier) ~how:(how_of f)
-      ~axes:(Array.length w.ext - w.kept)
-  in
-  let bits_of f = bits ops.((f lsr K.direct_operands) land 3).dtype in
   let word =
     reduction_word ~rk:fold.rk ~ct:(compute carrier) ~carrier ~fin:fold.fin
   in
   let h = header ~wide v in
   seti h K.loop_reduction word;
-  (* A direct form whose kernel's key the device refused runs as the tape, which
-     folds its terms in the same order. *)
-  let form =
+  (* The mode and key of the direct form, or of the tape. A direct form whose
+     kernel's key the device refused runs as the tape, which folds its terms in
+     the same order. *)
+  let mode, key, form =
     match form with
+    | None -> (Reduce, key Reduce h t, None)
     | Some f ->
-        let m = mode_of f in
-        if refused gpu (kernel_of m h) (key ~bits:(bits_of f) m h t) then None
-        else form
-    | None -> None
+        let m =
+          row_kernel ~rk:fold.rk ~ct:(compute carrier) ~how:(how_of f)
+            ~axes:(Array.length w.ext - w.kept)
+        in
+        let bits = bits ops.((f lsr K.direct_operands) land 3).dtype in
+        let cs = key ~bits m h t in
+        if refused gpu (kernel_of m h) cs then (Reduce, key Reduce h t, None)
+        else (m, cs, form)
   in
   if once && form = None then raise Not_once;
-  let mode = match form with None -> Reduce | Some f -> mode_of f in
   (* A unit is [g] blocks of an output, a power of two up to its blocks; an
      output of more than 16 blocks takes [m] groups. An output of at most half a
      slot's lanes of terms spans the least power of two lanes at or past them,
@@ -3646,11 +3677,6 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
     }
   in
   let total = ceil_div (outputs * m) per in
-  let key =
-    match form with
-    | Some f -> key ~bits:(bits_of f) mode h t
-    | None -> key mode h t
-  in
   let kernel = kernel_of mode h in
   (* A pass [once] may yet raise [Not_once] and launch another key: it ranks its
      own, and its launches ask the grant. *)
@@ -4076,9 +4102,8 @@ let scan_kernel ~gpu (p : P.t) w ops outs ~k ~carrier ~mode ~rk ~units ~terms
       elements ~gpu ~extra:scratch ~stores:true ~wide ~ext:w.ext t
         (Array.append ops outs)
     in
-    let kernel v = tape_kernel mode ~wide v in
-    let key v = key_at mode ~v ~ct:((word lsr 8) land 0xff) t in
-    (t, f, resolved gpu v ~kernel ~key)
+    let ct = (word lsr 8) land 0xff in
+    (t, f, resolved gpu mode ~wide ~padded:false ~ct v t)
   in
   let t, f, v = fitted build ~needed:(fun _ -> false) in
   let nl = Array.length ops in

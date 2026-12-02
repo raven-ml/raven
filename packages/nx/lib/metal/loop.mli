@@ -142,6 +142,17 @@ type mode =
   | Carries
   | Network
 
+type tape
+(** The type for a plan's tapes. *)
+
+val tape : unit -> tape
+(** [tape ()] is a tape of no word, which has named no key. *)
+
+val tape_key : tape -> int -> int array
+(** [tape_key t set] is the key of [set], {!Kernels.keys} indices as bits: [1]
+    at each index of [set] and [0] at the others. [t] keeps the key it gave
+    last, and gives it again, without making another, for the same [set]. *)
+
 val kernel_of : mode -> int array -> Kernels.t
 (** [kernel_of mode h] is the kernel of [mode] that a launch of header [h] (the
     words from {!Kernels.loop_mode}) runs, of the v, width, tiles, padded loads

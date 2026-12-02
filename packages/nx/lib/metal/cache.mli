@@ -21,6 +21,9 @@ val find : ('k, 'v) t -> 'k -> 'v option
 val find_by : ('k -> 'a -> bool) -> ('k, 'v) t -> 'a -> 'v option
 (** [find_by f c x] is the newest entry of [c] whose key [k] has [f k x]. *)
 
+val find_pair : ('a * 'b, 'v) t -> 'a -> 'b -> 'v option
+(** [find_pair c a b] is {!find}[ c (a, b)], without allocating the pair. *)
+
 val keep :
   ?count:int -> ?bytes:int * ('v -> int) -> ('k, 'v) t -> 'k -> 'v -> 'v
 (** [keep ~count ~bytes:(most, size) c k v] is [v], kept in [c] as [k]'s entry,

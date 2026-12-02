@@ -22017,6 +22017,39 @@ let law_grants case =
         (labels (missing !asked ks)))
     (key_plans case)
 
+(* Loop.mli: a tape's key of a set is [1] at each index of the set and [0] at
+   the others, whichever sets the tape named before; a set named again right
+   after gives the key the tape gave. The sets are drawn from 0, every index,
+   two others and any set, so that a set recurs and changes in most cases. *)
+let tape_sets =
+  let every = (1 lsl Kn.keys) - 1 in
+  let fixed = [| 0; every; 0b101; 1 lsl (Kn.keys - 1) |] in
+  Gen.list
+    (Gen.map
+       (fun (i, any) -> if i < Array.length fixed then fixed.(i) else any)
+       (Gen.pair (Gen.int_range 0 (Array.length fixed)) (Gen.int_range 0 every)))
+
+let law_tape_keys sets =
+  let t = Nx_metal.Loop.tape () in
+  let again = ref false and changed = ref false in
+  ignore
+    (List.fold_left
+       (fun last set ->
+         let k = Nx_metal.Loop.tape_key t set in
+         equal ~msg:"the key of the set" (array int)
+           (Array.init Kn.keys (fun i -> (set lsr i) land 1))
+           k;
+         (match last with
+         | Some (s, given) when s = set ->
+             again := true;
+             equal ~msg:"the key given again" bool true (k == given)
+         | Some _ -> changed := true
+         | None -> ());
+         Some (set, k))
+       None sets);
+  cover "a set named again right after" !again;
+  cover "a set changed" !changed
+
 (* Loop.mli: a grant below a key's rank keeps the plan's path, and splits its
    launches' work by the groups the grant lets a core hold. *)
 let law_short_grant case =
@@ -23022,6 +23055,10 @@ let () =
                "an interpreter's key holds the classes of its tape's kinds and \
                 its scan's chain, and no other, and Loop.keys lists it"
                Kernels_cases.split_cases law_keys;
+             prop
+               "a tape's key holds its set's indices, given again for the same \
+                set"
+               tape_sets law_tape_keys;
              test "a direct or centered reduction launches the key it names"
                test_direct_keys;
              test
