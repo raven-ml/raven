@@ -510,13 +510,17 @@ let buffer_rows =
           done);
       Thumper.bench "host-create-1M" (create Rig.host mib);
       row "memory-create-cached-4K" memory (fun d -> create d (4 * kib) ());
-      (* A result of 4 MiB dropped each call beside that heap. Below the
-         collector's bound, it starts in the minor heap and returns at a
-         minor collection, its birth bringing an eighth of its share of a
-         major cycle; from the major heap it would bring its whole share,
-         part of a marking of the heap, every call. *)
-      row "memory-drop-4M/heap-6M-words" beside_heap (fun (d, _) ->
-          create d (4 * mib) ());
+      (* Results of 4 MiB dropped beside that heap. Below the collector's
+         bound, each starts in the minor heap and returns at a minor
+         collection, its birth bringing an eighth of its share of a major
+         cycle; from the major heap it would bring its whole share, part of
+         a marking of the heap, every call. A sample makes 64, so each
+         sample holds its share of the cycles they bring; with one a
+         sample, some samples hold a whole cycle and others none. *)
+      row "memory-drop-4M-x64/heap-6M-words" beside_heap (fun (d, _) ->
+          for _ = 1 to 64 do
+            create d (4 * mib) ()
+          done);
       (* A software device's borrow of another's memory, dropped: a borrow
          that holds no mapping, as nx's placements and a compiled run's
          copies make. *)
