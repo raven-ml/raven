@@ -22,7 +22,6 @@ depends: [
   "uunf" {>= "18.0.0"}
   "uucp" {>= "18.0.0"}
   "windtrap" {with-test & >= "0.3.1"}
-  "quill" {with-test & = version}
   "thumper" {with-test & >= "0.1.0"}
   "nx" {= version & with-dev-setup}
   "odoc" {with-doc}
