@@ -48,26 +48,24 @@ let cost ?(bytes = 0) ?(lone = 0) ?(lones = 1) ?(ops = 0) ?(chain = 0) () =
 
 (* A GPU of the family's fewest cores on which a plan ranks a group of each
    kernel [k]'s pipeline specialised by [cs] at [ranked k cs] threads (defaults
-   to [holds k cs]) and Metal grants it [holds k cs]; the one on which a group
-   has its declared threads; and the one on which every group has [n]. *)
-let fewest ?ranked holds =
-  Plan.gpu ~cores:Plan.fewest_cores ?ranked ~granted:holds ()
+   to [granted k cs]) and Metal grants it [granted k cs]; the one on which a
+   group has its declared threads; and the one on which every group has [n]. *)
+let fewest ?ranked granted =
+  Plan.gpu ~cores:Plan.fewest_cores ?ranked ~granted ()
 
 let declared = fewest (fun k _ -> Nx_metal.Kernels.threads k)
 let fixed n = fewest (fun _ _ -> n)
 
 (* The planners, over the facts of a call of [dsts], [loads] and [carry], for
-   the GPU [holds]. *)
+   the GPU [gpu]. *)
 let facts ?carry ~dsts loads = Nx_metal.Operands.v ?carry ~dsts loads
+let loop_map ~gpu p ~dsts loads = Nx_metal.Loop.map ~gpu p (facts ~dsts loads)
 
-let loop_map ~holds p ~dsts loads =
-  Nx_metal.Loop.map ~gpu:holds p (facts ~dsts loads)
+let loop_reduce ~gpu p ~shape ~axes rs ~dsts loads =
+  Nx_metal.Loop.reduce ~gpu p ~shape ~axes rs (facts ~dsts loads)
 
-let loop_reduce ~holds p ~shape ~axes rs ~dsts loads =
-  Nx_metal.Loop.reduce ~gpu:holds p ~shape ~axes rs (facts ~dsts loads)
-
-let loop_scan ?carry ~holds p ~axis rk ~dsts loads =
-  Nx_metal.Loop.scan ~gpu:holds p ~axis rk (facts ?carry ~dsts loads)
+let loop_scan ?carry ~gpu p ~axis rk ~dsts loads =
+  Nx_metal.Loop.scan ~gpu p ~axis rk (facts ?carry ~dsts loads)
 
 let moves_map p ~dsts loads =
   Nx_metal.Moves.map ~gpu:declared p (facts ~dsts loads)
@@ -3999,7 +3997,7 @@ let test_split_budget () =
       (List.map (fun x -> Nx_kernel.Plain x) (Array.to_list xs)
       @ [ Nx_kernel.Plain a ])
   in
-  let plan () = loop_map ~holds:(fixed 256) p ~dsts loads in
+  let plan () = loop_map ~gpu:(fixed 256) p ~dsts loads in
   let time (l : Plan.launch) =
     Plan.seconds ~gpu:declared
       ~threads:(Nx_metal.Kernels.threads l.kernel)
@@ -4598,7 +4596,7 @@ let law_one_term c =
     let x = A.v d (L.contiguous (Iarray.of_array c.oshape)) (A.buffer h) in
     let z = A.v d (L.contiguous (Iarray.of_array out)) (A.buffer h) in
     match
-      loop_reduce ~holds:(fixed 1024) p ~shape:(Iarray.of_array c.oshape)
+      loop_reduce ~gpu:(fixed 1024) p ~shape:(Iarray.of_array c.oshape)
         ~axes:(Iarray.of_array c.oaxes)
         [| (Nx_kernel.Monoid c.monoid, 0) |]
         ~dsts:[| A.Any z |] [| Nx_kernel.Plain x |]
@@ -5153,7 +5151,7 @@ let law_row_rule c =
     in
     match
       loop_reduce
-        ~holds:(Nx_metal.gpu (S.device ()))
+        ~gpu:(Nx_metal.gpu (S.device ()))
         p ~shape:(Iarray.of_array c.rshape) ~axes:(Iarray.of_array c.raxes)
         (Iarray.init n (fun i -> (c.red, i)))
         ~dsts
@@ -6501,7 +6499,7 @@ let reduce_groups (p : Plan.t) =
 (* The least budget, within 0.1 %, under which a sum of [c]'s shape is planned
    with its groups whole: one group of an output fits it, and an output's
    groups, of more work, run apart. *)
-let least_budget ~holds c =
+let least_budget ~gpu c =
   let (D.Any dt) = if c.int32 then D.Any D.Int32 else D.Any D.Float32 in
   let x =
     broadcast dt
@@ -6515,7 +6513,7 @@ let least_budget ~holds c =
   let fits t =
     bounded t (fun () ->
         match
-          loop_reduce ~holds id
+          loop_reduce ~gpu id
             ~shape:(Iarray.of_list [ c.outputs; c.groups * block_terms ])
             ~axes:[| 1 |]
             [| (Monoid Sum, 0) |]
@@ -6571,7 +6569,7 @@ let law_summed c =
     let run () = Plan.traced (fun () -> sum (module Nx_metal) b.device gx) in
     let got, traced =
       if c.apart && c.groups > 1 then
-        bounded (least_budget ~holds:(Nx_metal.gpu b.device) c) run
+        bounded (least_budget ~gpu:(Nx_metal.gpu b.device) c) run
       else run ()
     in
     let merged =
@@ -6818,7 +6816,7 @@ let long_plan ?(holds = 256) ?(carried = false) ?(bare = false) buffer p
       let (D.Any c) = Nx_kernel.carrier into in
       Some (A.Any (A.v c (L.v ~strides:ones shape) buffer))
   in
-  loop_scan ?carry ~holds:(fixed holds) p ~axis:0 (r, 0)
+  loop_scan ?carry ~gpu:(fixed holds) p ~axis:0 (r, 0)
     ~dsts:(Iarray.of_array dsts) loads
 
 let pp_shape ppf s =
@@ -7000,7 +6998,7 @@ let test_costly_maps () =
     (fun nodes ->
       let (A.Any x) = array () in
       match
-        loop_map ~holds:(fixed 256) (exps f32 nodes)
+        loop_map ~gpu:(fixed 256) (exps f32 nodes)
           ~dsts:[| array () |]
           [| Nx_kernel.Plain x |]
       with
@@ -7128,7 +7126,7 @@ let test_box_estimates () =
     let kept = [| shape.(1 - axis) |] in
     let z = A.v D.Float32 (L.contiguous (Iarray.of_array kept)) outputs in
     match
-      loop_reduce ~holds:(fixed 1024)
+      loop_reduce ~gpu:(fixed 1024)
         (identity (D.Any D.Float32))
         ~shape:(Iarray.of_array shape) ~axes:(Iarray.of_list [ axis ])
         [| (Monoid Sum, 0) |]
@@ -7172,8 +7170,7 @@ let test_row_estimates () =
       | _ -> [| dst (Nx_kernel.carrier dt) |]
     in
     match
-      loop_reduce ~holds:(fixed 1024) (identity dt)
-        ~shape:(Iarray.of_array shape)
+      loop_reduce ~gpu:(fixed 1024) (identity dt) ~shape:(Iarray.of_array shape)
         ~axes:(Iarray.of_list [ rank - 1 ])
         [| (r, 0) |]
         ~dsts:(Iarray.of_array dsts) [| Nx_kernel.Plain x |]
@@ -7285,7 +7282,7 @@ let test_short_runs () =
           0 (Plan.unroll p.runs)
     | Ok None | Error _ -> 0
   in
-  let holds = fixed 1024 in
+  let gpu = fixed 1024 in
   let add =
     P.v ~ins:[| D.Any f32; D.Any f32 |]
       [| P.In 0; In 1; Op2 (Binary Add, 0, 1) |]
@@ -7297,7 +7294,7 @@ let test_short_runs () =
     let x = view ~offset ~strides shape in
     let z = view ~offset:long ~strides:[| shape.(1); 1 |] shape in
     let lines = (2 * touched x) + touched z in
-    let p = loop_map ~holds add ~dsts:[| A.Any z |] [| Plain x; Plain x |] in
+    let p = loop_map ~gpu add ~dsts:[| A.Any z |] [| Plain x; Plain x |] in
     (lines * Plan.line, charged p)
   in
   (* A sum of a view of [shape] along its last axis. *)
@@ -7305,7 +7302,7 @@ let test_short_runs () =
     let x = view ~offset ~strides shape in
     let z = view ~offset:long ~strides:[| 1 |] [| shape.(0) |] in
     let p =
-      loop_reduce ~holds (identity (D.Any f32)) ~shape:(Iarray.of_array shape)
+      loop_reduce ~gpu (identity (D.Any f32)) ~shape:(Iarray.of_array shape)
         ~axes:[| 1 |]
         [| (Nx_kernel.Monoid Sum, 0) |]
         ~dsts:[| A.Any z |] [| Plain x |]
@@ -7354,9 +7351,7 @@ let far_map buffer ~xs ~shape ~offset =
   let z =
     A.v f32 (L.v ~offset ~strides:(L.strides (L.contiguous shape)) shape) buffer
   in
-  match
-    loop_map ~holds:(fixed 1024) twice ~dsts:[| A.Any z |] [| Plain x |]
-  with
+  match loop_map ~gpu:(fixed 1024) twice ~dsts:[| A.Any z |] [| Plain x |] with
   | Ok (Some (p : Plan.t)) ->
       Array.fold_left
         (fun t (l : Plan.launch) -> t + l.cost.bytes)
@@ -7613,7 +7608,7 @@ let staged_run (module K : Nx_kernel.S) dev c =
 (* The most threadgroup memory a launch of [c]'s host plan takes. *)
 let case_shared c =
   let dsts, loads = staged_call Rig.host c in
-  match loop_map ~holds:(fixed 1024) (staged_prog c) ~dsts loads with
+  match loop_map ~gpu:(fixed 1024) (staged_prog c) ~dsts loads with
   | Ok (Some (p : Plan.t)) ->
       Array.fold_left
         (fun m (l : Plan.launch) -> Int.max m l.shared)
@@ -7837,9 +7832,7 @@ let staged_shared ?(pad = false) (D.Any d as dt) shape ~strides ~offset =
       [| P.In 0; In 1; Op2 (Binary Add, 0, 1) |]
       ~outs:[| 2 |]
   in
-  match
-    loop_map ~holds:(fixed 1024) p ~dsts:[| A.Any z |] [| Plain x; ly |]
-  with
+  match loop_map ~gpu:(fixed 1024) p ~dsts:[| A.Any z |] [| Plain x; ly |] with
   | Ok (Some (p : Plan.t)) ->
       Array.fold_left
         (fun m (l : Plan.launch) -> Int.max m l.shared)
@@ -7923,7 +7916,7 @@ let sum_call ?(exps = 0) ?(seed = 7) dev ~t n rows cols =
 (* The launches of the host plan of [sum_call]. *)
 let sum_launches ?exps ~t n rows cols =
   let p, z, loads = sum_call ?exps Rig.host ~t n rows cols in
-  match loop_map ~holds:(fixed 1024) p ~dsts:[| z |] loads with
+  match loop_map ~gpu:(fixed 1024) p ~dsts:[| z |] loads with
   | Ok (Some (p : Plan.t)) -> Plan.unroll p.runs
   | Ok None -> fail "no plan"
   | Error _ -> fail "declined"
@@ -8004,7 +7997,7 @@ let test_wide_values () =
       Iarray.of_list [ Nx_kernel.Plain x ] )
   in
   let p, z, loads = call Rig.host in
-  (match loop_map ~holds:(fixed 1024) p ~dsts:[| z |] loads with
+  (match loop_map ~gpu:(fixed 1024) p ~dsts:[| z |] loads with
   | Ok (Some (c : Plan.t)) ->
       at_least ~msg:"launches" int ~than:2 (Array.length (Plan.unroll c.runs))
   | Ok None -> fail "no plan"
@@ -8264,7 +8257,7 @@ let padded_run (module K : Nx_kernel.S) dev c =
 let padded_launches c =
   let dsts, loads = padded_call Rig.host c in
   match
-    loop_map ~holds:(fixed 1024) (padded_prog c) ~dsts:(Iarray.of_array dsts)
+    loop_map ~gpu:(fixed 1024) (padded_prog c) ~dsts:(Iarray.of_array dsts)
       (Iarray.of_array loads)
   with
   | Ok (Some (p : Plan.t)) -> Plan.unroll p.runs
@@ -8834,7 +8827,7 @@ let test_staged_launches () =
   bounded 30e-6 (fun () ->
       let dsts, loads = staged_call Rig.host c in
       let launches =
-        match loop_map ~holds:(fixed 1024) (staged_prog c) ~dsts loads with
+        match loop_map ~gpu:(fixed 1024) (staged_prog c) ~dsts loads with
         | Ok (Some (p : Plan.t)) -> Array.length (Plan.unroll p.runs)
         | Ok None | Error _ -> fail "no plan"
       in
@@ -8867,7 +8860,7 @@ let test_tile_estimates () =
         ~outs:[| 2 |]
     in
     match
-      loop_map ~holds:(fixed 1024) add
+      loop_map ~gpu:(fixed 1024) add
         ~dsts:[| at 2 [ n; 1 ] |]
         [| Plain x; Plain y |]
     with
@@ -9075,11 +9068,11 @@ let law_lines c =
   in
   let planned =
     if c.lsum then
-      loop_reduce ~holds:(fixed 1024) p ~shape:(Iarray.of_array c.lshape)
+      loop_reduce ~gpu:(fixed 1024) p ~shape:(Iarray.of_array c.lshape)
         ~axes:[| r - 1 |]
         [| (Nx_kernel.Monoid Sum, 0) |]
         ~dsts:[| A.Any z |] [| Plain x |]
-    else loop_map ~holds:(fixed 1024) p ~dsts:[| A.Any z |] [| Plain x |]
+    else loop_map ~gpu:(fixed 1024) p ~dsts:[| A.Any z |] [| Plain x |]
   in
   let charged =
     match planned with
@@ -10704,7 +10697,7 @@ let law_pieces s =
           A.Any (A.create b.device e [| s.pshape.(0); s.pshape.(2) |]))
     in
     let (A.Any x) = x in
-    loop_reduce ~holds:(Nx_metal.gpu b.device) c.p
+    loop_reduce ~gpu:(Nx_metal.gpu b.device) c.p
       ~shape:(Iarray.of_array s.pshape) ~axes:[| 1 |]
       [| (c.r, 0) |]
       ~dsts
@@ -11045,13 +11038,11 @@ let loop_plan c =
     | 3 when D.equal_witness dt D.Float32 <> None -> Moments
     | _ -> Monoid Max
   in
-  let holds = fixed c.lholds in
+  let gpu = fixed c.lholds in
   let plan () =
     match c.family with
     | 0 ->
-        loop_map ~holds p
-          ~dsts:[| A.Any (arr dt shape) |]
-          (Iarray.of_array loads)
+        loop_map ~gpu p ~dsts:[| A.Any (arr dt shape) |] (Iarray.of_array loads)
     | 1 ->
         let want = Iarray.of_array (Array.sub c.lshape 0 (r - 1)) in
         let dsts =
@@ -11063,7 +11054,7 @@ let loop_plan c =
           | Moments -> [| A.Any (arr dt want); A.Any (arr dt want) |]
           | _ -> dsts
         in
-        loop_reduce ~holds p ~shape
+        loop_reduce ~gpu p ~shape
           ~axes:[| r - 1 |]
           [| (reduction, 0) |]
           ~dsts:(Iarray.of_array dsts) (Iarray.of_array loads)
@@ -11079,7 +11070,7 @@ let loop_plan c =
               [| scan_dst (D.Any dt) shape; scan_dst (D.Any dt) shape |]
           | _ -> dsts
         in
-        loop_scan ~holds p ~axis:(r - 1) (reduction, 0)
+        loop_scan ~gpu p ~axis:(r - 1) (reduction, 0)
           ~dsts:(Iarray.of_array dsts) (Iarray.of_array loads)
   in
   let planned t = match bounded t plan with Ok _ -> true | Error _ -> false in
@@ -21371,10 +21362,12 @@ let tape_key (p : Plan.t) (l : Plan.launch) =
         else if ct <> Kn.loop_f32 then key.(Kn.key_generic) <- 1);
   key
 
-let plain_holds = declared
+(* The GPU on which a group of each kernel has its declared threads, by a name
+   that the ranks below leave visible. *)
+let plain_gpu = declared
 
 (* The plans of a map of a drawn program and of a sum and a scan of its first
-   output along its last axis, under the holds each is given, planned without a
+   output along its last axis, on the GPU each is given, planned without a
    device. *)
 let key_plans ((Kernels_cases.Pair (x, _) as pair), seed, mode) =
   let shape = L.shape (A.layout x) in
@@ -21388,8 +21381,8 @@ let key_plans ((Kernels_cases.Pair (x, _) as pair), seed, mode) =
     A.Any (A.create Rig.host d shape)
   in
   let dsts = Array.map dst (Iarray.to_array p.outs) in
-  let map holds =
-    loop_map ~holds p ~dsts:(Iarray.of_array dsts) (Iarray.of_array loads)
+  let map gpu =
+    loop_map ~gpu p ~dsts:(Iarray.of_array dsts) (Iarray.of_array loads)
   in
   let rank = Iarray.length shape in
   let (D.Any d0) = types.(Iarray.get p.outs 0) in
@@ -21398,14 +21391,14 @@ let key_plans ((Kernels_cases.Pair (x, _) as pair), seed, mode) =
     let one = P.v ~ins:p.ins p.nodes ~outs:(Iarray.sub p.outs ~pos:0 ~len:1) in
     let axis = rank - 1 in
     let reduced = Iarray.mapi (fun i e -> if i = axis then 1 else e) shape in
-    let sum holds =
-      loop_reduce ~holds one ~shape ~axes:(Iarray.of_list [ axis ])
+    let sum gpu =
+      loop_reduce ~gpu one ~shape ~axes:(Iarray.of_list [ axis ])
         (Iarray.of_list [ (Nx_kernel.Monoid Sum, 0) ])
         ~dsts:(Iarray.of_list [ A.Any (A.create Rig.host d0 reduced) ])
         (Iarray.of_array loads)
     in
-    let scan holds =
-      loop_scan ~holds one ~axis (Nx_kernel.Monoid Sum, 0)
+    let scan gpu =
+      loop_scan ~gpu one ~axis (Nx_kernel.Monoid Sum, 0)
         ~dsts:(Iarray.of_list [ A.Any (A.create Rig.host d0 shape) ])
         (Iarray.of_array loads)
     in
@@ -21467,7 +21460,7 @@ let law_keys case =
         equal ~msg:"launched keys Loop.keys lacks" (list string) []
           (labels (unlisted (launched r)))
   in
-  List.iter (fun plan -> check (plan plain_holds)) (key_plans case);
+  List.iter (fun plan -> check (plan plain_gpu)) (key_plans case);
   let has c = List.mem c !classes in
   cover "a costly float32 kind" (has Kn.key_slow);
   cover "a complex64 binary kind" (has Kn.key_c64);
@@ -21715,9 +21708,9 @@ let test_class_rule () =
    then waits for each. A call that finds none of its keys kept, as every call
    under [bound_keys 1] after [forget_keys], gives the bits and the launches of
    the same call that finds them kept: a map of complex64's exp beside int64's
-   sum, a sum of complex64's exp, a Logsumexp of float32's exp, and a Logsumexp
-   scan of float32's real part of complex64's exp. Each takes at least two
-   keys. *)
+   sum, a map of complex64's exp beside complex64's product and float32's sine,
+   a sum of complex64's exp, a Logsumexp of float32's exp, and a Logsumexp scan
+   of float32's real part of complex64's exp. Each takes at least two keys. *)
 let test_cold_calls () =
   let st = Random.State.make [| 7 |] in
   let c64 = D.Any D.Complex64 and i64 = D.Any D.Int64 in
@@ -21950,7 +21943,7 @@ let test_direct_keys () =
           A.Any (A.create Rig.host into [| 4 |]))
     in
     let plan =
-      loop_reduce ~holds:plain_holds p ~shape:(Iarray.of_array shape)
+      loop_reduce ~gpu:plain_gpu p ~shape:(Iarray.of_array shape)
         ~axes:(Iarray.of_list [ 0; 2 ])
         (Iarray.of_list [ (r, 0) ])
         ~dsts:(Iarray.of_array dsts)
@@ -21985,11 +21978,11 @@ let law_grants case =
       asked := (k, cs) :: !asked;
     declared k cs
   in
-  let holds = fewest ~ranked:declared grant in
+  let gpu = fewest ~ranked:declared grant in
   List.iter
     (fun plan ->
       asked := [];
-      let r = plan holds in
+      let r = plan gpu in
       let ks = launched r in
       let missing among = List.filter (fun k -> not (List.mem k among)) in
       if Result.is_ok r then
