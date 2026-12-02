@@ -1,3 +1,20 @@
+;; The site is a project of its own, so the workspace root's env does not
+;; reach it. Since dune language 3.21 the dev profile compiles with the
+;; compiler's default warnings, which leave unused values, opens and fields
+;; unreported: keep dune's stricter development set. WINDTRAP_TIMEOUT bounds
+;; every test, so a hung test fails by name. Nor do the root env's sanitize
+;; settings, so the site does not build under the sanitize profile.
+
+(env
+ (dev
+  (flags
+   (:standard %{dune-warnings}))
+  (env-vars
+   (WINDTRAP_TIMEOUT 60)))
+ (_
+  (env-vars
+   (WINDTRAP_TIMEOUT 60))))
+
 ;; The site: every page, post and page of the docs. Links in the docs are
 ;; checked against the files they name, so the files Markdown links to are
 ;; dependencies: Markdown, interfaces, data, and the dune files that make

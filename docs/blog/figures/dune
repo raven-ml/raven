@@ -1,3 +1,14 @@
+; The docs are a project of their own, so the workspace root's env does not
+; reach them. Since dune language 3.21 the dev profile compiles with the
+; compiler's default warnings, which leave unused values, opens and fields
+; unreported: keep dune's stricter development set. Nor do the root env's
+; sanitize settings, so the docs do not build under the sanitize profile.
+
+(env
+ (dev
+  (flags
+   (:standard %{dune-warnings}))))
+
 ; The post's figures. docs/assets, which the site copies, holds them: runtest
 ; fails when they differ from what the generator draws, and `dune promote`
 ; updates them.

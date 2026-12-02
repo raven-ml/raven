@@ -1,0 +1,18 @@
+(lang dune 3.22)
+
+; The site is never released: its package holds the stanzas of its
+; directory so that a release build of raven's packages (dune build -p)
+; leaves them out. It lists no dependencies: raven's packages bring cmarkit,
+; quill and windtrap, so the workspace's lock covers them.
+
+(name www)
+
+(using directory-targets 0.1)
+
+(implicit_transitive_deps false)
+
+(package
+ (name www)
+ (dir .)
+ (synopsis "raven's website")
+ (allow_empty))

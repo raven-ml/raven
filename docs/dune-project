@@ -1,0 +1,17 @@
+(lang dune 3.22)
+
+; The docs are never released: their package holds the stanzas of their
+; directories, such as the generator of a post's figures, so that a release
+; build of raven's packages (dune build -p) leaves them out. It lists no
+; dependencies: raven's packages bring hugin, so the workspace's lock covers
+; it.
+
+(name docs)
+
+(implicit_transitive_deps false)
+
+(package
+ (name docs)
+ (dir .)
+ (synopsis "raven's docs and posts")
+ (allow_empty))
