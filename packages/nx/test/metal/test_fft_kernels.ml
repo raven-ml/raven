@@ -3076,6 +3076,80 @@ let test_moves () =
   equal ~msg:"a side's axes past the words" (list string) all_tailed
     (List.filter (Hashtbl.mem tailed) all_tailed)
 
+(* The keys of [c]'s launches, each once. *)
+let keys_of (c : F.call) =
+  List.sort_uniq compare (List.filter_map F.key (Array.to_list c.launches))
+
+(* Two calls whose steps launch keys. Domains plan them one at a time
+   ({!keyed_lock}). *)
+let keyed_lock = Mutex.create ()
+
+let keyed_calls =
+  lazy
+    (Array.map
+       (fun n -> plan (c2c "c2c" ~axes:[| 1 |] (packed [| 3; n |])))
+       [| 64; 128 |])
+
+let keyed_call i =
+  Mutex.protect keyed_lock (fun () -> (Lazy.force keyed_calls).(i))
+
+(* The calls a device prepared since it forgot its keys, by their index in
+   [keyed_calls]. The device is one, so every value of a program shares one. *)
+type prepared = { mutable calls : int list }
+
+let prepared = { calls = [] }
+
+(* nx_metal.mli's prepare, on domains that prepare two calls at once: the device
+   keeps each key of the calls prepared, once, whichever domains make it. *)
+let prepared_keys_hold =
+  let call = Gen.int_range 0 1 in
+  let dev = abstract "d" in
+  let fresh () =
+    ignore (keyed_call 0);
+    let d = S.device () in
+    Nx_metal.forget_keys d;
+    d
+  in
+  let kept h =
+    List.length
+      (List.sort_uniq compare
+         (List.concat_map (fun i -> keys_of (keyed_call i)) h.calls))
+  in
+  stateful ~domains:2 ~count:10 "a device's prepared keys"
+    [
+      command "fresh"
+        (Gen.unit @-> makes dev)
+        (fun () ->
+          prepared.calls <- [];
+          prepared)
+        fresh;
+      command "prepare"
+        (call @-> dev ^-> returns unit)
+        (fun i h -> h.calls <- i :: h.calls)
+        (fun i d -> Nx_metal.prepare d [ keyed_call i ]);
+      command "kept" (dev ^-> returns int) kept Nx_metal.kept_keys_on;
+    ]
+
+(* nx_metal.mli's start_key and prepare: a key a call started, then prepared by
+   two domains at once, is made once and kept once, as is each other key of the
+   call. *)
+let test_started_prepare () =
+  let d = S.device () in
+  let call = keyed_call 0 in
+  let keys = keys_of call in
+  let k, cs =
+    match keys with key :: _ -> key | [] -> fail "no key launched"
+  in
+  Nx_metal.forget_keys d;
+  let before = Nx_metal.started_keys d in
+  Nx_metal.start_key d k cs;
+  let other = Domain.spawn (fun () -> Nx_metal.prepare d [ call ]) in
+  Nx_metal.prepare d [ call ];
+  Domain.join other;
+  equal ~msg:"pipelines started" int (List.length keys)
+    (Nx_metal.started_keys d - before);
+  equal ~msg:"keys kept" int (List.length keys) (Nx_metal.kept_keys_on d)
+
 let () =
   exit
     (run "nx_metal_fft_kernels"
@@ -3092,6 +3166,9 @@ let () =
              test "a step of 4096 points writes its model's bits" test_step;
              test "a column step writes the step's bits" test_column_step;
              test "a specialised step writes its model's bits" test_key_step;
+             prepared_keys_hold;
+             test "a started key prepared by two domains is made and kept once"
+               test_started_prepare;
              test "a long line's steps are FFTs alone" test_unrun_step;
              prop ~count:24 ~examples:delta_edges
                "the step's model is the DFT within its bound" delta_case

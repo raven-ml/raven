@@ -193,39 +193,6 @@ let made (k, cs) image =
   | Some f -> f
   | None -> failwith ("nx.metal: no metallib of keys holds " ^ Plan.label k cs)
 
-(* The function of key [key] from its started [image], whose groups take
-   [threads] threads, kept. *)
-let finish keys ((k, cs) as key) image ~threads =
-  let f = made key image in
-  match Rig.Image.threads f with
-  | Some t when t < threads ->
-      failwith
-        (Printf.sprintf "nx.metal: %s's groups hold at most %d threads, not %d"
-           (Plan.label k cs) t threads)
-  | Some _ | None -> Cache.keep ~count:(Atomic.get keys_bound) keys key f
-
-(* The function of each key of [keys], each with its groups' threads, in a list
-   of the call's own: those [dv] keeps, found, then the others, all started
-   before any is waited for. The list holds them while the call makes its parts,
-   so that a key [dv] drops meanwhile ([keys_bound]) is not made again. A call
-   has few distinct keys. *)
-let call_keys dv (keys : ((Kernels.t * int array) * int) list) =
-  let kept, todo =
-    List.partition_map
-      (fun (key, threads) ->
-        match Cache.find dv.keys key with
-        | Some f -> Left (key, f)
-        | None -> Right (key, threads))
-      keys
-  in
-  let started =
-    List.map (fun (key, threads) -> (key, start dv.rig key, threads)) todo
-  in
-  List.fold_left
-    (fun found (key, image, threads) ->
-      (key, finish dv.keys key image ~threads) :: found)
-    kept started
-
 (* Records [key] in [refused]. *)
 let rec refuse refused key =
   let ks = Atomic.get refused in
@@ -274,21 +241,66 @@ let made_grant keys refused ((k, _) as key) f =
     ignore (Cache.keep ~count:(Atomic.get keys_bound) keys key f);
   t
 
-(* The grant of [key], started in [s] as [image]: its pipeline waited for, then
-   kept or refused ({!made_grant}) as [image] leaves [s], under [s]'s lock, so
-   that a domain that misses the key finds it in [keys] or in [s]. *)
-let grant_of s keys refused key image =
+(* [f] of the function of [key] from its started [image], the pipeline waited
+   for, applied as [image] leaves [s], under [s]'s lock, so that a domain that
+   misses the key finds it in [keys] or in [s]. *)
+let leaving s key image f =
   let other (key', image') = not (key' = key && image' == image) in
   let settle () = s.images <- List.filter other s.images in
   match made key image with
-  | f ->
+  | m ->
       Mutex.protect s.lock @@ fun () ->
       settle ();
-      made_grant keys refused key f
+      f m
   | exception e ->
       let bt = Printexc.get_raw_backtrace () in
       Mutex.protect s.lock settle;
       Printexc.raise_with_backtrace e bt
+
+(* The grant of [key], started in [s] as [image]: kept or refused
+   ({!made_grant}) as [image] leaves [s] ({!leaving}). *)
+let grant_of s keys refused key image =
+  leaving s key image (made_grant keys refused key)
+
+(* The function of key [key] from its started [image], whose groups take
+   [threads] threads, kept unless [keys] has it, as [image] leaves [s]
+   ({!leaving}). *)
+let finish s keys ((k, cs) as key) image ~threads =
+  leaving s key image @@ fun f ->
+  match Rig.Image.threads f with
+  | Some t when t < threads ->
+      failwith
+        (Printf.sprintf "nx.metal: %s's groups hold at most %d threads, not %d"
+           (Plan.label k cs) t threads)
+  | Some _ | None -> (
+      match Cache.find keys key with
+      | Some kept -> kept
+      | None -> Cache.keep ~count:(Atomic.get keys_bound) keys key f)
+
+(* The function of each key of [keys], each with its groups' threads, in a list
+   of the call's own: those [dv] keeps, found, then the others, all started, or
+   found started by another call ({!started}), before any is waited for. The
+   list holds them while the call makes its parts, so that a key [dv] drops
+   meanwhile ([keys_bound]) is not made again. A call has few distinct keys. *)
+let call_keys dv (keys : ((Kernels.t * int array) * int) list) =
+  let kept, todo =
+    List.partition_map
+      (fun (key, threads) ->
+        match Cache.find dv.keys key with
+        | Some f -> Left (key, f)
+        | None -> Right (key, threads))
+      keys
+  in
+  let images =
+    List.map
+      (fun (key, threads) ->
+        (key, started dv.starting dv.keys dv.rig key, threads))
+      todo
+  in
+  List.fold_left
+    (fun found (key, image, threads) ->
+      (key, finish dv.starting dv.keys key image ~threads) :: found)
+    kept images
 
 (* The GPUs nx.metal plans for on the device of [rig] whose library is [image]
    and [funcs], whose keys are [keys], whose refused keys are [refused] and
