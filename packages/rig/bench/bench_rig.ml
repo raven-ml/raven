@@ -493,6 +493,10 @@ let stop_rivals (stop, ds) =
    single creates held one or none. *)
 let creates = 8192
 
+(* A software device beside 6M words of OCaml structure live, 2M references
+   and the array holding them: a step that keeps its model's structure. *)
+let beside_heap () = (memory (), Array.init (2 * mib) (fun i -> ref i))
+
 let buffer_rows =
   Thumper.group "buffer"
     [
@@ -506,6 +510,13 @@ let buffer_rows =
           done);
       Thumper.bench "host-create-1M" (create Rig.host mib);
       row "memory-create-cached-4K" memory (fun d -> create d (4 * kib) ());
+      (* A result of 4 MiB dropped each call beside that heap. Below the
+         collector's bound, it starts in the minor heap and returns at a
+         minor collection, its birth bringing an eighth of its share of a
+         major cycle; from the major heap it would bring its whole share,
+         part of a marking of the heap, every call. *)
+      row "memory-drop-4M/heap-6M-words" beside_heap (fun (d, _) ->
+          create d (4 * mib) ());
       (* A software device's borrow of another's memory, dropped: a borrow
          that holds no mapping, as nx's placements and a compiled run's
          copies make. *)

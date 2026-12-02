@@ -312,6 +312,28 @@ static mlsize_t pace(mlsize_t mem, mlsize_t room, intnat live) {
   return max;
 }
 
+/* The cycles a buffer's bytes bring at birth when it starts young
+   ("Pacing the collector"): one per this many bounds of them. */
+#define YOUNG_SHARE 8
+
+/* The bytes [*mem] and bound [*max] that the custom block of a buffer of
+   [*mem] bytes states so that it starts in the minor heap, below the bound
+   and at any size ("Pacing the collector"). The runtime only ever keeps a
+   block of [custom_minor_max_size] bytes young and paces by the ratio of the
+   two numbers alone, so a larger buffer states that many bytes of a bound
+   in proportion. Its share of a cycle at birth is charged here, before the
+   block exists, so that a collection the charge requests cannot promote it.
+   A buffer at least as large as the bound is left to the major heap, as it
+   would be promoted live with a full cycle's work. */
+static void start_young(mlsize_t *mem, mlsize_t *max) {
+  uintnat young =
+      atomic_load_explicit(&caml_custom_minor_max_bsz, memory_order_relaxed);
+  if (*mem <= young || young == 0 || *mem >= *max) return;
+  caml_adjust_gc_speed(*mem, YOUNG_SHARE * *max);
+  *max = (mlsize_t)((double)*max / (double)*mem * (double)young);
+  *mem = young;
+}
+
 /* A token that puts [v_record] on the list [v_list] once it is collected,
    and paces the collector by the [v_mem] bytes it holds, out of [v_room] its
    device has left, with [v_live] for memory the host shares ([pace]); or
@@ -323,10 +345,11 @@ value caml_rig_token(value v_list, value v_record, value v_mem,
   CAMLlocal1(v);
   mlsize_t mem = (mlsize_t)Long_val(v_mem);
   struct release_list *l = (struct release_list *)Long_val(v_list);
+  mlsize_t stated = mem;
+  mlsize_t max = pace(mem, (mlsize_t)Long_val(v_room), Long_val(v_live));
+  start_young(&stated, &max);
   /* What may raise comes first, so a raise leaves the count as it was. */
-  v = caml_alloc_custom(&token_ops, sizeof(struct token), mem,
-                        pace(mem, (mlsize_t)Long_val(v_room),
-                             Long_val(v_live)));
+  v = caml_alloc_custom(&token_ops, sizeof(struct token), stated, max);
   struct token *t = Data_custom_val(v);
   atomic_init(&t->list, NULL);
   t->node = NULL;
@@ -517,8 +540,8 @@ static LINED(_Atomic intnat) heap_collected;
    buffers that died young, made after the previous cycle ended, which it
    never held: only the buffers made before it ended count as collected.
 
-   A buffer below the bound starts in the minor heap whatever its size
-   ([heap_bigarray]). The runtime keeps young a custom block of at most
+   A buffer below the bound starts in the minor heap whatever its size, a host
+   buffer and a device's buffer alike ([start_young]). The runtime keeps young a custom block of at most
    [custom_minor_max_size] bytes and allocates a larger one in the major heap,
    so a dropped large buffer would wait for a major cycle, whose work is
    marking the heap: at the default ratio, 3.4 bytes of heap per byte of
@@ -532,7 +555,7 @@ static LINED(_Atomic intnat) heap_collected;
    cycles, a program whose results all die young would run none, and a large
    buffer it dropped earlier would stay out of the C library indefinitely. So
    the bytes of a young buffer over [custom_minor_max_size] also count at
-   birth, a share of one eighth of the bound ([HEAP_YOUNG_SHARE]): a cycle per
+   birth, a share of one eighth of the bound ([YOUNG_SHARE]): a cycle per
    eight bounds of churn, an eighth of the marking of a block that starts in
    the major heap, about what writing a result's bytes costs. */
 
@@ -1084,31 +1107,15 @@ value caml_rig_heap_init(value v_kept_from) {
   return Val_unit;
 }
 
-/* The cycles a host buffer's bytes bring at birth when it starts young
-   ("Pacing the collector"): one per this many bounds of them. */
-#define HEAP_YOUNG_SHARE 8
-
 /* The [n] bytes at [data], allocated from [base], as a [char] bigarray,
    which paces major cycles by the program's memory ([heap_cycle_bytes]),
    whatever its size, and minor collections by the same bound: the runtime
-   takes one bound for both. The block starts in the minor heap, below the
-   bound and at any size. The runtime only ever keeps a block of
-   [custom_minor_max_size] bytes young and paces by the ratio of the two
-   numbers alone, so a larger buffer states that many bytes of a bound in
-   proportion. A larger buffer at least as large as the bound is left to the
-   major heap, as it would be promoted live with a full cycle's work. Its
-   share of a cycle ("Pacing the collector") is charged before the block
-   exists, so that a collection the charge requests cannot promote it. */
+   takes one bound for both. The block starts in the minor heap below the
+   bound ([start_young]). */
 static value heap_bigarray(void *base, void *data, size_t n) {
   size_t f = heap_footprint(n);
   mlsize_t mem = f, max = heap_cycle_bytes();
-  uintnat young =
-      atomic_load_explicit(&caml_custom_minor_max_bsz, memory_order_relaxed);
-  if (f > young && young > 0 && f < max) {
-    caml_adjust_gc_speed(f, HEAP_YOUNG_SHARE * max);
-    max = (mlsize_t)((double)max / (double)f * (double)young);
-    mem = young;
-  }
+  start_young(&mem, &max);
   value ba = caml_alloc_custom(&heap_ops, HEAP_BLOCK_BYTES, mem, max);
   struct caml_ba_array *b = Caml_ba_array_val(ba);
   b->data = data;

@@ -1675,6 +1675,52 @@ let garbage_law (share, words, raised) =
     (fun () -> garbage_churn d ~live share);
   ignore (Sys.opaque_identity heap)
 
+(* A software device's buffer below the bound that dies young costs an eighth
+   of its share of a major cycle, at any heap, as a host buffer does: it
+   starts in the minor heap, returns at a minor collection, and counts an
+   eighth of its bytes at birth. Over 24 bounds of churn, cycles stay within
+   an eighth of the bounds and the promotion of the buffer live at each
+   minor collection the churn brings. A buffer in the major heap from birth
+   would bring one cycle per bound, three times the law's count at an eighth
+   of the bound or less; the cases there tell the two paces apart. The
+   heaps are none and 16M words, whose share of the program's memory is past
+   the floor on any host whose last-level cache is under about 70 MiB. *)
+let young_shares = [| 1. /. 32.; 0.125; 0.5 |]
+
+let young_cases =
+  Gen.with_pp
+    (fun ppf (share, words) ->
+      Format.fprintf ppf "buffers of %g bounds beside %d words"
+        young_shares.(share) words)
+    Gen.(
+      pair
+        (int_range 0 (Array.length young_shares - 1))
+        (of_list [ 0; 16 * kib * kib ]))
+
+let young_law (share, words) =
+  let share = young_shares.(share) in
+  cover ~share:0.2 "at an eighth of the bound or less" (share <= 0.125);
+  cover ~share:0.2 "beside a heap" (words > 0);
+  let d = Lazy.force garbage_device in
+  let heap = Array.make words 0. in
+  collect d;
+  Rig.free_cache d;
+  let bound = pace_bound 0 in
+  let n = kib * Int.max 1 (int_of_float (share *. bound) / kib) in
+  let calls = int_of_float (24. /. share) in
+  let before = (Gc.quick_stat ()).major_collections in
+  for _ = 1 to calls do
+    ignore (Sys.opaque_identity (B.create d n))
+  done;
+  let cycles = (Gc.quick_stat ()).major_collections - before in
+  ignore (Sys.opaque_identity heap);
+  let made = Float.of_int (calls * n) in
+  at_most ~msg:"major cycles over 24 bounds dropped young" float_exact
+    ~than:
+      ((margin *. (made /. bound *. ((1. /. 8.) +. (Float.of_int n /. bound))))
+      +. 2.)
+    (Float.of_int cycles)
+
 (* The runtime's parameters ([Gc.control]) that the pace reads or that a library
    could tune, by name. *)
 let parameters () =
@@ -2473,6 +2519,10 @@ let tests =
           "a software device's dropped buffers hold three shares of the pace \
            and two buffers at most"
           ~count:16 garbage_cases garbage_law;
+        prop
+          "a software device's buffer that dies young brings an eighth of its \
+           cycle at any heap"
+          ~count:6 young_cases young_law;
         test
           "a software device's dropped buffers of many budgets never force a \
            collection"

@@ -1071,7 +1071,9 @@ val failure : unit -> string option
        minor heap holds bring a minor collection once they reach the same
        bound.}
     {- A dropped buffer of another device holds its memory until a
-       collection frees it, as a host buffer does. A budget's {e room} is
+       collection frees it, as a host buffer does. It starts in the minor
+       heap, and counts an eighth of its bytes at birth, as a host buffer
+       does, against the bound below. A budget's {e room} is
        the bytes it has left. Memory that counts in the host's budget, a
        driver's device's [Pinned] memory, brings a cycle as host buffers do,
        floors included, beside the bytes live in the host's budget at the
