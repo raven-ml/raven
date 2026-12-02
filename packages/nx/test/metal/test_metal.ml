@@ -22024,10 +22024,11 @@ let law_grants case =
 let tape_sets =
   let every = (1 lsl Kn.keys) - 1 in
   let fixed = [| 0; every; 0b101; 1 lsl (Kn.keys - 1) |] in
+  let n = Array.length fixed in
   Gen.list
     (Gen.map
-       (fun (i, any) -> if i < Array.length fixed then fixed.(i) else any)
-       (Gen.pair (Gen.int_range 0 (Array.length fixed)) (Gen.int_range 0 every)))
+       (fun (i, any) -> if i < n then fixed.(i) else any)
+       (Gen.pair (Gen.int_range 0 n) (Gen.int_range 0 every)))
 
 let law_tape_keys sets =
   let t = Nx_metal.Loop.tape () in
