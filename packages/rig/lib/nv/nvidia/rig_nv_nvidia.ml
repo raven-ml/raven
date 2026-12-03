@@ -12,7 +12,7 @@
    any.
 
    References:
-   - NVIDIA's open-gpu-kernel-modules, releases 570.144, 580, 610 and 615:
+   - NVIDIA's open-gpu-kernel-modules, releases 570.144, 580, 610, 615 and 620:
      kernel-open/common/inc/nv-ioctl-numbers.h and nv-ioctl.h (the escape
      ioctls), src/nvidia/arch/nvalloc/unix/include/nv_escape.h,
      src/common/sdk/nvidia/inc/nvos.h (NVOS00, NVOS02, NVOS21, NVOS32,
@@ -194,9 +194,10 @@ let fits g what s =
     Ok true
 
 (* Maps the memory object [h] of [size] bytes into the process at [va], with
-   the caching the RM picks whatever the request, uncached for the GPU's
-   registers: [Ok false] if the GPU's window onto its memory (BAR1) has no
-   room or the process no file left. *)
+   the caching the RM picks, uncached for the GPU's registers: [Ok false] if
+   the GPU's window onto its memory (BAR1) has no room or the process no file
+   left. The request names no caching: releases up to 615 replace what it
+   names, and 620 has no field for it. *)
 let map_to_cpu g h size va =
   Result.map (Option.value ~default:false) @@ with_file g
   @@ fun fd ->
@@ -209,8 +210,6 @@ let map_to_cpu g h size va =
   set w (at M.h_device) g.device;
   set w (at M.h_memory) h;
   set w (at M.length) size;
-  set w (at M.flags)
-    (bits D.nvos33_flags_caching_type D.nvos33_flags_caching_type_default);
   let what = "mapping GPU memory into the process" in
   let* () = Rm.escape g.c.ctl D.nv_esc_rm_map_memory w what in
   let* ok = fits g what (get w (at M.status)) in
@@ -544,8 +543,8 @@ let allocate r p =
   if not r.made then fitted g what s
 
 (* Maps [r]'s object into the process at [r]'s addresses, write-combined, the
-   caching the RM picks for video memory whatever the request. No room in the
-   GPU's window onto its memory (BAR1) is no memory. *)
+   caching the RM picks for video memory. No room in the GPU's window onto its
+   memory (BAR1) is no memory. *)
 let map_bar r =
   let g = r.parent in
   let module W = D.Nvos33_with_fd in
@@ -558,8 +557,6 @@ let map_bar r =
   set w (at M.h_device) g.device;
   set w (at M.h_memory) r.memory;
   set w (at M.length) r.bytes;
-  set w (at M.flags)
-    (bits D.nvos33_flags_caching_type D.nvos33_flags_caching_type_default);
   open_file r;
   set w W.fd r.spare;
   ok (Rm.escape g.c.ctl D.nv_esc_rm_map_memory w what);

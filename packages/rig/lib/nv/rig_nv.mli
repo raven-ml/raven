@@ -785,9 +785,9 @@ val make : word:nativeint -> 'm path -> (t, string) result
 
     It then takes its first measure of the GPU's timer through [p.clock].
 
-    [Error msg] if [p.rm.release] is none of [570], [580], [610] and [615], if
-    the RM refuses an object, if [p] lacks the memory, or if [p.clock]
-    cannot read the timer. A failed [make] frees what it allocated, but an
+    [Error msg] if [p.rm.release] is none of [570], [580], [610], [615] and
+    [620], if the RM refuses an object, if [p] lacks the memory, or if
+    [p.clock] cannot read the timer. A failed [make] frees what it allocated, but an
     object the RM does not free, or a registration [p] does not end, and the
     memory either names, which the GPU may still read: [msg] then says what
     stays, after its reason, and a fault of that give-back. [p]'s own objects

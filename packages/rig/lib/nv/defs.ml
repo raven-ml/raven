@@ -18,7 +18,7 @@
    Copyright (c) 1993-2026, NVIDIA CORPORATION
    Copyright (c) 2003-2016 NVIDIA Corporation
    Copyright (c) 2006-2024 NVIDIA CORPORATION & AFFILIATES
-   Copyright (c) 2006-2025 NVIDIA CORPORATION & AFFILIATES
+   Copyright (c) 2006-2026 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2007-2024 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2007-2025 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2009-2022 NVIDIA CORPORATION & AFFILIATES
@@ -49,8 +49,8 @@
    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
    DEALINGS IN THE SOFTWARE. *)
 
-(* The releases whose layouts are below: 570.144, 580.105.08, 610.43.03, 615.71.09. *)
-let releases = [ 570; 580; 610; 615 ]
+(* The releases whose layouts are below: 570.144, 580.105.08, 610.43.03, 615.71.09, 620.70.10. *)
+let releases = [ 570; 580; 610; 615; 620 ]
 
 (* Constants, the same in every release. *)
 let kepler_channel_group_a = 0xa06c
@@ -69,12 +69,6 @@ let nv_ctxshare_allocation_flags_subcontext = (0, 2)
 
 (* Structs: each field is (byte offset, bytes), an array's (offset, bytes
    of an element, elements). *)
-module Ctxshare_alloc = struct
-  let sizeof = 12
-  let h_va_space = (0, 4)
-  let flags = (4, 4)
-end
-
 module Nv83de_alloc = struct
   let sizeof = 12
   let h_app_client = (4, 4)
@@ -184,6 +178,12 @@ let access_types = [
 
 (* What differs between the releases. *)
 module type RELEASE = sig
+  module Ctxshare_alloc : sig
+    val sizeof : int
+    val h_va_space : int * int
+    val flags : int * int
+  end
+
   module Channel_group_alloc : sig
     val sizeof : int
     val engine_type : int * int
@@ -210,6 +210,12 @@ module type RELEASE = sig
 end
 
 module R570 : RELEASE = struct
+  module Ctxshare_alloc = struct
+    let sizeof = 12
+    let h_va_space = (0, 4)
+    let flags = (4, 4)
+  end
+
   module Channel_group_alloc = struct
     let sizeof = 20
     let engine_type = (0xc, 4)
@@ -310,6 +316,12 @@ module R570 : RELEASE = struct
 end
 
 module R580 : RELEASE = struct
+  module Ctxshare_alloc = struct
+    let sizeof = 12
+    let h_va_space = (0, 4)
+    let flags = (4, 4)
+  end
+
   module Channel_group_alloc = struct
     let sizeof = 20
     let engine_type = (0xc, 4)
@@ -412,6 +424,12 @@ module R580 : RELEASE = struct
 end
 
 module R610 : RELEASE = struct
+  module Ctxshare_alloc = struct
+    let sizeof = 12
+    let h_va_space = (0, 4)
+    let flags = (4, 4)
+  end
+
   module Channel_group_alloc = struct
     let sizeof = 20
     let engine_type = (0xc, 4)
@@ -514,6 +532,12 @@ module R610 : RELEASE = struct
 end
 
 module R615 : RELEASE = struct
+  module Ctxshare_alloc = struct
+    let sizeof = 12
+    let h_va_space = (0, 4)
+    let flags = (4, 4)
+  end
+
   module Channel_group_alloc = struct
     let sizeof = 28
     let engine_type = (0xc, 4)
@@ -615,10 +639,119 @@ module R615 : RELEASE = struct
   ]
 end
 
+module R620 : RELEASE = struct
+  module Ctxshare_alloc = struct
+    let sizeof = 16
+    let h_va_space = (0, 4)
+    let flags = (4, 4)
+  end
+
+  module Channel_group_alloc = struct
+    let sizeof = 32
+    let engine_type = (0xc, 4)
+  end
+
+  module Gpfifo_alloc = struct
+    let sizeof = 376
+    let h_object_error = (0, 4)
+    let h_object_buffer = (4, 4)
+    let gp_fifo_offset = (8, 8)
+    let gp_fifo_entries = (0x10, 4)
+    let h_context_share = (0x18, 4)
+    let h_userd_memory = (0x24, 4, 8)
+    let userd_offset = (0x48, 8, 8)
+  end
+
+  module Group_schedule = struct
+    let sizeof = 3
+    let b_enable = (0, 1)
+  end
+
+  let robust_channel_errors = [
+    (0xd, "GR_EXCEPTION");
+    (0xe, "FAKE_ERROR");
+    (0x10, "VBLANK_CALLBACK_TIMEOUT");
+    (0x13, "DISP_MISSED_NOTIFIER");
+    (0x14, "MPEG_ERROR_SW_METHOD");
+    (0x15, "ME_ERROR_SW_METHOD");
+    (0x16, "VP_ERROR_SW_METHOD");
+    (0x17, "UNUSED_ERROR_23");
+    (0x1b, "VP_ERROR");
+    (0x1c, "VP2_ERROR");
+    (0x1d, "BSP_ERROR");
+    (0x1e, "UNUSED_ERROR_30");
+    (0x1f, "FIFO_ERROR_MMU_ERR_FLT");
+    (0x20, "PBDMA_ERROR");
+    (0x21, "SEC_ERROR");
+    (0x22, "MSVLD_ERROR");
+    (0x23, "MSPDEC_ERROR");
+    (0x24, "MSPPP_ERROR");
+    (0x27, "CE0_ERROR");
+    (0x28, "CE1_ERROR");
+    (0x29, "CE2_ERROR");
+    (0x2a, "VIC_ERROR");
+    (0x2b, "RESETCHANNEL_VERIF_ERROR");
+    (0x2c, "GR_FAULT_DURING_CTXSW");
+    (0x2d, "PREEMPTIVE_REMOVAL");
+    (0x2f, "NVENC0_ERROR");
+    (0x30, "GPU_ECC_DBE");
+    (0x3c, "SEC2_ERROR");
+    (0x41, "NVENC1_ERROR");
+    (0x44, "NVDEC0_ERROR");
+    (0x45, "GR_CLASS_ERROR");
+    (0x46, "CE3_ERROR");
+    (0x47, "CE4_ERROR");
+    (0x48, "CE5_ERROR");
+    (0x49, "NVENC2_ERROR");
+    (0x4b, "CE6_ERROR");
+    (0x4c, "CE7_ERROR");
+    (0x4d, "CE8_ERROR");
+    (0x4f, "GPU_HAS_FALLEN_OFF_THE_BUS");
+    (0x51, "VGA_SUBSYSTEM_ERROR");
+    (0x52, "NVJPG0_ERROR");
+    (0x53, "NVDEC1_ERROR");
+    (0x54, "NVDEC2_ERROR");
+    (0x55, "CE9_ERROR");
+    (0x56, "OFA0_ERROR");
+    (0x58, "NVDEC3_ERROR");
+    (0x59, "NVDEC4_ERROR");
+    (0x5e, "CONTAINED_ERROR");
+    (0x5f, "UNCONTAINED_ERROR");
+    (0x60, "NVDEC5_ERROR");
+    (0x61, "NVDEC6_ERROR");
+    (0x62, "NVDEC7_ERROR");
+    (0x63, "NVJPG1_ERROR");
+    (0x64, "NVJPG2_ERROR");
+    (0x65, "NVJPG3_ERROR");
+    (0x66, "NVJPG4_ERROR");
+    (0x67, "NVJPG5_ERROR");
+    (0x68, "NVJPG6_ERROR");
+    (0x69, "NVJPG7_ERROR");
+    (0x7e, "CE10_ERROR");
+    (0x7f, "CE11_ERROR");
+    (0x80, "CE12_ERROR");
+    (0x81, "CE13_ERROR");
+    (0x82, "CE14_ERROR");
+    (0x83, "CE15_ERROR");
+    (0x84, "CE16_ERROR");
+    (0x85, "CE17_ERROR");
+    (0x86, "CE18_ERROR");
+    (0x87, "CE19_ERROR");
+    (0x8a, "DLA_ERROR");
+    (0x8b, "OFA1_ERROR");
+    (0x8d, "FAST_PATH_ERROR");
+    (0x8e, "NVENC3_ERROR");
+    (0x97, "KEY_ROTATION_ERROR");
+    (0x9f, "CHI_NON_DATA_ERROR");
+    (0xae, "UNUSED_ERROR_174");
+  ]
+end
+
 (* The layouts of release [r], if it is one of {!releases}. *)
 let release = function
   | 570 -> Some (module R570 : RELEASE)
   | 580 -> Some (module R580 : RELEASE)
   | 610 -> Some (module R610 : RELEASE)
   | 615 -> Some (module R615 : RELEASE)
+  | 620 -> Some (module R620 : RELEASE)
   | _ -> None

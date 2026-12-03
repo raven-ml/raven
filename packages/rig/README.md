@@ -70,7 +70,7 @@ call that submits it to the moment its memory comes back.
 ## What does it run on?
 
 rig has run on three machines: an M1 Max Mac, a Linux PC with an NVIDIA
-RTX 5000 Ada (kernel driver 615), and a Linux PC with an AMD Radeon AI PRO
+RTX 5000 Ada (kernel drivers 615 and 620), and a Linux PC with an AMD Radeon AI PRO
 R9700 (gfx1201). No test machine runs Windows. The core, host, pool, file
 and CUDA code has paths for Windows that have never run there. A GPU's opener
 goes to `Rig.open_`.
@@ -81,7 +81,7 @@ goes to `Rig.open_`.
 | Files | `Rig_disk.of_file` | tested on all three machines |
 | Apple GPUs, through Metal | `Rig_metal.gpu 0` | tested on the M1 Max |
 | NVIDIA GPUs, through CUDA | `Rig_cuda.gpu 0` | tested on the RTX 5000 Ada |
-| NVIDIA GPUs, through NVIDIA's kernel driver | `Rig_nv_nvidia.gpu 0` | tested on the RTX 5000 Ada with release 615; releases 570, 580 and 610 untested |
+| NVIDIA GPUs, through NVIDIA's kernel driver | `Rig_nv_nvidia.gpu 0` | tested on the RTX 5000 Ada with releases 615 and 620; releases 570, 580 and 610 untested |
 | NVIDIA GPUs, with no kernel driver | `Rig_nv_pci.gpu 0` | written, never run on hardware |
 | AMD GPUs, through `amdgpu` | `Rig_amd_amdgpu.gpu 0` | tested on the R9700 |
 | AMD GPUs, with no kernel driver | `Rig_amd_pci.gpu 0` | tested on the R9700 |

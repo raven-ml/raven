@@ -64,8 +64,8 @@
    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
    DEALINGS IN THE SOFTWARE. *)
 
-(* The releases whose layouts are below: 570.144, 580.105.08, 610.43.03, 615.71.09. *)
-let releases = [ 570; 580; 610; 615 ]
+(* The releases whose layouts are below: 570.144, 580.105.08, 610.43.03, 615.71.09, 620.70.10. *)
+let releases = [ 570; 580; 610; 615; 620 ]
 
 (* Constants, the same in every release. *)
 let nv01_root_client = 0x41
@@ -115,10 +115,6 @@ let nvos32_alloc_flags_ignore_bank_placement = 1
 let nvos32_alloc_flags_persistent_vidmem = 0x10000
 let nvos32_type_image = 0
 let nvos32_type_notifier = 0xd
-let nvos33_flags_caching_type_cached = 0
-let nvos33_flags_caching_type_uncached = 1
-let nvos33_flags_caching_type_writecombined = 2
-let nvos33_flags_caching_type_default = 6
 let nv0000_ctrl_cmd_system_get_build_version_v2 = 0x13e
 let nv0000_ctrl_cmd_gpu_get_id_info_v2 = 0x205
 let nv0080_ctrl_cmd_gpu_get_classlist = 0x800201
@@ -192,7 +188,6 @@ let nvos32_attr_location = (0x19, 2)
 let nvos32_attr2_gpu_cacheable = (2, 2)
 let nvos32_attr2_page_size_huge = (0x14, 2)
 let nvos32_attr2_zbc = (0, 2)
-let nvos33_flags_caching_type = (0x17, 3)
 let nv2080_gpu_cmd_gpu_get_gid_flags_format = (0, 2)
 let nv2080_ctrl_perf_boost_flags_cmd = (0, 2)
 let nv2080_ctrl_perf_boost_flags_cuda = (4, 1)
@@ -270,7 +265,6 @@ module Nvos33 = struct
   let length = (0x18, 8)
   let p_linear_address = (0x20, 8)
   let status = (0x28, 4)
-  let flags = (0x2c, 4)
 end
 
 module Nvos54 = struct
@@ -1327,10 +1321,220 @@ module R615 : RELEASE = struct
   ]
 end
 
+module R620 : RELEASE = struct
+  module Global_sm_order = struct
+    let sizeof = 10264
+    let num_sm = (0x2800, 2)
+  end
+
+  module Fb_get_info = struct
+    let sizeof = 1028
+    let fb_info_list_size = (0, 4)
+    let fb_info_list = (4, 8, 0x80)
+  end
+
+  module Vaspace_alloc = struct
+    let sizeof = 56
+    let index = (0, 4)
+    let flags = (4, 4)
+    let va_size = (8, 8)
+    let va_base = (0x28, 8)
+  end
+
+  module Uvm_free = struct
+    let sizeof = 16
+    let base = (0, 8)
+    let length = None
+    let rm_status = (8, 4)
+  end
+
+  module Uvm_unregister_channel = struct
+    let sizeof = 12
+    let gpu_uuid = None
+    let h_client = (0, 4)
+    let h_channel = (4, 4)
+    let rm_status = (8, 4)
+  end
+
+  let reset_reasons = [
+    (0, "DEFAULT");
+    (1, "VERIF");
+    (2, "MMU_FLT");
+    (3, "KILL_PROCESS");
+  ]
+
+  let statuses = [
+    (0, "NV_OK");
+    (0xffff, "NV_ERR_GENERIC");
+    (1, "NV_ERR_BROKEN_FB");
+    (2, "NV_ERR_BUFFER_TOO_SMALL");
+    (3, "NV_ERR_BUSY_RETRY");
+    (4, "NV_ERR_CALLBACK_NOT_SCHEDULED");
+    (5, "NV_ERR_CARD_NOT_PRESENT");
+    (6, "NV_ERR_CYCLE_DETECTED");
+    (7, "NV_ERR_DMA_IN_USE");
+    (8, "NV_ERR_DMA_MEM_NOT_LOCKED");
+    (9, "NV_ERR_DMA_MEM_NOT_UNLOCKED");
+    (0xa, "NV_ERR_DUAL_LINK_INUSE");
+    (0xb, "NV_ERR_ECC_ERROR");
+    (0xc, "NV_ERR_FIFO_BAD_ACCESS");
+    (0xd, "NV_ERR_FREQ_NOT_SUPPORTED");
+    (0xe, "NV_ERR_GPU_DMA_NOT_INITIALIZED");
+    (0xf, "NV_ERR_GPU_IS_LOST");
+    (0x10, "NV_ERR_GPU_IN_FULLCHIP_RESET");
+    (0x11, "NV_ERR_GPU_NOT_FULL_POWER");
+    (0x12, "NV_ERR_GPU_UUID_NOT_FOUND");
+    (0x13, "NV_ERR_HOT_SWITCH");
+    (0x14, "NV_ERR_I2C_ERROR");
+    (0x15, "NV_ERR_I2C_SPEED_TOO_HIGH");
+    (0x16, "NV_ERR_ILLEGAL_ACTION");
+    (0x17, "NV_ERR_IN_USE");
+    (0x18, "NV_ERR_INFLATE_COMPRESSED_DATA_FAILED");
+    (0x19, "NV_ERR_INSERT_DUPLICATE_NAME");
+    (0x1a, "NV_ERR_INSUFFICIENT_RESOURCES");
+    (0x1b, "NV_ERR_INSUFFICIENT_PERMISSIONS");
+    (0x1c, "NV_ERR_INSUFFICIENT_POWER");
+    (0x1d, "NV_ERR_INVALID_ACCESS_TYPE");
+    (0x1e, "NV_ERR_INVALID_ADDRESS");
+    (0x1f, "NV_ERR_INVALID_ARGUMENT");
+    (0x20, "NV_ERR_INVALID_BASE");
+    (0x21, "NV_ERR_INVALID_CHANNEL");
+    (0x22, "NV_ERR_INVALID_CLASS");
+    (0x23, "NV_ERR_INVALID_CLIENT");
+    (0x24, "NV_ERR_INVALID_COMMAND");
+    (0x25, "NV_ERR_INVALID_DATA");
+    (0x26, "NV_ERR_INVALID_DEVICE");
+    (0x27, "NV_ERR_INVALID_DMA_SPECIFIER");
+    (0x28, "NV_ERR_INVALID_EVENT");
+    (0x29, "NV_ERR_INVALID_FLAGS");
+    (0x2a, "NV_ERR_INVALID_FUNCTION");
+    (0x2b, "NV_ERR_INVALID_HEAP");
+    (0x2c, "NV_ERR_INVALID_INDEX");
+    (0x2d, "NV_ERR_INVALID_IRQ_LEVEL");
+    (0x2e, "NV_ERR_INVALID_LIMIT");
+    (0x2f, "NV_ERR_INVALID_LOCK_STATE");
+    (0x30, "NV_ERR_INVALID_METHOD");
+    (0x31, "NV_ERR_INVALID_OBJECT");
+    (0x32, "NV_ERR_INVALID_OBJECT_BUFFER");
+    (0x33, "NV_ERR_INVALID_OBJECT_HANDLE");
+    (0x34, "NV_ERR_INVALID_OBJECT_NEW");
+    (0x35, "NV_ERR_INVALID_OBJECT_OLD");
+    (0x36, "NV_ERR_INVALID_OBJECT_PARENT");
+    (0x37, "NV_ERR_INVALID_OFFSET");
+    (0x38, "NV_ERR_INVALID_OPERATION");
+    (0x39, "NV_ERR_INVALID_OWNER");
+    (0x3a, "NV_ERR_INVALID_PARAM_STRUCT");
+    (0x3b, "NV_ERR_INVALID_PARAMETER");
+    (0x3c, "NV_ERR_INVALID_PATH");
+    (0x3d, "NV_ERR_INVALID_POINTER");
+    (0x3e, "NV_ERR_INVALID_REGISTRY_KEY");
+    (0x3f, "NV_ERR_INVALID_REQUEST");
+    (0x40, "NV_ERR_INVALID_STATE");
+    (0x41, "NV_ERR_INVALID_STRING_LENGTH");
+    (0x42, "NV_ERR_INVALID_READ");
+    (0x43, "NV_ERR_INVALID_WRITE");
+    (0x44, "NV_ERR_INVALID_XLATE");
+    (0x45, "NV_ERR_IRQ_NOT_FIRING");
+    (0x46, "NV_ERR_IRQ_EDGE_TRIGGERED");
+    (0x47, "NV_ERR_MEMORY_TRAINING_FAILED");
+    (0x48, "NV_ERR_MISMATCHED_SLAVE");
+    (0x49, "NV_ERR_MISMATCHED_TARGET");
+    (0x4a, "NV_ERR_MISSING_TABLE_ENTRY");
+    (0x4b, "NV_ERR_MODULE_LOAD_FAILED");
+    (0x4c, "NV_ERR_MORE_DATA_AVAILABLE");
+    (0x4d, "NV_ERR_MORE_PROCESSING_REQUIRED");
+    (0x4e, "NV_ERR_MULTIPLE_MEMORY_TYPES");
+    (0x4f, "NV_ERR_NO_FREE_FIFOS");
+    (0x50, "NV_ERR_NO_INTR_PENDING");
+    (0x51, "NV_ERR_NO_MEMORY");
+    (0x52, "NV_ERR_NO_SUCH_DOMAIN");
+    (0x53, "NV_ERR_NO_VALID_PATH");
+    (0x54, "NV_ERR_NOT_COMPATIBLE");
+    (0x55, "NV_ERR_NOT_READY");
+    (0x56, "NV_ERR_NOT_SUPPORTED");
+    (0x57, "NV_ERR_OBJECT_NOT_FOUND");
+    (0x58, "NV_ERR_OBJECT_TYPE_MISMATCH");
+    (0x59, "NV_ERR_OPERATING_SYSTEM");
+    (0x5a, "NV_ERR_OTHER_DEVICE_FOUND");
+    (0x5b, "NV_ERR_OUT_OF_RANGE");
+    (0x5c, "NV_ERR_OVERLAPPING_UVM_COMMIT");
+    (0x5d, "NV_ERR_PAGE_TABLE_NOT_AVAIL");
+    (0x5e, "NV_ERR_PID_NOT_FOUND");
+    (0x5f, "NV_ERR_PROTECTION_FAULT");
+    (0x60, "NV_ERR_RC_ERROR");
+    (0x61, "NV_ERR_REJECTED_VBIOS");
+    (0x62, "NV_ERR_RESET_REQUIRED");
+    (0x63, "NV_ERR_STATE_IN_USE");
+    (0x64, "NV_ERR_SIGNAL_PENDING");
+    (0x65, "NV_ERR_TIMEOUT");
+    (0x66, "NV_ERR_TIMEOUT_RETRY");
+    (0x67, "NV_ERR_TOO_MANY_PRIMARIES");
+    (0x68, "NV_ERR_UVM_ADDRESS_IN_USE");
+    (0x69, "NV_ERR_MAX_SESSION_LIMIT_REACHED");
+    (0x6a, "NV_ERR_LIB_RM_VERSION_MISMATCH");
+    (0x6b, "NV_ERR_PRIV_SEC_VIOLATION");
+    (0x6c, "NV_ERR_GPU_IN_DEBUG_MODE");
+    (0x6d, "NV_ERR_FEATURE_NOT_ENABLED");
+    (0x6e, "NV_ERR_RESOURCE_LOST");
+    (0x6f, "NV_ERR_PMU_NOT_READY");
+    (0x70, "NV_ERR_FLCN_ERROR");
+    (0x71, "NV_ERR_FATAL_ERROR");
+    (0x72, "NV_ERR_MEMORY_ERROR");
+    (0x73, "NV_ERR_INVALID_LICENSE");
+    (0x74, "NV_ERR_NVLINK_INIT_ERROR");
+    (0x75, "NV_ERR_NVLINK_MINION_ERROR");
+    (0x76, "NV_ERR_NVLINK_CLOCK_ERROR");
+    (0x77, "NV_ERR_NVLINK_TRAINING_ERROR");
+    (0x78, "NV_ERR_NVLINK_CONFIGURATION_ERROR");
+    (0x79, "NV_ERR_RISCV_ERROR");
+    (0x7a, "NV_ERR_FABRIC_MANAGER_NOT_PRESENT");
+    (0x7b, "NV_ERR_ALREADY_SIGNALLED");
+    (0x7c, "NV_ERR_QUEUE_TASK_SLOT_NOT_AVAILABLE");
+    (0x7d, "NV_ERR_KEY_ROTATION_IN_PROGRESS");
+    (0x7e, "NV_ERR_TEST_ONLY_CODE_NOT_ENABLED");
+    (0x7f, "NV_ERR_SECURE_BOOT_FAILED");
+    (0x80, "NV_ERR_INSUFFICIENT_ZBC_ENTRY");
+    (0x81, "NV_ERR_NVLINK_FABRIC_NOT_READY");
+    (0x82, "NV_ERR_NVLINK_FABRIC_FAILURE");
+    (0x83, "NV_ERR_GPU_MEMORY_ONLINING_FAILURE");
+    (0x84, "NV_ERR_REDUCTION_MANAGER_NOT_AVAILABLE");
+    (0x85, "NV_ERR_THRESHOLD_CROSSED");
+    (0x86, "NV_ERR_RESOURCE_RETIREMENT_ERROR");
+    (0x87, "NV_ERR_FABRIC_STATE_OUT_OF_SYNC");
+    (0x88, "NV_ERR_BUFFER_FULL");
+    (0x89, "NV_ERR_BUFFER_EMPTY");
+    (0x8a, "NV_ERR_MC_FLA_OFFSET_TABLE_FULL");
+    (0x8b, "NV_ERR_OPERATION_ABORTED");
+    (0x8c, "NV_ERR_DMA_XFER_FAILED");
+    (0x8d, "NV_ERR_RESOURCE_ACCOUNTING_HARD_LIMIT_EXCEEDED");
+    (0x8e, "NV_ERR_NVLINK_FW_NOT_LOADED");
+    (0x8f, "NV_ERR_INTR_STUCK");
+    (0x90, "NV_ERR_GMCAPI_INVALID_MCTP");
+    (0x91, "NV_ERR_GMCAPI_INVALID_NVDM_TYPE");
+    (0x92, "NV_ERR_GMCAPI_INVALID_COMMAND_ID");
+    (0x93, "NV_ERR_GMCAPI_REQUEST_SIZE_TOO_LARGE");
+    (0x94, "NV_ERR_GMCAPI_REQUEST_SIZE_TOO_SMALL");
+    (0x95, "NV_ERR_GMCAPI_MAX_RESPONSE_SIZE_TOO_SMALL");
+    (0x9e, "NV_ERR_GMCAPI_INTERNAL_RM_ERROR");
+    (0x9f, "NV_ERR_GMCAPI_GENERIC_ERROR");
+    (0x10001, "NV_WARN_HOT_SWITCH");
+    (0x10002, "NV_WARN_INCORRECT_PERFMON_DATA");
+    (0x10003, "NV_WARN_MISMATCHED_SLAVE");
+    (0x10004, "NV_WARN_MISMATCHED_TARGET");
+    (0x10005, "NV_WARN_MORE_PROCESSING_REQUIRED");
+    (0x10006, "NV_WARN_NOTHING_TO_DO");
+    (0x10007, "NV_WARN_NULL_OBJECT");
+    (0x10008, "NV_WARN_OUT_OF_RANGE");
+    (0x10009, "NV_WARN_THRESHOLD_CROSSED");
+    (0x1000a, "NV_WARN_RESOURCE_ACCOUNTING_SOFT_LIMIT_EXCEEDED");
+  ]
+end
+
 (* The layouts of release [r], if it is one of {!releases}. *)
 let release = function
   | 570 -> Some (module R570 : RELEASE)
   | 580 -> Some (module R580 : RELEASE)
   | 610 -> Some (module R610 : RELEASE)
   | 615 -> Some (module R615 : RELEASE)
+  | 620 -> Some (module R620 : RELEASE)
   | _ -> None

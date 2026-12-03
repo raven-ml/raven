@@ -43,3 +43,10 @@ typedef struct
     NvU64   vaBase NV_ALIGN_BYTES(8);
     NvU32   pasid;
 } NV_VASPACE_ALLOCATION_PARAMETERS;
+
+typedef struct
+{
+    NvHandle hVASpace;
+    NvU32    flags;
+    NvU32    subctxId;
+} NV_CTXSHARE_ALLOCATION_PARAMETERS;

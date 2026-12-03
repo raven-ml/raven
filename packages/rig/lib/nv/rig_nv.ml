@@ -30,7 +30,7 @@
    whole and cannot end early.
 
    References:
-   - NVIDIA's open-gpu-kernel-modules, releases 570.144, 580, 610 and 615:
+   - NVIDIA's open-gpu-kernel-modules, releases 570.144, 580, 610, 615 and 620:
      the RM's classes and controls in src/common/sdk/nvidia/inc (cl0080.h,
      cl2080.h, cla06c.h, clc36f.h, cl83de.h, ctrl2080gr.h, ctrl2080perf.h,
      ctrl83debug.h, ctrlc36f.h, nvos.h), and nvstatuscodes.h.
@@ -1129,7 +1129,7 @@ let make_channels (type m) (p : m path) (module R : D.RELEASE) ~taken entries
       R.Channel_group_alloc.sizeof
   in
   let* ctxshare =
-    let module C = D.Ctxshare_alloc in
+    let module C = R.Ctxshare_alloc in
     new_object ~parent:group D.fermi_context_share_a "the context share"
       (fun q ->
         set q C.h_va_space p.vaspace;

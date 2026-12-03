@@ -48,3 +48,10 @@ typedef struct
 #define NV_VASPACE_ALLOCATION_FLAGS_IS_EXTERNALLY_OWNED                   BIT(3)
 
 #define NV_VASPACE_ALLOCATION_FLAGS_ENABLE_PAGE_FAULTING                  BIT(6)
+
+typedef struct
+{
+    NvHandle hVASpace;
+    NvU32    flags;
+    NvU32    subctxId;
+} NV_CTXSHARE_ALLOCATION_PARAMETERS;

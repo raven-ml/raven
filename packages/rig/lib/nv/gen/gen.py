@@ -34,7 +34,7 @@ Run from the worktree root:
 
 The inputs are excerpts, in headers/: headers/ORIGIN/NAME is cut from a
 file of ORIGIN, the release of open-gpu-kernel-modules (570, 580, 610,
-615), open-gpu-doc or Linux, one excerpt of each file. Each is the file's
+615, 620), open-gpu-doc or Linux, one excerpt of each file. Each is the file's
 licence notice, the URL it is cut from, and the definitions the libraries
 read, verbatim and in the file's order, with the definitions they depend
 on, as a 64-bit Linux build compiles them. A few small files are kept
@@ -104,6 +104,7 @@ RELEASES = {
     580: ("2af9f1f0f7de4988432d4ae875b5858ffdb09cc2", "580.105.08"),
     610: ("610.43.03", "610.43.03"),
     615: ("615.71.09", "615.71.09"),
+    620: ("620.70.10", "620.70.10"),
 }
 NEWEST = max(RELEASES)
 DOC = "https://raw.githubusercontent.com/NVIDIA/open-gpu-doc/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/"
@@ -247,8 +248,8 @@ NV = Defs(
             "bDisable", "numChannels", "bOnlyDisableScheduling", "hClientList", "hChannelList"]),
         "NV0090_CTRL_PROGRAM_VIDMEM_PROMOTE_PARAMS": ("Vidmem_promote", ["l1__size", "t1__size"]),
     },
-    per_release={"NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS", "NV_CHANNELGPFIFO_ALLOCATION_PARAMETERS",
-                 "NVA06C_CTRL_GPFIFO_SCHEDULE_PARAMS"},
+    per_release={"NV_CTXSHARE_ALLOCATION_PARAMETERS", "NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS",
+                 "NV_CHANNELGPFIFO_ALLOCATION_PARAMETERS", "NVA06C_CTRL_GPFIFO_SCHEDULE_PARAMS"},
     # The errors leave out the recovery levels and the count, which are no
     # error. Later releases add errors, and give some numbers new names.
     tables=[
@@ -317,8 +318,7 @@ NVIDIA = Defs(
         "NVOS32_ATTR2_ZBC_PREFER_NO_ZBC", "NVOS32_ALLOC_FLAGS_MAP_NOT_REQUIRED",
         "NVOS32_ALLOC_FLAGS_MEMORY_HANDLE_PROVIDED", "NVOS32_ALLOC_FLAGS_ALIGNMENT_FORCE",
         "NVOS32_ALLOC_FLAGS_IGNORE_BANK_PLACEMENT", "NVOS32_ALLOC_FLAGS_PERSISTENT_VIDMEM", "NVOS32_TYPE_IMAGE",
-        "NVOS32_TYPE_NOTIFIER", "NVOS33_FLAGS_CACHING_TYPE_CACHED", "NVOS33_FLAGS_CACHING_TYPE_UNCACHED",
-        "NVOS33_FLAGS_CACHING_TYPE_WRITECOMBINED", "NVOS33_FLAGS_CACHING_TYPE_DEFAULT",
+        "NVOS32_TYPE_NOTIFIER",
         # controls
         "NV0000_CTRL_CMD_SYSTEM_GET_BUILD_VERSION_V2", "NV0000_CTRL_CMD_GPU_GET_ID_INFO_V2",
         "NV0080_CTRL_CMD_GPU_GET_CLASSLIST", "NV2080_CTRL_CMD_GPU_GET_GID_INFO",
@@ -351,7 +351,7 @@ NVIDIA = Defs(
     fields=[
         "NVOS02_FLAGS_PHYSICALITY", "NVOS02_FLAGS_COHERENCY", "NVOS02_FLAGS_MAPPING", "NVOS32_ATTR_PHYSICALITY",
         "NVOS32_ATTR_PAGE_SIZE", "NVOS32_ATTR_LOCATION", "NVOS32_ATTR2_GPU_CACHEABLE", "NVOS32_ATTR2_PAGE_SIZE_HUGE",
-        "NVOS32_ATTR2_ZBC", "NVOS33_FLAGS_CACHING_TYPE", "NV2080_GPU_CMD_GPU_GET_GID_FLAGS_FORMAT",
+        "NVOS32_ATTR2_ZBC", "NV2080_GPU_CMD_GPU_GET_GID_FLAGS_FORMAT",
         "NV2080_CTRL_PERF_BOOST_FLAGS_CMD", "NV2080_CTRL_PERF_BOOST_FLAGS_CUDA",
         "NV2080_CTRL_PERF_BOOST_FLAGS_CUDA_PRIORITY",
     ],
@@ -368,7 +368,7 @@ NVIDIA = Defs(
         "NVOS21_PARAMETERS": ("Nvos21", ["hRoot", "hObjectParent", "hObjectNew", "hClass", "pAllocParms",
                                          "paramsSize", "status"]),
         "NVOS33_PARAMETERS": ("Nvos33", ["hClient", "hDevice", "hMemory", "offset", "length", "pLinearAddress",
-                                         "status", "flags"]),
+                                         "status"]),
         "NVOS54_PARAMETERS": ("Nvos54", ["hClient", "hObject", "cmd", "flags", "params", "paramsSize", "status"]),
         "nv_ioctl_nvos02_parameters_with_fd": ("Nvos02_with_fd", ["params", "fd"]),
         "nv_ioctl_nvos33_parameters_with_fd": ("Nvos33_with_fd", ["params", "fd"]),

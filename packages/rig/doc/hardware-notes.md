@@ -73,10 +73,17 @@ The parameters of the RM's escape ioctls and of the unified memory driver's
 ioctls change layout between release branches. Between 580, 610 and 615 these
 changed: the GPFIFO allocation (610), the channel group allocation (615), the
 schedule control (580), the framebuffer information control, the DMA map and
-the VA space allocation (580), and the unified memory driver's free and
-channel unregistration, which lost a field (610). Release 615's headers
-comment out two status codes. Established by generating the layouts from each
-release's headers, pinned by SHA-256, and comparing them (`lib/nv/gen/gen.py`).
+the VA space allocation (580), and the unified memory driver's free and channel
+unregistration, which lost a field (610). Release 615's headers comment out two
+status codes. Release 620 adds a field to the context share allocation and
+another to the channel group allocation, and drops the caching type from a
+mapping's flags. Established by generating the layouts from each release's
+headers, pinned by SHA-256, and comparing them (`lib/nv/gen/gen.py`).
+
+Up to 615 the map escape replaced whatever caching a mapping asked for with
+the default (`NV_ESC_RM_MAP_MEMORY` in
+`src/nvidia/arch/nvalloc/unix/src/escape.c`, 570 to 615), so rig asks for
+none in any release. Read in source.
 The headers also define some names twice under conditionals (the unified
 memory driver's ioctl base differs on Windows), so the generator evaluates
 them as a 64-bit Linux build does.

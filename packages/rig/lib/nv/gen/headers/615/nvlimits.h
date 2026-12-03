@@ -23,6 +23,4 @@
 
 /* Excerpt of https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/615.71.09/src/common/sdk/nvidia/inc/nvlimits.h. */
 
-#define NV_MAX_DEVICES                32
-
 #define NV_MAX_SUBDEVICES             8
