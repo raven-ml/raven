@@ -2592,24 +2592,25 @@ let test_eig_whole_plans () =
   let c64 = D.Any D.Complex64 in
   List.iter
     (fun (name, dt, vectors, order) ->
-      let plans n =
+      let plan n =
         let v = if vectors then Some (facts 2 c64 [| n; n |]) else None in
-        match
-          least (fun () ->
-              Nx_metal.Spectral.eig_of_facts ~gpu:declared
-                ~w:(facts 0 c64 [| n |]) ?v
-                (facts 1 dt [| n; n |]))
-        with
-        | Ok (Some _) -> true
-        | Ok None | Error _ -> false
+        least (fun () ->
+            Nx_metal.Spectral.eig_of_facts ~gpu:declared
+              ~w:(facts 0 c64 [| n |]) ?v
+              (facts 1 dt [| n; n |]))
       in
       let msg n =
-        Printf.sprintf "%s of order %d%s plans" name n
+        Printf.sprintf "%s of order %d%s" name n
           (if vectors then " with v" else "")
       in
       let below = order * 97 / 100 and above = order * 103 / 100 in
-      equal ~msg:(msg below) bool true (plans below);
-      equal ~msg:(msg above) bool false (plans above))
+      (match plan below with
+      | Ok (Some _) -> ()
+      | Ok None -> failf "%s: no plan" (msg below)
+      | Error a -> failf "%s: %a" (msg below) pp_answer a);
+      match plan above with
+      | Error a -> equal ~msg:(msg above) answer A.Declined a
+      | Ok _ -> failf "%s: plans" (msg above))
     stated
 
 (* eig's last step, run alone on a workspace of two matrices of order 4 at
