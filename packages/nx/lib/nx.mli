@@ -5184,7 +5184,7 @@ module Ptree : sig
       (module U : S) ->
       (Path.t -> 'a -> 'b -> 'c) -> ('a, 'd) U.t -> ('b, 'd) U.t -> ('c, 'd) U.t
     (** [map2 (module U) f x y] is [x] with each payload [a] at path [p]
-        replaced by [f p a b], [b] [y]'s payload at [p].
+        replaced by [f p a b], [b] [y]'s payload at [p], in walk order.
 
         Raises [Invalid_argument] before applying [f] if [x] and [y] differ in
         their payloads' paths or in their reports, with the message of

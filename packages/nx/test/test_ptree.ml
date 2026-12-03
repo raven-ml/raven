@@ -1058,6 +1058,30 @@ let payloads =
           equal ~msg:"payloads" leaves (List.map snd mapped)
             (List.map snd folded));
       prop
+        "a payload map2 applies its function to the payloads of a payload \
+         fold, at their paths, in walk order"
+        ~examples:[ unbiased ] blocks (fun x ->
+          cover "an empty list" (x.layers = []);
+          cover "an absent bias"
+            (List.exists (fun l -> Option.is_none l.b) x.layers);
+          let zipped = ref [] in
+          ignore
+            (P.Payload.map2
+               (module Block)
+               (fun p a b ->
+                 zipped := (P.Path.to_string p, (Nx.P a, Nx.P b)) :: !zipped;
+                 a)
+               x x);
+          let folded =
+            P.Payload.fold
+              (module Block)
+              (fun p a acc -> (P.Path.to_string p, (Nx.P a, Nx.P a)) :: acc)
+              x []
+          in
+          equal
+            (list (pair string (pair leaf leaf)))
+            (List.rev folded) (List.rev !zipped));
+      prop
         "at array payloads, a payload fold is the array fold without the fixed \
          arrays"
         blocks (fun x ->
