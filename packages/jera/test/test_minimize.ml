@@ -302,7 +302,8 @@ let quadratics =
    (* Half the draws have every component normal: a zero or subnormal one is
       below the resolution of any tolerance in ulps, and only these can
       converge. Half of those are scaled by [2^e] below 10⁻¹⁵⁶, where [tol]'s
-      scale squared is below the floats' range. *)
+      scale squared is below the floats' range, and so is [f] near the
+      minimum. *)
    let* all_normal = bool in
    let* e =
      if all_normal then one_of [ constant 0; int_range (-1015) (-520) ]
@@ -325,6 +326,25 @@ let quadratics =
        (Array.of_list offsets)
    in
    (vec (Array.of_list (List.map exp d)), (vec c, (vec x0, k))))
+  |> with_pp (fun ppf (d, (c, (x0, k))) ->
+      Format.fprintf ppf "d = %a@ c = %a@ x0 = %a@ k = %g" Nx.pp d Nx.pp c Nx.pp
+        x0 k)
+
+(* [Σ dᵢ (xᵢ − cᵢ)² / 2] with curvatures [d] in [e^±3] and [c] of magnitudes in
+   [0.5, 2], from within 1 of [c] in each component, and a tolerance of [k]
+   ulps. *)
+let unit_quadratics =
+  let open Gen in
+  (let* n = int_range 2 6 in
+   let+ d = list ~size:(constant n) (float_range (-3.) 3.)
+   and+ c = list ~size:(constant n) (float_range 0.5 2.)
+   and+ signs = list ~size:(constant n) bool
+   and+ offsets = list ~size:(constant n) (float_range (-1.) 1.)
+   and+ k = float_range 4. 64. in
+   let c = List.map2 (fun c s -> if s then c else -.c) c signs in
+   let x0 = List.map2 ( +. ) c offsets in
+   ( vec (Array.of_list (List.map exp d)),
+     (vec (Array.of_list c), (vec (Array.of_list x0), k)) ))
   |> with_pp (fun ppf (d, (c, (x0, k))) ->
       Format.fprintf ppf "d = %a@ c = %a@ x0 = %a@ k = %g" Nx.pp d Nx.pp c Nx.pp
         x0 k)
@@ -687,6 +707,53 @@ let error_tests =
                 ~than:(kappa +. 1. +. (1. /. k))
                 (Oracle.ulps ~k ~y:x (Nx.abs (Nx.sub x c))))
           bound_methods);
+    prop ~count:20
+      "a quasi-Newton solve of f (x / 2^b) 4^b is f's from x0, scaled by 2^b"
+      ~examples:
+        [
+          (* [ρ = 1 / yᵀs] squared past the floats' range. *)
+          ( (vec [| 1.; 1. |], (vec [| -0.5; -0.5 |], (vec [| -0.5; 0.5 |], 4.))),
+            -257 );
+          (* A slope times a squared step past the floats' range. *)
+          ( ( vec [| 1.; 2.718281828459045 |],
+              (vec [| -0.5; 1.5 |], (vec [| 0.25; 1. |], 16.)) ),
+            400 );
+        ]
+      Gen.(pair unit_quadratics (int_range (-440) 440))
+      (fun ((d, (c, (x0, k))), b) ->
+        (* [f (x / 2^b) 4^b] has the gradient [2^b ∇f] and the inverse Hessian
+           [H]: from [2^b x0] the methods take the same decisions, and every
+           operation scales by a power of two, exactly, while its values stay
+           normal, as [x], [f], its gradient and every step do here, [f]'s
+           rounding near the minimum included. Their products need not: [1 /
+           (yᵀs)²] is past the floats' range where [f] is below [2^-512], and a
+           slope times a squared step where it is above [2^680]. *)
+        cover "f below 2^-512" (b < -256);
+        cover "f above 2^680" (b > 340);
+        let scaled b =
+          let fb = Float.ldexp 1. (2 * b) and xb = Float.ldexp 1. (-b) in
+          fun x ->
+            Nx.mul_s
+              (Nx.mul_s
+                 (Nx.sum (Nx.mul d (Nx.square (Nx.sub (Nx.mul_s x xb) c))))
+                 0.5)
+              fb
+        in
+        let at b v = Nx.mul_s v (Float.ldexp 1. b) in
+        List.iter
+          (fun (name, m) ->
+            let solve f x0 =
+              Minimize.solve one m ~tol:(Tol.ulps k) ~budget:500 f x0
+            in
+            let s = solve (scaled 0) x0 and s' = solve (scaled b) (at b x0) in
+            equal Oracle.status_t ~msg:name (Oracle.status s) (Oracle.status s');
+            equal int32 ~msg:name
+              (Nx.item [] (Solution.evaluations s))
+              (Nx.item [] (Solution.evaluations s'));
+            equal (Oracle.tensor ()) ~msg:name
+              (at b (Solution.best s))
+              (Solution.best s'))
+          quasi_newton);
     prop ~count:50 "a warm start's converged answer is within κ + 2 tolerances"
       ~examples:
         [
@@ -1004,6 +1071,28 @@ let error_tests =
                 (vec [| 0.5; 0.5 |])
             in
             not_equal ~msg:name Oracle.status_t Converged (Oracle.status s))
+          quasi_newton);
+    test
+      "where f underflows to 0 a quasi-Newton answer is within κ + 1 + 1/k \
+       tolerances" (fun () ->
+        (* [Σ dᵢ (xᵢ − cᵢ)² / 2] with [c] near [2^-600], from [(3, −2) 2^-600]:
+           [f] is 0 everywhere the search goes, below the floats' range, and its
+           gradient [d (x − c)] is exact. The slopes alone place each step. *)
+        let b = -600 in
+        let d = vec [| 1.; 2.718281828459045 |] in
+        let c = Nx.mul_s (vec [| -0.5; 1.5 |]) (Float.ldexp 1. b) in
+        let x0 = Nx.mul_s (vec [| 3.; -2. |]) (Float.ldexp 1. b) in
+        let k = 16. in
+        let kappa = scaled_condition d c in
+        let f x = Nx.mul_s (Nx.sum (Nx.mul d (Nx.square (Nx.sub x c)))) 0.5 in
+        List.iter
+          (fun (name, m) ->
+            let s = Minimize.solve one m ~tol:(Tol.ulps k) ~budget:500 f x0 in
+            equal ~msg:name Oracle.status_t Converged (Oracle.status s);
+            let x = Solution.best s in
+            at_most float_exact ~msg:name
+              ~than:(kappa +. 1. +. (1. /. k))
+              (Oracle.ulps ~k ~y:x (Nx.abs (Nx.sub x c))))
           quasi_newton);
     prop "beside a relative term r the absolute term √(r ε κ) |x*|∞ converges"
       Gen.(pair spread_minima (float_range (-12.) (-6.)))

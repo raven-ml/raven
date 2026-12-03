@@ -345,30 +345,53 @@ let point_ptree () = Nx.Ptree.(pair tensor (pair tensor tensor))
 let pack p = (p.x, (p.value, p.g))
 let unpack (x, (value, g)) = { x; value; g }
 
+(* A power of two within a factor of 2 of each lane's largest magnitude in [v],
+   clamped to the normal floats, as a column: dividing by it is exact while the
+   result is normal, and leaves a largest magnitude near 1. Any power of two
+   would give the same trials; [log2]'s rounding only moves which. *)
+let power v = Nx.exp2 (Nx.floor (Nx.log2 (Search.largest v)))
+
 (* The quasi-Newton methods search to the strong Wolfe conditions, from their
    full step, so that every pair they keep has positive curvature [yᵀ s]; the
    conditions' approximate form accepts a decrease below [f]'s rounding by its
-   slope. *)
+   slope. The search runs along [δ / m] from [m], [m] the {!power} of [δ]: the
+   same trials as along [δ] from 1, with slopes [∇fᵀ δ / m] of the gradient's
+   size. At [x] of [2^-600], [∇fᵀ δ] is below the floats' range and its slope
+   would read 0. *)
 let wolfe dtype ~trials evaluate ~running ~longest (p : _ point) delta =
-  let trial alpha =
-    let q = evaluate (Nx.add p.x (Search.along alpha delta)) in
-    (pack q, q.value, Search.dot q.g delta)
+  let m = power delta in
+  let unit = Nx.div delta m in
+  let m = Nx.reshape (Nx.shape p.value) m in
+  let trial beta =
+    let q = evaluate (Nx.add p.x (Search.along beta unit)) in
+    (pack q, q.value, Search.dot q.g unit)
   in
   let q, found, tries =
-    Search.wolfe (point_ptree ()) dtype ~trials ~running ~longest ~phi0:p.value
-      ~slope0:(Search.dot p.g delta) trial (pack p)
+    Search.wolfe (point_ptree ()) dtype ~trials ~running ~first:m
+      ~longest:(Nx.mul longest m) ~phi0:p.value ~slope0:(Search.dot p.g unit)
+      trial (pack p)
   in
   (unpack q, found, tries)
+
+(* A pair [s], [y] divided by a power of two [η] within a factor of 2 of [√(|s|∞
+   |y|∞)], each magnitude clamped to the normal floats: the updates of BFGS and
+   L-BFGS are the same on [s / η] and [y / η], exactly while they stay normal,
+   and [yᵀs] is then about the cosine of their angle. Unscaled, [yᵀs] of steps
+   and changes of [2^-540] is below the floats' range, and [ρ = 1 / yᵀs] squared
+   is past it from [2^-260]. *)
+let balance s y =
+  let half v = Nx.log2 (Search.largest v) in
+  let eta = Nx.exp2 (Nx.floor (Nx.mul_s (Nx.add (half s) (half y)) 0.5)) in
+  (Nx.div s eta, Nx.div y eta)
 
 let outer u v = Nx.mul (Nx.reshape [| -1; 1 |] u) (Nx.reshape [| 1; -1 |] v)
 
 (* BFGS keeps the inverse Hessian's estimate [H], scaled to [yᵀs / yᵀy] before
    its first update (Nocedal and Wright, (6.20)), and updates it by [H ← (I − ρ
    s yᵀ) H (I − ρ y sᵀ) + ρ s sᵀ], [ρ = 1 / yᵀs], on a pair of positive
-   curvature, expanded to
-   [H − ρ (s (H y)ᵀ + H y sᵀ) + (ρ² yᵀ H y + ρ) s sᵀ]: one product [H y], added
-   in {!Num.sum_rows}'s fixed order, so that a compiled search rounds as an
-   eager one. *)
+   curvature, expanded to [H − ρ (s (H y)ᵀ + H y sᵀ) + (ρ² yᵀ H y + ρ) s sᵀ]:
+   one product [H y], added in {!Num.sum_rows}'s fixed order, so that a compiled
+   search rounds as an eager one. Its pairs are {!balance}d. *)
 let bfgs_method at dtype n ~trials evaluate =
   let eye = Nx.eye_at at dtype n in
   let direction (s : _ Search.state) (h, _) =
@@ -405,6 +428,7 @@ let bfgs_method at dtype n ~trials evaluate =
     }
   in
   let update step y (h, first) =
+    let step, y = balance step y in
     let ys = Search.dot y step in
     let curved = Nx.greater_s ys 0. in
     let rho = Nx.recip (Nx.where curved ys (Nx.ones_like ys)) in
@@ -435,15 +459,15 @@ let bfgs_method at dtype n ~trials evaluate =
       curvature = true;
     }
 
-(* L-BFGS keeps the last [m] pairs of positive curvature, newest first, zero in
-   an empty slot. The direction is the two-loop recursion (Nocedal, 1980) over
-   them, an empty slot entering neither loop, with the initial inverse Hessian
-   [yᵀs / yᵀy] of the newest pair. In a box its model is the compact
-   representation [B = θ I − W M Wᵀ] of Byrd, Nocedal and Schnabel (1994), [W =
-   [Y, θ S]], [M = [[−D, Lᵀ], [L, θ SᵀS]]⁻¹], [D] the pairs' curvatures and [L]
-   their [sᵢᵀ yⱼ] of [i] newer than [j], with [θ] the newest pair's [yᵀy / yᵀs];
-   its reduced systems are solved by Sherman, Morrison and Woodbury's formula on
-   the [2m × 2m] matrix. *)
+(* L-BFGS keeps the last [m] pairs of positive curvature, {!balance}d, newest
+   first, zero in an empty slot. The direction is the two-loop recursion
+   (Nocedal, 1980) over them, an empty slot entering neither loop, with the
+   initial inverse Hessian [yᵀs / yᵀy] of the newest pair. In a box its model is
+   the compact representation [B = θ I − W M Wᵀ] of Byrd, Nocedal and Schnabel
+   (1994), [W = [Y, θ S]], [M = [[−D, Lᵀ], [L, θ SᵀS]]⁻¹], [D] the pairs'
+   curvatures and [L] their [sᵢᵀ yⱼ] of [i] newer than [j], with [θ] the newest
+   pair's [yᵀy / yᵀs]; its reduced systems are solved by Sherman, Morrison and
+   Woodbury's formula on the [2m × 2m] matrix. *)
 let lbfgs_method at dtype n m ~trials evaluate =
   let direction (s : _ Search.state) (ss, (ys, rhos)) =
     let pair i = (Nx.get [ i ] ss, Nx.get [ i ] ys, Nx.get [ i ] rhos) in
@@ -575,6 +599,7 @@ let lbfgs_method at dtype n m ~trials evaluate =
   (* A pair of non-positive curvature is not kept. A kept pair's [ρ = 1 / yᵀs]
      is kept beside it, so that a direction does not take it again. *)
   let update step y (ss, (ys, rhos)) =
+    let step, y = balance step y in
     let curvature = Search.dot y step in
     let keep = Nx.greater_s curvature 0. in
     let rho = Nx.recip (Nx.where keep curvature (Nx.ones_like curvature)) in

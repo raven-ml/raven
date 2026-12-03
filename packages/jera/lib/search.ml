@@ -143,8 +143,10 @@ let armijo ~phi0 ~slope0 =
    merit that meets the sufficient decrease, [hi] the bracket's other end.
    Before the bracket closes a trial that keeps decreasing doubles [α]; inside
    it the next [α] is the minimum of the quadratic through [lo]'s value and
-   slope and [hi]'s value, kept to the middle 80% of the bracket, and the
-   midpoint when the bracket has not halved over two trials. *)
+   slope and [hi]'s value, or, where both ends' values are within the rounding
+   of [φ 0], the zero of the secant of their slopes, kept to the middle 80% of
+   the bracket, and the midpoint when the bracket has not halved over two
+   trials. *)
 
 let c2 = 0.9
 
@@ -152,7 +154,7 @@ type ('p, 'q, 'd) wolfe = {
   alpha : (float, 'q, 'd) Nx.t;
   lo : (float, 'q, 'd) Nx.t * ((float, 'q, 'd) Nx.t * (float, 'q, 'd) Nx.t);
   at : 'p;
-  hi : (float, 'q, 'd) Nx.t * (float, 'q, 'd) Nx.t;
+  hi : (float, 'q, 'd) Nx.t * ((float, 'q, 'd) Nx.t * (float, 'q, 'd) Nx.t);
   zoom : 'd Nx.bool_t;
   searching : 'd Nx.bool_t;
   widths : (float, 'q, 'd) Nx.t * (float, 'q, 'd) Nx.t;
@@ -160,24 +162,27 @@ type ('p, 'q, 'd) wolfe = {
   trip : 'd Nx.int32_t;
 }
 
-let wolfe p dtype ~trials ~running ~longest ~phi0 ~slope0 trial origin =
+let wolfe p dtype ~trials ~running ~first ~longest ~phi0 ~slope0 trial origin =
   let lanes = Nx.shape running in
   let at = Nx.placement running in
   let zero = Nx.zeros_at at dtype lanes
   and inf = Nx.full_at at dtype lanes Float.infinity in
   let rounding = Nx.mul_s (Nx.abs phi0) (sqrt (Num.eps dtype)) in
   let step s =
-    let la, (lphi, lslope) = s.lo and ha, hphi = s.hi in
+    let la, (lphi, lslope) = s.lo and ha, (hphi, hslope) = s.hi in
     let at, phi, slope = trial s.alpha in
     let tries = Nx.add s.tries (Nx.cast Nx.int32 s.searching) in
     (* Near a minimum the decrease a step predicts falls below the rounding of
        [φ], and the slope tells it instead: for a quadratic, the sufficient
        decrease is [φ' α ≤ (2c − 1) φ' 0]. A trial within [√ε |φ 0|] of [φ 0]
        passes on its slope (Hager and Zhang's approximate Wolfe conditions,
-       2005). *)
+       2005). The sufficient decrease implies [φ α < φ 0], asked as well: where
+       [c α φ' 0] rounds to nothing beside [φ 0], [φ 0] alone would pass it. *)
     let decrease =
       Nx.logical_or
-        (Nx.less_equal phi (Nx.add phi0 (Nx.mul_s (Nx.mul s.alpha slope0) c)))
+        (Nx.logical_and (Nx.less phi phi0)
+           (Nx.less_equal phi
+              (Nx.add phi0 (Nx.mul_s (Nx.mul s.alpha slope0) c))))
         (Nx.logical_and
            (Nx.less_equal phi (Nx.add phi0 rounding))
            (Nx.less_equal slope (Nx.mul_s slope0 ((2. *. c) -. 1.))))
@@ -213,7 +218,8 @@ let wolfe p dtype ~trials ~running ~longest ~phi0 ~slope0 trial origin =
     let raise_ = Nx.logical_and s.searching high in
     let pick m a b = Nx.where m a b in
     let ha = pick raise_ s.alpha (pick flip la ha)
-    and hphi = pick raise_ phi (pick flip lphi hphi) in
+    and hphi = pick raise_ phi (pick flip lphi hphi)
+    and hslope = pick raise_ slope (pick flip lslope hslope) in
     let lo =
       (pick low s.alpha la, (pick low phi lphi, pick low slope lslope))
     in
@@ -223,12 +229,26 @@ let wolfe p dtype ~trials ~running ~longest ~phi0 ~slope0 trial origin =
     (* The next trial. *)
     let la, (lphi, lslope) = lo in
     let w = Nx.sub ha la in
+    (* The quadratic's minimum [la − φ' w² / (2 (Δφ − φ' w))], [φ'] [lo]'s
+       slope, divided through by [φ' w], which is of [φ]'s size: [φ' w²]
+       overflows where [α] is long, as along a unit direction. *)
     let quadratic =
-      Nx.sub la
-        (Nx.div
-           (Nx.mul lslope (Nx.square w))
-           (Nx.mul_s (Nx.sub (Nx.sub hphi lphi) (Nx.mul lslope w)) 2.))
+      Nx.add la
+        (Nx.div w
+           (Nx.mul_s
+              (Nx.rsub_s 1. (Nx.div (Nx.sub hphi lphi) (Nx.mul lslope w)))
+              2.))
     in
+    (* Within the rounding of [φ 0] the values' difference is rounding, and the
+       quadratic's minimum the bracket's midpoint; the slopes still place the
+       minimum, by their secant. *)
+    let secant = Nx.add la (Nx.mul w (Nx.div lslope (Nx.sub lslope hslope))) in
+    let unseen =
+      Nx.logical_and
+        (Nx.less_equal (Nx.abs (Nx.sub lphi phi0)) rounding)
+        (Nx.less_equal (Nx.abs (Nx.sub hphi phi0)) rounding)
+    in
+    let quadratic = Nx.where unseen secant quadratic in
     let near = Nx.add la (Nx.mul_s w 0.1)
     and far = Nx.sub ha (Nx.mul_s w 0.1) in
     let inside =
@@ -250,7 +270,7 @@ let wolfe p dtype ~trials ~running ~longest ~phi0 ~slope0 trial origin =
       alpha = pick searching next s.alpha;
       lo;
       at;
-      hi = (ha, hphi);
+      hi = (ha, (hphi, hslope));
       zoom;
       searching;
       widths;
@@ -263,25 +283,24 @@ let wolfe p dtype ~trials ~running ~longest ~phi0 ~slope0 trial origin =
       pair
         (pair tensor (pair tensor (pair tensor tensor)))
         (pair p
-           (pair (pair tensor tensor)
+           (pair
+              (pair tensor (pair tensor tensor))
               (pair (pair tensor tensor)
                  (pair (pair tensor tensor) (pair tensor tensor))))))
   in
   let pack s =
-    let la, (lphi, lslope) = s.lo and ha, hphi = s.hi in
+    let la, (lphi, lslope) = s.lo in
     ( (s.alpha, (la, (lphi, lslope))),
-      ( s.at,
-        ((ha, hphi), ((s.zoom, s.searching), (s.widths, (s.tries, s.trip)))) )
-    )
+      (s.at, (s.hi, ((s.zoom, s.searching), (s.widths, (s.tries, s.trip))))) )
   in
   let unpack
       ( (alpha, (la, (lphi, lslope))),
-        (at, ((ha, hphi), ((zoom, searching), (widths, (tries, trip))))) ) =
+        (at, (hi, ((zoom, searching), (widths, (tries, trip))))) ) =
     {
       alpha;
       lo = (la, (lphi, lslope));
       at;
-      hi = (ha, hphi);
+      hi;
       zoom;
       searching;
       widths;
@@ -299,10 +318,10 @@ let wolfe p dtype ~trials ~running ~longest ~phi0 ~slope0 trial origin =
       (fun c -> pack (step (unpack c)))
       (pack
          {
-           alpha = Nx.ones_at at dtype lanes;
+           alpha = first;
            lo = (zero, (phi0, slope0));
            at = origin;
-           hi = (zero, phi0);
+           hi = (zero, (phi0, slope0));
            zoom = Nx.zeros_like running;
            searching = running;
            widths = (inf, inf);

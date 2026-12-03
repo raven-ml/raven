@@ -693,12 +693,19 @@ module Minimize : sig
       resolution a lane ends [Stalled] even where it lands on the minimum, and
       [Converged] states only what the floats can show. A lane whose error does
       not meet [tol] ends [Stalled] as in {!System}, and at a step that is not
-      downhill; a
-      non-finite [f] or gradient at the start ends it [Not_finite]; [budget]
-      iterations end it [Budget_spent]. At the floats' limit the gradient is
-      rounding, and a step its slopes accept raises [f] as readily as it lowers
-      it: {!newton}'s search there asks the gradient's norm to fall, so it finds
-      no decrease.
+      downhill; a non-finite [f] or gradient at the start ends it [Not_finite];
+      [budget] iterations end it [Budget_spent]. At the floats' limit the
+      gradient is rounding, and a step its slopes accept raises [f] as readily
+      as it lowers it: {!newton}'s search there asks the gradient's norm to
+      fall, so it finds no decrease.
+
+      {b Scale.} Under a tolerance in ulps or a relative one, {!bfgs} and
+      {!lbfgs} take the same steps on [g = fun x -> 4^k f (x / 2^k)] from
+      [2^k x0] as on [f] from [x0], scaled by [2^k], wherever [g]'s values and
+      rune's gradient of [g] are exactly [4^k] and [2^k] times [f]'s and every
+      point and step is a normal float. An absolute term in the tolerance does
+      not scale, and rounding inside [g], as where a product in its gradient
+      leaves the normal floats, changes the readings.
 
       {b Derivative.} The answer is stated as the zero of rune's gradient of [f]
       through {!Rune.root}, so its derivative is [−H⁻¹ ∂θ∇f] through every

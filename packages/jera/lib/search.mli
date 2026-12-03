@@ -92,26 +92,29 @@ val wolfe :
   (float, 'b) Nx.dtype ->
   trials:int ->
   running:'d Nx.bool_t ->
+  first:(float, 'b, 'd) Nx.t ->
   longest:(float, 'b, 'd) Nx.t ->
   phi0:(float, 'b, 'd) Nx.t ->
   slope0:(float, 'b, 'd) Nx.t ->
   ((float, 'b, 'd) Nx.t -> 'p * (float, 'b, 'd) Nx.t * (float, 'b, 'd) Nx.t) ->
   'p ->
   'p * 'd Nx.bool_t * 'd Nx.int32_t
-(** [wolfe p dtype ~trials ~running ~longest ~phi0 ~slope0 trial origin]
+(** [wolfe p dtype ~trials ~running ~first ~longest ~phi0 ~slope0 trial origin]
     searches each running lane for a step length [α] that meets the strong Wolfe
     conditions on the merit [φ] with [φ 0 = phi0] and [φ' 0 = slope0 < 0]:
-    [φ α ≤ φ 0 + c α φ' 0] with [c = 10⁻⁴], and [|φ' α| ≤ 0.9 |φ' 0|]; a trial
-    within [√ε |φ 0|] of [φ 0] meets the first by its slope,
-    [φ' α ≤ (2c − 1) φ' 0], which a decrease below [φ]'s rounding still shows.
-    [trial α] is the point's payload of structure [p], [φ α] and [φ' α];
-    bracketing never tries past [longest], per lane, and a decreasing trial
-    there ends it; [origin] is the payload at [α = 0]. Bracketing doubles [α]
-    from [1], then zooms by safeguarded quadratic steps, bisecting when the
-    bracket has not halved over two trials, for at most [trials] trials. The
-    result is the accepted payload or, when the trials ran out, the one of least
-    merit that met the sufficient decrease; whether a lane found either; and the
-    trials each lane took. *)
+    [φ α ≤ φ 0 + c α φ' 0] and [φ α < φ 0] with [c = 10⁻⁴], and
+    [|φ' α| ≤ 0.9 |φ' 0|]; a trial within [√ε |φ 0|] of [φ 0] meets the
+    sufficient decrease by its slope, [φ' α ≤ (2c − 1) φ' 0], which a decrease
+    below [φ]'s rounding still shows. [trial α] is the point's payload of
+    structure [p], [φ α] and [φ' α]; bracketing never tries past [longest], per
+    lane, and a decreasing trial there ends it; [origin] is the payload at
+    [α = 0]. Bracketing doubles [α] from [first], per lane, then zooms by
+    safeguarded quadratic steps, secant steps on the slopes where both ends'
+    values are within [√ε |φ 0|] of [φ 0], and bisection when the bracket has
+    not halved over two trials, for at most [trials] trials. The result is the
+    accepted payload or, when the trials ran out, the one of least merit that
+    met the sufficient decrease; whether a lane found either; and the trials
+    each lane took. *)
 
 (** {1:iterations Iterations} *)
 

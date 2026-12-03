@@ -1482,6 +1482,10 @@ All notable changes to this project will be documented in this file.
 
 ### Jera (new)
 
+- `Minimize.bfgs` and `Minimize.lbfgs` take the same steps on a problem scaled
+  by a power of two whose values and gradient scale exactly. `bfgs` ended
+  `Stalled` from about `x` of `2^-256`, where `1 / yᵀs` squared overflowed, and
+  both fell back to steepest descent once `yᵀs` underflowed.
 - Eager `Minimize.solve` with a gradient method or `levenberg_marquardt`, and
   `System.solve`, allocate up to 9 % fewer words per iteration. Results are bit
   for bit unchanged.
