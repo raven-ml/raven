@@ -2763,6 +2763,157 @@ let test_residuals () =
     (Memory.held (keep (fun x -> Nx.mul (Nx.sin x) (Nx.exp x))));
   ignore (Sys.opaque_identity !kept)
 
+(* Casts
+
+   A cast between float dtypes casts its tangent to the result's dtype and its
+   cotangent back to its operand's, each as [Nx.cast] rounds: forward mode's
+   tangent of a cast is the cast of the tangent, alone and into [f], and the
+   gradient of [f] after a cast is the cast of [f]'s gradient at the cast
+   parameter. Each case holds for every pair of float dtypes, float32 at
+   bfloat16 among them. [f] is [Σ v sin v], computed by a map and a sum, or as
+   one product of a row and a column. *)
+type float_dtype = Float_dtype : (float, 's) Nx.dtype -> float_dtype
+
+let float_dtypes =
+  [
+    Float_dtype Nx.float64;
+    Float_dtype Nx.float32;
+    Float_dtype Nx.float16;
+    Float_dtype Nx.bfloat16;
+    Float_dtype Nx.float8_e4m3fn;
+    Float_dtype Nx.float8_e5m2;
+    Float_dtype Nx.float4_e2m1fn;
+  ]
+
+let cast_gen =
+  let open Gen in
+  (let* s = Operand.shape in
+   let+ o = Operand.draw s and+ d = Operand.draw s and+ product = bool in
+   (product, s, o, d))
+  |> with_pp (fun ppf (product, s, (o : Operand.t), (d : Operand.t)) ->
+      Format.fprintf ppf "%s, %a %a, a tangent %a"
+        (if product then "a product" else "a sum")
+        Operand.pp_view o.view Operand.pp_shape s Operand.pp_view d.view)
+
+let cast_law (product, s, (o : Operand.t), (d : Operand.t)) =
+  cover "a zero-size shape" (numel s = 0);
+  cover "one element" (numel s = 1);
+  cover "a view operand" (o.view <> Plain);
+  cover "a product" product;
+  let f v =
+    if not product then Nx.sum (Nx.mul v (Nx.sin v))
+    else
+      let row = Nx.reshape [| 1; numel s |] v in
+      Nx.matmul row (Nx.reshape [| numel s; 1 |] (Nx.sin row))
+  in
+  let pair (Float_dtype of_) (Float_dtype at) =
+    let msg what =
+      Printf.sprintf "%s, %s at %s" what (D.name of_) (D.name at)
+    in
+    let w = Operand.make of_ s o and t = Operand.make of_ s d in
+    let cast_then_f w = f (Nx.cast at w) in
+    equal ~msg:(msg "a cast's tangent") bits_t
+      (bits (Nx.cast at t))
+      (bits (snd (Rune.jvp' (Nx.cast at) w t)));
+    equal ~msg:(msg "the tangent") bits_t
+      (bits (snd (Rune.jvp' f (Nx.cast at w) (Nx.cast at t))))
+      (bits (snd (Rune.jvp' cast_then_f w t)));
+    equal ~msg:(msg "the gradient") bits_t
+      (bits (Nx.cast of_ (Rune.grad' f (Nx.cast at w))))
+      (bits (Rune.grad' cast_then_f w))
+  in
+  List.iter (fun of_ -> List.iter (pair of_) float_dtypes) float_dtypes
+
+(* Untracked operands
+
+   The backward pass allocates no array of the shape of an operand its
+   differentiation does not track: [run], after a run that warms the device,
+   fits [budget] bytes above those the device then holds, where one more array
+   of a captured matrix's shape would pass them. *)
+let matrix_side = 512
+let matrix_bytes = 4 * matrix_side * matrix_side
+
+(* A float32 array of [shape] on the counted device, drawn from key [k]. *)
+let counted k shape =
+  let draw = Nx.Rng.normal ~key:(Nx.Rng.key k) Nx.float32 shape in
+  Nx.place Memory.On.on (Nx.mul_s draw 0.05)
+
+let fits ~msg ~budget run =
+  run ();
+  let before = Memory.settled () in
+  Rig.set_budget Memory.device (before + budget);
+  Fun.protect
+    ~finally:(fun () -> Rig.set_budget Memory.device max_int)
+    (fun () ->
+      match run () with
+      | () -> ()
+      | exception Rig.Out_of_memory (_, asked) ->
+          failf "%s: %d more bytes pass a budget of %d, a matrix holds %d" msg
+            asked budget matrix_bytes)
+
+(* Contractions. [loss] adds a product of two factors to the product of [x] with
+   [w1], a matrix it captures, and squares the product of that sum's positive
+   part with [w2], captured too. Its cotangent at each product depends on the
+   factors, and reaches the first sum through the product with [w2]. The
+   gradient of the factors fits an eighth of a matrix. *)
+let untracked ~msg call =
+  let n = matrix_side and rank = 2 and batch = 2 in
+  let w1 = counted 1 [| n; n |] and w2 = counted 2 [| n; n |] in
+  let x = counted 3 [| batch; n |] in
+  let factors = (counted 4 [| n; rank |], counted 5 [| rank; n |]) in
+  let loss (a, b) =
+    let h = Nx.add (Nx.matmul x w1) (Nx.matmul (Nx.matmul x a) b) in
+    Nx.sum (Nx.square (Nx.matmul (Nx.maximum_s h 0.) w2))
+  in
+  let grad = Rune.grad (two ()) loss in
+  fits ~msg ~budget:(matrix_bytes / 8) (fun () ->
+      ignore (Sys.opaque_identity (call grad factors)))
+
+let test_untracked () = untracked ~msg:"eager" (fun grad -> grad)
+
+(* [Rune.jit] is applied in each run. A program keeps its storage from its first
+   call, so the second call of one compiled function allocates nothing, and
+   would fit a program that holds a matrix. *)
+let test_untracked_jit () =
+  Compiled.here ~on:Memory.device ();
+  let calls = Rune.evaluations () in
+  untracked ~msg:"compiled" (fun grad ->
+      Rune.jit T.(two () @-> returns (two ())) grad);
+  equal ~msg:"compiled" int 0 (Rune.evaluations () - calls)
+
+(* Elementwise operations. [w], a captured matrix, is an operand of a product
+   with a row broadcast over it, and the operand a selection takes where [keep]
+   is false. The pullback of each at a cotangent allocates one array of the
+   matrix's shape, the row's contribution before its sum over the rows. A
+   cotangent of [w] would be a second: the pullback fits a matrix and a half. *)
+let untracked_maps =
+  let keep w = Nx.greater w (Nx.zeros_like w) in
+  [
+    ("a product", fun w row -> Nx.mul row w);
+    ("a selection", fun w row -> Nx.where (keep w) row w);
+  ]
+
+let test_untracked_map (msg, f) =
+  let n = matrix_side in
+  let w = counted 1 [| n; n |] and row = counted 2 [| n |] in
+  let ct = counted 3 [| n; n |] in
+  let _, pullback = Rune.vjp' (f w) row in
+  fits ~msg
+    ~budget:(3 * matrix_bytes / 2)
+    (fun () -> ignore (Sys.opaque_identity (pullback ct)))
+
+(* The gradient of the row through the product's square, compiled, fits an
+   eighth of a matrix. [Rune.jit] is applied in each run, as above. *)
+let test_untracked_map_jit () =
+  Compiled.here ~on:Memory.device ();
+  let n = matrix_side in
+  let w = counted 1 [| n; n |] and row = counted 2 [| n |] in
+  let grad = Rune.grad' (fun row -> Nx.sum (Nx.square (Nx.mul row w))) in
+  let calls = Rune.evaluations () in
+  fits ~msg:"compiled" ~budget:(matrix_bytes / 8) (fun () ->
+      ignore (Sys.opaque_identity (Rune.jit' grad row)));
+  equal ~msg:"compiled" int 0 (Rune.evaluations () - calls)
+
 (* Depthwise convolutions
 
    A convolution of one input and one output channel a group, and its transpose,
@@ -3031,6 +3182,8 @@ let () =
            (where_narrow_law Nx.float16 0x1p-11);
          prop "under where at bfloat16, as float64's" where_gen
            (where_narrow_law Nx.bfloat16 0x1p-8);
+         prop "a cast casts its tangent, and its cotangent back" cast_gen
+           cast_law;
          group "depthwise convolutions"
            [
              prop "pullbacks of a depthwise conv" depthwise_gen depthwise_eager;
@@ -3133,5 +3286,15 @@ let () =
                law_jit;
            ];
          group "memory"
-           [ test "a map's residuals are its loads" test_residuals ];
+           [
+             test "a map's residuals are its loads" test_residuals;
+             test "a contraction's untracked operand has no cotangent"
+               test_untracked;
+             test "a contraction's untracked operand has no cotangent, compiled"
+               test_untracked_jit;
+             cases "an elementwise untracked operand has no cotangent" ~id:fst
+               untracked_maps test_untracked_map;
+             test "an elementwise untracked operand has no cotangent, compiled"
+               test_untracked_map_jit;
+           ];
        ])

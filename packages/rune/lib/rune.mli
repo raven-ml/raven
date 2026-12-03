@@ -219,6 +219,12 @@
     [Nx.where c x (detach x)] on its input, or branch with {!cond}, per element
     under {!val-vmap}.
 
+    {b Casts.} The tangent of [Nx.cast dt x] from one float dtype to another is
+    [x]'s tangent cast to [dt], and the contribution [x] receives is the
+    result's cotangent cast to [x]'s dtype, each rounded as {!Nx.cast} rounds.
+    Each contribution to a [float32] parameter cast to [bfloat16] is computed at
+    [bfloat16], and its cast back is exact.
+
     {b Placement.} Every tangent and cotangent lies at its array's placement, so
     the transposed operations of a forward pass nx routes are routed too
     ({!Nx.section-routing}), and a gradient lies where its parameter does,
@@ -411,7 +417,22 @@ val jvp :
     operations on tangents, then transposes them from the result's cotangents
     back to the arguments'. The record keeps the values those operations read:
     of an elementwise function computed in one loop, its operands, from which
-    the backward pass computes its intermediates again. *)
+    the backward pass computes its intermediates again.
+
+    The backward pass computes no cotangent for an operand of an elementwise
+    operation or of a contraction that the differentiation does not track
+    ({!section-derivatives}), as a matrix the function captures, and allocates
+    no array of its shape for one. So the transpose of a product of a tracked
+    array and a captured matrix is one product, which gives the tracked operand
+    its cotangent. A parameter that is not tracked, an integer or boolean array,
+    has the zero gradient {!grad} states.
+
+    Computed eagerly, some derivatives compute a cotangent for each of their
+    operands, tracked or not: a {!custom_vjp}'s and a {!custom_transpose}'s, for
+    their arguments ({!section-custom}); {!Nx.val-attention}'s, for its query,
+    keys and values, each of which also has a zero tangent of its shape in the
+    record where it is not tracked; and a {!root}'s, for each array of [b] in
+    its linear solve and of the argument of [op] ({!section-roots}). *)
 
 val grad : ('p, 'd) Nx.Ptree.t -> ('p -> ('v, 's, 'd) Nx.t) -> 'p -> 'p
 (** [grad p f params] is the gradient of the real scalar [f params] at [params]:

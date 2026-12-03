@@ -692,6 +692,9 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- `Rune.grad` and `Rune.vjp` now state that the backward pass computes no
+  cotangent for an untracked operand of an elementwise operation or of a
+  contraction, and that `Nx.cast` between float dtypes casts its cotangent back.
 - `Rune.footprint` counts the copy a compiled call makes of a donated
   argument whose memory it is not given, as one a view shares: 4,194,304
   bytes for a `float32` argument of 2^20 elements, where it reported 0.
