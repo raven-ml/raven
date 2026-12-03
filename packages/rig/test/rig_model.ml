@@ -180,15 +180,20 @@ let file_count = Atomic.make 0
 
 (* Bytes *)
 
-(* A pattern of period 251, a prime, so that no power-of-two offset repeats it;
-   with [from], its bytes from that offset on. *)
+(* A pattern repeats every 251 bytes, a prime, so that no power-of-two offset
+   repeats it. *)
+let period = 251
+
+(* The byte at [j], below [period], of [seed]'s pattern. *)
+let pattern_byte seed j = ((seed * 131) + (j * 7)) land 255
+
+(* [n] bytes of [seed]'s pattern; with [from], its bytes from that offset on. *)
 let pattern ?(from = 0) seed n =
-  let period = 251 in
   let b = Bytes.create n in
   let k = min n period in
   for i = 0 to k - 1 do
     let j = (from + i) mod period in
-    Bytes.unsafe_set b i (Char.unsafe_chr (((seed * 131) + (j * 7)) land 255))
+    Bytes.unsafe_set b i (Char.unsafe_chr (pattern_byte seed j))
   done;
   let filled = ref k in
   while !filled < n do
@@ -236,22 +241,24 @@ and rstamps = {
 
 and mkind = Heap | Array | Owned of B.kind | File of bool
 
-(* A memory's bytes: whole, as a pattern, one byte or unknown, until a call
-   writes part of them and the reference makes them its own. Two copies of up to
-   68 KiB per memory, made again in each replay of the reference, were most of
-   the two-domain law's time. *)
-and contents =
+(* Bytes a call wrote at once: a pattern, one byte or unknown. *)
+and part =
   | Pattern of { seed : int; from : int }  (** [pattern ~from seed], known. *)
   | Filled of char  (** Known bytes, each this one. *)
   | Unknown
-  | Bytes of { data : Bytes.t; defined : Bytes.t }
-      (** [defined] is ['\001'] where [data] is known. *)
+
+(* The [len] bytes of a memory from offset [at]. *)
+and run = { at : int; len : int; part : part }
 
 and rmem = {
   owner : rdev;
   mkind : mkind;
   size : int;
-  mutable contents : contents;
+  mutable runs : run list;
+      (** Its bytes from offset 0 on. A call's write replaces the runs it
+          covers, so a replay of the reference allocates for the calls, never
+          for a memory's size: copies of up to 68 KiB per memory, made in each
+          replay, were most of the two-domain law's collections. *)
   stamps : rstamps;
   mutable readers : int;  (** Read claims. *)
   mutable holds : int;  (** Submissions in cells that hold it. *)
@@ -325,13 +332,13 @@ let new_world two forks =
 let host w = List.nth w.devs 0
 let disk w = List.nth w.devs 1
 
-let new_mem owner mkind size contents =
+let new_mem owner mkind size part =
   let m =
     {
       owner;
       mkind;
       size;
-      contents;
+      runs = (if size = 0 then [] else [ { at = 0; len = size; part } ]);
       stamps = empty_stamps ();
       readers = 0;
       holds = 0;
@@ -536,109 +543,84 @@ let copy_stamps src dst =
       on sd (maybe_write dt);
       on dd (maybe_write dt)
 
-(* [m]'s bytes and which of them are known, made the reference's own. *)
-let bytes m =
-  match m.contents with
-  | Bytes { data; defined } -> (data, defined)
-  | made ->
-      let n = m.size in
-      let data, known =
-        match made with
-        | Pattern { seed; from } -> (pattern ~from seed n, '\001')
-        | Filled c -> (Bytes.make n c, '\001')
-        | Unknown | Bytes _ -> (Bytes.make n '\000', '\000')
-      in
-      let defined = Bytes.make n known in
-      m.contents <- Bytes { data; defined };
-      (data, defined)
+(* [r]'s bytes from [k] bytes in on. *)
+let run_from k r =
+  let part =
+    match r.part with
+    | Pattern p -> Pattern { p with from = p.from + k }
+    | (Filled _ | Unknown) as other -> other
+  in
+  { at = r.at + k; len = r.len - k; part }
 
-(* [src]'s bytes into [dst]'s. Whole bytes stay whole: a copy into all of a
-   memory takes its source's part as it is. *)
+(* The parts of [runs] from offset [first], [length] bytes of them. *)
+let runs_of first length runs =
+  let last = first + length in
+  List.filter_map
+    (fun r ->
+      let lo = max r.at first and hi = min (r.at + r.len) last in
+      if lo >= hi then None
+      else Some { (run_from (lo - r.at) r) with len = hi - lo })
+    runs
+
+(* [rs], runs from offset [first], [length] bytes of them, over [m]'s. *)
+let overwrite m first length rs =
+  let last = first + length in
+  m.runs <- runs_of 0 first m.runs @ rs @ runs_of last (m.size - last) m.runs
+
+(* [part] over [b]'s bytes. *)
+let set_part b part =
+  if b.length > 0 then
+    overwrite b.mem b.first b.length [ { at = b.first; len = b.length; part } ]
+
+(* [src]'s bytes into [dst]'s. *)
 let blit src dst =
-  let n = src.length in
-  match src.mem.contents with
-  | Bytes _ ->
-      let sd, sk = bytes src.mem and dd, dk = bytes dst.mem in
-      Bytes.blit sd src.first dd dst.first n;
-      Bytes.blit sk src.first dk dst.first n
-  | whole -> (
-      let part =
-        match whole with
-        | Pattern p -> Pattern { p with from = p.from + src.first }
-        | other -> other
-      in
-      if spans dst then dst.mem.contents <- part
-      else
-        let dd, dk = bytes dst.mem in
-        match part with
-        | Pattern { seed; from } ->
-            Bytes.blit (pattern ~from seed n) 0 dd dst.first n;
-            Bytes.fill dk dst.first n '\001'
-        | Filled c ->
-            Bytes.fill dd dst.first n c;
-            Bytes.fill dk dst.first n '\001'
-        | Unknown | Bytes _ -> Bytes.fill dk dst.first n '\000')
+  let shift r = { r with at = r.at - src.first + dst.first } in
+  overwrite dst.mem dst.first src.length
+    (List.map shift (runs_of src.first src.length src.mem.runs))
 
 (* Bytes a call may have written in part. *)
-let unknown b =
-  if spans b then b.mem.contents <- Unknown
-  else
-    let _, k = bytes b.mem in
-    Bytes.fill k b.first b.length '\000'
+let unknown b = set_part b Unknown
+let set_pattern b seed = set_part b (Pattern { seed; from = 0 })
+let set_byte b c = set_part b (Filled c)
 
-let set_pattern b seed =
-  if spans b then b.mem.contents <- Pattern { seed; from = 0 }
-  else
-    let d, k = bytes b.mem in
-    Bytes.blit (pattern seed b.length) 0 d b.first b.length;
-    Bytes.fill k b.first b.length '\001'
-
-let set_byte b c =
-  if spans b then b.mem.contents <- Filled c
-  else
-    let d, k = bytes b.mem in
-    Bytes.fill d b.first b.length c;
-    Bytes.fill k b.first b.length '\001'
-
-(* Whether [s] is [pattern ~from seed (String.length s)], compared a period at a
-   time: the whole pattern would be an allocation as large as [s]. *)
-let is_pattern ?(from = 0) seed s =
-  let period = Bytes.unsafe_to_string (pattern ~from seed 251) in
-  let n = String.length s in
-  let rec same o =
-    o >= n
-    ||
-    let k = min 251 (n - o) in
-    String.equal (String.sub s o k) (String.sub period 0 k) && same (o + k)
+(* The first [i] below [len] at which [s.[o + i]] is not byte [i] of [pattern
+   ~from seed], or [len]. *)
+let pattern_differs ~from seed s o len =
+  let rec go i j =
+    if i >= len then len
+    else if Char.code (String.unsafe_get s (o + i)) <> pattern_byte seed j then
+      i
+    else go (i + 1) (if j = period - 1 then 0 else j + 1)
   in
-  same 0
+  go 0 (from mod period)
+
+(* Whether [s] is [pattern ~from seed (String.length s)]. *)
+let is_pattern ?(from = 0) seed s =
+  let n = String.length s in
+  pattern_differs ~from seed s 0 n = n
 
 let check_bytes b s =
   if String.length s <> b.length then
     failf "read %d bytes of a %d-byte buffer" (String.length s) b.length;
-  let differs ~known expected =
-    for i = 0 to b.length - 1 do
-      if known i && expected i <> s.[i] then
-        failf "byte %d of %d is %#x, the reference's %#x" i b.length
-          (Char.code s.[i])
-          (Char.code (expected i))
-    done
+  let differs i expected =
+    failf "byte %d of %d is %#x, the reference's %#x" i b.length
+      (Char.code s.[i])
+      expected
   in
-  match b.mem.contents with
-  | Unknown -> ()
-  | Filled c ->
-      if not (String.for_all (Char.equal c) s) then
-        differs ~known:(fun _ -> true) (fun _ -> c)
-  | Pattern { seed; from } ->
-      let from = from + b.first in
-      if not (is_pattern ~from seed s) then
-        let e = pattern ~from seed b.length in
-        differs ~known:(fun _ -> true) (Bytes.get e)
-  | Bytes { data; defined } ->
-      if not (String.equal s (Bytes.sub_string data b.first b.length)) then
-        differs
-          ~known:(fun i -> Bytes.get defined (b.first + i) = '\001')
-          (fun i -> Bytes.get data (b.first + i))
+  List.iter
+    (fun r ->
+      let o = r.at - b.first in
+      match r.part with
+      | Unknown -> ()
+      | Filled c ->
+          for i = o to o + r.len - 1 do
+            if s.[i] <> c then differs i (Char.code c)
+          done
+      | Pattern { seed; from } ->
+          let i = pattern_differs ~from seed s o r.len in
+          if i < r.len then
+            differs (o + i) (pattern_byte seed ((from + i) mod period)))
+    (runs_of b.first b.length b.mem.runs)
 
 (* Budgets *)
 
@@ -1011,7 +993,7 @@ let host_bytes b =
    of what is written, as [pattern] makes it. *)
 let fill_pattern ba seed =
   let n = Bigarray.Array1.dim ba in
-  let first = pattern seed (min n 251) in
+  let first = pattern seed (min n period) in
   Bytes.iteri (Bigarray.Array1.unsafe_set ba) first;
   let filled = ref (Bytes.length first) in
   while !filled < n do
