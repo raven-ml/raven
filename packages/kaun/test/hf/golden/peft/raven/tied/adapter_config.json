@@ -1,0 +1,23 @@
+{
+  "base_model_name_or_path": "raven/tiny",
+  "bias": "none",
+  "ensure_weight_tying": true,
+  "inference_mode": true,
+  "lora_alpha": 2.5,
+  "lora_dropout": 0.25,
+  "peft_type": "LORA",
+  "r": 2,
+  "rank_pattern": {
+    "^blocks\\.0\\.down$": 3,
+    "^blocks\\.0\\.up$": 1
+  },
+  "revision": "main",
+  "target_modules": [
+    "blocks.0.down",
+    "blocks.0.up",
+    "embed_tokens",
+    "lm_head"
+  ],
+  "task_type": null,
+  "use_rslora": false
+}

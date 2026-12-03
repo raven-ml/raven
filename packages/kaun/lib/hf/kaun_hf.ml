@@ -192,33 +192,39 @@ let load_config ?token ?cache_dir ?offline ?revision repo_id =
 
 (* Loading weights *)
 
+let index_file = "model.safetensors.index.json"
+let single_file = "model.safetensors"
+
 (* A name that joined to a directory stays a file of it. *)
 let plain_file_name s =
   s <> "" && s <> "." && s <> ".."
   && not (String.exists (fun c -> c = '/' || c = '\\' || c = '\000') s)
 
-(* The entries the index [index_path] names, each from its shard. A shard's name
-   becomes a cache path and a URL, and the repository's owner wrote it. *)
-let load_sharded ~download repo_id index_path =
-  let json = read_json_file index_path in
-  let weight_map =
-    match json with
+(* The shard of each tensor the index [index_path] names. A shard's name becomes
+   a cache path and a URL, and the repository's owner wrote it. *)
+let weight_map index_path =
+  let bad () = failwith (err_bad_weight_map index_path) in
+  let shard = function
+    | (name, _), Jsont.String (shard, _) when plain_file_name shard ->
+        (name, shard)
+    | (name, _), Jsont.String (shard, _) ->
+        failwith (err_bad_shard index_path name shard)
+    | _ -> bad ()
+  in
+  let entries =
+    match read_json_file index_path with
     | Jsont.Object (mems, _) -> (
         match Jsont.Json.find_mem "weight_map" mems with
-        | Some (_, Jsont.Object (entries, _)) ->
-            List.map
-              (fun ((tensor_name, _), shard_json) ->
-                match shard_json with
-                | Jsont.String (shard, _) when plain_file_name shard ->
-                    (tensor_name, shard)
-                | Jsont.String (shard, _) ->
-                    failwith (err_bad_shard index_path tensor_name shard)
-                | _ -> failwith (err_bad_weight_map index_path))
-              entries
-        | _ -> failwith (err_bad_weight_map index_path))
-    | _ -> failwith (err_bad_weight_map index_path)
+        | Some (_, Jsont.Object (entries, _)) -> entries
+        | _ -> bad ())
+    | _ -> bad ()
   in
-  if weight_map = [] then failwith (err_bad_weight_map index_path);
+  if entries = [] then bad ();
+  List.map shard entries
+
+(* The entries the index [index_path] names, each from its shard. *)
+let load_sharded ~download repo_id index_path =
+  let weight_map = weight_map index_path in
   let shards = Hashtbl.create 8 in
   let shard file =
     match Hashtbl.find_opt shards file with
@@ -238,25 +244,39 @@ let load_sharded ~download repo_id index_path =
   in
   Nx_io.Archive.of_list (List.map entry weight_map)
 
-let load_safetensors ?token ?cache_dir ?offline ?revision repo_id =
-  let download file =
-    download_file ?token ?cache_dir ?offline ?revision ~file repo_id
-  in
-  let try_download file =
-    try Some (download file) with Failure _ | Sys_error _ -> None
-  in
-  let index = "model.safetensors.index.json" and single = "model.safetensors" in
+(* [file]'s path in the cache, fetched if need be, if the repository has it. *)
+let try_download ?token ?cache_dir ?offline ?revision repo_id file =
+  try Some (download_file ?token ?cache_dir ?offline ?revision ~file repo_id)
+  with Failure _ | Sys_error _ -> None
+
+(* The path of the repository's index, if it has one. *)
+let index_path ?token ?cache_dir ?offline ?revision repo_id =
   let cached file =
     Sys.file_exists (cache_path ?cache_dir ?revision ~file repo_id)
   in
   (* A cached single file means an earlier call found no index: asking the Hub
      for one again would put a request on every start. *)
-  let index_path =
-    if cached single && not (cached index) then None else try_download index
+  if cached single_file && not (cached index_file) then None
+  else try_download ?token ?cache_dir ?offline ?revision repo_id index_file
+
+let safetensors_files ?token ?cache_dir ?offline ?revision repo_id =
+  match index_path ?token ?cache_dir ?offline ?revision repo_id with
+  | None -> [ single_file ]
+  | Some path -> List.sort_uniq String.compare (List.map snd (weight_map path))
+
+let load_safetensors ?token ?cache_dir ?offline ?revision repo_id =
+  let download file =
+    download_file ?token ?cache_dir ?offline ?revision ~file repo_id
   in
-  match index_path with
+  match index_path ?token ?cache_dir ?offline ?revision repo_id with
   | Some index_path -> load_sharded ~download repo_id index_path
   | None -> (
-      match try_download single with
+      match
+        try_download ?token ?cache_dir ?offline ?revision repo_id single_file
+      with
       | Some path -> Nx_io.load_safetensors path
       | None -> failwith (err_no_safetensors repo_id))
+
+(* PEFT adapters *)
+
+module Peft = Peft

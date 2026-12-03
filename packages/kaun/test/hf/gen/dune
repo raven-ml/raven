@@ -1,0 +1,6 @@
+; write.exe OUT writes each record of ../support under OUT with
+; Kaun_hf.Peft.save. adapters.py runs it.
+
+(executable
+ (name write)
+ (libraries kaun.hf kaun_hf_records))

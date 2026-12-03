@@ -1,0 +1,8 @@
+; The records gen/write.exe writes with Kaun_hf.Peft.save and test_peft.ml
+; holds to the goldens.
+
+(library
+ (name kaun_hf_records)
+ (wrapped false)
+ (modules peft_records)
+ (libraries kaun kaun.hf nx nx.io))

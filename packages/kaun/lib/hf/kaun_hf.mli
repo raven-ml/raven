@@ -22,7 +22,9 @@
     Downloading requires [curl] on the [PATH], 7.55 or later to send a token,
     and curl runs without reading the user's curl configuration files. Fetched
     files are cached under {!cache_path} and served from the cache on subsequent
-    calls, so only the first access of a given file touches the network. *)
+    calls, so only the first access of a given file touches the network.
+
+    {!Peft} reads and writes the low-rank adapters of a Hub model. *)
 
 (** {1:fetching Fetching files} *)
 
@@ -125,6 +127,35 @@ val load_safetensors :
     errors. Raises [Failure] naming the index, before any shard is fetched, if
     it gives a shard a name that is not a plain file name: an empty one, [.],
     [..], or one that holds [/], a backslash or a NUL. *)
+
+val safetensors_files :
+  ?token:string ->
+  ?cache_dir:string ->
+  ?offline:bool ->
+  ?revision:string ->
+  string ->
+  string list
+(** [safetensors_files repo_id] is the names of the files that hold [repo_id]'s
+    SafeTensors weights, those {!load_safetensors} reads: the shards that
+    [model.safetensors.index.json] names, each once and sorted, or
+    [["model.safetensors"]] where there is no index. {!download_file} gives a
+    name's path. It fetches the index and no weights. As {!load_safetensors}
+    does, it asks for no index when [model.safetensors] is cached without one,
+    and an index that cannot be fetched counts as none, so the answer for a
+    repository with neither file is [["model.safetensors"]], whose download
+    fails. Optional arguments are those of {!download_file}.
+
+    Raises [Invalid_argument] as {!download_file}, and [Failure] if the index is
+    not JSON, or its [weight_map] is not an object of names or is empty. Raises
+    [Failure] naming the index, as {!load_safetensors} does, if it gives a shard
+    a name that is not a plain file name. *)
+
+(** {1:peft PEFT adapters} *)
+
+module Peft = Peft
+(** Low-rank adapters ({!Kaun.Lora}) in PEFT's files: a directory read as plain
+    data, laid on a model's parameters, written, and merged into a checkpoint's
+    entries. *)
 
 (** {1:cache The cache} *)
 

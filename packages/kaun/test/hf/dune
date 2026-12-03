@@ -1,4 +1,16 @@
-(test
- (name test_hf)
+(tests
+ (names test_hf test_peft)
  (package kaun)
- (libraries kaun kaun.hf nx nx.io unix jsont windtrap))
+ (deps
+  (source_tree golden))
+ (libraries
+  kaun
+  kaun.hf
+  kaun_hf_records
+  nx
+  nx.io
+  rig
+  unix
+  jsont
+  jsont.bytesrw
+  windtrap))

@@ -635,7 +635,8 @@ let bad_shards =
     ("a NUL", {|model\u0000.safetensors|}, "model\000.safetensors");
   ]
 
-let refuses_shard (_, json, shard) =
+(* [call ~cache_dir repo] refuses the index before it fetches a shard. *)
+let refuses_shard call (_, json, shard) =
   let log = curl_stand_in () in
   let cache_dir = temp_dir () in
   let index =
@@ -646,13 +647,77 @@ let refuses_shard (_, json, shard) =
     (Failure
        (Printf.sprintf "%s: the shard %S of \"a\" is not a plain file name"
           index shard))
-    (fun () -> Hf.load_safetensors ~cache_dir "acme/sharded");
+    (fun () -> ignore (call ~cache_dir "acme/sharded"));
   curl_never_ran log;
   equal ~msg:"the cache" (list string)
     [ "model.safetensors.index.json" ]
     (listing (path [ cache_dir; "acme-sharded"; "main" ]));
   equal ~msg:"beside the revision" (list string) [ "main" ]
     (listing (path [ cache_dir; "acme-sharded" ]))
+
+(* safetensors_files *)
+
+let files_sharded () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  ignore
+    (seed ~cache_dir ~repo_id:"acme/sharded"
+       ~file:"model.safetensors.index.json"
+       (index
+          [
+            ("a", "model-00002.safetensors");
+            ("b", "model-00001.safetensors");
+            ("c", "model-00002.safetensors");
+          ]));
+  equal (list string)
+    [ "model-00001.safetensors"; "model-00002.safetensors" ]
+    (Hf.safetensors_files ~cache_dir "acme/sharded");
+  curl_never_ran log
+
+let files_single_stays_local () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  ignore
+    (seed ~cache_dir ~repo_id:"acme/tiny" ~file:"model.safetensors"
+       (safetensors [ ("w", [| 1. |]) ]));
+  equal (list string) [ "model.safetensors" ]
+    (Hf.safetensors_files ~cache_dir "acme/tiny");
+  curl_never_ran log
+
+let files_nothing_cached () =
+  let log = curl_stand_in () in
+  equal (list string) [ "model.safetensors" ]
+    (Hf.safetensors_files ~cache_dir:(temp_dir ()) ~offline:true "acme/empty");
+  curl_never_ran log
+
+(* The stand-in fails as curl does on a 404 for a URL that holds "missing". *)
+let files_no_index () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  equal (list string) [ "model.safetensors" ]
+    (Hf.safetensors_files ~cache_dir "acme/missing");
+  let asked =
+    List.filter
+      (String.starts_with ~prefix:"https://")
+      (Option.value (ran log) ~default:[])
+  in
+  equal ~msg:"what curl was asked for" (list string)
+    [
+      "https://huggingface.co/acme/missing/resolve/main/model.safetensors.index.json";
+    ]
+    asked;
+  equal ~msg:"files cached" (list string) []
+    (listing (path [ cache_dir; "acme-missing"; "main" ]))
+
+let files_refusals =
+  [
+    ("an index that is not JSON", {|{"weight_map": |});
+    ("an index that is no object", {|[]|});
+    ("no weight_map", {|{"metadata": {}}|});
+    ("a weight_map that is no object", {|{"weight_map": []}|});
+    ("a shard that is no name", {|{"weight_map": {"a": 1}}|});
+    ("an empty weight_map", {|{"weight_map": {}}|});
+  ]
 
 let () =
   exit
@@ -751,7 +816,39 @@ let () =
              cases
                "raises Failure on an index whose shard is no plain file name"
                ~id:(fun (id, _, _) -> id)
-               bad_shards refuses_shard;
+               bad_shards
+               (refuses_shard (fun ~cache_dir r ->
+                    Hf.load_safetensors ~cache_dir r));
+           ];
+         group "safetensors_files"
+           [
+             test "is the shards the index names, each once and sorted"
+               files_sharded;
+             test
+               "is model.safetensors, cached without an index, with no request"
+               files_single_stays_local;
+             test "is model.safetensors offline with nothing cached"
+               files_nothing_cached;
+             test "counts an index that cannot be fetched as none"
+               files_no_index;
+             cases
+               "raises Failure on an index whose shard is no plain file name"
+               ~id:(fun (id, _, _) -> id)
+               bad_shards
+               (refuses_shard (fun ~cache_dir r ->
+                    Hf.safetensors_files ~cache_dir r));
+             cases "raises Failure on a broken index" ~id:fst files_refusals
+               (fun (_, text) ->
+                 let log = curl_stand_in () in
+                 let cache_dir = temp_dir () in
+                 ignore
+                   (seed ~cache_dir ~repo_id:"acme/sharded"
+                      ~file:"model.safetensors.index.json" (fun p ->
+                        write p text));
+                 raises_match
+                   (fun e -> Exn.failure e)
+                   (fun () -> Hf.safetensors_files ~cache_dir "acme/sharded");
+                 curl_never_ran log);
            ];
          group "cache_path"
            [

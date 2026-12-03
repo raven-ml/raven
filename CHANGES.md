@@ -5303,6 +5303,11 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- Add `Kaun_hf.Peft`, which reads and writes PEFT directories of low-rank
+  adapters (`load`, `save`), lays them on a model (`to_adapters`) and merges
+  them into a checkpoint's entry (`merge`). It refuses a variant, as DoRA.
+- Add `Kaun_hf.safetensors_files`, the names of the files that hold a
+  repository's weights, so a program can rewrite a checkpoint shard by shard.
 - `Kaun_hf.load_safetensors` refuses an index whose shard is not a plain file
   name. A shard named with a `..` component was fetched to a path outside the
   cache, and one with a separator could share its cache path with another.
