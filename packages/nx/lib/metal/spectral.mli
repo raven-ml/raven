@@ -48,13 +48,16 @@ val svd_of_facts :
     and [vh], and [a], have those facts. It reads no buffer, so tests plan calls
     of any extents. *)
 
-val eig_qr_fits :
-  gpu:Plan.gpu -> Nx_array.Dtype.any -> n:int -> vectors:bool -> bool
-(** [eig_qr_fits ~gpu dt ~n ~vectors] is [true] iff a launch on [gpu] of [eig]'s
-    multishift QR on one matrix of order [n] at [dt], with [v] where [vectors],
-    fits its largest unit within {!Plan.allowed} under the current limits: the
-    rule behind nx_metal.mli's decline orders. It plans no launch and makes no
-    array. *)
+val eig_of_facts :
+  gpu:Plan.gpu ->
+  w:Operands.operand ->
+  ?v:Operands.operand ->
+  ?ends:Operands.operand ->
+  Operands.operand ->
+  (Plan.t option, Nx_array.answer) result
+(** [eig_of_facts ~gpu ~w ?v ?ends a] is {!eig}'s plan of a call whose [w], [v]
+    and [ends], and [a], have those facts. It reads no buffer, so tests plan
+    calls of any extents. *)
 
 val bound_iterations :
   sweeps:int -> steps:int -> qr:int -> passes:int -> secular:int -> unit

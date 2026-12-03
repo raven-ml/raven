@@ -2115,20 +2115,8 @@ let svd ~gpu (xs : O.t) =
   in
   svd_of_facts ~gpu ~s:xs.dsts.(0) ?vectors xs.loads.(0)
 
-let eig_qr_fits ~gpu dtype ~n ~vectors =
-  match fmt_of_dtype dtype with
-  | None -> false
-  | Some f -> (
-      let c = { b = Plan.make ~gpu; f; lim = Atomic.get limits; gpu } in
-      match ms_size c ~nb:1 ~n ~vectors with
-      | s -> s.room > s.largest
-      | exception Decline -> false)
-
-let eig ~gpu (xs : O.t) =
-  let x = xs.loads.(0) and w = xs.dsts.(0) in
+let eig_of_facts ~gpu ~w ?v ?ends x =
   let nb = batch_of x and n, _ = dims x in
-  let v = if Array.length xs.dsts > 1 then Some xs.dsts.(1) else None in
-  let ends = if Array.length xs.dsts > 2 then Some xs.dsts.(2) else None in
   if nb = 0 || n = 0 then Ok None
   else
     routine ~gpu x @@ fun c ->
@@ -2137,3 +2125,8 @@ let eig ~gpu (xs : O.t) =
       ~w:(of_array c w) ~v
       ~ends:(Option.map (of_array c) ends)
       ~nb ~n
+
+let eig ~gpu (xs : O.t) =
+  let v = if Array.length xs.dsts > 1 then Some xs.dsts.(1) else None in
+  let ends = if Array.length xs.dsts > 2 then Some xs.dsts.(2) else None in
+  eig_of_facts ~gpu ~w:xs.dsts.(0) ?v ?ends xs.loads.(0)

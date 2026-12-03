@@ -2178,8 +2178,8 @@ let least f = schur ~sweeps:0 ~shifts:0 (fun () -> limited ~qr:0 f)
 (* eig's values of one matrix plan, without a device, at every order to 3,200 at
    float32 and 1,650 at complex64, below the orders nx_metal.mli states: no
    step's launches pass the budget, the Hessenberg reduction's panels among
-   them. Under the least limits, so that plans stay small; test_eig_frontier
-   checks the QR's own rule to the stated orders. *)
+   them. Under the least limits, so that plans stay small; test_eig_whole_plans
+   checks whole calls at the stated orders. *)
 let eig_orders =
   let pp ppf (D.Any d, n) = Format.fprintf ppf "%s %d x %d" (D.name d) n n in
   Gen.with_pp pp
@@ -2564,27 +2564,53 @@ let test_eig_vector_plans () =
     complex64 4100: 37138 launches, 273 substituting
   |}
 
-(* eig's multishift QR fits a launch below the orders the mli states and not
-   above them, within 3%, for w alone and with v, by the planner's own rule:
-   planning near the orders would take minutes. *)
-let test_eig_frontier () =
-  let check (name, dt, vectors, order) =
-    let below = order * 97 / 100 and above = order * 103 / 100 in
-    let msg n =
-      Printf.sprintf "%s of order %d%s" name n
-        (if vectors then " with v" else "")
-    in
-    let fits n = Nx_metal.Spectral.eig_qr_fits ~gpu:declared dt ~n ~vectors in
-    equal ~msg:(msg below ^ " fits") bool true (fits below);
-    equal ~msg:(msg above ^ " fits") bool false (fits above)
+(* The orders nx_metal.mli states eig declines past: its name, dtype, whether
+   with v, and the order. *)
+let stated =
+  [
+    ("float32", D.Any D.Float32, false, 35900);
+    ("complex64", D.Any D.Complex64, false, 35900);
+    ("float32", D.Any D.Float32, true, 35900);
+    ("complex64", D.Any D.Complex64, true, 25200);
+  ]
+
+(* eig's whole calls plan, with no buffer, at 0.97 of each order the mli states,
+   w alone and with v, and decline at 1.03 of it, under the least limits, which
+   change only how many launches the QR reserves: planning at the library's
+   would take minutes. *)
+let test_eig_whole_plans () =
+  let facts buffer dt shape =
+    {
+      Nx_metal.Operands.dtype = dt;
+      layout = L.contiguous (Iarray.of_array shape);
+      buffer;
+      skew = 0;
+      residue = 0;
+      pad = None;
+    }
   in
-  List.iter check
-    [
-      ("float32", D.Any D.Float32, false, 134000);
-      ("complex64", D.Any D.Complex64, false, 37800);
-      ("float32", D.Any D.Float32, true, 89300);
-      ("complex64", D.Any D.Complex64, true, 25200);
-    ]
+  let c64 = D.Any D.Complex64 in
+  List.iter
+    (fun (name, dt, vectors, order) ->
+      let plans n =
+        let v = if vectors then Some (facts 2 c64 [| n; n |]) else None in
+        match
+          least (fun () ->
+              Nx_metal.Spectral.eig_of_facts ~gpu:declared
+                ~w:(facts 0 c64 [| n |]) ?v
+                (facts 1 dt [| n; n |]))
+        with
+        | Ok (Some _) -> true
+        | Ok None | Error _ -> false
+      in
+      let msg n =
+        Printf.sprintf "%s of order %d%s plans" name n
+          (if vectors then " with v" else "")
+      in
+      let below = order * 97 / 100 and above = order * 103 / 100 in
+      equal ~msg:(msg below) bool true (plans below);
+      equal ~msg:(msg above) bool false (plans above))
+    stated
 
 (* eig's last step, run alone on a workspace of two matrices of order 4 at
    complex64 that did not fail: the first's Z X has column 0 all NaN, a column
@@ -2705,7 +2731,7 @@ let eig_vectors () =
       test "plans pack the substitution's launches" test_eig_vector_plans;
       test "plans take the workspace the interface states"
         test_eig_planned_workspace;
-      test "declines past the orders the interface states" test_eig_frontier;
+      test "declines past the orders the interface states" test_eig_whole_plans;
     ]
 
 let rest () =
