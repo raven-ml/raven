@@ -93,12 +93,12 @@
 
 (** {2:states Logsumexp and Moments}
 
-    A [Logsumexp] or a [Moments] reduction of [n] terms runs two passes,
-    each summing in lane order. Let [R = ⌈min (n, 1024) / 16⌉ + 3], the
-    most roundings of a tile's sum a term takes, [T = ⌈log₂ ⌈n / 1024⌉⌉],
-    the depth of the tiles' tree, and [u] the carrier's unit roundoff. The
-    bounds below hold barring overflow and underflow, to first order in
-    [u] and before the rounding into a narrower destination. *)
+    A [Logsumexp] or a [Moments] reduction of [n] terms runs two passes, each
+    summing in lane order. Let [R = ⌈min (n, 1024) / 16⌉ + min (3, n - 1)], the
+    most roundings of a tile's sum a term takes, [T = ⌈log₂ ⌈n / 1024⌉⌉], the
+    depth of the tiles' tree, and [u] the carrier's unit roundoff. The bounds
+    below hold barring overflow and underflow, to first order in [u] and before
+    the rounding into a narrower destination. *)
 
 (** {3:logsumexp Logsumexp}
 
