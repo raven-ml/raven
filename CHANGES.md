@@ -4098,7 +4098,7 @@ its lock and from samples the dashboard saw arrive.
   1024^2 (0.48), two-axis and real-output FFTs over 1024^2 (0.48 to 0.50),
   `svd`'s values (0.23 to 0.44) and vectors (0.49 to 0.50), `eig` and
   `eigvals` against PyTorch on the CPU, which has no Metal kernel for them
-  (0.09 to 0.32 at order 256; at `float32`, 0.17 to 0.21 at order 1024 and
+  (0.085 to 0.30 at order 256; at `float32`, 0.17 to 0.21 at order 1024 and
   0.24 to 0.29 on 40 matrices of order 256), and attention:
   0.43 to 0.48 at Whisper's encoder shapes, 0.36 to 0.44 at other unmasked
   prefills, 0.06 to 0.10 under a causal or windowed mask, and 0.06 to 0.26 on
