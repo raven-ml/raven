@@ -1009,14 +1009,14 @@
 
     A call declines where one step of one matrix is estimated past one launch's
     50 ms ({b Time}, above). [eig] declines for [w] alone past order about
-    167,000 at [float32] and 42,600 at [complex64], and with [v] past 111,000
-    and 28,400, where a double-shift sweep of a block of 75 rows or less, over
-    its rows and columns of [H] and [Z], passes it; its workspace (below) is
-    then about 112, 15, 50 and 7 GB a matrix. [eig] plans the launches its
-    limits below allow a matrix that does not converge, and computes a call
-    however many they are and whatever their estimate, past a call's 10 s
-    ({b Time}) among them: a matrix that converges leaves the launches past its
-    last empty. Every other call of them declines. Each computes on [a′], as
+    134,000 at [float32] and 37,800 at [complex64], and with [v] past 89,300 and
+    25,200, where a double-shift sweep of a block of 75 rows or less, over its
+    rows and columns of [H] and [Z], passes it; its workspace (below) is then
+    about 72, 12, 33 and 6 GB a matrix. [eig] plans the launches its limits
+    below allow a matrix that does not converge, and computes a call however
+    many they are and whatever their estimate, past a call's 10 s ({b Time})
+    among them: a matrix that converges leaves the launches past its last empty.
+    Every other call of them declines. Each computes on [a′], as
     {!section-matrices} states, and a matrix's results are a function of its
     values alone, whatever its batch. Jacobi iterates to 60 sweeps and a root of
     divide and conquer's secular equation to 30 steps. [eig]'s QR iterates on

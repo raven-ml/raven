@@ -2578,10 +2578,10 @@ let test_eig_frontier () =
   in
   List.iter check
     [
-      ("float32", D.Any D.Float32, false, 167000);
-      ("complex64", D.Any D.Complex64, false, 42600);
-      ("float32", D.Any D.Float32, true, 111000);
-      ("complex64", D.Any D.Complex64, true, 28400);
+      ("float32", D.Any D.Float32, false, 134000);
+      ("complex64", D.Any D.Complex64, false, 37800);
+      ("float32", D.Any D.Float32, true, 89300);
+      ("complex64", D.Any D.Complex64, true, 25200);
     ]
 
 (* eig's last step, run alone on a workspace of two matrices of order 4 at
