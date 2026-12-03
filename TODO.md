@@ -1,18 +1,9 @@
 # todo
 
-- rig, talon: find what makes rig's image drops and two-domain launches, and
-  talon's window law, slow enough to time out on slow opam CI hosts, and fix.
-- nx: add a metal backend.
-- nx: port eig's QR split at the iteration limit to nx.cuda and nx.amd.
-- nx: fix test_spread's 1-ulp `std` (replay `r1:AQAAAICAgKiAgIDw3wEAAA:75a726be`).
-- lz: support big-endian (s390x), proven on opam CI's s390x workers.
-- ymir: fit F-1 itself, so Omega_nu keeps full precision near y = 2^-7.
-- hugin: cap ticks on continuous scales.
-- talon: accept musl's symlink-loop message in test_tz's expect output.
-- rig: make `Machine.functions` leave out or refuse an `ops.functions` name
-  that is no bus address.
-- rig: state in rig_metal.mli the two refusals of a GPU without residency
-  sets.
+- rig, rune, talon, jera: make the tests that time out on slow opam CI hosts
+  fast at their cause (rig's two-domain tests, rune's narrow floats, dirichlet
+  and attention laws, talon's `Query.run` batches, jera's quasi-Newton
+  tolerances).
 
 ## next
 
@@ -27,3 +18,10 @@
   decision, if the big kernels are still the slowest.
 - tolk: replace our C renderer in Tolk with LLVM IR, which can be compiled both by
   loading `libLLVM`, or with `clang -x ir`.
+- nx: a kernel over more than `max_operands` arrays frees its tables in a
+  finalizer, with every domain waiting, when a device is lost mid-call; have
+  the door answer a loss as a code so each caller frees them first (changes
+  `nx_read` and `nx_read_each` for every kernel).
+- dune: report that `-p` keeps a masked directory's `dynamic_include` while
+  dropping the rules that write it (draft in
+  `_plans/beta1-release/dune-dynamic-include-mask.md`).
