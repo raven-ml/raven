@@ -1087,14 +1087,14 @@ let rec right_keys : R.plan -> right list = function
 let agrees p =
   let q = R.query p in
   let kept = Query.equal (Query.optimize q) q in
-  let framed =
-    List.exists (fun w -> mentions w p) [ "over"; "shift"; "rank" ]
-  in
+  let text = Format.asprintf "%a" Query.pp q in
+  let mentions w = occurs w text in
+  let framed = List.exists mentions [ "over"; "shift"; "rank" ] in
   cover "the optimizer keeps the plan" kept;
-  cover "an aggregate" (mentions "aggregate" p);
-  cover "a join" (mentions "join" p);
+  cover "an aggregate" (mentions "aggregate");
+  cover "a join" (mentions "join");
   cover "a range join"
-    (List.exists (fun w -> mentions (w ^ " \"") p) [ "lt"; "le"; "gt"; "ge" ]);
+    (List.exists (fun w -> mentions (w ^ " \"")) [ "lt"; "le"; "gt"; "ge" ]);
   let joins = right_keys p in
   let some f = List.exists f joins in
   cover "a join to distinct right keys, two rows or more"
@@ -1104,9 +1104,9 @@ let agrees p =
   cover "a join to a repeated right key"
     (some (fun r -> r.matched_keys < r.matched || r.rest_keys < r.rest));
   cover "an expression reads other rows" framed;
-  cover "a sort" (mentions "sort" p);
-  cover "a source" (mentions "source" p);
-  cover "is_in" (mentions "is_in" p);
+  cover "a sort" (mentions "sort");
+  cover "a source" (mentions "source");
+  cover "is_in" (mentions "is_in");
   let expected = attempt (fun () -> R.run p)
   and actual = attempt (fun () -> Query.run q) in
   let escaped =
@@ -1128,14 +1128,17 @@ let agrees p =
   (* The outcomes talon allows differ where a join's read order decides the
      failure. Talon reads each join in the reference's order today, so no run
      can agree with another outcome alone; the cover shows the law meets the
-     plans where the order matters. *)
+     plans where the order matters. A plan of k joins has 2{^ k} outcomes, and
+     a drawn plan up to 27 joins, so the cover reads the first [orders] of
+     them: read short, it can only miss a plan. *)
+  let orders = 64 in
   cover "another allowed outcome fails otherwise"
     ((fails || raises)
     && Seq.exists
          (fun o -> failure_of o <> failure_of expected)
-         (allowed (R.outcomes p)));
+         (Seq.take orders (allowed (R.outcomes p))));
   cover "a kept plan that aggregates fails"
-    ((fails || raises) && mentions "aggregate" p);
+    ((fails || raises) && mentions "aggregate");
   cover "a kept plan that reads other rows fails" ((fails || raises) && framed);
   cover "a kept plan fails a join's assertion"
     (fails && occurs " rows, not " why);
