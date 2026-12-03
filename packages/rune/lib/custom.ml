@@ -16,16 +16,29 @@ let sub = Array.sub
 let traced ~name args f =
   let ny = ref 0 and inner = ref None in
   let primal, captures =
-    Trace.trace Body ~name (Array.map form args) (fun vs ->
+    Trace.trace ~entry:true Body ~name (Array.map form args) (fun vs ->
         let ys, over, g = f vs in
         ny := Array.length ys;
-        let p, residuals = Trace.trace Body ~name (Array.map form over) g in
+        let p, residuals =
+          Trace.trace ~entry:true Body ~name (Array.map form over) g
+        in
         inner := Some p;
         Array.append ys residuals)
   in
   (primal, Option.get !inner, !ny, captures)
 
 let untraced (V x) = Option.is_none (Nx.Prim.owner x)
+
+(* A rule run on values returns what it computed from them: a result that every
+   operation refuses is one it captured, or an argument it donated. Where the
+   rule is traced, the trace refuses its results. *)
+let accept ~name ys =
+  for k = 0 to Array.length ys - 1 do
+    let (V y) = ys.(k) in
+    match Nx.Prim.refusal ~by:name y with
+    | None -> ()
+    | Some message -> invalid_arg message
+  done
 
 (* The innermost interpretation around the call says how the rule runs. Where
    none runs it and no interpretation traces an argument, the call is the
@@ -38,6 +51,7 @@ let call ~name mode args rule trace_call =
        runs, as it does where they are traced. *)
     let rule args =
       let ys, d = Nx.Rng.refusing name (fun () -> rule args) in
+      accept ~name ys;
       (ys, fun ts -> Nx.Rng.refusing name (fun () -> d ts))
     in
     match Program.rule { name; mode; args; rule } with
@@ -114,21 +128,25 @@ let in_place ~name args f =
     | _ -> None
   in
   let run () = fst (f args) in
-  Nx.Rng.refusing name (fun () ->
-      Effect.Deep.match_with run () { retc = Fun.id; exnc = reraise; effc })
+  let ys =
+    Nx.Rng.refusing name (fun () ->
+        Effect.Deep.match_with run () { retc = Fun.id; exnc = reraise; effc })
+  in
+  accept ~name ys;
+  ys
 
 (* [f] and its transpose traced apart: what each captures is its own. *)
 let traced_linear ~name args f =
   let ny = ref 0 and inner = ref None in
   let apply, captures =
-    Trace.trace Body ~name (Array.map form args) (fun vs ->
+    Trace.trace ~entry:true Body ~name (Array.map form args) (fun vs ->
         let ys, b = f vs in
         ny := Array.length ys;
         inner := Some (Array.map form ys, b);
         ys)
   in
   let forms, b = Option.get !inner in
-  let transpose, residuals = Trace.trace Body ~name forms b in
+  let transpose, residuals = Trace.trace ~entry:true Body ~name forms b in
   if Array.length apply.adds > 0 || Array.length transpose.adds > 0 then
     invalid_arg (added name);
   let c =

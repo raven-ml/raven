@@ -77,6 +77,14 @@ val like : ('v, 's, 'd) Nx.t -> value -> ('v, 's, 'd) Nx.t
 val same : value -> value -> bool
 (** [same u v] is [true] iff [u] and [v] are one value. *)
 
+val returned : by:string -> Nx.Prim.interpretation -> ('v, 's, 'd) Nx.t -> unit
+(** [returned ~by i y] returns if the entry point [by] takes [y] as an array its
+    function returned under [i], and allocates nothing then. A value of [i] is
+    taken, one the function donated included: [i] reads it as it was traced.
+
+    Raises [Invalid_argument] with {!Nx.Prim.refusal}[ ~by y] if [y] is no value
+    of [i] and every operation refuses it. *)
+
 (** {1:names Names}
 
     A map's axis and a total are names. Each is fresh when made, on any domain,

@@ -46,6 +46,14 @@ let cast_at (type v s d) (f : (v, s, d) Nx.Prim.form) v : (v, s, d) Nx.t =
 (* [v] at [x]'s type. *)
 let like x v = cast (Nx.dtype x) (Nx.Placement.devices (Nx.placement x)) v
 
+let returned ~by i y =
+  match Nx.Prim.owner y with
+  | Some j when j == i -> ()
+  | Some _ | None -> (
+      match Nx.Prim.refusal ~by y with
+      | None -> ()
+      | Some message -> invalid_arg message)
+
 (* Whether [a] and [b] are one value. *)
 let same (V a) (V b) =
   let set = Nx.Placement.devices (Nx.placement a) in

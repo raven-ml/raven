@@ -135,6 +135,27 @@
       pullback, {!linearize}'s tangent map or the [op] a {!root} passes to its
       [linear_solve].
 
+    An entry point that takes a function raises [Invalid_argument] if every
+    operation refuses an array among its arguments, or among its function's
+    results in the structure its signature gives ({!Nx.Prim.refusal}), as an
+    array that has ended ({!Nx.donate}) or a value of code that has returned or
+    that only owns its values ({!Nx.Prim.inert}). It raises for an argument at
+    the call, before the function runs, and for a result when the function
+    returns it. {!jvp}'s tangents, {!switch}'s index and {!cond}'s predicate are
+    arguments, and so is the argument of a function rune hands back, as {!vjp}'s
+    pullback, when it is applied. The message is the operation's under the entry
+    point's name, a construct's inside a {!val-jit} included, as
+    ["Rune.grad: float32 [2] was donated"]. Two such arrays are taken. A traced
+    value that the function donated and returns reads as it was traced
+    ({!section-donation}). A variable of a trace that has returned, as each of
+    {!eval_shape}'s stand-ins is, is an argument where an entry point reads
+    forms alone, and a result of {!linear_transpose}'s function ({!eval_shape}).
+
+    An array traced by code that has not returned is an argument as any other,
+    so transformations nest. Where that code is not around the call, the
+    function's first operation on the array raises under its own name, and an
+    entry point that reads forms alone answers for its form.
+
     A failure that depends on the values, as an {!iterate} still running after
     [max] steps or a {!switch} index out of range, raises at the call, and under
     a {!val-jit} as the call's check does ({!section-checks}). A later operation on
@@ -1413,9 +1434,9 @@ val jit :
     transformation, a traced function or another {!Nx.Prim} interpretation),
     naming that code
     (["Rune.jit: the function captures a value Rune.grad traces; pass it as an
-      argument"]); at a trace if a construct of [f] reads, or [f] returns, a
-    value that every operation refuses, with {!Nx.Prim.refusal}'s message under
-    [Rune.jit]'s name, as for a value of a transformation that has returned
+      argument"]); at a trace if [f] returns a value every operation refuses,
+    with {!Nx.Prim.refusal}'s message under [Rune.jit]'s name, as for a value of
+    a transformation that has returned
     (["Rune.jit: a value of Rune.grad, used after Rune.grad returned"]); and at
     a call whose program would compute on devices of several machines
     ({!Rig.host_of}), a place onto another machine's set included, naming those
@@ -2139,9 +2160,14 @@ val eval_shape :
   ('a, 'd) Nx.Ptree.t -> ('b, 'd) Nx.Ptree.t -> ('a -> 'b) -> 'a -> 'b
 (** [eval_shape a b f x] is [f x]'s structure with each array a stand-in of its
     dtype, shape and placement, as {!val-jit} traces it, computing nothing:
-    {!Nx.shape}, {!Nx.val-dtype} and {!Nx.placement} work on it, and an operation on
-    it or a read raises [Invalid_argument]. An array [f] captured and returns
-    unchanged is that array.
+    {!Nx.shape}, {!Nx.val-dtype} and {!Nx.placement} work on it, and an
+    operation on it or a read raises [Invalid_argument]. An array [f] captured
+    and returns unchanged is that array. A stand-in is an argument for
+    [eval_shape], {!val-program}, {!footprint}, {!linear_transpose},
+    {!check_transpose} and {!callback}'s [like], which read their arguments'
+    dtypes, shapes and placements alone, and for no other entry point
+    ({!section-errors}). A stand-in that {!linear_transpose}'s function returns
+    is a term that does not depend on the argument.
 
     Raises what {!val-jit} raises at a call that traces. *)
 

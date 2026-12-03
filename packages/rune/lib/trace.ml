@@ -1091,8 +1091,18 @@ and call_parts st i (body : Program.t) args site ~seeds =
   in
   Array.append (Loops.merge d.flags ur (Array.sub kr 0 nk)) sums
 
-and trace ?totals ?asked ?constants kind ~name inputs f =
-  trace_in ?totals ?asked ?constants kind ~name inputs (fun _ vs -> f vs)
+(* An entry point's function is checked by a closure of [f] alone, as the
+   unchecked one is: the interpretation gives the trace's name. *)
+and trace ?totals ?asked ?constants ?(entry = false) kind ~name inputs f =
+  trace_in ?totals ?asked ?constants kind ~name inputs
+    (if not entry then fun _ vs -> f vs
+     else fun i vs ->
+       let outs = f vs in
+       for k = 0 to Array.length outs - 1 do
+         let (V y) = outs.(k) in
+         Program.returned ~by:(Nx.Prim.named i) i y
+       done;
+       outs)
 
 and trace_in ?(totals = [||]) ?asked ?(constants = Inherit) kind ~name inputs f
     =

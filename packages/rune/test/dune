@@ -5,6 +5,7 @@
  (names
   test_jit
   test_jit_devices
+  test_arguments
   test_constructs
   test_total
   test_scan
@@ -29,6 +30,7 @@
   compose
   test_jit
   test_jit_devices
+  test_arguments
   test_constructs
   test_total
   test_scan

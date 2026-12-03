@@ -33,8 +33,8 @@ let refused ~name what =
 (* A tape of [f] over [forms]. An iterate whose stop reads the tape's variables
    is the function's own on a function's tape, and on a derivative's a tangent
    map's, as only a custom_jvp tangent map's code reads tangents. *)
-let taped ~name ~fn forms f =
-  try Trace.trace Tape ~name forms f
+let taped ?entry ~name ~fn forms f =
+  try Trace.trace ?entry Tape ~name forms f
   with Trace.Stop_reads ->
     if fn then
       invalid_arg (name ^ ": an iterate's stop reads the function's argument")
@@ -69,7 +69,13 @@ let linearize ~name xs f =
               end
             in
             let ys = f (Array.map seed xs) in
-            primals := Array.map (fun (V y) -> V (Jvp.primal i y)) ys;
+            (* [i] is named as the entry point, whose function returned [ys]. *)
+            primals :=
+              Array.map
+                (fun (V y) ->
+                  Program.returned ~by:(Nx.Prim.named i) i y;
+                  V (Jvp.primal i y))
+                ys;
             let tangents = ref [] and k = ref 0 in
             outs :=
               Array.map
@@ -88,12 +94,12 @@ let linearize ~name xs f =
   )
 
 (* [f] traced over stand-ins of [xs]: linear in them where it is linear. *)
-let traced ~fn ~name xs f =
-  let tape, captures = taped ~name ~fn (Array.map form xs) f in
+let traced ?entry ~fn ~name xs f =
+  let tape, captures = taped ?entry ~name ~fn (Array.map form xs) f in
   let outs = Array.init (Array.length tape.outputs) Option.some in
   { name; tape; ins = Array.length xs; captures; outs; fn }
 
-let trace ~name xs f = traced ~fn:true ~name xs f
+let trace ~name xs f = traced ~entry:true ~fn:true ~name xs f
 let trace_tangents ~name xs f = traced ~fn:false ~name xs f
 
 let apply l ts =

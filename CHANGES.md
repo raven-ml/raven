@@ -692,6 +692,15 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- An entry point, a construct inside a `Rune.jit` included, raises nx's message
+  under its own name for an argument or a result of its function that every
+  operation refuses, as a donated array or a value of an inert interpretation.
+- `Rune.grad`, `Rune.vjp`, `Rune.jvp`, `Rune.linearize`, `Rune.linear_transpose`
+  and the functions built on them raise for such a result, where they returned
+  a zero derivative.
+- `Rune.program`, `Rune.eval_shape`, `Rune.footprint`, `Rune.linear_transpose`
+  and `Rune.check_transpose` raise for such an argument, where they answered
+  for its form, and take `Rune.eval_shape`'s stand-ins.
 - `Rune.jit` names the owner of a value its function captures ("the function
   captures a value Rune.grad traces; pass it as an argument"), and raises nx's
   refusal for a value every operation refuses, as after `Rune.grad` returned.

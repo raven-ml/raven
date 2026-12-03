@@ -2803,9 +2803,9 @@ let test_donated_after_call () =
     (bits (fresh [| 21.; 123. |]))
     (bits (g (column ())))
 
-(* A capture the function reads, donates and then meets again other than by
-   an operation, as a result or a loop's init, raises as a read of it does,
-   naming the entry point. *)
+(* A capture the function reads, donates and then meets again other than by an
+   operation, as a result or a loop's init, raises as a read of it does, naming
+   the entry point that meets it. *)
 let test_met_again () =
   let donated ~msg f =
     let sub = "float32 [2] was donated" in
@@ -2828,7 +2828,7 @@ let test_met_again () =
   in
   donated ~msg:"eager" (fun () ->
       init (fresh [| 10.; 20. |]) (fresh [| 1.; 2. |]));
-  invalid ~sub:"Rune.jit': float32 [2] was donated" (fun () ->
+  invalid ~sub:"Rune.scan': float32 [2] was donated" (fun () ->
       Rune.jit' (init (fresh [| 10.; 20. |])) (fresh [| 1.; 2. |]));
   let returned c x =
     let y = Nx.add x c in
@@ -5434,12 +5434,12 @@ let test_errors () =
 (* Values of other interpretations
 
    A compiled function's program holds its own values and constants. A value of
-   an interpretation around the call is a capture, which the message names by
-   its owner. A value that an operation would refuse where the trace meets it
-   (one of an interpretation that has returned, of one the function applies
-   around a construct, or of an inert one) is refused in nx's words: by the
-   operation that reads it, else under the compiled function's name, where a
-   construct reads it or the function returns it. *)
+   a live interpretation, around the call or applied by the function around a
+   construct, is a capture, which the message names by its owner. A value that
+   every operation refuses (one of an interpretation that has returned or of an
+   inert one) is refused in nx's words: by the operation that reads it, by the
+   construct given it, and under the compiled function's name where the function
+   returns it. *)
 type ('v, 's, 'd) Nx.Prim.payload +=
   | Stands_for : ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.Prim.payload
 
@@ -5540,8 +5540,8 @@ let owner_rows =
     ( "an operation on a value of a transformation that has returned",
       after "Nx.add" "Rune.grad'",
       fun () -> ignore (Rune.jit' (fun z -> Nx.add z (leaked z)) x) );
-    ( "a construct over a value of a transformation that has returned",
-      after "Rune.jit'" "Rune.grad'",
+    ( "a construct given a value of a transformation that has returned",
+      after "Rune.remat" "Rune.grad'",
       fun () -> ignore (Rune.jit' (fun z -> Rune.remat s Nx.neg (leaked z)) x)
     );
     ( "a result of a transformation that has returned",
@@ -5552,8 +5552,8 @@ let owner_rows =
       fun () ->
         let w = inert () in
         ignore (Rune.jit' (fun z -> Nx.add z w) x) );
-    ( "a construct over a value of an inert interpretation",
-      "Rune.jit': " ^ refusal,
+    ( "a construct given a value of an inert interpretation",
+      "Rune.remat: " ^ refusal,
       fun () ->
         let w = inert () in
         ignore (Rune.jit' (fun _ -> Rune.remat s Nx.neg w) x) );

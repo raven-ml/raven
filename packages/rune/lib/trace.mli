@@ -70,6 +70,14 @@ type kind =
     Elsewhere the value's owner is live and the message names it, since a
     compiled function must receive such a value as an argument.
 
+    {e Results.} With [~entry:true], [f] is the function an entry point was
+    given: a result that is no value of the trace and that every operation
+    refuses raises [Invalid_argument] under [name] ({!Program.returned}), where
+    the tracer would bind it as a capture and the program return it as it is.
+    Without it (the default) a result is a capture as any other: a
+    transformation's own traces return values of interpretations that have
+    returned, where they trace again.
+
     {e Totals.} The body, jit and staged tracers thread each total that their
     extent adds to and that no collect inside the extent takes ({!Program.t}).
     They answer {!Program.Running} with a variable holding the total's running
@@ -101,12 +109,13 @@ val trace :
   ?totals:Program.addition array ->
   ?asked:Program.asked list ref ->
   ?constants:constants ->
+  ?entry:bool ->
   kind ->
   name:string ->
   Program.form array ->
   (Program.value array -> Program.value array) ->
   Program.t * Program.value array
-(** [trace ~totals ~constants k ~name forms f] is the program of [f] over
+(** [trace ~totals ~constants ~entry k ~name forms f] is the program of [f] over
     variables of [forms], and its captures, in order. The interpretation is
     named [name] in messages, as ["Rune.scan"]. A total's running value in lies
     where [totals] places it. Without that, it lies where the first value asked
