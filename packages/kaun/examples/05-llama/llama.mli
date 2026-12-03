@@ -91,9 +91,30 @@ type role =
 
 (** {1:forward Forward passes}
 
-    One fold over the blocks: [hidden cfg p ids] is
-    [fst (cached cfg p caches index ids)] over {!Kaun.Cache_index.whole}, which
-    reads and keeps nothing, so training never writes or reads a cache. *)
+    One fold over the blocks: [cached cfg p caches index ids] folds {!val-block}
+    over [p.blocks] and [caches], from [Kaun.Embedding.apply p.tok ids].
+    [hidden cfg p ids] is [fst (cached cfg p caches index ids)] over
+    {!Kaun.Cache_index.whole}, which reads and keeps nothing, so training never
+    writes or reads a cache. *)
+
+val block :
+  'd config ->
+  ((float, 'b, 'd) Nx.t, 'd) block ->
+  ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t ->
+  'd Kaun.Cache_index.t ->
+  (float, 'b, 'd) Nx.t ->
+  (float, 'b, 'd) Nx.t * ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t
+(** [block cfg b cache index x] is the residual stream [x], of shape
+    [[| batch; seq; dim |]], after the block [b], and [cache] as the block's
+    attention returns it ({!Kaun.Attention.cached}). The block adds to the
+    stream its attention of the normalized stream, whose tokens sit where
+    [index] says and attend through [cache], then its feed-forward of the
+    normalized sum.
+
+    A training step can write {!cached}'s fold itself and stage each block, for
+    instance with [Rune.remat].
+
+    Raises [Invalid_argument] as {!Kaun.Attention.cached} does. *)
 
 val hidden :
   'd config ->

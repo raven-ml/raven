@@ -479,12 +479,109 @@ let test_tied_head =
         (value_of (Nx.matmul normed (Nx.transpose p.tok.table)))
         (value_of (Llama.logits cfg p h)))
 
+(* [Llama.block] folded over the blocks and their caches, from the tokens'
+   embeddings. *)
+let fold cfg (p : _ Llama.params) caches index ids =
+  let x, rev =
+    List.fold_left2
+      (fun (x, cs) b c ->
+        let x, c = Llama.block cfg b c index x in
+        (x, c :: cs))
+      (Kaun.Embedding.apply p.tok ids, [])
+      p.blocks caches
+  in
+  (x, List.rev rev)
+
+(* A stream and its caches' keys and values. *)
+let state = pair value (list (pair value value))
+
+let state_of (x, caches) =
+  ( value_of x,
+    List.map
+      (fun (c : _ Kaun.Attention.Cache.t) ->
+        (value_of c.keys, value_of c.values))
+      caches )
+
+(* A model drawn from [seed] and the lengths of its lanes' prompts, fed whole or
+   through caches. *)
+type folded = {
+  dtype : Llama.dtype;
+  seed : int;
+  lens : int array;
+  whole : bool;
+}
+
+let pp_folded ppf c =
+  Format.fprintf ppf "%s, seed %d, lanes of [%a] tokens, %s"
+    (dtype_name c.dtype) c.seed
+    Format.(pp_print_array ~pp_sep:pp_print_space pp_print_int)
+    c.lens
+    (if c.whole then "whole" else "cached")
+
+let folded =
+  let open Gen in
+  with_pp pp_folded
+  @@ let+ dtype = of_list dtypes
+     and+ seed = nat
+     and+ lens =
+       frequency
+         [
+           (1, constant [| 1 |]);
+           (5, array ~size:(int_range 1 3) (int_range 1 5));
+         ]
+     and+ whole = bool in
+     { dtype; seed; lens; whole }
+
+(* [Llama.cached] is the fold of [Llama.block], and [Llama.hidden] that fold
+   over the whole index and empty caches: the stream and the caches, bit for
+   bit. Through caches, the prompts are fed ragged, then one more token a lane,
+   which reads what the prompts wrote. *)
+let law_block_fold (c : folded) =
+  let (Llama.Dtype dt) = c.dtype in
+  let batch = Array.length c.lens in
+  let seq = Array.fold_left max 0 c.lens in
+  List.iter (fun d -> cover ("at " ^ dtype_name d) (d == c.dtype)) dtypes;
+  cover "the whole index" c.whole;
+  cover "through caches" (not c.whole);
+  cover "one lane of one token" (c.lens = [| 1 |]);
+  cover "ragged lanes" ((not c.whole) && Array.exists (fun l -> l < seq) c.lens);
+  let st = Random.State.make [| c.seed |] in
+  let cfg = cfg ~tied:true in
+  let p = model st dt cfg in
+  let ids s =
+    Nx.create Nx.int64 [| batch; s |]
+      (Array.init (batch * s) (fun _ ->
+           Int64.of_int (Random.State.int st cfg.vocab_size)))
+  in
+  let same caches index ids =
+    let got = fold cfg p caches index ids in
+    equal state (state_of (Llama.cached cfg p caches index ids)) (state_of got);
+    got
+  in
+  if c.whole then
+    let ids = ids seq in
+    let nothing = Llama.cache ~placement:host cfg ~slots:0 dt in
+    let index = Kaun.Cache_index.whole ~batch ~seq () in
+    let x, _ = same nothing index ids in
+    equal ~msg:"hidden" value (value_of (Llama.hidden cfg p ids)) (value_of x)
+  else
+    let context = seq + 1 in
+    let empty = Llama.cache ~placement:host cfg ~slots:(batch * context) dt in
+    let index = Kaun.Cache_index.rows ~context c.lens in
+    let _, caches = same empty index (ids seq) in
+    ignore (same caches (Kaun.Cache_index.advance index) (ids 1))
+
 let () =
   exit
     (run "llama"
        [
          group "structures" [ test "the parameters' walk" test_params ];
-         group "forward" [ test_tied_head ];
+         group "forward"
+           [
+             test_tied_head;
+             prop "cached and hidden are the fold of block" folded
+               law_block_fold;
+           ];
          group "gguf"
            [
              test_import;

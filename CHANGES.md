@@ -5269,6 +5269,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- The Llama example exports `Llama.block`, the function `Llama.cached` folds
+  over the blocks, so a training step can write the fold itself and stage each
+  block, as under `Rune.remat`.
 - `Kaun_datasets.cifar10` reads its batches from the downloaded archive in
   the process and needs no `tar`. On Windows the system's `tar.exe` ran ahead
   of `PATH`'s, and a GNU tar took the archive's `C:` for a remote host. Each
