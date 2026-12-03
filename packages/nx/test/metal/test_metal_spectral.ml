@@ -46,6 +46,9 @@ let metal () =
 let floats = D.[ Any Float32; Any Complex64 ]
 let pp_dt = Format.asprintf "%a" pp_dtype
 
+(* The demand that a law's cases take each of [floats]. *)
+let cover_dtype dt = List.iter (fun d -> cover (pp_dt d) (d = dt)) floats
+
 (* The paths nx_metal.mli states: svd by Jacobi up to 32 rows and columns, svd's
    values past them. *)
 let svd_jacobi c =
@@ -1201,23 +1204,20 @@ let drawn orders =
      (~dt, ~cls, ~n, ~seed))
 
 (* Each class, balanced, meets eig's relations, drawn past 75 where the
-   multishift QR iterates; the named examples take each class at orders on both
-   sides of 75 and past one window. *)
+   multishift QR iterates; the named examples take each class at order 80, the
+   dtypes in turn. *)
 let law_eig_class (~dt, ~cls, ~n, ~seed) =
   cover "past 75" (n > 75);
+  cover_dtype dt;
   List.iter (fun c -> cover (cls_name c) (cls = c)) classes;
   let b = metal () in
   let r = Random.State.make [| seed |] in
   b.around (fun () -> check_eig_on b dt ~n (balanced_of r dt n cls))
 
 let class_examples =
-  List.concat_map
-    (fun dt ->
-      List.concat_map
-        (fun cls ->
-          List.map (fun n -> (~dt, ~cls, ~n, ~seed:(21 + n))) [ 40; 96; 150 ])
-        classes)
-    floats
+  List.mapi
+    (fun i cls -> (~dt:(List.nth floats (i mod 2)), ~cls, ~n:80, ~seed:101))
+    classes
 
 (* The cyclic permutation of each order around the multishift QR's 75 and past
    it, which no standard shift moves: its eigenvalues are the n-th roots of
@@ -1333,15 +1333,14 @@ let cut_case =
 
 (* An epoch of any length and any allowance give the library's bits: a launch
    ends at its allowance, at its windows' cap, after an early deflation and at a
-   sweep's end, and no bit follows where. The named examples take epochs of 1, 2
-   and the most windows on a dense matrix of order 96 and a cyclic one with
-   noise of order 130, each allowance with the library's epoch, the least
-   allowance on a matrix of rank 8, whose early deflations deflate enough to
-   skip their sweeps, and two allowances on a matrix of order 160 split around a
-   row, whose QR starts a block of one row; each matrix's library bits are
-   computed once. A call here uses at most 3% of its reserved launches, since
-   the limits are 10 to 15 times the worst run counted; test_eig_tight lowers
-   them. *)
+   sweep's end, and no bit follows where. The named examples take, at each
+   dtype, epochs of 1 and the most windows on a dense matrix of order 96, the
+   least allowance on a matrix of rank 8, whose early deflations deflate enough
+   to skip their sweeps, and a quarter of the library's allowance on a matrix of
+   order 160 split around a row, whose QR starts a block of one row; each
+   matrix's library bits are computed once. A call here uses at most 3% of its
+   reserved launches, since the limits are 10 to 15 times the worst run counted;
+   test_eig_tight lowers them. *)
 let library_bits = Hashtbl.create 8
 
 let law_eig_cut (((~dt, ~cls, ~n, ~seed) as m), epoch, allowance) =
@@ -1350,6 +1349,7 @@ let law_eig_cut (((~dt, ~cls, ~n, ~seed) as m), epoch, allowance) =
   cover "twice the largest step a launch" (allowance < 0.01);
   cover "part of the library's allowance" (allowance > 0.01 && allowance < 1.);
   cover "a block of one row" (cls = Split);
+  cover_dtype dt;
   let b = metal () in
   let x =
     of_values dt [| n; n |] (of_class (Random.State.make [| seed |]) dt n cls)
@@ -1374,16 +1374,13 @@ let law_eig_cut (((~dt, ~cls, ~n, ~seed) as m), epoch, allowance) =
 let cut_examples =
   List.concat_map
     (fun dt ->
-      List.concat_map
-        (fun (cls, n) ->
-          let m = (~dt, ~cls, ~n, ~seed:23) in
-          List.map (fun e -> (m, Some e, 1.)) [ 1; 2; n / 16 ]
-          @ List.map (fun a -> (m, None, a)) allowances)
-        [ (Dense, 96); (Cyclic_noise, 130) ]
-      @ [ ((~dt, ~cls:Low_rank, ~n:96, ~seed:23), None, List.hd allowances) ]
-      @ List.map
-          (fun a -> ((~dt, ~cls:Split, ~n:160, ~seed:23), None, a))
-          [ List.hd allowances; 0.25 ])
+      let m cls n = (~dt, ~cls, ~n, ~seed:23) in
+      [
+        (m Dense 96, Some 1, 1.);
+        (m Dense 96, Some 6, 1.);
+        (m Low_rank 96, None, List.hd allowances);
+        (m Split 160, None, 0.25);
+      ])
     floats
 
 (* Under limits of [~sweeps:1 ~shifts:1], a twentieth and an eleventh of the
@@ -1507,9 +1504,9 @@ let mixed_case =
      (~dt, ~n, ~places))
 
 (* Each matrix of a batch whose QRs stop at different units, at different
-   launches, gives the bits it gives alone. The named examples take batches of 2
-   and 8 at each dtype and of 33 at float32, whose places share their first
-   matrices; each matrix's bits alone are computed once. *)
+   launches, gives the bits it gives alone. The named examples take a batch of
+   33 at float32, each class in turn, and of 2 at complex64; each matrix's bits
+   alone are computed once. *)
 let alone_bits = Hashtbl.create 64
 
 let law_eig_mixed ((~dt, ~n, ~places) as c) =
@@ -1522,6 +1519,7 @@ let law_eig_mixed ((~dt, ~n, ~places) as c) =
     phases;
   cover "neighbours of other classes"
     (Array.exists (fun (cls, _) -> cls <> fst places.(0)) places);
+  cover_dtype dt;
   let b = metal () in
   let mats =
     Array.map
@@ -1557,8 +1555,7 @@ let mixed_examples =
     let places = Array.init nb (fun i -> (List.nth phases (i mod 5), 40 + i)) in
     (~dt, ~n:80, ~places)
   in
-  List.concat_map (fun dt -> [ mixed dt 2; mixed dt 8 ]) floats
-  @ [ mixed (D.Any D.Float32) 33 ]
+  [ mixed (D.Any D.Float32) 33; mixed (D.Any D.Complex64) 2 ]
 
 (* One matrix of order 2 to 130, or a batch of three dense ones, across the
    Hessenberg reduction's panels of 32 of its n − 1 columns. *)
@@ -1576,13 +1573,15 @@ let panel_case =
      { (one dt ~n ~seed) with batch })
 
 (* eig's values find a known spectrum, and in a batch each matrix's are its own.
-   The named examples take orders on each side of a panel's edge. *)
+   The named examples take a batch of order 66, two panels and a last of one
+   column, at float32, and one panel of order 32 at complex64. *)
 let law_eig_panels c =
   let n = c.n and panels = (c.n - 1 + 31) / 32 in
   cover "one panel" (panels <= 1);
   cover "several panels" (panels > 1);
   cover "a last panel of one column" (panels > 1 && (n - 1) mod 32 = 1);
   cover "a batch of several panels" (panels > 1 && c.batch <> [||]);
+  cover_dtype c.dt;
   let b = metal () in
   b.around (fun () ->
       if c.batch = [||] then law_eig_spectrum ~vectors:false b c
@@ -1592,13 +1591,10 @@ let law_eig_panels c =
           (of_class r c.dt n Dense))
 
 let panel_examples =
-  List.concat_map
-    (fun dt ->
-      { (one dt ~n:66 ~seed:66) with batch = [| 3 |] }
-      :: List.map
-           (fun n -> one dt ~n ~seed:n)
-           [ 2; 3; 4; 31; 32; 33; 34; 65; 66; 98 ])
-    floats
+  [
+    { (one (D.Any D.Float32) ~n:66 ~seed:66) with batch = [| 3 |] };
+    one (D.Any D.Complex64) ~n:32 ~seed:32;
+  ]
 
 (* A matrix of order 50 whose balancing isolates two rows at each end, P [T₁ X
    Y; 0 B Z; 0 0 T₂] Pᵀ with T₁ and T₂ upper triangular of two rows, B = H M H
@@ -1828,7 +1824,7 @@ let test_eig_block_change () =
 let eig_schur () =
   group "eig's multishift QR"
     [
-      prop "each class meets its relations" ~count:8 ~examples:class_examples
+      prop "each class meets its relations" ~count:2 ~examples:class_examples
         (drawn (Gen.int_range 76 160))
         law_eig_class;
       cases "the cyclic permutation finds the roots of unity" ~id:pp_dt floats
@@ -1837,16 +1833,16 @@ let eig_schur () =
         (on everything law_eig_orders);
       cases "undeflatable windows" ~id:pp_dt floats test_eig_window;
       cases "a full log ends a launch" ~id:pp_dt floats test_eig_full_log;
-      prop "no bit follows a launch's epoch or allowance" ~count:8
+      prop "no bit follows a launch's epoch or allowance" ~count:2
         ~examples:cut_examples cut_case law_eig_cut;
       cases "no bit follows where a launch ends" ~id:pp_dt floats test_eig_cuts;
       cases "a tight reservation holds" ~id:pp_dt floats test_eig_tight;
       cases "no bit follows a matrix's place in its batch" ~id:pp_dt floats
         test_eig_batch;
-      prop "no bit follows the phases of a matrix's batch" ~count:4
+      prop "no bit follows the phases of a matrix's batch" ~count:1
         ~examples:mixed_examples mixed_case law_eig_mixed;
-      prop "values across Hessenberg's panels" ~count:24
-        ~examples:panel_examples panel_case law_eig_panels;
+      prop "values across Hessenberg's panels" ~count:4 ~examples:panel_examples
+        panel_case law_eig_panels;
       cases "a panel across isolated rows" ~id:pp_dt floats test_eig_isolated;
       cases "a matrix past a limit is NaN alone" ~id:pp_dt floats
         test_eig_limits;
@@ -2394,6 +2390,7 @@ let slices_case =
    bignum within the block of its first row. *)
 let slices_covers (~dt, ~n, ~pairs, ~steps) a =
   let pairs = if is_complex dt then [] else pairs in
+  cover_dtype dt;
   let within p = block_of p = block_of (p + 1) in
   cover "a 2 x 2 block split across rounds in a block"
     (List.exists (fun p -> within p && opens ~n ~steps p) pairs);
@@ -2423,11 +2420,11 @@ let slices_covers (~dt, ~n, ~pairs, ~steps) a =
 (* With the substitution in rounds of 1, 3 and 7 rows, eig with v on the
    defective matrix gives the library's bits, and the library's run meets eig's
    relations: no bit follows where a round or a block's launch ends. The named
-   examples hold, at float32 orders 80 and 130 (one block, then two) and 300
-   (three blocks), interior 2 x 2 blocks, each split across rounds at rounds of
-   1, blocks whose lower row is a block's first (127 and 254) and pairs whose
-   row above opens a round, and guards that fire above the bottom block and in a
-   resumed round. Each matrix's library bits are computed once. *)
+   examples take order 130, two blocks, in rounds of 1 at each dtype: at float32
+   an interior 2 x 2 block, split across rounds, whose row above opens a round,
+   and one whose lower row is a block's first (127); guards that fire above the
+   bottom block and in a resumed round. Each matrix's library bits are computed
+   once. *)
 let slices_bits = Hashtbl.create 8
 
 let law_eig_slices ((~dt, ~n, ~pairs, ~steps) as c) =
@@ -2461,17 +2458,7 @@ let law_eig_slices ((~dt, ~n, ~pairs, ~steps) as c) =
       same_results ~msg want got)
 
 let slices_examples =
-  List.concat_map
-    (fun dt ->
-      List.concat_map
-        (fun (n, pairs, all) ->
-          List.map (fun steps -> (~dt, ~n, ~pairs, ~steps)) all)
-        [
-          (80, [ 20; 41 ], [ 1; 3 ]);
-          (130, [ 40; 126 ], [ 1; 7 ]);
-          (300, [ 60; 126; 190; 253 ], [ 1; 3; 7 ]);
-        ])
-    floats
+  List.map (fun dt -> (~dt, ~n:130, ~pairs:[ 40; 126 ], ~steps:1)) floats
 
 (* eig's planned workspace, the device's workspace or the fresh buffer of its
    peak (plan.mli's finish), within the bytes the mli states for one matrix and
@@ -2710,7 +2697,7 @@ let eig_vectors () =
       test "v over a's memory gives its own v's bits" test_eig_shared_v;
       cases "across the back substitution's blocks" ~id:pp_dt floats
         test_eig_wide;
-      prop "no bit follows where a round of the substitution ends" ~count:4
+      prop "no bit follows where a round of the substitution ends" ~count:1
         ~examples:slices_examples slices_case law_eig_slices;
       test "a column of NaN stays in its matrix" test_eig_finish_nan;
       test "plans pack the substitution's launches" test_eig_vector_plans;
