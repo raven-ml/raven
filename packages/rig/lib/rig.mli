@@ -845,7 +845,10 @@ val word : int
     child, which runs no stop of it and frees none of its memory, since that
     stop is the parent's. The host's staging memory that a thread of the
     parent was copying through at the fork ({!Buffer.section-copying}) stays
-    in the child for good. A device the child opens is its own. The child
+    in the child for good. A child forked while a thread of the parent
+    returned idle cached memory at an epoch's end ({!section-reclaim}) keeps
+    its cached memory until {!free_cache}, that of the devices it opens
+    included. A device the child opens is its own. The child
     waits for none of the calls in flight in the parent. A child forked
     inside a driver call ({!section-domains}) other than a driver's stop,
     such as from {!Buffer.write}'s function, is outside it, and its
@@ -986,7 +989,15 @@ val failure : unit -> string option
        new buffer over it waits for no work of its earlier use.}
     {- {e Release.} Cached memory returns to the driver when the cache is freed
        ({!free_cache}), when the budget is lowered ({!set_budget}), or when an
-       allocation needs the room. Staging memory that no copy holds
+       allocation needs the room. rig also counts the collector's major cycles
+       in {e epochs} of many cycles each. Cached memory that no allocation
+       took through a whole epoch returns at the first allocation after that
+       epoch, on any device, once that allocation has taken its own memory
+       from its device's cache where it can. Memory that allocations take in
+       every epoch stays: the collector marks a cached allocation's records at
+       each cycle, and over an epoch the marking costs about what making the
+       allocation again does. A program that makes no allocation keeps its
+       cache until {!free_cache}. Staging memory that no copy holds
        ({!Buffer.section-copying}) returns at {!free_cache}, at a {!set_budget}
        that leaves its device over its budget, from reclamation's second round,
        and when a driver has no room for a mapping, once the work that used it
@@ -2956,6 +2967,19 @@ val on_drain : (unit -> unit) -> unit
     before it releases a keep or moves anything. [f] is unset before it runs,
     so a move in [f] runs without it. For rig's tests, which hold a move there
     while another domain releases, collects or moves. *)
+
+val set_cache_epoch : int -> int
+(** [set_cache_epoch n] makes an epoch [n] of the collector's major cycles, the
+    running one ending within [n] cycles from now, and is an epoch's cycles
+    before. The first allocation once an epoch has ended starts the next one:
+    once it has taken its own memory from its device's cache where it can, it
+    returns the cached memory that no allocation took through the epoch that
+    ended, on every device ({!section-reclaim}). Memory so returns between one
+    and two epochs after it entered the cache, while an allocation runs at every
+    cycle. For rig's tests, which run epochs of a few cycles where a program's
+    take hundreds.
+
+    Raises [Invalid_argument] if [n < 1]. *)
 
 val open_timeouts : unit -> int
 (** [open_timeouts ()] is the number of waits for opens in flight that rig's

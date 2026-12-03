@@ -962,6 +962,18 @@ let[@poll error] viewed (e : entry) =
   end
   else true
 
+(* The cell of [c]'s [i]th entry from its oldest. *)
+let[@inline] place (c : cached) i =
+  (c.first + i) land (Array.length c.entries - 1)
+
+let oldest (c : cached) = c.entries.(c.first)
+
+(* Makes [a], which holds [c]'s entries from its first cell, [c]'s array, in one
+   step. *)
+let[@poll error] regrown (c : cached) a =
+  c.entries <- a;
+  c.first <- 0
+
 (* The entries of [e]'s key in its owner's cache, with room for one more. A
    key's array allocates only as it grows past the most entries it held, so
    a drain of a size cached before allocates nothing. The owner's lock is
@@ -972,21 +984,23 @@ let cache_room (e : entry) =
     match Cache.find l.cache k with
     | c -> c
     | exception Not_found ->
-        let c = { entries = [||]; n = 0 } in
+        let c = { entries = [||]; first = 0; n = 0; low = 0 } in
         Cache.replace l.cache k c;
         c
   in
   let n = c.n in
   if n = Array.length c.entries then begin
     let a = Array.make (Int.max 8 (2 * n)) no_entry in
-    Array.blit c.entries 0 a 0 n;
-    c.entries <- a
+    for i = 0 to n - 1 do
+      a.(i) <- c.entries.(place c i)
+    done;
+    regrown c a
   end;
   c
 
 (* Puts [e], of [w] bytes, in [l]'s cache, at the end of [c]. *)
 let[@poll error] put l (c : cached) (e : entry) w =
-  c.entries.(c.n) <- e;
+  c.entries.(place c c.n) <- e;
   c.n <- c.n + 1;
   l.cached <- l.cached + w
 
@@ -995,19 +1009,16 @@ let cache (e : entry) =
   let c = cache_room e in
   put e.owner.live c e e.room
 
-(* Takes the latest entry of [c], at [n], of [w] bytes, out of [l]'s
-   cache. *)
-let[@poll error] unput l (c : cached) n w =
-  c.entries.(n) <- no_entry;
-  c.n <- n;
-  l.cached <- l.cached - w
-
-(* Under the owner's lock: the latest entry of [c], which holds one, taken
-   out of the cache. Its key stays bound. *)
-let uncache l (c : cached) =
-  let n = c.n - 1 in
-  let e = c.entries.(n) in
-  unput l c n e.room;
+(* Under the owner's lock: the oldest entry of [c], which holds one, taken out
+   of [l]'s cache, in one step. It was one of those the key held since the epoch
+   began, if any was. Its key stays bound. *)
+let[@poll error] take_oldest l (c : cached) =
+  let e = c.entries.(c.first) in
+  c.entries.(c.first) <- no_entry;
+  c.first <- place c 1;
+  c.n <- c.n - 1;
+  if c.low > 0 then c.low <- c.low - 1;
+  l.cached <- l.cached - e.room;
   e
 
 (* Puts [e] among [l]'s retiring memory at [n], its end. *)
@@ -1242,7 +1253,7 @@ let[@poll error] unretire l i =
 (* Moves the retiring entry [e] at [i], of [w] bytes, into [l]'s cache at
    the end of [c], in one step: as [put], then [unretire]. *)
 let[@poll error] recache l (c : cached) (e : entry) w i =
-  c.entries.(c.n) <- e;
+  c.entries.(place c c.n) <- e;
   c.n <- c.n + 1;
   l.cached <- l.cached + w;
   let last = l.nretiring - 1 in
@@ -1320,16 +1331,31 @@ let judge d =
 
 let cache_keys l = Cache.fold (fun k _ ks -> k :: ks) l.cache []
 
-(* Under [l]'s lock: takes the first entry of [l]'s cache under the key [k]
-   if [pick] holds of it, or is [no_entry]. Entries of one key share their
-   owner and their kind of memory, so [pick] answers alike for each. *)
+(* Which of a device's cached entries a release takes, key by key, the oldest
+   first: those [Where pick] holds of, or those each key held through the epoch
+   that ended ([Idle]), which no allocation took meanwhile. Entries of one key
+   share their owner and their kind of memory, so [pick] answers alike for
+   each. *)
+type pick = Where of (entry -> bool) | Idle
+
+(* Whether a release by [pick] takes the oldest entry of [c]. *)
+let takes pick (c : cached) =
+  c.n > 0 && match pick with Where p -> p (oldest c) | Idle -> c.low > 0
+
+(* Under [l]'s lock: takes the oldest entry of [l]'s cache under the key [k] if
+   [pick] takes it, or is [no_entry]. An empty key is unbound. Once [Idle] took
+   the entries the key held through the epoch, the key's mark restarts at the
+   entries it holds, for the next epoch. *)
 let take_picked (l, k, pick) =
   match Cache.find l.cache k with
   | c when c.n = 0 ->
       Cache.remove l.cache k;
       no_entry
-  | c when pick c.entries.(c.n - 1) -> uncache l c
-  | _ | (exception Not_found) -> no_entry
+  | c when takes pick c -> take_oldest l c
+  | c ->
+      (match pick with Idle -> c.low <- c.n | Where _ -> ());
+      no_entry
+  | exception Not_found -> no_entry
 
 (* Waits for [d]'s value [v] on behalf of memory, never of [d]'s caller: a loss
    the wait finds is [d]'s alone, whose memory then returns once it stopped. *)
@@ -1346,7 +1372,7 @@ let reached_or_lost d v =
    to walk, from the one it takes entries under. *)
 type picking = {
   from : Def.device;
-  pick : entry -> bool;
+  pick : pick;
   upto : int;
   mutable keys : int list;
 }
@@ -1382,11 +1408,8 @@ let release_picked d pick v =
       let x = { from = d; pick; upto = v; keys } in
       Dev.batch next_picked free_one x ~stop:no_entry
 
-let rec picked pick (c : cached) i =
-  i < c.n && (pick c.entries.(i) || picked pick c (i + 1))
-
 let any_picked (l, pick) =
-  Cache.fold (fun _ c found -> found || picked pick c 0) l.cache false
+  Cache.fold (fun _ c found -> found || takes pick c) l.cache false
 
 (* Frees what [pick] holds of in [d]'s cache once the work [d] was handed
    until now is done: at once if it is, after waiting for it when [wait] and
@@ -1402,23 +1425,25 @@ let release_cache_if ~wait d pick =
     release_picked d pick v
   end
 
-let every (_ : entry) = true
+let every = Where (fun _ -> true)
 
-(* [d]'s cached memory, or with [upto] only memory that counts in [d]'s
-   budget until [d] holds at most [upto] bytes, freed as [release_cache_if]
-   does. A count of what is left goes with the picks, so [upto] is for a
-   release that never waits. *)
+(* [d]'s cached memory, or with [upto] only memory that counts in [d]'s budget
+   until [d] holds at most [upto] bytes, the oldest first, freed as
+   [release_cache_if] does. A count of what is left goes with the picks, so
+   [upto] is for a release that never waits. *)
 let release_cache ?upto ~wait d =
   match upto with
   | None -> release_cache_if ~wait d every
   | Some upto ->
       let held = ref d.live.used in
-      release_cache_if ~wait d (fun e ->
-          owns e && !held > upto
-          && begin
-            held := !held - e.room;
-            true
-          end)
+      release_cache_if ~wait d
+        (Where
+           (fun e ->
+             owns e && !held > upto
+             && begin
+               held := !held - e.room;
+               true
+             end))
 
 (* A release that waits again ([waits]) waits whole: an unload's code memory
    waits inside it for the unload. *)
@@ -1740,14 +1765,16 @@ let () = Dev.answered := drain
 
 (* The cache *)
 
-(* Takes the latest entry [e] of [c], at [n], of [w] bytes, out of [l]'s
-   cache into [r], in one step: as [unput], then [r]'s store, so an
-   exception leaves [e] in one of the two. Every old use has settled, so
-   [e]'s stamps are cleared: the new buffer has no dependencies on its
-   memory's previous lifetime, an unordered use included. *)
+(* Takes the latest entry [e] of [c], its [n]th, of [w] bytes, out of [l]'s
+   cache into [r], in one step, so an exception leaves [e] in one of the two.
+   The key then holds [n] entries, and its mark ([low]) falls to [n] if it was
+   above. Every old use has settled, so [e]'s stamps are cleared: the new buffer
+   has no dependencies on its memory's previous lifetime, an unordered use
+   included. *)
 let[@poll error] unput_into l (c : cached) n w (e : entry) r =
-  c.entries.(n) <- no_entry;
+  c.entries.(place c n) <- no_entry;
   c.n <- n;
+  if n < c.low then c.low <- n;
   l.cached <- l.cached - w;
   stamps_clear e.stamps;
   r := e
@@ -1759,7 +1786,7 @@ let take_cached_key (l, k, r) =
   | c when c.n = 0 -> no_entry
   | c ->
       let n = c.n - 1 in
-      let e = c.entries.(n) in
+      let e = c.entries.(place c n) in
       unput_into l c n e.room e r;
       e
   | exception Not_found -> no_entry
@@ -1767,6 +1794,79 @@ let take_cached_key (l, k, r) =
 let take_cached d kind n r =
   let l = d.live in
   Lock.protect l.lock take_cached_key (l, key n kind, r)
+
+(* Epochs
+
+   A cached entry costs upkeep while it waits: the collector marks its records,
+   about 40 words in 9 blocks, at every major cycle. On an M1 Max that was about
+   120 ns a cycle: freeing a cache of 1,938 entries that a history of FFT sizes
+   left saved 85 us a call, at 0.37 cycles a call. Making an entry again costs
+   about 50 us: on an RTX 5000 Ada a 64 KiB allocation and free took 42 to 57
+   us. Metal's is unmeasured.
+
+   Keeping an entry until its next use is rent or buy. Returning it once its
+   upkeep has paid for its remaking, after R / w cycles for a remaking R and an
+   upkeep w a cycle, costs at most twice what knowing its next use would
+   (Karlin, Manasse, McGeoch and Owicki, "Competitive Randomized Algorithms for
+   Non-Uniform Problems", §3.1), and waiting f times as long costs at most
+   1+max(f,1/f) times the best. Here R / w is 350 to 470 cycles. An idle entry
+   returns one to two epochs after it entered the cache, 256 to 512 cycles,
+   within twice R / w, so within 3 times the best. The clock is the collector's
+   because the upkeep is paid per cycle.
+
+   The first allocation once an epoch has ended takes the end, and returns on
+   every device, of each key of its cache, the entries the key held through the
+   epoch ([low]), which no allocation took: the oldest, since reuse takes the
+   latest. It looks in its own device's cache first, so an entry of its size
+   serves it and does not return to be made again. Memory that allocations take
+   each epoch stays. Only allocations look at the clock: cycles advance mostly
+   through allocation, and a program that submits without allocating keeps its
+   cache until [free_cache]. *)
+
+(* The major cycles the collector ended so far. *)
+external cycles : unit -> int = "caml_rig_cycles" [@@noalloc]
+
+(* An epoch's cycles. *)
+let epoch_cycles = 256
+let epoch = Atomic.make epoch_cycles
+
+(* The cycle at which the running epoch ends, [max_int] while a call returns
+   what the cache held through the last one. *)
+let epoch_end = Atomic.make (cycles () + Atomic.get epoch)
+
+(* The next epoch ends [epoch] cycles from the walk's end, so an entry that
+   entered a cache during the walk stays a whole epoch. An end that [set_epoch]
+   stored meanwhile stays. *)
+let[@poll error] next_epoch () =
+  let ends = cycles () + Atomic.get epoch in
+  ignore (Atomic.compare_and_set epoch_end max_int ends : bool)
+
+let release_idle d =
+  if d.live.cached > 0 then release_cache_if ~wait:false d Idle
+
+(* Once an epoch ended, returns what every device's cache held through it. The
+   call that ends the epoch takes it alone: until [next_epoch], no cycle reaches
+   its end. Nothing polls between the take and the handler, nor in [next_epoch],
+   so an exception in the walk still starts the next epoch. *)
+let return_idle () =
+  let ends = Atomic.get epoch_end in
+  if cycles () >= ends && Atomic.compare_and_set epoch_end ends max_int then
+    match Dev.iter release_idle with
+    | () -> next_epoch ()
+    | exception e ->
+        next_epoch ();
+        Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ())
+
+(* The running epoch ends [n] cycles from now at the latest. *)
+let rec sooner n =
+  let ends = Atomic.get epoch_end and by = cycles () + n in
+  if by < ends && not (Atomic.compare_and_set epoch_end ends by) then sooner n
+
+let set_epoch n =
+  if n < 1 then invalid_argf "Rig.set_cache_epoch: %d cycles" n;
+  let before = Atomic.exchange epoch n in
+  sooner n;
+  before
 
 (* The out-of-memory ladder *)
 
@@ -1846,7 +1946,7 @@ let reclaim_round pool round seen =
   Dev.iter (fun d ->
       if Dev.protect d holds_back (pool, d.live) && not (Dev.is_lost d) then
         memory_wait d (Dev.submitted d);
-      release_cache_if ~wait:true d (charged pool));
+      release_cache_if ~wait:true d (Where (charged pool)));
   drain_all ();
   if round < 2 then seen
   else begin
@@ -2108,12 +2208,21 @@ let new_counted d kind n ((r, _) as s) =
         let_go_try s;
         Printexc.raise_with_backtrace x bt
 
-(* One try at [n] bytes of [d]'s memory of [kind], recorded in [home] before
-   it takes the memory: from its cache, else from its driver within the
-   budget. A try that takes none lets go of its record. *)
+(* One try at [n] bytes of [d]'s memory of [kind], recorded in [home] before it
+   takes the memory: from its cache, else from its driver within the budget.
+   Idle memory returns ([return_idle]) after the try looks in the cache, so the
+   cache keeps for it an entry of its size that stayed idle, and before it asks
+   the driver, so the memory returned makes room. A try that takes none lets go
+   of its record, as one does whose return of idle memory raises. *)
 let try_entry d kind n home () =
   let ((r, t) as s) = slot d kind n home in
   let e = take_cached d kind n r in
+  (match return_idle () with
+  | () -> ()
+  | exception x ->
+      let bt = Printexc.get_raw_backtrace () in
+      let_go_try s;
+      Printexc.raise_with_backtrace x bt);
   if e != no_entry then Some (e, t)
   else
     let e = new_counted d kind n s in
@@ -2205,6 +2314,7 @@ let host_buffer n =
     (* What the C library is asked for, up to a page more ([heap_size] in
        rig_heap.c), must fit an [int]. *)
     if n > max_int - page then raise (Dev.Out_of_memory (Dev.host, n));
+    return_idle ();
     let footprint = heap_footprint n in
     (* The reservation of what the buffer takes of the heap, whose refusal
        names [n], the allocation's bytes. The finaliser of the bytes' array
@@ -2588,7 +2698,7 @@ let make_room () =
       if Dev.same_machine d Dev.host then begin
         if not (reached_or_lost d (Dev.submitted d)) then
           memory_wait d (Dev.submitted d);
-        release_cache_if ~wait:true d pinned
+        release_cache_if ~wait:true d (Where pinned)
       end);
   drain_all ()
 

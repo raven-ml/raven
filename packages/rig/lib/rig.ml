@@ -186,6 +186,7 @@ let submit_state = Submission.submit_state
 let wait_room = Dev.wait_room
 let on_host_exchange = Host_code.on_exchange
 let on_drain = Memory.on_drain
+let set_cache_epoch = Memory.set_epoch
 let open_timeouts = Dev.open_timeouts
 let x86_levels = Cpu.x86_levels
 

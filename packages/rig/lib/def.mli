@@ -309,11 +309,20 @@ and entry = {
           host's. *)
 }
 
-(** The type for the entries of one key of a device's cache: the first [n]
-    of [entries], the latest cached last, and {!Memory.no_entry} past them.
-    The array grows by replacement and keeps its length until the key is
-    unbound. Guarded by the device's lock. *)
-and cached = { mutable entries : entry array; mutable n : int }
+(** The type for the entries of one key of a device's cache, oldest first: the
+    [n] cells of [entries] from [first] on, wrapping past its end, the latest
+    cached last, and {!Memory.no_entry} in its other cells. Reuse takes the
+    latest, and a release the oldest. [low] counts the key's oldest entries that
+    it held when its epoch began ({!Memory.section-epochs}) and that no
+    allocation took since. The array's length is a power of two; it grows by
+    replacement and keeps its length until the key is unbound. Guarded by the
+    device's lock. *)
+and cached = {
+  mutable entries : entry array;
+  mutable first : int;
+  mutable n : int;
+  mutable low : int;
+}
 
 (** The type for an io allocation's pages: not asked yet, a bigarray over
     them, or none. *)

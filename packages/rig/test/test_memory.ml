@@ -720,6 +720,394 @@ let test_mapper_beside_free () =
   mem ~msg:"the held mapping's calls" string "unmap" (P.log gated);
   equal ~msg:"the memory's frees" int 1 (frees po at)
 
+(* Idle memory *)
+
+(* Cached memory that no allocation takes through an epoch of the collector's
+   major cycles returns at the allocation that ends the next one
+   (Rig.set_cache_epoch): between one and two epochs after it entered the cache,
+   when an allocation runs at every cycle. A tick ends a cycle with [Gc.major],
+   then allocates on the host. A pass ends cycles and allocates nothing, so the
+   take after it can be the allocation that ends an epoch. The collector also
+   ends cycles on its own now and then, after which an allocation may not run at
+   once: the bound on how long memory stays then holds only for memory cached
+   once every cycle since has been a tick's. *)
+
+let epoch = 3
+let idle_sizes = [ 4 * kib; 8 * kib ]
+let cycles () = (Gc.quick_stat ()).major_collections
+
+(* The cycles that ticks ended, in every world. *)
+let ticked = ref 0
+
+(* The cycles ended when the last call that may allocate returned, in every
+   world. *)
+let allocated_at = ref 0
+
+(* What a call saw: the cycles ended when it began and when it returned, the
+   cycles ended that no tick ended at those two times, the cycles ended since
+   the last call that may allocate when it began, the regions the driver freed
+   since the world's last call and before this one, those it freed in this one,
+   the address of the memory a take took and whether the driver made it, and the
+   world's allocated bytes after it. An allocation on any device returns every
+   device's idle memory, so a world's driver also frees between the world's
+   calls, in other worlds' allocations. *)
+type seen = {
+  from : int;
+  until : int;
+  unticked : int * int;
+  quiet : int;
+  earlier : int list;
+  freed : int list;
+  taken : (int * bool) option;
+  bytes : int;
+}
+
+let pp_regions =
+  Format.pp_print_list
+    ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
+    (fun ppf at -> Format.fprintf ppf "%#x" at)
+
+let pp_seen ppf s =
+  Format.fprintf ppf
+    "cycles %d to %d, unticked %d to %d, quiet %d, freed [%a] before and [%a] \
+     in it%a, %d bytes"
+    s.from s.until (fst s.unticked) (snd s.unticked) s.quiet pp_regions
+    s.earlier pp_regions s.freed
+    (Format.pp_print_option (fun ppf (at, made) ->
+         Format.fprintf ppf ", took %#x%s" at (if made then " made" else "")))
+    s.taken s.bytes
+
+let seen = Testable.make ~pp:pp_seen ~equal:( = )
+
+(* A world's device, with the count of its driver's frees at the end of the
+   world's last call. *)
+type idle_system = {
+  dev : Rig.t;
+  polled : P.t;
+  base : int;
+  restore : int;
+  mutable held : B.t list;
+  mutable frees : int;
+}
+
+let idle_names = Atomic.make 0
+
+let open_idle () =
+  let dev, polled =
+    P.open_
+      (Printf.sprintf "memory:idle-%d" (Atomic.fetch_and_add idle_names 1))
+  in
+  let restore = Rig.set_cache_epoch epoch in
+  allocated_at := cycles ();
+  {
+    dev;
+    polled;
+    base = Rig.allocated dev;
+    restore;
+    held = [];
+    frees = List.length (P.frees polled);
+  }
+
+let close_idle w =
+  Rig.close w.dev;
+  ignore (Rig.set_cache_epoch w.restore : int)
+
+(* The regions of [frees], the driver's frees in order, from the [first]th to
+   before the [last]th. *)
+let regions frees first last =
+  List.filteri (fun i _ -> first <= i && i < last) frees |> List.map fst
+
+let observe w ~allocates f =
+  let from = cycles () in
+  let unticked = from - !ticked in
+  let quiet = from - !allocated_at in
+  let known = List.length (P.frees w.polled) in
+  let taken = f () in
+  let until = cycles () in
+  if allocates then allocated_at := until;
+  let frees = P.frees w.polled in
+  let last = List.length frees in
+  let earlier = regions frees w.frees known in
+  w.frees <- last;
+  {
+    from;
+    until;
+    unticked = (unticked, until - !ticked);
+    quiet;
+    earlier;
+    freed = regions frees known last;
+    taken;
+    bytes = Rig.allocated w.dev - w.base;
+  }
+
+let tick_system w n =
+  let seen = ref [] in
+  for _ = 1 to n do
+    let tick () =
+      Gc.major ();
+      ignore (Sys.opaque_identity (B.create Rig.host 64));
+      incr ticked;
+      None
+    in
+    seen := observe w ~allocates:true tick :: !seen
+  done;
+  List.rev !seen
+
+let pass_system w n =
+  observe w ~allocates:false (fun () ->
+      for _ = 1 to n do
+        Gc.major ()
+      done;
+      None)
+
+let take_system w n =
+  observe w ~allocates:true (fun () ->
+      let made = List.length (P.allocs w.polled) in
+      let b = B.create w.dev n in
+      w.held <- b :: w.held;
+      Some (Support.at b, List.length (P.allocs w.polled) > made))
+
+(* Frees the buffer over [at], then drains its device, which caches the
+   memory. *)
+let give_system w at =
+  observe w ~allocates:false (fun () ->
+      let b = List.find (fun b -> Support.at b = at) w.held in
+      w.held <- List.filter (fun b' -> b' != b) w.held;
+      equal ~msg:"the free" bool true (B.free b);
+      ignore (Sys.opaque_identity (B.create w.dev 0));
+      None)
+
+let use_system w n =
+  let take = take_system w n in
+  [ take; give_system w (fst (Option.get take.taken)) ]
+
+(* The reference: the cached memory, with the cycles of the call that cached it,
+   the buffers held, the cycle at which the driver made each address, the
+   unticked cycles after the last call, and the cycle from which every cycle has
+   been a tick's. *)
+type kept = { at : int; size : int; entered : int * int }
+
+type idle = {
+  mutable cached : kept list;
+  mutable live : (int * int) list;
+  mutable made : (int * int) list;
+  mutable last : int option;
+  mutable steady : int;
+}
+
+let idle_world : (idle, idle_system) abstract = abstract "w" ~release:close_idle
+let held = among int idle_world (fun m -> List.map fst m.live)
+
+let idle_bytes m =
+  List.fold_left (fun n (_, size) -> n + size) 0 m.live
+  + List.fold_left (fun n e -> n + e.size) 0 m.cached
+
+(* Each region the driver freed by cycle [by] was cached memory that stayed an
+   epoch or more. A key's memory that entered the cache later may stay. *)
+let returned m ~by ats =
+  let sizes =
+    List.map
+      (fun at ->
+        match List.find_opt (fun e -> e.at = at) m.cached with
+        | None -> failf "the driver freed %#x, which is not cached" at
+        | Some e ->
+            at_least ~msg:"cycles a returned region stayed cached" int
+              ~than:epoch
+              (by - fst e.entered);
+            m.cached <- List.filter (fun e -> e.at <> at) m.cached;
+            e.size)
+      ats
+  in
+  classify "memory of a size returned while some stays"
+    (List.exists (fun n -> List.exists (fun e -> e.size = n) m.cached) sizes)
+
+(* What the driver freed between the world's calls, by the call's first cycle. A
+   cycle that no tick ended, before the call or in it, may leave a cycle up to
+   the call's end with no allocation. *)
+let follow m s =
+  let before, after = s.unticked in
+  if m.last <> Some before || before <> after then m.steady <- s.until + 1;
+  m.last <- Some after;
+  cover "cached memory returned between a world's calls" (s.earlier <> []);
+  returned m ~by:s.from s.earlier
+
+(* What the driver freed in an allocation, by its last cycle. *)
+let follow_in m s =
+  cover "cached memory returned in an allocation" (s.freed <> []);
+  returned m ~by:s.until s.freed
+
+(* A call that allocates nothing returns nothing. *)
+let returns_none s =
+  equal ~msg:"regions a call that allocates nothing freed" (list int) [] s.freed
+
+(* After an allocation at the end of [s], memory cached once every cycle had
+   been a tick's has stayed less than two epochs. *)
+let not_late m s =
+  let bound = List.filter (fun e -> snd e.entered >= m.steady) m.cached in
+  cover "cached memory bound to two epochs" (bound <> []);
+  List.iter
+    (fun e ->
+      less ~msg:"cycles a region stays cached" int ~than:(2 * epoch)
+        (s.until - snd e.entered))
+    bound
+
+let check_bytes m s =
+  equal ~msg:"the allocated bytes" int (idle_bytes m) s.bytes
+
+(* A take reuses cached memory of its size if there is any when it begins, which
+   the driver does not make, and otherwise the driver makes it: a take that ends
+   an epoch looks in the cache before memory returns. Past an epoch of cycles
+   since the last allocation, the take ends one. *)
+let take_model m n s =
+  follow m s;
+  let at, made = Option.get s.taken in
+  let ready = List.filter (fun e -> e.size = n) m.cached in
+  let born = List.assoc_opt at m.made in
+  cover "memory cached over two epochs ago taken again"
+    (ready <> []
+    && match born with Some c -> s.until - c >= 2 * epoch | None -> false);
+  cover "cached memory taken by an allocation that ends an epoch"
+    (ready <> [] && s.quiet >= epoch);
+  if ready = [] then begin
+    equal ~msg:"the driver made the memory" bool true made;
+    m.made <- (at, s.until) :: List.remove_assoc at m.made
+  end
+  else begin
+    equal ~msg:"the driver made the memory" bool false made;
+    mem ~msg:"the memory taken" int at (List.map (fun e -> e.at) ready);
+    m.cached <- List.filter (fun e -> e.at <> at) m.cached
+  end;
+  m.live <- (at, n) :: m.live;
+  follow_in m s;
+  not_late m s;
+  check_bytes m s
+
+(* A give caches the memory. *)
+let give_model m at s =
+  follow m s;
+  returns_none s;
+  let size = List.assoc at m.live in
+  m.live <- List.remove_assoc at m.live;
+  m.cached <- { at; size; entered = (s.from, s.until) } :: m.cached;
+  check_bytes m s
+
+let tick_model m s =
+  follow m s;
+  follow_in m s;
+  not_late m s;
+  check_bytes m s
+
+let pass_model m s =
+  follow m s;
+  returns_none s;
+  check_bytes m s
+
+let outcome = function Ok x -> x | Error e -> raise e
+
+let idle_commands =
+  let sizes =
+    Gen.with_pp
+      (fun ppf n -> Format.fprintf ppf "%d bytes" n)
+      (Gen.of_list idle_sizes)
+  in
+  let ticks =
+    Gen.with_pp
+      (fun ppf n -> Format.fprintf ppf "%d ticks" n)
+      (Gen.int_range 1 (2 * epoch))
+  in
+  let cycles_drawn =
+    Gen.with_pp
+      (fun ppf n -> Format.fprintf ppf "%d cycles" n)
+      (Gen.int_range 1 (2 * epoch))
+  in
+  [
+    command "open"
+      (Gen.unit @-> makes idle_world)
+      (fun () ->
+        { cached = []; live = []; made = []; last = None; steady = max_int })
+      open_idle;
+    command "take"
+      (idle_world ^-> sizes @-> judges seen)
+      (fun m n r -> take_model m n (outcome r))
+      take_system;
+    command "give"
+      (idle_world ^-> held ^-> judges seen)
+      (fun m at r -> give_model m at (outcome r))
+      give_system;
+    command "use"
+      (idle_world ^-> sizes @-> judges (list seen))
+      (fun m n r ->
+        match outcome r with
+        | [ take; give ] ->
+            take_model m n take;
+            give_model m (fst (Option.get take.taken)) give
+        | calls -> failf "a use saw %d calls" (List.length calls))
+      use_system;
+    command "tick"
+      (idle_world ^-> ticks @-> judges (list seen))
+      (fun m n r ->
+        let calls = outcome r in
+        equal ~msg:"the ticks seen" int n (List.length calls);
+        List.iter (tick_model m) calls)
+      tick_system;
+    command "pass"
+      (idle_world ^-> cycles_drawn @-> judges seen)
+      (fun m _ r -> pass_model m (outcome r))
+      pass_system;
+  ]
+
+(* Runs [f d p] on a new device [d] with its driver [p], under epochs of one
+   cycle. Only allocations end epochs, so the tests below do not depend on when
+   the collector ends cycles of its own. *)
+let with_short_epochs name f =
+  let d, p = P.open_ name in
+  let restore = Rig.set_cache_epoch 1 in
+  let finally () =
+    Rig.close d;
+    ignore (Rig.set_cache_epoch restore : int)
+  in
+  Fun.protect ~finally (fun () -> f d p)
+
+(* Frees [b], then drains its device [d], which caches the memory. *)
+let cache_buffer d b =
+  equal ~msg:"the free" bool true (B.free b);
+  ignore (Sys.opaque_identity (B.create d 0))
+
+(* Under epochs of one cycle, ends one: [Gc.major], then an allocation. *)
+let end_epoch () =
+  Gc.major ();
+  ignore (Sys.opaque_identity (B.create Rig.host 64))
+
+(* Of a size's cached memory, what the cache held through an epoch returns at
+   the allocation that ends it, and what entered the cache during it stays. *)
+let test_idle_oldest () =
+  with_short_epochs "memory:idle-oldest" @@ fun d p ->
+  let a = B.create d (4 * kib) and b = B.create d (4 * kib) in
+  let at_a = Support.at a in
+  cache_buffer d a;
+  end_epoch ();
+  cache_buffer d b;
+  let known = List.length (P.frees p) in
+  end_epoch ();
+  let frees = P.frees p in
+  equal ~msg:"regions the epoch's end freed" (list int) [ at_a ]
+    (regions frees known (List.length frees))
+
+(* An allocation that ends an epoch takes the memory of its size that the cache
+   held through it, which then neither returns nor is made again. *)
+let test_idle_taken () =
+  with_short_epochs "memory:idle-taken" @@ fun d p ->
+  let a = B.create d (4 * kib) in
+  let at_a = Support.at a in
+  cache_buffer d a;
+  end_epoch ();
+  Gc.major ();
+  let allocs = List.length (P.allocs p) and frees = List.length (P.frees p) in
+  let b = B.create d (4 * kib) in
+  equal ~msg:"the memory taken" int at_a (Support.at b);
+  equal ~msg:"the driver's allocations" int allocs (List.length (P.allocs p));
+  equal ~msg:"the driver's frees" int frees (List.length (P.frees p))
+
 (* Budgets *)
 
 (* A host buffer counts its whole words of the C library's memory, at least 16
@@ -1913,6 +2301,13 @@ let tests =
         test "memory collected over the budget is not reused past it"
           test_over_budget_cache;
         test "a closed device's cache returns to its driver" test_closed_cache;
+        stateful ~count:100
+          "cached memory no allocation takes for an epoch returns within two"
+          idle_commands;
+        test "of a size's cached memory, what an epoch held returns at its end"
+          test_idle_oldest;
+        test "an allocation that ends an epoch takes its size's idle memory"
+          test_idle_taken;
         test "a closed device's memory collected later returns at any call"
           test_closed_collected;
         test

@@ -559,6 +559,13 @@ static void slice_end(void) {
   call_previous(&previous_slice_end);
 }
 
+/* The major cycles ended so far: the clock of the epochs after which a
+   device's cache returns what no allocation took ([memory.ml]). */
+value caml_rig_cycles(value unit) {
+  (void)unit;
+  return Val_long((intnat)caml_major_cycles_completed);
+}
+
 /* The values that rig let go of and that may hold memory the collector
    returns, and the runs of finalisers, so far, on any domain. What either
    lets go of may become unreachable after a collection began, which then

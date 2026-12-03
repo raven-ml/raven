@@ -555,13 +555,15 @@ val kernel_entry : image -> string -> Rig_edge.entry option
 
 val alloc : device -> Rig_edge.memory -> int -> memory
 (** [alloc d kind n] is the owner's memory record of a new lifetime of a new
-    entry of [n] bytes of [d]'s memory of [kind], with its token. It drains
-    [d], then takes the memory from [d]'s cache or from its driver within
-    the budget the memory counts in, and on a refusal runs {!reclaiming}.
-    Memory from the driver is recorded in its token before the driver is
-    asked. Raises {!Dev.Out_of_memory} immediately if [n] exceeds the budget
-    the memory counts in, and {!Dev.Lost}, giving the entry back, if [d]'s
-    slot was freed meanwhile. *)
+    entry of [n] bytes of [d]'s memory of [kind], with its token. It drains [d],
+    then takes the memory from [d]'s cache or from its driver within the budget
+    the memory counts in, and on a refusal runs {!reclaiming}. Each try returns
+    what every device's cache held through an epoch that ended
+    ({!section-epochs}) after it looks in [d]'s cache and before it asks the
+    driver. Memory from the driver is recorded in its token before the driver is
+    asked. Raises {!Dev.Out_of_memory} immediately if [n] exceeds the budget the
+    memory counts in, and {!Dev.Lost}, giving the entry back, if [d]'s slot was
+    freed meanwhile. *)
 
 val code_entry : device -> int -> ('a, 'r, 'i) loading -> entry
 (** [code_entry d n l] is a new entry of [n] bytes of [d]'s [Device] memory,
@@ -570,12 +572,35 @@ val code_entry : device -> int -> ('a, 'r, 'i) loading -> entry
     asked. *)
 
 val host_buffer : int -> buffer
-(** [host_buffer n] is a new buffer over [n] bytes of the host's heap,
-    counted in the host's budget, after draining the host. Raises
-    {!Dev.Out_of_memory} once the host's reclaim rounds fail. *)
+(** [host_buffer n] is a new buffer over [n] bytes of the host's heap, counted
+    in the host's budget, after draining the host and, for [n > 0], returning
+    what every device's cache held through an epoch that ended
+    ({!section-epochs}). Raises {!Dev.Out_of_memory} once the host's reclaim
+    rounds fail. *)
 
 val set_budget : device -> int -> unit
 (** [set_budget d n] is {!Rig.set_budget}[ d n]. *)
 
 val free_cache : device -> unit
 (** [free_cache d] is {!Rig.free_cache}[ d]. *)
+
+(** {1:epochs Epochs}
+
+    A cached entry costs the collector its records' marking at every major
+    cycle, so a device's cache returns what no allocation took over an {e epoch}
+    of major cycles. The first allocation once an epoch has ended takes the end,
+    alone among the process's calls, and returns on every device that is live or
+    Stopped, of each key of its cache, the entries the key held through the
+    epoch, the oldest first, as {!free_cache} returns them: freed once the
+    device's work handed until then is done, and deferred otherwise. A key's
+    mark then restarts. An entry so returns one to two epochs after it entered
+    the cache, while an allocation runs at every cycle. Only allocations end
+    epochs: cycles advance mostly through allocation, and a program that submits
+    without allocating keeps its cache until {!free_cache}. *)
+
+val set_epoch : int -> int
+(** [set_epoch n] makes an epoch [n] major cycles, the running one ending within
+    [n] cycles from now, and is the cycles of an epoch before.
+    {!Rig.set_cache_epoch}.
+
+    Raises [Invalid_argument] if [n < 1]. *)
