@@ -32,6 +32,13 @@
  (enabled_if
   (<> %{os_type} Win32)))
 
+; Live pages are not supported on Windows, and quill open says so there.
+
+(cram
+ (applies_to windows)
+ (enabled_if
+  (= %{os_type} Win32)))
+
 (test
  (name test_quill_cli)
  (modules test_quill_cli)

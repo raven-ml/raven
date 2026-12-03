@@ -84,6 +84,9 @@ let signal t s =
   Mutex.protect t.reaping @@ fun () ->
   if not t.reaped then try Unix.kill t.pid s with Unix.Unix_error _ -> ()
 
+(* Windows cannot send SIGINT to one process: there [Unix.kill] sends only
+   SIGKILL and raises [Invalid_argument] otherwise. Live sessions, which
+   interrupt, are not supported there. *)
 let interrupt t = signal t Sys.sigint
 let abort t = signal t Sys.sigkill
 

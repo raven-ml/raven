@@ -128,6 +128,11 @@ let check_cmd =
   in
   Cmd.v (Cmd.info "check" ~doc) (notebooks check_file)
 
+(* The signals beside SIGINT that stop quill as an interrupt does. Windows has
+   no SIGHUP and never generates SIGTERM: its console's Ctrl-C and Ctrl-Break,
+   which arrive as SIGINT, are the only stops a process there can catch. *)
+let stops = if Sys.win32 then [] else [ Sys.sigterm; Sys.sighup ]
+
 (* [until_quit ()] waits until quill is interrupted, terminated or hung up. The
    handlers only write to a pipe, so whichever thread runs them stops nothing
    but this wait. No thread blocks the signals: a runner inherits the mask of
@@ -137,9 +142,7 @@ let until_quit () =
   let quit =
     Sys.Signal_handle (fun _ -> ignore (Unix.write_substring w "x" 0 1))
   in
-  List.iter
-    (fun s -> Sys.set_signal s quit)
-    [ Sys.sigint; Sys.sigterm; Sys.sighup ];
+  List.iter (fun s -> Sys.set_signal s quit) (Sys.sigint :: stops);
   fun () ->
     let b = Bytes.create 1 in
     let rec wait () =
@@ -311,8 +314,7 @@ let stop_on signal =
 
 let main () =
   Sys.catch_break true;
-  stop_on Sys.sigterm;
-  stop_on Sys.sighup;
+  List.iter stop_on stops;
   match Cmd.eval_value' cmd with
   | `Ok code -> exit code
   | `Exit code when code = Cmd.Exit.cli_error -> exit exit_malformed

@@ -141,9 +141,14 @@ let dune ~show dir args =
       match Unix.waitpid [] pid with
       | _, status -> Ok (status = WEXITED 0, read_file log)
       | exception e ->
-          (* Interrupted: dune stops before quill removes what it builds. *)
-          Unix.kill pid Sys.sigterm;
-          reap pid;
+          (* Interrupted: dune stops before quill removes what it builds. On
+             Windows, waitpid waits through an interrupt and returns once dune,
+             which the console's Ctrl-C reached too, exited: only waitpid's own
+             failure arrives here. *)
+          if not Sys.win32 then begin
+            Unix.kill pid Sys.sigterm;
+            reap pid
+          end;
           raise e)
 
 (* [installed dir] is each library installed, with its version, as dune lists

@@ -412,6 +412,12 @@ let gone pid =
   | () -> false
   | exception Unix.Unix_error (ESRCH, _, _) -> true
 
+(* Windows's [Unix.kill] sends only SIGKILL, which ends a process without its
+   handlers: there the one stop quill takes is the console's Ctrl-C, which a
+   test cannot send. *)
+let posix () =
+  if Sys.win32 then skip ~reason:"Windows sends no signal but SIGKILL" ()
+
 let status =
   Testable.make
     ~pp:(fun ppf -> function
@@ -443,7 +449,11 @@ let stuck_killed =
   @@ fun () ->
   let dir, ended, took = quill_run stuck in
   equal status (WEXITED 0) ended;
-  equal ~msg:"the runner is gone" bool true (gone (runner dir));
+  (* quill exits once it reaped the runner it killed. Only POSIX can look for
+     the runner from outside: Windows has no signal 0, and its shell no $PPID
+     for the cell to write. *)
+  if not Sys.win32 then
+    equal ~msg:"the runner is gone" bool true (gone (runner dir));
   (* The run starts quill twice, as itself and as the runner, beside the grace
      period. *)
   less float_exact ~than:(grace +. 10.) took
@@ -458,6 +468,7 @@ let stopped_at_once =
       ("hung up", [ `Quill Sys.sighup ]);
     ]
   @@ fun (_, signals) ->
+  posix ();
   let dir, pid =
     start
       ("let () = Sys.set_signal Sys.sigint Signal_ignore; " ^ write_pid
@@ -477,6 +488,7 @@ let stopped_at_once =
 let stopped_in_grace =
   test "A runner is killed when quill is told to stop in the grace period"
   @@ fun () ->
+  posix ();
   let dir, pid = start stuck in
   (* The pid is written once the runner exits, in the grace period. *)
   let r = runner dir in
