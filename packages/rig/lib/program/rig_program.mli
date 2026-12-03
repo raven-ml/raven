@@ -65,6 +65,16 @@
     each hold two copies of their bytes, and [Rail] memory covers both, so a
     step's views select the copy a transfer uses.
 
+    The programs loaded over one end share one buffer over each of its areas, so
+    rig orders every ordered use of an area, by any of them, as it orders uses
+    of any memory ({!Rig.section-order}), and a loss reaches the area as it
+    reaches any memory ({!Rig.section-loss_memory}). An area whose last write a
+    lost device never reached raises at every ordered use for as long as its end
+    lives, in every program loaded over the end; programs loaded over a new end
+    use the rail again. Two devices' writes of one area therefore follow each
+    other, also where they write different bytes. Work of two devices that
+    writes an area concurrently does so through [Unordered] refs.
+
     No stamp records the rail's own reads and writes, so rig does not order
     them. A program orders them by the rail's counts, as
     {!Rig_remote_abi.section-rails} states. Its steps write a transfer's
@@ -224,9 +234,9 @@ type step =
       (** Tells this machine's end of the rail of id [rail] that the transfer
           of count [count], at least [1], lies in its [Outbound]
           ({!Rig_remote_abi.section-rails}). Once the points of the run's
-          [waits] ({!run}) are reached and the work that writes the
-          program's [Rail] memory of that [Outbound] is done, it calls the
-          end's [ready] with [count] on the host. *)
+          [waits] ({!run}) are reached and the work that writes that [Outbound]
+          through [Rail] memory, of any program loaded over the end, is done, it
+          calls the end's [ready] with [count] on the host. *)
 
 type input = { device : int; bytes : int }
 (** The type for inputs: a buffer of [device] of at least [bytes] bytes. *)

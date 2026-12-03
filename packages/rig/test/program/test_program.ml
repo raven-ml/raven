@@ -809,17 +809,18 @@ let test_send_count () =
       G.run p { inputs = [||]; ints = [| 0 |] });
   equal ~msg:"no call" (list (pair int int)) [] !seen
 
-(* A send follows the run's [waits]: program [b] sends what program [a] wrote
-   into the outbound area through [Rail] memory of its own, which [b]'s memory
-   does not order. Polled runs [a]'s work at a wait. *)
-let test_send_waits () =
-  let d, _ = polled "send-waits" in
+(* A send follows the work of every program loaded over its end that writes the
+   outbound area: program [a] fills word 0 of the area, and program [b], which
+   names no memory, sends it. Polled runs [a]'s work at a wait. *)
+let test_send_other () =
+  let d, _ = polled "send-other" in
   let rails, seen = recording_end () in
   let described = send_program d in
   let a = { described with steps = [| Iarray.get described.steps 0 |] }
   and b =
     {
       described with
+      memory = [||];
       images = [||];
       steps = [| Send { rail = 7; count = fixed 1 } |];
     }
@@ -829,12 +830,48 @@ let test_send_waits () =
   in
   let a = load a and b = load b in
   let frame = { G.inputs = [||]; ints = [| 0 |] } in
-  let waits = G.run a frame in
-  ignore (G.run ~waits b frame);
+  ignore (G.run a frame);
+  ignore (G.run b frame);
   equal ~msg:"the count and the outbound word at the call"
     (list (pair int int))
     [ (1, 42) ]
     !seen
+
+(* Two [Rail] entries of one area are one memory: [x] fills word 0 of the
+   outbound area through the first, and [y] copies word 0 to word 1 through the
+   second. Polled runs work at a wait, and the test waits for [y]'s work
+   alone. *)
+let test_rail_entries () =
+  let x, _ = polled "rail-entries-x" and y, _ = polled "rail-entries-y" in
+  let outbound = area 512 in
+  let e =
+    Rig_remote_abi.end_ ~outbound ~inbound:(area 512) ~counts:(area 384)
+      ~ready:ignore ~ready_fn:Rig_support.ready
+  in
+  let rails id = if id = 7 then Some e else None in
+  let view memory offset = G.Memory { memory; offset; length = 8 } in
+  let t =
+    {
+      G.devices = [| Rig.arch x; Rig.arch y |];
+      memory =
+        [|
+          Rail { rail = 7; area = Outbound }; Rail { rail = 7; area = Outbound };
+        |];
+      images = [| { device = 0; binary = functions } |];
+      inputs = [||];
+      ints = 0;
+      steps =
+        [|
+          submit 0 ~slots:[| view 0 0 |] [| fill ~image:0 ~groups:1 42 |];
+          submit 1 ~slots:[| view 1 0; view 1 8 |] [| pcopy 8 |];
+        |];
+    }
+  in
+  let p = require_ok ~pp:Format.pp_print_string (G.load ~rails t [| x; y |]) in
+  let ends = G.run p empty_frame in
+  Rig.Point.wait ends.(1);
+  let w = String.init 16 (Bigarray.Array1.get outbound) in
+  equal ~msg:"word 1 once y's copy is done" int 42 (word w 1)
 
 let test_no_rail () =
   let d, _ = polled "no-rail" in
@@ -3397,7 +3434,9 @@ let tests =
           "a send calls its end's ready with its count once the work that \
            writes the outbound area is done"
           test_send;
-        test "a send follows the run's waits" test_send_waits;
+        test "a send follows another program's write of the outbound area"
+          test_send_other;
+        test "two Rail entries of one area are one memory" test_rail_entries;
         test
           "a send's count below 1 raises at load where it is constant, and at \
            the run before ready otherwise"

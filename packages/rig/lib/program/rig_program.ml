@@ -918,7 +918,7 @@ type lstep =
     }
   | Lsend of {
       end_ : Rig_remote_abi.end_;
-      outbound : B.t array; (* The program's memory of its [Outbound]. *)
+      outbound : B.t; (* The end's [Outbound] ([rail_buffer]). *)
       count : value;
     }
 
@@ -1106,6 +1106,38 @@ let rail_area (e : Rig_remote_abi.end_) = function
   | Outbound -> e.outbound
   | Inbound -> e.inbound
   | Counts -> e.counts
+
+(* The buffers over each end's three areas, made at the first load over the end.
+   Every program loaded over an end then names the same allocation for an area,
+   so the stamps order their work on it, where a wrap per load would give each
+   its own stamps ([Rig.Buffer.of_bigarray]). An end is the key, by identity: a
+   provider makes each end anew ([Rig_remote_abi.end_]). The entry lives while
+   the end does, and holds only the areas, so it keeps no end alive. Ends of one
+   size hash alike. *)
+module Ends = Ephemeron.K1.Make (struct
+  type t = Rig_remote_abi.end_
+
+  let equal = ( == )
+
+  let hash (e : t) =
+    Bigarray.Array1.(Hashtbl.hash (dim e.outbound, dim e.inbound))
+end)
+
+let ends = Ends.create 8
+let ends_lock = Mutex.create ()
+
+let end_buffers (e : Rig_remote_abi.end_) =
+  match Ends.find_opt ends e with
+  | Some bs -> bs
+  | None ->
+      let bs = Array.map B.of_bigarray [| e.outbound; e.inbound; e.counts |] in
+      Ends.add ends e bs;
+      bs
+
+(* The buffer over the area [area] of the end [e]. *)
+let rail_buffer e area =
+  let bs = Mutex.protect ends_lock (fun () -> end_buffers e) in
+  match area with Outbound -> bs.(0) | Inbound -> bs.(1) | Counts -> bs.(2)
 
 (* Memory [m]'s copy [k] as device [d] names it. *)
 let on p m k d =
@@ -1333,17 +1365,6 @@ let prepared p k (s : submit) =
 let submission p i k s =
   try prepared p k s with Invalid_argument why -> refuse "step %d: %s" i why
 
-(* The program's memory of the [Outbound] area of the rail [rail]. *)
-let outbound p rail =
-  let views = ref [] in
-  Iarray.iteri
-    (fun m -> function
-      | Rail { rail = r; area = Outbound } when r = rail ->
-          views := p.mem.(m).(0) :: !views
-      | Rail _ | Alloc _ -> ())
-    p.t.memory;
-  Array.of_list !views
-
 (* Step [i]'s loaded form. *)
 let rec lstep p i = function
   | Submit s ->
@@ -1356,7 +1377,8 @@ let rec lstep p i = function
       let body = Array.map (lstep p i) (Iarray.to_array body) in
       Lloop { trips; trip; flag; body }
   | Send { rail; count } ->
-      Lsend { end_ = rail_end p.rails rail; outbound = outbound p rail; count }
+      let e = rail_end p.rails rail in
+      Lsend { end_ = e; outbound = rail_buffer e Outbound; count }
 
 (* A device borrows host memory that starts on a page, as a host buffer of
    [Rig.Buffer.paged_from] bytes or more does. *)
@@ -1391,8 +1413,7 @@ let make_memory (t : t) devices rails m = function
       let n = memory_bytes t d m bytes in
       if n = bytes then [| B.create ~memory:kind d bytes |]
       else [| B.view (B.create ~memory:kind d n) ~first:0 ~length:bytes |]
-  | Rail { rail; area } ->
-      [| B.of_bigarray (rail_area (rail_end rails rail) area) |]
+  | Rail { rail; area } -> [| rail_buffer (rail_end rails rail) area |]
 
 let load_image p (im : image) =
   match Rig.Image.load p.devices.(im.device) im.binary with
@@ -1833,14 +1854,11 @@ let flag_holds p k (slot, at) =
 
 (* Tells the rail's end [e] that the transfer of count [count] lies in its
    [Outbound], once the points of [waits] are reached and the work that writes
-   the program's memory of that area, [outbound], is done. [waits] may hold
-   work of another program that writes the area through memory of its own,
-   which no stamp of [outbound] records. *)
+   that area, [outbound], is done, whichever program loaded over [e] wrote
+   it. *)
 let send_step p k waits (e : Rig_remote_abi.end_) outbound count =
   Option.iter (Array.iter Rig.Point.wait) waits;
-  for i = 0 to Array.length outbound - 1 do
-    B.wait outbound.(i) Rig.Read
-  done;
+  B.wait outbound Rig.Read;
   let c = sum_at p k "a send's count" count in
   if c < 1 then invalid "a send of count %d, below 1" c;
   e.ready c
