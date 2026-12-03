@@ -20,9 +20,7 @@ let quiet () = Atomic.get extents = 0
    can. *)
 let checked (type v s d) ~by (x : (v, s, d) t) =
   match x with
-  | Traced { owner; _ } ->
-      invalid_argf "%s: a value traced by %s reached eager execution" by
-        owner.name
+  | Traced _ -> Prim.refuse ~by x Eager
   | Array _ | Shards _ | Handle _ -> Prim.alive ~by x
 
 (* [x] placed at [p]. Onto the host from another set it is a wait: on [x]'s
@@ -641,14 +639,6 @@ let owns i (type v s d) (x : (v, s, d) t) =
   | Traced { owner; _ } -> owner == i
   | Array _ | Shards _ | Handle _ -> false
 
-let refuse ~by o =
-  if Atomic.get o.live then
-    Format.kasprintf invalid_arg "%s: a value of %s, used outside %s's extent"
-      by o.name o.name
-  else
-    Format.kasprintf invalid_arg "%s: a value of %s, used after %s returned" by
-      o.name o.name
-
 (* Dispatch
 
    [Receive] carries an operation to the handlers around the caller. The
@@ -679,8 +669,9 @@ let ask o what =
 let around o = ask o Around
 
 (* [i]'s rule on [op], in [i]'s clause. Another interpretation's traced operand
-   is refused unless its interpretation is around [i], which is asked once per
-   interpretation. The rule reads each handle as its arrays, lent. *)
+   is refused unless its interpretation is around [i]. Each is asked once, in
+   the order of their first operands, and the first that is not around has its
+   first operand refused. The rule reads each handle as its arrays, lent. *)
 let deliver i ~by op =
   (* The other owners, once each, newest first: none in the common case,
      which then allocates nothing. *)
@@ -695,10 +686,11 @@ let deliver i ~by op =
   in
   (match others with
   | [] -> ()
-  | _ :: _ ->
-      List.iter
-        (fun o -> if not (around o) then refuse ~by o)
-        (List.rev others));
+  | _ :: _ -> (
+      match List.find_opt (fun o -> not (around o)) (List.rev others) with
+      | None -> ()
+      | Some o ->
+          Prim.iteri (fun _ x -> if owns o x then Prim.refuse ~by x Outside) op));
   Prim.fold (fun by () x -> Prim.alive ~by x) by () op;
   let op =
     if Prim.exists Donate.is_handle op then Prim.map Donate.lent op else op
@@ -744,16 +736,16 @@ let handler i =
 
 let interpret ~name reach
     (rule : 'r. interpretation -> by:string -> 'r prim -> 'r) f =
-  let live = Atomic.make true in
-  let rec i = { name; reach; rule; live; self = Some i } in
+  let state = Atomic.make Live in
+  let rec i = { name; reach; rule; state; self = Some i } in
   let run () = Effect.Deep.match_with f i (handler i) in
   match reach with
-  | Values -> Fun.protect ~finally:(fun () -> Atomic.set live false) run
+  | Values -> Fun.protect ~finally:(fun () -> Atomic.set state Returned) run
   | Extent ->
       Atomic.incr extents;
       Fun.protect
         ~finally:(fun () ->
-          Atomic.set live false;
+          Atomic.set state Returned;
           Atomic.decr extents)
         run
 
@@ -762,6 +754,11 @@ let traced i form payload =
     { form; owner = i; payload; held = Some payload; twin = None; dead = None }
 
 let twinned i c payload =
+  (match Atomic.get i.state with
+  | Inert _ ->
+      invalid_argf
+        "Nx.Prim.twinned: %s is inert, so no call would read the twin" i.name
+  | Live | Returned -> ());
   Traced
     {
       form = Prim.form c;
@@ -772,9 +769,12 @@ let twinned i c payload =
       dead = None;
     }
 
+let live o =
+  match Atomic.get o.state with Live -> true | Returned | Inert _ -> false
+
 (* Whether [o]'s handler is around the caller with no [Extent] handler
    between them. *)
-let readable o = Atomic.get o.live && ask o Readable
+let readable o = live o && ask o Readable
 
 let read_through (type v s d) (x : (v, s, d) t) : (v, s, d) t =
   let rec go : (v, s, d) t -> (v, s, d) t = function
@@ -798,10 +798,19 @@ let unreached ~by op =
   Prim.iteri
     (fun _ x ->
       match x with
-      | Traced { owner; _ } -> refuse ~by owner
+      | Traced _ -> Prim.refuse ~by x Outside
       | Array _ | Shards _ | Handle _ -> ())
     op;
   run ~by op
+
+(* An inert interpretation gets no handler, so that no operation is delivered to
+   it and it is around none. The record needs a rule: this one does what an
+   operation that no handler answered does, which refuses its operand. *)
+let inert ~name refusal =
+  let state = Atomic.make (Inert refusal) in
+  let rule _ ~by op = unreached ~by op in
+  let rec i = { name; reach = Values; rule; state; self = Some i } in
+  i
 
 let dispatch ~by op =
   if quiet () && (Exec.is_local op || not (Prim.exists is_traced op)) then

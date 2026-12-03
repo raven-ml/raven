@@ -1241,8 +1241,9 @@ let check_group =
               raises
                 (Invalid_argument
                    "Nx.check: the structure's walk refuses 0-d arrays: Nx.add: \
-                    a value traced by Nx.check reached eager execution")
-                (fun () -> Nx.check (through (fun y -> Nx.add y y)) ok x pass));
+                    a stand-in of Nx.check holds no bytes; a walk may read its \
+                    shape, dtype and placement") (fun () ->
+                  Nx.check (through (fun y -> Nx.add y y)) ok x pass));
           test "raises where the walk reads a stand-in" (fun () ->
               let ok = Nx.create Nx.bool [| 2 |] [| true; false |] in
               let x = Nx.create Nx.float32 [| 2 |] [| 1.; 2. |] in
@@ -1250,7 +1251,11 @@ let check_group =
                 ignore (Nx.to_array y);
                 y
               in
-              refuses ~by:"Nx.check" (fun () ->
+              raises
+                (Invalid_argument
+                   "Nx.check: the structure's walk refuses 0-d arrays: \
+                    Nx.to_array: a stand-in of Nx.check holds no bytes; a walk \
+                    may read its shape, dtype and placement") (fun () ->
                   Nx.check (through read) ok x pass));
         ];
       group "walks that refuse 0-d arrays"

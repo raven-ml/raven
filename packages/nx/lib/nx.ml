@@ -5526,14 +5526,10 @@ let rec filled entries ps =
   | None :: _, [] -> assert false
 
 (* Refuses a traced mask, whose count a trace cannot read. *)
-let countable ~by m =
-  match Eval.owner m with
-  | None -> ()
-  | Some i ->
-      invalid_argf
-        "%s: a mask's count is data, which %s cannot read; select with T \
-         (positions ~size m) or compute with where"
-        by i.Value.name
+let countable (type d) ~by (m : (bool, D.bool_elt, d) t) =
+  match m with
+  | Value.Traced _ -> Prim.refuse ~by m Count
+  | Value.Array _ | Value.Shards _ | Value.Handle _ -> ()
 
 (* Each mask of [idx], last first, with its first axis among [x]'s, where
    [merged_axes], or among the merged axes', and its shape. *)
@@ -8502,6 +8498,12 @@ type 'd datum =
 (* What [Nx.check] keeps of a stand-in of its rebuild at the call: nothing. *)
 type ('v, 's, 'd) Value.payload += Stand_in : ('v, 's, 'd) Value.payload
 
+(* The stand-ins' owner. *)
+let stand_ins =
+  Eval.inert ~name:"Nx.check"
+    "a stand-in of Nx.check holds no bytes; a walk may read its shape, dtype \
+     and placement"
+
 let check s ok data fail =
   let by = "Nx.check" in
   let target = shape ok in
@@ -8520,11 +8522,10 @@ let check s ok data fail =
   (* [fail]'s structure is rebuilt from 0-d arrays when the failure raises,
      maybe at a later wait: a walk that refuses them raises now. It is tried
      over stand-ins of no bytes where the 0-d arrays would lie, so that it
-     computes nothing. The interpretation that owns them gives an operation
-     its eager meaning, which refuses them. The structure of stand-ins it
-     makes is the one the failure rebuilds from, so that a pending failure
-     holds none of [data]. *)
-  let stand_in i (P x) =
+     computes nothing. An inert interpretation owns them, so every operation and
+     read refuses them. The structure of stand-ins it makes is the one the
+     failure rebuilds from, so that a pending failure holds none of [data]. *)
+  let stand_in (P x) =
     let form =
       {
         Value.dtype = dtype x;
@@ -8532,12 +8533,10 @@ let check s ok data fail =
         placement = beside x;
       }
     in
-    P (Eval.traced i form Stand_in)
+    P (Eval.traced stand_ins form Stand_in)
   in
-  let rebuild i = Ptree.rebuild s ~like:data (List.map (stand_in i) leaves) in
-  let eager _ ~by op = Eval.run ~by op in
   let skeleton =
-    match Eval.interpret ~name:by Values eager rebuild with
+    match Ptree.rebuild s ~like:data (List.map stand_in leaves) with
     | skeleton -> skeleton
     | exception Invalid_argument m ->
         invalid_argf "%s: the structure's walk refuses 0-d arrays: %s" by m
@@ -8939,6 +8938,7 @@ module Prim = struct
   type ('v, 's, +'d) payload = ('v, 's, 'd) Value.payload = ..
 
   let interpret = Eval.interpret
+  let inert = Eval.inert
   let traced = Eval.traced
   let twinned = Eval.twinned
   let payload = Eval.payload

@@ -474,10 +474,9 @@ let rec cut ~kind ~checked ~(home : Rig.t) ~name (p : Program.t) forms =
   let leaves = Array.map piece_forms forms in
   let moves = ref [] and outputs = ref [||] in
   let gathered = Hashtbl.create 16 in
-  let refuse _ ~by _ =
-    invalid_arg (by ^ ": a value over several devices outside its partition")
+  let ri =
+    Nx.Prim.inert ~name "a value over several devices outside its partition"
   in
-  Nx.Prim.interpret ~name Values refuse @@ fun ri ->
   let body vs =
     let env = Array.make p.slots None and at = ref 0 in
     Array.iteri

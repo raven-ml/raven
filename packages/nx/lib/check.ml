@@ -6,24 +6,13 @@
 module A = Nx_array
 module D = Nx_array.Dtype
 
-let invalid_argf fmt = Format.kasprintf invalid_arg fmt
-
 (* The host's device, where a value is read out ({!on_host}). *)
 let host = Devices.one Devices.host 0
-
-(* A read of a value [owner] traces, which has no elements while [owner] runs
-   and none once it has returned. *)
-let traced ~by (owner : Value.interpretation) =
-  if Atomic.get owner.live then
-    invalid_argf "%s: the value is traced by %s" by owner.name
-  else
-    invalid_argf "%s: a value of %s, used after %s returned" by owner.name
-      owner.name
 
 let on_host : type v s d. by:string -> (v, s, d) Value.t -> (v, s) A.t =
  fun ~by x ->
   match x with
-  | Value.Traced { owner; _ } -> traced ~by owner
+  | Value.Traced _ -> Prim.refuse ~by x Elements
   | Value.Array _ | Value.Shards _ | Value.Handle _ ->
       Iarray.get (Prim.arrays (Exec.value ~by host x)) 0
 
@@ -253,7 +242,7 @@ let oldest_failure ?(before = max_int) n =
 let wait : type v s d. by:string -> (v, s, d) Value.t -> unit =
  fun ~by x ->
   match x with
-  | Value.Traced { owner; _ } -> traced ~by owner
+  | Value.Traced _ -> Prim.refuse ~by x Elements
   | Value.Array _ | Value.Shards _ | Value.Handle _ -> (
       Iarray.iter (fun a -> Rig.Buffer.wait (A.buffer a) Read) (Prim.arrays x);
       let n = Devices.number (Devices.set (Prim.placement x)) in

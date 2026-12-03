@@ -86,8 +86,7 @@ let of_shards ~by p arrays =
 let crossing (type v s d) ~by (x : (v, s, d) Value.t) : (v, s) A.t iarray =
   Prim.alive ~by x;
   match x with
-  | Value.Traced { owner; _ } ->
-      invalid_argf "%s: a value traced by %s has no bytes" by owner.name
+  | Value.Traced _ -> Prim.refuse ~by x Bytes
   | Value.Array _ | Value.Shards _ | Value.Handle _ ->
       let arrays = Prim.arrays x in
       (* A share refuses only memory that a donation on another domain took
@@ -107,8 +106,6 @@ let shards ~by x = crossing ~by x
    too. *)
 let layouts (type v s d) (x : (v, s, d) Value.t) =
   match x with
-  | Value.Traced { owner; _ } ->
-      invalid_argf "Nx.Repr.layouts: a value traced by %s has no bytes"
-        owner.name
+  | Value.Traced _ -> Prim.refuse ~by:"Nx.Repr.layouts" x Bytes
   | Value.Array _ | Value.Shards _ | Value.Handle _ ->
       Iarray.map A.layout (Prim.arrays x)

@@ -495,7 +495,7 @@ let with_key k f =
   (* A traced root's keys are computed by its interpretation, which must
      still run. *)
   (match Eval.owner root with
-  | Some owner when not (Atomic.get owner.Value.live) -> Check.traced ~by owner
+  | Some owner when not (Eval.live owner) -> Prim.refuse ~by root Elements
   | Some _ | None -> ());
   one ~by root;
   let count = ref 0 in
@@ -573,10 +573,7 @@ let next_key () : Devices.host key =
   | Next_of (root, c) when on_host root -> beside ~by host (subkey ~by root c)
   | Next_of (root, _) -> (
       match Eval.owner root with
-      | Some owner ->
-          invalid_argf
-            "%s: the scope's key is traced by %s; its keys are not host keys" by
-            owner.Value.name
+      | Some _ -> Prim.refuse ~by root Keys
       | None ->
           invalid_argf
             "%s: the scope's key lies at %a; its keys are not host keys" by

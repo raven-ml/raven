@@ -84,12 +84,19 @@ and interpretation = {
   reach : reach;
   rule : 'r. interpretation -> by:string -> 'r prim -> 'r;
       (** What it makes of the operations it receives. *)
-  live : bool Atomic.t;  (** Cleared when its extent ends. *)
+  state : state Atomic.t;
   self : interpretation option;
       (** [Some] of itself, so that asking for a value's owner allocates
           nothing. *)
 }
-(** An interpretation. Only {!Eval} makes one and writes [live]. *)
+(** An interpretation. Only {!Eval} makes one and writes [state]. *)
+
+and state =
+  | Live  (** Until its extent ends. *)
+  | Returned  (** Once its extent has ended. *)
+  | Inert of string
+      (** An inert interpretation, from its making on, with its refusal. It has
+          no extent and no handler: its [rule] receives no operation. *)
 
 (** {1:operations Operations} *)
 

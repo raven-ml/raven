@@ -2473,6 +2473,347 @@ let groups_case =
         (frequency [ (3, constant On); (1, where) ])
         where)
 
+(* Inert interpretations: one only owns traced values, and each function of nx
+   that refuses a traced value refuses one of its values with the function's
+   name, a colon and the interpretation's refusal. *)
+
+let sentence = "a stand-in of test.inert, which only test.reader reads"
+let inert () = Nx.Prim.inert ~name:"test.inert" sentence
+let refused_as by = Invalid_argument (by ^ ": " ^ sentence)
+
+(* A value [i] owns, of [x]'s form. *)
+let stand i x = Nx.Prim.traced i (Nx.Prim.form x) (Tag 7)
+
+(* What [f] raises as [Invalid_argument]. *)
+let message f =
+  match f () with _ -> None | exception Invalid_argument m -> Some m
+
+(* The position of [op]'s constructor among [Nx.Prim.t]'s: a match with no
+   catch-all, so that an operation nx adds fails this build until {!inert_rows}
+   holds one. *)
+let constructor (type r) (op : r Nx.Prim.t) =
+  match op with
+  | Map _ -> 0
+  | Reduce _ -> 1
+  | Scan _ -> 2
+  | Gather _ -> 3
+  | Gather_ranges _ -> 4
+  | Scatter _ -> 5
+  | Sort _ -> 6
+  | Unique _ -> 7
+  | Fft _ -> 8
+  | Linalg _ -> 9
+  | Fold _ -> 10
+  | Assemble _ -> 11
+  | Contract _ -> 12
+  | Copy _ -> 13
+  | Move _ -> 14
+  | Bitcast _ -> 15
+  | Place _ -> 16
+  | Check _ -> 17
+  | Attention _ -> 18
+
+(* The attention [Nx.attention] applies, as an [Extent] rule receives it. *)
+let attention_case () =
+  let kept = ref None in
+  let keeping (type r) _ ~by (op : r Nx.Prim.t) : r =
+    (match op with
+    | Attention _ -> kept := Some (Case ("an attention", op))
+    | _ -> ());
+    Nx.Prim.eval ~by op
+  in
+  let q = Nx.zeros f32 [| 1; 2; 3 |] and k = Nx.zeros f32 [| 1; 4; 3 |] in
+  Nx.Prim.interpret ~name:"test.keeping" Extent keeping (fun _ ->
+      ignore (Nx.attention ~acc:f32 ~kv:(Dense { k; v = k }) q));
+  Option.get !kept
+
+(* An operation of every constructor, over arrays. *)
+let inert_rows () =
+  let runs = Nx.create Nx.int64 [| 2 |] in
+  let stated (Ops (name, make)) = Case (name, fst (make ())) in
+  cases_of [| 2; 3 |] Concrete Concrete
+  @ List.map fst (counted_cases ())
+  @ List.map stated operand_rows
+  @ [
+      Case
+        ( "runs",
+          Gather_ranges
+            {
+              size = 4;
+              starts = runs [| 2L; 0L |];
+              ends = runs [| 2L; 4L |];
+              x = Nx.arange f32 0 4 1;
+            } );
+      Case
+        ( "a fold",
+          Fold
+            {
+              shape = [| 3 |];
+              pad =
+                {
+                  lo = [| 1 |];
+                  hi = [| 0 |];
+                  interior = [| 0 |];
+                  windows = [||];
+                };
+              x = Nx.arange f32 0 4 1;
+            } );
+      attention_case ();
+    ]
+
+(* What becomes of each operand of an operation. *)
+type each = { each : 'v 's 'd. ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t }
+
+(* [op] refuses a value of an inert interpretation at each of its operands, with
+   [by] and the refusal: eagerly, inside an interpretation of either reach,
+   beside its other operands traced by a live interpretation, and on another
+   domain. No interpretation receives it and no kernel runs. *)
+let refuses_inert (Case (_, op)) =
+  let i = inert () in
+  let (Nx.Prim.Operands xs) = Nx.Prim.operands op in
+  let refused = refused_as "test.by" in
+  let eval op () = Nx.Prim.eval ~by:"test.by" op in
+  C.reset ();
+  List.iteri
+    (fun k _ ->
+      let msg what = Printf.sprintf "operand %d, %s" k what in
+      let at other =
+        let j = ref (-1) in
+        let operand x =
+          incr j;
+          if !j = k then stand i x else other.each x
+        in
+        Nx.Prim.map operand op
+      in
+      let alone = at { each = Fun.id } in
+      raises ~msg:(msg "eagerly") refused (eval alone);
+      List.iter
+        (fun (what, reach) ->
+          let log = ref [] in
+          raises ~msg:(msg what) refused (fun () ->
+              logged ~name:"test.around" reach log (fun _ -> eval alone ()));
+          equal ~msg:(msg (what ^ ", received")) names [] (received log))
+        [
+          ("inside a Values interpretation", Nx.Prim.Values);
+          ("inside an Extent interpretation", Extent);
+        ];
+      let log = ref [] in
+      raises ~msg:(msg "beside traced operands") refused (fun () ->
+          logged ~name:"test.beside" Values log (fun t ->
+              eval (at { each = (fun x -> tag t x) }) ()));
+      equal
+        ~msg:(msg "beside traced operands, received")
+        names [] (received log);
+      equal ~msg:(msg "on another domain") (option string)
+        (Some ("test.by: " ^ sentence))
+        (Domain.join (Domain.spawn (fun () -> message (eval alone)))))
+    xs;
+  equal ~msg:"kernel calls" int 0 (C.calls ())
+
+let test_inert_constructors () =
+  equal (list int) (List.init 19 Fun.id)
+    (List.sort_uniq Int.compare
+       (List.map (fun (Case (_, op)) -> constructor op) (inert_rows ())))
+
+(* A function of nx given a value of an inert interpretation, named as its
+   refusal names it. *)
+type call = Call : string * (unit -> 'a) -> call
+
+let inert_calls () =
+  let i = inert () in
+  let m = Nx.create f32 [| 2; 3 |] [| 1.; 2.; 3.; 4.; 5.; 6. |] in
+  let w = stand i m in
+  let flags = stand i (Nx.create Nx.bool [| 3 |] [| true; false; true |]) in
+  let key = Nx.Rng.of_tensor (stand i (Nx.Rng.to_tensor (Nx.Rng.key 7))) in
+  let consumed read () =
+    Nx.Prim.Consumer.with_ ~by:"test.consumer" [ Any w ] read
+  in
+  [
+    Call ("Nx.add", fun () -> Nx.add m w);
+    Call ("Nx.matmul", fun () -> Nx.matmul w (Nx.transpose m));
+    Call ("Nx.transpose", fun () -> Nx.transpose w);
+    Call ("Nx.sum", fun () -> Nx.sum w);
+    Call ("Nx.reshape", fun () -> Nx.reshape [| 3; 2 |] w);
+    Call ("Nx.cast", fun () -> Nx.cast f64 w);
+    Call ("Nx.copy", fun () -> Nx.copy w);
+    Call ("Nx.place", fun () -> Nx.place Count.on w);
+    Call ("Nx.item", fun () -> Nx.item [ 0; 0 ] w);
+    Call ("Nx.to_array", fun () -> Nx.to_array w);
+    Call ("Nx.to_bigarray", fun () -> Nx.to_bigarray Bigarray.float32 w);
+    Call ("Nx.Host.read", fun () -> Nx.Host.read w Bigarray.Array1.dim);
+    Call ("test.read", fun () -> Nx.Repr.read ~by:"test.read" w A.to_array);
+    Call ("Nx.sync", fun () -> Nx.sync w);
+    Call ("test.array", fun () -> Nx.Repr.array ~by:"test.array" w);
+    Call ("test.shards", fun () -> Nx.Repr.shards ~by:"test.shards" w);
+    Call ("Nx.Repr.layouts", fun () -> Nx.Repr.layouts w);
+    Call ("Nx.slice", fun () -> Nx.slice [ M flags ] (x3 ()));
+    Call ("Nx.Rng.with_key", fun () -> Nx.Rng.with_key key Fun.id);
+    Call ("Nx.Rng.normal", fun () -> Nx.Rng.normal ~key f32 [| 2 |]);
+    Call
+      ("test.consumer", consumed (fun c -> ignore (Nx.Prim.Consumer.arrays c 0)));
+  ]
+
+(* Each call raises its name and the refusal, eagerly, inside an interpretation
+   of either reach and on another domain. *)
+let refuses_call (Call (by, f)) =
+  raises ~msg:"eagerly" (refused_as by) f;
+  List.iter
+    (fun (what, reach) ->
+      raises ~msg:what (refused_as by) (fun () ->
+          logged ~name:"test.around" reach (ref []) (fun _ -> f ())))
+    [
+      ("inside a Values interpretation", Nx.Prim.Values);
+      ("inside an Extent interpretation", Extent);
+    ];
+  equal ~msg:"on another domain" (option string)
+    (Some (by ^ ": " ^ sentence))
+    (Domain.join (Domain.spawn (fun () -> message f)))
+
+(* What reads no element and applies no operation answers for a value of an
+   inert interpretation, on a set's devices too. *)
+let test_inert_answers () =
+  let i = inert () and other = inert () in
+  let m = Nx.create Nx.int8 [| 2; 3 |] [| 1; 2; 3; 4; 5; 6 |] in
+  let w = stand i m in
+  let f = Nx.Prim.form w in
+  equal ~msg:"form"
+    (pair string (array int))
+    ("int8", [| 2; 3 |])
+    (D.name f.dtype, Iarray.to_array (L.shape f.layout));
+  equal ~msg:"shape" (array int) [| 2; 3 |] (Nx.shape w);
+  equal ~msg:"dtype" string "int8" (D.name (Nx.dtype w));
+  equal ~msg:"placement" (Nx_support.placement ()) Nx.Host.on (Nx.placement w);
+  satisfies ~msg:"owner" ~claim:"the interpretation that made it" (option pass)
+    (function Some o -> o == i | None -> false)
+    (Nx.Prim.owner w);
+  equal ~msg:"payload" (option int) (Some 7)
+    (match Nx.Prim.payload i w with Some (Tag k) -> Some k | _ -> None);
+  satisfies ~msg:"another interpretation's payload" ~claim:"none" (option pass)
+    Option.is_none (Nx.Prim.payload other w);
+  equal ~msg:"dead" (option string) None (Nx.Prim.dead w);
+  equal ~msg:"pp" string "int8 [2; 3] traced by test.inert" (Nx.to_string w);
+  let cut = Count2.split ~axis:0 in
+  equal ~msg:"a cut placement" (Nx_support.placement ()) cut
+    (Nx.placement (stand i (Nx.place cut (vec f32 [| 1.; 2.; 3.; 4. |]))))
+
+(* A donated value of an inert interpretation raises as any dead value does,
+   wherever nx would refuse it live, and its handle is a value of the
+   interpretation. *)
+let test_inert_donated () =
+  let i = inert () in
+  let x = x3 () in
+  let w = stand i x in
+  let h = Nx.donate w in
+  let was by = Invalid_argument (by ^ ": float32 [3] was donated") in
+  equal ~msg:"dead" (option string) (Some "donated") (Nx.Prim.dead w);
+  raises ~msg:"an operation" (was "Nx.add") (fun () -> Nx.add w x);
+  raises ~msg:"a read" (was "Nx.item") (fun () -> Nx.item [ 0 ] w);
+  raises ~msg:"a wait" (was "Nx.sync") (fun () -> Nx.sync w);
+  raises ~msg:"its arrays" (was "test.array") (fun () ->
+      Nx.Repr.array ~by:"test.array" w);
+  raises ~msg:"a mask" (Invalid_argument "Nx.slice: bool [3] was donated")
+    (fun () ->
+      let dead = stand i (Nx.create Nx.bool [| 3 |] [| true; false; true |]) in
+      ignore (Nx.donate dead);
+      Nx.slice [ M dead ] x);
+  List.iter
+    (fun (what, reach) ->
+      raises ~msg:what (was "Nx.add") (fun () ->
+          logged ~name:"test.around" reach (ref []) (fun t ->
+              Nx.add (tag t x) w)))
+    [
+      ("beside a traced operand", Nx.Prim.Values);
+      ("inside an Extent interpretation", Extent);
+    ];
+  equal ~msg:"the handle's payload" (option int) (Some 7)
+    (match Nx.Prim.payload i h with Some (Tag k) -> Some k | _ -> None);
+  raises ~msg:"an operation on the handle" (refused_as "Nx.add") (fun () ->
+      Nx.add h x)
+
+(* Among several refused operands the first decides the message: eagerly, inside
+   an [Extent] interpretation, and beside a later operand that a live
+   interpretation traces. *)
+let test_inert_first () =
+  let a = Nx.Prim.inert ~name:"test.a" "the first refusal" in
+  let b = Nx.Prim.inert ~name:"test.b" "the second refusal" in
+  let x = x3 () in
+  let wa = stand a x and wb = stand b x in
+  let returned = leak x in
+  let piece k : M.range iarray = [| { start = 3 * k; count = 3; step = 1 } |] in
+  let assemble l r last () =
+    Nx.Prim.eval ~by:"test.by"
+      (Assemble
+         {
+           dtype = f32;
+           shape = [| 9 |];
+           fill = 0.;
+           pieces = [ (piece 0, l); (piece 1, r); (piece 2, last) ];
+         })
+  in
+  let after =
+    "test.by: a value of test.leaked, used after test.leaked returned"
+  in
+  let first = "test.by: the first refusal" in
+  List.iter
+    (fun (what, l, r, expected) ->
+      let refused = Invalid_argument expected in
+      raises ~msg:what refused (assemble l r x);
+      raises ~msg:(what ^ ", inside an Extent interpretation") refused
+        (fun () ->
+          logged ~name:"test.around" Extent (ref []) (fun _ ->
+              assemble l r x ()));
+      raises ~msg:(what ^ ", beside a traced operand") refused (fun () ->
+          logged ~name:"test.beside" Values (ref []) (fun t ->
+              assemble l r (tag t x) ())))
+    [
+      ("two interpretations", wa, wb, first);
+      ("in the other order", wb, wa, "test.by: the second refusal");
+      ("before a returned tracer's value", wa, returned, first);
+      ("after a returned tracer's value", returned, wa, after);
+    ]
+
+let test_inert_twinned () =
+  raises
+    (Invalid_argument
+       "Nx.Prim.twinned: test.inert is inert, so no call would read the twin")
+    (fun () -> Nx.Prim.twinned (inert ()) (x3 ()) (Tag 0))
+
+(* Asking for the owner and the payload of an inert interpretation's value
+   allocates nothing. *)
+let test_inert_queries () =
+  let i = inert () in
+  let w = stand i (x3 ()) in
+  let ask () =
+    ignore (Sys.opaque_identity (Nx.Prim.owner w));
+    ignore (Sys.opaque_identity (Nx.Prim.payload i w))
+  in
+  equal ~msg:"owner and payload" float_exact 0. (Nx_support.words ask)
+
+let inerts =
+  group "inert"
+    [
+      cases
+        "an operation refuses its value at each operand with by and the \
+         refusal, eagerly, inside either reach, beside traced operands and on \
+         another domain"
+        ~id:case_id (inert_rows ()) refuses_inert;
+      test "those operations hold one of every constructor"
+        test_inert_constructors;
+      cases
+        "a function of nx that refuses a traced value refuses its value with \
+         the function's name and the refusal"
+        ~id:(fun (Call (by, _)) -> by)
+        (inert_calls ()) refuses_call;
+      test
+        "its value's form, shape, dtype, placement, owner, payload and print \
+         answer"
+        test_inert_answers;
+      test "a donated value of it raises as dead" test_inert_donated;
+      test "the first refused operand decides the message" test_inert_first;
+      test "twinned raises for it" test_inert_twinned;
+      test "owner and payload allocate nothing for its value" test_inert_queries;
+    ]
+
 let () =
   exit
     (run "Nx.Prim"
@@ -2700,6 +3041,7 @@ let () =
                test_after_return;
            ];
          twins;
+         inerts;
          group "payload and owner"
            [
              test "owner and payload allocate nothing" test_queries_words;

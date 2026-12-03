@@ -145,6 +145,52 @@ let alive ~by x =
   | None -> ()
   | Some why -> invalid_argf "%s: %a was %s" by pp_value x why
 
+(* Refusals of traced values
+
+   One function words them all, so that no function that refuses a traced value
+   can leave out the refusal of an inert interpretation. *)
+
+type refused =
+  | Outside
+  | Eager
+  | Elements
+  | Bytes
+  | Count
+  | Keys
+  | Operand of int
+
+let refuse (type v s d) ~by (x : (v, s, d) t) why =
+  match x with
+  | Array _ | Shards _ | Handle _ ->
+      invalid_arg "Prim.refuse: the value is not traced"
+  | Traced { owner = { name; state; _ }; _ } -> (
+      match (Atomic.get state, why) with
+      | Inert refusal, _ ->
+          alive ~by x;
+          invalid_arg (by ^ ": " ^ refusal)
+      | Live, Outside ->
+          invalid_argf "%s: a value of %s, used outside %s's extent" by name
+            name
+      | Returned, (Outside | Elements) ->
+          invalid_argf "%s: a value of %s, used after %s returned" by name name
+      | Live, Elements -> invalid_argf "%s: the value is traced by %s" by name
+      | (Live | Returned), Eager ->
+          invalid_argf "%s: a value traced by %s reached eager execution" by
+            name
+      | (Live | Returned), Bytes ->
+          invalid_argf "%s: a value traced by %s has no bytes" by name
+      | (Live | Returned), Count ->
+          invalid_argf
+            "%s: a mask's count is data, which %s cannot read; select with T \
+             (positions ~size m) or compute with where"
+            by name
+      | (Live | Returned), Keys ->
+          invalid_argf
+            "%s: the scope's key is traced by %s; its keys are not host keys" by
+            name
+      | (Live | Returned), Operand i ->
+          invalid_argf "%s: operand %d, %a, has no bytes" by i pp_value x)
+
 (* Each refusal of [Layout.fits] in its own words: they are rare, so the cheap
    predicate runs first. *)
 let check_shape ~by s =

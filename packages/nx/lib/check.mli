@@ -97,12 +97,6 @@ val add_read : devices:Rig.t list -> int -> (unit -> exn) option -> unit
     the builder of its exception for a failing one, [Some], and nothing for a
     passing one. *)
 
-val traced : by:string -> Value.interpretation -> 'a
-(** [traced ~by owner] refuses a read of a value [owner] traces, which has no
-    elements. It raises [Invalid_argument] as [by: the value is traced by name]
-    while [owner] runs, and as [by: a value of name, used after name returned]
-    once it has returned, where [name] is [owner]'s. *)
-
 val wait : by:string -> ('v, 's, 'd) Value.t -> unit
 (** [wait ~by x] waits for the work [x]'s arrays depend on, then raises the
     oldest failure pending on [x]'s set as stated above, unless it runs

@@ -3954,6 +3954,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `Nx.Prim.inert ~name refusal` makes an interpretation that only owns traced
+  values: every function of nx that refuses one raises `by ^ ": " ^ refusal`.
+  `Nx.check`'s stand-ins raise that way, and `Nx.Prim.twinned` refuses one.
 - A product keeps an `init` that is a sum (`Placement.partial`), in
   `Nx.contract`, `Nx.conv`, `Nx.conv_transpose`, `Nx_quant.apply` and
   `Nx_quant.apply_experts`: each device adds its own term of it to its

@@ -292,8 +292,7 @@ let with_consumer ~by xs f =
 (* Operand [i], which must have bytes: a traced value has none. *)
 let bytes_at c i =
   let (Value.Any x as y) = operand c i in
-  if not (has_bytes x) then
-    invalid_argf "%s: operand %d, %a, has no bytes" c.by i Prim.pp_value x;
+  if not (has_bytes x) then Prim.refuse ~by:c.by x (Operand i);
   y
 
 let arrays c i =

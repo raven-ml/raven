@@ -71,6 +71,15 @@ val interpret :
     [rule i ~by op]. [i] is live, and counted if [reach] is [Extent], until [f]
     returns or raises. *)
 
+val inert : name:string -> string -> interpretation
+(** [inert ~name refusal] is a new inert interpretation: never live and under no
+    handler, so that it is around no operation and its rule receives none.
+    {!Prim.refuse} words each refusal of a value it owns. *)
+
+val live : interpretation -> bool
+(** [live i] is [true] iff [i]'s extent has not ended. An inert interpretation
+    is never live. *)
+
 val traced :
   interpretation -> ('v, 's, 'd) form -> ('v, 's, 'd) payload -> ('v, 's, 'd) t
 (** [traced i f p] is a value of form [f] that [i] owns, keeping [p]. *)
@@ -78,7 +87,9 @@ val traced :
 val twinned :
   interpretation -> ('v, 's, 'd) t -> ('v, 's, 'd) payload -> ('v, 's, 'd) t
 (** [twinned i c p] is a value of [c]'s form that [i] owns, keeping [p], whose
-    twin is [c]. *)
+    twin is [c].
+
+    Raises [Invalid_argument] naming [Nx.Prim.twinned] if [i] is inert. *)
 
 val read_through : ('v, 's, 'd) t -> ('v, 's, 'd) t
 (** [read_through x] is the twin of a traced [x] whose owner is live and

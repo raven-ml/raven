@@ -933,8 +933,9 @@ val of_bigarray :
     Each raises [Invalid_argument] naming itself for a dead value, and for a
     traced one, as [Nx.item: the value is traced by Rune.jit], or as
     [Nx.item: a value of Rune.grad, used after Rune.grad returned] once its
-    interpretation has returned; {!item} alone reads a traced value that has a
-    twin, as its contract says. *)
+    interpretation has returned, or with the refusal of an inert interpretation
+    ({!Prim.inert}); {!item} alone reads a traced value that has a twin, as its
+    contract says. *)
 
 val to_array : ('v, 's, 'd) t -> 'v array
 (** [to_array x] is [x]'s elements in C order. *)
@@ -1022,7 +1023,8 @@ val sync : ('v, 's, 'd) t -> unit
     Raises [Invalid_argument] naming [Nx.sync] for a dead value, and for a
     traced one, as {!item} does: [Nx.sync: the value is traced by Rune.jit], or
     [Nx.sync: a value of Rune.grad, used after Rune.grad returned] once its
-    interpretation has returned. *)
+    interpretation has returned, or with the refusal of an inert interpretation
+    ({!Prim.inert}). *)
 
 val wait_checks : unit -> unit
 (** [wait_checks ()] is a wait on every set for the checks issued before the
@@ -5351,12 +5353,14 @@ val check :
 
     [s]'s walk must rebuild [data] with each array replaced by a 0-d one, as
     [fail]'s [d] is built; a walk that checks its arrays' shapes, as {!Rng.walk}
-    does, may refuse. [check] tries that rebuild at the call over stand-ins
-    that hold no bytes, so that trying computes nothing on the devices. Each
-    stand-in is 0-d, of its array's dtype, and whole on each device of that
-    array's placement. A walk may read their shapes, dtypes and placements.
-    An operation on a stand-in raises ["a value traced by Nx.check reached
-    eager execution"], and a read of its elements raises too.
+    does, may refuse. [check] tries that rebuild at the call over stand-ins that
+    hold no bytes, so that trying computes nothing on the devices. Each stand-in
+    is 0-d, of its array's dtype, and whole on each device of that array's
+    placement. A walk may read their shapes, dtypes and placements. An operation
+    on a stand-in and a read of its elements raise [Invalid_argument] naming the
+    function, as
+    ["Nx.add: a stand-in of Nx.check holds no bytes; a walk may read its shape,
+     dtype and placement"].
 
     Raises [Invalid_argument] naming [Nx.check] at the call if an array of
     [data] does not broadcast to [ok]'s shape, or if [s]'s walk raises it over
@@ -5933,7 +5937,8 @@ module Rng : sig
       [~key] at [k] would: a draw elsewhere raises as that draw does, naming
       the {!place} to write.
 
-      Raises [Invalid_argument] if [k] is dead or a batch. *)
+      Raises [Invalid_argument] if [k] is dead or a batch, or traced by an
+      interpretation that has returned or is inert. *)
 
   val refusing : string -> (unit -> 'a) -> 'a
   (** [refusing name f] runs [f] in a scope that gives no keys. Scopes nest
@@ -6174,17 +6179,18 @@ end
     owns, and one of reach [Extent] ({!Prim.reach}) also every operation of
     its extent.
 
-    {b Warning.} This module is for libraries that give nx's operations
-    another meaning, such as a derivative, a batch of lanes or a compiler,
-    and for libraries that build operations of their own, as [Nx_quant]
-    builds contractions over scaled weights. A program that only computes
-    with arrays needs none of it. A rule that gives operations meanings of
-    their own must match every constructor of {!Prim.t} and have no
-    catch-all case, so that an operation nx adds fails the rule's build
-    until the rule gives it a meaning. A rule that treats every operation
-    alike, as one that records each, needs no such match. The operations,
-    their fields and the values of this module may change in any release
-    before nx 1.0.
+    {b Warning.} This module is for libraries that give nx's operations another
+    meaning, such as a derivative, a batch of lanes or a compiler, for libraries
+    that build operations of their own, as [Nx_quant] builds contractions over
+    scaled weights, and for libraries whose own functions read values that nx's
+    operations refuse, as one that keeps a matrix beside a low-rank update does
+    ({!Prim.inert}). A program that only computes with arrays needs none of it.
+    A rule that gives operations meanings of their own must match every
+    constructor of {!Prim.t} and have no catch-all case, so that an operation nx
+    adds fails the rule's build until the rule gives it a meaning. A rule that
+    treats every operation alike, as one that records each, needs no such match.
+    The operations, their fields and the values of this module may change in any
+    release before nx 1.0.
 
     An operation goes to the innermost interpretation around it that reaches
     it. Outside an interpretation's extent, an operation on its traced
@@ -6213,6 +6219,15 @@ end
     An operation on a traced value raises [Invalid_argument] naming [by] and
     the interpretation where the interpretation is not around it: after it
     returned, in its own rule, or outside its extent.
+
+    An {e inert} interpretation ({!Prim.inert}) only owns traced values. Every
+    operation lies outside it, on every domain, from the call that makes it. A
+    library makes one for values that its own functions read by their payload
+    ({!Prim.payload}), before any function of nx receives them. It is made with
+    its {e refusal}, a sentence that says what its values are and which
+    functions read them. Wherever a function of nx refuses a traced value, as an
+    operation, a read of elements or a wait does, it refuses one of these with
+    the message [by ^ ": " ^ refusal].
 
     Every value has a placement, a traced one its form's. A creation is a
     [Map] of no loads that names where it lies, so an [Extent]
@@ -6731,6 +6746,19 @@ module Prim : sig
       arrays, whose memory is shared from then on, so that [rule] may keep
       it: no later donation writes there. *)
 
+  val inert : name:string -> string -> interpretation
+  (** [inert ~name refusal] is a new inert interpretation ({!section-prim}) with
+      the refusal [refusal]. {!traced} makes its values. A function of nx that
+      refuses one raises [Invalid_argument] with the message
+      [by ^ ": " ^ refusal], where [by] is as {!interpret} states it. An
+      operation refuses its traced operands before a dead array, and among
+      several traced operands the first refused decides the message. [name]
+      follows [traced by] where {!Nx.pp} prints one of its values.
+
+      A library whose refusal names each value, as by a parameter's path, makes
+      one interpretation per value, and finds its values with {!owner} then
+      {!payload}. *)
+
   val traced :
     interpretation ->
     ('v, 's, 'd) form ->
@@ -6742,15 +6770,18 @@ module Prim : sig
 
   val twinned :
     interpretation -> ('v, 's, 'd) nx -> ('v, 's, 'd) payload -> ('v, 's, 'd) nx
-  (** [twinned i c p] is {!traced}[ i (form c) p] with the {e twin} [c]:
-      {!item} of it reads [c] where [i] is around the call and no [Extent]
-      interpretation lies between them, so that code [i] runs may branch on
-      a value it computes, as an eager derivative reads its primal. Elsewhere
-      (after [i] returned, in [i]'s rule, outside its extent, inside an
-      [Extent] interpretation [i] is around, which stages the values it
-      reaches) [item] raises as for any traced value. Every other read
-      raises: an array read out would hold the twin's elements without what
-      [i] tracks. Operations on it go to [i] as on any value [i] owns. *)
+  (** [twinned i c p] is {!traced}[ i (form c) p] with the {e twin} [c]: {!item}
+      of it reads [c] where [i] is around the call and no [Extent]
+      interpretation lies between them, so that code [i] runs may branch on a
+      value it computes, as an eager derivative reads its primal. Elsewhere
+      (after [i] returned, in [i]'s rule, outside its extent, inside an [Extent]
+      interpretation [i] is around, which stages the values it reaches) [item]
+      raises as for any traced value. Every other read raises: an array read out
+      would hold the twin's elements without what [i] tracks. Operations on it
+      go to [i] as on any value [i] owns.
+
+      Raises [Invalid_argument] if [i] is inert ({!inert}): no call lies inside
+      it, so none would read [c]. *)
 
   val payload : interpretation -> ('v, 's, 'd) nx -> ('v, 's, 'd) payload option
   (** [payload i x] is [Some p] iff [i] owns [x], [p] what it keeps. It

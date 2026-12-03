@@ -52,6 +52,26 @@ val alive : by:string -> ('v, 's, 'd) t -> unit
     [Nx.add: float32 [2; 2] was donated to Nx.mul] for a handle whose memory
     [Nx.mul] took. *)
 
+(** Why a function refuses a traced value. *)
+type refused =
+  | Outside  (** An operation its interpretation is not around. *)
+  | Eager  (** Eager execution has no meaning for it. *)
+  | Elements  (** A read of its elements or a wait needs elements. *)
+  | Bytes  (** Its arrays or their layouts are asked for. *)
+  | Count  (** It is a slice's mask, whose count is data. *)
+  | Keys  (** It is a scope's key, whose keys the host would compute. *)
+  | Operand of int
+      (** A consumer reads its operand at this position by its arrays. *)
+
+val refuse : by:string -> ('v, 's, 'd) t -> refused -> 'a
+(** [refuse ~by x why] raises [Invalid_argument] for the traced value [x], which
+    [by] refuses for [why]. For a value of an inert interpretation it raises as
+    {!alive} does if [x] died, and otherwise with [by], a colon and the
+    interpretation's refusal, whatever [why]. For another it raises with [by]
+    and what [why] says of [x]'s interpretation, running or returned. Every
+    function that refuses a traced value calls it, so that an inert
+    interpretation words each refusal. *)
+
 val arrays : ('v, 's, 'd) t -> ('v, 's) Nx_array.t iarray
 (** [arrays x] is [x]'s arrays, one per device of its placement, whether [x]
     lives or not. Raises [Invalid_argument] for a traced value. *)
