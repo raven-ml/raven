@@ -557,7 +557,7 @@ let tridiagonal c ~a ~tw ~tp ~nb ~n =
      ~bytes:(2 * t)
      ~links:(divided ~count:(nb * nn) ~divides:2 8));
   let st = tp / t in
-  let base = snd tw in
+  let work = Work (snd tw) in
   let j0 = ref 0 in
   while !j0 < n do
     let nbk = Int.min tnb (n - !j0) in
@@ -617,7 +617,7 @@ let tridiagonal c ~a ~tw ~tp ~nb ~n =
     let mt = n - r0 in
     (* A22 −= V Wᴴ + W Vᴴ, through row-major views of the column-major
        matrices. *)
-    let at off = { on = Work base; off; s = st } in
+    let at off = { on = work; off; s = st } in
     let a22 = at (r0 + (r0 * n)) and wv = at (nn + r0) in
     let vv = at (r0 + (!j0 * n)) in
     gemm c ~nb ~y:a22 ~a:wv ~m:vv ~rows:mt ~cols:mt ~k:nbk ~lda:n ~ldb:n ~ldc:n
@@ -867,7 +867,8 @@ let back c ~tw ~tp ~z ~nb ~n =
   let vco = nn + (n * tnb) in
   let tto = vco + (n * tnb) in
   let go = tto + (tnb * tnb) in
-  let at off = { on = Work base; off; s = st } in
+  let work = Work base and zw = Work zb and w2w = Work (snd w2) in
+  let at off = { on = work; off; s = st } in
   let j0 = ref ((n - 1) / tnb * tnb) in
   while !j0 >= 0 do
     let nbk = Int.min tnb (n - !j0) and m = n - !j0 - 1 in
@@ -903,8 +904,8 @@ let back c ~tw ~tp ~z ~nb ~n =
            ((nbk * (nbk - 1) / 2 * (mac f + overlapped_links))
            + (nbk * 2 * barrier_links))
          ~bytes:(3 * tnb * tnb * t));
-      let wv = at nn and zs = { on = Work zb; off = !j0 + 1; s = nn } in
-      let w2 = { on = Work (snd w2); off = 0; s = tnb * n } in
+      let wv = at nn and zs = { on = zw; off = !j0 + 1; s = nn } in
+      let w2 = { on = w2w; off = 0; s = tnb * n } in
       gemm c ~nb ~y:wv ~a:vc ~m:zs ~rows:nbk ~cols:n ~k:m ~lda:nbk ~ldb:n ~ldc:n
         ~opa:2 ~opb:1 ~init:false;
       gemm c ~nb ~y:w2 ~a:tm ~m:wv ~rows:nbk ~cols:n ~k:nbk ~lda:tnb ~ldb:n
@@ -1491,7 +1492,8 @@ let hessenberg c ~wsp ~nb ~n ~lay =
   let resident = resident c k shared in
   let tiles = cdiv n threads in
   let st = per / t and base = snd wsp in
-  let at off = { on = Work base; off; s = st } in
+  let work = Work base in
+  let at off = { on = work; off; s = st } in
   let yo = lay.y and xo = lay.x in
   let vo = yo + (n * tnb) and tto = yo + (2 * n * tnb) in
   let cols = n - 1 in
@@ -1576,7 +1578,8 @@ let hessenberg c ~wsp ~nb ~n ~lay =
 let orghr c ~z ~wsp ~nb ~n ~lay =
   let f = c.f and t = c.f.t and tnb = K.sp_tnb and per = lay.per in
   let st = per / t and base = snd wsp in
-  let at off = { on = Work base; off; s = st } in
+  let work = Work base in
+  let at off = { on = work; off; s = st } in
   let tauo = lay.tau and yo = lay.y and xo = lay.x in
   let vo = yo + (n * tnb) and tto = yo + (2 * n * tnb) in
   let cols = n - 1 in
@@ -1641,7 +1644,8 @@ let eig_vectors c ~v ~z ~wsp ~nb ~n ~lay =
      ~count:(nb * n) ~bytes:(n * f.t)
      ~links:(n * mac f));
   let st = per / f.t and base = snd wsp in
-  let at off = { on = Work base; off; s = st } in
+  let work = Work base in
+  let at off = { on = work; off; s = st } in
   let rows = eig_vb and bw = eig_bw n in
   (* P after the exponent table, in the scratch (sp_eig.h). *)
   let p_off = nn + (scale_words n * 4 / f.t) in
