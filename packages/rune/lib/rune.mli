@@ -1408,13 +1408,18 @@ val jit :
     placement eager computation gives them ({!section-compiled}), except a
     result that takes a donated argument's memory ({!section-donation}).
 
-    Raises [Invalid_argument] when applied to [s] if [s] has no argument; at
-    a trace if [f] captures a value that another transformation tracks
-    (["Rune.jit: the function captures a value another transformation traces;
-      pass it as an argument"]); and at a call whose program would compute on
-    devices of several machines ({!Rig.host_of}), a place onto another
-    machine's set included, naming those devices: a compiled program runs on
-    one machine. *)
+    Raises [Invalid_argument] when applied to [s] if [s] has no argument; at a
+    trace if [f] captures a value that code around the call traces (a
+    transformation, a traced function or another {!Nx.Prim} interpretation),
+    naming that code
+    (["Rune.jit: the function captures a value Rune.grad traces; pass it as an
+      argument"]); at a trace if a construct of [f] reads, or [f] returns, a
+    value that every operation refuses, with {!Nx.Prim.refusal}'s message under
+    [Rune.jit]'s name, as for a value of a transformation that has returned
+    (["Rune.jit: a value of Rune.grad, used after Rune.grad returned"]); and at
+    a call whose program would compute on devices of several machines
+    ({!Rig.host_of}), a place onto another machine's set included, naming those
+    devices: a compiled program runs on one machine. *)
 
 (** {2:keys Keys}
 

@@ -92,19 +92,29 @@ let rec constant : type v s d. state -> (v, s, d) Nx.t -> (v, s, d) Nx.t =
       st.constants <- (match keeping () with Some m -> Taken m | None -> Plain);
       constant st x
 
+(* A compiled function's program holds its own variables and constants, so its
+   trace refuses [x], a value that [o] owns. Every operation refuses [x] too
+   where [o] has returned or is inert, or [x] has ended: the message is then
+   nx's, under the function's name. Elsewhere [o] is live and the message names
+   it: around the trace, as it mostly is, its caller can pass [x] instead. *)
+let refuse st o x =
+  match Nx.Prim.refusal ~by:st.name x with
+  | Some message -> invalid_arg message
+  | None ->
+      invalid_arg
+        (Printf.sprintf
+           "%s: the function captures a value %s traces; pass it as an argument"
+           st.name (Nx.Prim.named o))
+
 (* [x] as an equation of [i]'s reads it: [i]'s variable, a constant, or the
    variable of a capture. *)
 let operand (type v s d) st i (x : (v, s, d) Nx.t) : (v, s, d) Nx.t =
   match Nx.Prim.owner x with
   | None -> constant st x
   | Some j when j == i -> x
-  | Some _ -> (
+  | Some o -> (
       match st.kind with
-      | Jit ->
-          invalid_arg
-            (st.name
-           ^ ": the function captures a value another transformation traces; \
-              pass it as an argument")
+      | Jit -> refuse st o x
       | Body | Tape | Staged -> (
           match captured st (V x) with
           | Some n -> Nx.Prim.traced i (Nx.Prim.form x) (Var n)

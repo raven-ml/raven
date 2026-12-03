@@ -5431,6 +5431,141 @@ let test_errors () =
   named "Rune.jit" (fun f -> Rune.jit T.(tensor @-> returns tensor) f);
   named "Rune.jit'" Rune.jit'
 
+(* Values of other interpretations
+
+   A compiled function's program holds its own values and constants. A value of
+   an interpretation around the call is a capture, which the message names by
+   its owner. A value that an operation would refuse where the trace meets it
+   (one of an interpretation that has returned, of one the function applies
+   around a construct, or of an inert one) is refused in nx's words: by the
+   operation that reads it, else under the compiled function's name, where a
+   construct reads it or the function returns it. *)
+type ('v, 's, 'd) Nx.Prim.payload +=
+  | Stands_for : ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.Prim.payload
+
+(* [f w] inside an interpretation named [name] that is none of rune's, [w] a
+   value it owns that stands for [x]: an operation on [w] is the operation on
+   [x]. It answers no construct, as rune's interpretations do. *)
+let standing ~name x f =
+  let rule i ~by op =
+    let read (type v s d) (y : (v, s, d) Nx.t) : (v, s, d) Nx.t =
+      match Nx.Prim.payload i y with Some (Stands_for x) -> x | _ -> y
+    in
+    Nx.Prim.eval ~by (Nx.Prim.map read op)
+  in
+  Nx.Prim.interpret ~name Values rule (fun i ->
+      f (Nx.Prim.traced i (Nx.Prim.form x) (Stands_for x)))
+
+let owner_rows =
+  let x = v [| 1.; 2. |] in
+  let s = T.(tensor @-> returns tensor) in
+  let sum w = Rune.jit' (fun z -> Nx.add z w) x in
+  let captured ?(by = "Rune.jit'") who =
+    Printf.sprintf
+      "%s: the function captures a value %s traces; pass it as an argument" by
+      who
+  in
+  let after by who =
+    Printf.sprintf "%s: a value of %s, used after %s returned" by who who
+  in
+  (* A value of [Rune.grad'] that has returned, made inside the function. *)
+  let leaked z =
+    let cell = ref None in
+    ignore
+      (Rune.grad'
+         (fun y ->
+           cell := Some y;
+           Nx.sum y)
+         z);
+    Option.get !cell
+  in
+  let refusal = "a stand-in of Test.inert, which only Test.reader reads" in
+  let inert () =
+    let i = Nx.Prim.inert ~name:"Test.inert" refusal in
+    Nx.Prim.traced i (Nx.Prim.form x) (Stands_for x)
+  in
+  [
+    ( "Rune.grad' around the call",
+      captured "Rune.grad'",
+      fun () -> ignore (Rune.grad' (fun w -> Nx.sum (sum w)) x) );
+    ( "Rune.jvp' around the call",
+      captured "Rune.jvp'",
+      fun () -> ignore (Rune.jvp' sum x x) );
+    ( "Rune.vmap' around the call",
+      captured "Rune.vmap'",
+      fun () -> ignore (Rune.vmap' (fun w -> Nx.sum (sum w)) x) );
+    ( "Rune.scan' around the call",
+      captured "Rune.scan'",
+      fun () ->
+        ignore (Rune.scan' (fun c row -> (sum c, row)) ~init:x (Nx.stack [ x ]))
+    );
+    ( "Rune.remat around the call",
+      captured "Rune.remat",
+      fun () -> ignore (Rune.remat s sum x) );
+    ( "Rune.jit' around the call",
+      captured "Rune.jit'",
+      fun () -> ignore (Rune.jit' sum x) );
+    ( "another interpretation around the call",
+      captured "Test.around",
+      fun () -> ignore (standing ~name:"Test.around" x sum) );
+    ( "Rune.jit names itself",
+      captured ~by:"Rune.jit" "Rune.grad'",
+      fun () ->
+        ignore
+          (Rune.grad' (fun w -> Nx.sum (Rune.jit s (fun z -> Nx.add z w) x)) x)
+    );
+    ( "a capture of a construct",
+      captured "Rune.grad'",
+      fun () ->
+        ignore
+          (Rune.grad'
+             (fun w ->
+               Nx.sum
+                 (Rune.jit' (fun z -> Rune.remat s (fun a -> Nx.add a w) z) x))
+             x) );
+    ( "a capture returned",
+      captured "Rune.grad'",
+      fun () ->
+        ignore (Rune.grad' (fun w -> Nx.sum (Rune.jit' (fun _ -> w) x)) x) );
+    ( "a live interpretation the function applies, whose value the trace reads \
+       outside its extent, is named as an owner",
+      captured "Test.adapted",
+      fun () ->
+        ignore
+          (Rune.jit'
+             (fun z ->
+               standing ~name:"Test.adapted" z (fun w ->
+                   Rune.remat s (fun a -> Nx.add a w) z))
+             x) );
+    ( "an operation on a value of a transformation that has returned",
+      after "Nx.add" "Rune.grad'",
+      fun () -> ignore (Rune.jit' (fun z -> Nx.add z (leaked z)) x) );
+    ( "a construct over a value of a transformation that has returned",
+      after "Rune.jit'" "Rune.grad'",
+      fun () -> ignore (Rune.jit' (fun z -> Rune.remat s Nx.neg (leaked z)) x)
+    );
+    ( "a result of a transformation that has returned",
+      after "Rune.jit'" "Rune.grad'",
+      fun () -> ignore (Rune.jit' leaked x) );
+    ( "an operation on a value of an inert interpretation",
+      "Nx.add: " ^ refusal,
+      fun () ->
+        let w = inert () in
+        ignore (Rune.jit' (fun z -> Nx.add z w) x) );
+    ( "a construct over a value of an inert interpretation",
+      "Rune.jit': " ^ refusal,
+      fun () ->
+        let w = inert () in
+        ignore (Rune.jit' (fun _ -> Rune.remat s Nx.neg w) x) );
+    ( "a result of an inert interpretation",
+      "Rune.jit': " ^ refusal,
+      fun () ->
+        let w = inert () in
+        ignore (Rune.jit' (fun _ -> w) x) );
+  ]
+
+let test_owner (_, message, f) = raises (Invalid_argument message) f
+
 (* An exception the function raises passes through a call with the backtrace of
    its raise, whose first slot is the raise's line. *)
 let raised = ref 0
@@ -6777,6 +6912,11 @@ let () =
                test_nested;
              test "a shortcut over a capture stages" test_shortcut_captures;
              test "errors name the entry point" test_errors;
+             Windtrap.cases
+               "a value of another interpretation is refused by its owner's \
+                name, or in nx's words"
+               ~id:(fun (name, _, _) -> name)
+               owner_rows test_owner;
              test "a raise keeps its backtrace" test_backtrace;
            ];
          group "Keys"

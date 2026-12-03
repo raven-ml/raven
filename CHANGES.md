@@ -692,6 +692,9 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- `Rune.jit` names the owner of a value its function captures ("the function
+  captures a value Rune.grad traces; pass it as an argument"), and raises nx's
+  refusal for a value every operation refuses, as after `Rune.grad` returned.
 - `Rune.jit` over several devices declines a check inside `Rune.iterate`'s
   `f` or `until` as `a check in an iterate's step or stop`, since one step
   now computes both; it named the step or the stop alone.

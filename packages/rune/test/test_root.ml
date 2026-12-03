@@ -623,10 +623,11 @@ let refusal_cases =
           fun () ->
             (* The operator captures the values it is made from, which the
                linear solve's trace holds. *)
-            raises_match
-              (Exn.invalid_arg
-                 ~sub:"captures a value another transformation traces")
-              (fun () -> run (fun op b -> mapped_dense (Rune.jit' op) b)) );
+            raises
+              (Invalid_argument
+                 "Rune.jit': the function captures a value Rune.root traces; \
+                  pass it as an argument") (fun () ->
+                run (fun op b -> mapped_dense (Rune.jit' op) b)) );
       ])
     contexts
   @ [

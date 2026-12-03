@@ -65,8 +65,10 @@ type kind =
     output reads is a {e capture}. The body, staged and tape tracers bind each
     to a parameter after the function's arguments, once per value, and return
     it, so that the construct names it as an operand and its owner sees it. The
-    jit tracer raises [Invalid_argument] for one, since a compiled function must
-    receive other transformations' values as its arguments.
+    jit tracer raises [Invalid_argument] for one. Where every operation refuses
+    the value, the message is {!Nx.Prim.refusal}'s under the trace's name.
+    Elsewhere the value's owner is live and the message names it, since a
+    compiled function must receive such a value as an argument.
 
     {e Totals.} The body, jit and staged tracers thread each total that their
     extent adds to and that no collect inside the extent takes ({!Program.t}).
