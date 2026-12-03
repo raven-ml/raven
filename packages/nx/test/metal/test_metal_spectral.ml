@@ -186,11 +186,11 @@ let limited ?(sweeps = 60) ?(steps = max_int) ?(qr = 30) ?(passes = 256)
 let budgets = List.init 12 (fun i -> Plan.budget /. (3. ** float_of_int i))
 
 (* At each budget down to the first at which [r] on [x] declines, it gives the
-   bits it gives at the default. The most launches of [k], or of every kernel
-   without [k], it planned. *)
+   bits it gives at the default, the first. Those bits, and the launches of [k],
+   or of every kernel without [k], it planned at the default and the most it
+   planned at any budget. *)
 let check_splits ~msg b ?k r x =
-  let want = results b r x in
-  let most = ref 0 in
+  let want = ref [||] and first = ref 0 and most = ref 0 in
   Fun.protect
     ~finally:(fun () -> Plan.bound_budget Plan.budget)
     (fun () ->
@@ -206,17 +206,23 @@ let check_splits ~msg b ?k r x =
                   (y, List.length traced)
             in
             match got with
-            | A.Declined -> ()
+            | A.Declined when s < Plan.budget -> ()
             | A.Done ->
+                let got = Array.map bits ys in
+                if s = Plan.budget then begin
+                  want := got;
+                  first := n
+                end
+                else
+                  same_results
+                    ~msg:(Printf.sprintf "%s at a budget of %g s" msg s)
+                    !want got;
                 most := max !most n;
-                same_results
-                  ~msg:(Printf.sprintf "%s at a budget of %g s" msg s)
-                  want (Array.map bits ys);
                 go rest
             | got -> failf "%s: the call answered %a" msg pp_answer got)
       in
       go budgets);
-  !most
+  (!want, !first, !most)
 
 (* Bounds *)
 
@@ -263,7 +269,7 @@ let test_jacobi_splits dt =
           (Array.concat (List.init count (fun _ -> hermitian r dt n)))
       in
       let k = if cx then K.Sp_eigh_jacobi_c64 else K.Sp_eigh_jacobi_f32 in
-      let most = check_splits ~msg:"eigh" b ~k (Eigh true) x in
+      let _, _, most = check_splits ~msg:"eigh" b ~k (Eigh true) x in
       greater ~msg:"eigh's launches at the least budget" int ~than:1 most;
       let m = 6 and n = 4 in
       let x =
@@ -271,7 +277,7 @@ let test_jacobi_splits dt =
           (Array.init (count * m * n) (fun _ -> draw r dt))
       in
       let k = if cx then K.Sp_svd_jacobi_c64 else K.Sp_svd_jacobi_f32 in
-      let most = check_splits ~msg:"svd" b ~k (Svd (Some Reduced)) x in
+      let _, _, most = check_splits ~msg:"svd" b ~k (Svd (Some Reduced)) x in
       greater ~msg:"svd's launches at the least budget" int ~than:1 most)
 
 (* The cyclic permutation of order [n], each row i's one element at column i + 1
@@ -331,7 +337,7 @@ let test_eig_slices dt =
         [ 30; 1 ];
       greater ~msg:"matrices past the limit" int ~than:0 !failed;
       greater ~msg:"matrices that converge" int ~than:0 !converged;
-      let most =
+      let _, _, most =
         check_splits ~msg:"order 8" b ~k (Eig false)
           (of_values dt [| 8; 8 |] (dense 8))
       in
@@ -457,17 +463,16 @@ let test_eigh_splits dt =
   b.around (fun () ->
       List.iter
         (fun (rt, name) ->
-          let _, traced = Plan.traced (fun () -> call b rt x) in
+          let want, first, most = check_splits ~msg:name b rt x in
           Array.iteri
             (fun k y ->
               equal
                 ~msg:(Printf.sprintf "%s: result %d's numbers" name k)
                 int (Array.length y) (numbers y))
-            (results b rt x);
-          let most = check_splits ~msg:name b rt x in
+            want;
           greater
             ~msg:(name ^ ": launches at the least budget")
-            int ~than:(List.length traced) most)
+            int ~than:first most)
         [ (Eigh true, "eigh"); (Eigh false, "eigh's values") ])
 
 (* Bisection, each launch at most 1, 2 and 3 of its steps, gives the bits of a
@@ -1163,14 +1168,24 @@ let eig_of b x =
   | Some y -> (values y.(0), values y.(1))
   | None -> failf "eig declined"
 
-(* eig with v on [n] x [n] matrix [a], balanced: check_eig's relations and, on
-   real a, check_real's. *)
-let check_eig_on b dt ~n a =
-  let x = of_values dt [| n; n |] a in
-  let w, v = eig_of b x in
+(* eig's [w] and [v] of the [n] x [n] matrix [x], balanced: check_eig's
+   relations and, on real x, check_real's. *)
+let check_eig_of (b : Support.backend) dt ~n x w v =
   check_eig ~underflow:b.underflow ~positive:true dt ~e:0 ~count:1 ~n (values x)
     w v;
   if not (is_complex dt) then check_real ~msg:"with vectors" ~count:1 ~n w v
+
+(* eig with v on [n] x [n] matrix [a], balanced, as check_eig_of checks it. *)
+let check_eig_on b dt ~n a =
+  let x = of_values dt [| n; n |] a in
+  let w, v = eig_of b x in
+  check_eig_of b dt ~n x w v
+
+(* The complex numbers of parts as bits gives them. *)
+let of_bits p =
+  Array.init
+    (Array.length p / 2)
+    (fun i -> { Complex.re = p.(2 * i); im = p.((2 * i) + 1) })
 
 (* A matrix: its dtype, class, order and seed. *)
 let pp_drawn ppf (~dt, ~cls, ~n, ~seed) =
@@ -1430,16 +1445,12 @@ let test_eig_cuts dt =
                   | Some e -> string_of_int e
                   | None -> "the library's")
               in
-              let most =
+              let _, first, most =
                 schur ?epoch (fun () -> check_splits ~msg b (Eig true) x)
-              in
-              let _, base =
-                schur ?epoch (fun () ->
-                    Plan.traced (fun () -> results b (Eig true) x))
               in
               greater
                 ~msg:(msg ^ ": launches at the least budget")
-                int ~than:(List.length base) most)
+                int ~than:first most)
             [ Some 1; Some 2; None ])
         (List.filter (fun (n, _) -> n <= 130) (schur_inputs r dt)))
 
@@ -1497,7 +1508,10 @@ let mixed_case =
 
 (* Each matrix of a batch whose QRs stop at different units, at different
    launches, gives the bits it gives alone. The named examples take batches of 2
-   and 8 at each dtype and of 33 at float32. *)
+   and 8 at each dtype and of 33 at float32, whose places share their first
+   matrices; each matrix's bits alone are computed once. *)
+let alone_bits = Hashtbl.create 64
+
 let law_eig_mixed ((~dt, ~n, ~places) as c) =
   let nb = Array.length places in
   cover "a batch of 2" (nb = 2);
@@ -1519,7 +1533,15 @@ let law_eig_mixed ((~dt, ~n, ~places) as c) =
       let y = results b (Eig true) (of_values dt [| nb; n; n |] all) in
       Array.iteri
         (fun at a ->
-          let alone = results b (Eig true) (of_values dt [| n; n |] a) in
+          let key = (dt, n, places.(at)) in
+          let alone =
+            match Hashtbl.find_opt alone_bits key with
+            | Some w -> w
+            | None ->
+                let w = results b (Eig true) (of_values dt [| n; n |] a) in
+                Hashtbl.replace alone_bits key w;
+                w
+          in
           Array.iteri
             (fun k want ->
               let per = Array.length want in
@@ -1962,10 +1984,8 @@ let test_tall_splits dt =
       same_results ~msg:"position 0" alone [| at 0 |];
       same_results ~msg:"position 1" other [| at 1 |];
       same_results ~msg:"position 2" alone [| at 2 |];
-      let most = check_splits ~msg:"the batch" b (Svd None) batch in
-      let _, traced = Plan.traced (fun () -> call b (Svd None) batch) in
-      greater ~msg:"launches at the least budget" int ~than:(List.length traced)
-        most)
+      let _, first, most = check_splits ~msg:"the batch" b (Svd None) batch in
+      greater ~msg:"launches at the least budget" int ~than:first most)
 
 (* svd's values plan, with no buffer, for tall float32 and complex64 matrices of
    2^33 bytes, of 1, 4, 32 and 256 columns, whose workspace fills a 32 GiB
@@ -2422,7 +2442,7 @@ let law_eig_slices ((~dt, ~n, ~pairs, ~steps) as c) =
         | Some w -> w
         | None ->
             let w, _ = eig_ends b x in
-            check_eig_on b dt ~n a;
+            check_eig_of b dt ~n x (of_bits w.(0)) (of_bits w.(1));
             Hashtbl.replace slices_bits (dt, n, pairs) w;
             w
       in
