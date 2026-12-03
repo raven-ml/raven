@@ -1224,12 +1224,15 @@ let pair_forms = typed pairs forms
 
 (* [Batch.law] of two calls of a case, each call's examples in programs of their
    own: the two may share intermediates, which one program would compute once. A
-   case not of [examples] compiles each call alone. *)
+   case not of [examples] compiles each call alone. Where the host compiles
+   nothing, a case skips before the examples' programs are traced and lowered,
+   which costs most of a compile. *)
 let apart ~per call call' examples check =
   let t = Batch.table ~per call examples in
   let t' = Batch.table ~per call' examples in
   let alone call c () = List.hd (Batch.run [ call c ]) in
   fun c ->
+    Rune_support.Compiled.here ();
     let r = Option.value (List.assq_opt c t) ~default:(alone call c) in
     let r' = Option.value (List.assq_opt c t') ~default:(alone call' c) in
     check c (fun () -> (r (), r' ()))
