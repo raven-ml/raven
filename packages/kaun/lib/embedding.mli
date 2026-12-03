@@ -51,7 +51,14 @@ val apply :
     each row's cotangent as many times as its id occurs.
 
     An id outside \[[0], [vocab]), negative included, yields a row of zeros,
-    eagerly and under [Rune.jit] alike, and passes no gradient to the table. *)
+    eagerly and under [Rune.jit] alike, and passes no gradient to the table.
+
+    Where [p.table] is an adapted matrix ({!Lora.adapted}), [apply p ids] is
+    [apply] of the table it keeps, plus its adapter's rows at [ids]
+    ({!Lora.section-reads}).
+
+    Raises [Invalid_argument] if [p.table] is an adapted matrix that was
+    donated. *)
 
 (** {1:structure Structure} *)
 

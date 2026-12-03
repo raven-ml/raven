@@ -8,6 +8,7 @@ module Fn = Fn
 module Loss = Loss
 module Linear = Linear
 module Embedding = Embedding
+module Lora = Lora
 module Layer_norm = Layer_norm
 module Rms_norm = Rms_norm
 module Rope = Rope

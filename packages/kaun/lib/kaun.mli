@@ -68,6 +68,14 @@ module Rms_norm = Rms_norm
 module Batch_norm = Batch_norm
 (** Batch normalization, with running statistics as explicit state. *)
 
+(** {1:adapters Adapters}
+
+    Small trained updates of a model whose own parameters stay as they are. *)
+
+module Lora = Lora
+(** Low-rank adapters of matrices, and models that read a matrix with its
+    adapter. *)
+
 (** {1:functions Stateless functions}
 
     Pure operations with no parameters: activations, pooling, dropout. *)

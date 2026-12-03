@@ -105,8 +105,12 @@ val apply :
     lies. Where no device cuts that axis, the result is the same either
     way.
 
-    Raises [Invalid_argument] if [x] is 0-d or its last axis does not have
-    size [inputs]. *)
+    Where [p.w] is an adapted matrix ({!Lora.adapted}), [apply p x] is [apply]
+    of [p] with the matrix it keeps, plus its adapter's term at [x]
+    ({!Lora.section-reads}).
+
+    Raises [Invalid_argument] if [x] is 0-d, if its last axis does not have size
+    [inputs], or if [p.w] is an adapted matrix that was donated. *)
 
 (** {1:structure Structure} *)
 

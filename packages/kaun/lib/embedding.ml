@@ -18,4 +18,11 @@ let make ?init ~key ~vocab ~dim dtype =
   { table = init key ~fan_in:dim ~fan_out:dim dtype [| vocab; dim |] }
 
 let init ~key ~vocab ~dim = make ~key ~vocab ~dim Nx.float32
-let apply p indices = Nx.take ~axis:0 indices p.table
+
+let rec apply p indices =
+  match Adapted.find ~by:"Embedding.apply" p.table with
+  | None -> Nx.take ~axis:0 indices p.table
+  | Some h ->
+      let indices = Adapted.input ~by:"Embedding.apply" indices in
+      let rows = apply { table = Adapted.matrix h } indices in
+      Nx.add rows (Adapted.rows h indices)

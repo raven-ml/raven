@@ -5303,6 +5303,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- Add `Kaun.Lora`, low-rank adapters of a model's matrices. `Lora.make` makes
+  them, `Lora.adapted` gives the model whose `Linear.apply` and
+  `Embedding.apply` add each adapter's part, and `Lora.merged` merges them.
 - The Llama example exports `Llama.block`, the function `Llama.cached` folds
   over the blocks, so a training step can write the fold itself and stage each
   block, as under `Rune.remat`.

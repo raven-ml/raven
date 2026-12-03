@@ -43,7 +43,15 @@ let product_of lead =
 let products = Array.init 4 product_of
 let product lead = if lead < 4 then products.(lead) else product_of lead
 
-let apply ?sum p x =
+let rec apply ?sum p x =
   if Nx.ndim x = 0 then
     invalid_arg "Linear.apply: x is 0-d, without an axis of inputs";
-  Nx.contract (Nx.dtype p.w) ?sum ?init:p.b (product (Nx.ndim x - 1)) x p.w
+  match Adapted.find ~by:"Linear.apply" p.w with
+  | None ->
+      Nx.contract (Nx.dtype p.w) ?sum ?init:p.b (product (Nx.ndim x - 1)) x p.w
+  | Some h ->
+      (* The matrix's read comes first, so that an [x] it refuses raises as it
+         does without an adapter. *)
+      let x = Adapted.input ~by:"Linear.apply" x in
+      let y = apply ?sum { p with w = Adapted.matrix h } x in
+      Nx.add y (Adapted.term h x)

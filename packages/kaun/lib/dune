@@ -1,4 +1,5 @@
 (library
  (name kaun)
  (public_name kaun)
+ (private_modules adapted)
  (libraries nx nx.array))

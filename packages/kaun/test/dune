@@ -3,6 +3,7 @@
   test_kaun
   test_linear
   test_embedding
+  test_lora
   test_conv
   test_conv_transpose
   test_attention
