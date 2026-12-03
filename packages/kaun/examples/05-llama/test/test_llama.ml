@@ -434,11 +434,57 @@ let test_unknown_format () =
              entry"))
         (fun () -> Llama.of_gguf ~placement:host cfg Nx.float32 g))
 
+(* Forward passes *)
+
+let dtypes = Llama.[ Dtype Nx.float32; Dtype Nx.float16; Dtype Nx.bfloat16 ]
+let dtype_name (Llama.Dtype dt) = Nx.Dtype.name dt
+let of_floats dt shape xs = Nx.cast dt (Nx.create Nx.float64 shape xs)
+
+(* A tensor as its shape and its elements' bits. *)
+let value = pair (array int) (array float_exact)
+let value_of t = (Nx.shape t, Nx.to_array (Nx.cast Nx.float64 t))
+
+(* A model at [dt] of parameters in [-1, 1), drawn from [st]. *)
+let model st dt cfg =
+  let params = Nx.Ptree.instantiate (module Llama.Params) in
+  let draw _ x =
+    let shape = Nx.shape x in
+    let n = Array.fold_left ( * ) 1 shape in
+    of_floats (Nx.dtype x) shape
+      (Array.init n (fun _ -> Random.State.float st 2. -. 1.))
+  in
+  Nx.Ptree.cast
+    (module Llama.Params)
+    dt
+    (Nx.Ptree.map params draw (Llama.make ~key:(Nx.Rng.key 0) cfg))
+
+(* A tied model's head is its final norm, then the linear layer whose weight is
+   the model's token table. *)
+let test_tied_head =
+  cases ~id:dtype_name
+    "a tied model's logits are the normed stream times the token table's \
+     transpose"
+    dtypes (fun (Llama.Dtype dt) ->
+      let st = Random.State.make [| 5 |] in
+      let cfg = cfg ~tied:true in
+      let p = model st dt cfg in
+      let h =
+        of_floats dt [| 2; 3; cfg.dim |]
+          (Array.init
+             (2 * 3 * cfg.dim)
+             (fun _ -> Random.State.float st 2. -. 1.))
+      in
+      let normed = Kaun.Rms_norm.apply ~eps:cfg.norm_eps p.norm h in
+      equal value
+        (value_of (Nx.matmul normed (Nx.transpose p.tok.table)))
+        (value_of (Llama.logits cfg p h)))
+
 let () =
   exit
     (run "llama"
        [
          group "structures" [ test "the parameters' walk" test_params ];
+         group "forward" [ test_tied_head ];
          group "gguf"
            [
              test_import;

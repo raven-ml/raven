@@ -7,8 +7,9 @@
    query, key and value entries join into one projection grouped by key-value
    head, unpacked and Q8_0, and a tensor-parallel placement over two software
    devices, which cuts that projection between key-value heads, gives one
-   device's logits. Each claim holds at one and at two key-value heads a
-   device, and at one query head a key-value head. *)
+   device's logits. Each claim holds at one and at two key-value heads a device,
+   and at one query head a key-value head. A tied model's head is the linear
+   layer whose weight is its token table. *)
 
 open Windtrap
 open Kaun
@@ -197,6 +198,26 @@ let test_tensor_parallel ~rows pack () =
     (logits ~on:Nx.Host.on cfg one)
     (logits ~on:S.on cfg split)
 
+(* A tied model has no head of its own: its logits are its final norm of the
+   stream, then the linear layer whose weight is its token table. *)
+let test_tied_head =
+  cases
+    ~id:(fun (Gpt_oss.Dtype dt) -> Nx.Dtype.name dt)
+    "a tied model's logits are the normed stream times the token table's \
+     transpose"
+    Gpt_oss.[ Dtype Nx.float32; Dtype Nx.bfloat16 ]
+    (fun (Gpt_oss.Dtype dt) ->
+      let cfg = { (config (4, 2)) with tied = true } in
+      let p = Gpt_oss.of_hf ~placement:host cfg dt (archive cfg) in
+      let h = Nx.cast dt (floats 99 [| 2; 3; cfg.dim |]) in
+      let normed = Rms_norm.apply ~eps:cfg.norm_eps p.norm h in
+      let value x = (Nx.shape x, Nx.to_array (Nx.cast Nx.float64 x)) in
+      is_none ~msg:"a head of its own" p.head;
+      equal
+        (pair (array int) (array float_exact))
+        (value (Nx.matmul normed (Nx.transpose p.tok.table)))
+        (value (Gpt_oss.logits cfg p h)))
+
 let () =
   exit
     (run "gpt-oss loading"
@@ -213,4 +234,5 @@ let () =
              test "Q8_0, rows whole, gives one device's logits"
                (test_tensor_parallel ~rows:false Q8_0);
            ];
+         group "tied head" [ test_tied_head ];
        ])

@@ -158,7 +158,7 @@ let logits cfg p h =
   let h = Rms_norm.apply ~eps:cfg.norm_eps p.norm h in
   match p.head with
   | Some l -> Linear.apply l h
-  | None -> Nx.matmul h (Nx.transpose p.tok.Embedding.table)
+  | None -> Linear.apply { Linear.w = p.tok.Embedding.table; b = None } h
 
 (* Importing HuggingFace weights.
 

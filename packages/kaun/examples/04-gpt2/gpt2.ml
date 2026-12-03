@@ -169,10 +169,10 @@ let hidden cfg ?dropout p ids =
   fst (cached cfg ?dropout p nothing index ids)
 
 let logits cfg p h =
-  (* Tied LM head: logits = h @ wteᵀ. *)
-  Nx.matmul
+  (* Tied LM head: the linear layer whose weight is wte. *)
+  Linear.apply
+    { Linear.w = p.wte.table; b = None }
     (Layer_norm.apply ~eps:cfg.layer_norm_eps p.ln_f h)
-    (Nx.transpose p.wte.table)
 
 (* Importing HuggingFace weights.
 

@@ -136,7 +136,9 @@ let cached ~rope m caches index ids =
   (x, List.rev rev)
 
 let logits m h =
-  Nx.matmul (Rms_norm.apply m.norm h) (Nx.transpose m.tok.Embedding.table)
+  Linear.apply
+    { Linear.w = m.tok.Embedding.table; b = None }
+    (Rms_norm.apply m.norm h)
 
 let int64s at shape a =
   Nx.place at (Nx.create Nx.int64 shape (Array.map Int64.of_int a))

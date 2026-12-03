@@ -282,7 +282,9 @@ let logits m h =
     invalid_argf "Whisper.Model.logits: stream of shape %s, not [...; %d]"
       (shape_string shape) d.n_text_state;
   Nx.cast Nx.float32
-    (Nx.matmul (Layer_norm.apply p.ln h) (Nx.transpose p.tokens.table))
+    (Linear.apply
+       { Linear.w = p.tokens.table; b = None }
+       (Layer_norm.apply p.ln h))
 
 (* Checkpoints
 

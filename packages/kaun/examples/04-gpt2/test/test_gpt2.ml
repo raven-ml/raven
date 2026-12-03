@@ -89,6 +89,33 @@ let test_cache () =
           ~placement:(fun _ ~axis:_ -> Nx.Host.on)
           cfg ~slots:3 Nx.float32))
 
+(* The head is the final layer norm, then the linear layer whose weight is the
+   model's token table, on parameters drawn at random. *)
+let test_head =
+  cases
+    ~id:(fun (Gpt2.Dtype dt) -> Nx.Dtype.name dt)
+    "the logits are the normed stream times the token table's transpose"
+    Gpt2.[ Dtype Nx.float32; Dtype Nx.float16; Dtype Nx.bfloat16 ]
+    (fun (Gpt2.Dtype dt) ->
+      Nx.Rng.with_key (Nx.Rng.key 5) @@ fun () ->
+      let draw shape = Nx.Rng.normal Nx.float32 shape in
+      let p =
+        Nx.Ptree.cast
+          (module Gpt2.Params)
+          dt
+          (Nx.Ptree.map
+             (Nx.Ptree.instantiate (module Gpt2.Params))
+             (fun _ x -> Nx.cast (Nx.dtype x) (draw (Nx.shape x)))
+             (Gpt2.make ~key:(Nx.Rng.key 0) cfg))
+      in
+      let h = Nx.cast dt (draw [| 2; 3; cfg.n_embd |]) in
+      let normed = Kaun.Layer_norm.apply ~eps:cfg.layer_norm_eps p.ln_f h in
+      let value x = (Nx.shape x, Nx.to_array (Nx.cast Nx.float64 x)) in
+      equal
+        (pair (array int) (array float_exact))
+        (value (Nx.matmul normed (Nx.transpose p.wte.table)))
+        (value (Gpt2.logits cfg p h)))
+
 let () =
   exit
     (run "gpt2"
@@ -98,4 +125,5 @@ let () =
              test "the parameters' walk" test_params;
              test "the decoding state's structure" test_cache;
            ];
+         group "forward" [ test_head ];
        ])

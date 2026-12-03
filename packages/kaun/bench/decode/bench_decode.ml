@@ -110,9 +110,9 @@ let cached m caches index ids =
   (x, List.rev rev)
 
 let logits m h =
-  Nx.matmul
+  Linear.apply
+    { Linear.w = m.wte.Embedding.table; b = None }
     (Layer_norm.apply ~eps m.ln_f h)
-    (Nx.transpose m.wte.Embedding.table)
 
 let cache ~slots =
   List.init layers (fun _ ->

@@ -212,7 +212,7 @@ let logits cfg p h =
   let h = Rms_norm.apply ~eps:cfg.norm_eps p.norm h in
   match p.head with
   | Some p -> project p h
-  | None -> Nx.matmul h (Nx.transpose p.tok.Embedding.table)
+  | None -> Linear.apply { Linear.w = p.tok.Embedding.table; b = None } h
 
 (* Configuration from HuggingFace's config.json *)
 

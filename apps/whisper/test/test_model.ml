@@ -353,6 +353,32 @@ let logits_refuses =
       raises_match Exn.invalid_arg (fun () ->
           M.logits model (Nx.zeros Nx.float32 [||])))
 
+(* A float dtype the checkpoint loads at. *)
+type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
+
+(* The head is the last layer norm, then the linear layer whose weight is the
+   model's token table, computed at the model's dtype and converted. *)
+let head =
+  cases
+    ~id:(fun (Dtype dt) -> Nx.Dtype.name dt)
+    "logits are the normed stream times the token table's transpose, at float32"
+    [ Dtype Nx.float16; Dtype Nx.float32; Dtype Nx.float64 ]
+    (fun (Dtype dt) ->
+      let m = M.of_checkpoint dt checkpoint in
+      let p = m.decoder in
+      let h =
+        Nx.cast dt
+          (Nx.Rng.normal ~key:(Nx.Rng.key 11) Nx.float32
+             [| 2; 3; m.dims.n_text_state |])
+      in
+      let normed = Kaun.Layer_norm.apply p.ln h in
+      let value x = (Nx.shape x, Nx.to_array x) in
+      equal
+        (pair (array int) (array float_exact))
+        (value
+           (Nx.cast Nx.float32 (Nx.matmul normed (Nx.transpose p.tokens.table))))
+        (value (M.logits m h)))
+
 let decoder_refuses =
   test "decode refuses a context past n_text_ctx" (fun () ->
       let features = M.encode model mel in
@@ -379,6 +405,7 @@ let () =
              decoder_refuses;
              shared;
              shared_refuses;
+             head;
              logits_refuses;
            ];
        ])

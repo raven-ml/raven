@@ -406,6 +406,226 @@ let test_float32_bits =
         (value_of (Nx.add (Nx.matmul x (Nx.matrix_transpose w)) b))
         (value_of (Linear.apply { Linear.w; b = Some b } x)))
 
+(* Where [w] lies: on the host, or on the two devices, whole on each or cut
+   between them along its outputs or its inputs. [x] is whole where [w] is. *)
+type lies = Host | Whole | Outputs | Inputs
+
+let lies_name = function
+  | Host -> "on the host"
+  | Whole -> "whole on two devices"
+  | Outputs -> "cut along its outputs"
+  | Inputs -> "cut along its inputs"
+
+(* A layer without a bias and an input, of values drawn from [seed]: [x] of
+   [lead] positions of [inputs] features. With [special], [x] holds a NaN and
+   [w] an infinity of each sign, each at its own element, of the values the
+   dtype has: float8_e4m3fn has no infinity and float4_e2m1fn neither infinity
+   nor NaN. A [-0.] would test nothing, since the sums start from [+0]. *)
+type product = {
+  dtype : dtype;
+  lies : lies;
+  lead : int array;
+  inputs : int;
+  outputs : int;
+  seed : int;
+  special : bool;
+}
+
+let pp_product ppf c =
+  Format.fprintf ppf "%s, w %s, lead [%a], inputs %d, outputs %d, seed %d%s"
+    (dtype_name c.dtype) (lies_name c.lies) pp_ints c.lead c.inputs c.outputs
+    c.seed
+    (if c.special then ", special values" else "")
+
+(* The extents one kernel contracts. *)
+type kernel = { rows : int; cols : int; depth : int }
+
+(* nx.cpu sums a kernel's products in chain order, in blocks of 256, where its
+   rows and its columns are both above 4 and multiply to at least 64, while its
+   depth is below 128 times that product; in lane order otherwise, in 16 lanes
+   and blocks of 1024. *)
+let chain k =
+  k.rows > 4 && k.cols > 4
+  && k.rows * k.cols >= 64
+  && k.depth < 128 * k.rows * k.cols
+
+let positions c = Array.fold_left ( * ) 1 c.lead
+
+(* The kernels a case runs. On the host and whole on two devices, one of the
+   drawn extents. Cut, one per device, of its window of the cut axis, which of
+   [n] elements holds [n - n / 2] on the first device and [n / 2] on the second.
+   A kernel of no outputs or no products runs nothing. *)
+let kernels c =
+  let rows = positions c in
+  let halves n = [ n - (n / 2); n / 2 ] in
+  let ks =
+    match c.lies with
+    | Host | Whole -> [ { rows; cols = c.outputs; depth = c.inputs } ]
+    | Outputs ->
+        List.map
+          (fun cols -> { rows; cols; depth = c.inputs })
+          (halves c.outputs)
+    | Inputs ->
+        List.map
+          (fun depth -> { rows; cols = c.outputs; depth })
+          (halves c.inputs)
+  in
+  List.filter (fun k -> k.rows > 0 && k.cols > 0 && k.depth > 0) ks
+
+(* A kernel's depths: one product, and each side of the bounds of the order it
+   sums in. *)
+let chain_depths = [ 1; 255; 256; 257; 1023; 1024; 1025 ]
+let lane_depths = [ 15; 16; 17; 1023; 1024; 1025 ]
+
+(* A kernel's rows by columns, with the depths drawn with them and a weight:
+   where chain order holds, each side of its bounds where lane order does, and
+   no position. *)
+let shapes =
+  let chained e = (2, (e, chain_depths)) and lane w e = (w, (e, lane_depths)) in
+  [
+    chained ([| 8 |], 8);
+    chained ([| 3; 3 |], 8);
+    chained ([| 5 |], 13);
+    lane 1 ([||], 1);
+    lane 1 ([||], 11);
+    lane 1 ([| 1 |], 5);
+    lane 2 ([| 4 |], 16);
+    lane 2 ([| 16 |], 4);
+    lane 1 ([| 5 |], 12);
+    lane 1 ([| 9 |], 7);
+    lane 1 ([| 0 |], 7);
+    lane 1 ([| 3; 0 |], 4);
+  ]
+
+(* [n] is [o] past a multiple of [block], [o] in [-1; 1]. *)
+let past ~block o n = n >= block + o && (n - o) mod block = 0
+
+(* A kernel's extents are drawn, so that each bound holds in a share of the
+   cases: each of chain order's three depths about 1/10, each of lane order's
+   six about 1/11, and 4 rows, 4 columns, a product below 64, one position and
+   no position 2/17 each. A cut axis is drawn twice its first window, or one
+   less. *)
+let product =
+  let open Gen in
+  with_pp pp_product
+  @@ let* (lead, cols), depths =
+       frequency (List.map (fun (w, s) -> (w, constant s)) shapes)
+     in
+     let+ dtype = of_list dtypes
+     and+ lies = of_list [ Host; Whole; Outputs; Inputs ]
+     and+ depth = of_list depths
+     and+ odd = bool
+     and+ seed = nat
+     and+ special = bool in
+     let cut n = (2 * n) - Bool.to_int odd in
+     let outputs = if lies = Outputs then cut cols else cols in
+     let inputs = if lies = Inputs then cut depth else depth in
+     { dtype; lies; lead; inputs; outputs; seed; special }
+
+(* Chain order's last depth and the first past it, 128 times 8 positions by 8
+   outputs. *)
+let product_examples =
+  List.map
+    (fun inputs ->
+      {
+        dtype = Dtype Nx.float32;
+        lies = Host;
+        lead = [| 8 |];
+        inputs;
+        outputs = 8;
+        seed = 0;
+        special = false;
+      })
+    [ 8191; 8192 ]
+
+(* Puts each of [vs] at its own element of [a], while one is left. *)
+let plant st a vs =
+  let n = Array.length a in
+  let free = Array.init n Fun.id in
+  List.iteri
+    (fun k v ->
+      if k < n then begin
+        let j = k + Random.State.int st (n - k) in
+        a.(free.(j)) <- v;
+        free.(j) <- free.(k)
+      end)
+    vs
+
+(* A depth's offsets from a bound, as the covers name them. *)
+let bounds =
+  [
+    (-1, "one short of a block of");
+    (0, "a block of");
+    (1, "one past a block of");
+  ]
+
+(* Without a bias the layer is the product of [x] by [w]'s transpose: the same
+   bits at every dtype, wherever [w] lies, in each order nx.cpu sums in. A
+   model's head tied to its token table is this layer over the table. *)
+let law_transpose_product c =
+  let (Dtype dt) = c.dtype in
+  let rows = positions c in
+  let ks = kernels c in
+  let some p = List.exists p ks in
+  let lane p = some (fun k -> (not (chain k)) && p k) in
+  List.iter (fun d -> cover ("at " ^ dtype_name d) (d == c.dtype)) dtypes;
+  List.iter
+    (fun l -> cover ("w " ^ lies_name l) (l = c.lies))
+    [ Host; Whole; Outputs; Inputs ];
+  cover "one position" (c.lead = [||]);
+  cover "no position" (rows = 0);
+  cover "a kernel in chain order" (some chain);
+  cover "a kernel of 4 rows, lane order"
+    (lane (fun k -> k.rows = 4 && k.cols > 4));
+  cover "a kernel of 4 columns, lane order"
+    (lane (fun k -> k.cols = 4 && k.rows > 4));
+  cover "a kernel of rows and columns above 4 that multiply to less than 64"
+    (lane (fun k -> k.rows > 4 && k.cols > 4 && k.rows * k.cols < 64));
+  List.iter
+    (fun (o, name) ->
+      cover
+        (Printf.sprintf "chain order, a depth %s 256" name)
+        (some (fun k -> chain k && past ~block:256 o k.depth));
+      cover
+        (Printf.sprintf "lane order, a depth of %d" (16 + o))
+        (lane (fun k -> k.depth = 16 + o));
+      cover
+        (Printf.sprintf "lane order, a depth %s 1024" name)
+        (lane (fun k -> past ~block:1024 o k.depth)))
+    bounds;
+  let st = Random.State.make [| c.seed |] in
+  let draw n = Array.init n (fun _ -> Random.State.float st 2. -. 1.) in
+  let x = draw (rows * c.inputs) and w = draw (c.outputs * c.inputs) in
+  let format = Nx.Dtype.float_format dt in
+  if c.special && format.nans then plant st x [ nan ];
+  if c.special && format.infinities then plant st w [ infinity; neg_infinity ];
+  let x = of_floats dt (Array.append c.lead [| c.inputs |]) x
+  and w = of_floats dt [| c.outputs; c.inputs |] w in
+  let holds p t = Array.exists p (floats t) in
+  cover "x holds a NaN" (holds Float.is_nan x);
+  cover "w holds an infinity of each sign, and x a position"
+    (rows > 0
+    && holds (Float.equal infinity) w
+    && holds (Float.equal neg_infinity) w);
+  let check (type d) ~(on : d Nx.Placement.t) ~(w_at : d Nx.Placement.t) =
+    let x = Nx.place on x and w = Nx.place w_at w in
+    let host y = value_of (Nx.place Nx.Host.on y) in
+    equal value
+      (host (Nx.matmul x (Nx.transpose w)))
+      (host (Linear.apply { Linear.w; b = None } x))
+  in
+  match c.lies with
+  | Host -> check ~on:Nx.Host.on ~w_at:Nx.Host.on
+  | Whole | Outputs | Inputs ->
+      let (module Two) = Lazy.force two in
+      let w_at =
+        match c.lies with
+        | Outputs -> Two.split ~axis:0
+        | Inputs -> Two.split ~axis:1
+        | Host | Whole -> Two.on
+      in
+      check ~on:Two.on ~w_at
+
 let test_gradients () =
   Nx.Rng.with_key (Nx.Rng.key 5) @@ fun () ->
   let x = Nx.Rng.normal Nx.float64 [| 4; 3 |] in
@@ -508,6 +728,10 @@ let () =
                "each output is b + Σ x w rounded once into the dtype" case
                law_rounded_once;
              test_float32_bits;
+             prop ~count:200 ~examples:product_examples
+               "without a bias, the result has the bits of x times w's \
+                transpose, wherever w lies"
+               product law_transpose_product;
              prop
                "with ~sum:true, where devices cut the summed axis, the closed \
                 result is b + Σ x w, the shift added once"
