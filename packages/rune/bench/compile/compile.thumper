@@ -4,6 +4,7 @@
 # machine: 83e4f30ba5340e6b
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# pending: wall_time of attention/prefill-4x6-keys, to record on a quiet machine
 
 cuda/binomial-f32	wall_time	batch=1	n=3	3.713e+00	3.701e+00 3.713e+00 3.713e+00
 devices/dp-step-16	wall_time	batch=1	n=3	1.774e+00	1.762e+00 1.774e+00 1.821e+00

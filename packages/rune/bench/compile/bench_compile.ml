@@ -538,6 +538,30 @@ let segments_grad () =
     (Rune.grad' (fun w -> Nx.sum (Nx.mul (Nx.matmul_segments ids x w) y)))
     w
 
+(* Attention early in a sequence: a prefill of 4 rows of 8 query heads over 2
+   key heads of 6 keys of 64 float32 dimensions, under ALiBi slopes and
+   lengths. Its kernel unrolls a tile of keys, so a tile past the call's keys
+   would set its code, and Clang's work, by keys it does not have. *)
+let few_keys () =
+  let draw s = Nx.place Nx.Host.on (Nx.Rng.uniform Nx.float32 s) in
+  let q = draw [| 1; 8; 4; 64 |] in
+  let k = draw [| 1; 2; 6; 64 |] and v = draw [| 1; 2; 6; 64 |] in
+  let slopes = draw [| 8; 1; 1 |] in
+  let lengths = Nx.place Nx.Host.on (Nx.create Nx.int64 [| 1 |] [| 5L |]) in
+  let score (p : _ Nx.pair) s =
+    Nx.sub s (Nx.mul (Nx.cast Nx.float32 (Nx.sub p.q p.k)) slopes)
+  in
+  let step q k v =
+    fst
+      (Nx.attention ~lengths ~score ~acc:Nx.float32
+         ~kv:(Nx.Dense { k; v }) q)
+  in
+  ignore
+    (Sys.opaque_identity
+       (Rune.jit
+          Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns tensor)
+          step q k v))
+
 (* Eight nested float64 sines of 1024 values on CUDA's first GPU: one kernel of
    some thousand lines, whose binary the GPU's driver loads. *)
 let cuda_sines () =
@@ -721,6 +745,7 @@ let cases =
     ("capture/grad-16-layers", captured_layers);
     ("products/vecmat-bf16", vecmat_bf16);
     ("products/segments-grad", segments_grad);
+    ("attention/prefill-4x6-keys", few_keys);
     ("devices/dp-step-16", data_parallel);
     ("devices/partials-16", partials);
     ("cuda/sin-nested-8", cuda_sines);
