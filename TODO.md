@@ -22,6 +22,3 @@
   finalizer, with every domain waiting, when a device is lost mid-call; have
   the door answer a loss as a code so each caller frees them first (changes
   `nx_read` and `nx_read_each` for every kernel).
-- dune: report that `-p` keeps a masked directory's `dynamic_include` while
-  dropping the rules that write it (draft in
-  `_plans/beta1-release/dune-dynamic-include-mask.md`).
