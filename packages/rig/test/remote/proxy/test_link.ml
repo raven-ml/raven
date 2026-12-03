@@ -1279,11 +1279,13 @@ let bytes_in_place () =
   equal ~msg:"returned while its peer read nothing" bool false early;
   equal (option frame_w) (Some (k_bytes, u64 3 ^ u64 7 ^ of_area a)) f
 
-(* A hand-over's areas hold its bytes until the next call of next: from then on,
-   a later hand-over whose bytes fit lands in their memory. *)
+(* A hand-over's areas hold its bytes until the next call of next, while later
+   hand-overs land. Each outgrows the sockets' buffers, so the write of the
+   second and third returns only once the link has read the second whole. What
+   the link does with the areas' memory after that call, link.mli leaves open. *)
 let areas_until_next () =
   with_raw ~peer:Wire.Controller @@ fun j l p ->
-  let n = 4096 in
+  let n = 1 lsl 24 in
   let handover v c =
     frame k_handover
       (encode_handover
@@ -1298,17 +1300,14 @@ let areas_until_next () =
     | Ok (Wire.Handover (_, [| a |])) -> a
     | _ -> fail "next gave no hand-over of one area"
   in
-  write p (handover 1 'a' ^ handover 2 'b');
+  let holds msg c a = equal ~msg string (String.make n c) (of_area a) in
+  write p (handover 1 'a');
   let first = area () in
-  equal ~msg:"the first hand-over's bytes" string (String.make n 'a')
-    (of_area first);
-  ignore (area ());
-  write p (handover 3 'c');
-  let third = area () in
-  equal ~msg:"the third hand-over's bytes" string (String.make n 'c')
-    (of_area third);
-  equal ~msg:"the first area, two calls later" string (String.make n 'c')
-    (of_area first)
+  holds "the first hand-over's area" 'a' first;
+  write p (handover 2 'b' ^ handover 3 'c');
+  holds "the first area, once two more hand-overs landed" 'a' first;
+  holds "the second hand-over's area" 'b' (area ());
+  holds "the third hand-over's area" 'c' (area ())
 
 (* A job whose controller sends [handover], a hand-over's frame, then its close;
    [next] gives both and the job closes. *)
