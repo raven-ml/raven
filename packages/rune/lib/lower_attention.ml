@@ -606,12 +606,17 @@ let simt_width (r : Renderer.t) a =
    and a column at a time; otherwise, as a decode step's few rows, one row a
    thread, tiles of [simt_keys] and [simt_width] columns: in lanes most
    lanes would hold no row, and a step of 12 heads of one query row and
-   1000 keys of 64 dimensions took 3.1 times as long on fudge. *)
+   1000 keys of 64 dimensions took 3.1 times as long on fudge. A tile holds
+   no more keys than the call has: its keys are unrolled, so each key past
+   them would cost the kernel its code and, as a hidden pair, its work. *)
 let simt_shape ~local (r : Renderer.t) a =
   let w = simt_width r a in
-  if local then (rows_of r a, simt_keys, w)
-  else if w > 1 && grouped a >= w then (w, host_keys, 1)
-  else (1, simt_keys, w)
+  let bq, bk, width =
+    if local then (rows_of r a, simt_keys, w)
+    else if w > 1 && grouped a >= w then (w, host_keys, 1)
+    else (1, simt_keys, w)
+  in
+  (bq, min bk a.tk, width)
 
 let simt ~local ~bq ~bk ~width ~splits a xs =
   let x = args ~scratch:true a xs in
@@ -1851,10 +1856,12 @@ let combine ~local ~width ~splits a xs =
    values; the keys' dimensions in chunks of at most {!chunk_bytes} and the
    values' columns in blocks of at most {!block_bytes} of accumulators on FFMA
    and {!core_block_bytes} on a core ({!split}), so that a lane's operands of
-   [Q] and accumulators of [o] stay in its registers; and tiles of the first of
-   64, 32 and 16 keys, whole steps of the unit, at which what the kernel
-   declares in workgroup memory fits there. On FFMA for sm_89 that is 64 keys at
-   36 float32 dimensions and 32 at 64 to 160, and 32 keys at 36 float64
+   [Q] and accumulators of [o] stay in its registers; and tiles of 64, 32 or
+   16 keys, whole steps of the unit, at which what the kernel declares in
+   workgroup memory fits there: the fewest that hold all [tk] keys, else the
+   most, since a tile's keys are unrolled and each past [tk] costs the kernel
+   its code and, as a hidden pair, its work. On FFMA for sm_89 the most is 64
+   keys at 36 float32 dimensions and 32 at 64 to 160, and 32 keys at 36 float64
    dimensions and 16 at 64 to 160, in 36 to 44.5 KB, which ptxas compiles with
    no spill: to 172 to 244 registers at 36 to 160 dimensions, and to 254 or 255
    for float32's blocks of 128 columns under a mask, a score program or lengths,
@@ -1946,9 +1953,11 @@ let plan_of (r : Renderer.t) ~vt ~acc ~heads ~grouped ~tk ~dk ~dv =
       let fits keys =
         keys mod n = 0 && keys mod k = 0 && bytes keys + beside <= r.shared_max
       in
-      match List.find_opt fits [ 64; 32; 16 ] with
-      | None -> None
-      | Some keys ->
+      match List.filter fits [ 64; 32; 16 ] with
+      | [] -> None
+      | most :: _ as fitting ->
+          let covering = List.filter (fun keys -> keys >= tk) fitting in
+          let keys = List.fold_left min most covering in
           let splits =
             splits_for ~stream:r.stream_threads ~workgroups:(workgroups warps)
               ~threads ~tiles:(ceil_div tk keys)

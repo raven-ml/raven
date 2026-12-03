@@ -16,23 +16,26 @@
 
     A kernel's code, registers and workgroup memory are bounded by its tiles,
     whatever [dk] and [dv]: it loops over the keys' tiles and the head's
-    dimensions. The kernel that folds a row's runs of keys holds one term a
-    run: at most the row's tiles of keys, and the least power of two that
-    reaches the target's [stream_threads] over a workgroup's threads, its
-    [local_workgroups] on the host. On a GPU, on a tensor core where one
-    chains its accumulator and otherwise on an FFMA micro-tile, the keys'
-    dimensions go in chunks of at most 256 bytes and the values' columns in
-    blocks of at most 512 bytes of accumulators, 128 float32 columns, a
-    block a workgroup, which computes the tile's scores for itself; the
-    weights stay in the registers of the product they chain into where the
-    core chains its accumulator, and otherwise go through workgroup memory,
-    and the block's sums stay in registers. On the host a workgroup is one
-    thread. Where a group's heads hold as many query rows as fill one of its
-    vector registers of the accumulator, it holds that many, the lanes of
-    each of its values, in tiles of 16 keys; otherwise, as at a decode step,
-    one row, in tiles of 32 keys. A tile's scores are computed once, then
-    its weights multiply the values, a column at a time where the rows are
-    lanes and a few columns at a time otherwise.
+    dimensions. A tile holds no more keys than the call has where its unit
+    allows: on a tensor core or an FFMA micro-tile the fewest of 16, 32 and 64
+    that fit and hold them, else the most that fit; elsewhere at most the call's
+    keys. The kernel that folds a row's runs of keys holds one term a run: at
+    most the row's tiles of keys, and the least power of two that reaches the
+    target's [stream_threads] over a workgroup's threads, its [local_workgroups]
+    on the host. On a GPU, on a tensor core where one chains its accumulator and
+    otherwise on an FFMA micro-tile, the keys' dimensions go in chunks of at
+    most 256 bytes and the values' columns in blocks of at most 512 bytes of
+    accumulators, 128 float32 columns, a block a workgroup, which computes the
+    tile's scores for itself; the weights stay in the registers of the product
+    they chain into where the core chains its accumulator, and otherwise go
+    through workgroup memory, and the block's sums stay in registers. On the
+    host a workgroup is one thread. Where a group's heads hold as many query
+    rows as fill one of its vector registers of the accumulator, it holds that
+    many, the lanes of each of its values, in tiles of at most 16 keys;
+    otherwise, as at a decode step, one row, in tiles of at most 32 keys. A
+    tile's scores are computed once, then its weights multiply the values, a
+    column at a time where the rows are lanes and a few columns at a time
+    otherwise.
 
     {b Numerics.} Scores, their maxima and sums, the weights and [lse] compute
     in the accumulator, in base 2: each score is multiplied by [log₂ e] and
@@ -42,10 +45,11 @@
     each later tile [t'] where the maximum rose. The arguments' roundings sum to
     one rounding of [x - m], as in a two-pass softmax, and each rise adds an
     [exp2] and a product, [(2E + 1) u] for [E] the ulps of {!Nx.exp2}; the sum
-    [l] adds one rescale a tile, of 16, 32 or 64 keys. Together these stay
-    within the bound rune's {!Nx.logsumexp} states ({!Rune.section-numerics})
-    for tiles of at least 9 keys. On a tensor core each weight rounds once to
-    [v]'s dtype before the value product, which sums in the core's order;
+    [l] adds one rescale a tile, of at most 16, 32 or 64 keys. Together these
+    stay within the bound rune's {!Nx.logsumexp} states
+    ({!Rune.section-numerics}) for rows of several tiles of at least 9 keys; a
+    row of one tile takes no rescale. On a tensor core each weight rounds once
+    to [v]'s dtype before the value product, which sums in the core's order;
     elsewhere, on an FFMA micro-tile and on the host, each [acc] sums its
     products in key order, each weight in the accumulator. A pair the program's
     output 2 drops counts in [l] and weighs [0] in the value product, as in each
@@ -137,8 +141,8 @@ val forward_tiles :
     [[lead…; heads; rows; dims]], values of [dv] columns and a float32
     accumulator: the keys a tile holds and the runs each row's keys split
     into. It is [None] where the call takes no core, whose tiles hold 32 keys,
-    16 on the host where a group's rows fill a vector, and whose runs do not
-    depend on [dv]. *)
+    16 on the host where a group's rows fill a vector, or the call's keys
+    where fewer, and whose runs do not depend on [dv]. *)
 
 val derivative_tile : Tc.t -> wide:bool -> int
 (** [derivative_tile tc ~wide] is the keys or rows a tile of {!linear}'s

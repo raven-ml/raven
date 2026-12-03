@@ -5,10 +5,10 @@
 
 (* Attention lowered for a CPU and for each GPU target and linearized on the
    host, without a device or its toolchain (lower_attention.mli): a kernel's
-   code is bounded by its tiles, every dtype a GPU target has takes a kernel of
-   a product unit, an FFMA micro-tile's products sum in K's order, and the
-   forward's kernels and the derivative's on a tensor core use workgroup memory
-   soundly. *)
+   code is bounded by its tiles and by its keys, every dtype a GPU target has
+   takes a kernel of a product unit, an FFMA micro-tile's products sum in K's
+   order, and the forward's kernels and the derivative's on a tensor core use
+   workgroup memory soundly. *)
 
 open Windtrap
 module O = Tolk.Ops
@@ -160,6 +160,50 @@ let bounded_code (target, D (dt, acc)) =
             Testable.int ~than:bound count)
         first ks)
     [ (1024, 256); (256, 1024); (1024, 1024) ]
+
+(* A kernel's code is bounded by its keys as well as its tiles: a tile holds
+   no more keys than the call has, or than the fewest a tile of a product unit
+   takes. Online softmax computes an exponential for each key's weight and one
+   for each tile's rescale of the row's state, every element a thread holds
+   each, so that the forward's kernel over [n] keys computes at most as many
+   as over [2n], and over one key fewer than over 64, for a prefill's rows and
+   a decode step's one row a head, on the host and on GPU targets in float16
+   and float32. Keys of 16 dimensions let 64 keys fill a tile of each target's
+   workgroup memory. *)
+let by_keys_code (target, D (dt, acc)) =
+  let at tq tk =
+    let f () =
+      let z s = Nx.full dt s 0.5 in
+      let q = z [| 2; 4; tq; 16 |]
+      and k = z [| 2; 2; tk; 16 |]
+      and v = z [| 2; 2; tk; 16 |] in
+      let lengths = Nx.create Nx.int64 [| 2 |] [| Int64.of_int tk; 1L |] in
+      fst (Nx.attention ~lengths ~mask:Nx.causal ~acc ~kv:(Dense { k; v }) q)
+    in
+    let ks = Lowered.own_kernels ~target f in
+    match List.filter (fun (n, _) -> n = "attention") ks with
+    | [ (_, ast) ] ->
+        let exp2 u = O.op u = Tolk.Op.Exp2 in
+        (tk, List.length (List.filter exp2 (O.toposort ~calls:Skip ast)))
+    | ks -> failf "%d kernels named attention" (List.length ks)
+  in
+  List.iter
+    (fun tq ->
+      let es = List.map (at tq) [ 1; 2; 4; 8; 16; 32; 64 ] in
+      let what n =
+        Printf.sprintf "%d rows' exponentials over %d key%s" tq n
+          (if n = 1 then "" else "s")
+      in
+      let rec doubling = function
+        | (n, e) :: ((_, e2) :: _ as rest) ->
+            at_most ~msg:(what n) Testable.int ~than:e2 e;
+            doubling rest
+        | _ -> ()
+      in
+      doubling es;
+      less ~msg:(what 1) Testable.int ~than:(List.assoc 64 es)
+        (List.assoc 1 es))
+    [ 40; 1 ]
 
 (* Every pair of a query's dtype and an accumulator's that a GPU target has
    takes a kernel of a product unit, at every head dimension: its products run
@@ -717,6 +761,7 @@ let () =
            [
              cases "is bounded by its tiles, whatever its head" ~id:bounded_id
                bounded bounded_code;
+             cases "is bounded by its keys" ~id:bounded_id bounded by_keys_code;
            ];
          group "a GPU's dtypes"
            [ test "each take a kernel of a product unit" totality ];

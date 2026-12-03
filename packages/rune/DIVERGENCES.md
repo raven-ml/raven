@@ -1345,9 +1345,10 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   `plan`, `classes`, `skipping`, `run_tiles`, `combine`, `host_combine`,
   `dplan`, `delta_kernel`, `core_dq`, `core_dkdv`, `linear`).
 - **Differs:** one kernel folds each query row over its keys in tiles of
-  32 or 64 with a running maximum, sum and accumulator in base 2 (online
-  softmax), never storing a score; the rows of a group of query heads
-  share each tile of keys. Its code is bounded by its tiles: it loops over
+  up to 64 keys, the fewest the unit's steps allow that hold its keys,
+  with a running maximum, sum and accumulator in base 2 (online softmax),
+  never storing a score; the rows of a group of query heads share each
+  tile of keys. Its code is bounded by its tiles: it loops over
   the head's dimensions, on a tensor core the keys' in chunks of at most
   128, where a workgroup holds a block of at most 128 of the values'
   columns in registers and computes the tile's scores for itself. On a

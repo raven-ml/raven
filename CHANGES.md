@@ -689,6 +689,10 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- A compiled `Nx.attention` over fewer keys than a tile holds takes a tile of
+  no more keys than it has, on a GPU's tensor core or FFMA micro-tile the
+  fewest of 16, 32 or 64 that hold them, instead of 16 to 64 keys. Its kernel
+  is smaller and compiles faster; results are unchanged.
 - An exception raised in the function of `Rune.linear_transpose`, in
   `Rune.root`'s residual or solve, or in a custom rule's derivative, and an
   asynchronous exception through `Rune.Probe.collect`, keep the backtrace of
