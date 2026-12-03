@@ -192,10 +192,11 @@ let shape_at layouts i =
   let l = if i < Array.length layouts then layouts.(i) else layouts.(0) in
   Iarray.to_array (L.shape l)
 
-(* [op] as the device [here], which holds no group's first term of its
-   sum, computes it ({!Prim.off_first}): a contraction's [init] that is no
-   sum joins on the first device alone, the others starting from the
-   identity. *)
+(* [op] as the device [here], which holds no group's first term of its sum,
+   computes it ({!Prim.off_first}): a contraction's [init] that is no sum joins
+   on the first device alone, the others starting from the identity; products
+   that are no sum join an [init] that is one there too, the others' terms being
+   [init]'s. *)
 let off_first : type r.
     engine -> by:string -> unit Devices.placement -> r Value.prim ->
     (int -> bool) -> r Value.prim =
@@ -204,6 +205,8 @@ let off_first : type r.
   | Value.Contract ({ init = Some i; _ } as c) when not (summed 2) ->
       let zero = identity e ~by here (Prim.dtype i) (Prim.shape i) in
       Value.Contract { c with init = Some zero }
+  | Value.Contract { init = Some i; _ } when not (summed 0 || summed 1) ->
+      Value.Copy i
   | _ -> Prim.off_first op summed
 
 let windows : type r d.

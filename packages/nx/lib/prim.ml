@@ -1794,13 +1794,15 @@ let terms (type r) (op : r prim) summed : Route.terms =
   | Gather_ranges _ -> if summed 0 || summed 1 then Closes else Keeps
   | Copy _ | Move _ -> Keeps
   | Contract c ->
-      (* Linear in [a] or in [b], which come first; [init], the scales and
-         the ids follow. A sum operand keeps its sum; cut contracting
-         pairs make one only where [sum] asks for it. *)
+      (* Linear in [a] or in [b], which come first, and in [init], which it adds
+         to their products; the scales and the ids follow. A sum operand keeps
+         its sum, and cut contracting pairs then add to it; without one they
+         make a sum only where [sum] asks for it. *)
       let n = fold (fun () n _ -> n + 1) () 0 op in
       let rec rest i = i >= n || ((not (summed i)) && rest (i + 1)) in
-      if (summed 0 && summed 1) || not (rest 2) then Closes
-      else if c.sum || summed 0 || summed 1 then Sums
+      let added = Option.is_some c.init && summed 2 in
+      if (summed 0 && summed 1) || not (rest (2 + present c.init)) then Closes
+      else if c.sum || summed 0 || summed 1 || added then Sums
       else Closes
   | Reduce _ | Scan _ | Scatter _ | Sort _ | Unique _ | Fold _ | Fft _
   | Linalg _ | Assemble _ | Bitcast _ | Place _ | Check _ | Attention _ ->
@@ -1904,7 +1906,13 @@ let route_of (type r) ~by (op : r prim) : unit Route.t =
           in
           Some named
       in
-      let r = Route.route ~by ?named ~positions ~terms (rule op) ps shapes in
+      (* A contraction adds [init], operand 2, to its products. *)
+      let addend =
+        match op with Contract { init = Some _; _ } -> Some 2 | _ -> None
+      in
+      let r =
+        Route.route ~by ?named ~positions ~terms ?addend (rule op) ps shapes
+      in
       summed_results ~by op r;
       r
 

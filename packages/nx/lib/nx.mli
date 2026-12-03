@@ -2883,25 +2883,38 @@ val bitcast : ('w, 'r) dtype -> ('v, 's, 'd) t -> ('w, 'r, 'd) t
     float32 [[1e7; -1e7; 0.1; 0]] by ones gives [0.] on one nx.cpu device
     and [0.1] cut two ways along its summed axis.
 
-    A product ({!contract}, {!einsum}, {!matmul}, {!dot}, {!vdot},
-    {!tensordot}, {!inner}, {!vecdot}, [Nx_quant.apply] and
-    [Nx_quant.apply_experts]) given [~sum:true] keeps the sum its cut
-    summed axes make, where its terms lie, and moves nothing
-    ({!Placement.partial}): each device contracts its windows' products
-    into the accumulator, the first of its group's adding [init] to them
-    and the others [-0], so that [init] joins once, in that term, and rounds
-    that term once into the result's dtype. The terms are numbered in C order of the
-    windows' first indices. {!place} closes the sum later, after the
-    linear work a model does on it, as a tensor-parallel layer closes once
-    after its residual add ({!section-routing}). A product whose summed
-    axes no device cuts is the same with [~sum:true] as without. Closed, a
-    sum of [t] terms is within {!contract}'s bound plus [γ(t, u) Σ|term|],
-    [u] the result dtype's unit roundoff: each term rounds once into the
-    dtype, then [t - 1] additions do (Higham, {e Accuracy and Stability of
-    Numerical Algorithms}, §4.2 and Lemma 3.3). Where the dtype is the
-    accumulator's, the terms round nothing, the bound is
-    [γ(t - 1, u) Σ|term|], and the sum of a product without [init] closes
-    to the bits of the product without [~sum:true]. *)
+    A product ({!contract}, {!einsum}, {!matmul}, {!dot}, {!vdot}, {!tensordot},
+    {!inner}, {!vecdot}, [Nx_quant.apply] and [Nx_quant.apply_experts]) given
+    [~sum:true] keeps the sum its cut summed axes make, where its terms lie, and
+    moves nothing ({!Placement.partial}): each device contracts its windows'
+    products into the accumulator, the first of its group's adding [init] to
+    them and the others [-0], so that [init] joins once, in that term, and
+    rounds that term once into the result's dtype. The terms are numbered in C
+    order of the windows' first indices. {!place} closes the sum later, after
+    the linear work a model does on it, as a tensor-parallel layer closes once
+    after its residual add ({!section-routing}). A product whose summed axes no
+    device cuts is the same with [~sum:true] as without.
+
+    A product with an operand that is a sum, or an [init] that is one, is a sum
+    too, with [~sum:true] or without, and its cut summed axes then give terms of
+    it as [~sum:true] has them, so that nothing moves: each device contracts the
+    products its windows hold, of its own term of the operand, and adds to them
+    its own term of an [init] that is a sum. Such an [init] is a sum over the
+    result's groups, its terms numbered as the result's; over other groups the
+    product raises, naming the {!place} that closes [init]. Where neither
+    operand is a sum and no device cuts a summed axis, the products are no sum,
+    and the result is a sum over [init]'s groups: each group's first device adds
+    the products to its term of [init], and the other devices' terms are
+    [init]'s. Two operands that are sums raise, as an operation that is not
+    linear in its sums does ({!section-routing}).
+
+    Closed, a sum of [t] terms is within {!contract}'s bound plus
+    [γ(t, u) Σ|term|], [u] the result dtype's unit roundoff: each term rounds
+    once into the dtype, then [t - 1] additions do (Higham,
+    {e Accuracy and Stability of Numerical Algorithms}, §4.2 and Lemma 3.3).
+    Where the dtype is the accumulator's, the terms round nothing, the bound is
+    [γ(t - 1, u) Σ|term|], and the sum of a product without [init] closes to the
+    bits of the product without [~sum:true]. *)
 
 val contract :
   ?sizes:(string * int) list ->
@@ -6558,7 +6571,8 @@ module Prim : sig
         segments : (int64, Dtype.int64_elt, 'd) nx Nx_kernel.segments option;
         sum : bool;
             (** Whether the result is the sum the devices' terms make
-                ({!section-contraction}). *)
+                ({!section-contraction}), as it is with an [a], a [b] or an
+                [init] that is a sum. *)
       }
         -> ('v, 's, 'd) nx t
         (** The contraction of [a] with [b] by the pairs [batch] and
@@ -6566,9 +6580,10 @@ module Prim : sig
             scale's, each group of [segments] as {!Nx_kernel.type-segments}
             states, computed in [acc] and rounded once to [out]
             ({!Nx_kernel.S.contract}): its result C-contiguous, of the shape
-            {!Nx_kernel.Shape.contract} gives. Over contracting pairs cut
-            across devices, it closes as {!contract} does, or with [sum]
-            it is the devices' terms, each rounded once into [out].
+            {!Nx_kernel.Shape.contract} gives. Over contracting pairs cut across
+            devices, it closes as {!contract} does, or, with [sum] or with an
+            [a], a [b] or an [init] that is a sum, it is the devices' terms,
+            each rounded once into [out].
 
             A scale is read at its operand's windows where each window holds
             whole scale blocks, and whole elsewhere, so that a cut of a free
@@ -6576,10 +6591,11 @@ module Prim : sig
             along it. Under [Rows] the ids are read at [a]'s window of [a_axis],
             and [b]'s axis of groups may be cut, each device contracting every
             row against its own groups. Under [Contracting] the contracting
-            pairs are read whole. With [sum] and [b]'s groups of [Rows] cut,
-            [init] joins the term of the device holding the row's group, the
-            first device's for a row in no group. Where a window of the
-            contracting pairs cuts its scales' blocks, it contracts piece by
+            pairs are read whole. With [sum] and [b]'s groups of [Rows] cut, an
+            [init] that is no sum joins the term of the device holding the row's
+            group, the first device's for a row in no group; of one that is a
+            sum, each device adds its own term to every row. Where a window of
+            the contracting pairs cuts its scales' blocks, it contracts piece by
             piece at their edges, each piece from the sum of those before, and
             [β(m) + p + t - 2] stands in place of [β(K)], [β(2m) + p + t - 2] of
             [β(2K)], [p] the most pieces a window holds. *)

@@ -470,26 +470,40 @@ let contraction =
   let+ init = option (values (m * n)) in
   Contraction { kind; dt = k.dt; over; m; k = kk; n; a; b; init }
 
+let host (type v s) (dt : (v, s) D.t) s (xs : v array) =
+  Nx.Repr.of_array Nx.Host.v (A.of_array dt (Iarray.of_array s) xs)
+
+let pattern = Nx.Pattern.v "m k, k n -> m n | k"
+
+(* [a] of [[m; k]], one array per term where it is a sum, and [b] of [[k; n]],
+   lying as [over] says. *)
+let lying (type v s) (dt : (v, s) D.t) over ~m ~k ~n (a : v array array)
+    (b : v array) =
+  match over with
+  | Cut_line ->
+      ( Nx.place (Nx.Placement.split ~axis:1 Mem.v) (host dt [| m; k |] a.(0)),
+        Nx.place (Nx.Placement.split ~axis:0 Mem.v) (host dt [| k; n |] b) )
+  | Cut_grid ->
+      ( Nx.place
+          (Nx.Placement.mesh grid [ (0, [ "b" ]); (1, [ "a" ]) ])
+          (host dt [| m; k |] a.(0)),
+        Nx.place
+          (Nx.Placement.mesh grid [ (0, [ "a" ]) ])
+          (host dt [| k; n |] b) )
+  | Summed_a ->
+      ( partial_value Line dt [| m; k |] a,
+        Nx.place Mem.on (host dt [| k; n |] b) )
+
 let law_contraction (Contraction c) =
   cover "a tile of no element" (c.over <> Summed_a && c.k < 4);
   cover "an init" (Option.is_some c.init);
   cover "a sum beside a whole operand" (c.over = Summed_a);
-  let host s xs = Nx.Repr.of_array Nx.Host.v (A.of_array c.dt (Iarray.of_array s) xs) in
-  let pattern = Nx.Pattern.v "m k, k n -> m n | k" in
-  let a, b =
-    match c.over with
-    | Cut_line ->
-        ( Nx.place (Nx.Placement.split ~axis:1 Mem.v) (host [| c.m; c.k |] c.a.(0)),
-          Nx.place (Nx.Placement.split ~axis:0 Mem.v) (host [| c.k; c.n |] c.b) )
-    | Cut_grid ->
-        ( Nx.place (Nx.Placement.mesh grid [ (0, [ "b" ]); (1, [ "a" ]) ])
-            (host [| c.m; c.k |] c.a.(0)),
-          Nx.place (Nx.Placement.mesh grid [ (0, [ "a" ]) ]) (host [| c.k; c.n |] c.b) )
-    | Summed_a ->
-        ( partial_value Line c.dt [| c.m; c.k |] c.a,
-          Nx.place Mem.on (host [| c.k; c.n |] c.b) )
+  let a, b = lying c.dt c.over ~m:c.m ~k:c.k ~n:c.n c.a c.b in
+  let init =
+    Option.map
+      (fun i -> Nx.place (Nx.beside a) (host c.dt [| c.m; c.n |] i))
+      c.init
   in
-  let init = Option.map (fun i -> Nx.place (Nx.beside a) (host [| c.m; c.n |] i)) c.init in
   (* The sum the devices' products make, asked for. *)
   let y = Nx.contract ?init ~sum:true c.dt pattern a b in
   let at = Nx.placement y in
@@ -506,6 +520,154 @@ let law_contraction (Contraction c) =
     Array.to_list (elements (Nx.contract ?init ~sum:true c.dt pattern a b))
   in
   equal (Nx_support.elements c.dt) ~msg:"a second run" got again;
+  equal (Nx_support.elements c.dt) ~msg:"the closed operands' contraction"
+    (Array.to_list (elements want))
+    got
+
+(* An [init] that is a sum. Where the products are a sum, over [over], it is one
+   over their groups and each device adds its own term of it to the products it
+   holds; where [a] and [b] are whole on every device, it lies at any sum and
+   each group's first device adds the products to its term, the others' terms
+   being [init]'s. Either way the result lies where [init] does, asked for its
+   sum or not, donated or not, and closes to the contraction of the closed
+   operands. *)
+type lie = Products of over | Whole of sum
+
+let pp_lie ppf = function
+  | Products o -> pp_over ppf o
+  | Whole w -> Format.fprintf ppf "a and b whole, init a sum over %a" pp_sum w
+
+(* The groups of the sum [over]'s products make. *)
+let groups = function Cut_line | Summed_a -> Line | Cut_grid -> Over_a 0
+
+type added =
+  | Added : {
+      kind : kind;
+      dt : ('v, 's) D.t;
+      lie : lie;
+      asked : bool;
+      donated : bool;
+      m : int;
+      k : int;
+      n : int;
+      a : 'v array array;  (** One per term where [a] is a sum. *)
+      b : 'v array;
+      init : 'v array array;  (** One per term. *)
+    }
+      -> added
+
+let pp_added ppf (Added c) =
+  Format.fprintf ppf "%a [%d; %d] by [%d; %d]%s%s, %a" pp_kind c.kind c.m c.k
+    c.k c.n
+    (if c.asked then ", ~sum:true" else "")
+    (if c.donated then ", init donated" else "")
+    pp_lie c.lie
+
+let added =
+  let open Gen in
+  let* (K k as kind) = of_list ~pp:pp_kind kinds in
+  let* lie =
+    of_list ~pp:pp_lie
+      [
+        Products Cut_line;
+        Products Cut_grid;
+        Products Summed_a;
+        Whole Line;
+        Whole Over_b;
+        Whole (Over_a 0);
+        Whole (Over_a 1);
+      ]
+  in
+  let* asked = bool in
+  let* donated = bool in
+  let* m = int_range 0 4 in
+  let* kk = int_range 0 6 in
+  let* n = int_range 0 4 in
+  (* Every sum is exact, as {!contraction}'s are: four terms of [init] of
+     magnitude [r] add [4 r] to its [24 r^2], 228 for bfloat16's [r = 3]. *)
+  let r = match k.dt with D.Bfloat16 -> 3 | _ -> 8 in
+  let elt =
+    frequency [ (1, constant k.zero); (4, map k.of_int (int_range (-r) r)) ]
+  in
+  let values c = array ~size:(constant c) elt in
+  let at = match lie with Products o -> groups o | Whole w -> w in
+  let* a =
+    array
+      ~size:(constant (if lie = Products Summed_a then 4 else 1))
+      (values (m * kk))
+  in
+  let* b = values (kk * n) in
+  let+ init = array ~size:(constant (terms at)) (values (m * n)) in
+  Added { kind; dt = k.dt; lie; asked; donated; m; k = kk; n; a; b; init }
+
+(* [x], a host value, over the window [win]. *)
+let window win x = Nx.Prim.eval ~by (Move (Slice (Iarray.of_array win), x))
+
+let law_added (Added c) =
+  let whole = match c.lie with Whole _ -> true | Products _ -> false in
+  cover "products that are a sum, asked for" ((not whole) && c.asked);
+  cover "products that are a sum, not asked for" ((not whole) && not c.asked);
+  cover "products that are no sum" whole;
+  cover "a cut beside init's sum"
+    (match c.lie with
+    | Whole (Over_a _) -> true
+    | Whole _ | Products _ -> false);
+  cover "a tile of no element" (c.lie = Products Cut_line && c.k < 4);
+  cover "no product" (c.k = 0 && c.m > 0 && c.n > 0);
+  cover "a donated init beside products that are a sum" (c.donated && not whole);
+  cover "a donated init beside products that are no sum" (c.donated && whole);
+  let a, b, at =
+    match c.lie with
+    | Products o ->
+        let a, b = lying c.dt o ~m:c.m ~k:c.k ~n:c.n c.a c.b in
+        (a, b, groups o)
+    | Whole w ->
+        ( Nx.place Mem.on (host c.dt [| c.m; c.k |] c.a.(0)),
+          Nx.place Mem.on (host c.dt [| c.k; c.n |] c.b),
+          w )
+  in
+  let kept = partial_value at c.dt [| c.m; c.n |] c.init in
+  (* A copy owns its memory, which a donation gives to the result. *)
+  let init () = if c.donated then Nx.donate (Nx.copy kept) else kept in
+  let y = Nx.contract ~init:(init ()) ~sum:c.asked c.dt pattern a b in
+  equal (Nx_support.placement ()) ~msg:"the result lies where init does"
+    (sum_at at) (Nx.placement y);
+  (* Device [j]'s term over its window [win] of the result: its own term of
+     [init] plus the products it holds, those of its tile [ks] of [k], by one
+     contraction on the host. Where [a] and [b] are whole on every device, a
+     group's first device holds every product and the others none. *)
+  let every = { A.Move.start = 0; count = c.k; step = 1 } in
+  let tile j =
+    match c.lie with
+    | Products (Cut_line | Cut_grid) ->
+        (snd (Nx.Prim.pieces (Nx.placement a) [| c.m; c.k |]).(j)).(1)
+    | Products Summed_a -> every
+    | Whole w -> if term_of w j = 0 then every else { every with count = 0 }
+  in
+  let term j win =
+    let ks = tile j in
+    let ha = if c.lie = Products Summed_a then c.a.(j) else c.a.(0) in
+    let a = window [| win.(0); ks |] (host c.dt [| c.m; c.k |] ha)
+    and b = window [| ks; win.(1) |] (host c.dt [| c.k; c.n |] c.b)
+    and init = window win (host c.dt [| c.m; c.n |] c.init.(term_of at j)) in
+    Array.to_list (elements (Nx.contract ~init c.dt pattern a b))
+  in
+  let shards = Nx.Repr.shards ~by y in
+  Array.iteri
+    (fun j (_, win) ->
+      equal (Nx_support.elements c.dt)
+        ~msg:(Printf.sprintf "device %d's term" j)
+        (term j win)
+        (Array.to_list (A.to_array (Iarray.get shards j))))
+    (Nx.Prim.pieces (sum_at at) [| c.m; c.n |]);
+  let closed x = Nx.place Nx.Host.on x in
+  let want =
+    Nx.contract ~init:(closed kept) c.dt pattern (closed a) (closed b)
+  in
+  let got = Array.to_list (elements y) in
+  let again = Nx.contract ~init:(init ()) ~sum:c.asked c.dt pattern a b in
+  equal (Nx_support.elements c.dt) ~msg:"a second run" got
+    (Array.to_list (elements again));
   equal (Nx_support.elements c.dt) ~msg:"the closed operands' contraction"
     (Array.to_list (elements want))
     got
@@ -1054,6 +1216,60 @@ let test_beside_sum_refused () =
       && Exn.invalid_arg ~sub:"Nx.place (Placement.on s) y" e)
     (fun () -> Nx.matmul pm c)
 
+(* A product is linear in one operand: two that are sums raise, naming the place
+   that closes the first, asked for its sum or not. *)
+let two_sums =
+  let a () = Nx.place (sum_at Line) (Nx.ones Nx.float32 [| 2; 4 |])
+  and b () = Nx.place (sum_at Line) (Nx.ones Nx.float32 [| 4; 2 |]) in
+  [
+    ("matmul", "Nx.matmul", fun () -> Nx.matmul (a ()) (b ()));
+    ( "contract",
+      "Nx.contract",
+      fun () -> Nx.contract Nx.float32 pattern (a ()) (b ()) );
+    ( "contract asked for its sum",
+      "Nx.contract",
+      fun () -> Nx.contract ~sum:true Nx.float32 pattern (a ()) (b ()) );
+  ]
+
+let two_sums_refused (_, by, f) =
+  raises
+    (Invalid_argument
+       (by ^ ": operand 0 lies at partial [" ^ names
+      ^ "], a sum the operation does not keep; Nx.place (Placement.on s) x"))
+    (fun () -> ignore (f ()))
+
+(* An [init] that is a sum over other groups than the result's is named with the
+   place that closes it: beside an [a] that is a sum over the line, and beside
+   an [a] and a [b] cut along [k] over [a], whose products are terms over [a]
+   without [~sum:true]. *)
+let init_apart =
+  let ones s = Nx.ones Nx.float32 s in
+  let init () = Nx.place (sum_at Over_b) (ones [| 2; 2 |]) in
+  let along axis = Nx.Placement.mesh grid [ (axis, [ "a" ]) ] in
+  [
+    ( "a a sum over the line, init over b",
+      fun () ->
+        let a =
+          partial_value Line Nx.float32 [| 2; 3 |]
+            (Array.make 4 (Array.make 6 1.))
+        in
+        Nx.contract ~init:(init ()) Nx.float32 pattern a
+          (Nx.place Mem.on (ones [| 3; 2 |])) );
+    ( "a and b cut along k over a, init over b",
+      fun () ->
+        Nx.contract ~init:(init ()) Nx.float32 pattern
+          (Nx.place (along 1) (ones [| 2; 4 |]))
+          (Nx.place (along 0) (ones [| 4; 2 |])) );
+  ]
+
+let init_apart_refused (_, f) =
+  raises
+    (Invalid_argument
+       ("Nx.contract: operand 2 lies at mesh 2x2 [" ^ names
+      ^ "] ~partial:1, a sum over other groups than the result's; Nx.place \
+         (Placement.on s) z"))
+    (fun () -> ignore (f ()))
+
 let routing =
   group "routing"
     [
@@ -1089,6 +1305,18 @@ let contractions =
          contraction of its closed operands"
         (Gen.with_pp pp_contraction contraction)
         law_contraction;
+      prop ~count:300
+        "a contraction keeps an init that is a sum, each device adding its own \
+         term to its products, and closes to the contraction of its closed \
+         operands"
+        (Gen.with_pp pp_added added)
+        law_added;
+      cases "an init that is a sum over other groups raises naming its place"
+        ~id:fst init_apart init_apart_refused;
+      cases
+        "a product of two sums raises naming the place that closes the first"
+        ~id:(fun (id, _, _) -> id)
+        two_sums two_sums_refused;
       cases "a product over a cut summed axis closes unless asked for its sum"
         ~id:fst closes law_closes;
       test "a sum reduce-scattered is the product's rows" test_reduce_scattered;

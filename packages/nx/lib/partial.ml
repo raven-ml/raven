@@ -1559,12 +1559,16 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
           let vs = [ Value.Any i; Value.Any ids; Value.Any zero ] in
           Prim.expect ad (List.hd (map eng ~by (here j) vs [ e ]))
     in
-    (* The [init] device [j]'s term adds: [init] where [first], else the
-       identity, so that [init] joins the sum once, in the kernel that adds
-       the first products; none without one. *)
+    (* The [init] device [j]'s term adds: its own term of an [init] that is a
+       sum; of one that is none, [init] where [first], else the identity, so
+       that [init] joins the sum once, in the kernel that adds the first
+       products; none without one. *)
     let from j ~first =
       match (init, segments) with
       | None, _ -> None
+      | Some i, _ when Devices.partial (Prim.placement i) ->
+          let i = Value.Any (view eng ~by ks.(j) (resw j) i) in
+          Some (Prim.expect ad (cast eng ~by acc i))
       | Some i, Some g ->
           let zero = Partition.identity eng ~by (here j) ad (counts (resw j)) in
           let i = Value.Any (view eng ~by ks.(j) (resw j) i) in

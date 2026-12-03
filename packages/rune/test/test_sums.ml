@@ -444,6 +444,120 @@ let law_bf16_grad c =
     (bits (Nx.cast Nx.bfloat16 want))
     (bits grad)
 
+(* Both operands of a product *)
+
+let grid = Nx.Mesh.v Four.v [ ("p", 2); ("q", 2) ]
+let mesh cuts = Nx.Placement.mesh grid cuts
+
+(* Where [a] of [[m; k]] and [b] of [[k; n]] lie: along a line of Four, or over
+   Four as a mesh of 2 by 2. [k] cut makes a product asked for its sum one. *)
+let lies =
+  [
+    ("k cut in both", k_cols, k_rows);
+    ("k cut in a", k_cols, Four.on);
+    ("k cut in b", Four.on, k_rows);
+    ("a's rows cut", k_rows, Four.on);
+    ("b's columns cut", Four.on, k_cols);
+    ( "k cut over p, a's rows over q",
+      mesh [ (0, [ "q" ]); (1, [ "p" ]) ],
+      mesh [ (0, [ "p" ]) ] );
+    ( "k cut over p, b's columns over q",
+      mesh [ (1, [ "p" ]) ],
+      mesh [ (0, [ "p" ]); (1, [ "q" ]) ] );
+  ]
+
+type both = { c : case; lie : int; asked : bool; bias : bool }
+
+let pp_both ppf t =
+  let name, _, _ = List.nth lies t.lie in
+  Format.fprintf ppf "%a, %s%s%s" pp_case t.c name
+    (if t.asked then ", ~sum:true" else "")
+    (if t.bias then ", a bias as init" else "")
+
+let both =
+  Gen.with_pp pp_both
+    (let open Gen in
+     let* c = case in
+     let* lie = int_range 0 (List.length lies - 1) in
+     let* asked = bool in
+     let+ bias = bool in
+     { c; lie; asked; bias })
+
+let params () = Nx.Ptree.(pair (pair tensor tensor) (pair tensor tensor))
+
+(* Three products, each with both operands under differentiation, and sums where
+   [k] is cut and [sum] asks for them: [h = a b + bias]; [y = h v], of a sum;
+   and [y + h v], whose [init] is a sum and whose products are none, [h] whole
+   on every device. *)
+let net ~sum ~bias ((a, b), (c, v)) =
+  let init = if bias then Some c else None in
+  let h = Nx.contract ?init ~sum f64 (Nx.Pattern.v "m k, k n -> m n | k") a b in
+  let by_v = Nx.Pattern.v "m n, n o -> m o | n" in
+  let y = Nx.contract ~sum f64 by_v h v in
+  let z = Nx.contract ~init:y f64 by_v (Nx.place (Nx.beside y) h) v in
+  Nx.sum (Nx.tanh (closed z))
+
+let both_values t =
+  let ha, hb, hc = values t.c in
+  let st = Random.State.make [| t.c.seed; 1 |] in
+  let hv =
+    Nx.init f64 [| t.c.n; t.c.n |] (fun _ -> Random.State.float st 2. -. 1.)
+  in
+  let _, pa, pb = List.nth lies t.lie in
+  let on = Nx.place Four.on in
+  (((ha, hb), (hc, hv)), ((Nx.place pa ha, Nx.place pb hb), (on hc, on hv)))
+
+(* The two gradients carry out the same products in other associations. Entries
+   lie in [-1, 1], [k <= 7] and [m, n <= 3], so [h] is within [8], a sum of at
+   most 8 terms, and [z] within [48]: the forward values differ by at most [γ(8,
+   u) 8 · 6], about [5e-14], and an element of a gradient, at most 6 products of
+   them with values within [8], by about [3e-12]. *)
+let both_tol = 1e-11
+
+let law_both t =
+  List.iteri (fun i (name, _, _) -> cover name (i = t.lie)) lies;
+  cover "a sum asked for" t.asked;
+  cover "no sum asked for" (not t.asked);
+  cover "a bias as init" t.bias;
+  cover "no init" (not t.bias);
+  cover "k cut, a sum asked for, from a bias" (t.lie <= 2 && t.asked && t.bias);
+  let host, (((a, b), (c, v)) as placed) = both_values t in
+  let f p = net ~sum:t.asked ~bias:t.bias p in
+  let (ga, gb), (gc, gv) = Rune.grad (params ()) f placed in
+  let (wa, wb), (wc, wv) = Rune.grad (params ()) f host in
+  let same ~msg x w g =
+    equal (placement ())
+      ~msg:(msg ^ " lies where it does")
+      (Nx.placement x) (Nx.placement g);
+    within ~tol:both_tol ~msg:(msg ^ ", as on one device") w g
+  in
+  same ~msg:"a's gradient" a wa ga;
+  same ~msg:"b's gradient" b wb gb;
+  same ~msg:"the bias's gradient" c wc gc;
+  same ~msg:"v's gradient" v wv gv
+
+(* The compiled gradient of both operands, where [k] is cut and the products are
+   sums. *)
+let test_both_compiled () =
+  Rune_support.Compiled.here ();
+  List.iter
+    (fun lie ->
+      let c = { m = 2; k = 7; n = 3; seed = 11 } in
+      let t = { c; lie; asked = true; bias = true } in
+      let _, placed = both_values t in
+      let g = Rune.grad (params ()) (net ~sum:true ~bias:true) in
+      let (ea, eb), (ec, ev) = g placed in
+      let (ja, jb), (jc, jv) =
+        Rune.jit Nx.Ptree.(params () @-> returns (params ())) g placed
+      in
+      let name, _, _ = List.nth lies lie in
+      let same ~msg e j = within ~tol:both_tol ~msg:(name ^ ": " ^ msg) e j in
+      same ~msg:"a's gradient" ea ja;
+      same ~msg:"b's gradient" eb jb;
+      same ~msg:"the bias's gradient" ec jc;
+      same ~msg:"v's gradient" ev jv)
+    [ 0; 1; 5 ]
+
 let () =
   exit
     (run "rune sums"
@@ -457,6 +571,11 @@ let () =
              prop ~count:8 "jit of a sum equals eager" case law_jit;
              prop ~count:30 "vmap over a sum equals its lanes" case law_vmap;
              test "an operation not linear in a sum raises" test_refusals;
+             prop
+               "grad of both operands of a product is the gradient on one \
+                device"
+               both law_both;
+             test "grad of both operands of a sum compiles" test_both_compiled;
              prop ~count:100
                "a bfloat16 gradient over a cut batch closes its partials in \
                 float32, in window order"

@@ -276,16 +276,16 @@ val layouts : by:string -> 'r prim -> Nx_array.Layout.t array
     lie at. *)
 
 val terms : 'r prim -> (int -> bool) -> Route.terms
-(** [terms op summed] is what [op] makes of its operands that [summed] names
-    by their position in {!val-operands}, as sums ({!Route.terms}): [Keeps]
-    for a map, and a reduction of one [Sum], whose programs are linear in
-    them, and whose padded loads read none; for a gather whose positions are
-    no sum; for a copy and a movement. A program is linear in an operand
-    where each node that reads it is [Add], [Sub], [Neg] or [Copy] of nodes
-    that are, [Mul] of one by a node that is not, [Fdiv] of one by a node
-    that is not, or [Where] of nodes that are by a condition that is not.
-    [Sums] for a contraction whose [a] or [b] alone is a sum, or neither
-    where it asks for its sum ([sum]). [Closes] for any other. *)
+(** [terms op summed] is what [op] makes of its operands that [summed] names by
+    their position in {!val-operands}, as sums ({!Route.terms}): [Keeps] for a
+    map, and a reduction of one [Sum], whose programs are linear in them, and
+    whose padded loads read none; for a gather whose positions are no sum; for a
+    copy and a movement. A program is linear in an operand where each node that
+    reads it is [Add], [Sub], [Neg] or [Copy] of nodes that are, [Mul] of one by
+    a node that is not, [Fdiv] of one by a node that is not, or [Where] of nodes
+    that are by a condition that is not. [Sums] for a contraction whose [a] or
+    [b] alone is a sum, with an [init] that is one or not, or neither where its
+    [init] is one or it asks for its sum ([sum]). [Closes] for any other. *)
 
 val summable : by:string -> ('v, 's) dtype -> unit
 (** [summable ~by dt] raises [Invalid_argument] naming [by] unless a value
@@ -314,16 +314,16 @@ type routed = {
 }
 
 val route : by:string -> 'r prim -> routed
-(** [route ~by op] is what [op]'s rule decides, checked once. Operands that
-    lie at one placement that cuts no axis are read there and their results
-    lie there; otherwise {!Route.route} of {!rule} decides, given a
-    gather's or a scatter's positions, operand 0, as its [positions]. A
-    map of no loads lies where it names, each device of that placement
-    computing its window of the results. A reduction or a scan of no
-    operands is routed as over a load of its loop's shape at the placement
-    it names, its rule's one operand; a scan of no loads from a carry by its
-    carry, which lies there. Any other operation of no operands lies on the
-    host.
+(** [route ~by op] is what [op]'s rule decides, checked once. Operands that lie
+    at one placement that cuts no axis are read there and their results lie
+    there; otherwise {!Route.route} of {!rule} decides, given a gather's or a
+    scatter's positions, operand 0, as its [positions], and a contraction's
+    [init], operand 2, as its [addend]. A map of no loads lies where it names,
+    each device of that placement computing its window of the results. A
+    reduction or a scan of no operands is routed as over a load of its loop's
+    shape at the placement it names, its rule's one operand; a scan of no loads
+    from a carry by its carry, which lies there. Any other operation of no
+    operands lies on the host.
 
     Raises as {!val-layouts} does, then as {!Route.route} does, and where
     a result at a sum, a map's, a creation's or a contraction's, is of a

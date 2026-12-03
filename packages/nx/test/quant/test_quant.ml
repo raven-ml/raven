@@ -2514,6 +2514,45 @@ let placement_group =
              float32, whose terms round nothing. *)
           equal ~msg:"closed" (array int64) (bits closed)
             (bits (Nx.place (Nx.Placement.closed sum) asked)));
+      (* The experts cut over the line, one per device, and an [init] whose
+         terms a product over a cut [k] gives, each device's its own: every
+         device adds its term of [init] to every row, and its own experts'
+         products to their rows, as adding [init] to the product's sum does. *)
+      cases
+        "apply_experts keeps an init that is a sum, each device adding its own \
+         term to every row"
+        ~id:(fun (format, asked) ->
+          format_name format ^ if asked then ", ~sum:true" else "")
+        (List.concat_map (fun f -> [ (f, false); (f, true) ]) formats)
+        (fun (format, asked) ->
+          let w, ids, x = experts_of format in
+          let wp = Nx_quant.place (Mem.split ~axis:0) w in
+          let on v = Nx.place Mem.on v in
+          let init =
+            Nx.matmul ~sum:true
+              (Nx.place (Mem.split ~axis:1) (random_floats [| 12; 4 |]))
+              (Nx.place (Mem.split ~axis:0) (random_floats [| 4; 3 |]))
+          in
+          let got =
+            Nx_quant.apply_experts ~init ~sum:asked ~ids:(on ids) wp (on x)
+          and want =
+            Nx.add
+              (Nx_quant.apply_experts ~sum:true ~ids:(on ids) wp (on x))
+              init
+          in
+          let terms y =
+            Iarray.to_list
+              (Iarray.map
+                 (fun a -> Array.map Int32.bits_of_float (Nx_array.to_array a))
+                 (Nx.Repr.shards ~by:"test" y))
+          in
+          let sum =
+            Nx.Placement.partial (Nx.Mesh.v Mem.v [ ("x", 4) ]) [ "x" ] []
+          in
+          equal ~msg:"where" (placement ()) sum (Nx.placement got);
+          equal ~msg:"each device's term"
+            (list (array int32))
+            (terms want) (terms got));
     ]
 
 let formats_group =

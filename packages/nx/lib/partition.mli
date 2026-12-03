@@ -160,21 +160,20 @@ val windows :
   Nx_array.Layout.t array ->
   'r Value.prim ->
   'r
-(** [windows e ~by ~into ~origin route layouts op] is {!Prim.offset}[ op
-    origin] ([origin] defaults to {!Prim.no_origin}) computed by windows at
-    [route]'s result, its results laid out as [layouts]
-    ({!Prim.val-layouts}). On one device it is {!engine}'s [run] of [op] at
-    [origin] over each operand's piece there, its first result into [into]
-    where it is given. Over several, each device computes its window [w] of
-    the results by
-    {!Prim.local}[ op w] over the windows of the operands it reads
-    ({!Route.window}), at its own placement where [op] creates its
-    values, its first result into its piece of [into], a value at the
-    route's result, where it is given, or copies it as
-    {!section-replicas} says. Where the results are a sum, a device that
-    holds no group's first term computes {!Prim.off_first} of the
-    operation, and a contraction's [init] that is no sum is {!identity}
-    there.
+(** [windows e ~by ~into ~origin route layouts op] is {!Prim.offset}[ op origin]
+    ([origin] defaults to {!Prim.no_origin}) computed by windows at [route]'s
+    result, its results laid out as [layouts] ({!Prim.val-layouts}). On one
+    device it is {!engine}'s [run] of [op] at [origin] over each operand's piece
+    there, its first result into [into] where it is given. Over several, each
+    device computes its window [w] of the results by {!Prim.local}[ op w] over
+    the windows of the operands it reads ({!Route.window}), at its own placement
+    where [op] creates its values, its first result into its piece of [into], a
+    value at the route's result, where it is given, or copies it as
+    {!section-replicas} says. Where the results are a sum, a device that holds
+    no group's first term computes {!Prim.off_first} of the operation, a
+    contraction's [init] that is no sum is {!identity} there, and a contraction
+    of an [init] that is a sum beside an [a] and a [b] that are none is a copy
+    of [init]'s term there.
 
     Raises what [e]'s steps raise, and [Invalid_argument] as an internal
     fault for a route that computes by partials. *)

@@ -428,13 +428,9 @@ let pp_call ~by set ppf q =
         ppf
         (List.map cut (Array.to_list cuts))
 
-(* Raises: operand [i], at [p], is read at the union [u] moved back to its
-   axes, of shape [s], over [set]. The remedy places it there, or the
-   argument it derives from where [named] knows one. *)
-let refuse ~by ~named rule set i p s u =
-  let q = backward rule i s u in
-  (* An operand that is no sum is read where the union lies closed. *)
-  let q = if Devices.partial p then q else Grid.closed q in
+(* Raises: operand [i], at [p], is read at the grid [q] over [set]. The remedy
+   places it there, or the argument it derives from where [named] knows one. *)
+let refuse ~by ~named set i p q =
   match named i q with
   | Some n ->
       let set = Devices.set n.at in
@@ -468,10 +464,16 @@ let unkept ~by ~named ?(what = "a sum the operation does not keep") i p =
 
 (* The route of operands joined in [order], or the refusal of the first
    operand it cannot read where it lies. *)
-let attempt ~by ~named ~terms rule ps shapes order =
+let attempt ~by ~named ~terms ~addend rule ps shapes order =
   let set = Devices.set ps.(0) in
   let other i = Devices.number (Devices.set ps.(i)) <> Devices.number set in
-  let lifted i = forward rule i shapes.(i) (Devices.grid ps.(i)) in
+  (* A sum the operation adds to its results is one over their groups: its cuts
+     join the union, and its terms are the results'. *)
+  let added i = addend = Some i && Devices.partial ps.(i) && not (other i) in
+  let lifted i =
+    let g = forward rule i shapes.(i) (Devices.grid ps.(i)) in
+    if added i then Grid.closed g else g
+  in
   (* One of another set adds no cut, and is refused below. One whose cuts do
      not join the union adds none, and is refused below unless it holds what
      it is read at. *)
@@ -485,11 +487,25 @@ let attempt ~by ~named ~terms rule ps shapes order =
   let u = aligned rule shapes u in
   (* A folded axis of no element is read whole: no device folds a term. *)
   let u = if folds_empty rule shapes then results u else u in
-  (* An operand that is no sum is read where the union lies without its sum:
-     the devices then add it to the first term of each group alone. *)
+  (* Results that are no sum take the groups of a sum added to them: they join
+     it on each group's first device. *)
+  let r = summed_results terms u in
+  let r =
+    match addend with
+    | Some i when added i && not (Grid.is_partial r) ->
+        Option.value (Grid.union r (sums (Devices.grid ps.(i)))) ~default:r
+    | Some _ | None -> r
+  in
+  (* Where operand [i], at [p], is read: at the union moved back to its axes,
+     without its sum for an operand that is none, so that the devices add it to
+     the first term of each group alone; at the results, for a sum added to
+     them. *)
+  let at i p =
+    let q = backward rule i shapes.(i) (if added i then r else u) in
+    if Devices.partial p then q else Grid.closed q
+  in
   let read i p =
-    let q = backward rule i shapes.(i) u in
-    let q = if Devices.partial p then q else Grid.closed q in
+    let q = at i p in
     (* A sum's terms are read only as the terms of the same groups. *)
     let terms () = Grid.equal (sums (Devices.grid p)) (sums q) in
     if other i then None
@@ -499,15 +515,21 @@ let attempt ~by ~named ~terms rule ps shapes order =
     else None
   in
   let reads = Array.mapi read ps in
+  (* Whether the results are a sum over other groups than those of the sum added
+     to them, operand [i]: closed, it joins theirs. *)
+  let apart i =
+    added i && Grid.is_partial r
+    && not (Grid.equal (sums (Devices.grid ps.(i))) (sums r))
+  in
   match Array.find_index Option.is_none reads with
-  | Some i ->
-      Error (fun () -> refuse ~by ~named rule set i ps.(i) shapes.(i) u)
+  | Some i when apart i ->
+      let what = "a sum over other groups than the result's" in
+      Error (fun () -> unkept ~by ~named ~what i ps.(i))
+  | Some i -> Error (fun () -> refuse ~by ~named set i ps.(i) (at i ps.(i)))
   | None ->
       let operands = Array.map Option.get reads in
-      (* The results lie at an operand's own placement where it is theirs,
-         so that operations chained over one placement keep it
-         physically. *)
-      let r = summed_results terms u in
+      (* The results lie at an operand's own placement where it is theirs, so
+         that operations chained over one placement keep it physically. *)
       let result =
         let own p = Grid.equal (Devices.grid p) r in
         match Array.find_opt own ps with
@@ -523,8 +545,8 @@ let attempt ~by ~named ~terms rule ps shapes order =
    too, the positions not whole on every device of the set join as if they
    were, so that the union is the values' alone and each device reads the
    positions it needs, which then move there. *)
-let general ~by ~named ~positions ~terms rule ps shapes =
-  let attempt = attempt ~named ~terms in
+let general ~by ~named ~positions ~terms ~addend rule ps shapes =
+  let attempt = attempt ~named ~terms ~addend in
   let all = List.init (Array.length ps) Fun.id in
   match attempt ~by rule ps shapes all with
   | Ok r -> r
@@ -553,33 +575,40 @@ let general ~by ~named ~positions ~terms rule ps shapes =
               | Ok r -> r
               | Error refused -> refused ()))
 
-(* Raises unless [terms] keeps each partial operand of [ps] and they are
-   sums over the same groups. *)
-let summed ~by ~named terms ps =
-  let partial = List.filter (fun i -> Devices.partial ps.(i))
-      (List.init (Array.length ps) Fun.id) in
+(* Raises unless [terms] keeps each partial operand of [ps] and they are sums
+   over the same groups. A sum added to the results is one over their groups,
+   which its route checks. *)
+let summed ~by ~named ~addend terms ps =
+  let partial =
+    List.filter
+      (fun i -> Devices.partial ps.(i))
+      (List.init (Array.length ps) Fun.id)
+  in
   match (terms, partial) with
   | _, [] -> ()
   | Closes, i :: _ -> unkept ~by ~named i ps.(i)
-  | (Keeps | Sums), i :: rest ->
-      let g = sums (Devices.grid ps.(i)) in
-      List.iter
-        (fun j ->
-          if not (Grid.equal g (sums (Devices.grid ps.(j)))) then
-            let what = "a sum over other groups than another operand's" in
-            unkept ~by ~named ~what j ps.(j))
-        rest
+  | (Keeps | Sums), partial -> (
+      match List.filter (fun i -> addend <> Some i) partial with
+      | [] -> ()
+      | i :: rest ->
+          let g = sums (Devices.grid ps.(i)) in
+          List.iter
+            (fun j ->
+              if not (Grid.equal g (sums (Devices.grid ps.(j)))) then
+                let what = "a sum over other groups than another operand's" in
+                unkept ~by ~named ~what j ps.(j))
+            rest)
 
 let nameless _ _ = None
 
-let route ~by ?(named = nameless) ?(positions = []) ?(terms = Closes) rule ps
-    shapes =
+let route ~by ?(named = nameless) ?(positions = []) ?(terms = Closes) ?addend
+    rule ps shapes =
   for i = 0 to Array.length ps - 1 do
     match Grid.window (Devices.grid ps.(i)) shapes.(i) 0 with
     | Ok _ -> ()
     | Error e -> invalid_argf "%s: %s" by e
   done;
-  summed ~by ~named terms ps;
+  summed ~by ~named ~addend terms ps;
   (* Operands at one placement are read there, and the results lie there,
      where it cuts no axis or the operation is elementwise: each device reads
      its window of each and computes its window of the results. *)
@@ -589,7 +618,7 @@ let route ~by ?(named = nameless) ?(positions = []) ?(terms = Closes) rule ps
   if alone && (elementwise || not (Grid.is_cut (Devices.grid p))) then
     { operands = Array.make (Array.length ps) p; result = p; compute = Windows }
   else
-    let r = general ~by ~named ~positions ~terms rule ps shapes in
+    let r = general ~by ~named ~positions ~terms ~addend rule ps shapes in
     (* A fold over a cut axis closes its partials, which a sum's terms are
        not; a contraction's are terms of its own. *)
     (match (r.compute, terms) with

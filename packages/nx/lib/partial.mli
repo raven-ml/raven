@@ -205,13 +205,14 @@
     [u|r|], [r] as computed, to first order. With [t] of [1] the tile
     holding the products computes as one device does.
 
-    A contraction asked for its sum ([sum], {!Value.Contract}) does not
-    close: each device's partial, its first piece adding [init] on the
-    device whose term is its group's first ({!Grid.term}), under [Rows]
-    on the tile of the row's group, the first tile taking the rows in no
-    group, and {!Partition.identity} on the others where there is an
-    [init], so that [init] joins the sum once, is
-    its term, rounded once into the result's dtype ({!section-sums}). Its
+    A contraction asked for its sum ([sum], {!Value.Contract}) does not close:
+    each device's partial, its first piece adding [init] on the device whose
+    term is its group's first ({!Grid.term}), under [Rows] on the tile of the
+    row's group, the first tile taking the rows in no group, and
+    {!Partition.identity} on the others where there is an [init], so that [init]
+    joins the sum once, is its term, rounded once into the result's dtype
+    ({!section-sums}). An [init] that is a sum is one over the same groups
+    ({!Route.route}), and each device's first piece adds its own term of it. Its
     terms are numbered as the tiles of its folded axes, in C order of their
     first indices ({!Grid.sum}). In the accumulator, as the tiles' errors
     above add, they sum to within [γ(β(m) + p) (|init| + Σ|a||b|)] of the

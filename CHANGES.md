@@ -3951,6 +3951,12 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- A product keeps an `init` that is a sum (`Placement.partial`), in
+  `Nx.contract`, `Nx.conv`, `Nx.conv_transpose`, `Nx_quant.apply` and
+  `Nx_quant.apply_experts`: each device adds its own term of it to its
+  products. It raised, and so did `Rune.grad` of both operands of a
+  `~sum:true` product, whose tangent adds one product onto the other through
+  `init`.
 - On nx.metal, a program runs in parts where it computes complex64 kinds beside
   64-bit integer kinds; complex64's unary kinds but `Neg` beside complex64
   arithmetic or float32's costly kinds (transcendentals, roots, divisions), or

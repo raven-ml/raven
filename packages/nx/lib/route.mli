@@ -14,15 +14,15 @@
     Each operand is read where it lies, and the results lie at the
     {e forward union} of the operands' cuts. A cut of an operand's axis that
     becomes a result axis, is scanned along it, is written at positions along
-    it, or regroups into one in tiles that divide both extents, cuts that
-    result axis over the same devices, each device holding the tile it holds
-    of the operand. A cut of an axis read whole cuts nothing. A cut of an
-    axis the operation reduces cuts nothing in the results, and the devices
-    compute by partials ({!Partial}), where every operand that holds that
-    axis is cut alike along it; an axis of its blocks is cut alike in tiles
-    that divide both extents. Grid axes that cut a reduced axis hold copies
-    of the results, or, for a contraction that asks for its sum, sum them
-    ({!type-terms}). A scatter along a cut axis computes by partials too.
+    it, or regroups into one in tiles that divide both extents, cuts that result
+    axis over the same devices, each device holding the tile it holds of the
+    operand. A cut of an axis read whole cuts nothing. A cut of an axis the
+    operation reduces cuts nothing in the results, and the devices compute by
+    partials ({!Partial}), where every operand that holds that axis is cut alike
+    along it; an axis of its blocks is cut alike in tiles that divide both
+    extents. Grid axes that cut a reduced axis hold copies of the results, or,
+    for a contraction that asks for its sum or has an operand that is one, sum
+    them ({!type-terms}). A scatter along a cut axis computes by partials too.
 
     The cuts join in operand order. The first operand gives its cuts, and
     each next one adds its own where they join the union so far
@@ -38,10 +38,12 @@
     union along an axis that an operand regroups into in tiles that do not
     divide both extents is undone.
 
-    Each operand is read at the union moved back to its axes. Where that is
-    its own placement, it is read there. Where its own placement holds on
-    each device the window it is read at, as a value whole on every device
-    does, it is read by a view of that window.
+    Each operand is read at the union moved back to its axes, but a sum the
+    operation adds to its results ({!route}'s [addend]), which is read at the
+    results' placement moved back to its axes. Where that is its own placement,
+    it is read there. Where its own placement holds on each device the window it
+    is read at, as a value whole on every device does, it is read by a view of
+    that window.
 
     The route raises [Invalid_argument] where an operand is read neither
     way, so that a device of the results needs a window of it the device
@@ -245,8 +247,8 @@ type terms =
           at the union without its sum. Where the devices would compute by
           partials, a partial operand raises as for [Closes]. *)
   | Sums
-      (** A contraction that asks for its sum, or whose [a] or [b] is one:
-          as [Keeps], but the grid axes that cut an axis it reduces leave
+      (** A contraction that asks for its sum, or whose [a], [b] or [init] is
+          one: as [Keeps], but the grid axes that cut an axis it reduces leave
           the results a sum over them too, in place of copies, each device
           computing its term from its tiles ({!Partial}). *)
 
@@ -279,35 +281,40 @@ val route :
   ?named:(int -> Grid.t -> named option) ->
   ?positions:int list ->
   ?terms:terms ->
+  ?addend:int ->
   rule ->
   'd Devices.placement array ->
   int array array ->
   'd t
-(** [route ~by ~named ~positions ~terms r ps shapes] routes an operation of rule
-    [r] over operands at [ps] of [shapes], as the module's preamble states,
-    the operands numbered in [positions] (default none) holding positions
-    the others are read at, and its partial operands as [terms] (default
-    [Closes]) says. [ps] and [shapes] are of one positive length, and
-    [r] names each axis of each operand. Operands all at one placement are
-    read there and their results lie there, where it cuts no axis or [r] is
-    [Elementwise]. A route reads an operand at a placement other than its
-    own only through views of its arrays, or, for its positions, by moving
-    them there ({!gathers}). An axis
-    that [r] reduces and that has no element is read whole by every
-    operand; one it scans keeps its cut, and the devices compute by
-    windows; one it indexes keeps its cut, and every other axis keeps
-    its own.
+(** [route ~by ~named ~positions ~terms ~addend r ps shapes] routes an operation
+    of rule [r] over operands at [ps] of [shapes], as the module's preamble
+    states, the operands numbered in [positions] (default none) holding
+    positions the others are read at, and its partial operands as [terms]
+    (default [Closes]) says. The operand numbered [addend] (default none) is one
+    the operation adds to its results, as a contraction's [init]. Where it is a
+    sum that [terms] keeps, its cuts join the union and its sum does not: it is
+    read as the results' terms, each device adding its own, so it is a sum over
+    the results' groups; results that are no sum without it are one over its
+    groups, and join it on each group's first device. [ps] and [shapes] are of
+    one positive length, and [r] names each axis of each operand. Operands all
+    at one placement are read there and their results lie there, where it cuts
+    no axis or [r] is [Elementwise]. A route reads an operand at a placement
+    other than its own only through views of its arrays, or, for its positions,
+    by moving them there ({!gathers}). An axis that [r] reduces and that has no
+    element is read whole by every operand; one it scans keeps its cut, and the
+    devices compute by windows; one it indexes keeps its cut, and every other
+    axis keeps its own.
 
-    Raises [Invalid_argument] naming [by] if an operand's placement cuts an
-    axis its shape lacks ({!Grid.window}), with the preamble's message
-    where an operand cannot be read where it lies, and naming the
-    [Nx.place] that closes a partial operand where [terms] does not keep it
-    or where two partial operands are sums over other groups. Where
-    [named i q] (default [None]) is [Some n] for the operand [i] a refusal
-    names, and [q] the grid that places it as the remedy needs, the message
-    names [n] in its place: [n.by], then [n.name], [n.at], [n.place] and
-    [n.read] where the preamble's message names the operand, its placement,
-    [Nx.place] and its remedy. *)
+    Raises [Invalid_argument] naming [by] if an operand's placement cuts an axis
+    its shape lacks ({!Grid.window}), with the preamble's message where an
+    operand cannot be read where it lies, and naming the [Nx.place] that closes
+    a partial operand where [terms] does not keep it, where two partial operands
+    are sums over other groups, or where [addend] is a sum over other groups
+    than the results'. Where [named i q] (default [None]) is [Some n] for the
+    operand [i] a refusal names, and [q] the grid that places it as the remedy
+    needs, the message names [n] in its place: [n.by], then [n.name], [n.at],
+    [n.place] and [n.read] where the preamble's message names the operand, its
+    placement, [Nx.place] and its remedy. *)
 
 val backward : rule -> int -> int array -> Grid.t -> Grid.t
 (** [backward r i s q] is the grid of operand [i], of shape [s], that
