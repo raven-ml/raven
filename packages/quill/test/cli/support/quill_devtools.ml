@@ -53,6 +53,21 @@ let find () =
    this process, whose threads serve pages, does not fork. *)
 let script = {|exec "$0" "$@" 3<&0 4>&1 0</dev/null 1>/dev/null|}
 
+(* Chrome headless on Linux finds no input device, so its pages see no pointer,
+   as the media features [pointer] and [hover] say, and a control shown only on
+   hover takes no click. The suite clicks as a desktop user does, so Chrome
+   reports a fine pointer that hovers, as it does headless on macOS. In Blink's
+   settings, pointer type 4 is fine and hover type 2 hovers. *)
+let mouse =
+  "--blink-settings="
+  ^ String.concat ","
+      [
+        "primaryPointerType=4";
+        "availablePointerTypes=4";
+        "primaryHoverType=2";
+        "availableHoverTypes=2";
+      ]
+
 let start chrome =
   (* A write to a Chrome that died fails with EPIPE, and the test says so. *)
   Sys.set_signal Sys.sigpipe (Signal_handle ignore);
@@ -66,6 +81,7 @@ let start chrome =
       "--remote-debugging-pipe";
       "--no-first-run";
       "--no-default-browser-check";
+      mouse;
     ]
     @ (if Unix.geteuid () = 0 then [ "--no-sandbox" ] else [])
     @ [ "--user-data-dir=" ^ profile; "about:blank" ]

@@ -19,7 +19,8 @@ val find : unit -> (string, string) result
 
 val start : string -> t
 (** [start file] starts the Chrome [file] headless, on a temporary user data
-    directory. *)
+    directory. Its pages match [(pointer: fine)] and [(hover: hover)], as a
+    desktop's with a mouse do, on every system. *)
 
 val close : t -> unit
 (** [close t] closes [t]'s pipe, waits for Chrome to exit, kills it by its pid

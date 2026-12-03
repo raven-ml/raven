@@ -1237,11 +1237,11 @@ html.live {
 }
 
 /* With script, a block of code sits in a box with a button that copies it,
-   at its top right, shown under the pointer or the focus: on a touch screen,
-   once the code is tapped, since a tap also hovers. Hidden, it takes no tap,
-   which reaches the code. On a touch screen its target reaches 10px past
-   each edge, 44px tall, past its 1px border, while it draws 24px, inside a
-   box of one line. */
+   at its top right, shown under a pointer that hovers or with the focus: on a
+   touch screen, once the code is tapped, which focuses it. Hidden, it takes
+   no tap, which reaches the code. On a touch screen its target reaches 10px
+   past each edge, 44px tall, past its 1px border, while it draws 24px, inside
+   a box of one line. */
 .quill .code-box {
   position: relative;
 }
