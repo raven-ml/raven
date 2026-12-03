@@ -40,10 +40,8 @@ let multiplier ~by path scale dt r =
 
 let cut axis x = List.mem axis (Nx.Placement.cut_axes (Nx.placement x))
 
-(* [l]'s rank, its factors being [[| r; n |]] and [[| m; r |]] and whole along
-   their rank axis: the term's second product reads the first along that axis on
-   each device. *)
-let rank ~by path l =
+(* [l]'s rank, its factors being [[| r; n |]] and [[| m; r |]]. *)
+let shaped ~by path l =
   let fit =
     Nx.ndim l.a = 2
     && Nx.ndim l.b = 2
@@ -53,21 +51,29 @@ let rank ~by path l =
   if not fit then
     refuse ~by path "factors a %a and b %a are not [r; n] and [m; r], r >= 1"
       Nx.pp_shape (Nx.shape l.a) Nx.pp_shape (Nx.shape l.b);
+  Nx.dim 0 l.a
+
+(* [l]'s rank, its factors whole along their rank axis: the term's second
+   product reads the first along that axis on each device. *)
+let rank ~by path l =
+  let r = shaped ~by path l in
   if cut 0 l.a then refuse ~by path "factor a is cut along its rank axis";
   if cut 1 l.b then refuse ~by path "factor b is cut along its rank axis";
-  Nx.dim 0 l.a
+  r
 
 let exact ~by path x dt =
   if not (Nx.Dtype.exact (Nx.dtype x) dt) then
     refuse ~by path "%a is not exact into the adapter's %a" Nx.pp_dtype
       (Nx.dtype x) Nx.pp_dtype dt
 
-(* [l]'s rank, [l] being an adapter of the matrix [w]. *)
-let rank_for ~by path l w =
+let matrix ~by path w =
   if Nx.ndim w <> 2 then
     refuse ~by path "an adapter of a value of shape %a, which is no matrix"
-      Nx.pp_shape (Nx.shape w);
-  let r = rank ~by path l in
+      Nx.pp_shape (Nx.shape w)
+
+(* [l]'s factors have the extents and the dtype an adapter of the matrix [w]
+   has. *)
+let fits ~by path l w =
   let m = Nx.dim 0 w and n = Nx.dim 1 w in
   if Nx.dim 1 l.a <> n || Nx.dim 0 l.b <> m then
     refuse ~by path
@@ -75,7 +81,13 @@ let rank_for ~by path l w =
        takes"
       Nx.pp_shape (Nx.shape l.a) Nx.pp_shape (Nx.shape l.b) n m Nx.pp_shape
       (Nx.shape w);
-  exact ~by path w (Nx.dtype l.a);
+  exact ~by path w (Nx.dtype l.a)
+
+(* [l]'s rank, [l] being an adapter of the matrix [w]. *)
+let rank_for ~by path l w =
+  matrix ~by path w;
+  let r = rank ~by path l in
+  fits ~by path l w;
   r
 
 (* Constructors *)
@@ -89,6 +101,11 @@ let factor_at ~by path w ~axis =
   | [ _ ] -> Nx.beside w
   | _ -> refuse ~by path "the matrix is cut along both of its axes"
 
+(* Where the factors [a] and [b] of an adapter of [w] lie. *)
+let factors_at ~by path w =
+  let a_at = factor_at ~by path w ~axis:1 in
+  (a_at, factor_at ~by path w ~axis:0)
+
 let make_by (type b c d) ~by (module M : Nx.Ptree.S) ~(key : d Nx.Rng.key)
     ~ranks (dt : (float, c) Nx.dtype) (model : ((float, b, d) Nx.t, d) M.t) :
     (((float, c, d) Nx.t, d) t option, d) M.t =
@@ -100,8 +117,7 @@ let make_by (type b c d) ~by (module M : Nx.Ptree.S) ~(key : d Nx.Rng.key)
     if r < 1 then refuse ~by path "rank %d is not positive" r;
     exact ~by path w dt;
     let m = Nx.dim 0 w and n = Nx.dim 1 w in
-    let a_at = factor_at ~by path w ~axis:1 in
-    let b_at = factor_at ~by path w ~axis:0 in
+    let a_at, b_at = factors_at ~by path w in
     let key = Nx.Rng.fold_in key !index in
     let u = Nx.Rng.uniform_at a_at ~key dt [| r; n |] in
     (* [2u - 1] is exact in [dt], so each draw rounds once, at the bound. *)
@@ -170,6 +186,14 @@ let merged (type b d) (module M : Nx.Ptree.S)
   Nx.Ptree.Payload.map (module M) (fun _ w -> merged_matrix w) model
 
 (* One matrix *)
+
+let place ~matrix:w l =
+  let by = "Lora.place" in
+  matrix ~by Path.root w;
+  ignore (shaped ~by Path.root l : int);
+  fits ~by Path.root l w;
+  let a_at, b_at = factors_at ~by Path.root w in
+  { a = Nx.place a_at l.a; b = Nx.place b_at l.b }
 
 let apply ~scale l x =
   let by = "Lora.apply" in

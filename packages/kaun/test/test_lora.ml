@@ -1078,6 +1078,72 @@ let test_make_lies =
       equal ~msg:"a" (placement ()) a_at (Nx.placement l.a);
       equal ~msg:"b" (placement ()) b_at (Nx.placement l.b))
 
+(* place *)
+
+(* Where the factors given to [Lora.place] lie: on the host, whole on the two
+   devices, or each cut by them along its rank axis, which [Lora.adapted]
+   refuses. *)
+type source = From_host | From_devices | Rank_cut
+
+let source_name = function
+  | From_host -> "the host"
+  | From_devices -> "two devices, whole"
+  | Rank_cut -> "two devices, cut along their rank axes"
+
+type factors = Factors : ('e Nx.float32_t, 'e) Lora.t -> factors
+
+(* An adapter of rank 2 of a [4; 6] matrix, with a [-0.] and a NaN. *)
+let source_factors source =
+  let a = Array.init 12 (fun i -> float_of_int i -. 5.5) in
+  let b = Array.init 8 (fun i -> 0.25 *. float_of_int i) in
+  a.(0) <- -0.;
+  b.(7) <- Float.nan;
+  let a = of_floats f32 [| 2; 6 |] a and b = of_floats f32 [| 4; 2 |] b in
+  match source with
+  | From_host -> Factors { a; b }
+  | From_devices ->
+      let (Set d) = Lazy.force two in
+      Factors { a = Nx.place d.on a; b = Nx.place d.on b }
+  | Rank_cut ->
+      let (Set d) = Lazy.force two in
+      Factors
+        { a = Nx.place (d.split ~axis:0) a; b = Nx.place (d.split ~axis:1) b }
+
+let test_place_lies =
+  let rows =
+    List.concat_map
+      (fun where ->
+        List.map (fun s -> (where, s)) [ From_host; From_devices; Rank_cut ])
+      (Host :: as_made)
+  in
+  cases
+    ~id:(fun (where, source) ->
+      Printf.sprintf "a matrix on %s, factors on %s" (where_name where)
+        (source_name source))
+    "place lays an adapter where make lays one for the matrix, its elements \
+     kept, and adapted takes it"
+    rows
+    (fun (where, source) ->
+      let (Set d) = set_of where in
+      let w_at, _, _, _ = lay d where in
+      let layer =
+        { Linear.w = Nx.place w_at (Nx.zeros Nx.bfloat16 [| 4; 6 |]); b = None }
+      in
+      let key = Nx.Rng.place d.on (Nx.Rng.key 0) in
+      let made =
+        Lora.make (module Linear) ~key ~ranks:(fun _ -> Some 2) f32 layer
+      in
+      let made = require_some made.w in
+      let (Factors l) = source_factors source in
+      let placed = Lora.place ~matrix:layer.w l in
+      equal ~msg:"where a lies" (placement ()) (Nx.placement made.a)
+        (Nx.placement placed.a);
+      equal ~msg:"where b lies" (placement ()) (Nx.placement made.b)
+        (Nx.placement placed.b);
+      equal ~msg:"a" value (value_of l.a) (value_of placed.a);
+      equal ~msg:"b" value (value_of l.b) (value_of placed.b);
+      ignore (adapted_layer ~scale:(Lora.Alpha 1.) layer placed))
+
 (* Agreement with the merged matrix
 
    At float64 the accumulator is the dtype, so only nx's stated bounds apply.
@@ -1796,6 +1862,44 @@ let test_one_refuses =
         (apply ~scale:(Rs_alpha Float.neg_infinity) fits x);
     ]
 
+(* An adapter on the host given a matrix that four devices cut along both of its
+   axes. *)
+let place_cut_both () =
+  let (module Q) = Lazy.force four in
+  let mesh = Nx.Mesh.v Q.v [ ("x", 2); ("y", 2) ] in
+  let both = Nx.Placement.mesh mesh [ (0, [ "x" ]); (1, [ "y" ]) ] in
+  let w = Nx.place both (Nx.zeros f32 [| 4; 4 |]) in
+  ignore (Lora.place ~matrix:w (zeros_lora f32 [| 2; 4 |] [| 4; 2 |]))
+
+let test_place_refuses =
+  let place l w () = Lora.place ~matrix:w l in
+  let fits = zeros_lora f32 [| 2; 4 |] [| 3; 2 |] in
+  let w = Nx.zeros f32 [| 3; 4 |] in
+  refusals "place raises, without a path"
+    [
+      refuses "a value that is no matrix"
+        "Lora.place: an adapter of a value of shape [3; 4; 1], which is no \
+         matrix"
+        (place fits (Nx.zeros f32 [| 3; 4; 1 |]));
+      refuses "factors of another matrix"
+        "Lora.place: factors a [2; 5] and b [3; 2] are not [r; 4] and [3; r], \
+         as the matrix [3; 4] takes"
+        (place (zeros_lora f32 [| 2; 5 |] [| 3; 2 |]) w);
+      refuses "factors of two ranks"
+        "Lora.place: factors a [2; 4] and b [3; 3] are not [r; n] and [m; r], \
+         r >= 1"
+        (place (zeros_lora f32 [| 2; 4 |] [| 3; 3 |]) w);
+      refuses "factors of rank 0"
+        "Lora.place: factors a [0; 4] and b [3; 0] are not [r; n] and [m; r], \
+         r >= 1"
+        (place (zeros_lora f32 [| 0; 4 |] [| 3; 0 |]) w);
+      refuses "a float64 matrix, a float32 adapter"
+        "Lora.place: float64 is not exact into the adapter's float32"
+        (place fits (Nx.zeros f64 [| 3; 4 |]));
+      refuses "a matrix cut along both of its axes"
+        "Lora.place: the matrix is cut along both of its axes" place_cut_both;
+    ]
+
 let model : ((Nx.host Nx.float64_t, Nx.host) Model.t, Nx.host) T.t =
   T.instantiate (module Model)
 
@@ -2254,6 +2358,7 @@ let () =
                (made ~dtypes:dtype_pair) law_make;
              test_make_lies;
            ];
+         group "place" [ test_place_lies ];
          group "init"
            [ prop "is make at float32" (made ~dtypes:into_float32) law_init ];
          group "reads"
@@ -2356,6 +2461,7 @@ let () =
              test_make_refuses;
              test_adapted_refuses;
              test_one_refuses;
+             test_place_refuses;
              test_donated_refuses;
              test "raise as the functions of nx they call do" test_raises_as_nx;
              test

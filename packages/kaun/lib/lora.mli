@@ -218,8 +218,22 @@ val merged :
 (** {1:one One matrix}
 
     A matrix with no position among a model's parameters takes its adapter by
-    these functions, with a [scale] of its own. A packed matrix takes its term
-    with {!apply}, and an entry of a file its merged matrix with {!merge}. *)
+    these functions. A packed matrix takes its term with {!apply}, and an entry
+    of a file its merged matrix with {!merge}, each at a [scale] of its own. *)
+
+val place :
+  matrix:(float, 'b, 'd) Nx.t ->
+  ((float, 'c, 'e) Nx.t, 'e) t ->
+  ((float, 'c, 'd) Nx.t, 'd) t
+(** [place ~matrix:w l] is [l] with its factors placed where {!make} lays an
+    adapter of [w] ({!Nx.place}). [a] lies as [w] does along its inputs and [b]
+    as [w] does along its outputs, each whole along its rank axis. Factors read
+    from a file enter a model on devices this way.
+
+    Raises [Invalid_argument] if [w] is not a matrix, [l]'s factors are not
+    [[| r; n |]] and [[| m; r |]] for [w]'s [[| m; n |]] with [r >= 1], [w]'s
+    dtype is not exact into [l]'s ({!Nx.Dtype.exact}), or devices cut [w] along
+    both of its axes. *)
 
 val apply :
   scale:scale ->

@@ -5303,6 +5303,8 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- Add `Lora.place`, which lays an adapter for a matrix as `Lora.make` lays
+  one, so factors read from a file enter a model on devices.
 - Add `Kaun.Lora`, low-rank adapters of a model's matrices. `Lora.make` makes
   them, `Lora.adapted` gives the model whose `Linear.apply` and
   `Embedding.apply` add each adapter's part, and `Lora.merged` merges them.
