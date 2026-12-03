@@ -1047,10 +1047,17 @@ let columns acc line src dst =
     ~tables:(width * roots step.l)
 
 (* A line of one step: the contiguous step on rows; side by side where no side
-   is scattered or wide, which spares the transposes' passes over memory: on an
-   M1 Max it took 1.1 to 2.8 times less from 64 x 3 to 1024 x 4096, one group of
-   lines or many; the column step where it fits, whose bytes keep it below the
-   transposes; else the transposes. *)
+   is scattered, nor wide, past a step's 32-bit offsets; the column step where
+   it fits, whose bytes keep it below the transposes; else the transposes.
+
+   Side by side needs no comparison. Counted by distinct cache lines, as the
+   cache serves groups that run together, moving the lines reads the same lines
+   of each side and adds a write and a read of the workspace a point of each
+   side it moves, so it never moves fewer bytes. A group's charge bounds each of
+   its runs from their worst start, which overstates a straddled run's lines:
+   columns 15 to 17 of 32 along axis 1 of 64 x 2048 x 32 are charged 384 bytes a
+   point against the transposes' 288, and their groups touch 164. On an M1 Max
+   side by side took 1.1 to 2.8 times less from 64 x 3 to 1024 x 4096. *)
 let short acc line src dst =
   let step = line.steps.(0) in
   let apart s = s.access = Scattered || wide s in

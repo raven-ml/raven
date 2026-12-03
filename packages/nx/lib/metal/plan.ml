@@ -126,9 +126,9 @@ type t = {
    Max, a lone group of 256 threads copying with one load in flight a thread
    moved 19.9 GB/s, and a core of a full wave 11.0 to 11.7. The least share
    among the M1 to M4 GPUs, base, Pro, Max and Ultra, is the 18-core M3 Pro's:
-   0.85 of 150 GB/s over 18 cores, 7.1 GB/s, against the M1's 8.3. The 0.85 is
-   the M1's fraction above, assumed of every GPU. The share bounds traffic; a
-   group whose threads wait on their reads counts the waits in its chain.
+   0.85 of 150 GB/s over 18 cores, 7.1 GB/s, against the 8-core M1's 7.25. The
+   0.85 is the M1's fraction above, assumed of every GPU. The share bounds
+   traffic; a group that waits on its reads counts the waits in its chain.
 
    A launch has a fixed cost, the command processor's, which no count of the
    launch's states. It bounds microseconds: a choice between plans of different

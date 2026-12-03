@@ -98,7 +98,7 @@
     {b Time.} Metal ends a command buffer that runs too long and the device is
     lost: every later call on [d] raises {!Rig.Lost}, and after repeated losses
     macOS may revoke the process's access to the GPU. Each launch's estimated
-    time on an M1 of 7 cores, taken to be the slowest GPU nx.metal computes on,
+    time on 7 cores each at the least share of bandwidth among nx.metal's GPUs,
     is at most 50 ms, and longer work runs as several launches. The estimate
     bounds a launch within its submission, and is meant to err high there; the
     submission's own start, about 21 us of a lone call's 25 us on an M1 Max, is
