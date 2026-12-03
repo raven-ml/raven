@@ -162,7 +162,7 @@ let t975 df =
       (Nx.arange_at (Nx.beside df) Nx.int32 0 halvings 1)
   in
   let t = Nx.exp (Nx.mul_s (Nx.add lo hi) 0.5) in
-  Nx.where (Nx.greater df (Nx.zeros_like df)) t (Nx.full_like df Float.infinity)
+  Nx.where (Nx.greater_s df 0.) t (Nx.full_like df Float.infinity)
 
 let expectation (type u f) (u : (u, 'd) Nx.Ptree.t) (f : u -> (float, f, 'd) Nx.t)
     (z : (u, f, 'd) t) =
@@ -173,9 +173,7 @@ let expectation (type u f) (u : (u, 'd) Nx.Ptree.t) (f : u -> (float, f, 'd) Nx.
   let w = Nx.exp z.sample.log_weights in
   (* Draws of weight zero, such as padding, carry no value. *)
   let fx =
-    Nx.where
-      (Nx.reshape [| n; 1 |] (Nx.greater w (Nx.zeros_like w)))
-      fx (Nx.zeros_like fx)
+    Nx.where (Nx.reshape [| n; 1 |] (Nx.greater_s w 0.)) fx (Nx.zeros_like fx)
   in
   let mean = Nx.matmul (Nx.reshape [| 1; n |] w) fx in
   let variance =
@@ -196,9 +194,7 @@ let expectation (type u f) (u : (u, 'd) Nx.Ptree.t) (f : u -> (float, f, 'd) Nx.
       in
       let means =
         Nx.div sums
-          (Nx.where
-             (Nx.greater total (Nx.zeros_like total))
-             total (Nx.ones_like total))
+          (Nx.where (Nx.greater_s total 0.) total (Nx.ones_like total))
       in
       Nx.mul_s
         (Nx.sum ~axes:[ 0 ] ~keepdims:true

@@ -132,9 +132,7 @@ let chain_variance m v =
     Nx.sum ~axes:[ 1 ]
       (Nx.reshape [| k; 2 |] (Nx.slice [ Nx.R (0, 2 * k) ] gamma))
   in
-  let positive =
-    Nx.cumprod (Nx.cast (Nx.dtype v) (Nx.greater pairs (Nx.zeros_like pairs)))
-  in
+  let positive = Nx.cumprod (Nx.cast (Nx.dtype v) (Nx.greater_s pairs 0.)) in
   let tau =
     Nx.sub
       (Nx.mul_s (Nx.sum (Nx.mul positive (Nx.cummin pairs))) 2.)
@@ -366,8 +364,7 @@ let evidence (type f) (s : (_, f, 'd) state) =
      - ln Z_β]. At [β = 0] a particle's [L^0] is 1, a likelihood of [-inf]
      included. *)
   let tempered =
-    Nx.where
-      (Nx.greater s.beta (Nx.zeros_like s.beta))
+    Nx.where (Nx.greater_s s.beta 0.)
       (Nx.mul s.beta s.likelihood)
       (Nx.zeros_like s.likelihood)
   in
