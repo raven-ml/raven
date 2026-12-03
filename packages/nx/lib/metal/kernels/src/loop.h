@@ -865,16 +865,18 @@ template <uint V> static inline void scan_mode(thread const loop &c, uint gid) {
     if (epi) continue;
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (l == 0 && (V == 4 || !key_generic)) {
+      /* The key's chain is the compute type's, so the chain takes it as a
+         constant: a term then narrows to the carrier with no branch. */
       const uint n = uint(min(SV, len - min(len, at)));
       if (key_chain_int)
-        s = chain_words<int>(c, r.rk, r.ct, r.carrier, s, n, S, first_item,
-                              tp, rp, start + at);
+        s = chain_words<int>(c, r.rk, NX_LOOP_I32, r.carrier, s, n, S,
+                             first_item, tp, rp, start + at);
       else if (key_chain_uint)
-        s = chain_words<uint>(c, r.rk, r.ct, r.carrier, s, n, S, first_item,
-                               tp, rp, start + at);
+        s = chain_words<uint>(c, r.rk, NX_LOOP_U32, r.carrier, s, n, S,
+                              first_item, tp, rp, start + at);
       else
-        s = chain_words<float>(c, r.rk, r.ct, r.carrier, s, n, S, first_item,
-                                tp, rp, start + at);
+        s = chain_words<float>(c, r.rk, NX_LOOP_F32, r.carrier, s, n, S,
+                               first_item, tp, rp, start + at);
     } else if (l == 0) {
       const uint n = uint(min(SV, len - min(len, at)));
       for (uint e = 0; e < n; e++) {
