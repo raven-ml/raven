@@ -147,12 +147,13 @@ val plan : gpu:Plan.gpu -> extents -> t option
       at least half of [G = spread]; else
       [max 1 (min 64 (min ⌊r / 8⌋ ⌈G / T⌉))];
     + launches of whole ranges, each of the most tiles that keep its estimate
-      within {!Plan.allowed}[ ()] and are a multiple of
-      [lcm (G, tiles_n 2^swizzle)], the last taking the rest; where one such
-      unit already exceeds it, windows of one unit, each over chunks of the most
-      terms, a multiple of 32, that keep it within, in increasing k; where one
-      unit's 32 terms exceed it, the same in units of [tiles_n 2^swizzle] tiles,
-      then of one tile.
+      within {!Plan.allowed}[ ()] and are a multiple of a unit, the last taking
+      the rest: [lcm (G, tiles_n 2^swizzle)] tiles, else [tiles_n 2^swizzle],
+      else one, the first whose windows hold at least a wave of [gpu]'s groups,
+      [⌈resident cores / S⌉] tiles, or every tile; else windows of one unit,
+      each over chunks of the most terms, a multiple of 32, that keep it within,
+      in increasing k, the first unit whose 32 terms do; else whole ranges in
+      windows of fewer tiles than a wave.
 
     Only the launches depend on [gpu], [e.nk] and [e.source]. It allocates its
     launches and touches no device. *)
@@ -213,11 +214,11 @@ module Vector : sig
 
   val terms : key -> rows:bool -> int
   (** [terms key ~rows] is the most terms of a call over a weight of [key], a
-      [Rows] call's where [rows]: [2{^23}] for [Dense_f32], [2{^22}] for
-      [Dense_f16] and [Dense_bf16], [2{^19}] for [E2m1_by_exponent] and
-      [Int8_by_value], [2{^18}] in a [Rows] call. One column group at every row
-      count to {!bound}, n x k or k x n, plans within {!Plan.budget} at each, so
-      {!plan} finds launches for every call they take. *)
+      [Rows] call's where [rows]: [2{^20}] for [Dense_f32], [Dense_f16] and
+      [Dense_bf16], [2{^19}] for [E2m1_by_exponent] and [Int8_by_value],
+      [2{^18}] in a [Rows] call. One column group at every row count to
+      {!bound}, n x k or k x n, plans within {!Plan.budget} at each, so {!plan}
+      finds launches for every call they take. *)
 
   val columns : int
   (** [columns] is 256, the least columns of a vector call. *)

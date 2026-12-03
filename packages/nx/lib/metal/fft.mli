@@ -385,8 +385,7 @@ val c2c :
     - a line of one step with both sides [Rows] takes the [Contiguous] step;
     - one of one step of at most {!side_most} points, [n - 1] for Rader's and
       [m] for Bluestein's, with no side [Scattered] or wide, takes the
-      [Side_by_side] step where its {!field-call.seconds} are at most those of
-      the transposes below;
+      [Side_by_side] step;
     - one of 4096 points, 7-smooth, whose sides are [complex64], [Columns] and
       not wide, [d] lines one element apart along the innermost axis of their
       batch, [d >= ]{!column_lines}, takes the column step where the bytes

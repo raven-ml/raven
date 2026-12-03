@@ -103,23 +103,26 @@
     bounds a launch within its submission, and is meant to err high there; the
     submission's own start, about 21 us of a lone call's 25 us on an M1 Max, is
     not estimated. It adds the time of the launch's dispatch, 1.37 us at most
-    for an empty kernel in a chain of dependent dispatches on an M1 Max, the
-    time of its memory traffic at 58 GB/s, 0.85 of the M1's bandwidth, counting
-    every 128-byte line its operands' elements could touch wherever they lie,
-    once for each run of touches a line or less apart, so that a line read again
-    after the launch has moved others counts again, the time of its work over
-    the lanes the launch fills at 0.91 of a [float32] operation a lane and a
-    cycle, the rate independent [fma]s reach on an M1 Max, at the GPU's
-    sustained clock, and the time of its longest chain of dependent steps for
-    each wave of the groups its cores hold at once, as many as Metal lets a
-    group of the kernel have threads. A dependent step's time, a dependent
-    read's and a padded load's decode are measured, on an M1 Max; the operations
-    each other section weighs are estimates. A call whose launches are estimated
-    to take longer than 10 s together, or of more than 10{^ 5} launches, runs as
-    several submissions in order, each of at most 10 s and 10{^ 5} launches.
-    Once a call has submitted work estimated past 39 ms, it commits the GPU's
-    work ({!Rig.Point.reached}), so that a command buffer holds at most 20 s of
-    one domain's calls.
+    for an empty kernel in a chain of dependent dispatches on an M1 Max, then
+    that of its most loaded core, which runs [⌈g / 7⌉] of its [g] groups: the
+    time of their memory traffic at 7.08 GB/s, the least share of its GPU's
+    bandwidth a core of the M1 to M4 GPUs reads at, 0.85 of the M3 Pro's 150
+    GB/s over its 18 cores, counting every 128-byte line its operands' elements
+    could touch wherever they lie, once for each run of touches a line or less
+    apart, so that a line read again after the launch has moved others counts
+    again, the time of their work over the lanes they fill at 0.91 of a
+    [float32] operation a lane and a cycle, the rate independent [fma]s reach on
+    an M1 Max, at the GPU's sustained clock, and the time of its longest chain
+    of dependent steps, a thread's waits on its reads included, for each wave of
+    the groups its cores hold at once, as many as Metal lets a group of the
+    kernel have threads. A dependent step's time, a dependent read's and a
+    padded load's decode are measured, on an M1 Max; the operations each other
+    section weighs are estimates. A call whose launches are estimated to take
+    longer than 10 s together, or of more than 10{^ 5} launches, runs as several
+    submissions in order, each of at most 10 s and 10{^ 5} launches. Once a call
+    has submitted work estimated past 39 ms, it commits the GPU's work
+    ({!Rig.Point.reached}), so that a command buffer holds at most 20 s of one
+    domain's calls.
 
     {b Float64 and complex128.} The GPU has no float64 arithmetic. A kernel
     declines every call that computes on a [float64] or [complex128] value:
@@ -366,10 +369,9 @@
     workspace, and launches of a group each output merge them. A group whose
     terms take longer than a launch allows runs in launches that each take a run
     of each thread's terms, leaving its threads' states in workspace for the
-    next. On an M1 Max, a [Logsumexp] of [float32] terms is declined from about
-    2{^ 30} elements down 8192 columns, its outputs side by side and its terms a
-    row apart, 2{^ 30.8} along rows of 4 terms and 2{^ 32.8} along rows of 8192;
-    a [Moments] or a sum later.
+    next. A [Logsumexp] of [float32] terms plans to at least 2{^ 30.5} elements
+    down 8192 columns, its outputs side by side and its terms a row apart, along
+    rows of 4 terms and along rows of 8192.
 
     A scan by a monoid along an axis of extent 1 runs as a map too: each result
     is its term at its carrier, folded into the carry, which comes first, where
@@ -403,10 +405,10 @@
     block's results, in parallel, each from the network's result at the end of
     the block before. A [Moments] scan first maps each slice's first term, as a
     [float32], to the center its states deviate from. Where Metal lets a group
-    have 256 threads, the fewest, a 1-D slice of 2{^ 24} terms takes 0.43 s by
-    the estimate. A scan declines where one element's program takes a launch
-    past 50 ms by these weights: past about 2,300 nodes of a polynomial kind, or
-    1,800 of a [complex64] transcendental. *)
+    have 256 threads, the fewest, a 1-D slice of 2{^ 24} terms takes at most
+    0.44 s by the estimate. A scan declines where one element's program takes a
+    launch past 50 ms by these weights: past about 2,300 nodes of a polynomial
+    kind, or 1,800 of a [complex64] transcendental. *)
 
 (** {1:contractions Contraction}
 
@@ -545,21 +547,21 @@
     for [float4_e2m1fn] by [Exponent] codes and 3 for [int8] by [Value]s of
     [float16] or [float32], 16 for both in a [Rows] call; 2 for unscaled
     [float16] and [bfloat16]; 1 for unscaled [float32]. Their bounds on [K] are
-    [2{^23}] for unscaled [float32], [2{^22}] for unscaled [float16] and
-    [bfloat16], [2{^19}] for the scaled keys, [2{^18}] in a [Rows] call. The
-    wider operand is [b] where the rows number at most [b]'s bound a batch
-    element, the columns at least 256 and [K] at most [b]'s bound; else, but in
-    a [Rows] call, [a] where the columns number at most [a]'s bound, the rows at
-    least 256 and [K] at most [a]'s bound. A call without terms takes the tiles'
-    path. There an output's [r = ⌈K / 32⌉] spans of 32 terms are dealt to
-    [S = min 32 (2{^⌊log₂ r⌋})] lanes, span [j] to lane [j mod S]; each lane
-    sums its terms from [+0] in increasing k, one fused multiply-add a term; the
-    lanes' sums combine by halving, lane [l] adding lane [l + h]'s for
-    [h = S/2, ..., 1]; then [init], and one rounding into [dst]. A [Rows] row of
-    no group is [init] alone, or [+0]. So a vector call's bits depend on its
-    dtypes, whether it is scaled and [K] alone, and change where its rows or [K]
-    cross a key's bounds or its columns 256: these constants are part of the
-    contract. The error factor is the tiles' [γ(K + σ)].
+    [2{^20}] for the unscaled keys, [2{^19}] for the scaled keys, [2{^18}] in a
+    [Rows] call. The wider operand is [b] where the rows number at most [b]'s
+    bound a batch element, the columns at least 256 and [K] at most [b]'s bound;
+    else, but in a [Rows] call, [a] where the columns number at most [a]'s
+    bound, the rows at least 256 and [K] at most [a]'s bound. A call without
+    terms takes the tiles' path. There an output's [r = ⌈K / 32⌉] spans of 32
+    terms are dealt to [S = min 32 (2{^⌊log₂ r⌋})] lanes, span [j] to lane
+    [j mod S]; each lane sums its terms from [+0] in increasing k, one fused
+    multiply-add a term; the lanes' sums combine by halving, lane [l] adding
+    lane [l + h]'s for [h = S/2, ..., 1]; then [init], and one rounding into
+    [dst]. A [Rows] row of no group is [init] alone, or [+0]. So a vector call's
+    bits depend on its dtypes, whether it is scaled and [K] alone, and change
+    where its rows or [K] cross a key's bounds or its columns 256: these
+    constants are part of the contract. The error factor is the tiles'
+    [γ(K + σ)].
 
     {b Memory.} An operand is first copied in C order into workspace, but where
     loaders read it in place, unless its batch, free and contracting axes each
@@ -644,8 +646,8 @@
     {b Time.} The tiles run in blocks of [c] tiles: of 4 rows of tiles by all
     the columns of tiles where both number 8 or more, else of one row. A core
     holds as many tiles' groups at once as its 64 KiB of threadgroup memory and
-    its 3072 threads allow. A launch weighs its tiles' reads of [a] and [b], the
-    tiles a wave holds sharing the rows and columns they read, 4 bytes an output
+    its 3072 threads allow. A launch weighs the rows of [a] and the columns of
+    [b] its tiles read, once each, as the cache serves them, 4 bytes an output
     of a range's sum, twice where it resumes one, 2 operations a product, 4 for
     tiles of 16 x 64, and a chain of a step a term. A loader weighs its weight's
     bytes an element, and 512 operations an element it holds. A cast is a map of
@@ -658,10 +660,11 @@
     whole words: 16 rows of MXFP4's 5760 x 2880 stored k x n take about 0.42 ms
     on the M1 Max, and 0.66 ms where the weight starts 2 bytes into a word.
     Launches take whole ranges in windows of the most tiles within a launch's
-    time, a multiple of [lcm (G, c)] tiles. Where one such unit takes longer,
+    time, a multiple of [lcm (G, c)] tiles, else of [c] tiles, else of one,
+    while a window holds at least a wave of the GPU's groups or every tile. Else
     each launch takes one unit over a chunk of k, a multiple of 32 terms, in
-    increasing k, resuming the sums before it; where those take longer, units of
-    [c] tiles, then of one. A scaled operand's products take a thread an
+    increasing k, resuming the sums before it, the largest unit whose 32 terms
+    fit; else smaller windows. A scaled operand's products take a thread an
     element, in launches of the most elements within a launch's time. An integer
     call off the matrix units takes its outputs in windows of the most groups of
     256 within a launch's time, or one group a launch over chunks of k. A [Rows]
@@ -712,8 +715,8 @@
     instead as two launches of 16 lines a group, the first pass, then the other
     two, through workspace: a choice of speed, made from the layout, that
     computes the same bits. Lines of at most 2048 points that lie one element
-    apart may run side by side, a group's lines' same points together, where
-    that costs less than moving them into rows: the same bits too.
+    apart run side by side, a group's lines' same points together, where no side
+    is scattered or wide, in place of moving them into rows: the same bits too.
 
     A convolution runs its FFT of [m] points twice, each point of the first
     FFT's result multiplied by a kernel's between, then conjugated: in the
@@ -993,7 +996,7 @@
 
     A call declines where one step of one matrix is estimated past one launch's
     50 ms ({b Time}, above), as [eig]'s QR sweep is, a group a matrix, past an
-    order of about 3,250 at [float32] and 1,660 at [complex64]. Every other call
+    order of about 2,690 at [float32] and 1,530 at [complex64]. Every other call
     of them declines. Each computes on [a′], as {!section-matrices} states, and
     a matrix's results are a function of its values alone, whatever its batch.
 

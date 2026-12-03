@@ -596,32 +596,19 @@ let per_block b _ c = c * b
 
 (* The GPU the call is for, the launches planned so far, the last first, the
    workspace's bytes, and the byte from which the axis being planned takes its
-   own. A [tally] plans no launch: it sums each work's seconds as one launch,
-   [whole]. Without [columns], no line takes the column step. *)
+   own. Without [columns], no line takes the column step. *)
 type acc = {
   gpu : Plan.gpu;
   name : string;
-  tally : bool;
   columns : bool;
   mutable launches : launch list;
   mutable workspace : int;
   mutable base : int;
-  mutable whole : float;
   bases : int * int;
 }
 
 let start ~gpu ?(columns = true) ~bases name =
-  {
-    gpu;
-    bases;
-    name;
-    tally = false;
-    columns;
-    launches = [];
-    workspace = 0;
-    base = 0;
-    whole = 0.;
-  }
+  { gpu; bases; name; columns; launches = []; workspace = 0; base = 0 }
 
 (* The axis's workspace from its byte [at], and its first [bytes] taken. *)
 let ws acc at = Workspace (acc.base + at)
@@ -630,17 +617,6 @@ let take acc bytes = acc.workspace <- Int.max acc.workspace (acc.base + bytes)
 let push acc ~work ~src ~dst ~threads ~shared ~bytes ~ops ~chain ~tables blocks
     =
   if blocks > 0 then
-    acc.whole <-
-      acc.whole
-      +. Plan.seconds ~gpu:acc.gpu ~threads ~groups:(blocks, 1, 1)
-           {
-             Plan.bytes = bytes 0 blocks + tables;
-             lone = 0;
-             lones = 0;
-             ops = blocks * ops;
-             chain;
-           };
-  if blocks > 0 && not acc.tally then
     List.iter
       (fun (first_group, groups, cost, seconds) ->
         acc.launches <-
@@ -1070,28 +1046,18 @@ let columns acc line src dst =
   part Last_passes w dst ~shared:Kernels.fft_step_shared
     ~tables:(width * roots step.l)
 
-(* A path's estimate with each work one launch, which no launch budget changes:
-   a tally from [acc]'s workspace, apart from it. *)
-let estimate acc f =
-  let t = { acc with tally = true; launches = []; whole = 0. } in
-  f t;
-  t.whole
-
 (* A line of one step: the contiguous step on rows; side by side where no side
-   is scattered or wide and its estimate, each work one launch, is at most the
-   transposes'; the column step where it fits, whose bytes alone keep its
-   estimate below theirs; else the transposes. *)
+   is scattered or wide, which spares the transposes' passes over memory: on an
+   M1 Max it took 1.1 to 2.8 times less from 64 x 3 to 1024 x 4096, one group of
+   lines or many; the column step where it fits, whose bytes keep it below the
+   transposes; else the transposes. *)
 let short acc line src dst =
   let step = line.steps.(0) in
   let apart s = s.access = Scattered || wide s in
-  let cheaper path =
-    let moved t = transposed t line src dst in
-    if estimate acc path <= estimate acc moved then path acc else moved acc
-  in
   if src.access = Rows && dst.access = Rows then
     push_step acc ~line ~step ~path:Contiguous src dst
   else if step.l <= side_most && (not (apart src)) && not (apart dst) then
-    cheaper (fun t -> push_step t ~line ~step ~path:Side_by_side src dst)
+    push_step acc ~line ~step ~path:Side_by_side src dst
   else if acc.columns && column_fits line src dst then columns acc line src dst
   else transposed acc line src dst
 

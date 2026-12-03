@@ -109,12 +109,12 @@ val most_refs : int
     turns them into time, on the GPU its call is planned for ({!type-gpu}), with
     a core reading at the least share of its GPU's bandwidth known
     ({!core_share}). A device plans as a GPU of {!fewest_cores} cores, the M1's,
-    taken to be the slowest GPU nx.metal computes on. The estimate is meant to
-    err high: it adds the times of the launch's traffic, its work and its
-    longest chain, which the GPU overlaps, and each rate is one a launch reaches
-    at best. The rates below are measured, on the M1 Max, where they say so. A
-    family's weights, the counts it gives an operation, are its estimates where
-    it does not state a measurement. *)
+    the fewest of the GPUs nx.metal computes on. The estimate is meant to err
+    high: it adds the times of the launch's traffic, its work and its longest
+    chain, which the GPU overlaps, and each rate is one a launch reaches at
+    least, given its counts. The rates below are measured, on the M1 Max, where
+    they say so. A family's weights, the counts it gives an operation, are its
+    estimates where it does not state a measurement. *)
 
 type cost = {
   bytes : int;
@@ -125,7 +125,9 @@ type cost = {
       (** The traffic one group moves past its share of [bytes], which the core
           that runs it takes whole: the lines at a launch's two ends, a table
           its groups read once from memory, a combining group's reads of the
-          others' results. *)
+          others' results. A family may count the reads that one launch's groups
+          share as their union here, once: that rests on the GPU's cache serving
+          groups that run together, a cache assumption, not a rate. *)
   lones : int;
       (** The groups that each move [lone], at most the launch's: one for its
           ends or a table, a combining group for each slice it combines, as any
@@ -139,7 +141,10 @@ type cost = {
   chain : int;
       (** The longest sequence of dependent steps one group runs, which no other
           group shortens, in {e links}: a dependent [float32] operation is a
-          link, and a dependent read of device memory {!read_links}. *)
+          link, and a dependent read of device memory {!read_links}. A thread's
+          reads that wait on each other or on a full queue count {!read_links}
+          each, over the reads it keeps in flight: {!core_share} bounds traffic,
+          not waits. *)
 }
 (** The type for a launch's counts.
 
@@ -257,10 +262,6 @@ val gpu : cores:int -> granted:(Kernels.t -> int) -> gpu
     whole, on which Metal lets a group of [k]'s pipeline have [granted k]
     threads, which its registers bound.
 
-    The planners keep their launches within {!allowed}[ ()] only on a GPU of at
-    most 9 cores, where {!seconds} does not fall as a launch's groups grow. On
-    more cores, a planner may raise [Invalid_argument] from {!launch}.
-
     Raises [Invalid_argument] if [cores] is not positive. *)
 
 val cores : gpu -> int
@@ -281,22 +282,15 @@ val seconds :
     launch over [g] groups of [threads] threads, the product of [groups], of
     which a core holds [resident] at once (defaults to [1]), and cost [c]:
     {!dispatch}, plus [c.chain] at {!lane_rate} for each wave of
-    [resident * cores gpu] groups, plus the time of [c.bytes], [c.lone] and
-    [c.ops]:
-    - for [g < cores gpu], [c.bytes] and [c.lones] times [c.lone] at
-      {!bandwidth}, and [c.ops] over the lanes its groups fill, [threads] up to
-      {!lanes} a group, at {!op_rate};
-    - otherwise that of the core that runs [q = ceil (g / cores gpu)] groups,
-      each of [1/g] of [c.bytes] and [c.ops], and [min q c.lones] of them
-      [c.lone] each: their bytes at {!core_share}, and their ops over the lanes
-      [min q resident] groups of [threads] fill, up to {!lanes}, at {!op_rate}.
+    [resident * cores gpu] groups, plus the time of the core that runs
+    [q = ceil (g / cores gpu)] groups, each of [1/g] of [c.bytes] and [c.ops],
+    and [min q c.lones] of them [c.lone] each: their bytes at {!core_share}, and
+    their ops over the lanes [min q resident] groups of [threads] fill, up to
+    {!lanes}, at {!op_rate}.
 
-    At a group's cost, [c.lone] and [c.lones] that do not fall as [g] grows,
-    [c.lones <= g] and a [gpu] of at most 9 cores, a launch of more groups takes
-    no less time: a launch of [cores gpu - 1] groups reads their bytes at
-    {!bandwidth}, one of [cores gpu] reads one group's at {!core_share}, and
-    {!bandwidth} is 8.2 times {!core_share}, so [cores gpu - 1 <= 8.2]. For
-    [k >= 1], one of [k * cores gpu + 1] to [(k + 1) * cores gpu] groups takes
+    At a group's cost, [c.lone] and [c.lones] that do not fall as [g] grows, and
+    [c.lones <= g], a launch of more groups takes no less time, at any cores,
+    and for [k >= 0] one of [k * cores gpu + 1] to [(k + 1) * cores gpu] groups
     the same where [min q c.lones] is. So a [fits] that bounds [seconds] at the
     groups of each count holds of every count below one it holds of, as {!most}
     needs.

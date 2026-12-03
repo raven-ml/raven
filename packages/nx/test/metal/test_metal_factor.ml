@@ -699,11 +699,11 @@ let law_budget ?only c =
 
    At a budget of 30 us, which keeps a product's least launch (3.9 us) but not
    the leaf of a solve (124 us), an LU panel's groups take fewer rows and its
-   steps split over launches, and a QR panel's sums' old limit falls to tens of
-   thousands of rows. Tall panels past them: LUs of at most a narrow leaf's
-   columns, since past them a call holds a solve's leaf, up to 8,400,000 rows;
-   and a QR of more than 128 groups of 16 blocks, whose meetings' sums take a
-   stage of their own, resumed over launches. *)
+   steps split over launches; at a QR's least budget its panel's sums' old limit
+   falls to tens of thousands of rows. Tall panels past them: LUs of at most a
+   narrow leaf's columns, since past them a call holds a solve's leaf, up to
+   8,400,000 rows; and a QR of more than 128 groups of 16 blocks, whose
+   meetings' sums take a stage of their own, resumed over launches. *)
 let cut_budget = 30e-6
 
 let cuts =
@@ -1012,8 +1012,9 @@ let test_lu_cut (b : Support.backend) c =
           equal ~msg:(msg ^ ", perm") (array int) perm (int64s y.(2)))
     [ Plan.budget; cut_budget ]
 
-(* A QR past its sums' old limit meets its bound, and has the same bits at 30
-   us, where each sum stage resumes its totals over several launches. *)
+(* A QR past its sums' old limit meets its bound, and has the same bits at its
+   least budget, where each sum stage resumes its totals over several
+   launches. *)
 let test_qr_cut (b : Support.backend) c =
   let f = factors c in
   let cols, x = lu_operand c in
@@ -1025,13 +1026,15 @@ let test_qr_cut (b : Support.backend) c =
   in
   equal ~msg:"stages" (list int) (List.sort compare stages)
     (words_of qr K.la_qr_stage ts);
+  let least = least_budget (Qr f) [| x |] in
   let z, cut =
-    bounded cut_budget (fun () -> Plan.traced (fun () -> run b (Qr f) [| x |]))
+    bounded least (fun () -> Plan.traced (fun () -> run b (Qr f) [| x |]))
   in
   let summing (t : Plan.traced) =
     List.mem t.kernel qr && word t K.la_qr_stage >= K.la_qr_sum_b
   in
-  at_least ~msg:"a sum stage's first superblocks at 30 us" int ~than:2
+  at_least ~msg:"a sum stage's first superblocks at the least budget" int
+    ~than:2
     (List.length
        (List.sort_uniq compare
           (List.filter_map
@@ -1047,7 +1050,7 @@ let test_qr_cut (b : Support.backend) c =
       Array.iteri
         (fun i z ->
           equal
-            ~msg:(strf "at 30 us, result %d" i)
+            ~msg:(strf "at the least budget, result %d" i)
             same_bits
             (bits y.(i))
             (bits z))

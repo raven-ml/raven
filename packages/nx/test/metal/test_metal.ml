@@ -123,6 +123,111 @@ let law_around c =
   in
   equal (array string) want (elements whole)
 
+(* Runs [f] with launches of at most [s] seconds. *)
+let bounded s f =
+  Fun.protect
+    ~finally:(fun () -> Plan.bound_budget Plan.budget)
+    (fun () ->
+      Plan.bound_budget s;
+      f ())
+
+(* plan.mli: Plan.launch refuses a launch past the budget. *)
+let past_budget = "Plan.launch: past the time budget"
+
+(* Whether [plan ()] plans under launches of at most [s] seconds. No trace sees
+   its launches. *)
+let plans_within s plan = bounded s (fun () -> Result.is_ok (Plan.unseen plan))
+
+(* The least budget, within 1 %, under which [plan ()] plans, by bisection: the
+   planner's own boundary, which reads no rate or count. *)
+let least_within plan =
+  let rec go lo hi =
+    if hi /. lo < 1.01 then hi
+    else
+      let m = sqrt (lo *. hi) in
+      if plans_within m plan then go lo m else go m hi
+  in
+  go Plan.dispatch Plan.budget
+
+(* The least budget, within 1 %, under which a launch of [plan ()] holds more
+   than [groups] groups, by bisection; {!Plan.budget} where none does. *)
+let least_holding ~groups plan =
+  let holds s =
+    bounded s (fun () ->
+        match Plan.unseen plan with
+        | Ok (Some (p : Plan.t)) ->
+            Array.exists
+              (fun (l : Plan.launch) ->
+                let g, _, _ = l.groups in
+                g > groups)
+              (Plan.unroll p.runs)
+        | Ok None | Error _ -> false)
+  in
+  let rec go lo hi =
+    if hi /. lo < 1.01 then hi
+    else
+      let m = sqrt (lo *. hi) in
+      if holds m then go lo m else go m hi
+  in
+  if holds Plan.budget then go Plan.dispatch Plan.budget else Plan.budget
+
+(* A launch's budget, from a call's planner: [Least m], [m] times the call's
+   least budget; [Waves (w, u)], the fraction [u] of the way, log-uniform, from
+   the least under which a launch holds [w] waves of groups, one a core, to the
+   least under which one holds more. *)
+type launch_budget = Least of float | Waves of int * float
+
+let pp_budget ppf = function
+  | Least m -> Format.fprintf ppf "launches of %.2f its least budget" m
+  | Waves (w, u) ->
+      Format.fprintf ppf "launches of %d wave%s, %.2f of the way to more" w
+        (if w = 1 then "" else "s")
+        u
+
+(* The seconds of [b] for [plan] on the test device. *)
+let seconds_of b plan =
+  match b with
+  | Least m -> m *. least_within plan
+  | Waves (w, u) ->
+      let cores = Plan.cores (Nx_metal.gpu (S.device ())) in
+      let lo =
+        if w = 1 then least_within plan
+        else least_holding ~groups:((w - 1) * cores) plan
+      in
+      let hi = least_holding ~groups:(w * cores) plan in
+      lo *. ((hi /. lo) ** u)
+
+(* The copy kernels' plan of the map [p] of [loads] into [dsts] for the test
+   device, made and never run. *)
+let map_plan p ~dsts loads () =
+  Nx_metal.Moves.map ~gpu:(Nx_metal.gpu (S.device ())) p (facts ~dsts loads)
+
+(* The least budget, within 1 %, under which the door call [f ()] answers
+   [Done], by bisection: [f] writes the same bits each time. *)
+let least_done f =
+  let rec go lo hi =
+    if hi /. lo < 1.01 then hi
+    else
+      let m = sqrt (lo *. hi) in
+      if bounded m (fun () -> f () = A.Done) then go lo m else go m hi
+  in
+  go Plan.dispatch Plan.budget
+
+(* [f ()] traced, under [least] times [f]'s least budget where given. *)
+let traced_at ?least f =
+  match least with
+  | None -> Plan.traced f
+  | Some m -> bounded (m *. least_done f) (fun () -> Plan.traced f)
+
+(* Multiples of a call's least budget, from 1 to 4, log-uniform. *)
+let above_least = Gen.map (fun e -> 2. ** e) (Gen.float_range 0. 2.)
+
+(* Budgets of [w] waves of launches. *)
+let waves w = Gen.map (fun u -> Waves (w, u)) (Gen.float_range 0. 0.9)
+
+(* Budgets of [above_least]. *)
+let least_budgets = Gen.map (fun m -> Least m) above_least
+
 (* Outputs that read each other's destinations *)
 
 let rotatable = List.filter (fun (D.Any dt) -> D.bits dt >= 8) D.all
@@ -143,19 +248,8 @@ let pp_rotation ppf c =
     (if c.fresh then ", workspace of its own" else "")
     (match c.budget with
     | None -> ""
-    | Some t -> Printf.sprintf ", launches of %g s" t)
+    | Some x -> Printf.sprintf ", launches of %.2f its least budget" x)
     c.seed
-
-(* The least budget that holds a group of a copy of contiguous elements:
-   copy_run's 256 blocks of 16 bytes read and written, a line at each end of the
-   launch and of the group, and 128 operations a thread, 3.8e-7 s past the
-   dispatch. *)
-let least_budget = Plan.dispatch +. 4e-7
-
-(* Budgets of launches that copy from tens to thousands of contiguous elements,
-   past what one group of the copy takes: past a launch's dispatch by 0.4 to 1.5
-   us. *)
-let small_budget = Gen.float_range least_budget (Plan.dispatch +. 1.5e-6)
 
 let rotation =
   let open Gen in
@@ -169,13 +263,13 @@ let rotation =
      and+ outputs = int_range 1 4
      and+ shape = frequency [ (3, shape); (1, long) ]
      and+ fresh = bool
-     and+ budget = option small_budget
+     and+ budget = option above_least
      and+ seed = nat in
      { dt; outputs; shape; fresh; budget; seed })
 
 (* Rotations whose outputs each take several copy launches, of elements of 1, 4
-   and 16 bytes at the least budget, a group of 4096 bytes a launch: the
-   generator draws one in a few cases of a hundred, and some seeds none. *)
+   and 16 bytes at their least budget, past 8 groups of 4096 bytes an output:
+   the generator draws one in a few cases of a hundred, and some seeds none. *)
 let rotation_examples =
   let dt name =
     let rec find i = function
@@ -185,12 +279,12 @@ let rotation_examples =
     in
     find 0 rotatable
   in
-  let budget = Some least_budget in
+  let budget = Some 1. in
   [
     {
       dt = dt "int8";
       outputs = 1;
-      shape = [| 12000 |];
+      shape = [| 84000 |];
       fresh = false;
       budget;
       seed = 1;
@@ -198,7 +292,7 @@ let rotation_examples =
     {
       dt = dt "float32";
       outputs = 2;
-      shape = [| 3000 |];
+      shape = [| 21000 |];
       fresh = true;
       budget;
       seed = 2;
@@ -206,7 +300,7 @@ let rotation_examples =
     {
       dt = dt "complex128";
       outputs = 4;
-      shape = [| 257 |];
+      shape = [| 2570 |];
       fresh = false;
       budget;
       seed = 3;
@@ -231,14 +325,6 @@ let all_fresh f =
    bytes differ. *)
 let same_bits want got =
   Elements.matching (fun d -> Testable.equal (Elements.same d)) want got
-
-(* Runs [f] with launches of at most [s] seconds. *)
-let bounded s f =
-  Fun.protect
-    ~finally:(fun () -> Plan.bound_budget Plan.budget)
-    (fun () ->
-      Plan.bound_budget s;
-      f ())
 
 (* The copy launches of a map of [k] outputs that each read another's
    destination, in one launch each: a staging copy and a copy an output, or one
@@ -292,7 +378,9 @@ let law_rotation c =
   let loads = Iarray.map (fun x -> Nx_kernel.Plain x) (Iarray.of_array xs) in
   let call () = Nx_metal.map p ~dsts loads in
   let call () =
-    match c.budget with None -> call () | Some t -> bounded t call
+    match c.budget with
+    | None -> call ()
+    | Some m -> bounded (m *. least_within (map_plan p ~dsts loads)) call
   in
   let call () =
     Plan.traced (fun () -> if c.fresh then all_fresh call else call ())
@@ -327,17 +415,6 @@ let tight_copies =
      and+ u = float_range (-1.) 1. in
      { tdt; layout; rows; cols; u })
 
-(* The least budget, within 1 %, under which [plan ()] plans, by bisection. *)
-let least_planned plan =
-  let plans s = bounded s (fun () -> Result.is_ok (plan ())) in
-  let rec go lo hi =
-    if hi /. lo < 1.01 then hi
-    else
-      let m = sqrt (lo *. hi) in
-      if plans m then go lo m else go m hi
-  in
-  go Plan.dispatch Plan.budget
-
 (* nx_metal.mli: a copy takes launches within the time each allows, and runs as
    a loop where one group of it would take longer; a loop declines where its
    group's least work would. So under any budget a copy either gives its
@@ -366,10 +443,8 @@ let law_tight c =
   let p = P.v ~ins:[| D.Any dt |] [| P.In 0 |] ~outs:[| 0 |] in
   let dsts : A.any iarray = [| A.Any dst |] in
   let loads : Nx_kernel.load iarray = [| Nx_kernel.Plain x |] in
-  let moves () =
-    Nx_metal.Moves.map ~gpu:(Nx_metal.gpu (S.device ())) p (facts ~dsts loads)
-  in
-  let s = least_planned moves *. (2. ** c.u) in
+  let moves = map_plan p ~dsts loads in
+  let s = least_within moves *. (2. ** c.u) in
   let kernels = bounded s moves in
   cover "the copy kernels decline" (Result.is_error kernels);
   cover "the copy kernels copy" (Result.is_ok kernels);
@@ -399,7 +474,7 @@ type source = {
   cols : int;
   step : int;
   gap : int;
-  sbudget : float option;
+  sbudget : launch_budget option;
   sseed : int;
 }
 
@@ -418,12 +493,8 @@ let pp_source ppf c =
     (D.name dt) L.pp (source_layout c) c.src_base c.dst_at c.dst_base
     (match c.sbudget with
     | None -> ""
-    | Some t -> Printf.sprintf ", launches of %g s" t)
+    | Some b -> Format.asprintf ", %a" pp_budget b)
     c.sseed
-
-(* Budgets of launches that copy tens to thousands of elements apart, whose axes
-   past the first weigh a 64-bit division each. *)
-let apart_budget = Gen.float_range 1e-5 5e-5
 
 (* The byte a view starts at in a buffer that starts on 256 bytes: 0, or 1, 2,
    4, 8 or 12 where elements stored on [align] bytes may start. *)
@@ -474,15 +545,12 @@ let source =
          sseed = 0;
        }
      in
-     let budget =
-       if L.is_contiguous (source_layout c) then small_budget else apart_budget
-     in
      let (D.Any dt) = source_dtype c in
      let align = if D.is D.Complex dt then D.bits dt / 16 else D.bits dt / 8 in
      let base = if placed then constant 0 else base ~align in
      let+ src_base = base
      and+ dst_base = base
-     and+ sbudget = option budget
+     and+ sbudget = option least_budgets
      and+ sseed = nat in
      { c with src_base; dst_base; sbudget; sseed })
 
@@ -510,7 +578,7 @@ let source_examples =
   [
     c ~width:0 ~src_at:7 ~dst_at:5 ~src_base:0 ~rows:1 ~cols:4 ~gap:0 1;
     c ~width:4 ~src_at:0 ~dst_at:0 ~src_base:8 ~rows:1 ~cols:5000 ~gap:0
-      ~sbudget:least_budget 2;
+      ~sbudget:(Least 1.) 2;
     c ~width:2 ~src_at:1 ~dst_at:0 ~src_base:0 ~rows:3 ~cols:5 ~gap:2 3;
   ]
 
@@ -606,7 +674,12 @@ let law_source ?(narrow = (1 lsl 32) - 256) c =
   let was = elements whole in
   let call () = Support.map1 (module Nx_metal) P.Copy ~dst x in
   let call () =
-    match c.sbudget with None -> call () | Some t -> bounded t call
+    match c.sbudget with
+    | None -> call ()
+    | Some b ->
+        let p = P.of_node ~ins:[| D.Any dt |] (Op1 (Copy, D.Any dt, 0)) in
+        let plan = map_plan p ~dsts:[| A.Any dst |] [| Nx_kernel.Plain x |] in
+        bounded (seconds_of b plan) call
   in
   let got, launches = Plan.traced call in
   let runs =
@@ -702,23 +775,12 @@ let law_source ?(narrow = (1 lsl 32) - 256) c =
   equal (array string) want (elements whole)
 
 (* The bound of [law_source_wide]'s 32-bit indices, [2^12 - 256] elements: 15
-   groups of 256. A launch holds whole groups, and its estimate grows by waves
-   of 7 groups (one a core of the M1's 7) past its first 7, so budgets stop a
-   launch at 7 or 14 groups but hardly at 15: the bound lies past two waves and
-   under three, so that a launch of one or two ends under it and the copy goes
-   on past it. *)
+   groups of 256. A launch holds whole groups, and its estimate is a wave's of 7
+   groups (one a core of the M1's 7) up to 7 and grows a wave at a time past, so
+   budgets stop a launch at 7 or 14 groups but hardly at 15: the bound lies past
+   two waves and under three, so that a launch of one or two ends under it and
+   the copy goes on past it. *)
 let wide_elements = 12
-
-(* Budgets that hold one or two waves of a copy of elements apart under
-   [wide_elements], and no more, within the planner's estimates of the sources
-   [source_wide] draws, at every destination byte modulo 16: of one axis, from
-   past their dearest group, 2.71 us, copy_step's of 3839 bytes into a
-   destination 2 bytes past 16, to under their least three waves, 3.15 us; of
-   two, whose inner axis weighs a 64-bit division a thread, from 9.62 to 24.3
-   us. *)
-let waves_budget ~axes =
-  if axes = 1 then Gen.float_range 2.8e-6 3.1e-6
-  else Gen.float_range 1e-5 2.4e-5
 
 (* Sources whose elements are apart, of 3839 to 3841 elements in a row, around
    the bound of [wide_elements], or of 65 to 8000 in up to 4 rows, past it in
@@ -734,14 +796,12 @@ let source_wide =
      let* cols =
        if near then of_list [ 3839; 3840; 3841 ] else int_range 65 2000
      in
-     (* Rows no gap apart merge into one axis. *)
-     let axes = if rows > 1 && gap > 0 then 2 else 1 in
-     let+ sbudget = option (waves_budget ~axes) in
+     let+ sbudget = option (frequency [ (1, waves 1); (1, waves 2) ]) in
      { c with rows; cols; step; gap; sbudget })
 
 (* A copy past element 3840 in launches of whole waves, whose first two take
-   32-bit indices: 2 rows of 1950 float32 elements 3 apart, in launches of 7, 7
-   and 2 groups. *)
+   32-bit indices: 2 rows of 1950 float32 elements 3 apart, at its least budget
+   in launches of 7, 7 and 2 groups. *)
 let wide_examples =
   [
     {
@@ -755,7 +815,7 @@ let wide_examples =
       cols = 1950;
       step = 3;
       gap = 1;
-      sbudget = Some 1.5e-5;
+      sbudget = Some (Least 1.);
       sseed = 1;
     };
   ]
@@ -789,7 +849,7 @@ type rows = {
   rbase : int;
   dbase : int;
   dat : int;
-  rbudget : float option;
+  rbudget : launch_budget option;
   rseed : int;
 }
 
@@ -825,23 +885,8 @@ let pp_rows ppf c =
     (D.name dt) L.pp (rows_layout c) c.rbase c.dat c.dbase
     (match c.rbudget with
     | None -> ""
-    | Some t -> Printf.sprintf ", launches of %g s" t)
+    | Some b -> Format.asprintf ", %a" pp_budget b)
     c.rseed
-
-(* Budgets of launches that copy rows, from past the dearest group of the rows
-   [rows_source] draws, as a launch holds whole groups, with room for tens to a
-   few thousand blocks. That group, 1.62 us past the dispatch, holds 256 blocks
-   of 16 bytes of uint8 rows of 31 bytes, 40 rows in each of 3 blocks of rows,
-   each block weighing the two lines of the row end it crosses. *)
-let rows_budget =
-  Gen.float_range (Plan.dispatch +. 1.7e-6) (Plan.dispatch +. 3e-6)
-
-(* Budgets of launches that copy every other element of rows, from past the
-   dearest group of the rows [steps_source] draws: 3.67 us past the dispatch,
-   uint8 rows of 96 elements, 40 rows in each of 3 blocks of rows, each block
-   also weighing its share of the elements copy_step copies one at a time. *)
-let steps_budget =
-  Gen.float_range (Plan.dispatch +. 3.8e-6) (Plan.dispatch +. 6e-6)
 
 (* Rows of 16, 17 or 210 bytes, or any from 16 to 300, rounded up to elements,
    of 2 elements or more: a row of one element is no row. Rows within axes more
@@ -872,7 +917,7 @@ let rows_source =
      and+ rbase = base ~align
      and+ dbase = base ~align
      and+ dat = int_range 0 20
-     and+ rbudget = option rows_budget
+     and+ rbudget = option least_budgets
      and+ rseed = nat in
      let rbudget = if deep > 0 then None else rbudget in
      {
@@ -893,14 +938,13 @@ let rows_source =
        rseed;
      })
 
-(* [rows] under a bound of {!law_rows_wide}, with budgets past the planner's
-   estimate of a launch of 64-bit byte indices over three axes, 18.4 us, but for
-   rows within axes more. *)
+(* [rows] under a bound of {!law_rows_wide}, with budgets past their least, but
+   for rows within axes more. *)
 let budgets_wide rows =
   let open Gen in
   with_pp pp_rows
     (let* c = rows in
-     let+ rbudget = option (float_range 2e-5 5e-5) in
+     let+ rbudget = option least_budgets in
      { c with rbudget = (if c.deep > 0 then None else rbudget) })
 
 (* The bound of [law_rows_wide]'s 32-bit byte indices for rows of consecutive
@@ -910,11 +954,6 @@ let budgets_wide rows =
    at most: the bound lies past one wave and under two, so that such a launch
    ends under it while a row of a few groups passes it. *)
 let wide_bytes = 15
-
-(* Budgets that hold one wave of a copy of the rows [rows_long] draws, and no
-   more, within the planner's estimates: from past their dearest group, 9.48 us,
-   to under their least two waves, 19.0 us. *)
-let wave_budget = Gen.float_range 1e-5 1.85e-5
 
 (* Two or three rows of 30000 to 36000 bytes, around and past the bound of
    [wide_bytes], whole or in launches of a wave: a row past the bound, in a
@@ -926,7 +965,7 @@ let rows_long =
      let w = widths.(c.rw) in
      let* bytes = int_range 30000 36000 in
      let* nrows = int_range 2 3 in
-     let+ rbudget = option wave_budget in
+     let+ rbudget = option (waves 1) in
      let cols = (bytes + w - 1) / w in
      { c with deep = 0; outer = 1; nrows; cols; rbudget })
 
@@ -967,20 +1006,20 @@ let rows_examples =
     { c with outer = 2; nrows = 3; cols = 17 };
     { c with deep = held - 3; outer = 2; cols = 17 };
     { c with deep = held - 2; outer = 2; cols = 17; flip = true };
-    { c with cols = 32520; rbudget = Some 1.4e-5 };
+    { c with cols = 32520; rbudget = Some (Least 1.) };
     { c with cols = 210 };
   ]
 
 (* Rows that few draws cut into several launches, as a launch holds whole groups
-   of 256 blocks: 3 blocks of 40 uint8 rows of 300 bytes, 9 groups, under the
-   least budget [rows_budget] draws, which holds about 6 of them. *)
+   of 256 blocks: 3 blocks of 40 uint8 rows of 300 bytes, 9 groups, under their
+   least budget, which holds a wave of 7. *)
 let rows_several =
   {
     (List.hd rows_examples) with
     outer = 3;
     nrows = 40;
     cols = 300;
-    rbudget = Some (Plan.dispatch +. 1.7e-6);
+    rbudget = Some (Least 1.);
   }
 
 (* nx_metal.mli: a copy of rows of 16 bytes or more runs copy_rows, or copy_step
@@ -1010,7 +1049,12 @@ let law_rows ?(narrow = (1 lsl 32) - 256) c =
   let was = elements whole in
   let call () = Support.map1 (module Nx_metal) P.Copy ~dst x in
   let call () =
-    match c.rbudget with None -> call () | Some t -> bounded t call
+    match c.rbudget with
+    | None -> call ()
+    | Some b ->
+        let p = P.of_node ~ins:[| D.Any dt |] (Op1 (Copy, D.Any dt, 0)) in
+        let plan = map_plan p ~dsts:[| A.Any dst |] [| Nx_kernel.Plain x |] in
+        bounded (seconds_of b plan) call
   in
   let got, launches = Plan.traced call in
   equal answer A.Done got;
@@ -1176,16 +1220,11 @@ let steps_source =
              ]
      in
      let* nrows = frequency [ (1, constant 1); (3, int_range 2 40) ] in
-     let* gap =
+     let+ gap =
        if c.flip then int_range 0 20
        else frequency [ (1, constant 0); (3, int_range 1 20) ]
      in
-     let+ rbudget =
-       match c.rbudget with
-       | None -> constant None
-       | Some _ -> map Option.some steps_budget
-     in
-     { c with rstep = 2; cols = Int.max 2 cols; nrows; gap; rbudget })
+     { c with rstep = 2; cols = Int.max 2 cols; nrows; gap })
 
 let steps_wide = budgets_wide steps_source
 
@@ -1233,8 +1272,8 @@ let steps_examples =
 
 (* Rows of every other element that few draws cut into several launches: 3
    blocks of 40 uint8 rows of 300 elements, past the bound of [wide_steps], so
-   copied an element a thread under 64-bit indices, whose launch at 20 us holds
-   one wave of 7 groups of its 141. *)
+   copied an element a thread under 64-bit indices, whose launch at its least
+   budget holds one wave of 7 groups of its 141. *)
 let steps_several =
   {
     (List.hd rows_examples) with
@@ -1242,14 +1281,13 @@ let steps_several =
     outer = 3;
     nrows = 40;
     cols = 300;
-    rbudget = Some 2e-5;
+    rbudget = Some (Least 1.);
   }
 
 (* Rows of every other element that few draws cut into several launches of
    copy_step: 3 blocks of 40 uint8 rows of 1200 elements, 36 groups of 256
-   blocks, under the least budget [steps_budget] draws. *)
-let steps_parted =
-  { steps_several with cols = 1200; rbudget = Some (Plan.dispatch +. 3.8e-6) }
+   blocks, under their least budget. *)
+let steps_parted = { steps_several with cols = 1200 }
 
 (* Each operand another output's destination shares memory with is first copied
    into workspace: two launches for it, one for an output whose operand is its
@@ -1348,8 +1386,8 @@ let tickets_into b ~n ~held =
    staged rotation has left bits in the workspace, so tickets bound to the
    workspace or an array would show. Tickets of a call's own are zero without
    the launches that zero them, since Metal gives new shared buffers zeroed, so
-   no test shows those launches missing. Under a budget of a few words a launch,
-   the zeroing takes several launches, each within the budget. *)
+   no test shows those launches missing. Under its least budget, the zeroing
+   takes several launches, each within the budget. *)
 let test_tickets_door () =
   let d = S.device () in
   let st = Random.State.make [| 13 |] in
@@ -1385,7 +1423,13 @@ let test_tickets_door () =
   call ();
   call ();
   all_fresh call;
-  all_fresh (fun () -> bounded (Plan.dispatch +. 5e-7) (call ~split:true))
+  let zeroing () =
+    let b = Plan.make ~gpu:declared in
+    match tickets_into b ~n ~held:8000 with
+    | () -> Ok (Plan.finish b)
+    | exception Invalid_argument m when m = past_budget -> Error A.Declined
+  in
+  all_fresh (fun () -> bounded (least_within zeroing) (call ~split:true))
 
 (* Kept constants and submissions *)
 
@@ -5225,17 +5269,18 @@ let launch_zero ~groups ?shared ?resident cost () =
     [| { Plan.word = Nx_metal.Kernels.zero_dst; slot = 0; write = true } |]
 
 (* plan.mli: a launch whose estimate exceeds the budget is refused: its bytes at
-   the bandwidth; its operations at one a cycle on each lane it fills, 128 for
-   one group of 256 threads; or its chain once for each wave of 7 cores times
-   the groups a core holds, at most 3072 threads and 64 KiB of threadgroup
-   memory a core. *)
+   a core's share of the bandwidth; its operations at one a cycle on each lane
+   it fills, 128 for one group of 256 threads; or its chain once for each wave
+   of 7 cores times the groups a core holds, at most 3072 threads and 64 KiB of
+   threadgroup memory a core. *)
 let test_refused () =
   let past = Invalid_argument "Plan.launch: past the time budget" in
   (* The counts that fill the budget past a launch's dispatch. *)
   let at rate = Float.to_int ((Plan.budget -. Plan.dispatch) *. rate) in
   let one = (1, 1, 1) in
-  launch_zero ~groups:one (cost ~bytes:(at Plan.bandwidth) ()) ();
-  raises past (launch_zero ~groups:one (cost ~bytes:(at Plan.bandwidth + 1) ()));
+  launch_zero ~groups:one (cost ~bytes:(at Plan.core_share) ()) ();
+  raises past
+    (launch_zero ~groups:one (cost ~bytes:(at Plan.core_share + 1) ()));
   let group = 128. *. 0.91 *. 1.278e9 in
   launch_zero ~groups:one (cost ~ops:(at group) ()) ();
   raises past (launch_zero ~groups:one (cost ~ops:(at group + 1) ()));
@@ -5349,18 +5394,11 @@ let pp_waved ppf c =
 (* The cores of the Apple7 family's GPUs: the M1, M1 Pro, Max and Ultra. *)
 let apple7_cores = [ 7; 8; 14; 16; 24; 32; 48; 64 ]
 
-(* The most cores at which a launch of fewer groups than cores, its bytes at the
-   whole bandwidth, takes no longer than one of as many groups as cores, whose
-   loaded core reads its group at a core's share. *)
-let monotone_cores = 9
-let monotone_apple7 = List.filter (fun n -> n <= monotone_cores) apple7_cores
-
 let waved =
   let open Gen in
   with_pp pp_waved
     (let* wcores =
-       frequency
-         [ (3, of_list monotone_apple7); (1, int_range 1 monotone_cores) ]
+       frequency [ (3, of_list apple7_cores); (1, int_range 1 128) ]
      in
      let+ wgroups =
        frequency
@@ -5420,12 +5458,12 @@ let waved_examples =
     };
   ]
 
-(* plan.mli: on a GPU of at most 9 cores, at a fixed cost a group, a fixed lone
-   part and lone groups that do not fall, a launch of more groups takes no less
-   time, the first wave's last group included; past the first wave, from a
-   wave's first group to its last the same where the lone groups the loaded core
-   may run are; and at a whole number of waves of groups of at least
-   {!Plan.lanes} threads, its counts at the GPU's rates. *)
+(* plan.mli: at any cores, at a fixed cost a group, a fixed lone part and lone
+   groups that do not fall, a launch of more groups takes no less time, the
+   first wave's last group included; from [k * cores + 1] to [(k + 1) * cores]
+   groups, [k >= 0], the same where the lone groups the loaded core may run are;
+   and at a whole number of waves of groups of at least {!Plan.lanes} threads,
+   its counts at the GPU's rates. *)
 let law_waves c =
   let cores = c.wcores in
   let gpu = Plan.gpu ~cores ~granted:Nx_metal.Kernels.threads in
@@ -5453,7 +5491,7 @@ let law_waves c =
   cover "several lone groups on the loaded core"
     (g >= cores && c.wlone > 0 && loaded > 1);
   at_least ~msg:"one group more" float_exact ~than:now next;
-  if g >= cores && (not whole) && loaded = Int.min q (lones (g + 1)) then
+  if (not whole) && loaded = Int.min q (lones (g + 1)) then
     equal ~msg:"a wave's last group" float_exact now next;
   if whole && c.wthreads >= Plan.lanes then begin
     let wave = c.wresident * cores in
@@ -6896,10 +6934,11 @@ let test_network_lengths () =
       [ ("a float32 Logsumexp", Logsumexp); ("float32 Moments", Moments) ]
 
 (* nx_metal.mli's figure, from the estimate: a 1-D Logsumexp or Moments slice of
-   2^24 terms takes 0.43 s where Metal lets a group have 256 threads, the fewest
-   a loop's kernel runs with. Baselines of the estimate, of the networks also at
-   576 threads, the network's on an M1 Max; of the sums at one slice, and at
-   slices of one chunk and a term, the costliest shape of those tried. *)
+   2^24 terms takes at most 0.44 s where Metal lets a group have 256 threads,
+   the fewest a loop's kernel runs with. Baselines of the estimate, of the
+   networks also at 576 threads, the network's on an M1 Max; of the sums at one
+   slice, and at slices of one chunk and a term, the costliest shape of those
+   tried. *)
 let test_estimates () =
   let buffer = Lazy.force long_buffer in
   let f32 = D.Any D.Float32 in
@@ -6948,12 +6987,12 @@ let test_estimates () =
   expect (String.concat "\n" (networks @ sums))
   @@ __POS_OF__
        {|
-    Logsumexp, 256 threads: 2^24 0.43 s, 2^28 6.83 s, 2^29 13.67 s
-    Logsumexp, 576 threads: 2^24 0.24 s, 2^28 3.84 s, 2^29 7.69 s
-    Moments, 256 threads: 2^24 0.42 s, 2^28 6.65 s, 2^29 13.31 s
-    Moments, 576 threads: 2^24 0.22 s, 2^28 3.52 s, 2^29 7.04 s
+    Logsumexp, 256 threads: 2^24 0.44 s, 2^28 6.98 s, 2^29 13.97 s
+    Logsumexp, 576 threads: 2^24 0.25 s, 2^28 3.99 s, 2^29 7.99 s
+    Moments, 256 threads: 2^24 0.43 s, 2^28 6.80 s, 2^29 13.61 s
+    Moments, 576 threads: 2^24 0.23 s, 2^28 3.67 s, 2^29 7.34 s
     a sum of 0 float32 Exps, 4097x16380: 1.60 s
-    a sum of 1 float32 Exps, 33554432: 1.89 s
+    a sum of 1 float32 Exps, 33554432: 1.91 s
     a sum of 4 float32 Exps, 4097x3276: 5.27 s
     a sum of 4 complex64 Exps, 4097x3276: 6.01 s
     a sum of 2300 float32 Exps, 29165: 4.73 s
@@ -10562,9 +10601,7 @@ let planned_for =
      and+ grows = frequency [ (1, int_range 1 8); (2, int_range 9 1024) ]
      and+ gterms = frequency [ (1, int_range 1 64); (2, int_range 65 4096) ]
      and+ gcols = int_range 1 256
-     and+ gcores =
-       frequency
-         [ (1, of_list monotone_apple7); (3, int_range 1 monotone_cores) ]
+     and+ gcores = frequency [ (3, of_list apple7_cores); (1, int_range 1 128) ]
      and+ gbudget = map (fun e -> 10. ** e) (float_range (-5.) (-3.))
      and+ gseed = int in
      { gfamily; grows; gterms; gcols; gcores; gbudget; gseed })
@@ -10828,17 +10865,23 @@ let law_windows c =
   let deep_by m u =
     at ~tiles:(Int.min total u) ~chunk:1 ~length:32 <= allowed *. (1. +. m)
   in
-  let broad = broad_by tight in
-  let unit_by m = List.find_opt (fun u -> broad_by m u || deep_by m u) units in
+  (* Whole ranges where a window of a unit holds a wave of groups, or every
+     tile, the largest such unit first; else one unit over chunks, the largest
+     whose 32 terms fit; else whole ranges in fewer tiles. *)
+  let wave = cdiv (lib.resident * Plan.cores declared) (Int.max 1 lib.ranges) in
+  let least = Int.min total wave in
+  let held u = cdiv least u * u in
+  let broad_unit m = List.find_opt (fun u -> broad_by m (held u)) units in
+  let deep_unit m = List.find_opt (deep_by m) units in
+  let small_unit m = List.find_opt (broad_by m) units in
   (* A unit whose estimate lies within the rounding margin of the budget fits by
      one rounding and not by another, and the plan, which rounds its own, may
      take it or the next: with a budget a 9th of a call of 9 whole units, one
      unit's estimate came 1 ulp over the budget. The plan's unit is the larger
      where its windows are of it. *)
-  let unit_in (p : C.t) =
-    match (unit_by tight, unit_by (-.tight)) with
+  let unit_in found size =
+    match (found tight, found (-.tight)) with
     | Some u, Some v when u <> v ->
-        let size = match windows p with (_, size, _) :: _ -> size | [] -> 0 in
         if size mod u = 0 || size = Int.min total u then Some u else Some v
     | loose, _ -> loose
   in
@@ -10846,7 +10889,11 @@ let law_windows c =
   match got with
   | None ->
       cover "declined" true;
-      equal ~msg:"a unit that fits" (option int) None (unit_by (-.tight))
+      equal ~msg:"a unit that fits whole" (option int) None
+        (broad_unit (-.tight));
+      equal ~msg:"a unit that fits in chunks" (option int) None
+        (deep_unit (-.tight));
+      equal ~msg:"a unit that fits" (option int) None (small_unit (-.tight))
   | Some p ->
       equal ~msg:"the tiles and ranges" string (shape lib) (shape p);
       Array.iter
@@ -10872,7 +10919,6 @@ let law_windows c =
         equal ~msg:"launches" int 0 (List.length ws)
       else begin
         equal ~msg:"the tiles covered" int total ends;
-        let unit = require_some ~msg:"a unit that fits" (unit_in p) in
         let _, size, chunks = List.hd ws in
         let length = snd (List.hd chunks) in
         let count = if length = 0 then 1 else cdiv whole length in
@@ -10888,9 +10934,20 @@ let law_windows c =
           ws;
         cover "several windows" (n > 1);
         cover "chunks" (length > 0);
-        cover "units of a block or a tile" (unit < List.hd units);
-        if broad unit then begin
-          equal ~msg:"whole ranges" int 0 length;
+        if length = 0 then begin
+          let found =
+            if size >= least then broad_unit
+            else begin
+              equal ~msg:"no unit fits in chunks" (option int) None
+                (deep_unit (-.tight));
+              small_unit
+            end
+          in
+          let unit =
+            require_some ~msg:"a unit that fits whole" (unit_in found size)
+          in
+          cover "whole ranges in units of a block or a tile"
+            (unit < List.hd units);
           if n > 1 then begin
             equal ~msg:"a multiple of the unit" int 0 (size mod unit);
             greater ~msg:"one unit more" float_exact
@@ -10899,6 +10956,13 @@ let law_windows c =
           end
         end
         else begin
+          equal ~msg:"no unit fits whole" (option int) None
+            (broad_unit (-.tight));
+          let unit =
+            require_some ~msg:"a unit that fits in chunks"
+              (unit_in deep_unit size)
+          in
+          cover "chunks in units of a block or a tile" (unit < List.hd units);
           equal ~msg:"windows of a unit" int (Int.min total unit) size;
           equal ~msg:"chunks of spans" int 0 (length mod 32);
           if length + 32 <= 32 * cdiv whole 32 then
@@ -10907,6 +10971,29 @@ let law_windows c =
               (at ~tiles:size ~chunk:1 ~length:(length + 32))
         end
       end
+
+(* plan.mli: a launch of more groups takes no less time. A window of a tile
+   more, or over a span more, estimates no less. *)
+let law_window_grows c =
+  let p = planned c.e in
+  let total = c.e.batch * p.padded in
+  let whole = Int.min c.e.k (32 * cdiv p.spans (Int.max 1 p.ranges)) in
+  let at = probe c.e p in
+  cover "a tile to add" (total > 1);
+  cover "a span to add" (whole > 32);
+  if total > 1 then begin
+    let t = 1 + (c.cut mod (total - 1)) in
+    at_least ~msg:"a tile more" float_exact
+      ~than:(at ~tiles:t ~chunk:0 ~length:0)
+      (at ~tiles:(t + 1) ~chunk:0 ~length:0)
+  end;
+  if whole > 32 then begin
+    let tiles = 1 + (c.cut mod Int.max 1 total) in
+    let q = 1 + (c.cut mod Int.max 1 ((whole / 32) - 1)) in
+    at_least ~msg:"a span more" float_exact
+      ~than:(at ~tiles ~chunk:1 ~length:(32 * q))
+      (at ~tiles ~chunk:1 ~length:(32 * (q + 1)))
+  end
 
 type grouped_call = { ge : C.extents; groups : int }
 
@@ -11358,19 +11445,20 @@ let stored (type s) (dt : (float, s) D.t) shape vs =
   let x = A.of_array dt (Iarray.of_list shape) vs in
   (x, A.to_array x)
 
-let library_plan c =
+let bits_extents c =
   let stage = List.nth [ C.F32; C.F16; C.Bf16 ] c.stage in
-  planned
-    {
-      C.batch = c.bbatch;
-      m = c.bm;
-      n = c.bn;
-      k = c.bk;
-      stage;
-      nk = c.bnk;
-      complex = false;
-      source = 0;
-    }
+  {
+    C.batch = c.bbatch;
+    m = c.bm;
+    n = c.bn;
+    k = c.bk;
+    stage;
+    nk = c.bnk;
+    complex = false;
+    source = 0;
+  }
+
+let library_plan c = planned (bits_extents c)
 
 (* [f ()], where [few] with 64 x 64 tiles from a call's first tile on
    (Contract.bound_big): a call of one batch element and a few tiles then runs
@@ -11447,6 +11535,36 @@ let contracted_bits c =
   let want = A.to_array (A.of_array ddt (Iarray.of_list [ bt; m; n ]) want) in
   equal (array float_exact) want (A.to_array (Support.host dst));
   launches
+
+(* plan.mli's whole groups, for the tiles: at each budget from one tile's time
+   up, a float32 product of 16 rows by [64 (g - 1) + 1] columns over [k] terms,
+   [g] tiles of 16 x 64 in one range, the last of one column, runs with the bits
+   of its unbounded product. *)
+let law_tile_wave (g, k, seed) =
+  let bk = backend () in
+  let n = (64 * (g - 1)) + 1 in
+  let st = Random.State.make [| seed |] in
+  let draw len = Array.init len (fun _ -> Random.State.float st 2. -. 1.) in
+  let a, _ = stored D.Float32 [ 1; 16; k ] (draw (16 * k)) in
+  let b, _ = stored D.Float32 [ 1; k; n ] (draw (k * n)) in
+  S.at_budgets (fun () ->
+      let dst =
+        A.create (S.device ()) D.Float32 (Iarray.of_list [ 1; 16; n ])
+      in
+      equal answer A.Done
+        (Nx_metal.contract
+           ~batch:(Iarray.of_list [ (0, 0) ])
+           ~contracting:(Iarray.of_list [ (2, 1) ])
+           ~segments:None ~acc:(D.Any D.Float32) ~dst ~init:None
+           { Nx_kernel.array = A.Any (Support.on bk a); scale = None }
+           { Nx_kernel.array = A.Any (Support.on bk b); scale = None });
+      [| elements dst |])
+
+let tile_waves =
+  Gen.triple
+    (Gen.of_list ~pp:Format.pp_print_int
+       Plan.[ fewest_cores - 1; fewest_cores; fewest_cores + 1 ])
+    (Gen.int_range 1 200) Gen.int
 
 (* Whether [k] is a float tile, an integer one, or a grouped one. *)
 let is_tile k =
@@ -12194,7 +12312,7 @@ let int_operand ?(full = false) st (D.Any dt as d) shape ~acc =
    enters the accumulator by its cast, the products and their sum wrap, init
    enters by its cast and adds, and the sum enters dst by its cast. Its
    launches. *)
-let int_bits c =
+let int_bits ?least c =
   tiles_64 c.ifew @@ fun () ->
   let bk = backend () in
   let st = Random.State.make [| c.iseed |] in
@@ -12223,7 +12341,7 @@ let int_bits c =
     Option.map (fun (x, _) -> Support.on bk (A.expect ddt x)) init
   in
   let got, launches =
-    Plan.traced @@ fun () ->
+    traced_at ?least @@ fun () ->
     Nx_metal.contract
       ~batch:(Iarray.of_list [ (0, 0) ])
       ~contracting:(Iarray.of_list [ (2, if c.inn then 2 else 1) ])
@@ -12297,19 +12415,16 @@ let law_int_bits c =
 type iwindowed = { ic : ibits; ballowed : float }
 
 let pp_iwindowed ppf w =
-  Format.fprintf ppf "%a, launches of at most %gs" pp_ibits w.ic w.ballowed
+  Format.fprintf ppf "%a, launches of %.2f its least budget" pp_ibits w.ic
+    w.ballowed
 
 (* Calls whose operands need no copy, whose launches of a few elements of
    several axes take more than the least budget: b is read n x k where it gives
-   the tiles' rows. The least budget holds each call's smallest unit: a SIMT
-   launch of one group over a chunk of 32 terms, at most 2 ranges of int64 by
-   int64 for these extents, is estimated at 1.18e-5 s past its dispatch, and a
-   budget below it leaves the call no launch. *)
+   the tiles' rows. Each runs at 1 to 4 times its least budget. *)
 let iwindowed_case =
   Gen.(
     with_pp pp_iwindowed
-      (let+ ic = ibits_case
-       and+ ballowed = of_list [ Plan.dispatch +. 1.5e-5; 3e-5; 1e-4 ] in
+      (let+ ic = ibits_case and+ ballowed = above_least in
        let exchanged = C.exchanges ~m:ic.im ~n:ic.in_ in
        { ic = { ic with inn = ic.inn || exchanged }; ballowed }))
 
@@ -12319,7 +12434,7 @@ let iwindowed_case =
    exact value. *)
 let law_int_window_bits w =
   let module K = Nx_metal.Kernels in
-  let launches = bounded w.ballowed (fun () -> int_bits w.ic) in
+  let launches = int_bits ~least:w.ballowed w.ic in
   let summing (t : Plan.traced) =
     int_tile t.kernel || t.kernel = K.Contract_simt
   in
@@ -12385,21 +12500,21 @@ let iwindowed_examples =
   [
     {
       ic = ibits_of (Any Int32) (Any Int8) (Any Int8) 1 16 129 4096;
-      ballowed = 3e-5;
+      ballowed = 1.;
     };
     {
       ic = ibits_of (Any Int32) (Any Int8) (Any Int8) 1 40 47 4096;
-      ballowed = 3e-5;
+      ballowed = 1.;
     };
     (* Outputs cut into windows, on the half units and by SIMT, which 30 draws
        can miss. *)
     {
       ic = ibits_of (Any Int32) (Any Int8) (Any Int8) 1 256 256 64;
-      ballowed = Plan.dispatch +. 1.5e-5;
+      ballowed = 1.;
     };
     {
       ic = ibits_of (Any Int64) (Any Int64) (Any Int64) 1 64 64 300;
-      ballowed = Plan.dispatch +. 1.5e-5;
+      ballowed = 1.;
     };
   ]
 
@@ -13638,7 +13753,7 @@ let viewed_ids ~on c ids = ids_viewed ~on c.rview ~bt:c.rbatch ~m:c.rm ids
    [batch; g; k; n] or [batch; g; n; k]; ids of [batch; m]; dst starting as NaN,
    or -1 for integers, so that an unwritten output fails. Split ids take every
    operand's batch as [2; 2]. Its launches. *)
-let rows_call ?sa ?sb c ~a ~b ~init ~dst ~ids =
+let rows_call ?least ?sa ?sb c ~a ~b ~init ~dst ~ids =
   let bk = backend () in
   let split = c.rview = Split_ids in
   let lead = if split then 1 else 0 in
@@ -13665,7 +13780,7 @@ let rows_call ?sa ?sb c ~a ~b ~init ~dst ~ids =
       init
   in
   let batch = if split then [ (0, 0); (1, 1) ] else [ (0, 0) ] in
-  Plan.traced @@ fun () ->
+  traced_at ?least @@ fun () ->
   Nx_metal.contract ~batch:(Iarray.of_list batch)
     ~contracting:(Iarray.of_list [ (ra, rb) ])
     ~segments:
@@ -13701,7 +13816,7 @@ let b_index c z id kk j =
 (* A float call: every output of a row in a group has the stated association of
    its products with its group's b, then init; one of a row of no group is init
    alone, or +0, as one of no products. *)
-let rows_float_bits c =
+let rows_float_bits ?least c =
   let bk = backend () in
   let name, Stage dt = List.nth stage_dts c.rstage in
   let st = Random.State.make [| c.rseed |] in
@@ -13726,7 +13841,7 @@ let rows_float_bits c =
   let dst = Support.on bk (fst (stored dt sy (Array.make outputs nan))) in
   let p = rows_plan c in
   let got, launches =
-    rows_call c ~a ~b ~ids ~dst
+    rows_call ?least c ~a ~b ~ids ~dst
       ~init:(Option.map (fun (x, _) -> Support.on bk x) init)
   in
   equal answer A.Done got;
@@ -13751,7 +13866,7 @@ let rows_float_bits c =
    stated association of its real form's 2k terms with its group's b (as
    {!law_complex_bits} states them), then init's part; one of a row of no group
    is init alone, or +0. *)
-let rows_complex_bits c =
+let rows_complex_bits ?least c =
   let bk = backend () in
   let st = Random.State.make [| c.rseed |] in
   let draw n = drawn_values st ~name:"float32" ~low:(-8) ~special:16 (2 * n) in
@@ -13782,7 +13897,7 @@ let rows_complex_bits c =
   in
   let p = rows_plan c in
   let got, launches =
-    rows_call c ~a ~b ~ids ~dst
+    rows_call ?least c ~a ~b ~ids ~dst
       ~init:(Option.map (fun (x, _) -> Support.on bk x) init)
   in
   equal answer A.Done got;
@@ -13819,7 +13934,7 @@ let rows_complex_bits c =
 (* An integer call into int32: every output of a row in a group is the exact sum
    of its products with its group's b, plus init, modulo 2^32; one of a row of
    no group is init alone, or 0. *)
-let rows_int_bits c =
+let rows_int_bits ?least c =
   let bk = backend () in
   let st = Random.State.make [| c.rseed |] in
   let acc = D.Any D.Int32 in
@@ -13835,7 +13950,7 @@ let rows_int_bits c =
       (A.of_array D.Int32 (Iarray.of_list sy) (Array.make outputs (-1l)))
   in
   let got, launches =
-    rows_call c ~a ~b ~ids ~dst
+    rows_call ?least c ~a ~b ~ids ~dst
       ~init:
         (Option.map
            (fun (A.Any x, _) -> Support.on bk (A.expect D.Int32 (A.Any x)))
@@ -13868,10 +13983,10 @@ let rows_int_bits c =
   launches
 
 (* [c]'s call, as its kind's law checks it: its launches. *)
-let rows_bits c =
-  if c.rint then rows_int_bits c
-  else if rows_complex c then rows_complex_bits c
-  else rows_float_bits c
+let rows_bits ?least c =
+  if c.rint then rows_int_bits ?least c
+  else if rows_complex c then rows_complex_bits ?least c
+  else rows_float_bits ?least c
 
 (* nx_kernel.mli and nx_metal.mli: a Rows call's output multiplies its row's
    group's b alone, with the bits of the stated association, whatever the other
@@ -14000,7 +14115,8 @@ let rbits_examples =
 type rwindowed = { rc : rbits; rallowed : float }
 
 let pp_rwindowed ppf w =
-  Format.fprintf ppf "%a, launches of at most %gs" pp_rbits w.rc w.rallowed
+  Format.fprintf ppf "%a, launches of %.2f its least budget" pp_rbits w.rc
+    w.rallowed
 
 (* Calls whose prepass, one launch, fits the least budget: at most 40 groups and
    1024 rows over the batch, a row a prepass thread. Their ids need no copy,
@@ -14009,7 +14125,7 @@ let pp_rwindowed ppf w =
 let rwindowed_case =
   Gen.(
     with_pp pp_rwindowed
-      (let+ rc = rbits_case and+ rallowed = of_list [ 3e-5; 1e-4 ] in
+      (let+ rc = rbits_case and+ rallowed = above_least in
        let split = rc.rview = Split_ids in
        let rview = if split then Fresh_ids else rc.rview in
        let rbatch = if split then 1 else rc.rbatch in
@@ -14022,7 +14138,7 @@ let rwindowed_case =
    chunks, every output keeps its bits. *)
 let law_rows_window_bits w =
   let module K = Nx_metal.Kernels in
-  let launches = bounded w.rallowed (fun () -> rows_bits w.rc) in
+  let launches = rows_bits ~least:w.rallowed w.rc in
   let summing (t : Plan.traced) =
     grouped_tile t.kernel || t.kernel = K.Contract_simt
   in
@@ -14039,12 +14155,12 @@ let law_rows_window_bits w =
    on the grouped tiles and on the thread an output. *)
 let rwindowed_examples =
   [
-    { rc = rbits_of 1 16 64 4096 2; rallowed = 3e-5 };
-    { rc = rbits_of ~rstage:1 ~rnk:true 1 16 64 4096 2; rallowed = 3e-5 };
-    { rc = rbits_of 2 512 256 64 2; rallowed = 3e-5 };
-    { rc = rbits_of ~rint:true 1 16 9 4096 2; rallowed = 6e-5 };
-    { rc = rbits_of ~rint:true 2 300 64 64 3; rallowed = 3e-5 };
-    { rc = rbits_of 1 16 129 4096 2; rallowed = 3e-5 };
+    { rc = rbits_of 1 16 64 4096 2; rallowed = 1. };
+    { rc = rbits_of ~rstage:1 ~rnk:true 1 16 64 4096 2; rallowed = 1. };
+    { rc = rbits_of 2 512 256 64 2; rallowed = 1. };
+    { rc = rbits_of ~rint:true 1 16 9 4096 2; rallowed = 2. };
+    { rc = rbits_of ~rint:true 2 300 64 64 3; rallowed = 1. };
+    { rc = rbits_of 1 16 129 4096 2; rallowed = 1. };
   ]
 
 (* Scaled operands *)
@@ -14894,8 +15010,8 @@ let key_bounds d (s : Nx_kernel.scale option) =
     List.mem (D.Any (A.dtype v)) D.[ Any Float16; Any Float32 ]
   in
   match (d, s) with
-  | D.Any D.Float32, None -> (1, 1 lsl 23)
-  | (D.Any D.Float16 | D.Any D.Bfloat16), None -> (2, 1 lsl 22)
+  | D.Any D.Float32, None -> (1, 1 lsl 20)
+  | (D.Any D.Float16 | D.Any D.Bfloat16), None -> (2, 1 lsl 20)
   | D.Any D.Float4_e2m1fn, Some (Exponent _) -> (11, 1 lsl 19)
   | D.Any D.Int8, Some (Value v) when values (A.Any v) -> (3, 1 lsl 19)
   | _ -> (0, 0)
@@ -16957,8 +17073,7 @@ let vkey_bound ~rows = function
 
 (* nx_metal.mli: a key's bound on a call's terms, a Rows call's where [rows]. *)
 let vkey_terms ~rows = function
-  | Vf32 -> 1 lsl 23
-  | Vf16 | Vbf16 -> 1 lsl 22
+  | Vf32 | Vf16 | Vbf16 -> 1 lsl 20
   | Ve2m1 | Vi8 -> if rows then 1 lsl 18 else 1 lsl 19
 
 let vector_columns = 256
@@ -18027,12 +18142,12 @@ let terms_plan (k, n) =
       else "the tiles"
 
 (* nx_metal.mli: a float16 call the vector kernels take, of 256 columns, takes
-   the tiles' path past 2^22 terms; a call of one column takes it at any
+   the tiles' path past 2^20 terms; a call of one column takes it at any
    count. *)
 let terms_cases =
   [
-    ("2^22 terms by 256 columns", (1 lsl 22, 256), "the vector kernels");
-    ("2^22 + 1 terms by 256 columns", ((1 lsl 22) + 1, 256), "the tiles");
+    ("2^20 terms by 256 columns", (1 lsl 20, 256), "the vector kernels");
+    ("2^20 + 1 terms by 256 columns", ((1 lsl 20) + 1, 256), "the tiles");
     ("2^24 terms by 256 columns", (1 lsl 24, 256), "the tiles");
     ("2^32 terms by 256 columns", (1 lsl 32, 256), "the tiles");
     ("2^32 terms by a column", (1 lsl 32, 1), "the tiles");
@@ -19413,12 +19528,24 @@ let windowed_case =
        let exchanged = C.exchanges ~m:wc.bm ~n:wc.bn in
        { wc = { wc with at = false; bnk = wc.bnk || exchanged }; cut }))
 
-(* The least budget the window law draws: at its extents, a launch of a tile
-   over 32 terms and a finish of a row each take under 1e-5 s past their
-   dispatch. Its operands need no copy, whose launches of a few elements take
-   more: a is not strided, and b is read n x k where it gives the tiles'
-   rows. *)
+(* The least budget the window law draws: at its extents, a finish of a row
+   takes under 1e-5 s past its dispatch. Its operands need no copy, whose
+   launches of a few elements take more: a is not strided, and b is read n x k
+   where it gives the tiles' rows. *)
 let window_floor = Plan.dispatch +. 1e-5
+
+(* The least budget, within 1 %, under which [e]'s tiles plan, by bisection of
+   the host plan. *)
+let least_tiles e =
+  let rec go lo hi =
+    if hi /. lo < 1.01 then hi
+    else
+      let m = sqrt (lo *. hi) in
+      if bounded m (fun () -> Option.is_some (C.plan ~gpu:declared e)) then
+        go lo m
+      else go m hi
+  in
+  go Plan.dispatch Plan.budget
 
 (* nx_metal.mli: no bit depends on the launches. Under a budget of a fraction of
    the call's time, its tiles run in several windows, or in chunks of k that
@@ -19428,7 +19555,9 @@ let law_window_bits w =
   let lib = library_plan w.wc in
   let allowed =
     Float.min Plan.budget
-      (Float.max window_floor (lib.seconds /. Float.of_int w.cut))
+      (Float.max
+         (Float.max window_floor (least_tiles (bits_extents w.wc)))
+         (lib.seconds /. Float.of_int w.cut))
   in
   let tiles =
     List.filter tile_launch (bounded allowed (fun () -> contracted_bits w.wc))
@@ -20429,11 +20558,11 @@ let test_part_bounds () =
    through the workspace, live across the launches a cut separates. *)
 let law_rotation_parts (c, r) = parted c (fun () -> law_rotation r)
 
-(* Swaps through the workspace, in launches of a microsecond's work: a long
+(* Swaps through the workspace, in launches of two microseconds' work: a long
    swap's copies in tens of launches, a short one's in one each. *)
 let swap_elements = 16_384
 let short_elements = 64
-let swap_budget = Plan.dispatch +. 1e-6
+let swap_budget = Plan.dispatch +. 2e-6
 
 let swap_bits n =
   let bits seed = random_bytes (Random.State.make [| seed |]) (4 * n) in
@@ -21039,7 +21168,22 @@ let () =
              prop ~examples:looped_examples
                "each launch of a loop keeps within the time budget" looped
                law_loop_budget;
-             prop "a call's bits do not change with the GPU it is planned for"
+             (* The example raised from its planner on 48 cores, where the
+                estimate fell from 47 groups to 48. *)
+             prop
+               ~examples:
+                 [
+                   {
+                     gfamily = 0;
+                     grows = 725;
+                     gterms = 4001;
+                     gcols = 1;
+                     gcores = 48;
+                     gbudget = 0.000192371;
+                     gseed = 0;
+                   };
+                 ]
+               "a call's bits do not change with the GPU it is planned for"
                planned_for law_planned_for;
            ];
          group "contraction plans"
@@ -21051,6 +21195,8 @@ let () =
                "a plan cuts its tiles into windows of whole units within any \
                 budget"
                contracted law_windows;
+             prop "a window of more tiles or terms estimates no less" contracted
+               law_window_grows;
              cases
                ~id:(fun (name, _, _) -> name)
                "the design's calls take the launches it states" launch_rows
@@ -21070,6 +21216,10 @@ let () =
              prop ~count:20 ~examples:windowed_examples
                "a contraction cut into windows and chunks keeps its bits"
                windowed_case law_window_bits;
+             prop ~count:12
+               "a product of a wave of tiles runs at each budget its tiles \
+                fit, with its bits"
+               tile_waves law_tile_wave;
              prop ~count:30 ~examples:cbits_examples
                "a complex64 contraction has its real form's bits" cbits_case
                law_complex_bits;

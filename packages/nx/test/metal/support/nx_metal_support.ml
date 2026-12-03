@@ -109,9 +109,8 @@ let groups g (l : Nx_metal.Plan.traced) =
 let most time ls = List.fold_left (fun t l -> Float.max t (time l)) 0. ls
 
 (* Budgets, at the gpu the device's calls are planned for: a group's time; a
-   launch's of [cores - 1], [cores] and [cores + 1] groups, about the wave at
-   which Plan.seconds turns from the GPU's bandwidth to a core's share; the
-   longest launch's. *)
+   launch's of [cores - 1], [cores] and [cores + 1] groups, about the first
+   wave's end, past which a core runs two groups; the longest launch's. *)
 let at_budgets f =
   let module Plan = Nx_metal.Plan in
   let gpu = Nx_metal.gpu (device ()) in

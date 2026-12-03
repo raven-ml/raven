@@ -1202,14 +1202,14 @@ let test_declines dt =
         (Kn.eigh ~w:(re [| 2; 2; 3 |]) unmerged))
 
 (* nx_metal.mli: eig's values of one matrix plan, without a device, at every
-   order to about 3,250 at float32 and 1,660 at complex64. *)
+   order to about 2,690 at float32 and 1,530 at complex64. *)
 let eig_orders =
   let pp ppf (D.Any d, n) = Format.fprintf ppf "%s %d x %d" (D.name d) n n in
   Gen.with_pp pp
     (Gen.frequency
        [
-         (1, Gen.map (fun n -> (D.Any D.Float32, n)) (Gen.int_range 1 3200));
-         (1, Gen.map (fun n -> (D.Any D.Complex64, n)) (Gen.int_range 1 1650));
+         (1, Gen.map (fun n -> (D.Any D.Float32, n)) (Gen.int_range 1 2600));
+         (1, Gen.map (fun n -> (D.Any D.Complex64, n)) (Gen.int_range 1 1500));
        ])
 
 let law_eig_orders (D.Any d, n) =

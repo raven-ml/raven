@@ -1499,7 +1499,7 @@ let pattern ?(sw = 8) ?(dw = 8) ?(input : F.input = Complex)
   if Array.length line.steps = 1 then
     if src = F.Rows && dst = F.Rows then [ [ Step Contiguous ] ]
     else if line.l1 <= 2048 && (not (apart s src)) && not (apart d dst) then
-      [ [ Step Side_by_side ]; moves ]
+      [ [ Step Side_by_side ] ]
     else if column_open ~sw ~dw line s d then
       [ [ Column First_pass; Column Last_passes ] ]
     else [ moves ]
@@ -2386,9 +2386,10 @@ let law_call c = check_call ~split:false c
    budget its groups allow, with the work of the path: an odd real Rader line,
    of 3001 points along the last axis of a broadcast operand; a long line of
    three steps, of 3,828,125 = 175 · 175 · 125 points; a c2r of two axes, whose
-   last axis reads its copy in workspace; a long halved r2c's split and a long
-   halved c2r's pre-pass, of 8194 points, Bluestein's; a column step of 4096 by
-   17 columns, two blocks a run. *)
+   last axis reads its copy in workspace; a long halved r2c's split, of 64
+   lines, so that its most loaded core's groups pass the least budget, and a
+   long halved c2r's pre-pass, of 8194 points, Bluestein's; a column step of
+   4096 by 17 columns, two blocks a run. *)
 let split_examples =
   let v ?(offset = 0) strides shape =
     L.v ~offset ~strides:(Iarray.of_array strides) (Iarray.of_array shape)
@@ -2411,8 +2412,8 @@ let split_examples =
         (8, 120),
       "a c2r through a copy" );
     ( case "long halved split" R2c [| 1 |]
-        (v ~offset:8589934597 [| 1; 3 |] [| 3; 8194 |])
-        (packed [| 3; 4098 |])
+        (v ~offset:8589934597 [| 1; 64 |] [| 64; 8194 |])
+        (packed [| 64; 4098 |])
         (0, 0),
       "a long halved r2c's split" );
     ( case "long halved pre-pass" C2r [| 1 |]
@@ -2965,15 +2966,13 @@ let test_view () =
     ((32 * 128 * 1024 * 6) + 4096)
     (side_step (beta, 0) 1 (packed [| 64; 1024; 2 |])).cost.bytes
 
-(* Side by side only where it costs at most the transposes, 288 B a point: x.(:,
-   :, 15:18) of a complex [64; 2048; 32], [d = 3] against a 4-line group,
-   neither dividing the other, starts its group's segments 8 B apart, the worst
-   at byte 120, 3 runs of 2 lines a group, and so does its dst, 384 B a point;
-   x.(:, :, 16:18), [d = 2] dividing the group, 2 runs of one line a group on
-   each side, 128 B. *)
+(* Side by side wherever no side is scattered or wide, its runs whatever they
+   straddle: x.(:, :, 15:18) of a complex [64; 2048; 32], [d = 3] against a
+   4-line group, neither dividing the other, starts its group's segments 8 B
+   apart; x.(:, :, 16:18), [d = 2] dividing the group. *)
 let route_cases =
   [
-    ("x.(:, :, 15:18)", 15, 3, [ moved 8; Step Contiguous; moved 8 ]);
+    ("x.(:, :, 15:18)", 15, 3, [ Step Side_by_side ]);
     ("x.(:, :, 16:18)", 16, 2, [ Step Side_by_side ]);
   ]
 
@@ -3674,7 +3673,7 @@ let () =
                start_cases test_starts;
              test "a view's columns are charged from its byte of a line"
                test_view;
-             cases "side by side where it costs at most the transposes"
+             cases "side by side whatever its runs straddle"
                ~id:(fun (name, _, _, _) -> name)
                route_cases test_route;
              cases

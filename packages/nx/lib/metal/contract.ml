@@ -120,30 +120,37 @@ let whole (e : extents) p = Int.min e.k (span * ceil_div p.spans p.ranges)
 (* The terms a group of [l] takes: its chunk's, or its range's. *)
 let terms e p l = if l.length = 0 then whole e p else l.length
 
-(* The weights of a launch [l] of [p] on a GPU of [cores] cores, each of its
-   groups a tile over [terms] terms. A wave of [w] groups in the call's order
-   covers [down] tile rows and [across] tile columns, whose staged slices it
-   reads once a k step: the GPU's caches hold a wave's slices, which the bench
-   checks. A grouped tile's row may be of another group than its neighbours', so
-   each such tile reads b's slice of its own. Every group writes its tile's sums
-   as float32, and reads them first where it resumes a chunk. A loader reads
-   [e.source] bytes an element of its weight, and casts each element it stages.
-   A complex tile reads b's real form from its complex64 elements, 8 bytes for 4
-   staged ones. *)
-let weights ~cores e p l =
+(* The weights of a launch [l] of [p], each of its groups a tile over [terms]
+   terms. Its groups read the union of their tiles' slices of a and b, a k step,
+   whole on the loaded core ([lone]): tiles that run together share a slice
+   through the GPU's cache, which is an assumption about the cache, not a rate.
+   The union is bounded wherever the window starts: [l.tiles] tiles in the
+   call's order touch at most one block more than they fill, [2^swizzle] tile
+   rows each, and one column more than they fill down a block's rows, in at most
+   one batch element more than they fill; a grouped tile's row may be of another
+   group than its neighbours', so each reads b's slice of its own. Every group
+   writes its tile's sums as float32, and reads them first where it resumes a
+   chunk. A loader reads [e.source] bytes an element of its weight, and casts
+   each element it stages. A complex tile reads b's real form from its complex64
+   elements, 8 bytes for 4 staged ones. *)
+let weights e p l =
   let bm = rows p.tile and bn = cols p.tile in
   let c = terms e p l in
-  let groups = l.tiles * p.ranges in
-  let wave = p.resident * cores in
-  let w = Int.min groups wave in
-  let across = Int.min p.tiles_n (ceil_div w (1 lsl p.swizzle)) in
-  let down = ceil_div w across in
-  let waves = ceil_div groups wave in
-  let reads_a = waves * down * bm in
-  let reads_b =
+  let t = l.tiles in
+  let groups = t * p.ranges in
+  let h = 1 lsl p.swizzle in
+  let padded = Int.max 1 p.padded in
+  let block = Int.max 1 (p.tiles_n * h) in
+  let blocks =
+    Int.min (ceil_div (e.batch * padded) block) (ceil_div t block + 1)
+  in
+  let elements = Int.min e.batch (ceil_div t padded + 1) in
+  let tile_rows = Int.min t (blocks * h) in
+  let tile_cols =
     match p.tile with
-    | G32 | G16 -> groups * bn
-    | T64 | T32 | T16 -> waves * across * bn
+    | G32 | G16 -> t
+    | T64 | T32 | T16 ->
+        Int.min t (Int.min (ceil_div t h + 1) (elements * p.tiles_n))
   in
   let sums =
     groups * bm * bn * sum_width e.stage * if l.chunk > 0 then 2 else 1
@@ -152,26 +159,25 @@ let weights ~cores e p l =
   let read_b = if e.complex then read / 2 else read in
   let casts = if e.source > 0 then groups * (bm + bn) * c * cast_ops else 0 in
   {
-    Plan.bytes = (reads_a * c * read) + (reads_b * c * read_b) + sums;
-    lone = 0;
-    lones = 0;
+    Plan.bytes = sums;
+    lone = p.ranges * c * ((tile_rows * bm * read) + (tile_cols * bn * read_b));
+    lones = 1;
     ops = (groups * bm * bn * c * derate p.tile) + casts;
     chain = c;
   }
 
 let seconds ~gpu e p l =
   let groups = (l.tiles, 1, p.ranges) in
-  let w = weights ~cores:(Plan.cores gpu) e p l in
+  let w = weights e p l in
   Plan.seconds ~gpu ~threads ~groups ~resident:p.resident w
 
 let estimate e p ~bandwidth ?share ~cores ~op_rate l =
   Plan.estimate ~bandwidth ?share ~cores ~op_rate ~threads
-    ~groups:(l.tiles, 1, p.ranges) ~resident:p.resident (weights ~cores e p l)
+    ~groups:(l.tiles, 1, p.ranges) ~resident:p.resident (weights e p l)
 
-(* A [j] in [0, most] with [fits j], [fits 0] taken true, by bisection: the
-   largest for [fits] true up to some [j] and false past it. [cut]'s [fits] is
-   not, as the rest window may fail where a larger one fits, so there [j] fits
-   but may not be the largest, and the windows may be more than the fewest. *)
+(* The largest [j] in [0, most] with [fits j], [fits 0] taken true, by
+   bisection, for [fits] true up to some [j] and false past it, as a window's
+   estimate does not fall as its tiles or terms grow. *)
 let largest fits most =
   let rec go lo hi =
     if lo >= hi then lo
@@ -193,54 +199,48 @@ let windows ~gpu e p ~total ~chunks ~length size =
     (List.init (ceil_div total size) (fun i ->
          List.init chunks (launch (i * size))))
 
-(* The launches of [p]'s [total] tiles in units of [u]: whole ranges in windows
-   of as many units as fit; else windows of one unit, each over chunks of as
-   many spans as fit; else [None]. Chunks of at most [most] terms, a multiple of
-   the span, are taken always: windows of as many units as fit over chunks of
-   [most] terms or a range's, else one unit's over chunks of as many spans as
-   fit. *)
-let cut ~gpu e p ~total ~allowed ?most u =
-  let fit ~tiles ~chunk ~length =
-    seconds ~gpu e p { first = 0; tiles; chunk; length; seconds = 0. }
-    <= allowed
+(* Whether a window of [tiles] tiles over chunks of [length] terms, whole ranges
+   at [0], resuming at [chunk > 0], fits [allowed]. Windows of [tiles] fit where
+   one does: the rest, the last, takes no longer. *)
+let fits ~gpu e p ~allowed ~tiles ~chunk ~length =
+  seconds ~gpu e p { first = 0; tiles; chunk; length; seconds = 0. } <= allowed
+
+(* Whole ranges in windows of as many units [u] as fit, at least [least] tiles a
+   window; else [None]. *)
+let broad ~gpu e p ~total ~allowed ~least u =
+  let wide j =
+    fits ~gpu e p ~allowed ~tiles:(Int.min total (j * u)) ~chunk:0 ~length:0
   in
-  (* Windows of [tiles] fit where the last, the rest, fits too: a wave's slices
-     weigh on fewer groups in it, so it may take longer. *)
-  let fits ~tiles ~chunk ~length =
-    let rest = total mod tiles in
-    fit ~tiles ~chunk ~length && (rest = 0 || fit ~tiles:rest ~chunk ~length)
-  in
+  let j = largest wide (ceil_div total u) in
+  if j = 0 || Int.min total (j * u) < least then None
+  else Some (windows ~gpu e p ~total ~chunks:1 ~length:0 (j * u))
+
+(* Windows of one unit [u], each over chunks of as many spans as fit, to [most]
+   terms; else [None]. *)
+let deep ~gpu e p ~total ~allowed most u =
   let whole = whole e p in
-  let spans = ceil_div whole span in
-  let chunked length =
-    let wide j = fits ~tiles:(Int.min total (j * u)) ~chunk:1 ~length in
-    match largest wide (ceil_div total u) with
-    | 0 -> None
-    | j ->
-        Some
-          (windows ~gpu e p ~total ~chunks:(ceil_div whole length) ~length
-             (j * u))
+  let tiles = Int.min total u in
+  let fits_q q = fits ~gpu e p ~allowed ~tiles ~chunk:1 ~length:(q * span) in
+  match largest fits_q (Int.min (ceil_div whole span) (most / span)) with
+  | 0 -> None
+  | q ->
+      let length = q * span in
+      Some (windows ~gpu e p ~total ~chunks:(ceil_div whole length) ~length u)
+
+(* Windows of as many units [u] as fit over chunks of [most] terms, a multiple
+   of the span, or a range's; else one unit's over chunks of as many spans as
+   fit; else [None]. *)
+let chunked ~gpu e p ~total ~allowed most u =
+  let whole = whole e p in
+  let length = Int.min most (span * ceil_div whole span) in
+  let wide j =
+    fits ~gpu e p ~allowed ~tiles:(Int.min total (j * u)) ~chunk:1 ~length
   in
-  let deep most =
-    let tiles = Int.min total u in
-    let fits_q q = fits ~tiles ~chunk:1 ~length:(q * span) in
-    match largest fits_q (Int.min spans (most / span)) with
-    | 0 -> None
-    | q ->
-        let length = q * span in
-        let chunks = ceil_div whole length in
-        Some (windows ~gpu e p ~total ~chunks ~length u)
-  in
-  match most with
-  | Some most -> (
-      match chunked (Int.min most (spans * span)) with
-      | Some ls -> Some ls
-      | None -> deep most)
-  | None ->
-      let wide j = fits ~tiles:(Int.min total (j * u)) ~chunk:0 ~length:0 in
-      let j = largest wide (ceil_div total u) in
-      if j > 0 then Some (windows ~gpu e p ~total ~chunks:1 ~length:0 (j * u))
-      else deep (spans * span)
+  match largest wide (ceil_div total u) with
+  | 0 -> deep ~gpu e p ~total ~allowed most u
+  | j ->
+      let chunks = ceil_div whole length in
+      Some (windows ~gpu e p ~total ~chunks ~length (j * u))
 
 (* The tile: 16 x 64 for few rows, 64 x 64 where the call has [tiles_64] of
    them, 32 x 32 otherwise. *)
@@ -263,20 +263,36 @@ let ranges_of ~tiles ~spread ~spans =
 let exchanges ~m ~n = n <= 16 && m > 16
 
 (* [p] with the launches of its [total] tiles, in units of [lcm (G, block)],
-   [block] or one tile; [None] where none fits. Where [most] is given, its value
-   at [p]'s ranges bounds the chunks' terms and chunks are taken always
-   ({!cut}). *)
+   [block] or one tile: whole ranges in windows of the largest unit that fits,
+   while a window holds a wave of the gpu's groups, or the call's tiles; else
+   one unit's windows over chunks of k, the largest unit whose 32 terms fit;
+   else whole ranges in windows of fewer tiles, as a range of fewer than 32
+   terms charges no less in a chunk; [None] where none fits. Below a wave, cores
+   would idle for a whole window, where a chunk's resume costs bytes alone.
+   Where [most] is given, its value at [p]'s ranges bounds the chunks' terms and
+   chunks are taken always. *)
 let launched ~gpu ?most e p ~total ~block =
   if e.k = 0 || total = 0 then Some p
   else
     let allowed = Plan.allowed () in
-    let g = spread e.stage p.tile in
-    let most = match most with Some f -> Some (f p.ranges) | None -> None in
-    match
-      List.find_map
-        (cut ~gpu e p ~total ~allowed ?most)
-        [ lcm g block; block; 1 ]
-    with
+    let units = [ lcm (spread e.stage p.tile) block; block; 1 ] in
+    let found =
+      match most with
+      | Some f ->
+          List.find_map (chunked ~gpu e p ~total ~allowed (f p.ranges)) units
+      | None ->
+          let wave = ceil_div (p.resident * Plan.cores gpu) p.ranges in
+          let least = Int.min total wave in
+          let terms = span * ceil_div (whole e p) span in
+          List.find_map
+            (fun take -> List.find_map take units)
+            [
+              broad ~gpu e p ~total ~allowed ~least;
+              deep ~gpu e p ~total ~allowed terms;
+              broad ~gpu e p ~total ~allowed ~least:1;
+            ]
+    in
+    match found with
     | None -> None
     | Some ls ->
         let launches = Array.of_list ls in
@@ -434,16 +450,17 @@ module Vector = struct
      bounds finds no launches lowers them in the same change. Under each, a
      lane's term indices, to k plus a span, stay below 2^32. *)
 
-  (* float32 k x n at 1 row: 9.2M terms. *)
-  let f32_terms = 1 lsl 23
+  (* float32 k x n at 1 row: 1.93M terms. *)
+  let f32_terms = 1 lsl 20
 
-  (* float16 and bfloat16 k x n at 2 rows: 5.5M. *)
-  let half_terms = 1 lsl 22
+  (* float16 and bfloat16 k x n at 2 rows: 1.87M. *)
+  let half_terms = 1 lsl 20
 
-  (* e2m1 k x n at 11 rows: 0.99M; int8 k x n at 3: 1.0M. *)
+  (* e2m1 k x n at 11 rows: 0.89M; int8 k x n at 3: 0.80M. *)
   let scaled_terms = 1 lsl 19
 
-  (* A Rows call's: int8 k x n at 16 rows, 0.39M; e2m1 0.43M. *)
+  (* A Rows call's: int8 k x n at 16 rows, 0.29M; e2m1 0.33M. 1.1 times the
+     bound, so a refit that raises a lone group's estimate by more lowers it. *)
   let rows_terms = 1 lsl 18
 
   let stated_terms key ~rows =
@@ -1391,9 +1408,7 @@ let tile_launch b e p ~kernel ~shared ~a ~bv ~y:(slot, at) ~ystr ~narrow ~kinds
         { Plan.word = K.contract_bs; slot = sslot; write = false } :: refs
   in
   Plan.launch b kernel ~groups:(l.tiles, 1, p.ranges) ~shared
-    ~resident:p.resident
-    ~cost:(weights ~cores:(Plan.cores (Plan.gpu_of b)) e p l)
-    w (Array.of_list refs)
+    ~resident:p.resident ~cost:(weights e p l) w (Array.of_list refs)
 
 (* The launches a call keeps a submission of: packs, a few windows and the
    finish. *)

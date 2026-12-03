@@ -98,7 +98,7 @@ type case = {
   draw : draw;
   parts : int;
   wide : int;
-  budget : float option;
+  budget : float option;  (** A multiple of the call's least budget. *)
   fresh : bool;
   plan : Nx_metal.Sort.outer;  (** A strided slice's plan. *)
   positions : int;  (** The least bytes of a select's positions. *)
@@ -122,7 +122,7 @@ let pp_case ppf c =
     | Transposed -> "transposed")
     (match c.budget with
     | None -> ""
-    | Some s -> Printf.sprintf ", launches of %g s" s)
+    | Some m -> Printf.sprintf ", launches of %g its least budget" m)
     (if c.fresh then ", buffers of its own" else "")
 
 let shape c =
@@ -158,6 +158,42 @@ let position_bytes n =
   let rec go b = if b < 8 && (n - 1) lsr (8 * b) <> 0 then go (b + 1) else b in
   go 1
 
+(* The least budget, within 1 %, under which [c]'s sort plans for the test
+   device under the other bounds in force, by bisection of host plans: the
+   planner's own boundary. *)
+let least_budget c =
+  let operand buffer dt layout =
+    {
+      Nx_metal.Operands.dtype = dt;
+      layout;
+      buffer;
+      skew = 0;
+      residue = 0;
+      pad = None;
+    }
+  in
+  let y = shape c in
+  y.(axis c) <- c.keep;
+  let y = L.contiguous (Iarray.of_array y) in
+  let gpu = Nx_metal.gpu (S.device ()) in
+  let plans s =
+    Plan.bound_budget s;
+    Result.is_ok
+      (Nx_metal.Sort.of_facts ~gpu ~axis:(axis c) ~descending:c.descending
+         ~shares:false ~values:(operand 0 c.dt y)
+         ~positions:(operand 1 (D.Any D.Int64) y)
+         (operand 2 c.dt (x_layout c)))
+  in
+  let rec go lo hi =
+    if hi /. lo < 1.01 then hi
+    else
+      let m = sqrt (lo *. hi) in
+      if plans m then go lo m else go m hi
+  in
+  let least = go Plan.dispatch Plan.budget in
+  Plan.bound_budget Plan.budget;
+  least
+
 let with_bounds c f =
   let restore () =
     Nx_metal.bound_sorts ~parts:256 ~wide:32;
@@ -171,7 +207,10 @@ let with_bounds c f =
       Nx_metal.bound_sorts ~parts:c.parts ~wide:c.wide;
       Nx_metal.Sort.bound_outer c.plan;
       Nx_metal.Sort.bound_positions c.positions;
-      Option.iter Plan.bound_budget c.budget;
+      Option.iter
+        (fun m ->
+          Plan.bound_budget (Float.min Plan.budget (m *. least_budget c)))
+        c.budget;
       if c.fresh then Nx_metal.bound_fresh ~workspace:0 ~tickets:0;
       f ())
 
@@ -448,8 +487,10 @@ let examples =
   ]
 
 (* Staged: slices along the first axis, of a byte or more and so strided, which
-   the sort copies contiguous first, under a budget below a launch's fixed cost
-   half the time, where no group of the copy fits, else up to 50 ms. *)
+   the sort copies contiguous first, under 2^-7 to 4 times the call's least
+   budget, log-uniform, where below it the copy or the sort has no group within
+   a launch's time; and a third of the time under 2^-30 to 2^-20 times it, below
+   a launch's fixed cost, where the copy has none. *)
 let staged_gen =
   let open Gen in
   let* dt =
@@ -461,13 +502,10 @@ let staged_gen =
   in
   let* count = int_range 2 8 in
   let* budget =
-    let log lo hi =
-      map (fun u -> lo *. ((hi /. lo) ** u)) (float_range 0. 1.)
-    in
     frequency
       [
-        (1, log (Plan.dispatch /. 4.) (Plan.dispatch /. 1.01));
-        (1, log Plan.dispatch Plan.budget);
+        (1, map (fun e -> 2. ** e) (float_range (-30.) (-20.)));
+        (2, map (fun e -> 2. ** e) (float_range (-7.) 2.));
       ]
   in
   let+ seed = nat in
@@ -478,29 +516,29 @@ let staged_gen =
   }
 
 (* nx_metal.mli: a sort computes every layout of its operand, each launch, its
-   copy's included, within the time a launch allows. So under any budget a sort
-   that copies its slices first gives nx.cpu's answer or declines, and never
-   raises. *)
+   copy's included, within the time a launch allows, and every launch takes at
+   least a launch's fixed cost. So a sort that copies its slices first gives
+   nx.cpu's answer at or past its least budget, declines under a launch's fixed
+   cost, and never raises. *)
 let law_staged c =
-  let low = match c.budget with Some s -> s < Plan.dispatch | None -> false in
-  cover "below a launch's fixed cost" low;
+  let m = Option.value c.budget ~default:1. in
+  let least = with_bounds { c with budget = None } (fun () -> least_budget c) in
+  let below = m *. least < Plan.dispatch in
+  cover "below a launch's fixed cost" below;
   let got = sorts ~declinable:true c in
   cover "sorted" (Option.is_some got);
   cover "declined" (Option.is_none got);
-  if low then equal ~msg:"sorted" bool false (Option.is_some got);
+  if below then equal ~msg:"sorted" bool false (Option.is_some got);
+  if m >= 1. then equal ~msg:"sorted" bool true (Option.is_some got);
   Option.iter (fun (got, want, _) -> agree (got, want)) got
 
 let staged = Gen.with_pp pp_case staged_gen
 
 (* Splits: slices whose kernels' launches split under a lowered budget, each
-   launch a range of their groups. Block: many slices, 1 ms. Select: slices of 2
-   or 3 chunks, 350 to 700 us, which the candidates' block sort, about 300 us a
-   slice at 2 position bytes, allows. Radix: 1 to 4 slices of 8 to 25 chunks and
-   many parts, 150 to 400 us, which a wave of sort_hist's 7 chunks, about 130 us
-   at 4-byte keys, allows, and whose chunks pass the 7 to 77 a launch then
-   holds; or many slices of one chunk, 500 us, which a slice's sort_scatter of
-   one part, about 380 us with 8-byte positions, allows. Once in three, buffers
-   of the call's own. *)
+   launch a range of their groups, at 1 to 4 times the call's least budget,
+   log-uniform. Block: many slices. Select: slices of 2 or 3 chunks. Radix: 1 to
+   4 slices of 8 to 25 chunks and many parts, or many slices of one chunk. Once
+   in three, buffers of the call's own. *)
 let split_gen =
   let open Gen in
   let* dt =
@@ -526,16 +564,7 @@ let split_gen =
     | 1 -> int_range 1 1024
     | _ -> frequency [ (2, constant n); (1, int_range 1025 n) ]
   in
-  let* budget =
-    let log lo hi =
-      map (fun u -> lo *. ((hi /. lo) ** u)) (float_range 0. 1.)
-    in
-    match p with
-    | 0 -> constant 1e-3
-    | 1 -> log 3.5e-4 7e-4
-    | 2 -> log 1.5e-4 4e-4
-    | _ -> constant 5e-4
-  in
+  let* budget = map (fun e -> 2. ** e) (float_range 0. 2.) in
   let* parts = frequency [ (2, constant 256); (1, int_range 1 3) ] in
   let* wide = frequency [ (3, constant 32); (1, constant 12) ] in
   let* fresh = frequency [ (2, constant false); (1, constant true) ] in
@@ -574,19 +603,17 @@ let across prefix launches =
       units > 1 && (first mod units <> 0 || stop mod units <> 0))
     launches
 
-(* A radix sort's budget of a few slices can fall below what one group's work
-   takes; such a call is declined and says nothing. The others' budgets hold a
-   group's work. [parted]: under lowered part bounds, the call runs in several
-   parts with the same bits (plan.mli). *)
+(* A sort under a budget at or past its least runs with the bits of nx.cpu's.
+   [parted]: under lowered part bounds, the call runs in several parts with the
+   same bits (plan.mli). *)
 let law_splits ?(parted = false) c =
   let p = path c in
   cover "block" (p = Block);
   cover "select" (p = Select);
   cover "radix" (p = Radix);
   cover "buffers of its own" c.fresh;
-  let declinable = p = Radix && c.slices.(0) <= 4 in
   let parts = ref 0 in
-  match sorts ~declinable ~parts c with
+  match sorts ~parts c with
   | None -> assume false
   | Some (got, want, launches) ->
       if parted then cover "a call of several parts" (!parts > 1);
@@ -1070,15 +1097,15 @@ let test_long_plans () =
     int4 4096x4096: 1 launches, 0.032 s, max 32.39 ms, 0 MiB
     float32 16777216 keep 1024: 10 launches, 0.079 s, max 9.95 ms, 1 MiB
     float32 64x262144 keep 8: 10 launches, 0.085 s, max 9.96 ms, 4 MiB
-    float32 2147483648 keep 1024: 233 launches in 2 parts, 11.233 s, max 49.99 ms, 1 MiB
+    float32 2147483648 keep 1024: 233 launches in 2 parts, 11.234 s, max 49.99 ms, 1 MiB
     float32 16777216: 14 launches, 0.430 s, max 47.64 ms, 129 MiB
     float32 16777216 keep 8388608: 14 launches, 0.430 s, max 47.64 ms, 257 MiB
     float32 1024x16384: 10 launches, 0.390 s, max 49.56 ms, 137 MiB
     float32 32768x65536: 1042 launches in 6 parts, 49.586 s, max 49.97 ms, 16641 MiB
-    float32 268435456: 168 launches, 6.776 s, max 49.97 ms, 2049 MiB
+    float32 268435456: 168 launches, 6.802 s, max 49.97 ms, 2049 MiB
     float32 2147483648: declined
     int64 16777216: 34 launches, 1.060 s, max 47.24 ms, 385 MiB
-    complex128 8388608: 66 launches, 1.738 s, max 48.18 ms, 321 MiB
+    complex128 8388608: 66 launches, 1.744 s, max 48.18 ms, 321 MiB
     uint8 16777216: 5 launches, 0.105 s, max 49.04 ms, 1 MiB
     int4 16777216: 5 launches, 0.105 s, max 48.95 ms, 1 MiB
     float32 4096x4096 axis 0: 5 launches, 0.242 s, max 49.97 ms, 0 MiB
@@ -1101,19 +1128,45 @@ let unique_on st ~rows ~w ~distinct =
 
 (* A numbering on the GPU and on nx.cpu gives the same bits, and is the GPU's
    launches; [None] where nx.metal declines and [declinable]. *)
-let numbers ?(declinable = false) ~rows ~w ~distinct ~seed () =
+let numbers ?(declinable = false) ?least ~rows ~w ~distinct ~seed () =
   let st = Random.State.make [| seed |] in
   let keys = unique_on st ~rows ~w ~distinct in
-  let run d (module M : Nx_kernel.S) keys =
+  let outputs d =
     let ids = A.create d D.Int64 (Iarray.of_array [| rows |]) in
     let first = A.create d D.Int64 (Iarray.of_array [| rows |]) in
     let counts = A.create d D.Int64 (Iarray.of_array [| rows |]) in
     let count = A.create d D.Int64 (Iarray.of_array [||]) in
+    (ids, first, counts, count)
+  in
+  let run d (module M : Nx_kernel.S) keys =
+    let ids, first, counts, count = outputs d in
     let r = M.unique ~ids ~first ~counts ~count keys in
     ( r,
       List.map Support.elements
         [ A.Any ids; A.Any first; A.Any counts; A.Any count ] )
   in
+  (* The least budget, within 1 %, under which the numbering plans for the test
+     device, by bisection of host plans. *)
+  let least_budget () =
+    let ids, first, counts, count = outputs Rig.host in
+    let gpu = Nx_metal.gpu (S.device ()) in
+    let plans s =
+      Plan.bound_budget s;
+      Result.is_ok (Nx_metal.Sort.unique ~gpu ~ids ~first ~counts ~count keys)
+    in
+    let rec go lo hi =
+      if hi /. lo < 1.01 then hi
+      else
+        let m = sqrt (lo *. hi) in
+        if plans m then go lo m else go m hi
+    in
+    let least = go Plan.dispatch Plan.budget in
+    Plan.bound_budget Plan.budget;
+    least
+  in
+  Option.iter
+    (fun m -> Plan.bound_budget (Float.min Plan.budget (m *. least_budget ())))
+    least;
   let (r, got), launches =
     Plan.traced (fun () ->
         run (S.device ()) (module Nx_metal) (Support.on (backend ()) keys))
@@ -1156,8 +1209,7 @@ type numbering = {
 }
 
 (* Under a lowered budget, a numbering's launches that take a ticket of the call
-   split across its parts; a budget below what one group's work takes is
-   declined, and such a case says nothing. *)
+   split across its parts. *)
 let law_numbers c =
   ignore (backend ());
   cover "sorted by radix" (c.rows > 4096);
@@ -1170,10 +1222,9 @@ let law_numbers c =
   in
   Fun.protect ~finally:restore (fun () ->
       Nx_metal.bound_sorts ~parts:c.nparts ~wide:c.nwide;
-      Option.iter Plan.bound_budget c.nbudget;
       match
-        numbers ~declinable:(c.nbudget <> None) ~rows:c.rows ~w:c.w
-          ~distinct:c.distinct ~seed:c.nseed ()
+        numbers ?least:c.nbudget ~rows:c.rows ~w:c.w ~distinct:c.distinct
+          ~seed:c.nseed ()
       with
       | None -> assume false
       | Some launches ->
@@ -1187,8 +1238,7 @@ let law_numbers c =
             (launched K.Unique_heads > 1))
 
 (* Numberings of up to 12,000 rows; once in three, of 40,000 to 80,000 rows of 2
-   to 4 columns, under a budget of 400 to 700 us, which a column sort's
-   sort_hist of a chunk read through the order, about 360 us, allows. *)
+   to 4 columns, under 1 to 4 times their least budget, log-uniform. *)
 let numberings =
   let open Gen in
   let pp ppf c =
@@ -1196,7 +1246,7 @@ let numberings =
       c.rows c.w c.distinct c.nparts c.nwide
       (match c.nbudget with
       | None -> ""
-      | Some s -> Printf.sprintf ", launches of %g s" s)
+      | Some m -> Printf.sprintf ", launches of %g its least budget" m)
   in
   with_pp pp
     (let* split = frequency [ (2, constant false); (1, constant true) ] in
@@ -1209,8 +1259,7 @@ let numberings =
        else frequency [ (1, constant 1); (2, int_range 2 4) ]
      in
      let* nbudget =
-       if split then
-         map (fun u -> Some (4e-4 *. ((7e-4 /. 4e-4) ** u))) (float_range 0. 1.)
+       if split then map (fun e -> Some (2. ** e)) (float_range 0. 2.)
        else constant None
      in
      let+ distinct = int_range 1 50
@@ -1302,13 +1351,13 @@ let split_examples =
     { (example ?keep ~slices:[| count |] n) with budget = Some budget; fresh }
   in
   [
-    split ~count:400 ~budget:1e-3 ~fresh:true 4096;
-    split ~count:61 ~keep:1024 ~budget:3.5e-4 40000;
-    split ~count:47 ~keep:700 ~budget:5e-4 35000;
-    split ~count:33 ~keep:1 ~budget:7e-4 20000;
-    split ~count:1 ~budget:1.5e-4 400000;
-    split ~count:4 ~budget:1.5e-4 300000;
-    split ~count:64 ~budget:5e-4 6000;
+    split ~count:400 ~budget:1. ~fresh:true 4096;
+    split ~count:61 ~keep:1024 ~budget:1. 40000;
+    split ~count:47 ~keep:700 ~budget:1. 35000;
+    split ~count:33 ~keep:1 ~budget:1. 20000;
+    split ~count:1 ~budget:1. 400000;
+    split ~count:4 ~budget:1. 300000;
+    split ~count:64 ~budget:1. 6000;
   ]
 
 let mask_examples =
@@ -1340,7 +1389,7 @@ let numbering_examples =
       distinct = 50;
       nparts = 256;
       nwide = 32;
-      nbudget = Some 4e-4;
+      nbudget = Some 1.;
       nseed = 1;
     };
     {

@@ -3938,6 +3938,25 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `nx.metal` estimates a launch of fewer groups than its GPU's cores by its
+  most loaded core, as it does a larger one: their bytes at a core's share of
+  the bandwidth, 7.08 GB/s, where it took the whole GPU's 58 GB/s, which a
+  lone group does not reach (19.9 GB/s copied by one on an M1 Max). Such a
+  launch could run past its budget. Calls of few groups split into more
+  launches: `eig` declines past an order of about 2,690 at `float32` and 1,530
+  at `complex64`, from 3,250 and 1,660, and a 1-D scan of 2^24 terms takes at
+  most 0.44 s by the estimate, from 0.43. An unscaled vector `contract` of
+  `float32`, `float16` or `bfloat16` takes the vector kernels to `K` of 2^20,
+  from 2^23 and 2^22, past which one column group no longer fits a launch: a
+  call with `K` between takes the tiles, and their bits.
+- `nx.metal`'s FFT runs a line of one step side by side wherever no side is
+  scattered or wide, where it moved the lines into rows when its estimate
+  preferred that: moving takes a pass over memory each way, and side by side
+  took 1.1 to 2.8 times less on an M1 Max from 64 x 3 to 1024 x 4096.
+- `nx_metal.mli` no longer states that a `float32` `Logsumexp` declines from
+  about 2^30 elements down 8192 columns, 2^30.8 along rows of 4 and 2^32.8
+  along rows of 8192: planned before and after this change, each shape plans
+  to at least 2^30.5 elements, the most measured.
 - `Nx_metal`'s `eig` computes every order to about 3,250 at `float32` and
   1,660 at `complex64`. Its Hessenberg step sized its launches without their
   memory traffic, so it declined about half the `float32` orders from 1,700

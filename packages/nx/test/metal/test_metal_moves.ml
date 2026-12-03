@@ -76,27 +76,46 @@ let law_gather c =
      Iarray.exists (fun s -> s < 0) (L.strides (A.layout x)));
   agree_bits Support.cpu metal call
 
-(* The least budget that holds a group of any gather the generator draws: 256
-   units of 16 bytes, each read a line apart with its position, and a run's
-   lines each, 2.9 us of bytes, the atomic writes' 1.4 us of work, a gather's
-   two dependent reads and the dispatch, 7.7 us. *)
-let cut_budget = 1e-5
+(* The least budget, within 1 %, under which the gather [c] plans for the test
+   device, by bisection of host plans: the planner's own boundary. *)
+let least_gather c =
+  let (A.Any x) = c.x in
+  let idx = A.expect D.Int64 c.idx in
+  let dst = A.create Rig.host (A.dtype x) (L.shape (A.layout idx)) in
+  let ops = [| A.Any dst; A.Any idx; A.Any x |] in
+  let gpu = Nx_metal.gpu (S.device ()) in
+  let plans s =
+    bounded s (fun () ->
+        Result.is_ok (Nx_metal.Index.gather ~gpu ~ops ~axis:c.axis ~dst idx x))
+  in
+  let rec go lo hi =
+    if hi /. lo < 1.01 then hi
+    else
+      let m = sqrt (lo *. hi) in
+      if plans m then go lo m else go m hi
+  in
+  go Plan.dispatch Plan.budget
 
-(* At a budget a few groups fill, a gather runs as many launches, which give the
-   bits of one. *)
-let law_cut c =
+(* Gathers, each under a budget of 1 to 4 times its least, log-uniform. *)
+let cut_gathers =
+  Gen.pair gathers (Gen.map (fun e -> 2. ** e) (Gen.float_range 0. 2.))
+
+(* At a budget near the least a gather plans at, it runs as many launches as its
+   groups take, which give the bits of one. *)
+let law_cut (c, m) =
   let metal = backend () in
   let call b = some (gather_on b ~axis:c.axis c.idx c.x) in
+  let s = m *. least_gather c in
   let (), ls =
     Plan.traced (fun () ->
-        bounded cut_budget (fun () -> agree_bits Support.cpu metal call))
+        bounded s (fun () -> agree_bits Support.cpu metal call))
   in
   cover "several launches" (moves ls > 1)
 
 (* The widest gather the generator draws, 40 positions along the first axis of
-   [3; 3000] float32 elements: 120,000 elements, which a few groups of 10 us do
-   not hold, so that each run reaches law_cut's cover, which a drawn gather
-   reaches in a few cases of a hundred. *)
+   [3; 3000] float32 elements: 120,000 elements, at its least budget, so that
+   each run reaches law_cut's cover, which a drawn gather reaches in a few cases
+   of a hundred. *)
 let cut_example =
   let rs = Random.State.make [| 1 |] in
   let d = D.Any D.Float32 in
@@ -318,7 +337,8 @@ let source starts ends p =
     (fun j -> starts.(j) + p - if j = 0 then 0 else ends.(j - 1))
     (find 0)
 
-let ranges_on (b : Support.backend) c =
+(* The range gather [c] on [b]: its answer and destination. *)
+let ranges_call (b : Support.backend) c =
   let starts, ends, _ = ranges_data c in
   let rs = Random.State.make [| c.rseed + 1 |] in
   let s = Iarray.of_list [ c.lead; c.k ] in
@@ -336,9 +356,15 @@ let ranges_on (b : Support.backend) c =
     A.create b.device (A.dtype x) (Iarray.of_list [ c.lead; c.size; c.cells ])
   in
   let module Kn = (val b.kernels) in
-  match Kn.gather_ranges ~dst ~starts:(ints starts) ~ends:(ints ends) x with
-  | A.Done -> [| A.Any dst |]
-  | r -> failf "the kernels answered %a" Nx_array_support.pp_answer r
+  (Kn.gather_ranges ~dst ~starts:(ints starts) ~ends:(ints ends) x, A.Any dst)
+
+(* [f ()]'s destination, where it answers [Done]. *)
+let done_dst f =
+  match f () with
+  | A.Done, dst -> [| dst |]
+  | r, _ -> failf "the kernels answered %a" Nx_array_support.pp_answer r
+
+let ranges_on b c = done_dst (fun () -> ranges_call b c)
 
 (* The launches of [k] among [ls]. *)
 let count_of k (ls : Plan.traced list) =
@@ -471,7 +497,8 @@ let box_gen =
   and+ bseed = int in
   { bdt; rows; cols; r0; c0; h; w; bseed }
 
-let assemble_box (b : Support.backend) c =
+(* The assembly of the box [c] on [b]: its answer and destination. *)
+let box_call (b : Support.backend) c =
   let rs = Random.State.make [| c.bseed |] in
   let (A.Any piece) =
     operand c.bdt [| c.h; c.w |] (plain 2) (fun _ -> element c.bdt rs)
@@ -488,9 +515,9 @@ let assemble_box (b : Support.backend) c =
       ]
   in
   let module Kn = (val b.kernels) in
-  match Kn.assemble ~fill ~dst (Iarray.of_list [ (region, piece) ]) with
-  | A.Done -> [| A.Any dst |]
-  | r -> failf "the kernels answered %a" Nx_array_support.pp_answer r
+  (Kn.assemble ~fill ~dst (Iarray.of_list [ (region, piece) ]), A.Any dst)
+
+let assemble_box b c = done_dst (fun () -> box_call b c)
 
 (* A box assembled over a fill has nx.cpu's bits: the fill writes the rows above
    and below the box, and the parts of the box's rows beside it, whose ends cut
@@ -1313,10 +1340,20 @@ let test_many_cuts () =
 
 (* Cuts *)
 
-(* Under a budget just past the longest chain of one unit's launch, a range
-   gather of 4 rows of 200,000 runs at levels of 4 cuts its runs, carries and
-   positions, and an assembly of a box of 16 MiB its fill and its piece, into
-   launches, which give nx.cpu's bits. *)
+(* The least budget, within 1 %, under which the call [f ()] answers [Done], by
+   bisection: [f] writes the same bits each time. *)
+let least_done f =
+  let rec go lo hi =
+    if hi /. lo < 1.01 then hi
+    else
+      let m = sqrt (lo *. hi) in
+      if bounded m (fun () -> fst (f ()) = A.Done) then go lo m else go m hi
+  in
+  go Plan.dispatch Plan.budget
+
+(* At its least budget, a range gather of 4 rows of 200,000 runs at levels of 4
+   cuts its runs, carries and positions, and an assembly of a box of 16 MiB its
+   fill and its piece, into launches, which give nx.cpu's bits. *)
 let test_cuts () =
   let metal = backend () in
   let ranges =
@@ -1346,9 +1383,13 @@ let test_cuts () =
     Fun.protect
       ~finally:(fun () -> Nx_metal.bound_index ())
       (fun () ->
+        (* Found before the trace, so that it sees only the calls' launches. *)
+        let lr = least_done (fun () -> ranges_call metal ranges)
+        and lb = least_done (fun () -> box_call metal box) in
         Plan.traced (fun () ->
-            bounded 2e-5 (fun () ->
-                agree_bits Support.cpu metal (fun b -> ranges_on b ranges);
+            bounded lr (fun () ->
+                agree_bits Support.cpu metal (fun b -> ranges_on b ranges));
+            bounded lb (fun () ->
                 agree_bits Support.cpu metal (fun b -> assemble_box b box))))
   in
   List.iter
@@ -1523,11 +1564,15 @@ let () =
          group "gathers"
            [
              prop "a gather has nx.cpu's bits" gathers law_gather;
-             prop ~examples:[ cut_example ]
-               "a gather cut into launches has nx.cpu's bits" gathers law_cut;
-             prop ~examples:[ cut_example ]
+             prop
+               ~examples:[ (cut_example, 1.) ]
+               "a gather cut into launches has nx.cpu's bits" cut_gathers
+               law_cut;
+             prop
+               ~examples:[ (cut_example, 1.) ]
                "a gather cut into launches, a part each, has nx.cpu's bits"
-               gathers (fun c -> parted (fun () -> law_cut c));
+               cut_gathers
+               (fun c -> parted (fun () -> law_cut c));
              cases "a take of rows moves rows in the widest unit"
                ~id:(fun (D.Any dt, w, u) ->
                  Printf.sprintf "%s rows of %d, units of %d bits" (D.name dt) w
