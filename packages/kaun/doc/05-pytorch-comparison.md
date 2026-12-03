@@ -269,7 +269,7 @@ A convolution's padding is `(lo, hi)` pairs. PyTorch's `padding=p` is `(p, p)` o
 
 | PyTorch feature | Status in kaun |
 | --- | --- |
-| GPU / `model.to("cuda")` | Place the weights with `Nx.Ptree.place` on a device set minted with `Nx.devices` from a GPU that rig opens, such as `Rig_cuda.gpu 0` from rig.cuda or `Rig_metal.gpu 0` from rig.metal; a step compiled with `Rune.jit` runs there. Outside one, nx computes on a set of NVIDIA GPUs of sm_89 minted with `~kernels:(module Nx_cuda)`, and on no other GPU set. |
+| GPU / `model.to("cuda")` | Place the weights with `Nx.Ptree.place` on a device set minted with `Nx.devices` from a GPU that rig opens, such as `Rig_cuda.gpu 0` from rig.cuda or `Rig_metal.gpu 0` from rig.metal; a step compiled with `Rune.jit` runs there. Outside one, nx computes on a GPU set only where `Nx.devices` minted it with `~kernels` naming a kernel library that computes on its GPUs, such as `(module Nx_cuda)` from nx.cuda (the `devices` doc in [`nx.mli`](../../nx/lib/nx.mli)). |
 | `torch.compile` / JIT | `Rune.jit` compiles a step, and a `Rune.scan` in it as a loop. |
 | Layer coverage | Deliberately small: no recurrent layers; `Attention` covers grouped queries, rotary embeddings (`Rope`) and cached decoding (`Attention.cached`), with sliding windows through `Cache_index.window`, and nothing beyond, no cross-attention layer. |
 | Mixed precision / AMP | Manual: cast with `Nx.Ptree.cast (module M) dt` and scale losses with `Vega.Loss_scale`; there is no automatic wrapper. |

@@ -202,7 +202,7 @@ Each name is written at the field it fills. A rename is a different string at th
 
 ## Placing weights on a device
 
-A loaded archive holds host values. `Nx.place p x` is `x` at the placement `p` of a device set, a value with the same elements; the source is unchanged. A set is minted from rig devices with `Nx.devices`, as `module Gpu = (val Nx.devices [ gpu ])` for the GPU `Rig.open_ (Rig_metal.gpu 0)` opens, and its brand types every value placed there, so a model on the GPU cannot be mixed with host values by mistake. A GPU set computes under `Rune.jit`: prefill, decode and any other compiled function over the placed model read its arrays in place and share one copy. A set of NVIDIA GPUs of sm_89 minted with `~kernels:(module Nx_cuda)` also computes outside a compiled function. An importer places each leaf as it builds it:
+A loaded archive holds host values. `Nx.place p x` is `x` at the placement `p` of a device set, a value with the same elements; the source is unchanged. A set is minted from rig devices with `Nx.devices`, as `module Gpu = (val Nx.devices [ gpu ])` for the GPU `Rig.open_ (Rig_metal.gpu 0)` opens, and its brand types every value placed there, so a model on the GPU cannot be mixed with host values by mistake. A GPU set computes under `Rune.jit`: prefill, decode and any other compiled function over the placed model read its arrays in place and share one copy. A set minted with `~kernels` naming a kernel library that computes on its GPUs, such as `(module Nx_metal)` from nx.metal, also computes outside a compiled function (the `devices` doc in [`nx.mli`](../../nx/lib/nx.mli)). An importer places each leaf as it builds it:
 
 ```ocaml {.run}
 let mlp_of_file at dt weights =
