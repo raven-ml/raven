@@ -6817,6 +6817,10 @@ module Prim : sig
   (** [owner x] is the interpretation that owns [x], if [x] is traced. It
       allocates nothing. *)
 
+  val named : interpretation -> string
+  (** [named i] is the name [i] was made with ({!interpret}, {!inert}), as
+      messages give it. *)
+
   val donated : ('v, 's, 'd) nx -> bool
   (** [donated x] is [true] iff [x] is a handle {!Nx.donate} made, live or
       not. It allocates nothing. *)
@@ -6832,6 +6836,19 @@ module Prim : sig
       domain may end a handle between [dead h] and a use of [h]. A traced value
       ends only at its donation: its interpretation's return leaves it live. It
       allocates nothing for a live value. *)
+
+  val refusal : by:string -> ('v, 's, 'd) nx -> string option
+  (** [refusal ~by x] is [Some m] if every operation named [by] refuses its
+      operand [x], wherever it is applied: [x] is a value of an interpretation
+      that has returned or is inert ({!inert}), or [x] has ended ({!dead}). [m]
+      is the message of the [Invalid_argument] the operation raises. It is
+      [None] otherwise, as for a value of a live interpretation that has not
+      ended: an operation takes it inside its interpretation's extent and
+      refuses it outside ({!section-prim}), which only the place of the call
+      decides. [refusal] asks no handler, and allocates nothing when it is
+      [None]. A library's function that keeps [x] and applies no operation to
+      it, as a compiler's trace keeps a result, raises with [m] under its own
+      name. *)
 
   val eval : by:string -> 'r t -> 'r
   (** [eval ~by op] is [op]'s meaning under the rule, as the vocabulary's

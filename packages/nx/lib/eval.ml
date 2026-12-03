@@ -793,6 +793,16 @@ let owner (type v s d) (x : (v, s, d) t) =
   | Traced { owner; _ } -> owner.self
   | Array _ | Shards _ | Handle _ -> None
 
+(* What [deliver] and [unreached] refuse of one operand wherever they are
+   called: a traced value whose owner has returned or is inert, then a dead one.
+   A live owner's value is refused only where its handler is not around the
+   caller, which this does not ask. *)
+let refusal (type v s d) ~by (x : (v, s, d) t) =
+  match x with
+  | Traced { owner; _ } when not (live owner) ->
+      Some (Prim.refusal ~by x Outside)
+  | Traced _ | Array _ | Shards _ | Handle _ -> Prim.ended ~by x
+
 (* An operation no handler answered computes, unless an operand is traced. *)
 let unreached ~by op =
   Prim.iteri

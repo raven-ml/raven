@@ -140,10 +140,14 @@ let pp_ints ppf s = pp_shape ppf (Iarray.to_array s)
 let pp_value ppf x =
   Format.fprintf ppf "%s %a" (D.name (dtype x)) pp_shape (shape x)
 
+(* [by]'s refusal of [x], which was [why]. *)
+let was ~by x why = Format.asprintf "%s: %a was %s" by pp_value x why
+
+let ended ~by x =
+  match dead x with None -> None | Some why -> Some (was ~by x why)
+
 let alive ~by x =
-  match dead x with
-  | None -> ()
-  | Some why -> invalid_argf "%s: %a was %s" by pp_value x why
+  match dead x with None -> () | Some why -> invalid_arg (was ~by x why)
 
 (* Refusals of traced values
 
@@ -159,37 +163,43 @@ type refused =
   | Keys
   | Operand of int
 
-let refuse (type v s d) ~by (x : (v, s, d) t) why =
+let refusal (type v s d) ~by (x : (v, s, d) t) why =
   match x with
   | Array _ | Shards _ | Handle _ ->
-      invalid_arg "Prim.refuse: the value is not traced"
+      invalid_arg "Prim.refusal: the value is not traced"
   | Traced { owner = { name; state; _ }; _ } -> (
       match (Atomic.get state, why) with
-      | Inert refusal, _ ->
-          alive ~by x;
-          invalid_arg (by ^ ": " ^ refusal)
-      | Live, Outside ->
-          invalid_argf "%s: a value of %s, used outside %s's extent" by name
-            name
+      | Inert refusal, _ -> (
+          match ended ~by x with Some m -> m | None -> by ^ ": " ^ refusal)
+      | Live, Outside -> (
+          match ended ~by x with
+          | Some m -> m
+          | None ->
+              Format.asprintf "%s: a value of %s, used outside %s's extent" by
+                name name)
       | Returned, (Outside | Elements) ->
-          invalid_argf "%s: a value of %s, used after %s returned" by name name
-      | Live, Elements -> invalid_argf "%s: the value is traced by %s" by name
+          Format.asprintf "%s: a value of %s, used after %s returned" by name
+            name
+      | Live, Elements ->
+          Format.asprintf "%s: the value is traced by %s" by name
       | (Live | Returned), Eager ->
-          invalid_argf "%s: a value traced by %s reached eager execution" by
+          Format.asprintf "%s: a value traced by %s reached eager execution" by
             name
       | (Live | Returned), Bytes ->
-          invalid_argf "%s: a value traced by %s has no bytes" by name
+          Format.asprintf "%s: a value traced by %s has no bytes" by name
       | (Live | Returned), Count ->
-          invalid_argf
+          Format.asprintf
             "%s: a mask's count is data, which %s cannot read; select with T \
              (positions ~size m) or compute with where"
             by name
       | (Live | Returned), Keys ->
-          invalid_argf
+          Format.asprintf
             "%s: the scope's key is traced by %s; its keys are not host keys" by
             name
       | (Live | Returned), Operand i ->
-          invalid_argf "%s: operand %d, %a, has no bytes" by i pp_value x)
+          Format.asprintf "%s: operand %d, %a, has no bytes" by i pp_value x)
+
+let refuse ~by x why = invalid_arg (refusal ~by x why)
 
 (* Each refusal of [Layout.fits] in its own words: they are rare, so the cheap
    predicate runs first. *)

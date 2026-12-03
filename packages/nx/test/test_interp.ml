@@ -5,7 +5,8 @@
 
 (* Nx.Prim, in nx.mli's order: which interpretation an operation reaches, the
    extent and the rule; operations as data, their operands, forms and results;
-   interpret, traced and twinned values, payloads and owners. *)
+   interpret, traced and twinned values, payloads, owners and their names, and
+   the refusal of a value. *)
 
 open Windtrap
 module A = Nx_array
@@ -2789,6 +2790,265 @@ let test_inert_queries () =
   in
   equal ~msg:"owner and payload" float_exact 0. (Nx_support.words ask)
 
+(* Names and refusals *)
+
+let test_named () =
+  let x = x3 () in
+  let i, t =
+    logged ~name:"test.named" Values (ref []) (fun i ->
+        equal ~msg:"in its extent" string "test.named" (Nx.Prim.named i);
+        (i, tag i x))
+  in
+  equal ~msg:"after it returned" string "test.named" (Nx.Prim.named i);
+  equal ~msg:"a value's owner's" (option string) (Some "test.named")
+    (Option.map Nx.Prim.named (Nx.Prim.owner t));
+  equal ~msg:"an inert interpretation's" string "test.inert"
+    (Nx.Prim.named (inert ()))
+
+(* A value and a place: [at ask] is [ask x] called where the row says, [raised]
+   what an operation says of [x] there after its name, if it refuses it, and
+   [refused] what it says of [x] wherever it is applied, if it refuses it
+   everywhere. *)
+type place = {
+  place : string;
+  refused : string option;
+  raised : string option;
+  at : 'a. ((float, D.float32_elt, Nx.host) Nx.t -> 'a) -> 'a;
+}
+
+let outside = "a value of test.owner, used outside test.owner's extent"
+let returned = "a value of test.owner, used after test.owner returned"
+let donated = "float32 [3] was donated"
+let owning f = logged ~name:"test.owner" Values (ref []) f
+
+(* [f i] in [i]'s extent, [i] an interpretation whose rule first calls what
+   [in_rule] holds, once. *)
+let ruling in_rule f =
+  let rule i ~by op =
+    let call = !in_rule in
+    in_rule := ignore;
+    call ();
+    tagged i ~by op
+  in
+  Nx.Prim.interpret ~name:"test.owner" Values rule f
+
+(* [ask t] in the rule of an interpretation of reach [reach] started in the
+   extent of [t]'s owner. *)
+let in_inner_rule reach ask =
+  owning (fun i ->
+      let t = tag i (x3 ()) and got = ref None in
+      let rule j ~by op =
+        if Option.is_none !got then got := Some (ask t);
+        tagged j ~by op
+      in
+      Nx.Prim.interpret ~name:"test.inner" reach rule (fun j ->
+          ignore (Nx.neg (tag j (x3 ()))));
+      Option.get !got)
+
+let places =
+  [
+    {
+      place = "an array";
+      refused = None;
+      raised = None;
+      at = (fun ask -> ask (x3 ()));
+    };
+    {
+      place = "a donated array";
+      refused = Some donated;
+      raised = Some donated;
+      at =
+        (fun ask ->
+          let x = x3 () in
+          ignore (Nx.donate x);
+          ask x);
+    };
+    {
+      place = "a handle";
+      refused = None;
+      raised = None;
+      at = (fun ask -> ask (Nx.donate (x3 ())));
+    };
+    {
+      place = "a handle whose memory an operation took";
+      refused = Some "float32 [3] was donated to Nx.neg";
+      raised = Some "float32 [3] was donated to Nx.neg";
+      at =
+        (fun ask ->
+          (* A computed value lies in memory of its own, which a consumer
+             takes. *)
+          let h = Nx.donate (Nx.copy (x3 ())) in
+          ignore (Nx.neg h);
+          ask h);
+    };
+    {
+      place = "a traced value in its extent";
+      refused = None;
+      raised = None;
+      at = (fun ask -> owning (fun i -> ask (tag i (x3 ()))));
+    };
+    {
+      place = "inside an Extent interpretation started in its extent";
+      refused = None;
+      raised = None;
+      at =
+        (fun ask ->
+          owning (fun i ->
+              let t = tag i (x3 ()) in
+              logged ~name:"test.inner" Extent (ref []) (fun _ -> ask t)));
+    };
+    {
+      place = "in the rule of a Values interpretation started in its extent";
+      refused = None;
+      raised = None;
+      at = (fun ask -> in_inner_rule Values ask);
+    };
+    {
+      place = "in the rule of an Extent interpretation started in its extent";
+      refused = None;
+      raised = None;
+      at = (fun ask -> in_inner_rule Extent ask);
+    };
+    {
+      place = "a donated traced value in its extent";
+      refused = Some donated;
+      raised = Some donated;
+      at =
+        (fun ask ->
+          owning (fun i ->
+              let t = tag i (x3 ()) in
+              ignore (Nx.donate t);
+              ask t));
+    };
+    {
+      place = "in its own rule";
+      refused = None;
+      raised = Some outside;
+      at =
+        (fun ask ->
+          let in_rule = ref ignore and got = ref None in
+          ruling in_rule (fun i ->
+              let t = tag i (x3 ()) in
+              (in_rule := fun () -> got := Some (ask t));
+              ignore (Nx.neg t));
+          Option.get !got);
+    };
+    {
+      place = "on a domain started in its extent";
+      refused = None;
+      raised = Some outside;
+      at =
+        (fun ask ->
+          owning (fun i ->
+              let t = tag i (x3 ()) in
+              Domain.join (Domain.spawn (fun () -> ask t))));
+    };
+    {
+      place = "a donated traced value on a domain started in its extent";
+      refused = Some donated;
+      raised = Some donated;
+      at =
+        (fun ask ->
+          owning (fun i ->
+              let t = tag i (x3 ()) in
+              ignore (Nx.donate t);
+              Domain.join (Domain.spawn (fun () -> ask t))));
+    };
+    {
+      place = "a donated traced value in its own rule";
+      refused = Some donated;
+      raised = Some donated;
+      at =
+        (fun ask ->
+          let in_rule = ref ignore and got = ref None in
+          ruling in_rule (fun i ->
+              let t = tag i (x3 ()) and u = tag i (x3 ()) in
+              ignore (Nx.donate t);
+              (in_rule := fun () -> got := Some (ask t));
+              ignore (Nx.neg u));
+          Option.get !got);
+    };
+    {
+      place = "after its interpretation returned";
+      refused = Some returned;
+      raised = Some returned;
+      at = (fun ask -> ask (owning (fun i -> tag i (x3 ()))));
+    };
+    {
+      place = "a donated traced value after its interpretation returned";
+      refused = Some returned;
+      raised = Some returned;
+      at =
+        (fun ask ->
+          let t = owning (fun i -> tag i (x3 ())) in
+          ignore (Nx.donate t);
+          ask t);
+    };
+    {
+      place = "a value of an inert interpretation";
+      refused = Some sentence;
+      raised = Some sentence;
+      at = (fun ask -> ask (stand (inert ()) (x3 ())));
+    };
+    {
+      place = "a value of an inert interpretation, inside an extent";
+      refused = Some sentence;
+      raised = Some sentence;
+      at =
+        (fun ask ->
+          let w = stand (inert ()) (x3 ()) in
+          logged ~name:"test.around" Extent (ref []) (fun _ -> ask w));
+    };
+    {
+      place = "a donated value of an inert interpretation";
+      refused = Some donated;
+      raised = Some donated;
+      at =
+        (fun ask ->
+          let w = stand (inert ()) (x3 ()) in
+          ignore (Nx.donate w);
+          ask w);
+    };
+  ]
+
+(* [refusal ~by x] is what an operation named [by] says of [x] wherever it is
+   applied, and [None] where some place takes [x]: the row's under a library's
+   name. Under [Nx.neg]'s name it is what [Nx.neg x] raises wherever it is
+   [Some], and [Nx.neg x] raises the row's [raised] where the row says. *)
+let test_refusal { refused; raised; at; _ } =
+  let said, as_neg, neg =
+    at (fun x ->
+        let said = Nx.Prim.refusal ~by:"test.reader" x in
+        let as_neg = Nx.Prim.refusal ~by:"Nx.neg" x in
+        (said, as_neg, message (fun () -> Nx.neg x)))
+  in
+  let under by = Option.map (fun m -> by ^ ": " ^ m) in
+  equal ~msg:"under a library's name" (option string)
+    (under "test.reader" refused)
+    said;
+  equal ~msg:"what the operation raises there" (option string)
+    (under "Nx.neg" raised) neg;
+  if Option.is_some as_neg then
+    equal ~msg:"under the operation's name" (option string) neg as_neg
+
+(* Where it is [None], [refusal] allocates nothing: for an array, a handle and a
+   value of a live interpretation, inside its extent and in its own rule. *)
+let test_refusal_words () =
+  let ask x () =
+    ignore (Sys.opaque_identity (Nx.Prim.refusal ~by:"test.reader" x))
+  in
+  let words x = Nx_support.words (ask x) in
+  equal ~msg:"an array" float_exact 0. (words (x3 ()));
+  equal ~msg:"a handle" float_exact 0. (words (Nx.donate (x3 ())));
+  equal ~msg:"in its extent" float_exact 0.
+    (owning (fun i -> words (tag i (x3 ()))));
+  let in_rule = ref ignore and got = ref None in
+  ruling in_rule (fun i ->
+      let t = tag i (x3 ()) in
+      (in_rule := fun () -> got := Some (words t));
+      ignore (Nx.neg t));
+  equal ~msg:"in its own rule" (option float_exact) (Some 0.) !got
+
 let inerts =
   group "inert"
     [
@@ -3042,6 +3302,18 @@ let () =
            ];
          twins;
          inerts;
+         group "named and refusal"
+           [
+             test "an interpretation's name is the one it was made with"
+               test_named;
+             cases
+               "refusal is the message an operation raises for the value \
+                wherever it is applied"
+               ~id:(fun r -> r.place)
+               places test_refusal;
+             test "refusal allocates nothing for a value some place takes"
+               test_refusal_words;
+           ];
          group "payload and owner"
            [
              test "owner and payload allocate nothing" test_queries_words;

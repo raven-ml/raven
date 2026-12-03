@@ -52,6 +52,9 @@ val alive : by:string -> ('v, 's, 'd) t -> unit
     [Nx.add: float32 [2; 2] was donated to Nx.mul] for a handle whose memory
     [Nx.mul] took. *)
 
+val ended : by:string -> ('v, 's, 'd) t -> string option
+(** [ended ~by x] is the message {!alive}[ ~by x] raises with, if [x] died. *)
+
 (** Why a function refuses a traced value. *)
 type refused =
   | Outside  (** An operation its interpretation is not around. *)
@@ -63,13 +66,19 @@ type refused =
   | Operand of int
       (** A consumer reads its operand at this position by its arrays. *)
 
+val refusal : by:string -> ('v, 's, 'd) t -> refused -> string
+(** [refusal ~by x why] is the message with which [by] refuses the traced value
+    [x] for [why]. For a value of an inert interpretation it is {!ended}'s if
+    [x] died, and otherwise [by], a colon and the interpretation's refusal,
+    whatever [why]. For another it is [by] and what [why] says of [x]'s
+    interpretation, running or returned, and for [Outside] of a running one,
+    {!ended}'s if [x] died.
+
+    Raises [Invalid_argument] if [x] is not traced. *)
+
 val refuse : by:string -> ('v, 's, 'd) t -> refused -> 'a
-(** [refuse ~by x why] raises [Invalid_argument] for the traced value [x], which
-    [by] refuses for [why]. For a value of an inert interpretation it raises as
-    {!alive} does if [x] died, and otherwise with [by], a colon and the
-    interpretation's refusal, whatever [why]. For another it raises with [by]
-    and what [why] says of [x]'s interpretation, running or returned. Every
-    function that refuses a traced value calls it, so that an inert
+(** [refuse ~by x why] raises [Invalid_argument] with {!refusal}[ ~by x why].
+    Every function that refuses a traced value calls it, so that an inert
     interpretation words each refusal. *)
 
 val arrays : ('v, 's, 'd) t -> ('v, 's) Nx_array.t iarray

@@ -3963,6 +3963,11 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `Nx.Prim.refusal ~by x` is the message with which every operation named `by`
+  refuses `x`, if `x` has ended or its interpretation has returned or is inert,
+  and `Nx.Prim.named` an interpretation's name, for a library's own refusals.
+- An operation refuses a donated traced value as donated outside its
+  interpretation's extent too, where it said the value was used outside it.
 - **Breaking:** `Nx.take` at positions of several axes reads its value as it
   is, so a gradient through it has the value's size. `Nx.Prim.Gather`'s `idx`
   has the result's shape, as `Nx_kernel.S.gather` takes it.

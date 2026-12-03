@@ -105,6 +105,13 @@ val owner : ('v, 's, 'd) t -> interpretation option
 (** [owner x] is the interpretation that owns [x], if [x] is traced. It
     allocates nothing. *)
 
+val refusal : by:string -> ('v, 's, 'd) t -> string option
+(** [refusal ~by x] is the message with which an operation named [by] refuses
+    its operand [x] wherever it is applied, and [None] if some place takes [x]:
+    {!Prim.refusal}'s for [Outside] if [x] is traced and its owner is not
+    {!live}, and otherwise {!Prim.ended}'s. It performs no effect, and allocates
+    nothing where it is [None]. *)
+
 val quiet : unit -> bool
 (** [quiet ()] is [true] iff the count of live [Extent] interpretations is
     zero: none is live, on any domain. *)
