@@ -1,4 +1,14 @@
 (test
  (name test_llama)
  (package kaun)
- (libraries llama kaun kaun.hf jsont nx nx.io windtrap))
+ (libraries
+  llama
+  kaun
+  kaun.hf
+  kaun_compiled
+  jsont
+  nx
+  nx.io
+  rune
+  vega
+  windtrap))

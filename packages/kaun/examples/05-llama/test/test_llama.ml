@@ -571,6 +571,216 @@ let law_block_fold (c : folded) =
     let _, caches = same empty index (ids seq) in
     ignore (same caches (Kaun.Cache_index.advance index) (ids 1))
 
+(* Adapters
+
+   A tied model at float64 whose table and block projections have adapters: what
+   the adapted model computes against the model of merged matrices, which rounds
+   in another order. *)
+
+module Lora = Kaun.Lora
+module T = Nx.Ptree
+
+module Adapters = struct
+  type ('a, 'd) t = (('a, 'd) Lora.t option, 'd) Llama.Params.t
+
+  let walk c x = T.Walk.(under Llama.Params.walk (option Lora.walk)) c x
+end
+
+let f64 = Nx.float64
+
+let adapters :
+    ( ((Nx.host Nx.float64_t, Nx.host) Lora.t option, Nx.host) Llama.params,
+      Nx.host )
+    T.t =
+  T.instantiate (module Adapters)
+
+let scale = Lora.Alpha 4.
+
+(* Rank 2 at the token table and rank 3 at each projection. *)
+let ranks path =
+  match List.rev (T.Path.segments path) with
+  | Field "table" :: _ -> Some 2
+  | Field "w" :: _ -> Some 3
+  | _ -> None
+
+(* A tied model and its adapters, the factors [b] drawn too so that the adapters
+   change what the model computes. *)
+let adapted_fixture () =
+  let st = Random.State.make [| 7 |] in
+  let cfg = cfg ~tied:true in
+  let base = model st f64 cfg in
+  let made =
+    Lora.make (module Llama.Params) ~key:(Nx.Rng.key 1) ~ranks f64 base
+  in
+  let draw _ x =
+    let n = Array.fold_left ( * ) 1 (Nx.shape x) in
+    of_floats (Nx.dtype x) (Nx.shape x)
+      (Array.init n (fun _ -> 0.4 *. (Random.State.float st 1. -. 0.5)))
+  in
+  (cfg, base, T.map adapters draw made)
+
+let adapted base a = Lora.adapted (module Llama.Params) ~scale base a
+let merged base a = Lora.merged (module Llama.Params) (adapted base a)
+let forward cfg p ids = Llama.logits cfg p (Llama.hidden cfg p ids)
+let loss y = Nx.mean (Nx.square y)
+let prompt = Nx.create Nx.int64 [| 2; 4 |] [| 3L; 1L; 4L; 1L; 5L; 9L; 2L; 6L |]
+
+(* Values that two orders of rounding give at float64. *)
+let near = float_rel ~rel:1e-9 ~abs:1e-9
+let near_value = pair (array int) (array near)
+
+(* A structure's arrays by path. *)
+let by_path s x =
+  List.rev
+    (T.fold s
+       (fun path t acc -> (T.Path.to_string path, value_of t) :: acc)
+       x [])
+
+let near_leaves = list (pair string near_value)
+
+let test_adapters_structure () =
+  let _, base, ads = adapted_fixture () in
+  equal ~msg:"the adapters' paths" (list string)
+    (List.concat
+       [
+         [ "tok.table.a"; "tok.table.b" ];
+         List.concat_map
+           (fun i ->
+             List.concat_map
+               (fun m ->
+                 List.map (Printf.sprintf "blocks.%d.%s.w.%s" i m) [ "a"; "b" ])
+               [
+                 "attn.q"; "attn.k"; "attn.v"; "attn.out"; "gate"; "up"; "down";
+               ])
+           [ 0; 1 ];
+       ])
+    (List.map fst (by_path adapters ads));
+  let params = T.instantiate (module Llama.Params) in
+  equal ~msg:"merged, against merge at each matrix"
+    (list (pair string value))
+    (by_path params
+       (T.Payload.map2
+          (module Llama.Params)
+          (fun _ w l ->
+            match l with None -> w | Some l -> Lora.merge ~scale l w)
+          base ads))
+    (by_path params (merged base ads))
+
+let test_adapted_forward () =
+  let cfg, base, ads = adapted_fixture () in
+  let y = forward cfg (adapted base ads) prompt in
+  equal ~msg:"against the merged model" near_value
+    (value_of (forward cfg (merged base ads) prompt))
+    (value_of y);
+  not_equal ~msg:"against the model without adapters" near_value
+    (value_of (forward cfg base prompt))
+    (value_of y)
+
+let merged_grad cfg base ads =
+  Rune.grad adapters (fun a -> loss (forward cfg (merged base a) prompt)) ads
+
+let test_adapted_grad () =
+  let cfg, base, ads = adapted_fixture () in
+  equal near_leaves
+    (by_path adapters (merged_grad cfg base ads))
+    (by_path adapters
+       (Rune.grad adapters
+          (fun a -> loss (forward cfg (adapted base a) prompt))
+          ads))
+
+(* One AdamW step of the adapters on [objective], with the loss before it. *)
+let step objective (a, opt) ids =
+  let l, g = Rune.value_and_grad adapters (fun a -> objective a ids) a in
+  let a, opt =
+    Vega.adamw_step adapters ~lr:(Vega.rate 1e-2) opt ~params:a ~grads:g
+  in
+  ((a, opt), l)
+
+let test_adapted_step () =
+  Compiled.here ();
+  let cfg, base, ads = adapted_fixture () in
+  let state = T.pair adapters (Vega.adam_ptree adapters) in
+  let fresh () =
+    (T.map adapters (fun _ x -> Nx.copy x) ads, Vega.adamw_init adapters ads)
+  in
+  let compiled =
+    Rune.jit
+      T.(state @-> tensor @-> returns (pair state tensor))
+      (step (fun a ids -> loss (forward cfg (adapted base a) ids)))
+  in
+  let s1, l1 = compiled (T.donate state (fresh ())) prompt in
+  let (a2, _), l2 = compiled (T.donate state s1) prompt in
+  let reference = step (fun a ids -> loss (forward cfg (merged base a) ids)) in
+  let r1, k1 = reference (fresh ()) prompt in
+  let (b2, _), k2 = reference r1 prompt in
+  equal ~msg:"the losses of the two steps"
+    (pair near_value near_value)
+    (value_of k1, value_of k2)
+    (value_of l1, value_of l2);
+  equal ~msg:"the adapters after two steps" near_leaves (by_path adapters b2)
+    (by_path adapters a2)
+
+(* [Llama.hidden] with each block staged by [Rune.remat]: the block is the
+   staged function's capture and the stream its argument. *)
+let hidden_remat cfg (p : _ Llama.params) ids =
+  let batch = Nx.dim 0 ids and seq = Nx.dim 1 ids in
+  let index = Kaun.Cache_index.whole ~batch ~seq () in
+  let nothing = Llama.cache ~placement:host cfg ~slots:0 f64 in
+  List.fold_left2
+    (fun x b c ->
+      Rune.remat
+        T.(tensor @-> returns tensor)
+        (fun x -> fst (Llama.block cfg b c index x))
+        x)
+    (Kaun.Embedding.apply p.tok ids)
+    p.blocks nothing
+
+let test_adapted_remat () =
+  let cfg, base, ads = adapted_fixture () in
+  let forward p = Llama.logits cfg p (hidden_remat cfg p prompt) in
+  equal ~msg:"the forward" near_value
+    (value_of
+       (Llama.logits cfg (merged base ads)
+          (Llama.hidden cfg (merged base ads) prompt)))
+    (value_of (forward (adapted base ads)));
+  let expected = by_path adapters (merged_grad cfg base ads) in
+  let grad a =
+    Rune.grad adapters (fun a -> loss (forward (adapted base a))) a
+  in
+  equal ~msg:"Rune.grad" near_leaves expected (by_path adapters (grad ads));
+  Compiled.here ();
+  equal ~msg:"Rune.jit of Rune.grad" near_leaves expected
+    (by_path adapters (Rune.jit T.(adapters @-> returns adapters) grad ads))
+
+(* Two ragged prompts through caches, then two more tokens a lane: each call's
+   logits and the caches it leaves. *)
+let decode cfg p =
+  let context = 6 in
+  let step (caches, index, outs) ids =
+    let h, caches = Llama.cached cfg p caches index ids in
+    let out = (value_of (Llama.logits cfg p h), snd (state_of (h, caches))) in
+    (caches, Kaun.Cache_index.advance index, out :: outs)
+  in
+  let ids shape xs = Nx.create Nx.int64 shape xs in
+  let empty = Llama.cache ~placement:host cfg ~slots:(2 * context) f64 in
+  let _, _, outs =
+    List.fold_left step
+      (empty, Kaun.Cache_index.rows ~context [| 4; 2 |], [])
+      [
+        ids [| 2; 4 |] [| 3L; 1L; 4L; 1L; 0L; 0L; 5L; 9L |];
+        ids [| 2; 1 |] [| 2L; 6L |];
+        ids [| 2; 1 |] [| 5L; 3L |];
+      ]
+  in
+  List.rev outs
+
+let test_adapted_decode () =
+  let cfg, base, ads = adapted_fixture () in
+  equal
+    (list (pair near_value (list (pair near_value near_value))))
+    (decode cfg (merged base ads))
+    (decode cfg (adapted base ads))
+
 let () =
   exit
     (run "llama"
@@ -581,6 +791,25 @@ let () =
              test_tied_head;
              prop "cached and hidden are the fold of block" folded
                law_block_fold;
+           ];
+         group "adapters"
+           [
+             test
+               "the adapters of the table and of each projection, and merged \
+                against merge at each matrix"
+               test_adapters_structure;
+             test "the adapted model computes what the merged model computes"
+               test_adapted_forward;
+             test "Rune.grad of the adapters is the merged model's"
+               test_adapted_grad;
+             test
+               "a compiled AdamW step of the adapters, its state donated, \
+                steps twice as the merged model's"
+               test_adapted_step;
+             test "a Rune.remat per block captures the adapted block"
+               test_adapted_remat;
+             test "decoding through caches reads the adapted model"
+               test_adapted_decode;
            ];
          group "gguf"
            [
