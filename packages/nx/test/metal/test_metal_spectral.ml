@@ -1280,10 +1280,11 @@ let test_eig_window dt =
             [ 80; 120 ]))
 
 (* Under the same window cap every sweep has 2 shifts, so with v each of its
-   windows logs an entry: on a dense matrix of order 300, a sweep's 128 entries
-   take 256 shifts, fewer than an epoch of 17 windows' 272, and a full log ends
-   launches. No bit follows: the results, which converge, are those of the
-   library's epoch. *)
+   windows logs an entry: on a dense matrix of order 300 at float32, a sweep's
+   128 entries take 256 shifts, fewer than an epoch of 17 windows' 272, and a
+   full log ends launches. At complex64 a launch's allowance, its bytes charged
+   at a core's share of the bandwidth, ends it first. No bit follows: the
+   results, which converge, are those of the library's epoch. *)
 let test_eig_full_log dt =
   let b = metal () in
   let n = 300 in
@@ -1832,7 +1833,8 @@ let eig_schur () =
       prop "orders 1 to 3 and around 75" ~count:36 orders_case
         (on everything law_eig_orders);
       cases "undeflatable windows" ~id:pp_dt floats test_eig_window;
-      cases "a full log ends a launch" ~id:pp_dt floats test_eig_full_log;
+      cases "a full log ends a launch" ~id:pp_dt [ D.Any D.Float32 ]
+        test_eig_full_log;
       prop "no bit follows a launch's epoch or allowance" ~count:2
         ~examples:cut_examples cut_case law_eig_cut;
       cases "no bit follows where a launch ends" ~id:pp_dt floats test_eig_cuts;
