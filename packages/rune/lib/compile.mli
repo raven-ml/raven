@@ -14,15 +14,16 @@
     To {e lower} a program is to translate it into a tolk graph, and to {e link}
     it is to compile that graph into a schedule tolk's engine runs. Lowering or
     linking {e declines} a program it cannot compile, and gives a reason.
-    {!make} lists lowering's reasons, and an [Invalid_argument] or [Failure]
-    that lowering or linking raises is a decline too. nx then {e evaluates} the
-    program, in the sense that it applies each operation eagerly ({!evaluate}).
-    A program whose values lie on one device has that {e device}: the one its
-    first argument, or else its first result, lies whole on. A program over
-    several devices is {e split} first ({!Pieces}): its program of one-device
-    operations and copies lowers each operation on its own device, binds each
-    piece of an argument as a parameter of its own, and gathers each result
-    over several devices from its pieces.
+    {!make} lists lowering's reasons. nx then {e evaluates} the program, in the
+    sense that it applies each operation eagerly ({!evaluate}). Any other
+    failure of lowering or linking, as a compiler's, is no decline: it raises at
+    the call that lowers or links ({!Rune.section-evaluated}). A program whose
+    values lie on one device has that {e device}: the one its first argument, or
+    else its first result, lies whole on. A program over several devices is
+    {e split} first ({!Pieces}): its program of one-device operations and copies
+    lowers each operation on its own device, binds each piece of an argument as
+    a parameter of its own, and gathers each result over several devices from
+    its pieces.
 
     An argument's {e run} is the storage its layout reads, from the element at
     or below the lowest position the layout reaches whose bits start a multiple
