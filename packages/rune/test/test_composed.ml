@@ -18,10 +18,17 @@ let law k =
     (Kinds.gen k)
     (Kinds.law (module Nx.Host) ~f64:true k)
 
+(* A test per narrow float, each compiling a program of its own: a composed
+   kind's five programs compiled in one test can exceed a slow host's
+   per-test limit. *)
 let narrow k =
-  test
-    (Kinds.name k ^ " of every narrow float gives eager's bits")
-    (fun () -> Kinds.narrow (module Nx.Host) k)
+  List.map
+    (fun n ->
+      test
+        (Kinds.name k ^ " of every " ^ Kinds.narrow_name n
+       ^ " gives eager's bits")
+        (fun () -> Kinds.narrow (module Nx.Host) k n))
+    Kinds.narrows
 
 let unary =
   Kinds.
@@ -70,6 +77,6 @@ let () =
   exit
     (run "Rune.jit composed functions"
        [
-         group "narrow floats" (List.map narrow (unary @ binary));
+         group "narrow floats" (List.concat_map narrow (unary @ binary));
          group "composed" (List.map law (unary @ binary @ ternary));
        ])

@@ -2478,7 +2478,9 @@ let numbers k bits =
         Array.init (m * m) (fun i -> base.(i mod m));
       ]
 
-let narrow (type d) (module S : Nx.Devices with type d = d) k =
+let narrow_name (Narrow (label, _, _)) = label
+
+let narrow (type d) (module S : Nx.Devices with type d = d) k n =
   if is_complex k then invalid_arg "Kinds.narrow: a complex kind";
   if arity k > 2 then invalid_arg "Kinds.narrow: a kind of three operands";
   let check (Narrow (label, dt, bits)) =
@@ -2513,7 +2515,7 @@ let narrow (type d) (module S : Nx.Devices with type d = d) k =
             (Array.length e) label;
         ]
   in
-  equal (list string) [] (List.concat_map check narrows)
+  equal (list string) [] (check n)
 
 let narrow (module S : Nx.Devices) = narrow (module S)
 

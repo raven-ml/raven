@@ -148,11 +148,20 @@ val law :
     [law s ~f64 k] is one compiled function of [k]: every case it checks runs
     the one program per dtype that its first case compiles. *)
 
-val narrow : (module Nx.Devices) -> kind -> unit
-(** [narrow s k] checks the law of {!law} for [k] at [float16], [bfloat16],
-    [float8_e4m3fn], [float8_e5m2] and [float4_e2m1fn]: at every code of each,
-    or for two operands at every pair of codes of the 8- and 4-bit floats and at
-    a grid of pairs of the 16-bit ones.
+type narrow
+(** The type for a float narrower than [float32]. *)
+
+val narrows : narrow list
+(** [narrows] is [float16], [bfloat16], [float8_e4m3fn], [float8_e5m2] and
+    [float4_e2m1fn]. *)
+
+val narrow_name : narrow -> string
+(** [narrow_name n] is [n]'s dtype's name. *)
+
+val narrow : (module Nx.Devices) -> kind -> narrow -> unit
+(** [narrow s k n] checks the law of {!law} for [k] at [n]: at every code of
+    [n], or for two operands at every pair of codes of an 8- or 4-bit float and
+    at a grid of pairs of a 16-bit one. Each call compiles its own program.
 
     Raises [Invalid_argument] for a complex kind or one of three operands. *)
 

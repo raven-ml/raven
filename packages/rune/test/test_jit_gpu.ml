@@ -3226,7 +3226,7 @@ let ported k =
       (name ^ " gives eager's bits")
       (Kinds.gen k) (kind_law k);
     test (name ^ " of every narrow float gives eager's bits") (fun () ->
-        Kinds.narrow (snd (keeps ())) k);
+        List.iter (Kinds.narrow (snd (keeps ())) k) Kinds.narrows);
     test (name ^ " of a constant gives eager's bits") (fun () ->
         let f64, s = keeps () in
         Kinds.folded s ~f64 k);

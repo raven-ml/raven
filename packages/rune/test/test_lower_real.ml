@@ -360,7 +360,7 @@ let ported k =
       (Kinds.law (module Nx.Host) ~f64:true k);
     test (name ^ " of every narrow float gives eager's bits") (fun () ->
         Rune_support.Compiled.here ();
-        Kinds.narrow (module Nx.Host) k);
+        List.iter (Kinds.narrow (module Nx.Host) k) Kinds.narrows);
     test (name ^ " of a constant gives eager's bits") (fun () ->
         Rune_support.Compiled.here ();
         Kinds.folded (module Nx.Host) ~f64:true k);
