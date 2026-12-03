@@ -605,10 +605,19 @@ let bounded t f =
       Plan.bound_budget t;
       f ())
 
-(* [c]'s product of [y], [a] and [m], each its own buffer, planned without
+(* The product [o] of [y], [a] and [m], each its own buffer, planned without
    running it: [None] where it raises. *)
-let planned c ~y a m =
+let host_plan o ~acc ~init ~y a m =
   let b = Plan.make ~gpu:Nx_metal_support.declared in
+  match
+    C.product b o ~acc:(acc_dtype acc) ~init ~y:(C.array 0 y) (C.array 1 a)
+      (C.array 2 m)
+  with
+  | () -> Plan.finish_some b
+  | exception C.Decline -> None
+
+(* [c]'s product, planned as [host_plan] plans it. *)
+let planned c ~y a m =
   let o =
     {
       C.init_first = c.binit_first;
@@ -619,12 +628,7 @@ let planned c ~y a m =
       ranges = Some c.branges;
     }
   in
-  match
-    C.product b o ~acc:(acc_dtype c.bacc) ~init:c.binit ~y:(C.array 0 y)
-      (C.array 1 a) (C.array 2 m)
-  with
-  | () -> Plan.finish_some b
-  | exception C.Decline -> None
+  host_plan o ~acc:c.bacc ~init:c.binit ~y a m
 
 (* Complex products of m k x n and n x k under each flip alone, over two tiles
    of rows and columns and several steps; and a product of no term. *)
@@ -718,9 +722,9 @@ let chunks (p : Plan.t) =
       && Bytes.get_int64_le l.words (8 * K.contract_length) > 0L)
     (Plan.unroll p.runs)
 
-(* The least budget, within 0.1%, at which [c]'s product plans. *)
-let least_budget c ~y a m =
-  let fits t = bounded t (fun () -> Option.is_some (planned c ~y a m)) in
+(* The least budget, within 0.1%, at which [plan ()] is a plan. *)
+let least_budget plan =
+  let fits t = bounded t (fun () -> Option.is_some (plan ())) in
   let rec go lo hi =
     if hi /. lo < 1.001 then hi
     else
@@ -737,7 +741,7 @@ let law_chunked c =
   let a, m, y = bits_matrices c in
   let was = values c.bacc y in
   let va = values c.bacc a and vm = values c.bacc m in
-  let t = least_budget c ~y a m in
+  let t = least_budget (fun () -> planned c ~y a m) in
   bounded t (fun () ->
       cover "chunked"
         (match planned c ~y a m with Some p -> chunks p | None -> false);
@@ -747,9 +751,11 @@ let law_chunked c =
 (* Copies *)
 
 (* A product of 32 x 24 outputs, which reads a's rows of terms in place, whose a
-   lies by columns reads each of a's rows of 20000 terms 32 elements apart, so
-   the copy of one such row takes about 50 us. At 30 us, at which the tiles
-   plan, the copy cuts the row's columns into launches, and the outputs are
+   lies by columns copies each of a's rows of 20000 terms, 32 elements apart.
+   Over one range, the tiles' least launch, of a tile over a chunk of k, reads
+   less than the copy's launch of one group of a row's columns. So the least
+   budget the call plans under admits that launch and not the row's, of 79
+   groups: the copy cuts the row's columns into launches, and the outputs are
    their sums. *)
 let test_copy_cut acc =
   let c =
@@ -768,7 +774,7 @@ let test_copy_cut acc =
       conj_a = false;
       conj_b = false;
       tri = None;
-      ranges = None;
+      ranges = Some 1;
       workspace = false;
       pseed = 7;
     }
@@ -780,9 +786,20 @@ let test_copy_cut acc =
   let want =
     reference c ~y:(values acc y) ~a:(values acc a) ~m:(values acc m)
   in
+  let o =
+    {
+      C.init_first = false;
+      neg = false;
+      conj_a = false;
+      conj_b = false;
+      tri = None;
+      ranges = c.ranges;
+    }
+  in
+  let t = least_budget (fun () -> host_plan o ~acc ~init:false ~y a m) in
   let got, ts =
-    bounded 30e-6 (fun () ->
-        Plan.traced (fun () -> run ~acc ~init:false ~y a m))
+    bounded t (fun () ->
+        Plan.traced (fun () -> run ?ranges:c.ranges ~acc ~init:false ~y a m))
   in
   equal answer A.Done got;
   let starts =
