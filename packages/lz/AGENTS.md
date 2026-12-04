@@ -17,8 +17,12 @@ measured without linking them.
   snappy, xxHash), taking structure, tables and constants and none of its
   code. Never read GPL sources. A loop that follows a vendor's statement
   by statement is rewritten.
-- Every SIMD or BMI2 path has the generic path beside it, chosen once by
-  a CPU probe, and a test holds them to the same bits.
+- Every SIMD or BMI2 path has the generic path beside it, chosen from
+  `lz_cpu` (lib/cpu.h); a test holds each path `Lz.Paths` lists to the
+  generic path's bits. lib/cpu.c
+  alone reads the CPU, once, from `lz_init`, which `Lz`'s initialiser
+  calls: no C constructors and no `__builtin_cpu_*`, which need the
+  compiler's support library and a start-up that runs `.init_array`.
 - `bench/bench_lz.ml` builds its corpora with `Lz_support.corpus` and its
   decode rows' inputs with lz's encoders; `bench/compare/` times lz
   against the vendors for `bench/README.md`'s table.

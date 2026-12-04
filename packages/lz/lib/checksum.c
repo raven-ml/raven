@@ -1,5 +1,5 @@
 /* Checksums: the generic paths, written for any C11 host, and the choice
-   of path, made once when the program starts.
+   of path, made once by lz_init from the CPU's word (cpu.h).
 
    CRC-32 is RFC 1952 section 8's: the reflected polynomial 0xEDB88320,
    the register preset to all ones and inverted at the end. The generic
@@ -18,6 +18,7 @@
 
 #include "checksum.h"
 #include "checksum_paths.h"
+#include "cpu.h"
 
 #include <string.h>
 
@@ -327,7 +328,7 @@ static struct lz_crc32_fold crc32_fold(unsigned d) {
                                 .lo = crc32_xpow(d - 33)};
 }
 
-/* The paths this host can run, in the order the probe found them: each
+/* The paths this host can run, in the order they were added: each
    faster than the one before. The last is the one taken. */
 #define MAX_PATHS 4
 
@@ -373,67 +374,27 @@ static void add_adler32(const char *name, lz_adler32_fn *fn) {
   adler32_path = fn;
 }
 
-#include <cpuid.h>
-
-/* CPUID leaf 1 ECX: SSE4.1 bit 19, PCLMULQDQ bit 1, OSXSAVE bit 27, AVX
-   bit 28; leaf 7 EBX: AVX2 bit 5; leaf 7 ECX: VPCLMULQDQ bit 10; leaf 7
-   subleaf 1 EAX: AVX-VNNI bit 4. The 256-bit registers need the operating
-   system to save them: XCR0 bits 1 and 2, read by XGETBV. Intel SDM vol.
-   2A, CPUID; vol. 1, section 14.3. */
 static void choose(void) {
-  unsigned a, b, c, d;
-  if (!__get_cpuid(1, &a, &b, &c, &d)) return;
-  int sse41 = (c >> 19) & 1, pclmul = (c >> 1) & 1;
-  int osxsave = (c >> 27) & 1, avx = (c >> 28) & 1;
-  if (sse41 && pclmul) add_crc32("pclmul", lz_crc32_pclmul);
-
-  if (!(osxsave && avx)) return;
-  unsigned lo, hi;
-  __asm__("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
-  if ((lo & 6) != 6 || !__get_cpuid_count(7, 0, &a, &b, &c, &d)) return;
-  int avx2 = (b >> 5) & 1, vpclmul = (c >> 10) & 1;
-  if (!avx2) return;
+  uint32_t has = lz_cpu;
+  if ((has & LZ_CPU_SSE41) && (has & LZ_CPU_PCLMUL))
+    add_crc32("pclmul", lz_crc32_pclmul);
+  if (!(has & LZ_CPU_AVX2)) return;
   add_adler32("avx2", lz_adler32_avx2);
-  if (vpclmul && pclmul) add_crc32("vpclmul", lz_crc32_vpclmul);
-  if (__get_cpuid_count(7, 1, &a, &b, &c, &d) && ((a >> 4) & 1))
-    add_adler32("vnni", lz_adler32_vnni);
+  if ((has & LZ_CPU_VPCLMUL) && (has & LZ_CPU_PCLMUL))
+    add_crc32("vpclmul", lz_crc32_vpclmul);
+  if (has & LZ_CPU_AVX_VNNI) add_adler32("vnni", lz_adler32_vnni);
 }
 #endif
 
 #if defined(__aarch64__)
-#if defined(__linux__)
-#include <sys/auxv.h>
-
-/* AT_HWCAP's bits for arm64: HWCAP_PMULL 1 << 4, HWCAP_CRC32 1 << 7
-   (Linux, arch/arm64/include/uapi/asm/hwcap.h). */
-static int has_crc32(void) { return (getauxval(AT_HWCAP) >> 7) & 1; }
-static int has_pmull(void) { return (getauxval(AT_HWCAP) >> 4) & 1; }
-#else
-/* Elsewhere, as on macOS, what the compiler's target promises: Apple's
-   arm64 target has both, so every host that runs the program has them. */
-#if defined(__ARM_FEATURE_CRC32)
-static int has_crc32(void) { return 1; }
-#else
-static int has_crc32(void) { return 0; }
-#endif
-#if defined(__ARM_FEATURE_AES)
-static int has_pmull(void) { return 1; }
-#else
-static int has_pmull(void) { return 0; }
-#endif
-#endif
-
 static void choose(void) {
-  if (!has_crc32()) return;
+  if (!(lz_cpu & LZ_CPU_CRC32)) return;
   add_crc32("crc", lz_crc32_arm);
-  if (has_pmull()) add_crc32("pmull", lz_crc32_pmull);
+  if (lz_cpu & LZ_CPU_PMULL) add_crc32("pmull", lz_crc32_pmull);
 }
 #endif
 
-/* Runs before main, so before any domain or blocking section can call a
-   path: the tables and pointers are written once, by one thread, then only
-   read. */
-__attribute__((constructor)) static void checksum_probe(void) {
+void lz_checksum_init(void) {
   crc32_tables();
   lz_crc32_folds = (struct lz_crc32_folds){
       .d128 = crc32_fold(128),

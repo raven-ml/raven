@@ -2,6 +2,12 @@ open Bigarray
 
 type bigbytes = (int, int8_unsigned_elt, c_layout) Array1.t
 
+(* The C reads the CPU and chooses its paths here, before any function of this
+   module can run. *)
+external init : unit -> unit = "lz_init" [@@noalloc]
+
+let () = init ()
+
 type why =
   | Truncated
   | Malformed of string

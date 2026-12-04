@@ -61,4 +61,9 @@ struct lz_checksum_path {
 size_t lz_crc32_paths(const struct lz_checksum_path **paths);
 size_t lz_adler32_paths(const struct lz_checksum_path **paths);
 
+/* [lz_checksum_init ()] builds the tables and folds and chooses the paths
+   from [lz_cpu]. lz_init calls it once, after lz_cpu_init and before any
+   checksum is computed. */
+void lz_checksum_init(void);
+
 #endif

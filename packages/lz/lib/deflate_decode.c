@@ -53,6 +53,7 @@
 
 #include "byteorder.h"
 #include "checksum.h"
+#include "cpu.h"
 
 #if defined(__GNUC__) || defined(__clang__)
 #define likely(x) __builtin_expect(!!(x), 1)
@@ -447,7 +448,7 @@ static enum fast_exit fast(const struct lz_deflate_dec *st, struct cursor *c,
                            uint8_t *out0, const uint8_t *hist,
                            const uint8_t *in_end, uint8_t *out_end) {
 #ifdef HAVE_BMI2_PATH
-  if (__builtin_cpu_supports("bmi2"))
+  if (lz_cpu & LZ_CPU_BMI2)
     return fast_bmi2(st, c, out0, hist, in_end, out_end);
 #endif
   return fast_any(st, c, out0, hist, in_end, out_end);

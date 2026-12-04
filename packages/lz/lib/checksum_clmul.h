@@ -19,7 +19,7 @@
    With a 64-bit half and a 32-bit constant held in the low 32 bits of
    its lane, the product lands as A1 c x^33: the constant for a half that
    must move D' places is x^(D'-33) mod G. The constants are computed
-   once, by the probe in checksum.c.
+   once, by lz_checksum_init.
 
    At the end, the vector left is stored and read as a 16-byte message
    by the table path: its CRC from a zero register is the CRC of

@@ -8,6 +8,7 @@
   (language c)
   (names
    stubs
+   cpu
    checksum
    deflate_decode
    deflate_encode

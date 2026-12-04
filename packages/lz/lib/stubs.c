@@ -35,6 +35,7 @@
 
 #include "checksum.h"
 #include "checksum_paths.h"
+#include "cpu.h"
 #include "deflate.h"
 #include "deflate_enc.h"
 #include "lz.h"
@@ -45,6 +46,17 @@
 #include "zstd.h"
 #include "zstd_dec_paths.h"
 #include "zstd_enc.h"
+
+/* [lz_init ()] reads the CPU and chooses the paths. Lz's initialiser calls
+   it once, before any of Lz's functions can run, so before any domain or
+   blocking section can call a path: the word, the tables and the paths
+   are written once, by one thread, then only read. */
+CAMLprim value lz_init(value unit) {
+  (void)unit;
+  lz_cpu_init();
+  lz_checksum_init();
+  return Val_unit;
+}
 
 /* Bytes of work from which each kernel releases the runtime lock: the
    smallest power of two of input whose call lasts at least 100 times a
