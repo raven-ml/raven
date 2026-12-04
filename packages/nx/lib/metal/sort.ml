@@ -1100,9 +1100,10 @@ let merge c t ~g ~reuse =
     let lg = log2_up r + j - 1 in
     let final = j = passes in
     let searches = 2 * (lg + 1) in
+    let reads = (tm * (eb + 4)) + (searches * line) in
     let mcost m =
       {
-        Plan.bytes = m * ((tm * (eb + 4)) + (searches * line) + writes ~final tm);
+        Plan.bytes = m * (reads + writes ~final tm);
         lone = 0;
         lones = 0;
         ops = 0;

@@ -556,14 +556,15 @@ let example ?(dt = D.Any D.Float32) ?(slices = [||]) ?(outer = false)
 let examples =
   let f32 = D.Any D.Float32 in
   let cap = cap f32 in
+  let outer = example ~slices:[| 32 |] ~outer:true in
   [
     example ~slices:[| 3; 2 |] 1;
     example ~slices:[| 4 |] ~steps:2 100;
     example ~slices:[| 2 |] cap;
     example ~dt:(D.Any D.Complex128) ~slices:[| 2 |] ~descending:true 2048;
-    example ~slices:[| 32 |] ~outer:true ~plan:Transposed 300;
-    example ~slices:[| 32 |] ~outer:true ~plan:Transposed ~force:Radix (cap + 1);
-    example ~slices:[| 32 |] ~outer:true ~plan:Strided 300;
+    outer ~plan:Transposed 300;
+    outer ~plan:Transposed ~force:Radix (cap + 1);
+    outer ~plan:Strided 300;
     example ~keep:(cap / 4) ~positions:8 ~draw:Equal (cap + 1);
     example ~keep:((cap / 4) + 1) ~draw:Few ~force:Radix (3 * cap);
     example ~parts:1 ~force:Radix (cap + 1);
@@ -715,7 +716,7 @@ let merge_cases = Gen.with_pp pp_case merge_gen
 let law_merges c =
   let r = run_length c.dt and cap = cap c.dt in
   let runs = (c.n + r - 1) / r and m = merges c in
-  let narrow = bits c.dt <= 32 in
+  let narrow = bits c.dt <= 32 and quarter = cap / 4 in
   cover "one run a slice" (c.n <= cap);
   cover "one run a slice, keeping one" (c.n <= cap && c.keep = 1);
   cover "one run a slice of a run's length"
@@ -730,7 +731,7 @@ let law_merges c =
   cover "an odd number of runs, the last pair without B"
     (c.n > cap && runs >= 3 && runs land 1 = 1);
   cover "positions past 16 bits" (c.n > 65536);
-  cover "keeps a quarter of a cap and one" (c.n > cap && c.keep = (cap / 4) + 1);
+  cover "keeps a quarter of a cap and one" (c.n > cap && c.keep = quarter + 1);
   cover "keeps a merge's outputs a group" (c.n > cap && c.keep = r);
   cover "keeps a merge's outputs a group and one" (c.n > cap && c.keep = r + 1);
   cover "descending, with ties" (c.descending && c.draw <> Random);
@@ -1365,13 +1366,14 @@ let law_overlaps o =
   in
   let xh = Support.host x in
   let axis = if o.count = 1 then 0 else 1 in
+  let descending = o.o_descending in
   let got, launches =
     Plan.traced (fun () ->
         Fun.protect
           ~finally:(fun () -> Nx_metal.Sort.bound_path Estimate)
           (fun () ->
             Nx_metal.Sort.bound_path o.o_force;
-            Nx_metal.sort ~axis ~descending:o.o_descending ~values ~positions x))
+            Nx_metal.sort ~axis ~descending ~values ~positions x))
   in
   let want = if shared && not identical then A.Overlapping else A.Done in
   equal ~msg:"nx.metal's answer" answer want got;
@@ -1381,7 +1383,7 @@ let law_overlaps o =
     let module C = (val Support.cpu.kernels) in
     let wv = A.create Rig.host dt y and wp = A.create Rig.host D.Int64 y in
     equal ~msg:"nx.cpu's answer" answer A.Done
-      (C.sort ~axis ~descending:o.o_descending ~values:wv ~positions:wp xh);
+      (C.sort ~axis ~descending ~values:wv ~positions:wp xh);
     agree ((A.Any values, A.Any positions), (A.Any wv, A.Any wp));
     check_path (as_case o) p;
     (* A path whose launches that store read x: a block, one run or the
@@ -2948,6 +2950,7 @@ let mid_examples =
   let mid ?keep ?force dt n ~first ~lead ~tail x_at =
     { c = example ?keep ?force ~dt ~slices:[| 3 |] n; first; lead; tail; x_at }
   in
+  let fp4 = D.Any D.Float4_e2m1fn in
   [
     mid (D.Any D.Uint4) 100 ~first:1 ~lead:1 ~tail:0 After;
     mid (D.Any D.Uint4) 100 ~first:0 ~lead:0 ~tail:1 After;
@@ -2955,9 +2958,8 @@ let mid_examples =
     mid (D.Any D.Bit) ~keep:100 5000 ~first:2 ~lead:3 ~tail:0 After;
     mid (D.Any D.Int4) ~keep:10 5000 ~first:1 ~lead:0 ~tail:0 Before;
     mid (D.Any D.Int4) ~force:Radix 5000 ~first:3 ~lead:0 ~tail:0 After;
-    mid (D.Any D.Float4_e2m1fn) ~force:Radix 5000 ~first:2 ~lead:5 ~tail:2
-      Before;
-    mid (D.Any D.Float4_e2m1fn) ~force:Merge 5000 ~first:1 ~lead:5 ~tail:2 Apart;
+    mid fp4 ~force:Radix 5000 ~first:2 ~lead:5 ~tail:2 Before;
+    mid fp4 ~force:Merge 5000 ~first:1 ~lead:5 ~tail:2 Apart;
     mid (D.Any D.Uint4) ~force:Merge 5000 ~first:1 ~lead:1 ~tail:0 After;
   ]
 

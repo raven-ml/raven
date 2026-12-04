@@ -990,9 +990,9 @@ static inline void scatter_pass(constant sort_words &w,
 #pragma unroll
         for (int j = 0; j < TN; j++)
           xch[(f - f0) * TILE + r[j]] =
-              f < KW                      ? word_of(e[j], f)
-              : PAYLOAD && f == F - 1     ? pay[j]
-                                          : uint(ulong(pos[j]) >> (32 * (f - KW)));
+              f < KW                  ? word_of(e[j], f)
+              : PAYLOAD && f == F - 1 ? pay[j]
+                                      : uint(ulong(pos[j]) >> (32 * (f - KW)));
       threadgroup_barrier(mem_flags::mem_threadgroup);
 #pragma unroll
       for (uint f = f0; f < f0 + H && f < F; f++)

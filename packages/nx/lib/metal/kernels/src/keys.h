@@ -69,9 +69,8 @@ template <typename W>
 static inline uint key_of(constant W &w, uint b) {
   if (w.kind == NX_SORT_BOOL) b = b != 0 ? 1u : 0u;
   const uint sign = 1u << (uint(w.ebits) - 1);
-  const uint k = (b & ~sign) > uint(w.nan_abs)
-                     ? uint(w.kmask)
-                     : b ^ ((b & sign) != 0 ? uint(w.flip_signed) : uint(w.flip));
+  const uint flip = (b & sign) != 0 ? uint(w.flip_signed) : uint(w.flip);
+  const uint k = (b & ~sign) > uint(w.nan_abs) ? uint(w.kmask) : b ^ flip;
   return k ^ uint(w.dmask_lo);
 }
 
@@ -85,8 +84,8 @@ static inline ulong key_of(constant W &w, ulong b) {
             : ulong(fkey32(re)) << 32 | ulong(fkey32(im));
   } else {
     const ulong sign = 1ul << 63;
-    k = (b & ~sign) > w.nan_abs ? w.kmask
-                                : b ^ ((b & sign) != 0 ? w.flip_signed : w.flip);
+    const ulong flip = (b & sign) != 0 ? w.flip_signed : w.flip;
+    k = (b & ~sign) > w.nan_abs ? w.kmask : b ^ flip;
   }
   return k ^ w.dmask_lo;
 }

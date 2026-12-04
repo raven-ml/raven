@@ -48,7 +48,7 @@
     call of another family, about 45 ms and 5 ms; and a call whose pipelines are
     made, 0.3 ms. A map's direct forms of 32 bits, of a narrow float or of bytes
     have functions of their own, so that a map that takes none of them runs none
-    of their code: they hold 0.44 MB of the metallib's 7.7 MB. The matrix
+    of their code: they hold 0.44 MB of the metallib's 7.9 MB. The matrix
     routines' own [float32] tiles hold 0.24 MB of it, in two sets of 0.12 MB:
     the negated tiles, which a routine's negated product alone takes, and the
     tiles that read a routine's options, which only a product takes that fills
