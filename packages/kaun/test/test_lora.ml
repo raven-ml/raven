@@ -106,12 +106,14 @@ let multiplier scale r =
 
 (* Device sets
 
-   The host, and two software devices minted when a test first needs them. *)
+   The host, two software devices and four, minted when a test first needs them.
+   The four lie on a mesh of axes [x] and [y], two devices each. *)
 
 type 'd set = {
   on : 'd Nx.Placement.t;
   split : axis:int -> 'd Nx.Placement.t;
   device : int -> 'd Nx.Placement.t;
+  grid : 'd Nx.Mesh.t option;
 }
 
 type any_set = Set : 'd set -> any_set
@@ -122,20 +124,33 @@ let host =
       on = Nx.Host.on;
       split = (fun ~axis:_ -> Nx.Host.on);
       device = (fun _ -> Nx.Host.on);
+      grid = None;
     }
 
 let software names =
   let rigs = List.map (fun n -> Result.get_ok (Rig.software n)) names in
   let (module D) = Nx.devices rigs in
   let device k = Nx.Placement.device D.v (List.nth rigs k) in
-  Set { on = D.on; split = D.split; device }
+  let grid =
+    match rigs with
+    | [ _; _; _; _ ] -> Some (Nx.Mesh.v D.v [ ("x", 2); ("y", 2) ])
+    | _ -> None
+  in
+  Set { on = D.on; split = D.split; device; grid }
 
 let two = lazy (software [ "kaun-lora-0"; "kaun-lora-1" ])
 
+let four =
+  lazy
+    (software
+       [ "kaun-lora-q0"; "kaun-lora-q1"; "kaun-lora-q2"; "kaun-lora-q3" ])
+
 (* Where a matrix lies: on the host, or on the two devices whole, cut along its
    outputs or cut along its inputs. At [Astray] it is cut along its inputs
-   beside a factor [a] that lies whole. *)
-type where = Host | Whole | Outputs | Inputs | Astray
+   beside a factor [a] that lies whole. On the four devices, at [Both] it is cut
+   along its outputs over [x] and its inputs over [y], and at [Partial] it is a
+   sum over [x] cut along its inputs over [y]. *)
+type where = Host | Whole | Outputs | Inputs | Astray | Both | Partial
 
 let where_name = function
   | Host -> "the host"
@@ -143,29 +158,54 @@ let where_name = function
   | Outputs -> "two devices, cut along outputs"
   | Inputs -> "two devices, cut along inputs"
   | Astray -> "two devices, cut along inputs, factor a whole"
+  | Both -> "four devices, cut along both axes"
+  | Partial -> "four devices, a sum cut along inputs"
 
 let set_of = function
   | Host -> host
   | Whole | Outputs | Inputs | Astray -> Lazy.force two
+  | Both | Partial -> Lazy.force four
+
+let grid d = Option.get d.grid
 
 (* The placements of a matrix, of its factors [a] and [b], and of a value along
    its outputs, as a bias. The factors lie as [Lora.make] lays them, except at
-   [Astray]. *)
+   [Astray]: as the matrix along the axis they share, whole along their rank,
+   and no sum. *)
 let lay d = function
   | Host | Whole -> (d.on, d.on, d.on, d.on)
   | Outputs -> (d.split ~axis:0, d.on, d.split ~axis:0, d.split ~axis:0)
   | Inputs -> (d.split ~axis:1, d.split ~axis:1, d.on, d.on)
   | Astray -> (d.split ~axis:1, d.on, d.on, d.on)
+  | Both ->
+      let at = Nx.Placement.mesh (grid d) in
+      ( at [ (0, [ "x" ]); (1, [ "y" ]) ],
+        at [ (1, [ "y" ]) ],
+        at [ (0, [ "x" ]) ],
+        at [ (0, [ "x" ]) ] )
+  | Partial ->
+      let g = grid d in
+      ( Nx.Placement.partial g [ "x" ] [ (1, [ "y" ]) ],
+        Nx.Placement.mesh g [ (1, [ "y" ]) ],
+        d.on,
+        d.on )
 
-(* On the host a law covers every dtype, and on the two devices, drawing from a
-   few dtypes, every way its matrix lies among [wheres]. *)
+(* Where an input cut along its inputs, its axis [axis], lies beside a matrix
+   that lies as [where] says. *)
+let inputs_cut d where ~axis =
+  match where with
+  | Both | Partial -> Nx.Placement.mesh (grid d) [ (axis, [ "y" ]) ]
+  | Host | Whole | Outputs | Inputs | Astray -> d.split ~axis
+
+(* On the host a law covers every dtype, and on devices, drawing from a few
+   dtypes, every way its matrix lies among [wheres]. *)
 let cover_case ~wheres dtypes where =
   match wheres with
   | [ Host ] -> cover_pairs dtypes
   | wheres ->
       List.iter (fun v -> cover ("on " ^ where_name v) (v = where)) wheres
 
-let as_made = [ Whole; Outputs; Inputs ]
+let as_made = [ Whole; Outputs; Inputs; Both; Partial ]
 let on_devices = as_made @ [ Astray ]
 
 let few_pairs =
@@ -339,7 +379,7 @@ let read ~wheres ~dtypes =
 let input d dt c =
   let lead = Array.length c.batch in
   let shape = Array.append c.batch [| c.inputs |] in
-  let at = if c.x_cut then d.split ~axis:lead else d.on in
+  let at = if c.x_cut then inputs_cut d c.where ~axis:lead else d.on in
   match c.view with
   | Stored -> Nx.place at (of_floats dt shape c.x)
   | Flipped -> Nx.flip ~axes:[ lead ] (Nx.place at (of_floats dt shape c.x))
@@ -1065,7 +1105,7 @@ let test_make_lies =
     "a factor lies as its matrix does along the axis they share, and whole \
      along its rank axis"
     as_made (fun where ->
-      let (Set d) = Lazy.force two in
+      let (Set d) = set_of where in
       let w_at, a_at, b_at, _ = lay d where in
       let layer =
         { Linear.w = Nx.place w_at (Nx.zeros f32 [| 4; 6 |]); b = None }
@@ -1275,7 +1315,7 @@ let law_agrees c =
        (floats (Embedding.apply (adapted_table ~scale:c.scale w l) ids))
        (floats (Embedding.apply { table = merged.w } ids)))
 
-(* Gradients on two devices
+(* Gradients on devices
 
    With [c] constant, the gradient of [Σ c ⊙ Linear.apply p x] is [s Σ_i Σ_o
    c.(i, o) b.(o, q) x.(i, j)] at [a.(q, j)] and [s Σ_i Σ_j c.(i, o) x.(i, j)
@@ -1311,7 +1351,7 @@ let gradient_at where ~x_cut ~sum ~magnitudes (c : agreement) =
   let l =
     { Lora.a = of_case a_at [| r; n |] c.a; b = of_case b_at [| m; r |] c.b }
   in
-  let x_at = if x_cut then d.split ~axis:1 else d.on in
+  let x_at = if x_cut then inputs_cut d where ~axis:1 else d.on in
   let x = of_case x_at [| c.rows; n |] c.x in
   let weights = Nx.Rng.normal ~key:(Nx.Rng.key 7) f64 [| c.rows; m |] in
   let weights = if magnitudes then Nx.abs weights else weights in
@@ -1658,24 +1698,6 @@ let bias_rank path =
 let key0 = Nx.Rng.key 0
 let alpha1 = Lora.Alpha 1.
 
-let four =
-  lazy
-    (Nx.devices
-       (List.map
-          (fun n -> Result.get_ok (Rig.software n))
-          [ "kaun-lora-q0"; "kaun-lora-q1"; "kaun-lora-q2"; "kaun-lora-q3" ]))
-
-(* A layer whose matrix four devices cut along both of its axes. *)
-let make_cut_both () =
-  let (module Q) = Lazy.force four in
-  let mesh = Nx.Mesh.v Q.v [ ("x", 2); ("y", 2) ] in
-  let both = Nx.Placement.mesh mesh [ (0, [ "x" ]); (1, [ "y" ]) ] in
-  let layer =
-    { Linear.w = Nx.place both (Nx.zeros f32 [| 4; 4 |]); b = None }
-  in
-  let key = Nx.Rng.place Q.on key0 in
-  ignore (Lora.make (module Linear) ~key ~ranks:(fun _ -> Some 2) f32 layer)
-
 let test_make_refuses =
   let make ranks dt base () =
     Lora.make (module Model) ~key:key0 ~ranks dt (blank base extents)
@@ -1699,8 +1721,6 @@ let test_make_refuses =
       refuses "a float32 matrix, bfloat16 adapters"
         "Lora.make: l1.w: float32 is not exact into the adapter's bfloat16"
         (make (l1_rank 2) Nx.bfloat16 f32);
-      refuses "a matrix cut along both of its axes"
-        "Lora.make: w: the matrix is cut along both of its axes" make_cut_both;
       refuses "init, a rank at a bias"
         "Lora.init: l1.b: a rank at a parameter of shape [4], which is no \
          matrix"
@@ -1862,15 +1882,6 @@ let test_one_refuses =
         (apply ~scale:(Rs_alpha Float.neg_infinity) fits x);
     ]
 
-(* An adapter on the host given a matrix that four devices cut along both of its
-   axes. *)
-let place_cut_both () =
-  let (module Q) = Lazy.force four in
-  let mesh = Nx.Mesh.v Q.v [ ("x", 2); ("y", 2) ] in
-  let both = Nx.Placement.mesh mesh [ (0, [ "x" ]); (1, [ "y" ]) ] in
-  let w = Nx.place both (Nx.zeros f32 [| 4; 4 |]) in
-  ignore (Lora.place ~matrix:w (zeros_lora f32 [| 2; 4 |] [| 4; 2 |]))
-
 let test_place_refuses =
   let place l w () = Lora.place ~matrix:w l in
   let fits = zeros_lora f32 [| 2; 4 |] [| 3; 2 |] in
@@ -1896,8 +1907,6 @@ let test_place_refuses =
       refuses "a float64 matrix, a float32 adapter"
         "Lora.place: float64 is not exact into the adapter's float32"
         (place fits (Nx.zeros f64 [| 3; 4 |]));
-      refuses "a matrix cut along both of its axes"
-        "Lora.place: the matrix is cut along both of its axes" place_cut_both;
     ]
 
 let model : ((Nx.host Nx.float64_t, Nx.host) Model.t, Nx.host) T.t =
@@ -2370,8 +2379,8 @@ let () =
                (read ~wheres:[ Host ] ~dtypes:dtype_pair)
                (law_linear ~wheres:[ Host ]);
              prop ~count:200
-               "Linear.apply of an adapted matrix on two devices, the matrix \
-                whole, cut along its outputs or cut along its inputs"
+               "Linear.apply of an adapted matrix on devices, the matrix \
+                whole, cut along one axis or both, or a sum"
                (read ~wheres:on_devices ~dtypes:few_pairs)
                (law_linear ~wheres:on_devices);
              prop ~count:300
@@ -2381,8 +2390,8 @@ let () =
                (rows ~wheres:[ Host ] ~dtypes:dtype_pair)
                (law_rows ~wheres:[ Host ]);
              prop ~count:200
-               "Embedding.apply of an adapted table on two devices, the table \
-                whole, cut along its rows or cut along its columns"
+               "Embedding.apply of an adapted table on devices, the table \
+                whole, cut along one axis or both, or a sum"
                (rows ~wheres:on_devices ~dtypes:few_pairs)
                (law_rows ~wheres:on_devices);
              prop ~count:200
@@ -2415,7 +2424,7 @@ let () =
                 the model's own parameters elsewhere"
                (with_dropout (read ~wheres:[ Host ] ~dtypes:dtype_pair))
                (law_merged ~wheres:[ Host ]);
-             prop ~count:200 "is merge at each adapted matrix on two devices"
+             prop ~count:200 "is merge at each adapted matrix on devices"
                (with_dropout (read ~wheres:on_devices ~dtypes:few_pairs))
                (law_merged ~wheres:on_devices);
            ];
@@ -2425,7 +2434,7 @@ let () =
                (read ~wheres:[ Host ] ~dtypes:dtype_pair)
                (law_composed ~wheres:[ Host ]);
              prop ~count:200
-               "are the compositions of nx their docs state, on two devices"
+               "are the compositions of nx their docs state, on devices"
                (read ~wheres:on_devices ~dtypes:few_pairs)
                (law_composed ~wheres:on_devices);
              test "multiply by alpha / r, or by alpha / √r" test_by_hand;
@@ -2442,8 +2451,8 @@ let () =
              test "Rune.grad of the adapters agrees with central differences"
                test_gradients;
              prop ~count:100
-               "Rune.grad of the adapters on two devices is the host's, within \
-                the roundings of the gradient's sums"
+               "Rune.grad of the adapters on devices is the host's, within the \
+                roundings of the gradient's sums"
                on_two law_gradient;
              test "Rune.jit computes what eager computes" test_jit;
              test "a compiled read drops under the key it takes as an argument"

@@ -5339,6 +5339,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- `Lora.make`, `Lora.place` and `Kaun_hf.Peft.to_adapters` lay the factors of
+  a matrix that devices cut along both of its axes, each as the matrix along
+  the axis it shares, where they raised.
 - `Kaun_hf.Peft.save`, when it can write neither the factors nor the old config
   back, raises a `Failure` naming both; it raised the first alone.
 - `Kaun_hf.Peft.merge_files` refuses, before it writes, two files whose names

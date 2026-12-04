@@ -92,19 +92,13 @@ let rank_for ~by path l w =
 
 (* Constructors *)
 
-(* Where a factor of [w] lies: cut as [w] is along the axis they share, [axis]
-   of both, and whole along its rank. *)
-let factor_at ~by path w ~axis =
-  match Nx.Placement.cut_axes (Nx.placement w) with
-  | [] -> Nx.beside w
-  | [ cut ] when cut = axis -> Nx.Placement.closed (Nx.placement w)
-  | [ _ ] -> Nx.beside w
-  | _ -> refuse ~by path "the matrix is cut along both of its axes"
-
-(* Where the factors [a] and [b] of an adapter of [w] lie. *)
-let factors_at ~by path w =
-  let a_at = factor_at ~by path w ~axis:1 in
-  (a_at, factor_at ~by path w ~axis:0)
+(* Where the factors [a] and [b] of an adapter of [w] lie: closed, as [w] does
+   along the axis each shares with it, and whole along its rank, [a]'s first
+   axis and [b]'s second. A factor is a parameter, and an update of a sum's
+   terms is not the update of the sum. *)
+let factors_at w =
+  let at = Nx.Placement.closed (Nx.placement w) in
+  (Nx.Placement.uncut ~axis:0 at, Nx.Placement.uncut ~axis:1 at)
 
 let make_by (type b c d) ~by (module M : Nx.Ptree.S) ~(key : d Nx.Rng.key)
     ~ranks (dt : (float, c) Nx.dtype) (model : ((float, b, d) Nx.t, d) M.t) :
@@ -117,7 +111,7 @@ let make_by (type b c d) ~by (module M : Nx.Ptree.S) ~(key : d Nx.Rng.key)
     if r < 1 then refuse ~by path "rank %d is not positive" r;
     exact ~by path w dt;
     let m = Nx.dim 0 w and n = Nx.dim 1 w in
-    let a_at, b_at = factors_at ~by path w in
+    let a_at, b_at = factors_at w in
     let key = Nx.Rng.fold_in key !index in
     let u = Nx.Rng.uniform_at a_at ~key dt [| r; n |] in
     (* [2u - 1] is exact in [dt], so each draw rounds once, at the bound. *)
@@ -192,7 +186,7 @@ let place ~matrix:w l =
   matrix ~by Path.root w;
   ignore (shaped ~by Path.root l : int);
   fits ~by Path.root l w;
-  let a_at, b_at = factors_at ~by Path.root w in
+  let a_at, b_at = factors_at w in
   { a = Nx.place a_at l.a; b = Nx.place b_at l.b }
 
 let apply ~scale l x =

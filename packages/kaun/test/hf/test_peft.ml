@@ -1576,35 +1576,45 @@ let forwards_base () =
   is_some ~msg:"the file's table"
     (Peft.merge t name (Option.get (Archive.find name t.base)))
 
-(* Device sets: the host, two software devices, and four for a matrix cut along
-   both of its axes. *)
+(* Device sets: the host, two software devices, and four on a mesh of axes [x]
+   and [y], for a matrix cut along both of its axes. *)
 
-type 'd set = { on : 'd Nx.Placement.t; split : axis:int -> 'd Nx.Placement.t }
+type 'd set = {
+  on : 'd Nx.Placement.t;
+  split : axis:int -> 'd Nx.Placement.t;
+  grid : 'd Nx.Mesh.t option;
+}
+
 type any_set = Set : 'd set -> any_set
 
-let host = Set { on = Nx.Host.on; split = (fun ~axis:_ -> Nx.Host.on) }
+let host =
+  Set { on = Nx.Host.on; split = (fun ~axis:_ -> Nx.Host.on); grid = None }
 
 let software names =
   let rigs = List.map (fun n -> Result.get_ok (Rig.software n)) names in
   let (module D) = Nx.devices rigs in
-  Set { on = D.on; split = D.split }
+  let grid =
+    match rigs with
+    | [ _; _; _; _ ] -> Some (Nx.Mesh.v D.v [ ("x", 2); ("y", 2) ])
+    | _ -> None
+  in
+  Set { on = D.on; split = D.split; grid }
 
 let two = lazy (software [ "kaun-peft-0"; "kaun-peft-1" ])
 
 let four =
   lazy
-    (Nx.devices
-       (List.map
-          (fun n -> Result.get_ok (Rig.software n))
-          [ "kaun-peft-q0"; "kaun-peft-q1"; "kaun-peft-q2"; "kaun-peft-q3" ]))
+    (software
+       [ "kaun-peft-q0"; "kaun-peft-q1"; "kaun-peft-q2"; "kaun-peft-q3" ])
 
-type where = Host | Whole | Outputs | Inputs
+type where = Host | Whole | Outputs | Inputs | Both
 
 let where_name = function
   | Host -> "the host"
   | Whole -> "two devices, whole"
   | Outputs -> "two devices, cut along outputs"
   | Inputs -> "two devices, cut along inputs"
+  | Both -> "four devices, cut along both axes"
 
 (* A witness for placements of one set: each set has its own brand. *)
 let placement () =
@@ -1635,13 +1645,20 @@ let on_devices =
   cases
     "to_adapters lays an adapter where Lora.make lays one, and of_adapters \
      brings it back, bit for bit"
-    ~id:where_name [ Host; Whole; Outputs; Inputs ] (fun where ->
-      let (Set d) = match where with Host -> host | _ -> Lazy.force two in
+    ~id:where_name [ Host; Whole; Outputs; Inputs; Both ] (fun where ->
+      let (Set d) =
+        match where with
+        | Host -> host
+        | Whole | Outputs | Inputs -> Lazy.force two
+        | Both -> Lazy.force four
+      in
       let w_at =
         match where with
         | Host | Whole -> d.on
         | Outputs -> d.split ~axis:0
         | Inputs -> d.split ~axis:1
+        | Both ->
+            Nx.Placement.mesh (Option.get d.grid) [ (0, [ "x" ]); (1, [ "y" ]) ]
       in
       let layer =
         { Linear.w = Nx.place w_at (Nx.zeros Nx.bfloat16 [| 4; 6 |]); b = None }
@@ -1699,21 +1716,6 @@ let to_adapters_absent () =
     (laid_of
        (module Tiny)
        (Peft.to_adapters (module Tiny) ~targets:(targets ~tied:false) t model))
-
-let cut_both () =
-  let (module Q) = Lazy.force four in
-  let mesh = Nx.Mesh.v Q.v [ ("x", 2); ("y", 2) ] in
-  let both = Nx.Placement.mesh mesh [ (0, [ "x" ]); (1, [ "y" ]) ] in
-  let layer =
-    { Linear.w = Nx.place both (Nx.zeros f32 [| 4; 4 |]); b = None }
-  in
-  let l = adapter f32 ~rank:2 ~outputs:4 ~inputs:4 () in
-  ignore
-    (Peft.to_adapters
-       (module Linear)
-       ~targets:layer_targets
-       (record ~linear:[ ("m", l) ] ())
-       layer)
 
 let to_adapters_refuses =
   let lay ?(targets = targets ~tied:false) t () =
@@ -1784,8 +1786,6 @@ let to_adapters_refuses =
       invalid "a matrix that is not exact into the factors" by_to
         "up.w: Lora.place: float64 is not exact into the adapter's float32"
         (lay_f64 (tiny_record ()));
-      invalid "a matrix cut along both of its axes" by_to
-        "w: Lora.place: the matrix is cut along both of its axes" cut_both;
       failure "a module that no target names" by_to
         "blocks.0.up: an adapter that no parameter of the model names (1 of 1)"
         (lay ~targets:nowhere (tiny_record ()));

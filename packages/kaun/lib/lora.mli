@@ -107,11 +107,12 @@ val make :
     [ranks p] is [Some r], and [None] elsewhere. Each element of [a] lies in
     \[[-l];[l]), where [l] is [1/√n] stored in [dtype] and [n] is the matrix's
     second extent, a token table's as a linear layer's. A factor lies as its
-    matrix does along the axis they share, and whole along its rank axis.
+    matrix does along the axis they share, and whole along its rank axis
+    ({!Nx.Placement.uncut}), and no sum where the matrix is one.
 
     Raises [Invalid_argument] if [ranks p] is [Some r] at a parameter that is
-    not a matrix, whose dtype is not exact into [dtype] ({!Nx.Dtype.exact}) or
-    that devices cut along both of its axes, or with [r < 1]. *)
+    not a matrix or whose dtype is not exact into [dtype] ({!Nx.Dtype.exact}),
+    or with [r < 1]. *)
 
 val init :
   (module M : Nx.Ptree.S) ->
@@ -229,14 +230,12 @@ val place :
   ((float, 'c, 'e) Nx.t, 'e) t ->
   ((float, 'c, 'd) Nx.t, 'd) t
 (** [place ~matrix:w l] is [l] with its factors placed where {!make} lays an
-    adapter of [w] ({!Nx.place}). [a] lies as [w] does along its inputs and [b]
-    as [w] does along its outputs, each whole along its rank axis. Factors read
-    from a file enter a model on devices this way.
+    adapter of [w] ({!Nx.place}). Factors read from a file enter a model on
+    devices this way.
 
     Raises [Invalid_argument] if [w] is not a matrix, [l]'s factors are not
-    [[| r; n |]] and [[| m; r |]] for [w]'s [[| m; n |]] with [r >= 1], [w]'s
-    dtype is not exact into [l]'s ({!Nx.Dtype.exact}), or devices cut [w] along
-    both of its axes. *)
+    [[| r; n |]] and [[| m; r |]] for [w]'s [[| m; n |]] with [r >= 1], or [w]'s
+    dtype is not exact into [l]'s ({!Nx.Dtype.exact}). *)
 
 val apply :
   scale:scale ->
