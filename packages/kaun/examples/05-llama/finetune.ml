@@ -164,11 +164,17 @@ let batch tokens ~batch ~seq k =
   let ids off = Nx.create Nx.int64 [| batch; seq |] (rows off) in
   (ids 0, ids 1)
 
+(* [src]'s bytes, whole, in a file of [dir], as the merged weights are. A
+   refused rename's file is removed. *)
 let copy src dir =
   let data = In_channel.with_open_bin src In_channel.input_all in
-  Out_channel.with_open_bin
-    (Filename.concat dir (Filename.basename src))
-    (fun oc -> Out_channel.output_string oc data)
+  let dst = Filename.concat dir (Filename.basename src) in
+  try
+    Rig_disk.replace dst (fun fd ->
+        ignore (Unix.write_substring fd data 0 (String.length data)))
+  with Unix.Unix_error (_, "rename", temp) as e ->
+    (try Sys.remove temp with Sys_error _ -> ());
+    raise e
 
 let max_abs x = Nx.item [] (Nx.max (Nx.abs x))
 

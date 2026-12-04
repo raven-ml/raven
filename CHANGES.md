@@ -5355,6 +5355,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- The Llama example's `finetune.exe --merged DIR` writes the files it copies
+  whole, as it writes the merged weights, so a crash leaves no torn
+  `tokenizer.json`.
 - `Kaun_hf.Peft.save` writes `adapter_config.json` with
   `Rig_disk.replace`, as `Nx_io` writes the factors: it syncs the directory
   after the rename, and a refused rename keeps the new config, which the
