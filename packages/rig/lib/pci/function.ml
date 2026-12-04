@@ -248,6 +248,24 @@ let passes f =
   (Atomic.get f.quiet && (Atomic.get f.kept || Atomic.get f.parked))
   || Atomic.get f.memory = Kept
 
+external barriers : unit -> bool = "caml_rig_pci_barriers" [@@noalloc]
+
+(* rig_pci.h orders device accesses on x86-64 and arm64 alone: a function taken
+   elsewhere would see its registers written out of order. Windows hold values
+   in the processor's order, and a function's are little-endian. *)
+let processor_refusal ~barriers ~big_endian =
+  if not barriers then
+    Some
+      "rig.pci orders a function's accesses on x86-64 and arm64 processors only"
+  else if big_endian then
+    Some
+      "a function's registers and memory are little-endian, and rig.pci takes \
+       none on a big-endian processor"
+  else None
+
+let refusal =
+  processor_refusal ~barriers:(barriers ()) ~big_endian:Sys.big_endian
+
 let refused machine bus =
   let me = Unix.getpid () in
   let parked (pid, f) =
@@ -255,22 +273,24 @@ let refused machine bus =
     && (settle_parked f;
         Atomic.get f.parked)
   in
-  if List.exists (fun (m, b) -> m == machine && b = bus) (Atomic.get given_out)
-  then
-    Some
-      (Error
-         (strf
-            "%s: its memory was given to another PCI function, which may still \
-             write it, until the process exits"
-            bus))
-  else if List.exists parked (Atomic.get lenders) then
-    Some
-      (Error
-         (strf
-            "%s: another GPU maps memory of its last open and may still write \
-             it; the open waits for that GPU's free of it"
-            bus))
-  else None
+  let given (m, b) = m == machine && b = bus in
+  match refusal with
+  | Some why -> Some (Error (strf "%s: %s" bus why))
+  | None when List.exists given (Atomic.get given_out) ->
+      Some
+        (Error
+           (strf
+              "%s: its memory was given to another PCI function, which may \
+               still write it, until the process exits"
+              bus))
+  | None when List.exists parked (Atomic.get lenders) ->
+      Some
+        (Error
+           (strf
+              "%s: another GPU maps memory of its last open and may still \
+               write it; the open waits for that GPU's free of it"
+              bus))
+  | None -> None
 
 let takeable machine bus =
   match refused machine bus with Some (Error why) -> Error why | _ -> Ok ()

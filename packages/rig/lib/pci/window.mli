@@ -16,9 +16,10 @@
     dropped, as on a function that has left the bus
     ({{!Rig_pci.errors}errors}).
 
-    Values are little-endian. Nothing is checked beyond the window's range. The
-    mapping must stay alive while the window is used: an access after it is
-    unmapped is undefined.
+    Values are little-endian on every processor where {!Function.take} takes a
+    function; a big-endian processor, where it refuses, holds them in its own
+    order. Nothing is checked beyond the window's range. The mapping must stay
+    alive while the window is used: an access after it is unmapped is undefined.
 
     A driver's C code accesses windows through [rig_pci.h], which states its
     contract. *)
@@ -116,7 +117,9 @@ val fill : t -> int -> int -> char -> unit
 val barrier : unit -> unit
 (** [barrier ()] orders every access before it before every access after it,
     as devices and other processors see them. On arm64 this is the full-system
-    barrier, which stores to a BAR need. *)
+    barrier, which stores to a BAR need. On a processor other than x86-64 and
+    arm64, where {!Function.take} refuses, it orders the processor's own
+    accesses, which is all a window of host memory or of a transport needs. *)
 
 val flush : t -> unit
 (** [flush w] makes the stores made through [w] before it reach the function

@@ -57,6 +57,11 @@ val flocks : bool
     maps its BARs, as every system but Windows does. System memory for a
     function needs Linux ({!on_linux}). *)
 
+val needs_take : unit -> unit
+(** [needs_take ()] skips the running test if this processor takes no function
+    ({!Rig_pci.Function.refusal}): not x86-64 or arm64, or big-endian. A test
+    that takes a function calls it first. *)
+
 val ofd_locks : bool
 (** [ofd_locks] is [true] iff the system has open file description locks,
     which tell a memory file's process alive, as Linux and macOS do. *)
@@ -271,7 +276,8 @@ module Tree : sig
       under its host bridge and bridges in [sys/devices], linked from
       [sys/bus/pci/devices]. Configuration files hold 64 bytes, as a reader
       without [CAP_SYS_ADMIN] sees them, or 4096 with [~privileged:true]
-      (defaults to [false]). *)
+      (defaults to [false]). It skips the running test where this processor
+      takes no function ({!needs_take}): its suites take them. *)
 
   val remove : string -> unit
   (** [remove root] removes the tree [root] and every file added to it, which

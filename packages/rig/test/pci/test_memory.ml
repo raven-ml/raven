@@ -157,6 +157,7 @@ let on_function ?link ?(memory = gpu_memory) ?(pa_bits = 52)
 (* The GPU at [bus] of [m], its function taken, released at the end of the
    test. *)
 let take_gpu ?link ?memory ?pa_bits ?tables ?format ~space m bus =
+  needs_take ();
   on_function ?link ?memory ?pa_bits ?tables ?format ~space
     (require_ok (Function.take m bus))
 
@@ -3003,6 +3004,7 @@ let test_cut_give_back () =
    memory, which [alloc_dma] hands out once [wait ()] returned. Its space is
    reserved. *)
 let far_recorder ?(wait = ignore) () =
+  needs_take ();
   let tr = far 0 (8 * mib) in
   let lock = Mutex.create () and calls = ref [] and next = ref mib in
   let log s = Mutex.protect lock (fun () -> calls := s :: !calls) in

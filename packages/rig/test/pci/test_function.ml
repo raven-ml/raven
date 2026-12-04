@@ -1258,6 +1258,47 @@ let test_take_no_bus () =
         (Function.take m bus))
     not_buses
 
+(* A processor takes functions iff its barrier orders device accesses and it is
+   little-endian; a refusal names the first cause. *)
+let processors =
+  cases "a processor takes functions iff it orders devices and is little-endian"
+    ~id:(fun (name, _, _, _) -> name)
+    [
+      ("x86-64 or arm64", true, false, None);
+      ("aarch64_be", true, true, Some "big-endian");
+      ("riscv64 or ppc64le", false, false, Some "x86-64 and arm64");
+      ("s390x", false, true, Some "x86-64 and arm64");
+    ]
+    (fun (_, barriers, big_endian, cause) ->
+      let why = Function.processor_refusal ~barriers ~big_endian in
+      equal ~msg:"refused" bool (Option.is_some cause) (Option.is_some why);
+      Option.iter (fun sub -> contains ~sub (Option.get why)) cause)
+
+(* Where the processor takes no function, a take is refused before the machine
+   is asked, naming the bus and the reason. *)
+let test_take_processor () =
+  let why =
+    match Function.refusal with
+    | Some why -> why
+    | None -> skip ~reason:"this processor takes functions" ()
+  in
+  let page = 4096 in
+  let m =
+    Machine.make ~name:"unasked"
+      {
+        transport = Window.unsafe_transport (far 0 page);
+        page;
+        functions = (fun () -> Ok []);
+        take = (fun _ -> fail "the machine was asked for a take");
+        reserve = (fun ~base:_ _ -> fail "the machine was asked to reserve");
+      }
+  in
+  let bus = "0000:03:00.0" in
+  let refused = strf "%s: %s" bus why in
+  equal ~msg:"take" (result pass string) (Error refused) (Function.take m bus);
+  equal ~msg:"takeable" (result unit string) (Error refused)
+    (Function.takeable m bus)
+
 (* After release, all but free_dma, unpin and wait raise. *)
 let test_released () =
   with_fixture @@ fun root f ->
@@ -1814,6 +1855,9 @@ let uses =
   group "uses"
     [
       test "a string that is no bus address is refused" test_take_no_bus;
+      processors;
+      test "a processor that takes no function refuses every take"
+        test_take_processor;
       test "a released function refuses all but free_dma, unpin and wait"
         test_released;
       test

@@ -94,12 +94,15 @@ val take : Machine.t -> string -> (t, string) result
     {!release} sets them back as it found them. A physical take first deletes
     the memory files that dead processes left and no function reaches.
 
-    [Error why] if [bus] is not a function of [m], if [m] has failed, if a
-    process, this one included, holds it, if this process gave the memory
-    its BAR reaches to another function ({!Memory.bus}), until the process
-    exits, if another GPU still maps GPU memory of its last take in this
-    process and may write it ({!Memory}'s {b Peers}), until that GPU's
-    {!Memory.free} of it, or if neither way is open:
+    [Error why] if the processor is neither x86-64 nor arm64, the processors
+    whose barriers order the function's accesses here ({!Window.barrier}), if it
+    is big-endian, since a function's registers and the memory it reads are
+    little-endian, if [bus] is not a function of [m], if [m] has failed, if a
+    process, this one included, holds it, if this process gave the memory its
+    BAR reaches to another function ({!Memory.bus}), until the process exits, if
+    another GPU still maps GPU memory of its last take in this process and may
+    write it ({!Memory}'s {b Peers}), until that GPU's {!Memory.free} of it, or
+    if neither way is open:
     - it is bound to a driver other than [vfio-pci] ({!Driver.detach});
     - the IOMMU translates its addresses and it is not bound to [vfio-pci];
     - not behind an IOMMU, it is disabled, or it shares its device with
@@ -466,6 +469,15 @@ val unpin : t -> int -> int -> unit
 
 (**/**)
 
+(* [processor_refusal ~barriers ~big_endian] is why a processor takes no
+   function, or [None] if it takes them: one whose barrier orders device
+   accesses ([barriers], x86-64's and arm64's) and that is little-endian. *)
+val processor_refusal : barriers:bool -> big_endian:bool -> string option
+
+(* [refusal] is {!processor_refusal} of this processor. {!take} and {!takeable}
+   then refuse every function, with [why] starting with its bus address. *)
+val refusal : string option
+
 (* [take_locked m l] is {!take} of the function [l] locks, for a lock of [m]'s
    files ({!Machine.files}): the take holds the lock [l] is, which a physical
    take keeps until its release. *)
@@ -593,12 +605,13 @@ val lend : t -> bool
    a caller makes it outside its own locks. *)
 val lend_refused : t -> unit
 
-(* [takeable m bus] is [Error why] if {!take} of [bus] on [m] is refused
-   for this process's sake alone: its memory was given to another function
-   ({!keep}), or another GPU may still write memory of its last take
-   ({!lend}), and [Ok ()] otherwise. It first gives back a parked take whose
-   lends have ended. {!Driver} asks it before it locks the function, since a
-   parked take keeps the function's lock. *)
+(* [takeable m bus] is [Error why] if {!take} of [bus] on [m] is refused for
+   this process's sake alone: the processor orders no function's accesses or is
+   big-endian, its memory was given to another function ({!keep}), or another
+   GPU may still write memory of its last take ({!lend}), and [Ok ()] otherwise.
+   It first gives back a parked take whose lends have ended. {!Driver} asks it
+   before it locks the function, since a parked take keeps the function's
+   lock. *)
 val takeable : Machine.t -> string -> (unit, string) result
 
 (* [unlend f] ends a lend that {!lend} counted, once the other GPU's mapping

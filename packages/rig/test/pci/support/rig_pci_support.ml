@@ -62,6 +62,9 @@ let largest_gap lo hi live =
 let fits ~gap n a = n <= gap / 2 && a <= (gap / 2) - n
 let on_linux = Sys.file_exists "/sys/bus/pci/devices"
 
+let needs_take () =
+  Option.iter (fun reason -> skip ~reason ()) Rig_pci.Function.refusal
+
 external linux : unit -> bool = "rig_pci_test_linux"
 
 let linux = linux ()
@@ -601,6 +604,7 @@ module Tree = struct
   let make ?(lockdown = "[none] integrity confidentiality") ?(groups = [])
       ?(noiommu = []) ?(privileged = false) fns =
     if Sys.win32 then skip ~reason:"Windows names no file with a colon" ();
+    needs_take ();
     let root =
       Lazy.force trees / string_of_int (Atomic.fetch_and_add count 1)
     in

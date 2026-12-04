@@ -405,6 +405,7 @@ type recorder = { m : Machine.t; tr : int; calls : string list ref }
 let bound below = if below = max_int then "" else strf " below 0x%x" below
 
 let recorder ?(quiet = true) () =
+  needs_take ();
   let tr = far 0 far_page in
   let calls = ref [] in
   let log fmt = Printf.ksprintf (fun s -> calls := s :: !calls) fmt in

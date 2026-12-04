@@ -51,7 +51,7 @@ let far_window n =
 
    A window is its bytes inside its root window's. Alignment is of the address
    on the machine: [skew] is the root's address modulo 8. Counts below zero are
-   misuse like bytes outside the window. *)
+   misuse like bytes outside the window. Words are in the processor's order. *)
 
 type view = { bytes : Bytes.t; skew : int; off : int; len : int }
 
@@ -83,19 +83,19 @@ module Model = struct
 
   let get32 r o =
     check_word r o 4;
-    Int32.to_int (Bytes.get_int32_le r.bytes (r.off + o)) land 0xffff_ffff
+    Int32.to_int (Bytes.get_int32_ne r.bytes (r.off + o)) land 0xffff_ffff
 
   let set32 r o x =
     check_word r o 4;
-    Bytes.set_int32_le r.bytes (r.off + o) (Int32.of_int x)
+    Bytes.set_int32_ne r.bytes (r.off + o) (Int32.of_int x)
 
   let get64 r o =
     check_word r o 8;
-    Bytes.get_int64_le r.bytes (r.off + o)
+    Bytes.get_int64_ne r.bytes (r.off + o)
 
   let set64 r o x =
     check_word r o 8;
-    Bytes.set_int64_le r.bytes (r.off + o) x
+    Bytes.set_int64_ne r.bytes (r.off + o) x
 
   let read r o n =
     check r o n;

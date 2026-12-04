@@ -20,10 +20,6 @@
 
 #include "rig_pci.h"
 
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-#error "rig_pci stores values little-endian, as its hosts are"
-#endif
-
 #define AT(a) ((volatile uint8_t *)(a))
 
 /* Mapped windows: every access is volatile and of exactly its width, and
@@ -424,6 +420,16 @@ value caml_rig_pci_barrier(value unit) {
   return Val_unit;
 }
 
+/* Whether rig_pci.h orders device accesses on this processor. */
+value caml_rig_pci_barriers(value unit) {
+  (void)unit;
+#ifdef RIG_PCI_BARRIER
+  return Val_true;
+#else
+  return Val_false;
+#endif
+}
+
 /* Transports, from OCaml. A transport may block for a round trip, so its
    functions run without the OCaml runtime, on a copy of the bytes: other
    domains collect meanwhile. Once the transport failed, a read gives all
@@ -450,17 +456,21 @@ value caml_rig_pci_transport_failed(value tr) {
   CAMLreturn(caml_alloc_some(why));
 }
 
-/* A register of [n] bytes, 1, 4 or 8, at [a] through the transport [tr], its
-   value in the low bytes of a word: a read and a write each release the
-   runtime around one call of the transport, and no OCaml value is held. */
+/* A register of [n] bytes, 1, 4 or 8, at [a] through the transport [tr],
+   moved as an integer of that width, so that its bytes are its value's in
+   the processor's order: a read and a write each release the runtime
+   around one call of the transport, and no OCaml value is held. */
 int64_t caml_rig_pci_transport_get(intnat tr, intnat a, intnat n) {
   const struct rig_pci_transport *t =
       (const struct rig_pci_transport *)tr;
-  uint64_t x = 0;
+  uint8_t x8 = 0;
+  uint32_t x32 = 0;
+  uint64_t x64 = 0;
+  void *x = n == 1 ? (void *)&x8 : n == 4 ? (void *)&x32 : (void *)&x64;
   caml_release_runtime_system();
-  if (t->read(t->ctx, (uint64_t)a, &x, (size_t)n) != 0) memset(&x, 0xff, n);
+  if (t->read(t->ctx, (uint64_t)a, x, (size_t)n) != 0) memset(x, 0xff, n);
   caml_acquire_runtime_system();
-  return (int64_t)x;
+  return n == 1 ? x8 : n == 4 ? x32 : (int64_t)x64;
 }
 value caml_rig_pci_transport_get_byte(value tr, value a, value n) {
   return caml_copy_int64(
@@ -470,9 +480,14 @@ value caml_rig_pci_transport_get_byte(value tr, value a, value n) {
 value caml_rig_pci_transport_set(intnat tr, intnat a, intnat n, int64_t x) {
   const struct rig_pci_transport *t =
       (const struct rig_pci_transport *)tr;
-  uint64_t v = (uint64_t)x;
+  uint8_t x8 = (uint8_t)x;
+  uint32_t x32 = (uint32_t)x;
+  uint64_t x64 = (uint64_t)x;
+  const void *v = n == 1   ? (const void *)&x8
+                  : n == 4 ? (const void *)&x32
+                           : (const void *)&x64;
   caml_release_runtime_system();
-  (void)t->write(t->ctx, (uint64_t)a, &v, (size_t)n);
+  (void)t->write(t->ctx, (uint64_t)a, v, (size_t)n);
   caml_acquire_runtime_system();
   return Val_unit;
 }

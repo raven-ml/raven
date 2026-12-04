@@ -18,7 +18,8 @@
    A store may return before it reaches the machine, so only a NULL after a
    load, such as rig_pci_flush's, also means the stores before the load
    reached it.
-   Values are little-endian; so is every host this library builds for. */
+   Values are in the processor's order, little-endian wherever a function
+   can be taken: on a big-endian processor Function.take refuses. */
 
 #ifndef RIG_PCI_H
 #define RIG_PCI_H
@@ -75,14 +76,24 @@ struct rig_pci_window {
    without it. Bounds are the caller's: no access below checks them. */
 RIG_PCI_EXTERN void rig_pci_window_of(value w, struct rig_pci_window *out);
 
-/* Window.barrier (window.mli) from C. On x86_64 it is mfence, Linux's mb(),
-   its barrier for device memory. A C11 fence is not that: gcc compiles it to
-   a locked instruction. */
-static inline void rig_pci_barrier(void) {
+/* The instruction of Window.barrier (window.mli), Linux's mb(), its barrier
+   for device memory: mfence on x86_64, dsb sy on arm64. A C11 fence is not
+   that: gcc compiles it to a locked instruction on x86_64, and to a fence
+   that leaves device accesses unordered on RISC-V. Other processors have
+   none here, and Function.take refuses on them. */
 #if defined(__aarch64__)
-  __asm__ __volatile__("dsb sy" ::: "memory");
+#define RIG_PCI_BARRIER "dsb sy"
 #elif defined(__x86_64__)
-  __asm__ __volatile__("mfence" ::: "memory");
+#define RIG_PCI_BARRIER "mfence"
+#endif
+
+/* Window.barrier from C. Only device memory needs a fence that orders
+   device I/O, and only Function.take maps it, which refuses where
+   RIG_PCI_BARRIER is undefined: every window there is ordinary memory or a
+   transport, which a C11 fence orders. */
+static inline void rig_pci_barrier(void) {
+#ifdef RIG_PCI_BARRIER
+  __asm__ __volatile__(RIG_PCI_BARRIER ::: "memory");
 #else
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
 #endif
