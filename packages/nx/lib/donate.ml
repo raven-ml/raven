@@ -135,12 +135,12 @@ let has_bytes (type v s d) (x : (v, s, d) Value.t) =
 type at = One | Piece of int
 
 (* The buffer of a handle's array [a], if it holds the result over memory no
-   earlier reuse took and every operand of [c] lies apart from its memory but
-   those at positions of [own], which may read it as [a] places it and no
+   earlier reuse took and every operand of [operands] lies apart from its memory
+   but those at positions of [own], which may read it as [a] places it and no
    other way: a view of the array in another layout reads other indices of
    it. *)
-let held c ~own dt layout a =
-  let n = Array.length c.operands in
+let held operands ~own dt layout a =
+  let n = Array.length operands in
   let b = A.buffer a in
   let apart j a' =
     (not (share (A.buffer a') b)) || (List.mem j own && identical a a')
@@ -148,11 +148,23 @@ let held c ~own dt layout a =
   let rec alone j =
     j = n
     ||
-    let (Value.Any y) = c.operands.(j) in
+    let (Value.Any y) = operands.(j) in
     ((not (has_bytes y)) || Iarray.for_all (apart j) (Prim.arrays y))
     && alone (j + 1)
   in
   if holds dt layout a && unconsumed b && alone 0 then Some b else None
+
+(* The buffer of the array of [x] that a reuse at [at] takes, [x] a handle with
+   an array there that {!held} holds for a result of [dt] and [layout]. *)
+let fits (type v s d) operands ~own ~at dt layout (x : (v, s, d) Value.t) =
+  match (x, at) with
+  | Value.Handle { over = Value.Array { a; _ }; _ }, (One | Piece 0) ->
+      held operands ~own dt layout a
+  | Value.Handle { over = Value.Shards { arrays; _ }; _ }, Piece j
+    when j >= 0 && j < Iarray.length arrays ->
+      held operands ~own dt layout (Iarray.get arrays j)
+  | (Value.Handle _ | Value.Array _ | Value.Shards _ | Value.Traced _), _ ->
+      None
 
 let reuse_at (type w r d) (c : d claim) ~own ~at (dt : (w, r) D.t) layout :
     (Rig.Buffer.t * (w, r) A.t) option =
@@ -160,14 +172,7 @@ let reuse_at (type w r d) (c : d claim) ~own ~at (dt : (w, r) D.t) layout :
   (* The buffer of operand [i], a handle whose array there {!held} holds. *)
   let fits i =
     let (Value.Any x) = operand c i in
-    match (x, at) with
-    | Value.Handle { over = Value.Array { a; _ }; _ }, (One | Piece 0) ->
-        held c ~own dt layout a
-    | Value.Handle { over = Value.Shards { arrays; _ }; _ }, Piece j
-      when j >= 0 && j < Iarray.length arrays ->
-        held c ~own dt layout (Iarray.get arrays j)
-    | (Value.Handle _ | Value.Array _ | Value.Shards _ | Value.Traced _), _ ->
-        None
+    fits c.operands ~own ~at dt layout x
   in
   List.find_map
     (fun i ->
@@ -325,3 +330,25 @@ let value (type v s d) (c : d claim) i (dt : (v, s) D.t) : (v, s, d) Value.t =
 let take c i ~piece dt l =
   let (Value.Any _) = bytes_at c i in
   Option.map snd (reuse_at c ~own:[ i ] ~at:(Piece piece) dt l)
+
+(* {!take}'s tests, by {!fits} as [take] decides them, for a result of the dtype
+   and layout of the array at [piece], with rig's query where [take] takes the
+   memory. *)
+let takes xs i ~piece =
+  let operands = Array.of_list xs in
+  let n = Array.length operands in
+  if i < 0 || i >= n then
+    invalid_argf "Nx.Prim.Consumer.takes: no operand %d of %d" i n;
+  let (Value.Any x) = operands.(i) in
+  has_bytes x
+  &&
+  let arrays = Prim.arrays x in
+  piece >= 0
+  && piece < Iarray.length arrays
+  &&
+  let a = Iarray.get arrays piece in
+  match
+    fits operands ~own:[ i ] ~at:(Piece piece) (A.dtype a) (A.layout a) x
+  with
+  | Some b -> Rig.Buffer.own b
+  | None -> false

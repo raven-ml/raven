@@ -450,6 +450,152 @@ let test_footprint_donated () =
   equal ~msg:"its first call" int 0
     (first_call one f (fun () -> Nx.donate (x ())))
 
+(* How a donated argument's memory stands at the call: its own, or shared with a
+   value made over it before the donation. *)
+type lender = Own | Sliced | Placed | Loaded | Inside
+
+let pp_lender ppf l =
+  Format.pp_print_string ppf
+    (match l with
+    | Own -> "memory of its own"
+    | Sliced -> "a slice of it kept"
+    | Placed -> "placed on the host and kept"
+    | Loaded -> "a loaded file"
+    | Inside -> "16 bytes into a larger value")
+
+let lenders = [ Own; Sliced; Placed; Loaded ]
+let lent_elements = 1 lsl 20
+let lent_bytes = 4 * lent_elements
+
+(* A [float32] value of [n] elements in memory of its own, as a computed value
+   is. *)
+let computed n = Nx.mul_s (Nx.Rng.normal ~key:(Nx.Rng.key 4) f32 [| n |]) 1.
+
+(* [k h], [h] a donated [float32] argument of [lent_elements] elements whose
+   memory stands as [l]. What shares the memory stays reachable until [k]
+   returns, so a call inside [k] that copies the argument frees none of it. A
+   file loaded from the temporary directory lies over the file's pages, where no
+   donation writes (nx_io.mli's Loading). *)
+let with_lender l k =
+  let kept v r =
+    ignore (Sys.opaque_identity v);
+    r
+  in
+  match l with
+  | Own -> k (Nx.donate (computed lent_elements))
+  | Sliced ->
+      let x = computed lent_elements in
+      let row = Nx.slice [ R (0, 8) ] x in
+      kept row (k (Nx.donate x))
+  | Placed ->
+      let x = computed lent_elements in
+      let placed = Nx.place Nx.Host.on x in
+      kept placed (k (Nx.donate x))
+  | Inside ->
+      let x = computed (lent_elements + 8) in
+      kept x (k (Nx.donate (Nx.slice [ R (4, 4 + lent_elements) ] x)))
+  | Loaded ->
+      let path = temp_file ~suffix:".npy" () in
+      Nx_io.save_npy path (computed lent_elements);
+      let x = Nx.unpack f32 (Nx_io.load_npy path) in
+      equal ~msg:"the loaded value lies over the file's pages" bool true
+        (Nx.Repr.read ~by:"test" x (fun a ->
+             Rig.Buffer.is_borrowed (Nx_array.buffer a)));
+      k (Nx.donate x)
+
+(* Whether a call copies an argument that [with_lender l] gives: each but the
+   one in memory of its own. *)
+let copied = function Own -> false | Sliced | Placed | Loaded | Inside -> true
+
+(* What [footprint] counts on the host for a first call of a compiled [f] over
+   the argument [with_] gives, and the bytes the host holds more once that call
+   has returned, by a fresh compiled [f] whose kernels an uncounted call of
+   another compiled. The count before is read settled, after [footprint], so
+   that what [footprint] did to the argument shows in the call. *)
+let donated_call s f with_ =
+  let warm x =
+    ignore (Rune.jit s f x);
+    (0, 0)
+  in
+  ignore (with_ warm);
+  with_ (fun x ->
+      let g = Rune.jit s f in
+      let counted = on_host (Rune.footprint s f x) in
+      let before = settled Rig.host in
+      let r = g x in
+      let held = settled Rig.host - before in
+      ignore (Sys.opaque_identity (g, r, x));
+      (counted, held))
+
+(* A result planned into a donated argument's memory is stored there where the
+   argument owns its memory, which counts none, and into a copy of the argument
+   otherwise, which counts as the result does: [footprint] is what the call
+   allocates either way. *)
+let law_footprint_lender l =
+  Rune_support.Compiled.here ();
+  let counted, held =
+    donated_call one (fun x -> Nx.add_s x 1.) (with_lender l)
+  in
+  equal ~msg:"footprint" int
+    (if copied l then Rig.allocation Rig.host lent_bytes else 0)
+    counted;
+  equal ~msg:"the first call allocates its footprint" int counted held
+
+(* A momentum step whose two results each take one donated argument's memory:
+   each argument copied counts its bytes, and the other none. *)
+let law_footprint_lenders (lw, lm) =
+  Rune_support.Compiled.here ();
+  let s = T.(pair tensor tensor @-> returns (pair tensor tensor)) in
+  let step (w, m) =
+    let m = Nx.add (Nx.mul_s m 0.9) w in
+    (Nx.sub w (Nx.mul_s m 0.1), m)
+  in
+  let with_ k = with_lender lw (fun w -> with_lender lm (fun m -> k (w, m))) in
+  let counted, held = donated_call s step with_ in
+  let copies = Bool.to_int (copied lw) + Bool.to_int (copied lm) in
+  equal ~msg:"footprint" int
+    (copies * Rig.allocation Rig.host lent_bytes)
+    counted;
+  equal ~msg:"the first call allocates its footprint" int counted held
+
+(* One handle passed as both arguments lies under the other argument, so the
+   result planned into each goes to a copy. The call allocates the two copies
+   and returns the handle's memory, which nothing else reads, to the host. *)
+let test_footprint_twice () =
+  Rune_support.Compiled.here ();
+  let s = T.(pair tensor tensor @-> returns (pair tensor tensor)) in
+  let f (a, b) = (Nx.add_s a 1., Nx.mul_s b 2.) in
+  let with_ k =
+    let h = Nx.donate (computed lent_elements) in
+    k (h, h)
+  in
+  let counted, held = donated_call s f with_ in
+  let bytes = Rig.allocation Rig.host lent_bytes in
+  equal ~msg:"footprint" int (2 * bytes) counted;
+  equal ~msg:"the first call allocates its footprint and frees the argument" int
+    (counted - bytes) held
+
+(* A stand-in is no handle and has no memory: it counts as an argument the
+   caller keeps, and a handle beside it counts its copy as beside any other
+   argument. *)
+let test_footprint_stand_ins () =
+  Rune_support.Compiled.here ();
+  let x () = Nx.full f32 [| 64 |] 2. in
+  let f x = Nx.mul_s x 3. in
+  let stand_in () = Rune.eval_shape T.tensor T.tensor Fun.id (x ()) in
+  equal ~msg:"a donated stand-in" int
+    (on_host (Rune.footprint one f (x ())))
+    (on_host (Rune.footprint one f (Nx.donate (stand_in ()))));
+  let s = T.(pair tensor tensor @-> returns (pair tensor tensor)) in
+  let g (a, b) = (Nx.mul_s a 3., Nx.add_s b 1.) in
+  let beside h = on_host (Rune.footprint s g (h, stand_in ())) in
+  let shared = x () in
+  let view = Nx.flip shared in
+  equal ~msg:"a shared handle beside a stand-in counts its copy" int
+    (beside (Nx.donate (x ())) + Rig.allocation Rig.host 256)
+    (beside (Nx.donate shared));
+  ignore (Sys.opaque_identity view)
+
 (* Over two software devices, a gather of each layer's weights inside each
    layer, under remats or not: a first call fits each device's budget at what it
    holds plus its footprint, and is refused a byte below it, on either device.
@@ -568,6 +714,20 @@ let () =
                footprint_cases law_footprint;
              test "a result in a donated argument counts none"
                test_footprint_donated;
+             cases "a donated argument's copy counts where its memory is shared"
+               ~id:(Format.asprintf "%a" pp_lender)
+               [ Own; Sliced; Placed; Loaded; Inside ]
+               law_footprint_lender;
+             cases "each of two donated arguments counts its own copy"
+               ~id:(fun (w, m) ->
+                 Format.asprintf "%a, then %a" pp_lender w pp_lender m)
+               (List.concat_map
+                  (fun w -> List.map (fun m -> (w, m)) lenders)
+                  lenders)
+               law_footprint_lenders;
+             test "one handle passed twice counts a copy for each argument"
+               test_footprint_twice;
+             test "a stand-in counts no copy" test_footprint_stand_ins;
              test "over two devices a call fits its footprint, not a byte less"
                test_footprint_devices;
              test "a signature of several arguments raises"

@@ -77,8 +77,15 @@ let filled ?(on = Rig.host) n c =
 let take_of ?(why = "taken") bs =
   match B.take ~why bs with Some _ -> "taken" | None -> "refused"
 
-(* A take of [b] alone, with the reason ["donated"]. *)
-let alone b = take_of ~why:"donated" [ b ]
+(* A take of [b] alone, with the reason ["donated"], which does what [B.own b]
+   answered before it. *)
+let alone b =
+  let own = B.own b in
+  let took = take_of ~why:"donated" [ b ] in
+  equal ~msg:"own, then the take alone" (pair bool string)
+    (own, if own then "taken" else "refused")
+    (own, took);
+  took
 
 (* The buffer a take of [b] alone gives, with the reason [why]. *)
 let taken ?(why = "donated") b =
@@ -572,6 +579,71 @@ let test_share_covers () =
   let b, _, _ = fresh () in
   equal ~msg:"unshared" string "taken" (alone b)
 
+(* [own] of each state a take reads, then the take alone, which [alone] holds to
+   the answer. It changes nothing: each buffer answers alike when asked again,
+   and a live one stays live. *)
+let test_own () =
+  let d = Result.get_ok (Rig.software "claim:own") in
+  let io = Rig_support.io "claim:own-io" in
+  let own b =
+    let dead = B.dead b in
+    let o = B.own b in
+    equal ~msg:"asked again" bool o (B.own b);
+    equal ~msg:"its death after" (option string) dead (B.dead b);
+    o
+  in
+  let fresh () = B.create Rig.host B.paged_from in
+  let b = fresh () in
+  let kept = fresh () in
+  let k = B.keep [ kept ] in
+  let under_keep = own kept in
+  B.release k;
+  let shared = fresh () in
+  B.share (B.view shared ~first:0 ~length:8);
+  let taken_from = fresh () in
+  let given = taken taken_from in
+  let read = fresh () in
+  let whole = fresh () in
+  let borrowed = fresh () in
+  equal
+    (list (pair string bool))
+    [
+      ("fresh memory", true);
+      ("a view of all of it", true);
+      ("a borrow of it", true);
+      ("a view of part of it", false);
+      ("inside a read of it", false);
+      ("under a keep", false);
+      ("once the keep is released", true);
+      ("shared through a view", false);
+      ("a bigarray's", false);
+      ("memory that admits only reads", false);
+      ("a buffer whose memory was taken", false);
+      ("the buffer the take gave", true);
+    ]
+    [
+      ("fresh memory", own b);
+      ( "a view of all of it",
+        own (B.view whole ~first:0 ~length:(B.length whole)) );
+      ("a borrow of it", own (require_some (B.borrow d borrowed)));
+      ("a view of part of it", own (B.view b ~first:0 ~length:8));
+      ("inside a read of it", B.read read Bigarray.char (fun _ -> own read));
+      ("under a keep", under_keep);
+      ("once the keep is released", own kept);
+      ("shared through a view", own shared);
+      ( "a bigarray's",
+        own
+          (B.of_bigarray
+             (Bigarray.Array1.create Bigarray.char Bigarray.c_layout 8)) );
+      ( "memory that admits only reads",
+        own (Rig_support.io_buffer ~access:Rig.Read io 8) );
+      ("a buffer whose memory was taken", own taken_from);
+      ("the buffer the take gave", own given);
+    ];
+  equal ~msg:"the takes alone" (list string)
+    [ "taken"; "taken"; "refused"; "taken" ]
+    [ alone b; alone kept; alone shared; alone given ]
+
 (* The bus address of a PCI function, which Polled's [dma] describes any region
    to, and refuses where told. *)
 let fn = "0000:41:00.0"
@@ -796,6 +868,16 @@ let take_law c =
     (whole && (named_use c Exported || named_use c Shared));
   cover "refused by a use of a memory after one the take held"
     (whole && used_after_unused c);
+  (* [own] of each buffer answers its take alone: whether it spans a memory
+     nothing uses. The take of them all asks that of each, and each memory
+     once. *)
+  List.iter2
+    (fun (m, first, length) b ->
+      let msg = Printf.sprintf "own, of a view of memory %d" m in
+      equal ~msg bool
+        (first = 0 && length = c.n && use_of c m = Unused)
+        (B.own b))
+    c.views buffers;
   let got = B.take ~why:"taken" buffers in
   let outcome = match got with Some _ -> "taken" | None -> "refused" in
   equal ~msg:"the take" string (if e then "taken" else "refused") outcome;
@@ -1716,6 +1798,7 @@ let tests =
       [
         prop ~count:300 ~examples:after_held
           "a take takes the memory of every buffer or of none" case take_law;
+        test "own answers what a take alone does and changes nothing" test_own;
         test "a take of memory that admits only reads is refused" test_read_only;
         test "a take naming one memory twice is refused" test_take_overlap;
         test "memories with no address are told apart" test_no_address;

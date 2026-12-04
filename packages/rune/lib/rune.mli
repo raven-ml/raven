@@ -1414,8 +1414,11 @@ val jit :
     With the variable [RUNE_JIT_DEBUG] holding a nonzero integer in the
     environment when rune is initialised, each retrace prints on standard error
     the first difference between its key and that of the latest call that
-    returned, on any domain, and the first call to find its program or a variant
-    of it declined ({!section-evaluated}) prints why. *)
+    returned, on any domain, the first call to find its program or a variant of
+    it declined ({!section-evaluated}) prints why, and a call prints
+    [rune.jit: a donated argument copied: the call is not given its memory] for
+    each donated argument, or piece of one over several devices, that it copies
+    ({!section-donation}). *)
 
 (** {2:compiled Compiled programs}
 
@@ -1558,9 +1561,15 @@ val jit :
     that reads the argument as it was reads it before. Where no order of the
     stores holds both, as for two results that each read the other's argument,
     the latest result of the cycle that takes memory gives up that argument, and
-    the arguments are lent again without the pair. A donated argument whose
-    memory another value shares, or that is a view off 16 bytes or out of C
-    order, lends nothing. Over several devices each piece of a donated argument
+    the arguments are lent again without the pair. A donated argument that is
+    a view off 16 bytes or out of C order lends nothing, and its result is
+    fresh. One whose memory nx gives no consumer ({!Nx.section-moving}), as
+    one whose memory is shared, lends nothing either, and so does one that
+    another argument of the call lies over, as a handle passed twice. Where
+    a result would take such an argument's memory, the call copies the
+    argument into fresh memory and stores the result in the copy, and
+    {!footprint} counts the copy. Over several devices each piece of a
+    donated argument
     lends its device's memory apart, to a piece of a result on that device. Each
     donated argument lends to one result at most, the
     results of a scatter first, and a scatter whose result takes its target's
@@ -2110,24 +2119,30 @@ val footprint :
     computes on and the host, the bytes the first call of [jit s f] over [x]
     allocates there, each allocation as its device counts it
     ({!Rig.allocation}): the storage its program makes, in which values whose
-    lives do not overlap share bytes ({!section-compiled}), the words a
-    program keeps for its loops' trips, the copies of constants of other
-    devices it reads, and its results, a result that takes a donated
-    argument's memory counting none. [s] has one argument, a structure that
-    may hold several arrays. [footprint] traces [f] as {!val-jit} does at
-    [x]'s key, lowers the variant a call over [x] links, at phase [0], and
-    schedules and compiles it as that call would, from tolk's caches where
-    they hold it; it links nothing, runs nothing, consumes no argument and
-    keeps no program. [x] may hold stand-ins of {!eval_shape}, read in C
-    order. Its lowering copies a constant of another device that the program
-    reads there, as a first call does.
+    lives do not overlap share bytes ({!section-compiled}), the words a program
+    keeps for its loops' trips, the copies of constants of other devices it
+    reads, and its results, a result that takes a donated argument's memory
+    counting none. A donated argument that the call copies ({!section-donation})
+    counts its copy, which holds the result. The count is for the arguments'
+    memory as it stands when [footprint] is asked. [s] has one argument, a
+    structure that may hold several arrays. [footprint] traces [f] as {!val-jit}
+    does at [x]'s key, lowers the variant a call over [x] links, at phase [0],
+    and schedules and compiles it as that call would, from tolk's caches where
+    they hold it; it links nothing, runs nothing, consumes no argument, leaves
+    each argument's memory unshared and keeps no program. [x] may hold stand-ins
+    of {!eval_shape}, read in C order. A stand-in has no memory and {!Nx.donate}
+    of one is a stand-in, so it counts as an argument the caller keeps, and
+    [footprint] over stand-ins, donated or not, is that of the call with those
+    arguments undonated. Its lowering copies a constant of another device that
+    the program reads there, as a first call does.
 
-    On one device, the first call holds the storage from then on; over
-    several, each call makes it and returns it once its work is done, so a
-    device whose budget is what it holds plus its footprint runs the call.
-    A donated argument that the call lends to no result is freed by it
-    ({!section-donation}), so a budget check counts its memory once, as the
-    argument's. A loaded image's code is not counted.
+    On one device, the first call holds the storage from then on; over several,
+    each call makes it and returns it once its work is done, so a device whose
+    budget is what it holds plus its footprint runs the call. A donated argument
+    that the call lends to no result is freed by it ({!section-donation}), so a
+    budget check counts its memory once, as the argument's. The memory of one
+    the call copies stays with what else reads it, and returns to its device
+    where nothing does. A loaded image's code is not counted.
 
     Raises [Invalid_argument] if [s] has no argument or more than one, or
     where the compiler declines the program ({!section-evaluated}), and what

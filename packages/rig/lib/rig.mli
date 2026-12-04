@@ -1849,6 +1849,16 @@ module Buffer : sig
       asynchronous exception interrupts it, the claims it has not ended last
       until a later release or [k]'s collection. *)
 
+  val own : t -> bool
+  (** [own b] is [true] iff [b] is live, {!spans} its memory, and nothing
+      else claims that memory, as {!take} asks of each of its buffers. A
+      {!take} of [b] alone made now then takes the memory, or raises {!Lost}
+      as it does for a lost device's memory. [own] claims and changes
+      nothing and raises nothing, and it is [false] for a dead buffer. On
+      another domain a claim, a keep or a {!share} may follow the answer,
+      and while a take or a {!val-free} of the memory runs there the answer
+      is [false]. *)
+
   val take : why:string -> t list -> t list option
   (** [take ~why bs] takes the memory of every buffer of [bs], or of none
       ({!Rig.section-claims}). It is [Some bs'] if each buffer {!spans} its

@@ -8953,6 +8953,7 @@ module Prim = struct
     let arrays = Donate.arrays
     let value = Donate.value
     let take = Donate.take
+    let takes = Donate.takes
   end
 
   (* [x] at [dt] and [set]'s brand where run-time facts allow it: a dtype and

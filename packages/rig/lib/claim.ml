@@ -122,6 +122,16 @@ let share b =
 
 (* Takes *)
 
+(* {!take}'s tests of [b] alone, by loads: [b] spans its memory, its word is
+   empty and [b] is live. A read claim, a hold, the bit of memory outside the
+   claims and a take or a free under way each leave the word other than empty,
+   and memory that admits only reads starts outside the claims
+   ({!Memory.claim_word}). *)
+let own b =
+  Buffer.spans b
+  && Atomic.Loc.get [%atomic.loc b.mem.alloc.count] = 0
+  && Buffer.is_live b
+
 let rec check_live fn = function
   | [] -> ()
   | b :: bs ->

@@ -62,24 +62,34 @@ let searches () =
     rune.jit: searched a kernel at width 2
   |}
 
-(* Programs over values on two software devices. Each call reports whether its
-   program compiled or ran evaluated (Rune.evaluations) and whether it gave
-   eager's values. Over several devices a program compiles unless it holds what
-   rune.mli's Evaluated programs lists, such as a check in a loop's step or stop
-   or a switch's branch, or an addition to a total in a branch or a remat's
-   function, and its first call to find it declined prints why, naming the
-   construct: a check names the innermost loop's step or stop or switch's branch
-   that holds it, a remat between them included, and an addition the construct
-   that holds it. The first call of a compiled program prints each move between
-   devices: the two that gather a cut argument whole on each device, and the
-   stop of an iterate, which lies on another device than the program's, its
-   first argument's, and moves there before each trip. *)
+(* Programs over values on the host and on two software devices. Each call
+   reports whether its program compiled or ran evaluated (Rune.evaluations) and
+   whether it gave eager's values. A call prints each donated argument it copies
+   (rune.mli's Donation): none for one in memory of its own, one whose memory a
+   view shares, and the piece a result would take of a cut argument, which
+   Nx.place gave over a host value's memory. Over several devices a program
+   compiles unless it holds what rune.mli's Evaluated programs lists, such as a
+   check in a loop's step or stop or a switch's branch, or an addition to a
+   total in a branch or a remat's function, and its first call to find it
+   declined prints why, naming the construct: a check names the innermost loop's
+   step or stop or switch's branch that holds it, a remat between them included,
+   and an addition the construct that holds it. The first call of a compiled
+   program prints each move between devices: the two that gather a cut argument
+   whole on each device, and the stop of an iterate, which lies on another
+   device than the program's, its first argument's, and moves there before each
+   trip. *)
 let declines () =
   Rune_support.Compiled.here ();
-  expect (reported "declines.exe" ~subs:[ "values"; "uncompiled"; "moves" ])
+  expect
+    (reported "declines.exe"
+       ~subs:[ "values"; "uncompiled"; "moves"; "copied" ])
   @@ __POS_OF__
        {|
+    a donated argument in memory of its own: compiled, eager's values
+    rune.jit: a donated argument copied: the call is not given its memory
+    a donated argument whose memory a view shares: compiled, eager's values
     a cut argument: compiled, eager's values
+    rune.jit: a donated argument copied: the call is not given its memory
     a cut argument donated: compiled, eager's values
     rune.jit: Nx.place moves 8 bytes from declines-1 to declines-0
     rune.jit: Nx.place moves 8 bytes from declines-0 to declines-1
@@ -105,6 +115,5 @@ let () =
     (run "Rune.jit's debug reports"
        [
          test "a search reports the width of each kernel it searches" searches;
-         test "a program over two devices reports its declines and moves"
-           declines;
+         test "a program reports its copies, declines and moves" declines;
        ])

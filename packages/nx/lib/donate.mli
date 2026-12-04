@@ -180,3 +180,8 @@ val take :
     other arrays as before. [None] otherwise.
 
     Raises [Invalid_argument] as {!arrays} does. *)
+
+val takes : 'd Value.any list -> int -> piece:int -> bool
+(** [takes xs i ~piece] is {!Nx.Prim.Consumer.takes}[ xs i ~piece]: whether
+    {!take} of operand [i] at [piece], for its array's own dtype and layout,
+    would be [Some _] under a claim of [xs] made now. It claims nothing. *)

@@ -3,10 +3,11 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Calls over two software devices, whose outcomes the cram test reads: for
-   each, whether its program compiled or ran evaluated (Rune.evaluations), and
-   whether it gave eager's values. With RUNE_JIT_DEBUG set, rune prints why a
-   declined program evaluates and each move between devices. *)
+(* Calls on the host and over two software devices, whose outcomes the cram test
+   reads: for each, whether its program compiled or ran evaluated
+   (Rune.evaluations), and whether it gave eager's values. With RUNE_JIT_DEBUG
+   set, rune prints each donated argument a call copies, why a declined program
+   evaluates and each move between devices. *)
 
 let report what ~eager compiled =
   let before = Rune.evaluations () in
@@ -28,6 +29,22 @@ let () =
       (Nx.create Nx.float32 [| 4 |] [| 1.; -2.; 3.; 0.5 |])
   in
   let square a = Nx.mul a a in
+  (* On the host, a computed value lies in memory of its own, which its donation
+     lends; a view made over it shares that memory, and the call copies the
+     argument. *)
+  let h () =
+    Nx.mul_s (Nx.create Nx.float32 [| 4 |] [| 1.; -2.; 3.; 0.5 |]) 1.
+  in
+  let g = Rune.jit' square in
+  report "a donated argument in memory of its own"
+    ~eager:(fun () -> square (h ()))
+    (fun () -> g (Nx.donate (h ())));
+  let y = h () in
+  let view = Nx.flip y in
+  report "a donated argument whose memory a view shares"
+    ~eager:(fun () -> square (h ()))
+    (fun () -> g (Nx.donate y));
+  ignore (Sys.opaque_identity view);
   let f = Rune.jit' square in
   report "a cut argument" ~eager:(fun () -> square (x ())) (fun () -> f (x ()));
   report "a cut argument donated"

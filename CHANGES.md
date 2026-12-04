@@ -692,6 +692,12 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- `Rune.footprint` counts the copy a compiled call makes of a donated
+  argument whose memory it is not given, as one a view shares: 4,194,304
+  bytes for a `float32` argument of 2^20 elements, where it reported 0.
+- `RUNE_JIT_DEBUG` reports such a copy as `a donated argument copied: the
+  call is not given its memory`; it said `its memory is shared` for every
+  cause.
 - A compiled `Nx.attention` over fewer keys than a tile holds takes a tile of
   no more keys than it has, on a GPU's tensor core or FFMA micro-tile the
   fewest of 16, 32 or 64 that hold them, instead of 16 to 64 keys. Its kernel
@@ -3945,6 +3951,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- Add `Nx.Prim.Consumer.takes`: whether `Consumer.take` would give a
+  consumer an operand's memory, asked before one runs. `nx.mli` now names
+  what shares a value's memory and what leaves it unshared, as `Repr.read`.
 - An `Nx_metal` `Monoid` or `Arg` scan of one kind, `Where` or cast of plain
   loads into `float32`, `int32` or `uint32` takes its terms in registers,
   a SIMD-group 8 chunks where results step by one, with the same bits.

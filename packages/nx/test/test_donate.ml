@@ -3292,6 +3292,128 @@ let test_consumer_takes_pieces () =
         piece [ Any (Nx.donate (made ~own:false)) ] 1 D.Float32 (layout_of 1) );
     ]
 
+(* [takes], asked before a consumer of the same operands, answers what [take]
+   then gives that consumer for the array's own dtype and layout. It changes
+   nothing: asked again it answers alike, and the take follows the answer. A
+   view, a borrow by a placement and a crossing share a value's memory for good;
+   a read, a selection by positions and a computation share none. *)
+let test_consumer_would_take () =
+  (* What [takes] says of operand [i] of [xs] at [piece], and what the take of
+     that array then does, where the operand has an array there. *)
+  let asked (type d) (xs : d Nx.Prim.any list) i piece =
+    let would = C.takes xs i ~piece in
+    equal ~msg:"asked again" bool would (C.takes xs i ~piece);
+    let took =
+      match
+        C.with_ ~by:"test.call" xs (fun c ->
+            let arrays = C.arrays c i in
+            if piece >= Array.length arrays then None
+            else
+              let (A.Any a) = arrays.(piece) in
+              Some (Option.is_some (C.take c i ~piece (A.dtype a) (A.layout a))))
+      with
+      | took -> took
+      | exception Invalid_argument _ -> None
+    in
+    Option.iter (equal ~msg:"the take after it" bool would) took;
+    would
+  in
+  let x () = fresh [| 1.; 2. |] in
+  let read f =
+    let x = x () in
+    f x;
+    asked [ Any (Nx.donate x) ] 0 0
+  in
+  let g = Nx.donate (x ()) in
+  let viewed = x () in
+  let view = Nx.flip viewed in
+  let consumed = Nx.donate (x ()) in
+  ignore (Nx.add consumed (x ()));
+  let traced k =
+    Nx.Prim.interpret ~name:"test.tracer" Values
+      (fun i ~by op ->
+        Nx.Prim.results ~by (fun _ form -> Nx.Prim.traced i form Tag) op)
+      (fun i -> k (Nx.Prim.traced i (Nx.Prim.form (x ())) Tag))
+  in
+  let cut () =
+    Nx.add_s (Nx.place (Two.split ~axis:0) (fresh [| 1.; 2.; 3. |])) 0.
+  in
+  let h2 = Nx.donate (cut ()) in
+  let positions = Nx.create Nx.int64 [| 1 |] [| 0L |] in
+  let rows =
+    [
+      ("a handle alone", true, fun () -> asked [ Any (Nx.donate (x ())) ] 0 0);
+      ("an undonated operand", false, fun () -> asked [ Any (x ()) ] 0 0);
+      ( "a handle a movement passed on",
+        true,
+        fun () -> asked [ Any (Nx.reshape [| 1; 2 |] (Nx.donate (x ()))) ] 0 0
+      );
+      ( "beside one a movement passed on",
+        false,
+        fun () -> asked [ Any g; Any (Nx.flip g) ] 0 0 );
+      ( "beside a view of it",
+        false,
+        fun () -> asked [ Any (Nx.donate viewed); Any view ] 0 0 );
+      ( "a view made and dropped",
+        false,
+        fun () -> read (fun x -> ignore (Nx.get [ 0 ] x)) );
+      ( "a slice by ranges donated",
+        false,
+        fun () -> asked [ Any (Nx.donate (Nx.slice [ R (0, 1) ] (x ()))) ] 0 0
+      );
+      ( "placed where it lies",
+        false,
+        fun () -> read (fun x -> ignore (Nx.place Nx.Host.on x)) );
+      ( "shared by a crossing",
+        false,
+        fun () -> read (fun x -> ignore (Nx.Repr.array ~by:"test" x)) );
+      ( "read by Repr.read",
+        true,
+        fun () -> read (fun x -> Nx.Repr.read ~by:"test" x ignore) );
+      ( "read by item, to_array and pp",
+        true,
+        fun () ->
+          read (fun x ->
+              ignore (Nx.item [ 0 ] x);
+              ignore (Nx.to_array x);
+              ignore (Format.asprintf "%a" Nx.pp x)) );
+      ( "selected by positions",
+        true,
+        fun () ->
+          read (fun x ->
+              ignore (Nx.take positions x);
+              ignore (Nx.slice [ L [ 0 ] ] x);
+              ignore (Nx.slice [ T positions ] x)) );
+      ( "computed from",
+        true,
+        fun () -> read (fun x -> ignore (Nx.sum (Nx.mul x x))) );
+      ("a handle a consumer took", false, fun () -> asked [ Any consumed ] 0 0);
+      ( "a traced operand",
+        false,
+        fun () -> traced (fun t -> asked [ Any t ] 0 0) );
+      ("the first piece", true, fun () -> asked [ Any (Nx.donate (cut ())) ] 0 0);
+      ( "the second piece",
+        true,
+        fun () -> asked [ Any (Nx.donate (cut ())) ] 0 1 );
+      ( "no third device",
+        false,
+        fun () -> asked [ Any (Nx.donate (cut ())) ] 0 2 );
+      ("the same handle twice", false, fun () -> asked [ Any h2; Any h2 ] 1 1);
+      ( "pieces a placement borrowed",
+        false,
+        fun () ->
+          asked [ Any (Nx.donate (Nx.place (Two.split ~axis:0) (x ()))) ] 0 0 );
+    ]
+  in
+  equal
+    (list (Windtrap.pair string bool))
+    (List.map (fun (name, want, _) -> (name, want)) rows)
+    (List.map (fun (name, _, ask) -> (name, ask ())) rows);
+  equal ~msg:"the view keeps its elements" (array float_exact) [| 2.; 1. |]
+    (elements view);
+  invalid ~sub:"Nx.Prim.Consumer.takes: no operand 1 of 1" (fun () ->
+      C.takes [ Any (x ()) ] 1 ~piece:0)
+
 (* An update in place, [y = x + 1] over [x]'s taken memory: the taken array
    holds [x]'s elements until it is written, and needs no memory of the
    result's size. A consumer that takes none returns the donor's memory
@@ -4181,5 +4303,7 @@ let () =
              test_consumer_frees_every_handle;
              test "a consumer takes a cut handle's memory device by device"
                test_consumer_takes_pieces;
+             test "takes answers before a consumer what its take then does"
+               test_consumer_would_take;
            ];
        ])

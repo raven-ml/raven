@@ -153,6 +153,7 @@ module Buffer = struct
   let free = Claim.free
   let unborrow = Claim.unborrow
   let share = Claim.share
+  let own = Claim.own
 
   type keep = Claim.keep
 

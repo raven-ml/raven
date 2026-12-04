@@ -837,16 +837,32 @@ val scalar_like : ('v, 's, 'd) t -> 'v -> ('v, 's, 'd) t
     as a value over its memory, which is shared from then on.
 
     Memory is {e shared} once a value other than a handle has been made over
-    it (a view, a borrow by {!place}, a {!Repr} crossing, a read by an
-    interpretation or a function of several operations), and stays shared.
+    it, and it stays shared after that value is unreachable. Such a value
+    is a view, which a movement of a value that is no handle makes where
+    strides express it ({!reshape}, {!val-transpose}, a selection by ranges
+    such as {!get}); a value that {!place} gives over the memory of the
+    value it places, which it does on each device that holds its window
+    there, and so at the placement that value already has; an array that
+    {!Repr.array}, {!Repr.shards}, {!Repr.of_array} or {!Repr.of_shards}
+    passes in or out; and the value that an interpretation or a function of
+    several operations reads a handle as. A read that makes no value over
+    the memory leaves it unshared: {!item}, {!to_array}, {!pp},
+    {!Repr.read}, a selection by positions ({!take}, [L], [T]) and every
+    other operation that computes its result. So a program that later
+    donates a value reads one element of it with {!item} and one row with
+    {!take}, where {!get} would share the value's memory.
+
     The consumer may write its result into a handle's memory when it reads
     that memory only at the result's own index (an elementwise operand, the
-    target of {!set} or {!scatter}, {!contract}'s [init]), the memory is
-    C-contiguous with the result's shape and dtype, each device's memory
-    with its window's for a value cut across devices where the handle lies
-    as the result does, and the memory is not shared. Otherwise the consumer
-    computes into fresh memory, and a value that shares the memory keeps
-    it. Its result is the same either way.
+    target of {!set} or {!scatter}, {!contract}'s [init]), the handle lies
+    over all of the memory, C-contiguous with the result's shape and dtype,
+    each device's memory with its window's for a value cut across devices
+    where the handle lies as the result does, the memory is not shared, no
+    other operand lies over it unless the consumer reads that one at the
+    result's own index too, and no read of it is under way, as within
+    {!Repr.read}'s function. Otherwise the consumer computes into fresh
+    memory, and a value that shares the memory keeps it. Its result is the
+    same either way.
 
     On any number of domains, a value is donated once: of two donations of
     it, one raises. Operations on several domains that read one handle race
@@ -6826,6 +6842,23 @@ module Prim : sig
         on other devices stay as they were.
 
         Raises as {!arrays} does. *)
+
+    val takes : 'd any list -> int -> piece:int -> bool
+    (** [takes xs i ~piece] is [true] iff {!take} of operand [i] at [piece], for
+        a result of that array's own dtype and layout, would be [Some _] in a
+        consumer of the operands [xs] made now ({!with_}). It is [false] for an
+        operand that is no handle, a traced one included, and for a [piece] its
+        placement lacks. It makes no consumer, reads no element and leaves the
+        memory unshared, so the handles of [xs] stay as they were. A compiler
+        asks it to count, before a call, the copy that call makes of a handle
+        whose memory it is not given.
+
+        The answer and the take can part. {!with_} raises for a dead operand
+        among [xs], which [takes] does not look for. {!take} raises {!Rig.Lost}
+        for memory of a lost device, where [takes] is [true]. A view, a read or
+        a consumer on another domain may follow the answer.
+
+        Raises [Invalid_argument] for a position no operand has. *)
   end
 
   (* [origin] lies above the stop comment because odoc refuses a record

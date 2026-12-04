@@ -3691,18 +3691,35 @@ let owners t =
            (Array.to_list
               (Array.mapi (fun k n -> Array.init n (fun j -> (k, j))) s.args)))
 
+(* The arguments of a call as nx's consumer takes them: operands of one set, the
+   first's. *)
+type operands = Operands : 'd Nx.Prim.any list -> operands [@@unboxed]
+
+(* [args], of which there is one or more, as {!operands}. *)
+let operands ~by args =
+  let (V x0) = args.(0) in
+  let set = Nx.Placement.devices (Nx.placement x0) in
+  let any (V y) =
+    match Nx.Prim.coerce (Nx.dtype y) set y with
+    | Some y -> Nx.Prim.Any y
+    | None -> invalid_arg (by ^ ": arguments on several sets")
+  in
+  Operands (List.map any (Array.to_list args))
+
 (* Footprints *)
 
-(* The bytes each device of [t] and the host hold of a call over arguments
-   at the variant that call links ({!make}'s first): what a link of its
-   schedule makes there ({!Engine.footprint}), its results but those that
-   take an argument's memory, and the copies of constants of other devices
-   its lowering made. *)
+(* The bytes each device of [t] and the host hold of a call over arguments at
+   the variant that call links ({!make}'s first): what a link of its schedule
+   makes there ({!Engine.footprint}), its results but those that take an
+   argument's memory, the copies of the arguments whose memory a result is
+   planned into and the call is not given, and the copies of constants of other
+   devices its lowering made. *)
 let footprint t args =
   (* The variant a call over [args] links: their arrays' layouts, a cut
      value's pieces' own, at phase [0]; over stand-ins, {!make}'s first. *)
   let traced (V x) = Option.is_some (Nx.Prim.owner x) in
   let first = t.first in
+  let owners = owners t in
   let wanted =
     if Array.exists traced args then Option.map fst first
     else
@@ -3711,7 +3728,7 @@ let footprint t args =
         Array.map (within f.dtype) (Iarray.to_array (Nx.Repr.layouts x))
       in
       let donated (V x) = Nx.Prim.donated x in
-      match owners t with
+      match owners with
       | None ->
           Some
             ( Array.map (fun a -> (layouts a).(0)) args,
@@ -3762,10 +3779,26 @@ let footprint t args =
     | Some (_, total) -> total := !total + Rig.allocation r n
     | None -> ()
   in
+  (* Whether a call copies leaf [k], whose memory a result is planned into
+     ({!linked}): where nx's consumer would not give it the memory of that
+     argument's array. A stand-in has no memory to refuse. *)
+  let operands = lazy (operands ~by:t.name args) in
+  let copied k =
+    let k, piece = match owners with None -> (k, 0) | Some o -> o.(k) in
+    (not (traced args.(k)))
+    &&
+    let (Operands xs) = Lazy.force operands in
+    not (Nx.Prim.Consumer.takes xs k ~piece)
+  in
   Array.iteri
     (fun j -> function
       | Stored _ | Copied _ -> add t.results.(j).rig t.results.(j).bytes
-      | Lent _ | Taken _ | Empty -> ())
+      (* The copy is of the argument's bytes on its device, which are the
+         result's: an argument lends to a result of its dtype, size and
+         placement. *)
+      | Lent k | Taken k ->
+          if copied k then add t.results.(j).rig t.results.(j).bytes
+      | Empty -> ())
     lowered.outs;
   List.iter
     (fun u -> add (Rig.Buffer.device u.copy) (Rig.Buffer.length u.copy))
@@ -3813,19 +3846,10 @@ let value_of c k =
 
 (* [consumed ~by args f] is [f c] under a consumer [c] of [args]. *)
 let consumed ~by args f =
-  match List.init (Array.length args) Fun.id with
-  | [] -> f (Unclaimed by)
-  | k0 :: _ as all ->
-      let (V x0) = args.(k0) in
-      let set = Nx.Placement.devices (Nx.placement x0) in
-      let any k =
-        let (V y) = args.(k) in
-        match Nx.Prim.coerce (Nx.dtype y) set y with
-        | Some y -> Nx.Prim.Any y
-        | None -> invalid_arg (by ^ ": arguments on several sets")
-      in
-      Nx.Prim.Consumer.with_ ~by (List.map any all) (fun c ->
-          f (Consumer (c, args)))
+  if Array.length args = 0 then f (Unclaimed by)
+  else
+    let (Operands xs) = operands ~by args in
+    Nx.Prim.Consumer.with_ ~by xs (fun c -> f (Consumer (c, args)))
 
 (* The array of the output [r] over [buffer], or else over fresh memory. *)
 let array_of r buffer =
@@ -4059,7 +4083,8 @@ and linked t v leaves c owners =
                   (Rig.Buffer.length src)
               in
               Rig.Buffer.copy ~src ~dst;
-              report "an argument copied: its memory is shared";
+              report
+                "a donated argument copied: the call is not given its memory";
               dst
         in
         lending.(k) <- Some b;

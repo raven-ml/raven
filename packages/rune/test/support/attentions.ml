@@ -1484,12 +1484,13 @@ let donated_twice (module S : Nx.Devices) dtype =
     (Rig.Buffer.overlaps (memory y0) (memory y1))
 
 (* A call of attention whose result takes the memory of a donated argument it
-   does not read: attention's kernel writes the result there, so the call
-   compiles attention's kernels alone, holds no storage of the result's
-   beside the argument's, and gives the undonated call's bits. Where the host
-   computes on the device, the result is the argument's memory: a read of the
-   argument's memory there, unlike a {!Nx.Repr.array} of it, leaves it
-   unshared, so that it can still be donated. *)
+   does not read, in memory of its own ({!Donations.owned}), for its footprint
+   too: attention's kernel writes the result there, so the call compiles
+   attention's kernels alone, holds no storage of the result's beside the
+   argument's, and gives the undonated call's bits. Where the host computes on
+   the device, the result is the argument's memory: a read of the argument's
+   memory there, unlike a {!Nx.Repr.array} of it, leaves it unshared, so that it
+   can still be donated. *)
 let donated (module S : Nx.Devices) dtype =
   let (F dt) = float_dtype dtype in
   let c = base dtype in
@@ -1521,7 +1522,7 @@ let donated (module S : Nx.Devices) dtype =
     (List.map
        (fun (r, b) -> (r, if r = Rig.name rig then b - o else b))
        (footprint ((q, k, v), place 4)))
-    (footprint ((q, k, v), Nx.donate (place 4)));
+    (footprint ((q, k, v), Nx.donate (Donations.owned (place 4))));
   let before = if Rig.runs_on_host rig then Some (memory w) else None in
   let r = ref None in
   let (), ks =

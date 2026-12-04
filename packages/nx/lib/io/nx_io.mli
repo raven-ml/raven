@@ -258,7 +258,11 @@ end
 
 val load_npy : string -> Nx.host Nx.packed
 (** [load_npy path] is the array of the npy file [path]. It is packed because
-    the file states its dtype, which [Nx.unpack dt] checks ({!Nx.unpack}). *)
+    the file states its dtype, which [Nx.unpack dt] checks ({!Nx.unpack}). A
+    mapped array borrows the file's pages, and no donation of it, or of a value
+    {!Nx.place} gives over those pages, writes its result there. Such a donation
+    computes into fresh memory until the program copies the array ({!Nx.copy}).
+*)
 
 val load_npy_rows :
   string -> row:int array -> rows:int array -> Nx.host Nx.packed
@@ -348,7 +352,10 @@ val save_npz : string -> 'd Archive.t -> unit
     such as a model's configuration. *)
 
 val load_safetensors : string -> Nx.host Archive.t
-(** [load_safetensors path] is the entries of the SafeTensors file [path].
+(** [load_safetensors path] is the entries of the SafeTensors file [path]. Each
+    mapped entry borrows the file's pages as {!load_npy}'s array does, so a
+    donation of it, or of a value {!Nx.place} gives over those pages, computes
+    into fresh memory until the program copies the entry ({!Nx.copy}).
 
     Raises [Failure] as {!section-errors} states, and:
     - if the header is malformed or longer than 100 MB;

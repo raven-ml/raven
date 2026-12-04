@@ -101,6 +101,10 @@ val share : Def.buffer -> unit
 (** [share b] is {!Rig.Buffer.share}[ b]. Memory already outside the claims
     costs two loads and no call. *)
 
+val own : Def.buffer -> bool
+(** [own b] is {!Rig.Buffer.own}[ b]. It costs loads and no call, and allocates
+    nothing. *)
+
 val take : why:string -> Def.buffer list -> Def.buffer list option
 (** [take ~why bs] is {!Rig.Buffer.take}[ ~why bs]. *)
 
