@@ -132,10 +132,9 @@ typedef struct {
    destructor frees it with the thread: through the key's value, since the
    thread's own storage may be gone by then, as macOS frees it in a
    destructor of its own. kept_here reads it in one load, where the key's
-   lookup is two calls. */
+   lookup is two calls. nx_cpu_init makes the key before any kernel runs,
+   so no first use waits on another's. */
 static pthread_key_t kept_key;
-static pthread_once_t kept_once = PTHREAD_ONCE_INIT;
-static int kept_keyed;
 static _Thread_local kept *kept_here;
 
 static void kept_drop(void *v) {
@@ -146,16 +145,14 @@ static void kept_drop(void *v) {
   kept_here = NULL;
 }
 
-static void kept_init(void) {
-  kept_keyed = pthread_key_create(&kept_key, kept_drop) == 0;
+int nx_cpu_scratch_init(void) {
+  return pthread_key_create(&kept_key, kept_drop) == 0;
 }
 
 /* The calling thread's kept, made at its first use; NULL if it cannot
    be. */
 static kept *mine(void) {
   if (kept_here != NULL) return kept_here;
-  pthread_once(&kept_once, kept_init);
-  if (!kept_keyed) return NULL;
   kept *k = calloc(1, sizeof *k);
   if (k != NULL && pthread_setspecific(kept_key, k) == 0)
     return kept_here = k;

@@ -734,6 +734,11 @@ void nx_cpu_give(void *p);
    NULL where the thread's scratch cannot be made. */
 void **nx_cpu_spare(void);
 
+/* Makes the key that holds each thread's scratch (job.c), whose
+   destructor frees it with the thread; 0 if the system refuses. nx_cpu_init
+   calls it once, before any kernel runs. */
+int nx_cpu_scratch_init(void);
+
 /* Contraction views (gemm_view.c) */
 
 /* A contraction's operands and result grouped into four axes, its arrays

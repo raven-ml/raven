@@ -108,15 +108,16 @@ static int64_t cache(enum rig_cache c, int64_t unknown) {
 }
 
 /* Whether nx_cpu_init has done its work: a toplevel that loads Nx_cpu
-   twice runs its initialiser twice, while the first run's tables may be
-   in use. It is set once the work is done, so a run that raised is run
-   again in full. */
+   twice runs its initialiser twice, while the first run's tables and key
+   may be in use. It is set once the work is done, so a run that raised
+   is run again in full. */
 static atomic_int initialised;
 
 /* Raises Failure where the host lacks the instructions nx.cpu is compiled
-   for, else reads the host's caches and fills the tables, at its first
-   call. Nx_cpu's initialiser calls it first, and its externals are the
-   only way into nx.cpu's C, so it runs before any kernel. */
+   for or the system refuses the key of its threads' scratch, else reads
+   the host's caches and fills the tables, at its first call. Nx_cpu's
+   initialiser calls it first, and its externals are the only way into
+   nx.cpu's C, so it runs before any kernel. */
 value nx_cpu_init(value unit) {
   (void)unit;
 #if defined(__x86_64__)
@@ -125,6 +126,9 @@ value nx_cpu_init(value unit) {
                   "this host lacks one");
 #endif
   if (atomic_load(&initialised)) return Val_unit;
+  if (!nx_cpu_scratch_init())
+    caml_failwith("nx.cpu: the system refuses a key for its threads' "
+                  "scratch");
   nx_cpu_l1 = cache(RIG_CACHE_L1D, L1_UNKNOWN);
   nx_cpu_l2 = cache(RIG_CACHE_L2, L2_UNKNOWN);
   nx_cpu_llc = cache(RIG_CACHE_LAST, LLC_UNKNOWN);

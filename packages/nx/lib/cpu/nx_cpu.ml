@@ -4,9 +4,9 @@
   ---------------------------------------------------------------------------*)
 
 (* Raises where the host lacks the instructions nx.cpu is compiled for, else
-   reads the host and fills the target tables (target.c). It is the first code
-   of nx.cpu to run: the externals of this module, the library's only one, are
-   the only callers of nx.cpu's C. *)
+   makes the key of the threads' scratch, reads the host and fills the target
+   tables (target.c). It is the first code of nx.cpu to run: the externals of
+   this module, the library's only one, are the only callers of nx.cpu's C. *)
 external init : unit -> unit = "nx_cpu_init"
 
 let () = init ()
