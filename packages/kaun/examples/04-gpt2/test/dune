@@ -1,4 +1,17 @@
-(test
- (name test_gpt2)
+(tests
+ (names test_gpt2 test_corpus)
+ (modules test_gpt2 test_corpus)
  (package kaun)
- (libraries gpt2 kaun kaun.hf jsont nx nx.io windtrap))
+ (libraries gpt2 corpus brot kaun kaun.hf jsont nx nx.io windtrap))
+
+; The model resume.t trains.
+
+(executable
+ (name tiny)
+ (modules tiny)
+ (libraries nx nx.io))
+
+(cram
+ (applies_to resume)
+ (package kaun)
+ (deps ../train.exe tiny.exe))

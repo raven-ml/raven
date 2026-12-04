@@ -5365,6 +5365,13 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- The GPT-2 example's `train.exe` trains on a text file, `--corpus`, which brot
+  tokenizes once, with `--tokenizer` or GPT-2's, into a token file, `--tokens`
+  (a `tokens.json` grid before), and reads each step's `--batch-size` windows
+  of `--seq-len` tokens from it. `--checkpoint` saves and resumes a run, its
+  position in the corpus included; `--config` gives `--model`'s shape;
+  `--resident`, `--profile` and `--loss-first` time the steps. `--metrics-out`
+  and `--save-weights` are gone.
 - The Llama example's `finetune.exe --merged DIR` writes each file it copies
   beside its name and renames it into place, so a failed copy leaves no torn
   `tokenizer.json`. It wrote over the file in place.

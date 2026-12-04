@@ -5,18 +5,26 @@
  (modules gpt2)
  (libraries kaun kaun.hf jsont nx nx.io rune))
 
+; Token files and the windows a run reads, which the example's test links.
+
+(library
+ (name corpus)
+ (modules corpus)
+ (libraries brot nx nx.io))
+
 (executables
  (names main train)
  (modules main train)
  (libraries
   gpt2
+  corpus
   kaun
   kaun.hf
   vega
-  jsont
-  jsont.bytesrw
   brot
   brot.unix
+  jsont
+  jsont.bytesrw
   nx
   rig
   rig.gpus
