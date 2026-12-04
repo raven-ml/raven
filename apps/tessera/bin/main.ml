@@ -745,12 +745,16 @@ let rec rm_rf path =
 let json_text json =
   Result.error_to_failure (Jsont_bytesrw.encode_string Jsont.json json)
 
-(* [file] holding [json], whole or not at all: written beside it, then renamed
-   over it. *)
+(* [file] holding [json], whole or not at all, even after a crash. A refused
+   rename's file is removed. *)
 let write_json file json =
-  let part = file ^ ".part" in
-  Out_channel.with_open_bin part (fun oc -> output_string oc (json_text json));
-  Sys.rename part file
+  let text = json_text json in
+  try
+    Rig_disk.replace file (fun fd ->
+        ignore (Unix.write_substring fd text 0 (String.length text)))
+  with Unix.Unix_error (_, "rename", temp) as e ->
+    (try Sys.remove temp with Sys_error _ -> ());
+    raise e
 
 (* The longitude and latitude bounds of [g]'s boundary, 21 points between each
    two corners, as TESSERA's preprocessing densifies them. *)
