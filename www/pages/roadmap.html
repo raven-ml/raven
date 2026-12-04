@@ -6,7 +6,7 @@
 <title>Roadmap — raven</title>
 <meta name="description" content="The road to 1.0: training and deployment, each against the Python stack it replaces.">
 <meta name="color-scheme" content="dark">
-<meta name="source" content="docs/roadmap.md 7fa183dcae22">
+<meta name="source" content="docs/roadmap.md 273ee6a20637">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
@@ -74,7 +74,7 @@
 <p class="label">01 — where we are</p>
 <h2 class="h2">The stack works end to end.</h2></div>
 <div class="stack" style="flex: 1.4 1 520px; min-width: 0; gap: 16px">
-<p class="body">Beta 1's goal post, JIT compilation on GPU, is met: a whole training step compiles into a single GPU program. Every layer of it is Raven: Brot tokenizes the corpus, Kaun defines the model, Rune differentiates it, Tolk compiles it, Vega updates the weights, and Munin records the metrics. <a href='/blog/2026-07-08-raven-on-gpus/'>The July update →</a></p>
+<p class="body">Beta 1's goal post, JIT compilation on GPU, is met: a whole training step compiles into a single GPU program. Every layer of it is Raven: Brot tokenizes the corpus, Kaun defines the model, Rune differentiates it, Tolk compiles it, and Vega updates the weights. <a href='/blog/2026-07-08-raven-on-gpus/'>The July update →</a></p>
 <p class="body">The next goal post on the road to 1.0 raises the bar to gpt-oss-20b, a mixture-of-experts model, compiled end to end on NVIDIA and AMD. <a href='/performance/'>Performance</a> tracks it against tinygrad, JAX, llama.cpp and vLLM.</p>
 </div>
 </section>
@@ -88,7 +88,7 @@
 <ul style="list-style: none; margin: 4px 0 0; padding: 0">
 <li style="padding: 10px 0; border-top: 1px solid var(--line-2); font-size: 15px; color: var(--text-2)">LoRA fine-tuning on one 8×H100 node, against torch with PEFT</li>
 <li style="padding: 10px 0; border-top: 1px solid var(--line-2); font-size: 15px; color: var(--text-2)">Full fine-tuning across two 8×H100 nodes, against torch with FSDP</li></ul></div>
-<p class="caption" style="margin: 0">3 of 10 milestones done · 3 in progress</p>
+<p class="caption" style="margin: 0">4 of 10 milestones done · 3 in progress</p>
 </div>
 <ol class="rows" style="flex: 1.4 1 520px; min-width: 0">
 <li class="ms">
@@ -104,7 +104,7 @@
 <li class="ms">
 <h3 class="h4">LoRA in Kaun</h3><span class="ms-st"><span class="state" style="color: var(--text-1)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l5 5L20 6"></path></svg>done</span></span><span class="small ms-d">Adapters over any parameter tree, with merged-weight export. Done in Kaun.Lora and Kaun_hf.Peft, and the Llama example fine-tunes with them.</span></li>
 <li class="ms">
-<h3 class="h4">The data pipeline</h3><span class="ms-st"><span class="state" style="color: var(--dim)"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--dim)"></span>open</span></span><span class="small ms-d">Brot at Gigatoken-level throughput, and streaming tokenized datasets fast enough that GPUs never wait.</span></li>
+<h3 class="h4">The data pipeline</h3><span class="ms-st"><span class="state" style="color: var(--text-1)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l5 5L20 6"></path></svg>done</span></span><span class="small ms-d">Brot tokenizes hundreds of megabytes a second on one core, and on an Apple M3 Pro encodes 64 KB of text with GPT-2's tokenizer in about half the time of Hugging Face's tokenizers crate. Tokenized datasets stream into a compiled step with pieces that exist, the next batch read while the GPU runs the step before. Measured on one GPU, a streamed GPT-2 step leaves it idle 0.04 ms a step longer than one on a batch that stays on the GPU.</span></li>
 <li class="ms">
 <h3 class="h4">Distributed training, in three steps</h3><span class="ms-st"><span class="state" style="color: var(--text-2)"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--text-1); background: linear-gradient(90deg, var(--text-1) 50%, transparent 50%)"></span>in progress</span></span><span class="small ms-d">Single-node data parallelism compiles under Rune.jit into one program today. Then FSDP-style sharding, then multi-node with our own collectives and a launcher.</span></li>
 <li class="ms">
