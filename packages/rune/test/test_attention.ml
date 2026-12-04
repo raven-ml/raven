@@ -1237,9 +1237,20 @@ let apart ~per call call' examples check =
     let r' = Option.value (List.assq_opt c t') ~default:(alone call' c) in
     check c (fun () -> (r (), r' ()))
 
-let law_jit =
-  let per = List.length pair_forms in
-  apart ~per (law_jit_call O) (law_jit_call Lse) pair_forms law_jit
+(* The jit law of each pair of dtypes, in a test of its own: each form compiles
+   an attention kernel of its own in each pair, 100 to 1300 lines of C, and the
+   39 kernels take over 4 s of one core to generate and compile, past a slow
+   host's per-test limit. *)
+let jit_laws =
+  List.map
+    (fun d ->
+      let examples = typed [ d ] forms in
+      let per = List.length examples in
+      let law =
+        apart ~per (law_jit_call O) (law_jit_call Lse) examples law_jit
+      in
+      (d, examples, law))
+    pairs
 
 let cut_examples = typed pairs cut_forms
 let law_cut = apart ~per:9 law_cut_call law_cut_grad_call cut_examples law_cut
@@ -1372,11 +1383,13 @@ let () =
                  Attentions.donated (module Nx.Host) (Nx.Dtype.Any Nx.float32));
            ];
          group "jit within the bounds of eager"
-           [
-             prop ~examples:pair_forms ~count:36 "over dense and paged keys"
-               (Gen.with_pp pp_typed (redrawn pair_forms))
-               law_jit;
-           ];
+           (List.map
+              (fun (d, examples, law) ->
+                prop ~examples ~count:12
+                  ("over dense and paged keys, " ^ dtypes_name d)
+                  (Gen.with_pp pp_typed (redrawn examples))
+                  law)
+              jit_laws);
          group "jit within nx's bound of a float64 reference"
            [
              prop ~examples:float64_examples ~count:6 "every dtype"
