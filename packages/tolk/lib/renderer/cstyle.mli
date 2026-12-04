@@ -96,10 +96,9 @@ val param_name : Ops.t -> string
     Raises [Invalid_argument] if [p] has no {!Ops.type-param_arg}. *)
 
 val clang : Helpers.Target.t -> Renderer.t
-(** [clang target] renders C for Clang, for a CPU. [target]'s architecture is
-    written [ARCH[-SYSTEM],CPU[,FEATURES]], as ["x86_64,znver2"] or
-    ["arm64,apple-m1,-neon"], and chooses the compiler and its flags
-    ({!Compiler_cpu.clang}).
+(** [clang target] renders C for Clang, for a CPU. [target]'s architecture is a
+    {!Cpu_arch}, as ["x86_64,znver2"] or ["arm64,apple-m1,-neon"], and chooses
+    the compiler and its flags ({!Compiler_cpu.clang}).
 
     The kernel is one thread with no workgroups. Vectors are Clang's vector
     extension, and an operation computes at most 64 lanes of one at once
@@ -109,11 +108,16 @@ val clang : Helpers.Target.t -> Renderer.t
     builtin, to the same values. Half floats are [__fp16], and bfloat16 values
     are converted to and from floats with integer operations. The data types are
     those of {!Dtype.all} without the 8-bit floats, and without
-    {!Dtype.Bfloat16} unless the architecture starts with [x86] or [arm]. Its
-    vector registers are those of Clang's processor ({!Compiler_cpu.registers}).
+    {!Dtype.Bfloat16} unless the machine is [x86_64] or [arm64].
+
+    Its vector registers ({!Renderer.t.registers}) are those [target]'s
+    architecture names ({!Cpu_arch.registers}), whatever processor runs it or
+    Clang compiles for.
+
     On [arm64] with the [FEATURE] [fp16], FEAT_FP16's half arithmetic, a half
     multiply-add, of one lane or many, is LLVM's fused multiply-add of halves,
-    rounded once ({!Renderer.t.fma}).
+    rounded once ({!Renderer.t.fma}). [native] names no feature: it takes no
+    half arithmetic.
 
     A selection between a value and a constant by their comparison picks as the
     comparison decides under IEEE 754, where a NaN, signalling or quiet, is

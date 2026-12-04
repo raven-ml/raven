@@ -21,7 +21,6 @@
   (language c)
   (names
    helpers_stubs
-   compiler_cpu_stubs
    compiler_worker_stubs
    compiler_metal_stubs
    worker_stubs))

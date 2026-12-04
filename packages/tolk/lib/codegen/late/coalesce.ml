@@ -277,7 +277,7 @@ let memory_coalescing sink (r : Renderer.t) =
           List.exists (fun (_, us) -> List.exists (Tbl.mem apart) us) offsets
         in
         let width =
-          match r.registers () with
+          match r.registers with
           | Some { bytes; _ }
             when r.supports_float4
                  && (key.op <> Op.Store

@@ -1091,7 +1091,8 @@ let bound_once =
     (fun () ->
       let x = Nx.create D.Float32 [| 8 |] (Array.init 8 Float.of_int) in
       let target =
-        Result.get_ok (Tolk.Helpers.Target.of_string "CPU:CLANG:x86_64,haswell")
+        Result.get_ok
+          (Tolk.Helpers.Target.of_string "CPU:CLANG:x86_64,x86-64-v3")
       in
       let params sink =
         List.length

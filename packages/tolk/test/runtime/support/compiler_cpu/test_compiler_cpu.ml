@@ -145,10 +145,6 @@ let program sink (t : Helpers.Target.t) =
 
 (* Compiling *)
 
-let on_macos_arm64 () =
-  if Platform.system <> "macosx" || Platform.architecture <> "arm64" then
-    skip ~reason:"not an Apple processor" ()
-
 let host_machine =
   match Platform.architecture with
   | "amd64" -> "x86_64"
@@ -270,6 +266,18 @@ let cc_version () =
 
 let missing_clang = "/nonexistent/clang"
 
+(* Whether the macros of the Clang run state AVX-512F under [arch]'s flags: a
+   Clang that does not run, or rejects a feature's name, states none. *)
+let states_avx512f arch =
+  let flags = Compiler_cpu.flags ~version:(cc_version ()) arch in
+  let preprocess =
+    String.concat " "
+      ((Setting.value Setting.cc :: flags) @ [ "-dM"; "-E"; "-x"; "c"; "-" ])
+  in
+  match Helpers.system ~input:"" preprocess with
+  | macros -> has_infix ~affix:"#define __AVX512F__ " macros
+  | exception Failure _ -> false
+
 (* ELF headers *)
 
 let u8 s i = Char.code s.[i]
@@ -325,7 +333,7 @@ let x86_host () =
    so a host program compiled for it converts halves by the conversions each
    object defines and calls the process's [fmaf]. Every x86-64 host runs such a
    program. Under Windows the object calls the process's functions by Windows'
-   convention ([Compiler_cpu.win64]). *)
+   convention ({!Cpu_arch.win64}). *)
 let baseline =
   target ((if Sys.win32 then "x86_64-windows" else "x86_64") ^ ",x86-64")
 
@@ -705,11 +713,6 @@ let arch =
           equal string
             (compile "riscv64,rv64g" increment)
             (compile "riscv64,native" increment));
-      test "native on an Apple processor adds halves without converting"
-        (fun () ->
-          on_macos_arm64 ();
-          let arch = "arm64,native" in
-          not_contains ~sub:"fcvt" (disassembly arch (rendered arch "half_add")));
       cases "the add kernel moves vectors with vmov iff AVX is on:" ~id:fst
         [ ("x86_64,x86-64,avx", [ "vmov" ]); ("x86_64,x86-64,-avx", []) ]
         (fun (arch, vmov) ->
@@ -1172,7 +1175,7 @@ let avx512 =
          with AVX-512 after -mno-avx512f. A compile for one that Clang keeps
          AVX-512 off for is refused for no such reason; a Clang that rejects a
          feature's name keeps none on. Under LLVM 21 each that names AVX10.1 is
-         refused, whatever the registers say. *)
+         refused, whatever its macros state. *)
       cases
         "a Clang that keeps AVX-512 on where flags turn it off compiles \
          nothing, saying so:"
@@ -1197,14 +1200,12 @@ let avx512 =
           in
           let llvm21 = has_infix ~affix:"clang version 21." version in
           if llvm21 && has_infix ~affix:"avx10.1" arch then refuses ()
+          else if off && states_avx512f arch then refuses ()
           else
-            match Compiler_cpu.registers arch () with
-            | Some { count = 32; _ } when off -> refuses ()
-            | Some _ | None -> (
-                match Compiler.compile (Compiler_cpu.clang arch) "int x;" with
-                | _ -> ()
-                | exception Compiler.Compile_error msg ->
-                    not_contains ~sub:refusal msg));
+            match Compiler.compile (Compiler_cpu.clang arch) "int x;" with
+            | _ -> ()
+            | exception Compiler.Compile_error msg ->
+                not_contains ~sub:refusal msg);
     ]
 
 let native_avx10 =
@@ -1213,12 +1214,6 @@ let native_avx10 =
       test "native compiles for its processor by name, without AVX-512"
         (fun () ->
           under_stand_in (llvm21_avx10 ()) @@ fun clang ->
-          equal
-            (option (pair int int))
-            (Some (16, 32))
-            (Option.map
-               (fun (r : Renderer.registers) -> (r.count, r.bytes))
-               (Compiler_cpu.registers "x86_64,native" ()));
           match
             Compiler.compile (Compiler_cpu.clang "x86_64,native") increment
           with
@@ -1263,16 +1258,6 @@ let native_avx10 =
               | Compiler.Compile_error msg -> has_infix ~affix:refusal msg
               | _ -> false)
             (fun () -> Compiler.compile clang increment));
-      test "registers made under it answer under another CC" (fun () ->
-          under_stand_in (llvm21_avx10 ()) @@ fun _ ->
-          let registers = Compiler_cpu.registers "x86_64,native" in
-          Setting.context [ B (Setting.cc, missing_clang) ] @@ fun () ->
-          equal
-            (option (pair int int))
-            (Some (16, 32))
-            (Option.map
-               (fun (r : Renderer.registers) -> (r.count, r.bytes))
-               (registers ())));
     ]
 
 (* The loop vectorizer *)
@@ -1742,91 +1727,6 @@ let flags =
               Compiler_cpu.flags ~version:llvm18 "x86_64"));
     ]
 
-(* Registers. The macros of each processor name its features; Clang's statement
-   names the processor alone. *)
-
-let register_file arch =
-  Option.map
-    (fun (r : Renderer.registers) -> (r.count, r.bytes))
-    (Compiler_cpu.registers arch ())
-
-let registers =
-  (* The registers of a processor with AVX-512, as the Clang run compiles for
-     it: 32, or SSE's 16 where {!Compiler_cpu.flags} turns AVX-512 off. *)
-  let avx512 () =
-    let version = cc_version () in
-    let flags = Compiler_cpu.flags ~version "x86_64,x86-64-v4" in
-    Some ((if List.mem "-mno-avx512f" flags then 16 else 32), 32)
-  in
-  let fixed v () = v in
-  group "registers"
-    [
-      cases "the vector registers, their number and bytes, of" ~id:fst
-        [
-          ("x86_64,x86-64", fixed (Some (16, 16)));
-          ("x86_64,x86-64-v3", fixed (Some (16, 32)));
-          ("x86_64,x86-64-v4", avx512);
-          ("x86_64,znver4", avx512);
-          ("x86_64-windows,x86-64-v3", fixed (Some (16, 32)));
-          ("arm64,apple-m1", fixed (Some (32, 16)));
-          ("riscv64,rv64g", fixed None);
-        ]
-        (fun (arch, expected) ->
-          (* An x86_64 arch's registers are what its Clang defines. *)
-          if String.starts_with ~prefix:"x86_64" arch then Clang.here arch;
-          knows_cpu arch;
-          equal (option (pair int int)) (expected ()) (register_file arch));
-      tag "no-clang"
-      @@ test "an x86_64 processor has SSE's 16 registers of 16 bytes"
-           (fun () ->
-             equal
-               (option (pair int int))
-               (Some (16, 16))
-               (register_file "x86_64,x86-64-v3"));
-      cases "an arch is refused as clang refuses it, named:" ~id:fst
-        [ ("x86_64", "'x86_64'"); ("mips,native", "mips") ]
-        (fun (arch, named) ->
-          raises_match (Exn.invalid_arg ~sub:named) (fun () ->
-              Compiler_cpu.registers arch));
-    ]
-
-(* win64 and has_feature *)
-
-let win64 =
-  group "win64"
-    [
-      cases "is true iff the arch is x86_64's under Windows:" ~id:fst
-        [
-          ("x86_64-windows,native", true);
-          ("x86_64-windows,x86-64-v3,avx", true);
-          ("x86_64,native", false);
-          ("x86_64-linux,x86-64", false);
-          ("arm64-windows,generic", false);
-        ]
-        (fun (arch, windows) -> equal bool windows (Compiler_cpu.win64 arch));
-    ]
-
-let has_feature =
-  group "has_feature"
-    [
-      cases "a feature is on iff its last mention enables it:"
-        ~id:(fun (arch, f, _) -> arch ^ " " ^ f)
-        [
-          ("arm64,generic", "fp16", false);
-          ("arm64,generic,fp16", "fp16", true);
-          ("arm64,generic,fp16,-fp16", "fp16", false);
-          ("arm64,generic,-fp16,fp16", "fp16", true);
-          ("arm64,generic,fp16,tune=native", "fp16", true);
-          ("arm64,apple-m1", "fp16", false);
-          ("x86_64,x86-64,avx", "avx", true);
-          ("x86_64,x86-64,avx,-avx", "avx", false);
-        ]
-        (fun (arch, f, on) -> equal bool on (Compiler_cpu.has_feature arch f));
-      test "an arch of fewer than two fields is refused, named" (fun () ->
-          raises_match (Exn.invalid_arg ~sub:"'x86_64'") (fun () ->
-              Compiler_cpu.has_feature "x86_64" "avx"));
-    ]
-
 (* settle_waits *)
 
 (* One compiler for [native], made once, compiling from two domains at once
@@ -1888,8 +1788,5 @@ let () =
          compile_error;
          disassemble;
          flags;
-         registers;
-         win64;
-         has_feature;
          settle_waits;
        ])

@@ -1077,9 +1077,9 @@ let compiles_in_one_call () =
 let rendering_with render (r : Renderer.t) =
   Renderer.v ~name:r.name ~suffix:r.suffix ~supports_float4:r.supports_float4
     ~half8:r.half8 ~byte_words:r.byte_words
-    ~full_rate_subnormals:r.full_rate_subnormals ~registers:r.registers
-    ~vector_lanes:r.vector_lanes ~has_local:r.has_local
-    ~has_shared:r.has_shared ~global_max:r.global_max ~local_max:r.local_max
+    ~full_rate_subnormals:r.full_rate_subnormals ?registers:r.registers
+    ~vector_lanes:r.vector_lanes ~has_local:r.has_local ~has_shared:r.has_shared
+    ~global_max:r.global_max ~local_max:r.local_max
     ~local_threads_max:r.local_threads_max ~simd_threads:r.simd_threads
     ?global_prod_max:r.global_prod_max ~shared_max:r.shared_max
     ~async_copy:r.async_copy ~tensor_cores:r.tensor_cores

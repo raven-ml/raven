@@ -1743,7 +1743,7 @@ let another_arch () =
 (* [r] under another name, a renderer of its target alike. *)
 let renamed (r : Renderer.t) =
   Renderer.v ~name:(r.name ^ " another") ~suffix:r.suffix
-    ~supports_float4:r.supports_float4 ~half8:r.half8 ~registers:r.registers
+    ~supports_float4:r.supports_float4 ~half8:r.half8 ?registers:r.registers
     ~vector_lanes:r.vector_lanes ~has_local:r.has_local ~has_shared:r.has_shared
     ~global_max:r.global_max ~local_max:r.local_max
     ?global_prod_max:r.global_prod_max ~shared_max:r.shared_max

@@ -360,9 +360,8 @@ val beam_debug : int t
     Reaches {!Process}. *)
 
 val cc : string t
-(** [cc] is the program {!Compiler_cpu.clang} and {!Compiler_cpu.registers} run,
-    from [CC], read when the compiler or the register file is made. Defaults to
-    ["clang"]. Reaches {!Process}. *)
+(** [cc] is the program {!Compiler_cpu.clang} runs, from [CC], read when the
+    compiler is made. Defaults to ["clang"]. Reaches {!Process}. *)
 
 val cuda_path : string t
 (** [cuda_path] is the directory of the CUDA toolkit whose headers

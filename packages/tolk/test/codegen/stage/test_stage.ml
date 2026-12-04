@@ -115,11 +115,11 @@ let on_cuda () =
    [name]. *)
 let rebuilt ~name ?(has_shared = true) ?registers ?units ?in_flight
     (r : Renderer.t) =
-  let registers = Option.value registers ~default:r.registers in
+  let registers = if Option.is_some registers then registers else r.registers in
   let units = Option.value units ~default:r.units
   and in_flight = Option.value in_flight ~default:r.in_flight in
   Renderer.v ~name ~suffix:r.suffix ~supports_float4:r.supports_float4
-    ~half8:r.half8 ~registers ~vector_lanes:r.vector_lanes
+    ~half8:r.half8 ?registers ~vector_lanes:r.vector_lanes
     ~has_local:r.has_local ~has_shared ~global_max:r.global_max
     ~local_max:r.local_max ?global_prod_max:r.global_prod_max
     ~shared_max:r.shared_max ~async_copy:r.async_copy
@@ -3097,8 +3097,7 @@ let host_file (count, bytes) =
   Renderer.with_compiler
     (Renderer.Compiler.v Fun.id)
     (rebuilt ~name:r.name ~has_shared:r.has_shared
-       ~registers:(fun () -> Some { Renderer.count; bytes })
-       r)
+       ~registers:{ Renderer.count; bytes } r)
 
 (* The optimisations the hand-coded rules choose for [p] on [r]. *)
 let decoded_opts ?codes p r =

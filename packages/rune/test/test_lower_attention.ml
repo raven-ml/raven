@@ -120,7 +120,7 @@ let bounded =
       (fun d -> if supported target d then Some (target, d) else None)
       ds
   in
-  on "CPU:CLANG:x86_64,haswell" [ f32 ]
+  on "CPU:CLANG:x86_64,x86-64-v3" [ f32 ]
   @ on "CUDA:CUDA:sm_89" [ f16; f32 ]
   @ on "AMD:HIP:gfx942" [ f16; f32 ]
   @ on "METAL:METAL:Apple9" [ f16; f32 ]

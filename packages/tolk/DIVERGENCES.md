@@ -4979,7 +4979,7 @@ its rule, its reason and its pins.
 - **tolk:** `Tolk_engine.target`, whose host arch on this machine under Windows
   names the system after its machine (`x86_64-windows,x86-64-v3,tune=native`,
   `arm64-windows,generic,tune=native`); `Compiler_cpu.clang` and
-  `Compiler_cpu.win64`; `Cstyle.clang`, whose language under `x86_64-windows`
+  `Cpu_arch.win64`; `Cstyle.clang`, whose language under `x86_64-windows`
   names a 64-bit integer `long long`, writes its literals with `ll`, and
   declares the kernel `sysv_abi`; `Codegen.host_entry`, which declares the
   entry `sysv_abi` there.
@@ -5363,10 +5363,10 @@ into D183, which holds its rule, its reason and its pins.
   `computed_bytes`), `Heuristic_host.fits`, `Heuristic_host.stored_contiguous`,
   `Heuristic_host.upcast_contiguous`, and `Heuristic.upcast_more`'s and
   `Heuristic.unroll`'s use of them; `Renderer.registers`, which
-  `Cstyle.clang` sets from `Compiler_cpu.registers`.
+  `Cstyle.clang` takes from `Cpu_arch.registers`.
 - **Differs:** on the host (the `CPU` device of a renderer that knows its
-  vector registers: 16 of 32 bytes on x86-64 with AVX, 16 of 16 without, 32
-  with AVX-512, 32 of 16 on arm64), a reduce kernel's lanes are counted in
+  vector registers: 16 of 32 bytes on x86-64 with AVX, AVX-512 included, 16
+  of 16 without, 32 of 16 on arm64), a reduce kernel's lanes are counted in
   registers, a register holding as many lanes of a reduce's type as fit, at
   4 bytes for a narrower type, and no more than its stores write at
   consecutive addresses (Clang packs a register only as wide as the stores it
@@ -5394,9 +5394,10 @@ into D183, which holds its rule, its reason and its pins.
 
   Other devices, and a host renderer that knows no registers (riscv64's),
   upcast and unroll as tinygrad does, after D92's rows of a decoded operand,
-  at most 4. The register file is the compile target's, which the compiler's
-  cache key holds, so a program follows the instruction set it is compiled
-  for and no fact of the part it runs on.
+  at most 4. The register file is the one the target's arch names (a level
+  and the AVX features it lists; a processor model or `native` names SSE's),
+  since an unroll moves a sum's order: a program's bits follow its target
+  alone, never the part it runs on or the Clang that compiles it.
 - **Reason:** (d): lorenz_simple's step (sofo-raven) and the host's
   contractions. Each accumulator carried around a loop is a dependency chain,
   and Intel's optimization manual asks for latency × pipes independent chains
@@ -5422,10 +5423,10 @@ into D183, which holds its rule, its reason and its pins.
   fill`, over every recorded kernel and lorenz_simple's, on files of 16 × 16,
   16 × 32, 32 × 16 and 32 × 64; `hand_coded_optimizations ›
   optimises each recorded case as its golden states`, the `cpu` (16 × 16)
-  and `avx2` (16 × 32) cases; the Compiler_cpu suite's `registers › the
-  vector registers, their number and bytes, of` (every case) and `registers ›
-  an x86_64 processor has SSE's 16
-  registers of 16 bytes`; the tolk bench's `host/*/heuristic` and
+  and `avx2` (16 × 32) cases; the Cpu_arch suite's `registers › are the
+  count and bytes the arch names:` (every case) and the Cstyle suite's `the
+  vector registers of a CPU target › are its arch's, whatever Clang is run:`;
+  the tolk bench's `host/*/heuristic` and
   `lorenz/*/heuristic` rows on fudge.
 
 ## D187. The host's stores take a full vector register
@@ -5632,7 +5633,7 @@ into D183, which holds its rule, its reason and its pins.
   arguments (`-march=<cpu>` and its features); `runtime/ops_cpu.py`
   `CPUDevice.__init__` (the CPU's arch, its machine and `native`).
 - **tolk:** `Compiler_cpu.flags` (`fixed` and `avx512_off`), which
-  `Compiler_cpu.clang` and `Compiler_cpu.registers` take, and
+  `Compiler_cpu.clang` takes, and
   `Compiler_cpu.clang`'s refusal (`keeps_avx512`), with the release `Compiler_cpu.stated_release` reads from the statement
   `Compiler_cpu.version` asks for.
 - **Differs:** under a Clang that states an LLVM release before 23, or
@@ -5641,8 +5642,9 @@ into D183, which holds its rule, its reason and its pins.
   `-march` and the arch's features, so they win over what `native` or the
   arch enables. Under LLVM 18, 19 and 20 and Apple's Clang 17,
   `-mno-avx10.1-512 -mno-avx10.1-256` come first. The code is AVX2's, of the
-  same values; `Compiler_cpu.registers` gives 16 registers, which the
-  renderer upcasts for. Where the macros Clang defines under these arguments
+  same values. The renderer plans for AVX's 16 registers of 32 bytes at
+  `x86-64-v4` too (D186), so such code does not spill; AVX-512's 32 wait on
+  a measurement under LLVM 23. Where the macros Clang defines under these arguments
   still state AVX-512F, as LLVM 21's do for an arch or `native` that names
   AVX10.1, a compile raises `Compile_error`. LLVM 23 and later take
   tinygrad's arguments, as does every other machine.
@@ -5682,12 +5684,13 @@ into D183, which holds its rule, its reason and its pins.
   disabling AVX10.1 and AVX-512:` (every row), `› x86_64,native ends by
   disabling AVX-512 before LLVM 23 and under a Clang that names no release:`
   (every row, `clang version 18.1.8` among them) and `› another machine under
-  LLVM 18 takes its own arguments alone:`; `Tolk.Compiler_cpu › registers` at `x86-64-v4` and `znver4`;
+  LLVM 18 takes its own arguments alone:`;
   `Tolk.Compiler_cpu › AVX-512 › a Clang that keeps AVX-512 on where flags turn
   it off compiles nothing, saying so:`, whose AVX10.1 rows Clang 21 refuses,
   and `› a loop of half casts compiles with AVX-512's half arithmetic on`, which crashes Clang 18 without the flags;
   rune's `Lower_real` tests above, on an x86 host with AVX-512 under a Clang
-  before LLVM 23.
+  before LLVM 23; for the register file, `Tolk.Cpu_arch › registers › are
+  the count and bytes the arch names:` at `x86_64,x86-64-v4`.
 
 ## D191. A loop bounded by a load outside any range counts its greatest trips
 

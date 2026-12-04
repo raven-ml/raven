@@ -207,11 +207,12 @@ type t = private {
           normal one, so that a lowering may build an exact value through
           one. [false] for a target that may flush subnormals or multiplies
           them slower. *)
-  registers : unit -> registers option;
-      (** [registers ()] is the target's vector register file, if known, asked
-          when first needed. It sets the widest merged access
-          ({!Coalesce.memory_coalescing}) and, on the [CPU] device, how many
-          lanes a kernel's accumulators hold ({!Heuristic}). *)
+  registers : registers option;
+      (** The target's vector register file, if its target names one. It sets
+          the widest merged access ({!Coalesce.memory_coalescing}) and, on the
+          [CPU] device, how many lanes a kernel's accumulators hold
+          ({!Heuristic}), which moves the order of a sum: the target fixes it,
+          as every such count, never a compiler or a processor. *)
   thread_registers : int option;
       (** The 32-bit registers the heuristic lets a kernel's values hold at
           once, counted by {!Heuristic.live_registers}, where it has been
@@ -373,7 +374,7 @@ val v :
   ?half8:bool ->
   ?byte_words:bool ->
   ?full_rate_subnormals:bool ->
-  ?registers:(unit -> registers option) ->
+  ?registers:registers ->
   ?thread_registers:int ->
   ?vector_lanes:int ->
   ?has_local:bool ->
@@ -409,7 +410,7 @@ val v :
     describe a target that renders nothing:
     - [name] is ["Renderer"] and [suffix] is [""];
     - [supports_float4], [has_local] and [has_shared] are [true], [registers]
-      gives [None], [thread_registers] is [None], [half8], [byte_words] and
+      and [thread_registers] are [None], [half8], [byte_words] and
       [full_rate_subnormals] are [false] and [vector_lanes] is [1];
     - [global_max] and [local_max] are [0x8FFFFFFF] on each axis, and
       [global_prod_max] is [None];

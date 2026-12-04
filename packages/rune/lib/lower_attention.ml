@@ -594,7 +594,7 @@ let host_keys = 16
 let simt_width (r : Renderer.t) a =
   if r.has_local then 4
   else
-    match r.registers () with
+    match r.registers with
     | Some { bytes; _ } -> max 1 (bytes / Dtype.itemsize (Arith.dtype a.acc))
     | None -> 1
 

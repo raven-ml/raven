@@ -2282,15 +2282,16 @@ let render_host ~piece ~long l uops =
     cut_kernel ~piece ~long ~attrs:(l.kernel_typedef 0) ~name ~statement params
       kernel
   in
-  clang_kernel ~cpu:true ?prefix:(prefix (parts @ pieces)) l ~name kernel bufs
-    uops
+  clang_kernel ~cpu:true
+    ?prefix:(prefix (parts @ pieces))
+    l ~name kernel bufs uops
 
 let clang_cut ~piece ~long (target : Helpers.Target.t) =
   let arch = target.arch in
+  let cpu = Cpu_arch.of_string arch in
+  let x86 = cpu.machine = "x86_64" and arm64 = cpu.machine = "arm64" in
   let native dt =
-    ((not (Dtype.equal dt Dtype.Bfloat16))
-    || String.starts_with ~prefix:"x86" arch
-    || String.starts_with ~prefix:"arm" arch)
+    ((not (Dtype.equal dt Dtype.Bfloat16)) || x86 || arm64)
     && not (Dtype.mem dt Dtype.fp8s)
   in
   (* LLVM's x86 backend has no bfloat16 instructions short of AVX512-BF16, and
@@ -2317,16 +2318,12 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
      [x] on x86 and [f] on riscv64. x86, arm64 and riscv64 compare a bfloat16 in
      float32. A selection of a half, and of a bfloat16 where it is a [__bf16],
      chooses between bits. *)
-  let arm64 =
-    String.starts_with ~prefix:"arm64" arch
-    || String.starts_with ~prefix:"aarch64" arch
-  in
   (* A half multiply-add, scalar or of lanes, is LLVM's fma of halves, IEEE
      754's fusedMultiplyAdd, which rounds once. With fp16, arm64's half
      arithmetic (FEAT_FP16), halves are legal and it is one fmadd or fmla;
      without, LLVM computes it in a wider type, and code generation rewrites
      it instead. *)
-  let fp16 = arm64 && Compiler_cpu.has_feature arch "fp16" in
+  let fp16 = arm64 && Cpu_arch.has_feature cpu "fp16" in
   let once dt =
     Dtype.mem dt Dtype.[ Float32; Float64 ]
     || (Dtype.equal dt Dtype.Float16 && fp16)
@@ -2345,7 +2342,7 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
               clang_lang.string_rewrite;
             ];
       }
-    else if String.starts_with ~prefix:"x86" arch then
+    else if x86 then
       {
         clang_lang with
         kernel_typedef =
@@ -2373,7 +2370,7 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
      has 32 bits ({!Compiler_cpu.clang}): a 64-bit integer is a [long long],
      and the kernel is called by System V's, as rig calls. *)
   let lang =
-    if not (Compiler_cpu.win64 arch) then lang
+    if not (Cpu_arch.win64 cpu) then lang
     else
       {
         lang with
@@ -2399,8 +2396,7 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
       }
   in
   let held =
-    if arm64 || String.starts_with ~prefix:"x86" arch then [ Dtype.Float16 ]
-    else Dtype.[ Float16; Bfloat16 ]
+    if arm64 || x86 then [ Dtype.Float16 ] else Dtype.[ Float16; Bfloat16 ]
   in
   let lang =
     {
@@ -2410,18 +2406,14 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
         Pattern_matcher.append (bit_loads held) lang.string_rewrite;
     }
   in
-  Renderer.v ~name:"ClangRenderer"
-    ~registers:(Compiler_cpu.registers arch)
+  Renderer.v ~name:"ClangRenderer" ?registers:(Cpu_arch.registers cpu)
     ~vector_lanes:clang_lanes ~has_local:false ~local_threads_max:1
-    ~simd_threads:1
-    ~global_max:[ 1; 0; 0 ]
+    ~simd_threads:1 ~global_max:[ 1; 0; 0 ]
     ~extra_matcher:
-      (if String.starts_with ~prefix:"x86" arch then
-         Pattern_matcher.concat
-           [ pm_converted_selects; clang_extra_matcher ]
+      (if x86 then
+         Pattern_matcher.concat [ pm_converted_selects; clang_extra_matcher ]
        else clang_extra_matcher)
-    ~packed_args:true
-    ~code_for_op:lang.code_for_op ~native ~fma:once
+    ~packed_args:true ~code_for_op:lang.code_for_op ~native ~fma:once
     ~render:
       (if target.device = "CPU" then render_host ~piece ~long lang
        else render (clang_kernel ~cpu:false) lang)

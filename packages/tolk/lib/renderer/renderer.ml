@@ -270,7 +270,7 @@ type t = {
   half8 : bool;
   byte_words : bool;
   full_rate_subnormals : bool;
-  registers : unit -> registers option;
+  registers : registers option;
   thread_registers : int option;
   vector_lanes : int;
   has_local : bool;
@@ -307,20 +307,15 @@ let int32_max = [ 0x8FFFFFFF; 0x8FFFFFFF; 0x8FFFFFFF ]
 
 let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     ?(half8 = false) ?(byte_words = false) ?(full_rate_subnormals = false)
-    ?(registers = fun () -> None) ?thread_registers ?(vector_lanes = 1)
-    ?(has_local = true)
+    ?registers ?thread_registers ?(vector_lanes = 1) ?(has_local = true)
     ?(has_shared = true) ?(global_max = int32_max) ?(local_max = int32_max)
     ?(local_threads_max = 1024) ?(simd_threads = 32) ?global_prod_max
-    ?(shared_max = 32768) ?(async_copy = false)
-    ?(tensor_cores = [])
-    ?(per_byte_first = 64) ?(core_threads = 16384)
-    ?(stream_threads = 32768)
+    ?(shared_max = 32768) ?(async_copy = false) ?(tensor_cores = [])
+    ?(per_byte_first = 64) ?(core_threads = 16384) ?(stream_threads = 32768)
     ?(local_workgroups = 256) ?(units = 0) ?(in_flight = 0) ?(l2 = 0)
     ?(extra_matcher = Pattern_matcher.v (fun () -> []))
-    ?(launch_members = max_int) ?(launch_args = max_int)
-    ?(launch_locals = true) ?(packed_args = false)
-    ?(code_for_op = [])
-    ?(native = fun _ -> true)
+    ?(launch_members = max_int) ?(launch_args = max_int) ?(launch_locals = true)
+    ?(packed_args = false) ?(code_for_op = []) ?(native = fun _ -> true)
     ?(fma = fun dt -> Dtype.mem dt Dtype.[ Float32; Float64 ])
     ?(render = fun _ -> invalid_arg "needs a renderer")
     ?(compiler = Compiler.v Fun.id) target =

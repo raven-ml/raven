@@ -257,17 +257,6 @@ let long_source = 400_000
 
 (* Clang *)
 
-external mac_fp16 : unit -> bool = "caml_tolk_cpu_mac_fp16"
-
-(* Clang names an arm64 Mac's processor from the family macOS reports, which a
-   virtual Mac reports as 0: [native] is then a generic processor without half
-   arithmetic, whatever features macOS lists. [native] takes the half
-   arithmetic macOS lists, which on a Mac Clang knows changes nothing. *)
-let mac_native = if mac_fp16 () then [ "fp16" ] else []
-
-let win64 arch =
-  List.hd (String.split_on_char ',' arch) = "x86_64-windows"
-
 (* Before LLVM 23, x86's instruction selection writes the wrong truth table for
    a ternary logic instruction under a write mask whose memory operand it moves
    to the last place (LLVM issue 157929, fixed in LLVM 23). AVX-512 alone has
@@ -297,43 +286,12 @@ let avx512_off = function
   | Some (Llvm r) when r >= 23 -> []
   | Some (Llvm _ | Apple _) | None -> [ "-mno-avx512f" ]
 
-(* The machine of [arch] without its system, its processor, its features as
-   written, and the flags that tune it. *)
-let fields arch =
-  match String.split_on_char ',' arch with
-  | machine :: cpu :: fields ->
-      let tune, feats =
-        List.partition_map
-          (fun f ->
-            match String.split_on_char '=' f with
-            | [ "tune"; t ] -> Left ("-mtune=" ^ t)
-            | _ -> Right f)
-          fields
-      in
-      (List.hd (String.split_on_char '-' machine), cpu, feats, tune)
-  | _ ->
-      invalid_arg
-        (Printf.sprintf
-           "invalid arch string: '%s', expected '<arch>,<cpu>,[<feats>]' \
-            (eg. 'x86_64,znver2')"
-           arch)
-
-(* The features Clang is given for [machine]'s [cpu]: an arm64 Mac's
-   [native] gains the half arithmetic macOS lists. *)
-let features machine cpu feats =
-  if machine = "arm64" && cpu = "native" then mac_native @ feats else feats
-
-let has_feature arch f =
-  let machine, cpu, feats, _ = fields arch in
-  List.fold_left
-    (fun on g -> if g = f then true else if g = "-" ^ f then false else on)
-    false
-    (features machine cpu feats)
-
 (* The machine of [arch] and the flags that make Clang compile for it: its
    triple, processor and features, and the processor it tunes for. *)
 let selection arch =
-  let machine, cpu, feats, tune = fields arch in
+  let a = Cpu_arch.of_string arch in
+  let machine = a.machine and cpu = a.cpu and feats = a.features in
+  let tune = List.map (fun t -> "-mtune=" ^ t) a.tune in
   let off f = String.starts_with ~prefix:"-" f in
   let target_args =
     match machine with
@@ -348,7 +306,6 @@ let selection arch =
         let feat f =
           if off f then "no" ^ String.sub f 1 (String.length f - 1) else f
         in
-        let feats = features machine cpu feats in
         [
           "-ffixed-x18";
           "-mcpu=" ^ String.concat "+" (cpu :: List.map feat feats);
@@ -367,7 +324,7 @@ let selection arch =
      stack pointer, so the code keeps nothing there. On arm64, Windows' convention for
      functions of fixed arguments is the ELF object's. *)
   let triple =
-    if win64 arch then
+    if Cpu_arch.win64 a then
       [
         "--target=x86_64-w64-windows-gnu-elf";
         "-mno-stack-arg-probe";
@@ -627,32 +584,6 @@ let per_clang f =
         let r = f cc (settled cc arch) in
         Hashtbl.replace known (cc, arch) r;
         r
-
-(* The vector registers of what Clang compiles [arch] for. On x86_64: 16
-   registers, 32 with AVX-512, of 32 bytes with AVX and 16 without. AVX-512's
-   registers hold 64 bytes, but a processor with them is taken at 32 until one
-   is measured: tolk renders its vectors, so Clang's preference for 256 bits on
-   such processors does not choose for it. On arm64, NEON's 32 registers of 16
-   bytes. On riscv64, none known. A Clang that does not run gives SSE's 16 of
-   16 bytes, which every x86_64 processor has. *)
-let registers_of =
-  per_clang @@ fun cc selected : Renderer.registers option ->
-  match fst selected with
-  | "x86_64" ->
-      let defines = defines (macros cc selected) in
-      Some
-        {
-          count = (if defines "__AVX512F__" then 32 else 16);
-          bytes = (if defines "__AVX__" then 32 else 16);
-        }
-  | "arm64" -> Some { count = 32; bytes = 16 }
-  | _ -> None
-
-let registers arch =
-  let cc = Setting.value Setting.cc in
-  (* A malformed [arch] raises now, as {!clang}'s does. *)
-  let (_ : string * string list) = selection arch in
-  fun () -> registers_of cc arch
 
 (* The conversions between halves and floats that Clang calls where an x86_64
    processor has no F16C, which compiler-rt defines and no library of the

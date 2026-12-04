@@ -2770,7 +2770,7 @@ let iterations_bounded =
       at_most ~msg:name int ~than:512
         (iteration_lanes (optimized (Lazy.force k) file)))
 
-(* Clang for an AVX2 processor, which renders without compiling. *)
+(* Clang for AVX2, x86-64-v3, which renders without compiling. *)
 let clang_avx2 =
   lazy
     (Renderer.with_compiler (Renderer.Compiler.v Fun.id)
@@ -2778,7 +2778,7 @@ let clang_avx2 =
           {
             Helpers.Target.device = "CPU";
             renderer = "CLANG";
-            arch = "x86_64,haswell";
+            arch = "x86_64,x86-64-v3";
             interface = "";
             indices = "";
           }))

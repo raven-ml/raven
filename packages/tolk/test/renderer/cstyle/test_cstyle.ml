@@ -2820,6 +2820,23 @@ let in_pieces_group =
           equal values ~msg:"second loop" (ints [| 1; 2; 3; 9 |]) (slot 1 out));
     ]
 
+(* The register file a CPU target names, from the cases clang's doc states. *)
+let register_file (r : Renderer.registers option) =
+  Option.map (fun (r : Renderer.registers) -> (r.count, r.bytes)) r
+
+let registers_group =
+  group "the vector registers of a CPU target"
+    [
+      cases "are its arch's, whatever Clang is run:" ~id:Fun.id
+        [ "x86_64,x86-64-v4"; "x86_64,znver4,avx"; "arm64,native" ] (fun arch ->
+          let named = Cpu_arch.registers (Cpu_arch.of_string arch) in
+          Setting.context [ B (Setting.cc, "/nonexistent/clang") ] @@ fun () ->
+          equal
+            (option (pair int int))
+            (register_file named)
+            (register_file (Cstyle.clang (target "CPU" "CLANG" arch)).registers));
+    ]
+
 let without_compiler =
   group "without_compiler"
     [
@@ -2842,5 +2859,6 @@ let () =
          cuda_group;
          hip_group;
          in_pieces_group;
+         registers_group;
          without_compiler;
        ])

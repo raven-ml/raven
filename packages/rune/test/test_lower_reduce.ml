@@ -2865,7 +2865,7 @@ let moments_overflow () =
 
 let avx2 =
   lazy
-    (Result.get_ok (Tolk.Helpers.Target.of_string "CPU:CLANG:x86_64,haswell"))
+    (Result.get_ok (Tolk.Helpers.Target.of_string "CPU:CLANG:x86_64,x86-64-v3"))
 
 type form = Plain | Rows_of | Contracting_of
 

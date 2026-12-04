@@ -29,9 +29,7 @@ val clang : string -> Renderer.Compiler.t
       be declared [__attribute__((sysv_abi))], since rig calls by System V.
       Any other system compiles as no system;
     - [CPU] is a processor model that Clang knows, [native] for the host's. On
-      [riscv64], [native] is [rv64g]. On an arm64 Mac, [native] has the half
-      arithmetic that macOS lists ([hw.optional.arm.FEAT_FP16]), which Clang
-      misses on a virtual Mac;
+      [riscv64], [native] is [rv64g];
     - each [FEATURE] is an instruction set extension to enable, or to disable if
       it starts with [-]. On [riscv64] features cannot be disabled: each is an
       extension that the processor model gains, and Clang rejects an [arch] with
@@ -149,32 +147,6 @@ val flags : version:string -> string -> string list
     other machine take [arch]'s arguments alone.
 
     Raises [Invalid_argument] as {!clang} does. *)
-
-val registers : string -> unit -> Renderer.registers option
-(** [registers arch ()] is the vector register file of the processor
-    {!clang}[ arch] compiles for, as the macros of the Clang {!Setting.cc} names
-    when [registers arch] is made state its features under {!flags}: on
-    [x86_64], [16] registers, [32] with AVX-512, of [32] bytes with AVX and [16]
-    without (a processor with AVX-512 is taken at [32] bytes); on [arm64], [32]
-    of [16]; on [riscv64], [None]. On [x86_64] a Clang that does not run gives
-    [16] of [16]. Each Clang and [arch] is asked once per process.
-
-    [registers arch] raises [Invalid_argument] as {!clang} does. *)
-
-val win64 : string -> bool
-(** [win64 arch] is [true] iff [arch], as {!clang} reads it, is x86_64's
-    under Windows: its [MACHINE-SYSTEM] is [x86_64-windows]. *)
-
-val has_feature : string -> string -> bool
-(** [has_feature arch f] is [true] iff the flags {!clang} writes for [arch]
-    enable the feature [f] by name: its last mention among [arch]'s
-    [FEATURE]s is [f] and not [-f], since Clang applies them in order, or,
-    on an arm64 Mac whose [CPU] is [native], [f] is [fp16] and macOS lists
-    it, with no [-fp16] after. It reads nothing of what [CPU] has by itself:
-    [has_feature "arm64,apple-m1" "fp16"] is [false].
-
-    Raises [Invalid_argument] naming [arch] if it has fewer than two
-    fields. *)
 
 (**/**)
 

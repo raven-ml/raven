@@ -35,7 +35,7 @@ let tile_split k axis amounts ~keep =
   | None -> ()
 
 let registers k =
-  if (K.ren k).target.device = "CPU" then (K.ren k).registers () else None
+  if (K.ren k).target.device = "CPU" then (K.ren k).registers else None
 
 let on_host k = (K.ren k).target.device = "CPU"
 let budgeted k = Option.is_some (registers k)
@@ -734,7 +734,7 @@ let share_decodes k m =
 let tile_rows (ren : Renderer.t) =
   if ren.target.device <> "CPU" then None
   else
-    match ren.registers () with
+    match ren.registers with
     | Some file -> Some (min K.upcast_max (file.count / held_share))
     | None -> Some unbudgeted_rows
 
@@ -748,7 +748,7 @@ let tile_outputs (ren : Renderer.t) dt =
     Option.map
       (fun (file : Renderer.registers) ->
         file.count / held_share * max 1 (file.bytes / computed_bytes dt))
-      (ren.registers ())
+      ren.registers
 
 (* A tile enters a value it computes, a narrow float it converts or a value
    it loads at a computed address, into its lanes by shuffles: an insert to

@@ -2028,9 +2028,6 @@ its lock and from samples the dashboard saw arrive.
   frees storage. A schedule is kept per body and scope.
 - On Windows, `Helpers.Diskcache` keeps entries under a `Helpers.cachedb` whose
   full path has up to 158 characters, within the 259 a Windows path holds.
-- `Compiler_cpu.registers arch` returns a function that asks the Clang
-  `Setting.cc` named when it was made, so `Cstyle.clang` takes its vector
-  widths from its compiler's Clang, whatever `CC` names later.
 - A compiler from `Compiler_cpu.clang` asks the Clang it was made under whether
   it keeps AVX-512 on and converts halves: a later `CC` changed its refusals
   and the half conversions its objects define.
@@ -3242,9 +3239,9 @@ its lock and from samples the dashboard saw arrive.
 - A gather of a comparison of two elements, `b[i] + 1 = a[i]`, compiles:
   `Simplify.load_collapse` no longer rewrites it without end.
 - On the host, `Heuristic.hand_coded_optimizations` counts a kernel's lanes in
-  the target's vector registers (`Renderer.registers`, read from Clang by
-  `Compiler_cpu.registers`): a reduce kernel's stored axis takes a 64-byte
-  vector first, and its accumulators then take up to half the registers;
+  the target's vector registers (`Renderer.registers`): a reduce kernel's
+  stored axis takes a 64-byte vector first, and its accumulators then take up
+  to half the registers;
   `Coalesce.memory_coalescing` merges accesses up to one register, doubles
   included. A float32 matmul on fudge runs 2.3 times as fast, a conv 1.7.
   `Heuristic.held_registers` states the count.

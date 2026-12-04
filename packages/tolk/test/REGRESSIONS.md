@@ -1265,7 +1265,7 @@ an object the installed objdump cannot read, skips.
 | Source | Behaviour | Outcome |
 |---|---|---|
 | tinygrad: `device/cpu/test_cpu.py::TestCPU::test_arch_feats` | `x86_64,x86-64,avx` puts `vmov` in the add kernel, `-avx` does not | `CPU › arch › the add kernel moves vectors with vmov iff AVX is on: › x86_64,x86-64,avx`, `› x86_64,x86-64,-avx` |
-| tinygrad: `null/test_compile_failures.py::TestDisassembly::test_float16_alu` | on Apple's processors a half addition has no `fcvt` | `CPU › arch › native on an Apple processor adds halves without converting` |
+| tinygrad: `null/test_compile_failures.py::TestDisassembly::test_float16_alu` | on an arm64 processor with fp16 a half addition has no `fcvt` | `CPU › arch › a half addition on arm64 converts iff fp16 is off` (`arm64,generic,fp16`) |
 | tinygrad: `null/test_elf.py::TestElfLoader::test_clang_jit_compiler_external_raise`, `test_load_clang_jit_strtab`, `test_link` | the loader refuses an unresolved symbol, reads `.rela.text`, links libm | dropped: loading is rig's (`Rig.Image`); that the compiled object needs nothing of a library is `CPU › objects › a square root's object runs without a library` |
 | tinygrad: `runtime/support/compiler_cpu.py` `-fno-math-errno` (no test) | a square root is an instruction, not a call | `CPU › objects › a square root is one instruction on › x86_64,x86-64`, `› arm64,generic`; `CPU › objects › a square root's object runs without a library` |
 | tinygrad: `runtime/support/compiler_cpu.py` `-ffixed-x18` (no test) | x18 is left alone on arm64 | `CPU › arm64 › x18 is left alone` |

@@ -1058,7 +1058,7 @@ let least_run = 4
 (* The lanes of [dt] a vector register of [ren] holds, at least
    [least_run]. *)
 let register_lanes (ren : Renderer.t) dt =
-  match ren.registers () with
+  match ren.registers with
   | Some file -> max least_run (file.bytes / Dtype.itemsize dt)
   | None -> least_run
 
@@ -2795,7 +2795,8 @@ let host_entry ~arch prg source =
       Printf.sprintf "#undef %s" name;
       Printf.sprintf
         "%svoid %s(const void *p, long long first, long long end) { %s }"
-        (if Compiler_cpu.win64 arch then "__attribute__((sysv_abi)) "
+        (if Cpu_arch.win64 (Cpu_arch.of_string arch) then
+           "__attribute__((sysv_abi)) "
          else "")
         name body;
     ]

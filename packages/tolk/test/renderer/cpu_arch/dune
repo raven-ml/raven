@@ -1,0 +1,4 @@
+(test
+ (name test_cpu_arch)
+ (package tolk)
+ (libraries windtrap tolk))

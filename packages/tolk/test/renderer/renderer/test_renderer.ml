@@ -1148,7 +1148,7 @@ let fields (r : Renderer.t) =
     ("byte_words", b r.byte_words);
     ("full_rate_subnormals", b r.full_rate_subnormals);
     ( "registers",
-      match r.registers () with
+      match r.registers with
       | None -> "none"
       | Some { Renderer.count; bytes } ->
           Printf.sprintf "%d of %d bytes" count bytes );
@@ -1256,7 +1256,7 @@ let doubled =
 let given () =
   Renderer.v ~name:"CUDA" ~suffix:"cu" ~supports_float4:false ~half8:true
     ~byte_words:true ~full_rate_subnormals:true
-    ~registers:(fun () -> Some { Renderer.count = 32; bytes = 64 })
+    ~registers:{ Renderer.count = 32; bytes = 64 }
     ~thread_registers:255 ~vector_lanes:4 ~has_local:false ~has_shared:false
     ~global_max:[ 1; 2; 3 ] ~local_max:[ 4; 5; 6 ] ~local_threads_max:512
     ~simd_threads:64 ~global_prod_max:[ 7; 8; 9 ] ~shared_max:49152
