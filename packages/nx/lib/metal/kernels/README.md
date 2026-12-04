@@ -116,6 +116,6 @@ spectral routines' 89 0.75 MB, attention's 27 0.64 MB, the transforms'
 35 0.26 MB, the sorts' 25 0.27 MB, the matrix routines' 15 0.22 MB, the
 gathers, assemblies and folds' 11 (fold 6, runs 3, move 2) 0.1 MB, the
 loops the rest, of which the flat direct maps of 32 bits take 12,784 and
-19,520); the interpreters', 517,192 for maps, 497,459 for reductions,
-363,495 for scans and 342,065 for networks; the steps', 280,817; the
+19,520); the interpreters', 508,622 for maps, 487,683 for reductions,
+351,143 for scans and 332,449 for networks; the steps', 280,817; the
 harness's, 16,555.
