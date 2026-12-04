@@ -50,36 +50,14 @@ let rec mkdir_p path =
 
 (* Files written whole *)
 
-(* [create_beside path] is a file created exclusively beside [path], under a
-   random name, and its descriptor: a name a crashed run left behind is skipped
-   for another. *)
-let create_beside path =
-  let flags = Unix.[ O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC ] in
-  let rec go tries =
-    let tmp = Printf.sprintf "%s.%08x.tmp" path (Random.State.bits rng) in
-    match Unix.openfile tmp flags 0o644 with
-    | fd -> (tmp, fd)
-    | exception Unix.Unix_error (Unix.EEXIST, _, _) when tries > 1 ->
-        go (tries - 1)
-  and rng = Random.State.make_self_init () in
-  go 16
-
+(* A caller writes a path it found absent, so a path that exists when the rename
+   is refused was written meanwhile, by another process: it is kept, and the new
+   file removed. *)
 let write path f =
-  let tmp, fd = create_beside path in
-  let remove () = try Sys.remove tmp with Sys_error _ -> () in
-  let fill () =
-    f fd;
-    Unix.fsync fd
-  in
-  match Fun.protect ~finally:(fun () -> Unix.close fd) fill with
-  | () -> (
-      try Unix.rename tmp path
-      with Unix.Unix_error _ as e ->
-        remove ();
-        if not (Sys.file_exists path) then raise e)
-  | exception e ->
-      remove ();
-      raise e
+  try Rig_disk.replace ~perm:0o644 path f
+  with Unix.Unix_error (_, "rename", file) as e ->
+    (try Sys.remove file with Sys_error _ -> ());
+    if not (Sys.file_exists path) then raise e
 
 let rec write_all fd b off n =
   if n > 0 then

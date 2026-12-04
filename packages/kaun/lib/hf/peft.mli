@@ -217,9 +217,11 @@ val save : string -> 'c t -> unit
     naming the file if one cannot be written, and as {!Nx_io.save_safetensors}
     does. If the factors cannot be written, [save] writes the old config back,
     and the config and the factors of [dir] are then as they were; if the old
-    config cannot be written back either, [dir] holds no config, and [save]
-    raises [Failure] naming both failures. If the config cannot be written,
-    [dir] holds the new factors and no config. *)
+    config cannot be written back either, [dir] holds no [adapter_config.json],
+    and [save] raises [Failure] naming both failures. If the config cannot be
+    written, [dir] holds the new factors and no [adapter_config.json]. Where a
+    config's rename was refused, the [Failure] names the file beside them that
+    keeps it, old or new. *)
 
 (** {1:models Models} *)
 

@@ -1347,8 +1347,9 @@ let save_fails_restore () =
   equal ~msg:"the failure" string
     (Printf.sprintf
        "%s: %s: %s; the old config cannot be written back (%s: %s): %s holds \
-        no config"
-       by_save (dir // weights_file) efbig (dir // config_file) efbig dir)
+        no %s"
+       by_save (dir // weights_file) efbig (dir // config_file) efbig dir
+       config_file)
     message;
   equal ~msg:"the directory" (list string) [ weights_file ] (listing dir)
 

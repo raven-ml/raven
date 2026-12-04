@@ -704,9 +704,16 @@ let save (type c) dir (t : c t) =
     | Sys_error m | Failure m -> failf by "%s" m
   in
   let weights_path = Filename.concat dir weights_file in
-  let write_config text =
-    Kaun_download.write config_path (fun fd ->
-        write_all fd text 0 (String.length text))
+  (* A refused rename keeps the [which] config, as Nx_io keeps new factors. *)
+  let write_config which text =
+    try
+      Rig_disk.replace config_path (fun fd ->
+          write_all fd text 0 (String.length text))
+    with Unix.Unix_error (e, "rename", file) ->
+      failwith
+        (Printf.sprintf
+           "%s: cannot be replaced (%s); the %s config is kept as %s"
+           config_path (Unix.error_message e) which file)
   in
   writing dir (fun () -> Kaun_download.mkdir_p dir);
   let old =
@@ -734,7 +741,7 @@ let save (type c) dir (t : c t) =
        match old with
        | None -> Ok ()
        | Some text -> (
-           match write_config text with
+           match write_config "old" text with
            | () -> Ok ()
            | exception Unix.Unix_error (err, _, _) ->
                Error (config_path ^ ": " ^ Unix.error_message err)
@@ -750,10 +757,9 @@ let save (type c) dir (t : c t) =
          in
          failwith
            (Printf.sprintf
-              "%s; the old config cannot be written back (%s): %s holds no \
-               config"
-              m r dir)));
-  writing config_path (fun () -> write_config text)
+              "%s; the old config cannot be written back (%s): %s holds no %s" m
+              r dir config_file)));
+  writing config_path (fun () -> write_config "new" text)
 
 (* Models *)
 

@@ -5355,6 +5355,11 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- `Kaun_hf.Peft.save` writes `adapter_config.json` with
+  `Rig_disk.replace`, as `Nx_io` writes the factors: it syncs the directory
+  after the rename, and a refused rename keeps the new config, which the
+  `Failure` names. Downloads into the hub's cache and the datasets' files are
+  written the same way, so a power loss on macOS no longer leaves a torn file.
 - `Lora.make`, `Lora.place` and `Kaun_hf.Peft.to_adapters` lay the factors of
   a matrix that devices cut along both of its axes, each as the matrix along
   the axis it shares, where they raised.
