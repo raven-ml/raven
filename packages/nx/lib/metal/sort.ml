@@ -1375,21 +1375,24 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
      took 14.8 ms by blocks where it lies, 20.9 ms copied and sorted as runs,
      24.9 ms as runs where it lies. Keys of one byte past a block sort by radix,
      where it can: its one pass moves each element once, where runs and merges
-     move it at least twice. *)
-  let only way plans =
-    match List.filter (fun (_, w) -> w = way) plans with
-    | [] -> plans
-    | taken -> taken
-  in
-  let plans =
+     move it at least twice. A call that the rule's way does not plan, as where
+     its launch or its copy would pass the budget, takes the least of the
+     others, so that no sort declines. *)
+  let preferred =
     if copies && n <= cap && Atomic.get outer_bound = Estimate then
-      only Block_sort plans
-    else if f.kbytes = 1 then only Radix_sort plans
-    else plans
+      Some Block_sort
+    else if f.kbytes = 1 then Some Radix_sort
+    else None
+  in
+  let calls () =
+    let ruled, others =
+      List.partition (fun (_, w) -> Some w = preferred) plans
+    in
+    match staged plan ruled with [] -> staged plan others | calls -> calls
   in
   if n = 0 || keep = 0 || count = 0 then Ok None
   else
-    match List.fold_left least None (staged plan plans) with
+    match List.fold_left least None (calls ()) with
     | Some c -> finish c ~kept:true
     | None -> Error A.Declined
 

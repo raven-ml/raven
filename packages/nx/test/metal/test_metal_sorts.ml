@@ -1849,6 +1849,42 @@ let test_choice_plans () =
     float32 4097x256 axis 0: copy, merges
     |}
 
+(* nx_metal.mli: no sort is declined. Under the least budget at which some path
+   plans a sort, the estimate plans it, also where the way a rule prefers, radix
+   for 1-byte keys or the block for strided slices that fit it, does not. *)
+let test_rule_fallback () =
+  let plans ~force ~axis dt shape =
+    match plan_of ~force ~axis ~keep:shape.(axis) dt shape with
+    | Ok (Some _) -> true
+    | Ok None | Error _ | (exception Invalid_argument _) -> false
+  in
+  let least ~force ~axis dt shape =
+    let rec go lo hi =
+      if hi /. lo < 1.01 then hi
+      else
+        let m = sqrt (lo *. hi) in
+        Plan.bound_budget m;
+        if plans ~force ~axis dt shape then go lo m else go m hi
+    in
+    go Plan.dispatch Plan.budget
+  in
+  let case name dt shape ~axis ~(ruled : Nx_metal.Sort.path) ~other =
+    Fun.protect ~finally:(fun () -> Plan.bound_budget Plan.budget) @@ fun () ->
+    let budget = least ~force:other ~axis dt shape in
+    Plan.bound_budget budget;
+    equal
+      ~msg:(name ^ ", the rule's way")
+      bool false
+      (plans ~force:ruled ~axis dt shape);
+    equal ~msg:(name ^ ", the estimate") bool true
+      (plans ~force:by_estimate ~axis dt shape)
+  in
+  case "uint8 524288" (D.Any D.Uint8)
+    [| 1 lsl 19 |]
+    ~axis:0 ~ruled:Radix ~other:Merge;
+  case "float32 1024x16 axis 0" (D.Any D.Float32) [| 1024; 16 |] ~axis:0
+    ~ruled:Block ~other:Merge
+
 (* Orders *)
 
 (* A stable sort of [ocount] slices of [olength] uint32 keys below [2^obits] in
@@ -3065,6 +3101,8 @@ let () =
                test_long_plans;
              test "sorts whose paths' times come near take the paths stated"
                test_choice_plans;
+             test "a sort the rule's way does not plan takes another"
+               test_rule_fallback;
            ];
          group "order"
            [
