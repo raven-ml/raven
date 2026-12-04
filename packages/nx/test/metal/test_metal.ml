@@ -7467,18 +7467,14 @@ let test_column_estimates () =
   equal int (bytes i32) (bytes max);
   equal int (ops i32) (ops max)
 
-(* loop.mli, tape_key: no key a plan gives the GPU is written after. An int32
-   sum along axis 0 of 9 x 4096 asks the direct kernel's key, its tape's, then
-   runs the column form of 9 rows at a key of its own; each key the plan asked
-   holds the values it had when asked. A call is only planned. *)
+(* loop.mli, tape_key: no key a plan gives the GPU is written after; and
+   nx_metal.mli: a refused key takes the path ranked next. An int32 sum along
+   axis 0 of 9 x 4096 asks the column form's key of 9 rows first and runs it.
+   Where the GPU refuses that key, the sum asks the direct kernel's key, its
+   tape's, and runs it. Each key the plan asked holds the values it had when
+   asked. A call is only planned. *)
 let test_column_key_apart () =
   let module Kn = Nx_metal.Kernels in
-  let asked = ref [] in
-  let note k cs =
-    if k = Kn.Loop_reduce_direct then asked := (cs, Array.copy cs) :: !asked;
-    1024
-  in
-  let gpu = fewest ~ranked:note note in
   let n = 4096 in
   let shape = [| 9; n |] in
   let x =
@@ -7499,32 +7495,43 @@ let test_column_key_apart () =
       rows;
     k
   in
-  match
-    loop_reduce ~gpu (identity (D.Any D.Int32)) ~shape:(Iarray.of_array shape)
-      ~axes:(Iarray.of_list [ 0 ])
-      [| (Monoid Sum, 0) |]
-      ~dsts:[| A.Any z |] [| Nx_kernel.Plain x |]
-  with
-  | Ok (Some p) ->
-      let launched =
-        List.filter_map
-          (fun (l : Plan.launch) ->
-            if l.kernel = Kn.Loop_reduce_direct then Some l.constants else None)
-          (Array.to_list (Plan.unroll p.runs))
-      in
-      equal ~msg:"the launches' keys"
-        (list (array int))
-        [ key ~rows:9 () ]
-        launched;
-      equal ~msg:"the keys asked"
-        (list (array int))
-        [ key (); key ~rows:9 () ]
-        (List.sort_uniq compare (List.map snd !asked));
-      List.iter
-        (fun (cs, was) -> equal ~msg:"a key asked, after" (array int) was cs)
-        !asked
-  | Ok None -> fail "the sum declined"
-  | Error _ -> fail "the sum refused"
+  let check ~refused ~launch ~asks =
+    let asked = ref [] in
+    let note k cs =
+      if k <> Kn.Loop_reduce_direct then 1024
+      else begin
+        asked := (cs, Array.copy cs) :: !asked;
+        if refused && cs.(Kn.key_columns) = 1 then 0 else 1024
+      end
+    in
+    let gpu = fewest ~ranked:note note in
+    match
+      loop_reduce ~gpu (identity (D.Any D.Int32)) ~shape:(Iarray.of_array shape)
+        ~axes:(Iarray.of_list [ 0 ])
+        [| (Monoid Sum, 0) |]
+        ~dsts:[| A.Any z |] [| Nx_kernel.Plain x |]
+    with
+    | Ok (Some p) ->
+        let launched =
+          List.filter_map
+            (fun (l : Plan.launch) ->
+              if l.kernel = Kn.Loop_reduce_direct then Some l.constants
+              else None)
+            (Array.to_list (Plan.unroll p.runs))
+        in
+        equal ~msg:"the launches' keys" (list (array int)) [ launch ] launched;
+        equal ~msg:"the keys asked"
+          (list (array int))
+          asks
+          (List.sort_uniq compare (List.map snd !asked));
+        List.iter
+          (fun (cs, was) -> equal ~msg:"a key asked, after" (array int) was cs)
+          !asked
+    | Ok None -> fail "the sum declined"
+    | Error _ -> fail "the sum refused"
+  in
+  check ~refused:false ~launch:(key ~rows:9 ()) ~asks:[ key ~rows:9 () ];
+  check ~refused:true ~launch:(key ()) ~asks:[ key (); key ~rows:9 () ]
 
 (* nx_metal.mli, Time: a direct reduction along a row is weighed by its kernel's
    work on a term, its operand's bytes counted twice, a [float16] operand's
@@ -23208,8 +23215,8 @@ let () =
                 operand's bytes twice"
                test_column_estimates;
              test
-               "a reduction down columns writes no key its plan asked of the \
-                GPU"
+               "a reduction down columns asks its key first and writes no key \
+                its plan asked of the GPU"
                test_column_key_apart;
              test "a loop's launches count every line their operands touch"
                test_short_runs;

@@ -3669,24 +3669,24 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
         if refused gpu (kernel_of Reduce_direct h) k then None else Some k
   in
   (* The mode and key of the column form, the direct form, or the tape, and
-     whether it is the column form. A direct form whose kernel's key the device
-     refused runs as the tape, which folds its terms in the same order. *)
+     whether it is the column form, each tried in that order: a refused key
+     takes the next. The tape folds its terms in the direct form's order. *)
   let mode, key, form, column =
     match form with
     | None -> (Reduce, key Reduce h t, None, false)
     | Some f -> (
-        let m =
-          row_kernel ~rk:fold.rk ~ct:(compute carrier) ~how:(how_of f)
-            ~axes:(Array.length w.ext - w.kept)
-        in
         let bits = bits ops.((f lsr K.direct_operands) land 3).dtype in
-        let cs = key ~bits m h t in
-        if refused gpu (kernel_of m h) cs then
-          (Reduce, key Reduce h t, None, false)
-        else
-          match column_key f ~bits with
-          | Some k -> (Reduce_direct, k, form, true)
-          | None -> (m, cs, form, false))
+        match column_key f ~bits with
+        | Some k -> (Reduce_direct, k, form, true)
+        | None ->
+            let m =
+              row_kernel ~rk:fold.rk ~ct:(compute carrier) ~how:(how_of f)
+                ~axes:(Array.length w.ext - w.kept)
+            in
+            let cs = key ~bits m h t in
+            if refused gpu (kernel_of m h) cs then
+              (Reduce, key Reduce h t, None, false)
+            else (m, cs, form, false))
   in
   if once && form = None then raise Not_once;
   (* A unit is [g] blocks of an output, a power of two up to its blocks; an
