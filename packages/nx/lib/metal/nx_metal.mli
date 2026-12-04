@@ -48,7 +48,7 @@
     another family, about 45 ms and 5 ms; and a call whose pipelines are made,
     0.3 ms. A map's direct forms of 32 bits, of a narrow float or of bytes have
     functions of their own, so that a map that takes none of them runs none of
-    their code: they hold 0.44 MB of the metallib's 7.8 MB. The matrix routines'
+    their code: they hold 0.44 MB of the metallib's 7.7 MB. The matrix routines'
     own [float32] tiles hold 0.24 MB of it, in two sets of 0.12 MB: the negated
     tiles, which a routine's negated product alone takes, and the tiles that
     read a routine's options, which only a product takes that fills one triangle
@@ -65,23 +65,22 @@
     unary kinds share no key with another class, and no key but a map's; and no
     key but a map's holds [float32]'s costly kinds beside complex64's or 64-bit
     integers' kinds. On an M1 Max, where Metal's cache holds none of them, a
-    key's pipeline compiles in about 1 s at most, where one of more classes took
-    up to 1.5 s. A program that computes such kinds together runs in parts, each
-    launch of a key's classes passing the values the next reads through
-    temporaries of every element, in the call's workspace or a buffer of its
-    own; the parts give one launch's bits. A call that plans with an interpreter
-    ranks its paths as if Metal granted each key's groups 1024 threads, the most
-    it grants, without making their pipelines, then starts the pipelines of the
-    keys it launches together, waits for each, and splits its work by the
-    threads Metal grants each pipeline, which its registers bound. On an M1 Max,
-    where Metal's cache holds none of them and no other compile of nx.metal
-    runs, a call waits about as long as for the slowest of them: 900 ms for two
-    keys that compile in 860 and 770 ms alone. A key granted fewer threads than
-    its groups take is refused for the life of the process: the call takes the
-    path ranked next, of 1 element a thread for 4 and a reduction's tape for its
-    direct kernel, and declines only where no path's key is granted. No bit
-    depends on that path: reductions and scans fold their terms in the order
-    {b Association} states on each.
+    key's pipeline compiles in about 1 s at most. A program that computes such
+    kinds together runs in parts, each launch of a key's classes passing the
+    values the next reads through temporaries of every element, in the call's
+    workspace or a buffer of its own; the parts give one launch's bits. A call
+    that plans with an interpreter ranks its paths as if Metal granted each
+    key's groups 1024 threads, the most it grants, without making their
+    pipelines, then starts the pipelines of the keys it launches together, waits
+    for each, and splits its work by the threads Metal grants each pipeline,
+    which its registers bound. On an M1 Max, where Metal's cache holds none of
+    them and no other compile of nx.metal runs, a call waits about as long as
+    for the slowest of them: 900 ms for two keys that compile in 860 and 770 ms
+    alone. A key granted fewer threads than its groups take is refused for the
+    life of the process: the call takes the path ranked next, of 1 element a
+    thread for 4 and a reduction's tape for its direct kernel, and declines only
+    where no path's key is granted. No bit depends on that path: reductions and
+    scans fold their terms in the order {b Association} states on each.
 
     A kernel's work on [d] is one submission ({!Rig.Submission}) of
     {e launches}, each of one GPU function of nx.metal's metallibs, which run in

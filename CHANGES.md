@@ -3993,9 +3993,10 @@ its lock and from samples the dashboard saw arrive.
 ### Nx
 
 - An `Nx_metal` scan whose term is one kind, `Where` or cast runs a GPU
-  function specialised to its kind, dtypes, reduction and path: a float32
-  cumsum of squares over 1024x1024 takes 73 us on an M1 Max, where it took
-  262. Each compiles in about 0.2 s the first time a machine runs it.
+  function specialised to its kind, dtypes, reduction and path: on an M1 Max,
+  a float32 cumsum of squares over 1024x1024 takes 0.43 ms from its call to
+  its end, where it took 1.16 ms, and 73 us a call issued back to back, where
+  it took 262. Each compiles in about 0.2 s the first time a machine runs it.
 - `Nx.Prim.refusal ~by x` is the message with which every operation named `by`
   refuses `x`, if `x` has ended or its interpretation has returned or is inert,
   and `Nx.Prim.named` an interpretation's name, for a library's own refusals.
