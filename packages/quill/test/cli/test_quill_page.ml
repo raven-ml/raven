@@ -116,30 +116,40 @@ let holds p expr =
   | Jsont.Bool (b, _) -> b
   | v -> failf "%s is %s, not a boolean" expr (Devtools.show v)
 
-(* How long the page and the file may take to show a change, in seconds. *)
-let show_wait = 10.
+(* [poll holds] returns once [holds ()]. It waits as long as that takes: the
+   test's timeout bounds a change that never shows. *)
+let rec poll holds =
+  if not (holds ()) then begin
+    Unix.sleepf 0.02;
+    poll holds
+  end
 
-(* [eventually p what holds] waits for [holds], and else fails with what the
-   page and the file show then. *)
+(* [waiting ?state what f] is [f ()]. When an exception ends [f], the test's
+   timeout among them, the test writes [state ()] and a last line, "never"
+   [what], which its failure shows. *)
+let waiting ?(state = fun () -> "") what f =
+  match f () with
+  | v -> v
+  | exception e ->
+      let bt = Printexc.get_raw_backtrace () in
+      Printf.printf "%snever %s\n%!" (state ()) what;
+      Printexc.raise_with_backtrace e bt
+
+(* [eventually p what holds] waits for [holds], and else shows what the page and
+   the file show then. *)
 let eventually p what holds =
-  let deadline = Unix.gettimeofday () +. show_wait in
-  let rec go () =
-    if not (holds ()) then begin
-      if Unix.gettimeofday () > deadline then
-        failf "never %s\nthe page: %s\nthe file, of digest %s:\n%s" what
-          (Devtools.show
-             (eval p
-                "({ bar: document.querySelector('.live-bar')?.textContent, \
-                 cells: document.querySelectorAll('main .cell').length, focus: \
-                 document.activeElement?.outerHTML.slice(0, 80), shown: \
-                 shownDigest, next, last })"))
-          (Digest.BLAKE128.to_hex (Digest.BLAKE128.string (read p.file)))
-          (read p.file);
-      Unix.sleepf 0.02;
-      go ()
-    end
+  let state () =
+    strf "the file, of digest %s:\n%s\nthe page: %s\n"
+      (Digest.BLAKE128.to_hex (Digest.BLAKE128.string (read p.file)))
+      (read p.file)
+      (Devtools.show
+         (eval p
+            "({ bar: document.querySelector('.live-bar')?.textContent, cells: \
+             document.querySelectorAll('main .cell').length, focus: \
+             document.activeElement?.outerHTML.slice(0, 80), shown: \
+             shownDigest, next, last })"))
   in
-  go ()
+  waiting ~state what (fun () -> poll holds)
 
 let until p expr =
   eventually p ("did the page show " ^ expr) (fun () -> holds p expr)
@@ -1296,16 +1306,11 @@ let viewport ?(scale = 1.) b ~width ~mobile =
 
 (* [settled b expr] waits for [expr] to be [true] on [b]'s page. *)
 let settled b expr =
-  let deadline = Unix.gettimeofday () +. show_wait in
-  let rec go () =
-    match eval_in b ("Boolean(" ^ expr ^ ")") with
-    | Jsont.Bool (true, _) -> ()
-    | _ when Unix.gettimeofday () > deadline -> failf "never %s" expr
-    | _ ->
-        Unix.sleepf 0.02;
-        go ()
-  in
-  go ()
+  waiting expr @@ fun () ->
+  poll (fun () ->
+      match eval_in b ("Boolean(" ^ expr ^ ")") with
+      | Jsont.Bool (v, _) -> v
+      | _ -> false)
 
 let frames b =
   match
@@ -2585,7 +2590,6 @@ let over_http b file holds =
              ])
     | _ -> ()
   in
-  let deadline = Unix.gettimeofday () +. show_wait in
   (* Chrome answers no evaluation while it waits for the page, and its events
      are read with the answer to a command: a command of the browser's own
      brings them. *)
@@ -2593,36 +2597,20 @@ let over_http b file holds =
     ignore (Devtools.call b.chrome "Browser.getVersion" []);
     List.iter answer (Devtools.drain b.chrome)
   in
-  let rec serve () =
-    pump ();
-    if !served then ()
-    else if Unix.gettimeofday () > deadline then
-      fail "Chrome never asked for the page"
-    else begin
-      Unix.sleepf 0.02;
-      serve ()
-    end
-  in
-  serve ();
-  let rec go () =
-    pump ();
-    let ready =
-      match
-        eval_in b
-          (strf "Boolean(location.origin === %S && (%s))" test_origin holds)
-      with
-      | Jsont.Bool (v, _) -> v
-      | _ -> false
-      | exception Failure _ -> false
-    in
-    if ready then ()
-    else if Unix.gettimeofday () > deadline then failf "never %s" holds
-    else begin
-      Unix.sleepf 0.02;
-      go ()
-    end
-  in
-  go ();
+  waiting "did Chrome ask for the page" (fun () ->
+      poll (fun () ->
+          pump ();
+          !served));
+  waiting holds (fun () ->
+      poll (fun () ->
+          pump ();
+          match
+            eval_in b
+              (strf "Boolean(location.origin === %S && (%s))" test_origin holds)
+          with
+          | Jsont.Bool (v, _) -> v
+          | _ -> false
+          | exception Failure _ -> false));
   let until = Unix.gettimeofday () +. 0.5 in
   while Unix.gettimeofday () < until do
     pump ();
