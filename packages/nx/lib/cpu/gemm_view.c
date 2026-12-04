@@ -23,7 +23,12 @@ _Static_assert(NX_VIEW_DST == 3 && NX_VIEW_CONTRACTED == 3,
    before any merges, then each group coalesced (nx_coalesce_dims) into
    its runs and written. It reads each pair once, so another domain's write
    to the arrays cannot change what it checked. */
-enum { A = NX_VIEW_A, B = NX_VIEW_B, I = NX_VIEW_INIT, Y = NX_VIEW_DST };
+enum {
+  A = NX_VIEW_A,
+  B = NX_VIEW_B,
+  INIT = NX_VIEW_INIT,
+  DST = NX_VIEW_DST
+};
 enum {
   BATCH = NX_VIEW_BATCH,
   ROW = NX_VIEW_ROW,
@@ -60,7 +65,7 @@ static void group(nx_contract_runs *r, int g, int count, int n,
     runs = nx_coalesce_dims(n, count, ext, st);
   }
   r->runs[g] = runs;
-  for (int o = A; o <= Y; o++)
+  for (int o = A; o <= DST; o++)
     for (int k = 0; k < runs; k++) r->stride[o][g][k] = 0;
   for (int k = 0; k < runs; k++) {
     r->extent[g][k] = ext[k];
@@ -84,8 +89,8 @@ static int fits(int g, int count, int n, const int *ops, const layout *l,
 static const int spans[4][4] = {
     [A] = {[BATCH] = 1, [ROW] = 1, [CONTRACTED] = 1},
     [B] = {[BATCH] = 1, [COLUMN] = 1, [CONTRACTED] = 1},
-    [I] = {[BATCH] = 1, [ROW] = 1, [COLUMN] = 1},
-    [Y] = {[BATCH] = 1, [ROW] = 1, [COLUMN] = 1}};
+    [INIT] = {[BATCH] = 1, [ROW] = 1, [COLUMN] = 1},
+    [DST] = {[BATCH] = 1, [ROW] = 1, [COLUMN] = 1}};
 
 /* The view where each group holds [count[g]] of at most one axis, as a
    product of matrices' groups do: each group's extent is its first
@@ -101,14 +106,14 @@ static int single(nx_contract_view *w, const layout *l, int init,
     int o = g == COLUMN ? B : A;
     ext[g] = count[g] ? l[o].dim[axes[o][g][0]] : 1;
   }
-  for (int o = A; o <= Y; o++)
+  for (int o = A; o <= DST; o++)
     for (int g = BATCH; g <= CONTRACTED; g++)
-      if ((o != I || init) && count[g] && spans[o][g] &&
+      if ((o != INIT || init) && count[g] && spans[o][g] &&
           l[o].dim[axes[o][g][0]] != ext[g])
         return NX_SHAPE;
   memset(w, 0, sizeof *w);
-  for (int o = A; o <= Y; o++) {
-    if (o == I && !init) continue;
+  for (int o = A; o <= DST; o++) {
+    if (o == INIT && !init) continue;
     w->offset[o] = l[o].offset;
     for (int g = BATCH; g <= CONTRACTED; g++)
       if (count[g] && spans[o][g] && ext[g] > 1)
@@ -148,12 +153,12 @@ static int pairs_of(pairs *q, int nb, int nc, const int (*ps)[2]) {
     q->axes[A][g][at] = (int8_t)ia;
     q->axes[B][g][at] = (int8_t)ib;
   }
-  if (l[Y].rank != ry || (q->init && l[I].rank != ry)) return NX_SHAPE;
+  if (l[DST].rank != ry || (q->init && l[INIT].rank != ry)) return NX_SHAPE;
   for (int ax = 0, n = 0; ax < l[A].rank; ax++)
     if (!(na >> ax & 1)) q->axes[A][ROW][n++] = ax;
   for (int ax = 0, n = 0; ax < l[B].rank; ax++)
     if (!(nbm >> ax & 1)) q->axes[B][COLUMN][n++] = ax;
-  for (int o = I; o <= Y; o++) {
+  for (int o = INIT; o <= DST; o++) {
     for (int k = 0; k < nb; k++) q->axes[o][BATCH][k] = k;
     for (int k = 0; k < fa; k++) q->axes[o][ROW][k] = nb + k;
     for (int k = 0; k < fb; k++) q->axes[o][COLUMN][k] = nb + fa + k;
@@ -174,9 +179,10 @@ static int read_pairs(pairs *q, value vbatch, value vcontracting, value y,
   q->init = Is_block(i);
   l[A].rank = nx_array_layout(a, l[A].dim, &l[A].offset);
   l[B].rank = nx_array_layout(b, l[B].dim, &l[B].offset);
-  l[Y].rank = nx_array_layout(y, l[Y].dim, &l[Y].offset);
-  l[I].rank =
-      q->init ? nx_array_layout(Field(i, 0), l[I].dim, &l[I].offset) : 0;
+  l[DST].rank = nx_array_layout(y, l[DST].dim, &l[DST].offset);
+  l[INIT].rank = 0;
+  if (q->init)
+    l[INIT].rank = nx_array_layout(Field(i, 0), l[INIT].dim, &l[INIT].offset);
   if (nb + nc > l[A].rank || nb + nc > l[B].rank) return NX_SHAPE;
   int ps[NX_MAX_RANK][2];
   for (int k = 0; k < nb + nc; k++) {
@@ -194,7 +200,8 @@ static int read_pairs(pairs *q, value vbatch, value vcontracting, value y,
    a, init and dst, columns over b, init and dst, contracted over a and
    b. */
 static int runs_of(nx_contract_runs *r, pairs *q) {
-  int batch[4] = {A, B, Y, I}, row[3] = {A, Y, I}, column[3] = {B, Y, I};
+  int batch[4] = {A, B, DST, INIT}, row[3] = {A, DST, INIT};
+  int column[3] = {B, DST, INIT};
   int contracted[2] = {A, B};
   int nbatch = 3 + q->init, nrow = 2 + q->init;
   const int *c = q->count;
@@ -209,8 +216,8 @@ static int runs_of(nx_contract_runs *r, pairs *q) {
   group(r, ROW, c[ROW], nrow, row, q->l, q->axes);
   group(r, COLUMN, c[COLUMN], nrow, column, q->l, q->axes);
   group(r, CONTRACTED, c[CONTRACTED], 2, contracted, q->l, q->axes);
-  for (int o = A; o <= Y; o++)
-    r->offset[o] = o == I && !q->init ? 0 : q->l[o].offset;
+  for (int o = A; o <= DST; o++)
+    r->offset[o] = o == INIT && !q->init ? 0 : q->l[o].offset;
   return NX_OK;
 }
 
@@ -224,7 +231,7 @@ static int fill_of(nx_contract_view *w, nx_contract_runs *r, pairs *q) {
   for (int g = BATCH; g <= CONTRACTED; g++)
     if (r->runs[g] != 1) return NX_DECLINED;
   memset(w, 0, sizeof *w);
-  for (int o = A; o <= Y; o++) {
+  for (int o = A; o <= DST; o++) {
     w->offset[o] = r->offset[o];
     for (int g = BATCH; g <= CONTRACTED; g++)
       w->stride[o][g] = r->stride[o][g][0];
@@ -249,10 +256,10 @@ int nx_contract_fill_layouts(nx_contract_view *w, nx_contract_runs *r,
   pairs q;
   q.l[A] = *a;
   q.l[B] = *b;
-  q.l[Y] = *y;
+  q.l[DST] = *y;
   q.init = i != NULL;
-  q.l[I].rank = 0;
-  if (i) q.l[I] = *i;
+  q.l[INIT].rank = 0;
+  if (i) q.l[INIT] = *i;
   int e = pairs_of(&q, nb, nc, ps);
   if (e) return e;
   return fill_of(w, r, &q);

@@ -664,7 +664,7 @@ const nx_cpu_row_table nx_cpu_rows = {
    efficiency core. A cast's own is between dtypes that are their
    carriers, by the wider (nx_cpu_cast_cost). */
 typedef struct {
-  uint16_t narrow, wide, complex;
+  uint16_t narrow, wide, cplx;
 } kind_cost;
 
 static const kind_cost op1_costs[NX_OP1_COUNT] = {
@@ -726,7 +726,7 @@ static const uint16_t stage_costs[NX_DTYPE_COUNT] = {
 /* [c] at the class of [dt]. */
 static double class_cost(const kind_cost *c, int dt) {
   nx_dtype_row row = nx_dtype_row_of(dt);
-  if (row.kind == NX_KIND_COMPLEX) return c->complex;
+  if (row.kind == NX_KIND_COMPLEX) return c->cplx;
   return row.bits > 32 ? c->wide : c->narrow;
 }
 

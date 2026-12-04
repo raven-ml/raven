@@ -46,10 +46,6 @@
 
 #include "cpu.h"
 
-#if defined(_MSC_VER) && !defined(__clang__)
-#include <intrin.h>
-#endif
-
 /* A slot's group number plus one takes its low ID_BITS bits, its key's
    hash the rest: numberings of fewer than 2^40 rows. */
 #define ID_BITS 40
@@ -140,13 +136,8 @@ typedef struct {
 static uint64_t seed_key[KEYS];
 
 static inline uint64_t mum(uint64_t a, uint64_t b) {
-#if defined(_MSC_VER) && !defined(__clang__)
-  uint64_t hi, lo = _umul128(a, b, &hi);
-  return hi ^ lo;
-#else
   unsigned __int128 p = (unsigned __int128)a * b;
   return (uint64_t)(p >> 64) ^ (uint64_t)p;
-#endif
 }
 
 static inline uint64_t mix(const uint64_t *key, uint64_t h, int j,
