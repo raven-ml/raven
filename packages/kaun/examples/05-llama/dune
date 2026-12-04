@@ -6,6 +6,29 @@
  (modules llama)
  (libraries kaun kaun.hf jsont nx nx.io nx.quant))
 
+; The fine-tuning program's steps, which the example's test and kaun's bench
+; link.
+
+(library
+ (name llama_lora)
+ (modules llama_lora)
+ (libraries llama kaun kaun.hf nx nx.io rune vega))
+
+(executable
+ (name finetune)
+ (modules finetune)
+ (libraries
+  llama
+  llama_lora
+  kaun
+  kaun.hf
+  brot
+  jsont
+  jsont.bytesrw
+  nx
+  nx.io
+  rune))
+
 (executables
  (names main validate)
  (modules main validate)

@@ -1,8 +1,10 @@
 (test
  (name test_llama)
  (package kaun)
+ (modules test_llama)
  (libraries
   llama
+  llama_lora
   kaun
   kaun.hf
   kaun_compiled
@@ -12,3 +14,19 @@
   rune
   vega
   windtrap))
+
+; Writes and reads the PEFT directories of finetune.t.
+
+(executable
+ (name peft_base)
+ (modules peft_base)
+ (libraries kaun kaun.hf nx nx.io))
+
+(env
+ (_
+  (binaries
+   (../finetune.exe as finetune))))
+
+(cram
+ (package kaun)
+ (deps %{bin:finetune} peft_base.exe))

@@ -216,6 +216,64 @@ let of_hf ~placement cfg dt weights =
        else Some (column ~inputs:cfg.dim ~outputs:cfg.vocab_size "lm_head"));
   }
 
+(* The inverse of [of_hf]'s naming: every leaf under its entry's name, a tied
+   model without lm_head. *)
+let to_hf p =
+  let entry name x = (name ^ ".weight", Nx.P x) in
+  let block i b =
+    let at leaf = Printf.sprintf "model.layers.%d.%s" i leaf in
+    [
+      entry (at "input_layernorm") b.attn_norm.Rms_norm.gamma;
+      entry (at "self_attn.q_proj") b.attn.q.w;
+      entry (at "self_attn.k_proj") b.attn.k.w;
+      entry (at "self_attn.v_proj") b.attn.v.w;
+      entry (at "self_attn.o_proj") b.attn.out.w;
+      entry (at "post_attention_layernorm") b.ffn_norm.gamma;
+      entry (at "mlp.gate_proj") b.gate.w;
+      entry (at "mlp.up_proj") b.up.w;
+      entry (at "mlp.down_proj") b.down.w;
+    ]
+  in
+  let head =
+    match p.head with None -> [] | Some l -> [ entry "lm_head" l.Linear.w ]
+  in
+  Nx_io.Archive.of_list
+    (List.concat
+       [
+         [ entry "model.embed_tokens" p.tok.Embedding.table ];
+         List.concat (List.mapi block p.blocks);
+         [ entry "model.norm" p.norm.gamma ];
+         head;
+       ])
+
+(* The checkpoint's module of each matrix [of_hf] reads, matched on the path's
+   segments: [blocks.3.attn.q.w] is [model.layers.3.self_attn.q_proj]. *)
+let targets cfg path =
+  let open Nx.Ptree.Path in
+  let layer i m = Printf.sprintf "model.layers.%d.%s" i m in
+  match segments path with
+  | [ Field "tok"; Field "table" ] ->
+      let embedding = "model.embed_tokens" in
+      Some
+        (if cfg.tied then Kaun_hf.Peft.Tied { embedding; head = "lm_head" }
+         else Embedding embedding)
+  | [
+   Field "blocks";
+   Index i;
+   Field "attn";
+   Field (("q" | "k" | "v") as m);
+   Field "w";
+  ] ->
+      Some (Linear (layer i ("self_attn." ^ m ^ "_proj")))
+  | [ Field "blocks"; Index i; Field "attn"; Field "out"; Field "w" ] ->
+      Some (Linear (layer i "self_attn.o_proj"))
+  | [
+   Field "blocks"; Index i; Field (("gate" | "up" | "down") as m); Field "w";
+  ] ->
+      Some (Linear (layer i ("mlp." ^ m ^ "_proj")))
+  | [ Field "head"; Field "w" ] -> Some (Linear "lm_head")
+  | _ -> None
+
 (* Importing GGUF weights.
 
    llama.cpp's converter names the tensors token_embd, blk.{i}.attn_q, ... and

@@ -196,6 +196,20 @@ val from_file :
 (** [from_file ~placement cfg dt path] is {!of_hf} on the safetensors file
     [path]. *)
 
+val to_hf : ((float, 'b, 'd) Nx.t, 'd) params -> 'd Nx_io.Archive.t
+(** [to_hf p] is [p]'s leaves under the names {!of_hf} reads them from, each
+    leaf itself, so {!of_hf} at [p]'s dtype reads [to_hf p] back as [p]. A tied
+    model has no [lm_head.weight]. *)
+
+val targets : 'd config -> Nx.Ptree.Path.t -> Kaun_hf.Peft.target option
+(** [targets cfg path] is the module of the HuggingFace checkpoint whose weight
+    {!of_hf} reads into the matrix at [path] ({!Kaun_hf.Peft.type-target}):
+    [blocks.3.attn.q.w] is the linear module
+    ["model.layers.3.self_attn.q_proj"], [blocks.3.gate.w] is
+    ["model.layers.3.mlp.gate_proj"] and [head.w] is ["lm_head"]. [tok.table] is
+    the embedding ["model.embed_tokens"], tied to the head ["lm_head"] where
+    [cfg.tied] holds. It is [None] at the norms and at paths of no matrix. *)
+
 (** {1:gguf GGUF checkpoints}
 
     A GGUF file ({!Nx_io.Gguf}) of the [llama] architecture, as llama.cpp's

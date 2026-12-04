@@ -688,70 +688,6 @@ let test_adapted_grad () =
           (fun a -> loss (forward cfg (adapted base a) prompt))
           ads))
 
-(* One AdamW step of the adapters on [objective], with the loss before it. *)
-let step objective (a, opt) ids =
-  let l, g = Rune.value_and_grad adapters (fun a -> objective a ids) a in
-  let a, opt =
-    Vega.adamw_step adapters ~lr:(Vega.rate 1e-2) opt ~params:a ~grads:g
-  in
-  ((a, opt), l)
-
-let test_adapted_step () =
-  Compiled.here ();
-  let cfg, base, ads = adapted_fixture () in
-  let state = T.pair adapters (Vega.adam_ptree adapters) in
-  let fresh () =
-    (T.map adapters (fun _ x -> Nx.copy x) ads, Vega.adamw_init adapters ads)
-  in
-  let compiled =
-    Rune.jit
-      T.(state @-> tensor @-> returns (pair state tensor))
-      (step (fun a ids -> loss (forward cfg (adapted base a) ids)))
-  in
-  let s1, l1 = compiled (T.donate state (fresh ())) prompt in
-  let (a2, _), l2 = compiled (T.donate state s1) prompt in
-  let reference = step (fun a ids -> loss (forward cfg (merged base a) ids)) in
-  let r1, k1 = reference (fresh ()) prompt in
-  let (b2, _), k2 = reference r1 prompt in
-  equal ~msg:"the losses of the two steps"
-    (pair near_value near_value)
-    (value_of k1, value_of k2)
-    (value_of l1, value_of l2);
-  equal ~msg:"the adapters after two steps" near_leaves (by_path adapters b2)
-    (by_path adapters a2)
-
-(* [Llama.hidden] with each block staged by [Rune.remat]: the block is the
-   staged function's capture and the stream its argument. *)
-let hidden_remat cfg (p : _ Llama.params) ids =
-  let batch = Nx.dim 0 ids and seq = Nx.dim 1 ids in
-  let index = Kaun.Cache_index.whole ~batch ~seq () in
-  let nothing = Llama.cache ~placement:host cfg ~slots:0 f64 in
-  List.fold_left2
-    (fun x b c ->
-      Rune.remat
-        T.(tensor @-> returns tensor)
-        (fun x -> fst (Llama.block cfg b c index x))
-        x)
-    (Kaun.Embedding.apply p.tok ids)
-    p.blocks nothing
-
-let test_adapted_remat () =
-  let cfg, base, ads = adapted_fixture () in
-  let forward p = Llama.logits cfg p (hidden_remat cfg p prompt) in
-  equal ~msg:"the forward" near_value
-    (value_of
-       (Llama.logits cfg (merged base ads)
-          (Llama.hidden cfg (merged base ads) prompt)))
-    (value_of (forward (adapted base ads)));
-  let expected = by_path adapters (merged_grad cfg base ads) in
-  let grad a =
-    Rune.grad adapters (fun a -> loss (forward (adapted base a))) a
-  in
-  equal ~msg:"Rune.grad" near_leaves expected (by_path adapters (grad ads));
-  Compiled.here ();
-  equal ~msg:"Rune.jit of Rune.grad" near_leaves expected
-    (by_path adapters (Rune.jit T.(adapters @-> returns adapters) grad ads))
-
 (* Two ragged prompts through caches, then two more tokens a lane: each call's
    logits and the caches it leaves. *)
 let decode cfg p =
@@ -781,6 +717,241 @@ let test_adapted_decode () =
     (decode cfg (merged base ads))
     (decode cfg (adapted base ads))
 
+(* Fine-tuning
+
+   The program's steps on a float32 model: its compiled step, the files of its
+   state, PEFT's files through [Llama.targets], and the merged checkpoint. *)
+
+module Tune = Llama_lora
+module Peft = Kaun_hf.Peft
+
+let f32 = Nx.float32
+let tune_adapters : (Nx.host Tune.adapters, Nx.host) T.t = Tune.adapters ()
+let tune_state : (Nx.host Tune.state, Nx.host) T.t = Tune.state ()
+let lr = 1e-2
+
+(* A float32 model and its adapters at rank 2, each [b] drawn so that the
+   adapters change what the model computes. *)
+let tune_fixture ~tied =
+  let st = Random.State.make [| 11 |] in
+  let cfg = cfg ~tied in
+  let base = model st f32 cfg in
+  let draw _ x =
+    let n = Array.fold_left ( * ) 1 (Nx.shape x) in
+    of_floats (Nx.dtype x) (Nx.shape x)
+      (Array.init n (fun _ -> 0.4 *. (Random.State.float st 1. -. 0.5)))
+  in
+  let made = Tune.init ~key:(Nx.Rng.key 3) ~rank:2 base in
+  (cfg, base, made, T.map tune_adapters draw made)
+
+(* Batch [k]: two lanes of five tokens and the tokens that follow them, in a
+   sequence that repeats every four tokens. *)
+let tokens k =
+  let ids off =
+    Nx.create Nx.int64 [| 2; 5 |]
+      (Array.init 10 (fun i -> Int64.of_int ((k + i + off) mod 4)))
+  in
+  (ids 0, ids 1)
+
+(* [n] steps from batch [from], the state each gives and their losses. *)
+let train step state ~from n =
+  let rec go state k losses =
+    if k = from + n then (state, List.rev losses)
+    else
+      let ids, labels = tokens k in
+      let state, l = step state ids labels in
+      go state (k + 1) (Nx.item [] l :: losses)
+  in
+  go state from []
+
+let fresh made = Tune.start (T.map tune_adapters (fun _ x -> Nx.copy x) made)
+
+(* What [Tune.step] states: one AdamW step at the rate [lr] and the default
+   weight decay, on the mean cross-entropy of the adapted model's logits, and
+   the loss before it. The reference computes it uncompiled, without remat, on
+   the merged model. *)
+let eager_step cfg base (a, opt) ids labels =
+  let loss a =
+    let p =
+      Lora.merged
+        (module Llama.Params)
+        (Lora.adapted (module Llama.Params) ~scale base a)
+    in
+    Kaun.Loss.softmax_cross_entropy_sparse (forward cfg p ids) labels
+  in
+  let l, grads = Rune.value_and_grad tune_adapters loss a in
+  let a, opt =
+    Vega.adamw_step tune_adapters ~lr:(Vega.rate lr) opt ~params:a ~grads
+  in
+  ((a, opt), l)
+
+(* The two sides round differently: the merged matrices once more, and the
+   compiled program in its own order. At float32 the losses and the factors
+   after a step agree within some of float32's roundings, 1e-6 of their size. A
+   step without weight decay moves a factor by 1e-4 of its size, and one at
+   another rate, with another scale or without a block's gradient, by more. *)
+let near_step = pair (array int) (array (float_rel ~rel:2e-6 ~abs:1e-7))
+
+let test_tune_step () =
+  Compiled.here ();
+  let cfg, base, _, ads = tune_fixture ~tied:true in
+  let compiled, losses =
+    train (Tune.step cfg ~scale ~lr base) (fresh ads) ~from:0 2
+  in
+  let eager, expected = train (eager_step cfg base) (fresh ads) ~from:0 2 in
+  equal ~msg:"the losses" (list (float_rel ~rel:2e-6 ~abs:0.)) expected losses;
+  equal ~msg:"the adapters after two steps"
+    (list (pair string near_step))
+    (by_path tune_adapters (fst eager))
+    (by_path tune_adapters (fst compiled))
+
+let test_tune_loss () =
+  Compiled.here ();
+  let cfg, base, made, _ = tune_fixture ~tied:true in
+  let step = Tune.step cfg ~scale ~lr base in
+  let _, losses = train step (Tune.start made) ~from:0 6 in
+  less float_exact ~than:(List.hd losses) (List.nth losses 5)
+
+let with_dir f =
+  let dir = Filename.temp_dir "llama-lora" "" in
+  let rm () =
+    Array.iter (fun n -> Sys.remove (Filename.concat dir n)) (Sys.readdir dir);
+    Sys.rmdir dir
+  in
+  Fun.protect ~finally:rm (fun () -> f dir)
+
+(* Four steps in one run, and two steps, a save, a load into a fresh state and a
+   fresh step, then two steps. *)
+let test_tune_resume () =
+  Compiled.here ();
+  let cfg, base, made, _ = tune_fixture ~tied:true in
+  let whole, losses =
+    train (Tune.step cfg ~scale ~lr base) (fresh made) ~from:0 4
+  in
+  with_dir (fun dir ->
+      let path = Filename.concat dir "state.safetensors" in
+      let half, _ =
+        train (Tune.step cfg ~scale ~lr base) (fresh made) ~from:0 2
+      in
+      Tune.save path half;
+      let loaded = Tune.load path ~like:(fresh made) in
+      let resumed, rest =
+        train (Tune.step cfg ~scale ~lr base) loaded ~from:2 2
+      in
+      equal ~msg:"the last two losses" (list float_exact)
+        (List.filteri (fun i _ -> i >= 2) losses)
+        rest;
+      equal ~msg:"the state"
+        (list (pair string value))
+        (by_path tune_state whole)
+        (by_path tune_state resumed))
+
+let tied_name tied = if tied then "tied" else "untied"
+
+let test_peft_roundtrip =
+  cases ~id:tied_name "PEFT's files hold the adapters, bit for bit"
+    [ true; false ] (fun tied ->
+      let cfg, base, _, ads = tune_fixture ~tied in
+      let targets = Llama.targets cfg in
+      with_dir (fun dir ->
+          Peft.save dir
+            (Peft.of_adapters
+               (module Llama.Params)
+               ~targets (Peft.empty ~scale) ads);
+          let file = Peft.load f32 dir in
+          equal ~msg:"the tie" bool tied file.tied;
+          equal ~msg:"the adapters"
+            (list (pair string value))
+            (by_path tune_adapters ads)
+            (by_path tune_adapters
+               (Peft.to_adapters (module Llama.Params) ~targets file base))))
+
+(* Values that float32 sums in two orders give. *)
+let near32 = pair (array int) (array (float_rel ~rel:1e-5 ~abs:1e-5))
+
+(* The model's checkpoint as [files] of [dir], each a list of entry names. *)
+let write_checkpoint base dir files =
+  let entries = Llama.to_hf base in
+  List.map
+    (fun (file, names) ->
+      let path = Filename.concat dir file in
+      Nx_io.save_safetensors
+        ~metadata:[ ("format", "pt") ]
+        path
+        (Nx_io.Archive.of_list
+           (List.map
+              (fun n -> (n, Option.get (Nx_io.Archive.find n entries)))
+              names));
+      path)
+    files
+
+(* A checkpoint in two files, its first block in one and the rest in the other,
+   merged into another directory and read back by [Llama.of_hf]. *)
+let test_merged_export =
+  cases ~id:tied_name
+    "the merged checkpoint computes the adapted model's logits" [ true; false ]
+    (fun tied ->
+      let cfg, base, _, ads = tune_fixture ~tied in
+      let names = Nx_io.Archive.names (Llama.to_hf base) in
+      let first n = String.starts_with ~prefix:"model.layers.0." n in
+      let one, two = List.partition first names in
+      let targets = Llama.targets cfg in
+      let t =
+        Peft.of_adapters (module Llama.Params) ~targets (Peft.empty ~scale) ads
+      in
+      with_dir (fun src ->
+          with_dir (fun dst ->
+              let files =
+                write_checkpoint base src
+                  [ ("a.safetensors", one); ("b.safetensors", two) ]
+              in
+              Peft.merge_files (module Llama.Params) ~targets t base files dst;
+              let out =
+                List.map (Filename.concat dst)
+                  [ "a.safetensors"; "b.safetensors" ]
+              in
+              let merged =
+                Llama.of_hf ~placement:host cfg f32
+                  (Nx_io.Archive.union (List.map Nx_io.load_safetensors out))
+              in
+              let adapted =
+                Lora.adapted (module Llama.Params) ~scale base ads
+              in
+              equal near32
+                (value_of (forward cfg adapted prompt))
+                (value_of (forward cfg merged prompt)))))
+
+(* A checkpoint without the weight of a projection that has an adapter: the
+   merge would leave the adapter out. *)
+let test_merged_refuses () =
+  let cfg, base, _, ads = tune_fixture ~tied:true in
+  let targets = Llama.targets cfg in
+  let t =
+    Peft.of_adapters (module Llama.Params) ~targets (Peft.empty ~scale) ads
+  in
+  let down = "model.layers.1.mlp.down_proj" in
+  let names =
+    List.filter
+      (fun n -> n <> down ^ ".weight")
+      (Nx_io.Archive.names (Llama.to_hf base))
+  in
+  with_dir (fun src ->
+      with_dir (fun parent ->
+          let files =
+            write_checkpoint base src [ ("model.safetensors", names) ]
+          in
+          let dst = Filename.concat parent "merged" in
+          raises
+            (Failure
+               (Printf.sprintf
+                  "Kaun_hf.Peft.merge_files: %s: no entry %s.weight in the \
+                   files"
+                  down down))
+            (fun () ->
+              Peft.merge_files (module Llama.Params) ~targets t base files dst);
+          equal ~msg:"the merged directory exists" bool false
+            (Sys.file_exists dst)))
+
 let () =
   exit
     (run "llama"
@@ -802,14 +973,26 @@ let () =
                test_adapted_forward;
              test "Rune.grad of the adapters is the merged model's"
                test_adapted_grad;
-             test
-               "a compiled AdamW step of the adapters, its state donated, \
-                steps twice as the merged model's"
-               test_adapted_step;
-             test "a Rune.remat per block captures the adapted block"
-               test_adapted_remat;
              test "decoding through caches reads the adapted model"
                test_adapted_decode;
+           ];
+         group "fine-tuning"
+           [
+             test
+               "a compiled step, its state donated, steps twice as an eager \
+                AdamW step on the merged model"
+               test_tune_step;
+             test "six compiled steps lower the loss" test_tune_loss;
+             test
+               "a run resumed from a saved state steps as one that never \
+                stopped"
+               test_tune_resume;
+             test_peft_roundtrip;
+             test_merged_export;
+             test
+               "merge_files refuses a checkpoint without an adapted weight, \
+                before it writes"
+               test_merged_refuses;
            ];
          group "gguf"
            [
