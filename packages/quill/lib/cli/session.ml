@@ -72,22 +72,22 @@ type t = {
   mutable closed : bool;
   mutable thread : Thread.t option;
   mutable awaiting : Unix.file_descr list;
-      (* The pipes each {!await} blocks on, written at each change. *)
+      (* The pipes of the {!await}s that no change woke yet. *)
 }
 
 let locked t f = Mutex.protect t.lock f
 
-(* [notify fd] writes to a pipe that is non-blocking: a full pipe already wakes
-   its reader. *)
-let notify fd =
-  try ignore (Unix.single_write_substring fd "x" 0 1)
-  with Unix.Unix_error ((EAGAIN | EWOULDBLOCK), _, _) -> ()
+(* [notify fd] writes the one byte that wakes an {!await}. Each pipe is written
+   once, at the change that wakes it, so the write never fills it and never
+   blocks. *)
+let notify fd = ignore (Unix.single_write_substring fd "x" 0 1)
 
 (* Call with the lock held. *)
 let changed t =
   t.generation <- t.generation + 1;
   Condition.broadcast t.changed;
-  List.iter notify t.awaiting
+  List.iter notify t.awaiting;
+  t.awaiting <- []
 
 let requests doc =
   List.mapi (fun i -> Notebook.request (i + 1)) (Quill_doc.cells doc)
@@ -806,8 +806,8 @@ let create ~runner doc =
   t
 
 (* A condition variable has no timeout, so [await] blocks in [select] on a pipe
-   of its own, which each change writes. Every change moves the generation, so a
-   readable pipe ends the wait. *)
+   of its own, which the next change writes. Every change moves the generation,
+   so a readable pipe ends the wait. *)
 let await ?(until = infinity) t g =
   let r, w = Child.creating (Unix.pipe ~cloexec:true) in
   let ready () = t.generation > g || t.closed in
@@ -816,7 +816,6 @@ let await ?(until = infinity) t g =
       Unix.close r;
       Unix.close w)
   @@ fun () ->
-  Unix.set_nonblock w;
   locked t (fun () -> t.awaiting <- w :: t.awaiting);
   let rec wait () =
     let left = until -. Unix.gettimeofday () in
