@@ -12,8 +12,10 @@
    blocks then a dense head) trained one full step with Adam; - a single Linear
    layer (512 -> 512, batch 128) forward, and forward+backward; - a layer norm
    over 8 x 512 tokens of 512 features; - causal attention over 8 heads of 256
-   positions, with and without sinks, forward, and its gradient in the
-   queries, and that gradient compiled.
+   positions, with and without sinks, forward, and its gradient in the queries,
+   and that gradient compiled; - the compiled LoRA training step of a small
+   Llama (2 blocks of 64 features, a tied table of 256 tokens, rank 8, batch 4
+   of 32 tokens), its state donated from one call to the next.
 
    Every case measures only the operation: inputs, parameters and optimizer
    state are built once in setup, outside the timed region. The train-step cases
@@ -78,6 +80,47 @@ module Cnn = struct
     let h = Pool.max ~window:[| 2; 2 |] (Fn.relu (Conv.apply p.c2 h)) in
     Linear.apply p.head (Nx.reshape [| cnn_batch; -1 |] h)
 end
+
+(* The Llama example's LoRA step over a small Llama. Each weight is copied to
+   storage of its own, as a loaded model's is: a zero initializer's constant
+   would fold into the compiled program. The setup compiles the step with one
+   call, and each measured call steps the state the call before returned. *)
+let lora_cfg : Nx.host Llama.config =
+  {
+    vocab_size = 256;
+    dim = 64;
+    n_layers = 2;
+    n_heads = 4;
+    n_kv_heads = 2;
+    head_dim = 16;
+    hidden_dim = 128;
+    norm_eps = 1e-5;
+    rope = Kaun.Rope.make ~head_dim:16 ~context:64 ();
+    tied = true;
+  }
+
+let lora_step () =
+  let params = Nx.Ptree.instantiate (module Llama.Params) in
+  let model =
+    Nx.Ptree.map params
+      (fun _ x -> Nx.copy x)
+      (Llama.make ~key:(Nx.Rng.key 0) lora_cfg)
+  in
+  let adapters = Llama_lora.init ~key:(Nx.Rng.key 1) ~rank:8 model in
+  let step = Llama_lora.step lora_cfg ~scale:(Kaun.Lora.Alpha 16.) ~lr model in
+  let tokens off =
+    Nx.init Nx.int64 [| 4; 32 |] (fun i ->
+        Int64.of_int (((i.(0) * 32) + i.(1) + off) mod 256))
+  in
+  let ids = tokens 0 and labels = tokens 1 in
+  let state = ref (Llama_lora.start adapters) in
+  let call () =
+    let s, loss = step !state ids labels in
+    state := s;
+    Nx.sync loss
+  in
+  call ();
+  call
 
 (* One-hot labels [0; 1; ...; d_out-1] cycled over [n] rows. *)
 let one_hot n =
@@ -213,6 +256,11 @@ let () =
           Thumper.bench "causal sinks 8x256x64" (fun () -> attend ~sinks aq);
           Thumper.bench "causal sinks 8x256x64 grad" (fun () ->
               attend_grad ~sinks aq);
+        ];
+      Thumper.group "Lora"
+        [
+          Thumper.bench_with_setup ~setup:lora_step "llama train step compiled"
+            (fun call -> call ());
         ];
     ]
   |> exit
