@@ -324,6 +324,28 @@ let static_models =
           let m, c, p = changed growing in
           raises_match (Exn.invalid_arg ~sub:"site b: the model is not static")
             (fun () -> run m c p));
+      cases "a site that fails runs the model's handlers" ~id:fst interpreters
+        (fun (_, run) ->
+          let ran = ref false and lock = Mutex.create () in
+          let m, c, p =
+            changed (fun later ->
+                M.v Nx.float64 two Nx.Ptree.tensor (fun () ->
+                    let a = M.sample std in
+                    let b =
+                      Mutex.protect lock (fun () ->
+                          Fun.protect
+                            ~finally:(fun () -> ran := true)
+                            (fun () ->
+                              M.sample
+                                (D.iid [| (if !later then 4 else 3) |] std)))
+                    in
+                    ({ a; b }, M.sample std)))
+          in
+          ran := false;
+          raises_match (Exn.invalid_arg ~sub:"site b: the model is not static")
+            (fun () -> run m c p);
+          equal ~msg:"the model's finally ran" bool true !ran;
+          equal ~msg:"its mutex is free" bool true (Mutex.try_lock lock));
       test "a sample inside a map does not reach the result unchanged"
         (fun () ->
           raises_match

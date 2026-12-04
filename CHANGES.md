@@ -89,6 +89,8 @@ All notable changes to this project will be documented in this file.
 
 ### Norn
 
+- A site or factor that `Norn_model.v` or an interpreter refuses raises inside
+  the model, so its `Fun.protect`, `try` and `Mutex.protect` run.
 - New `norn.top`, whose `Norn_top.observe` and `Norn_top.observe_bij` count
   the tensors a distribution or a bijector holds of its caller that have
   ended. It installs them with `#install_observer` where the toplevel has it,

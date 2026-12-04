@@ -210,9 +210,13 @@ let v dtype latent observed gen =
     | Sample d ->
         Some
           (fun k ->
-            let x, s = learn d in
-            seen := s :: !seen;
-            Effect.Deep.continue k x)
+            match learn d with
+            | x, s ->
+                seen := s :: !seen;
+                Effect.Deep.continue k x
+            | exception x ->
+                let bt = Printexc.get_raw_backtrace () in
+                Effect.Deep.discontinue_with_backtrace k x bt)
     | Factor _ -> Some (fun k -> Effect.Deep.continue k ())
     | _ -> None
   in
@@ -347,44 +351,57 @@ let run (type d) (m : (_, _, _, d) t) context (a : d answer) ~(factor : d factor
   let n = Array.length m.sites in
   let handed : d Nx.packed option array = Array.make n None in
   let next = ref 0 in
+  (* Site [!next]'s value for [d], its state set once the answer returns, so
+     that a model which catches a failure goes on from the site that failed. *)
+  let site (type x f e) (d : (x, f, e) D.t) : x =
+    let i = !next in
+    if i >= n then
+      invalid_argf
+        "%s: the model is not static: it performs a %s sample, %s, when it was \
+         built with %d"
+        context
+        (nth (i + 1))
+        (describe (D.family d) (D.shape d))
+        n;
+    let l = m.sites.(i) in
+    static_check context l d;
+    match Nx.Placement.same (D.placement d) m.at with
+    | None ->
+        invalid_argf
+          "%s: site %s: the distribution lies on another device set than the \
+           model"
+          context l.site.name
+    | Some Type.Equal ->
+        let x = a.answer i l d in
+        next := i + 1;
+        handed.(i) <- Some (pack d x);
+        x
+  in
+  let factored (type f e) (l : (float, f, e) Nx.t) =
+    match Nx.Placement.same (Nx.placement l) m.at with
+    | None ->
+        invalid_argf "%s: a factor lies on another device set than the model"
+          context
+    | Some Type.Equal -> factor.factor l
+  in
   let effc : type b. b Effect.t -> ((b, _) Effect.Deep.continuation -> _) option
       = function
     | Sample d ->
         Some
           (fun k ->
-            let i = !next in
-            if i >= n then
-              invalid_argf
-                "%s: the model is not static: it performs a %s sample, %s, \
-                 when it was built with %d"
-                context
-                (nth (i + 1))
-                (describe (D.family d) (D.shape d))
-                n;
-            let l = m.sites.(i) in
-            static_check context l d;
-            match Nx.Placement.same (D.placement d) m.at with
-            | None ->
-                invalid_argf
-                  "%s: site %s: the distribution lies on another device set \
-                   than the model"
-                  context l.site.name
-            | Some Type.Equal ->
-                next := i + 1;
-                let x = a.answer i l d in
-                handed.(i) <- Some (pack d x);
-                Effect.Deep.continue k x)
+            match site d with
+            | x -> Effect.Deep.continue k x
+            | exception x ->
+                let bt = Printexc.get_raw_backtrace () in
+                Effect.Deep.discontinue_with_backtrace k x bt)
     | Factor l ->
         Some
           (fun k ->
-            match Nx.Placement.same (Nx.placement l) m.at with
-            | None ->
-                invalid_argf
-                  "%s: a factor lies on another device set than the model"
-                  context
-            | Some Type.Equal ->
-                factor.factor l;
-                Effect.Deep.continue k ())
+            match factored l with
+            | () -> Effect.Deep.continue k ()
+            | exception x ->
+                let bt = Printexc.get_raw_backtrace () in
+                Effect.Deep.discontinue_with_backtrace k x bt)
     | _ -> None
   in
   let p, y =
