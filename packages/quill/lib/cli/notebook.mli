@@ -10,9 +10,11 @@
     new figures first, named by their contents so that none is overwritten, then
     the notebook, to a temporary file in its directory, of the notebook's mode,
     synced to disk and renamed over it, then it deletes the figures nothing
-    references. A writer holds an advisory lock on the notebook while it writes,
-    so a writer in another process is refused; writers in one process take turns
-    themselves. Readers take no lock.
+    references. A writer holds an advisory lock from its read of the bytes to
+    its last write, so a writer in another process is refused; writers in one
+    process take turns themselves. The lock is on [.NAME.lock], a file beside
+    the notebook [NAME], which the writer removes once done; one left by a
+    writer that died locks nothing. Readers take no lock.
 
     The rule holds between writers that take the lock. An editor that takes no
     lock and saves between a writer's check of the bytes and its rename is

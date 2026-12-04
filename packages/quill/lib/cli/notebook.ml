@@ -40,7 +40,9 @@ let temp_file path perm =
 (* [write_file path s] writes [s] to [path] through a temporary file in the same
    directory, synced, then renamed over it, so a reader sees the old bytes or
    the new ones, never a part. The file keeps the mode it had; a new one takes
-   the process's default. *)
+   the process's default. The mode is set again once the file exists, since the
+   umask took bits from it. Windows has no umask and no [fchmod]: there the
+   mode's one bit it keeps, read-only, is set at creation. *)
 let write_file path s =
   let mode =
     match Unix.stat path with
@@ -49,16 +51,17 @@ let write_file path s =
   in
   let tmp, fd = temp_file path (Option.value ~default:0o666 mode) in
   match
-    Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
-    Option.iter (Unix.fchmod fd) mode;
-    let n = String.length s in
-    let rec write off =
-      if off < n then write (off + Unix.write_substring fd s off (n - off))
-    in
-    write 0;
-    Unix.fsync fd
+    ( Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
+      if not Sys.win32 then Option.iter (Unix.fchmod fd) mode;
+      let n = String.length s in
+      let rec write off =
+        if off < n then write (off + Unix.write_substring fd s off (n - off))
+      in
+      write 0;
+      Unix.fsync fd );
+    Sys.rename tmp path
   with
-  | () -> Sys.rename tmp path
+  | () -> ()
   | exception e ->
       Sys.remove tmp;
       raise e
@@ -416,29 +419,50 @@ let holds r (path, bytes) =
 
 let writing = ref ignore
 
-(* [locked_bytes fd] is the bytes of the file open on [fd]. *)
-let locked_bytes fd =
-  ignore (Unix.lseek fd 0 SEEK_SET);
-  In_channel.input_all (Unix.in_channel_of_descr fd)
+(* [lock_file file] is the file a quill locks to write [file]: [.NAME.lock]
+   beside it, there while a quill writes. A lock on [file] itself would hold it
+   open through the rename that replaces it, which Windows refuses, and would
+   keep others from reading it there. *)
+let lock_file file =
+  Filename.concat (Filename.dirname file)
+    ("." ^ Filename.basename file ^ ".lock")
 
-(* [with_lock file f] is [f bytes], run holding a lock on [file], whose bytes
-   are [bytes] then. A process's locks on a file go with the first descriptor it
-   closes on it, so the bytes are read through the locked one. A file renamed
-   over [file] while it was being locked is locked anew. *)
+(* [with_lock file f] is [f bytes], run holding the lock of [file], whose bytes
+   are [bytes] then. The lock covers the read and every write [f] makes. The
+   lock file is removed while held, so that a quill that opened it meanwhile
+   finds it gone once it locks it, and locks a new one; Windows removes a file
+   held open only when each descriptor allows it. *)
 let rec with_lock file f =
-  match Unix.openfile file [ O_RDWR; O_CLOEXEC ] 0 with
+  let lock = lock_file file in
+  match
+    Unix.openfile lock [ O_RDWR; O_CREAT; O_CLOEXEC; O_SHARE_DELETE ] 0o644
+  with
   | exception Unix.Unix_error (e, _, _) ->
-      failed "%s: %s" file (Unix.error_message e)
+      failed "%s: %s" lock (Unix.error_message e)
   | fd -> (
-      let close () = Unix.close fd in
-      match Unix.lockf fd F_TLOCK 0 with
-      | exception Unix.Unix_error _ ->
-          close ();
-          failed "%s: another quill is writing it" file
-      | () when not (Cache.locks fd file) ->
-          close ();
-          with_lock file f
-      | () -> Fun.protect ~finally:close (fun () -> f (locked_bytes fd)))
+      (* [None] when the lock file was removed or replaced since it opened. *)
+      let attempt () =
+        match Unix.lockf fd F_TLOCK 0 with
+        | exception Unix.Unix_error _ ->
+            Some (failed "%s: another quill is writing it" file)
+        | () when not (Cache.locks fd lock) -> None
+        | () ->
+            let held =
+              match read_file file with
+              | exception Sys_error e -> failed "%s" e
+              | bytes -> f bytes
+            in
+            Some
+              (let* () =
+                 writing_to lock @@ fun () ->
+                 try Ok (Unix.unlink lock)
+                 with Unix.Unix_error (ENOENT, _, _) -> Ok ()
+               in
+               held)
+      in
+      match Fun.protect ~finally:(fun () -> Unix.close fd) attempt with
+      | Some result -> result
+      | None -> with_lock file f)
 
 let write r =
   let file = Quill_doc.file r.doc in

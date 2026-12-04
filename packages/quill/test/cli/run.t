@@ -29,6 +29,11 @@ nothing.
   $ test -e cache
   [1]
 
+The writer's lock file, .plain.md.lock, is gone once the run wrote.
+
+  $ test -e .plain.md.lock
+  [1]
+
 check passes after a run, and fails after an edit to a cell.
 
   $ quill check plain.md

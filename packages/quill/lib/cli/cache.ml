@@ -182,12 +182,13 @@ let write_files dir files =
 (* [locks fd file] is whether [fd], open on [file], is still the file at that
    path. A quill that removes the lock file does so holding the lock, and a
    quill that waited on it then holds the lock of a file that is gone, which
-   locks nothing. *)
+   locks nothing. Where Windows keeps a removed file's name until its last
+   descriptor closes, [stat] of that name is refused with [EACCES]. *)
 let locks fd file =
   let held = Unix.fstat fd in
   match Unix.stat file with
   | now -> held.st_dev = now.st_dev && held.st_ino = now.st_ino
-  | exception Unix.Unix_error (ENOENT, _, _) -> false
+  | exception Unix.Unix_error ((ENOENT | EACCES), _, _) -> false
 
 (* [with_lock file f] is [f ()], run holding a lock on [file], which it creates.
    [f] may remove [file]. *)
