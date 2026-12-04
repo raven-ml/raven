@@ -134,25 +134,59 @@ let has_bytes (type v s d) (x : (v, s, d) Value.t) =
    and its shard there over several. *)
 type at = One | Piece of int
 
+(* Whether array [a'] of operand [j] lies apart from [b], the live buffer of
+   [a], or reads it as [a] places it, being at a position of [own]. Overlap is
+   asked first: rig allocates a dead buffer's reason. *)
+let apart ~own a b j a' =
+  let b' = A.buffer a' in
+  (b' != b && not (Rig.Buffer.overlaps b' b && unconsumed b'))
+  || (List.mem j own && identical a a')
+
+(* Whether every array of operand [j], [x], is {!apart}, walked without
+   {!Prim.arrays}'s array for one. *)
+let rec arrays_apart : type v s d w r.
+    own:int list ->
+    (w, r) A.t ->
+    Rig.Buffer.t ->
+    int ->
+    (v, s, d) Value.t ->
+    bool =
+ fun ~own a b j x ->
+  match x with
+  | Value.Array { a = a'; _ } -> apart ~own a b j a'
+  | Value.Shards { arrays; _ } -> shards_apart ~own a b j arrays 0
+  | Value.Handle { over } -> arrays_apart ~own a b j over
+  | Value.Traced _ -> true
+
+and shards_apart : type v s w r.
+    own:int list ->
+    (w, r) A.t ->
+    Rig.Buffer.t ->
+    int ->
+    (v, s) A.t iarray ->
+    int ->
+    bool =
+ fun ~own a b j arrays k ->
+  k = Iarray.length arrays
+  || apart ~own a b j (Iarray.get arrays k)
+     && shards_apart ~own a b j arrays (k + 1)
+
+let rec alone operands ~own a b j =
+  j = Array.length operands
+  ||
+  let (Value.Any y) = operands.(j) in
+  arrays_apart ~own a b j y && alone operands ~own a b (j + 1)
+
 (* The buffer of a handle's array [a], if it holds the result over memory no
    earlier reuse took and every operand of [operands] lies apart from its memory
    but those at positions of [own], which may read it as [a] places it and no
-   other way: a view of the array in another layout reads other indices of
-   it. *)
+   other way: a view of the array in another layout reads other indices of it. A
+   call asks this of each result it pairs, over every operand, so it allocates
+   nothing. *)
 let held operands ~own dt layout a =
-  let n = Array.length operands in
   let b = A.buffer a in
-  let apart j a' =
-    (not (share (A.buffer a') b)) || (List.mem j own && identical a a')
-  in
-  let rec alone j =
-    j = n
-    ||
-    let (Value.Any y) = operands.(j) in
-    ((not (has_bytes y)) || Iarray.for_all (apart j) (Prim.arrays y))
-    && alone (j + 1)
-  in
-  if holds dt layout a && unconsumed b && alone 0 then Some b else None
+  if holds dt layout a && unconsumed b && alone operands ~own a b 0 then Some b
+  else None
 
 (* The buffer of the array of [x] that a reuse at [at] takes, [x] a handle with
    an array there that {!held} holds for a result of [dt] and [layout]. *)
