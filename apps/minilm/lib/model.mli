@@ -36,10 +36,8 @@
     float32, on the devices its entries lie on.
 
     {[
-    let m =
-      Minilm_unikernel.Model.v ~config ~tokenizer ~max_tokens:256 entries
-    in
-    let e = Minilm_unikernel.Model.embed m [ "A cat sat."; "A dog ran." ] in
+    let m = Minilm.Model.v ~config ~tokenizer ~max_tokens:256 entries in
+    let e = Minilm.Model.embed m [ "A cat sat."; "A dog ran." ] in
     Nx.shape e (* [| 2; 384 |] *)
     ]} *)
 

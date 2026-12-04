@@ -54,5 +54,4 @@ let model ?offline () =
       (fun n -> (n, Option.get (Nx_io.Archive.find n weights)))
       (Nx_io.Archive.names weights)
   in
-  Minilm_unikernel.Model.v ~config ~tokenizer
-    ~max_tokens:(max_tokens ?offline ()) entries
+  Minilm.Model.v ~config ~tokenizer ~max_tokens:(max_tokens ?offline ()) entries

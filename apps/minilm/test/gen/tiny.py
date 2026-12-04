@@ -22,9 +22,9 @@ as transformers saves it, a WordPiece tokenizer over a small vocabulary,
 and sentence-transformers' embeddings of fixed texts by that model under
 mean pooling and normalisation, at float32 and float64.
 
-    uv run apps/minilm-unikernel/test/gen/tiny.py OUT
+    uv run apps/minilm/test/gen/tiny.py OUT
 
-OUT is apps/minilm-unikernel/test/tiny.
+OUT is apps/minilm/test/tiny.
 
 Writes OUT/config.json, OUT/model.safetensors, OUT/tokenizer.json,
 OUT/texts.txt (one text per line), OUT/embeddings32.npy and

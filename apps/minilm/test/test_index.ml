@@ -11,7 +11,7 @@
    frequent. *)
 
 open Windtrap
-module I = Minilm_unikernel.Index
+module I = Minilm.Index
 
 let tol = 1e-6
 let pairs r = List.map (fun (~id, ~score) -> (id, score)) r
@@ -121,4 +121,4 @@ let refuses =
       raises_match (Exn.invalid_arg ~sub:"[1; 3]") (fun () ->
           I.search i ~k:1 (Nx.zeros Nx.float32 [| 1; 3 |])))
 
-let () = exit (run "minilm-unikernel.index" [ exhaustive; add; refuses ])
+let () = exit (run "minilm.index" [ exhaustive; add; refuses ])

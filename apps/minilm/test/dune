@@ -2,14 +2,14 @@
 
 ; test_model.exe compares the model with sentence-transformers on a tiny
 ; random model of all-MiniLM-L6-v2's architecture. tiny/ is written by
-;   uv run apps/minilm-unikernel/test/gen/tiny.py apps/minilm-unikernel/test/tiny
+;   uv run apps/minilm/test/gen/tiny.py apps/minilm/test/tiny
 ; from the repository's root.
 
 (test
- (package minilm-unikernel)
+ (package minilm)
  (name test_model)
  (modules test_model)
- (libraries minilm_unikernel nx nx.io brot jsont jsont.bytesrw windtrap)
+ (libraries minilm nx nx.io brot jsont jsont.bytesrw windtrap)
  (deps
   tiny/config.json
   tiny/model.safetensors
@@ -21,7 +21,7 @@
 ; test_index.exe holds the index to exhaustive scoring at float64.
 
 (test
- (package minilm-unikernel)
+ (package minilm)
  (name test_index)
  (modules test_index)
- (libraries minilm_unikernel nx windtrap))
+ (libraries minilm nx windtrap))

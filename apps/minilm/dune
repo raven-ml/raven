@@ -3,7 +3,7 @@
 ; Keep dune's stricter development set. An odoc warning is an error in every
 ; profile.
 ;
-; minilm-unikernel is a project of its own, so the workspace root's env does not reach it.
+; minilm is a project of its own, so the workspace root's env does not reach it.
 ; WINDTRAP_TIMEOUT bounds every test, so a hung test fails by name and
 ; cannot block a shared watch server.
 

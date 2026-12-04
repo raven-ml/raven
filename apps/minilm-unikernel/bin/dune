@@ -1,8 +1,0 @@
-; minilm-unikernel: embeddings of texts, and search of a file's lines by
-; meaning, on the host. The reference the unikernel is checked against.
-
-(executable
- (name main)
- (public_name minilm-unikernel)
- (package minilm-unikernel)
- (libraries minilm_unikernel minilm_unikernel_hub nx))

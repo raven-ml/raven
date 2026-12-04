@@ -25,8 +25,7 @@ let member name = function
   | Jsont.Object (mems, _) -> Option.map snd (Jsont.Json.find_mem name mems)
   | _ -> None
 
-let wrong name what =
-  failf "Minilm_unikernel.Model.v: config: %s is not %s" name what
+let wrong name what = failf "Minilm.Model.v: config: %s is not %s" name what
 
 let number json name =
   match member name json with
@@ -46,16 +45,13 @@ let string json name =
 let config json =
   (match string json "hidden_act" with
   | Some "gelu" -> ()
-  | Some a ->
-      failf "Minilm_unikernel.Model.v: config: hidden_act %S, not \"gelu\"" a
+  | Some a -> failf "Minilm.Model.v: config: hidden_act %S, not \"gelu\"" a
   | None -> wrong "hidden_act" "a string");
   (match string json "position_embedding_type" with
   | None | Some "absolute" -> ()
   | Some p ->
       failf
-        "Minilm_unikernel.Model.v: config: position_embedding_type %S, not \
-         \"absolute\""
-        p);
+        "Minilm.Model.v: config: position_embedding_type %S, not \"absolute\"" p);
   {
     vocab = int json "vocab_size";
     hidden = int json "hidden_size";
@@ -96,10 +92,10 @@ let pp_shape s = String.concat "; " (Array.to_list (Array.map string_of_int s))
 (* The entry [name] at float32, of shape [shape]. *)
 let entry (type d) (entries : (string * d Nx.packed) list) ~shape name : d f32 =
   match List.assoc_opt name entries with
-  | None -> failf "Minilm_unikernel.Model.v: %s: no such entry" name
+  | None -> failf "Minilm.Model.v: %s: no such entry" name
   | Some (Nx.P x) -> (
       if Nx.shape x <> shape then
-        failf "Minilm_unikernel.Model.v: %s: shape [%s], [%s] expected" name
+        failf "Minilm.Model.v: %s: shape [%s], [%s] expected" name
           (pp_shape (Nx.shape x))
           (pp_shape shape);
       match Nx.Dtype.equal_witness (Nx.dtype x) Nx.float32 with
@@ -109,17 +105,16 @@ let entry (type d) (entries : (string * d Nx.packed) list) ~shape name : d f32 =
           | Nx.Dtype.Float16 | Nx.Dtype.Bfloat16 | Nx.Dtype.Float64 ->
               Nx.cast Nx.float32 x
           | dt ->
-              failf "Minilm_unikernel.Model.v: %s: %s, not a float entry" name
+              failf "Minilm.Model.v: %s: %s, not a float entry" name
                 (Nx.Dtype.name dt)))
 
 let v ~config:json ~tokenizer ~max_tokens entries =
   let c = config json in
   if max_tokens < 2 || max_tokens > c.positions then
-    invalid_argf "Minilm_unikernel.Model.v: max_tokens %d is not in [2, %d]"
-      max_tokens c.positions;
+    invalid_argf "Minilm.Model.v: max_tokens %d is not in [2, %d]" max_tokens
+      c.positions;
   if c.heads <= 0 || c.hidden mod c.heads <> 0 then
-    invalid_argf
-      "Minilm_unikernel.Model.v: %d heads do not divide hidden_size %d" c.heads
+    invalid_argf "Minilm.Model.v: %d heads do not divide hidden_size %d" c.heads
       c.hidden;
   let entry = entry entries in
   let h = c.hidden in

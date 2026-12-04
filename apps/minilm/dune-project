@@ -4,14 +4,14 @@
 ; directory so that a release build of raven's packages (dune build -p)
 ; leaves them out.
 
-(name minilm-unikernel)
+(name minilm)
 
 (version 1.0.0~beta1)
 
 (implicit_transitive_deps false)
 
 (package
- (name minilm-unikernel)
+ (name minilm)
  (synopsis "Sentence embeddings and semantic search on raven")
  (allow_empty)
  (depends

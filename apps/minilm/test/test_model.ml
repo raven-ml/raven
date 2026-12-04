@@ -19,7 +19,7 @@
    and below a narrowing to float16's 11 bits, 2^13 times float32's rounding. *)
 
 open Windtrap
-module M = Minilm_unikernel.Model
+module M = Minilm.Model
 
 let max_tokens = 16
 let c = 16.
@@ -219,7 +219,7 @@ let refuses =
 
 let () =
   exit
-    (run "minilm-unikernel.model"
+    (run "minilm.model"
        [
          group "sentence-transformers" [ reference; dim; empty ];
          group "laws" [ unit_norm; padding; limit; cast; no_tokens ];

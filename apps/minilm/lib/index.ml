@@ -19,7 +19,7 @@ let unit x =
 
 let of_rows x =
   if Nx.ndim x <> 2 then
-    invalid_argf "Minilm_unikernel.Index.of_rows: shape [%s], not 2-d"
+    invalid_argf "Minilm.Index.of_rows: shape [%s], not 2-d"
       (pp_shape (Nx.shape x));
   { rows = unit x }
 
@@ -28,17 +28,15 @@ let length i = Nx.dim 0 i.rows
 
 let add i x =
   if Nx.ndim x <> 2 || Nx.dim 1 x <> dim i then
-    invalid_argf "Minilm_unikernel.Index.add: shape [%s], [n; %d] expected"
+    invalid_argf "Minilm.Index.add: shape [%s], [n; %d] expected"
       (pp_shape (Nx.shape x))
       (dim i);
   { rows = Nx.concatenate ~axis:0 [ i.rows; unit x ] }
 
 let search i ~k q =
-  if k < 0 then
-    invalid_argf "Minilm_unikernel.Index.search: k = %d is negative" k;
+  if k < 0 then invalid_argf "Minilm.Index.search: k = %d is negative" k;
   if Nx.shape q <> [| dim i |] then
-    invalid_argf
-      "Minilm_unikernel.Index.search: query of shape [%s], [%d] expected"
+    invalid_argf "Minilm.Index.search: query of shape [%s], [%d] expected"
       (pp_shape (Nx.shape q))
       (dim i);
   let k = min k (length i) in

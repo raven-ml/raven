@@ -10,13 +10,13 @@
     {!Kaun_hf.download_file} into its cache on first use and read from the cache
     after. *)
 
-val model : ?offline:bool -> unit -> Nx.host Minilm_unikernel.Model.t
+val model : ?offline:bool -> unit -> Nx.host Minilm.Model.t
 (** [model ()] is all-MiniLM-L6-v2 on the host, its entries read in place from
     the cached [model.safetensors]. [offline] is as for
     {!Kaun_hf.download_file}.
 
     Raises [Failure] as {!Kaun_hf.download_file} does, on a file that does not
-    parse, and as {!Minilm_unikernel.Model.v} does. *)
+    parse, and as {!Minilm.Model.v} does. *)
 
 val cached : unit -> bool
 (** [cached ()] is [true] iff every file {!model} reads is in the cache. *)

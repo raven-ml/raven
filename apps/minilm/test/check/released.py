@@ -21,9 +21,9 @@ all-MiniLM-L6-v2, at the commit the command fetches. It needs those weights,
 90 MB from the Hugging Face Hub, which a test run does not hold, so it lives
 outside runtest.
 
-    dune build apps/minilm-unikernel/bin/main.exe
-    uv run apps/minilm-unikernel/test/check/released.py \\
-      _build/default/apps/minilm-unikernel/bin/main.exe
+    dune build apps/minilm/bin/main.exe
+    uv run apps/minilm/test/check/released.py \\
+      _build/default/apps/minilm/bin/main.exe
 
 Embeds fixed texts, one of them past the token limit of 256, with the command
 and with sentence-transformers at float32 and float64, and passes when the
@@ -68,5 +68,5 @@ e64 = embeddings(torch.float64)
 ref = np.abs(e32 - e64).max()
 got = np.abs(ours - e64).max()
 print(f"sentence-transformers float32 to float64: {ref:.3e}")
-print(f"minilm-unikernel to float64:              {got:.3e} (bound {C * ref:.3e})")
+print(f"minilm to float64:              {got:.3e} (bound {C * ref:.3e})")
 sys.exit(0 if got <= C * ref else 1)

@@ -3,17 +3,16 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* minilm-unikernel embed TEXT... prints each text's embedding by
-   all-MiniLM-L6-v2 on a line, its floats separated by spaces. minilm-unikernel
-   search --corpus FILE QUERY prints the lines of FILE closest in meaning to
-   QUERY, one per line after its score. The checkpoint is fetched on first use
-   (Minilm_unikernel_hub). It runs on the host, the reference the unikernel is
-   checked against. *)
+(* minilm embed TEXT... prints each text's embedding by all-MiniLM-L6-v2 on a
+   line, its floats separated by spaces. minilm search --corpus FILE QUERY
+   prints the lines of FILE closest in meaning to QUERY, one per line after its
+   score. The checkpoint is fetched on first use (Minilm_hub). It runs on the
+   host, the reference the unikernel is checked against. *)
 
-open Minilm_unikernel
+open Minilm
 
 (* The program's name in its messages, the same wherever it runs. *)
-let name = "minilm-unikernel"
+let name = "minilm"
 
 let usage =
   String.concat "\n"
@@ -86,7 +85,7 @@ let () =
   | "embed" :: args -> (
       match parse args [] with
       | [] -> fail_usage "embed needs a text"
-      | texts -> print_embeddings (Minilm_unikernel_hub.model ()) texts)
+      | texts -> print_embeddings (Minilm_hub.model ()) texts)
   | "search" :: args -> (
       let corpus = ref "" and k = ref 5 in
       let specs =
@@ -101,7 +100,7 @@ let () =
       | [ query ] ->
           if !corpus = "" then fail_usage "search needs --corpus FILE";
           if !k < 0 then fail_usage "-k must not be negative";
-          search (Minilm_unikernel_hub.model ()) ~corpus:!corpus ~k:!k query
+          search (Minilm_hub.model ()) ~corpus:!corpus ~k:!k query
       | _ -> fail_usage "search needs one query")
   | [ ("-help" | "--help") ] -> print_string (Arg.usage_string [] usage)
   | _ -> fail_usage "embed or search expected"

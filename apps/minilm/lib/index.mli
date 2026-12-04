@@ -19,15 +19,11 @@
     the number of rows times [dim].
 
     {[
-    let i =
-      Minilm_unikernel.Index.of_rows (Minilm_unikernel.Model.embed m documents)
-    in
+    let i = Minilm.Index.of_rows (Minilm.Model.embed m documents) in
     let q =
-      Nx.reshape
-        [| Minilm_unikernel.Model.dim m |]
-        (Minilm_unikernel.Model.embed m [ query ])
+      Nx.reshape [| Minilm.Model.dim m |] (Minilm.Model.embed m [ query ])
     in
-    Minilm_unikernel.Index.search i ~k:3 q
+    Minilm.Index.search i ~k:3 q
     ]} *)
 
 type 'd t

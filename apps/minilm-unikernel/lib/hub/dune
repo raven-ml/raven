@@ -1,8 +1,0 @@
-; minilm_unikernel_hub: all-MiniLM-L6-v2's files fetched from the Hugging
-; Face Hub, read into the values minilm_unikernel takes. It reaches unix
-; through kaun.hf and nx.io, which minilm_unikernel never links. The command
-; and the bench share it.
-
-(library
- (name minilm_unikernel_hub)
- (libraries minilm_unikernel nx nx.io kaun.hf brot jsont jsont.bytesrw))
