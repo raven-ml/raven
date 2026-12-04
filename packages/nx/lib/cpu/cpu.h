@@ -729,6 +729,11 @@ static inline void nx_cpu_aligned_free(void *p) {
 void *nx_cpu_take(int64_t bytes);
 void nx_cpu_give(void *p);
 
+/* The calling thread's slot for one spare block from malloc, which a
+   kernel keeps from call to call and free frees with the thread (job.c);
+   NULL where the thread's scratch cannot be made. */
+void **nx_cpu_spare(void);
+
 /* Contraction views (gemm_view.c) */
 
 /* A contraction's operands and result grouped into four axes, its arrays

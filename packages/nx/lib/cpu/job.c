@@ -111,7 +111,8 @@ void nx_cpu_job_at(int64_t total, int64_t bytes, double cost,
    several reductions holds two carrier copies for each at once, and the
    terms they share (reduce.c, run_all), so those past KEPT are fresh,
    freed when given back. A
-   thread's buffers are freed when it ends. */
+   thread also keeps one spare block (nx_cpu_spare), and its buffers and
+   spare are freed when it ends. */
 #define KEPT 8
 #define KEPT_BYTES (4 * 1024 * 1024)
 #define ALIGN 128
@@ -124,34 +125,47 @@ typedef struct {
 
 typedef struct {
   buffer b[KEPT];
+  void *spare;
 } kept;
 
+/* A thread's kept is made at its first use and held by a key, whose
+   destructor frees it with the thread: through the key's value, since the
+   thread's own storage may be gone by then, as macOS frees it in a
+   destructor of its own. kept_here reads it in one load, where the key's
+   lookup is two calls. */
 static pthread_key_t kept_key;
 static pthread_once_t kept_once = PTHREAD_ONCE_INIT;
-
-/* The calling thread's buffers, or NULL: one load, where the key's lookup
-   is two calls. */
+static int kept_keyed;
 static _Thread_local kept *kept_here;
 
 static void kept_drop(void *v) {
   kept *k = v;
   for (int i = 0; i < KEPT; i++) nx_cpu_aligned_free(k->b[i].p);
+  free(k->spare);
   free(k);
   kept_here = NULL;
 }
 
-static void kept_init(void) { pthread_key_create(&kept_key, kept_drop); }
+static void kept_init(void) {
+  kept_keyed = pthread_key_create(&kept_key, kept_drop) == 0;
+}
 
-/* The calling thread's buffers, made at its first take; NULL if they
-   cannot be. */
+/* The calling thread's kept, made at its first use; NULL if it cannot
+   be. */
 static kept *mine(void) {
   if (kept_here != NULL) return kept_here;
   pthread_once(&kept_once, kept_init);
+  if (!kept_keyed) return NULL;
   kept *k = calloc(1, sizeof *k);
   if (k != NULL && pthread_setspecific(kept_key, k) == 0)
     return kept_here = k;
   free(k);
   return NULL;
+}
+
+void **nx_cpu_spare(void) {
+  kept *k = mine();
+  return k != NULL ? &k->spare : NULL;
 }
 
 static void *fresh(int64_t bytes) {

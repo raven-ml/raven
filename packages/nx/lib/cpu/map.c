@@ -62,7 +62,6 @@
 
    Every load is plain: nx_cpu.ml realises a padded one first. */
 
-#include <pthread.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1220,49 +1219,14 @@ static step *steps_of(int nn) {
    18 KiB, which calloc cleared and freed at each call, and under ASan
    poisoned each time. A copy taken leaves no spare, so a copy made while
    it is held, as by OCaml code the door runs, is a new one; a copy freed
-   on another thread, as by a finaliser, becomes that thread's. The spare
-   lies in a box that a key holds, whose destructor frees it with its
-   thread: it frees through the key's value, since the thread's own
-   storage may be gone by then, as macOS frees it in a destructor of its
-   own. */
-typedef struct {
-  nx_cpu_prog *g;
-} spare_box;
-
-static _Thread_local spare_box *spare_here;
-static pthread_key_t spare_key;
-static pthread_once_t spare_once = PTHREAD_ONCE_INIT;
-static int spare_keyed;
-
-static void spare_drop(void *v) {
-  spare_box *b = v;
-  free(b->g);
-  free(b);
-  spare_here = NULL;
-}
-
-static void spare_init(void) {
-  spare_keyed = pthread_key_create(&spare_key, spare_drop) == 0;
-}
-
-/* The calling thread's box, made at its first spare; NULL if it cannot
-   be. */
-static spare_box *box(void) {
-  if (spare_here != NULL) return spare_here;
-  pthread_once(&spare_once, spare_init);
-  if (!spare_keyed) return NULL;
-  spare_box *b = calloc(1, sizeof *b);
-  if (b != NULL && pthread_setspecific(spare_key, b) == 0)
-    return spare_here = b;
-  free(b);
-  return NULL;
-}
+   on another thread, as by a finaliser, becomes that thread's. It lies in
+   the thread's scratch (nx_cpu_spare), freed with the thread. */
 
 /* Keeps [g], its tables freed, as the thread's spare where it has none,
    else frees it. */
 static void keep_spare(nx_cpu_prog *g) {
-  spare_box *b = box();
-  if (b != NULL && b->g == NULL) b->g = g;
+  void **spare = nx_cpu_spare();
+  if (spare != NULL && *spare == NULL) *spare = g;
   else free(g);
 }
 
@@ -1270,10 +1234,10 @@ static void keep_spare(nx_cpu_prog *g) {
    written before it is read, as a copy's steps past STEPS are, so only
    those from [owned] on are cleared, as calloc cleared them. */
 static nx_cpu_prog *prog_new(void) {
-  spare_box *b = spare_here;
-  nx_cpu_prog *g = b != NULL ? b->g : NULL;
+  void **spare = nx_cpu_spare();
+  nx_cpu_prog *g = spare != NULL ? *spare : NULL;
   if (g == NULL) return calloc(1, sizeof *g);
-  b->g = NULL;
+  *spare = NULL;
   size_t at = offsetof(nx_cpu_prog, owned);
   memset((uint8_t *)g + at, 0, sizeof *g - at);
   return g;
