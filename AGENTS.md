@@ -156,6 +156,7 @@ of it from references, and how to review it.
   winpthreads functions the runtime links (`rig_now_ns` stands in for
   `clock_gettime`), and its library links on Windows each other system
   library it calls, such as `ws2_32`.
+- Library C keeps the contract in `docs/dev/c.md`.
 - User-facing docs explain behaviour from first principles, without comparing
   to tinygrad, JAX or NumPy.
 - Prose, in docs, comments, commits and replies: as few words as possible,
