@@ -1883,17 +1883,15 @@ let models =
 (* Two domains *)
 
 (* Files whose bytes copies never change: opened ones, and created ones whose
-   copies write the bytes they hold. *)
-type shelf = {
-  opened : (string * string) array;
-  written : (file * string) array;
-}
+   copies write the bytes they hold. Each is beside a host buffer of its bytes,
+   which created ones' copies write from. *)
+type shelf = { opened : (string * B.t) array; written : (file * B.t) array }
 
 let shelf =
   once @@ fun () ->
   let file i n =
     let s = pattern i n in
-    (make_file s, s)
+    (make_file s, host_of_string s)
   in
   let sizes = [ 0; 1; 4096; 16385; segment + 7 ] in
   let opened = Array.of_list (List.mapi file sizes) in
@@ -1901,12 +1899,12 @@ let shelf =
     Array.of_list
       (List.mapi
          (fun i n ->
-           let s = pattern (i + 10) n in
+           let held = host_of_string (pattern (i + 10) n) in
            let path = new_path () in
            let disk = create_file path n in
            let buf = Rig_disk.buffer disk in
-           write buf s;
-           ({ path; disk; buf }, s))
+           B.copy ~src:held ~dst:buf;
+           ({ path; disk; buf }, held))
          sizes)
   in
   { opened; written }
@@ -1920,9 +1918,26 @@ let big_ranges =
   in
   Gen.pair at at
 
-let sub s r =
-  let at, len = clamp (String.length s) r in
-  String.sub s at len
+(* A copy into the host prints as its bytes. *)
+let copied = Testable.contramap string_of_host octets
+
+(* [copy b] is a host buffer that a copy of [b] filled. *)
+let copy b =
+  let h = B.create host (B.length b) in
+  B.copy ~src:b ~dst:h;
+  h
+
+(* [holds src r h] fails unless the host buffer [h] holds the bytes of the host
+   buffer [src] in the range [r]. Their bigarrays compare in C: a read reaches a
+   segment and more, the judge compares it again for every order it tries, and
+   bytes read one at a time in OCaml cost most of the test's time. *)
+let holds src r h =
+  let at, len = clamp (B.length src) r in
+  let want = B.view src ~first:at ~length:len in
+  let agrees =
+    B.read want Bigarray.char (fun w -> B.read h Bigarray.char (fun g -> w = g))
+  in
+  if not agrees then same (string_of_host want) (string_of_host h)
 
 (* [racing outcome accept] accepts [Ok (Ok v)] as [accept v] and fails on any
    error. *)
@@ -1938,8 +1953,9 @@ let domain_commands =
   and written i = (shelf ()).written.(i) in
   [
     command "copy from an opened file"
-      (shelved @-> big_ranges @-> returns octets)
-      (fun i r -> sub (opened i) r)
+      (shelved @-> big_ranges @-> judges copied)
+      (fun i r outcome ->
+        match outcome with Ok h -> holds (opened i) r h | Error e -> raise e)
       (fun i r ->
         let path, _ = (shelf ()).opened.(i) in
         (* Without an identity each buffer keeps its descriptor until it is
@@ -1948,23 +1964,24 @@ let domain_commands =
         if not (identified ()) then Gc.full_major ();
         let b = of_file path in
         let at, len = clamp (B.length b) r in
-        read (B.view b ~first:at ~length:len));
+        copy (B.view b ~first:at ~length:len));
     command "copy a created file's bytes into it"
       (shelved @-> big_ranges @-> judges (result unit string))
       (fun _ _ outcome -> racing outcome Fun.id)
       (fun i r ->
-        let f, s = written i in
+        let f, held = written i in
         let at, len = clamp (B.length f.buf) r in
         sys_result f (fun () ->
-            write (B.view f.buf ~first:at ~length:len) (String.sub s at len)));
+            B.copy
+              ~src:(B.view held ~first:at ~length:len)
+              ~dst:(B.view f.buf ~first:at ~length:len)));
     command "copy from a created file"
-      (shelved @-> big_ranges @-> judges (result octets string))
-      (fun i r outcome ->
-        racing outcome (equal octets (sub (snd (written i)) r)))
+      (shelved @-> big_ranges @-> judges (result copied string))
+      (fun i r outcome -> racing outcome (holds (snd (written i)) r))
       (fun i r ->
         let f, _ = written i in
         let at, len = clamp (B.length f.buf) r in
-        sys_result f (fun () -> read (B.view f.buf ~first:at ~length:len)));
+        sys_result f (fun () -> copy (B.view f.buf ~first:at ~length:len)));
     command "read other files"
       (Gen.unit @-> returns (list int))
       (fun () -> [])
