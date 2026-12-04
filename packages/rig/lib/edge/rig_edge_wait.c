@@ -14,8 +14,6 @@
 #include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
-#include <sys/time.h>
-#include <time.h>
 #include <unistd.h>
 
 #define CAML_NAME_SPACE
@@ -32,6 +30,8 @@ static void check(int e, const char *call) {
 }
 
 #if defined(_WIN32) || defined(__APPLE__)
+
+#include <time.h>
 
 /* macOS and winpthreads wait for the time left. */
 
@@ -53,6 +53,8 @@ int rig_cond_wait_until(pthread_cond_t *c, pthread_mutex_t *m,
 #elif defined(_POSIX_THREADS) && _POSIX_THREADS >= 0 &&                     \
     defined(_POSIX_CLOCK_SELECTION) && _POSIX_CLOCK_SELECTION >= 0 &&       \
     defined(_POSIX_MONOTONIC_CLOCK) && _POSIX_MONOTONIC_CLOCK >= 0
+
+#include <time.h>
 
 /* The condition waits on CLOCK_MONOTONIC, which rig_now_ns reads on such a
    system: [until] is the wait's deadline as it is. */
@@ -77,6 +79,9 @@ int rig_cond_wait_until(pthread_cond_t *c, pthread_mutex_t *m,
 }
 
 #elif defined(_POSIX_THREADS) && _POSIX_THREADS >= 0
+
+#include <sys/time.h>
+#include <time.h>
 
 /* Threads, but no condition on the monotonic clock, as the BSDs' headers
    state: the condition waits on the time of day until the time left has

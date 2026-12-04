@@ -10,14 +10,7 @@
 #define _DEFAULT_SOURCE
 
 #include <stdint.h>
-
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <sys/time.h>
-#include <time.h>
 #include <unistd.h>
-#endif
 
 #define CAML_NAME_SPACE
 #include <caml/misc.h>
@@ -26,27 +19,47 @@
 
 #define NS_PER_S UINT64_C(1000000000)
 
-uint64_t rig_now_ns(void) {
 #if defined(_WIN32)
-  /* A stub DLL loaded at run time reaches no clock_gettime, which is
-     winpthreads' (packages/rig/dune). */
+
+#include <windows.h>
+
+/* A stub DLL loaded at run time reaches no clock_gettime, which is
+   winpthreads' (packages/rig/dune). */
+uint64_t rig_now_ns(void) {
   LARGE_INTEGER count, frequency;
   QueryPerformanceCounter(&count);
   QueryPerformanceFrequency(&frequency);
   uint64_t c = (uint64_t)count.QuadPart, f = (uint64_t)frequency.QuadPart;
   return c / f * NS_PER_S + c % f * NS_PER_S / f;
+}
+
 #elif defined(__APPLE__)
-  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+
+#include <time.h>
+
+uint64_t rig_now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
 #elif defined(_POSIX_MONOTONIC_CLOCK) && _POSIX_MONOTONIC_CLOCK >= 0
-  /* A C library that defines the option as 0, as glibc does, has the clock
-     only where the kernel does. */
+
+#include <time.h>
+
+/* A C library that defines the option as 0, as glibc does, has the clock
+   only where the kernel does. */
+uint64_t rig_now_ns(void) {
   struct timespec t;
   if (clock_gettime(CLOCK_MONOTONIC, &t) != 0)
     caml_fatal_error("rig: the system has no monotonic clock");
   return (uint64_t)t.tv_sec * NS_PER_S + (uint64_t)t.tv_nsec;
+}
+
 #else
+
+#include <sys/time.h>
+
+uint64_t rig_now_ns(void) {
   struct timeval t;
   gettimeofday(&t, NULL);
   return (uint64_t)t.tv_sec * NS_PER_S + (uint64_t)t.tv_usec * 1000;
-#endif
 }
+
+#endif
