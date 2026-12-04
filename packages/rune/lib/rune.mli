@@ -166,12 +166,14 @@
 (** {1:derivatives Derivatives}
 
     A {e differentiation} ({!jvp}, {!grad}, {!vjp}, {!linearize} and the
-    functions built on them) {e tracks} the float and complex arrays of its
-    arguments and the values computed from them. A tracked value's {e primal} is
-    its array without the derivative it carries. Every operation nx computes has
-    a derivative, except a block scale of {!Nx.contract} that depends on the
-    parameters and the complete factors that {!section-kinks} names, whose
-    tangents raise [Invalid_argument].
+    functions built on them) {e tracks} the values it passes to its function in
+    place of the float and complex arrays of its arguments, and the values
+    computed from them. An array the function captures is not tracked, even one
+    its arguments hold. A tracked value's {e primal} is its array without the
+    derivative it carries. Every operation nx computes has a derivative, except
+    a block scale of {!Nx.contract} that depends on the parameters and the
+    complete factors that {!section-kinks} names, whose tangents raise
+    [Invalid_argument].
 
     {b Reads.} {!Nx.item} of a value a differentiation tracks reads its primal,
     so an OCaml [if] on it differentiates the path taken. A traced function that
@@ -321,8 +323,9 @@ val jvp :
     product of [f] at [params], computed in one forward pass. [tangents] has
     [params]' structure, dtypes and shapes; [dy] has the result's structure [q],
     one tangent per array, zeros of its dtype and shape for an integer or
-    boolean array and for one that does not depend on [params]. The tangent of
-    an integer or boolean parameter is ignored.
+    boolean array and for one not computed from [params]
+    ({!section-derivatives}). The tangent of an integer or boolean parameter is
+    ignored.
 
     Raises [Invalid_argument] if [params] holds no float or complex array
     (["Rune.jvp: the parameters hold no real or complex tensor"]), if [tangents]
@@ -463,7 +466,9 @@ val grad : ('p, 'd) Nx.Ptree.t -> ('p -> ('v, 's, 'd) Nx.t) -> 'p -> 'p
     the pullback of [1], a value of [params]' structure, dtypes and shapes. Its
     pairing with a tangent of [params] is [f]'s derivative along that tangent,
     as {!jvp} computes it. The gradient of an integer or boolean array, and of
-    one [f] does not depend on, is zero.
+    an array [f params] is not computed from ({!section-derivatives}), is zero:
+    [grad p (fun _ -> loss model) model] is zero, since the arrays of [model]
+    that [f] captures are not tracked, though [params] holds them.
 
     Raises [Invalid_argument] as {!jvp} does for [params], and if [f params] is
     not one float element, of any shape, naming its dtype and shape

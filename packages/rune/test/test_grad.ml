@@ -1523,7 +1523,11 @@ let test_zero_gradients () =
   equal ~msg:"an integer parameter" (array int32) [| 0l; 0l |] (Nx.to_array gn);
   equal ~msg:"an unused parameter" signed
     [| (false, 0.) |]
-    (with_signs (Rune.grad' (fun _ -> Nx.sum (v [| 7. |])) (v [| 1. |])))
+    (with_signs (Rune.grad' (fun _ -> Nx.sum (v [| 7. |])) (v [| 1. |])));
+  let w = v [| 1.; -2. |] in
+  equal ~msg:"a parameter the objective captures" signed
+    [| (false, 0.); (false, 0.) |]
+    (with_signs (Rune.grad' (fun _ -> Nx.sum (Nx.mul w w)) w))
 
 (* An objective of one element is a scalar whatever its shape. *)
 let test_one_element () =
@@ -3231,7 +3235,7 @@ let () =
            ];
          group "interface"
            [
-             test "integer and unused parameters" test_zero_gradients;
+             test "integer, unused and captured parameters" test_zero_gradients;
              test "an objective of one element" test_one_element;
              test "value_and_grad" test_value_and_grad;
              test "value_and_grad_aux" test_aux;
