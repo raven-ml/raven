@@ -2041,8 +2041,15 @@ val save :
     the drawing's warnings, in order, before the file is written; by default it
     formats the warning with {!pp_warning} on [Format.err_formatter].
 
+    The file is written whole with {!Rig_disk.replace}: a new file beside [file]
+    is renamed over what [file] names, a link included, so that a reader or a
+    crash sees the old file or the whole new one. The new file has the
+    permissions [0o666] less the umask.
+
     Raises [Invalid_argument] for another extension, what {!resolve}, {!layout}
-    and {!draw} raise, and [Sys_error] if [file] cannot be written. It raises
+    and {!draw} raise, and [Sys_error] if [file] cannot be written, leaving
+    [file] as it was and nothing beside it; a [Sys_error] that names [file]'s
+    directory, whose sync failed, comes with the new file at [file]. It raises
     [Invalid_argument] before it creates [file]. *)
 
 val pp_with :

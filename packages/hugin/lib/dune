@@ -13,7 +13,9 @@
   hugin.vg.pdf
   hugin.kit
   nx
-  nx.array)
+  nx.array
+  rig.disk
+  unix)
  (private_modules
   common
   rows

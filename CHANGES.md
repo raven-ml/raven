@@ -331,6 +331,10 @@ All notable changes to this project will be documented in this file.
 
 ### Hugin
 
+- `Hugin.save` writes the file whole with `Rig_disk.replace`: a save that
+  fails, or a crash, leaves the old file as it was, where it truncated it
+  first. It now replaces a link at the path, and the new file has the
+  permissions `0o666` less the umask.
 - `Hugin.pp` names a figure by its title, or by the kinds of its marks when it
   has none, as `Figure of line marks`, in place of `hugin figure`, so a
   notebook's text for the figure says what it shows. `Hugin.pp_summary`

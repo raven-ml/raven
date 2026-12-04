@@ -3418,6 +3418,17 @@ let saves =
             Filename.concat (Filename.concat (temp_dir ()) "absent") "f.svg"
           in
           raises_match Exn.sys_error (fun () -> save file (other ())));
+      test "a save whose rename is refused leaves the path and nothing beside"
+        (fun () ->
+          (* A rename over a directory that holds a file is refused on every
+             system. *)
+          let dir = temp_dir () in
+          let file = Filename.concat dir "f.svg" in
+          Sys.mkdir file 0o755;
+          Out_channel.with_open_bin (Filename.concat file "inner") ignore;
+          raises_match Exn.sys_error (fun () -> save file (other ()));
+          equal ~msg:"the path" (array string) [| "inner" |] (Sys.readdir file);
+          equal ~msg:"beside it" (array string) [| "f.svg" |] (Sys.readdir dir));
       test "a PNG records the sRGB colour space" (fun () ->
           let file = Filename.concat (temp_dir ()) "f.png" in
           save file (other ());

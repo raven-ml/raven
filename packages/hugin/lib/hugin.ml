@@ -72,6 +72,24 @@ let render ?view ?theme ~density size f =
 let default_size = Size.figure 360. 240.
 let default_density = 2.
 
+(* [replace file data] makes [file] hold [data] whole, even after a crash. A
+   refused rename's file is removed, so a failed save leaves nothing beside
+   [file]; a failed sync of the directory comes with [data] at [file]. *)
+let replace file data =
+  try
+    Rig_disk.replace file (fun fd ->
+        ignore (Unix.write_substring fd data 0 (String.length data)))
+  with Unix.Unix_error (e, call, arg) ->
+    (if call = "rename" then try Sys.remove arg with Sys_error _ -> ());
+    let why = Unix.error_message e in
+    if call = "fsync" && arg = Filename.dirname file then
+      raise
+        (Sys_error
+           (Printf.sprintf
+              "%s: written, but its directory %s could not be synced: %s" file
+              arg why))
+    else raise (Sys_error (file ^ ": " ^ why))
+
 let save ?(warn = Format.eprintf "%a@." pp_warning) ?view ?theme
     ?(size = default_size) ?(density = default_density) file f =
   let write =
@@ -86,7 +104,7 @@ let save ?(warn = Format.eprintf "%a@." pp_warning) ?view ?theme
   let d = render ?view ?theme ~density size f in
   List.iter warn (Drawing.warnings d);
   let data = write (Drawing.renderable d) in
-  Out_channel.with_open_bin file (fun oc -> Out_channel.output_string oc data)
+  replace file data
 
 (* Summaries *)
 

@@ -14,6 +14,7 @@ depends: [
   "ocaml" {>= "5.5.0"}
   "dune" {>= "3.22"}
   "nx" {= version}
+  "rig" {= version}
   "lz" {= version}
   "windtrap" {with-test & >= "0.3.1"}
   "ppx_windtrap" {with-test & >= "0.3.1"}
