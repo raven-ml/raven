@@ -1892,28 +1892,35 @@ let add_arg node_key b = function
         b upcast_axes
   | Disjoint -> Buffer.add_char b 'J'
 
-(* A node's digest with the argument [arg], its arguments' nodes and its
-   sources keyed by [node_key] and [src_key]. *)
-let digest n arg ~node_key ~src_key =
-  let b = Buffer.create 128 in
+(* A node's digest with the argument [arg], its arguments' nodes and its sources
+   keyed by [node_key] and [src_key], its bytes written into [b]. A walk makes
+   [b] once for its nodes; a node an argument holds is keyed by a walk of its
+   own, with its own buffer. *)
+let digest b n arg ~node_key ~src_key =
+  Buffer.clear b;
   add_int b (Op.to_int n.op);
   add_dtype b n.dtype;
   add_arg node_key b arg;
-  List.iter (fun s -> Buffer.add_string b (src_key s)) n.src;
+  List.iter (fun u -> Buffer.add_string b (src_key u)) n.src;
   Digest.BLAKE256.string (Buffer.contents b)
 
+let src_memo s = s.memos.key_memo
+
 let rec key u =
-  memoized ~calls:Enter ~unset:unset_string
-    ~get:(fun n -> n.memos.key_memo)
-    ~set:(fun n k -> (own_memos n).key_memo <- k)
-    ~compute:(fun n ->
-      digest n n.arg ~node_key:key ~src_key:(fun s -> s.memos.key_memo))
-    u
+  if u.memos.key_memo != unset_string then u.memos.key_memo
+  else
+    let b = Buffer.create 128 in
+    memoized ~calls:Enter ~unset:unset_string
+      ~get:(fun n -> n.memos.key_memo)
+      ~set:(fun n k -> (own_memos n).key_memo <- k)
+      ~compute:(fun n -> digest b n n.arg ~node_key:key ~src_key:src_memo)
+      u
 
 (* The nodes [arg] gives an argument and those above them differ from their
    [key]: their digests are held here, the others' are their keys, filled in
    order. *)
 let key_with ~arg u =
+  let b = Buffer.create 128 in
   let moved = Tbl.create 16 in
   let src_key s =
     match Tbl.find moved s with k -> k | exception Not_found -> key s
@@ -1922,11 +1929,14 @@ let key_with ~arg u =
   List.iter
     (fun n ->
       match arg n with
-      | Some a -> Tbl.replace moved n (digest n a ~node_key:key ~src_key)
+      | Some a -> Tbl.replace moved n (digest b n a ~node_key:key ~src_key)
       | None ->
           if List.exists is_moved n.src then
-            Tbl.replace moved n (digest n n.arg ~node_key:key ~src_key)
-          else ignore (key n))
+            Tbl.replace moved n (digest b n n.arg ~node_key:key ~src_key)
+          else if n.memos.key_memo == unset_string then
+            (* Its sources come before it and none moved: each has its key. *)
+            (own_memos n).key_memo <-
+              digest b n n.arg ~node_key:key ~src_key:src_memo)
     (toposort ~calls:Enter u);
   src_key u
 

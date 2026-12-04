@@ -1142,6 +1142,65 @@ let keys =
                 program ~interface:"ab" (),
                 program ~interface:"a" ~indices:"b" () );
             ]);
+      (* A disk cache's entries outlive the process that wrote them, so a key is
+         the same bytes on every build. The graphs hold nodes in their
+         arguments, whose keys are computed while their holder's are. *)
+      test "is the digest a disk cache holds, the same on every build"
+        (fun () ->
+          let x = var "x" 0 4 and y = var "y" 0 4 in
+          let program params =
+            let one = [ Ops.Int 1; Int 1; Int 1 ] in
+            let target : Helpers.Target.t =
+              {
+                device = "CPU";
+                renderer = "";
+                arch = "";
+                interface = "";
+                indices = "";
+              }
+            in
+            Ops.v
+              ~arg:
+                (Program
+                   {
+                     global_size = one;
+                     local_size = [ Ops.Sym Ops.O.(x + y); Int 1; Int 1 ];
+                     params;
+                     globals = [];
+                     outs = [];
+                     ins = [];
+                     target;
+                   })
+              Program
+          in
+          let estimated =
+            Ops.sink
+              ~kernel:
+                (Ops.kernel_info
+                   ~estimates:
+                     { ops = Sym Ops.O.(x * y); lds = Int 0; mem = Int 0 }
+                   ())
+              [ Ops.O.(x + y) ]
+          in
+          let hex u = Digest.BLAKE256.to_hex (Ops.key u) in
+          let keyed =
+            [
+              Ops.O.(x + y);
+              Ops.float 0.5;
+              Ops.v Source ~arg:(String "a");
+              program [ Ops.O.(x - y); x ];
+              estimated;
+            ]
+          in
+          expect (String.concat "\n" (List.map hex keyed))
+          @@ __POS_OF__
+               {|
+                 eb363ac769fdc651933d7b5640d4920c7bf1dbbca829636c5b18b9666aac7989
+                 599e85b510a09e4770127f849799cf1990ac380aa47e1829cf118dfe11b6b099
+                 ea3532c23bcdd1689917ab0028975ef26657e497324035bc4f4bb01ff0205b31
+                 a200be1facbc06e2fa9a3b70ef1d161c2be00e21a4f76f4495f0b4b8f3141c50
+                 65509f20339d8474bcaa80e45538e80c171089f8f7b197a23638f5492e4681aa
+               |});
     ]
 
 (* [u] with each node [arg] gives an argument taking it. *)
