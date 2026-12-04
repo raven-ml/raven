@@ -51,7 +51,7 @@ value rig_pool_bench_busy(value v_gap) {
    than its latency allows, so a job's time is its slowest thread's share.
    Each worker keeps its result a cache line away from the others'. */
 
-enum { unit_steps = 64, line = 64 };
+enum { line = 64 };
 
 typedef struct {
   double x;
@@ -59,7 +59,7 @@ typedef struct {
 } sink;
 
 typedef struct {
-  int64_t total;
+  int64_t total, unit_steps;
   int skewed;
   sink *sinks;
 } work;
@@ -68,8 +68,8 @@ typedef struct {
    ramp from 2 * unit_steps down to 0, the costliest first, with the same
    sum. */
 static int64_t steps(const work *w, int64_t u) {
-  if (!w->skewed) return unit_steps;
-  return 2 * unit_steps * (w->total - u) / w->total;
+  if (!w->skewed) return w->unit_steps;
+  return 2 * w->unit_steps * (w->total - u) / w->total;
 }
 
 static void compute(int64_t lo, int64_t hi, int worker, void *ctx) {
@@ -89,10 +89,12 @@ static sink *sinks(void) {
   return s;
 }
 
-/* [compute threads total chunks skewed] runs a compute-bound job. */
+/* [compute threads total chunks unit_steps skewed] runs a compute-bound
+   job. */
 value rig_pool_bench_compute(value v_threads, value v_total, value v_chunks,
-                         value v_skewed) {
-  work w = {Long_val(v_total), Bool_val(v_skewed), sinks()};
+                             value v_unit_steps, value v_skewed) {
+  work w = {Long_val(v_total), Long_val(v_unit_steps), Bool_val(v_skewed),
+            sinks()};
   rig_pool_run(Int_val(v_threads), w.total, Long_val(v_chunks), compute, &w);
   return Val_unit;
 }
@@ -161,11 +163,19 @@ static int64_t floor_bound(int64_t n, int64_t parts, int64_t i) {
   return i * q + (i < r ? i : r);
 }
 
-/* Share [i] of [threads]: the pool's strip [i] of the chunks, one call a
-   chunk, with the pool's chunk bounds. */
+/* The chunk of [n] units cut into [c] that holds unit [u] <= n, c for n. */
+static int64_t floor_holding(int64_t n, int64_t c, int64_t u) {
+  int64_t q = n / c, r = n % c, long_units = r * (q + 1);
+  return u < long_units ? u / (q + 1) : r + (u - long_units) / q;
+}
+
+/* Share [i] of [threads]: the pool's strip [i], one call a chunk, with the
+   pool's chunk bounds. */
 static void floor_share(int i) {
   int64_t t = floor_job.threads, c = floor_job.chunks, n = floor_job.total;
-  for (int64_t k = floor_bound(c, t, i); k < floor_bound(c, t, i + 1); k++)
+  int64_t first = floor_holding(n, c, floor_bound(n, t, i));
+  int64_t past = floor_holding(n, c, floor_bound(n, t, i + 1));
+  for (int64_t k = first; k < past; k++)
     floor_job.body(floor_bound(n, c, k), floor_bound(n, c, k + 1), i,
                    floor_job.ctx);
 }
@@ -237,10 +247,11 @@ value rig_pool_bench_floor_empty(value v_total, value v_chunks) {
   return Val_unit;
 }
 
-/* [floor_compute total chunks] is a balanced [compute] on the floor
-   threads. */
-value rig_pool_bench_floor_compute(value v_total, value v_chunks) {
-  work w = {Long_val(v_total), 0, sinks()};
+/* [floor_compute total chunks unit_steps] is a balanced [compute] on the
+   floor threads. */
+value rig_pool_bench_floor_compute(value v_total, value v_chunks,
+                                   value v_unit_steps) {
+  work w = {Long_val(v_total), Long_val(v_unit_steps), 0, sinks()};
   floor_run(w.total, Long_val(v_chunks), compute, &w);
   return Val_unit;
 }

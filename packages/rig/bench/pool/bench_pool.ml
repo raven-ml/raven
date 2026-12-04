@@ -26,7 +26,9 @@
    in chunks of one unit, claimed in runs: balanced on every core, where the
    efficiency cores must end with the others, and skewed on the performance
    cores, where a run must not hold the costliest units on one thread. Both run
-   as fast as 8 chunks a thread.
+   as fast as 8 chunks a thread. Uneven chunks are 12 units of about 2 us a
+   thread in 8 chunks a thread, of 2 units and of 1: each thread's strip must
+   hold its share of the units, not of the chunks, or some threads end late.
 
    Memory jobs fill 4 MiB of floats on every core, 8 chunks a thread, which the
    cores' caches hold from one job to the next only if each core stores the
@@ -41,7 +43,8 @@
 external empty : int -> int -> int -> unit = "rig_pool_bench_empty" [@@noalloc]
 external busy : int -> unit = "rig_pool_bench_busy" [@@noalloc]
 
-external compute : int -> int -> int -> bool -> unit = "rig_pool_bench_compute"
+external compute : int -> int -> int -> int -> bool -> unit
+  = "rig_pool_bench_compute"
 [@@noalloc]
 
 external floor_start : int -> unit = "rig_pool_bench_floor_start"
@@ -50,7 +53,8 @@ external floor_stop : unit -> unit = "rig_pool_bench_floor_stop"
 external floor_empty : int -> int -> unit = "rig_pool_bench_floor_empty"
 [@@noalloc]
 
-external floor_compute : int -> int -> unit = "rig_pool_bench_floor_compute"
+external floor_compute : int -> int -> int -> unit
+  = "rig_pool_bench_floor_compute"
 [@@noalloc]
 
 external fill : int -> int -> unit = "rig_pool_bench_fill" [@@noalloc]
@@ -60,6 +64,9 @@ let fast = Rig_pool_probe.performance_cores ()
 let us = 1_000
 let units = 1 lsl 16
 let chunks_per_thread = 8
+
+(* The multiply-adds of a unit, about 80 ns on a performance core. *)
+let unit_steps = 64
 
 (* 24 units, about 2 us on a performance core. *)
 let chunk_units = 24
@@ -72,7 +79,7 @@ let floor name f =
 
 let launch =
   let job threads () = empty threads threads threads in
-  let chunks () = compute cores (chunk_units * cores) cores false in
+  let chunks () = compute cores (chunk_units * cores) cores unit_steps false in
   let after gap () =
     busy gap;
     chunks ()
@@ -87,7 +94,7 @@ let launch =
       floor "floor-empty-all-cores" (fun () -> floor_empty cores cores);
       Thumper.bench "2us-chunks-all-cores" chunks;
       floor "floor-2us-chunks-all-cores" (fun () ->
-          floor_compute (chunk_units * cores) cores);
+          floor_compute (chunk_units * cores) cores unit_steps);
       Thumper.bench "2us-chunks-all-cores-5us-apart" (after (5 * us));
       Thumper.bench "2us-chunks-all-cores-150us-apart" (after (150 * us));
     ]
@@ -102,7 +109,13 @@ let claim =
 
 let compute =
   let job ?(skewed = false) threads () =
-    compute threads units (chunks_per_thread * threads) skewed
+    compute threads units (chunks_per_thread * threads) unit_steps skewed
+  in
+  (* 1.5 units a chunk: chunks of 2 units, then of 1, as an nx kernel of 8
+     chunks a thread cuts a job of few, costly units. *)
+  let uneven () =
+    let chunks = chunks_per_thread * cores in
+    compute cores (chunks * 3 / 2) chunks (chunk_units * unit_steps) false
   in
   Thumper.group "compute"
     [
@@ -110,10 +123,11 @@ let compute =
       Thumper.bench "balanced-performance-cores" (job fast);
       Thumper.bench "balanced-all-cores" (job cores);
       Thumper.bench "balanced-all-cores-65536-chunks" (fun () ->
-          compute cores units units false);
+          compute cores units units unit_steps false);
       Thumper.bench "skewed-performance-cores" (job ~skewed:true fast);
+      Thumper.bench "uneven-chunks-all-cores" uneven;
       Thumper.bench "skewed-performance-cores-65536-chunks" (fun () ->
-          compute fast units units true);
+          compute fast units units unit_steps true);
     ]
 
 let memory =
