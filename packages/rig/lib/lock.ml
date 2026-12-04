@@ -5,8 +5,8 @@
 
 type t
 
-(* The devices' handlers of a fork, registered as rig starts, before any
-   thread can hold a lock ([rig_forks.c]). *)
+(* The devices' handlers of a fork, registered as rig starts, before any thread
+   can hold a lock ([rig_forks.c]). *)
 external watch_forks : unit -> unit = "caml_rig_watch_forks"
 
 let () = watch_forks ()

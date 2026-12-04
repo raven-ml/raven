@@ -77,11 +77,7 @@ COMPILE_FAILS = {
         "caml_unix_error close fsync open rename"
     ),
     "quill.runner": "qsort",
-    "rig": (
-        "<dlfcn.h> <sched.h> <time.h> PTHREAD_ONCE_INIT _MSC_VER "
-        "pthread_atfork pthread_cond_broadcast pthread_mutex_trylock "
-        "pthread_once pthread_once_t sched_yield strdup strerror"
-    ),
+    "rig": "pthread_cond_broadcast pthread_mutex_trylock",
     "rig.amd.amdgpu": "caml_unix_error",
     "rig.cuda": "<dlfcn.h> <fcntl.h> fcntl",
     "rig.disk": (
@@ -90,7 +86,6 @@ COMPILE_FAILS = {
         "close fstat fsync ftruncate msync nanosleep open posix_fadvise pread "
         "pthread_atfork pthread_once pthread_once_t pwrite unlink"
     ),
-    "rig.edge": "<time.h>",
     "rig.metal": "<sched.h> <time.h> pthread_cond_broadcast pthread_cond_wait",
     "rig.mlx5": "<sys/mman.h> caml_unix_error mmap munmap",
     "rig.nv.nvidia": "caml_unix_error",

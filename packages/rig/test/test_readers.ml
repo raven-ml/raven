@@ -188,8 +188,8 @@ let test_overlap_bound (_, (af, an, bf, bn), expected) =
   let a = B.create Rig.host 64 in
   equal sharing expected (R.overlap a af an a bf bn)
 
-(* rig_host_cache_bytes: the last level is the host's Rig.cache_bytes, and
-   every cache reads the same at every call, from every domain. *)
+(* rig_host_cache_bytes: the last level is the host's Rig.cache_bytes, and every
+   cache reads the same at every call, from every domain. *)
 
 let caches = R.[ L1d; L2; Last ]
 
