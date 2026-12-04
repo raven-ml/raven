@@ -14,7 +14,6 @@ module Host = struct
     = "rig_gpu_host_data"
   [@@noalloc]
 
-  external page_size : unit -> int = "rig_gpu_host_page" [@@noalloc]
   external pages : int -> bool -> int = "rig_gpu_host_pages"
 
   external free_pages : int -> int -> unit = "rig_gpu_host_free_pages"
@@ -32,7 +31,7 @@ module Host = struct
   external read : int -> int -> string = "rig_gpu_host_read"
   external write : int -> string -> unit = "rig_gpu_host_write" [@@noalloc]
 
-  let page = page_size ()
+  let page = Rig_edge_primitive.page_bytes ()
   let pages ?(read_only = false) n = pages n read_only
   let word () = Nativeint.of_int (pages 8)
 end

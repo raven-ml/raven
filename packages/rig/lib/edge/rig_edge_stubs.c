@@ -3,38 +3,19 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* The host's clock, the timeline words, the count of the locks a thread
-   holds and its signal mask, which rig, its drivers and their C share. */
+/* The timeline words, the count of the locks a thread holds and its signal
+   mask, which rig, its drivers and their C share. */
 
 #define _GNU_SOURCE
 
 #include <stdint.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
+#ifndef _WIN32
 #include <pthread.h>
 #include <signal.h>
-#include <time.h>
 #endif
 
 #include "rig_edge.h"
-
-uint64_t rig_now_ns(void) {
-#if defined(_WIN32)
-  LARGE_INTEGER count, frequency;
-  QueryPerformanceCounter(&count);
-  QueryPerformanceFrequency(&frequency);
-  uint64_t c = (uint64_t)count.QuadPart, f = (uint64_t)frequency.QuadPart;
-  return c / f * 1000000000u + c % f * 1000000000u / f;
-#elif defined(__APPLE__)
-  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-#else
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
-#endif
-}
 
 /* The largest page a host has: the array starts on one, so that its pages
    hold nothing else whatever the host's page. */

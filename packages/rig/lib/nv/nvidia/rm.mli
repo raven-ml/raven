@@ -19,9 +19,6 @@ val open_spare : string -> (int option, string) result
     system has no file left ([EMFILE], [ENFILE]). Use it for a file opened
     for one call, so that running out of files refuses only that call. *)
 
-val host_page : unit -> int
-(** [host_page ()] is the host's page size, in bytes, on Linux. *)
-
 val close : int -> unit
 (** [close fd] closes [fd], ignoring a failure. *)
 

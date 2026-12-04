@@ -5,6 +5,7 @@
  (name rig_pool)
  (public_name rig.pool)
  (modules)
+ (libraries rig_edge)
  (install_c_headers rig_pool)
  (foreign_stubs
   (language c)

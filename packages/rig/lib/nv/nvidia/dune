@@ -3,7 +3,7 @@
 (library
  (name rig_nv_nvidia)
  (public_name rig.nv.nvidia)
- (libraries rig_edge rig_nv unix)
+ (libraries rig_edge rig_edge_primitive rig_nv unix)
  (private_modules defs rm sysfs va)
  (foreign_stubs
   (language c)

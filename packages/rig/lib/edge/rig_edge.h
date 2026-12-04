@@ -22,6 +22,7 @@
 #ifndef RIG_EDGE_H
 #define RIG_EDGE_H
 
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -292,14 +293,38 @@ RIG_EDGE_EXTERN _Atomic uint64_t *rig_words(void);
 /* OCaml reads the array's address and RIG_WORDS_BYTES through
    Rig_edge_primitive.words, for code that maps it whole. */
 
-/* rig_now_ns () is the host's clock: nanoseconds of the system's monotonic
+/* Host
+
+   rig_now_ns () is the host's clock: nanoseconds of the system's monotonic
    clock from an unspecified start (CLOCK_MONOTONIC on Linux,
    QueryPerformanceCounter on Windows); on macOS, mach time
-   (CLOCK_UPTIME_RAW), the time base of Metal's command buffer times. It is
-   the clock of [Rig.Profile.now]. A driver writes a value's times and
-   measures its waits on it (Rig_edge's calls section). OCaml reads it
-   through Rig_edge_primitive.now. */
+   (CLOCK_UPTIME_RAW), the time base of Metal's command buffer times. On a
+   system with no monotonic clock it reads the time of day, which a step of
+   the wall clock moves, backwards included. It is the clock of
+   [Rig.Profile.now]. A driver writes a value's times and measures its
+   waits on it (Rig_edge's calls section). OCaml reads it through
+   Rig_edge_primitive.now. */
 RIG_EDGE_EXTERN uint64_t rig_now_ns(void);
+
+/* rig_page_bytes () is the host's page size in bytes. OCaml reads it
+   through Rig_edge_primitive.page_bytes. */
+RIG_EDGE_EXTERN size_t rig_page_bytes(void);
+
+/* rig_cond_init (c) inits the condition [c] for rig_cond_wait_until.
+   rig_cond_wait_until (c, m, until), with [m] held, waits on [c] until a
+   signal or broadcast on it, a spurious wake-up or rig_now_ns () reaching
+   [until], and holds [m] again as it returns. It answers whether
+   rig_now_ns () has reached [until] as it returns, and returns at once if
+   [until] has passed. A caller loops on its own condition and deadline.
+   Where the system's conditions cannot wait on a monotonic clock, as the
+   BSDs' headers state, the wait runs on the time of day, which a step of
+   the wall clock lengthens or cuts. On a system without threads, where
+   nothing could signal [c], it releases [m], takes it back and returns at
+   once: its caller then spins until its condition holds or its deadline
+   passes. Either stops the process if the system refuses a call. */
+RIG_EDGE_EXTERN void rig_cond_init(pthread_cond_t *c);
+RIG_EDGE_EXTERN int rig_cond_wait_until(pthread_cond_t *c, pthread_mutex_t *m,
+                                        uint64_t until);
 
 /* Locks
 

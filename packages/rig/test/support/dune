@@ -15,7 +15,7 @@
 (library
  (name rig_gpu_support)
  (modules rig_gpu_support)
- (libraries rig rig_edge unix windtrap)
+ (libraries rig rig_edge rig_edge_primitive unix windtrap)
  (foreign_stubs
   (language c)
   (names rig_gpu_support_stubs)))

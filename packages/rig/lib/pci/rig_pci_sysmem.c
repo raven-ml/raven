@@ -40,17 +40,6 @@ CAMLnoret CAMLextern void caml_uerror(const char *cmdname, value arg);
 #include <unistd.h>
 #endif
 
-value caml_rig_pci_page_size(value unit) {
-  (void)unit;
-#ifdef _WIN32
-  SYSTEM_INFO info;
-  GetSystemInfo(&info);
-  return Val_long(info.dwPageSize);
-#else
-  return Val_long(sysconf(_SC_PAGESIZE));
-#endif
-}
-
 /* Zeroes the [n] bytes at [va], which the process maps. Releases the
    runtime. */
 value caml_rig_pci_sysmem_zero(value va, value n) {

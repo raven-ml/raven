@@ -189,10 +189,8 @@ external ended_linked : unit -> bool = "caml_rig_ended_linked" [@@noalloc]
 
 (* Asks the next drain to drain those devices again. *)
 external ended_rearm : unit -> unit = "caml_rig_ended_rearm" [@@noalloc]
-external page_size : unit -> int = "caml_rig_page_size"
-
 let no_token = no_token ()
-let page = page_size ()
+let page = Rig_edge_primitive.page_bytes ()
 
 (* The host's heap *)
 

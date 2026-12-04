@@ -16,29 +16,19 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
-#include <time.h>
 
 #include "rig_edge.h"
 #include "rig_remote_proxy_stubs.h"
 
-/* A stub DLL loaded at run time on Windows reaches no clock_gettime, which is
-   winpthreads' (packages/rig/dune): there it reads rig's clock. */
-static int64_t now_ns(void) {
-#if defined(_WIN32)
-  return (int64_t)rig_now_ns();
-#else
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
-#endif
-}
+/* rig_now_ns, signed for the arithmetic of deadlines. */
+static int64_t now_ns(void) { return (int64_t)rig_now_ns(); }
 
 static pthread_mutex_t hook_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t hook_cv;
 static pthread_once_t hook_once = PTHREAD_ONCE_INIT;
 
 /* Every stub inits [hook_cv] first, as the link inits its conditions. */
-static void hook_init(void) { rig_remote_cond_init(&hook_cv); }
+static void hook_init(void) { rig_cond_init(&hook_cv); }
 
 static int armed, held, entered, waiters;
 static const int64_t patience = 5000000000LL;
@@ -50,7 +40,7 @@ static void hook(enum rig_remote_link_point at, int waiting) {
     pthread_cond_broadcast(&hook_cv);
     int64_t deadline = now_ns() + patience;
     while (armed && now_ns() < deadline)
-      rig_remote_wait_ns(&hook_cv, &hook_mu, deadline - now_ns());
+      rig_cond_wait_until(&hook_cv, &hook_mu, (uint64_t)deadline);
   } else if (armed && at == RIG_REMOTE_LINK_RELEASING) {
     entered++;
     waiters += waiting;
@@ -77,7 +67,7 @@ value caml_rig_remote_probe_held(value unit) {
   pthread_mutex_lock(&hook_mu);
   int64_t deadline = now_ns() + patience;
   while (!held && now_ns() < deadline)
-    rig_remote_wait_ns(&hook_cv, &hook_mu, deadline - now_ns());
+    rig_cond_wait_until(&hook_cv, &hook_mu, (uint64_t)deadline);
   int observed = held;
   pthread_mutex_unlock(&hook_mu);
   caml_acquire_runtime_system();
@@ -92,7 +82,7 @@ value caml_rig_remote_probe_releases(value unit) {
   pthread_mutex_lock(&hook_mu);
   int64_t deadline = now_ns() + patience;
   while (entered < 2 && now_ns() < deadline)
-    rig_remote_wait_ns(&hook_cv, &hook_mu, deadline - now_ns());
+    rig_cond_wait_until(&hook_cv, &hook_mu, (uint64_t)deadline);
   int e = entered, w = waiters;
   pthread_mutex_unlock(&hook_mu);
   caml_acquire_runtime_system();

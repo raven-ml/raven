@@ -2,7 +2,7 @@
 
 (library
  (name rig_pool_probe)
- (libraries rig_pool unix windtrap)
+ (libraries rig_edge rig_pool unix windtrap)
  (install_c_headers rig_pool_probe)
  (foreign_stubs
   (language c)

@@ -44,6 +44,9 @@
    where pending signals run: the still interval of waits. */
 #define STILL_MS 200
 
+#define NS_PER_MS 1000000
+#define STILL_NS ((int64_t)STILL_MS * NS_PER_MS)
+
 /* What a submit answers. */
 enum {
   SUBMIT_OK,
@@ -67,41 +70,12 @@ static void mutex_init(rig_mutex *m) { pthread_mutex_init(m, NULL); }
 static int mutex_try(rig_mutex *m) { return pthread_mutex_trylock(m) == 0; }
 static void mutex_lock(rig_mutex *m) { pthread_mutex_lock(m); }
 static void mutex_unlock(rig_mutex *m) { pthread_mutex_unlock(m); }
-/* A condition waits on a clock no step of the wall clock moves: macOS and
-   Windows wait for the time left; elsewhere the condition waits on
-   CLOCK_MONOTONIC. */
-static void cond_init(rig_cond *c) {
-#if defined(__APPLE__) || defined(_WIN32)
-  pthread_cond_init(c, NULL);
-#else
-  pthread_condattr_t monotonic;
-  pthread_condattr_init(&monotonic);
-  pthread_condattr_setclock(&monotonic, CLOCK_MONOTONIC);
-  pthread_cond_init(c, &monotonic);
-  pthread_condattr_destroy(&monotonic);
-#endif
-}
+static void cond_init(rig_cond *c) { rig_cond_init(c); }
 static void cond_broadcast(rig_cond *c) { pthread_cond_broadcast(c); }
-/* Waits on [c] for at most [ms] ms: whether the time ran out. */
-static int cond_wait_ms(rig_cond *c, rig_mutex *m, int ms) {
-  struct timespec t = {ms / 1000, (long)(ms % 1000) * 1000000};
-#if defined(__APPLE__) || defined(_WIN32)
-  return pthread_cond_timedwait_relative_np(c, m, &t) == ETIMEDOUT;
-#else
-  struct timespec now;
-  clock_gettime(CLOCK_MONOTONIC, &now);
-  t.tv_sec += now.tv_sec;
-  t.tv_nsec += now.tv_nsec;
-  if (t.tv_nsec >= 1000000000) {
-    t.tv_sec += 1;
-    t.tv_nsec -= 1000000000;
-  }
-  return pthread_cond_timedwait(c, m, &t) == ETIMEDOUT;
-#endif
-}
 
-static void cv_wait_ms(struct rig_device *d, int ms) {
-  (void)cond_wait_ms(&d->cv, &d->mu, ms);
+/* Waits on [d]'s condition until [until] on rig_now_ns. */
+static void cv_wait_until(struct rig_device *d, int64_t until) {
+  rig_cond_wait_until(&d->cv, &d->mu, (uint64_t)until);
 }
 
 static void mu_init(struct rig_device *d) {
@@ -138,7 +112,8 @@ static void relax(void) {
 #endif
 }
 
-static int64_t now_ms(void) { return (int64_t)(rig_now_ns() / 1000000); }
+/* rig_now_ns, signed for the arithmetic of deadlines. */
+static int64_t now_ns(void) { return (int64_t)rig_now_ns(); }
 
 /* The table of devices
 
@@ -569,7 +544,7 @@ value caml_rig_lock_wait(value v_l) {
   CAMLparam1(v_l);
   struct rig_lock *l = Lock_val(v_l);
   caml_enter_blocking_section_no_pending();
-  if (cond_wait_ms(&l->cv, &l->mu, STILL_MS))
+  if (rig_cond_wait_until(&l->cv, &l->mu, (uint64_t)(now_ns() + STILL_NS)))
     atomic_fetch_add_explicit(&l->timeouts, 1, memory_order_relaxed);
   mutex_unlock(&l->mu);
   rig_unhold();
@@ -1205,12 +1180,12 @@ value caml_rig_stopped(value v_d) {
 value caml_rig_await_stop(value v_d, value v_ms) {
   CAMLparam1(v_d);
   struct rig_device *d = Device_val(v_d);
-  int64_t until = now_ms() + Long_val(v_ms), left;
+  int64_t until = now_ns() + Long_val(v_ms) * NS_PER_MS;
   caml_enter_blocking_section_no_pending();
   mu_lock(d);
   while (stopping(d) && !(state(d) == RIG_OWED && d->inside == 0) &&
-         (left = until - now_ms()) > 0)
-    cv_wait_ms(d, (int)left);
+         now_ns() < until)
+    cv_wait_until(d, until);
   int returned = !stopping(d);
   mu_unlock(d);
   caml_leave_blocking_section();
@@ -1261,9 +1236,9 @@ value caml_rig_exit(value v_d) {
 value caml_rig_spin(value v_d, value v_target, value v_ms) {
   struct rig_device *d = Device_val(v_d);
   uint64_t target = (uint64_t)Long_val(v_target), w;
-  int64_t until = now_ms() + Long_val(v_ms);
+  int64_t until = now_ns() + Long_val(v_ms) * NS_PER_MS;
   caml_enter_blocking_section_no_pending();
-  while ((w = device_word(d)) < target && !is_lost(d) && now_ms() < until)
+  while ((w = device_word(d)) < target && !is_lost(d) && now_ns() < until)
     relax();
   caml_leave_blocking_section();
   return Val_long((intnat)w);
@@ -1344,9 +1319,8 @@ static int lock_turn(struct rig_device *d, int *released) {
   mu_lock(d);
   /* A free turn reads no clock: the submit is on every run's path. */
   if (d->turn && !is_lost(d)) {
-    int64_t until = now_ms() + STILL_MS, left;
-    while (d->turn && !is_lost(d) && (left = until - now_ms()) > 0)
-      cv_wait_ms(d, (int)left);
+    int64_t until = now_ns() + STILL_NS;
+    while (d->turn && !is_lost(d) && now_ns() < until) cv_wait_until(d, until);
   }
   if (!d->turn || is_lost(d)) return 1;
   give(d, 1);

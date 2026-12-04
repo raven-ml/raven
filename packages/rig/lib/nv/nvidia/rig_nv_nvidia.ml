@@ -624,7 +624,7 @@ let answer r ~va ~host ~video =
 (* Host memory the process allocates and describes to the RM, [size] a
    multiple of the host's page. *)
 let host_steps r =
-  take_addresses r ~align:(Rm.host_page ());
+  take_addresses r ~align:(Rig_edge_primitive.page_bytes ());
   map_anonymous r;
   describe r r.gpu_addr;
   unify r;
@@ -664,7 +664,7 @@ let alloc_video g ~cpu size =
 
 let alloc g (kind : Rig_nv.place) n =
   match kind with
-  | Host -> alloc_host g (round_up n (Rm.host_page ()))
+  | Host -> alloc_host g (round_up n (Rig_edge_primitive.page_bytes ()))
   | Gpu -> alloc_video g ~cpu:false n
   | Bar -> alloc_video g ~cpu:true n
 
@@ -705,7 +705,7 @@ let borrowed_steps r ~a ~a0 ~page =
    the same pages. The GPUs address it from the low range, as the host's own
    address may lie above the 40 bits a semaphore takes. *)
 let map_host g a n : mem Rig_nv.memory option Rig_edge.mapping =
-  let page = Rm.host_page () in
+  let page = Rig_edge_primitive.page_bytes () in
   let a0 = a land lnot (page - 1) in
   let size = round_up (a + n) page - a0 in
   let r = range g ~naming:Self_named ~space:Host_visible size in
@@ -747,7 +747,7 @@ let free _ (m : mem Rig_nv.memory) =
 let dma g (m : mem Rig_nv.memory) ~fn =
   let* () = Sysfs.known g.root fn in
   let r = m.data.range in
-  let page = Rm.host_page () in
+  let page = Rig_edge_primitive.page_bytes () in
   if r.bytes mod page <> 0 then
     Error
       (strf

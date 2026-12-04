@@ -112,12 +112,9 @@ static int spawn(void *p) {
   CloseHandle(t);
   return 1;
 }
-static size_t page(void) {
-  SYSTEM_INFO info;
-  GetSystemInfo(&info);
-  return info.dwPageSize;
+static void *region_alloc(size_t n) {
+  return _aligned_malloc(n, rig_page_bytes());
 }
-static void *region_alloc(size_t n) { return _aligned_malloc(n, page()); }
 static void region_free(void *p, size_t n) {
   (void)n;
   _aligned_free(p);
@@ -148,7 +145,6 @@ static int spawn(void *p) {
   pthread_detach(t);
   return 1;
 }
-static size_t page(void) { return (size_t)sysconf(_SC_PAGESIZE); }
 /* Regions from 1 MiB, such as a staging memory's 32 MiB halves, are mapped
    pages, which the C library never writes. The suites set MALLOC_PERTURB_,
    under which glibc writes each byte of an allocation: a half would cost
@@ -157,7 +153,7 @@ static size_t page(void) { return (size_t)sysconf(_SC_PAGESIZE); }
 static void *region_alloc(size_t n) {
   if (n < MAPPED_FROM) {
     void *p = NULL;
-    return posix_memalign(&p, page(), n) == 0 ? p : NULL;
+    return posix_memalign(&p, rig_page_bytes(), n) == 0 ? p : NULL;
   }
   void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
                  -1, 0);
@@ -209,24 +205,6 @@ struct queued {
   uint8_t *blocks;
   uint64_t *times; /* where its run's times go, NULL for nowhere */
 };
-
-/* The host clock, rig's (Rig.Profile.now), by which Polled times a value's
-   run. */
-static uint64_t host_ns(void) {
-#if defined(_WIN32)
-  LARGE_INTEGER count, frequency;
-  QueryPerformanceCounter(&count);
-  QueryPerformanceFrequency(&frequency);
-  uint64_t c = (uint64_t)count.QuadPart, f = (uint64_t)frequency.QuadPart;
-  return c / f * 1000000000u + c % f * 1000000000u / f;
-#elif defined(__APPLE__)
-  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-#else
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
-#endif
-}
 
 /* Polled's functions: host code run once per group of a launch's grid,
    with the group's index, the block and its parameter count. A Polled
@@ -827,7 +805,7 @@ __attribute__((no_sanitize("function")))
 #endif
 static void run_one(struct polled *p, struct queued *s) {
   struct polled_run *r = p->run;
-  if (s->times != NULL) s->times[0] = host_ns();
+  if (s->times != NULL) s->times[0] = rig_now_ns();
   for (int i = 0; i < s->nparts; i++) {
     struct rig_part *part = &s->parts[i];
     if (part->kind == RIG_FILL) {
@@ -844,7 +822,7 @@ static void run_one(struct polled *p, struct queued *s) {
       if (r->ncopies < LAST_COPIES) r->copies[r->ncopies++] = *part;
     }
   }
-  if (s->times != NULL) s->times[1] = host_ns();
+  if (s->times != NULL) s->times[1] = rig_now_ns();
   r->held -= s->nparts;
   free(s->waits);
   free(s->parts);

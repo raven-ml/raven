@@ -41,6 +41,8 @@
 
 #include "rig_pool.h"
 
+#include "rig_edge.h"
+
 #include <pthread.h>
 #include <sched.h>
 #include <stdarg.h>
@@ -53,7 +55,6 @@
 #include <windows.h>
 #else
 #include <signal.h>
-#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -121,24 +122,6 @@ void rig_pool_set_hook(rig_pool_hook hook) {
 
 void rig_pool_set_calloc(void *(*f)(size_t n, size_t size)) {
   atomic_store_explicit(&g_calloc, f, memory_order_relaxed);
-}
-
-/* Clock */
-
-static uint64_t now_ns(void) {
-#if defined(_WIN32)
-  LARGE_INTEGER count, frequency;
-  QueryPerformanceCounter(&count);
-  QueryPerformanceFrequency(&frequency);
-  uint64_t c = (uint64_t)count.QuadPart, f = (uint64_t)frequency.QuadPart;
-  return c / f * 1000000000u + c % f * 1000000000u / f;
-#elif defined(__APPLE__)
-  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-#else
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
-#endif
 }
 
 /* Cores */
@@ -492,7 +475,7 @@ static uint64_t spin(_Atomic uint64_t *word, uint64_t value, spin_until until,
       v = atomic_load_explicit(word, memory_order_acquire);
       if ((v == value) == reach) return v;
     }
-    if (now_ns() >= deadline) return v;
+    if (rig_now_ns() >= deadline) return v;
   }
 }
 
@@ -632,7 +615,7 @@ static uint64_t next_job(worker *w, uint64_t g, uint64_t deadline) {
   for (;;) {
     uint64_t v = p->spin_ns ? spin(&p->generation, g, LEAVE, deadline)
                             : atomic_load(&p->generation);
-    if (v == g || (id >= (int)(uint32_t)v && now_ns() >= deadline)) {
+    if (v == g || (id >= (int)(uint32_t)v && rig_now_ns() >= deadline)) {
       RIG_POOL_HOOK(PARK);
       v = park_worker(w, v);
     }
@@ -650,7 +633,7 @@ static void *work(void *arg) {
   /* The spin window runs from the worker's last part in a job, and a job it
      takes no part in leaves the window as it was: a worker that narrow jobs
      leave out parks once the window ends, for the rest of their burst. */
-  uint64_t deadline = now_ns() + p->spin_ns;
+  uint64_t deadline = rig_now_ns() + p->spin_ns;
   for (;;) {
     seen = next_job(w, seen, deadline);
     /* The job open by now may be a later one than [seen], whose threads
@@ -660,7 +643,7 @@ static void *work(void *arg) {
       if (w->id < p->job.threads) claim(p, &p->job, w->id);
       leave(p);
     }
-    deadline = now_ns() + p->spin_ns;
+    deadline = rig_now_ns() + p->spin_ns;
   }
   return NULL;
 }
@@ -926,7 +909,7 @@ __attribute__((noinline)) static void run(kind k, int t, int64_t total,
   uint64_t was = atomic_fetch_or(&p->inside, closed);
   RIG_POOL_HOOK(CLOSED);
   if (was != 0 && (p->spin_ns == 0 ||
-                   spin(&p->inside, closed, REACH, now_ns() + p->spin_ns) !=
+                   spin(&p->inside, closed, REACH, rig_now_ns() + p->spin_ns) !=
                        closed)) {
     pthread_mutex_lock(&p->mtx);
     atomic_store(&p->waiting, 1);

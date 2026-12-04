@@ -245,7 +245,7 @@ value caml_rig_host_map(value v_size, value v_align) {
   m->start = start;
   m->base = base;
 #else
-  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  size_t page = rig_page_bytes();
   size_t span = (size + page - 1) & ~(page - 1);
   size_t slop = align > page ? align - page : 0;
   int prot = PROT_READ | PROT_WRITE, flags = MAP_PRIVATE | MAP_ANON;

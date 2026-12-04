@@ -437,7 +437,7 @@ value caml_rig_metal_alloc(value v_d, value v_n) {
 /* The pages holding the [v_n] bytes at [v_p], wrapped without a copy. */
 value caml_rig_metal_map_host(value v_d, value v_p, value v_n) {
   struct rig_metal_run *r = Run_val(v_d);
-  uintptr_t page = (uintptr_t)getpagesize(), p = (uintptr_t)Long_val(v_p);
+  uintptr_t page = (uintptr_t)rig_page_bytes(), p = (uintptr_t)Long_val(v_p);
   uintptr_t first = p & ~(page - 1);
   uintptr_t last = (p + (uintptr_t)Long_val(v_n) + page - 1) & ~(page - 1);
   return resident(
@@ -776,7 +776,7 @@ value caml_rig_metal_start(value v_lib, value v_f, value v_values) {
   if (n > 0) memcpy(v, String_val(v_values), 4 * (size_t)n);
   atomic_init(&b->refs, 2);
   pthread_mutex_init(&b->mutex, NULL);
-  pthread_cond_init(&b->answer, NULL);
+  rig_cond_init(&b->answer);
   dispatch_group_enter(answering());
   dispatch_async(starts(), ^{
     @autoreleasepool {
@@ -787,25 +787,19 @@ value caml_rig_metal_start(value v_lib, value v_f, value v_values) {
   return Val_long((intnat)b);
 }
 
-static const uint64_t ns_per_ms = 1000000, ns_per_s = 1000000000;
+static const uint64_t ns_per_ms = 1000000;
 
 /* Whether Metal answered the build [v_b], waiting with the runtime released
-   until it did or [v_ms] milliseconds passed. The wait follows the
-   monotonic clock, so a step of the wall clock neither lengthens nor cuts
-   it. The caller's slot keeps the build alive across it. */
+   until it did or [v_ms] milliseconds passed. The caller's slot keeps the
+   build alive across it. */
 value caml_rig_metal_wait(value v_b, value v_ms) {
   struct build *b = (struct build *)Long_val(v_b);
   uint64_t ms = (uint64_t)Long_val(v_ms);
-  uint64_t until = clock_gettime_nsec_np(CLOCK_MONOTONIC) + ms * ns_per_ms;
+  uint64_t until = rig_now_ns() + ms * ns_per_ms;
   caml_enter_blocking_section_no_pending();
   pthread_mutex_lock(&b->mutex);
-  while (!b->answered) {
-    uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
-    if (now >= until) break;
-    uint64_t left = until - now;
-    struct timespec t = {(time_t)(left / ns_per_s), (long)(left % ns_per_s)};
-    pthread_cond_timedwait_relative_np(&b->answer, &b->mutex, &t);
-  }
+  while (!b->answered)
+    if (rig_cond_wait_until(&b->answer, &b->mutex, until)) break;
   int answered = b->answered;
   pthread_mutex_unlock(&b->mutex);
   caml_leave_blocking_section();

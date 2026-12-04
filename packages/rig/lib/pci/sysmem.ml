@@ -6,7 +6,6 @@
 let strf = Printf.sprintf
 external reraise : exn -> 'a = "%reraise"
 
-external page_size : unit -> int = "caml_rig_pci_page_size"
 external reserve_at : int -> int -> unit = "caml_rig_pci_reserve"
 external map_at : int -> int -> int = "caml_rig_pci_sysmem_map"
 external release_at : int -> int -> unit = "caml_rig_pci_sysmem_release"
@@ -29,7 +28,7 @@ external create : string -> string -> Unix.file_descr
 external held : Unix.file_descr -> bool = "caml_rig_pci_sysmem_held"
 external zero : int -> int -> unit = "caml_rig_pci_sysmem_zero"
 
-let page = page_size ()
+let page = Rig_edge_primitive.page_bytes ()
 let round_page n = (n + page - 1) / page * page
 
 (* The huge page memory reached physically lies in: one entry of the

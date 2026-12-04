@@ -756,7 +756,6 @@ let map_host g a n : region Rig_edge.mapping =
 
 external range_size : int -> int -> int = "caml_rig_cuda_range_size"
 external export_dmabuf : int -> int -> int -> int = "caml_rig_cuda_dmabuf"
-external host_page : unit -> int = "caml_rig_cuda_page" [@@noalloc]
 
 let cuda_error_not_supported = 801
 
@@ -823,7 +822,7 @@ let export g (r : region) =
   let step = "exporting GPU memory as a dma-buf" in
   let base = get step (allocation g.context r.address) in
   let size = get step (range_size g.context r.address) in
-  let page = host_page () in
+  let page = Rig_edge_primitive.page_bytes () in
   if base mod page <> 0 || size mod page <> 0 then
     Error
       (strf

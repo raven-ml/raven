@@ -64,7 +64,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include "rig_edge.h"
 #include "rig_remote_proxy_stubs.h"
@@ -214,46 +213,13 @@ static void rails_atfork(void) {
 
 /* Time */
 
-/* A stub DLL loaded at run time on Windows reaches no clock_gettime, which is
-   winpthreads' (packages/rig/dune): there it reads rig's clock. */
-static int64_t now_ns(void) {
-#if defined(_WIN32)
-  return (int64_t)rig_now_ns();
-#else
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
-#endif
-}
+/* rig_now_ns, signed for the arithmetic of deadlines. */
+static int64_t now_ns(void) { return (int64_t)rig_now_ns(); }
 
-/* A condition waits on a clock no step of the wall clock moves: macOS and
-   Windows wait for the time left; elsewhere the condition waits on
-   CLOCK_MONOTONIC. */
-void rig_remote_cond_init(pthread_cond_t *cv) {
-#if defined(__APPLE__) || defined(_WIN32)
-  pthread_cond_init(cv, NULL);
-#else
-  pthread_condattr_t monotonic;
-  pthread_condattr_init(&monotonic);
-  pthread_condattr_setclock(&monotonic, CLOCK_MONOTONIC);
-  pthread_cond_init(cv, &monotonic);
-  pthread_condattr_destroy(&monotonic);
-#endif
-}
-
-void rig_remote_wait_ns(pthread_cond_t *cv, pthread_mutex_t *mu, int64_t ns) {
-  if (ns < 0) ns = 0;
-#if defined(__APPLE__) || defined(_WIN32)
-  struct timespec t = {(time_t)(ns / 1000000000LL), (long)(ns % 1000000000LL)};
-  pthread_cond_timedwait_relative_np(cv, mu, &t);
-#else
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  int64_t at = (int64_t)t.tv_nsec + ns;
-  t.tv_sec += (time_t)(at / 1000000000LL);
-  t.tv_nsec = (long)(at % 1000000000LL);
-  pthread_cond_timedwait(cv, mu, &t);
-#endif
+/* Waits on [cv] until [until] on now_ns. */
+static void wait_until(pthread_cond_t *cv, pthread_mutex_t *mu,
+                       int64_t until) {
+  rig_cond_wait_until(cv, mu, (uint64_t)until);
 }
 
 /* Whether [v], a u64 a frame holds, fits a non-negative OCaml int: wire.mli
@@ -799,8 +765,7 @@ static void *sender(void *arg) {
     if (ended || l->due)
       pthread_cond_wait(&l->wake, &l->mu);
     else
-      rig_remote_wait_ns(&l->wake, &l->mu,
-                         claimed ? beat_ns(l) : l->sent_ns + beat_ns(l) - now);
+      wait_until(&l->wake, &l->mu, (claimed ? now : l->sent_ns) + beat_ns(l));
   }
   if (failing(l->job)) abort_link(l);
   pthread_mutex_unlock(&l->mu);
@@ -1240,7 +1205,7 @@ int rig_remote_send(struct rig_remote_link *l, struct rig_remote_frame *f,
     if (until < 0)
       pthread_cond_wait(&l->cv, &l->mu);
     else if (now < until)
-      rig_remote_wait_ns(&l->cv, &l->mu, until - now);
+      wait_until(&l->cv, &l->mu, until);
     else
       late = 1;
   }
@@ -1299,7 +1264,7 @@ value caml_rig_remote_link_job(value vns) {
     caml_raise_out_of_memory();
   }
   pthread_mutex_init(&j->mu, NULL);
-  rig_remote_cond_init(&j->cv);
+  rig_cond_init(&j->cv);
   atomic_store(&j->state, OPEN);
   atomic_store(&j->bound_ns, ns);
   j->pid = (long)getpid();
@@ -1342,7 +1307,7 @@ value caml_rig_remote_link_job_wait(value vj, value vms) {
     int64_t until = now_ns() + ms * 1000000LL;
     for (int64_t now = now_ns();
          atomic_load(&j->state) == OPEN && now < until; now = now_ns())
-      rig_remote_wait_ns(&j->cv, &j->mu, until - now);
+      wait_until(&j->cv, &j->mu, until);
     pthread_mutex_unlock(&j->mu);
     caml_acquire_runtime_system();
   }
@@ -1394,7 +1359,7 @@ value caml_rig_remote_link_job_close(value vj) {
       pthread_mutex_unlock(&l->mu);
     }
     if (!ended && now >= until) break;
-    if (!ended) rig_remote_wait_ns(&j->cv, &j->mu, until - now);
+    if (!ended) wait_until(&j->cv, &j->mu, until);
   }
   if (ended && atomic_load(&j->state) == OPEN) {
     atomic_store(&j->state, CLOSED);
@@ -1425,8 +1390,8 @@ value caml_rig_remote_link_make(value vj, value fd, value name, value peer) {
   l->name = nm;
   l->peer = Int_val(peer);
   pthread_mutex_init(&l->mu, NULL);
-  rig_remote_cond_init(&l->cv);
-  rig_remote_cond_init(&l->wake);
+  rig_cond_init(&l->cv);
+  rig_cond_init(&l->wake);
   l->kept = l->gave = Val_unit;
   caml_register_generational_global_root(&l->kept);
   caml_register_generational_global_root(&l->gave);
@@ -1648,7 +1613,7 @@ value caml_rig_remote_link_wait(value vl) {
     caml_release_runtime_system();
     pthread_mutex_lock(&l->mu);
     if (l->cmds == NULL && !l->got_close && !atomic_load(&l->failed))
-      rig_remote_wait_ns(&l->cv, &l->mu, RIG_REMOTE_STILL_NS);
+      wait_until(&l->cv, &l->mu, now_ns() + RIG_REMOTE_STILL_NS);
     pthread_mutex_unlock(&l->mu);
     caml_acquire_runtime_system();
   }
@@ -1712,13 +1677,7 @@ value caml_rig_remote_link_next(value vl) {
 value caml_rig_remote_link_area(value vn) {
   CAMLparam1(vn);
   CAMLlocal2(r, b);
-#ifdef _WIN32
-  SYSTEM_INFO si;
-  GetSystemInfo(&si);
-  uintptr_t page = si.dwPageSize;
-#else
-  uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);
-#endif
+  uintptr_t page = rig_page_bytes();
   b = caml_ba_alloc_dims(CAML_BA_CHAR | CAML_BA_C_LAYOUT, 1, NULL,
                          Long_val(vn) + (intnat)page);
   uintptr_t at = (uintptr_t)Caml_ba_data_val(b);

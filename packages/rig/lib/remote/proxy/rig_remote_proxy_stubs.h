@@ -246,15 +246,6 @@ RIG_REMOTE_PROXY_EXTERN int rig_remote_forked(struct rig_remote_job *j);
    to OCaml, where the handlers of pending signals run, as rig's waits do. */
 #define RIG_REMOTE_STILL_NS 200000000LL
 
-/* Inits [cv] for [rig_remote_wait_ns], whose waits a step of the wall clock
-   does not move. */
-RIG_REMOTE_PROXY_EXTERN void rig_remote_cond_init(pthread_cond_t *cv);
-
-/* Waits on [cv], which [rig_remote_cond_init] made, for at most [ns]
-   nanoseconds; none if [ns] is negative. */
-RIG_REMOTE_PROXY_EXTERN void
-rig_remote_wait_ns(pthread_cond_t *cv, pthread_mutex_t *mu, int64_t ns);
-
 /* Bytes of this process's memory a frame sends without copying them. */
 struct rig_remote_span {
   const unsigned char *p;
@@ -281,7 +272,7 @@ rig_remote_frame(int kind, size_t np, int nspans);
    thread once it holds the link's send claim, and returns once it is sent
    or the job failed meanwhile: [0]; [-1] if the job failed, [-3] if the
    link closes, or [-4] if the claim was not free by [until] on
-   CLOCK_MONOTONIC, in nanoseconds, [f] then not sent. A negative [until]
+   rig_now_ns, [f] then not sent. A negative [until]
    waits for the claim for good. Called without the runtime, and without the
    link's lock. */
 RIG_REMOTE_PROXY_EXTERN int rig_remote_send(struct rig_remote_link *l,

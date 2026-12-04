@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "rig_edge.h"
 #include "rig_remote_proxy_stubs.h"
 
 #ifdef _WIN32
@@ -218,7 +219,7 @@ value caml_rig_remote_changes(value unit) {
   struct changes *c = malloc(sizeof *c);
   if (c == NULL) caml_raise_out_of_memory();
   pthread_mutex_init(&c->mu, NULL);
-  rig_remote_cond_init(&c->cv);
+  rig_cond_init(&c->cv);
   c->count = 0;
   Changes_val(v) = c;
   CAMLreturn(v);
@@ -252,7 +253,7 @@ value caml_rig_remote_changes_await(value v, value vn) {
   caml_release_runtime_system();
   pthread_mutex_lock(&c->mu);
   if (c->count == n)
-    rig_remote_wait_ns(&c->cv, &c->mu, RIG_REMOTE_STILL_NS);
+    rig_cond_wait_until(&c->cv, &c->mu, rig_now_ns() + RIG_REMOTE_STILL_NS);
   pthread_mutex_unlock(&c->mu);
   caml_acquire_runtime_system();
   CAMLreturn(Val_unit);

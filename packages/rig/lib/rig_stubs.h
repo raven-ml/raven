@@ -448,9 +448,6 @@ struct rig_call {
    is the parent's. */
 int rig_point_done(uint64_t p);
 
-/* The host's page size in bytes. */
-size_t rig_page_bytes(void);
-
 /* The host's driver state. Its word is slot 0's. */
 void *rig_host_state(void);
 

@@ -943,18 +943,6 @@ value caml_rig_cuda_dmabuf(value v_context, value v_address, value v_n) {
   return answer(s, fd);
 }
 
-/* The host's page, in bytes. */
-value caml_rig_cuda_page(value unit) {
-  (void)unit;
-#if defined(_WIN32)
-  SYSTEM_INFO i;
-  GetSystemInfo(&i);
-  return Val_long(i.dwPageSize);
-#else
-  return Val_long(sysconf(_SC_PAGESIZE));
-#endif
-}
-
 /* Page-locks the [v_n] bytes of host memory at [v_address] for every
    device if [v_lock], or unlocks the range that starts there: CUDA's
    status. Releases the runtime: CUDA locks or unlocks every page. */
@@ -1777,7 +1765,6 @@ int rig_cuda_commit(void *self, uint64_t v, const char **failure) {
   *failure = d->failure;
   return RIG_FAILED;
 }
-
 
 /* Timeline */
 

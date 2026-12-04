@@ -17,7 +17,6 @@
 #include <caml/threads.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include "rig_edge.h"
 #include "rig_remote_proxy_stubs.h"
@@ -309,17 +308,8 @@ value caml_rig_remote_proxy_signaled(value vd) {
   return Val_long((intnat)atomic_load(Dev_val(vd)->word));
 }
 
-/* A stub DLL loaded at run time on Windows reaches no clock_gettime, which is
-   winpthreads' (packages/rig/dune): there it reads rig's clock. */
-static int64_t now_ns(void) {
-#if defined(_WIN32)
-  return (int64_t)rig_now_ns();
-#else
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
-#endif
-}
+/* rig_now_ns, signed for the arithmetic of deadlines. */
+static int64_t now_ns(void) { return (int64_t)rig_now_ns(); }
 
 /* Waits at most [ms] for the shadow to differ from [seen]: [false], or
    [true] if the job failed. Releases the runtime. */
@@ -335,7 +325,7 @@ value caml_rig_remote_proxy_sleep(value vd, value vseen, value vms) {
   for (int64_t now = now_ns();
        !atomic_load(&l->failed) && atomic_load(d->word) == seen && now < until;
        now = now_ns())
-    rig_remote_wait_ns(&l->cv, &l->mu, until - now);
+    rig_cond_wait_until(&l->cv, &l->mu, (uint64_t)until);
   int failed = atomic_load(&l->failed);
   pthread_mutex_unlock(&l->mu);
   caml_acquire_runtime_system();

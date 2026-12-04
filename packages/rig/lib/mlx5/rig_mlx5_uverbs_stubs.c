@@ -61,11 +61,6 @@ static void check(int e, const char *call) {
    Unix.file_descr. */
 value caml_rig_mlx5_uverbs_descr(value v_fd) { return v_fd; }
 
-value caml_rig_mlx5_uverbs_page_size(value unit) {
-  (void)unit;
-  return Val_long(sysconf(_SC_PAGESIZE));
-}
-
 /* Maps the [v_n] bytes at offset [v_off] of [v_fd], shared, readable and
    writable: their address. */
 value caml_rig_mlx5_uverbs_map(value v_fd, value v_off, value v_n) {
@@ -260,7 +255,6 @@ value caml_rig_mlx5_uverbs_driver(value v_name) {
 NONE(ioctl, "ioctl", value a UNUSED, value b UNUSED)
 NONE(driver, "netlink", value a UNUSED)
 NONE(descr, "descr", value a UNUSED)
-NONE(page_size, "sysconf", value a UNUSED)
 NONE(map, "mmap", value a UNUSED, value b UNUSED, value c UNUSED)
 NONE(unmap, "munmap", value a UNUSED, value b UNUSED)
 NONE(poll, "poll", value a UNUSED, value b UNUSED, value c UNUSED)

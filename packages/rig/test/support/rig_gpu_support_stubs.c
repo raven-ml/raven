@@ -89,17 +89,6 @@ value rig_gpu_host_data(value array) {
   return Val_long((intnat)Caml_ba_data_val(array));
 }
 
-value rig_gpu_host_page(value unit) {
-  (void)unit;
-#if defined(_WIN32)
-  SYSTEM_INFO info;
-  GetSystemInfo(&info);
-  return Val_long(info.dwPageSize);
-#else
-  return Val_long(sysconf(_SC_PAGESIZE));
-#endif
-}
-
 /* [v_n] zeroed bytes from a page, writable, or read-only if [v_read_only].
    The pages are mapped untouched, so a large area costs nothing until
    used. */

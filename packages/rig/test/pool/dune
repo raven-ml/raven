@@ -8,7 +8,7 @@
  (modules rig_pool_thread_probe)
  (enabled_if
   (<> %{os_type} Win32))
- (libraries rig_pool rig_pool_probe)
+ (libraries rig_edge rig_pool rig_pool_probe)
  (foreign_stubs
   (language c)
   (names rig_pool_thread_probe_stubs)))
@@ -18,7 +18,7 @@
  (modules rig_pool_hooked_probe)
  (enabled_if
   (<> %{os_type} Win32))
- (libraries rig_pool rig_pool_probe)
+ (libraries rig_edge rig_pool rig_pool_probe)
  (foreign_stubs
   (language c)
   (names rig_pool_hooked_probe_stubs)))

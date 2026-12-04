@@ -56,21 +56,6 @@
     _Alignas(RIG_LINE_BYTES) t v;                                              \
   }
 
-size_t rig_page_bytes(void) {
-#ifdef _WIN32
-  SYSTEM_INFO info;
-  GetSystemInfo(&info);
-  return (size_t)info.dwPageSize;
-#else
-  return (size_t)sysconf(_SC_PAGESIZE);
-#endif
-}
-
-value caml_rig_page_size(value unit) {
-  (void)unit;
-  return Val_long((intnat)rig_page_bytes());
-}
-
 /* The host's instruction set: the one this code is compiled for, named as
    Linux's uname names it, but arm64, which macOS's name is; "" for one this
    file does not list. The compiler names it: the system's uname names the

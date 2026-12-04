@@ -1,0 +1,21 @@
+; The timed wait's C caller, a library so that its object links before
+; rig.edge's archive.
+
+(library
+ (name rig_edge_wait_probe)
+ (modules)
+ (libraries rig_edge)
+ (foreign_stubs
+  (language c)
+  (names test_edge_stubs)))
+
+(test
+ (package rig)
+ (name test_edge)
+ (modules test_edge)
+ (libraries
+  rig_edge_primitive
+  rig_edge_wait_probe
+  threads.posix
+  unix
+  windtrap))

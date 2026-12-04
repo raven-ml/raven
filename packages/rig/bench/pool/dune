@@ -1,7 +1,7 @@
 (library
  (name rig_pool_bench)
  (modules)
- (libraries rig_pool rig_pool_probe)
+ (libraries rig_edge rig_pool rig_pool_probe)
  (foreign_stubs
   (language c)
   (names bench_pool_stubs)))

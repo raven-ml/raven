@@ -74,8 +74,6 @@ external ofd_locks : unit -> bool = "rig_pci_test_ofd_locks"
 
 let ofd_locks = ofd_locks ()
 
-external now_ns : unit -> int = "rig_pci_test_now_ns"
-
 let poll what f =
   match
     while not (f ()) do

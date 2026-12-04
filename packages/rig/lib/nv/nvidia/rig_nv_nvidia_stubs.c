@@ -166,12 +166,6 @@ value caml_rig_nv_nvidia_unmap(value v_at, value v_n) {
   return Val_unit;
 }
 
-/* The host's page size, which bounds the ranges the process maps. */
-value caml_rig_nv_nvidia_page_size(value unit) {
-  (void)unit;
-  return Val_long(sysconf(_SC_PAGESIZE));
-}
-
 /* The GPU's timer
 
    NV2080_CTRL_CMD_TIMER_GET_GPU_CPU_TIME_CORRELATION_INFO, with the CPU
@@ -256,11 +250,6 @@ value caml_rig_nv_nvidia_clock(value v_fd, value v_request, value v_client,
 }
 
 #else
-
-value caml_rig_nv_nvidia_page_size(value unit) {
-  (void)unit;
-  return Val_long(-ENOSYS);
-}
 
 value caml_rig_nv_nvidia_open(value v_path) {
   caml_unix_error(ENOSYS, "open", v_path);

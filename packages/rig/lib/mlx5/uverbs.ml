@@ -30,7 +30,6 @@ external map_raw : Unix.file_descr -> int -> int -> int
   = "caml_rig_mlx5_uverbs_map"
 
 external unmap : int -> int -> unit = "caml_rig_mlx5_uverbs_unmap"
-external page_size : unit -> int = "caml_rig_mlx5_uverbs_page_size"
 
 external poll : Unix.file_descr -> Unix.file_descr -> int -> int
   = "caml_rig_mlx5_uverbs_poll"
@@ -757,7 +756,7 @@ let open_ ~root name =
     {
       Path.name;
       bus;
-      page = page_size ();
+      page = Rig_edge_primitive.page_bytes ();
       context = context f;
       map = map f;
       register = register f;

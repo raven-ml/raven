@@ -17,7 +17,7 @@
 
 #include "rig_edge.h"
 
-/* Clock and words */
+/* Host and words */
 
 intnat caml_rig_edge_now(value unit) {
   (void)unit;
@@ -26,6 +26,15 @@ intnat caml_rig_edge_now(value unit) {
 
 value caml_rig_edge_now_byte(value unit) {
   return Val_long(caml_rig_edge_now(unit));
+}
+
+intnat caml_rig_edge_page_bytes(value unit) {
+  (void)unit;
+  return (intnat)rig_page_bytes();
+}
+
+value caml_rig_edge_page_bytes_byte(value unit) {
+  return Val_long(caml_rig_edge_page_bytes(unit));
 }
 
 /* rig's array of words: its address and its bytes. */

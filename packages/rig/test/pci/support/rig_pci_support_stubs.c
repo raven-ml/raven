@@ -4,8 +4,8 @@
   ---------------------------------------------------------------------------*/
 
 /* What the suites need from C: process memory to map, a far machine reached
-   through a transport, the accesses of rig_pci.h, long copies that wait for
-   collections, and the monotonic clock.
+   through a transport, the accesses of rig_pci.h, and long copies that
+   wait for collections.
 
    A far machine holds [size] bytes at addresses [base, base + size) and
    nothing else. Its transport logs every access, fails on request, and
@@ -287,15 +287,6 @@ value rig_pci_test_copies_asked(value unit) {
 value rig_pci_test_copies_answer(value n) {
   __atomic_store_n(&answered, Long_val(n), __ATOMIC_RELEASE);
   return Val_unit;
-}
-
-/* The monotonic clock */
-
-value rig_pci_test_now_ns(value unit) {
-  (void)unit;
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return Val_long((intnat)t.tv_sec * 1000000000 + t.tv_nsec);
 }
 
 /* The bytes the file system holds for the file at [v_path], from its

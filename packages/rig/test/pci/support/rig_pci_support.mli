@@ -72,9 +72,6 @@ val poll : string -> (unit -> bool) -> unit
     on a line of standard error, which a failing test's report shows, and raises
     the exception again with its backtrace. *)
 
-val now_ns : unit -> int
-(** [now_ns ()] is the monotonic clock in nanoseconds. *)
-
 (** {1:this This machine's GPUs}
 
     A test that takes a function of this machine takes only GPUs, so that it

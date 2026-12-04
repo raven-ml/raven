@@ -3,9 +3,9 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** The OCaml primitives of [rig_edge.h]: the host's clock, rig's array of
-    timeline words, the count of the locks a thread holds and its signal
-    mask, which rig, its drivers and their C share.
+(** The OCaml primitives of [rig_edge.h]: the host's clock and page size,
+    rig's array of timeline words, the count of the locks a thread holds
+    and its signal mask, which rig, its drivers and their C share.
 
     Each value calls the C function of [rig_edge.h] it names, declared once
     with the attributes that function allows. A library calls these and
@@ -19,7 +19,7 @@
     [Rig_edge]'s Drivers section ({!Rig_edge.section-drivers}) states when
     a driver counts a lock and when it blocks signals. *)
 
-(** {1:clock Clock and words} *)
+(** {1:host Host and words} *)
 
 external now : unit -> (int[@untagged])
   = "caml_rig_edge_now_byte" "caml_rig_edge_now"
@@ -29,6 +29,11 @@ external now : unit -> (int[@untagged])
     and comparisons of its values mean anything. It is the clock of
     [Rig.Profile.now], and a driver writes a value's times and measures its
     waits on it ({!Rig_edge.section-calls}). *)
+
+external page_bytes : unit -> (int[@untagged])
+  = "caml_rig_edge_page_bytes_byte" "caml_rig_edge_page_bytes"
+[@@noalloc]
+(** [page_bytes ()] is the host's page size in bytes ([rig_page_bytes]). *)
 
 external words : unit -> int * int = "caml_rig_edge_words"
 (** [words ()] is [(p, n)] where [p] is the host address of rig's array of

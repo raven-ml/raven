@@ -22,7 +22,6 @@ external unmap_raw : int -> int -> unit = "caml_rig_nv_nvidia_unmap"
 external unreserve_raw : int -> int -> unit = "caml_rig_nv_nvidia_unreserve"
 external reserve_any_raw : int -> int -> int = "caml_rig_nv_nvidia_reserve_any"
 external address : Rig_nv.params -> int = "caml_rig_nv_nvidia_address"
-external host_page : unit -> int = "caml_rig_nv_nvidia_page_size" [@@noalloc]
 
 external reraise : exn -> 'a = "%reraise"
 
