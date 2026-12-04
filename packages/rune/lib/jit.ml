@@ -234,14 +234,15 @@ let stand_ins leaves = Array.of_list (List.map stand_in leaves)
 
 exception Kept
 
-(* Whether [p] or a program it carries checks: by a [Check], or by an
-   iterate's [max] or a switch's index, which the call's check holds too. *)
+(* Whether [p] or a program it carries checks: by a [Check], or by a stopped
+   scan's [length] or a switch's index, which the call's check holds too. *)
 let rec checks (p : Program.t) =
   Array.exists
     (function
       | Program.Op { op = Nx.Prim.Check _; _ } -> true
       | Op _ -> false
-      | Do { c = Program.Iterate _ | Program.Switch _; _ } -> true
+      | Do { c = Program.Scan { stop = Some _; _ } | Program.Switch _; _ } ->
+          true
       | Do { c; _ } -> List.exists checks (Program.carried c))
     p.eqns
 
@@ -326,7 +327,7 @@ and converted ~name f =
         match c with
         | Call _ | Remat _ | Custom _ ->
             Some (fun k -> Effect.Deep.discontinue k Program.Evaluate)
-        | Scan { trips = None; _ } ->
+        | Scan { trips = None; stop = None; _ } ->
             Some (fun k -> Effect.Deep.continue k (scan ~name c))
         | _ -> Some (fun k -> Effect.Deep.discontinue k Kept))
     | _ -> None

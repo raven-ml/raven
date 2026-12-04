@@ -93,8 +93,9 @@ let test_constructs () =
       totals %2
     |}
 
-(* An iterate carries its test and its step; nested programs number their
-   variables after their parent's. *)
+(* An iterate tests its stop at its init, then runs a scan whose step is its
+   step then its test, the stop a carry the step does not read; nested programs
+   number their variables after their parent's. *)
 let test_iterate () =
   let f x =
     Rune.iterate' ~max:4
@@ -105,23 +106,24 @@ let test_iterate () =
   print_string (print (Rune.program T.tensor T.tensor f (v [| 1.; 2. |])));
   expect (output ()) @@ __POS_OF__ {|
     program (%0)
-      %1 : float32 [] at CPU = Map [float32:0x00000040] at CPU
-      %2 : float32 [2] at CPU = Move (x0: float32 [] at CPU)
+      %1 : float32 [] at CPU = Reduce [Sum x0] over [0] (x0: float32 [2] at CPU)
+        with x0 = %0
+      %2 : bool [] at CPU = Map [less(float32:0x00002041, x0)] (x0: float32 [] at CPU)
         with x0 = %1
-      %3 : float32 [2] at CPU = iterate at most 4, init (%0), captures () and (%2)
-        until
-          program (%4)
-            %5 : float32 [] at CPU = Reduce [Sum x0] over [0] (x0: float32 [2] at CPU)
-              with x0 = %4
-            %6 : bool [] at CPU = Map [less(float32:0x00002041, x0)] (x0: float32 [] at CPU)
-              with x0 = %5
-            return %6
+      %3 : float32 [] at CPU = Map [float32:0x00000040] at CPU
+      %4 : float32 [2] at CPU = Move (x0: float32 [] at CPU)
+        with x0 = %3
+      %5 : float32 [2] at CPU, %6 : bool [] at CPU = scan 4 rows, until carry 1 holds, init (%0, %2), xs (), captures (%4)
         step
-          program (%7, %8)
-            %9 : float32 [2] at CPU = Map [mul(x0, x1)] (x0: float32 [2] at CPU) (x1: float32 [2] at CPU)
-              with x0 = %7, x1 = %8
-            return %9
-      return %3
+          program (%7, %8, %9)
+            %10 : float32 [2] at CPU = Map [mul(x0, x1)] (x0: float32 [2] at CPU) (x1: float32 [2] at CPU)
+              with x0 = %7, x1 = %9
+            %11 : float32 [] at CPU = Reduce [Sum x0] over [0] (x0: float32 [2] at CPU)
+              with x0 = %10
+            %12 : bool [] at CPU = Map [less(float32:0x00002041, x0)] (x0: float32 [] at CPU)
+              with x0 = %11
+            return %10, %12
+      return %5
     |}
 
 (* A custom rule carries its primal and its derivative: under grad, the rule's

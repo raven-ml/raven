@@ -104,7 +104,7 @@ let declines () =
     a total inside a switch's branch: evaluated, eager's values
     rune.jit: evaluates its program uncompiled: a total in Rune.remat over several devices
     a total inside a remat's function: evaluated, eager's values
-    rune.jit: evaluates its program uncompiled: a check in an iterate's stop over several devices
+    rune.jit: evaluates its program uncompiled: a check in an iterate's step or stop over several devices
     a check inside an iterate's stop: evaluated, eager's values
     rune.jit: Rune.iterate' moves its stop, 1 byte, from declines-0 to declines-1 each trip
     an iterate whose stop lies on another device: compiled, eager's values

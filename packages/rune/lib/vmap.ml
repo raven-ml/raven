@@ -123,17 +123,6 @@ let gain adds sums gained =
          if gained.(k) then Program.Laned else s)
        sums)
 
-(* [trace sums gained], traced again with each sum it marks in [gained]
-   laned, until it marks none: a loop's sum's lanes are a fixpoint, as its
-   carry's. Gains only grow, so it ends. *)
-let settled adds sums trace =
-  let rec go sums =
-    let gained = Array.make (Array.length sums) false in
-    let r = trace sums gained in
-    if Array.exists Fun.id gained then go (gain adds sums gained) else (r, sums)
-  in
-  go sums
-
 let share_v i (Program.V x) = Program.V (share i x)
 
 let unshare_v i (Program.V x) =
@@ -1490,16 +1479,12 @@ let rec answer ~name ?held i axis n (c : Program.construct) k =
       Effect.Deep.continue k (Option.get r)
   | Scan { trips = Some (V t); _ } when owned i t ->
       Effect.Deep.continue k (masked_scan ~name ?held i axis n c)
-  | Scan { step; length; trips; reverse; init; xs; captures; seeds } ->
-      Effect.Deep.continue k
-        (scan ~name ?held i axis n step ~length ~trips ~reverse ~init ~xs
-           ~captures ~seeds)
+  | Scan _ -> Effect.Deep.continue k (scan ~name ?held i axis n c)
   | Remat { body; args; seeds; differentiated } ->
       Effect.Deep.continue k
         (remat ~name ?held i axis n body args seeds ~differentiated)
   | Call { body; args; site; seeds } ->
       Effect.Deep.continue k (call ~name ?held i axis n body args site seeds)
-  | Iterate _ -> Effect.Deep.continue k (iterate ~name ?held i axis n c)
   | Switch _ -> Effect.Deep.continue k (switch ~name ?held i axis n c)
   (* An operator over lane values applies over the lanes: its arguments' and
      those of its data that hold them. *)
@@ -1529,394 +1514,236 @@ let rec answer ~name ?held i axis n (c : Program.construct) k =
    JAX's scan batches its carry. A carry that gains lanes starts from its init
    broadcast; a row with lanes is read along the batch's axis 1. A sum whose
    seed is a running value around the map stays shared, so that each addition
-   adds its lanes in turn; the others are each lane's, and join the fixpoint
-   as carries. *)
-and scan ~name ?held i axis n (step : Program.t) ~length ~trips ~reverse ~init
-    ~xs ~captures ~seeds =
-  let nc = Array.length init and nx = Array.length xs in
-  let ncap = Array.length captures in
-  let ny = Array.length step.outputs - nc - Array.length step.adds in
-  let bxs = Array.map (rows_of i) xs and lx = Array.map (owned_v i) xs in
-  let bcaps =
-    Array.map (fun v -> if owned_v i v then batch_v i n v else v) captures
-  in
-  let lcap = Array.map (owned_v i) captures in
-  let carry lc k = if lc.(k) then batch_v i n init.(k) else init.(k) in
-  let rec fix lc sums (cf : Program.form array) =
-    let gained = Array.make nc false in
-    let sums_gained = Array.make (Array.length sums) false in
-    let ly = ref [||] in
-    let forms =
-      Array.concat [ cf; Array.map Loops.row bxs; Array.map Program.form bcaps ]
-    in
-    let mapped vs =
-      match Loops.split [ nc; nx; ncap ] vs with
-      | [ c; r; cap ] ->
-          let ys = ref [||] in
-          let (_ : Program.value array) =
-            Program.threaded ~lanes:(laned n sums) step (fun running ->
-                interpret ~name ~axis ?held n (fun w ->
-                    let args =
-                      Array.concat
-                        [
-                          lanes_of w lc c; lanes_of w lx r; lanes_of w lcap cap;
-                        ]
-                    in
-                    let totals = totals_in w sums running in
-                    let out = Program.eval ~totals step args in
-                    let c' =
-                      Array.init nc (fun k ->
-                          let laned = owned_v w out.(k) in
-                          gained.(k) <- laned && not lc.(k);
-                          if lc.(k) then batch_v w n out.(k) else out.(k))
-                    in
-                    let y = Array.sub out nc ny in
-                    ly := Array.map (owned_v w) y;
-                    let y =
-                      Array.map
-                        (fun v -> if owned_v w v then batch_v w n v else v)
-                        y
-                    in
-                    let adds =
-                      Array.sub out (nc + ny) (Array.length out - nc - ny)
-                    in
-                    ys := Array.append c' y;
-                    totals_out w n step.adds sums ~gained:sums_gained adds))
-          in
-          !ys
-      | _ -> invalid_arg "Rune: a scan's map"
-    in
-    let prog, own = Trace.trace Body ~name forms mapped in
-    if Array.exists Fun.id gained || Array.exists Fun.id sums_gained then
-      let lc = Array.map2 ( || ) lc gained in
-      fix lc
-        (gain step.adds sums sums_gained)
-        (Array.mapi
-           (fun k f -> if gained.(k) then Program.form (carry lc k) else f)
-           cf)
-    else (prog, own, lc, !ly, sums)
-  in
-  let lc = Array.map (owned_v i) init in
-  let prog, own, lc, ly, sums =
-    fix lc
-      (sharing i step.adds seeds)
-      (Array.init nc (fun k -> Program.form (carry lc k)))
-  in
-  let r =
-    Program.perform
-      (Scan
-         {
-           step = prog;
-           length;
-           trips;
-           reverse;
-           init = Array.init nc (carry lc);
-           xs = bxs;
-           captures = Array.append bcaps own;
-           seeds = seeds_out i n sums seeds;
-         })
-  in
-  let base = nc + ny in
-  let ends = ends_in i sums (Array.sub r base (Array.length r - base)) in
-  Array.append
-    (Array.mapi
-       (fun k v ->
-         if k < nc then if lc.(k) then lane_v i v else v
-         else if ly.(k - nc) then
-           let (Program.V y) = v in
-           Program.V (lane i (Nx.moveaxis 1 0 y))
-         else v)
-       (Array.sub r 0 base))
-    ends
-
-(* An iterate's map. Its carry has lanes where its init has them or a step gives
-   them, a fixpoint. Where its stop is every lane's, the lanes stop together:
-   the iterate of its programs' maps. Otherwise, and inside the step of an
-   iterate whose lanes stop apart, they stop apart: every carry holds each
-   lane's, beside one more, each lane's stop, which each lane tests at its init
-   and after each of its steps; the loop runs until every lane has stopped, and
-   a lane that has stopped is held. *)
-and iterate ~name ?held i axis n (c : Program.construct) =
+   adds its lanes in turn; the others are each lane's, and join the fixpoint as
+   carries. A stopped scan whose flag has lanes, or inside the step of one whose
+   lanes stop apart, stops its lanes apart. *)
+and scan ~name ?held i axis n (c : Program.construct) =
   match c with
-  | Iterate it ->
-      let nc = Array.length it.init in
-      let ny = Array.length it.step.outputs - nc - Array.length it.step.adds in
-      if it.rows = Some Taken then
-        invalid_arg (it.name ^ ": a map of an iterate stacking its steps taken");
-      let laned = Array.map (owned_v i) in
-      let lsc = laned it.step_captures and luc = laned it.until_captures in
-      let batched ls vs =
-        Array.map2 (fun l v -> if l then batch_v i n v else v) ls vs
+  | Scan { stop = Some { name = entry; rows = Some Taken; _ }; _ } ->
+      invalid_arg (entry ^ ": a map of an iterate stacking its steps taken")
+  | Scan { stop = Some { flag; _ }; init; _ }
+    when Option.is_some held || owned_v i init.(flag) ->
+      apart ~name ?held i axis n c
+  | Scan { step; length; trips; reverse; stop; init; xs; captures; seeds } -> (
+      let nc = Array.length init and nx = Array.length xs in
+      let ncap = Array.length captures in
+      let ny = Array.length step.outputs - nc - Array.length step.adds in
+      let bxs = Array.map (rows_of i) xs and lx = Array.map (owned_v i) xs in
+      let bcaps =
+        Array.map (fun v -> if owned_v i v then batch_v i n v else v) captures
       in
-      let bsc = batched lsc it.step_captures
-      and buc = batched luc it.until_captures in
-      let carry lc k =
-        if lc.(k) then batch_v i n it.init.(k) else it.init.(k)
-      in
-      let forms = Array.map Program.form in
-      (* The carries with lanes, and their forms. *)
-      let rec fix lc cf =
+      let lcap = Array.map (owned_v i) captures in
+      let carry lc k = if lc.(k) then batch_v i n init.(k) else init.(k) in
+      let rec fix lc sums (cf : Program.form array) =
         let gained = Array.make nc false in
-        let (_ : Program.t * Program.value array) =
-          Trace.trace Body ~name
-            (Array.append cf (forms bsc))
-            (fun vs ->
-              interpret ~name ~axis ?held n (fun w ->
-                  let args =
-                    Array.append
-                      (lanes_of w lc (Array.sub vs 0 nc))
-                      (lanes_of w lsc (Array.sub vs nc (Array.length bsc)))
-                  in
-                  let out = Program.eval it.step args in
-                  Array.iteri
-                    (fun k v -> gained.(k) <- owned_v w v && not lc.(k))
-                    (Array.sub out 0 nc);
-                  [||]))
+        let sums_gained = Array.make (Array.length sums) false in
+        let ly = ref [||] in
+        let forms =
+          Array.concat
+            [ cf; Array.map Loops.row bxs; Array.map Program.form bcaps ]
         in
-        if Array.exists Fun.id gained then
+        let mapped vs =
+          match Loops.split [ nc; nx; ncap ] vs with
+          | [ c; r; cap ] ->
+              let ys = ref [||] in
+              let (_ : Program.value array) =
+                Program.threaded ~lanes:(laned n sums) step (fun running ->
+                    interpret ~name ~axis ?held n (fun w ->
+                        let args =
+                          Array.concat
+                            [
+                              lanes_of w lc c;
+                              lanes_of w lx r;
+                              lanes_of w lcap cap;
+                            ]
+                        in
+                        let totals = totals_in w sums running in
+                        let out = Program.eval ~totals step args in
+                        let c' =
+                          Array.init nc (fun k ->
+                              let laned = owned_v w out.(k) in
+                              gained.(k) <- laned && not lc.(k);
+                              if lc.(k) then batch_v w n out.(k) else out.(k))
+                        in
+                        let y = Array.sub out nc ny in
+                        ly := Array.map (owned_v w) y;
+                        let y =
+                          Array.map
+                            (fun v -> if owned_v w v then batch_v w n v else v)
+                            y
+                        in
+                        let adds =
+                          Array.sub out (nc + ny) (Array.length out - nc - ny)
+                        in
+                        ys := Array.append c' y;
+                        totals_out w n step.adds sums ~gained:sums_gained adds))
+              in
+              !ys
+          | _ -> invalid_arg "Rune: a scan's map"
+        in
+        let prog, own = Trace.trace Body ~name forms mapped in
+        if Array.exists Fun.id gained || Array.exists Fun.id sums_gained then
           let lc = Array.map2 ( || ) lc gained in
           fix lc
+            (gain step.adds sums sums_gained)
             (Array.mapi
                (fun k f -> if gained.(k) then Program.form (carry lc k) else f)
                cf)
-        else (lc, cf)
+        else (prog, own, lc, !ly, sums)
       in
-      let lc = laned it.init in
-      let lc, cf =
-        fix lc (Array.init nc (fun k -> Program.form (carry lc k)))
+      let lc = Array.map (owned_v i) init in
+      let prog, own, lc, ly, sums =
+        fix lc
+          (sharing i step.adds seeds)
+          (Array.init nc (fun k -> Program.form (carry lc k)))
       in
-      let stop_laned =
-        let laned = ref false in
-        let (_ : Program.t * Program.value array) =
-          Trace.trace Body ~name
-            (Array.append cf (forms buc))
-            (fun vs ->
-              interpret ~name ~axis ?held n (fun w ->
-                  let args =
-                    Array.append
-                      (lanes_of w lc (Array.sub vs 0 nc))
-                      (lanes_of w luc (Array.sub vs nc (Array.length buc)))
-                  in
-                  laned := owned_v w (Program.eval it.until args).(0);
-                  [||]))
-        in
-        !laned
-      in
-      if (not stop_laned) && Option.is_none held then
-        together ~name i axis n c lc cf ~bsc ~buc ~lsc ~luc ~ny
-      else apart ~name ?held i axis n c ~bsc ~buc ~lsc ~luc ~ny
-  | _ -> invalid_arg "Rune: an iterate's map"
+      match stop with
+      | Some { flag; _ } when lc.(flag) -> apart ~name i axis n c
+      | _ ->
+          let r =
+            Program.perform
+              (Scan
+                 {
+                   step = prog;
+                   length;
+                   trips;
+                   reverse;
+                   stop;
+                   init = Array.init nc (carry lc);
+                   xs = bxs;
+                   captures = Array.append bcaps own;
+                   seeds = seeds_out i n sums seeds;
+                 })
+          in
+          (* A stopped scan's count is the loop's, every lane's. *)
+          let base = nc + counted stop in
+          let ends =
+            ends_in i sums
+              (Array.sub r (base + ny) (Array.length r - base - ny))
+          in
+          Array.append
+            (Array.mapi
+               (fun k v ->
+                 if k < nc then if lc.(k) then lane_v i v else v
+                 else if k < base then v
+                 else if ly.(k - base) then
+                   let (Program.V y) = v in
+                   Program.V (lane i (Nx.moveaxis 1 0 y))
+                 else v)
+               (Array.sub r 0 (base + ny)))
+            ends)
+  | _ -> invalid_arg "Rune: a scan's map"
 
-(* Lanes that stop together: the iterate of its step's and stop's maps, its sums
-   held as a scan's: the carry is settled, so one more trace settles them. *)
-and together ~name i axis n c lc cf ~bsc ~buc ~lsc ~luc ~ny =
-  match c with
-  | Iterate it ->
-      let nc = Array.length lc in
-      let ly = ref [||] in
-      let sum_adds, _, feeds = Program.sums [ it.until; it.step ] in
-      let mapped sums gained (p : Program.t) feeds caps lcaps keep =
-        let sums = fed sums feeds in
-        let own = Array.make (Array.length sums) false in
-        let traced =
-          Trace.trace Body ~name
-            (Array.append cf (Array.map Program.form caps))
-            (fun vs ->
-              Program.threaded ~lanes:(laned n sums) p (fun running ->
-                  interpret ~name ~axis n (fun w ->
-                      let totals = totals_in w sums running in
-                    let args =
-                      Array.append
-                        (lanes_of w lc (Array.sub vs 0 nc))
-                        (lanes_of w lcaps (Array.sub vs nc (Array.length caps)))
-                    in
-                      let out = Program.eval ~totals p args in
-                      let nr = Array.length out - Array.length p.adds in
-                      Array.append
-                        (keep w (Array.sub out 0 nr))
-                        (totals_out w n p.adds sums ~gained:own
-                           (Array.sub out nr (Array.length p.adds))))))
-        in
-        fold_gains gained feeds own;
-        traced
-      in
-      let ((step, sown), (until, uown)), sums =
-        settled sum_adds
-          (sharing i sum_adds it.seeds)
-          (fun sums gained ->
-            let step =
-              mapped sums gained it.step (List.nth feeds 1) bsc lsc
-                (fun w out ->
-                  let c =
-                    Array.init nc (fun k ->
-                        if lc.(k) then batch_v w n out.(k) else out.(k))
-                  in
-                  let y = Array.sub out nc ny in
-                  ly := Array.map (owned_v w) y;
-                  Array.append c
-                    (Array.map
-                       (fun v -> if owned_v w v then batch_v w n v else v)
-                       y))
-            in
-            let until =
-              mapped sums gained it.until (List.nth feeds 0) buc luc
-                (fun _ out -> [| out.(0) |])
-            in
-            (step, until))
-      in
-      let r =
-        Program.perform
-          (Iterate
-             {
-               it with
-               step;
-               until;
-               init =
-                 Array.init nc (fun k ->
-                     if lc.(k) then batch_v i n it.init.(k) else it.init.(k));
-               step_captures = Array.append bsc sown;
-               until_captures = Array.append buc uown;
-               seeds = seeds_out i n sums it.seeds;
-             })
-      in
-      let stacked = if Option.is_some it.rows then 1 + ny else 0 in
-      let base = nc + stacked in
-      Array.append
-        (Array.mapi
-           (fun k v ->
-             if k < nc then if lc.(k) then lane_v i v else v
-             else if k = nc then v
-             else if !ly.(k - nc - 1) then
-               let (Program.V y) = v in
-               Program.V (lane i (Nx.moveaxis 1 0 y))
-             else v)
-           (Array.sub r 0 base))
-        (ends_in i sums (Array.sub r base (Array.length r - base)))
-  | _ -> invalid_arg "Rune: an iterate's map"
+(* The number of counts a scan stopped by [stop] returns after its carry. *)
+and counted : Program.stop option -> int = function
+  | Some { rows = Some _; _ } -> 1
+  | Some { rows = None; _ } | None -> 0
 
-(* Lanes that stop apart. Each lane tests its stop at its init, outside the
-   loop, and after each of its steps, inside it. *)
-and apart ~name ?held i axis n c ~bsc ~buc ~lsc ~luc ~ny =
+(* Lanes that stop apart. Every carry holds each lane's, its flag each lane's
+   stop, which a lane tests at its init, before the loop, and after each of its
+   steps; the loop's own flag, one more carry, holds once every lane has
+   stopped. A lane that has stopped is held. *)
+and apart ~name ?held i axis n (c : Program.construct) =
   match c with
-  | Iterate it ->
-      let nc = Array.length it.init in
-      let rows = Option.is_some it.rows in
+  | Scan ({ stop = Some stop; _ } as sc) ->
+      let nc = Array.length sc.init in
+      let ny = Array.length sc.step.outputs - nc - Array.length sc.step.adds in
+      let rows = Option.is_some stop.rows in
+      let lcap = Array.map (owned_v i) sc.captures in
+      let bcaps =
+        Array.map2 (fun l v -> if l then batch_v i n v else v) lcap sc.captures
+      in
       let all = Array.make nc true in
-      let sum_adds, sum_forms, feeds = Program.sums [ it.until; it.step ] in
-      let until_feeds = List.nth feeds 0 and step_feeds = List.nth feeds 1 in
-      let sums = apart_sums (sharing i sum_adds it.seeds) in
-      (* [p] over the lanes of [vs] where [laned], its totals from the sums
-         [acc]: its results' batches, and the sums' ends, a held lane's kept. *)
-      let over ?h p feeds laned vs acc =
-        evaluated ~name ~axis ?held:h n p feeds ~sums laned vs acc
-      in
-      let b0 = Array.map (batch_v i n) it.init in
-      let acc0 = starts i n sums sum_forms it.seeds in
-      let flags, acc1 =
-        over ?h:held it.until until_feeds (Array.append all luc)
-          (Array.append b0 buc) acc0
-      in
+      let sum_adds, sum_forms, feeds = Program.sums [ sc.step ] in
+      let feeds = List.hd feeds in
+      let sums = apart_sums (sharing i sum_adds sc.seeds) in
+      let b0 = Array.map (batch_v i n) sc.init in
       (* A lane an outer loop holds starts stopped. *)
-      let stopped0 =
-        match held with
-        | None -> flags.(0)
-        | Some h -> or_flags flags.(0) (not_flags h.running)
-      in
+      Option.iter
+        (fun h ->
+          b0.(stop.flag) <- or_flags b0.(stop.flag) (not_flags h.running))
+        held;
+      let every (Program.V f) = Program.V (Nx.all (as_bool f)) in
       let trips0 =
-        let (Program.V f) = stopped0 in
+        let (Program.V f) = b0.(stop.flag) in
         Program.V (Nx.zeros_at (Nx.placement f) Nx.int32 [| n |])
-      in
-      let ys = Array.sub it.step.outputs nc ny in
-      let thread f = Program.threading ~lanes:(laned n sums) sum_adds f in
-      let totals = lanes_placed n sums sum_adds in
-      let step_of cf =
-        let outs = ref [||] in
-        let p, own =
-          Trace.trace ~totals Body ~name
-            (Array.append cf (Array.map Program.form bsc))
-            (fun vs ->
-              let b = Array.sub vs 0 nc and stopped = vs.(nc) in
-              let base = if rows then nc + 2 else nc + 1 in
-              let caps = Array.sub vs base (Array.length vs - base) in
-              thread (fun acc ->
-                  let running = not_flags stopped in
-                  let h = { running; donors = donors n running } in
-                  let bd = Array.map (lend ~by:name h) b in
-                  let capsd =
-                    Array.map2
-                      (fun l v -> if l then lend ~by:name h v else v)
-                      lsc caps
-                  in
-                  let out, acc =
-                    over ~h it.step step_feeds (Array.append all lsc)
-                      (Array.append bd capsd) acc
-                  in
-                  let b' =
-                    Array.init nc (fun k -> hold ~by:name running out.(k) b.(k))
-                  in
-                  let ys' =
-                    Array.init ny (fun j ->
-                        hold ~by:name running
-                          out.(nc + j)
-                          (Loops.filled ~zero:true
-                             (Program.stacked n (Program.form ys.(j)))))
-                  in
-                  let f, acc =
-                    over ~h it.until until_feeds (Array.append all luc)
-                      (Array.append b' buc) acc
-                  in
-                  let stopped' = or_flags stopped f.(0) in
-                  let trips =
-                    if rows then [| count_up running vs.(nc + 1) |] else [||]
-                  in
-                  let carry = Array.concat [ b'; [| stopped' |]; trips ] in
-                  outs := Array.map Program.form carry;
-                  (acc, Array.append carry ys')))
-        in
-        (p, own, !outs)
       in
       let init =
         Array.concat
-          [ b0; [| stopped0 |]; (if rows then [| trips0 |] else [||]) ]
+          [
+            b0;
+            [| every b0.(stop.flag) |];
+            (if rows then [| trips0 |] else [||]);
+          ]
       in
-      let cf = Array.map Program.form init in
-      let step, own, _ = step_of cf in
-      let until, uown =
-        Trace.trace Body ~name cf (fun vs ->
-            let (Program.V s) = vs.(nc) in
-            [| Program.V (Nx.all (as_bool s)) |])
+      let ys = Array.sub sc.step.outputs nc ny in
+      let totals = lanes_placed n sums sum_adds in
+      let step, own =
+        Trace.trace ~totals Body ~name
+          (Array.map Program.form (Array.append init bcaps))
+          (fun vs ->
+            let b = Array.sub vs 0 nc and at = Array.length init in
+            let caps = Array.sub vs at (Array.length vs - at) in
+            Program.threading ~lanes:(laned n sums) sum_adds (fun acc ->
+                let running = not_flags b.(stop.flag) in
+                let h = { running; donors = donors n running } in
+                (* The step does not read the flag: it is not lent. *)
+                let bd =
+                  Array.mapi
+                    (fun k v -> if k = stop.flag then v else lend ~by:name h v)
+                    b
+                in
+                let capsd =
+                  Array.map2
+                    (fun l v -> if l then lend ~by:name h v else v)
+                    lcap caps
+                in
+                let out, acc =
+                  evaluated ~name ~axis ~held:h n sc.step feeds ~sums
+                    (Array.append all lcap) (Array.append bd capsd) acc
+                in
+                (* A lane's stop only grows: a held lane's flag holds. *)
+                let b' =
+                  Array.init nc (fun k ->
+                      if k = stop.flag then or_flags b.(k) out.(k)
+                      else hold ~by:name running out.(k) b.(k))
+                in
+                let ys' =
+                  Array.init ny (fun j ->
+                      hold ~by:name running
+                        out.(nc + j)
+                        (Loops.filled ~zero:true
+                           (Program.stacked n (Program.form ys.(j)))))
+                in
+                let trips =
+                  if rows then [| count_up running vs.(nc + 1) |] else [||]
+                in
+                ( acc,
+                  Array.concat [ b'; [| every b'.(stop.flag) |]; trips; ys' ] )))
       in
       let r =
         Program.perform
-          (Iterate
+          (Scan
              {
-               it with
+               sc with
                step;
-               until;
-               stopped = Some nc;
+               stop = Some { stop with flag = nc; stopped = Some stop.flag };
                init;
-               step_captures = Array.append bsc own;
-               until_captures = uown;
-               seeds = acc1;
+               captures = Array.append bcaps own;
+               seeds = starts i n sums sum_forms sc.seeds;
              })
       in
-      let carried = Array.length init in
-      let lanes v = lane_v i v in
+      let carried = Array.length init and nk = counted sc.stop in
       let rows_lanes (Program.V y) = Program.V (lane i (Nx.moveaxis 1 0 y)) in
       Array.concat
         [
-          Array.map lanes (Array.sub r 0 nc);
-          (if rows then
-             Array.append
-               [| lanes r.(nc + 1) |]
-               (Array.map rows_lanes (Array.sub r (carried + 1) ny))
-           else [||]);
+          Array.map (lane_v i) (Array.sub r 0 nc);
+          Array.map (lane_v i) (Array.sub r (nc + 1) nk);
+          Array.map rows_lanes (Array.sub r (carried + nk) ny);
           ends_in i sums
-            (Array.sub r
-               (carried + if rows then 1 + ny else 0)
-               (Array.length sum_adds));
+            (Array.sub r (carried + nk + ny) (Array.length sum_adds));
         ]
-  | _ -> invalid_arg "Rune: an iterate's map"
+  | _ -> invalid_arg "Rune: a scan's map"
 
 (* Where a loop's sums start: every lane's identity where no seed is given, and
    otherwise each seed, a shared one as the running value around the map. *)

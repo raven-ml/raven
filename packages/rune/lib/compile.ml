@@ -124,13 +124,16 @@ let pack dt u =
    complex dtype: a slice where it is contiguous, and otherwise a gather at
    [offset + Σ index·stride]. *)
 
-let zeros (type v s) (dt : (v, s) D.t) shape =
+(* A value of [dt] and [shape] whose every element is [n]. *)
+let filled (type v s) (dt : (v, s) D.t) shape n =
   let dims = Arith.dims (D.Any dt) shape in
   Shape.expand
     (Shape.reshape
-       (Ops.const ~dtype:(tdtype dt) (`Int Tolk.Bigint.zero))
+       (Ops.const ~dtype:(tdtype dt) (`Int n))
        (List.map (fun _ -> Ops.Int 1) dims))
     dims
+
+let zeros dt shape = filled dt shape Tolk.Bigint.zero
 
 let viewed (type v s) (dt : (v, s) D.t) flat l =
   let shape = Iarray.to_array (L.shape l) in
@@ -647,16 +650,16 @@ let assign ~nodes ~checks ~store ~view ~buffer lent =
    primal and a linear call's function, lowers its program into an environment
    whose parameters are its operands' nodes.
 
-   A scan or an iterate lowers to one loop ([repeat]) over its trips, calling
-   its step once per trip. The parts of the step that read no trip's parameter
-   are computed once, before the loop. A construct's totals start at its seeds,
-   or at the identity where it has none ([starts]), and are carried from trip to
-   trip. Their values after the last trip are its sums, among its results. An
-   iterate's loop continues while its stop is false and no check has failed, a
-   flag the engine reads before each trip. A loop still running after [max]
-   trips fails a check of the program. Each check a trip makes, a nested loop's
-   included, is carried across trips, so the loop keeps each check's first
-   failure and its data, which become the program's checks. *)
+   A scan lowers to one loop ([repeat]) over its trips, calling its step once
+   per trip. The parts of the step that read no trip's parameter are computed
+   once, before the loop. A construct's totals start at its seeds, or at the
+   identity where it has none ([starts]), and are carried from trip to trip.
+   Their values after the last trip are its sums, among its results. A stopped
+   scan's loop continues while its flag is false and no check has failed, a flag
+   the engine reads before each trip. A loop still running after its trips fails
+   a check of the program. Each check a trip makes, a nested loop's included, is
+   carried across trips, so the loop keeps each check's first failure and its
+   data, which become the program's checks. *)
 
 type env = {
   p : Program.t;
@@ -1796,12 +1799,12 @@ let identity st form =
    then reads alone. A switch's loops carry the results in the first branch's
    storage, each in place.
 
-   An iterate lowers as a loop of at most [max] trips: its stop at the initial
-   carry is computed before the loop, and each trip computes the step, then the
-   stop at the carry it stores, and stores the flag that the stop does not hold
-   yet, which the engine reads before the next trip. Once the trips are done, a
-   stop that still fails raises the iterate's failure, a check of the
-   program.
+   A stopped scan lowers as a loop of at most [length] trips: its flag at the
+   initial carry, computed before the scan, gives the first trip's go, and each
+   trip computes the step, its flag among its carries, and stores whether the
+   flag does not hold yet, which the engine reads before the next trip. Once the
+   trips are done, a flag that still fails raises the iterate's failure, a check
+   of the program.
 
    A step's checks are carried values of the loop: each trip until one fails
    gives each check's first failure and its data there, a check that holds its
@@ -2096,7 +2099,7 @@ and construct st cs env c base =
         threaded st cs env p (Array.concat [ b; data; captures ]) [||]
       in
       bind (Array.sub out 0 (Array.length b))
-  | Scan _ | Iterate _ -> bind (loop st cs env c)
+  | Scan _ -> bind (loop st cs env c)
   | Switch s -> bind (switch st cs env c s)
   | c -> decline "%s" (construct_name c)
 
@@ -2194,36 +2197,84 @@ and switch st cs env c (s : Program.switch) =
 
 and loop st cs env c =
   match c with
-  | Iterate { rows = Some Taken; _ } ->
+  | Scan { stop = Some { rows = Some Taken; _ }; _ } ->
       decline "an iterate that stacks the steps it takes"
-  | Scan { step; length = n; trips; reverse; init; xs; captures; seeds } ->
+  | Scan { step; length = n; trips; reverse; stop; init; xs; captures; seeds }
+    ->
       let forms = Program.forms c in
       let nc = Array.length init and na = Array.length step.adds in
       let ny = Array.length step.outputs - nc - na in
+      let nk = match stop with Some { rows = Some _; _ } -> 1 | _ -> 0 in
       let _, _, feeds = Program.feeds step in
       let inits = Array.map (fun (V x) -> node_at st env x) init in
-      let starts = starts st env forms ~at:(nc + ny) seeds in
-      let finals =
+      let starts = starts st env forms ~at:(nc + nk + ny) seeds in
+      let ns = Array.length starts in
+      (* A stopped scan carries whether it goes on, not its flag: a trip runs
+         only while the flag is false, and once the loop is done it holds, or
+         the loop fails. [flagged a v] is the carry [a] with the flag [v f], [f]
+         its index. *)
+      let flag = Option.map (fun (s : Program.stop) -> s.flag) stop in
+      let unflagged a =
+        match flag with
+        | Some f ->
+            Array.append (Array.sub a 0 f)
+              (Array.sub a (f + 1) (Array.length a - f - 1))
+        | None -> a
+      in
+      let flagged a v =
+        match flag with
+        | Some f ->
+            Array.concat
+              [ Array.sub a 0 f; [| v f |]; Array.sub a f (Array.length a - f) ]
+        | None -> a
+      in
+      let constant b f =
+        let (F g) = forms.(f) in
+        filled g.dtype (shape_of g) b
+      in
+      let nf = Array.length (unflagged inits) in
+      (* Whether a stopped scan runs on from [carry]: its flag does not hold and
+         no check of the program has failed by then. The flag lies on the
+         program's device, where the checks do. *)
+      let goes (cs : checks) carry =
+        Option.map
+          (fun (s : Program.stop) ->
+            let flag =
+              on_device st (Shape.reshape carry.(s.flag) (ints [ 1 ]))
+            in
+            let no = Ops.ne (int64 0) (int64 0) in
+            Ops.where
+              (Ops.ne cs.failed (int64 0))
+              no
+              (Ops.eq flag (uint8 flag 0)))
+          stop
+      in
+      (* A stopped scan counts its trips where it stacks outputs or returns the
+         count. *)
+      let counts = Option.is_some stop && (nk = 1 || ny > 0) in
+      let carried, ys =
         if n = 0 then
-          Array.concat
-            [
-              inits;
-              Array.init ny (fun j ->
-                  let (F f) = forms.(nc + j) in
-                  zeros f.dtype (shape_of f));
-              starts;
-            ]
+          ( Array.concat
+              [
+                unflagged inits;
+                starts;
+                (if counts then [| int32 0 |] else [||]);
+                Array.of_list (Option.to_list (goes cs inits));
+              ],
+            Array.init ny (fun j ->
+                let (F f) = forms.(nc + nk + j) in
+                zeros f.dtype (shape_of f)) )
         else
-          let ns = Array.length starts in
           (* A scan that runs its first [t] rows is a loop that stops once it
-             counts [t] trips, run forward over rows that a reversed scan
-             reads reversed below [t]; its outputs are those rows, then zeros.
-             [t] is an iterate's count of its steps, at most [n]. *)
+             counts [t] trips, run forward over rows that a reversed scan reads
+             reversed below [t]; its outputs are those rows, then zeros. A
+             stopped scan's count bounds its rows so. *)
           let t =
             Option.map
               (fun (V x) -> counted n (on_device st (node st env x)))
               trips
           in
+          let counts = counts || Option.is_some t in
           let xs =
             Array.map
               (fun (V x) ->
@@ -2237,170 +2288,104 @@ and loop st cs env c =
           let trip inner carried rows =
             let sub = env_of ~split:st.split ~carried:nc step in
             let caps = Array.map (fun (V x) -> node st env x) captures in
-            let sums = Array.sub carried nc ns in
+            let sums = Array.sub carried nf ns in
             (* The step's totals run from the sums they feed, which their
                running values out then are. *)
             let out =
               outputs st inner ~reach:(loop_reach env c) sub
                 (Array.concat
                    [
-                     Array.sub carried 0 nc;
+                     flagged (Array.sub carried 0 nf)
+                       (constant Tolk.Bigint.zero);
                      rows;
                      caps;
                      Array.map (fun j -> sums.(j)) feeds;
                    ])
             in
             Array.iteri (fun k j -> sums.(j) <- out.(nc + ny + k)) feeds;
+            let carry = Array.sub out 0 nc in
             let count =
-              match t with
-              | None -> [||]
-              | Some t ->
-                  let k = Ops.add carried.(nc + ns) (int32 1) in
-                  [| k; Ops.lt k t |]
+              if counts then [| Ops.add carried.(nf + ns) (int32 1) |] else [||]
             in
-            ( Array.concat [ Array.sub out 0 nc; sums; count ],
+            let go =
+              match t with
+              | Some t -> Some (Ops.lt count.(0) t)
+              | None -> goes inner carry
+            in
+            ( Array.concat
+                [
+                  unflagged carry;
+                  sums;
+                  count;
+                  Array.of_list (Option.to_list go);
+                ],
               Array.sub out nc ny )
           in
-          let count =
+          let go =
             match t with
-            | None -> [||]
-            | Some t -> [| int32 0; Ops.lt (int32 0) t |]
+            | Some t -> Some (Ops.lt (int32 0) t)
+            | None -> goes cs inits
           in
+          let count = if counts then [| int32 0 |] else [||] in
           let carried, ys, _ =
             repeat st cs ~n
               ~reverse:(reverse && Option.is_none t)
               ~hoist:true
-              ~stop:(Option.map (fun _ -> nc + ns + 1) t)
+              ~stop:(Option.map (fun _ -> nf + ns + Array.length count) go)
               ~bound:[||]
-              (Array.concat [ inits; starts; count ])
+              (Array.concat
+                 [
+                   unflagged inits;
+                   starts;
+                   count;
+                   Array.of_list (Option.to_list go);
+                 ])
               xs trip
           in
           let ys =
-            match t with
-            | None -> ys
-            | Some t ->
-                Array.mapi
-                  (fun j u ->
-                    let (F f) = forms.(nc + j) in
-                    leading (D.Any f.dtype) ~reversed:reverse ~n t u)
-                  ys
-          in
-          Array.concat [ Array.sub carried 0 nc; ys; Array.sub carried nc ns ]
-      in
-      Array.map (result env c) finals
-  | Iterate
-      {
-        name;
-        step;
-        until;
-        max;
-        rows;
-        stopped;
-        init;
-        step_captures;
-        until_captures;
-        seeds;
-      } ->
-      let forms = Program.forms c in
-      let nc = Array.length init in
-      let _, _, feeds = Program.sums [ until; step ] in
-      let until_feeds = List.nth feeds 0 and step_feeds = List.nth feeds 1 in
-      let ucaps = Array.map (fun (V x) -> node st env x) until_captures in
-      let scaps = Array.map (fun (V x) -> node st env x) step_captures in
-      (* The stop at a carry, adding its additions to the sums: whether the
-         loop runs on, a boolean node, which no check of the program has
-         failed by then. *)
-      let reach = loop_reach env c in
-      let test cs carry sums =
-        let out =
-          outputs st cs ~reach (env_of ~split:st.split until)
-            (Array.concat
-               [ carry; ucaps; Array.map (fun j -> sums.(j)) until_feeds ])
-        in
-        let base = Array.length out - Array.length until_feeds in
-        Array.iteri (fun k j -> sums.(j) <- out.(base + k)) until_feeds;
-        (* The flag lies on the program's device, where the checks do. *)
-        let stop = on_device st (Shape.reshape out.(0) (ints [ 1 ])) in
-        let no = Ops.ne (int64 0) (int64 0) in
-        Ops.where (Ops.ne cs.failed (int64 0)) no (Ops.eq stop (uint8 stop 0))
-      in
-      (* Where the iterate stacks its steps, it counts them in the carry, and
-         each trip writes its outputs' row. *)
-      let stacks = Option.is_some rows in
-      let ny = Array.length step.outputs - nc - Array.length step.adds in
-      let inits = Array.map (fun (V x) -> node_at st env x) init in
-      let sums = starts st env forms ~at:(nc + Bool.to_int stacks + ny) seeds in
-      let go = test cs inits sums in
-      let ns = Array.length sums in
-      let count = if stacks then [| int32 0 |] else [||] in
-      let carried, ys =
-        if max = 0 then
-          ( Array.concat [ inits; sums; count; [| go |] ],
-            Array.init ny (fun j ->
-                let (F f) = forms.(nc + 1 + j) in
-                zeros f.dtype (shape_of f)) )
-        else
-          let trip inner carried _ =
-            let carry = Array.sub carried 0 nc in
-            let sums = Array.sub carried nc ns in
-            let out =
-              outputs st inner ~reach (env_of ~split:st.split ~carried:nc step)
-                (Array.concat
-                   [ carry; scaps; Array.map (fun j -> sums.(j)) step_feeds ])
-            in
-            let carry = Array.sub out 0 nc in
-            let base = Array.length out - Array.length step_feeds in
-            Array.iteri (fun k j -> sums.(j) <- out.(base + k)) step_feeds;
-            let go = test inner carry sums in
-            let count =
-              if stacks then [| Ops.add carried.(nc + ns) (int32 1) |] else [||]
-            in
-            (Array.concat [ carry; sums; count; [| go |] ], Array.sub out nc ny)
-          in
-          let carried, ys, _ =
-            repeat st cs ~n:max ~reverse:false ~hoist:true
-              ~stop:(Some (nc + ns + Array.length count))
-              ~bound:[||]
-              (Array.concat [ inits; sums; count; [| go |] ])
-              [||] trip
-          in
-          let ys =
-            Array.mapi
-              (fun j u ->
-                let (F f) = forms.(nc + 1 + j) in
-                leading (D.Any f.dtype) ~reversed:false ~n:max
-                  carried.(nc + ns)
-                  u)
-              ys
+            if not counts then ys
+            else
+              let t = match t with Some t -> t | None -> carried.(nf + ns) in
+              Array.mapi
+                (fun j u ->
+                  let (F f) = forms.(nc + nk + j) in
+                  leading (D.Any f.dtype) ~reversed:reverse ~n t u)
+                ys
           in
           (carried, ys)
       in
-      (* Once the trips are done, the stop holds or the loop fails, naming
-         the first lane still running where the lanes stop apart. *)
-      let go = carried.(Array.length carried - 1) in
-      let ok = Ops.where go (uint8 go 0) (uint8 go 1) in
-      let fail lane =
-        Invalid_argument
-          (Printf.sprintf "%s: until is still false after max = %d steps%s"
-             name max lane)
+      let carry =
+        flagged (Array.sub carried 0 nf) (fun f ->
+            if n = 0 then inits.(f) else constant Tolk.Bigint.one f)
       in
-      (match running forms carried stopped with
-      | None -> raises cs ok (fun () -> fail "")
-      | Some (lane, named) ->
-          note cs
-            {
-              shape = [| 1 |];
-              first = first_failure 1 (Shape.reshape ok (ints [ 1 ]));
-              data = [ (D.Any D.Int64, lane) ];
-              fail = (fun _ a -> fail (named a));
-              rig = None;
-            });
+      (* Once the trips are done, a stopped scan's flag holds or it fails,
+         naming the first lane still running where the lanes stop apart. *)
+      Option.iter
+        (fun (s : Program.stop) ->
+          let go = carried.(Array.length carried - 1) in
+          let ok = Ops.where go (uint8 go 0) (uint8 go 1) in
+          let fail lane =
+            Invalid_argument
+              (Printf.sprintf "%s: until is still false after max = %d steps%s"
+                 s.name n lane)
+          in
+          match running forms carry s.stopped with
+          | None -> raises cs ok (fun () -> fail "")
+          | Some (lane, named) ->
+              note cs
+                {
+                  shape = [| 1 |];
+                  first = first_failure 1 (Shape.reshape ok (ints [ 1 ]));
+                  data = [ (D.Any D.Int64, lane) ];
+                  fail = (fun _ a -> fail (named a));
+                  rig = None;
+                })
+        stop;
       let count =
-        if stacks then [| Shape.reshape carried.(nc + ns) [] |] else [||]
+        if nk = 1 then [| Shape.reshape carried.(nf + ns) [] |] else [||]
       in
       Array.map (result env c)
-        (Array.concat
-           [ Array.sub carried 0 nc; count; ys; Array.sub carried nc ns ])
+        (Array.concat [ carry; count; ys; Array.sub carried nf ns ])
   | c -> decline "%s" (construct_name c)
 
 (* A loop's result reads every operand, nowhere at its own index, and so do

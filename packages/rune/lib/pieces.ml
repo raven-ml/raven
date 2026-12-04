@@ -459,6 +459,60 @@ let kept (p : Program.t) noted =
       | None -> Some m)
     noted
 
+(* A stopped scan's split step [s] and its stop. The flag is one boolean, read
+   on [home] before each trip: where several devices hold it, replicas being
+   equal, the step keeps [home]'s, or else the first device's, and drops the
+   others, which nothing reads. It is the step, which of [s]'s parameters and
+   carries it keeps, its stop, and the device its flag lies on. *)
+let stopped_step (s : t) ~home (stop : Program.stop) =
+  let start j = Array.fold_left ( + ) 0 (Array.sub s.args 0 j) in
+  let first = start stop.flag and n = s.args.(stop.flag) in
+  let device k =
+    let (F f) = s.forms.(k) in
+    if L.numel f.layout = 0 then None else Some (rig_of f.placement)
+  in
+  let held =
+    List.filter (fun k -> device k <> None) (List.init n (( + ) first))
+  in
+  let at_home k =
+    match device k with Some d -> Rig.equal d home | None -> false
+  in
+  let flag =
+    match List.find_opt at_home held with Some k -> k | None -> List.hd held
+  in
+  let keep =
+    Array.mapi (fun k _ -> k = flag || k < first || k >= first + n) s.forms
+  in
+  (* A carry's pieces are the step's parameters and outputs at one index. *)
+  let kept =
+    List.filter
+      (fun k -> k >= Array.length keep || keep.(k))
+      (List.init (Array.length s.program.outputs) Fun.id)
+  in
+  let p = Program.prune s.program ~outputs:(Array.of_list kept) in
+  (* The step's captures follow its arguments' pieces. *)
+  let params =
+    List.filter
+      (fun k -> k >= Array.length keep || keep.(k))
+      (List.init (Array.length p.params - Array.length p.adds) Fun.id)
+  in
+  (* The kept flag is its carry's one piece. *)
+  let renamed k =
+    if k < first then k else if k < first + n then first else k - n + 1
+  in
+  let stopped =
+    Option.map
+      (fun i ->
+        if s.args.(i) <> 1 then
+          decline "an iterate whose lanes stop apart over several devices";
+        renamed (start i))
+      stop.stopped
+  in
+  ( Loops.reorder p (Array.of_list params),
+    keep,
+    { stop with flag = renamed flag; stopped },
+    device flag )
+
 (* [cut ~kind ~checked ~home ~name p forms] is [p] split, as {!split}, by a
    tracer of [kind], its captures, and its moves, each with the value it makes,
    in order. [home] is the device the split program computes on, where an
@@ -515,7 +569,7 @@ let rec cut ~kind ~checked ~(home : Rig.t) ~name (p : Program.t) forms =
                   bind := base;
                   Nx.Prim.iter_results store op r)
           | Do { c = Detach x; base } -> env.(base) <- Some (V (lookup x))
-          | Do { c = (Scan _ | Iterate _ | Remat _ | Switch _) as c; base } ->
+          | Do { c = (Scan _ | Remat _ | Switch _) as c; base } ->
               let c = Program.map_operands { f = lookup } c in
               Array.iteri
                 (fun k v -> env.(base + k) <- Some v)
@@ -689,9 +743,13 @@ and looped ~checked ~home ~name ri moves c =
   in
   let forms vs = Array.map form vs in
   match c with
-  | Scan { step; length; trips; reverse; init; xs; captures; seeds = [||] } ->
-      (* Rows with no element lie anywhere: each device then reads empty
-         pieces of whole rows. *)
+  | Scan { stop = Some { rows = Some _; _ }; _ } ->
+      decline "an iterate that stacks its steps over several devices"
+  | Scan
+      { step; length; trips; reverse; stop; init; xs; captures; seeds = [||] }
+    -> (
+      (* Rows with no element lie anywhere: each device then reads empty pieces
+         of whole rows. *)
       let rows (V x) =
         let at = Nx.placement x and shape = Nx.shape x in
         let q = by_rows at in
@@ -710,108 +768,68 @@ and looped ~checked ~home ~name ri moves c =
           joined ri (F f) (Array.map piece (Nx.Prim.pieces q shape))
       in
       let xs = Array.map rows xs in
-      let s, more =
-        split (enter "step") step
-          (Array.concat [ forms init; Array.map Loops.row xs; forms captures ])
+      let args =
+        Array.concat [ forms init; Array.map Loops.row xs; forms captures ]
       in
-      carries s (Array.length init);
       let first v = (pieces ~by:name ri v).(0) in
-      results s
-        (note @@ Program.perform
-           (Scan
-              {
-                step = s.program;
-                length;
-                trips = Option.map first trips;
-                reverse;
-                init = all_pieces ~by:name ri init;
-                xs = all_pieces ~by:name ri xs;
-                captures = Array.append (all_pieces ~by:name ri captures) more;
-                seeds = [||];
-              }))
-  | Iterate
-      {
-        name = entry;
-        step;
-        until;
-        max;
-        rows = None;
-        stopped;
-        init;
-        step_captures;
-        until_captures;
-        seeds = [||];
-      } ->
-      let carry = forms init in
-      let s, step_more =
-        split (enter "step") step (Array.append carry (forms step_captures))
+      let nc = Array.length init in
+      let init = all_pieces ~by:name ri init in
+      let captures = all_pieces ~by:name ri captures in
+      let scan step stop init more =
+        Program.perform
+          (Scan
+             {
+               step;
+               length;
+               trips = Option.map first trips;
+               reverse;
+               stop;
+               init;
+               xs = all_pieces ~by:name ri xs;
+               captures = Array.append captures more;
+               seeds = [||];
+             })
       in
-      let u, until_more, noted =
-        cut ~kind:Staged ~checked:(enter "stop") ~home ~name until
-          (Array.append carry (forms until_captures))
-      in
-      carries s (Array.length init);
-      (* The stop is one boolean, read on [home] before each trip: where
-         several devices hold it, replicas being equal, [home]'s, or else the
-         first device's. *)
-      let device k =
-        let (F f) = form u.program.outputs.(k) in
-        if L.numel f.layout = 0 then None else Some (rig_of f.placement)
-      in
-      let at_home k =
-        match device k with Some d -> Rig.equal d home | None -> false
-      in
-      let until, k =
-        match u.outputs.(0) with
-        | One k -> (u.program, k)
-        | Over (_, ks) ->
-            let ks =
-              List.filter (fun k -> device k <> None) (Array.to_list ks)
-            in
-            let k =
-              match List.find_opt at_home ks with
-              | Some k -> k
-              | None -> List.hd ks
-            in
-            (Program.prune u.program ~outputs:[| k |], k)
-      in
-      inner := !inner @ kept until noted;
-      (match device k with
-      | Some d when not (Rig.equal d home) ->
-          inner :=
-            !inner
-            @ [
-                Printf.sprintf "%s moves its stop, 1 byte, from %s to %s" entry
-                  (Rig.name d) (Rig.name home);
-              ]
-      | _ -> ());
-      let stopped =
-        Option.map
-          (fun i ->
-            if s.args.(i) <> 1 then
-              decline "an iterate whose lanes stop apart over several devices";
-            Array.fold_left ( + ) 0 (Array.sub s.args 0 i))
-          stopped
-      in
-      results s
-        (note @@ Program.perform
-           (Iterate
-              {
-                name = entry;
-                step = s.program;
-                until;
-                max;
-                rows = None;
-                stopped;
-                init = all_pieces ~by:name ri init;
-                step_captures =
-                  Array.append (all_pieces ~by:name ri step_captures) step_more;
-                until_captures =
-                  Array.append
-                    (all_pieces ~by:name ri until_captures)
-                    until_more;
-                seeds = [||];
-              }))
+      match stop with
+      | None ->
+          let s, more = split (enter "step") step args in
+          carries s nc;
+          results s (note @@ scan s.program None init more)
+      | Some stop ->
+          (* One step computes the step and the stop: a check in either declines
+             as the step's or stop's. *)
+          let s, more, noted =
+            cut ~kind:Staged ~checked:(enter "step or stop") ~home ~name step
+              args
+          in
+          carries s nc;
+          let program, keep, stop, at = stopped_step s ~home stop in
+          inner := !inner @ kept program noted;
+          (match at with
+          | Some d when not (Rig.equal d home) ->
+              inner :=
+                !inner
+                @ [
+                    Printf.sprintf "%s moves its stop, 1 byte, from %s to %s"
+                      stop.name (Rig.name d) (Rig.name home);
+                  ]
+          | _ -> ());
+          let init = Loops.pick (Array.sub keep 0 (Array.length init)) init in
+          let r = note @@ scan program (Some stop) init more in
+          (* A dropped replica of the flag holds once the loop returns, as the
+             kept one does. *)
+          let next = ref 0 in
+          let r =
+            Array.init (Array.length s.program.outputs) (fun k ->
+                if k < Array.length keep && not keep.(k) then
+                  let (F f) = s.forms.(k) in
+                  V (Nx.ones_at f.placement f.dtype (shape_of f))
+                else begin
+                  incr next;
+                  r.(!next - 1)
+                end)
+          in
+          results s r)
   | Remat { body; args; seeds = [||]; differentiated } ->
       (* The barrier stays the compiler's: each piece of an operand is stored
          apart there, and read where it lies. *)
@@ -876,8 +894,6 @@ and looped ~checked ~home ~name ri moves c =
                 captures = Array.append (all_pieces ~by:name ri captures) more;
                 seeds = [||];
               }))
-  | Iterate { rows = Some _; _ } ->
-      decline "an iterate that stacks its steps over several devices"
   (* Each construct left threads totals through its seeds. *)
   | c -> decline "a total in %s over several devices" (construct_name c)
 

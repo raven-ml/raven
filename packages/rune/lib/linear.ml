@@ -1519,7 +1519,19 @@ let rec walk ~name ~fn (p : Program.t) consts cts =
             ~forms (acc_at base)
     | Do
         {
-          c = Scan { step; length; trips; reverse; init; xs; captures; _ };
+          c =
+            Scan
+              {
+                step;
+                length;
+                trips;
+                reverse;
+                stop = None;
+                init;
+                xs;
+                captures;
+                _;
+              };
           base;
         } ->
         let n = next.(e) - base in
@@ -1762,6 +1774,7 @@ and scan_rule env (step : Program.t) ~length ~trips ~reverse ~init ~xs ~captures
              length;
              trips = Option.map const trips;
              reverse = not reverse;
+             stop = None;
              init =
                Array.append (Loops.pick m init')
                  (Array.map (Loops.filled ~zero:false)

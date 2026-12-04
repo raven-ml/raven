@@ -1573,8 +1573,8 @@ let differentiable (Program.F f) =
    value, a total receives the primal and a probe is offered it; an addition to
    a running value adds the primals, and its tangent the tangents. [Lanes] is
    linear: its tangent is the lanes of the tangent. A custom rule or a linear
-   call applies its rule ([Rules]). A scan, a remat, a call, an iterate, a
-   switch, a root and a solve are performed with their programs' derivatives. *)
+   call applies its rule ([Rules]). A scan, a remat, a call, a switch, a root
+   and a solve are performed with their programs' derivatives. *)
 let rec answer ~name ~tape i (c : Program.construct) k =
   match c with
   | Detach x -> Effect.Deep.continue k (Program.perform (Detach (primal i x)))
@@ -1624,16 +1624,15 @@ let rec answer ~name ~tape i (c : Program.construct) k =
       with
       | Some r -> Effect.Deep.continue k r
       | None -> Effect.Deep.discontinue k Program.Evaluate)
-  | Scan { step; length; trips; reverse; init; xs; captures; seeds } ->
+  | Scan { step; length; trips; reverse; stop; init; xs; captures; seeds } ->
       Effect.Deep.continue k
-        (scan ~name ~tape i step ~length ~trips ~reverse ~init ~xs ~captures
-           ~seeds)
+        (scan ~name ~tape i step ~length ~trips ~reverse ~stop ~init ~xs
+           ~captures ~seeds)
   | Remat { body; args; seeds; differentiated } ->
       Effect.Deep.continue k
         (remat ~name ~tape i body args seeds ~differentiated)
   | Call { body; args; site; seeds } ->
       Effect.Deep.continue k (call ~name ~tape i body args site seeds)
-  | Iterate _ -> Effect.Deep.continue k (iterate ~name ~tape i c)
   (* An index no interpretation traces picks the branch here: it runs inside
      this differentiation, as if written inline. *)
   | Switch { index; _ }
@@ -1693,8 +1692,8 @@ let rec answer ~name ~tape i (c : Program.construct) k =
    one more carry, the sum's tangent, from its seed's: the derived step's
    additions are primals, which a total outside the differentiation receives,
    and a total inside it receives the sums as duals. *)
-and scan ~name ~tape i (step : Program.t) ~length ~trips ~reverse ~init ~xs
-    ~captures ~seeds =
+and scan ~name ~tape i (step : Program.t) ~length ~trips ~reverse ~stop ~init
+    ~xs ~captures ~seeds =
   let nc = Array.length init in
   let ny = Array.length step.outputs - nc - Array.length step.adds in
   let _, sum_forms, feeds = Program.feeds step in
@@ -1830,6 +1829,7 @@ and scan ~name ~tape i (step : Program.t) ~length ~trips ~reverse ~init ~xs
            length;
            trips = Option.map (pv i) trips;
            reverse;
+           stop;
            init =
              Array.concat
                [
@@ -1844,11 +1844,13 @@ and scan ~name ~tape i (step : Program.t) ~length ~trips ~reverse ~init ~xs
   in
   let count m = Array.length (Loops.pick m m) in
   let nt = count has and nts = count hs and nty = count has_y in
-  match Loops.split [ nc; nt; nts; ny; nty; ns ] r with
-  | [ c; tc; ts; y; ty; sums ] ->
+  let nk = match stop with Some { rows = Some _; _ } -> 1 | _ -> 0 in
+  match Loops.split [ nc; nt; nts; nk; ny; nty; ns ] r with
+  | [ c; tc; ts; k; y; ty; sums ] ->
       Array.concat
         [
           Array.map2 (dualv i ~fresh:false) c (spread has tc);
+          k;
           Array.map2 (dualv i ~fresh:true) y (spread has_y ty);
           Array.map2 (dualv i ~fresh:false) sums (spread hs ts);
         ]
@@ -2091,207 +2093,6 @@ and switch ~name ~tape i (c : Program.construct) =
             (spread keep t)
       | _ -> invalid_arg "Rune: a switch's derivative")
   | _ -> invalid_arg "Rune: a switch's derivative"
-
-(* An iterate's derivative is an iterate whose carry holds the primal carry, the
-   tangents of the carries that have one or a step gives one, a fixpoint, the
-   tangents of the sums that have one, and the stop. The stop has no derivative:
-   it is tested on the primals, once before the loop and after each step, inside
-   it, so that every test's additions are chained with their tangents as the
-   steps' are, and the loop's own stop reads it. *)
-and iterate ~name ~tape i (c : Program.construct) =
-  match c with
-  | Iterate it -> (
-      let nc = Array.length it.init in
-      let ny = Array.length it.step.outputs - nc - Array.length it.step.adds in
-      let sum_adds, sum_forms, feeds = Program.sums [ it.until; it.step ] in
-      let until_feeds = List.nth feeds 0 and step_feeds = List.nth feeds 1 in
-      let ns = Array.length sum_adds in
-      let pinit = Array.map (pv i) it.init in
-      let psc = Array.map (pv i) it.step_captures
-      and tsc = Array.map (tv i) it.step_captures in
-      let puc = Array.map (pv i) it.until_captures
-      and tuc = Array.map (tv i) it.until_captures in
-      let zero v = Loops.filled ~zero:false (Program.form v) in
-      (* Each sum's running value before the loop, from its seed, and the stop
-         at [init]. *)
-      let seeds =
-        if it.seeds = [||] then Array.map (Loops.filled ~zero:false) sum_forms
-        else it.seeds
-      in
-      let tested =
-        derive ~name ~tape i
-          ~totals:(Array.map (fun j -> seeds.(j)) until_feeds)
-          it.until
-          (Array.append it.init it.until_captures)
-      in
-      let stop0 = fst tested.(0) in
-      let sums0 = Array.map (fun v -> (pv i v, tv i v)) seeds in
-      Array.iteri (fun k j -> sums0.(j) <- tested.(1 + k)) until_feeds;
-      let tinit k =
-        match tv i it.init.(k) with Some t -> t | None -> zero pinit.(k)
-      in
-      let tsum s =
-        match snd sums0.(s) with Some t -> t | None -> zero (fst sums0.(s))
-      in
-      (* [pf], [tf] and [sf] are the forms of the primal and tangent carries and
-         the sums' tangents. *)
-      let rec fix has hs pf tf sf =
-        let gained = Array.make nc false and gained_s = Array.make ns false in
-        let has_y = ref [||] in
-        let count m = Array.length (Loops.pick m m) in
-        let carried =
-          Array.concat
-            [
-              pf; Loops.pick has tf; Loops.pick hs sf; [| Program.form stop0 |];
-            ]
-        in
-        let forms =
-          Array.concat
-            [
-              carried;
-              Array.map Program.form psc;
-              Array.map Program.form (somes tsc);
-              Array.map Program.form puc;
-              Array.map Program.form (somes tuc);
-            ]
-        in
-        let lengths =
-          [
-            nc;
-            count has;
-            count hs;
-            1;
-            Array.length psc;
-            Array.length (somes tsc);
-            Array.length puc;
-            Array.length (somes tuc);
-          ]
-        in
-        let step vs =
-          match Loops.split lengths vs with
-          | [ pc; tc; ts; _; ps; ts_c; pu; tu ] ->
-              let tsums = spread hs ts in
-              Program.threading sum_adds (fun running ->
-                  run ~name ?tape (fun j ->
-                      let duals ps ts mask =
-                        Array.map2 (seeded j) ps
-                          (spread (Array.map Option.is_some mask) ts)
-                      in
-                      let acc =
-                        Array.mapi (fun s v -> seeded j v tsums.(s)) running
-                      in
-                      let c = Array.map2 (seeded j) pc (spread has tc) in
-                      let totals feeds = Array.map (fun s -> acc.(s)) feeds in
-                      let out =
-                        Program.eval ~totals:(totals step_feeds) it.step
-                          (Array.append c (duals ps ts_c tsc))
-                      in
-                      Array.iteri
-                        (fun k s -> acc.(s) <- out.(nc + ny + k))
-                        step_feeds;
-                      let c' = Array.sub out 0 nc in
-                      let test =
-                        Program.eval ~totals:(totals until_feeds) it.until
-                          (Array.append c' (duals pu tu tuc))
-                      in
-                      Array.iteri
-                        (fun k s -> acc.(s) <- test.(1 + k))
-                        until_feeds;
-                      let p, t = parts j c' in
-                      let yp, yt = parts j (Array.sub out nc ny) in
-                      let sp, st = parts j acc in
-                      let tc' =
-                        Array.init nc (fun k ->
-                            gained.(k) <- (not has.(k)) && Option.is_some t.(k);
-                            match t.(k) with
-                            | Some t -> Some t
-                            | None ->
-                                if has.(k) then Some (zero p.(k)) else None)
-                      in
-                      let ts' =
-                        Array.init ns (fun s ->
-                            gained_s.(s) <-
-                              (not hs.(s)) && Option.is_some st.(s);
-                            match st.(s) with
-                            | Some t -> Some t
-                            | None ->
-                                if hs.(s) then Some (zero sp.(s)) else None)
-                      in
-                      has_y := Array.map Option.is_some yt;
-                      let carry =
-                        Array.concat
-                          [
-                            p;
-                            somes (Loops.pick has tc');
-                            somes (Loops.pick hs ts');
-                            [| pv j test.(0) |];
-                          ]
-                      in
-                      (sp, Array.concat [ carry; yp; somes yt ])))
-          | _ -> invalid_arg "Rune: an iterate's derivative"
-        in
-        let prog, own = Trace.trace Body ~name forms step in
-        if Array.exists Fun.id gained || Array.exists Fun.id gained_s then
-          fix
-            (Array.map2 ( || ) has gained)
-            (Array.map2 ( || ) hs gained_s)
-            pf tf sf
-        else (prog, own, has, hs, !has_y)
-      in
-      let has = Array.map (fun v -> Option.is_some (tv i v)) it.init in
-      let hs = Array.map (fun (_, t) -> Option.is_some t) sums0 in
-      let prog, own, has, hs, has_y =
-        fix has hs
-          (Array.map Program.form pinit)
-          (Array.init nc (fun k -> Program.form (tinit k)))
-          (Array.init ns (fun s -> Program.form (tsum s)))
-      in
-      let init =
-        Array.concat
-          [
-            pinit;
-            Loops.pick has (Array.init nc tinit);
-            Loops.pick hs (Array.init ns tsum);
-            [| stop0 |];
-          ]
-      in
-      let until, uown =
-        Trace.trace Body ~name (Array.map Program.form init) (fun vs ->
-            [| vs.(Array.length vs - 1) |])
-      in
-      let r =
-        Program.perform
-          (Iterate
-             {
-               it with
-               step = prog;
-               until;
-               init;
-               step_captures =
-                 Array.concat [ psc; somes tsc; puc; somes tuc; own ];
-               until_captures = uown;
-               seeds = Array.map fst sums0;
-             })
-      in
-      let count m = Array.length (Loops.pick m m) in
-      let nt = count has and nts = count hs and nty = count has_y in
-      let stacked = Option.is_some it.rows in
-      let lengths =
-        [ nc; nt; nts; 1 ]
-        @ (if stacked then [ 1; ny; nty ] else [ 0; 0; 0 ])
-        @ [ ns ]
-      in
-      match Loops.split lengths r with
-      | [ c; tc; ts; _; trips; y; ty; sums ] ->
-          Array.concat
-            [
-              Array.map2 (dualv i ~fresh:false) c (spread has tc);
-              trips;
-              Array.map2 (dualv i ~fresh:true) y (spread has_y ty);
-              Array.map2 (dualv i ~fresh:false) sums (spread hs ts);
-            ]
-      | _ -> invalid_arg "Rune: an iterate's derivative")
-  | _ -> invalid_arg "Rune: an iterate's derivative"
 
 (* The tangents [outs] hold where they have one, zeros of the primals' forms
    elsewhere. *)

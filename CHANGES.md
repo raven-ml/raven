@@ -692,6 +692,9 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- `Rune.jit` over several devices declines a check inside `Rune.iterate`'s
+  `f` or `until` as `a check in an iterate's step or stop`, since one step
+  now computes both; it named the step or the stop alone.
 - `Rune.vmap` reads a value that depends on no lane as it is in a gather at a
   lane's positions or runs, as `Nx.take`'s: the gradient through the map has
   the value's size, where it had one copy a lane.

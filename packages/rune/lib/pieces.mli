@@ -57,20 +57,20 @@ type t = {
 
 val split : name:string -> home:Rig.t -> Program.t -> Program.form array -> t
 (** [split ~name ~home p forms] is [p], over arguments of [forms], split, to
-    read on [home] an iterate's stop and a switch's index, each copied there
-    where it lies only on another device. Its tracer is named [name] in
-    messages.
+    read on [home] a scan's stop and a switch's index, each copied there where
+    it lies only on another device. Its tracer is named [name] in messages.
 
-    A scan or an iterate is the loop of its programs split, over its operands'
-    pieces, each device reading its piece of a row from its piece of the rows.
+    A scan is the loop of its step split, over its operands' pieces, each device
+    reading its piece of a row from its piece of the rows. Its stop is one
+    replica of its flag, [home]'s where it has one: the step computes no other.
 
-    Raises [Declined] for a program that emits, and one with a total or a
-    check in a loop or an emission or a total in a construct other than the
-    outermost, one with a construct other than [Detach], [Call], [Custom],
-    [Linear], [Accumulate], [Remat], [Switch], [Scan] and [Iterate], a scan
-    over rows cut along axis 0, an iterate that stacks its steps, or a loop
-    whose step gives a carry another placement; and what nx raises for an
-    operation its partition refuses.
+    Raises [Declined] for a program that emits, and one with a total or a check
+    in a loop or an emission or a total in a construct other than the outermost,
+    one with a construct other than [Detach], [Call], [Custom], [Linear],
+    [Accumulate], [Remat], [Switch] and [Scan], a scan over rows cut along axis
+    0, a stopped scan that stacks its steps, or a loop whose step gives a carry
+    another placement; and what nx raises for an operation its partition
+    refuses.
 
     A check is its partition too, the check of one flag on one device. A
     check in a loop's step or a switch's branch declines. *)

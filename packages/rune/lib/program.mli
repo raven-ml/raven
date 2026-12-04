@@ -230,9 +230,13 @@ and construct =
       length : int;  (** The number of rows. *)
       trips : value option;
           (** A 0-d [int32] from [0] to [length], the number of leading rows
-              that run. Every row runs where it is [None]. The outputs at the
-              other rows are zeros. *)
+              that run. Every row runs where it and [stop] are [None]. The
+              outputs at the other rows are zeros. *)
       reverse : bool;  (** Whether the rows that run run from the last. *)
+      stop : stop option;
+          (** Where given, the rows run from the first while the carry's
+              {!type-stop} flag is false, [length] of them at most, and [trips]
+              is [None] and [xs] empty: the loop of [Rune.iterate]. *)
       init : value array;
       xs : value array;  (** Rows along axis 0. *)
       captures : value array;
@@ -242,37 +246,12 @@ and construct =
     }
       -> construct
       (** [step] folded over the rows of [xs] from the carry [init]. Its results
-          are the last carry, each output stacked along a new axis 0, then the
-          sums. Its default evaluates [step] once per row that runs, and raises
+          are the last carry, the number of steps taken where [stop] counts
+          them, each output stacked along a new axis 0, then the sums. Its
+          default evaluates [step] once per row that runs, and raises
           [Invalid_argument] where [trips] lies outside [0] to [length], which a
-          compiled program clamps to them. *)
-  | Iterate : {
-      name : string;  (** The entry point, in messages. *)
-      step : t;
-          (** Over the carry and its captures; to the carry, the outputs where
-              [rows] stacks them, and the running values out. *)
-      until : t;  (** Over the carry and its captures; to one boolean. *)
-      max : int;
-      rows : rows option;
-          (** Where given, the results after the carry are the number of steps
-              taken, a 0-d [int32] at the uncut placement of [until]'s last
-              result, then each output stacked along a new axis 0, one row per
-              step as {!rows} counts them. *)
-      stopped : int option;
-          (** The index of the carry holding one stop flag per lane of the maps
-              around the loop. When [until] is still false after [max] steps,
-              the message names the first lane whose flag is false. *)
-      init : value array;
-      step_captures : value array;
-      until_captures : value array;
-      seeds : value array;  (** As a scan's. *)
-    }
-      -> construct
-      (** [step] applied to the carry from [init] while [until] is false, at
-          most [max] times. Its results are the last carry, [rows]' results,
-          then the sums. Its default evaluates [until] and [step] in turn,
-          [until] at most [max + 1] times, and raises [Invalid_argument] where
-          [until] is still false after [max] steps. *)
+          compiled program clamps to them, and where the stop flag is still
+          false after [length] steps. *)
   | Call : {
       body : t;
       args : value array;
@@ -485,10 +464,27 @@ and emission =
     }
       -> emission
 
+and stop = {
+  name : string;  (** The entry point, in messages. *)
+  flag : int;
+      (** The carry that holds whether the loop has stopped: one boolean, which
+          the step does not read. *)
+  rows : rows option;
+      (** Where given, the results after the carry are the number of steps
+          taken, a 0-d [int32] at the uncut placement of the flag, and the
+          outputs are stacked as {!rows} counts them. *)
+  stopped : int option;
+      (** The index of the carry holding one stop flag per lane of the maps
+          around the loop. When the flag is still false after [length] steps,
+          the message names the first lane whose flag is false. *)
+}
+(** How a scan stops: the loop of [Rune.iterate], whose step computes the test
+    of [until] at the carry it returns, and whose test at [init] is made before
+    the scan. *)
+
 and rows =
-  | Taken
-      (** As many rows as steps taken. No tracer can stage such an iterate. *)
-  | Max  (** [max] rows, zeros past the steps taken. *)
+  | Taken  (** As many rows as steps taken. No tracer can stage such a scan. *)
+  | Max  (** [length] rows, zeros past the steps taken. *)
 
 and derivative =
   | Tangent of t

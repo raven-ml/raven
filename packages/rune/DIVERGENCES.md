@@ -33,8 +33,8 @@ The reference is JAX's `jax.lax` and `jax.vmap` at `jax-v0.12.0.1`
   steps), `:2131` (`_while_transpose_error`: no reverse derivative), `:2671`
   (`fori_loop`: a loop differentiated in reverse is a `scan` of fixed
   length).
-- **Raven:** `rune.ml` (`iterate_named`); `trace.ml` (`iterate_parts`);
-  `program.ml` (`iterate`); `compile.ml` (`loop`).
+- **Raven:** `rune.ml` (`iterate_named`); `trace.ml` (`scan_parts`);
+  `program.ml` (`scan`); `compile.ml` (`loop`).
 - **Differs:** an iterate takes a `max` and raises when `until` still fails
   after `max` steps. Reverse mode splits it into a known iterate, which stacks
   each step's residuals, and a linear scan over those rows. Where the loop
@@ -60,7 +60,7 @@ The reference is JAX's `jax.lax` and `jax.vmap` at `jax-v0.12.0.1`
   carry: its documentation is silent there, and its batching rule
   (`lax/control_flow/loops.py:1860`, `_while_loop_batching_rule`) does
   this.
-- **Raven:** `vmap.ml` (`donors`, `lend`, `switch_apart`, `iterate`,
+- **Raven:** `vmap.ml` (`donors`, `lend`, `switch_apart`, `apart`,
   `masked_scan`).
 - **Differs:** a branch no lane takes runs nothing. A lane that did not take a
   branch, or has stopped, is held: it computes at its donor, the first lane

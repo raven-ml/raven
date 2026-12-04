@@ -714,6 +714,7 @@ let scan_named name c x y f ~init xs =
            length;
            trips = None;
            reverse = false;
+           stop = None;
            init = init_v;
            xs = xs_v;
            captures;
@@ -730,13 +731,6 @@ let iterate_named name c ~max ~until f init =
   let init_v = values c init in
   let nc = Array.length init_v in
   let forms = Array.map form init_v in
-  let step, step_captures =
-    Trace.trace Body ~name forms (fun vs ->
-        let carry = rebuild c ~like:init vs in
-        let carry' = f carry in
-        same_carry name c ~received:carry carry';
-        values c carry')
-  in
   let until, until_captures =
     Trace.trace Body ~name forms (fun vs ->
         let stop = until (rebuild c ~like:init vs) in
@@ -746,22 +740,39 @@ let iterate_named name c ~max ~until f init =
             (Format.asprintf "%a" pp_shape s);
         [| V stop |])
   in
-  (* Transformations test the stop before the loop and inside it apart, which
-     would offer one site's tests apart. *)
+  (* The stop is tested at [init] here and after each step inside the loop,
+     which would offer one site's tests apart. *)
   if until.emits then invalid_argf "%s: until emits to a probe; emit in f" name;
+  let tested carry =
+    Program.threaded until (fun totals ->
+        Program.eval ~totals until (Array.append carry until_captures))
+  in
+  let stop = tested init_v in
+  (* The loop's step is [f]'s, then [until]'s program at the carry it returns,
+     the stop a carry after [f]'s, which the step does not read. One trace
+     captures each value once. *)
+  let step, captures =
+    Trace.trace Body ~name
+      (Array.append forms (Array.map form stop))
+      (fun vs ->
+        let carry = rebuild c ~like:init (slice vs 0 nc) in
+        let carry' = f carry in
+        same_carry name c ~received:carry carry';
+        let c' = values c carry' in
+        Array.append c' (tested c'))
+  in
   let r =
     run
-      (Iterate
+      (Scan
          {
-           name;
            step;
-           until;
-           max;
-           rows = None;
-           stopped = None;
-           init = init_v;
-           step_captures;
-           until_captures;
+           length = max;
+           trips = None;
+           reverse = false;
+           stop = Some { name; flag = nc; rows = None; stopped = None };
+           init = Array.append init_v stop;
+           xs = [||];
+           captures;
            seeds = [||];
          })
   in

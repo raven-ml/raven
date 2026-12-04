@@ -201,22 +201,10 @@ and construct =
       length : int;
       trips : value option;
       reverse : bool;
+      stop : stop option;
       init : value array;
       xs : value array;
       captures : value array;
-      seeds : value array;
-    }
-      -> construct
-  | Iterate : {
-      name : string;
-      step : t;
-      until : t;
-      max : int;
-      rows : rows option;
-      stopped : int option;
-      init : value array;
-      step_captures : value array;
-      until_captures : value array;
       seeds : value array;
     }
       -> construct
@@ -331,6 +319,14 @@ and system = {
 
 and derivative = Tangent of t | Pullback of t
 and transpose = Traced of t | Host of (value array -> value array)
+
+and stop = {
+  name : string;
+  flag : int;
+  rows : rows option;
+  stopped : int option;
+}
+
 and rows = Taken | Max
 
 and site = {
@@ -364,7 +360,6 @@ and calling = function
 
 and carried_by = function
   | Scan { step; _ } -> [ step ]
-  | Iterate { until; step; _ } -> [ until; step ]
   | Call { body; _ } | Remat { body; _ } -> [ body ]
   | Switch { branches; _ } -> Array.to_list branches
   | Custom { primal; derivative = Tangent d | Pullback d; _ } -> [ primal; d ]
@@ -387,9 +382,6 @@ let operands = function
   | Scan { trips; init; xs; captures; seeds; _ } ->
       Option.to_list trips
       @ Array.to_list (Array.concat [ init; xs; captures; seeds ])
-  | Iterate { init; step_captures; until_captures; seeds; _ } ->
-      Array.to_list
-        (Array.concat [ init; step_captures; until_captures; seeds ])
   | Call { args; seeds; _ } | Remat { args; seeds; _ } ->
       Array.to_list (Array.append args seeds)
   | Custom { args; captures; seeds; _ } ->
@@ -656,15 +648,6 @@ let map_operands m = function
           captures = map_values m s.captures;
           seeds = map_values m s.seeds;
         }
-  | Iterate s ->
-      Iterate
-        {
-          s with
-          init = map_values m s.init;
-          step_captures = map_values m s.step_captures;
-          until_captures = map_values m s.until_captures;
-          seeds = map_values m s.seeds;
-        }
   | Call c ->
       Call { c with args = map_values m c.args; seeds = map_values m c.seeds }
   | Custom c ->
@@ -718,8 +701,8 @@ let map_operands m = function
         }
 
 let construct_name = function
-  | Scan _ -> "a scan"
-  | Iterate _ -> "an iterate"
+  | Scan { stop = None; _ } -> "a scan"
+  | Scan { stop = Some _; _ } -> "an iterate"
   | Lanes _ -> "Rune.lanes"
   | Lane_index _ -> "Rune.lane_index"
   | Call _ -> "a call"
@@ -752,7 +735,6 @@ let rec map_programs f = function
     | Callback _ | Operator _ ) as c ->
       c
   | Scan s -> Scan { s with step = f s.step }
-  | Iterate s -> Iterate { s with step = f s.step; until = f s.until }
   | Call c ->
       let body = f c.body in
       Call { c with body; site = bare c.site body }
@@ -851,9 +833,6 @@ let additions = function
   | Scan { step = p; _ } | Call { body = p; _ } | Remat { body = p; _ } ->
       let adds, _, _ = sums [ p ] in
       adds
-  | Iterate { step; until; _ } ->
-      let adds, _, _ = sums [ until; step ] in
-      adds
   | Switch { branches; _ } ->
       let adds, _, _ = sums (Array.to_list branches) in
       adds
@@ -878,7 +857,6 @@ let seeded_count = function
 let with_seeds c seeds =
   match c with
   | Scan s -> Scan { s with seeds }
-  | Iterate s -> Iterate { s with seeds }
   | Call s -> Call { s with seeds }
   | Remat s -> Remat { s with seeds }
   | Switch s -> Switch { s with seeds }
@@ -900,45 +878,37 @@ let rec forms = function
   | Add _ -> [||]
   | Accumulate { running; _ } -> [| form (V running) |]
   | Callback { forms; _ } -> forms
-  | Scan { step; length; trips; init; _ } ->
+  | Scan { step; length; trips; stop; init; _ } ->
       let nc = Array.length init and no = Array.length step.outputs in
       let na = Array.length step.adds in
+      (* The carry lies where the step returns it, unless no row may run. *)
       let carry =
-        if length = 0 then Array.map form init
-        else if Option.is_some trips then Array.map form init
+        if length = 0 || Option.is_some trips || Option.is_some stop then
+          Array.map form init
         else Array.map form (slice step.outputs 0 nc)
       in
-      let ys = Array.map form (slice step.outputs nc (no - na)) in
-      let _, sums, _ = sums [ step ] in
-      Array.concat [ carry; Array.map (stacked length) ys; sums ]
-  | Iterate { name; step; until; max; rows; init; _ } ->
-      let _, sums, _ = sums [ until; step ] in
-      let carry = Array.map form init in
-      let stacked =
-        match rows with
-        | None -> [||]
-        | Some Taken ->
+      let count =
+        match stop with
+        | Some { name; rows = Some Taken; _ } ->
             invalid_arg
               (name ^ ": an iterate stacking the steps it takes has no form")
-        | Some Max ->
-            let nc = Array.length init in
-            let no = Array.length step.outputs - Array.length step.adds in
+        | Some { flag; rows = Some Max; _ } ->
             (* The count lies where the stop does, where a map whose lanes stop
                apart counts each lane's steps. *)
-            let (F u) = form until.outputs.(0) in
-            let trips =
+            let (F u) = form init.(flag) in
+            [|
               F
                 {
                   dtype = Nx.int32;
                   layout = contiguous [||];
                   placement = Nx.Placement.uncut u.placement;
-                }
-            in
-            Array.append [| trips |]
-              (Array.map (stacked max)
-                 (Array.map form (slice step.outputs nc no)))
+                };
+            |]
+        | Some { rows = None; _ } | None -> [||]
       in
-      Array.concat [ carry; stacked; sums ]
+      let ys = Array.map form (slice step.outputs nc (no - na)) in
+      let _, sums, _ = sums [ step ] in
+      Array.concat [ carry; count; Array.map (stacked length) ys; sums ]
   | Call { body = p; _ } | Remat { body = p; _ } -> results p
   | Custom { primal; derivative = Tangent t; _ } ->
       Array.append (results primal) (Array.map form (tail t))
@@ -1447,23 +1417,8 @@ and default = function
   | Add _ | Emit _ -> [||]
   | Accumulate { lanes; running; x } -> [| V (added ~lanes running x) |]
   | Callback c -> called c
-  | Scan { step; length; trips; reverse; init; xs; captures; seeds } ->
-      scan step ~length ~trips ~reverse ~init ~xs ~captures ~seeds
-  | Iterate
-      {
-        name;
-        step;
-        until;
-        max;
-        rows;
-        stopped;
-        init;
-        step_captures;
-        until_captures;
-        seeds;
-      } ->
-      iterate name step ~until ~max ~rows ~stopped ~init ~step_captures
-        ~until_captures ~seeds
+  | Scan { step; length; trips; reverse; stop; init; xs; captures; seeds } ->
+      scan step ~length ~trips ~reverse ~stop ~init ~xs ~captures ~seeds
   | Call { body; args; site; seeds } ->
       let untraced (V x) = Option.is_none (Nx.Prim.owner x) in
       from_seeds body seeds (fun totals ->
@@ -1745,7 +1700,7 @@ and feeding p feeds acc f =
 and evaluate p feeds acc args =
   feeding p feeds acc (fun totals -> eval ~totals p args)
 
-and scan step ~length ~trips ~reverse ~init ~xs ~captures ~seeds =
+and scan step ~length ~trips ~reverse ~stop ~init ~xs ~captures ~seeds =
   let nc = Array.length init in
   let no = Array.length step.outputs and na = Array.length step.adds in
   let ny = no - nc - na in
@@ -1755,8 +1710,9 @@ and scan step ~length ~trips ~reverse ~init ~xs ~captures ~seeds =
   if t < 0 || t > length then
     invalid_arg (Printf.sprintf "Rune: a scan of %d rows runs %d" length t);
   let carry = ref init and ys = Array.make_matrix ny length None in
-  for s = 0 to t - 1 do
-    let i = if reverse then t - 1 - s else s in
+  let k = ref 0 in
+  while !k < t && not (stopped stop !carry) do
+    let i = if reverse then t - 1 - !k else !k in
     let row = Array.map (fun (V x) -> V (Nx.get [ i ] x)) xs in
     let out =
       evaluate step feeds acc (Array.concat [ !carry; row; captures ])
@@ -1764,12 +1720,42 @@ and scan step ~length ~trips ~reverse ~init ~xs ~captures ~seeds =
     carry := slice out 0 nc;
     for j = 0 to ny - 1 do
       ys.(j).(i) <- Some out.(nc + j)
-    done
+    done;
+    incr k
   done;
+  let taken = !k in
+  let ys =
+    match stop with
+    | Some { rows = Some Taken; _ } ->
+        Array.map (fun r -> Array.sub r 0 taken) ys
+    | Some _ | None -> ys
+  in
   let ys =
     Array.mapi (fun j rows -> stacked_rows step.outputs.(nc + j) rows) ys
   in
-  Array.concat [ !carry; ys; acc ]
+  match stop with
+  | None -> Array.concat [ !carry; ys; acc ]
+  | Some s ->
+      if not (stopped stop !carry) then
+        invalid_arg
+          (Printf.sprintf "%s: until is still false after max = %d steps%s"
+             s.name length
+             (match s.stopped with
+             | Some j -> running_lane !carry.(j)
+             | None -> ""));
+      (* The count lies where the stop does. *)
+      let count =
+        match s.rows with
+        | Some _ ->
+            let (V f) = !carry.(s.flag) in
+            [| V (Nx.scalar_at (Nx.beside f) Nx.int32 (Int32.of_int taken)) |]
+        | None -> [||]
+      in
+      Array.concat [ !carry; count; ys; acc ]
+
+(* Whether a scan's [carry] holds its stop. *)
+and stopped stop carry =
+  match stop with Some s -> stops carry.(s.flag) | None -> false
 
 (* The rows of an output traced as [y], each computed or a zero, stacked. *)
 and stacked_rows y rows =
@@ -1785,56 +1771,6 @@ and count (V x) =
   match D.equal_witness (Nx.dtype x) Nx.int32 with
   | Some Type.Equal -> Int32.to_int (Nx.item [] x : int32)
   | None -> invalid_arg "Rune: a count that is not an int32"
-
-and iterate name step ~until ~max ~rows ~stopped ~init ~step_captures
-    ~until_captures ~seeds =
-  let nc = Array.length init in
-  let ny = Array.length step.outputs - nc - Array.length step.adds in
-  let _, forms, feeds = sums [ until; step ] in
-  let until_feeds = List.nth feeds 0 and step_feeds = List.nth feeds 1 in
-  let acc = accumulators forms seeds in
-  let ys = ref [] in
-  let last = ref None in
-  let rec go k carry =
-    let out =
-      evaluate until until_feeds acc (Array.append carry until_captures)
-    in
-    last := Some out.(0);
-    if stops out.(0) then (k, carry)
-    else if k = max then
-      invalid_arg
-        (Printf.sprintf "%s: until is still false after max = %d steps%s" name
-           max
-           (match stopped with Some j -> running_lane carry.(j) | None -> ""))
-    else
-      let out =
-        evaluate step step_feeds acc (Array.append carry step_captures)
-      in
-      ys := slice out nc (nc + ny) :: !ys;
-      go (k + 1) (slice out 0 nc)
-  in
-  let k, carry = go 0 init in
-  match rows with
-  | None -> Array.append carry acc
-  | Some rows ->
-      let taken = Array.of_list (List.rev !ys) in
-      let length = match rows with Taken -> k | Max -> max in
-      let stacked =
-        Array.init ny (fun j ->
-            stacked_rows
-              step.outputs.(nc + j)
-              (Array.init length (fun i ->
-                   if i < k then Some taken.(i).(j) else None)))
-      in
-      (* The count lies where the stop does. *)
-      let (V s) = Option.get !last in
-      let trips =
-        V
-          (Nx.scalar_at
-             (Nx.beside s)
-             Nx.int32 (Int32.of_int k))
-      in
-      Array.concat [ carry; [| trips |]; stacked; acc ]
 
 (* The lanes a map's iterate names when it runs out of steps: of its lanes'
    stops [flags], the first still false, each axis's position. *)
@@ -2461,7 +2397,6 @@ and inner ~name ~compile c =
   let o = outlined ~fresh:false ~name ~compile in
   match c with
   | Scan s -> Scan { s with step = o s.step }
-  | Iterate s -> Iterate { s with step = o s.step; until = o s.until }
   | Switch s -> Switch { s with branches = Array.map o s.branches }
   | Remat r -> Remat { r with body = o r.body }
   | Custom r -> Custom { r with primal = o r.primal }
@@ -2574,33 +2509,25 @@ and pp_construct names ~indent (p : t) ppf c =
   | Accumulate { lanes; running; x } ->
       Format.fprintf ppf "accumulate %a + the rows over %d axes of %a" value
         (V running) lanes value (V x)
-  | Scan { step; length; trips; reverse; init; xs; captures; seeds } ->
-      Format.fprintf ppf "scan %d rows%a%s, init (%a), xs (%a), captures (%a)"
+  | Scan { step; length; trips; reverse; stop; init; xs; captures; seeds } ->
+      Format.fprintf ppf "scan %d rows%a%s%a, init (%a), xs (%a), captures (%a)"
         length
         (fun ppf -> function
           | Some t -> Format.fprintf ppf ", the first %a" value t | None -> ())
         trips
         (if reverse then " last first" else "")
-        values (Array.to_list init) values (Array.to_list xs) values
+        (fun ppf -> function
+          | None -> ()
+          | Some s ->
+              Format.fprintf ppf ", until carry %d holds%s" s.flag
+                (match s.rows with
+                | None -> ""
+                | Some Taken -> ", stacking the steps taken"
+                | Some Max -> ", stacking every row"))
+        stop values (Array.to_list init) values (Array.to_list xs) values
         (Array.to_list captures);
       seeded_from ppf seeds;
       Format.fprintf ppf "@\n%s  step%a" pad program step
-  | Iterate { step; until; max; rows; init; step_captures; until_captures; _ }
-    ->
-      Format.fprintf ppf
-        "iterate at most %d%s, init (%a), captures (%a) and (%a)@\n\
-         %s  until%a@\n\
-         %s  step%a"
-        max
-        (match rows with
-        | None -> ""
-        | Some Taken -> ", stacking the steps taken"
-        | Some Max -> ", stacking max steps")
-        values (Array.to_list init) values
-        (Array.to_list until_captures)
-        values
-        (Array.to_list step_captures)
-        pad program until pad program step
   | Call { body; args; seeds; _ } ->
       Format.fprintf ppf "call (%a)%a@\n%s  body%a" values (Array.to_list args)
         seeded_from seeds pad program body

@@ -24,12 +24,11 @@
     value's and its rows' tangents, which a collect inside the differentiation
     holds. [Lanes] of a dual is the dual of the primal's and the tangent's
     lanes, and an operator's tangent ({!Program.Operator}) is the operator of
-    the tangents. A scan, an iterate, a switch, a remat, a call, a root and a
-    solve are performed outward with their programs' derivatives over the
-    primals and the tangents, a call's derived at its site ({!Program.derive}).
-    A switch whose index no interpretation traces runs its default where it was
-    performed ({!Program.Evaluate}), so that its branch's operations reach the
-    rules.
+    the tangents. A scan, a switch, a remat, a call, a root and a solve are
+    performed outward with their programs' derivatives over the primals and the
+    tangents, a call's derived at its site ({!Program.derive}). A switch whose
+    index no interpretation traces runs its default where it was performed
+    ({!Program.Evaluate}), so that its branch's operations reach the rules.
 
     A custom rule's call ({!Program.Rule}) asks the innermost interpretation
     around it. This one answers with [None] unless it tracks one of the
