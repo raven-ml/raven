@@ -88,6 +88,58 @@ tokenizers.
 | Mistral | 203.5 MB/s | 145.4 MB/s (gigatoken) |
 | BERT-base | 62.7 MB/s | 2.7 MB/s (HF tokenizers) |
 
+## Streaming training data
+
+A GPT-2 124M training step fed from a token file, against the same step on
+a batch that stays on the device. Machine "fudge", one RTX 5000 Ada through
+CUDA, the example of the commit "Stream a brot-tokenized corpus in the
+GPT-2 example", 2026-12-04, with other jobs on the machine: load average
+2.1 to 3.5 over one minute, 2.9 to 3.4 over five, on 14 cores. A run trains
+300 steps of 4 windows of 64 tokens from the pretrained weights, at fp32
+with plain SGD, on the repository's Markdown files (4.0 MB, 1.31 M tokens
+once brot tokenizes them). A streamed step reads its 4 windows of 65 int32
+tokens, 1,040 bytes, from the token file, which the page cache held. Five
+runs of each loop, alternated; the tables give the median run and the
+range.
+
+The streamed loop submits step s, reads and places step s + 1's windows,
+then reads step s's loss. The control (`--loss-first`) reads step s's loss
+before step s + 1's windows, so the GPU has no work while the host reads
+them.
+
+The evidence is the device's idle time. With `--profile`, rig's CUDA driver
+times each submission's work with CUDA events, converted to the host's
+clock within about 5 µs, and the run prints how long the GPU ran no work
+from the start of step 6's work to the end of step 300's, per step.
+
+| Loop | GPU idle a step | Range |
+| --- | --- | --- |
+| Batch on the device (`--resident`) | 0.680 ms | 0.670–0.751 |
+| Streamed | 0.722 ms | 0.690–0.786 |
+| Streamed, loss first (`--loss-first`) | 1.073 ms | 1.057–1.162 |
+
+Against the resident run of its triple, the streamed loop's GPU idled
+between 0.03 ms less and 0.09 ms more a step, and the loss-first loop's
+0.31 to 0.49 ms more: about the time the host takes to read and place the
+windows.
+
+Wall time, from the submit of step 6 to the read of step 300's loss,
+without `--profile`:
+
+| Loop | Step | Range | Against resident |
+| --- | --- | --- | --- |
+| Batch on the device (`--resident`) | 20.56 ms | 20.26–20.63 | 1 |
+| Streamed | 20.56 ms | 20.23–20.57 | 1.000 |
+| Streamed, loss first (`--loss-first`) | 20.83 ms | 20.72–20.98 | 1.013 |
+
+```sh
+git ls-files '*.md' | xargs cat > corpus.txt
+dune build packages/kaun/examples/04-gpt2/train.exe
+_build/default/packages/kaun/examples/04-gpt2/train.exe \
+  --device CUDA:0 --corpus corpus.txt --steps 300 \
+  [--resident | --loss-first] [--profile]
+```
+
 ## Dataframes: talon
 
 Against the faster of DuckDB 1.5.6 and Polars 1.44.2, at 9b82c5b57a, under

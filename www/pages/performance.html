@@ -6,7 +6,7 @@
 <title>Performance — raven</title>
 <meta name="description" content="Every measurement with its date, machine, baseline and commit. The losses stay in.">
 <meta name="color-scheme" content="dark">
-<meta name="source" content="docs/performance.md 65f84b50f37c">
+<meta name="source" content="docs/performance.md 59aacf45f076">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
@@ -105,9 +105,22 @@
 <tr><th scope="row">Mistral</th><td class="hi">203.5 MB/s</td><td>145.4 MB/s · gigatoken</td></tr>
 <tr><th scope="row">BERT-base</th><td class="hi">62.7 MB/s</td><td>2.7 MB/s · HF tokenizers</td></tr></tbody></table></div>
 <p class="caption note-line" style="margin: 0">Machine “fudge” (Intel Core Ultra 5 235), shared. brot at f988690df; gigatoken at cd5ee648c6 (0.11.0); tokenizers 0.23.3. gigatoken refuses WordPiece, so BERT-base runs against HF tokenizers.</p></section>
+<section id="streaming" class="section stack" style="gap: 32px">
+<div class="eyebrow-gap">
+<p class="label">05 — measured · 2026-12-04</p>
+<h2 class="h2">Streaming training data: a GPT-2 step fed from a token file.</h2></div>
+<div class="scroll" tabindex="0" role="region" aria-label="a streamed GPT-2 step against one on a resident batch">
+<table class="tbl" style="min-width: 560px"><caption class="sr">a streamed GPT-2 step against one on a resident batch</caption>
+<thead>
+<tr><th scope="col">GPT-2 124M, 4 × 64 tokens, one RTX 5000 Ada</th><th scope="col">GPU idle a step</th><th scope="col">step</th><th scope="col">against resident</th></tr></thead>
+<tbody>
+<tr><th scope="row">Batch on the device</th><td>0.680 ms</td><td>20.56 ms</td><td>1</td></tr>
+<tr><th scope="row">Streamed</th><td class="hi">0.722 ms</td><td>20.56 ms</td><td>1.000</td></tr>
+<tr><th scope="row">Streamed, loss read before the next windows</th><td>1.073 ms</td><td>20.83 ms</td><td>1.013</td></tr></tbody></table></div>
+<p class="caption note-line" style="margin: 0">Machine “fudge”, through CUDA, the example of the commit “Stream a brot-tokenized corpus in the GPT-2 example”, shared: load average 2.1–3.5 on 14 cores. Median of five alternated runs of 300 steps, the first five left out. Idle time from the driver's CUDA event timestamps (<code>--profile</code>), step time from the host's clock in runs without it. A streamed step reads 1,040 bytes of the token file, which the page cache held. Reading the loss first leaves the GPU idle while the host reads the windows.</p></section>
 <section id="talon" class="section stack" style="gap: 32px">
 <div class="eyebrow-gap">
-<p class="label">05 — measured · 2026-11</p>
+<p class="label">06 — measured · 2026-11</p>
 <h2 class="h2">Dataframes: talon against DuckDB and Polars.</h2></div>
 <div class="scroll" tabindex="0" role="region" aria-label="talon against the faster of DuckDB and Polars">
 <table class="tbl" style="min-width: 560px"><caption class="sr">talon against the faster of DuckDB and Polars</caption>
@@ -122,7 +135,7 @@
 <p class="caption editline"><span>from docs/performance.md</span><a class="u" href="https://github.com/raven-ml/raven/edit/main/docs/performance.md">edit ↗</a></p></div></div>
 <aside class="rail" aria-label="On this page" style="padding-top: var(--hero-top)">
 <nav class="toc" aria-label="On this page">
-<p class="label" style="padding-left: 16px; margin-bottom: 8px">on this page</p><a href="#goal">The goal post</a><a href="#nvidia">gpt-oss on NVIDIA</a><a href="#rig">The GPU runtime</a><a href="#brot">Tokenization</a><a href="#talon">Dataframes</a></nav></aside>
+<p class="label" style="padding-left: 16px; margin-bottom: 8px">on this page</p><a href="#goal">The goal post</a><a href="#nvidia">gpt-oss on NVIDIA</a><a href="#rig">The GPU runtime</a><a href="#brot">Tokenization</a><a href="#streaming">Streaming data</a><a href="#talon">Dataframes</a></nav></aside>
 </div>
 </main>
 <footer class="ftr">
