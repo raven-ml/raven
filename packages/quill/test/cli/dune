@@ -26,7 +26,7 @@
  (libraries quill_html))
 
 (cram
- (applies_to html)
+ (applies_to html islands)
  (deps %{bin:quill-policy}))
 
 ; Live pages are not supported on Windows. The other crams here need a POSIX
