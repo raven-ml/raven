@@ -264,6 +264,63 @@ let test_create () =
     (list (pair int string))
     [] (from 1 [])
 
+(* Replaces *)
+
+(* The names in [dir] that are [name] or begin with it and a dot, as a replace's
+   new file does. *)
+let named name =
+  Sys.readdir dir |> Array.to_list
+  |> List.filter (fun n ->
+      n = name || String.starts_with ~prefix:(name ^ ".") n)
+  |> List.sort compare
+
+let put s fd = ignore (Unix.write_substring fd s 0 (String.length s))
+
+(* [replace_cut landing n] replaces a file holding "old", with an [f] that
+   allocates as it writes, interrupted from its [n]-th allocation. The path
+   holds the old bytes or the whole new ones, nothing stays beside it, no lock
+   is held and no descriptor stays open. Is whether the allocation was reached,
+   and what went wrong, if anything. *)
+let replace_cut landing n =
+  in_child (strf ", interrupted from allocation %d" n) (fun () ->
+      let name = path "replaced" in
+      Out_channel.with_open_bin name (fun oc -> output_string oc "old");
+      let fresh = String.make 100 'n' in
+      let base = descriptors () in
+      let f fd =
+        for i = 0 to 9 do
+          put (Sys.opaque_identity (String.sub fresh (10 * i) 10)) fd
+        done
+      in
+      let reached =
+        Rig_support.interrupted ~landing n (fun () -> Rig_disk.replace name f)
+      in
+      let held = Rig_edge_primitive.holds () in
+      let bytes = In_channel.with_open_bin name In_channel.input_all in
+      let wrong =
+        if held <> 0 then Some (strf "%d locks held" held)
+        else if bytes <> "old" && bytes <> fresh then Some ("read " ^ bytes)
+        else if named "replaced" <> [ "replaced" ] then
+          Some ("beside it: " ^ String.concat " " (named "replaced"))
+        else if descriptors () <> base then Some "a descriptor left open"
+        else None
+      in
+      (reached, wrong))
+
+let test_replace landing () =
+  if Sys.win32 then skip ~reason:"Windows has no fork" ();
+  Rig_support.needs_fork ();
+  needs_descriptors ();
+  let rec from n wrongs =
+    match replace_cut landing n with
+    | false, _ -> (n - 1, List.rev wrongs)
+    | true, None -> from (n + 1) wrongs
+    | true, Some why -> from (n + 1) ((n, why) :: wrongs)
+  in
+  let walked, wrongs = from 1 [] in
+  greater ~msg:"allocations interrupted" int ~than:0 walked;
+  equal ~msg:"interruptions that went wrong" (list (pair int string)) [] wrongs
+
 (* Calls from a callback *)
 
 (* What a call answers: ["refused"] for an [Invalid_argument] that names the
@@ -295,6 +352,7 @@ let called n =
         List.map (fun f -> Rig_disk.buffer (Result.get_ok f)) files
       in
       if Sys.file_exists (path "written") then Sys.remove (path "written");
+      if Sys.file_exists (path "by-call") then Sys.remove (path "by-call");
       let written = Result.get_ok (Rig_disk.create_file (path "written") 8) in
       List.iter (fun b -> ignore (read b)) files;
       B.copy ~src:(B.of_string "written!") ~dst:(Rig_disk.buffer written);
@@ -312,6 +370,8 @@ let called n =
                 ~dst:(Rig_disk.buffer written);
               rewritten := true );
           ("a barrier", fun () -> Rig_disk.barrier written);
+          ( "a replace",
+            fun () -> Rig_disk.replace (path "by-call") (put "by-call") );
           ( "an open",
             fun () -> ignore (Result.get_ok (Rig_disk.of_file (path "dropped")))
           );
@@ -338,7 +398,10 @@ let called n =
         equal ~msg:"the calls' answers"
           (list (pair string string))
           (List.map expected calls) !answers;
-        equal ~msg:"the callback's write" bool (not !held) !rewritten
+        equal ~msg:"the callback's write" bool (not !held) !rewritten;
+        equal ~msg:"the callback's replace" (list string)
+          (if !held then [] else [ "by-call" ])
+          (named "by-call")
       end;
       (* Without an identity, every file opened here may still hold its
          descriptor: the [count] files, "written", "opened" and the two opens
@@ -403,12 +466,20 @@ let () =
                held"
               test_interrupt_barrier;
             test "a create that raises leaves no file at its path" test_create;
+            test
+              "a replace that raises leaves the old file or the whole new one, \
+               and nothing beside it"
+              (test_replace Raise);
+            test
+              "a replace interrupted by a signal leaves the old file or the \
+               whole new one, and nothing beside it"
+              (test_replace Signal);
           ];
         group "a call from a callback at any allocation"
           [
             test
-              "a read, a write, a barrier, an open and a free in an open \
-               raise Invalid_argument inside a lock and answer outside"
+              "a read, a write, a barrier, a replace, an open and a free in an \
+               open raise Invalid_argument inside a lock and answer outside"
               test_called;
           ];
       ]

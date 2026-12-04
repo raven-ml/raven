@@ -1741,6 +1741,291 @@ let barriers =
           equal octets "wxyz" (contents path));
     ]
 
+(* Replacing a file *)
+
+(* [put s fd] writes [s] to [fd]. *)
+let put s fd = ignore (Unix.write_substring fd s 0 (String.length s))
+
+(* The names in [path]'s directory that are [path]'s or begin with its name and
+   a dot, as a replace's new file does. *)
+let beside path =
+  let base = Filename.basename path in
+  Sys.readdir (Filename.dirname path)
+  |> Array.to_list
+  |> List.filter (fun n ->
+      n = base || String.starts_with ~prefix:(base ^ ".") n)
+  |> List.sort compare
+
+let kept_file path =
+  match List.filter (( <> ) (Filename.basename path)) (beside path) with
+  | [ name ] -> Filename.concat (Filename.dirname path) name
+  | names -> failf "beside the path: [%s]" (String.concat "; " names)
+
+(* What a path names before a replace: nothing, a file, or a link to a file. *)
+type target = Absent | A_file | A_link
+
+let pp_target ppf t =
+  Format.pp_print_string ppf
+    (match t with
+    | Absent -> "absent"
+    | A_file -> "a file"
+    | A_link -> "a link")
+
+let targets =
+  Gen.of_list ~pp:pp_target
+    (if Sys.win32 then [ Absent; A_file ] else [ Absent; A_file; A_link ])
+
+(* Makes [path] name [t], holding "old"; a link's target is returned. *)
+let set_up path = function
+  | Absent -> None
+  | A_file ->
+      ignore (make_file ~path "old");
+      None
+  | A_link ->
+      let target = make_file "old" in
+      Unix.symlink target path;
+      Some target
+
+(* Sizes about the old file's 3 bytes: a write into the old file would leave its
+   tail past a shorter one. *)
+let replace_sizes = ints [ 0; 2; 3; 4 ]
+
+let test_replaced (t, n, seed) =
+  let path = new_path () in
+  let target = set_up path t in
+  removing (path :: Option.to_list target) @@ fun () ->
+  let s = pattern seed n in
+  let got =
+    Rig_disk.replace path (fun fd ->
+        put s fd;
+        String.length s)
+  in
+  equal ~msg:"f's result" int n got;
+  same ~msg:"the path's bytes" s (contents path);
+  equal ~msg:"beside the path" (list string)
+    [ Filename.basename path ]
+    (beside path);
+  equal ~msg:"a regular file at the path" bool true
+    ((Unix.lstat path).st_kind = S_REG);
+  Option.iter
+    (fun target ->
+      equal ~msg:"the link's target" string "old" (contents target))
+    target
+
+exception Raised
+
+let test_raised t =
+  let path = new_path () in
+  ignore (set_up path t);
+  removing [ path ] @@ fun () ->
+  let before = beside path in
+  (match
+     Rig_disk.replace path (fun fd ->
+         put "new" fd;
+         raise Raised)
+   with
+  | () -> fail "the replace returned"
+  | exception e -> equal ~msg:"the exception" bool true (e == Raised));
+  equal ~msg:"beside the path" (list string) before (beside path);
+  if t = A_file then equal ~msg:"the path's bytes" string "old" (contents path)
+
+(* A directory at the path, holding a file, which no rename of a file
+   replaces. *)
+let test_refused () =
+  let path = new_path () in
+  let occupant = Filename.concat path "occupant" in
+  Sys.mkdir path 0o755;
+  ignore (make_file ~path:occupant "");
+  Fun.protect ~finally:(fun () ->
+      remove occupant;
+      Sys.rmdir path)
+  @@ fun () ->
+  let file =
+    match Rig_disk.replace path (put "new") with
+    | () -> fail "the rename over a directory was not refused"
+    | exception Unix.Unix_error (_, "rename", file) -> file
+  in
+  removing [ file ] @@ fun () ->
+  equal ~msg:"the file kept" string (kept_file path) file;
+  equal ~msg:"its bytes" string "new" (contents file);
+  equal ~msg:"the path" bool true (Sys.is_directory path)
+
+(* A directory that cannot be opened for reading cannot be synced: the replace
+   leaves its rename to the file system. *)
+let test_unreadable_dir () =
+  if Sys.win32 then skip ~reason:"Windows syncs no directory" ();
+  if Unix.geteuid () = 0 then skip ~reason:"root opens any directory" ();
+  let sub = new_path () in
+  let path = Filename.concat sub "x" in
+  Sys.mkdir sub 0o700;
+  Fun.protect ~finally:(fun () ->
+      Unix.chmod sub 0o700;
+      remove path;
+      Sys.rmdir sub)
+  @@ fun () ->
+  Unix.chmod sub 0o300;
+  Rig_disk.replace path (put "new");
+  Unix.chmod sub 0o700;
+  equal string "new" (contents path)
+
+let test_missing_dir () =
+  let sub = new_path () in
+  let path = Filename.concat sub "x" in
+  raises_match
+    (function Unix.Unix_error (ENOENT, "open", _) -> true | _ -> false)
+    (fun () -> Rig_disk.replace path (put "new"));
+  equal ~msg:"the directory" bool false (Sys.file_exists sub)
+
+let test_perm (perm, mask) =
+  if Sys.win32 then skip ~reason:"no umask" ();
+  let path = make_file "old" in
+  removing [ path ] @@ fun () ->
+  Unix.chmod path 0o600;
+  let expected = Option.value perm ~default:0o666 land lnot mask in
+  let old = Unix.umask mask in
+  let during =
+    Fun.protect
+      ~finally:(fun () -> ignore (Unix.umask old))
+      (fun () ->
+        Rig_disk.replace ?perm path (fun fd ->
+            put "new" fd;
+            (Unix.fstat fd).st_perm land 0o777))
+  in
+  equal ~msg:"while f writes" int expected during;
+  equal ~msg:"at the path" int expected ((Unix.stat path).st_perm land 0o777)
+
+let test_readers_keep () =
+  let path = make_file "old" in
+  removing [ path ] @@ fun () ->
+  let before = of_file path in
+  Rig_disk.replace path (put "new!");
+  equal ~msg:"a buffer opened before" string "old" (read before);
+  equal ~msg:"a buffer opened after" string "new!" (read (of_file path))
+
+(* A process killed inside [f] after [k] bytes leaves the path's old file, and
+   the one name beside it is the new file. *)
+let test_killed k =
+  if Sys.win32 then skip ~reason:"Windows has no fork" ();
+  Rig_support.needs_fork ();
+  let path = make_file "old" in
+  removing [ path ] @@ fun () ->
+  let s = pattern 3 k in
+  (match Unix.fork () with
+  | 0 ->
+      (try
+         Rig_disk.replace path (fun fd ->
+             put s fd;
+             Unix.kill (Unix.getpid ()) Sys.sigkill)
+       with _ -> ());
+      Unix._exit 3
+  | pid -> (
+      match snd (Unix.waitpid [] pid) with
+      | WSIGNALED n when n = Sys.sigkill -> ()
+      | _ -> fail "the child was not killed"));
+  let file = kept_file path in
+  removing [ file ] @@ fun () ->
+  equal ~msg:"the path's bytes" string "old" (contents path);
+  same ~msg:"the new file's bytes" s (contents file)
+
+(* Replaces of one path from two domains: each read finds one replace's whole
+   bytes. *)
+type shared = { mutable bytes : string option }
+
+let shared_path = abstract "p" ~release:(fun p -> remove p)
+let shared_sizes = ints [ 0; 1; 4096; 70_000 ]
+let shared_letters = Gen.char_range 'a' 'z'
+
+let replace_commands =
+  [
+    command "a path"
+      (Gen.unit @-> makes shared_path)
+      (fun () -> { bytes = None })
+      (fun () -> new_path ());
+    command "replace"
+      (shared_path ^-> shared_sizes @-> shared_letters @-> returns unit)
+      (fun m n c -> m.bytes <- Some (String.make n c))
+      (fun p n c -> Rig_disk.replace p (put (String.make n c)));
+    command "read"
+      (shared_path ^-> returns (option octets))
+      (fun m -> m.bytes)
+      (fun p -> if Sys.file_exists p then Some (contents p) else None);
+  ]
+
+(* Run in a child of its own, the signal's handler being the process's. *)
+let replace_signal_child how path =
+  let flag = Atomic.make false in
+  let handler _ =
+    Atomic.set flag true;
+    if how = "raise" then raise Raised
+  in
+  ignore (Sys.signal Sys.sigusr1 (Signal_handle handler));
+  let f fd =
+    put "new" fd;
+    Unix.kill (Unix.getpid ()) Sys.sigusr1;
+    let rec poll i =
+      if (not (Atomic.get flag)) && i > 0 then begin
+        ignore (Sys.opaque_identity (Array.make 4 i));
+        poll (i - 1)
+      end
+    in
+    poll 100_000;
+    Atomic.get flag
+  in
+  let answer =
+    match Rig_disk.replace path f with
+    | true -> "ran in f"
+    | false -> "did not run in f"
+    | exception Raised -> "raised"
+  in
+  Printf.printf "%s, %s" answer
+    (String.concat " "
+       (List.map
+          (fun n -> if n = Filename.basename path then "path" else "other")
+          (beside path)))
+
+let test_signal (how, expected) =
+  if Sys.win32 then skip ~reason:"Windows has no SIGUSR1" ();
+  let path = make_file "old" in
+  removing [ path ] @@ fun () ->
+  equal string expected (child [ "replace-signal"; how; path ]);
+  if how = "raise" then equal ~msg:"the path" string "old" (contents path)
+
+let replacing =
+  group "replacing"
+    [
+      prop
+        "replace leaves f's bytes at the path, whatever it named, nothing \
+         beside it, and returns f's result"
+        Gen.(triple targets replace_sizes nat)
+        test_replaced;
+      cases "an exception from f passes, leaving the path and its directory"
+        ~id:(Format.asprintf "%a" pp_target)
+        [ Absent; A_file ] test_raised;
+      cases "a signal's handler runs while f runs" ~id:fst
+        [ ("set", "ran in f, path"); ("raise", "raised, path") ]
+        test_signal;
+      test "a refused rename keeps the new file and names it" test_refused;
+      test "a directory that cannot be opened is not synced" test_unreadable_dir;
+      test "a missing directory raises, creating nothing" test_missing_dir;
+      cases "a new file has perm less the umask from its creation on"
+        ~id:(fun (p, m) ->
+          strf "%s, umask 0o%03o"
+            (Option.fold ~none:"default" ~some:(strf "0o%03o") p)
+            m)
+        [
+          (None, 0o022); (Some 0o640, 0o022); (Some 0o640, 0o077); (None, 0o002);
+        ]
+        test_perm;
+      test "readers of the old file keep reading it" test_readers_keep;
+      prop ~count:20
+        "a process killed inside f leaves the old file, and its new file \
+         beside it"
+        (Gen.int_range 0 70_000) test_killed;
+      stateful ~domains:2 ~count:10 ~steps:6
+        "replaces from two domains each leave a whole file at the path"
+        replace_commands;
+    ]
+
 (* A model of files *)
 
 (* A file as the model knows it: the bytes its copies read and its pages show,
@@ -2261,6 +2546,7 @@ let () =
   | [ _; "sizes-past-limit"; path ] -> sizes_past_limit_child path
   | [ _; "fork"; path; out ] -> fork_child path out
   | [ _; "depth"; path ] -> depth_child path
+  | [ _; "replace-signal"; how; path ] -> replace_signal_child how path
   | [ _; "truncated-borrow"; op; kind; path ] ->
       truncated_borrow_child op kind path
   | _ ->
@@ -2274,6 +2560,7 @@ let () =
              opening;
              descriptors;
              barriers;
+             replacing;
              models;
              domains;
            ])

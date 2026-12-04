@@ -24,18 +24,18 @@
     {- Once the buffers of its allocation are collected, the disk's next call
        closes the file's descriptor, and the collector unmaps its pages.}}
 
-    For instance, this writes the buffer [b] to [path] so that, after a
-    crash, [path] holds either what it held before or all of [b]'s bytes:
+    For instance, this writes the buffer [b] to a new file at [path] and orders
+    its bytes before every later change to the file system:
     {[
     let save b path =
-      let tmp = path ^ ".tmp" in
-      match Rig_disk.create_file tmp (Rig.Buffer.length b) with
+      match Rig_disk.create_file path (Rig.Buffer.length b) with
       | Error e -> failwith e
       | Ok f ->
           Rig.Buffer.copy ~src:b ~dst:(Rig_disk.buffer f);
-          Rig_disk.barrier f;
-          Sys.rename tmp path
+          Rig_disk.barrier f
     ]}
+    {!replace} replaces a file whole, so that after a crash its path holds the
+    old file or the whole new one.
 
     The disk is never lost ({!Rig.Lost}). A copy or barrier whose access to a
     file fails raises [Sys_error] naming the file, and a borrow raises it or
@@ -181,6 +181,64 @@ val barrier : file -> unit
     bytes, as above, or if the file cannot be reopened ({!descriptors}), and
     {!Rig.Lost} if work it waits for is on a lost device. *)
 
+(** {1:replacing Replacing a file} *)
+
+val replace : ?perm:int -> string -> (Unix.file_descr -> 'a) -> 'a
+(** [replace path f] makes [path] name a new file holding what [f fd] writes to
+    [fd], and is [f]'s result. After a crash, [path] names the file it named
+    before or the whole new file, never a part of it. Once [replace] returns,
+    later changes to the file system holding [path] are ordered after it, where
+    [path]'s directory can be opened and synced: a crash that keeps such a
+    change keeps the new file. Where the directory cannot be, and on Windows,
+    which syncs no directory, the file system alone orders the rename. A crash
+    may still lose the replacement itself, as it may lose the bytes a {!barrier}
+    ordered.
+
+    The new file is created beside [path], in its directory, under a name no
+    file had, so it is never a link or another process's file. Its name is
+    [path]'s base name, then a dot, six hexadecimal digits and [.tmp], 11 bytes
+    longer: a base name that leaves no room for them fails to be created, with
+    [ENAMETOOLONG]. On POSIX systems it has the permissions [perm] (default
+    [0o666]) less the process's umask, whatever the file it replaces had, from
+    its creation on. On Windows a [perm] without the owner's write bit makes it
+    read-only.
+
+    [f] writes through [fd] alone. It may seek, must flush any channel it makes
+    over [fd], and must close neither. [f] runs with the caller's signal mask
+    and none of rig's locks, so a signal's handler runs while [f] runs, and [f]
+    may call rig. Once [f] returns, [replace] orders the file's bytes as
+    {!barrier} does, closes [fd], renames the file over [path] and syncs the
+    directory, and no signal's handler runs between these steps. On POSIX
+    systems signals are blocked from [f]'s return until [replace] returns, and a
+    signal that comes meanwhile has its handler run as [replace] returns.
+    Windows blocks no signal: a handler may run before the retry of a refused
+    rename (below), and an exception it raises removes the new file and leaves
+    [path] as it was.
+
+    The rename replaces what [path] names, a link included, never a link's
+    target. Readers of the old file keep reading it. On Windows that holds where
+    the file system renames with POSIX semantics, as NTFS does on Windows 10 and
+    later. Another file system refuses the rename while the old file is open;
+    [replace] then closes the files of collected disk buffers ({!descriptors})
+    and tries once more. Concurrent replaces of one path each write a whole
+    file, and the last rename wins.
+
+    If [f] raises, an asynchronous exception included, the new file is removed,
+    [path] is as it was, and the exception passes unchanged. The other failures
+    raise [Unix.Unix_error (e, call, arg)]:
+    - [call] ["open"], ["fsync"] or ["close"], [arg] the new file's name: it
+      could not be created, synced or closed. The new file is removed, and
+      [path] is as it was.
+    - [call] ["rename"], [arg] the new file's name: the rename was refused. The
+      new file is kept beside [path], with all of [f]'s bytes, for the caller to
+      remove or keep, and [path] is as it was. An [f] that itself renames and
+      fails raises the same.
+    - [call] ["fsync"], [arg] [path]'s directory: its sync failed, with the new
+      file at [path].
+
+    Raises [Invalid_argument] if called from a callback inside a lock
+    ({!descriptors}), checked as it starts, having changed nothing. *)
+
 (** {1:borrows Borrows}
 
     A borrow of a disk buffer on the host, or on a device that addresses the
@@ -232,15 +290,14 @@ val barrier : file -> unit
     A file whose system gives no such identity keeps its descriptor until its
     buffers are collected, beyond the 64. Such are the files of a Linux file
     system without file handles, of FAT, exFAT or a network file system on
-    macOS, and of any other operating system. Holding many of them, or
-    dropping many before the collector reclaims their buffers, can exhaust
-    the process's descriptors, and then {!of_file} and {!create_file} return
-    [Error] for too many open files.
+    macOS, and of any other operating system. Holding many of them, or dropping
+    many before the collector reclaims their buffers, can exhaust the process's
+    descriptors, and then {!of_file} and {!create_file} return [Error] for too
+    many open files.
 
-    The disk holds a lock while it opens or closes a descriptor, and a lock
-    of the file's while a barrier syncs it, and counts both among its
-    thread's locks. {!of_file}, {!create_file} and {!barrier}, called from a
-    callback inside a lock ({!Rig.section-domains}), raise
-    [Invalid_argument], having changed nothing, and so does a copy or a
-    borrow of a disk buffer. A buffer collected meanwhile closes its
-    file's descriptor at a later call. *)
+    The disk holds a lock while it opens or closes a descriptor, and a lock of
+    the file's while a barrier syncs it, and counts both among its thread's
+    locks. {!of_file}, {!create_file}, {!barrier} and {!replace}, called from a
+    callback inside a lock ({!Rig.section-domains}), raise [Invalid_argument],
+    having changed nothing, and so does a copy or a borrow of a disk buffer. A
+    buffer collected meanwhile closes its file's descriptor at a later call. *)

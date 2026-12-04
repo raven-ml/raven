@@ -616,3 +616,82 @@ let sync_handle h () =
   end
 
 let barrier h = guarded "barrier" sync_handle h ()
+
+(* Replacing a file *)
+
+external commit : Unix.file_descr -> string -> string -> string -> unit
+  = "caml_rig_disk_commit"
+
+external rename : string -> string -> unit = "caml_rig_disk_rename"
+external discard : Unix.file_descr -> string -> unit = "caml_rig_disk_discard"
+
+(* A new file's name is its path's base name, a dot, six hexadecimal digits and
+   [.tmp]. *)
+let tags = Domain.DLS.new_key Random.State.make_self_init
+
+let temp_name path =
+  let tag = Random.State.bits (Domain.DLS.get tags) land 0xffffff in
+  let name = strf "%s.%06x.tmp" (Filename.basename path) tag in
+  Filename.concat (Filename.dirname path) name
+
+(* Created exclusively, a new file is never a link or a file another process put
+   at its name. A name taken, as by a crashed run's file, is drawn again. *)
+let creation = Unix.[ O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC ]
+let draws = 1000
+
+(* A Windows file system without POSIX renames refuses to replace a file held
+   open. A collected buffer's file may hold it: rig closes the file and drops
+   its pages at its next call that moves collected memory, and the pages unmap
+   at the collection after it. *)
+let rename_again temp path =
+  Gc.full_major ();
+  Rig.free_cache device;
+  Gc.full_major ();
+  rename temp path
+
+(* [f] runs with the caller's signal mask and none of rig's locks. From its
+   return to [replace]'s, signals are blocked and the commit runs no handler, so
+   an asynchronous exception lands before the commit or after it, never between
+   its steps. [stage] says what the handler undoes: before the commit ([0]) the
+   descriptor is open and the file is removed; during it ([1]) the commit closed
+   the descriptor, and the file is removed unless the rename was refused, or
+   done and the directory's sync failed. Nothing polls between the open and the
+   handler, or between [mask] and the commit. *)
+let rec replacing perm path dir f left =
+  let temp = temp_name path in
+  let stage = ref 0 in
+  match Unix.openfile temp creation perm with
+  | exception Unix.Unix_error (EEXIST, _, _) when left > 1 ->
+      replacing perm path dir f (left - 1)
+  | fd -> (
+      match
+        let v = f fd in
+        Rig_edge_primitive.mask ();
+        stage := 1;
+        (try commit fd temp path dir
+         with Unix.Unix_error (_, "rename", _) when Sys.win32 ->
+           rename_again temp path);
+        stage := 2;
+        v
+      with
+      | v ->
+          Rig_edge_primitive.unmask ();
+          v
+      | exception e ->
+          (match (!stage, e) with
+          | 0, _ ->
+              Rig_edge_primitive.mask ();
+              discard fd temp
+          | 1, Unix.Unix_error (_, "rename", _) -> ()
+          | 1, Unix.Unix_error (_, "fsync", arg) when arg == dir -> ()
+          | 1, _ -> ignore (remove temp : bool)
+          | _ -> ());
+          Rig_edge_primitive.unmask ();
+          reraise e)
+
+let replace ?(perm = 0o666) path f =
+  if Rig_edge_primitive.holds () <> 0 then
+    invalid_arg
+      "Rig_disk.replace: called from a signal handler, finaliser or Gc.Memprof \
+       callback inside a lock of the calling thread's";
+  replacing perm path (Filename.dirname path) f draws

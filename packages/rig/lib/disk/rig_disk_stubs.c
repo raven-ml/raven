@@ -42,6 +42,8 @@
 #include <string.h>
 
 #ifdef _WIN32
+#include <io.h>
+#include <stddef.h>
 #include <windows.h>
 
 /* caml/unixsupport.h declares the unix library's functions without
@@ -51,6 +53,7 @@
 CAMLnoret CAMLextern void caml_unix_error(int errcode, const char *cmdname,
                                          value arg);
 CAMLextern value caml_win32_alloc_handle(HANDLE h);
+CAMLextern int caml_win32_get_CRT_fd(value handle);
 CAMLextern void caml_win32_maperr(DWORD errcode);
 #else
 #include <fcntl.h>
@@ -336,6 +339,12 @@ static int fsync_retrying(int fd) {
   return r == 0 ? 0 : errno;
 }
 
+/* Whether a file system refused a sync call, as some refuse to sync a
+   directory, or macOS's barrier on a file system without one. */
+static int refused(int code) {
+  return code == ENOTSUP || code == ENOTTY || code == EINVAL;
+}
+
 #if defined(__APPLE__)
 
 /* macOS's fsync reaches the drive, which may still reorder the writes
@@ -345,9 +354,6 @@ static int fsync_retrying(int fd) {
    system's refusal of a call falls through to the next: any other failure,
    such as a write the drive could not make, is the sync's, since a later
    call's success would hide it. */
-static int refused(int code) {
-  return code == ENOTSUP || code == ENOTTY || code == EINVAL;
-}
 
 static int fcntl_retrying(int fd, int cmd) {
   int r;
@@ -670,27 +676,6 @@ value caml_rig_disk_close(value v_handle) {
   return Val_unit;
 }
 
-/* [remove path] removes the file at [path], and is whether it did. Releases
-   the runtime without running a pending signal's handler, as Sys.remove's
-   wait does on Windows, where no mask blocks a Ctrl-C: the handler of an
-   exception that created the file removes it first. */
-value caml_rig_disk_remove(value v_path) {
-  CAMLparam1(v_path);
-  int removed;
-#ifdef _WIN32
-  wchar_t *p = caml_stat_strdup_to_utf16(String_val(v_path));
-  caml_enter_blocking_section_no_pending();
-  removed = DeleteFileW(p) != 0;
-#else
-  char *p = caml_stat_strdup(String_val(v_path));
-  caml_enter_blocking_section_no_pending();
-  removed = unlink(p) == 0;
-#endif
-  caml_leave_blocking_section();
-  caml_stat_free(p);
-  CAMLreturn(Val_bool(removed));
-}
-
 /* [sync h] returns once the bytes written to the file [h] are ordered before
    every later change to the file system, across a crash. Releases the
    runtime without running a pending signal's handler: the caller marks the
@@ -828,5 +813,262 @@ value caml_rig_disk_msync(value v_pages) {
   int code = sync_mapping(addr, n);
   caml_leave_blocking_section();
   if (code != 0) fail(code, "msync", Nothing);
+  CAMLreturn(Val_unit);
+}
+
+/* Replacing a file
+
+   Rig_disk.replace writes a new file beside a path, then commits it: syncs
+   it, closes it, renames it over the path and syncs the directory. The
+   commit runs no pending signal's handler, so its steps are one call that
+   nothing interrupts, and it always closes the descriptor.
+
+   A rename puts a file at a path, replacing the file there in one step, as
+   POSIX's rename does. On Windows, a rename of POSIX semantics
+   (FileRenameInfoEx), which NTFS takes on Windows 10 and later, unlinks the
+   old file as POSIX's rename does: its handles and views keep reading it.
+   Where it fails, such as on a file system without such renames or an older
+   Windows, MoveFileExW renames, and its error is the rename's: it refuses to
+   replace a file that a handle holds open, even one shared for deletion, or
+   that a view maps.
+
+   The directory's sync orders the names a rename put in it before later
+   changes to the file system, as the file's sync orders its bytes. A
+   directory that cannot be opened, or whose file system refuses to sync
+   one, is left as it is, as SQLite does for its journal's. Windows opens no
+   directory as a file, so a rename there is ordered by the file system
+   alone. */
+
+#ifdef _WIN32
+
+/* FILE_RENAME_INFO with the flags that older headers lack in place of its
+   ReplaceIfExists, and the values winbase.h gives FileRenameInfoEx and
+   FILE_RENAME_FLAG_REPLACE_IF_EXISTS and _POSIX_SEMANTICS. */
+struct rename_info {
+  DWORD flags;
+  HANDLE root;
+  DWORD length;
+  WCHAR name[1];
+};
+
+#define RENAME_INFO_EX ((FILE_INFO_BY_HANDLE_CLASS)22)
+#define REPLACE_IF_EXISTS 0x1
+#define POSIX_SEMANTICS 0x2
+
+/* Renames [src] to [dst] with POSIX semantics: [0], or the system's error.
+   The name is [dst]'s full path, which SetFileInformationByHandle takes. A
+   directory at [dst] is left to MoveFileExW, which refuses it as POSIX's
+   rename of a file does, and which such a rename might replace if empty. */
+static DWORD rename_posix(const wchar_t *src, const wchar_t *dst) {
+  DWORD attributes = GetFileAttributesW(dst);
+  if (attributes != INVALID_FILE_ATTRIBUTES &&
+      (attributes & FILE_ATTRIBUTE_DIRECTORY))
+    return ERROR_ACCESS_DENIED;
+  DWORD n = GetFullPathNameW(dst, 0, NULL, NULL);
+  if (n == 0) return GetLastError();
+  DWORD size = (DWORD)(offsetof(struct rename_info, name) + n * sizeof(WCHAR));
+  struct rename_info *info = malloc(size);
+  if (info == NULL) return ERROR_NOT_ENOUGH_MEMORY;
+  /* The length without the NUL, or the room needed if the current directory
+     changed since the first call. */
+  DWORD len = GetFullPathNameW(dst, n, info->name, NULL);
+  DWORD code = len == 0 ? GetLastError() : 0;
+  if (len >= n) code = ERROR_FILENAME_EXCED_RANGE;
+  if (code == 0) {
+    info->flags = REPLACE_IF_EXISTS | POSIX_SEMANTICS;
+    info->root = NULL;
+    info->length = len * sizeof(WCHAR);
+    HANDLE h = CreateFileW(
+        src, DELETE | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+      code = GetLastError();
+    else {
+      if (!SetFileInformationByHandle(h, RENAME_INFO_EX, info, size))
+        code = GetLastError();
+      CloseHandle(h);
+    }
+  }
+  free(info);
+  return code;
+}
+
+static DWORD rename_over(const wchar_t *src, const wchar_t *dst) {
+  if (rename_posix(src, dst) == 0) return 0;
+  return MoveFileExW(src, dst,
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+             ? 0
+             : GetLastError();
+}
+
+/* A descriptor of the unix library, as its close finds it: the C runtime's
+   descriptor when one was made for it, which owns the handle, or the
+   handle. */
+struct descr {
+  HANDLE handle;
+  int crt;
+};
+
+static struct descr descr_of(value v) {
+  struct descr d = {Handle_val(v), caml_win32_get_CRT_fd(v)};
+  return d;
+}
+
+/* Closes [d]: [0], or the system's error. The C runtime's close fails only
+   for a descriptor that is not open. */
+static DWORD close_descr(struct descr d) {
+  if (d.crt != NO_CRT_FD) return _close(d.crt) == 0 ? 0 : ERROR_INVALID_HANDLE;
+  return CloseHandle(d.handle) ? 0 : GetLastError();
+}
+
+typedef wchar_t path_t;
+
+static path_t *path_copy(value v) {
+  return caml_stat_strdup_noexc_to_utf16(String_val(v));
+}
+
+static DWORD sync_descr(struct descr d) {
+  return (DWORD)sync_file((intnat)d.handle);
+}
+
+static DWORD remove_path(const path_t *p) {
+  return DeleteFileW(p) ? 0 : GetLastError();
+}
+
+static DWORD sync_dir(const path_t *dir) {
+  (void)dir;
+  return 0;
+}
+
+#else
+
+struct descr {
+  int fd;
+};
+
+static struct descr descr_of(value v) {
+  struct descr d = {Int_val(v)};
+  return d;
+}
+
+/* A close that EINTR ends has closed the descriptor on Linux and macOS, and
+   another close could close a descriptor another thread opened since. */
+static int close_descr(struct descr d) {
+  return close(d.fd) == 0 || errno == EINTR ? 0 : errno;
+}
+
+typedef char path_t;
+
+static path_t *path_copy(value v) {
+  return caml_stat_strdup_noexc(String_val(v));
+}
+
+static int sync_descr(struct descr d) { return sync_file(d.fd); }
+
+static int remove_path(const path_t *p) { return unlink(p) == 0 ? 0 : errno; }
+
+static int rename_over(const path_t *src, const path_t *dst) {
+  return rename(src, dst) == 0 ? 0 : errno;
+}
+
+static int sync_dir(const path_t *dir) {
+  int fd;
+  do
+    fd = open(dir, O_RDONLY | O_CLOEXEC);
+  while (fd < 0 && errno == EINTR);
+  if (fd < 0) return 0;
+  int code = sync_file(fd);
+  close(fd);
+  return refused(code) ? 0 : code;
+}
+
+#endif
+
+/* [commit fd temp path dir] syncs and closes [fd], the file [temp], renames
+   [temp] to [path] and syncs [dir], [path]'s directory. Raises
+   [Unix.Unix_error] naming the step that failed and [temp], or [dir] for its
+   sync; the steps after it are not taken. Closes [fd] whatever happens. */
+value caml_rig_disk_commit(value v_fd, value v_temp, value v_path,
+                           value v_dir) {
+  CAMLparam4(v_fd, v_temp, v_path, v_dir);
+  struct descr d = descr_of(v_fd);
+  path_t *temp = path_copy(v_temp);
+  path_t *path = path_copy(v_path);
+  path_t *dir = path_copy(v_dir);
+  caml_enter_blocking_section_no_pending();
+  const char *call = "fsync";
+  int on_dir = 0;
+  int code = temp == NULL || path == NULL || dir == NULL ? 0 : sync_descr(d);
+  int closed = close_descr(d);
+  if (code == 0 && closed != 0) {
+    code = closed;
+    call = "close";
+  }
+  if (code == 0 && temp != NULL && path != NULL && dir != NULL) {
+    code = rename_over(temp, path);
+    call = "rename";
+    if (code == 0) {
+      code = sync_dir(dir);
+      call = "fsync";
+      on_dir = 1;
+    }
+  }
+  caml_leave_blocking_section();
+  int copied = temp != NULL && path != NULL && dir != NULL;
+  caml_stat_free(temp);
+  caml_stat_free(path);
+  caml_stat_free(dir);
+  if (!copied) caml_raise_out_of_memory();
+  if (code != 0) fail(code, call, on_dir ? v_dir : v_temp);
+  CAMLreturn(Val_unit);
+}
+
+/* [remove path] removes the file at [path], and is whether it did. Releases
+   the runtime without running a pending signal's handler, as Sys.remove's
+   wait does on Windows, where no mask blocks a Ctrl-C: the handler of an
+   exception that created the file removes it first. */
+value caml_rig_disk_remove(value v_path) {
+  CAMLparam1(v_path);
+  path_t *p = path_copy(v_path);
+  if (p == NULL) caml_raise_out_of_memory();
+  caml_enter_blocking_section_no_pending();
+  int removed = remove_path(p) == 0;
+  caml_leave_blocking_section();
+  caml_stat_free(p);
+  CAMLreturn(Val_bool(removed));
+}
+
+/* [rename src dst] renames the file [src] to [dst], replacing the file [dst]
+   names. Raises [Unix.Unix_error] naming [src]. */
+value caml_rig_disk_rename(value v_src, value v_dst) {
+  CAMLparam2(v_src, v_dst);
+  path_t *src = path_copy(v_src);
+  path_t *dst = path_copy(v_dst);
+  if (src == NULL || dst == NULL) {
+    caml_stat_free(src);
+    caml_stat_free(dst);
+    caml_raise_out_of_memory();
+  }
+  caml_enter_blocking_section_no_pending();
+  int code = (int)rename_over(src, dst);
+  caml_leave_blocking_section();
+  caml_stat_free(src);
+  caml_stat_free(dst);
+  if (code != 0) fail(code, "rename", v_src);
+  CAMLreturn(Val_unit);
+}
+
+/* [discard fd temp] closes [fd] and removes the file [temp], ignoring their
+   failures. */
+value caml_rig_disk_discard(value v_fd, value v_temp) {
+  CAMLparam2(v_fd, v_temp);
+  struct descr d = descr_of(v_fd);
+  path_t *temp = path_copy(v_temp);
+  caml_enter_blocking_section_no_pending();
+  (void)close_descr(d);
+  if (temp != NULL) (void)remove_path(temp);
+  caml_leave_blocking_section();
+  caml_stat_free(temp);
   CAMLreturn(Val_unit);
 }
