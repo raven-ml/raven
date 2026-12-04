@@ -29,15 +29,15 @@ A kernel that reads function constants is specialised: Metal builds its
 pipeline for a key, the constants' values, which a plan chooses, so the
 pipeline compiles only the code the plan's calls run. Each family of
 them is a metallib of its own, which rig loads behind a key's values:
-the transforms' steps (`fft_steps.metallib`) and the loops' interpreters,
-one metallib a mode (`loop_map`, `loop_reduce`, `loop_scan`,
-`loop_network`), each a unit that includes `src/loop.h`. An
-interpreter's key holds the classes of kinds its tape holds
-(complex64's binary kinds and negation, its other unary kinds, 64-bit
-integers' kinds, float32's costly kinds) and, for a scan, how it folds
-its chain; a
-direct reduction's, its terms' compute type and width. The library's
-kernels read no constant.
+the transforms' steps (`fft_steps.metallib`), the direct scans
+(`scan_steps.metallib`) and the loops' interpreters, one metallib a mode
+(`loop_map`, `loop_reduce`, `loop_scan`, `loop_network`), each a unit
+that includes `src/loop.h`. An interpreter's key holds the classes of
+kinds its tape holds (complex64's binary kinds and negation, its other
+unary kinds, 64-bit integers' kinds, float32's costly kinds) and, for a
+scan, how it folds its chain; a direct reduction's, its terms' compute
+type and width; a direct scan's, its term's form, its reduction and its
+loads' dtypes. The library's kernels read no constant.
 
 A kernel reads its parameters as a struct of 64-bit fields at
 `[[buffer(0)]]`, whose size Metal states, so rig checks each launch's
@@ -107,7 +107,7 @@ module hash is not its function's in the committed metallib is stale. A
 change re-times the builds it makes stale, `gen.py --sizes --stale`, by
 families and `--count N` so that each run fits the time given to it.
 
-The library's metallib is 7,767,625 bytes (copy 4,736, copy_8 to copy_64
+The library's metallib is 7,699,123 bytes (copy 4,736, copy_8 to copy_64
 4,448 to 4,464 each, copy_run 4,544, copy_rows 8,320, copy_rows_wide
 8,192, copy_step_8 to copy_step_64 7,136 to 7,200 each, zero 3,552,
 widen 9,728; the casts' 50 kernels 7,536 to 18,480 each, a byte source
@@ -117,5 +117,5 @@ spectral routines' 89 0.75 MB, attention's 27 0.64 MB, the transforms'
 gathers, assemblies and folds' 11 (fold 6, runs 3, move 2) 0.1 MB, the
 loops the rest, of which the flat direct maps of 32 bits take 12,784 and
 19,520); the interpreters', 508,622 for maps, 580,848 for reductions,
-351,143 for scans and 332,449 for networks; the steps', 280,817; the
-harness's, 16,555.
+351,143 for scans and 332,449 for networks; the transforms' steps',
+280,817; the direct scans', 134,653; the harness's, 16,555.

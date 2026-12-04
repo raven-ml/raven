@@ -131,7 +131,7 @@ val emit : ?score:int -> Plan.builder -> temps -> (int * int array) array
 
 val scan_class : Kernels.t -> int array -> (Kernels.t * int array) list
 (** [scan_class k key] is the keys of the class of a direct scan's [key] of
-    kernel [k], {!Kernels.loop_scan_direct} or {!Kernels.loop_scan_cols}: its
+    kernel [k], {!Kernels.Loop_scan_direct} or {!Kernels.Loop_scan_cols}: its
     form's op and count and its reduction, each operand taken by the costliest
     decodes, float16's and bfloat16's. Each key of a class builds as long as its
     keys at most, which {!keys} lists. *)

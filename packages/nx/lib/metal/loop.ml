@@ -5043,8 +5043,6 @@ let scan_pass ?carry ~gpu (p : P.t) ~shape ~axis ((r : Nx_kernel.reduction), k)
         if terms >= chunk_items && steps_by_one then chunk_items else 1
       in
       let wide = wide (slices * terms) (Array.append wops wouts) in
-      (* A chunk whose runs take several launches leaves its state in its
-         total's place between them. *)
       (* A direct scan whose key the device refused runs on the tape. *)
       let stepping = steps_by_one && terms >= K.scan_tile in
       let direct =
@@ -5055,6 +5053,8 @@ let scan_pass ?carry ~gpu (p : P.t) ~shape ~axis ((r : Nx_kernel.reduction), k)
             else Some (t, key)
         | None -> None
       in
+      (* A chunk whose runs take several launches leaves its state in its
+         total's place between them. *)
       let last, split =
         match direct with
         | Some (t, key) ->

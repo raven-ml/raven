@@ -22036,8 +22036,8 @@ let cap_cases =
         false,
         v
           ~ins:(ins [ b; f32; f32 ])
-          (nodes
-             [ In 0; In 1; In 2; Op3 (Where, 0, 1, 2); Op1 (Unary Neg, f32, 3) ])
+          (let neg = Op1 (Unary Neg, f32, 3) in
+           nodes [ In 0; In 1; In 2; Op3 (Where, 0, 1, 2); neg ])
           ~outs:(out 4) );
       ( "a Where of three loads plus a fourth",
         false,
