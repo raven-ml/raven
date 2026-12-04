@@ -471,7 +471,11 @@ let attempt ~by ~named ~terms ~addend rule ps shapes order =
   let other i = Devices.number (Devices.set ps.(i)) <> Devices.number set in
   (* A sum the operation adds to its results is one over their groups: its cuts
      join the union, and its terms are the results'. *)
-  let added i = addend = Some i && Devices.partial ps.(i) && not (other i) in
+  let added i =
+    (match addend with Some a -> a = i | None -> false)
+    && Devices.partial ps.(i)
+    && not (other i)
+  in
   let lifted i =
     let g = forward rule i shapes.(i) (Devices.grid ps.(i)) in
     if added i then Grid.closed g else g
