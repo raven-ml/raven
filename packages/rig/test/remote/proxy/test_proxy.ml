@@ -566,10 +566,12 @@ let counted =
   ]
 
 (* free and unload send nothing once the job failed; signaled reads the shadow
-   as before. *)
+   as before. The shadow starts at the value its word holds when rig gives it
+   out, which an earlier device of the word's slot may have raised. *)
 let quiet_after_failure () =
   with_machine @@ fun m ->
   let p = m.raw in
+  let start = Proxy.signaled p in
   let r = require_some (Proxy.alloc p Device 16) in
   let i =
     match Proxy.image p "run" with
@@ -580,7 +582,7 @@ let quiet_after_failure () =
   Link.fail m.ag.job "root";
   Proxy.free p r;
   Proxy.unload p i;
-  equal int 0 (Proxy.signaled p)
+  equal int start (Proxy.signaled p)
 
 let counted_after_failure (_, call) =
   with_machine @@ fun m ->
