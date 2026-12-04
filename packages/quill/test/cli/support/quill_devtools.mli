@@ -18,9 +18,9 @@ val find : unit -> (string, string) result
     for. *)
 
 val start : string -> t
-(** [start file] starts the Chrome [file] headless, on a temporary user data
-    directory. Its pages match [(pointer: fine)] and [(hover: hover)], as a
-    desktop's with a mouse do, on every system. *)
+(** [start file] starts the Chrome [file] headless and without its sandbox, on a
+    temporary user data directory. Its pages match [(pointer: fine)] and
+    [(hover: hover)], as a desktop's with a mouse do, on every system. *)
 
 val close : t -> unit
 (** [close t] closes [t]'s pipe, waits for Chrome to exit, kills it by its pid
@@ -31,8 +31,9 @@ val call :
 (** [call ?session t meth params] is the result of the command [meth] with
     [params], sent to the page [session] or else to the browser.
 
-    Raises [Failure] when Chrome answers with an error, sends nothing for 10 s,
-    or closes its pipe. *)
+    Raises [Failure] when Chrome answers with an error. Fails the running test
+    when Chrome sends nothing for 10 s or closes its pipe, with the end of what
+    Chrome wrote to its standard error. *)
 
 val drain : t -> Jsont.json list
 (** [drain t] is the events Chrome sent since the last [drain], oldest first. *)

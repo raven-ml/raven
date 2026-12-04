@@ -2,4 +2,4 @@
 
 (library
  (name quill_devtools)
- (libraries unix jsont jsont.bytesrw))
+ (libraries unix jsont jsont.bytesrw windtrap))

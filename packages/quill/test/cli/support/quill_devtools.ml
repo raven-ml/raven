@@ -6,6 +6,7 @@
 type t = {
   pid : int;
   profile : string; (* Chrome's user data directory, removed on close. *)
+  log : string; (* Chrome's standard error, in [profile]. *)
   commands : Unix.file_descr;
   replies : Unix.file_descr;
   mutable pending : string; (* Bytes read past the last message. *)
@@ -68,28 +69,37 @@ let mouse =
         "availableHoverTypes=2";
       ]
 
+(* Chrome's sandbox confines pages from the web. This Chrome loads only
+   about:blank and the pages the suite's own quill serves, so it runs without
+   one, which also lets it start where no sandbox can: as root, or inside
+   another sandbox, such as opam's build sandbox on Ubuntu 24.04, where Chrome
+   exits with "No usable sandbox!". *)
+let flags profile =
+  [
+    "--headless=new";
+    "--remote-debugging-pipe";
+    "--no-first-run";
+    "--no-default-browser-check";
+    "--no-sandbox";
+    mouse;
+    "--user-data-dir=" ^ profile;
+    "about:blank";
+  ]
+
 let start chrome =
   (* A write to a Chrome that died fails with EPIPE, and the test says so. *)
   Sys.set_signal Sys.sigpipe (Signal_handle ignore);
   let profile = Filename.temp_dir "quill-chrome" "" in
+  let log = Filename.concat profile "stderr" in
   let to_chrome, commands = Unix.pipe ~cloexec:true () in
   let replies, from_chrome = Unix.pipe ~cloexec:true () in
-  let null = Unix.openfile "/dev/null" [ O_WRONLY; O_CLOEXEC ] 0 in
-  let flags =
-    [
-      "--headless=new";
-      "--remote-debugging-pipe";
-      "--no-first-run";
-      "--no-default-browser-check";
-      mouse;
-    ]
-    @ (if Unix.geteuid () = 0 then [ "--no-sandbox" ] else [])
-    @ [ "--user-data-dir=" ^ profile; "about:blank" ]
+  let err = Unix.openfile log [ O_WRONLY; O_CREAT; O_CLOEXEC ] 0o600 in
+  let argv =
+    Array.of_list ("/bin/sh" :: "-c" :: script :: chrome :: flags profile)
   in
-  let argv = Array.of_list ("/bin/sh" :: "-c" :: script :: chrome :: flags) in
-  let pid = Unix.create_process "/bin/sh" argv to_chrome from_chrome null in
-  List.iter Unix.close [ to_chrome; from_chrome; null ];
-  { pid; profile; commands; replies; pending = ""; last = 0; events = [] }
+  let pid = Unix.create_process "/bin/sh" argv to_chrome from_chrome err in
+  List.iter Unix.close [ to_chrome; from_chrome; err ];
+  { pid; profile; log; commands; replies; pending = ""; last = 0; events = [] }
 
 let rec remove path =
   match (Unix.lstat path).st_kind with
@@ -133,6 +143,20 @@ let member name = function
 
 let show v = Format.asprintf "%a" Jsont.pp_json v
 
+(* How many of the last bytes of Chrome's standard error a failure shows. A
+   fatal error's message and stack fit. *)
+let last_words = 4096
+
+(* [fail t what] fails the test with [what] and how Chrome's standard error
+   ends, which says why a Chrome died or went silent. *)
+let fail t what =
+  let s = In_channel.with_open_bin t.log In_channel.input_all in
+  let n = String.length s in
+  let s =
+    if n <= last_words then s else String.sub s (n - last_words) last_words
+  in
+  Windtrap.failf "%s. Chrome's standard error ends:\n%s" what s
+
 (* How long Chrome may take to answer a command, in seconds. *)
 let answer_wait = 10.
 let chunk = Bytes.create 65536
@@ -148,10 +172,10 @@ let rec message t =
   | None -> (
       match Unix.select [ t.replies ] [] [] answer_wait with
       | [], _, _ ->
-          failwith (Printf.sprintf "Chrome sent nothing for %g s" answer_wait)
+          fail t (Printf.sprintf "Chrome sent nothing for %g s" answer_wait)
       | _ ->
           let n = Unix.read t.replies chunk 0 (Bytes.length chunk) in
-          if n = 0 then failwith "Chrome closed its pipe";
+          if n = 0 then fail t "Chrome closed its pipe";
           t.pending <- t.pending ^ Bytes.sub_string chunk 0 n;
           message t)
 
@@ -186,9 +210,13 @@ let call ?session t meth params =
     ]
     @ session
   in
-  write_all t.commands
-    (encode (Jsont.Json.object' (List.map field command)) ^ "\000")
-    0;
+  (match
+     write_all t.commands
+       (encode (Jsont.Json.object' (List.map field command)) ^ "\000")
+       0
+   with
+  | () -> ()
+  | exception Unix.Unix_error (EPIPE, _, _) -> fail t "Chrome closed its pipe");
   let rec answer () =
     let m = message t in
     if not (is_reply id m) then begin
