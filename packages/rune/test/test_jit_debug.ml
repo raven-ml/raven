@@ -66,8 +66,11 @@ let searches () =
    reports whether its program compiled or ran evaluated (Rune.evaluations) and
    whether it gave eager's values. A call prints each donated argument it copies
    (rune.mli's Donation): none for one in memory of its own, one whose memory a
-   view shares, and the piece a result would take of a cut argument, which
-   Nx.place gave over a host value's memory. Over several devices a program
+   view shares, and each piece a result would take of a cut argument, which
+   Nx.place gave over a host value's memory, its pieces 16 bytes apart; none for
+   one cut into pieces 8 bytes apart, which lends nothing; and the first piece
+   of one cut into 3 and 2 floats, whose second, of another layout, starts 12
+   bytes in and shares no kernel with it. Over several devices a program
    compiles unless it holds what rune.mli's Evaluated programs lists, such as a
    check in a loop's step or stop or a switch's branch, or an addition to a
    total in a branch or a remat's function, and its first call to find it
@@ -90,9 +93,13 @@ let declines () =
     a donated argument whose memory a view shares: compiled, eager's values
     a cut argument: compiled, eager's values
     rune.jit: a donated argument copied: the call is not given its memory
+    rune.jit: a donated argument copied: the call is not given its memory
     a cut argument donated: compiled, eager's values
-    rune.jit: Nx.place moves 8 bytes from declines-1 to declines-0
-    rune.jit: Nx.place moves 8 bytes from declines-0 to declines-1
+    a cut argument donated, a piece 8 bytes off 16: compiled, eager's values
+    rune.jit: a donated argument copied: the call is not given its memory
+    a cut argument donated, of pieces of 3 and 2 floats: compiled, eager's values
+    rune.jit: Nx.place moves 16 bytes from declines-1 to declines-0
+    rune.jit: Nx.place moves 16 bytes from declines-0 to declines-1
     a cut argument placed whole on each device: compiled, eager's values
     rune.jit: evaluates its program uncompiled: a check in Rune.switch's branch over several devices
     a check inside a switch's branch: evaluated, eager's values

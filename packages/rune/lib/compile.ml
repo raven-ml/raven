@@ -24,19 +24,27 @@ let device_of = Pieces.device_of
 
 (* Storage
 
-   A parameter binds the run of its storage that its layout reads: from the
-   element at or below its first position whose bits start on 16 bytes, through
-   its last. Views at other offsets of one layout then share a program, and the
-   run's start fixes the phase at which tolk aligns its accesses. *)
+   A parameter binds the run of its storage that its layout reads: from its
+   lowest element, or for a dtype packed below a byte the element that starts
+   that element's byte, through its last. The run's start, a phase modulo an
+   alignment, tells tolk which vector accesses it may make. Views at other
+   offsets of one layout then differ in their start alone, and a split program's
+   pieces of one argument take the start all of them hold ({!share}), so that
+   pieces of one shape are one kernel wherever they lie. *)
 
 let alignment = 16
 
+(* The element a layout with an element starts its run at: its lowest position,
+   or the first of that position's byte. *)
+let run_start (type v s) (dt : (v, s) D.t) l =
+  let lo, _ = L.span l in
+  let per = Int.max 1 (8 / D.bits dt) in
+  lo - (lo mod per)
+
 (* The run [(start, length)], in elements, of a layout with an element. *)
 let run (type v s) (dt : (v, s) D.t) l =
-  let lo, hi = L.span l in
-  let per = Int.max 1 (8 * alignment / D.bits dt) in
-  let start = lo - (lo mod per) in
-  (start, hi - start)
+  let start = run_start dt l in
+  (start, snd (L.span l) - start)
 
 let within (type v s) (dt : (v, s) D.t) l =
   if L.numel l = 0 then l
@@ -45,19 +53,62 @@ let within (type v s) (dt : (v, s) D.t) l =
     if start = 0 then l
     else L.v ~offset:(L.offset l - start) ~strides:(L.strides l) (L.shape l)
 
+(* Whether [l] and [l'] have one shape and one stride along each axis, making
+   nothing. *)
+let same_axes l l' =
+  let ints a a' =
+    a == a'
+    || Iarray.length a = Iarray.length a'
+       &&
+       let same = ref true in
+       for i = 0 to Iarray.length a - 1 do
+         if Iarray.get a i <> Iarray.get a' i then same := false
+       done;
+       !same
+  in
+  ints (L.shape l) (L.shape l') && ints (L.strides l) (L.strides l')
+
 (* The run's bytes: its first, and their number. *)
 let run_bytes (type v s) (dt : (v, s) D.t) l =
   let start, n = run dt l in
   let first = start * D.bits dt / 8 in
   (first, D.bytes dt (start + n) - first)
 
-(* The bytes by which byte [first] of [b] lies past 16 bytes of memory. *)
+(* The bytes by which byte [first] of [b] lies past 16 bytes of memory:
+   [first]'s own where [b] starts on 16 bytes, as memory Nx makes does, and else
+   found a bit at a time from the lowest. *)
 let phase b first =
-  let rec find j =
-    if j >= alignment || Rig.Buffer.aligned b ~at:(first - j) alignment then j
-    else find (j + 1)
+  let rec find p k =
+    if k >= alignment then p
+    else if Rig.Buffer.aligned b ~at:(first - p) (2 * k) then find p (2 * k)
+    else find (p + k) (2 * k)
   in
-  find 0
+  if Rig.Buffer.aligned b ~at:0 alignment then first land (alignment - 1)
+  else find 0 1
+
+(* Where a run starts: [phase] bytes past a multiple of [align]
+   ({!Tolk.Ops.type-param_arg}). Each is a value of [every_start], the one at
+   index [align - 1 + phase], so that a call makes none. *)
+type start = { align : int; phase : int }
+
+let every_start =
+  let rec align a i = if 2 * a <= i + 1 then align (2 * a) i else a in
+  let at i =
+    let align = align 1 i in
+    { align; phase = i + 1 - align }
+  in
+  Array.init ((2 * alignment) - 1) at
+
+let start ~align ~phase = every_start.(align - 1 + phase)
+let aligned = start ~align:alignment ~phase:0
+
+(* The start of a run whose first byte is byte [first] of [b]. *)
+let start_at b first = start ~align:alignment ~phase:(phase b first)
+
+(* The start of a run of [l] in memory that starts on 16 bytes. *)
+let start_in (type v s) (dt : (v, s) D.t) l =
+  if L.numel l = 0 then aligned
+  else start ~align:alignment ~phase:(fst (run_bytes dt l) mod alignment)
 
 let parts (type v s) (dt : (v, s) D.t) = if D.is D.Complex dt then 2 else 1
 let packed (type v s) (dt : (v, s) D.t) = D.bits dt < 8
@@ -166,15 +217,17 @@ let viewed (type v s) (dt : (v, s) D.t) flat l =
     in
     Ops.index flat [ at ]
 
-(* [storage ~device ~phase dt l] is a buffer node for the run of a value of [dt]
-   laid out by [l], an element at least, and the value's node over it. *)
-let storage ~device ~phase (type v s) (dt : (v, s) D.t) l =
+(* [storage ~device ~start dt l] is a buffer node for the run of a value of [dt]
+   laid out by [l], an element at least, starting at [start], and the value's
+   node over it. *)
+let storage ~device ~start (type v s) (dt : (v, s) D.t) l =
   let _, n = run dt l in
+  let phase = start.phase and align = start.align in
   if packed dt then
-    let b = Ops.new_buffer ~phase device (snd (run_bytes dt l)) Uint8 in
+    let b = Ops.new_buffer ~phase ~align device (snd (run_bytes dt l)) Uint8 in
     (b, viewed dt (unpack dt b) (within dt l))
   else
-    let b = Ops.new_buffer ~phase device (n * parts dt) (tdtype dt) in
+    let b = Ops.new_buffer ~phase ~align device (n * parts dt) (tdtype dt) in
     let flat = if parts dt = 2 then Shape.reshape b (ints [ n; 2 ]) else b in
     (b, viewed dt flat (within dt l))
 
@@ -324,7 +377,7 @@ let bind st (A.Any a) =
     let first, length = run_bytes dt l in
     let b = A.buffer a in
     let device = Rig.name (A.device a) in
-    let buffer, u = storage ~device ~phase:(phase b first) dt l in
+    let buffer, u = storage ~device ~start:(start_at b first) dt l in
     st.bound <- (buffer, Rig.Buffer.view b ~first ~length) :: st.bound;
     view_of st u;
     u
@@ -3031,13 +3084,13 @@ and inline_over st cs (q : Program.t) operands =
 let lowerings_made = Domain.DLS.new_key (fun () -> ref 0)
 let lowerings () = !(Domain.DLS.get lowerings_made)
 
-(* [lower ~name ~rigs p forms ~layouts ~phases ~donated] is [p] over arguments
+(* [lower ~name ~rigs p forms ~layouts ~starts ~donated] is [p] over arguments
    of [forms] on the devices [rigs], the first its own, each laid out over its
-   run as [layouts] says, its run at [phases], the arguments [donated] says
+   run as [layouts] says, its run at [starts], the arguments [donated] says
    lending their storage where a result may take it, for the entry point
    [name]. *)
 let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
-    ~layouts ~phases ~donated =
+    ~layouts ~starts ~donated =
   tolk @@ fun () ->
   let rig = List.hd rigs in
   incr (Domain.DLS.get lowerings_made);
@@ -3073,7 +3126,7 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
         else begin
           on_rig st f.placement "an argument";
           let device = device_at st f.placement in
-          let b, u = storage ~device ~phase:phases.(k) f.dtype layouts.(k) in
+          let b, u = storage ~device ~start:starts.(k) f.dtype layouts.(k) in
           env.nodes.(var) <- Some u;
           view_of st u;
           Some b
@@ -3108,7 +3161,7 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
     && (not (List.exists (fun r -> Is.mem k r.reads) cs.read))
     && L.is_contiguous layouts.(k)
     && L.offset layouts.(k) = 0
-    && phases.(k) = 0
+    && starts.(k) == aligned
   in
   let arguments =
     Array.mapi (fun k f -> if lends k then class_of f else -1) forms
@@ -3427,7 +3480,7 @@ type linked = {
 
 type variant = {
   layouts : L.t array;  (** Each argument's over its run ({!within}). *)
-  phases : int array;
+  starts : start array;
   donated : bool array;
   settings : settings;
   linked : (linked, string) result;
@@ -3551,6 +3604,9 @@ type t = {
           results ({!Pieces}). *)
   program : Program.t;
   forms : form array;
+  targets : int array;
+      (** For a split program, each argument's device's compile target, as a
+          number that arguments on devices of one target share ({!targets}). *)
   results : output array;  (** Each output's, read once. *)
   beam : int option;  (** The search width the caller gave. *)
   parallel : int option;
@@ -3560,9 +3616,9 @@ type t = {
   uploads : upload list ref;
       (** The copies of the constants of other devices, made by the first
           lowering, under [lock]. *)
-  mutable first : ((L.t array * int array * bool array) * lowered) option;
-      (** The lowering {!make} made, and its layouts, phases and donation,
-          until the first variant takes it, under [lock]: a program's first call
+  mutable first : ((L.t array * start array * bool array) * lowered) option;
+      (** The lowering {!make} made, and its layouts, starts and donation, until
+          the first variant takes it, under [lock]: a program's first call
           lowers it once. *)
 }
 
@@ -3661,11 +3717,23 @@ let rigs (p : Program.t) forms =
 let same_settings ((s, d) : settings) ((s', d') : settings) =
   Bool.equal d d' && (s == s' || s = s')
 
-let same_variant layouts phases donated settings v =
-  Array.for_all2 Int.equal v.phases phases
+(* Whether [v] is the variant of a call over [leaves], each [offs] elements
+   past its run's start, at [starts]: each leaf's layout over its run is
+   [v]'s. *)
+let same_variant leaves offs starts donated settings v =
+  Array.for_all2 ( == ) v.starts starts
   && Array.for_all2 Bool.equal v.donated donated
   && same_settings v.settings settings
-  && Array.for_all2 L.equal v.layouts layouts
+  &&
+  let same = ref true in
+  for k = 0 to Array.length leaves - 1 do
+    if !same then begin
+      let (A.Any a) = leaves.(k) in
+      let w = v.layouts.(k) in
+      same := offs.(k) = L.offset w && same_axes (A.layout a) w
+    end
+  done;
+  !same
 
 (* A split program holds no memory between calls: each call makes its
    devices' arenas before its first kernel and returns them after its last,
@@ -3674,13 +3742,15 @@ let same_variant layouts phases donated settings v =
 let storage t : Engine.storage =
   if Option.is_some t.split then Per_run else Linked
 
+(* A leaf's layout over its run ({!within}). *)
+let layout_of (A.Any a) = within (A.dtype a) (A.layout a)
 let variants_made = Domain.DLS.new_key (fun () -> ref 0)
 let variants () = !(Domain.DLS.get variants_made)
 
-let variant t layouts phases donated settings =
+let variant t leaves offs starts donated settings =
   let find () =
     List.find_opt
-      (same_variant layouts phases donated settings)
+      (same_variant leaves offs starts donated settings)
       (Atomic.get t.variants)
   in
   match find () with
@@ -3692,16 +3762,17 @@ let variant t layouts phases donated settings =
       | None ->
           let first = t.first in
           t.first <- None;
+          let layouts = Array.map layout_of leaves in
           let lowered () =
             match first with
             | Some ((l, ph, d), lowered)
               when Array.for_all2 L.equal l layouts
-                   && Array.for_all2 Int.equal ph phases
+                   && Array.for_all2 ( == ) ph starts
                    && Array.for_all2 Bool.equal d donated ->
                 lowered
             | _ ->
                 lower ~name:t.name ~rigs:t.rigs ~split:(Option.is_some t.split)
-                  ~uploads:t.uploads t.program t.forms ~layouts ~phases ~donated
+                  ~uploads:t.uploads t.program t.forms ~layouts ~starts ~donated
           in
           (* A declined variant is kept; another failure, as a compiler's or
              an interrupted search, keeps nothing and raises. *)
@@ -3716,31 +3787,28 @@ let variant t layouts phases donated settings =
                 report "evaluates a variant uncompiled: %s" why;
                 Error why
           in
-          let v = { layouts; phases; donated; settings; linked } in
+          let v = { layouts; starts; donated; settings; linked } in
           Atomic.set t.variants (v :: Atomic.get t.variants);
           incr (Domain.DLS.get variants_made);
           v)
 
-(* A leaf's layout over its run ({!within}) and its run's phase. *)
-let layout_of (A.Any a) = within (A.dtype a) (A.layout a)
-
-let phase_of (A.Any a) =
-  let l = A.layout a in
-  if L.numel l = 0 then 0
-  else phase (A.buffer a) (fst (run_bytes (A.dtype a) l))
-
-(* The variant that a call over [args], each on the program's one device,
-   reads, as their forms tell it: each argument's layout over its run and its
-   donation, at phase [0]. Reading their memory for the phases would share it,
-   so that no result would take a donated argument's. Where a phase differs,
-   the call lowers its variant again. *)
+(* The variant that a call over [args], each on the program's one device, reads,
+   as their forms tell it: each argument's layout over its run and its donation,
+   its run starting where it would in memory that starts on 16 bytes. Reading
+   their memory for the starts would share it, so that no result would take a
+   donated argument's. Where a start differs, the call lowers its variant
+   again. *)
 let foreseen args =
   ( Array.map
       (fun (V x) ->
         let f = Nx.Prim.form x in
         within f.dtype f.layout)
       args,
-    Array.map (fun _ -> 0) args,
+    Array.map
+      (fun (V x) ->
+        let f = Nx.Prim.form x in
+        start_in f.dtype f.layout)
+      args,
     Array.map (fun (V x) -> Nx.Prim.donated x) args )
 
 (* A program runs on one machine ({!Tolk_engine.link}), so devices of several
@@ -3753,6 +3821,26 @@ let one_machine rigs =
          "Rune.jit: the program computes on devices of several machines, \
           [%s]; a compiled program runs on one machine"
          (String.concat "; " (List.map Rig.name rigs)))
+
+(* Each argument's device's compile target, numbered: devices of one target run
+   one program alike ({!Engine.target}). An argument on no one device, or on one
+   no target computes on, takes a number of its own. *)
+let targets forms =
+  let seen = ref [] in
+  let number i (F f) =
+    match Option.map Engine.target (device_of f.placement) with
+    | Some t -> (
+        let key = (t.device, t.renderer, t.arch) in
+        match List.assoc_opt key !seen with
+        | Some n -> n
+        | None ->
+            let n = List.length !seen in
+            seen := (key, n) :: !seen;
+            n)
+    | None -> -1 - i
+    | exception (Invalid_argument _ | Tolk.Device.Uncomputable _) -> -1 - i
+  in
+  Array.mapi number forms
 
 let make ~name ?beam ?parallel ?first p forms =
   match
@@ -3772,15 +3860,15 @@ let make ~name ?beam ?parallel ?first p forms =
     let rig = List.hd rigs in
     one_machine rigs;
     let uploads = ref [] in
-    let lower (layouts, phases, donated) =
-      lower ~name ~rigs ~split:(Option.is_some split) ~uploads p forms
-        ~layouts ~phases ~donated
+    let lower (layouts, starts, donated) =
+      lower ~name ~rigs ~split:(Option.is_some split) ~uploads p forms ~layouts
+        ~starts ~donated
     in
     let contiguous =
       ( Array.map
           (fun (F f) -> within f.dtype (L.contiguous (L.shape f.layout)))
           forms,
-        Array.map (fun _ -> 0) forms,
+        Array.map (fun _ -> aligned) forms,
         Array.map (fun _ -> false) forms )
     in
     (* Lowered at the first call's variant, which that call then links, or
@@ -3809,6 +3897,7 @@ let make ~name ?beam ?parallel ?first p forms =
       split;
       program = p;
       forms;
+      targets = (if Option.is_some split then targets forms else [||]);
       results = Array.map (fun v -> output_of rig (form v)) p.outputs;
       beam;
       parallel;
@@ -3834,6 +3923,37 @@ let owners t =
            (Array.to_list
               (Array.mapi (fun k n -> Array.init n (fun j -> (k, j))) s.args)))
 
+(* [share t o layouts offs starts] gives each piece of a split program's
+   argument the start it holds with the pieces it can share a kernel with: the
+   pieces of its argument ([o], {!owners}) on devices of its target whose
+   layout over their run is its own, of the pieces' [layouts], each [offs]
+   elements past its run's start. That start is the greatest
+   alignment modulo which their phases agree. Pieces of one host array at [0]
+   and [8] bytes past 16, as two devices of host memory read them, start on 8
+   bytes, and their devices run one kernel. A start is shared in place: a piece
+   given its group's start gives the group that start again. *)
+let share t o layouts offs starts =
+  let n = Array.length o in
+  let first = ref 0 in
+  for i = 0 to n - 1 do
+    (* The argument's pieces lie in a row, from [!first]. *)
+    if fst o.(i) <> fst o.(!first) then first := i;
+    let s = starts.(i) in
+    let d = ref s.align in
+    let j = ref !first in
+    while !j < n && fst o.(!j) = fst o.(i) do
+      if
+        !j <> i
+        && t.targets.(i) = t.targets.(!j)
+        && offs.(i) = offs.(!j)
+        && same_axes layouts.(i) layouts.(!j)
+      then d := !d lor starts.(!j).align lor (starts.(!j).phase - s.phase);
+      incr j
+    done;
+    let align = !d land - !d in
+    starts.(i) <- start ~align ~phase:(s.phase mod align)
+  done
+
 (* The arguments of a call as nx's consumer takes them: operands of one set, the
    first's. *)
 type operands = Operands : 'd Nx.Prim.any list -> operands [@@unboxed]
@@ -3858,42 +3978,44 @@ let operands ~by args =
    planned into and the call is not given, and the copies of constants of other
    devices its lowering made. *)
 let footprint t args =
-  (* The variant a call over [args] links: their arrays' layouts, a cut
-     value's pieces' own, at phase [0]; over stand-ins, {!make}'s first. *)
+  (* The variant a call over [args] links: their arrays' layouts, a cut value's
+     pieces' own, each run starting where it would in memory that starts on 16
+     bytes; over stand-ins, {!make}'s first. *)
   let traced (V x) = Option.is_some (Nx.Prim.owner x) in
   let first = t.first in
   let owners = owners t in
   let wanted =
     if Array.exists traced args then Option.map fst first
     else
-      let layouts (V x) =
-        let f = Nx.Prim.form x in
-        Array.map (within f.dtype) (Iarray.to_array (Nx.Repr.layouts x))
-      in
+      let pieces (V x) = Iarray.to_array (Nx.Repr.layouts x) in
+      let layouts (V x as a) = Array.map (within (Nx.dtype x)) (pieces a) in
+      let starts (V x as a) = Array.map (start_in (Nx.dtype x)) (pieces a) in
       let donated (V x) = Nx.Prim.donated x in
       match owners with
       | None ->
           Some
             ( Array.map (fun a -> (layouts a).(0)) args,
-              Array.map (fun _ -> 0) args,
+              Array.map (fun a -> (starts a).(0)) args,
               Array.map donated args )
       | Some o ->
-          let pieces = Array.map layouts args in
-          Some
-            ( Array.map (fun (k, j) -> pieces.(k).(j)) o,
-              Array.map (fun _ -> 0) o,
-              Array.map (fun (k, _) -> donated args.(k)) o )
+          let at f =
+            let each = Array.map f args in
+            Array.map (fun (k, j) -> each.(k).(j)) o
+          in
+          let starts = at starts and layouts = at layouts in
+          share t o layouts (Array.map L.offset layouts) starts;
+          Some (layouts, starts, Array.map (fun (k, _) -> donated args.(k)) o)
   in
   let lowered =
     match (first, wanted) with
     | Some ((l, ph, d), lowered), Some (l', ph', d')
       when Array.for_all2 L.equal l l'
-           && Array.for_all2 Int.equal ph ph'
+           && Array.for_all2 ( == ) ph ph'
            && Array.for_all2 Bool.equal d d' ->
         lowered
-    | _, Some (layouts, phases, donated) ->
+    | _, Some (layouts, starts, donated) ->
         lower ~name:t.name ~rigs:t.rigs ~split:(Option.is_some t.split)
-          ~uploads:t.uploads t.program t.forms ~layouts ~phases ~donated
+          ~uploads:t.uploads t.program t.forms ~layouts ~starts ~donated
     | _, None -> invalid_arg (t.name ^ ": a program already linked")
   in
   let storage = storage t in
@@ -4187,24 +4309,44 @@ let rec run t args =
     | None -> Array.init (Array.length args) (fun k -> (arrays_of c k).(0))
     | Some _ -> Array.concat (List.init (Array.length args) (arrays_of c))
   in
-  let layouts = Array.map layout_of leaves in
-  let phases = Array.map phase_of leaves in
-  match (variant t layouts phases donated (settings t.shaping)).linked with
+  (* Each leaf's offset from its run's start and the run's start, found once a
+     call. *)
+  let n = Array.length leaves in
+  let offs = Array.make n 0 and starts = Array.make n aligned in
+  for k = 0 to n - 1 do
+    let (A.Any a) = leaves.(k) in
+    let l = A.layout a and dt = A.dtype a in
+    if L.numel l = 0 then offs.(k) <- L.offset l
+    else begin
+      let first = run_start dt l in
+      offs.(k) <- L.offset l - first;
+      starts.(k) <- start_at (A.buffer a) (first * D.bits dt / 8)
+    end
+  done;
+  (match owners with
+  | None -> ()
+  | Some o ->
+      share t o (Array.map (fun (A.Any a) -> A.layout a) leaves) offs starts);
+  match (variant t leaves offs starts donated (settings t.shaping)).linked with
   | Error why ->
       unevaluable ~name:t.name t.source t.source_forms why;
       evaluated_call ();
       evaluated ~fresh:false t.source args c
-  | Ok v -> linked t v leaves c owners
+  | Ok v -> linked t v leaves offs c owners
 
-(* [linked t v leaves c owners] runs the variant [v] of [t] on the arrays of
-   its arguments under the call's consumer [c], [leaves]. *)
-and linked t v leaves c owners =
+(* [linked t v leaves offs c owners] runs the variant [v] of [t] on the arrays
+   of its arguments under the call's consumer [c], [leaves], each [offs]
+   elements past its run's start. *)
+and linked t v leaves offs c owners =
   let slots = Array.make v.inputs None in
   (* The run an argument binds: its buffer itself where the run is all of
      it. *)
   let run_of k =
     let (A.Any a) = leaves.(k) in
-    let first, length = run_bytes (A.dtype a) (A.layout a) in
+    let l = A.layout a and dt = A.dtype a in
+    let _, hi = L.span l in
+    let first = (L.offset l - offs.(k)) * D.bits dt / 8 in
+    let length = D.bytes dt hi - first in
     let b = A.buffer a in
     if first = 0 && length = Rig.Buffer.length b then b
     else Rig.Buffer.view b ~first ~length

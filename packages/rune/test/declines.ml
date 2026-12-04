@@ -26,7 +26,7 @@ let () =
   let module S = (val Nx.devices ds) in
   let x () =
     Nx.place (S.split ~axis:0)
-      (Nx.create Nx.float32 [| 4 |] [| 1.; -2.; 3.; 0.5 |])
+      (Nx.create Nx.float32 [| 8 |] [| 1.; -2.; 3.; 0.5; 1.5; -1.; 2.; 0.25 |])
   in
   let square a = Nx.mul a a in
   (* On the host, a computed value lies in memory of its own, which its donation
@@ -50,6 +50,20 @@ let () =
   report "a cut argument donated"
     ~eager:(fun () -> square (x ()))
     (fun () -> f (Nx.donate (x ())));
+  let half () =
+    Nx.place (S.split ~axis:0)
+      (Nx.create Nx.float32 [| 4 |] [| 1.; -2.; 3.; 0.5 |])
+  in
+  report "a cut argument donated, a piece 8 bytes off 16"
+    ~eager:(fun () -> square (half ()))
+    (fun () -> f (Nx.donate (half ())));
+  let uneven () =
+    Nx.place (S.split ~axis:0)
+      (Nx.create Nx.float32 [| 5 |] [| 1.; -2.; 3.; 0.5; 1.5 |])
+  in
+  report "a cut argument donated, of pieces of 3 and 2 floats"
+    ~eager:(fun () -> square (uneven ()))
+    (fun () -> f (Nx.donate (uneven ())));
   let whole a = Nx.mul_s (Nx.place S.on a) 2. in
   report "a cut argument placed whole on each device"
     ~eager:(fun () -> whole (x ()))
@@ -105,7 +119,7 @@ let () =
      collected on the argument's placement. *)
   let t = Rune.Total.make () in
   let total f =
-    let init = Nx.place (S.split ~axis:0) (Nx.zeros Nx.float32 [| 4 |]) in
+    let init = Nx.place (S.split ~axis:0) (Nx.zeros Nx.float32 [| 8 |]) in
     snd (Rune.Total.collect t ~init f)
   in
   let added i x =

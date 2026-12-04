@@ -1476,24 +1476,30 @@ val jit :
 (** {2:compiled Compiled programs}
 
     A program compiles the first time a call runs it, then once per {e variant}:
-    for each argument, its strides and its offset counted from the last 16-byte
-    boundary of its buffer at or below its lowest element, the {e phase} of that
-    boundary (the number of bytes by which it lies past an address that is a
-    multiple of 16), and whether the caller donated it; together with tolk's
-    settings that shape what it compiles, the search widths [BEAM] and [JITBEAM]
-    among them where no [beam] is given, and whether tolk's [DEBUG] is 2 or
-    more. A view thus reads in place, without a copy, from a program compiled
-    for its layout. Each result that takes no donated argument's memory is
-    fresh, at the placement eager computation gives it. A value [f] captures on
-    another device, which [f] places where the program computes, is copied there
-    once per program, which holds the copy. A program on one device holds the
-    storage of the values it computes from its first call on, so that a call
-    allocates only its results. A result that a kernel of its own computes, as
-    {!Nx.val-attention}'s and a scatter's are, is the storage that kernel
-    writes, once: a second result of that value is a copy. Where such a
-    result, or a loop's final carry, takes the memory of a donated argument
-    it does not read ({!section-donation}), it is computed there; a carry of
-    a dtype of fewer than eight bits, which the loop holds unpacked, is
+    for each argument, its strides and its offset counted from its lowest
+    element, or for a dtype of fewer than eight bits from the first element of
+    that element's byte, the {e phase} of that element (the number of bytes by
+    which its first byte lies past an address that is a multiple of 16), and
+    whether the caller donated it; together with tolk's settings that shape what
+    it compiles, the search widths [BEAM] and [JITBEAM] among them where no
+    [beam] is given, and whether tolk's [DEBUG] is 2 or more. A view thus reads
+    in place, without a copy, from a program compiled for its layout and phase.
+    Pieces of an argument cut over several devices that have one layout, on
+    devices for which tolk compiles one program (the host's processors, or GPUs
+    of one vendor and architecture), start at their phase modulo the greatest
+    power of two up to 16 modulo which their phases agree. Such pieces at
+    different phases, as views of one host value cut evenly are on devices of
+    host memory, run one compiled kernel. Each result that takes no donated
+    argument's memory is fresh, at the placement eager computation gives it. A
+    value [f] captures on another device, which [f] places where the program
+    computes, is copied there once per program, which holds the copy. A program
+    on one device holds the storage of the values it computes from its first
+    call on, so that a call allocates only its results. A result that a kernel
+    of its own computes, as {!Nx.val-attention}'s and a scatter's are, is the
+    storage that kernel writes, once: a second result of that value is a copy.
+    Where such a result, or a loop's final carry, takes the memory of a donated
+    argument it does not read ({!section-donation}), it is computed there; a
+    carry of a dtype of fewer than eight bits, which the loop holds unpacked, is
     stored there packed.
 
     An {e assembly} is a value made of pieces at regions of it, as {!Nx.stack},
@@ -1619,8 +1625,9 @@ val jit :
     one device the program holds the copy and that memory between calls;
     over several, each call makes them and returns them once its work is done
     ({!section-compiled}). A donated argument that is a view off 16 bytes or
-    out of C order lends nothing, and its result is fresh. One whose memory
-    nx gives no consumer ({!Nx.section-moving}), as one whose memory is
+    out of C order lends nothing, nor does a piece of a cut one whose kernel
+    it shares with a piece off 16 bytes, and its result is fresh. One whose
+    memory nx gives no consumer ({!Nx.section-moving}), as one whose memory is
     shared, lends nothing either, and so does one that another argument of
     the call lies over, as a handle passed twice. Where a result would take
     such an argument's memory, the call copies the argument into fresh
@@ -2201,15 +2208,16 @@ val footprint :
     counts its copy, which holds the result. The count is for the arguments'
     memory as it stands when [footprint] is asked. [s] has one argument, a
     structure that may hold several arrays. [footprint] traces [f] as {!val-jit}
-    does at [x]'s key, lowers the variant a call over [x] links, at phase [0],
-    and schedules and compiles it as that call would, from tolk's caches where
-    they hold it; it links nothing, runs nothing, consumes no argument, leaves
-    each argument's memory unshared and keeps no program. [x] may hold stand-ins
-    of {!eval_shape}, read in C order. A stand-in has no memory and {!Nx.donate}
-    of one is a stand-in, so it counts as an argument the caller keeps, and
-    [footprint] over stand-ins, donated or not, is that of the call with those
-    arguments undonated. Its lowering copies a constant of another device that
-    the program reads there, as a first call does.
+    does at [x]'s key, lowers the variant a call over [x] links, each argument's
+    buffer taken to start on 16 bytes, and schedules and compiles it as that
+    call would, from tolk's caches where they hold it; it links nothing, runs
+    nothing, consumes no argument, leaves each argument's memory unshared and
+    keeps no program. [x] may hold stand-ins of {!eval_shape}, read in C order.
+    A stand-in has no memory and {!Nx.donate} of one is a stand-in, so it counts
+    as an argument the caller keeps, and [footprint] over stand-ins, donated or
+    not, is that of the call with those arguments undonated. Its lowering copies
+    a constant of another device that the program reads there, as a first call
+    does.
 
     On one device, the first call holds the storage from then on; over several,
     each call makes it and returns it once its work is done, so a device whose
@@ -2386,8 +2394,8 @@ val lowerings : unit -> int
     tolk's graphs on the calling domain, for the suites. A compiled program is
     lowered once to find whether the compiler declines it, and once more for
     each variant other than the one that lowering was made at: its first call's
-    layouts and donation at phase [0] for a program on one device, and
-    C-contiguous pieces at phase [0] that none donates for a program split over
-    several. *)
+    layouts and donation, each buffer taken to start on 16 bytes, for a program
+    on one device, and C-contiguous pieces at phase [0] that none donates for a
+    program split over several. *)
 
 (**/**)

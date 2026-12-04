@@ -2262,6 +2262,37 @@ let programs ?(inner = 32) ?hidden n =
   equal ~msg:"calls evaluated" int evaluated (Rune.evaluations ());
   programs
 
+(* Devices of host memory read their pieces of a host value where they lie, at
+   whatever byte each starts. A value of [rows; 2 width] cut over two such
+   devices has pieces of one layout whose bytes start [width] elements apart,
+   off each other's phase where those bytes are no multiple of 16: the devices
+   still run one program, and the call gives eager's elements. Pieces of a dtype
+   packed below a byte that start inside one byte lie at two offsets in it, two
+   layouts, and pieces of no element run one program at most. *)
+let phased (Nx.Dtype.Any dt) rows width =
+  let x = Nx.place (Two.split ~axis:1) (Nx.ones dt [| rows; 2 * width |]) in
+  let f = Rune.jit' (fun x -> Nx.add x x) in
+  let y = ref None in
+  let count, names = keys (fun () -> y := Some (f x)) in
+  Compiled.here ();
+  let wide v = bits (Nx.cast Nx.float64 (Nx.place Nx.Host.on v)) in
+  equal ~msg:"elements" bits_t (wide (Nx.add x x)) (wide (Option.get !y));
+  let msg =
+    Printf.sprintf "%s [%d; %d]: %s" (Nx.Dtype.name dt) rows (2 * width) names
+  in
+  let bits = Nx.Dtype.bits dt in
+  if rows = 0 then at_most ~msg int ~than:1 count
+  else if bits >= 8 || width * bits mod 8 = 0 then equal ~msg int 1 count
+
+let phases =
+  let wide =
+    Nx.[ Dtype.Any float16; Any bfloat16; Any float32; Any float64; Any int8 ]
+  in
+  let packed = Nx.[ Dtype.Any int4; Any uint4 ] in
+  List.concat_map (fun dt -> [ (dt, 3, 1); (dt, 3, 4) ]) wide
+  @ List.concat_map (fun dt -> [ (dt, 3, 1); (dt, 3, 2) ]) packed
+  @ [ (Nx.Dtype.Any Nx.float16, 0, 1) ]
+
 (* Maps over a cut axis
 
    A map over an axis cut one row per device is per-device code: [Rune.lanes]
@@ -3393,6 +3424,12 @@ let () =
                    (fun () ->
                      Compiled.here ();
                      flat "programs" (List.map programs [ 2; 4; 8; 16 ]));
+                 test
+                   "devices reading pieces of a host value at two phases run \
+                    one program" (fun () ->
+                     List.iter
+                       (fun (dt, rows, width) -> phased dt rows width)
+                       phases);
                  test "nor over 3, 5 and 6, every cut even" (fun () ->
                      Compiled.here ();
                      let ns = [ 2; 3; 4; 5; 6; 8 ] in

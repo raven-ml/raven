@@ -692,6 +692,11 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- `Rune.jit` compiles a kernel once for pieces of one host array whose bytes
+  start at different phases on devices of host memory, as rows of 8 `float16`s
+  cut in two are, where it compiled it once per piece.
+- A donated piece of a cut `Rune.jit` argument that shares its kernel with a
+  piece off 16 bytes lends its memory to no result.
 - A compiled `Nx.attention` over a view whose memory starts off 16 bytes reads
   it where it lies, where it raised `Invalid_argument`.
 - `Rune.jit` of `Nx.contract`, `Nx.conv`, `Nx.conv_transpose`,

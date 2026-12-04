@@ -1596,6 +1596,32 @@ let no_call_evaluated f =
   equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
   r
 
+(* Pieces of a cut argument on devices of two targets keep their own starts.
+   Over the GPU beside a software device, a value of 6 floats cut in two puts a
+   copy on the GPU, which starts on 16 bytes, and a view 12 bytes into the host
+   value on the software device. Donated, the GPU's piece lends its memory to
+   the result, so the first call allocates nothing there. *)
+let two_targets_lend () =
+  let gpu, _ = on_gpu () in
+  let mixed, _ = mixed_sets ~devices:2 ~first:0 in
+  let (module S : Nx.Devices) = mixed in
+  let x =
+    Nx.place (S.split ~axis:0)
+      (Nx.create Nx.float32 [| 6 |] (Array.init 6 Float.of_int))
+  in
+  let bytes =
+    Rune.footprint
+      Nx.Ptree.(tensor @-> returns tensor)
+      (fun x -> Nx.mul_s x 2.)
+      (Nx.donate x)
+  in
+  let on_gpu =
+    List.fold_left
+      (fun n (d, b) -> if Rig.equal d gpu then n + b else n)
+      0 bytes
+  in
+  equal ~msg:"bytes on the GPU" int 0 on_gpu
+
 (* An emission over a GPU beside a software device compiles and is offered once,
    with eager's bits. *)
 let emission set =
@@ -3981,6 +4007,11 @@ let () =
            (List.map
               (fun c -> test c.name (over ~devices:2 ~first:1 c))
               cases);
+         group "pieces over two targets"
+           [
+             test "pieces on devices of two targets keep their own starts"
+               two_targets_lend;
+           ];
          group "a mesh of a GPU first and three software devices"
            (List.map
               (fun c -> test c.name (over ~devices:4 ~first:0 c))
