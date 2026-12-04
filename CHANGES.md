@@ -4023,9 +4023,9 @@ its lock and from samples the dashboard saw arrive.
   arithmetic or float32's costly kinds (transcendentals, roots, divisions), or
   in a reduction or scan; or, in a reduction or scan, float32's costly kinds
   beside complex64 or 64-bit integer kinds. Its first call compiles the parts'
-  pipelines together and waits about as long as for the slowest: 850 ms on an
-  M1 Max for complex64's `exp` beside `int64` addition, where one pipeline of
-  both took up to 1.5 s.
+  pipelines together and waits about as long as for the slowest: 900 ms on an
+  M1 Max for complex64's `exp` beside complex64's product and float32's `sin`,
+  whose pipelines take 860 and 770 ms alone.
 - Add `Nx.Prim.Consumer.takes`: whether `Consumer.take` would give a
   consumer an operand's memory, asked before one runs. `nx.mli` now names
   what shares a value's memory and what leaves it unshared, as `Repr.read`.

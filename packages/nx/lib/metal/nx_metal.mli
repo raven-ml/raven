@@ -75,8 +75,8 @@
     keys it launches together, waits for each, and splits its work by the
     threads Metal grants each pipeline, which its registers bound. On an M1 Max,
     where Metal's cache holds none of them and no other compile of nx.metal
-    runs, a call waits about as long as for the slowest of them: 850 ms for two
-    keys that compile in 820 and 670 ms alone. A key granted fewer threads than
+    runs, a call waits about as long as for the slowest of them: 900 ms for two
+    keys that compile in 860 and 770 ms alone. A key granted fewer threads than
     its groups take is refused for the life of the process: the call takes the
     path ranked next, of 1 element a thread for 4 and a reduction's tape for its
     direct kernel, and declines only where no path's key is granted. No bit
