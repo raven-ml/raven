@@ -1161,12 +1161,14 @@ let kinds ~two =
   Gen.bind Gen.unit (fun () -> Lazy.force kinds)
 
 (* On two domains each program runs 50 times, and an allocation the budget
-   refuses runs the out-of-memory ladder, two full collections among its rounds:
-   there budgets leave room for most allocations. *)
+   refuses runs the out-of-memory ladder, whose full collection stops every
+   domain several times. Each stop waits until every domain's thread runs: on
+   one processor, or a loaded machine, a collection there took 80 ms, against
+   1.5 ms on one domain. There a budget leaves room for every allocation, and
+   refusals are one domain's case. *)
 let budgets ~two =
   Gen.of_list ~pp:Format.pp_print_int
-    (if two then [ 1 lsl 20; 1 lsl 30 ]
-     else [ 0; 4096; 65536; 1 lsl 20; 1 lsl 30 ])
+    (if two then [ 1 lsl 30 ] else [ 0; 4096; 65536; 1 lsl 20; 1 lsl 30 ])
 
 (* Values *)
 
