@@ -26,8 +26,7 @@ let k_abort = 9
    their job's silence bound, shortened from link.mli's 10. The test's peers
    beat every tenth of it, so their silence fails a job before the fault a scene
    makes only if the test stalls for 1.1 s, past the few tenths of a second a
-   loaded host stalls a process for. It is below an observation's 5, so one
-   observation sees a stalled send's end. *)
+   loaded host stalls a process for. *)
 let bound = 1.25
 
 (* The silence bound of a scene whose fault is a severed connection: link.mli's
@@ -409,7 +408,7 @@ let seen_first () =
   with_scene @@ fun s ->
   Probe.arm Failing;
   let failed = spawn (fun () -> Link.fail s.job why) in
-  equal ~msg:"the failing thread is held" bool true (Probe.held ());
+  Rig_support.naming "the failing thread is held" Probe.held;
   let first =
     match header s.q with
     | Some (k, n) -> Some (k, read_n s.q n)
@@ -470,7 +469,7 @@ let stalled_mid_frame () =
   let t0 = Unix.gettimeofday () in
   Probe.arm Cut;
   let returned = mid_frame s in
-  equal ~msg:"the failed sender is held" bool true (Probe.held ());
+  Rig_support.naming "the failed sender is held" Probe.held;
   let received = spawn (fun () -> frames ~wait:true s.q) in
   let rest = read_all s.p in
   Probe.resume ();
@@ -496,7 +495,7 @@ let severed_rail () =
   let e = rail s in
   Probe.arm Sending;
   e.ready 1;
-  equal ~msg:"the sending thread holds the transfer" bool true (Probe.held ());
+  Rig_support.naming "the sending thread holds the transfer" Probe.held;
   sever s;
   Probe.resume ();
   woke reset_cause;
@@ -520,7 +519,7 @@ let stalled_rail () =
   Probe.arm Cut;
   e.ready 1;
   let dropped = spawn (fun () -> Link.drop s.l 7) in
-  equal ~msg:"the failed sender is held" bool true (Probe.held ());
+  Rig_support.naming "the failed sender is held" Probe.held;
   let received = spawn (fun () -> frames ~wait:true s.q) in
   let n, held =
     match header s.p with
@@ -547,7 +546,7 @@ let stalled_release () =
   let e = rail s in
   Probe.arm Failing;
   e.ready 1;
-  equal ~msg:"the cut sender is held" bool true (Probe.held ());
+  Rig_support.naming "the cut sender is held" Probe.held;
   let released =
     List.init 2 (fun _ -> spawn (fun () -> Link.release_rail s.l 2))
   in
@@ -567,7 +566,7 @@ let severed_abort () =
   let woke = waiters s in
   Probe.arm Aborting;
   let failed = spawn (fun () -> Link.fail s.job why) in
-  equal ~msg:"the abort is held" bool true (Probe.held ());
+  Rig_support.naming "the abort is held" Probe.held;
   sever s;
   Probe.resume ();
   failed ();
@@ -591,7 +590,7 @@ let stalled_abort () =
   let woke = waiters s in
   Probe.arm Aborting;
   let failed = spawn (fun () -> Link.fail s.job why) in
-  equal ~msg:"the abort is held" bool true (Probe.held ());
+  Rig_support.naming "the abort is held" Probe.held;
   drain s.p;
   fill s.d;
   let t0 = Unix.gettimeofday () in
@@ -686,15 +685,14 @@ let drained_after_late_abort () =
   let d, p = connected () in
   let job = Link.job ~silence:bound () in
   ignore (Link.make job d ~name:"peer" ~peer:(Wire.Agent 1));
-  Probe.arm Aborting;
-  let failed = spawn (fun () -> Link.fail job why) in
-  Fun.protect
-    ~finally:(fun () ->
+  Fun.protect ~finally:(fun () ->
       Probe.resume ();
       Unix.close p;
       Link.close job)
   @@ fun () ->
-  equal ~msg:"the abort is held" bool true (Probe.held ());
+  Probe.arm Aborting;
+  let failed = spawn (fun () -> Link.fail job why) in
+  Rig_support.naming "the abort is held" Probe.held;
   let t_held = Unix.gettimeofday () in
   while Unix.gettimeofday () -. t_held < 2. *. bound do
     write p beat;

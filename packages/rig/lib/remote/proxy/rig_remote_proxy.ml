@@ -271,7 +271,19 @@ module Probe = struct
   type point = Sending | Sent | Arrived | Aborting | Cut | Failing
 
   external arm : point -> unit = "caml_rig_remote_probe_arm"
-  external held : unit -> bool = "caml_rig_remote_probe_held"
-  external releases : unit -> int * int = "caml_rig_remote_probe_releases"
+  external held_in_slice : unit -> bool = "caml_rig_remote_probe_held"
+
+  external releases_in_slice : int -> int * int
+    = "caml_rig_remote_probe_releases"
+
   external resume : unit -> unit = "caml_rig_remote_probe_resume"
+
+  (* Each call into C waits at most a slice, then returns here, where a signal's
+     handler can run. *)
+  let rec held () = if not (held_in_slice ()) then held ()
+  let entrants = 2
+
+  let rec releases () =
+    let ((e, _) as r) = releases_in_slice entrants in
+    if e < entrants then releases () else r
 end

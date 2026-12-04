@@ -508,34 +508,31 @@ let reading fd =
   ignore (Thread.sigmask Unix.SIG_SETMASK mask);
   join
 
-(* [holding l f] is [f ()] while the link's sending thread holds the send
-   claim and a use of [l]'s rail 4, partway through its 1 MiB transfer;
-   whether the hold was observed comes first. *)
+(* [holding l f] is [f ()] while the link's sending thread holds the send claim
+   and a use of [l]'s rail 4, partway through its 1 MiB transfer. *)
 let holding l f =
   let t = { Rig_remote_abi.src = 0; dst = 0; length = mib } in
   let e = Link.rail l ~id:4 ~send:[| t |] ~receive:[||] in
   Bigarray.Array1.fill e.outbound 'r';
   Probe.arm Sending;
+  Fun.protect ~finally:Probe.resume @@ fun () ->
   e.ready 1;
-  let held = Probe.held () in
-  Fun.protect ~finally:Probe.resume (fun () -> (held, f ()))
+  Probe.held ();
+  f ()
 
 (* A Ctrl-C while a drop waits for the send claim ends it with [Sys.Break],
    its frame unsent: the peer reads the transfer that held the claim, then
    a later drop. *)
 let break_in_post () =
-  let held, dropped, sent, next =
+  let dropped, sent, next =
     in_child_break @@ fun _ l peer ->
     let sent = reading peer in
-    let held, dropped =
-      holding l (fun () -> broken (fun () -> Link.drop l 99))
-    in
+    let dropped = holding l (fun () -> broken (fun () -> Link.drop l 99)) in
     let sent = sent () in
     Link.drop l 98;
     let kind, p = frame peer in
-    (held, dropped, sent, (kind, String.get_int64_le p 0))
+    (dropped, sent, (kind, String.get_int64_le p 0))
   in
-  equal ~msg:"the transfer is held" bool true held;
   equal ~msg:"the drop" string raised_break dropped;
   equal ~msg:"the transfer" (list int) [ 7; 4; 1; mib ] sent;
   equal ~msg:"the next frame" (pair int int64) (4, 98L) next

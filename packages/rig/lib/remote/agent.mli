@@ -124,8 +124,8 @@ val join_s : float
 (** {!Rig_remote.Probe}. *)
 module Probe : sig
   val arm : unit -> unit
-  val held : unit -> bool
-  val dialled : unit -> bool
+  val held : unit -> unit
+  val dialled : unit -> unit
   val resume : unit -> unit
   val waiting : t -> bool
 end

@@ -212,11 +212,14 @@ val threads : int -> int option array
     It fills the [threads] of {!Rig_remote_abi.type-host}. *)
 
 (* For rig's tests: holds a {!Link}'s transfer or abort at a point of its
-   protocol, a sender whose send failed once it released the link ([Cut]),
-   or the thread that begins a job's failure before it sends the aborts
-   ([Failing]). Each observation waits at most five seconds, and so does the
-   hold. [resume] releases it, including after a failed assertion. Only one
-   scenario may run at once. *)
+   protocol, a sender whose send failed once it released the link ([Cut]), or
+   the thread that begins a job's failure before it sends the aborts
+   ([Failing]). The hold is on whichever thread reaches the point, a caller of a
+   rail's ready function included, and lasts until [resume], which a test that
+   arms the probe calls as it ends, after a failed assertion too. An observation
+   has no deadline of its own: it waits in C at most a fifth of a second at a
+   time and returns to OCaml in between, where a signal's handler can run. Only
+   one scenario may run at once. *)
 module Probe : sig
   type point = Sending | Sent | Arrived | Aborting | Cut | Failing
 
@@ -224,11 +227,11 @@ module Probe : sig
      release entrants. *)
   val arm : point -> unit
 
-  (* [held ()] observes the held transfer, or [false] on timeout. *)
-  val held : unit -> bool
+  (* [held ()] returns once a thread is held at the armed point. *)
+  val held : unit -> unit
 
-  (* [releases ()] observes two release entrants, or times out. Its result
-     is their number and the number waiting for an active transfer. *)
+  (* [releases ()] returns once two release entrants came: their number, two or
+     more, and the number waiting for an active transfer. *)
   val releases : unit -> int * int
 
   (* [resume ()] releases the hold and disarms the probe. *)

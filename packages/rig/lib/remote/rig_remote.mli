@@ -395,22 +395,22 @@ val serve :
 
 (**/**)
 
-(* For rig's tests: holds the handshake of the next controller an agent of
-   this process admits, once the agent replied and before it serves the job,
-   until [resume], and observes another agent's dial reaching its admission
-   and a connection waiting for an agent's accept. [held] and [dialled] wait
-   at most five seconds. Only one scenario may run at once. *)
+(* For rig's tests: holds the handshake of the next controller an agent of this
+   process admits, once the agent replied and before it serves the job, until
+   [resume], and observes another agent's dial reaching its admission and a
+   connection waiting for an agent's accept. [held] and [dialled] have no
+   deadline of their own: they check in OCaml every millisecond, where a
+   signal's handler can run. Only one scenario may run at once. *)
 module Probe : sig
   (* [arm ()] holds the next controller's handshake there, and starts
      counting the agents' dials whose admission starts. *)
   val arm : unit -> unit
 
-  (* [held ()] observes the held handshake, or [false] on timeout. *)
-  val held : unit -> bool
+  (* [held ()] returns once the controller's handshake is held. *)
+  val held : unit -> unit
 
-  (* [dialled ()] observes an agent's dial whose admission started, or
-     [false] on timeout. *)
-  val dialled : unit -> bool
+  (* [dialled ()] returns once an agent's dial started its admission. *)
+  val dialled : unit -> unit
 
   (* [resume ()] releases the hold and disarms the probe. *)
   val resume : unit -> unit

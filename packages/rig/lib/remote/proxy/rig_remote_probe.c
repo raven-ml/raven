@@ -31,16 +31,19 @@ static pthread_once_t hook_once = PTHREAD_ONCE_INIT;
 static void hook_init(void) { rig_cond_init(&hook_cv); }
 
 static int armed, held, entered, waiters;
-static const int64_t patience = 5000000000LL;
 
+/* The longest an observation waits in C, in nanoseconds. It then returns to
+   OCaml, where a signal's handler can run, and OCaml calls it again. */
+static const int64_t slice = 200000000LL;
+
+/* Holds the thread that reaches the armed point until resume, which a test
+   that arms the probe calls as it ends, failed or not. */
 static void hook(enum rig_remote_link_point at, int waiting) {
   pthread_mutex_lock(&hook_mu);
   if (armed == (int)at + 1) {
     held = 1;
     pthread_cond_broadcast(&hook_cv);
-    int64_t deadline = now_ns() + patience;
-    while (armed && now_ns() < deadline)
-      rig_cond_wait_until(&hook_cv, &hook_mu, (uint64_t)deadline);
+    while (armed) pthread_cond_wait(&hook_cv, &hook_mu);
   } else if (armed && at == RIG_REMOTE_LINK_RELEASING) {
     entered++;
     waiters += waiting;
@@ -60,29 +63,33 @@ value caml_rig_remote_probe_arm(value point) {
   CAMLreturn(Val_unit);
 }
 
+/* Whether a thread is held, once one is or a slice has passed. */
 value caml_rig_remote_probe_held(value unit) {
   CAMLparam1(unit);
   pthread_once(&hook_once, hook_init);
   caml_release_runtime_system();
   pthread_mutex_lock(&hook_mu);
-  int64_t deadline = now_ns() + patience;
-  while (!held && now_ns() < deadline)
-    rig_cond_wait_until(&hook_cv, &hook_mu, (uint64_t)deadline);
+  int64_t until = now_ns() + slice;
+  while (!held && now_ns() < until)
+    rig_cond_wait_until(&hook_cv, &hook_mu, (uint64_t)until);
   int observed = held;
   pthread_mutex_unlock(&hook_mu);
   caml_acquire_runtime_system();
   CAMLreturn(Val_bool(observed));
 }
 
-value caml_rig_remote_probe_releases(value unit) {
-  CAMLparam1(unit);
+/* The release entrants and those waiting, once [n] entered or a slice has
+   passed. */
+value caml_rig_remote_probe_releases(value n) {
+  CAMLparam1(n);
   CAMLlocal1(result);
+  int want = Int_val(n);
   pthread_once(&hook_once, hook_init);
   caml_release_runtime_system();
   pthread_mutex_lock(&hook_mu);
-  int64_t deadline = now_ns() + patience;
-  while (entered < 2 && now_ns() < deadline)
-    rig_cond_wait_until(&hook_cv, &hook_mu, (uint64_t)deadline);
+  int64_t until = now_ns() + slice;
+  while (entered < want && now_ns() < until)
+    rig_cond_wait_until(&hook_cv, &hook_mu, (uint64_t)until);
   int e = entered, w = waiters;
   pthread_mutex_unlock(&hook_mu);
   caml_acquire_runtime_system();

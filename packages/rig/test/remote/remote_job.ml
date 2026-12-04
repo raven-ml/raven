@@ -14,16 +14,20 @@ module B = Rig.Buffer
    note. *)
 let notes = ref None
 
-(* Waits until [cond ()] holds. A wait that the test's timeout ends prints
-   [what]. In a child of [in_child], it notes [what] first. *)
-let until ~what cond =
+(* [waiting ~what f] is [f ()], a wait. A wait that the test's timeout ends
+   prints [what]. In a child of [in_child], it notes [what] first. *)
+let waiting ~what f =
   (match !notes with
   | None -> ()
   | Some fd -> (
       let line = what ^ "\n" in
       try ignore (Unix.write_substring fd line 0 (String.length line))
       with Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> ()));
-  Rig_support.naming ("waiting for " ^ what) @@ fun () ->
+  Rig_support.naming ("waiting for " ^ what) f
+
+(* Waits until [cond ()] holds, as {!waiting} does. *)
+let until ~what cond =
+  waiting ~what @@ fun () ->
   while not (cond ()) do
     Thread.delay 0.01
   done

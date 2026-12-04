@@ -666,13 +666,14 @@ let make_on_closed () =
    runs. *)
 let failed_before_abort () =
   with_raw @@ fun j _ p ->
-  Rig_remote_proxy.Probe.arm Aborting;
-  let failed = spawn (fun () -> Link.fail j "the test fails it") in
-  let held = Rig_remote_proxy.Probe.held () in
-  let s = Link.wait j ~ms:0 in
-  Rig_remote_proxy.Probe.resume ();
+  let failed, s =
+    Fun.protect ~finally:Rig_remote_proxy.Probe.resume @@ fun () ->
+    Rig_remote_proxy.Probe.arm Aborting;
+    let failed = spawn (fun () -> Link.fail j "the test fails it") in
+    Rig_support.naming "the abort is held" Rig_remote_proxy.Probe.held;
+    (failed, Link.wait j ~ms:0)
+  in
   failed ();
-  equal bool ~msg:"the abort is held" true held;
   equal ~msg:"the job while its abort is held" state
     (Link.Failed "the test fails it") s;
   equal (list int) [ k_abort ] (kinds p)

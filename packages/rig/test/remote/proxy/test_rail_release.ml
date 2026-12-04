@@ -84,7 +84,7 @@ let joined_release () =
   Bigarray.Array1.fill e.outbound 'r';
   Probe.arm Sending;
   e.ready 1;
-  equal ~msg:"the sender holds the partial transfer" bool true (Probe.held ());
+  Rig_support.naming "the sender holds the partial transfer" Probe.held;
   let returned = Atomic.make 0 in
   let release () =
     Thread.create
@@ -169,7 +169,7 @@ let sent_after_failure () =
       Probe.resume ();
       Thread.join sender)
   @@ fun () ->
-  equal ~msg:"sent publication is held" bool true (Probe.held ());
+  Rig_support.naming "sent publication is held" Probe.held;
   let failing =
     Thread.create (fun () -> Link.fail job "failed before publishing sent") ()
   in
@@ -193,7 +193,7 @@ let arrived_after_failure () =
       write (at + Unix.write peer frame at (Bytes.length frame - at))
   in
   write 0;
-  equal ~msg:"arrived publication is held" bool true (Probe.held ());
+  Rig_support.naming "arrived publication is held" Probe.held;
   Link.fail job "failed before publishing arrived";
   Probe.resume ();
   Link.release_rail link 4;
@@ -222,7 +222,7 @@ let partial_before_abort () =
   Bigarray.Array1.fill e.outbound 'r';
   Probe.arm Sending;
   e.ready 1;
-  equal ~msg:"the sender holds the partial transfer" bool true (Probe.held ());
+  Rig_support.naming "the sender holds the partial transfer" Probe.held;
   let h = read peer 9 in
   equal ~msg:"the begun frame's kind and length" (pair int int)
     (7, 16 + size)

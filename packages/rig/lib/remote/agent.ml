@@ -374,26 +374,24 @@ let port a = a.port
    before it serves the job, until [resume], and counts the agents' dials
    whose admission starts. *)
 module Probe = struct
-  let patience = 5.
   let armed = Atomic.make false
   let holding = Atomic.make false
   let dials = Atomic.make 0
 
-  (* Whether [cond ()] holds within [patience]. *)
-  let within cond =
-    let until = Unix.gettimeofday () +. patience in
-    while (not (cond ())) && Unix.gettimeofday () < until do
+  (* Returns once [cond ()] holds. Each check runs in OCaml, where a signal's
+     handler can run. *)
+  let until cond =
+    while not (cond ()) do
       Thread.delay 0.001
-    done;
-    cond ()
+    done
 
   let arm () =
     Atomic.set holding false;
     Atomic.set dials 0;
     Atomic.set armed true
 
-  let held () = within (fun () -> Atomic.get holding)
-  let dialled () = within (fun () -> Atomic.get dials > 0)
+  let held () = until (fun () -> Atomic.get holding)
+  let dialled () = until (fun () -> Atomic.get dials > 0)
   let resume () = Atomic.set armed false
 
   let replied () =

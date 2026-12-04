@@ -145,14 +145,13 @@ let dialled_while_replying () =
     let controller, replied = dial port Wire.Controller (Wire.Agent 2) in
     equal ~msg:"the controller's handshake" (result unit string) (Ok ())
       replied;
-    equal ~msg:"held after the reply" bool true (Rig_remote.Probe.held ());
+    waiting ~what:"the hold after the reply" Rig_remote.Probe.held;
     let dialling =
       Thread.create
         (fun () -> answer := Some (dial port (Wire.Agent 1) (Wire.Agent 2)))
         ()
     in
-    equal ~msg:"the dial's admission started" bool true
-      (Rig_remote.Probe.dialled ());
+    waiting ~what:"the dial's admission to start" Rig_remote.Probe.dialled;
     (controller, dialling)
   in
   Thread.join dialling;
