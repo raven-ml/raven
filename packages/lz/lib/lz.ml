@@ -481,6 +481,13 @@ external zstd_enc_path_names : unit -> string array = "lz_zstd_enc_path_names"
 external zstd_encode_path : int -> int -> bigbytes -> bigbytes -> int option
   = "lz_zstd_encode_path"
 
+external deflate_dec_path_names : unit -> string array
+  = "lz_deflate_dec_path_names"
+
+external deflate_decode_path :
+  int -> bigbytes -> bigbytes -> (progress, error) result
+  = "lz_deflate_decode_path"
+
 external deflate_enc_path_names : unit -> string array
   = "lz_deflate_enc_path_names"
 
@@ -499,6 +506,8 @@ module Paths = struct
   let zstd_encode =
     named (zstd_enc_path_names ()) (fun i ~level ->
         zstd_encode_path i (Zstd.level_of ~level ()))
+
+  let deflate_decode = named (deflate_dec_path_names ()) deflate_decode_path
 
   let deflate_encode =
     named (deflate_enc_path_names ()) (fun i ~level ->

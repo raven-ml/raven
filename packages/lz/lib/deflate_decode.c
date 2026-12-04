@@ -428,7 +428,7 @@ struct cursor {
 
    The loop is compiled twice on x86-64, once for any CPU and once with
    BMI2, whose shifts by a register and bit extraction take one
-   instruction each; [fast] takes the second on a CPU that has BMI2. */
+   instruction each; [fast] takes the one the decoder's path names. */
 
 #define FAST fast_any
 #define FAST_TARGET
@@ -448,10 +448,30 @@ static enum fast_exit fast(const struct lz_deflate_dec *st, struct cursor *c,
                            uint8_t *out0, const uint8_t *hist,
                            const uint8_t *in_end, uint8_t *out_end) {
 #ifdef HAVE_BMI2_PATH
-  if (lz_cpu & LZ_CPU_BMI2)
-    return fast_bmi2(st, c, out0, hist, in_end, out_end);
+  if (st->bmi2) return fast_bmi2(st, c, out0, hist, in_end, out_end);
 #endif
   return fast_any(st, c, out0, hist, in_end, out_end);
+}
+
+/* Paths */
+
+static const char *const path_names[] = {"generic", "bmi2"};
+
+/* The second path where it was compiled and the CPU has BMI2. */
+static size_t path_count(void) {
+#ifdef HAVE_BMI2_PATH
+  if (lz_cpu & LZ_CPU_BMI2) return 2;
+#endif
+  return 1;
+}
+
+size_t lz_deflate_dec_paths(const char *const **names) {
+  *names = path_names;
+  return path_count();
+}
+
+void lz_deflate_dec_path(struct lz_deflate_dec *st, size_t i) {
+  st->bmi2 = i == 1;
 }
 
 /* The decoder */
@@ -493,6 +513,7 @@ void lz_deflate_dec_init(struct lz_deflate_dec *st, enum lz_wrap wrap,
   st->wrap = wrap;
   st->stream = stream;
   st->fixed = false;
+  lz_deflate_dec_path(st, path_count() - 1);
   st->seg = 0;
   st->ext_end = 0;
   st->ext = 0;

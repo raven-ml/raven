@@ -41,6 +41,7 @@ struct lz_deflate_dec {
   bool stream;
   bool last;  /* the block being read ends the member */
   bool fixed; /* the tables hold the fixed codes */
+  bool bmi2;  /* the fast loop's BMI2 build decodes */
   uint8_t mode;
   uint8_t litlen_bits; /* the literal/length table's root */
   uint32_t bitsleft;
@@ -68,5 +69,15 @@ void lz_deflate_dec_reset(struct lz_deflate_dec *st);
 void lz_deflate_dec_free(struct lz_deflate_dec *st);
 enum lz_status lz_deflate_decode(struct lz_deflate_dec *st, struct lz_io *io,
                                  bool final, struct lz_error *err);
+
+/* The builds of the decoder's fast loop that this host can run, for the
+   tests that hold them equal: the generic build first, then the BMI2
+   build where the CPU has BMI2. A decoder takes the last one at its init;
+   both decode the same bytes to the same output and the same errors.
+   [lz_deflate_dec_paths names] sets [*names] to their names and is their
+   number, at least 1; [lz_deflate_dec_path st i] makes [st] decode with
+   path [i], which is below their number. */
+size_t lz_deflate_dec_paths(const char *const **names);
+void lz_deflate_dec_path(struct lz_deflate_dec *st, size_t i);
 
 #endif

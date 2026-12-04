@@ -1121,6 +1121,22 @@ CAMLprim value lz_zstd_encode_path(value i, value level, value src,
   return encode_whole(&zstd_enc, &st, src, dst);
 }
 
+CAMLprim value lz_deflate_dec_path_names(value unit) {
+  (void)unit;
+  const char *const *names;
+  size_t n = lz_deflate_dec_paths(&names);
+  return names_of(names, n);
+}
+
+CAMLprim value lz_deflate_decode_path(value i, value src, value dst) {
+  const char *const *names;
+  check_path(i, lz_deflate_dec_paths(&names));
+  struct lz_deflate_dec st;
+  lz_deflate_dec_init(&st, LZ_RAW, false);
+  lz_deflate_dec_path(&st, (size_t)Long_val(i));
+  return decode_whole(&deflate_dec, &st, src, dst);
+}
+
 CAMLprim value lz_deflate_enc_path_names(value unit) {
   (void)unit;
   const char *const *names;

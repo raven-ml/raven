@@ -778,7 +778,7 @@ end
    driver as the modules above, the generic path first and the one the
    modules above take last. A checksum path takes the running value and
    checksums all of its buffer; a Zstandard path is [Zstd.decode] or
-   [Zstd.encode], a deflate path [Deflate.encode]. *)
+   [Zstd.encode], a deflate path [Deflate.decode] or [Deflate.encode]. *)
 
 module Paths : sig
   val crc32 : (string * (int32 -> bigbytes -> int32)) list
@@ -789,6 +789,9 @@ module Paths : sig
 
   val zstd_encode :
     (string * (level:int -> bigbytes -> bigbytes -> int option)) list
+
+  val deflate_decode :
+    (string * (bigbytes -> bigbytes -> (progress, error) result)) list
 
   val deflate_encode :
     (string * (level:int -> bigbytes -> bigbytes -> int option)) list
