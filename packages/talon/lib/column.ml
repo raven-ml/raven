@@ -73,7 +73,10 @@ let own ~by x =
   else Nx.Repr.of_array Nx.Host.v (Option.get (Nx.Repr.array ~by x))
 
 let own_packed ~by (Nx.P x) = Nx.P (own ~by x)
-let own_validity ~by c = Option.map (fun v -> own ~by v.bits) c.validity
+
+let own_validity ~by c =
+  match c.validity with None -> None | Some v -> Some (own ~by v.bits)
+
 let validity c = own_validity ~by:"Column.validity" c
 let data c = c.data
 let has_type ty c = match c.type_ with Any t -> Type.equal t ty
