@@ -7467,6 +7467,65 @@ let test_column_estimates () =
   equal int (bytes i32) (bytes max);
   equal int (ops i32) (ops max)
 
+(* loop.mli, tape_key: no key a plan gives the GPU is written after. An int32
+   sum along axis 0 of 9 x 4096 asks the direct kernel's key, its tape's, then
+   runs the column form of 9 rows at a key of its own; each key the plan asked
+   holds the values it had when asked. A call is only planned. *)
+let test_column_key_apart () =
+  let module Kn = Nx_metal.Kernels in
+  let asked = ref [] in
+  let note k cs =
+    if k = Kn.Loop_reduce_direct then asked := (cs, Array.copy cs) :: !asked;
+    1024
+  in
+  let gpu = fewest ~ranked:note note in
+  let n = 4096 in
+  let shape = [| 9; n |] in
+  let x =
+    A.v D.Int32 (L.contiguous (Iarray.of_array shape)) (Lazy.force long_buffer)
+  in
+  let z =
+    A.v D.Int32
+      (L.contiguous (Iarray.of_list [ n ]))
+      (Rig.Buffer.create Rig.host (4 * n))
+  in
+  let key ?rows () =
+    let k = Array.make Kn.keys 0 in
+    k.(Kn.key_int) <- 1;
+    Option.iter
+      (fun r ->
+        k.(Kn.key_columns) <- 1;
+        k.(Kn.key_rows) <- r)
+      rows;
+    k
+  in
+  match
+    loop_reduce ~gpu (identity (D.Any D.Int32)) ~shape:(Iarray.of_array shape)
+      ~axes:(Iarray.of_list [ 0 ])
+      [| (Monoid Sum, 0) |]
+      ~dsts:[| A.Any z |] [| Nx_kernel.Plain x |]
+  with
+  | Ok (Some p) ->
+      let launched =
+        List.filter_map
+          (fun (l : Plan.launch) ->
+            if l.kernel = Kn.Loop_reduce_direct then Some l.constants else None)
+          (Array.to_list (Plan.unroll p.runs))
+      in
+      equal ~msg:"the launches' keys"
+        (list (array int))
+        [ key ~rows:9 () ]
+        launched;
+      equal ~msg:"the keys asked"
+        (list (array int))
+        [ key (); key ~rows:9 () ]
+        (List.sort_uniq compare (List.map snd !asked));
+      List.iter
+        (fun (cs, was) -> equal ~msg:"a key asked, after" (array int) was cs)
+        !asked
+  | Ok None -> fail "the sum declined"
+  | Error _ -> fail "the sum refused"
+
 (* nx_metal.mli, Time: a direct reduction along a row is weighed by its kernel's
    work on a term, its operand's bytes counted twice, a [float16] operand's
    once, a Logsumexp's or Moments' in one launch with its first pass four times,
@@ -23148,6 +23207,10 @@ let () =
                "a float sum down columns is charged both its passes, its \
                 operand's bytes twice"
                test_column_estimates;
+             test
+               "a reduction down columns writes no key its plan asked of the \
+                GPU"
+               test_column_key_apart;
              test "a loop's launches count every line their operands touch"
                test_short_runs;
              test
