@@ -2936,6 +2936,53 @@ let test_phase () =
         (bits (f x)))
     [ 0; 4; 8; 12; 0 ]
 
+(* A view of a host value binds where it lies, at any element: a scatter's
+   updates, a sort's operand and attention's queries are read in place, the
+   kernels a view at element [k] runs as many as at element [0], and the call
+   gives eager's bits. *)
+let test_views_in_place () =
+  let x =
+    Nx.create f32 [| 24 |] (Array.init 24 (fun i -> Float.of_int (i mod 7)))
+  in
+  let view k n = Nx.slice [ Nx.R (k, k + n) ] x in
+  let p = Nx.create Nx.int64 [| 4 |] [| 7L; 0L; 3L; 5L |] in
+  let scatter u = Nx.scatter ~axis:0 p u (Nx.zeros f32 [| 8 |]) in
+  let sort u = fst (Nx.sort u) in
+  let kv =
+    Nx.Dense
+      {
+        k = Nx.create f32 [| 1; 1; 4; 4 |] (Array.init 16 Float.of_int);
+        v = Nx.create f32 [| 1; 1; 4; 4 |] (Array.init 16 Float.of_int);
+      }
+  in
+  let attention u =
+    fst (Nx.attention ~acc:f32 ~kv (Nx.reshape [| 1; 1; 4; 4 |] u))
+  in
+  let check name f n =
+    let run k =
+      let g = Rune.jit' f in
+      let y = ref None in
+      let (), ks = Tolk.Realize.kernels (fun () -> y := Some (g (view k n))) in
+      equal
+        ~msg:(Printf.sprintf "%s at element %d" name k)
+        bits_t
+        (bits (f (view k n)))
+        (bits (Option.get !y));
+      List.length ks
+    in
+    let at_zero = run 0 in
+    List.iter
+      (fun k ->
+        equal
+          ~msg:(Printf.sprintf "%s kernels at element %d" name k)
+          int at_zero (run k))
+      [ 1; 2; 3; 4; 5 ]
+  in
+  Compiled.here ();
+  check "scatter" scatter 4;
+  check "sort" sort 4;
+  check "attention" attention 16
+
 (* A first call's lowerings (rune.mli, [Rune.lowerings]): a fresh compiled
    function's first call lowers its program once where the program lies on one
    device and the argument's run starts at phase [0], whatever its layout and
@@ -8117,6 +8164,7 @@ let () =
                test_sibling_constant;
              test "results are fresh" test_fresh;
              test "an argument off 16 bytes binds where it lies" test_phase;
+             test "a view off 16 bytes is read in place" test_views_in_place;
              prop "a first call lowers once at phase 0 on one device"
                first_cases law_first_lowering;
              test "a stack compiles to eager's bits at any number of rows"

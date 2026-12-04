@@ -1501,9 +1501,10 @@ A selection or a pad by `-0.` keeps `-0.`: tinygrad's tests for 0 take
   start moves by`; the graph format's round trip of `a buffer past a 16-byte
   boundary`; the `Schedule` suite's `disk_view_to_linear.golden`, a view 8
   bytes into a disk file whose parameter has no phase. In rune, `rune jit ›
-  jit › an argument off 16 bytes`, 0, 4, 8 and 12 bytes into a window; the
-  `Shape` suite's `storage › custom_kernel's placeholders start where their
-  arguments do`; the
+  jit › an argument off 16 bytes`, 0, 4, 8 and 12 bytes into a window, and
+  `Compiled programs › a view off 16 bytes is read in place`; the `Shape`
+  suite's `storage › custom_kernel's placeholders start where their arguments
+  do`; the
   `Schedule` suite's `calls of views › a kernel reads a view of storage off 16
   bytes that it cannot take as it is` and `contiguous_mops_to_view › a stage
   of doubles one past a

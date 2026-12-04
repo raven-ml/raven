@@ -132,6 +132,45 @@ let declines_float64 () =
 let flushes d =
   String.equal (Tolk_engine.target d).Tolk.Helpers.Target.device "METAL"
 
+(* A view of an array on the GPU that starts off 16 bytes, one float into it, is
+   read where it lies: a scatter's updates and a sort's operand give the host's
+   eager bits, and attention over such queries the host's eager values within
+   [1e-5]. *)
+let views_off_16 () =
+  let _, (module S : Nx.Devices) = on_gpu () in
+  let values = Array.init 17 (fun i -> Float.of_int (i * 5 mod 7) /. 4.) in
+  let x = Nx.create Nx.float32 [| 17 |] values in
+  let view x n = Nx.slice [ Nx.R (1, 1 + n) ] x in
+  let gpu x = Nx.place S.on x and host y = Nx.place Nx.Host.on y in
+  let p = Nx.create Nx.int64 [| 4 |] [| 7L; 0L; 3L; 5L |] in
+  let into = Nx.zeros Nx.float32 [| 8 |] in
+  let three () = Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns tensor) in
+  let scatter p u into = Nx.scatter ~axis:0 p u into in
+  equal ~msg:"a scatter" bits_t
+    (bits (scatter p (view x 4) into))
+    (bits
+       (host (Rune.jit (three ()) scatter (gpu p) (view (gpu x) 4) (gpu into))));
+  let sort u = fst (Nx.sort u) in
+  equal ~msg:"a sort" bits_t
+    (bits (sort (view x 8)))
+    (bits (host (Rune.jit' sort (view (gpu x) 8))));
+  let k = Nx.create Nx.float32 [| 1; 1; 4; 4 |] (Array.init 16 Float.of_int) in
+  let attend q k v =
+    fst
+      (Nx.attention ~acc:Nx.float32
+         ~kv:(Nx.Dense { k; v })
+         (Nx.reshape [| 1; 1; 4; 4 |] q))
+  in
+  let eager = Nx.to_array (attend (view x 16) k k) in
+  let compiled =
+    Nx.to_array
+      (host (Rune.jit (three ()) attend (view (gpu x) 16) (gpu k) (gpu k)))
+  in
+  Array.iteri
+    (fun i e ->
+      at_most ~msg:"attention" error ~than:1e-5 (Float.abs (compiled.(i) -. e)))
+    eager
+
 (* The scatter law on the GPU. A float64 case is discarded where the GPU's
    kernels lack float64, since no compiled call computes it there. *)
 let law c =
@@ -3471,6 +3510,10 @@ let () =
                "a Set scatter of rows compiles to eager's bits"
                (Gen.with_pp Row_sets.pp Row_sets.gen)
                row_set;
+             test
+               "a scatter, a sort and attention read a view off 16 bytes where \
+                it lies"
+               views_off_16;
            ];
          group "integers"
            [

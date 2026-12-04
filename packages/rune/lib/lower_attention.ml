@@ -2807,16 +2807,13 @@ let rec invariant u =
       List.map2 ( || ) f single
   | _ -> single
 
-(* A kernel's argument starts on 16 bytes, as its parameter assumes: a view
-   at another phase is copied. *)
+(* A kernel's argument, on its device, read where it lies: the kernel's
+   parameter starts where its storage does. *)
 let arg device v =
-  let v = if Option.is_none (Ops.device v) then Ops.copy_to_device v device else v in
-  let v = Ops.contiguous v in
-  let align, phase = Shape.storage_phase v in
-  if align >= 16 && phase mod 16 = 0 then v
-  else
-    let b = Ops.new_buffer device (Shape.max_numel v) (Ops.dtype v) in
-    Ops.after b [ Ops.store b v ]
+  let v =
+    if Option.is_none (Ops.device v) then Ops.copy_to_device v device else v
+  in
+  Ops.contiguous v
 
 let flat u = Shape.reshape u [ Ops.Int (Shape.max_numel u) ]
 

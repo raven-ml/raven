@@ -692,6 +692,8 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- A compiled `Nx.attention` over a view whose memory starts off 16 bytes reads
+  it where it lies, where it raised `Invalid_argument`.
 - `Rune.jit` of `Nx.contract`, `Nx.conv`, `Nx.conv_transpose`,
   `Nx_quant.apply` or `Nx_quant.apply_experts` with an `init` of `-0.` and
   products all `-0.` gives `+0.`, as eager does: over a few products, which a

@@ -534,16 +534,16 @@ let election ren ~p ~n ~q ~k =
 
 (* Updates where they lie
 
-   The kernel reads its updates through the movements that view them, from
-   the storage they view, where it starts on 16 bytes as the kernel's
-   parameter assumes. Stored first as a value of their own, they would take
-   a copy kernel, a launch more on a GPU: a model that writes its cache
-   copied its keys from their rotation's storage. Updates that view a
-   computed node are stored first: whether tolk stores that node anyway is
-   its schedule's decision, and stored whole for the scatter alone it would
-   compute elements the view does not hold. Movements with a pad, whose
-   index is valid only in part, or a symbolic size or start, and storage on
-   a disk, which no kernel reads, also leave the updates stored first. *)
+   The kernel reads its updates through the movements that view them, from the
+   storage they view, wherever it starts, since the kernel's parameter starts
+   there too. Stored first as a value of their own, they would take a copy
+   kernel, a launch more on a GPU: a model that writes its cache copied its keys
+   from their rotation's storage. Updates that view a computed node are stored
+   first: whether tolk stores that node anyway is its schedule's decision, and
+   stored whole for the scatter alone it would compute elements the view does
+   not hold. Movements with a pad, whose index is valid only in part, or a
+   symbolic size or start, and storage on a disk, which no kernel reads, also
+   leave the updates stored first. *)
 
 let constant_marg u =
   let int = function Ops.Int _ -> true | Ops.Sym _ -> false in
@@ -565,18 +565,13 @@ let lying v =
   in
   let b, ms = peel v in
   let ints u = List.for_all (function Ops.Int _ -> true | _ -> false) u in
-  let aligned () =
-    let align, phase = Shape.storage_phase b in
-    align >= 16 && phase mod 16 = 0
-  in
   if
     ms = []
     || (not (Ops.has_buffer_identity ~after_ok:true b))
     || Option.is_none (Ops.device b)
     || Ops.on_disk b
     || (not (ints (Shape.shape b)))
-    || (not (List.for_all constant_marg ms))
-    || not (aligned ())
+    || not (List.for_all constant_marg ms)
   then None
   else
     let dims =
@@ -618,13 +613,7 @@ let looped ~dst ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
     Shape.reshape v [ Ops.Int (Shape.max_numel v) ]
   in
   let fresh = fresh device in
-  (* A kernel's argument starts on 16 bytes, as its parameter assumes: a view
-     at another phase, such as an argument's, is copied. *)
-  let arg v =
-    let v = Ops.contiguous (on_device v) in
-    let align, phase = Shape.storage_phase v in
-    if align >= 16 && phase mod 16 = 0 then v else fresh v
-  in
+  let arg v = Ops.contiguous (on_device v) in
   let lying v =
     match lying v with Some l -> l | None -> (arg v, Fun.id)
   in
