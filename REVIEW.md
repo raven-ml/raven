@@ -77,8 +77,10 @@ Bug classes that recur in raven's fixes:
   differ on Windows and between C libraries. On arm64, ocamlopt fuses
   `a +. b *. c` into one `fmadd`, so an OCaml reference that must match C
   bit for bit wraps the product in `Sys.opaque_identity`.
-- **Files.** A file is created exclusively, written through the descriptor
-  that made it, and synced before its rename.
+- **Files.** A file is created exclusively beside its path, written through
+  the descriptor that made it, closed and renamed over the path, and removed
+  on any failure unless the error names it as kept. Only `Rig_disk.replace`
+  promises a file survives a power loss; nx.io, rig and ymir use it.
 - **Hot paths.** A path the `.mli` promises allocates nothing takes no
   optional argument its callers supply: under the dev profile (`-opaque`)
   each supplied `?x` allocates a `Some`.
