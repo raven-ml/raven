@@ -83,6 +83,12 @@ All notable changes to this project will be documented in this file.
 
 ### Rig (new)
 
+- On `rig.cuda`, `Rig.Point.wait` for a value returns once its work and the
+  work before it are done, while later work runs. A commit wrote the timeline
+  word after the last value submitted, so a wait waited for all of them. Each
+  submit now writes the word on a stream of its own, three driver calls where
+  it made one: about 1.35 us more host time per submit, on a loaded machine. A
+  compiled step submits few values.
 - Add `rig`, which runs work on GPUs from OCaml through Metal, CUDA, NVIDIA's
   and AMD's kernel drivers, or no kernel driver on Linux, and orders the work
   of every device by the memory it uses (`Rig.submit`, `Rig.Buffer.copy`).

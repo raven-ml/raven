@@ -806,6 +806,29 @@ let spin (t : S.t) flag =
   equal int ~msg:"the value" (base + 1) (Rig.Point.value p);
   p
 
+(* A wait for a value returns once its work and the work before it are done,
+   while later work runs, whatever was asked of the later value first: value 1
+   spins for a microsecond, value 2 until [flag] is set, and the wait for value
+   1 returns meanwhile, value 2 unreached. Asking whether value 2 is reached
+   commits it. *)
+let wait_before_later (_, ask_later) =
+  S.with_ @@ fun ({ g; _ } as t) ->
+  if S.attribute watchdog <> 0 then
+    skip ~reason:"a display watchdog ends long kernels" ();
+  let flag = require_some (C.alloc g Pinned 8) in
+  let first = S.submit_work t [ S.spin t ~ns:1_000 ] in
+  let later = spin t flag in
+  Fun.protect ~finally:(fun () ->
+      H.set64 (host flag) 1;
+      Rig.Point.wait later;
+      C.free g flag)
+  @@ fun () ->
+  if ask_later then
+    equal bool ~msg:"the later value reached at first" false
+      (Rig.Point.reached later);
+  Rig.Point.wait first;
+  equal bool ~msg:"the later value reached" false (Rig.Point.reached later)
+
 (* [lose t flag] submits {!spinning}, then a fill that fails, and closes the
    lost [t]: its stop runs while the kernel runs. *)
 let lose (t : S.t) flag =
@@ -1135,6 +1158,9 @@ let timeline =
       test
         "unload lets other domains run while CUDA waits for the GPU (sampled)"
         unload_aside;
+      cases "a wait for a value returns while later work runs" ~id:fst
+        [ ("asked alone", false); ("after asking of the later value", true) ]
+        wait_before_later;
       test "a close of an idle device leaves the word at the last value"
         stop_idle;
       test "a span after a new measure of the clock lies within its window"

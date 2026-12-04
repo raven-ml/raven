@@ -15,18 +15,18 @@
     which the process keeps, so the registration lasts for the process. A
     GPU has one device at a time.
 
-    A kernel reaches the GPU in a cubin, a fatbin or PTX text.
-    {!Rig.Image.load} loads it as a CUDA module and places every function's
-    code on the GPU. Each {!Rig.submit} enqueues its parts on the streams and
-    returns without waiting for them, a launch with [cuLaunchKernel] or, in a
-    run of launches, through a chain of graph nodes ({!section-replay}), and a
-    copy with [cuMemcpyAsync]. CUDA events order a value's work after the
-    previous value's work, on both streams. To commit a value, the device
-    enqueues a write of the value into the word ([cuStreamWriteValue64]),
-    which runs once the work before it has completed. It commits when a wait
-    asks for a value, and on its own ({!section-work}). Work that waits for
-    another device's point waits on the GPU, as a stream wait on that
-    device's word, where the facts allow it ({!section-facts}).
+    A kernel reaches the GPU in a cubin, a fatbin or PTX text. {!Rig.Image.load}
+    loads it as a CUDA module and places every function's code on the GPU. Each
+    {!Rig.submit} enqueues its parts on the streams and returns without waiting
+    for them, a launch with [cuLaunchKernel] or, in a run of launches, through a
+    chain of graph nodes ({!section-replay}), and a copy with [cuMemcpyAsync].
+    CUDA events order a value's work after the previous value's work, on both
+    streams. Each submit enqueues, on a third stream that runs nothing else, a
+    write of its value into the word ([cuStreamWriteValue64]), which runs once
+    the value's work and the work before it have completed, whatever work
+    follows it ({!section-work}). Work that waits for another device's point
+    waits on the GPU, as a stream wait on that device's word, where the facts
+    allow it ({!section-facts}).
 
     Given a device [g] that [Rig.open_ (Rig_cuda.gpu 0)] opened, a buffer [x]
     on it that holds [n] floats, where [n] is a multiple of 256, and a cubin
@@ -230,14 +230,18 @@ val capability : t -> Rig_cuda_abi.t
     ({!section-replay}). A part on queue [0] runs on ["COMPUTE:0"], one on queue
     [1] on ["COPY:0"].
 
-    The device commits a value by enqueueing a write of it into the word
-    ([cuStreamWriteValue64]) on the stream the last value ended on. The
-    write follows a system-wide memory fence ([CU_STREAM_WRITE_VALUE_DEFAULT]),
-    so the work's writes are visible once the word shows the value. A
-    commit ({!Rig_edge.section-calls}) writes nothing if a commit already
-    wrote that value or a later one. [rig_cuda_submit] also commits, and
-    returns [RIG_COMMITTED], for a value 64 values past the last commit, so
-    the device commits each value at most 64 values late.
+    [rig_cuda_submit] commits its value and returns [RIG_COMMITTED], so rig
+    never asks [rig_cuda_commit], which does nothing. A submit that enqueues
+    work records a CUDA event behind it on the stream the value ended on, then
+    enqueues on the device's {e word stream}, which runs nothing else, a wait
+    for that event and a write of the value into the word
+    ([cuStreamWriteValue64]); a submit that enqueues nothing enqueues the write
+    alone. The word stream runs the writes in the order of their values, so the
+    word never moves backwards, and each write waits for its value's work and no
+    later value's, so the word shows each value once its work and the work
+    before it have completed. The write follows a system-wide memory fence
+    ([CU_STREAM_WRITE_VALUE_DEFAULT]), so the work's writes are visible once the
+    word shows the value.
 
     A fill [f] is called as [f stream arg v], with the device's context
     current on the calling thread ({!Rig_cuda_abi}). A copy part moves its
@@ -253,24 +257,20 @@ val capability : t -> Rig_cuda_abi.t
     at least [value], compared circularly, in the sense that [x] is at least
     [w] if [x - w], as a signed 64-bit integer, is not negative.
 
-    [rig_cuda_room] never returns [RIG_LATER], since a stream takes any
-    amount of work. It returns [RIG_GROW] for parts with a piece whose chain
-    the device has not made ({!section-replay}). [rig_cuda_submit] and
-    [rig_cuda_commit] instead block while a stream is full, until the
-    device's earlier work frees it. A
-    timed submit that measures blocks for its round trips, tens of
-    microseconds, and one timed 1,024 values after an unconverted value
-    waits for that value.
-    For a value rig times, [rig_cuda_submit] records a timing event on
-    each stream a value's work enters, after the value's waits, and one
-    after its work on the stream it ends on, into one of 1,024 stamps,
-    whose events it makes at the stamp's first use. It waits for the value
-    1,024 values before it, whose events it reuses, if that value was
-    timed.
-    [rig_cuda_settle], or a later timed [rig_cuda_submit], converts the
-    earliest start and the end to the host's clock, in value order, as
-    {!Rig_edge.section-calls} requires of [settle]. A failed conversion
-    loses the device.
+    [rig_cuda_room] never returns [RIG_LATER], since a stream takes any amount
+    of work. It returns [RIG_GROW] for parts with a piece whose chain the device
+    has not made ({!section-replay}). [rig_cuda_submit] instead blocks while a
+    stream is full, until the device's earlier work frees it. A timed submit
+    that measures blocks for its round trips, tens of microseconds, and one
+    timed 1,024 values after an unconverted value waits for that value. For a
+    value rig times, [rig_cuda_submit] records a timing event on each stream a
+    value's work enters, after the value's waits, and one after its work on the
+    stream it ends on, into one of 1,024 stamps, whose events it makes at the
+    stamp's first use. It waits for the value 1,024 values before it, whose
+    events it reuses, if that value was timed. [rig_cuda_settle], or a later
+    timed [rig_cuda_submit], converts the earliest start and the end to the
+    host's clock, in value order, as {!Rig_edge.section-calls} requires of
+    [settle]. A failed conversion loses the device.
 
     The device measures its clock against the host's when it opens, and
     again in a timed [rig_cuda_submit] that finds the last measure 8 s old.
@@ -530,54 +530,52 @@ val capability : t -> Rig_cuda_abi.t
     {!unload} raises {!exception-Fault} if CUDA refuses to unload the module.
     After a fault, the calls of {!alloc}, {!map_host}, {!val-image},
     {!entry}, {!unload}, {!grow} and {!sleep} that call CUDA raise
-    {!exception-Fault}
-    with its error, and the others answer as before the fault, such as an
-    {!entry} for a function already found or a {!sleep} once the word has
-    moved. [rig_cuda_submit] and [rig_cuda_commit] then return [RIG_FAILED]
-    once they call CUDA. {!free} and {!stop} ignore CUDA's errors and raise
-    nothing.
+    {!exception-Fault} with its error, and the others answer as before the
+    fault, such as an {!entry} for a function already found or a {!sleep} once
+    the word has moved. [rig_cuda_submit] then returns [RIG_FAILED] once it
+    calls CUDA. {!free} and {!stop} ignore CUDA's errors and raise nothing.
 
-    A [rig_cuda_submit] or [rig_cuda_commit] that fails returns [RIG_FAILED]
-    with what it was doing and the error of the first CUDA call that failed,
-    including one a fill made, as in ["running a fill:
-    CUDA_ERROR_ILLEGAL_ADDRESS: an illegal memory access was encountered"].
-    The parts enqueued before the failure may run, and the others never do.
+    A [rig_cuda_submit] that fails returns [RIG_FAILED] with what it was doing
+    and the error of the first CUDA call that failed, including one a fill made,
+    as in
+    ["running a fill: CUDA_ERROR_ILLEGAL_ADDRESS: an illegal memory access was
+     encountered"]. The parts enqueued before the failure may run, and the
+    others never do.
 
     A failed device stays failed, since CUDA may keep the context's error for
-    the process. Every later [rig_cuda_submit] enqueues none of its parts,
-    and every later [rig_cuda_submit] and [rig_cuda_commit] returns the same
-    failure. The word still reaches every value, so that work waiting on it
-    on other devices runs on. A failed [rig_cuda_submit], and every later
-    one, writes its value after its waits, every earlier value and the work
-    it enqueued. It writes nothing once the context has failed, whose work no
-    longer runs, or if CUDA refuses a call that orders the write.
+    the process. Every later [rig_cuda_submit] enqueues none of its parts, and
+    every later [rig_cuda_submit] returns the same failure. The word still
+    reaches every value, so that work waiting on it on other devices runs on. A
+    failed [rig_cuda_submit], and every later one, writes its value after its
+    waits, every earlier value and the work it enqueued. It writes nothing once
+    the context has failed, whose work no longer runs, or if CUDA refuses a call
+    that orders the write.
 
     {!sleep} asks CUDA each millisecond whether [g]'s streams have met an
     error ([cuStreamQuery]), and raises {!exception-Fault} with CUDA's error
     once one has.
 
     {!stop} ignores [fault]. If [g]'s work has ended (every value's work has
-    completed, its streams are idle, or a fault has ended the context's
-    work), it writes the last value. Otherwise it commits that value, and
-    the word reaches it once the work ends, unless the work waits on a word
-    of another device that never reaches its value, and it keeps an event
-    behind the work on each stream. Either way it destroys [g]'s chains,
-    streams and other events, which CUDA frees once their work ends. The GPU
-    can be opened again once that work ends, by completing or by a fault.
-    CUDA signals no fault, so after one the GPU's next open raises the word
-    to the last value, and until then the device does not count as
-    stopped; that open's [make] answers the fault's error. The stop frees
-    [g]'s C state but for what reading the word needs, the 64-byte edge,
-    which stays for the process. Once the word shows the last value and the
-    stop has returned, no work of [g] writes it: a stream's write of the
-    last value is its last command, and the stop and the next open raise the
-    word only once both streams are idle or one has met an error, after
-    which CUDA runs none of the context's queued work, as the 615 driver
-    does (CUDA's reference states only that such an error is returned to
-    every later call). Compiled code may still call the [symbol] function of
-    {!val-capability} after {!stop}, and rig's {!free} and
-    {!unload} may come after the GPU has opened again, since the device's
-    modules lie in the GPU's primary context, which the process keeps. *)
+    completed, its streams are idle, or a fault has ended the context's work),
+    it writes the last value. Otherwise the word reaches it once the work ends,
+    unless the work waits on a word of another device that never reaches its
+    value, and it keeps an event behind the work on each of the three streams.
+    Either way it destroys [g]'s chains, streams and other events, which CUDA
+    frees once their work ends. The GPU can be opened again once that work ends,
+    by completing or by a fault. CUDA signals no fault, so after one the GPU's
+    next open raises the word to the last value, and until then the device does
+    not count as stopped; that open's [make] answers the fault's error. The stop
+    frees [g]'s C state but for what reading the word needs, the 64-byte edge,
+    which stays for the process. Once the word shows the last value and the stop
+    has returned, no work of [g] writes it: the word stream's write of the last
+    value is its last command, and the stop and the next open raise the word
+    only once the three streams are idle or one has met an error, after which
+    CUDA runs none of the context's queued work, as the 615 driver does (CUDA's
+    reference states only that such an error is returned to every later call).
+    Compiled code may still call the [symbol] function of {!val-capability}
+    after {!stop}, and rig's {!free} and {!unload} may come after the GPU has
+    opened again, since the device's modules lie in the GPU's primary context,
+    which the process keeps. *)
 
 (** {1:references References}
     - {{:https://docs.nvidia.com/cuda/cuda-driver-api/}CUDA Driver API}: Primary
