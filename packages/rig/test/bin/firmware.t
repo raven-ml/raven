@@ -124,11 +124,25 @@ is a file. Nothing is left of the image.
   $ support/firmware_test.exe fw 2>err
   [123]
   $ grep test/image.bin err
-  rig: test/image.bin: fw/test/image.bin.part: Not a directory
+  rig: test/image.bin: fw/test/image.bin: Not a directory
   $ grep -c 'status 22$' err
   2
   $ ls fw
   test
+
+A link planted beside the image's place, under any name, is never
+followed: the image goes to a file of its own.
+
+  $ rm -r fw
+  $ mkdir -p fw/test
+  $ echo planted >planted
+  $ ln -s "$PWD/planted" fw/test/image.bin.part
+  $ support/firmware_test.exe fw 2>/dev/null
+  fetched test/image.bin
+  [123]
+  $ cat planted
+  planted
+  $ cmp expected fw/test/image.bin
 
 With no DIR, the images go to rig's firmware directory,
 $XDG_DATA_HOME/rig/firmware, created if missing.

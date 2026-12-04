@@ -25,6 +25,7 @@
   rig.remote
   rig.remote.proxy
   rig.pci
+  rig.disk
   unix
   threads.posix))
 

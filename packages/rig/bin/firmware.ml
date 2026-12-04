@@ -78,34 +78,28 @@ let rec mkdir_p dir =
     Sys.mkdir dir 0o755
   end
 
-(* The image goes to a temporary file beside its place, flushed to the disk and
-   renamed into it: the place holds the old file or the whole image, never a
-   part, even after a crash. *)
+(* Rig_disk.replace writes the image whole: the place holds the old file or the
+   whole image, never a part, even after a crash. A refused rename's file is
+   removed, so nothing is left of a failed write. A failed sync of the directory
+   comes with the image in its place. *)
 let write file data =
-  let part = file ^ ".part" in
-  let save () =
-    let fd =
-      Unix.openfile part [ O_WRONLY; O_CREAT; O_TRUNC; O_CLOEXEC ] 0o644
-    in
-    Fun.protect
-      ~finally:(fun () -> Unix.close fd)
-      (fun () ->
-        ignore (Unix.write_substring fd data 0 (String.length data));
-        Unix.fsync fd)
-  in
-  let failed why =
-    (try Sys.remove part with Sys_error _ -> ());
-    Error why
-  in
+  let dir = Filename.dirname file in
   match
-    mkdir_p (Filename.dirname file);
-    save ();
-    Unix.rename part file
+    mkdir_p dir;
+    Rig_disk.replace ~perm:0o644 file (fun fd ->
+        ignore (Unix.write_substring fd data 0 (String.length data)))
   with
   | () -> Ok ()
-  | exception Sys_error why -> failed why
-  | exception Unix.Unix_error (e, _, arg) ->
-      failed (strf "%s: %s" arg (Unix.error_message e))
+  | exception Sys_error why -> Error why
+  | exception Unix.Unix_error (e, "rename", part) ->
+      (try Sys.remove part with Sys_error _ -> ());
+      Error (strf "cannot replace %s: %s" file (Unix.error_message e))
+  | exception Unix.Unix_error (e, "fsync", d) when d = dir ->
+      Error
+        (strf "%s: written, but its directory %s could not be synced: %s" file
+           dir (Unix.error_message e))
+  | exception Unix.Unix_error (e, _, _) ->
+      Error (strf "%s: %s" file (Unix.error_message e))
 
 let fetched i file =
   match download i.url with
