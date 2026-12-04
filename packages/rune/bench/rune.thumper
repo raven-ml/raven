@@ -81,6 +81,7 @@
 # pending: wall_time of JitLoops/switch-4-branches-pairs-1024x1024, to record on a quiet machine
 # pending: wall_time of Maps/vmap-scan-capture-64-lanes, to record on a quiet machine
 # pending: wall_time of WarmStart/donated-ties-2000-leaves, to record on a quiet machine
+# pending: wall_time of Jit/callback-over-64-donated, to record on a quiet machine
 
 Attention/jit-f32-8x512x64-causal	alloc_words	exact	869
 Attention/jit-f32-decode-8x4096x64	alloc_words	exact	869
@@ -153,6 +154,7 @@ Jit/binomial-float32-64K	alloc_words	exact	1328
 Jit/binomial-float32-64K	wall_time	batch=1	n=20	1.190e-02	1.161e-02 1.165e-02 1.167e-02 1.176e-02 1.180e-02 1.186e-02 1.187e-02 1.187e-02 1.189e-02 1.189e-02 1.192e-02 1.193e-02 1.194e-02 1.198e-02 1.198e-02 1.205e-02 1.232e-02 1.242e-02 1.316e-02 1.349e-02
 Jit/callback-1-hit	alloc_words	exact	1513
 Jit/callback-1-hit	wall_time	batch=2048	n=20	3.555e-06	3.449e-06 3.507e-06 3.514e-06 3.516e-06 3.521e-06 3.529e-06 3.545e-06 3.548e-06 3.550e-06 3.553e-06 3.556e-06 3.561e-06 3.565e-06 3.579e-06 3.581e-06 3.593e-06 3.600e-06 3.623e-06 3.636e-06 3.715e-06
+Jit/callback-over-64-donated	alloc_words	exact	33924
 Jit/cast-int64-float32-1M	alloc_words	exact	645
 Jit/cat-3-views-scaled-4096x64	alloc_words	exact	864
 Jit/cat-unequal-64-sines	alloc_words	exact	6412

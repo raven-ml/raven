@@ -879,6 +879,7 @@ let jit_rows () =
   let dirichlet_key = Nx.Rng.key 3 in
   let concentrations = host (Nx.full f32 [| 4096; 8 |] 2.) in
   let longs = positions (1 lsl 20) max_int in
+  let leaves = List.init 64 (fun k -> between f32 (100 + k) (-1.) 1. [| 4 |]) in
   [
     warm "add-1-hit"
       (fun () -> Rune.jit (pair_fn ()) Nx.add)
@@ -900,6 +901,21 @@ let jit_rows () =
             let c = Nx.add a b in
             Nx.add (Rune.callback s ~like:c Fun.id c) b))
       (fun f -> synced (f a b));
+    (* The same around a callback over 64 donated arguments: each argument
+       becomes a value of its own, asked against every other argument. *)
+    warm "callback-over-64-donated"
+      (fun () ->
+        let s = Nx.Ptree.(tensor @-> returns tensor) in
+        Rune.jit
+          Nx.Ptree.(list tensor @-> returns (list tensor))
+          (fun xs ->
+            let x = List.hd xs in
+            let c = Rune.callback s ~like:x Fun.id x in
+            List.map (fun y -> Nx.add y c) xs))
+      (fun f ->
+        synced_all
+          Nx.Ptree.(list tensor)
+          (f (List.map (fun l -> Nx.donate (Nx.copy l)) leaves)));
     warm "jit run chain"
       (fun () -> Rune.jit' chain_sum)
       (fun f -> synced (f x));

@@ -100,11 +100,6 @@ let operand c i =
    or that the ending of a claim consumed, is dead. *)
 let unconsumed b = Option.is_none (Rig.Buffer.dead b)
 
-(* Whether [b] and [b'] are one buffer, or live and share memory: a dead
-   buffer's place may lie in memory made since its memory was freed. *)
-let share b b' =
-  b == b' || (unconsumed b && unconsumed b' && Rig.Buffer.overlaps b b')
-
 (* Whether [a] and [a'] are one buffer placing each index at the same bytes
    as the same dtype. *)
 let identical a a' =
@@ -336,6 +331,44 @@ let arrays c i =
   let (Value.Any x) = bytes_at c i in
   Prim.any (Prim.arrays x)
 
+(* Whether buffer [b'] is one of [arrays] from [k] on, or shares memory with
+   one, both live: a dead buffer's place may lie in memory made since its memory
+   was freed. Overlap is asked first: rig allocates a dead buffer's reason. *)
+let rec meets arrays b' k =
+  k < Iarray.length arrays
+  &&
+  let b = A.buffer (Iarray.get arrays k) in
+  b' == b
+  || (Rig.Buffer.overlaps b' b && unconsumed b' && unconsumed b)
+  || meets arrays b' (k + 1)
+
+(* Whether an array of [x] {!meets} [arrays], walked without {!Prim.arrays}'s
+   array for one. *)
+let rec value_meets : type v s d w r.
+    (w, r) A.t iarray -> (v, s, d) Value.t -> bool =
+ fun arrays x ->
+  match x with
+  | Value.Array { a; _ } -> meets arrays (A.buffer a) 0
+  | Value.Shards { arrays = xs; _ } -> shards_meet arrays xs 0
+  | Value.Handle { over } -> value_meets arrays over
+  | Value.Traced _ -> false
+
+and shards_meet : type v s w r.
+    (w, r) A.t iarray -> (v, s) A.t iarray -> int -> bool =
+ fun arrays xs k ->
+  k < Iarray.length xs
+  && (meets arrays (A.buffer (Iarray.get xs k)) 0
+     || shards_meet arrays xs (k + 1))
+
+(* Whether an operand of [operands] from [j] on but [i] {!meets} [arrays]. *)
+let rec shared operands i arrays j =
+  j < Array.length operands
+  && ((j <> i
+      &&
+      let (Value.Any y) = operands.(j) in
+      value_meets arrays y)
+     || shared operands i arrays (j + 1))
+
 (* Operand [i] as a value over its arrays, which owns their memory where it
    is a handle and no other operand's arrays share that memory, as a handle
    and one a movement passed on do: a donation of it may then write there.
@@ -344,20 +377,10 @@ let arrays c i =
 let value (type v s d) (c : d claim) i (dt : (v, s) D.t) : (v, s, d) Value.t =
   let (Value.Any x) = bytes_at c i in
   let arrays = Prim.arrays x in
-  let mine a =
-    Iarray.exists (fun h -> share (A.buffer a) (A.buffer h)) arrays
-  in
-  let rec apart j =
-    j = Array.length c.operands
-    ||
-    let (Value.Any y) = c.operands.(j) in
-    (j = i || (not (has_bytes y)) || not (Iarray.exists mine (Prim.arrays y)))
-    && apart (j + 1)
-  in
   let y =
     Prim.of_arrays (Prim.placement x) ~shape:(Prim.shape x) arrays
   in
-  if not (is_handle x && apart 0) then
+  if not (is_handle x && not (shared c.operands i arrays 0)) then
     Iarray.iter (fun a -> Rig.Buffer.share (A.buffer a)) arrays;
   Prim.expect dt (Value.Any y)
 
