@@ -21738,7 +21738,10 @@ let test_class_rule () =
    the same call that finds them kept: a map of complex64's exp beside int64's
    sum, a map of complex64's exp beside complex64's product and float32's sine,
    a sum of complex64's exp, a Logsumexp of float32's exp, and a Logsumexp scan
-   of float32's real part of complex64's exp. Each takes at least two keys. *)
+   of float32's real part of complex64's exp, each of at least two keys; and
+   float32 maps of 4 elements a thread by the key of quads, over [16; 4096], and
+   by the key of interleaved elements, over [16; 333] beside a row broadcast
+   along its first axis, which takes no quads. *)
 let test_cold_calls () =
   let st = Random.State.make [| 7 |] in
   let c64 = D.Any D.Complex64 and i64 = D.Any D.Int64 in
@@ -21750,6 +21753,11 @@ let test_cold_calls () =
   let b = drawn st D.Int64 [| 16; 333 |] in
   let x = drawn st D.Float32 [| 16; 333 |] in
   let w = drawn st D.Complex64 [| 16; 333 |] in
+  let q = drawn st D.Float32 [| 16; 4096 |] in
+  let r = drawn st D.Float32 [| 333 |] in
+  let row =
+    A.v D.Float32 (L.v ~offset:0 ~strides:[| 0; 1 |] [| 16; 333 |]) (A.buffer r)
+  in
   let exp = P.Op1 (Unary Exp, c64, 0) in
   let map () =
     let ez = fresh D.Complex64 [| 16; 333 |] in
@@ -21820,14 +21828,38 @@ let test_cold_calls () =
     in
     (answer, [ bytes_of r ])
   in
+  (* x * y + x of float32's [x] and [y], into a fresh array of [shape]. *)
+  let mul_add shape x y () =
+    let o = fresh D.Float32 shape in
+    let p =
+      P.v ~ins:[| f32; f32 |]
+        [| P.In 0; In 1; Op2 (Binary Mul, 0, 1); Op2 (Binary Add, 2, 0) |]
+        ~outs:[| 3 |]
+    in
+    let got = Nx_metal.map p ~dsts:[| A.Any o |] [| Plain x; Plain y |] in
+    (got, [ bytes_of o ])
+  in
+  (* Each call, with the quads of its flat map of 4 elements a thread where it
+     is one, else none and at least two keys. *)
   let calls =
     [
-      ("exp beside a sum", map);
-      ("exp beside a product and a sine", map_sin);
-      ("a sum of exp", sum_exp);
-      ("a Logsumexp of exp", lse_exp);
-      ("a Logsumexp scan", lse);
+      ("exp beside a sum", map, None);
+      ("exp beside a product and a sine", map_sin, None);
+      ("a sum of exp", sum_exp, None);
+      ("a Logsumexp of exp", lse_exp, None);
+      ("a Logsumexp scan", lse, None);
+      ("a map of quads", mul_add [| 16; 4096 |] q q, Some 1);
+      ("a map of interleaved elements", mul_add [| 16; 333 |] x row, Some 0);
     ]
+  in
+  (* The quads of the keys of flat maps of 4 elements a thread among
+     [traced]'s. *)
+  let quads traced =
+    List.sort_uniq compare
+      (List.filter_map
+         (fun (t : Plan.traced) ->
+           if flat_map4 t.kernel then Some t.constants.(Kn.key_quads) else None)
+         traced)
   in
   let launches traced =
     List.map
@@ -21859,7 +21891,7 @@ let test_cold_calls () =
   Fun.protect ~finally:restore @@ fun () ->
   Nx_metal.bound_plans 0;
   List.iter
-    (fun (what, call) ->
+    (fun (what, call, quad) ->
       Nx_metal.bound_keys 256;
       ignore (call ());
       let (got, want), warm = Plan.traced call in
@@ -21868,7 +21900,10 @@ let test_cold_calls () =
       Nx_metal.forget_keys d;
       let (got, bits), cold = Plan.traced call in
       equal ~msg:(what ^ ", cold") answer A.Done got;
-      at_least ~msg:(what ^ ": keys") int ~than:2 (List.length (keys warm));
+      (match quad with
+      | None ->
+          at_least ~msg:(what ^ ": keys") int ~than:2 (List.length (keys warm))
+      | Some q -> equal ~msg:(what ^ ": quads") (list int) [ q ] (quads warm));
       equal ~msg:(what ^ ": launches") (list string) (launches warm)
         (launches cold);
       equal ~msg:(what ^ ": sizes") (list int)
