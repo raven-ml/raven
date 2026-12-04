@@ -11566,6 +11566,10 @@ let tile_waves =
        Plan.[ fewest_cores - 1; fewest_cores; fewest_cores + 1 ])
     (Gen.int_range 1 200) Gen.int
 
+(* Tiles one past a wave, the only drawn count a budget cuts: a launch of at
+   most a wave of groups, one a core, takes one group's time. *)
+let tile_wave_examples = [ (Plan.fewest_cores + 1, 64, 1) ]
+
 (* Whether [k] is a float tile, an integer one, or a grouped one. *)
 let is_tile k =
   List.exists
@@ -16248,9 +16252,9 @@ let law_dst_pieces c =
   equal (array string) want got
 
 (* Calls of each kind cut into pieces: the vector kernels, Rows cuts in runs and
-   at their bounds, a dst narrower than a byte, float16 and bfloat16 dsts, a cut
-   mid-row, and complex64 calls whose whole call sums in one range where a piece
-   alone would take two. *)
+   at their bounds, a dst narrower than a byte, int32 on the SIMT kernel,
+   float16 and bfloat16 dsts, a cut mid-row, and complex64 calls whose whole
+   call sums in one range where a piece alone would take two. *)
 let dst_pieces_examples =
   let c =
     {
@@ -16299,6 +16303,17 @@ let dst_pieces_examples =
       dn1 = 3;
       dn2 = 5;
       dk = 9;
+      dparts = 2;
+    };
+    {
+      c with
+      dkind = Dwide;
+      dbt = 2;
+      dm = 5;
+      dn1 = 3;
+      dn2 = 4;
+      dk = 9;
+      dview = Cols_swapped;
       dparts = 2;
     };
     {
@@ -21216,7 +21231,7 @@ let () =
              prop ~count:20 ~examples:windowed_examples
                "a contraction cut into windows and chunks keeps its bits"
                windowed_case law_window_bits;
-             prop ~count:12
+             prop ~count:12 ~examples:tile_wave_examples
                "a product of a wave of tiles runs at each budget its tiles \
                 fit, with its bits"
                tile_waves law_tile_wave;
