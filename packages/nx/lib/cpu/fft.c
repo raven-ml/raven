@@ -187,15 +187,17 @@ static int64_t numel(const nx_array *a) {
   return n;
 }
 
+static int64_t magnitude(int64_t x) { return x < 0 ? -x : x; }
+
 /* The axes of [a] but [axis] into [order], by decreasing stride: the last,
    the lines' innermost, steps least. Returns their count. */
 static int others(const nx_array *a, int axis, int *order) {
   int k = 0;
   for (int i = 0; i < a->rank; i++) {
     if (i == axis) continue;
-    int64_t s = llabs(a->dim[a->rank + i]);
+    int64_t s = magnitude(a->dim[a->rank + i]);
     int j = k++;
-    for (; j > 0 && llabs(a->dim[a->rank + order[j - 1]]) < s; j--)
+    for (; j > 0 && magnitude(a->dim[a->rank + order[j - 1]]) < s; j--)
       order[j] = order[j - 1];
     order[j] = i;
   }

@@ -528,7 +528,8 @@ static jpeg_status decode_sequential(entropy_reader *reader,
 }
 
 static void refine_nonzero(int16_t *coefficient, unsigned bit, int delta) {
-  if (bit != 0 && ((unsigned)abs(*coefficient) & (unsigned)delta) == 0)
+  int c = *coefficient;
+  if (bit != 0 && ((unsigned)(c < 0 ? -c : c) & (unsigned)delta) == 0)
     *coefficient =
         (int16_t)(*coefficient + (*coefficient >= 0 ? delta : -delta));
 }

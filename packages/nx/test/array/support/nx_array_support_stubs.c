@@ -4,12 +4,9 @@
   ---------------------------------------------------------------------------*/
 
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-
-#if defined(_WIN32)
-#include <malloc.h>
-#endif
 
 #include <caml/alloc.h>
 #include <caml/bigarray.h>
@@ -223,23 +220,27 @@ struct late {
   struct late_fill queue[LATE_QUEUE];
 };
 
-/* A fill's argument copy, on 16 bytes as rig places arguments. Windows'
-   C library has no aligned_alloc, and its _aligned_malloc's memory goes
-   back only through _aligned_free. */
+/* A fill's argument copy, on 16 bytes as rig places arguments: cut from
+   malloc's block, 16 bytes and a pointer longer, with malloc's address in
+   the pointer below it, which arg_free gives back. */
+#define ARG_ALIGN 16
+
 static void *arg_alloc(size_t n) {
-#if defined(_WIN32)
-  return _aligned_malloc(n, 16);
-#else
-  return aligned_alloc(16, n);
-#endif
+  void *base;
+  if (n > SIZE_MAX - ARG_ALIGN - sizeof base) return NULL;
+  base = malloc(n + ARG_ALIGN + sizeof base);
+  if (base == NULL) return NULL;
+  char *p = (char *)base + sizeof base;
+  p += -(uintptr_t)p & (ARG_ALIGN - 1);
+  memcpy(p - sizeof base, &base, sizeof base);
+  return p;
 }
 
 static void arg_free(void *p) {
-#if defined(_WIN32)
-  _aligned_free(p);
-#else
-  free(p);
-#endif
+  if (p == NULL) return;
+  void *base;
+  memcpy(&base, (char *)p - sizeof base, sizeof base);
+  free(base);
 }
 
 static void late_lock(struct late *l) {

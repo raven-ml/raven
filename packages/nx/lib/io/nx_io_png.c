@@ -315,11 +315,15 @@ static png_status scanline_size(const png_info *info, size_t *total) {
   return PNG_OK;
 }
 
+static unsigned distance(int a, int b) {
+  return a > b ? (unsigned)(a - b) : (unsigned)(b - a);
+}
+
 static unsigned paeth(unsigned left, unsigned up, unsigned upper_left) {
   int p = (int)left + (int)up - (int)upper_left;
-  unsigned pa = (unsigned)abs(p - (int)left);
-  unsigned pb = (unsigned)abs(p - (int)up);
-  unsigned pc = (unsigned)abs(p - (int)upper_left);
+  unsigned pa = distance(p, (int)left);
+  unsigned pb = distance(p, (int)up);
+  unsigned pc = distance(p, (int)upper_left);
   if (pa <= pb && pa <= pc)
     return left;
   return pb <= pc ? up : upper_left;

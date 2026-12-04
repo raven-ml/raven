@@ -37,7 +37,6 @@
 /* clock_gettime and CLOCK_MONOTONIC, which strict C11 leaves out. */
 #define _POSIX_C_SOURCE 200809L
 
-#include <complex.h>
 #include <float.h>
 #include <limits.h>
 #include <math.h>
@@ -761,6 +760,10 @@ static void wait_for(waiters *w, const int64_t *x, int64_t v) {
 
 /* The routines, per dtype */
 
+/* The imaginary unit, <complex.h>'s I without the header: GNU C's
+   imaginary constant, a _Complex float. */
+#define IMAGINARY (__extension__ 1.0iF)
+
 #define CAT2(a, b) a##_##b
 #define CAT(a, b) CAT2(a, b)
 #define F(name) CAT(name, SFX)
@@ -769,7 +772,7 @@ static void wait_for(waiters *w, const int64_t *x, int64_t v) {
 #define R float
 #define RDT NX_FLOAT32
 #define SFX f32
-#define C float complex
+#define C _Complex float
 #define CK c64
 #define CPLX 0
 #define CONJ(x) (x)
@@ -786,7 +789,7 @@ static void wait_for(waiters *w, const int64_t *x, int64_t v) {
 #define R double
 #define RDT NX_FLOAT64
 #define SFX f64
-#define C double complex
+#define C _Complex double
 #define CK c128
 #define CPLX 0
 #define CONJ(x) (x)
@@ -799,16 +802,16 @@ static void wait_for(waiters *w, const int64_t *x, int64_t v) {
 #define WORD int64_t
 #include "linalg_body.h"
 
-#define T float complex
+#define T _Complex float
 #define R float
 #define RDT NX_FLOAT32
 #define SFX c64
 #define C T
 #define CK c64
 #define CPLX 1
-#define CONJ conjf
-#define REAL crealf
-#define IMAG cimagf
+#define CONJ __builtin_conjf
+#define REAL(x) (__real__(x))
+#define IMAG(x) (__imag__(x))
 #define SQRT sqrtf
 #define COPYSIGN copysignf
 #define LDEXP ldexpf
@@ -816,16 +819,16 @@ static void wait_for(waiters *w, const int64_t *x, int64_t v) {
 #define WORD int32_t
 #include "linalg_body.h"
 
-#define T double complex
+#define T _Complex double
 #define R double
 #define RDT NX_FLOAT64
 #define SFX c128
 #define C T
 #define CK c128
 #define CPLX 1
-#define CONJ conj
-#define REAL creal
-#define IMAG cimag
+#define CONJ __builtin_conj
+#define REAL(x) (__real__(x))
+#define IMAG(x) (__imag__(x))
 #define SQRT sqrt
 #define COPYSIGN copysign
 #define LDEXP ldexp

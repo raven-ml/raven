@@ -25,10 +25,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_WIN32)
-#include <malloc.h>
-#endif
-
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
@@ -702,25 +698,27 @@ static inline void nx_stream_drain(void) {
 
 /* Aligned memory */
 
-/* [bytes] on [align], a power of two that divides [bytes]; NULL if they
-   cannot be allocated. Windows' C library has no aligned_alloc, and its
-   _aligned_malloc's memory goes back only through _aligned_free: memory
-   from nx_cpu_aligned goes back through nx_cpu_aligned_free alone, which
-   takes NULL. */
+/* [bytes] on [align], a power of two; NULL if they cannot be allocated.
+   The block is cut from malloc's, [align] bytes and a pointer longer,
+   and the pointer below it holds malloc's address, so that the C library
+   need not have an aligned allocator: memory from nx_cpu_aligned goes
+   back through nx_cpu_aligned_free alone, which takes NULL. */
 static inline void *nx_cpu_aligned(size_t align, size_t bytes) {
-#if defined(_WIN32)
-  return _aligned_malloc(bytes, align);
-#else
-  return aligned_alloc(align, bytes);
-#endif
+  void *base;
+  if (bytes > SIZE_MAX - align - sizeof base) return NULL;
+  base = malloc(bytes + align + sizeof base);
+  if (base == NULL) return NULL;
+  char *p = (char *)base + sizeof base;
+  p += -(uintptr_t)p & (align - 1);
+  memcpy(p - sizeof base, &base, sizeof base);
+  return p;
 }
 
 static inline void nx_cpu_aligned_free(void *p) {
-#if defined(_WIN32)
-  _aligned_free(p);
-#else
-  free(p);
-#endif
+  if (p == NULL) return;
+  void *base;
+  memcpy(&base, (char *)p - sizeof base, sizeof base);
+  free(base);
 }
 
 /* Scratch */

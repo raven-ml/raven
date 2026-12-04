@@ -1041,8 +1041,8 @@ static T F(reflector_by)(T *alpha, T *x, int64_t n, int64_t s, int *knt,
     beta = ar >= 0 ? -an : an;
   }
 #if CPLX
-  T tau = (beta - ar) / beta - (ai / beta) * I;
-  T sc = (ar - beta) + ai * I;
+  T tau = (beta - ar) / beta - (ai / beta) * IMAGINARY;
+  T sc = (ar - beta) + ai * IMAGINARY;
 #else
   T tau = (beta - ar) / beta;
   T sc = ar - beta;
@@ -4622,7 +4622,7 @@ static int F(svd)(const call *c, int64_t b, T *x, arena *s) {
 
 /* |re| + |im| of the complex [x]. */
 static R F(cabs1)(C x) {
-  R re = (R)creal(x), im = (R)cimag(x);
+  R re = __real__ x, im = __imag__ x;
   return (re < 0 ? -re : re) + (im < 0 ? -im : im);
 }
 
@@ -5244,7 +5244,7 @@ static void F(trevc)(int64_t n, const T *s, const R *wr, const R *wi, T *xm,
   for (int64_t ki = n - 1; ki >= 0; ki--) {
     int pair = !CPLX && wi[ki] != 0;
     int64_t top = pair ? ki - 1 : ki;
-    C lambda = wr[top] + wi[top] * I;
+    C lambda = wr[top] + wi[top] * IMAGINARY;
     R smin = ULP * F(cabs1)(lambda);
     smin = smin > smlnum ? smin : smlnum;
     if (!pair) {
@@ -5254,10 +5254,10 @@ static void F(trevc)(int64_t n, const T *s, const R *wr, const R *wi, T *xm,
       R b = REAL(M(s, ki - 1, ki)), c = REAL(M(s, ki, ki - 1));
       if (F(abs)(b) >= F(abs)(c)) {
         x[ki - 1] = 1;
-        x[ki] = wi[top] / b * I;
+        x[ki] = wi[top] / b * IMAGINARY;
       } else {
         x[ki - 1] = -wi[top] / c;
-        x[ki] = I;
+        x[ki] = IMAGINARY;
       }
       for (int64_t k = 0; k < top; k++)
         x[k] = -x[ki - 1] * M(s, k, ki - 1) - x[ki] * M(s, k, ki);
@@ -5334,8 +5334,8 @@ static void F(trevc)(int64_t n, const T *s, const R *wr, const R *wi, T *xm,
 #if CPLX
       M(xm, k, ki) = xk;
 #else
-      M(xm, k, top) = (R)creal(xk);
-      if (pair) M(xm, k, ki) = (R)cimag(xk);
+      M(xm, k, top) = __real__ xk;
+      if (pair) M(xm, k, ki) = __imag__ xk;
 #endif
     }
     ki = top;

@@ -765,11 +765,14 @@ static int64_t range_hi(const int64_t *x) {
   return (x[0] > last ? x[0] : last) + 1;
 }
 
+static int64_t magnitude(int64_t x) { return x < 0 ? -x : x; }
+
 /* Whether the ranges [x] and [y], of an element or more, may share one:
    their spans overlap and, where one is a single element or their step
    sizes are equal, it lies on the other's residue. */
 static int ranges_meet(const int64_t *x, const int64_t *y) {
-  int64_t sx = x[1] > 1 ? llabs(x[2]) : 0, sy = y[1] > 1 ? llabs(y[2]) : 0;
+  int64_t sx = x[1] > 1 ? magnitude(x[2]) : 0;
+  int64_t sy = y[1] > 1 ? magnitude(y[2]) : 0;
   if (range_hi(x) <= range_lo(y) || range_hi(y) <= range_lo(x)) return 0;
   if (sx == 0 || sy == 0 || sx == sy) {
     int64_t s = sx > sy ? sx : sy;
@@ -820,7 +823,7 @@ int nx_covers(int n, int rank, const int64_t *shape, const int64_t *ranges,
       if (!range_fits(x + 3 * i, shape[i])) return -1;
       count *= x[3 * i + 1];
       whole &= x[3 * i + 1] == shape[i];
-      steps |= x[3 * i + 1] > 1 && llabs(x[3 * i + 2]) != 1;
+      steps |= x[3 * i + 1] > 1 && magnitude(x[3 * i + 2]) != 1;
     }
     whole_one |= whole;
     if (count == 0) continue;
