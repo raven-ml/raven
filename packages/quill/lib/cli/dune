@@ -9,10 +9,7 @@
   cmdliner
   compiler-libs.common
   threads.posix
-  unix)
- (foreign_stubs
-  (language c)
-  (names quill_sync)))
+  unix))
 
 ; The live page's script.
 

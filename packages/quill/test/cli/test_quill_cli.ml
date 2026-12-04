@@ -652,31 +652,8 @@ let book_is_chosen =
   in
   contains ~sub:"an item of an index is one link to a chapter's .md file" e
 
-(* A directory it may write but not read cannot be opened to sync: the page is
-   written, and the sync skipped. Root reads any directory. *)
-let unreadable_dir =
-  test "writes a page into a directory that cannot be opened" @@ fun () ->
-  if Sys.win32 then skip ~reason:"directory modes are POSIX's" ();
-  if Unix.geteuid () = 0 then skip ~reason:"root reads any directory" ();
-  let dir = tree [ ("nb/nb.md", "# T\n\ntext\n") ] in
-  let nb = Filename.concat dir "nb" in
-  Unix.chmod nb 0o300;
-  let output =
-    Fun.protect
-      ~finally:(fun () -> Unix.chmod nb 0o755)
-      (fun () ->
-        require_ok ~pp:Format.pp_print_string
-          (Quill_cli.export_page (Filename.concat nb "nb.md")))
-  in
-  contains ~sub:"<html" (read_file output);
-  equal ~msg:"the directory" (array string) [| "nb.html"; "nb.md" |]
-    (let names = Sys.readdir nb in
-     Array.sort compare names;
-     names)
-
 let export =
-  group "export"
-    [ climbs; climbs_back; collides; missing; book_is_chosen; unreadable_dir ]
+  group "export" [ climbs; climbs_back; collides; missing; book_is_chosen ]
 
 let () =
   exit

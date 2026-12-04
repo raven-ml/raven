@@ -9,12 +9,12 @@
     A writer writes a notebook only if the file still holds the bytes it read:
     new figures first, named by their contents so that none is overwritten, then
     the notebook, to a temporary file in its directory, of the notebook's mode,
-    synced to disk and renamed over it, then it deletes the figures nothing
-    references. A writer holds an advisory lock from its read of the bytes to
-    its last write, so a writer in another process is refused; writers in one
-    process take turns themselves. The lock is on [.NAME.lock], a file beside
-    the notebook [NAME], which the writer removes once done; one left by a
-    writer that died locks nothing. Readers take no lock.
+    renamed over it, then it deletes the figures nothing references. A writer
+    holds an advisory lock from its read of the bytes to its last write, so a
+    writer in another process is refused; writers in one process take turns
+    themselves. The lock is on [.NAME.lock], a file beside the notebook [NAME],
+    which the writer removes once done; one left by a writer that died locks
+    nothing. Readers take no lock.
 
     The rule holds between writers that take the lock. An editor that takes no
     lock and saves between a writer's check of the bytes and its rename is
@@ -31,14 +31,12 @@ val read : string -> (Quill_doc.t, error) result
 
 val write_file : string -> string -> unit
 (** [write_file path s] writes [s] to [path] through a temporary file in the
-    same directory, synced, then renamed over it, so a reader sees the old bytes
-    or the new ones. After a crash, [path] holds the old bytes or the new ones,
-    and once [write_file] returns, later changes to the file system are ordered
-    after it, where [path]'s directory can be opened and synced. The file keeps
-    the mode it had; a new one takes the process's default. It takes no lock.
+    same directory, then renamed over it, so a reader sees the old bytes or the
+    new ones, and a write that fails or is interrupted leaves the old bytes. The
+    file keeps the mode it had; a new one takes the process's default. It takes
+    no lock.
 
-    Raises [Unix.Unix_error] or [Sys_error] if the file system refuses; a failed
-    sync of [path]'s directory raises with the new bytes at [path]. *)
+    Raises [Unix.Unix_error] or [Sys_error] if the file system refuses. *)
 
 val writing_to : string -> (unit -> ('a, error) result) -> ('a, error) result
 (** [writing_to file f] is [f ()], with a failure of the file system, named by

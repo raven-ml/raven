@@ -7121,9 +7121,6 @@ its lock and from samples the dashboard saw arrive.
 
 ### Quill
 
-- `quill run` and `quill html` write a file so that after a crash it holds its
-  old text or the whole new one: the file's bytes are ordered before its
-  rename, on macOS too, and the directory is synced after it.
 - An answer whose value displays, such as a figure, stores `val f : Hugin.t =`
   without a trailing space and no empty `output` after the figure: the text
   before a display drops the blanks that end it, and the display takes the

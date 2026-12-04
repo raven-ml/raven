@@ -37,30 +37,12 @@ let temp_file path perm =
   in
   create ()
 
-external barrier : Unix.file_descr -> bool = "caml_quill_barrier"
-
-(* [sync fd] orders [fd]'s writes before later changes to the file system, where
-   Unix.fsync on macOS lets the drive reorder them after a rename. *)
-let sync fd = if not (barrier fd) then Unix.fsync fd
-
-(* [sync_dir dir] orders the entries renamed in [dir] before later changes. A
-   directory that cannot be opened, or whose file system refuses its sync, is
-   left to the file system's own order. *)
-let sync_dir dir =
-  match Unix.openfile dir [ O_RDONLY; O_CLOEXEC ] 0 with
-  | exception Unix.Unix_error _ -> ()
-  | fd -> (
-      Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
-      try sync fd
-      with Unix.Unix_error ((EINVAL | EOPNOTSUPP | ENOTTY), _, _) -> ())
-
 (* [write_file path s] writes [s] to [path] through a temporary file in the same
-   directory, synced, then renamed over it, and syncs the directory, so a reader
-   sees the old bytes or the new ones, never a part, and so does a crash. The
-   file keeps the mode it had; a new one takes the process's default. The mode
-   is set again once the file exists, since the umask took bits from it. Windows
-   has no umask and no [fchmod]: there the mode's one bit it keeps, read-only,
-   is set at creation. *)
+   directory, then renamed over it, so a reader sees the old bytes or the new
+   ones, never a part. The file keeps the mode it had; a new one takes the
+   process's default. The mode is set again once the file exists, since the
+   umask took bits from it. Windows has no umask and no [fchmod]: there the
+   mode's one bit it keeps, read-only, is set at creation. *)
 let write_file path s =
   let mode =
     match Unix.stat path with
@@ -75,11 +57,10 @@ let write_file path s =
       let rec write off =
         if off < n then write (off + Unix.write_substring fd s off (n - off))
       in
-      write 0;
-      sync fd );
+      write 0 );
     Sys.rename tmp path
   with
-  | () -> sync_dir (Filename.dirname path)
+  | () -> ()
   | exception e ->
       Sys.remove tmp;
       raise e
