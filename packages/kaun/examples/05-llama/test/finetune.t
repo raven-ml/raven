@@ -34,3 +34,36 @@ The merged checkpoint is the checkpoint's two files and its index.
   model-00001-of-00002.safetensors
   model-00002-of-00002.safetensors
   model.safetensors.index.json
+
+A directory of a checkpoint, its config.json and its tokenizer.json: the
+merged checkpoint above with the tiny model's configuration and a tokenizer of
+four words, every other word unknown. Its merged checkpoint keeps the
+configuration, the index and the tokenizer, so that the program reads it as it
+read the directory.
+
+  $ cat > merged/config.json <<'EOF'
+  > {"vocab_size": 256, "hidden_size": 64, "num_hidden_layers": 2,
+  >  "num_attention_heads": 4, "num_key_value_heads": 2, "head_dim": 16,
+  >  "intermediate_size": 128, "rms_norm_eps": 1e-05,
+  >  "max_position_embeddings": 128, "tie_word_embeddings": true,
+  >  "rope_parameters": {"rope_type": "default", "rope_theta": 10000.0}}
+  > EOF
+  $ cat > merged/tokenizer.json <<'EOF'
+  > {"version": "1.0", "truncation": null, "padding": null,
+  >  "added_tokens": [], "normalizer": null,
+  >  "pre_tokenizer": {"type": "Whitespace"}, "post_processor": null,
+  >  "decoder": null,
+  >  "model": {"type": "WordLevel", "unk_token": "[UNK]",
+  >            "vocab": {"[UNK]": 0, "the": 1, "adapters": 2, "matrix": 3}}}
+  > EOF
+  $ finetune --dir merged --steps 1 --seq 8 --merged again | cut -d: -f1
+  step 1
+  merged into again
+  $ ls again
+  config.json
+  model-00001-of-00002.safetensors
+  model-00002-of-00002.safetensors
+  model.safetensors.index.json
+  tokenizer.json
+  $ finetune --dir again --steps 1 --seq 8 | cut -d: -f1
+  step 1

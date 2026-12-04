@@ -5332,6 +5332,8 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- The Llama example's `finetune.exe --merged DIR` copies the checkpoint's
+  `tokenizer.json` into `DIR`, so that `--dir DIR` reads the merged checkpoint.
 - Add `Kaun_hf.rope_parameters`, the rotary schedule of a transformers
   `config.json` in either of its layouts, read as transformers 5 reads it.
 - `Llama.config_of_json` in the Llama example reads it: it read the schedule of

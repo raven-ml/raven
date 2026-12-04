@@ -20,8 +20,9 @@
    one that never stopped. [--peft-in DIR] starts from a PEFT directory's
    adapters, [--peft-out DIR] writes the trained adapters as one, and [--merged
    DIR] writes the checkpoint's files with the adapters merged into their
-   weights, then checks the merged model's logits against the adapted
-   model's. *)
+   weights, beside a copy of its configuration, index and tokenizer, then checks
+   the merged model's logits against the adapted model's. [--dir DIR] reads the
+   merged checkpoint. *)
 
 module Peft = Kaun_hf.Peft
 
@@ -102,10 +103,14 @@ let tokenizer path =
   | Ok t -> fun s -> Brot.encode_ids t s
   | Error e -> failwith ("tokenizer: " ^ e)
 
-(* The other files of the checkpoint in [dir] that a merged checkpoint keeps. *)
+let tokenizer_file = "tokenizer.json"
+
+(* The other files of the checkpoint in [dir] that a merged checkpoint keeps, so
+   that [--dir] reads it as it reads [dir]. *)
 let others dir =
   List.filter Sys.file_exists
-    (List.map (Filename.concat dir) [ "config.json"; index_file ])
+    (List.map (Filename.concat dir)
+       [ "config.json"; index_file; tokenizer_file ])
 
 (* The model's configuration, its checkpoint's files, the other files a merged
    checkpoint keeps, and a tokenizer. The tiny checkpoint's directory is removed
@@ -115,13 +120,13 @@ let source ~repo ~dir =
     let file f = Kaun_hf.download_file ~file:f repo in
     let names = Kaun_hf.safetensors_files repo in
     let others =
-      "config.json"
+      "config.json" :: tokenizer_file
       :: (if names = [ "model.safetensors" ] then [] else [ index_file ])
     in
     ( Llama.config_of_json (Kaun_hf.load_config repo),
       List.map file names,
       List.map file others,
-      tokenizer (file "tokenizer.json") )
+      tokenizer (file tokenizer_file) )
   else if dir <> "" then
     let config =
       In_channel.with_open_bin
@@ -133,7 +138,7 @@ let source ~repo ~dir =
     ( Llama.config_of_json config,
       Kaun_hf.local_safetensors_files dir,
       others dir,
-      tokenizer (Filename.concat dir "tokenizer.json") )
+      tokenizer (Filename.concat dir tokenizer_file) )
   else begin
     let dir = Filename.temp_dir "llama-lora" "" in
     at_exit (fun () ->
