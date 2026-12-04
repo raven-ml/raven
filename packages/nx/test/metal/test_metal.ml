@@ -21966,17 +21966,25 @@ let unlisted all ks =
       List.filter (fun key -> not (List.mem key all)) listed)
     ks
 
-(* Programs over plain [3; 5] rows of each word carrier whose scan takes a
-   direct kernel: a drawn case is of float32, int32 or uint32 in about one case
-   in thirty, and only one of plain rows and a term of one op reaches a direct
-   kernel, so some runs of 300 drew none. *)
-let direct_scans =
+(* Programs over plain [3; 5] rows that reach what runs of 300 draws missed at
+   some seeds: a scan of each word carrier that takes a direct kernel, and a
+   complex64 unary and binary kind. A drawn case is of float32, int32 or uint32
+   in about one case in thirty, and reaches a direct kernel only over plain rows
+   and a term of one op; a run reaches either complex64 kind in about five
+   cases. *)
+let rare_keys =
   let case (type v s) (dt : (v, s) D.t) seed =
     let x = Kernels_cases.seeded dt [| 3; 5 |] seed in
     let y = Kernels_cases.seeded dt [| 3; 5 |] (seed + 1) in
     (Kernels_cases.Pair (x, y), seed, Kernels_cases.Plain)
   in
-  [ case D.Float32 7; case D.Int32 2; case D.Uint32 2 ]
+  [
+    case D.Float32 7;
+    case D.Int32 2;
+    case D.Uint32 2;
+    case D.Complex64 0;
+    case D.Complex64 3;
+  ]
 
 let law_keys case =
   let classes = ref [] and quads = ref [] and directs = ref false in
@@ -23738,7 +23746,7 @@ let () =
            ];
          group "keys"
            [
-             prop ~count:300 ~examples:direct_scans
+             prop ~count:300 ~examples:rare_keys
                "an interpreter's key holds the classes of its tape's kinds and \
                 its scan's chain, and no other, and Loop.keys lists it"
                Kernels_cases.split_cases law_keys;
