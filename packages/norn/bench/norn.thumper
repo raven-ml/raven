@@ -58,21 +58,21 @@ dist/truncated_normal/100000/grad	alloc_words	exact	1508
 dist/von_mises/100000	alloc_words	exact	2207
 dist/von_mises/100000/grad	alloc_words	exact	1228
 ensemble/schools/64	alloc_words	exact	5769
-hmc/eager/gp_pois_regr/4	alloc_words	exact	601907
-hmc/eager/schools/4	alloc_words	exact	264425
+hmc/eager/gp_pois_regr/4	alloc_words	exact	606861
+hmc/eager/schools/4	alloc_words	exact	263390
 hmc/schools/1024	alloc_words	exact	8410
 hmc/schools/4	alloc_words	exact	8410
 hmc/schools/64	alloc_words	exact	8410
 model/schools/16	alloc_words	exact	90636
 nested/gaussian5/400	alloc_words	exact	4655
 nested/gaussian5/400	wall_time	batch=1	n=20	7.258e-03	5.803e-03 6.644e-03 6.931e-03 7.143e-03 7.224e-03 7.235e-03 7.244e-03 7.245e-03 7.255e-03 7.257e-03 7.258e-03 7.271e-03 7.281e-03 7.283e-03 7.288e-03 7.292e-03 7.295e-03 7.369e-03 7.465e-03 7.645e-03
-nested/run/gaussian5/100	alloc_words	exact	3239
+nested/run/gaussian5/100	alloc_words	exact	3292
 nested/run/gaussian5/100	wall_time	batch=1	n=20	6.078e-02	5.846e-02 5.852e-02 5.855e-02 5.935e-02 5.962e-02 6.016e-02 6.017e-02 6.038e-02 6.055e-02 6.055e-02 6.101e-02 6.108e-02 6.110e-02 6.127e-02 6.141e-02 6.249e-02 6.263e-02 6.294e-02 6.512e-02 6.540e-02
-nuts/eager/gp_pois_regr/4	alloc_words	exact	10382013
-nuts/eager/schools/4	alloc_words	exact	1134517
+nuts/eager/gp_pois_regr/4	alloc_words	exact	10602331
+nuts/eager/schools/4	alloc_words	exact	1133482
 nuts/schools/4	alloc_words	exact	8481
 nuts/schools/64	alloc_words	exact	8481
-pathfinder/schools/4	alloc_words	exact	9258393
+pathfinder/schools/4	alloc_words	exact	9254693
 posteriordb/arK-arK	alloc_words	exact	2953
 posteriordb/dogs-dogs	alloc_words	exact	1709
 posteriordb/eight_schools-eight_schools_noncentered	alloc_words	exact	2953
@@ -82,7 +82,7 @@ posteriordb/sblrc-blr	alloc_words	exact	2331
 smc/hmc/gaussian5/400	alloc_words	exact	3807
 smc/slice/gaussian5/400	alloc_words	exact	3807
 smc/slice/gaussian5/400	wall_time	batch=8	n=20	8.520e-04	8.494e-04 8.500e-04 8.501e-04 8.501e-04 8.505e-04 8.506e-04 8.508e-04 8.508e-04 8.515e-04 8.517e-04 8.523e-04 8.526e-04 8.550e-04 8.590e-04 8.657e-04 8.832e-04 8.982e-04 8.984e-04 9.000e-04 9.063e-04
-vi/schools/4	alloc_words	exact	12215295
+vi/schools/4	alloc_words	exact	12210490
 
 # machine: 943935ae6b4f79ac
 # host: Thibauts-MacBook-2.local · Apple M1 Max · arm64 · macos
