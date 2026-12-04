@@ -33,16 +33,9 @@ let values : (string * string) list ref = ref []
 let read_labels : string list ref = ref []
 let on_read : (read -> unit) ref = ref ignore
 
-(* The shortest of three precisions that reads back as [x]; 17 digits always
-   do. *)
-let float_text x =
-  let reads_back p =
-    let s = strf "%.*g" p x in
-    if float_of_string s = x then Some s else None
-  in
-  match List.find_map reads_back [ 15; 16 ] with
-  | Some s -> s
-  | None -> strf "%.17g" x
+(* A float's digits come from its exact value: [Printf] writes the C library's
+   text, which differs on Windows. *)
+let float_text = Quill_float_text.Float_print.exact
 
 let declare label control default =
   match Labels.find_opt label !declared with

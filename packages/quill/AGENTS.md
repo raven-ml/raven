@@ -7,9 +7,12 @@ live page. Each notebook runs in a runner that links exactly the libraries
 its first cell declares.
 
 - `quill` (`lib/quill.ml`) is what notebook code calls and depends on
-  nothing, so that a program linking it outside quill computes what the
-  file stores. The other libraries depend on cmarkit, cmdliner and the
-  OCaml distribution's libraries only.
+  nothing but `quill_float_text`, so that a program linking it outside
+  quill computes what the file stores. The other libraries depend on
+  cmarkit, cmdliner and the OCaml distribution's libraries only.
+- `lib/float_text/` is hugin's float text, copied: quill writes floats from
+  their exact value, never through `Printf`, whose C library writes other
+  text on Windows.
 - No raven library depends on quill. `Hugin.pp` prints a display tag
   (`quill.display`, a MIME type, an id) through `Format` without linking
   it, and a library's `LIB.top` installs its printers, observers and waits.

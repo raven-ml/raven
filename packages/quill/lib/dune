@@ -3,4 +3,5 @@
 
 (library
  (name quill)
- (public_name quill))
+ (public_name quill)
+ (libraries quill_float_text))

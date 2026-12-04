@@ -1,0 +1,3 @@
+(library
+ (name quill_float_text)
+ (package quill))

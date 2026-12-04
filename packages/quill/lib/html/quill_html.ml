@@ -9,6 +9,8 @@ module C = Cmarkit_renderer.Context
 let highlight ?error s = Highlight.to_html ?error s
 let strf = Printf.sprintf
 
+module Float_print = Quill_float_text.Float_print
+
 let escape s =
   let b = Buffer.create (String.length s) in
   Highlight.add_escaped b s;
@@ -1040,7 +1042,9 @@ let natural_width path bytes =
 
 let img_html ?(shown = false) (r : resolved) ~alt ~title =
   let width =
-    Option.fold ~none:"" ~some:(strf " style=\"--natural: %gpx\"") r.width
+    Option.fold ~none:""
+      ~some:(fun w -> strf " style=\"--natural: %spx\"" (Float_print.g w))
+      r.width
   in
   strf "<img%s src=\"%s\" alt=\"%s\"%s%s>"
     (if shown then " class=\"shown\"" else "")
@@ -1508,7 +1512,7 @@ let frame_html ?(group = false) imgs =
     | None -> ""
     | Some f ->
         (if f > narrowest_column then " tabindex=\"0\"" else "")
-        ^ strf " style=\"--floor: %gpx\"" f
+        ^ strf " style=\"--floor: %spx\"" (Float_print.g f)
   in
   let img i (r, alt) = img_html ~shown:(group && i = 0) r ~alt ~title:"" in
   strf "<div class=\"frame\"%s>%s</div>" attrs
@@ -1709,8 +1713,8 @@ let tools n =
 
 (* [duration s] is [s] seconds, to two figures. *)
 let duration s =
-  if s < 10. then strf "%.1f s" s
-  else if s < 60. then strf "%.0f s" s
+  if s < 10. then Float_print.f 1 s ^ " s"
+  else if s < 60. then Float_print.f 0 s ^ " s"
   else strf "%d min %d s" (truncate s / 60) (truncate s mod 60)
 
 (* [reason ~took m] is the reason of the mark [m] of a cell whose run took
