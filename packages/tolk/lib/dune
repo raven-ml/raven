@@ -13,7 +13,7 @@
   comgr_worker
   nvrtc_worker
   mtlcompiler_worker)
- (libraries unix rig.pool)
+ (libraries unix rig.pool rig.edge.primitive)
  ; MTLCompiler, NVRTC and comgr are loaded at run time by the workers that
  ; compile with them, so that the library builds and runs without Metal, CUDA
  ; or ROCm.

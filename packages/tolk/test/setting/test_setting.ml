@@ -20,8 +20,10 @@ let declared_with value make =
   setenv key value;
   Setting.value (make key)
 
-let int_setting key = Setting.int ~reach:Process key 0
-let float_setting key = Setting.float ~reach:Process key 0.
+(* Defaults no row of env.golden parses to, so that a value read tells its
+   default from a parse. *)
+let int_setting key = Setting.int ~reach:Process key 42
+let float_setting key = Setting.float ~reach:Process key 2.5
 
 (* A library setting with its testable and a value. *)
 type row = D : 'a Setting.t * 'a testable * 'a -> row
@@ -191,16 +193,12 @@ let kinds =
 let empty = "TOLK_TEST_EMPTY_VARIABLE"
 
 (* [read_empty kind] is the value a [kind] setting reads from an empty variable,
-   shown, or why it refuses it. The variable is bound in a child's environment,
-   since on Windows a process that sets a variable to the empty string unbinds
-   it. *)
+   shown. The variable is bound in a child's environment, since on Windows a
+   process that sets a variable to the empty string unbinds it. *)
 let read_empty kind =
   let ended = child ~env:[ (empty, Some "") ] "declare" [ kind ] in
-  if ended.status = Unix.WEXITED 0 then Ok ended.out else Error ended.err
-
-let refuses_empty kind =
-  contains ~sub:"Invalid_argument"
-    (require_error ~pp:Format.pp_print_string (read_empty kind))
+  if ended.status = Unix.WEXITED 0 then ended.out
+  else failwith ("the child failed: " ^ ended.err)
 
 let play = function
   | "values" ->
@@ -304,19 +302,20 @@ let literal cell = Scanf.sscanf cell "%S%!" Fun.id
 let reads ~kind make w of_cell column cell =
   let input = literal (cell "input") and expected = cell column in
   match (input, raised expected) with
-  | "", true -> refuses_empty kind
-  | "", false ->
-      equal string expected
-        (require_ok ~pp:Format.pp_print_string (read_empty kind))
+  | "", _ -> equal string expected (read_empty kind)
   | _, true -> refuses (fun () -> declared_with (Some input) make)
   | _, false -> equal w (of_cell expected) (declared_with (Some input) make)
+
+(* An empty variable reads as unset, where tinygrad's reads [""] and raises for
+   a number. *)
+let differs = [ ("D114", [ {|input=""|} ]) ]
 
 let int_ =
   group "int"
     [
       group "reads a variable as its golden states"
         [
-          Golden.cases "env.golden"
+          Golden.cases ~differs "env.golden"
             (reads ~kind:"int" int_setting int int_of_string "int");
         ];
       test "starts from its default when its variable is unset" (fun () ->
@@ -372,7 +371,7 @@ let float_ =
     [
       group "reads a variable as its golden states"
         [
-          Golden.cases "env.golden"
+          Golden.cases ~differs "env.golden"
             (reads ~kind:"float" float_setting as_read float_of_string "float");
         ];
       cases "reads a decimal that a float equals as that float"
@@ -401,9 +400,8 @@ let string_ =
     [
       test "is its variable as written" (fun () ->
           equal string " x " (declared_with (Some " x ") word));
-      test "is \"\" for a variable set to the empty string" (fun () ->
-          equal string ""
-            (require_ok ~pp:Format.pp_print_string (read_empty "string")));
+      test "starts from its default when its variable is empty" (fun () ->
+          equal string "d" (read_empty "string"));
       test "starts from its default when its variable is unset" (fun () ->
           equal string "d" (declared_with None word));
     ]
@@ -416,7 +414,8 @@ let int_option =
           equal (option int) (Some (-3)) (declared_with (Some " -3 ") opt));
       test "is None for an unset variable" (fun () ->
           equal (option int) None (declared_with None opt));
-      test "refuses an empty variable" (fun () -> refuses_empty "int_option");
+      test "is None for an empty variable" (fun () ->
+          equal string "None" (read_empty "int_option"));
     ]
 
 let key_ =

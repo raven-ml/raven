@@ -145,10 +145,13 @@ let time_pair ~time ~vars (a, fa) (b, fb) =
   in
   go 3 infinity infinity
 
+(* The seconds since [start], a reading of the host's monotonic clock. *)
+let since start = Float.of_int (Rig_edge_primitive.now () - start) *. 1e-9
+
 (* A kernel linearized, dropped past the cap, then compiled for [ren]: its
    program and compile time. *)
 let try_compile (ren : Renderer.t) k =
-  let st = Unix.gettimeofday () in
+  let st = Rig_edge_primitive.now () in
   match
     let ast = K.get_optimized_ast ~name_override:"test" (K.copy k) in
     let lin = Codegen.linearize ~optimize:true ast ren in
@@ -163,7 +166,7 @@ let try_compile (ren : Renderer.t) k =
       (* Bound before the clock is read: a tuple's components are evaluated
          right to left. *)
       let prg = Codegen.compile lin ren in
-      Some (prg, Unix.gettimeofday () -. st)
+      Some (prg, since st)
   with
   | compiled -> compiled
   | exception (Sys.Break as e) -> raise e
@@ -390,8 +393,8 @@ let beam_search ~part ~link ~time ?allow_test_size amt s =
             | Failure _ -> None
             | e -> Printexc.raise_with_backtrace e bt)
       in
-      let st = Unix.gettimeofday () in
-      let elapsed () = Unix.gettimeofday () -. st in
+      let st = Rig_edge_primitive.now () in
+      let elapsed () = since st in
       if beam_debug > 0 then
         Format.printf "BEAM_SEARCH:@.%s@."
           (Render.render_uir

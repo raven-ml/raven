@@ -70,20 +70,11 @@ let parse_float s =
   | Some x -> Ok x
   | None -> Error (Printf.sprintf "%S is not a number" s)
 
-(* On Windows [Sys.getenv_opt] asks GetEnvironmentVariable, whose result is 0
-   for an empty variable as for an unset one, and reads both as unset. An unset
-   reading is checked there against the process's environment block, whose names
-   Windows compares without case. *)
-let getenv key =
-  match Sys.getenv_opt key with
-  | Some _ as v -> v
-  | None when Sys.win32 ->
-      let empty = String.uppercase_ascii key ^ "=" in
-      let is_empty binding =
-        String.equal (String.uppercase_ascii binding) empty
-      in
-      if Array.exists is_empty (Unix.environment ()) then Some "" else None
-  | None -> None
+(* Windows' GetEnvironmentVariable answers alike for an empty variable and an
+   unset one, which [Sys.getenv_opt] reads as unset; telling them apart takes
+   the environment block, which only the [unix] library reads. An empty variable
+   reads as unset on every system, so one rule holds everywhere. *)
+let getenv key = match Sys.getenv_opt key with Some "" -> None | v -> v
 
 let read key parse default =
   match getenv key with

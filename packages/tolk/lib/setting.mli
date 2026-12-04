@@ -18,6 +18,9 @@
     compiles with tolk declares its own settings with this module too, so that
     the caches key on those that reach its output.
 
+    A variable set to the empty string reads as unset, on every system, as
+    Windows reads it to a program that asks for one variable.
+
     A setting has an initial value, read from its environment variable when it
     is declared, and a current value on each domain: the innermost {!context}
     override made on the domain, or else the value it had on the domain that
@@ -82,8 +85,7 @@ val float : reach:reach -> string -> float -> float t
 
 val string : reach:reach -> string -> string -> string t
 (** [string ~reach key default] is a setting whose initial value is the variable
-    [key] as written, or [default] if [key] is unset. A variable set to the
-    empty string is [""]. *)
+    [key] as written, or [default] if [key] is unset. *)
 
 val int_option : reach:reach -> string -> int option t
 (** [int_option ~reach key] is a setting whose initial value is [Some n] if the
@@ -399,6 +401,5 @@ val dbgtv : string t
 (**/**)
 
 val getenv : string -> string option
-(** [getenv key] is the value of the environment variable [key], [Some ""] if
-    it is empty, on every system, and [None] if it is unset. Tolk reads every
-    variable with it. *)
+(** [getenv key] is the value of the environment variable [key], and [None] if
+    it is unset or empty. Tolk reads every variable with it. *)

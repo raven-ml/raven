@@ -3033,6 +3033,12 @@ encodes its barriers (D146).
     precision: a TF32 core rounds each `float32` operand to 10 mantissa
     bits, so a contraction compiled under it may err past `Nx.contract`'s
     bound.
+  - A variable set to the empty string reads as unset, on every system
+    (`Setting.getenv`); tinygrad reads `""`, which an integer or float
+    setting refuses. Windows' `GetEnvironmentVariable`, which
+    `Sys.getenv_opt` asks, reads the two alike, and only the environment
+    block that `unix` exposes tells them apart there: one rule on every
+    system lets tolk read its settings without it.
 - **Reason:** (b): rune's jit memo and tolk's program, schedule and search
   caches key on `Setting.shaping`, and a variable read outside a declaration
   is missing from every key: the search's raw `TC_OPT` kept a search made
@@ -3041,7 +3047,11 @@ encodes its barriers (D146).
   keeps what it compiles, as rune's jit did for `BEAM`, `JITBEAM` and
   `DEBUG`; `DEBUG` read by
   `compile_linear` would reach output and key every cache on verbosity.
-- **Pinned by:** `Tolk.Setting › constructors`, `› shaping` (every test)
+- **Pinned by:** `Tolk.Setting › int › reads a variable as its golden
+  states` and `› float ›` the same, at `input=""` (`env.tolk`), `› string ›
+  starts from its default when its variable is empty`, `› int_option › is
+  None for an empty variable`; `Tolk.Setting › constructors`, `› shaping`
+  (every test)
   and `› tolk's settings › those that reach Output are the library's entries
   of shaping` and `› those that reach Output change their entry of shaping as
   they change`; `Tolk.Search ›
