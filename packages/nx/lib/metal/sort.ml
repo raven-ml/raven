@@ -1265,9 +1265,9 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     | Merge_sort g -> 4 * g >= n
   in
   (* A copy of x's slices contiguous first: forced, or where its estimate is
-     less but for 1-byte keys within [in_place_bytes]. Neighbouring slices that
-     share x's lines are charged a line once between the groups of one wave
-     (shared_lines). *)
+     less but for 1-byte keys within [in_place_bytes] and for slices that fit a
+     block (below). Neighbouring slices that share x's lines are charged a line
+     once between the groups of one wave (shared_lines). *)
   let sx = L.stride lx axis in
   let copies = f.ebits >= 8 && n > 1 && abs sx <> 1 in
   let in_place = f.ebits = 8 && L.numel lx <= in_place_bytes in
@@ -1275,7 +1275,7 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     match Atomic.get outer_bound with
     | Strided -> [ false ]
     | Transposed -> [ copies ]
-    | Estimate when copies && not in_place -> [ false; true ]
+    | Estimate when copies && (not in_place) && n > cap -> [ false; true ]
     | Estimate -> [ false ]
   in
   (* Where x shares a byte with the values or positions, a launch that stores
@@ -1367,6 +1367,25 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
             if shares && (not c) && reads_x w then None else Some (c, w))
           ways)
       plans
+  in
+  (* Rules the estimate's weights do not hold. Strided slices that fit a block
+     sort by the block, where it can: it reads x once, where one run reads it
+     twice, by its load and its store, and a copy reads it, then writes and
+     reads it again. On the M1 Max, float32 4096 x 4096 along the first axis
+     took 14.8 ms by blocks where it lies, 20.9 ms copied and sorted as runs,
+     24.9 ms as runs where it lies. Keys of one byte past a block sort by radix,
+     where it can: its one pass moves each element once, where runs and merges
+     move it at least twice. *)
+  let only way plans =
+    match List.filter (fun (_, w) -> w = way) plans with
+    | [] -> plans
+    | taken -> taken
+  in
+  let plans =
+    if copies && n <= cap && Atomic.get outer_bound = Estimate then
+      only Block_sort plans
+    else if f.kbytes = 1 then only Radix_sort plans
+    else plans
   in
   if n = 0 || keep = 0 || count = 0 then Ok None
   else

@@ -1710,10 +1710,10 @@ let test_long_plans () =
     complex128 8388608: merges 14, 0.474 s, max 44.58 ms, 320 MiB
     uint8 16777216: radix 5, 0.107 s, max 48.72 ms, 1 MiB
     int4 16777216: radix 5, 0.107 s, max 48.63 ms, 1 MiB
-    float32 4096x4096 axis 0: copy, merges 5, 0.243 s, max 50.00 ms, 64 MiB
+    float32 4096x4096 axis 0: block 6, 0.292 s, max 49.77 ms, 0 MiB
     float32 16384x1024 axis 0: copy, merges 7, 0.277 s, max 49.76 ms, 320 MiB
     float32 16384x1024 axis 0 forced by radix: radix 26, 1.113 s, max 49.61 ms, 265 MiB
-    float32 4096x256 axis 0: copy, merges 2, 0.015 s, max 12.33 ms, 4 MiB
+    float32 4096x256 axis 0: block 1, 0.018 s, max 18.43 ms, 0 MiB
     float32 1048576x4 axis 0: merges 9, 0.051 s, max 12.44 ms, 64 MiB
     float32 65536x32768 axis 0: copy, merges 805 in 7 parts, 40.048 s, max 50.00 ms, 40960 MiB
     |}
@@ -1784,6 +1784,8 @@ let test_choice_plans () =
         (i64, [| 32768 |]);
         (i64, [| 65536 |]);
         (i64, [| 131072 |]);
+        (u8, [| 196608 |]);
+        (D.Any D.Int4, [| 524288 |]);
       ]
     @ [
         path ~axis:0 u8 [| 8192; 512 |];
@@ -1791,6 +1793,10 @@ let test_choice_plans () =
         path ~axis:0 u8 [| 262144; 128 |];
         path ~axis:0 u8 [| 262145; 128 |];
         path ~axis:0 u8 [| 1048576; 128 |];
+        path ~axis:0 f32 [| 4096; 4096 |];
+        path ~axis:0 f32 [| 4096; 256 |];
+        path ~axis:0 f32 [| 4097; 4096 |];
+        path ~axis:0 f32 [| 4097; 256 |];
       ]
   in
   expect (String.concat "\n" lines)
@@ -1802,7 +1808,7 @@ let test_choice_plans () =
     float16 524288: merges
     float16 1048576: merges
     float16 2097152: merges
-    uint8 524288: merges
+    uint8 524288: radix
     uint8 1048576: radix
     uint8 2097152: radix
     int64 32x16384: merges
@@ -1822,19 +1828,25 @@ let test_choice_plans () =
     float16 16384: merges
     float16 32768: merges
     uint8 4096: merges
-    uint8 4097: merges
-    uint8 8192: merges
-    uint8 131072: merges
-    uint8 262144: merges
-    uint8 524288: merges
+    uint8 4097: radix
+    uint8 8192: radix
+    uint8 131072: radix
+    uint8 262144: radix
+    uint8 524288: radix
     int64 32768: merges
     int64 65536: merges
     int64 131072: merges
+    uint8 196608: radix
+    int4 524288: radix
     uint8 8192x512 axis 0: radix
     uint8 131072x128 axis 0: radix
     uint8 262144x128 axis 0: radix
     uint8 262145x128 axis 0: copy, radix
     uint8 1048576x128 axis 0: copy, radix
+    float32 4096x4096 axis 0: block
+    float32 4096x256 axis 0: block
+    float32 4097x4096 axis 0: copy, merges
+    float32 4097x256 axis 0: copy, merges
     |}
 
 (* Orders *)

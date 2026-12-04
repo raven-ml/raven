@@ -882,38 +882,40 @@
     - A slice of at most 4096 elements, 2048 of [complex128], sorts in a group's
       threadgroup memory: one launch. One of more than 512 elements, and at most
       2048 of 8 bytes or 1024 of 16, sorts as one run instead (below) where its
-      estimate is less that way: one launch.
+      estimate is less that way and its elements are contiguous or narrower than
+      a byte: one launch.
     - A longer slice that keeps at most a quarter of that is selected: a launch
       zeroes the selects, a round of radix select takes a launch for each of the
       [k] key bytes and of the [p] bytes of [n - 1], a launch gathers the
       elements kept and one sorts them: [k + p + 3] launches.
     - Any other slice sorts by radix or by runs and merges, whichever its
-      estimate is less for, and by radix past [2{^31}] elements. By radix, a
-      launch zeroes the digit counts, one counts the digits of every byte of the
-      keys, then each byte takes a launch that moves the elements, after one
-      that counts where a slice has several parts: [2 + k] or [2 + 2k] launches.
-      A slice takes parts enough for a few groups a core, at most 256, and more
-      where a part's launch would pass 50 ms. A byte that every key of a slice
-      shares is skipped within its launches. By runs and merges, a launch sorts
-      each run of [R] elements of a slice in a group, [R] 4096 for elements of
-      at most 4 bytes and 1024 for wider ones, then each of [M = ⌈log2 ⌈n / R⌉⌉]
-      launches merges pairs of runs into one: [1 + M] launches.
+      estimate is less for, and by radix where [k] is 1 or past [2{^31}]
+      elements. By radix, a launch zeroes the digit counts, one counts the
+      digits of every byte of the keys, then each byte takes a launch that moves
+      the elements, after one that counts where a slice has several parts:
+      [2 + k] or [2 + 2k] launches. A slice takes parts enough for a few groups
+      a core, at most 256, and more where a part's launch would pass 50 ms. A
+      byte that every key of a slice shares is skipped within its launches. By
+      runs and merges, a launch sorts each run of [R] elements of a slice in a
+      group, [R] 4096 for elements of at most 4 bytes and 1024 for wider ones,
+      then each of [M = ⌈log2 ⌈n / R⌉⌉] launches merges pairs of runs into one:
+      [1 + M] launches.
 
     Where a slice's elements, of a byte or more, are not contiguous, as along
     the first axis of a matrix, a sort copies its slices contiguous into
     workspace first, in a copy's launches, where its estimate is less that way,
-    but for 1-byte elements of an [x] of at most 32 MiB, which it reads where
-    they lie. Slices beside one another along the last axis of the others, each
-    element a 128-byte line from its slice's next, are estimated to read each
-    line once for as many of them as a line holds and a wave of the M1's groups
-    runs at once. A launch whose estimate passes 50 ms runs as several, each
-    over a range of its groups, and the call then takes a submission of its own.
-    A sort whose values or positions share a byte with [x], as where the values
-    are [x], sorts a copy of [x] in workspace, made in a copy's launches, unless
-    it selects or merges runs, whose launches that store read no [x]. Arrays
-    over one buffer share a byte where the bytes their elements reach do. Each
-    launch's unit of work, a group's, is bounded whatever the extents, so no
-    sort or numbering is declined.
+    but for slices that fit a group and 1-byte elements of an [x] of at most 32
+    MiB, which it reads where they lie. Slices beside one another along the last
+    axis of the others, each element a 128-byte line from its slice's next, are
+    estimated to read each line once for as many of them as a line holds and a
+    wave of the M1's groups runs at once. A launch whose estimate passes 50 ms
+    runs as several, each over a range of its groups, and the call then takes a
+    submission of its own. A sort whose values or positions share a byte with
+    [x], as where the values are [x], sorts a copy of [x] in workspace, made in
+    a copy's launches, unless it selects or merges runs, whose launches that
+    store read no [x]. Arrays over one buffer share a byte where the bytes their
+    elements reach do. Each launch's unit of work, a group's, is bounded
+    whatever the extents, so no sort or numbering is declined.
 
     A numbering of [r > 0] rows of [w > 0] columns zeroes its bit words in one
     launch, sorts the rows a column at a time from the last, each column as a
