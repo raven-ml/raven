@@ -32,10 +32,13 @@ val read : string -> (Quill_doc.t, error) result
 val write_file : string -> string -> unit
 (** [write_file path s] writes [s] to [path] through a temporary file in the
     same directory, synced, then renamed over it, so a reader sees the old bytes
-    or the new ones. The file keeps the mode it had; a new one takes the
-    process's default. It takes no lock.
+    or the new ones. After a crash, [path] holds the old bytes or the new ones,
+    and once [write_file] returns, later changes to the file system are ordered
+    after it, where [path]'s directory can be opened and synced. The file keeps
+    the mode it had; a new one takes the process's default. It takes no lock.
 
-    Raises [Unix.Unix_error] or [Sys_error] if the file system refuses. *)
+    Raises [Unix.Unix_error] or [Sys_error] if the file system refuses; a failed
+    sync of [path]'s directory raises with the new bytes at [path]. *)
 
 val writing_to : string -> (unit -> ('a, error) result) -> ('a, error) result
 (** [writing_to file f] is [f ()], with a failure of the file system, named by
