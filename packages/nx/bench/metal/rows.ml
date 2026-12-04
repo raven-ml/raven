@@ -2293,12 +2293,12 @@ let fft2_row ~slow n =
    run the transposes' three, about 3 times the floor. A cut moved down slows
    the 8 KiB row about 1.9 times, one moved up the 128 KiB row about 1.14 times.
    A lone line of 1024 points and 4 columns of 512 run fewer lines than a group
-   holds: 1 of 2 and, side by side, 4 of 8. A line of 65537, a prime, by
-   Bluestein's, takes 24 times its floor. *)
+   holds, 1 of 2 and, side by side, 4 of 8: 2.5 times the floor's time. A line
+   of 65537, a prime, by Bluestein's, takes 24 times its floor. *)
 let transforms =
   [
-    fft_row ~slow:9 1 1024;
-    fft_row ~columns:true ~slow:9 4 512;
+    fft_row ~slow:2 1 1024;
+    fft_row ~columns:true ~slow:2 4 512;
     fft_row ~slow:4 64 1024;
     fft_row ~slow:4 1024 1024;
     fft_row ~slow:2 16384 1024;
@@ -2935,27 +2935,28 @@ let eig_row ~values ~slow dt n =
   in
   { name; bytes; slow; make; spec }
 
-(* Each routine's rows run its paths at the smallest orders that reach them:
-   eigh past order 32 (panels, then bisection or divide and conquer) at 256, 512
-   and 1024, whose launches grow with the order alone (eigvalsh's 568, 1137,
-   2277, and 4558 at 2048), so a larger order reaches no other path; svdvals'
-   bidiagonal reduction square at 128² and tall at 20,000 x 64, whose launches
-   follow the columns, 6 a column; eig past order 75, by the multishift QR, and
-   with vectors past 127, in two blocks of rows of back substitution, at 128.
-   2^20 x 8 sums its columns in chunks. Its words vary by up to about 90 a call:
-   rig's cache takes back a call's result buffer only once the collector has
-   collected it, which so few words a call do not bring about between every two
-   calls, and a call that comes first allocates from the driver. *)
+(* Each routine's rows run its paths at the smallest orders that reach them and,
+   past those, where the work that grows with the order is most of a launch's
+   time. eigh past order 32 (panels, then bisection or divide and conquer) at
+   256 and 1024: a launch takes about 17 + 0.018 n µs at order n, and its
+   launches grow with the order alone (eigvalsh's 568, 2277 and 4558 at 256,
+   1024 and 2048), so 2048 reaches nothing 1024 does not. svdvals' bidiagonal
+   reduction, 6 launches a column of about 13 + 0.045 n µs, square at 384², and
+   tall at 20,000 x 64, each reflector over its 20,000 rows. eig, about 0.12 n
+   µs a launch, past order 75, by the multishift QR, and with vectors past 127,
+   in two blocks of rows of back substitution, at 128. 2^20 x 8 sums its columns
+   in chunks. Its words vary by up to about 90 a call: rig's cache takes back a
+   call's result buffer only once the collector has collected it, which so few
+   words a call do not bring about between every two calls, and a call that
+   comes first allocates from the driver. *)
 let spectrals =
   [
     eigh_row ~values:true ~slow:4100 256;
     eigh_row ~values:false ~slow:3700 256;
-    eigh_row ~values:true ~slow:4500 512;
-    eigh_row ~values:false ~slow:3500 512;
     eigh_row ~values:true ~slow:6000 1024;
     eigh_row ~values:false ~slow:4200 1024;
     svdvals_row ~slow:1400 20_000 64;
-    svdvals_row ~slow:3600 128 128;
+    svdvals_row ~slow:14000 384 384;
     svdvals_row ~slow:190 (1 lsl 20) 8;
     eig_row ~values:true ~slow:13000 (D.Any D.Float32) 128;
     eig_row ~values:false ~slow:15000 (D.Any D.Float32) 128;
