@@ -4,9 +4,8 @@ Text embeddings and semantic search on raven, by sentence-transformers'
 all-MiniLM-L6-v2 (Apache-2.0): a BERT encoder of 6 layers, WordPiece
 tokens, the mean of the token vectors, normalised to 384 floats of norm 1.
 Texts of similar meaning get embeddings of high cosine similarity, and a
-search ranks a corpus by it. The library is portable, for a unikernel; the
-command here runs it on the host, the reference the unikernel is checked
-against.
+search ranks a corpus by it. The library is portable, for a unikernel
+(`unikernel/`); the command here runs it on the host.
 
 ```bash
 dune exec -- minilm embed "A man is eating food."

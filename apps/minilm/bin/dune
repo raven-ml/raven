@@ -1,5 +1,5 @@
 ; minilm: embeddings of texts, and search of a file's lines by
-; meaning, on the host. The reference the unikernel is checked against.
+; meaning, on the host.
 
 (executable
  (name main)

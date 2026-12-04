@@ -7,7 +7,7 @@
    line, its floats separated by spaces. minilm search --corpus FILE QUERY
    prints the lines of FILE closest in meaning to QUERY, one per line after its
    score. The checkpoint is fetched on first use (Minilm_hub). It runs on the
-   host, the reference the unikernel is checked against. *)
+   host. *)
 
 open Minilm
 
