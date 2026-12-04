@@ -401,20 +401,24 @@ let elsewhere (type v s d) st (x : (v, s, d) Nx.t) =
 
 (* Lending
 
-   A result may take the storage of a donated argument it reads only at its own
-   index, along every path: through maps that load it plainly at the map's
-   shape, copies, reshapes of C order, bitcasts of one width, placements, a
-   scatter's target and a contraction's [init]. Then the result's kernel reads
-   each element before it writes over it; another kernel that reads the
-   argument runs before ({!assign}). A result that reads no donated argument
-   may take the storage of one that nothing reads. *)
+   A result takes the storage of a donated argument it reads at its own index
+   along some path: through maps that load it plainly at the map's shape,
+   copies, reshapes of C order, bitcasts of one width, placements, a scatter's
+   target and a contraction's [init]. Its store then reads each element it
+   writes over, and tolk orders every other read of the argument
+   ({!Tolk.Schedule.create_schedule}): a kernel that reads the argument as it
+   was runs before the store, and a store whose value reads its destination at
+   another index is computed into storage of its own first. A result takes as
+   well the storage of an argument that nothing reads, whatever it reads itself:
+   that store waits for no reader. *)
 
 module Is = Set.Make (Int)
 
-(* The arguments a value reads, and those it reads only at its own index. *)
-type reach = { reads : Is.t; own : Is.t }
+(* The arguments a value reads, those it reads at its own index along some path,
+   and those it reads so along every path. Each set holds the next. *)
+type reach = { reads : Is.t; own : Is.t; sole : Is.t }
 
-let nothing = { reads = Is.empty; own = Is.empty }
+let nothing = { reads = Is.empty; own = Is.empty; sole = Is.empty }
 
 (* A value read by operands each [(r, own)]: of reach [r], at its own index
    where [own]. *)
@@ -422,12 +426,17 @@ let combine operands =
   let reads =
     List.fold_left (fun acc (r, _) -> Is.union acc r.reads) Is.empty operands
   in
-  let only k =
+  let own =
+    List.fold_left
+      (fun acc (r, own) -> if own then Is.union acc r.own else acc)
+      Is.empty operands
+  in
+  let sole k =
     List.for_all
-      (fun (r, own) -> (not (Is.mem k r.reads)) || (own && Is.mem k r.own))
+      (fun (r, own) -> (not (Is.mem k r.reads)) || (own && Is.mem k r.sole))
       operands
   in
-  { reads; own = Is.filter only reads }
+  { reads; own; sole = Is.filter sole own }
 
 let contiguous_at shape (f : _ Nx.Prim.form) =
   L.is_contiguous f.layout
@@ -477,83 +486,275 @@ let operand_reaches (type r) rc (op : r Nx.Prim.t) =
       let (Operands l) = Nx.Prim.operands op in
       rest l
 
-(* [lend ~donated ~computed ~reaches ~scattered ~fits] is the argument each
-   result takes the storage of, or [-1], in three passes: the results of a
-   scatter that read an argument at their own index, then the other results
-   that do, then the results that read no donated argument, each taking one
-   that nothing reads. [donated.(k)] is whether argument [k] is donated,
-   [computed.(j)] whether the program computes result [j],
-   [reaches.(j)] its reach, [scattered.(j)] whether a scatter computes it, and
-   [fits k j] whether argument [k] may lend to result [j]: of its dtype, size
-   and placement, and read by no check. An argument lends once. *)
-let lend ~donated ~computed ~reaches ~scattered ~fits =
-  let n = Array.length reaches in
-  let arguments = Array.length donated in
-  let lent = Array.make n (-1) and taken = Array.make arguments false in
-  let pass pick =
-    for j = 0 to n - 1 do
-      if lent.(j) < 0 && computed.(j) then
-        match List.find_opt (fun k -> (not taken.(k)) && fits k j) (pick j) with
-        | Some k ->
-            lent.(j) <- k;
-            taken.(k) <- true
-        | None -> ()
-    done
+(* [lend ~kept ~reaches ~classes ~results ~arguments] is the argument each
+   result takes the storage of, or [-1]. [kept.(j)] is the argument result [j]
+   is, or [-1], and [reaches.(j)] its reach. A result and an argument fit where
+   they are of one class of the [classes], a dtype, size and placement:
+   [results.(j)] is result [j]'s, [-1] where the program computes no such
+   result, and [arguments.(k)] argument [k]'s, [-1] where it lends nothing.
+
+   A pair is a result and an argument that fit, where the result is the
+   argument, reads it at its own index, or nothing reads the argument. It is
+   clean where its store never stages: the result is the argument, reads it at
+   its own index alone, or nothing reads the argument. An argument lends once.
+   The pairs taken are as many as can be, and among such sets one with the most
+   clean pairs. With [n] results, a result costs [0] in a clean pair, [1] in
+   another and [n + 2] in none, and the set taken is one of least cost: one more
+   pair saves at least [n + 1], more than every clean pair together.
+
+   A result that is an argument keeps it, as some set of least cost does. The
+   other results enter one by one, and the set stays of least cost over those
+   entered. An entry changes it along the cheapest path from the new result:
+   each result on the path takes the argument the one after it had, and the last
+   takes a free argument or none, which costs [n + 2]. Results left with none
+   are on no later path, since a path reaches a result through the argument it
+   holds.
+
+   The arguments nothing reads of a class are one vertex, the class's pool,
+   which as many results may hold as it has arguments. Each of them fits every
+   result of the class in a clean pair, so which of them a result takes changes
+   no cost: a set of least cost over the pool is one over its arguments, which
+   go to its holders at the end. A path reaches a full pool's holders through
+   it, as it reaches an argument's owner.
+
+   A search finds the cheapest path in order of cost (Dijkstra's), on costs that
+   potentials make nonnegative: it counts an edge of cost [c] from [x] to [y] as
+   [c + pot x - pot y]. A free argument or a pool with room labels the end as
+   the search labels it, and the end goes first among equal distances, so an
+   entry ends at the first free leaf or pool it labels at the least distance.
+   Each vertex it took then moves its potential by its distance less the end's,
+   which keeps every edge's cost nonnegative and touches no other vertex.
+
+   An entry whose result reaches a free leaf or its pool at the least distance
+   takes only its own vertex, so a step whose results each do costs time linear
+   in their own-index reads. At worst an entry searches its class: its results,
+   their own-index edges and its full pool's edges to its holders, [V] vertices
+   and [E] edges in time [O ((V + E) log V)], and the class's [n] entries [n]
+   times that. *)
+let lend ~kept ~reaches ~classes ~results ~arguments =
+  let n = Array.length reaches and m = Array.length arguments in
+  let lent = Array.make n (-1) and owner = Array.make m (-1) in
+  let fits k j = arguments.(k) >= 0 && arguments.(k) = results.(j) in
+  let take j k =
+    lent.(j) <- k;
+    owner.(k) <- j
   in
-  let own j = Is.elements reaches.(j).own in
-  pass (fun j -> if scattered.(j) then own j else []);
-  pass own;
-  let unread k = Array.for_all (fun r -> not (Is.mem k r.reads)) reaches in
-  pass (fun j ->
-      if Is.exists (fun k -> donated.(k)) reaches.(j).reads then []
-      else List.filter unread (List.init arguments Fun.id));
+  let keep j k = if k >= 0 && owner.(k) < 0 && fits k j then take j k in
+  Array.iteri keep kept;
+  let held = Array.map (fun j -> j >= 0) owner in
+  let read = Array.make m false in
+  Array.iter (fun r -> Is.iter (fun k -> read.(k) <- true) r.reads) reaches;
+  let pooled k = arguments.(k) >= 0 && (not read.(k)) && not held.(k) in
+  (* Each pool's room, and the results it holds: [holders.(c)] up to
+     [count.(c)], result [j] at [slot.(j)], or [-1] where it holds none. *)
+  let room = Array.make classes 0 in
+  for k = 0 to m - 1 do
+    if pooled k then room.(arguments.(k)) <- room.(arguments.(k)) + 1
+  done;
+  let holders = Array.map (fun r -> Array.make r 0) room in
+  let count = Array.make classes 0 and slot = Array.make n (-1) in
+  let hold c j =
+    holders.(c).(count.(c)) <- j;
+    slot.(j) <- count.(c);
+    count.(c) <- count.(c) + 1
+  in
+  let release c j =
+    let last = holders.(c).(count.(c) - 1) in
+    holders.(c).(slot.(j)) <- last;
+    slot.(last) <- slot.(j);
+    slot.(j) <- -1;
+    count.(c) <- count.(c) - 1
+  in
+  (* The vertices: result [j] is [j], argument [k] is [n + k], class [c]'s pool
+     [n + m + c], and every path ends at [stop]. *)
+  let pool c = n + m + c and stop = n + m + classes in
+  let none = n + 2 in
+  let cost j k = if Is.mem k reaches.(j).sole then 0 else 1 in
+  let v = stop + 1 in
+  let pot = Array.make v 0 and dist = Array.make v 0 in
+  let before = Array.make v (-1) in
+  (* A vertex is labelled in search [s] where [seen] is [s], and taken where
+     [taken] is; [order] lists the vertices taken. *)
+  let search = ref 0 in
+  let seen = Array.make v 0 and taken = Array.make v 0 in
+  let order = Array.make v 0 and ntaken = ref 0 in
+  (* The queue: a binary heap, [at.(x)] vertex [x]'s place in it. The end goes
+     first among equal distances. *)
+  let heap = Array.make v 0 and size = ref 0 and at = Array.make v 0 in
+  let first x y =
+    dist.(x) < dist.(y)
+    || (dist.(x) = dist.(y) && (x = stop || (y <> stop && x < y)))
+  in
+  let put i x =
+    heap.(i) <- x;
+    at.(x) <- i
+  in
+  let rec up i =
+    let p = (i - 1) / 2 in
+    if i > 0 && first heap.(i) heap.(p) then begin
+      let x = heap.(i) in
+      put i heap.(p);
+      put p x;
+      up p
+    end
+  in
+  let rec down i =
+    let l = (2 * i) + 1 in
+    if l < !size then begin
+      let c =
+        if l + 1 < !size && first heap.(l + 1) heap.(l) then l + 1 else l
+      in
+      if first heap.(c) heap.(i) then begin
+        let x = heap.(i) in
+        put i heap.(c);
+        put c x;
+        down c
+      end
+    end
+  in
+  let pop () =
+    let x = heap.(0) in
+    decr size;
+    if !size > 0 then begin
+      put 0 heap.(!size);
+      down 0
+    end;
+    x
+  in
+  (* [ends y] holds where [y] is a free argument or a pool with room. *)
+  let ends y =
+    (y >= n && y < n + m && owner.(y - n) < 0)
+    || (y >= n + m && y < stop && count.(y - n - m) < room.(y - n - m))
+  in
+  (* [label y d x] reaches [y] at distance [d] from [x]. A vertex that ends a
+     path labels the end through it at once, so the end, first among equal
+     distances, is taken before the vertices that tie with it. *)
+  let rec label y d x =
+    if taken.(y) <> !search && (seen.(y) <> !search || d < dist.(y)) then begin
+      dist.(y) <- d;
+      before.(y) <- x;
+      if seen.(y) <> !search then begin
+        seen.(y) <- !search;
+        put !size y;
+        incr size
+      end;
+      up at.(y);
+      if ends y then label stop (d + pot.(y) - pot.(stop)) y
+    end
+  in
+  (* [edge x c y] labels [y] through an edge of cost [c] from [x], taken. *)
+  let edge x c y = label y (dist.(x) + c + pot.(x) - pot.(y)) x in
+  let from = ref 0 in
+  let argument k =
+    let r = !from in
+    if fits k r && (not held.(k)) && lent.(r) <> k then edge r (cost r k) (n + k)
+  in
+  (* A result's edges go to the arguments it may take, to its pool and to the
+     end; an argument's to its owner, or to the end where it is free; a pool's
+     to its holders, or to the end where it has room. *)
+  let from_result x =
+    let c = results.(x) in
+    from := x;
+    Is.iter argument reaches.(x).own;
+    if room.(c) > 0 && slot.(x) < 0 then edge x 0 (pool c);
+    edge x none stop
+  in
+  let from_argument x =
+    match owner.(x - n) with
+    | -1 -> edge x 0 stop
+    | o -> edge x (-cost o (x - n)) o
+  in
+  let from_pool x =
+    let c = x - n - m in
+    if count.(c) < room.(c) then edge x 0 stop
+    else
+      for i = 0 to count.(c) - 1 do
+        edge x 0 holders.(c).(i)
+      done
+  in
+  let visit x =
+    if x < n then from_result x
+    else if x < n + m then from_argument x
+    else from_pool x
+  in
+  (* [step x y] changes the set along a path's edge from [x] to [y]: a result
+     takes an argument or room in its pool, or ends with none, and a pool's
+     holder leaves it. *)
+  let step x y =
+    if x < n && y < n + m then take x (y - n)
+    else if x < n then begin
+      lent.(x) <- -1;
+      if y < stop then hold (y - n - m) x
+    end
+    else if x >= n + m && y < n then release (x - n - m) y
+  in
+  (* [shift y] changes the set along the path that reaches [y]. *)
+  let rec shift y =
+    let x = before.(y) in
+    if x >= 0 then begin
+      step x y;
+      shift x
+    end
+  in
+  let enter j =
+    incr search;
+    size := 0;
+    ntaken := 0;
+    label j 0 (-1);
+    let rec go () =
+      let x = pop () in
+      taken.(x) <- !search;
+      order.(!ntaken) <- x;
+      incr ntaken;
+      if x <> stop then begin
+        visit x;
+        go ()
+      end
+    in
+    go ();
+    let d = dist.(stop) in
+    for i = 0 to !ntaken - 1 do
+      let x = order.(i) in
+      pot.(x) <- pot.(x) + dist.(x) - d
+    done;
+    shift stop
+  in
+  for j = 0 to n - 1 do
+    if results.(j) >= 0 && lent.(j) < 0 then enter j
+  done;
+  (* Each pool's arguments go to its holders. *)
+  let free = Array.make classes [] in
+  for k = m - 1 downto 0 do
+    if pooled k then free.(arguments.(k)) <- k :: free.(arguments.(k))
+  done;
+  for j = 0 to n - 1 do
+    if slot.(j) >= 0 then
+      match free.(results.(j)) with
+      | k :: rest ->
+          free.(results.(j)) <- rest;
+          take j k
+      | [] -> ()
+  done;
   lent
 
 (* Assignments
 
    A lent result is an assignment to its argument's storage, as tinygrad's
    assign is: every other value of the program that reads it, a result or a
-   check, reads that storage once it is stored. A kernel that reads an
-   argument as it was runs before the store over it, and one that reads a
-   stored result runs after that store, so the stores need an order in which
-   both hold. A momentum step has one: the velocity's store reads the
-   parameters as they were, and the parameters' store reads the velocity where
-   it was stored. Two results that each read the other's argument as it was
-   have none: the latest result of such a cycle gives up the argument it
-   took, and the arguments are lent again without that pair, until an order
-   exists.
+   check, reads that storage once it is stored. A kernel that reads an argument
+   as it was runs before the store over it, and one that reads a stored result
+   runs after that store: tolk finds the order of the stores in which both hold.
+   A momentum step has one: the velocity's store reads the parameters as they
+   were, and the parameters' store reads the velocity where it was stored. Two
+   results that each read the other's argument as it was have none: tolk copies
+   one argument before its store. No test here looks for such a cycle, since
+   only tolk knows which reads share a kernel.
 
-   A scatter that combines in a kernel of its own combines into the storage
-   of the result it is: its argument's, where it takes one, whose store is
-   then the scatter's kernel, and which writes only the updates where the
-   target is the argument itself; otherwise fresh storage, which the result
-   keeps, once ({!Lower_index.scatter}). *)
-
-(* The first cycle of the graph [succ] over [0 .. n - 1], if one exists. *)
-let cycle succ =
-  let n = Array.length succ in
-  let state = Array.make n 0 and path = ref [] and found = ref None in
-  let rec visit i =
-    if !found = None then
-      match state.(i) with
-      | 1 ->
-          let rec upto acc = function
-            | j :: rest -> if j = i then i :: acc else upto (j :: acc) rest
-            | [] -> acc
-          in
-          found := Some (upto [] !path)
-      | 2 -> ()
-      | _ ->
-          state.(i) <- 1;
-          path := i :: !path;
-          List.iter visit succ.(i);
-          path := List.tl !path;
-          state.(i) <- 2
-  in
-  for i = 0 to n - 1 do
-    if state.(i) = 0 then visit i
-  done;
-  !found
+   A scatter that combines in a kernel of its own combines into the storage of
+   the result it is: its argument's, where it takes one, whose store is then the
+   scatter's kernel, and which writes only the updates where the target is the
+   argument itself; otherwise fresh storage, which the result keeps, once
+   ({!Lower_index.scatter}). *)
 
 type assigned = {
   stored : Ops.t option array;  (** Each lent result's storage, stored. *)
@@ -562,15 +763,12 @@ type assigned = {
           [-1], reading each lent result but [j] from its storage. *)
 }
 
-(* [assign ~nodes ~checks ~store ~view ~buffer lent] is [Ok] the assignments of
-   the results [lent] lends to, or [Error j] where their stores have no order,
-   [j] the latest lent result of a cycle: [nodes.(j)] is result [j]'s node,
-   [None] where no kernel computes it, as for an argument kept; [checks] holds
-   each check's nodes, which the stores order as a result's; [store j k u]
-   stores [u], result [j]'s value, over argument [k]'s storage, [view j s]
-   reads result [j] from the storage once [s] stored it, and [buffer k] is
-   argument [k]'s buffer. *)
-let assign ~nodes ~checks ~store ~view ~buffer lent =
+(* [assign ~nodes ~store ~view lent] is the assignments of the results [lent]
+   lends to: [nodes.(j)] is result [j]'s node, [None] where no kernel computes
+   it, as for an argument kept; [store j k u] stores [u], result [j]'s value,
+   over argument [k]'s storage, and [view j s] reads result [j] from the storage
+   once [s] stored it. *)
+let assign ~nodes ~store ~view lent =
   let n = Array.length nodes in
   let assigned j = lent.(j) >= 0 && Option.is_some nodes.(j) in
   let node j = Option.get nodes.(j) in
@@ -601,54 +799,18 @@ let assign ~nodes ~checks ~store ~view ~buffer lent =
         stored.(j) <- Some s;
         s
   in
-  (* [succ.(i)] holds the results whose kernels run after [i]'s: after its
-     store where [i] is lent, before the store over an argument it reads as
-     it was. *)
-  let olds = Ops.Tbl.create 8 and stores = Ops.Tbl.create 8 in
   for j = 0 to n - 1 do
-    if assigned j then begin
-      Ops.Tbl.replace olds (buffer lent.(j)) j;
-      Ops.Tbl.replace stores (store_of j) j
-    end
+    if assigned j then ignore (store_of j)
   done;
-  let checks = Array.of_list checks in
-  let succ = Array.make (n + Array.length checks) [] in
-  (* The edges of vertex [r], whose nodes [us] read as result [self]. *)
-  let edges r ~self us =
-    let after x =
-      match Ops.Tbl.find_opt stores x with
-      | Some i when i <> r ->
-          succ.(i) <- r :: succ.(i);
-          false
-      | _ -> true
-    in
-    List.iter
-      (fun u ->
-        List.iter
-          (fun x ->
-            match Ops.Tbl.find_opt olds x with
-            | Some i when i <> r -> succ.(r) <- i :: succ.(r)
-            | _ -> ())
-          (Ops.toposort ~calls:Skip ~gate:after (read self u)))
-      us
-  in
-  for r = 0 to n - 1 do
-    if Option.is_some nodes.(r) then edges r ~self:r [ node r ]
-  done;
-  Array.iteri (fun c us -> edges (n + c) ~self:(-1) us) checks;
-  match cycle succ with
-  | None -> Ok { stored; read }
-  | Some c ->
-      let lent_in = List.filter (fun j -> j < n && assigned j) c in
-      Error (List.fold_left max (-1) lent_in)
+  { stored; read }
 
 (* Programs
 
    A program lowers equation by equation into an environment of its own: each
-   variable's node, its reach, and whether a scatter computes it. A construct
-   whose programs compute where it is called, a call, a remat, a custom rule's
-   primal and a linear call's function, lowers its program into an environment
-   whose parameters are its operands' nodes.
+   variable's node and its reach. A construct whose programs compute where it is
+   called, a call, a remat, a custom rule's primal and a linear call's function,
+   lowers its program into an environment whose parameters are its operands'
+   nodes.
 
    A scan lowers to one loop ([repeat]) over its trips, calling its step once
    per trip. The parts of the step that read no trip's parameter are computed
@@ -671,7 +833,6 @@ type env = {
           none's but the program's own. *)
   nodes : Ops.t option array;
   reaches : reach array;
-  scattered : bool array;
   shared : bool array;
   passed : bool array;
   drawn : bool array;
@@ -771,7 +932,6 @@ let env_of ~split ?(carried = 0) ?donated (p : Program.t) =
       Option.value donated ~default:(Array.make (Array.length p.params) false);
     nodes = Array.make p.slots None;
     reaches = Array.make p.slots nothing;
-    scattered = Array.make p.slots false;
     shared = shared p;
     passed = passed p;
     drawn = Array.make p.slots false;
@@ -787,9 +947,6 @@ let node st env x =
 
 let reach env x =
   match var env x with n when n >= 0 -> env.reaches.(n) | _ -> nothing
-
-let scattered_at env x =
-  match var env x with n when n >= 0 -> env.scattered.(n) | _ -> false
 
 (* The checks a program makes: the index of each one's first failure and its
    data there, and what each reads, in the program's order, newest first. *)
@@ -1766,12 +1923,10 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
       | Map _, _ -> update st env base op ys.(0)
       | _ -> ());
       let r = combine (operand_reaches { get = (fun x -> reach env x) } op) in
-      let scatter = match op with Scatter _ -> true | _ -> false in
       Array.iteri
         (fun k y ->
           env.nodes.(base + k) <- Some y;
-          env.reaches.(base + k) <- r;
-          env.scattered.(base + k) <- scatter)
+          env.reaches.(base + k) <- r)
         ys
 
 (* The node of a value of [f]'s form filled with [-0.], the identity that keeps
@@ -1978,8 +2133,8 @@ let names (p : Program.t) n =
          | Do { c; _ } -> List.exists named (operands c))
        p.eqns
 
-(* A value's node, reach, and whether a scatter computes it. *)
-let operand st env (V x) = (node st env x, reach env x, scattered_at env x)
+(* A value's node and reach. *)
+let operand st env (V x) = (node st env x, reach env x)
 
 (* [u] on the program's device: a copy where it lies on none or another. *)
 let on_device st u =
@@ -2008,10 +2163,9 @@ let rec program st cs env =
 and construct st cs env c base =
   let bind outs =
     Array.iteri
-      (fun k (u, r, sc) ->
+      (fun k (u, r) ->
         env.nodes.(base + k) <- Some u;
-        env.reaches.(base + k) <- r;
-        env.scattered.(base + k) <- sc)
+        env.reaches.(base + k) <- r)
       outs
   in
   match c with
@@ -2031,7 +2185,7 @@ and construct st cs env c base =
       let reach = loop_reach env c in
       bind
         (Array.map
-           (fun u -> (u, reach, false))
+           (fun u -> (u, reach))
            (recomputed st cs ~reach env body args seeds))
   | Call { body; args; seeds; _ } | Remat { body; args; seeds; _ } ->
       bind (threaded st cs env body args seeds)
@@ -2047,7 +2201,7 @@ and construct st cs env c base =
             let n = Array.length t.outputs in
             Array.init (Array.length t.adds) (fun k ->
                 let v = t.outputs.(n - Array.length t.adds + k) in
-                (identity st (form v), nothing, false))
+                (identity st (form v), nothing))
         | Pullback _ -> [||]
       in
       bind (Array.append out tadds)
@@ -2077,7 +2231,7 @@ and construct st cs env c base =
                  (fun (V x) -> (reach env x, false))
                  (Array.to_list (Array.append data args)))
           in
-          bind (Array.map (fun y -> (y, r, false)) ys)
+          bind (Array.map (fun y -> (y, r)) ys)
       | None ->
           let operands = Array.append data args in
           let nd = Array.length data in
@@ -2396,9 +2550,9 @@ and loop_reach env c =
       (fun acc (V x) -> Is.union acc (reach env x).reads)
       Is.empty (operands c)
   in
-  { reads; own = Is.empty }
+  { reads; own = Is.empty; sole = Is.empty }
 
-and result env c u = (u, loop_reach env c, false)
+and result env c u = (u, loop_reach env c)
 
 (* Where each sum of a loop's additions starts: its seed, or the identity. *)
 and starts st env forms ~at seeds =
@@ -2813,26 +2967,21 @@ and threaded_over st cs env (q : Program.t) operands seeds =
   let sums = starts st env sum_forms ~at:0 seeds in
   let sub = env_of ~split:st.split q in
   Array.iteri
-    (fun k (u, r, sc) ->
+    (fun k (u, r) ->
       let v = q.params.(k) in
       sub.nodes.(v) <- Some u;
-      sub.reaches.(v) <- r;
-      sub.scattered.(v) <- sc)
+      sub.reaches.(v) <- r)
     operands;
   let na = Array.length operands in
   Array.iteri
     (fun k j ->
       let v = q.params.(na + k) in
       sub.nodes.(v) <- Some sums.(j);
-      sub.reaches.(v) <- nothing;
-      sub.scattered.(v) <- false)
+      sub.reaches.(v) <- nothing)
     feeds;
   program st cs sub;
-  let out =
-    Array.map (fun (V y) -> (node st sub y, reach sub y, scattered_at sub y))
-      q.outputs
-  in
-  let ends = Array.map (fun u -> (u, nothing, false)) sums in
+  let out = Array.map (fun (V y) -> (node st sub y, reach sub y)) q.outputs in
+  let ends = Array.map (fun u -> (u, nothing)) sums in
   Array.iteri (fun k j -> ends.(j) <- out.(no + k)) feeds;
   Array.append (Array.sub out 0 no) ends
 
@@ -2863,19 +3012,18 @@ and recomputed st cs ~reach env (q : Program.t) args seeds =
   Array.iteri (fun k j -> ends.(j) <- out.(no + k)) feeds;
   Array.append (Array.sub out 0 no) ends
 
-(* [q]'s outputs over the operands [args] of [env]'s program: each one's node,
-   reach, and whether a scatter computes it. *)
+(* [q]'s outputs over the operands [args] of [env]'s program: each one's node
+   and reach. *)
 and inline st cs env (q : Program.t) args =
   inline_over st cs q (Array.map (operand st env) args)
 
 and inline_over st cs (q : Program.t) operands =
   let sub = env_of ~split:st.split q in
   Array.iteri
-    (fun k (u, r, sc) ->
+    (fun k (u, r) ->
       let v = q.params.(k) in
       sub.nodes.(v) <- Some u;
-      sub.reaches.(v) <- r;
-      sub.scattered.(v) <- sc)
+      sub.reaches.(v) <- r)
     operands;
   program st cs sub;
   Array.map (operand st sub) q.outputs
@@ -2915,7 +3063,8 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
     Array.mapi
       (fun k (F f) ->
         let var = p.params.(k) in
-        env.reaches.(var) <- { reads = Is.singleton k; own = Is.singleton k };
+        let it = Is.singleton k in
+        env.reaches.(var) <- { reads = it; own = it; sole = it };
         let shape = shape_of f in
         if numel shape = 0 then begin
           env.nodes.(var) <- Some (zeros f.dtype shape);
@@ -2935,24 +3084,50 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
   program st cs env;
   (* Results lent their arguments' storage. *)
   let reaches = Array.map (fun (V y) -> reach env y) p.outputs in
-  let checks_read = cs.read in
-  let scattered_out = Array.map (fun (V y) -> scattered_at env y) p.outputs in
-  let fits k j =
-    let (F f) = forms.(k) in
-    let (F g) = form p.outputs.(j) in
+  (* The class of a form: its dtype, size and placement, those of a size found
+     by that size. *)
+  let classes = Hashtbl.create 8 and count = ref 0 in
+  let class_of (F f) =
+    let n = numel (shape_of f) in
+    let known = Option.value (Hashtbl.find_opt classes n) ~default:[] in
+    let same (F g, _) =
+      Nx.Dtype.equal f.dtype g.dtype
+      && Nx.Placement.equal f.placement g.placement
+    in
+    match List.find_opt same known with
+    | Some (_, c) -> c
+    | None ->
+        let c = !count in
+        incr count;
+        Hashtbl.replace classes n ((F f, c) :: known);
+        c
+  in
+  let lends k =
     donated.(k)
     && Option.is_some params.(k)
-    && (not (List.exists (fun r -> Is.mem k r.reads) checks_read))
-    && Nx.Dtype.equal f.dtype g.dtype
-    && numel (shape_of f) = numel (shape_of g)
-    && Nx.Placement.equal f.placement g.placement
+    && (not (List.exists (fun r -> Is.mem k r.reads) cs.read))
     && L.is_contiguous layouts.(k)
     && L.offset layouts.(k) = 0
     && phases.(k) = 0
   in
-  let computed = Array.map (fun (V y) -> var env y >= 0) p.outputs in
-  (* Arguments are lent, and lent again without each pair whose stores close a
-     cycle, until the stores have an order. *)
+  let arguments =
+    Array.mapi (fun k f -> if lends k then class_of f else -1) forms
+  in
+  let results =
+    Array.map
+      (fun (V y) -> if var env y >= 0 then class_of (form (V y)) else -1)
+      p.outputs
+  in
+  (* The argument each result is, or [-1]. *)
+  let argument = Array.make p.slots (-1) in
+  Array.iteri (fun k v -> argument.(v) <- k) p.params;
+  let kept =
+    Array.map
+      (fun (V y) ->
+        match var env y with v when v >= 0 -> argument.(v) | _ -> -1)
+      p.outputs
+  in
+  let lent = lend ~kept ~reaches ~classes:!count ~results ~arguments in
   let dtype j =
     let (F g) = form p.outputs.(j) in
     D.Any g.dtype
@@ -2988,17 +3163,15 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
     && Ops.device b = Some (device_at st f.placement)
   in
   (* Each result that takes argument [k]'s storage where its kernel writes it,
-     and the substitution that makes the kernel write there. A scatter's
-     buffer becomes [k]'s, and where its target is the argument itself, which
-     [k]'s storage holds already, so does the node that stored the target
-     there; a scatter combines into one argument's storage at most. A result
-     in storage the program made, as a kernel of its own or a loop's carry
-     writes, takes [k]'s storage for that storage, one result per storage.
-     Such a result reads no argument it is lent: {!lend}'s third pass lends
-     one only an argument nothing reads, and a result its first two passes
-     lend, which reads the argument at its own index, is a scatter's, above,
-     or a store its kernel fuses. Were it a kernel's storage, the kernel would
-     read the argument it writes as it was, as a call does. *)
+     and the substitution that makes the kernel write there. A scatter's buffer
+     becomes [k]'s, and where its target is the argument itself, which [k]'s
+     storage holds already, so does the node that stored the target there; a
+     scatter combines into one argument's storage at most. A result in storage
+     the program made, as a kernel of its own or a loop's carry writes, takes
+     [k]'s storage for that storage, one result per storage. Such a kernel may
+     read the argument it writes, as a scatter whose updates come from its
+     target does: it reads the argument as it was, as a call does
+     ({!Tolk.Schedule.create_schedule}). *)
   let placing lent =
     let seen = Ops.Tbl.create 4 in
     List.filter_map
@@ -3026,48 +3199,33 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
               | _ -> None))
       (List.init (Array.length p.outputs) Fun.id)
   in
-  let rec settle refused =
-    let fits k j = fits k j && not (List.mem (k, j) refused) in
-    let scattered = scattered_out in
-    let lent = lend ~donated ~computed ~reaches ~scattered ~fits in
-    let placed = placing lent in
-    (* The donated storage results take, and the runs of assemblies their
-       pieces' kernels write, themselves in that storage. *)
-    let pairs =
-      let lent = List.map snd placed in
-      let into u =
-        if lent = [] then u else Ops.substitute ~calls:Skip ~pass:Once u lent
-      in
-      lent @ List.map (fun (b, run) -> (b, into run)) st.places
+  let placed = placing lent in
+  (* The donated storage results take, and the runs of assemblies their pieces'
+     kernels write, themselves in that storage. *)
+  let pairs =
+    let lent = List.map snd placed in
+    let into u =
+      if lent = [] then u else Ops.substitute ~calls:Skip ~pass:Once u lent
     in
-    let sub u =
-      match pairs with
-      | [] -> u
-      | l -> Ops.substitute ~calls:Skip ~pass:Once u l
-    in
-    let nodes =
-      Array.mapi
-        (fun j (V y) ->
-          match var env y with
-          | v when v >= 0 && not (lent.(j) >= 0 && v = p.params.(lent.(j))) ->
-              Some (sub (node st env y))
-          | _ -> None)
-        p.outputs
-    in
-    let checks =
-      List.map
-        (fun (c : made) -> List.map sub (c.first :: List.map snd c.data))
-        cs.made
-    in
-    (* A kernel writing in its argument's storage has stored over it. *)
-    let store j k u =
-      if List.mem_assoc j placed then Ops.base u else store_over j k u
-    in
-    match assign ~nodes ~checks ~store ~view ~buffer lent with
-    | Ok a -> (lent, a, nodes, sub)
-    | Error j -> settle ((lent.(j), j) :: refused)
+    lent @ List.map (fun (b, run) -> (b, into run)) st.places
   in
-  let lent, assigned, nodes, sub = settle [] in
+  let sub u =
+    match pairs with [] -> u | l -> Ops.substitute ~calls:Skip ~pass:Once u l
+  in
+  let nodes =
+    Array.mapi
+      (fun j (V y) ->
+        match var env y with
+        | v when v >= 0 && not (lent.(j) >= 0 && v = p.params.(lent.(j))) ->
+            Some (sub (node st env y))
+        | _ -> None)
+      p.outputs
+  in
+  (* A kernel writing in its argument's storage has stored over it. *)
+  let stored_over j k u =
+    if List.mem_assoc j placed then Ops.base u else store_over j k u
+  in
+  let assigned = assign ~nodes ~store:stored_over ~view lent in
   let stores = ref [] in
   let buffer ?(device = st.device) dt n =
     if packed dt then Ops.new_buffer device (D.bytes dt n) Uint8

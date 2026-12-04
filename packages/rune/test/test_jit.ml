@@ -2553,10 +2553,10 @@ let test_constructs () =
 (* Donation
 
    A donated value dies at its donation, and a compiled call consumes the
-   handles among its arguments, naming itself in their refusals. A result
-   takes a donated argument's memory where it reads the argument only at its
-   own index and the stores have an order, and its values are the same
-   either way. *)
+   handles among its arguments, naming itself in their refusals. A result takes
+   a donated argument's memory where it reads the argument at its own index or
+   nothing reads the argument, as many results as the fitting pairs allow, and
+   its values are eager's either way. *)
 
 let fresh xs = Nx.create f32 [| Array.length xs |] xs
 
@@ -2853,8 +2853,13 @@ let test_lending () =
   in
   check ~msg:"an elementwise result" ~lent:true (fun x -> Nx.neg (Nx.mul x x));
   check ~msg:"the argument itself" ~lent:true (fun x -> x);
-  check ~msg:"a result that reads the argument at other indices" ~lent:false
+  (* A read at its own index lends, whatever else of the argument the result
+     reads: its maximum, which another kernel computes first, or its reversal,
+     which the result's own kernel reads. *)
+  check ~msg:"a result that reads the argument at other indices too" ~lent:true
     (fun x -> Nx.sub x (Nx.max x));
+  check ~msg:"a result that reads the argument reversed too" ~lent:true
+    (fun x -> Nx.add x (Nx.flip x));
   check ~msg:"a reversed result" ~lent:false (fun x -> Nx.flip x);
   (* A move that adds or drops axes of one element keeps C order, so an
      elementwise result over it reads the argument at its own index. *)
@@ -2894,10 +2899,9 @@ let test_lending () =
   let b = Nx.Repr.read ~by:"test" x Nx_array.buffer in
   let y, z = g (Nx.donate x) in
   let memory v = Nx_array.buffer (Option.get (Nx.Repr.array ~by:"test" v)) in
-  equal ~msg:"two results that read it: the first in place" memory_t b
-    (memory y);
-  not_equal ~msg:"two results that read it: the second apart" memory_t b
-    (memory z);
+  equal ~msg:"two results that read it: one in place" int 1
+    (List.length
+       (List.filter (fun r -> Rig.Buffer.overlaps b (memory r)) [ y; z ]));
   equal bits_t (bits (Nx.neg (fresh xs))) (bits y);
   equal bits_t (bits (Nx.add (fresh xs) (fresh xs))) (bits z)
 
@@ -3267,7 +3271,8 @@ let states (State_case c as case) =
   cover "a view operand" (c.w.view <> Plain || c.v.view <> Plain);
   cover "an offset operand" (offset c.w || offset c.v);
   cover "a permuted operand" (c.w.view = Permuted || c.v.view = Permuted);
-  (* The stores have an order: the call compiles, as {!Batch.checks} checks. *)
+  (* The call compiles, a cycle of stores included, as {!Batch.checks}
+     checks. *)
   Batch.check ~alone:(refused eager)
     (Batch.call two (Nx.donate w, Nx.donate v) T.(pair tensor two) step Fun.id)
     (fun r ->
@@ -3289,10 +3294,11 @@ let law_states cs =
 (* A momentum step's results each take a leaf's memory, call after call: the
    parameters' update reads the velocity's from where it was stored, whatever
    the order of the results, at every dtype. Where each result reads the other's
-   leaf before its store, no order of the stores exists, and the later result
-   takes fresh memory. [run ~msg ~start ~same step lends] runs [step] compiled
-   over the donated leaves [start ()] three times against eager, [same] its
-   results' equality, and [lends] whether each result took a leaf's memory. *)
+   leaf before its store, no order of the stores holds both: one leaf is copied
+   before its store, and each result still takes a leaf's memory. [run ~msg
+   ~start ~same step lends] runs [step] compiled over the donated leaves [start
+   ()] three times against eager, [same] its results' equality, and [lends]
+   whether each result took a leaf's memory. *)
 let test_states () =
   Compiled.here ();
   let address x = Nx.Repr.read ~by:"test" x Nx_array.buffer in
@@ -3344,7 +3350,7 @@ let test_states () =
       let w, v = momentum s in
       (v, w))
     (true, true);
-  run_f ~msg:"a cycle" (fun (a, b) -> (Nx.add a b, Nx.sub b a)) (true, false);
+  run_f ~msg:"a cycle" (fun (a, b) -> (Nx.add a b, Nx.sub b a)) (true, true);
   (* Sub-byte and complex leaves, stored and read back. *)
   let ints = Nx.create Nx.int4 [| 5 |] in
   run ~msg:"int4"
@@ -3423,8 +3429,9 @@ let test_readers () =
   equal bits_t (bits es) (bits sum);
   (* A loop's stop, a check, reads a lent result from its store and a leaf as it
      was: it would run between the two stores, after the parameters' and before
-     the velocity's, which the parameters' reads. The velocity takes fresh
-     memory. *)
+     the velocity's, which the parameters' reads. No order of the stores holds
+     that, so a leaf is copied before its store, and both results take their
+     leaves' memory. *)
   let step (w, v) =
     let v' = Nx.add_s v 1. in
     let w' = Nx.mul w v' in
@@ -3441,7 +3448,7 @@ let test_readers () =
   Compiled.here ();
   equal ~msg:"a loop's stop: compiled" int 0 (Rune.evaluations () - calls);
   equal ~msg:"a loop's stop: the parameters in place" memory_t bw (address w');
-  not_equal ~msg:"a loop's stop: the velocity apart" memory_t bv (address v');
+  equal ~msg:"a loop's stop: the velocity in place" memory_t bv (address v');
   equal bits_t (bits ew) (bits w');
   equal bits_t (bits ev) (bits v')
 
@@ -3465,8 +3472,8 @@ let test_remat_lends () =
   equal ~msg:"the gradient" bits_t (bits eg) (bits d)
 
 (* A contraction reads its [init] at its own index and its operands along their
-   contracted axes: an [init] lends, and one that is also an operand does
-   not. *)
+   contracted axes: an [init] lends, one that is also an operand included, and
+   an operand that is no [init] does not. *)
 let test_contract_init () =
   let p = Nx.Pattern.v "i j, j k -> i k | j" in
   let m () = Nx.create f32 [| 2; 2 |] [| 1.; 2.; 3.; 4. |] in
@@ -3480,7 +3487,576 @@ let test_contract_init () =
   let expected = bits (f (m ())) in
   let took, y = in_place (Rune.jit' f) (m ()) in
   equal bits_t expected (bits y);
-  takes ~msg:"an init that is an operand: in place" false took
+  takes ~msg:"an init that is an operand: in place" true took;
+  let f x = Nx.contract f32 p x x in
+  let expected = bits (f (m ())) in
+  let took, y = in_place (Rune.jit' f) (m ()) in
+  equal bits_t expected (bits y);
+  takes ~msg:"an operand that is no init: in place" false took
+
+(* A scatter whose updates read its target takes the target's memory all the
+   same: its kernel reads the target as it was. *)
+let test_scatter_reads_target () =
+  Compiled.here ();
+  let p = Nx.create Nx.int64 [| 3 |] [| 4L; 0L; 2L |] in
+  let x () = fresh [| 1.; -0.; 2.5; -3.; 0.5; 8. |] in
+  let check ~msg f =
+    let expected = bits (f (x ())) in
+    let took, y = in_place (Rune.jit' f) (x ()) in
+    equal ~msg bits_t expected (bits y);
+    takes ~msg:(msg ^ ": in place") true took
+  in
+  let first x = Nx.slice [ R (0, 3) ] x in
+  check ~msg:"updates that are the target's first elements" (fun x ->
+      Nx.scatter ~axis:0 p (first x) x);
+  check ~msg:"updates that are the target reversed" (fun x ->
+      Nx.scatter ~axis:0 p (first (Nx.flip x)) x);
+  check ~msg:"updates added, computed from the target" (fun x ->
+      Nx.scatter ~combine:Add ~axis:0 p (Nx.mul_s (first (Nx.flip x)) 2.) x)
+
+(* Lending over many leaves
+
+   Steps over leaves of two sizes, some donated, at float32, bfloat16 or int32,
+   on the host or cut along axis 0 across two software devices, where a reversed
+   read goes through the whole placement. A result is a leaf, or a multiple of
+   an argument the call keeps plus its reads of leaves: a leaf of its size at
+   its own index, reversed, as its maximum, or at its own index and one of those
+   two; a leaf of the other size as its maximum alone. On the host a result may
+   also be a scatter into a leaf, of updates from the leaf or from a kept
+   argument; a contraction whose [init] is a leaf, of the leaf or of a kept
+   argument; or a loop that carries a leaf. Elements at bfloat16 and int32 are
+   small integers, whose sums in a step stay exact. *)
+
+type lent_read = Own | Own_flip | Own_max | Flip | Max
+
+type lent_result =
+  | Leaf of int
+  | Reads of (int * lent_read) list
+  | Scatter of int * bool * bool
+      (** Into a leaf, of updates from that leaf where the first [bool], else
+          from a kept argument, added where the second. *)
+  | Contract of int * bool
+      (** Of [init] a leaf, and of that leaf as an operand where [bool], else of
+          a kept argument. *)
+  | Loop of int  (** A loop of two trips that carries a leaf. *)
+
+type lent_leaf = { wide : bool; donated : bool; operand : Operand.t }
+type lent_dtype = F32 | Bf16 | I32
+
+type lending = {
+  n : int;  (** A leaf's elements, or half of them where it is wide. *)
+  dtype : lent_dtype;
+  cut : bool;  (** Whether every value is cut across two devices. *)
+  leaves : lent_leaf array;
+  results : (bool * lent_result) array;  (** Each result, and whether wide. *)
+}
+
+let pp_lending ppf c =
+  let size wide = if wide then 2 * c.n else c.n in
+  let read ppf (k, r) =
+    let how =
+      match r with
+      | Own -> "own"
+      | Own_flip -> "own+flip"
+      | Own_max -> "own+max"
+      | Flip -> "flip"
+      | Max -> "max"
+    in
+    Format.fprintf ppf " + %s %d" how k
+  in
+  Format.fprintf ppf "%s%s; "
+    (match c.dtype with
+    | F32 -> "float32"
+    | Bf16 -> "bfloat16"
+    | I32 -> "int32")
+    (if c.cut then " cut over two devices" else "");
+  Array.iteri
+    (fun k l ->
+      Format.fprintf ppf "leaf %d: [%d] %a%s; " k (size l.wide) pp_view
+        l.operand.view
+        (if l.donated then " donated" else ""))
+    c.leaves;
+  let from b = if b then "it" else "x" in
+  Array.iteri
+    (fun j (wide, r) ->
+      Format.fprintf ppf "result %d: [%d] " j (size wide);
+      (match r with
+      | Leaf k -> Format.fprintf ppf "leaf %d" k
+      | Reads l ->
+          Format.pp_print_string ppf "x";
+          List.iter (read ppf) l
+      | Scatter (k, it, add) ->
+          Format.fprintf ppf "scatter into leaf %d, %s, from %s" k
+            (if add then "added" else "set")
+            (from it)
+      | Contract (k, it) ->
+          Format.fprintf ppf "contraction of init leaf %d, of %s" k (from it)
+      | Loop k -> Format.fprintf ppf "loop over leaf %d" k);
+      Format.pp_print_string ppf "; ")
+    c.results
+
+(* [lent_operand dtype view s at] is an operand of shape [s] in [view]: from the
+   pool at float32, else small integers. *)
+let lent_operand dtype view s at =
+  let o = of_pool view s at in
+  let small j _ = F (Float.of_int (((at + j) * 5 mod 17) - 8)) in
+  match dtype with
+  | F32 -> o
+  | Bf16 | I32 -> { o with values = Array.mapi small o.values }
+
+let lending_cases ~cuts ~sizes =
+  let open Gen in
+  let rec all = function
+    | [] -> constant []
+    | g :: gs ->
+        let+ x = g and+ xs = all gs in
+        x :: xs
+  in
+  (let* n = of_list sizes
+   and+ a = int_range 1 4
+   and+ r = int_range 1 4
+   and+ dtype =
+     frequency [ (3, constant F32); (1, constant Bf16); (1, constant I32) ]
+   and+ cut = frequency [ (4, constant false); (1, constant true) ] in
+   (* A cut gives each device a piece of at least one element. *)
+   let cut = cuts && cut && n >= 2 in
+   let leaf =
+     let+ wide = bool
+     and+ donated = frequency [ (5, constant true); (1, constant false) ]
+     and+ at = int_range 0 (Array.length pool - 1)
+     and+ view =
+       frequency
+         [
+           (5, constant Plain);
+           (1, of_list [ Flipped; Strided; Offset 1; Broadcast ]);
+         ]
+     in
+     (* A view placed across devices is a plain value there. *)
+     let view = if cut then Plain else view in
+     let s = [| (if wide then 2 * n else n) |] in
+     { wide; donated; operand = lent_operand dtype view s at }
+   in
+   (* A leaf in three is one no result reads. *)
+   let* leaves = array ~size:(constant a) leaf
+   and+ unread =
+     array ~size:(constant a) (map (fun k -> k = 0) (int_range 0 2))
+   in
+   let ks = List.init a Fun.id in
+   let read wide k =
+     let how l = map (Option.map (fun r -> (k, r))) (of_list l) in
+     if unread.(k) then constant None
+     else if leaves.(k).wide <> wide then how [ None; None; None; Some Max ]
+     else
+       how
+         [
+           None;
+           None;
+           Some Own;
+           Some Own;
+           Some Own_flip;
+           Some Own_max;
+           Some Flip;
+           Some Max;
+         ]
+   in
+   let result =
+     let* wide = bool in
+     let reads =
+       let+ l = all (List.map (read wide) ks) in
+       (wide, Reads (List.filter_map Fun.id l))
+     in
+     let is k = leaves.(k).wide = wide && not unread.(k) in
+     match List.filter is ks with
+     | [] -> reads
+     | own ->
+         let leaf = map (fun k -> (wide, Leaf k)) (of_list own) in
+         (* At float32 a compiled contraction whose products are [-0.] gives
+            [-0.] after an [init] of [-0.], and eager gives [+0.]. Eager is
+            right: the products sum from [+0.] and [init] is then added. The
+            compiled kernel adds them to [init] directly, a bug of the undonated
+            call too. Until it is fixed contractions are drawn over the small
+            integers of the other dtypes; the fix restores float32. *)
+         let kinds = if dtype = F32 then [ 0; 2 ] else [ 0; 1; 2 ] in
+         let built =
+           let+ k = of_list own
+           and+ kind = of_list kinds
+           and+ it = bool
+           and+ add = bool in
+           match kind with
+           | 0 -> (wide, Scatter (k, it, add))
+           | 1 -> (wide, Contract (k, it))
+           | _ -> (wide, Loop k)
+         in
+         frequency
+           ([ (5, reads); (1, leaf) ] @ if cut then [] else [ (2, built) ])
+   in
+   let+ results = array ~size:(constant r) result in
+   { n; dtype; cut; leaves; results })
+  |> with_pp pp_lending
+
+let contraction = Nx.Pattern.v "i j, j k -> i k | j"
+
+let lending_step (type v s d) (dt : (v, s) Nx.dtype) (of_int : int -> v)
+    ~(flip : (v, s, d) Nx.t -> (v, s, d) Nx.t) c
+    (((x : (v, s, d) Nx.t), y), leaves) =
+  let leaves = Array.of_list leaves in
+  let size wide = if wide then 2 * c.n else c.n in
+  let term (k, r) =
+    let a = leaves.(k) in
+    match r with
+    | Own -> a
+    | Own_flip -> Nx.add a (flip a)
+    | Own_max -> Nx.add a (Nx.max a)
+    | Flip -> flip a
+    | Max -> Nx.max a
+  in
+  let first a = Nx.slice [ R (0, 1) ] a in
+  let result j (wide, r) =
+    let kept = if wide then y else x and s = size wide in
+    match r with
+    | Leaf k -> leaves.(k)
+    | Reads l ->
+        let base = Nx.mul_s kept (of_int (j + 2)) in
+        List.fold_left (fun acc t -> Nx.add acc (term t)) base l
+    | Scatter (k, it, add) ->
+        let into = leaves.(k) in
+        let at = [| Int64.of_int (s - 1); 0L |] in
+        let p = Nx.place (Nx.placement into) (Nx.create Nx.int64 [| 2 |] at) in
+        let u = Nx.broadcast_to [| 2 |] (first (if it then into else kept)) in
+        let combine : Nx.combine = if add then Add else Set in
+        Nx.scatter ~combine ~axis:0 p u into
+    | Contract (k, it) ->
+        let column a = Nx.reshape [| s; 1 |] a in
+        let one = Nx.ones_like (Nx.reshape [| 1; 1 |] (first kept)) in
+        let a = if it then leaves.(k) else kept in
+        Nx.reshape [| s |]
+          (Nx.contract ~init:(column leaves.(k)) dt contraction (column a) one)
+    | Loop k ->
+        let row = Nx.reshape [| 1; s |] kept in
+        fst
+          (Rune.scan T.tensor T.tensor T.unit
+             (fun c r -> (Nx.add c r, ()))
+             ~init:leaves.(k)
+             (Nx.concatenate ~axis:0 [ row; row ]))
+  in
+  Array.to_list (Array.mapi result c.results)
+
+let lending_arguments dt c =
+  let size wide = [| (if wide then 2 * c.n else c.n) |] in
+  let kept wide =
+    make dt (size wide) (lent_operand c.dtype Plain (size wide) 3)
+  in
+  let leaf l = make dt (size l.wide) l.operand in
+  ((kept false, kept true), Array.to_list (Array.map leaf c.leaves))
+
+let lending_fn dt of_int ~flip c =
+  let leaves = T.(list tensor) in
+  Rune.jit
+    T.(pair (pair tensor tensor) leaves @-> returns leaves)
+    (lending_step dt of_int ~flip c)
+
+(* A run at a case's dtype and placement: [run dt of_int place flip], [of_int]
+   making an element of [dt], [place] moving a value made on the host where the
+   case's values lie, and [flip] reversing a value there. *)
+type 'r lent_run = {
+  run :
+    'v 's 'd.
+    ('v, 's) Nx.dtype ->
+    (int -> 'v) ->
+    (('v, 's, Nx.host) Nx.t -> ('v, 's, 'd) Nx.t) ->
+    (('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t) ->
+    'r;
+}
+
+let on_lending c k =
+  (* A copy across the devices, whose memory nothing shares. *)
+  let cut x = Nx.copy (Nx.place (on Cut) x) in
+  let across x = Nx.place (on Cut) (Nx.flip (Nx.place Two.on x)) in
+  match (c.dtype, c.cut) with
+  | F32, false -> k.run f32 Float.of_int Fun.id Nx.flip
+  | F32, true -> k.run f32 Float.of_int cut across
+  | Bf16, false -> k.run Nx.bfloat16 Float.of_int Fun.id Nx.flip
+  | Bf16, true -> k.run Nx.bfloat16 Float.of_int cut across
+  | I32, false -> k.run Nx.int32 Int32.of_int Fun.id Nx.flip
+  | I32, true -> k.run Nx.int32 Int32.of_int cut across
+
+(* [lending_call g dt place c ~donate] is [g], {!lending_fn} of [c], over fresh
+   arguments of [dt] that [place] places, the leaves [c] says donated where
+   [donate]: each result's codes, and on the host the leaf whose memory it lies
+   in, if any. A cut leaf's pieces have no address that leaves its memory
+   unshared, so across devices no result names a leaf. *)
+let lending_call g dt place c ~donate =
+  let (x, y), leaves = lending_arguments dt c in
+  let kept = (place x, place y) and leaves = List.map place leaves in
+  let address x = Nx.Repr.read ~by:"test" x Nx_array.buffer in
+  let memory = if c.cut then [] else List.map address leaves in
+  let give k a = if donate && c.leaves.(k).donated then Nx.donate a else a in
+  let before = Rune.evaluations () in
+  let results = g (kept, List.mapi give leaves) in
+  Compiled.here ();
+  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
+  let leaf r =
+    let m = address r in
+    List.find_index (fun b -> Rig.Buffer.overlaps b m) memory
+  in
+  List.map (fun r -> (codes r, leaf r)) results
+
+(* Whether result [r] reads leaf [k]. *)
+let lent_reads k = function
+  | Leaf l | Scatter (l, _, _) | Contract (l, _) | Loop l -> l = k
+  | Reads l -> List.mem_assoc k l
+
+(* [lending_pairs c] is, for each result, each leaf it may take and whether the
+   pair is clean, as rune.mli's Donation section states both: a plain donated
+   leaf of the result's size that the result is or reads at its own index, clean
+   where it reads it there alone, or that no result reads. A loop reads no leaf
+   at its own index; a scatter reads its target there, and a contraction its
+   [init]. *)
+let lending_pairs c =
+  let read k = Array.exists (fun (_, r) -> lent_reads k r) c.results in
+  let pair (wide, r) k =
+    let l = c.leaves.(k) in
+    if not (l.donated && l.operand.view = Plain && l.wide = wide) then None
+    else if not (lent_reads k r) then if read k then None else Some (k, true)
+    else
+      match r with
+      | Leaf _ -> Some (k, true)
+      | Reads l -> (
+          match List.assoc k l with
+          | Own -> Some (k, true)
+          | Own_flip | Own_max -> Some (k, false)
+          | Flip | Max -> None)
+      | Scatter (_, it, _) | Contract (_, it) -> Some (k, not it)
+      | Loop _ -> None
+  in
+  let ks = List.init (Array.length c.leaves) Fun.id in
+  Array.map (fun r -> List.filter_map (pair r) ks) c.results
+
+(* Whether results in leaves' memory, as [took] says, each read the leaf the
+   next one takes, around a cycle. *)
+let cycles c took =
+  let n = Array.length took in
+  let next j i =
+    i <> j
+    && Option.is_some took.(j)
+    &&
+    match took.(i) with
+    | Some k -> lent_reads k (snd c.results.(j))
+    | None -> false
+  in
+  let rec reaches start j seen =
+    List.exists
+      (fun i ->
+        next j i
+        && (i = start
+           || ((not (List.mem i seen)) && reaches start i (i :: seen))))
+      (List.init n Fun.id)
+  in
+  List.exists (fun j -> reaches j j [ j ]) (List.init n Fun.id)
+
+(* A call gives eager's values, its leaves donated or kept, whichever results
+   take a leaf's memory. *)
+let law_lending_values c =
+  Compiled.here ();
+  let eager, kept, donated =
+    on_lending c
+      {
+        run =
+          (fun dt of_int place flip ->
+            let eager =
+              lending_step dt of_int ~flip:Nx.flip c (lending_arguments dt c)
+            in
+            let g = lending_fn dt of_int ~flip c in
+            let call ~donate = lending_call g dt place c ~donate in
+            (List.map codes eager, call ~donate:false, call ~donate:true));
+      }
+  in
+  let pairs = lending_pairs c in
+  let took = Array.of_list (List.map snd donated) in
+  let read k = Array.exists (fun (_, r) -> lent_reads k r) c.results in
+  let some p = Array.exists Fun.id (Array.mapi p took) in
+  let is p = Array.exists (fun (_, r) -> p r) c.results in
+  cover "a leaf of one element" (c.n = 1);
+  cover "a view leaf" (Array.exists (fun l -> l.operand.view <> Plain) c.leaves);
+  cover "bfloat16" (c.dtype = Bf16);
+  cover "int32" (c.dtype = I32);
+  cover "two devices" c.cut;
+  cover "a scatter" (is (function Scatter _ -> true | _ -> false));
+  cover "a contraction" (is (function Contract _ -> true | _ -> false));
+  cover "a loop" (is (function Loop _ -> true | _ -> false));
+  cover "a result in a leaf's memory" (some (fun _ t -> Option.is_some t));
+  cover "a staged pair"
+    (some (fun j -> function
+      | Some k -> List.assoc_opt k pairs.(j) = Some false
+      | None -> false));
+  cover "a cycle of stores" (cycles c took);
+  cover "a leaf nothing reads taken"
+    (some (fun _ -> function Some k -> not (read k) | None -> false));
+  equal ~msg:"the leaves kept" (list codes_t) eager (List.map fst kept);
+  equal ~msg:"the leaves donated" (list codes_t) eager (List.map fst donated)
+
+(* The most pairs a choice of them holds, each leaf in one at most, and the most
+   clean pairs among the choices that hold as many: every choice tried. *)
+let greatest pairs =
+  let rec go j taken =
+    if j = Array.length pairs then (0, 0)
+    else
+      let take (k, clean) =
+        if List.mem k taken then None
+        else
+          let n, c = go (j + 1) (k :: taken) in
+          Some (n + 1, if clean then c + 1 else c)
+      in
+      List.fold_left max (go (j + 1) taken) (List.filter_map take pairs.(j))
+  in
+  go 0 []
+
+(* [c] with its leaves in the other order, and its results. *)
+let reversed c =
+  let rev a = Array.of_list (List.rev (Array.to_list a)) in
+  let leaf k = Array.length c.leaves - 1 - k in
+  let result (wide, r) =
+    match r with
+    | Leaf k -> (wide, Leaf (leaf k))
+    | Reads l -> (wide, Reads (List.map (fun (k, r) -> (leaf k, r)) l))
+    | Scatter (k, it, add) -> (wide, Scatter (leaf k, it, add))
+    | Contract (k, it) -> (wide, Contract (leaf k, it))
+    | Loop k -> (wide, Loop (leaf k))
+  in
+  { c with leaves = rev c.leaves; results = rev (Array.map result c.results) }
+
+(* As many results take a leaf's memory as the fitting pairs allow, and among
+   such choices as many in clean pairs: the two counts of a reference that tries
+   every choice, in either order of the leaves and of the results. On the host,
+   where a result's memory names its leaf. *)
+let law_lending_pairs c =
+  Compiled.here ();
+  let counts c =
+    let pairs = lending_pairs c in
+    let took =
+      on_lending c
+        {
+          run =
+            (fun dt of_int place flip ->
+              List.map snd
+                (lending_call
+                   (lending_fn dt of_int ~flip c)
+                   dt place c ~donate:true));
+        }
+    in
+    let count (n, clean) j = function
+      | None -> (n, clean)
+      | Some k -> (
+          match List.assoc_opt k pairs.(j) with
+          | Some true -> (n + 1, clean + 1)
+          | Some false -> (n + 1, clean)
+          | None ->
+              failf "result %d lies in leaf %d's memory, which does not fit" j k
+          )
+    in
+    snd
+      (List.fold_left
+         (fun (j, acc) l -> (j + 1, count acc j l))
+         (0, (0, 0))
+         took)
+  in
+  let reference = greatest (lending_pairs c) in
+  let fits =
+    Array.fold_left (fun n l -> n + List.length l) 0 (lending_pairs c)
+  in
+  cover "a pair left out" (fst reference < fits);
+  cover "a pair that is not clean" (snd reference < fst reference);
+  cover "a result left without a leaf" (fst reference < Array.length c.results);
+  let forward = counts c in
+  equal ~msg:"pairs, and clean pairs" (pair int int) reference forward;
+  equal ~msg:"the fields reversed" (pair int int) forward (counts (reversed c))
+
+(* Steps whose greatest set of pairs a walk in field order misses, and steps
+   that reach each kind of result, dtype and placement. *)
+let lending_examples =
+  let leaf ?(n = 4) ?(wide = false) ?(donated = true) ?(view = Plain)
+      ?(dtype = F32) at =
+    let s = [| (if wide then 2 * n else n) |] in
+    { wide; donated; operand = lent_operand dtype view s at }
+  in
+  let step ?(n = 4) ?(dtype = F32) ?(cut = false) leaves results =
+    {
+      n;
+      dtype;
+      cut;
+      leaves = Array.of_list leaves;
+      results = Array.of_list results;
+    }
+  in
+  let narrow l = (false, Reads l) in
+  [
+    (* A momentum step, the parameters first: they read the velocity at its own
+       index alone and themselves through their gradient too, and the velocity
+       reads the parameters through the gradient alone. *)
+    step
+      [ leaf 0; leaf 5 ]
+      [ narrow [ (0, Own_max); (1, Own) ]; narrow [ (1, Own); (0, Max) ] ];
+    (* A step at momentum 0: nothing reads the velocity, which the gradient
+       takes. *)
+    step [ leaf 0; leaf 5 ] [ narrow [ (0, Own_max) ]; narrow [ (0, Max) ] ];
+    (* Two results that each read the other's leaf: a cycle of stores. *)
+    step
+      [ leaf 0; leaf 5 ]
+      [ narrow [ (0, Own); (1, Own) ]; narrow [ (1, Own); (0, Own) ] ];
+    (* A leaf nothing reads frees a leaf for a clean pair: the second result
+       takes it, and the first the leaf it reads at its own index alone. *)
+    step
+      [ leaf 0; leaf 5; leaf 9 ]
+      [ narrow [ (0, Own); (1, Own_flip) ]; narrow [ (0, Own_flip) ] ];
+    (* More leaves that nothing reads than results: each result takes one. *)
+    step [ leaf 0; leaf 5; leaf 9 ] [ narrow [ (0, Own_flip) ] ];
+    (* A leaf returned twice, beside one nothing reads; a leaf kept, a view and
+       one of another size lend nothing. *)
+    step
+      [
+        leaf 0;
+        leaf 5;
+        leaf ~donated:false 9;
+        leaf ~wide:true 2;
+        leaf ~view:Strided 7;
+      ]
+      [
+        (false, Leaf 0);
+        (false, Leaf 0);
+        narrow [ (2, Own) ];
+        narrow [ (4, Own) ];
+      ];
+    (* Leaves of one element. *)
+    step ~n:1
+      [ leaf ~n:1 0; leaf ~n:1 5 ]
+      [ narrow [ (0, Own); (1, Max) ]; narrow [ (1, Own) ] ];
+    (* At bfloat16, a scatter whose updates read its target, which stages, a
+       contraction of a kept argument into its [init], and a scatter added from
+       a kept argument. *)
+    (let leaf = leaf ~dtype:Bf16 in
+     step ~dtype:Bf16
+       [ leaf 0; leaf 5; leaf 9 ]
+       [
+         (false, Scatter (0, true, false));
+         (false, Contract (1, false));
+         (false, Scatter (2, false, true));
+       ]);
+    (* At int32, a loop that takes the leaf nothing reads, beside a result that
+       stages, and a contraction of its [init] by itself. *)
+    (let leaf = leaf ~dtype:I32 in
+     step ~dtype:I32
+       [ leaf 0; leaf 5; leaf ~wide:true 9 ]
+       [ (false, Loop 0); narrow [ (0, Own_flip) ]; (true, Contract (2, true)) ]);
+    (* Across two devices, a cycle of stores and a result that reads its leaf
+       reversed, across the cut. *)
+    step ~cut:true
+      [ leaf 0; leaf 5; leaf 9 ]
+      [
+        narrow [ (0, Own); (1, Own) ];
+        narrow [ (1, Own); (0, Own) ];
+        narrow [ (2, Own_flip) ];
+      ];
+  ]
 
 (* A decoder's step over two donated pools: each scatters a token's row at the
    slot its table names, and the scores read both pools' new values back through
@@ -3733,7 +4309,8 @@ let test_scatter_held () =
     (Rig.allocation Rig.host (4 * n))
     (snd (List.find on_host (Rune.footprint s f (p, u))))
 
-(* A scatter's target lends to the scatter, first. *)
+(* A scatter reads its target at its own index, so its donated target lends to
+   it. *)
 let test_scatter_lends () =
   let p = Nx.create Nx.int64 [| 2 |] [| 2L; 0L |] in
   let u = Nx.create f32 [| 2 |] [| 9.; -0. |] in
@@ -7067,6 +7644,17 @@ let () =
              test "a contraction's init lends where its operands do not"
                test_contract_init;
              test "a scatter's target lends" test_scatter_lends;
+             test "a scatter whose updates read its target takes it"
+               test_scatter_reads_target;
+             prop ~count:20 ~examples:lending_examples
+               "a step over many leaves gives eager's values, donated or not"
+               (lending_cases ~cuts:true ~sizes:[ 1; 2; 3; 5; 300 ])
+               law_lending_values;
+             prop ~count:20
+               ~examples:(List.filter (fun c -> not c.cut) lending_examples)
+               "results take leaves as the greatest set of pairs does"
+               (lending_cases ~cuts:false ~sizes:[ 2; 3; 5 ])
+               law_lending_pairs;
              test "a scatter combines in a donated target" test_long_donated;
              test "a scatter returned twice takes a donated target once"
                test_long_twice;

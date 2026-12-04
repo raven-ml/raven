@@ -136,11 +136,11 @@ the compiled program.
 
 ## Donation
 
-A donated argument gives up its memory to the call, which may write a result
-into it. The donated value dies at the donation, and a later use raises
-(the Donation section of [`nx.mli`](../../nx/lib/nx.mli)); the handle the call
-consumed raises naming the entry point, here `Rune.jit'` (the Donation
-section of [`rune.mli`](../lib/rune.mli)):
+A donated argument gives up its memory to the call, which writes a result
+into it where one fits. The donated value dies at the donation, and a later
+use raises (the Donation section of [`nx.mli`](../../nx/lib/nx.mli)); the
+handle the call consumed raises naming the entry point, here `Rune.jit'`
+(the Donation section of [`rune.mli`](../lib/rune.mli)):
 
 ```ocaml {.run}
 let decay = Rune.jit' (fun w -> Nx.Infix.(w *$ 0.5))
@@ -181,9 +181,9 @@ Nx.to_array: float64 [3] was donated
 Nx.to_array: float64 [3] was donated to Rune.jit'
 ```
 
-A result's values are the same whether or not it takes a donated argument's
-memory, so `w'` equals `kept`. `w` died at its donation, and the second call
-took its memory.
+A donated call computes to the accuracy an undonated one does (the Numerics
+section), and a multiplication is exact, so `w'` equals `kept`. `w` died at
+its donation, and the second call took its memory.
 
 ## Checks
 

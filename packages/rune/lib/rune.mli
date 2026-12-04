@@ -1602,32 +1602,51 @@ val jit :
     A call consumes the handles among its arguments ({!Nx.section-moving}), as
     one operation consumes its operands, and a later use of a handle reads its
     elements or raises [Invalid_argument] naming the entry point.
-    A result may take a donated argument's memory instead of fresh memory
-    where the two have one dtype, element count and placement, no check reads
-    the argument, and the result either reads it only at each element's own
-    index (through elementwise functions, casts and bitcasts that keep the
-    width, reshapes in C order, copies, placements, a scatter's target or a
-    contraction's [init]), is the argument itself, or reads no donated
-    argument while nothing reads that one.
+    A result takes a donated argument's memory instead of fresh memory where
+    the two have one dtype, element count and placement, no check reads the
+    argument, and the result reads it at each element's own index (through
+    elementwise functions, casts and bitcasts that keep the width, reshapes
+    in C order, copies, placements, a scatter's target or a contraction's
+    [init]) whatever else it reads of it, is the argument itself, or the
+    argument is one nothing reads.
     A result that takes an argument's memory is stored over it: each other value
     of the call that reads the result reads it there, after the store, and each
     that reads the argument as it was reads it before. Where no order of the
     stores holds both, as for two results that each read the other's argument,
-    the latest result of the cycle that takes memory gives up that argument, and
-    the arguments are lent again without the pair. A donated argument that is
-    a view off 16 bytes or out of C order lends nothing, and its result is
-    fresh. One whose memory nx gives no consumer ({!Nx.section-moving}), as
-    one whose memory is shared, lends nothing either, and so does one that
-    another argument of the call lies over, as a handle passed twice. Where
-    a result would take such an argument's memory, the call copies the
-    argument into fresh memory and stores the result in the copy, and
-    {!footprint} counts the copy. Over several devices each piece of a
-    donated argument
-    lends its device's memory apart, to a piece of a result on that device. Each
-    donated argument lends to one result at most, the
-    results of a scatter first, and a scatter whose result takes its target's
-    memory writes only its updates there. A result's values are the same
-    either way.
+    one argument of the cycle is copied before its store, and what read it as
+    it was reads the copy. A result whose store reads its argument at another
+    element's index is computed in memory of its own first, then stored. On
+    one device the program holds the copy and that memory between calls;
+    over several, each call makes them and returns them once its work is done
+    ({!section-compiled}). A donated argument that is a view off 16 bytes or
+    out of C order lends nothing, and its result is fresh. One whose memory
+    nx gives no consumer ({!Nx.section-moving}), as one whose memory is
+    shared, lends nothing either, and so does one that another argument of
+    the call lies over, as a handle passed twice. Where a result would take
+    such an argument's memory, the call copies the argument into fresh
+    memory and stores the result in the copy, and {!footprint} counts the
+    copy. Over several devices each piece of a donated argument lends its
+    device's memory apart, to a piece of a result on that device.
+
+    Each donated argument lends to one result at most, and as many results
+    take an argument as the fitting pairs allow. Among such choices, the one
+    with the most results that are their argument, read it at its own index
+    alone, or take an argument nothing reads. The order of a structure's
+    fields chooses only among choices equal in both counts. A scatter whose
+    result takes its target's memory writes only its updates there.
+
+    The bytes a donated call takes are the compiler's, and can move with the
+    order of a structure's fields. A result computed apart first and a
+    cycle's copy lie in memory the program reserves in blocks of 256 bytes:
+    for arrays smaller than a block, a donated call can take more bytes than
+    the undonated one, which computes each result into fresh memory of its
+    size.
+
+    A call with a donated argument is a variant of its own
+    ({!section-compiled}): its kernels may combine a sum's terms in another
+    order than the undonated call's. Its results hold the accuracy
+    {!section-numerics} states, and are the undonated call's bit for bit
+    where every function is exact.
 
     A traced function reads a handle it captures as its arrays and consumes
     nothing: its memory is shared from then on ({!Nx.section-moving}), so its

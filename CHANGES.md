@@ -692,6 +692,11 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- A `Rune.jit` result takes a donated argument it reads at its own index,
+  whatever else it reads of it, or one nothing reads, and the most results
+  that can do so. A copy cuts a cycle of stores: a program may hold more.
+  A call's bytes can move with field order, and pass the undonated call's
+  over arrays under 256 bytes.
 - An entry point, a construct inside a `Rune.jit` included, raises nx's message
   under its own name for an argument or a result of its function that every
   operation refuses, as a donated array or a value of an inert interpretation.

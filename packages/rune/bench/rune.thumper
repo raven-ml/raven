@@ -13,6 +13,9 @@
 # forced: blessed Cuda/attention/jit-bf16-8x2048x110-full Cuda/attention/jit-grad-bf16-8x2048x110-full Cuda/attention/jit-grad-bf16-8x2048x256-full Cuda/attention/jit-bf16-2048x40x1024-full Cuda/attention/jit-grad-bf16-2048x40x1024-full under load 7.8 on 14 cores
 # pending: wall_time of Jit/dirichlet-f32-4Kx8, to record on a quiet machine
 # pending: wall_time of ConvGrad/conv-grad-f32-32x28x28x1-3x3-to-8, to record on a quiet machine
+# pending: wall_time of WarmStart/donated-reflect-2000-leaves, to record on a quiet machine
+# pending: alloc_words and wall_time of WarmStart/donated-ties-2000-leaves, to record on a quiet machine
+# forced: blessed WarmStart/donated-reflect-2000-leaves under load 25.1 on 14 cores
 
 Bodies/grad-scan-in-a-rule-in-a-total-scope-eager	alloc_words	exact	53733
 Bodies/grad-scan-in-a-rule-in-a-total-scope-eager	wall_time	batch=32	n=20	2.070e-04	2.020e-04 2.025e-04 2.025e-04 2.028e-04 2.033e-04 2.034e-04 2.037e-04 2.057e-04 2.057e-04 2.061e-04 2.079e-04 2.088e-04 2.093e-04 2.095e-04 2.101e-04 2.105e-04 2.108e-04 2.108e-04 2.109e-04 2.116e-04
@@ -197,6 +200,7 @@ TrainStep/train-step	alloc_words	exact	10339
 TrainStep/train-step	wall_time	batch=8	n=20	8.240e-04	7.294e-04 7.322e-04 7.539e-04 7.582e-04 7.851e-04 8.011e-04 8.107e-04 8.124e-04 8.133e-04 8.160e-04 8.320e-04 8.323e-04 8.332e-04 8.342e-04 8.346e-04 8.364e-04 8.375e-04 8.387e-04 8.402e-04 8.625e-04
 WarmStart/chain-100	alloc_words	batch=4	n=20	1.394e+05	1.363e+05 1.363e+05 1.365e+05 1.365e+05 1.394e+05 1.394e+05 1.394e+05 1.394e+05 1.394e+05 1.394e+05 1.395e+05 1.425e+05 1.425e+05 1.425e+05 1.425e+05 1.425e+05 1.425e+05 1.425e+05 1.425e+05 1.449e+05
 WarmStart/chain-100	wall_time	batch=16	n=20	6.140e-04	5.560e-04 5.604e-04 5.633e-04 5.646e-04 5.756e-04 5.781e-04 5.820e-04 5.834e-04 6.051e-04 6.111e-04 6.169e-04 6.183e-04 6.354e-04 6.373e-04 6.390e-04 6.403e-04 6.405e-04 6.457e-04 6.488e-04 6.506e-04
+WarmStart/donated-reflect-2000-leaves	alloc_words	exact	39620689
 WarmStart/donated-step-4096	alloc_words	batch=64	n=20	1.712e+04	1.709e+04 1.710e+04 1.710e+04 1.711e+04 1.711e+04 1.711e+04 1.712e+04 1.712e+04 1.712e+04 1.712e+04 1.713e+04 1.713e+04 1.713e+04 1.713e+04 1.714e+04 1.720e+04 1.720e+04 1.722e+04 1.723e+04 1.726e+04
 WarmStart/donated-step-4096	wall_time	batch=64	n=20	9.843e-05	8.358e-05 8.803e-05 9.026e-05 9.041e-05 9.065e-05 9.101e-05 9.225e-05 9.276e-05 9.350e-05 9.476e-05 1.021e-04 1.126e-04 1.153e-04 1.204e-04 1.240e-04 1.506e-04 1.536e-04 1.884e-04 2.954e-04 3.632e-04
 WarmStart/transposed-matmul-64	alloc_words	batch=32	n=20	3.096e+04	3.077e+04 3.083e+04 3.084e+04 3.085e+04 3.087e+04 3.090e+04 3.092e+04 3.093e+04 3.094e+04 3.095e+04 3.097e+04 3.097e+04 3.101e+04 3.101e+04 3.104e+04 3.107e+04 3.115e+04 3.125e+04 3.130e+04 3.236e+04

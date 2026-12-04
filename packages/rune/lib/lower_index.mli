@@ -44,8 +44,12 @@ type dst =
   | Holding of Ops.t
       (** [Holding s]: [s] is storage of [into]'s parts flat in C order that
           holds them already, such as a loop's carry that [into] reads. The
-          caller guarantees that neither [idx] nor [updates] reads [s]: the
-          scatter's kernel reads them while it writes [s]. *)
+          scatter's kernel reads [idx] and [updates] while it writes [s]. Where
+          one of them reads [s]'s storage through another argument, as a
+          scatter's updates computed from a donated target do once the caller
+          puts the target's storage in place of [s], the kernel reads that
+          storage as it was before the kernel, through a copy tolk makes
+          ({!Tolk.Schedule.create_schedule}). *)
 
 val scatter :
   ?dst:dst ->

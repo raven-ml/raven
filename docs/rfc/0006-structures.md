@@ -493,24 +493,36 @@ val while_loop : cond:('p -> (bool, Nx.bool_elt) Nx.t) -> body:('p -> 'p) -> 'p 
    covers its view on every placement; a consumed leaf that is a broadcast or
    a partial view raises, naming the leaf and `Nx.copy`. Each device-context
    scalar has a cell of its own.
-5. **Lending.** A result may take the storage of a consumed leaf when all of
+5. **Lending.** A result takes the storage of a consumed leaf when all of
    these hold: equal dtype, byte size and placement; the storage is a buffer
-   that no program binds and that seeds no other leaf of the call; no kernel
-   reads the input after the first kernel that writes the result, and that
-   kernel reads it only when the result derives from it at its own index
-   (every path from input to result is elementwise, an equal-width cast, a
-   reshape or a contiguous marker: RFC 0001's conditions). Partners are chosen
-   once per program, in three passes: first the results of an indexed write
-   that starts from a consumed input, which may take only that input; then the
-   results that derive from a consumed input at their own index, a consumed
-   input returned unchanged included; then the rest, in increasing order of
-   their first write, which lends as much storage as any pairing can. Walk
-   order breaks ties, each storage lends at most once, and a result without a
-   partner gets fresh storage. Its analyses run in time linear in the
-   program's schedule and its leaves; the third pass scans the free inputs
-   for each of its results. A result that derives from a consumed
-   input keeps its placement (RFC 0005). `RUNE_JIT_DEBUG=1` reports each
-   pairing: `arg 2.0.keys -> result 1.0.keys reused`.
+   that no program binds and that seeds no other leaf of the call; no check
+   reads the leaf; and the result derives from the leaf at its own index
+   (some path from input to result is elementwise, an equal-width cast, a
+   reshape or a contiguous marker: RFC 0001's conditions), is the leaf
+   returned unchanged, or the leaf is one nothing reads. The compiler orders
+   every other read of the leaf. A kernel that reads the leaf as it was runs
+   before the store over it. A store whose value reads its destination at
+   another index is computed into storage of its own first. A cycle of
+   stores, as two results that each read the other's leaf make, is cut by a
+   copy of one leaf, and lending tests for none. Partners are chosen once per
+   program, as a matching: as many pairs as the fitting pairs allow, and
+   among such choices the most pairs whose store cannot be computed apart
+   first (the result is the leaf, derives from it at its own index alone, or
+   takes a leaf nothing reads). Walk order chooses only among choices equal
+   in both counts, each storage lends at most once, and a result without a
+   partner gets fresh storage. The leaves nothing reads are a pool for each
+   class of dtype, size and placement, one vertex of the matching that as
+   many results may hold as the pool has leaves: as vertices of their own
+   they would cost an edge for each result and leaf of a class. The reach
+   analysis runs in time linear in the program. The matching enters the
+   results one at a time, each along the cheapest path from it, found by a
+   search in order of cost that ends at the first free leaf or pool it
+   labels at the least distance. An entry whose result reaches one at that
+   distance reads only its own own-index reads, so a step whose results
+   each do costs time linear in those reads. At worst an entry searches its
+   class, `V` vertices and `E` edges in time `O((V + E) log V)`, and a class
+   of `n` results costs `n` times that. A result that derives from a
+   consumed input keeps its placement (RFC 0005).
 6. **Under an enclosing transformation** a compiled function runs its source,
    as it does today (`jit.ml:3783`), checks nothing and consumes nothing.
 7. **Failure.** A call that raises before its first kernel is queued consumes

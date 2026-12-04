@@ -1422,6 +1422,46 @@ let warm_rows () =
     in
     synced (step (Nx.donate (Nx.copy w)) g)
   in
+  (* A step's first call over 1,000 parameters of 4 elements, each returned plus
+     its reverse, and 1,000 donated buffers it does not read: 2,000 donated
+     leaves. Each result takes an unread buffer's memory. A choice that
+     allocates as it searches, and searches more with each leaf, costs millions
+     of words more; one that searches more without allocating shows in time
+     alone. *)
+  let params =
+    List.init 1000 (fun i -> Nx.slice [ Nx.R (4 * i, (4 * i) + 4) ] w)
+  in
+  let reflect (ws, _) = List.map (fun w -> Nx.add w (Nx.flip w)) ws in
+  let state = Nx.Ptree.(pair (list tensor) (list tensor)) in
+  let leaves () = List.map (fun p -> Nx.donate (Nx.copy p)) params in
+  let many () =
+    let step = Rune.jit Nx.Ptree.(state @-> returns (list tensor)) reflect in
+    synced_all Nx.Ptree.(list tensor) (step (leaves (), leaves ()))
+  in
+  (* A step's first call over 1,000 donated buffers [b] of 4 elements, then
+     1,000 [q]. Results [b_p + b_(p+1)] take their [b_p] in clean pairs; then
+     each result [b_0 + flip b_0 + q_i + flip q_i] takes its [q_i], which costs
+     what every [b] down the chain costs it. A choice that walks the chain for
+     each such result takes time that grows with the square of the leaves and
+     allocates no more, so this row's time guards it. *)
+  let tail =
+    List.init 1000 (fun i -> Nx.slice [ Nx.R (4 * i, (4 * i) + 4) ] g)
+  in
+  let ties (bs, qs) =
+    let rec chain = function
+      | b :: (c :: _ as rest) -> Nx.add b c :: chain rest
+      | [ b ] -> [ Nx.add b b ]
+      | [] -> []
+    in
+    let around x = Nx.add x (Nx.flip x) in
+    let b0 = around (List.hd bs) in
+    chain bs @ List.map (fun q -> Nx.add b0 (around q)) qs
+  in
+  let tied () =
+    let step = Rune.jit Nx.Ptree.(state @-> returns (list tensor)) ties in
+    let leaves l = List.map (fun p -> Nx.donate (Nx.copy p)) l in
+    synced_all Nx.Ptree.(list tensor) (step (leaves params, leaves tail))
+  in
   (* A layer's first call over a weight stored transposed, as an imported
      checkpoint's [out; in] matrix is read as [in; out]. *)
   let m = Nx.reshape [| 64; 64 |] w and xs = Nx.reshape [| 64; 64 |] g in
@@ -1436,6 +1476,12 @@ let warm_rows () =
     Thumper.bench_with_setup "donated-step-4096"
       ~setup:(fun () -> ignore (donated ()))
       donated;
+    Thumper.bench_with_setup "donated-reflect-2000-leaves"
+      ~setup:(fun () -> ignore (many ()))
+      many;
+    Thumper.bench_with_setup "donated-ties-2000-leaves"
+      ~setup:(fun () -> ignore (tied ()))
+      tied;
     Thumper.bench_with_setup "transposed-matmul-64"
       ~setup:(fun () -> ignore (transposed ()))
       transposed;
