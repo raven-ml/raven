@@ -21966,6 +21966,18 @@ let unlisted all ks =
       List.filter (fun key -> not (List.mem key all)) listed)
     ks
 
+(* Programs over plain [3; 5] rows of each word carrier whose scan takes a
+   direct kernel: a drawn case is of float32, int32 or uint32 in about one case
+   in thirty, and only one of plain rows and a term of one op reaches a direct
+   kernel, so some runs of 300 drew none. *)
+let direct_scans =
+  let case (type v s) (dt : (v, s) D.t) seed =
+    let x = Kernels_cases.seeded dt [| 3; 5 |] seed in
+    let y = Kernels_cases.seeded dt [| 3; 5 |] (seed + 1) in
+    (Kernels_cases.Pair (x, y), seed, Kernels_cases.Plain)
+  in
+  [ case D.Float32 7; case D.Int32 2; case D.Uint32 2 ]
+
 let law_keys case =
   let classes = ref [] and quads = ref [] and directs = ref false in
   let all = Nx_metal.Loop.keys () in
@@ -23726,7 +23738,7 @@ let () =
            ];
          group "keys"
            [
-             prop ~count:300
+             prop ~count:300 ~examples:direct_scans
                "an interpreter's key holds the classes of its tape's kinds and \
                 its scan's chain, and no other, and Loop.keys lists it"
                Kernels_cases.split_cases law_keys;
