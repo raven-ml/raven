@@ -1311,15 +1311,17 @@ let writing =
           let t = Quill_doc.with_regions (parse ~file cell_src) rs in
           equal (list region) rs (regions (parse ~file (Quill_doc.to_string t))));
       cases "a figure's destination percent-encodes the notebook's name" ~id:fst
-        [
-          ("a#b.md", "a%23b.figures/");
-          ("a?b.md", "a%3Fb.figures/");
-          ("notes:v2.md", "notes%3Av2.figures/");
-          ("a&amp;b.md", "a%26amp%3Bb.figures/");
-          ("my notes.md", "my%20notes.figures/");
-          ("\xc3\xa9t\xc3\xa9.md", "%C3%A9t%C3%A9.figures/");
-          ("a-b_c.~d.md", "a-b_c.~d.figures/");
-        ]
+        ([
+           ("a#b.md", "a%23b.figures/");
+           ("a?b.md", "a%3Fb.figures/");
+           ("a&amp;b.md", "a%26amp%3Bb.figures/");
+           ("my notes.md", "my%20notes.figures/");
+           ("\xc3\xa9t\xc3\xa9.md", "%C3%A9t%C3%A9.figures/");
+           ("a-b_c.~d.md", "a-b_c.~d.figures/");
+         ]
+        (* Windows names no file with a colon: its paths read one as a drive's
+           or a stream's. *)
+        @ if Sys.win32 then [] else [ ("notes:v2.md", "notes%3Av2.figures/") ])
         (fun (file, dest) ->
           let t =
             Quill_doc.with_regions (parse ~file cell_src) [ figure_region "a" ]
