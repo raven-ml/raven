@@ -1180,6 +1180,87 @@ let grad_law ?(composed = false) ?wide (module S : Nx.Devices) ~vmap c =
           v_terms.(j) +. ((floor +. under) *. Float.of_int n))
   | _ -> invalid_arg "Attentions.grad_law"
 
+(* The compiled gradient in each strict subset of the query, keys and values,
+   the others captured, against the compiled gradient in all three: each
+   cotangent the subset's call returns is the full call's for that operand, bit
+   for bit, as both compute it with the same kernels or operations. *)
+let subsets_law (module S : Nx.Devices) c =
+  let (F dt) = float_dtype c.dtype in
+  let {
+    q;
+    k;
+    v;
+    table;
+    lengths;
+    docs;
+    spans;
+    positions;
+    blocks;
+    slopes;
+    kept;
+    _;
+  } =
+    inputs c
+  in
+  let place x = Nx.place S.on (Nx.cast dt x) in
+  let wo = place (draw c 4 [| c.lead; c.hq; c.tq; c.dv |]) in
+  let wl = place (draw c 5 [| c.lead; c.hq; c.tq |]) in
+  let xs = [ place q; place k; place v ] in
+  let acc = Nx.float32 in
+  let loss = function
+    | [ q; k; v ] ->
+        let o, lse =
+          call acc c ~table ~lengths ~docs ~positions ~spans ~blocks ~slopes
+            ~kept q k v
+        in
+        let finite x = Nx.where (Nx.isfinite x) x (Nx.zeros_like x) in
+        Nx.add
+          (Nx.sum (Nx.mul (Nx.cast acc wo) (Nx.cast acc o)))
+          (Nx.sum (Nx.mul (Nx.cast acc wl) (finite lse)))
+    | _ -> invalid_arg "Attentions.subsets_law"
+  in
+  (* [xs] with [ys] at the positions [picked]. *)
+  let whole picked ys =
+    List.mapi
+      (fun i x ->
+        match List.find_index (Int.equal i) picked with
+        | Some j -> List.nth ys j
+        | None -> x)
+      xs
+  in
+  let compiled picked =
+    let f ys =
+      Rune.grad Nx.Ptree.(list tensor) (fun ys -> loss (whole picked ys)) ys
+    in
+    let g = Rune.jit Nx.Ptree.(list tensor @-> returns (list tensor)) f in
+    let before = Rune.evaluations () in
+    let gs = g (List.map (List.nth xs) picked) in
+    equal ~msg:"compiled, not evaluated" Testable.int 0
+      (Rune.evaluations () - before);
+    List.map (fun x -> Nx.to_array (Nx.place Nx.Host.on x)) gs
+  in
+  Compiled.set S.v;
+  let full = Array.of_list (compiled [ 0; 1; 2 ]) in
+  let names = [| "q"; "k"; "v" |] in
+  List.iter
+    (fun picked ->
+      let over = String.concat " " (List.map (Array.get names) picked) in
+      List.iter2
+        (fun i g ->
+          equal
+            ~msg:(Printf.sprintf "%s's over %s" names.(i) over)
+            Testable.(array float_exact)
+            full.(i) g)
+        picked (compiled picked))
+    [ [ 0 ]; [ 1 ]; [ 2 ]; [ 0; 1 ]; [ 0; 2 ]; [ 1; 2 ] ]
+
+let subset_examples =
+  let b = base (Nx.Dtype.Any Nx.float32) in
+  [
+    { b with mask = Unmasked; tq = 40; tk = 48; dk = 32; dv = 16 };
+    { b with page = Some 16; holes = true; tq = 40; tk = 64 };
+  ]
+
 (* Heads of every size
 
    Each head dimension once per dtype, keys and values alike, then wide keys

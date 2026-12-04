@@ -696,6 +696,9 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- The eager gradient and jvp of `Nx.attention` compute no tangent or
+  cotangent of a query, keys or values the differentiation does not track,
+  such as a captured key cache.
 - A compiled assembly that holds one value at two regions, as
   `Nx.concatenate [y; y]` of a `Rune.scan`'s rows or a `Rune.remat`'s
   gradient, writes both, where it left all but one unwritten.

@@ -981,8 +981,9 @@ let rec forms = function
         3 + Bool.to_int spec.paged + Bool.to_int spec.lengths
       in
       let loads = Array.sub data first (Array.length spec.tangents) in
+      let qkv = List.filteri (fun j _ -> spec.tracked.(j)) [ 0; 1; 2 ] in
       Array.append
-        (Array.map form (Array.sub data 0 3))
+        (Array.of_list (List.map (fun j -> form data.(j)) qkv))
         (Array.of_list
            (List.filteri (fun j _ -> spec.tangents.(j)) (Array.to_list (Array.map form loads))))
   | Switch { branches; _ } ->

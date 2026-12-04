@@ -2204,11 +2204,11 @@ and derive ?totals ~name ~tape i p xs =
           | _ -> (Program.V y, None))
         out)
 
-(* Attention's derivative: the operation on the primals, and, where an
-   operand has a tangent, [Attention_linear] of their tangents, performed
-   outward so that reverse mode transposes it and a compiled call lowers it
-   whole ({!Attention}). The keys' and values' tangents are zeros where they
-   have none, and each float load's that has one is passed. *)
+(* Attention's derivative: the operation on the primals, and, where an operand
+   has a tangent, [Attention_linear] of their tangents, performed outward so
+   that reverse mode transposes it and a compiled call lowers it whole
+   ({!Attention}). The tangent of each of the query, keys and values that has
+   one is passed, then each float load's that has one. *)
 and attention : type r. name:string -> Prim.interpretation -> by:string -> r Prim.t -> r
     =
  fun ~name i ~by op ->
@@ -2242,6 +2242,9 @@ and attention : type r. name:string -> Prim.interpretation -> by:string -> r Pri
           || Array.exists Fun.id marked)
       then (o, lse)
       else
+        let tracked =
+          [| has_tangent i a.q; has_tangent i k; has_tangent i v |]
+        in
         let t x =
           match Prim.payload i x with
           | Some (Dual d) -> Program.V d.tangent
@@ -2261,7 +2264,8 @@ and attention : type r. name:string -> Prim.interpretation -> by:string -> r Pri
         let args =
           Array.concat
             [
-              [| t a.q; t k; t v |];
+              List.filteri (fun j _ -> tracked.(j)) [ a.q; k; v ]
+              |> List.map t |> Array.of_list;
               Array.of_list
                 (List.map
                    (fun (Prim.Any x) -> t x)
@@ -2274,6 +2278,7 @@ and attention : type r. name:string -> Prim.interpretation -> by:string -> r Pri
             scale = a.scale;
             paged = Option.is_some table;
             lengths = Option.is_some a.lengths;
+            tracked;
             tangents = marked;
           }
         in

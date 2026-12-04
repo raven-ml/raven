@@ -17,7 +17,11 @@
 # pending: alloc_words and wall_time of WarmStart/donated-ties-2000-leaves, to record on a quiet machine
 # pending: wall_time of Jit/scatter-1024x16-of-a-view-off-16, to record on a quiet machine
 # forced: blessed WarmStart/donated-reflect-2000-leaves under load 25.1 on 14 cores
+# pending: wall_time of Attention/query-grad-2x4x64x512, Attention/query-jvp-2x4x64x512 and Attention/values-jvp-2x4x64x512, to record on a quiet machine
 
+Attention/query-grad-2x4x64x512	alloc_words	exact	7182
+Attention/query-jvp-2x4x64x512	alloc_words	exact	5686
+Attention/values-jvp-2x4x64x512	alloc_words	exact	4298
 Bodies/grad-scan-in-a-rule-in-a-total-scope-eager	alloc_words	exact	53077
 Bodies/grad-scan-in-a-rule-in-a-total-scope-eager	wall_time	batch=32	n=20	2.070e-04	2.020e-04 2.025e-04 2.025e-04 2.028e-04 2.033e-04 2.034e-04 2.037e-04 2.057e-04 2.057e-04 2.061e-04 2.079e-04 2.088e-04 2.093e-04 2.095e-04 2.101e-04 2.105e-04 2.108e-04 2.108e-04 2.109e-04 2.116e-04
 ConvGrad/conv-grad-f32-32x28x28x1-3x3-to-8	alloc_words	exact	4991

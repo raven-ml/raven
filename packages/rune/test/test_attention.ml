@@ -879,6 +879,82 @@ let law_grad ((D (_, acc) as d), c) compiled =
     (List.combine [ "q"; "k"; "v"; "slopes" ] g)
     (compiled ())
 
+(* The positions of [grad_loss]'s operands in [subset], a mask of its four, and
+   its operands [xs] with [ys] in their places. *)
+let picked subset =
+  List.filter (fun i -> subset land (1 lsl i) <> 0) [ 0; 1; 2; 3 ]
+
+let whole picked xs ys =
+  List.mapi
+    (fun i x ->
+      match List.find_index (Int.equal i) picked with
+      | Some j -> List.nth ys j
+      | None -> x)
+    xs
+
+let names = [| "q"; "k"; "v"; "slopes" |]
+let over picked = String.concat " " (List.map (Array.get names) picked)
+
+(* The gradient in some of [grad_loss]'s operands, the others captured, is the
+   full gradient's entries at them, for each subset: the transpose computes no
+   cotangent of a captured operand, and those it computes read what the full
+   gradient's read, bit for bit. *)
+let law_part (D (_, acc), c) =
+  cover "paged" (c.page <> None);
+  cover "lengths" (c.lengths <> None);
+  let c = { c with alibi = true } in
+  let xs, loss = grad_loss acc c in
+  let g = Array.of_list (Rune.grad T.(list tensor) loss xs) in
+  for subset = 1 to 14 do
+    let picked = picked subset in
+    let g' =
+      Rune.grad
+        T.(list tensor)
+        (fun ys -> loss (whole picked xs ys))
+        (List.map (List.nth xs) picked)
+    in
+    List.iter2
+      (fun i g' ->
+        equal
+          ~msg:(Printf.sprintf "%s's over %s" names.(i) (over picked))
+          (array float_exact)
+          (Nx.to_array g.(i))
+          (Nx.to_array g'))
+      picked g'
+  done
+
+(* The jvp in some of [grad_loss]'s operands, the others captured, is the full
+   jvp along the same tangents and zeros at the others, for each subset: the
+   derivative drops each term of a captured operand, which adds a zero to the
+   full one's. So the two agree bit for bit, but for the sign of a zero. *)
+let law_jvp_part (D (_, acc), c) =
+  cover "paged" (c.page <> None);
+  cover "lengths" (c.lengths <> None);
+  let c = { c with alibi = true } in
+  let xs, loss = grad_loss acc c in
+  let ts =
+    List.mapi (fun i x -> draw acc c (20. +. Float.of_int i) (Nx.shape x)) xs
+  in
+  let unsigned x = Array.map (fun v -> v +. 0.) (Nx.to_array x) in
+  for subset = 1 to 14 do
+    let picked = picked subset in
+    let at xs = List.map (List.nth xs) picked in
+    let zeros = List.map Nx.zeros_like xs in
+    let _, d =
+      Rune.jvp T.(list tensor) T.tensor loss xs (whole picked zeros (at ts))
+    in
+    let _, d' =
+      Rune.jvp
+        T.(list tensor)
+        T.tensor
+        (fun ys -> loss (whole picked xs ys))
+        (at xs) (at ts)
+    in
+    equal
+      ~msg:("over " ^ over picked)
+      (array float_exact) (unsigned d) (unsigned d')
+  done
+
 (* The eager derivative under lengths computes over groups of lead indices,
    those whose lengths round up to one power of two of keys, at most [tk], and
    puts their results back in the lead's order. Covered: groups that interleave,
@@ -1411,6 +1487,24 @@ let () =
                "is within four times one device's bounds"
                (Gen.with_pp pp_typed (redrawn cut_examples))
                law_cut;
+           ];
+         group "the eager gradient"
+           [
+             prop ~count:30 "in some operands is the full one's part"
+               (any_of wide case) law_part;
+           ];
+         group "the gradient compiled"
+           [
+             cases "in some operands is the full one's part"
+               ~id:(Format.asprintf "%a" Attentions.pp)
+               Attentions.subset_examples (fun c ->
+                 Rune_support.Compiled.here ();
+                 Attentions.subsets_law (module Nx.Host) c);
+           ];
+         group "the eager jvp"
+           [
+             prop ~count:30 "in some operands is the full one's along zeros"
+               (any_of wide case) law_jvp_part;
            ];
          group "the gradient compiled and in forward mode"
            [

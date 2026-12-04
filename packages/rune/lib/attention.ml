@@ -36,6 +36,7 @@ type spec = {
   scale : float;
   paged : bool;
   lengths : bool;
+  tracked : bool array;
   tangents : bool array;
 }
 
@@ -396,40 +397,68 @@ let where_kept e pc x =
 let tangent (type v s w r a d) e spec ~(acc : (float, a) D.t)
     (q : (v, s, d) Nx.t) (kv : (v, s, d) Nx.kv) lengths
     (loads : d Prim.any list) (o : (w, r, d) Nx.t) (lse : (float, a, d) Nx.t)
-    (dq : (v, s, d) Nx.t) (dk : (v, s, d) Nx.t) (dv : (v, s, d) Nx.t)
-    (dloads : d Prim.any list) : (w, r, d) Nx.t * (float, a, d) Nx.t =
+    (dq : (v, s, d) Nx.t option) (dk : (v, s, d) Nx.t option)
+    (dv : (v, s, d) Nx.t option) (dloads : d Prim.any list) :
+    (w, r, d) Nx.t * (float, a, d) Nx.t =
   let pc = pieces e spec ~acc q kv lengths loads lse in
   let l = pc.lead in
   let hk = Nx.dim (-3) pc.k in
-  let dk, dv =
-    match pc.positions with
-    | Some p -> (paged_read e p dk, paged_read e p dv)
-    | None -> (dk, dv)
+  (* A key's or value's tangent read as the keys are; one the call does not
+     track is zero, and each term it would enter is dropped. *)
+  let keys x =
+    let x = match pc.positions with Some p -> paged_read e p x | None -> x in
+    within e lengths x
   in
-  let dk = within e lengths dk and dv = within e lengths dv in
+  let dk = Option.map keys dk and dv = Option.map keys dv in
   let raw a b =
     reshape e pc.f
       (contract acc ~lead:l "# h g i d, # h j d -> # h g i j | d" (grouped e pc ~hk a) b)
   in
-  let ds = Nx.add (raw dq pc.k) (raw q dk) in
-  let ds = Nx.mul ds (Nx.scalar_like ds spec.scale) in
-  let dx =
-    match (plan spec).tangent with
-    | None -> Nx.zeros_like pc.s
-    | Some tp ->
-        map1 e acc pc.f tp ((Prim.Any pc.s :: loads) @ (Prim.Any ds :: dloads))
+  let ds =
+    match (dq, dk) with
+    | Some dq, Some dk -> Some (Nx.add (raw dq pc.k) (raw q dk))
+    | Some dq, None -> Some (raw dq pc.k)
+    | None, Some dk -> Some (raw q dk)
+    | None, None -> None
   in
-  let t = where_seen e pc (Nx.mul pc.p dx) in
-  let dlse = Nx.sum ~axes:[ l + 2 ] t in
   let prod a b =
-    let y = contract acc ~lead:l "# h g i j, # h j c -> # h g i c | j" (grouped e pc ~hk a) b in
+    let y =
+      contract acc ~lead:l "# h g i j, # h j c -> # h g i c | j"
+        (grouped e pc ~hk a) b
+    in
     reshape e (Nx.shape o) y
   in
-  let os = Nx.shape o in
-  let dlse_o = Nx.mul (spread e ~ones:1 os dlse) (Nx.cast acc o) in
-  let dout =
-    Nx.add (Nx.sub (prod (where_kept e pc t) pc.v) dlse_o) (prod pc.pk dv)
+  (* The score's tangent, where the query, the keys or a load moves it: its
+     terms of [l̇se] and [ȯ]. *)
+  let scored =
+    if Option.is_none ds && dloads = [] then None
+    else
+      let ds =
+        match ds with
+        | Some ds -> Nx.mul ds (Nx.scalar_like ds spec.scale)
+        | None -> Nx.zeros_like pc.s
+      in
+      let dx =
+        match (plan spec).tangent with
+        | None -> Nx.zeros_like pc.s
+        | Some tp ->
+            map1 e acc pc.f tp
+              ((Prim.Any pc.s :: loads) @ (Prim.Any ds :: dloads))
+      in
+      let t = where_seen e pc (Nx.mul pc.p dx) in
+      let dlse = Nx.sum ~axes:[ l + 2 ] t in
+      let os = Nx.shape o in
+      let dlse_o = Nx.mul (spread e ~ones:1 os dlse) (Nx.cast acc o) in
+      Some (Nx.sub (prod (where_kept e pc t) pc.v) dlse_o, dlse)
   in
+  let dout =
+    match (scored, dv) with
+    | Some (d, _), Some dv -> Nx.add d (prod pc.pk dv)
+    | Some (d, _), None -> d
+    | None, Some dv -> prod pc.pk dv
+    | None, None -> Nx.zeros_like (Nx.cast acc o)
+  in
+  let dlse = match scored with Some (_, d) -> d | None -> Nx.zeros_like lse in
   (Nx.cast (Nx.dtype o) dout, dlse)
 
 let cotangent (type v s w r a d) e spec ~(acc : (float, a) D.t)
@@ -439,44 +468,71 @@ let cotangent (type v s w r a d) e spec ~(acc : (float, a) D.t)
   let pc = pieces e spec ~acc q kv lengths loads lse in
   let l = pc.lead in
   let hk = Nx.dim (-3) pc.k in
-  let bo = Nx.cast acc bo and o = Nx.cast acc o in
-  let delta = Nx.sub (Nx.sum ~axes:[ l + 2 ] (Nx.mul bo o)) blse in
-  let dp =
-    reshape e pc.f
-      (contract acc ~lead:l "# h g i c, # h j c -> # h g i j | c" (grouped e pc ~hk bo) pc.v)
-  in
-  let ds =
-    where_seen e pc
-      (Nx.mul pc.p (Nx.sub (where_kept e pc dp) (spread e ~ones:1 pc.f delta)))
-  in
+  let vt = Nx.dtype q in
+  let bo = Nx.cast acc bo in
   (* The program's transpose: the score's cotangent [ds] read back to the
-     operands its tangent was computed from: operand 0, then each marked
-     load. *)
+     operands its tangent was computed from: operand 0, then each marked load.
+     Only the query's, the keys' and the loads' cotangents read it. *)
   let reads =
-    Array.map
-      (Option.map (fun one ->
-           where_seen e pc
-             (map1 e acc pc.f one ((Prim.Any pc.s :: loads) @ [ Prim.Any ds ]))))
-      (plan spec).reads
+    lazy
+      (let o = Nx.cast acc o in
+       let delta = Nx.sub (Nx.sum ~axes:[ l + 2 ] (Nx.mul bo o)) blse in
+       let dp =
+         reshape e pc.f
+           (contract acc ~lead:l "# h g i c, # h j c -> # h g i j | c"
+              (grouped e pc ~hk bo) pc.v)
+       in
+       let ds =
+         where_seen e pc
+           (Nx.mul pc.p
+              (Nx.sub (where_kept e pc dp) (spread e ~ones:1 pc.f delta)))
+       in
+       Array.map
+         (Option.map (fun one ->
+              where_seen e pc
+                (map1 e acc pc.f one
+                   ((Prim.Any pc.s :: loads) @ [ Prim.Any ds ]))))
+         (plan spec).reads)
   in
   let zero () = Nx.zeros_like pc.s in
-  let bs = Option.value reads.(0) ~default:(zero ()) in
-  let rbar = Nx.mul bs (Nx.scalar_like bs spec.scale) in
-  let gr = grouped e pc ~hk rbar in
+  let gr =
+    lazy
+      (let bs = Option.value (Lazy.force reads).(0) ~default:(zero ()) in
+       let rbar = Nx.mul bs (Nx.scalar_like bs spec.scale) in
+       grouped e pc ~hk rbar)
+  in
+  (* An operand's cotangent where it is tracked; the keys' and values' written
+     back to the pools where paged. *)
+  let back x b =
+    match pc.positions with
+    | Some p -> paged_write e p x (Nx.cast vt b)
+    | None -> Nx.cast vt b
+  in
+  let k, v = match kv with Dense { k; v } | Paged { k; v; _ } -> (k, v) in
   let bq =
-    reshape e (Nx.shape q) (contract acc ~lead:l "# h g i j, # h j d -> # h g i d | j" gr pc.k)
+    if not spec.tracked.(0) then None
+    else
+      let c =
+        contract acc ~lead:l "# h g i j, # h j d -> # h g i d | j"
+          (Lazy.force gr) pc.k
+      in
+      Some (Nx.cast vt (reshape e (Nx.shape q) c))
   in
-  let bk = contract acc ~lead:l "# h g i j, # h g i d -> # h j d | g i" gr (grouped e pc ~hk q) in
+  let bk =
+    if not spec.tracked.(1) then None
+    else
+      Some
+        (back k
+           (contract acc ~lead:l "# h g i j, # h g i d -> # h j d | g i"
+              (Lazy.force gr) (grouped e pc ~hk q)))
+  in
   let bv =
-    contract acc ~lead:l "# h g i j, # h g i c -> # h j c | g i"
-      (grouped e pc ~hk pc.pk) (grouped e pc ~hk bo)
-  in
-  let vt = Nx.dtype q in
-  let bk, bv =
-    match (kv, pc.positions) with
-    | Paged { k; v; _ }, Some p ->
-        (paged_write e p k (Nx.cast vt bk), paged_write e p v (Nx.cast vt bv))
-    | _ -> (Nx.cast vt bk, Nx.cast vt bv)
+    if not spec.tracked.(2) then None
+    else
+      Some
+        (back v
+           (contract acc ~lead:l "# h g i j, # h g i c -> # h j c | g i"
+              (grouped e pc ~hk pc.pk) (grouped e pc ~hk bo)))
   in
   let next = ref 1 in
   let bloads =
@@ -485,13 +541,15 @@ let cotangent (type v s w r a d) e spec ~(acc : (float, a) D.t)
          (fun i (Prim.Any x) ->
            if not spec.tangents.(i) then None
            else begin
-             let c = Option.value reads.(!next) ~default:(zero ()) in
+             let c =
+               Option.value (Lazy.force reads).(!next) ~default:(zero ())
+             in
              incr next;
              Some (Prim.Any (Nx.cast (Nx.dtype x) c))
            end)
          loads)
   in
-  (Nx.cast vt bq, bk, bv, bloads)
+  (bq, bk, bv, bloads)
 
 let like (type v s d) set (dt : (v, s) D.t) (Prim.Any x : d Prim.any) :
     (v, s, d) Nx.t =
@@ -508,16 +566,33 @@ let whole (type d) e spec ~transposed q (kv : (_, _, d) Nx.kv) lengths loads
   match D.kind (Nx.dtype lse) with
   | Float when not transposed ->
       let acc = Nx.dtype lse in
-      let dq = like set vt args.(0) and dk = like set vt args.(1) in
-      let dv = like set vt args.(2) in
-      let dloads = Array.to_list (Array.sub args 3 (Array.length args - 3)) in
-      let o', l' = tangent e spec ~acc q kv lengths loads o lse dq dk dv dloads in
+      (* The tangents of the tracked of the query, keys and values, in order,
+         then the loads'. *)
+      let at = ref 0 in
+      let tangent_of i =
+        if not spec.tracked.(i) then None
+        else begin
+          let x = like set vt args.(!at) in
+          incr at;
+          Some x
+        end
+      in
+      let dq = tangent_of 0 in
+      let dk = tangent_of 1 in
+      let dv = tangent_of 2 in
+      let dloads =
+        Array.to_list (Array.sub args !at (Array.length args - !at))
+      in
+      let o', l' =
+        tangent e spec ~acc q kv lengths loads o lse dq dk dv dloads
+      in
       [| Prim.Any o'; Prim.Any l' |]
   | Float ->
       let acc = Nx.dtype lse in
       let bo = like set (Nx.dtype o) args.(0) and bl = like set acc args.(1) in
       let bq, bk, bv, bloads = cotangent e spec ~acc q kv lengths loads o lse bo bl in
-      Array.of_list (Prim.Any bq :: Prim.Any bk :: Prim.Any bv :: bloads)
+      let any = Option.map (fun x -> Prim.Any x) in
+      Array.of_list (List.filter_map Fun.id [ any bq; any bk; any bv ] @ bloads)
   | _ -> invalid_arg "Rune: attention's lse is not a float"
 
 (* Lengths read on the host
@@ -572,6 +647,12 @@ let cut (type d) e spec ~transposed ~lens q (kv : (_, _, d) Nx.kv) lengths
   let tk, page = extent kv in
   let gs = groups ~tk ~page lens in
   let set = Nx.Placement.devices (Nx.placement q) in
+  (* Which of the query ([0]), keys ([1]) and values ([2]) each of the first
+     tangents or cotangents is: those the call tracks. *)
+  let tracked =
+    Array.of_list (List.filter (Array.get spec.tracked) [ 0; 1; 2 ])
+  in
+  let m = Array.length tracked in
   let tail x = Array.sub (Nx.shape x) l (Nx.ndim x - l) in
   let indices x = Array.fold_left ( * ) 1 (Array.sub (Nx.shape x) 0 l) in
   let one (c, idx) =
@@ -606,11 +687,12 @@ let cut (type d) e spec ~transposed ~lens q (kv : (_, _, d) Nx.kv) lengths
     let args =
       if transposed then Array.map (any by_rows) args
       else
-        Array.concat
-          [
-            [| any by_rows args.(0); kv_tangent args.(1); kv_tangent args.(2) |];
-            Array.map (any pairs) (Array.sub args 3 (Array.length args - 3));
-          ]
+        Array.mapi
+          (fun j x ->
+            if j >= m then any pairs x
+            else if tracked.(j) = 0 then any by_rows x
+            else kv_tangent x)
+          args
     in
     whole e spec ~transposed (rows q) kv (Option.map rows lengths)
       (List.map (any pairs) loads) (any by_rows o) (any by_rows lse) args
@@ -691,12 +773,12 @@ let cut (type d) e spec ~transposed ~lens q (kv : (_, _, d) Nx.kv) lengths
   let n = Array.length (snd parts.(0)) in
   Array.init n (fun i ->
       if not transposed then join Rows i
+      else if i >= m then join (Keys (l + 2)) i
       else
-        match (i, kv) with
+        match (tracked.(i), kv) with
         | 0, _ -> join Rows i
-        | (1 | 2), Dense _ -> join (Keys (l + 1)) i
-        | (1 | 2), Paged _ -> join Pool i
-        | _ -> join (Keys (l + 2)) i)
+        | _, Dense _ -> join (Keys (l + 1)) i
+        | _, Paged _ -> join Pool i)
 
 let linear (type d) spec ~transposed ~read (data : d Prim.any array)
     (args : d Prim.any array) : d Prim.any array =

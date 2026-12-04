@@ -400,16 +400,16 @@ and construct =
               and values, the table and the lengths where [spec] has them,
               the loads, then [o] and [lse]. *)
       args : value array;
-          (** The tangents of the query, keys, values and each load
-              [spec.tangents] marks; where [transposed], cotangents of [o]
-              and [lse]. *)
+          (** The tangents of each of the query, keys and values [spec.tracked]
+              marks and of each load [spec.tangents] marks; where [transposed],
+              cotangents of [o] and [lse]. *)
     }
       -> construct
       (** {!Nx.attention}'s derivative at [data] applied to [args]: their
-          [(ȯ, l̇se)], or where [transposed] the cotangents of the query,
-          keys, values and each marked load ({!Attention.linear}). It is
-          linear in [args], and its transpose flips [transposed]. Its default
-          is {!Attention.linear}. *)
+          [(ȯ, l̇se)], or where [transposed] the cotangents of the marked query,
+          keys, values and loads ({!Attention.linear}). It is linear in [args],
+          and its transpose flips [transposed]. Its default is
+          {!Attention.linear}. *)
 
 and system = {
   id : int;

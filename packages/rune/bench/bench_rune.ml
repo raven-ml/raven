@@ -348,6 +348,30 @@ let lengths_rows () =
       ~h:2 ~tq:1 ~tk:128 ~d:16;
   ]
 
+(* Attention's eager gradient and jvp in its query alone, the keys and values
+   captured, as over a cache, and its jvp in the values alone: 2 × 4 heads of 64
+   query rows over 512 keys of 32. *)
+let query_rows () =
+  let k = normal 19 [| 2; 4; 512; 32 |] and v = normal 20 [| 2; 4; 512; 32 |] in
+  let q = normal 21 [| 2; 4; 64; 32 |] in
+  let loss q =
+    let o, _ = Nx.attention ~acc:f32 ~kv:(Nx.Dense { k; v }) q in
+    Nx.sum o
+  in
+  let t = normal 22 [| 2; 4; 64; 32 |] in
+  let values v =
+    let o, _ = Nx.attention ~acc:f32 ~kv:(Nx.Dense { k; v }) q in
+    Nx.sum o
+  in
+  let u = normal 23 [| 2; 4; 512; 32 |] in
+  [
+    Thumper.bench "query-grad-2x4x64x512" (fun () -> synced (Rune.grad' loss q));
+    Thumper.bench "query-jvp-2x4x64x512" (fun () ->
+        synced2 (Rune.jvp' loss q t));
+    Thumper.bench "values-jvp-2x4x64x512" (fun () ->
+        synced2 (Rune.jvp' values v u));
+  ]
+
 (* Hmc: one leapfrog trajectory of 20 steps on a Gaussian over 16 floats, as a
    sampler runs it eagerly, each step taking the log density's gradient. *)
 let hmc_rows () =
@@ -3245,7 +3269,8 @@ let () =
          Thumper.group "Jacobians" (jacobian_rows ());
          Thumper.group "Maps" (shared_rows ());
          Thumper.group "Attention"
-           (attention_rows () @ lengths_rows () @ host_attention_rows ());
+           (attention_rows () @ lengths_rows () @ query_rows ()
+          @ host_attention_rows ());
          Thumper.group "Hmc" (hmc_rows ());
          Thumper.group "Custom" (custom_rows ());
          Thumper.group "JitLoops" (jit_loop_rows ());

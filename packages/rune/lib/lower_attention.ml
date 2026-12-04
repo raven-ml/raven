@@ -3081,7 +3081,8 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
             (List.nth kv 0, List.nth kv 1)
         in
         let bv = if dv = 0 then bv else shaped vt sv bv in
-        Some [| shaped vt sq (List.hd dq); shaped vt sk bk; bv |]
+        let all = [ shaped vt sq (List.hd dq); shaped vt sk bk; bv ] in
+        Some (Array.of_list (List.filteri (fun j _ -> spec.tracked.(j)) all))
 
 (* The derivative's kernels from the call *)
 
@@ -3119,6 +3120,7 @@ let lower_transposed ~device ~(renderer : Renderer.t)
           scale;
           paged = false;
           lengths = Option.is_some lengths;
+          tracked = [| true; true; true |];
           tangents = Array.make (Iarray.length loads) false;
         }
       in

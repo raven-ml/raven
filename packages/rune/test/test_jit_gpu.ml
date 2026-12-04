@@ -3788,6 +3788,11 @@ let () =
                  if wide then assume (has_float64 d);
                  Attentions.law ~composed:true ~wide s c);
              Windtrap.cases
+               "the gradient in some operands is the full one's part"
+               ~id:(Format.asprintf "%a" Attentions.pp)
+               Attentions.subset_examples (fun c ->
+                 Attentions.subsets_law (snd (on_gpu ())) c);
+             Windtrap.cases
                "their gradient holds rune's bound against the composition's"
                ~id:head_id heads
                (fun c ->
