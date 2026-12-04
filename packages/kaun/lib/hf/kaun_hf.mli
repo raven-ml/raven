@@ -107,6 +107,29 @@ val load_config :
     Raises [Invalid_argument] as {!download_file}, and [Failure] on download or
     JSON parse errors. *)
 
+val rope_parameters : Jsont.json -> Jsont.json
+(** [rope_parameters config] is the rotary schedule of the transformers
+    [config.json] [config], as one object, the way transformers 5.25.1 reads
+    either of its layouts for a class that nests no schedule by layer type and
+    takes no top-level original context, such as [LlamaConfig] and
+    [GptOssConfig]: [rope_scaling] if it has a member, else [rope_parameters],
+    else an empty object, with
+
+    - [rope_type] its own, else its [type], else ["default"];
+    - [rope_theta] its own, else [config]'s, else none, the model's default;
+    - [partial_rotary_factor] its own, else [config]'s, else none;
+    - for the types ["llama3"], ["yarn"] and ["longrope"],
+      [original_max_position_embeddings] its own, else [config]'s
+      [max_position_embeddings].
+
+    Its other members are the object's.
+
+    Raises [Failure] if [config] is not an object; if [rope_scaling] or
+    [rope_parameters], when read, is neither null nor an object; if the object
+    has a member that is an object, a schedule per layer type; or if a type
+    above lacks [original_max_position_embeddings] and [config] has one, which
+    classes read differently. *)
+
 val load_safetensors :
   ?token:string ->
   ?cache_dir:string ->

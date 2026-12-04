@@ -571,6 +571,135 @@ let law_block_fold (c : folded) =
     let _, caches = same empty index (ids seq) in
     ignore (same caches (Kaun.Cache_index.advance index) (ids 1))
 
+(* Against transformers
+
+   Each case of golden/ is a model of one layer as transformers 5.25.1's
+   save_pretrained writes it, a stream of two lanes of 20 tokens, and what
+   transformers' LlamaDecoderLayer makes of it under a causal mask, in float64
+   (gen/block.py). *)
+
+let golden = Filename.concat (Sys.getcwd ()) "golden"
+let reference_cases = [ "default"; "llama3" ]
+
+let read_json path =
+  In_channel.with_open_bin path In_channel.input_all
+  |> Jsont_bytesrw.decode_string Jsont.json
+  |> Result.fold ~ok:Fun.id ~error:failwith
+
+(* The case's config.json, its layer at [dt], and its expected entries. *)
+let reference case dt =
+  let file f = Filename.concat (Filename.concat golden case) f in
+  let json = read_json (file "config.json") in
+  let cfg = Llama.config_of_json json in
+  let p = Llama.from_file ~placement:host cfg dt (file "model.safetensors") in
+  let expected = Nx_io.load_safetensors (file "expected.safetensors") in
+  (json, cfg, List.hd p.blocks, expected)
+
+(* transformers computes the norms, the rotary angles and the softmax in float32
+   whatever the model's dtype, and a float32 block rounds everywhere: the two
+   differ by float32 roundings. The largest gap measured is 1.3e-6 at float64
+   and 2.2e-6 at float32, on outputs up to 4.8; the standard schedule in place
+   of the file's moves an output by 2.4 or more. *)
+let near_reference = float 2e-5
+let reference_value = pair (array int) (array near_reference)
+
+(* What a float32 or float64 block makes of a whole stream. *)
+let test_reference =
+  cases
+    ~id:(fun (case, d) -> case ^ " at " ^ dtype_name d)
+    "a block computes what transformers' decoder layer computes"
+    (List.concat_map
+       (fun case ->
+         List.map
+           (fun d -> (case, d))
+           Llama.[ Dtype Nx.float64; Dtype Nx.float32 ])
+       reference_cases)
+    (fun (case, Llama.Dtype dt) ->
+      let _, cfg, b, expected = reference case dt in
+      let x = Nx_io.Archive.float dt "x" expected in
+      let batch = Nx.dim 0 x and seq = Nx.dim 1 x in
+      let nothing = Llama.cache ~placement:host cfg ~slots:0 dt in
+      let index = Kaun.Cache_index.whole ~batch ~seq () in
+      let y, _ = Llama.block cfg b (List.hd nothing) index x in
+      equal reference_value
+        (value_of (Nx_io.Archive.float Nx.float64 "y" expected))
+        (value_of y))
+
+(* The stream's tokens but the last through a cache, then the last, which reads
+   what the others wrote. *)
+let test_reference_cached =
+  cases ~id:Fun.id
+    "a block fed through its cache computes what transformers' decoder layer \
+     computes"
+    reference_cases (fun case ->
+      let _, cfg, b, expected = reference case Nx.float64 in
+      let x = Nx_io.Archive.float Nx.float64 "x" expected in
+      let batch = Nx.dim 0 x and seq = Nx.dim 1 x in
+      let cache =
+        Kaun.Attention.Cache.make ~slots:(batch * seq) ~kv_heads:cfg.n_kv_heads
+          ~head_dim:cfg.head_dim Nx.float64 Nx.Host.on
+      in
+      let index =
+        Kaun.Cache_index.rows ~context:seq (Array.make batch (seq - 1))
+      in
+      let first, cache =
+        Llama.block cfg b cache index (Nx.slice [ A; R (0, seq - 1) ] x)
+      in
+      let last, _ =
+        Llama.block cfg b cache
+          (Kaun.Cache_index.advance index)
+          (Nx.slice [ A; R (seq - 1, seq) ] x)
+      in
+      equal reference_value
+        (value_of (Nx_io.Archive.float Nx.float64 "y" expected))
+        (value_of (Nx.concatenate ~axis:1 [ first; last ])))
+
+(* [json] as transformers 4 wrote it: the theta at the top and the rest of
+   [rope_parameters] under [rope_scaling]. *)
+let older (json : Jsont.json) =
+  match json with
+  | Jsont.Object (mems, meta) -> (
+      match Jsont.Json.find_mem "rope_parameters" mems with
+      | Some (_, Jsont.Object (params, pmeta)) ->
+          let is name ((n, _), _) = n = name in
+          let theta, rest = List.partition (is "rope_theta") params in
+          let others =
+            List.filter (fun m -> not (is "rope_parameters" m)) mems
+          in
+          let scaling =
+            (Jsont.Json.name "rope_scaling", Jsont.Object (rest, pmeta))
+          in
+          Jsont.Object (others @ theta @ [ scaling ], meta)
+      | _ -> failwith "no rope_parameters")
+  | _ -> failwith "not an object"
+
+(* Files that hold both layouts, written by hand; their frequencies are those of
+   the config LlamaConfig.from_dict reads, as gen/block.py states. *)
+let mixed_cases = [ "mixed_theta"; "mixed_both" ]
+
+(* transformers computes its frequencies in float32. *)
+let test_reference_schedule =
+  cases ~id:Fun.id "the rotary schedule of config.json is transformers'"
+    (reference_cases @ mixed_cases) (fun case ->
+      let file f = Filename.concat (Filename.concat golden case) f in
+      let cfg = Llama.config_of_json (read_json (file "config.json")) in
+      let expected = Nx_io.load_safetensors (file "expected.safetensors") in
+      equal
+        (array (float_rel ~rel:1e-6 ~abs:0.))
+        (Nx.to_array (Nx_io.Archive.float Nx.float64 "inv_freq" expected))
+        (Kaun.Rope.frequencies cfg.rope))
+
+let test_older_layout =
+  cases ~id:Fun.id
+    "a config under rope_theta and rope_scaling reads as under rope_parameters"
+    reference_cases (fun case ->
+      let json, cfg, _, _ = reference case Nx.float64 in
+      let old = Llama.config_of_json (older json) in
+      equal ~msg:"the frequencies" (array float_exact)
+        (Kaun.Rope.frequencies cfg.rope)
+        (Kaun.Rope.frequencies old.rope);
+      equal ~msg:"the rest" (pair (list int) bool) (summary cfg) (summary old))
+
 (* Adapters
 
    A tied model at float64 whose table and block projections have adapters: what
@@ -962,6 +1091,13 @@ let () =
              test_tied_head;
              prop "cached and hidden are the fold of block" folded
                law_block_fold;
+           ];
+         group "transformers"
+           [
+             test_reference;
+             test_reference_cached;
+             test_reference_schedule;
+             test_older_layout;
            ];
          group "adapters"
            [

@@ -192,6 +192,78 @@ let load_config ?token ?cache_dir ?offline ?revision repo_id =
     (download_file ?token ?cache_dir ?offline ?revision ~file:"config.json"
        repo_id)
 
+(* Rotary schedules *)
+
+(* The types whose schedule depends on the context the model was trained at. *)
+let scaled_types = [ "llama3"; "yarn"; "longrope" ]
+
+let rope_parameters config =
+  let fail m = failwith ("config.json: " ^ m) in
+  let mems =
+    match config with Jsont.Object (m, _) -> m | _ -> fail "not an object"
+  in
+  let find name m = Option.map snd (Jsont.Json.find_mem name m) in
+  let group name =
+    match find name mems with
+    | None | Some (Jsont.Null _) -> None
+    | Some (Jsont.Object (m, _)) -> Some m
+    | Some _ -> fail (name ^ " is not an object")
+  in
+  let name, params =
+    match group "rope_scaling" with
+    | Some (_ :: _ as m) -> ("rope_scaling", m)
+    | Some [] | None ->
+        ("rope_parameters", Option.value (group "rope_parameters") ~default:[])
+  in
+  (* A class with layer types may nest a group per type, which it fills
+     itself. *)
+  List.iter
+    (function
+      | (n, _), Jsont.Object _ ->
+          fail
+            (Printf.sprintf "%s.%s: a schedule per layer type, not read" name n)
+      | _ -> ())
+    params;
+  let set name v m =
+    List.filter (fun ((n, _), _) -> n <> name) m @ [ (Jsont.Json.name name, v) ]
+  in
+  (* [name] as [m] has it, else [v] where there is one. *)
+  let default name v m =
+    match (find name m, v) with
+    | Some _, _ | None, None -> m
+    | None, Some v -> set name v m
+  in
+  let params =
+    params
+    |> default "rope_type"
+         (Some
+            (Option.value (find "type" params)
+               ~default:(Jsont.Json.string "default")))
+    |> default "rope_theta" (find "rope_theta" mems)
+    |> default "partial_rotary_factor" (find "partial_rotary_factor" mems)
+  in
+  let scaled =
+    match find "rope_type" params with
+    | Some (Jsont.String (k, _)) -> List.mem k scaled_types
+    | _ -> false
+  in
+  let original = "original_max_position_embeddings" in
+  (* Phi-3's class reads the top level's in place of the context; Llama's and
+     gpt-oss's do not. *)
+  if
+    scaled
+    && Option.is_none (find original params)
+    && Option.is_some (find original mems)
+  then
+    fail
+      (Printf.sprintf "%s: %s at the top level, which its class decides" name
+         original);
+  let params =
+    if not scaled then params
+    else default original (find "max_position_embeddings" mems) params
+  in
+  Jsont.Json.object' params
+
 (* Loading weights *)
 
 let index_file = "model.safetensors.index.json"

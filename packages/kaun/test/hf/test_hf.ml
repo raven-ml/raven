@@ -779,6 +779,115 @@ let local_missing =
         (Failure (lacks ^ ": no such file of the checkpoint"))
         (fun () -> Hf.local_safetensors_files dir))
 
+(* rope_parameters *)
+
+let json s =
+  Result.fold ~ok:Fun.id ~error:failwith
+    (Jsont_bytesrw.decode_string Jsont.json s)
+
+(* An object's members in name order, each value as JSON text. *)
+let members = function
+  | Jsont.Object (mems, _) ->
+      List.sort compare
+        (List.map
+           (fun ((n, _), v) ->
+             ( n,
+               Result.fold ~ok:Fun.id ~error:failwith
+                 (Jsont_bytesrw.encode_string Jsont.json v) ))
+           mems)
+  | _ -> failwith "not an object"
+
+let context = {|"max_position_embeddings": 128|}
+
+(* Each config, which holds max_position_embeddings 128 too, and the
+   rope_parameters transformers 5.25.1's LlamaConfig.from_dict gives it, less
+   the theta 10000 it takes from the class's default where the config has
+   none. *)
+let rope_rows =
+  [
+    ( "the older layout",
+      {|{"rope_theta": 500000, "rope_scaling": {"rope_type": "llama3",
+         "factor": 8, "low_freq_factor": 1, "high_freq_factor": 4}}|},
+      {|{"rope_type": "llama3", "factor": 8, "low_freq_factor": 1,
+         "high_freq_factor": 4, "rope_theta": 500000,
+         "original_max_position_embeddings": 128}|}
+    );
+    ("neither group", "{}", {|{"rope_type": "default"}|});
+    ( "type for rope_type",
+      {|{"rope_scaling": {"type": "linear", "factor": 2}}|},
+      {|{"type": "linear", "factor": 2, "rope_type": "linear"}|} );
+    ( "an empty rope_scaling",
+      {|{"rope_scaling": {}, "rope_parameters": {"rope_type": "default",
+         "rope_theta": 500}}|},
+      {|{"rope_type": "default", "rope_theta": 500}|} );
+    ( "rope_scaling over rope_parameters",
+      {|{"rope_theta": 10000, "rope_scaling": {"rope_type": "yarn",
+         "factor": 4, "original_max_position_embeddings": 64},
+         "rope_parameters": {"rope_type": "default", "rope_theta": 500}}|},
+      {|{"rope_type": "yarn", "factor": 4,
+         "original_max_position_embeddings": 64, "rope_theta": 10000}|}
+    );
+    ( "the group's theta over the top level's",
+      {|{"rope_theta": 1, "rope_parameters": {"rope_theta": 2}}|},
+      {|{"rope_theta": 2, "rope_type": "default"}|} );
+    ( "partial_rotary_factor from the top level",
+      {|{"partial_rotary_factor": 0.5, "rope_parameters": {"rope_type":
+         "default", "rope_theta": 500}}|},
+      {|{"rope_type": "default", "rope_theta": 500,
+         "partial_rotary_factor": 0.5}|}
+    );
+    ( "the group's partial_rotary_factor over the top level's",
+      {|{"partial_rotary_factor": 0.5, "rope_parameters": {"rope_type":
+         "default", "rope_theta": 500, "partial_rotary_factor": 0.25}}|},
+      {|{"rope_type": "default", "rope_theta": 500,
+         "partial_rotary_factor": 0.25}|}
+    );
+  ]
+
+(* The config's text with [context] added inside its outer braces. *)
+let with_context s =
+  let i = String.index s '{' in
+  let rest = String.sub s (i + 1) (String.length s - i - 1) in
+  let sep = if String.trim rest = "}" then "" else ", " in
+  "{" ^ context ^ sep ^ rest
+
+let test_rope_parameters =
+  cases
+    ~id:(fun (name, _, _) -> name)
+    "rope_parameters reads either layout as transformers does" rope_rows
+    (fun (_, config, expected) ->
+      equal
+        (list (pair string string))
+        (members (json expected))
+        (members (Hf.rope_parameters (json (with_context config)))))
+
+(* Configs whose reading depends on their class: Gemma 3's nests a group per
+   layer type, and Phi-3's reads a top-level original context that Llama's
+   ignores. *)
+let rope_parameters_refuses =
+  cases
+    ~id:(fun (name, _, _) -> name)
+    "rope_parameters raises Failure on what it does not read"
+    [
+      ( "a group that is not an object",
+        {|{"rope_parameters": 500}|},
+        "config.json: rope_parameters is not an object" );
+      ( "a group per layer type",
+        {|{"rope_parameters": {"full_attention": {"rope_type": "default"},
+           "sliding_attention": {"rope_type": "default"}}}|},
+        "config.json: rope_parameters.full_attention: a schedule per layer \
+         type, not read" );
+      ( "a top-level original context beside a group without one",
+        {|{"original_max_position_embeddings": 64, "rope_scaling":
+           {"rope_type": "llama3", "factor": 8, "low_freq_factor": 1,
+           "high_freq_factor": 4}}|},
+        "config.json: rope_scaling: original_max_position_embeddings at the \
+         top level, which its class decides" );
+    ]
+    (fun (_, config, message) ->
+      raises (Failure message) (fun () ->
+          Hf.rope_parameters (json (with_context config))))
+
 let () =
   exit
     (run "kaun hf"
@@ -862,6 +971,8 @@ let () =
              test "parses config.json" parses_config;
              test "raises Failure on a JSON parse error" config_parse_error;
            ];
+         group "rope_parameters"
+           [ test_rope_parameters; rope_parameters_refuses ];
          group "load_safetensors"
            [
              test "loads the single model.safetensors" single_file;

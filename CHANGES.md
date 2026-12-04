@@ -5332,6 +5332,10 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- Add `Kaun_hf.rope_parameters`, the rotary schedule of a transformers
+  `config.json` in either of its layouts, read as transformers 5 reads it.
+- `Llama.config_of_json` in the Llama example reads it: it read the schedule of
+  a file written by transformers 5 as the standard one at theta 10000.
 - The Llama example fine-tunes with low-rank adapters (`finetune.exe`), from
   the Hub or a directory (`--dir`): training, resuming, PEFT files, merging.
   A guide page, `doc/06-lora.md`, follows the same steps.

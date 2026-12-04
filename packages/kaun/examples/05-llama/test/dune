@@ -2,6 +2,8 @@
  (name test_llama)
  (package kaun)
  (modules test_llama)
+ (deps
+  (source_tree golden))
  (libraries
   llama
   llama_lora
@@ -9,6 +11,7 @@
   kaun.hf
   kaun_compiled
   jsont
+  jsont.bytesrw
   nx
   nx.io
   rune

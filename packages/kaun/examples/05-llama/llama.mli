@@ -163,7 +163,8 @@ val logits :
 
 val config_of_json : Jsont.json -> Nx.host config
 (** [config_of_json json] reads HuggingFace's [config.json], including the
-    ["llama3"] rotary scaling.
+    ["llama3"] rotary scaling. The rotary schedule is
+    {!Kaun_hf.rope_parameters}, at theta [10000] where it has none.
 
     Raises [Failure] on a missing field or another rotary scaling type. *)
 

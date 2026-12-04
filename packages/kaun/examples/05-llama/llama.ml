@@ -482,45 +482,40 @@ let json_mem name = function
 
 let config_of_json json =
   let missing name = failwith ("llama config.json: missing " ^ name) in
-  let number ?default name =
-    match (json_mem name json, default) with
+  let number_in obj ?default name =
+    match (json_mem name obj, default) with
     | Jsont.Number (f, _), _ -> f
     | _, Some d -> d
     | _, None -> missing name
   in
+  let number = number_in json in
   let int ?default name =
     int_of_float (number ?default:(Option.map float_of_int default) name)
   in
   let dim = int "hidden_size" and n_heads = int "num_attention_heads" in
   let head_dim = int ~default:(dim / n_heads) "head_dim" in
-  let theta = number ~default:10000.0 "rope_theta" in
   let context = int "max_position_embeddings" in
+  (* Either layout of the schedule, read as transformers reads it. *)
+  let params = Hf.rope_parameters json in
+  let theta = number_in params ~default:10000.0 "rope_theta" in
+  let field name =
+    match json_mem name params with
+    | Jsont.Number (f, _) -> f
+    | _ -> missing ("rope_parameters." ^ name)
+  in
   let rope =
-    match json_mem "rope_scaling" json with
-    | Jsont.Null _ -> Rope.make ~theta ~head_dim ~context ()
-    | scaling -> (
-        let field name =
-          match json_mem name scaling with
-          | Jsont.Number (f, _) -> f
-          | _ -> missing ("rope_scaling." ^ name)
-        in
-        (* [rope_type], or [type] in files written by older tools. *)
-        let kind =
-          match (json_mem "rope_type" scaling, json_mem "type" scaling) with
-          | Jsont.String (k, _), _ | _, Jsont.String (k, _) -> k
-          | _ -> missing "rope_scaling.rope_type"
-        in
-        match kind with
-        | "default" -> Rope.make ~theta ~head_dim ~context ()
-        | "llama3" ->
-            Rope.llama3 ~theta ~head_dim ~factor:(field "factor")
-              ~low_freq_factor:(field "low_freq_factor")
-              ~high_freq_factor:(field "high_freq_factor")
-              ~original_context:
-                (int_of_float (field "original_max_position_embeddings"))
-              ~context
-        | other -> failwith ("llama config.json: unsupported rope_type " ^ other)
-        )
+    match json_mem "rope_type" params with
+    | Jsont.String ("default", _) -> Rope.make ~theta ~head_dim ~context ()
+    | Jsont.String ("llama3", _) ->
+        Rope.llama3 ~theta ~head_dim ~factor:(field "factor")
+          ~low_freq_factor:(field "low_freq_factor")
+          ~high_freq_factor:(field "high_freq_factor")
+          ~original_context:
+            (int_of_float (field "original_max_position_embeddings"))
+          ~context
+    | Jsont.String (other, _) ->
+        failwith ("llama config.json: unsupported rope_type " ^ other)
+    | _ -> missing "rope_parameters.rope_type"
   in
   {
     vocab_size = int "vocab_size";
