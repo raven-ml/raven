@@ -12,7 +12,7 @@
   test_survey
   test_plio)
  (package ymir)
- (libraries ymir.fits ymir.units nx nx.array nx.ragged windtrap)
+ (libraries ymir.fits ymir.units nx nx.array nx.ragged unix windtrap)
  (deps
   (glob_files golden/*)
   (glob_files ../support/survey/*)))

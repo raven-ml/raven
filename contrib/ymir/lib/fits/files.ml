@@ -265,7 +265,6 @@ let with_sums h ~datasum ~checksum =
   |> Header.set ~comment:"HDU checksum" Value.string "CHECKSUM" checksum
 
 let zeros = "0000000000000000"
-let prng = Domain.DLS.new_key Random.State.make_self_init
 
 let write_all fd (a : Checksum.bigbytes) off len =
   let n = ref 0 in
@@ -371,14 +370,8 @@ let write_hdu fd ~primary (hdu : Hdu.t) =
 
 let remove_quietly p = try Sys.remove p with Sys_error _ -> ()
 
-let rename temp path =
-  try Unix.rename temp path
-  with Unix.Unix_error _ when Sys.win32 ->
-    (* Windows refuses to replace a file while a view of its pages is mapped:
-       an HDU read from [path] may hold one until it is collected. *)
-    Gc.full_major ();
-    Unix.rename temp path
-
+(* A refused rename's file is removed: a failed write leaves nothing beside
+   [path]. A failed directory sync comes once [path] holds the new file. *)
 let write path hdus =
   let hdus =
     match hdus with
@@ -386,35 +379,20 @@ let write path hdus =
     | [] -> [ empty_primary () ]
     | _ -> hdus
   in
-  let dir = Filename.dirname path and base = Filename.basename path in
-  let tag = Random.State.bits (Domain.DLS.get prng) land 0xffffff in
-  let temp = Filename.concat dir (strf ".%s.%06x.tmp" base tag) in
-  match Unix.openfile temp [ O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC ] 0o600 with
+  let dir = Filename.dirname path in
+  match
+    Rig_disk.replace ~perm:0o640 path (fun fd ->
+        List.iteri (fun i h -> write_hdu fd ~primary:(i = 0) h) hdus)
+  with
+  | () -> Ok ()
+  | exception Fail e -> Error e
+  | exception Sys_error e -> Error e
+  | exception Unix.Unix_error (e, "rename", file) ->
+      remove_quietly file;
+      Error (strf "cannot replace %s: %s" path (Unix.error_message e))
+  | exception Unix.Unix_error (e, "fsync", d) when d = dir ->
+      Error
+        (strf "%s: written, but its directory %s could not be synced: %s" path
+           dir (Unix.error_message e))
   | exception Unix.Unix_error (e, _, _) ->
-      Error (strf "%s: %s" temp (Unix.error_message e))
-  | fd -> (
-      let result =
-        match
-          List.iteri (fun i h -> write_hdu fd ~primary:(i = 0) h) hdus;
-          (* Windows has no file modes: the file, created writable, stays
-             so. *)
-          if not Sys.win32 then Unix.fchmod fd 0o640;
-          Unix.fsync fd
-        with
-        | () -> Ok ()
-        | exception Fail e -> Error e
-        | exception Sys_error e -> Error e
-        | exception Unix.Unix_error (e, _, _) ->
-            Error (strf "%s: %s" path (Unix.error_message e))
-      in
-      Unix.close fd;
-      match result with
-      | Error e ->
-          remove_quietly temp;
-          Error e
-      | Ok () -> (
-          match rename temp path with
-          | () -> Ok ()
-          | exception Unix.Unix_error (e, _, _) ->
-              remove_quietly temp;
-              Error (strf "cannot replace %s: %s" path (Unix.error_message e))))
+      Error (strf "%s: %s" path (Unix.error_message e))

@@ -4,6 +4,11 @@ All notable changes to Ymir are documented in this file.
 
 ## Unreleased
 
+- `Fits.write` writes through `Rig_disk.replace`: on macOS its bytes reach the
+  disk before the rename, so a power loss no longer leaves a torn file, and on
+  Windows it replaces a file that a collected HDU's mapping held open. The
+  file is created with mode 0640 less the umask, and a failed write no longer
+  leaks the new file on an unexpected exception.
 - `Region.weights`'s derivatives in a disc's, annulus's or ellipse's size and
   centre keep the arc where the circle passes through a cell corner, exactly or
   within rounding: a radius 5 about a corner gave the area's as 2π·5 − 1.

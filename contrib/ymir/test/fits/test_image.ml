@@ -460,6 +460,26 @@ let write_file () =
     (Digest.to_hex (Digest.string (read path)))
     (Digest.to_hex (Digest.string (read path')))
 
+(* A rename over a directory that holds a file is refused on every system. *)
+let refused () =
+  let dir = temp_dir () in
+  let path = Filename.concat dir "f.fits" in
+  Sys.mkdir path 0o755;
+  Out_channel.with_open_bin (Filename.concat path "inner") ignore;
+  is_error (Fits.write path [ List.hd (hdus ()) ]);
+  equal ~msg:"the path" (array string) [| "inner" |] (Sys.readdir path);
+  equal ~msg:"beside it" (array string) [| "f.fits" |] (Sys.readdir dir)
+
+let mode () =
+  if Sys.win32 then skip ~reason:"Windows has no file modes" ();
+  let path = Filename.concat (temp_dir ()) "f.fits" in
+  let umask = Unix.umask 0o022 in
+  Fun.protect
+    ~finally:(fun () -> ignore (Unix.umask umask : int))
+    (fun () -> require_ok (Fits.write path [ List.hd (hdus ()) ]));
+  equal ~msg:"0640 less the umask 0022" int 0o640
+    (Unix.stat path).st_perm
+
 let verify_reference () =
   List.iter
     (fun h -> equal (result unit string) (Ok ()) (Fits.verify h))
@@ -526,6 +546,9 @@ let () =
                test "unwritable dtypes" unwritable;
                test "structure is the writer's" structure;
                test "write keeps what it did not change" write_file;
+               test "a refused rename leaves the path and nothing beside it"
+                 refused;
+               test "a written file has mode 0640 less the umask" mode;
                test "astropy's checksums verify" verify_reference;
                test "a corrupt data unit" corrupt;
                test "empty primary" empty_primary;
