@@ -25,7 +25,18 @@
  (package kaun)
  (deps
   (glob_files golden/*.npz))
- (libraries kaun kaun_compiled rune vega nx nx.array nx.io rig windtrap unix))
+ (libraries
+  kaun
+  kaun_compiled
+  rune
+  vega
+  nx
+  nx.array
+  nx.io
+  nx.io.unix
+  rig
+  windtrap
+  unix))
 
 (tests
  (names test_cache_index_metal)

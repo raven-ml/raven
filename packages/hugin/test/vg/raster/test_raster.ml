@@ -2523,7 +2523,10 @@ let render_group =
       cases "draws each page of the corpus as its golden PNG" ~id:fst
         Vg_corpus.pages (fun (name, r) ->
           same_image ~within:1
-            (Nx_io.load_image (Filename.concat "golden" (name ^ ".png")))
+            (Nx_io_unix.load
+               (Filename.concat "golden" (name ^ ".png"))
+               Nx_io.Image.decode
+            |> Result.error_to_failure)
             (Hugin_vg_raster.render ~density:2. r));
       cases "render raises on the density" ~id:(Format.asprintf "%g")
         [ 0.; -1.; Float.nan; infinity ] (fun density ->

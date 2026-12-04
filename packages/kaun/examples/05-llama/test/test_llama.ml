@@ -118,7 +118,7 @@ let with_gguf kvs tensors f =
     (fun () ->
       Out_channel.with_open_bin path (fun oc ->
           output_string oc (gguf_file kvs tensors));
-      f (Nx_io.load_gguf path))
+      f (Nx_io_unix.load path Nx_io.Gguf.decode |> Result.error_to_failure))
 
 (* The storage formats, each with a range of integers it holds exactly at the
    scales [encode] writes: Q8_0 at d = 1, Q4_K at d = dmin = 1 with every
@@ -592,7 +592,10 @@ let reference case dt =
   let json = read_json (file "config.json") in
   let cfg = Llama.config_of_json json in
   let p = Llama.from_file ~placement:host cfg dt (file "model.safetensors") in
-  let expected = Nx_io.load_safetensors (file "expected.safetensors") in
+  let expected =
+    Nx_io_unix.load (file "expected.safetensors") Nx_io.Safetensors.decode
+    |> Result.error_to_failure
+  in
   (json, cfg, List.hd p.blocks, expected)
 
 (* transformers computes the norms, the rotary angles and the softmax in float32
@@ -683,7 +686,10 @@ let test_reference_schedule =
     (reference_cases @ mixed_cases) (fun case ->
       let file f = Filename.concat (Filename.concat golden case) f in
       let cfg = Llama.config_of_json (read_json (file "config.json")) in
-      let expected = Nx_io.load_safetensors (file "expected.safetensors") in
+      let expected =
+        Nx_io_unix.load (file "expected.safetensors") Nx_io.Safetensors.decode
+        |> Result.error_to_failure
+      in
       equal
         (array (float_rel ~rel:1e-6 ~abs:0.))
         (Nx.to_array (Nx_io.Archive.float Nx.float64 "inv_freq" expected))
@@ -1004,13 +1010,14 @@ let write_checkpoint base dir files =
   List.map
     (fun (file, names) ->
       let path = Filename.concat dir file in
-      Nx_io.save_safetensors
-        ~metadata:[ ("format", "pt") ]
-        path
-        (Nx_io.Archive.of_list
-           (List.map
-              (fun n -> (n, Option.get (Nx_io.Archive.find n entries)))
-              names));
+      Nx_io_unix.save path
+        (Nx_io.Safetensors.encode
+           ~metadata:[ ("format", "pt") ]
+           (Nx_io.Archive.of_list
+              (List.map
+                 (fun n -> (n, Option.get (Nx_io.Archive.find n entries)))
+                 names)))
+      |> Result.error_to_failure;
       path)
     files
 
@@ -1041,7 +1048,12 @@ let test_merged_export =
               in
               let merged =
                 Llama.of_hf ~placement:host cfg f32
-                  (Nx_io.Archive.union (List.map Nx_io.load_safetensors out))
+                  (Nx_io.Archive.union
+                     (List.map
+                        (fun f ->
+                          Nx_io_unix.load f Nx_io.Safetensors.decode
+                          |> Result.error_to_failure)
+                        out))
               in
               let adapted =
                 Lora.adapted (module Llama.Params) ~scale base ads

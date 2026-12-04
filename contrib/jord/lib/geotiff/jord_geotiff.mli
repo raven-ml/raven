@@ -8,12 +8,17 @@
     nodata tag.
 
     A TIFF image carries {e tags}, each a number and a value
-    ({!Nx_io.Tiff.value}), which {!Nx_io.load_tiff} reads and {!Nx_io.save_tiff}
-    writes. GeoTIFF's tags are independent of the raster data's, so this module
-    reads and makes tags and does no I/O. A landmask's grid:
+    ({!Nx_io.Tiff.value}), which {!Nx_io.Tiff.decode} reads and
+    {!Nx_io.Tiff.encode} writes. GeoTIFF's tags are independent of the raster
+    data's, so this module reads and makes tags and does no I/O. A landmask's
+    grid:
 
     {[
-      let ifd = List.hd (Nx_io.load_tiff "grid_0.15_52.25.tiff") in
+      let ifds =
+        Nx_io_unix.load "grid_0.15_52.25.tiff" Nx_io.Tiff.decode
+        |> Result.error_to_failure
+      in
+      let ifd = List.hd ifds in
       let grid = Jord_geotiff.grid (Nx_io.Tiff.tags ifd)
     ]} *)
 
@@ -94,9 +99,12 @@ val tags : ?nodata:float -> Jord.Grid.t -> (int * Nx_io.Tiff.value) list
     file of one image and no mask, {!overview} gives each overview's grid:
 
     {[
-      let ifds = List.map Nx_io.Tiff.tags (Nx_io.load_tiff "map.tif") in
-      let full = Result.get_ok (Jord_geotiff.grid (List.hd ifds)) in
-      List.map (Jord_geotiff.overview full) (List.tl ifds)
+    let ifds =
+      Nx_io_unix.load "map.tif" Nx_io.Tiff.decode
+      |> Result.error_to_failure |> List.map Nx_io.Tiff.tags
+    in
+    let full = Result.get_ok (Jord_geotiff.grid (List.hd ifds)) in
+    List.map (Jord_geotiff.overview full) (List.tl ifds)
     ]} *)
 
 val overview :

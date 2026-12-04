@@ -72,13 +72,16 @@ let check_tile name e =
 
 let save name e =
   check_tile "save" e;
-  Nx_io.save_npy (name ^ ".npy") e
+  Nx_io_unix.save (name ^ ".npy") (Nx_io.Npy.encode e)
+  |> Result.error_to_failure
 
 let save_int8 name e =
   check_tile "save_int8" e;
   let codes, scales = quantize e in
-  Nx_io.save_npy (name ^ ".npy") codes;
-  Nx_io.save_npy (name ^ "_scales.npy") scales
+  Nx_io_unix.save (name ^ ".npy") (Nx_io.Npy.encode codes)
+  |> Result.error_to_failure;
+  Nx_io_unix.save (name ^ "_scales.npy") (Nx_io.Npy.encode scales)
+  |> Result.error_to_failure
 
 (* GeoTessera's reading of its tiles (geotessera core.py:32-66, at 2814c5b):
    codes times scale in float32, a scale that is not finite read as NaN. *)
@@ -89,7 +92,7 @@ let load name =
       (fun m -> failwith ("Tessera.Embedding.load: " ^ file ^ ": " ^ m))
       fmt
   in
-  let x = Nx_io.load_npy file in
+  let x = Nx_io_unix.load file Nx_io.Npy.decode |> Result.error_to_failure in
   let rank = match x with P x -> Nx.ndim x in
   if rank <> 3 then fail file "rank %d, [h; w; dims] expected" rank;
   match Nx.unpack Nx.float32 x with
@@ -101,7 +104,9 @@ let load name =
       in
       let file = name ^ "_scales.npy" in
       let s =
-        try Nx.unpack Nx.float32 (Nx_io.load_npy file)
+        try
+          Nx.unpack Nx.float32
+            (Nx_io_unix.load file Nx_io.Npy.decode |> Result.error_to_failure)
         with Invalid_argument m -> fail file "%s" m
       in
       if Nx.shape s <> Array.sub (Nx.shape codes) 0 2 then
@@ -139,5 +144,7 @@ let save_geotiff name ~(grid : Jord.Grid.t) e =
     (gdal_metadata, Nx_io.Tiff.Ascii (descriptions (Nx.dim 2 e)))
     :: Jord_geotiff.tags ~nodata:Float.nan grid
   in
-  Nx_io.save_tiff ~tile:geotiff_tile ~compression:Nx_io.Tiff.Deflate ~tags
-    (name ^ ".tiff") e
+  Nx_io_unix.save (name ^ ".tiff")
+    (Nx_io.Tiff.encode ~tile:geotiff_tile ~compression:Nx_io.Tiff.Deflate ~tags
+       e)
+  |> Result.error_to_failure

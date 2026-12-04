@@ -1,0 +1,18 @@
+(test
+ (name test_unix)
+ (package nx)
+ (modules test_unix)
+ (libraries nx nx_array nx_io nx_io_unix rig unix windtrap)
+ ; windtrap selects tests and raises counts by the environment.
+ (deps
+  save_full.exe
+  (env_var WINDTRAP_TAG)
+  (env_var WINDTRAP_EXCLUDE_TAG)
+  (env_var WINDTRAP_PROP_COUNT)))
+
+; A save run in a child whose files may not grow.
+
+(executable
+ (name save_full)
+ (modules save_full)
+ (libraries nx nx_io nx_io_unix))

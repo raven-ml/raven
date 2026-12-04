@@ -156,7 +156,7 @@ let load_png png =
     ~finally:(fun () -> Sys.remove path)
     (fun () ->
       Out_channel.with_open_bin path (fun oc -> output_string oc png);
-      Nx_io.load_image path)
+      Nx_io_unix.load path Nx_io.Image.decode |> Result.error_to_failure)
 
 (* Generated pictures *)
 

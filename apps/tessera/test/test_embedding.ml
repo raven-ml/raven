@@ -69,7 +69,10 @@ let with_dir f =
       Sys.rmdir dir)
     (fun () -> f dir)
 
-let shape_of file = Nx.shape (Nx.unpack Nx.float32 (Nx_io.load_npy file))
+let shape_of file =
+  Nx.shape
+    (Nx.unpack Nx.float32
+       (Nx_io_unix.load file Nx_io.Npy.decode |> Result.error_to_failure))
 
 let files =
   group "files"
@@ -83,7 +86,11 @@ let files =
           with_dir (fun dir ->
               let name = Filename.concat dir "tile" in
               Embedding.save_int8 name (Nx.ones Nx.float32 [| 2; 3; 4 |]);
-              let codes = Nx.unpack Nx.int8 (Nx_io.load_npy (name ^ ".npy")) in
+              let codes =
+                Nx.unpack Nx.int8
+                  (Nx_io_unix.load (name ^ ".npy") Nx_io.Npy.decode
+                  |> Result.error_to_failure)
+              in
               equal (array int) [| 2; 3; 4 |] (Nx.shape codes);
               equal (array int) [| 2; 3 |] (shape_of (name ^ "_scales.npy"))));
       test "load reads save's file back" (fun () ->
@@ -99,11 +106,15 @@ let files =
         (fun () ->
           with_dir (fun dir ->
               let name = Filename.concat dir "tile" in
-              Nx_io.save_npy (name ^ ".npy")
-                (Nx.create Nx.int8 [| 1; 3; 2 |] [| 3; -127; 0; 0; 5; 1 |]);
-              Nx_io.save_npy (name ^ "_scales.npy")
-                (Nx.create Nx.float32 [| 1; 3 |]
-                   [| 0.5; Float.nan; Float.infinity |]);
+              Nx_io_unix.save (name ^ ".npy")
+                (Nx_io.Npy.encode
+                   (Nx.create Nx.int8 [| 1; 3; 2 |] [| 3; -127; 0; 0; 5; 1 |]))
+              |> Result.error_to_failure;
+              Nx_io_unix.save (name ^ "_scales.npy")
+                (Nx_io.Npy.encode
+                   (Nx.create Nx.float32 [| 1; 3 |]
+                      [| 0.5; Float.nan; Float.infinity |]))
+              |> Result.error_to_failure;
               let e = Nx.to_array (Embedding.load name) in
               equal (array float_exact) [| 1.5; -63.5 |] (Array.sub e 0 2);
               equal ~msg:"no data" (array bool) [| true; true; true; true |]
@@ -141,9 +152,12 @@ let files =
       test "load refuses scales of another shape than the codes'" (fun () ->
           with_dir (fun dir ->
               let name = Filename.concat dir "tile" in
-              Nx_io.save_npy (name ^ ".npy") (Nx.zeros Nx.int8 [| 2; 3; 4 |]);
-              Nx_io.save_npy (name ^ "_scales.npy")
-                (Nx.ones Nx.float32 [| 3; 2 |]);
+              Nx_io_unix.save (name ^ ".npy")
+                (Nx_io.Npy.encode (Nx.zeros Nx.int8 [| 2; 3; 4 |]))
+              |> Result.error_to_failure;
+              Nx_io_unix.save (name ^ "_scales.npy")
+                (Nx_io.Npy.encode (Nx.ones Nx.float32 [| 3; 2 |]))
+              |> Result.error_to_failure;
               raises_match (Exn.failure ~sub:"_scales.npy") (fun () ->
                   Embedding.load name)));
     ]
@@ -207,7 +221,9 @@ let ok = function Ok x -> x | Error e -> failf "%s" e
 (* What the file states: its grid, nodata and band descriptions, and its
    bands. *)
 let read_geotiff file =
-  let ifd = List.hd (Nx_io.load_tiff file) in
+  let ifd =
+    List.hd (Nx_io_unix.load file Nx_io.Tiff.decode |> Result.error_to_failure)
+  in
   let tags = Nx_io.Tiff.tags ifd in
   let descriptions =
     match List.assoc_opt 42112 tags with
@@ -217,7 +233,7 @@ let read_geotiff file =
   ( ok (Jord_geotiff.grid tags),
     ok (Jord_geotiff.nodata tags),
     descriptions,
-    Nx.unpack Nx.float32 (Nx_io.Tiff.samples ifd) )
+    Nx.unpack Nx.float32 (Nx_io.Tiff.samples ifd |> Result.error_to_failure) )
 
 (* The prefix of [dims] values of a tile's embedding of [dims + 2], a strided
    view, whose values are distinct: the first pixel without embedding, and -0.

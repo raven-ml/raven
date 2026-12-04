@@ -228,15 +228,18 @@ model.load_state_dict(ckpt["model"])
 let optim = Vega.adam_ptree mlp
 
 let () =
-  Nx_io.save_safetensors path
-    (Nx_io.Archive.union
-       [
-         Nx_io.Archive.of_value ~prefix:"model" mlp params;
-         Nx_io.Archive.of_value ~prefix:"optim" optim ostate;
-       ])
+  Nx_io_unix.save path
+    (Nx_io.Safetensors.encode
+       (Nx_io.Archive.union
+          [
+            Nx_io.Archive.of_value ~prefix:"model" mlp params;
+            Nx_io.Archive.of_value ~prefix:"optim" optim ostate;
+          ]))
+  |> Result.error_to_failure
 
 let params =
-  Nx_io.load_safetensors path
+  Nx_io_unix.load path Nx_io.Safetensors.decode
+  |> Result.error_to_failure
   |> Nx_io.Archive.to_value ~prefix:"model" mlp ~like:template
 ```
 
@@ -293,7 +296,7 @@ A convolution's padding is `(lo, hi)` pairs. PyTorch's `padding=p` is `(p, p)` o
 | Train mode | `model.train()` | `~training:true` arguments |
 | Running stats | hidden buffers | explicit `Stats.t` + `value_and_grad_aux` |
 | Batches | `DataLoader` | `Data.batches2` |
-| Save | `torch.save(model.state_dict())` | `Nx_io.save_safetensors` + `Archive.of_value` |
+| Save | `torch.save(model.state_dict())` | `Nx_io.Safetensors.encode` + `Archive.of_value` |
 | Load | `load_state_dict` | `Nx_io.Archive.to_value ~like` |
 | Pretrained | `from_pretrained("gpt2")` | `Kaun_hf.load_safetensors` + `Nx_io.Archive.float` per entry |
 | Seed | `torch.manual_seed(42)` | `Nx.Rng.key 42`, split into each constructor's `~key` |

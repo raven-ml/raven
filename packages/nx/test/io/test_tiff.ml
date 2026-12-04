@@ -8,8 +8,8 @@
    samples of every width among them; every other value is refused, naming its
    tag; a raster saved loads as itself, bit for bit, with its tags; files GDAL
    wrote load as the arrays it was given, and a tile of a Sentinel-2 file as
-   GDAL decodes it; a file cut short or corrupted raises [Failure] naming it,
-   and never anything else. *)
+   GDAL decodes it; a file cut short or corrupted is an [Error] naming it, and
+   never anything else. *)
 
 open Windtrap
 open Io_support
@@ -319,12 +319,17 @@ let tiff ?edit l r =
   let blobs = List.map encoded (cut l r) in
   build l.form [ ifd ?edit l r blobs ]
 
-let load_one path =
-  match Nx_io.load_tiff path with
+let read_one path =
+  Result.bind (Nx_io_unix.load path Nx_io.Tiff.decode) @@ function
   | [ d ] -> T.samples d
   | ds -> failf "%d IFDs" (List.length ds)
 
-let tags_of path = T.tags (List.hd (Nx_io.load_tiff path))
+let load_one path = Result.error_to_failure (read_one path)
+
+let tags_of path =
+  T.tags
+    (List.hd
+       (Nx_io_unix.load path Nx_io.Tiff.decode |> Result.error_to_failure))
 
 (* Tag values compare structurally, and print as their type and values. *)
 let value =
@@ -637,7 +642,7 @@ let read_values =
 
 let refused ?l ?x ~naming edit =
   let path = edited ?l ?x edit in
-  fails ~path ~naming (fun () -> load_one path)
+  fails ~path ~naming (fun () -> read_one path)
 
 (* A file of [small]'s strips laid out by [l], whose blobs are [blobs]. *)
 let with_blobs l blobs = file (build f [ ifd l (raster small) blobs ])
@@ -741,7 +746,7 @@ let refusals =
         let fields _ = by_tag (fields l (raster x) ~at ~counts) in
         let path = file (build f [ ([ blob ], fields) ]) in
         fails ~path ~naming:"StripByteCounts (279): the strips take more than"
-          (fun () -> load_one path));
+          (fun () -> read_one path));
     test "refuses an LZW strip with a code past the table" (fun () ->
         let l = { plain with codec = 5 } in
         let r = raster small in
@@ -756,7 +761,7 @@ let refusals =
         fails ~path
           ~naming:
             "Compression (259) 5: strip 0 at byte 8: malformed at byte 1: \
-             invalid code" (fun () -> load_one path));
+             invalid code" (fun () -> read_one path));
     cases
       "refuses a compressed strip by its count past its codec's ratio, and \
        reaches the strip's decode at the ratio"
@@ -778,7 +783,7 @@ let refusals =
           if over then "StripByteCounts (279)"
           else Printf.sprintf "Compression (259) %d" codec
         in
-        fails ~path ~naming (fun () -> load_one path));
+        fails ~path ~naming (fun () -> read_one path));
     test
       "refuses a raster of 2^40 samples from a strip of 4 bytes before it is \
        allocated" (fun () ->
@@ -796,13 +801,13 @@ let refusals =
         let fields at = by_tag (fields l r ~at ~counts:[ 4 ]) in
         let path = file (build f [ ([ "\000\000\000\000" ], fields) ]) in
         within_budget @@ fun () ->
-        fails ~path ~naming:"StripByteCounts (279)" (fun () -> load_one path));
+        fails ~path ~naming:"StripByteCounts (279)" (fun () -> read_one path));
     test "refuses a Deflate strip that decodes to fewer bytes than its rows"
       (fun () ->
         let z n = Lz.Zlib.encode_string (String.make n 'a') in
         let path = with_blobs { plain with codec = 8 } [ z 59; z 60 ] in
         fails ~path ~naming:"strip 0 decodes to 59 bytes, not 60" (fun () ->
-            load_one path));
+            read_one path));
   ]
 
 (* Headers and directories *)
@@ -826,7 +831,9 @@ let load_tests =
         in
         let path = file (build f [ ifd_of small; ifd_of grey ]) in
         equal (list packed) [ small; grey ]
-          (List.map T.samples (Nx_io.load_tiff path)));
+          (List.map
+             (fun d -> Result.error_to_failure (T.samples d))
+             (Nx_io_unix.load path Nx_io.Tiff.decode |> Result.error_to_failure)));
     cases "fails for a file with no TIFF header or no IFD" ~id:String.escaped
       [
         "";
@@ -838,7 +845,7 @@ let load_tests =
         "MM\000*\000\000\000\000";
       ] (fun s ->
         let path = file s in
-        fails ~path (fun () -> Nx_io.load_tiff path));
+        fails ~path (fun () -> Nx_io_unix.load path Nx_io.Tiff.decode));
     cases "fails for an IFD past the file's end" ~id:fst
       [
         ("its offset", "II*\000\100\000\000\000");
@@ -846,24 +853,24 @@ let load_tests =
       ]
       (fun (_, s) ->
         let path = file s in
-        fails ~path (fun () -> Nx_io.load_tiff path));
+        fails ~path (fun () -> Nx_io_unix.load path Nx_io.Tiff.decode));
     test "a directory fails, naming it" (fun () ->
         let path = temp_dir () in
-        fails ~path (fun () -> Nx_io.load_tiff path));
+        fails ~path (fun () -> Nx_io_unix.load path Nx_io.Tiff.decode));
     test "fails for an IFD that chains back to itself" (fun () ->
         let width = u16 f 256 ^ u16 f 3 ^ u32 f 1 ^ u32 f 5 in
         let path = file (raw_ifd [ width ] 8) in
         fails ~path ~naming:"the IFDs' chain comes back to byte 8" (fun () ->
-            Nx_io.load_tiff path));
+            Nx_io_unix.load path Nx_io.Tiff.decode));
     test "fails for an IFD that holds a tag twice" (fun () ->
         let path = edited (fun fs -> short f 256 [ 5 ] :: fs) in
         fails ~path ~naming:"holds tag 256 twice" (fun () ->
-            Nx_io.load_tiff path));
+            Nx_io_unix.load path Nx_io.Tiff.decode));
     test "fails for a value past the file's end" (fun () ->
         let width = u16 f 256 ^ u16 f 3 ^ u32 f 4 ^ u32 f 100 in
         let path = file (raw_ifd [ width ] 0) in
         fails ~path ~naming:"the file ends at byte 26" (fun () ->
-            Nx_io.load_tiff path));
+            Nx_io_unix.load path Nx_io.Tiff.decode));
     test "fails for values that share bytes past the file's length" (fun () ->
         (* 50 UNDEFINED fields of 1000 bytes, each at byte 0 of a file of 1100:
            50,000 bytes of values. *)
@@ -871,27 +878,35 @@ let load_tests =
         let ifd = raw_ifd (List.init 50 (fun i -> shared (40000 + i))) 0 in
         let path = file (ifd ^ String.make (1100 - String.length ifd) 'x') in
         fails ~path ~naming:"the IFDs and their values take more than"
-          (fun () -> Nx_io.load_tiff path));
+          (fun () -> Nx_io_unix.load path Nx_io.Tiff.decode));
     test "reads no sample: tags load from a file whose chunks are cut off"
       (fun () ->
         (* A save's IFD comes first: its first 300 bytes hold every tag, and its
            samples fail. *)
         let big = Nx.P (Nx.zeros Nx.uint8 [| 64; 64; 1 |]) in
-        let path = saved ".tif" (fun p (Nx.P x) -> Nx_io.save_tiff p x) big in
+        let path = saved ".tif" (fun (Nx.P x) -> Nx_io.Tiff.encode x) big in
         let path = file (String.sub (read path) 0 300) in
-        let d = List.hd (Nx_io.load_tiff path) in
+        let d =
+          List.hd
+            (Nx_io_unix.load path Nx_io.Tiff.decode |> Result.error_to_failure)
+        in
         equal (option value) (Some (T.Long [| 64 |]))
           (List.assoc_opt 256 (T.tags d));
         fails ~path ~naming:"ends past the file's" (fun () -> T.samples d));
   ]
 
-(* Every IFD's samples of a file, which a corrupted file loads or refuses. *)
-let load_all path =
-  List.iter (fun d -> ignore (T.samples d)) (Nx_io.load_tiff path)
+(* Every IFD's samples of a file's bytes, which corrupted bytes load or
+   refuse. *)
+let load_all ~name b =
+  match Nx_io.Tiff.decode ~name b with
+  | Error _ as e -> e
+  | Ok ds ->
+      List.iter (fun d -> ignore (T.samples d)) ds;
+      Ok ()
 
-(* Three files of a few hundred bytes, so that a file per prefix and per byte
-   stays small: LZW strips, Deflate tiles with the floating point predictor in
-   BigTIFF, and big-endian uncompressed strips. *)
+(* Three files of a few hundred bytes, so that the loads of every prefix and
+   every flipped byte stay few: LZW strips, Deflate tiles with the floating
+   point predictor in BigTIFF, and big-endian uncompressed strips. *)
 let damaged =
   let ints =
     raster
@@ -945,7 +960,8 @@ let mapped =
     ]
     (fun (_, (tile, compression, where)) ->
       let path = temp_file ~suffix:".tif" () in
-      Nx_io.save_tiff ?tile ~compression path wide;
+      Nx_io_unix.save path (Nx_io.Tiff.encode ?tile ~compression wide)
+      |> Result.error_to_failure;
       equal memory where (memory_of (load_one path)))
 
 (* Round trips *)
@@ -1009,13 +1025,13 @@ let ints_of = function
   | None -> [||]
 
 (* [refused_save save] asserts that [save path] raises Invalid_argument naming
-   save_tiff, [naming] among its words, and leaves [path] as it was. *)
+   Tiff.encode, [naming] among its words, and leaves [path] as it was. *)
 let refused_save ?(naming = "") save =
   let path = file ~suffix:".tif" "old" in
   raises_match
     (function
       | Invalid_argument m as e ->
-          String.starts_with ~prefix:"Nx_io.save_tiff: " m
+          String.starts_with ~prefix:"Nx_io.Tiff.encode: " m
           && Exn.invalid_arg ~sub:naming e
       | _ -> false)
     (fun () -> save path);
@@ -1036,7 +1052,8 @@ let save_tests =
         cover "tiles" (Option.is_some tile);
         cover "a view" (view <> Plain);
         let path = temp_file ~suffix:".tif" () in
-        Nx_io.save_tiff ?tile ~compression path y;
+        Nx_io_unix.save path (Nx_io.Tiff.encode ?tile ~compression y)
+        |> Result.error_to_failure;
         equal packed (Nx.P (Nx.copy y)) (load_one path));
     cases "the save's own tags state the raster, the IFD first" ~id:fst
       [
@@ -1056,7 +1073,8 @@ let save_tests =
       ]
       (fun (_, (Nx.P x, tile, compression)) ->
         let path = temp_file ~suffix:".tif" () in
-        Nx_io.save_tiff ?tile ~compression path x;
+        Nx_io_unix.save path (Nx_io.Tiff.encode ?tile ~compression x)
+        |> Result.error_to_failure;
         let tags = tags_of path in
         let get t = ints_of (List.assoc_opt t tags) in
         let h, w, c =
@@ -1123,12 +1141,14 @@ let save_tests =
       ]
       (fun (_, (Nx.P x, tags, expected)) ->
         let path = temp_file ~suffix:".tif" () in
-        Nx_io.save_tiff ~tags path x;
+        Nx_io_unix.save path (Nx_io.Tiff.encode ~tags x)
+        |> Result.error_to_failure;
         let read t = List.assoc_opt t (tags_of path) in
         equal (pair (option value) (option value)) expected (read 262, read 338));
     test "tags of every type round trip, GeoTIFF's among them" (fun () ->
         let path = temp_file ~suffix:".tif" () in
-        Nx_io.save_tiff ~tags:saved_tags path s;
+        Nx_io_unix.save path (Nx_io.Tiff.encode ~tags:saved_tags s)
+        |> Result.error_to_failure;
         let read = tags_of path in
         equal
           (list (option value))
@@ -1139,7 +1159,8 @@ let save_tests =
       [ ("LONG8", T.Long8 [| -1L |]); ("SLONG8", T.Slong8 [| Int64.min_int |]) ]
       (fun (_, v) ->
         let path = temp_file ~suffix:".tif" () in
-        Nx_io.save_tiff ~tags:[ (50000, v) ] path s;
+        Nx_io_unix.save path (Nx_io.Tiff.encode ~tags:[ (50000, v) ] s)
+        |> Result.error_to_failure;
         equal string "II+\000" (String.sub (read path) 0 4);
         equal (option value) (Some v) (List.assoc_opt 50000 (tags_of path));
         equal packed small (load_one path));
@@ -1147,13 +1168,14 @@ let save_tests =
         let module M = (val Nx.devices [ Nx_support.memory 0 ]) in
         let host = temp_file ~suffix:".tif" () in
         let other = temp_file ~suffix:".tif" () in
-        Nx_io.save_tiff host s;
-        Nx_io.save_tiff other (Nx.place M.on s);
+        Nx_io_unix.save host (Nx_io.Tiff.encode s) |> Result.error_to_failure;
+        Nx_io_unix.save other (Nx_io.Tiff.encode (Nx.place M.on s))
+        |> Result.error_to_failure;
         equal string (read host) (read other));
     test "a raster of 65535 samples a pixel, the most, saves" (fun () ->
         let x = Nx.init Nx.uint8 [| 1; 1; 65535 |] (fun i -> i.(2) land 255) in
         let path = temp_file ~suffix:".tif" () in
-        Nx_io.save_tiff path x;
+        Nx_io_unix.save path (Nx_io.Tiff.encode x) |> Result.error_to_failure;
         equal packed (Nx.P x) (load_one path));
     cases "refuses a dtype TIFF does not store"
       ~id:(fun (D.Any dt) -> D.name dt)
@@ -1168,22 +1190,30 @@ let save_tests =
           Any Complex64;
         ]
       (fun (D.Any dt) ->
-        refused_save (fun p -> Nx_io.save_tiff p (Nx.zeros dt [| 2; 2; 1 |])));
+        refused_save (fun p ->
+            Nx_io_unix.save p (Nx_io.Tiff.encode (Nx.zeros dt [| 2; 2; 1 |]))
+            |> Result.error_to_failure));
     cases "refuses a shape TIFF does not store"
       ~id:(Format.asprintf "%a" pp_shape)
       [ [| 2; 2 |]; [| 0; 2; 1 |]; [| 2; 2; 0 |]; [| 1; 1; 65536 |] ]
       (fun sh ->
-        refused_save (fun p -> Nx_io.save_tiff p (Nx.zeros Nx.uint8 sh)));
+        refused_save (fun p ->
+            Nx_io_unix.save p (Nx_io.Tiff.encode (Nx.zeros Nx.uint8 sh))
+            |> Result.error_to_failure));
     test "refuses a side of 2^32 before a sample is read" (fun () ->
         (* A view of one sample: the refusal reads none of its elements. *)
         let x =
           Nx.broadcast_to [| 1 lsl 32; 1; 1 |] (Nx.zeros Nx.uint8 [| 1; 1; 1 |])
         in
-        refused_save (fun p -> Nx_io.save_tiff p x));
+        refused_save (fun p ->
+            Nx_io_unix.save p (Nx_io.Tiff.encode x) |> Result.error_to_failure));
     cases "refuses a tile that is not a positive multiple of 16"
       ~id:(fun (a, b) -> Printf.sprintf "%d by %d" a b)
       [ (15, 16); (16, 0); (-16, 16); (24, 16) ]
-      (fun tile -> refused_save (fun p -> Nx_io.save_tiff ~tile p s));
+      (fun tile ->
+        refused_save (fun p ->
+            Nx_io_unix.save p (Nx_io.Tiff.encode ~tile s)
+            |> Result.error_to_failure));
     cases "refuses a tag it cannot write, naming it" ~id:fst
       [
         ("the save's own", [ (259, T.Short [| 8 |]) ]);
@@ -1199,14 +1229,19 @@ let save_tests =
       ]
       (fun (_, tags) ->
         let naming = string_of_int (fst (List.hd tags)) in
-        refused_save ~naming (fun p -> Nx_io.save_tiff ~tags p s));
-    test "refuses a traced value, naming save_tiff" (fun () ->
+        refused_save ~naming (fun p ->
+            Nx_io_unix.save p (Nx_io.Tiff.encode ~tags s)
+            |> Result.error_to_failure));
+    test "refuses a traced value, naming Tiff.encode" (fun () ->
         traced @@ fun trace ->
-        refused_save (fun p -> Nx_io.save_tiff p (trace s)));
-    test "refuses a dead value, naming save_tiff" (fun () ->
+        refused_save (fun p ->
+            Nx_io_unix.save p (Nx_io.Tiff.encode (trace s))
+            |> Result.error_to_failure));
+    test "refuses a dead value, naming Tiff.encode" (fun () ->
         let x = Nx.copy s in
         ignore (Nx.neg (Nx.donate x));
-        refused_save (fun p -> Nx_io.save_tiff p x));
+        refused_save (fun p ->
+            Nx_io_unix.save p (Nx_io.Tiff.encode x) |> Result.error_to_failure));
   ]
 
 (* Files GDAL wrote *)
@@ -1229,7 +1264,8 @@ let gdal =
       "tiff_deflate_u31_mm_tiles";
     ] (fun name ->
       equal packed
-        (Nx_io.load_npy (fixture (name ^ ".npy")))
+        (Nx_io_unix.load (fixture (name ^ ".npy")) Nx_io.Npy.decode
+        |> Result.error_to_failure)
         (load_one (fixture (name ^ ".tif"))))
 
 (* Partial files *)
@@ -1270,8 +1306,8 @@ let past name m =
 let outcome name f =
   match f () with
   | Ok x -> Done x
-  | Error rs -> Lacks rs
-  | exception Failure m -> Raised (past name m)
+  | Error (`Missing rs) -> Lacks rs
+  | Error (`Malformed m) -> Raised (past name m)
   | exception Invalid_argument m -> Refused m
 
 let outcomes t =
@@ -1303,7 +1339,7 @@ let tags = function
   | Refused m -> Refused m
 
 (* A partial file's IFDs, and a window of an IFD, as outcomes. *)
-let decode_of p = outcome "part" (fun () -> Nx_io.decode_tiff p)
+let decode_of p = outcome "part" (fun () -> Nx_io.Tiff.decode_partial p)
 
 let window_of name d (row, rows, col, cols) =
   outcome name (fun () -> T.window d ~row ~col ~rows ~cols)
@@ -1311,7 +1347,12 @@ let window_of name d (row, rows, col, cols) =
 (* The same on the whole file [whole]. *)
 let whole_of whole k win =
   let path = file whole in
-  let ds = outcome path (fun () -> Ok (Nx_io.load_tiff path)) in
+  let ds =
+    outcome path (fun () ->
+        Result.map_error
+          (fun m -> `Malformed m)
+          (Nx_io_unix.load path Nx_io.Tiff.decode))
+  in
   let w =
     match ds with
     | Done ds when k < List.length ds ->
@@ -1550,7 +1591,7 @@ let monotone =
                    them; one decoded after does. *)
                 let q = fill d.whole q rs in
                 let fresh =
-                  List.nth (Result.get_ok (Nx_io.decode_tiff q)) d.k
+                  List.nth (Result.get_ok (Nx_io.Tiff.decode_partial q)) d.k
                 in
                 equal windowed (Lacks rs) (window_of "part" old d.win);
                 if window_of "part" fresh d.win = Lacks rs then
@@ -1603,9 +1644,12 @@ let window_tests =
         cover "no row or no column" (rows = 0 || cols = 0);
         cover "from inside the raster"
           (row > 0 && col > 0 && rows > 0 && cols > 0);
-        let d = List.hd (Nx_io.load_tiff (file (tiff l r))) in
-        let (Nx.P s) = T.samples d in
-        match T.window d ~row ~col ~rows ~cols with
+        let b = Rig.Buffer.of_string (tiff l r) in
+        let d =
+          List.hd (Nx_io.Tiff.decode ~name:"t.tif" b |> Result.error_to_failure)
+        in
+        let (Nx.P s) = T.samples d |> Result.error_to_failure in
+        match missing (T.window d ~row ~col ~rows ~cols) with
         | Ok y ->
             equal memory Own_memory (memory_of y);
             equal packed
@@ -1620,7 +1664,10 @@ let window_tests =
         let r = raster small in
         let blobs = List.map (fun rows -> encode l r rows 15) (cut l r) in
         let path = with_blobs l [ List.hd blobs; "\255\255\255\255" ] in
-        let d = List.hd (Nx_io.load_tiff path) in
+        let d =
+          List.hd
+            (Nx_io_unix.load path Nx_io.Tiff.decode |> Result.error_to_failure)
+        in
         fails ~path ~naming:"Compression (259) 5" (fun () -> T.samples d);
         let (Nx.P s) = small in
         equal windowed
@@ -1630,9 +1677,12 @@ let window_tests =
       "raises for every chunk's offset and count, the chunks it does not cover \
        among them" (fun () ->
         let path = edited (replace (long f 279 [ 60; 1000 ])) in
-        let d = List.hd (Nx_io.load_tiff path) in
+        let d =
+          List.hd
+            (Nx_io_unix.load path Nx_io.Tiff.decode |> Result.error_to_failure)
+        in
         fails ~path ~naming:"strip 1" (fun () ->
-            T.window d ~row:0 ~col:0 ~rows:2 ~cols:5));
+            malformed (T.window d ~row:0 ~col:0 ~rows:2 ~cols:5)));
     test
       "refuses strips whose counts sum past the largest integer, in a partial \
        file of any length" (fun () ->
@@ -1652,14 +1702,14 @@ let window_tests =
             (Nx_io.Partial.v ~name:"part" ~length:max_int)
             ~at:0 whole
         in
-        match Nx_io.decode_tiff p with
+        match Nx_io.Tiff.decode_partial p with
         | Ok [ d ] ->
             fails ~path:"part" ~naming:"StripByteCounts (279)" (fun () ->
-                T.window d ~row:0 ~col:0 ~rows:1 ~cols:1)
+                malformed (T.window d ~row:0 ~col:0 ~rows:1 ~cols:1))
         | _ -> failf "not one IFD");
     test "a window of no row reads no chunk" (fun () ->
         let p = partial strips (strips_held 8 128) in
-        let d = List.hd (Result.get_ok (Nx_io.decode_tiff p)) in
+        let d = List.hd (Result.get_ok (Nx_io.Tiff.decode_partial p)) in
         let (Nx.P s) = small in
         let none = Nx.P (Nx.slice [ Nx.R (0, 0) ] s) in
         equal windowed (Done none) (window_of "part" d (4, 0, 0, 5)));
@@ -1668,7 +1718,11 @@ let window_tests =
         Printf.sprintf "%d rows from %d, %d columns from %d" rows row cols col)
       [ (0, 5, 0, 5); (-1, 1, 0, 5); (0, 4, 1, 5); (0, 4, 0, -1); (4, 1, 0, 5) ]
       (fun (row, rows, col, cols) ->
-        let d = List.hd (Nx_io.load_tiff (file strips)) in
+        let b = Rig.Buffer.of_string strips in
+        let d =
+          List.hd
+            (Nx_io.Tiff.decode ~name:"strips.tif" b |> Result.error_to_failure)
+        in
         invalid ~by:"Nx_io.Tiff.window" (fun () ->
             T.window d ~row ~col ~rows ~cols));
   ]
@@ -1678,7 +1732,7 @@ let window_tests =
 let ranges_merge =
   test "ranges merge where they touch and name a chunk's tail" (fun () ->
       let win p rows =
-        match Nx_io.decode_tiff p with
+        match Nx_io.Tiff.decode_partial p with
         | Ok [ d ] -> window_of "part" d (0, rows, 0, 5)
         | _ -> failf "not one IFD"
       in
@@ -1765,7 +1819,13 @@ let partial_add =
         equal ifds before (tags (decode_of p)));
     test "a byte that differs from one held raises naming its offset" (fun () ->
         let q = P.add (Lazy.force p) ~at:6 "gh" in
-        fails ~path:"part" ~naming:"byte 3" (fun () -> P.add q ~at:3 "xy"));
+        raises_match
+          (function
+            | Failure m ->
+                String.starts_with ~prefix:"part: " m
+                && Exn.failure ~sub:"byte 3" (Failure m)
+            | _ -> false)
+          (fun () -> P.add q ~at:3 "xy"));
     cases "bytes outside the file are refused" ~id:fst
       [ ("before it", (-1, "a")); ("past its end", (8, "abc")) ]
       (fun (_, (at, s)) ->
@@ -1790,14 +1850,14 @@ let decode_tests =
         equal ifds (lacks [ (8, 8) ]) (tags (decode_of p)));
     test "a file shorter than a header raises with its name" (fun () ->
         fails ~path:"part" (fun () ->
-            Nx_io.decode_tiff (P.v ~name:"part" ~length:5)));
+            malformed (Nx_io.Tiff.decode_partial (P.v ~name:"part" ~length:5))));
   ]
 
 let samples_lacking =
   test "samples of a partial file's IFD raise naming the first range it lacks"
     (fun () ->
       let p = partial strips (strips_held 30 40) in
-      let d = List.hd (Result.get_ok (Nx_io.decode_tiff p)) in
+      let d = List.hd (Result.get_ok (Nx_io.Tiff.decode_partial p)) in
       fails ~path:"part" ~naming:"30 to 39" (fun () -> T.samples d))
 
 (* A Sentinel-2 file *)
@@ -1838,7 +1898,12 @@ let sentinel =
   test "a tile of a Sentinel-2 file loads as GDAL decodes it" (fun () ->
       (* The tile under an IFD of the file's first IFD's sample tags, its raster
          cut to the tile. *)
-      let first = T.tags (List.hd (Nx_io.load_tiff s2_head)) in
+      let first =
+        T.tags
+          (List.hd
+             (Nx_io_unix.load s2_head Nx_io.Tiff.decode
+             |> Result.error_to_failure))
+      in
       equal
         (list (option value))
         [
@@ -1877,16 +1942,17 @@ let sentinel =
 let sentinel_ranges =
   test "a tile of a Sentinel-2 file read by its ranges" (fun () ->
       let p = P.add (P.v ~name:"s2" ~length:s2_length) ~at:0 (read s2_head) in
-      let ds = Result.get_ok (Nx_io.decode_tiff p) in
+      let ds = Result.get_ok (Nx_io.Tiff.decode_partial p) in
       equal
         (list (list (pair int value)))
-        (decoded_tags (Nx_io.load_tiff s2_head))
+        (decoded_tags
+           (Nx_io_unix.load s2_head Nx_io.Tiff.decode |> Result.error_to_failure))
         (decoded_tags ds);
       (* Tile 348 is row 15 and column 18 of 22 tiles a row. *)
       let tile d = window_of "s2" d (15 * 512, 512, 18 * 512, 512) in
       equal windowed (lacks [ (s2_at, 6141) ]) (tile (List.hd ds));
       let p = P.add p ~at:s2_at (read s2_tile) in
-      match tile (List.hd (Result.get_ok (Nx_io.decode_tiff p))) with
+      match tile (List.hd (Result.get_ok (Nx_io.Tiff.decode_partial p))) with
       | Done x -> equal digest s2_expected (s2_digest x)
       | o -> failf "%a" (Testable.pp windowed) o)
 
@@ -1899,11 +1965,11 @@ let () =
          group "Tiff.samples"
            (read_values @ refusals @ [ mapped; samples_lacking ] @ corrupted);
          group "Tiff.window" window_tests;
-         group "load_tiff" load_tests;
-         group "save_tiff" save_tests;
+         group "Tiff.decode" load_tests;
+         group "Tiff.encode" save_tests;
          group "Partial files"
            [ agreement; unread; monotone; ranges_merge; shared_partial ];
          group "Partial.v" partial_v;
          group "Partial.add" partial_add;
-         group "decode_tiff" (decode_tests @ [ sentinel_ranges ]);
+         group "Tiff.decode_partial" (decode_tests @ [ sentinel_ranges ]);
        ])

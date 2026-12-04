@@ -57,8 +57,14 @@ let args : Pt.value =
     ]
 
 let () =
-  let ckpt = Nx_io.load_pytorch (env "NX_IO_PT_CKPT") in
-  let ref = Nx_io.load_npz (env "NX_IO_PT_REF") in
+  let ckpt =
+    Nx_io_unix.load (env "NX_IO_PT_CKPT") Nx_io.Pytorch.decode
+    |> Result.error_to_failure
+  in
+  let ref =
+    Nx_io_unix.load (env "NX_IO_PT_REF") Nx_io.Npz.decode
+    |> Result.error_to_failure
+  in
   let ours = Pt.tensors ckpt in
   let names =
     List.filter

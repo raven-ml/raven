@@ -7,13 +7,13 @@
    itself, bit for bit, over every dtype npy holds, views and the values that
    break codecs; files numpy and other zip writers wrote load as they meant; an
    aligned little-endian array loads over the file's pages and any other into
-   memory of its own; a file cut short or corrupted raises [Failure] naming it,
-   and never anything else. *)
+   memory of its own; a file cut short or corrupted is an [Error] naming it, and
+   never anything else. *)
 
 open Windtrap
 open Io_support
 
-let save_npy path (Nx.P x) = Nx_io.save_npy path x
+let save_npy (Nx.P x) = Nx_io.Npy.encode x
 
 (* A file the format describes in the header [dict], as numpy writes it. *)
 let npy_file dict data =
@@ -50,9 +50,11 @@ let npy_cases =
 
 let npy =
   let loads name expected () =
-    equal packed expected (Nx_io.load_npy (fixture name))
+    equal packed expected
+      (Nx_io_unix.load (fixture name) Nx_io.Npy.decode
+      |> Result.error_to_failure)
   in
-  group "load_npy and save_npy"
+  group "Npy.decode and Npy.encode"
     [
       prop ~count:200 "a value saved as npy loads as itself, bit for bit"
         ~examples:[ empty_case; scalar_case; strided_case; broadcast_case ]
@@ -61,7 +63,9 @@ let npy =
           cover "a value of 2^17 + 3 elements" (s = [| long |]);
           Law.round_trip packed string
             (fun x -> saved ".npy" save_npy x)
-            Nx_io.load_npy (value c));
+            (fun p ->
+              Nx_io_unix.load p Nx_io.Npy.decode |> Result.error_to_failure)
+            (value c));
       cases "files numpy wrote load" ~id:fst
         [
           ( "fortran.npy",
@@ -88,13 +92,18 @@ let npy =
           ("big-endian", ("big_endian.npy", Own_memory));
         ]
         (fun (_, (name, expected)) ->
-          equal memory expected (memory_of (Nx_io.load_npy (fixture name))));
+          equal memory expected
+            (memory_of
+               (Nx_io_unix.load (fixture name) Nx_io.Npy.decode
+               |> Result.error_to_failure)));
       test
         "a mapped value placed on a set that addresses host memory keeps the \
          file's pages" (fun () ->
           let module M = (val Nx.devices [ Nx_support.memory 0 ]) in
           let x =
-            Nx.unpack Nx.int32 (Nx_io.load_npy (fixture "version2.npy"))
+            Nx.unpack Nx.int32
+              (Nx_io_unix.load (fixture "version2.npy") Nx_io.Npy.decode
+              |> Result.error_to_failure)
           in
           equal memory Over_file (memory_of (Nx.P (Nx.place M.on x))));
       test "a complex big-endian element keeps its real part first" (fun () ->
@@ -109,7 +118,7 @@ let npy =
           in
           equal packed
             (Nx.P (Nx.create Nx.complex128 [| 1 |] [| { re = 1.; im = -2. } |]))
-            (Nx_io.load_npy path));
+            (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure));
       cases "a file that is no npy file fails, naming it" ~id:fst
         [
           ("a text file", fun () -> "hello, nx\n");
@@ -117,22 +126,22 @@ let npy =
         ]
         (fun (_, contents) ->
           let path = file (contents ()) in
-          fails ~path (fun () -> Nx_io.load_npy path));
+          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npy.decode));
       test "a dtype nx lacks fails, naming the file" (fun () ->
           let path = fixture "unicode.npy" in
-          fails ~path (fun () -> Nx_io.load_npy path));
+          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npy.decode));
       test "a byte past the data, or every proper prefix, fails" (fun () ->
           let whole =
             read (saved ".npy" save_npy (Nx.P (Nx.arange Nx.int16 0 5 1)))
           in
           let path = file (whole ^ "\000") in
-          fails ~path (fun () -> Nx_io.load_npy path);
-          prefixes_fail Nx_io.load_npy whole);
+          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npy.decode);
+          prefixes_fail Nx_io.Npy.decode whole);
       test "any header byte flipped loads or fails" (fun () ->
           let whole =
             read (saved ".npy" save_npy (Nx.P (Nx.arange Nx.int16 0 5 1)))
           in
-          flips_load_or_fail Nx_io.load_npy ~upto:128 whole);
+          flips_load_or_fail Nx_io.Npy.decode ~upto:128 whole);
       (* Each header's data is the bytes its dtype and shape would take, so that
          only the header fails. *)
       cases "a malformed header fails, naming the file" ~id:fst
@@ -168,7 +177,8 @@ let npy =
         ]
         (fun (_, (dict, data)) ->
           let path = file (npy_file dict data) in
-          within_budget (fun () -> fails ~path (fun () -> Nx_io.load_npy path)));
+          within_budget (fun () ->
+              fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npy.decode)));
       (* numpy.lib.format, "Format Version 2.0": "The version 2.0 format extends
          the header size to 4 GiB". *)
       test "a version 2.0 header padded past 1 MiB loads" (fun () ->
@@ -187,14 +197,14 @@ let npy =
           in
           equal packed
             (Nx.P (Nx.create Nx.int16 [| 2 |] [| 1; 2 |]))
-            (Nx_io.load_npy path));
+            (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure));
       test "a version 2.0 header length past the file fails as a short file"
         (fun () ->
           let path =
             file ("\x93NUMPY\002\000\xff\xff\xff\xff" ^ String.make 10 ' ')
           in
           fails ~path ~naming:"the file ends inside its header" (fun () ->
-              Nx_io.load_npy path));
+              Nx_io_unix.load path Nx_io.Npy.decode));
       cases "a dtype npy lacks is refused, naming the save"
         ~id:(fun (D.Any dt) -> D.name dt)
         D.
@@ -208,11 +218,15 @@ let npy =
             Any Bit;
           ]
         (fun (D.Any dt) ->
-          invalid ~by:"Nx_io.save_npy" (fun () ->
-              Nx_io.save_npy (temp_file ()) (Nx.zeros dt [| 2 |])));
+          invalid ~by:"Nx_io.Npy.encode" (fun () ->
+              Nx_io_unix.save (temp_file ())
+                (Nx_io.Npy.encode (Nx.zeros dt [| 2 |]))
+              |> Result.error_to_failure));
       test "a bit value's refusal names the cast to bool" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"Nx.cast Nx.bool") (fun () ->
-              Nx_io.save_npy (temp_file ()) (Nx.zeros Nx.bit [| 8 |])));
+              Nx_io_unix.save (temp_file ())
+                (Nx_io.Npy.encode (Nx.zeros Nx.bit [| 8 |]))
+              |> Result.error_to_failure));
     ]
 
 (* npy from blocks *)
@@ -251,10 +265,10 @@ let joined dt cell xs =
   | [] -> Nx.P (Nx.zeros dt (Array.append [| 0 |] cell))
   | xs -> Nx.P (Nx.concatenate ~axis:0 xs)
 
-let by = "Nx_io.save_npy_concat"
+let by = "Nx_io.Npy.encode_concat"
 
 let concat =
-  group "save_npy_concat"
+  group "Npy.encode_concat"
     [
       prop "blocks saved as one npy load as their concatenation, mapped" blocks
         (fun (Blocks (dt, cell, bs)) ->
@@ -264,9 +278,15 @@ let concat =
           cover "a block of no row" (List.exists (fun (_, k, _) -> k = 0) bs);
           cover "a cell of no element" (Array.mem 0 cell);
           let xs = List.map (block dt cell) bs in
+          let rows = List.fold_left (fun n (_, k, _) -> n + k) 0 bs in
+          let shape = Array.append [| rows |] cell in
           let path = temp_file ~suffix:".npy" () in
-          Nx_io.save_npy_concat path dt cell (List.to_seq xs);
-          let loaded = Nx_io.load_npy path in
+          Nx_io_unix.save path
+            (Nx_io.Npy.encode_concat dt shape (List.to_seq xs))
+          |> Result.error_to_failure;
+          let loaded =
+            Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure
+          in
           equal packed (joined dt cell xs) loaded;
           equal memory Over_file (memory_of loaded));
       test "mapped blocks join into one file" (fun () ->
@@ -275,34 +295,32 @@ let concat =
             saved ".npy" save_npy (Nx.P (Nx.reshape [| 3; 2 |] rows))
           in
           let shards =
-            List.init 3 (fun i -> Nx.unpack Nx.int32 (Nx_io.load_npy (shard i)))
+            List.init 3 (fun i ->
+                Nx.unpack Nx.int32
+                  (Nx_io_unix.load (shard i) Nx_io.Npy.decode
+                  |> Result.error_to_failure))
           in
           let path = temp_file ~suffix:".npy" () in
-          Nx_io.save_npy_concat path Nx.int32 [| 2 |] (List.to_seq shards);
+          Nx_io_unix.save path
+            (Nx_io.Npy.encode_concat Nx.int32 [| 9; 2 |] (List.to_seq shards))
+          |> Result.error_to_failure;
           equal packed
             (Nx.P (Nx.reshape [| 9; 2 |] (Nx.arange Nx.int32 0 18 1)))
-            (Nx_io.load_npy path));
-      (* The file beside the path holds the header's width and every block
-         before the one being forced, so each block is written before the next
-         is forced. *)
+            (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure));
+      (* The sink holds the header's width and every block before the one being
+         forced, so each block is written before the next is forced. *)
       test "a block is forced once the one before it is written" (fun () ->
-          let dir = temp_dir () in
-          let path = Filename.concat dir "x.npy" in
-          let written = ref [] in
+          let appended = ref 0 and written = ref [] in
           let rec watched i () =
             if i = 4 then Seq.Nil
             else begin
-              let size =
-                match Array.to_list (Sys.readdir dir) with
-                | [ t ] -> (Unix.stat (Filename.concat dir t)).Unix.st_size
-                | _ -> -1
-              in
-              written := size :: !written;
+              written := !appended :: !written;
               Seq.Cons (Nx.full Nx.uint8 [| 1; 64 |] i, watched (i + 1))
             end
           in
-          Nx_io.save_npy_concat path Nx.uint8 [| 64 |] (watched 0);
-          let header = (Unix.stat path).Unix.st_size - (4 * 64) in
+          let sink b = appended := !appended + Bigarray.Array1.dim b in
+          Nx_io.Npy.encode_concat Nx.uint8 [| 4; 64 |] (watched 0) sink;
+          let header = !appended - (4 * 64) in
           equal (list int)
             (List.init 4 (fun i -> header + (64 * i)))
             (List.rev !written));
@@ -314,7 +332,9 @@ let concat =
           let zeros s = Nx.zeros Nx.float32 s in
           let xs = [ zeros [| 2; 3 |]; zeros [| 2; 4 |] ] in
           invalid ~by (fun () ->
-              Nx_io.save_npy_concat path Nx.float32 [| 3 |] (List.to_seq xs));
+              Nx_io_unix.save path
+                (Nx_io.Npy.encode_concat Nx.float32 [| 4; 3 |] (List.to_seq xs))
+              |> Result.error_to_failure);
           equal ~msg:"the file" string "old" (read path);
           equal ~msg:"the directory" (array string) [| "old" |]
             (Sys.readdir dir));
@@ -328,24 +348,41 @@ let concat =
             Seq.Cons (Nx.zeros Nx.int8 [| 1 |], fun () -> failwith "no block")
           in
           raises (Failure "no block") (fun () ->
-              Nx_io.save_npy_concat path Nx.int8 [||] blocks);
+              Nx_io_unix.save path
+                (Nx_io.Npy.encode_concat Nx.int8 [| 2 |] blocks));
           equal ~msg:"the file" string "old" (read path);
           equal ~msg:"the directory" (array string) [| "old" |]
             (Sys.readdir dir));
-      cases "a dtype or a cell npy cannot hold is refused" ~id:fst
+      cases "a dtype or a shape npy cannot hold is refused before it writes"
+        ~id:fst
         [
-          ( "bfloat16",
-            fun () ->
-              Nx_io.save_npy_concat (temp_file ()) Nx.bfloat16 [||] Seq.empty );
+          ("bfloat16", Nx_io.Npy.encode_concat Nx.bfloat16 [| 0 |] Seq.empty);
+          ("no axis", Nx_io.Npy.encode_concat Nx.int8 [||] Seq.empty);
           ( "a negative extent",
-            fun () ->
-              Nx_io.save_npy_concat (temp_file ()) Nx.int8 [| -1 |] Seq.empty );
-          ( "32 axes",
-            fun () ->
-              Nx_io.save_npy_concat (temp_file ()) Nx.int8 (Array.make 32 1)
-                Seq.empty );
+            Nx_io.Npy.encode_concat Nx.int8 [| 0; -1 |] Seq.empty );
+          ( "33 axes",
+            Nx_io.Npy.encode_concat Nx.int8 (Array.make 33 1) Seq.empty );
         ]
-        (fun (_, save) -> invalid ~by save);
+        (fun (_, encode) -> invalid ~by (fun () -> unwritten encode));
+      cases
+        "blocks whose rows pass the shape's first extent or end short of \
+         it          are refused, and the path is left as it was"
+        ~id:fst
+        [
+          ("past it", ([| 1; 2 |], [ [| 1; 2 |]; [| 1; 2 |] ]));
+          ("short of it", ([| 3 |], [ [| 1 |] ]));
+          ("no block", ([| 1 |], []));
+        ]
+        (fun (_, (shape, blocks)) ->
+          let dir = temp_dir () in
+          let path = Filename.concat dir "old" in
+          write path "old";
+          let xs = List.map (Nx.zeros Nx.int8) blocks in
+          invalid ~by (fun () ->
+              Nx_io_unix.save path
+                (Nx_io.Npy.encode_concat Nx.int8 shape (List.to_seq xs))
+              |> Result.error_to_failure);
+          equal ~msg:"the file" string "old" (read path));
     ]
 
 (* npy windows *)
@@ -376,14 +413,19 @@ let windows =
         (String.concat "; "
            (List.map (fun (r, m) -> Printf.sprintf "%d, %d" r m) ws)))
 
-let rows_of path ws =
-  Nx_io.load_npy_rows path
+let npy_rows ws =
+  Nx_io.Npy.decode_rows
     ~row:(Array.of_list (List.map fst ws))
     ~rows:(Array.of_list (List.map snd ws))
 
-(* The windows [ws] of [load_npy path], sliced and joined. *)
+let read_rows path ws = Nx_io_unix.load path (npy_rows ws)
+let rows_of path ws = Result.error_to_failure (read_rows path ws)
+
+(* The windows [ws] of [Npy.decode path], sliced and joined. *)
 let sliced path ws =
-  let (Nx.P x) = Nx_io.load_npy path in
+  let (Nx.P x) =
+    Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure
+  in
   let s = Nx.shape x in
   let part (r, m) = Nx.slice [ Nx.R (r, r + m) ] x in
   match ws with
@@ -423,7 +465,7 @@ let paged pages =
   ^ pattern (pages * 4096) 3
 
 let rows =
-  group "load_npy_rows"
+  group "Npy.decode_rows"
     [
       prop
         "windows of a saved value load as the value's rows, sliced and joined, \
@@ -474,12 +516,12 @@ let rows =
         ]
         (fun (_, path) ->
           let path = path () in
-          fails ~path (fun () -> rows_of path []));
+          fails ~path (fun () -> read_rows path []));
       test "every proper prefix fails" (fun () ->
           let whole =
             read (saved ".npy" save_npy (Nx.P (Nx.arange Nx.int16 0 5 1)))
           in
-          prefixes_fail (fun path -> rows_of path [ (0, 1) ]) whole);
+          prefixes_fail (npy_rows [ (0, 1) ]) whole);
       (let path =
          lazy (saved ".npy" save_npy (Nx.P (Nx.arange Nx.int16 0 5 1)))
        in
@@ -492,8 +534,10 @@ let rows =
            ("counts of another length", ([| 0; 1 |], [| 1 |]));
          ]
          (fun (_, (row, rows)) ->
-           invalid ~by:"Nx_io.load_npy_rows" (fun () ->
-               Nx_io.load_npy_rows (Lazy.force path) ~row ~rows)));
+           invalid ~by:"Nx_io.Npy.decode_rows" (fun () ->
+               Nx_io_unix.load (Lazy.force path)
+                 (Nx_io.Npy.decode_rows ~row ~rows)
+               |> Result.error_to_failure)));
       test "windows of more than 2^53 rows of no element are refused" (fun () ->
           let path =
             file
@@ -505,14 +549,19 @@ let rows =
           let n = 1 lsl 53 in
           raises_match
             (Exn.invalid_arg
-               ~sub:"Nx_io.load_npy_rows: the windows hold more than 2^53 rows")
+               ~sub:
+                 "Nx_io.Npy.decode_rows: the windows hold more than 2^53 rows")
             (fun () ->
-              Nx_io.load_npy_rows path ~row:[| 0; 0 |] ~rows:[| n; n |]));
+              Nx_io_unix.load path
+                (Nx_io.Npy.decode_rows ~row:[| 0; 0 |] ~rows:[| n; n |])
+              |> Result.error_to_failure));
       test "rows read the file the path names at the call" (fun () ->
           let path = temp_file ~suffix:".npy" () in
-          Nx_io.save_npy path (Nx.arange Nx.int16 0 5 1);
+          Nx_io_unix.save path (Nx_io.Npy.encode (Nx.arange Nx.int16 0 5 1))
+          |> Result.error_to_failure;
           ignore (rows_of path [ (0, 1) ]);
-          Nx_io.save_npy path (Nx.arange Nx.int16 10 13 1);
+          Nx_io_unix.save path (Nx_io.Npy.encode (Nx.arange Nx.int16 10 13 1))
+          |> Result.error_to_failure;
           equal packed
             (Nx.P (Nx.create Nx.int16 [| 2 |] [| 12; 10 |]))
             (rows_of path [ (2, 1); (0, 1) ]));
@@ -566,7 +615,7 @@ let rows =
 
 (* npz *)
 
-let save_npz path l = Nx_io.save_npz path (Archive.of_list l)
+let save_npz l = Nx_io.Npz.encode (Archive.of_list l)
 
 (* [xorshift n] is gen/generate.py's noise: the low byte of each of [n] states
    of Marsaglia's xorshift32 from 2463534242. *)
@@ -667,13 +716,15 @@ let sparse () =
   let n = storage path in
   let mapped =
     memory_of
-      (Nx_io.load_npy
-         (saved ".npy" save_npy (Nx.P (Nx.zeros Nx.int32 [| 4 |]))))
+      (Nx_io_unix.load
+         (saved ".npy" save_npy (Nx.P (Nx.zeros Nx.int32 [| 4 |])))
+         Nx_io.Npy.decode
+      |> Result.error_to_failure)
   in
   n >= 0 && n < 1 lsl 20 && mapped = Over_file
 
 let load_npz =
-  group "load_npz"
+  group "Npz.decode"
     [
       cases "archives numpy wrote load, deflated or stored" ~id:fst
         [
@@ -690,7 +741,8 @@ let load_npz =
         ]
         (fun (name, entries) ->
           equal archive (Archive.of_list entries)
-            (Nx_io.load_npz (fixture name)));
+            (Nx_io_unix.load (fixture name) Nx_io.Npz.decode
+            |> Result.error_to_failure));
       (* The save and each load take about 0.3 s on fudge, nx.io's own cost of
          4.5 us an entry; the comparison takes the names, and every entry's
          bytes in one array. *)
@@ -699,7 +751,7 @@ let load_npz =
          itself, with or without a ZIP64 end record" (fun () ->
           let names = List.init 65535 string_of_int in
           let a = Archive.of_list (List.map (fun n -> (n, one)) names) in
-          let whole = read (saved ".npz" Nx_io.save_npz a) in
+          let whole = read (saved ".npz" Nx_io.Npz.encode a) in
           let all a =
             Nx.to_array
               (Nx.concatenate ~axis:0
@@ -709,7 +761,10 @@ let load_npz =
           in
           List.iter
             (fun s ->
-              let loaded = Nx_io.load_npz (file s) in
+              let loaded =
+                Nx_io_unix.load (file s) Nx_io.Npz.decode
+                |> Result.error_to_failure
+              in
               equal (list string) (List.sort compare names)
                 (Archive.names loaded);
               equal (array int) (Array.make 65535 0) (all loaded))
@@ -729,11 +784,13 @@ let load_npz =
         (fun (_, (name, entry)) ->
           equal archive
             (Archive.of_list [ entry ])
-            (Nx_io.load_npz (fixture name)));
+            (Nx_io_unix.load (fixture name) Nx_io.Npz.decode
+            |> Result.error_to_failure));
       test "an entry named .npy alone names no array, and fails naming it"
         (fun () ->
           let path = fixture "suffix_only.npz" in
-          fails ~path ~naming:{|".npy"|} (fun () -> Nx_io.load_npz path));
+          fails ~path ~naming:{|".npy"|} (fun () ->
+              Nx_io_unix.load path Nx_io.Npz.decode));
       cases "a file that is no npz file fails, naming it" ~id:fst
         [
           ("a text file", fun () -> "hello, nx\n");
@@ -756,7 +813,7 @@ let load_npz =
         ]
         (fun (_, contents) ->
           let path = file (contents ()) in
-          fails ~path (fun () -> Nx_io.load_npz path));
+          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npz.decode));
       test "an entry numpy deflated with a stored block inside loads" (fun () ->
           let path = fixture "stored_block.npz" in
           equal ~msg:"deflated" int 8 (String.get_uint16_le (read path) 8);
@@ -764,20 +821,29 @@ let load_npz =
           equal archive
             (Archive.of_list
                [ ("w", Nx.P (Nx.create Nx.uint8 [| Array.length w |] w)) ])
-            (Nx_io.load_npz path));
+            (Nx_io_unix.load path Nx_io.Npz.decode |> Result.error_to_failure));
       test
         "a deflated entry whose data starts at no multiple of its element size \
          loads" (fun () ->
           equal packed
             (Nx.P (Nx.create Nx.float64 [| 5 |] [| 0.; 1.5; 3.; 4.5; 6. |]))
-            (find (Nx_io.load_npz (fixture "unaligned.npz")) "w"));
+            (find
+               (Nx_io_unix.load (fixture "unaligned.npz") Nx_io.Npz.decode
+               |> Result.error_to_failure)
+               "w"));
       test "a deflated entry's donation writes in place" (fun () ->
           let n = 70_000 in
           let path =
             saved ".npz" save_npz [ ("w", Nx.P (Nx.zeros Nx.uint8 [| n |])) ]
           in
           equal ~msg:"deflated" int 8 (String.get_uint16_le (read path) 8);
-          let load () = Nx.unpack Nx.uint8 (find (Nx_io.load_npz path) "w") in
+          let load () =
+            Nx.unpack Nx.uint8
+              (find
+                 (Nx_io_unix.load path Nx_io.Npz.decode
+                 |> Result.error_to_failure)
+                 "w")
+          in
           let y, grew = grown Rig.host load (fun x -> Nx.neg (Nx.donate x)) in
           less ~msg:"no memory of the result's size" int ~than:n grew;
           equal (array int) (Array.make n 0) (Nx.to_array y));
@@ -797,7 +863,9 @@ let load_npz =
                 "the temporary directory keeps no sparse file, or maps none"
               ();
           equal (list string) []
-            (Archive.names (Nx_io.load_npz (boundary_archive width))));
+            (Archive.names
+               (Nx_io_unix.load (boundary_archive width) Nx_io.Npz.decode
+               |> Result.error_to_failure)));
       cases "an entry whose checksum does not match fails" ~id:fst
         [
           ("deflated", fun () -> read (saved ".npz" save_npz [ ("w", one) ]));
@@ -812,7 +880,8 @@ let load_npz =
           in
           let s = flip_byte s (at "PK\007\008" 0 + 4) in
           let path = file (flip_byte s (at "PK\001\002" 0 + 16)) in
-          fails ~path ~naming:"CRC-32" (fun () -> Nx_io.load_npz path));
+          fails ~path ~naming:"CRC-32" (fun () ->
+              Nx_io_unix.load path Nx_io.Npz.decode));
       test "an entry whose stated checksum is 0 loads unchecked" (fun () ->
           let x = Nx.P (Nx.arange Nx.int16 0 5 1) in
           let b = Bytes.of_string (read (saved ".npz" save_npz [ ("w", x) ])) in
@@ -824,7 +893,11 @@ let load_npz =
           in
           zero "PK\007\008" 4 0;
           zero "PK\001\002" 16 0;
-          equal packed x (find (Nx_io.load_npz (file (Bytes.to_string b))) "w"));
+          equal packed x
+            (find
+               (Nx_io_unix.load (file (Bytes.to_string b)) Nx_io.Npz.decode
+               |> Result.error_to_failure)
+               "w"));
       test "every proper prefix fails, and any byte flipped loads or fails"
         (fun () ->
           let whole =
@@ -832,8 +905,8 @@ let load_npz =
               (saved ".npz" save_npz
                  [ ("a", Nx.P (Nx.arange Nx.int16 0 5 1)); ("b", one) ])
           in
-          prefixes_fail Nx_io.load_npz whole;
-          flips_load_or_fail Nx_io.load_npz whole);
+          prefixes_fail Nx_io.Npz.decode whole;
+          flips_load_or_fail Nx_io.Npz.decode whole);
       (* APPNOTE 4.4.7: the CRC-32 is of the entry's data, which a stored entry
          holds as it is, and a CRC-32 detects every burst of 32 bits or
          fewer. *)
@@ -852,11 +925,11 @@ let load_npz =
             Int64.to_int (String.get_int64_le s (descriptor data + 8))
           in
           let path = file (flip_byte s (data + (k mod size))) in
-          fails ~path (fun () -> Nx_io.load_npz path));
+          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npz.decode));
     ]
 
 let save_npz =
-  group "save_npz"
+  group "Npz.encode"
     [
       prop "an archive saved as npz loads as itself" ~examples:[ [] ]
         (Gen.with_pp pp_entries (archives npy_dtypes))
@@ -865,8 +938,10 @@ let save_npz =
           cover "an empty archive" (entries = []);
           cover "several entries" (List.length entries >= 2);
           Law.round_trip archive string
-            (saved ".npz" Nx_io.save_npz)
-            Nx_io.load_npz (archive_of entries));
+            (saved ".npz" Nx_io.Npz.encode)
+            (fun p ->
+              Nx_io_unix.load p Nx_io.Npz.decode |> Result.error_to_failure)
+            (archive_of entries));
       (* Noise over two stored blocks, a full one of 65535 bytes and up to 16
          KiB more, after a run of zeros, which the encoder codes and which makes
          the entry's first 64 KiB shrink. Each case writes and syncs its file,
@@ -888,18 +963,21 @@ let save_npz =
           let t = Nx.of_bigarray (Bigarray.genarray_of_array1 b) in
           let path = saved ".npz" save_npz [ ("w", Nx.P t) ] in
           equal ~msg:"deflated" int 8 (String.get_uint16_le (read path) 8);
-          equal packed (Nx.P t) (find (Nx_io.load_npz path) "w"));
+          equal packed (Nx.P t)
+            (find
+               (Nx_io_unix.load path Nx_io.Npz.decode |> Result.error_to_failure)
+               "w"));
       cases "an invalid name is refused" ~id:(Printf.sprintf "%S")
         [ "/w"; "a//b"; "./w"; "a/../b"; "\xff"; "a\\b"; "c:w"; "a\000b"; "w/" ]
         (fun name ->
-          invalid ~by:"Nx_io.save_npz" (fun () ->
-              save_npz (temp_file ()) [ (name, one) ]));
+          invalid ~by:"Nx_io.Npz.encode" (fun () ->
+              unwritten (save_npz [ (name, one) ])));
       test "a dtype npy lacks is refused, naming the entry" (fun () ->
           raises_match
-            (Exn.invalid_arg ~sub:"Nx_io.save_npz: w: npy has no bfloat16")
+            (Exn.invalid_arg ~sub:"Nx_io.Npz.encode: w: npy has no bfloat16")
             (fun () ->
-              save_npz (temp_file ())
-                [ ("w", Nx.P (Nx.zeros Nx.bfloat16 [| 1 |])) ]));
+              unwritten
+                (save_npz [ ("w", Nx.P (Nx.zeros Nx.bfloat16 [| 1 |])) ])));
       cases
         "an incompressible entry is stored, over the file, and a compressible \
          one deflated, into memory of its own"
@@ -916,7 +994,11 @@ let save_npz =
           let path = save () in
           (* The compression method of the archive's first entry. *)
           equal ~msg:"method" int method_ (String.get_uint16_le (read path) 8);
-          let loaded = find (Nx_io.load_npz path) "w" in
+          let loaded =
+            find
+              (Nx_io_unix.load path Nx_io.Npz.decode |> Result.error_to_failure)
+              "w"
+          in
           equal packed (Nx.P (t ())) loaded;
           equal memory lies (memory_of loaded));
     ]

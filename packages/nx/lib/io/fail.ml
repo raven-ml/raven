@@ -3,18 +3,25 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+exception Malformed of string
+
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 let failf fmt = Printf.ksprintf failwith fmt
+let malformed m = raise (Malformed m)
+let malformedf fmt = Printf.ksprintf malformed fmt
+let stub f = try f () with Failure m -> malformed m
 
 let pp_shape s =
   "[" ^ String.concat "; " (Array.to_list (Array.map string_of_int s)) ^ "]"
 
-(* [file path f] is [f ()], whose failures to read or write [path] or to parse
-   its contents raise [Failure] starting with [path]. Code under it raises
-   [Failure] without the path, and rig.disk's [Sys_error] starts with it. *)
-let file path f =
-  try f () with
-  | Failure m -> failwith (path ^ ": " ^ m)
-  | Sys_error m when String.starts_with ~prefix:path m -> failwith m
-  | Sys_error m -> failwith (path ^ ": " ^ m)
-  | Unix.Unix_error (e, _, _) -> failwith (path ^ ": " ^ Unix.error_message e)
+let file name f =
+  try f () with Malformed m -> raise (Malformed (name ^ ": " ^ m))
+
+let result f = match f () with v -> Ok v | exception Malformed m -> Error m
+let decode name f = result (fun () -> file name f)
+
+let partial f =
+  match f () with
+  | Ok v -> Ok v
+  | Error rs -> Error (`Missing rs)
+  | exception Malformed m -> Error (`Malformed m)

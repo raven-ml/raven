@@ -230,7 +230,11 @@ let eot = T.special gpt2 End_of_text
 let filters = Json.read "upstream/filters.json"
 
 let recorded =
-  match Nx_io.Archive.find "logits" (Nx_io.load_npz "upstream/filters.npz") with
+  match
+    Nx_io.Archive.find "logits"
+      (Nx_io_unix.load "upstream/filters.npz" Nx_io.Npz.decode
+      |> Result.error_to_failure)
+  with
   | Some p -> Nx.cast Nx.float32 (Nx.unpack Nx.float16 p)
   | None -> failwith "upstream/filters.npz: no logits"
 
@@ -479,7 +483,9 @@ let decodes = Json.read "upstream/decode.json"
 
 let features =
   match
-    Nx_io.Archive.find "features" (Nx_io.load_npz "upstream/decode.npz")
+    Nx_io.Archive.find "features"
+      (Nx_io_unix.load "upstream/decode.npz" Nx_io.Npz.decode
+      |> Result.error_to_failure)
   with
   | Some p -> Nx.unpack Nx.float32 p
   | None -> failwith "upstream/decode.npz: no features"
@@ -941,7 +947,11 @@ let lang_model = Whisper.Model.load Nx.float32 "upstream/languages.pt"
 let lang_golden = Json.read "upstream/languages.json"
 
 let lang_entry name =
-  match Nx_io.Archive.find name (Nx_io.load_npz "upstream/languages.npz") with
+  match
+    Nx_io.Archive.find name
+      (Nx_io_unix.load "upstream/languages.npz" Nx_io.Npz.decode
+      |> Result.error_to_failure)
+  with
   | Some p -> p
   | None -> failwith ("upstream/languages.npz: no " ^ name)
 

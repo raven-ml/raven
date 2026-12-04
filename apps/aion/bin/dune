@@ -1,3 +1,3 @@
 (executable
  (name main)
- (libraries aion nx nx.io rig.gpus rune))
+ (libraries aion nx nx.io nx.io.unix rig.gpus rune))

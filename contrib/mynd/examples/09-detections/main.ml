@@ -34,7 +34,10 @@ let floats fmt x =
     (List.map (Printf.sprintf fmt) (Array.to_list (Nx.to_array x)))
 
 let () =
-  let img = Nx_io.load_image "../chelsea.png" in
+  let img =
+    Nx_io_unix.load "../chelsea.png" Nx_io.Image.decode
+    |> Result.error_to_failure
+  in
   let h = Float.of_int (Nx.dim 0 img) and w = Float.of_int (Nx.dim 1 img) in
   let cxcywh =
     Nx.create Nx.float32 [| n; 4 |]

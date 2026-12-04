@@ -58,9 +58,9 @@ type tensor_info = { dtype : dtype; shape : int array }
 type t
 
 val read : Rig.Buffer.t -> t
-(** [read file] is the contents of the disk buffer [file].
+(** [read file] is the contents of the bytes [file].
 
-    Raises [Failure] as {!Nx_io.load_gguf} states. *)
+    Raises {!Fail.Malformed} as {!Nx_io.Gguf.decode} states. *)
 
 val version : t -> int
 val metadata : t -> (string * value) list

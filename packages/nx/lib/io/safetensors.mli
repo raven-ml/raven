@@ -17,16 +17,16 @@ val check_name : by:string -> string -> unit
     is the header's metadata key. *)
 
 val load : Rig.Buffer.t -> Nx.host Archive.t
-(** [load file] is the arrays of the disk buffer [file].
+(** [load file] is the arrays of the bytes [file].
 
-    Raises [Failure] if its header is malformed or the file's length is not the
-    one the header describes. *)
+    Raises {!Fail.Malformed} if its header is malformed or the file's length is
+    not the one the header describes. *)
 
 val metadata : Rig.Buffer.t -> (string * string) list
-(** [metadata file] is the metadata of the disk buffer [file], in the header's
-    order, [[]] if it has none.
+(** [metadata file] is the metadata of the bytes [file], in the header's order,
+    [[]] if it has none.
 
-    Raises [Failure] as {!load} does, and if a key is given twice. *)
+    Raises {!Fail.Malformed} as {!load} does, and if a key is given twice. *)
 
 val header :
   ?metadata:(string * string) list ->

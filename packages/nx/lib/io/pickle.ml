@@ -108,10 +108,10 @@ let decimal at s =
     digits = ""
     || (not (String.for_all digit digits))
     || (digits.[0] = '0' && not zero)
-  then Fail.failf "byte %d: %S is not a decimal integer" at s;
+  then Fail.malformedf "byte %d: %S is not a decimal integer" at s;
   let count = String.length digits in
   if count > max_str_digits then
-    Fail.failf "byte %d: an integer of more than %d decimal digits" at
+    Fail.malformedf "byte %d: an integer of more than %d decimal digits" at
       max_str_digits;
   match int_of_string_opt s with
   | Some i -> Ok i
@@ -223,7 +223,7 @@ let int_value m = function
   | Ok i -> Int i
   | Error b -> Long (b, atom m.atoms 'L' b)
 
-let fail m at fmt = Fail.failf ("byte %d: " ^^ fmt) (at - m.start)
+let fail m at fmt = Fail.malformedf ("byte %d: " ^^ fmt) (at - m.start)
 
 (* [take m at n] is the position of the next [n] bytes of the opcode at [at],
    which it consumes. *)

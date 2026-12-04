@@ -531,7 +531,10 @@ let compiled =
 
 (* Against OpenCV, scikit-image and scipy, from golden/morphology.npz
    (contrib/mynd/test/gen/morphology.py) *)
-let golden = lazy (Nx_io.load_npz "golden/morphology.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/morphology.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry dt key =
   match Nx_io.Archive.find key (Lazy.force golden) with

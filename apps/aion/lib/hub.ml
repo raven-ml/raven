@@ -61,8 +61,10 @@ let file (m : Modality.t) =
   "codecs/" ^ dir ^ "/model.safetensors"
 
 let codec ?cache_dir ?offline m =
-  Nx_io.load_safetensors
+  Nx_io_unix.load
     (Kaun_hf.download_file ?cache_dir ?offline ~revision ~file:(file m) repo)
+    Nx_io.Safetensors.decode
+  |> Result.error_to_failure
 
 type model = Base | Large
 
@@ -71,7 +73,11 @@ type model = Base | Large
 let large = ("polymathic-ai/aion-large", "cfdb89e8a22ddbdbbc4fe65c30fa2eb6eb7f9bcd")
 
 let weights ?cache_dir ?offline m =
-  let repo, revision = match m with Base -> (repo, revision) | Large -> large in
-  Nx_io.load_safetensors
-    (Kaun_hf.download_file ?cache_dir ?offline ~revision ~file:"model.safetensors"
-       repo)
+  let repo, revision =
+    match m with Base -> (repo, revision) | Large -> large
+  in
+  Nx_io_unix.load
+    (Kaun_hf.download_file ?cache_dir ?offline ~revision
+       ~file:"model.safetensors" repo)
+    Nx_io.Safetensors.decode
+  |> Result.error_to_failure

@@ -13,6 +13,7 @@ The model reads its token table twice: as rows, for the tokens' embeddings, and 
 #require "kaun.hf"
 #require "nx"
 #require "nx.io"
+#require "nx.io.unix"
 #require "rune"
 #require "vega"
 ```
@@ -306,7 +307,7 @@ step 30: loss 0.42
 
 ## Saving and resuming
 
-The state is a structure, so `Nx_io.Archive.of_value` names its arrays by their paths and `Nx_io.save_safetensors` writes them. `Nx_io.Archive.to_value` reads them back into a state of the same ranks, which `like` gives. The optimizer's state holds its step counter as an array, so a run resumed from the file takes the step that a run that never stopped would take next, with the same numbers. The Llama program picks its next batch from that counter. The files of this page go to temporary directories, which `with_dir` removes after use:
+The state is a structure, so `Nx_io.Archive.of_value` names its arrays by their paths and `Nx_io.Safetensors.encode` writes them. `Nx_io.Archive.to_value` reads them back into a state of the same ranks, which `like` gives. The optimizer's state holds its step counter as an array, so a run resumed from the file takes the step that a run that never stopped would take next, with the same numbers. The Llama program picks its next batch from that counter. The files of this page go to temporary directories, which `with_dir` removes after use:
 
 ```ocaml {.run}
 let with_dir f =
@@ -322,11 +323,14 @@ let () =
   let state, _ = fit m 30 in
   with_dir @@ fun dir ->
   let path = Filename.concat dir "state.safetensors" in
-  Nx_io.save_safetensors path (Nx_io.Archive.of_value state_s state);
+  Nx_io_unix.save path
+    (Nx_io.Safetensors.encode (Nx_io.Archive.of_value state_s state))
+  |> Result.error_to_failure;
   let fresh = adapters m in
   let like = (fresh, Vega.adamw_init adapters_s fresh) in
   let _, opt =
-    Nx_io.Archive.to_value state_s ~like (Nx_io.load_safetensors path)
+    Nx_io.Archive.to_value state_s ~like
+      (Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure)
   in
   Printf.printf "resumed after step %ld\n" (Nx.item [] opt.step)
 ```
@@ -434,8 +438,10 @@ let () =
   let one, two = List.partition first (entries m) in
   let write (file, entries) =
     let path = Filename.concat src file in
-    Nx_io.save_safetensors ~metadata:[ ("format", "pt") ] path
-      (Nx_io.Archive.of_list entries);
+    Nx_io_unix.save path
+      (Nx_io.Safetensors.encode ~metadata:[ ("format", "pt") ]
+         (Nx_io.Archive.of_list entries))
+    |> Result.error_to_failure;
     path
   in
   let files =
@@ -445,7 +451,10 @@ let () =
   in
   let t = Kaun_hf.Peft.of_adapters (module Tiny) ~targets (Kaun_hf.Peft.empty ~scale) trained in
   Kaun_hf.Peft.merge_files (module Tiny) ~targets t m files out;
-  let read f = Nx_io.load_safetensors (Filename.concat out (Filename.basename f)) in
+  let read f =
+    let path = Filename.concat out (Filename.basename f) in
+    Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure
+  in
   let merged = of_file (Nx_io.Archive.union (List.map read files)) in
   let adapted = Lora.adapted (module Tiny) ~scale m trained in
   let gap = gap (Tiny.logits merged ids) (Tiny.logits adapted ids) in
@@ -468,4 +477,4 @@ The Llama example's `finetune.exe --merged DIR` makes the same call on Llama's f
 - [Training](03-training.md): the training step without adapters
 - [Saving and Pretrained Weights](04-saving-and-pretrained.md): names, files and importers
 
-<!-- quill 4ebab4720eb17ab5334a6f003c113a41 -->
+<!-- quill 8c1d995de5283527a711a43c22a18c3a -->

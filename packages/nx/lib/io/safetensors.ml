@@ -55,7 +55,7 @@ module Json = struct
 
   (* [fail p fmt] fails, naming [p]'s position. *)
   let fail p fmt =
-    Fail.failf ("the header's JSON at position %d: " ^^ fmt) p.pos
+    Fail.malformedf ("the header's JSON at position %d: " ^^ fmt) p.pos
 
   let peek p =
     if p.pos < String.length p.input then Some p.input.[p.pos] else None
@@ -296,51 +296,57 @@ let check_name ~by name =
   if name = metadata_key then
     Fail.invalid_argf "%s: %S names the file's metadata" by name
 
-let int = function `Int n -> n | _ -> failwith "not an integer"
+let int = function `Int n -> n | _ -> Fail.malformed "not an integer"
 
 let entry (name, j) =
-  if name = "" then failwith "an array has an empty name";
+  if name = "" then Fail.malformed "an array has an empty name";
   let kv =
-    match j with `Assoc kv -> kv | _ -> Fail.failf "%s: not an object" name
+    match j with
+    | `Assoc kv -> kv
+    | _ -> Fail.malformedf "%s: not an object" name
   in
   let fields = Hashtbl.create 4 in
   List.iter
     (fun (f, _) ->
-      if Hashtbl.mem fields f then Fail.failf "%s: %s is given twice" name f;
+      if Hashtbl.mem fields f then
+        Fail.malformedf "%s: %s is given twice" name f;
       Hashtbl.add fields f ())
     kv;
   let field f =
     match List.assoc_opt f kv with
     | Some v -> v
-    | None -> Fail.failf "%s: no %s" name f
+    | None -> Fail.malformedf "%s: no %s" name f
   in
   let _, bits, kind =
     match field "dtype" with
     | `String c -> (
         match List.find_opt (fun (c', _, _) -> c = c') dtypes with
         | Some d -> d
-        | None -> Fail.failf "%s: the dtype %S" name c)
-    | _ -> Fail.failf "%s: a dtype that is not a string" name
+        | None -> Fail.malformedf "%s: the dtype %S" name c)
+    | _ -> Fail.malformedf "%s: a dtype that is not a string" name
   in
   let ints f =
     match field f with
     | `List l -> (
         try List.map int l
-        with Failure _ -> Fail.failf "%s: %s holds a non-integer" name f)
-    | _ -> Fail.failf "%s: %s is not an array" name f
+        with Fail.Malformed _ ->
+          Fail.malformedf "%s: %s holds a non-integer" name f)
+    | _ -> Fail.malformedf "%s: %s is not an array" name f
   in
   let shape = Array.of_list (ints "shape") in
   let first, stop =
     match ints "data_offsets" with
     | [ s; e ] when 0 <= s && s <= e -> (s, e)
-    | _ -> Fail.failf "%s: data_offsets is not a range" name
+    | _ -> Fail.malformedf "%s: data_offsets is not a range" name
   in
-  (try Storage.check_shape shape with Failure m -> Fail.failf "%s: %s" name m);
+  (try Storage.check_shape shape
+   with Fail.Malformed m -> Fail.malformedf "%s: %s" name m);
   let numel = Array.fold_left ( * ) 1 shape in
   if numel * bits mod 8 <> 0 then
-    Fail.failf "%s: its elements do not fill whole bytes" name;
+    Fail.malformedf "%s: its elements do not fill whole bytes" name;
   if stop - first <> numel * bits / 8 then
-    Fail.failf "%s: %d bytes, %d for its dtype and shape" name (stop - first)
+    Fail.malformedf "%s: %d bytes, %d for its dtype and shape" name
+      (stop - first)
       (numel * bits / 8);
   { name; kind; shape; first; length = stop - first }
 
@@ -350,26 +356,27 @@ let pairs = function
       List.map
         (function
           | k, `String v -> (k, v)
-          | k, _ -> Fail.failf "the metadata %s is not a string" k)
+          | k, _ -> Fail.malformedf "the metadata %s is not a string" k)
         kv
-  | _ -> failwith "the metadata is not an object"
+  | _ -> Fail.malformed "the metadata is not an object"
 
 (* The header's entries, ordered by offset then length as the reference
    implementation sorts them, the length of the data they cover, which they
    cover without a gap, and the metadata. *)
 let parse text =
-  if not (String.is_valid_utf_8 text) then failwith "the header is not UTF-8";
+  if not (String.is_valid_utf_8 text) then
+    Fail.malformed "the header is not UTF-8";
   let fields =
     match Json.from_string text with
     | `Assoc kv -> kv
-    | _ -> failwith "the header is not an object"
+    | _ -> Fail.malformed "the header is not an object"
   in
   let names = Hashtbl.create (List.length fields) in
   let meta = ref [] in
   let entries =
     List.filter_map
       (fun (name, v) ->
-        if Hashtbl.mem names name then Fail.failf "%s is named twice" name;
+        if Hashtbl.mem names name then Fail.malformedf "%s is named twice" name;
         Hashtbl.add names name ();
         if name <> metadata_key then Some (entry (name, v))
         else (
@@ -387,7 +394,7 @@ let parse text =
     List.fold_left
       (fun pos e ->
         if e.first <> pos then
-          Fail.failf "%s: data_offsets leave a gap or overlap" e.name;
+          Fail.malformedf "%s: data_offsets leave a gap or overlap" e.name;
         e.first + e.length)
       0 entries
   in
@@ -397,16 +404,17 @@ let parse text =
    file's length. *)
 let read_header file =
   let length = B.length file in
-  if length < 8 then Fail.failf "%d bytes, too short for SafeTensors" length;
+  if length < 8 then
+    Fail.malformedf "%d bytes, too short for SafeTensors" length;
   let n = String.get_int64_le (Storage.string file ~pos:0 8) 0 in
   if Int64.compare n 0L < 0 || Int64.compare n (Int64.of_int max_header) > 0
-  then Fail.failf "a header length of %Lu bytes, above %d" n max_header;
+  then Fail.malformedf "a header length of %Lu bytes, above %d" n max_header;
   let n = Int64.to_int n in
   if 8 + n > length then
-    Fail.failf "a header of %d bytes in a file of %d" n length;
+    Fail.malformedf "a header of %d bytes in a file of %d" n length;
   let entries, data, meta = parse (Storage.string file ~pos:8 n) in
   if 8 + n + data <> length then
-    Fail.failf "the header describes a file of %d bytes, the file has %d"
+    Fail.malformedf "the header describes a file of %d bytes, the file has %d"
       (8 + n + data)
       length;
   (n, entries, meta)
@@ -418,7 +426,7 @@ let metadata file =
   let keys = Hashtbl.create (List.length meta) in
   List.iter
     (fun (k, _) ->
-      if Hashtbl.mem keys k then Fail.failf "the metadata names %s twice" k;
+      if Hashtbl.mem keys k then Fail.malformedf "the metadata names %s twice" k;
       Hashtbl.add keys k ())
     meta;
   meta

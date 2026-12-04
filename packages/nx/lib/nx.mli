@@ -6111,7 +6111,7 @@ module Repr : sig
 
       [by] names the function the read is for: a library that reads for one
       of its own functions passes that function's name, as
-      [~by:"Nx_io.save_npy"], so that its user meets the name of the function
+      [~by:"Nx_io.Npy.encode"], so that its user meets the name of the function
       they called.
 
       Unlike {!array}, it leaves [x]'s memory unshared, so a donation of [x]

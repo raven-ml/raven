@@ -7,15 +7,22 @@
    load as FFmpeg decodes them: the RFC 9639 MD5 of the samples a load returns,
    recomputed here, is the one FFmpeg's samples give; streams built to exercise
    each feature RFC 9639 defines load as the samples they were built from, each
-   in the top bits of its dtype; every file the RFC forbids raises [Failure]
-   naming the file, and nothing else. *)
+   in the top bits of its dtype; every file the RFC forbids is an [Error] naming
+   the file, and nothing else. *)
 
 open Windtrap
 open Io_support
 module Audio = Nx_io.Audio
 
 let cut name = Filename.concat "cut" name
-let decoded path = Audio.samples (Nx_io.load_audio path)
+let read_audio path = Nx_io_unix.load path Nx_io.Audio.decode
+let load_audio path = Result.error_to_failure (read_audio path)
+let samples_of path = Result.bind (read_audio path) Audio.samples
+let decoded path = Result.error_to_failure (samples_of path)
+
+(* [ok_blocks] is {!Audio.blocks} where every block decodes. *)
+let ok_blocks ?row a ~rows =
+  Seq.map Result.error_to_failure (Audio.blocks ?row a ~rows)
 
 let facts a =
   ( (Audio.rate a, Audio.length a, Audio.channels a),
@@ -112,7 +119,7 @@ let default_mask c =
 
 (* [loads_as path c] checks the file [path] against its facts [c]. *)
 let loads_as path c =
-  let a = Nx_io.load_audio path in
+  let a = load_audio path in
   equal (triple int int int)
     (c.rate, c.channels, c.bits)
     (Audio.rate a, Audio.channels a, Audio.bits a);
@@ -120,7 +127,7 @@ let loads_as path c =
   equal int
     (Option.value c.mask ~default:(default_mask c.channels))
     (Audio.channel_mask a);
-  let (Nx.P x as p) = Audio.samples a in
+  let (Nx.P x as p) = Audio.samples a |> Result.error_to_failure in
   equal string (dtype_of_bits c.bits) (D.name (Nx.dtype x));
   equal (array int) [| c.length; c.channels |] (Nx.shape x);
   equal string c.md5 (rfc_md5 ~bits:c.bits p)
@@ -187,9 +194,11 @@ let format =
         built
         (fun c -> loads_as (fixture c.name) c);
       test "a LibriSpeech file loads as libsndfile reads it" (fun () ->
-          let a = Nx_io.load_audio librispeech in
+          let a = load_audio librispeech in
           equal facts_t ((16000, 29120, 1), (16, 4)) (facts a);
-          let x = Nx.unpack Nx.int16 (Audio.samples a) in
+          let x =
+            Nx.unpack Nx.int16 (Audio.samples a |> Result.error_to_failure)
+          in
           let le = Bytes.create (2 * Nx.numel x) in
           Array.iteri
             (fun i v -> Bytes.set_int16_le le (2 * i) v)
@@ -215,9 +224,8 @@ let format =
           let path = file (with_length s n) in
           within_budget @@ fun () ->
           if over = 1 then
-            fails ~path ~naming:"STREAMINFO states" (fun () ->
-                Nx_io.load_audio path)
-          else equal int n (Audio.length (Nx_io.load_audio path)));
+            fails ~path ~naming:"STREAMINFO states" (fun () -> read_audio path)
+          else equal int n (Audio.length (load_audio path)));
       cases "IETF files the RFC forbids raise naming the file" ~id:fst
         [
           ("ietf_faulty_01.flac", "longer than STREAMINFO's longest");
@@ -236,13 +244,13 @@ let format =
         ]
         (fun (name, naming) ->
           let path = cut name in
-          fails ~naming ~path (fun () -> decoded path));
+          fails ~naming ~path (fun () -> samples_of path));
       test "faulty 05 without its MD5 raises at the frame past its length"
         (fun () ->
           let s = read (cut "ietf_faulty_05.flac") in
           let path = file (with_md5 s (String.make 16 '\000')) in
           fails ~naming:"runs past STREAMINFO's length" ~path (fun () ->
-              decoded path));
+              samples_of path));
       cases "built streams the RFC forbids raise naming the fault" ~id:fst
         [
           ("bits_3", "3 bits, fewer than 4");
@@ -299,7 +307,7 @@ let format =
         (fun (name, naming) ->
           let path = fixture ("flac_bad_" ^ name ^ ".flac") in
           within_budget @@ fun () ->
-          fails ~naming ~path (fun () -> decoded path));
+          fails ~naming ~path (fun () -> samples_of path));
       test "a flipped bit in a frame raises" (fun () ->
           (* Each frame ends in a CRC-16 over its bytes (RFC 9639, 9.3), and a
              polynomial of two or more terms detects every one-bit error. *)
@@ -309,7 +317,7 @@ let format =
           for i = first_frame s to String.length s - 1 do
             for b = 0 to 7 do
               write_at path i (String.sub (flip_bit s i b) i 1);
-              fails ~path (fun () -> decoded path);
+              fails ~path (fun () -> samples_of path);
               write_at path i (String.sub s i 1)
             done
           done);
@@ -324,12 +332,12 @@ let md5 =
           let s = read depth_16 in
           for b = 0 to 127 do
             let path = file (flip_md5 s b) in
-            let a = Nx_io.load_audio path in
+            let a = load_audio path in
             fails ~naming:"MD5" ~path (fun () -> Audio.samples a)
           done);
       test "a load that counts the rows checks the MD5" (fun () ->
           let path = file (flip_md5 (read (fixture "flac_no_length.flac")) 0) in
-          fails ~naming:"MD5" ~path (fun () -> Nx_io.load_audio path));
+          fails ~naming:"MD5" ~path (fun () -> read_audio path));
       test "an MD5 of zeros states none" (fun () ->
           let s = read depth_16 in
           equal packed (decoded depth_16)
@@ -449,15 +457,19 @@ let seeking =
       test "a seek table changes no window" (fun () ->
           List.iter
             (fun name ->
-              let a = Nx_io.load_audio name
-              and b = Nx_io.load_audio (file (padded (read name))) in
+              let a = load_audio name
+              and b =
+                Nx_io.Audio.decode ~name
+                  (Rig.Buffer.of_string (padded (read name)))
+                |> Result.error_to_failure
+              in
               let n = Audio.length a in
               for i = 0 to 63 do
                 let row = i * n / 64 in
                 let rows = Int.min 7 (n - row) in
                 equal packed
-                  (Audio.window a ~row ~rows)
-                  (Audio.window b ~row ~rows)
+                  (Audio.window a ~row ~rows |> Result.error_to_failure)
+                  (Audio.window b ~row ~rows |> Result.error_to_failure)
               done)
             [
               seek; fixture "flac_seek_variable.flac"; cut "ietf_subset_48.flac";
@@ -468,16 +480,19 @@ let seeking =
              as does any window of the file without its table. *)
           let s = read seek in
           let bad = flip_byte s (first_frame s + 12) in
-          let a = Nx_io.load_audio (file bad) in
+          let a =
+            Nx_io.Audio.decode ~name:"bad" (Rig.Buffer.of_string bad)
+            |> Result.error_to_failure
+          in
           equal packed
             (slice (decoded seek) ~row:70 ~rows:10)
-            (Audio.window a ~row:70 ~rows:10);
+            (Audio.window a ~row:70 ~rows:10 |> Result.error_to_failure);
           let path = file bad in
           fails ~naming:"CRC-16" ~path (fun () ->
-              Audio.window (Nx_io.load_audio path) ~row:10 ~rows:10);
+              Audio.window (load_audio path) ~row:10 ~rows:10);
           let path = file (padded bad) in
           fails ~naming:"CRC-16" ~path (fun () ->
-              Audio.window (Nx_io.load_audio path) ~row:70 ~rows:10));
+              Audio.window (load_audio path) ~row:70 ~rows:10));
       test "a read that stops while it skips rows resumes the skip" (fun () ->
           (* flac_seek_dense.flac: 65536 rows of silence in constant frames,
              2048 dense rows in 8 verbatim frames of 1035 bytes, then 4096 rows
@@ -491,7 +506,8 @@ let seeking =
           let row = 65536 + 1500 in
           equal packed
             (slice (decoded path) ~row ~rows:10)
-            (Audio.window (Nx_io.load_audio path) ~row ~rows:10));
+            (Audio.window (load_audio path) ~row ~rows:10
+            |> Result.error_to_failure));
       test "a point its frame does not confirm is passed over" (fun () ->
           (* flac_seek_wrong.flac's points but row 0's name no frame, the wrong
              row, the wrong rows or a byte past the file. With frame 0
@@ -501,7 +517,7 @@ let seeking =
           List.iter
             (fun row ->
               fails ~naming:"CRC-16" ~path (fun () ->
-                  Audio.window (Nx_io.load_audio path) ~row ~rows:1))
+                  Audio.window (load_audio path) ~row ~rows:1))
             [ 33; 65; 81; 100 ]);
     ]
 
@@ -544,7 +560,7 @@ let shared =
     command "blocks"
       (pass_rows @-> audio ^-> makes pass)
       (fun rows () -> slices rows)
-      (fun rows a -> Audio.blocks a ~rows)
+      (fun rows a -> ok_blocks a ~rows)
   in
   group "Audio.t"
     [
@@ -554,7 +570,7 @@ let shared =
           command "load"
             (Gen.unit @-> makes audio)
             (fun () -> ())
-            (fun () -> Nx_io.load_audio seek);
+            (fun () -> load_audio seek);
           blocks;
           blocks;
           blocks;
@@ -565,7 +581,8 @@ let shared =
           command "window"
             (block_rows @-> block_rows @-> audio ^-> returns packed)
             (fun row rows () -> slice (whole seek) ~row ~rows)
-            (fun row rows a -> Audio.window a ~row ~rows);
+            (fun row rows a ->
+              Audio.window a ~row ~rows |> Result.error_to_failure);
         ];
     ]
 
@@ -596,13 +613,14 @@ let window =
           cover "past a seek point" (row > 32 && path = seek);
           cover "in the denser frames" (row > 16384 && rows > 1024);
           equal packed (slice x ~row ~rows)
-            (Audio.window (Nx_io.load_audio path) ~row ~rows));
+            (Audio.window (load_audio path) ~row ~rows
+            |> Result.error_to_failure));
       test "a window before a corrupted frame returns, one over it raises"
         (fun () ->
           let s = read seek in
           let path = file (flip_byte s (String.length s - 1)) in
-          let a = Nx_io.load_audio path in
-          ignore (Audio.window a ~row:0 ~rows:112);
+          let a = load_audio path in
+          ignore (Audio.window a ~row:0 ~rows:112 |> Result.error_to_failure);
           fails ~naming:"CRC-16" ~path (fun () ->
               Audio.window a ~row:100 ~rows:20));
       cases "a window outside the rows is refused"
@@ -612,8 +630,9 @@ let window =
            (fun (p, n) -> [ (p, -1, 1); (p, 0, -1); (p, n, 1); (p, 1, n) ])
            outside)
         (fun (p, row, rows) ->
-          let a = Nx_io.load_audio p in
-          invalid ~by:"Nx_io.Audio.window" (fun () -> Audio.window a ~row ~rows));
+          let a = load_audio p in
+          invalid ~by:"Nx_io.Audio.window" (fun () ->
+              Audio.window a ~row ~rows |> Result.error_to_failure));
     ]
 
 (* Joined blocks are the samples from their first row. The draws reach one block
@@ -633,9 +652,7 @@ let blocks =
           cover "one block" (n - row > 0 && rows >= n - row);
           cover "from a row past 0" (row > 0 && row < n);
           cover "no block" (row = n);
-          let bs =
-            List.of_seq (Audio.blocks ~row (Nx_io.load_audio path) ~rows)
-          in
+          let bs = List.of_seq (ok_blocks ~row (load_audio path) ~rows) in
           equal int ((n - row + rows - 1) / rows) (List.length bs);
           List.iteri
             (fun i (Nx.P b) ->
@@ -647,30 +664,31 @@ let blocks =
           if bs <> [] then equal packed (slice x ~row ~rows:(n - row)) (join bs));
       test "blocks from row 0 check the MD5 when they give the last" (fun () ->
           let path = file (flip_md5 (read seek) 3) in
-          let a = Nx_io.load_audio path in
+          let a = load_audio path in
           let n = Audio.length a in
           let bs = Audio.blocks a ~rows:30 in
           (* Rows 0 to 89 are given; the block of rows 90 to 119 is not the
              last. *)
           List.iter ignore (List.of_seq (Seq.take 4 bs));
-          fails ~naming:"MD5" ~path (fun () -> List.of_seq bs);
+          fails ~naming:"MD5" ~path (fun () ->
+              Option.get (Seq.find Result.is_error bs));
           fails ~naming:"MD5" ~path (fun () -> Audio.window a ~row:0 ~rows:n);
-          ignore (Audio.window a ~row:0 ~rows:(n - 1));
-          ignore (Audio.window a ~row:1 ~rows:(n - 1));
-          ignore (List.of_seq (Audio.blocks ~row:1 a ~rows:30)));
+          ignore (Audio.window a ~row:0 ~rows:(n - 1) |> Result.error_to_failure);
+          ignore (Audio.window a ~row:1 ~rows:(n - 1) |> Result.error_to_failure);
+          ignore (List.of_seq (ok_blocks ~row:1 a ~rows:30)));
       test "a tail of a pass from row 0 forced twice gives the same blocks"
         (fun () ->
           (* The tail's nodes carry the digest of the frames before them, which
              the file's MD5 checks at the last block. *)
-          let a = Nx_io.load_audio seek in
-          match Audio.blocks a ~rows:30 () with
+          let a = load_audio seek in
+          match ok_blocks a ~rows:30 () with
           | Seq.Nil -> failf "no block"
           | Seq.Cons (_, tail) ->
               equal (list packed) (List.of_seq tail) (List.of_seq tail));
       test "a pass from a later row forced twice gives the same blocks"
         (fun () ->
-          let a = Nx_io.load_audio (cut "ietf_subset_24.flac") in
-          let bs = Audio.blocks ~row:5 a ~rows:1000 in
+          let a = load_audio (cut "ietf_subset_24.flac") in
+          let bs = ok_blocks ~row:5 a ~rows:1000 in
           equal (list packed) (List.of_seq bs) (List.of_seq bs));
       cases "a pass outside the rows is refused"
         ~id:(fun (p, row, rows) ->
@@ -679,22 +697,28 @@ let blocks =
            (fun (p, n) -> [ (p, 0, 0); (p, -1, 1); (p, n + 1, 1) ])
            outside)
         (fun (p, row, rows) ->
-          let a = Nx_io.load_audio p in
+          let a = load_audio p in
           invalid ~by:"Nx_io.Audio.blocks" (fun () -> Audio.blocks ~row a ~rows));
     ]
 
-(* load_audio *)
+(* Audio.decode *)
 
 let load =
-  group "load_audio"
+  group "Audio.decode"
     [
       test "a directory fails, naming it" (fun () ->
           let path = temp_dir () in
-          fails ~path (fun () -> Nx_io.load_audio path));
+          fails ~path (fun () -> read_audio path));
       test "every proper prefix of a file raises" (fun () ->
-          prefixes_fail decoded (read depth_16));
+          prefixes_fail
+            (fun ~name b ->
+              Result.bind (Nx_io.Audio.decode ~name b) Audio.samples)
+            (read depth_16));
       test "a flipped byte loads or raises Failure" (fun () ->
-          flips_load_or_fail decoded (read depth_16));
+          flips_load_or_fail
+            (fun ~name b ->
+              Result.bind (Nx_io.Audio.decode ~name b) Audio.samples)
+            (read depth_16));
     ]
 
 let () =

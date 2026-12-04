@@ -183,7 +183,9 @@ let run main =
     (fun c ->
       let file = Filename.concat out (c.name ^ ".npz") in
       generate main mmu c file;
-      let a = Nx_io.load_npz file in
+      let a =
+        Nx_io_unix.load file Nx_io.Npz.decode |> Result.error_to_failure
+      in
       let got = get Nx.int64 "tokens" a in
       let codecs = Codecs.load (c.target :: c.inputs) in
       let want, entries = replay mmu t codecs c in

@@ -28,9 +28,11 @@ let () =
             Mynd_coco.evaluate_masks d (read Mynd_coco.mask_detections_jsont dt)
         | k -> failwith ("unknown kind " ^ k)
       in
-      Nx_io.save_npz out
-        (Nx_io.Archive.of_list
-           [ ("precision", Nx.P e.precision); ("recall", Nx.P e.recall) ])
+      Nx_io_unix.save out
+        (Nx_io.Npz.encode
+           (Nx_io.Archive.of_list
+              [ ("precision", Nx.P e.precision); ("recall", Nx.P e.recall) ]))
+      |> Result.error_to_failure
   | _ ->
       prerr_endline "usage: coco_eval GT DT KIND OUT";
       exit 2

@@ -93,9 +93,9 @@ val length : int
     past it ([`Symmetric_half]), then by zeros. *)
 
 val load : string -> Nx.host Nx.float32_t
-(** [load path] is the WAV or FLAC file [path], read by {!Nx_io.load_audio}, as
-    Whisper hears it, of shape [[| n |]]. A file of one channel at {!rate} gives
-    its amplitudes, each rounded to float32 once. Another file gives its
+(** [load path] is the WAV or FLAC file [path], read by {!Nx_io.Audio.decode},
+    as Whisper hears it, of shape [[| n |]]. A file of one channel at {!rate}
+    gives its amplitudes, each rounded to float32 once. Another file gives its
     amplitudes mixed and, at another rate, resampled, computed at float64 and
     rounded to float32 once. It reads the file in blocks
     ({!Nx_io.Audio.blocks}), so that memory holds the result, one block and, to
@@ -107,8 +107,8 @@ val load : string -> Nx.host Nx.float32_t
     every rate in use), naming it, before any weight is built, so that a header
     cannot ask for the memory of a larger one; if it holds more than 8 channels
     at speakers it does not state, naming them, or if its channels' speakers all
-    weigh 0, naming the mask; and as {!Nx_io.load_audio} and
-    {!Nx_io.Audio.blocks} do. *)
+    weigh 0, naming the mask; and with the error of {!Nx_io_unix.load} of
+    {!Nx_io.Audio.decode} and of {!Nx_io.Audio.blocks}. *)
 
 (** {1:features Features} *)
 

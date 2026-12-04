@@ -22,11 +22,13 @@ let save (type v s d) file (module U : Nx.Ptree.S) (x : ((v, s, d) Nx.t, d) U.t)
             ];
         ])
   in
-  Nx_io.save_safetensors file a
+  Nx_io_unix.save file (Nx_io.Safetensors.encode a) |> Result.error_to_failure
 
 let load (type v s d) file (module U : Nx.Ptree.S)
     ~(like : ((v, s, d) Nx.t, d) U.t) =
-  let a = Nx_io.load_safetensors file in
+  let a =
+    Nx_io_unix.load file Nx_io.Safetensors.decode |> Result.error_to_failure
+  in
   let x =
     Nx_io.Archive.to_value ~prefix (Nx.Ptree.instantiate (module U)) ~like a
   in

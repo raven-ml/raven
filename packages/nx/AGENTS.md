@@ -23,8 +23,9 @@ raven exchanges `Nx.t` values and `Nx.Ptree` structures.
   object and `kernels.ml`: regenerate them with
   `uv run packages/nx/lib/amd/kernels/gen.py`, check them with `--check`.
 - `nx.quant`, `nx.ragged` and `nx.wide` build on `Nx` and `nx.array`
-  alone, `Nx.Prim` included, with no C and no kernels. `nx.io` reads files
-  into host values and writes values of any set.
+  alone, `Nx.Prim` included, with no C and no kernels. `nx.io` reads a
+  file's bytes into host values and writes values of any set to a sink,
+  with no file and no `unix`; `nx.io.unix` joins it to the disk's files.
 
 ## Boundaries
 

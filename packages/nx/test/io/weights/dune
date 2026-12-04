@@ -42,4 +42,4 @@
   test_flac_corpus
   test_librispeech
   test_rf64)
- (libraries nx nx_array nx_io unix windtrap))
+ (libraries nx nx_array nx_io nx_io_unix unix windtrap))

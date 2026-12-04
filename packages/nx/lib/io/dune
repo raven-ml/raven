@@ -1,11 +1,11 @@
-; nx.io: arrays to and from files.
+; nx.io: arrays to and from the bytes of files.
 
 (library
  (name nx_io)
  (public_name nx.io)
  (private_modules
   fail
-  save
+  sink
   storage
   npy
   zip
@@ -22,7 +22,7 @@
   wav
   flac
   audio)
- (libraries nx nx_array rig rig.disk unix lz)
+ (libraries nx nx_array rig lz)
  (foreign_stubs
   (language c)
   (names

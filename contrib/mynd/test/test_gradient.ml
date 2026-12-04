@@ -213,7 +213,10 @@ let compiled =
 
 (* Against scipy, OpenCV and numpy, from golden/edges.npz
    (contrib/mynd/test/gen/edges.py) *)
-let golden = lazy (Nx_io.load_npz "golden/edges.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/edges.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry dt key =
   match Nx_io.Archive.find key (Lazy.force golden) with

@@ -35,5 +35,6 @@
   nx.array
   rig
   nx.io
+  nx.io.unix
   nx.quant
   windtrap))

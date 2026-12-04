@@ -216,7 +216,13 @@ let bin _ =
          --draws 3 --seed 7")
     [ (device, [ "--device"; device ]); ("cpu", [ "--eager" ]) ];
   let read f dt name =
-    let read dev = floats (Fixture.get (Nx_io.load_npz (out dev f)) dt name) in
+    let read dev =
+      floats
+        (Fixture.get
+           (Nx_io_unix.load (out dev f) Nx_io.Npz.decode
+           |> Result.error_to_failure)
+           dt name)
+    in
     (read device, read "cpu")
   in
   let close f name =

@@ -17,7 +17,10 @@ let archive file =
   match Hashtbl.find_opt archives file with
   | Some a -> a
   | None ->
-      let a = Nx_io.load_npz ("golden/" ^ file) in
+      let a =
+        Nx_io_unix.load ("golden/" ^ file) Nx_io.Npz.decode
+        |> Result.error_to_failure
+      in
       Hashtbl.add archives file a;
       a
 

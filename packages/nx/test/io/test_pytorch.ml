@@ -8,7 +8,7 @@
    a big-endian and a compressed file; so do zip entries whose sizes follow
    their data as APPNOTE lays them out; pickles written here byte by byte load
    as pickletools defines their opcodes, or are refused by the rules
-   [Nx_io.load_pytorch] states; [Nx_io.Pytorch.tensors] names tensors by their
+   [Nx_io.Pytorch.decode] states; [Nx_io.Pytorch.tensors] names tensors by their
    paths and refuses what has none. The pt_*.pt files hold the bytes [pattern n
    seed] or small ranges, so their values are stated here. *)
 
@@ -196,12 +196,15 @@ let floats_bytes l =
        (fun f -> le 4 (Int32.to_int (Int32.bits_of_float f) land 0xffffffff))
        l)
 
-let load s = Nx_io.load_pytorch (file ~suffix:".pt" s)
+let load s =
+  Nx_io_unix.load (file ~suffix:".pt" s) Nx_io.Pytorch.decode
+  |> Result.error_to_failure
+
 let load_pickle ?(storages = []) p = load (checkpoint p storages)
 
 let refused ~naming s =
   let path = file ~suffix:".pt" s in
-  fails ~path ~naming (fun () -> Nx_io.load_pytorch path)
+  fails ~path ~naming (fun () -> Nx_io_unix.load path Nx_io.Pytorch.decode)
 
 let four = [ ("0", floats_bytes [ 1.; 2.; 3.; 4. ]) ]
 
@@ -319,7 +322,10 @@ let torch_files =
     [
       test "every dtype loads at nx's dtype, or as bytes with an axis of them"
         (fun () ->
-          let ckpt = Nx_io.load_pytorch (fixture "pt_dtypes.pt") in
+          let ckpt =
+            Nx_io_unix.load (fixture "pt_dtypes.pt") Nx_io.Pytorch.decode
+            |> Result.error_to_failure
+          in
           List.iteri
             (fun seed (name, dt, k) ->
               let bytes = pattern (6 * k) seed in
@@ -343,7 +349,10 @@ let torch_files =
             torch_dtypes);
       test "views keep their offsets and strides, over one storage mapped once"
         (fun () ->
-          let ckpt = Nx_io.load_pytorch (fixture "pt_views.pt") in
+          let ckpt =
+            Nx_io_unix.load (fixture "pt_views.pt") Nx_io.Pytorch.decode
+            |> Result.error_to_failure
+          in
           List.iter
             (fun (name, expected) ->
               equal ~msg:name value expected (field name ckpt))
@@ -355,14 +364,18 @@ let torch_files =
       cases "Python's data loads at protocols 1 to 5" ~id:string_of_int
         [ 1; 2; 3; 4; 5 ] (fun proto ->
           let ckpt =
-            Nx_io.load_pytorch
+            Nx_io_unix.load
               (fixture (Printf.sprintf "pt_protocol%d.pt" proto))
+              Nx_io.Pytorch.decode
+            |> Result.error_to_failure
           in
           equal value (f32 [| 4 |] [| 0.; 1.; 2.; 3. |]) (field "w" ckpt);
           equal value (meta ~proto) (field "meta" ckpt));
       test "the legacy format loads" (fun () ->
           let path = fixture "pt_legacy.pt" in
-          let ckpt = Nx_io.load_pytorch path in
+          let ckpt =
+            Nx_io_unix.load path Nx_io.Pytorch.decode |> Result.error_to_failure
+          in
           List.iter
             (fun (name, expected) ->
               equal ~msg:name value expected (field name ckpt))
@@ -376,7 +389,10 @@ let torch_files =
               );
             ]);
       test "a big-endian file loads swapped, into memory of its own" (fun () ->
-          let ckpt = Nx_io.load_pytorch (fixture "pt_big.pt") in
+          let ckpt =
+            Nx_io_unix.load (fixture "pt_big.pt") Nx_io.Pytorch.decode
+            |> Result.error_to_failure
+          in
           equal value (f32 [| 2 |] [| 1.5; -2. |]) (field "f" ckpt);
           equal value
             (Pt.Tensor
@@ -387,7 +403,10 @@ let torch_files =
             (field "i" ckpt);
           equal memory Own_memory (memory_of (tensor (field "f" ckpt))));
       test "compressed storages load into memory of their own" (fun () ->
-          let ckpt = Nx_io.load_pytorch (fixture "pt_deflated.pt") in
+          let ckpt =
+            Nx_io_unix.load (fixture "pt_deflated.pt") Nx_io.Pytorch.decode
+            |> Result.error_to_failure
+          in
           List.iter
             (fun (name, expected) ->
               equal ~msg:name value expected (field name ckpt))
@@ -398,7 +417,11 @@ let torch_files =
         (fun () ->
           let path = fixture "pt_deflated.pt" in
           let load name () =
-            Nx.unpack Nx.float32 (tensor (field name (Nx_io.load_pytorch path)))
+            Nx.unpack Nx.float32
+              (tensor
+                 (field name
+                    (Nx_io_unix.load path Nx_io.Pytorch.decode
+                    |> Result.error_to_failure)))
           in
           let donated x = Nx.neg (Nx.donate x) in
           let _, grew = grown Rig.host (load "param") donated in
@@ -415,17 +438,21 @@ let torch_files =
             (String.get_int32_le s (cd 0 + 16) |> Int32.to_int);
           equal value
             (f32 [| 4 |] [| 0.; 1.; 2.; 3. |])
-            (field "w" (Nx_io.load_pytorch path)));
+            (field "w"
+               (Nx_io_unix.load path Nx_io.Pytorch.decode
+               |> Result.error_to_failure)));
       test "a whole module loads as an opaque value" (fun () ->
           equal value (Object "torch.nn.modules.linear.Linear")
-            (Nx_io.load_pytorch (fixture "pt_module.pt")));
+            (Nx_io_unix.load (fixture "pt_module.pt") Nx_io.Pytorch.decode
+            |> Result.error_to_failure));
       test "a storage whose CRC-32 does not match fails, mapped as it is"
         (fun () ->
           let s = read (fixture "pt_views.pt") in
           let path =
             file ~suffix:".pt" (flip_byte s (data_of s "pt_views/data/0" + 5))
           in
-          fails ~path ~naming:"CRC-32" (fun () -> Nx_io.load_pytorch path));
+          fails ~path ~naming:"CRC-32" (fun () ->
+              Nx_io_unix.load path Nx_io.Pytorch.decode));
       (* APPNOTE 4.4.7: the CRC-32 is of a stored entry's data as it is, and it
          detects every burst of 32 bits or fewer. *)
       prop "a flipped byte of a stored storage's data fails"
@@ -446,13 +473,13 @@ let torch_files =
             file ~suffix:".pt"
               (flip_byte s (data_of s name + (k mod Int32.to_int size)))
           in
-          fails ~path (fun () -> Nx_io.load_pytorch path));
+          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Pytorch.decode));
       test "every proper prefix fails, and any byte flipped loads or fails"
         (fun () ->
           let whole = read (fixture "pt_legacy.pt") in
-          prefixes_fail Nx_io.load_pytorch whole;
-          flips_load_or_fail Nx_io.load_pytorch whole;
-          flips_load_or_fail Nx_io.load_pytorch (read (fixture "pt_views.pt")));
+          prefixes_fail Nx_io.Pytorch.decode whole;
+          flips_load_or_fail Nx_io.Pytorch.decode whole;
+          flips_load_or_fail Nx_io.Pytorch.decode (read (fixture "pt_views.pt")));
       cases "files torch reads otherwise, or with a bit set, are refused"
         ~id:fst
         [
@@ -461,7 +488,8 @@ let torch_files =
         ]
         (fun (_, (name, naming)) ->
           let path = fixture name in
-          fails ~path ~naming (fun () -> Nx_io.load_pytorch path));
+          fails ~path ~naming (fun () ->
+              Nx_io_unix.load path Nx_io.Pytorch.decode));
       test "the tar format is refused" (fun () ->
           let header =
             String.make 257 '\000' ^ "ustar\00000" ^ String.make 245 '\000'
@@ -882,7 +910,10 @@ let naming =
   group "Pytorch.tensors"
     [
       test "names a state dict's tensors by its keys" (fun () ->
-          let ckpt = Nx_io.load_pytorch (fixture "pt_views.pt") in
+          let ckpt =
+            Nx_io_unix.load (fixture "pt_views.pt") Nx_io.Pytorch.decode
+            |> Result.error_to_failure
+          in
           equal (list string)
             [
               "base";
@@ -938,7 +969,11 @@ let naming =
       test "a whole module's tensors have no names" (fun () ->
           raises_match (Exn.failure ~sub:"torch.nn.modules.linear.Linear")
             (fun () ->
-              ignore (Pt.tensors (Nx_io.load_pytorch (fixture "pt_module.pt")))));
+              ignore
+                (Pt.tensors
+                   (Nx_io_unix.load (fixture "pt_module.pt")
+                      Nx_io.Pytorch.decode
+                   |> Result.error_to_failure))));
     ]
 
 (* Integers, keys and sharing *)
@@ -1082,8 +1117,10 @@ let laws =
           equal ~msg:"distinct crafted keys" int n
             (List.length (List.sort_uniq compare crafted));
           match
-            Nx_io.load_pytorch
+            Nx_io_unix.load
               (file ~suffix:".pt" (checkpoint (dict_of_tuples crafted) []))
+              Nx_io.Pytorch.decode
+            |> Result.error_to_failure
           with
           | Dict kv -> equal int (n + 1) (List.length kv)
           | v -> failf "%a" pp_value v);

@@ -147,7 +147,9 @@ let train_step model spec inputs targets (params, opt) =
    and is widened once to int64, the type of indices. *)
 
 let load_fixture spec path =
-  let a = Nx_io.load_safetensors path in
+  let a =
+    Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure
+  in
   let h4 = 4 * spec.hidden in
   let weight ~shape name = Nx_io.Archive.tensor ~shape Nx.float32 name a in
   (* An affine map stored [outputs; inputs]. *)

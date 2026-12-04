@@ -498,8 +498,12 @@ let with_lender l k =
       kept x (k (Nx.donate (Nx.slice [ R (4, 4 + lent_elements) ] x)))
   | Loaded ->
       let path = temp_file ~suffix:".npy" () in
-      Nx_io.save_npy path (computed lent_elements);
-      let x = Nx.unpack f32 (Nx_io.load_npy path) in
+      Nx_io_unix.save path (Nx_io.Npy.encode (computed lent_elements))
+      |> Result.error_to_failure;
+      let x =
+        Nx.unpack f32
+          (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure)
+      in
       equal ~msg:"the loaded value lies over the file's pages" bool true
         (Nx.Repr.read ~by:"test" x (fun a ->
              Rig.Buffer.is_borrowed (Nx_array.buffer a)));

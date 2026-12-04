@@ -4,7 +4,7 @@
 (library
  (name llama)
  (modules llama)
- (libraries kaun kaun.hf jsont nx nx.io nx.quant))
+ (libraries kaun kaun.hf jsont nx nx.io nx.io.unix nx.quant))
 
 ; The fine-tuning program's steps, which the example's test and kaun's bench
 ; link.
@@ -12,7 +12,7 @@
 (library
  (name llama_lora)
  (modules llama_lora)
- (libraries llama kaun kaun.hf nx nx.io rune vega))
+ (libraries llama kaun kaun.hf nx nx.io nx.io.unix rune vega))
 
 (executable
  (name finetune)
@@ -28,6 +28,7 @@
   jsont.bytesrw
   nx
   nx.io
+  nx.io.unix
   rune))
 
 (executables
@@ -45,5 +46,6 @@
   rig
   rig.gpus
   nx.io
+  nx.io.unix
   rune
   unix))

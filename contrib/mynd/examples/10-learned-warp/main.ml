@@ -9,7 +9,11 @@
    sampling. *)
 
 let () =
-  let img = Mynd.convert Nx.float32 (Nx_io.load_image "../chelsea.png") in
+  let img =
+    Mynd.convert Nx.float32
+      (Nx_io_unix.load "../chelsea.png" Nx_io.Image.decode
+      |> Result.error_to_failure)
+  in
   let h = 75 and w = 113 in
   let grey =
     Mynd.Sample.resize ~edge:`Replicate `Triangle (h, w) (Mynd.Colour.luma img)

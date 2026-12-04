@@ -17,6 +17,7 @@
   nx.array
   rig
   nx.io
+  nx.io.unix
   nx.ragged
   kaun
   rune
@@ -37,7 +38,7 @@
 (executable
  (name parity)
  (modules parity)
- (libraries tessera nx nx.io rune))
+ (libraries tessera nx nx.io nx.io.unix rune))
 
 (rule
  (alias parity)
@@ -58,6 +59,7 @@
   jord.stac
   nx
   nx.io
+  nx.io.unix
   jsont
   jsont.bytesrw
   unix
@@ -76,7 +78,15 @@
  (package tessera)
  (name test_recipe)
  (modules test_recipe)
- (libraries tessera jord.stac nx nx.io jsont jsont.bytesrw windtrap)
+ (libraries
+  tessera
+  jord.stac
+  nx
+  nx.io
+  nx.io.unix
+  jsont
+  jsont.bytesrw
+  windtrap)
  (deps
   (glob_files upstream/*.npz)))
 
@@ -90,7 +100,7 @@
  (package tessera)
  (name test_tile)
  (modules test_tile)
- (libraries tessera jord jord.geotiff nx nx.io windtrap)
+ (libraries tessera jord jord.geotiff nx nx.io nx.io.unix windtrap)
  (deps
   upstream/l2/days.npz
   (glob_files upstream/l2/stacked/*.npy)))

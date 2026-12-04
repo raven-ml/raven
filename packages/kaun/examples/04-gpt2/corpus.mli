@@ -26,8 +26,10 @@ val write : ?piece:int -> Brot.t -> string -> string -> unit
     ASCII characters other than space: after its LF, or between the CR and the
     LF of a CRLF. A text without cuts, as one line, is thus one piece. The file
     holds each piece's ids in turn, as {!Brot.encode_batch_ids} gives them
-    without special tokens, written one piece at a time with
-    {!Nx_io.save_npy_concat}, in time linear in the text.
+    without special tokens, in time linear in the text. An npy header states the
+    count of ids before them, so [write] tokenizes the text twice, once to count
+    its ids and once to write them ({!Nx_io.Npy.encode_concat}): the second pass
+    costs as much time as the first, and no memory or disk past the file.
 
     These are the ids of the whole text when [tok]'s pre-tokenizer ends a token
     at each cut and adds nothing at a text's start, as GPT-2's does and one that
@@ -35,16 +37,17 @@ val write : ?piece:int -> Brot.t -> string -> string -> unit
     a text that does not start with one, as {!Brot.Pre_tokenizer.byte_level}'s
     does by default, adds it to each piece.
 
-    Raises [Invalid_argument] if [piece < 1], [Sys_error] if [text] cannot be
-    read, and as {!Nx_io.save_npy_concat}. *)
+    Raises [Invalid_argument] if [piece < 1] or [text] changes between the two
+    passes, [Sys_error] if [text] cannot be read, and [Failure] with the error
+    of {!Nx_io_unix.save}. If it raises, [path] is as it was. *)
 
 val windows : string -> seq:int -> int
 (** [windows path ~seq] is the number of windows of length [seq] of the token
     file [path].
 
     Raises [Invalid_argument] if [seq < 1] or [path] holds another dtype than
-    int32, [Failure] if its array has more than one axis, and as
-    {!Nx_io.load_npy}. *)
+    int32, [Failure] if its array has more than one axis, and with the error of
+    {!Nx_io_unix.load} of {!Nx_io.Npy.decode}. *)
 
 val batch :
   Nx.host Nx.Rng.key ->
@@ -57,7 +60,7 @@ val batch :
 (** [batch key path ~n ~seq ~size p] is the windows at positions [p] to
     [p + size - 1] of the token file [path], of shape [[| size; seq + 1 |]], row
     [i] the window at position [p + i], [n] the file's {!windows}. They are read
-    with one {!Nx_io.load_npy_rows}, so only their bytes are read.
+    with one {!Nx_io.Npy.decode_rows}, so only their bytes are read.
 
-    Raises [Invalid_argument] if [n < 1], [p < 0] or [size < 0], and as
-    {!Nx_io.load_npy_rows}. *)
+    Raises [Invalid_argument] if [n < 1], [p < 0] or [size < 0], and [Failure]
+    with the error of {!Nx_io_unix.load} of {!Nx_io.Npy.decode_rows}. *)

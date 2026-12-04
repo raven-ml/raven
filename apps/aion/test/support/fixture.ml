@@ -12,7 +12,12 @@ let load name =
   match Hashtbl.find_opt loaded name with
   | Some a -> a
   | None ->
-      let a = Nx_io.load_safetensors ("upstream/" ^ name ^ ".safetensors") in
+      let a =
+        Nx_io_unix.load
+          ("upstream/" ^ name ^ ".safetensors")
+          Nx_io.Safetensors.decode
+        |> Result.error_to_failure
+      in
       Hashtbl.add loaded name a;
       a
 

@@ -186,8 +186,8 @@ val load : (float, 'c) Nx.dtype -> string -> 'c t
     float64. Raises [Failure] naming the file, and the key or the entry where
     there is one: if [dir] lacks one of the two files, the config is not a JSON
     object or a key has a value of another type than PEFT writes, a key or an
-    entry is refused ({!section-format}), and as {!Nx_io.load_safetensors} does.
-*)
+    entry is refused ({!section-format}), and with the error of
+    {!Nx_io_unix.load} of {!Nx_io.Safetensors.decode}. *)
 
 val save : string -> 'c t -> unit
 (** [save dir t] writes [t] as the PEFT directory [dir], which it makes if it
@@ -212,16 +212,16 @@ val save : string -> 'c t -> unit
       float64, [t.scale]'s number is not finite, [t.dropout] is outside
       \[[0];[1]), or a name, [t.base_model] or [t.revision] is not UTF-8.
 
-    Raises [Invalid_argument] as {!Nx_io.save_safetensors} does, naming the
+    Raises [Invalid_argument] as {!Nx_io.Safetensors.encode} does, naming the
     entry of [t.base] whose dtype SafeTensors does not store, and [Failure]
-    naming the file if one cannot be written, and as {!Nx_io.save_safetensors}
-    does. If the factors cannot be written, [save] writes the old config back,
-    and the config and the factors of [dir] are then as they were; if the old
-    config cannot be written back either, [dir] holds no [adapter_config.json],
-    and [save] raises [Failure] naming both failures. If the config cannot be
-    written, [dir] holds the new factors and no [adapter_config.json]. Where a
-    config's rename was refused, the [Failure] names the file beside them that
-    keeps it, old or new. *)
+    naming the file if one cannot be written, with the error of
+    {!Nx_io_unix.save} of {!Nx_io.Safetensors.encode}. If the factors cannot be
+    written, [save] writes the old config back, and the config and the factors
+    of [dir] are then as they were; if the old config cannot be written back
+    either, [dir] holds no [adapter_config.json], and [save] raises [Failure]
+    naming both failures. If the config cannot be written, [dir] holds the new
+    factors and no [adapter_config.json]. Where a config's rename was refused,
+    the [Failure] names the file beside them that keeps it, old or new. *)
 
 (** {1:models Models} *)
 
@@ -366,12 +366,13 @@ val merge_files :
     It checks [t], [model] and the files' headers and metadata, then reads and
     writes one file at a time, in [files]' order. A failed write leaves [dir]
     with the files written before it, each complete, and the failed one as
-    {!Nx_io.save_safetensors} leaves it.
+    {!Nx_io_unix.save} leaves it.
 
-    Raises, before it writes a file, as {!section-merging} states, as
-    {!Nx_io.load_safetensors_metadata} does, and [Invalid_argument] if two paths
+    Raises, before it writes a file, as {!section-merging} states, [Failure]
+    with the error of {!Nx_io_unix.load} of
+    {!Nx_io.Safetensors.decode_metadata}, and [Invalid_argument] if two paths
     name one module, two of [files] have one file name, or names that differ
     only in ASCII case, which a file system that ignores case writes to one
     file, or [dir] is the directory of one by device and inode. Raises as
-    {!Nx_io.save_safetensors} does, and [Failure] naming [dir] if it cannot be
-    made. *)
+    {!Nx_io.Safetensors.encode} does, [Failure] with the error of
+    {!Nx_io_unix.save}, and [Failure] naming [dir] if it cannot be made. *)

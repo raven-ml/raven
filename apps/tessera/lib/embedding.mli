@@ -61,11 +61,11 @@ val load : string -> Nx.host Nx.float32_t
     and the float32 roundings of the code's quotient and of its product, each
     at most [2⁻²⁴ · 127 s]. A pixel without embedding loads as NaN.
 
-    Raises [Failure] naming the file if [name.npy] is neither float32 nor
-    int8 of rank 3, or if [name_scales.npy] is not float32 [[h; w]]. A
-    scale per value, [[h; w; dims]], which GeoTessera's [dequantize_embedding]
-    also reads, is refused: neither {!save_int8} nor GeoTessera's tiles write
-    one. Raises what {!Nx_io.load_npy} raises. *)
+    Raises [Failure] naming the file if [name.npy] is neither float32 nor int8
+    of rank 3, or if [name_scales.npy] is not float32 [[h; w]]. A scale per
+    value, [[h; w; dims]], which GeoTessera's [dequantize_embedding] also reads,
+    is refused: neither {!save_int8} nor GeoTessera's tiles write one. Raises
+    [Failure] with the error of {!Nx_io_unix.load} of {!Nx_io.Npy.decode}. *)
 
 val save_geotiff : string -> grid:Jord.Grid.t -> Nx.host Nx.float32_t -> unit
 (** [save_geotiff name ~grid e] writes [e], a tile's embedding [[h; w; dims]]
@@ -90,6 +90,6 @@ val save_geotiff : string -> grid:Jord.Grid.t -> Nx.host Nx.float32_t -> unit
     GeoTessera's own GeoTIFF of the tile carries the landmask's transform,
     so it lies up to a cell east and south of this one.
 
-    Raises [Invalid_argument] if [e] is not of rank 3 or not of [grid.rows]
-    rows and [grid.cols] columns, and as {!Nx_io.save_tiff} does, such as for
-    an embedding of no values. *)
+    Raises [Invalid_argument] if [e] is not of rank 3 or not of [grid.rows] rows
+    and [grid.cols] columns, and as {!Nx_io.Tiff.encode} does, such as for an
+    embedding of no values. *)

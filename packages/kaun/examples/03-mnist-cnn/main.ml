@@ -69,13 +69,16 @@ let state =
       (params, ostate))
 
 let save_training_state path s =
-  Nx_io.save_safetensors path (Nx_io.Archive.of_value state s)
+  Nx_io_unix.save path
+    (Nx_io.Safetensors.encode (Nx_io.Archive.of_value state s))
+  |> Result.error_to_failure
 
 (* A fresh state gives the shapes and dtypes the file is read into. *)
 let load_training_state path =
   let params = Cnn.init (Nx.Rng.key 0) in
   let like = (params, Vega.adamw_init cnn params) in
-  Nx_io.Archive.to_value state ~like (Nx_io.load_safetensors path)
+  Nx_io.Archive.to_value state ~like
+    (Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure)
 
 let () =
   Nx.Rng.with_key (Nx.Rng.key 42) @@ fun () ->

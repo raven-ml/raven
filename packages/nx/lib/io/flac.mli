@@ -3,17 +3,17 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** FLAC files. {!Nx_io.Audio} and {!Nx_io.load_audio} document them. A value
-    keeps its file's disk buffer, from which {!samples} decodes. Functions raise
-    [Failure] without the path. *)
+(** FLAC files. {!Nx_io.Audio} and {!Nx_io.Audio.decode} document them. A value
+    keeps its file's bytes, from which {!samples} decodes. Functions raise
+    {!Fail.Malformed} without the name. *)
 
 type t
 
 val read : Rig.Buffer.t -> t
-(** [read file] is the FLAC file of the disk buffer [file], whose first 4 bytes
-    are its marker.
+(** [read file] is the FLAC file of the bytes [file], whose first 4 bytes are
+    its marker.
 
-    Raises [Failure] as {!Nx_io.load_audio} states. *)
+    Raises {!Fail.Malformed} as {!Nx_io.Audio.decode} states. *)
 
 val rate : t -> int
 val length : t -> int
@@ -22,14 +22,14 @@ val bits : t -> int
 val channel_mask : t -> int
 
 val samples : t -> Nx.host Nx.packed
-(** Raises [Failure] as {!Nx_io.Audio.samples} states. *)
+(** Raises {!Fail.Malformed} as {!Nx_io.Audio.samples} states. *)
 
 val window : t -> row:int -> rows:int -> Nx.host Nx.packed
 (** [window t ~row ~rows] requires the rows to lie in [t]'s.
 
-    Raises [Failure] as {!Nx_io.Audio.window} states. *)
+    Raises {!Fail.Malformed} as {!Nx_io.Audio.window} states. *)
 
 val blocks : t -> row:int -> rows:int -> Nx.host Nx.packed Seq.t
 (** [blocks t ~row ~rows] requires [rows >= 1] and [row] to be in
-    \[[0];[length t]\]. Forcing a node raises [Failure] as {!Nx_io.Audio.blocks}
-    states. *)
+    \[[0];[length t]\]. Forcing a node raises {!Fail.Malformed} as
+    {!Nx_io.Audio.blocks} states. *)

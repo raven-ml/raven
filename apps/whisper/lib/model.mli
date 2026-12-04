@@ -232,9 +232,12 @@ val of_checkpoint :
 
 val load :
   (float, 'b) Nx.dtype -> string -> ((float, 'b, Nx.host) Nx.t, Nx.host) t
-(** [load dt path] is [of_checkpoint dt (Nx_io.load_pytorch path)].
+(** [load dt path] is
+    [of_checkpoint dt (Nx_io_unix.load path Nx_io.Pytorch.decode |>
+     Result.error_to_failure)].
 
-    Raises [Failure] as {!Nx_io.load_pytorch} and {!of_checkpoint} do. *)
+    Raises [Failure] with the error of {!Nx_io_unix.load} of
+    {!Nx_io.Pytorch.decode}, and as {!of_checkpoint} does. *)
 
 (** {1:releases Releases} *)
 

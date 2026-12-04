@@ -20,7 +20,10 @@ let line name values =
 let count m = Int64.to_int (Nx.item [] (Nx.count m))
 
 let () =
-  let img = Nx_io.load_image "../chelsea.png" in
+  let img =
+    Nx_io_unix.load "../chelsea.png" Nx_io.Image.decode
+    |> Result.error_to_failure
+  in
   Format.printf "chelsea.png: %s %a@." (shape img) Nx.pp_dtype (Nx.dtype img);
   let n = Nx.numel img in
 

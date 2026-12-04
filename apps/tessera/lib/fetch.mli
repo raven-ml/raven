@@ -92,13 +92,13 @@ val open_file : session -> string -> file * Nx_io.Partial.t
     the whole file, nor the answer to an empty file. *)
 
 val fill : file -> Nx_io.Partial.t -> (int * int) list -> Nx_io.Partial.t
-(** [fill f p rs] is [p] holding as well the ranges [rs] of [f]: [(offset,
-    length)] pairs sorted by offset, as {!Nx_io.decode_tiff} and
-    {!Nx_io.Tiff.window} return them. Ranges less than 16 KiB apart are
-    fetched as one, the bytes between them included, so a window's
-    neighbouring tiles, which GDAL's layout separates by 8 bytes, cost one
-    request. If the first answer stated an ETag, each request carries it as
-    [If-Match], so it reads the version the first answer did.
+(** [fill f p rs] is [p] holding as well the ranges [rs] of [f]:
+    [(offset, length)] pairs sorted by offset, as {!Nx_io.Tiff.decode_partial}
+    and {!Nx_io.Tiff.window} return them. Ranges less than 16 KiB apart are
+    fetched as one, the bytes between them included, so a window's neighbouring
+    tiles, which GDAL's layout separates by 8 bytes, cost one request. If the
+    first answer stated an ETag, each request carries it as [If-Match], so it
+    reads the version the first answer did.
 
     Raises [Changed] if the file changed since {!open_file} (status 412 or
     another ETag), and [Failure] naming [f]'s href if a request fails or an

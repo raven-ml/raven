@@ -7,6 +7,7 @@
   rig
   rig.gpus
   nx.io
+  nx.io.unix
   rune
   jsont
   jsont.bytesrw

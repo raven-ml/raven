@@ -14,7 +14,9 @@
 open Windtrap
 open Aion
 
-let expected = Nx_io.load_safetensors "mmu/expected.safetensors"
+let expected =
+  Nx_io_unix.load "mmu/expected.safetensors" Nx_io.Safetensors.decode
+  |> Result.error_to_failure
 
 let entry dt name =
   match Nx_io.Archive.find name expected with
@@ -196,12 +198,13 @@ let values =
   group "values"
     [
       test "a float64 column reads as its float32 rounding" (fun () ->
+          let path = file "gaia" in
           let f =
-            Nx_io.load_hdf5 (file "gaia")
-            |> snd
+            Nx_io_unix.load path Nx_io.Hdf5.decode
+            |> Result.error_to_failure |> snd
             |> List.find (fun d -> Nx_io.Hdf5.path d = "/phot_g_mean_flux")
           in
-          let (Nx.P raw) = Nx_io.Hdf5.values f in
+          let (Nx.P raw) = Nx_io.Hdf5.values f |> Result.error_to_failure in
           let raw = floats raw in
           let got =
             match

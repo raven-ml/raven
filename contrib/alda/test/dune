@@ -18,7 +18,7 @@
   test_resample
   test_taps)
  (package alda)
- (libraries alda nx nx.io rune windtrap)
+ (libraries alda nx nx.io nx.io.unix rune windtrap)
  (deps
   (glob_files golden/*.npz)
   (glob_files librispeech/*.npy)))

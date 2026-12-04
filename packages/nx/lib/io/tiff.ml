@@ -161,7 +161,7 @@ let i64 f s i =
 (* A LONG8 that addresses a byte: an offset or a count. *)
 let address what v =
   if Int64.compare v 0L < 0 || Int64.compare v (Int64.of_int max_int) > 0 then
-    Fail.failf "%s %Lu is past any file" what v;
+    Fail.malformedf "%s %Lu is past any file" what v;
   Int64.to_int v
 
 let word f s i =
@@ -201,15 +201,15 @@ let decode f code n s =
 let take length taken n =
   taken := !taken + n;
   if !taken > length then
-    Fail.failf "the IFDs and their values take more than the file's %d bytes"
-      length
+    Fail.malformedf
+      "the IFDs and their values take more than the file's %d bytes" length
 
 let ( let* ) = Option.bind
 let ( let+ ) x f = Option.map f x
 
-(* The [n] bytes of [source] from byte [pos], or [None] where a partial
-   file lacks some of them, whose ranges [need] then gains. Raises
-   [Failure] if they do not lie in the file. *)
+(* The [n] bytes of [source] from byte [pos], or [None] where a partial file
+   lacks some of them, whose ranges [need] then gains. Raises [Fail.Malformed]
+   if they do not lie in the file. *)
 let get source need ~pos n =
   match source with
   | File b -> Some (Storage.string b ~pos n)
@@ -238,8 +238,8 @@ let ifd source f taken need at =
       (u16 f s 0, at + 2)
   in
   if n > (length - first) / entry then
-    Fail.failf "the IFD at byte %d states %d entries, past the file's end" at
-      n;
+    Fail.malformedf "the IFD at byte %d states %d entries, past the file's end"
+      at n;
   take length taken (first - at + (n * entry) + wide);
   let+ es = get source need ~pos:first ((n * entry) + wide) in
   let next = word f es (n * entry) in
@@ -257,10 +257,10 @@ let ifd source f taken need at =
       if size = 0 then entries (k + 1) acc
       else begin
         if Hashtbl.mem seen tag then
-          Fail.failf "the IFD at byte %d holds tag %d twice" at tag;
+          Fail.malformedf "the IFD at byte %d holds tag %d twice" at tag;
         Hashtbl.add seen tag ();
         if count > length / size then
-          Fail.failf "%s states %d values, past the file's end" (field tag)
+          Fail.malformedf "%s states %d values, past the file's end" (field tag)
             count;
         let bytes = count * size and value = e + 4 + wide in
         let s =
@@ -286,18 +286,18 @@ let header source need =
     match String.sub s 0 2 with
     | "II" -> false
     | "MM" -> true
-    | _ -> failwith "not a TIFF file: no byte order II or MM"
+    | _ -> Fail.malformed "not a TIFF file: no byte order II or MM"
   in
   let f = { big; bigtiff = false } in
   match u16 f s 2 with
   | 42 -> Some (f, u32 f s 4)
   | 43 ->
       if u16 f s 4 <> 8 || u16 f s 6 <> 0 then
-        failwith "a BigTIFF header whose offsets are not of 8 bytes";
+        Fail.malformed "a BigTIFF header whose offsets are not of 8 bytes";
       let f = { big; bigtiff = true } in
       let+ s = get source need ~pos:8 8 in
       (f, word f s 0)
-  | v -> Fail.failf "TIFF version %d, neither 42 nor BigTIFF's 43" v
+  | v -> Fail.malformedf "TIFF version %d, neither 42 nor BigTIFF's 43" v
 
 (* The IFDs of [source], or the ranges a partial file lacks of the bytes
    the chain's reading reads next: the header, an IFD's entries, and the
@@ -310,13 +310,13 @@ let chain name source =
     match header source need with
     | None -> []
     | Some (f, first) ->
-        if first = 0 then failwith "the file has no IFD";
+        if first = 0 then Fail.malformed "the file has no IFD";
         let seen = Hashtbl.create 8 and taken = ref 0 in
         let rec walk at acc =
           if at = 0 then List.rev acc
           else begin
             if Hashtbl.mem seen at then
-              Fail.failf "the IFDs' chain comes back to byte %d" at;
+              Fail.malformedf "the IFDs' chain comes back to byte %d" at;
             Hashtbl.add seen at ();
             match ifd source f taken need at with
             | None -> List.rev acc
@@ -335,11 +335,11 @@ let read path file =
 
 let decode p =
   let name = Partial.name p in
-  Fail.file name (fun () -> chain name (Part p))
+  Fail.partial @@ fun () -> Fail.file name (fun () -> chain name (Part p))
 
 (* Plans *)
 
-let refuse tag v why = Fail.failf "%s %d: %s" (field tag) v why
+let refuse tag v why = Fail.malformedf "%s %d: %s" (field tag) v why
 
 (* The values of the unsigned integer field [tag], which TIFF 6.0 tells
    readers to accept as BYTE, SHORT or LONG, and BigTIFF as LONG8. *)
@@ -348,21 +348,21 @@ let ints t tag =
   | None -> None
   | Some (Byte a | Short a | Long a) -> Some a
   | Some (Long8 a) -> Some (Array.map (address (field tag)) a)
-  | Some v -> Fail.failf "%s of type %s" (field tag) (type_name v)
+  | Some v -> Fail.malformedf "%s of type %s" (field tag) (type_name v)
 
 let required t tag =
   match ints t tag with
   | Some a -> a
-  | None -> Fail.failf "%s is missing" (field tag)
+  | None -> Fail.malformedf "%s is missing" (field tag)
 
 (* A field of one value, or [default] without it. *)
 let one ?default t tag =
   match (ints t tag, default) with
   | Some [| v |], _ -> v
   | None, Some d -> d
-  | None, None -> Fail.failf "%s is missing" (field tag)
+  | None, None -> Fail.malformedf "%s is missing" (field tag)
   | Some a, _ ->
-      Fail.failf "%s holds %d values, not 1" (field tag) (Array.length a)
+      Fail.malformedf "%s holds %d values, not 1" (field tag) (Array.length a)
 
 (* A field of a value per sample, all equal, or [default] without it. One
    value stands for every sample, as some writers state it. *)
@@ -372,10 +372,10 @@ let per_sample t tag ~spp ~default =
   | Some [| v |] -> v
   | Some a when Array.length a = spp ->
       if Array.exists (( <> ) a.(0)) a then
-        Fail.failf "%s differs between samples" (field tag);
+        Fail.malformedf "%s differs between samples" (field tag);
       a.(0)
   | Some a ->
-      Fail.failf "%s holds %d values for %d samples" (field tag)
+      Fail.malformedf "%s holds %d values for %d samples" (field tag)
         (Array.length a) spp
 
 (* The dtype of samples of [bits] bits of SampleFormat [format]: for
@@ -487,9 +487,9 @@ let plan t =
   Storage.check_shape [| h; w; spp |];
   let tiled = List.mem_assoc tile_offsets t.tags in
   if tiled && List.mem_assoc strip_offsets t.tags then
-    failwith "both StripOffsets (273) and TileOffsets (324)";
+    Fail.malformed "both StripOffsets (273) and TileOffsets (324)";
   if not (tiled || List.mem_assoc strip_offsets t.tags) then
-    failwith "neither StripOffsets (273) nor TileOffsets (324)";
+    Fail.malformed "neither StripOffsets (273) nor TileOffsets (324)";
   let offsets_tag, counts_tag =
     if tiled then (tile_offsets, tile_byte_counts)
     else (strip_offsets, strip_byte_counts)
@@ -511,10 +511,10 @@ let plan t =
   let across = ceil_div w cols in
   let n = across * ceil_div h rows in
   if Array.length offsets <> n then
-    Fail.failf "%s holds %d offsets for %d chunks" (field offsets_tag)
+    Fail.malformedf "%s holds %d offsets for %d chunks" (field offsets_tag)
       (Array.length offsets) n;
   if Array.length counts <> n then
-    Fail.failf "%s holds %d counts for %d chunks" (field counts_tag)
+    Fail.malformedf "%s holds %d counts for %d chunks" (field counts_tag)
       (Array.length counts) n;
   let bytes = D.bits d / 8 in
   {
@@ -555,18 +555,18 @@ let check_chunks p length =
     (fun k off ->
       let count = p.counts.(k) in
       if count = 0 then
-        Fail.failf "%s: %s %d has no byte, as GDAL's sparse files leave it"
+        Fail.malformedf "%s: %s %d has no byte, as GDAL's sparse files leave it"
           (field (counts_tag p)) (unit p) k;
       if off > length - count then
-        Fail.failf "%s %d at byte %d ends past the file's %d bytes" (unit p) k
-          off length;
+        Fail.malformedf "%s %d at byte %d ends past the file's %d bytes"
+          (unit p) k off length;
       (* A stream of [count] bytes decodes to at most [ratio * count]. *)
       let need = decoded p k in
       let ratio =
         match p.codec with 1 -> 1 | 5 -> lzw_ratio | _ -> deflate_ratio
       in
       if ceil_div need ratio > count then
-        Fail.failf "%s: %s %d holds %d bytes, too few for its %d"
+        Fail.malformedf "%s: %s %d holds %d bytes, too few for its %d"
           (field (counts_tag p)) (unit p) k count need)
     p.offsets;
   (* The total stays at most [length], so [length - total] cannot wrap where
@@ -575,7 +575,7 @@ let check_chunks p length =
     (Array.fold_left
        (fun total count ->
          if count > length - total then
-           Fail.failf "%s: the %ss take more than the file's %d bytes"
+           Fail.malformedf "%s: the %ss take more than the file's %d bytes"
              (field (counts_tag p)) (unit p) length;
          total + count)
        0 p.counts
@@ -643,11 +643,12 @@ let inflate p k src buf =
   match decode src buf with
   | Ok { produced; _ } ->
       if produced < needed p k then
-        Fail.failf "Compression (259) %d: %s %d decodes to %d bytes, not %d"
-          p.codec (unit p) k produced (needed p k)
+        Fail.malformedf
+          "Compression (259) %d: %s %d decodes to %d bytes, not %d" p.codec
+          (unit p) k produced (needed p k)
   | Error e ->
-      Fail.failf "Compression (259) %d: %s %d at byte %d: %s" p.codec (unit p)
-        k p.offsets.(k)
+      Fail.malformedf "Compression (259) %d: %s %d at byte %d: %s" p.codec
+        (unit p) k p.offsets.(k)
         (Format.asprintf "%a" Lz.pp_error e)
 
 (* The samples lie in the file as one array in C order: uncompressed, in
@@ -754,6 +755,7 @@ let lacking (t : t) p ~row ~col ~rows ~cols =
         (List.concat (List.init (over p.rows row rows * across) lacks))
 
 let window (t : t) ~row ~col ~rows ~cols =
+  Fail.partial @@ fun () ->
   Fail.file t.name @@ fun () ->
   let p = plan t in
   if row < 0 || rows < 0 || row > p.h - rows then
@@ -770,7 +772,7 @@ let window (t : t) ~row ~col ~rows ~cols =
   | rs -> Error rs
 
 let samples (t : t) =
-  Fail.file t.name @@ fun () ->
+  Fail.decode t.name @@ fun () ->
   let p = plan t in
   match t.source with
   | File file when contiguous p ->
@@ -785,11 +787,12 @@ let samples (t : t) =
       match lacking t p ~row:0 ~col:0 ~rows:p.h ~cols:p.w with
       | [] -> decode_window t p ~row:0 ~col:0 ~rows:p.h ~cols:p.w
       | (at, n) :: _ ->
-          Fail.failf "the partial file lacks bytes %d to %d" at (at + n - 1))
+          Fail.malformedf "the partial file lacks bytes %d to %d" at (at + n - 1)
+      )
 
 (* Saving *)
 
-let by = "Nx_io.save_tiff"
+let by = "Nx_io.Tiff.encode"
 
 (* The SampleFormat and BitsPerSample of [dt]'s samples. *)
 let format_of (type v s) (dt : (v, s) D.t) =
@@ -979,7 +982,7 @@ let raster_shape x =
       c;
   (h, w, c)
 
-let save ?tile ?(compression = Uncompressed) ?(tags = []) path x =
+let encode ?tile ?(compression = Uncompressed) ?(tags = []) x sink =
   let dt = Nx.dtype x in
   let format, bits =
     match format_of dt with
@@ -1072,46 +1075,56 @@ let save ?tile ?(compression = Uncompressed) ?(tags = []) path x =
   let wide = function _, (Long8 _ | Slong8 _) -> true | _ -> false in
   let bigtiff = largest > classic_max || List.exists wide tags in
   Storage.with_bytes ~by x @@ fun data ->
-  Save.write path @@ fun fd ->
-  let first = directory ~bigtiff (entries ~bigtiff zeros zeros) in
-  Save.string fd first;
-  let offsets = Array.make n 0 and counts = Array.make n 0 in
   let buf = create (rows * crow) and scratch = create crow in
-  let out =
-    create (if compression = Deflate then Lz.Zlib.bound (rows * crow) else 0)
-  in
-  let pos = ref (String.length first) in
-  for k = 0 to n - 1 do
+  (* Chunk [k]'s bytes before compression: an uncompressed strip is the raster's
+     own bytes; any other chunk is gathered into [buf], padded with zeros, and
+     predicted. *)
+  let raw k =
     let r = k / across * rows and c0 = k mod across * cols in
     let rk = Int.min rows (h - r) and ck = Int.min cols (w - c0) in
     let len = chunk_bytes k in
-    (* An uncompressed strip is the raster's own bytes; any other chunk is
-       gathered into [buf], padded with zeros, and predicted. *)
-    let chunk =
-      if (not tiled) && compression = Uncompressed then
-        Array1.sub data (r * row) len
-      else begin
-        if rk < rows || ck < cols then Array1.fill buf 0;
-        copy data ((r * row) + (c0 * c * bytes)) row buf 0 crow rk
-          (ck * c * bytes);
-        let chunk = Array1.sub buf 0 len in
-        predict chunk scratch (len / crow) (cols * c) c bytes predictor;
-        chunk
-      end
-    in
-    let chunk =
-      match compression with
-      | Uncompressed -> chunk
-      | Deflate -> (
-          (* [bound]'s destination always fits (lz.mli). *)
-          match Lz.Zlib.encode chunk out with
-          | Some m -> Array1.sub out 0 m
-          | None -> assert false)
-    in
-    Save.bytes fd chunk;
-    offsets.(k) <- !pos;
-    counts.(k) <- Array1.dim chunk;
-    pos := !pos + Array1.dim chunk
+    if (not tiled) && compression = Uncompressed then
+      Array1.sub data (r * row) len
+    else begin
+      if rk < rows || ck < cols then Array1.fill buf 0;
+      copy data ((r * row) + (c0 * c * bytes)) row buf 0 crow rk (ck * c * bytes);
+      let chunk = Array1.sub buf 0 len in
+      predict chunk scratch (len / crow) (cols * c) c bytes predictor;
+      chunk
+    end
+  in
+  (* The IFD states each chunk's offset and count, so it is written after the
+     chunks' sizes are known: an uncompressed chunk's from the raster, a
+     compressed one's once compressed, which is then held until written. *)
+  let deflated =
+    match compression with
+    | Uncompressed -> [||]
+    | Deflate ->
+        let out = create (Lz.Zlib.bound (rows * crow)) in
+        Array.init n (fun k ->
+            (* [bound]'s destination always fits (lz.mli). *)
+            match Lz.Zlib.encode (raw k) out with
+            | Some m ->
+                let held = create m in
+                Array1.blit (Array1.sub out 0 m) held;
+                held
+            | None -> assert false)
+  in
+  let counts =
+    match compression with
+    | Uncompressed -> Array.init n chunk_bytes
+    | Deflate -> Array.map Array1.dim deflated
+  in
+  let first =
+    String.length (directory ~bigtiff (entries ~bigtiff zeros zeros))
+  in
+  let offsets = Array.make n first in
+  for k = 1 to n - 1 do
+    offsets.(k) <- offsets.(k - 1) + counts.(k - 1)
   done;
-  ignore (Unix.lseek fd 0 Unix.SEEK_SET : int);
-  Save.string fd (directory ~bigtiff (entries ~bigtiff offsets counts))
+  Sink.string sink (directory ~bigtiff (entries ~bigtiff offsets counts));
+  for k = 0 to n - 1 do
+    match compression with
+    | Uncompressed -> sink (raw k)
+    | Deflate -> sink deflated.(k)
+  done

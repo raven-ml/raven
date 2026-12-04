@@ -10,7 +10,7 @@ so only the byte ranges of the selected rows (and chunk indexes) are fetched.
 Each output holds the selected rows of the named datasets, under their HDF5 names
 with '/' replaced by '.'. Booleans are stored as uint8; fixed-width byte strings
 (object ids, band names) as uint8 arrays of shape (n, width), NUL-padded. The row
-indices taken are stored as "rows" (int64). Nx_io.load_safetensors reads every file.
+indices taken are stored as "rows" (int64). Nx_io.Safetensors.decode reads every file.
 """
 import argparse, os, sys
 

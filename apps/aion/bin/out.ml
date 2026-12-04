@@ -26,4 +26,6 @@ let save file (o : Objects.t) entries =
       [| Objects.length o; List.length o.sources |]
       (Array.concat (Array.to_list (Array.map (Array.map Int64.of_int) o.rows)))
   in
-  Nx_io.save_npz file (Nx_io.Archive.of_list (("rows", Nx.P rows) :: entries))
+  Nx_io_unix.save file
+    (Nx_io.Npz.encode (Nx_io.Archive.of_list (("rows", Nx.P rows) :: entries)))
+  |> Result.error_to_failure

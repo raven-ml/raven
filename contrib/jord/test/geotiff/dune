@@ -9,5 +9,5 @@
 (test
  (package jord)
  (name test_geotiff)
- (libraries jord jord.geotiff nx nx.io windtrap)
+ (libraries jord jord.geotiff nx nx.io nx.io.unix windtrap)
  (deps cog_overviews.tif))

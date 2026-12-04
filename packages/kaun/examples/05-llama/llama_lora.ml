@@ -94,7 +94,10 @@ let step cfg ~scale ~lr model =
 (* Files *)
 
 let save path s =
-  Nx_io.save_safetensors path (Nx_io.Archive.of_value (state ()) s)
+  Nx_io_unix.save path
+    (Nx_io.Safetensors.encode (Nx_io.Archive.of_value (state ()) s))
+  |> Result.error_to_failure
 
 let load path ~like =
-  Nx_io.Archive.to_value (state ()) ~like (Nx_io.load_safetensors path)
+  Nx_io.Archive.to_value (state ()) ~like
+    (Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure)

@@ -1,0 +1,6 @@
+; nx.io.unix: arrays to and from the files of the system's disk.
+
+(library
+ (name nx_io_unix)
+ (public_name nx.io.unix)
+ (libraries nx_io rig rig.disk unix))

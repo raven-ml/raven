@@ -57,6 +57,8 @@ let string p ~pos n =
   let b = bytes p ~pos n in
   String.init n (fun i -> Char.unsafe_chr (Array1.unsafe_get b i))
 
+type error = [ `Missing of (int * int) list | `Malformed of string ]
+
 let add p ~at s =
   let n = String.length s in
   if at < 0 || at > p.length - n then

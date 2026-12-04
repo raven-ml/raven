@@ -172,9 +172,9 @@ val bilinear :
 (** {2:valid The mask [valid]}
 
     [valid] holds one value per cell, in the shape of [x]'s first two axes
-    followed by any axes of size 1, such as {!Band.decode}'s mask of an
-    image of one channel that [Nx_io.load_tiff] reads, [[h; w; 1]].
-    {!Nx.all} over the channels makes one from a mask of several. *)
+    followed by any axes of size 1, such as {!Band.decode}'s mask of an image of
+    one channel that [Nx_io.Tiff.decode] reads, [[h; w; 1]]. {!Nx.all} over the
+    channels makes one from a mask of several. *)
 
 (** {2:taps Bilinear's taps}
 

@@ -7,40 +7,30 @@ module A = Nx_array
 module L = Nx_array.Layout
 module Archive = Archive
 
+(* Sinks *)
+
+type sink = Sink.t
+
+let to_string encode =
+  let b = Buffer.create 4096 in
+  encode (fun bytes ->
+      for i = 0 to Bigarray.Array1.dim bytes - 1 do
+        Buffer.add_char b (Char.unsafe_chr (Bigarray.Array1.unsafe_get bytes i))
+      done);
+  Buffer.contents b
+
+(* Partial files *)
+
+module Partial = Partial
+
 (* NumPy *)
+
+(* The npy stream's own module, which [Npy] below hides. *)
+module Npy_stream = Npy
 
 let npy_header b =
   let read pos n = Storage.string b ~pos n in
   Npy.header read ~length:(Rig.Buffer.length b)
-
-let load_npy path =
-  Fail.file path @@ fun () ->
-  let file = Storage.open_file path in
-  Npy.value (npy_header file) file
-
-let load_npy_rows path ~row ~rows =
-  let by = "Nx_io.load_npy_rows" in
-  if Array.length row <> Array.length rows then
-    Fail.invalid_argf "%s: %d windows' rows and %d counts" by (Array.length row)
-      (Array.length rows);
-  Array.iteri
-    (fun j r ->
-      if r < 0 || rows.(j) < 0 then
-        Fail.invalid_argf "%s: window %d, row %d, rows %d" by j r rows.(j))
-    row;
-  Fail.file path @@ fun () ->
-  let file = Storage.open_file path in
-  Npy.rows ~by (npy_header file) file ~row ~rows
-
-let save_npy path x =
-  let by = "Nx_io.save_npy" in
-  let dt = Nx.dtype x in
-  Npy.check ~by dt;
-  let header = Npy.encode dt (Nx.shape x) in
-  Storage.with_bytes ~by x @@ fun data ->
-  Save.write path @@ fun fd ->
-  Save.string fd header;
-  Save.bytes fd data
 
 (* The array of an npy stream: over the archive's bytes for a stored entry. The
    inflated bytes of a compressed one are the entry's alone: its value owns a
@@ -49,145 +39,178 @@ let npy_entry = function
   | Zip.Stored b -> Npy.value (npy_header b) b
   | Zip.Inflated b -> Npy.copied (npy_header b) b
 
-(* What forcing a block raised, carried out of [Fail.file], which would
-   rename a [Failure], to be raised again as it was. *)
-exception Forced of exn * Printexc.raw_backtrace
+module Npy = struct
+  let decode ~name file =
+    Fail.decode name @@ fun () -> Npy.value (npy_header file) file
 
-(* The header goes in last, over a placeholder of the width the largest [k]
-   takes, since [k] is known once every block is written. *)
-let save_npy_concat path dt cell blocks =
-  let by = "Nx_io.save_npy_concat" in
-  Npy.check ~by dt;
-  if Array.exists (fun d -> d < 0) cell then
-    Fail.invalid_argf "%s: the cell %s has a negative extent" by
-      (Fail.pp_shape cell);
-  if Array.length cell >= L.max_rank then
-    Fail.invalid_argf "%s: the cell has %d axes; a block has at most %d" by
-      (Array.length cell) L.max_rank;
-  let shape k = Array.append [| k |] cell in
-  let length = String.length (Npy.encode dt (shape max_int)) in
-  let fits b =
-    let s = Nx.shape b in
-    Array.length s = Array.length cell + 1
-    && Array.for_all2 ( = ) cell (Array.sub s 1 (Array.length cell))
-  in
-  let rec write fd k blocks =
-    match blocks () with
-    | exception e -> raise (Forced (e, Printexc.get_raw_backtrace ()))
-    | Seq.Nil -> k
-    | Seq.Cons (b, rest) ->
-        if not (fits b) then
-          Fail.invalid_argf "%s: a block of shape %s, not [k] then %s" by
-            (Fail.pp_shape (Nx.shape b)) (Fail.pp_shape cell);
-        Storage.with_bytes ~by b (Save.bytes fd);
-        write fd (k + (Nx.shape b).(0)) rest
-  in
-  try
-    Save.write path @@ fun fd ->
-    Save.string fd (String.make length ' ');
-    let k = write fd 0 blocks in
-    ignore (Unix.lseek fd 0 Unix.SEEK_SET : int);
-    Save.string fd (Npy.encode ~length dt (shape k))
-  with Forced (e, bt) -> Printexc.raise_with_backtrace e bt
+  let decode_rows ~row ~rows ~name file =
+    let by = "Nx_io.Npy.decode_rows" in
+    if Array.length row <> Array.length rows then
+      Fail.invalid_argf "%s: %d windows' rows and %d counts" by
+        (Array.length row) (Array.length rows);
+    Array.iteri
+      (fun j r ->
+        if r < 0 || rows.(j) < 0 then
+          Fail.invalid_argf "%s: window %d, row %d, rows %d" by j r rows.(j))
+      row;
+    Fail.decode name @@ fun () -> Npy.rows ~by (npy_header file) file ~row ~rows
 
-let load_npz path =
-  Fail.file path @@ fun () ->
-  let zip = Zip.open_in (Storage.open_file path) in
-  let suffix = ".npy" in
-  List.fold_left
-    (fun archive e ->
-      let name = Zip.name e in
-      if not (String.ends_with ~suffix name) then archive
-      else
-        let n = String.length name - String.length suffix in
-        let key = String.sub name 0 n in
-        if key = "" then failwith {|the entry ".npy" has no name before .npy|};
-        Archive.add key (npy_entry (Zip.read zip e)) archive)
-    Archive.empty (Zip.entries zip)
+  let encode x sink =
+    let by = "Nx_io.Npy.encode" in
+    let dt = Nx.dtype x in
+    Npy.check ~by dt;
+    let header = Npy.encode dt (Nx.shape x) in
+    Storage.with_bytes ~by x @@ fun data ->
+    Sink.string sink header;
+    sink data
 
-let save_npz path archive =
-  let by = "Nx_io.save_npz" in
-  let entries = Archive.bindings archive in
-  List.iter
-    (fun (name, Nx.P x) ->
-      if not (Zip.valid_name name) then
-        Fail.invalid_argf "%s: %S is no valid entry name" by name;
-      Npy.check ~by:(by ^ ": " ^ name) (Nx.dtype x))
-    entries;
-  Save.write path @@ fun fd ->
-  let zip = Zip.open_out fd in
-  List.iter
-    (fun (name, Nx.P x) ->
-      let header = Npy.encode (Nx.dtype x) (Nx.shape x) in
-      Storage.with_bytes ~by x (Zip.add_npy zip name header))
-    entries;
-  Zip.close_out zip
+  let encode_concat dt shape blocks sink =
+    let by = "Nx_io.Npy.encode_concat" in
+    Npy.check ~by dt;
+    let rank = Array.length shape in
+    if rank = 0 then Fail.invalid_argf "%s: the shape has no axis" by;
+    if Array.exists (fun d -> d < 0) shape then
+      Fail.invalid_argf "%s: the shape %s has a negative extent" by
+        (Fail.pp_shape shape);
+    if rank > L.max_rank then
+      Fail.invalid_argf "%s: the shape has %d axes; an array has at most %d" by
+        rank L.max_rank;
+    let cell = Array.sub shape 1 (rank - 1) in
+    let fits b =
+      let s = Nx.shape b in
+      Array.length s = rank
+      && Array.for_all2 ( = ) cell (Array.sub s 1 (rank - 1))
+    in
+    Sink.string sink (Npy.encode dt shape);
+    let rec write k blocks =
+      match blocks () with
+      | Seq.Nil ->
+          if k < shape.(0) then
+            Fail.invalid_argf "%s: the blocks end at row %d of %d" by k
+              shape.(0)
+      | Seq.Cons (b, rest) ->
+          if not (fits b) then
+            Fail.invalid_argf "%s: a block of shape %s, not [k] then %s" by
+              (Fail.pp_shape (Nx.shape b))
+              (Fail.pp_shape cell);
+          let k' = k + (Nx.shape b).(0) in
+          if k' > shape.(0) then
+            Fail.invalid_argf "%s: the blocks pass row %d, the shape's %d" by k'
+              shape.(0);
+          Storage.with_bytes ~by b sink;
+          write k' rest
+    in
+    write 0 blocks
+end
+
+module Npz = struct
+  let decode ~name file =
+    Fail.decode name @@ fun () ->
+    let zip = Zip.open_in file in
+    let suffix = ".npy" in
+    List.fold_left
+      (fun archive e ->
+        let entry = Zip.name e in
+        if not (String.ends_with ~suffix entry) then archive
+        else
+          let n = String.length entry - String.length suffix in
+          let key = String.sub entry 0 n in
+          if key = "" then
+            Fail.malformed {|the entry ".npy" has no name before .npy|};
+          Archive.add key (npy_entry (Zip.read zip e)) archive)
+      Archive.empty (Zip.entries zip)
+
+  let encode archive sink =
+    let by = "Nx_io.Npz.encode" in
+    let entries = Archive.bindings archive in
+    List.iter
+      (fun (name, Nx.P x) ->
+        if not (Zip.valid_name name) then
+          Fail.invalid_argf "%s: %S is no valid entry name" by name;
+        Npy_stream.check ~by:(by ^ ": " ^ name) (Nx.dtype x))
+      entries;
+    let zip = Zip.open_out sink in
+    List.iter
+      (fun (name, Nx.P x) ->
+        let header = Npy_stream.encode (Nx.dtype x) (Nx.shape x) in
+        Storage.with_bytes ~by x (Zip.add_npy zip name header))
+      entries;
+    Zip.close_out zip
+end
 
 (* SafeTensors *)
 
-let load_safetensors path =
-  Fail.file path @@ fun () -> Safetensors.load (Storage.open_file path)
+module Safetensors = struct
+  let decode ~name file = Fail.decode name @@ fun () -> Safetensors.load file
 
-let load_safetensors_metadata path =
-  Fail.file path @@ fun () -> Safetensors.metadata (Storage.open_file path)
+  let decode_metadata ~name file =
+    Fail.decode name @@ fun () -> Safetensors.metadata file
 
-let save_safetensors ?(metadata = []) path archive =
-  let by = "Nx_io.save_safetensors" in
-  let keys = Hashtbl.create (List.length metadata) in
-  List.iter
-    (fun (k, v) ->
-      if Hashtbl.mem keys k then
-        Fail.invalid_argf "%s: the metadata key %S is given twice" by k;
-      Hashtbl.add keys k ();
-      if not (String.is_valid_utf_8 k && String.is_valid_utf_8 v) then
-        Fail.invalid_argf "%s: the metadata %S is not UTF-8" by k)
-    metadata;
-  let entry (name, (Nx.P x as p)) =
-    Safetensors.check_name ~by name;
-    match Safetensors.code (Nx.dtype x) with
-    | Some (code, rank) -> (rank, name, code, p)
-    | None ->
-        Fail.invalid_argf "%s: %s: SafeTensors has no %s" by name
-          (Nx.Dtype.name (Nx.dtype x))
-  in
-  let entries =
-    List.map entry (Archive.bindings archive)
-    |> List.stable_sort (fun (r, _, _, _) (r', _, _, _) -> Int.compare r' r)
-  in
-  let header =
-    Safetensors.header ~metadata
-      (List.map
-         (fun (_, name, code, Nx.P x) -> (name, code, Nx.shape x, Nx.nbytes x))
-         entries)
-  in
-  Save.write path @@ fun fd ->
-  Save.string fd header;
-  List.iter
-    (fun (_, _, _, Nx.P x) -> Storage.with_bytes ~by x (Save.bytes fd))
-    entries
+  let encode ?(metadata = []) archive sink =
+    let by = "Nx_io.Safetensors.encode" in
+    let keys = Hashtbl.create (List.length metadata) in
+    List.iter
+      (fun (k, v) ->
+        if Hashtbl.mem keys k then
+          Fail.invalid_argf "%s: the metadata key %S is given twice" by k;
+        Hashtbl.add keys k ();
+        if not (String.is_valid_utf_8 k && String.is_valid_utf_8 v) then
+          Fail.invalid_argf "%s: the metadata %S is not UTF-8" by k)
+      metadata;
+    let entry (name, (Nx.P x as p)) =
+      Safetensors.check_name ~by name;
+      match Safetensors.code (Nx.dtype x) with
+      | Some (code, rank) -> (rank, name, code, p)
+      | None ->
+          Fail.invalid_argf "%s: %s: SafeTensors has no %s" by name
+            (Nx.Dtype.name (Nx.dtype x))
+    in
+    let entries =
+      List.map entry (Archive.bindings archive)
+      |> List.stable_sort (fun (r, _, _, _) (r', _, _, _) -> Int.compare r' r)
+    in
+    let header =
+      Safetensors.header ~metadata
+        (List.map
+           (fun (_, name, code, Nx.P x) ->
+             (name, code, Nx.shape x, Nx.nbytes x))
+           entries)
+    in
+    Sink.string sink header;
+    List.iter (fun (_, _, _, Nx.P x) -> Storage.with_bytes ~by x sink) entries
+end
 
 (* GGUF *)
 
-module Gguf = Gguf
+module Gguf = struct
+  include Gguf
 
-let load_gguf path =
-  Fail.file path @@ fun () -> Gguf.read (Storage.open_file path)
+  let decode ~name file = Fail.decode name @@ fun () -> Gguf.read file
+end
+
+(* PyTorch *)
+
+module Pytorch = struct
+  include Pytorch
+
+  let decode ~name file = Fail.decode name @@ fun () -> Pytorch.load file
+end
 
 (* Text *)
 
-let load_txt ?(sep = " ") ?(comments = "#") ?(skiprows = 0) dt path =
-  Txt.load ~sep ~comments ~skiprows dt path
+module Text = struct
+  let decode ?(sep = " ") ?(comments = "#") ?(skiprows = 0) dt ~name file =
+    Fail.decode name @@ fun () -> Txt.decode ~sep ~comments ~skiprows dt file
 
-let save_txt ?(sep = " ") path x = Txt.save ~sep path x
-let encode_txt ?(sep = " ") x = Txt.encode ~sep x
+  let encode ?(sep = " ") x sink = Txt.encode ~sep x sink
+end
 
 (* Images *)
 
 (* The pixels are decoded into host memory the value owns, which its donation
    may write, as an inflated npz entry's are. *)
-let load_image path =
-  Fail.file path @@ fun () ->
-  Storage.read (Storage.whole (Storage.open_file path)) @@ fun src ->
+let decode_image file =
+  Storage.read (Storage.whole file) @@ fun src ->
   let h, w, c = Image.probe src in
   let write = Image.decode src in
   let pixels = Rig.Buffer.create Rig.host (h * w * c) in
@@ -234,58 +257,41 @@ let png ~by ?dpi ?(srgb = false) x write =
     (fun b ~width ~height ~channels ->
       write (Image.png_encode ~ppm ~srgb b ~width ~height ~channels))
 
-let encode_png ?dpi ?srgb x =
-  png ~by:"Nx_io.encode_png" ?dpi ?srgb x @@ fun encode ->
-  let pieces = ref [] in
-  encode (fun s -> pieces := s :: !pieces);
-  String.concat "" (List.rev !pieces)
+module Image = struct
+  let decode ~name file = Fail.decode name @@ fun () -> decode_image file
 
-let save_png ?dpi ?srgb path x =
-  png ~by:"Nx_io.save_png" ?dpi ?srgb x @@ fun encode ->
-  Save.write path (fun fd -> encode (Save.string fd))
+  let encode_png ?dpi ?srgb x sink =
+    png ~by:"Nx_io.Image.encode_png" ?dpi ?srgb x @@ fun encode -> encode sink
 
-let save_jpeg path x =
-  let by = "Nx_io.save_jpeg" in
-  let file =
-    with_pixels ~by ~channels:[ 1; 3 ] ~side:jpeg_side x Image.jpeg_encode
-  in
-  Save.write path (fun fd -> Save.bytes fd file)
+  let encode_jpeg x sink =
+    let by = "Nx_io.Image.encode_jpeg" in
+    sink
+      (with_pixels ~by ~channels:[ 1; 3 ] ~side:jpeg_side x Image.jpeg_encode)
+end
 
 (* TIFF *)
 
-module Tiff = Tiff
+module Tiff = struct
+  include Tiff
 
-let load_tiff path =
-  Fail.file path @@ fun () -> Tiff.read path (Storage.open_file path)
-
-let save_tiff = Tiff.save
+  let decode_partial = Tiff.decode
+  let decode ~name file = Fail.decode name @@ fun () -> Tiff.read name file
+end
 
 (* HDF5 *)
 
-module Hdf5 = Hdf5
+module Hdf5 = struct
+  include Hdf5
 
-let load_hdf5 path =
-  Fail.file path @@ fun () -> Hdf5.read path (Storage.open_file path)
-
-(* Partial files *)
-
-module Partial = Partial
-
-let decode_tiff = Tiff.decode
-let decode_hdf5 = Hdf5.decode
-
-(* PyTorch *)
-
-module Pytorch = Pytorch
-
-let load_pytorch path =
-  Fail.file path @@ fun () -> Pytorch.load (Storage.open_file path)
+  let decode_partial = Hdf5.decode
+  let decode ~name file = Fail.decode name @@ fun () -> Hdf5.read name file
+end
 
 (* Audio *)
 
-module Audio = Audio
+module Audio = struct
+  include Audio
 
-let load_audio path =
-  Fail.file path @@ fun () -> Audio.read path (Storage.open_file path)
-
-let save_wav = Wav.save
+  let decode ~name file = Fail.decode name @@ fun () -> Audio.read name file
+  let encode_wav = Wav.encode
+end

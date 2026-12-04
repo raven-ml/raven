@@ -45,9 +45,11 @@ let seed ~cache_dir ?revision ~repo_id ~file write_to =
 let vec xs = Nx.create Nx.float32 [| Array.length xs |] xs
 
 let safetensors entries path =
-  Nx_io.save_safetensors path
-    (Archive.of_list
-       (List.map (fun (name, xs) -> (name, Nx.P (vec xs))) entries))
+  Nx_io_unix.save path
+    (Nx_io.Safetensors.encode
+       (Archive.of_list
+          (List.map (fun (name, xs) -> (name, Nx.P (vec xs))) entries)))
+  |> Result.error_to_failure
 
 let entry name weights =
   let shape =

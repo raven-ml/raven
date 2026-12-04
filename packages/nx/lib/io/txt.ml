@@ -370,7 +370,7 @@ let fields sep line =
     in
     Array.of_list pieces
 
-(* Saving *)
+(* Encoding *)
 
 (* The text is written to the file in chunks of about [chunk] bytes. *)
 let chunk = 65536
@@ -402,30 +402,19 @@ let text ~by ~sep x write =
     values;
   drain ()
 
-let save ~sep path x =
-  text ~by:"Nx_io.save_txt" ~sep x @@ fun encode ->
-  Save.write path (fun fd -> encode (Save.string fd))
+let encode ~sep x sink =
+  text ~by:"Nx_io.Text.encode" ~sep x @@ fun encode -> encode (Sink.string sink)
 
-let encode ~sep x =
-  text ~by:"Nx_io.encode_txt" ~sep x @@ fun encode ->
-  let pieces = ref [] in
-  encode (fun s -> pieces := s :: !pieces);
-  String.concat "" (List.rev !pieces)
+(* Decoding *)
 
-(* Loading *)
-
-let load ~sep ~comments ~skiprows dt path =
-  let by = "Nx_io.load_txt" in
+let decode ~sep ~comments ~skiprows dt file =
+  let by = "Nx_io.Text.decode" in
   let parse = match parser dt with Some p -> p | None -> refuse ~by dt in
   if skiprows < 0 then Fail.invalid_argf "%s: skiprows is %d" by skiprows;
-  Fail.file path @@ fun () ->
   let comment = String.trim comments in
   let is_comment line =
     comment <> "" && String.starts_with ~prefix:comment (String.trim line)
   in
-  (* rig.disk refuses a path that names no regular file, such as a FIFO, which
-     an open for reading would wait on for a writer. *)
-  let file = Storage.open_file path in
   let text = Storage.string file ~pos:0 (Rig.Buffer.length file) in
   (* Each row with the number of its line, counted from 1. *)
   let rec read line skip rows = function
@@ -441,14 +430,14 @@ let load ~sep ~comments ~skiprows dt path =
     Array.of_list
       (List.rev (read 1 skiprows [] (String.split_on_char '\n' text)))
   in
-  if Array.length rows = 0 then failwith "no row";
+  if Array.length rows = 0 then Fail.malformed "no row";
   let first, row = rows.(0) in
   let cols = Array.length row in
   Array.iter
     (fun (line, r) ->
       if Array.length r <> cols then
-        Fail.failf "line %d has %d fields, line %d has %d" line (Array.length r)
-          first cols)
+        Fail.malformedf "line %d has %d fields, line %d has %d" line
+          (Array.length r) first cols)
     rows;
   let field i j =
     let line, r = rows.(i) in
@@ -456,9 +445,9 @@ let load ~sep ~comments ~skiprows dt path =
     match parse s with
     | Value v -> v
     | Not_literal ->
-        Fail.failf "line %d: %S is not a %s literal" line s (D.name dt)
+        Fail.malformedf "line %d: %S is not a %s literal" line s (D.name dt)
     | Out_of_range ->
-        Fail.failf "line %d: %s lies outside %s's range" line s (D.name dt)
+        Fail.malformedf "line %d: %s lies outside %s's range" line s (D.name dt)
   in
   let n = Array.length rows in
   let values = Array.init (n * cols) (fun k -> field (k / cols) (k mod cols)) in

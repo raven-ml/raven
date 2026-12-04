@@ -41,7 +41,8 @@ let ints j = decode (Jsont.array Jsont.int) j
 let checkpoint name =
   let file f = Filename.concat (Filename.concat "checkpoints" name) f in
   ( Gpt_oss.config_of_json (json_of_file (file "config.json")),
-    Nx_io.load_safetensors (file "model.safetensors") )
+    Nx_io_unix.load (file "model.safetensors") Nx_io.Safetensors.decode
+    |> Result.error_to_failure )
 
 let flat t = Nx.to_array (Nx.reshape [| -1 |] (Nx.cast Nx.float32 t))
 

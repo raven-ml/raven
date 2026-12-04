@@ -8,7 +8,10 @@ module V = Mynd
 
 (* torch's grid_sample, from golden/sample.npz
    (contrib/mynd/test/gen/sample.py) *)
-let golden = lazy (Nx_io.load_npz "golden/sample.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/sample.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry key =
   match Nx_io.Archive.find key (Lazy.force golden) with

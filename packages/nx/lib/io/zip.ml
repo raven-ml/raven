@@ -74,7 +74,7 @@ type in_file = {
 (* One deflate encoder writes every entry's stream: after a stream ends it
    begins the next with the tables it has. *)
 type out_file = {
-  fd : Unix.file_descr;
+  sink : Sink.t;
   mutable offset : int;
   mutable entries_rev : record list;
   deflate : Lz.Encoder.t Lazy.t;
@@ -94,11 +94,12 @@ let safe_name name =
 
 let checked_add context a b =
   if a < 0 || b < 0 || a > max_int - b then
-    Fail.failf "ZIP %s is too large" context;
+    Fail.malformedf "ZIP %s is too large" context;
   a + b
 
 let byte data off =
-  if off < 0 || off >= Array1.dim data then Fail.failf "truncated ZIP structure";
+  if off < 0 || off >= Array1.dim data then
+    Fail.malformedf "truncated ZIP structure";
   Array1.unsafe_get data off
 
 let u16 data off = byte data off lor (byte data (off + 1) lsl 8)
@@ -113,25 +114,26 @@ let u64 data off =
         (Int64.of_int (byte data (off + i)))
   done;
   if !value < 0L || !value > Int64.of_int max_int then
-    Fail.failf "ZIP64 value exceeds the OCaml integer range";
+    Fail.malformedf "ZIP64 value exceeds the OCaml integer range";
   Int64.to_int !value
 
 let signature data off expected =
   if u32 data off <> expected then
-    Fail.failf "invalid ZIP signature at byte %d" off
+    Fail.malformedf "invalid ZIP signature at byte %d" off
 
 let substring data off len =
   if off < 0 || len < 0 || off > Array1.dim data || len > Array1.dim data - off
-  then Fail.failf "truncated ZIP string";
+  then Fail.malformedf "truncated ZIP string";
   String.init len (fun i -> Char.chr (Array1.unsafe_get data (off + i)))
 
 let find_eocd data =
   let size = Array1.dim data in
-  if size < end_length then Fail.failf "file is too short to be a ZIP archive";
+  if size < end_length then
+    Fail.malformedf "file is too short to be a ZIP archive";
   let first = max 0 (size - end_length - marker16) in
   let rec scan off =
     if off < first then
-      Fail.failf "ZIP end-of-central-directory record not found"
+      Fail.malformedf "ZIP end-of-central-directory record not found"
     else if u32 data off = end_signature then
       let comment_len = u16 data (off + 20) in
       if off + end_length + comment_len = size then off else scan (off - 1)
@@ -142,7 +144,7 @@ let find_eocd data =
 let zip64_directory data eocd =
   let locator = eocd - locator_length in
   if u32 data (locator + 4) <> 0 || u32 data (locator + 16) <> 1 then
-    Fail.failf "multi-disk ZIP archives are unsupported";
+    Fail.malformedf "multi-disk ZIP archives are unsupported";
   let record = u64 data (locator + 8) in
   signature data record zip64_end_signature;
   let record_size = u64 data (record + 4) in
@@ -150,13 +152,13 @@ let zip64_directory data eocd =
     record_size < zip64_end_size
     || record > Array1.dim data
     || record_size > Array1.dim data - record - 12
-  then Fail.failf "truncated ZIP64 end record";
+  then Fail.malformedf "truncated ZIP64 end record";
   if u32 data (record + 16) <> 0 || u32 data (record + 20) <> 0 then
-    Fail.failf "multi-disk ZIP archives are unsupported";
+    Fail.malformedf "multi-disk ZIP archives are unsupported";
   let entries_on_disk = u64 data (record + 24) in
   let entry_count = u64 data (record + 32) in
   if entries_on_disk <> entry_count then
-    Fail.failf "split ZIP archives are unsupported";
+    Fail.malformedf "split ZIP archives are unsupported";
   (entry_count, u64 data (record + 40), u64 data (record + 48))
 
 let classic_directory data eocd =
@@ -165,31 +167,31 @@ let classic_directory data eocd =
   let entries_on_disk = u16 data (eocd + 8) in
   let entry_count = u16 data (eocd + 10) in
   if disk <> 0 || central_disk <> 0 || entries_on_disk <> entry_count then
-    Fail.failf "multi-disk ZIP archives are unsupported";
+    Fail.malformedf "multi-disk ZIP archives are unsupported";
   (entry_count, u32 data (eocd + 12), u32 data (eocd + 16))
 
 let parse_zip64_extra data off len ~compressed ~uncompressed ~local_offset =
   let limit = checked_add "extra field" off len in
-  if limit > Array1.dim data then Fail.failf "truncated ZIP extra field";
+  if limit > Array1.dim data then Fail.malformedf "truncated ZIP extra field";
   let rec fields pos =
     if pos = limit then None
-    else if pos > limit - 4 then Fail.failf "truncated ZIP extra field"
+    else if pos > limit - 4 then Fail.malformedf "truncated ZIP extra field"
     else
       let tag = u16 data pos in
       let size = u16 data (pos + 2) in
       let payload = pos + 4 in
       if payload > limit || size > limit - payload then
-        Fail.failf "truncated ZIP extra field";
+        Fail.malformedf "truncated ZIP extra field";
       if tag = zip64_tag then Some (payload, size) else fields (payload + size)
   in
   match fields off with
-  | None -> Fail.failf "missing ZIP64 extended information"
+  | None -> Fail.malformedf "missing ZIP64 extended information"
   | Some (pos, size) ->
       let cursor = ref pos in
       let remaining () = pos + size - !cursor in
       let take () =
         if remaining () < 8 then
-          Fail.failf "truncated ZIP64 extended information";
+          Fail.malformedf "truncated ZIP64 extended information";
         let value = u64 data !cursor in
         cursor := !cursor + 8;
         value
@@ -203,18 +205,18 @@ let parse_zip64_extra data off len ~compressed ~uncompressed ~local_offset =
 let parse_entries data ~count ~central_size ~central_offset =
   let size = Array1.dim data in
   if central_offset > size || central_size > size - central_offset then
-    Fail.failf "ZIP central directory is out of bounds";
+    Fail.malformedf "ZIP central directory is out of bounds";
   if count > central_size / central_length then
-    Fail.failf "ZIP entry count exceeds the central-directory size";
+    Fail.malformedf "ZIP entry count exceeds the central-directory size";
   let central_end = central_offset + central_size in
   let rec loop index off entries =
     if index = count then (
       if off <> central_end then
-        Fail.failf "ZIP central-directory size mismatch";
+        Fail.malformedf "ZIP central-directory size mismatch";
       List.rev entries)
     else (
       if off > central_end - central_length then
-        Fail.failf "truncated ZIP central directory";
+        Fail.malformedf "truncated ZIP central directory";
       signature data off central_signature;
       let flags = u16 data (off + 8) in
       let method_ = u16 data (off + 10) in
@@ -225,14 +227,14 @@ let parse_entries data ~count ~central_size ~central_offset =
       let extra_len = u16 data (off + 30) in
       let comment_len = u16 data (off + 32) in
       if u16 data (off + 34) <> 0 then
-        Fail.failf "multi-disk ZIP archives are unsupported";
+        Fail.malformedf "multi-disk ZIP archives are unsupported";
       let local32 = u32 data (off + 42) in
       let variable =
         checked_add "central entry" name_len
           (checked_add "central entry" extra_len comment_len)
       in
       let next = checked_add "central entry" (off + central_length) variable in
-      if next > central_end then Fail.failf "truncated ZIP central entry";
+      if next > central_end then Fail.malformedf "truncated ZIP central entry";
       let name = substring data (off + central_length) name_len in
       let extra_off = off + central_length + name_len in
       let compressed_size, uncompressed_size, local_offset =
@@ -265,12 +267,13 @@ let parse_entries data ~count ~central_size ~central_offset =
 let validate_local_entry data ~central_offset entry =
   let off = entry.local_offset in
   if off < 0 || off > central_offset - local_length then
-    Fail.failf "ZIP local header for %S is out of bounds" entry.name;
+    Fail.malformedf "ZIP local header for %S is out of bounds" entry.name;
   signature data off local_signature;
   let flags = u16 data (off + 6) in
   let method_code = u16 data (off + 8) in
   if flags <> entry.flags || method_code <> entry.method_ then
-    Fail.failf "ZIP local header disagrees with central entry %S" entry.name;
+    Fail.malformedf "ZIP local header disagrees with central entry %S"
+      entry.name;
   let name_len = u16 data (off + 26) in
   let extra_len = u16 data (off + 28) in
   let payload =
@@ -278,10 +281,11 @@ let validate_local_entry data ~central_offset entry =
   in
   if
     payload > central_offset || entry.compressed_size > central_offset - payload
-  then Fail.failf "ZIP entry %S overlaps the central directory" entry.name;
+  then Fail.malformedf "ZIP entry %S overlaps the central directory" entry.name;
   let local_name = substring data (off + local_length) name_len in
   if not (String.equal local_name entry.name) then
-    Fail.failf "ZIP local filename disagrees with central entry %S" entry.name;
+    Fail.malformedf "ZIP local filename disagrees with central entry %S"
+      entry.name;
   let compressed32 = u32 data (off + 18) in
   let uncompressed32 = u32 data (off + 22) in
   let data_end = payload + entry.compressed_size in
@@ -299,7 +303,8 @@ let validate_local_entry data ~central_offset entry =
       || local_compressed <> entry.compressed_size
       || local_uncompressed <> entry.uncompressed_size
     then
-      Fail.failf "ZIP local metadata disagrees with central entry %S" entry.name;
+      Fail.malformedf "ZIP local metadata disagrees with central entry %S"
+        entry.name;
     (payload, data_end))
   else
     (* A descriptor's sizes take 4 or 8 bytes each (4.3.9.2), and writers differ
@@ -332,7 +337,7 @@ let validate_local_entry data ~central_offset entry =
     let readings = List.concat_map (fun at -> [ (at, 8); (at, 4) ]) starts in
     match List.find_map (fun (at, width) -> descriptor at width) readings with
     | Some finish -> (payload, finish)
-    | None -> Fail.failf "invalid ZIP data descriptor for %S" entry.name
+    | None -> Fail.malformedf "invalid ZIP data descriptor for %S" entry.name
 
 (* [validate_entries data ~central_offset entries] is each of [entries] with the
    offset of its data, once their names are found distinct and their records
@@ -342,7 +347,7 @@ let validate_entries data ~central_offset entries =
   List.iter
     (fun entry ->
       if Hashtbl.mem names entry.name then
-        Fail.failf "duplicate ZIP entry %S" entry.name;
+        Fail.malformedf "duplicate ZIP entry %S" entry.name;
       Hashtbl.add names entry.name ())
     entries;
   let located =
@@ -355,7 +360,8 @@ let validate_entries data ~central_offset entries =
   let rec disjoint previous_end = function
     | [] -> ()
     | (start, finish) :: rest ->
-        if start < previous_end then Fail.failf "overlapping ZIP local records";
+        if start < previous_end then
+          Fail.malformedf "overlapping ZIP local records";
         disjoint finish rest
   in
   disjoint 0 spans;
@@ -376,7 +382,7 @@ let open_in file =
     else classic_directory data eocd
   in
   if central_offset > eocd || central_size > eocd - central_offset then
-    Fail.failf "ZIP central directory overlaps its end record";
+    Fail.malformedf "ZIP central directory overlaps its end record";
   let entries = parse_entries data ~count ~central_size ~central_offset in
   let entries = validate_entries data ~central_offset entries in
   let names = Hashtbl.create ~random:true (List.length entries) in
@@ -393,44 +399,46 @@ type data = Stored of Rig.Buffer.t | Inflated of Rig.Buffer.t
    a data descriptor, UTF-8 and DEFLATE's options. *)
 let check r =
   if r.flags land encrypted_flag <> 0 then
-    Fail.failf "ZIP entry %S is encrypted" r.name;
+    Fail.malformedf "ZIP entry %S is encrypted" r.name;
   let allowed_flags =
     if r.method_ = stored then descriptor_flag lor utf8_flag
     else if r.method_ = deflated then
       descriptor_flag lor utf8_flag lor deflate_options
-    else Fail.failf "ZIP entry %S: compression method %d" r.name r.method_
+    else Fail.malformedf "ZIP entry %S: compression method %d" r.name r.method_
   in
   if r.flags land lnot allowed_flags <> 0 then
-    Fail.failf "ZIP entry %S: flags 0x%04x" r.name r.flags;
+    Fail.malformedf "ZIP entry %S: flags 0x%04x" r.name r.flags;
   if r.method_ = stored && r.compressed_size <> r.uncompressed_size then
-    Fail.failf "stored ZIP entry %S has inconsistent sizes" r.name
+    Fail.malformedf "stored ZIP entry %S has inconsistent sizes" r.name
 
 (* A writer that computes no CRC-32 states 0, as PyTorch's does when told to
    compute none: such an entry is read unchecked. *)
 let check_crc r (bytes : bytes) =
   if r.crc32 <> 0 && Crc32.bigbytes bytes <> r.crc32 then
-    Fail.failf "CRC-32 mismatch in ZIP entry %S" r.name
+    Fail.malformedf "CRC-32 mismatch in ZIP entry %S" r.name
 
 let inflate r (src : bytes) =
   let len = r.compressed_size in
   (* Deflate expands at most 1032 times: 258 bytes from two bits. *)
   if r.uncompressed_size / 1032 > len then
-    Fail.failf "ZIP entry %S declares more data than its DEFLATE data holds"
-      r.name;
+    Fail.malformedf
+      "ZIP entry %S declares more data than its DEFLATE data holds" r.name;
   let size = r.uncompressed_size in
   let inflated = Array1.create int8_unsigned c_layout size in
   (* The DEFLATE data decodes into the declared size and ends at the declared
      compressed size. *)
   (match Lz.Deflate.decode src inflated with
   | Ok { Lz.produced; _ } when produced <> size ->
-      Fail.failf "invalid DEFLATE data in ZIP entry %S: %d bytes, %d declared"
-        r.name produced size
+      Fail.malformedf
+        "invalid DEFLATE data in ZIP entry %S: %d bytes, %d declared" r.name
+        produced size
   | Ok { Lz.consumed; _ } when consumed <> len ->
-      Fail.failf "invalid DEFLATE data in ZIP entry %S: %d bytes after its end"
-        r.name (len - consumed)
+      Fail.malformedf
+        "invalid DEFLATE data in ZIP entry %S: %d bytes after its end" r.name
+        (len - consumed)
   | Ok _ -> ()
   | Error e ->
-      Fail.failf "invalid DEFLATE data in ZIP entry %S: %s" r.name
+      Fail.malformedf "invalid DEFLATE data in ZIP entry %S: %s" r.name
         (Format.asprintf "%a" Lz.pp_error e));
   inflated
 
@@ -461,11 +469,11 @@ let add_offset archive amount =
   archive.offset <- checked_add "output" archive.offset amount
 
 let write_string archive s =
-  Save.string archive.fd s;
+  Sink.string archive.sink s;
   add_offset archive (String.length s)
 
-let open_out fd =
-  { fd; offset = 0; entries_rev = []; deflate = lazy (Lz.Deflate.encoder ()) }
+let open_out sink =
+  { sink; offset = 0; entries_rev = []; deflate = lazy (Lz.Deflate.encoder ()) }
 
 (* The encoder's quota: one step takes a sample whole and ends its stream. *)
 let sample_size = 64 * 1024
@@ -525,11 +533,11 @@ let write_entry archive w header (data : bytes) =
   let crc = Crc32.bigbytes ~crc:(Crc32.string header) data in
   match w with
   | Stored ->
-      Save.string archive.fd header;
-      Save.bytes archive.fd data;
+      Sink.string archive.sink header;
+      archive.sink data;
       (crc, String.length header + size)
   | Deflated deflated ->
-      Save.bytes archive.fd deflated;
+      archive.sink deflated;
       (crc, Array1.dim deflated)
   | Deflating ->
       (* The header and the data are two steps of one stream, whose runs are
@@ -537,7 +545,7 @@ let write_entry archive w header (data : bytes) =
       let e = Lazy.force archive.deflate in
       let written = ref 0 in
       let out run =
-        Save.bytes archive.fd run;
+        archive.sink run;
         written := !written + Array1.dim run
       in
       let rec push ~last src pos =

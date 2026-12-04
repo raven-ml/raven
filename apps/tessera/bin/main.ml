@@ -259,9 +259,12 @@ let targets () =
     Printf.printf "targets: %d / %d pixels\n%!" (pos + len) n;
     e
   in
-  Seq.init ((n + chunk - 1) / chunk) (fun i -> i * chunk)
-  |> Seq.map block
-  |> Nx_io.save_npy_concat out Nx.float32 [| Model.dims m |]
+  let blocks = Seq.init ((n + chunk - 1) / chunk) (fun i -> i * chunk) in
+  Nx_io_unix.save out
+    (Nx_io.Npy.encode_concat Nx.float32
+       [| n; Model.dims m |]
+       (Seq.map block blocks))
+  |> Result.error_to_failure
 
 (* Training runs *)
 
@@ -526,7 +529,9 @@ let distil () =
   let px = Pixels.load dir in
   let n = Pixels.length px in
   if n = 0 then fail "%s: a corpus of no pixel" dir;
-  let (Nx.P t as targets) = Nx_io.load_npy targets_file in
+  let (Nx.P t as targets) =
+    Nx_io_unix.load targets_file Nx_io.Npy.decode |> Result.error_to_failure
+  in
   let d =
     match Nx.shape t with
     | [| rows; d |] when rows = n -> d

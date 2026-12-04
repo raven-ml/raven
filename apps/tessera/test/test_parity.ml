@@ -14,7 +14,11 @@ open Tessera
 
 let dir = "upstream/tiny"
 let file f = Filename.concat dir f
-let npy dt f = Nx.unpack dt (Nx_io.load_npy (file f))
+
+let npy dt f =
+  Nx.unpack dt
+    (Nx_io_unix.load (file f) Nx_io.Npy.decode |> Result.error_to_failure)
+
 let f64 x = Nx.to_array (Nx.cast Nx.float64 x)
 
 (* [e], [[n; d]], against the recorded [[h; w; d]]: NaN at the same pixels,

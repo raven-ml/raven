@@ -80,10 +80,11 @@ let tiny_checkpoint dir =
     ]
   in
   let write (file, entries) =
-    Nx_io.save_safetensors
-      ~metadata:[ ("format", "pt") ]
-      (Filename.concat dir file)
-      (Nx_io.Archive.of_list entries)
+    Nx_io_unix.save (Filename.concat dir file)
+      (Nx_io.Safetensors.encode
+         ~metadata:[ ("format", "pt") ]
+         (Nx_io.Archive.of_list entries))
+    |> Result.error_to_failure
   in
   List.iter write shards;
   let names (file, entries) =
@@ -199,7 +200,13 @@ let merged_bound (type b) (dt : (float, b) Nx.dtype) =
 let run (type b) (dt : (float, b) Nx.dtype) ~cfg ~files ~others ~tokens ~repo
     ~steps ~rank ~alpha ~lr ~seq ~text_batch ~resume ~save ~peft_in ~peft_out
     ~merged =
-  let weights = Nx_io.Archive.union (List.map Nx_io.load_safetensors files) in
+  let weights =
+    Nx_io.Archive.union
+      (List.map
+         (fun f ->
+           Nx_io_unix.load f Nx_io.Safetensors.decode |> Result.error_to_failure)
+         files)
+  in
   let peft = Option.map (Peft.load Nx.float32) peft_in in
   (* A PEFT directory may carry base parameters, which the model reads in place
      of the checkpoint's. *)
@@ -250,7 +257,10 @@ let run (type b) (dt : (float, b) Nx.dtype) ~cfg ~files ~others ~tokens ~repo
       let merged =
         Llama.of_hf ~placement:host cfg dt
           (Nx_io.Archive.union
-             (List.map Nx_io.load_safetensors
+             (List.map
+                (fun f ->
+                  Nx_io_unix.load f Nx_io.Safetensors.decode
+                  |> Result.error_to_failure)
                 (Kaun_hf.local_safetensors_files dir)))
       in
       let adapted =
@@ -318,7 +328,12 @@ let () =
     else if !repo = "" && !dir = "" then Llama.Dtype Nx.float32
     else
       Llama.stored_dtype
-        (Nx_io.Archive.union (List.map Nx_io.load_safetensors files))
+        (Nx_io.Archive.union
+           (List.map
+              (fun f ->
+                Nx_io_unix.load f Nx_io.Safetensors.decode
+                |> Result.error_to_failure)
+              files))
   in
   run dt ~cfg ~files ~others ~tokens:(tokenize text) ~repo:!repo ~steps:!steps
     ~rank:!rank ~alpha:!alpha ~lr:!lr ~seq:!seq ~text_batch:!text_batch

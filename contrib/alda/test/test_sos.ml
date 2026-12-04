@@ -9,7 +9,10 @@ module S = Alda.Sos
 (* Single sections against long-double recursions with the rounding bound's
    weights, and cascades against scipy.signal.sosfilt, from golden/sos.npz
    (contrib/alda/test/gen/sos.py) *)
-let golden = lazy (Nx_io.load_npz "golden/sos.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/sos.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry dt key =
   match Nx_io.Archive.find key (Lazy.force golden) with

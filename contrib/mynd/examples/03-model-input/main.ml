@@ -29,7 +29,11 @@ let channels x =
 let first x = Nx.moveaxis (-1) (-3) x
 
 let () =
-  let img = Mynd.convert Nx.float32 (Nx_io.load_image "../chelsea.png") in
+  let img =
+    Mynd.convert Nx.float32
+      (Nx_io_unix.load "../chelsea.png" Nx_io.Image.decode
+      |> Result.error_to_failure)
+  in
   let h = Nx.dim 0 img and w = Nx.dim 1 img in
   let batch = Nx.unsqueeze ~axes:[ 0 ] img in
 

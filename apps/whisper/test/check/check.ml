@@ -287,14 +287,18 @@ let check_model weights assets oracle features greedy name ids =
   List.iter
     (fun id ->
       let o =
-        Nx_io.load_npz
+        Nx_io_unix.load
           (Filename.concat oracle (Printf.sprintf "%s.%s.npz" name id))
+          Nx_io.Npz.decode
+        |> Result.error_to_failure
       in
       let mel =
         Nx.unpack Nx.float32
-          (Nx_io.load_npy
+          (Nx_io_unix.load
              (Filename.concat features
-                (Printf.sprintf "%s.mel%d.short.npy" id d.n_mels)))
+                (Printf.sprintf "%s.mel%d.short.npy" id d.n_mels))
+             Nx_io.Npy.decode
+          |> Result.error_to_failure)
       in
       let mel = Nx.unsqueeze ~axes:[ 0 ] (Nx.transpose mel) in
       let at what = Printf.sprintf "%s %s %s" name id what in
@@ -480,9 +484,10 @@ let mismatch ~at ~out ~file m t start features r got =
     (float_or_inf (Json.mem "gap" s))
     margin;
   Printf.printf "STEP %s %d\n%!" file i;
-  Nx_io.save_npy
+  Nx_io_unix.save
     (Filename.concat out (Printf.sprintf "%s-%d.npy" file i))
-    (step_row m start features want i)
+    (Nx_io.Npy.encode (step_row m start features want i))
+  |> Result.error_to_failure
 
 let protocols = [ ("notimestamps", false); ("timestamps", true) ]
 let sets = [ "test-clean"; "test-other" ]
@@ -545,8 +550,10 @@ let wer_line (c : Whisper.Wer.counts) =
 let upstream_mel features n id =
   Nx.transpose
     (Nx.unpack Nx.float32
-       (Nx_io.load_npy
-          (Filename.concat features (Printf.sprintf "%s.mel%d.short.npy" id n))))
+       (Nx_io_unix.load
+          (Filename.concat features (Printf.sprintf "%s.mel%d.short.npy" id n))
+          Nx_io.Npy.decode
+       |> Result.error_to_failure))
 
 let encode_mel m mel = Whisper.Model.encode m (Nx.unsqueeze ~axes:[ 0 ] mel)
 
@@ -707,10 +714,17 @@ let check_samples dir paths =
       (fun same (id, path) ->
         let ffmpeg =
           Nx.unpack Nx.int16
-            (Nx_io.load_npy (dir (Printf.sprintf "samples/%s.npy" id)))
+            (Nx_io_unix.load
+               (dir (Printf.sprintf "samples/%s.npy" id))
+               Nx_io.Npy.decode
+            |> Result.error_to_failure)
         in
         let ours =
-          Nx.unpack Nx.int16 (Nx_io.Audio.samples (Nx_io.load_audio path))
+          Nx.unpack Nx.int16
+            (Result.bind
+               (Nx_io_unix.load path Nx_io.Audio.decode)
+               Nx_io.Audio.samples
+            |> Result.error_to_failure)
         in
         let n = Nx.dim 0 ffmpeg in
         if
@@ -739,7 +753,10 @@ let check_features dir paths n =
       let ref64 =
         frames
           (Nx.unpack Nx.float64
-             (Nx_io.load_npy (dir (Printf.sprintf "ref64/%s.mel%d.npy" id n))))
+             (Nx_io_unix.load
+                (dir (Printf.sprintf "ref64/%s.mel%d.npy" id n))
+                Nx_io.Npy.decode
+             |> Result.error_to_failure))
       in
       let up32 = upstream_mel (dir "features") n id in
       note ours64 id (max_diff ours ref64);
@@ -953,7 +970,9 @@ let excuse weights assets greedy dir =
   |> List.iter (fun f ->
       let key = String.sub f 0 (String.length f - String.length suffix) in
       let row path =
-        Nx.unpack Nx.float32 (Nx_io.load_npy (Filename.concat dir path))
+        Nx.unpack Nx.float32
+          (Nx_io_unix.load (Filename.concat dir path) Nx_io.Npy.decode
+          |> Result.error_to_failure)
       in
       let ours = row (key ^ ".npy") and up = row f in
       let dist = max_diff ours up in
@@ -1300,8 +1319,15 @@ let check_mel oracle (m : _ Whisper.Model.t) r mel worst =
       (Printf.sprintf "mel/%s.mel%d%s.npy" name m.dims.n_mels what)
   in
   if Sys.file_exists (path "") then begin
-    let up32 = Nx.unpack Nx.float32 (Nx_io.load_npy (path "")) in
-    let r64 = Nx.unpack Nx.float64 (Nx_io.load_npy (path ".ref64")) in
+    let up32 =
+      Nx.unpack Nx.float32
+        (Nx_io_unix.load (path "") Nx_io.Npy.decode |> Result.error_to_failure)
+    in
+    let r64 =
+      Nx.unpack Nx.float64
+        (Nx_io_unix.load (path ".ref64") Nx_io.Npy.decode
+        |> Result.error_to_failure)
+    in
     let e64 = max_diff mel r64 and e32 = max_diff mel up32 in
     let eup = max_diff up32 r64 in
     if e64 > gate64 then

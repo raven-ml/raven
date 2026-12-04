@@ -258,7 +258,7 @@ val from_gguf :
   string ->
   Nx.host config * ((float, 'b, 'd) Nx.t, 'd) params
 (** [from_gguf ~placement dt path] is the configuration and the parameters at
-    [dt] of the GGUF file [path] ({!Nx_io.load_gguf}). *)
+    [dt] of the GGUF file [path] ({!Nx_io.Gguf.decode}). *)
 
 type dtype =
   | Dtype : (float, 'b) Nx.dtype -> dtype

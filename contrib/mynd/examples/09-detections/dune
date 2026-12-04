@@ -1,6 +1,6 @@
 (executable
  (name main)
- (libraries mynd nx nx.io hugin))
+ (libraries mynd nx nx.io nx.io.unix hugin))
 
 ; main.exe reads ../chelsea.png and writes its figure where it runs. The
 ; sandbox gives it a directory of its own, which dune deletes, so the figure

@@ -1,6 +1,6 @@
 (executable
  (name main)
- (libraries mynd nx nx.io))
+ (libraries mynd nx nx.io nx.io.unix))
 
 (rule
  (package mynd)

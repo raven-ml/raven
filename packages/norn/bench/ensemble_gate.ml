@@ -70,6 +70,7 @@ let () =
       in
       let draws = chunks s steps [] in
       let x = Nx.moveaxis 0 1 (Nx.concatenate ~axis:1 draws) in
-      Nx_io.save_npy (Filename.concat dir (name ^ ".npy")) x;
+      Nx_io_unix.save (Filename.concat dir (name ^ ".npy")) (Nx_io.Npy.encode x)
+      |> Result.error_to_failure;
       Printf.printf "%s %d\n%!" name !rows)
     targets

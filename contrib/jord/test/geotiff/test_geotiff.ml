@@ -443,9 +443,14 @@ let file =
           ~row_step:(0., -10.) ~col_step:(10., 0.)
       in
       let path = Filename.concat (temp_dir ()) "grid.tif" in
-      Nx_io.save_tiff ~tags:(tags ~nodata:0. g) path
-        (Nx.zeros Nx.uint8 [| 3; 5; 1 |]);
-      let ifd = List.hd (Nx_io.load_tiff path) in
+      Nx_io_unix.save path
+        (Nx_io.Tiff.encode ~tags:(tags ~nodata:0. g)
+           (Nx.zeros Nx.uint8 [| 3; 5; 1 |]))
+      |> Result.error_to_failure;
+      let ifd =
+        List.hd
+          (Nx_io_unix.load path Nx_io.Tiff.decode |> Result.error_to_failure)
+      in
       equal (result grid_t string) (Ok g) (grid (Nx_io.Tiff.tags ifd));
       equal
         (result (option float_exact) string)
@@ -463,7 +468,9 @@ let cog =
   test "a COG's overviews share its origin, at steps scaled by their sizes"
     (fun () ->
       let ifds =
-        List.map Nx_io.Tiff.tags (Nx_io.load_tiff "cog_overviews.tif")
+        List.map Nx_io.Tiff.tags
+          (Nx_io_unix.load "cog_overviews.tif" Nx_io.Tiff.decode
+          |> Result.error_to_failure)
       in
       let full = Result.get_ok (grid (List.hd ifds)) in
       equal grid_t
@@ -507,14 +514,20 @@ let cog =
 
 (* Decode then sample *)
 
-(* An image Nx_io.load_tiff reads has a channel axis, [h; w; 1], and
+(* An image Nx_io.Tiff.decode reads has a channel axis, [h; w; 1], and
    Band.decode's mask has the DNs' shape; the samplers take that mask as
    the image's cells' mask. *)
 let decode_then_sample =
   test "a decoded one-channel image's mask serves the samplers" (fun () ->
-      let ifd = List.hd (Nx_io.load_tiff "cog_overviews.tif") in
+      let ifd =
+        List.hd
+          (Nx_io_unix.load "cog_overviews.tif" Nx_io.Tiff.decode
+          |> Result.error_to_failure)
+      in
       let src = Result.get_ok (grid (Nx_io.Tiff.tags ifd)) in
-      let dn = Nx.unpack Nx.uint8 (Nx_io.Tiff.samples ifd) in
+      let dn =
+        Nx.unpack Nx.uint8 (Nx_io.Tiff.samples ifd |> Result.error_to_failure)
+      in
       equal (array int) [| 51; 75; 1 |] (Nx.shape dn);
       let band =
         {
@@ -561,10 +574,16 @@ let decode_then_sample =
    raises. *)
 let area_on_block =
   test "an area rule on its block gives the whole image's bits" (fun () ->
-      let ifd = List.hd (Nx_io.load_tiff "cog_overviews.tif") in
+      let ifd =
+        List.hd
+          (Nx_io_unix.load "cog_overviews.tif" Nx_io.Tiff.decode
+          |> Result.error_to_failure)
+      in
       let src = Result.get_ok (grid (Nx_io.Tiff.tags ifd)) in
       let x =
-        Nx.cast Nx.float64 (Nx.unpack Nx.uint8 (Nx_io.Tiff.samples ifd))
+        Nx.cast Nx.float64
+          (Nx.unpack Nx.uint8
+             (Nx_io.Tiff.samples ifd |> Result.error_to_failure))
       in
       let valid = Nx.greater_s x 60. in
       let classes = Nx.cast Nx.int32 (Nx.div_s x 64.) in

@@ -1953,12 +1953,14 @@ let tiff () =
     Nx.init D.Uint16 [| 1024; 1024; 1 |] (fun i ->
         ((i.(0) * 7) + (i.(1) * 3) + (i.(0) * i.(1) mod 17)) land 0xffff)
   in
-  Nx_io.save_tiff ~tile:(256, 256) ~compression:Deflate path x;
+  Nx_io_unix.save path
+    (Nx_io.Tiff.encode ~tile:(256, 256) ~compression:Deflate x)
+  |> Result.error_to_failure;
   path
 
 let load_tiff path =
-  match Nx_io.load_tiff path with
-  | [ d ] -> Nx_io.Tiff.samples d
+  match Nx_io_unix.load path Nx_io.Tiff.decode |> Result.error_to_failure with
+  | [ d ] -> Nx_io.Tiff.samples d |> Result.error_to_failure
   | _ -> failwith "bench_nx: one IFD"
 
 (* rows.h5's 8192 rows of 8 float32 values in chunks of 64 rows, each a
@@ -1969,7 +1971,9 @@ let every_fourth = Array.init 2048 (fun i -> 4 * i)
 let one_row = Array.make 2048 1
 
 let rows_h5 () =
-  match Nx_io.load_hdf5 "rows.h5" with
+  match
+    Nx_io_unix.load "rows.h5" Nx_io.Hdf5.decode |> Result.error_to_failure
+  with
   | _, [ d ] -> d
   | _ -> failwith "bench_nx: one dataset"
 
@@ -1987,7 +1991,8 @@ let io_rows =
             every_fourth);
       Thumper.bench_with_setup "save-npz-1024-one-element-entries" ~setup:npz
         ~teardown:(fun (path, _) -> Sys.remove path)
-        (fun (path, a) -> Nx_io.save_npz path a);
+        (fun (path, a) ->
+          Nx_io_unix.save path (Nx_io.Npz.encode a) |> Result.error_to_failure);
       Thumper.bench_with_setup "load-tiff-1024x1024-u16-deflate-tiles"
         ~setup:tiff ~teardown:Sys.remove load_tiff;
     ]

@@ -790,4 +790,5 @@ let png ~density r =
   let ppm = Float.round (density *. 72. /. 0.0254) in
   if ppm > max_pixels || ppm < 1. then
     err "png: density %s is beyond a PNG's resolution" (Float_print.g density);
-  Nx_io.encode_png ~dpi:(density *. 72.) ~srgb:true (render ~density r)
+  Nx_io.to_string
+    (Nx_io.Image.encode_png ~dpi:(density *. 72.) ~srgb:true (render ~density r))

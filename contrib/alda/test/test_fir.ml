@@ -196,7 +196,10 @@ let gradient =
 
 (* scipy.signal.sosfiltfilt, from golden/zero_phase.npz
    (contrib/alda/test/gen/zero_phase.py) *)
-let golden = lazy (Nx_io.load_npz "golden/zero_phase.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/zero_phase.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry key =
   match Nx_io.Archive.find key (Lazy.force golden) with

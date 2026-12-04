@@ -35,7 +35,10 @@ let config =
   | Error e -> failwith e
 
 let tokenizer = Result.get_ok (Brot_unix.from_file "tiny/tokenizer.json")
-let archive = Nx_io.load_safetensors "tiny/model.safetensors"
+
+let archive =
+  Nx_io_unix.load "tiny/model.safetensors" Nx_io.Safetensors.decode
+  |> Result.error_to_failure
 
 let entries =
   List.map
@@ -51,7 +54,9 @@ let texts =
 let host x = Nx.to_array (Nx.cast Nx.float64 x)
 
 let npy f =
-  let (Nx.P x) = Nx_io.load_npy f in
+  let (Nx.P x) =
+    Nx_io_unix.load f Nx_io.Npy.decode |> Result.error_to_failure
+  in
   host x
 
 let distance a b =

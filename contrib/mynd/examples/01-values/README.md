@@ -7,7 +7,7 @@ scale.
 dune exec ./main.exe
 ```
 
-- `Nx_io.load_image` gives the file's 8-bit codes, a uint8 array
+- `Nx_io.Image.decode` gives the file's 8-bit codes, a uint8 array
   `[300; 451; 3]`.
 - `Mynd.convert` changes the dtype and keeps each value's fraction: code
   `k` of uint8 is `k / 255` in float32 and `257 k` in uint16 (the Values

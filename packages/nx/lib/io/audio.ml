@@ -14,8 +14,9 @@ let read name file =
     if (at 0 "RIFF" || at 0 "RF64") && at 8 "WAVE" then Wav (Wav.read file)
     else if at 0 "fLaC" then Flac (Flac.read file)
     else if at 0 "RIFX" then
-      failwith "the file is a RIFX form, which no WAV specification defines"
-    else failwith "the file is neither a WAV nor a FLAC file"
+      Fail.malformed
+        "the file is a RIFX form, which no WAV specification defines"
+    else Fail.malformed "the file is neither a WAV nor a FLAC file"
   in
   { name; format }
 
@@ -35,14 +36,16 @@ let channel_mask t =
   | Flac f -> Flac.channel_mask f
 
 let samples t =
-  Fail.file t.name @@ fun () ->
+  Fail.decode t.name @@ fun () ->
   match t.format with Wav w -> Wav.samples w | Flac f -> Flac.samples f
 
-(* [named name s] is [s], each node's [Failure] naming the file. *)
+(* [named name s] is [s], each node a result whose error names the file. The
+   first error ends it. *)
 let rec named name s () =
-  match Fail.file name s with
-  | Seq.Nil -> Seq.Nil
-  | Seq.Cons (x, s) -> Seq.Cons (x, named name s)
+  match Fail.decode name s with
+  | Ok Seq.Nil -> Seq.Nil
+  | Ok (Seq.Cons (x, s)) -> Seq.Cons (Ok x, named name s)
+  | Error e -> Seq.Cons (Error e, Seq.empty)
 
 let blocks ?(row = 0) t ~rows =
   let n = length t in
@@ -68,7 +71,7 @@ let window t ~row ~rows =
     Fail.invalid_argf
       "Nx_io.Audio.window: %d rows from row %d lie outside the %d rows" rows row
       n;
-  Fail.file t.name @@ fun () ->
+  Fail.decode t.name @@ fun () ->
   match t.format with
   | Wav w -> Wav.window w ~row ~rows
   | Flac f -> Flac.window f ~row ~rows

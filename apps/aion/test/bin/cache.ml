@@ -19,8 +19,15 @@ let () =
   let model = Sys.argv.(1) and dir = Sys.argv.(2) in
   save dir "model.safetensors"
     (List.map
-       (fun n -> (n, Option.get (Nx_io.Archive.find n (Nx_io.load_safetensors model))))
-       (Nx_io.Archive.names (Nx_io.load_safetensors model)));
+       (fun n ->
+         ( n,
+           Option.get
+             (Nx_io.Archive.find n
+                (Nx_io_unix.load model Nx_io.Safetensors.decode
+                |> Result.error_to_failure)) ))
+       (Nx_io.Archive.names
+          (Nx_io_unix.load model Nx_io.Safetensors.decode
+          |> Result.error_to_failure)));
   let codec m entries =
     save dir (Hub.file (Scalar m))
       (List.map (fun (k, v) -> (k, Nx.P v)) entries)

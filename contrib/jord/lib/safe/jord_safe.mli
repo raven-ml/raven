@@ -6,22 +6,22 @@
 (** ESA's Sentinel-2 product metadata, from the bytes of its XML.
 
     A Sentinel-2 product in ESA's SAFE format (Standard Archive Format for
-    Europe) is a folder of images and XML metadata. The images are JPEG
-    2000, which nx.io does not read. A program reads them with a reader of
-    its own, or reads with [Nx_io.load_tiff] the Cloud Optimized GeoTIFF
-    copies that Microsoft's Planetary Computer serves. Its main metadata file,
-    [MTD_MSIL1C.xml] for a Level-1C product and [MTD_MSIL2A.xml] for a
-    Level-2A one, states in [General_Info/Product_Image_Characteristics] the
-    values that decode its digital numbers (ESA SentiWiki, "S2 Products",
-    {{:https://sentiwiki.copernicus.eu/web/s2-products}}), which are the
-    special values NODATA and SATURATED, a quantification value and an
-    offset for each band, whose names and rule
-    {!Jord.Sentinel2.section-reflectance} gives. An offset names its band by
-    an index, [band_id], which the file's [Spectral_Information] list maps
-    to the band's name. That list also states each band's wavelengths, those
-    of the product's satellite ({!Jord.Sentinel2.type-wavelength}).
-    Catalogues serve the file beside the images, as Microsoft's Planetary
-    Computer does under the asset [product-metadata].
+    Europe) is a folder of images and XML metadata. The images are JPEG 2000,
+    which nx.io does not read. A program reads them with a reader of its own, or
+    reads with [Nx_io.Tiff.decode] the Cloud Optimized GeoTIFF copies that
+    Microsoft's Planetary Computer serves. Its main metadata file,
+    [MTD_MSIL1C.xml] for a Level-1C product and [MTD_MSIL2A.xml] for a Level-2A
+    one, states in [General_Info/Product_Image_Characteristics] the values that
+    decode its digital numbers (ESA SentiWiki, "S2 Products",
+    {:https://sentiwiki.copernicus.eu/web/s2-products}), which are the special
+    values NODATA and SATURATED, a quantification value and an offset for each
+    band, whose names and rule {!Jord.Sentinel2.section-reflectance} gives. An
+    offset names its band by an index, [band_id], which the file's
+    [Spectral_Information] list maps to the band's name. That list also states
+    each band's wavelengths, those of the product's satellite
+    ({!Jord.Sentinel2.type-wavelength}). Catalogues serve the file beside the
+    images, as Microsoft's Planetary Computer does under the asset
+    [product-metadata].
 
     ESA's Products Specification Document defines the files by XML schemas,
     [User_Product_Level-1C.xsd] and [User_Product_Level-2A.xsd] with their

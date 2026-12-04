@@ -151,8 +151,10 @@ let save dir px =
   if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
   let one name r =
     let v, o = rebase r in
-    Nx_io.save_npy (file dir name) v;
-    Nx_io.save_npy (offsets_file dir name) o
+    Nx_io_unix.save (file dir name) (Nx_io.Npy.encode v)
+    |> Result.error_to_failure;
+    Nx_io_unix.save (offsets_file dir name) (Nx_io.Npy.encode o)
+    |> Result.error_to_failure
   in
   one "s2" px.s2;
   one "s1" px.s1
@@ -162,7 +164,7 @@ let load dir =
     let fail file m = failwith ("Tessera.Pixels.load: " ^ file ^ ": " ^ m) in
     let read file dt =
       let x =
-        try Nx_io.load_npy file
+        try Nx_io_unix.load file Nx_io.Npy.decode |> Result.error_to_failure
         with Failure m -> failwith ("Tessera.Pixels.load: " ^ m)
       in
       match Nx.unpack dt x with
@@ -191,7 +193,11 @@ let read_rows (type s) dir name (dt : (int, s) Nx.dtype) cells row =
   let offsets = offsets_file dir name and values = file dir name in
   let corrupt file m = failwith ("Tessera.Pixels.read: " ^ file ^ ": " ^ m) in
   let o =
-    match Nx_io.load_npy_rows offsets ~row ~rows:(Array.make n 2) with
+    match
+      Nx_io_unix.load offsets
+        (Nx_io.Npy.decode_rows ~row ~rows:(Array.make n 2))
+      |> Result.error_to_failure
+    with
     | o -> o
     | exception Invalid_argument _ ->
         invalid_arg "Tessera.Pixels.read: an index outside the corpus"
@@ -208,7 +214,10 @@ let read_rows (type s) dir name (dt : (int, s) Nx.dtype) cells row =
   if Array.exists (fun l -> l < 0) lengths then
     corrupt offsets "offsets that decrease";
   let v =
-    match Nx_io.load_npy_rows values ~row:first ~rows:lengths with
+    match
+      Nx_io_unix.load values (Nx_io.Npy.decode_rows ~row:first ~rows:lengths)
+      |> Result.error_to_failure
+    with
     | v -> v
     | exception Invalid_argument _ ->
         corrupt offsets "offsets outside the values' rows"
@@ -352,9 +361,14 @@ let shuffle ~key ~bytes dir parts =
     for q = 0 to n - 1 do
       o.{q + 1} <- Int64.add o.{q} l.(src_part.(q)).{src_row.(q)}
     done;
-    Nx_io.save_npy (offsets_file dir name) (Nx.Host.wrap [| n + 1 |] o);
-    Nx_io.save_npy_concat (file dir name) sensor.dtype [| cells |]
-      (Seq.map (block sensor) (List.to_seq buckets))
+    Nx_io_unix.save (offsets_file dir name)
+      (Nx_io.Npy.encode (Nx.Host.wrap [| n + 1 |] o))
+    |> Result.error_to_failure;
+    Nx_io_unix.save (file dir name)
+      (Nx_io.Npy.encode_concat sensor.dtype
+         [| Int64.to_int o.{n}; cells |]
+         (Seq.map (block sensor) (List.to_seq buckets)))
+    |> Result.error_to_failure
   in
   write "s2" { get = (fun p -> p.s2); dtype = Nx.int16 } (s2_bands + 1) l2;
   write "s1" { get = (fun p -> p.s1); dtype = Nx.int16 } (s1_bands + 2) l1;

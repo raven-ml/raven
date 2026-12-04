@@ -170,7 +170,7 @@ val save : string -> ((float, 's, 'd) Nx.t, 'd) t -> unit
 val load : string -> (Nx.host Nx.float32_t, Nx.host) t
 (** [load file] is the model in [file]: a SafeTensors file {!save} wrote of a
     float32 model, named [*.safetensors]; or else a released checkpoint, a
-    PyTorch file ([Nx_io.load_pytorch]) whose arrays other than the linear
+    PyTorch file ([Nx_io.Pytorch.decode]) whose arrays other than the linear
     layers' map the file.
 
     A released checkpoint is a student's [{"model"; "args"}], with the
@@ -185,14 +185,15 @@ val load : string -> (Nx.host Nx.float32_t, Nx.host) t
     each weight and bias an array of its own. A compiled forward thus runs the
     kernels it runs over {!init}'s weights.
 
-    Raises [Failure] as [Nx_io.load_pytorch], [Nx_io.load_safetensors] and
-    [Nx_io.Archive.to_value] do, and naming [file] and the tensor or field if
+    Raises [Failure] with the error of [Nx_io_unix.load] of
+    [Nx_io.Pytorch.decode] and of [Nx_io.Safetensors.decode], as
+    [Nx_io.Archive.to_value] does, and naming [file] and the tensor or field if
     a SafeTensors file's metadata lacks a field of {!arch} or holds it
-    malformed, if a checkpoint is neither form, if a tensor is missing, has another shape
-    than [args] or [arch] gives it, or is left unused, if the checkpoint,
-    [args] or [arch] is not a dict or a field has another type, if a student's
-    [enable_qk_norm] is true, or if the teacher's [nhead] is not [4] or its
-    [final_layernorm] is false. *)
+    malformed, if a checkpoint is neither form, if a tensor is missing, has
+    another shape than [args] or [arch] gives it, or is left unused, if the
+    checkpoint, [args] or [arch] is not a dict or a field has another type, if a
+    student's [enable_qk_norm] is true, or if the teacher's [nhead] is not [4]
+    or its [final_layernorm] is false. *)
 
 (** {1:apply Applying} *)
 

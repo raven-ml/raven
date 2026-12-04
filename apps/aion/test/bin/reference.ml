@@ -31,8 +31,10 @@ let posterior file row input target out =
          [ { modality = target; positions = None } ])
   in
   let p = Nx.softmax ~axes:[ -1 ] (Nx.cast Nx.float64 logits) in
-  Nx_io.save_npz out
-    (Nx_io.Archive.of_list [ ("p", Nx.P (Nx.squeeze ~axes:[ 0 ] p)) ])
+  Nx_io_unix.save out
+    (Nx_io.Npz.encode
+       (Nx_io.Archive.of_list [ ("p", Nx.P (Nx.squeeze ~axes:[ 0 ] p)) ]))
+  |> Result.error_to_failure
 
 let generate file input target ~seed ~reveal ~draws ~batch out =
   let source = Survey.load Gaia file in
@@ -61,8 +63,11 @@ let generate file input target ~seed ~reveal ~draws ~batch out =
   let tokens =
     List.init ((n + batch - 1) / batch) (fun b -> draws_of (b * batch))
   in
-  Nx_io.save_npz out
-    (Nx_io.Archive.of_list [ ("tokens", Nx.P (Nx.concatenate ~axis:0 tokens)) ])
+  Nx_io_unix.save out
+    (Nx_io.Npz.encode
+       (Nx_io.Archive.of_list
+          [ ("tokens", Nx.P (Nx.concatenate ~axis:0 tokens)) ]))
+  |> Result.error_to_failure
 
 let () =
   match Array.to_list Sys.argv |> List.tl with

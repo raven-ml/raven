@@ -8,7 +8,7 @@
 
 (executable
  (name parity)
- (libraries aion aion_support nx nx.io rig.gpus rune unix))
+ (libraries aion aion_support nx nx.io nx.io.unix rig.gpus rune unix))
 
 (rule
  (alias parity)

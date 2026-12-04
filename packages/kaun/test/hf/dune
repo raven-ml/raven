@@ -11,6 +11,7 @@
   kaun_hf_records
   nx
   nx.io
+  nx.io.unix
   rig
   unix
   jsont

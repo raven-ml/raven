@@ -15,7 +15,7 @@ previous one, progressing from array creation to machine learning.
 | 06  | [Random Numbers](06-random-numbers/)                         | `Rng.with_key`, `Rng.uniform`, `Rng.normal`, `Rng.permutation`       |
 | 07  | [Linear Algebra](07-linear-algebra/)                         | `*@`, `solve`, `inv`, `det`, `lstsq`, `eigh`, `svd`                  |
 | 08  | [Signal Processing](08-signal-processing/)                   | `rfft`, `irfft`, `rfftfreq`, frequency filtering                     |
-| 09  | [Image Processing](09-image-processing/)                     | `correlate`, `sliding_window`, Sobel edges, `Nx_io.save_png`         |
+| 09  | [Image Processing](09-image-processing/)                     | `correlate`, `sliding_window`, Sobel edges, `Nx_io.Image.encode_png`         |
 | 10  | [Machine Learning](10-machine-learning/)                     | PCA, K-Means, DBSCAN, t-SNE from Nx primitives                       |
 
 ## Running

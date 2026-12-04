@@ -6,7 +6,7 @@
 (* GGUF. A file's metadata of every value type loads as it was written, and its
    arrays as their bytes as stored, a scalar type at its dtype and a block
    format at uint8 with a row's bytes for its last extent, at any alignment of
-   the file; a malformed file raises [Failure] naming it, and never anything
+   the file; a malformed file is an [Error] naming it, and never anything
    else. *)
 
 open Windtrap
@@ -220,7 +220,10 @@ let values =
       test
         "metadata of every value type, arrays of strings and of ints among \
          them, loads as it was written" (fun () ->
-          let g = Nx_io.load_gguf (file (gguf_file ())) in
+          let g =
+            Nx_io_unix.load (file (gguf_file ())) Nx_io.Gguf.decode
+            |> Result.error_to_failure
+          in
           equal ~msg:"version" int 3 (Gguf.version g);
           equal (list (pair string gguf_value)) metadata (Gguf.metadata g));
       test "metadata of arrays nested a million deep loads" (fun () ->
@@ -233,7 +236,10 @@ let values =
             ^ le 0 4 ^ u64 0
           in
           let g =
-            Nx_io.load_gguf (file (gguf [ deep ] [ ("w", 0, [ 1 ], "abcd") ]))
+            Nx_io_unix.load
+              (file (gguf [ deep ] [ ("w", 0, [ 1 ], "abcd") ]))
+              Nx_io.Gguf.decode
+            |> Result.error_to_failure
           in
           let rec depth d : Gguf.value -> int = function
             | Array [| v |] -> depth (d + 1) v
@@ -265,7 +271,10 @@ let tensors =
         ]
         (fun (version, alignment, shift) ->
           let contents, positions = gguf_layout ~version ?alignment ~shift () in
-          let g = Nx_io.load_gguf (file contents) in
+          let g =
+            Nx_io_unix.load (file contents) Nx_io.Gguf.decode
+            |> Result.error_to_failure
+          in
           equal ~msg:"version" int version (Gguf.version g);
           List.iter2
             (fun (name, _, shape, data, dtype, shape', ty) position ->
@@ -299,7 +308,10 @@ let tensors =
         (fun (name, tag, ty, D.Any dt) ->
           let data = pattern (D.bytes dt 6) 5 in
           let g =
-            Nx_io.load_gguf (file (gguf [] [ (name, tag, [ 2; 3 ], data) ]))
+            Nx_io_unix.load
+              (file (gguf [] [ (name, tag, [ 2; 3 ], data) ]))
+              Nx_io.Gguf.decode
+            |> Result.error_to_failure
           in
           equal ~msg:"type" gguf_dtype ty (Gguf.info name g).dtype;
           equal
@@ -344,8 +356,10 @@ let tensors =
           (* Two rows of three blocks. *)
           let data = pattern (6 * bytes) tag in
           let g =
-            Nx_io.load_gguf
+            Nx_io_unix.load
               (file (gguf [] [ ("w", tag, [ 2; 3 * elements ], data) ]))
+              Nx_io.Gguf.decode
+            |> Result.error_to_failure
           in
           let info = Gguf.info "w" g in
           equal ~msg:"type" gguf_dtype ty info.dtype;
@@ -363,9 +377,12 @@ let tensors =
                  [ ("w", tag, [ 2; elements + 1 ], pattern (4 * bytes) tag) ])
           in
           fails ~path ~naming:(Printf.sprintf "not of blocks of %d" elements)
-            (fun () -> Nx_io.load_gguf path));
+            (fun () -> Nx_io_unix.load path Nx_io.Gguf.decode));
       test "an absent tensor's info fails" (fun () ->
-          let g = Nx_io.load_gguf (file (gguf_file ())) in
+          let g =
+            Nx_io_unix.load (file (gguf_file ())) Nx_io.Gguf.decode
+            |> Result.error_to_failure
+          in
           raises_match (Exn.failure ~sub:"absent") (fun () ->
               Gguf.info "absent" g));
       test "two tensors at one position load the same bytes" (fun () ->
@@ -379,7 +396,10 @@ let tensors =
           in
           let b = Bytes.of_string s in
           Bytes.blit_string (u64 0) 0 b (at 0 + String.length info) 8;
-          let g = Nx_io.load_gguf (file (Bytes.to_string b)) in
+          let g =
+            Nx_io_unix.load (file (Bytes.to_string b)) Nx_io.Gguf.decode
+            |> Result.error_to_failure
+          in
           let t = Gguf.tensors g in
           equal ~msg:"a"
             (triple string (array int) string)
@@ -392,10 +412,10 @@ let tensors =
     ]
 
 let loads =
-  group "load_gguf"
+  group "Gguf.decode"
     [
       test "every proper prefix fails, naming the file" (fun () ->
-          prefixes_fail Nx_io.load_gguf (gguf_file ()));
+          prefixes_fail Nx_io.Gguf.decode (gguf_file ()));
       (let one = [ ("w", 0, [ 1 ], "abcd") ] in
        let raw ?magic ?version ?alignment ?shift kvs tensors () =
          file (gguf ?magic ?version ?alignment ?shift kvs tensors)
@@ -433,7 +453,7 @@ let loads =
          (fun (_, path) ->
            let path = path () in
            within_budget (fun () ->
-               fails ~path (fun () -> Nx_io.load_gguf path))));
+               fails ~path (fun () -> Nx_io_unix.load path Nx_io.Gguf.decode))));
     ]
 
 let () = exit (run "nx.io GGUF" [ values; tensors; loads ])

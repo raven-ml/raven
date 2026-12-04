@@ -4,4 +4,13 @@
 
 (executable
  (name check)
- (libraries whisper whisper_support nx nx.io kaun lz jsont jsont.bytesrw))
+ (libraries
+  whisper
+  whisper_support
+  nx
+  nx.io
+  nx.io.unix
+  kaun
+  lz
+  jsont
+  jsont.bytesrw))

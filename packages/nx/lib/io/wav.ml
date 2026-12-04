@@ -84,7 +84,7 @@ let u32 s i = Int32.to_int (String.get_int32_le s i) land 0xffff_ffff
 let u64 s i =
   let v = String.get_int64_le s i in
   if Int64.compare v 0L < 0 || Int64.compare v (Int64.of_int max_int) > 0 then
-    Fail.failf "a 64-bit size of %Lu bytes is past any file" v;
+    Fail.malformedf "a 64-bit size of %Lu bytes is past any file" v;
   Int64.to_int v
 
 (* The 32-bit size of a chunk whose writer could not seek back to state it. No
@@ -98,34 +98,36 @@ let unstated = 0xffff_ffff
    bytes, valid bits and channel mask. *)
 let fmt s =
   let len = String.length s in
-  if len < 16 then Fail.failf "the fmt chunk has %d bytes, fewer than 16" len;
+  if len < 16 then
+    Fail.malformedf "the fmt chunk has %d bytes, fewer than 16" len;
   let tag = u16 s 0 and channels = u16 s 2 and rate = u32 s 4 in
   let align = u16 s 12 and stored = u16 s 14 in
-  if channels = 0 then failwith "the fmt chunk states no channel";
+  if channels = 0 then Fail.malformed "the fmt chunk states no channel";
   if align mod channels <> 0 || align = 0 || align / channels > 8 then
-    Fail.failf "the fmt chunk states blocks of %d bytes for %d channels" align
-      channels;
+    Fail.malformedf "the fmt chunk states blocks of %d bytes for %d channels"
+      align channels;
   let container = align / channels in
   let code, valid, mask =
     if tag <> format_extensible then (tag, stored, default_mask channels)
     else begin
       if len < 40 || u16 s 16 < 22 then
-        failwith "the fmt chunk is WAVEFORMATEXTENSIBLE in fewer than 40 bytes";
+        Fail.malformed
+          "the fmt chunk is WAVEFORMATEXTENSIBLE in fewer than 40 bytes";
       if stored <> 8 * container then
-        Fail.failf "the fmt chunk states %d bits in containers of %d bytes"
+        Fail.malformedf "the fmt chunk states %d bits in containers of %d bytes"
           stored container;
       if String.sub s 26 14 <> subtype_tail then
-        failwith "the fmt chunk's SubFormat is not a format of mmreg.h";
+        Fail.malformed "the fmt chunk's SubFormat is not a format of mmreg.h";
       (u16 s 24, u16 s 18, u32 s 20)
     end
   in
   let refuse () =
-    Fail.failf "the fmt chunk states format %d, %d bits in %d bytes" code valid
-      container
+    Fail.malformedf "the fmt chunk states format %d, %d bits in %d bytes" code
+      valid container
   in
   let coding, bits =
     if code = format_pcm then begin
-      if valid = 0 then failwith "the fmt chunk states 0 valid bits";
+      if valid = 0 then Fail.malformed "the fmt chunk states 0 valid bits";
       (* A plain PCM container is the bits rounded up to bytes. *)
       let fits =
         if tag = format_extensible then valid <= 8 * container
@@ -151,10 +153,11 @@ let fmt s =
    identifiers (EBU Tech 3306, 3.4). *)
 let ds64 s =
   let len = String.length s in
-  if len < 28 then Fail.failf "the ds64 chunk has %d bytes, fewer than 28" len;
+  if len < 28 then
+    Fail.malformedf "the ds64 chunk has %d bytes, fewer than 28" len;
   let entries = u32 s 24 in
   if entries > (len - 28) / 12 then
-    failwith "the ds64 chunk's table ends past the chunk";
+    Fail.malformed "the ds64 chunk's table ends past the chunk";
   let table =
     List.init entries (fun i ->
         let at = 28 + (12 * i) in
@@ -167,7 +170,7 @@ let read file =
   let head = Storage.string file ~pos:0 12 in
   let form = String.sub head 0 4 in
   if (form <> "RIFF" && form <> "RF64") || String.sub head 8 4 <> "WAVE" then
-    failwith "the file is no RIFF or RF64 form WAVE";
+    Fail.malformed "the file is no RIFF or RF64 form WAVE";
   let chunk pos =
     let h = Storage.string file ~pos 8 in
     (String.sub h 0 4, u32 h 4)
@@ -177,7 +180,7 @@ let read file =
     else
       match chunk 12 with
       | "ds64", n -> Some (ds64 (Storage.string file ~pos:20 n))
-      | _ -> failwith "the RF64 form's first chunk is no ds64 chunk"
+      | _ -> Fail.malformed "the RF64 form's first chunk is no ds64 chunk"
   in
   (* A chunk's size: in RF64, an unstated size is the ds64 chunk's. *)
   let size id n =
@@ -187,31 +190,31 @@ let read file =
         else
           match List.assoc_opt id table with
           | Some n -> n
-          | None -> Fail.failf "the ds64 chunk states no size for %S" id)
+          | None -> Fail.malformedf "the ds64 chunk states no size for %S" id)
     | _ -> n
   in
   let rec walk pos fmt =
-    if pos > length - 8 then failwith "the file has no data chunk";
+    if pos > length - 8 then Fail.malformed "the file has no data chunk";
     let id, n = chunk pos in
     let n = size id n in
     let body = pos + 8 in
     match (id, fmt) with
-    | "data", None -> failwith "the data chunk comes before the fmt chunk"
+    | "data", None -> Fail.malformed "the data chunk comes before the fmt chunk"
     | "data", Some f ->
         let n = if n = unstated && sizes = None then length - body else n in
         if n > length - body then
-          Fail.failf
+          Fail.malformedf
             "the data chunk at byte %d states %d bytes, and the file holds %d \
              after it"
             pos n (length - body);
         (f, body, n)
     | _ ->
         if n > length - body then
-          Fail.failf "the %S chunk at byte %d ends past the file" id pos;
+          Fail.malformedf "the %S chunk at byte %d ends past the file" id pos;
         let fmt =
           match (id, fmt) with
           | "fmt ", None -> Some (Storage.string file ~pos:body n)
-          | "fmt ", Some _ -> failwith "the file has two fmt chunks"
+          | "fmt ", Some _ -> Fail.malformed "the file has two fmt chunks"
           | _ -> fmt
         in
         (* A chunk of an odd size is followed by a zero byte. *)
@@ -221,7 +224,7 @@ let read file =
   let coding, channels, rate, container, bits, channel_mask = fmt f in
   let align = channels * container in
   if n mod align <> 0 then
-    Fail.failf "the data chunk's %d bytes hold part of a row of %d bytes" n
+    Fail.malformedf "the data chunk's %d bytes hold part of a row of %d bytes" n
       align;
   {
     file;
@@ -284,7 +287,7 @@ let window t ~row ~rows =
       | Pcm | Ieee_float -> widen src 0 dst n t.container w t.bits
     in
     if bad >= 0 then
-      Fail.failf "row %d: a sample has a set bit below its %d valid bits"
+      Fail.malformedf "row %d: a sample has a set bit below its %d valid bits"
         (row + (bad / t.channels))
         t.bits;
     Nx.P (Nx.Repr.unsafe_of_array Nx.Host.v (A.v dt (layout t rows) out))
@@ -305,7 +308,7 @@ let samples t =
 
 (* Saving *)
 
-let by = "Nx_io.save_wav"
+let by = "Nx_io.Audio.encode_wav"
 
 (* The coding of a dtype, and the fewest container bytes that load back at
    it. *)
@@ -337,7 +340,7 @@ let junk at k =
 (* The rows a save converts at a time, about 1 MiB of a row's elements. *)
 let rows_at_once align = Int.max 1 ((1 lsl 20) / align)
 
-let save ?bits ?channel_mask path ~rate x =
+let encode ?bits ?channel_mask ~rate x sink =
   let dt = Nx.dtype x in
   let n, c =
     match Nx.shape x with
@@ -414,8 +417,7 @@ let save ?bits ?channel_mask path ~rate x =
       "RF64" ^ le 4 unstated ^ "WAVE" ^ body true ds64 ^ "data" ^ le 4 unstated
   in
   Storage.with_bytes ~by x @@ fun src ->
-  Save.write path @@ fun fd ->
-  Save.string fd header;
+  Sink.string sink header;
   let step = rows_at_once align in
   let buf = Array1.create int8_unsigned c_layout (step * align) in
   let rec rows r =
@@ -427,9 +429,9 @@ let save ?bits ?channel_mask path ~rate x =
           by
           (r + (bad / c))
           bits;
-      Save.bytes fd (Array1.sub buf 0 (m * align));
+      sink (Array1.sub buf 0 (m * align));
       rows (r + m)
     end
   in
   rows 0;
-  if pad = 1 then Save.string fd "\000"
+  if pad = 1 then Sink.string sink "\000"

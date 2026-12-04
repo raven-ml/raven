@@ -385,7 +385,8 @@ let torch_layout (p : _ Barlow.projector) =
 let with_npz entries f =
   let file = Filename.temp_file "tessera" ".npz" in
   Fun.protect ~finally:(fun () -> Sys.remove file) @@ fun () ->
-  Nx_io.save_npz file (Nx_io.Archive.of_list entries);
+  Nx_io_unix.save file (Nx_io.Npz.encode (Nx_io.Archive.of_list entries))
+  |> Result.error_to_failure;
   f file
 
 let projector_files =

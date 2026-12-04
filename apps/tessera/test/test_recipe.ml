@@ -10,7 +10,10 @@
 open Windtrap
 open Tessera
 
-let fixture = lazy (Nx_io.load_npz "upstream/l1.npz")
+let fixture =
+  lazy
+    (Nx_io_unix.load "upstream/l1.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let get dt name =
   match Nx_io.Archive.find name (Lazy.force fixture) with

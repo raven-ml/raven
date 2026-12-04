@@ -70,17 +70,24 @@ let marks = [ (0, 0x0102); (rows / 2, -2); (rows - 1, 0x1234) ]
    back. *)
 let round_trip npy wav =
   sparse npy marks;
-  let x = Nx.unpack Nx.int16 (Nx_io.load_npy npy) in
-  Nx_io.save_wav wav ~rate:16000 x;
+  let x =
+    Nx.unpack Nx.int16
+      (Nx_io_unix.load npy Nx_io.Npy.decode |> Result.error_to_failure)
+  in
+  Nx_io_unix.save wav (Nx_io.Audio.encode_wav ~rate:16000 x)
+  |> Result.error_to_failure;
   let head =
     In_channel.with_open_bin wav (fun ic -> really_input_string ic 12)
   in
   equal string "RF64\255\255\255\255WAVE" head;
-  let a = Nx_io.load_audio wav in
+  let a = Nx_io_unix.load wav Nx_io.Audio.decode |> Result.error_to_failure in
   equal int rows (Audio.length a);
   List.iter
     (fun (row, v) ->
-      let w = Nx.unpack Nx.int16 (Audio.window a ~row ~rows:1) in
+      let w =
+        Nx.unpack Nx.int16
+          (Audio.window a ~row ~rows:1 |> Result.error_to_failure)
+      in
       equal (array int) [| v |] (Nx.to_array w))
     ((1, 0) :: marks)
 

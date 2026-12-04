@@ -15,7 +15,9 @@
 
 open Tessera
 
-let save dir name x = Nx_io.save_npy (Filename.concat dir (name ^ ".npy")) x
+let save dir name x =
+  Nx_io_unix.save (Filename.concat dir (name ^ ".npy")) (Nx_io.Npy.encode x)
+  |> Result.error_to_failure
 
 let save_masks dir prefix masks =
   List.iter (fun (n, x) -> save dir (prefix ^ n) (Nx.cast Nx.uint8 x)) masks;

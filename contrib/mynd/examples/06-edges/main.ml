@@ -31,7 +31,11 @@ let pieces m =
   Nx.item [] (Nx.count (Nx.equal (Mynd.Mask.components `Eight m) index))
 
 let () =
-  let img = Mynd.convert Nx.float32 (Nx_io.load_image "../chelsea.png") in
+  let img =
+    Mynd.convert Nx.float32
+      (Nx_io_unix.load "../chelsea.png" Nx_io.Image.decode
+      |> Result.error_to_failure)
+  in
   let grey = Mynd.Colour.luma img in
   let sigma = Nx.scalar Nx.float32 1.5 in
 

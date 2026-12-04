@@ -57,7 +57,12 @@ let () =
     @ List.concat_map block (List.init layers Fun.id)
     @ norm "ln_f"
   in
-  Nx_io.save_safetensors "model.safetensors" (Nx_io.Archive.of_list entries);
+  Nx_io_unix.save "model.safetensors"
+    (Nx_io.Safetensors.encode (Nx_io.Archive.of_list entries))
+  |> Result.error_to_failure;
   Out_channel.with_open_bin "config.json" (fun oc -> output_string oc config);
-  Nx_io.save_npy "tokens.npy"
-    (Nx.init Nx.int32 [| 100 |] (fun i -> Int32.of_int (i.(0) * 37 mod vocab)))
+  Nx_io_unix.save "tokens.npy"
+    (Nx_io.Npy.encode
+       (Nx.init Nx.int32 [| 100 |] (fun i ->
+            Int32.of_int (i.(0) * 37 mod vocab))))
+  |> Result.error_to_failure

@@ -569,7 +569,7 @@ and write_image b (ctx : Vector.ctx) (im : Vector.image) ~classes =
   Buffer.add_string b
     " preserveAspectRatio=\"none\" style=\"image-rendering:pixelated\" \
      href=\"data:image/png;base64,";
-  add_base64 b (Nx_io.encode_png pixels);
+  add_base64 b (Nx_io.to_string (Nx_io.Image.encode_png pixels));
   Buffer.add_string b "\"/>\n"
 
 (* Tags *)

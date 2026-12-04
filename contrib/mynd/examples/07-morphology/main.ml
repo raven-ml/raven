@@ -44,7 +44,11 @@ let pieces m =
 let count m = Nx.item [] (Nx.count m)
 
 let () =
-  let img = Mynd.convert Nx.float32 (Nx_io.load_image "../chelsea.png") in
+  let img =
+    Mynd.convert Nx.float32
+      (Nx_io_unix.load "../chelsea.png" Nx_io.Image.decode
+      |> Result.error_to_failure)
+  in
   let mask = Nx.greater_s (Mynd.Colour.luma img) 0.5 in
   let fp = disk 2 in
   let opened = opening fp mask in

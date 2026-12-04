@@ -50,6 +50,7 @@
   hugin_test_figures
   nx
   nx.io
+  nx.io.unix
   windtrap)
  (deps
   (glob_files golden/*.{png,svg}))

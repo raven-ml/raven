@@ -140,7 +140,7 @@ let alignment = function Nx (D.Any dt) -> Storage.alignment dt | Raw _ -> 1
 (* Errors *)
 
 (* [fail ctx at fmt] fails naming the pickle [ctx] and its byte [at]. *)
-let fail ctx at fmt = Fail.failf ("%s: byte %d: " ^^ fmt) ctx at
+let fail ctx at fmt = Fail.malformedf ("%s: byte %d: " ^^ fmt) ctx at
 
 (* Storages *)
 
@@ -426,7 +426,7 @@ let rebuild l at sref ~dt offset shape strides =
     fail l.ctx at "a view at no multiple of its elements' size";
   if Array.length shape <> Array.length strides then
     fail l.ctx at "a shape and strides of different lengths";
-  (try Storage.check_shape shape with Failure m -> fail l.ctx at "%s" m);
+  (try Storage.check_shape shape with Fail.Malformed m -> fail l.ctx at "%s" m);
   if offset > max_int - (sref.first / w) then past ();
   let v = { sref; dt; offset = (sref.first / w) + offset; shape; strides } in
   let l' = try layout v with Invalid_argument _ -> past () in
@@ -913,7 +913,7 @@ let load_storage l ~swap s (data : Zip.data) =
   let class_ = dtype_of l.ctx 0 s.class_ in
   let b = match data with Zip.Stored b | Zip.Inflated b -> b in
   if B.length b <> s.numel * width class_ then
-    Fail.failf "storage %S: %d bytes, %d for its persistent id" s.key
+    Fail.malformedf "storage %S: %d bytes, %d for its persistent id" s.key
       (B.length b)
       (s.numel * width class_);
   let memory =
@@ -924,7 +924,7 @@ let load_storage l ~swap s (data : Zip.data) =
         else if List.for_all (( = ) (part class_)) s.parts then
           Own (own ~part:(part class_) b)
         else
-          Fail.failf
+          Fail.malformedf
             "storage %S of another byte order than the host's, read at a dtype \
              whose bytes the file does not order"
             s.key
@@ -1084,26 +1084,27 @@ let tar_mark_at = 257
 
 let decode ~ctx b ~pos =
   try Storage.read b (fun data -> P.decode data ~pos)
-  with Failure m -> Fail.failf "%s: %s" ctx m
+  with Fail.Malformed m -> Fail.malformedf "%s: %s" ctx m
 
 let load_zip file =
   let zip = Zip.open_in file in
   let prefix =
     match Zip.entries zip with
-    | [] -> failwith "a zip archive with no entry"
+    | [] -> Fail.malformed "a zip archive with no entry"
     | e :: _ -> (
         match String.index_opt (Zip.name e) '/' with
         | Some i -> String.sub (Zip.name e) 0 (i + 1)
         | None ->
-            failwith "a zip archive whose first entry lies in no directory")
+            Fail.malformed
+              "a zip archive whose first entry lies in no directory")
   in
   let find name = Zip.find zip (prefix ^ name) in
   if Option.is_some (find "constants.pkl") then
-    failwith "a TorchScript archive, which torch.jit.load reads";
+    Fail.malformed "a TorchScript archive, which torch.jit.load reads";
   let read name =
     match find name with
     | Some e -> Zip.read zip e
-    | None -> Fail.failf "no %s entry" (prefix ^ name)
+    | None -> Fail.malformedf "no %s entry" (prefix ^ name)
   in
   let bytes = function Zip.Stored b | Zip.Inflated b -> b in
   let swap =
@@ -1114,12 +1115,12 @@ let load_zip file =
         match Storage.string b ~pos:0 (B.length b) with
         | "little" -> Sys.big_endian
         | "big" -> not Sys.big_endian
-        | s -> Fail.failf "the byte order %S" s)
+        | s -> Fail.malformedf "the byte order %S" s)
   in
   let pickle = bytes (read "data.pkl") in
   let d = decode ~ctx:"data.pkl" pickle ~pos:0 in
   if d.stop <> B.length pickle then
-    Fail.failf "data.pkl: byte %d: bytes after its STOP" d.stop;
+    Fail.malformedf "data.pkl: byte %d: bytes after its STOP" d.stop;
   let l = loader ~ctx:"data.pkl" ~legacy:false d in
   value l ~records:(fun key -> read ("data/" ^ key)) ~swap d
 
@@ -1132,10 +1133,10 @@ let load_legacy file =
   let m, pos = next 0 "magic number" in
   (match m.value with
   | P.Long (b, _) when b = magic -> ()
-  | _ -> failwith "neither a zip archive nor PyTorch's legacy format");
+  | _ -> Fail.malformed "neither a zip archive nor PyTorch's legacy format");
   let v, pos = next pos "version" in
   if v.value <> P.Int legacy_version then
-    failwith "a legacy format version other than 1001";
+    Fail.malformed "a legacy format version other than 1001";
   let _, pos = next pos "system information" in
   let d, pos = next pos "value" in
   let keys, pos = next pos "storage keys" in
@@ -1145,9 +1146,9 @@ let load_legacy file =
         List.map
           (function
             | P.String (k, _) -> k
-            | _ -> failwith "a storage key that is no string")
+            | _ -> Fail.malformed "a storage key that is no string")
           (Dynarray.to_list ks)
-    | _ -> failwith "storage keys that are no list"
+    | _ -> Fail.malformed "storage keys that are no list"
   in
   let l = loader ~ctx:"the value's pickle" ~legacy:true d in
   (* The storages follow in the keys' order, each its element count as a
@@ -1162,29 +1163,32 @@ let load_legacy file =
              let s =
                match Hashtbl.find_opt l.storages key with
                | Some s -> s
-               | None -> Fail.failf "storage %S, which the value names not" key
+               | None ->
+                   Fail.malformedf "storage %S, which the value names not" key
              in
              if Hashtbl.mem records key then
-               Fail.failf "storage %S listed twice" key;
+               Fail.malformedf "storage %S listed twice" key;
              let count = String.get_int64_le (Storage.string pages ~pos 8) 0 in
              if count <> Int64.of_int s.numel then
-               Fail.failf "storage %S: %Ld elements, %d for its persistent id"
-                 key count s.numel;
+               Fail.malformedf
+                 "storage %S: %Ld elements, %d for its persistent id" key count
+                 s.numel;
              let length = s.numel * width (dtype_of l.ctx 0 s.class_) in
              if length > B.length pages - pos - 8 then
-               Fail.failf "storage %S: the file ends inside it" key;
+               Fail.malformedf "storage %S: the file ends inside it" key;
              Hashtbl.add records key (B.view pages ~first:(pos + 8) ~length);
              pos + 8 + length)
            pos keys
        in
        if stop <> B.length pages then
-         Fail.failf "byte %d: bytes after the last storage" stop;
+         Fail.malformedf "byte %d: bytes after the last storage" stop;
        records)
   in
   let record key =
     match Hashtbl.find_opt (Lazy.force records) key with
     | Some b -> Zip.Stored b
-    | None -> Fail.failf "storage %S, which the storage keys do not list" key
+    | None ->
+        Fail.malformedf "storage %S, which the storage keys do not list" key
   in
   value l ~records:record ~swap:Sys.big_endian d
 
@@ -1195,7 +1199,7 @@ let load file =
   else if
     length >= tar_mark_at + String.length tar_mark
     && Storage.string file ~pos:tar_mark_at (String.length tar_mark) = tar_mark
-  then failwith "the tar archive of PyTorch before 0.1.10"
+  then Fail.malformed "the tar archive of PyTorch before 0.1.10"
   else load_legacy file
 
 (* Naming tensors *)

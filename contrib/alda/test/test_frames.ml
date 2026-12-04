@@ -8,7 +8,10 @@ module F = Alda.Frames
 
 (* torch.stft's framing and Kaldi's, from golden/frames.npz
    (contrib/alda/test/gen/frames.py) *)
-let golden = lazy (Nx_io.load_npz "golden/frames.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/frames.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry dt key =
   match Nx_io.Archive.find key (Lazy.force golden) with

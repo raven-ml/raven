@@ -4,4 +4,4 @@
 
 (executable
  (name masks)
- (libraries tessera support nx nx.io))
+ (libraries tessera support nx nx.io nx.io.unix))

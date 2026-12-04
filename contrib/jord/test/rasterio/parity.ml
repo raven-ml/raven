@@ -22,7 +22,10 @@ let ints a = Nx.create Nx.int64 [| Array.length a |] (Array.map Int64.of_int a)
 
 let project dir =
   let p = Polygons.to_crs utm33 (labels dir) in
-  let save name t = Nx_io.save_npy (Filename.concat dir name) t in
+  let save name t =
+    Nx_io_unix.save (Filename.concat dir name) (Nx_io.Npy.encode t)
+    |> Result.error_to_failure
+  in
   save "jord_points.npy" p.points;
   save "jord_rings.npy" (ints p.rings);
   save "jord_features.npy" (ints p.features);
@@ -31,7 +34,9 @@ let project dir =
 
 (* A landmask's grid and nodata, from its first IFD's tags. *)
 let landmask file =
-  let ifd = List.hd (Nx_io.load_tiff file) in
+  let ifd =
+    List.hd (Nx_io_unix.load file Nx_io.Tiff.decode |> Result.error_to_failure)
+  in
   let tags = Nx_io.Tiff.tags ifd in
   match (Jord_geotiff.grid tags, Jord_geotiff.nodata tags) with
   | Ok g, Ok nodata -> (ifd, g, nodata)
@@ -40,7 +45,9 @@ let landmask file =
 let describe file =
   let ifd, (g : Grid.t), nodata = landmask file in
   let (ox, oy), (_, ry), (cx, _) = (g.origin, g.row_step, g.col_step) in
-  let mask = Nx.unpack Nx.uint8 (Nx_io.Tiff.samples ifd) in
+  let mask =
+    Nx.unpack Nx.uint8 (Nx_io.Tiff.samples ifd |> Result.error_to_failure)
+  in
   let ones =
     Array.fold_left (fun n v -> if v = 1 then n + 1 else n) 0 (Nx.to_array mask)
   in
@@ -82,8 +89,10 @@ let compare dir masks =
               let theirs =
                 Nx.to_array
                   (Nx.unpack Nx.int64
-                     (Nx_io.load_npy
-                        (path (Printf.sprintf ".%s.%s.npy" source rule))))
+                     (Nx_io_unix.load
+                        (path (Printf.sprintf ".%s.%s.npy" source rule))
+                        Nx_io.Npy.decode
+                     |> Result.error_to_failure))
               in
               let differ = ref 0 and labelled = ref 0 in
               Array.iteri

@@ -3,7 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** PyTorch checkpoints. {!Nx_io.Pytorch} and {!Nx_io.load_pytorch} document
+(** PyTorch checkpoints. {!Nx_io.Pytorch} and {!Nx_io.Pytorch.decode} document
     them. *)
 
 type value =
@@ -29,6 +29,6 @@ val tensors : value -> Nx.host Archive.t
 val find : string list -> value -> value option
 
 val load : Rig.Buffer.t -> value
-(** [load file] is the value of the checkpoint in the disk buffer [file].
+(** [load file] is the value of the checkpoint in the bytes [file].
 
-    Raises [Failure] as {!Nx_io.load_pytorch} states. *)
+    Raises {!Fail.Malformed} as {!Nx_io.Pytorch.decode} states. *)

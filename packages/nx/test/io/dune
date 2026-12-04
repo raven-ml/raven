@@ -47,6 +47,7 @@
   nx
   nx_array
   nx_io
+  nx_io_unix
   nx_support
   nx_limit_support
   rig
@@ -79,7 +80,7 @@
 (executable
  (name test_io_gpu)
  (modules test_io_gpu)
- (libraries nx nx_io rig rig.gpus unix windtrap))
+ (libraries nx nx_io nx_io_unix rig rig.gpus unix windtrap))
 
 (rule
  (target gpu.suites)

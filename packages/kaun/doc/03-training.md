@@ -16,6 +16,7 @@ Every training step in kaun has the same three lines: a loss closing over the ba
 #require "rune"
 #require "nx"
 #require "nx.io"
+#require "nx.io.unix"
 #require "brot"
 ```
 
@@ -190,7 +191,7 @@ The `kaun.datasets` library provides MNIST, Fashion-MNIST, and CIFAR-10 loaders 
 
 ## Streaming a tokenized corpus
 
-A text corpus is tokenized once, into a file of token ids, and each step reads its windows from that file. `Brot.encode_batch_ids` gives the ids of a batch of texts as one int32 buffer ([`brot.mli`](../../brot/lib/brot.mli)), `Nx.of_bigarray` makes it a host value, and `Nx_io.save_npy_concat` writes a sequence of such blocks into one npy file, holding one block at a time (the NumPy formats section of [`nx_io.mli`](../../nx/lib/io/nx_io.mli)):
+A text corpus is tokenized once, into a file of token ids, and each step reads its windows from that file. `Brot.encode_batch_ids` gives the ids of a batch of texts as one int32 buffer ([`brot.mli`](../../brot/lib/brot.mli)), `Nx.of_bigarray` makes it a host value, and `Nx_io.Npy.encode_concat` writes a sequence of such blocks into one npy file. The file's header states the count of ids before them, so the caller gives the joined shape (the NumPy formats section of [`nx_io.mli`](../../nx/lib/io/nx_io.mli)):
 
 ```ocaml {.run}
 let tok =
@@ -202,11 +203,17 @@ let tok =
     ()
 
 let write path texts =
-  List.to_seq texts
-  |> Seq.map (fun text ->
-         let ids, _ = Brot.encode_batch_ids tok [ text ] in
-         Nx.of_bigarray (Bigarray.genarray_of_array1 ids))
-  |> Nx_io.save_npy_concat path Nx.int32 [||]
+  let blocks =
+    List.map
+      (fun text ->
+        let ids, _ = Brot.encode_batch_ids tok [ text ] in
+        Nx.of_bigarray (Bigarray.genarray_of_array1 ids))
+      texts
+  in
+  let n = List.fold_left (fun n b -> n + Nx.dim 0 b) 0 blocks in
+  Nx_io_unix.save path
+    (Nx_io.Npy.encode_concat Nx.int32 [| n |] (List.to_seq blocks))
+  |> Result.error_to_failure
 ```
 
 ```output
@@ -214,20 +221,25 @@ val tok : Brot.t = <abstr>
 val write : string -> string list -> unit = <fun>
 ```
 
-A window is `seq + 1` consecutive ids, starting at a multiple of `seq`: the model reads its first `seq` and predicts its last `seq`. A run's data state is one integer, its position: the number of windows it has read. Position `p` lies in epoch `p / n`, `n` the file's number of windows, and names that epoch's window `Nx.Rng.permute (p mod n)` under a key folded with the epoch. A step's windows are those at its positions, and `Nx_io.load_npy_rows` reads them in one call, reading only their bytes:
+A window is `seq + 1` consecutive ids, starting at a multiple of `seq`: the model reads its first `seq` and predicts its last `seq`. A run's data state is one integer, its position: the number of windows it has read. Position `p` lies in epoch `p / n`, `n` the file's number of windows, and names that epoch's window `Nx.Rng.permute (p mod n)` under a key folded with the epoch. A step's windows are those at its positions, and `Nx_io.Npy.decode_rows` reads them in one call, reading only their bytes:
 
 ```ocaml {.run}
 let seq = 2
 let key = Nx.Rng.key 0
 
 let windows path ~size p =
-  let n = (Nx.dim 0 (Nx.unpack Nx.int32 (Nx_io.load_npy path)) - 1) / seq in
+  let n =
+    let ids = Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure in
+    (Nx.dim 0 (Nx.unpack Nx.int32 ids) - 1) / seq
+  in
   let pos = Nx.arange Nx.int64 p (p + size) 1 in
   let n' = Int64.of_int n in
   let epoch = Nx.Rng.fold_in_tensor key (Nx.div_s pos n') in
   let w = Nx.Rng.permute ~key:epoch ~n (Nx.mod_s pos n') in
   let row = Array.map (fun w -> Int64.to_int w * seq) (Nx.to_array w) in
-  Nx_io.load_npy_rows path ~row ~rows:(Array.make size (seq + 1))
+  Nx_io_unix.load path
+    (Nx_io.Npy.decode_rows ~row ~rows:(Array.make size (seq + 1)))
+  |> Result.error_to_failure
   |> Nx.unpack Nx.int32
   |> Nx.reshape [| size; seq + 1 |]
 ```
@@ -366,4 +378,4 @@ For complete programs, see [`examples/02-mnist`](https://github.com/raven-ml/rav
 - [Saving and Pretrained Weights](04-saving-and-pretrained.md) — persisting parameters and optimizer state
 - [PyTorch Comparison](05-pytorch-comparison.md) — the same concepts in PyTorch vocabulary
 
-<!-- quill f4768bd023ae48fb1ccd879dfe239db1 -->
+<!-- quill 7413fc7956466b4fe49daf4840b8a7a1 -->

@@ -1,16 +1,28 @@
 # GeoTIFF tags
 
 A GeoTIFF file is a TIFF file whose tags place its image on the Earth.
-nx.io reads and writes the file and its tags (`Nx_io.load_tiff` and
-`Nx_io.save_tiff`), and `jord.geotiff` turns tags into a grid and a grid
-into tags ([`jord_geotiff.mli`](../lib/geotiff/jord_geotiff.mli)). Add
-`jord.geotiff` and `nx.io` to an executable's `libraries`.
+nx.io reads and writes the file and its tags (`Nx_io.Tiff.decode` and
+`Nx_io.Tiff.encode`, through `Nx_io_unix` for a file on the disk), and
+`jord.geotiff` turns tags into a grid and a grid into tags
+([`jord_geotiff.mli`](../lib/geotiff/jord_geotiff.mli)). Add `jord.geotiff`,
+`nx.io` and `nx.io.unix` to an executable's `libraries`.
 
 ```ocaml {.run}
 #require "jord"
 #require "jord.geotiff"
 #require "nx"
 #require "nx.io"
+#require "nx.io.unix"
+```
+
+Each example reads a TIFF file with `tiff`:
+
+```ocaml {.run}
+let tiff path = Nx_io_unix.load path Nx_io.Tiff.decode |> Result.error_to_failure
+```
+
+```output
+val tiff : string -> Nx_io.Tiff.t list = <fun>
 ```
 
 ```ocaml {.run}
@@ -32,8 +44,9 @@ let () =
   in
   let mask = Nx.zeros Nx.uint8 [| 2; 3; 1 |] in
   let written = Jord_geotiff.tags ~nodata:255. grid in
-  Nx_io.save_tiff ~tags:written "mask.tiff" mask;
-  let tags = Nx_io.Tiff.tags (List.hd (Nx_io.load_tiff "mask.tiff")) in
+  Nx_io_unix.save "mask.tiff" (Nx_io.Tiff.encode ~tags:written mask)
+  |> Result.error_to_failure;
+  let tags = Nx_io.Tiff.tags (List.hd (tiff "mask.tiff")) in
   Sys.remove "mask.tiff";
   let back = Result.get_ok (Jord_geotiff.grid tags) in
   Printf.printf "same grid: %b\n" (Grid.equal grid back);
@@ -51,7 +64,7 @@ nodata: 255
 `Jord_geotiff.tags` gives the north-up grid as a pixel scale and one
 tiepoint, its system as an EPSG code, and the nodata value as GDAL's tag
 (`tags` in [`jord_geotiff.mli`](../lib/geotiff/jord_geotiff.mli)).
-`Nx_io.save_tiff` adds the image's width and length, and from them
+`Nx_io.Tiff.encode` adds the image's width and length, and from them
 `Jord_geotiff.grid` gives back the same grid, compared exactly by
 `Grid.equal`.
 
@@ -81,15 +94,17 @@ let fill p rs =
     p rs
 
 let rec ifd p =
-  match Nx_io.decode_tiff p with
-  | Error rs -> ifd (fill p rs)
+  match Nx_io.Tiff.decode_partial p with
+  | Error (`Missing rs) -> ifd (fill p rs)
+  | Error (`Malformed e) -> failwith e
   | Ok ds -> (p, List.hd ds)
 
 let rec block p ~row ~col ~rows ~cols =
   let p, d = ifd p in
   match Nx_io.Tiff.window d ~row ~col ~rows ~cols with
   | Ok x -> Nx.unpack Nx.uint8 x
-  | Error rs -> block (fill p rs) ~row ~col ~rows ~cols
+  | Error (`Missing rs) -> block (fill p rs) ~row ~col ~rows ~cols
+  | Error (`Malformed e) -> failwith e
 
 let p, d =
   ifd (Nx_io.Partial.v ~name:"cog_overviews.tif" ~length:(String.length bytes))
@@ -130,8 +145,11 @@ let () =
   let row, col, rows, cols = Warp.window Bilinear src q in
   let x' = Nx.cast Nx.float64 (block p ~row ~col ~rows ~cols) in
   let v', ok' = Warp.bilinear ~row ~col src q x' in
-  let whole = Nx_io.load_tiff "../test/geotiff/cog_overviews.tif" in
-  let x = Nx.unpack Nx.uint8 (Nx_io.Tiff.samples (List.hd whole)) in
+  let whole = tiff "../test/geotiff/cog_overviews.tif" in
+  let x =
+    Nx.unpack Nx.uint8
+      (Nx_io.Tiff.samples (List.hd whole) |> Result.error_to_failure)
+  in
   let v, ok = Warp.bilinear src q (Nx.cast Nx.float64 x) in
   let bits a = Array.map Int64.bits_of_float (Nx.to_array a) in
   Printf.printf "block (%d, %d) of %d x %d, %d of %d bytes\n" row col rows
@@ -164,8 +182,11 @@ one cell inside, and its last row passes the image's lower edge:
 
 ```ocaml {.run}
 let x =
-  let whole = Nx_io.load_tiff "../test/geotiff/cog_overviews.tif" in
-  let x = Nx.unpack Nx.uint8 (Nx_io.Tiff.samples (List.hd whole)) in
+  let whole = tiff "../test/geotiff/cog_overviews.tif" in
+  let x =
+    Nx.unpack Nx.uint8
+      (Nx_io.Tiff.samples (List.hd whole) |> Result.error_to_failure)
+  in
   Nx.cast Nx.float64 (Nx.reshape [| 51; 75 |] x)
 
 let zone34 = Crs.utm ~zone:34 ~north:true
@@ -315,8 +336,9 @@ let () =
         (a.(0) + (3 * a.(1))) mod 251)
   in
   let tags = Jord_geotiff.tags world in
-  Nx_io.save_tiff ~tile:(32, 32) ~tags "world.tiff" x;
-  let d = List.hd (Nx_io.load_tiff "world.tiff") in
+  Nx_io_unix.save "world.tiff" (Nx_io.Tiff.encode ~tile:(32, 32) ~tags x)
+  |> Result.error_to_failure;
+  let d = List.hd (tiff "world.tiff") in
   let dst =
     Grid.v Crs.lonlat ~rows:2 ~cols:2 ~origin:(178., 2.) ~row_step:(0., -2.)
       ~col_step:(2., 0.)
@@ -363,8 +385,10 @@ such as an image with no georeference at all:
 
 ```ocaml {.run}
 let () =
-  Nx_io.save_tiff "plain.tiff" (Nx.zeros Nx.uint8 [| 2; 3; 1 |]);
-  let tags = Nx_io.Tiff.tags (List.hd (Nx_io.load_tiff "plain.tiff")) in
+  Nx_io_unix.save "plain.tiff"
+    (Nx_io.Tiff.encode (Nx.zeros Nx.uint8 [| 2; 3; 1 |]))
+  |> Result.error_to_failure;
+  let tags = Nx_io.Tiff.tags (List.hd (tiff "plain.tiff")) in
   Sys.remove "plain.tiff";
   match Jord_geotiff.grid tags with
   | Ok _ -> print_endline "a grid"
@@ -378,4 +402,4 @@ GeoKeyDirectory (34735) is missing
 The Grids section of [`jord_geotiff.mli`](../lib/geotiff/jord_geotiff.mli)
 lists the tags and keys a grid is read from.
 
-<!-- quill 2260a9d36c4be31e09ae371b42f87dbb -->
+<!-- quill 8c22aca3a68e93a3be6b390963497465 -->

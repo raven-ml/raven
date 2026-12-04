@@ -8,7 +8,10 @@ module V = Mynd
 
 (* pycocotools' RLE and areas, from golden/annot.npz
    (contrib/mynd/test/gen/annot.py) *)
-let golden = lazy (Nx_io.load_npz "golden/annot.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/annot.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry dt key =
   match Nx_io.Archive.find key (Lazy.force golden) with

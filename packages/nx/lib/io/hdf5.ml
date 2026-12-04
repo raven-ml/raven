@@ -54,7 +54,7 @@ let u32 s i = Int32.to_int (String.get_int32_le s i) land 0xffff_ffff
 let uint what s i k =
   let v = ref 0 in
   for j = k - 1 downto 0 do
-    if !v lsr 54 <> 0 then Fail.failf "%s past any file" what;
+    if !v lsr 54 <> 0 then Fail.malformedf "%s past any file" what;
     v := (!v lsl 8) lor byte s (i + j)
   done;
   !v
@@ -70,14 +70,14 @@ let address f s i =
 let defined f s i what =
   match address f s i with
   | Some a -> a
-  | None -> Fail.failf "%s has the undefined address" what
+  | None -> Fail.malformedf "%s has the undefined address" what
 
 let size f s i = uint "a length" s i f.lengths
 
 (* [need s i n what] checks that [s] holds [n] bytes from [i]. *)
 let need s i n what =
   if i < 0 || n < 0 || i > String.length s - n then
-    Fail.failf "%s ends inside its fields" what
+    Fail.malformedf "%s ends inside its fields" what
 
 (* Reading *)
 
@@ -108,14 +108,14 @@ let take r n =
   let length = length r.source in
   r.taken := !(r.taken) + n;
   if !(r.taken) > length then
-    Fail.failf "the file's structures take more than its %d bytes" length
+    Fail.malformedf "the file's structures take more than its %d bytes" length
 
-(* [walk r f] is [Ok (f ())], or [Error] of the ranges [r] lacks, also
-   when [f] raises [Failure] past a lacking range. *)
+(* [walk r f] is [Ok (f ())], or [Error] of the ranges [r] lacks, also when [f]
+   raises [Fail.Malformed] past a lacking range. *)
 let walk r f =
   match f () with
   | x -> if !(r.lacks) = [] then Ok x else Error (Partial.ranges !(r.lacks))
-  | exception Failure _ when !(r.lacks) <> [] ->
+  | exception Fail.Malformed _ when !(r.lacks) <> [] ->
       Error (Partial.ranges !(r.lacks))
 
 (* The superblock (FMT3, II.A) *)
@@ -135,16 +135,16 @@ let superblock r =
   let what = "the superblock" in
   need s 0 9 what;
   if String.sub s 0 8 <> signature then
-    failwith
+    Fail.malformed
       "no HDF5 signature at byte 0, where a file without a user block has it";
   let version = byte s 8 in
   if version > 1 then
-    Fail.failf "superblock version %d; read are 0 and 1" version;
+    Fail.malformedf "superblock version %d; read are 0 and 1" version;
   need s 0 16 what;
   let offsets = byte s 13 and lengths = byte s 14 in
   let valid k = k = 2 || k = 4 || k = 8 in
   if not (valid offsets && valid lengths) then
-    Fail.failf "addresses of %d bytes and lengths of %d" offsets lengths;
+    Fail.malformedf "addresses of %d bytes and lengths of %d" offsets lengths;
   let f = { offsets; lengths } in
   (* Version 1 adds the indexed storage K and two reserved bytes. *)
   let fields = 24 + (if version = 1 then 4 else 0) in
@@ -153,14 +153,14 @@ let superblock r =
   let at k = fields + (k * offsets) in
   (match address f s (at 0) with
   | Some 0 -> ()
-  | _ -> failwith "a base address other than 0");
+  | _ -> Fail.malformed "a base address other than 0");
   (match address f s (at 3) with
   | None -> ()
   | Some _ ->
-      failwith "a driver information block, as a file split in parts has");
+      Fail.malformed "a driver information block, as a file split in parts has");
   (match address f s (at 2) with
   | Some eof when eof > length r.source ->
-      Fail.failf "the file ends at byte %d, before its end of data at %d"
+      Fail.malformedf "the file ends at byte %d, before its end of data at %d"
         (length r.source) eof
   | _ -> ());
   Some (f, defined f s (at 4 + offsets) "the root group's object header")
@@ -228,7 +228,7 @@ let hash ~init s n =
 let checked s what =
   let n = String.length s - 4 in
   if n < 0 || u32 s n <> hash ~init:0 s n then
-    Fail.failf "%s fails its checksum" what
+    Fail.malformedf "%s fails its checksum" what
 
 (* Object headers (FMT3, IV.A.1 and IV.A.2.q) *)
 
@@ -250,7 +250,7 @@ let messages r ~v2 ~crt s i last what =
         else (u16 s i, u16 s (i + 2), byte s (i + 4))
       in
       if i + prefix + len > last then
-        Fail.failf "%s ends inside a message" what;
+        Fail.malformedf "%s ends inside a message" what;
       let data = String.sub s (i + prefix) len in
       let conts =
         if kind <> continuation then conts
@@ -279,7 +279,7 @@ let prefix_bytes = 4 + 2 + 16 + 4 + 8
 let header r at =
   let what = Printf.sprintf "the object header at byte %d" at in
   let length = length r.source in
-  if at >= length then Fail.failf "%s lies past the file's end" what;
+  if at >= length then Fail.malformedf "%s lies past the file's end" what;
   let* s = get r ~pos:at (Int.min prefix_bytes (length - at)) in
   need s 0 16 what;
   let v2 = String.sub s 0 4 = "OHDR" in
@@ -287,14 +287,16 @@ let header r at =
      continuation block reads. *)
   let* chunk, first, last, crt =
     if not v2 then begin
-      if byte s 0 <> 1 then Fail.failf "%s is of version %d" what (byte s 0);
+      if byte s 0 <> 1 then
+        Fail.malformedf "%s is of version %d" what (byte s 0);
       let n = u32 s 8 in
       take r (16 + n);
       let+ c = get r ~pos:(at + 16) n in
       (c, 0, n, false)
     end
     else begin
-      if byte s 4 <> 2 then Fail.failf "%s is of version %d" what (byte s 4);
+      if byte s 4 <> 2 then
+        Fail.malformedf "%s is of version %d" what (byte s 4);
       let flags = byte s 5 in
       let p = 6 + (if flags land 0x20 <> 0 then 16 else 0)
               + if flags land 0x10 <> 0 then 4 else 0 in
@@ -319,7 +321,7 @@ let header r at =
           if not v2 then (0, n)
           else begin
             if n < 8 || String.sub c 0 4 <> "OCHK" then
-              Fail.failf "no continuation block at byte %d" pos;
+              Fail.malformedf "no continuation block at byte %d" pos;
             checked c what;
             (4, n - 4)
           end
@@ -344,7 +346,7 @@ let heap r at =
   let f = r.form in
   let* s = get r ~pos:at (8 + (2 * f.lengths) + f.offsets) in
   if String.sub s 0 4 <> "HEAP" then
-    Fail.failf "no local heap at byte %d" at;
+    Fail.malformedf "no local heap at byte %d" at;
   let n = size f s 8 in
   let data = defined f s (8 + (2 * f.lengths)) "a local heap's data" in
   take r n;
@@ -357,7 +359,7 @@ let name h off =
   in
   match ends with
   | Some e -> String.sub h off (e - off)
-  | None -> Fail.failf "a link name at %d past its heap's end" off
+  | None -> Fail.malformedf "a link name at %d past its heap's end" off
 
 (* [node r ~kind ~key at] is the version-1 B-tree node of type [kind] at
    [at], whose keys take [key] bytes: its level, its keys and its
@@ -367,10 +369,10 @@ let node r ~kind ~key at =
   let head = 8 + (2 * f.offsets) in
   let* s = get r ~pos:at head in
   if String.sub s 0 4 <> "TREE" then
-    Fail.failf "no B-tree node at byte %d" at;
+    Fail.malformedf "no B-tree node at byte %d" at;
   if byte s 4 <> kind then
-    Fail.failf "the B-tree node at byte %d is of type %d, not %d" at (byte s 4)
-      kind;
+    Fail.malformedf "the B-tree node at byte %d is of type %d, not %d" at
+      (byte s 4) kind;
   let level = byte s 5 and n = u16 s 6 in
   let len = ((n + 1) * key) + (n * f.offsets) in
   take r (head + len);
@@ -385,7 +387,7 @@ let node r ~kind ~key at =
 
 let valid n =
   if n = "" || n = "." || String.contains n '/' then
-    Fail.failf "a link named %S" n
+    Fail.malformedf "a link named %S" n
 
 (* The links of the group whose symbol table message is [m], or [None]
    where a partial file lacks some. A tree that comes back to a node, or
@@ -398,8 +400,8 @@ let symbols r m =
   let seen = Hashtbl.create 8 in
   let visit at =
     if Hashtbl.mem seen at then
-      Fail.failf "the B-tree node or symbol table node at byte %d is reached \
-                  twice" at;
+      Fail.malformedf
+        "the B-tree node or symbol table node at byte %d is reached twice" at;
     Hashtbl.add seen at ()
   in
   let entry = (2 * f.offsets) + 24 in
@@ -407,7 +409,7 @@ let symbols r m =
     visit at;
     let* s = get r ~pos:at 8 in
     if String.sub s 0 4 <> "SNOD" then
-      Fail.failf "no symbol table node at byte %d" at;
+      Fail.malformedf "no symbol table node at byte %d" at;
     let n = u16 s 6 in
     take r (8 + (n * entry));
     let+ s = get r ~pos:(at + 8) (n * entry) in
@@ -426,7 +428,8 @@ let symbols r m =
     let* l, _, children = node r ~kind:0 ~key:f.lengths at in
     (match level with
     | Some v when v <> l ->
-        Fail.failf "the B-tree node at byte %d is at level %d, not %d" at l v
+        Fail.malformedf "the B-tree node at byte %d is at level %d, not %d" at l
+          v
     | _ -> ());
     let below c = if l = 0 then snod c else tree c ~level:(Some (l - 1)) in
     let parts = Array.to_list (Array.map below children) in
@@ -441,7 +444,7 @@ let child parent n = if parent = "/" then "/" ^ n else parent ^ "/" ^ n
    and target. *)
 let link f path s =
   need s 0 2 "a link message";
-  if byte s 0 <> 1 then Fail.failf "link message version %d" (byte s 0);
+  if byte s 0 <> 1 then Fail.malformedf "link message version %d" (byte s 0);
   let flags = byte s 1 in
   let kind, i =
     if flags land 8 = 0 then (0, 2)
@@ -470,8 +473,9 @@ let link f path s =
       let len = u16 s i in
       need s (i + 2) len "a link message";
       (n, Soft (String.sub s (i + 2) len))
-  | 64 -> Fail.failf "%s: an external link, to an object of another file" at
-  | k -> Fail.failf "%s: a link of type %d" at k
+  | 64 ->
+      Fail.malformedf "%s: an external link, to an object of another file" at
+  | k -> Fail.malformedf "%s: a link of type %d" at k
 
 (* What an object is, from its header's messages: a group and its links, a
    dataset, or another object; [None] where a partial file lacks some. *)
@@ -481,13 +485,14 @@ let classify r path messages =
   let has k = List.exists (fun m -> m.kind = k) messages in
   let find k = List.find_opt (fun m -> m.kind = k) messages in
   match (find symbol_table, find link_info) with
-  | Some _, Some _ -> failwith "a symbol table and a link info message at once"
+  | Some _, Some _ ->
+      Fail.malformed "a symbol table and a link info message at once"
   | Some m, None ->
-      if has layout then failwith "a group and a dataset at once";
+      if has layout then Fail.malformed "a group and a dataset at once";
       let+ links = symbols r m in
       Group links
   | None, Some m ->
-      if has layout then failwith "a group and a dataset at once";
+      if has layout then Fail.malformed "a group and a dataset at once";
       (* The link info message (FMT3, IV.A.2.c): a version, flags, a
          maximum creation index when flag 0 is set, then the fractal heap
          that holds a group's links densely. *)
@@ -495,7 +500,7 @@ let classify r path messages =
       let at = if byte m.data 1 land 1 <> 0 then 10 else 2 in
       need m.data at r.form.offsets "a link info message";
       if address r.form m.data at <> None then
-        failwith "links stored densely, in a fractal heap";
+        Fail.malformed "links stored densely, in a fractal heap";
       let links =
         List.filter_map
           (fun m ->
@@ -505,7 +510,7 @@ let classify r path messages =
       Some (Group links)
   | None, None ->
       if has link_kind then
-        failwith "link messages without a link info message";
+        Fail.malformed "link messages without a link info message";
       Some (if has layout then Dataset else Other)
 
 (* The walk *)
@@ -647,7 +652,8 @@ type element = {
   pad : int option;
 }
 
-let refuse fmt = Printf.ksprintf (fun m -> failwith ("datatype: " ^ m)) fmt
+let refuse fmt =
+  Printf.ksprintf (fun m -> Fail.malformed ("datatype: " ^ m)) fmt
 
 let as_bytes n =
   { dt = D.Any D.Uint8; trailing = [ n ]; swap = false; bytes = n; pad = None }
@@ -691,7 +697,8 @@ let boolean s ~version ~members p (base : element) =
     else begin
       need s q 1 "an enumeration's names";
       match String.index_from_opt s q '\000' with
-      | None -> Fail.failf "%s ends inside its fields" "an enumeration's names"
+      | None ->
+          Fail.malformedf "%s ends inside its fields" "an enumeration's names"
       | Some z ->
           let n = z - q + 1 in
           let n = if version < 3 then (n + 7) / 8 * 8 else n in
@@ -793,9 +800,9 @@ let dataspace f s =
     match version with
     | 1 -> 8
     | 2 ->
-        if byte s 3 = 2 then failwith "dataspace: null, of no element";
+        if byte s 3 = 2 then Fail.malformed "dataspace: null, of no element";
         4
-    | v -> Fail.failf "dataspace message version %d" v
+    | v -> Fail.malformedf "dataspace message version %d" v
   in
   need s first (rank * f.lengths) "a dataspace message";
   let shape = Array.init rank (fun k -> size f s (first + (k * f.lengths))) in
@@ -836,14 +843,15 @@ let message (t : t) kind =
   | Some m ->
       if m.flags land 2 <> 0 then
         if kind = datatype_kind then
-          failwith "a committed datatype, stored in another object"
-        else Fail.failf "message %d is shared, stored in another object" kind;
+          Fail.malformed "a committed datatype, stored in another object"
+        else
+          Fail.malformedf "message %d is shared, stored in another object" kind;
       Some m.data
 
 let required (t : t) kind what =
   match message t kind with
   | Some d -> d
-  | None -> Fail.failf "no %s message" what
+  | None -> Fail.malformedf "no %s message" what
 
 let shape (t : t) =
   Fail.file t.name @@ fun () ->
@@ -858,40 +866,42 @@ let storage (t : t) ~shape ~elt =
   let s = required t layout "layout" in
   need s 0 2 "a layout message";
   if byte s 0 <> 3 then
-    Fail.failf "layout message version %d; read is 3" (byte s 0);
+    Fail.malformedf "layout message version %d; read is 3" (byte s 0);
   match byte s 1 with
   | 0 ->
       need s 2 2 "a layout message";
       let n = u16 s 2 in
       need s 4 n "a layout message";
       if n <> bytes then
-        Fail.failf "compact data of %d bytes for %d" n bytes;
+        Fail.malformedf "compact data of %d bytes for %d" n bytes;
       Compact (String.sub s 4 n)
   | 1 ->
       need s 2 (f.offsets + f.lengths) "a layout message";
       let n = size f s (2 + f.offsets) in
       let at = address f s 2 in
       if at <> None && n <> bytes then
-        Fail.failf "contiguous data of %d bytes for %d" n bytes;
+        Fail.malformedf "contiguous data of %d bytes for %d" n bytes;
       Contiguous at
   | 2 ->
       need s 2 1 "a layout message";
       let k = byte s 2 in
       need s 3 (f.offsets + (4 * k)) "a layout message";
       if k <> rank + 1 then
-        Fail.failf "chunks of rank %d for a dataspace of rank %d" (k - 1) rank;
+        Fail.malformedf "chunks of rank %d for a dataspace of rank %d" (k - 1)
+          rank;
       let dims = Array.init k (fun j -> u32 s (3 + f.offsets + (4 * j))) in
       if dims.(rank) <> elt then
-        Fail.failf "chunks of elements of %d bytes for %d" dims.(rank) elt;
+        Fail.malformedf "chunks of elements of %d bytes for %d" dims.(rank) elt;
       let dims = Array.sub dims 0 rank in
-      if Array.exists (( = ) 0) dims then failwith "a chunk of no element";
+      if Array.exists (( = ) 0) dims then Fail.malformed "a chunk of no element";
       Storage.check_shape dims;
       let count = Array.fold_left ( * ) 1 dims in
       if count > max_int / elt then
-        Fail.failf "chunks of %s elements of %d bytes" (Fail.pp_shape dims) elt;
+        Fail.malformedf "chunks of %s elements of %d bytes" (Fail.pp_shape dims)
+          elt;
       Chunked (address f s 3, dims)
-  | 3 -> failwith "layout class 3 (virtual)"
-  | c -> Fail.failf "layout class %d" c
+  | 3 -> Fail.malformed "layout class 3 (virtual)"
+  | c -> Fail.malformedf "layout class %d" c
 
 (* The filter pipeline (FMT3, IV.A.2.l), version 1, the one libhdf5 writes
    into files of superblock 0 or 1, in the order a write applies it. *)
@@ -901,7 +911,8 @@ let filters (t : t) =
   | Some s ->
       need s 0 8 "a filter pipeline message";
       if byte s 0 <> 1 then
-        Fail.failf "filter pipeline message version %d; read is 1" (byte s 0);
+        Fail.malformedf "filter pipeline message version %d; read is 1"
+          (byte s 0);
       let n = byte s 1 in
       (* Each filter: its identifier, the length of its name, flags, the
          number of client values, the name padded to 8 bytes, the values
@@ -926,17 +937,19 @@ let filters (t : t) =
             | 3, _ -> Fletcher
             | 32000, _ -> Lzf
             | 2, [ e ] ->
-                Fail.failf "filter 2 (shuffle) of elements of %d bytes" e
-            | 2, _ -> Fail.failf "filter 2 (shuffle) with %d values" values
+                Fail.malformedf "filter 2 (shuffle) of elements of %d bytes" e
+            | 2, _ -> Fail.malformedf "filter 2 (shuffle) with %d values" values
             | id, _ ->
                 let name =
                   match String.index_opt name '\000' with
                   | Some e -> String.sub name 0 e
                   | None -> name
                 in
-                Fail.failf "filter %d%s; read are 1 (deflate), 2 (shuffle), \
-                            3 (Fletcher-32) and 32000 (LZF)"
-                  id (if name = "" then "" else Printf.sprintf " (%s)" name)
+                Fail.malformedf
+                  "filter %d%s; read are 1 (deflate), 2 (shuffle), 3 \
+                   (Fletcher-32) and 32000 (LZF)"
+                  id
+                  (if name = "" then "" else Printf.sprintf " (%s)" name)
           in
           read i (k + 1) (filter :: acc)
         end
@@ -951,7 +964,7 @@ let fill (t : t) ~bytes =
   let s = required t fill_kind "fill value" in
   need s 0 4 "a fill value message";
   if byte s 0 <> 2 then
-    Fail.failf "fill value message version %d; read is 2" (byte s 0);
+    Fail.malformedf "fill value message version %d; read is 2" (byte s 0);
   if byte s 3 <> 1 then String.make bytes '\000'
   else begin
     need s 4 4 "a fill value message";
@@ -959,7 +972,7 @@ let fill (t : t) ~bytes =
     need s 8 n "a fill value message";
     if n = 0 then String.make bytes '\000'
     else if n <> bytes then
-      Fail.failf "a fill value of %d bytes for elements of %d" n bytes
+      Fail.malformedf "a fill value of %d bytes for elements of %d" n bytes
     else String.sub s 8 n
   end
 
@@ -967,24 +980,25 @@ let plan (t : t) =
   let shape = dataspace t.form (required t dataspace_kind "dataspace") in
   let e = element (required t datatype_kind "datatype") 0 in
   if List.exists (fun m -> m.kind = external_kind) t.messages then
-    failwith "storage in external files";
+    Fail.malformed "storage in external files";
   List.iter
     (fun m ->
       if m.kind > known && m.flags land 0x80 <> 0 then
-        Fail.failf "message type %d, which a reader must understand" m.kind)
+        Fail.malformedf "message type %d, which a reader must understand" m.kind)
     t.messages;
   let n = Array.fold_left ( * ) 1 shape in
   if e.bytes > 0 && n > max_int / e.bytes then
-    Fail.failf "%d elements of %d bytes" n e.bytes;
+    Fail.malformedf "%d elements of %d bytes" n e.bytes;
   let storage = storage t ~shape ~elt:e.bytes in
   let filters = filters t in
   (match storage with
   | Chunked _ -> ()
-  | _ -> if filters <> [] then failwith "filters on data that is not chunked");
+  | _ ->
+      if filters <> [] then Fail.malformed "filters on data that is not chunked");
   (* A compressor's output is the size its write's input had, which only a
      compressor before it leaves unknown. *)
   if List.length (List.filter (fun f -> f = Deflate || f = Lzf) filters) > 1
-  then failwith "two compressing filters";
+  then Fail.malformed "two compressing filters";
   { shape; e; storage; filters; fill = fill t ~bytes:e.bytes }
 
 let chunk (t : t) =
@@ -1089,13 +1103,13 @@ let unfilter ~filters ~mask ~bytes src stored =
   let rec back steps src n =
     match steps with
     | [] ->
-        if n <> bytes then Fail.failf "%d bytes for a chunk of %d" n bytes;
+        if n <> bytes then Fail.malformedf "%d bytes for a chunk of %d" n bytes;
         src
     | (f, _) :: rest ->
         (* What this filter's write was given: the output of the one before
            it, or the chunk. *)
         let size = match rest with (_, m) :: _ -> m | [] -> bytes in
-        let fail what = Fail.failf "filter %s: %s" (filter_name f) what in
+        let fail what = Fail.malformedf "filter %s: %s" (filter_name f) what in
         let src, n =
           match f with
           | Fletcher ->
@@ -1205,8 +1219,8 @@ let chunks r ~rank root targets =
       | Some (l, keys, children) ->
           (match level with
           | Some v when v <> l ->
-              Fail.failf "the B-tree node at byte %d is at level %d, not %d" at
-                l v
+              Fail.malformedf
+                "the B-tree node at byte %d is at level %d, not %d" at l v
           | _ -> ());
           let lows = Array.map offset keys in
           let n = Array.length children in
@@ -1384,8 +1398,8 @@ let assemble (t : t) p ~dims ~boxes ~records =
                       try
                         unfilter ~filters:p.filters ~mask:c.mask
                           ~bytes:bytes_of stored c.stored
-                      with Failure m ->
-                        Fail.failf "chunk at %s, byte %d: %s"
+                      with Fail.Malformed m ->
+                        Fail.malformedf "chunk at %s, byte %d: %s"
                           (Fail.pp_shape origin) c.at m
                     in
                     List.iter
@@ -1474,7 +1488,8 @@ let reads (t : t) p r boxes =
                   c.stored p.filters
               in
               if bound < bytes then
-                Fail.failf "the chunk at %s holds %d bytes, too few for its %d"
+                Fail.malformedf
+                  "the chunk at %s holds %d bytes, too few for its %d"
                   (Fail.pp_shape origin) c.stored bytes;
               (match t.source with
               | File _ -> ()
@@ -1556,7 +1571,7 @@ let values (t : t) =
       | Ok x -> x
       | Error rs ->
           let at, n = List.hd rs in
-          Fail.failf "%s: the partial file lacks bytes %d to %d" t.name at
+          Fail.malformedf "%s: the partial file lacks bytes %d to %d" t.name at
             (at + n - 1))
 
 (* Strings (FMT3, IV.A.2.d, class 3): the padding types. *)
@@ -1581,7 +1596,7 @@ let strings (t : t) (Nx.P x) =
     let e = element (required t datatype_kind "datatype") 0 in
     match e.pad with
     | Some p when p > space_padded ->
-        Fail.failf "string padding %d, which the format reserves" p
+        Fail.malformedf "string padding %d, which the format reserves" p
     | pad -> (e, pad)
   in
   let pad, size =
@@ -1639,7 +1654,7 @@ let attr s =
     | 1 -> (8, pad8)
     | 2 -> (8, Fun.id)
     | 3 -> (9, Fun.id)
-    | v -> Fail.failf "attribute message version %d; read are 1 to 3" v
+    | v -> Fail.malformedf "attribute message version %d; read are 1 to 3" v
   in
   let dt_at = first + pad name_n in
   let ds_at = dt_at + pad dt_n in
@@ -1669,7 +1684,7 @@ let attrs (t : t) =
       let at = if byte s 1 land 1 <> 0 then 4 else 2 in
       need s at t.form.offsets "an attribute info message";
       if address t.form s at <> None then
-        failwith "attributes stored in a fractal heap"
+        Fail.malformed "attributes stored in a fractal heap"
   | None -> ());
   List.filter_map
     (fun m ->
@@ -1684,10 +1699,10 @@ let attribute (t : t) name =
   Fail.file t.name @@ fun () ->
   Fail.file t.path @@ fun () ->
   match List.find_opt (fun (a, _) -> a.key = name) (attrs t) with
-  | None -> Fail.failf "no attribute named %S" name
+  | None -> Fail.malformedf "no attribute named %S" name
   | Some (a, data) ->
       Fail.file name @@ fun () ->
-      if a.shared then failwith "a shared datatype or dataspace";
+      if a.shared then Fail.malformed "a shared datatype or dataspace";
       let e = element a.dt 0 in
       let shape = dataspace t.form a.ds in
       let n = Array.fold_left ( * ) e.bytes shape in
@@ -1699,6 +1714,20 @@ let attribute (t : t) name =
               Array1.unsafe_set dst i (Char.code data.[a.at + i])
             done);
       output e shape buf
+
+(* Results: the reads above raise [Fail.Malformed], which each public read
+   returns as an error. *)
+
+let decode p = Fail.partial (fun () -> decode p)
+let shape t = Fail.result (fun () -> shape t)
+let chunk t = Fail.result (fun () -> chunk t)
+let attributes t = Fail.result (fun () -> attributes t)
+let attribute t name = Fail.result (fun () -> attribute t name)
+let values t = Fail.result (fun () -> values t)
+let window t ~start ~shape = Fail.partial (fun () -> window t ~start ~shape)
+let read_rows = rows
+let rows t ~row ~rows = Fail.partial (fun () -> read_rows t ~row ~rows)
+let strings t x = Fail.result (fun () -> strings t x)
 
 module Group = struct
   type t = group

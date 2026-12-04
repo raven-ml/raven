@@ -11,8 +11,9 @@ exceptions the preamble of [`Mynd`](../lib/mynd.mli) names.
 ## Install
 
 mynd is a contrib package of raven. Install the `mynd` package and add
-`mynd` to your executable's `libraries`, with `nx.io` to read and write
-image files and `rune` to differentiate, as the other pages do:
+`mynd` to your executable's `libraries`, with `nx.io` and `nx.io.unix` to
+read and write image files and `rune` to differentiate, as the other pages
+do:
 
 ```sh
 $ opam install mynd
@@ -21,7 +22,7 @@ $ opam install mynd
 ```dune
 (executable
  (name main)
- (libraries mynd nx.io rune))
+ (libraries mynd nx.io nx.io.unix rune))
 ```
 
 ## A first program
@@ -30,6 +31,7 @@ $ opam install mynd
 #require "mynd"
 #require "nx"
 #require "nx.io"
+#require "nx.io.unix"
 ```
 
 The program below reads a photograph, makes it grey and writes the grey
@@ -39,17 +41,22 @@ the photograph, a 32 by 48 pixel pattern of 8-bit RGB codes:
 ```ocaml {.run}
 let () =
   let pattern (i : int array) = ((i.(0) * 8) + (i.(1) * 5 * (i.(2) + 1))) mod 256 in
-  Nx_io.save_png "photo.png" (Nx.init Nx.uint8 [| 32; 48; 3 |] pattern)
+  Nx_io_unix.save "photo.png"
+    (Nx_io.Image.encode_png (Nx.init Nx.uint8 [| 32; 48; 3 |] pattern))
+  |> Result.error_to_failure
 ```
 
 The program:
 
 ```ocaml {.run}
 let () =
-  let img = Nx_io.load_image "photo.png" in
+  let img =
+    Nx_io_unix.load "photo.png" Nx_io.Image.decode |> Result.error_to_failure
+  in
   let x = Mynd.convert Nx.float32 img in
   let grey = Mynd.Colour.luma x in
-  Nx_io.save_png "grey.png" (Mynd.convert Nx.uint8 grey);
+  Nx_io_unix.save "grey.png" (Nx_io.Image.encode_png (Mynd.convert Nx.uint8 grey))
+  |> Result.error_to_failure;
   Printf.printf "%d rows, %d columns, %d channel\n" (Nx.dim 0 grey)
     (Nx.dim 1 grey) (Nx.dim 2 grey)
 ```
@@ -60,11 +67,13 @@ let () =
 
 Each call, in order:
 
-- `Nx_io.load_image "photo.png"` reads the PNG file `photo.png` as an
-  image of `uint8` values, `[32; 48; 3]`, on the host. Each value is a
+- `Nx_io_unix.load "photo.png" Nx_io.Image.decode` reads the PNG file
+  `photo.png` as an image of `uint8` values, `[32; 48; 3]`, on the host. Each value is a
   code from `0` to `255`, and the file's colours are encoded sRGB, as
   most photographs' are. A grey file loads with one channel, a file with
-  alpha with a channel more, and a 16-bit sample keeps its high byte.
+  alpha with a channel more, and a 16-bit sample keeps its high byte. A file
+  that cannot be read or decoded is an `Error`, which
+  `Result.error_to_failure` raises as `Failure`.
 - `Mynd.convert Nx.float32 img` is the image in `float32`, each code `k`
   read as the fraction `k / 255` of full scale, the range `[0, 1]` that
   `0` and `255` stand for. `Mynd.Colour` takes floats, and `convert` is
@@ -79,8 +88,8 @@ Each call, in order:
 - `Mynd.convert Nx.uint8 grey` turns the fractions back into codes,
   `k = 255 f` rounded to even, after a fraction outside `[0, 1]` is
   clamped.
-- `Nx_io.save_png "grey.png" ...` writes the one-channel image as a grey
-  PNG file.
+- `Nx_io_unix.save "grey.png" (Nx_io.Image.encode_png ...)` writes the one-channel
+  image as a grey PNG file.
 
 The image keeps its encoded values throughout, so luma weighs encoded
 numbers. The light a colour emits is its luminance, which
@@ -95,7 +104,10 @@ and the result for each image is the one it gets alone:
 
 ```ocaml {.run}
 let () =
-  let x = Mynd.convert Nx.float32 (Nx_io.load_image "photo.png") in
+  let img =
+    Nx_io_unix.load "photo.png" Nx_io.Image.decode |> Result.error_to_failure
+  in
+  let x = Mynd.convert Nx.float32 img in
   let batch = Nx.stack [ x; Nx.flip ~axes:[ 1 ] x ] in
   let grey = Mynd.Colour.luma batch in
   assert (Nx.shape grey = [| 2; 32; 48; 1 |]);
@@ -130,4 +142,4 @@ Each rule of mynd's that these pages use is stated in
 writes of positions outside an axis in its section Indexing and slicing.
 The pages link each where they use it.
 
-<!-- quill a5b27d47d1a84eedfee43f1ee60ec739 -->
+<!-- quill c47b03a9d5c25ff34d7d1d2e7448308a -->

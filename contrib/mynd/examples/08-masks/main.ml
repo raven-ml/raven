@@ -86,7 +86,10 @@ let shape x =
 let names = [| "left eye"; "right eye"; "nose" |]
 
 let () =
-  let img = Nx_io.load_image "../chelsea.png" in
+  let img =
+    Nx_io_unix.load "../chelsea.png" Nx_io.Image.decode
+    |> Result.error_to_failure
+  in
   let h = Nx.dim 0 img and w = Nx.dim 1 img in
   let l = logits h w in
 

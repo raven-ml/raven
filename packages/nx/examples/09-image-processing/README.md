@@ -16,7 +16,7 @@ dune exec packages/nx/examples/09-image-processing/main.exe
 - Sobel edge detection (horizontal + vertical gradients)
 - Downsampling by max pooling, built from `sliding_window` and `max`
 - Converting between `uint8` and `float32` for computation
-- Saving arrays as PNG files with `Nx_io.save_png`
+- Saving arrays as PNG files with `Nx_io.Image.encode_png`
 
 ## Key Functions
 
@@ -29,7 +29,7 @@ dune exec packages/nx/examples/09-image-processing/main.exe
 | `cast float32 t`                              | Convert dtype for floating-point operations     |
 | `clamp ~min ~max t`                           | Clamp values to a valid pixel range             |
 | `unsqueeze ~axes:[ 2 ] t`                     | Add the channel axis an image needs             |
-| `Nx_io.save_png path t`                       | Save an `[h; w; c]` `uint8` array as a PNG      |
+| `Nx_io_unix.save path (Nx_io.Image.encode_png t)`     | Save an `[h; w; c]` `uint8` array as a PNG      |
 
 ## Output Walkthrough
 
@@ -98,7 +98,8 @@ A grey image has one channel, so each result is clamped to [0, 255], cast to
 
 ```ocaml
 let pixels = Nx.clamp ~min:0.0 ~max:255.0 x |> Nx.cast Nx.uint8 in
-Nx_io.save_png path (Nx.unsqueeze ~axes:[ 2 ] pixels)
+Nx_io_unix.save path (Nx_io.Image.encode_png (Nx.unsqueeze ~axes:[ 2 ] pixels))
+|> Result.error_to_failure
 ```
 
 ## Output Files

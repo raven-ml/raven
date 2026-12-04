@@ -7,4 +7,4 @@
 (library
  (name aion_support)
  (wrapped false)
- (libraries aion kaun.hf nx nx.io rune windtrap))
+ (libraries aion kaun.hf nx nx.io nx.io.unix rune windtrap))

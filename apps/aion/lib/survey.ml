@@ -120,7 +120,9 @@ let group_prefix g =
 
 let load ?(group = "/") survey path =
   let group, prefix = group_prefix group in
-  let _, ds = Nx_io.load_hdf5 path in
+  let _, ds =
+    Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure
+  in
   let datasets = Hashtbl.create 64 in
   List.iter
     (fun d ->
@@ -134,8 +136,12 @@ let load ?(group = "/") survey path =
       if not (Hashtbl.mem datasets n) then
         fail "%s: %s holds no %s, so no %s source" path group n (name survey))
     [ id survey; "ra"; "dec" ];
-  let shape = Nx_io.Hdf5.shape (Hashtbl.find datasets (id survey)) in
-  if Array.length shape = 0 then fail "%s: %s%s is a scalar" path prefix (id survey);
+  let shape =
+    Nx_io.Hdf5.shape (Hashtbl.find datasets (id survey))
+    |> Result.error_to_failure
+  in
+  if Array.length shape = 0 then
+    fail "%s: %s%s is a scalar" path prefix (id survey);
   { survey; path; group; datasets; length = shape.(0) }
 
 let holds t c = List.for_all (Hashtbl.mem t.datasets) (datasets c)
@@ -159,7 +165,7 @@ let modalities t =
 (* The dataset [n]'s rows [rows], each its own window. *)
 let select t n rows =
   let d = Hashtbl.find t.datasets n in
-  let shape = Nx_io.Hdf5.shape d in
+  let shape = Nx_io.Hdf5.shape d |> Result.error_to_failure in
   if Array.length shape = 0 || shape.(0) <> t.length then
     fail "%s: %s: %s rows, %d objects" t.path (Nx_io.Hdf5.path d)
       (if Array.length shape = 0 then "no" else string_of_int shape.(0))
@@ -185,7 +191,7 @@ let band_of t d row n =
 let image t rows (m : Modality.t) : Nx.host Codecs.data =
   let flux = float32 t "image_array" rows in
   let d, names = select t "image_band" rows in
-  let names = Nx_io.Hdf5.strings d names in
+  let names = Nx_io.Hdf5.strings d names |> Result.error_to_failure in
   let row i =
     let c = Array.length names / Array.length rows in
     List.map (band_of t d rows.(i)) (Array.to_list (Array.sub names (i * c) c))
@@ -280,7 +286,9 @@ let radius = Ymir.Quantity.v Ymir.Unit.arcsecond (Nx.scalar Nx.float64 1.)
 
 let directions t =
   let read n =
-    let (Nx.P x) = Nx_io.Hdf5.values (Hashtbl.find t.datasets n) in
+    let (Nx.P x) =
+      Nx_io.Hdf5.values (Hashtbl.find t.datasets n) |> Result.error_to_failure
+    in
     Ymir.Quantity.v Ymir.Unit.degree (Nx.cast Nx.float64 x)
   in
   Ymir.Direction.lonlat Ymir.Frame.icrs ~lon:(read "ra") ~lat:(read "dec")

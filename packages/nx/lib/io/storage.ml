@@ -13,14 +13,9 @@ type bytes =
 
 (* Files *)
 
-let open_file path =
-  match Rig_disk.of_file path with
-  | Ok f -> Rig_disk.buffer f
-  | Error why -> raise (Sys_error why)
-
 let within ~length ~pos n =
   if pos < 0 || n < 0 || pos > length - n then
-    Fail.failf "the file ends at byte %d, before byte %d" length
+    Fail.malformedf "the file ends at byte %d, before byte %d" length
       (if pos < 0 || n < 0 then 0 else pos + n)
 
 let string b ~pos n =
@@ -29,8 +24,8 @@ let string b ~pos n =
   B.blit_to_bytes b pos s 0 n;
   Bytes.unsafe_to_string s
 
-(* The host's borrow of the range's pages, or, where the system cannot map
-   the file, a copy of the range's bytes alone. *)
+(* The host's borrow of the range's bytes, or, where the host cannot borrow
+   them, a copy of the range's bytes alone. *)
 let pages file ~first ~length =
   let range = B.view file ~first ~length in
   match B.borrow Rig.host range with
@@ -46,7 +41,7 @@ let read b f = B.read b Bigarray.int8_unsigned f
 (* Loading *)
 
 let check_shape s =
-  let bad why = Fail.failf "shape %s %s" (Fail.pp_shape s) why in
+  let bad why = Fail.malformedf "shape %s %s" (Fail.pp_shape s) why in
   if Array.length s > L.max_rank then bad "has more than 32 axes";
   let product n d =
     if d < 0 then bad "has a negative extent"

@@ -44,7 +44,7 @@ let heads ~key ?(hidden = []) ~prefixes d =
 let dims s = String.concat "; " (Array.to_list (Array.map string_of_int s))
 
 let load_heads file prefixes =
-  let a = Nx_io.load_npz file in
+  let a = Nx_io_unix.load file Nx_io.Npz.decode |> Result.error_to_failure in
   let entry name = Nx_io.Archive.float Nx.float32 name a in
   let fail name x need =
     failwith
@@ -129,7 +129,10 @@ let targets file (Nx.P t) ~first indices =
     Nx.cast Nx.float32 (Nx.take ~axis:0 indices t)
   else
     let row = Array.map Int64.to_int (Nx.to_array indices) in
-    match Nx_io.load_npy_rows file ~row ~rows:(Array.make k 1) with
+    match
+      Nx_io_unix.load file (Nx_io.Npy.decode_rows ~row ~rows:(Array.make k 1))
+      |> Result.error_to_failure
+    with
     | Nx.P x -> Nx.cast Nx.float32 x
 
 let keys ~key ~first (b : Nx.host Batch.t) =

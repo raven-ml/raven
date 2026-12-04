@@ -10,6 +10,7 @@
   vg_corpus
   nx
   nx.io
+  nx.io.unix
   windtrap)
  (deps
   (glob_files golden/*.png)))

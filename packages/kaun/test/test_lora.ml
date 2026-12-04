@@ -2275,8 +2275,11 @@ let test_save () =
   let dir = temp_dir () in
   let path = Filename.concat dir "adapted.safetensors" in
   raises
-    (Invalid_argument ("Nx_io.save_safetensors: " ^ sentence "l1.w"))
-    (fun () -> Nx_io.save_safetensors path (Nx_io.Archive.of_value model p));
+    (Invalid_argument ("Nx_io.Safetensors.encode: " ^ sentence "l1.w"))
+    (fun () ->
+      Nx_io_unix.save path
+        (Nx_io.Safetensors.encode (Nx_io.Archive.of_value model p))
+      |> Result.error_to_failure);
   equal ~msg:"the files of the directory" (array string) [||] (Sys.readdir dir)
 
 (* adapted computes nothing *)
@@ -2491,7 +2494,7 @@ let () =
              test_nx_refuses;
              test_rune_refuses;
              test_jit_refuses;
-             test "Nx_io.save_safetensors raises and leaves no file" test_save;
+             test "Nx_io.Safetensors.encode raises and leaves no file" test_save;
            ];
          group "adapted computes nothing"
            [

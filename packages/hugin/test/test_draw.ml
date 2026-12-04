@@ -3404,7 +3404,11 @@ let saves =
       test "a PNG is 720 by 480 pixels by default" (fun () ->
           let file = Filename.concat (temp_dir ()) "f.png" in
           save file (other ());
-          let s = Nx.shape (Nx_io.load_image file) in
+          let s =
+            Nx.shape
+              (Nx_io_unix.load file Nx_io.Image.decode
+              |> Result.error_to_failure)
+          in
           equal (pair int int) (720, 480) (s.(1), s.(0)));
       test "a PNG records its density in pixels per metre" (fun () ->
           (* 3 pixels a point are 3 × 72 / 0.0254 = 8503.9 a metre, unit 1. *)
@@ -3661,7 +3665,10 @@ let goldens =
   let open Hugin_test_figures in
   let png (name, _, _, _) r =
     within_one ~msg:name
-      (Nx_io.load_image (Filename.concat "golden" (name ^ ".png")))
+      (Nx_io_unix.load
+         (Filename.concat "golden" (name ^ ".png"))
+         Nx_io.Image.decode
+      |> Result.error_to_failure)
       (Raster.render ~density:Figures.density r)
   in
   group "goldens"

@@ -3,40 +3,33 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Files as bytes, and values over them.
+(** The bytes of a file, and values over them.
 
-    A value over a file's pages keeps the host's borrow of the file's buffer,
-    which keeps the file mapped while the value is reachable
-    ({!Rig_disk.section-borrows}). rig.disk may close the file's descriptor
-    meanwhile, and reopens it by path for a later copy
-    ({!Rig_disk.section-descriptors}). *)
+    A value over a file's bytes keeps the host's borrow of their buffer, which
+    keeps them where the host reads them, a file's pages mapped, while the value
+    is reachable. *)
 
 type bytes =
   (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
 
 (** {1:files Files} *)
 
-val open_file : string -> Rig.Buffer.t
-(** [open_file path] is the bytes of the file [path] on the disk.
-
-    Raises [Sys_error] starting with [path] if it cannot be opened. *)
-
 val within : length:int -> pos:int -> int -> unit
 (** [within ~length ~pos n] is [()] if the [n] bytes from byte [pos] lie in
     a file of [length] bytes.
 
-    Raises [Failure] naming the file's end otherwise. *)
+    Raises {!Fail.Malformed} naming the file's end otherwise. *)
 
 val string : Rig.Buffer.t -> pos:int -> int -> string
 (** [string b ~pos n] is the [n] bytes of [b] from byte [pos].
 
-    Raises [Failure] if they do not lie in [b]. *)
+    Raises {!Fail.Malformed} if they do not lie in [b]. *)
 
 val pages : Rig.Buffer.t -> first:int -> length:int -> Rig.Buffer.t
 (** [pages file ~first ~length] is the [length] bytes of [file] from byte
-    [first], on the host. They are the file's pages, mapped into the host, or
-    a copy of those bytes alone where the system cannot map the file, so a
-    read of a range of such a file reads that range.
+    [first], on the host. They are the host's borrow of them, a file's pages
+    mapped into the host, or a copy of those bytes alone where the host cannot
+    borrow them, so a read of a range of such a file reads that range.
 
     Raises [Invalid_argument] as {!Rig.Buffer.view} does if the bytes do not
     lie in [file]. *)
@@ -52,7 +45,7 @@ val read : Rig.Buffer.t -> (bytes -> 'a) -> 'a
 val check_shape : int array -> unit
 (** [check_shape s] is [()] if a layout has the shape [s].
 
-    Raises [Failure] naming [s] otherwise. *)
+    Raises {!Fail.Malformed} naming [s] otherwise. *)
 
 val alignment : ('v, 's) Nx_array.Dtype.t -> int
 (** [alignment dt] is the alignment of [dt]'s elements in bytes. *)

@@ -9,7 +9,10 @@ module K = Alda.Kernel
 
 (* torchaudio's resample and torch's antialiased interpolate, from
    golden/resample.npz (contrib/alda/test/gen/resample.py) *)
-let golden = lazy (Nx_io.load_npz "golden/resample.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/resample.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry dt key =
   match Nx_io.Archive.find key (Lazy.force golden) with
@@ -570,7 +573,10 @@ let swr_16k ~from x =
        (Alda.resample r e))
     w0
 
-let swr_golden = lazy (Nx_io.load_npz "golden/swr.npz")
+let swr_golden =
+  lazy
+    (Nx_io_unix.load "golden/swr.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let swr_entry dt key =
   match Nx_io.Archive.find key (Lazy.force swr_golden) with

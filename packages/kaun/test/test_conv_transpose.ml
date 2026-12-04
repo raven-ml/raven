@@ -367,7 +367,10 @@ let bias_rounds_once (d, big) =
    and biases that are multiples of 1/4, so that every sum is exact in float64
    and each result is the exact one. Weights are in PyTorch's layout, [| in;
    out; k… |], moved as the preamble says. *)
-let golden = lazy (Nx_io.load_npz "golden/conv.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/conv.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry name =
   match Nx_io.Archive.find name (Lazy.force golden) with

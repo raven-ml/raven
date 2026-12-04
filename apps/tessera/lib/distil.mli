@@ -52,7 +52,8 @@ val load_heads :
 
     Raises [Failure] naming [file] and the entry if an entry is of another
     shape, [d] the first prefix's. Raises [Failure] as {!Nx_io.Archive.float}
-    does for a missing entry, and as {!Nx_io.load_npz} does. *)
+    does for a missing entry, and with the error of {!Nx_io_unix.load} of
+    {!Nx_io.Npz.decode}. *)
 
 (** {1:loss Loss} *)
 
@@ -105,12 +106,12 @@ val targets :
   Nx.host Nx.int64_t ->
   Nx.host Nx.float32_t
 (** [targets file t ~first indices] is the rows [indices] of the targets file
-    [file], [t] its {!Nx_io.load_npy}, one row a pixel of the corpus, that a
-    run takes at the stream positions [first] to [first + k - 1], [k] the
-    length of [indices], cast to float32. They are read as {!Pixels.window}
-    reads pixels: by a take of [t] where those positions lie below [t]'s rows,
-    the first epoch, and otherwise by {!Nx_io.load_npy_rows} of [file]. Only
-    the window's rows are cast, so a float16 file is never cast whole. *)
+    [file], [t] its {!Nx_io.Npy.decode}, one row a pixel of the corpus, that a
+    run takes at the stream positions [first] to [first + k - 1], [k] the length
+    of [indices], cast to float32. They are read as {!Pixels.window} reads
+    pixels: by a take of [t] where those positions lie below [t]'s rows, the
+    first epoch, and otherwise by {!Nx_io.Npy.decode_rows} of [file]. Only the
+    window's rows are cast, so a float16 file is never cast whole. *)
 
 val keys :
   key:Nx.host Nx.Rng.key -> first:int -> Nx.host Batch.t -> Nx.host Nx.Rng.key

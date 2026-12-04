@@ -4,7 +4,7 @@
 
 (executables
  (names make_labelled)
- (libraries tessera support nx nx.io jord jord.geotiff unix))
+ (libraries tessera support nx nx.io nx.io.unix jord jord.geotiff unix))
 
 (cram
  (package tessera)

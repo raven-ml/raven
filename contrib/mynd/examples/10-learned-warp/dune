@@ -1,6 +1,6 @@
 (executable
  (name main)
- (libraries mynd nx nx.io rune))
+ (libraries mynd nx nx.io nx.io.unix rune))
 
 (rule
  (package mynd)

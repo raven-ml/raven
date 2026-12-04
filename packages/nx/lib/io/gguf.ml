@@ -113,7 +113,7 @@ let dtype_of_tag = function
   | 34 -> TQ1_0
   | 35 -> TQ2_0
   | 39 -> MXFP4
-  | tag -> Fail.failf "tensor type %d is unknown" tag
+  | tag -> Fail.malformedf "tensor type %d is unknown" tag
 
 (* The block sizes are those of ggml's block structures: a Q8_0 block is a
    float16 scale and 32 int8 values, 34 bytes for 32 elements. *)
@@ -165,7 +165,8 @@ let remaining c = A.dim c.bytes - c.pos
    byte at least, so this also bounds what a count allocates. *)
 let need c n =
   if n > remaining c then
-    Fail.failf "the file ends at byte %d, inside its header" (A.dim c.bytes)
+    Fail.malformedf "the file ends at byte %d, inside its header"
+      (A.dim c.bytes)
 
 (* The unsigned little-endian integer of the next [n <= 4] bytes. *)
 let uint c n =
@@ -191,7 +192,7 @@ let count c =
   let pos = c.pos in
   let n = int64 c in
   if Int64.compare n 0L < 0 || Int64.compare n (Int64.of_int (remaining c)) > 0
-  then Fail.failf "the count %Lu at byte %d exceeds the header" n pos;
+  then Fail.malformedf "the count %Lu at byte %d exceeds the header" n pos;
   Int64.to_int n
 
 (* A uint64 dimension or offset. *)
@@ -199,7 +200,7 @@ let size c =
   let pos = c.pos in
   let n = int64 c in
   if Int64.compare n 0L < 0 || Int64.compare n (Int64.of_int max_int) > 0 then
-    Fail.failf "the size %Lu at byte %d is too large" n pos;
+    Fail.malformedf "the size %Lu at byte %d is too large" n pos;
   Int64.to_int n
 
 (* The next [n] bytes. *)
@@ -228,12 +229,12 @@ let scalar c tag =
       match uint c 1 with
       | 0 -> Bool false
       | 1 -> Bool true
-      | b -> Fail.failf "the bool at byte %d is %d" (c.pos - 1) b)
+      | b -> Fail.malformedf "the bool at byte %d is %d" (c.pos - 1) b)
   | 8 -> String (string c)
   | 10 -> Uint64 (int64 c)
   | 11 -> Int64 (int64 c)
   | 12 -> Float64 (Int64.float_of_bits (int64 c))
-  | tag -> Fail.failf "value type %d is unknown" tag
+  | tag -> Fail.malformedf "value type %d is unknown" tag
 
 (* An array being read: its elements' tag, how many are left, and those read,
    last first. *)
@@ -241,7 +242,7 @@ type pending = { tag : int; mutable left : int; mutable items : value list }
 
 let start c =
   let tag = uint c 4 in
-  if tag > 12 then Fail.failf "value type %d is unknown" tag;
+  if tag > 12 then Fail.malformedf "value type %d is unknown" tag;
   { tag; left = count c; items = [] }
 
 (* Arrays nest to any depth the file holds, so nested arrays are read with a
@@ -286,21 +287,22 @@ let version c =
         lor (v lsr 24)
       in
       if swapped >= 1 && swapped <= 3 then
-        failwith "the file is big-endian, which is not supported";
-      Fail.failf "version %d is not supported, only 2 and 3" v
+        Fail.malformed "the file is big-endian, which is not supported";
+      Fail.malformedf "version %d is not supported, only 2 and 3" v
 
 let alignment metadata =
   match List.assoc_opt "general.alignment" metadata with
   | None -> default_alignment
   | Some (Uint32 a) when a > 0 && a land (a - 1) = 0 -> a
-  | Some (Uint32 a) -> Fail.failf "the alignment %d is not a power of two" a
-  | Some _ -> failwith "general.alignment is not a uint32"
+  | Some (Uint32 a) ->
+      Fail.malformedf "the alignment %d is not a power of two" a
+  | Some _ -> Fail.malformed "general.alignment is not a uint32"
 
 let metadata c n =
   let keys = Hashtbl.create n in
   let kv _ =
     let key = string c in
-    if Hashtbl.mem keys key then Fail.failf "the key %S is given twice" key;
+    if Hashtbl.mem keys key then Fail.malformedf "the key %S is given twice" key;
     Hashtbl.add keys key ();
     let tag = uint c 4 in
     (key, value c tag)
@@ -331,8 +333,8 @@ let layout name dtype shape =
       let rank = Array.length shape in
       let row = if rank = 0 then 1 else shape.(rank - 1) in
       if row mod elements <> 0 then
-        Fail.failf "tensor %S has rows of %d elements, not of blocks of %d" name
-          row elements;
+        Fail.malformedf "tensor %S has rows of %d elements, not of blocks of %d"
+          name row elements;
       let stored = Array.copy shape in
       stored.(rank - 1) <- row / elements * bytes;
       (D.Any D.Uint8, stored, Array.fold_left ( * ) 1 stored)
@@ -343,19 +345,19 @@ let read_tensors file ~data_start ~alignment infos =
   let tensors =
     Array.fold_left
       (fun tensors (name, dtype, dims, offset) ->
-        if name = "" then failwith "a tensor has an empty name";
+        if name = "" then Fail.malformed "a tensor has an empty name";
         if Hashtbl.mem by_name name then
-          Fail.failf "tensor %S is named twice" name;
+          Fail.malformedf "tensor %S is named twice" name;
         if offset mod alignment <> 0 then
-          Fail.failf "tensor %S is at offset %d, not a multiple of %d" name
+          Fail.malformedf "tensor %S is at offset %d, not a multiple of %d" name
             offset alignment;
         let shape = Array.of_list (List.rev (Array.to_list dims)) in
         (try Storage.check_shape shape
-         with Failure m -> Fail.failf "tensor %S: %s" name m);
+         with Fail.Malformed m -> Fail.malformedf "tensor %S: %s" name m);
         let D.Any dt, stored, len = layout name dtype shape in
         if
           offset > file_len - data_start || len > file_len - data_start - offset
-        then Fail.failf "the file ends before tensor %S's data" name;
+        then Fail.malformedf "the file ends before tensor %S's data" name;
         let b = B.view file ~first:(data_start + offset) ~length:len in
         let x =
           Storage.little b dt
@@ -370,12 +372,13 @@ let read_tensors file ~data_start ~alignment infos =
 let read file =
   let file_len = B.length file in
   if file_len < min_header then
-    Fail.failf "%d bytes is too short for a GGUF file" file_len;
+    Fail.malformedf "%d bytes is too short for a GGUF file" file_len;
   let pages = Storage.whole file in
   let header =
     Storage.read pages @@ fun bytes ->
     let c = { bytes; pos = 0 } in
-    if chars c 4 <> magic then failwith "the file does not start with GGUF";
+    if chars c 4 <> magic then
+      Fail.malformed "the file does not start with GGUF";
     let version = version c in
     let n_tensors = count c in
     let n_kv = count c in

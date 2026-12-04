@@ -159,7 +159,9 @@ let () =
 
   (* Save model checkpoint as a versioned artifact. *)
   let checkpoint_path = Filename.temp_file "mnist-cnn" ".safetensors" in
-  Nx_io.save_safetensors checkpoint_path (Nx_io.Archive.of_value cnn !params);
+  Nx_io_unix.save checkpoint_path
+    (Nx_io.Safetensors.encode (Nx_io.Archive.of_value cnn !params))
+  |> Result.error_to_failure;
   ignore
     (Munin.Session.log_artifact session ~step:!global_step ~name:"mnist-cnn"
        ~metadata:[ ("format", `String "safetensors") ]

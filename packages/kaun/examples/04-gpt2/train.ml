@@ -375,7 +375,9 @@ let train (type d) ~(params_at : d Nx.Placement.t)
     let like = (state, Nx.scalar_at every Nx.int64 0L) in
     let state, position =
       if !checkpoint <> "" && Sys.file_exists !checkpoint then
-        Nx_io.Archive.to_value ck ~like (Nx_io.load_safetensors !checkpoint)
+        Nx_io.Archive.to_value ck ~like
+          (Nx_io_unix.load !checkpoint Nx_io.Safetensors.decode
+          |> Result.error_to_failure)
       else like
     in
     let position = Int64.to_int (Nx.item [] position) in
@@ -431,8 +433,9 @@ let train (type d) ~(params_at : d Nx.Placement.t)
     end;
     if !checkpoint <> "" then begin
       let position = Nx.scalar_at every Nx.int64 (Int64.of_int position) in
-      Nx_io.save_safetensors !checkpoint
-        (Nx_io.Archive.of_value ck (state, position));
+      Nx_io_unix.save !checkpoint
+        (Nx_io.Safetensors.encode (Nx_io.Archive.of_value ck (state, position)))
+      |> Result.error_to_failure;
       Printf.printf "wrote %s\n%!" !checkpoint
     end
   in

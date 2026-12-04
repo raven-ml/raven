@@ -10,6 +10,8 @@ type t
 val v : name:string -> length:int -> t
 val add : t -> at:int -> string -> t
 
+type error = [ `Missing of (int * int) list | `Malformed of string ]
+
 val name : t -> string
 (** [name p] is [p]'s name. *)
 

@@ -79,18 +79,19 @@ let loads =
     readable
     (fun (set, n) ->
       let p = path set n in
-      let a = Nx_io.load_audio p in
-      let x = Audio.samples a in
+      let a = Nx_io_unix.load p Nx_io.Audio.decode |> Result.error_to_failure in
+      let x = Audio.samples a |> Result.error_to_failure in
       equal string (stated p) (rfc_md5 ~bits:(Audio.bits a) x);
       (* Three windows, from a seek point where the file has one. *)
       let len = Audio.length a in
       List.iter
         (fun (row, rows) ->
-          equal packed (slice x ~row ~rows) (Audio.window a ~row ~rows))
+          equal packed (slice x ~row ~rows)
+            (Audio.window a ~row ~rows |> Result.error_to_failure))
         [ (0, Int.min len 100); (len / 3, len / 7); (len - (len / 5), len / 5) ])
 
 let refused =
-  cases "every other file raises naming its fault"
+  cases "every other file is an error naming its fault"
     ~id:(fun (s, n, _) -> Printf.sprintf "%s/%02d" s n)
     [
       ("uncommon", 1, "sample rate differs");
@@ -113,12 +114,12 @@ let refused =
     ]
     (fun (set, n, sub) ->
       let p = path set n in
-      raises_match
-        (function
-          | Failure m ->
-              String.starts_with ~prefix:(p ^ ": ") m
-              && Exn.failure ~sub (Failure m)
-          | _ -> false)
-        (fun () -> Audio.samples (Nx_io.load_audio p)))
+      match
+        Result.bind (Nx_io_unix.load p Nx_io.Audio.decode) Audio.samples
+      with
+      | Ok _ -> fail "decoded"
+      | Error m ->
+          starts_with ~prefix:(p ^ ": ") m;
+          contains ~sub m)
 
 let () = exit (run "nx.io FLAC test files" [ loads; refused ])

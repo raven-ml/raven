@@ -452,10 +452,13 @@ let windows =
       let remove f = if Sys.file_exists f then Sys.remove f in
       Fun.protect ~finally:(fun () -> List.iter remove [ file; next ])
       @@ fun () ->
-      Nx_io.save_npy file rows;
-      let t = Nx_io.load_npy file in
+      Nx_io_unix.save file (Nx_io.Npy.encode rows) |> Result.error_to_failure;
+      let t =
+        Nx_io_unix.load file Nx_io.Npy.decode |> Result.error_to_failure
+      in
       let reversed = Nx.take ~axis:0 (ids [ 2L; 1L; 0L ]) rows in
-      Nx_io.save_npy next reversed;
+      Nx_io_unix.save next (Nx_io.Npy.encode reversed)
+      |> Result.error_to_failure;
       let at = ids [ 0L; 2L ] in
       let want x = Nx.to_array (Nx.cast Nx.float32 (Nx.take ~axis:0 at x)) in
       let got first = Nx.to_array (Distil.targets next t ~first at) in
@@ -590,7 +593,8 @@ let v2_recipe =
 let with_npz entries f =
   let file = Filename.temp_file "tessera" ".npz" in
   Fun.protect ~finally:(fun () -> Sys.remove file) @@ fun () ->
-  Nx_io.save_npz file (Nx_io.Archive.of_list entries);
+  Nx_io_unix.save file (Nx_io.Npz.encode (Nx_io.Archive.of_list entries))
+  |> Result.error_to_failure;
   f file
 
 let heads_round_trip =

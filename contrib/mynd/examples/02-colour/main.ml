@@ -33,7 +33,11 @@ let () =
   (* The photograph quartered both ways. sRGB's encoding is concave, so the
      encoding of a mean of light is at least the mean of the encodings:
      averaging light gives lighter pixels where light and dark meet. *)
-  let img = Mynd.convert Nx.float32 (Nx_io.load_image "../chelsea.png") in
+  let img =
+    Mynd.convert Nx.float32
+      (Nx_io_unix.load "../chelsea.png" Nx_io.Image.decode
+      |> Result.error_to_failure)
+  in
   let quarter = Mynd.Sample.resize ~edge:`Replicate `Triangle (75, 113) in
   let encoded = quarter img and light = in_light quarter img in
   let codes x = Nx.mul_s x 255. in

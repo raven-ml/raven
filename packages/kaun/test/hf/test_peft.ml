@@ -239,7 +239,10 @@ let tiny dt ~tied entries =
    entries of the same names. *)
 let checkpoint ~tied base =
   let file = if tied then "base.safetensors" else "base_untied.safetensors" in
-  let stored = Nx_io.load_safetensors (golden // file) in
+  let stored =
+    Nx_io_unix.load (golden // file) Nx_io.Safetensors.decode
+    |> Result.error_to_failure
+  in
   let entry name =
     let from = if Archive.find name base = None then stored else base in
     (name, Nx.P (Archive.float f64 name from))
@@ -309,7 +312,10 @@ let base_of file m =
 
 let load_tied () =
   let dir = golden // "tied" in
-  let file = Nx_io.load_safetensors (dir // weights_file) in
+  let file =
+    Nx_io_unix.load (dir // weights_file) Nx_io.Safetensors.decode
+    |> Result.error_to_failure
+  in
   let t = Peft.load f32 dir in
   equal ~msg:"scale" scale (Lora.Rs_alpha 3.) t.scale;
   equal ~msg:"dropout" float_exact 0.1 t.dropout;
@@ -330,7 +336,10 @@ let load_tied () =
 
 let load_untied () =
   let dir = golden // "untied" in
-  let file = Nx_io.load_safetensors (dir // weights_file) in
+  let file =
+    Nx_io_unix.load (dir // weights_file) Nx_io.Safetensors.decode
+    |> Result.error_to_failure
+  in
   let t = Peft.load f32 dir in
   equal ~msg:"scale" scale (Lora.Alpha 4.) t.scale;
   equal ~msg:"dropout" float_exact 0. t.dropout;
@@ -709,7 +718,9 @@ let load_duplicate_patterns =
 let with_entries entries =
   let dir = temp_dir () in
   write (dir // config_file) {|{"peft_type": "LORA"}|};
-  Nx_io.save_safetensors (dir // weights_file) (Archive.of_list entries);
+  Nx_io_unix.save (dir // weights_file)
+    (Nx_io.Safetensors.encode (Archive.of_list entries))
+  |> Result.error_to_failure;
   dir
 
 let zeros shape = Nx.P (Nx.zeros f32 shape)
@@ -1101,11 +1112,13 @@ let save_entries () =
          (p ^ "tok.lora_embedding_B", entry_of (Nx.P (Nx.transpose table.a)));
          (p ^ "tok.base_layer.weight", entry_of (Nx.P weight));
        ])
-    (entries_of (Nx_io.load_safetensors path));
+    (entries_of
+       (Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure));
   equal ~msg:"metadata"
     (list (pair string string))
     [ ("format", "pt") ]
-    (Nx_io.load_safetensors_metadata path)
+    (Nx_io_unix.load path Nx_io.Safetensors.decode_metadata
+    |> Result.error_to_failure)
 
 (* The config of the record that is the golden raven/tied: the keys load reads,
    then what PEFT needs to rebuild the layers. [r] is the rank of two modules of
@@ -1197,7 +1210,7 @@ let save_refuses =
   in
   let lacks dt =
     Printf.sprintf
-      "Nx_io.save_safetensors: base_model.model.m.base_layer.weight: \
+      "Nx_io.Safetensors.encode: base_model.model.m.base_layer.weight: \
        SafeTensors has no %s"
       (Nx.Dtype.name dt)
   in
@@ -1532,7 +1545,10 @@ let forwards =
     (fun (name, tied) ->
       let t = Peft.load f64 (golden // name) in
       let expected =
-        Nx_io.load_safetensors (golden // "expected.safetensors")
+        Nx_io_unix.load
+          (golden // "expected.safetensors")
+          Nx_io.Safetensors.decode
+        |> Result.error_to_failure
       in
       let ids = Archive.tensor Nx.int64 "ids" expected in
       let want = floats (Archive.tensor f64 name expected) in
@@ -1568,7 +1584,10 @@ let forwards =
 let forwards_base () =
   let (Peft_records.Record t) = Peft_records.tied in
   let name = "embed_tokens.weight" in
-  let stored = Nx_io.load_safetensors (golden // "base.safetensors") in
+  let stored =
+    Nx_io_unix.load (golden // "base.safetensors") Nx_io.Safetensors.decode
+    |> Result.error_to_failure
+  in
   raises
     (Failure
        "Kaun_hf.Peft.merge: embed_tokens.weight: other elements than the \
@@ -2098,8 +2117,10 @@ let merge_as_lora =
 let by_with = "Kaun_hf.Peft.with_base"
 
 let stored_checkpoint ~tied =
-  Nx_io.load_safetensors
+  Nx_io_unix.load
     (golden // if tied then "base.safetensors" else "base_untied.safetensors")
+    Nx_io.Safetensors.decode
+  |> Result.error_to_failure
 
 (* PEFT's adapter of the tied model carries a base weight of the table and one
    of the head, and the tied checkpoint stores the table alone. *)
@@ -2210,8 +2231,10 @@ let split_checkpoint ~tied dt =
   List.map
     (fun (file, names, metadata) ->
       let path = dir // file in
-      Nx_io.save_safetensors ~metadata path
-        (Archive.of_list (List.map entry names));
+      Nx_io_unix.save path
+        (Nx_io.Safetensors.encode ~metadata
+           (Archive.of_list (List.map entry names)))
+      |> Result.error_to_failure;
       path)
     [
       ("model-00001-of-00002.safetensors", block, [ ("format", "pt") ]);
@@ -2223,7 +2246,10 @@ let split_checkpoint ~tied dt =
 (* The entries of [file] merged: each as with_base gives it, an adapted module's
    weight as Lora.merge merges it. *)
 let merged_entries (type c) (dt : (float, c) Nx.dtype) (t : _ Peft.t) file =
-  let a = Peft.with_base t (Nx_io.load_safetensors file) in
+  let a =
+    Peft.with_base t
+      (Nx_io_unix.load file Nx_io.Safetensors.decode |> Result.error_to_failure)
+  in
   let adapter name =
     if not (String.ends_with ~suffix:".weight" name) then None
     else
@@ -2238,7 +2264,9 @@ let merged_entries (type c) (dt : (float, c) Nx.dtype) (t : _ Peft.t) file =
     | Some l -> (name, entry_of (Nx.P (Lora.merge ~scale:t.scale l w)))
     | None -> (name, entry_of (Nx.P w))
   in
-  List.map merged (Archive.names (Nx_io.load_safetensors file))
+  List.map merged
+    (Archive.names
+       (Nx_io_unix.load file Nx_io.Safetensors.decode |> Result.error_to_failure))
 
 let params_of m =
   List.rev
@@ -2273,14 +2301,25 @@ let merge_files_law =
           let base = Filename.basename file in
           equal ~msg:(base ^ "'s metadata")
             (list (pair string string))
-            (Nx_io.load_safetensors_metadata file)
-            (Nx_io.load_safetensors_metadata (out dir file));
+            (Nx_io_unix.load file Nx_io.Safetensors.decode_metadata
+            |> Result.error_to_failure)
+            (Nx_io_unix.load (out dir file) Nx_io.Safetensors.decode_metadata
+            |> Result.error_to_failure);
           equal ~msg:base entries (merged_entries dt t file)
-            (entries_of (Nx_io.load_safetensors (out dir file))))
+            (entries_of
+               (Nx_io_unix.load (out dir file) Nx_io.Safetensors.decode
+               |> Result.error_to_failure)))
         files;
       (* The merging section's law: the model read from the merged files is the
          merged adapted model, bit for bit. *)
-      let union fs = Archive.union (List.map Nx_io.load_safetensors fs) in
+      let union fs =
+        Archive.union
+          (List.map
+             (fun f ->
+               Nx_io_unix.load f Nx_io.Safetensors.decode
+               |> Result.error_to_failure)
+             fs)
+      in
       let m = tiny dt ~tied (Peft.with_base t (union files)) in
       let adapted =
         Lora.adapted
@@ -2305,7 +2344,9 @@ let merge_files_tied_table () =
   in
   let files = split_checkpoint ~tied:false f32 in
   is_some ~msg:"the checkpoint's head"
-    (Archive.find "lm_head.weight" (Nx_io.load_safetensors (List.nth files 1)));
+    (Archive.find "lm_head.weight"
+       (Nx_io_unix.load (List.nth files 1) Nx_io.Safetensors.decode
+       |> Result.error_to_failure));
   let dir = temp_dir () // "merged" in
   raises
     (Failure
@@ -2341,19 +2382,25 @@ let merge_files_refuses =
   let float8_head () =
     let dir = temp_dir () in
     let second = dir // "model-00002-of-00002.safetensors" in
-    Nx_io.save_safetensors second
-      (Archive.of_list
-         [
-           ("embed_tokens.weight", Nx.P (Nx.zeros f32 [| 11; 6 |]));
-           ("lm_head.weight", Nx.P (Nx.zeros Nx.float8_e4m3fn [| 11; 6 |]));
-         ]);
+    Nx_io_unix.save second
+      (Nx_io.Safetensors.encode
+         (Archive.of_list
+            [
+              ("embed_tokens.weight", Nx.P (Nx.zeros f32 [| 11; 6 |]));
+              ("lm_head.weight", Nx.P (Nx.zeros Nx.float8_e4m3fn [| 11; 6 |]));
+            ]))
+    |> Result.error_to_failure;
     [ List.hd (split_checkpoint ~tied:false f32); second ]
   in
   (* Two files of one name, in two directories. *)
   let twice () =
     let first = List.hd (split_checkpoint ~tied:false f32) in
     let other = temp_dir () // Filename.basename first in
-    Nx_io.save_safetensors other (Nx_io.load_safetensors first);
+    Nx_io_unix.save other
+      (Nx_io.Safetensors.encode
+         (Nx_io_unix.load first Nx_io.Safetensors.decode
+         |> Result.error_to_failure))
+    |> Result.error_to_failure;
     split_checkpoint ~tied:false f32 @ [ other ]
   in
   (* Two files whose names differ only in case. *)
@@ -2362,7 +2409,11 @@ let merge_files_refuses =
     let other =
       temp_dir () // String.uppercase_ascii (Filename.basename first)
     in
-    Nx_io.save_safetensors other (Nx_io.load_safetensors first);
+    Nx_io_unix.save other
+      (Nx_io.Safetensors.encode
+         (Nx_io_unix.load first Nx_io.Safetensors.decode
+         |> Result.error_to_failure))
+    |> Result.error_to_failure;
     split_checkpoint ~tied:false f32 @ [ other ]
   in
   let row name exn call = (name, exn, call) in
@@ -2509,7 +2560,13 @@ let merge_files_base () =
       ()
   in
   let files = split_checkpoint ~tied:false f32 in
-  let stored = Archive.union (List.map Nx_io.load_safetensors files) in
+  let stored =
+    Archive.union
+      (List.map
+         (fun f ->
+           Nx_io_unix.load f Nx_io.Safetensors.decode |> Result.error_to_failure)
+         files)
+  in
   let differs name x =
     not_equal
       ~msg:(name ^ " in the checkpoint")
@@ -2525,7 +2582,12 @@ let merge_files_base () =
     (zeros_tiny f32 ~tied:false)
     files dir;
   let merged =
-    Archive.union (List.map (fun f -> Nx_io.load_safetensors (out dir f)) files)
+    Archive.union
+      (List.map
+         (fun f ->
+           Nx_io_unix.load (out dir f) Nx_io.Safetensors.decode
+           |> Result.error_to_failure)
+         files)
   in
   let written name = entry_of (Nx.P (Archive.float f32 name merged)) in
   equal ~msg:"the adapted entry" entry
@@ -2571,7 +2633,9 @@ let merge_files_fails_partway () =
         files dir);
   equal ~msg:"the first file" entries
     (merged_entries f32 t first)
-    (entries_of (Nx_io.load_safetensors (out dir first)));
+    (entries_of
+       (Nx_io_unix.load (out dir first) Nx_io.Safetensors.decode
+       |> Result.error_to_failure));
   equal ~msg:"the second file's path" (list string) [ "held" ]
     (listing (out dir second));
   equal ~msg:"dir, but the failed write's temporary file" (list string)

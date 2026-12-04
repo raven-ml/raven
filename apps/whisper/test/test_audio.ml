@@ -33,12 +33,30 @@ type wav =
 let column dt a = Nx.create dt [| Array.length a; 1 |] a
 
 let save path = function
-  | U8 a -> Nx_io.save_wav path ~rate:A.rate (column Nx.uint8 a)
-  | I16 a -> Nx_io.save_wav path ~rate:A.rate (column Nx.int16 a)
-  | I32 a -> Nx_io.save_wav path ~rate:A.rate (column Nx.int32 a)
-  | I64 a -> Nx_io.save_wav path ~rate:A.rate (column Nx.int64 a)
-  | F32 a -> Nx_io.save_wav path ~rate:A.rate (column Nx.float32 a)
-  | F64 a -> Nx_io.save_wav path ~rate:A.rate (column Nx.float64 a)
+  | U8 a ->
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~rate:A.rate (column Nx.uint8 a))
+      |> Result.error_to_failure
+  | I16 a ->
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~rate:A.rate (column Nx.int16 a))
+      |> Result.error_to_failure
+  | I32 a ->
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~rate:A.rate (column Nx.int32 a))
+      |> Result.error_to_failure
+  | I64 a ->
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~rate:A.rate (column Nx.int64 a))
+      |> Result.error_to_failure
+  | F32 a ->
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~rate:A.rate (column Nx.float32 a))
+      |> Result.error_to_failure
+  | F64 a ->
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~rate:A.rate (column Nx.float64 a))
+      |> Result.error_to_failure
 
 (* [x] rounded to float32. *)
 let f32 x = Int32.float_of_bits (Int32.bits_of_float x)
@@ -108,7 +126,9 @@ let refuses =
   test "load refuses more than 8 channels at speakers the file does not state"
     (fun () ->
       let path = temp_file ~suffix:".wav" () in
-      Nx_io.save_wav path ~rate:A.rate (Nx.zeros Nx.int16 [| 160; 9 |]);
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~rate:A.rate (Nx.zeros Nx.int16 [| 160; 9 |]))
+      |> Result.error_to_failure;
       raises_match
         (fun e -> Exn.failure ~sub:"9 channels" e && Exn.failure ~sub:path e)
         (fun () -> A.load path))
@@ -117,8 +137,10 @@ let silent =
   cases "load refuses channels at speakers that are not mixed"
     ~id:(Printf.sprintf "0x%x") [ 0x808; 0x28000 ] (fun mask ->
       let path = temp_file ~suffix:".wav" () in
-      Nx_io.save_wav path ~channel_mask:mask ~rate:A.rate
-        (Nx.ones Nx.int16 [| 160; 2 |]);
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~channel_mask:mask ~rate:A.rate
+           (Nx.ones Nx.int16 [| 160; 2 |]))
+      |> Result.error_to_failure;
       raises_match
         (fun e ->
           Exn.failure ~sub:(Printf.sprintf "0x%x" mask) e
@@ -131,7 +153,9 @@ let top_rate =
   test "load refuses rates past 1048575 Hz" (fun () ->
       let path rate =
         let p = temp_file ~suffix:".wav" () in
-        Nx_io.save_wav p ~rate (Nx.ones Nx.int16 [| 100; 1 |]);
+        Nx_io_unix.save p
+          (Nx_io.Audio.encode_wav ~rate (Nx.ones Nx.int16 [| 100; 1 |]))
+        |> Result.error_to_failure;
         p
       in
       let top = path 1_048_575 in
@@ -146,7 +170,9 @@ let top_rate =
 let no_rate =
   test "load refuses a file without a rate" (fun () ->
       let path = temp_file ~suffix:".wav" () in
-      Nx_io.save_wav path ~rate:1 (Nx.zeros Nx.int16 [| 160; 1 |]);
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~rate:1 (Nx.zeros Nx.int16 [| 160; 1 |]))
+      |> Result.error_to_failure;
       let b =
         Bytes.of_string (In_channel.with_open_bin path In_channel.input_all)
       in
@@ -154,7 +180,9 @@ let no_rate =
       Bytes.set_int32_le b 24 0l;
       Bytes.set_int32_le b 28 0l;
       Out_channel.with_open_bin path (fun oc -> Out_channel.output_bytes oc b);
-      equal int 0 (Nx_io.Audio.rate (Nx_io.load_audio path));
+      equal int 0
+        (Nx_io.Audio.rate
+           (Nx_io_unix.load path Nx_io.Audio.decode |> Result.error_to_failure));
       raises_match
         (fun e -> Exn.failure ~sub:"0 Hz" e && Exn.failure ~sub:path e)
         (fun () -> A.load path))
@@ -172,7 +200,10 @@ let int8 =
 (* upstream/resample.npz holds upstream's load_audio, ffmpeg's int16 samples, of
    each of the files beside it, and of the first samples of a 44.1 kHz clip
    ("short.x") for each length of "short.lengths". *)
-let resampled = lazy (Nx_io.load_npz "upstream/resample.npz")
+let resampled =
+  lazy
+    (Nx_io_unix.load "upstream/resample.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let resampled_entry dt key =
   match Nx_io.Archive.find key (Lazy.force resampled) with
@@ -215,7 +246,10 @@ let ffmpeg_files =
       ("stereo96001.wav", 96_001);
     ]
     (fun (path, from) ->
-      let a = Nx_io.load_audio ("upstream/" ^ path) in
+      let file = "upstream/" ^ path in
+      let a =
+        Nx_io_unix.load file Nx_io.Audio.decode |> Result.error_to_failure
+      in
       equal int from (Nx_io.Audio.rate a);
       ffmpeg ~n:(Nx_io.Audio.length a) ~from
         (resampled_entry Nx.int16 path)
@@ -232,8 +266,10 @@ let ffmpeg_short =
     (fun n ->
       let n = Int64.to_int n in
       let path = temp_file ~suffix:".wav" () in
-      Nx_io.save_wav path ~rate:44_100
-        (Nx.reshape [| n; 1 |] (Nx.slice [ R (0, n) ] x));
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~rate:44_100
+           (Nx.reshape [| n; 1 |] (Nx.slice [ R (0, n) ] x)))
+      |> Result.error_to_failure;
       ffmpeg ~n ~from:44_100
         (resampled_entry Nx.int16 (Printf.sprintf "short.%d" n))
         (A.load path))
@@ -274,7 +310,9 @@ let mixes =
       let v j = Float.of_int (j + 1) /. 16. in
       let x = Nx.init Nx.float64 [| 160; c |] (fun i -> v i.(1)) in
       let path = temp_file ~suffix:".wav" () in
-      Nx_io.save_wav path ~channel_mask:mask ~rate:A.rate x;
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~channel_mask:mask ~rate:A.rate x)
+      |> Result.error_to_failure;
       let w = Array.of_list (List.map weight speakers) in
       let w = if c = 1 then [| 1. |] else w in
       let total = Array.fold_left ( +. ) 0. w in
@@ -314,7 +352,9 @@ let stream =
       cover "phases interpolated" (from = 44_101);
       cover "several channels" (c > 1);
       let path = temp_file ~suffix:".wav" () in
-      Nx_io.save_wav path ~rate:from (Nx.create Nx.int16 [| n; c |] x);
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~rate:from (Nx.create Nx.int16 [| n; c |] x))
+      |> Result.error_to_failure;
       let whole = A.load_rows ~rows:(Int.max 1 n) path in
       equal (array int32)
         (bits (Nx.to_array whole))
@@ -330,7 +370,10 @@ let stream_flac =
 
 (* Log-mel *)
 
-let golden = lazy (Nx_io.load_npz "upstream/audio.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "upstream/audio.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry dt key =
   match Nx_io.Archive.find key (Lazy.force golden) with
@@ -457,7 +500,10 @@ let int16_path =
     (fun () ->
       let x = Nx.create Nx.int16 [| Array.length tone |] tone in
       let path = temp_file ~suffix:".wav" () in
-      Nx_io.save_wav path ~rate:A.rate (Nx.reshape [| Array.length tone; 1 |] x);
+      Nx_io_unix.save path
+        (Nx_io.Audio.encode_wav ~rate:A.rate
+           (Nx.reshape [| Array.length tone; 1 |] x))
+      |> Result.error_to_failure;
       let of_file = A.log_mel ~n_mels:80 (A.load path) in
       let of_array =
         A.log_mel ~n_mels:80 (Nx.div_s (Nx.cast Nx.float32 x) 32768.)

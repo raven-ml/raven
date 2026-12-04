@@ -35,7 +35,9 @@ let ensemble kind ~name file =
     None
   end
   else
-    let e = Nx_io.load_safetensors p in
+    let e =
+      Nx_io_unix.load p Nx_io.Safetensors.decode |> Result.error_to_failure
+    in
     Some { name; e; n = (ints (get Nx.int64 "n" e)).(0) }
 
 let rows set = ints (get Nx.int64 "rows" set.e)

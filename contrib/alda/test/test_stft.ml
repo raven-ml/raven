@@ -8,7 +8,10 @@ module F = Alda.Frames
 
 (* torch.istft's inverses and numpy's least-squares ones, from golden/istft.npz
    (contrib/alda/test/gen/istft.py) *)
-let golden = lazy (Nx_io.load_npz "golden/istft.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/istft.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry dt key =
   match Nx_io.Archive.find key (Lazy.force golden) with

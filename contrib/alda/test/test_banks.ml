@@ -8,7 +8,10 @@ module M = Alda.Mel
 
 (* librosa's banks at float64 and Whisper's mel_filters.npz, from
    golden/banks.npz (contrib/alda/test/gen/banks.py) *)
-let golden = lazy (Nx_io.load_npz "golden/banks.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/banks.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry dt key =
   match Nx_io.Archive.find key (Lazy.force golden) with

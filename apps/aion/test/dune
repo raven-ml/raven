@@ -39,7 +39,17 @@
   test_transformer
   test_roar)
  (modules :standard \ test_gpu)
- (libraries aion aion_support nx nx.io kaun.hf rig rune windtrap ymir)
+ (libraries
+  aion
+  aion_support
+  nx
+  nx.io
+  nx.io.unix
+  kaun.hf
+  rig
+  rune
+  windtrap
+  ymir)
  (deps
   (glob_files upstream/*.safetensors)
   (glob_files mmu/*)))
@@ -58,6 +68,7 @@
   aion_support
   nx
   nx.io
+  nx.io.unix
   rig
   rig.gpus
   rune

@@ -38,7 +38,10 @@ let gpt2_124m : Gpt2.config =
 
 let load_weights () =
   match local_file "model.safetensors" with
-  | Some path -> (gpt2_124m, Nx_io.load_safetensors path)
+  | Some path ->
+      ( gpt2_124m,
+        Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure
+      )
   | None ->
       ( Gpt2.config_of_json (Kaun_hf.load_config "gpt2"),
         Kaun_hf.load_safetensors "gpt2" )

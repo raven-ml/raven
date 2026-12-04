@@ -31,7 +31,12 @@ let agree a b =
 let () =
   match Sys.argv with
   | [| _; committed; render |] ->
-      if agree (Nx_io.load_image committed) (Nx_io.load_image render) then
+      if
+        agree
+          (Nx_io_unix.load committed Nx_io.Image.decode
+          |> Result.error_to_failure)
+          (Nx_io_unix.load render Nx_io.Image.decode |> Result.error_to_failure)
+      then
         Out_channel.with_open_bin render (fun oc ->
             output_string oc
               (In_channel.with_open_bin committed In_channel.input_all))

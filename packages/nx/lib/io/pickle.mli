@@ -3,7 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Pickles decoded with their calls as data. [Nx_io.load_pytorch] states the
+(** Pickles decoded with their calls as data. [Nx_io.Pytorch.decode] states the
     language accepted, and this module the machine's own rules.
 
     The decoded value is a graph of {e nodes}, each made by one opcode and
@@ -85,8 +85,8 @@ val decode : bytes -> pos:int -> decoded
 (** [decode b ~pos] is the pickle at [pos] in [b]. The [Dynarray]s of its nodes
     must not be changed.
 
-    Raises [Failure] naming the byte, counted from [pos], if the pickle is
-    malformed or uses an opcode [Nx_io.load_pytorch] refuses. *)
+    Raises {!Fail.Malformed} naming the byte, counted from [pos], if the pickle
+    is malformed or uses an opcode [Nx_io.Pytorch.decode] refuses. *)
 
 val atom : decoded -> char -> string -> int
 (** [atom d kind s] is the atom of the string [s] of [kind] in [d]: ['S'] a

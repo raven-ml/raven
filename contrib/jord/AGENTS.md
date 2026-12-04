@@ -60,14 +60,14 @@ are quill notebooks, checked as raven's `CONTRIBUTING.md` says.
   `test/rasterio/parity.exe` compares the rules with rasterio on labels and
   landmasks that live outside the repository (its dune file names them), so
   no test runs it; `parity.exe landmask` reads real landmasks through
-  `Nx_io.load_tiff` and `Jord_geotiff`. `bench/` times each rule on a tile
+  `Nx_io.Tiff.decode` and `Jord_geotiff`. `bench/` times each rule on a tile
   (`dune build @contrib/jord/bench/bench`).
 
 ## Boundaries
 
 - **nx.io** owns the TIFF container (directories, strips and tiles,
   codecs, BigTIFF). `Jord_geotiff` reads and makes `Nx_io.Tiff.value` tags:
-  `Nx_io.load_tiff` gives them, `Nx_io.save_tiff ~tags` writes them, and
+  `Nx_io.Tiff.decode` gives them, `Nx_io.Tiff.encode ~tags` writes them, and
   nothing in jord parses a TIFF file.
 - **ymir** is astronomy's; jord does not depend on it. Its `Region`
   computes exact cell-polygon areas; `Rasterize.areas` computes its own,

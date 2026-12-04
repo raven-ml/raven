@@ -93,7 +93,9 @@ let model name =
       (match name with
       | "base" -> Hub.weights Base
       | "large" -> Hub.weights Large
-      | file -> Nx_io.load_safetensors file)
+      | file ->
+          Nx_io_unix.load file Nx_io.Safetensors.decode
+          |> Result.error_to_failure)
   with Failure m | Sys_error m -> fail "--model %s: %s" name m
 
 (* Computing at a device *)

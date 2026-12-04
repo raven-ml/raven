@@ -11,6 +11,7 @@ The structure that the transformations and optimizers take, `Nx.Ptree.instantiat
 #require "vega"
 #require "nx"
 #require "nx.io"
+#require "nx.io.unix"
 ```
 
 ```ocaml {.run}
@@ -53,7 +54,7 @@ Each layer's `walk` names its own fields (`w`, and `b` when the layer has a bias
 
 ## Saving and loading
 
-`Nx_io.Archive.of_value` turns a value into the archive of its tensors, and `Nx_io.save_safetensors` writes it. Reading back takes a value of the same shape, which a restart already holds: `Nx_io.Archive.to_value ~like` replaces its tensors with the archive's entries of the same names. `like` supplies the record, the list lengths, the options that are present, and each tensor's dtype, shape and placement, where the entry is placed; its tensors' elements are not read:
+`Nx_io.Archive.of_value` turns a value into the archive of its tensors, and `Nx_io.Safetensors.encode` writes it. Reading back takes a value of the same shape, which a restart already holds: `Nx_io.Archive.to_value ~like` replaces its tensors with the archive's entries of the same names. `like` supplies the record, the list lengths, the options that are present, and each tensor's dtype, shape and placement, where the entry is placed; its tensors' elements are not read:
 
 ```ocaml {.run}
 let () =
@@ -67,9 +68,13 @@ let () =
   let params = init () in
 
   let path = Filename.temp_file "kaun-doc" ".safetensors" in
-  Nx_io.save_safetensors path (Nx_io.Archive.of_value ~prefix:"model" mlp params);
+  Nx_io_unix.save path
+    (Nx_io.Safetensors.encode (Nx_io.Archive.of_value ~prefix:"model" mlp params))
+  |> Result.error_to_failure;
 
-  let file = Nx_io.load_safetensors path in
+  let file =
+    Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure
+  in
   List.iter print_endline (Nx_io.Archive.names file);
   (* model.l1.b, model.l1.w, model.l2.b, model.l2.w *)
 
@@ -101,7 +106,7 @@ Nothing is converted: `like` states the dtype it expects, so a restart that name
 
 Loading reads the file's header. Where the system can map the file, each aligned entry is a host value over the file's pages, read when it is first used. Loading a 2.5 GB file takes milliseconds and allocates nothing.
 
-**A file must not change while a tensor read from it is alive.** Truncating or rewriting it in place changes the tensors' values or kills the process. Replace a file by writing a new one and renaming it over the old one, which is what `Nx_io.save_safetensors` does: saving over the path you loaded from is safe. `Nx.copy` gives a tensor that no longer depends on its file. The file stays mapped until the garbage collector has collected the last tensor over it, which can be later than the last use; on Windows it cannot be deleted until then. Keep weight files on a local disk.
+**A file must not change while a tensor read from it is alive.** Truncating or rewriting it in place changes the tensors' values or kills the process. Replace a file by writing a new one and renaming it over the old one, which is what `Nx_io_unix.save` does: saving over the path you loaded from is safe. `Nx.copy` gives a tensor that no longer depends on its file. The file stays mapped until the garbage collector has collected the last tensor over it, which can be later than the last use; on Windows it cannot be deleted until then. Keep weight files on a local disk.
 
 ## One file, several sections
 
@@ -121,15 +126,19 @@ let () =
   let optim = Vega.adam_ptree mlp in
 
   let path = Filename.temp_file "kaun-doc" ".safetensors" in
-  Nx_io.save_safetensors path
-    (Nx_io.Archive.union
-       [
-         Nx_io.Archive.of_value ~prefix:"model" mlp params;
-         Nx_io.Archive.of_value ~prefix:"optim" optim ostate;
-       ]);
+  Nx_io_unix.save path
+    (Nx_io.Safetensors.encode
+       (Nx_io.Archive.union
+          [
+            Nx_io.Archive.of_value ~prefix:"model" mlp params;
+            Nx_io.Archive.of_value ~prefix:"optim" optim ostate;
+          ]))
+  |> Result.error_to_failure;
 
   (* Resuming: each section is read with its own structure. *)
-  let file = Nx_io.load_safetensors path in
+  let file =
+    Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure
+  in
   let like = init () in
   let params = Nx_io.Archive.to_value ~prefix:"model" mlp ~like file in
   let ostate =
@@ -275,4 +284,4 @@ There is no per-architecture loader in the library. [`examples/05-llama`](https:
 - [PyTorch Comparison](05-pytorch-comparison.md): `state_dict`, `torch.save`, and `from_pretrained` in kaun terms
 - [Layers and Models](02-layers-and-models.md): where the names come from
 
-<!-- quill 38fde3f9e042c292b3f6ff9f413eb13e -->
+<!-- quill cdd1ec1ed229515894bf3cc88252f2ae -->

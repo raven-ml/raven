@@ -6,7 +6,8 @@
 open Windtrap
 module V = Mynd
 
-let archive file = (file, lazy (Nx_io.load_npz file))
+let archive file =
+  (file, lazy (Nx_io_unix.load file Nx_io.Npz.decode |> Result.error_to_failure))
 
 (* pycocotools' mask IoU, from golden/annot.npz
    (contrib/mynd/test/gen/annot.py); scipy's connected-component labels, from
@@ -316,7 +317,10 @@ let reconstruct_compiled =
    golden/morphology.npz (contrib/mynd/test/gen/morphology.py), takes the
    background's connectivity as its structure. The frame comes from a predicate
    on the index, which holds for masks of one row or column too. *)
-let morphology = lazy (Nx_io.load_npz "golden/morphology.npz")
+let morphology =
+  lazy
+    (Nx_io_unix.load "golden/morphology.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let holes =
   cases "filling holes by reconstruction is scipy's" ~id:fst

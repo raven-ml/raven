@@ -3,14 +3,15 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Audio files. {!Nx_io.Audio} and {!Nx_io.load_audio} document them. *)
+(** Audio files. {!Nx_io.Audio} and {!Nx_io.Audio.decode} document them. *)
 
 type t
 
 val read : string -> Rig.Buffer.t -> t
-(** [read path file] is the audio file of the disk buffer [file] of [path].
+(** [read path file] is the audio file of the bytes [file] named [path].
 
-    Raises [Failure] without the path as {!Nx_io.load_audio} states. *)
+    Raises {!Fail.Malformed} without the name as {!Nx_io.Audio.decode} states.
+*)
 
 val rate : t -> int
 val length : t -> int
@@ -18,13 +19,12 @@ val channels : t -> int
 val bits : t -> int
 val channel_mask : t -> int
 
-val samples : t -> Nx.host Nx.packed
-(** Raises [Failure] starting with the path as {!Nx_io.Audio.samples} states. *)
+val samples : t -> (Nx.host Nx.packed, string) result
+(** As {!Nx_io.Audio.samples}. *)
 
-val blocks : ?row:int -> t -> rows:int -> Nx.host Nx.packed Seq.t
-(** Raises [Invalid_argument] naming [Nx_io.Audio.blocks], and [Failure]
-    starting with the path, as {!Nx_io.Audio.blocks} states. *)
+val blocks :
+  ?row:int -> t -> rows:int -> (Nx.host Nx.packed, string) result Seq.t
+(** As {!Nx_io.Audio.blocks}. *)
 
-val window : t -> row:int -> rows:int -> Nx.host Nx.packed
-(** Raises [Invalid_argument] naming [Nx_io.Audio.window], and [Failure]
-    starting with the path, as {!Nx_io.Audio.window} states. *)
+val window : t -> row:int -> rows:int -> (Nx.host Nx.packed, string) result
+(** As {!Nx_io.Audio.window}. *)

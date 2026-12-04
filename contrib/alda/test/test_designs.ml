@@ -8,7 +8,10 @@ module I = Alda.Iir
 
 (* scipy.signal's butter, cheby1, cheby2 and ellip as sections, and bilinear_zpk
    with zpk2sos, from golden/designs.npz (contrib/alda/test/gen/designs.py) *)
-let golden = lazy (Nx_io.load_npz "golden/designs.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/designs.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry dt key =
   match Nx_io.Archive.find key (Lazy.force golden) with
@@ -282,7 +285,10 @@ let meet =
    rad/s, from y_n's zeros at 3n + 60 digits (contrib/alda/test/gen/bessel.py).
    A low pass at a fifth of the rate maps its digital poles [z] back to the
    prototype's [(z - 1) / ((z + 1) tan (π / 5))], well conditioned there. *)
-let bessel_golden = lazy (Nx_io.load_npz "golden/bessel.npz")
+let bessel_golden =
+  lazy
+    (Nx_io_unix.load "golden/bessel.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let bessel_entry dt key =
   match Nx_io.Archive.find key (Lazy.force bessel_golden) with
@@ -363,7 +369,10 @@ let bessel_scipy =
    outside the unit circle included (golden/digital.npz,
    contrib/alda/test/gen/digital.py), and its cascade is the factor form [gain Π
    (1 - zᵢ z⁻¹) / Π (1 - pⱼ z⁻¹)]. *)
-let digital_golden = lazy (Nx_io.load_npz "golden/digital.npz")
+let digital_golden =
+  lazy
+    (Nx_io_unix.load "golden/digital.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let digital_entry dt key =
   match Nx_io.Archive.find key (Lazy.force digital_golden) with

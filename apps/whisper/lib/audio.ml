@@ -309,13 +309,13 @@ let block = 1 lsl 16
 let max_rate = (1 lsl 20) - 1
 
 let load_rows ~rows path =
-  let a = Nx_io.load_audio path in
+  let a = Nx_io_unix.load path Nx_io.Audio.decode |> Result.error_to_failure in
   let r = Nx_io.Audio.rate a and n = Nx_io.Audio.length a in
   if r <= 0 then failf "%s: a rate of %d Hz" path r;
   if r > max_rate then
     failf "%s: a rate of %d Hz, past the %d Hz Whisper reads" path r max_rate;
   let w = weights path a in
-  let blocks = Nx_io.Audio.blocks a ~rows in
+  let blocks = Seq.map Result.error_to_failure (Nx_io.Audio.blocks a ~rows) in
   (* [⌈n rate / r⌉] samples, written as they complete. *)
   let out = ref (Nx.zeros Nx.float32 [| ((n * rate) + r - 1) / r |]) in
   let write j y =

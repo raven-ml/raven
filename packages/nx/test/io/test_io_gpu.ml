@@ -26,8 +26,13 @@ let truncated_child path =
   | Ok d -> (
       let module G = (val Nx.devices [ d ]) in
       let n = 1 lsl 14 in
-      Nx_io.save_npy path (Nx.create Nx.float32 [| n |] (Array.make n 1.));
-      let x = Nx.unpack Nx.float32 (Nx_io.load_npy path) in
+      Nx_io_unix.save path
+        (Nx_io.Npy.encode (Nx.create Nx.float32 [| n |] (Array.make n 1.)))
+      |> Result.error_to_failure;
+      let x =
+        Nx.unpack Nx.float32
+          (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure)
+      in
       let fd = Unix.openfile path [ Unix.O_WRONLY ] 0 in
       Unix.ftruncate fd 4;
       Unix.close fd;

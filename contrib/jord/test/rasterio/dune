@@ -7,10 +7,18 @@
 ;   parity.exe project DIR   writes DIR/jord_*.npy, the labels in UTM 33N;
 ;   (rasterio, outside the repository, writes DIR/<tile>.* from them);
 ;   parity.exe compare DIR MASKS   prints the cells where the owners differ,
-;     on the grids of the landmasks MASKS/<tile>.tiff, read by Nx_io.load_tiff;
+;     on the grids of the landmasks MASKS/<tile>.tiff, read by Nx_io.Tiff.decode;
 ;   parity.exe landmask FILE...    prints each landmask's grid, system, nodata
 ;     and land cells.
 
 (executable
  (name parity)
- (libraries jord jord.geotiff jord.geojson nx nx.io jsont jsont.bytesrw))
+ (libraries
+  jord
+  jord.geotiff
+  jord.geojson
+  nx
+  nx.io
+  nx.io.unix
+  jsont
+  jsont.bytesrw))

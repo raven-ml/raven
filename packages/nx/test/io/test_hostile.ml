@@ -26,10 +26,14 @@ let limited f () =
   f ()
 
 let dataset file path =
-  List.find (fun d -> H.path d = path) (snd (Nx_io.load_hdf5 (fixture file)))
+  let file = fixture file in
+  let ds =
+    snd (Nx_io_unix.load file Nx_io.Hdf5.decode |> Result.error_to_failure)
+  in
+  List.find (fun d -> H.path d = path) ds
 
 let gguf =
-  group "load_gguf"
+  group "Gguf.decode"
     [
       (* The counts of keys and of arrays, and every length the header states,
          among the bytes flipped. *)
@@ -37,12 +41,15 @@ let gguf =
         (limited (fun () ->
              let path = fixture "hostile.gguf" in
              equal ~msg:"the file's keys" int 4
-               (List.length (Nx_io.Gguf.metadata (Nx_io.load_gguf path)));
-             flips_load_or_fail Nx_io.load_gguf ~upto:300 (read path)));
+               (List.length
+                  (Nx_io.Gguf.metadata
+                     (Nx_io_unix.load path Nx_io.Gguf.decode
+                     |> Result.error_to_failure)));
+             flips_load_or_fail Nx_io.Gguf.decode ~upto:300 (read path)));
     ]
 
 let npz =
-  group "load_npz"
+  group "Npz.decode"
     [
       test
         "a deflated entry that declares more data than deflate can expand to \
@@ -58,11 +65,11 @@ let npz =
              Bytes.set_int32_le b (find "PK\001\002" 0 + 24) 0x40000000l;
              let path = file (Bytes.to_string b) in
              fails ~path ~naming:"declares more data" (fun () ->
-                 Nx_io.load_npz path)));
+                 Nx_io_unix.load path Nx_io.Npz.decode)));
     ]
 
 let pytorch =
-  group "load_pytorch"
+  group "Pytorch.decode"
     [
       cases "byte counts that pass an int's range are refused" ~id:fst
         [
@@ -74,7 +81,8 @@ let pytorch =
           limited
             (fun () ->
               let path = fixture name in
-              fails ~path ~naming (fun () -> Nx_io.load_pytorch path))
+              fails ~path ~naming (fun () ->
+                  Nx_io_unix.load path Nx_io.Pytorch.decode))
             ());
     ]
 

@@ -21,7 +21,10 @@ open Windtrap
 open Whisper_support
 module M = Whisper.Model
 
-let checkpoint = Nx_io.load_pytorch "upstream/small.pt"
+let checkpoint =
+  Nx_io_unix.load "upstream/small.pt" Nx_io.Pytorch.decode
+  |> Result.error_to_failure
+
 let model = M.of_checkpoint Nx.float32 checkpoint
 
 (* The checkpoint's own entries, as stored. *)
@@ -159,7 +162,9 @@ let structure =
         (Nx_io.Archive.names loaded))
 (* Forward passes *)
 
-let goldens = Nx_io.load_npz "upstream/small.npz"
+let goldens =
+  Nx_io_unix.load "upstream/small.npz" Nx_io.Npz.decode
+  |> Result.error_to_failure
 
 let golden dt name =
   match Nx_io.Archive.find name goldens with

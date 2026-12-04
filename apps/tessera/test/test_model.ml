@@ -210,7 +210,8 @@ let loading =
                   ("pre_ln", string_of_bool a.pre_ln);
                   ("width", string_of_int a.width);
                 ]
-                (Nx_io.load_safetensors_metadata file);
+                (Nx_io_unix.load file Nx_io.Safetensors.decode_metadata
+                |> Result.error_to_failure);
               let back = Model.load file in
               equal int m.heads back.heads;
               equal

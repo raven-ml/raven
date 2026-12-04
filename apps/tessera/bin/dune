@@ -8,6 +8,7 @@
   kaun.hf
   nx
   nx.io
+  nx.io.unix
   nx.ragged
   rig.gpus
   rune

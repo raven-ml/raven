@@ -536,10 +536,11 @@ let config_of_json json =
 (* Pretrained loading *)
 
 let from_file ~placement cfg dt path =
-  of_hf ~placement cfg dt (Nx_io.load_safetensors path)
+  of_hf ~placement cfg dt
+    (Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure)
 
 let from_gguf ~placement dt path =
-  let g = Nx_io.load_gguf path in
+  let g = Nx_io_unix.load path Nx_io.Gguf.decode |> Result.error_to_failure in
   let cfg = config_of_gguf g in
   (cfg, of_gguf ~placement cfg dt g)
 

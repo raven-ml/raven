@@ -24,4 +24,4 @@
 (executable
  (name ensemble_gate)
  (modules ensemble_gate)
- (libraries nx nx.io norn))
+ (libraries nx nx.io nx.io.unix norn))

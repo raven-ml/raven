@@ -5,7 +5,7 @@
  (names test_codec test_runs test_boxes test_masks test_summary)
  (modules support test_codec test_runs test_boxes test_masks test_summary)
  (package mynd)
- (libraries mynd mynd.coco nx nx.io jsont jsont.bytesrw windtrap)
+ (libraries mynd mynd.coco nx nx.io nx.io.unix jsont jsont.bytesrw windtrap)
  (deps
   (glob_files golden/*)))
 
@@ -15,4 +15,4 @@
 (executable
  (name coco_eval)
  (modules coco_eval)
- (libraries mynd.coco nx nx.io jsont.bytesrw))
+ (libraries mynd.coco nx nx.io nx.io.unix jsont.bytesrw))

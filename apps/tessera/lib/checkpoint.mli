@@ -18,7 +18,7 @@ val save :
   (('v, 's, 'd) Nx.t, 'd) U.t -> key:Nx.host Nx.Rng.key -> position:int -> unit
 (** [save file (module U) x ~key ~position] writes to the SafeTensors file
     [file] the state [x], [key] and [position]. After a crash, [file] holds the
-    previous state or the new one ([Nx_io.save_safetensors]). *)
+    previous state or the new one ({!Nx_io_unix.save}). *)
 
 val load :
   string ->
@@ -29,8 +29,8 @@ val load :
     wrote to [file], the state of [like]'s structure, each array placed where
     [like]'s lies.
 
-    Raises [Failure] as [Nx_io.load_safetensors] and [Nx_io.Archive.to_value]
-    do. *)
+    Raises [Failure] with the error of [Nx_io_unix.load] of
+    [Nx_io.Safetensors.decode], and as [Nx_io.Archive.to_value] does. *)
 
 val fresh : ('s, 'd) Nx.Ptree.t -> 's -> 's
 (** [fresh s x] is [x] with each array stored afresh, in C order on 16 bytes, as

@@ -303,7 +303,8 @@ let config_of_json json =
   }
 
 let from_file ~placement cfg dt path =
-  of_hf ~placement cfg dt (Nx_io.load_safetensors path)
+  of_hf ~placement cfg dt
+    (Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure)
 
 let from_pretrained ~placement ?(repo_id = "gpt2") dt =
   let cfg = config_of_json (Hf.load_config repo_id) in

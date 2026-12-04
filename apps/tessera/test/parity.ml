@@ -58,7 +58,10 @@ let check ~fixtures ~tile name m ~jit =
   let file f =
     Filename.concat fixtures (Printf.sprintf "emb/%s/%s%s.npy" tile name f)
   in
-  let npy dt f = Nx.unpack dt (Nx_io.load_npy (file f)) in
+  let npy dt f =
+    Nx.unpack dt
+      (Nx_io_unix.load (file f) Nx_io.Npy.decode |> Result.error_to_failure)
+  in
   let r = Nx.reshape (Nx.shape e) (npy Nx.float32 "") in
   let nan = Nx.to_array (Nx.isnan r) = Nx.to_array (Nx.isnan e) in
   let d = max_abs e r in

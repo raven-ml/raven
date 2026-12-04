@@ -77,23 +77,22 @@ val load : string -> Nx.host t
     numbers of pixels. *)
 
 val read : string -> Nx.host Nx.int64_t -> Nx.host t
-(** [read dir indices] is the pixels [indices] of the corpus [dir], as
-    {!take} of its {!load} is, in memory of its own. For each sensor in turn
-    it reads the pixels' offsets, then their observations, by their ranges of
-    [dir]'s files ({!Nx_io.load_npy_rows}): four calls, each made once the
-    one before it returns. So it reads from
-    storage only the pages that hold them, whether or not the system holds
-    the files in memory. A run reads random pixels with it, and a stretch of
-    positions with {!take} of the {!load}, whose pages the system reads
-    ahead in order.
+(** [read dir indices] is the pixels [indices] of the corpus [dir], as {!take}
+    of its {!load} is, in memory of its own. For each sensor in turn it reads
+    the pixels' offsets, then their observations, by their ranges of [dir]'s
+    files ({!Nx_io.Npy.decode_rows}): four calls, each made once the one before
+    it returns. So it reads from storage only the pages that hold them, whether
+    or not the system holds the files in memory. A run reads random pixels with
+    it, and a stretch of positions with {!take} of the {!load}, whose pages the
+    system reads ahead in order.
 
-    Raises [Invalid_argument] if [indices] is not 1-D or holds an index
-    outside \[[0], [n]) of a corpus of [n] pixels. Raises [Failure] naming
-    the file as {!Nx_io.load_npy_rows} does for a file it cannot read, and
-    for one that holds what a corpus cannot: offsets that decrease or reach
-    past the values, or values of another dtype or cells than the corpus's.
-    {!load} checks these of the whole corpus; [read] of the rows it reads, as
-    the files may have changed since. *)
+    Raises [Invalid_argument] if [indices] is not 1-D or holds an index outside
+    \[[0], [n]) of a corpus of [n] pixels. Raises [Failure] naming the file,
+    with the error of {!Nx_io_unix.load} for a file it cannot read, and for one
+    that holds what a corpus cannot: offsets that decrease or reach past the
+    values, or values of another dtype or cells than the corpus's. {!load}
+    checks these of the whole corpus; [read] of the rows it reads, as the files
+    may have changed since. *)
 
 val stream :
   key:Nx.host Nx.Rng.key -> n:int -> first:int -> int -> Nx.host Nx.int64_t

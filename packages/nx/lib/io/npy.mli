@@ -24,8 +24,8 @@ val header : (int -> int -> string) -> length:int -> header
 (** [header read ~length] is the header of the npy stream of [length] bytes that
     [read pos n] reads, [n] bytes from [pos], at most what remains.
 
-    Raises [Failure] if the header is malformed, or its data is not [length]
-    less the header's bytes. *)
+    Raises {!Fail.Malformed} if the header is malformed, or its data is not
+    [length] less the header's bytes. *)
 
 val value : header -> Rig.Buffer.t -> Nx.host Nx.packed
 (** [value h b] is the array of the stream [b] whose header is [h]
@@ -42,14 +42,14 @@ val rows :
   row:int array ->
   rows:int array ->
   Nx.host Nx.packed
-(** [rows ~by h file ~row ~rows] is [Nx_io.load_npy_rows]'s array of the
+(** [rows ~by h file ~row ~rows] is [Nx_io.Npy.decode_rows]'s array of the
     stream [file] whose header is [h], for windows of non-negative bounds
     and [row] and [rows] of one length.
 
     Raises [Invalid_argument] naming [by] if a window ends past [h]'s rows or
     the windows hold more than 2^53 elements, or rows where a row holds none,
-    and [Failure] if [h]'s array has no axis or lays out a row's elements
-    apart. *)
+    and {!Fail.Malformed} if [h]'s array has no axis or lays out a row's
+    elements apart. *)
 
 val encode : ?length:int -> ('v, 's) Nx_array.Dtype.t -> int array -> string
 (** [encode dt s] is the header of a C-order little-endian stream of [dt]

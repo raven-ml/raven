@@ -170,9 +170,10 @@ type window = {
 
 (* The first IFD, and the partial file it was decoded from. *)
 let rec first f p =
-  match Nx_io.decode_tiff p with
+  match Nx_io.Tiff.decode_partial p with
   | Ok ds -> (List.hd ds, p)
-  | Error rs -> first f (Fetch.fill f p rs)
+  | Error (`Missing rs) -> first f (Fetch.fill f p rs)
+  | Error (`Malformed e) -> failwith e
 
 (* Each round adds the ranges the last one lacked, and monotony keeps what
    was decoded, so the loop ends. *)
@@ -180,7 +181,8 @@ let rec block f p ~row ~col ~rows ~cols =
   let d, p = first f p in
   match Nx_io.Tiff.window d ~row ~col ~rows ~cols with
   | Ok x -> x
-  | Error rs -> block f (Fetch.fill f p rs) ~row ~col ~rows ~cols
+  | Error (`Missing rs) -> block f (Fetch.fill f p rs) ~row ~col ~rows ~cols
+  | Error (`Malformed e) -> failwith e
 
 let window s rule (asset : Jord_stac.asset) crs c =
   let f, p = Fetch.open_file s asset.href in

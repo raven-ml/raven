@@ -14,6 +14,7 @@
   jsont.bytesrw
   nx
   nx.io
+  nx.io.unix
   rune
   vega
   windtrap))

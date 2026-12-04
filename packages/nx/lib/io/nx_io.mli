@@ -3,96 +3,97 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Arrays to and from files.
+(** Arrays to and from the bytes of files.
 
     A file holds one array, as npy and text files do, or several arrays under
     names, as npz, SafeTensors and GGUF files do. A name and its array are an
     {e entry}. Entries are read and written as an {!Archive.t}. A PyTorch
-    checkpoint holds a Python value, whose arrays {!Pytorch.tensors} names,
-    a TIFF file a chain of rasters, each with its tags ({!Tiff}), an HDF5
-    file a tree of arrays named by paths ({!Hdf5}), and an audio file the
-    samples of a sound ({!Audio}).
+    checkpoint holds a Python value, whose arrays {!Pytorch.tensors} names, a
+    TIFF file a chain of rasters, each with its tags ({!Tiff}), an HDF5 file a
+    tree of arrays named by paths ({!Hdf5}), and an audio file the samples of a
+    sound ({!Audio}). Each format is a module.
 
     An {e image} is a [uint8] array of shape [[|h; w; c|]], first row at the
     top, with [c] 1 for grey, 2 for grey and alpha, 3 for RGB and 4 for RGBA.
 
-    {b Loading.} A load returns host values ({!Nx.Host}). Where the system can
-    map the file, a load returns each array whose elements lie in the file in
-    the host's byte order and in C order (or Fortran order, for npy, or at any
-    strides, for a PyTorch checkpoint), at an offset that is a multiple of their
-    alignment, as a value over the file's
-    pages, a {e mapped} value. {!Nx.place} shares the pages with a device that
-    addresses host memory and copies them to any other ({!Rig.reaches}). A
-    donation of a mapped value writes its result to new memory ({!Nx.donate}).
+    A {e decoder} reads values from a file's bytes, a buffer ({!Rig.Buffer.t})
+    on any device, and an {e encoder} writes a value's file to a {e sink}
+    ({!type-sink}), a function given the file's bytes. Neither names a file:
+    [Nx_io_unix] joins them to the files of the system's disk, and a program
+    without files decodes bytes from memory or a block device with the same
+    functions.
 
-    Any other array of a file the system maps, such as a compressed npz entry, a
-    misaligned one or an image, is read at load into memory of its own, where
-    its donation may write its result. A compressed npz entry takes twice its
-    bytes while it loads: its inflated bytes and their copy. The arrays of a
-    file the system cannot map are read at load into memory. An entry of a dtype
-    nx lacks loads as its bytes at [uint8], where its format's section says so
-    and at the shape it states, and an entry with no elements is an empty array
-    of that shape.
+    Every decoder takes, just before the bytes, a [~name] that starts the
+    messages of its errors and of the errors of the values it returns, as a path
+    does. [Nx_io_unix.load] gives it the file's path.
 
-    An npz file and a PyTorch checkpoint are zip archives. A load checks each
+    A decoder, and each read of a value it returned, is [Error msg] where the
+    bytes break their format ({!section-errors}). A function raises
+    [Invalid_argument] where it is misused, and a read of the buffer or a call
+    of the sink that fails raises from it as the buffer or the sink raised.
+
+    {b Decoding.} A decoder returns host values ({!Nx.Host}). Where the host can
+    borrow the buffer's bytes ({!Rig.Buffer.borrow}), as it maps a file's pages,
+    a decoder returns each array whose elements lie in the bytes in the host's
+    byte order and in C order (or Fortran order, for npy, or at any strides, for
+    a PyTorch checkpoint), at an offset that is a multiple of their alignment,
+    as a value over the borrowed bytes, a {e mapped} value. {!Nx.place} shares
+    them with a device that addresses host memory and copies them to any other
+    ({!Rig.reaches}). A donation of a mapped value writes its result to new
+    memory ({!Nx.donate}).
+
+    Any other array of bytes the host borrows, such as a compressed npz entry, a
+    misaligned one or an image, is read when decoded into memory of its own,
+    where its donation may write its result. A compressed npz entry takes twice
+    its bytes while it is decoded: its inflated bytes and their copy. The arrays
+    of bytes the host cannot borrow are read into memory when decoded. An entry
+    of a dtype nx lacks decodes as its bytes at [uint8], where its format's
+    module says so and at the shape it states, and an entry with no elements is
+    an empty array of that shape.
+
+    An npz file and a PyTorch checkpoint are zip archives. A decoder checks each
     zip entry it reads against the CRC-32 the archive states for it, as
     {{:https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT}APPNOTE}
     4.1.5 requires, mapped entries included, so it reads the bytes of each such
     entry once. An entry whose stated CRC-32 is 0 is read unchecked, since
     PyTorch states 0 when told to compute none.
 
-    A mapped value keeps its file mapped while it is reachable, and reads the
-    file that was opened, so a save to its path leaves it its elements.
-    {b The file must not change in place while a mapped value from it is
-       reachable.} A change may show in the value's elements, and a truncation
-    may end the process. A later copy of such a value to a device whose memory
-    the host does not address ({!Nx.place}) may then raise [Sys_error] naming
-    the file, as may one after a save has replaced the file while over 64 files
-    are open ({!Rig_disk.section-borrows}, {!Rig_disk.section-descriptors}).
+    A mapped value keeps the host's borrow of its bytes while it is reachable.
+    {b The bytes must not change while a mapped value over them is reachable.} A
+    change may show in the value's elements. [Nx_io_unix] states what this asks
+    of a file.
 
-    {b Saving.} A save takes a value of any set. An npy, npz or SafeTensors save
-    writes the elements in C order and little-endian, and a text save in C
-    order. A save reads the value's own memory where the host addresses it, and
-    leaves that memory unshared, so a later donation of the value may write its
-    result there ({!Nx.Repr.read}).
+    {b Encoding.} An encoder takes a value of any set. The npy, npz and
+    SafeTensors encoders write the elements in C order and little-endian, and
+    the text encoder in C order. An encoder reads the value's own memory where
+    the host addresses it, and leaves that memory unshared, so a later donation
+    of the value may write its result there ({!Nx.Repr.read}).
 
-    A save copies onto the host a value off the host or out of C order, which
-    takes up to twice its bytes. On a big-endian host, it first swaps the bytes
-    of a value whose dtype is wider than a byte into new memory, on the value's
-    set. An npz or SafeTensors save writes each entry before it reads the next.
+    An encoder copies onto the host a value off the host or out of C order,
+    which takes up to twice its bytes. On a big-endian host, it first swaps the
+    bytes of a value whose dtype is wider than a byte into new memory, on the
+    value's set. The npz and SafeTensors encoders write each entry before they
+    read the next. An encoder gives its sink the file's bytes in order and never
+    writes over bytes it wrote, so any sink serves it, a pipe's included.
 
-    A save replaces what its path names with a new file it renames over the
-    path. After a crash, the path holds the old file or the whole new one,
-    except on a file system with neither a write barrier nor a flush of the
-    drive's cache, such as some network file systems on macOS, where the order
-    is the file system's own. A save that fails before the rename leaves the
-    path as it was and nothing beside it. A refused rename keeps the new file,
-    which the [Failure] names. On Windows, a file system without POSIX renames,
-    such as FAT, refuses it while the old file is open: while a mapped value
-    from it is reachable, or a value of a format's own type that reads it later,
-    such as a {!Tiff.t}. A failed sync of the directory after the rename raises
-    [Failure] with the new file at the path. On POSIX systems the new file has
-    the permissions [0o666] less the umask.
-
-    {b Defaults.} A load blocks until it has read the file's header and the
-    elements of each value it returns that is not mapped. {!Tiff.samples}
-    and {!Tiff.window} block until they have read their IFD's chunks, from
-    the file {!load_tiff} opened or the partial file {!decode_tiff} read,
-    {!Hdf5.values}, {!Hdf5.window} and {!Hdf5.rows} until they have read
-    their dataset's B-tree nodes and chunks, from the file {!load_hdf5}
-    opened or the partial file {!decode_hdf5} read, and {!Audio.samples},
-    {!Audio.window} and each block of {!Audio.blocks} until they have read
-    their samples. A save blocks until the value's set has computed it and
-    the new file is at its path. Domains may load one path concurrently.
-    Concurrent saves to one path each write a whole file, and the last
-    rename wins.
+    {b Defaults.} A decoder blocks until it has read the file's header and the
+    elements of each value it returns that is not mapped. {!Tiff.samples} and
+    {!Tiff.window} block until they have read their IFD's chunks, from the bytes
+    {!Tiff.decode} read or the partial file {!Tiff.decode_partial} read,
+    {!Hdf5.values}, {!Hdf5.window} and {!Hdf5.rows} until they have read their
+    dataset's B-tree nodes and chunks, from the bytes {!Hdf5.decode} read or the
+    partial file {!Hdf5.decode_partial} read, and {!Audio.samples},
+    {!Audio.window} and each block of {!Audio.blocks} until they have read their
+    samples. An encoder blocks until the value's set has computed it and its
+    sink has taken the file's bytes. Domains may decode one buffer concurrently.
 
     This writes a vector to an npy file and reads it back, and {!Nx.unpack}
     checks the dtype the file states:
     {[
     let x = Nx.create Nx.float32 [| 3 |] [| 1.; 2.; 3. |] in
-    Nx_io.save_npy "x.npy" x;
-    Nx.unpack Nx.float32 (Nx_io.load_npy "x.npy")
+    Nx_io_unix.save "x.npy" (Nx_io.Npy.encode x) |> Result.error_to_failure;
+    Nx_io_unix.load "x.npy" Nx_io.Npy.decode
+    |> Result.error_to_failure |> Nx.unpack Nx.float32
     ]} *)
 
 (** {1:archives Archives} *)
@@ -116,10 +117,12 @@
     let checkpoint = Nx_io.Archive.union [
       Nx_io.Archive.of_value ~prefix:"model" model params;
       Nx_io.Archive.of_value ~prefix:"opt" opt state ] in
-    Nx_io.save_safetensors path checkpoint;
+    Nx_io_unix.save path (Nx_io.Safetensors.encode checkpoint)
+    |> Result.error_to_failure;
     let params =
-      Nx_io.Archive.to_value ~prefix:"model" model ~like:params
-        (Nx_io.load_safetensors path)
+      Nx_io_unix.load path Nx_io.Safetensors.decode
+      |> Result.error_to_failure
+      |> Nx_io.Archive.to_value ~prefix:"model" model ~like:params
     ]}
 
     Code that reads a file another program wrote, an {e importer}, asks for each
@@ -238,15 +241,127 @@ module Archive : sig
       Raises [Invalid_argument] as {!of_value} does for [like]'s names. *)
 end
 
+(** {1:sinks Sinks} *)
+
+type sink = Lz.bigbytes -> unit
+(** The type for where an encoder writes a file's bytes, the function an
+    {!Lz.Encoder.step} gives its output to, so an encoder writes through a
+    compressor with no copy. An encoder calls its sink with the file's bytes in
+    order, a slice at a time, one call at a time from the domain it runs on. A
+    slice is valid only until the call returns: it may be the value's own memory
+    or a buffer the encoder reuses, so a sink that keeps bytes copies them. What
+    a sink raises passes from the encoder as raised. An encoder never ends what
+    its sink writes to: whoever made the sink does.
+
+    This writes an array to standard output as an npy file, in binary mode so
+    that no line end is translated:
+    {[
+    let stdout_sink b =
+      Out_channel.output_bigarray stdout b 0 (Bigarray.Array1.dim b)
+    in
+    Out_channel.set_binary_mode stdout true;
+    Nx_io.Npy.encode x stdout_sink;
+    Out_channel.flush stdout
+    ]} *)
+
+val to_string : (sink -> unit) -> string
+(** [to_string encode] is the bytes [encode] writes to its sink, as a string, as
+    in [to_string (Nx_io.Image.encode_png img)]. It holds them twice before it
+    returns, in pieces and as the string. *)
+
+(** {1:partial Partial files}
+
+    A {e partial file} is what a program holds of a file it reads in pieces,
+    such as a remote file read by byte ranges: the file's length, and its bytes
+    at some of its offsets. The {e partial readers}, {!Tiff.decode_partial},
+    {!Tiff.window}, {!Hdf5.decode_partial}, {!Hdf5.window} and {!Hdf5.rows},
+    read only the bytes a partial file holds, and return the bytes it lacks as
+    [Error (`Missing rs)], [rs] the {e ranges}: [(offset, length)] pairs sorted
+    by offset, disjoint, merged where they touch, and never empty, the same list
+    for the same bytes. Bytes that break their format are
+    [Error (`Malformed msg)] ({!Partial.error}). The caller fetches the ranges,
+    adds them, and calls again. No byte a partial file lacks is read as any
+    value. How many bytes to fetch first, whether to merge ranges across gaps,
+    and how to fetch them are the caller's.
+
+    Two laws tie a partial file to the whole file it holds part of:
+    - {e Agreement.} A partial reader on a partial file returns
+      [Error (`Missing rs)], or returns exactly as on the whole file. Which it
+      does never depends on a byte the partial file lacks.
+    - {e Monotony.} Adding bytes never turns a result into [`Missing]: once a
+      partial reader returns otherwise, a partial file that holds more of the
+      same file returns the same.
+
+    An IFD or a dataset keeps the partial file it was decoded from, and
+    {b never reads bytes added after it was decoded}. After adding bytes, decode
+    the new partial file again, which reads only bytes already held, and take
+    the IFD or dataset at the same position, which monotony keeps. A window of
+    one decoded before the bytes were added returns the same [`Missing] again.
+
+    A partial file keeps every byte added to it. A program that reads a large
+    file in many windows, such as a pass over all its rows, holds each window's
+    bytes until it drops the partial file. It bounds its memory by starting
+    again from {!Partial.v}, adding the ranges of the structures it kept from
+    the earlier decodes, whose bytes the next decode reads again, and then those
+    the next window names.
+
+    This reads a window of the first IFD of a remote TIFF file, given
+    [get at n], which returns the [n] bytes of the file from byte [at]:
+    {[
+    let fill p rs =
+      List.fold_left (fun p (at, n) -> Nx_io.Partial.add p ~at (get at n)) p rs
+
+    let rec window p ~row ~col ~rows ~cols =
+      match Nx_io.Tiff.decode_partial p with
+      | Error (`Missing rs) -> window (fill p rs) ~row ~col ~rows ~cols
+      | Error (`Malformed e) -> failwith e
+      | Ok ds -> (
+          match Nx_io.Tiff.window (List.hd ds) ~row ~col ~rows ~cols with
+          | Ok x -> x
+          | Error (`Missing rs) -> window (fill p rs) ~row ~col ~rows ~cols
+          | Error (`Malformed e) -> failwith e)
+    ]} *)
+
+(** Partial files. *)
+module Partial : sig
+  type t
+  (** The type for partial files. A partial file is immutable, and may be shared
+      between domains. *)
+
+  val v : name:string -> length:int -> t
+  (** [v ~name ~length] is the partial file of a file of [length] bytes that
+      holds none of them. [name] starts the messages of failures reading it, as
+      a path does.
+
+      Raises [Invalid_argument] if [length] is negative. *)
+
+  val add : t -> at:int -> string -> t
+  (** [add p ~at s] is [p] holding the bytes [s] at offsets [at] to
+      [at + String.length s - 1] as well. [p] is unchanged. [add] copies the
+      bytes of [s] that [p] lacks, once, and shares [p]'s.
+
+      Raises [Invalid_argument] if [at] is negative or [s] ends past [p]'s
+      length, and [Failure] starting with [p]'s name and naming the offset if
+      [s] differs from a byte [p] holds. The bytes are then of two versions of
+      the file, and no partial file that holds both is consistent: start again
+      from {!v}. *)
+
+  type error = [ `Missing of (int * int) list | `Malformed of string ]
+  (** The type for the errors of the partial readers: [`Missing rs], [rs] the
+      ranges the partial file lacks of the bytes the read needs next, or
+      [`Malformed msg], [msg] starting with the partial file's name, for bytes
+      that break their format, as {!section-errors} states. *)
+end
+
 (** {1:numpy NumPy formats}
 
     An npy file holds one array, and an npz file is a zip archive of npy files,
     each named by its entry's name and [.npy]. npy stores float16, float32,
     float64, the signed and unsigned integers of 8 to 64 bits, complex64,
-    complex128 and bool. A save writes the format's version 1.0. A load reads
-    its versions 1.0, 2.0 and 3.0, in either byte order and either axis order,
-    and an npz entry stored or compressed with DEFLATE. A load raises [Failure]
-    for any other dtype, such as numpy's strings or structured dtypes.
+    complex128 and bool. An encoder writes the format's version 1.0. A decoder
+    reads its versions 1.0, 2.0 and 3.0, in either byte order and either axis
+    order, and an npz entry stored or compressed with DEFLATE. A decoder is
+    [Error] for any other dtype, such as numpy's strings or structured dtypes.
 
     Versions 1.0 and 2.0 are NumPy's NEP 1,
     {{:https://numpy.org/neps/nep-0001-npy-format.html}A simple file format for
@@ -256,86 +371,95 @@ end
     {{:https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT}APPNOTE}
     without encryption or several disks. *)
 
-val load_npy : string -> Nx.host Nx.packed
-(** [load_npy path] is the array of the npy file [path]. It is packed because
-    the file states its dtype, which [Nx.unpack dt] checks ({!Nx.unpack}). A
-    mapped array borrows the file's pages, and no donation of it, or of a value
-    {!Nx.place} gives over those pages, writes its result there. Such a donation
-    computes into fresh memory until the program copies the array ({!Nx.copy}).
-*)
+(** npy files. *)
+module Npy : sig
+  val decode : name:string -> Rig.Buffer.t -> (Nx.host Nx.packed, string) result
+  (** [decode ~name b] is the array of the npy file of bytes [b]. It is packed
+      because the file states its dtype, which [Nx.unpack dt] checks
+      ({!Nx.unpack}). A mapped array borrows [b]'s bytes, and no donation of it,
+      or of a value {!Nx.place} gives over those bytes, writes its result there.
+      Such a donation computes into fresh memory until the program copies the
+      array ({!Nx.copy}). *)
 
-val load_npy_rows :
-  string -> row:int array -> rows:int array -> Nx.host Nx.packed
-(** [load_npy_rows path ~row ~rows] is, for each [j] in order, the rows
-    [row.(j)] to [row.(j) + rows.(j) - 1] along axis 0 of the npy file
-    [path]'s array, its {e window} [j], joined along axis 0: of shape [k]
-    followed by the array's other extents, [k] the sum of [rows]. Its elements
-    are those {!load_npy} gives, in memory of its own, so a donation may write
-    its result there. Windows may overlap and come in any order, and a window
-    of no row adds none. Row [i] alone is the window [row.(j) = i],
-    [rows.(j) = 1].
+  val decode_rows :
+    row:int array ->
+    rows:int array ->
+    name:string ->
+    Rig.Buffer.t ->
+    (Nx.host Nx.packed, string) result
+  (** [decode_rows ~row ~rows ~name b] is, for each [j] in order, the rows
+      [row.(j)] to [row.(j) + rows.(j) - 1] along axis 0 of the array of the npy
+      file of bytes [b], its {e window} [j], joined along axis 0: of shape [k]
+      followed by the array's other extents, [k] the sum of [rows]. Its elements
+      are those {!decode} gives, in memory of its own, so a donation may write
+      its result there. Windows may overlap and come in any order, and a window
+      of no row adds none. Row [i] alone is the window [row.(j) = i],
+      [rows.(j) = 1].
 
-    It reads the file's header, then the bytes of the windows' rows and no
-    others, each window one read of the file, every window at once in one
-    copy ({!Rig_disk.section-copies}), never through a mapping of the file.
-    So it reads from storage only the pages that hold those bytes, whether or
-    not the system holds the file in memory, and a program reads all the
-    windows it has in one call. {!load_npy} is the faster read of rows that
-    lie together, and of a file the system holds in memory that the program
-    reads again: its mapped pages are read with no copy. Each call opens
-    [path] and reads its header again, so it reads the file the path names at
-    the call.
+      It reads the file's header, then the bytes of the windows' rows and no
+      others, each window a box of one copy from [b]
+      ({!Rig.Buffer.submit_copy}), never through a borrow. So from a file's
+      buffer it reads only the pages that hold those bytes, whether or not the
+      system holds the file in memory, and a program reads all the windows it
+      has in one call. {!decode} is the faster read of rows that lie together,
+      and of a file the system holds in memory that the program reads again: its
+      mapped pages are read with no copy. Each call reads the header again.
 
-    Raises [Invalid_argument] if [row] and [rows] differ in length, or, naming
-    [j], if [row.(j)] or [rows.(j)] is negative or window [j] ends past the
-    array's first extent, and if the windows hold more than 2{^53} elements,
-    or rows of an array whose row holds none, having read no row. Raises
-    [Failure] as {!section-errors} states, and for an array of no axis and for
-    one in Fortran order whose row holds more than one element, as such a
-    row's elements lie apart in the file. *)
+      Raises [Invalid_argument] if [row] and [rows] differ in length, or, naming
+      [j], if [row.(j)] or [rows.(j)] is negative or window [j] ends past the
+      array's first extent, and if the windows hold more than 2{^ 53} elements,
+      or rows of an array whose row holds none, having read no row. It is
+      [Error] as {!section-errors} states, and for an array of no axis and for
+      one in Fortran order whose row holds more than one element, as such a
+      row's elements lie apart in the file. *)
 
-val save_npy : string -> ('v, 's, 'd) Nx.t -> unit
-(** [save_npy path x] writes [x] to the npy file [path].
+  val encode : ('v, 's, 'd) Nx.t -> sink -> unit
+  (** [encode x s] writes [x] to [s] as an npy file.
 
-    Raises [Invalid_argument] if npy does not store [x]'s dtype. For [bit], the
-    message names [Nx.cast Nx.bool], which stores a byte per element. *)
+      Raises [Invalid_argument] if npy does not store [x]'s dtype. For [bit],
+      the message names [Nx.cast Nx.bool], which stores a byte per element. *)
 
-val save_npy_concat :
-  string -> ('v, 's) Nx.dtype -> int array -> ('v, 's, 'd) Nx.t Seq.t -> unit
-(** [save_npy_concat path dt cell blocks] writes to the npy file [path] the
-    array of dtype [dt] that is [blocks] joined along axis 0: of shape [k]
-    followed by [cell], [k] the sum of the blocks' extents along axis 0. It
-    forces a block and writes it before it forces the next, so it holds one
-    block at a time, and an array larger than memory is saved from blocks
-    that fit. A block may be a mapped value, so
-    [save_npy_concat path dt cell (List.to_seq shards)] joins the files of
-    [shards] into one, reading each page by page.
+  val encode_concat :
+    ('v, 's) Nx.dtype -> int array -> ('v, 's, 'd) Nx.t Seq.t -> sink -> unit
+  (** [encode_concat dt shape blocks s] writes to [s], as an npy file, the array
+      of dtype [dt] and shape [shape] that is [blocks] joined along axis 0. Each
+      block's shape is some [k] followed by [shape]'s other extents, and the
+      blocks' [k] sum to [shape.(0)]. It forces a block and writes it before it
+      forces the next, so it holds one block at a time, and an array larger than
+      memory is encoded from blocks that fit. A block may be a mapped value, so
+      [encode_concat dt shape (List.to_seq shards) s] joins the files of
+      [shards] into one, reading each page by page.
 
-    Raises [Invalid_argument] if npy does not store [dt], if [cell] has a
-    negative extent or 32 axes or more, or if a block's shape is not some
-    [k] followed by [cell]. What forcing [blocks] raises passes on as raised.
-    Each leaves [path] as it was and nothing beside it. *)
+      Raises [Invalid_argument] if npy does not store [dt] or [shape] has no
+      axis, a negative extent or more than 32 axes, before it writes; and, once
+      it has written the blocks before, if a block's shape does not fit or the
+      blocks' rows pass [shape.(0)] or end short of it. What forcing [blocks]
+      raises passes on as raised. *)
+end
 
-val load_npz : string -> Nx.host Archive.t
-(** [load_npz path] is the entries of the npz file [path]. Each zip entry whose
-    name ends in [.npy] holds one, named by the part before [.npy], which must
-    not be empty. Entries of other names are not read; their records must still
-    be well-formed.
+(** npz files. *)
+module Npz : sig
+  val decode : name:string -> Rig.Buffer.t -> (Nx.host Archive.t, string) result
+  (** [decode ~name b] is the entries of the npz file of bytes [b]. Each zip
+      entry whose name ends in [.npy] holds one, named by the part before
+      [.npy], which must not be empty. Entries of other names are not read;
+      their records must still be well-formed.
 
-    Raises [Failure] as {!section-errors} states, and if a checksum does not
-    match its entry, if an entry's name is [.npy] alone, or if an entry whose
-    name ends in [.npy] holds no npy stream, as the [__MACOSX/._w.npy] that
-    macOS's Finder writes beside [w.npy] does. *)
+      It is [Error] as {!section-errors} states, and if a checksum does not
+      match its entry, if an entry's name is [.npy] alone, or if an entry whose
+      name ends in [.npy] holds no npy stream, as the [__MACOSX/._w.npy] that
+      macOS's Finder writes beside [w.npy] does. *)
 
-val save_npz : string -> 'd Archive.t -> unit
-(** [save_npz path a] writes [a]'s entries to the npz file [path]. Each entry is
-    compressed with DEFLATE if that shrinks its first 64 KiB, and stored
-    otherwise.
+  val encode : 'd Archive.t -> sink -> unit
+  (** [encode a s] writes [a]'s entries to [s] as an npz file. Each entry is
+      compressed with DEFLATE if that shrinks its first 64 KiB, and stored
+      otherwise.
 
-    Raises [Invalid_argument] naming the entry:
-    - if its name is not UTF-8, starts with [/], holds a backslash, a NUL byte
-      or an empty, [.] or [..] component, or names a drive;
-    - if npy does not store its dtype. *)
+      Raises [Invalid_argument] naming the entry, before it writes:
+      - if its name is not UTF-8, starts with [/], holds a backslash, a NUL byte
+        or an empty, [.] or [..] component, or names a drive;
+      - if npy does not store its dtype. *)
+end
 
 (** {1:safetensors SafeTensors}
 
@@ -351,44 +475,46 @@ val save_npz : string -> 'd Archive.t -> unit
     is refused. The header may hold the file's {e metadata}, string key-values
     such as a model's configuration. *)
 
-val load_safetensors : string -> Nx.host Archive.t
-(** [load_safetensors path] is the entries of the SafeTensors file [path]. Each
-    mapped entry borrows the file's pages as {!load_npy}'s array does, so a
-    donation of it, or of a value {!Nx.place} gives over those pages, computes
-    into fresh memory until the program copies the entry ({!Nx.copy}).
+(** SafeTensors files. *)
+module Safetensors : sig
+  val decode : name:string -> Rig.Buffer.t -> (Nx.host Archive.t, string) result
+  (** [decode ~name b] is the entries of the SafeTensors file of bytes [b]. Each
+      mapped entry borrows [b]'s bytes as {!Npy.decode}'s array does, so a
+      donation of it, or of a value {!Nx.place} gives over those bytes, computes
+      into fresh memory until the program copies the entry ({!Nx.copy}).
 
-    Raises [Failure] as {!section-errors} states, and:
-    - if the header is malformed or longer than 100 MB;
-    - if it is not UTF-8, names an array twice or gives one an empty name;
-    - if the file's length differs from the one its header states, as a partial
-      download's does;
-    - if the entries, ordered by offset, do not each start where the one before
-      ends, since the format's byte buffer "needs to be entirely indexed, and
-      cannot contain holes" and "addresses in the file do not overlap". *)
+      It is [Error] as {!section-errors} states, and:
+      - if the header is malformed or longer than 100 MB;
+      - if it is not UTF-8, names an array twice or gives one an empty name;
+      - if the file's length differs from the one its header states, as a
+        partial download's does;
+      - if the entries, ordered by offset, do not each start where the one
+        before ends, since the format's byte buffer "needs to be entirely
+        indexed, and cannot contain holes" and "addresses in the file do not
+        overlap". *)
 
-val load_safetensors_metadata : string -> (string * string) list
-(** [load_safetensors_metadata path] is the metadata of the SafeTensors file
-    [path], its header's ["__metadata__"] key-values in the header's order:
-    [[]] if the header has none. It reads the header and none of the arrays'
-    bytes.
+  val decode_metadata :
+    name:string -> Rig.Buffer.t -> ((string * string) list, string) result
+  (** [decode_metadata ~name b] is the metadata of the SafeTensors file of bytes
+      [b], its header's ["__metadata__"] key-values in the header's order: [[]]
+      if the header has none. It reads the header and none of the arrays' bytes.
 
-    Raises [Failure] as {!load_safetensors} does, and if a key is given
-    twice. *)
+      It is [Error] as {!decode} does, and if a key is given twice. *)
 
-val save_safetensors :
-  ?metadata:(string * string) list -> string -> 'd Archive.t -> unit
-(** [save_safetensors ~metadata path a] writes [a]'s entries to the
-    SafeTensors file [path] with the metadata [metadata] (default [[]]),
-    first, as the format's reference implementation writes it, sorted by key
-    so that a save is deterministic, and left out if empty. The entries
-    follow in the reference implementation's order: by dtype, in the order
-    U64, I64, F64, C64, F32, U32, I32, BF16, F16, U16, I16, F8_E4M3, F8_E5M2,
-    I8, U8, BOOL, then by name.
+  val encode : ?metadata:(string * string) list -> 'd Archive.t -> sink -> unit
+  (** [encode ~metadata a s] writes [a]'s entries to [s] as a SafeTensors file
+      with the metadata [metadata] (default [[]]), first, as the format's
+      reference implementation writes it, sorted by key so that an encoding is
+      deterministic, and left out if empty. The entries follow in the reference
+      implementation's order: by dtype, in the order U64, I64, F64, C64, F32,
+      U32, I32, BF16, F16, U16, I16, F8_E4M3, F8_E5M2, I8, U8, BOOL, then by
+      name.
 
-    Raises [Invalid_argument] naming the entry if SafeTensors does not store its
-    dtype, or if its name is not UTF-8 or is ["__metadata__"], the key of the
-    file's metadata, and naming the key if [metadata] gives it twice or a key
-    or value is not UTF-8. *)
+      Raises [Invalid_argument] naming the entry if SafeTensors does not store
+      its dtype, or if its name is not UTF-8 or is ["__metadata__"], the key of
+      the file's metadata, and naming the key if [metadata] gives it twice or a
+      key or value is not UTF-8, before it writes. *)
+end
 
 (** {1:gguf GGUF} *)
 
@@ -403,10 +529,10 @@ val save_safetensors :
     elements and bytes. An array's {e logical shape} is its shape in elements,
     in row-major order ({!Gguf.tensor_info}).
 
-    An array of a scalar type loads at its logical shape. An array of a block
-    format loads as its bytes, at [uint8], at its logical shape with the last
+    An array of a scalar type decodes at its logical shape. An array of a block
+    format decodes as its bytes, at [uint8], at its logical shape with the last
     extent replaced by the size of a row in bytes. A Q8_0 block is 32 elements
-    in 34 bytes, so a Q8_0 array of logical shape [[|m; 64|]] loads at shape
+    in 34 bytes, so a Q8_0 array of logical shape [[|m; 64|]] decodes at shape
     [[|m; 68|]]. *)
 module Gguf : sig
   (** The type for metadata values, one case per GGUF value type. An unsigned
@@ -489,23 +615,24 @@ module Gguf : sig
   (** [info name g] is the description of [g]'s array [name].
 
       Raises [Failure] if [g] has no array [name]. *)
+
+  val decode : name:string -> Rig.Buffer.t -> (t, string) result
+  (** [decode ~name b] is the contents of the GGUF file of bytes [b]. The file's
+      {e alignment} is its [general.alignment], or 32 without one. Each array's
+      data may start at any multiple of the alignment within the data after the
+      header, so two arrays may share bytes or leave bytes between them.
+
+      It is [Error] as {!section-errors} states, and:
+      - if the file does not start with the GGUF magic, its version is not 2 or
+        3, or its byte order is big-endian;
+      - if its header is malformed or cut short, or names a key or an array
+        twice;
+      - if its [general.alignment] is not a [uint32] power of two;
+      - if it gives an array an empty name, a type this function does not know,
+        a row that is not a whole number of blocks, or a position that is not a
+        multiple of the alignment;
+      - if the file ends before an array's data. *)
 end
-
-val load_gguf : string -> Gguf.t
-(** [load_gguf path] is the contents of the GGUF file [path]. The file's
-    {e alignment} is its [general.alignment], or 32 without one. Each array's
-    data may start at any multiple of the alignment within the data after the
-    header, so two arrays may share bytes or leave bytes between them.
-
-    Raises [Failure] as {!section-errors} states, and:
-    - if the file does not start with the GGUF magic, its version is not 2 or 3,
-      or its byte order is big-endian;
-    - if its header is malformed or cut short, or names a key or an array twice;
-    - if its [general.alignment] is not a [uint32] power of two;
-    - if it gives an array an empty name, a type this function does not know, a
-      row that is not a whole number of blocks, or a position that is not a
-      multiple of the alignment;
-    - if the file ends before an array's data. *)
 
 (** {1:pytorch PyTorch checkpoints} *)
 
@@ -544,27 +671,27 @@ val load_gguf : string -> Gguf.t
      Python reads}. A value may not gain a state, items or entries once
     another holds it, so none is cyclic.
 
-    A load runs nothing. It reads a closed set of calls, the
-    {e vocabulary}, as the values they build: [collections.OrderedDict] and
-    [Counter] as dicts, [builtins.set] and [frozenset] as sets, [complex],
-    [_codecs.encode], [bytes] and [bytearray], and [torch.Size] as a tuple;
-    and [torch._utils._rebuild_tensor], [_v2], [_v3] and [_rebuild_parameter]
-    as tensors, with empty [backward_hooks] and [metadata]. A call of the
-    vocabulary given anything else is refused. Any other call is an
-    {e opaque} value, {!Pytorch.Object}, which keeps its callable's name.
-    Globals read as Python 3 reads them, Python 2's [__builtin__] and
-    [copy_reg] as [builtins] and [copyreg].
+    A decoder runs nothing. It reads a closed set of calls, the {e vocabulary},
+    as the values they build: [collections.OrderedDict] and [Counter] as dicts,
+    [builtins.set] and [frozenset] as sets, [complex], [_codecs.encode], [bytes]
+    and [bytearray], and [torch.Size] as a tuple; and
+    [torch._utils._rebuild_tensor], [_v2], [_v3] and [_rebuild_parameter] as
+    tensors, with empty [backward_hooks] and [metadata]. A call of the
+    vocabulary given anything else is refused. Any other call is an {e opaque}
+    value, {!Pytorch.Object}, which keeps its callable's name. Globals read as
+    Python 3 reads them, Python 2's [__builtin__] and [copy_reg] as [builtins]
+    and [copyreg].
 
-    {b What a load returns.} Each tensor is exactly what its call and storage
+    {b What a decoder returns.} Each tensor is exactly what its call and storage
     describe. Running an opaque call could change other values, as code that
-    replaced PyTorch's own functions would. A load assumes that such a call
+    replaced PyTorch's own functions would. A decoder assumes that such a call
     builds a new object from what it is given and changes nothing else, no
     global included, and refuses a file where it could change a value it was
     not given: a dict, list, set, object, tensor or storage given to it, or
     given as a state, must be reachable only through it.
 
     {b Tensors.} A tensor is a view of its storage. A storage's persistent ids
-    must state one dtype and its entry's length, unless it is empty. It loads
+    must state one dtype and its entry's length, unless it is empty. It decodes
     once, and its tensors share it: mapped when its entry is stored in the
     host's byte order at a multiple of its elements' alignment, as PyTorch
     aligns entries since 1.6, and otherwise read into memory of its own,
@@ -577,7 +704,10 @@ val load_gguf : string -> Gguf.t
 
     This reads a checkpoint [{"model": state_dict, "args": {"dim": 512}}]:
     {[
-    let ckpt = Nx_io.load_pytorch "student.pt" in
+    let ckpt =
+      Nx_io_unix.load "student.pt" Nx_io.Pytorch.decode
+      |> Result.error_to_failure
+    in
     let dim =
       match Nx_io.Pytorch.find [ "args"; "dim" ] ckpt with
       | Some (Nx_io.Pytorch.Int d) -> d
@@ -671,25 +801,25 @@ module Pytorch : sig
       ["Nx_io.Pytorch.find: args: an object argparse.Namespace, not a dict"]:
       - if a step reaches a value that is not a dict;
       - if a [Ref] refers to a [Shared] value [v] does not hold. *)
+
+  val decode : name:string -> Rig.Buffer.t -> (value, string) result
+  (** [decode ~name b] is the value of the PyTorch checkpoint of bytes [b], as
+      {!Pytorch} states.
+
+      It is [Error] as {!section-errors} states, naming the entry and the
+      pickle's byte where it applies, as
+      ["data.pkl: byte 1874: POP discards a value"]:
+      - if the file is neither format, or is a TorchScript or tar archive;
+      - if a pickle is malformed, uses an opcode it may not, adds to a value
+        another holds, or holds a key that {!Pytorch.type-value} does not admit
+        or that equals another;
+      - if a call of the vocabulary is given what it does not take, or a value
+        given to an opaque call or as a state is reachable elsewhere;
+      - if a storage's ids, entry, length, dtype or byte order are not as
+        {!Pytorch} states, a legacy view's key names two views or a storage, or
+        a tensor's view reaches past its storage;
+      - if a checksum does not match its entry. *)
 end
-
-val load_pytorch : string -> Pytorch.value
-(** [load_pytorch path] is the value of the PyTorch checkpoint [path], as
-    {!Pytorch} states.
-
-    Raises [Failure] as {!section-errors} states, naming the entry and the
-    pickle's byte where it applies, as
-    ["w.pt: data.pkl: byte 1874: POP discards a value"]:
-    - if the file is neither format, or is a TorchScript or tar archive;
-    - if a pickle is malformed, uses an opcode it may not, adds to a value
-      another holds, or holds a key that {!Pytorch.type-value} does not admit
-      or that equals another;
-    - if a call of the vocabulary is given what it does not take, or a value
-      given to an opaque call or as a state is reachable elsewhere;
-    - if a storage's ids, entry, length, dtype or byte order are not as
-      {!Pytorch} states, a legacy view's key names two views or a storage,
-      or a tensor's view reaches past its storage;
-    - if a checksum does not match its entry. *)
 
 (** {1:text Text}
 
@@ -703,91 +833,86 @@ val load_pytorch : string -> Pytorch.value
     - an optional exponent, [e] or [E] followed by an optional sign and digits.
 
     [nan], [inf] and [infinity], in any case and after an optional sign, are
-    float fields too. A load reads a float field as the float64 nearest its
+    float fields too. A decoder reads a float field as the float64 nearest its
     value, a tie as the one whose significand is even, on every system, then
-    stores it as {!Nx.Dtype.of_float} says. A save writes a float in [%.18e]
+    stores it as {!Nx.Dtype.of_float} says. An encoder writes a float in [%.18e]
     notation, its 19 significant digits rounded from its exact value, so it
     reads back as itself. It writes every NaN as [nan], and the infinities as
     [inf] and [-inf].
 
     An integer field is an optional sign and decimal digits, in its dtype's
-    range, and a save writes an integer in decimal, an unsigned one unsigned. A
-    bool or bit field is [true] or [false] in any case, or a float field, [true]
-    where it is not zero, and a save writes [1] or [0]. Only these spellings are
-    literals. *)
+    range, and an encoder writes an integer in decimal, an unsigned one
+    unsigned. A bool or bit field is [true] or [false] in any case, or a float
+    field, [true] where it is not zero, and an encoder writes [1] or [0]. Only
+    these spellings are literals. *)
 
-val load_txt :
-  ?sep:string ->
-  ?comments:string ->
-  ?skiprows:int ->
-  ('v, 's) Nx.dtype ->
-  string ->
-  ('v, 's, Nx.host) Nx.t
-(** [load_txt dt path] is the array of the text file [path] at [dt].
+(** Text files. *)
+module Text : sig
+  val decode :
+    ?sep:string ->
+    ?comments:string ->
+    ?skiprows:int ->
+    ('v, 's) Nx.dtype ->
+    name:string ->
+    Rig.Buffer.t ->
+    (('v, 's, Nx.host) Nx.t, string) result
+  (** [decode dt ~name b] is the array of the text file of bytes [b] at [dt].
 
-    It skips the first [skiprows] lines, blank lines, and lines starting with
-    [comments] after blanks, [comments] itself trimmed of blanks. An empty or
-    blank [comments] marks no line as a comment. Each other line is a row that
-    [sep] divides into fields, each trimmed of blanks. A run of spaces is one
-    separator for the default [sep], [" "]. With any other non-empty [sep] an
-    empty field is a field, so with [sep] [","], ["1, 2"] has two fields and
-    ["1,,2"] three. With [sep] [""] each line is one field. A single row or
-    column loads as a vector, and more as a matrix. [comments] defaults to ["#"]
-    and [skiprows] to [0].
+      It skips the first [skiprows] lines, blank lines, and lines starting with
+      [comments] after blanks, [comments] itself trimmed of blanks. An empty or
+      blank [comments] marks no line as a comment. Each other line is a row that
+      [sep] divides into fields, each trimmed of blanks. A run of spaces is one
+      separator for the default [sep], [" "]. With any other non-empty [sep] an
+      empty field is a field, so with [sep] [","], ["1, 2"] has two fields and
+      ["1,,2"] three. With [sep] [""] each line is one field. A single row or
+      column decodes as a vector, and more as a matrix. [comments] defaults to
+      ["#"] and [skiprows] to [0].
 
-    Raises [Invalid_argument] if [dt] is complex or [skiprows] is negative.
-    Raises [Failure] as {!section-errors} states if the file has no row, and,
-    naming the line, if rows differ in length, or a field is not a literal of
-    [dt] or is out of range. *)
+      Raises [Invalid_argument] if [dt] is complex or [skiprows] is negative. It
+      is [Error] as {!section-errors} states if the file has no row, and, naming
+      the line, if rows differ in length, or a field is not a literal of [dt] or
+      is out of range. *)
 
-val save_txt : ?sep:string -> string -> ('v, 's, 'd) Nx.t -> unit
-(** [save_txt path x] writes the 0-d value, vector or matrix [x] to the text
-    file [path], with no header or comment line. A 0-d value or a vector is one
-    row, and a matrix one row per line. Each row ends with ["\n"], and [sep],
-    which defaults to [" "], separates its fields. The file loads back with
-    [sep] only if [sep] is not empty, holds no newline and occurs in no field. A
-    save of a value with no element writes an empty file, which {!load_txt}
-    rejects. A save also allocates [x]'s elements as an OCaml array. The file
-    holds the bytes [encode_txt ?sep x].
+  val encode : ?sep:string -> ('v, 's, 'd) Nx.t -> sink -> unit
+  (** [encode x s] writes the 0-d value, vector or matrix [x] to [s] as a text
+      file, with no header or comment line. A 0-d value or a vector is one row,
+      and a matrix one row per line. Each row ends with ["\n"], and [sep], which
+      defaults to [" "], separates its fields. The file decodes back with [sep]
+      only if [sep] is not empty, holds no newline and occurs in no field. An
+      encoding of a value with no element writes an empty file, which {!decode}
+      rejects. It also allocates [x]'s elements as an OCaml array.
 
-    Raises [Invalid_argument] if [x] is complex or has more than two axes. *)
+      Each row ends with ["\n"], so the encodings of values written one after
+      another are the text of their rows in order, which {!decode} reads back as
+      one array when every row has the same number of fields. This appends the
+      rows of [x] to the file [path], creating it if needed:
+      {[
+      let append_txt path x =
+        Out_channel.with_open_gen
+          [ Open_wronly; Open_append; Open_creat; Open_binary ] 0o666 path
+          (fun oc ->
+            Nx_io.Text.encode x (fun b ->
+                Out_channel.output_bigarray oc b 0 (Bigarray.Array1.dim b));
+            Out_channel.flush oc)
+      ]}
+      The [flush] raises a failed write, which closing the channel would ignore.
+      An append writes in place and syncs nothing, unlike [Nx_io_unix.save]: a
+      failure or a crash may leave part of a row at the end of [path], and a
+      crash of the system may also lose rows written since.
 
-val encode_txt : ?sep:string -> ('v, 's, 'd) Nx.t -> string
-(** [encode_txt ?sep x] is the text [save_txt ?sep path x] writes to [path],
-    without touching the file system. It reads [x] as a save does, allocates
-    what {!save_txt} allocates, and holds the text twice, in pieces and as the
-    string it returns.
-
-    Each row ends with ["\n"], so the encodings of values written one after
-    another are the text of their rows in order, which {!load_txt} reads back as
-    one array when every row has the same number of fields. This appends the
-    rows of [x] to the file [path], creating it if needed:
-    {[
-    let append_txt path x =
-      let text = Nx_io.encode_txt x in
-      Out_channel.with_open_gen
-        [ Open_wronly; Open_append; Open_creat; Open_binary ] 0o666 path
-        (fun oc ->
-          Out_channel.output_string oc text;
-          Out_channel.flush oc)
-    ]}
-    The [flush] raises a failed write, which closing the channel would ignore.
-    An append writes in place and syncs nothing, outside a save's replacement
-    of its file: a failure or a crash may leave part of a row at the end of
-    [path], and a crash of the system may also lose rows written since.
-
-    Raises [Invalid_argument] as {!save_txt} does. *)
+      Raises [Invalid_argument] if [x] is complex or has more than two axes,
+      before it writes. *)
+end
 
 (** {1:images Images}
 
-    Each save writes the format it is named after, whatever the path's
-    extension. A PNG save encodes and writes the file a piece at a time, and
-    holds about 3 MiB beyond the image and a row of it. {!encode_png} also holds
-    the encoded file twice, in pieces and as the string it returns. A JPEG save
-    encodes the file whole, into a buffer of at most twice its length or 16 KiB,
-    whichever is larger, before it writes it.
+    Each encoder writes the format it is named after. The PNG encoder encodes
+    and writes the file a piece at a time, and holds about 3 MiB beyond the
+    image and a row of it. The JPEG encoder encodes the file whole, into a
+    buffer of at most twice its length or 16 KiB, whichever is larger, before it
+    writes it.
 
-    {!load_image} reads the PNG files of the
+    {!Image.decode} reads the PNG files of the
     {{:https://www.w3.org/TR/png-3/}PNG Specification, Third Edition}, with
     every colour type and bit depth, palettes, transparency and interlacing.
 
@@ -796,59 +921,58 @@ val encode_txt : ?sep:string -> ('v, 's, 'd) Nx.t -> string
     progressive, in grey, YCbCr, RGB, CMYK or YCCK, with any sampling and
     restart intervals.
 
-    A load refuses, before it allocates the image, a PNG file whose header
+    A decoder refuses, before it allocates the image, a PNG file whose header
     states more bytes of scanlines than 1032 times the bytes of its image data,
     the most a zlib stream inflates to, and a JPEG file whose frame states more
     than 8 blocks of a component for each byte of the file, since a scan codes
     each block in a bit or more. So an image takes memory linear in its file's
     length.
 
-    {!save_png}, {!save_jpeg} and {!encode_png} raise [Invalid_argument] naming
+    {!Image.encode_png} and {!Image.encode_jpeg} raise [Invalid_argument] naming
     the function for a value that does not have three axes or has no pixel, has
     a number of channels its format does not store, or has a side longer than
-    the format stores, 65535 pixels for JPEG and [2{^31} - 1] for PNG. *)
+    the format stores, 65535 pixels for JPEG and [2{^31} - 1] for PNG, before it
+    writes. *)
 
-val load_image : string -> Nx.host Nx.uint8_t
-(** [load_image path] is the image of the PNG or JPEG file [path], recognised by
-    its contents, with the channels the file holds. A palette loads as its
-    colours. A 16-bit sample keeps its high byte, and a sample of 1, 2 or 4 bits
-    is scaled to 8 bits, rounded to nearest. A transparency ([tRNS]) chunk adds
-    an alpha channel (PNG-3, 11.3.1.1). In a palette image, a pixel's alpha is
-    its entry's alpha in the chunk, or 255 for an entry past the chunk's end. In
-    any other image, it is 0 where the pixel's samples equal the chunk's at the
-    file's bit depth, and 255 elsewhere. A grey JPEG file loads with one
-    channel, and any other with three, CMYK and YCCK converted. Bytes after the
-    image's end, a PNG file's [IEND] chunk or a JPEG file's EOI marker, are
-    ignored, as are bytes after the zlib stream of a PNG file's image data,
-    which PNG-3 tells decoders to ignore.
+(** PNG and JPEG images. *)
+module Image : sig
+  val decode :
+    name:string -> Rig.Buffer.t -> (Nx.host Nx.uint8_t, string) result
+  (** [decode ~name b] is the image of the PNG or JPEG file of bytes [b],
+      recognised by its contents, with the channels the file holds. A palette
+      decodes as its colours. A 16-bit sample keeps its high byte, and a sample
+      of 1, 2 or 4 bits is scaled to 8 bits, rounded to nearest. A transparency
+      ([tRNS]) chunk adds an alpha channel (PNG-3, 11.3.1.1). In a palette
+      image, a pixel's alpha is its entry's alpha in the chunk, or 255 for an
+      entry past the chunk's end. In any other image, it is 0 where the pixel's
+      samples equal the chunk's at the file's bit depth, and 255 elsewhere. A
+      grey JPEG file decodes with one channel, and any other with three, CMYK
+      and YCCK converted. Bytes after the image's end, a PNG file's [IEND] chunk
+      or a JPEG file's EOI marker, are ignored, as are bytes after the zlib
+      stream of a PNG file's image data, which PNG-3 tells decoders to ignore.
 
-    Raises [Failure] as {!section-errors} states, and if the file is neither a
-    PNG nor a JPEG stream, or if a checksum does not match. *)
+      It is [Error] as {!section-errors} states, and if the file is neither a
+      PNG nor a JPEG stream, or if a checksum does not match. *)
 
-val save_png : ?dpi:float -> ?srgb:bool -> string -> 'd Nx.uint8_t -> unit
-(** [save_png path x] writes the image [x] to [path] as a PNG file of 8 bits per
-    sample, the bytes [encode_png ?dpi ?srgb x]. PNG stores 1 to 4 channels, so
-    every image {!load_image} reads from a PNG file saves back as itself.
-    - [dpi] is the image's physical resolution in pixels per inch, written as a
-      [pHYs] chunk of [Float.round (dpi /. 0.0254)] pixels per metre on both
-      axes, so that viewers and printers show the image at its physical size.
-      Without it the file states no physical size.
-    - [srgb] is whether to write an [sRGB] chunk with the perceptual rendering
-      intent, which states that the samples are sRGB. Defaults to [false].
+  val encode_png : ?dpi:float -> ?srgb:bool -> 'd Nx.uint8_t -> sink -> unit
+  (** [encode_png x s] writes the image [x] to [s] as a PNG file of 8 bits per
+      sample. PNG stores 1 to 4 channels, so every image {!decode} reads from a
+      PNG file encodes back to the same pixels.
+      - [dpi] is the image's physical resolution in pixels per inch, written as
+        a [pHYs] chunk of [Float.round (dpi /. 0.0254)] pixels per metre on both
+        axes, so that viewers and printers show the image at its physical size.
+        Without it the file states no physical size.
+      - [srgb] is whether to write an [sRGB] chunk with the perceptual rendering
+        intent, which states that the samples are sRGB. Defaults to [false].
 
-    Raises [Invalid_argument] if [Float.round (dpi /. 0.0254)] is not in
-    \[[1];[2{^31} - 1]\], the range of a PNG integer. *)
+      Raises [Invalid_argument] if [Float.round (dpi /. 0.0254)] is not in
+      \[[1];[2{^31} - 1]\], the range of a PNG integer. *)
 
-val save_jpeg : string -> 'd Nx.uint8_t -> unit
-(** [save_jpeg path x] writes the image [x] to [path] as a baseline JPEG file at
-    quality 90, the standard tables of T.81's Annex K scaled to 20%, with a
-    colour image's chroma subsampled 4:2:0. JPEG stores 1 or 3 channels. *)
-
-val encode_png : ?dpi:float -> ?srgb:bool -> 'd Nx.uint8_t -> string
-(** [encode_png ?dpi ?srgb x] is the file {!save_png} writes, without touching
-    the file system.
-
-    Raises [Invalid_argument] as {!save_png} does. *)
+  val encode_jpeg : 'd Nx.uint8_t -> sink -> unit
+  (** [encode_jpeg x s] writes the image [x] to [s] as a baseline JPEG file at
+      quality 90, the standard tables of T.81's Annex K scaled to 20%, with a
+      colour image's chroma subsampled 4:2:0. JPEG stores 1 or 3 channels. *)
+end
 
 (** {1:tiff TIFF}
 
@@ -871,65 +995,60 @@ val encode_png : ?dpi:float -> ?srgb:bool -> 'd Nx.uint8_t -> string
      technical notes} and the floating point predictor of
     {{:http://chriscox.org/TIFFTN3d1.pdf}Adobe's technical note 3}.
 
-    {!load_tiff} reads the tags of every IFD of a classic TIFF or BigTIFF
-    file of either byte order, and {!Tiff.samples} the raster of one whose
-    tags state:
-    {ul
-    {- Compression (259) 1 (none), 5 (LZW, as {!Lz.Lzw} decodes it), or 8
-       or its obsolete code 32946 (Deflate, a zlib stream a chunk);}
-    {- Predictor (317) 1 (none), 2 (horizontal differencing) on samples of
-       8, 16, 32 or 64 bits or, for float samples, 3 (floating point), and
-       1 with Compression 1;}
-    {- BitsPerSample (258) and SampleFormat (339), the same for every
-       sample: 1 to 32 bits but 24 unsigned (SampleFormat 1), read as the
-       narrowest of [uint8], [uint16] and [uint32] that holds them; 16 or
-       32 bits signed (2), as [int16] or [int32]; or 32 or 64 bits IEEE
-       floating point (3), as [float32] or [float64];}
-    {- PlanarConfiguration (284) 1, a pixel's samples together, or 2 with
-       one sample a pixel;}
-    {- FillOrder (266) 1, and a Photometric (262) other than 6 (YCbCr),
-       whose samples may be subsampled;}
-    {- strips, with StripOffsets (273), StripByteCounts (279) and
-       RowsPerStrip (278), or tiles, with TileWidth (322), TileLength (323),
-       TileOffsets (324) and TileByteCounts (325), each chunk of a byte or
-       more.}}
-    Each of these tags may be of BYTE, SHORT or LONG, as TIFF 6.0 tells
-    readers to accept for an unsigned integer field, or LONG8, and
-    BitsPerSample and SampleFormat may hold one value for every sample. A
-    missing tag takes the default TIFF 6.0 states: 1 for SamplesPerPixel,
-    BitsPerSample, SampleFormat, Compression, Predictor, PlanarConfiguration
-    and FillOrder, and the whole raster for RowsPerStrip. ImageWidth,
-    ImageLength, TileWidth, TileLength and the chunks' offsets and counts
-    have none. Photometric may be missing, and is read only to refuse 6.
-    Any other value of these tags is refused, naming the tag. 24-bit
-    unsigned samples are refused because TIFF 6.0 stores them as bytes,
-    most significant first, while libtiff swaps them as integers in the
-    file's byte order, so writers disagree in either byte order. Samples of
-    8, 16, 32 or 64 bits are in the file's byte order. Samples of any
-    other width are {e packed}, as TIFF 6.0's Compression 1 states: most
-    significant bit first whatever the file's byte order, with each row of
-    a chunk padded to a byte, before any compression. A field of a type
-    {!Tiff.type-value} lacks is skipped, as TIFF 6.0 tells readers to.
-    Every other tag is data, Orientation (274) among them, so a raster's
-    first row is its file's first.
+    {!Tiff.decode} reads the tags of every IFD of a classic TIFF or BigTIFF file
+    of either byte order, and {!Tiff.samples} the raster of one whose tags
+    state:
+    - Compression (259) 1 (none), 5 (LZW, as {!Lz.Lzw} decodes it), or 8 or its
+      obsolete code 32946 (Deflate, a zlib stream a chunk);
+    - Predictor (317) 1 (none), 2 (horizontal differencing) on samples of 8, 16,
+      32 or 64 bits or, for float samples, 3 (floating point), and 1 with
+      Compression 1;
+    - BitsPerSample (258) and SampleFormat (339), the same for every sample: 1
+      to 32 bits but 24 unsigned (SampleFormat 1), read as the narrowest of
+      [uint8], [uint16] and [uint32] that holds them; 16 or 32 bits signed (2),
+      as [int16] or [int32]; or 32 or 64 bits IEEE floating point (3), as
+      [float32] or [float64];
+    - PlanarConfiguration (284) 1, a pixel's samples together, or 2 with one
+      sample a pixel;
+    - FillOrder (266) 1, and a Photometric (262) other than 6 (YCbCr), whose
+      samples may be subsampled;
+    - strips, with StripOffsets (273), StripByteCounts (279) and RowsPerStrip
+      (278), or tiles, with TileWidth (322), TileLength (323), TileOffsets (324)
+      and TileByteCounts (325), each chunk of a byte or more.
 
-    A file's IFDs and the values that do not fit their entries must take
-    no more bytes in all than the file holds, and so must each IFD's
-    chunks, so that a load's tags take memory linear in the file's length,
-    and a raster at most 2560 times its bytes, or 20480 times for packed
-    samples.
+    Each of these tags may be of BYTE, SHORT or LONG, as TIFF 6.0 tells readers
+    to accept for an unsigned integer field, or LONG8, and BitsPerSample and
+    SampleFormat may hold one value for every sample. A missing tag takes the
+    default TIFF 6.0 states: 1 for SamplesPerPixel, BitsPerSample, SampleFormat,
+    Compression, Predictor, PlanarConfiguration and FillOrder, and the whole
+    raster for RowsPerStrip. ImageWidth, ImageLength, TileWidth, TileLength and
+    the chunks' offsets and counts have none. Photometric may be missing, and is
+    read only to refuse 6. Any other value of these tags is refused, naming the
+    tag. 24-bit unsigned samples are refused because TIFF 6.0 stores them as
+    bytes, most significant first, while libtiff swaps them as integers in the
+    file's byte order, so writers disagree in either byte order. Samples of 8,
+    16, 32 or 64 bits are in the file's byte order. Samples of any other width
+    are {e packed}, as TIFF 6.0's Compression 1 states: most significant bit
+    first whatever the file's byte order, with each row of a chunk padded to a
+    byte, before any compression. A field of a type {!Tiff.type-value} lacks is
+    skipped, as TIFF 6.0 tells readers to. Every other tag is data, Orientation
+    (274) among them, so a raster's first row is its file's first.
 
-    {!save_tiff} writes a raster of a sample or more, at most 65535
-    samples a pixel and sides below 2{^32}, with its own tags: ImageWidth,
-    ImageLength, BitsPerSample, Compression, SamplesPerPixel,
-    PlanarConfiguration 1, SampleFormat, Predictor with [Deflate], and the
-    strips' or the tiles' tags. Unless the tags it is given hold
-    Photometric (262), it adds Photometric 1 (BlackIsZero) and, for more
-    than one sample a pixel and unless they hold ExtraSamples (338),
-    ExtraSamples of zeros (unspecified data). Its file is BigTIFF when a
-    tag is LONG8 or SLONG8, or when the largest file it could write, each
-    chunk of its bytes or their {!Lz.Zlib.bound}, passes 4 GiB, and classic
-    TIFF otherwise. *)
+    A file's IFDs and the values that do not fit their entries must take no more
+    bytes in all than the file holds, and so must each IFD's chunks, so that a
+    decoder's tags take memory linear in the file's length, and a raster at most
+    2560 times its bytes, or 20480 times for packed samples.
+
+    {!Tiff.encode} writes a raster of a sample or more, at most 65535 samples a
+    pixel and sides below 2{^ 32}, with its own tags: ImageWidth, ImageLength,
+    BitsPerSample, Compression, SamplesPerPixel, PlanarConfiguration 1,
+    SampleFormat, Predictor with [Deflate], and the strips' or the tiles' tags.
+    Unless the tags it is given hold Photometric (262), it adds Photometric 1
+    (BlackIsZero) and, for more than one sample a pixel and unless they hold
+    ExtraSamples (338), ExtraSamples of zeros (unspecified data). Its file is
+    BigTIFF when a tag is LONG8 or SLONG8, or when the largest file it could
+    write, each chunk of its bytes or their {!Lz.Zlib.bound}, passes 4 GiB, and
+    classic TIFF otherwise. *)
 
 (** TIFF IFDs and their tags. *)
 module Tiff : sig
@@ -961,33 +1080,33 @@ module Tiff : sig
         (** SLONG8 (17), BigTIFF's: signed 64-bit integers. *)
 
   type t
-  (** The type for one IFD of a TIFF file. It keeps the bytes it was read
-      from: the file, as a mapped value does, and {b the file must not
-      change in place while it is reachable}; or a partial file
-      ({!section-partial}), which never changes. *)
+  (** The type for one IFD of a TIFF file. It keeps the bytes it was read from:
+      the buffer {!decode} read, as a mapped value does, and
+      {b its bytes must not change while the IFD is reachable}; or a partial
+      file ({!section-partial}), which never changes. *)
 
   val tags : t -> (int * value) list
   (** [tags d] is [d]'s tags, each by its number, in file order. *)
 
-  val samples : t -> Nx.host Nx.packed
+  val samples : t -> (Nx.host Nx.packed, string) result
   (** [samples d] is [d]'s raster, of shape [[|h; w; c|]] for [h] its
-      ImageLength (257), [w] its ImageWidth (256) and [c] its
-      SamplesPerPixel (277), at its samples' dtype. It is a mapped value
-      where the raster lies in the file as one array in C order:
-      uncompressed, in the host's byte order, in chunks as wide as the
-      raster that follow each other from a multiple of a sample's bytes.
-      Otherwise each call reads the file again, into memory of its own.
+      ImageLength (257), [w] its ImageWidth (256) and [c] its SamplesPerPixel
+      (277), at its samples' dtype. It is a mapped value where the raster lies
+      in the file as one array in C order: uncompressed, in the host's byte
+      order, in chunks as wide as the raster that follow each other from a
+      multiple of a sample's bytes. Otherwise each call reads the bytes again,
+      into memory of its own.
 
       For an IFD decoded from a partial file, it is {!window} of the whole
       raster, in memory of its own.
 
-      Raises [Failure] as {!section-errors} states, naming the tag, if a
-      tag without a default is missing, of another type, or of a value or
-      count the section does not read, or if a chunk lies past the file's
-      end, has too few bytes or does not decode to its rows, as in
-      ["l.tif: Compression (259) 5: tile 3 at byte 1024: malformed at
-       byte 7: invalid code"], and naming the first range a partial file
-      lacks of its chunks. *)
+      It is [Error] as {!section-errors} states, naming the tag, if a tag
+      without a default is missing, of another type, or of a value or count the
+      section does not read, or if a chunk lies past the file's end, has too few
+      bytes or does not decode to its rows, as in
+      ["l.tif: Compression (259) 5: tile 3 at byte 1024: malformed at byte 7:
+       invalid code"], and naming the first range a partial file lacks of its
+      chunks. *)
 
   val window :
     t ->
@@ -995,64 +1114,77 @@ module Tiff : sig
     col:int ->
     rows:int ->
     cols:int ->
-    (Nx.host Nx.packed, (int * int) list) result
-  (** [window d ~row ~col ~rows ~cols] is [Ok x], [x] the samples of [d]'s
-      rows [row] to [row + rows - 1] and columns [col] to [col + cols - 1],
-      of shape [[|rows; cols; c|]] at {!samples}'s dtype, in memory of its
-      own; or [Error rs], [rs] the ranges ({!section-partial}) of the chunks
-      the window covers that [d]'s partial file lacks. It reads each chunk
-      the window covers, whole, and no other: [x] is
-      [Nx.slice [R (row, row + rows); R (col, col + cols)] (samples d)]
-      where {!samples} returns, and [window] may return where {!samples}
-      raises for a chunk the window does not cover. A window of no row or
-      no column reads no chunk. An IFD {!load_tiff} read is never [Error].
+    (Nx.host Nx.packed, Partial.error) result
+  (** [window d ~row ~col ~rows ~cols] is [Ok x], [x] the samples of [d]'s rows
+      [row] to [row + rows - 1] and columns [col] to [col + cols - 1], of shape
+      [[|rows; cols; c|]] at {!samples}'s dtype, in memory of its own; or
+      [Error (`Missing rs)], [rs] the ranges ({!section-partial}) of the chunks
+      the window covers that [d]'s partial file lacks. It reads each chunk the
+      window covers, whole, and no other: [x] is
+      [Nx.slice [R (row, row + rows); R (col, col + cols)] (samples d)] where
+      {!samples} returns, and [window] may return where {!samples} is [Error]
+      for a chunk the window does not cover. A window of no row or no column
+      reads no chunk. An IFD {!decode} read is never [`Missing].
 
-      Raises [Invalid_argument] if the window does not lie in [d]'s raster,
-      and [Failure] as {!samples} does, for its tags and every chunk's
-      offset and count, and for each chunk the window covers that does not
-      decode. *)
+      Raises [Invalid_argument] if the window does not lie in [d]'s raster. It
+      is [Error (`Malformed msg)] as {!samples} is [Error msg], for its tags and
+      every chunk's offset and count, and for each chunk the window covers that
+      does not decode. *)
 
-  (** The type for how {!save_tiff} stores chunks. *)
+  (** The type for how {!encode} stores chunks. *)
   type compression =
     | Uncompressed
     | Deflate
         (** Each chunk is a zlib stream ({!Lz.Zlib.encode}) after horizontal
             differencing for integer samples (Predictor 2), and after the
             floating point predictor for float samples (3). *)
+
+  val decode : name:string -> Rig.Buffer.t -> (t list, string) result
+  (** [decode ~name b] is the IFDs of the TIFF file of bytes [b], in the order
+      the file chains them, with their tags. It reads no sample.
+
+      It is [Error] as {!section-errors} states, and if the file starts with no
+      TIFF or BigTIFF header or names no IFD, if an IFD or a value lies past its
+      end, if an IFD holds a tag twice, or if the chain comes back to an IFD. *)
+
+  val decode_partial : Partial.t -> (t list, Partial.error) result
+  (** [decode_partial p] is [Ok ds], [ds] the IFDs {!decode} reads from the
+      whole file [p] holds part of, or [Error (`Missing rs)], [rs] the ranges
+      ({!section-partial}) [p] lacks of the bytes it reads next: the header, an
+      IFD's entries, and the values of every IFD it reaches, since it follows
+      the IFDs' chain past an IFD whose values [p] lacks. It reads no sample.
+      Each IFD keeps [p], from which {!Tiff.window} and {!Tiff.samples} read.
+
+      It is [Error (`Malformed msg)], [msg] starting with [p]'s name, where
+      {!decode} is [Error msg]. *)
+
+  val encode :
+    ?tile:int * int ->
+    ?compression:compression ->
+    ?tags:(int * value) list ->
+    ('v, 's, 'd) Nx.t ->
+    sink ->
+    unit
+  (** [encode x s] writes [x], of shape [[|h; w; c|]] and a dtype {!samples}
+      reads, to [s] as a little-endian TIFF file of one IFD: the header, the IFD
+      and its values, then the chunks. With [Deflate] it compresses every chunk
+      before it writes the IFD, which states their offsets, and holds the
+      compressed chunks until written: up to about the raster's bytes beside it.
+      - [tile] is the rows and the columns of a tile. Without it, the raster is
+        cut into strips of about 8 KiB and at least a row, as TIFF 6.0
+        recommends.
+      - [compression] defaults to [Uncompressed], whose strips {!samples} reads
+        back as a mapped value.
+      - [tags] are written beside the encoder's own ({!section-tiff}). A tag
+        whose value is an offset into its file, such as SubIFDs (330), points
+        nowhere in the new one.
+
+      Raises [Invalid_argument] if TIFF does not store [x]'s dtype or shape, or
+      a tile's side is not a positive multiple of 16, and naming the tag if a
+      tag is not a SHORT, is the encoder's own or is given twice, or holds no
+      value or one its type does not, such as a [Float] of 0.1, before it
+      writes. *)
 end
-
-val load_tiff : string -> Tiff.t list
-(** [load_tiff path] is the IFDs of the TIFF file [path], in the order the
-    file chains them, with their tags. It reads no sample.
-
-    Raises [Failure] as {!section-errors} states, and if the file starts
-    with no TIFF or BigTIFF header or names no IFD, if an IFD or a value
-    lies past its end, if an IFD holds a tag twice, or if the chain comes
-    back to an IFD. *)
-
-val save_tiff :
-  ?tile:int * int ->
-  ?compression:Tiff.compression ->
-  ?tags:(int * Tiff.value) list ->
-  string ->
-  ('v, 's, 'd) Nx.t ->
-  unit
-(** [save_tiff path x] writes [x], of shape [[|h; w; c|]] and a dtype
-    {!Tiff.samples} reads, to [path] as a little-endian TIFF file of one
-    IFD, its tags first and its chunks after them.
-    - [tile] is the rows and the columns of a tile. Without it, the raster
-      is cut into strips of about 8 KiB and at least a row, as TIFF 6.0
-      recommends.
-    - [compression] defaults to [Uncompressed], whose strips
-      {!Tiff.samples} reads back as a mapped value.
-    - [tags] are written beside the save's own ({!section-tiff}). A tag
-      whose value is an offset into its file, such as SubIFDs (330),
-      points nowhere in the new one.
-
-    Raises [Invalid_argument] if TIFF does not store [x]'s dtype or shape,
-    or a tile's side is not a positive multiple of 16, and naming the tag
-    if a tag is not a SHORT, is the save's own or is given twice, or holds
-    no value or one its type does not, such as a [Float] of 0.1. *)
 
 (** {1:hdf5 HDF5}
 
@@ -1074,93 +1206,88 @@ val save_tiff :
     root ([/]) along links. Paths are ordered name by name, so a path comes
     before the paths below it, and ["/a/b"] before ["/a-"].
 
-    {!load_hdf5} reads files of superblock version 0 or 1 at byte 0, which
-    is the format libhdf5 writes by default: object headers of version 1 or
-    2, the second's checksums checked, and groups whose links lie in a
-    symbol table or in link messages in their header. It refuses, naming
-    the structure and the path of the object it is in, a later superblock,
-    a user block before the superblock, a group whose links lie in a
-    fractal heap, and an external link, which leads to another file. An
-    object is read once, at the least of its paths, also when a cycle of
-    links reaches it again. A soft link whose path leads to no object, or
-    to another soft link of a cycle, is not listed.
+    {!Hdf5.decode} reads files of superblock version 0 or 1 at byte 0, which is
+    the format libhdf5 writes by default: object headers of version 1 or 2, the
+    second's checksums checked, and groups whose links lie in a symbol table or
+    in link messages in their header. It refuses, naming the structure and the
+    path of the object it is in, a later superblock, a user block before the
+    superblock, a group whose links lie in a fractal heap, and an external link,
+    which leads to another file. An object is read once, at the least of its
+    paths, also when a cycle of links reaches it again. A soft link whose path
+    leads to no object, or to another soft link of a cycle, is not listed.
 
     {!Hdf5.values}, {!Hdf5.window} and {!Hdf5.rows} read a dataset of the
     message versions libhdf5 writes in this format (a layout of version 3,
     a fill value of version 2, a filter pipeline of version 1), contiguous,
     compact or chunked over a version-1 B-tree, whose datatype is:
-    {ul
-    {- fixed-point or a bitfield of 1, 2, 4 or 8 bytes whose bits all hold
-       its value, as [int8] to [uint64], a bitfield unsigned;}
-    {- IEEE floating point of 2, 4 or 8 bytes, or bfloat16, as [float16],
-       [float32], [float64] or [bfloat16];}
-    {- complex, of two such float32 or float64 parts, as [complex64] or
-       [complex128];}
-    {- an enumeration, as its base type, but h5py's boolean, the members
-       [FALSE = 0] and [TRUE = 1] over a one-byte integer or bitfield, as
-       [bool];}
-    {- an array, as its base type with the array's axes after the
-       dataset's;}
-    {- a fixed-length string, an opaque type or a compound type, as its
-       bytes at [uint8] with a last axis of its size, padding included.
-       {!Hdf5.strings} cuts a fixed-length string's bytes to the string.}}
-    in either byte order. Its filters may be deflate (1, a zlib stream a
-    chunk), shuffle (2), Fletcher-32 (3), whose checksum is checked, and
-    LZF (32000, {!Lz.Lzf}), at most one of deflate and LZF. A chunk whose
-    filter mask skips a filter is read without it, as libhdf5 stores a
-    chunk an optional filter did not shrink. An element never written, in
-    a chunk or a contiguous block never stored, reads as the dataset's fill
-    value, or zero bytes without one. A dataset of any other datatype, such
-    as a variable-length string or a reference, layout or filter raises
-    when it is read, naming its path and the feature, and the file's other
-    datasets still read. *)
+    - fixed-point or a bitfield of 1, 2, 4 or 8 bytes whose bits all hold its
+      value, as [int8] to [uint64], a bitfield unsigned;
+    - IEEE floating point of 2, 4 or 8 bytes, or bfloat16, as [float16],
+      [float32], [float64] or [bfloat16];
+    - complex, of two such float32 or float64 parts, as [complex64] or
+      [complex128];
+    - an enumeration, as its base type, but h5py's boolean, the members
+      [FALSE = 0] and [TRUE = 1] over a one-byte integer or bitfield, as [bool];
+    - an array, as its base type with the array's axes after the dataset's;
+    - a fixed-length string, an opaque type or a compound type, as its bytes at
+      [uint8] with a last axis of its size, padding included. {!Hdf5.strings}
+      cuts a fixed-length string's bytes to the string.
+
+    in either byte order. Its filters may be deflate (1, a zlib stream a chunk),
+    shuffle (2), Fletcher-32 (3), whose checksum is checked, and LZF (32000,
+    {!Lz.Lzf}), at most one of deflate and LZF. A chunk whose filter mask skips
+    a filter is read without it, as libhdf5 stores a chunk an optional filter
+    did not shrink. An element never written, in a chunk or a contiguous block
+    never stored, reads as the dataset's fill value, or zero bytes without one.
+    A dataset of any other datatype, such as a variable-length string or a
+    reference, layout or filter is [Error] when it is read, naming its path and
+    the feature, and the file's other datasets still read. *)
 
 (** HDF5 datasets. *)
 module Hdf5 : sig
   type t
-  (** The type for one dataset of an HDF5 file. It keeps the bytes it was
-      read from: the file, as a mapped value does, and {b the file must not
-      change in place while it is reachable}; or a partial file
-      ({!section-partial}), which never changes. *)
+  (** The type for one dataset of an HDF5 file. It keeps the bytes it was read
+      from: the buffer {!decode} read, as a mapped value does, and
+      {b its bytes must not change while the dataset is reachable}; or a partial
+      file ({!section-partial}), which never changes. *)
 
   val path : t -> string
   (** [path d] is the least of [d]'s paths. *)
 
-  val shape : t -> int array
+  val shape : t -> (int array, string) result
   (** [shape d] is [d]'s shape, from its dataspace. A scalar dataset's is
       [[||]].
 
-      Raises [Failure] as {!values} does for a dataspace it does not read,
-      such as a null one. *)
+      It is [Error] as {!values} does for a dataspace it does not read, such as
+      a null one. *)
 
-  val chunk : t -> int array option
+  val chunk : t -> (int array option, string) result
   (** [chunk d] is the shape of [d]'s chunks, or [None] when [d] is not
       chunked. A window whose box is a union of chunks decodes no element
       it does not return.
 
-      Raises [Failure] as {!values} does for a dataspace, datatype or
-      layout it does not read. *)
+      It is [Error] as {!values} does for a dataspace, datatype or layout it
+      does not read. *)
 
-  val attributes : t -> string list
+  val attributes : t -> (string list, string) result
   (** [attributes d] is the names of [d]'s attributes, in the order its
       header holds them.
 
-      Raises [Failure] naming [d]'s path for attributes stored outside its
-      header, in a fractal heap. *)
+      It is [Error] naming [d]'s path for attributes stored outside its header,
+      in a fractal heap. *)
 
-  val attribute : t -> string -> Nx.host Nx.packed
+  val attribute : t -> string -> (Nx.host Nx.packed, string) result
   (** [attribute d name] is the value of [d]'s attribute [name], at its
       datatype's dtype as for {!values}, in memory of its own.
 
-      Raises [Failure] naming [d]'s path and [name] if [d] has no attribute
-      [name], or for a datatype or dataspace {!section-hdf5} does not
-      read. *)
+      It is [Error] naming [d]'s path and [name] if [d] has no attribute [name],
+      or for a datatype or dataspace {!section-hdf5} does not read. *)
 
-  val values : t -> Nx.host Nx.packed
-  (** [values d] is [d]'s array, of {!shape} followed by its datatype's
-      axes. It is a mapped value where [d] is contiguous, in the host's
-      byte order and at a multiple of its elements' alignment. Otherwise
-      each call reads the file again, into memory of its own.
+  val values : t -> (Nx.host Nx.packed, string) result
+  (** [values d] is [d]'s array, of {!shape} followed by its datatype's axes. It
+      is a mapped value where [d] is contiguous, in the host's byte order and at
+      a multiple of its elements' alignment. Otherwise each call reads the bytes
+      again, into memory of its own.
 
       For a dataset decoded from a partial file, it is {!window} of the
       whole array, in memory of its own.
@@ -1169,7 +1296,7 @@ module Hdf5 : sig
       chunks, so a small file may name an array of any size up to 2{^ 53}
       elements. Read {!shape} first, or use {!window}.
 
-      Raises [Failure] as {!section-errors} states, naming [d]'s path, for a
+      It is [Error] as {!section-errors} states, naming [d]'s path, for a
       datatype, layout or filter {!section-hdf5} does not read, for a chunk or
       contiguous block past the file's end, a chunk that does not decode to its
       bytes or fails its checksum, as in
@@ -1182,45 +1309,45 @@ module Hdf5 : sig
     t ->
     start:int array ->
     shape:int array ->
-    (Nx.host Nx.packed, (int * int) list) result
-  (** [window d ~start ~shape] is [Ok x], [x] the elements of [d] from
-      [start] along each axis for [shape] elements, followed by its
-      datatype's axes, in memory of its own; or [Error rs], [rs] the
-      ranges ({!section-partial}) a partial file lacks of the B-tree nodes
-      that index the chunks the box covers, or, once it holds them, of
-      those chunks. It reads each chunk the box covers, whole, and no
-      other; of a contiguous dataset, the run of elements of each row of
-      the box along its last axis. [x] is [Nx.slice] of {!values} over the
-      box where {!values} returns, and [window] may return where {!values}
-      raises for a chunk the box does not cover. A box of no element reads
-      nothing. A dataset {!load_hdf5} read is never [Error].
+    (Nx.host Nx.packed, Partial.error) result
+  (** [window d ~start ~shape] is [Ok x], [x] the elements of [d] from [start]
+      along each axis for [shape] elements, followed by its datatype's axes, in
+      memory of its own; or [Error (`Missing rs)], [rs] the ranges
+      ({!section-partial}) a partial file lacks of the B-tree nodes that index
+      the chunks the box covers, or, once it holds them, of those chunks. It
+      reads each chunk the box covers, whole, and no other; of a contiguous
+      dataset, the run of elements of each row of the box along its last axis.
+      [x] is [Nx.slice] of {!values} over the box where {!values} returns, and
+      [window] may return where {!values} is [Error] for a chunk the box does
+      not cover. A box of no element reads nothing. A dataset {!decode} read is
+      never [`Missing].
 
-      Raises [Invalid_argument] if [start] or [shape] is not of [d]'s rank
-      or the box does not lie in [d], and [Failure] as {!values} does, for
-      each chunk the box covers. *)
+      Raises [Invalid_argument] if [start] or [shape] is not of [d]'s rank or
+      the box does not lie in [d]. It is [Error (`Malformed msg)] as {!values}
+      is [Error msg], for each chunk the box covers. *)
 
   val rows :
     t ->
     row:int array ->
     rows:int array ->
-    (Nx.host Nx.packed, (int * int) list) result
+    (Nx.host Nx.packed, Partial.error) result
   (** [rows d ~row ~rows] is [Ok x], [x] for each [j] in order the rows
-      [row.(j)] to [row.(j) + rows.(j) - 1] along axis 0 of [d], its window
-      [j], joined along axis 0: of shape [k] followed by [d]'s other extents
-      and its datatype's axes, [k] the sum of [rows], in memory of its own.
-      Windows may overlap and come in any order, and a window of no row adds
-      none. Or it is [Error rs], as {!window}'s, for a partial file. It
-      decodes each chunk that holds a row of a window once, whole, and no
-      other, and of a contiguous dataset reads each window's run of bytes.
-      [x] is {!window}'s rows over each window, joined.
+      [row.(j)] to [row.(j) + rows.(j) - 1] along axis 0 of [d], its window [j],
+      joined along axis 0: of shape [k] followed by [d]'s other extents and its
+      datatype's axes, [k] the sum of [rows], in memory of its own. Windows may
+      overlap and come in any order, and a window of no row adds none. Or it is
+      [Error (`Missing rs)], as {!window}'s, for a partial file. It decodes each
+      chunk that holds a row of a window once, whole, and no other, and of a
+      contiguous dataset reads each window's run of bytes. [x] is {!window}'s
+      rows over each window, joined.
 
-      Raises [Invalid_argument] if [row] and [rows] differ in length, if [d]
-      is scalar, or, naming [j], if [row.(j)] or [rows.(j)] is negative or
-      window [j] ends past [d]'s first extent, and if the windows hold more
-      than 2{^53} elements, having read nothing. Raises [Failure] as
-      {!values} does, for each chunk a window covers. *)
+      Raises [Invalid_argument] if [row] and [rows] differ in length, if [d] is
+      scalar, or, naming [j], if [row.(j)] or [rows.(j)] is negative or window
+      [j] ends past [d]'s first extent, and if the windows hold more than
+      2{^ 53} elements, having read nothing. It is [Error (`Malformed msg)] as
+      {!values} is [Error msg], for each chunk a window covers. *)
 
-  val strings : t -> Nx.host Nx.packed -> string array
+  val strings : t -> Nx.host Nx.packed -> (string array, string) result
   (** [strings d x] is the fixed-length strings of [x], bytes read from [d]
       by {!values}, {!window} or {!rows}: one string per element of [x]
       without its last axis, in C order. Each is cut as [d]'s datatype
@@ -1229,10 +1356,10 @@ module Hdf5 : sig
       spaces for space-padded ones. The bytes are returned as stored,
       whether the datatype names ASCII or UTF-8.
 
-      Raises [Invalid_argument] if [d]'s elements, or an array datatype's
-      base, are not fixed-length strings, or if [x] is not [uint8] with a
-      last extent of their size. Raises [Failure] as {!values} does for a
-      datatype it does not read, and for a padding the format reserves. *)
+      Raises [Invalid_argument] if [d]'s elements, or an array datatype's base,
+      are not fixed-length strings, or if [x] is not [uint8] with a last extent
+      of their size. It is [Error] as {!values} does for a datatype it does not
+      read, and for a padding the format reserves. *)
 
   (** Groups. *)
   module Group : sig
@@ -1243,11 +1370,11 @@ module Hdf5 : sig
     val path : t -> string
     (** [path g] is the least of [g]'s paths, ["/"] for the root. *)
 
-    val attributes : t -> string list
+    val attributes : t -> (string list, string) result
     (** [attributes g] is the names of [g]'s attributes, as
         {!Hdf5.attributes} states for a dataset's. *)
 
-    val attribute : t -> string -> Nx.host Nx.packed
+    val attribute : t -> string -> (Nx.host Nx.packed, string) result
     (** [attribute g name] is the value of [g]'s attribute [name], as
         {!Hdf5.attribute} states for a dataset's. *)
   end
@@ -1259,102 +1386,113 @@ module Hdf5 : sig
      (default 0). *)
 
   val lookup3 : ?init:int -> string -> int
+
+  val decode :
+    name:string -> Rig.Buffer.t -> (Group.t list * t list, string) result
+  (** [decode ~name b] is the groups and the datasets of the HDF5 file of bytes
+      [b], each in the order of their paths, the root group first. It reads the
+      superblock, the groups and each object's header, and no element.
+
+      It is [Error] as {!section-errors} states, and naming the structure for a
+      file {!section-hdf5} refuses, a structure past the file's end or the end
+      of data its superblock states, a header whose checksum does not match, a
+      group B-tree that is malformed or comes back to a node, or structures that
+      take more bytes in all than the file holds. *)
+
+  val decode_partial :
+    Partial.t -> (Group.t list * t list, Partial.error) result
+  (** [decode_partial p] is [Ok (gs, ds)], the groups and datasets {!decode}
+      reads from the whole file [p] holds part of, or [Error (`Missing rs)],
+      [rs] the ranges ({!section-partial}) [p] lacks of the structures it reads
+      next: the superblock, the groups' B-tree nodes, symbol table nodes and
+      local heaps, and the object headers. It reads no element. Each group and
+      dataset keeps [p], from which {!Hdf5.window}, {!Hdf5.rows} and
+      {!Hdf5.values} read.
+
+      It is [Error (`Malformed msg)], [msg] starting with [p]'s name, where
+      {!decode} is [Error msg]. *)
 end
-
-val load_hdf5 : string -> Hdf5.Group.t list * Hdf5.t list
-(** [load_hdf5 path] is the groups and the datasets of the HDF5 file
-    [path], each in the order of their paths, the root group first. It
-    reads the superblock, the groups and each object's header, and no
-    element.
-
-    Raises [Failure] as {!section-errors} states, and naming the structure
-    for a file {!section-hdf5} refuses, a structure past the file's end or
-    the end of data its superblock states, a header whose checksum does not
-    match, a group B-tree that is malformed or comes back to a node, or
-    structures that take more bytes in all than the file holds. *)
 
 (** {1:audio Audio}
 
     An {e audio file} holds [n] samples of each of [c] channels, taken at a
     {e rate} of samples a second. Its samples load as an array of shape
     [[|n; c|]], a {e row} per instant, the channels of a row in the file's
-    order. {!load_audio} reads WAV and FLAC files, recognised by their
-    contents. A load reads the file's header and keeps the file;
-    {!Audio.samples}, {!Audio.window} and {!Audio.blocks} read samples from
-    it.
+    order. {!Audio.decode} reads WAV and FLAC files, recognised by their
+    contents. A decoder reads the file's header and keeps its bytes;
+    {!Audio.samples}, {!Audio.window} and {!Audio.blocks} read samples from it.
 
-    {b Samples.} A sample takes [k] bytes: a WAV file's {e container}, or a
-    FLAC file's bit depth rounded up to whole bytes. An integer sample loads
-    at [int16] for [k] of 2, [int32] for 3 and 4 and [int64] for 5 to 8; at
-    [k = 1], at [uint8] from a WAV file, which stores it unsigned and offset
-    by 128, and at [int8] from a FLAC file, which stores it signed. A
-    sample of [b] significant bits ({!Audio.bits}) lies in the top [b] bits
-    of its element, and the bits below are zeros: a 24-bit sample [v] loads
-    as the [int32] [256 * v]. So an element's full scale is its dtype's,
-    whatever the file's depth: [x /. 32768.] for [int16], [x /. 2{^31}] for
-    [int32] and [(x - 128) /. 128.] for [uint8]. A float sample loads at [float32] or
-    [float64] as stored, unclipped, of full scale 1. An A-law or μ-law
-    sample loads at [int16] as the 13- or 14-bit value
-    {{:https://www.itu.int/rec/T-REC-G.711-198811-I/en}ITU-T G.711}
-    decodes it to.
+    {b Samples.} A sample takes [k] bytes: a WAV file's {e container}, or a FLAC
+    file's bit depth rounded up to whole bytes. An integer sample decodes at
+    [int16] for [k] of 2, [int32] for 3 and 4 and [int64] for 5 to 8; at
+    [k = 1], at [uint8] from a WAV file, which stores it unsigned and offset by
+    128, and at [int8] from a FLAC file, which stores it signed. A sample of [b]
+    significant bits ({!Audio.bits}) lies in the top [b] bits of its element,
+    and the bits below are zeros: a 24-bit sample [v] decodes as the [int32]
+    [256 * v]. So an element's full scale is its dtype's, whatever the file's
+    depth: [x /. 32768.] for [int16], [x /. 2{^31}] for [int32] and
+    [(x - 128) /. 128.] for [uint8]. A float sample decodes at [float32] or
+    [float64] as stored, unclipped, of full scale 1. An A-law or μ-law sample
+    decodes at [int16] as the 13- or 14-bit value
+    {{:https://www.itu.int/rec/T-REC-G.711-198811-I/en}ITU-T G.711} decodes it
+    to.
 
     {b WAV.} A WAV file is a RIFF form [WAVE] of
     {{:https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/riffmci.pdf}
-     Multimedia Programming Interface and Data Specifications 1.0}:
-    chunks, each an identifier, a 32-bit size and that many bytes, with a
-    zero byte after an odd size. Its [fmt ] chunk states the coding and
-    comes before the [data] chunk, which holds the rows in order,
-    little-endian. A load reads PCM, IEEE float, A-law and μ-law data,
-    plain or as
+     Multimedia Programming Interface and Data Specifications 1.0}: chunks, each
+    an identifier, a 32-bit size and that many bytes, with a zero byte after an
+    odd size. Its [fmt ] chunk states the coding and comes before the [data]
+    chunk, which holds the rows in order, little-endian. A decoder reads PCM,
+    IEEE float, A-law and μ-law data, plain or as
     {{:https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible}
      WAVEFORMATEXTENSIBLE}, and the RF64 files of
-    {{:https://tech.ebu.ch/docs/tech/tech3306v1_1.pdf}EBU Tech 3306},
-    whose [ds64] chunk states sizes past 4 GiB. A container is
-    [nBlockAlign / nChannels] bytes, and a plain PCM file's must be its
-    bits rounded up to bytes, as the specification states. Below a
-    sample's valid bits its container holds zeros, as the specification
-    states, and a read checks each sample whose valid bits are fewer than
-    its container's. A load skips other chunks and reads nothing after
-    [data]. A [data] size of [0xFFFFFFFF], which no valid RIFF file states
-    and a writer that cannot seek back leaves, runs to the end of the
-    file. On a little-endian host, {!Audio.samples} is a mapped value for
-    PCM and float samples whose valid bits fill their containers of 1, 2,
-    4 or 8 bytes, at an offset that is a multiple of their size.
+    {{:https://tech.ebu.ch/docs/tech/tech3306v1_1.pdf}EBU Tech 3306}, whose
+    [ds64] chunk states sizes past 4 GiB. A container is
+    [nBlockAlign / nChannels] bytes, and a plain PCM file's must be its bits
+    rounded up to bytes, as the specification states. Below a sample's valid
+    bits its container holds zeros, as the specification states, and a read
+    checks each sample whose valid bits are fewer than its container's. A
+    decoder skips other chunks and reads nothing after [data]. A [data] size of
+    [0xFFFFFFFF], which no valid RIFF file states and a writer that cannot seek
+    back leaves, runs to the end of the file. On a little-endian host,
+    {!Audio.samples} is a mapped value for PCM and float samples whose valid
+    bits fill their containers of 1, 2, 4 or 8 bytes, at an offset that is a
+    multiple of their size.
 
     {b FLAC.} A FLAC file is the stream of
-    {{:https://www.rfc-editor.org/rfc/rfc9639}RFC 9639} in its own
-    container: the [fLaC] marker, metadata blocks, STREAMINFO first, then
-    {e frames}, each a block of rows coded on its own. A load reads every
-    stream the RFC defines, of 4 to 32 bits and 1 to 8 channels, whose
-    rate, channels and depth stay those of STREAMINFO. Decoding checks each
-    frame's CRC-8 and CRC-16, its rate, channels, depth, block and frame
-    sizes and number against STREAMINFO, and each sample against its
-    depth. A read that decodes every frame from the first checks
-    STREAMINFO's MD5 unless it is 0. A read from row [r] decodes from the
-    last seek point at or before [r] whose frame names the point's row and
-    rows, or else from the first frame, so in a file without a seek table
-    it decodes every frame before [r]. Bytes after the frames of
-    STREAMINFO's length are ignored, and a frame that runs past the length
-    raises. A length whose samples would take more than 2{^16} times the
-    bytes after the metadata, more than any frame decodes to, is refused
-    before anything is allocated.
+    {{:https://www.rfc-editor.org/rfc/rfc9639}RFC 9639} in its own container:
+    the [fLaC] marker, metadata blocks, STREAMINFO first, then {e frames}, each
+    a block of rows coded on its own. A decoder reads every stream the RFC
+    defines, of 4 to 32 bits and 1 to 8 channels, whose rate, channels and depth
+    stay those of STREAMINFO. Decoding checks each frame's CRC-8 and CRC-16, its
+    rate, channels, depth, block and frame sizes and number against STREAMINFO,
+    and each sample against its depth. A read that decodes every frame from the
+    first checks STREAMINFO's MD5 unless it is 0. A read from row [r] decodes
+    from the last seek point at or before [r] whose frame names the point's row
+    and rows, or else from the first frame, so in a file without a seek table it
+    decodes every frame before [r]. Bytes after the frames of STREAMINFO's
+    length are ignored, and a frame that runs past the length is [Error]. A
+    length whose samples would take more than 2{^ 16} times the bytes after the
+    metadata, more than any frame decodes to, is refused before anything is
+    allocated.
 
     This reads a 16 kHz mono file as [float32] amplitudes, each the exact
     quotient by 32768:
     {[
-    let a = Nx_io.load_audio "speech.flac" in
+    let ( let* ) = Result.bind in
+    let* a = Nx_io_unix.load "speech.flac" Nx_io.Audio.decode in
     assert (Nx_io.Audio.rate a = 16000 && Nx_io.Audio.channels a = 1);
-    let x = Nx.unpack Nx.int16 (Nx_io.Audio.samples a) in
-    Nx.div_s (Nx.cast Nx.float32 x) 32768.
+    let* x = Nx_io.Audio.samples a in
+    let x = Nx.unpack Nx.int16 x in
+    Ok (Nx.div_s (Nx.cast Nx.float32 x) 32768.)
     ]} *)
 
 (** Audio files. *)
 module Audio : sig
   type t
-  (** The type for audio files. A value keeps the file it was loaded from,
-      as a mapped value does: {b the file must not change in place while it
-      is reachable}. A value is immutable and may be shared between
-      domains. *)
+  (** The type for audio files. A value keeps the bytes it was decoded from, as
+      a mapped value does: {b they must not change while it is reachable}. A
+      value is immutable and may be shared between domains. *)
 
   val rate : t -> int
   (** [rate a] is [a]'s samples a second of each channel, as the file
@@ -1392,217 +1530,119 @@ module Audio : sig
       [0x63F]; and 0 for a WAV file of more than two, the same value as a
       stated 0. *)
 
-  val samples : t -> Nx.host Nx.packed
-  (** [samples a] is [a]'s samples, of shape [[|length a; channels a|]] at
-      the dtype {!section-audio} states. It is a mapped value where the
-      section says so; otherwise each call reads or decodes the file again,
-      into memory of its own.
+  val samples : t -> (Nx.host Nx.packed, string) result
+  (** [samples a] is [a]'s samples, of shape [[|length a; channels a|]] at the
+      dtype {!section-audio} states. It is a mapped value where the section says
+      so; otherwise each call reads or decodes the bytes again, into memory of
+      its own.
 
-      Raises [Failure] as {!section-errors} states, naming the row, if a
-      sample has a set bit below its valid bits, and naming the frame by its
-      first row and its byte for a FLAC file that breaks RFC 9639 or a check
-      of {!section-audio}, and if the MD5 differs. *)
+      It is [Error] as {!section-errors} states, naming the row, if a sample has
+      a set bit below its valid bits, and naming the frame by its first row and
+      its byte for a FLAC file that breaks RFC 9639 or a check of
+      {!section-audio}, and if the MD5 differs. *)
 
-  val blocks : ?row:int -> t -> rows:int -> Nx.host Nx.packed Seq.t
-  (** [blocks ~row a ~rows] is [a]'s samples from row [row], cut into
-      blocks of [rows] rows, the last shorter, each in memory of its own:
+  val blocks :
+    ?row:int -> t -> rows:int -> (Nx.host Nx.packed, string) result Seq.t
+  (** [blocks ~row a ~rows] is [a]'s samples from row [row], cut into blocks of
+      [rows] rows, the last shorter, each in memory of its own:
       [Nx.slice [R (row, min (row + rows) n)] (samples a)] first, for [n]
-      [length a], and so on to [n]. [row] defaults to [0], and [row = n]
-      gives no block. Forcing a WAV block reads its rows' bytes and no
-      others. A FLAC block decodes from the frame the previous one ended
-      in, so a pass decodes each frame once. Blocks from row 0 check the
-      MD5 when they give the last block. The sequence may be forced again,
-      which reads again.
+      [length a], and so on to [n]. [row] defaults to [0], and [row = n] gives
+      no block. Forcing a WAV block reads its rows' bytes and no others. A FLAC
+      block decodes from the frame the previous one ended in, so a pass decodes
+      each frame once. Blocks from row 0 check the MD5 when they give the last
+      block. The sequence may be forced again, which reads again.
 
-      Raises [Invalid_argument] if [rows < 1] or [row] is not in
-      \[[0];[n]\]. Forcing a block raises as {!samples} does, for the
-      bytes it reads. *)
+      Raises [Invalid_argument] if [rows < 1] or [row] is not in \[[0];[n]\]. A
+      block is [Error] as {!samples} is, for the bytes it reads, and ends the
+      sequence. *)
 
-  val window : t -> row:int -> rows:int -> Nx.host Nx.packed
-  (** [window a ~row ~rows] is rows [row] to [row + rows - 1] of [a]'s
-      samples, of shape [[|rows; channels a|]], in memory of its own. It is
-      the first block of [blocks ~row a ~rows], and for no row an empty
-      array that reads nothing. It may return where {!samples} raises, for bytes
-      it does not read.
+  val window : t -> row:int -> rows:int -> (Nx.host Nx.packed, string) result
+  (** [window a ~row ~rows] is rows [row] to [row + rows - 1] of [a]'s samples,
+      of shape [[|rows; channels a|]], in memory of its own. It is the first
+      block of [blocks ~row a ~rows], and for no row an empty array that reads
+      nothing. It may return where {!samples} is [Error], for bytes it does not
+      read.
 
-      Raises [Invalid_argument] if [row] or [rows] is negative or the
-      window ends past [length a], and [Failure] as {!blocks} does. *)
+      Raises [Invalid_argument] if [row] or [rows] is negative or the window
+      ends past [length a]. It is [Error] as a block of {!blocks} is. *)
+
+  val decode : name:string -> Rig.Buffer.t -> (t, string) result
+  (** [decode ~name b] is the WAV or FLAC file of bytes [b], recognised by its
+      contents. It reads the header and no sample, except that it decodes every
+      frame of a FLAC file whose STREAMINFO states no length, to count its rows;
+      such a file's frames must run to its end.
+
+      It is [Error] as {!section-errors} states, and:
+      - if the file is neither a RIFF or RF64 form [WAVE] nor a FLAC stream with
+        its marker, such as a RIFX, Ogg FLAC or headerless FLAC file;
+      - for a WAV file, if [fmt ] is missing, malformed, given twice or after
+        [data], or states a coding the section does not read, no channel, a
+        container its bits do not fit or valid bits of 0; if [data] is missing,
+        ends past the file or holds part of a row, such as the size [0x80000000]
+        that arecord leaves in a file it writes to a pipe and the size
+        [0x7ffff000] that sox once left, which state more bytes than such a file
+        holds; or if an RF64 file has no [ds64] chunk first, or a chunk ends
+        past the file;
+      - for a FLAC file, if STREAMINFO is missing, not first, given twice or
+        states sizes RFC 9639 forbids, if a block ends past the file or is of
+        type 127, if a seek table or a Vorbis comment is malformed or given
+        twice, if the length is refused as {!section-audio} states, or, for a
+        file without a length, where {!Audio.samples} is [Error]. *)
+
+  val encode_wav :
+    ?bits:int ->
+    ?channel_mask:int ->
+    rate:int ->
+    ('v, 's, 'd) Nx.t ->
+    sink ->
+    unit
+  (** [encode_wav ~rate x s] writes [x], of shape [[|n; c|]], to [s] as a WAV
+      file of [c] channels at [rate], which {!decode} reads back as [x], [rate],
+      [bits] and [channel_mask]. [uint8], [int16], [int32] and [int64] are
+      written as PCM, [float32] and [float64] as IEEE float.
+      - [bits] is the significant bits of an integer sample, the top ones of its
+        element, whose others must be zero. The container is the fewest bytes
+        that hold [bits] and load back at [x]'s dtype, so [~bits:24] writes an
+        [int32] in three bytes. Defaults to the dtype's width.
+      - [channel_mask] defaults to {!Audio.channel_mask}'s for a WAV file of [c]
+        channels that states none.
+
+      The [fmt ] chunk is WAVEFORMATEXTENSIBLE for more than two channels, PCM
+      of more than 16 bits, [bits] other than its container's or a mask other
+      than the default, and plain otherwise, with a [fact] chunk for floats. A
+      [JUNK] chunk before [data] puts containers of 4 or 8 bytes at a multiple
+      of their size, so a decoder maps them. The file is RF64 when a 32-bit size
+      would reach [0xFFFFFFFF], and RIFF otherwise.
+
+      Raises [Invalid_argument] if [x] does not have two axes, has no channel or
+      a row of more than 65535 bytes, if WAV does not store its dtype, [int8]
+      among them, since WAV stores 8-bit samples unsigned, if [rate] is not in
+      \[[1];[2{^32} - 1]\] or its bytes a second are not below [2{^32}], if
+      [bits] is not in \[[1]; width\] or is given for floats, or if
+      [channel_mask] is negative or not below [2{^32}], before it writes; and,
+      naming the row, if a sample has a set bit below [bits], once it has
+      written the rows before. *)
 end
-
-val load_audio : string -> Audio.t
-(** [load_audio path] is the WAV or FLAC file [path], recognised by its
-    contents. It reads the header and no sample, except that it decodes
-    every frame of a FLAC file whose STREAMINFO states no length, to count
-    its rows; such a file's frames must run to its end.
-
-    Raises [Failure] as {!section-errors} states, and:
-    - if the file is neither a RIFF or RF64 form [WAVE] nor a FLAC stream
-      with its marker, such as a RIFX, Ogg FLAC or headerless FLAC file;
-    - for a WAV file, if [fmt ] is missing, malformed, given twice or after
-      [data], or states a coding the section does not read, no channel, a
-      container its bits do not fit or valid bits of 0; if [data] is
-      missing, ends past the file or holds part of a row, such as the size
-      [0x80000000] that arecord leaves in a file it writes to a pipe and
-      the size [0x7ffff000] that sox once left, which state more bytes than
-      such a file holds; or if an RF64 file has no [ds64] chunk first, or a
-      chunk ends past the file;
-    - for a FLAC file, if STREAMINFO is missing, not first, given twice or
-      states sizes RFC 9639 forbids, if a block ends past the file or is of
-      type 127, if a seek table or a Vorbis comment is malformed or given
-      twice, if the length is refused as {!section-audio} states, or, for a
-      file without a length, as {!Audio.samples} raises. *)
-
-val save_wav :
-  ?bits:int ->
-  ?channel_mask:int ->
-  string ->
-  rate:int ->
-  ('v, 's, 'd) Nx.t ->
-  unit
-(** [save_wav path ~rate x] writes [x], of shape [[|n; c|]], to [path] as a
-    WAV file of [c] channels at [rate], which {!load_audio} reads back as
-    [x], [rate], [bits] and [channel_mask]. [uint8], [int16], [int32] and
-    [int64] are written as PCM, [float32] and [float64] as IEEE float.
-    - [bits] is the significant bits of an integer sample, the top ones of
-      its element, whose others must be zero. The container is the fewest
-      bytes that hold [bits] and load back at [x]'s dtype, so [~bits:24]
-      writes an [int32] in three bytes. Defaults to the dtype's width.
-    - [channel_mask] defaults to {!Audio.channel_mask}'s for a WAV file of
-      [c] channels that states none.
-
-    The [fmt ] chunk is WAVEFORMATEXTENSIBLE for more than two channels,
-    PCM of more than 16 bits, [bits] other than its container's or a mask
-    other than the default, and plain otherwise, with a [fact] chunk for
-    floats. A [JUNK] chunk before [data] puts containers of 4 or 8 bytes at
-    a multiple of their size, so a load maps them. The file is RF64 when a
-    32-bit size would reach [0xFFFFFFFF], and RIFF otherwise.
-
-    Raises [Invalid_argument] if [x] does not have two axes, has no channel
-    or a row of more than 65535 bytes, if WAV does not store its dtype,
-    [int8] among them, since WAV stores 8-bit samples unsigned, if [rate]
-    is not in \[[1];[2{^32} - 1]\] or its bytes a second are not below
-    [2{^32}], if [bits] is not in \[[1]; width\] or is given for floats, or
-    if [channel_mask] is negative or not below [2{^32}]; and, naming the
-    row, if a sample has a set bit below [bits], leaving [path] as it
-    was. *)
-
-(** {1:partial Partial files}
-
-    A {e partial file} is what a program holds of a file it reads in
-    pieces, such as a remote file read by byte ranges: the file's length,
-    and its bytes at some of its offsets. The {e partial readers},
-    {!decode_tiff}, {!Tiff.window}, {!decode_hdf5}, {!Hdf5.window} and
-    {!Hdf5.rows}, read only the bytes a partial file holds, and return the
-    bytes it lacks as {e ranges}: [(offset, length)] pairs sorted by
-    offset, disjoint, merged where they touch, and never empty, the same
-    list for the same bytes. The caller fetches the ranges, adds them, and
-    calls again. No byte a partial file lacks is read as any value. How
-    many bytes to fetch first, whether to merge ranges across gaps, and how
-    to fetch them are the caller's.
-
-    Two laws tie a partial file to the whole file it holds part of:
-    {ul
-    {- {e Agreement.} A partial reader on a partial file returns [Error]
-       with ranges, or returns or raises exactly as on the whole file.
-       Which of the last two it does never depends on a byte the partial
-       file lacks.}
-    {- {e Monotony.} Adding bytes never turns a result into [Error]: once
-       a partial reader returns, a partial file that holds more of the same
-       file returns the same.}}
-
-    An IFD or a dataset keeps the partial file it was decoded from, and
-    {b never reads bytes added after it was decoded}. After adding bytes,
-    decode the new partial file again, which reads only bytes already
-    held, and take the IFD or dataset at the same position, which monotony
-    keeps. A window of one decoded before the bytes were added returns the
-    same [Error] again.
-
-    A partial file keeps every byte added to it. A program that reads a
-    large file in many windows, such as a pass over all its rows, holds
-    each window's bytes until it drops the partial file. It bounds its
-    memory by starting again from {!Partial.v}, adding the ranges of the
-    structures it kept from the earlier decodes, whose bytes the next
-    decode reads again, and then those the next window names.
-
-    This reads a window of the first IFD of a remote TIFF file, given
-    [get at n], which returns the [n] bytes of the file from byte [at]:
-    {[
-    let fill p rs =
-      List.fold_left
-        (fun p (at, n) -> Nx_io.Partial.add p ~at (get at n))
-        p rs
-
-    let rec window p ~row ~col ~rows ~cols =
-      match Nx_io.decode_tiff p with
-      | Error rs -> window (fill p rs) ~row ~col ~rows ~cols
-      | Ok ds -> (
-          match Nx_io.Tiff.window (List.hd ds) ~row ~col ~rows ~cols with
-          | Ok x -> x
-          | Error rs -> window (fill p rs) ~row ~col ~rows ~cols)
-    ]} *)
-
-(** Partial files. *)
-module Partial : sig
-  type t
-  (** The type for partial files. A partial file is immutable, and may be
-      shared between domains. *)
-
-  val v : name:string -> length:int -> t
-  (** [v ~name ~length] is the partial file of a file of [length] bytes
-      that holds none of them. [name] starts the messages of failures
-      reading it, as a path does.
-
-      Raises [Invalid_argument] if [length] is negative. *)
-
-  val add : t -> at:int -> string -> t
-  (** [add p ~at s] is [p] holding the bytes [s] at offsets [at] to
-      [at + String.length s - 1] as well. [p] is unchanged. [add] copies
-      the bytes of [s] that [p] lacks, once, and shares [p]'s.
-
-      Raises [Invalid_argument] if [at] is negative or [s] ends past [p]'s
-      length, and [Failure] starting with [p]'s name and naming the offset
-      if [s] differs from a byte [p] holds. The bytes are then of two
-      versions of the file, and no partial file that holds both is
-      consistent: start again from {!v}. *)
-end
-
-val decode_hdf5 :
-  Partial.t -> (Hdf5.Group.t list * Hdf5.t list, (int * int) list) result
-(** [decode_hdf5 p] is [Ok (gs, ds)], the groups and datasets {!load_hdf5}
-    reads from the whole file [p] holds part of, or [Error rs], [rs] the
-    ranges ({!section-partial}) [p] lacks of the structures it reads next:
-    the superblock, the groups' B-tree nodes, symbol table nodes and local
-    heaps, and the object headers. It reads no element. Each group and
-    dataset keeps [p], from which {!Hdf5.window}, {!Hdf5.rows} and
-    {!Hdf5.values} read.
-
-    Raises [Failure] starting with [p]'s name as {!load_hdf5} does. *)
-
-val decode_tiff : Partial.t -> (Tiff.t list, (int * int) list) result
-(** [decode_tiff p] is [Ok ds], [ds] the IFDs {!load_tiff} reads from the
-    whole file [p] holds part of, or [Error rs], [rs] the ranges
-    ({!section-partial}) [p] lacks of the bytes it reads next: the header,
-    an IFD's entries, and the values of every IFD it reaches, since it
-    follows the IFDs' chain past an IFD whose values [p] lacks. It reads
-    no sample. Each IFD keeps [p], from which {!Tiff.window} and
-    {!Tiff.samples} read.
-
-    Raises [Failure] starting with [p]'s name as {!load_tiff} does. *)
 
 (** {1:errors Errors}
 
-    A load or a save raises [Failure] when its file cannot be read or written or
-    breaks its format, and a load also when its path names no regular file, such
-    as a directory or a FIFO. The message starts with the path, as in
-    ["w.npy: the file ends inside its header"]. A load also raises it for an
-    array of a shape no layout holds: more than 32 axes, a negative extent, or
-    extents other than 0 whose product exceeds 2{^ 53}
-    ({!Nx_array.Layout.max_numel}).
+    A decoder is [Error msg], [msg] starting with its [name], when its bytes
+    break their format, as in ["w.npy: the file ends inside its header"], and
+    for an array of a shape no layout holds (more than 32 axes, a negative
+    extent, or extents other than 0 whose product exceeds 2{^ 53},
+    {!Nx_array.Layout.max_numel}). The reads of the values it returns are
+    [Error] the same way, as in ["l.tif: Compression (259) 5: ..."]. A read of
+    the buffer that fails raises as the buffer raised it, as {!Rig.Buffer.copy}
+    raises [Sys_error] for a file.
 
     A function raises [Invalid_argument] naming it for a value, a name or an
     argument its format cannot store, as in
-    ["Nx_io.save_npy: npy has no bfloat16"]. A save also raises it for a value
-    {!Nx.Repr.read} refuses: a traced value or a dead one. On a big-endian
-    host the swap of a dead value's bytes raises first, naming its nx
-    operation. A failed check pending on the value raises from the save as
-    the check raised it. *)
+    ["Nx_io.Npy.encode: npy has no bfloat16"]. An encoder also raises it for a
+    value {!Nx.Repr.read} refuses: a traced value or a dead one. On a big-endian
+    host the swap of a dead value's bytes raises first, naming its nx operation.
+    A failed check pending on the value raises from the encoder as the check
+    raised it, and so does what the sink raises.
+
+    A mismatch between an archive and what is asked of it raises [Failure]
+    naming the entry ({!Archive}), as do {!Gguf.info}, {!Pytorch.tensors} and
+    {!Pytorch.find} for what their value does not hold. *)

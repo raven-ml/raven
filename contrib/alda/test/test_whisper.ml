@@ -12,7 +12,10 @@
 
 open Windtrap
 
-let golden = lazy (Nx_io.load_npz "golden/whisper.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/whisper.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry key =
   match Nx_io.Archive.find key (Lazy.force golden) with
@@ -24,7 +27,9 @@ let utterances = [ "121-121726-0002"; "61-70968-0000"; "367-130732-0001" ]
 (* Upstream's load_audio: 16-bit samples over 32768, in float32. *)
 let audio id =
   let pcm =
-    Nx.unpack Nx.int16 (Nx_io.load_npy ("librispeech/" ^ id ^ ".npy"))
+    Nx.unpack Nx.int16
+      (Nx_io_unix.load ("librispeech/" ^ id ^ ".npy") Nx_io.Npy.decode
+      |> Result.error_to_failure)
   in
   Nx.div_s (Nx.cast Nx.float32 pcm) 32768.
 

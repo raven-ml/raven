@@ -190,8 +190,9 @@ val from_file :
   string ->
   ((float, 'b, 'd) Nx.t, 'd) params
 (** [from_file ~placement cfg dt path] is
-    [of_hf ~placement cfg dt (Nx_io.load_safetensors path)]: the parameters of a
-    local HuggingFace-layout safetensors file.
+    [of_hf ~placement cfg dt (Nx_io_unix.load path Nx_io.Safetensors.decode |>
+     Result.error_to_failure)]: the parameters of a local HuggingFace-layout
+    safetensors file.
 
     Raises [Failure] on I/O or format errors, and as {!of_hf}. *)
 

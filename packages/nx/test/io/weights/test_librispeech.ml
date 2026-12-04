@@ -41,10 +41,13 @@ let speech =
     ~id:(fun (p, _, _, _) -> p)
     files
     (fun (path, rate, length, digest) ->
-      let a = Nx_io.load_audio (Filename.concat root path) in
+      let path = Filename.concat root path in
+      let a =
+        Nx_io_unix.load path Nx_io.Audio.decode |> Result.error_to_failure
+      in
       equal (triple int int int) (rate, length, 1)
         (Audio.rate a, Audio.length a, Audio.channels a);
-      let x = Nx.unpack Nx.int16 (Audio.samples a) in
+      let x = Nx.unpack Nx.int16 (Audio.samples a |> Result.error_to_failure) in
       let le = Bytes.create (2 * Nx.numel x) in
       Array.iteri (fun i v -> Bytes.set_int16_le le (2 * i) v) (Nx.to_array x);
       equal string digest (Digest.BLAKE256.to_hex (Digest.BLAKE256.bytes le)))

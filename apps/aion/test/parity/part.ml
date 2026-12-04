@@ -19,7 +19,9 @@ let dir =
         exit 1)
 
 let path p = Filename.concat (Lazy.force dir) p
-let load p = Nx_io.load_safetensors (path p)
+
+let load p =
+  Nx_io_unix.load (path p) Nx_io.Safetensors.decode |> Result.error_to_failure
 
 let get dt name a =
   match Nx_io.Archive.find name a with

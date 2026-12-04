@@ -32,10 +32,15 @@ let save_landmask ?(float = false) file origin =
   in
   let tags = Jord_geotiff.tags grid in
   if float then
-    Nx_io.save_tiff ~tags file
-      (Nx.init Nx.float32 [| rows; cols; 1 |] (fun i ->
-           if i.(0) = 0 && i.(1) = 0 then -1. else 0.5))
-  else Nx_io.save_tiff ~tags file (Nx.ones Nx.uint8 [| rows; cols; 1 |]);
+    Nx_io_unix.save file
+      (Nx_io.Tiff.encode ~tags
+         (Nx.init Nx.float32 [| rows; cols; 1 |] (fun i ->
+              if i.(0) = 0 && i.(1) = 0 then -1. else 0.5)))
+    |> Result.error_to_failure
+  else
+    Nx_io_unix.save file
+      (Nx_io.Tiff.encode ~tags (Nx.ones Nx.uint8 [| rows; cols; 1 |]))
+    |> Result.error_to_failure;
   grid
 
 let () =
@@ -58,24 +63,36 @@ let () =
         let season = if a_of p then t else s2_frames - t in
         1000 + (300 * season) + (37 * c) + (11 * (p mod 7)))
   in
-  Nx_io.save_npy (file "bands.npy")
-    (Nx.create Nx.uint16 [| s2_frames; rows; cols; 10 |] bands);
-  Nx_io.save_npy (file "masks.npy")
-    (Nx.create Nx.uint8 [| s2_frames; rows; cols |]
-       (Array.init (s2_frames * n) (fun i -> if empty (i mod n) then 0 else 1)));
-  Nx_io.save_npy (file "doys.npy")
-    (Nx.create Nx.uint16 [| s2_frames |]
-       (Array.init s2_frames (fun t -> 20 + (40 * t))));
+  Nx_io_unix.save (file "bands.npy")
+    (Nx_io.Npy.encode
+       (Nx.create Nx.uint16 [| s2_frames; rows; cols; 10 |] bands))
+  |> Result.error_to_failure;
+  Nx_io_unix.save (file "masks.npy")
+    (Nx_io.Npy.encode
+       (Nx.create Nx.uint8
+          [| s2_frames; rows; cols |]
+          (Array.init (s2_frames * n) (fun i ->
+               if empty (i mod n) then 0 else 1))))
+  |> Result.error_to_failure;
+  Nx_io_unix.save (file "doys.npy")
+    (Nx_io.Npy.encode
+       (Nx.create Nx.uint16 [| s2_frames |]
+          (Array.init s2_frames (fun t -> 20 + (40 * t)))))
+  |> Result.error_to_failure;
   let sar =
     Array.init (s1_frames * n * 2) (fun i ->
         let p = i / 2 mod n and c = i mod 2 in
         if empty p then 0 else if a_of p then 6000 + (200 * c) else 4000 + c)
   in
-  Nx_io.save_npy (file "sar_ascending.npy")
-    (Nx.create Nx.int16 [| s1_frames; rows; cols; 2 |] sar);
-  Nx_io.save_npy (file "sar_ascending_doy.npy")
-    (Nx.create Nx.int16 [| s1_frames |]
-       (Array.init s1_frames (fun t -> 30 + (60 * t))));
+  Nx_io_unix.save (file "sar_ascending.npy")
+    (Nx_io.Npy.encode (Nx.create Nx.int16 [| s1_frames; rows; cols; 2 |] sar))
+  |> Result.error_to_failure;
+  Nx_io_unix.save
+    (file "sar_ascending_doy.npy")
+    (Nx_io.Npy.encode
+       (Nx.create Nx.int16 [| s1_frames |]
+          (Array.init s1_frames (fun t -> 30 + (60 * t)))))
+  |> Result.error_to_failure;
   let e =
     Array.init (n * 2) (fun i ->
         let p = i / 2 in

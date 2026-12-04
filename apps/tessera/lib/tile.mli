@@ -108,14 +108,14 @@ val load : string -> t
     when it holds a saturated DN.
 
     Raises [Failure] naming the file if [bands.npy] is missing, if a file's
-    dtype or shape disagrees with the above, an orbit has frames but no days,
-    or [roi.tiff] states no grid or another shape, and as {!Nx_io.load_npy}
-    does. *)
+    dtype or shape disagrees with the above, an orbit has frames but no days, or
+    [roi.tiff] states no grid or another shape, and with the error of
+    {!Nx_io_unix.load} of {!Nx_io.Npy.decode}. *)
 
 val concat : place:place option -> string -> t list -> unit
 (** [concat ~place dir ts] writes to [dir] the tile of the frames of [ts] in
     order, at [place]: each file joins its arrays along the frames' axis
-    ({!Nx_io.save_npy_concat}), holding one tile's at a time, so tiles larger
+    ({!Nx_io.Npy.encode_concat}), holding one tile's at a time, so tiles larger
     than memory are joined from their files ({!load}). A frame keeps its day, so
     [ts] are given in day order.
 
@@ -155,8 +155,9 @@ val load_landmask : source:string -> string -> place
     ({!Jord_geotiff.grid}) and [mask] its first band, of any dtype, as
     TESSERA reads a landmask.
 
-    Raises [Failure] naming [file] if its tags state no grid or
-    {!of_landmask} refuses them, and as {!Nx_io.load_tiff} does. *)
+    Raises [Failure] naming [file] if its tags state no grid or {!of_landmask}
+    refuses them, and with the error of {!Nx_io_unix.load} of
+    {!Nx_io.Tiff.decode}. *)
 
 val of_polygons : source:string -> Jord.Polygons.t -> place
 (** [of_polygons ~source p] is the place TESSERA makes of the regions of [p], of

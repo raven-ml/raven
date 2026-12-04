@@ -84,7 +84,7 @@ let lex_while l p =
 let lex_string l quote =
   let b = Buffer.create 16 in
   let rec loop () =
-    if l.pos >= String.length l.text then Fail.failf "unterminated string";
+    if l.pos >= String.length l.text then Fail.malformedf "unterminated string";
     let c = l.text.[l.pos] in
     l.pos <- l.pos + 1;
     if c = quote then Buffer.contents b
@@ -92,7 +92,8 @@ let lex_string l quote =
       Buffer.add_char b c;
       loop ())
     else begin
-      if l.pos >= String.length l.text then Fail.failf "unterminated escape";
+      if l.pos >= String.length l.text then
+        Fail.malformedf "unterminated escape";
       let e = l.text.[l.pos] in
       l.pos <- l.pos + 1;
       Buffer.add_char b
@@ -101,7 +102,7 @@ let lex_string l quote =
         | 'n' -> '\n'
         | 'r' -> '\r'
         | 't' -> '\t'
-        | c -> Fail.failf "the escape \\%c" c);
+        | c -> Fail.malformedf "the escape \\%c" c);
       loop ()
     end
   in
@@ -126,13 +127,13 @@ let next l =
         let s = lex_while l is_digit in
         match int_of_string_opt s with
         | Some n -> Integer n
-        | None -> Fail.failf "the integer %S in the header" s)
+        | None -> Fail.malformedf "the integer %S in the header" s)
     | c when is_ident c ->
         l.pos <- l.pos - 1;
         Ident (lex_while l is_ident)
-    | c -> Fail.failf "the character %C in the header" c
+    | c -> Fail.malformedf "the character %C in the header" c
 
-let malformed () = Fail.failf "a malformed header"
+let malformed () = Fail.malformedf "a malformed header"
 let expect l t = if next l <> t then malformed ()
 
 (* A shape, after its left parenthesis. *)
@@ -141,7 +142,7 @@ let shape l =
     match next l with
     | Right_paren -> Array.of_list (List.rev dims)
     | Integer d -> (
-        if d < 0 then Fail.failf "the negative extent %d" d;
+        if d < 0 then Fail.malformedf "the negative extent %d" d;
         match next l with
         | Comma -> loop (d :: dims)
         | Right_paren -> Array.of_list (List.rev (d :: dims))
@@ -155,7 +156,7 @@ let dictionary text =
   expect l Left_brace;
   let descr = ref None and fortran = ref None and dims = ref None in
   let once name slot v =
-    if !slot <> None then Fail.failf "the field %S is given twice" name;
+    if !slot <> None then Fail.malformedf "the field %S is given twice" name;
     slot := Some v
   in
   let rec fields () =
@@ -169,7 +170,7 @@ let dictionary text =
         | "fortran_order", Ident "False" -> once name fortran false
         | "shape", Left_paren -> once name dims (shape l)
         | ("descr" | "fortran_order" | "shape"), _ -> malformed ()
-        | _ -> Fail.failf "the field %S" name);
+        | _ -> Fail.malformedf "the field %S" name);
         match next l with
         | Comma -> fields ()
         | Right_brace -> ()
@@ -180,7 +181,7 @@ let dictionary text =
   if next l <> End then malformed ();
   let required name = function
     | Some v -> v
-    | None -> Fail.failf "no field %S" name
+    | None -> Fail.malformedf "no field %S" name
   in
   ( required "descr" !descr,
     required "fortran_order" !fortran,
@@ -190,9 +191,9 @@ let dictionary text =
    swapped where their order differs from the host's. *)
 let descr d =
   let n = String.length d in
-  if n < 2 then Fail.failf "the dtype %S" d;
+  if n < 2 then Fail.malformedf "the dtype %S" d;
   match of_code (String.sub d 1 (n - 1)) with
-  | None -> Fail.failf "the dtype %S" d
+  | None -> Fail.malformedf "the dtype %S" d
   | Some (D.Any dt as any) ->
       let wide = D.bits dt > 8 in
       let swap =
@@ -201,7 +202,7 @@ let descr d =
         | '<' -> wide && Sys.big_endian
         | '>' -> wide && not Sys.big_endian
         | '|' when not wide -> false
-        | _ -> Fail.failf "the dtype %S" d
+        | _ -> Fail.malformedf "the dtype %S" d
       in
       (any, swap)
 
@@ -217,20 +218,20 @@ let header read ~length =
   if
     String.length preamble < 10
     || not (String.starts_with ~prefix:magic preamble)
-  then Fail.failf "no npy magic";
+  then Fail.malformedf "no npy magic";
   let major = Char.code preamble.[6] and minor = Char.code preamble.[7] in
   let width =
     match (major, minor) with
     | 1, 0 -> 2
     | (2 | 3), 0 when String.length preamble = 12 -> 4
-    | (2 | 3), 0 -> Fail.failf "the file ends inside its header"
-    | _ -> Fail.failf "the npy version %d.%d" major minor
+    | (2 | 3), 0 -> Fail.malformedf "the file ends inside its header"
+    | _ -> Fail.malformedf "the npy version %d.%d" major minor
   in
   let n = le preamble 8 width in
   (* The header's bytes lie in the file, so its length bounds what [read]
      allocates. *)
   let data = 8 + width + n in
-  if data > length then Fail.failf "the file ends inside its header";
+  if data > length then Fail.malformedf "the file ends inside its header";
   let d, fortran, shape = dictionary (read (8 + width) n) in
   let dtype, swap = descr d in
   Storage.check_shape shape;
@@ -238,8 +239,8 @@ let header read ~length =
   let numel = Array.fold_left ( * ) 1 shape in
   let size = D.bytes dt numel in
   if size <> length - data then
-    Fail.failf "%d bytes of data, %d for its dtype and shape" (length - data)
-      size;
+    Fail.malformedf "%d bytes of data, %d for its dtype and shape"
+      (length - data) size;
   { dtype; shape; fortran; swap; data; size }
 
 (* Fortran order lays out the first axis fastest. *)
@@ -276,11 +277,11 @@ let copied h b = read_data Storage.copied h b
 let rows ~by h file ~row ~rows =
   let (D.Any dt) = h.dtype in
   let rank = Array.length h.shape in
-  if rank = 0 then Fail.failf "a 0-d array has no rows";
+  if rank = 0 then Fail.malformedf "a 0-d array has no rows";
   let cell = Array.sub h.shape 1 (rank - 1) in
   let numel = Array.fold_left ( * ) 1 cell in
   if h.fortran && numel > 1 then
-    Fail.failf "Fortran order lays out each row's %d elements apart" numel;
+    Fail.malformedf "Fortran order lays out each row's %d elements apart" numel;
   let n = h.shape.(0) and width = D.bytes dt numel in
   let limit = L.max_numel / Int.max 1 numel in
   let k = ref 0 and boxes = ref [] in

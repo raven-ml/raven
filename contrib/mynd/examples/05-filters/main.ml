@@ -33,7 +33,11 @@ let box edge k x =
 let error a b = 255. *. Nx.item [] (Nx.mean (Nx.abs (Nx.sub a b)))
 
 let () =
-  let img = Mynd.convert Nx.float32 (Nx_io.load_image "../chelsea.png") in
+  let img =
+    Mynd.convert Nx.float32
+      (Nx_io_unix.load "../chelsea.png" Nx_io.Image.decode
+      |> Result.error_to_failure)
+  in
   let grey = Mynd.Colour.luma img in
   let noise = noisy 7 grey in
 

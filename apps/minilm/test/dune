@@ -9,7 +9,16 @@
  (package minilm)
  (name test_model)
  (modules test_model)
- (libraries minilm nx nx.io brot brot.unix jsont jsont.bytesrw windtrap)
+ (libraries
+  minilm
+  nx
+  nx.io
+  nx.io.unix
+  brot
+  brot.unix
+  jsont
+  jsont.bytesrw
+  windtrap)
  (deps
   tiny/config.json
   tiny/model.safetensors

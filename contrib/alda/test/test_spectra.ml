@@ -7,7 +7,10 @@ open Windtrap
 
 (* scipy.signal.periodogram's scalings, from golden/spectra.npz
    (contrib/alda/test/gen/spectra.py) *)
-let golden = lazy (Nx_io.load_npz "golden/spectra.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/spectra.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry key =
   match Nx_io.Archive.find key (Lazy.force golden) with

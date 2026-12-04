@@ -52,35 +52,35 @@ let png_probe src =
   let rec check off =
     if n - off >= 12 then begin
       let length = be32 src off in
-      if length > png_max then failwith "invalid PNG chunk length";
+      if length > png_max then Fail.malformed "invalid PNG chunk length";
       if length <= n - off - 12 then begin
         let crc = Crc32.bigbytes (Array1.sub src (off + 4) (length + 4)) in
         if crc <> be32 src (off + 8 + length) then
-          failwith "PNG chunk CRC mismatch";
+          Fail.malformed "PNG chunk CRC mismatch";
         if be32 src (off + 4) <> iend then check (off + 12 + length)
       end
     end
   in
   check 8;
-  let width, height, channels = png_parse src in
+  let width, height, channels = Fail.stub (fun () -> png_parse src) in
   if width > png_max || height > png_max then
-    failwith "invalid PNG image header";
+    Fail.malformed "invalid PNG image header";
   (width, height, channels)
 
 let png_decode src =
-  let idat, length = png_idat src in
+  let idat, length = Fail.stub (fun () -> png_idat src) in
   let filtered = Array1.create int8_unsigned c_layout length in
   (* Bytes after the zlib stream are the container's, and are ignored. *)
   (match Lz.Zlib.decode idat filtered with
   | Ok { Lz.produced; _ } when produced = length -> ()
   | Ok { Lz.produced; _ } ->
-      Fail.failf
+      Fail.malformedf
         "invalid PNG zlib stream: %d bytes of scanlines, the image has %d"
         produced length
   | Error e ->
-      Fail.failf "invalid PNG zlib stream: %s"
+      Fail.malformedf "invalid PNG zlib stream: %s"
         (Format.asprintf "%a" Lz.pp_error e));
-  fun dst -> png_unfilter src filtered dst
+  fun dst -> Fail.stub (fun () -> png_unfilter src filtered dst)
 
 (* [png_chunk kind data length] is the chunk [kind] of the first [length] bytes
    of [data]: its length, type, data and CRC-32. *)
@@ -102,9 +102,10 @@ let idat_length = 1 lsl 20
    bytes. A [ppm] other than 0 is written as a pHYs chunk of [ppm] pixels per
    metre on both axes, and [srgb] as an sRGB chunk with the perceptual rendering
    intent. *)
-let png_encode ~ppm ~srgb data ~width ~height ~channels emit =
+let png_encode ~ppm ~srgb data ~width ~height ~channels sink =
   if Array1.dim data <> width * height * channels then
     invalid_arg "Image.png_encode: the pixels do not fill the image";
+  let emit = Sink.string sink in
   emit png_signature;
   let header = Bytes.make 13 '\000' in
   Bytes.set_int32_be header 0 (Int32.of_int width);
@@ -121,20 +122,26 @@ let png_encode ~ppm ~srgb data ~width ~height ~channels emit =
     Bytes.set_int32_be phys 4 (Int32.of_int ppm);
     emit (png_chunk "pHYs" (Bytes.unsafe_to_string phys) 9)
   end;
-  let idat = Bytes.create idat_length in
+  let idat = Array1.create int8_unsigned c_layout idat_length in
   let fill = ref 0 in
-  (* [png_chunk] reads [idat] as a string and copies it, keeping nothing. *)
+  (* An IDAT chunk is its length and type, [idat]'s data, then its CRC-32. *)
   let flush () =
-    emit (png_chunk "IDAT" (Bytes.unsafe_to_string idat) !fill);
+    let data = Array1.sub idat 0 !fill in
+    let frame = Bytes.create 8 in
+    Bytes.set_int32_be frame 0 (Int32.of_int !fill);
+    Bytes.blit_string "IDAT" 0 frame 4 4;
+    emit (Bytes.unsafe_to_string frame);
+    sink data;
+    let crc = Bytes.create 4 in
+    let sum = Crc32.bigbytes ~crc:(Crc32.string "IDAT") data in
+    Bytes.set_int32_be crc 0 (Int32.of_int sum);
+    emit (Bytes.unsafe_to_string crc);
     fill := 0
   in
   (* Copies [run] from [first] to [idat], emitting each IDAT chunk it fills. *)
   let rec copy run first =
     let n = Int.min (Array1.dim run - first) (idat_length - !fill) in
-    for i = 0 to n - 1 do
-      Bytes.unsafe_set idat (!fill + i)
-        (Char.unsafe_chr (Array1.unsafe_get run (first + i)))
-    done;
+    Array1.blit (Array1.sub run first n) (Array1.sub idat !fill n);
     fill := !fill + n;
     if !fill = idat_length then flush ();
     if first + n < Array1.dim run then copy run (first + n)
@@ -170,15 +177,17 @@ let is_jpeg src =
    bytes. *)
 let codec src =
   if is_png src then (png_probe, png_decode)
-  else if is_jpeg src then (jpeg_probe, jpeg_decode)
-  else failwith "no PNG or JPEG stream"
+  else if is_jpeg src then
+    ( (fun src -> Fail.stub (fun () -> jpeg_probe src)),
+      fun src dst -> Fail.stub (fun () -> jpeg_decode src dst) )
+  else Fail.malformed "no PNG or JPEG stream"
 
 let probe src =
   let probe, _ = codec src in
   let width, height, channels = probe src in
-  if width <= 0 || height <= 0 then failwith "the image has no pixel";
+  if width <= 0 || height <= 0 then Fail.malformed "the image has no pixel";
   if width > max_int / height || width * height > max_int / channels then
-    failwith "the image is too large";
+    Fail.malformed "the image is too large";
   (height, width, channels)
 
 let decode src =

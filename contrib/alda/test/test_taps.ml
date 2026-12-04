@@ -9,7 +9,9 @@ module T = Alda.Taps
 let peak a = Array.fold_left (fun m v -> Float.max m (Float.abs v)) 0. a
 
 let npz file =
-  let g = lazy (Nx_io.load_npz file) in
+  let g =
+    lazy (Nx_io_unix.load file Nx_io.Npz.decode |> Result.error_to_failure)
+  in
   fun dt key ->
     match Nx_io.Archive.find key (Lazy.force g) with
     | Some p -> Nx.to_array (Nx.unpack dt p)

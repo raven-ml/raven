@@ -6,7 +6,8 @@
 open Windtrap
 module V = Mynd
 
-let archive file = (file, lazy (Nx_io.load_npz file))
+let archive file =
+  (file, lazy (Nx_io_unix.load file Nx_io.Npz.decode |> Result.error_to_failure))
 
 (* torchvision's box IoU and pycocotools' boxes of masks, from golden/annot.npz
    (contrib/mynd/test/gen/annot.py); torchvision's NMS, from golden/select.npz

@@ -276,7 +276,10 @@ let small_pairs =
 
 (* Wider pairs against Python's integers, from golden/convert.npz
    (contrib/mynd/test/gen/convert.py) *)
-let golden = lazy (Nx_io.load_npz "golden/convert.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/convert.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry key =
   match Nx_io.Archive.find key (Lazy.force golden) with

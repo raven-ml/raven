@@ -60,7 +60,11 @@ let floats fmt x =
 let count m = Int64.to_int (Nx.item [] (Nx.count m))
 
 let () =
-  let img = Mynd.convert Nx.float32 (Nx_io.load_image "../chelsea.png") in
+  let img =
+    Mynd.convert Nx.float32
+      (Nx_io_unix.load "../chelsea.png" Nx_io.Image.decode
+      |> Result.error_to_failure)
+  in
   let h = Nx.dim 0 img and w = Nx.dim 1 img in
   let l = labels h w in
 

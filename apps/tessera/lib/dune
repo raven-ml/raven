@@ -8,6 +8,7 @@
  (libraries
   nx
   nx.io
+  nx.io.unix
   nx.ragged
   kaun
   rune

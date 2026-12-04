@@ -23,7 +23,9 @@ let desc_doys = [| 60 |]
 let write ?(skip = []) dir =
   let save name dt shape v =
     if not (List.mem name skip) then
-      Nx_io.save_npy (Filename.concat dir name) (Nx.create dt shape v)
+      Nx_io_unix.save (Filename.concat dir name)
+        (Nx_io.Npy.encode (Nx.create dt shape v))
+      |> Result.error_to_failure
   in
   save "bands.npy" Nx.uint16 [| s2_frames; 1; 2; 10 |]
     (Array.init
@@ -166,12 +168,14 @@ let corpora =
       shuffled;
       test "refuses a corpus of other cells" (fun () ->
           with_dir (fun dir ->
-              Nx_io.save_npy
+              Nx_io_unix.save
                 (Filename.concat dir "s2.npy")
-                (Nx.zeros Nx.uint16 [| 2; 3 |]);
-              Nx_io.save_npy
+                (Nx_io.Npy.encode (Nx.zeros Nx.uint16 [| 2; 3 |]))
+              |> Result.error_to_failure;
+              Nx_io_unix.save
                 (Filename.concat dir "s2_offsets.npy")
-                (Nx.zeros Nx.int64 [| 1 |]);
+                (Nx_io.Npy.encode (Nx.zeros Nx.int64 [| 1 |]))
+              |> Result.error_to_failure;
               raises_match (Exn.failure ~sub:"s2.npy") (fun () ->
                   Pixels.load dir)));
     ]
@@ -283,25 +287,33 @@ let read_corrupt =
       ( "offsets that decrease",
         ( "s2_offsets.npy",
           fun d ->
-            Nx_io.save_npy
+            Nx_io_unix.save
               (Filename.concat d "s2_offsets.npy")
-              (Nx.create Nx.int64 [| 4 |] [| 0L; 3L; 1L; 6L |]) ) );
+              (Nx_io.Npy.encode
+                 (Nx.create Nx.int64 [| 4 |] [| 0L; 3L; 1L; 6L |]))
+            |> Result.error_to_failure ) );
       ( "offsets past the values",
         ( "s2_offsets.npy",
           fun d ->
-            Nx_io.save_npy
+            Nx_io_unix.save
               (Filename.concat d "s2_offsets.npy")
-              (Nx.create Nx.int64 [| 4 |] [| 0L; 1L; 3L; 9L |]) ) );
+              (Nx_io.Npy.encode
+                 (Nx.create Nx.int64 [| 4 |] [| 0L; 1L; 3L; 9L |]))
+            |> Result.error_to_failure ) );
       ( "values of other cells",
         ( "s2.npy",
           fun d ->
-            Nx_io.save_npy (Filename.concat d "s2.npy")
-              (Nx.zeros Nx.int16 [| 6; 5 |]) ) );
+            Nx_io_unix.save
+              (Filename.concat d "s2.npy")
+              (Nx_io.Npy.encode (Nx.zeros Nx.int16 [| 6; 5 |]))
+            |> Result.error_to_failure ) );
       ( "values of another dtype",
         ( "s2.npy",
           fun d ->
-            Nx_io.save_npy (Filename.concat d "s2.npy")
-              (Nx.zeros Nx.int32 [| 6; 11 |]) ) );
+            Nx_io_unix.save
+              (Filename.concat d "s2.npy")
+              (Nx_io.Npy.encode (Nx.zeros Nx.int32 [| 6; 11 |]))
+            |> Result.error_to_failure ) );
     ]
     (fun (_, (file, corrupt)) ->
       with_three (fun d ->

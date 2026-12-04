@@ -351,10 +351,12 @@ let floats =
         "float at the entry's dtype is the entry as stored, over the file's \
          pages" (fun () ->
           let a =
-            Nx_io.load_safetensors
-              (saved "" Nx_io.save_safetensors
+            Nx_io_unix.load
+              (saved "" Nx_io.Safetensors.encode
                  (Archive.of_list
                     [ ("w", Nx.P (vec Nx.float32 [| 1.; -2. |])) ]))
+              Nx_io.Safetensors.decode
+            |> Result.error_to_failure
           in
           let w = Nx.P (Archive.float ~shape:[| 2 |] Nx.float32 "w" a) in
           equal packed (find a "w") w;
@@ -470,16 +472,21 @@ let to_values =
         ~count:40 (samples safetensors_dtypes) (fun (S (s, x)) ->
           Law.round_trip (value_of s) string
             (fun x ->
-              saved ".safetensors" Nx_io.save_safetensors (Archive.of_value s x))
+              saved ".safetensors" Nx_io.Safetensors.encode
+                (Archive.of_value s x))
             (fun path ->
-              Archive.to_value s ~like:(like s x) (Nx_io.load_safetensors path))
+              Archive.to_value s ~like:(like s x)
+                (Nx_io_unix.load path Nx_io.Safetensors.decode
+                |> Result.error_to_failure))
             x);
       prop "a value read back from an npz file of its archive is the value"
         ~count:40 (samples npy_dtypes) (fun (S (s, x)) ->
           Law.round_trip (value_of s) string
-            (fun x -> saved ".npz" Nx_io.save_npz (Archive.of_value s x))
+            (fun x -> saved ".npz" Nx_io.Npz.encode (Archive.of_value s x))
             (fun path ->
-              Archive.to_value s ~like:(like s x) (Nx_io.load_npz path))
+              Archive.to_value s ~like:(like s x)
+                (Nx_io_unix.load path Nx_io.Npz.decode
+                |> Result.error_to_failure))
             x);
       test "a one-block model refuses a file of 24 blocks" (fun () ->
           let s, x = blocks 1 and _, y = blocks 24 in
@@ -491,13 +498,18 @@ let to_values =
         (fun () ->
           let s, x = blocks 1 and _, y = blocks 2 in
           let path = temp_file () in
-          Nx_io.save_safetensors path
-            (Archive.union
-               [
-                 Archive.of_value ~prefix:"model" s x;
-                 Archive.of_value ~prefix:"ema" s y;
-               ]);
-          let a = Nx_io.load_safetensors path in
+          Nx_io_unix.save path
+            (Nx_io.Safetensors.encode
+               (Archive.union
+                  [
+                    Archive.of_value ~prefix:"model" s x;
+                    Archive.of_value ~prefix:"ema" s y;
+                  ]))
+          |> Result.error_to_failure;
+          let a =
+            Nx_io_unix.load path Nx_io.Safetensors.decode
+            |> Result.error_to_failure
+          in
           equal (list string)
             [
               "ema.blocks.0.b";

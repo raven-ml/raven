@@ -442,8 +442,13 @@ let compiled =
 
 (* Upstream's goldens *)
 
-let edges = Nx_io.load_safetensors "upstream/edges.safetensors"
-let goldens = Nx_io.load_safetensors "upstream/goldens.safetensors"
+let edges =
+  Nx_io_unix.load "upstream/edges.safetensors" Nx_io.Safetensors.decode
+  |> Result.error_to_failure
+
+let goldens =
+  Nx_io_unix.load "upstream/goldens.safetensors" Nx_io.Safetensors.decode
+  |> Result.error_to_failure
 
 let entry name a =
   match Nx_io.Archive.find name a with

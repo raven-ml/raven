@@ -143,8 +143,8 @@ val load_safetensors :
     names, from its shard; otherwise the single [model.safetensors] file is
     fetched. Entry names are the SafeTensors keys (e.g.
     ["h.0.attn.c_attn.weight"]). Loading reads headers only; the entries stay in
-    the cached files (see {!Nx_io.load_safetensors}). Optional arguments are
-    those of {!download_file}.
+    the cached files (see {!Nx_io_unix.load}). Optional arguments are those of
+    {!download_file}.
 
     Raises [Invalid_argument] as {!download_file}, and [Failure] if the
     repository has neither an index nor a [model.safetensors] file, if the index

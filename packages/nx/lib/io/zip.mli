@@ -18,11 +18,11 @@ type entry
 (** The type for an archive's entries. *)
 
 val open_in : Rig.Buffer.t -> in_file
-(** [open_in file] is the archive of the disk buffer [file], whose central
-    directory and local headers it checks: their bounds, their agreement, and
-    that no two entries share a name or overlap.
+(** [open_in file] is the archive of the bytes [file], whose central directory
+    and local headers it checks: their bounds, their agreement, and that no two
+    entries share a name or overlap.
 
-    Raises [Failure] if they are malformed. *)
+    Raises {!Fail.Malformed} if they are malformed. *)
 
 val entries : in_file -> entry list
 (** [entries a] is [a]'s entries, in the central directory's order. *)
@@ -40,19 +40,18 @@ type data = Stored of Rig.Buffer.t | Inflated of Rig.Buffer.t
 val read : in_file -> entry -> data
 (** [read a e] is [e]'s bytes, once checked against its CRC-32.
 
-    Raises [Failure] naming [e] if it is encrypted, compressed by a method
-    other than DEFLATE, or has a flag other than a data descriptor's, UTF-8's
-    and DEFLATE's options, or if its checksum does not match or its DEFLATE
-    data is malformed. *)
+    Raises {!Fail.Malformed} naming [e] if it is encrypted, compressed by a
+    method other than DEFLATE, or has a flag other than a data descriptor's,
+    UTF-8's and DEFLATE's options, or if its checksum does not match or its
+    DEFLATE data is malformed. *)
 
 (** {1:writing Writing} *)
 
 type out_file
 (** The type for archives being written. *)
 
-val open_out : Unix.file_descr -> out_file
-(** [open_out fd] is an empty archive written to [fd]. [fd] stays its caller's,
-    and {!close_out} leaves it open. *)
+val open_out : Sink.t -> out_file
+(** [open_out s] is an empty archive written to the empty sink [s]. *)
 
 val valid_name : string -> bool
 (** [valid_name name] is [true] iff [name] is valid UTF-8, relative, and free of
@@ -65,5 +64,4 @@ val add_npy : out_file -> string -> string -> Storage.bytes -> unit
     takes no more entries. *)
 
 val close_out : out_file -> unit
-(** [close_out a] writes [a]'s central directory, and leaves [a]'s descriptor
-    open. *)
+(** [close_out a] writes [a]'s central directory. *)

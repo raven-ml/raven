@@ -47,7 +47,10 @@ let word_level =
 let encode tok text =
   Array.map Int32.of_int (Brot.encode_ids ~add_special_tokens:false tok text)
 
-let ids path = Nx.to_array (Nx.unpack Nx.int32 (Nx_io.load_npy path))
+let ids path =
+  Nx.to_array
+    (Nx.unpack Nx.int32
+       (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure))
 
 let write ~piece tok text =
   let src = temp_file ~suffix:".txt" () and dst = temp_file ~suffix:".npy" () in
@@ -165,7 +168,8 @@ let test_uncut =
    its start. *)
 let token_file k =
   let path = temp_file ~suffix:".npy" () in
-  Nx_io.save_npy path (Nx.arange Nx.int32 0 k 1);
+  Nx_io_unix.save path (Nx_io.Npy.encode (Nx.arange Nx.int32 0 k 1))
+  |> Result.error_to_failure;
   path
 
 let rows t =

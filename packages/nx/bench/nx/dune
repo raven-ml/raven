@@ -1,7 +1,17 @@
 (executable
  (name bench_nx)
  (modules bench_nx)
- (libraries nx nx_array nx_cpu nx_io nx_kernel nx_quant nx_ragged rig thumper))
+ (libraries
+  nx
+  nx_array
+  nx_cpu
+  nx_io
+  nx_io_unix
+  nx_kernel
+  nx_quant
+  nx_ragged
+  rig
+  thumper))
 
 (rule
  (alias bench)

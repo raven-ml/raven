@@ -31,7 +31,7 @@
 
 open Aion
 
-let load = Nx_io.load_npz
+let load path = Nx_io_unix.load path Nx_io.Npz.decode |> Result.error_to_failure
 let get dt name a = Nx.unpack dt (Option.get (Nx_io.Archive.find name a))
 
 let row x i =
@@ -50,8 +50,10 @@ let codebooks cache key =
   in
   let file = Hub.file (Scalar m) in
   let a =
-    Nx_io.load_safetensors
+    Nx_io_unix.load
       (Kaun_hf.cache_path ~cache_dir:cache ~revision:Hub.revision ~file Hub.repo)
+      Nx_io.Safetensors.decode
+    |> Result.error_to_failure
   in
   let books =
     if m = Modality.Z then [ "_quantizer.buckets" ]

@@ -387,7 +387,10 @@ let compiled =
 
 (* Against scipy and OpenCV, from golden/filter.npz
    (contrib/mynd/test/gen/filter.py) *)
-let golden = lazy (Nx_io.load_npz "golden/filter.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/filter.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry key =
   match Nx_io.Archive.find key (Lazy.force golden) with

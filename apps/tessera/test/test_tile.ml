@@ -97,9 +97,11 @@ let files =
                 else if List.mem i saturated then 65535
                 else 1000 + i
               in
-              Nx_io.save_npy
+              Nx_io_unix.save
                 (Filename.concat dir "bands.npy")
-                (Nx.create Nx.uint16 [| 2; 2; 3; 10 |] (Array.init 120 value));
+                (Nx_io.Npy.encode
+                   (Nx.create Nx.uint16 [| 2; 2; 3; 10 |] (Array.init 120 value)))
+              |> Result.error_to_failure;
               let t = Tile.load dir in
               let gone i = List.exists (fun s -> s / 10 = i / 10) saturated in
               equal (array int32)
@@ -273,7 +275,8 @@ let save_landmask ?(two = false) dt values file =
   let samples =
     if two then Nx.concatenate ~axis:2 [ band; Nx.zeros_like band ] else band
   in
-  Nx_io.save_tiff ~tags:(Jord_geotiff.tags g) file samples;
+  Nx_io_unix.save file (Nx_io.Tiff.encode ~tags:(Jord_geotiff.tags g) samples)
+  |> Result.error_to_failure;
   (g, Nx.reshape [| 2; 3 |] band)
 
 let landmask_files =
@@ -295,7 +298,9 @@ let landmask_files =
     test "a landmask file without a grid is refused, naming it" (fun () ->
         with_dir (fun dir ->
             let file = Filename.concat dir "plain.tiff" in
-            Nx_io.save_tiff file (Nx.ones Nx.uint8 [| 2; 3; 1 |]);
+            Nx_io_unix.save file
+              (Nx_io.Tiff.encode (Nx.ones Nx.uint8 [| 2; 3; 1 |]))
+            |> Result.error_to_failure;
             raises_match
               (Exn.failure ~sub:("Tessera.Tile.load_landmask: " ^ file))
               (fun () -> Tile.load_landmask ~source:"mpc" file)));
@@ -422,7 +427,10 @@ let shape_text file =
 
 let stacking =
   test "concat writes the bytes TESSERA's stackers write" (fun () ->
-      let days = Nx_io.load_npz "upstream/l2/days.npz" in
+      let days =
+        Nx_io_unix.load "upstream/l2/days.npz" Nx_io.Npz.decode
+        |> Result.error_to_failure
+      in
       let get dt name =
         match Nx_io.Archive.find name days with
         | Some x -> Nx.unpack dt x

@@ -125,7 +125,7 @@ val window :
     in those two parts, joined.
 
     It reads the file's first 64 KiB, which hold the IFDs of the files MPC
-    serves, then the ranges {!Nx_io.decode_tiff} and
+    serves, then the ranges {!Nx_io.Tiff.decode_partial} and
     {!Nx_io.Tiff.window} lack, until the block decodes: whole tiles, those
     less than 16 KiB apart in one request. Every range after the first is
     asked of the version the first was read from ([If-Match]).

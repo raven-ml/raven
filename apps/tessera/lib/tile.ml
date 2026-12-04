@@ -139,11 +139,15 @@ let save_place file p =
     (image_description, Nx_io.Tiff.Ascii p.source)
     :: Jord_geotiff.tags ~nodata:0. p.grid
   in
-  Nx_io.save_tiff ~tile:(256, 256) ~compression:Deflate ~tags file
-    (Nx.reshape [| p.grid.rows; p.grid.cols; 1 |] p.roi)
+  Nx_io_unix.save file
+    (Nx_io.Tiff.encode ~tile:(256, 256) ~compression:Deflate ~tags
+       (Nx.reshape [| p.grid.rows; p.grid.cols; 1 |] p.roi))
+  |> Result.error_to_failure
 
 let load_place file =
-  let d = List.hd (Nx_io.load_tiff file) in
+  let d =
+    List.hd (Nx_io_unix.load file Nx_io.Tiff.decode |> Result.error_to_failure)
+  in
   let tags = Nx_io.Tiff.tags d in
   let grid =
     match Jord_geotiff.grid tags with
@@ -156,7 +160,9 @@ let load_place file =
     | _ -> ""
   in
   let roi =
-    match Nx.unpack Nx.uint8 (Nx_io.Tiff.samples d) with
+    match
+      Nx.unpack Nx.uint8 (Nx_io.Tiff.samples d |> Result.error_to_failure)
+    with
     | x -> x
     | exception Invalid_argument m -> error failwith "load" file "%s" m
   in
@@ -180,13 +186,26 @@ let save dir t =
   check invalid_arg "save" t;
   mkdir_p dir;
   let path f = Filename.concat dir f in
-  Nx_io.save_npy (path bands_file) t.bands;
-  Nx_io.save_npy (path masks_file) t.masks;
-  Nx_io.save_npy (path doys_file) t.doys;
-  Nx_io.save_npy (path (orbit_file "ascending")) t.ascending;
-  Nx_io.save_npy (path (orbit_doys_file "ascending")) t.ascending_doys;
-  Nx_io.save_npy (path (orbit_file "descending")) t.descending;
-  Nx_io.save_npy (path (orbit_doys_file "descending")) t.descending_doys;
+  Nx_io_unix.save (path bands_file) (Nx_io.Npy.encode t.bands)
+  |> Result.error_to_failure;
+  Nx_io_unix.save (path masks_file) (Nx_io.Npy.encode t.masks)
+  |> Result.error_to_failure;
+  Nx_io_unix.save (path doys_file) (Nx_io.Npy.encode t.doys)
+  |> Result.error_to_failure;
+  Nx_io_unix.save (path (orbit_file "ascending")) (Nx_io.Npy.encode t.ascending)
+  |> Result.error_to_failure;
+  Nx_io_unix.save
+    (path (orbit_doys_file "ascending"))
+    (Nx_io.Npy.encode t.ascending_doys)
+  |> Result.error_to_failure;
+  Nx_io_unix.save
+    (path (orbit_file "descending"))
+    (Nx_io.Npy.encode t.descending)
+  |> Result.error_to_failure;
+  Nx_io_unix.save
+    (path (orbit_doys_file "descending"))
+    (Nx_io.Npy.encode t.descending_doys)
+  |> Result.error_to_failure;
   Option.iter (save_place (path roi_file)) t.place
 
 let unpack path dt x =
@@ -196,7 +215,10 @@ let unpack path dt x =
 
 let load_npy dir file dt =
   let path = Filename.concat dir file in
-  if Sys.file_exists path then Some (unpack path dt (Nx_io.load_npy path))
+  if Sys.file_exists path then
+    Some
+      (unpack path dt
+         (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure))
   else None
 
 (* TESSERA's stacker writes its bands as uint16, which hold the same bits as
@@ -205,7 +227,7 @@ let load_npy dir file dt =
 let load_bands dir =
   let path = Filename.concat dir bands_file in
   if not (Sys.file_exists path) then error failwith "load" path "missing";
-  let x = Nx_io.load_npy path in
+  let x = Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure in
   match Nx.unpack Nx.int16 x with
   | x -> (x, false)
   | exception Invalid_argument _ ->
@@ -284,8 +306,12 @@ let concat ~place dir ts =
     invalid_arg "Tessera.Tile.concat: a tile of other cells or another place";
   mkdir_p dir;
   let join file dt cell field =
-    Nx_io.save_npy_concat (Filename.concat dir file) dt cell
-      (List.to_seq (List.map field ts))
+    let rows = List.fold_left (fun k t -> k + (Nx.shape (field t)).(0)) 0 ts in
+    Nx_io_unix.save (Filename.concat dir file)
+      (Nx_io.Npy.encode_concat dt
+         (Array.append [| rows |] cell)
+         (List.to_seq (List.map field ts)))
+    |> Result.error_to_failure
   in
   join bands_file Nx.int16 [| h; w; s2_bands |] (fun t -> t.bands);
   join masks_file Nx.uint8 [| h; w |] (fun t -> t.masks);
@@ -367,14 +393,16 @@ let bounds (p : Jord.Polygons.t) =
   (lo 0, lo 1, hi 0, hi 1)
 
 let load_landmask ~source file =
-  let d = List.hd (Nx_io.load_tiff file) in
+  let d =
+    List.hd (Nx_io_unix.load file Nx_io.Tiff.decode |> Result.error_to_failure)
+  in
   let g =
     match Jord_geotiff.grid (Nx_io.Tiff.tags d) with
     | Ok g -> g
     | Error e -> error failwith "load_landmask" file "%s" e
   in
   (* Band 1, as TESSERA reads a landmask. *)
-  match Nx_io.Tiff.samples d with
+  match Nx_io.Tiff.samples d |> Result.error_to_failure with
   | Nx.P x -> (
       match of_landmask ~source g (Nx.slice [ Nx.A; Nx.A; Nx.I 0 ] x) with
       | p -> p

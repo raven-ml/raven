@@ -414,7 +414,9 @@ let of_checkpoint dt c =
   in
   { dims; encoder; decoder }
 
-let load dt path = of_checkpoint dt (Nx_io.load_pytorch path)
+let load dt path =
+  of_checkpoint dt
+    (Nx_io_unix.load path Nx_io.Pytorch.decode |> Result.error_to_failure)
 
 (* Releases *)
 

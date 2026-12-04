@@ -75,7 +75,7 @@ let project p e =
   Model.linear p.out (List.fold_left layer e p.hidden)
 
 let load_projector file =
-  let a = Nx_io.load_npz file in
+  let a = Nx_io_unix.load file Nx_io.Npz.decode |> Result.error_to_failure in
   let fail m = failwith ("Tessera.Barlow.load_projector: " ^ file ^ ": " ^ m) in
   let entry name = Nx_io.Archive.float f32 name a in
   (* The modules with parameters, in order; ReLUs have none. *)

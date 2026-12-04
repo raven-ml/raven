@@ -341,8 +341,10 @@ let cog ?(tags = Jord_geotiff.tags src) ~rows ~cols () =
   Fun.protect
     ~finally:(fun () -> Sys.remove file)
     (fun () ->
-      Nx_io.save_tiff ~tile:(16, 16) ~compression:Deflate ~tags file
-        (raster ~rows ~cols);
+      Nx_io_unix.save file
+        (Nx_io.Tiff.encode ~tile:(16, 16) ~compression:Deflate ~tags
+           (raster ~rows ~cols))
+      |> Result.error_to_failure;
       read file)
 
 let big = cog ~rows:200 ~cols:300 ()
@@ -734,8 +736,10 @@ let file (type v s) (dt : (v, s) Nx.dtype) step n (f : int -> int -> v) =
   Fun.protect
     ~finally:(fun () -> Sys.remove path)
     (fun () ->
-      Nx_io.save_tiff ~tile:(16, 16) ~compression:Deflate
-        ~tags:(Jord_geotiff.tags g) path x;
+      Nx_io_unix.save path
+        (Nx_io.Tiff.encode ~tile:(16, 16) ~compression:Deflate
+           ~tags:(Jord_geotiff.tags g) x)
+      |> Result.error_to_failure;
       read path)
 
 (* The 05.11-like metadata of a product: Q 10⁴, NODATA 0, SATURATED 65535, and

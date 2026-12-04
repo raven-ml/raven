@@ -304,7 +304,10 @@ let load_sharded ~download repo_id index_path =
     match Hashtbl.find_opt shards file with
     | Some archive -> archive
     | None ->
-        let archive = Nx_io.load_safetensors (download file) in
+        let archive =
+          Nx_io_unix.load (download file) Nx_io.Safetensors.decode
+          |> Result.error_to_failure
+        in
         Hashtbl.add shards file archive;
         archive
   in
@@ -362,7 +365,9 @@ let load_safetensors ?token ?cache_dir ?offline ?revision repo_id =
       match
         try_download ?token ?cache_dir ?offline ?revision repo_id single_file
       with
-      | Some path -> Nx_io.load_safetensors path
+      | Some path ->
+          Nx_io_unix.load path Nx_io.Safetensors.decode
+          |> Result.error_to_failure
       | None -> failwith (err_no_safetensors repo_id))
 
 (* PEFT adapters *)

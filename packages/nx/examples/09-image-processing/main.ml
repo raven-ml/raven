@@ -8,7 +8,9 @@
    channels], so the pixels gain a channel axis of extent 1. *)
 let save path x =
   let pixels = Nx.clamp ~min:0.0 ~max:255.0 x |> Nx.cast Nx.uint8 in
-  Nx_io.save_png path (Nx.unsqueeze ~axes:[ 2 ] pixels);
+  Nx_io_unix.save path
+    (Nx_io.Image.encode_png (Nx.unsqueeze ~axes:[ 2 ] pixels))
+  |> Result.error_to_failure;
   Printf.printf "Saved: %s\n" path
 
 let () =

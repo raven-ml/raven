@@ -3,14 +3,14 @@
 (library
  (name gpt2)
  (modules gpt2)
- (libraries kaun kaun.hf jsont nx nx.io rune))
+ (libraries kaun kaun.hf jsont nx nx.io nx.io.unix rune))
 
 ; Token files and the windows a run reads, which the example's test links.
 
 (library
  (name corpus)
  (modules corpus)
- (libraries brot nx nx.io))
+ (libraries brot nx nx.io nx.io.unix))
 
 (executables
  (names main train)
@@ -30,5 +30,6 @@
   rig.gpus
   nx.array
   nx.io
+  nx.io.unix
   rune
   unix))

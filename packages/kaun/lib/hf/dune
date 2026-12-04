@@ -1,4 +1,4 @@
 (library
  (name kaun_hf)
  (public_name kaun.hf)
- (libraries unix nx nx.io jsont jsont.bytesrw kaun kaun_download))
+ (libraries unix nx nx.io nx.io.unix jsont jsont.bytesrw kaun kaun_download))

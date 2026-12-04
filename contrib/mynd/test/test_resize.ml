@@ -6,7 +6,8 @@
 open Windtrap
 module V = Mynd
 
-let archive file = lazy (Nx_io.load_npz file)
+let archive file =
+  lazy (Nx_io_unix.load file Nx_io.Npz.decode |> Result.error_to_failure)
 
 (* torch's antialiased interpolate in float64 on a [9; 11; 2] image, from
    golden/sample.npz (contrib/mynd/test/gen/sample.py); torch's in float32 and

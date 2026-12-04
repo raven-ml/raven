@@ -8,12 +8,12 @@
    implementation orders them; files numpy and torch wrote load and save again
    as they are; an entry of a dtype nx lacks loads as its bytes; an aligned
    entry loads over the file's pages and a misaligned one into memory of its
-   own; a malformed file raises [Failure] naming it, and never anything else. *)
+   own; a malformed file is an [Error] naming it, and never anything else. *)
 
 open Windtrap
 open Io_support
 
-let save_safetensors path l = Nx_io.save_safetensors path (Archive.of_list l)
+let save_safetensors l = Nx_io.Safetensors.encode (Archive.of_list l)
 
 let with_header header =
   let b = Bytes.create 8 in
@@ -95,7 +95,7 @@ let metadatas =
   List.combine keys values
 
 let loads =
-  group "load_safetensors"
+  group "Safetensors.decode"
     [
       cases "files numpy and torch wrote load, and save again as they are"
         ~id:fst
@@ -106,16 +106,27 @@ let loads =
         (fun (dtype, bits) ->
           let path = fixture (dtype ^ "_bit_exact.safetensors") in
           let entry = dtype ^ "_tensor" in
-          let (Nx.P t as p) = find (Nx_io.load_safetensors path) entry in
+          let (Nx.P t as p) =
+            find
+              (Nx_io_unix.load path Nx_io.Safetensors.decode
+              |> Result.error_to_failure)
+              entry
+          in
           equal (array int) bits (Nx.to_array (Nx.bitcast Nx.uint16 t));
           let again = temp_file () in
-          save_safetensors again [ (entry, p) ];
+          Nx_io_unix.save again (save_safetensors [ (entry, p) ])
+          |> Result.error_to_failure;
           equal string (payload path) (payload again));
       test
         "a complex64 file torch wrote loads bit for bit, and saves again as it \
          is" (fun () ->
           let path = fixture "c64_bit_exact.safetensors" in
-          let p = find (Nx_io.load_safetensors path) "c64_tensor" in
+          let p =
+            find
+              (Nx_io_unix.load path Nx_io.Safetensors.decode
+              |> Result.error_to_failure)
+              "c64_tensor"
+          in
           let bits =
             [
               0x3F800000;
@@ -134,10 +145,16 @@ let loads =
             ("complex64", [| 3 |], String.concat "" (List.map le32 bits))
             (stored p);
           let again = temp_file () in
-          save_safetensors again [ ("c64_tensor", p) ];
+          Nx_io_unix.save again (save_safetensors [ ("c64_tensor", p) ])
+          |> Result.error_to_failure;
           equal string (payload path) (payload again));
       test "the FNUZ float8 entries torch wrote load as their bytes" (fun () ->
-          let a = Nx_io.load_safetensors (fixture "fnuz.safetensors") in
+          let a =
+            Nx_io_unix.load
+              (fixture "fnuz.safetensors")
+              Nx_io.Safetensors.decode
+            |> Result.error_to_failure
+          in
           List.iter
             (fun name ->
               equal ~msg:name
@@ -149,7 +166,12 @@ let loads =
         (fun () ->
           List.iter
             (fun pad ->
-              let a = Nx_io.load_safetensors (file (typed_file ~pad ())) in
+              let a =
+                Nx_io_unix.load
+                  (file (typed_file ~pad ()))
+                  Nx_io.Safetensors.decode
+                |> Result.error_to_failure
+              in
               List.iter
                 (fun (name, tag, dtype, shape, data) ->
                   let narrow = List.mem tag [ "F4"; "F6_E2M3"; "F6_E3M2" ] in
@@ -170,7 +192,12 @@ let loads =
         [ ("aligned", (0, Over_file)); ("one byte past", (1, Own_memory)) ]
         (fun (_, (pad, expected)) ->
           let u32 =
-            find (Nx_io.load_safetensors (file (typed_file ~pad ()))) "u32"
+            find
+              (Nx_io_unix.load
+                 (file (typed_file ~pad ()))
+                 Nx_io.Safetensors.decode
+              |> Result.error_to_failure)
+              "u32"
           in
           equal memory expected (memory_of u32));
       test
@@ -186,7 +213,11 @@ let loads =
               file (raw_safetensors ~pad [ ("x", "F32", [ n ], ones) ])
             in
             let load () =
-              Nx.unpack Nx.float32 (find (Nx_io.load_safetensors path) "x")
+              Nx.unpack Nx.float32
+                (find
+                   (Nx_io_unix.load path Nx_io.Safetensors.decode
+                   |> Result.error_to_failure)
+                   "x")
             in
             let y, grew = grown Rig.host load (fun x -> Nx.neg (Nx.donate x)) in
             equal (array float_exact) (Array.make n (-1.)) (Nx.to_array y);
@@ -203,7 +234,9 @@ let loads =
         ]
         (fun (_, (json, name)) ->
           equal (list string) [ name ]
-            (Archive.names (Nx_io.load_safetensors (file (u8_entry json)))));
+            (Archive.names
+               (Nx_io_unix.load (file (u8_entry json)) Nx_io.Safetensors.decode
+               |> Result.error_to_failure)));
       cases
         "a name that is no JSON string or no Unicode text fails, naming the \
          file"
@@ -220,7 +253,7 @@ let loads =
         ]
         (fun (_, json) ->
           let path = file (u8_entry json) in
-          fails ~path (fun () -> Nx_io.load_safetensors path));
+          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Safetensors.decode));
       test
         "an empty entry at a non-empty one's offset loads, whichever the \
          header lists first" (fun () ->
@@ -233,14 +266,17 @@ let loads =
                  ("e", Nx.P (Nx.zeros Nx.uint8 [| 0 |]));
                  ("w", Nx.P (Nx.create Nx.uint8 [| 2 |] [| 1; 2 |]));
                ])
-            (Nx_io.load_safetensors (file (with_json json "\001\002"))));
+            (Nx_io_unix.load
+               (file (with_json json "\001\002"))
+               Nx_io.Safetensors.decode
+            |> Result.error_to_failure));
       test
         "every proper prefix fails, and any header byte flipped loads or fails"
         (fun () ->
           let whole = typed_file () in
-          prefixes_fail Nx_io.load_safetensors whole;
+          prefixes_fail Nx_io.Safetensors.decode whole;
           let header = String.length whole - 64 in
-          flips_load_or_fail Nx_io.load_safetensors ~upto:header whole);
+          flips_load_or_fail Nx_io.Safetensors.decode ~upto:header whole);
       (let whole = typed_file () in
        let with_length n =
          let b = Bytes.of_string whole in
@@ -323,12 +359,13 @@ let loads =
          (fun (_, path) ->
            let path = path () in
            within_budget @@ fun () ->
-           fails ~path (fun () -> Nx_io.load_safetensors path);
-           fails ~path (fun () -> Nx_io.load_safetensors_metadata path)));
+           fails ~path (fun () -> Nx_io_unix.load path Nx_io.Safetensors.decode);
+           fails ~path (fun () ->
+               Nx_io_unix.load path Nx_io.Safetensors.decode_metadata)));
     ]
 
 let metadata =
-  group "load_safetensors_metadata"
+  group "Safetensors.decode_metadata"
     [
       test "a file's metadata loads apart from its entries" (fun () ->
           let json =
@@ -337,11 +374,14 @@ let metadata =
           let pad = String.make ((8 - (String.length json mod 8)) mod 8) ' ' in
           let path = file (with_header (json ^ pad) ^ "\042") in
           equal (list string) [ "w" ]
-            (Archive.names (Nx_io.load_safetensors path));
+            (Archive.names
+               (Nx_io_unix.load path Nx_io.Safetensors.decode
+               |> Result.error_to_failure));
           equal
             (list (pair string string))
             [ ("format", "pt"); ("a", "é") ]
-            (Nx_io.load_safetensors_metadata path));
+            (Nx_io_unix.load path Nx_io.Safetensors.decode_metadata
+            |> Result.error_to_failure));
       test "metadata that names a key twice loads its arrays alone" (fun () ->
           let path =
             file
@@ -350,17 +390,23 @@ let metadata =
                  "a")
           in
           equal (list string) [ "w" ]
-            (Archive.names (Nx_io.load_safetensors path));
-          fails ~path (fun () -> Nx_io.load_safetensors_metadata path));
+            (Archive.names
+               (Nx_io_unix.load path Nx_io.Safetensors.decode
+               |> Result.error_to_failure));
+          fails ~path (fun () ->
+              Nx_io_unix.load path Nx_io.Safetensors.decode_metadata));
       test "a file without metadata has none" (fun () ->
           equal
             (list (pair string string))
             []
-            (Nx_io.load_safetensors_metadata (file (u8_entry "w"))));
+            (Nx_io_unix.load
+               (file (u8_entry "w"))
+               Nx_io.Safetensors.decode_metadata
+            |> Result.error_to_failure));
     ]
 
 let saves =
-  group "save_safetensors"
+  group "Safetensors.encode"
     [
       prop "an archive saved as SafeTensors loads as itself" ~examples:[ [] ]
         (Gen.with_pp pp_entries (archives ~names safetensors_dtypes))
@@ -370,8 +416,11 @@ let saves =
           cover "a name JSON escapes"
             (List.exists (fun (n, _) -> List.mem n escaped_names) entries);
           Law.round_trip archive string
-            (saved ".safetensors" Nx_io.save_safetensors)
-            Nx_io.load_safetensors (archive_of entries));
+            (saved ".safetensors" Nx_io.Safetensors.encode)
+            (fun p ->
+              Nx_io_unix.load p Nx_io.Safetensors.decode
+              |> Result.error_to_failure)
+            (archive_of entries));
       prop "metadata saved loads sorted by key, beside its archive"
         (Gen.pair
            (Gen.with_pp pp_entries (archives safetensors_dtypes))
@@ -381,12 +430,17 @@ let saves =
           cover "a key JSON escapes"
             (List.exists (fun (k, _) -> List.mem k escaped_names) metadata);
           let path = temp_file ~suffix:".safetensors" () in
-          Nx_io.save_safetensors ~metadata path (archive_of entries);
+          Nx_io_unix.save path
+            (Nx_io.Safetensors.encode ~metadata (archive_of entries))
+          |> Result.error_to_failure;
           equal
             (list (pair string string))
             (List.sort compare metadata)
-            (Nx_io.load_safetensors_metadata path);
-          equal archive (archive_of entries) (Nx_io.load_safetensors path));
+            (Nx_io_unix.load path Nx_io.Safetensors.decode_metadata
+            |> Result.error_to_failure);
+          equal archive (archive_of entries)
+            (Nx_io_unix.load path Nx_io.Safetensors.decode
+            |> Result.error_to_failure));
       cases
         "the metadata comes first in the header, sorted by key, and none is \
          written when empty"
@@ -399,8 +453,10 @@ let saves =
         ]
         (fun (_, (metadata, want)) ->
           let path = temp_file ~suffix:".safetensors" () in
-          Nx_io.save_safetensors ~metadata path
-            (Archive.of_list [ ("w", Nx.P (Nx.zeros Nx.uint8 [| 1 |])) ]);
+          Nx_io_unix.save path
+            (Nx_io.Safetensors.encode ~metadata
+               (Archive.of_list [ ("w", Nx.P (Nx.zeros Nx.uint8 [| 1 |])) ]))
+          |> Result.error_to_failure;
           equal string want (String.sub (read path) 8 (String.length want)));
       (* nx_io.mli's order of dtypes, each entry named so that name order is its
          reverse. *)
@@ -454,27 +510,24 @@ let saves =
         ~id:(fun (D.Any dt) -> D.name dt)
         D.[ Any Complex128; Any Int4; Any Uint4; Any Bit; Any Float4_e2m1fn ]
         (fun (D.Any dt) ->
-          raises_match (Exn.invalid_arg ~sub:"Nx_io.save_safetensors: w: ")
+          raises_match (Exn.invalid_arg ~sub:"Nx_io.Safetensors.encode: w: ")
             (fun () ->
-              save_safetensors (temp_file ())
-                [ ("w", Nx.P (Nx.zeros dt [| 2 |])) ]));
+              unwritten (save_safetensors [ ("w", Nx.P (Nx.zeros dt [| 2 |])) ])));
       cases
-        "a name the format's reader refuses is refused, and nothing is written"
+        "a name the format's reader refuses is refused before the save writes"
         ~id:fst
         [
           ("a name that is not UTF-8", "a\xffb");
           ("the metadata's name", "__metadata__");
         ]
         (fun (_, name) ->
-          let dir = temp_dir () in
-          let path = Filename.concat dir "x.safetensors" in
           raises_match
             (Exn.invalid_arg
-               ~sub:(Printf.sprintf "Nx_io.save_safetensors: %S" name))
+               ~sub:(Printf.sprintf "Nx_io.Safetensors.encode: %S" name))
             (fun () ->
-              save_safetensors path [ (name, Nx.P (Nx.zeros Nx.uint8 [| 1 |])) ]);
-          equal (array string) [||] (Sys.readdir dir));
-      cases "metadata the format cannot hold is refused, and nothing is written"
+              unwritten
+                (save_safetensors [ (name, Nx.P (Nx.zeros Nx.uint8 [| 1 |])) ])));
+      cases "metadata the format cannot hold is refused before the save writes"
         ~id:(fun (label, _, _) -> label)
         [
           ("a key twice", [ ("k", "a"); ("k", "b") ], {|key "k" is given twice|});
@@ -486,15 +539,11 @@ let saves =
             {|"k" is not UTF-8|} );
         ]
         (fun (_, metadata, what) ->
-          let dir = temp_dir () in
-          let path = Filename.concat dir "x.safetensors" in
+          let a = Archive.of_list [ ("w", Nx.P (Nx.zeros Nx.uint8 [| 1 |])) ] in
           raises_match
             (Exn.invalid_arg
-               ~sub:("Nx_io.save_safetensors: the metadata " ^ what))
-            (fun () ->
-              Nx_io.save_safetensors ~metadata path
-                (Archive.of_list [ ("w", Nx.P (Nx.zeros Nx.uint8 [| 1 |])) ]));
-          equal (array string) [||] (Sys.readdir dir));
+               ~sub:("Nx_io.Safetensors.encode: the metadata " ^ what))
+            (fun () -> unwritten (Nx_io.Safetensors.encode ~metadata a)));
     ]
 
 let () = exit (run "nx.io SafeTensors" [ loads; metadata; saves ])

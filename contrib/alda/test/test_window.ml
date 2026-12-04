@@ -8,7 +8,10 @@ module W = Alda.Window
 
 (* scipy.signal.windows at float64, keyed "<kind>.<sampling>.<n>", from
    golden/windows.npz (contrib/alda/test/gen/windows.py) *)
-let golden = lazy (Nx_io.load_npz "golden/windows.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/windows.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let reference key n =
   Nx.to_array

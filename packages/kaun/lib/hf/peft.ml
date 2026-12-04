@@ -436,7 +436,9 @@ let load (type c) (dt : (float, c) Nx.dtype) dir : c t =
        else "");
   let config = read_config ~by config_path in
   let archive =
-    try Nx_io.load_safetensors file with Failure m -> failf by "%s" m
+    match Nx_io_unix.load file Nx_io.Safetensors.decode with
+    | Ok a -> a
+    | Error m -> failf by "%s" m
   in
   let modules = Hashtbl.create 16 and bases = ref [] in
   let factors m =
@@ -747,9 +749,11 @@ let save (type c) dir (t : c t) =
   (try
      writing weights_path (fun () ->
          try
-           Nx_io.save_safetensors
-             ~metadata:[ ("format", "pt") ]
-             weights_path (Archive.of_list entries)
+           Nx_io_unix.save weights_path
+             (Nx_io.Safetensors.encode
+                ~metadata:[ ("format", "pt") ]
+                (Archive.of_list entries))
+           |> Result.error_to_failure
          with Invalid_argument m -> invalidf by "%s" m)
    with e -> (
      let restored =
@@ -1069,7 +1073,10 @@ let merge_files (module M : Nx.Ptree.S) ~targets t model files dir =
   (* The metadata too is read here: [load_safetensors_metadata] refuses a key
      given twice, which [load_safetensors] accepts. *)
   let read f =
-    (f, Nx_io.load_safetensors f, Nx_io.load_safetensors_metadata f)
+    ( f,
+      Nx_io_unix.load f Nx_io.Safetensors.decode |> Result.error_to_failure,
+      Nx_io_unix.load f Nx_io.Safetensors.decode_metadata
+      |> Result.error_to_failure )
   in
   let archives = List.map read files in
   let held name =
@@ -1097,8 +1104,10 @@ let merge_files (module M : Nx.Ptree.S) ~targets t model files dir =
       let w = based ~by t name (Option.get (Archive.find name a)) in
       (name, Option.value ~default:w (merge t name w))
     in
-    Nx_io.save_safetensors ~metadata
+    Nx_io_unix.save
       (Filename.concat dir (Filename.basename f))
-      (Archive.of_list (List.map entry (Archive.names a)))
+      (Nx_io.Safetensors.encode ~metadata
+         (Archive.of_list (List.map entry (Archive.names a))))
+    |> Result.error_to_failure
   in
   List.iter write archives

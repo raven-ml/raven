@@ -26,27 +26,45 @@ let file ?(suffix = "") s =
   write path s;
   path
 
-(* [fails ~path f] asserts that [f ()] raises [Failure] whose message starts
-   with [path]. *)
+(* [fails ~path f] asserts that [f ()] is [Error m], [m] starting with [path]
+   and holding [naming]. *)
 let fails ?(naming = "") ~path f =
-  raises_match
-    (function
-      | Failure m ->
-          String.starts_with ~prefix:(path ^ ": ") m
-          && (naming = "" || Exn.failure ~sub:naming (Failure m))
-      | _ -> false)
-    (fun () -> ignore (f ()))
+  match f () with
+  | Ok _ -> fail "decoded"
+  | Error m ->
+      starts_with ~prefix:(path ^ ": ") m;
+      if naming <> "" then contains ~sub:naming m
 
 let invalid ~by f =
   raises_match (Exn.invalid_arg ~sub:(by ^ ": ")) (fun () -> ignore (f ()))
 
-(* [loads_or_fails ~path f] asserts that [f ()] returns or raises [Failure]
-   naming [path]: a corrupted file never raises anything else. *)
-let loads_or_fails ~path f =
+(* [buffer s] is a bigarray of the bytes of [s] and the host buffer over it,
+   whose bytes a test changes in place through the bigarray. *)
+let buffer s =
+  let a = Bigarray.(Array1.create int8_unsigned c_layout (String.length s)) in
+  String.iteri (fun i c -> a.{i} <- Char.code c) s;
+  (a, Rig.Buffer.of_bigarray a)
+
+(* [missing r] is [r] of a partial read with the ranges it lacks as its error; a
+   malformed file fails the test. *)
+let missing = function
+  | Ok x -> Ok x
+  | Error (`Missing rs) -> Error rs
+  | Error (`Malformed m) -> fail m
+
+(* [malformed r] is [r] of a partial read with the message of a malformed file
+   as its error; a lacking range fails the test. *)
+let malformed = function
+  | Ok x -> Ok x
+  | Error (`Malformed m) -> Error m
+  | Error (`Missing rs) -> failf "%d ranges lacking" (List.length rs)
+
+(* [loads_or_fails f] asserts that [f ()] is a result, never an exception:
+   corrupted bytes give [Error]. *)
+let loads_or_fails f =
   match f () with
-  | _ -> ()
-  | exception Failure m when String.starts_with ~prefix:(path ^ ": ") m -> ()
-  | exception e -> failf "%s raised %s" path (Printexc.to_string e)
+  | Ok _ | Error _ -> ()
+  | exception e -> failf "raised %s" (Printexc.to_string e)
 
 let flip c = Char.chr (Char.code c lxor 0xff)
 let flip_byte s i = String.mapi (fun j c -> if i = j then flip c else c) s
@@ -72,26 +90,26 @@ let within_budget f =
   Rig.set_budget Rig.host (Rig.allocated Rig.host + (256 lsl 20));
   Fun.protect ~finally:(fun () -> Rig.set_budget Rig.host old) f
 
-(* Every proper prefix of [whole] fails to load, naming its file, within the
-   budget. One file grows a byte at a time; a file per prefix made 14780 files
-   for a 14 KiB input, half the test's time. *)
-let prefixes_fail load whole =
-  let path = temp_file () in
+(* Every proper prefix of [whole] is [Error] within the budget, its message
+   starting with the decoder's name. Each prefix is a view of one buffer. *)
+let prefixes_fail decode whole =
+  let _, b = buffer whole in
   within_budget @@ fun () ->
   for n = 0 to String.length whole - 1 do
-    if n > 0 then write_at path (n - 1) (String.sub whole (n - 1) 1);
-    fails ~path (fun () -> load path)
+    match decode ~name:"prefix" (Rig.Buffer.view b ~first:0 ~length:n) with
+    | Ok _ -> failf "the prefix of %d bytes decoded" n
+    | Error m -> starts_with ~prefix:"prefix: " m
   done
 
-(* Every byte of [whole] below [upto], flipped, loads or fails within the
-   budget, each flip made and undone in place in one file. *)
-let flips_load_or_fail load ?(upto = max_int) whole =
-  let path = file whole in
+(* Every byte of [whole] below [upto], flipped, decodes or fails within the
+   budget, each flip made and undone in place in one buffer. *)
+let flips_load_or_fail decode ?(upto = max_int) whole =
+  let a, b = buffer whole in
   within_budget @@ fun () ->
   for i = 0 to Int.min upto (String.length whole) - 1 do
-    write_at path i (String.make 1 (flip whole.[i]));
-    loads_or_fails ~path (fun () -> load path);
-    write_at path i (String.sub whole i 1)
+    a.{i} <- Char.code (flip whole.[i]);
+    loads_or_fails (fun () -> decode ~name:"flipped" b);
+    a.{i} <- Char.code whole.[i]
   done
 
 (* [drop_pages path] writes the file [path]'s dirty pages to storage and drops
@@ -115,9 +133,20 @@ let resident_pages path =
   let r = resident path in
   List.filter (fun i -> r.[i] <> '\000') (List.init (String.length r) Fun.id)
 
+(* [unwritten encode] is [encode] of a sink that raises [Failure]: an encoder
+   refused before it writes raises its own exception. *)
+let unwritten encode = encode (fun _ -> failwith "the encoder wrote")
+
+(* The files of the PNG and text encoders, as strings. *)
+let encode_png ?dpi ?srgb x =
+  Nx_io.to_string (Nx_io.Image.encode_png ?dpi ?srgb x)
+
+let encode_txt ?sep x = Nx_io.to_string (Nx_io.Text.encode ?sep x)
+
+(* [saved suffix save x] is a new file of [suffix] that [save x] wrote. *)
 let saved suffix save x =
   let path = temp_file ~suffix () in
-  save path x;
+  Nx_io_unix.save path (save x) |> Result.error_to_failure;
   path
 
 (* Memory *)

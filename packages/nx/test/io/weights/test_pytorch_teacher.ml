@@ -40,7 +40,9 @@ let () =
     | None -> failwith "NX_IO_PT_TEACHER is not set: the dune file says how"
   in
   let weights =
-    Pt.tensors (field "encoder_state_dict" (Nx_io.load_pytorch path))
+    Pt.tensors
+      (field "encoder_state_dict"
+         (Nx_io_unix.load path Nx_io.Pytorch.decode |> Result.error_to_failure))
   in
   let all =
     List.map

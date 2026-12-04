@@ -1,17 +1,19 @@
-(* HDF5 through Nx_io.load_hdf5, Nx_io.decode_hdf5 and Nx_io.Hdf5. Files come
-   from libhdf5 2.0 through h5py 3.16 (gen/generate.py), each beside an npz of
-   every dataset as h5py reads it, an element of a datatype nx lacks as its
-   bytes: the expected values. A window is held to a slice of the dataset's
-   values, and a partial file to the whole file's reading, as nx_io.mli's
-   Partial files section states it. *)
+(* HDF5 through Nx_io.Hdf5.decode, Nx_io.Hdf5.decode_partial and Nx_io.Hdf5.
+   Files come from libhdf5 2.0 through h5py 3.16 (gen/generate.py), each beside
+   an npz of every dataset as h5py reads it, an element of a datatype nx lacks
+   as its bytes: the expected values. A window is held to a slice of the
+   dataset's values, and a partial file to the whole file's reading, as
+   nx_io.mli's Partial files section states it. *)
 
 open Windtrap
 open Io_support
 module H = Nx_io.Hdf5
 module P = Nx_io.Partial
 
-let load name = snd (Nx_io.load_hdf5 (fixture name))
-let groups name = fst (Nx_io.load_hdf5 (fixture name))
+let read_hdf5 name = Nx_io_unix.load (fixture name) Nx_io.Hdf5.decode
+let hdf5 name = Result.error_to_failure (read_hdf5 name)
+let load name = snd (hdf5 name)
+let groups name = fst (hdf5 name)
 
 let find ds path =
   match List.find_opt (fun d -> H.path d = path) ds with
@@ -46,7 +48,10 @@ let entry path = String.sub path 1 (String.length path - 1)
 let readings =
   cases "every dataset reads as h5py reads it" ~id:Fun.id readable (fun file ->
       let ds = load (file ^ ".h5") in
-      let a = Nx_io.load_npz (fixture (file ^ ".npz")) in
+      let a =
+        Nx_io_unix.load (fixture (file ^ ".npz")) Nx_io.Npz.decode
+        |> Result.error_to_failure
+      in
       let paths = List.map H.path ds in
       equal (list string) ~msg:"in path order" (ordered paths) paths;
       equal (list string) ~msg:"the datasets" (Nx_io.Archive.names a)
@@ -55,15 +60,15 @@ let readings =
         (fun d ->
           equal packed ~msg:(H.path d)
             (Option.get (Nx_io.Archive.find (entry (H.path d)) a))
-            (H.values d))
+            (H.values d |> Result.error_to_failure))
         ds)
 
 (* [small d] is whether [d]'s values take at most 1 MiB, so that a damaged
    file's dimensions cannot make a test allocate past it. *)
 let small d =
   match H.shape d with
-  | dims -> Array.fold_left ( * ) 1 dims <= 1 lsl 17
-  | exception Failure _ -> true
+  | Ok dims -> Array.fold_left ( * ) 1 dims <= 1 lsl 17
+  | Error _ -> true
 
 (* Windows *)
 
@@ -100,12 +105,12 @@ let windows =
     (fun (file, k, b) ->
       let ds = load (file ^ ".h5") in
       let d = List.nth ds (k mod List.length ds) in
-      let dims = H.shape d in
+      let dims = H.shape d |> Result.error_to_failure in
       let start, shape = box dims b in
-      let chunked = H.chunk d <> None in
+      let chunked = H.chunk d |> Result.error_to_failure <> None in
       cover "chunked" chunked;
       cover "an edge chunk"
-        (match H.chunk d with
+        (match H.chunk d |> Result.error_to_failure with
         | Some c ->
             Array.exists Fun.id
               (Array.mapi
@@ -118,7 +123,10 @@ let windows =
         | None -> false);
       cover "no element" (Array.exists (( = ) 0) shape);
       match H.window d ~start ~shape with
-      | Ok x -> equal packed (slice (H.values d) ~start ~shape) x
+      | Ok x ->
+          equal packed
+            (slice (H.values d |> Result.error_to_failure) ~start ~shape)
+            x
       | Error _ -> failf "a whole file lacked bytes")
 
 (* Partial files *)
@@ -160,8 +168,8 @@ let past name m =
 let outcome name f =
   match f () with
   | Ok x -> Done x
-  | Error rs -> Lacks rs
-  | exception Failure m -> Raised (past name m)
+  | Error (`Missing rs) -> Lacks rs
+  | Error (`Malformed m) -> Raised (past name m)
   | exception Invalid_argument m -> Refused m
 
 let outcomes t =
@@ -195,8 +203,11 @@ let map_done f = function
 (* The window of the box [b] draws of [d], as an outcome. *)
 let window_of name d b =
   outcome name (fun () ->
-      let start, shape = box (H.shape d) b in
-      H.window d ~start ~shape)
+      match H.shape d with
+      | Error m -> Error (`Malformed m)
+      | Ok dims ->
+          let start, shape = box dims b in
+          H.window d ~start ~shape)
 
 (* A drawn partial file: a fixture, maybe with a byte flipped; the bytes held,
    none or all but a few holes; a dataset and a box of it. *)
@@ -254,7 +265,12 @@ let drawn = Gen.with_pp pp_drawn drawn
 (* The whole file's datasets' paths, and the window of dataset [k]. *)
 let whole_of d =
   let path = Io_support.file d.whole in
-  let ds = outcome path (fun () -> Ok (Nx_io.load_hdf5 path)) in
+  let ds =
+    outcome path (fun () ->
+        Result.map_error
+          (fun m -> `Malformed m)
+          (Nx_io_unix.load path Nx_io.Hdf5.decode))
+  in
   let w =
     match ds with
     | Done (_, (_ :: _ as ds)) ->
@@ -279,7 +295,7 @@ let check_ranges ~held n rs =
       : int)
 
 let hold held rs = List.iter (fun (at, n) -> Array.fill held at n true) rs
-let decode_of p = outcome "part" (fun () -> Nx_io.decode_hdf5 p)
+let decode_of p = outcome "part" (fun () -> Nx_io.Hdf5.decode_partial p)
 let raised = function Raised _ -> true | _ -> false
 
 (* A file whose signature is flipped, which raises, held whole: drawn, about one
@@ -426,10 +442,14 @@ let only_covered =
        (Gen.int_range 0 1000) draws)
     (fun (file, k, b) ->
       let whole = read (fixture (file ^ ".h5")) in
-      let ds = List.filter (fun d -> H.chunk d <> None) (load (file ^ ".h5")) in
+      let ds =
+        List.filter
+          (fun d -> H.chunk d |> Result.error_to_failure <> None)
+          (load (file ^ ".h5"))
+      in
       let d = List.nth ds (k mod List.length ds) in
-      let c = Option.get (H.chunk d) in
-      let start, shape = box (H.shape d) b in
+      let c = Option.get (H.chunk d |> Result.error_to_failure) in
+      let start, shape = box (H.shape d |> Result.error_to_failure) b in
       let covers o =
         Array.for_all Fun.id
           (Array.mapi
@@ -447,12 +467,16 @@ let only_covered =
           end)
         (chunks_of file);
       cover "chunks left out" (!dropped > 0);
-      match Nx_io.decode_hdf5 (partial whole held) with
+      match Nx_io.Hdf5.decode_partial (partial whole held) with
       | Error _ -> failf "the partial file lacked structure"
       | Ok (_, ds') -> (
           match H.window (find ds' (H.path d)) ~start ~shape with
-          | Ok x -> equal packed (slice (H.values d) ~start ~shape) x
-          | Error rs -> failf "%d ranges lacking" (List.length rs)))
+          | Ok x ->
+              equal packed
+                (slice (H.values d |> Result.error_to_failure) ~start ~shape)
+                x
+          | Error (`Missing rs) -> failf "%d ranges lacking" (List.length rs)
+          | Error (`Malformed m) -> fail m))
 
 (* Bytes patched *)
 
@@ -481,7 +505,7 @@ let only file s =
 (* [joined d ws] is the windows [ws], each a first row and a count, of [d]'s
    rows by [H.window], joined along axis 0. *)
 let joined d ws =
-  let dims = H.shape d in
+  let dims = H.shape d |> Result.error_to_failure in
   let window (row, rows) =
     let start = Array.mapi (fun a _ -> if a = 0 then row else 0) dims in
     let shape = Array.mapi (fun a n -> if a = 0 then rows else n) dims in
@@ -506,14 +530,18 @@ let with_rows =
     (List.concat_map
        (fun file ->
          List.filter_map
-           (fun d -> if H.shape d = [||] then None else Some (file, d))
+           (fun d ->
+             if H.shape d |> Result.error_to_failure = [||] then None
+             else Some (file, d))
            (load (file ^ ".h5")))
        readable)
 
 let is_compact (_, d) = H.path d = "/compact"
-let is_chunked (_, d) = H.chunk d <> None
+let is_chunked (_, d) = H.chunk d |> Result.error_to_failure <> None
 let is_array (_, d) = H.path d = "/array" || H.path d = "/array_be"
-let axes_past (_, d) = (match H.values d with Nx.P x -> Nx.ndim x) - 1
+
+let axes_past (_, d) =
+  (match H.values d |> Result.error_to_failure with Nx.P x -> Nx.ndim x) - 1
 
 (* A dataset with rows, drawn so that each layout, an array datatype and rows of
    three axes past the first come often. *)
@@ -592,7 +620,7 @@ let rows_cover n ws =
 let rows_agree =
   prop ~count:300 "rows are the windows of each row range, joined"
     (Gen.pair rows_dataset window_draws) (fun ((file, d), draws) ->
-      let n = (H.shape d).(0) in
+      let n = (H.shape d |> Result.error_to_failure).(0) in
       let ws = List.map (rows_window n) draws in
       cover "compact" (is_compact (file, d));
       cover "contiguous" (not (is_compact (file, d) || is_chunked (file, d)));
@@ -620,7 +648,8 @@ let rows_economy =
     "rows read only the chunks that hold a window's row, and name each chunk \
      missing" (Gen.pair chunked_rows window_draws) (fun ((file, d), draws) ->
       let whole = read (fixture (file ^ ".h5")) in
-      let dims = H.shape d and c = Option.get (H.chunk d) in
+      let dims = H.shape d |> Result.error_to_failure
+      and c = Option.get (H.chunk d |> Result.error_to_failure) in
       let ws = List.map (rows_window dims.(0)) draws in
       let holds o =
         List.exists
@@ -637,18 +666,23 @@ let rows_economy =
       cover "chunks left out" (others <> []);
       cover "a chunk needed" (needed <> []);
       let rows_in held =
-        match Nx_io.decode_hdf5 (partial whole held) with
+        match Nx_io.Hdf5.decode_partial (partial whole held) with
         | Error _ -> failf "the partial file lacked structure"
         | Ok (_, ds) -> rows_of (find ds (H.path d)) ws
       in
       (match rows_in held with
       | Ok x -> equal packed (joined d ws) x
-      | Error rs -> failf "%d ranges lacking" (List.length rs));
+      | Error (`Missing rs) -> failf "%d ranges lacking" (List.length rs)
+      | Error (`Malformed m) -> fail m);
       match needed with
       | [] -> ()
       | (_, _, at, n) :: _ ->
           Array.fill held at n false;
-          let lacks = function Ok _ -> [] | Error rs -> rs in
+          let lacks = function
+            | Ok _ -> []
+            | Error (`Missing rs) -> rs
+            | Error (`Malformed m) -> fail m
+          in
           equal (list (pair int int)) [ (at, n) ] (lacks (rows_in held)))
 
 (* Contiguous datasets *)
@@ -666,15 +700,15 @@ let contiguous_rows =
     (List.filter
        (fun ((_, d) as x) ->
          (not (is_compact x || is_chunked x))
-         && Array.fold_left ( * ) 1 (H.shape d) > 0)
+         && Array.fold_left ( * ) 1 (H.shape d |> Result.error_to_failure) > 0)
        (Lazy.force with_rows))
 
 (* [structures file path] is [file]'s bytes, a partial file of them that holds
-   what decode_hdf5 reads and no element, and its dataset [path]. *)
+   what Hdf5.decode_partial reads and no element, and its dataset [path]. *)
 let structures file path =
   let whole = read (fixture (file ^ ".h5")) in
   let rec decoded p =
-    match Nx_io.decode_hdf5 p with
+    match missing (Nx_io.Hdf5.decode_partial p) with
     | Error rs -> decoded (fill whole p rs)
     | Ok (_, ds) -> (p, find ds path)
   in
@@ -708,11 +742,15 @@ let runs at size spans =
    structures alone, or [None] for a block never stored, the size of one, and
    its values in the whole file. *)
 let laid_out file d =
-  let dims = H.shape d in
-  let (Nx.P v) = H.values (dataset (file ^ ".h5") (H.path d)) in
+  let dims = H.shape d |> Result.error_to_failure in
+  let (Nx.P v) =
+    H.values (dataset (file ^ ".h5") (H.path d)) |> Result.error_to_failure
+  in
   let numel = Array.fold_left ( * ) 1 dims in
   let size = Nx.numel v * Nx_array.Dtype.bytes (Nx.dtype v) 1 / numel in
-  match H.window d ~start:(Array.map (fun _ -> 0) dims) ~shape:dims with
+  match
+    missing (H.window d ~start:(Array.map (fun _ -> 0) dims) ~shape:dims)
+  with
   | Error [ (at, _) ] -> (Some at, size, Nx.P v)
   | Ok _ -> (None, size, Nx.P v)
   | Error _ -> failf "%s: not one run of elements" (H.path d)
@@ -768,7 +806,9 @@ let strings_cases =
         ]
         (fun (path, expected) ->
           let d = dataset file path in
-          equal (array string) expected (H.strings d (H.values d)));
+          equal (array string) expected
+            (H.strings d (H.values d |> Result.error_to_failure)
+            |> Result.error_to_failure));
       test "the strings of rows" (fun () ->
           let d = dataset file "/chunked" in
           let row i =
@@ -780,7 +820,7 @@ let strings_cases =
           | Ok x ->
               equal (array string)
                 (Array.of_list (row 3 @ row 0))
-                (H.strings d x)
+                (H.strings d x |> Result.error_to_failure)
           | Error _ -> failf "a whole file lacked bytes");
       cases "a dataset of other elements is refused" ~id:snd
         [
@@ -790,7 +830,9 @@ let strings_cases =
         ]
         (fun (file, path) ->
           let d = dataset file path in
-          invalid ~by:"Nx_io.Hdf5.strings" (fun () -> H.strings d (H.values d)));
+          invalid ~by:"Nx_io.Hdf5.strings" (fun () ->
+              H.strings d (H.values d |> Result.error_to_failure)
+              |> Result.error_to_failure));
       cases "a padding the format reserves is refused by strings alone"
         ~id:string_of_int [ 3; 9; 15 ] (fun pad ->
           let whole = read (fixture file) in
@@ -810,19 +852,30 @@ let strings_cases =
           let b = Bytes.of_string whole in
           Bytes.set b (at + 1) (Char.chr pad);
           let path = Io_support.file (Bytes.to_string b) in
-          let d = find (snd (Nx_io.load_hdf5 path)) "/nullpad" in
-          let x = H.values d in
-          equal packed (H.values (dataset file "/nullpad")) x;
+          let d =
+            find
+              (snd
+                 (Nx_io_unix.load path Nx_io.Hdf5.decode
+                 |> Result.error_to_failure))
+              "/nullpad"
+          in
+          let x = H.values d |> Result.error_to_failure in
+          equal packed
+            (H.values (dataset file "/nullpad") |> Result.error_to_failure)
+            x;
           fails ~path ~naming:(Printf.sprintf "/nullpad: string padding %d" pad)
             (fun () -> H.strings d x));
       test "bytes of another dtype or last extent are refused" (fun () ->
           let d = dataset file "/nullpad" in
           invalid ~by:"Nx_io.Hdf5.strings" (fun () ->
-              H.strings d (Nx.P (Nx.zeros Nx.uint8 [| 5; 4 |])));
+              H.strings d (Nx.P (Nx.zeros Nx.uint8 [| 5; 4 |]))
+              |> Result.error_to_failure);
           invalid ~by:"Nx_io.Hdf5.strings" (fun () ->
-              H.strings d (Nx.P (Nx.zeros Nx.int8 [| 5; 8 |])));
+              H.strings d (Nx.P (Nx.zeros Nx.int8 [| 5; 8 |]))
+              |> Result.error_to_failure);
           invalid ~by:"Nx_io.Hdf5.strings" (fun () ->
-              H.strings d (Nx.P (Nx.scalar Nx.uint8 0))));
+              H.strings d (Nx.P (Nx.scalar Nx.uint8 0))
+              |> Result.error_to_failure));
     ]
 
 (* The dataset whose attributes the fixture states. *)
@@ -840,7 +893,8 @@ let shape_chunk =
           ("/many/d07", [||]);
         ]
         (fun (path, s) ->
-          equal (array int) s (H.shape (dataset "hdf5_layouts.h5" path)));
+          equal (array int) s
+            (H.shape (dataset "hdf5_layouts.h5" path) |> Result.error_to_failure));
       cases "chunk is the shape of the chunks, or None"
         ~id:(fun (p, _) -> p)
         [
@@ -854,13 +908,15 @@ let shape_chunk =
           equal
             (option (array int))
             c
-            (H.chunk (dataset "hdf5_layouts.h5" path)));
+            (H.chunk (dataset "hdf5_layouts.h5" path) |> Result.error_to_failure));
       cases "shape and chunk raise for a dataspace they do not read" ~id:fst
         [
           ( "shape of a null dataspace",
-            fun () -> ignore (H.shape (dataset "hdf5_refused.h5" "/null")) );
+            fun () ->
+              Result.map ignore (H.shape (dataset "hdf5_refused.h5" "/null")) );
           ( "chunk of a null dataspace",
-            fun () -> ignore (H.chunk (dataset "hdf5_refused.h5" "/null")) );
+            fun () ->
+              Result.map ignore (H.chunk (dataset "hdf5_refused.h5" "/null")) );
         ]
         (fun (_, f) -> fails ~path:(fixture "hdf5_refused.h5") f);
     ]
@@ -871,24 +927,27 @@ let attributes =
       test "attributes are named in the order the header holds them" (fun () ->
           equal (list string)
             [ "scale"; "bands"; "unit"; "name"; "λ" ]
-            (H.attributes (f8 ())));
+            (H.attributes (f8 ()) |> Result.error_to_failure));
       test "an attribute's value is at its datatype's dtype" (fun () ->
           equal packed
             (Nx.P (Nx.scalar Nx.float64 0.25))
-            (H.attribute (f8 ()) "scale");
+            (H.attribute (f8 ()) "scale" |> Result.error_to_failure);
           equal packed
             (Nx.P (Nx.create Nx.int32 [| 4 |] [| 3l; 1l; 4l; 1l |]))
-            (H.attribute (f8 ()) "bands");
+            (H.attribute (f8 ()) "bands" |> Result.error_to_failure);
           equal packed
             (Nx.P (Nx.create Nx.uint8 [| 3 |] [| 110; 74; 121 |]))
-            (H.attribute (f8 ()) "unit");
+            (H.attribute (f8 ()) "unit" |> Result.error_to_failure);
           equal packed
             (Nx.P (Nx.scalar Nx.float32 1.5))
-            (H.attribute (f8 ()) "λ"));
+            (H.attribute (f8 ()) "λ" |> Result.error_to_failure));
       test "a UTF-8 name, in an attribute message of version 3" (fun () ->
           let i1 = dataset "hdf5_types.h5" "/i1" in
-          equal (list string) [ "ν" ] (H.attributes i1);
-          equal packed (Nx.P (Nx.scalar Nx.int32 7l)) (H.attribute i1 "ν"));
+          equal (list string) [ "ν" ]
+            (H.attributes i1 |> Result.error_to_failure);
+          equal packed
+            (Nx.P (Nx.scalar Nx.int32 7l))
+            (H.attribute i1 "ν" |> Result.error_to_failure));
       test "a variable-length string is refused at its call" (fun () ->
           fails ~path:(fixture "hdf5_types.h5")
             ~naming:"/f8: name: datatype: variable-length, a string" (fun () ->
@@ -911,30 +970,38 @@ let values =
         "a contiguous dataset in the host's order at an aligned offset is \
          mapped" (fun () ->
           equal memory Over_file
-            (memory_of (H.values (dataset "hdf5_layouts.h5" "/aligned"))));
+            (memory_of
+               (H.values (dataset "hdf5_layouts.h5" "/aligned")
+               |> Result.error_to_failure)));
       test "float64 elements at an offset of no multiple of 8 are copied"
         (fun () ->
           let d = dataset "hdf5_layouts.h5" "/f64" in
-          equal memory Own_memory (memory_of (H.values d)));
+          equal memory Own_memory
+            (memory_of (H.values d |> Result.error_to_failure)));
       test "big-endian elements are swapped into memory of their own" (fun () ->
           let d = dataset "hdf5_layouts.h5" "/i16be" in
-          equal memory Own_memory (memory_of (H.values d));
+          equal memory Own_memory
+            (memory_of (H.values d |> Result.error_to_failure));
           equal packed
-            (H.values (dataset "hdf5_layouts.h5" "/i16le"))
-            (H.values d));
+            (H.values (dataset "hdf5_layouts.h5" "/i16le")
+            |> Result.error_to_failure)
+            (H.values d |> Result.error_to_failure));
       test "a dataset never written reads as its fill value" (fun () ->
           equal packed
             (Nx.P (Nx.full Nx.float32 [| 5 |] (-1.5)))
-            (H.values (dataset "hdf5_layouts.h5" "/unwritten")));
+            (H.values (dataset "hdf5_layouts.h5" "/unwritten")
+            |> Result.error_to_failure));
       test "chunks never written read as the fill value, or zeros" (fun () ->
           equal packed
             (Nx.P
                (Nx.create Nx.float32 [| 9 |]
                   [| 0.; 1.; 2.; 3.; 2.5; 2.5; 2.5; 2.5; 2.5 |]))
-            (H.values (dataset "hdf5_layouts.h5" "/chunked/fill"));
+            (H.values (dataset "hdf5_layouts.h5" "/chunked/fill")
+            |> Result.error_to_failure);
           equal packed
             (Nx.P (Nx.create Nx.int16 [| 9 |] [| 0; 0; 0; 0; 1; 2; 3; 4; 0 |]))
-            (H.values (dataset "hdf5_layouts.h5" "/chunked/zeros")));
+            (H.values (dataset "hdf5_layouts.h5" "/chunked/zeros")
+            |> Result.error_to_failure));
       (let file = "hdf5_refused.h5" in
        test "the file loads, and its other datasets read" (fun () ->
            equal (list string)
@@ -952,7 +1019,7 @@ let values =
              (List.map H.path (load file));
            equal packed
              (Nx.P (Nx.create Nx.float32 [| 3 |] [| 0.; 1.; 2. |]))
-             (H.values (dataset file "/ok"))));
+             (H.values (dataset file "/ok") |> Result.error_to_failure)));
       (let file = "hdf5_refused.h5" in
        cases "each names its path and the feature"
          ~id:(fun (p, _) -> p)
@@ -970,7 +1037,7 @@ let values =
            let d = dataset file path in
            fails ~path:(fixture file) ~naming (fun () -> H.values d);
            fails ~path:(fixture file) ~naming (fun () ->
-               H.window d ~start:[| 0 |] ~shape:[| 1 |])));
+               malformed (H.window d ~start:[| 0 |] ~shape:[| 1 |]))));
       (let file = "hdf5_fletcher_flipped.h5" in
        test "a chunk whose byte is flipped raises, naming it" (fun () ->
            fails ~path:(fixture file) ~naming:"/fletcher: chunk at [8], byte "
@@ -980,10 +1047,14 @@ let values =
                "filter 3 (Fletcher-32): the checksum does not match the data"
              (fun () -> H.values (dataset file "/fletcher"))));
       test "checksums in libhdf5's byte order before 1.6.3 read" (fun () ->
-          let a = Nx_io.load_npz (fixture "hdf5_filters.npz") in
+          let a =
+            Nx_io_unix.load (fixture "hdf5_filters.npz") Nx_io.Npz.decode
+            |> Result.error_to_failure
+          in
           equal packed
             (Option.get (Nx_io.Archive.find "fletcher" a))
-            (H.values (dataset "hdf5_fletcher_reversed.h5" "/fletcher")));
+            (H.values (dataset "hdf5_fletcher_reversed.h5" "/fletcher")
+            |> Result.error_to_failure));
       test "a shuffle filter of elements of no byte" (fun () ->
           fails ~path:(fixture "hdf5_damaged.h5")
             ~naming:"/s: filter 2 (shuffle) of elements of 0 bytes" (fun () ->
@@ -995,19 +1066,26 @@ let values =
          read" (fun () ->
           let at = only "hdf5_layouts.h5" (le_bytes 8 3715) in
           let path = patched "hdf5_layouts.h5" at (le_bytes 8 (1 lsl 40)) in
-          let ds = snd (Nx_io.load_hdf5 path) in
+          let ds =
+            snd
+              (Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure)
+          in
           fails ~path ~naming:"/chunked/zeros: " (fun () ->
               H.values (find ds "/chunked/zeros"));
           equal packed
-            (H.values (dataset "hdf5_layouts.h5" "/chunked/fill"))
-            (H.values (find ds "/chunked/fill")));
+            (H.values (dataset "hdf5_layouts.h5" "/chunked/fill")
+            |> Result.error_to_failure)
+            (H.values (find ds "/chunked/fill") |> Result.error_to_failure));
       (* /deflate's first chunk, 118 bytes from byte 4016 (hdf5_filters.chunks),
          a zlib stream whose Adler-32 a flipped byte breaks (RFC 1950). *)
       test "a deflated chunk whose byte is flipped raises, naming the chunk"
         (fun () ->
           let whole = read (fixture "hdf5_filters.h5") in
           let path = Io_support.file (flip_byte whole (4016 + 60)) in
-          let ds = snd (Nx_io.load_hdf5 path) in
+          let ds =
+            snd
+              (Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure)
+          in
           fails ~path ~naming:"/deflate: chunk at [0; 0]" (fun () ->
               H.values (find ds "/deflate")));
       (* /chunked's chunk B-tree root, "TREE" at byte 17496 of level 3, whose
@@ -1016,7 +1094,10 @@ let values =
       test "a chunk B-tree node not one level below its parent raises"
         (fun () ->
           let path = patched "hdf5_small_k.h5" 17536 (le_bytes 4 17496) in
-          let ds = snd (Nx_io.load_hdf5 path) in
+          let ds =
+            snd
+              (Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure)
+          in
           fails ~path ~naming:"/chunked: " (fun () ->
               H.values (find ds "/chunked")));
       test
@@ -1024,21 +1105,25 @@ let values =
          memory of its own, or raises naming the first range lacking" (fun () ->
           let whole = read (fixture "hdf5_filters.h5") in
           let decoded held =
-            match Nx_io.decode_hdf5 (partial whole held) with
+            match Nx_io.Hdf5.decode_partial (partial whole held) with
             | Ok (_, ds) -> find ds "/lzf"
             | Error _ -> failf "the partial file lacked structure"
           in
           let d = decoded (Array.make (String.length whole) true) in
-          let v = H.values d in
-          equal packed (H.values (dataset "hdf5_filters.h5" "/lzf")) v;
+          let v = H.values d |> Result.error_to_failure in
+          equal packed
+            (H.values (dataset "hdf5_filters.h5" "/lzf")
+            |> Result.error_to_failure)
+            v;
           equal memory Own_memory (memory_of v);
           (* /lzf's first chunk, 113 bytes from byte 5550
              (hdf5_filters.chunks). *)
           let held =
             Array.init (String.length whole) (fun i -> i < 5550 || i >= 5663)
           in
-          raises (Failure "part: the partial file lacks bytes 5550 to 5662")
-            (fun () -> H.values (decoded held)));
+          equal (result packed string)
+            (Error "part: the partial file lacks bytes 5550 to 5662")
+            (H.values (decoded held)));
     ]
 
 let window =
@@ -1077,7 +1162,7 @@ let window =
         (fun ((file, d), b) ->
           let whole, p, d = structures file (H.path d) in
           let at, size, v = laid_out file d in
-          let dims = H.shape d in
+          let dims = H.shape d |> Result.error_to_failure in
           let start, shape = box dims b in
           let r = Array.length dims in
           let n = Array.fold_left ( * ) 1 shape in
@@ -1109,15 +1194,17 @@ let window =
                   (!first, shape.(r - 1)))
           in
           let expected = runs at size rows in
-          match H.window d ~start ~shape with
+          match missing (H.window d ~start ~shape) with
           | Ok x ->
               equal ~msg:"ranges read" (list (pair int int)) expected [];
               equal packed (slice v ~start ~shape) x
           | Error rs -> (
               equal ~msg:"ranges read" (list (pair int int)) expected rs;
-              match Nx_io.decode_hdf5 (fill whole p rs) with
+              match Nx_io.Hdf5.decode_partial (fill whole p rs) with
               | Ok (_, ds) -> (
-                  match H.window (find ds (H.path d)) ~start ~shape with
+                  match
+                    missing (H.window (find ds (H.path d)) ~start ~shape)
+                  with
                   | Ok x -> equal packed (slice v ~start ~shape) x
                   | Error rs -> failf "%d ranges lacking again" (List.length rs)
                   )
@@ -1134,7 +1221,7 @@ let rows =
          (Gen.pair contiguous_rows window_draws) (fun ((file, d), draws) ->
            let whole, p, d = structures file (H.path d) in
            let at, size, _ = laid_out file d in
-           let dims = H.shape d in
+           let dims = H.shape d |> Result.error_to_failure in
            let cell =
              Array.fold_left ( * ) 1 (Array.sub dims 1 (Array.length dims - 1))
            in
@@ -1144,8 +1231,8 @@ let rows =
              runs at size (List.map (fun (r, m) -> (r * cell, m * cell)) ws)
            in
            let rows_in p =
-             match Nx_io.decode_hdf5 p with
-             | Ok (_, ds) -> rows_of (find ds (H.path d)) ws
+             match Nx_io.Hdf5.decode_partial p with
+             | Ok (_, ds) -> missing (rows_of (find ds (H.path d)) ws)
              | Error _ -> failf "the partial file lacked structure"
            in
            let lacked = match rows_in p with Ok _ -> [] | Error rs -> rs in
@@ -1165,21 +1252,22 @@ let group_attributes =
            let g path =
              List.find (fun g -> H.Group.path g = path) (groups file)
            in
-           equal (list string) [ "title" ] (H.Group.attributes (g "/"));
+           equal (list string) [ "title" ]
+             (H.Group.attributes (g "/") |> Result.error_to_failure);
            equal packed
              (Nx.P (Nx.create Nx.uint8 [| 5 |] [| 114; 97; 118; 101; 110 |]))
-             (H.Group.attribute (g "/") "title");
+             (H.Group.attribute (g "/") "title" |> Result.error_to_failure);
            equal packed
              (Nx.P (Nx.scalar Nx.int32 3l))
-             (H.Group.attribute (g "/a") "n");
+             (H.Group.attribute (g "/a") "n" |> Result.error_to_failure);
            (* A group of a version-2 header, with link messages. *)
            equal packed
              (Nx.P (Nx.scalar Nx.int16 (-4)))
-             (H.Group.attribute (g "/ordered") "k")));
+             (H.Group.attribute (g "/ordered") "k" |> Result.error_to_failure)));
     ]
 
 let loads =
-  group "load_hdf5"
+  group "Hdf5.decode"
     [
       (let file = "hdf5_links.h5" in
        test
@@ -1211,11 +1299,11 @@ let loads =
           ("hdf5_userblock.h5", "no HDF5 signature at byte 0");
         ]
         (fun (file, naming) ->
-          fails ~path:(fixture file) ~naming (fun () -> load file));
+          fails ~path:(fixture file) ~naming (fun () -> read_hdf5 file));
       test "a group whose links lie in a fractal heap is refused at load"
         (fun () ->
           fails ~path:(fixture "hdf5_dense_links.h5") ~naming:"/dense"
-            (fun () -> load "hdf5_dense_links.h5"));
+            (fun () -> read_hdf5 "hdf5_dense_links.h5"));
       (let file = "hdf5_links.h5" in
        test "a version-2 header whose byte is flipped fails its checksum"
          (fun () ->
@@ -1228,7 +1316,7 @@ let loads =
            in
            let path = Io_support.file (flip_byte whole (at + 12)) in
            fails ~path ~naming:"fails its checksum" (fun () ->
-               Nx_io.load_hdf5 path)));
+               Nx_io_unix.load path Nx_io.Hdf5.decode)));
       cases
         "lookup3, the checksum of version-2 headers, gives hashlittle's values"
         ~id:(fun (k, i, _) -> Printf.sprintf "%S from %d" k i)
@@ -1242,17 +1330,21 @@ let loads =
           ("Four score and seven years ago", 1, 0xcd628161);
         ]
         (fun (key, init, hash) -> equal int hash (H.lookup3 ~init key));
-      test "every proper prefix of a file fails to load, naming it" (fun () ->
-          prefixes_fail Nx_io.load_hdf5 (read (fixture "hdf5_refused.h5")));
+      test "every proper prefix of a file fails to load" (fun () ->
+          prefixes_fail Nx_io.Hdf5.decode (read (fixture "hdf5_refused.h5")));
       test "a byte of the first 3 KiB flipped loads, reads or fails" (fun () ->
           let whole = read (fixture "hdf5_filters.h5") in
           flips_load_or_fail ~upto:3072
-            (fun path ->
-              List.iter
-                (fun d ->
-                  if small d then ignore (H.values d);
-                  ignore (H.attributes d))
-                (snd (Nx_io.load_hdf5 path)))
+            (fun ~name b ->
+              match Nx_io.Hdf5.decode ~name b with
+              | Error _ as e -> e
+              | Ok (_, ds) ->
+                  List.iter
+                    (fun d ->
+                      if small d then ignore (H.values d);
+                      ignore (H.attributes d))
+                    ds;
+                  Ok ())
             whole);
       (* hdf5_small_k.h5's addresses are 4 bytes. Its group B-tree's root,
          "TREE" at byte 312 of level 2 (FMT3 III.A.1), holds its first child's
@@ -1261,10 +1353,11 @@ let loads =
       test "a group B-tree that comes back to a node fails, naming it"
         (fun () ->
           let path = patched "hdf5_small_k.h5" 332 (le_bytes 4 312) in
-          fails ~path ~naming:"byte 312" (fun () -> Nx_io.load_hdf5 path));
+          fails ~path ~naming:"byte 312" (fun () ->
+              Nx_io_unix.load path Nx_io.Hdf5.decode));
     ]
 
-let decodes = group "decode_hdf5" [ agreement; monotone ]
+let decodes = group "Hdf5.decode_partial" [ agreement; monotone ]
 
 let () =
   exit

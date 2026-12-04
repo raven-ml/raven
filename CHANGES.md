@@ -4015,6 +4015,22 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- **Breaking:** `nx.io` opens no file, so it builds without `unix`, and
+  each format is a module of decoders and encoders: `Nx_io.Npy.decode`,
+  `Npy.encode`, `Image.encode_png`, `Tiff.decode_partial` and so on replace
+  `load_npy`, `save_npy`, `save_png` and `decode_tiff`. A decoder takes a
+  `~name` its errors start with, then a file's bytes as a `Rig.Buffer.t`;
+  an encoder writes to a sink, `Nx_io.sink = Lz.bigbytes -> unit`, so it
+  writes straight to a file or through `lz`, and `Nx_io.to_string` collects
+  the pieces. Bytes that break their format give `Error msg` where they
+  raised `Failure`, from decoders and from later reads (`Tiff.samples`,
+  `Hdf5.values`, `Audio.blocks`...); partial reads give `` `Missing `` ranges
+  or `` `Malformed `` (`Nx_io.Partial.error`). Add `|> Result.error_to_failure`
+  to keep the old behaviour. The new library `nx.io.unix` joins them to
+  files with the old crash promise, its own failures as `Error` starting with
+  the path: `Nx_io_unix.load path Nx_io.Npy.decode` and
+  `Nx_io_unix.save path (Nx_io.Npy.encode x)`. `Npy.encode_concat` takes the
+  whole shape and refuses blocks that do not fill it.
 - `Nx_metal` sorts slices of more than 4096 elements, up to 2^31, by runs
   sorted in a group and merges of pairs of runs, where the estimate is less
   than the radix sort's: 2^24 float32 keys sort in 22 ms on the M1 Max,

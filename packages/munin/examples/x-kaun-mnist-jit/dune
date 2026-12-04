@@ -5,6 +5,7 @@
   rig
   rig.gpus
   nx.io
+  nx.io.unix
   rune
   vega
   kaun

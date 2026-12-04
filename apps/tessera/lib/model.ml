@@ -827,16 +827,22 @@ let save file m =
            ("dims", a.dims);
          ]
   in
-  Nx_io.save_safetensors ~metadata file
-    (Nx_io.Archive.of_value
-       (Nx.Ptree.instantiate (module Self))
-       (Nx.Ptree.place (module Self) Nx.Host.on m))
+  Nx_io_unix.save file
+    (Nx_io.Safetensors.encode ~metadata
+       (Nx_io.Archive.of_value
+          (Nx.Ptree.instantiate (module Self))
+          (Nx.Ptree.place (module Self) Nx.Host.on m)))
+  |> Result.error_to_failure
 
 let load file =
   if not (Filename.check_suffix file ".safetensors") then
-    of_pytorch ~name:file (Nx_io.load_pytorch file)
+    of_pytorch ~name:file
+      (Nx_io_unix.load file Nx_io.Pytorch.decode |> Result.error_to_failure)
   else
-    let metadata = Nx_io.load_safetensors_metadata file in
+    let metadata =
+      Nx_io_unix.load file Nx_io.Safetensors.decode_metadata
+      |> Result.error_to_failure
+    in
     let field k read =
       match Option.bind (List.assoc_opt k metadata) read with
       | Some v -> v
@@ -856,4 +862,4 @@ let load file =
     Nx_io.Archive.to_value
       (Nx.Ptree.instantiate (module Self))
       ~like:(init ~key:(Nx.Rng.key 0) arch)
-      (Nx_io.load_safetensors file)
+      (Nx_io_unix.load file Nx_io.Safetensors.decode |> Result.error_to_failure)

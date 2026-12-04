@@ -60,7 +60,7 @@ let u32_le s i = Int32.to_int (String.get_int32_le s i) land 0xffff_ffff
    names compare without case. *)
 let channel_mask_field s =
   let len = String.length s in
-  let malformed () = failwith "the Vorbis comment is malformed" in
+  let malformed () = Fail.malformed "the Vorbis comment is malformed" in
   let field at =
     if at > len - 4 then malformed ();
     let n = u32_le s at in
@@ -82,7 +82,7 @@ let channel_mask_field s =
            = String.lowercase_ascii name
       then begin
         if mask <> None then
-          failwith "the Vorbis comment states two channel masks";
+          Fail.malformed "the Vorbis comment states two channel masks";
         let v = String.sub f n (String.length f - n) in
         let hex =
           String.length v > 2
@@ -96,7 +96,7 @@ let channel_mask_field s =
         match mask with
         | Some m when m <= 0xffff_ffff -> fields (k + 1) at (Some m)
         | _ ->
-            Fail.failf
+            Fail.malformedf
               "the Vorbis comment's channel mask %S is no 32-bit hex number" v
       end
       else fields (k + 1) at mask
@@ -112,8 +112,8 @@ let placeholder = -1L
 let points s =
   let len = String.length s in
   if len mod 18 <> 0 then
-    Fail.failf "the seek table's %d bytes are not whole points of 18" len;
-  let malformed () = failwith "the seek table is malformed" in
+    Fail.malformedf "the seek table's %d bytes are not whole points of 18" len;
+  let malformed () = Fail.malformed "the seek table is malformed" in
   let u64 i =
     let v = String.get_int64_be s i in
     if Int64.compare v 0L < 0 || Int64.compare v (Int64.of_int max_int) > 0 then
@@ -177,10 +177,11 @@ let info s =
     }
   in
   if i.min_block < 16 || i.max_block < i.min_block then
-    Fail.failf
+    Fail.malformedf
       "STREAMINFO states blocks of %d to %d rows, not within 16 to 65535"
       i.min_block i.max_block;
-  if i.bits < 4 then Fail.failf "STREAMINFO states %d bits, fewer than 4" i.bits;
+  if i.bits < 4 then
+    Fail.malformedf "STREAMINFO states %d bits, fewer than 4" i.bits;
   i
 
 (* Reading *)
@@ -240,10 +241,12 @@ let run t cursor ~md5 ~skip dst ~at ~rows rest =
     let kept =
       Storage.read (Storage.pages t.file ~first:base ~length:n) @@ fun src ->
       try
-        decode src (stream_of t n ~more:(base + n < len)) c md5 skip dst at
-          rows rest
-      with Failure why ->
-        Fail.failf "frame at row %d, byte %d: %s" c.(1) (base + c.(0)) why
+        Fail.stub (fun () ->
+            decode src
+              (stream_of t n ~more:(base + n < len))
+              c md5 skip dst at rows rest)
+      with Fail.Malformed why ->
+        Fail.malformedf "frame at row %d, byte %d: %s" c.(1) (base + c.(0)) why
     in
     cursor.(0) <- base + c.(0);
     cursor.(1) <- c.(1);
@@ -268,7 +271,7 @@ let check md5 ctx =
   if Bytes.length ctx > 0 then
     let got = md5_final ctx in
     if got <> md5 then
-      Fail.failf "the samples' MD5 is %s, STREAMINFO states %s"
+      Fail.malformedf "the samples' MD5 is %s, STREAMINFO states %s"
         (Digest.to_hex got) (Digest.to_hex md5)
 
 let read file =
@@ -279,9 +282,9 @@ let read file =
     and kind = Char.code h.[0] land 0x7f in
     let n = (Char.code h.[1] lsl 16) lor String.get_uint16_be h 2 in
     if kind = forbidden then
-      Fail.failf "the metadata block at byte %d is of type 127" pos;
+      Fail.malformedf "the metadata block at byte %d is of type 127" pos;
     if n > length - pos - 4 then
-      Fail.failf "the metadata block at byte %d ends past the file" pos;
+      Fail.malformedf "the metadata block at byte %d ends past the file" pos;
     let acc = (kind, pos + 4, n) :: acc in
     if last then (List.rev acc, pos + 4 + n) else blocks (pos + 4 + n) acc
   in
@@ -291,13 +294,15 @@ let read file =
     match all with
     | ((k, _, 34) as b) :: _ when k = streaminfo -> info (body b)
     | (k, _, _) :: _ when k = streaminfo ->
-        failwith "STREAMINFO is not 34 bytes"
-    | _ -> failwith "STREAMINFO is not the first metadata block"
+        Fail.malformed "STREAMINFO is not 34 bytes"
+    | _ -> Fail.malformed "STREAMINFO is not the first metadata block"
   in
   let count k = List.length (List.filter (fun (k', _, _) -> k' = k) all) in
-  if count streaminfo > 1 then failwith "the file has two STREAMINFO blocks";
-  if count seektable > 1 then failwith "the file has two seek tables";
-  if count vorbis_comment > 1 then failwith "the file has two Vorbis comments";
+  if count streaminfo > 1 then
+    Fail.malformed "the file has two STREAMINFO blocks";
+  if count seektable > 1 then Fail.malformed "the file has two seek tables";
+  if count vorbis_comment > 1 then
+    Fail.malformed "the file has two Vorbis comments";
   let channel_mask =
     match List.find_opt (fun (k, _, _) -> k = vorbis_comment) all with
     | Some b -> channel_mask_field (body b)
@@ -326,8 +331,9 @@ let read file =
   let numbered_by_row = strategy = 1 || info.min_block <> info.max_block in
   let stated = if info.total = 0 then -1 else info.total in
   if stated * info.channels * width > expansion * (length - first) then
-    Fail.failf "STREAMINFO states %d rows, more than the frames' %d bytes code"
-      stated (length - first);
+    Fail.malformedf
+      "STREAMINFO states %d rows, more than the frames' %d bytes code" stated
+      (length - first);
   let stream =
     [|
       info.channels;

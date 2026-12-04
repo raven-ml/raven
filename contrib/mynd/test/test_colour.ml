@@ -530,7 +530,10 @@ let nan_in =
    (contrib/mynd/test/gen/colour.py). Both compute the same hexcone with other
    roundings: within 2e-15, about [9 u] on values in [0, 1], the hue read around
    the circle. *)
-let golden = lazy (Nx_io.load_npz "golden/colour.npz")
+let golden =
+  lazy
+    (Nx_io_unix.load "golden/colour.npz" Nx_io.Npz.decode
+    |> Result.error_to_failure)
 
 let entry key =
   match Nx_io.Archive.find key (Lazy.force golden) with

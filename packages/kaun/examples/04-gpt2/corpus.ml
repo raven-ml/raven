@@ -63,17 +63,29 @@ let encode tok text =
   let ids, _ = Brot.encode_batch_ids tok ~add_special_tokens:false [ text ] in
   Nx.of_bigarray (Bigarray.genarray_of_array1 ids)
 
+(* An npy header states the count of ids before them, so a first pass over the
+   text counts them and a second writes them. A text that changes between the
+   passes gives blocks that do not fill the count, which [encode_concat]
+   refuses, and the save leaves [path] as it was. *)
 let write ?(piece = 1 lsl 20) tok text path =
   if piece < 1 then invalid_arg "Corpus.write: piece < 1";
-  In_channel.with_open_bin text @@ fun ic ->
-  Nx_io.save_npy_concat path Nx.int32 [||]
-    (Seq.map (encode tok) (pieces ic piece))
+  let ids f =
+    In_channel.with_open_bin text @@ fun ic ->
+    f (Seq.map (encode tok) (pieces ic piece))
+  in
+  let n = ids (Seq.fold_left (fun n x -> n + Nx.numel x) 0) in
+  ids @@ fun blocks ->
+  Nx_io_unix.save path (Nx_io.Npy.encode_concat Nx.int32 [| n |] blocks)
+  |> Result.error_to_failure
 
 (* Reading *)
 
 let windows path ~seq =
   if seq < 1 then invalid_arg "Corpus.windows: seq < 1";
-  let ids = Nx.unpack Nx.int32 (Nx_io.load_npy path) in
+  let ids =
+    Nx.unpack Nx.int32
+      (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure)
+  in
   if Nx.ndim ids <> 1 then failwith (path ^ ": not a token file");
   (Nx.dim 0 ids - 1) / seq
 
@@ -87,5 +99,9 @@ let batch key path ~n ~seq ~size p =
   let epoch = Nx.Rng.fold_in_tensor key (Nx.div_s pos n') in
   let w = Nx.Rng.permute ~key:epoch ~n (Nx.mod_s pos n') in
   let row = Array.map (fun w -> Int64.to_int w * seq) (Nx.to_array w) in
-  let ids = Nx_io.load_npy_rows path ~row ~rows:(Array.make size (seq + 1)) in
+  let ids =
+    Nx_io_unix.load path
+      (Nx_io.Npy.decode_rows ~row ~rows:(Array.make size (seq + 1)))
+    |> Result.error_to_failure
+  in
   Nx.reshape [| size; seq + 1 |] (Nx.unpack Nx.int32 ids)

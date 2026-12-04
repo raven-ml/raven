@@ -69,10 +69,11 @@ type t
 
 val load : ?group:string -> survey -> string -> t
 (** [load ~group s path] is the source of [s] in the group [group] (default
-    ["/"]) of the HDF5 file [path], as {!Nx_io.load_hdf5} reads it.
+    ["/"]) of the HDF5 file [path], as {!Nx_io.Hdf5.decode} reads it.
 
-    Raises [Failure] as {!Nx_io.load_hdf5} does, or naming [path] and [group]
-    if the group holds no id dataset, [ra] or [dec]. *)
+    Raises [Failure] with the error of {!Nx_io_unix.load} of
+    {!Nx_io.Hdf5.decode}, or naming [path] and [group] if the group holds no id
+    dataset, [ra] or [dec]. *)
 
 val length : t -> int
 (** [length t] is [t]'s number of objects. *)
