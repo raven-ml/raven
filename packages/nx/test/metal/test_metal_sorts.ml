@@ -1789,6 +1789,7 @@ let test_choice_plans () =
         path ~axis:0 u8 [| 8192; 512 |];
         path ~axis:0 u8 [| 131072; 128 |];
         path ~axis:0 u8 [| 262144; 128 |];
+        path ~axis:0 u8 [| 262145; 128 |];
         path ~axis:0 u8 [| 1048576; 128 |];
       ]
   in
@@ -1832,6 +1833,7 @@ let test_choice_plans () =
     uint8 8192x512 axis 0: radix
     uint8 131072x128 axis 0: radix
     uint8 262144x128 axis 0: radix
+    uint8 262145x128 axis 0: copy, radix
     uint8 1048576x128 axis 0: copy, radix
     |}
 
