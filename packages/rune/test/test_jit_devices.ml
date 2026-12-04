@@ -1653,6 +1653,45 @@ let crossed set =
   let eager = outcome (fun () -> f x x) in
   equal (outcome_t codes_t) (omap codes eager) (omap codes (compiled f x x))
 
+(* An assembly that holds one value at two regions, a remat's gradient or a
+   scan's rows, gives eager's bits over two devices: the argument cut along its
+   columns, whole on each device, or whole on one. *)
+type repeat = Gradient_twice | Rows_twice | Rows_twice_then_x
+
+let repeats =
+  [
+    ( "[g; g], g a remat's gradient, cut along columns",
+      (Split 1, Gradient_twice) );
+    ("[s; s], s a scan's rows, whole on each device", (On, Rows_twice));
+    ( "[[s; s]; x], s a scan's rows, on one device of two",
+      (Device 0, Rows_twice_then_x) );
+  ]
+
+let repeated (_, (cut, form)) =
+  Compiled.here ();
+  let x = Nx.place (at two cut) (value [| 4; 4 |]) in
+  let rows x =
+    snd
+      (Rune.scan T.unit T.tensor T.tensor
+         (fun () r -> ((), Nx.add r r))
+         ~init:() x)
+  in
+  let squared =
+    Rune.remat T.(tensor @-> returns tensor) (fun x -> Nx.mul x x)
+  in
+  let gradient x = Rune.grad' (fun x -> Nx.sum (squared x)) x in
+  let twice v = Nx.concatenate ~axis:0 [ v; v ] in
+  let f x _ =
+    match form with
+    | Gradient_twice -> twice (gradient x)
+    | Rows_twice -> twice (rows x)
+    | Rows_twice_then_x -> Nx.concatenate ~axis:0 [ twice (rows x); x ]
+  in
+  (* Compiled first: a region left unwritten could hold the bits an eager call
+     left in freed storage. *)
+  let jit = omap bits (compiled f x x) in
+  equal (outcome_t bits_t) (omap bits (outcome (fun () -> f x x))) jit
+
 (* Gathers
 
    A program that places an argument so that a device holds more of it, a cut
@@ -3353,6 +3392,9 @@ let () =
                (fun () ->
                  Compiled.here ();
                  over 2 { law = crossed });
+             Windtrap.cases ~id:fst
+               "an assembly of a value at two regions gives eager's bits"
+               repeats repeated;
            ];
          group "several devices"
            [

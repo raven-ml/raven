@@ -886,6 +886,9 @@ type env = {
           none's but the program's own. *)
   nodes : Ops.t option array;
   reaches : reach array;
+  readers : int array;
+      (** How many operands of the program's equations read each variable
+          ({!read_counts}). *)
   shared : bool array;
   passed : bool array;
   drawn : bool array;
@@ -921,23 +924,34 @@ let repeated (type r) (p : Program.t) (op : r Nx.Prim.t) =
       let (Operands l) = Nx.Prim.operands op in
       List.map (fun (Nx.Prim.Any x) -> at x true) l
 
-(* Whether each variable of [p] is read more than once: by two operations, or
-   by one that reads an element more than once or a construct. *)
-let shared (p : Program.t) =
-  let reads = Array.make p.slots 0 in
-  let read n repeats =
-    if n >= 0 then reads.(n) <- (reads.(n) + if repeats then 2 else 1)
-  in
+(* [each_read p f] is [f n repeats] for each operand of each of [p]'s equations,
+   [n] its variable and [repeats] whether the equation may read one of its
+   elements more than once ({!repeated}), as a construct may. An operand named
+   twice is read twice: an assembly of a value at two regions reads it twice. *)
+let each_read (p : Program.t) f =
   Array.iter
     (function
       | Program.Op { op; _ } ->
-          List.iter (fun (n, repeats) -> read n repeats) (repeated p op)
+          List.iter (fun (n, repeats) -> f n repeats) (repeated p op)
       | Do { c; _ } ->
           List.iter
-            (fun (Program.V x) -> read (slot p x) true)
+            (fun (Program.V x) -> f (slot p x) true)
             (Program.operands c))
-    p.eqns;
-  Array.map (fun k -> k > 1) reads
+    p.eqns
+
+(* [read_counts p] is, for each variable of [p], how many operands of its
+   equations read it, and whether it is read more than once: by two operands, or
+   by one that reads an element more than once or a construct. *)
+let read_counts (p : Program.t) =
+  let readers = Array.make p.slots 0 and shared = Array.make p.slots false in
+  let read n repeats =
+    if n >= 0 then begin
+      readers.(n) <- readers.(n) + 1;
+      if repeats || readers.(n) > 1 then shared.(n) <- true
+    end
+  in
+  each_read p read;
+  (readers, shared)
 
 (* Whether each variable of [p] is passed whole: to a construct, or out as an
    output. *)
@@ -978,6 +992,7 @@ let windows (p : Program.t) =
   Array.map2 ( && ) sliced read
 
 let env_of ~split ?(carried = 0) ?donated (p : Program.t) =
+  let readers, shared = read_counts p in
   {
     p;
     carried;
@@ -985,7 +1000,8 @@ let env_of ~split ?(carried = 0) ?donated (p : Program.t) =
       Option.value donated ~default:(Array.make (Array.length p.params) false);
     nodes = Array.make p.slots None;
     reaches = Array.make p.slots nothing;
-    shared = shared p;
+    readers;
+    shared;
     passed = passed p;
     drawn = Array.make p.slots false;
     windows = (if split then windows p else [||]);
@@ -1648,27 +1664,17 @@ let assembled ~device ~one_gpu ~fresh ~place (type v s) (dt : (v, s) D.t)
 
 (* Whether variable [n] is read by no equation and is one output alone. *)
 let alone env n =
-  let p = env.p in
-  let reads = function
-    | Program.Op { op; _ } -> List.exists (fun (k, _) -> k = n) (repeated p op)
-    | Do { c; _ } ->
-        List.exists (fun (Program.V x) -> slot p x = n) (Program.operands c)
-  in
-  let output (Program.V y) = slot p y = n in
-  (not (Array.exists reads p.eqns))
-  && List.length (List.filter output (Array.to_list p.outputs)) = 1
+  let output (Program.V y) = var env y = n in
+  env.readers.(n) = 0
+  && List.length (List.filter output (Array.to_list env.p.outputs)) = 1
 
-(* Whether variable [n] is read by one equation alone and is no output, and
-   so is the variable it views where a movement, a copy or a placement makes
-   it: a stack's piece is a reshape of its value, and the value's storage, not
-   the reshape, is what the piece's placement takes. *)
+(* Whether variable [n] is read by one operand alone and is no output, and so is
+   the variable it views where a movement, a copy or a placement makes it: a
+   stack's piece is a reshape of its value, and the value's storage, not the
+   reshape, is what the piece's placement takes. An assembly of [n] at two
+   regions reads it twice, and its storage can take only one of them. *)
 let rec read_once env n =
   let p = env.p in
-  let reads = function
-    | Program.Op { op; _ } -> List.exists (fun (k, _) -> k = n) (repeated p op)
-    | Do { c; _ } ->
-        List.exists (fun (Program.V x) -> slot p x = n) (Program.operands c)
-  in
   let output (Program.V y) = slot p y = n in
   let viewed =
     Array.find_map
@@ -1682,7 +1688,7 @@ let rec read_once env n =
       p.eqns
   in
   n >= 0
-  && Array.fold_left (fun k e -> if reads e then k + 1 else k) 0 p.eqns = 1
+  && env.readers.(n) = 1
   && (not (Array.exists output p.outputs))
   && Option.fold ~none:true ~some:(read_once env) viewed
 
@@ -1852,8 +1858,9 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
             [| moving x (Iarray.to_array rs) (read x) |]
         | Assemble { dtype; shape; fill; pieces } ->
             let s = Iarray.to_array shape in
-            (* The pieces no other value reads, of an assembly that no
-               update of a carry reads piece by piece. *)
+            (* The pieces whose value nothing else reads, another piece
+               included, of an assembly that no update of a carry reads piece by
+               piece. *)
             let once =
               if feeds_update env base then []
               else

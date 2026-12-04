@@ -1155,6 +1155,168 @@ let test_alike_assemblies () =
   equal ~msg:"loop" codes_t (raw (scanned x rows)) (raw looped);
   equal ~msg:"called twice" codes_t (raw (twice x)) (raw called)
 
+(* Values at several regions
+
+   An assembly may hold one value at several regions, as [concatenate [y; y]]
+   does. A value that a loop or a kernel of its own computes, such as a scan's
+   rows or a remat's gradient, is computed in the assembly's storage only where
+   the assembly is its one reader, at one region; each region gets the value
+   either way. *)
+
+type source = Looped | Gradient | Mapped
+type form = Joined | Flattened | Stacked | Padded
+
+type repeat_case = {
+  wide : bool;  (** Whether the values are float64, else float32. *)
+  rows : int;
+  width : int;
+  pieces : source list;
+  form : form;
+  returned : bool;  (** Whether the program also returns a piece. *)
+  stepped : bool;  (** Whether a loop's step makes the assembly. *)
+}
+
+let pp_repeat ppf c =
+  let source = function
+    | Looped -> "loop"
+    | Gradient -> "gradient"
+    | Mapped -> "map"
+  in
+  Format.fprintf ppf "%s [%d; %d], %s of [%s]%s%s"
+    (if c.wide then "float64" else "float32")
+    c.rows c.width
+    (match c.form with
+    | Joined -> "concatenation"
+    | Flattened -> "concatenation flattened"
+    | Stacked -> "stack"
+    | Padded -> "concatenation after a pad")
+    (String.concat "; " (List.map source c.pieces))
+    (if c.returned then ", a piece returned" else "")
+    (if c.stepped then ", in a step" else "")
+
+let repeat_cases =
+  let open Gen in
+  let source = frequency [ (2, constant Looped); (2, constant Gradient) ] in
+  let source = frequency [ (4, source); (1, constant Mapped) ] in
+  let* wide = bool in
+  let* rows = int_range 1 4 in
+  let* width = int_range 1 6 in
+  let* pieces = list ~size:(int_range 1 4) source in
+  let* form = of_list [ Joined; Joined; Flattened; Stacked; Padded ] in
+  let+ returned = frequency [ (3, constant false); (1, constant true) ]
+  and+ stepped = frequency [ (3, constant false); (1, constant true) ] in
+  { wide; rows; width; pieces; form; returned; stepped }
+
+(* The cases that reach each demand of {!law_repeats} in every run. *)
+let repeat_examples =
+  let case ?(wide = false) ?(rows = 4) ?(width = 4) ?(form = Joined)
+      ?(returned = false) ?(stepped = false) pieces =
+    { wide; rows; width; pieces; form; returned; stepped }
+  in
+  [
+    [
+      case [ Looped; Looped ];
+      case [ Gradient; Mapped; Gradient ];
+      case ~wide:true ~rows:2 ~width:2 ~returned:true
+        [ Looped; Gradient; Looped; Gradient ];
+      case ~stepped:true [ Looped; Looped; Gradient; Gradient ];
+      case ~form:Stacked [ Gradient; Gradient ];
+      case ~form:Flattened [ Looped; Gradient; Looped ];
+      case ~form:Padded [ Looped; Looped ];
+      case [ Looped; Gradient ];
+      case ~rows:3 ~width:5 [ Looped; Looped ];
+    ];
+  ]
+
+(* A case's program of [dt] over [x]: the assembly, and a piece's value where it
+   is returned. [x] is of [[rows; width]], or of [[2; rows; width]] whose rows a
+   scan's step assembles. Its eager result's codes and its call. *)
+let repeat_call (type s) (dt : (float, s) Nx.dtype) c =
+  let looped x =
+    snd
+      (Rune.scan T.unit T.tensor T.tensor
+         (fun () r -> ((), Nx.add r r))
+         ~init:() x)
+  in
+  let squared =
+    Rune.remat T.(tensor @-> returns tensor) (fun x -> Nx.mul x x)
+  in
+  let gradient x = Rune.grad' (fun x -> Nx.sum (squared x)) x in
+  let assemble x =
+    (* Each source's value once, so that pieces repeat it, flattened by one
+       reshape of it where the form flattens. *)
+    let view v =
+      if c.form = Flattened then Nx.reshape [| c.rows * c.width |] v else v
+    in
+    let looped = lazy (view (looped x)) in
+    let gradient = lazy (view (gradient x)) in
+    let value = function
+      | Looped -> Lazy.force looped
+      | Gradient -> Lazy.force gradient
+      | Mapped -> view (Nx.neg x)
+    in
+    let ps = List.map value c.pieces in
+    let y =
+      match (c.form, ps) with
+      | (Joined | Flattened), ps -> Nx.concatenate ~axis:0 ps
+      | Stacked, ps -> Nx.stack ps
+      | Padded, p :: ps ->
+          Nx.concatenate ~axis:0 (Nx.pad [| (1, 0); (0, 0) |] 0. p :: ps)
+      | Padded, [] -> invalid_arg "repeat_call"
+    in
+    (y, if c.returned then List.hd ps else Nx.zeros_like x)
+  in
+  let pair = T.(pair tensor tensor) in
+  let f x =
+    if not c.stepped then assemble x
+    else
+      snd
+        (Rune.scan T.unit T.tensor pair
+           (fun () x -> ((), assemble x))
+           ~init:() x)
+  in
+  let s =
+    if c.stepped then [| 2; c.rows; c.width |] else [| c.rows; c.width |]
+  in
+  let n = Array.fold_left ( * ) 1 s in
+  let x =
+    Nx.create dt s (Array.init n (fun i -> Float.of_int (i mod 7) -. 2.5))
+  in
+  let read (y, z) = (codes y, codes z) in
+  (read (f x), Batch.call T.tensor x pair f read)
+
+(* Each case of [cs] compiles to eager's bits; the cases compile as one
+   program. *)
+let law_repeats cs =
+  Compiled.here ();
+  let check c =
+    let count s = List.length (List.filter (( = ) s) c.pieces) in
+    let twice = count Looped > 1 || count Gradient > 1 in
+    (* Each piece's run starts on 16 bytes. *)
+    let aligned = c.rows * c.width * (if c.wide then 8 else 4) mod 16 = 0 in
+    cover "a loop's rows at two regions" (count Looped > 1);
+    cover "a gradient at two regions" (count Gradient > 1);
+    cover "a value at two runs on 16 bytes" (twice && aligned && c.form = Joined);
+    cover "a value at two runs off 16 bytes"
+      (twice && (not aligned) && c.form = Joined);
+    cover "a value at one run on 16 bytes"
+      (aligned && c.form = Joined
+      && List.for_all (fun s -> s = Mapped || count s = 1) c.pieces
+      && List.exists (fun s -> s <> Mapped) c.pieces);
+    cover "a value at two regions and returned" (twice && c.returned);
+    cover "a value at two regions in a step" (twice && c.stepped);
+    cover "a view of a value at two regions" (twice && c.form = Flattened);
+    cover "a stack of a value twice" (twice && c.form = Stacked);
+    cover "a pad and a value twice" (twice && c.form = Padded);
+    let eager, call =
+      if c.wide then repeat_call Nx.float64 c else repeat_call f32 c
+    in
+    Batch.check call (fun y ->
+        equal ~msg:"the assembly" codes_t (fst eager) (fst (y ()));
+        equal ~msg:"the piece" codes_t (snd eager) (snd (y ())))
+  in
+  Batch.checks (List.map check cs)
+
 (* A stack of 64 rows of sines on one device holds no row beside its result:
    each row's sines are stored into the result as they compute. A call fits a
    budget of its result's bytes above what the device held after a first
@@ -8190,6 +8352,10 @@ let () =
              test "crossed assemblies of computed pieces compile" test_crossed;
              test "a loop's step assembles its carry anew" test_loop_assembly;
              test "two assemblies of alike pieces compile" test_alike_assemblies;
+             prop ~count:8 ~examples:repeat_examples
+               "an assembly of a value at several regions gives eager's bits"
+               (Batch.drawn 8 (Gen.with_pp pp_repeat repeat_cases))
+               law_repeats;
              prop ~count:24 ~examples:sliced_examples
                "a scatter at a slice of a capture sliced again gives eager's \
                 values"

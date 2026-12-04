@@ -696,6 +696,9 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- A compiled assembly that holds one value at two regions, as
+  `Nx.concatenate [y; y]` of a `Rune.scan`'s rows or a `Rune.remat`'s
+  gradient, writes both, where it left all but one unwritten.
 - A failure inside `Rune.vmap`, `Rune.jvp`, `Rune.grad` or `Rune.jit` raises
   where the function called it, running its `Fun.protect` and `Mutex.protect`;
   later eager operations no longer pass through the transformation that failed.
