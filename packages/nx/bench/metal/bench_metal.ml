@@ -61,6 +61,11 @@ let most_calls = 4096
 let count ?(slow = 1) bytes =
   Int.min most_calls (Int.max 1 (800_000_000 / bytes / slow))
 
+(* A submission's 3 µs at 400 GB/s: a call of fewer bytes takes a submission's
+   time whatever its bytes (the floor cases' copies of 8 bytes to 256 KiB take
+   2.8 to 3.5 µs a call). *)
+let submission_bytes = 1_200_000
+
 (* A case's name: its row's and the calls it issues, so that a case issuing
    other calls is another case, of no baseline. *)
 let name row count = Printf.sprintf "%s/x%d" row count
@@ -82,10 +87,14 @@ let seconds () = float (Rig.Profile.now ()) *. 1e-9
    timed run starts idle: a row timed before then reads high (a 5.5 ms call read
    6.4 ms first). The first case's setup copies 64 MiB back to back for [warm_s]
    seconds, so that it meets the clock the later ones do. The clock also falls
-   after a light case, and a latency-bound case after it can run at the lower
-   clock throughout (a 0.9 ms contraction read 1.2-2.2 ms after a 0.3 ms scan),
-   so every case's setup copies for [case_warm_s] more. A run that measures
-   nothing (thumper's [list], a refused command line) leaves the GPU idle. *)
+   after a light case, and a case after it can run at the lower clock throughout
+   (a 0.9 ms contraction read 1.2-2.2 ms after a 0.3 ms scan), so a case's setup
+   copies for [case_warm_s] more. A case of copies in effect, its calls at its
+   floor (slowness 1) and past a submission's bytes, takes none: its own calls
+   are the warm's, and bring the clock back up within a few milliseconds of its
+   warmup (64 MiB copies after a light case read up to 1.8 times their time in
+   the warm for 6 ms, then within 1.1 of it). A run that measures nothing
+   (thumper's [list], a refused command line) leaves the GPU idle. *)
 let warm_s = 1.5
 let case_warm_s = 0.1
 
@@ -98,13 +107,13 @@ let warm s =
 
 let warmed = lazy (warm warm_s)
 
-let warmed_device () =
+let warmed_device ~slow bytes =
   Lazy.force warmed;
-  warm case_warm_s;
+  if slow > 1 || bytes < submission_bytes then warm case_warm_s;
   fresh_device ()
 
 let case (r : Rows.row) =
-  let setup () = r.make ~check:false (warmed_device ()) in
+  let setup () = r.make ~check:false (warmed_device ~slow:r.slow r.bytes) in
   let count = count ~slow:r.slow r.bytes in
   T.Bench.bench_with_setup ~setup (name r.name count)
     (fun (p : Rows.prepared) -> calls p.run p.wait ~count)
@@ -116,7 +125,7 @@ let floors =
   in
   List.map
     (fun n ->
-      let setup () = Rows.copy_floor (warmed_device ()) n in
+      let setup () = Rows.copy_floor (warmed_device ~slow:1 n) n in
       let count = count n in
       T.Bench.bench_with_setup ~setup
         (name (Printf.sprintf "floor/copy-%d" n) count)
