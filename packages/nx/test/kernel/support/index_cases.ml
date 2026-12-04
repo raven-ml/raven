@@ -39,12 +39,13 @@ let shape_gen =
   in
   frequency [ (6, small); (1, long) ]
 
-(* Gathers of [dtypes] from [shapes], along [axis] if given, of [ns]
-   positions drawn by [position], through drawn views, or plain ones where
-   [plain] (broadcast positions aside). *)
+(* Gathers of [dtypes] from [shapes], along [axis] if given, of [ns] positions
+   drawn by [position], through drawn views, or plain ones where [plain]
+   (broadcast positions aside). The positions have the extents [further] draws
+   as axes after [axis], none unless given. *)
 let gather_gen ?(dtypes = all_dtypes) ?(shapes = shape_gen) ?axis
     ?(ns = Gen.frequency [ (4, Gen.int_range 0 6); (1, Gen.int_range 7 40) ])
-    ?(position = position) ?(plain = false) () =
+    ?(further = Gen.constant [||]) ?(position = position) ?(plain = false) () =
   let open Gen in
   let* d = of_list ~pp:pp_dtype dtypes in
   let* xs = shapes in
@@ -53,18 +54,28 @@ let gather_gen ?(dtypes = all_dtypes) ?(shapes = shape_gen) ?axis
     match axis with Some a -> constant a | None -> int_range 0 (r - 1)
   in
   let* n = ns in
-  let is = Array.mapi (fun i e -> if i = axis then n else e) xs in
+  let* more = further in
+  let is =
+    Array.concat
+      [
+        Array.sub xs 0 axis;
+        [| n |];
+        more;
+        Array.sub xs (axis + 1) (r - axis - 1);
+      ]
+  in
+  let ri = Array.length is in
   let* xv = if plain then constant (Elements.plain r) else view_of r in
   let* bc =
-    array ~size:(constant r)
+    array ~size:(constant ri)
       (frequency [ (3, constant false); (1, constant true) ])
   in
   let broadcast =
-    List.filter (fun i -> bc.(i) && i <> axis) (List.init r Fun.id)
+    List.filter (fun i -> bc.(i) && i <> axis) (List.init ri Fun.id)
   in
   let* iv =
-    if plain then constant { (Elements.plain r) with broadcast }
-    else view_of ~broadcast r
+    if plain then constant { (Elements.plain ri) with broadcast }
+    else view_of ~broadcast ri
   in
   let+ seed = int in
   let rs = Random.State.make [| seed |] in

@@ -1072,10 +1072,10 @@ let test_positions_finer () =
   equal (placement ()) (Nx.placement p) (Nx.placement y);
   equal (array int) (bytes (Nx.take_along_axis ~axis:1 host v)) (bytes y)
 
-(* An [x] whose tiles' results would stack past the greatest rank, one more
-   axis than [x]'s and one more for a [complex128]'s bits, is read whole
-   along the gathered axis, which raises where it is cut there; one of an
-   axis fewer gathers where it lies. *)
+(* An [x] whose tiles' results would stack past the greatest rank, one more axis
+   than the result's and one more for a [complex128]'s bits, is read whole along
+   the gathered axis, which raises where it is cut there; one of an axis fewer
+   gathers where it lies. *)
 type ranked = Ranked : ('v, 's) D.t * int * bool -> ranked
 
 let ranked =
@@ -1560,6 +1560,226 @@ let test_scatter_cut_updates () =
       (on host, on u, split x);
       (split host, on u, split x);
     ]
+
+(* Gathers and scatters of several axes of positions *)
+
+let on_host dt s data =
+  Nx.Repr.of_array Nx.Host.v (A.of_array dt (Iarray.of_array s) data)
+
+(* Positions of two axes over a value cut along the gathered axis: the value is
+   read by partial results as it is, and a cut of the positions over other
+   devices than the value's stays on the result's axis it becomes. Positions
+   split over the value's own devices are read by no order: they move whole to
+   every device. *)
+let test_take_wide_cut () =
+  let v = Nx.reshape [| 8; 3 |] (Nx.arange D.Float32 0 24 1) in
+  let host =
+    on_host D.Int64 [| 2; 6 |]
+      (Array.init 12 (fun i -> Int64.of_int ((i * 5 mod 10) - 1)))
+  in
+  let expected = bytes (Nx.take ~axis:0 host v) in
+  let check msg p x want =
+    let y = Nx.take ~axis:0 p x in
+    equal ~msg (placement ()) want (Nx.placement y);
+    equal ~msg (array int) expected (bytes y)
+  in
+  let x = Nx.place (Set4.split ~axis:0) v in
+  check "positions whole" (Nx.place Set4.on host) x Set4.on;
+  check "positions split along their second axis"
+    (Nx.place (Set4.split ~axis:1) host)
+    x Set4.on;
+  let mesh cuts = Nx.Placement.mesh mesh4 cuts in
+  check "positions cut along their second axis over the mesh's other axis"
+    (Nx.place (mesh [ (1, [ "b" ]) ]) host)
+    (Nx.place (mesh [ (0, [ "a" ]) ]) v)
+    (mesh [ (1, [ "b" ]) ])
+
+(* Where a scatter's positions and updates lie along the positions' axes,
+   counted from the first of them: whole on each of four devices, split along
+   one, or cut along two at once over a 2 x 2 mesh. *)
+type wide_cut = Uncut_wide | Split_wide of int | Mesh_wide of int * int
+
+(* A target's dtype, shape and elements, the axis, the extents of the positions'
+   axes that replace it, how it combines, the positions and the updates in C
+   order, how each is laid out, where they lie, and whether the positions lie
+   cut with the updates or whole on each device. *)
+type wide =
+  | Wide : {
+      kind : ('v, 's) reduced;
+      into : int array;
+      axis : int;
+      axes : int array;
+      combine : Nx.combine;
+      p : int array;
+      u : 'v array;
+      x : 'v array;
+      lp : layout;
+      lu : layout;
+      cut : wide_cut;
+      both : bool;
+    }
+      -> wide
+
+let pp_wide ppf (Wide c) =
+  let show f l = String.concat "; " (Array.to_list (Array.map f l)) in
+  Format.fprintf ppf
+    "%s %s into %a [%s] along %d by %a axes, positions [%s] (%a), updates [%s] \
+     (%a)%s"
+    (D.name c.kind.rdtype) (combine_name c.combine) pp_ints c.into
+    (show c.kind.rshow c.x) c.axis pp_ints c.axes (show string_of_int c.p)
+    pp_layout c.lp (show c.kind.rshow c.u) pp_layout c.lu
+    (let with_p = if c.both then " and positions" else "" in
+     match c.cut with
+     | Uncut_wide -> ""
+     | Split_wide j ->
+         Printf.sprintf ", updates%s split along the positions' axis %d" with_p
+           j
+     | Mesh_wide (j, l) ->
+         Printf.sprintf ", updates%s cut along the positions' axes %d and %d"
+           with_p j l)
+
+(* [into] with [axis] replaced by [axes]. *)
+let wide_shape into axis axes =
+  let r = Array.length into in
+  Array.concat
+    [ Array.sub into 0 axis; axes; Array.sub into (axis + 1) (r - axis - 1) ]
+
+(* [k]'s elements, or for a float or a complex dtype elements whose sums are
+   exact in every order in its carrier: small integers and halves, signed zeros,
+   infinities and NaNs. *)
+let exact_sums (type v s) (k : (v, s) reduced) : v list =
+  let floats = [ 0.; -0.; 1.; -1.; 2.; 0.5; infinity; neg_infinity; nan ] in
+  match D.kind k.rdtype with
+  | D.Float -> floats
+  | D.Complex ->
+      List.map2 (fun re im -> { Complex.re; im }) floats (List.rev floats)
+  | D.Signed | D.Unsigned | D.Boolean -> k.rvalues
+
+let wide_case =
+  let open Gen in
+  with_pp pp_wide
+    (let* rank = int_range 1 3 in
+     let* into = array ~size:(constant rank) (int_range 1 3) in
+     let* axis = int_range 0 (rank - 1) in
+     let extent = frequency [ (1, constant 0); (8, int_range 1 3) ] in
+     let* axes = array ~size:(int_range 2 3) extent in
+     let k = Array.length axes in
+     let* (Reduced kind) = of_list gathered_kinds in
+     let combines =
+       match D.kind kind.rdtype with
+       | D.Boolean -> [ Nx.Set; Max; Min ]
+       | D.Float | D.Complex | D.Signed | D.Unsigned ->
+           [ Nx.Set; Add; Max; Min ]
+     in
+     let* combine = of_list combines in
+     (* A [Set] closes the first of the positions' axes alone: it lies whole or
+        split along that one. *)
+     let* cut =
+       if combine = Nx.Set then of_list [ Uncut_wide; Split_wide 0 ]
+       else
+         let* j = int_range 0 (k - 1) in
+         let* l = int_range 1 (k - 1) in
+         of_list [ Uncut_wide; Split_wide j; Mesh_wide (j, (j + l) mod k) ]
+     in
+     let* both = bool in
+     let n = Array.fold_left ( * ) 1 (wide_shape into axis axes) in
+     (* A float's or a complex number's sum over tiles rounds as their order has
+        it: cut, it draws elements whose sums are exact in every order. *)
+     let value =
+       if combine = Nx.Add && cut <> Uncut_wide then of_list (exact_sums kind)
+       else of_list kind.rvalues
+     in
+     let* p = array ~size:(constant n) (int_range (-1) into.(axis)) in
+     let* u = array ~size:(constant n) value in
+     let* x = array ~size:(constant (Array.fold_left ( * ) 1 into)) value in
+     let* lp = layouts in
+     let+ lu = layouts in
+     Wide { kind; into; axis; axes; combine; p; u; x; lp; lu; cut; both })
+
+let wide_scatter combine axis idx updates into =
+  Nx.Prim.eval ~by:"test"
+    (Scatter { combine; unique = false; axis; idx; updates; into })
+
+(* Positions and updates of several axes for the target's one combine as their
+   copies in C order with those axes as one do, at every dtype, however they are
+   laid out and along whichever of those axes they lie cut. *)
+let law_wide (Wide c) =
+  let k = c.kind in
+  let us = wide_shape c.into c.axis c.axes in
+  let r = Array.length c.into in
+  let n = Array.fold_left ( * ) 1 us in
+  cover "three axes of positions" (Array.length c.axes = 3);
+  cover "positions laid out of C order" (n > 1 && c.lp <> C_order);
+  cover "updates laid out of C order" (n > 1 && c.lu <> C_order);
+  cover "axes of the target after the scattered one" (c.axis < r - 1 && n > 0);
+  cover "no update" (n = 0);
+  cover "a repeated position"
+    (let inside q = q >= 0 && q < c.into.(c.axis) in
+     let q = List.filter inside (Array.to_list c.p) in
+     List.length (List.sort_uniq compare q) < List.length q);
+  cover "split along the first of the positions' axes"
+    (c.cut = Split_wide 0 && n > 0);
+  cover "split along a later one of the positions' axes"
+    (match c.cut with Split_wide j -> j > 0 && n > 0 | _ -> false);
+  cover "cut along two of the positions' axes at once"
+    (match c.cut with Mesh_wide _ -> n > 0 | _ -> false);
+  cover "positions whole beside cut updates" (c.cut <> Uncut_wide && not c.both);
+  cover "a sub-byte dtype" (D.bits k.rdtype < 8);
+  let float =
+    match D.kind k.rdtype with D.Float | D.Complex -> true | _ -> false
+  in
+  cover "a float or a complex dtype" float;
+  cover "a float or a complex sum cut"
+    (float && c.combine = Nx.Add && c.cut <> Uncut_wide && n > 0);
+  List.iter
+    (fun c' -> cover ("a scatter by " ^ combine_name c') (c.combine = c'))
+    [ Nx.Set; Add; Max; Min ];
+  let p, pr = laid c.lp D.Int64 us (Array.map Int64.of_int c.p)
+  and u, ur = laid c.lu k.rdtype us c.u in
+  let x = on_host k.rdtype c.into c.x in
+  let flat = wide_shape c.into c.axis [| Array.fold_left ( * ) 1 c.axes |] in
+  let landed = landed c.into flat c.axis pr in
+  (* A maximum's, a minimum's and a sum's NaN is a NaN, its bits unpromised; an
+     element no update lands on keeps its bits. *)
+  let bits y =
+    match c.combine with
+    | Nx.Set -> shown_bits k y
+    | Add -> added k landed y
+    | Max | Min -> Array.map k.rshow (elements y)
+  in
+  let want =
+    Nx.scatter ~combine:c.combine ~axis:c.axis (on_host D.Int64 flat pr)
+      (on_host k.rdtype flat ur) x
+  in
+  let scatter p u x = wide_scatter c.combine c.axis p u x in
+  let over (type d) (cut : d Nx.Placement.t) =
+    let whole = Nx.Placement.uncut cut in
+    let p = Nx.place (if c.both then cut else whole) p in
+    bits (scatter p (Nx.place cut u) (Nx.place whole x))
+  in
+  let got =
+    match c.cut with
+    | Uncut_wide -> bits (scatter p u x)
+    | Split_wide j -> over (Set4.split ~axis:(c.axis + j))
+    | Mesh_wide (j, l) ->
+        let mesh cuts = Nx.Placement.mesh mesh4 cuts in
+        over (mesh [ (c.axis + j, [ "a" ]); (c.axis + l, [ "b" ]) ])
+  in
+  equal (array string) (bits want) got
+
+(* A [Set] keeps each element's last update in C order, which the tiles' order
+   gives along the first of the positions' axes alone: updates split along a
+   later one are read whole. *)
+let test_wide_set_later () =
+  let p = on_host D.Int64 [| 2; 4 |] [| 0L; 1L; 2L; 3L; 3L; 2L; 1L; 0L |]
+  and u = on_host D.Int32 [| 2; 4 |] (Array.init 8 Int32.of_int)
+  and x = on_host D.Int32 [| 4 |] (Array.make 4 0l) in
+  let scatter p u x = wide_scatter Nx.Set 0 p u x in
+  equal (array int32) [| 7l; 6l; 5l; 4l |] (Nx.to_array (scatter p u x));
+  let cut = Set4.split ~axis:1 in
+  raises_match (Exn.invalid_arg ~sub:"test: operand 1 lies at split ~axis:1")
+    (fun () ->
+      scatter (Nx.place Set4.on p) (Nx.place cut u) (Nx.place Set4.on x))
 
 (* Scatters of cut updates *)
 
@@ -2243,6 +2463,175 @@ let rec least ds f lo hi =
   else
     let mid = (lo + hi) / 2 in
     if fits ds f mid then least ds f lo mid else least ds f mid hi
+
+(* The pack
+
+   The kernel's scatter takes one axis of positions and updates. Where several
+   do not lie in memory as one, nx copies them on their device first (nx.mli,
+   Prim.Scatter). *)
+
+(* A scatter by [Add] into a [64; 16] float32 target on [S]'s device, of 32
+   positions of shape [4; 8] repeated across its columns and their updates: each
+   in C order, or as a transpose of an array stored the other way, whose two
+   axes lie as no run. *)
+module Packs (S : Nx.Devices) = struct
+  let rows = 64
+  let cols = 16
+  let m = 4
+  let n = 8
+  let at x = Nx.copy (Nx.place S.on x)
+  let into = at (Nx.zeros D.Float32 [| rows; cols |])
+  let at_row i = Int64.of_int (i * 7 mod rows)
+  let ph = on_host D.Int64 [| m; n |] (Array.init (m * n) at_row)
+  let uh = Nx.reshape [| m; n; cols |] (Nx.arange D.Float32 0 (m * n * cols) 1)
+  let across s p = Nx.broadcast_to (Array.append s [| cols |]) p
+  let wide p = across [| m; n |] (Nx.reshape [| m; n; 1 |] p)
+  let swap = [ 1; 0; 2 ]
+  let p = wide (at ph)
+  let u = at uh
+  let pt = wide (Nx.transpose (at (Nx.transpose ph)))
+  let ut = Nx.transpose ~axes:swap (at (Nx.transpose ~axes:swap uh))
+  let flat_p = across [| m * n |] (at (Nx.reshape [| m * n; 1 |] ph))
+  let flat_u = at (Nx.reshape [| m * n; cols |] uh)
+  let scatter idx updates = wide_scatter Nx.Add 0 idx updates into
+  let position_bytes = 8 * m * n
+  let update_bytes = 4 * m * n * cols
+end
+
+(* A scatter holds its result, and beside it a copy of the positions, 8 bytes
+   each however many columns repeat them, and of the updates, whole, where their
+   axes lie as no run; none where they lie as one, as their flattening holds
+   none. *)
+let test_pack_bytes () =
+  let d = Result.get_ok (Rig.software "nx-partial-pack") in
+  let module S = (val Nx.devices [ d ]) in
+  let module P = Packs (S) in
+  let held f =
+    ignore (f ());
+    let hi = 8 * (P.position_bytes + P.update_bytes + (4 * P.rows * P.cols)) in
+    if not (fits [ d ] f hi) then fail "the scatter fits in no budget";
+    least [ d ] f 0 hi
+  in
+  let flat = held (fun () -> P.scatter P.flat_p P.flat_u) in
+  let pack bytes = Rig.allocation d bytes in
+  List.iter
+    (fun (msg, p, u, packs) ->
+      equal ~msg int (flat + packs) (held (fun () -> P.scatter p u)))
+    [
+      ("positions and updates in C order", P.p, P.u, 0);
+      ("positions a transpose", P.pt, P.u, pack P.position_bytes);
+      ("updates a transpose", P.p, P.ut, pack P.update_bytes);
+      ( "positions and updates transposes",
+        P.pt,
+        P.ut,
+        pack P.position_bytes + pack P.update_bytes );
+    ]
+
+(* nx.cpu, noting the buffers of the positions and updates of each scatter of
+   some update and the buffers its maps write, and answering a scatter as
+   [answers] says: [Refuses] and [Raises] a scatter of some update alone, one of
+   none computing. Its map declines under [no_maps], and raises at the map
+   numbered [raising]. *)
+module Noting = struct
+  include Nx_cpu
+
+  type answers = Computes | Declines | Refuses | Raises
+
+  let name = "nx.noting"
+  let answers = ref Computes
+  let no_maps = ref false
+  let raising = ref 0
+  let maps = ref 0
+  let written : Rig.Buffer.t list ref = ref []
+  let seen : Rig.Buffer.t list ref = ref []
+
+  let map p ~dsts loads =
+    incr maps;
+    Iarray.iter (fun (A.Any a) -> written := A.buffer a :: !written) dsts;
+    if !maps = !raising then raise Exit;
+    if !no_maps then A.Declined else Nx_cpu.map p ~dsts loads
+
+  let scatter combine ~unique ~axis ~dst ~into idx updates =
+    let some = A.Layout.numel (A.layout updates) > 0 in
+    if some then seen := [ A.buffer idx; A.buffer updates ];
+    match !answers with
+    | Declines -> A.Declined
+    | Refuses when some -> A.Wrong_dtype
+    | Raises when some -> raise Exit
+    | Refuses | Raises | Computes ->
+        Nx_cpu.scatter combine ~unique ~axis ~dst ~into idx updates
+
+  let reset a =
+    answers := a;
+    no_maps := false;
+    raising := 0;
+    maps := 0;
+    written := [];
+    seen := []
+end
+
+module Noted = (val Nx.devices ~kernels:(module Noting) [ m 3 ])
+module Noted_packs = Packs (Noted)
+
+(* The scatter's refusal by its kernels, which names the scatter and no copy. *)
+let declined_scatter f =
+  match f () with
+  | _ -> fail "the scatter raised nothing"
+  | exception Invalid_argument msg ->
+      List.iter
+        (fun sub -> contains ~sub msg)
+        [ "test: "; "nx.noting"; "Scatter" ];
+      not_contains ~sub:"Copy" msg
+
+(* A library that declines the scatter is asked before a byte is copied. *)
+let test_pack_asks () =
+  let module P = Noted_packs in
+  Noting.reset Declines;
+  declined_scatter (fun () -> P.scatter P.pt P.ut);
+  equal ~msg:"maps asked of the library" int 0 !Noting.maps;
+  equal ~msg:"scatters of some update asked" int 0 (List.length !Noting.seen)
+
+(* A library that declines the pack's copy declines the scatter. *)
+let test_pack_copy_declined () =
+  let module P = Noted_packs in
+  Noting.reset Computes;
+  Noting.no_maps := true;
+  Fun.protect
+    ~finally:(fun () -> Noting.reset Computes)
+    (fun () -> declined_scatter (fun () -> P.scatter P.pt P.ut))
+
+(* The packs are dead once the scatter is done, and once it has raised, by the
+   library's refusal, from within its kernel or from the second pack's copy;
+   positions and updates that lie as one run are read where they are, and live
+   on. *)
+let test_pack_freed () =
+  let module P = Noted_packs in
+  let dead () = List.map Rig.Buffer.dead !Noting.seen in
+  let all_some = List.for_all Option.is_some in
+  Noting.reset Computes;
+  ignore (P.scatter P.pt P.ut);
+  equal ~msg:"packs noted, a scatter done" int 2 (List.length !Noting.seen);
+  equal ~msg:"both dead, a scatter done" bool true (all_some (dead ()));
+  Noting.reset Refuses;
+  raises_match (Exn.invalid_arg ~sub:"test: ") (fun () -> P.scatter P.pt P.ut);
+  equal ~msg:"packs noted, a scatter refused" int 2 (List.length !Noting.seen);
+  equal ~msg:"both dead, a scatter refused" bool true (all_some (dead ()));
+  Noting.reset Raises;
+  raises Exit (fun () -> P.scatter P.pt P.ut);
+  equal ~msg:"packs noted, a kernel raising" int 2 (List.length !Noting.seen);
+  equal ~msg:"both dead, a kernel raising" bool true (all_some (dead ()));
+  Noting.reset Computes;
+  Noting.raising := 2;
+  raises Exit (fun () -> P.scatter P.pt P.ut);
+  equal ~msg:"packs written, the second copy raising" int 2
+    (List.length !Noting.written);
+  equal ~msg:"both dead, the second copy raising" bool true
+    (List.for_all Option.is_some (List.map Rig.Buffer.dead !Noting.written));
+  Noting.reset Computes;
+  ignore (P.scatter P.p P.u);
+  equal ~msg:"operands as one run live on"
+    (list (option string))
+    [ None; None ] (dead ())
 
 (* Closings over four devices, each holding a slot, of results of 512 × 512
    elements whole on each device, or four times that, so that a share's slots
@@ -4686,6 +5075,10 @@ let gathers =
       test "a take along an axis moves only the positions each device reads"
         test_take_along_moves_window;
       test "a broadcast position moves once" test_broadcast_moves_once;
+      test
+        "a take of several axes of positions over a value cut along its axis \
+         keeps each cut of the positions"
+        test_take_wide_cut;
     ]
 
 let scatters =
@@ -4710,6 +5103,24 @@ let scatters =
         add_case law_cut_add;
       test "a scatter into a cut target writes each tile where it lies"
         test_scatter_in_place;
+      prop ~count:1000
+        "a scatter of several axes of positions for its one combines them in C \
+         order, as with those axes as one, at every dtype"
+        wide_case law_wide;
+      test "a Set of several axes of positions reads the later ones whole"
+        test_wide_set_later;
+      test
+        "a scatter of several axes of positions holds a copy of those that lie \
+         as no run, and none of those that lie as one"
+        test_pack_bytes;
+      test
+        "a library that declines a scatter of several axes of positions is \
+         asked before any copy"
+        test_pack_asks;
+      test "a library that declines the copy declines the scatter"
+        test_pack_copy_declined;
+      test "the copies are freed when the scatter is done or raises"
+        test_pack_freed;
       test "an addition of updates split over devices moves sums alone"
         test_summed_moves_sums;
     ]

@@ -119,6 +119,101 @@ let as_view ~by set f m a =
       let kernels = kernels_of ~by ~op:"Copy" set in
       Option.get (f m (copy_array ~by kernels a))
 
+(* [s] with its [k] axes from [axis] as one. *)
+let merged_shape axis k s =
+  let wide = ref 1 in
+  for i = axis to axis + k - 1 do
+    wide := !wide * Iarray.get s i
+  done;
+  Iarray.init
+    (Iarray.length s - k + 1)
+    (fun i ->
+      if i < axis then Iarray.get s i
+      else if i = axis then !wide
+      else Iarray.get s (i + k - 1))
+
+(* [a], a scatter's positions or updates, with their [k] axes from [axis] as
+   one, in C order, as the kernel's scatter takes them: a view, where [a]'s
+   strides lay those axes out as one run. *)
+let merged_view axis k a =
+  A.move (M.Reshape (merged_shape axis k (L.shape (A.layout a)))) a
+
+(* [a] as {!merged_view} gives it, over a fresh store on its device where no
+   view does: the pack. The store holds one element along each other axis [a]
+   repeats its elements along, so positions broadcast across the rows they
+   select are stored once, [8] bytes each. The store is added to [stores] before
+   it is written, so that its caller frees it whatever follows. [None] where the
+   library declines the copy. *)
+let packed ~by kernels stores axis k a =
+  let l = A.layout a in
+  let thin =
+    Iarray.init (L.rank l) (fun i : M.range ->
+        let along = i >= axis && i < axis + k in
+        let count = if along || L.stride l i <> 0 then L.dim l i else 1 in
+        { start = 0; count; step = 1 })
+  in
+  let src = Option.get (A.move (M.Slice thin) a) in
+  let store = A.create (A.device a) (A.dtype a) (L.shape (A.layout src)) in
+  stores := A.Any store :: !stores;
+  let copied = map1 kernels Copy ~dst:store src in
+  if not (ran ~by copied [| A.Any store |] [| A.Any src |]) then None
+  else
+    let one = merged_shape axis k (L.shape (A.layout store)) in
+    let v = Option.get (A.move (M.Reshape one) store) in
+    A.move (M.Broadcast (merged_shape axis k (L.shape l))) v
+
+(* [s] with no element and its extents kept: a last axis of none. [s] has
+   [into]'s rank, below [L.max_rank]: the updates, of at most [L.max_rank] axes,
+   have [k - 1 >= 1] more. *)
+let emptied s = Iarray.append s (Iarray.of_list [ 0 ])
+
+(* A scatter whose positions [i] and updates [u] have [k] axes from [axis] where
+   [into] has one. The kernel takes one: they merge here, once for every
+   library, as views where their strides allow.
+
+   Otherwise they are packed, and freed once the kernel has answered or
+   something has raised. Before any pack the library is asked, by the same
+   scatter of arrays of no element: a decline depends on the dtypes, the
+   attributes, the device and the extents along the scatter's axis
+   ({!Nx_kernel.S}), which that call keeps, so a library that declines the
+   scatter answers before a byte is copied. A library that declines the pack's
+   copy declines the scatter: the caller's refusal names the scatter. *)
+let wide_scatter ~by kernels combine ~unique ~axis k ~dst ~into i u =
+  let (module K : Nx_kernel.S) = kernels in
+  let scatter i u = K.scatter combine ~unique ~axis ~dst ~into i u in
+  match (merged_view axis k i, merged_view axis k u) with
+  | Some i, Some u -> scatter i u
+  | vi, vu -> (
+      let d = A.device into in
+      let none x s = A.create d (A.dtype x) (emptied s) in
+      let ts = L.shape (A.layout into) in
+      let us = merged_shape axis k (L.shape (A.layout u)) in
+      let asked =
+        K.scatter combine ~unique ~axis ~dst:(none dst ts) ~into:(none into ts)
+          (none i us) (none u us)
+      in
+      match asked with
+      | Done ->
+          let stores = ref [] in
+          let free (A.Any a) =
+            ignore (Rig.Buffer.free ~why:by (A.buffer a) : bool)
+          in
+          let pack v a =
+            match v with
+            | Some _ -> v
+            | None -> packed ~by kernels stores axis k a
+          in
+          Fun.protect
+            ~finally:(fun () -> List.iter free !stores)
+            (fun () ->
+              match pack vi i with
+              | None -> A.Declined
+              | Some i -> (
+                  match pack vu u with
+                  | None -> A.Declined
+                  | Some u -> scatter i u))
+      | answer -> answer)
+
 (* The load a kernel reads of [l], over a value on one device. *)
 let kernel_load (type d) (l : d Value.load) : Nx_kernel.load =
   match l with
@@ -197,8 +292,12 @@ let call : type r.
         K.gather_ranges ~dst:(one r) ~starts:(one starts) ~ends:(one ends)
           (one x)
     | Value.Scatter { combine; unique; axis; idx; updates; into } ->
-        K.scatter combine ~unique ~axis ~dst:(one r) ~into:(one into)
-          (one idx) (one updates)
+        let i = one idx and u = one updates and into = one into in
+        let k = L.rank (A.layout u) - L.rank (A.layout into) + 1 in
+        if k = 1 then K.scatter combine ~unique ~axis ~dst:(one r) ~into i u
+        else
+          wide_scatter ~by kernels combine ~unique ~axis k ~dst:(one r) ~into i
+            u
     | Value.Sort { axis; descending; x; _ } ->
         let values, positions = r in
         K.sort ~axis ~descending ~values:(one values)

@@ -10,8 +10,9 @@
    nx.cpu's bits; and a float32 cumsum along rows, as nx.mli states it on one
    device, the prefix of its rows' cumsum for a prefix of them, bit for bit, and
    within its bound. Shapes of zero, one and many elements along each axis, rows
-   on either side of a block of 1024 terms and of a chunk of 4096. Every test
-   skips where CUDA opens no GPU. *)
+   on either side of a block of 1024 terms and of a chunk of 4096. A take and a
+   scatter of several axes of positions give the host's values. Every test skips
+   where CUDA opens no GPU. *)
 
 open Windtrap
 module A = Nx_array
@@ -242,6 +243,36 @@ let law_scan (rows, r, _, seed) =
     xs;
   at_most ~msg:"the largest error over its bound" float_exact ~than:1. !worst
 
+(* A take at positions of two axes and the scatter that is its transpose, by
+   [Add] of small integers, exact in any order: the host's values, with
+   positions and updates in C order and as transposes of arrays on the GPU,
+   whose axes do not lie as one. *)
+let test_wide_positions () =
+  let module G = (val Lazy.force set) in
+  let rows = 7 and d = 5 and m = 3 and n = 4 in
+  let x = host D.Float32 [| rows; d |] (small (rows * d) 1) in
+  let at i = Int64.of_int ((i * 5 mod (rows + 2)) - 1) in
+  let p = host D.Int64 [| m; n |] (Array.init (m * n) at) in
+  let u = host D.Float32 [| m; n; d |] (small (m * n * d) 2) in
+  let wide p = Nx.broadcast_to [| m; n; d |] (Nx.reshape [| m; n; 1 |] p) in
+  let scatter idx updates into =
+    Nx.Prim.eval ~by:"test"
+      (Scatter { combine = Add; unique = false; axis = 0; idx; updates; into })
+  in
+  let taken = read (Nx.take ~axis:0 p x)
+  and scattered = read (scatter (wide p) u x) in
+  let swap = [ 1; 0; 2 ] in
+  let on v = Nx.place G.on v in
+  let pt = Nx.transpose (Nx.copy (on (Nx.transpose p)))
+  and ut = Nx.transpose ~axes:swap (Nx.copy (on (Nx.transpose ~axes:swap u))) in
+  List.iter
+    (fun (msg, p, u) ->
+      equal ~msg:(msg ^ ", a take") (array float_exact) taken
+        (read (Nx.take ~axis:0 p (on x)));
+      equal ~msg:(msg ^ ", a scatter") (array float_exact) scattered
+        (read (scatter (wide p) u (on x))))
+    [ ("in C order", on p, on u); ("as transposes", pt, ut) ]
+
 let () =
   exit
     (run "nx on nx.cuda"
@@ -264,5 +295,9 @@ let () =
                "a float32 cumsum is within γ(n - 1) Σ|x| of the exact sum of \
                 its n terms"
                (Gen.with_pp pp_rows rows) law_scan;
+             test
+               "a take and a scatter of several axes of positions are the \
+                host's"
+               test_wide_positions;
            ];
        ])

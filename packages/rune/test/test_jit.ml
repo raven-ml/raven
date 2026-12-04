@@ -3552,6 +3552,86 @@ let test_dense_scatter () =
     expected
     (compiled (fun () -> Nx.to_array (Rune.jit' f x)))
 
+(* A table read at positions of two axes, along its first axis or its second,
+   every row several times through several of the positions' columns: the
+   gradient is the gradient at the positions' flattening, the same sums in the
+   same order, compiled too, and the program holds what the flattening's holds,
+   a gradient of the table's size and no copy of the table per position. Lanes
+   of positions under a map read the table alike. *)
+let test_wide_take_grad axis =
+  Compiled.here ();
+  let rows = 16 and d = 8 and m = 6 and n = 20 in
+  let lay s =
+    if axis = 0 then Array.append s [| d |] else Array.append [| d |] s
+  in
+  let table = Nx.Rng.normal ~key:(Nx.Rng.key 1) f32 (lay [| rows |]) in
+  let r = Nx.Rng.normal ~key:(Nx.Rng.key 3) f32 (lay [| m; n |]) in
+  let at k = Int64.of_int (((k / n * 7) + (k mod n * 3)) mod rows) in
+  let p = Nx.create Nx.int64 [| m; n |] (Array.init (m * n) at) in
+  let wide w = Nx.sum (Nx.mul r (Nx.take ~axis p w)) in
+  let flat w =
+    Nx.sum
+      (Nx.mul
+         (Nx.reshape (lay [| m * n |]) r)
+         (Nx.take ~axis (Nx.reshape [| m * n |] p) w))
+  in
+  let lanes w =
+    let y = Rune.vmap' (fun p -> Nx.take ~axis p w) p in
+    Nx.sum (Nx.mul r (if axis = 0 then y else Nx.moveaxis 0 1 y))
+  in
+  let expected = bits (Rune.grad' flat table) in
+  let on_host (r, _) = Rig.equal r Rig.host in
+  let bytes f =
+    let s = T.(tensor @-> returns tensor) in
+    snd (List.find on_host (Rune.footprint s (Rune.grad' f) table))
+  in
+  let held = bytes flat in
+  List.iter
+    (fun (msg, f) ->
+      equal ~msg bits_t expected (bits (Rune.grad' f table));
+      equal ~msg:(msg ^ ", compiled") (outcome_t bits_t) (Value expected)
+        (compiled (fun () -> bits (Rune.jit' (Rune.grad' f) table)));
+      equal
+        ~msg:(msg ^ ", the bytes the first call allocates")
+        int held (bytes f))
+    [ ("positions of two axes", wide); ("lanes of positions", lanes) ]
+
+(* Lanes of runs gathered from a table that carries no lane: the map reads the
+   table as it is, so the gradient is the sum of the lanes' own, exact since
+   each is a count, and the program holds less than two tables, where a copy a
+   lane would hold forty. *)
+let test_lanes_of_runs () =
+  Compiled.here ();
+  let rows = 512 and d = 16 and lanes = 40 and k = 4 in
+  let table = Nx.Rng.normal ~key:(Nx.Rng.key 1) f32 [| rows; d |] in
+  let at i = Int64.of_int (i * 7 mod (rows - k)) in
+  let starts = Nx.create Nx.int64 [| lanes; k |] (Array.init (lanes * k) at) in
+  (* Each run holds one row: the ends count 1 to [k]. *)
+  let ends =
+    Nx.create Nx.int64 [| lanes; k |]
+      (Array.init (lanes * k) (fun i -> Int64.of_int ((i mod k) + 1)))
+  in
+  let gather starts ends w =
+    Nx.Prim.eval ~by:"test" (Gather_ranges { size = k; starts; ends; x = w })
+  in
+  let runs = T.(pair tensor tensor @-> returns tensor) in
+  let mapped w =
+    Nx.sum (Rune.vmap runs (fun (s, e) -> gather s e w) (starts, ends))
+  in
+  let one_by_one w =
+    let lane l = Nx.sum (gather (Nx.get [ l ] starts) (Nx.get [ l ] ends) w) in
+    Nx.sum (Nx.stack (List.init lanes lane))
+  in
+  let expected = bits (Rune.grad' one_by_one table) in
+  equal ~msg:"eager" bits_t expected (bits (Rune.grad' mapped table));
+  equal ~msg:"compiled" (outcome_t bits_t) (Value expected)
+    (compiled (fun () -> bits (Rune.jit' (Rune.grad' mapped) table)));
+  let on_host (r, _) = Rig.equal r Rig.host in
+  let s = T.(tensor @-> returns tensor) in
+  less ~msg:"the bytes the first call allocates" int
+    ~than:(2 * Nx.nbytes table)
+    (snd (List.find on_host (Rune.footprint s (Rune.grad' mapped) table)))
+
 (* Scatters into a donated target
 
    A scatter of 48 updates into 40 positions combines in its target's memory:
@@ -7000,6 +7080,15 @@ let () =
                (Unreached.law ~batched:Unreached.cases (module Nx.Host));
              test "a gather's gradient into fewer positions compiles"
                test_dense_scatter;
+             Windtrap.cases
+               "a take's gradient at positions of several axes is its \
+                flattening's, in bits and in bytes held"
+               ~id:(Printf.sprintf "along axis %d")
+               [ 0; 1 ] test_wide_take_grad;
+             test
+               "a range gather of a table at lanes of runs holds no copy of \
+                the table a lane"
+               test_lanes_of_runs;
              test "nx.quant's decodes compile" test_quant_decodes;
              Windtrap.cases
                "an MXFP4 product is within its bound of the exact one"

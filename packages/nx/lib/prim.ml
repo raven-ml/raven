@@ -1619,14 +1619,18 @@ let rule : type r. r prim -> Route.rule =
           Axes t
       | Elementwise -> invalid_arg "Prim.rule: a loop's rule")
   | Gather { axis; idx; x } ->
-      (* [x]'s axis is gone from the results, which read it at positions:
-         cut, each device gathers from its tile ({!Partial}), whose results
-         stack along a new leading axis, a [complex128]'s bits along a new
-         last one too. Where those pass the greatest rank, it is whole. *)
+      (* The positions have the results' shape. [x]'s axis is gone from the
+         results, which read it at positions: cut, each device gathers from its
+         tile ({!Partial}), whose results stack along a new leading axis, a
+         [complex128]'s bits along a new last one too. Where those pass the
+         greatest rank, it is whole. The positions' [k] axes from [axis] replace
+         it, so [x]'s later axes are the results' [k - 1] further. *)
       let pairs = match dtype x with D.Complex128 -> 1 | _ -> 0 in
-      let stacks = rank x + 1 + pairs <= L.max_rank in
+      let stacks = rank idx + 1 + pairs <= L.max_rank in
+      let k = rank idx - rank x + 1 in
       let source a =
-        if a <> axis then Route.Becomes a
+        if a < axis then Route.Becomes a
+        else if a > axis then Becomes (a + k - 1)
         else if stacks then Reduced axis
         else Whole
       in
@@ -1647,17 +1651,29 @@ let rule : type r. r prim -> Route.rule =
         if i <> a then Route.Becomes i else if stacks then Reduced a else Whole
       in
       Axes [| runs; Array.copy runs; Array.init (rank x) source |]
-  | Scatter { axis; idx; updates; into; _ } ->
-      (* [into]'s axis is the results', which take the updates at
-         positions: cut, each device writes those in its window
-         ({!Partial}). Positions and updates cut along it close each
-         device's partial results by the combine ({!Partial}), whose
-         stack, of one more axis than [into], passes no greatest rank;
-         at that rank they are read whole along it. *)
+  | Scatter { combine; axis; idx; updates; into; _ } ->
+      (* [into]'s axis is the results', which take the updates at positions:
+         cut, each device writes those in its window ({!Partial}). The
+         positions' and the updates' [k] axes from [axis] replace it, so their
+         later axes are the results' [k - 1] before. Cut along one of the [k],
+         they close each device's partial results by the combine ({!Partial}),
+         whose stack, of one more axis than [into] for each, passes no greatest
+         rank; past that rank they are read whole along it. A [Set] keeps the
+         last update in C order, which is the tiles' order along the first of
+         the [k] alone: it reads the others whole. *)
+      let k = rank updates - rank into + 1 in
       let summed = rank into < L.max_rank in
-      let along = if summed then Route.Reduced axis else Whole in
+      let later =
+        match combine with
+        | Set -> false
+        | Add | Max | Min -> rank into + k <= L.max_rank
+      in
       let read r =
-        Array.init r (fun a -> if a = axis then along else Route.Becomes a)
+        Array.init r (fun a ->
+            if a < axis then Route.Becomes a
+            else if a >= axis + k then Becomes (a - k + 1)
+            else if if a = axis then summed else later then Reduced a
+            else Whole)
       in
       let target a = if a = axis then Route.Indexed axis else Becomes a in
       Axes
@@ -2190,11 +2206,16 @@ let gather_shape ~by axis idx x =
 let gather_ranges_shape ~by size starts ends x =
   shaped ~by (Shape.gather_ranges ~size (shape starts) (shape ends) (shape x))
 
-(* A scatter's result's shape: its rule, and an [Add] of a dtype it takes. *)
+(* A scatter's result's shape, and an [Add] of a dtype it takes. A scatter is a
+   gather's transpose: its updates fit [into] as a gather's positions fit its
+   operand. A refusal is worded as the kernel's rule words it. *)
 let scatter_shape ~by (combine : Nx_kernel.combine) axis idx updates into =
   if combine = Add && not (P.accepts2 (Binary Add) (dtype into)) then
     invalid_argf "%s: Add does not take %s" by (D.name (dtype into));
-  shaped ~by (Shape.scatter ~axis (shape into) (shape idx) (shape updates))
+  let s = shape into and u = shape updates and i = shape idx in
+  match Shape.gather ~axis u s with
+  | Ok _ when i = u -> s
+  | Ok _ | Error _ -> shaped ~by (Shape.scatter ~axis s i u)
 
 (* A sort's values' shape, and its positions': its rule. *)
 let sort_shape ~by axis k x = shaped ~by (Shape.sort ~axis ~k (shape x))

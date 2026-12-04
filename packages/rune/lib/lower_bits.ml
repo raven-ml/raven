@@ -99,8 +99,13 @@ let take ?(clamped = false) u axis p =
         (Shape.reshape (Shape.arange ~dtype:Weak_int e) (dims along))
         (dims t)
     in
+    (* [p]'s axes from [axis], one more than it has more than [u], replace
+       [u]'s: [u]'s later axes are [p]'s that many further. *)
+    let further = List.length t - List.length s in
     let term d =
-      let v = if d = axis then at else laid d in
+      let v =
+        if d = axis then at else laid (if d < axis then d else d + further)
+      in
       match stride d with 1 -> v | k -> Ops.mul v (Ops.int k)
     in
     let offset =

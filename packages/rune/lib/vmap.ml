@@ -933,7 +933,39 @@ let rule (type r) n held i ~by (op : r Prim.t) : r =
              carry;
              at;
            })
+  | Gather g when Option.is_none (Prim.payload i g.x) ->
+      (* An operand that carries no lane is read as it is: the lanes are one
+         more axis of positions, at [axis], which the result has first. A rule
+         sized by the operand, as the reverse rule's zeros, then holds one of
+         it, whatever the number of lanes. *)
+      let idx = Nx.moveaxis 0 g.axis (b g.idx) in
+      results i ~by op (fun () ->
+          let y = Prim.eval ~by (Gather { g with idx }) in
+          [| Batch (Program.V (Nx.moveaxis g.axis 0 y)) |])
   | Gather g -> batched (Gather { axis = g.axis + 1; idx = b g.idx; x = b g.x })
+  | Gather_ranges g when Option.is_none (Prim.payload i g.x) ->
+      (* A source that carries no lane is read as it is, as a gather's is: the
+         lanes' runs give their positions ({!Ranges.positions}), the lanes one
+         more axis of them at the runs' axis, and one gather reads the source
+         there. *)
+      results i ~by op (fun () ->
+          let eval = { Ranges.eval = (fun op -> Prim.eval ~by op) } in
+          let starts = b g.starts and ends = b g.ends in
+          let a = Nx.ndim g.starts - 1 in
+          let pos = Ranges.positions eval ~size:g.size starts ends in
+          let pos = Nx.moveaxis 0 a pos in
+          let s = Nx.shape g.x in
+          let cells = Array.sub s (a + 1) (Array.length s - a - 1) in
+          let idx =
+            Nx.broadcast_to
+              (Array.append (Nx.shape pos) cells)
+              (Nx.reshape
+                 (Array.append (Nx.shape pos)
+                    (Array.make (Array.length cells) 1))
+                 pos)
+          in
+          let y = Prim.eval ~by (Gather { axis = a; idx; x = g.x }) in
+          [| Batch (Program.V (Nx.moveaxis a 0 y)) |])
   (* The lanes become a lead axis of the runs and the source. *)
   | Gather_ranges g ->
       batched

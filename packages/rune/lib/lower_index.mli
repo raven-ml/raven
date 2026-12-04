@@ -60,14 +60,16 @@ val scatter :
   updates:Ops.t ->
   Ops.t ->
   Ops.t
-(** [scatter ~dst ~host ~unique ren device d combine ~axis ~idx ~updates
-    into] is [into], a value of [d], with [updates] combined by [combine] at
-    the positions [idx] holds along [axis], as {!Nx_kernel.S.scatter}
-    states, for a program on [device], whose kernels compile for the host's
-    processors where [host] holds ({!Tolk_engine.target}) and are rendered
-    by [ren]. [unique] is the caller's promise that no two updates target
-    one element: where two do, the result there is unspecified. Without it,
-    under [Set], the last update in C order of [updates] wins.
+(** [scatter ~dst ~host ~unique ren device d combine ~axis ~idx ~updates into]
+    is [into], a value of [d], with [updates] combined by [combine] at the
+    positions [idx] holds along [axis], as {!Nx.Prim.Scatter} states: [idx] and
+    [updates] are [into] with [axis] replaced by one axis or more, which the
+    kernel walks as one, in C order. It is for a program on [device], whose
+    kernels compile for the host's processors where [host] holds
+    ({!Tolk_engine.target}) and are rendered by [ren]. [unique] is the caller's
+    promise that no two updates target one element: where two do, the result
+    there is unspecified. Without it, under [Set], the last update in C order of
+    [updates] wins.
 
     For [n] positions and [k] updates along [axis], nx's kernel stores [n + k]
     elements. The scatter combines the updates in a kernel of its own, into

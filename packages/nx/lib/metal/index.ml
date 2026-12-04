@@ -379,12 +379,15 @@ let gather ~gpu ~ops ~axis ~dst idx x =
     let b = Plan.make ~gpu in
     let ds = L.strides (L.contiguous (Iarray.of_array ys)) in
     let xs = strides_of x and is = strides_of idx in
+    (* The positions' [k] axes from [axis] replace [x]'s one: along them [x]
+       steps 0, and its later axes are the result's [k - 1] further. *)
+    let k = Array.length is - Array.length xs + 1 in
+    let source a =
+      if a < axis then xs.(a) else if a < axis + k then 0 else xs.(a - k + 1)
+    in
     let axes =
       Array.mapi
-        (fun a e ->
-          ax e ~sd:(Iarray.get ds a)
-            ~ss:(if a = axis then 0 else xs.(a))
-            ~si:is.(a))
+        (fun a e -> ax e ~sd:(Iarray.get ds a) ~ss:(source a) ~si:is.(a))
         ys
     in
     let ix = slot b ops idx in

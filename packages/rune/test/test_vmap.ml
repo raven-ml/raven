@@ -291,6 +291,24 @@ let cases =
       (Nx.take ~axis:1 (idx [| 2; 0; 7; 1 |]));
     case "take of a constant at a lane's positions" (fun x ->
         Nx.take ~axis:0 (positions x) (konst [| 3 |]));
+    case ~shape:matrix
+      "take of a constant along its second axis at a lane's positions of two \
+       axes" (fun x -> Nx.take ~axis:1 (positions x) (konst [| 2; 3; 2 |]));
+    case "take of a constant's flattening at a lane's positions" (fun x ->
+        Nx.take (positions x) (konst [| 3; 1 |]));
+    case ~shape:(rows 2) "a range gather of a constant at a lane's runs"
+      (fun x ->
+        let starts = positions (row 0 x) and ends = positions (row 1 x) in
+        Nx.Prim.eval ~by:"test"
+          (Gather_ranges { size = 3; starts; ends; x = konst [| 4; 2 |] }));
+    case
+      ~shape:Gen.(map (fun n -> [| 2; 2; 3; n |]) (int_range 0 3))
+      "a range gather of a constant at a lane's runs behind two lead axes"
+      (fun x ->
+        let starts = Nx.sub_s (positions (row 0 x)) 1L in
+        let ends = positions (row 1 x) in
+        Nx.Prim.eval ~by:"test"
+          (Gather_ranges { size = 3; starts; ends; x = konst [| 2; 3; 4; 2 |] }));
     case ~shape:matrix "take_along_axis at a lane's positions" (fun x ->
         Nx.take_along_axis ~axis:1 (positions x)
           (Nx.pad [| (0, 0); (0, 3) |] 1. x));
@@ -1172,6 +1190,52 @@ let test_grad_lanes () =
   let g = Rune.grad' (fun xs -> Nx.sum (Rune.vmap' ~axis:a f xs)) xs in
   equal ~msg:"grad of the map" floats expected (Nx.to_array g)
 
+(* Three lanes of runs behind lead axes [2; 3], of a value no lane carries: the
+   value's gradient, eager and compiled, is the lanes' one by one, exact since
+   its terms are small integers. The runs hold empty runs, negative starts, runs
+   past the axis's end and ends that fall. *)
+let test_grad_ranges () =
+  Rune_support.Compiled.here ();
+  let x =
+    Nx.create f64 [| 2; 3; 5; 2 |]
+      (Array.init 60 (fun i -> Float.of_int ((i mod 11) - 5)))
+  in
+  (* Cycles of 18 and 9 over the 36 runs, so that no two lanes share theirs. *)
+  let cycled c =
+    let n = Array.length c in
+    Nx.create Nx.int64 [| 3; 2; 3; 2 |]
+      (Array.init 36 (fun i -> Int64.of_int c.(i mod n)))
+  in
+  let starts =
+    cycled [| 0; 3; -1; 5; 4; 0; 2; 2; 5; 1; 0; 3; 1; -2; 3; 3; 0; 4 |]
+  and ends = cycled [| 2; 4; 1; 3; 3; 5; 0; 6; 1 |] in
+  let gather s e x =
+    Nx.Prim.eval ~by:"test"
+      (Gather_ranges { size = 4; starts = s; ends = e; x })
+  in
+  (* Weights of the results' shape, [lanes; lead…; size; cells…], so that a
+     result out of place changes the gradient. *)
+  let w =
+    Nx.create f64 [| 3; 2; 3; 4; 2 |]
+      (Array.init 144 (fun i -> Float.of_int ((i mod 7) - 3)))
+  in
+  let loss y = Nx.sum (Nx.mul (Nx.mul y y) w) in
+  let one_by_one x =
+    let lane l = gather (Nx.get [ l ] starts) (Nx.get [ l ] ends) x in
+    loss (Nx.stack (List.init 3 lane))
+  in
+  let mapped x =
+    loss
+      (Rune.vmap
+         T.(pair tensor tensor @-> returns tensor)
+         (fun (s, e) -> gather s e x)
+         (starts, ends))
+  in
+  let expected = codes (Rune.grad' one_by_one x) in
+  equal ~msg:"eager" codes_t expected (codes (Rune.grad' mapped x));
+  equal ~msg:"compiled" codes_t expected
+    (codes (Rune.jit' (Rune.grad' mapped) x))
+
 (* Jacobians *)
 
 (* The kernels [jac] runs for [f x] at [n] elements of [x]. *)
@@ -1644,6 +1708,7 @@ let () =
            @ [
                prop "of compositions" float_compositions law_grad_compose;
                test "of lanes gathered" test_grad_lanes;
+               test "of runs behind lead axes, compiled" test_grad_ranges;
              ]);
          group "draws"
            [

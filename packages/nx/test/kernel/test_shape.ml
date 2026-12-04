@@ -385,6 +385,10 @@ let gathers =
     ("positions from an empty axis", 1, [| 2; 5; 4 |], [| 2; 0; 4 |]);
     ("positions along the last axis", 1, [| 2; 5 |], [| 2; 3 |]);
     ("no position", 0, [| 0 |], [| 3 |]);
+    ("two axes of positions for the axis", 1, [| 2; 5; 6; 4 |], [| 2; 3; 4 |]);
+    ("three axes for the first axis", 0, [| 5; 1; 6; 4 |], [| 3; 4 |]);
+    ("several axes for the last axis, one empty", 1, [| 2; 5; 0 |], [| 2; 3 |]);
+    ("several axes for a vector's axis", 0, [| 2; 2; 2 |], [| 3 |]);
   ]
 
 let test_gather (_, axis, idx, x) =
@@ -395,7 +399,15 @@ let gather_errors =
     ("a negative axis", -1, [| 2 |], [| 2 |]);
     ("an axis past the rank", 1, [| 2 |], [| 2 |]);
     ("another extent off the axis", 1, [| 2; 5; 3 |], [| 2; 3; 4 |]);
-    ("another rank", 1, [| 2; 5 |], [| 2; 3; 4 |]);
+    ("an axis fewer than x", 1, [| 2; 5 |], [| 2; 3; 4 |]);
+    ( "another extent after several axes of positions",
+      1,
+      [| 2; 5; 6; 3 |],
+      [| 2; 3; 4 |] );
+    ( "another extent before several axes of positions",
+      1,
+      [| 3; 5; 6; 4 |],
+      [| 2; 3; 4 |] );
   ]
 
 let test_gather_error (_, axis, idx, x) =
@@ -454,7 +466,12 @@ let scatter_errors =
       [| 9; 4 |],
       [| 8; 4 |] );
     ("another extent off the axis", 0, [| 7; 4 |], [| 9; 3 |], [| 9; 3 |]);
-    ("another rank", 0, [| 7; 4 |], [| 9 |], [| 9 |]);
+    ("an axis fewer than into", 0, [| 7; 4 |], [| 9 |], [| 9 |]);
+    ( "several axes of positions for the axis",
+      0,
+      [| 7; 4 |],
+      [| 3; 3; 4 |],
+      [| 3; 3; 4 |] );
     ("a negative axis", -1, [| 2 |], [| 2 |], [| 2 |]);
     ("an axis past the rank", 1, [| 2 |], [| 2 |], [| 2 |]);
   ]
@@ -1233,11 +1250,13 @@ let () =
                ];
              group "gather"
                [
-                 cases "is idx, of x's rank and extents but along axis" ~id:fst4
-                   gathers test_gather;
                  cases
-                   "is an Error for an axis outside [0, rank), or idx of \
-                    another rank or extent off the axis"
+                   "is idx, x's shape with axis replaced by one axis or more"
+                   ~id:fst4 gathers test_gather;
+                 cases
+                   "is an Error for an axis outside [0, rank), or idx of fewer \
+                    axes than x or of another extent off those that replace \
+                    the axis"
                    ~id:fst4 gather_errors test_gather_error;
                ];
              group "gather_ranges"

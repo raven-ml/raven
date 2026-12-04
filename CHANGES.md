@@ -692,6 +692,12 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- `Rune.vmap` reads a value that depends on no lane as it is in a gather at a
+  lane's positions or runs, as `Nx.take`'s: the gradient through the map has
+  the value's size, where it had one copy a lane.
+- `Rune.grad` of `Nx.take` at positions of several axes adds a row's
+  contributions in the order of the positions' flattening, as `Rune.jit` of it
+  did: the two agree bit for bit, and the eager one's last bits change.
 - `Rune.grad` and `Rune.vjp` now state that the backward pass computes no
   cotangent for an untracked operand of an elementwise operation or of a
   contraction, and that `Nx.cast` between float dtypes casts its cotangent back.
@@ -3954,6 +3960,14 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- **Breaking:** `Nx.take` at positions of several axes reads its value as it
+  is, so a gradient through it has the value's size. `Nx.Prim.Gather`'s `idx`
+  has the result's shape, as `Nx_kernel.S.gather` takes it.
+- **Breaking:** a `take` whose result has `Nx_array.Layout.max_rank` axes raises
+  over a value cut along `axis`, where it read its positions flattened, and
+  keeps a cut of its positions, where it raised.
+- `Nx.Prim.Scatter` takes positions and updates of several axes for `into`'s
+  one. `Nx.scatter` raises on updates of another rank than its value's.
 - `Nx.Prim.inert ~name refusal` makes an interpretation that only owns traced
   values: every function of nx that refuses one raises `by ^ ": " ^ refusal`.
   `Nx.check`'s stand-ins raise that way, and `Nx.Prim.twinned` refuses one.

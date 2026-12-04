@@ -73,24 +73,24 @@ type axis =
           results reads the operand's axis at its range along [a]. *)
   | Whole
       (** Read whole on each device: an axis the operation acts along, as a
-          [Moments] or [Logsumexp] scan's, a sort's, a transform's, a
-          scatter's axis of its positions and updates into a target of the
-          greatest rank, one
-          a padded load pads, crops or windows, and one an assembly joins
-          or pads along. *)
+          [Moments] or [Logsumexp] scan's, a sort's, a transform's, an axis of a
+          scatter's positions and updates that replaces its target's and that
+          its partial results do not close, one a padded load pads, crops or
+          windows, and one an assembly joins or pads along. *)
   | Reduced of int
-      (** Gone from the results: a reduction's axes, a contraction's
-          contracting pairs, a gather's source axis, a scatter's axis of
-          its positions and updates into a target below the greatest rank,
-          and [b]'s axis of [Rows]' groups ({!Nx_kernel.type-segments}), but one a padded load
-          of the reduction pads, crops or windows, which is [Whole] for every
-          load. The axes of [Reduced f] for one factor [f] range over one
-          index: a reduction's axis [a] is [Reduced a] in each load, a
-          gather's [a] is [Reduced a], a contraction's pair [p] is
-          [Reduced p] in both operands, and the axis of [b]'s groups, which
-          no axis of [a] shares, is the factor after the pairs. Read whole on
-          each device, or cut where the operand lies so, each factor alike in
-          every operand ({!route}). *)
+      (** Gone from the results: a reduction's axes, a contraction's contracting
+          pairs, a gather's source axis, each axis of a scatter's positions and
+          updates that replaces its target's and that its partial results close:
+          all of them under [Add], [Max] and [Min] and the first under [Set],
+          below the greatest rank, and [b]'s axis of [Rows]' groups
+          ({!Nx_kernel.type-segments}), but one a padded load of the reduction
+          pads, crops or windows, which is [Whole] for every load. The axes of
+          [Reduced f] for one factor [f] range over one index: a reduction's
+          axis [a] is [Reduced a] in each load, a gather's [a] is [Reduced a], a
+          contraction's pair [p] is [Reduced p] in both operands, and the axis
+          of [b]'s groups, which no axis of [a] shares, is the factor after the
+          pairs. Read whole on each device, or cut where the operand lies so,
+          each factor alike in every operand ({!route}). *)
   | Blocks of { factor : int; extent : int }
       (** Gone from the results as [Reduced factor] is, its index the block
           of the factor's index it holds: a contraction's scale along a

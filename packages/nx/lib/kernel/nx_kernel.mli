@@ -591,9 +591,11 @@ module Shape : sig
   (** {1:index Gathers, scatters and sorts} *)
 
   val gather : axis:int -> t -> t -> t result
-  (** [gather ~axis idx x] is the shape of a gather of [x] at positions of
-      shape [idx]: [idx], which has [x]'s rank and extents but along
-      [axis]. *)
+  (** [gather ~axis idx x] is the shape of a gather of [x] at positions of shape
+      [idx]: [idx], which is [x] with axis [axis] replaced by [k] axes, [k]
+      being [rank idx - rank x + 1]. It is an [Error] unless [axis] is an axis
+      of [x], [k] is at least [1], and [idx]'s extents before [axis] and from
+      [axis + k] are [x]'s before and after [axis]. *)
 
   val gather_ranges : size:int -> t -> t -> t -> t result
   (** [gather_ranges ~size starts ends x] is the shape of a range gather's
@@ -798,10 +800,19 @@ module type S = sig
 
   (** {1:index Gathers and scatters}
 
-      A gather reads, and a scatter writes, at positions along [axis] that
-      an [int64] array holds, one per element. A gather and a scatter by
-      [Set] are moves. Where the updates [u1], …, [un], in C order of their
-      indices, land on one element [x], a scatter stores there:
+      A gather reads, and a scatter writes, at positions along [axis] that an
+      [int64] array holds, one per element of the gather's result and of the
+      scatter's updates. A gather's positions may have several axes for [x]'s
+      one ({!gather}); a scatter's positions and updates have [into]'s rank, nx
+      merging an [Nx.Prim.Scatter]'s several axes into one above the kernels: by
+      a view, or, where no single axis lays them out in memory, by a {!map} of
+      [Copy] into memory it frees after the call. Before such a copy nx calls
+      {!scatter} with the same combine, [unique] and dtypes over arrays of no
+      element and of the same extents along [axis], which a library answers as
+      it answers the scatter ({!S}), and copies only where that call answers
+      [Done]. A gather and a scatter by [Set] are moves. Where the updates [u1],
+      …, [un], in C order of their indices, land on one element [x], a scatter
+      stores there:
       - for [Set], [un];
       - for [Add], the sum by {!Nx_kernel.Prog.Add} of [x] and [u1] to [un],
         with no [+0] before [x], so that a [-0] target and [-0] updates sum to
@@ -818,7 +829,11 @@ module type S = sig
 
   val gather : axis:int -> dst:('v, 's) a -> index -> ('v, 's) a -> answer
   (** [gather ~axis ~dst idx x] stores into [dst] at each index [j] [x]'s
-      element at [j] with axis [axis] replaced by [idx]'s element at [j]. A
+      element at [j] with the [k] coordinates from [axis] replaced by the one
+      position [idx] holds at [j]. [idx] has [dst]'s shape, [x]'s with axis
+      [axis] replaced by [k] axes ({!Nx_kernel.Shape.gather}): [x] has no axis
+      for the further [k - 1] and is read at one index along [axis] whatever
+      [j]'s coordinates along them. With [k = 1], [idx] has [x]'s rank. A
       position outside \[[0], [d]), [d] [x]'s extent along [axis], reads the
       element of zero bits: [+0], [false], [0 + 0i]. *)
 

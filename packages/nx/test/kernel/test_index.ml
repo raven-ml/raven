@@ -97,20 +97,32 @@ let run_of x ~start ~n =
 
 (* Gathers *)
 
-(* The gather's elements by its sentence: [x]'s element at each index with the
-   axis replaced by the position there, the element of zero bits outside the
-   axis. *)
+(* The number of axes of [c]'s positions that replace [x]'s one. *)
+let position_axes c =
+  Array.length (shape_of c.idx) - Array.length (shape_of c.x) + 1
+
+(* The gather's elements by its sentence: [x]'s element at each index with its
+   coordinates along the positions' axes replaced by the position there, the
+   element of zero bits outside the axis. *)
 let gather_expected c =
   let xs = shape_of c.x and is = shape_of c.idx in
   let es = elements c.x and ps = positions c.idx in
   let z = zero (dtype_of c.x) in
+  let further = position_axes c - 1 in
   Array.init (total is) (fun k ->
       let p = ps.(k) in
       if p < 0L || p >= Int64.of_int xs.(c.axis) then z
       else
         let i = index_of is k in
-        i.(c.axis) <- Int64.to_int p;
-        es.(flat xs i))
+        let j =
+          Array.mapi
+            (fun a _ ->
+              if a < c.axis then i.(a)
+              else if a = c.axis then Int64.to_int p
+              else i.(a + further))
+            xs
+        in
+        es.(flat xs j))
 
 let law_gather (b : Support.backend) c =
   let (D.Any dt as d) = dtype_of c.x in
@@ -189,6 +201,28 @@ let gather_examples =
 
 let gathers = Gen.with_pp pp_gather (gather_gen ())
 
+(* Positions of two or three axes for the one of [x]: [x] has no axis for the
+   further ones, and its later axes are the result's that many further. *)
+let law_gather_wide (b : Support.backend) c =
+  let want = gather_expected c in
+  let n = Int64.of_int (shape_of c.x).(c.axis) in
+  let k = position_axes c in
+  cover "two axes of positions" (k = 2);
+  cover "three axes of positions" (k = 3);
+  cover "axes of x after the positions'"
+    (c.axis < Array.length (shape_of c.x) - 1 && want <> [||]);
+  cover "a position outside the axis"
+    (Array.exists (fun p -> p < 0L || p >= n) (positions c.idx));
+  cover "positions broadcast along an axis" (List.mem "idx broadcast" c.gviews);
+  cover "positions permuted" (List.mem "idx permuted" c.gviews);
+  cover "no position" (want = [||]);
+  equal (array string) want (elements (gathered b ~axis:c.axis c.idx c.x))
+
+let wide_gathers =
+  let extent = Gen.frequency [ (1, Gen.constant 0); (6, Gen.int_range 1 3) ] in
+  Gen.with_pp pp_gather
+    (gather_gen ~further:(Gen.array ~size:(Gen.int_range 1 2) extent) ())
+
 (* Σ gather x p · y = Σ x · scatter Add 0 p y, in wrapping int64: a position
    outside the axis reads zero in one and drops its write in the other. *)
 let law_adjoint (b : Support.backend) (c, seed) =
@@ -232,7 +266,22 @@ let gather_misfits =
      let* x = Nx_array_gen.shape in
      let* axis = axis_near x in
      let* n = int_range 0 4 in
-     let* idx = near (along x axis n) in
+     let* more = array ~size:(int_range 0 2) (int_range 0 3) in
+     let r = Array.length x in
+     (* One axis of positions or more in the place of [x]'s, where [x] has the
+        axis. *)
+     let wide =
+       if axis < 0 || axis >= r then along x axis n
+       else
+         Array.concat
+           [
+             Array.sub x 0 axis;
+             [| n |];
+             more;
+             Array.sub x (axis + 1) (r - axis - 1);
+           ]
+     in
+     let* idx = near wide in
      let+ dst = near idx in
      { along = axis; shapes = [| x; idx; dst |] })
 
@@ -1008,6 +1057,10 @@ let laws (d : Support.declared) =
             "reads x at each position, the element of zero bits outside the \
              axis"
             gathers (run law_gather);
+          prop
+            "reads x as it is at positions of several axes for its one, never \
+             broadcast along them"
+            wide_gathers (run law_gather_wide);
           prop "and a scatter by Add are adjoint" int_gathers (run law_adjoint);
           prop
             "a call Shape.gather does not fit is not Done and writes nothing \

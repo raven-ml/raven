@@ -1604,27 +1604,77 @@ let kept_cuts =
       cases "keep its cut on the axis it becomes, as at a batch of two"
         ~id:(fun c -> c.name)
         kept_rows law_kept;
-      (* take's positions of two axes keep their shape below the greatest rank;
-         at it, they are read flattened. *)
-      test "take of a result of the greatest rank reads its positions flattened"
-        (fun () ->
+      (* take's positions keep their axes at every rank. In a result of the
+         greatest rank the operand's axis is read whole, so a cut along it
+         raises, and a cut of the positions still goes to its axis. *)
+      test
+        "take of a result of the greatest rank raises over an operand cut \
+         along the axis" (fun () ->
           let y = counting (Array.append [| 2 |] (Array.make 30 1)) in
+          let p = positions (fun _ x -> x) 0 [| 2; 2 |] 2 in
+          let y' = Nx.place (Mem.split ~axis:0) y in
+          invalid ~by:"Nx.take" (fun () ->
+              Nx.take ~axis:0 (Nx.place Mem.on p) y'));
+      test
+        "take of a result one below the greatest rank reads an operand cut \
+         along the axis" (fun () ->
+          let y = counting (Array.append [| 2 |] (Array.make 29 1)) in
           let p = positions (fun _ x -> x) 0 [| 2; 2 |] 2 in
           let want = Nx.to_array (Nx.take ~axis:0 p y) in
           let y' = Nx.place (Mem.split ~axis:0) y in
           let got = Nx.take ~axis:0 (Nx.place Mem.on p) y' in
           equal (array float_exact) want (Nx.to_array (Nx.place Nx.Host.on got)));
       test
-        "take of a result of the greatest rank raises over positions cut along \
+        "take of a result of the greatest rank keeps its positions' cut along \
          an axis of one element" (fun () ->
-          let y =
-            Nx.place Mem.on (counting (Array.append [| 2 |] (Array.make 30 1)))
+          let y = counting (Array.append [| 2 |] (Array.make 30 1)) in
+          let p = positions (fun _ x -> x) 0 [| 1; 2 |] 2 in
+          let want = Nx.take ~axis:0 p y in
+          let got =
+            Nx.take ~axis:0 (Nx.place (Mem.split ~axis:0) p) (Nx.place Mem.on y)
           in
-          let p =
-            Nx.place (Mem.split ~axis:0)
-              (positions (fun _ x -> x) 0 [| 1; 2 |] 2)
+          equal (placement ()) (Mem.split ~axis:0) (Nx.placement got);
+          holds_own want got);
+      test
+        "take of a 0-d position from an operand of the greatest rank raises \
+         where it lies cut along the axis" (fun () ->
+          let y = counting (Array.append [| 2 |] (Array.make 31 1)) in
+          let p = positions (fun _ x -> x) 0 [||] 2 in
+          let want = Nx.to_array (Nx.take ~axis:0 p y) in
+          equal (array float_exact) want
+            (Nx.to_array
+               (Nx.place Nx.Host.on
+                  (Nx.take ~axis:0 (Nx.place Mem.on p) (Nx.place Mem.on y))));
+          invalid ~by:"Nx.take" (fun () ->
+              Nx.take ~axis:0 (Nx.place Mem.on p)
+                (Nx.place (Mem.split ~axis:0) y)));
+      test "take of a result past the greatest rank raises naming the limit"
+        (fun () ->
+          let y = counting (Array.append [| 2 |] (Array.make 30 1)) in
+          let p = positions (fun _ x -> x) 0 [| 1; 1; 2 |] 2 in
+          raises
+            (Invalid_argument
+               (Printf.sprintf "Nx.take: shape [%s] has 33 axes, more than 32"
+                  (String.concat "; "
+                     (List.init 33 (fun i -> if i = 2 then "2" else "1")))))
+            (fun () -> Nx.take ~axis:0 p y));
+      (* A selection's gather of positions of two axes that would stack past the
+         greatest rank over a cut axis reads them flattened, then spread: the
+         selection computes. *)
+      test
+        "slice by positions of two axes and a dropped axis reads an operand of \
+         31 axes cut along the positions' axis" (fun () ->
+          let y = counting (Array.append [| 2; 3 |] (Array.make 29 1)) in
+          let p = positions (fun _ x -> x) 0 [| 1; 2 |] 2 in
+          let want = Nx.slice [ T p; I 0 ] y in
+          let got =
+            Nx.slice
+              [ T (Nx.place Mem.on p); I 0 ]
+              (Nx.place (Mem.split ~axis:0) y)
           in
-          invalid ~by:"Nx.take" (fun () -> Nx.take ~axis:0 p y));
+          equal (array int) (Nx.shape want) (Nx.shape got);
+          equal (array float_exact) (Nx.to_array want)
+            (Nx.to_array (Nx.place Nx.Host.on got)));
       (* 29 axes of other extents and 4 of one element in both pass the greatest
          rank: the all-unit axes fold out. *)
       test "kron past the greatest rank raises over a cut axis of one element"

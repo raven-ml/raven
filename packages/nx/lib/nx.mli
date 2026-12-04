@@ -406,35 +406,33 @@ val devices : ?kernels:(module Nx_kernel.S) -> Rig.t list -> (module Devices)
 
 (** {2:routing Routing}
 
-    Each device computes its window of an operation's result from the
-    windows of the operands it holds. So a result whose bits {!Nx_kernel}
-    fixes, an integer, a boolean, an extreme, a position, a movement's, a
-    gather's or a map of kinds {!Nx_kernel.Prog} defines exactly, has the
-    bits one device gives, wherever its operands lie, a NaN's sign and
-    payload aside. A float or complex result may round otherwise, within the
-    bound its function states: a fold over a cut axis, as a reduction or a
-    scan ({!section-reductions}), a {!scatter}'s [Add] or an {!attention},
-    and a contraction cut along any axis, whose association follows its
-    extents ({!section-contraction}).
-    Where some device's windows hold elements, a device whose windows of the
-    results hold none computes nothing. The result lies at the union of the
-    operands' cuts, joined in operand order, or, where that order cannot
-    read an operand where it lies, with a gather's or a scatter's positions
-    last. A cut of an axis that becomes a result axis cuts that axis over
-    the same devices. A cut of an axis read whole cuts nothing. A cut of an
-    axis that a reduction or a contraction sums makes the devices compute by
-    partials where every operand holding the axis is cut alike, and cuts
-    nothing in the result; so does one of the axis a gather reads at
-    positions, and one of the axis along which a scatter reads its positions
-    and updates, but where the partials, stacked along a new axis, would
-    pass {!Nx_array.Layout.max_rank} axes: a gather of an [x] of that many
-    axes, or of a [complex128] one of one fewer, and a scatter into one of
-    that many read the axis whole. One along a scan's axis stays in it, and
-    so does one along the axis a scatter writes at positions, each device
-    writing the updates that land in its window. A product asked for its sum
-    leaves the result a sum over the devices that cut the axis instead
-    ({!section-contraction}). An operand whole on every device is read by a
-    view of each device's window.
+    Each device computes its window of an operation's result from the windows of
+    the operands it holds. So a result whose bits {!Nx_kernel} fixes, an
+    integer, a boolean, an extreme, a position, a movement's, a gather's or a
+    map of kinds {!Nx_kernel.Prog} defines exactly, has the bits one device
+    gives, wherever its operands lie, a NaN's sign and payload aside. A float or
+    complex result may round otherwise, within the bound its function states: a
+    fold over a cut axis, as a reduction or a scan ({!section-reductions}), a
+    {!scatter}'s [Add] or an {!attention}, and a contraction cut along any axis,
+    whose association follows its extents ({!section-contraction}). Where some
+    device's windows hold elements, a device whose windows of the results hold
+    none computes nothing. The result lies at the union of the operands' cuts,
+    joined in operand order, or, where that order cannot read an operand where
+    it lies, with a gather's or a scatter's positions last. A cut of an axis
+    that becomes a result axis cuts that axis over the same devices. A cut of an
+    axis read whole cuts nothing. A cut of an axis that a reduction or a
+    contraction sums makes the devices compute by partials where every operand
+    holding the axis is cut alike, and cuts nothing in the result; so does one
+    of the axis a gather reads at positions, and one of the axis along which a
+    scatter reads its positions and updates, but where the partials, stacked
+    along a new axis, would pass {!Nx_array.Layout.max_rank} axes: a gather
+    whose result has that many axes, or a [complex128] one of one fewer, and a
+    scatter into one of that many read the axis whole. One along a scan's axis
+    stays in it, and so does one along the axis a scatter writes at positions,
+    each device writing the updates that land in its window. A product asked for
+    its sum leaves the result a sum over the devices that cut the axis instead
+    ({!section-contraction}). An operand whole on every device is read by a view
+    of each device's window.
 
     On a set whose devices are of several architectures ({!Rig.arch}), such
     as a GPU beside a software device under a compiler, each step that computes
@@ -1455,15 +1453,17 @@ val take : ?axis:int -> 'd int64_t -> ('v, 's, 'd) t -> ('v, 's, 'd) t
 (** [take ~axis p x] replaces [x]'s axis [axis] by [p]'s axes, reading [x] at
     each position [p] holds; without [axis], [flatten x] is read. A position
     outside [\[0, d)] reads zero. A gather, which has the bits it has on one
-    device wherever [x] lies, cut along [axis] too, but at the greatest
-    rank, where it reads [axis] whole ({!section-routing}). Positions that
-    cannot be read where they lie move first to the devices that read them.
-    Positions of two axes or more give each cut, one along an axis of one
-    element included, to the result's axis it becomes, but in a result of
-    {!Nx_array.Layout.max_rank} axes, one fewer for [complex128]: there they
-    are read as {!flatten} reads them, and a cut that it merges raises.
+    device wherever [x] lies, cut along [axis] too, but where the result, or [x]
+    at a 0-d [p], has {!Nx_array.Layout.max_rank} axes, [max_rank - 1] or more
+    for [complex128]: there it reads [axis] whole ({!section-routing}).
+    Positions that cannot be read where they lie move first to the devices that
+    read them. Each cut of the positions, one along an axis of one element
+    included, goes to the result's axis it becomes. [x] is read as it is, never
+    broadcast along [p]'s axes: what a transformation sizes by [x], as a
+    gradient, has [x]'s size.
 
-    Raises [Invalid_argument] if [axis] is not an axis of [x]. *)
+    Raises [Invalid_argument] if [axis] is not an axis of [x], or the result
+    would have more than {!Nx_array.Layout.max_rank} axes. *)
 
 val take_along_axis :
   axis:int -> 'd int64_t -> ('v, 's, 'd) t -> ('v, 's, 'd) t
@@ -1571,8 +1571,8 @@ val scatter :
     and payload unpromised.
 
     Raises [Invalid_argument] if [axis] is not an axis of [x], [p] and [u]
-    differ in shape, their shape differs from [x]'s off [axis], or [combine]
-    is [Add] and the dtype is boolean. *)
+    differ in shape, their rank is not [x]'s, their shape differs from [x]'s off
+    [axis], or [combine] is [Add] and the dtype is boolean. *)
 
 (** {1:arith Arithmetic}
 
@@ -6493,11 +6493,17 @@ module Prim : sig
         x : ('v, 's, 'd) nx;
       }
         -> ('v, 's, 'd) nx t
-        (** [x] read at the positions [idx] holds along [axis]: [idx] has [x]'s
-            rank and its extents off [axis], and the result [idx]'s shape. A
-            position outside [x]'s axis reads the element of zero bits. Over
-            an [x] cut along [axis] it computes as {!take} does
-            ({!section-routing}). *)
+        (** [x] read at the positions [idx] holds along [axis]. [idx] has the
+            result's shape: [x]'s with axis [axis] replaced by [k] axes, [k]
+            being [rank idx - rank x + 1], at least [1]. The result's element at
+            an index is [x]'s at that index with its [k] coordinates from [axis]
+            replaced by the one position [idx] holds there. [x] has no axis for
+            the further [k - 1], and is never broadcast along them. A position
+            outside [x]'s axis reads the element of zero bits. A cut of an axis
+            of [idx] cuts that axis of the result, and a cut of [x]'s axis [a]
+            the result's [a] before [axis] and [a + k - 1] after it. Over an [x]
+            cut along [axis] it computes as {!take} does ({!section-routing}).
+        *)
     | Gather_ranges : {
         size : int;
         starts : (int64, Dtype.int64_elt, 'd) nx;
@@ -6525,10 +6531,30 @@ module Prim : sig
         into : ('v, 's, 'd) nx;
       }
         -> ('v, 's, 'd) nx t
-        (** [into] with each update combined at its own index with axis [axis]
-            replaced by [idx]'s element there, in C order of [updates]
-            ({!Nx_kernel.S.scatter}); [idx] and [updates] have one shape,
-            [into]'s off [axis]. [unique] promises distinct targets. *)
+        (** [into] with each update combined at its own index with its [k]
+            coordinates from [axis] replaced by the one position [idx] holds
+            there, in C order of [updates]: a {!Gather}'s transpose. [idx] and
+            [updates] have one shape, [into]'s with axis [axis] replaced by [k]
+            axes, [k] being [rank updates - rank into + 1], at least [1]. Two
+            updates of one element differ only along those axes. [unique]
+            promises distinct targets.
+
+            The kernel's scatter ({!Nx_kernel.S.scatter}) takes the [k] axes as
+            one. Where [k > 1] and their elements do not lie in memory as one
+            axis lays them, as under a transpose, the positions or the updates
+            are first copied on their device: positions repeated across the rows
+            they select once, [8] bytes each, and updates whole. The copies are
+            freed when the scatter is done or raises. A library that declines
+            the scatter is asked before any copy, and one that declines the copy
+            declines the scatter.
+
+            Positions and updates cut along [axis] close as {!scatter}'s do
+            ({!section-routing}). Cut along a later one of the [k] axes they
+            close alike under [Add], [Max] and [Min], where [rank into + k] is
+            at most {!Nx_array.Layout.max_rank}, and are read whole along it
+            past that. A [Set] closes in the tiles' order, which is the updates'
+            C order along the first of the [k] axes alone: it reads the others
+            whole. *)
     | Sort : {
         axis : int;
         descending : bool;

@@ -1941,41 +1941,28 @@ let spread_by ~by axis ps y =
            y)
 
 (* [y] read along [axis] at the positions [p]: [y]'s axis replaced by [p]'s
-   axes. Positions of more than one axis keep their shape: [y] gains [p]'s
-   further axes after [axis], broadcast, and one gather reads it, so that every
-   cut of [p] and of [y] stays on the axis it becomes. Where that gather would
-   pass the greatest rank a gather over a cut [axis] stacks to ({!Prim.Gather}),
-   [p] is read flattened and the result spread, which reads a cut of [p] that
-   the flatten merges whole. *)
+   axes. Positions of more than one axis keep their shape: broadcast across
+   [y]'s other axes they have the result's, and one gather reads [y] as it is
+   ({!Prim.Gather}), so that every cut of [p] and of [y] stays on the axis it
+   becomes. *)
 let take_axis ~by axis p y =
   let s = shape y and ps = shape p in
   let r = Array.length s and k = Array.length ps in
-  (* A [complex128]'s bits stack along one more axis. *)
-  let pairs = if D.bits (dtype y) = 128 then 1 else 0 in
   if k = 0 then squeeze_by ~by ~axes:[ axis ] (gather_axis ~by axis p y)
   else if k = 1 then gather_axis ~by axis p y
-  else if r + k + pairs <= Nx_array.Layout.max_rank then begin
+  else begin
     let before = Array.sub s 0 axis
     and after = Array.sub s (axis + 1) (r - axis - 1) in
-    let further = Array.sub ps 1 (k - 1) in
-    let x =
-      Eval.broadcast ~by
-        (Array.concat [ before; [| s.(axis) |]; further; after ])
-        (unsqueeze_by ~by ~axes:(List.init (k - 1) (fun i -> axis + 1 + i)) y)
-    in
+    let result = Array.concat [ before; ps; after ] in
+    Prim.check_shape ~by (Iarray.of_array result);
     let outside =
       List.filter
         (fun i -> i < axis || i >= axis + k)
         (List.init (r - 1 + k) Fun.id)
     in
-    let idx =
-      Eval.broadcast ~by
-        (Array.concat [ before; ps; after ])
-        (unsqueeze_by ~by ~axes:outside p)
-    in
-    Eval.eval ~by (Value.Gather { axis; idx; x })
+    let idx = Eval.broadcast ~by result (unsqueeze_by ~by ~axes:outside p) in
+    Eval.eval ~by (Value.Gather { axis; idx; x = y })
   end
-  else spread_by ~by axis ps (gather_axis ~by axis p y)
 
 (* Raises if a value [idx] holds is dead: checked before the selection, whose
    operations read them one at a time, a donated one {!Donate.lent}. *)
@@ -2480,7 +2467,13 @@ type combine = Nx_kernel.combine = Set | Add | Max | Min
 
 let scatter ?(combine = Set) ~axis:a p u x =
   let by = "Nx.scatter" in
-  scattered ~by ~axis:(axis ~by x a) combine p u x
+  let a = axis ~by x a in
+  (* {!Prim.Scatter} takes updates of more axes than [x]; this function's have
+     [x]'s rank. *)
+  if ndim u <> ndim x then
+    invalid_argf "%s: updates %a for %a of another rank" by pp_value u pp_value
+      x;
+  scattered ~by ~axis:a combine p u x
 
 (* Reductions and scans *)
 

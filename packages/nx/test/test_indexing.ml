@@ -663,18 +663,21 @@ let get =
 
 (* take, take_along_axis and scatter against their definitions. *)
 
-let law_take (s, axis, ps, p, l) =
+let law_take (s, axis, ps, p, l, lp) =
   let x, data = operand ~l s in
   cover "no axis" (axis = None);
   let r = Array.length s and pr = Array.length ps in
+  cover "positions of several axes" (pr >= 2 && numel ps > 1);
+  cover "positions of several axes laid out of C order"
+    (pr >= 2 && numel ps > 1 && lp <> C_order);
   let s, a, data =
     match axis with Some a -> (s, a, data) | None -> ([| numel s |], 0, data)
   in
   let r = if axis = None then 1 else r in
+  let held, p = laid lp D.Int64 ps (Array.map Int64.of_int p) in
+  let p = Array.map Int64.to_int p in
   let y =
-    match axis with
-    | Some a -> Nx.take ~axis:a (held ps p) x
-    | None -> Nx.take (held ps p) x
+    match axis with Some a -> Nx.take ~axis:a held x | None -> Nx.take held x
   in
   let s' =
     Array.concat [ Array.sub s 0 a; ps; Array.sub s (a + 1) (r - a - 1) ]
@@ -697,17 +700,19 @@ let take =
   group "take"
     [
       prop "replaces an axis by the positions' axes, the flat value without one"
-        ~examples:[ ([| 2; 3 |], None, [| 2 |], [| 5; -1 |], Every_other) ]
+        ~examples:
+          [ ([| 2; 3 |], None, [| 2 |], [| 5; -1 |], Every_other, C_order) ]
         Gen.(
           let* r = int_range 1 3 in
           let* s = array ~size:(constant r) (int_range 1 3) in
           let* axis = option (int_range 0 (r - 1)) in
           let d = match axis with Some a -> s.(a) | None -> numel s in
-          let* pr = int_range 0 2 in
+          let* pr = int_range 0 3 in
           let* ps = array ~size:(constant pr) (int_range 0 3) in
           let* p = array ~size:(constant (numel ps)) (int_range (-1) d) in
-          let+ l = layouts in
-          (s, axis, ps, p, l))
+          let* l = layouts in
+          let+ lp = layouts in
+          (s, axis, ps, p, l, lp))
         law_take;
       raises_naming "Nx.take"
         [
@@ -1128,6 +1133,11 @@ let scatter =
               Nx.scatter ~axis:0
                 (held [| 1; 2 |] [| 0; 0 |])
                 (Nx.zeros Nx.int32 [| 1; 2 |])
+                (x23 ()));
+          r "updates of more axes than the value" (fun () ->
+              Nx.scatter ~axis:0
+                (held [| 2; 2; 3 |] (Array.make 12 0))
+                (Nx.zeros Nx.int32 [| 2; 2; 3 |])
                 (x23 ()));
         ];
     ]

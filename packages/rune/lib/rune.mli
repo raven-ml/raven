@@ -202,15 +202,18 @@
     functions, reductions, scans, movements, pads and windows is that
     contribution, sign of zero included: [grad' (fun x -> Nx.sum (Nx.mul x x))]
     at [-0.] is [-0.]. The contributions through a gather, as [Nx.take]'s, and
-    the copies of a broadcast are summed from [+0.], as [Nx.sum] sums. A read
-    of windows that share elements, as [Nx.sliding_window]'s whose step is
-    below its window, contributes [+0.] to each element it does not read. An
-    element that receives none is [+0.]. A {!scan}'s or an {!iterate}'s carry
-    holds a derivative at every step: where the call or a step gives a carry
-    array none, the next step takes a zero from it, so the derivative may
-    receive zeros of either sign, and NaN where such a zero meets an infinite
-    partial derivative, where the steps written out one after another give
-    none.
+    the copies of a broadcast are summed from [+0.], as [Nx.sum] sums. A gather
+    at positions of several axes sums with those axes as one: outside a compiled
+    program, positions or a cotangent that lie in memory as no single axis lays
+    them, as under a transpose, are first copied on their device
+    ({!Nx.Prim.Scatter}). A read of windows that share elements, as
+    [Nx.sliding_window]'s whose step is below its window, contributes [+0.] to
+    each element it does not read. An element that receives none is [+0.]. A
+    {!scan}'s or an {!iterate}'s carry holds a derivative at every step: where
+    the call or a step gives a carry array none, the next step takes a zero from
+    it, so the derivative may receive zeros of either sign, and NaN where such a
+    zero meets an infinite partial derivative, where the steps written out one
+    after another give none.
 
     {b Selections.} Under reverse mode the cotangent of the operand {!Nx.where}
     does not select is [+0.] there; where that operand's derivative is infinite
@@ -850,7 +853,10 @@ val vmap : ?axis:axis -> ('a -> 'b, 'd) Nx.Ptree.fn -> ('a -> 'b) -> 'a -> 'b
     being its signature, one structure per argument and one for the result. Each
     array of the result is the lanes' arrays at its path stacked along a new
     axis 0, as {!Nx.stack} stacks [f] applied to each lane's rows; one that
-    depends on no lane is broadcast along that axis. [axis] names the map.
+    depends on no lane is broadcast along that axis. [axis] names the map. A
+    gather of a value that depends on no lane, as {!Nx.take}'s at a lane's
+    positions, reads the value as it is, with no copy per lane: its gradient
+    through the map has the value's size.
 
     Each lane computes what [f] computes on its rows, the elements of its arrays
     bit for bit, but for the order in which a float reduction or contraction

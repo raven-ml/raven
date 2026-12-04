@@ -340,9 +340,15 @@ let copy pl ~dst src =
 let gather ~axis ~dst idx x =
   let pl = plan () in
   let xs = strides_of x and is = strides_of idx in
+  (* The positions' [k] axes from [axis] replace [x]'s one: along them [x] steps
+     0, and its later axes are the result's [k - 1] further. *)
+  let k = Array.length is - Array.length xs + 1 in
+  let source a =
+    if a < axis then xs.(a) else if a < axis + k then 0 else xs.(a - k + 1)
+  in
   move pl ~dst:(A.buffer dst) ~dst_byte:0 ~dst_off:(offset_of dst)
     ~unit:(unit_count dst) ~mode:K.move_gather ~shape:(shape_of dst) ~axis
-    ~axes:(fun a -> ((if a = axis then 0 else xs.(a)), is.(a)))
+    ~axes:(fun a -> (source a, is.(a)))
     ~src:(A.buffer x) ~src_off:(offset_of x) ~idx:(A.buffer idx)
     ~idx_off:(offset_of idx)
     ~d:(shape_of x).(axis)

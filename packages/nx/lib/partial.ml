@@ -1698,21 +1698,25 @@ let scatter (type v s d) eng ~by (route : unit Route.t) rule combine unique axis
   let holds j = not (Route.empty (w j)) in
   eng.assemble p shape (Prim.dtype into) (values eng ~by p shape ~holds own)
 
-(* A scatter of updates cut along its axis: device [j] writes its tile of
-   them, at the positions moved to its window's start, into its window,
-   and the tiles' slots close in tile order. Two updates of one target
-   differ only along the axis, so the later tile holds the later in C
-   order.
-   - [Add], in the carrier: the first tile into [into]'s window, every
-     other into [-0], which adds nothing; the slots close by one map adding
-     them, with no [+0] added, and the result rounds once.
+(* A scatter of updates cut along one or more of their [k] axes from [axis],
+   which replace [into]'s: device [j] writes its tile of them, at the positions
+   moved to its window's start, into its window, and the tiles' slots close in
+   tile order. Two updates of one target differ only along the [k] axes. Along
+   the first of them the later tile holds the later in C order, which a [Set]
+   keeps; the rule cuts no other axis of a [Set]'s ({!Prim.rule}).
+
+   - [Add], in the carrier: the first tile into [into]'s window, every other
+   into [-0], which adds nothing; the slots close by one map adding them, with
+   no [+0] added, and the result rounds once.
+
    - [Max] and [Min]: every tile into [into]'s window, which the monoid's
-     idempotence keeps; the slots close by the monoid, whose order puts
-     [-0] below [+0], so its result has the bits a sequence of the updates
-     gives, a NaN for a NaN.
-   - [Set]: every tile into [into]'s window, beside a flag of the targets
-     it wrote; a later tile's flagged target replaces the earlier's, so a
-     target keeps its last tile's last update. *)
+   idempotence keeps; the slots close by the monoid, whose order puts [-0] below
+   [+0], so its result has the bits a sequence of the updates gives, a NaN for a
+   NaN.
+
+   - [Set]: every tile into [into]'s window, beside a flag of the targets it
+   wrote; a later tile's flagged target replaces the earlier's, so a target
+   keeps its last tile's last update. *)
 let summed (type v s d) eng ~by (route : unit Route.t) rule
     (combine : Nx_kernel.combine) unique axis (idx : d Value.index)
     (updates : (v, s, d) Value.t) (into : (v, s, d) Value.t) :
@@ -1721,24 +1725,36 @@ let summed (type v s d) eng ~by (route : unit Route.t) rule
   let set = Devices.set p and ks = Grid.devices (Devices.grid p) in
   let shape = Prim.shape into and su = Prim.shape updates in
   let dt = Prim.dtype into in
-  let tiles = tiles ~by route ~operand:1 su [| axis |] in
+  let k = Array.length su - Array.length shape + 1 in
+  let axes = Array.init k (fun i -> axis + i) in
+  let tiles = tiles ~by route ~operand:1 su axes in
   let cl =
-    closing ~by route ~operand:1 ~axes:[ axis ] ~extent:(fun _ -> su.(axis))
+    closing ~by route ~operand:1 ~axes:(Array.to_list axes)
+      ~extent:(fun a -> su.(a))
       shape
   in
-  (* Device [j]'s scatter of its tile, [f] of its tile's start, its
-     here, its positions and its operands read there. *)
+  (* Device [j]'s scatter of its tile, [f] of whether the tile is the first
+     along each of the [k] axes, its here, its positions and its operands read
+     there. *)
   let own (type a b) j
-      (f : int -> d Devices.placement -> d Value.index -> (v, s, d) Value.t ->
-        (v, s, d) Value.t -> (a, b, d) Value.t) : (a, b, d) Value.t =
-    let w = Devices.window ~by p shape j and t = tiles.(j).(0) in
+      (f :
+        bool ->
+        d Devices.placement ->
+        d Value.index ->
+        (v, s, d) Value.t ->
+        (v, s, d) Value.t ->
+        (a, b, d) Value.t) : (a, b, d) Value.t =
+    let w = Devices.window ~by p shape j and t = tiles.(j) in
     let here = Devices.one set ks.(j) in
     let read i x =
-      view eng ~by ks.(j) (reads rule i (Prim.shape x) w (fun _ -> t)) x
+      view eng ~by ks.(j)
+        (reads rule i (Prim.shape x) w (fun a -> t.(a - axis)))
+        x
     in
     let i = Value.Any (read 0 idx) in
     let i = shift eng ~by E.( - ) w.(axis).start shape.(axis) i in
-    f t.start here (Prim.expect D.Int64 i) (read 1 updates) (read 2 into)
+    let first = Array.for_all (fun (r : M.range) -> r.start = 0) t in
+    f first here (Prim.expect D.Int64 i) (read 1 updates) (read 2 into)
   in
   let scatter here c ?into:fresh idx updates into =
     at eng ~by ?into:fresh here
@@ -1752,9 +1768,9 @@ let summed (type v s d) eng ~by (route : unit Route.t) rule
   | Add ->
       let (D.Any c) = Nx_kernel.carrier (D.Any dt) in
       let tile j =
-        own j (fun start here idx updates into ->
+        own j (fun first here idx updates into ->
             let first =
-              if start = 0 then E.any (E.cast c (E.input 0 dt))
+              if first then E.any (E.cast c (E.input 0 dt))
               else E.any (E.neg (E.const c (D.zero c)))
             in
             let target = map eng ~by here [ Value.Any into ] [ first ] in
@@ -1895,10 +1911,13 @@ let run (type r) eng ~by route (op : r Value.prim) : r =
   | Value.Gather_ranges { size; starts; ends; x } ->
       gather_ranges eng ~by route rule size starts ends x
   | Value.Scatter { combine; unique; axis; idx; updates; into } ->
-      (* The updates are read cut along the axis only where the route
-         closes their tiles by partials. *)
+      (* The updates are read cut along one of their axes that replace [into]'s
+         only where the route closes their tiles by partials. *)
       let cuts = Grid.cuts (Devices.grid route.operands.(1)) in
-      if Array.exists (fun (a, _) -> a = axis) cuts then
+      let k =
+        Array.length (Prim.shape updates) - Array.length (Prim.shape into) + 1
+      in
+      if Array.exists (fun (a, _) -> a >= axis && a < axis + k) cuts then
         summed eng ~by route rule combine unique axis idx updates into
       else scatter eng ~by route rule combine unique axis idx updates into
   | Value.Reduce { layout; axes; prog; reductions; loads; _ } ->

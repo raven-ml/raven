@@ -493,18 +493,21 @@ module Shape = struct
     c.(axis) <- 1;
     Ok c
 
-  let rec same_off axis x y i =
+  let rec same_but axis k y x i =
     i = Array.length x
-    || ((i = axis || x.(i) = y.(i)) && same_off axis x y (i + 1))
+    || (i = axis || y.(if i < axis then i else i + k - 1) = x.(i))
+       && same_but axis k y x (i + 1)
 
-  (* Whether [x] and [y] have one rank and one extent along every axis but
-     [axis]. *)
-  let off_axis axis x y = Array.length x = Array.length y && same_off axis x y 0
+  (* Whether [y] is [x] with axis [axis] replaced by [k] axes, [k] being [rank y
+     - rank x + 1], at least one. *)
+  let replaces axis y x =
+    let k = Array.length y - Array.length x + 1 in
+    k >= 1 && same_but axis k y x 0
 
   let gather ~axis idx x =
     if axis < 0 || axis >= Array.length x then
       errorf "axis %d of an operand of rank %d" axis (Array.length x)
-    else if off_axis axis idx x then Ok idx
+    else if replaces axis idx x then Ok idx
     else errorf "positions %a do not fit %a along axis %d" pp idx pp x axis
 
   let gather_ranges ~size starts ends x =
@@ -526,7 +529,8 @@ module Shape = struct
       errorf "axis %d of a target of rank %d" axis (Array.length into)
     else if idx <> u then
       errorf "positions %a and updates %a differ" pp idx pp u
-    else if off_axis axis u into then Ok into
+    else if Array.length u = Array.length into && replaces axis u into then
+      Ok into
     else errorf "updates %a do not fit %a along axis %d" pp u pp into axis
 
   let sort ~axis ~k x =

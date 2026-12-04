@@ -597,10 +597,14 @@ let lying v =
 let looped ~dst ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
     (c : Nx_kernel.combine) ~axis ~idx ~updates into =
   let s = extents (List.hd (Arith.parts d into)) and t = extents idx in
-  let r = List.length s in
+  let r = List.length t in
+  (* The updates' axes from [axis] to [last] replace [into]'s: the walk takes
+     them as one, in C order. *)
+  let last = axis + r - List.length s in
   let p = numel (List.filteri (fun i _ -> i < axis) s) in
   let q = numel (List.filteri (fun i _ -> i > axis) s) in
-  let n = List.nth s axis and k = List.nth t axis in
+  let n = List.nth s axis
+  and k = numel (List.filteri (fun i _ -> i >= axis && i <= last) t) in
   if c = Add && D.is D.Boolean dt then unlowered "a boolean Add Scatter";
   let w = if D.is D.Complex dt then 2 else 1 in
   let narrow = c = Add && D.is D.Float dt && D.bits dt < 32 in
@@ -636,13 +640,13 @@ let looped ~dst ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
   let rows =
     let spread = spread idx in
     List.for_all
-      (fun i -> i <= axis || List.nth t i = 1 || List.mem i spread)
+      (fun i -> i <= last || List.nth t i = 1 || List.mem i spread)
       (List.init r Fun.id)
   in
   let i =
     if not rows then Shape.reshape idx [ Ops.Int (numel t) ]
     else
-      let first i = if i > axis then Some (Ops.Int 0, Ops.Int 1) else None in
+      let first i = if i > last then Some (Ops.Int 0, Ops.Int 1) else None in
       Shape.reshape (Shape.shrink idx (List.init r first)) [ Ops.Int (p * k) ]
   in
   (* The store that fills [y] computes [into]: a constant [into] is a fill.

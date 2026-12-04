@@ -414,6 +414,17 @@ static int fits_off_axis(const int64_t *x, int r, const int64_t *y, int ry,
   return 1;
 }
 
+/* Whether [y] of rank [ry] is [x] of rank [r] with axis [axis] replaced by
+   [ry - r + 1] axes, at least one. */
+static int replaces(const int64_t *y, int ry, const int64_t *x, int r,
+                    intnat axis) {
+  int k = ry - r + 1;
+  if (k < 1 || axis < 0 || axis >= r) return 0;
+  for (int i = 0; i < r; i++)
+    if (i != axis && y[i < axis ? i : i + k - 1] != x[i]) return 0;
+  return 1;
+}
+
 static int same_shape(const int64_t *x, int r, const int64_t *y, int ry) {
   if (r != ry) return 0;
   for (int i = 0; i < r; i++)
@@ -442,16 +453,19 @@ value nx_cpu_gather(value vaxis, value vd, value vi, value vx) {
   int dt = nx_array_dtype(vx);
   int64_t ys[NX_MAX_RANK], is[NX_MAX_RANK], xs[NX_MAX_RANK];
   int ry = shape_of(vd, ys), ri = shape_of(vi, is), rx = shape_of(vx, xs);
-  if (!fits_off_axis(is, ri, xs, rx, axis) || !same_shape(ys, ry, is, ri))
+  if (!replaces(is, ri, xs, rx, axis) || !same_shape(ys, ry, is, ri))
     CAMLreturn(Val_int(NX_SHAPE));
   nx_operand in[3] = {{vd, dt, 1}, {vi, NX_INT64, 0}, {vx, dt, 0}};
   nx_array a[3];
   int e = nx_read(3, in, a);
   if (e) CAMLreturn(Val_int(e));
-  int r = a[0].rank;
+  /* The loop runs over the positions' axes. Their k axes from the axis
+     replace the source's one: along them the source steps 0, and its later
+     axes are the loop's k - 1 further. */
+  int r = a[0].rank, k = ri - rx + 1;
   int bits = nx_dtype_row_of(dt).bits;
   gather g = {.a = a,
-              .sa = a[2].dim[r + axis],
+              .sa = a[2].dim[rx + axis],
               .dim = (uint64_t)a[2].dim[axis],
               .w = bits < 8 ? 0 : bits / 8};
   nx_loop l = {.rank = r, .first = {a[0].offset, a[1].offset, a[2].offset}};
@@ -459,7 +473,9 @@ value nx_cpu_gather(value vaxis, value vd, value vi, value vx) {
     l.extent[i] = a[1].dim[i];
     l.step[0][i] = a[0].dim[r + i];
     l.step[1][i] = a[1].dim[r + i];
-    l.step[2][i] = i == axis ? 0 : a[2].dim[r + i];
+    l.step[2][i] = i < axis        ? a[2].dim[rx + i]
+                   : i < axis + k ? 0
+                                  : a[2].dim[rx + i - k + 1];
   }
   l.rank = nx_coalesce_dims(3, r, l.extent, l.step);
   int released =
