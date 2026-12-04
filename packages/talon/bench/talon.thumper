@@ -22,75 +22,107 @@
 # forced: blessed under load 46.2 on 14 cores
 # forced: blessed Talon_parquet/head-16-of-512-images under load 11.9 on 2 cores
 # forced: blessed Talon_parquet/read-nullable Talon_parquet/read-text Talon_parquet/read-flags Talon_parquet/head-16-of-512-images Talon_parquet/filter-text Talon_parquet/read-keys Talon_parquet/write-nullable Talon_parquet/write-text Talon_parquet/many-files-1000-mixed-filter under load 8.9 on 2 cores
+# pending: wall_time of Talon/Group/streamed-var-few-groups, to record on a quiet machine
+# pending: wall_time of Talon/Group/streamed-var-many-groups, to record on a quiet machine
+# pending: wall_time of Talon/Group/var-few-groups, to record on a quiet machine
+# pending: wall_time of Talon/Group/var-many-groups, to record on a quiet machine
+# pending: wall_time of Talon/Nulls/filter-99pct, to record on a quiet machine
+# pending: wall_time of Talon/Reshape/longer-2000-100, to record on a quiet machine
+# pending: wall_time of Talon/Reshape/wider-2000-100, to record on a quiet machine
+# pending: wall_time of Talon/Text/lower-ascii-64k, to record on a quiet machine
+# pending: wall_time of Talon/Text/lower-ascii-nulls-64k, to record on a quiet machine
+# pending: wall_time of Talon/Text/lower-greek-64k, to record on a quiet machine
+# pending: wall_time of Talon/Text/upper-greek-64k, to record on a quiet machine
+# pending: wall_time of Talon_arrow/read-nullable, to record on a quiet machine
+# pending: wall_time of Talon_arrow/write-nullable, to record on a quiet machine
+# pending: wall_time of Talon_json/read-ndjson, to record on a quiet machine
+# pending: wall_time of Talon_text/regex-extract, to record on a quiet machine
+# pending: wall_time of Talon_text/regex-filter, to record on a quiet machine
 
-Talon/Filter/high_value	alloc_words	exact	12436
-Talon/Group/category_region	alloc_words	exact	6512
-Talon/Group/int32-100-1M	alloc_words	exact	4503
+Talon/Filter/high_value	alloc_words	exact	12807
+Talon/Group/category_region	alloc_words	exact	6749
+Talon/Group/int32-100-1M	alloc_words	exact	4649
 Talon/Group/int32-100-1M	wall_time	batch=1	n=20	1.052e-02	5.293e-03 6.531e-03 7.049e-03 7.669e-03 8.039e-03 8.779e-03 9.180e-03 9.524e-03 9.948e-03 1.047e-02 1.058e-02 1.084e-02 1.113e-02 1.125e-02 1.256e-02 1.413e-02 1.475e-02 1.483e-02 1.539e-02 1.677e-02
-Talon/Group/mean-std-int32-100-1M	alloc_words	exact	6157
-Talon/Group/minmax-int32-100-1M	alloc_words	exact	5175
-Talon/Group/streamed-few-groups	alloc_words	exact	454285
-Talon/Group/streamed-many-groups	alloc_words	exact	211436
-Talon/Group/text-100-1M	alloc_words	exact	8831
+Talon/Group/mean-std-int32-100-1M	alloc_words	exact	6300
+Talon/Group/minmax-int32-100-1M	alloc_words	exact	5361
+Talon/Group/streamed-few-groups	alloc_words	exact	463300
+Talon/Group/streamed-many-groups	alloc_words	exact	213169
+Talon/Group/streamed-var-few-groups	alloc_words	exact	801792
+Talon/Group/streamed-var-many-groups	alloc_words	exact	381197
+Talon/Group/text-100-1M	alloc_words	exact	8810
 Talon/Group/text-100-1M	wall_time	batch=1	n=20	1.844e-02	1.383e-02 1.477e-02 1.543e-02 1.613e-02 1.677e-02 1.717e-02 1.759e-02 1.766e-02 1.794e-02 1.837e-02 1.852e-02 1.912e-02 2.092e-02 2.102e-02 2.133e-02 2.346e-02 2.386e-02 2.447e-02 2.939e-02 3.148e-02
-Talon/Hash/int-1M	alloc_words	exact	1890
-Talon/Hash/text-1M	alloc_words	exact	2391
-Talon/Join/asof-1M-64k	alloc_words	exact	118519
-Talon/Join/asof-as-range-1M-64k	alloc_words	exact	100084
-Talon/Join/customer_lookup	alloc_words	exact	12964
+Talon/Group/var-few-groups	alloc_words	exact	5933
+Talon/Group/var-many-groups	alloc_words	exact	6500
+Talon/Hash/int-1M	alloc_words	exact	2020
+Talon/Hash/text-1M	alloc_words	exact	2457
+Talon/Join/asof-1M-64k	alloc_words	exact	122202
+Talon/Join/asof-as-range-1M-64k	alloc_words	exact	101224
+Talon/Join/customer_lookup	alloc_words	exact	13546
 Talon/Join/customer_lookup	wall_time	batch=1	n=20	7.039e-03	4.747e-03 4.775e-03 4.824e-03 4.975e-03 6.219e-03 6.254e-03 6.267e-03 6.546e-03 6.876e-03 7.024e-03 7.054e-03 7.297e-03 8.402e-03 8.715e-03 8.988e-03 9.073e-03 1.082e-02 1.091e-02 1.399e-02 2.261e-02
-Talon/Join/few_of_repeated_keys	alloc_words	exact	20004
-Talon/Join/keyed_inequality	alloc_words	exact	44874
-Talon/Join/repeated_keys	alloc_words	exact	26339
-Talon/Join/spikes_in_trials	alloc_words	exact	49278
-Talon/Layout/text-1M	alloc_words	exact	1147
-Talon/List/per-list-sum-64k-32	alloc_words	exact	8260
-Talon/List/unnest-keep-64k-32	alloc_words	exact	6724
-Talon/Nulls/concat-3	alloc_words	exact	1065
-Talon/Nulls/filter-1pct	alloc_words	exact	8589
-Talon/Nulls/filter-50pct	alloc_words	exact	8589
-Talon/Nulls/filter-90pct	alloc_words	exact	8589
-Talon/Nulls/filter-text-eq	alloc_words	exact	9987
-Talon/Nulls/filter-text-lt	alloc_words	exact	10076
-Talon/Nulls/group-sum	alloc_words	exact	5351
+Talon/Join/few_of_repeated_keys	alloc_words	exact	20418
+Talon/Join/keyed_inequality	alloc_words	exact	45293
+Talon/Join/repeated_keys	alloc_words	exact	26913
+Talon/Join/spikes_in_trials	alloc_words	exact	49450
+Talon/Layout/text-1M	alloc_words	exact	1135
+Talon/List/per-list-sum-64k-32	alloc_words	exact	8040
+Talon/List/unnest-keep-64k-32	alloc_words	exact	6493
+Talon/Nulls/concat-3	alloc_words	exact	1026
+Talon/Nulls/filter-1pct	alloc_words	exact	8161
+Talon/Nulls/filter-50pct	alloc_words	exact	8161
+Talon/Nulls/filter-90pct	alloc_words	exact	8161
+Talon/Nulls/filter-99pct	alloc_words	exact	10795
+Talon/Nulls/filter-text-eq	alloc_words	exact	9767
+Talon/Nulls/filter-text-lt	alloc_words	exact	9856
+Talon/Nulls/group-sum	alloc_words	exact	5463
 Talon/Nulls/group-sum	wall_time	batch=1	n=20	1.651e-02	1.325e-02 1.327e-02 1.353e-02 1.381e-02 1.404e-02 1.438e-02 1.472e-02 1.527e-02 1.648e-02 1.651e-02 1.651e-02 1.683e-02 1.735e-02 1.845e-02 1.867e-02 1.932e-02 2.000e-02 2.059e-02 2.403e-02 2.637e-02
-Talon/Nulls/is_in-3-texts	alloc_words	exact	9396
-Talon/Nulls/join-left	alloc_words	exact	6857
+Talon/Nulls/is_in-3-texts	alloc_words	exact	9180
+Talon/Nulls/join-left	alloc_words	exact	6928
 Talon/Nulls/join-left	wall_time	batch=1	n=20	1.341e-01	7.929e-02 8.519e-02 9.782e-02 1.074e-01 1.111e-01 1.169e-01 1.227e-01 1.255e-01 1.260e-01 1.337e-01 1.345e-01 1.377e-01 1.407e-01 1.470e-01 1.473e-01 1.512e-01 1.556e-01 1.602e-01 1.656e-01 1.686e-01
-Talon/Nulls/kleene-and	alloc_words	exact	4451
-Talon/Nulls/kleene-or	alloc_words	exact	3921
-Talon/Nulls/sort	alloc_words	exact	6692
-Talon/Nulls/take-random	alloc_words	exact	609
+Talon/Nulls/kleene-and	alloc_words	exact	4574
+Talon/Nulls/kleene-or	alloc_words	exact	4040
+Talon/Nulls/sort	alloc_words	exact	6586
+Talon/Nulls/take-random	alloc_words	exact	663
 Talon/Nulls/take-random-nested	alloc_words	exact	6102
 Talon/Nulls/take-random-text	alloc_words	exact	2092
-Talon/Sort/amount_desc	alloc_words	exact	244922
-Talon/Window/rolling-mean-28-1M	alloc_words	exact	101998
-Talon/Window/rolling-std-28-64k	alloc_words	exact	163029
-Talon/Window/rolling-std-365-64k	alloc_words	exact	163029
-Talon/Window/rolling-sum-on-1M	alloc_words	exact	95427
-Talon/Window/running-max-1M	alloc_words	exact	68240
-Talon/Window/running-std-1M	alloc_words	exact	153416
-Talon/Window/running-sum-1M	alloc_words	exact	65084
-Talon_csv/read-mixed	alloc_words	exact	506862
-Talon_parquet/filter-text	alloc_words	exact	21868
+Talon/Reshape/longer-2000-100	alloc_words	batch=1	n=20	8.532e+04	8.511e+04 8.529e+04 8.530e+04 8.530e+04 8.531e+04 8.531e+04 8.531e+04 8.531e+04 8.531e+04 8.532e+04 8.533e+04 8.534e+04 8.534e+04 8.534e+04 8.534e+04 8.537e+04 8.550e+04 8.550e+04 8.553e+04 8.589e+04
+Talon/Reshape/wider-2000-100	alloc_words	batch=1	n=20	1.313e+05	1.304e+05 1.304e+05 1.304e+05 1.304e+05 1.304e+05 1.304e+05 1.304e+05 1.304e+05 1.304e+05 1.313e+05 1.313e+05 1.314e+05 1.314e+05 1.314e+05 1.314e+05 1.314e+05 1.314e+05 1.315e+05 1.315e+05 1.315e+05
+Talon/Sort/amount_desc	alloc_words	exact	244937
+Talon/Text/lower-ascii-64k	alloc_words	exact	2830
+Talon/Text/lower-ascii-nulls-64k	alloc_words	exact	68801
+Talon/Text/lower-greek-64k	alloc_words	exact	68623
+Talon/Text/upper-greek-64k	alloc_words	exact	68623
+Talon/Window/rolling-mean-28-1M	alloc_words	exact	104220
+Talon/Window/rolling-std-28-64k	alloc_words	exact	167102
+Talon/Window/rolling-std-365-64k	alloc_words	exact	167102
+Talon/Window/rolling-sum-on-1M	alloc_words	exact	96836
+Talon/Window/running-max-1M	alloc_words	exact	67488
+Talon/Window/running-std-1M	alloc_words	exact	151116
+Talon/Window/running-sum-1M	alloc_words	exact	64212
+Talon_arrow/read-nullable	alloc_words	exact	23440
+Talon_arrow/write-nullable	alloc_words	exact	1181489
+Talon_csv/read-mixed	alloc_words	exact	506766
+Talon_json/read-ndjson	alloc_words	exact	5494901
+Talon_parquet/filter-text	alloc_words	exact	21324
 Talon_parquet/filter-text	wall_time	batch=2	n=20	7.608e-04	6.937e-04 7.072e-04 7.175e-04 7.239e-04 7.419e-04 7.428e-04 7.476e-04 7.503e-04 7.517e-04 7.590e-04 7.626e-04 7.635e-04 7.708e-04 7.849e-04 8.004e-04 8.043e-04 8.222e-04 8.489e-04 1.018e-03 1.560e-03
-Talon_parquet/head-16-of-512-images	alloc_words	exact	15522
+Talon_parquet/head-16-of-512-images	alloc_words	exact	10881
 Talon_parquet/head-16-of-512-images	wall_time	batch=1	n=20	2.318e-03	2.211e-03 2.220e-03 2.244e-03 2.266e-03 2.268e-03 2.293e-03 2.296e-03 2.304e-03 2.304e-03 2.315e-03 2.321e-03 2.332e-03 2.337e-03 2.345e-03 2.348e-03 2.350e-03 2.357e-03 2.377e-03 2.382e-03 2.392e-03
 Talon_parquet/many-files-1000-mixed-filter	alloc_words	batch=1	n=20	1.051e+07	1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.051e+07 1.052e+07 1.052e+07
 Talon_parquet/many-files-1000-mixed-filter	wall_time	batch=1	n=20	2.645e-02	2.435e-02 2.522e-02 2.580e-02 2.580e-02 2.590e-02 2.598e-02 2.610e-02 2.615e-02 2.615e-02 2.635e-02 2.655e-02 2.667e-02 2.690e-02 2.748e-02 2.757e-02 2.782e-02 2.792e-02 2.800e-02 2.823e-02 2.823e-02
-Talon_parquet/read-flags	alloc_words	exact	5086
+Talon_parquet/read-flags	alloc_words	exact	4930
 Talon_parquet/read-flags	wall_time	batch=1	n=20	4.956e-04	4.060e-04 4.198e-04 4.256e-04 4.592e-04 4.675e-04 4.761e-04 4.771e-04 4.834e-04 4.846e-04 4.893e-04 5.019e-04 5.024e-04 5.038e-04 5.040e-04 5.155e-04 5.649e-04 5.724e-04 5.762e-04 6.054e-04 1.475e-03
-Talon_parquet/read-keys	alloc_words	exact	10720
+Talon_parquet/read-keys	alloc_words	exact	10619
 Talon_parquet/read-keys	wall_time	batch=2	n=20	7.885e-04	7.396e-04 7.411e-04 7.477e-04 7.490e-04 7.536e-04 7.545e-04 7.684e-04 7.771e-04 7.817e-04 7.883e-04 7.886e-04 7.950e-04 8.023e-04 8.034e-04 8.277e-04 8.485e-04 8.591e-04 8.977e-04 1.080e-03 1.127e-03
-Talon_parquet/read-nullable	alloc_words	exact	36169
+Talon_parquet/read-nullable	alloc_words	exact	35948
 Talon_parquet/read-nullable	wall_time	batch=1	n=20	5.978e-03	5.769e-03 5.777e-03 5.824e-03 5.859e-03 5.877e-03 5.896e-03 5.915e-03 5.921e-03 5.922e-03 5.959e-03 5.997e-03 6.049e-03 6.058e-03 6.094e-03 6.142e-03 6.209e-03 6.239e-03 6.399e-03 6.471e-03 9.379e-03
-Talon_parquet/read-text	alloc_words	exact	10227
+Talon_parquet/read-text	alloc_words	exact	10073
 Talon_parquet/read-text	wall_time	batch=1	n=20	1.945e-03	1.832e-03 1.853e-03 1.865e-03 1.878e-03 1.893e-03 1.928e-03 1.932e-03 1.936e-03 1.941e-03 1.944e-03 1.946e-03 1.954e-03 1.955e-03 1.969e-03 1.976e-03 1.977e-03 1.997e-03 2.063e-03 2.202e-03 3.019e-03
-Talon_parquet/write-nullable	alloc_words	exact	206305
+Talon_parquet/write-nullable	alloc_words	exact	205481
 Talon_parquet/write-nullable	wall_time	batch=1	n=20	2.582e-02	2.534e-02 2.539e-02 2.544e-02 2.557e-02 2.557e-02 2.558e-02 2.559e-02 2.571e-02 2.574e-02 2.581e-02 2.583e-02 2.588e-02 2.590e-02 2.601e-02 2.602e-02 2.613e-02 2.615e-02 2.628e-02 2.650e-02 2.808e-02
-Talon_parquet/write-text	alloc_words	exact	41371
+Talon_parquet/write-text	alloc_words	exact	41203
 Talon_parquet/write-text	wall_time	batch=1	n=20	6.062e-03	6.020e-03 6.028e-03 6.031e-03 6.031e-03 6.034e-03 6.037e-03 6.038e-03 6.042e-03 6.049e-03 6.054e-03 6.069e-03 6.094e-03 6.153e-03 6.154e-03 6.156e-03 6.159e-03 6.163e-03 6.207e-03 6.218e-03 7.178e-03
-Talon_text/parse-float64-17-digits	alloc_words	exact	322
+Talon_text/parse-float64-17-digits	alloc_words	exact	252
+Talon_text/regex-extract	alloc_words	exact	564954
+Talon_text/regex-filter	alloc_words	exact	45804
 
 # machine: 943935ae6b4f79ac
 # host: Thibauts-MacBook-2.local · Apple M1 Max · arm64 · macos
