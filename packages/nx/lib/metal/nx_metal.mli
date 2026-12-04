@@ -58,7 +58,8 @@
     network's program, are specialised ({!Plan.specialised}): Metal compiles a
     pipeline of one for each {e key}, the classes of kinds the program holds
     (complex64's binary kinds and negation, its other unary kinds, 64-bit
-    integers' kinds and [float32]'s costly kinds) and, for a scan, how it folds
+    integers' kinds and [float32]'s costly kinds), for a map of 4 elements a
+    thread outside tiles whether it takes quads, and, for a scan, how it folds
     its chain, so that a pipeline holds the code of its calls' kinds alone. No
     key holds complex64's kinds beside 64-bit integers' kinds; complex64's other
     unary kinds share no key with another class, and no key but a map's; and no

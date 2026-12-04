@@ -9,8 +9,9 @@
     A loop kernel that runs a tape is specialised, as an FFT's steps are
     ({!Plan.launch}): its key, {!Kernels.keys} values by index of kernels.h's
     Keys, each [1] or [0], names the classes of kinds its tape holds, which its
-    pipeline compiles, and for a scan its chain; a direct reduction's names its
-    terms' compute type and width.
+    pipeline compiles, for a map of 4 elements a thread outside tiles whether it
+    takes quads, and for a scan its chain; a direct reduction's names its terms'
+    compute type and width.
 
     Each plan takes [gpu], the GPU it is for. It ranks its paths by their keys'
     {!Plan.ranked}, which makes no pipeline, then reads the {!Plan.granted} of

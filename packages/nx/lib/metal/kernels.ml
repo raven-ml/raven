@@ -5096,6 +5096,7 @@ let key_uint = 4
 let key_bits16 = 5
 let key_bits8 = 6
 let key_c64s = 7
+let key_quads = 8
 let key_generic = 9
 let key_chain_int = 10
 let key_chain_uint = 11

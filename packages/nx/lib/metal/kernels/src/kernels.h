@@ -739,6 +739,7 @@ enum {
   NX_KEY_BITS16 = 5,      /* a direct reduction's elements of 16 bits */
   NX_KEY_BITS8 = 6,       /* ... of 8 bits; else of 32 */
   NX_KEY_C64S = 7,        /* complex64's other kinds */
+  NX_KEY_QUADS = 8,       /* a map's quads, at 4 elements a thread */
   NX_KEY_GENERIC = 9,     /* a scan's chain by the generic fold */
   NX_KEY_CHAIN_INT = 10,  /* ... by the word chain at int32 */
   NX_KEY_CHAIN_UINT = 11, /* ... at uint32; else at float32 */

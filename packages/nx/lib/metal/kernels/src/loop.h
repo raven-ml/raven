@@ -1187,7 +1187,12 @@ static inline void net_chain(thread const loop &c, uint gid) {
 
 /* Maps: tiles of consecutive indices, from NX_LOOP_FIRST, a thread's
    interleaved across the group or, at 4 a thread, its quad; or in
-   loop_map_tiled, tiles of the walk's last two axes (tape.h, Tiles). */
+   loop_map_tiled, tiles of the walk's last two axes (tape.h, Tiles).
+   Outside tiles, the map's key says which ([key_quads], given where its
+   header has NX_LOOP_QUADS), so that a pipeline compiles one runner site:
+   a site of both keeps both paths' values live across the tape. */
+constant bool key_quads [[function_constant(NX_KEY_QUADS)]];
+
 template <uint V> static inline void map_mode(thread const loop &c, uint gid) {
   const u64 n = hd(c, NX_LOOP_NUMEL);
   const u64 base = (hd(c, NX_LOOP_FIRST) + gid) * c.E;
@@ -1201,8 +1206,7 @@ template <uint V> static inline void map_mode(thread const loop &c, uint gid) {
     run<V>(c, x, body_at(c), hd(c, NX_LOOP_BODY));
     return;
   }
-  /* A quad's or a thread's interleaved elements, from one runner site. */
-  const bool q = c.V == 4 && (mode & NX_LOOP_QUADS) != 0;
+  const bool q = c.V == 4 && key_quads;
   lanes x = q ? lanes_of(base + 4 * c.me, 1, n, 4)
               : lanes_of(base + c.me, TB, n, c.V);
   x.quad = q;

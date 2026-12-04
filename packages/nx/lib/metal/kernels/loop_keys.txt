@@ -1,5 +1,7 @@
 loop_map_v4 0 0 0 0 0 0 0 0 0 0 0 0
+loop_map_v4 0 0 0 0 0 0 0 0 1 0 0 0
 loop_map_v4 0 0 1 0 0 0 0 0 0 0 0 0
+loop_map_v4 0 0 1 0 0 0 0 0 1 0 0 0
 loop_map_v1 0 0 0 0 0 0 0 0 0 0 0 0
 loop_map_v1 0 0 0 0 0 0 0 1 0 0 0 0
 loop_map_v1 0 0 1 0 0 0 0 0 0 0 0 0
@@ -10,7 +12,9 @@ loop_map_v1 1 0 1 0 0 0 0 0 0 0 0 0
 loop_map_tiled 0 0 0 0 0 0 0 0 0 0 0 0
 loop_map_tiled 0 0 1 0 0 0 0 0 0 0 0 0
 loop_map_padded 0 0 0 0 0 0 0 0 0 0 0 0
+loop_map_padded 0 0 0 0 0 0 0 0 1 0 0 0
 loop_map_padded 0 0 1 0 0 0 0 0 0 0 0 0
+loop_map_padded 0 0 1 0 0 0 0 0 1 0 0 0
 loop_map_wide 0 0 0 0 0 0 0 0 0 0 0 0
 loop_map_wide 0 0 0 0 0 0 0 1 0 0 0 0
 loop_map_wide 0 0 1 0 0 0 0 0 0 0 0 0

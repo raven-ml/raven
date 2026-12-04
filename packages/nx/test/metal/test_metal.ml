@@ -21330,10 +21330,15 @@ let direct_bits (p : Plan.t) (l : Plan.launch) =
   | Some (D.Any d) -> D.bits d
   | None -> failf "%s's direct load has no dtype %d" (Kn.name l.kernel) code
 
-(* The key launch [l] of [p] runs: an interpreter's, by its tape's kinds and,
-   for a scan, its chain by its reduction's compute type; a direct reduction's,
-   by its terms' compute type and the width of the elements it reads, 32, 16 or
-   8 bits. *)
+(* A map's kernel of 4 elements a thread outside tiles, whose key names its
+   quads. *)
+let flat_map4 k = k = Kn.Loop_map_v4 || k = Kn.Loop_map_padded
+
+(* The key launch [l] of [p] runs: an interpreter's, by its tape's kinds, for a
+   map of 4 elements a thread outside tiles by whether its header takes quads,
+   and, for a scan, by its chain by its reduction's compute type; a direct
+   reduction's, by its terms' compute type and the width of the elements it
+   reads, 32, 16 or 8 bits. *)
 let tape_key (p : Plan.t) (l : Plan.launch) =
   let key = Array.make Kn.keys 0 in
   let ct = (launch_word l Kn.loop_reduction lsr 8) land 0xff in
@@ -21356,6 +21361,8 @@ let tape_key (p : Plan.t) (l : Plan.launch) =
           if op < Kn.loop_load then
             Option.iter (fun c -> key.(c) <- 1) (class_of_op op))
         (tape_ops p l);
+      let quads = launch_word l Kn.loop_mode land Kn.loop_quads <> 0 in
+      if flat_map4 l.kernel && quads then key.(Kn.key_quads) <- 1;
       if Kn.family l.kernel = Kn.family_tape_scan then
         if ct = Kn.loop_i32 then key.(Kn.key_chain_int) <- 1
         else if ct = Kn.loop_u32 then key.(Kn.key_chain_uint) <- 1
@@ -21438,7 +21445,7 @@ let admitted k key =
     not (mixed || (has Kn.key_slow && either && not map))
 
 let law_keys case =
-  let classes = ref [] in
+  let classes = ref [] and quads = ref [] in
   let all = Nx_metal.Loop.keys () in
   let check = function
     | Error _ | Ok None -> ()
@@ -21451,6 +21458,7 @@ let law_keys case =
                 (fun i v -> if v = 1 then classes := i :: !classes)
                 want;
               equal ~msg:(Kn.name l.kernel) (array int) want l.constants;
+              if flat_map4 l.kernel then quads := want.(Kn.key_quads) :: !quads;
               if not (admitted l.kernel want) then
                 failf "%s's key holds classes no key holds"
                   (Plan.label l.kernel want)
@@ -21467,7 +21475,27 @@ let law_keys case =
   cover "a complex64 unary kind" (has Kn.key_c64s);
   cover "a 64-bit integer kind" (has Kn.key_i64);
   cover "a scan's chain" (has Kn.key_chain_int || has Kn.key_chain_uint);
-  cover "a scan's generic fold" (has Kn.key_generic)
+  cover "a scan's generic fold" (has Kn.key_generic);
+  cover "a map's key of quads" (List.mem 1 !quads);
+  cover "a map's key of interleaved elements" (List.mem 0 !quads)
+
+(* nx_metal.mli: a map of 4 elements a thread outside tiles runs the pipeline of
+   its key, of quads or of interleaved elements, and gives the bits of its nodes
+   run one by one. *)
+let law_quads_keys (pair, seed, mode) =
+  let b = backend () in
+  let length = if mode = Kernels_cases.Long then Some 400 else None in
+  let padded = mode = Padded in
+  let split = Kernels_cases.law_map_split ~labels:false ?length ~padded b in
+  let (), launches = Plan.traced (fun () -> split (pair, seed)) in
+  let ran q =
+    List.exists
+      (fun (l : Plan.traced) ->
+        flat_map4 l.kernel && l.constants.(Kn.key_quads) = q)
+      launches
+  in
+  cover "a map's key of quads" (ran 1);
+  cover "a map's key of interleaved elements" (ran 0)
 
 (* Every launch a call [f] traced is of a key {!admitted} holds. *)
 let admitted_launches f =
@@ -23056,6 +23084,10 @@ let () =
                "an interpreter's key holds the classes of its tape's kinds and \
                 its scan's chain, and no other, and Loop.keys lists it"
                Kernels_cases.split_cases law_keys;
+             prop ~count:200
+               "a map of quads or interleaved elements runs its key and gives \
+                its nodes' bits"
+               Kernels_cases.split_cases law_quads_keys;
              prop
                "a tape's key holds its set's indices, given again for the same \
                 set"
