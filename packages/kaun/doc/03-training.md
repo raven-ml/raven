@@ -15,6 +15,8 @@ Every training step in kaun has the same three lines: a loss closing over the ba
 #require "vega"
 #require "rune"
 #require "nx"
+#require "nx.io"
+#require "brot"
 ```
 
 ```ocaml {.run}
@@ -182,9 +184,113 @@ for e = 0 to 9 do
 done
 ```
 
-A dataset too large to hold, or a run that resumes inside an epoch, reads the examples at the positions it is at: `Nx.Rng.permute` gives the example at each position of an epoch's order without the whole order (the Samplers section of [`nx.mli`](../../nx/lib/nx.mli)).
+A dataset too large to hold, or a run that resumes inside an epoch, reads the examples at the positions it is at: `Nx.Rng.permute` gives the example at each position of an epoch's order without the whole order (the Samplers section of [`nx.mli`](../../nx/lib/nx.mli)). The next section streams a tokenized corpus that way.
 
 The `kaun.datasets` library provides MNIST, Fashion-MNIST, and CIFAR-10 loaders returning plain tensors ready for `Data.batches2`.
+
+## Streaming a tokenized corpus
+
+A text corpus is tokenized once, into a file of token ids, and each step reads its windows from that file. `Brot.encode_batch_ids` gives the ids of a batch of texts as one int32 buffer ([`brot.mli`](../../brot/lib/brot.mli)), `Nx.of_bigarray` makes it a host value, and `Nx_io.save_npy_concat` writes a sequence of such blocks into one npy file, holding one block at a time (the NumPy formats section of [`nx_io.mli`](../../nx/lib/io/nx_io.mli)):
+
+```ocaml {.run}
+let tok =
+  Brot.word_level ~unk_token:"<unk>"
+    ~vocab:
+      (List.mapi
+         (fun i w -> (w, i))
+         [ "<unk>"; "the"; "cat"; "dog"; "sat"; "ran"; "on"; "a"; "mat" ])
+    ()
+
+let write path texts =
+  List.to_seq texts
+  |> Seq.map (fun text ->
+         let ids, _ = Brot.encode_batch_ids tok [ text ] in
+         Nx.of_bigarray (Bigarray.genarray_of_array1 ids))
+  |> Nx_io.save_npy_concat path Nx.int32 [||]
+```
+
+```output
+val tok : Brot.t = <abstr>
+val write : string -> string list -> unit = <fun>
+```
+
+A window is `seq + 1` consecutive ids, starting at a multiple of `seq`: the model reads its first `seq` and predicts its last `seq`. A run's data state is one integer, its position: the number of windows it has read. Position `p` lies in epoch `p / n`, `n` the file's number of windows, and names that epoch's window `Nx.Rng.permute (p mod n)` under a key folded with the epoch. A step's windows are those at its positions, and `Nx_io.load_npy_rows` reads them in one call, reading only their bytes:
+
+```ocaml {.run}
+let seq = 2
+let key = Nx.Rng.key 0
+
+let windows path ~size p =
+  let n = (Nx.dim 0 (Nx.unpack Nx.int32 (Nx_io.load_npy path)) - 1) / seq in
+  let pos = Nx.arange Nx.int64 p (p + size) 1 in
+  let n' = Int64.of_int n in
+  let epoch = Nx.Rng.fold_in_tensor key (Nx.div_s pos n') in
+  let w = Nx.Rng.permute ~key:epoch ~n (Nx.mod_s pos n') in
+  let row = Array.map (fun w -> Int64.to_int w * seq) (Nx.to_array w) in
+  Nx_io.load_npy_rows path ~row ~rows:(Array.make size (seq + 1))
+  |> Nx.unpack Nx.int32
+  |> Nx.reshape [| size; seq + 1 |]
+```
+
+```output
+val seq : int = 2
+val key : Nx.host Nx.Rng.key = int32 [2] [0, 0]
+val windows :
+  string -> size:int -> int -> (int32, Nx.Dtype.int32_elt, Nx.host) Nx.t =
+  <fun>
+```
+
+The window at a position depends on the key and the position alone. A run that saves its position beside its parameters, and resumes from it, reads the windows it would have read had it not stopped.
+
+The loop's order decides whether the device waits for the file. An nx operation returns once its work is submitted, a place onto a device once its copy is, and the host waits only at a wait, such as a read with `Nx.item` (the Waiting and checks section of [`nx.mli`](../../nx/lib/nx.mli)). A compiled step returns once its work is submitted too (the Compiled programs section of [`rune.mli`](../../rune/lib/rune.mli)). So the loop submits step `s`, and reads and places step `s + 1`'s windows while the device runs it. It reads step `s`'s loss last: that read waits for step `s`, which computes it. When that read returns, the next windows are ready, and the device idles only while the next step is submitted. Reading the loss first would leave the device idle during every read of the file. Here the model is a table of next-token logits, and the corpus three lines of text:
+
+```ocaml {.run}
+let vocab = 9
+
+let loss w table =
+  let ids = Nx.cast Nx.int64 w in
+  let k = Nx.dim 0 w * seq in
+  let inputs = Nx.reshape [| k |] (Nx.slice Nx.[ A; R (0, seq) ] ids) in
+  let targets = Nx.reshape [| k |] (Nx.slice Nx.[ A; R (1, seq + 1) ] ids) in
+  Loss.softmax_cross_entropy_sparse (Nx.take ~axis:0 inputs table) targets
+
+let step =
+  Rune.jit
+    Nx.Ptree.(tensor @-> tensor @-> returns (pair tensor tensor))
+    (fun w table ->
+      let l, g = Rune.value_and_grad Nx.Ptree.tensor (loss w) table in
+      (l, Nx.sub table (Nx.mul_s g 1.0)))
+
+let () =
+  let corpus = Filename.temp_file "corpus" ".npy" in
+  write corpus
+    [ "the cat sat on the mat"; "a dog ran on a mat"; "the dog sat on the cat" ];
+  let size = 4 in
+  let rec go s p w table =
+    let l, table = step w table in
+    let next = windows corpus ~size (p + size) in
+    Printf.printf "step %d, position %d: loss %.4f\n" s p (Nx.item [] l);
+    if s < 4 then go (s + 1) (p + size) next table
+  in
+  go 1 0 (windows corpus ~size 0) (Nx.zeros Nx.float32 [| vocab; vocab |]);
+  Sys.remove corpus
+```
+
+```output
+val vocab : int = 9
+val loss : ('a, 'b, 'c) Nx.t -> (float, 'd, 'c) Nx.t -> (float, 'd, 'c) Nx.t =
+  <fun>
+val step :
+  ('_weak4, '_weak5, '_weak6) Nx.t ->
+  (float, '_weak7, '_weak6) Nx.t ->
+  (float, '_weak7, '_weak6) Nx.t * (float, '_weak7, '_weak6) Nx.t = <fun>
+step 1, position 0: loss 2.1972
+step 2, position 4: loss 2.2084
+step 3, position 8: loss 2.1058
+step 4, position 12: loss 2.0574
+```
+
+Each step reads its windows the step before, so a run reads one batch past its last step. [`examples/04-gpt2`](https://github.com/raven-ml/raven/tree/main/packages/kaun/examples/04-gpt2) trains GPT-2 this way on a corpus that brot tokenizes, with the position saved in its checkpoint.
 
 ## Metrics
 
@@ -260,4 +366,4 @@ For complete programs, see [`examples/02-mnist`](https://github.com/raven-ml/rav
 - [Saving and Pretrained Weights](04-saving-and-pretrained.md) — persisting parameters and optimizer state
 - [PyTorch Comparison](05-pytorch-comparison.md) — the same concepts in PyTorch vocabulary
 
-<!-- quill f98e6572a4e05325a91c309cacc5c6d1 -->
+<!-- quill f4768bd023ae48fb1ccd879dfe239db1 -->
