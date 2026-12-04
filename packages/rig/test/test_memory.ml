@@ -1642,7 +1642,7 @@ let test_paced_host_returns () =
    ceiling's amounts for buffers at the bound. A third kind of case drops 100
    amounts of buffers at the bound under a ceiling of 16. The eighths those
    buffers count at birth, a 24th of a cycle's work each where three buffers set
-   the bound, bring a cycle per 24 k of them, k the charges a cycle takes, about
+   the bound, bring a cycle per 24 c of them, c the charges a cycle takes, about
    1.3 at a large heap: a debt of every buffer made since the last cycle would
    pass 16 amounts between cycles. *)
 let garbage_device = lazy (Result.get_ok (Rig.software "memory:garbage"))
@@ -1788,13 +1788,18 @@ let chain_cases =
         (of_list [ 0; 2 * kib * kib ]))
 
 (* [calls] results of [n] bytes on [d], each kept until the next exists: the
-   minor heaps of words it allocated, and the most [d] held after a birth. *)
+   minor heaps of words it allocated, and the most [d] held after a birth. The
+   last result is read after the next one's birth, as a step that combines them
+   would: a result only stored over is dead at the call, so the compiler drops
+   it, and the minor collection a birth brings finds nothing to promote. *)
 let chain d n calls =
   let words = Gc.minor_words () in
   let last = ref (B.create d n) in
   let peak = ref (Rig.allocated d) in
   for _ = 2 to calls do
-    last := B.create d n;
+    let next = B.create d n in
+    ignore (Sys.opaque_identity !last);
+    last := next;
     peak := Int.max !peak (Rig.allocated d)
   done;
   ignore (Sys.opaque_identity !last);
