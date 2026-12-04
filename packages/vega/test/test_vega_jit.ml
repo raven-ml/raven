@@ -479,6 +479,39 @@ let half_tests =
          ~step:(fun st -> Vega.lion_step p ~lr:lr2 ~b1:0.5 ~b2:0.5 st));
   ]
 
+(* A step's update alone over a float16 or bfloat16 leaf, its parameters and
+   state donated and the gradients an argument. Under Adam and Lion each result
+   takes the memory of the leaf it replaces, and no two stores read one word of
+   draws, so each store computes its draws where it stores. The call then
+   allocates nothing of a leaf's size: its footprint is below one leaf's bytes,
+   and the same for a leaf of four times the elements. *)
+let half_footprint (type b) (dt : (float, b) Nx.dtype) state ~init ~step () =
+  Compiled.here ();
+  let p = Nx.Ptree.tensor in
+  let both = Nx.Ptree.pair p (state p) in
+  let update ((params, st), grads) = step p st ~params ~grads in
+  let footprint n =
+    let leaf () = Nx.ones dt [| n |] in
+    let params = leaf () in
+    let x = (params, init p params) in
+    let s = Nx.Ptree.(pair both p @-> returns both) in
+    let on = Rune.footprint s update (Nx.Ptree.donate both x, leaf ()) in
+    List.fold_left (fun bytes (_, b) -> bytes + b) 0 on
+  in
+  let small = footprint half_n in
+  less ~msg:"bytes allocated, against one leaf's" int ~than:(2 * half_n) small;
+  equal ~msg:"bytes allocated at four times the elements" int small
+    (footprint (4 * half_n))
+
+let half_footprints =
+  [
+    test "adam over a bfloat16 leaf"
+      (half_footprint Nx.bfloat16 Vega.adam_ptree ~init:Vega.adam_init
+         ~step:(fun p st -> Vega.adam_step p ~lr:lr2 st));
+    test "lion over a float16 leaf"
+      (half_footprint Nx.float16 Vega.lion_ptree ~init:Vega.lion_init
+         ~step:(fun p st -> Vega.lion_step p ~lr:lr2 st));
+  ]
 
 (* Schedules' numbers are data of their program. [Literal] is vega's
    schedules as they were, each number written into the program as a
@@ -1063,6 +1096,8 @@ let () =
                test_clip_compiles;
            ];
          group "a bfloat16 step draws as eager's" half_tests;
+         group "a donated update's stores compute their draws where they store"
+           half_footprints;
          group "loss scaling"
            [
              test "a loss-scaled step compiles, overflow included"

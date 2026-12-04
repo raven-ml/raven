@@ -516,6 +516,9 @@ All notable changes to this project will be documented in this file.
 
 ### Vega (new)
 
+- Each store of a float16 or bfloat16 leaf draws its own word of `Nx.Rng.bits`,
+  so a compiled step stores no word of draws that two stores read. Results
+  differ in the last bit, and `adam_step` computes a third Threefry block.
 - `muon_step` steps a real leaf cut across devices along one axis of its
   matrices where it lies, each device holding a square of the other axis's
   extent. Cut along both, or complex and cut along either, it raises.

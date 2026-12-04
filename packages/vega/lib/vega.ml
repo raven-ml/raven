@@ -103,10 +103,12 @@ type ('w, 'd) compute = (float, 'w, 'd) Nx.t
    Each store takes 16 random bits per element from {!Nx.Rng.bits}, where a
    32-bit word costs one Threefry block. A leaf's stores in one step are
    numbered, the parameter 0 and the state's part [i] then [i + 1], and store
-   [k] takes the low half of word [k / 2], drawn at its shape, for an even
-   [k] and the high half for an odd one: two stores share one word per
-   element, and the draws are elementwise, the same at every placement. Two
-   elements per word would halve SGD's blocks, but splitting a draw across
+   [k] takes the low half of a word of its own, word [k], drawn at its shape:
+   the draws are elementwise, the same at every placement. One store reads each
+   word, so a compiled step computes it in that store's kernel. Two stores
+   halving one word would save Adam one block an element of its three, but a
+   compiled step stores a word that two kernels read, four bytes an element. Two
+   elements per word would halve the blocks, but splitting a draw across
    elements needs an axis no placement cuts.
 
    Every word's key is the step's base key, which holds the state's counter,
@@ -145,25 +147,13 @@ let base counter =
   lazy
     (Nx.Rng.of_tensor (Nx.stack [ Nx.scalar_like counter base_word; counter ]))
 
-(* [draws base path] gives store [k] at [path] its 16 random bits per element
-   of [y], the value it stores, as a uint32 below [2^16]. Word [j] is drawn
-   once per shape, where [y] lies. *)
-let draws base path =
-  let drawn = ref [] in
-  let words j at shape =
-    match List.assoc_opt (j, shape) !drawn with
-    | Some w -> w
-    | None ->
-        let key = Nx.Rng.fold_in (Lazy.force base) (path_hash path j) in
-        let w = Nx.Rng.bits_at at ~key shape in
-        drawn := ((j, shape), w) :: !drawn;
-        w
-  in
-  let low w = Nx.cast Nx.uint32 (Nx.cast Nx.uint16 w)
-  and high w = Nx.rshift (Nx.bitcast Nx.uint32 w) 16 in
-  fun k (y : (float, _, _) Nx.t) ->
-    let w = words (k / 2) (Nx.placement y) (Nx.shape y) in
-    if k mod 2 = 0 then low w else high w
+(* [draws base path k y] is the 16 random bits per element of [y], the value
+   that store [k] at [path] stores, as a uint32 below [2^16]: the low half of
+   word [k], drawn where [y] lies. *)
+let draws base path k (y : (float, _, _) Nx.t) =
+  let key = Nx.Rng.fold_in (Lazy.force base) (path_hash path k) in
+  let w = Nx.Rng.bits_at (Nx.placement y) ~key (Nx.shape y) in
+  Nx.cast Nx.uint32 (Nx.cast Nx.uint16 w)
 
 let bfloat16_largest = 0x1.fep127
 

@@ -541,30 +541,106 @@ let test_counter_keys () =
     (differ (sgd_at 0 params) (sgd_at 1 params));
   same "counter 7, twice" (sgd_at 7 params) (sgd_at 7 params)
 
-(* Lion at [2^-9] from [1.0], with [mu = 1], [g = 1 + 2^-7] and [b2 = 1/2]:
-   the parameter, [1 - 2^-9], and the average, [1 + 2^-8], both lie midway
-   between their neighbours, and in both the low 16 bits are [0x8000]. Stores
-   that drew the same bits would round both up or both down at every element;
-   independent ones agree at half of them, within six standard errors. The
-   rows lay the leaf out as a vector and as a column. *)
-let stores_draw_apart =
-  cases "a leaf's stores draw apart" ~id:(fun (name, _) -> name)
-    [ ("a vector", [| n_half |]); ("a column", [| n_half; 1 |]) ]
-    (fun (_, shape) ->
-      let params = Nx.ones Nx.bfloat16 shape in
-      let grads = Nx.full Nx.bfloat16 shape (1.0 +. 0x1p-7) in
-      let st = { Vega.mu = Nx.ones Nx.bfloat16 shape; step = counter 3 } in
-      let params', st' =
-        Vega.lion_step p ~lr:(Vega.rate midway) ~b2:0.5 st ~params ~grads
+(* [rounding wide half] is, at each element, the probability that a bfloat16
+   store of [wide]'s value takes the neighbour away from zero, the value's low
+   16 bits over [2^16], and whether [half] took it. *)
+let rounding (wide : Nx.host Nx.float32_t) half =
+  let word w = Int32.to_int w land 0xFFFFFFFF in
+  let w = Array.map word (Nx.to_array (Nx.bitcast Nx.int32 wide)) in
+  let h = bits half in
+  Array.mapi
+    (fun i w -> (Float.of_int (w land 0xFFFF) /. 0x1p16, h.(i) <> w lsr 16))
+    w
+
+(* The elements at which every store of [stores] rounded away from zero:
+   independent stores do at the product of their probabilities, within six
+   standard errors. One store alone is the unbiased law. *)
+let together stores =
+  let name = String.concat " and " (List.map fst stores) in
+  let stores = List.map snd stores in
+  let at i = List.map (fun s -> s.(i)) stores in
+  let q i = List.fold_left (fun q (p, _) -> q *. p) 1.0 (at i) in
+  let all i = Bool.to_float (List.for_all snd (at i)) in
+  let sum f =
+    List.fold_left ( +. ) 0.0 (List.init (Array.length (List.hd stores)) f)
+  in
+  let sd = sqrt (sum (fun i -> q i *. (1.0 -. q i))) in
+  equal
+    ~msg:(name ^ ": elements stored away from zero")
+    (float (6.0 *. sd))
+    (sum q) (sum all)
+
+(* Lion from [1.0] with [mu = 1] and [b2 = 3/4], its stores against the float32
+   step's values. A rate of [r 2^-8] puts the parameter [r] of a spacing below
+   [1.0], and [g = 1 + m 2^-7] the average [m / 4] of a spacing above it. *)
+let lion_stores ~lr ~g shape =
+  let step (type b) (dt : (float, b) Nx.dtype) =
+    let params = Nx.ones dt shape and grads = Nx.full dt shape g in
+    let st = { Vega.mu = Nx.ones dt shape; step = counter 3 } in
+    let x, st =
+      Vega.lion_step p ~lr:(Vega.rate lr) ~b2:0.75 st ~params ~grads
+    in
+    (x, st.mu)
+  in
+  let x32, mu32 = step Nx.float32 and x16, mu16 = step Nx.bfloat16 in
+  [ ("the parameter", rounding x32 x16); ("mu", rounding mu32 mu16) ]
+
+(* Adam at [2^-9] from [1.0] with [mu = nu = 1] and [g = 1.5], at the counter
+   999, where the first moment's correction is one: the parameter, [mu] and [nu]
+   round away from zero with probabilities about [0.58], [0.4] and [0.16]. *)
+let adam_stores shape =
+  let step (type b) (dt : (float, b) Nx.dtype) =
+    let params = Nx.ones dt shape and grads = Nx.full dt shape 1.5 in
+    let st =
+      { Vega.mu = Nx.ones dt shape; nu = Nx.ones dt shape; step = counter 999 }
+    in
+    let x, st = Vega.adam_step p ~lr:(Vega.rate midway) st ~params ~grads in
+    (x, st.mu, st.nu)
+  in
+  let x32, mu32, nu32 = step Nx.float32
+  and x16, mu16, nu16 = step Nx.bfloat16 in
+  [
+    ("the parameter", rounding x32 x16);
+    ("mu", rounding mu32 mu16);
+    ("nu", rounding nu32 nu16);
+  ]
+
+(* Each store of a leaf draws a word of its own, so a parameter's store and its
+   moments' round independently: every store alone, every pair of them and
+   Adam's three together round away from zero at the product of their
+   probabilities. Two stores that drew the same bits would at the smaller
+   probability. Lion's rows put its two stores at a half each, the parameter at
+   [3/4] and the average at [1/4], and the reverse. The column lays the leaf out
+   along another axis. *)
+let stores_independent =
+  let vector = [| n_half |] and column = [| n_half; 1 |] in
+  let lion r m = lion_stores ~lr:(r *. 0x1p-8) ~g:(1.0 +. (m *. 0x1p-7)) in
+  cases "a leaf's stores round independently" ~id:fst
+    [
+      ("lion at 1/2 and 1/2", fun () -> lion 0.5 2.0 vector);
+      ("lion at 1/2 and 1/2, a column", fun () -> lion 0.5 2.0 column);
+      ("lion at 3/4 and 1/4", fun () -> lion 0.25 1.0 vector);
+      ("lion at 1/4 and 3/4", fun () -> lion 0.75 3.0 vector);
+      ("adam", fun () -> adam_stores vector);
+      ("adam, a column", fun () -> adam_stores column);
+    ]
+    (fun (_, stores) ->
+      let stores = stores () in
+      (* A store that rounds one way at nearly every element would agree with
+         any other, whatever they drew. *)
+      List.iter
+        (fun (name, s) ->
+          let q = fst s.(0) in
+          greater ~msg:(name ^ ": its probability") float_exact ~than:0.125 q;
+          less ~msg:(name ^ ": its probability") float_exact ~than:0.875 q)
+        stores;
+      let rec subsets = function
+        | [] -> [ [] ]
+        | s :: rest ->
+            let without = subsets rest in
+            List.map (List.cons s) without @ without
       in
-      let up = Array.map (fun v -> v > 0.999) (floats params')
-      and mu_up = Array.map (fun v -> v > 1.003) (floats st'.mu) in
-      let alike a b = Bool.to_int (a = b) in
-      let agree = Array.fold_left ( + ) 0 (Array.map2 alike up mu_up) in
-      let sd = 0.5 *. sqrt (Float.of_int n_half) in
-      equal ~msg:"elements whose stores round alike" (float (6.0 *. sd))
-        (Float.of_int n_half /. 2.0)
-        (Float.of_int agree))
+      List.iter (function [] -> () | some -> together some) (subsets stores))
 
 (* Two leaves at [1.0] of one structure, and a third leaf beside them. *)
 module Two = struct
@@ -882,7 +958,7 @@ let tests =
       [
         test_deterministic;
         test "the counter keys the draws" test_counter_keys;
-        stores_draw_apart;
+        stores_independent;
         test "the path keys the draws" test_path_keys;
         test "parts stepped apart draw as the whole step"
           test_parts_draw_as_one;

@@ -135,18 +135,19 @@
     infinity and a value beyond the largest finite one are stored as
     {!Nx.cast} stores them.
 
-    The draws are a function of the state's counter, the leaf's path and the
-    part stored, 16 random bits per element and store from {!Nx.Rng.bits},
-    the same at every placement. So a step is deterministic: equal inputs give
-    equal bits wherever they lie, a checkpoint resumes bit for bit at any
-    placement, copies of one state stepped with equal gradients stay equal,
-    and a leaf added to the structure changes no other leaf's draws. Under a
-    step that sums over a leaf ({!lars_step}, {!muon_step}, {!lamb_step},
-    {!adafactor_step}), a leaf cut across devices is the exception. Its bits
-    depend on its placement, since a float sum over a cut axis rounds as
-    {!Nx.section-reductions} and {!Nx.section-contraction} state, and
-    {!muon_step} chooses its product by the cut ({!section-muon}). Two states
-    stepped at equal counters draw alike at equal paths, as identical
+    Each store draws its own word per element from {!Nx.Rng.bits} and takes 16
+    random bits of it, so a leaf's stores, a parameter's and its moments', round
+    independently. The draws are a function of the state's counter, the leaf's
+    path and the part stored, the same at every placement. So a step is
+    deterministic: equal inputs give equal bits wherever they lie, a checkpoint
+    resumes bit for bit at any placement, copies of one state stepped with equal
+    gradients stay equal, and a leaf added to the structure changes no other
+    leaf's draws. Under a step that sums over a leaf ({!lars_step},
+    {!muon_step}, {!lamb_step}, {!adafactor_step}), a leaf cut across devices is
+    the exception. Its bits depend on its placement, since a float sum over a
+    cut axis rounds as {!Nx.section-reductions} and {!Nx.section-contraction}
+    state, and {!muon_step} chooses its product by the cut ({!section-muon}).
+    Two states stepped at equal counters draw alike at equal paths, as identical
     sub-models with a state each, or two models in one process, do: each store
     is still unbiased, but their rounding errors correlate. The counter is an
     input of every step: a state re-made at each step, by its [*_init], repeats
@@ -154,7 +155,8 @@
     under rounding to nearest. Thread the state from step to step. Under
     [Rune.jit] the draws are the same, so a compiled step stores an element
     apart from an eager one only where its float32 value differs, and then by
-    one spacing.
+    one spacing. No two stores read one word of draws, so a compiled step
+    computes each store's draws where it stores.
 
     Float16 cannot hold an average of squared gradients: below its least
     subnormal, [2^-24], the average is zero, and the steps that keep one divide
