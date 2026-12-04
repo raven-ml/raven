@@ -189,12 +189,17 @@ external release_unconfirmed : int -> int = "caml_rig_release_unconfirmed"
 external release_oldest : int -> int = "caml_rig_release_oldest" [@@noalloc]
 
 (* Completes a major cycle if a list's tokens made since a major cycle last
-   ended and not yet collected hold a multiple of the larger of a token's bytes
-   and the bound it paces by: the list, the bytes, the room and the live bytes a
-   marking found ([try_token]), and the multiple. Answers whether it did. It may
-   run the collector, so it is never [[@@noalloc]]. *)
-external release_complete : int -> int -> int -> int -> int -> bool
+   ended and not yet collected hold the ceiling's multiple of the larger of a
+   token's bytes and the bound it paces by: the list, the bytes, the room and
+   the live bytes a marking found ([try_token]). It may run the collector, so it
+   is never [[@@noalloc]]. *)
+external release_complete : int -> int -> int -> int -> unit
   = "caml_rig_release_complete"
+
+(* The ceiling's multiple, and the allocations that completed or joined a major
+   cycle for it ("The ceiling" below). *)
+external ceiling_set : int -> unit = "caml_rig_ceiling_set" [@@noalloc]
+external ceiling_count : unit -> int = "caml_rig_ceiling_cycles" [@@noalloc]
 
 (* Whether either list holds records, or [ended_linked] would answer [true]:
    the conditions of a drain that C holds, read in one call. *)
@@ -211,7 +216,7 @@ let page = Rig_edge_primitive.page_bytes ()
 
 (* The host's heap *)
 
-external heap_init : int -> unit = "caml_rig_heap_init"
+external heap_init : int -> int -> unit = "caml_rig_heap_init"
 external heap_reserve : int -> int -> bool = "caml_rig_heap_reserve" [@@noalloc]
 
 type bytes_ba =
@@ -230,6 +235,7 @@ external heap_made : int -> unit = "caml_rig_heap_made" [@@noalloc]
 external heap_refuse : int -> unit = "caml_rig_heap_refuse" [@@noalloc]
 external heap_held : unit -> int = "caml_rig_heap_held" [@@noalloc]
 external heap_live : unit -> int = "caml_rig_heap_live" [@@noalloc]
+external heap_confirmed : unit -> int = "caml_rig_heap_confirmed" [@@noalloc]
 
 external ba_address : ('a, 'b, 'c) Bigarray.Array1.t -> int
   = "caml_rig_bigarray_address"
@@ -240,7 +246,11 @@ external ba_address : ('a, 'b, 'c) Bigarray.Array1.t -> int
    share. Aligning costs up to a page of slack, at most a quarter of the buffer.
    The heap keeps these for reuse once collected. *)
 let aligned_from = Int.max (64 * 1024) (4 * page)
-let () = heap_init aligned_from
+
+(* The ceiling's multiple until [set_ceiling] changes it ("The ceiling" below),
+   set as the heap starts, before any allocation can reach it. *)
+let ceiling_bounds = 50
+let () = heap_init aligned_from ceiling_bounds
 
 (* Counts a value rig lets go of that may hold memory the collector returns,
    once it is gone: a submission's keep, an image, a borrowed host buffer's
@@ -2102,15 +2112,15 @@ type home = Token | Code of entry ref
    worker beside a main domain that holds a model: the runtime sizes the work
    its buffers bring by its own heap, while a cycle marks every domain's.
 
-   So once a device's tokens made since a major cycle last ended and not yet
-   collected hold [ceiling_bounds] times the larger of a token's bytes and an
-   amount, the allocation completes a cycle first, which brings every device's
-   count back to zero. The amount is the token's bound without the buffers of
-   its size, over live bytes a marking found, so that garbage waiting for a
-   sweep under a stall does not raise it. Tokens that die young leave the count
-   at the minor collection that returns them. Domains whose tokens are due at
-   once join the same cycle, and none waits for another's finalisers, which each
-   domain runs at its next poll.
+   So once a device's buffers made since a major cycle last ended and not yet
+   collected hold [ceiling_bounds] times the larger of a buffer's bytes and an
+   amount, the allocation completes a cycle first ([release_complete] for
+   tokens, [heap_bigarray] in rig_heap.c for host buffers). The amount is the
+   pace's bound without the buffers of its size, over bytes a marking found
+   live, so that garbage waiting for a sweep under a stall does not raise it.
+   Buffers that die young leave the count at the minor collection that returns
+   them. Domains due at once join the same cycle, and none waits for another's
+   finalisers, which each domain runs at its next poll.
 
    [ceiling_bounds] sits above what domains loading live buffers leave in the
    count while cycles complete as the pace asks, as the amount trails the load
@@ -2118,21 +2128,12 @@ type home = Token | Code of entry ref
    cycle of a main domain, and 36 for two on one device, where the program's
    heap and live buffers set the amount at about a buffer's bytes. 50 is 2.1 and
    1.4 times those. *)
-let ceiling_bounds = 50
-let ceiling = Atomic.make ceiling_bounds
-let ceiling_count = Atomic.make 0
 
 let set_ceiling k =
   if k < 1 then invalid_arg "Rig.set_ceiling: multiple below 1";
-  Atomic.set ceiling k
+  ceiling_set k
 
-let ceiling_cycles () = Atomic.get ceiling_count
-
-(* Completes a major cycle before a token of [n] bytes on the list [l] paced
-   with [room] and [live], if [l]'s tokens reach the ceiling. *)
-let complete l n room live =
-  if release_complete l n room live (Atomic.get ceiling) then
-    Atomic.incr ceiling_count
+let ceiling_cycles = ceiling_count
 
 (* The token of a try at [n] bytes of [d]'s memory of [kind], whose record holds
    the entry the try takes, none yet. It paces the collector by the [n] bytes,
@@ -2151,13 +2152,14 @@ let complete l n room live =
    a share of itself: garbage G, up to three bounds of r (heap + live + G),
    could reach 3r / (1 - 3r) times the heap and live bytes, 7.3 at the default
    ratio, where three bounds of r (heap + live) are 0.88. The ceiling
-   ([complete]) also leaves out the tokens of the cycle before those, so that
-   its amount counts only bytes a marking found live: under a stall that cycle's
-   garbage waits for a sweep, and counted, the garbage the ceiling lets through
-   would raise the ceiling with itself. Read without the lock, the difference
-   may be off by what other domains allocate, cache or free between the reads,
-   which changes only how soon the collector runs; the floor at 0 keeps the sign
-   that says the host shares the memory. A driver that states nothing gives its
+   ([release_complete]) also leaves out the tokens of the cycle before those, as
+   host buffers' [heap_confirmed] lags [heap_live] a cycle, so that its amount
+   counts only bytes a marking found live: under a stall that cycle's garbage
+   waits for a sweep, and counted, the garbage the ceiling lets through would
+   raise the ceiling with itself. Read without the lock, the difference may be
+   off by what other domains allocate, cache or free between the reads, which
+   changes only how soon the collector runs; the floor at 0 keeps the sign that
+   says the host shares the memory. A driver that states nothing gives its
    device's memory a host address only for Polled with a transport, which this
    paces as the device's own: the pace then differs from the one the host
    address implies, which changes how soon the collector runs, never a result.
@@ -2166,8 +2168,9 @@ let try_token d kind n r =
   let l = d.live in
   let room, live, confirmed =
     if budget_of d kind = Host_budget then
-      let live = heap_live () in
-      (Int.max 0 (Dev.host.budget - heap_held ()), live, live)
+      ( Int.max 0 (Dev.host.budget - heap_held ()),
+        heap_live (),
+        heap_confirmed () )
     else
       let shared = kind = Pinned || d.host_addresses in
       if not shared then (room d, -1, -1)
@@ -2175,7 +2178,7 @@ let try_token d kind n r =
         let live = l.used - l.cached - release_unconfirmed l.release in
         (room d, Int.max 0 live, Int.max 0 (live - release_oldest l.release))
   in
-  complete l.release n room confirmed;
+  release_complete l.release n room confirmed;
   let t = token l.release (Memory r) n room live in
   if t == no_token then Dev.raise_lost d;
   t

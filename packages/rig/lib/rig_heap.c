@@ -404,19 +404,25 @@ static void see_cycles(void);
 CAMLextern void caml_finish_major_cycle(int force_compaction);
 CAMLextern void caml_reset_major_pacing(bool add_overhead);
 
-/* Completes a major cycle, stopping every domain, if [v_list]'s tokens made
-   since its last look and not yet collected hold [v_k] times the larger of
-   [v_mem] and the bound a token of [v_mem] bytes paces by ([pace], with
-   [v_room] and the live bytes [v_live]), less the buffers that bound holds:
-   the ceiling of [memory.ml]'s [complete]. Answers whether it did. The
-   ceiling bounds a stalled collector, which those buffers do nothing for, and
-   counted they would triple the garbage it allows. A buffer that dies young
-   leaves the debt at the minor collection that returns it, so the young
-   buffers the pace lets build up between minor collections never bring the
-   cycle. [v_live] is of live bytes a marking confirmed ([memory.ml]'s
-   [try_token]): counted, the garbage the ceiling lets through would raise the
-   amount with itself. A look here that a cycle's end moves starts the debt
-   again at zero.
+/* The ceiling's multiple ([memory.ml]'s "The ceiling"), which
+   [caml_rig_heap_init] sets first, and the allocations that completed or
+   joined a major cycle for it. */
+static LINED(_Atomic intnat) ceiling_k;
+static LINED(_Atomic intnat) ceiling_count;
+
+value caml_rig_ceiling_set(value v_k) {
+  atomic_store_explicit(&ceiling_k.v, Long_val(v_k), memory_order_relaxed);
+  return Val_unit;
+}
+
+value caml_rig_ceiling_cycles(value unit) {
+  (void)unit;
+  return Val_long(atomic_load_explicit(&ceiling_count.v, memory_order_relaxed));
+}
+
+/* Completes a major cycle, stopping every domain, if the [debt] bytes of
+   buffers made since a cycle last ended and not yet collected reach the
+   ceiling's multiple of [amount].
 
    Nothing between the check and the cycle polls, so no cycle ends between
    them: a domain that finds another's cycle running joins it, and the
@@ -424,14 +430,35 @@ CAMLextern void caml_reset_major_pacing(bool add_overhead);
    handler or memprof callback; each domain runs its own at its next poll,
    as after any cycle, so the caller waits on no other thread's.
 
-   What keeps it sound: its external is never [[@@noalloc]], and it takes
-   and returns immediates only, as the cycle empties the minor heaps and
-   moves what they hold. rig's C finalisers run in this cycle's sweep and
-   take the heap cache's lock, so its caller holds no lock of rig's C, and
-   none is held or spun on across a poll. It is never called from inside
-   the collector: only from OCaml, by an allocation. */
+   What keeps it sound: its callers' externals are never [[@@noalloc]], and
+   they hold no value across it but as a root, as the cycle empties the
+   minor heaps and moves what they hold. rig's C finalisers run in this
+   cycle's sweep and take the heap cache's lock, so a caller holds no lock
+   of rig's C, and none is held or spun on across a poll. It is never called
+   from inside the collector: only from OCaml, by an allocation. */
+static void ceiling_complete(intnat debt, mlsize_t amount) {
+  mlsize_t k =
+      (mlsize_t)atomic_load_explicit(&ceiling_k.v, memory_order_relaxed);
+  if (debt <= 0 || (mlsize_t)debt / k < amount) return;
+  caml_finish_major_cycle(0);
+  caml_reset_major_pacing(false);
+  atomic_fetch_add_explicit(&ceiling_count.v, 1, memory_order_relaxed);
+}
+
+/* Completes a major cycle before a token of [v_mem] bytes on [v_list] if the
+   list's tokens made since its last look and not yet collected reach the
+   ceiling: its multiple of the larger of [v_mem] and the bound such a token
+   paces by ([pace], with [v_room] and the live bytes [v_live]), less the
+   buffers that bound holds ([ceiling_complete]). The ceiling bounds a stalled
+   collector, which those buffers do nothing for, and counted they would
+   triple the garbage it allows. A buffer that dies young leaves the debt at
+   the minor collection that returns it, so the young buffers the pace lets
+   build up between minor collections never bring the cycle. [v_live] is of
+   live bytes a marking confirmed ([memory.ml]'s [try_token]): counted, the
+   garbage the ceiling lets through would raise the amount with itself. A
+   look here that a cycle's end moves starts the debt again at zero. */
 value caml_rig_release_complete(value v_list, value v_mem, value v_room,
-                                value v_live, value v_k) {
+                                value v_live) {
   struct release_list *l = (struct release_list *)Long_val(v_list);
   see_cycles();
   look(l);
@@ -439,12 +466,9 @@ value caml_rig_release_complete(value v_list, value v_mem, value v_room,
   mlsize_t bound = pace(mem, 0, (mlsize_t)Long_val(v_room), Long_val(v_live));
   if (bound < mem) bound = mem;
   uintnat seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
-  intnat debt = atomic_load_explicit(&l->born[seen % 3], memory_order_relaxed);
-  if (debt <= 0 || (mlsize_t)debt / (mlsize_t)Long_val(v_k) < bound)
-    return Val_false;
-  caml_finish_major_cycle(0);
-  caml_reset_major_pacing(false);
-  return Val_true;
+  ceiling_complete(
+      atomic_load_explicit(&l->born[seen % 3], memory_order_relaxed), bound);
+  return Val_unit;
 }
 
 /* A token that puts [v_record] on the list [v_list] once it is collected,
@@ -564,6 +588,11 @@ static LINED(_Atomic intnat) heap_bytes;
    and at its peak is read here. */
 static LINED(_Atomic intnat) heap_made;
 
+/* The bytes of [heap_made] of memory other than a buffer's array, such as a
+   device's pinned memory ([caml_rig_heap_made]). It has no birth cycle, so
+   the ceiling's debt leaves it out ([heap_tally]); its device's counts it. */
+static LINED(_Atomic intnat) heap_pinned;
+
 /* The most bytes buffers held at once in the running major cycle, from what
    they held as it began, and in the cycle before it. */
 static LINED(_Atomic intnat) heap_peak;
@@ -585,6 +614,8 @@ static void heap_add_made(intnat n) {
 /* [v_n] reserved bytes of memory other than a buffer's bigarray, made, such
    as a device's pinned memory. */
 value caml_rig_heap_made(value v_n) {
+  atomic_fetch_add_explicit(&heap_pinned.v, Long_val(v_n),
+                            memory_order_relaxed);
   heap_add_made(Long_val(v_n));
   return Val_unit;
 }
@@ -619,6 +650,10 @@ value caml_rig_heap_reserve(value v_n, value v_budget) {
    [slice_end]). A buffer's block holds the cycles seen ended when it was
    made: a buffer made and dropped within one cycle was never held live. */
 static LINED(_Atomic intnat) heap_collected;
+
+/* The bytes of [heap_collected] of buffers made before the cycle before the
+   last ended ([cycle_ended]'s [heap_confirmed]). */
+static LINED(_Atomic intnat) heap_collected_old;
 
 /* Pacing the collector
 
@@ -707,6 +742,31 @@ static LINED(_Atomic intnat) heap_live;
 static LINED(_Atomic intnat) held_at_cycle;
 static LINED(_Atomic intnat) collected_at_cycle;
 
+/* The ceiling's live bytes: what host buffers held at the end of the cycle
+   before last that no cycle has returned since. A buffer dropped before
+   that end is returned by the last cycle's sweep at the latest, so these are
+   bytes a marking found live; [heap_live] also counts the garbage the last
+   cycle found and has not swept, which under a stall is the garbage the
+   ceiling lets through. From the last end's [heap_live], unclamped, and
+   [heap_collected_old] then. */
+static LINED(_Atomic intnat) heap_confirmed;
+static LINED(_Atomic intnat) live_at_cycle;
+static LINED(_Atomic intnat) collected_old_at_cycle;
+
+/* A count that a host buffer's birth raises by its bytes and its return
+   lowers by them only if the buffer was made since the last cycle ended:
+   [heap_made] less [heap_pinned], plus [heap_collected], to which an older
+   buffer's return moves its bytes. Its rise since the last cycle's end is
+   the ceiling's debt ([heap_ceiling]). */
+static intnat heap_tally(void) {
+  return atomic_load_explicit(&heap_made.v, memory_order_relaxed) -
+         atomic_load_explicit(&heap_pinned.v, memory_order_relaxed) +
+         atomic_load_explicit(&heap_collected.v, memory_order_relaxed);
+}
+
+/* [heap_tally] at the last cycle's end. */
+static LINED(_Atomic intnat) tally_at_cycle;
+
 static size_t heap_cache_cap(void);
 static void heap_trim(size_t cap);
 
@@ -715,12 +775,20 @@ static void cycle_ended(void) {
   intnat held = atomic_load_explicit(&heap_made.v, memory_order_relaxed);
   intnat collected =
       atomic_load_explicit(&heap_collected.v, memory_order_relaxed);
+  intnat old = atomic_load_explicit(&heap_collected_old.v, memory_order_relaxed);
   intnat live =
       atomic_exchange_explicit(&held_at_cycle.v, held, memory_order_relaxed) -
       (collected - atomic_exchange_explicit(&collected_at_cycle.v, collected,
                                             memory_order_relaxed));
+  intnat confirmed =
+      atomic_exchange_explicit(&live_at_cycle.v, live, memory_order_relaxed) -
+      (old - atomic_exchange_explicit(&collected_old_at_cycle.v, old,
+                                      memory_order_relaxed));
   atomic_store_explicit(&heap_live.v, live > 0 ? live : 0,
                         memory_order_relaxed);
+  atomic_store_explicit(&heap_confirmed.v, confirmed > 0 ? confirmed : 0,
+                        memory_order_relaxed);
+  atomic_store_explicit(&tally_at_cycle.v, heap_tally(), memory_order_relaxed);
   heap_trim(heap_cache_cap());
   atomic_store_explicit(
       &heap_peak_before.v,
@@ -1064,6 +1132,8 @@ static void heap_drop_all(void) {
 value caml_rig_heap_release(value v_n) {
   atomic_fetch_sub_explicit(&heap_bytes.v, Long_val(v_n), memory_order_relaxed);
   atomic_fetch_sub_explicit(&heap_made.v, Long_val(v_n), memory_order_relaxed);
+  atomic_fetch_sub_explicit(&heap_pinned.v, Long_val(v_n),
+                            memory_order_relaxed);
   return Val_unit;
 }
 
@@ -1083,6 +1153,15 @@ value caml_rig_heap_held(value unit) {
 value caml_rig_heap_live(value unit) {
   (void)unit;
   return Val_long(atomic_load_explicit(&heap_live.v, memory_order_relaxed));
+}
+
+/* The bytes host buffers held at the end of the cycle before last that no
+   cycle has returned since, by which the ceiling measures its amount
+   ([heap_ceiling]). */
+value caml_rig_heap_confirmed(value unit) {
+  (void)unit;
+  return Val_long(
+      atomic_load_explicit(&heap_confirmed.v, memory_order_relaxed));
 }
 
 /* Gives back kept buffers until they fit in [v_budget] beside the bytes
@@ -1201,10 +1280,13 @@ struct heap_proxy {
    cycles were seen ended, and the [size] bytes at [base] allocated for it
    to the cache or the C library. */
 static void heap_return(intnat f, uintnat cycle, void *base, size_t size) {
+  uintnat seen = atomic_load_explicit(&cycles_seen.v, memory_order_relaxed);
   atomic_fetch_sub_explicit(&heap_bytes.v, f, memory_order_relaxed);
   atomic_fetch_sub_explicit(&heap_made.v, f, memory_order_relaxed);
-  if (cycle < atomic_load_explicit(&cycles_seen.v, memory_order_relaxed))
+  if (cycle < seen)
     atomic_fetch_add_explicit(&heap_collected.v, f, memory_order_relaxed);
+  if (cycle + 1 < seen)
+    atomic_fetch_add_explicit(&heap_collected_old.v, f, memory_order_relaxed);
   if (size >= heap_kept_from) heap_keep(base, size);
   else free(base);
 }
@@ -1234,19 +1316,22 @@ static void heap_finalize(value v) {
 static _Atomic int heap_initialized;
 
 /* Builds the operations and installs the slice and finaliser hooks as the
-   library initializes, with the size from which buffers start on a page. A
-   process holds one copy of this file however many copies of rig's OCaml
-   modules a toplevel loads, so a second call raises: installed twice, a hook
-   would be its own predecessor and would call itself forever. An
-   interactive toplevel goes on after the failure, holding the second copies
-   of the modules initialized before it, so the message asks for a restart. */
-value caml_rig_heap_init(value v_kept_from) {
+   library initializes, with the size from which buffers start on a page and
+   the ceiling's multiple [v_k], which [ceiling_complete] divides by: set
+   here, no allocation finds it 0. A process holds one copy of this file
+   however many copies of rig's OCaml modules a toplevel loads, so a second
+   call raises: installed twice, a hook would be its own predecessor and
+   would call itself forever. An interactive toplevel goes on after the
+   failure, holding the second copies of the modules initialized before it,
+   so the message asks for a restart. */
+value caml_rig_heap_init(value v_kept_from, value v_k) {
   if (atomic_exchange_explicit(&heap_initialized, 1, memory_order_relaxed))
     caml_failwith(
         "rig is already loaded in this process: a toplevel loads it once, by "
         "#require or by the #load directives of dune ocaml top, not both; "
         "restart the toplevel");
   heap_kept_from = (size_t)Long_val(v_kept_from);
+  atomic_store_explicit(&ceiling_k.v, Long_val(v_k), memory_order_relaxed);
   heap_page = rig_page_bytes();
   heap_cycle_floor = heap_llc_bytes() / 2;
   heap_ops = caml_ba_ops;
@@ -1257,14 +1342,35 @@ value caml_rig_heap_init(value v_kept_from) {
   return Val_unit;
 }
 
+/* Completes a major cycle before a host buffer of [f] bytes if the host
+   buffers made since a cycle last ended and not yet collected reach the
+   ceiling ([ceiling_complete]): its multiple of the larger of [f] and the
+   program's bound over the bytes a marking found live, without the buffers
+   that bound holds, as for a device's tokens ([caml_rig_release_complete]).
+   Its caller holds no value and no lock. */
+static void heap_ceiling(mlsize_t f) {
+  see_cycles();
+  mlsize_t amount = program_bound(
+      0,
+      (mlsize_t)atomic_load_explicit(&heap_confirmed.v, memory_order_relaxed),
+      0);
+  if (amount < f) amount = f;
+  ceiling_complete(
+      heap_tally() -
+          atomic_load_explicit(&tally_at_cycle.v, memory_order_relaxed),
+      amount);
+}
+
 /* The [n] bytes at [data], allocated from [base], as a [char] bigarray,
    which paces major cycles by the program's memory ([heap_cycle_bytes]),
    whatever its size, and minor collections by the same bound: the runtime
    takes one bound for both. The buffers that bound holds count up to the
    share of [room], what the host's budget has left. The block starts in the
-   minor heap at any size ([start_young]). */
+   minor heap at any size ([start_young]), after a major cycle if the
+   ceiling is reached ([heap_ceiling]). */
 static value heap_bigarray(void *base, void *data, size_t n, mlsize_t room) {
   size_t f = heap_footprint(n);
+  heap_ceiling(f);
   mlsize_t mem = f, max = heap_cycle_bytes(f, room_share(room));
   start_young(&mem, &max);
   value ba = caml_alloc_custom(&heap_ops, HEAP_BLOCK_BYTES, mem, max);

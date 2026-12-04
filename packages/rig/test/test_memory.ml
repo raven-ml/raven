@@ -2053,8 +2053,7 @@ let spread_law (share, domains, words) =
    major cycle last ended that no collection has returned hold k times the
    larger of an allocation's bytes and the pace's bound without its three
    buffers ([pace_bound] of no size), the allocation completes one, and dropped
-   memory stays under three times the sum of k such amounts and one allocation
-   for each domain allocating on the device. Each buffer is held across a minor
+   memory stays under [ceiling_bound]. Each buffer is held across a minor
    collection, which promotes it, and then dropped, so it waits for a major
    cycle. At k = 1 or 2 the pace alone lets up to three bounds of them pass
    between cycles, so the ceiling completes cycles. With two domains, the second
@@ -2098,12 +2097,22 @@ let ocaml_churn d n calls =
   ignore (Sys.opaque_identity ring);
   (Gc.quick_stat ()).minor_collections - minors
 
-let ceiling_law (k, domains, share) =
+(* rig.mli's bound on the dropped memory of a device that [domains] domains
+   allocate buffers of [f] bytes on, at a multiple [k] of [amount]: three times
+   the sum of k amounts and a buffer a domain, plus the buffers once live, which
+   hold at most 150 / [custom_major_ratio] amounts. *)
+let ceiling_bound ~k ~domains ~f amount =
+  let ratio = Float.of_int (Gc.get ()).custom_major_ratio in
+  (3. *. ((Float.of_int k *. amount) +. Float.of_int (domains * f)))
+  +. (150. /. ratio *. amount)
+
+let ceiling_law (k, domains, share, host) =
   let share = ceiling_shares.(share) in
   cover ~share:0.2 "two domains" (domains = 2);
   cover ~share:0.2 "at a multiple of 2" (k = 2);
   cover ~share:0.1 "buffers at the bound or past it" (share >= 1.);
-  let d = Lazy.force ceiling_device in
+  cover ~share:0.2 "host buffers" host;
+  let d = if host then Rig.host else Lazy.force ceiling_device in
   let cache = Option.value (Rig.cache_bytes Rig.host) ~default:0 in
   let live = 8 * Int.max (cache / 2) (4 * kib * kib) in
   let held = B.create d live in
@@ -2112,6 +2121,9 @@ let ceiling_law (k, domains, share) =
   ignore (Sys.opaque_identity (dropped d n));
   collect d;
   Rig.free_cache d;
+  (* What the device holds live: [held], and on the host what else the program
+     holds there. *)
+  let base = Rig.allocated d in
   let cycles = Rig.ceiling_cycles () in
   Rig.set_ceiling k;
   Fun.protect
@@ -2123,19 +2135,67 @@ let ceiling_law (k, domains, share) =
       in
       for i = 1 to calls do
         ignore (Sys.opaque_identity (dropped_promoted d n));
-        let amount = Float.max (pace_bound live) (Float.of_int n) in
+        let amount = Float.max (pace_bound base) (Float.of_int n) in
         at_most
           ~msg:(Printf.sprintf "bytes dropped after %d buffers of %d" i n)
           float_exact
-          ~than:
-            (3. *. ((Float.of_int k *. amount) +. Float.of_int (domains * n)))
-          (Float.of_int (Rig.allocated d - live))
+          ~than:(ceiling_bound ~k ~domains ~f:n amount)
+          (Float.of_int (Rig.allocated d - base))
       done;
       let minors = Option.fold ~none:0 ~some:Domain.join other in
       cover ~share:0.1 "the OCaml domain ran minor collections" (minors > 0);
       cover ~share:0.5 "the ceiling completed cycles"
         (Rig.ceiling_cycles () > cycles));
   ignore (Sys.opaque_identity held)
+
+(* The ceiling under a stall, from rig.mli's statement. 16 domains beside this
+   one, which waits, make results of a MiB on one device, each keeping its
+   result until the next exists, and allocate almost no OCaml: the runtime sizes
+   the work a domain's buffers bring by its own small heap, and completes few
+   cycles. The ceiling then holds the device's dropped memory under
+   [ceiling_bound], the amount taken from the live memory the program holds: its
+   heap, what the device held before, and two results a domain. Under a stall a
+   cycle's garbage waits for a sweep; the amount counts only bytes a marking
+   found live, so the garbage the ceiling lets through does not raise it. k = 8
+   puts k times [custom_major_ratio] / 150 above one, where an amount that
+   counted that garbage would grow with it, and each case completes cycles for
+   the ceiling. The device is the host or a software device with no budget,
+   whose room no share caps. *)
+let stall_device = lazy (Result.get_ok (Rig.software "memory:stall"))
+let stall_k = 8
+let stall_domains = 16
+let stall_results = 200
+
+let stall_cases =
+  Gen.with_pp
+    (fun ppf host ->
+      Format.pp_print_string ppf
+        (if host then "host buffers" else "a software device's buffers"))
+    Gen.bool
+
+let stall_law host =
+  cover ~share:0.3 "host buffers" host;
+  let d = if host then Rig.host else Lazy.force stall_device in
+  collect d;
+  Rig.free_cache d;
+  let base = Rig.allocated d in
+  let cycles = Rig.ceiling_cycles () in
+  Rig.set_ceiling stall_k;
+  let lanes = Array.init (stall_domains + 1) (fun i -> i > 0) in
+  let peaks, _, _ =
+    Fun.protect
+      ~finally:(fun () -> Rig.set_ceiling 50)
+      (fun () ->
+        on_domains lanes (fun lane ->
+            if lane then snd (chain d mib stall_results) else 0))
+  in
+  cover "the ceiling completed cycles" (Rig.ceiling_cycles () > cycles);
+  let held = 2 * stall_domains * mib in
+  let amount = Float.max (Float.of_int mib) (pace_bound (base + held)) in
+  let peak = Array.fold_left Int.max 0 peaks in
+  at_most ~msg:"bytes dropped on the device by 16 domains" float_exact
+    ~than:(ceiling_bound ~k:stall_k ~domains:stall_domains ~f:mib amount)
+    (Float.of_int (peak - base - held))
 
 (* A second domain drops buffers past the ceiling until a finaliser of its own
    runs, which then blocks on a mutex this domain holds. This domain, holding
@@ -2990,6 +3050,10 @@ let tests =
           "a device's dropped buffers stay under three ceilings on one or two \
            domains"
           ~count:64 ceiling_cases ceiling_law;
+        prop
+          "dropped buffers of 16 stalled domains stay under three ceilings of \
+           the live memory"
+          ~count:6 stall_cases stall_law;
         test
           "an allocation past the ceiling waits for no other domain's finaliser"
           test_ceiling_finaliser;
