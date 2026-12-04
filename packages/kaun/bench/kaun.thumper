@@ -13,7 +13,7 @@ Forward/apply	alloc_words	exact	1486
 LayerNorm/layer-norm-8x512x512	alloc_words	exact	3243
 Linear/linear-fwd	alloc_words	exact	256
 Linear/linear-fwd-bwd	alloc_words	exact	2899
-Lora/llama-train-step-compiled	alloc_words	exact	154913
+Lora/llama-train-step-compiled	alloc_words	exact	151864
 TrainStep/sgd-train-step	alloc_words	exact	15782
 TrainStep/train-step	alloc_words	exact	23240
 

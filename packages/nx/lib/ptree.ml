@@ -52,16 +52,18 @@ let keep = { tensor = (fun _ x -> x); report = (fun _ _ -> ()) }
 (* Walks *)
 
 module Walk = struct
+  (* [leaf] takes the visitor, so that a description is a leaf as it is: [nest]
+     makes no function at each position it walks. *)
   type ('a, 'b, 'd, 'e) cursor = {
     path : Path.t;
-    leaf : Path.t -> 'a -> 'b;
+    leaf : ('d, 'e) visitor -> Path.t -> 'a -> 'b;
     visitor : ('d, 'e) visitor;
   }
 
   let at c seg = { c with path = Path.add seg c.path }
   let field c name walk x = walk (at c (Field name)) x
   let index c i walk x = walk (at c (Index i)) x
-  let leaf c x = c.leaf c.path x
+  let leaf c x = c.leaf c.visitor c.path x
   let tensor c x = c.visitor.tensor c.path x
 
   let int c n =
@@ -91,7 +93,7 @@ module Walk = struct
   (* [outer]'s positions are walked by [inner] at their paths with [c]'s
      visitor, as [nest] walks them. *)
   let under outer inner c x =
-    let leaf path y = inner { c with path } y in
+    let leaf _ path y = inner { c with path } y in
     outer { path = c.path; leaf; visitor = c.visitor } x
 
   let structure s c x = s c.visitor c.path x
@@ -105,50 +107,61 @@ end
 
 let walk (type a b d e) (module U : S) leaf visitor (x : (a, d) U.t) :
     (b, e) U.t =
-  U.walk { Walk.path = Path.root; leaf = (fun _ a -> leaf a); visitor } x
+  U.walk { Walk.path = Path.root; leaf = (fun _ _ a -> leaf a); visitor } x
 
 (* [walk] reaches no position, so the leaf is never called. *)
 let walk_fixed (walk : 'a 'b. ('a, 'b, 'd, 'e) Walk.cursor -> 's -> 't) visitor
     x =
-  walk { Walk.path = Path.root; leaf = (fun _ x -> x); visitor } x
+  walk { Walk.path = Path.root; leaf = (fun _ _ x -> x); visitor } x
 
 (* Structures *)
 
 let nest (type s d) (module U : S) (s : (s, d) t) : ((s, d) U.t, d) t =
- fun visitor path x -> U.walk { Walk.path; leaf = s visitor; visitor } x
+ fun visitor path x -> U.walk { Walk.path; leaf = s; visitor } x
 
 let tensor v p x = v.tensor p x
 let unit _ _ () = ()
 let instantiate (module U : S) = nest (module U) tensor
 
 let v (walk : 'a 'b. ('a, 'b, 'd, 'd) Walk.cursor -> 's -> 's) visitor path x =
-  walk { Walk.path; leaf = (fun _ x -> x); visitor } x
+  walk { Walk.path; leaf = (fun _ _ x -> x); visitor } x
 
 (* Combinators are walks, so that each kind of part is walked in one place:
-   [Walk]. *)
+   [Walk]. Each part's walk is a function made with the description, so that a
+   walk makes none. *)
 let pair a b =
+  let a c x = Walk.structure a c x and b c x = Walk.structure b c x in
   v (fun c (x, y) ->
-      let x = Walk.index c 0 (Walk.structure a) x in
-      let y = Walk.index c 1 (Walk.structure b) y in
+      let x = Walk.index c 0 a x in
+      let y = Walk.index c 1 b y in
       (x, y))
 
 let triple a b c =
+  let a k x = Walk.structure a k x and b k x = Walk.structure b k x in
+  let c k x = Walk.structure c k x in
   v (fun k (x, y, z) ->
-      let x = Walk.index k 0 (Walk.structure a) x in
-      let y = Walk.index k 1 (Walk.structure b) y in
-      let z = Walk.index k 2 (Walk.structure c) z in
+      let x = Walk.index k 0 a x in
+      let y = Walk.index k 1 b y in
+      let z = Walk.index k 2 c z in
       (x, y, z))
 
 let quad a b c d =
+  let a k x = Walk.structure a k x and b k x = Walk.structure b k x in
+  let c k x = Walk.structure c k x and d k x = Walk.structure d k x in
   v (fun k (x, y, z, w) ->
-      let x = Walk.index k 0 (Walk.structure a) x in
-      let y = Walk.index k 1 (Walk.structure b) y in
-      let z = Walk.index k 2 (Walk.structure c) z in
-      let w = Walk.index k 3 (Walk.structure d) w in
+      let x = Walk.index k 0 a x in
+      let y = Walk.index k 1 b y in
+      let z = Walk.index k 2 c z in
+      let w = Walk.index k 3 d w in
       (x, y, z, w))
 
-let option a = v (fun c x -> Walk.option (Walk.structure a) c x)
-let list a = v (fun c l -> Walk.list (Walk.structure a) c l)
+let option a =
+  let a c x = Walk.structure a c x in
+  v (fun c x -> Walk.option a c x)
+
+let list a =
+  let a c x = Walk.structure a c x in
+  v (fun c l -> Walk.list a c l)
 
 (* Visits and skeletons *)
 
@@ -350,12 +363,14 @@ let rebuild (type d) (s : (_, d) t) ~like xs =
 module Payload = struct
   let map (type a b d) (module U : S) (f : Path.t -> a -> b) (x : (a, d) U.t) :
       (b, d) U.t =
-    U.walk { Walk.path = Path.root; leaf = f; visitor = keep } x
+    U.walk
+      { Walk.path = Path.root; leaf = (fun _ p a -> f p a); visitor = keep }
+      x
 
   let fold (type a d acc) (module U : S) (f : Path.t -> a -> acc -> acc)
       (x : (a, d) U.t) (acc : acc) =
     let acc = ref acc in
-    let leaf p a =
+    let leaf _ p a =
       acc := f p a !acc;
       a
     in
@@ -365,7 +380,7 @@ module Payload = struct
   (* A value's payloads and its visits without its fixed arrays. *)
   let record (type a d) (module U : S) (x : (a, d) U.t) =
     let payloads = ref [] and vs = ref [] in
-    let leaf p a =
+    let leaf _ p a =
       payloads := a :: !payloads;
       vs := Leaf p :: !vs;
       a
@@ -382,7 +397,7 @@ module Payload = struct
     let ys, ky = record (module U) y in
     differ ~by (snd (record (module U) x)) ky;
     let ys = ref ys in
-    let leaf p a =
+    let leaf _ p a =
       match !ys with
       | [] -> twice ~by
       | b :: rest ->
