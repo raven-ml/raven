@@ -2718,6 +2718,14 @@ let resolved ~quads gpu mode ~wide ~padded ~ct v t =
     in
     if refused gpu kernel (key_at ~quads mode ~v ~ct t) then 1 else v
 
+(* A map's build [(t, v)] on the walk [w], [v] {!resolved}, where [fits] is its
+   operands' {!quads}. A plan resolves only the builds whose tape may run: a
+   direct map's runs none, and resolving it would make and rank, on each call, a
+   key the call never launches. *)
+let resolved_map ~fits ~padded ~wide gpu w (t, v) =
+  let quads = quads_of ~fits ~padded ~v ~planes:(t.pl.top * plane_bytes v) w in
+  (t, resolved ~quads gpu Map ~wide ~padded ~ct:0 v t)
+
 (* The launches of a map of [p] over [ops] into [outs], on a loop of [shape]:
    tiles of the indices, as many a launch as its budget allows. *)
 let map_launches ~gpu (p : P.t) ~shape ops outs =
@@ -2745,11 +2753,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
       ~roots:(List.init (Iarray.length p.outs) Fun.id)
       ~load:Fun.id ~axis:(kernel_axis w) ~eager
       ~out:(fun k v -> ins t.body K.loop_store ~d:0 ~a:v.plane ~b:k ~c:0);
-    let v = elements ~gpu ~padded:true ~stores:true ~wide ~ext:w.ext t all in
-    let quads =
-      quads_of ~fits ~padded ~v ~planes:(t.pl.top * plane_bytes v) w
-    in
-    (t, resolved ~quads gpu Map ~wide ~padded ~ct:0 v t)
+    (t, elements ~gpu ~padded:true ~stores:true ~wide ~ext:w.ext t all)
   in
   (* The estimate of a build [t] at [v] elements a thread, its group's planes
      [planes]. *)
@@ -2802,22 +2806,27 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
   let t, v =
     if (not lean) || nl * plane_bytes K.loop_most <= 16 * 1024 then
       match build ~eager:(fun _ -> true) with
-      | exception Too_wide -> build ~eager:needed
+      | exception Too_wide ->
+          resolved_map ~fits ~padded ~wide gpu w (build ~eager:needed)
       | t, v ->
-          if
-            cast_of t <> None
-            || direct_form ~wide w all t <> None
-            || not (gains t v)
-          then (t, v)
+          if cast_of t <> None then resolved_map ~fits ~padded ~wide gpu w (t, v)
+          else if direct_form ~wide w all t <> None then (t, v)
           else
-            let t', v' = build ~eager:needed in
-            if
-              estimate t' ~v:v' ~planes:t'.pl.top
-              < estimate t ~v ~planes:t.pl.top
-            then (t', v')
-            else (t, v)
+            let t, v = resolved_map ~fits ~padded ~wide gpu w (t, v) in
+            if not (gains t v) then (t, v)
+            else
+              let t', v' =
+                resolved_map ~fits ~padded ~wide gpu w (build ~eager:needed)
+              in
+              if
+                estimate t' ~v:v' ~planes:t'.pl.top
+                < estimate t ~v ~planes:t.pl.top
+              then (t', v')
+              else (t, v)
     else
-      let t4, v4 = build ~eager:needed in
+      let t4, v4 =
+        resolved_map ~fits ~padded ~wide gpu w (build ~eager:needed)
+      in
       let least = Int.max nl t4.pl.top in
       if cast_of t4 <> None || least * plane_bytes 1 > Plan.group_memory then
         (t4, v4)
@@ -2825,7 +2834,12 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
         let lazy_estimate = estimate t4 ~v:v4 ~planes:t4.pl.top in
         if lazy_estimate < estimate t4 ~v:1 ~planes:least then (t4, v4)
         else
-          let t, v = fitted build ~needed in
+          let t, v =
+            fitted
+              (fun ~eager ->
+                resolved_map ~fits ~padded ~wide gpu w (build ~eager))
+              ~needed
+          in
           if estimate t ~v ~planes:t.pl.top < lazy_estimate then (t, v)
           else (t4, v4)
   in
@@ -2856,16 +2870,14 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
       (List.filteri (fun k _ -> not (Array.mem k staged)) (Array.to_list wops))
   in
   (* Sets in [mode]'s header [h], its tiles set, the bits by which its threads
-     read [loads] of [shared] bytes of group memory: quads where they take them,
-     flat for a cast, a padded map's coordinates and a direct map's form and
-     lanes; and is the group memory the coordinates grow it to. The bits name
-     the kernel ({!kernel_of}), so that an estimate reads the residency of the
-     kernel it would launch. *)
-  let finish mode h ~v ~shared ~loads =
+     read their loads, of [shared] bytes of group memory and whose {!quads} is
+     [fits]: quads where they take them, flat for a cast, a padded map's
+     coordinates and a direct map's form and lanes; and is the group memory the
+     coordinates grow it to. The bits name the kernel ({!kernel_of}), so that an
+     estimate reads the residency of the kernel it would launch. *)
+  let finish mode h ~v ~shared ~fits =
     let cast = match mode with Cast _ -> true | _ -> false in
-    let quads =
-      map_quads ~cast ~padded ~v ~planes:shared w ~loads ~dsts:wouts
-    in
+    let quads = quads_of ~fits ~padded ~v ~planes:shared w in
     if quads then h.(0) <- h.(0) lor K.loop_quads;
     if quads && cast && flat w all then h.(0) <- h.(0) lor K.loop_flat;
     let shared =
@@ -2923,7 +2935,12 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
     (* The tiles' header, copied before the flat one is finished; [h] itself
        where there are none, so that nothing is allocated. *)
     let h' = match tiling with None -> h | Some _ -> Array.copy h in
-    let grown = finish mode h ~v ~shared:flat_shared ~loads:wops in
+    let flat_fits =
+      match mode with
+      | Cast _ -> quads ~cast:true w ~loads:wops ~dsts:wouts
+      | _ -> fits
+    in
+    let grown = finish mode h ~v ~shared:flat_shared ~fits:flat_fits in
     let flat_estimate = estimate h flat_shared flat_groups untiled in
     let tiled =
       match tiling with
@@ -2931,7 +2948,10 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
       | Some tl ->
           let shared = planes + (Array.length tl.staged * stage_bytes) in
           let groups = set_tiling h' tl ~ext:w.ext ~stage:(planes / 4) in
-          let grown = finish mode h' ~v ~shared ~loads:(unstaged tl.staged) in
+          let fits =
+            quads ~cast:false w ~loads:(unstaged tl.staged) ~dsts:wouts
+          in
+          let grown = finish mode h' ~v ~shared ~fits in
           let c =
             tiled_cost ~dispatch ~ext:w.ext tl wops wouts t.body ~from:0
               t.body.n
