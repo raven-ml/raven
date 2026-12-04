@@ -621,7 +621,7 @@ and limit offset length input =
    Only leaves of one name and shape share a hash, and they compare by a pointer
    each. *)
 let share shared q =
-  let canonical = Hashtbl.create 64 in
+  let canonical = Hashtbl.create 8 in
   let go =
     memoize any_context (fun go () q ->
         let q = Query.make (Query.map_inputs go () (Query.node q)) in
@@ -660,7 +660,7 @@ let once q =
 
 (* [steps q] is the number of distinct steps of [q]. *)
 let steps q =
-  let seen = Hashtbl.create 64 in
+  let seen = Hashtbl.create 8 in
   let rec visit q =
     if not (Hashtbl.mem seen (Query.id q)) then begin
       Hashtbl.add seen (Query.id q) ();
