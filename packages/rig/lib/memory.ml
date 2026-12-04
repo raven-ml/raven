@@ -221,7 +221,7 @@ type bytes_ba =
    write pieces of whole lines share none: on fudge (Core Ultra 5 235) a 64³
    float32 product, one 16-column sliver a thread, took 2.4 us with its
    output 16 bytes past a line against 1.7 on one. *)
-external heap_bytes : int -> bytes_ba = "caml_rig_heap_bytes"
+external heap_bytes : int -> int -> bytes_ba = "caml_rig_heap_bytes"
 external heap_footprint : int -> int = "caml_rig_heap_footprint" [@@noalloc]
 external heap_drop : unit -> unit = "caml_rig_heap_drop"
 external heap_trim : int -> unit = "caml_rig_heap_trim"
@@ -2105,11 +2105,12 @@ type home = Token | Code of entry ref
    So once a device's tokens made since a major cycle last ended and not yet
    collected hold [ceiling_bounds] times the larger of a token's bytes and an
    amount, the allocation completes a cycle first, which brings every device's
-   count back to zero. The amount is the token's bound over live bytes a marking
-   found, so that garbage waiting for a sweep under a stall does not raise it.
-   Tokens that die young leave the count at the minor collection that returns
-   them. Domains whose tokens are due at once join the same cycle, and none
-   waits for another's finalisers, which each domain runs at its next poll.
+   count back to zero. The amount is the token's bound without the buffers of
+   its size, over live bytes a marking found, so that garbage waiting for a
+   sweep under a stall does not raise it. Tokens that die young leave the count
+   at the minor collection that returns them. Domains whose tokens are due at
+   once join the same cycle, and none waits for another's finalisers, which each
+   domain runs at its next poll.
 
    [ceiling_bounds] sits above what domains loading live buffers leave in the
    count while cycles complete as the pace asks, as the amount trails the load
@@ -2336,7 +2337,7 @@ let reserve n () = if heap_reserve n Dev.host.budget then Some () else None
 (* The ladder's attempt at [n] reserved bytes of the heap, stored in [made]
    by the step that makes them. *)
 let bytes n made () =
-  match made := heap_bytes n with
+  match made := heap_bytes n Dev.host.budget with
   | () -> Some ()
   | exception Stdlib.Out_of_memory -> None
 
@@ -2396,7 +2397,7 @@ let host_buffer n =
     if not (heap_reserve footprint Dev.host.budget) then
       reclaiming Dev.host ~pool:Dev.host n (reserve footprint);
     let ba =
-      match heap_bytes n with
+      match heap_bytes n Dev.host.budget with
       | ba -> ba
       | exception Stdlib.Out_of_memory -> (
           match ref empty with

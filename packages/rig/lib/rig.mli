@@ -1056,7 +1056,11 @@ val failure : unit -> string option
        bounds of them. The bound is
        [custom_major_ratio] / 150 of the program's memory, the allocating
        domain's major heap and the host buffers live at the last cycle, or
-       half the host's last-level cache if that is more, and at least 4 MiB.
+       half the host's last-level cache or three times the buffer being
+       made, if either is more, and at least 4 MiB. Three buffers count only
+       up to [custom_major_ratio] / 150 of the room left in the budget the
+       memory counts in, so on host memory they count in full unless
+       {!set_budget} sets the host's.
        In a small heap a cycle also does the
        runtime's minimum work ([small_heap_limit] of OCaml 5.5's runtime).
        The runtime estimates a cycle's work from the major heap's size, as if
@@ -1064,7 +1068,7 @@ val failure : unit -> string option
        live blocks only: a heap of less live data ends its cycles sooner and
        runs more of them, each of less work. A dropped buffer returns with the
        sweep after the marking that finds it unreachable, so its memory
-       returns within about two cycles. Above both floors the bound is
+       returns within about two cycles. Above its floors the bound is
        proportional to [custom_major_ratio], so raising the ratio holds more
        dropped memory between cycles and runs fewer of them.
        rig sets none of the runtime's parameters. The bytes of buffers the
@@ -1074,7 +1078,14 @@ val failure : unit -> string option
        buffer is made, as the minor heap collects before a block that does
        not fit: beyond its eighth, the buffer counts toward a major cycle
        only once a minor collection that its birth did not bring finds it
-       live.}
+       live. A loop that keeps each result until the next of its size is
+       made, as one that replaces its result, brings a minor collection at
+       most once per as many results as the bound holds, three unless a
+       room's share caps it, beside the two minor collections that each
+       major cycle runs and one per minor heap of OCaml words the loop
+       allocates. A minor collection empties every domain's minor heap, so
+       on several domains the collections such loops bring add up, and each
+       promotes the result that every domain holds.}
     {- A dropped buffer of another device holds its memory until a
        collection frees it, as a host buffer does. It starts in the minor
        heap and paces both collections as a host buffer does, against the
@@ -1104,19 +1115,19 @@ val failure : unit -> string option
        device whose buffers made since a major cycle last ended and not yet
        collected hold 50 times the larger of its own bytes and the amount above
        completes a cycle first, stopping every domain. The amount is counted
-       with live bytes only of buffers held through the last three ends of a
-       major cycle. Other domains whose allocations reach the same point
-       meanwhile join that cycle. The cycle runs no function given to
-       [Gc.finalise]: each domain runs its own at its next poll, so no
-       allocation waits for another thread's. An unreachable buffer can take
-       three cycles to be collected, and each domain allocating on the device
-       may pass the point once in each. A device's dropped memory therefore
-       stays under about three times the sum of those 50 amounts and one
-       allocation for each such domain, plus buffers that were live: each counts
-       in the amount until a cycle finds it dropped, so together they hold at
-       most 150 / [custom_major_ratio] amounts, 3.4 at the default. The bound
-       holds at the largest amount of the last five cycles: after a large part
-       of the device's memory is dropped, it stays that high for up to five
+       without its three buffers, and with live bytes only of buffers held
+       through the last three ends of a major cycle. Other domains whose
+       allocations reach the same point meanwhile join that cycle. The cycle
+       runs no function given to [Gc.finalise]: each domain runs its own at its
+       next poll, so no allocation waits for another thread's. An unreachable
+       buffer can take three cycles to be collected, and each domain allocating
+       on the device may pass the point once in each. A device's dropped memory
+       therefore stays under about three times the sum of those 50 amounts and
+       one allocation for each such domain, plus buffers that were live: each
+       counts in the amount until a cycle finds it dropped, so together they
+       hold at most 150 / [custom_major_ratio] amounts, 3.4 at the default. The
+       bound holds at the largest amount of the last five cycles: after a large
+       part of the device's memory is dropped, it stays that high for up to five
        cycles. Where the amount is the share of a room, 50 of them pass the room
        at the default [custom_major_ratio], and the room bounds dropped memory
        before they do: an allocation that finds none reclaims, as below.}

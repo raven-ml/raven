@@ -288,15 +288,31 @@ CAMLextern _Atomic uintnat caml_custom_minor_max_bsz;
    ([program_bound]). */
 static size_t heap_cycle_floor;
 
-/* The memory a major cycle is due after for the program's own memory, with
-   [live] bytes of it held in buffers: [caml_custom_get_max_major], the major
-   heap's bytes over 150 times the ratio, plus the same share of [live], and
-   at least [heap_cycle_floor] ("Pacing the collector" below). */
-static mlsize_t program_bound(mlsize_t live) {
+/* The buffers of one size that the program's bound holds at least ("Pacing
+   the collector" below). */
+#define CHAIN_BUFFERS 3
+
+/* The share of [room] bytes left in a budget that the collector applies to
+   its heap: [custom_major_ratio] / 150 of them. */
+static mlsize_t room_share(mlsize_t room) {
+  uintnat ratio =
+      atomic_load_explicit(&caml_custom_major_ratio, memory_order_relaxed);
+  return room / 150 * ratio;
+}
+
+/* The memory a major cycle is due after for the program's own memory, for a
+   buffer of [mem] bytes, with [live] bytes of it held in buffers:
+   [caml_custom_get_max_major], the major heap's bytes over 150 times the
+   ratio, plus the same share of [live]; at least [heap_cycle_floor], and at
+   least [CHAIN_BUFFERS] buffers of [mem] bytes up to [cap] ("Pacing the
+   collector" below). */
+static mlsize_t program_bound(mlsize_t mem, mlsize_t live, mlsize_t cap) {
   uintnat ratio =
       atomic_load_explicit(&caml_custom_major_ratio, memory_order_relaxed);
   mlsize_t share = caml_custom_get_max_major() + live / 150 * ratio;
-  return share > heap_cycle_floor ? share : heap_cycle_floor;
+  mlsize_t bound = share > heap_cycle_floor ? share : heap_cycle_floor;
+  mlsize_t chain = mem > cap / CHAIN_BUFFERS ? cap : CHAIN_BUFFERS * mem;
+  return chain > bound ? chain : bound;
 }
 
 /* The memory a major cycle is due after, for a token of [mem] bytes of a
@@ -307,22 +323,23 @@ static mlsize_t program_bound(mlsize_t live) {
    device's cache ([live] < 0 otherwise), is the program's own: there the
    bound is the program's ([program_bound]) where the room's share is more,
    since a share of a large room could leave gigabytes of garbage in the
-   host's memory. Its
-   floor matters for a small heap: on fudge, a data-parallel step over 16
-   software devices, which drops their results each call, ran a major cycle
-   every three to six calls without it and 31% more instructions a call. It
+   host's memory. The program's floor matters for a small heap: on fudge, a
+   data-parallel step over 16 software devices, which drops their results
+   each call, ran a major cycle every three to six calls without it and 31%
+   more instructions a call. Its buffers are of [chained] bytes: a token
+   passes its own, and the ceiling 0, as its amount leaves them out
+   ([caml_rig_release_complete]). The bound
    is at least a page, since a bound of 0 would mean the heap's, and at least
    the minor heap's bytes for a token the minor heap may hold, whose memory
    paces minor collections too: a device nearly full would otherwise run
-   them once per few small buffers. Host buffers take none ([heap_bigarray]):
-   their bound never shrinks with a room, and the minor heap's would only
-   loosen it. */
-static mlsize_t pace(mlsize_t mem, mlsize_t room, intnat live) {
-  uintnat ratio =
-      atomic_load_explicit(&caml_custom_major_ratio, memory_order_relaxed);
-  mlsize_t max = room / 150 * ratio;
+   them once per few small buffers. Host buffers take neither
+   ([heap_bigarray]): the room caps only the buffers their bound holds, and
+   the minor heap's would only loosen it. */
+static mlsize_t pace(mlsize_t mem, mlsize_t chained, mlsize_t room,
+                     intnat live) {
+  mlsize_t max = room_share(room);
   if (live >= 0) {
-    mlsize_t program = program_bound((mlsize_t)live);
+    mlsize_t program = program_bound(chained, (mlsize_t)live, max);
     if (program < max) max = program;
   }
   mlsize_t floor = (mlsize_t)rig_page_bytes();
@@ -390,14 +407,16 @@ CAMLextern void caml_reset_major_pacing(bool add_overhead);
 /* Completes a major cycle, stopping every domain, if [v_list]'s tokens made
    since its last look and not yet collected hold [v_k] times the larger of
    [v_mem] and the bound a token of [v_mem] bytes paces by ([pace], with
-   [v_room] and the live bytes [v_live]): the ceiling of [memory.ml]'s
-   [complete]. Answers whether it did. A buffer that dies young leaves the
-   debt at the minor collection that returns it, so the young buffers the
-   pace lets build up between minor collections never bring the cycle.
-   [v_live] is of live bytes a marking confirmed ([memory.ml]'s
-   [try_token]): counted, the garbage the ceiling lets through would raise
-   the amount with itself. A look here that a cycle's end moves starts the
-   debt again at zero.
+   [v_room] and the live bytes [v_live]), less the buffers that bound holds:
+   the ceiling of [memory.ml]'s [complete]. Answers whether it did. The
+   ceiling bounds a stalled collector, which those buffers do nothing for, and
+   counted they would triple the garbage it allows. A buffer that dies young
+   leaves the debt at the minor collection that returns it, so the young
+   buffers the pace lets build up between minor collections never bring the
+   cycle. [v_live] is of live bytes a marking confirmed ([memory.ml]'s
+   [try_token]): counted, the garbage the ceiling lets through would raise the
+   amount with itself. A look here that a cycle's end moves starts the debt
+   again at zero.
 
    Nothing between the check and the cycle polls, so no cycle ends between
    them: a domain that finds another's cycle running joins it, and the
@@ -417,7 +436,7 @@ value caml_rig_release_complete(value v_list, value v_mem, value v_room,
   see_cycles();
   look(l);
   mlsize_t mem = (mlsize_t)Long_val(v_mem);
-  mlsize_t bound = pace(mem, (mlsize_t)Long_val(v_room), Long_val(v_live));
+  mlsize_t bound = pace(mem, 0, (mlsize_t)Long_val(v_room), Long_val(v_live));
   if (bound < mem) bound = mem;
   uintnat seen = atomic_load_explicit(&l->seen, memory_order_relaxed);
   intnat debt = atomic_load_explicit(&l->born[seen % 3], memory_order_relaxed);
@@ -440,7 +459,8 @@ value caml_rig_token(value v_list, value v_record, value v_mem,
   mlsize_t mem = (mlsize_t)Long_val(v_mem);
   struct release_list *l = (struct release_list *)Long_val(v_list);
   mlsize_t stated = mem;
-  mlsize_t max = pace(mem, (mlsize_t)Long_val(v_room), Long_val(v_live));
+  mlsize_t max =
+      pace(mem, mem, (mlsize_t)Long_val(v_room), Long_val(v_live));
   start_young(&stated, &max);
   /* What may raise comes first, so a raise leaves the count as it was. */
   v = caml_alloc_custom(&token_ops, sizeof(struct token), stated, max);
@@ -657,6 +677,23 @@ static LINED(_Atomic intnat) heap_collected;
    collection stops every domain: results past the bound bring one at each
    result after a domain's first since the last.
 
+   A loop that replaces its result keeps each result until the next of its
+   size is made, so the minor collection that a birth brings finds the last
+   result live and promotes it. With results near the bound, a collection
+   comes at each birth and every result counts in the major pace, nearly a
+   cycle each. So the program's bound holds at least three buffers of the
+   size being made ([CHAIN_BUFFERS]): a kept result is then promoted at most
+   once every three births, beside the two minor collections each major cycle
+   runs, at its start and as it begins marking. On the M1 Max, a chain of
+   8 MiB results beside 2M words of heap ran 0.11 major cycles a result with
+   the floor and 0.72 without, where results born in the major heap ran 0.36.
+   The floor binds only where a result is more than about a tenth of the
+   program's memory, and there dropped results float up to 13 of them: three
+   bounds of three results in the major heap, a bound in the minor heap, and
+   one collected and not yet reused. A budget caps it, since the three
+   buffers count only up to the share of the room it has left. The host's
+   budget and a software device's start at no limit ([Rig.set_budget]).
+
    Only a major cycle returns a buffer dropped from the major heap, refreshes
    [heap_live] and trims what is kept for reuse. If only survivors brought
    cycles, a program whose results all die young would run none, and a large
@@ -861,11 +898,13 @@ value caml_rig_host_cache_bytes(value v_unit) {
   return Val_long((intnat)host_cache_bytes());
 }
 
-/* The memory a major cycle is due after for host buffers: the program's
-   bound over the bytes buffers hold live. */
-static mlsize_t heap_cycle_bytes(void) {
+/* The memory a major cycle is due after for host buffers of [mem] bytes: the
+   program's bound over the bytes buffers hold live, its buffers up to
+   [cap]. */
+static mlsize_t heap_cycle_bytes(mlsize_t mem, mlsize_t cap) {
   return program_bound(
-      (mlsize_t)atomic_load_explicit(&heap_live.v, memory_order_relaxed));
+      mem, (mlsize_t)atomic_load_explicit(&heap_live.v, memory_order_relaxed),
+      cap);
 }
 
 /* Reusing freed buffers
@@ -1221,11 +1260,12 @@ value caml_rig_heap_init(value v_kept_from) {
 /* The [n] bytes at [data], allocated from [base], as a [char] bigarray,
    which paces major cycles by the program's memory ([heap_cycle_bytes]),
    whatever its size, and minor collections by the same bound: the runtime
-   takes one bound for both. The block starts in the minor heap at any size
-   ([start_young]). */
-static value heap_bigarray(void *base, void *data, size_t n) {
+   takes one bound for both. The buffers that bound holds count up to the
+   share of [room], what the host's budget has left. The block starts in the
+   minor heap at any size ([start_young]). */
+static value heap_bigarray(void *base, void *data, size_t n, mlsize_t room) {
   size_t f = heap_footprint(n);
-  mlsize_t mem = f, max = heap_cycle_bytes();
+  mlsize_t mem = f, max = heap_cycle_bytes(f, room_share(room));
   start_young(&mem, &max);
   value ba = caml_alloc_custom(&heap_ops, HEAP_BLOCK_BYTES, mem, max);
   struct caml_ba_array *b = Caml_ba_array_val(ba);
@@ -1264,11 +1304,14 @@ static void *heap_malloc(size_t n, size_t align, void **base) {
 /* [v_n] bytes of the heap starting on a multiple of [heap_align], as a
    [char] bigarray, whose collection, or that of the last array over its
    bytes, returns their reservation of [heap_footprint]; a kept buffer of the
-   size if there is one. A failed
+   size if there is one. Its pace takes the room the reservations leave in
+   the host's budget of [v_budget] bytes. A failed
    allocation gives the kept buffers back and tries again once, then raises
    [Out_of_memory]. */
-value caml_rig_heap_bytes(value v_n) {
+value caml_rig_heap_bytes(value v_n, value v_budget) {
   size_t n = (size_t)Long_val(v_n), align = heap_align(n);
+  intnat budget = Long_val(v_budget), held = rig_heap_held();
+  mlsize_t room = budget > held ? (mlsize_t)(budget - held) : 0;
   size_t size = heap_size(n, align);
   void *base = n >= heap_kept_from ? heap_take(size) : NULL;
   void *data;
@@ -1282,7 +1325,7 @@ value caml_rig_heap_bytes(value v_n) {
     }
     if (data == NULL) caml_raise_out_of_memory();
   }
-  return heap_bigarray(base, data, n);
+  return heap_bigarray(base, data, n, room);
 }
 
 /* Bigarrays over memory */
