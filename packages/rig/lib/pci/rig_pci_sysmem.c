@@ -15,6 +15,7 @@
 
 #define _GNU_SOURCE
 #include <errno.h>
+#include <string.h>
 
 #define CAML_NAME_SPACE
 #include <caml/fail.h>
@@ -48,6 +49,17 @@ value caml_rig_pci_page_size(value unit) {
 #else
   return Val_long(sysconf(_SC_PAGESIZE));
 #endif
+}
+
+/* Zeroes the [n] bytes at [va], which the process maps. Releases the
+   runtime. */
+value caml_rig_pci_sysmem_zero(value va, value n) {
+  void *at = (void *)Long_val(va);
+  size_t len = Long_val(n);
+  caml_release_runtime_system();
+  memset(at, 0, len);
+  caml_acquire_runtime_system();
+  return Val_unit;
 }
 
 /* Ends a call its system lacks. */
@@ -336,17 +348,6 @@ value caml_rig_pci_sysmem_region(value n) {
   return Val_long((intnat)at);
 }
 
-/* Zeroes the [n] bytes at [va], which the process maps. Releases the
-   runtime. */
-value caml_rig_pci_sysmem_zero(value va, value n) {
-  void *at = PTR(va);
-  size_t len = Long_val(n);
-  caml_release_runtime_system();
-  memset(at, 0, len);
-  caml_acquire_runtime_system();
-  return Val_unit;
-}
-
 /* Unmaps [n] bytes at [va] that no reservation holds. Releases the
    runtime. */
 value caml_rig_pci_sysmem_unmap(value va, value n) {
@@ -371,7 +372,6 @@ FAILS2(caml_rig_pci_reserve, "mmap")
 FAILS2(caml_rig_pci_sysmem_unmap, "munmap")
 FAILS2(caml_rig_pci_sysmem_release, "mmap")
 FAILS1(caml_rig_pci_sysmem_region, "mmap")
-FAILS2(caml_rig_pci_sysmem_zero, "memset")
 
 FAILS2(caml_rig_pci_sysmem_map, "mmap")
 FAILS4(caml_rig_pci_sysmem_map_file, "mmap")
