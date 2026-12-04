@@ -120,24 +120,8 @@ static inline uint64_t load64le(const void *p)
   return w;
 }
 
-#if defined(_MSC_VER) && !defined(__clang__)
-#include <intrin.h>
-static inline int ctz64(uint64_t x)
-{
-  unsigned long i;
-  _BitScanForward64(&i, x);
-  return (int)i;
-}
-static inline int clz64(uint64_t x)
-{
-  unsigned long i;
-  _BitScanReverse64(&i, x);
-  return 63 - (int)i;
-}
-#else
 static inline int ctz64(uint64_t x) { return __builtin_ctzll(x); }
 static inline int clz64(uint64_t x) { return __builtin_clzll(x); }
-#endif
 
 /* The prefetch is advisory: GCC/Clang emit it, other compilers drop it.
    So is the forced inlining that gives each entry its own copy of a body
