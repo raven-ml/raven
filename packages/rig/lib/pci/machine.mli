@@ -264,6 +264,17 @@ val address : domain:int -> bus:int -> device:int -> fn:int -> string
    whose kernel acts itself. *)
 val at : ?kernel:(string -> string -> unit) -> string -> t
 
+(* [device_number ~major ~minor] is the number [Unix.stat] gives the device a
+   [dev] file under [/sys] names ["MAJOR:MINOR"], in Linux's layout, or [None]
+   unless [0 <= major < 2^31] and [0 <= minor < 2^32]. A machine {!at} a
+   fixture's root reads its [dev] files so. *)
+val device_number : major:int -> minor:int -> int option
+
+(* [device_parts n] is the major and minor numbers of the device number [n] in
+   Linux's layout: [device_number] of [device_parts n] is [Some n] for every int
+   [n]. *)
+val device_parts : int -> (major:int * minor:int)
+
 val window : t -> int -> int -> Window.t
 (** [window m a n] is the [n] bytes at address [a] on [m], reached through [m]'s
     transport. It neither maps nor keeps the memory; the caller keeps it valid.

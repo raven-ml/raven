@@ -310,7 +310,10 @@ end
 
 (* Machines in a fixture tree *)
 
-external device_number : string -> string = "rig_pci_test_device_number"
+let device_number file =
+  let ~major, ~minor = Rig_pci.Machine.device_parts (Unix.stat file).st_rdev in
+  strf "%d:%d" major minor
+
 external stored : string -> int = "rig_pci_test_stored"
 external flocked : string -> bool = "rig_pci_test_flocked"
 external flocked_fd : Unix.file_descr -> bool = "rig_pci_test_flocked_fd"

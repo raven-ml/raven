@@ -5,10 +5,6 @@
 
 let strf = Printf.sprintf
 
-external makedev : (int[@untagged]) -> (int[@untagged]) -> (int[@untagged])
-  = "caml_rig_pci_makedev_byte" "caml_rig_pci_makedev"
-[@@noalloc]
-
 (* A machine's files, under its root directory: "/" for this machine. *)
 type t = {
   root : string;
@@ -845,11 +841,41 @@ let distance a b =
 
 (* Open devices *)
 
-(* A [dev] file holds a device's number as "MAJOR:MINOR". *)
+(* Device numbers in Linux's layout, glibc's [makedev] (bits/sysmacros.h): of a
+   64-bit number, bits 0-7 hold the minor number's low 8 bits, 8-19 the major
+   number's low 12, 20-43 the minor number's other 24 and 44-63 the major
+   number's other 20. An int holds bits 0-62, so major numbers below 2^31. *)
+let major_low = 0xfff
+let major_high = 0xffff_f000
+let minor_low = 0xff
+let minor_high = 0xffff_ff00
+let major_bound = 1 lsl 31
+let minor_bound = 1 lsl 32
+
+let device_number ~major ~minor =
+  if major < 0 || major >= major_bound || minor < 0 || minor >= minor_bound then
+    None
+  else
+    Some
+      (((major land major_low) lsl 8)
+      lor ((major land major_high) lsl 32)
+      lor (minor land minor_low)
+      lor ((minor land minor_high) lsl 12))
+
+let device_parts n =
+  let major = (n lsr 8) land major_low lor ((n lsr 32) land major_high) in
+  let minor = n land minor_low lor ((n lsr 12) land minor_high) in
+  (~major, ~minor)
+
+(* A [dev] file holds a device's number as "MAJOR:MINOR". sysfs is Linux's, so
+   the number is in Linux's layout. *)
 let dev_number file =
   let s = read file in
   match List.map int_of_string_opt (String.split_on_char ':' s) with
-  | [ Some major; Some minor ] -> makedev major minor
+  | [ Some major; Some minor ] -> (
+      match device_number ~major ~minor with
+      | Some n -> n
+      | None -> Fail.fail "reading %s: %S is no device number" file s)
   | _ -> Fail.fail "reading %s: %S is no device number" file s
 
 let entries dir =

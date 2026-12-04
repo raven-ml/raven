@@ -66,6 +66,127 @@ let not_addresses =
 
 let addresses = group "bus addresses" [ spelled; bus_order; not_addresses ]
 
+(* Device numbers *)
+
+(* The bits where Linux's layout passes from one field to the next, and the
+   int's last. *)
+let field_edges = [ 0; 7; 8; 19; 20; 43; 44; 62 ]
+
+let device_numbers =
+  let pp = Format.pp_print_int in
+  Gen.frequency
+    [
+      (2, Gen.int);
+      (1, Gen.map (fun b -> 1 lsl b) (Gen.of_list ~pp field_edges));
+      (1, Gen.map (fun b -> (1 lsl b) - 1) (Gen.of_list ~pp field_edges));
+      (1, Gen.of_list ~pp [ -1; min_int; max_int ]);
+    ]
+
+let number_inverts =
+  prop "a device number goes back to itself through its parts" device_numbers
+    (fun n ->
+      let ~major, ~minor = Machine.device_parts n in
+      cover "a major number past 12 bits" (major > 0xfff);
+      cover "a minor number past 8 bits" (minor > 0xff);
+      cover "a negative int" (n < 0);
+      equal (option int) (Some n) (Machine.device_number ~major ~minor))
+
+let part bound edges =
+  Gen.frequency
+    [
+      (2, Gen.int_range 0 (bound - 1));
+      (1, Gen.of_list ~pp:Format.pp_print_int ([ 0; bound - 1 ] @ edges));
+    ]
+
+let parts_invert =
+  prop "a major and a minor number go back to themselves through their number"
+    (Gen.pair
+       (part (1 lsl 31) [ 0xfff; 0x1000 ])
+       (part (1 lsl 32) [ 0xff; 0x100 ]))
+    (fun (major, minor) ->
+      let n = require_some (Machine.device_number ~major ~minor) in
+      let ~major:m, ~minor:i = Machine.device_parts n in
+      equal (pair int int) (major, minor) (m, i))
+
+(* glibc's makedev (bits/sysmacros.h): major & 0xfff at bit 8, major &
+   0xfffff000 at bit 32, minor & 0xff at bit 0, minor & 0xffffff00 at bit 12. *)
+let layout =
+  cases "a device number is glibc's makedev of its parts"
+    ~id:(fun (major, minor, _) -> strf "%d:%d" major minor)
+    [
+      (1, 3, 0x103);
+      (0xfff, 0xff, 0xfffff);
+      (0, 0x100, 1 lsl 20);
+      (0x1000, 0, 1 lsl 44);
+      (0x7fff_ffff, 0xffff_ffff, -1);
+    ]
+    (fun (major, minor, n) ->
+      equal (option hex) (Some n) (Machine.device_number ~major ~minor))
+
+let not_numbers =
+  cases
+    "a major number outside [0, 2^31) or a minor outside [0, 2^32) numbers no \
+     device"
+    ~id:(fun (major, minor) -> strf "%d:%d" major minor)
+    [
+      (-1, 0);
+      (0, -1);
+      (1 lsl 31, 0);
+      (0, 1 lsl 32);
+      (min_int, 0);
+      (max_int, max_int);
+    ]
+    (fun (major, minor) ->
+      equal (option int) None (Machine.device_number ~major ~minor))
+
+(* Linux lists its devices in /sys/dev/char and /sys/dev/block, each as a link
+   named "MAJOR:MINOR" to a directory whose [uevent] names its file under /dev
+   (DEVNAME). *)
+let devname dir =
+  In_channel.with_open_text
+    (Filename.concat dir "uevent")
+    In_channel.input_lines
+  |> List.find_map (fun l ->
+      match String.split_on_char '=' l with
+      | [ "DEVNAME"; name ] -> Some ("/dev/" ^ name)
+      | _ -> None)
+
+let test_system () =
+  let dirs = [ "/sys/dev/char"; "/sys/dev/block" ] in
+  if not (List.for_all Sys.file_exists dirs) then
+    skip ~reason:"this machine has no /sys/dev" ();
+  (* A container may mount another device on a node, as runc mounts the terminal
+     on /dev/console: only nodes of /dev's own file system are the kernel's. *)
+  let dev = (Unix.stat "/dev/null").st_dev in
+  let on_dev file = Sys.file_exists file && (Unix.stat file).st_dev = dev in
+  let compared = ref [] in
+  List.iter
+    (fun dir ->
+      Array.iter
+        (fun name ->
+          match
+            ( List.map int_of_string_opt (String.split_on_char ':' name),
+              devname (Filename.concat dir name) )
+          with
+          | [ Some major; Some minor ], Some file when on_dev file ->
+              compared := file :: !compared;
+              equal ~msg:file (option int) (Some (Unix.stat file).st_rdev)
+                (Machine.device_number ~major ~minor)
+          | _ -> ())
+        (Sys.readdir dir))
+    dirs;
+  mem string "/dev/null" !compared
+
+let devices =
+  group "device numbers"
+    [
+      layout;
+      number_inverts;
+      parts_invert;
+      not_numbers;
+      test "a device's number is the system's for its sysfs name" test_system;
+    ]
+
 (* Machines *)
 
 let test_this () =
@@ -727,4 +848,12 @@ let routes =
 let () =
   exit
   @@ run "rig_pci.machine"
-       [ addresses; machines; functions; reservations; transports; routes ]
+       [
+         addresses;
+         devices;
+         machines;
+         functions;
+         reservations;
+         transports;
+         routes;
+       ]

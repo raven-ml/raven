@@ -280,9 +280,12 @@ module Tree : sig
       trees do not fill the memory file system they lie on. *)
 
   val device_number : string -> string
-  (** [device_number file] is the number of the character device at [file], as a
-      [dev] file under [/sys] spells it: ["MAJOR:MINOR"], such as ["1:3"] for
-      Linux's [/dev/null]. Raises [Unix.Unix_error] if [file] cannot be read. *)
+  (** [device_number file] is the number of the character device at [file] in
+      Linux's layout, as a [dev] file under [/sys] spells it: ["MAJOR:MINOR"],
+      such as ["1:3"] for Linux's [/dev/null]. Linux's layout numbers every
+      device of any system, so a machine {!Rig_pci.Machine.at} the tree reads
+      back the number [Unix.stat] gives [file]. Raises [Unix.Unix_error] if
+      [file] cannot be read. *)
 
   val stored : string -> int
   (** [stored file] is the bytes the file system holds for [file], which its
