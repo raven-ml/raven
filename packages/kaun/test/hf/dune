@@ -1,7 +1,9 @@
 (tests
  (names test_hf test_peft)
  (package kaun)
+ (modules test_hf test_peft)
  (deps
+  save_restore.exe
   (source_tree golden))
  (libraries
   kaun
@@ -14,3 +16,11 @@
   jsont
   jsont.bytesrw
   windtrap))
+
+; Saves a PEFT directory over itself, in test_peft's child whose files may not
+; grow.
+
+(executable
+ (name save_restore)
+ (modules save_restore)
+ (libraries kaun.hf nx))

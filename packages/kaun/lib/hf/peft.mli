@@ -216,8 +216,10 @@ val save : string -> 'c t -> unit
     entry of [t.base] whose dtype SafeTensors does not store, and [Failure]
     naming the file if one cannot be written, and as {!Nx_io.save_safetensors}
     does. If the factors cannot be written, [save] writes the old config back,
-    and the config and the factors of [dir] are then as they were. If the config
-    cannot be written, [dir] holds the new factors and no config. *)
+    and the config and the factors of [dir] are then as they were; if the old
+    config cannot be written back either, [dir] holds no config, and [save]
+    raises [Failure] naming both failures. If the config cannot be written,
+    [dir] holds the new factors and no config. *)
 
 (** {1:models Models} *)
 

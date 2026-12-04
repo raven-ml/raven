@@ -1328,6 +1328,30 @@ let save_fails_factors () =
   equal ~msg:"the factors" (list string) [ "held" ]
     (listing (dir // weights_file))
 
+(* A save in a child whose files may not grow, SIGXFSZ ignored, so that each
+   write fails with EFBIG: the factors cannot be written, nor the old config
+   back. *)
+let save_fails_restore () =
+  if Sys.win32 then skip ~reason:"sh and ulimit are POSIX's" ();
+  let dir = temp_dir () in
+  Peft.save dir first_record;
+  let script = {|trap "" XFSZ; ulimit -f 0; exec ./save_restore.exe "$1"|} in
+  let ic =
+    Unix.open_process_args_in "/bin/sh" [| "sh"; "-c"; script; "sh"; dir |]
+  in
+  let message = In_channel.input_all ic in
+  (match Unix.close_process_in ic with
+  | WEXITED 0 -> ()
+  | _ -> failf "the child: %s" message);
+  let efbig = Unix.error_message EFBIG in
+  equal ~msg:"the failure" string
+    (Printf.sprintf
+       "%s: %s: %s; the old config cannot be written back (%s: %s): %s holds \
+        no config"
+       by_save (dir // weights_file) efbig (dir // config_file) efbig dir)
+    message;
+  equal ~msg:"the directory" (list string) [ weights_file ] (listing dir)
+
 (* A record loaded from a directory reads its factors where the file is mapped.
    A save over the directory replaces the file, and the record keeps reading the
    old one. *)
@@ -2592,6 +2616,10 @@ let () =
              test
                "writes the old config back when the factors cannot be written"
                save_fails_factors;
+             test
+               "raises Failure naming both failures when the old config cannot \
+                be written back, leaving no config"
+               save_fails_restore;
              test "replaces the files of a record that is still in use"
                save_over_loaded;
              test "raises Failure when the directory cannot be made"

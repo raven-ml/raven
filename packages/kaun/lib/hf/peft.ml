@@ -724,13 +724,30 @@ let save (type c) dir (t : c t) =
              ~metadata:[ ("format", "pt") ]
              weights_path (Archive.of_list entries)
          with Invalid_argument m -> invalidf by "%s" m)
-   with e ->
-     (match old with
-     | Some text -> (
-         try write_config text
-         with Unix.Unix_error _ | Sys_error _ | Failure _ -> ())
-     | None -> ());
-     raise e);
+   with e -> (
+     let restored =
+       match old with
+       | None -> Ok ()
+       | Some text -> (
+           match write_config text with
+           | () -> Ok ()
+           | exception Unix.Unix_error (err, _, _) ->
+               Error (config_path ^ ": " ^ Unix.error_message err)
+           | exception (Sys_error m | Failure m) -> Error m)
+     in
+     match restored with
+     | Ok () -> raise e
+     | Error r ->
+         let m =
+           match e with
+           | Failure m | Invalid_argument m -> m
+           | e -> Printexc.to_string e
+         in
+         failwith
+           (Printf.sprintf
+              "%s; the old config cannot be written back (%s): %s holds no \
+               config"
+              m r dir)));
   writing config_path (fun () -> write_config text)
 
 (* Models *)
