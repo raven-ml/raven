@@ -72,23 +72,28 @@ let render ?view ?theme ~density size f =
 let default_size = Size.figure 360. 240.
 let default_density = 2.
 
-(* [replace file data] makes [file] hold [data] whole, even after a crash. A
-   refused rename's file is removed, so a failed save leaves nothing beside
-   [file]; a failed sync of the directory comes with [data] at [file]. *)
+(* [replace file data] writes [data] beside [file] and renames it over [file],
+   so a save that fails leaves the old file and nothing beside it. Its
+   [Sys_error] names [file]. *)
 let replace file data =
   try
-    Rig_disk.replace file (fun fd ->
-        ignore (Unix.write_substring fd data 0 (String.length data)))
-  with Unix.Unix_error (e, call, arg) ->
-    (if call = "rename" then try Sys.remove arg with Sys_error _ -> ());
-    let why = Unix.error_message e in
-    if call = "fsync" && arg = Filename.dirname file then
-      raise
-        (Sys_error
-           (Printf.sprintf
-              "%s: written, but its directory %s could not be synced: %s" file
-              arg why))
-    else raise (Sys_error (file ^ ": " ^ why))
+    let tmp, oc =
+      Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o666
+        ~temp_dir:(Filename.dirname file)
+        ("." ^ Filename.basename file ^ ".")
+        ".tmp"
+    in
+    try
+      Fun.protect
+        ~finally:(fun () -> close_out_noerr oc)
+        (fun () ->
+          output_string oc data;
+          close_out oc);
+      Sys.rename tmp file
+    with e ->
+      (try Sys.remove tmp with Sys_error _ -> ());
+      raise e
+  with Sys_error m -> raise (Sys_error (file ^ ": " ^ m))
 
 let save ?(warn = Format.eprintf "%a@." pp_warning) ?view ?theme
     ?(size = default_size) ?(density = default_density) file f =
