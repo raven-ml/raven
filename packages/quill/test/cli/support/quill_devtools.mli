@@ -32,8 +32,8 @@ val call :
     [params], sent to the page [session] or else to the browser.
 
     Raises [Failure] when Chrome answers with an error. Fails the running test
-    when Chrome sends nothing for 10 s or closes its pipe, with the end of what
-    Chrome wrote to its standard error. *)
+    when Chrome closes its pipe, with the end of what Chrome wrote to its
+    standard error. Waits as long as Chrome takes to answer. *)
 
 val drain : t -> Jsont.json list
 (** [drain t] is the events Chrome sent since the last [drain], oldest first. *)

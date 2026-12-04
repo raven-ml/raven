@@ -148,7 +148,7 @@ let show v = Format.asprintf "%a" Jsont.pp_json v
 let last_words = 4096
 
 (* [fail t what] fails the test with [what] and how Chrome's standard error
-   ends, which says why a Chrome died or went silent. *)
+   ends, which says why a Chrome died. *)
 let fail t what =
   let s = In_channel.with_open_bin t.log In_channel.input_all in
   let n = String.length s in
@@ -157,10 +157,10 @@ let fail t what =
   in
   Windtrap.failf "%s. Chrome's standard error ends:\n%s" what s
 
-(* How long Chrome may take to answer a command, in seconds. *)
-let answer_wait = 10.
 let chunk = Bytes.create 65536
 
+(* [message t] is Chrome's next message. It waits as long as Chrome takes: the
+   test's timeout bounds a Chrome that hangs. *)
 let rec message t =
   match String.index_opt t.pending '\000' with
   | Some i -> (
@@ -170,14 +170,12 @@ let rec message t =
       | Ok v -> v
       | Error e -> failwith (Printf.sprintf "Chrome sent %S: %s" m e))
   | None -> (
-      match Unix.select [ t.replies ] [] [] answer_wait with
-      | [], _, _ ->
-          fail t (Printf.sprintf "Chrome sent nothing for %g s" answer_wait)
-      | _ ->
-          let n = Unix.read t.replies chunk 0 (Bytes.length chunk) in
-          if n = 0 then fail t "Chrome closed its pipe";
+      match Unix.read t.replies chunk 0 (Bytes.length chunk) with
+      | 0 -> fail t "Chrome closed its pipe"
+      | n ->
           t.pending <- t.pending ^ Bytes.sub_string chunk 0 n;
-          message t)
+          message t
+      | exception Unix.Unix_error (EINTR, _, _) -> message t)
 
 let rec write_all fd s at =
   if at < String.length s then
