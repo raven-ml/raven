@@ -329,6 +329,40 @@ static int all_hosted(int n, const nx_array *out) {
   return 1;
 }
 
+/* Sorting, without qsort, which nolibc aborts in */
+
+typedef int (*order)(const void *x, const void *y);
+
+static void swap(char *x, char *y, size_t size) {
+  for (size_t i = 0; i < size; i++) {
+    char t = x[i];
+    x[i] = y[i];
+    y[i] = t;
+  }
+}
+
+/* Moves element [i] of the [n] at [b] down the heap below it until it is
+   no less than its children. */
+static void sift(char *b, size_t size, size_t i, size_t n, order cmp) {
+  for (size_t c; (c = 2 * i + 1) < n; i = c) {
+    if (c + 1 < n && cmp(b + c * size, b + (c + 1) * size) < 0) c++;
+    if (cmp(b + i * size, b + c * size) >= 0) return;
+    swap(b + i * size, b + c * size, size);
+  }
+}
+
+/* Sorts the [n] elements of [size] bytes at [base] by [cmp], as qsort
+   does: a heapsort, in O(n log n) comparisons and no memory. The order of
+   elements [cmp] finds equal is unspecified, as qsort's. */
+static void sort(void *base, size_t n, size_t size, order cmp) {
+  char *b = base;
+  for (size_t i = n / 2; i-- > 0;) sift(b, size, i, n, cmp);
+  for (size_t m = n; m-- > 1;) {
+    swap(b, b + m * size, size);
+    sift(b, size, 0, m, cmp);
+  }
+}
+
 static int by_lo(const void *x, const void *y) {
   intptr_t a = ((const span *)x)->lo, b = ((const span *)y)->lo;
   return (a > b) - (a < b);
@@ -346,7 +380,7 @@ static int host_overlaps(int n, const nx_operand *in, nx_array *out,
     intptr_t b = (intptr_t)out[k].base;
     s[ns++] = (span){b + w[k].lo, b + w[k].hi, k};
   }
-  if (ns > 1) qsort(s, (size_t)ns, sizeof *s, by_lo);
+  if (ns > 1) sort(s, (size_t)ns, sizeof *s, by_lo);
   for (int i = 1; i < ns; i++)
     if (s[i].lo < s[i - 1].hi) return NX_OVERLAP;
   for (int j = 0; j < n; j++) {
@@ -875,7 +909,7 @@ int nx_covers(int n, int rank, const int64_t *shape, const int64_t *ranges,
                keys + (size_t)k * c);
   corners_of(p, cut, radix, NULL, shape, 1, keys + (size_t)m * c);
   size_t nk = ((size_t)m + 1) * c;
-  qsort(keys, nk, sizeof *keys, by_key);
+  sort(keys, nk, sizeof *keys, by_key);
   /* A point's keys: its positive corners, then its negative ones. */
   for (size_t a = 0; a < nk;) {
     size_t b = a, neg = a;

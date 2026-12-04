@@ -674,6 +674,102 @@ let law_door_overlaps =
       (want, if want = A.Done then "ran" else "not run")
       (ocaml_door [| array a |] [| array b |])
 
+(* Written arrays of one host buffer, 2 to 24, as (offset, count) in
+   elements: each in a slot of four elements of its own, the slots in no
+   order of address; with [stretch], one grown by up to four elements, which
+   meets the next slot's array if there is one. *)
+let most_written = 24
+
+(* Written spans [(offset, count)] at distinct slots of 4 elements, a count
+   stretched past its slot or an offset shared with another's where drawn,
+   and read spans, each a written one's or one at a slot of its own count. *)
+let spans_gen =
+  let open Gen in
+  let* n = int_range 2 most_written in
+  let* slots = permutation (List.init n Fun.id) in
+  let* counts = list ~size:(constant n) (int_range 1 4) in
+  let* stretch = bool in
+  let* grown = int_range 0 (n - 1) in
+  let* by = int_range 1 4 in
+  let* share = bool in
+  let* twin = int_range 0 (n - 2) in
+  let written =
+    List.mapi
+      (fun i (slot, count) ->
+        (4 * slot, if stretch && i = grown then count + by else count))
+      (List.combine slots counts)
+  in
+  let written =
+    if not share then written
+    else
+      List.mapi
+        (fun i (o, c) ->
+          if i = twin + 1 then (fst (List.nth written twin), c) else (o, c))
+        written
+  in
+  let read_gen =
+    frequency
+      [
+        (3, map (List.nth written) (int_range 0 (n - 1)));
+        ( 1,
+          map
+            (fun (slot, c) -> (4 * slot, c))
+            (pair (int_range 0 (n - 1)) (int_range 1 4)) );
+      ]
+  in
+  let+ read = list ~size:(int_range 0 3) read_gen in
+  (written, read)
+
+let spans_gen =
+  let spans ppf l =
+    List.iter (fun (o, c) -> Format.fprintf ppf "%d+%d " o c) l
+  in
+  Gen.with_pp
+    (fun ppf (written, read) ->
+      Format.fprintf ppf "written %a; read %a" spans written spans read)
+    spans_gen
+
+(* The door over arrays of the host refuses them as overlapping exactly when two
+   written ones share an element, or a read one shares an element with a written
+   one it is not identical to, whatever their order. *)
+let law_door_written_spans (written_spans, read_spans) =
+  let b = A.buffer (zeros [| 4 * (most_written + 1) |]) in
+  let arrays spans =
+    Array.of_list
+      (List.map
+         (fun (offset, count) ->
+           A.Any (A.v f32 (L.v ~offset ~strides:[| 1 |] [| count |]) b))
+         spans)
+  in
+  let written = arrays written_spans and read = arrays read_spans in
+  let meet (o, c) (o', c') = o < o' + c' && o' < o + c in
+  let rec any = function
+    | [] -> false
+    | s :: rest -> List.exists (meet s) rest || any rest
+  in
+  let foreign r = List.exists (fun w -> meet r w && r <> w) written_spans in
+  let meeting = any written_spans || List.exists foreign read_spans in
+  let shared =
+    List.exists
+      (fun (o, _) ->
+        List.length (List.filter (fun (o', _) -> o = o') written_spans) > 1)
+      written_spans
+  in
+  cover "meeting" meeting;
+  cover "apart" (not meeting);
+  cover "two written arrays at one offset" shared;
+  cover "a read array identical to a written one, apart"
+    ((not meeting) && List.exists (fun r -> List.mem r written_spans) read_spans);
+  cover "a read array meeting a written one it is not identical to"
+    (List.exists foreign read_spans);
+  cover "past max_operands"
+    (List.length written_spans + List.length read_spans > A.max_operands);
+  let want = if meeting then A.Overlapping else A.Done in
+  equal (pair answer string)
+    (want, if want = A.Done then "ran" else "not run")
+    (ocaml_door written read);
+  all_released (Array.append written read)
+
 let test_ocaml_door_raises () =
   let z = A.Any (zeros [| 2 |]) and x = A.Any (floats32 [| 2 |] [| 1.; 2. |]) in
   raises Raised (fun () -> A.door ~written:[| z |] ~read:[| x |] raise Raised);
@@ -968,6 +1064,10 @@ let tests =
           "overlap is Rig.Buffer.share_byte of the arrays' bytes, identity one \
            width and one first bit"
           operands_gen law_door_overlaps;
+        prop ~count:300
+          "refuses arrays of the host as overlapping exactly when a written \
+           one shares an element with another, but a read one identical to it"
+          spans_gen law_door_written_spans;
         test "releases its claims when its function raises"
           test_ocaml_door_raises;
         test "holds the lock for no long stretch, however many arrays"
