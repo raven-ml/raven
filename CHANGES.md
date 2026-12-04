@@ -5326,6 +5326,7 @@ its lock and from samples the dashboard saw arrive.
 
 - The Llama example fine-tunes with low-rank adapters (`finetune.exe`), from
   the Hub or a directory (`--dir`): training, resuming, PEFT files, merging.
+  A guide page, `doc/06-lora.md`, follows the same steps.
 - Add `Kaun_hf.Peft.merge_files`, which checks a checkpoint's files against
   the adapters before it writes any, then merges them file by file.
 - Add `Kaun_hf.Peft.with_base`, the entries a model is built from when a PEFT

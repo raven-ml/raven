@@ -114,5 +114,6 @@ float32 [4; 1]
 - [Training](03-training.md) — the composable training step, data, and metrics
 - [Saving and Pretrained Weights](04-saving-and-pretrained.md) — safetensors, the HuggingFace Hub, GPT-2
 - [PyTorch Comparison](05-pytorch-comparison.md) — mapping `nn.Module` vocabulary to kaun
+- [Low-rank Adapters](06-lora.md) — fine-tuning with adapters, PEFT files, and merged checkpoints
 
 <!-- quill 43363629191f94ed57d93aa594baa770 -->
