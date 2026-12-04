@@ -95,6 +95,29 @@ The reference is JAX's `jax.lax` and `jax.vmap` at `jax-v0.12.0.1`
   trace's answers are new`, `› a caught raise outside the map is keyed`,
   `Vmap › names › lane counts`.
 
+### T5. A switch outside every construct differentiates its taken branch
+
+- **Reference:** `lax/control_flow/conditionals.py:142` (`_switch_internal`:
+  a concrete index picks its branch only under `disable_jit`; otherwise every
+  branch is staged), `:595` (`_cond_jvp`: each branch derived with
+  `instantiate=out_nz`, a zero tangent where another branch has one), `:963`
+  (`_transpose_jaxpr_fancy`: `instantiate_zeros` for an operand the taken
+  branch gives no cotangent).
+- **Raven:** `jvp.ml` (`answer`, its `Switch` case; `switch`); `linear.ml`
+  (`switch_rule`).
+- **Differs:** outside every construct `switch` reads its index, and a
+  differentiation applies the taken branch alone, as if written inline: an
+  array that branch gives no derivative receives none. Where the index is
+  traced, under `jit`, in a loop's step or a `remat`, a switch's derivative
+  is the switch of its branches' derivatives with zeros as JAX's, so `jit f`
+  may differ from `f` in a zero's sign, and be NaN where `f` gives a number.
+- **Reason:** an eager switch reads its index to run one branch, and the
+  derivative of the branch that ran is that of the code that ran. A traced
+  index leaves the path to run time, so every branch's derivative is staged,
+  as JAX stages it.
+- **Pinned by:** `Switch › a traced switch fills a missing derivative with a
+  zero`.
+
 ## Lowering
 
 rune lowers each nx kernel operation to tolk's UOps (`lower*.ml`). Where

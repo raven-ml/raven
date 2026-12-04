@@ -695,6 +695,590 @@ let test_branch_storage () =
         (two (k + 1) - two k - (one (k + 1) - one k)))
     [ 1; 2; 3 ]
 
+(* Laws
+
+   A switch is its taken branch written out as OCaml code, at real and complex
+   dtypes: its values bit for bit; with its index read at the call, its
+   derivatives in either mode bit for bit; with its index traced, as in a remat,
+   its derivatives but for the zeros rune.mli's Paths chosen by data states, so
+   compared with zeros of either sign alike and where no such zero meets an
+   infinite partial derivative. Under a map, each lane is its own branch, its
+   index per lane or shared, with zeros of either sign alike; compiled, a switch
+   computes eager's derivatives, where every function the branches apply is
+   exact on the host. *)
+
+module W = Rune_support.Witness
+
+let c128 = Nx.complex128
+
+type branch = Constant | Sine | Signed_zero | Logarithm | Square
+
+let all_branches = [ Constant; Sine; Signed_zero; Logarithm; Square ]
+
+let pp_branch ppf b =
+  Format.pp_print_string ppf
+    (match b with
+    | Constant -> "constant"
+    | Sine -> "sine"
+    | Signed_zero -> "signed zero"
+    | Logarithm -> "logarithm"
+    | Square -> "square")
+
+let pp_branches =
+  Format.pp_print_list
+    ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
+    pp_branch
+
+let ints a = String.concat "; " (Array.to_list (Array.map string_of_int a))
+
+(* Branch [b] of [x], two results that the branches compute from [x] in
+   different combinations: [Constant] reads nothing of [x], [Signed_zero]'s
+   first result has the derivative [-0.], and [Logarithm]'s first is NaN,
+   infinite or of infinite derivative at its domain's edges. *)
+let branch b x () =
+  let zero = Nx.zeros_like x and one = Nx.ones_like x in
+  match b with
+  | Constant -> (one, zero)
+  | Sine -> (Nx.sin x, x)
+  | Signed_zero -> (Nx.mul x (Nx.neg zero), one)
+  | Logarithm -> (Nx.log x, one)
+  | Square -> (zero, Nx.mul x x)
+
+(* Which of [b]'s two results depend on its operand. *)
+let reads = function
+  | Constant -> (false, false)
+  | Sine -> (true, true)
+  | Signed_zero | Logarithm -> (true, false)
+  | Square -> (false, true)
+
+let p2 () = T.(pair tensor tensor)
+let index k = Nx.scalar Nx.int32 (Int32.of_int k)
+
+(* How the switch reads its index: at the call, or traced, inside a remat, whose
+   derivatives and map are its function's. *)
+type route = Read | Traced
+
+let switched route bs k x =
+  let f k x = Rune.switch (p2 ()) k (List.map (fun b -> branch b x) bs) in
+  match route with
+  | Read -> f k x
+  | Traced ->
+      Rune.remat T.(tensor @-> tensor @-> returns (pair tensor tensor)) f k x
+
+(* The sum of the real parts of both results, [re] taking a real part. *)
+let objective re f x =
+  let a, b = f x in
+  Nx.add (Nx.sum (re a)) (Nx.sum (re b))
+
+let codes2 (a, b) = (W.codes a, W.codes b)
+let codes2_t = Testable.pair W.codes_t W.codes_t
+let jvp_t = Testable.pair codes2_t codes2_t
+
+(* How a derivative's zeros compare: bit for bit, or of either sign alike. *)
+type zeros = Signed | Unsigned
+
+(* [x]'s codes, a [-0.] read as [+0.] where [z] is [Unsigned]. *)
+let codes_of z x =
+  match z with
+  | Signed -> W.codes x
+  | Unsigned -> W.codes (Nx.add x (Nx.zeros_like x))
+
+(* A jvp's values bit for bit, and its tangents' codes. *)
+let jvp_codes z (y, dy) = (codes2 y, (codes_of z (fst dy), codes_of z (snd dy)))
+
+type kind = Real | Complex
+
+let pp_kind ppf k =
+  Format.pp_print_string ppf
+    (match k with Real -> "float64" | Complex -> "complex128")
+
+(* Arrays from elements' real parts, and from their real and imaginary parts. *)
+let real shape parts = Nx.create f64 shape (Array.map fst parts)
+
+let complex shape parts =
+  Nx.create c128 shape (Array.map (fun (re, im) -> { Complex.re; im }) parts)
+
+let pp_parts ppf parts =
+  Format.pp_print_list
+    ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
+    (fun ppf (re, im) -> Format.fprintf ppf "%h%+hi" re im)
+    ppf (Array.to_list parts)
+
+(* Elements that break code: signed zeros, NaN, infinities, a tiny normal float,
+   and the logarithm's domain on both sides. *)
+let special =
+  Gen.of_list
+    [
+      -2.;
+      -0.;
+      0.;
+      0.5;
+      3.;
+      Float.nan;
+      Float.infinity;
+      Float.neg_infinity;
+      1e-300;
+    ]
+
+let imaginary = Gen.of_list [ 0.; -0.; 1.5; -2. ]
+let tangent = Gen.of_list [ 1.; -1.; 0.5; -0. ]
+let elements n re im = Gen.(array ~size:(constant n) (pair re im))
+
+let negative_zero (re, im) =
+  Int64.bits_of_float re = Int64.min_int
+  || Int64.bits_of_float im = Int64.min_int
+
+let has_nan = Array.exists (fun (re, im) -> Float.is_nan re || Float.is_nan im)
+
+(* A switch of one array *)
+
+type case = {
+  kind : kind;
+  shape : int array;
+  branches : branch list;
+  taken : int;
+  x : (float * float) array;
+  t : (float * float) array;
+}
+
+let pp_case ppf c =
+  Format.fprintf ppf "%a [%s], branch %d of [%a], x = [%a], t = [%a]" pp_kind
+    c.kind (ints c.shape) c.taken pp_branches c.branches pp_parts c.x pp_parts
+    c.t
+
+let shapes = [ [||]; [| 0 |]; [| 1 |]; [| 3 |] ]
+
+let cases =
+  Gen.(
+    (let* kind, shape, branches =
+       triple
+         (of_list [ Real; Complex ])
+         (of_list shapes)
+         (list ~size:(int_range 1 3) (of_list all_branches))
+     in
+     let n = Array.fold_left ( * ) 1 shape in
+     let+ taken = int_range 0 (List.length branches - 1)
+     and+ x = elements n special imaginary
+     and+ t = elements n tangent tangent in
+     { kind; shape; branches; taken; x; t })
+    |> with_pp pp_case)
+
+(* Where the taken branch gives a result no derivative that another branch gives
+   one. *)
+let joined bs taken =
+  let r0, r1 = reads (List.nth bs taken) in
+  List.exists
+    (fun b ->
+      let s0, s1 = reads b in
+      (s0 && not r0) || (s1 && not r1))
+    bs
+
+let covers c =
+  cover "a complex dtype" (c.kind = Complex);
+  cover "no element" (Array.length c.x = 0);
+  cover "one element" (c.shape = [| 1 |]);
+  cover "a taken branch that reads nothing"
+    (List.nth c.branches c.taken = Constant);
+  cover "a result only another branch derives" (joined c.branches c.taken);
+  cover "a -0. element" (Array.exists negative_zero c.x);
+  cover "a NaN element" (has_nan c.x)
+
+(* What a function computes after the switch: the first result plus a term of
+   derivative [-0.], and the logarithm of the second, of infinite derivative at
+   a zero. *)
+let after x (a, b) = (Nx.add a (Nx.mul x (Nx.neg (Nx.zeros_like x))), Nx.log b)
+
+(* Where a traced switch's zero meets [after]'s infinite partial derivative: the
+   taken branch's second result is its constant zero, and another branch derives
+   it, so a traced switch gives it the tangent [+0.]. *)
+let meets_infinite bs taken =
+  List.nth bs taken = Constant && List.exists (fun b -> snd (reads b)) bs
+
+(* The switch's value and derivatives against the taken branch's written out, by
+   each route, alone and followed by [after]. *)
+let written_out re x t c =
+  let k = index c.taken in
+  let written x = branch (List.nth c.branches c.taken) x () in
+  let jvp z f = jvp_codes z (Rune.jvp T.tensor (p2 ()) f x t) in
+  let grad z f = codes_of z (Rune.grad T.tensor (objective re f) x) in
+  let followed f x = after x (f x) in
+  let value = codes2 (written x) in
+  let infinite = meets_infinite c.branches c.taken in
+  cover "a traced switch's zero beside finite partial derivatives"
+    (joined c.branches c.taken && not infinite);
+  List.iter
+    (fun (route, name) ->
+      let z = match route with Read -> Signed | Traced -> Unsigned in
+      let f = switched route c.branches k in
+      equal ~msg:(name ^ " value") codes2_t value (codes2 (f x));
+      equal ~msg:(name ^ " jvp") jvp_t (jvp z written) (jvp z f);
+      equal ~msg:(name ^ " grad") W.codes_t (grad z written) (grad z f);
+      if route = Read || not infinite then
+        equal ~msg:(name ^ " jvp, followed") jvp_t
+          (jvp z (followed written))
+          (jvp z (followed f));
+      equal ~msg:(name ^ " grad, followed") W.codes_t
+        (grad z (followed written))
+        (grad z (followed f)))
+    [ (Read, "read"); (Traced, "traced") ]
+
+(* A taken branch that reads nothing beside one that reads [x], at [-0.] of a
+   complex dtype; no element; NaN, a zero and the logarithm's outside. *)
+let written_examples =
+  [
+    {
+      kind = Complex;
+      shape = [| 1 |];
+      branches = [ Constant; Sine ];
+      taken = 0;
+      x = [| (-0., 0.) |];
+      t = [| (1., 1.) |];
+    };
+    {
+      kind = Real;
+      shape = [| 0 |];
+      branches = [ Logarithm ];
+      taken = 0;
+      x = [||];
+      t = [||];
+    };
+    {
+      kind = Real;
+      shape = [| 3 |];
+      branches = [ Logarithm; Square ];
+      taken = 0;
+      x = [| (Float.nan, 0.); (0., 0.); (-2., 0.) |];
+      t = [| (1., 0.); (-1., 0.); (0.5, 0.) |];
+    };
+  ]
+
+let law_written c =
+  covers c;
+  match c.kind with
+  | Real -> written_out Fun.id (real c.shape c.x) (real c.shape c.t) c
+  | Complex ->
+      written_out (Nx.real f64) (complex c.shape c.x) (complex c.shape c.t) c
+
+(* Maps *)
+
+(* The lanes' index: one every lane shares, or one per lane. *)
+type lane_index = Shared of int | Laned of int array
+
+type lanes = {
+  kind : kind;
+  branches : branch list;
+  idx : lane_index;
+  xs : (float * float) array; (* One element per lane. *)
+  ts : (float * float) array;
+}
+
+let pp_lanes ppf (c : lanes) =
+  Format.fprintf ppf "%a, [%a], %s, xs = [%a], ts = [%a]" pp_kind c.kind
+    pp_branches c.branches
+    (match c.idx with
+    | Shared k -> Printf.sprintf "every lane branch %d" k
+    | Laned ks -> Printf.sprintf "lanes' branches [%s]" (ints ks))
+    pp_parts c.xs pp_parts c.ts
+
+let lanes_cases =
+  Gen.(
+    (let* kind, branches, n =
+       triple
+         (of_list [ Real; Complex ])
+         (list ~size:(int_range 1 3) (of_list all_branches))
+         (int_range 0 4)
+     in
+     let k = int_range 0 (List.length branches - 1) in
+     let+ idx =
+       frequency
+         [
+           (1, map (fun k -> Shared k) k);
+           (3, map (fun ks -> Laned ks) (array ~size:(constant n) k));
+         ]
+     and+ xs = elements n special imaginary
+     and+ ts = elements n tangent tangent in
+     { kind; branches; idx; xs; ts })
+    |> with_pp pp_lanes)
+
+let lane_ints ks =
+  Nx.create Nx.int32 [| Array.length ks |] (Array.map Int32.of_int ks)
+
+(* [f k x t] mapped over the lanes of [xs] and [ts], [k] each lane's index. *)
+let mapped q idx f xs ts =
+  match idx with
+  | Shared k ->
+      Rune.vmap T.(tensor @-> tensor @-> returns q) (f (index k)) xs ts
+  | Laned ks ->
+      Rune.vmap
+        T.(tensor @-> tensor @-> tensor @-> returns q)
+        f (lane_ints ks) xs ts
+
+(* Each lane's own branch written out, against the map of the switch, by each
+   route and with each transformation inside and around the map. Lanes that part
+   are held, so a derivative's zeros take either sign. *)
+let lanes_agree re xs ts (c : lanes) =
+  let n = Nx.dim 0 xs in
+  let taken j =
+    let k = match c.idx with Shared k -> k | Laned ks -> ks.(j) in
+    fun x -> branch (List.nth c.branches k) x ()
+  in
+  let each f =
+    let rows =
+      List.init n (fun j -> f (taken j) (Nx.get [ j ] xs) (Nx.get [ j ] ts))
+    in
+    fun pick ->
+      if n = 0 then Nx.zeros_like xs else Nx.stack (List.map pick rows)
+  in
+  let values = each (fun f x _ -> f x) in
+  let value = codes2 (values fst, values snd) in
+  let jvps = each (fun f x t -> Rune.jvp T.tensor (p2 ()) f x t) in
+  let jvp_codes = jvp_codes Unsigned and grad_codes = codes_of Unsigned in
+  let tangents =
+    jvp_codes
+      ( (jvps (fun r -> fst (fst r)), jvps (fun r -> snd (fst r))),
+        (jvps (fun r -> fst (snd r)), jvps (fun r -> snd (snd r))) )
+  in
+  let gradient =
+    grad_codes
+      (each (fun f x _ -> Rune.grad T.tensor (objective re f) x) Fun.id)
+  in
+  List.iter
+    (fun (route, name) ->
+      let sw k x = switched route c.branches k x in
+      let map_sw xs = mapped (p2 ()) c.idx (fun k x _ -> sw k x) xs ts in
+      equal ~msg:(name ^ " vmap") codes2_t value (codes2 (map_sw xs));
+      equal ~msg:(name ^ " jvp of vmap") jvp_t tangents
+        (jvp_codes (Rune.jvp T.tensor (p2 ()) map_sw xs ts));
+      equal ~msg:(name ^ " vmap of jvp") jvp_t tangents
+        (jvp_codes
+           (mapped
+              T.(pair (pair tensor tensor) (pair tensor tensor))
+              c.idx
+              (fun k x t -> Rune.jvp T.tensor (p2 ()) (sw k) x t)
+              xs ts));
+      equal ~msg:(name ^ " grad of vmap") W.codes_t gradient
+        (grad_codes (Rune.grad T.tensor (objective re map_sw) xs));
+      equal ~msg:(name ^ " vmap of grad") W.codes_t gradient
+        (grad_codes
+           (mapped T.tensor c.idx
+              (fun k x _ -> Rune.grad T.tensor (objective re (sw k)) x)
+              xs ts)))
+    [ (Read, "read"); (Traced, "traced") ]
+
+(* Lanes taking different branches, one reading nothing, a NaN lane; one lane of
+   a complex dtype under a shared index; no lane. *)
+let lanes_examples : lanes list =
+  [
+    {
+      kind = Real;
+      branches = [ Constant; Signed_zero ];
+      idx = Laned [| 0; 1; 1 |];
+      xs = [| (-0., 0.); (Float.nan, 0.); (0., 0.) |];
+      ts = [| (1., 0.); (1., 0.); (-1., 0.) |];
+    };
+    {
+      kind = Complex;
+      branches = [ Sine; Square ];
+      idx = Shared 1;
+      xs = [| (0.5, -2.) |];
+      ts = [| (1., -1.) |];
+    };
+    {
+      kind = Real;
+      branches = [ Square ];
+      idx = Laned [||];
+      xs = [||];
+      ts = [||];
+    };
+  ]
+
+let law_lanes_written (c : lanes) =
+  let n = Array.length c.xs in
+  cover "a complex dtype" (c.kind = Complex);
+  cover "no lane" (n = 0);
+  cover "one lane" (n = 1);
+  cover "a shared index" (match c.idx with Shared _ -> true | _ -> false);
+  (match c.idx with
+  | Shared _ -> ()
+  | Laned ks ->
+      let b j = List.nth c.branches ks.(j) in
+      cover "lanes taking different branches"
+        (Array.exists (fun k -> k <> ks.(0)) ks);
+      cover "a lane's branch reads nothing, another's reads its operand"
+        (Array.exists (fun j -> b j = Constant) (Array.init n Fun.id)
+        && Array.exists (fun j -> b j <> Constant) (Array.init n Fun.id)));
+  cover "a NaN lane" (has_nan c.xs);
+  match c.kind with
+  | Real -> lanes_agree Fun.id (real [| n |] c.xs) (real [| n |] c.ts) c
+  | Complex ->
+      lanes_agree (Nx.real f64) (complex [| n |] c.xs) (complex [| n |] c.ts) c
+
+(* Compiled *)
+
+(* A compiled switch of every branch, its index an argument: its value, jvp and
+   gradient, and those of its map over three lanes, each lane its own index. *)
+let compiled_calls re =
+  let sw k x = switched Read all_branches k x in
+  let out = T.(pair (pair (p2 ()) (p2 ())) tensor) in
+  let one =
+    Rune.jit
+      T.(tensor @-> tensor @-> tensor @-> returns out)
+      (fun k x t ->
+        ( Rune.jvp T.tensor (p2 ()) (sw k) x t,
+          Rune.grad T.tensor (objective re (sw k)) x ))
+  in
+  let lanes =
+    Rune.jit
+      T.(tensor @-> tensor @-> tensor @-> returns out)
+      (fun ks xs ts ->
+        let map_sw xs =
+          Rune.vmap T.(tensor @-> tensor @-> returns (p2 ())) sw ks xs
+        in
+        ( Rune.jvp T.tensor (p2 ()) map_sw xs ts,
+          Rune.grad T.tensor (objective re map_sw) xs ))
+  in
+  (one, lanes)
+
+let real_calls = lazy (compiled_calls Fun.id)
+let complex_calls = lazy (compiled_calls (Nx.real f64))
+
+type compiled = {
+  kind : kind;
+  shape : int array;
+  taken : int;
+  x : (float * float) array;
+  t : (float * float) array;
+  ks : int array; (* Three lanes' indices. *)
+  xs : (float * float) array;
+  ts : (float * float) array;
+}
+
+let pp_compiled ppf (c : compiled) =
+  Format.fprintf ppf
+    "%a [%s], branch %d, x = [%a], t = [%a]; lanes [%s], xs = [%a], ts = [%a]"
+    pp_kind c.kind (ints c.shape) c.taken pp_parts c.x pp_parts c.t (ints c.ks)
+    pp_parts c.xs pp_parts c.ts
+
+let compiled_cases =
+  let nb = List.length all_branches in
+  Gen.(
+    (let* kind, shape =
+       pair (of_list [ Real; Complex ]) (of_list [ [||]; [| 3 |] ])
+     in
+     let n = Array.fold_left ( * ) 1 shape in
+     let+ taken = int_range 0 (nb - 1)
+     and+ x = elements n special imaginary
+     and+ t = elements n tangent tangent
+     and+ ks = array ~size:(constant 3) (int_range 0 (nb - 1))
+     and+ xs = elements 3 special imaginary
+     and+ ts = elements 3 tangent tangent in
+     { kind; shape; taken; x; t; ks; xs; ts })
+    |> with_pp pp_compiled)
+
+let compiled_examples : compiled list =
+  [
+    {
+      kind = Complex;
+      shape = [| 3 |];
+      taken = 3;
+      x = [| (Float.nan, 0.); (0., -0.); (-2., 1.5) |];
+      t = [| (1., 0.); (-1., 0.5); (-0., 1.) |];
+      ks = [| 0; 3; 4 |];
+      xs = [| (0.5, 0.); (-0., 0.); (Float.infinity, -2.) |];
+      ts = [| (1., 1.); (-1., 0.); (0.5, -0.) |];
+    };
+  ]
+
+(* [f ()], which compiles: no call it makes is evaluated. *)
+let compiled f =
+  let before = Rune.evaluations () in
+  let r = f () in
+  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
+  r
+
+let calls_agree re (one, lanes) x t xs ts (c : compiled) =
+  let sw k x = switched Read all_branches k x in
+  let eager k x t =
+    ( Rune.jvp T.tensor (p2 ()) (sw k) x t,
+      Rune.grad T.tensor (objective re (sw k)) x )
+  in
+  let both z ((y, g) : _ * _) = (jvp_codes z y, codes_of z g) in
+  let t_ = Testable.pair jvp_t W.codes_t in
+  let k = index c.taken and ks = lane_ints c.ks in
+  (* A traced switch's zero reaches the results alone, where it reads as no
+     derivative does; around the map, held lanes give zeros of either sign. *)
+  equal ~msg:"jit" t_
+    (both Signed (eager k x t))
+    (both Signed (compiled (fun () -> one k x t)));
+  let map_sw xs =
+    Rune.vmap T.(tensor @-> tensor @-> returns (p2 ())) sw ks xs
+  in
+  let expected =
+    ( Rune.jvp T.tensor (p2 ()) map_sw xs ts,
+      Rune.grad T.tensor (objective re map_sw) xs )
+  in
+  equal ~msg:"jit of vmap" t_ (both Unsigned expected)
+    (both Unsigned (compiled (fun () -> lanes ks xs ts)))
+
+let law_compiled (c : compiled) =
+  Rune_support.Compiled.here ();
+  cover "a complex dtype" (c.kind = Complex);
+  cover "a NaN element" (has_nan c.x || has_nan c.xs);
+  cover "lanes taking different branches"
+    (Array.exists (fun k -> k <> c.ks.(0)) c.ks);
+  match c.kind with
+  | Real ->
+      calls_agree Fun.id (Lazy.force real_calls) (real c.shape c.x)
+        (real c.shape c.t) (real [| 3 |] c.xs) (real [| 3 |] c.ts) c
+  | Complex ->
+      calls_agree (Nx.real f64) (Lazy.force complex_calls) (complex c.shape c.x)
+        (complex c.shape c.t) (complex [| 3 |] c.xs) (complex [| 3 |] c.ts) c
+
+(* rune.mli's Paths chosen by data: an array the taken branch gives no
+   derivative, where the other branch gives one, receives none from a switch
+   that reads its index, and [+0.] from one whose index is traced, under jit: a
+   zero of the other sign beside a [-0.], and NaN times an infinite partial
+   derivative. *)
+let test_filled () =
+  Rune_support.Compiled.here ();
+  let first x = Nx.less_s x 3. in
+  let codes x = W.codes x in
+  (* Forward: the logarithm of a result the first branch gives no tangent. *)
+  let forward x =
+    Nx.log (Rune.cond' (first x) (fun () -> Nx.zeros_like x) (fun () -> x))
+  in
+  let tangent x = snd (Rune.jvp' forward x (Nx.ones_like x)) in
+  equal ~msg:"forward, read" W.codes_t
+    (codes (scalar 0.))
+    (codes (tangent (scalar 2.)));
+  equal ~msg:"forward, traced" W.codes_t
+    (codes (scalar Float.nan))
+    (codes (Rune.jit' tangent (scalar 2.)));
+  (* Reverse: [x * -0.] beside a first branch that reads nothing of [x]. *)
+  let signed x =
+    Nx.add
+      (Rune.cond' (first x) (fun () -> Nx.ones_like x) (fun () -> x))
+      (Nx.mul_s x (-0.))
+  in
+  let g = Rune.grad' signed in
+  equal ~msg:"reverse, read" W.codes_t
+    (codes (scalar (-0.)))
+    (codes (g (scalar 2.)));
+  equal ~msg:"reverse, traced" W.codes_t
+    (codes (scalar 0.))
+    (codes (Rune.jit' g (scalar 2.)));
+  (* rune.mli's example: [sqrt]'s infinite partial derivative at [0.]. *)
+  let f x =
+    let u = Nx.sqrt x in
+    Rune.cond' (Nx.less_s x 1.) (fun () -> Nx.ones_like u) (fun () -> u)
+  in
+  equal ~msg:"the example, read" W.codes_t
+    (codes (scalar 0.))
+    (codes (Rune.grad' f (scalar 0.)));
+  equal ~msg:"the example, traced" W.codes_t
+    (codes (scalar Float.nan))
+    (codes (Rune.jit' (Rune.grad' f) (scalar 0.)))
+
 let () =
   exit
     (run "rune switch"
@@ -721,4 +1305,13 @@ let () =
          test "a switch compiles under jit" test_compiled;
          test "a later branch updates the results of the one before"
            test_branch_storage;
+         prop ~examples:written_examples
+           "a switch is its taken branch written out" cases law_written;
+         prop ~examples:lanes_examples "each lane is its own branch written out"
+           lanes_cases law_lanes_written;
+         prop ~examples:compiled_examples
+           "a compiled switch computes eager's derivatives" compiled_cases
+           law_compiled;
+         test "a traced switch fills a missing derivative with a zero"
+           test_filled;
        ])

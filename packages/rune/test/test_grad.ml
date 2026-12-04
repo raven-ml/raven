@@ -1000,6 +1000,75 @@ let test_region_zeros () =
   check "no window and the whole" (Array.make 6 neg) (two patches Fun.id)
     [| 1.; 2.; 3.; 4.; 5.; 6. |]
 
+(* rune.mli's Sums: a construct whose function reads element 0 of [x], beside a
+   read of element 1 outside it, each read's cotangent [-0.]. The construct
+   contributes [+0.] to element 1, where the outer [-0.] sums to [+0.]. A switch
+   whose index is read is its branch written out; compiled, its index is
+   traced. *)
+type construct_read = {
+  construct : string;
+  read :
+    (Nx.host Nx.float64_t -> Nx.host Nx.float64_t) ->
+    Nx.host Nx.float64_t ->
+    Nx.host Nx.float64_t;
+  eager : float;  (** Element 1's gradient. *)
+  compiled : float;
+}
+
+let construct_reads =
+  let carry r x =
+    fst
+      (Rune.scan'
+         (fun c _ -> (Nx.add (Nx.zeros_like c) (r c), c))
+         ~init:x (Nx.zeros f64 [| 1 |]))
+  in
+  [
+    { construct = "none"; read = Fun.id; eager = -0.; compiled = -0. };
+    {
+      construct = "a switch";
+      read =
+        (fun r x ->
+          Rune.cond'
+            (Nx.less_s (Nx.get [ 1 ] x) 3.)
+            (fun () -> r x)
+            (fun () -> Nx.get [ 0 ] x));
+      eager = -0.;
+      compiled = 0.;
+    };
+    {
+      construct = "a scan's carry";
+      read = (fun r x -> Nx.get [ 0 ] (carry r x));
+      eager = 0.;
+      compiled = 0.;
+    };
+    {
+      construct = "a remat";
+      read = Rune.remat T.(tensor @-> returns tensor);
+      eager = 0.;
+      compiled = 0.;
+    };
+    {
+      construct = "a compiled call";
+      read = Rune.jit';
+      eager = 0.;
+      compiled = 0.;
+    };
+  ]
+
+let construct_zeros c =
+  Compiled.here ();
+  let zeroed y = Nx.sum (Nx.mul y (Nx.full_like y (-0.))) in
+  let f x =
+    Nx.add
+      (c.read (fun x -> zeroed (Nx.get [ 0 ] x)) x)
+      (zeroed (Nx.get [ 1 ] x))
+  in
+  let x = v [| 1.; 2. |] in
+  let want e = [| (true, -0.); (Float.sign_bit e, e) |] in
+  equal ~msg:"eager" signed (want c.eager) (with_signs (Rune.grad' f x));
+  equal ~msg:"compiled" signed (want c.compiled)
+    (with_signs (Rune.jit' (Rune.grad' f) x))
+
 (* Reads of regions
 
    Reads of an array by slices and by windows, each summed and scaled: an
@@ -3211,6 +3280,9 @@ let () =
              test "selections" test_selections;
              test "signs of zero" test_zeros;
              test "signs of zero through reads of regions" test_region_zeros;
+             cases "a construct gives +0. where its function reads none"
+               ~id:(fun c -> c.construct)
+               construct_reads construct_zeros;
              prop ~examples:regions_eager_examples
                "reads of regions sum each element's contributions" reads_gen
                regions_eager;

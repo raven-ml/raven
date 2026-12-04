@@ -247,12 +247,13 @@
     them, as under a transpose, are first copied on their device
     ({!Nx.Prim.Scatter}). A read of windows that share elements, as
     [Nx.sliding_window]'s whose step is below its window, contributes [+0.] to
-    each element it does not read. An element that receives none is [+0.]. A
-    {!scan}'s or an {!iterate}'s carry holds a derivative at every step: where
-    the call or a step gives a carry array none, the next step takes a zero from
-    it, so the derivative may receive zeros of either sign, and NaN where such a
-    zero meets an infinite partial derivative, where the steps written out one
-    after another give none.
+    each element it does not read. So do a loop, a {!switch} whose index is
+    traced, a {!val-remat} and a compiled call, to each element their function
+    does not read of an array it takes as a stand-in or stages as a capture
+    ({!section-tracing}). A [-0.] that another read contributes to such an
+    element sums to [+0.]. An element that receives none is [+0.]. Where data
+    chooses the path, a derivative may also receive zeros the path written out
+    does not give ({!section-joins}).
 
     {b Selections.} Under reverse mode the cotangent of the operand {!Nx.where}
     does not select is [+0.] there; where that operand's derivative is infinite
@@ -284,6 +285,52 @@
     on each device, its products' windows gathered. A tangent given at
     another placement than its array's raises, and so does a cotangent
     given at another than its array's closed ({!Nx.Placement.closed}). *)
+
+(** {2:joins Paths chosen by data}
+
+    A {!switch} whose index is traced, a loop, whose step is one program for
+    every step, and a map whose lanes take different branches or stop apart
+    ({{!section-maps}held lanes}) each compute one derivative for paths that
+    data tells apart at run time: branches, steps or lanes. An array that the
+    path taken gives no derivative, where another path gives one, receives a
+    zero in its place:
+    - Under forward mode, a switch's result has the tangent [+0.] where the
+      taken branch gives it none, and a loop's carry has the tangent [-0.] where
+      the call or a step gives it none.
+    - Under reverse mode, an array a switch's branches read receives [+0.] from
+      a taken branch that gives it no cotangent. A loop's carry holds the
+      cotangent [-0.] at a step that gives it none, and an array the step
+      captures receives [-0.] from an {!iterate} that takes no step where it
+      keeps room for [max] steps ({!section-loops}).
+    - Around a map whose lanes part, a held lane computes with a zero
+      derivative. Under reverse mode its row of an array of the map's lanes
+      receives [+0.] from a branch it did not take and [-0.] from an iterate's
+      step, and an array every lane shares receives the held lane's zero
+      cotangent times its donor's partial derivative.
+
+    Written out, the path gives such an array nothing, which reads [+0.] where a
+    differentiation returns it ({!section-tangents}). The zero changes a
+    derivative in two ways. A zero derivative may have either sign, since
+    [-0. + +0.] is [+0.]. And where the zero meets an infinite partial
+    derivative, as {!Nx.log}'s or {!Nx.sqrt}'s at [0.], the derivative is NaN,
+    [0 × ∞], where the path written out gives a number.
+
+    A {!switch} that no construct traces reads its index and, but for a map's
+    held lanes, is differentiated as its taken branch written out. Under
+    {!val-jit}, in a loop's step or a {!val-remat}, its index is traced, so
+    [jit f] may differ from [f] at a switch in those two ways. With
+
+    {[
+    let f x =
+      let u = Nx.sqrt x in
+      Rune.cond' (Nx.less_s x 1.) (fun () -> Nx.ones_like u) (fun () -> u)
+    ]}
+
+    [Rune.grad' f] at [0.] is [+0.] and [Rune.jit' (Rune.grad' f)] is NaN, since
+    [u] receives [+0.] from the first branch and {!Nx.sqrt}'s partial derivative
+    at [0.] is [∞]. A loop traces its step eagerly too, so its zeros are the
+    same eagerly and compiled, but for an iterate's captures, which receive
+    theirs only where the iterate keeps room for [max] steps. *)
 
 (** {2:kinks Kinks and factorisations}
 
@@ -873,9 +920,8 @@ val check_transpose :
     {e donor}, the first lane that runs, on the donor's values detached, its own
     discarded, so that no code runs at a point no lane reached. A held lane's
     {!Nx.check}s pass, its {!lane_index} is its donor's, its additions to a
-    {!Total} are dropped, and {!lanes} of the map raises. A captured array every
-    lane shares receives, under reverse mode, a held lane's zero cotangent times
-    its donor's partial derivative, which turns an infinite gradient into NaN.
+    {!Total} are dropped, and {!lanes} of the map raises. Under a
+    differentiation its derivatives are the zeros {!section-joins} states.
 
     A map's lanes are named by an axis, so that code inside nested maps reads
     the lanes of the map it names: {!lanes} gathers every lane's value and
@@ -1161,9 +1207,8 @@ end
     another transformation, reverse mode keeps the steps taken. Inside a traced
     function ({!val-jit}, a {!scan}'s step, a {!val-remat}), a map, or forward mode
     around it, it keeps room for [max] steps and transposes only the steps
-    taken, but a value the step captures receives a zero cotangent where the
-    loop takes no step, NaN where that zero meets an infinite partial
-    derivative.
+    taken, but a value the step captures receives the zero {!section-joins}
+    states where the loop takes no step.
 
     Under {!vmap}, where the test depends on the lanes, each lane stops on its
     own test, and the loop runs until the last lane stops. A lane that has
@@ -1223,9 +1268,9 @@ val switch : ('b, 'd) Nx.Ptree.t -> 'd Nx.int32_t -> (unit -> 'b) list -> 'b
     [branches], a 0-d [int32]: that branch alone computes. Every branch is
     traced at the call, each operation it applies staged, those on values it
     captures included, so a branch not taken computes nothing: no work, no
-    check, no addition to a {!Total}, no NaN reaching a value or a derivative.
-    Each branch's code runs once per call; {!Nx.item} inside one raises. Outside
-    every construct [switch] reads [i], a wait on its device set
+    check, no addition to a {!Total}, no NaN of its own reaching a value or a
+    derivative. Each branch's code runs once per call; {!Nx.item} inside one
+    raises. Outside every construct [switch] reads [i], a wait on its device set
     ({!Nx.section-devices}).
 
     {[
@@ -1234,14 +1279,15 @@ val switch : ('b, 'd) Nx.Ptree.t -> 'd Nx.int32_t -> (unit -> 'b) list -> 'b
     ]}
 
     The derivative is the taken branch's, [i] having none, at a boundary too:
-    the comparison that computes [i] chooses the side. Under {!val-vmap} with
-    [i] the same in every lane, the branch runs over the lanes. With [i] per
-    lane, the lanes' indices are read once where they are values, and otherwise
-    each branch reads whether some lane takes it; each branch some lane takes
-    runs over every lane, a lane that did not take it held
-    ({{!section-maps}held lanes}) on the first lane that did, and each lane
-    receives its own branch's results and derivatives. A branch no lane takes
-    runs nothing.
+    the comparison that computes [i] chooses the side. Where [i] is traced, an
+    array the taken branch gives no derivative and another branch gives one
+    receives a zero ({!section-joins}). Under {!val-vmap} with [i] the same in
+    every lane, the branch runs over the lanes. With [i] per lane, the lanes'
+    indices are read once where they are values, and otherwise each branch reads
+    whether some lane takes it; each branch some lane takes runs over every
+    lane, a lane that did not take it held ({{!section-maps}held lanes}) on the
+    first lane that did, and each lane receives its own branch's results and
+    derivatives. A branch no lane takes runs nothing.
 
     Raises [Invalid_argument] if [branches] is empty, if [i] is not 0-d, at the
     call if two branches' results differ in their visits, dtypes, shapes or
@@ -1732,6 +1778,11 @@ val jit :
     A function is {e exact} when it agrees with eager bit for bit, except
     that a NaN result may be any NaN where nx leaves which NaN unspecified
     ({!Nx.section-transcendental}).
+
+    A derivative through a {!switch} may differ from eager's in a zero's sign,
+    and be NaN where eager's is a number, as {!section-joins} states. One around
+    a compiled call may give [+0.] where its function called eagerly gives [-0.]
+    ({!section-tangents}).
 
     A variant ({!section-compiled}) gives the same bits at every call with
     the same arguments: its kernels fix the order in which each sum combines

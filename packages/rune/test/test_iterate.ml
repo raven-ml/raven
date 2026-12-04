@@ -737,6 +737,29 @@ let test_trips_taken () =
     (bits (vec [| 0. |]))
     (bits (Rune.grad' (fun t -> Nx.sum (g t)) tol))
 
+(* rune.mli's Paths chosen by data: an iterate that takes no step gives what its
+   step captures no cotangent where it keeps the steps taken, eagerly, and [-0.]
+   where it keeps room for [max] steps, compiled, which [sqrt]'s infinite
+   partial derivative at [0.] turns into NaN. *)
+let test_no_step () =
+  Compiled.here ();
+  let x = vec [| 1. |] in
+  let f w =
+    Nx.sum
+      (Rune.iterate' ~max:3
+         ~until:(fun x -> Nx.less (Nx.max x) (Nx.scalar f64 2.))
+         (fun x -> Nx.mul x w)
+         x)
+  in
+  let g = Rune.grad' f and w = vec [| 3. |] in
+  equal ~msg:"eager" bits_t (bits (vec [| 0. |])) (bits (g w));
+  equal ~msg:"compiled" bits_t (bits (vec [| -0. |])) (bits (Rune.jit' g w));
+  let g = Rune.grad' (fun w -> f (Nx.sqrt w)) and w = vec [| 0. |] in
+  equal ~msg:"eager, after sqrt" bits_t (bits (vec [| 0. |])) (bits (g w));
+  equal ~msg:"compiled, after sqrt" bits_t
+    (bits (vec [| Float.nan |]))
+    (bits (Rune.jit' g w))
+
 (* An iterate of a constant computes at the call, so the function it scales
    stays linear. *)
 let test_transpose () =
@@ -2330,6 +2353,7 @@ let () =
                law_derivatives_compiled;
              test "reverse mode keeps the steps taken" test_memory;
              test "the steps taken" test_trips_taken;
+             test "an iterate of no step under jit" test_no_step;
              test "linear_transpose over an iterate" test_transpose;
              test "an integer carry has none" test_integer_carry;
            ];
