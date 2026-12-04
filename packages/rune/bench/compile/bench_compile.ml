@@ -510,6 +510,27 @@ let partials () =
   in
   compile f x
 
+(* Dirichlet draws of a float16 [256; 8] cut along its rows across two software
+   devices, which read their pieces of the host value where they lie, 8 bytes
+   apart: each of the devices' kernels, a gamma sampler among them, is one
+   program for both. *)
+let dirichlet_cut () =
+  let devices =
+    List.init 2 (fun i ->
+        Result.get_ok (Rig.software (Printf.sprintf "bench-cut-%d" i)))
+  in
+  let module S = (val Nx.devices devices) in
+  let a = Nx.add_s (Nx.Rng.uniform Nx.float32 [| 256; 8 |]) 0.5 in
+  let a = Nx.place (S.split ~axis:1) (Nx.cast Nx.float16 a) in
+  let draw k a = Nx.Rng.dirichlet ~key:k a in
+  ignore
+    (Sys.opaque_identity
+       (Rune.jit
+          Nx.Ptree.(Nx.Rng.ptree @-> tensor @-> returns tensor)
+          draw
+          (Nx.Rng.place S.on (Nx.Rng.key 0))
+          a))
+
 (* A product of 2880 float32 values by a bfloat16 matrix of 2880 by 512,
    widened to float32, as gpt-oss-20b projects its keys and values at a decode
    step: one kernel whose conversion's lanes, from loads gathered across the
@@ -748,6 +769,7 @@ let cases =
     ("attention/prefill-4x6-keys", few_keys);
     ("devices/dp-step-16", data_parallel);
     ("devices/partials-16", partials);
+    ("devices/dirichlet-f16-2", dirichlet_cut);
     ("cuda/sin-nested-8", cuda_sines);
     ("cuda/binomial-f32", cuda_binomial);
     ("amd/mlp-step", amd_step);

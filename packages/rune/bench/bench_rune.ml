@@ -752,6 +752,8 @@ let jit_rows () =
   let xs = floats n and ps = positions n n and g = floats n in
   let logits = between f32 62 (-4.) 4. [| 512; 32 |] in
   let into = floats 1024 and us = floats 16 and qs = positions 16 1024 in
+  (* The same updates from a value's second element, 4 bytes past 16. *)
+  let us_off = Nx.slice [ Nx.R (1, 17) ] (floats 17) in
   let stacked =
     List.init 64 (fun i -> between f32 (100 + i) (-1.) 1. [| 64 |])
   in
@@ -899,6 +901,14 @@ let jit_rows () =
           Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns tensor)
           (fun p u into -> Nx.scatter ~axis:0 p u into))
       (fun f -> synced (f qs us into));
+    (* A scatter whose updates are a view off 16 bytes reads them where they
+       lie, as it does at 16 bytes, with no copy kernel before it. *)
+    warm "scatter-1024x16-of-a-view-off-16"
+      (fun () ->
+        Rune.jit
+          Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns tensor)
+          (fun p u into -> Nx.scatter ~axis:0 p u into))
+      (fun f -> synced (f qs us_off into));
     (* A histogram: 2^20 updates added into 16 targets, which the threads
        take in chunks. *)
     warm "scatter-add-1048576-into-16"
