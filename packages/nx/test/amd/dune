@@ -55,6 +55,13 @@
  (modules test_amd_draws)
  (libraries nx nx_kernels_support nx_rng_support windtrap))
 
+; nx's takes and scatters on a set of nx.amd's kernels.
+
+(executable
+ (name test_amd_nx)
+ (modules test_amd_nx)
+ (libraries nx nx_kernels_support nx_gather_support windtrap))
+
 ; The factorisations' laws against nx_amd.mli's bounds and bits.
 
 (executable
@@ -98,5 +105,6 @@
     %{dep:test_amd_moves.exe} --
     %{dep:test_amd_sorts.exe} --
     %{dep:test_amd_draws.exe} -j 3 --
+    %{dep:test_amd_nx.exe} --
     %{dep:test_amd_factor.exe} -j 3 --
     %{dep:test_amd_linalg.exe} -j 3))))

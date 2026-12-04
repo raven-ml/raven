@@ -74,7 +74,15 @@
 (executable
  (name test_cuda_nx)
  (modules test_cuda_nx)
- (libraries nx nx_array nx_array_support nx_cuda rig rig.cuda windtrap))
+ (libraries
+  nx
+  nx_array
+  nx_array_support
+  nx_cuda
+  nx_gather_support
+  rig
+  rig.cuda
+  windtrap))
 
 (executable
  (name test_cuda_place)
