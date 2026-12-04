@@ -1976,7 +1976,8 @@ enum {
    sort_hist, sort_round and sort_gather take a slice's NX_SORT_CHUNK
    elements a group; sort_count and sort_scatter a part of a slice's
    tiles, of NX_SORT_THREADS times NX_SORT_TILE_ITEMS elements a width, at
-   most NX_SORT_PARTS parts a slice. A numbering's kernels take
+   most NX_SORT_PARTS parts a slice but where a part's launch would pass
+   its budget. A numbering's kernels take
    NX_UNIQUE_TILE rows a step. */
 enum {
   NX_SORT_THREADS = 256,

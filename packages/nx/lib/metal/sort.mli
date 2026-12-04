@@ -127,21 +127,21 @@ val entries :
     into [out] at {!layout}'s offsets for [count]'s bound: the sorted keys; each
     one's index in [keys]; and where [payload] is given, payload's 4-byte word
     at that index. A key at or past [targets] is not checked and sorts anywhere.
-    Under [Device (r, bound)], the entries are the first [min c bound] of [c],
-    the word at [r] when the launches run; [out] past them is unspecified, so a
-    later launch that reads [out] reads the same word. The launches read [keys],
-    [payload] and the count and write none of them; [keys] and [payload] share
-    no byte with [out]. The workspace they take past [b]'s pieces is given back
-    before [entries] returns ({!Plan.release}), and [out] holds a pass's buffer
-    until the last pass writes it. It adds no launch where the count or bound is
-    [0].
+    Under [Device (r, bound)], the entries are the first [max 0 (min c bound)],
+    [c] the signed word at [r] when the launches run; [out] past them is
+    unspecified, so a later launch that reads [out] reads the same word. The
+    launches read [keys], [payload] and the count and write none of them; [keys]
+    and [payload] must share no byte with [out]. The workspace they take past
+    [b]'s pieces is given back before [entries] returns ({!Plan.release}), and
+    [out] holds a pass's buffer until the last pass writes it. It adds no launch
+    where the count or bound is [0].
 
     It is [Error Declined] where one unit passes {!Plan.allowed}[ ()]; [b] then
     holds some of its launches.
 
     Raises [Invalid_argument] if the count or bound is negative, if [targets] is
-    below 1 where it is positive, or if [k] is [Keys_32] and [targets] is past
-    [2{^32}]. *)
+    below 1 where the count or bound is positive, or if [k] is [Keys_32] and
+    [targets] is past [2{^32}]. *)
 
 type format
 (** The type for how an element's bits become its key: kernels/keys.h's format

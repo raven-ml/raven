@@ -1833,12 +1833,14 @@ type order = {
   odraw : draw;
   oparts : int;
   owide : int;
+  ocut : bool;
   oseed : int;
 }
 
 let pp_order ppf o =
-  Format.fprintf ppf "%d slices of %d keys of %d bits, %a; parts %d, wide %d"
+  Format.fprintf ppf "%d slices of %d keys of %d bits, %a; parts %d, wide %d%s"
     o.ocount o.olength o.obits pp_draw o.odraw o.oparts o.owide
+    (if o.ocut then ", parts past the bound" else "")
 
 (* The passes sort.mli's order takes past a block. *)
 let order_passes o = Int.max 1 ((o.obits + 7) / 8)
@@ -1887,10 +1889,54 @@ let i64_bytes v =
   Bytes.set_int64_le b 0 (Int64.of_int v);
   Bytes.unsafe_to_string b
 
-(* [o]'s order on the GPU: its keys copied into the workspace, ordered there,
-   the values and positions copied out. Is the values, the positions and the
-   call's launches. *)
-let ordered o keys =
+(* The groups of the scatter launches of [o]'s order, planned with no buffer
+   under [budget], or [None] where a unit passes it. *)
+let scatter_groups o budget =
+  let gpu = Nx_metal.gpu (S.device ()) in
+  let n = o.olength and count = o.ocount in
+  let order () =
+    let b = Plan.make ~gpu in
+    Nx_metal.Sort.order b ~keys:0 ~bits:o.obits ~count ~n
+      ~values:(4 * n * count)
+      ~positions:(8 * n * count);
+    Plan.finish_some b
+  in
+  let groups s (l : Plan.launch) =
+    let g, _, _ = l.groups in
+    if String.starts_with ~prefix:"sort_scatter" (K.name l.kernel) then s + g
+    else s
+  in
+  let restore () =
+    Plan.bound_budget Plan.budget;
+    Nx_metal.bound_sorts ~parts:256 ~wide:32
+  in
+  Fun.protect ~finally:restore @@ fun () ->
+  Plan.bound_budget budget;
+  Nx_metal.bound_sorts ~parts:o.oparts ~wide:o.owide;
+  match order () with
+  | Some p -> Some (Array.fold_left groups 0 (Plan.unroll p.runs))
+  | None -> Some 0
+  | exception Nx_metal.Sort.Too_long -> None
+
+(* A budget under which a pass of [o] cuts its slices into more parts than under
+   {!Plan.budget}, past its bound: the greatest of the budget's halvings that
+   does, short of one at which a unit passes it. *)
+let cut_budget o =
+  let full = scatter_groups o Plan.budget in
+  let rec go b k =
+    if k = 0 then None
+    else
+      match scatter_groups o b with
+      | None -> None
+      | Some g when Some g > full -> Some b
+      | Some _ -> go (b /. 2.) (k - 1)
+  in
+  go (Plan.budget /. 2.) 40
+
+(* [o]'s order on the GPU, planned under [budget] where given: its keys copied
+   into the workspace, ordered there, the values and positions copied out. Is
+   the values, the positions and the call's launches. *)
+let ordered ?budget o keys =
   let d = S.device () in
   let total = o.ocount * o.olength in
   let shape = Iarray.of_array [| o.ocount; o.olength |] in
@@ -1928,9 +1974,13 @@ let ordered o keys =
     copy ~dst:(at xs.dsts.(1)) pw;
     Plan.finish b
   in
-  let restore () = Nx_metal.bound_sorts ~parts:256 ~wide:32 in
+  let restore () =
+    Plan.bound_budget Plan.budget;
+    Nx_metal.bound_sorts ~parts:256 ~wide:32
+  in
   let p, launches =
     Fun.protect ~finally:restore (fun () ->
+        Option.iter Plan.bound_budget budget;
         Nx_metal.bound_sorts ~parts:o.oparts ~wide:o.owide;
         Plan.traced plan)
   in
@@ -1938,7 +1988,8 @@ let ordered o keys =
     (Nx_metal.call d
        ~written:[| A.Any values; A.Any positions |]
        ~read:[| A.Any keys |] p);
-  (Support.elements (A.Any values), Support.elements (A.Any positions), launches)
+  let elements a = Support.elements (A.Any a) in
+  (elements values, elements positions, launches)
 
 (* sort.mli's order: each slice's keys sorted stably, in a block up to its cap
    and past it in a pass a key byte below [2^obits]. *)
@@ -1963,10 +2014,12 @@ let law_order o =
   cover "64-bit counts" (radix && o.olength >= 1 lsl o.owide);
   cover "slices of different passes"
     (radix && o.ocount > 1 && o.odraw = Mixed && passes > 1);
+  let budget = if o.ocut && radix then cut_budget o else None in
+  cover "parts past the bound" (Option.is_some budget);
   let st = Random.State.make [| o.oseed |] in
   let keys = order_keys st o in
   let want_v, want_p = stably_ordered o keys in
-  let got_v, got_p, launches = ordered o keys in
+  let got_v, got_p, launches = ordered ?budget o keys in
   equal ~msg:"positions" (array string) (Array.map i64_bytes want_p) got_p;
   equal ~msg:"values" (array string) (Array.map u32_bytes want_v) got_v;
   let sorts =
@@ -1975,15 +2028,27 @@ let law_order o =
         String.starts_with ~prefix:"sort_" (K.name l.kernel))
       launches
   in
+  (* The passes the scatter launches take, which a budget cuts into more
+     launches than one a pass. *)
+  let scatter_passes =
+    let pass (l : Plan.traced) =
+      if String.starts_with ~prefix:"sort_scatter" (K.name l.kernel) then
+        Some (Bytes.get_int64_le l.words (8 * K.sort_pass))
+      else None
+    in
+    List.length (List.sort_uniq compare (List.filter_map pass sorts))
+  in
   if radix then begin
-    equal ~msg:"sort_hist launches" int 1 (kernel_count "sort_hist" sorts);
-    equal ~msg:"radix passes" int passes (kernel_count "sort_scatter" sorts)
+    if Option.is_none budget then
+      equal ~msg:"sort_hist launches" int 1 (kernel_count "sort_hist" sorts);
+    equal ~msg:"radix passes" int passes scatter_passes
   end
   else
     equal ~msg:"a block sort" (list string) [ "sort_block_4" ]
       (List.map (fun (l : Plan.traced) -> K.name l.kernel) sorts)
 
-(* Orders of 1 to 4 slices about the block's cap, of 0 to 32 bits. *)
+(* Orders of 1 to 4 slices about the block's cap, of 0 to 32 bits; once in five
+   planned under a budget that cuts a pass's parts past their bound. *)
 let orders =
   let open Gen in
   with_pp pp_order
@@ -2001,12 +2066,14 @@ let orders =
      and+ odraw = of_list [ Random; Equal; Few; Mixed ]
      and+ oparts = frequency [ (2, constant 256); (1, int_range 1 3) ]
      and+ owide = frequency [ (1, constant 32); (1, constant 12) ]
+     and+ ocut = frequency [ (4, constant false); (1, constant true) ]
      and+ oseed = nat in
-     { ocount; olength; obits; odraw; oparts; owide; oseed })
+     { ocount; olength; obits; odraw; oparts; owide; ocut; oseed })
 
 (* Every cover of law_order, so that each run reaches each of them. *)
 let order_examples =
-  let o ?(count = 1) ?(draw = Random) ?(parts = 256) ?(wide = 32) ~bits n =
+  let o ?(count = 1) ?(draw = Random) ?(parts = 256) ?(wide = 32) ?(cut = false)
+      ~bits n =
     {
       ocount = count;
       olength = n;
@@ -2014,6 +2081,7 @@ let order_examples =
       odraw = draw;
       oparts = parts;
       owide = wide;
+      ocut = cut;
       oseed = n + bits;
     }
   in
@@ -2028,6 +2096,7 @@ let order_examples =
     o ~count:2 ~parts:1 ~bits:24 9000;
     o ~wide:12 ~bits:32 6000;
     o ~count:4 ~wide:12 ~parts:3 ~draw:Mixed ~bits:25 5000;
+    o ~cut:true ~parts:1 ~bits:16 20000;
   ]
 
 (* sort.mli's order planned with no buffer, a core holding one group of each
@@ -2134,7 +2203,8 @@ let test_order_refusals () =
     (fun () ->
       Plan.bound_budget (3. *. Plan.dispatch);
       raises ~msg:"a block" Nx_metal.Sort.Too_long (order ~bits:20 100);
-      raises ~msg:"radix passes" Nx_metal.Sort.Too_long (order ~bits:20 100000));
+      let too_long = Nx_metal.Sort.Too_long in
+      raises ~msg:"radix passes" too_long (order ~bits:20 100000));
   raises_match ~msg:"33 bits"
     (function Invalid_argument _ -> true | _ -> false)
     (order ~bits:33 100);
@@ -2189,6 +2259,11 @@ let pp_entries ppf e =
 (* The entries the plan sizes for: the bound, or the host's count. *)
 let sized e = Option.value e.bound ~default:e.live
 
+(* The entries sorted: the host's count, or the device word's within 0 and the
+   bound. *)
+let taken e =
+  match e.bound with None -> e.live | Some b -> Int.max 0 (Int.min e.live b)
+
 (* [e]'s keys, [sized e] of them, each below [targets], and payload words,
    distinct, among them all ones, the sign alone and a quiet NaN's bits, which
    no launch may decode. *)
@@ -2217,10 +2292,10 @@ let entry_inputs e =
   in
   (keys, payload)
 
-(* The first [live] entries stably sorted by key: each its key, index and
+(* The first [taken e] entries stably sorted by key: each its key, index and
    payload word. *)
 let entry_reference e keys payload =
-  let l = List.init e.live Fun.id in
+  let l = List.init (taken e) Fun.id in
   List.map
     (fun i -> (keys.(i), i, payload.(i)))
     (List.stable_sort (fun a b -> compare keys.(a) keys.(b)) l)
@@ -2250,7 +2325,14 @@ let entry_none e =
   (match So.entries b e.ekeys ~targets:e.targets ~count ?payload ~out:r r with
   | Ok () -> ()
   | Error a -> failf "entries: %a" Nx_array_support.pp_answer a);
-  equal ~msg:"launches" bool true (Option.is_none (Plan.finish_some b));
+  let names (p : Plan.t) =
+    Array.to_list
+      (Array.map
+         (fun (l : Plan.launch) -> K.name l.kernel)
+         (Plan.unroll p.runs))
+  in
+  equal ~msg:"launches" (list string) []
+    (Option.fold ~none:[] ~some:names (Plan.finish_some b));
   []
 
 (* The little-endian bytes of [words], each of [width] bytes. *)
@@ -2329,7 +2411,7 @@ let entry_run e keys payload =
       if bytes = 4 then Int32.to_int (String.get_int32_le o at) land 0xFFFFFFFF
       else Int64.to_int (String.get_int64_le o at)
     in
-    List.init e.live (fun i ->
+    List.init (taken e) (fun i ->
         let pb = lay.position_bytes in
         let pos = word pb (lay.positions + (pb * i)) in
         let w =
@@ -2337,9 +2419,10 @@ let entry_run e keys payload =
         in
         (word kw (lay.keys + (kw * i)), pos, w))
 
-(* sort.mli's entries: the first [live] entries, sorted stably by key, with each
-   one's index and payload word, by the block and by radix passes, counted on
-   the host or by a device word under a bound. *)
+(* sort.mli's entries: the first [taken e] entries, sorted stably by key, with
+   each one's index and payload word, by the block and by radix passes, counted
+   on the host or by a device word under a bound, a word past the bound or
+   negative included, through each of the six entries pipelines. *)
 let law_entries e =
   ignore (backend ());
   let n = sized e and cap = 4096 in
@@ -2350,8 +2433,12 @@ let law_entries e =
     in
     Int.max 1 (go 0)
   in
-  cover "no entry" (e.live = 0);
-  cover "one entry" (e.live = 1);
+  let wide = n >= 1 lsl e.ewide in
+  let pipeline ~radix:r ~wide:w k =
+    n > 0 && e.payload && radix = r && (wide = w || not r) && e.ekeys = k
+  in
+  cover "no entry" (taken e = 0);
+  cover "one entry" (taken e = 1);
   cover "a block" (not radix);
   cover "radix passes" radix;
   cover "the block's cap" (n = cap);
@@ -2361,11 +2448,20 @@ let law_entries e =
   cover "three key bytes" (kbytes = 3);
   cover "past 2^32 targets" (kbytes > 4);
   cover "no payload" (not e.payload);
-  cover "8-byte positions" (n >= 1 lsl e.ewide);
-  cover "a device count of none" (e.bound <> None && e.live = 0);
-  cover "a device count at the bound" (e.bound = Some e.live);
+  cover "8-byte positions" wide;
+  let device f = Option.fold ~none:false ~some:f e.bound in
+  cover "a device count of none" (device (fun _ -> taken e = 0));
+  cover "a device count at the bound" (device (fun b -> e.live = b));
   cover "a device count below the bound, past a block"
-    (radix && Option.fold ~none:false ~some:(fun b -> e.live < b) e.bound);
+    (radix && device (fun b -> e.live >= 0 && e.live < b));
+  cover "a device count past the bound" (device (fun b -> e.live > b));
+  cover "a negative device count" (device (fun _ -> e.live < 0));
+  cover "sort_block_entries_4" (pipeline ~radix:false ~wide:false Keys_32);
+  cover "sort_block_entries_8" (pipeline ~radix:false ~wide:false Keys_64);
+  cover "sort_scatter_entries_4" (pipeline ~radix:true ~wide:false Keys_32);
+  cover "sort_scatter_entries_8" (pipeline ~radix:true ~wide:false Keys_64);
+  cover "sort_scatter_entries_wide_4" (pipeline ~radix:true ~wide:true Keys_32);
+  cover "sort_scatter_entries_wide_8" (pipeline ~radix:true ~wide:true Keys_64);
   cover "ties" (e.kdraw = K_equal || e.kdraw = K_few);
   let keys, payload = entry_inputs e in
   equal
@@ -2374,8 +2470,8 @@ let law_entries e =
     (entry_run e keys payload)
 
 (* Entries about the block's cap and a few parts, of 1 to 8 key bytes; once in
-   three counted on the device, at 0, 1, the cap and its neighbours, or the
-   bound and the one below it. *)
+   three counted on the device, at 0, 1, the cap and its neighbours, the bound
+   and its neighbours, 3 past it, the greatest word and -1. *)
 let entry_cases =
   let open Gen in
   with_pp pp_entries
@@ -2394,9 +2490,10 @@ let entry_cases =
      let* live =
        match bound with
        | None -> constant n
-       | Some _ -> of_list [ 0; 1; 4095; 4096; 4097; n - 1; n ]
+       | Some _ ->
+           of_list
+             [ 0; 1; 4095; 4096; 4097; n - 1; n; n + 1; n + 3; max_int; -1 ]
      in
-     let live = Int.max 0 (Int.min n live) in
      let bound = Option.map (fun _ -> n) bound in
      let* ekeys = of_list [ So.Keys_32; Keys_64 ] in
      let+ targets =
@@ -2457,6 +2554,12 @@ let entry_examples =
     e ~bound:9000 9000;
     e ~bound:9000 4097;
     e ~bound:4096 4095;
+    e ~bound:9000 9003;
+    e ~bound:5000 max_int;
+    e ~bound:5000 (-1);
+    e ~keys:Keys_64 ~targets:(1 lsl 40) 3000;
+    e ~keys:Keys_64 ~targets:((1 lsl 32) + 1) 5000;
+    e ~keys:Keys_64 ~targets:(1 lsl 40) ~wide:12 6000;
   ]
 
 (* sort.mli's entries planned with no buffer: the kernels and launches at 16M
@@ -2951,7 +3054,7 @@ let () =
                "entries sort stably with their positions and payload, counted \
                 on the host or the device"
                entry_cases law_entries;
-             test "entries plan the launches and layout stated" test_entry_plans;
+             test "entries plan the launches stated" test_entry_plans;
              test "entries refuse a negative count, no target and narrow keys"
                test_entry_refusals;
            ];

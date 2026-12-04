@@ -380,13 +380,15 @@ static inline uint ebytes(constant sort_words &w) {
   return max(1u, uint(w.ebits) / 8);
 }
 
-/* The elements a slice holds: [n], or under NX_SORT_LIMITED the device
-   word at [limit] where it is less. The launches are sized by [n]; a unit
-   past the live elements counts and moves none of them, but still takes
-   its ticket and writes its counts, as zeros, so that the combines read
-   no stale column. */
+/* The elements a slice holds: [n], or under NX_SORT_LIMITED the signed
+   device word at [limit] where it is less, none where it is negative. The
+   launches are sized by [n]; a unit past the live elements counts and
+   moves none of them, but still takes its ticket and writes its counts, as
+   zeros, so that the combines read no stale column. */
 static inline ulong live_n(constant sort_words &w) {
-  return (w.flags & NX_SORT_LIMITED) != 0 ? min(w.n, *w.limit) : w.n;
+  if ((w.flags & NX_SORT_LIMITED) == 0) return w.n;
+  const long c = long(*w.limit);
+  return c <= 0 ? 0 : min(w.n, ulong(c));
 }
 
 /* Slices */
