@@ -366,6 +366,8 @@ val merge_files :
 
     Raises, before it writes a file, as {!section-merging} states, as
     {!Nx_io.load_safetensors_metadata} does, and [Invalid_argument] if two paths
-    name one module, two of [files] have one file name, or [dir] is the
-    directory of one by device and inode. Raises as {!Nx_io.save_safetensors}
-    does, and [Failure] naming [dir] if it cannot be made. *)
+    name one module, two of [files] have one file name, or names that differ
+    only in ASCII case, which a file system that ignores case writes to one
+    file, or [dir] is the directory of one by device and inode. Raises as
+    {!Nx_io.save_safetensors} does, and [Failure] naming [dir] if it cannot be
+    made. *)

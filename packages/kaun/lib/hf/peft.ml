@@ -1010,10 +1010,16 @@ let merge_files (module M : Nx.Ptree.S) ~targets t model files dir =
   let by = "Kaun_hf.Peft.merge_files" in
   let found = lay ~by (module M) ~targets t ~check:(fun _ _ _ -> ()) model in
   let seen = Hashtbl.create 8 in
+  (* Names are compared with ASCII case ignored: a file system that ignores
+     case, as Windows' and macOS's do by default, writes two names that differ
+     only in case to one file of [dir]. *)
   let file f =
     let name = Filename.basename f in
-    if Hashtbl.mem seen name then invalidf by "%s: two files of this name" name;
-    Hashtbl.add seen name ();
+    (match Hashtbl.find_opt seen (String.lowercase_ascii name) with
+    | Some n when n = name -> invalidf by "%s: two files of this name" name
+    | Some n ->
+        invalidf by "%s, %s: two file names that differ only in case" n name
+    | None -> Hashtbl.add seen (String.lowercase_ascii name) name);
     if holds dir f then invalidf by "%s: the directory of %s" dir f
   in
   List.iter file files;

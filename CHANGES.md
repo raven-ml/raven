@@ -5332,6 +5332,8 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- `Kaun_hf.Peft.merge_files` refuses, before it writes, two files whose names
+  differ only in ASCII case, which a case-insensitive file system writes to one.
 - The Llama example's `finetune.exe --merged DIR` copies the checkpoint's
   `tokenizer.json` into `DIR`, so that `--dir DIR` reads the merged checkpoint.
 - Add `Kaun_hf.rope_parameters`, the rotary schedule of a transformers

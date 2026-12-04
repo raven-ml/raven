@@ -2331,6 +2331,15 @@ let merge_files_refuses =
     Nx_io.save_safetensors other (Nx_io.load_safetensors first);
     split_checkpoint ~tied:false f32 @ [ other ]
   in
+  (* Two files whose names differ only in case. *)
+  let cased () =
+    let first = List.hd (split_checkpoint ~tied:false f32) in
+    let other =
+      temp_dir () // String.uppercase_ascii (Filename.basename first)
+    in
+    Nx_io.save_safetensors other (Nx_io.load_safetensors first);
+    split_checkpoint ~tied:false f32 @ [ other ]
+  in
   let row name exn call = (name, exn, call) in
   cases "merge_files raises before it writes a file, and makes no directory"
     ~id:(fun (name, _, _) -> name)
@@ -2406,6 +2415,14 @@ let merge_files_refuses =
           ^ ": model-00001-of-00002.safetensors: two files of this name"))
         (fun dir ->
           merge ~files:twice (record ~linear:[ ("blocks.0.up", up) ] ()) dir);
+      row "two file names that differ only in case"
+        (Invalid_argument
+           (by_files
+          ^ ": model-00001-of-00002.safetensors, \
+             MODEL-00001-OF-00002.SAFETENSORS: two file names that differ only \
+             in case"))
+        (fun dir ->
+          merge ~files:cased (record ~linear:[ ("blocks.0.up", up) ] ()) dir);
       (* 1e39 / 1 is finite as a float and past float32's largest. *)
       row "a multiplier not finite at the factors' dtype"
         (Invalid_argument
