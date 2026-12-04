@@ -4957,28 +4957,58 @@ let law_one_term_scan c =
   let doubled = c.cdoubled && Kernels_cases.flushes b "add" c.cdt in
   let read = flush (flushes c.cdt || doubled) h in
   let carry_read = flush (flushes carrier) carry in
+  let load dt = P.v ~ins:[| dt |] [| P.In 0 |] ~outs:[| 0 |] in
   let p =
     if c.cdoubled then
       P.v ~ins:[| c.cdt |] [| P.In 0; Op2 (Binary Add, 0, 0) |] ~outs:[| 1 |]
-    else P.v ~ins:[| c.cdt |] [| P.In 0 |] ~outs:[| 0 |]
+    else load c.cdt
   in
-  let run (module K : Nx_kernel.S) dev x k =
-    let z = A.create dev d (Iarray.of_array c.cshape) in
+  let host dt = A.create Rig.host dt (Iarray.of_array c.cshape) in
+  let run (type a b) (module K : Nx_kernel.S) dev p (dt : (a, b) D.t)
+      (x : (a, b) A.t) k =
+    let z = A.create dev dt (Iarray.of_array c.cshape) in
     let carry = if c.carried then Some (A.Any k) else None in
     equal answer A.Done
       (K.scan ?carry p ~axis:c.caxis (Monoid c.cmonoid, 0) ~dsts:[| A.Any z |]
          [| Nx_kernel.Plain x |]);
     z
   in
-  let want =
-    elements
-      (flush (flushes c.cdt) (run (module Nx_cpu) Rig.host read carry_read))
+  let cast ~dst x =
+    equal answer A.Done (Support.map1 (module Nx_cpu) P.Cast ~dst x);
+    dst
   in
+  (* nx_metal.mli: a float narrower than float32 folds in float32 by float32's
+     rule, so a fold whose exact result lies below 2^-126 is a zero before it
+     rounds into the dtype. nx.cpu rounds the float32 result, which for a
+     bfloat16 product just below 2^-126 is the least normal bfloat16. So the
+     model folds the term in float32, flushes there, then rounds. *)
+  let narrow = c.cdt <> carrier && flushes carrier in
+  let in_carrier () =
+    let term =
+      if not c.cdoubled then read
+      else begin
+        let t = host d in
+        equal answer A.Done
+          (Support.map2 (module Nx_cpu) (Binary Add) ~dst:t read read);
+        t
+      end
+    in
+    let wide = cast ~dst:(host cd) term in
+    let folded =
+      run (module Nx_cpu) Rig.host (load carrier) cd wide carry_read
+    in
+    cast ~dst:(host d) (flush (flushes carrier) folded)
+  in
+  let cpu =
+    if narrow then in_carrier ()
+    else run (module Nx_cpu) Rig.host p d read carry_read
+  in
+  let want = elements (flush (flushes c.cdt) cpu) in
   let got, traced =
     Plan.traced (fun () ->
         run
           (module Nx_metal)
-          b.device (A.to_device b.device h)
+          b.device p d (A.to_device b.device h)
           (A.to_device b.device carry))
   in
   (* A boolean is true where its byte is not zero, whichever byte. *)
@@ -5012,6 +5042,7 @@ let law_one_term_scan c =
   cover "a Prod" (c.cmonoid = Prod);
   cover "a Max or a Min" (c.cmonoid = Max || c.cmonoid = Min);
   cover "from a carry" c.carried;
+  cover "a fold of a float narrower than its float32 carrier" narrow;
   cover "a boolean carry of a byte past 1"
     (c.carried && carrier = D.Any D.Bool
     && Array.exists (fun b -> b > 1) (Kernels_cases.bits_of carry));
