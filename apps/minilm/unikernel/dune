@@ -1,0 +1,46 @@
+; The unikernel: a one-shot job for Unikraft on QEMU, built in the
+; unikraft context of dune-workspace.unikraft (README.md). The checkpoint,
+; configuration, tokenizer and corpus are embedded at build time
+; (embed.c).
+
+(executable
+ (name main)
+ (enabled_if
+  (= %{context_name} unikraft))
+ (libraries nx rig)
+ (link_flags
+  (-cclib "-z unikraft-backend=qemu"))
+ (foreign_stubs
+  (language c)
+  (flags
+   :standard
+   -z
+   unikraft-backend=qemu
+   "-DMINILM_MODEL=\"../test/tiny/model.safetensors\""
+   "-DMINILM_CONFIG=\"../test/tiny/config.json\""
+   "-DMINILM_TOKENIZER=\"../test/tiny/tokenizer.json\""
+   "-DMINILM_CORPUS=\"../test/tiny/texts.txt\"")
+  (extra_deps
+   ../test/tiny/model.safetensors
+   ../test/tiny/config.json
+   ../test/tiny/tokenizer.json
+   ../test/tiny/texts.txt)
+  (names startup embed uk_exit)))
+
+; The embedded files' lengths and checksums, computed on the host, for the
+; unikernel to check its bytes against.
+
+(rule
+ (target expected.ml)
+ (enabled_if
+  (= %{context_name} unikraft))
+ (action
+  (with-stdout-to
+   %{target}
+   (run
+    %{ocaml}
+    %{dep:gen/expected.ml}
+    %{dep:../test/tiny/model.safetensors}
+    %{dep:../test/tiny/config.json}
+    %{dep:../test/tiny/tokenizer.json}
+    %{dep:../test/tiny/texts.txt}))))

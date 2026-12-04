@@ -1,0 +1,18 @@
+(lang dune 3.21)
+
+; raven's workspace with a context for ocaml-unikraft's toolchain, for the
+; unikernel; README.md says how to set the toolchain up. From the
+; repository's root:
+;   dune build --pkg=disabled \
+;     --workspace apps/minilm/unikernel/dune-workspace.unikraft \
+;     ./_build/unikraft/apps/minilm/unikernel/main.exe
+; With raven's dune.lock present and package management on, dune builds
+; both contexts with the locked compiler and ignores the toolchain.
+
+(context (default))
+
+(context
+ (default
+  (name unikraft)
+  (toolchain unikraft)
+  (host default)))
