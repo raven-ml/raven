@@ -54,15 +54,16 @@ enum {
 
 /* Mutexes and conditions
 
-   POSIX threads on every system, as in rig_remote_link.c: on Windows they
-   are winpthreads, which OCaml's runtime links. */
+   POSIX's mutexes, which every system has, winpthreads' on Windows; the
+   calls that need threads go through rig.edge, which answers for a system
+   without them. */
 
 static void mutex_init(rig_mutex *m) { pthread_mutex_init(m, NULL); }
-static int mutex_try(rig_mutex *m) { return pthread_mutex_trylock(m) == 0; }
+static int mutex_try(rig_mutex *m) { return rig_mutex_try(m); }
 static void mutex_lock(rig_mutex *m) { pthread_mutex_lock(m); }
 static void mutex_unlock(rig_mutex *m) { pthread_mutex_unlock(m); }
 static void cond_init(rig_cond *c) { rig_cond_init(c); }
-static void cond_broadcast(rig_cond *c) { pthread_cond_broadcast(c); }
+static void cond_broadcast(rig_cond *c) { rig_cond_broadcast(c); }
 
 /* Waits on [d]'s condition until [until] on rig_now_ns. */
 static void cv_wait_until(struct rig_device *d, int64_t until) {

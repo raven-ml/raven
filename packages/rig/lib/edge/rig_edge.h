@@ -317,6 +317,14 @@ RIG_EDGE_EXTERN void rig_cond_init(pthread_cond_t *c);
 RIG_EDGE_EXTERN int rig_cond_wait_until(pthread_cond_t *c, pthread_mutex_t *m,
                                         uint64_t until);
 
+/* rig_cond_broadcast (c) wakes every thread that waits on [c].
+   rig_mutex_try (m) takes [m] if no thread holds it, and answers whether
+   it did. On a system without threads nothing waits on [c] and no other
+   thread holds [m], so the broadcast does nothing and the try takes [m].
+   Either stops the process if the system refuses a call. */
+RIG_EDGE_EXTERN void rig_cond_broadcast(pthread_cond_t *c);
+RIG_EDGE_EXTERN int rig_mutex_try(pthread_mutex_t *m);
+
 /* Locks
 
    rig_holds () is the number of locks the calling thread holds: rig's, a

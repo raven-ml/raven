@@ -3,9 +3,10 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* Timed waits on a condition, rig_cond_init and rig_cond_wait_until, by
-   rig_now_ns, so that a step of the wall clock neither lengthens nor cuts
-   a wait where the system allows. */
+/* Conditions and mutexes: timed waits on a condition, rig_cond_init and
+   rig_cond_wait_until, by rig_now_ns, so that a step of the wall clock
+   neither lengthens nor cuts a wait where the system allows; the wake of
+   its waiters, rig_cond_broadcast; and rig_mutex_try. */
 
 /* -std=c11 hides POSIX's names in glibc's headers: _DEFAULT_SOURCE asks
    for them. */
@@ -129,6 +130,34 @@ int rig_cond_wait_until(pthread_cond_t *c, pthread_mutex_t *m,
   check(pthread_mutex_unlock(m), "pthread_mutex_unlock");
   check(pthread_mutex_lock(m), "pthread_mutex_lock");
   return rig_now_ns() >= until;
+}
+
+#endif
+
+/* Wakes and tries */
+
+#if defined(_WIN32) || (defined(_POSIX_THREADS) && _POSIX_THREADS >= 0)
+
+void rig_cond_broadcast(pthread_cond_t *c) {
+  check(pthread_cond_broadcast(c), "pthread_cond_broadcast");
+}
+
+int rig_mutex_try(pthread_mutex_t *m) {
+  int e = pthread_mutex_trylock(m);
+  if (e == EBUSY) return 0;
+  check(e, "pthread_mutex_trylock");
+  return 1;
+}
+
+#else
+
+/* No threads: nothing waits on [c], and no other thread holds [m]. */
+
+void rig_cond_broadcast(pthread_cond_t *c) { (void)c; }
+
+int rig_mutex_try(pthread_mutex_t *m) {
+  check(pthread_mutex_lock(m), "pthread_mutex_lock");
+  return 1;
 }
 
 #endif
