@@ -885,7 +885,8 @@ type field = { target : target; at : int; write : bool }
 
 type launch = {
   kernel : K.t;
-  constants : int array;  (** Its key's. *)
+  constants : int array option;
+      (** Its key's, as {!Plan.launch} takes them: none for the library's. *)
   groups : int;
   shared : int;
   resident : int;
@@ -1911,6 +1912,8 @@ let launches ?(first = 0) ?(most = max_int) ?(key = [||]) ~gpu mode ~total ~step
     Int.min most
       (most_groups ~threads ~gpu ~total:(total - first) ~step ~resident cost)
   in
+  (* One option for every launch, so that {!plan} passes it on unwrapped. *)
+  let constants = if Array.length key = 0 then None else Some key in
   let rec go first acc =
     if first >= total then List.rev acc
     else
@@ -1934,7 +1937,7 @@ let launches ?(first = 0) ?(most = max_int) ?(key = [||]) ~gpu mode ~total ~step
       let l =
         {
           kernel;
-          constants = key;
+          constants;
           groups = n;
           shared;
           resident;
@@ -2119,7 +2122,7 @@ let emit_passes b ~base (passes : pass list) =
           in
           [ { Plan.word = K.loop_tail; slot; write = false } ]
     in
-    Plan.launch b l.kernel ~constants:l.constants ~groups:(l.groups, 1, 1)
+    Plan.launch b l.kernel ?constants:l.constants ~groups:(l.groups, 1, 1)
       ~shared:l.shared ~resident:l.resident ~cost:l.cost w
       (Array.of_list (refs @ tail))
   in
