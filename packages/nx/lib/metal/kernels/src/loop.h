@@ -1173,7 +1173,8 @@ static inline void network_mode(thread const loop &c, threadgroup float *sc,
   const u64 T0 = b * BL, t0 = b * tiles;
   threadgroup float *mine = sc + w * net_words(L);
   device float *centers = (device float *)work_byte(c, NX_LOOP_CENTERS);
-  device net *ends = (device net *)work_byte(c, NX_LOOP_TOTALS) + slice * blocks;
+  device net *ends =
+      (device net *)work_byte(c, NX_LOOP_TOTALS) + slice * blocks;
   /* The slot of a slice's tile term e. */
 #define SLOT(e) (((e) / S) * TB + ((e) % S) * W + w)
 
@@ -1297,7 +1298,8 @@ static inline void net_chain(thread const loop &c, uint gid) {
   if (slice >= slices) return;
   const uint L = net_levels(blocks);
   device net *g = (device net *)work_byte(c, NX_LOOP_TOTALS) + slice * blocks;
-  device net *lev = (device net *)work_byte(c, NX_LOOP_PARTIALS) + slice * 2 * L;
+  device net *lev =
+      (device net *)work_byte(c, NX_LOOP_PARTIALS) + slice * 2 * L;
   for (u64 k = k0; k < k1; k += CARRIES_AHEAD) {
     const uint n = uint(min(u64(CARRIES_AHEAD), k1 - k));
     net t[CARRIES_AHEAD];
