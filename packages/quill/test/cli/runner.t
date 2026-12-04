@@ -86,3 +86,24 @@ A cache that cannot be written is one error, naming why.
   nx.md: the runner cache $TESTCASE_ROOT/ro/quill/runners: $TESTCASE_ROOT/ro/quill: Permission denied
   [1]
   $ chmod 755 ro
+
+Without --runner, quill builds the runner for the declaration with dune,
+against the installed libraries, and the notebook's cells run in it.
+
+  $ export XDG_CACHE_HOME=$PWD/built
+  $ cat > str.md <<'MD'
+  > ```ocaml {.run}
+  > #require "str"
+  > let words = Str.split (Str.regexp " ") "a b"
+  > ```
+  > MD
+  $ quill run str.md 2>&1 | sed -e 's|/runners/[0-9a-f]*$|/runners/DIGEST|' \
+  >   -e 's/^  str .*/  str VERSION/'
+  quill: building the runner for str, kept in $TESTCASE_ROOT/built/quill/runners/DIGEST
+  quill: the runner for str links:
+    str VERSION
+  quill: str.md: 1 cell, 0 figures
+  $ sed -n '/```output/,/^```$/p' str.md
+  ```output
+  val words : string list = ["a"; "b"]
+  ```

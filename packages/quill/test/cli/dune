@@ -10,6 +10,14 @@
 (cram
  (deps %{bin:quill} %{bin:nx-runner}))
 
+; Without --runner, quill builds a runner with dune against the installed
+; quill, so the test depends on all of quill's installed files.
+
+(cram
+ (applies_to runner)
+ (deps
+  (package quill)))
+
 ; Checks a page's Content Security Policy against its scripts.
 
 (executable
