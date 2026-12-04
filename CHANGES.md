@@ -5960,6 +5960,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Brot
 
+- `Brot.save_pretrained` and `Brot.save_model_files` order a file's bytes
+  before its rename on macOS, where `Unix.fsync` let the drive reorder them, so
+  a power loss leaves the old file or the whole new one, as they promise.
 - `save_pretrained` and `save_model_files` write each file beside its name,
   sync it and rename it into place, so a failed or interrupted save keeps the
   previous file. They wrote over it in place. brot now links `unix`.

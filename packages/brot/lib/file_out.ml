@@ -3,12 +3,18 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* [sync_dir dir] puts on disk the entries renamed in [dir]. Windows has no
-   directory sync. *)
+external barrier : Unix.file_descr -> bool = "caml_brot_barrier"
+
+(* [sync fd] orders [fd]'s writes before later changes to the file system, where
+   Unix.fsync on macOS lets the drive reorder them after a rename. *)
+let sync fd = if not (barrier fd) then Unix.fsync fd
+
+(* [sync_dir dir] orders the entries renamed in [dir] before later changes.
+   Windows has no directory sync. *)
 let sync_dir dir =
   if not Sys.win32 then
     let fd = Unix.openfile dir [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)
+    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> sync fd)
 
 (* The file [path] names, through a link too, and the permissions it keeps when
    it exists. *)
@@ -36,7 +42,7 @@ let replace path text =
         output_string oc text;
         flush oc;
         Option.iter (Unix.chmod tmp) perm;
-        Unix.fsync (Unix.descr_of_out_channel oc));
+        sync (Unix.descr_of_out_channel oc));
     Unix.rename tmp target
   with
   | () -> sync_dir dir
