@@ -154,12 +154,20 @@ static void relax(void) {
 #endif
 }
 
-/* Share [i] of [threads]: chunks [i * c / t, (i + 1) * c / t), one call
-   each, with the pool's chunk bounds. */
+/* The start of part [i] of [n] cut into [parts] as the pool cuts: with
+   n = q parts + r, i q + min (i, r). */
+static int64_t floor_bound(int64_t n, int64_t parts, int64_t i) {
+  int64_t q = n / parts, r = n % parts;
+  return i * q + (i < r ? i : r);
+}
+
+/* Share [i] of [threads]: the pool's strip [i] of the chunks, one call a
+   chunk, with the pool's chunk bounds. */
 static void floor_share(int i) {
   int64_t t = floor_job.threads, c = floor_job.chunks, n = floor_job.total;
-  for (int64_t k = i * c / t; k < (i + 1) * c / t; k++)
-    floor_job.body(k * n / c, (k + 1) * n / c, i, floor_job.ctx);
+  for (int64_t k = floor_bound(c, t, i); k < floor_bound(c, t, i + 1); k++)
+    floor_job.body(floor_bound(n, c, k), floor_bound(n, c, k + 1), i,
+                   floor_job.ctx);
 }
 
 /* Waits for [*word] to leave [value] (or [*stop] to be set), spinning,

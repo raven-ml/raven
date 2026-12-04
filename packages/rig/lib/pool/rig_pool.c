@@ -20,7 +20,7 @@
 
    On t > 1 threads, worker w's strip is the chunks
 
-     [floor (w * c / t), floor ((w + 1) * c / t))
+     [w q + min (w, r), (w + 1) q + min (w + 1, r)), where c = q t + r,
 
    none empty, where t counts only the workers made. A strip is the same in
    every job of the same total, chunks and threads, so a job run again over
@@ -396,19 +396,19 @@ int rig_pool_performance_cores(void) {
 
 /* Jobs */
 
-/* A job as its caller passes it. [wide] says i * total may overflow 64 bits
-   for some chunk bound i <= chunks, so the bounds take 128. */
+/* A job: its caller's body and context, its threads, and its total cut into
+   its c chunks as q c + r. */
 typedef struct {
   rig_pool_body body;
   void *ctx;
-  int64_t total, chunks;
-  int threads, wide;
+  int64_t q, r;
+  int threads;
 } job;
 
-/* floor (i * total / chunks), exactly. */
+/* The start of chunk [i], i q + min (i, r), for i <= c. It is at most the
+   total, so it cannot overflow, and it takes no division. */
 static inline int64_t bound(const job *j, int64_t i) {
-  if (j->wide) return (int64_t)((__int128)i * j->total / j->chunks);
-  return i * j->total / j->chunks;
+  return i * j->q + (i < j->r ? i : j->r);
 }
 
 /* A strip: its claim counter, the next unclaimed chunk index, beside its
@@ -845,18 +845,15 @@ static int64_t clamp(int64_t x, int64_t lo, int64_t hi) {
   return x < lo ? lo : x > hi ? hi : x;
 }
 
-/* Cuts [c] chunks into the strips of [t] threads: strip k begins at
-   floor (k c / t) = k q + floor (k r / t), for c = q t + r. The second term
-   grows by one each time [rest], k r mod t, wraps, so the bounds take no
-   division past the first. */
+/* Cuts [c] chunks into the strips of [t] threads as a job cuts its units
+   into chunks: with c = q t + r, the first r strips hold q + 1 chunks and
+   the others q. */
 static void open_strips(pool *p, uint64_t c, int t) {
   uint64_t q = c / (uint64_t)t, r = c % (uint64_t)t;
-  uint64_t lo = 0, rest = 0;
+  uint64_t lo = 0;
   for (int k = 0; k < t; k++) {
     atomic_store_explicit(&p->strips[k].next, lo, memory_order_relaxed);
-    rest += r;
-    lo += q + (rest >= (uint64_t)t);
-    if (rest >= (uint64_t)t) rest -= (uint64_t)t;
+    lo += q + ((uint64_t)k < r);
     p->strips[k].end = lo;
   }
 }
@@ -893,7 +890,7 @@ __attribute__((noinline)) static void run(kind k, int t, int64_t total,
     body(0, total, 0, ctx);
     return;
   }
-  job j = {body, ctx, total, c, t, total > INT64_MAX / c};
+  job j = {body, ctx, total / c, total % c, t};
 
   p->job = j;
   open_strips(p, (uint64_t)c, t);

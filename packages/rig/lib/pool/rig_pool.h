@@ -129,12 +129,12 @@ RIG_POOL_EXTERN int rig_pool_performance_cores(void);
      c = min (max (chunks, 1), total)
      t = min (max (threads, 1), rig_pool_cores (), c)
 
-   Chunk i, for 0 <= i < c, is exactly
+   With total = q c + r, 0 <= r < c, chunk i, for 0 <= i < c, is exactly
 
-     [lo, hi) = [floor (i * total / c), floor ((i + 1) * total / c))
+     [lo, hi) = [i q + min (i, r), (i + 1) q + min (i + 1, r))
 
-   for every total and c. The chunks partition [0, total), none is empty,
-   and floor (total / c) <= hi - lo <= ceil (total / c).
+   for every total and c. The chunks partition [0, total) in order: the
+   first r hold q + 1 units, the others q, and none is empty.
 
    A thread claims a run of consecutive chunks at a time and runs it in one
    call. A run is a fraction of the chunks left, and one chunk where they

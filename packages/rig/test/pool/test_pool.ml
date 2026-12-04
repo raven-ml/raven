@@ -42,20 +42,19 @@ let thread_bound kind ~threads ~total ~chunks =
   in
   Int64.to_int (Int64.min (Int64.of_int (max threads 1)) most)
 
-(* Chunk i is [floor (i * total / c), floor ((i + 1) * total / c)). With total =
-   q c + r, floor (i * total / c) = i q + floor (i r / c), whose products stay
-   below total and c * c. *)
+(* With total = q c + r, chunk i is [i q + min (i, r), (i + 1) q + min (i + 1,
+   r)). *)
 let partition ~total ~chunks =
   let c = chunk_count ~total ~chunks in
   if c = 0L then []
   else
     let q = Int64.div total c and r = Int64.rem total c in
-    let bound i = Int64.(add (mul i q) (div (mul i r) c)) in
+    let bound i = Int64.(add (mul i q) (min i r)) in
     List.init (Int64.to_int c) (fun i ->
         let i = Int64.of_int i in
         (bound i, bound (Int64.succ i)))
 
-(* The bounds of the chunks, floor (i * total / c) for 0 <= i <= c. *)
+(* The bounds of the chunks, i q + min (i, r) for 0 <= i <= c. *)
 let chunk_bounds ~total ~chunks =
   match partition ~total ~chunks with
   | [] -> []
@@ -619,6 +618,7 @@ let test_bounds kind ((threads, total, chunks) as job) =
   cover "more chunks than units" (total > 0L && chunks > total);
   cover "units times chunks past 64 bits"
     (c > 1L && total > Int64.div Int64.max_int c);
+  cover "chunks of two sizes" (c > 1L && Int64.rem total c <> 0L);
   cover "fewer than one thread" (total > 0L && threads < 1);
   cover "more threads than cores" (c > Int64.of_int cores && threads > cores);
   cover "a job on one thread" (t = 1);
@@ -628,11 +628,25 @@ let test_bounds kind ((threads, total, chunks) as job) =
       (t > 1 && not (single_runs ~t c));
   let ran = P.record ~kind ~threads ~total ~chunks () in
   let ranges = chunks_ran ran in
+  let ran_chunks = cut (chunk_bounds ~total ~chunks) ranges in
   at_most ~msg:"calls" int ~than:(Int64.to_int c) ran.count;
   equal ~msg:"the calls' ranges cut at the chunk bounds"
     (list (pair int64 int64))
-    (partition ~total ~chunks)
-    (cut (chunk_bounds ~total ~chunks) ranges);
+    (partition ~total ~chunks) ran_chunks;
+  if c > 0L then begin
+    equal ~msg:"the chunks' starts, each the end of the one before" (list int64)
+      (0L :: List.map snd ran_chunks)
+      (List.map fst ran_chunks @ [ total ]);
+    (* q >= 1, as c <= total; q + 1 overflows for one chunk of max_int. *)
+    let q = Int64.div total c in
+    List.iter
+      (fun (lo, hi) ->
+        let size = Int64.sub hi lo in
+        at_least ~msg:"a chunk's units" int64 ~than:q size;
+        at_most ~msg:"a chunk's units past floor (total / c)" int64 ~than:1L
+          (Int64.sub size q))
+      ran_chunks
+  end;
   if t = 1 then
     equal ~msg:"the calls of a job on one thread"
       (list (pair int64 int64))
@@ -652,24 +666,24 @@ let top = Int64.max_int
 
 let wide_jobs =
   [
-    (top, 2L, [ (0L, 4611686018427387903L); (4611686018427387903L, top) ]);
+    (top, 2L, [ (0L, 4611686018427387904L); (4611686018427387904L, top) ]);
     ( top,
       3L,
       [
-        (0L, 3074457345618258602L);
-        (3074457345618258602L, 6148914691236517204L);
-        (6148914691236517204L, top);
+        (0L, 3074457345618258603L);
+        (3074457345618258603L, 6148914691236517205L);
+        (6148914691236517205L, top);
       ] );
     ( Int64.pred top,
       7L,
       [
-        (0L, 1317624576693539400L);
-        (1317624576693539400L, 2635249153387078801L);
-        (2635249153387078801L, 3952873730080618202L);
-        (3952873730080618202L, 5270498306774157603L);
-        (5270498306774157603L, 6588122883467697004L);
-        (6588122883467697004L, 7905747460161236405L);
-        (7905747460161236405L, Int64.pred top);
+        (0L, 1317624576693539401L);
+        (1317624576693539401L, 2635249153387078802L);
+        (2635249153387078802L, 3952873730080618203L);
+        (3952873730080618203L, 5270498306774157604L);
+        (5270498306774157604L, 6588122883467697005L);
+        (6588122883467697005L, 7905747460161236406L);
+        (7905747460161236406L, Int64.pred top);
       ] );
     (5L, 8L, [ (0L, 1L); (1L, 2L); (2L, 3L); (3L, 4L); (4L, 5L) ]);
     (3L, top, [ (0L, 1L); (1L, 2L); (2L, 3L) ]);
