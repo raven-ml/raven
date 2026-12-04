@@ -557,16 +557,19 @@ let item i x =
   (* A donated value raises before its twin is read. *)
   Prim.alive ~by x;
   let live = readable ~by (Eval.read_through x) in
-  (* A sum's element is its terms' sum: the sum closes where it lies, as a
-     read closes it, and the element is read from the closed value. *)
+  (* A sum's element is its terms' sum: the sum closes where it lies, as a read
+     closes it, and the element is read from the closed value. The close is part
+     of the read, so no interpretation receives it. *)
   let live =
     let p = Prim.placement live in
-    if Devices.partial p then Eval.place ~by (Devices.closed p) live else live
+    if Devices.partial p then
+      Eval.run ~by (Value.Place (Devices.closed p, live))
+    else live
   in
   match live with
   | Value.Array { a; _ } when Rig.reaches Rig.host (Nx_array.device a) ->
       Nx_array.get a (Iarray.of_array index)
-  | (Value.Array _ | Value.Shards _ | Value.Handle _) as live ->
+  | live ->
       (* The element from the first device whose window holds it: a read
          moves what it reads, and a value cut over devices holds the element
          on some of them alone. *)
@@ -582,10 +585,6 @@ let item i x =
       let j = List.find holds (List.init (Array.length ks) Fun.id) in
       let w = element_window index in
       let v = Partition.read Exec.eager ~by live ks.(j) w in
-      Nx_array.get (Check.on_host ~by v) (Iarray.init r (fun _ -> 0))
-  | Value.Traced _ as live ->
-      let w = Iarray.of_array (element_window index) in
-      let v = Eval.run ~by (Value.Move (Slice w, live)) in
       Nx_array.get (Check.on_host ~by v) (Iarray.init r (fun _ -> 0))
 
 let same_shape = Prim.same_shape

@@ -454,6 +454,14 @@ let reads =
           equal (array float_exact) [| 1.; 2. |] a;
           equal float_exact 2. v;
           equal (array float_exact) [| 0. |] z);
+      test "close a partial value and reach no interpretation" (fun () ->
+          let closed, partial = partial_product () in
+          let a, v =
+            Nx.Prim.interpret ~name:"test.extent" Extent mark (fun _ ->
+                (Nx.to_array partial, Nx.item [ 1; 0 ] partial))
+          in
+          equal ~msg:"to_array" (array float_exact) (Nx.to_array closed) a;
+          equal ~msg:"item" float_exact (Nx.item [ 1; 0 ] closed) v);
       cases "raise naming themselves for a dead and a traced value" ~id:fst
         read_raises (fun (_, f) -> f ());
     ]

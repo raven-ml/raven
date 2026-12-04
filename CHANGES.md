@@ -4011,6 +4011,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `Nx.item` of a partial value inside a `Rune.jit` or another `Extent`
+  interpretation reads its element. It raised that a traced value reached
+  eager execution, since the interpretation received the sum's closing.
 - `Nx.Placement.uncut ~axis p` makes one axis whole, the mesh axes that cut it
   holding copies, for a value that shares the other axes of one at `p`.
   `Nx.Placement.uncut p` no longer closes a sum: write
