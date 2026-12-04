@@ -136,14 +136,24 @@ RIG_POOL_EXTERN int rig_pool_performance_cores(void);
    for every total and c. The chunks partition [0, total) in order: the
    first r hold q + 1 units, the others q, and none is empty.
 
-   A thread claims a run of consecutive chunks at a time and runs it in one
-   call. A run is a fraction of the chunks left, and one chunk where they
-   are few, so a job of many short chunks costs few claims. A job of at most
-   15 t chunks makes one call a chunk, so a costly chunk holds up only the
+   A job on n > 1 threads cuts its chunks into n strips, strip w worker
+   w's, by the same rule over units. With total = Q n + R, 0 <= R < n,
+   strip k, for 0 <= k < n, is the chunks [s k, s (k + 1)), where s k is
+   the chunk that holds unit k Q + min (k, R), and s n = c. No strip is
+   empty, and each holds between Q - q and Q + q + 1 units, within a chunk
+   of total / n. A strip is the same in every job of the same total, chunks
+   and threads.
+
+   A thread claims a run of consecutive chunks of one strip at a time, its
+   own strip's before the others', each strip's in index order, and runs it
+   in one call. A run is a fraction of the strip's chunks left, and one
+   chunk where they are few or the job has fewer than 16 chunks a thread,
+   so a job of many short chunks costs few claims, and a job of fewer than
+   16 t chunks makes one call a chunk: a costly chunk holds up only the
    thread that claimed it. A thread that finishes early runs chunks another
    would have run, so a thread slowed or taken off its core delays the end
-   of the job by about the call it is in. Which thread runs which chunks,
-   and in which order, is unspecified.
+   of the job by about the call it is in. Beyond this, which thread runs
+   which chunks, and in which order, is unspecified.
 
    Only one compute job runs on several threads at a time. A job of t = 1,
    or a job of either kind begun from a body of a job on several threads,

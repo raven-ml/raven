@@ -57,6 +57,18 @@ val balance : int -> bool
 (** [balance chunks] is whether, in a job of [chunks] chunks of one unit on two
     threads, the units after the call that runs unit 0 ran while it lasted. *)
 
+val first_calls :
+  ?kind:kind ->
+  threads:int ->
+  total:int64 ->
+  chunks:int64 ->
+  unit ->
+  int64 array
+(** [first_calls ~kind ~threads ~total ~chunks ()] runs that job, whose threads'
+    first calls wait until each of [threads] workers began one, and is each
+    worker's first call's [lo], [-1L] for a worker that made none within the
+    probe's patience. Every thread thus claims once before any claims again. *)
+
 (** {1:observed Jobs observed from another domain} *)
 
 val reset : unit -> unit

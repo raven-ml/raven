@@ -60,6 +60,32 @@ let chunk_bounds ~total ~chunks =
   | [] -> []
   | chunks -> 0L :: List.map snd chunks
 
+(* The bounds in units of the strips of a job on [t] > 1 threads: with total =
+   share t + extra, strip k begins at the chunk that holds unit k share + min
+   (k, extra), and the last ends at the total. *)
+let strip_bounds ~total ~chunks ~t =
+  let c = chunk_count ~total ~chunks in
+  let q = Int64.div total c and r = Int64.rem total c in
+  let bound i = Int64.(add (mul i q) (min i r)) in
+  let t = Int64.of_int t in
+  let share = Int64.div total t and extra = Int64.rem total t in
+  (* The start of the last chunk that starts at or before [u], by bisection over
+     bound lo <= u < bound hi. *)
+  let holding u =
+    let rec within lo hi =
+      if Int64.sub hi lo <= 1L then bound lo
+      else
+        let mid = Int64.(add lo (div (sub hi lo) 2L)) in
+        if bound mid <= u then within mid hi else within lo mid
+    in
+    if bound c <= u then bound c else within 0L c
+  in
+  List.init
+    (Int64.to_int t + 1)
+    (fun k ->
+      let k = Int64.of_int k in
+      holding Int64.(add (mul k share) (min k extra)))
+
 (* [cut bounds ranges] is each of [ranges] cut at the [bounds] strictly inside
    it. Disjoint ranges of whole chunks that cover the units cut into the chunks,
    each once; a range that ends inside a chunk, or is empty, leaves a piece that
@@ -81,9 +107,9 @@ let cut bounds ranges =
   in
   List.concat_map (fun (lo, hi) -> pieces (above lo 0 n) lo hi) ranges
 
-(* Whether a job makes one call a chunk, at most 15 t chunks (rig_pool.h). The
-   covers draw past it, where threads claim runs of chunks. *)
-let single_runs ~t c = Int64.to_int c <= 15 * t
+(* Whether a job makes one call a chunk, fewer than 16 t chunks (rig_pool.h).
+   The covers draw past it, where threads claim runs of chunks. *)
+let single_runs ~t c = Int64.to_int c < 16 * t
 
 let chunks_ran (job : P.job) =
   List.sort compare (List.map (fun (c : P.call) -> (c.lo, c.hi)) job.calls)
@@ -605,6 +631,31 @@ let job_examples =
     (1, 1000L, 7L);
   ]
 
+(* Jobs of at least two threads and two chunks. *)
+let several_gen kind =
+  let most =
+    match kind with P.Compute -> max 2 cores | P.Blocking -> (2 * cores) + 8
+  in
+  let at_least_two =
+    List.filter (fun x -> x >= 2L) int64_extremes |> Gen.of_list ~pp:pp_int64
+  in
+  let total =
+    Gen.frequency
+      [
+        (4, Gen.int64_range 2L 300L);
+        (2, Gen.int64_range 2L 100_000L);
+        (2, at_least_two);
+      ]
+  and chunks =
+    Gen.frequency
+      [
+        (4, Gen.int64_range 2L 70L);
+        (1, Gen.int64_range 2L 4096L);
+        (1, at_least_two);
+      ]
+  in
+  Gen.with_pp pp_job (Gen.triple (Gen.int_range 2 most) total chunks)
+
 (* Every law of a job holds of both kinds. *)
 let kinds = [ P.Compute; P.Blocking ]
 let kind_name = function P.Compute -> "compute" | P.Blocking -> "blocking"
@@ -652,9 +703,44 @@ let test_bounds kind ((threads, total, chunks) as job) =
       (list (pair int64 int64))
       [ (0L, total) ]
       ranges
-  else if single_runs ~t c then
-    equal ~msg:"calls of a job of at most 15 chunks a thread" int
-      (Int64.to_int c) ran.count
+  else if t > 1 then begin
+    equal ~msg:"the calls' ranges cut at the strip bounds"
+      (list (pair int64 int64))
+      ranges
+      (cut (strip_bounds ~total ~chunks ~t) ranges);
+    if single_runs ~t c then
+      equal ~msg:"calls of a job of fewer than 16 chunks a thread" int
+        (Int64.to_int c) ran.count
+  end
+
+(* Each thread's first call waits for the others' first, so each claimed once
+   before any claimed twice: its first claim, from its own strip, which no other
+   thread could reach yet, begins at the strip's first unit. *)
+let test_strips kind (threads, total, chunks) =
+  if kind = P.Compute then P.needs_two_cores ();
+  let c = chunk_count ~total ~chunks
+  and t = thread_bound kind ~threads ~total ~chunks in
+  cover "chunks of two sizes" (Int64.rem total c <> 0L);
+  cover "a job of fewer than 16 chunks a thread" (single_runs ~t c);
+  cover "a job of at least 16 chunks a thread" (not (single_runs ~t c));
+  let starts =
+    Array.to_list (P.first_calls ~kind ~threads:t ~total ~chunks ())
+  in
+  let strips = strip_bounds ~total ~chunks ~t in
+  equal ~msg:"each worker's first call's start, -1 for none" (list int64)
+    (List.filteri (fun k _ -> k < t) strips)
+    starts;
+  let q = Int64.div total c and share = Int64.div total (Int64.of_int t) in
+  List.iter2
+    (fun lo hi ->
+      let units = Int64.sub hi lo in
+      at_least ~msg:"a strip's units" int64 ~than:1L units;
+      at_least ~msg:"a strip's units past total / t" int64 ~than:(Int64.neg q)
+        (Int64.sub units share);
+      at_most ~msg:"a strip's units past total / t" int64 ~than:(Int64.succ q)
+        (Int64.sub units share))
+    starts
+    (List.tl starts @ [ total ])
 
 (* 16 chunks on two threads go one a call; 4096 start with a run of 256. *)
 let test_balance chunks =
@@ -771,12 +857,13 @@ let test_nested kinds =
          P.nested ~kinds ~threads:cores ~outer ~inner ()))
 
 (* A job's chunks, each once, from either domain. Jobs of up to 96 chunks reach
-   runs of several chunks on several threads, which need c > 15 t: half the
+   runs of several chunks on several threads, which need c >= 16 t: half the
    draws take two or three threads, whatever the cores. A program reaches them
-   for each kind in about 0.70 of programs on 14 cores (600 programs) and 0.76
-   on 2 (300), so 20 programs all miss with a probability below 3 10^-10 at the
-   lower 95% bound, 0.666. Its time is the pool's: on 2 CPUs the two domains'
-   compute jobs wait for each other while their threads spin. *)
+   for each kind in at least 0.687 of programs on 10 cores and 0.705 on 14 (600
+   programs each), and 0.737 on 2 (300), so 20 programs all miss with a
+   probability below 7 10^-10 at the least one-sided 95% bound, 0.654 (412 of
+   600 on 10 cores). Its time is the pool's: on 2 CPUs the two domains' compute
+   jobs wait for each other while their threads spin. *)
 let job_commands =
   let small_job =
     Gen.with_pp pp_job
@@ -866,6 +953,15 @@ let job_tests =
               (kind_name kind))
            (job_gen kind) (test_bounds kind))
        kinds
+    @ List.map
+        (fun kind ->
+          prop ~count:300
+            (strf
+               "a %s job on several threads gives each worker its own strip of \
+                the stated bounds first, within a chunk of total / t units"
+               (kind_name kind))
+            (several_gen kind) (test_strips kind))
+        kinds
     @ List.map
         (fun kind ->
           cases

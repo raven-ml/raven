@@ -18,18 +18,17 @@
    inside, so a worker late to see the job, or kept off its core by the
    system, delays nothing.
 
-   On t > 1 threads, worker w's strip is the chunks
-
-     [w q + min (w, r), (w + 1) q + min (w + 1, r)), where c = q t + r,
-
-   none empty, where t counts only the workers made. A strip is the same in
+   On t > 1 threads, worker w's strip is the chunks rig_pool.h states,
+   about total / t units, none empty, where t counts only the workers
+   made. A strip is the same in
    every job of the same total, chunks and threads, so a job run again over
    the same memory finds each strip in the caches of the core that ran it.
    A thread claims its own strip's chunks in index order, then those left in
    each other strip in turn, from worker w + 1's on, in index order within
    each. A thread that never comes to the job leaves its whole strip to the
    others. A run holds at most max (1, floor (s / claim_split)) chunks of a
-   strip of s, so a job of at most 15 t chunks makes one call a chunk.
+   strip of s left, and one in a job of fewer than 16 t chunks, whatever
+   its strips hold, so such a job makes one call a chunk.
 
    Compute jobs come in bursts, such as the kernels of a compiled program a
    few microseconds apart. A waiting thread of the compute pool spins for
@@ -97,7 +96,10 @@ static const size_t blocking_stack_bytes = 256 << 10;
    least one: one claim a chunk costs a fetch-add, more than a short chunk's
    work once threads contend for the counter. A thread up to about
    claim_split times slower than the others leaves most of its strip to them.
-   A strip of fewer than 2 * claim_split chunks is claimed one at a time. */
+   A strip of fewer than 2 * claim_split chunks left is claimed one at a
+   time, and so is every strip of a job of fewer than 2 * claim_split
+   chunks a thread: strips are cut by units, so a strip of chunks shorter
+   than the others' holds more of them than its share. */
 enum { claim_split = 8 };
 
 /* Hook points (rig_pool.h): the suite sets a hook that stops threads at the
@@ -396,12 +398,15 @@ int rig_pool_performance_cores(void) {
 
 /* Jobs */
 
-/* A job: its caller's body and context, its threads, and its total cut into
-   its c chunks as q c + r. */
+/* A job: its caller's body and context, its threads, its total cut into
+   its c chunks as q c + r, and the chunks a strip must have left for a
+   claim to take a run of them, none if fewer than 2 * claim_split a thread
+   (see claim_split). */
 typedef struct {
   rig_pool_body body;
   void *ctx;
   int64_t q, r;
+  uint64_t runs_from;
   int threads;
 } job;
 
@@ -496,9 +501,9 @@ static uint64_t spin(_Atomic uint64_t *word, uint64_t value, spin_until until,
    counter, so at most the chunks past it are left: none once it reaches the
    strip's end, where the thread stops without touching the counter again,
    which spares the lines that other threads' passes read. While those
-   chunks are too few for a run of two, the thread claims one without
-   reading the counter first, as a short strip's threads always do. Else the run's length comes
-   from a load of the counter, which other claims may pass before the
+   chunks are fewer than the job's runs_from, the thread claims one without
+   reading the counter first, as a short strip's threads, and a job's of few
+   chunks a thread, always do. Else the run's length comes from a load of the counter, which other claims may pass before the
    fetch-add lands: the run is then longer than its share by their few
    chunks at most. The counter is unsigned: past the strip's last chunk it
    grows by at most a run a thread, below 2^64 for any job. A relaxed
@@ -509,9 +514,9 @@ static void claim_strip(pool *p, const job *j, int k, int id, uint64_t past) {
   uint64_t end = p->strips[k].end;
   while (past < end) {
     uint64_t run = 1;
-    if (end - past >= 2 * claim_split) {
+    if (end - past >= j->runs_from) {
       uint64_t at = atomic_load_explicit(next, memory_order_relaxed);
-      if (at < end && end - at >= 2 * claim_split)
+      if (at < end && end - at >= j->runs_from)
         run = (end - at) / claim_split;
     }
     uint64_t i = atomic_fetch_add_explicit(next, run, memory_order_relaxed);
@@ -845,16 +850,26 @@ static int64_t clamp(int64_t x, int64_t lo, int64_t hi) {
   return x < lo ? lo : x > hi ? hi : x;
 }
 
-/* Cuts [c] chunks into the strips of [t] threads as a job cuts its units
-   into chunks: with c = q t + r, the first r strips hold q + 1 chunks and
-   the others q. */
-static void open_strips(pool *p, uint64_t c, int t) {
-  uint64_t q = c / (uint64_t)t, r = c % (uint64_t)t;
+/* The chunk of [j] that holds unit [u] <= total, c for the total itself:
+   the first r chunks hold q + 1 units each, the others q. As c >= t > 1,
+   q + 1 and r (q + 1) are at most the total. */
+static uint64_t holding(const job *j, int64_t u) {
+  int64_t long_units = j->r * (j->q + 1);
+  if (u < long_units) return (uint64_t)(u / (j->q + 1));
+  return (uint64_t)(j->r + (u - long_units) / j->q);
+}
+
+/* Cuts the chunks of [j] into the strips of [t] threads by units: with
+   total = share t + extra, strip k begins at the chunk holding unit
+   k share + min (k, extra), the rule of chunks one level up. One division a
+   strip, at the job's opening. */
+static void open_strips(pool *p, const job *j, int64_t total, int t) {
+  int64_t share = total / t, extra = total % t;
   uint64_t lo = 0;
-  for (int k = 0; k < t; k++) {
-    atomic_store_explicit(&p->strips[k].next, lo, memory_order_relaxed);
-    lo += q + ((uint64_t)k < r);
-    p->strips[k].end = lo;
+  for (int k = 1; k <= t; k++) {
+    atomic_store_explicit(&p->strips[k - 1].next, lo, memory_order_relaxed);
+    lo = holding(j, k * share + (k < extra ? k : extra));
+    p->strips[k - 1].end = lo;
   }
 }
 
@@ -890,10 +905,12 @@ __attribute__((noinline)) static void run(kind k, int t, int64_t total,
     body(0, total, 0, ctx);
     return;
   }
-  job j = {body, ctx, total / c, total % c, t};
+  uint64_t runs_from =
+      c < 2 * claim_split * (int64_t)t ? UINT64_MAX : 2 * claim_split;
+  job j = {body, ctx, total / c, total % c, runs_from, t};
 
   p->job = j;
-  open_strips(p, (uint64_t)c, t);
+  open_strips(p, &j, total, t);
   atomic_fetch_and_explicit(&p->inside, ~closed, memory_order_release);
   RIG_POOL_HOOK(OPENED);
   uint64_t g = atomic_load_explicit(&p->generation, memory_order_relaxed);

@@ -37,6 +37,12 @@ let nested ?(kinds = (Compute, Compute)) ~threads ~outer ~inner () =
 
 external balance : int -> bool = "rig_pool_test_balance"
 
+external first_calls_raw : bool -> int -> int64 -> int64 -> int64 array
+  = "rig_pool_test_first_calls"
+
+let first_calls ?(kind = Compute) ~threads ~total ~chunks () =
+  first_calls_raw (blocking kind) threads total chunks
+
 (* Jobs observed from another domain *)
 
 external reset : unit -> unit = "rig_pool_test_reset"
