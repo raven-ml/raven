@@ -401,14 +401,15 @@ let referenced r =
 
 let figure_dir r = Quill_doc.figure_dir r.doc
 
-(* The files in the figure directory, relative to the notebook. *)
+(* The files in the figure directory, relative to the notebook, joined with [/]
+   as [referenced]'s are, which [Filename.concat] does not on Windows. *)
 let present r =
   let dir = Filename.concat (notebook_dir r) (figure_dir r) in
   match Sys.readdir dir with
   | exception Sys_error _ -> []
   | names ->
       Array.to_list names
-      |> List.map (Filename.concat (figure_dir r))
+      |> List.map (fun name -> figure_dir r ^ "/" ^ name)
       |> List.sort String.compare
 
 let holds r (path, bytes) =
