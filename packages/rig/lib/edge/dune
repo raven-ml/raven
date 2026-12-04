@@ -2,7 +2,7 @@
 ; hands work to a driver (rig_edge.h), the OCaml facts and signature a
 ; driver matches (rig_edge.mli), and what they share: the timeline words,
 ; the count of the locks a thread holds, and the host's clock, page size,
-; timed waits and signal masks, each in a file of its own.
+; timed waits, signal masks and linked code, each in a file of its own.
 
 (library
  (name rig_edge)
@@ -17,6 +17,7 @@
    rig_edge_clock
    rig_edge_page
    rig_edge_wait
-   rig_edge_signal)
+   rig_edge_signal
+   rig_edge_code)
   (flags
    (:standard -DRIG_EDGE_EXTERN=extern))))

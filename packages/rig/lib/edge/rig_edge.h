@@ -41,15 +41,6 @@
 #endif
 #endif
 
-/* The same for rig_code_sync, which rig defines (rig.h). */
-#ifndef RIG_EXTERN
-#ifdef _WIN32
-#define RIG_EXTERN __declspec(dllimport) extern
-#else
-#define RIG_EXTERN extern
-#endif
-#endif
-
 /* What a room check answers (rig_edge.mli, The C functions). */
 enum { RIG_FITS, RIG_LATER, RIG_NEVER, RIG_GROW };
 
@@ -377,12 +368,18 @@ RIG_EDGE_EXTERN int rig_unshield(void);
 RIG_EDGE_EXTERN void rig_unblock(void);
 RIG_EDGE_EXTERN void rig_block(void);
 
-/* rig_code_sync () makes the calling thread run the code that rig linked on
+/* Linked code
+
+   rig_code_sync () makes the calling thread run the code that rig linked on
    the host before the call ([Rig.Image.load] on [Rig.host]): on arm64 it
    synchronizes the thread's instruction stream with that code, once per
-   link. A driver calls it before it calls a fill's function by its own
-   means: the function may be such code. */
-RIG_EXTERN void rig_code_sync(void);
+   link, and on Windows it commits the thread's stack for code that probes
+   none. A driver calls it before it calls a fill's function by its own
+   means: the function may be such code. rig calls rig_code_installed ()
+   after it writes code and maintains the caches over it, so that each
+   thread's next rig_code_sync () synchronizes. */
+RIG_EDGE_EXTERN void rig_code_sync(void);
+RIG_EDGE_EXTERN void rig_code_installed(void);
 
 /* Calls the fill [p] with the queue's context [queue] and the value [v], on
    its argument placed into its block's place (rig_place), after

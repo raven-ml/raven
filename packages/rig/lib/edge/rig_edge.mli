@@ -12,10 +12,9 @@
     that declares the record its compiled code reads ({!type-capability}),
     link this library and never [rig]. Their OCaml reads the host's clock,
     its page size and the timeline words, counts its locks and blocks
-    signals through [rig.edge.primitive]. [rig], which every program that
-    opens a device links, defines the C function [rig_code_sync] that
-    [rig_edge.h] declares. A library of memory that the host reads and
-    writes through calls, such as files, implements {!Io} instead.
+    signals through [rig.edge.primitive]. A library of memory that the
+    host reads and writes through calls, such as files, implements {!Io}
+    instead.
 
     rig reads a device's {!type-facts} once, when the device opens. It then
     calls the driver's OCaml functions to allocate and map memory, to load code,
