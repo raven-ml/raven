@@ -411,15 +411,15 @@ let fill_refused () =
     |]
 
 (* Waits between devices of one link travel with the hand-over, as the
-   producer's id and value. *)
+   producer's id and value: [d2] copies what [d1] wrote. *)
 let waits_travel () =
   with_machine ~reaches:[ []; [] ] @@ fun m ->
   let d1 = m.devices.(0) and d2 = m.devices.(1) in
   let a = B.create d1 64 and b = B.create d1 64 and c = B.create d2 64 in
-  let c' = B.create d2 64 in
+  let b' = require_some (B.borrow d2 b) in
   pause m.ag;
   let p = submit (copy_submission d1 ~src:a ~dst:b) in
-  let q = submit ~waits:[| p |] (copy_submission d2 ~src:c ~dst:c') in
+  let q = submit (copy_submission d2 ~src:b' ~dst:c) in
   resume m.ag;
   Rig.Point.wait q;
   let waits =

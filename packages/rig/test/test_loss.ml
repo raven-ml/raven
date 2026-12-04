@@ -14,8 +14,7 @@ module Support = Rig_support
 
 let empty d = Sub.make d [||]
 
-let submit ?(buffers = [||]) ?(args = [||]) ?waits s =
-  Rig.submit ?waits s ~buffers ~args
+let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
 (* The values of a submission's one fill, which reads none. *)
 let one = Support.zeros 1
@@ -25,6 +24,15 @@ let touching uses d = Sub.make d [| Support.touching uses |]
 let borrow d b = require_some ~msg:"a borrow" (B.borrow d b)
 let lost d = function Rig.Lost (d', _) -> Rig.equal d d' | _ -> false
 let count call p = List.length (List.filter (( = ) call) (P.log p))
+
+(* A buffer that [producer]'s work, submitted here, writes, and a submission on
+   [consumer] that reads it, so that its submit follows that work: the work's
+   point and the submission. Each call makes its own buffer, since a second
+   write of one would follow the consumer's read. *)
+let link producer consumer =
+  let m = Support.shared () in
+  let a = submit (Support.fixing producer [ (m, Rig.Read_write) ]) in
+  (a, Support.fixing consumer [ (m, Rig.Read) ])
 
 (* Polled's reason for a failed hand-over ({!P.fail}). *)
 let failed_why = "the submission failed"
@@ -135,8 +143,8 @@ let test_facts transport () =
 let test_spread () =
   let producer, pp = P.open_ "loss:producer" in
   let consumer, _ = P.open_ ~waits_on:[ `Host ] "loss:consumer" in
-  let a = submit (empty producer) in
-  ignore (submit (empty consumer) ~waits:[| a |]);
+  let _, reads = link producer consumer in
+  ignore (submit reads);
   P.fail pp;
   raises_match (lost producer) (fun () -> submit (empty producer));
   equal (option string) (Some "loss:producer lost") (Rig.lost consumer)
@@ -144,27 +152,28 @@ let test_spread () =
 let test_no_spread () =
   let producer, pp = P.open_ "loss:producer-2" in
   let consumer, _ = P.open_ ~waits_on:[ `Host ] "loss:consumer-2" in
-  let a = submit (empty producer) in
+  let a, reads = link producer consumer in
   Rig.Point.wait a;
-  ignore (submit (empty consumer) ~waits:[| a |]);
+  ignore (submit reads);
   P.fail pp;
   raises_match (lost producer) (fun () -> submit (empty producer));
   equal (option string) None (Rig.lost consumer)
 
-(* A submit that waits for a point a lost device never reached raises that
-   device's loss and runs nothing; one it reached is waited for as done. *)
+(* A submit that reads memory whose last write a lost device never reached
+   raises that device's loss and runs nothing; one that reads memory whose last
+   write it reached waits for the write as done. *)
 let test_waits_unreached () =
   let producer, pp = P.open_ "loss:waits-producer" in
   let consumer, _ = P.open_ "loss:waits-consumer" in
-  let reached = submit (empty producer) in
-  Rig.Point.wait reached;
-  let unreached = submit (empty producer) in
+  let m = Support.shared () and n = Support.shared () in
+  let both = Support.fixing consumer [ (m, Rig.Read); (n, Rig.Read) ] in
+  Rig.Point.wait (submit (Support.fixing producer [ (m, Rig.Read_write) ]));
+  ignore (submit (Support.fixing producer [ (n, Rig.Read_write) ]));
   lose producer pp;
   let before = Rig.submitted consumer in
-  raises_match (lost producer) (fun () ->
-      submit (empty consumer) ~waits:[| reached; unreached |]);
+  raises_match (lost producer) (fun () -> submit both);
   equal ~msg:"nothing submitted" int before (Rig.submitted consumer);
-  Rig.Point.wait (submit (empty consumer) ~waits:[| reached |]);
+  Rig.Point.wait (submit (Support.fixing consumer [ (m, Rig.Read) ]));
   equal (option string) None (Rig.lost consumer)
 
 let test_reached () =
@@ -184,10 +193,10 @@ let test_reached () =
 let test_reached_at_loss () =
   let consumer, _ = P.open_ "loss:reached-consumer" in
   let d, p = P.open_ ~transport:true "loss:reached-producer" in
-  let q = submit (empty d) in
+  let q, reads = link d consumer in
   Rig.Point.wait q;
   P.fault_word p "the link went down";
-  Rig.Point.wait (submit ~waits:[| q |] (empty consumer));
+  Rig.Point.wait (submit reads);
   Rig.Point.wait q;
   equal (option string) (Some "the link went down") (Rig.lost d);
   Rig.close d;
@@ -506,8 +515,8 @@ let faulted_pair ?(completion = `Store) what =
   let c, pc =
     P.open_ ~completion ~waits_on:[ `Host ] (fresh (what ^ "-consumer"))
   in
-  let a = submit (empty pd) in
-  let b = submit (empty c) ~waits:[| a |] in
+  let _, reads = link pd c in
+  let b = submit reads in
   P.fault pp "the engine hung";
   P.stall pc max_int;
   (pd, c, b)
@@ -545,8 +554,8 @@ let test_look_host () =
 let test_lost_producer () =
   let pd, pp = P.open_ (fresh "lost-producer") in
   let c, pc = P.open_ ~waits_on:[ `Host ] (fresh "lost-producer-consumer") in
-  let a = submit (empty pd) in
-  let b = submit (empty c) ~waits:[| a |] in
+  let _, reads = link pd c in
+  let b = submit reads in
   P.stall pp max_int;
   P.stall pc max_int;
   P.gate pc;
@@ -574,9 +583,7 @@ let test_many_waits () =
   let c, _ =
     P.open_ ~completion:`Store ~waits_on:[ `Host ] "loss:many-consumer"
   in
-  let waiting_on producer =
-    submit (empty c) ~waits:[| submit (empty producer) |]
-  in
+  let waiting_on producer = submit (snd (link producer c)) in
   for _ = 1 to 64 do
     ignore (waiting_on a)
   done;
@@ -647,8 +654,8 @@ let test_hang_idle () =
 let test_hang_spread () =
   let producer, pp = P.open_ ~hang_ms "loss:hang-producer" in
   let consumer, _ = P.open_ ~waits_on:[ `Host ] "loss:hang-consumer" in
-  let a = submit (empty producer) in
-  ignore (submit (empty consumer) ~waits:[| a |]);
+  let a, reads = link producer consumer in
+  ignore (submit reads);
   P.stall pp max_int;
   raises_match (lost producer) (fun () -> Rig.Point.wait a);
   equal (option string) (Some "loss:hang-producer lost") (Rig.lost consumer)
@@ -662,8 +669,8 @@ let test_hang_in_queue () =
   let consumer, pc =
     P.open_ ~hang_ms ~waits_on:[ `Host ] "loss:in-queue-consumer"
   in
-  let a = submit (empty producer) in
-  let b = submit (empty consumer) ~waits:[| a |] in
+  let _, reads = link producer consumer in
+  let b = submit reads in
   P.stall pc 2;
   let t0 = Rig.Profile.now () in
   Rig.Point.wait b;
@@ -680,8 +687,8 @@ let test_hang_held_read () =
   let d, p =
     P.open_ ~hang_ms ~completion:`Store ~waits_on:[ `Host ] "loss:held-read"
   in
-  let a = submit (empty producer) in
-  let first = submit (empty d) ~waits:[| a |] in
+  let a, reads = link producer d in
+  let first = submit reads in
   let b = submit (empty d) in
   Rig.Point.wait a;
   P.stall pp max_int;
@@ -711,8 +718,8 @@ let test_short_wait_bound () =
     P.open_ ~hang_ms ~completion:`Store ~waits_on:[ `Host ]
       (fresh "short-bound-consumer")
   in
-  let a = submit (empty pd) in
-  let b = submit (empty c) ~waits:[| a |] in
+  let _, reads = link pd c in
+  let b = submit reads in
   P.stall pp max_int;
   equal ~msg:"the short wait" string "not reached" (waited_for ~ns:10_000_000 b);
   Thread.delay (2. *. Float.of_int hang_ms /. 1000.);
@@ -1146,7 +1153,7 @@ let test_wait_runs_no_stop () =
   P.before p2 "stop" stop;
   let z, _ = P.open_ "loss:owed-waiter" in
   let pt = submit (empty z) and waited = Atomic.make None in
-  ignore (submit (empty x2) ~waits:[| submit (empty x1) |]);
+  ignore (submit (snd (link x1 x2)));
   P.fail p1;
   raises_match (lost x1) (fun () -> submit (empty x1));
   let waiter =
@@ -1260,8 +1267,8 @@ let test_lose_close () =
 let test_lose_spread () =
   let producer, _ = P.open_ "loss:lose-producer" in
   let consumer, _ = P.open_ ~waits_on:[ `Host ] "loss:lose-consumer" in
-  let a = submit (empty producer) in
-  ignore (submit (empty consumer) ~waits:[| a |]);
+  let _, reads = link producer consumer in
+  ignore (submit reads);
   Rig.lose producer "given up";
   equal (option string) (Some "loss:lose-producer lost") (Rig.lost consumer)
 
@@ -1282,8 +1289,8 @@ let race_open () =
   let c, _ =
     P.open_ ~waits_on:[ `Host ] (Printf.sprintf "loss:race-consumer-%d" n)
   in
-  let a = submit (empty pd) in
-  ignore (submit (empty c) ~waits:[| a |]);
+  let a, reads = link pd c in
+  ignore (submit reads);
   P.fault pp fault_why;
   (pd, pp, c, a)
 

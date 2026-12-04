@@ -22,7 +22,7 @@ let launch ?(params = 0) ?(refs = [||]) image kernel =
 let one ?(params = Bytes.empty) () =
   { Sub.groups = (1, 1, 1); threads = (1, 1, 1); shared = 0; params }
 
-let submit ?(buffers = [||]) ?waits s args = Rig.submit ?waits s ~buffers ~args
+let submit ?(buffers = [||]) s args = Rig.submit s ~buffers ~args
 
 (* Fresh Polled devices: a name opens once. *)
 let opened = Atomic.make 0

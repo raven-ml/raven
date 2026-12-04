@@ -30,7 +30,7 @@ let place d (e : entry) region code =
       let memory = if Buffer.host_addresses d then Buffer.Device else Pinned in
       let src = Buffer.create ~memory d n in
       Buffer.blit_string code 0 src 0 n;
-      ignore (Submission.run_copy d ~waits:[||] ~src ~dst : int)
+      ignore (Submission.run_copy d ~src ~dst : int)
   | None ->
       if l.host = None then
         invalid_argf "Rig.Image.load: %s's code memory has no host address"

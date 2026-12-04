@@ -10,7 +10,7 @@ module Prof = Rig.Profile
 module P = Rig_support.Polled
 module Support = Rig_support
 
-let submit ?(buffers = [||]) ?waits s = Rig.submit ?waits s ~buffers ~args:[||]
+let submit ?(buffers = [||]) s = Rig.submit s ~buffers ~args:[||]
 
 (* Whether an exception is [d]'s loss. *)
 let lost_of d = function Rig.Lost (d', _) -> Rig.equal d d' | _ -> false

@@ -2602,47 +2602,6 @@ let test_run_reentry () =
 
 (* Run *)
 
-let test_after () =
-  let a, _ = polled "after-a" and b, _ = polled "after-b" in
-  let pa = load_ok (one_device_fill a) [ a ] in
-  let pb = load_ok (one_device_fill b) [ b ] in
-  let pt = (G.run pa empty_frame).(0) in
-  less ~msg:"a's signaled value, before the run waits" int
-    ~than:(Rig.Point.value pt) (Rig.signaled a);
-  let last = G.run ~waits:[| pt |] pb empty_frame in
-  greater ~msg:"b's run followed it" int
-    ~than:(Rig.Point.value pt - 1)
-    (Rig.signaled a);
-  Array.iter Rig.Point.wait last
-
-(* A run whose first step on a device is a move follows [waits] there: the move
-   takes them, and the submit after it on that device follows them through the
-   move. *)
-let test_after_move () =
-  let a, _ = polled "after-move-a"
-  and b, _ = polled ~host_visible:false "after-move-b" in
-  let pa = load_ok (one_device_fill a) [ a ] in
-  let t =
-    {
-      (one_device_fill b) with
-      memory = [| alloc 0 64; alloc 0 64 |];
-      steps =
-        [|
-          move (all 1) (all 0) 64;
-          submit 0 ~slots:[| all 0 |] [| fill ~image:0 ~groups:1 7 |];
-        |];
-    }
-  in
-  let pb = load_ok t [ b ] in
-  let pt = (G.run pa empty_frame).(0) in
-  less ~msg:"a's signaled value, before the run waits" int
-    ~than:(Rig.Point.value pt) (Rig.signaled a);
-  let last = G.run ~waits:[| pt |] pb empty_frame in
-  greater ~msg:"b's move followed it" int
-    ~than:(Rig.Point.value pt - 1)
-    (Rig.signaled a);
-  Array.iter Rig.Point.wait last
-
 (* Polled runs its work at a wait: run 2 waits for run 0's fill of its copy of
    the ints. *)
 let test_ints_wait () =
@@ -3573,8 +3532,6 @@ let tests =
           "its ends are the last point of each device that ran a step, in the \
            order of the program's devices"
           (gen_case some_loops) ends_law;
-        test "its first submission on a device follows its waits" test_after;
-        test "its first move on a device follows its waits" test_after_move;
         test "run n first waits for run n - 2's work on its copy of the ints"
           test_ints_wait;
         test "a program without ints waits on the host for no earlier run"

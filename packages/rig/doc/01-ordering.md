@@ -2,7 +2,7 @@
 
 This page shows, with programs, how rig orders the work of several devices by
 the memory it uses. The rules themselves are in [`rig.mli`](../lib/rig.mli):
-values and points in its preamble, commits in its Timelines section, the six
+values and points in its preamble, commits in its Timelines section, the five
 rules and the stamps in its Order section, and what holds between domains in
 its Domains section.
 
@@ -13,9 +13,9 @@ and, for each device, the point of the last work that used it. These are its
 *stamps*. Each submit reads the stamps of the memory its work uses, makes the
 work follow the points they name, and adds its own point to them. Two pieces
 of work need an order only when they share memory, so the order lives with
-the memory, and a program names no events or fences. A library passes a
-point to `Rig.submit`'s `waits` only to order work after other work that
-shares no memory with it.
+the memory, and a program names no events or fences. Work on two devices
+that share no memory has no order: a program that needs one waits for the
+first work's point on the host, then submits the second.
 
 A program that reaches memory only through rig's calls, from one domain, and
 touches a buffer's bytes only through `Buffer.read` and `Buffer.write`, needs
@@ -76,7 +76,7 @@ This program prints `hello, world` on any devices that run these copies.
 *A*'s copy writes `x` at `A:1`. *B*'s copy reads `x` through a borrow, a
 buffer on *B* over `x`'s allocation, so by the Order section's rule 3 it
 follows `A:1`. The host's read of `y` follows `y`'s last write, `B:1`, by
-rule 5, and so, since follows is transitive, `A:1`, though the program names
+rule 4, and so, since follows is transitive, `A:1`, though the program names
 no point. Software devices borrow any host memory, so `Buffer.borrow` returns
 `Some` here.
 

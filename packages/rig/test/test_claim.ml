@@ -28,8 +28,7 @@ let claim_wait b a =
       claim_release b;
       raise e
 
-let submit ?(buffers = [||]) ?(args = [||]) ?waits s =
-  Rig.submit ?waits s ~buffers ~args
+let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
 let write d m =
   let s = Sub.make d [| Rig_support.touching [| Sub.write |] |] in
@@ -1297,14 +1296,26 @@ let take_commands =
 
 (* Submissions *)
 
+(* A brake: [d]'s read of host memory that [producer]'s work, submitted here,
+   writes. A submission with the brake in its fixed memory waits at its submit
+   for that work, on the host. *)
+let brake producer d =
+  let m = Rig_support.shared () in
+  ignore (submit (Rig_support.fixing producer [ (m, Rig.Read_write) ]));
+  (require_some (B.borrow d m), Rig.Read)
+
 (* A take of each inside the submit's wait is refused, and one after it
    succeeds. *)
 let test_submit_claims () =
   let producer, pp = P.open_ "claim:submit-claims-producer" in
   let d, _ = P.open_ "claim:submit-claims" in
   let buffers = Array.init 5 (fun _ -> B.create d 64) in
-  let s = Sub.make d [| Rig_support.touching (Array.make 5 Sub.read) |] in
-  let point = submit (Sub.make producer [||]) in
+  let s =
+    Sub.make
+      ~fixed:[ brake producer d ]
+      d
+      [| Rig_support.touching (Array.make 5 Sub.read) |]
+  in
   let takes () = Array.to_list (Array.map alone buffers) in
   let during = ref None in
   P.interrupt pp;
@@ -1314,8 +1325,7 @@ let test_submit_claims () =
   in
   Fun.protect
     ~finally:(fun () -> Sys.set_signal Sys.sigint before)
-    (fun () ->
-      ignore (submit s ~buffers ~args:(Rig_support.zeros 1) ~waits:[| point |]));
+    (fun () -> ignore (submit s ~buffers ~args:(Rig_support.zeros 1)));
   equal ~msg:"inside the submit's wait"
     (option (list string))
     (Some (List.init 5 (fun _ -> "refused")))
@@ -1334,16 +1344,18 @@ let test_submit_take (name, kind) =
   let src = B.create d 8 and dst = B.create d 8 in
   Rig_support.store (R.host src) 42;
   Rig_support.store (R.host dst) 0;
+  let braked = brake producer d in
   let s, buffers, args =
     match kind with
     | `Copy ->
-        ( Sub.make d [| Sub.(copy ~src:(Slot 0) ~dst:(Slot 1)) |],
+        ( Sub.make ~fixed:[ braked ] d
+            [| Sub.(copy ~src:(Slot 0) ~dst:(Slot 1)) |],
           [| src; dst |],
           [||] )
     | `Fixed ->
         let s =
           Sub.make
-            ~fixed:[ (src, Rig.Read); (dst, Rig.Read_write) ]
+            ~fixed:[ (src, Rig.Read); (dst, Rig.Read_write); braked ]
             d
             [| Sub.fill Rig_support.carry ~params:24 |]
         in
@@ -1358,11 +1370,8 @@ let test_submit_take (name, kind) =
   if kind = `Fixed then
     equal ~msg:"the source once the submission is made" string "refused"
       (alone src);
-  let point = submit (Sub.make producer [||]) in
   P.gate pp;
-  let waiting =
-    Domain.spawn (fun () -> Rig.submit s ~waits:[| point |] ~buffers ~args)
-  in
+  let waiting = Domain.spawn (fun () -> Rig.submit s ~buffers ~args) in
   let took = ref "refused" in
   Fun.protect
     ~finally:(fun () ->
@@ -1414,9 +1423,13 @@ let test_run_wait_raises () =
   let producer, pp = P.open_ "claim:run-raises-producer" in
   let d, p = P.open_ "claim:run-raises" in
   let a = B.create d 8 and b = B.create d 8 in
-  let s = Sub.make d [| Rig_support.touching (Array.make 3 Sub.read) |] in
+  let s =
+    Sub.make
+      ~fixed:[ brake producer d ]
+      d
+      [| Rig_support.touching (Array.make 3 Sub.read) |]
+  in
   let args = Rig_support.zeros 1 in
-  let point = submit (Sub.make producer [||]) in
   P.interrupt pp;
   let before =
     Sys.signal Sys.sigint (Sys.Signal_handle (fun _ -> raise Exit))
@@ -1424,8 +1437,7 @@ let test_run_wait_raises () =
   Fun.protect
     ~finally:(fun () -> Sys.set_signal Sys.sigint before)
     (fun () ->
-      raises Exit (fun () ->
-          Rig.submit s ~waits:[| point |] ~buffers:[| a; b; a |] ~args));
+      raises Exit (fun () -> Rig.submit s ~buffers:[| a; b; a |] ~args));
   let a' = Rig_support.donated a and b' = Rig_support.donated b in
   equal ~msg:"takes after it"
     (list (option string))
@@ -1433,7 +1445,7 @@ let test_run_wait_raises () =
     (deaths [ a; b ]);
   let a = require_some a' and b = require_some b' in
   ignore (P.run pp);
-  ignore (Rig.submit s ~waits:[| point |] ~buffers:[| a; b; a |] ~args);
+  ignore (Rig.submit s ~buffers:[| a; b; a |] ~args);
   ignore (P.run p)
 
 (* None of them is taken while the submission is reachable, and each is once it

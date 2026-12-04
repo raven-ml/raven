@@ -20,10 +20,28 @@ module Sub = Rig.Submission
 module P = Rig_support.Polled
 module Support = Rig_support
 
-let submit ?(buffers = [||]) ?(args = [||]) ?waits s =
-  Rig.submit ?waits s ~buffers ~args
-
+let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 let empty d = Sub.make d [||]
+
+(* [producer]'s work, submitted here, that writes [m], and a submission on
+   [consumer] that reads it, so that its submit follows that work: the work's
+   point and the submission. A second write of [m] would follow the consumer's
+   read, so each wait takes its own [m]. [producer] borrows [m], a mapping that
+   goes back once the borrow is collected: a closed producer leaves its slot
+   only after a collection ({!Rig.section-opening}). *)
+let link producer consumer m =
+  let q = submit (Support.fixing producer [ (m, Rig.Read_write) ]) in
+  (q, Support.fixing consumer [ (m, Rig.Read) ])
+
+(* 8 bytes of [consumer]'s memory that [producer]'s work, submitted here,
+   writes, as {!link} makes them. *)
+let written producer consumer =
+  let m = B.create consumer 8 in
+  ignore (submit (Support.fixing producer [ (m, Rig.Read_write) ]));
+  m
+
+(* A submission on [d] that reads [ms]. *)
+let reading d ms = Support.fixing d (List.map (fun m -> (m, Rig.Read)) ms)
 let device = Testable.make ~pp:Rig.pp ~equal:Rig.equal
 let lost d = function Rig.Lost (d', _) -> Rig.equal d d' | _ -> false
 let count call p = List.length (List.filter (String.equal call) (P.log p))
@@ -246,17 +264,14 @@ let test_raised_by_make () =
 (* A world: a device under [name], lost and opened again by the cycles, every
    other one with a word of its own, which the consumer's queue waits on through
    a mapping; a consumer that never closes, whose memory [b] the cycles' devices
-   write through a borrow, and whose queue waits for their points; a waiter,
-   whose queue waits for no device, so that the host waits for its submissions'
-   points; and the points of every cycle, with whether a wait for each
-   returned. *)
+   write through a borrow, and whose queue waits for their points; and the
+   points of every cycle, with whether a wait for each returned. *)
 type world = {
   name : string;
   cycling : Mutex.t;
   current : (Rig.t * P.t) Atomic.t;
   mutable transport : bool;  (** The current device's, under [cycling]. *)
   consumer : Rig.t;
-  waiter : Rig.t;
   b : B.t;
   points : (Rig.Point.t * bool) list Atomic.t;
 }
@@ -275,7 +290,6 @@ let make_world () =
     current = Atomic.make (P.open_ name);
     transport = false;
     consumer;
-    waiter = fst (P.open_ (Printf.sprintf "reuse:waiter-%d" n));
     b = B.create consumer 64;
     points = Atomic.make [];
   }
@@ -283,7 +297,6 @@ let make_world () =
 let close_world w =
   Rig.close (fst (Atomic.get w.current));
   Rig.close w.consumer;
-  Rig.close w.waiter;
   no_violations ()
 
 let rec record w p =
@@ -399,31 +412,28 @@ let cycle_model ~reached r = function
           r.maybe_lost_use <- false;
           if not ok then r.any_lost <- true)
 
-(* The waiter's submit after every point a cycle recorded, which the host waits
-   for: whether it raised [Lost] for another device, and whether one of those
-   points was lost, by a device whose slot a later device took or by any. *)
+(* The host's wait for every point a cycle recorded: whether one raised [Lost],
+   and whether one of those points was lost, by a device whose slot a later
+   device took or by any. *)
 let wait_all_system w =
   let points = Atomic.get w.points in
   let lost = List.exists (fun (_, ok) -> not ok) points in
   let reused =
     List.exists (fun (q, ok) -> (not ok) && Rig.Point.device q = None) points
   in
-  let waits = Array.of_list (List.map fst points) in
   let raised =
-    match Rig.Point.wait (submit ~waits (empty w.waiter)) with
-    | () -> false
-    | exception Rig.Lost (d, _) when not (Rig.equal d w.waiter) -> true
+    List.fold_left (fun r (q, _) -> (not (waited q)) || r) false points
   in
   (raised, lost, reused)
 
 let outcome raised = if raised then "raised Lost" else "returned"
 
-(* The submit raises iff a point it waited for was lost. *)
+(* The host's wait raises iff a point it waited for was lost. *)
 let wait_all_model _ = function
   | Error e -> raise e
   | Ok (raised, lost, reused) ->
       cover "a host wait for a point lost on a slot taken again" reused;
-      equal ~msg:"the submit, as its points were lost or not" string
+      equal ~msg:"the wait, as its points were lost or not" string
         (outcome lost) (outcome raised)
 
 (* A host read of [b]: [true] if it returned, [false] if it raised [Lost]: for a
@@ -431,13 +441,14 @@ let wait_all_model _ = function
 let read_system w =
   match B.wait w.b Rig.Read with () -> true | exception Rig.Lost _ -> false
 
-(* The consumer's read of [b] after every point a cycle recorded: [`Ok],
-   [`Lost_self] if the consumer is lost, or [`Lost_other]. *)
+(* The consumer's read of [b], submitted once the host waited for every point a
+   cycle recorded: [`Ok], [`Lost_self] if the consumer is lost, or
+   [`Lost_other]. *)
 let consume_system w =
-  let waits = Array.of_list (List.map fst (Atomic.get w.points)) in
   let read () =
+    List.iter (fun (q, _) -> Rig.Point.wait q) (Atomic.get w.points);
     let s = Sub.make w.consumer [| Support.touching [| Sub.read |] |] in
-    Rig.Point.wait (submit ~args:one s ~waits ~buffers:[| w.b |])
+    Rig.Point.wait (submit ~args:one s ~buffers:[| w.b |])
   in
   match read () with
   | () -> `Ok
@@ -569,9 +580,10 @@ let cycle_commands =
    state, and rig its mappings of other devices' words and memory once the
    device is Stopped. Polled's handle also keeps a log of the driver's calls,
    which grows with the work and which the OCaml laws leave out. Each cycle
-   opens a producer and a consumer whose queue waits for the producer's value;
-   the consumer allocates, then both close. After a warm window of each kind,
-   each window of [opens] cycles grows each heap by at most that a device.
+   opens a producer and a consumer; the producer writes 64 bytes the consumer
+   allocates, which the consumer then reads, so its queue waits for the
+   producer's value; then both close. After a warm window of each kind, each
+   window of [opens] cycles grows each heap by at most that a device.
 
    Windows differ by what both devices do with [kept] host buffers that the
    program keeps: nothing in a [Bare] window; in a [Mapping] one each borrows
@@ -610,22 +622,23 @@ let test_open_close () =
     let d, dp =
       P.open_ ~waits_on:[ `Host ] (Printf.sprintf "reuse:cycle%d" (i mod 2))
     in
-    ignore (B.create d 64 : B.t);
+    let m = B.create d 64 in
     let borrows d =
       Array.of_list (List.map (fun h -> require_some (B.borrow d h)) hs)
     in
-    let work d =
+    let work d use =
+      let fixed = [ (require_some (B.borrow d m), use) ] in
       match kind with
-      | Bare -> (empty d, [||], [||])
+      | Bare -> (Sub.make ~fixed d [||], [||], [||])
       | Mapping ->
           ignore (borrows d : B.t array);
-          (empty d, [||], [||])
-      | Reading -> (Sub.make d [| reads |], borrows d, Support.zeros 1)
+          (Sub.make ~fixed d [||], [||], [||])
+      | Reading -> (Sub.make ~fixed d [| reads |], borrows d, Support.zeros 1)
     in
-    let s, buffers, args = work p in
-    let a = submit s ~buffers ~args in
-    let s, buffers, args = work d in
-    Rig.Point.wait (submit s ~buffers ~args ~waits:[| a |]);
+    let s, buffers, args = work p Rig.Read_write in
+    ignore (submit s ~buffers ~args);
+    let s, buffers, args = work d Rig.Read in
+    Rig.Point.wait (submit s ~buffers ~args);
     Rig.close d;
     Rig.close p;
     [ (p, pp); (d, dp) ]
@@ -738,8 +751,8 @@ let test_pair_per_occupant () =
   let consumer, _ = P.open_ ~waits_on:[ `Host ] "reuse:pair-consumer" in
   let wait_on name =
     let d, p = P.open_ ~transport:true name in
-    let q = submit (empty d) in
-    let c = submit ~waits:[| q |] (empty consumer) in
+    let q, reads = link d consumer (B.create consumer 8) in
+    let c = submit reads in
     ignore (P.run p);
     Rig.Point.wait c;
     (d, q)
@@ -768,8 +781,8 @@ let test_close_unmaps_word () =
   let consumer, cp = P.open_ ~waits_on:[ `Host ] "reuse:array-consumer" in
   for i = 1 to 3 do
     let producer, _ = P.open_ (Printf.sprintf "reuse:array-producer-%d" i) in
-    let a = submit (empty producer) in
-    Rig.Point.wait (submit (empty consumer) ~waits:[| a |]);
+    let _, reads = link producer consumer (B.create consumer 8) in
+    Rig.Point.wait (submit reads);
     equal ~msg:"the consumer's wait in its queue" int 1
       (List.length (P.last_waits cp));
     Rig.close producer
@@ -786,12 +799,12 @@ let test_close_unmaps_word () =
 let test_pair_race () =
   let producer, _ = P.open_ "reuse:race-producer" in
   let consumer, cp = P.open_ ~waits_on:[ `Host ] "reuse:race-consumer" in
-  let a = submit (empty producer) in
+  let _, reads = link producer consumer (B.create consumer 8) in
   let mapping = Atomic.make false and second = Atomic.make false in
   P.before cp "map_host" (fun () ->
       Atomic.set mapping true;
       Support.await "the second submit" (fun () -> Atomic.get second));
-  let wait () = submit (empty consumer) ~waits:[| a |] in
+  let wait () = submit reads in
   let first = Domain.spawn wait in
   Support.await "the first decision's map" (fun () -> Atomic.get mapping);
   let q = wait () in
@@ -825,12 +838,13 @@ let test_mappings_released () =
     Option.iter
       (fun d ->
         Rig.close d;
+        Gc.full_major ();
         Rig.free_cache d)
       !last;
     let d, p = P.open_ ~transport:true name in
     last := Some d;
-    let q = submit (empty d) in
-    let w = submit ~waits:[| q |] (empty consumer) in
+    let _, reads = link d consumer (B.create consumer 8) in
+    let w = submit reads in
     equal ~msg:"the consumer's waits in its queue" int 1
       (List.length (P.last_waits c));
     ignore (P.run p);
@@ -878,8 +892,8 @@ let test_submit_frees () =
   let name = "reuse:frees-producer" in
   let wait_on () =
     let d, p = P.open_ ~transport:true name in
-    let q = submit (empty d) in
-    let w = submit ~waits:[| q |] (empty consumer) in
+    let _, reads = link d consumer (Support.shared ()) in
+    let w = submit reads in
     ignore (P.run p);
     Rig.Point.wait w;
     (d, p)
@@ -887,7 +901,7 @@ let test_submit_frees () =
   let d1, p1 = wait_on () in
   cache_used consumer;
   Gc.full_major ();
-  ignore (B.create consumer 128 : B.t);
+  let kept = B.create consumer 128 in
   (* The cached memory's free waits for a value the queue reaches after the free
      was asked. *)
   ignore (submit (empty consumer) : Rig.Point.t);
@@ -899,6 +913,7 @@ let test_submit_frees () =
   let calls = List.length (P.log c) in
   let d2, _ = wait_on () in
   Rig.close d2;
+  Gc.full_major ();
   Rig.free_cache d2;
   let d3, _ = wait_on () in
   equal ~msg:"the consumer's frees in the submits" (list string) []
@@ -916,6 +931,7 @@ let test_submit_frees () =
     (frees_since calls);
   Rig.close d3;
   Rig.close consumer;
+  ignore (Sys.opaque_identity kept);
   no_violations ()
 
 (* The consumer keeps its pair of the later device, and the first producer's
@@ -925,25 +941,23 @@ let test_stale_decision () =
   let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:stale-consumer" in
   (* The consumer's mapping of rig's array, made before the gate. *)
   let a, _ = P.open_ "reuse:stale-array" in
-  let qa = submit (empty a) in
-  Rig.Point.wait (submit ~waits:[| qa |] (empty consumer));
+  Rig.Point.wait (submit (snd (link a consumer (B.create consumer 8))));
   let d, p = P.open_ ~transport:true "reuse:stale-producer" in
-  let q = submit (empty d) in
+  let _, stale_reads = link d consumer (B.create consumer 8) in
   P.gate_locates c;
-  let stale = spawn (fun () -> submit ~waits:[| q |] (empty consumer)) in
+  let stale = spawn (fun () -> submit stale_reads) in
   Support.await "the decision's locate at the gate" (fun () -> P.locaters c = 1);
   Rig.close d;
+  Gc.full_major ();
   Rig.free_cache d;
   let d', p' = P.open_ "reuse:stale-later" in
-  let q' = submit (empty d') in
-  let w' = submit ~waits:[| q' |] (empty consumer) in
+  let w' = submit (snd (link d' consumer (B.create consumer 8))) in
   P.open_locates c;
   let w = stale () in
   ignore (P.run p');
   Rig.Point.wait w';
   Rig.Point.wait w;
-  let q'' = submit (empty d') in
-  let w'' = submit ~waits:[| q'' |] (empty consumer) in
+  let w'' = submit (snd (link d' consumer (B.create consumer 8))) in
   equal ~msg:"the consumer's waits on the later device, in its queue" int 1
     (List.length (P.last_waits c));
   ignore (P.run p');
@@ -962,30 +976,28 @@ let test_replaced_in_turn () =
   in
   let name = "reuse:turn-producer" in
   let d1, p1 = P.open_ ~transport:true name in
-  let q1 = submit (empty d1) in
-  let w1 = submit ~waits:[| q1 |] (empty consumer) in
+  let w1 = submit (reading consumer [ written d1 consumer ]) in
   ignore (P.run p1);
   ignore (P.run c);
   Rig.Point.wait w1;
-  let q1' = submit (empty d1) in
+  let held_reads = reading consumer [ written d1 consumer ] in
   P.gate_room c;
-  let held = spawn (fun () -> submit ~waits:[| q1' |] (empty consumer)) in
+  let held = spawn (fun () -> submit held_reads) in
   Support.await "a submit in its room" (fun () -> P.in_room c = 1);
   Rig.close d1;
+  Gc.full_major ();
   Rig.free_cache d1;
   let d2, p2 = P.open_ ~transport:true name in
-  let q2 = submit (empty d2) in
+  let m2 = written d2 consumer in
   (* The replacement of [d1]'s pair by [d2]'s comes before the decision for a
      device of another slot, which the waits name after it: its mapping tells
      the replacement is done. *)
   let z, pz = P.open_ ~transport:true "reuse:turn-other" in
-  let qz = submit (empty z) in
+  let replacing_reads = reading consumer [ m2; written z consumer ] in
   let replaced = Atomic.make false in
   P.before c "map_peer" (fun () ->
       P.before c "map_peer" (fun () -> Atomic.set replaced true));
-  let replacing =
-    spawn (fun () -> submit ~waits:[| q2; qz |] (empty consumer))
-  in
+  let replacing = spawn (fun () -> submit replacing_reads) in
   Support.await "the replacement" (fun () -> Atomic.get replaced);
   P.open_room c;
   let w = held () in
@@ -997,6 +1009,7 @@ let test_replaced_in_turn () =
   Rig.Point.wait (replacing ());
   Rig.close d2;
   Rig.close z;
+  Gc.full_major ();
   Rig.close consumer;
   equal ~msg:"every word's frees" (list int) [ 1; 1; 1 ]
     (List.map P.word_frees [ p1; p2; pz ]);
@@ -1008,10 +1021,10 @@ let test_retired_unmap_raises () =
   let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:retired-consumer" in
   let produce name =
     let d, p = P.open_ ~transport:true name in
-    (d, p, submit (empty d))
+    (d, p, written d consumer)
   in
-  let wait_on (_, pa, qa) (_, pb, qb) =
-    let w = submit ~waits:[| qa; qb |] (empty consumer) in
+  let wait_on (_, pa, ma) (_, pb, mb) =
+    let w = submit (reading consumer [ ma; mb ]) in
     List.iter (fun p -> ignore (P.run p)) [ pa; pb; c ];
     Rig.Point.wait w
   in
@@ -1021,6 +1034,7 @@ let test_retired_unmap_raises () =
   List.iter
     (fun d ->
       Rig.close d;
+      Gc.full_major ();
       Rig.free_cache d)
     [ a; b ];
   let ((a', _, _) as later_a) = produce "reuse:retired-a" in
@@ -1056,11 +1070,11 @@ let test_own_word_back () =
 let test_wait_on_closed () =
   let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:closed-consumer" in
   let d, p = P.open_ ~transport:true "reuse:closed-producer" in
-  let q = submit (empty d) in
-  let w = submit ~waits:[| q |] (empty consumer) in
+  let w = submit (reading consumer [ written d consumer ]) in
   equal ~msg:"the consumer's waits in its queue" int 1
     (List.length (P.last_waits c));
   Rig.close d;
+  Gc.full_major ();
   Rig.free_cache d;
   equal ~msg:"the closed producer's word while a queue waits on it" int 0
     (P.word_frees p);
@@ -1092,12 +1106,12 @@ let test_lost_consumer () =
     P.open_ ~waits_on:[ `Host ] ~answer:`Unknown "reuse:lost-consumer"
   in
   let d, p = P.open_ ~transport:true "reuse:lost-producer" in
-  let q = submit (empty d) in
-  let w = submit ~waits:[| q |] (empty consumer) in
+  let w = submit (reading consumer [ written d consumer ]) in
   P.fault c "lost";
   raises_match (lost consumer) (fun () -> B.create consumer 64);
   Rig.close consumer;
   Rig.close d;
+  Gc.full_major ();
   Rig.free_cache d;
   Rig.free_cache consumer;
   equal ~msg:"the word's frees while the consumer has not stopped" int 0
@@ -1112,10 +1126,11 @@ let test_lost_consumer () =
 let test_map_raises () =
   let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:raise-consumer" in
   let d, p = P.open_ ~transport:true "reuse:raise-producer" in
-  let q = submit (empty d) in
+  let reads = reading consumer [ written d consumer ] in
   P.before c "map_peer" (fun () -> raise Exit);
-  raises Exit (fun () -> ignore (submit ~waits:[| q |] (empty consumer)));
+  raises Exit (fun () -> ignore (submit reads));
   Rig.close d;
+  Gc.full_major ();
   Rig.close consumer;
   equal ~msg:"the word's frees" int 1 (P.word_frees p);
   no_violations ()
@@ -1127,14 +1142,14 @@ let test_map_raises_trace () =
   Printexc.record_backtrace true;
   let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:trace-consumer" in
   let d, p = P.open_ ~transport:true "reuse:trace-producer" in
-  let q = submit (empty d) in
+  let reads = reading consumer [ written d consumer ] in
   P.before c "map_peer" (fun () ->
       ignore (P.run p);
       spawn (fun () -> Rig.close d) ();
       Rig.free_cache d;
       P.fault p "freed after its stop";
       raise Exit);
-  (match submit ~waits:[| q |] (empty consumer) with
+  (match submit reads with
   | _ -> fail "the submit returned"
   | exception Exit ->
       let trace = Printexc.(raw_backtrace_to_string (get_raw_backtrace ())) in
@@ -1143,6 +1158,7 @@ let test_map_raises_trace () =
   Rig.close consumer;
   (* The consumer, lost to the exception, stopped and drained before the word
      lost its count: a later call that moves memory gives it back. *)
+  Gc.full_major ();
   Rig.free_cache Rig.host;
   equal ~msg:"the word's frees" int 1 (P.word_frees p);
   no_violations ()
@@ -1152,11 +1168,11 @@ let test_map_raises_trace () =
 let test_word_free_raises () =
   let consumer, _ = P.open_ ~waits_on:[ `Host ] "reuse:raising-consumer" in
   let d, p = P.open_ ~transport:true "reuse:raising-producer" in
-  let q = submit (empty d) in
-  let w = submit ~waits:[| q |] (empty consumer) in
+  let w = submit (reading consumer [ written d consumer ]) in
   ignore (P.run p);
   Rig.Point.wait w;
   Rig.close d;
+  Gc.full_major ();
   Rig.free_cache d;
   P.before p "free" (fun () -> raise Exit);
   raises Exit (fun () -> Rig.close consumer);
@@ -1169,11 +1185,11 @@ let test_word_free_raises () =
 let test_unmap_raises () =
   let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:unmap-consumer" in
   let d, p = P.open_ ~transport:true "reuse:unmap-producer" in
-  let q = submit (empty d) in
-  let w = submit ~waits:[| q |] (empty consumer) in
+  let w = submit (reading consumer [ written d consumer ]) in
   ignore (P.run p);
   Rig.Point.wait w;
   Rig.close d;
+  Gc.full_major ();
   Rig.free_cache d;
   P.before c "unmap" (fun () -> raise Exit);
   raises Exit (fun () -> Rig.close consumer);

@@ -11,8 +11,7 @@ module Sub = Rig.Submission
 module P = Rig_support.Polled
 module Support = Rig_support
 
-let submit ?(buffers = [||]) ?(args = [||]) ?waits s =
-  Rig.submit ?waits s ~buffers ~args
+let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
 let empty d = Sub.make d [||]
 
@@ -526,13 +525,16 @@ let test_word_maps () =
   Support.needs_fork ();
   let consumer, c = P.open_ ~waits_on:[ `Host ] "fork:word-consumer" in
   let d, p = P.open_ ~transport:true "fork:word-producer" in
-  let q = submit (empty d) in
-  let w = submit ~waits:[| q |] (empty consumer) in
+  let m = Support.shared () in
+  ignore (submit (Support.fixing d [ (m, Rig.Read_write) ]));
+  let w = submit (Support.fixing consumer [ (m, Rig.Read) ]) in
   equal ~msg:"the consumer's waits in its queue" int 1
     (List.length (P.last_waits c));
   ignore (P.run p);
   Rig.Point.wait w;
   Rig.close d;
+  (* [d]'s borrow of [m] goes back once collected: [d] then leaves its slot. *)
+  Gc.full_major ();
   Rig.free_cache d;
   let since calls p =
     String.concat " " (List.filteri (fun i _ -> i >= calls) (P.log p))

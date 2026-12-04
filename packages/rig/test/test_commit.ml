@@ -23,8 +23,7 @@ let names = Atomic.make 0
 let fresh what =
   Printf.sprintf "commit:%s-%d" what (Atomic.fetch_and_add names 1)
 
-let submit ?(buffers = [||]) ?(args = [||]) ?waits s =
-  Rig.submit ?waits s ~buffers ~args
+let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
 (* The last value [p]'s word holds, read without a call of rig. *)
 let word p = Support.load (P.word_at p)
@@ -33,9 +32,9 @@ let word p = Support.load (P.word_at p)
 
 (* Two devices: [a] with a queue of two parts, so that a third uncommitted
    submission waits for room, and [b], whose queue waits on [a]'s word. Each
-   submission occupies one queue part and reads its device's buffer, whose
-   stamps waits, reads and copies follow. A scratch is device memory under a
-   small budget, which an allocation reclaims. *)
+   submission occupies one queue part and writes its device's buffer, whose
+   stamps waits, reads, copies and [b]'s follows follow. A scratch is device
+   memory under a small budget, which an allocation reclaims. *)
 type device = {
   d : Rig.t;
   p : P.t;
@@ -55,8 +54,8 @@ let device (d, p) =
   {
     d;
     p;
-    run = Sub.make d [| Support.touching [| Sub.read |] |];
-    scratched = Sub.make d [| Support.touching [| Sub.read; Sub.read |] |];
+    run = Sub.make d [| Support.touching [| Sub.write |] |];
+    scratched = Sub.make d [| Support.touching [| Sub.write; Sub.read |] |];
     buffer = B.create d 8;
     last = Atomic.make None;
   }
@@ -66,10 +65,10 @@ let open_world () =
   let b = P.open_ ~lag ~waits_on:[ `Host ] ~budget (fresh "b") in
   [| device a; device b |]
 
-let use ?(scratch = []) ?waits x =
+let use ?(scratch = []) x =
   let s = if scratch = [] then x.run else x.scratched in
   let buffers = Array.of_list (x.buffer :: scratch) in
-  let pt = Rig.submit ?waits s ~buffers ~args:(Support.zeros 1) in
+  let pt = Rig.submit s ~buffers ~args:(Support.zeros 1) in
   Atomic.set x.last (Some pt)
 
 let submit_system ~note w i =
@@ -77,16 +76,15 @@ let submit_system ~note w i =
   note "a room wait" (i = 0 && P.queued x.p >= capacity);
   use x
 
+(* A submit on [b] that reads [a]'s buffer, so that its work follows [a]'s last
+   work, in [b]'s queue where [a] has not reached it. *)
 let follow_system ~note w =
   let a = w.(0) and b = w.(1) in
-  let waits =
-    match Atomic.get a.last with
-    | None -> [||]
-    | Some pt ->
-        note "a foreign point" (word a.p < Rig.Point.value pt);
-        [| pt |]
-  in
-  use b ~waits
+  (match Atomic.get a.last with
+  | None -> ()
+  | Some pt -> note "a foreign point" (word a.p < Rig.Point.value pt));
+  let s = Support.fixing b.d [ (a.buffer, Rig.Read) ] in
+  Atomic.set b.last (Some (submit s))
 
 (* A wait for the device's last point, and then its word and the point's value:
    0 and 0 before any submit. *)

@@ -13,8 +13,7 @@ module Sub = Rig.Submission
 module P = Rig_support.Polled
 module Support = Rig_support
 
-let submit ?(buffers = [||]) ?(args = [||]) ?waits s =
-  Rig.submit ?waits s ~buffers ~args
+let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
 let empty d = Sub.make d [||]
 let device = Testable.make ~pp:Rig.pp ~equal:Rig.equal
@@ -293,8 +292,9 @@ let test_reopen_owed () =
   in
   P.before p1 "stop" stop;
   P.before p2 "stop" stop;
-  let first = submit (empty x1) in
-  ignore (submit (empty x2) ~waits:[| first |]);
+  let m = Support.shared () in
+  ignore (submit (Support.fixing x1 [ (m, Rig.Read_write) ]));
+  ignore (submit (Support.fixing x2 [ (m, Rig.Read) ]));
   P.fail p1;
   raises_match (lost x1) (fun () -> submit (empty x1));
   equal ~msg:"the spread" (option string) (Some "open:owed-1 lost")

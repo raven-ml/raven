@@ -41,25 +41,31 @@ let drained t =
 
 let words d n = Array.init n (fun _ -> B.create d 8)
 
-(* One queue part, with no work beyond the fill call: with [uses], a ref to
-   each slot by that kind, which the fill does not read. *)
-let costing_sub ?(uses = [||]) d =
-  Sub.make d [| Support.touching uses |]
+(* One queue part, with no work beyond the fill call: with [uses], a ref to each
+   slot by that kind, which the fill does not read; with [fixed], that memory
+   used. *)
+let costing_sub ?(uses = [||]) ?fixed d =
+  Sub.make ?fixed d [| Support.touching uses |]
 
 (* A fill's values: no parameter bytes, which read 0. *)
 let none =
   Sub.
-    { groups = (0, 0, 0); threads = (0, 0, 0); shared = 0;
-      params = Bytes.empty }
+    {
+      groups = (0, 0, 0);
+      threads = (0, 0, 0);
+      shared = 0;
+      params = Bytes.empty;
+    }
 
 (* A submission and the values each of its submits passes. *)
 type work = { s : Sub.t; args : Sub.args array }
 
 let empty_work s = { s; args = [||] }
-let costing_work ?uses d = { s = costing_sub ?uses d; args = [| none |] }
 
-(* A submit of work that reads nothing, writes nothing and waits for
-   nothing. *)
+let costing_work ?uses ?fixed d =
+  { s = costing_sub ?uses ?fixed d; args = [| none |] }
+
+(* A submit of [w] over no buffers. *)
 let submit w = Rig.submit w.s ~buffers:[||] ~args:w.args
 let submit_read w bs = ignore (Rig.submit w.s ~buffers:bs ~args:w.args)
 
@@ -90,41 +96,43 @@ let foreign () =
   let w = costing_work ~uses:(Array.make slots Sub.read) t.d in
   (t, w, Array.map (fun b -> Option.get (B.borrow t.d b)) bs)
 
-(* A submission whose queue waits for a pending point of each of [waiters]
-   other devices: each submit checks every wait under the device's mutex and
-   records it. With [transport], each other device has a word of its own,
-   which the queue reads through a mapping, and a submit also checks that
-   each wait's point is not done. Every [drain] submits the other devices and
-   the queue run, and the next points are taken. *)
+(* A submission that reads host memory each of [waiters] other devices wrote
+   last, so that its queue waits for a pending point of each: each submit finds
+   every wait in the memory's stamps, checks it under the device's mutex and
+   records it. With [transport], each other device has a word of its own, which
+   the queue reads through a mapping, and a submit also checks that each wait's
+   point is not done. Every [drain] submits the other devices and the queue run,
+   and the other devices write their memory again. *)
 let waiters = 8
 
-type waiting = {
-  t : dev;
-  producers : (dev * work) array;
-  work : work;
-  points : Rig.Point.t array;
-}
+type waiting = { t : dev; producers : (dev * work) array; work : work }
 
-let next_points w =
+let rewritten w =
   for i = 0 to waiters - 1 do
     let _, work = w.producers.(i) in
-    w.points.(i) <- submit work
+    ignore (submit work)
   done
 
 let waiting ~transport () =
   incr opened;
   let d, p = P.open_ ~waits_on:[ `Host ] (strf "bench:%d" !opened) in
-  let producer _ =
+  let hs = Array.init waiters (fun _ -> B.create Rig.host 8) in
+  let producer h =
     let o = dev ~transport () in
-    (o, empty_work (Sub.make o.d [||]))
+    let fixed = [ (Option.get (B.borrow o.d h), Rig.Read_write) ] in
+    (o, empty_work (Sub.make ~fixed o.d [||]))
   in
-  let producers = Array.init waiters producer in
-  {
-    t = { d; p; n = 0 };
-    producers;
-    work = costing_work d;
-    points = Array.map (fun (_, work) -> submit work) producers;
-  }
+  let read h = (Option.get (B.borrow d h), Rig.Read) in
+  let fixed = Array.to_list (Array.map read hs) in
+  let w =
+    {
+      t = { d; p; n = 0 };
+      producers = Array.map producer hs;
+      work = costing_work ~fixed d;
+    }
+  in
+  rewritten w;
+  w
 
 let waited w =
   w.t.n <- w.t.n + 1;
@@ -134,7 +142,7 @@ let waited w =
       ignore (P.run o.p)
     done;
     ignore (P.run w.t.p);
-    next_points w
+    rewritten w
   end
 
 (* Another domain submitting to the same device until the row ends, with its own
@@ -303,14 +311,10 @@ let submit_rows =
           ignore (submit w);
           drained t);
       row "waits-8" (waiting ~transport:false) (fun w ->
-          ignore
-            (Rig.submit ~waits:w.points w.work.s ~buffers:[||]
-               ~args:w.work.args);
+          ignore (submit w.work);
           waited w);
       row "waits-8-mapped" (waiting ~transport:true) (fun w ->
-          ignore
-            (Rig.submit ~waits:w.points w.work.s ~buffers:[||]
-               ~args:w.work.args);
+          ignore (submit w.work);
           waited w);
       row "make-4096" making (fun (t, parts, fixed) ->
           ignore (Sub.make ~fixed t.d parts));

@@ -1043,7 +1043,7 @@ let address s b =
   in
   find (Array.length s.fixed - s.addressable)
 
-external call_collect : c -> call -> int array -> int = "caml_rig_call_collect"
+external call_collect : c -> call -> int = "caml_rig_call_collect"
 external c_submit : c -> call -> int = "caml_rig_submit"
 
 (* In-queue waits *)
@@ -1375,10 +1375,10 @@ let release_frame m b0 b1 b2 b3 =
    read claim on each until then too, so that no take writes one in place
    while the submit runs. A frame keeps four buffers, so the rooting costs a
    call per four. *)
-let rec go s c buffers waits k =
+let rec go s c buffers k =
   let n = Array.length s.uses in
   if k >= n then begin
-    wait_points s c (call_collect s.c c waits) 0;
+    wait_points s c (call_collect s.c c) 0;
     hand_over s c 1 0 Memory.never_collected
   end
   else
@@ -1410,7 +1410,7 @@ let rec go s c buffers waits k =
       if m > 1 then name_one s c (Array.unsafe_get a (k + 1)) (k + 1) b1;
       if m > 2 then name_one s c (Array.unsafe_get a (k + 2)) (k + 2) b2;
       if m > 3 then name_one s c (Array.unsafe_get a (k + 3)) (k + 3) b3;
-      go s c buffers waits (k + 4)
+      go s c buffers (k + 4)
     with
     | p ->
         release_frame m b0 b1 b2 b3;
@@ -1676,7 +1676,7 @@ let refuse_args s args r =
    owners stay reachable until the submit ends. A submission with parts
    times its value while a profile is taken, and for [timer]'s step
    ([hold]). *)
-let submit_run ?timer s buffers args waits =
+let submit_run ?timer s buffers args =
   let c = submit_begin s.c in
   let t = ref untaken in
   match
@@ -1689,7 +1689,7 @@ let submit_run ?timer s buffers args waits =
     for i = 0 to Array.length s.fixed - 1 do
       check_owner s (Array.unsafe_get s.fixed i)
     done;
-    go s c buffers waits 0
+    go s c buffers 0
   with
   | p ->
       let pair = call_pair c in
@@ -1707,13 +1707,13 @@ let submit_run ?timer s buffers args waits =
       submit_end c;
       raise e
 
-let submit_with ?timer waits s ~buffers ~args =
+let submit_with ?timer s ~buffers ~args =
   Dev.check_held "submit";
   if Dev.is_lost s.dev then Dev.raise_lost s.dev;
   check_count s buffers;
-  try submit_run ?timer s buffers args waits with Never why -> invalid_arg why
+  try submit_run ?timer s buffers args with Never why -> invalid_arg why
 
-let submit ?(waits = [||]) s ~buffers ~args = submit_with waits s ~buffers ~args
+let submit s ~buffers ~args = submit_with s ~buffers ~args
 
 module Timer = struct
   (* By step, the timed value of its submit, or [nothing]. *)
@@ -1721,8 +1721,7 @@ module Timer = struct
 
   let make n = Array.make n nothing
 
-  let submit t i ?(waits = [||]) s ~buffers ~args =
-    submit_with ~timer:(t, i) waits s ~buffers ~args
+  let submit t i s ~buffers ~args = submit_with ~timer:(t, i) s ~buffers ~args
 
   let drop t =
     for i = 0 to Array.length t - 1 do
@@ -1770,15 +1769,15 @@ external submit_state : unit -> int = "caml_rig_submit_state" [@@noalloc]
 let copiers =
   Dev.new_key (fun d -> make d [| copy ~src:(Slot 0) ~dst:(Slot 1) |])
 
-let run_copy d ~waits ~src ~dst =
-  try submit_run (Dev.local copiers d) [| src; dst |] [||] waits
+let run_copy d ~src ~dst =
+  try submit_run (Dev.local copiers d) [| src; dst |] [||]
   with Never why -> invalid_arg why
 
 (* A box's geometry is part of its submission, so each call makes its own:
    one part per box, from slot 0 into slot 1. *)
-let run_boxes d ~waits ~src ~dst boxes =
+let run_boxes d ~src ~dst boxes =
   let parts = Array.map (fun x -> box ~src:(Slot 0) ~dst:(Slot 1) x) boxes in
-  submit_run (make d parts) [| src; dst |] [||] waits
+  submit_run (make d parts) [| src; dst |] [||]
 
 (* Each device's submissions of one fill of slot 0, by byte: a fill's byte
    is part of its submission, so each byte's is made at its first fill. Two
@@ -1794,10 +1793,9 @@ let setter d c =
       ignore (Atomic.compare_and_set slot None (Some s) : bool);
       Option.get (Atomic.get slot)
 
-let run_set d ~waits ~dst c =
-  try submit_run (setter d c) [| dst |] [||] waits
-  with Never why -> invalid_arg why
+let run_set d ~dst c =
+  try submit_run (setter d c) [| dst |] [||] with Never why -> invalid_arg why
 
 (* The host's submission of no part. *)
 let marks = Dev.new_key (fun d -> make d [||])
-let mark () = submit_run (Dev.local marks Dev.host) [||] [||] [||]
+let mark () = submit_run (Dev.local marks Dev.host) [||] [||]

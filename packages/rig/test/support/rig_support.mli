@@ -482,6 +482,21 @@ val touching :
     i)], such as [Rig.Submission.read]: work that uses each slot and does
     nothing. *)
 
+val shared : unit -> Rig.Buffer.t
+(** [shared ()] is a new host buffer of [Rig.Buffer.paged_from] bytes, which
+    starts on a page, so that each device that maps host memory borrows it. *)
+
+val fixing : Rig.t -> (Rig.Buffer.t * Rig.access) list -> Rig.Submission.t
+(** [fixing d uses] is a submission of no parts on [d] whose fixed memory is
+    [d]'s borrow of each buffer of [uses], with its access. A submit of it
+    follows another device's work where that work writes a buffer [uses] names,
+    so a test builds a wait of [d]'s on another device through memory:
+    [submit (fixing a [ (m, Read_write) ])], then
+    [submit (fixing d [ (m, Read) ])]. A later write of [m] follows that read
+    too, so each wait needs memory of its own.
+
+    Raises [Failure] if [d] cannot borrow a buffer of [uses]. *)
+
 val bump : nativeint
 (** [bump] is a fill adding 1 to the 64-bit word at the address in its argument.
 *)

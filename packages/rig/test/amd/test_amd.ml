@@ -1314,6 +1314,7 @@ type laps = { sub : Sub.t; args : Sub.args array }
 type lapper = {
   dev : S.t;
   wides : laps array; (* [wides.(n - 1)] holds [n] launches *)
+  behind : Rig.Buffer.t -> laps; (* one launch, that also reads the buffer *)
   joined : laps;
   four : laps; (* past half the first segment *)
   small : laps; (* one launch of [lap8] *)
@@ -1347,15 +1348,15 @@ let differs a b =
   in
   from 0
 
-(* [n] bytes whose 32-bit word [w] holds [w], so that two windows at
-   different offsets differ. *)
+(* [n] bytes whose 32-bit word [w] holds [w], so that two windows at different
+   offsets differ. *)
 let indices n =
   String.init n (fun b -> Char.chr (((b / 4) lsr (8 * (b land 3))) land 0xff))
 
-(* A submission of [n] launches of [lap], launch [i] storing through slot
-   [i], after a copy of [junk] into slot 0 if given: the first launch then
-   waits for the copy. *)
-let laps ?junk (t : S.t) lap n =
+(* A submission of [n] launches of [lap], launch [i] storing through slot [i],
+   after a copy of [junk] into slot 0 if given: the first launch then waits for
+   the copy. It also uses the [fixed] memory. *)
+let laps ?junk ?(fixed = []) (t : S.t) lap n =
   let launch i =
     Sub.launch ~refs:[| Sub.write i ~at:0 |] lap ~params:lap_params
   in
@@ -1364,7 +1365,7 @@ let laps ?junk (t : S.t) lap n =
     | None -> []
     | Some b -> [ Sub.(copy ~src:(Buffer b) ~dst:(Slot 0)) ]
   in
-  let sub = Sub.make t.d (Array.of_list (copy @ List.init n launch)) in
+  let sub = Sub.make ~fixed t.d (Array.of_list (copy @ List.init n launch)) in
   let values _ =
     launch_args ~groups:(lap_groups, 1, 1) ~threads:(32, 1, 1) lap_params
   in
@@ -1387,6 +1388,7 @@ let lapper (t : S.t) =
   {
     dev = t;
     wides = Array.init 3 (fun n -> laps t lap (n + 1));
+    behind = (fun b -> laps ~fixed:[ (b, Rig.Read) ] t lap 1);
     joined = laps ~junk t lap 2;
     four = laps t lap 4;
     small =
@@ -1434,9 +1436,9 @@ let set_lap v seq =
 (* A submit of launches, their windows from [from] on, and their seqs. *)
 type submitted = { point : Rig.Point.t; from : int; seqs : int array }
 
-(* Submits [l] after [waits], each launch with a new seq, launch [i] storing
-   into window [from + i] of [x.out]. *)
-let submit_laps ?waits ?(from = 0) x l =
+(* Submits [l], each launch with a new seq, launch [i] storing into window [from
+   + i] of [x.out]. *)
+let submit_laps ?(from = 0) x l =
   pass x l.args;
   let seqs =
     Array.map
@@ -1450,7 +1452,7 @@ let submit_laps ?waits ?(from = 0) x l =
   let windows =
     Array.mapi (fun i _ -> view x.out (window * (from + i)) window) seqs
   in
-  { point = Rig.submit ?waits l.sub ~buffers:windows ~args:l.args; from; seqs }
+  { point = Rig.submit l.sub ~buffers:windows ~args:l.args; from; seqs }
 
 (* Fails with [msg] unless each launch of [l] stored its seq in every
    group's word: else at most 8 of the words that differ. *)
@@ -1553,10 +1555,10 @@ let lap_until x target schedule =
     incr i
   done
 
-(* Four submissions of one launch. Where the GPU's queue waits on a word of
-   the host, the first waits on a gate that opens once all four are
-   submitted, so that each writes its arguments while the values before it
-   are unreached. Only there is that case covered. *)
+(* Four submissions of one launch. Where the GPU's queue waits on a word of the
+   host, the first reads host memory a gate writes, and the gate opens once all
+   four are submitted, so that each writes its arguments while the values before
+   it are unreached. Only there is that case covered. *)
 let lap_prefix x =
   let f = A.facts x.dev.g in
   let one = x.wides.(0) in
@@ -1567,8 +1569,11 @@ let lap_prefix x =
   else begin
     let gate, gp = Rig_support.Polled.open_ "amd:lap-gate" in
     Fun.protect ~finally:(fun () -> Rig.close gate) @@ fun () ->
-    let q = Rig.submit (Sub.make gate [||]) ~buffers:[||] ~args:[||] in
-    let first = submit_laps ~waits:[| q |] x one in
+    let h = Rig_support.shared () in
+    let written = Rig_support.fixing gate [ (h, Rig.Read_write) ] in
+    ignore (Rig.submit written ~buffers:[||] ~args:[||] : Rig.Point.t);
+    let behind = x.behind (Option.get (Rig.Buffer.borrow x.dev.d h)) in
+    let first = submit_laps x behind in
     let rest = List.map (fun from -> submit_laps ~from x one) [ 1; 2; 3 ] in
     cover "submits while the values before them are unreached"
       (not (Rig.Point.reached first.point));
@@ -2476,12 +2481,15 @@ let many_waits () =
   let producers = List.init 300 (fun i -> P.open_ (strf "amd:wait-%d" i)) in
   let close () = List.iter (fun (p, _) -> Rig.close p) producers in
   Fun.protect ~finally:close @@ fun () ->
-  let point (p, _) =
-    Rig.submit (Rig.Submission.make p [||]) ~buffers:[||] ~args:[||]
+  (* Host memory each producer writes, which the submission reads. *)
+  let written (p, _) =
+    let h = Rig_support.shared () in
+    let s = Rig_support.fixing p [ (h, Rig.Read_write) ] in
+    ignore (Rig.submit s ~buffers:[||] ~args:[||] : Rig.Point.t);
+    (h, Rig.Read)
   in
-  let points = Array.of_list (List.map point producers) in
-  let s = Rig.Submission.make d [||] in
-  let v = Rig.submit s ~waits:points ~buffers:[||] ~args:[||] in
+  let s = Rig_support.fixing d (List.map written producers) in
+  let v = Rig.submit s ~buffers:[||] ~args:[||] in
   let reached = List.filter (fun (_, p) -> P.queued p = 0) producers in
   equal int ~msg:"producers reached on the host" 0 (List.length reached);
   List.iter (fun (_, p) -> ignore (P.run p)) producers;
@@ -2969,11 +2977,12 @@ let shared_after_stop () =
   H.free_pages page n
 
 (* Two devices of one GPU, both opened through rig, write their words in rig's
-   array, which the GPU maps once for both. The other device's copy waits in
-   its queue for a Polled device's point, which the test reaches last: a copy
-   on the first device of memory the other wrote, submitted before, reads the
-   other's word in the array, or it would copy the memory unwritten. Once the
-   other closes, the first still waits through the array. *)
+   array, which the GPU maps once for both. The other device's copy reads host
+   memory a Polled device writes, so it waits in its queue for the Polled
+   device's point, which the test reaches last: a copy on the first device of
+   memory the other wrote, submitted before, reads the other's word in the
+   array, or it would copy the memory unwritten. Once the other closes, the
+   first still waits through the array. *)
 let two_in_array () =
   if S.driverless () then skip ~reason:"one device of the GPU at a time" ();
   S.with_ @@ fun t ->
@@ -3000,12 +3009,14 @@ let two_in_array () =
   equal (pair bool bool) ~msg:"both words lie in rig's array" (true, true)
     (in_array t.g, in_array t'.g);
   let gate, gp = Rig_support.Polled.open_ "amd:gate" in
+  (* [ws] on [d], after the gate's write of host memory they read. *)
   let gated d ws =
-    let s, buffers, args = Rig_gpu_support.prepare d ws in
-    let q =
-      Rig.submit (Rig.Submission.make gate [||]) ~buffers:[||] ~args:[||]
-    in
-    (q, Rig.submit ~waits:[| q |] s ~buffers ~args)
+    let h = Rig_support.shared () in
+    let s = Rig_support.fixing gate [ (h, Rig.Read_write) ] in
+    let q = Rig.submit s ~buffers:[||] ~args:[||] in
+    let read = (Option.get (Rig.Buffer.borrow d h), Rig.Read) in
+    let s, buffers, args = Rig_gpu_support.prepare ~fixed:[ read ] d ws in
+    (q, Rig.submit s ~buffers ~args)
   in
   let n = 1 lsl 20 in
   let p = pattern n 29 in

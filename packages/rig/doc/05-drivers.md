@@ -41,8 +41,7 @@ driver.
    place while the submit runs.
 2. **Points to follow.** It reads the stamps of every allocation the work
    uses and collects the points the work must follow, by the rules of
-   `Rig`'s Order section, with those of `~waits`, leaving out the points
-   already reached.
+   `Rig`'s Order section, leaving out the points already reached.
 3. **Producers.** A producer is a device whose point another device's work
    waits for (`Rig_edge.waits`). For each point of a producer, `Rig.submit`
    commits the producer's work through the point. Where the device's facts

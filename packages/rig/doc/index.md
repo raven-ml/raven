@@ -87,8 +87,7 @@ Each call, in order:
   holds the buffers that change from one submit to the next, which a
   launch's parameters and a copy's `Slot` ends name by index, and `args`
   the values of each launch, such as its grid ([On a GPU](#on-a-gpu)). This
-  copy names no buffer and has no values. An optional `~waits` lists points
-  of other devices the work must follow.
+  copy names no buffer and has no values.
 - `Point.wait done_` returns once the copy has completed. `Buffer.read`
   would wait for it too, since it follows the last write of `dst`.
 

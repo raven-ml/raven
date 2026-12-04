@@ -37,11 +37,10 @@
     These points are its {e stamps}.
 
     rig orders work and host access by the stamps of the memory they use
-    ({!section-order}). Two pieces of work need an order only when they
-    share memory, so the order lives with the memory and no call names an
-    event or a fence. {!submit} returns the point of the work it runs, and a
-    library passes points to later work only to order it after work that
-    shares no memory with it. An allocation returns to its device some time
+    ({!section-order}). Two pieces of work need an order only when they share
+    memory, so the order lives with the memory and no submit names the work it
+    follows. {!submit} returns the point of the work it runs, which host code
+    waits for ({!Point.wait}). An allocation returns to its device some time
     after no buffer over it, and no array made of it, is reachable
     ({!section-reclaim}).
 
@@ -526,32 +525,31 @@ val signaled : t -> int
 
     Follows is transitive. These rules say which work and host code follow
     which:
-    {ol
-    {- {e Device order.} On one device, the work of value [v] follows the
-       work of every value below [v], on every queue.}
-    {- {e Parts.} Within a submission, a part follows each earlier part that
-       may share memory with it, where one of the two writes.
-       {!Submission.make} says which parts may share memory and which queue
-       each runs on. A {!Submission.words} part, whose effect rig cannot see,
-       also follows every earlier part, and a later part on its queue follows
-       it. Parts that need no order may run concurrently.}
-    {- {e Memory.} Work that reads an allocation follows every device's last
-       write of it. Work that writes it follows every use of it, by any
-       device.}
-    {- {e Waits.} The work of {!submit} follows the points of its [waits].}
-    {- {e Host access.} Host code after {!Point.wait}[ p], or after
-       {!Point.reached}[ p] answers [true], follows [p]'s work.
-       {!Buffer.read}'s function follows every device's last write of the
-       buffer's memory, and {!Buffer.write}'s every use of it, as host code
-       after {!Buffer.wait}[ b Read] or [b Read_write] does.
-       {!Buffer.submit_copy}, {!Buffer.copy}, {!Buffer.blit_to_bytes},
-       {!Buffer.blit_from_string}, {!Buffer.submit_fill} and {!Buffer.fill}
-       order their work the same way, as work that reads the buffer they
-       copy from and writes the buffer they write.}
-    {- {e Host writes.} Work submitted after a host write to memory that its
-       device addresses sees the write. For another GPU's memory that the
-       device addresses through a borrow, this rests on peer access between
-       GPUs, whose status each driver's interface states.}}
+    + {e Device order.} On one device, the work of value [v] follows the work of
+      every value below [v], on every queue.
+    + {e Parts.} Within a submission, a part follows each earlier part that may
+      share memory with it, where one of the two writes. {!Submission.make} says
+      which parts may share memory and which queue each runs on. A
+      {!Submission.words} part, whose effect rig cannot see, also follows every
+      earlier part, and a later part on its queue follows it. Parts that need no
+      order may run concurrently.
+    + {e Memory.} Work that reads an allocation follows every device's last
+      write of it. Work that writes it follows every use of it, by any device.
+    + {e Host access.} Host code after {!Point.wait}[ p], or after
+      {!Point.reached}[ p] answers [true], follows [p]'s work. {!Buffer.read}'s
+      function follows every device's last write of the buffer's memory, and
+      {!Buffer.write}'s every use of it, as host code after
+      {!Buffer.wait}[ b Read] or [b Read_write] does. {!Buffer.submit_copy},
+      {!Buffer.copy}, {!Buffer.blit_to_bytes}, {!Buffer.blit_from_string},
+      {!Buffer.submit_fill} and {!Buffer.fill} order their work the same way, as
+      work that reads the buffer they copy from and writes the buffer they
+      write.
+    + {e Submits.} Work follows the host code that the program orders before the
+      call that submits it. So work submitted after {!Point.wait}[ p] returns
+      follows [p]'s work, and work submitted after a host write to memory that
+      its device addresses sees the write. For another GPU's memory that the
+      device addresses through a borrow, the last rests on peer access between
+      GPUs, whose status each driver's interface states.
 
     Rule 3 works through each allocation's stamps. Once {!submit} has
     assigned its value [v] on [d], it hands the work to [d]'s driver and adds
@@ -562,11 +560,18 @@ val signaled : t -> int
     follows the points they name, and a submit may wait for one on the host
     ({!section-submits}).
 
-    Work through an {!Submission.unordered} ref is the one exception to
-    rule 3. It follows no other work on the allocation beyond its device's
-    order, and no later work or host access follows it. The program orders
-    it against other work on the memory, such as with atomics on flags that
-    the work of two devices spins on.
+    Work through an {!Submission.unordered} ref is the one exception to rule 3.
+    It follows no other work on the allocation beyond its device's order, and no
+    later work or host access follows it. The program orders it against work
+    that runs at the same time with atomics on flags that both read. To make
+    later work follow it, the program submits on its device, after it, a
+    submission with no parts that fixes the buffer as [Read_write]
+    ({!Submission.make}): rule 1 puts that submission after the work, and rule 3
+    puts every later access after that submission.
+
+    Two pieces of work on two devices that share no memory have no order. A
+    program that needs one waits for the first work's point, then submits the
+    second (rules 4 and 5).
 
     An access follows the points that the stamps hold when it reads them, so
     the stamps order two calls only where the program orders the calls
@@ -1708,27 +1713,23 @@ module Buffer : sig
       at [src_offset] and [dst_offset] (default to [0]), with pitches of
       [n]. *)
 
-  val submit_copy :
-    ?waits:Point.t array -> src:t -> dst:t -> box array -> Point.t
-  (** [submit_copy ~waits ~src ~dst boxes] copies the bytes of each box of
-      [boxes] from [src] into [dst], one box after the other, and is a point
-      that is reached once every byte is there. A byte of [dst] that two
-      boxes write holds the later box's byte. The copy follows the points of
-      [waits] (defaults to [[||]]) besides those its memory orders
-      ({!Rig.section-order}), and [submit_copy] reads [boxes] once.
-      {ul
-      {- Where a device copies directly, the copy is one submission on that
-         device, or several in order where the driver takes none that
-         large. [submit_copy] returns once they are queued, and the point
-         is the last one's.}
-      {- Where the copy passes through staging memory, [submit_copy] returns
-         once the transfers the host makes are done and the others are
-         queued. The point is that of its last transfer, which follows the
-         others.}
-      {- Where the host or an io device copies, [submit_copy] returns once
-         the copy is done, and the point is a point of {!Rig.host} that is
-         reached. A copy of no bytes waits on the host for the points of
-         [waits] and returns such a point.}}
+  val submit_copy : src:t -> dst:t -> box array -> Point.t
+  (** [submit_copy ~src ~dst boxes] copies the bytes of each box of [boxes] from
+      [src] into [dst], one box after the other, and is a point that is reached
+      once every byte is there. A byte of [dst] that two boxes write holds the
+      later box's byte. The copy is ordered as work that reads [src] and writes
+      [dst] ({!Rig.section-order}), and [submit_copy] reads [boxes] once.
+      - Where a device copies directly, the copy is one submission on that
+        device, or several in order where the driver takes none that large.
+        [submit_copy] returns once they are queued, and the point is the last
+        one's.
+      - Where the copy passes through staging memory, [submit_copy] returns once
+        the transfers the host makes are done and the others are queued. The
+        point is that of its last transfer, which follows the others.
+      - Where the host or an io device copies, [submit_copy] returns once the
+        copy is done, and the point is a point of {!Rig.host} that is reached. A
+        copy of no bytes returns such a point.
+
       An io device's library reads the rows of every box in one call, which
       may read them at once, unless two of them write a byte of [dst] in
       common ({!Rig_edge.Io.read}), so many ranges of a file read faster in
@@ -1753,14 +1754,12 @@ module Buffer : sig
       device can copy between the two sides, or one row of a box fits in no
       submission of the device's driver. Raises {!Lost} if a device that runs a
       transfer is lost before its submission, or its submission loses it, or
-      while the host waits for a transfer it moves bytes after, or if a point of
-      [waits] is a lost device's and that device never reached it;
-      {!Out_of_memory} if staging memory cannot be allocated or mapped
-      ({!Rig.section-reclaim}), or the device's queues must grow for a
-      submission and it has no memory for the growth ({!Rig.submit}); and what
-      an io library's read or write raises. Where it raises after it queued some
-      of the copy's submissions, those still run, so [dst] may hold some of the
-      copy's bytes. *)
+      while the host waits for a transfer it moves bytes after; {!Out_of_memory}
+      if staging memory cannot be allocated or mapped ({!Rig.section-reclaim}),
+      or the device's queues must grow for a submission and it has no memory for
+      the growth ({!Rig.submit}); and what an io library's read or write raises.
+      Where it raises after it queued some of the copy's submissions, those
+      still run, so [dst] may hold some of the copy's bytes. *)
 
   val copy : src:t -> dst:t -> unit
   (** [copy ~src ~dst] copies [src]'s bytes into [dst] and returns once they
@@ -1788,15 +1787,14 @@ module Buffer : sig
       Raises [Invalid_argument] if the ranges are not valid or [b] is dead,
       and otherwise as {!copy}[ ~src:b] raises. *)
 
-  val submit_fill : ?waits:Point.t array -> t -> char -> Point.t
-  (** [submit_fill ~waits b c] sets every byte of [b] to [c], after the
-      points of [waits] (defaults to [[||]]), and is a point that is reached
-      once they are set, returned as {!submit_copy} returns it. The host sets
-      the bytes where it addresses [b] or [b] is [Mapped] memory of this
-      machine, and writes them through the io device for an io device's
-      memory. Otherwise the copy engine of [b]'s device sets them, reading
-      no memory, or, where [b] is a borrow on a device that runs no copy,
-      the copy engine of the device whose memory it borrows.
+  val submit_fill : t -> char -> Point.t
+  (** [submit_fill b c] sets every byte of [b] to [c], and is a point that is
+      reached once they are set, returned as {!submit_copy} returns it. The host
+      sets the bytes where it addresses [b] or [b] is [Mapped] memory of this
+      machine, and writes them through the io device for an io device's memory.
+      Otherwise the copy engine of [b]'s device sets them, reading no memory,
+      or, where [b] is a borrow on a device that runs no copy, the copy engine
+      of the device whose memory it borrows.
 
       Raises [Invalid_argument] if [b] is dead or admits only [Read], or [b] has
       bytes, the host does not address it and no device sets them. Raises
@@ -2305,11 +2303,11 @@ end
 
 (** Prepared submissions.
 
-    A submission is work for one device, made of {e parts}, such as copies
-    and launches. It is made once and submitted many times. The buffers, the
-    points to wait for and the launches' values change from one submit to
-    the next, so they are arguments of {!submit}. Any number of domains or
-    threads submit one submission concurrently, each with its own values.
+    A submission is work for one device, made of {e parts}, such as copies and
+    launches. It is made once and submitted many times. The buffers and the
+    launches' values change from one submit to the next, so they are arguments
+    of {!submit}. Any number of domains or threads submit one submission
+    concurrently, each with its own values.
 
     A submission's {e fixed memory} is the buffers that every submit uses
     and that neither a part nor a submit names, such as an argument buffer
@@ -2563,26 +2561,23 @@ end
     ({!section-domains}). *)
 
 val submit :
-  ?waits:Point.t array ->
   Submission.t ->
   buffers:Buffer.t array ->
   args:Submission.args array ->
   Point.t
-(** [submit ~waits s ~buffers ~args] runs the work of [s] once and returns
-    its point [(d, v)], where [d] is [s]'s device and [v] is one more than
+(** [submit s ~buffers ~args] runs the work of [s] once and returns its point
+    [(d, v)], where [d] is [s]'s device and [v] is one more than
     {!submitted}[ d]. The work uses [buffers.(i)] as its slot [i]
-    ({!Submission.make}), its [j]th launch or fill, in the order of [s]'s
-    parts, reads [args.(j)], and it follows the points of [waits] (defaults
-    to [[||]]) besides those its memory orders. A submission with no launch
-    or fill takes [[||]].
+    ({!Submission.make}), and its [j]th launch or fill, in the order of [s]'s
+    parts, reads [args.(j)]. A submission with no launch or fill takes [[||]].
 
-    [submit] reads each element of [buffers] and of [args] once, and checks
-    the element of [args] it read, so a store into either array from
-    another domain or a callback while [submit] runs gives it the old
-    element or the new, never one it did not check. The bytes of a [params]
-    written meanwhile are some of each. [submit] copies the values before it
-    returns, so a change to them afterwards changes nothing of [v]'s work.
-    Any number of domains submit [s] at once, each with its own [args].
+    [submit] reads each element of [buffers] and of [args] once, and checks the
+    element of [args] it read, so a store into either array from another domain
+    or a callback while [submit] runs gives it the old element or the new, never
+    one it did not check. The bytes of a [params] written meanwhile are some of
+    each. [submit] copies the values before it returns, so a change to them
+    afterwards changes nothing of [v]'s work. Any number of domains submit [s]
+    at once, each with its own [args].
 
     [submit] copies the values into blocks that rig keeps for later submits: as
     many sets as submits and {!free_cache}s of {!host} were ever under way at
@@ -2591,41 +2586,35 @@ val submit :
     shorter than its part costs its own bytes and those an earlier submit of the
     same blocks may have written past them, which [submit] sets back to [0].
 
-    [submit] blocks while [d]'s queues have no room for the work, while it
-    waits for a point on the host, and where its driver's interface says it
-    blocks, as some do while a profile is being taken. Where the work
-    exceeds [d]'s queues and its driver grows them
-    ({!Rig_edge.Driver.grow}), [submit] grows them first. Other submits on
-    [d] go on meanwhile and may take earlier values, and a growth short of
-    memory fails no other submit. [submit] allocates nothing unless it
-    waits, a profile is being taken or [d]'s queues grow, and, in a build
-    without cross-module inlining, a [~waits] given as an array allocates
-    its option. Once it has assigned [v], [d]'s driver
-    receives [v]'s work or [d] is lost, and the stamps take [(d, v)] as
-    {!section-order} states. On {!host} and a {!software} device, [v]'s
-    work is done when [submit] returns.
+    [submit] blocks while [d]'s queues have no room for the work, while it waits
+    for a point on the host, and where its driver's interface says it blocks, as
+    some do while a profile is being taken. Where the work exceeds [d]'s queues
+    and its driver grows them ({!Rig_edge.Driver.grow}), [submit] grows them
+    first. Other submits on [d] go on meanwhile and may take earlier values, and
+    a growth short of memory fails no other submit. [submit] allocates nothing
+    unless it waits, a profile is being taken or [d]'s queues grow. Once it has
+    assigned [v], [d]'s driver receives [v]'s work or [d] is lost, and the
+    stamps take [(d, v)] as {!section-order} states. On {!host} and a
+    {!software} device, [v]'s work is done when [submit] returns.
 
     Raises [Invalid_argument] if the submit would not be valid
-    ({!section-valid}). Raises [Stdlib.Out_of_memory] if the host has no
-    memory for the submit's state, its blocks included. Raises
-    {!Out_of_memory} if [d]'s queues must grow for the work and [d] has no
-    memory for the growth after the rounds of reclamation
-    ({!section-reclaim}). Raises {!Lost} if [d] is lost before [submit]
-    returns, if its driver fails to take the work, or if a point of [waits]
-    is a lost device's and that device never reached it. A submit after
-    [d]'s value [2]{^ 47}[ - 1], the last a point holds, loses [d] with that
-    reason and assigns nothing. *)
+    ({!section-valid}). Raises [Stdlib.Out_of_memory] if the host has no memory
+    for the submit's state, its blocks included. Raises {!Out_of_memory} if
+    [d]'s queues must grow for the work and [d] has no memory for the growth
+    after the rounds of reclamation ({!section-reclaim}). Raises {!Lost} if [d]
+    is lost before [submit] returns, or if its driver fails to take the work. A
+    submit after [d]'s value [2]{^ 47}[ - 1], the last a point holds, loses [d]
+    with that reason and assigns nothing. *)
 
 (** {1:per_device Values per device}
 
     A library keeps values per device under a {e key}, such as the image it
-    loaded on each device and the workspace its code uses there. A key's
-    value on a device is what the key's [init] makes at the first
-    {!Local.get} on that device ({!Local.new_key}), and it lives as long as
-    the device. Once the device's driver's stop ({!Rig_edge.Driver.val-stop})
-    has returned, rig drops the value, so the memory it holds can return,
-    and {!close} returns after the drop. A reopened name is a new device,
-    with values of its own. *)
+    loaded on each device and the workspace its code uses there. A key's value
+    on a device is what the key's [init] makes at the first {!Local.get} on that
+    device ({!Local.new_key}), and it lives as long as the device. Once the
+    device's driver's stop ({!Rig_edge.Driver.val-stop}) has returned, rig drops
+    the value, so the memory it holds can return, and {!close} returns after the
+    drop. A reopened name is a new device, with values of its own. *)
 
 module Local : sig
   type device := t
@@ -2918,29 +2907,27 @@ module Timer : sig
   val submit :
     t ->
     int ->
-    ?waits:Point.t array ->
     Submission.t ->
     buffers:Buffer.t array ->
     args:Submission.args array ->
     Point.t
-  (** [submit t i ~waits s ~buffers ~args] is {!submit}[ ~waits s ~buffers
-      ~args] with its work timed as step [i] of [t], replacing the work [i]
-      had, whether or not a profile is being taken. Where a profile taken
-      at the submit records the work ({!Profile.Work}), it records the same
-      times. A submission with no parts times nothing. *)
+  (** [submit t i s ~buffers ~args] is {!submit}[ s ~buffers ~args] with its
+      work timed as step [i] of [t], replacing the work [i] had, whether or not
+      a profile is being taken. Where a profile taken at the submit records the
+      work ({!Profile.Work}), it records the same times. A submission with no
+      parts times nothing. *)
 
   val read : t -> int array
-  (** [read t] waits for each step's work and is, for each step, the time
-      in nanoseconds from when its device started the work to when it ended
-      it, as its driver wrote them, [0] for a step given no work and [-1]
-      where the driver did not time it. It gives back what [t] holds.
+  (** [read t] waits for each step's work and is, for each step, the time in
+      nanoseconds from when its device started the work to when it ended it, as
+      its driver wrote them, [0] for a step given no work and [-1] where the
+      driver did not time it. It gives back what [t] holds.
 
       Raises {!Lost} if a step's device is lost, or closed ({!close}), before
       [read] has read its times, having given back what [t] holds. *)
 
   val drop : t -> unit
-  (** [drop t] gives back what [t] holds, unread, as after a run that
-      raised. *)
+  (** [drop t] gives back what [t] holds, unread, as after a run that raised. *)
 end
 
 val time_pairs : t -> int

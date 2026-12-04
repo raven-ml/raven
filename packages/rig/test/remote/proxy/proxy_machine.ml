@@ -447,7 +447,7 @@ let copy_submission d ~src ~dst =
   Sub.make d
     [| Sub.(copy ~src:(Buffer src) ~dst:(Buffer dst)) |]
 
-let submit ?waits s = Rig.submit ?waits s ~buffers:[||] ~args:[||]
+let submit s = Rig.submit s ~buffers:[||] ~args:[||]
 
 let lost_w =
   Testable.structural ~pp:(fun ppf -> function

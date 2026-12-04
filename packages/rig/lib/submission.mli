@@ -43,11 +43,10 @@
       compares, and whether the side is this process's memory and the
       device's own memory.
     + It collects, per other device, the greatest point the work follows
-      ([caml_rig_call_collect]), with the caller's waits, and writes each
-      entry ref's value into the call's blocks. A submission with a copy
-      that has a slot end hands its driver the call's duplicate of its
-      parts. The call sets each such copy's fields from its buffers once it
-      has checked their lengths and overlap.
+      ([caml_rig_call_collect]), and writes each entry ref's value into the
+      call's blocks. A submission with a copy that has a slot end hands its
+      driver the call's duplicate of its parts. The call sets each such copy's
+      fields from its buffers once it has checked their lengths and overlap.
     + For each point not done, it waits on the host, or commits the
       producer's work and adds a wait in the device's queue. The device waits
       in its queue for a producer it can read ({!Def.live}'s [pairs]), up
@@ -135,10 +134,8 @@ val make :
 val address : t -> buffer -> int
 (** [address s b] is {!Rig.Submission.address}[ s b]. *)
 
-val submit :
-  ?waits:int array -> t -> buffers:buffer array -> args:args array -> int
-(** [submit ~waits s ~buffers ~args] is {!Rig.submit}[ ~waits s ~buffers
-    ~args]. *)
+val submit : t -> buffers:buffer array -> args:args array -> int
+(** [submit s ~buffers ~args] is {!Rig.submit}[ s ~buffers ~args]. *)
 
 (** {!Rig.Timer}. *)
 module Timer : sig
@@ -151,15 +148,9 @@ module Timer : sig
   (** [make n] is {!Rig.Timer.make}[ n]. *)
 
   val submit :
-    t ->
-    int ->
-    ?waits:int array ->
-    submission ->
-    buffers:buffer array ->
-    args:args array ->
-    int
-  (** [submit t i ~waits s ~buffers ~args] is {!Rig.Timer.submit}[ t i
-      ~waits s ~buffers ~args]. *)
+    t -> int -> submission -> buffers:buffer array -> args:args array -> int
+  (** [submit t i s ~buffers ~args] is
+      {!Rig.Timer.submit}[ t i s ~buffers ~args]. *)
 
   val read : t -> int array
   (** [read t] is {!Rig.Timer.read}[ t]. *)
@@ -174,37 +165,33 @@ val time_pairs : device -> int
 val submit_state : unit -> int
 (** [submit_state ()] is {!Rig.submit_state}[ ()]. *)
 
-val run_copy : device -> waits:int array -> src:buffer -> dst:buffer -> int
-(** [run_copy d ~waits ~src ~dst] submits a copy of [src] into [dst] on [d]'s
-    copy engine, after the points of [waits], and is its point. It submits
-    [d]'s submission of the one part [copy ~src:(Slot 0) ~dst:(Slot 1)], made
-    once per device. [d] must reach both buffers. They are [d]'s,
-    or, for a device of another machine, one of them may be this process's
-    memory. It raises as {!Rig.Submission.make} and {!Rig.submit} do. *)
+val run_copy : device -> src:buffer -> dst:buffer -> int
+(** [run_copy d ~src ~dst] submits a copy of [src] into [dst] on [d]'s copy
+    engine, and is its point. It submits [d]'s submission of the one part
+    [copy ~src:(Slot 0) ~dst:(Slot 1)], made once per device. [d] must reach
+    both buffers. They are [d]'s, or, for a device of another machine, one of
+    them may be this process's memory. It raises as {!Rig.Submission.make} and
+    {!Rig.submit} do. *)
 
 exception Never of string
 (** [Never why] is what {!run_boxes} raises where [d]'s driver takes no
-    submission of its parts ([RIG_NEVER] from its [room]), [why] the text
-    of the [Invalid_argument] that {!submit}, {!run_copy} and {!run_set}
-    raise then. *)
+    submission of its parts ([RIG_NEVER] from its [room]), [why] the text of the
+    [Invalid_argument] that {!submit}, {!run_copy} and {!run_set} raise then. *)
 
-val run_boxes :
-  device -> waits:int array -> src:buffer -> dst:buffer -> box array -> int
-(** [run_boxes d ~waits ~src ~dst boxes] is {!run_copy} of the rows of each
-    box of [boxes], in order, from [src] into [dst]. It makes [d]'s
-    submission of one part per box for the call. Each box must fit [src]
-    and [dst] ({!Rig.Buffer.type-box}), which nothing checks. It raises
-    {!Never} where {!run_copy} raises [Invalid_argument] for parts that
-    never fit, and otherwise as {!run_copy} does. *)
+val run_boxes : device -> src:buffer -> dst:buffer -> box array -> int
+(** [run_boxes d ~src ~dst boxes] is {!run_copy} of the rows of each box of
+    [boxes], in order, from [src] into [dst]. It makes [d]'s submission of one
+    part per box for the call. Each box must fit [src] and [dst]
+    ({!Rig.Buffer.type-box}), which nothing checks. It raises {!Never} where
+    {!run_copy} raises [Invalid_argument] for parts that never fit, and
+    otherwise as {!run_copy} does. *)
 
-val run_set : device -> waits:int array -> dst:buffer -> char -> int
-(** [run_set d ~waits ~dst c] submits a fill of [dst] with [c] on [d]'s copy
-    engine, after the points of [waits], and is its point. It submits [d]'s
-    submission of the one part [set ~dst:(Slot 0) c], made at [c]'s first
-    fill on [d]. [dst] must be [d]'s. It raises as
-    {!Rig.Submission.make} and {!Rig.submit} do. *)
+val run_set : device -> dst:buffer -> char -> int
+(** [run_set d ~dst c] submits a fill of [dst] with [c] on [d]'s copy engine,
+    and is its point. It submits [d]'s submission of the one part
+    [set ~dst:(Slot 0) c], made at [c]'s first fill on [d]. [dst] must be [d]'s.
+    It raises as {!Rig.Submission.make} and {!Rig.submit} do. *)
 
 val mark : unit -> int
-(** [mark ()] submits the host's submission of no part, made once, and is
-    its point: the next value of the host's timeline, reached when it
-    returns. *)
+(** [mark ()] submits the host's submission of no part, made once, and is its
+    point: the next value of the host's timeline, reached when it returns. *)

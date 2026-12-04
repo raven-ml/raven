@@ -58,12 +58,6 @@ let record ps src dst bytes start =
              stop = Profile.now ();
            })
 
-(* The points of [waits], waited for on the host. *)
-let wait_all waits =
-  for i = 0 to Array.length waits - 1 do
-    Dev.wait_point 0 true (Array.unsafe_get waits i)
-  done
-
 (* Boxes *)
 
 let row ?(src_offset = 0) ?(dst_offset = 0) n =
@@ -287,72 +281,67 @@ let move_boxes_into fn transfer src dst boxes =
 (* The host's transfer's point, made once. *)
 let on_host_done = Some 0
 
-(* The host's waits before it moves bytes from [src] to [dst]: the points of
-   [waits] and the work it follows. Into a staging half ([into_half]) it
-   waits for nothing on [dst]: no unfinished work uses the bytes it writes
-   ([through]). *)
-let host_waits ~waits ~into_half src dst =
-  wait_all waits;
+(* The host's waits before it moves bytes from [src] to [dst]: the work it
+   follows. Into a staging half ([into_half]) it waits for nothing on [dst]: no
+   unfinished work uses the bytes it writes ([through]). *)
+let host_waits ~into_half src dst =
   Buffer.wait_points src Buffer.Read;
   if not into_half then Buffer.wait_points dst Buffer.Read_write
 
 (* The host's copy of [boxes] from [src] to [dst], after [host_waits]. *)
-let on_host fn ~waits ~into_half transfer src dst boxes =
+let on_host fn ~into_half transfer src dst boxes =
   let ps = asking () in
   let start = asked ps in
-  host_waits ~waits ~into_half src dst;
+  host_waits ~into_half src dst;
   move_boxes_into fn transfer src dst boxes;
   record ps src dst (total boxes) start;
   on_host_done
 
 (* [on_host] of the run of [n] bytes from byte [s] of [src] to byte [t] of
    [dst]. *)
-let on_host_run fn ~waits ~into_half transfer src s dst t n =
+let on_host_run fn ~into_half transfer src s dst t n =
   let ps = asking () in
   let start = asked ps in
-  host_waits ~waits ~into_half src dst;
+  host_waits ~into_half src dst;
   move_run_into fn transfer src s dst t n;
   record ps src dst n start;
   on_host_done
 
 (* [m] as [d]'s copy engine takes it, or [None] for a copy through staging
-   memory. A device of another machine takes this process's memory as it is,
-   its driver carrying the bytes. Another device takes memory on it, its own
-   or a borrow on it, and memory the host does not page, which it maps for
-   copies until the memory returns. Memory the host pages it takes only
-   through a borrow the copy names, so a copy locks none of it. *)
+   memory. A device of another machine takes this process's memory as it is, its
+   driver carrying the bytes. Another device takes memory on it, its own or a
+   borrow on it, and memory the host does not page, which it maps for copies
+   until the memory returns. Memory the host pages it takes only through a
+   borrow the copy names, so a copy locks none of it. *)
 let mine d m =
   if (not (Dev.same_machine d Dev.host)) && local m then Some m
   else if m.dev == d then Some m
   else if Memory.paged m.alloc then None
   else Memory.reach_kept d m
 
-(* A copy of the run of [n] bytes from byte [s] of [src] to byte [t] of
-   [dst] on [d]'s copy engine, which maps both, after the points of [waits],
-   as [d]'s cached copy of one run. Its submit records it. *)
-let on_queue_run ~waits d src s dst t n =
+(* A copy of the run of [n] bytes from byte [s] of [src] to byte [t] of [dst] on
+   [d]'s copy engine, which maps both, as [d]'s cached copy of one run. Its
+   submit records it. *)
+let on_queue_run d src s dst t n =
   match (d.live.copy_engine, mine d src.mem, mine d dst.mem) with
   | Some _, Some sm, Some tm ->
-      Some
-        (Submission.run_copy d ~waits ~src:(sub src sm s n)
-           ~dst:(sub dst tm t n))
+      Some (Submission.run_copy d ~src:(sub src sm s n) ~dst:(sub dst tm t n))
   | _ -> None
 
-(* [boxes] on [d]'s copy engine as one submission, or, where [d]'s driver
-   takes no submission that large, as several in order, each after the
-   points of [waits]: the boxes halved, then a box's rows halved. Device
-   order runs them one after the other, so a byte two boxes write holds the
-   later box's. Is the last one's point. A box of one row that never fits
-   raises as a submit does. *)
-let rec run_boxes ~waits d src dst boxes =
-  match Submission.run_boxes d ~waits ~src ~dst boxes with
+(* [boxes] on [d]'s copy engine as one submission, or, where [d]'s driver takes
+   no submission that large, as several in order: the boxes halved, then a box's
+   rows halved. Device order runs them one after the other, so a byte two boxes
+   write holds the later box's. Is the last one's point. A box of one row that
+   never fits raises as a submit does. *)
+let rec run_boxes d src dst boxes =
+  match Submission.run_boxes d ~src ~dst boxes with
   | p -> p
   | exception Submission.Never why ->
       let n = Array.length boxes in
       if n > 1 then begin
         let h = n / 2 in
-        ignore (run_boxes ~waits d src dst (Array.sub boxes 0 h) : int);
-        run_boxes ~waits d src dst (Array.sub boxes h (n - h))
+        ignore (run_boxes d src dst (Array.sub boxes 0 h) : int);
+        run_boxes d src dst (Array.sub boxes h (n - h))
       end
       else
         let x = boxes.(0) in
@@ -367,21 +356,20 @@ let rec run_boxes ~waits d src dst boxes =
               dst_offset = x.dst_offset + (h * x.dst_pitch);
             }
           in
-          ignore (run_boxes ~waits d src dst [| { x with rows = h } |] : int);
-          run_boxes ~waits d src dst [| rest |]
+          ignore (run_boxes d src dst [| { x with rows = h } |] : int);
+          run_boxes d src dst [| rest |]
 
-(* A copy of [boxes] on [d]'s copy engine between buffers [d] maps, after the
-   points of [waits], as [run_boxes], or [on_queue_run] for a box of one
-   run. *)
-let on_queue ~waits d src dst boxes =
+(* A copy of [boxes] on [d]'s copy engine between buffers [d] maps, as
+   [run_boxes], or [on_queue_run] for a box of one run. *)
+let on_queue d src dst boxes =
   match boxes with
   | [| x |] when one_run x ->
-      on_queue_run ~waits d src x.src_offset dst x.dst_offset (box_bytes x)
+      on_queue_run d src x.src_offset dst x.dst_offset (box_bytes x)
   | _ -> (
       match (d.live.copy_engine, mine d src.mem, mine d dst.mem) with
       | Some _, Some s, Some t ->
           let src = { src with mem = s } and dst = { dst with mem = t } in
-          Some (run_boxes ~waits d src dst boxes)
+          Some (run_boxes d src dst boxes)
       | _ -> None)
 
 (* The device whose copy engine runs a transfer to or from [b]: [b]'s
@@ -401,23 +389,23 @@ let queue_side src dst = if local src.mem then dst else src
    buffers later follows a queued copy by their stamps. The host records its
    transfer, a submit a queued one. Is the transfer's point, [0] for the
    host's, or [None] where no transfer runs it. *)
-let direct fn ~waits ~into_half src dst boxes =
+let direct fn ~into_half src dst boxes =
   match transfer src dst with
-  | Host t -> on_host fn ~waits ~into_half t src dst boxes
+  | Host t -> on_host fn ~into_half t src dst boxes
   | Staged -> None
   | Queued ->
       let d = runner (queue_side src dst) in
-      if Dev.is_io d then None else on_queue ~waits d src dst boxes
+      if Dev.is_io d then None else on_queue d src dst boxes
 
 (* [direct] of the run of [n] bytes from byte [s] of [src] to byte [t] of
    [dst], which builds no box. *)
-let direct_run fn ~waits ~into_half src s dst t n =
+let direct_run fn ~into_half src s dst t n =
   match transfer src dst with
-  | Host h -> on_host_run fn ~waits ~into_half h src s dst t n
+  | Host h -> on_host_run fn ~into_half h src s dst t n
   | Staged -> None
   | Queued ->
       let d = runner (queue_side src dst) in
-      if Dev.is_io d then None else on_queue_run ~waits d src s dst t n
+      if Dev.is_io d then None else on_queue_run d src s dst t n
 
 (* One leg of a staged copy, which a device's queue runs without the host
    waiting. A leg runs in one transfer by construction: one that finds none,
@@ -428,11 +416,11 @@ let leg_of fn src dst = function
       invalid_argf "Rig.%s: no device copies between %s and %s" fn
         src.mem.dev.name dst.mem.dev.name
 
-let leg fn ~waits ~into_half src dst boxes =
-  leg_of fn src dst (direct fn ~waits ~into_half src dst boxes)
+let leg fn ~into_half src dst boxes =
+  leg_of fn src dst (direct fn ~into_half src dst boxes)
 
-let leg_run fn ~waits ~into_half src s dst t n =
-  leg_of fn src dst (direct_run fn ~waits ~into_half src s dst t n)
+let leg_run fn ~into_half src s dst t n =
+  leg_of fn src dst (direct_run fn ~into_half src s dst t n)
 
 (* Staging memory
 
@@ -863,17 +851,17 @@ let out_of_half base p =
 (* The leg that moves the piece [p] from [src] into the half [h] from byte
    [base], and the one out of [h] into [dst]: a run where [p] is one box of
    one run, which builds no box. *)
-let leg_into fn ~waits src h base p =
+let leg_into fn src h base p =
   match p.boxes with
   | [| x |] when one_run x ->
-      leg_run fn ~waits ~into_half:true src x.src_offset h base p.bytes
-  | _ -> leg fn ~waits ~into_half:true src h (into_half base p)
+      leg_run fn ~into_half:true src x.src_offset h base p.bytes
+  | _ -> leg fn ~into_half:true src h (into_half base p)
 
-let leg_out_of fn ~waits h base dst p =
+let leg_out_of fn h base dst p =
   match p.boxes with
   | [| x |] when one_run x ->
-      leg_run fn ~waits ~into_half:false h base dst x.dst_offset p.bytes
-  | _ -> leg fn ~waits ~into_half:false h dst (out_of_half base p)
+      leg_run fn ~into_half:false h base dst x.dst_offset p.bytes
+  | _ -> leg fn ~into_half:false h dst (out_of_half base p)
 
 (* The bytes of the half [h] from its piece's start past which [writer]'s pieces
    [ps] leave nothing to pack behind: those of one piece the host writes, and
@@ -1004,21 +992,21 @@ let through fn d ps ~writer ~src_side ~dst_side ~ahead ~into ~out_of =
 
 (* Through staging memory, from a device's or the host's side into the
    other's. *)
-let rec staged fn ~waits src dst boxes =
+let rec staged fn src dst boxes =
   let ps = pieces boxes in
-  if two_stages src dst then between fn ~waits src dst ps
+  if two_stages src dst then between fn src dst ps
   else
     through fn (stage_for src dst) ps
       ~writer:(if runs src then Device else Host)
       ~src_side:(Some src) ~dst_side:(Some dst) ~ahead:(runs src)
-      ~into:(fun h base p -> leg_into fn ~waits src h base p)
-      ~out_of:(fun h base p -> leg_out_of fn ~waits h base dst p)
+      ~into:(fun h base p -> leg_into fn src h base p)
+      ~out_of:(fun h base p -> leg_out_of fn h base dst p)
 
 (* Between two devices that each stage through their own memory: [src]'s
    device fills a half of its stage, the host moves the half's bytes into a
    half of [dst]'s device's stage, and that device drains it. The leg into the
    next half runs while the host moves the last. *)
-and between fn ~waits src dst ps =
+and between fn src dst ps =
   let n = Array.length ps in
   let pack = packs Host ps and size = widest ps 0 0 in
   holding (runner src) Device ~pack:0 ~size ~two:(n > 1) (fun a0 a1 ->
@@ -1030,7 +1018,7 @@ and between fn ~waits src dst ps =
           (* Each stage is its runner's own memory, which its legs name as
              it is. *)
           let into k =
-            let p = leg_into fn ~waits src (alternate ha0 ha1 k) 0 ps.(k) in
+            let p = leg_into fn src (alternate ha0 ha1 k) 0 ps.(k) in
             ignore (pipelined n p : int)
           in
           let last = ref 0 in
@@ -1040,10 +1028,8 @@ and between fn ~waits src dst ps =
             let ha = alternate ha0 ha1 k and hb = alternate hb0 hb1 k in
             if k >= 2 then Buffer.wait hb Buffer.Read_write;
             let base = piece_base base0 k in
-            ignore
-              (leg_run fn ~waits ~into_half:true ha 0 hb base ps.(k).bytes
-                : int);
-            last := pipelined n (leg_out_of fn ~waits hb base dst ps.(k))
+            ignore (leg_run fn ~into_half:true ha 0 hb base ps.(k).bytes : int);
+            last := pipelined n (leg_out_of fn hb base dst ps.(k))
           done;
           a0.cursor <- a0.bytes;
           a1.cursor <- a1.bytes;
@@ -1054,18 +1040,18 @@ and between fn ~waits src dst ps =
 (* Copies [boxes] from [src] to [dst] through the staging memory, where no
    transfer copies them directly, recording each transfer that ran, and is
    the point of the last. *)
-let undirected fn ~waits src dst boxes =
+let undirected fn src dst boxes =
   let sd = src.mem.dev and dd = dst.mem.dev in
   if (far sd || far dd) && not (hosted src || hosted dst) then
     invalid_argf "Rig.%s: no device copies between %s and %s" fn sd.name
       dd.name
-  else staged fn ~waits src dst boxes
+  else staged fn src dst boxes
 
 (* [undirected]'s copy, directly where one transfer runs it. *)
-let route fn ~waits src dst boxes =
-  match direct fn ~waits ~into_half:false src dst boxes with
+let route fn src dst boxes =
+  match direct fn ~into_half:false src dst boxes with
   | Some p -> p
-  | None -> undirected fn ~waits src dst boxes
+  | None -> undirected fn src dst boxes
 
 (* The checks of a copy that need no claim. An io device's write of its memory
    from a borrow of its own pages, or its read into them, can wait on itself
@@ -1094,43 +1080,35 @@ let prepare src dst =
   Memory.drain sd;
   if dd != sd then Memory.drain dd
 
-let claimed fn ~waits src dst boxes =
-  prepare src dst;
-  if Array.length boxes = 0 then begin
-    wait_all waits;
-    0
-  end
-  else route fn ~waits src dst boxes
-
-(* A point of the host for [p], the point of a copy's last transfer, [0] for
-   the host's, whose copy is done. *)
+(* A point of the host for [p], the point of a copy's last transfer, [0] for the
+   host's, whose copy is done. *)
 let point p = if p = 0 then Submission.mark () else p
 
 (* [submit_copy] under its claims, a top-level function, so that taking them
    builds no closure. *)
-let queue src dst (waits, boxes) =
-  claimed "Buffer.submit_copy" ~waits src dst boxes
+let queue src dst boxes =
+  prepare src dst;
+  if Array.length boxes = 0 then 0 else route "Buffer.submit_copy" src dst boxes
 
-let submit_copy ?(waits = [||]) ~src ~dst boxes =
+let submit_copy ~src ~dst boxes =
   let fn = "Buffer.submit_copy" in
   Dev.check_held fn;
   let boxes = fitting fn ~src ~dst boxes in
   check fn src dst;
-  point (Claim.reading2 fn src dst queue (waits, boxes))
+  point (Claim.reading2 fn src dst queue boxes)
 
-(* [copy]'s transfer of its [n] bytes on [d]'s queue, as [direct] picks
-   [d], as [d]'s cached copy of one run, or through staging memory where [d]
-   does not map both sides. *)
+(* [copy]'s transfer of its [n] bytes on [d]'s queue, as [direct] picks [d], as
+   [d]'s cached copy of one run, or through staging memory where [d] does not
+   map both sides. *)
 let queued_run fn d src dst n =
   match (d.live.copy_engine, mine d src.mem, mine d dst.mem) with
   | Some _, Some s, Some t ->
-      Submission.run_copy d ~waits:[||] ~src:(sub src s 0 n)
-        ~dst:(sub dst t 0 n)
-  | _ -> undirected fn ~waits:[||] src dst [| row n |]
+      Submission.run_copy d ~src:(sub src s 0 n) ~dst:(sub dst t 0 n)
+  | _ -> undirected fn src dst [| row n |]
 
-(* [copy] under its claims, through its wait. The host's copy of one run
-   builds no box, so it allocates nothing but an io read's arrays of one,
-   and a queue's builds no box either. *)
+(* [copy] under its claims, through its wait. The host's copy of one run builds
+   no box, so it allocates nothing but an io read's arrays of one, and a queue's
+   builds no box either. *)
 let copied src dst n =
   let fn = "Buffer.copy" in
   prepare src dst;
@@ -1146,12 +1124,12 @@ let copied src dst n =
     | Queued ->
         let d = runner (queue_side src dst) in
         let p =
-          if Dev.is_io d then undirected fn ~waits:[||] src dst [| row n |]
+          if Dev.is_io d then undirected fn src dst [| row n |]
           else queued_run fn d src dst n
         in
         if p <> 0 then Dev.wait_point 0 true p
     | Staged ->
-        let p = route fn ~waits:[||] src dst [| row n |] in
+        let p = route fn src dst [| row n |] in
         if p <> 0 then Dev.wait_point 0 true p
 
 let copy ~src ~dst =
@@ -1188,7 +1166,7 @@ let upload fn dst put =
                 put h (base + p.ats.(i)) x.dst_offset x.width
               done;
               0)
-            ~out_of:(fun h base p -> leg_out_of fn ~waits:[||] h base dst p)
+            ~out_of:(fun h base p -> leg_out_of fn h base dst p)
         in
         if p <> 0 then Dev.wait_point 0 true p)
 
@@ -1205,7 +1183,7 @@ let download fn src take =
         ignore
           (through fn (stage_with src) (pieces [| row n |]) ~writer:Device
              ~src_side:(Some src) ~dst_side:None ~ahead:true
-             ~into:(fun h base p -> leg_into fn ~waits:[||] src h base p)
+             ~into:(fun h base p -> leg_into fn src h base p)
              ~out_of:(fun h base p ->
                Buffer.wait h Buffer.Read;
                for i = 0 to Array.length p.boxes - 1 do
@@ -1294,34 +1272,29 @@ let fill_io fn b c =
   go 0
 
 (* Fills [b] with [c] on the copy engine of the device that runs its legs
-   ([runner]), reading no memory, after the points of [waits]: the fill's
-   point. *)
-let fill_on_engine fn ~waits b c =
+   ([runner]), reading no memory: the fill's point. *)
+let fill_on_engine fn b c =
   let d = runner b in
   match (d.live.copy_engine, mine d b.mem) with
   | Some _, Some m when not (Dev.is_io d) ->
-      Submission.run_set d ~waits ~dst:{ b with mem = m } c
+      Submission.run_set d ~dst:{ b with mem = m } c
   | _ -> invalid_argf "Rig.%s: no device sets the bytes of %s" fn b.mem.dev.name
 
-(* A fill of [b], which the host does not move, under a read claim on it: the
-   io device writes an io device's memory, and a copy engine sets any other.
-   Is its point, [0] for the host's. *)
-let filled fn ~waits b c =
+(* A fill of [b], which the host does not move, under a read claim on it: the io
+   device writes an io device's memory, and a copy engine sets any other. Is its
+   point, [0] for the host's. *)
+let filled fn b c =
   Memory.check_owner b.mem;
   Memory.drain b.mem.dev;
-  if Buffer.length b > 0 && not (io_owned b.mem) then
-    fill_on_engine fn ~waits b c
+  if Buffer.length b > 0 && not (io_owned b.mem) then fill_on_engine fn b c
   else begin
-    wait_all waits;
     if Buffer.length b > 0 then fill_io fn b c;
     0
   end
 
 (* Where the host addresses [b] or writes its window, the host sets its bytes
-   after the points of [waits] and the work it follows, holding a read claim
-   on [b]. *)
-let fill_host fn ~waits b c =
-  wait_all waits;
+   after the work it follows, holding a read claim on [b]. *)
+let fill_host fn b c =
   if Buffer.windowed b then
     Claim.stored fn b
       (fun () -> Buffer.set_bytes (Buffer.at_window b) 0 (Buffer.length b) c)
@@ -1338,27 +1311,27 @@ let fill_host fn ~waits b c =
 (* Whether the host sets [b]'s bytes for a fill. *)
 let host_filled b = host_moved b || Buffer.windowed b
 
-let submit_fill ?(waits = [||]) b c =
+let submit_fill b c =
   let fn = "Buffer.submit_fill" in
   Dev.check_held fn;
   writable fn b;
   if host_filled b then begin
-    fill_host fn ~waits b c;
+    fill_host fn b c;
     Submission.mark ()
   end
   else begin
     Buffer.check_live fn b;
-    point (Claim.reading fn b (fun () -> filled fn ~waits b c))
+    point (Claim.reading fn b (fun () -> filled fn b c))
   end
 
 let fill b c =
   let fn = "Buffer.fill" in
   Dev.check_held fn;
   writable fn b;
-  if host_filled b then fill_host fn ~waits:[||] b c
+  if host_filled b then fill_host fn b c
   else begin
     Buffer.check_live fn b;
     Claim.reading fn b (fun () ->
-        let p = filled fn ~waits:[||] b c in
+        let p = filled fn b c in
         if p <> 0 then Dev.wait_point 0 true p)
   end

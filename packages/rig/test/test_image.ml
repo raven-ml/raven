@@ -15,8 +15,7 @@ module Image = Rig.Image
 module P = Rig_support.Polled
 module Support = Rig_support
 
-let submit ?(buffers = [||]) ?(args = [||]) ?waits s =
-  Rig.submit ?waits s ~buffers ~args
+let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
 let count call p = List.length (List.filter (( = ) call) (P.log p))
 let load d binary = require_ok ~pp:Format.pp_print_string (Image.load d binary)

@@ -945,7 +945,6 @@ static void grow(void **a, int *c, int want, size_t size) {
    buffers. */
 static inline __attribute__((always_inline)) void
 add_point(struct rig_call *r, int own, uint64_t own_base, uint64_t p) {
-  if (p == 0) return;
   if (RIG_INDEX(p) == own && RIG_VALUE(p) > own_base) return;
   uint64_t base = 0;
   int based = 0;
@@ -1021,9 +1020,9 @@ static _Atomic uint64_t *add_memory(struct rig_call *r, int own,
 /* Writes each entry ref's value into the call [v_c]'s blocks, after the
    values ([caml_rig_call_args]), and sets its parts for its copies.
    Collects in [v_c] the points [v_s]'s work follows, the greatest per other
-   device, with the points of [v_waits], and reserves the use words its
-   raise stores to. Answers the number of points. */
-value caml_rig_call_collect(value v_s, value v_c, value v_waits) {
+   device, and reserves the use words its raise stores to. Answers the number
+   of points. */
+value caml_rig_call_collect(value v_s, value v_c) {
   const struct rig_sub *s = Sub_val(v_s);
   struct rig_call *r = Call_val(v_c);
   uint8_t *args = r->args;
@@ -1044,8 +1043,6 @@ value caml_rig_call_collect(value v_s, value v_c, value v_waits) {
   for (int k = 0; k < nslots; k++)
     r->slots[k].use = add_memory(r, own, base, r->slots[k].stamps,
                                  (enum rig_use)s->uses[k]);
-  for (mlsize_t k = 0; k < Wosize_val(v_waits); k++)
-    add_point(r, own, base, Unsigned_long_val(Field(v_waits, k)));
   return Val_int(r->npoints);
 }
 

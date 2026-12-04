@@ -25,6 +25,19 @@ let second = 1_000_000_000
 let host = S.host
 let address = S.address
 let alloc g kind n = require_some (N.alloc g kind n)
+let on d b = require_some ~msg:"a borrow of host memory" (B.borrow d b)
+
+(* Submits [producer]'s write of [h]. *)
+let write_by producer h =
+  let s = Rig_support.fixing producer [ (h, Rig.Read_write) ] in
+  ignore (Rig.submit s ~buffers:[||] ~args:[||] : Rig.Point.t)
+
+(* [d]'s read of host memory that [producer]'s work, submitted here, writes:
+   work that uses it follows that work. *)
+let behind producer d =
+  let h = Rig_support.shared () in
+  write_by producer h;
+  (on d h, Rig.Read)
 let still = Rig_gpu_support.still
 
 (* Waits for [g]'s word to reach [v], then checks that it stays at [v] for
@@ -628,13 +641,15 @@ let high_word () =
   Fun.protect ~finally:(fun () -> Rig.close pd) @@ fun () ->
   let word = require_some (P.locate (P.facts p).word).host in
   at_least int ~msg:"the word's host address" ~than:(1 lsl 40) word;
-  let empty = Rig.Submission.make pd [||] in
-  let point = Rig.submit empty ~buffers:[||] ~args:[||] in
+  let after = behind pd t.d in
   let b = alloc t.g Pinned 16 in
   H.set64 (host b) 0;
   let l = S.launches t.g in
-  let s = Rig.Submission.make t.d [| S.words (release l (address b) 9) |] in
-  let v = Rig.submit s ~waits:[| point |] ~buffers:[||] ~args:[||] in
+  let s =
+    Rig.Submission.make ~fixed:[ after ] t.d
+      [| S.words (release l (address b) 9) |]
+  in
+  let v = Rig.submit s ~buffers:[||] ~args:[||] in
   held_at t.g (Rig.Point.value v - 1) ~ms:20;
   ignore (P.run p);
   Rig.Point.wait v;
@@ -651,12 +666,9 @@ let many_waits () =
   let producers = List.init 300 (fun i -> P.open_ (strf "POLLED:wait-%d" i)) in
   let close () = List.iter (fun (d, _) -> Rig.close d) producers in
   Fun.protect ~finally:close @@ fun () ->
-  let point (d, _) =
-    Rig.submit (Rig.Submission.make d [||]) ~buffers:[||] ~args:[||]
-  in
-  let points = Array.of_list (List.map point producers) in
-  let s = Rig.Submission.make t.d [||] in
-  let v = Rig.submit s ~waits:points ~buffers:[||] ~args:[||] in
+  let afters = List.map (fun (d, _) -> behind d t.d) producers in
+  let s = Rig.Submission.make ~fixed:afters t.d [||] in
+  let v = Rig.submit s ~buffers:[||] ~args:[||] in
   let reached = List.filter (fun (_, p) -> P.queued p = 0) producers in
   equal int ~msg:"producers reached on the host" 0 (List.length reached);
   List.iter (fun (_, p) -> ignore (P.run p)) producers;
@@ -990,11 +1002,11 @@ let launches_wrap () =
   equal (array int) (Array.init n Fun.id) (words out ~at:0 n)
 
 (* A submission of [n] launches on [d], launch [i] writing [i] into the 32-bit
-   word [i] of its buffer, and its values. *)
-let numbered d n =
+   word [i] of its buffer, and its values. It also uses the [fixed] memory. *)
+let numbered ?(fixed = []) d n =
   let image = launch_image d in
   let s =
-    Sub.make d
+    Sub.make ~fixed d
       (Array.init n (fun _ ->
            launch_part image "ids" ~params:24 [| refer 0 0 |]))
   in
@@ -1179,12 +1191,14 @@ let rings_trimmed_queued () =
   Fun.protect ~finally:(fun () -> Rig.close pd) @@ fun () ->
   ignore (launch_image t.d);
   ignore (snd (numbered_submit t.d 1) ());
+  let h = Rig_support.shared () in
+  let read = (on t.d h, Rig.Read) in
   let one = mapped_trimmed t in
-  let point = Rig.submit (Sub.make pd [||]) ~buffers:[||] ~args:[||] in
+  write_by pd h;
   let n = 16_384 in
   let out = B.create t.d (4 * n) and next = B.create t.d 4 in
-  let s, args = numbered t.d n in
-  let held = Rig.submit s ~waits:[| point |] ~buffers:[| out |] ~args in
+  let s, args = numbered ~fixed:[ read ] t.d n in
+  let held = Rig.submit s ~buffers:[| out |] ~args in
   Rig.free_cache t.d;
   greater int ~msg:"while its launches wait" ~than:one (mapped_bytes ());
   let after = submitted (numbered t.d 1) ~buffers:[| next |] in
@@ -1194,7 +1208,8 @@ let rings_trimmed_queued () =
   equal int ~msg:"once both ran" one (mapped_trimmed t);
   equal (array int) ~msg:"the held words" (Array.init n Fun.id)
     (words out ~at:0 n);
-  equal (array int) ~msg:"the next words" [| 0 |] (words next ~at:0 1)
+  equal (array int) ~msg:"the next words" [| 0 |] (words next ~at:0 1);
+  ignore (Sys.opaque_identity h)
 
 (* A function whose threads keep 2 KiB of local memory runs as a launch: its
    entry made the channel's local memory serve it. *)
@@ -2029,14 +2044,16 @@ let threads = 256
 let kept w = Array.init threads (fun i -> i + (i mod w))
 
 (* A launch of [image]'s [f], of locals.cu or deep.cu, over [groups] groups of
-   [threads] threads after [waits], into a buffer of its own: its point, and the
-   words it wrote, read once the point is reached. *)
-let launch_kept ?(waits = [||]) d image f =
+   [threads] threads that also uses the [fixed] memory, into a buffer of its
+   own: its point, and the words it wrote, read once the point is reached. *)
+let launch_kept ?(fixed = []) d image f =
   let out = B.create d (4 * threads) in
-  let s = Sub.make d [| launch_part image f ~params:12 [| refer 0 0 |] |] in
+  let s =
+    Sub.make ~fixed d [| launch_part image f ~params:12 [| refer 0 0 |] |]
+  in
   let v = launch_args ~groups:(groups, 1, 1) ~threads:(threads, 1, 1) 12 in
   Bytes.set_int32_le v.Sub.params 8 (Int32.of_int threads);
-  let p = Rig.submit s ~waits ~buffers:[| out |] ~args:[| v |] in
+  let p = Rig.submit s ~buffers:[| out |] ~args:[| v |] in
   let written () =
     Rig.Point.wait p;
     words out ~at:0 threads
@@ -2090,12 +2107,13 @@ let locals_shrunk () =
   computes ~msg:"local39's words after" d locals "local39" 640
 
 (* Work queued before a free_cache keeps the local memory it was placed with: a
-   [local39] launch held behind a Polled point, submitted on [shallow]'s memory
-   once [shallow]'s image went, keeps it through the free_cache that sizes a new
-   one to [local39]. A [local39] launch submitted after runs on the new one,
-   behind the held launch. Once both ran, the new one alone stays. [local0] runs
-   first, so that [local39]'s first entry comes with the held launch and no
-   memory of [local39]'s bytes was made before. *)
+   [local39] launch held behind a Polled device's write of memory it reads,
+   submitted on [shallow]'s memory once [shallow]'s image went, keeps it through
+   the free_cache that sizes a new one to [local39]. A [local39] launch
+   submitted after runs on the new one, behind the held launch. Once both ran,
+   the new one alone stays. [local0] runs first, so that [local39]'s first entry
+   comes with the held launch and no memory of [local39]'s bytes was made
+   before. *)
 let locals_queued () =
   with_recorded @@ fun r d ->
   let module P = Rig_support.Polled in
@@ -2107,8 +2125,8 @@ let locals_queued () =
   computes ~msg:"local0's words" d locals "local0" 16;
   shallow_once d;
   collected d;
-  let point = Rig.submit (Sub.make pd [||]) ~buffers:[||] ~args:[||] in
-  let held, held_words = launch_kept ~waits:[| point |] d locals "local39" in
+  let after = behind pd d in
+  let held, held_words = launch_kept ~fixed:[ after ] d locals "local39" in
   Rig.free_cache d;
   equal (list int) ~msg:"while the launch is held" [ local39; shallow ]
     (local_regions r d);

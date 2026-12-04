@@ -25,16 +25,18 @@ let empty ?(uses = [||]) d =
   if uses = [||] then Sub.make d [||]
   else Sub.make d [| Support.touching uses |]
 
-let submit ?(buffers = [||]) ?(args = [||]) ?waits s =
-  Rig.submit ?waits s ~buffers ~args
+let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
+
+(* [d]'s read of host memory that [producer]'s work, submitted here, writes: a
+   submit that uses it follows that work, and waits on the host for it where
+   [d]'s queue does not wait. *)
+let brake producer d =
+  let m = Support.shared () in
+  ignore (submit (Support.fixing producer [ (m, Rig.Read_write) ]));
+  on d m
 
 (* The values of a submission's one fill, which reads none. *)
 let one = Support.zeros 1
-
-(* Submits [empty ~uses d] over [buffers]. *)
-let touch ?waits uses d buffers =
-  submit ?waits (empty ~uses d) ~buffers ~args:one
-
 let page_bytes = B.paged_from
 
 (* A part that adds 1 to the 64-bit word in a submit's slot 0. *)
@@ -56,6 +58,11 @@ let fn image f = require_some (Rig.Image.resolve image f)
 
 let launch ?(params = 0) ?(refs = [||]) image kernel =
   Sub.launch ~refs (fn image kernel) ~params
+
+(* A launch of ["main"] on [d] whose first 8 bytes of parameters are a submit's,
+   and which reads its slot 0, whose address lands past them. *)
+let reading_main d =
+  launch (functions d) "main" ~params:16 ~refs:[| Sub.read 0 ~at:8 |]
 
 (* The values of a launch of one group of one thread. *)
 let single ?(params = Bytes.empty) () =
@@ -95,7 +102,7 @@ let test_run_keeps () =
   let producer, pp = P.open_ "submit:keeps-producer" in
   let d, _ = P.open_ "submit:keeps" in
   let n = 4096 in
-  let a = submit (empty producer) in
+  let braked = brake producer d in
   P.gate pp;
   let other =
     Domain.spawn (fun () ->
@@ -108,11 +115,17 @@ let test_run_keeps () =
   in
   let at = ref 0 in
   let point =
-    touch [| Sub.write |] d
-      (let w = B.create d n in
-       at := Support.Reader.host w;
-       [| w |])
-      ~waits:[| a |]
+    let s =
+      Sub.make
+        ~fixed:[ (braked, Rig.Read) ]
+        d
+        [| Support.touching [| Sub.write |] |]
+    in
+    submit s ~args:one
+      ~buffers:
+        (let w = B.create d n in
+         at := Support.Reader.host w;
+         [| w |])
   in
   let b = Domain.join other in
   not_equal ~msg:"another domain's buffer's address" int !at
@@ -130,8 +143,9 @@ let in_queue ~completion =
       ~waits_on:[ (completion :> [ `Store | `Host ]) ]
       ("submit:iq-consumer-" ^ name)
   in
-  let a = submit (empty producer) in
-  let b = submit (empty consumer) ~waits:[| a |] in
+  let m = Support.shared () in
+  let a = submit (Support.fixing producer [ (m, Rig.Read_write) ]) in
+  let b = submit (Support.fixing consumer [ (m, Rig.Read) ]) in
   equal (list (pair int int)) [ (P.word_at pp, 1) ] (P.last_waits cp);
   equal int 1 (P.queued pp);
   equal int 1 (P.queued cp);
@@ -147,23 +161,32 @@ let test_room_waits () =
     List.init 12 (fun i ->
         P.open_ (Printf.sprintf "submit:room-waits-producer-%d" i))
   in
-  let points = List.map (fun (d, _) -> submit (empty d)) producers in
+  let written =
+    List.map
+      (fun (d, _) ->
+        let m = Support.shared () in
+        ignore (submit (Support.fixing d [ (m, Rig.Read_write) ]));
+        (m, Rig.Read))
+      producers
+  in
   let consumer, cp = P.open_ ~waits_on:[ `Host ] "submit:room-waits" in
-  ignore (submit (empty consumer) ~waits:(Array.of_list points));
+  ignore (submit (Support.fixing consumer written));
   equal ~msg:"the room's waits" int 12 (P.room_waits cp);
   List.iter (fun (_, p) -> ignore (P.run p)) producers
 
 (* A producer whose word the device cannot map, as a device that maps no host
    memory, is waited for on the host: the submit returns with the producer's
-   work done and no wait in the queue. *)
+   work done and no wait in the queue. The producer writes the consumer's own
+   memory, which the consumer then reads. *)
 let test_unmapped_wait () =
   let producer, pp = P.open_ "submit:unmapped-producer" in
   let consumer, cp =
     P.open_ ~peers:false ~maps_host:false ~waits_on:[ `Host ]
       "submit:unmapped-consumer"
   in
-  let a = submit (empty producer) in
-  ignore (submit (empty consumer) ~waits:[| a |]);
+  let m = B.create consumer 8 in
+  let a = submit (Support.fixing producer [ (m, Rig.Read_write) ]) in
+  ignore (submit (Support.fixing consumer [ (m, Rig.Read) ]));
   equal ~msg:"waits in the queue" int 0 (List.length (P.last_waits cp));
   equal ~msg:"the producer's work" int 0 (P.queued pp);
   equal int (Rig.Point.value a) (Rig.signaled producer)
@@ -283,18 +306,21 @@ let test_fill () =
   equal int 4 (word arg)
 
 (* A submit that raises keeps nothing: the next submit of the submission waits
-   for none of its points. *)
+   for none of its points. The first reads memory whose last write a lost
+   producer never reached, the next other memory. *)
 let test_cleared_on_raise () =
   let d = memory "submit:cleared" in
   let base = Rig.submitted d in
   let producer, pp = P.open_ "submit:cleared-producer" in
-  let point = submit (empty producer) in
+  let m = Support.shared () in
+  let written = on d m in
+  ignore (submit (Support.fixing producer [ (m, Rig.Read_write) ]));
   P.fail pp;
   (try ignore (submit (empty producer)) with Rig.Lost _ -> ());
   let s = empty ~uses:[| Sub.read |] d and b = on d (B.create Rig.host 8) in
   raises_match
     (function Rig.Lost _ -> true | _ -> false)
-    (fun () -> submit s ~buffers:[| b |] ~args:one ~waits:[| point |]);
+    (fun () -> submit s ~buffers:[| written |] ~args:one);
   equal int (base + 1) (Rig.Point.value (submit s ~buffers:[| b |] ~args:one))
 
 (* The device and image that each domain test's submission launches [fill] on,
@@ -612,13 +638,13 @@ let test_run_beside_wait () =
   let producer, pp = P.open_ "submit:beside-producer" in
   let d, p = P.open_ "submit:beside" in
   let base = Rig.submitted d in
-  let s = Sub.make d [| launch (functions d) "main" ~params:8 |] in
-  let point = submit (empty producer) in
+  let s = Sub.make d [| reading_main d |] in
+  let braked = brake producer d in
   let values v = [| single ~params:(words [ v ]) () |] in
   let first = values 41 and second = values 42 in
   P.gate pp;
   let waiting =
-    Domain.spawn (fun () -> submit s ~args:first ~waits:[| point |])
+    Domain.spawn (fun () -> submit s ~args:first ~buffers:[| braked |])
   in
   let finished = ref None in
   Fun.protect
@@ -628,7 +654,7 @@ let test_run_beside_wait () =
     (fun () ->
       Support.await "a sleep at the gate" (fun () -> P.sleepers pp = 1);
       equal ~msg:"the submit beside the wait" int (base + 1)
-        (Rig.Point.value (submit s ~args:second)));
+        (Rig.Point.value (submit s ~args:second ~buffers:[| B.create d 8 |])));
   let finished = Option.get !finished in
   equal ~msg:"the waiting submit" int (base + 2) (Rig.Point.value finished);
   Rig.Point.wait finished;
@@ -642,18 +668,21 @@ let test_run_reentrant () =
   let producer, pp = P.open_ "submit:reentrant-producer" in
   let d, p = P.open_ "submit:reentrant" in
   let base = Rig.submitted d in
-  let s = Sub.make d [| launch (functions d) "main" ~params:8 |] in
-  let point = submit (empty producer) in
+  let s = Sub.make d [| reading_main d |] in
+  let braked = brake producer d and idle = B.create d 8 in
   let values v = [| single ~params:(words [ v ]) () |] in
   let outer_args = values 41 and inner_args = values 42 in
   let inner = ref None in
-  let handle _ = inner := Some (Rig.Point.value (submit s ~args:inner_args)) in
+  let handle _ =
+    inner :=
+      Some (Rig.Point.value (submit s ~args:inner_args ~buffers:[| idle |]))
+  in
   P.interrupt pp;
   let before = Sys.signal Sys.sigint (Sys.Signal_handle handle) in
   let outer =
     Fun.protect
       ~finally:(fun () -> Sys.set_signal Sys.sigint before)
-      (fun () -> submit s ~args:outer_args ~waits:[| point |])
+      (fun () -> submit s ~args:outer_args ~buffers:[| braked |])
   in
   equal ~msg:"the submit inside the wait" (option int) (Some (base + 1)) !inner;
   equal ~msg:"the waiting submit" int (base + 2) (Rig.Point.value outer);
@@ -667,10 +696,14 @@ let test_run_reentrant () =
 let test_rewritten_values () =
   let producer, pp = P.open_ "submit:rewritten-producer" in
   let d, p = P.open_ "submit:rewritten" in
-  let s = Sub.make d [| launch (functions d) "main" ~params:8 |] in
+  let s =
+    Sub.make
+      ~fixed:[ (brake producer d, Rig.Read) ]
+      d
+      [| launch (functions d) "main" ~params:8 |]
+  in
   let params = Bytes.make 8 'a' in
   let args = [| single ~params () |] in
-  let point = submit (empty producer) in
   let rewrites = ref 0 in
   let handle _ =
     Bytes.fill params 0 8 'b';
@@ -682,7 +715,7 @@ let test_rewritten_values () =
   let v =
     Fun.protect
       ~finally:(fun () -> Sys.set_signal Sys.sigint before)
-      (fun () -> submit ~waits:[| point |] ~args s)
+      (fun () -> submit ~args s)
   in
   equal ~msg:"the handler's runs" int 1 !rewrites;
   Rig.Point.wait v;
@@ -935,14 +968,19 @@ let record_trimmed (trim, finished, live, later) =
   let consumer, _ =
     P.open_ ~trim ~waits_on:[ `Host ] (fresh "record-consumer")
   in
-  let waits n a =
-    List.fold_left
-      (fun _ _ -> Some (submit (empty consumer) ~waits:[| a |]))
-      None (List.init n Fun.id)
+  (* A buffer [producer]'s work writes, and [n] reads of it on [consumer]. *)
+  let written () =
+    let m = Support.shared () in
+    ignore (submit (Support.fixing producer [ (m, Rig.Read_write) ]));
+    m
   in
-  let a = submit (empty producer) in
+  let waits n m =
+    let s = Support.fixing consumer [ (m, Rig.Read) ] in
+    List.fold_left (fun _ _ -> Some (submit s)) None (List.init n Fun.id)
+  in
+  let a = written () in
   Option.iter Rig.Point.wait (waits finished a);
-  let b = submit (empty producer) in
+  let b = written () in
   ignore (waits live b : Rig.Point.t option);
   let room = Rig.wait_room consumer in
   cover "a driver with no trim" (not trim);
@@ -980,7 +1018,9 @@ let test_record_untrimmed () =
     P.open_ ~capacity:4 ~grows:max_int ~waits_on:[ `Host ]
       "submit:record-untrimmed"
   in
-  Rig.Point.wait (submit (empty d) ~waits:[| submit (empty producer) |]);
+  let m = Support.shared () in
+  ignore (submit (Support.fixing producer [ (m, Rig.Read_write) ]));
+  Rig.Point.wait (submit (Support.fixing d [ (m, Rig.Read) ]));
   let room = Rig.wait_room d in
   greater ~msg:"the record's room before it grew" int ~than:0 room;
   let during = ref (-1) in

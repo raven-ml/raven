@@ -85,11 +85,24 @@ let watched d n =
 
 (* Submits [ws] on [d], with each buffer of [uses] fixed with its access: its
    point. The parts follow each other by that memory. *)
-let submit ?waits d ws ~uses =
+let submit d ws ~uses =
   let s, buffers, args = Rig_gpu_support.prepare ~fixed:uses d ws in
-  Rig.submit ?waits s ~buffers ~args
+  Rig.submit s ~buffers ~args
 
 let empty_point d = Rig.submit (Sub.make d [||]) ~buffers:[||] ~args:[||]
+
+(* Memory that [producer]'s work writes and [d]'s work reads, so that [d]'s work
+   follows it: host memory both map, or else [producer]'s own memory that [d]
+   maps. The producer's use and [d]'s, or [None] where they share no memory. *)
+let linked producer d =
+  let h = Rig_support.shared () in
+  match (B.borrow producer h, B.borrow d h) with
+  | Some p, Some c -> Some ((p, Rig.Read_write), (c, Rig.Read))
+  | _ -> (
+      let m = B.create producer 64 in
+      match B.borrow d m with
+      | Some c -> Some ((m, Rig.Read_write), (c, Rig.Read))
+      | None -> None)
 
 let copy_part ~dst src =
   Rig_gpu_support.work Sub.(copy ~src:(Buffer src) ~dst:(Buffer dst))
@@ -1801,41 +1814,54 @@ let idle_close (module G : Gpu) () =
 
 (* Opens and closes of a device keep a fixed record per open: rig's line,
    records and reason, and the driver's word and the state reading it needs,
-   which live for the process, beside what the vendor's library keeps. Each
-   open waits for a Polled producer's value, which the device's queue waits
-   for where it maps the producer's word: its drain gives the mapping back
-   once it is Stopped. The law bounds the heaps, which a mapping a kernel
-   driver holds is not in. A warm run of as many opens fills the caches and
-   tables the opens grow to, and each closed device's memory returns at its
-   [free_cache]. The bound is per open, so a leak past it fails at any
-   count; the count sets the room left to a cache the warm run did not fill,
-   eight times what each open keeps below its bound. Over PCI each open boots
-   the GPU's GSP, in about 3.6 s: the 16 opens take a minute. *)
+   which live for the process, beside what the vendor's library keeps. Each open
+   reads host memory a Polled producer's work wrote, which the device's queue
+   waits for where it maps the producer's word: its drain gives the mapping back
+   once it is Stopped. A device that maps no host memory waits for the
+   producer's point on the host instead. The law bounds the heaps, which a
+   mapping a kernel driver holds is not in. A warm run of as many opens fills
+   the caches and tables the opens grow to, and each closed device's memory
+   returns at its [free_cache]. The bound is per open, so a leak past it fails
+   at any count; the count sets the room left to a cache the warm run did not
+   fill, eight times what each open keeps below its bound. Over PCI each open
+   boots the GPU's GSP, in about 3.6 s: the 16 opens take a minute. *)
 let opens = 8
 
 (* What an open keeps of the C heap past its close, per device, a baseline
-   measured on each driver's machine: rig's records, about 1 KiB, the
-   driver's word and what reading it needs, and the vendor's library's own,
-   which neither rig nor the driver can give back. The driver's stop gives
-   back the state it made to run work. Metal's library keeps about 30 bytes
-   of CoreAnalytics messages, and caches that grow by about 10 KB over the
-   first hundreds of opens. *)
+   measured on each driver's machine: rig's records, about 1 KiB, the driver's
+   word and what reading it needs, and the vendor's library's own, which neither
+   rig nor the driver can give back. The driver's stop gives back the state it
+   made to run work. Metal's library keeps about 30 bytes of CoreAnalytics
+   messages, and caches that grow by about 10 KB over the first hundreds of
+   opens. *)
 let kept_c = 4096
 
-(* What an open keeps of the OCaml heap, per device, a baseline measured on
-   each driver's machine: rig's device record and the driver's handle. *)
+(* What an open keeps of the OCaml heap, per device, a baseline measured on each
+   driver's machine: rig's device record and the driver's handle. *)
 let kept_ml = 2048
 
+(* Collects, then frees the caches of [ds] and of the host, whose memory the
+   opens' producers write. *)
 let settle ds =
   Gc.full_major ();
-  List.iter Rig.free_cache ds
+  List.iter Rig.free_cache (Rig.host :: ds)
 
 let open_close (module G : Gpu) () =
   let cycle () =
     let pd, pp = P.open_ "POLLED:cycle" in
     let t = G.open_ () in
     ignore (B.create t.d 1 : B.t);
-    let p = submit t.d [] ~uses:[] ~waits:[| empty_point pd |] in
+    let p =
+      match linked pd t.d with
+      | Some (write, read) ->
+          ignore (submit pd [] ~uses:[ write ] : Rig.Point.t);
+          submit t.d [] ~uses:[ read ]
+      | None ->
+          let q = empty_point pd in
+          ignore (P.run pp : int);
+          Rig.Point.wait q;
+          submit t.d [] ~uses:[]
+    in
     ignore (P.run pp : int);
     Rig.Point.wait p;
     G.close t;
@@ -2093,14 +2119,13 @@ let given_up (module G : Gpu) () =
 
 (* Waits *)
 
-(* A submission that waits for a producer's point runs no work before it: the
-   bytes its work writes stay as they were while the producer's word, read after
-   them, is below the point. [go] makes the producer reach the point; a domain
-   of its own calls it 20 ms after it starts to watch, as the consumer may wait
-   in its submit. *)
-let holds (module G : Gpu) (t : G.t) point go =
-  let pd = Option.get (Rig.Point.device point)
-  and vp = Rig.Point.value point in
+(* A submission whose work reads memory a producer's work writes ([after], its
+   use) runs no work before that work's point: the bytes its work writes stay as
+   they were while the producer's word, read after them, is below the point.
+   [go] makes the producer reach the point; a domain of its own calls it 20 ms
+   after it starts to watch, as the consumer may wait in its submit. *)
+let holds (module G : Gpu) (t : G.t) point ~after go =
+  let pd = Option.get (Rig.Point.device point) and vp = Rig.Point.value point in
   let n = 4096 in
   let dst, read = watched t.G.d n in
   let old = String.make n '\000' in
@@ -2127,9 +2152,7 @@ let holds (module G : Gpu) (t : G.t) point go =
   in
   let consumed () =
     Rig.Point.wait
-      (submit t.d [ p ]
-         ~uses:[ (src, Rig.Read); (dst, Rig.Read_write) ]
-         ~waits:[| point |])
+      (submit t.d [ p ] ~uses:[ (src, Rig.Read); (dst, Rig.Read_write); after ])
   in
   Fun.protect
     ~finally:(fun () ->
@@ -2145,7 +2168,11 @@ let polled_waits (module G : Gpu) () =
   G.with_ @@ fun t ->
   let pd, pp = P.open_ "POLLED:producer" in
   Fun.protect ~finally:(fun () -> Rig.close pd) @@ fun () ->
-  holds (module G) t (empty_point pd) (fun () -> ignore (P.run pp))
+  match linked pd t.d with
+  | None -> skip ~reason:"the device maps no host memory" ()
+  | Some (write, after) ->
+      let point = submit pd [] ~uses:[ write ] in
+      holds (module G) t point ~after (fun () -> ignore (P.run pp))
 
 (* The second device of [t]'s driver, opened by its driver alone, for [f];
    skips where the machine has none. *)
@@ -2180,9 +2207,12 @@ let device_waits (module G : Gpu) () =
   G.with_ @@ fun t ->
   with_second_in_rig (module G) (G.class_ ^ ":producer") @@ fun pd g ->
   let tp = { G.d = pd; g } in
-  let sp = G.spin tp ~ns:50_000_000 in
-  let point = submit pd [ sp ] ~uses:[] in
-  holds (module G) t point ignore
+  match linked pd t.d with
+  | None -> skip ~reason:"the devices share no memory" ()
+  | Some (write, after) ->
+      let sp = G.spin tp ~ns:50_000_000 in
+      let point = submit pd [ sp ] ~uses:[ write ] in
+      holds (module G) t point ~after ignore
 
 (* Peers *)
 
@@ -2539,9 +2569,9 @@ let laws (module G : Gpu) =
         "a device given up during long work ends its wait, closes and opens \
          again"
         (given_up g);
-      test "work runs after a Polled device's point it waits for"
+      test "work that reads a Polled device's write runs after it"
         (polled_waits g);
-      test "work runs after another device's point it waits for"
+      test "work that reads another device's write runs after it"
         (device_waits g);
       test "peer is whether map_peer maps Device memory" (peers g);
       test "a device viewing another's Device memory submits after its stop"

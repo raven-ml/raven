@@ -1357,26 +1357,6 @@ let test_into_host_waits () =
   ignore (P.run p);
   Rig.Point.wait pt
 
-(* A queued copy follows the points of its waits, also of work on memory it does
-   not name: on a device whose queue waits for no other device's, its submit
-   waits for them on the host, so the waited copy is done once it returns,
-   though Polled runs work only when the host sleeps on it. *)
-let test_waits () =
-  let d, pd = hidden "copy:waits-src" in
-  let e, _ = hidden "copy:waits-dst" in
-  let first =
-    B.submit_copy ~src:(on d 'w') ~dst:(B.create d 64) [| B.row 64 |]
-  in
-  let before = P.sleeps pd in
-  let pt =
-    B.submit_copy ~waits:[| first |] ~src:(B.create e 64) ~dst:(B.create e 64)
-      [| B.row 64 |]
-  in
-  greater ~msg:"sleeps on the wait's device" int ~than:before (P.sleeps pd);
-  equal ~msg:"the wait reached at the return" bool true
-    (Rig.Point.reached first);
-  Rig.Point.wait pt
-
 (* Many runs in one call, whose destinations overlap, land in order: a byte two
    runs write holds the later run's, and one submission runs them all. *)
 let test_many_runs () =
@@ -1755,21 +1735,6 @@ let test_fill_queued () =
   Rig.Point.wait pt;
   equal ~msg:"the bytes" string (String.make 64 'f') (contents b)
 
-(* A fill follows the points of its waits, also of work on memory it does not
-   name, as a copy does. *)
-let test_fill_waits () =
-  let d, pd = hidden "copy:fill-waits-src" in
-  let e, _ = hidden "copy:fill-waits" in
-  let first =
-    B.submit_copy ~src:(on d 'w') ~dst:(B.create d 64) [| B.row 64 |]
-  in
-  let before = P.sleeps pd in
-  let pt = B.submit_fill ~waits:[| first |] (B.create e 64) 'f' in
-  greater ~msg:"sleeps on the wait's device" int ~than:before (P.sleeps pd);
-  equal ~msg:"the wait reached at the return" bool true
-    (Rig.Point.reached first);
-  Rig.Point.wait pt
-
 (* A fill of memory the host does not address is one fill of its byte on the
    device's copy engine, which reads no memory, and stages nothing: Polled runs
    one copy part, a fill of one row of the view's bytes. An empty fill runs
@@ -1944,7 +1909,6 @@ let () =
                test_host_done;
              test "a copy into a host buffer returns once its bytes are there"
                test_into_host_waits;
-             test "a copy follows its waits" test_waits;
              test "many runs in one call land in order, in one submission"
                test_many_runs;
              test
@@ -1987,7 +1951,6 @@ let () =
            [
              test "a fill a copy engine runs returns before it runs"
                test_fill_queued;
-             test "a fill follows its waits" test_fill_waits;
              test
                "a fill of memory the host does not address is one fill on its \
                 copy engine"

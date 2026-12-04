@@ -881,20 +881,14 @@ let test_held_submit () =
     (Rig.Point.value p);
   equal ~msg:"the other's output, 2 * flag + 1" int64 3L out.{0}
 
-(* While one domain's launch runs, another domain's waits for the host's earlier
-   work return, and so does a submit on another device that waits for it. *)
+(* While one domain's launch runs, another domain's wait for the host's earlier
+   work returns. *)
 let test_waits_beside_launch () =
-  let d, _ = P.open_ "host:waits-beside" in
   let out = S.words 1 and inb = S.words 1 in
   let first = affine_launch ~n:1 ~t:1 ~a:1 ~c:1 out inb in
   let during, held =
     while_held (fun _ ->
         Rig.Point.wait first;
-        let after =
-          Rig.submit ~waits:[| first |] (Sub.make d [||]) ~buffers:[||]
-            ~args:[||]
-        in
-        Rig.Point.wait after;
         Rig.signaled Rig.host)
   in
   at_least ~msg:"while held: the first" int ~than:(Rig.Point.value first) during;

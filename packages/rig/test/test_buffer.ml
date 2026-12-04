@@ -13,8 +13,7 @@ module Sub = Rig.Submission
 module P = Rig_support.Polled
 module Support = Rig_support
 
-let submit ?(buffers = [||]) ?(args = [||]) ?waits s =
-  Rig.submit ?waits s ~buffers ~args
+let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
 (* The values of a submission's one fill, which reads none. *)
 let one = Support.zeros 1
@@ -1751,26 +1750,24 @@ let test_wait_words () =
 
 (* Behind a transport, where the host reads a device's word through its driver,
    a wait for reached work allocates nothing: a buffer's wait, and a submit that
-   waits for the point. *)
+   reads the buffer the work wrote. *)
 let transport_waits =
   [ ("a buffer's wait", `Buffer); ("a submit's wait", `Submit) ]
 
 let test_wait_words_transport (_, which) =
   let d, _ = P.open_ ~transport:true "buffer:wait-words-transport" in
-  let b = B.create d 64 in
-  let p = submit ~args:one (writes d) ~buffers:[| b |] in
+  let b = Support.shared () in
+  ignore (submit (Support.fixing d [ (b, Rig.Read_write) ]));
   B.wait b Rig.Read_write;
-  let waiter = Sub.make (memory "buffer:wait-words-waiter") [||] in
-  (* Passed as an option made once: a supplied optional argument may allocate
-     its [Some] at each call. *)
-  let waits = Some [| p |] in
+  let waiter =
+    Support.fixing (memory "buffer:wait-words-waiter") [ (b, Rig.Read) ]
+  in
   let call =
     match which with
     | `Buffer -> fun () -> B.wait b Rig.Read_write
     | `Submit ->
         fun () ->
-          ignore
-            (Rig.submit ?waits waiter ~buffers:[||] ~args:[||] : Rig.Point.t)
+          ignore (Rig.submit waiter ~buffers:[||] ~args:[||] : Rig.Point.t)
   in
   call ();
   equal ~msg:"bytes of 100 calls" int 0

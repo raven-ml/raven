@@ -228,33 +228,31 @@ type step =
     }
       (** [body], [trips] times, none where [trips <= 0], storing each trip's
           index from [0] into word [trip] of the run's ints. With
-          [flag = Some (s, at)], it reads byte [at] of [s]'s buffer before
-          each trip, once the work that wrote it is done, and stops at [0]. *)
+          [flag = Some (s, at)], it reads byte [at] of [s]'s buffer before each
+          trip, once the work that wrote it is done, and stops at [0]. *)
   | Send of { rail : int; count : value }
-      (** Tells this machine's end of the rail of id [rail] that the transfer
-          of count [count], at least [1], lies in its [Outbound]
-          ({!Rig_remote_abi.section-rails}). Once the points of the run's
-          [waits] ({!run}) are reached and the work that writes that [Outbound]
-          through [Rail] memory, of any program loaded over the end, is done, it
-          calls the end's [ready] with [count] on the host. *)
+      (** Tells this machine's end of the rail of id [rail] that the transfer of
+          count [count], at least [1], lies in its [Outbound]
+          ({!Rig_remote_abi.section-rails}). Once the work that writes that
+          [Outbound] through [Rail] memory, of any program loaded over the end,
+          is done, it calls the end's [ready] with [count] on the host. *)
 
 type input = { device : int; bytes : int }
 (** The type for inputs: a buffer of [device] of at least [bytes] bytes. *)
 
 type t = {
   devices : string iarray;
-      (** The {!Rig.arch} each device's code is compiled for, checked at
-          load: a device runs code of its own arch, a host of an x86-64
-          level also runs code of each level below it, and an arm64 host
-          code of each arm64 arch whose features are among its own. *)
+      (** The {!Rig.arch} each device's code is compiled for, checked at load: a
+          device runs code of its own arch, a host of an x86-64 level also runs
+          code of each level below it, and an arm64 host code of each arm64 arch
+          whose features are among its own. *)
   memory : memory iarray;
   images : image iarray;
   inputs : input iarray;
   ints : int;
-      (** The number of 64-bit words of the run's ints, host memory that
-          {!load} makes in two copies. A frame writes the first words, loops
-          store their trips there, and the work of its steps may write
-          others. *)
+      (** The number of 64-bit words of the run's ints, host memory that {!load}
+          makes in two copies. A frame writes the first words, loops store their
+          trips there, and the work of its steps may write others. *)
   steps : step iarray;
 }
 (** The type for descriptions. *)
@@ -361,15 +359,12 @@ type frame = { inputs : Rig.Buffer.t array; ints : int array }
 (** The type for a run's frame: its inputs, by index, and the first words of
     its ints. *)
 
-val run : ?waits:Rig.Point.t array -> loaded -> frame -> Rig.Point.t array
-(** [run ~waits p f] runs [p]'s steps once, in order, over the frame [f]
-    ({!section-order}). It is the run's {e ends}, the points its work ends
-    at: for each device that ran a submission or a move, in the order of
-    [p]'s devices, the point of its last one. A move runs on the device of
-    the point {!Rig.Buffer.submit_copy} returns for it. Each device's first
-    submission, and each move, follows the points of [waits] (defaults to
-    none) and the device's earlier work, and each [Send] calls its end once
-    they are reached.
+val run : loaded -> frame -> Rig.Point.t array
+(** [run p f] runs [p]'s steps once, in order, over the frame [f]
+    ({!section-order}). It is the run's {e ends}, the points its work ends at:
+    for each device that ran a submission or a move, in the order of [p]'s
+    devices, the point of its last one. A move runs on the device of the point
+    {!Rig.Buffer.submit_copy} returns for it.
     {ul
     {- It first waits for the work of run [n - 2] on its copy of the ints,
        then writes [f]'s ints. It waits on the host for other work of
@@ -406,17 +401,17 @@ val run : ?waits:Rig.Point.t array -> loaded -> frame -> Rig.Point.t array
        geometry that the run sets among others.}}
     Raises {!Rig.Lost} as the devices raise it. *)
 
-val time : ?waits:Rig.Point.t array -> loaded -> frame -> int array
-(** [time ~waits p f] runs [p] over [f] as {!run} does, with the work of its
-    steps timed, and returns once that work is done. It is, for each of [p]'s
-    steps in step order, the time in nanoseconds its device took for the
-    step's work: from when the device started the work of the step's
-    submission to when it ended it, on the host's clock ({!Rig.Profile.now}),
-    as exact as the device's driver correlates the device's clock with the
-    host's, which its interface states. A step whose device did not time its
-    work, as its driver's interface states, has [-1]. A step with no work to
-    time, a [Move], a [Send] or a [Submit] whose submission has no parts, has
-    [0], and a timed step may have [0] too.
+val time : loaded -> frame -> int array
+(** [time p f] runs [p] over [f] as {!run} does, with the work of its steps
+    timed, and returns once that work is done. It is, for each of [p]'s steps in
+    step order, the time in nanoseconds its device took for the step's work:
+    from when the device started the work of the step's submission to when it
+    ended it, on the host's clock ({!Rig.Profile.now}), as exact as the device's
+    driver correlates the device's clock with the host's, which its interface
+    states. A step whose device did not time its work, as its driver's interface
+    states, has [-1]. A step with no work to time, a [Move], a [Send] or a
+    [Submit] whose submission has no parts, has [0], and a timed step may have
+    [0] too.
 
     Only the submits of the run's steps are timed, so other runs and domains
     pay nothing for it. Timing costs each device what its driver's interface
@@ -485,27 +480,26 @@ val load_received :
     is malformed or names an id that [device] does not give. *)
 
 val run_received :
-  ?waits:Rig.Point.t array ->
   string ->
   program:(int -> loaded option) ->
   region:(int -> Rig.Buffer.t option) ->
   (Rig.Point.t array, string) result
-(** [run_received ~waits w ~program ~region] is {!run}[ ~waits] of the program
-    that [program] gives for the value [w] starts with, over the frame [w]
-    holds. Each input is the view of [region id] at its offset and length.
-    Where [w]'s times word is an id, it is {!time}[ ~waits] instead, which
-    writes each step's time into [region id] as a little-endian 64-bit
-    integer, and is the run's ends ({!section-machines}).
+(** [run_received w ~program ~region] is {!run} of the program that [program]
+    gives for the value [w] starts with, over the frame [w] holds. Each input is
+    the view of [region id] at its offset and length. Where [w]'s times word is
+    an id, it is {!time} instead, which writes each step's time into [region id]
+    as a little-endian 64-bit integer, and is the run's ends
+    ({!section-machines}).
 
-    [Error why] if [w] is malformed, or [program] or [region] gives nothing
-    for an id it names, or the times' memory is not 8 bytes per step.
-    Otherwise it raises as {!run} or {!time}. *)
+    [Error why] if [w] is malformed, or [program] or [region] gives nothing for
+    an id it names, or the times' memory is not 8 bytes per step. Otherwise it
+    raises as {!run} or {!time}. *)
 
 (**/**)
 
 val threads : loaded -> int option array
-(** [threads p] is, for each [Launch] part of [p]'s description in the
-    order of its steps, with a loop's body in place, the most threads a
-    group of its function may have, or [None] if its driver does not know it
-    ({!Rig.Image.threads}). On another machine, it is what the machine's
-    agent stated when it loaded [p] ({!section-machines}). *)
+(** [threads p] is, for each [Launch] part of [p]'s description in the order of
+    its steps, with a loop's body in place, the most threads a group of its
+    function may have, or [None] if its driver does not know it
+    ({!Rig.Image.threads}). On another machine, it is what the machine's agent
+    stated when it loaded [p] ({!section-machines}). *)

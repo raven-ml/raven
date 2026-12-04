@@ -12,8 +12,7 @@ module Sub = Rig.Submission
 module P = Rig_support.Polled
 module Support = Rig_support
 
-let submit ?(buffers = [||]) ?(args = [||]) ?waits s =
-  Rig.submit ?waits s ~buffers ~args
+let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
 (* The values of a submission's one fill, which reads none. *)
 let one = Support.zeros 1
@@ -29,8 +28,8 @@ let on d b = require_some (B.borrow d b)
 
 (* Submits on [d] over [buffers] one fill that does nothing and uses a slot per
    element of [uses] ({!Support.touching}). *)
-let touch ?waits uses d buffers =
-  submit ?waits (Sub.make d [| Support.touching uses |]) ~buffers ~args:one
+let touch uses d buffers =
+  submit (Sub.make d [| Support.touching uses |]) ~buffers ~args:one
 
 (* Host buffers of [Rig.Buffer.paged_from] bytes start on a page, so devices
    borrow them. *)

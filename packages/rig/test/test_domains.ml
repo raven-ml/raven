@@ -13,8 +13,7 @@ module Sub = Rig.Submission
 module P = Rig_support.Polled
 module Support = Rig_support
 
-let submit ?(buffers = [||]) ?(args = [||]) ?waits s =
-  Rig.submit ?waits s ~buffers ~args
+let submit ?(buffers = [||]) ?(args = [||]) s = Rig.submit s ~buffers ~args
 
 (* The values of a submission's one fill, which reads none. *)
 let one = Support.zeros 1
@@ -195,18 +194,21 @@ let test_memory_run_holds_submits () =
   equal ~msg:"the other's work" int 1 (Support.load c)
 
 (* Another domain's waits for the device's earlier work return, and so does a
-   submit on another device that waits for it. *)
+   submit on another device that reads the memory that work wrote. *)
 let test_memory_waits_beside_run () =
   let m = software "memory-waits" in
   let base = Rig.submitted m in
-  let count, _ = two_words m in
-  let first = submit ~args:one (fill m Support.bump) ~buffers:[| count |] in
+  let count = Support.shared () in
+  Support.store (Support.Reader.host count) 0;
+  let on_m = require_some (B.borrow m count) in
+  let first = submit ~args:one (fill m Support.bump) ~buffers:[| on_m |] in
   let e, _ = P.open_ (fresh "memory-waits-other") in
+  let reads = Support.fixing e [ (count, Read) ] in
   let during, held =
     while_held m (fun () ->
         Rig.Point.wait first;
         B.wait count Read_write;
-        let after = submit (empty e) ~waits:[| first |] in
+        let after = submit reads in
         Rig.Point.wait after;
         (Rig.Point.reached first, Rig.signaled m))
   in

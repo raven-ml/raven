@@ -1720,16 +1720,14 @@ let set_last (p : here) d point =
 (* The program's lock admits one run at a time, so the step's values are
    this run's to write. With a [timer], a run of [time]'s, the submit is
    timed as its [step]. *)
-let submit_step p timer k waits (spec : submit) copies step =
+let submit_step p timer k (spec : submit) copies step =
   let q = copies.(if Array.length copies = 2 then k else 0) in
   let d = spec.device in
   prepare_step p k q d;
-  let waits = if p.ran.(d) then None else waits in
   match
     match timer with
-    | None -> Rig.submit ?waits q.sub ~buffers:q.buffers ~args:q.args
-    | Some t ->
-        Rig.Timer.submit t step ?waits q.sub ~buffers:q.buffers ~args:q.args
+    | None -> Rig.submit q.sub ~buffers:q.buffers ~args:q.args
+    | Some t -> Rig.Timer.submit t step q.sub ~buffers:q.buffers ~args:q.args
   with
   | point ->
       unpass q;
@@ -1820,18 +1818,16 @@ let named p k slot b other =
       | Some w ->
           B.view w ~first:(B.offset b - B.offset whole) ~length:(B.length b)
 
-(* A move follows [waits], since it may be the first work of whichever device
-   runs it. Its point becomes the run's last on its device where that device
-   is one of [p]'s. Otherwise the step waits for it, as where a device outside
-   the program copies from a borrow of its memory, so that the run's ends
-   cover every move. A move the host makes is done when [submit_copy]
-   returns. *)
-let move_step p k waits ~src ~src_offset ~dst ~dst_offset boxes =
+(* A move's point becomes the run's last on its device where that device is one
+   of [p]'s. Otherwise the step waits for it, as where a device outside the
+   program copies from a borrow of its memory, so that the run's ends cover
+   every move. A move the host makes is done when [submit_copy] returns. *)
+let move_step p k ~src ~src_offset ~dst ~dst_offset boxes =
   let length = boxes.(0).B.width in
   let s = move_end p k src src_offset length
   and t = move_end p k dst dst_offset length in
   let src = named p k src s t and dst = named p k dst t s in
-  let point = B.submit_copy ?waits ~src ~dst boxes in
+  let point = B.submit_copy ~src ~dst boxes in
   match device_index p point with
   | -1 -> Rig.Point.wait point
   | d -> set_last p d point
@@ -1853,22 +1849,19 @@ let flag_holds p k (slot, at) =
   Bytes.get p.flag 0 <> '\000'
 
 (* Tells the rail's end [e] that the transfer of count [count] lies in its
-   [Outbound], once the points of [waits] are reached and the work that writes
-   that area, [outbound], is done, whichever program loaded over [e] wrote
-   it. *)
-let send_step p k waits (e : Rig_remote_abi.end_) outbound count =
-  Option.iter (Array.iter Rig.Point.wait) waits;
+   [Outbound], once the work that writes that area, [outbound], is done,
+   whichever program loaded over [e] wrote it. *)
+let send_step p k (e : Rig_remote_abi.end_) outbound count =
   B.wait outbound Rig.Read;
   let c = sum_at p k "a send's count" count in
   if c < 1 then invalid "a send of count %d, below 1" c;
   e.ready c
 
-let rec exec (p : here) timer k waits = function
+let rec exec (p : here) timer k = function
   | Lmove { src; src_offset; dst; dst_offset; boxes } ->
-      move_step p k waits ~src ~src_offset ~dst ~dst_offset boxes
-  | Lsubmit { spec; copies; step } ->
-      submit_step p timer k waits spec copies step
-  | Lsend { end_; outbound; count } -> send_step p k waits end_ outbound count
+      move_step p k ~src ~src_offset ~dst ~dst_offset boxes
+  | Lsubmit { spec; copies; step } -> submit_step p timer k spec copies step
+  | Lsend { end_; outbound; count } -> send_step p k end_ outbound count
   | Lloop { trips; trip; flag; body } ->
       (* A loop without closures: a run allocates only its answer. *)
       let n = sum_at p k "a loop's trips" trips in
@@ -1878,7 +1871,7 @@ let rec exec (p : here) timer k waits = function
       do
         (match trip with None -> () | Some w -> set_trip p k w !i);
         for s = 0 to Array.length body - 1 do
-          exec p timer k waits body.(s)
+          exec p timer k body.(s)
         done;
         incr i
       done
@@ -1900,7 +1893,7 @@ let ends (p : here) =
     a
   end
 
-let run_steps ~waits ~timer (p : here) (f : frame) =
+let run_steps ~timer (p : here) (f : frame) =
   bind p f;
   let k = p.runs land 1 in
   p.runs <- p.runs + 1;
@@ -1911,7 +1904,7 @@ let run_steps ~waits ~timer (p : here) (f : frame) =
   done;
   Array.fill p.ran 0 (Array.length p.ran) false;
   for s = 0 to Array.length p.steps - 1 do
-    exec p timer k waits p.steps.(s)
+    exec p timer k p.steps.(s)
   done;
   ends p
 
@@ -1944,9 +1937,9 @@ let lock m =
 
 (* The lock without [Mutex.protect]'s closure: a run allocates only its
    answer. *)
-let run_here ~waits (p : here) (f : frame) =
+let run_here (p : here) (f : frame) =
   lock p.lock;
-  match run_steps ~waits ~timer:None p f with
+  match run_steps ~timer:None p f with
   | points ->
       unbind p;
       Mutex.unlock p.lock;
@@ -1970,10 +1963,10 @@ let check_unlooped (t : t) =
    ends and its steps' times. Without a loop each step submits at most once.
    The lock covers the steps alone, so another run of [p] may start while
    this one's work is waited for. *)
-let time_here ~waits (p : here) (f : frame) =
+let time_here (p : here) (f : frame) =
   let timer = Rig.Timer.make (Iarray.length p.t.steps) in
   lock p.lock;
-  match run_steps ~waits ~timer:(Some timer) p f with
+  match run_steps ~timer:(Some timer) p f with
   | exception e ->
       unbind p;
       Mutex.unlock p.lock;
@@ -2202,7 +2195,7 @@ let check_threads watch (f : frame) =
    them again once it returned. Each input is read once, checked and written:
    the agent checks again what it decodes. A borrow here asks the agent's own
    borrow, once per allocation and device. *)
-let run_words ~waits p sub ~times ~buffers (f : frame) =
+let run_words p sub ~times ~buffers (f : frame) =
   check_counts p.t f;
   check_threads p.watch f;
   set_word p.words 0 p.entry;
@@ -2229,12 +2222,12 @@ let run_words ~waits p sub ~times ~buffers (f : frame) =
   for i = 0 to Array.length f.ints - 1 do
     set_word p.words (at + 8 + (8 * i)) f.ints.(i)
   done;
-  Rig.submit ?waits sub ~buffers ~args:[||]
+  Rig.submit sub ~buffers ~args:[||]
 
 (* [run_words] under the lock, as [run_here] takes it. *)
-let submit_there ~waits p sub ~times ~buffers (f : frame) =
+let submit_there p sub ~times ~buffers (f : frame) =
   lock p.lock;
-  match run_words ~waits p sub ~times ~buffers f with
+  match run_words p sub ~times ~buffers f with
   | point ->
       Mutex.unlock p.lock;
       point
@@ -2242,41 +2235,38 @@ let submit_there ~waits p sub ~times ~buffers (f : frame) =
       Mutex.unlock p.lock;
       raise e
 
-let run_there ~waits p (f : frame) =
-  [| submit_there ~waits p p.sub ~times:no_times ~buffers:[||] f |]
+let run_there p (f : frame) =
+  [| submit_there p p.sub ~times:no_times ~buffers:[||] f |]
 
 (* A run of [p] whose agent writes the steps' times into [x]'s region, which
    a copy brings back into memory of this time's own. The region needs no
    lock: the agent runs a later run's words once this run's copy is done. *)
-let time_times ~waits p x (f : frame) =
+let time_times p x (f : frame) =
   let n = Iarray.length p.t.steps in
   let region = Nativeint.to_int (B.handle x.region) in
   let local = B.create Rig.host (8 * n) in
-  let point =
-    submit_there ~waits p x.timed ~times:region ~buffers:[| local |] f
-  in
+  let point = submit_there p x.timed ~times:region ~buffers:[| local |] f in
   Rig.Point.wait point;
   B.read local Bigarray.char (fun a ->
       Array.init n (fun i -> get_word a (8 * i)))
 
-let time_there ~waits p (f : frame) =
+let time_there p (f : frame) =
   match p.times with
-  | Some x -> time_times ~waits p x f
+  | Some x -> time_times p x f
   | None ->
-      Array.iter Rig.Point.wait (run_there ~waits p f);
+      Array.iter Rig.Point.wait (run_there p f);
       Array.make (Iarray.length p.t.steps) 0
 
-let run ?waits p f =
-  match p with Here p -> run_here ~waits p f | There p -> run_there ~waits p f
+let run p f = match p with Here p -> run_here p f | There p -> run_there p f
 
-let time ?waits p f =
+let time p f =
   match p with
   | Here p ->
       check_unlooped p.t;
-      snd (time_here ~waits p f)
+      snd (time_here p f)
   | There p ->
       check_unlooped p.t;
-      time_there ~waits p f
+      time_there p f
 
 let load_received ?rails b ~device =
   let r = { R.s = b; at = 0 } in
@@ -2308,7 +2298,7 @@ let load_received ?rails b ~device =
 
 (* A run's words that name a region for its times make it [time_here], whose
    times the agent writes there for the controller's copy to bring back. *)
-let run_received ?waits w ~program ~region =
+let run_received w ~program ~region =
   let r = { R.s = w; at = 0 } in
   match
     let p =
@@ -2348,10 +2338,10 @@ let run_received ?waits w ~program ~region =
   with
   | exception R.Malformed (at, why) ->
       Error (strf "a malformed run at byte %d: %s" at why)
-  | p, None, f -> Ok (run_here ~waits p f)
+  | p, None, f -> Ok (run_here p f)
   | p, Some b, f ->
       check_unlooped p.t;
-      let ends, times = time_here ~waits p f in
+      let ends, times = time_here p f in
       B.write b Bigarray.char (fun a ->
           Array.iteri (fun i v -> set_word a (8 * i) v) times);
       Ok ends

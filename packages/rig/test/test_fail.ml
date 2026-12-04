@@ -14,7 +14,7 @@ module P = Rig_support.Polled
 module Support = Rig_support
 
 let empty d = Sub.make d [||]
-let submit ?waits s = Rig.submit ?waits s ~buffers:[||] ~args:[||]
+let submit s = Rig.submit s ~buffers:[||] ~args:[||]
 let count call p = List.length (List.filter (( = ) call) (P.log p))
 let failure () = Option.value ~default:"none" (Rig.failure ())
 let reason d = Option.value ~default:"not lost" (Rig.lost d)
@@ -544,9 +544,10 @@ let test_fail_spread =
   let a, _ = P.open_ "fail:producer" in
   let b, _ = P.open_ ~waits_on:[ `Host ] "fail:middle" in
   let c, _ = P.open_ ~waits_on:[ `Host ] "fail:consumer" in
-  let on_a = submit (empty a) in
-  let on_b = submit (empty b) ~waits:[| on_a |] in
-  ignore (submit (empty c) ~waits:[| on_b |]);
+  let ab = Support.shared () and bc = Support.shared () in
+  ignore (submit (Support.fixing a [ (ab, Rig.Read_write) ]));
+  ignore (submit (Support.fixing b [ (ab, Rig.Read); (bc, Rig.Read_write) ]));
+  ignore (submit (Support.fixing c [ (bc, Rig.Read) ]));
   Rig.fail "the world failed";
   List.map reason [ a; b; c ]
 

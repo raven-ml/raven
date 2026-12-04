@@ -1242,6 +1242,16 @@ let at b =
   | 0 -> Nativeint.to_int (Rig.Buffer.handle b) + Rig.Buffer.offset b
   | h -> h
 
+let shared () = Rig.Buffer.create Rig.host Rig.Buffer.paged_from
+
+let fixing d uses =
+  let on (b, access) =
+    match Rig.Buffer.borrow d b with
+    | Some b -> (b, access)
+    | None -> failwith ("Rig_support.fixing: no borrow on " ^ Rig.name d)
+  in
+  Rig.Submission.make ~fixed:(List.map on uses) d [||]
+
 let touching uses =
   let refs = Array.mapi (fun i r -> r i ~at:(8 * i)) uses in
   Rig.Submission.fill ~refs noop ~params:(8 * Array.length uses)

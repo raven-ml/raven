@@ -608,6 +608,17 @@ let borrow_kept =
       | Some b' -> equal int 64 (B.length b')
       | None -> fail "the borrow was refused")
 
+(* Submits [producer]'s write of 8 new bytes of [d]'s memory, and is a
+   submission on [d] that reads them, whose submit then follows that work,
+   waiting on [producer]'s word. [d]'s own memory serves a [d] that maps no host
+   memory. [producer] borrows it: once closed, [producer] leaves its slot and
+   its mapping goes back after a collection and a drain of it. The write's
+   submission dies here, so that a bytecode frame keeps no borrow. *)
+let linked producer d =
+  let m = B.create d 8 in
+  ignore (once (S.fixing producer [ (m, Rig.Read_write) ]) : Rig.Point.t);
+  S.fixing d [ (m, Rig.Read) ]
+
 (* Submits on a device whose queue waits on another device's word, a new
    producer each time: the wait maps the producer's word. *)
 let waiting =
@@ -615,9 +626,8 @@ let waiting =
     (fun d _ ->
       let producer, pp = P.open_ (fresh "producer") in
       producers := (producer, pp) :: !producers;
-      let v = once (Sub.make producer [||]) in
-      let s = Sub.make d [||] in
-      Rig.Point.wait (Rig.submit s ~buffers:[||] ~args:[||] ~waits:[| v |]))
+      let reads = linked producer d in
+      Rig.Point.wait (once reads))
 
 (* Each device's submission that [kept_run] submits: of a copy, and of a fill
    whose values each submit copies into a block it takes. *)
@@ -1305,11 +1315,8 @@ let held ?(but_maps = false) p =
 (* A submit on [d] whose queue waits on a new producer's value. *)
 let waits_on_producer d =
   let producer, pp = P.open_ (fresh "making:producer") in
-  let v = once (Sub.make producer [||]) in
-  let s = Sub.make d [||] in
-  let call () =
-    Rig.Point.wait (Rig.submit s ~buffers:[||] ~args:[||] ~waits:[| v |])
-  in
+  let reads = linked producer d in
+  let call () = Rig.Point.wait (once reads) in
   ([ (producer, pp) ], call)
 
 let makings =
@@ -1622,9 +1629,8 @@ let[@inline never] drop d n = ignore (Sys.opaque_identity (B.create d n))
 let lost_holding name =
   let producer, _ = P.open_ (fresh "producer") in
   let d, p = P.open_ ~maps_host:false ~waits_on:[ `Host ] name in
-  let v = once (Sub.make producer [||]) in
-  Rig.Point.wait
-    (Rig.submit (Sub.make d [||]) ~buffers:[||] ~args:[||] ~waits:[| v |]);
+  let reads = linked producer d in
+  Rig.Point.wait (once reads);
   let kept = B.borrow d (B.create (peer ()) 64) in
   ignore (Sys.opaque_identity (B.borrow d (B.create (peer ()) 64)));
   leave_busy d;
@@ -1668,15 +1674,25 @@ let interrupt_stop how n =
       reached)
 
 (* A producer opened in the slot of [last], closed first, with its driver, and
-   the submit on [d] that waits on its value through [d]'s mapping of its
-   word. *)
+   the submission on [d] whose submit waits on its value through [d]'s mapping
+   of its word. *)
 let producing ?last d =
-  Option.iter Rig.close last;
+  Option.iter
+    (fun l ->
+      Rig.close l;
+      Gc.full_major ();
+      Rig.free_cache l)
+    last;
   let producer, pp = P.open_ (fresh "producer") in
-  let v = once (Sub.make producer [||]) in
-  let s = Sub.make d [||] in
-  ( (producer, pp),
-    fun () -> Rig.submit s ~buffers:[||] ~args:[||] ~waits:[| v |] )
+  ((producer, pp), ref (Some (linked producer d)))
+
+(* Submits the submission [r] holds, which [r] then holds no more: a caller that
+   empties [r] once the submit ended keeps neither it nor the memory it reads,
+   also in a bytecode frame. *)
+let take_once r =
+  let s = Option.get !r in
+  r := None;
+  once s
 
 (* Runs a submit on a device whose queue waited on two producers of one slot,
    then a drain, interrupted from its [n]-th poll point. The device's last
@@ -1695,22 +1711,25 @@ let interrupt_reopen n =
       let d, p =
         P.open_ ~maps_host:false ~waits_on:[ `Host ] (fresh "reopen")
       in
-      let first, submit = producing d in
-      Rig.Point.wait (submit ());
-      let second, submit = producing ~last:(fst first) d in
-      let point = submit () in
-      let third, submit = producing ~last:(fst second) d in
+      let first, reads = producing d in
+      Rig.Point.wait (take_once reads);
+      let second, reads = producing ~last:(fst first) d in
+      let point = take_once reads in
+      let third, reads = producing ~last:(fst second) d in
       Rig.Point.wait point;
       let call () =
-        Rig.Point.wait (submit ());
+        Rig.Point.wait (take_once reads);
         ignore (Sys.opaque_identity (B.create d 0))
       in
       Gc.full_major ();
       let mask = blocked () in
       let reached = polling n call in
+      reads := None;
       equal ~msg:"the thread's mask" (list int) mask (blocked ());
       Rig.close d;
       Rig.close (fst third);
+      Gc.full_major ();
+      Rig.free_cache (fst third);
       settle d;
       List.iter
         (fun (what, driver) ->
@@ -1781,17 +1800,17 @@ let interrupt_unmapped n =
       in
       P.never_map p true;
       let producer, pp = P.open_ ~transport:true (fresh "producer") in
-      let v = once (Sub.make producer [||]) in
-      let s = Sub.make d [||] in
-      let call () =
-        Rig.Point.wait (Rig.submit s ~buffers:[||] ~args:[||] ~waits:[| v |])
-      in
+      let reads = ref (Some (linked producer d)) in
+      let call () = Rig.Point.wait (take_once reads) in
       Gc.full_major ();
       let mask = blocked () in
       let reached = polling n call in
+      reads := None;
       equal ~msg:"the thread's mask" (list int) mask (blocked ());
       Rig.close d;
       Rig.close producer;
+      Gc.full_major ();
+      Rig.free_cache producer;
       settle d;
       equal ~msg:"the producer's word frees" int 1 (P.word_frees pp);
       List.iter

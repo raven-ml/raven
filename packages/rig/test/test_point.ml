@@ -13,7 +13,7 @@ module P = Rig_support.Polled
 module Support = Rig_support
 
 let empty d = Sub.make d [||]
-let submit ?waits s = Rig.submit ?waits s ~buffers:[||] ~args:[||]
+let submit s = Rig.submit s ~buffers:[||] ~args:[||]
 let lost d = function Rig.Lost (d', _) -> Rig.equal d d' | _ -> false
 let device = Testable.make ~pp:Rig.pp ~equal:Rig.equal
 let names = Atomic.make 0
@@ -98,19 +98,21 @@ let test_device_until_passed () =
 (* Each test opens its devices past slot 32,767, whose points set the top bit of
    an OCaml int. *)
 
-(* A submit that waits for a point its lost device did not reach raises the
-   loss. *)
+(* A submit whose memory's last write is at a point its lost device did not
+   reach raises the loss. *)
 let test_high_lost () =
   fillers ();
   let d, p = P.open_ ~answer:`Unknown (fresh "lost") in
   let c, _ = P.open_ (fresh "lost-consumer") in
-  let a = submit (empty d) in
+  let m = Support.shared () in
+  let reads = Support.fixing c [ (m, Rig.Read) ] in
+  ignore (submit (Support.fixing d [ (m, Rig.Read_write) ]));
   P.fail p;
   raises_match ~msg:"the failed submit" (lost d) (fun () -> submit (empty d));
-  raises_match ~msg:"a submit after the point" (lost d) (fun () ->
-      submit (empty c) ~waits:[| a |])
+  raises_match ~msg:"a submit that reads the write" (lost d) (fun () ->
+      submit reads)
 
-(* Rule 5, host access: a host read follows every device's last write, so the
+(* Rule 4, host access: a host read follows every device's last write, so the
    copy has run once [Buffer.wait] returned. *)
 let test_high_read () =
   fillers ();
@@ -121,13 +123,15 @@ let test_high_read () =
   B.wait dst Read;
   equal int ~msg:"queued once the read returned" 0 (P.queued p)
 
-(* A point of the submitting device in [waits] follows by device order: the
-   submit waits on the host for nothing, so both submissions stay queued. *)
+(* A read of memory the submitting device last wrote follows the write by device
+   order: the submit waits on the host for nothing, so both submissions stay
+   queued. *)
 let test_high_own () =
   fillers ();
   let d, p = P.open_ (fresh "own") in
-  let a = submit (empty d) in
-  ignore (submit (empty d) ~waits:[| a |]);
+  let m = Support.shared () in
+  ignore (submit (Support.fixing d [ (m, Rig.Read_write) ]));
+  ignore (submit (Support.fixing d [ (m, Rig.Read) ]));
   equal int ~msg:"queued" 2 (P.queued p)
 
 (* Point.wait *)
@@ -401,14 +405,14 @@ let tests =
     group "Point"
       [
         test
-          "a submit waiting for a point its device lost before reaching raises \
-           Lost, past slot 32,767"
+          "a submit reading memory whose last write its lost device did not \
+           reach raises Lost, past slot 32,767"
           test_high_lost;
         test "Buffer.wait for a read waits for the last write, past slot 32,767"
           test_high_read;
         test
-          "a submit waiting for its own device's point waits for nothing on \
-           the host, past slot 32,767"
+          "a submit reading memory its own device last wrote waits for nothing \
+           on the host, past slot 32,767"
           test_high_own;
       ];
     group "Point.device"
