@@ -166,9 +166,7 @@ let memoised f =
   match Domain.DLS.get memo with
   | Some _ -> f ()
   | None ->
-      let m =
-        { rewritings = Ops.Tbl.create 4096; moved = Ops.Tbl.create 1024 }
-      in
+      let m = { rewritings = Ops.Tbl.create 16; moved = Ops.Tbl.create 16 } in
       Domain.DLS.set memo (Some m);
       Fun.protect ~finally:(fun () -> Domain.DLS.set memo None) f
 
