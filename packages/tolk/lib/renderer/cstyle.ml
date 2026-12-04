@@ -2202,21 +2202,14 @@ let clang_vector_prefix ~cpu l (dt, count) =
 
 (* A Clang before 18 has no [__builtin_elementwise_sqrt], and before 17 no
    [__builtin_elementwise_fma]. There the preprocessor names in their place
-   overloads for the vector types the kernel computes them on, which compute
-   each lane with the scalar builtin: a square root rounds once in each type,
-   and a half's of its float exactly as a half's own does; a multiply-add of
-   halves, which the renderer writes only where the processor computes halves
-   (arm64 with fp16), is [__builtin_fmaf16]. An overload returns its lanes as
-   one vector, which Clang's vectorizers may pack again. *)
-let lane_builtins l uops =
-  let polyfill (o, name, params) =
-    let types =
-      dedup
-        (List.filter_map
-           (fun u ->
-             if is o u && vector u then Some (dtype u, max_numel u) else None)
-           uops)
-    in
+   overloads for the vector types the kernel computes them on, [roots] and
+   [fmas], which compute each lane with the scalar builtin: a square root rounds
+   once in each type, and a half's of its float exactly as a half's own does; a
+   multiply-add of halves, which the renderer writes only where the processor
+   computes halves (arm64 with fp16), is [__builtin_fmaf16]. An overload returns
+   its lanes as one vector, which Clang's vectorizers may pack again. *)
+let lane_builtins l ~roots ~fmas =
+  let polyfill o name params types =
     let scalar dt =
       match (o, dt) with
       | Op.Sqrt, Dtype.Float64 -> "__builtin_sqrt"
@@ -2225,19 +2218,42 @@ let lane_builtins l uops =
       | _, Dtype.Float16 -> "__builtin_fmaf16"
       | _ -> "__builtin_fmaf"
     in
+    (* In one buffer: an overload of 16 multiply-adds names 48 lanes. *)
     let overload (dt, n) =
       let vec = render_dtype l dt ~sz:n ~addrspace:(Some Dtype.Reg) in
-      let lane i =
-        strf "%s(%s)" (scalar dt)
-          (String.concat ", " (List.map (fun p -> strf "%s[%d]" p i) params))
-      in
-      strf
-        "static inline __attribute__((overloadable, always_inline)) %s \
-         tolk_lanes_%s(%s) { return (%s){%s}; }"
-        vec name
-        (String.concat ", " (List.map (fun p -> vec ^ " " ^ p) params))
-        vec
-        (String.concat ", " (List.init n lane))
+      let b = Buffer.create 256 in
+      let add = Buffer.add_string b in
+      add "static inline __attribute__((overloadable, always_inline)) ";
+      add vec;
+      add " tolk_lanes_";
+      add name;
+      add "(";
+      List.iteri
+        (fun j p ->
+          if j > 0 then add ", ";
+          add vec;
+          add " ";
+          add p)
+        params;
+      add ") { return (";
+      add vec;
+      add "){";
+      for i = 0 to n - 1 do
+        if i > 0 then add ", ";
+        add (scalar dt);
+        add "(";
+        List.iteri
+          (fun j p ->
+            if j > 0 then add ", ";
+            add p;
+            add "[";
+            add (Int.to_string i);
+            add "]")
+          params;
+        add ")"
+      done;
+      add "}; }";
+      Buffer.contents b
     in
     if types = [] then []
     else
@@ -2246,16 +2262,31 @@ let lane_builtins l uops =
       :: List.map overload types
       @ [ "#endif" ]
   in
-  List.concat_map polyfill
-    Op.[ (Sqrt, "sqrt", [ "a" ]); (Mulacc, "fma", [ "a"; "b"; "c" ]) ]
+  polyfill Op.Sqrt "sqrt" [ "a" ] roots
+  @ polyfill Op.Mulacc "fma" [ "a"; "b"; "c" ] fmas
+
+(* Whether [types] holds [n] lanes of [dt]. *)
+let rec holds dt n = function
+  | [] -> false
+  | (d, k) :: rest -> (k = n && Dtype.equal d dt) || holds dt n rest
 
 let clang_kernel ~cpu ?prefix l ~name kernel bufs uops =
   let masks = mask_widths uops in
+  (* The vector types of the kernel's square roots and multiply-adds, each once,
+     newest first. *)
+  let roots = ref [] and fmas = ref [] in
+  let note types u n =
+    let dt = dtype u in
+    if not (holds dt n !types) then types := (dt, n) :: !types
+  in
   (* A selection on vectors reads its condition as a mask of its arms' width. *)
   let types u =
     if not (shaped_value u) then []
     else
       let n = max_numel u in
+      if n > 1 then
+        if is Op.Sqrt u then note roots u n
+        else if is Op.Mulacc u then note fmas u n;
       match Tbl.find_opt masks u with
       | Some w -> [ (mask_dtype w, n) ]
       | None when is Op.Where u && max_numel (nth u 0) > 1 ->
@@ -2267,9 +2298,12 @@ let clang_kernel ~cpu ?prefix l ~name kernel bufs uops =
       (fun (_, count) -> count > 1)
       (dedup (List.concat_map types uops))
   in
+  let builtins =
+    if !roots = [] && !fmas = [] then []
+    else lane_builtins l ~roots:(List.rev !roots) ~fmas:(List.rev !fmas)
+  in
   let defines =
-    String.concat "\n"
-      (List.map (clang_vector_prefix ~cpu l) vectors @ lane_builtins l uops)
+    String.concat "\n" (List.map (clang_vector_prefix ~cpu l) vectors @ builtins)
   in
   defines ^ "\n" ^ render_kernel ?prefix l ~name kernel bufs uops ^ "\n"
 
