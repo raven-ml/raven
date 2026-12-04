@@ -25,4 +25,4 @@ let id_to_token () id =
 
 let get_vocab () = List.init 256 (fun b -> (Array.unsafe_get table b, b))
 let get_vocab_size () = 256
-let save () ~folder:_ () = []
+let files () = []

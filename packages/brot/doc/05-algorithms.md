@@ -66,10 +66,10 @@ open Brot
 let tokenizer =
   train_bpe ~vocab_size:80 ~min_frequency:1
     ~pre:(Pre_tokenizer.whitespace)
-    (`Seq (List.to_seq
+    (List.to_seq
        [ "The quick brown fox jumps over the lazy dog";
          "The dog barked at the brown fox";
-         "Quick brown foxes are rare and beautiful" ]))
+         "Quick brown foxes are rare and beautiful" ])
 
 let size = vocab_size tokenizer
 let enc = encode tokenizer "The brown fox"
@@ -131,10 +131,10 @@ open Brot
 let tokenizer =
   train_wordpiece ~vocab_size:80
     ~pre:(Pre_tokenizer.whitespace)
-    (`Seq (List.to_seq
+    (List.to_seq
        [ "The quick brown fox jumps over the lazy dog";
          "The dog barked at the brown fox";
-         "Quick brown foxes are rare and beautiful" ]))
+         "Quick brown foxes are rare and beautiful" ])
 
 let size = vocab_size tokenizer
 let enc = encode tokenizer "The brown fox"
@@ -153,7 +153,7 @@ with log-probabilities, it finds the segmentation that maximizes the
 total likelihood. Used by T5, ALBERT, mBART, and XLNet.
 
 Constructor: `Brot.unigram`. Brot has no Unigram trainer: load a model
-trained elsewhere with `Brot.from_file`.
+trained elsewhere with `Brot_unix.from_file`.
 
 Vocabulary entries are `(token, score)` pairs where scores are
 log-probabilities (negative numbers). An entry is identified by its

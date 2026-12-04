@@ -21,14 +21,12 @@ let locate relative =
   in
   List.find_opt Sys.file_exists candidates
 
+let contents path = In_channel.with_open_bin path In_channel.input_all
+
 let read relative =
   match locate relative with
   | None -> failf "missing fixture %s" relative
-  | Some path ->
-      let ic = open_in_bin path in
-      Fun.protect
-        ~finally:(fun () -> close_in ic)
-        (fun () -> really_input_string ic (in_channel_length ic))
+  | Some path -> contents path
 
 (* Pretrained tokenizers. A test reads the full file bench/download_data.sh
    writes when it is there, as on CI. Without it, a tokenizer whose licence

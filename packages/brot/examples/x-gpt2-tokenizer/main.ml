@@ -28,7 +28,7 @@ let () =
 
   (* Build the GPT-2 tokenizer: BPE with byte-level pre-tokenizer *)
   let tokenizer =
-    from_model_file ~vocab:vocab_file ~merges:merges_file
+    Brot_unix.from_model_file ~vocab:vocab_file ~merges:merges_file
       ~pre:(Pre_tokenizer.byte_level ~add_prefix_space:false ())
       ~decoder:Decoder.byte_level ()
   in

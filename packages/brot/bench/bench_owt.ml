@@ -102,7 +102,7 @@ let () =
         exit 2
   in
   let tok =
-    match Brot.from_file tokenizer_path with
+    match Brot_unix.from_file tokenizer_path with
     | Ok tok -> tok
     | Error msg ->
         Printf.eprintf "cannot load %s: %s\n" tokenizer_path msg;

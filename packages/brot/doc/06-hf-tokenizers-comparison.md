@@ -20,19 +20,20 @@ If you already use HuggingFace Tokenizers, this should be enough to become produ
 | Algorithms         | `BPE`, `WordPiece`, `Unigram`, `WordLevel`           | `Brot.bpe`, `Brot.wordpiece`, `Brot.unigram`, `Brot.word_level`, `Brot.chars` |
 | Pipeline stages    | Mutable properties on `Tokenizer` object             | Immutable `~normalizer`, `~pre`, `~post`, `~decoder` args                     |
 | Mutability         | Tokenizer is mutable (set properties after creation) | Tokenizer is immutable after creation                                         |
-| HuggingFace compat | Native format                                        | Full `tokenizer.json` read/write via `from_file`/`save_pretrained`            |
+| HuggingFace compat | Native format                                        | Full `tokenizer.json` read/write; files through the `brot.unix` library       |
 | Training           | `Trainer` objects passed to `tokenizer.train()`      | `Brot.train_bpe`, `Brot.train_wordpiece`, etc.                                |
 | Padding config     | `tokenizer.enable_padding()`                         | `~padding` arg on `encode`/`encode_batch`                                     |
 | Truncation config  | `tokenizer.enable_truncation()`                      | `~truncation` arg on `encode`/`encode_batch`                                  |
 
 **Brot semantics to know (read once):**
 - Tokenizers are immutable. Pipeline components are set at construction time, not mutated after.
-- `from_file` returns `(t, string) result`. Handle errors explicitly.
+- Brot reads and writes no file: `Brot.of_string` and `Brot.to_string` work on the text of a `tokenizer.json`, and the `brot.unix` library (`Brot_unix`) loads and saves files.
+- `of_string` and `Brot_unix.from_file` return `(t, string) result`. Handle errors explicitly.
 - Padding and truncation are per-call parameters, not global tokenizer state.
 - Added tokens use a record type (`Brot.added_token`) with explicit control over stripping and normalization. Like HuggingFace's added tokens, they are matched atomically in the input on `encode`.
 - `encode` returns `Encoding.t`; use `encode_ids` when you only need the ID array.
 - The `train_*` functions count the pre-tokens their own pipeline produces, as HuggingFace's trainers do: pass the `~normalizer` and `~pre` you intend to encode with, or a whole line of the corpus counts as one word.
-- Unigram models segment as HuggingFace does. `from_file` reads the scores of a `tokenizer.json` from their text as `tokenizers` does, which can land a score one unit in the last place from the double its text names; that unit decides exact ties, such as whether a run of `-` is cut `-`, `---`, `---` or `---`, `---`, `-`. `of_json` takes the numbers of a tree as given.
+- Unigram models segment as HuggingFace does. `of_string` reads the scores of a `tokenizer.json` from their text as `tokenizers` does, which can land a score one unit in the last place from the double its text names; that unit decides exact ties, such as whether a run of `-` is cut `-`, `---`, `---` or `---`, `---`, `-`. `of_json` takes the numbers of a tree as given.
 
 ---
 
@@ -51,10 +52,10 @@ tokenizer = Tokenizer.from_file("tokenizer.json")
 **Brot**
 
 ```ocaml
-let tokenizer = Brot.from_file "tokenizer.json" |> Result.get_ok
+let tokenizer = Brot_unix.from_file "tokenizer.json" |> Result.get_ok
 ```
 
-Both read the same `tokenizer.json` format. Brot's `from_file` returns a `result` instead of raising an exception.
+Both read the same `tokenizer.json` format. `Brot_unix.from_file` returns a `result` instead of raising an exception. `Brot.of_string` reads the same format from a string.
 
 ### 2.2 From vocabulary and merges files
 
@@ -71,7 +72,7 @@ tokenizer = Tokenizer(BPE.from_file("vocab.json", "merges.txt"))
 
 ```ocaml
 let tokenizer =
-  Brot.from_model_file
+  Brot_unix.from_model_file
     ~vocab:"vocab.json"
     ~merges:"merges.txt"
     ()
@@ -90,10 +91,10 @@ tokenizer.save("tokenizer.json")
 **Brot**
 
 ```ocaml
-Brot.save_pretrained tokenizer ~path:"./my_tokenizer"
+Brot_unix.save_pretrained tokenizer ~path:"./my_tokenizer"
 ```
 
-`save_pretrained` creates `path/tokenizer.json` in HuggingFace format. Use `to_json` when you need the JSON value directly.
+`save_pretrained` creates `path/tokenizer.json` in HuggingFace format. Use `Brot.to_string` for its text, or `Brot.to_json` when you need the JSON value directly.
 
 ---
 
@@ -718,7 +719,7 @@ tokenizer.train(["corpus.txt"], trainer)
 ```ocaml
 let tokenizer =
   Brot.train_bpe
-    (`Files [ "corpus.txt" ])
+    (Brot_unix.lines [ "corpus.txt" ])
     ~vocab_size:30000
     ~min_frequency:2
     ~pre:(Brot.Pre_tokenizer.whitespace)
@@ -732,7 +733,7 @@ let tokenizer =
     ~pad_token:"[PAD]"
 ```
 
-Brot combines the `Tokenizer` + `Trainer` pattern into a single function call. Training data is passed as `` `Files `` (file paths) or `` `Seq `` (string sequence).
+Brot combines the `Tokenizer` + `Trainer` pattern into a single function call. Training data is a `string Seq.t`; `Brot_unix.lines` gives the lines of files, each keeping its newline as HuggingFace's trainers read them.
 
 ### 10.2 WordPiece training
 
@@ -754,7 +755,7 @@ tokenizer.train(["corpus.txt"], trainer)
 ```ocaml
 let tokenizer =
   Brot.train_wordpiece
-    (`Files [ "corpus.txt" ])
+    (Brot_unix.lines [ "corpus.txt" ])
     ~vocab_size:30000
     ~pre:(Brot.Pre_tokenizer.whitespace)
     ~unk_token:"[UNK]"
@@ -780,7 +781,7 @@ tokenizer.train(["corpus.txt"], trainer)
 **Brot**
 
 Brot has no Unigram trainer. Train with tokenizers, save the result with
-`tokenizer.save("tokenizer.json")` and load it with `Brot.from_file`.
+`tokenizer.save("tokenizer.json")` and load it with `Brot_unix.from_file`.
 
 ### 10.4 Training from in-memory data
 
@@ -806,7 +807,7 @@ tokenizer.train_from_iterator(
 ```ocaml
 let texts = [ "Hello world"; "How are you?"; "Hello again" ]
 let tokenizer =
-  Brot.train_bpe (`Seq (List.to_seq texts)) ~vocab_size:1000
+  Brot.train_bpe (List.to_seq texts) ~vocab_size:1000
     ~pre:(Brot.Pre_tokenizer.whitespace)
 ```
 
@@ -824,9 +825,10 @@ tokenizer.train(["more_data.txt"], trainer)
 **Brot**
 
 ```ocaml
-let base = Brot.from_file "tokenizer.json" |> Result.get_ok
+let base = Brot_unix.from_file "tokenizer.json" |> Result.get_ok
 let tokenizer =
-  Brot.train_bpe ~init:base (`Files [ "more_data.txt" ]) ~vocab_size:50000
+  Brot.train_bpe ~init:base (Brot_unix.lines [ "more_data.txt" ])
+    ~vocab_size:50000
 ```
 
 The `~init` parameter on training functions lets you extend an existing tokenizer with additional data.
@@ -861,8 +863,8 @@ let token = Brot.id_to_token tokenizer 101       (* string option *)
 
 | Task                | HuggingFace Tokenizers                                      | Brot                                                             |
 | ------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------- |
-| Load from file      | `Tokenizer.from_file("tokenizer.json")`                     | `Brot.from_file "tokenizer.json"`                                |
-| Save to file        | `tokenizer.save("tokenizer.json")`                          | `Brot.save_pretrained tokenizer ~path:"./out"`                   |
+| Load from file      | `Tokenizer.from_file("tokenizer.json")`                     | `Brot_unix.from_file "tokenizer.json"`                           |
+| Save to file        | `tokenizer.save("tokenizer.json")`                          | `Brot_unix.save_pretrained tokenizer ~path:"./out"`              |
 | Encode text         | `tokenizer.encode("Hello")`                                 | `Brot.encode tokenizer "Hello"`                                  |
 | Encode IDs only     | `tokenizer.encode("Hello").ids`                             | `Brot.encode_ids tokenizer "Hello"`                              |
 | Encode batch        | `tokenizer.encode_batch(["a", "b"])`                        | `Brot.encode_batch tokenizer ["a"; "b"]`                         |
@@ -881,10 +883,10 @@ let token = Brot.id_to_token tokenizer 101       (* string option *)
 | Vocab size          | `tokenizer.get_vocab_size()`                                | `Brot.vocab_size tokenizer`                                      |
 | Token to ID         | `tokenizer.token_to_id("[CLS]")`                            | `Brot.token_to_id tokenizer "[CLS]"`                             |
 | ID to token         | `tokenizer.id_to_token(101)`                                | `Brot.id_to_token tokenizer 101`                                 |
-| Train BPE           | `tokenizer.train(files, BpeTrainer(...))`                   | `Brot.train_bpe (`Files files) ~vocab_size:30000`                |
-| Train WordPiece     | `tokenizer.train(files, WordPieceTrainer(...))`             | `Brot.train_wordpiece (`Files files) ~vocab_size:30000`          |
-| Train Unigram       | `tokenizer.train(files, UnigramTrainer(...))`               | none; load the trained file with `Brot.from_file`                |
-| Train from iterator | `tokenizer.train_from_iterator(iter, trainer)`              | `Brot.train_bpe (`Seq seq) ~vocab_size:1000`                     |
+| Train BPE           | `tokenizer.train(files, BpeTrainer(...))`                   | `Brot.train_bpe (Brot_unix.lines files) ~vocab_size:30000`       |
+| Train WordPiece     | `tokenizer.train(files, WordPieceTrainer(...))`             | `Brot.train_wordpiece (Brot_unix.lines files) ~vocab_size:30000` |
+| Train Unigram       | `tokenizer.train(files, UnigramTrainer(...))`               | none; load the trained file with `Brot_unix.from_file`           |
+| Train from iterator | `tokenizer.train_from_iterator(iter, trainer)`              | `Brot.train_bpe seq ~vocab_size:1000`                            |
 | Set normalizer      | `tokenizer.normalizer = normalizers.Lowercase()`            | `Brot.bpe ~normalizer:Normalizer.lowercase ()`                   |
 | Set pre-tokenizer   | `tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel()`      | `Brot.bpe ~pre:(Pre_tokenizer.byte_level ()) ()`                 |
 | Set post-processor  | `tokenizer.post_processor = processors.BertProcessing(...)` | `Brot.bpe ~post:(Post_processor.bert ~sep ~cls) ()`           |

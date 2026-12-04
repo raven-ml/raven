@@ -413,14 +413,11 @@ let to_json model =
       ("byte_fallback", Jsont.Json.bool model.byte_fallback);
     ]
 
-let save model ~folder ?prefix () =
+let files ?prefix model =
   let name =
     match prefix with Some p -> p ^ "-unigram.json" | None -> "unigram.json"
   in
-  let path = Filename.concat folder name in
-  let text = Json_text.to_string (to_json model) in
-  File_out.write path text;
-  [ path ]
+  [ (name, Json_text.to_string (to_json model)) ]
 
 let cached_encoder model =
   Pretoken_cache.cached

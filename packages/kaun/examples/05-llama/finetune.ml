@@ -99,7 +99,7 @@ let tiny_checkpoint dir =
         ])
 
 let tokenizer path =
-  match Brot.from_file path with
+  match Brot_unix.from_file path with
   | Ok t -> fun s -> Brot.encode_ids t s
   | Error e -> failwith ("tokenizer: " ^ e)
 

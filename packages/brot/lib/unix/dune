@@ -1,0 +1,8 @@
+; brot_unix: tokenizers and training text in files, through OCaml's Unix, so
+; that brot itself reads and writes no file.
+
+(library
+ (name brot_unix)
+ (public_name brot.unix)
+ (private_modules file_out)
+ (libraries brot unix))

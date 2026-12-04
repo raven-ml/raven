@@ -1,0 +1,4 @@
+(test
+ (name test_brot_unix)
+ (package brot)
+ (libraries brot brot.unix windtrap unix))

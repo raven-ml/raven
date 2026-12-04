@@ -16,6 +16,7 @@
   jsont
   jsont.bytesrw
   brot
+  brot.unix
   nx
   rig
   rig.gpus

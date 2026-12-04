@@ -1,8 +1,8 @@
 ; minilm_hub: all-MiniLM-L6-v2's files fetched from the Hugging
 ; Face Hub, read into the values minilm takes. It reaches unix
-; through kaun.hf and nx.io, which minilm never links. The command
-; and the bench share it.
+; through kaun.hf, nx.io and brot.unix, which minilm never links. The
+; command and the bench share it.
 
 (library
  (name minilm_hub)
- (libraries minilm nx nx.io kaun.hf brot jsont jsont.bytesrw))
+ (libraries minilm nx nx.io kaun.hf brot brot.unix jsont jsont.bytesrw))

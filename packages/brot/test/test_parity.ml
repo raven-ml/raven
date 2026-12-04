@@ -3,7 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* A tokenizer from [from_file] gives the ids and tokens that HuggingFace's
+(* A tokenizer from [of_string] gives the ids and tokens that HuggingFace's
    tokenizers gives for the same file and text. The expected values are
    tokenizers 0.23.1's: ids, offsets and decoded text written by
    test/gen/gen_parity_expected.py, which documents the corpora and the format,
@@ -143,7 +143,7 @@ let tokenizers =
       ( model,
         fixture (fun () ->
             Fixture.with_tokenizer_file model (fun file ->
-                match from_file file with
+                match of_string (Fixture.contents file) with
                 | Ok t -> t
                 | Error msg -> failf "failed to load %s: %s" file msg)) ))
     models
@@ -421,7 +421,7 @@ let test_stream_utf_8 model =
 
 let () =
   exit
-    (run "from_file"
+    (run "of_string"
        (List.map
           (fun (model, corpora) ->
             let corpus name check =

@@ -26,8 +26,9 @@ dune exec brot/examples/09-training/main.exe
 
 ## Training Data
 
-Training data is provided as `` `Seq (List.to_seq texts) `` for in-memory text
-or `` `Files ["path1"; "path2"] `` for files (one sentence per line).
+Training data is a `string Seq.t`: `List.to_seq texts` for in-memory text, or
+`Brot_unix.lines ["path1"; "path2"]` for the lines of files (library
+`brot.unix`).
 
 ## Try It
 

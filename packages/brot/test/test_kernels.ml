@@ -1011,7 +1011,7 @@ let test_stray_lead_byte =
     ]
     (fun (text, decoded) ->
       Fixture.with_tokenizer_file "llama" (fun path ->
-          match Brot.from_file path with
+          match Brot.of_string (Fixture.contents path) with
           | Error e -> failf "%s: %s" path e
           | Ok tok -> equal string decoded (Brot.decode tok (ids tok text))))
 
@@ -1129,7 +1129,7 @@ let law ~text ~cover name reference =
   let loaded =
     lazy
       (Fixture.with_tokenizer_file name (fun path ->
-           match Brot.from_file path with
+           match Brot.of_string (Fixture.contents path) with
            | Ok tok -> (tok, reference (reference_of path))
            | Error e -> failf "%s: %s" path e))
   in

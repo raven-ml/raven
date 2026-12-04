@@ -11,7 +11,7 @@ dune exec brot/examples/x-gpt2-tokenizer/main.exe
 ## What You'll Learn
 
 - Loading a pre-trained tokenizer from vocabulary and merge files
-- Building a byte-level BPE pipeline with `from_model_file`
+- Building a byte-level BPE pipeline with `Brot_unix.from_model_file`
 - Encoding text and inspecting tokens, IDs, and offsets
 - Decoding token IDs back to text
 - Subword splitting on real vocabulary
@@ -19,17 +19,17 @@ dune exec brot/examples/x-gpt2-tokenizer/main.exe
 
 ## Key Functions
 
-| Function                   | Purpose                                         |
-| -------------------------- | ----------------------------------------------- |
-| `Brot.from_model_file`     | Load tokenizer from vocab.json and merges.txt   |
-| `Pre_tokenizer.byte_level` | GPT-2 style byte-level pre-tokenizer            |
-| `Decoder.byte_level`       | Corresponding byte-level decoder                |
-| `Brot.encode`              | Encode text to an `Encoding.t`                  |
-| `Brot.decode`              | Decode token IDs back to text                   |
-| `Brot.encode_batch`        | Encode multiple texts at once                   |
-| `Encoding.tokens`          | Token strings from an encoding                  |
-| `Encoding.ids`             | Token IDs from an encoding                      |
-| `Encoding.offsets`         | Byte offset pairs mapping tokens to source text |
+| Function                    | Purpose                                         |
+| --------------------------- | ----------------------------------------------- |
+| `Brot_unix.from_model_file` | Load tokenizer from vocab.json and merges.txt   |
+| `Pre_tokenizer.byte_level`  | GPT-2 style byte-level pre-tokenizer            |
+| `Decoder.byte_level`        | Corresponding byte-level decoder                |
+| `Brot.encode`               | Encode text to an `Encoding.t`                  |
+| `Brot.decode`               | Decode token IDs back to text                   |
+| `Brot.encode_batch`         | Encode multiple texts at once                   |
+| `Encoding.tokens`           | Token strings from an encoding                  |
+| `Encoding.ids`              | Token IDs from an encoding                      |
+| `Encoding.offsets`          | Byte offset pairs mapping tokens to source text |
 
 ## Prerequisites
 

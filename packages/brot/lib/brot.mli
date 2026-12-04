@@ -25,9 +25,9 @@
 
     {1:quick_start Quick start}
 
-    Load a pretrained tokenizer:
+    Load a pretrained tokenizer from the text of its [tokenizer.json]:
     {[
-      let tokenizer = Brot.from_file "tokenizer.json" |> Result.get_ok in
+      let tokenizer = Brot.of_string text |> Result.get_ok in
       let encoding = Brot.encode tokenizer "Hello world!" in
       let _ids = Encoding.ids encoding
     ]}
@@ -48,13 +48,14 @@
     {[
     let texts = [ "Hello world"; "How are you?"; "Hello again" ] in
     let tokenizer =
-      Brot.train_bpe
-        (`Seq (List.to_seq texts))
-        ~vocab_size:1000
+      Brot.train_bpe (List.to_seq texts) ~vocab_size:1000
         ~pre:(Brot.Pre_tokenizer.byte_level ())
     in
-    Brot.save_pretrained tokenizer ~path:"./my_tokenizer"
+    Brot.to_string tokenizer
     ]}
+
+    Brot reads and writes no file: [Brot_unix] loads tokenizers from files,
+    saves them and reads training text from files.
 
     {!modules:Encoding Normalizer Pre_tokenizer Post_processor Decoder} *)
 
@@ -1043,14 +1044,6 @@ type truncation = { max_length : int; stride : int; direction : direction }
     tokens are trimmed from the given [direction]; [stride] is the overlap
     between successive overflow windows. *)
 
-type data = [ `Files of string list | `Seq of string Seq.t ]
-(** The type for training data sources.
-
-    - [`Files paths]: read training text from files, one line per example. A
-      line keeps the newline that ends it, so a byte-level pipeline trained from
-      a file learns a token for it.
-    - [`Seq seq]: use a sequence of strings. *)
-
 val added_token :
   ?special:bool ->
   ?single_word:bool ->
@@ -1360,7 +1353,7 @@ val chars :
     Pipeline parameters ([normalizer], [pre], [post], [decoder], [added_tokens],
     [bos_token], [eos_token], [pad_token]) are as in {!bpe}. *)
 
-val from_model_file :
+val of_model_files :
   vocab:string ->
   ?merges:string ->
   ?normalizer:Normalizer.t ->
@@ -1374,25 +1367,25 @@ val from_model_file :
   ?unk_token:string ->
   unit ->
   t
-(** [from_model_file ~vocab ()] loads a tokenizer from HuggingFace model files.
+(** [of_model_files ~vocab ()] is the tokenizer of the texts of HuggingFace
+    model files.
 
     The model type is inferred from the arguments: if [merges] is provided, a
     BPE tokenizer is created; otherwise WordPiece.
 
-    - [vocab]: path to the vocabulary file. With [merges], a [vocab.json]: a
-      JSON object mapping tokens to IDs ([{"hello": 0, "world": 1}]). Without
+    - [vocab]: the vocabulary file's text. With [merges], a [vocab.json]: a JSON
+      object mapping tokens to IDs ([{"hello": 0, "world": 1}]). Without
       [merges], a BERT-style [vocab.txt]: one token per line without the
       White_Space characters that end it, its ID the line's number from 0. A
-      blank line holds the empty token; of several blank lines, the empty token
-      takes the last one's number.
-    - [merges]: path to merges file ([merges.txt]). One merge per line as
+      line ends at a line feed. A blank line holds the empty token; of several
+      blank lines, the empty token takes the last one's number.
+    - [merges]: the text of a merges file ([merges.txt]). One merge per line as
       space-separated token pairs, a line ending in LF or CRLF. Lines starting
       with ["#version"] are skipped.
 
     - [unk_token]: as in {!bpe} with [merges], and as in {!wordpiece} without.
 
-    Raises [Sys_error] if a file cannot be read and [Failure] if one is not in
-    its format.
+    Raises [Failure] if a text is not in its format.
 
     Pipeline parameters ([normalizer], [pre], [post], [decoder], [added_tokens],
     [bos_token], [eos_token], [pad_token]) are as in {!bpe}. *)
@@ -1734,7 +1727,7 @@ val decode_finish : stream -> string
     the added tokens, then the role markers ([bos_token], [eos_token],
     [pad_token]) not among them.
 
-    A trainer raises [Sys_error] if a file of [`Files] cannot be read. *)
+    A trainer traverses its texts once. *)
 
 val train_bpe :
   ?init:t ->
@@ -1754,9 +1747,9 @@ val train_bpe :
   ?continuing_subword_prefix:string ->
   ?end_of_word_suffix:string ->
   ?max_token_length:int ->
-  data ->
+  string Seq.t ->
   t
-(** [train_bpe data] trains a BPE tokenizer from [data].
+(** [train_bpe texts] trains a BPE tokenizer from [texts].
 
     The words counted are the pretokens the trained tokenizer will itself
     produce: every text is normalized by [normalizer], then cut by [pre], and
@@ -1814,9 +1807,9 @@ val train_wordpiece :
   ?limit_alphabet:int ->
   ?initial_alphabet:string list ->
   ?continuing_subword_prefix:string ->
-  data ->
+  string Seq.t ->
   t
-(** [train_wordpiece data] trains a WordPiece tokenizer from [data].
+(** [train_wordpiece texts] trains a WordPiece tokenizer from [texts].
 
     Learns the vocabulary with the BPE merge training of {!train_bpe}, over the
     same words, and keeps the merged tokens as WordPiece subwords.
@@ -1851,9 +1844,9 @@ val train_word_level :
   ?unk_token:string ->
   ?vocab_size:int ->
   ?min_frequency:int ->
-  data ->
+  string Seq.t ->
   t
-(** [train_word_level data] trains a word-level tokenizer from [data].
+(** [train_word_level texts] trains a word-level tokenizer from [texts].
 
     The vocabulary is the most frequent of the words counted as in {!train_bpe},
     so it holds whole pretokens and nothing is split further. Of equally
@@ -1872,24 +1865,21 @@ val train_word_level :
 
 (** {1:model_files Model files} *)
 
-val save_model_files : ?prefix:string -> t -> folder:string -> string list
-(** [save_model_files t ~folder] writes [t]'s model to files in [folder] as
-    tokenizers' [Model.save] does and returns their paths. BPE writes
-    [vocab.json] and [merges.txt], WordPiece [vocab.txt], WordLevel [vocab.json]
-    and Unigram [unigram.json]; a {!chars} tokenizer writes none. With [prefix],
-    each name is preceded by [prefix] and [-]. Each file is replaced as
-    {!save_pretrained} replaces [tokenizer.json], one after the other, so a save
-    interrupted between BPE's two can leave a new [vocab.json] beside the old
-    [merges.txt].
+val model_files : ?prefix:string -> t -> (string * string) list
+(** [model_files t] is the names and texts of the files tokenizers' [Model.save]
+    writes for [t]'s model: [vocab.json] and [merges.txt] for BPE, [vocab.txt]
+    for WordPiece, [vocab.json] for WordLevel and [unigram.json] for Unigram,
+    and none for a {!chars} tokenizer. With [prefix], each name is preceded by
+    [prefix] and [-]. Their numbers are written as by {!to_string}.
 
-    Raises [Invalid_argument] if a token a JSON file holds is not valid UTF-8,
-    and [Sys_error] if a file is read-only or cannot be written. *)
+    Raises [Invalid_argument] if a JSON file would hold a token that is not
+    valid UTF-8. *)
 
 (** {1:huggingface HuggingFace compatibility} *)
 
-val from_file : string -> (t, string) result
-(** [from_file path] is a tokenizer loaded from a HuggingFace [tokenizer.json]
-    file. Errors if the file cannot be read or has invalid format.
+val of_string : string -> (t, string) result
+(** [of_string s] is the tokenizer of the HuggingFace [tokenizer.json] text [s].
+    Errors if [s] is not valid JSON or {!of_json} errors on it.
 
     The tokenizer gives the ids and tokens that Hugging Face's tokenizers gives
     for the same file and text, except on characters whose Unicode data differs
@@ -1919,7 +1909,7 @@ val of_json : Jsont.json -> (t, string) result
     integer from [0] to 2{^ 31}[ - 1], is an error naming it.
 
     The [truncation] and [padding] members are not read, by [of_json] or
-    {!from_file}. {!encode} takes both as arguments, so a file that sets them
+    {!of_string}. {!encode} takes both as arguments, so a file that sets them
     encodes as tokenizers encodes it when the same settings are passed, with two
     exceptions. Truncation reserves the tokens {!Post_processor.process}
     inserts, so a [Sequence] post-processor whose template is not its last
@@ -1929,7 +1919,7 @@ val of_json : Jsont.json -> (t, string) result
 
     The numbers of [json] are taken as given. A tree decoded from text holds
     each number as the double its text names, which can differ in the last place
-    from what {!from_file} reads off the same text. Either way a BPE dropout is
+    from what {!of_string} reads off the same text. Either way a BPE dropout is
     held in single precision, as tokenizers holds it, and draws from a state of
     its own made from a constant seed, as {!bpe}'s default [rng], so that two
     loads of one file draw alike.
@@ -1942,22 +1932,15 @@ val of_json : Jsont.json -> (t, string) result
 val to_json : t -> Jsont.json
 (** [to_json t] is [t] serialized to HuggingFace JSON format. Its numbers are
     doubles. Encoding the tree with jsont writes them as jsont writes numbers,
-    and {!save_pretrained} writes them as tokenizers does.
+    and {!to_string} writes them as tokenizers does.
 
     [to_json] writes no [bos_token], [eos_token] or [pad_token], since
     [tokenizer.json] has no member for them. The tokenizer {!of_json} reads back
     holds them as added tokens without their roles. A {!chars} tokenizer is
     written with the model type ["Chars"], which only brot reads. *)
 
-val save_pretrained : t -> path:string -> unit
-(** [save_pretrained t ~path] saves [t] to [path] in HuggingFace format. Creates
-    [path/tokenizer.json].
-
-    The file is written beside [tokenizer.json] under another name and renamed
-    over it, or over the file it links to. A save that fails leaves the previous
-    [tokenizer.json] as it was; one interrupted leaves the old file or the new
-    one, and may leave the temporary [.tokenizer.json.*.tmp]. A replaced file
-    keeps its permissions.
+val to_string : t -> string
+(** [to_string t] is the [tokenizer.json] text of {!to_json}[ t].
 
     Numbers are written as tokenizers writes them, the same on every system. A
     Unigram score is the shortest decimal that reads back as the double, and a
@@ -1966,8 +1949,7 @@ val save_pretrained : t -> path:string -> unit
     digits.
 
     Raises [Invalid_argument] if a token is not valid UTF-8, since JSON text
-    holds UTF-8 alone, and [Sys_error] if [path] cannot be written or
-    [tokenizer.json] is read-only. *)
+    holds UTF-8 alone. *)
 
 (** {1:tiktoken tiktoken encodings}
 
@@ -2097,5 +2079,5 @@ module Float_text : sig
       [("0", 0)]. Raises [Invalid_argument] if [f]'s precision is outside 1 to
       53 or [x] is not a value of [f]. *)
 end
-(** [Float_text] is the decimal digits of floats that {!save_pretrained} writes
+(** [Float_text] is the decimal digits of floats that {!to_string} writes
     numbers with. For tests. *)

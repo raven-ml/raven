@@ -58,8 +58,8 @@ Encoding.t          -- ids, tokens, offsets, type_ids, attention_mask
 1. Encode text with accented characters and see the normalizer at work.
 2. Change `Post_processor.bert` to `Post_processor.roberta` with `<s>` and
    `</s>` tokens for a RoBERTa-style pipeline.
-3. Use `save_pretrained` to export the tokenizer and reload it with
-   `from_file`.
+3. Use `Brot_unix.save_pretrained` to export the tokenizer and reload it with
+   `Brot_unix.from_file`.
 
 ## Further Reading
 

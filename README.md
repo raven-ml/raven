@@ -25,7 +25,7 @@ let y = Nx.sin x
 let grad_f = Rune.grad' (fun x -> Nx.sum (Nx.mul x x)) x
 
 (* brot — tokenization *)
-let tokenizer = Brot.from_file "tokenizer.json" |> Result.get_ok
+let tokenizer = Brot_unix.from_file "tokenizer.json" |> Result.get_ok
 let ids = Brot.encode_ids tokenizer "The meaning of life is"
 
 (* jera — numerical methods *)

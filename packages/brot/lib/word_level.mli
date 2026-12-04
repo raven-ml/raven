@@ -66,10 +66,10 @@ val get_unk_token : t -> string
 
 (** {1:serialization Serialization} *)
 
-val save : t -> folder:string -> ?prefix:string -> unit -> string list
-(** [save t ~folder ()] writes the vocabulary to [vocab.json] in [folder], as a
-    JSON object from each token to its id, and returns the file's path. With
-    [prefix], the file is [<prefix>-vocab.json]. *)
+val files : ?prefix:string -> t -> (string * string) list
+(** [files t] is the name and text of the model's [vocab.json], a JSON object
+    from each token to its id. With [prefix], the file is named
+    [<prefix>-vocab.json]. *)
 
 (** {1:training Training} *)
 

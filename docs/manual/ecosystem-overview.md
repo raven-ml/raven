@@ -210,7 +210,7 @@ decoder) with training from scratch.
 ```ocaml
 open Brot
 
-let tokenizer = from_file "tokenizer.json" |> Result.get_ok
+let tokenizer = Brot_unix.from_file "tokenizer.json" |> Result.get_ok
 let encoding = encode tokenizer "Hello, world!"
 let ids = Encoding.ids encoding
 ```

@@ -27,8 +27,8 @@ tokenizers on most benchmarks.
 open Brot
 
 let () =
-  (* Load a pretrained HuggingFace tokenizer *)
-  let tokenizer = from_file "tokenizer.json" |> Result.get_ok in
+  (* Load a pretrained HuggingFace tokenizer (library brot.unix) *)
+  let tokenizer = Brot_unix.from_file "tokenizer.json" |> Result.get_ok in
 
   (* Encode text to token IDs *)
   let encoding = encode tokenizer "Hello world!" in

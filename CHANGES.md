@@ -5964,9 +5964,12 @@ its lock and from samples the dashboard saw arrive.
 
 ### Brot
 
-- `save_pretrained` and `save_model_files` write each file beside its name
-  and rename it into place, so a failed or interrupted save keeps the previous
-  file. They wrote over it in place. brot now links `unix`.
+- **Breaking:** brot works on texts without `unix` (`of_string`, `to_string`,
+  `model_files`, trainers over `string Seq.t`); files move to `brot.unix`
+  (`Brot_unix.from_file`, `save_pretrained`, and `lines` for `` `Files ``).
+- `Brot_unix.save_pretrained` and `save_model_files` write each file beside its
+  name and rename it into place, so a failed or interrupted save keeps the
+  previous file. They wrote over it in place.
 - **Breaking:** `train_unigram` is removed. It ran no EM training: it kept the
   most frequent whole words, so its model covered no word it had not seen.
   Train a Unigram model with Hugging Face's tokenizers and load it with

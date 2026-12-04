@@ -564,7 +564,7 @@ let decoder_json =
    which Hugging Face insists on. *)
 let test_file_decoder (model, expected) =
   Fixture.with_tokenizer_file model (fun path ->
-      let t = require_ok (from_file path) in
+      let t = require_ok (of_string (Fixture.contents path)) in
       equal string expected (write_decoder (require_some (decoder t))))
 
 let to_json_tests =

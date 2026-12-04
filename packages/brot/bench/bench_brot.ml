@@ -60,7 +60,7 @@ module Fixtures = struct
 
   let load_tokenizer name =
     let path = locate name in
-    match from_file path with
+    match Brot_unix.from_file path with
     | Ok tok -> tok
     | Error msg ->
         failwith (Printf.sprintf "Failed to load tokenizer %s: %s" path msg)

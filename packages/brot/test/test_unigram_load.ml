@@ -38,15 +38,13 @@ let scores t =
 (* Both domains wait until both are ready, then load, so that their first reads
    of a score start together. *)
 let test_two_domains () =
-  let path = temp_file ~suffix:".json" () in
-  Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc file);
   let ready = Atomic.make 0 in
   let load () =
     Atomic.incr ready;
     while Atomic.get ready < 2 do
       Domain.cpu_relax ()
     done;
-    Result.map scores (from_file path)
+    Result.map scores (of_string file)
   in
   let other = Domain.spawn load in
   let mine = load () in
@@ -57,9 +55,9 @@ let test_two_domains () =
 
 let () =
   exit
-    (run "from_file's first load"
+    (run "of_string's first load"
        [
-         group "from_file"
+         group "of_string"
            [
              test
                "two domains that load their first file both read its scores as \

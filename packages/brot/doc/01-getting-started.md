@@ -199,11 +199,11 @@ open Brot
 let tokenizer =
   train_bpe ~vocab_size:80
     ~pre:(Pre_tokenizer.whitespace)
-    (`Seq (List.to_seq
+    (List.to_seq
        [ "The quick brown fox jumps over the lazy dog";
          "The dog barked loudly at the brown fox";
          "Quick brown foxes are jumping over lazy dogs";
-         "The lazy dog slept while the fox jumped" ]))
+         "The lazy dog slept while the fox jumped" ])
 
 let size = vocab_size tokenizer
 let enc = encode tokenizer "The quick fox"
@@ -220,12 +220,13 @@ to use and how to configure training.
 
 ## Loading pretrained tokenizers
 
-Load a HuggingFace `tokenizer.json` file:
+Brot itself reads no file: the `brot.unix` library loads and saves
+tokenizers. Load a HuggingFace `tokenizer.json` file:
 
 ```ocaml
 open Brot
 
-let tokenizer = from_file "tokenizer.json" |> Result.get_ok
+let tokenizer = Brot_unix.from_file "tokenizer.json" |> Result.get_ok
 let encoding = encode tokenizer "Hello world!"
 ```
 
@@ -235,7 +236,7 @@ Load from separate vocabulary and merges files:
 open Brot
 
 let tokenizer =
-  from_model_file ~vocab:"vocab.json" ~merges:"merges.txt"
+  Brot_unix.from_model_file ~vocab:"vocab.json" ~merges:"merges.txt"
     ~pre:(Pre_tokenizer.byte_level ~add_prefix_space:false ())
     ~decoder:(Decoder.byte_level)
     ()
@@ -256,10 +257,10 @@ let tokenizer =
     ~pre:(Pre_tokenizer.whitespace)
     ~added_tokens:(List.map added_token [ "[PAD]" ])
     ~pad_token:"[PAD]"
-    (`Seq (List.to_seq
+    (List.to_seq
        [ "The quick brown fox jumps over the lazy dog";
          "The dog barked loudly at the brown fox";
-         "Quick brown foxes are jumping over lazy dogs" ]))
+         "Quick brown foxes are jumping over lazy dogs" ])
 
 let encodings =
   encode_batch tokenizer

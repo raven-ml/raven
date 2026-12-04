@@ -23,6 +23,7 @@
   kaun
   kaun.hf
   brot
+  brot.unix
   jsont
   jsont.bytesrw
   nx
@@ -39,6 +40,7 @@
   jsont
   jsont.bytesrw
   brot
+  brot.unix
   nx
   rig
   rig.gpus

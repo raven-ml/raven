@@ -31,7 +31,9 @@ let characters text =
   go 0 []
 
 let load path =
-  match from_file path with Ok t -> t | Error msg -> failf "%s: %s" path msg
+  match of_string (Fixture.contents path) with
+  | Ok t -> t
+  | Error msg -> failf "%s: %s" path msg
 
 let quoted = Gen.with_pp (fun ppf s -> Format.fprintf ppf "%S" s)
 let words list = Gen.of_list ~pp:(fun ppf s -> Format.fprintf ppf "%S" s) list

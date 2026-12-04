@@ -27,12 +27,6 @@ let characters text =
   in
   go 0 []
 
-let file contents =
-  let path = temp_file () in
-  Out_channel.with_open_bin path (fun oc ->
-      Out_channel.output_string oc contents);
-  path
-
 let quoted = Gen.with_pp (fun ppf s -> Format.fprintf ppf "%S" s)
 let capacities = Gen.of_list ~pp:Format.pp_print_int [ 1; 4; 16; 4096; 262144 ]
 
@@ -862,7 +856,7 @@ let test_chars_vocab () =
     (List.sort compare (vocab added));
   equal ~msg:"its vocab_size" int 257 (vocab_size added)
 
-(* from_model_file *)
+(* of_model_files *)
 
 (* Every line of a vocab.txt takes the next id, a blank one included, as
    tokenizers' WordPiece::read_file and BERT's load_vocab number them. *)
@@ -877,14 +871,14 @@ let line_ids =
       ("no final newline", ("[UNK]\nhello\n\nworld", 3));
     ]
     (fun (_, (text, id)) ->
-      let t = from_model_file ~vocab:(file text) () in
+      let t = of_model_files ~vocab:text () in
       equal ~msg:"token_to_id" (option int) (Some id) (token_to_id t "world");
       equal ~msg:"id_to_token" (option string) (Some "world") (id_to_token t id);
       equal ~msg:"encode" (array int) [| id |] (encode_ids t "world"))
 
 (* HF numbers them alike. *)
 let test_blank_lines () =
-  let t = from_model_file ~vocab:(file "[UNK]\n\n\nworld\n") () in
+  let t = of_model_files ~vocab:"[UNK]\n\n\nworld\n" () in
   equal ~msg:"an earlier blank" (option string) None (id_to_token t 1);
   equal ~msg:"the last blank" (option string) (Some "") (id_to_token t 2);
   equal ~msg:"vocab_size" int 3 (vocab_size t)
@@ -893,9 +887,7 @@ let test_blank_lines () =
    White_Space character that ends it and none that starts it. *)
 let test_line_ends () =
   let t =
-    from_model_file
-      ~vocab:(file "[UNK]\n c\u{a0}\nd\u{3000}\n\te\r\n  f  \n")
-      ()
+    of_model_files ~vocab:"[UNK]\n c\u{a0}\nd\u{3000}\n\te\r\n  f  \n" ()
   in
   equal
     (list (option int))
@@ -903,49 +895,41 @@ let test_line_ends () =
     (List.map (token_to_id t) [ " c"; "d"; "\te"; "  f" ])
 
 let test_bpe_files () =
-  let vocab = file {|{"a": 0, "b": 1, "ab": 2, "c": 3, "abc": 4}|} in
-  let merges = file "#version: 0.2\na b\nab c\n" in
-  let t = from_model_file ~vocab ~merges () in
+  let vocab = {|{"a": 0, "b": 1, "ab": 2, "c": 3, "abc": 4}|} in
+  let merges = "#version: 0.2\na b\nab c\n" in
+  let t = of_model_files ~vocab ~merges () in
   equal ~msg:"merged" (list string) [ "abc" ] (tokens t "abc");
   equal ~msg:"the first rule alone" (list string) [ "ab"; "b" ] (tokens t "abb");
   equal ~msg:"ids" (array int) [| 4 |] (encode_ids t "abc")
 
 (* tokenizers reads merges.txt by lines, which end in LF or CRLF. *)
 let test_crlf_merges () =
-  let vocab = file {|{"a": 0, "b": 1, "ab": 2, "c": 3, "abc": 4}|} in
-  let merges = file "#version: 0.2\r\na b\r\nab c\r\n" in
+  let vocab = {|{"a": 0, "b": 1, "ab": 2, "c": 3, "abc": 4}|} in
+  let merges = "#version: 0.2\r\na b\r\nab c\r\n" in
   equal (array int) [| 4 |]
-    (encode_ids (from_model_file ~vocab ~merges ()) "abc")
-
-let test_unreadable () =
-  let missing = Filename.concat (temp_dir ()) "missing.txt" in
-  raises_match ~msg:"vocab.txt" Exn.sys_error (fun () ->
-      from_model_file ~vocab:missing ());
-  raises_match ~msg:"merges.txt" Exn.sys_error (fun () ->
-      from_model_file ~vocab:(file {|{"a": 0}|}) ~merges:missing ())
+    (encode_ids (of_model_files ~vocab ~merges ()) "abc")
 
 let test_malformed () =
   raises_match ~msg:"vocab.json" Exn.failure (fun () ->
-      from_model_file ~vocab:(file "[1, 2]") ~merges:(file "") ());
+      of_model_files ~vocab:"[1, 2]" ~merges:"" ());
   raises_match ~msg:"a merge line" Exn.failure (fun () ->
-      from_model_file ~vocab:(file {|{"a": 0}|}) ~merges:(file "a\n") ());
+      of_model_files ~vocab:{|{"a": 0}|} ~merges:"a\n" ());
   (* Hugging Face's BPE.from_file refuses both. *)
   raises_match ~msg:"a fractional id" Exn.failure (fun () ->
-      from_model_file ~vocab:(file {|{"a": 1.5}|}) ~merges:(file "") ());
+      of_model_files ~vocab:{|{"a": 1.5}|} ~merges:"" ());
   raises_match ~msg:"an id past 2^31" Exn.failure (fun () ->
-      from_model_file ~vocab:(file {|{"c": 1e300}|}) ~merges:(file "") ())
+      of_model_files ~vocab:{|{"c": 1e300}|} ~merges:"" ())
 
 (* HF: BPE.from_file(unk_token="<unk>") encodes "az" as [0, 1], and
    WordPiece.from_file(unk_token="<unk>") as ["<unk>"]. *)
 let test_files_unk_token () =
   let bpe_files =
-    from_model_file
-      ~vocab:(file {|{"a": 0, "<unk>": 1}|})
-      ~merges:(file "#version: 0.2\n") ~unk_token:"<unk>" ()
+    of_model_files ~vocab:{|{"a": 0, "<unk>": 1}|} ~merges:"#version: 0.2\n"
+      ~unk_token:"<unk>" ()
   in
   equal ~msg:"vocab.json" (array int) [| 0; 1 |] (encode_ids bpe_files "az");
   let wordpiece_file =
-    from_model_file ~vocab:(file "<unk>\na\n") ~unk_token:"<unk>" ()
+    of_model_files ~vocab:"<unk>\na\n" ~unk_token:"<unk>" ()
   in
   equal ~msg:"vocab.txt" (list string) [ "<unk>" ] (tokens wordpiece_file "az")
 
@@ -1027,7 +1011,7 @@ let () =
              bytes_law;
              test "has the 256 bytes as its vocabulary" test_chars_vocab;
            ];
-         group "from_model_file"
+         group "of_model_files"
            [
              line_ids;
              test "gives the empty token the last blank line's number"
@@ -1036,8 +1020,7 @@ let () =
              test "reads a vocab.json and a merges.txt, skipping #version"
                test_bpe_files;
              test "reads a merges.txt whose lines end in CRLF" test_crlf_merges;
-             test "raises Sys_error for a file it cannot read" test_unreadable;
-             test "raises Failure for a file not in its format" test_malformed;
+             test "raises Failure for a text not in its format" test_malformed;
              test "gives the model unk_token" test_files_unk_token;
            ];
        ])

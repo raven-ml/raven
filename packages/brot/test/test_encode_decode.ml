@@ -125,7 +125,7 @@ let tokenizer name = (List.assoc name law_tokenizers) ()
    missing skips the test. *)
 let load model =
   Fixture.with_tokenizer_file model (fun path ->
-      match from_file path with
+      match of_string (Fixture.contents path) with
       | Ok t -> t
       | Error msg -> failf "failed to load %s: %s" path msg)
 

@@ -129,19 +129,23 @@ val spaceable : vocab -> bool
     [spaced]: [vocab] holds ["▁"], which a space then stands for, and no entry
     holds a space, which would read as one holding ["▁"] there. *)
 
-val from_files :
+val of_texts :
   ?byte_level:bool ->
   ?unk_token:string ->
-  vocab_file:string ->
-  merges_file:string ->
+  vocab:string ->
+  merges:string ->
   unit ->
   t
-(** [from_files ~vocab_file ~merges_file ()] loads a BPE model from
-    HuggingFace-format files. [byte_level] and [unk_token] are as in {!create}.
+(** [of_texts ~vocab ~merges ()] is the BPE model of the texts of HuggingFace's
+    model files. [byte_level] and [unk_token] are as in {!create}.
 
-    - [vocab_file] is a JSON object mapping token strings to integer IDs.
-    - [merges_file] is a text file with one space-separated merge pair per line.
-      An optional [#version:] header line is skipped. *)
+    - [vocab] is a [vocab.json]: a JSON object mapping token strings to integer
+      IDs.
+    - [merges] is a [merges.txt]: one space-separated merge pair per line, a
+      line ending in LF or CRLF. Empty lines and lines starting with
+      ["#version"] are skipped.
+
+    Raises [Failure] if a text is not in its format. *)
 
 (** {1:tokenization Tokenization} *)
 
@@ -318,11 +322,11 @@ val get_merges : t -> (string * string) list
 
 (** {1:serialization Serialization} *)
 
-val save : t -> path:string -> ?name:string -> unit -> unit
-(** [save t ~path ()] writes the model to [path] as two files:
-
-    - [vocab.json]: a JSON object mapping token strings to IDs.
-    - [merges.txt]: merge pairs, one per line, with a [#version: 0.2] header. *)
+val files : ?prefix:string -> t -> (string * string) list
+(** [files t] is the names and texts of the model's files: [vocab.json], a JSON
+    object mapping token strings to IDs, and [merges.txt], the merge pairs one
+    per line under a [#version: 0.2] header. With [prefix], each name is
+    preceded by [prefix] and [-]. *)
 
 (** {1:training Training} *)
 

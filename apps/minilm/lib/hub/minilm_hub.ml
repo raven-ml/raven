@@ -44,7 +44,7 @@ let model ?offline () =
     let path =
       Kaun_hf.download_file ?offline ~revision ~file:"tokenizer.json" repo
     in
-    match Brot.from_file path with
+    match Brot_unix.from_file path with
     | Ok t -> t
     | Error e -> failwith (path ^ ": " ^ e)
   in

@@ -604,7 +604,10 @@ let () =
   let file_tok name =
     let path = Fixture.tokenizer_file name in
     if not (Sys.file_exists path) then None
-    else match Brot.from_file path with Ok tok -> Some tok | Error _ -> None
+    else
+      match Brot.of_string (Fixture.contents path) with
+      | Ok tok -> Some tok
+      | Error _ -> None
   in
   let texts =
     List.concat

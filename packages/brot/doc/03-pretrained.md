@@ -1,29 +1,31 @@
 # Pretrained tokenizers
 
 Most users start by loading an existing tokenizer rather than building one
-from scratch. Brot reads and writes HuggingFace `tokenizer.json` files and
-separate vocabulary/merges model files.
+from scratch. Brot reads and writes the texts of HuggingFace `tokenizer.json`
+files and of separate vocabulary/merges model files: `of_string` and
+`to_string`, `of_model_files` and `model_files`. The `brot.unix` library reads
+and writes the files themselves, as the examples below do.
 
 ## Loading from tokenizer.json
 
 HuggingFace models ship a `tokenizer.json` that contains the algorithm,
 vocabulary, merge rules, and full pipeline configuration. Load it with
-`from_file`:
+`Brot_unix.from_file`:
 
 ```ocaml
 open Brot
 
-let tokenizer = from_file "path/to/tokenizer.json" |> Result.get_ok
+let tokenizer = Brot_unix.from_file "path/to/tokenizer.json" |> Result.get_ok
 let encoding = encode tokenizer "Hello world!"
 let ids = Encoding.ids encoding
 ```
 
-`from_file` returns `(t, string) result`. Handle errors explicitly when
-the file may be missing or malformed:
+`Brot_unix.from_file` returns `(t, string) result`. Handle errors explicitly
+when the file may be missing or malformed:
 
 ```ocaml
 let tokenizer =
-  match Brot.from_file "tokenizer.json" with
+  match Brot_unix.from_file "tokenizer.json" with
   | Ok t -> t
   | Error msg -> failwith msg
 ```
@@ -31,21 +33,21 @@ let tokenizer =
 ## Loading from model files
 
 Older models ship separate `vocab.json` and `merges.txt` files instead
-of a single `tokenizer.json`. Use `from_model_file`:
+of a single `tokenizer.json`. Use `Brot_unix.from_model_file`:
 
 ```ocaml
 open Brot
 
 (* BPE: provide both vocab and merges *)
 let tokenizer =
-  from_model_file ~vocab:"vocab.json" ~merges:"merges.txt"
+  Brot_unix.from_model_file ~vocab:"vocab.json" ~merges:"merges.txt"
     ~pre:(Pre_tokenizer.byte_level ~add_prefix_space:false ())
     ~decoder:(Decoder.byte_level)
     ()
 
 (* WordPiece: vocab only, no merges *)
 let tokenizer =
-  from_model_file ~vocab:"vocab.txt"
+  Brot_unix.from_model_file ~vocab:"vocab.txt"
     ~pre:(Pre_tokenizer.bert)
     ~decoder:(Decoder.wordpiece ())
     ()
@@ -232,11 +234,14 @@ Save a tokenizer in HuggingFace format for later use or sharing:
 
 ```ocaml
 (* Save as tokenizer.json (full pipeline) *)
-Brot.save_pretrained tokenizer ~path:"./my_tokenizer"
+Brot_unix.save_pretrained tokenizer ~path:"./my_tokenizer"
 
 (* Save just the vocabulary and merges files *)
-let files = Brot.save_model_files tokenizer ~folder:"./model"
+let files = Brot_unix.save_model_files tokenizer ~folder:"./model"
 ```
+
+Without files, `Brot.to_string tokenizer` is the text of the `tokenizer.json`,
+and `Brot.model_files tokenizer` the names and texts of the model files.
 
 ## Training from scratch
 
@@ -253,12 +258,12 @@ let tokenizer =
     ~pre:(Pre_tokenizer.whitespace)
     ~added_tokens:(List.map added_token [ "[PAD]"; "[UNK]" ])
     ~unk_token:"[UNK]" ~pad_token:"[PAD]"
-    (`Seq (List.to_seq
+    (List.to_seq
        [ "The quick brown fox jumps over the lazy dog.";
          "Machine learning models need good tokenizers.";
          "Subword tokenization handles unknown words gracefully.";
          "The fox jumped over the lazy dog again.";
-         "Tokenizers convert text to numerical representations." ]))
+         "Tokenizers convert text to numerical representations." ])
 
 let size = vocab_size tokenizer
 let enc = encode tokenizer "The quick fox"

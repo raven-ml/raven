@@ -176,7 +176,7 @@ type checkpoint = Hf of Nx.host Nx_io.Archive.t | Gguf of Nx_io.Gguf.t
 
 let load_tokenizer repo =
   let path = Kaun_hf.download_file ~file:"tokenizer.json" repo in
-  match Brot.from_file path with
+  match Brot_unix.from_file path with
   | Ok t -> t
   | Error e -> failwith ("tokenizer: " ^ e)
 

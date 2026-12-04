@@ -116,6 +116,6 @@ val to_json : t -> Jsont.json
     the unknown token's id, the vocabulary as [[token, score]] pairs in id order
     and whether byte fallback is on. *)
 
-val save : t -> folder:string -> ?prefix:string -> unit -> string list
-(** [save t ~folder ()] writes {!to_json} to [unigram.json] in [folder] and
-    returns its path. With [prefix], the file is [<prefix>-unigram.json]. *)
+val files : ?prefix:string -> t -> (string * string) list
+(** [files t] is the name and text of the model's [unigram.json], which holds
+    {!to_json}. With [prefix], the name is [<prefix>-unigram.json]. *)

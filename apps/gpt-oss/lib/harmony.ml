@@ -19,7 +19,7 @@ type t = {
 let of_file path =
   let fail msg = failwith (path ^ ": " ^ msg) in
   let tokenizer =
-    match Brot.from_file path with Ok t -> t | Error e -> fail e
+    match Brot_unix.from_file path with Ok t -> t | Error e -> fail e
   in
   let id token =
     match Brot.token_to_id tokenizer token with

@@ -32,7 +32,7 @@ let show_trained name tokenizer test_texts =
   print_newline ()
 
 let () =
-  let data = `Seq (List.to_seq corpus) in
+  let data = List.to_seq corpus in
   let test_texts = [ "the cat plays"; "dogs are friends" ] in
 
   Printf.printf "Training corpus: %d sentences\n\n" (List.length corpus);

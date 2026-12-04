@@ -47,19 +47,6 @@ let ids ?(add_special_tokens = false) t text =
 let tokens t text =
   Array.to_list (Encoding.tokens (encode t ~add_special_tokens:false text))
 
-let write_file path contents =
-  Out_channel.with_open_bin path (fun oc ->
-      Out_channel.output_string oc contents)
-
-let read_file path = In_channel.with_open_bin path In_channel.input_all
-let files folder = List.sort String.compare (Array.to_list (Sys.readdir folder))
-
-(* The path of [t] saved by [save_pretrained] into a fresh directory. *)
-let saved t =
-  let path = Filename.concat (temp_dir ()) "saved" in
-  save_pretrained t ~path;
-  Filename.concat path "tokenizer.json"
-
 (* The text a JSON value was decoded from. *)
 let source text json =
   let loc = Jsont.Meta.textloc (Jsont.Json.meta json) in
@@ -84,7 +71,7 @@ let number_texts text =
 
 let pretrained name =
   Fixture.with_tokenizer_file name (fun path ->
-      require_ok ~pp:Format.pp_print_string (from_file path))
+      require_ok ~pp:Format.pp_print_string (of_string (Fixture.contents path)))
 
 let hex = Printf.sprintf "%h"
 
@@ -141,17 +128,12 @@ let scores t =
         entries
   | _ -> failf "no vocab"
 
-let from_text contents =
-  let path = temp_file ~suffix:".json" () in
-  write_file path contents;
-  from_file path
-
 let dropout t =
   match member "dropout" (member "model" (to_json t)) with
   | Jsont.Number (p, _) -> hex p
   | _ -> failf "no dropout"
 
-(* save_model_files *)
+(* model_files *)
 
 let bpe_model () =
   bpe
@@ -159,35 +141,21 @@ let bpe_model () =
     ~merges:[ ("a", "b"); ("ab", "c") ]
     ~unk_token:"<unk>" ()
 
+let file name files =
+  match List.assoc_opt name files with
+  | Some text -> text
+  | None -> failf "no %s among the files" name
+
 let test_bpe_files () =
-  let folder = temp_dir () in
-  let files = save_model_files (bpe_model ()) ~folder in
-  let ending suffix =
-    List.find (fun f -> Filename.check_suffix f suffix) files
-  in
+  let files = model_files (bpe_model ()) in
   let read =
-    from_model_file ~vocab:(ending ".json") ~merges:(ending ".txt")
-      ~unk_token:"<unk>" ()
+    of_model_files ~vocab:(file "vocab.json" files)
+      ~merges:(file "merges.txt" files) ~unk_token:"<unk>" ()
   in
   List.iter
     (fun text ->
       equal ~msg:text (array int) (ids (bpe_model ()) text) (ids read text))
     [ "abc"; "ab"; "cab"; "" ]
-
-(* [old.json], a second name for [vocab.json] taken before the save, still reads
-   the old text after it: the save wrote a new file and renamed it over the old
-   one, so one that fails or crashes leaves the old file as it was. *)
-let test_bpe_files_replaced () =
-  let folder = temp_dir () in
-  let vocab = Filename.concat folder "vocab.json" in
-  write_file vocab "old";
-  Unix.link vocab (Filename.concat folder "old.json");
-  ignore (save_model_files (bpe_model ()) ~folder);
-  equal ~msg:"the replaced file" string "old"
-    (read_file (Filename.concat folder "old.json"));
-  equal ~msg:"files" (list string)
-    [ "merges.txt"; "old.json"; "vocab.json" ]
-    (files folder)
 
 let wordpiece_model () =
   wordpiece
@@ -204,10 +172,9 @@ let wordpiece_model () =
     ()
 
 let test_wordpiece_files () =
-  let folder = temp_dir () in
   let read =
-    match save_model_files (wordpiece_model ()) ~folder with
-    | [ vocab ] -> from_model_file ~vocab ()
+    match model_files (wordpiece_model ()) with
+    | [ ("vocab.txt", vocab) ] -> of_model_files ~vocab ()
     | files -> failf "%d files" (List.length files)
   in
   List.iter
@@ -221,9 +188,9 @@ let word_level_model () = word_level ~vocab:[ ("a", 0) ] ()
 let unigram_model () = unigram ~vocab:[ ("a", -1.0) ] ()
 
 (* tokenizers' Model.save: each name preceded by the prefix and [-] when one is
-   given, the empty one included, and the full paths returned. *)
+   given, the empty one included. *)
 let test_file_names =
-  cases "names the files after the model and prefix, and returns their paths"
+  cases "names the files after the model and prefix"
     ~id:(fun (name, _, prefix, _) ->
       match prefix with
       | None -> name ^ " without prefix"
@@ -239,36 +206,17 @@ let test_file_names =
       ("chars", (fun () -> chars ()), Some "p", []);
     ]
     (fun (_, make, prefix, names) ->
-      let folder = temp_dir () in
-      let files = save_model_files ?prefix (make ()) ~folder in
-      equal ~msg:"paths" (list string)
-        (List.map (Filename.concat folder) names)
-        files;
-      equal ~msg:"files in folder" (list string)
-        (List.sort String.compare names)
-        (List.sort String.compare (Array.to_list (Sys.readdir folder))))
+      equal (list string) names (List.map fst (model_files ?prefix (make ()))))
 
 (* tokenizers' WordLevel.save writes the vocabulary as a map from token to
    id. *)
 let test_word_level_file () =
-  let folder = temp_dir () in
-  let files =
-    save_model_files (word_level ~vocab:[ ("a", 0); ("b", 1) ] ()) ~folder
-  in
+  let files = model_files (word_level ~vocab:[ ("a", 0); ("b", 1) ] ()) in
   equal (list string) [ {|{"a":0,"b":1}|} ]
-    (List.map (fun f -> json_text (json_of_text (read_file f))) files)
+    (List.map (fun (_, text) -> json_text (json_of_text text)) files)
 
-(* The files of [folder], each with its contents. *)
-let folder_files folder =
-  List.map
-    (fun name -> (name, read_file (Filename.concat folder name)))
-    (List.sort String.compare (Array.to_list (Sys.readdir folder)))
-
-(* A refused save writes nothing: an empty folder stays empty, and a folder
-   holding a model of the same kind keeps its files as they were. *)
 let test_model_file_not_utf8 =
-  cases
-    "raises Invalid_argument on a JSON token that is not UTF-8, writing nothing"
+  cases "raises Invalid_argument on a JSON token that is not UTF-8"
     ~id:(fun (name, _) -> name)
     [
       ("bpe", fun token -> bpe ~vocab:[ (token, 0) ] ());
@@ -276,40 +224,25 @@ let test_model_file_not_utf8 =
       ("unigram", fun token -> unigram ~vocab:[ (token, -1.0) ] ());
     ]
     (fun (_, model) ->
-      let save token folder = save_model_files (model token) ~folder in
-      let empty = temp_dir () in
-      raises_match ~msg:"empty folder" Exn.invalid_arg (fun () ->
-          save "\xff" empty);
-      equal ~msg:"empty folder"
-        (list (pair string string))
-        [] (folder_files empty);
-      let saved = temp_dir () in
-      ignore (save "a" saved : string list);
-      let before = folder_files saved in
-      raises_match ~msg:"saved folder" Exn.invalid_arg (fun () ->
-          save "\xff" saved);
-      equal ~msg:"saved folder"
-        (list (pair string string))
-        before (folder_files saved))
+      raises_match Exn.invalid_arg (fun () -> model_files (model "\xff")))
 
 let test_model_file_scores () =
   let vocab = [ ("<unk>", 0.0); ("a", -0.1); ("b", -1e16); ("c", -1.5e-7) ] in
-  let folder = temp_dir () in
   let written =
-    save_model_files (unigram ~vocab ~unk_id:0 ()) ~folder
-    |> List.concat_map (fun f -> number_texts (read_file f))
+    model_files (unigram ~vocab ~unk_id:0 ())
+    |> List.concat_map (fun (_, text) -> number_texts text)
   in
   List.iter
     (fun score -> mem ~msg:score string score written)
     [ "0.0"; "-0.1"; "-1e+16"; "-1.5e-7" ]
 
-(* from_file *)
+(* of_string *)
 
 let test_scores_read () =
   let rows = (Lazy.force score_rows).read in
   let t =
     require_ok ~pp:Format.pp_print_string
-      (from_text (unigram_file (List.map fst rows)))
+      (of_string (unigram_file (List.map fst rows)))
   in
   equal
     (list (pair string string))
@@ -318,7 +251,7 @@ let test_scores_read () =
 
 let test_scores_refused () =
   let refused = (Lazy.force score_rows).refused in
-  let loaded text = Result.map ignore (from_text (unigram_file [ text ])) in
+  let loaded text = Result.map ignore (of_string (unigram_file [ text ])) in
   equal
     (list (pair string (result unit string)))
     (List.map (fun text -> (text, Error "number out of range")) refused)
@@ -418,47 +351,30 @@ let dropout_file =
   {|{"model":{"type":"BPE","dropout":0.1,"vocab":{"a":0},"merges":[]}}|}
 
 let test_file_dropout () =
-  let t = require_ok ~pp:Format.pp_print_string (from_text dropout_file) in
+  let t = require_ok ~pp:Format.pp_print_string (of_string dropout_file) in
   equal string "0x1.99999ap-4" (dropout t)
 
-(* JSON white space includes CR (RFC 8259, section 2). This fails only where a
-   channel opened in text mode turns CRLF into LF, as on Windows, where the file
-   reads as fewer characters than its length; on Linux and macOS it holds either
-   way. *)
-let test_crlf_file () =
+(* JSON white space includes CR (RFC 8259, section 2). *)
+let test_crlf_text () =
   let lf =
     {|{"model":{"type":"WordLevel","vocab":{"a":0,"b":1},"unk_token":"a"},
 "pre_tokenizer":{"type":"WhitespaceSplit"}}
 |}
   in
   let crlf = String.concat "\r\n" (String.split_on_char '\n' lf) in
-  let read text = require_ok ~pp:Format.pp_print_string (from_text text) in
+  let read text = require_ok ~pp:Format.pp_print_string (of_string text) in
   equal (array int) (ids (read lf) "a b") (ids (read crlf) "a b")
 
-let test_file_errors =
-  cases "errors on a file it cannot read or parse" ~id:fst
+let test_text_errors =
+  cases "errors on a text that is no tokenizer.json" ~id:fst
     [
-      ("a missing file", fun dir -> Filename.concat dir "missing.json");
-      ("a directory", Fun.id);
-      ( "an empty file",
-        fun dir ->
-          let path = Filename.concat dir "empty.json" in
-          write_file path "";
-          path );
-      ( "an unclosed object",
-        fun dir ->
-          let path = Filename.concat dir "brace.json" in
-          write_file path "{";
-          path );
+      ("an empty text", "");
+      ("an unclosed object", "{");
       ( "invalid UTF-8",
-        fun dir ->
-          let path = Filename.concat dir "bytes.json" in
-          write_file path
-            ({|{"model":{"type":"WordLevel","vocab":{"|} ^ "\xff"
-           ^ {|":0},"unk_token":"a"}}|});
-          path );
+        {|{"model":{"type":"WordLevel","vocab":{"|} ^ "\xff"
+        ^ {|":0},"unk_token":"a"}}|} );
     ]
-    (fun (_, path) -> is_error ~pp:Brot.pp (from_file (path (temp_dir ()))))
+    (fun (_, text) -> is_error ~pp:Brot.pp (of_string text))
 
 (* of_json *)
 
@@ -843,7 +759,7 @@ let test_llama_read_back () =
     (fun (text, expected) -> equal ~msg:text (array int) expected (ids t text))
     llama_rows
 
-(* save_pretrained *)
+(* to_string *)
 
 (* GPT-2 holds the byte-level stages and the post-processor brot once wrote so
    that tokenizers refused the file (the file saved this way, tokenizers 0.23.1
@@ -851,12 +767,12 @@ let test_llama_read_back () =
    model. Between them every stage is present. Unigram files are read back in
    "writes Unigram scores as tokenizers writes them". *)
 let test_saved_file =
-  cases
-    "creates path/tokenizer.json, which from_file reads back into the same \
-     pipeline, encoding alike"
+  cases "is a text of_string reads back into the same pipeline, encoding alike"
     ~id:Fun.id [ "gpt2"; "bert_base" ] (fun name ->
       let t = pretrained name in
-      let read = require_ok ~pp:Format.pp_print_string (from_file (saved t)) in
+      let read =
+        require_ok ~pp:Format.pp_print_string (of_string (to_string t))
+      in
       let written = to_json t and read_back = to_json read in
       List.iter
         (fun stage ->
@@ -888,7 +804,7 @@ let test_saved_dropout =
       (1e-7, "1e-7");
     ]
     (fun (p, expected) ->
-      let text = read_file (saved (bpe ~vocab:[ ("a", 0) ] ~dropout:p ())) in
+      let text = to_string (bpe ~vocab:[ ("a", 0) ] ~dropout:p ()) in
       let json = decode_with_locs text in
       equal string expected
         (source text (member "dropout" (member "model" json))))
@@ -899,71 +815,21 @@ let test_saved_scores () =
     ("<unk>", 0.0)
     :: List.mapi (fun i (x, _, _) -> (Printf.sprintf "t%d" i, x)) rows
   in
-  let path = saved (unigram ~vocab ~unk_id:0 ()) in
+  let text = to_string (unigram ~vocab ~unk_id:0 ()) in
   (* The unk_id, then the unknown token's score, then the rows'. *)
   equal ~msg:"texts written" (list string)
     ("0" :: "0.0" :: List.map (fun (_, text, _) -> text) rows)
-    (number_texts (read_file path));
+    (number_texts text);
   equal ~msg:"scores read back" (list string)
     (List.map (fun (_, _, value) -> hex value) rows)
     (List.map hex
-       (scores (require_ok ~pp:Format.pp_print_string (from_file path))))
-
-(* As in [test_bpe_files_replaced]. *)
-let test_saved_replaced () =
-  let path = temp_dir () in
-  let file = Filename.concat path "tokenizer.json" in
-  write_file file "old";
-  Unix.link file (Filename.concat path "old.json");
-  save_pretrained (bpe ~vocab:[ ("a", 0) ] ()) ~path;
-  equal ~msg:"the replaced file" string "old"
-    (read_file (Filename.concat path "old.json"));
-  equal ~msg:"files" (list string) [ "old.json"; "tokenizer.json" ] (files path);
-  ignore (require_ok ~pp:Format.pp_print_string (from_file file))
-
-let test_saved_read_only () =
-  let path = temp_dir () in
-  let file = Filename.concat path "tokenizer.json" in
-  write_file file "old";
-  Unix.chmod file 0o444;
-  raises_match (Exn.sys_error ~sub:"") (fun () ->
-      save_pretrained (bpe ~vocab:[ ("a", 0) ] ()) ~path);
-  equal ~msg:"tokenizer.json" string "old" (read_file file);
-  equal ~msg:"files" (list string) [ "tokenizer.json" ] (files path)
-
-(* A link's target gets the new text and the link stays a link. Making a
-   symbolic link on Windows takes a privilege a test run may not hold. *)
-let test_saved_through_link () =
-  if Sys.win32 then skip ~reason:"symbolic links need a privilege" ();
-  let path = temp_dir () in
-  let target = Filename.concat (temp_dir ()) "real.json" in
-  let file = Filename.concat path "tokenizer.json" in
-  write_file target "old";
-  Unix.symlink target file;
-  save_pretrained (bpe ~vocab:[ ("a", 0) ] ()) ~path;
-  equal ~msg:"a link" bool true ((Unix.lstat file).st_kind = Unix.S_LNK);
-  ignore (require_ok ~pp:Format.pp_print_string (from_file target))
-
-let test_saved_onto_directory () =
-  let path = temp_dir () in
-  Sys.mkdir (Filename.concat path "tokenizer.json") 0o755;
-  raises_match (Exn.sys_error ~sub:"") (fun () ->
-      save_pretrained (bpe ~vocab:[ ("a", 0) ] ()) ~path);
-  equal ~msg:"files" (list string) [ "tokenizer.json" ] (files path)
-
-let test_unwritable_path () =
-  let file = temp_file () in
-  raises_match (Exn.sys_error ~sub:"") (fun () ->
-      save_pretrained (chars ()) ~path:(Filename.concat file "saved"))
+       (scores (require_ok ~pp:Format.pp_print_string (of_string text))))
 
 (* JSON text is UTF-8 (RFC 8259, section 8.1), so a file holding the byte FF is
    no JSON. *)
 let test_non_utf8_token () =
-  let path = Filename.concat (temp_dir ()) "saved" in
   raises_match Exn.invalid_arg (fun () ->
-      save_pretrained (bpe ~vocab:[ ("\xff", 0) ] ()) ~path);
-  equal ~msg:"tokenizer.json written" bool false
-    (Sys.file_exists (Filename.concat path "tokenizer.json"))
+      to_string (bpe ~vocab:[ ("\xff", 0) ] ()))
 
 (* pp *)
 
@@ -992,27 +858,22 @@ let () =
   exit
     (run "HuggingFace compatibility"
        [
-         group "save_model_files"
+         group "model_files"
            [
              test
-               "writes vocab.json and merges.txt, which from_model_file reads \
+               "gives vocab.json and merges.txt, which of_model_files reads \
                 back"
                test_bpe_files;
-             test
-               "replaces each file whole, leaving the file it replaced as it \
-                was"
-               test_bpe_files_replaced;
-             test
-               "writes a WordPiece vocab.txt, which from_model_file reads back"
+             test "gives a WordPiece vocab.txt, which of_model_files reads back"
                test_wordpiece_files;
              test_file_names;
-             test "writes a WordLevel vocabulary as tokenizers' vocab.json"
+             test "gives a WordLevel vocabulary as tokenizers' vocab.json"
                test_word_level_file;
              test_model_file_not_utf8;
              test "writes Unigram scores as tokenizers writes them"
                test_model_file_scores;
            ];
-         group "from_file"
+         group "of_string"
            [
              test "reads Unigram scores as tokenizers reads their text"
                test_scores_read;
@@ -1023,8 +884,8 @@ let () =
              test_file_decoder;
              test_file_post_processor;
              test "holds a BPE dropout in single precision" test_file_dropout;
-             test "reads a file whose lines end in CRLF" test_crlf_file;
-             test_file_errors;
+             test "reads a text whose lines end in CRLF" test_crlf_text;
+             test_text_errors;
            ];
          group "of_json"
            [
@@ -1068,7 +929,7 @@ let () =
              test "keeps LLaMA's byte fallback through of_json"
                test_llama_read_back;
            ];
-         group "save_pretrained"
+         group "to_string"
            [
              test_saved_file;
              test_saved_dropout;
@@ -1076,22 +937,6 @@ let () =
                "writes Unigram scores as tokenizers writes them, and integers \
                 as digits"
                test_saved_scores;
-             test
-               "replaces tokenizer.json whole, leaving the file it replaced as \
-                it was"
-               test_saved_replaced;
-             test
-               "raises Sys_error and leaves tokenizer.json as it was when it \
-                is read-only"
-               test_saved_read_only;
-             test "writes through a symbolic link to the file it names"
-               test_saved_through_link;
-             test
-               "raises Sys_error and leaves no other file when tokenizer.json \
-                is a directory"
-               test_saved_onto_directory;
-             test "raises Sys_error when path cannot be written"
-               test_unwritable_path;
              test "raises Invalid_argument on a token that is not UTF-8"
                test_non_utf8_token;
            ];

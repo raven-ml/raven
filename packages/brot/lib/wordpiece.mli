@@ -47,11 +47,11 @@ val create :
     that needs it. Raises [Invalid_argument] if an id is not
     {!Id_table.in_range}. *)
 
-val from_file : ?unk_token:string -> vocab_file:string -> unit -> t
-(** [from_file ~vocab_file ()] loads a model from a BERT-style [vocab.txt] file
-    (one token per line without the white space that ends it, its ID the line's
-    number from 0; a blank line holds the empty token). [unk_token] is as in
-    {!create}; the others are BERT's defaults:
+val of_text : ?unk_token:string -> string -> t
+(** [of_text text] is the model of a BERT-style [vocab.txt] text: one token per
+    line without the white space that ends it, its ID the line's number from 0;
+    a blank line holds the empty token. A line ends at a line feed. [unk_token]
+    is as in {!create}; the others are BERT's defaults:
     [continuing_subword_prefix = "##"], [max_input_chars_per_word = 100]. *)
 
 (** {1:tokenization Tokenization} *)
@@ -117,10 +117,9 @@ val get_max_input_chars_per_word : t -> int
 
 (** {1:serialization Serialization} *)
 
-val save : t -> path:string -> ?name:string -> unit -> string
-(** [save t ~path ()] writes the vocabulary as a plain-text [vocab.txt] file
-    (one token per line) to [path]. If [name] is given the file is named
-    [{name}-vocab.txt]. Returns the filepath written. *)
+val files : ?prefix:string -> t -> (string * string) list
+(** [files t] is the name and text of the model's [vocab.txt]: one token per
+    line, in ID order. With [prefix], the name is [<prefix>-vocab.txt]. *)
 
 (** {1:training Training} *)
 

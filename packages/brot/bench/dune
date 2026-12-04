@@ -9,14 +9,14 @@
  (link_deps
   download_data.sh
   (source_tree data))
- (libraries brot jsont jsont.bytesrw thumper unix))
+ (libraries brot brot.unix jsont jsont.bytesrw thumper unix))
 
 ; Throughput over a large corpus, run by hand (see bench_owt.ml); not on any
 ; alias.
 (executable
  (name bench_owt)
  (modules bench_owt)
- (libraries brot unix))
+ (libraries brot brot.unix unix))
 
 ; Not attached to runtest on purpose: run with `dune build @bench`
 ; (or run the built exe directly; `list` prints case ids).

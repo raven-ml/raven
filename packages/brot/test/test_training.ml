@@ -12,7 +12,7 @@ open Brot
 
 let split = Pre_tokenizer.whitespace_split
 let byte_level () = Pre_tokenizer.byte_level ~add_prefix_space:false ()
-let texts l = `Seq (List.to_seq l)
+let texts = List.to_seq
 let tokens t text = Array.to_list (Encoding.tokens (encode t text))
 
 (* [t]'s vocabulary, ordered by id. *)
@@ -50,12 +50,6 @@ let merges t =
         pairs
   | _ -> failf "merges is not an array"
 
-let corpus_file contents =
-  let path = temp_file ~suffix:".txt" () in
-  Out_channel.with_open_bin path (fun oc ->
-      Out_channel.output_string oc contents);
-  path
-
 let train_corpus =
   [
     "low low low low low lower lower";
@@ -82,36 +76,16 @@ let trainers =
       fun ?init data -> train_word_level ?init ~pre:split data );
   ]
 
-(* data *)
+(* texts *)
 
-let test_line_keeps_newline () =
-  (* A CRLF line keeps both bytes, a blank line is a ["\n"] word of its own, and
-     a last line without a newline keeps none. *)
-  let path = corpus_file "a b\nc d\r\n\ne f" in
-  equal (list string)
-    [ "\n"; "a b\n"; "c d\r\n"; "e f" ]
-    (sorted_vocabulary (train_word_level (`Files [ path ])))
-
-let test_newline_token () =
-  let path = corpus_file (String.concat "\n" train_corpus ^ "\n") in
-  let t = train_bpe ~pre:(byte_level ()) ~vocab_size:40 (`Files [ path ]) in
-  equal (list string)
-    (spelled
-       "d e i l n o r s t w Ċ Ġ es est lo low Ġlow ew new newest Ġnewest dest \
-        idest widest er Ġwidest Ġlower Ġlowest")
-    (vocabulary t)
-
-let test_every_file () =
-  let first = corpus_file "a\n" and second = corpus_file "b" in
-  equal (list string) [ "a\n"; "b" ]
-    (sorted_vocabulary (train_word_level (`Files [ first; second ])))
-
-let test_unreadable_file =
-  cases "a file that cannot be read raises Sys_error" ~id:fst trainers
-    (fun (_, train) ->
-      let missing = Filename.concat (temp_dir ()) "missing.txt" in
-      raises_match (Exn.sys_error ~sub:"missing.txt") (fun () ->
-          train (`Files [ missing ])))
+(* [Seq.once] raises [Seq.Forced_twice] on a second traversal. *)
+let test_once =
+  cases "traverses its texts once" ~id:fst trainers (fun (_, train) ->
+      let corpus = [ "ab ab abc"; "bc ab"; "abc" ] in
+      equal
+        (list (pair string int))
+        (List.sort compare (vocab (train (texts corpus))))
+        (List.sort compare (vocab (train (Seq.once (texts corpus))))))
 
 (* init *)
 
@@ -671,15 +645,7 @@ let () =
   exit
     (run "Training"
        [
-         group "data"
-           [
-             test "a line of a file keeps the newline that ends it"
-               test_line_keeps_newline;
-             test "a byte-level pipeline learns a token for that newline"
-               test_newline_token;
-             test "the lines of every file are counted" test_every_file;
-             test_unreadable_file;
-           ];
+         group "texts" [ test_once ];
          group "init"
            [ test_init_added_tokens; test_init_model; test_init_unk ];
          group "train_bpe"

@@ -48,5 +48,5 @@ val get_vocab_size : t -> int
 
 (** {1:serialization Serialization} *)
 
-val save : t -> folder:string -> unit -> string list
-(** [save t ~folder ()] is [[]] (no files to write). *)
+val files : t -> (string * string) list
+(** [files t] is [[]]: the model has no files. *)

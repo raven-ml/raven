@@ -42,7 +42,6 @@ type padding = {
 }
 
 type truncation = { max_length : int; stride : int; direction : direction }
-type data = [ `Files of string list | `Seq of string Seq.t ]
 type sequence = { text : string; pair : string option }
 
 type algorithm =
@@ -178,20 +177,13 @@ let alg_vocab_size algorithm =
   | Alg_unigram m -> Unigram.get_vocab_size m
   | Alg_chars m -> Chars.get_vocab_size m
 
-let alg_save algorithm ~folder ?prefix () =
+let alg_files ?prefix algorithm =
   match algorithm with
-  | Alg_bpe m ->
-      Bpe.save m ~path:folder ?name:prefix ();
-      let name base ext =
-        match prefix with
-        | Some n -> Filename.concat folder (strf "%s-%s.%s" n base ext)
-        | None -> Filename.concat folder (strf "%s.%s" base ext)
-      in
-      [ name "vocab" "json"; name "merges" "txt" ]
-  | Alg_wordpiece m -> [ Wordpiece.save m ~path:folder ?name:prefix () ]
-  | Alg_wordlevel m -> Word_level.save m ~folder ?prefix ()
-  | Alg_unigram m -> Unigram.save m ~folder ?prefix ()
-  | Alg_chars m -> Chars.save m ~folder ()
+  | Alg_bpe m -> Bpe.files ?prefix m
+  | Alg_wordpiece m -> Wordpiece.files ?prefix m
+  | Alg_wordlevel m -> Word_level.files ?prefix m
+  | Alg_unigram m -> Unigram.files ?prefix m
+  | Alg_chars m -> Chars.files m
 
 let alg_token_table = function
   | Alg_bpe m -> Bpe.token_table m
@@ -649,16 +641,15 @@ let chars ?normalizer ?pre ?post ?decoder ?added_tokens ?bos_token ?eos_token
   create ?normalizer ?pre ?post ?decoder ?added_tokens ?bos_token ?eos_token
     ?pad_token algorithm
 
-let from_model_file ~vocab ?merges ?normalizer ?pre ?post ?decoder ?added_tokens
+let of_model_files ~vocab ?merges ?normalizer ?pre ?post ?decoder ?added_tokens
     ?bos_token ?eos_token ?pad_token ?unk_token () =
   let algorithm =
     match merges with
-    | Some merges_file ->
+    | Some merges ->
         Alg_bpe
-          (Bpe.from_files ~byte_level:(byte_level_pipeline pre) ?unk_token
-             ~vocab_file:vocab ~merges_file ())
-    | None ->
-        Alg_wordpiece (Wordpiece.from_file ?unk_token ~vocab_file:vocab ())
+          (Bpe.of_texts ~byte_level:(byte_level_pipeline pre) ?unk_token ~vocab
+             ~merges ())
+    | None -> Alg_wordpiece (Wordpiece.of_text ?unk_token vocab)
   in
   create ?normalizer ?pre ?post ?decoder ?added_tokens ?bos_token ?eos_token
     ?pad_token algorithm
@@ -1929,53 +1920,18 @@ let decode_finish s =
 
 (* Training *)
 
-(* A line keeps the newline that ends it, so a corpus file's line breaks reach
-   the pre-tokenizer and a byte-level model learns a token for them. *)
-let iter_lines ic f =
-  let buf = Buffer.create 4096 in
-  let chunk = Bytes.create 65536 in
-  let rec loop () =
-    let n = input ic chunk 0 (Bytes.length chunk) in
-    if n > 0 then begin
-      let start = ref 0 in
-      for i = 0 to n - 1 do
-        if Bytes.unsafe_get chunk i = '\n' then begin
-          Buffer.add_subbytes buf chunk !start (i - !start + 1);
-          f (Buffer.contents buf);
-          Buffer.clear buf;
-          start := i + 1
-        end
-      done;
-      Buffer.add_subbytes buf chunk !start (n - !start);
-      loop ()
-    end
-  in
-  loop ();
-  if Buffer.length buf > 0 then f (Buffer.contents buf)
-
-let iter_texts data f =
-  match data with
-  | `Files files ->
-      List.iter
-        (fun file ->
-          let ic = open_in_bin file in
-          Fun.protect
-            ~finally:(fun () -> close_in ic)
-            (fun () -> iter_lines ic f))
-        files
-  | `Seq seq -> Seq.iter f seq
-
 (* The words a model is trained on are the pre-tokens the pipeline would hand
    it: every text is normalized, then cut by the pre-tokenizer. With no
    pre-tokenizer a text is one word. *)
-let training_words ?normalizer ?pre data =
+let training_words ?normalizer ?pre texts =
   let counts = Hashtbl.create 10000 in
   let add word =
     if word <> "" then
       Hashtbl.replace counts word
         (1 + try Hashtbl.find counts word with Not_found -> 0)
   in
-  iter_texts data (fun text ->
+  Seq.iter
+    (fun text ->
       let normalized =
         match normalizer with Some n -> Normalizer.apply n text | None -> text
       in
@@ -1984,7 +1940,8 @@ let training_words ?normalizer ?pre data =
           List.iter
             (fun (piece, _) -> add piece)
             (Pre_tokenizer.pre_tokenize pre normalized)
-      | None -> add normalized);
+      | None -> add normalized)
+    texts;
   Hashtbl.fold (fun word count acc -> (word, count) :: acc) counts []
 
 (* Each entry of the initial alphabet stands for the code point it starts with;
@@ -2010,7 +1967,7 @@ let inherited_tokens init = Option.fold ~none:[] ~some:added_tokens init
    added tokens first in its vocabulary, then the role markers that are not
    among them, as [create] adds them. *)
 let train_with ?init ?normalizer ?pre ?post ?decoder ?added_tokens ?bos_token
-    ?eos_token ?pad_token ?unk_token train data =
+    ?eos_token ?pad_token ?unk_token train texts =
   let role given of_init =
     match given with Some _ -> given | None -> Option.bind init of_init
   in
@@ -2029,7 +1986,7 @@ let train_with ?init ?normalizer ?pre ?post ?decoder ?added_tokens ?bos_token
       (added_tokens @ role_tokens ~bos_token ~eos_token ~pad_token added_tokens)
   in
   let algorithm =
-    train ~special_tokens ~unk_token (training_words ?normalizer ?pre data)
+    train ~special_tokens ~unk_token (training_words ?normalizer ?pre texts)
   in
   create ?normalizer ?pre ?post ?decoder ~added_tokens ?bos_token ?eos_token
     ?pad_token algorithm
@@ -2037,7 +1994,7 @@ let train_with ?init ?normalizer ?pre ?post ?decoder ?added_tokens ?bos_token
 let train_bpe ?init ?normalizer ?pre ?post ?decoder ?added_tokens ?bos_token
     ?eos_token ?pad_token ?unk_token ?(vocab_size = 30000) ?(min_frequency = 0)
     ?limit_alphabet ?initial_alphabet ?continuing_subword_prefix
-    ?end_of_word_suffix ?max_token_length data =
+    ?end_of_word_suffix ?max_token_length texts =
   let initial_alphabet =
     Option.value initial_alphabet ~default:[] |> initial_alphabet_of
   in
@@ -2049,12 +2006,12 @@ let train_bpe ?init ?normalizer ?pre ?post ?decoder ?added_tokens ?bos_token
            ~special_tokens ~limit_alphabet ~initial_alphabet
            ~continuing_subword_prefix ~end_of_word_suffix ~max_token_length
            ~unk_token words))
-    data
+    texts
 
 let train_wordpiece ?init ?normalizer ?pre ?post ?decoder ?added_tokens
     ?bos_token ?eos_token ?pad_token ?unk_token ?(vocab_size = 30000)
     ?(min_frequency = 0) ?limit_alphabet ?initial_alphabet
-    ?(continuing_subword_prefix = "##") data =
+    ?(continuing_subword_prefix = "##") texts =
   let initial_alphabet =
     Option.value initial_alphabet ~default:[] |> initial_alphabet_of
   in
@@ -2065,18 +2022,18 @@ let train_wordpiece ?init ?normalizer ?pre ?post ?decoder ?added_tokens
         (Wordpiece.train ~min_frequency ~vocab_size ~show_progress:false
            ~special_tokens ~limit_alphabet ~initial_alphabet
            ~continuing_subword_prefix ~unk_token words))
-    data
+    texts
 
 let train_word_level ?init ?normalizer ?pre ?post ?decoder ?added_tokens
     ?bos_token ?eos_token ?pad_token ?unk_token ?(vocab_size = 30000)
-    ?(min_frequency = 0) data =
+    ?(min_frequency = 0) texts =
   train_with ?init ?normalizer ?pre ?post ?decoder ?added_tokens ?bos_token
     ?eos_token ?pad_token ?unk_token
     (fun ~special_tokens ~unk_token words ->
       Alg_wordlevel
         (Word_level.train ~vocab_size ~min_frequency ~show_progress:false
            ~special_tokens ~unk_token words))
-    data
+    texts
 
 (* JSON serialization *)
 
@@ -2349,37 +2306,23 @@ let is_unigram json =
   | model -> model = "Unigram"
   | exception Failure _ -> false
 
-(* File I/O *)
+(* Text *)
 
-let from_file path =
-  try
-    let ic = open_in_bin path in
-    let s =
-      Fun.protect
-        ~finally:(fun () -> close_in ic)
-        (fun () -> really_input_string ic (in_channel_length ic))
-    in
-    match Jsont_bytesrw.decode_string Jsont.json s with
-    | Error e -> Error e
-    | Ok json when not (is_unigram json) -> of_json json
-    | Ok _ -> (
-        (* A Unigram model reads its scores from their text, whose bytes the
-           tree records only when decoded with locations. Locations nearly
-           double the decoding of a large BPE file, so only a Unigram file is
-           decoded again with them. *)
-        match Jsont_bytesrw.decode_string ~locs:true Jsont.json s with
-        | Error e -> Error e
-        | Ok json -> of_json_in ~text:s json)
-  with
-  | Sys_error msg -> Error ("File error: " ^ msg)
-  | exn -> Error (Printexc.to_string exn)
+let of_string s =
+  match Jsont_bytesrw.decode_string Jsont.json s with
+  | Error e -> Error e
+  | Ok json when not (is_unigram json) -> of_json json
+  | Ok _ -> (
+      (* A Unigram model reads its scores from their text, whose bytes the tree
+         records only when decoded with locations. Locations nearly double the
+         decoding of a large BPE file, so only a Unigram file is decoded again
+         with them. *)
+      match Jsont_bytesrw.decode_string ~locs:true Jsont.json s with
+      | Error e -> Error e
+      | Ok json -> of_json_in ~text:s json)
 
-let save_pretrained t ~path =
-  let text = Json_text.to_string (to_json t) in
-  (try Sys.mkdir path 0o755 with Sys_error _ -> ());
-  File_out.write (Filename.concat path "tokenizer.json") text
-
-let save_model_files ?prefix t ~folder = alg_save t.algorithm ~folder ?prefix ()
+let to_string t = Json_text.to_string (to_json t)
+let model_files ?prefix t = alg_files ?prefix t.algorithm
 
 (* tiktoken encodings *)
 

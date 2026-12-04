@@ -197,24 +197,17 @@ let trim_end line =
   let keep = kept 0 0 in
   if keep = stop then line else String.sub line 0 keep
 
-let read_file ~vocab_file =
+(* A blank line takes an id too: an id is the line's number. A text that ends in
+   a line feed has no line after it. *)
+let of_text ?unk_token text =
+  let lines = String.split_on_char '\n' text in
+  let lines =
+    match List.rev lines with "" :: rest -> List.rev rest | _ -> lines
+  in
   let vocab = Hashtbl.create 10000 in
-  let ic = open_in_bin vocab_file in
-  Fun.protect
-    ~finally:(fun () -> close_in ic)
-    (fun () ->
-      let index = ref 0 in
-      (try
-         while true do
-           (* A blank line takes an id too: an id is the line's number. *)
-           Hashtbl.replace vocab (trim_end (input_line ic)) !index;
-           incr index
-         done
-       with End_of_file -> ());
-      vocab)
-
-let from_file ?unk_token ~vocab_file () =
-  let vocab = read_file ~vocab_file in
+  List.iteri
+    (fun index line -> Hashtbl.replace vocab (trim_end line) index)
+    lines;
   create ~vocab ?unk_token ()
 
 let missing_unk model =
@@ -330,11 +323,9 @@ let get_unk_token model = model.unk_token
 let get_continuing_subword_prefix model = model.continuing_subword_prefix
 let get_max_input_chars_per_word model = model.max_input_chars_per_word
 
-let save model ~path ?name () =
-  let vocab_file =
-    match name with
-    | Some n -> Filename.concat path (n ^ "-vocab.txt")
-    | None -> Filename.concat path "vocab.txt"
+let files ?prefix model =
+  let name =
+    match prefix with Some p -> p ^ "-vocab.txt" | None -> "vocab.txt"
   in
   let vocab_list =
     Hashtbl.fold (fun k v acc -> (v, k) :: acc) model.vocab []
@@ -347,8 +338,7 @@ let save model ~path ?name () =
       Buffer.add_string b token;
       Buffer.add_char b '\n')
     vocab_list;
-  File_out.write vocab_file (Buffer.contents b);
-  vocab_file
+  [ (name, Buffer.contents b) ]
 
 let from_bpe ~unk_token bpe =
   let vocab = Hashtbl.create (Bpe.get_vocab_size bpe) in

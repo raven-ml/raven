@@ -34,7 +34,7 @@ let config =
   | Ok j -> j
   | Error e -> failwith e
 
-let tokenizer = Result.get_ok (Brot.from_file "tiny/tokenizer.json")
+let tokenizer = Result.get_ok (Brot_unix.from_file "tiny/tokenizer.json")
 let archive = Nx_io.load_safetensors "tiny/model.safetensors"
 
 let entries =

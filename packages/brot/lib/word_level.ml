@@ -65,19 +65,16 @@ let get_unk_token model = model.unk_token
 
 (* tokenizers' WordLevel.save: the vocabulary as a map from token to id, in id
    order, in [vocab.json] or [<prefix>-vocab.json]. *)
-let save model ~folder ?prefix () =
+let files ?prefix model =
   let name =
     match prefix with Some p -> p ^ "-vocab.json" | None -> "vocab.json"
   in
-  let path = Filename.concat folder name in
   let vocab =
     get_vocab model
     |> List.sort (fun (_, a) (_, b) -> Int.compare a b)
     |> List.map (fun (token, id) -> (Jsont.Json.name token, Jsont.Json.int id))
   in
-  let text = Json_text.to_string (Jsont.Json.object' vocab) in
-  File_out.write path text;
-  [ path ]
+  [ (name, Json_text.to_string (Jsont.Json.object' vocab)) ]
 
 let train ~vocab_size ~min_frequency ~show_progress ~special_tokens ~unk_token
     word_counts =

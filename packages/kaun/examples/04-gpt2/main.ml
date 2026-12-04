@@ -49,7 +49,7 @@ let load_tokenizer () =
     | Some path -> path
     | None -> Kaun_hf.download_file ~file:"tokenizer.json" "gpt2"
   in
-  match Brot.from_file path with
+  match Brot_unix.from_file path with
   | Ok t -> t
   | Error e -> failwith ("tokenizer: " ^ e)
 

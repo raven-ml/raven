@@ -52,12 +52,13 @@ val tokens : string array = [|"hello"; " "; "world"|]
 val decoded : string = "hello world"
 ```
 
-Load a pretrained tokenizer from a HuggingFace `tokenizer.json` file:
+Load a pretrained tokenizer from a HuggingFace `tokenizer.json` file, with the
+`brot.unix` library, which reads and writes brot's files:
 
 ```ocaml
 open Brot
 
-let tokenizer = from_file "tokenizer.json" |> Result.get_ok
+let tokenizer = Brot_unix.from_file "tokenizer.json" |> Result.get_ok
 let encoding = encode tokenizer "Hello world!"
 let ids = Encoding.ids encoding
 ```
@@ -70,10 +71,10 @@ open Brot
 let tokenizer =
   train_bpe ~vocab_size:100
     ~pre:(Pre_tokenizer.whitespace)
-    (`Seq (List.to_seq
+    (List.to_seq
        [ "The quick brown fox jumps over the lazy dog";
          "The dog barked at the fox";
-         "Quick brown foxes are rare" ]))
+         "Quick brown foxes are rare" ])
 
 let size = vocab_size tokenizer
 let ids = encode_ids tokenizer "The quick fox"

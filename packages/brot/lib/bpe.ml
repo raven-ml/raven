@@ -1759,18 +1759,25 @@ let json_of_string s =
   | Ok v -> v
   | Error e -> failwith e
 
-let read_files ~vocab_file ~merges_file =
-  let vocab_json =
-    let ic = open_in_bin vocab_file in
-    let content =
-      Fun.protect
-        ~finally:(fun () -> close_in ic)
-        (fun () -> really_input_string ic (in_channel_length ic))
-    in
-    json_of_string content
-  in
+(* The merges of [text], one pair per line. A line ends in LF or CRLF, as
+   tokenizers reads it; an empty line and a [#version] line are skipped. *)
+let parse_merges text =
+  String.split_on_char '\n' text
+  |> List.filter_map (fun line ->
+      let line =
+        if String.ends_with ~suffix:"\r" line then
+          String.sub line 0 (String.length line - 1)
+        else line
+      in
+      if line = "" || String.starts_with ~prefix:"#version" line then None
+      else
+        match String.split_on_char ' ' line with
+        | [ a; b ] -> Some (a, b)
+        | _ -> failwith (Printf.sprintf "Invalid merge line: %s" line))
+
+let parse_vocab text =
   let vocab = Hashtbl.create 1024 in
-  (match vocab_json with
+  (match json_of_string text with
   | Jsont.Object (mems, _) ->
       List.iter
         (fun ((k, _), v) ->
@@ -1779,50 +1786,15 @@ let read_files ~vocab_file ~merges_file =
           | Error msg -> failwith msg)
         mems
   | _ -> failwith "Invalid vocab.json format");
-  let merges =
-    let ic = open_in_bin merges_file in
-    Fun.protect
-      ~finally:(fun () -> close_in ic)
-      (fun () ->
-        let merges = ref [] in
-        (try
-           while true do
-             let line = input_line ic in
-             (* A line ends in LF or CRLF, as tokenizers reads it. *)
-             let line =
-               if String.ends_with ~suffix:"\r" line then
-                 String.sub line 0 (String.length line - 1)
-               else line
-             in
-             (* Skip empty lines and comment lines that start with #version *)
-             if
-               String.length line > 0
-               && not (String.starts_with ~prefix:"#version" line)
-             then
-               match String.split_on_char ' ' line with
-               | [ a; b ] -> merges := (a, b) :: !merges
-               | _ -> failwith (Printf.sprintf "Invalid merge line: %s" line)
-           done
-         with End_of_file -> ());
-        List.rev !merges)
-  in
-  (vocab, merges)
+  vocab
 
-let from_files ?byte_level ?unk_token ~vocab_file ~merges_file () =
-  let vocab, merges = read_files ~vocab_file ~merges_file in
+let of_texts ?byte_level ?unk_token ~vocab ~merges () =
+  let vocab = parse_vocab vocab in
+  let merges = parse_merges merges in
   create ?byte_level ?unk_token ~vocab ~merges ()
 
-let save model ~path ?name () =
-  let vocab_file =
-    match name with
-    | Some n -> Filename.concat path (Printf.sprintf "%s-vocab.json" n)
-    | None -> Filename.concat path "vocab.json"
-  in
-  let merges_file =
-    match name with
-    | Some n -> Filename.concat path (Printf.sprintf "%s-merges.txt" n)
-    | None -> Filename.concat path "merges.txt"
-  in
+let files ?prefix model =
+  let name base = match prefix with Some p -> p ^ "-" ^ base | None -> base in
   let vocab_items =
     Hashtbl.fold (fun k v acc -> (k, v) :: acc) model.vocab []
     |> List.sort (fun (_, a) (_, b) -> compare a b)
@@ -1833,9 +1805,6 @@ let save model ~path ?name () =
          (fun (k, v) -> (Jsont.Json.name k, Jsont.Json.int v))
          vocab_items)
   in
-  (* Rendered before either file is written, so a refused vocabulary leaves the
-     folder as it was. *)
-  let vocab_text = Json_text.to_string vocab_json in
   let merges_list =
     Merge_map.fold
       (fun key packed acc ->
@@ -1854,8 +1823,10 @@ let save model ~path ?name () =
       Buffer.add_string merges b;
       Buffer.add_char merges '\n')
     merges_list;
-  File_out.write vocab_file vocab_text;
-  File_out.write merges_file (Buffer.contents merges)
+  [
+    (name "vocab.json", Json_text.to_string vocab_json);
+    (name "merges.txt", Buffer.contents merges);
+  ]
 
 (* Training *)
 
