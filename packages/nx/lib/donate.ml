@@ -222,6 +222,24 @@ let reuse_at (type w r d) (c : d claim) ~own ~at (dt : (w, r) D.t) layout :
 
 let reuse c ~own dt layout = reuse_at c ~own ~at:One dt layout
 
+(* Whether each of [arrays] from [k] on holds a result of [dt] laid out as
+   [layouts] gives its position, over memory no earlier reuse took. *)
+let rec fit dt layouts arrays k =
+  k = Iarray.length arrays
+  ||
+  let a = Iarray.get arrays k in
+  holds dt layouts.(k) a
+  && unconsumed (A.buffer a)
+  && fit dt layouts arrays (k + 1)
+
+(* Whether every operand of [operands] lies apart from each of [arrays] from [k]
+   on, each live, as {!held} asks of one array. *)
+let rec cut_alone operands ~own arrays k =
+  k = Iarray.length arrays
+  || (let h = Iarray.get arrays k in
+      alone operands ~own h (A.buffer h) 0)
+     && cut_alone operands ~own arrays (k + 1)
+
 (* The memory of the first handle [c] claimed at a position of [own] over
    shards on several devices, each array of [dt] laid out as [layouts]
    gives its device's window, over all of its memory, every other operand
@@ -231,30 +249,15 @@ let reuse c ~own dt layout = reuse_at c ~own ~at:One dt layout
 let reuse_cut (type w r d) (c : d claim) ~own (dt : (w, r) D.t) layouts :
     (Rig.Buffer.t * (w, r) A.t) array option =
   unended c;
-  let n = Array.length c.operands in
   let fits i =
     let (Value.Any x) = operand c i in
     match x with
     | Value.Handle { over = Value.Shards { arrays; _ }; _ }
       when Iarray.length arrays = Array.length layouts ->
-        let arrays = Iarray.to_array arrays in
-        let mine a =
-          Array.exists (fun h -> share (A.buffer a) (A.buffer h)) arrays
-        in
-        let apart j a' =
-          (not (mine a'))
-          || (List.mem j own && Array.exists (fun h -> identical h a') arrays)
-        in
-        let rec alone j =
-          j = n
-          ||
-          let (Value.Any y) = c.operands.(j) in
-          ((not (has_bytes y)) || Iarray.for_all (apart j) (Prim.arrays y))
-          && alone (j + 1)
-        in
-        let fit j a = holds dt layouts.(j) a && unconsumed (A.buffer a) in
-        if Array.for_all Fun.id (Array.mapi fit arrays) && alone 0 then
-          Some (Array.map A.buffer arrays)
+        if fit dt layouts arrays 0 && cut_alone c.operands ~own arrays 0 then
+          Some
+            (Array.init (Iarray.length arrays) (fun j ->
+                 A.buffer (Iarray.get arrays j)))
         else None
     | Value.Handle _ | Value.Array _ | Value.Shards _ | Value.Traced _ -> None
   in

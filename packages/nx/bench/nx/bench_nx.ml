@@ -303,7 +303,8 @@ let constant_rows =
 (* A value on a set minted in the worker, of a brand the row does not name. *)
 type value = Value : (float, D.float32_elt, 'd) Nx.t -> value
 
-(* One element on each of two software devices. *)
+(* One element on each of two software devices. A sum of it donated to a second
+   sum reuses its memory on both devices. *)
 let split_two () =
   let module Two = (val Nx.devices [ memory 0; memory 1 ]) in
   Value (Nx.place (Two.split ~axis:0) (host 2))
@@ -409,6 +410,8 @@ let placed_rows =
     ([
        placed "add-1-two-memory-devices" ~setup:split_two
          (fun (Value two) -> Value (Nx.add two two));
+       placed "add-1-twice-donated-two-memory-devices" ~setup:split_two
+         (fun (Value two) -> Value (Nx.add (Nx.donate (Nx.add two two)) two));
        placed "matmul-f32-64-rows-two-memory-devices"
          ~setup:rows_two (fun (Operands (a, b)) -> Value (Nx.matmul a b));
        placed "item-f32-1M-split4"
