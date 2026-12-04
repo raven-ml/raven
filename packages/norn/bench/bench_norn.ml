@@ -172,7 +172,7 @@ let eager_hmc ~warmed name u lp start =
       Norn.Hmc.step u lp (Nx.Rng.key 2) s)
 
 (* The schools after 50 warmup transitions and the Poisson Gaussian process of
-   posteriordb after 20, at 4 chains: NUTS takes 7 leapfrog steps on the
+   posteriordb after 20, at 4 chains: NUTS takes 7 to 15 leapfrog steps on the
    schools and 2 to 127 on the process, HMC 4 and 8. The process's warmup is
    short to keep its setup within a trial's deadline. *)
 let eager_schools step =
