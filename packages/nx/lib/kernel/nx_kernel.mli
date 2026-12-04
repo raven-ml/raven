@@ -809,10 +809,10 @@ module type S = sig
       [Copy] into memory it frees after the call. Before such a copy nx calls
       {!scatter} with the same combine, [unique] and dtypes over arrays of no
       element and of the same extents along [axis], which a library answers as
-      it answers the scatter ({!S}), and copies only where that call answers
-      [Done]. A gather and a scatter by [Set] are moves. Where the updates [u1],
-      …, [un], in C order of their indices, land on one element [x], a scatter
-      stores there:
+      it answers the scatter ({!Nx_kernel.S}), and copies only where that call
+      answers [Done]. A gather and a scatter by [Set] are moves. Where the
+      updates [u1], …, [un], in C order of their indices, land on one element
+      [x], a scatter stores there:
       - for [Set], [un];
       - for [Add], the sum by {!Nx_kernel.Prog.Add} of [x] and [u1] to [un],
         with no [+0] before [x], so that a [-0] target and [-0] updates sum to

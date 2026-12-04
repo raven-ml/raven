@@ -413,14 +413,14 @@ val devices : ?kernels:(module Nx_kernel.S) -> Rig.t list -> (module Devices)
     gives, wherever its operands lie, a NaN's sign and payload aside. A float or
     complex result may round otherwise, within the bound its function states: a
     fold over a cut axis, as a reduction or a scan ({!section-reductions}), a
-    {!scatter}'s [Add] or an {!attention}, and a contraction cut along any axis,
-    whose association follows its extents ({!section-contraction}). Where some
-    device's windows hold elements, a device whose windows of the results hold
-    none computes nothing. The result lies at the union of the operands' cuts,
-    joined in operand order, or, where that order cannot read an operand where
-    it lies, with a gather's or a scatter's positions last. A cut of an axis
-    that becomes a result axis cuts that axis over the same devices. A cut of an
-    axis read whole cuts nothing. A cut of an axis that a reduction or a
+    {!scatter}'s [Add] or an {!val-attention}, and a contraction cut along any
+    axis, whose association follows its extents ({!section-contraction}). Where
+    some device's windows hold elements, a device whose windows of the results
+    hold none computes nothing. The result lies at the union of the operands'
+    cuts, joined in operand order, or, where that order cannot read an operand
+    where it lies, with a gather's or a scatter's positions last. A cut of an
+    axis that becomes a result axis cuts that axis over the same devices. A cut
+    of an axis read whole cuts nothing. A cut of an axis that a reduction or a
     contraction sums makes the devices compute by partials where every operand
     holding the axis is cut alike, and cuts nothing in the result; so does one
     of the axis a gather reads at positions, and one of the axis along which a
@@ -6223,8 +6223,8 @@ end
     An {e inert} interpretation ({!Prim.inert}) only owns traced values. Every
     operation lies outside it, on every domain, from the call that makes it. A
     library makes one for values that its own functions read by their payload
-    ({!Prim.payload}), before any function of nx receives them. It is made with
-    its {e refusal}, a sentence that says what its values are and which
+    ({!Prim.val-payload}), before any function of nx receives them. It is made
+    with its {e refusal}, a sentence that says what its values are and which
     functions read them. Wherever a function of nx refuses a traced value, as an
     operation, a read of elements or a wait does, it refuses one of these with
     the message [by ^ ": " ^ refusal].
@@ -6783,7 +6783,7 @@ module Prim : sig
 
       A library whose refusal names each value, as by a parameter's path, makes
       one interpretation per value, and finds its values with {!owner} then
-      {!payload}. *)
+      {!val-payload}. *)
 
   val traced :
     interpretation ->

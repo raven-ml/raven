@@ -52,10 +52,11 @@ val pp_const : Format.formatter -> [< const ] -> unit
 (** Arithmetic and comparison on values, as on numbers: a [`Bool] counts as [0]
     or [1], and an operation on two integers gives an exact integer. An
     operation that involves a float rounds the other operand to a double, as
-    {!to_float} does, so that an integer that rounds past the greatest double is
-    the infinity of its sign, and gives the double IEEE 754 gives. The operators
-    compare an integer and a float exactly, without rounding the integer, and a
-    comparison with NaN is [false], except [<>], which is [true]. *)
+    {!Value.to_float} does, so that an integer that rounds past the greatest
+    double is the infinity of its sign, and gives the double IEEE 754 gives. The
+    operators compare an integer and a float exactly, without rounding the
+    integer, and a comparison with NaN is [false], except [<>], which is [true].
+*)
 module Value : sig
   type t = value
   (** The type for values. *)

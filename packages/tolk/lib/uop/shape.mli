@@ -449,15 +449,16 @@ val placeholder :
     {!Ops.unique_num} returns a greater number afterwards.
 
     Raises [Invalid_argument] if the address space is the ALU's, [slot] is
-    [max_int], or [phase] and [align] are not as {!Ops.param_arg} takes them. *)
+    [max_int], or [phase] and [align] are not as {!Ops.val-param_arg} takes
+    them. *)
 
 val placeholder_like : ?phase:int -> ?align:int -> Ops.t -> int -> Ops.t
 (** [placeholder_like ~phase ~align u slot] is a {!placeholder} in [slot] of
     [u]'s greatest shape and type, at [phase] and [align].
 
     Raises [Invalid_argument] if [u]'s shape has a symbolic size, [slot] is
-    [max_int], or [phase] and [align] are not as {!Ops.param_arg} takes them for
-    [u]'s type. *)
+    [max_int], or [phase] and [align] are not as {!Ops.val-param_arg} takes them
+    for [u]'s type. *)
 
 val param :
   ?shape:Ops.sint list ->

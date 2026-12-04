@@ -148,7 +148,7 @@ module Encoding : sig
   val overflowing : t -> t list
   (** [overflowing enc] is the list of windows {!val-truncate} cut off [enc].
       The windows of an encoding from {!Brot.encode} went through its
-      post-processor too; {!Brot.truncation} says how they are cut. *)
+      post-processor too; {!Brot.type-truncation} says how they are cut. *)
 
   val is_empty : t -> bool
   (** [is_empty enc] is [true] iff [enc] has no tokens. *)

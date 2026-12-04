@@ -1098,7 +1098,7 @@ val new_buffer :
     size, type, device, phase and alignment are one node and one storage.
 
     Raises [Invalid_argument] if [dt] is weak, [slot] is [max_int], or [phase]
-    and [align] are not as {!param_arg} takes them. *)
+    and [align] are not as {!val-param_arg} takes them. *)
 
 val set : ?ends:t list -> t -> t -> t
 (** [set p x] stores [x] through [p], ends [ends], and is [p]'s storage after

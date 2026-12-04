@@ -12,20 +12,20 @@
     rules rest on what the GPU does, so a later family may break them: it may
     keep a [float32] or [bfloat16] subnormal ({b Subnormal numbers}), and its
     matrix units may sum a tile's terms ({!section-contractions},
-    {!section-matrices}, {!section-attention}) in another order or with other
-    roundings. The first call for [d], of [computes_on] or of a kernel, loads
-    the metallib, and a load that fails answers [false] from [computes_on] and
-    [Declined] from a kernel, as every later call does. [computes_on d] raises
-    {!Rig.Lost} if [d] is lost. Kernels claim through {!Nx_array.door} until
-    their work is submitted, and answer [Done] once it is on [d]'s timeline; on
-    a lost [d] they raise {!Rig.Lost}, as the door does. A call of many launches
-    may return only once most of them have run, and its arrays stay claimed
-    until then. Past its first submission, a call of one submission or several
-    raises only {!Rig.Lost}, which the commit after a submission ({b Time}) may
-    raise too, or the host's [Out_of_memory]; a destination it writes, donated
-    or given, then holds unspecified values. Several domains may call its
-    kernels concurrently. An operand another domain writes while a call runs
-    gives unspecified results.
+    {!section-matrices}, {!section-metal_attention}) in another order or with
+    other roundings. The first call for [d], of [computes_on] or of a kernel,
+    loads the metallib, and a load that fails answers [false] from [computes_on]
+    and [Declined] from a kernel, as every later call does. [computes_on d]
+    raises {!Rig.Lost} if [d] is lost. Kernels claim through {!Nx_array.door}
+    until their work is submitted, and answer [Done] once it is on [d]'s
+    timeline; on a lost [d] they raise {!Rig.Lost}, as the door does. A call of
+    many launches may return only once most of them have run, and its arrays
+    stay claimed until then. Past its first submission, a call of one submission
+    or several raises only {!Rig.Lost}, which the commit after a submission
+    ({b Time}) may raise too, or the host's [Out_of_memory]; a destination it
+    writes, donated or given, then holds unspecified values. Several domains may
+    call its kernels concurrently. An operand another domain writes while a call
+    runs gives unspecified results.
 
     A call's first launch of a GPU function on [d] waits while Metal compiles
     the function into a pipeline, and starts compiling the other functions of
@@ -40,19 +40,20 @@
     is its operands' dtype and [b]'s layout ({!section-contractions}). The first
     time a machine runs this version of them, a family's functions compiled
     together took about 0.5 s for casts ({b Time}), 0.6 s for direct reductions
-    along a row and 22.7 s for attention's ({!section-attention}), whose first
-    call waits up to 1.5 s for its own function. Metal keeps pipelines across
-    processes. On an M1 Max, a process's first call, a [float32] contraction of
-    64 rows, columns and terms, takes about 220 ms where Metal's cache holds
-    none of its pipelines and 150 ms where it holds them; the first call of
-    another family, about 45 ms and 5 ms; and a call whose pipelines are made,
-    0.3 ms. A map's direct forms of 32 bits, of a narrow float or of bytes have
-    functions of their own, so that a map that takes none of them runs none of
-    their code: they hold 0.44 MB of the metallib's 7.7 MB. The matrix routines'
-    own [float32] tiles hold 0.24 MB of it, in two sets of 0.12 MB: the negated
-    tiles, which a routine's negated product alone takes, and the tiles that
-    read a routine's options, which only a product takes that fills one triangle
-    of its output or starts its first range of sums from that output.
+    along a row and 22.7 s for attention's ({!section-metal_attention}), whose
+    first call waits up to 1.5 s for its own function. Metal keeps pipelines
+    across processes. On an M1 Max, a process's first call, a [float32]
+    contraction of 64 rows, columns and terms, takes about 220 ms where Metal's
+    cache holds none of its pipelines and 150 ms where it holds them; the first
+    call of another family, about 45 ms and 5 ms; and a call whose pipelines are
+    made, 0.3 ms. A map's direct forms of 32 bits, of a narrow float or of bytes
+    have functions of their own, so that a map that takes none of them runs none
+    of their code: they hold 0.44 MB of the metallib's 7.7 MB. The matrix
+    routines' own [float32] tiles hold 0.24 MB of it, in two sets of 0.12 MB:
+    the negated tiles, which a routine's negated product alone takes, and the
+    tiles that read a routine's options, which only a product takes that fills
+    one triangle of its output or starts its first range of sums from that
+    output.
 
     The loops' interpreters, which run a map's, a reduction's, a scan's or a
     network's program, are specialised ({!Plan.specialised}): Metal compiles a
@@ -89,33 +90,33 @@
     and keeps none once it returns but the submissions it keeps for later calls
     on [d]: for each GPU function, those of at most 64 calls or parts of calls
     that launch it first; of the specialised steps, the Fourier transforms'
-    ({!section-fft}) and the direct scans' ({!section-loops}), the calls or
-    parts holding at most 256 steps among them; and the plans of maps, at most 2
-    MiB of them, none of over 8 KiB, in 256 groups of 8 KiB by a hash of every
-    fact of their operands, so that maps whose operands differ in any fact,
-    their shape alone included, spread over the groups alike. A map of the same
-    program value as an earlier map, over operands of the same dtypes, layouts,
-    paddings, fills and placement in memory, and of the same operands sharing
-    buffers, takes the earlier map's plan, and allocates a few words for each
-    operand in place of its planning's thousands. A call's values, its launches'
-    grids and words, go into blocks that rig keeps for the life of the process
-    ({!Rig.submit}): [32 + 16 w] bytes for each launch of a GPU function of [w]
-    words, in as many sets as submits were ever under way at once, each as large
-    as the largest submission it served. The exceptions are the calls that split
-    into more launches than their section keeps ({b Time}), whose launches, and
-    so whose words, grow with their extents: each takes a submission of its own,
-    which no later call reuses. A call's plan holds host memory for each launch:
-    about 200 bytes, 8 more for each of its words and 40 for each buffer it
-    addresses, so about 48 MB for 10{^ 5} launches of 16 words and 4 buffers. On
-    a Mac that memory is the GPU's too, so where a section states the largest
-    array a call takes, it states one that leaves that room. Beside its arrays,
-    a kernel takes {e workspace}, memory on [d] for its temporaries,
-    {e tickets}, zero 32-bit words its groups count on, and {e constants},
-    tables of bytes that no launch writes, of the sizes its section states. It
-    keeps at most 64 MiB of workspace, 4 MiB of tickets and 16 constants of at
-    most 64 MiB together for later calls on [d], and a call that needs more
-    takes buffers of its own, which return to [d] once its work is done. Kept
-    memory that a later call replaces returns once collected
+    ({!section-metal_fft}) and the direct scans' ({!section-metal_loops}), the
+    calls or parts holding at most 256 steps among them; and the plans of maps,
+    at most 2 MiB of them, none of over 8 KiB, in 256 groups of 8 KiB by a hash
+    of every fact of their operands, so that maps whose operands differ in any
+    fact, their shape alone included, spread over the groups alike. A map of the
+    same program value as an earlier map, over operands of the same dtypes,
+    layouts, paddings, fills and placement in memory, and of the same operands
+    sharing buffers, takes the earlier map's plan, and allocates a few words for
+    each operand in place of its planning's thousands. A call's values, its
+    launches' grids and words, go into blocks that rig keeps for the life of the
+    process ({!Rig.submit}): [32 + 16 w] bytes for each launch of a GPU function
+    of [w] words, in as many sets as submits were ever under way at once, each
+    as large as the largest submission it served. The exceptions are the calls
+    that split into more launches than their section keeps ({b Time}), whose
+    launches, and so whose words, grow with their extents: each takes a
+    submission of its own, which no later call reuses. A call's plan holds host
+    memory for each launch: about 200 bytes, 8 more for each of its words and 40
+    for each buffer it addresses, so about 48 MB for 10{^ 5} launches of 16
+    words and 4 buffers. On a Mac that memory is the GPU's too, so where a
+    section states the largest array a call takes, it states one that leaves
+    that room. Beside its arrays, a kernel takes {e workspace}, memory on [d]
+    for its temporaries, {e tickets}, zero 32-bit words its groups count on, and
+    {e constants}, tables of bytes that no launch writes, of the sizes its
+    section states. It keeps at most 64 MiB of workspace, 4 MiB of tickets and
+    16 constants of at most 64 MiB together for later calls on [d], and a call
+    that needs more takes buffers of its own, which return to [d] once its work
+    is done. Kept memory that a later call replaces returns once collected
     ({!Rig.section-reclaim}), since another domain's call may still use it. A
     kernel raises {!Rig.Out_of_memory} where [d] lacks that memory.
 
@@ -181,24 +182,24 @@
     operand itself or a [Copy], a [Bitcast], or a [Cast] of it into its own
     dtype or between integers of one width, of a [Plain] load, at every dtype of
     a byte or more, into C-contiguous destinations; it runs every other program,
-    and one into a destination that is not C-contiguous, as a loop ({!loops}).
-    It copies an output in pieces, one launch each, within the time each launch
-    allows, and runs as a loop a copy one group of which would take longer. An
-    operand whose elements lie at consecutive positions is copied as bytes, a
-    thread an aligned block of 16 bytes of the destination, from one aligned
-    load of 16 bytes where the source's bytes lie at the destination's address
-    modulo 16, and from two otherwise; a block whose loads would leave the run
-    or its launch's part copies its bytes one at a time. 16 bytes weigh 128
-    operations. An operand whose innermost axis, once adjacent axes that step
-    alike are merged, is a row of consecutive elements of 16 bytes or more
-    beside other axes is copied as rows of bytes: a thread an aligned block of
-    16 bytes of the destination, from at most two rows, each read by one or two
-    aligned loads of 16 bytes where they lie within the bytes the operand's
-    layout reaches, its bytes one at a time otherwise. A block weighs 128
-    operations, and for each axis before its row 64 where the copy's byte
-    indices fit 32 bits and 4096 past them. An operand whose innermost axis,
-    once merged, steps two elements of 8 bytes or fewer, each stored on its
-    width, in a copy whose byte indices fit 32 bits, is copied the same way
+    and one into a destination that is not C-contiguous, as a loop
+    ({!section-metal_loops}). It copies an output in pieces, one launch each,
+    within the time each launch allows, and runs as a loop a copy one group of
+    which would take longer. An operand whose elements lie at consecutive
+    positions is copied as bytes, a thread an aligned block of 16 bytes of the
+    destination, from one aligned load of 16 bytes where the source's bytes lie
+    at the destination's address modulo 16, and from two otherwise; a block
+    whose loads would leave the run or its launch's part copies its bytes one at
+    a time. 16 bytes weigh 128 operations. An operand whose innermost axis, once
+    adjacent axes that step alike are merged, is a row of consecutive elements
+    of 16 bytes or more beside other axes is copied as rows of bytes: a thread
+    an aligned block of 16 bytes of the destination, from at most two rows, each
+    read by one or two aligned loads of 16 bytes where they lie within the bytes
+    the operand's layout reaches, its bytes one at a time otherwise. A block
+    weighs 128 operations, and for each axis before its row 64 where the copy's
+    byte indices fit 32 bits and 4096 past them. An operand whose innermost
+    axis, once merged, steps two elements of 8 bytes or fewer, each stored on
+    its width, in a copy whose byte indices fit 32 bits, is copied the same way
     where its rows hold 96 bytes or more of elements of 1 or 2 bytes or 192 of 4
     bytes, or 16 bytes or more where no block of the destination crosses a row's
     end: a single row, or rows of a multiple of 16 bytes into a destination that
@@ -229,7 +230,7 @@
     where they are fewer, so that a broadcast operand takes only the elements it
     reads. *)
 
-(** {1:loops Loops}
+(** {1:metal_loops Loops}
 
     [map], [reduce] and [scan] run a program's kinds through the functions of
     nx_kinds.h that nx.cpu's kinds call, so each gives nx.cpu's bits at every
@@ -746,7 +747,7 @@
     columns' weight. No bit depends on the launches. A [float32] call of 4096
     rows, columns and terms takes 6 launches. *)
 
-(** {1:fft Fourier transforms}
+(** {1:metal_fft Fourier transforms}
 
     [c2c] computes a [complex64] transform, [r2c] one of [float32] points into
     [complex64] bins and [c2r] one of [complex64] bins into [float32] points,
@@ -925,7 +926,7 @@
     A sort that copies its slices contiguous first takes [count * n * e] bytes
     more. A call whose workspace passes 64 MiB takes a buffer of its own. *)
 
-(** {1:index Gathers, assemblies and folds}
+(** {1:metal_index Gathers, assemblies and folds}
 
     [gather], [gather_ranges] and [assemble] move elements bit for bit, at every
     dtype, from operands of any layout into C-contiguous destinations. Each
@@ -1138,7 +1139,7 @@
     flushed, into [m n] elements more a matrix. Alignment adds at most 512 bytes
     a matrix and 2 KiB a call. *)
 
-(** {1:attention Attention}
+(** {1:metal_attention Attention}
 
     [attention] computes every case {!Nx_kernel.S} offers at a [float32]
     accumulator, of [float16], [bfloat16] or [float32] queries, keys and values,

@@ -19,12 +19,12 @@ val observe : ('v, 's, 'd) Nx.t -> int
 
 val observe_devices : 'd Nx.Devices.t -> int
 (** [observe_devices s] is the number of changes of [s]'s devices
-    ({!Nx.Devices.to_list}) that {!Rig_top.observe} sees: the times each one's
-    budget changed, and one for each that is lost. A set's devices and kernels
-    are fixed when {!Nx.val-devices} mints it, so its devices' state is its own.
-    The number grows whenever a device's budget or loss changes, and a budget
-    set back to an earlier value counts as a change. It reads nothing of the
-    devices' memory. *)
+    ({!Nx.module-Devices.to_list}) that {!Rig_top.observe} sees: the times each
+    one's budget changed, and one for each that is lost. A set's devices and
+    kernels are fixed when {!Nx.val-devices} mints it, so its devices' state is
+    its own. The number grows whenever a device's budget or loss changes, and a
+    budget set back to an earlier value counts as a change. It reads nothing of
+    the devices' memory. *)
 
 val wait : unit -> unit
 (** [wait ()] is {!Nx.wait_checks}: it raises the oldest failure of the checks

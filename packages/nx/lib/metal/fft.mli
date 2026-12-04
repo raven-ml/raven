@@ -394,8 +394,8 @@ val c2c :
       [d] lines lie within its point stride: a [First_pass] from the operand's
       lines into the workspace, its line of run [i] and of place [c < d] in the
       run at element [4096 d i + c], its points [d] apart, then [Last_passes]
-      from it into [dst]'s. Its {!field-call.seconds} are at most 0.51 of the
-      transposes' below, so it takes no comparison: its parts move at most
+      from it into [dst]'s. Its {!type-call.field-seconds} are at most 0.51 of
+      the transposes' below, so it takes no comparison: its parts move at most
       [4 ⌈d / 16⌉] MiB a run of [d] lines, two 128-byte lines a segment, at most
       0.42 of the [1.125 d] MiB the transposes charge, 288 bytes a point with a
       cache line for each point of a columns side; its operations, 76 a point
@@ -438,36 +438,36 @@ val c2c :
     run, [⌈g / r⌉] runs and one more where neither of [g] and [d] divides the
     other, each charged the lines [⌈(o + w r) / 128⌉] that [w r] bytes touch
     from [o], the worst byte of a line at which one starts. A run's segment
-    starts at its buffer's {!field-side.base} plus its lowest element's bytes,
-    plus multiples of [gcd (128, ps w, S{_ k} w, gcd (g, d) w)] bytes, [S{_ k}]
-    the side's strides past the innermost, [w] its element's bytes, so [o] is
-    that gcd's [q] less than 128 past the start's residue mod [q]. A transpose's
-    group moves its tile's points, each read and written at its bytes on a
-    [Rows] side and a cache line, [128] bytes, an element off rows, and [8]
-    bytes more a point where it scales by a chirp or a kernel. In a [Twiddle]
-    transpose each 32 of them at column [c], the lanes of a SIMD group along
-    [r], are charged the high table's [⌈8 (⌊31 c / 1024⌋ + 2) / 128⌉ + 1] lines
-    their entries [(r c) / 1024] may touch, [128] bytes each: where rows fill
-    their tiles, [8] bytes a point at [b = 90], about [10.1] at 1024 and [21.8]
-    at 4096, and [36] at column 4095. Its launch reads the [8] KiB low table and
-    its chain counts the product's 4 links. A column step's work takes, for each
-    run of [d] lines, [⌈d / 16⌉] blocks of 16 lines, block [b] from line [16 b],
-    16 groups a block: in a [First_pass] group [k] takes the threads [t] of
-    [⌊t / 16⌋ = k], in [Last_passes] the class [k]; groups lie by run, then by
-    [k], then by block. Each of a group's two sides moves 256 segments, its
-    lines' same point, each charged the lines [⌈(o + 128) / 128⌉] from [o], a
-    side-by-side group's worst start at [g = d = 16]; a last block of fewer
-    lines lies within those bytes. A [Last_passes] launch reads the step's
-    roots. A group's operations are [5 · 4096 · 4] for a [First_pass]'s DFTs,
-    [5 · 4096 · 8 + 6 · 4096 · 2] for [Last_passes]' DFTs and products, and 2 a
-    point for an inverse's flips, each of 256 threads charged its share rounded
-    up. A [First_pass]'s chain is a dependent read and a butterfly of 16; a
-    [Last_passes]' a dependent read and the step's passes 1 and 2, one barrier
-    between them. Its {!field-launch.seconds} are within {!Plan.allowed}[ ()]:
-    longer work splits into launches of ranges of blocks, each charged its own,
-    every one but a work's last holding more than [Plan.allowed () - s], [s] the
-    seconds of the work's heaviest group, since the group that did not fit adds
-    at most [s].
+    starts at its buffer's {!type-side.field-base} plus its lowest element's
+    bytes, plus multiples of [gcd (128, ps w, S{_ k} w, gcd (g, d) w)] bytes,
+    [S{_ k}] the side's strides past the innermost, [w] its element's bytes, so
+    [o] is that gcd's [q] less than 128 past the start's residue mod [q]. A
+    transpose's group moves its tile's points, each read and written at its
+    bytes on a [Rows] side and a cache line, [128] bytes, an element off rows,
+    and [8] bytes more a point where it scales by a chirp or a kernel. In a
+    [Twiddle] transpose each 32 of them at column [c], the lanes of a SIMD group
+    along [r], are charged the high table's [⌈8 (⌊31 c / 1024⌋ + 2) / 128⌉ + 1]
+    lines their entries [(r c) / 1024] may touch, [128] bytes each: where rows
+    fill their tiles, [8] bytes a point at [b = 90], about [10.1] at 1024 and
+    [21.8] at 4096, and [36] at column 4095. Its launch reads the [8] KiB low
+    table and its chain counts the product's 4 links. A column step's work
+    takes, for each run of [d] lines, [⌈d / 16⌉] blocks of 16 lines, block [b]
+    from line [16 b], 16 groups a block: in a [First_pass] group [k] takes the
+    threads [t] of [⌊t / 16⌋ = k], in [Last_passes] the class [k]; groups lie by
+    run, then by [k], then by block. Each of a group's two sides moves 256
+    segments, its lines' same point, each charged the lines [⌈(o + 128) / 128⌉]
+    from [o], a side-by-side group's worst start at [g = d = 16]; a last block
+    of fewer lines lies within those bytes. A [Last_passes] launch reads the
+    step's roots. A group's operations are [5 · 4096 · 4] for a [First_pass]'s
+    DFTs, [5 · 4096 · 8 + 6 · 4096 · 2] for [Last_passes]' DFTs and products,
+    and 2 a point for an inverse's flips, each of 256 threads charged its share
+    rounded up. A [First_pass]'s chain is a dependent read and a butterfly of
+    16; a [Last_passes]' a dependent read and the step's passes 1 and 2, one
+    barrier between them. Its {!type-launch.field-seconds} are within
+    {!Plan.allowed}[ ()]: longer work splits into launches of ranges of blocks,
+    each charged its own, every one but a work's last holding more than
+    [Plan.allowed () - s], [s] the seconds of the work's heaviest group, since
+    the group that did not fit adds at most [s].
 
     Raises [Invalid_argument] if [bases] are not bytes of a {!Plan.line}, if
     [axes] is not strictly increasing axes of [x], if [x] and [dst] are not of
@@ -617,7 +617,7 @@ val c2c_moved :
   call option
 (** [c2c_moved ~gpu ~bases ~axes x ~dst] is {!c2c}'s plan with no column step: a
     line that would take it takes the transposes. For tests, which hold the
-    column step's {!field-call.seconds} to its bound against theirs.
+    column step's {!type-call.field-seconds} to its bound against theirs.
 
     Raises as {!c2c} does. *)
 

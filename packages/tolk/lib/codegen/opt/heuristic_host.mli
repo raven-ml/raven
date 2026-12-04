@@ -35,7 +35,7 @@ val within_thread :
     [t], stay within its renderer's thread registers once each [(axis, n)] of
     [splits] splits [n] lanes off [axis] ([0] for the axis whole), each value
     that runs inside the axis counted in [n] times its lanes. [t] is
-    {!thread}[ k]. It is [true] where [t] is [None]. *)
+    {!val-thread}[ k]. It is [true] where [t] is [None]. *)
 
 val fits :
   thread option ->

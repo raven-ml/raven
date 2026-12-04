@@ -5,9 +5,9 @@
 
 (** Notebooks as HTML pages.
 
-    {!render} turns a notebook into the parts of a page, and {!document} puts
-    them in a complete HTML document with quill's stylesheet and fonts. A site
-    with its own layout takes the parts and leaves {!document} out.
+    {!render} turns a notebook into the parts of a page, and {!val-document}
+    puts them in a complete HTML document with quill's stylesheet and fonts. A
+    site with its own layout takes the parts and leaves {!val-document} out.
 
     {b What a page shows.} The notebook's first block is its [#] heading, the
     page's title; the paragraph after it, if any, is its lede. Neither is in the

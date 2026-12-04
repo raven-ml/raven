@@ -118,7 +118,7 @@ val stages_product : Renderer.t -> Ops.t -> bool
     neither operand is {!decoded}, and each tile it copies reads the sum's lanes
     in its innermost dimension, contiguous, while every other dimension of the
     tile moves first with a thread: adjacent threads read adjacent rows, a
-    copy's run along the sum ({!product_tile}), which {!layout} places on
+    copy's run along the sum ({!type-product_tile}), which {!layout} places on
     different banks. Such a product is staged as a core is: its operands' tiles
     copied as {!operands} copies a core's, the product reading them back. Its
     loop takes trips of several steps: the most, at most 32 values of the sum a
