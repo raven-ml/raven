@@ -941,10 +941,14 @@ val of_bigarray :
 (** {1:reads Reads}
 
     A read gives a value's elements to OCaml. It works at every brand: it is a
-    {{!section-waiting}wait} on the value's set, which may raise a failed
-    check, then copies the value's elements to the host and leaves every
-    placement as it was. A partial value's elements are its terms' sums, so
-    a read closes it as {!place} does. A read reaches no interpretation.
+    {{!section-waiting}wait} on the value's set, which may raise a failed check,
+    then copies the value's elements to the host and leaves every placement as
+    it was. On a device whose memory the host does not address, the copy runs on
+    the device after all work submitted there before the read, so a read also
+    waits for that work: a read of step [s - 1]'s result after step [s] is
+    submitted waits for step [s]. A partial value's elements are its terms'
+    sums, so a read closes it as {!place} does. A read reaches no
+    interpretation.
 
     Each raises [Invalid_argument] naming itself for a dead value, and for a
     traced one, as [Nx.item: the value is traced by Rune.jit], or as
@@ -999,12 +1003,16 @@ val to_bigarray :
     until a wait on the set raises it, so that no check makes the host wait. A
     wait raises the oldest failure pending on its set, whichever domain or
     systhread issued the check, and only that one: each failure raises at one
-    wait, oldest first, and none is dropped. {!wait_checks} waits on every set,
-    and raises the oldest failure pending on any of them, in the order the
-    checks were issued. The failure's [fail] builds its exception at that wait,
-    and a wait that [fail] makes raises no failure. A wait on one value's set
-    raises nothing of another set's checks; a check no wait follows never
-    raises.
+    wait, oldest first, and none is dropped. To find it, a wait reads its set's
+    pending checks oldest first, up to the first that fails, waiting for the
+    work each reads: those issued before the wait, and any that another domain
+    or systhread issues before the wait starts reading them. A read of step
+    [s - 1]'s result after step [s] is submitted so waits for step [s]'s checks.
+    {!wait_checks} waits on every set, and raises the oldest failure pending on
+    any of them, in the order the checks were issued. The failure's [fail]
+    builds its exception at that wait, and a wait that [fail] makes reads no
+    check and raises no failure. A wait on one value's set raises nothing of
+    another set's checks; a check no wait follows never raises.
 
     One failure per wait means that a program that catches a failure and goes
     on, failing more than one check between its waits, gathers failures: each
@@ -1034,7 +1042,8 @@ val to_bigarray :
 
 val sync : ('v, 's, 'd) t -> unit
 (** [sync x] waits for the work [x] depends on, then raises the oldest failure
-    pending on [x]'s set, as stated above.
+    pending on [x]'s set, as stated above. It also waits for the work of the
+    checks it reads, as stated above.
 
     Raises [Invalid_argument] naming [Nx.sync] for a dead value, and for a
     traced one, as {!item} does: [Nx.sync: the value is traced by Rune.jit], or
