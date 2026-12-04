@@ -125,7 +125,9 @@ module Placement = struct
     Devices.same (Devices.set p : d Devices.t) (Devices.set q : e Devices.t)
 
   let uncut ?axis p =
-    Option.iter (Devices.check_axis "Nx.Placement.uncut") axis;
+    (match axis with
+    | Some axis -> Devices.check_axis "Nx.Placement.uncut" axis
+    | None -> ());
     Devices.uncut ?axis p
 
   let cut_axes p =
