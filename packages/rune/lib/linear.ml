@@ -728,10 +728,12 @@ let move_rule env (mv : Move.t) x (V w) =
   | Permute p ->
       (* The inverse map: each axis [p] lists at its place, each it leaves
          out a new axis, each it adds left out. *)
-      let inv =
-        Iarray.init (Nx.ndim x) (fun a ->
-            Option.value ~default:(-1) (Iarray.find_index (( = ) a) p))
-      in
+      let inv = Array.make (Nx.ndim x) (-1) in
+      for i = 0 to Iarray.length p - 1 do
+        let a = Iarray.get p i in
+        if a >= 0 then inv.(a) <- i
+      done;
+      let inv = Iarray.of_array inv in
       env.give x (held (V (Prim.eval ~by:env.name (Move (Permute inv, w)))))
   | Broadcast b ->
       (* Summed over each axis that repeats the operand. *)
