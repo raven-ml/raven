@@ -901,16 +901,17 @@
 
     Where a slice's elements, of a byte or more, are not contiguous, as along
     the first axis of a matrix, a sort copies its slices contiguous into
-    workspace first, in a copy's launches, where its estimate is less that way.
-    Slices beside one another along the last axis of the others, each element a
-    128-byte line from its slice's next, are estimated to read each line once
-    for as many of them as a line holds and a wave of the M1's groups runs at
-    once. A launch whose estimate passes 50 ms runs as several, each over a
-    range of its groups, and the call then takes a submission of its own. A sort
-    whose values or positions share a byte with [x], as where the values are
-    [x], sorts a copy of [x] in workspace, made in a copy's launches, unless it
-    selects or merges runs, whose launches that store read no [x]. Arrays over
-    one buffer share a byte where the bytes their elements reach do. Each
+    workspace first, in a copy's launches, where its estimate is less that way,
+    but for 1-byte elements of an [x] of at most 32 MiB, which it reads where
+    they lie. Slices beside one another along the last axis of the others, each
+    element a 128-byte line from its slice's next, are estimated to read each
+    line once for as many of them as a line holds and a wave of the M1's groups
+    runs at once. A launch whose estimate passes 50 ms runs as several, each
+    over a range of its groups, and the call then takes a submission of its own.
+    A sort whose values or positions share a byte with [x], as where the values
+    are [x], sorts a copy of [x] in workspace, made in a copy's launches, unless
+    it selects or merges runs, whose launches that store read no [x]. Arrays
+    over one buffer share a byte where the bytes their elements reach do. Each
     launch's unit of work, a group's, is bounded whatever the extents, so no
     sort or numbering is declined.
 

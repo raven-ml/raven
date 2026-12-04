@@ -208,8 +208,9 @@ val bound_outer : outer -> unit
 (** [bound_outer o] makes a sort of elements of a byte or more, whose slices
     step by more than one element, plan [o]: [Strided] reads them where they
     lie, [Transposed] copies them contiguous into workspace first, and
-    [Estimate], the initial value, takes the plan of the lesser estimate. It
-    applies to calls planned after it returns. For tests. *)
+    [Estimate], the initial value, takes the plan of the lesser estimate, but
+    reads 1-byte elements of an x of at most 32 MiB where they lie. It applies
+    to calls planned after it returns. For tests. *)
 
 val bound_positions : int -> unit
 (** [bound_positions p] makes a select's rounds and block sort take at least [p]

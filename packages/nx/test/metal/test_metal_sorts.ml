@@ -1720,11 +1720,13 @@ let test_long_plans () =
    other, and at the sizes beside each: a change of weights that changes a
    choice shows here. *)
 let test_choice_plans () =
-  let path (D.Any d as dt) shape =
-    let axis = Array.length shape - 1 in
+  let path ?axis (D.Any d as dt) shape =
+    let last = Array.length shape - 1 in
+    let axis = Option.value axis ~default:last in
     let what =
-      Printf.sprintf "%s %s" (D.name d)
+      Printf.sprintf "%s %s%s" (D.name d)
         (String.concat "x" (Array.to_list (Array.map string_of_int shape)))
+        (if axis = last then "" else Printf.sprintf " axis %d" axis)
     in
     match plan_of ~axis ~keep:shape.(axis) dt shape with
     | Ok (Some p) ->
@@ -1781,6 +1783,12 @@ let test_choice_plans () =
         (i64, [| 65536 |]);
         (i64, [| 131072 |]);
       ]
+    @ [
+        path ~axis:0 u8 [| 8192; 512 |];
+        path ~axis:0 u8 [| 131072; 128 |];
+        path ~axis:0 u8 [| 262144; 128 |];
+        path ~axis:0 u8 [| 1048576; 128 |];
+      ]
   in
   expect (String.concat "\n" lines)
   @@ __POS_OF__
@@ -1819,6 +1827,10 @@ let test_choice_plans () =
     int64 32768: merges
     int64 65536: merges
     int64 131072: merges
+    uint8 8192x512 axis 0: radix
+    uint8 131072x128 axis 0: radix
+    uint8 262144x128 axis 0: radix
+    uint8 1048576x128 axis 0: copy, radix
     |}
 
 (* Orders *)

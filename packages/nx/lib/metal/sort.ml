@@ -1217,6 +1217,14 @@ let rec staged plan = function
       | Some c -> c :: staged plan rest
       | None | (exception Moves.Over_budget) -> staged plan rest)
 
+(* The most bytes of an x of 1-byte keys that a sort reads where they lie rather
+   than copying its slices first. Within the M1 Max's 48 MB system cache the
+   radix sort's one pass of a byte reads neighbouring slices' shared lines
+   faster than the copy and its merges: uint8 8192 x 512 along the first axis
+   took 1689 us by radix where it lies, 2223 us copied and merged. Past it, the
+   estimate chooses. *)
+let in_place_bytes = 32 * 1024 * 1024
+
 let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     ~(positions : Operands.operand) (x : Operands.operand) =
   let lx = x.layout and lv = values.layout and lp = positions.layout in
@@ -1256,15 +1264,17 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     | Merge_sort g -> 4 * g >= n
   in
   (* A copy of x's slices contiguous first: forced, or where its estimate is
-     less. Neighbouring slices that share x's lines are charged a line once
-     between the groups of one wave (shared_lines). *)
+     less but for 1-byte keys within [in_place_bytes]. Neighbouring slices that
+     share x's lines are charged a line once between the groups of one wave
+     (shared_lines). *)
   let sx = L.stride lx axis in
   let copies = f.ebits >= 8 && n > 1 && abs sx <> 1 in
+  let in_place = f.ebits = 8 && L.numel lx <= in_place_bytes in
   let plans =
     match Atomic.get outer_bound with
     | Strided -> [ false ]
     | Transposed -> [ copies ]
-    | Estimate when copies -> [ false; true ]
+    | Estimate when copies && not in_place -> [ false; true ]
     | Estimate -> [ false ]
   in
   (* Where x shares a byte with the values or positions, a launch that stores
