@@ -101,21 +101,16 @@ let rec subpackage entries = function
         entries
       |> Fun.flip Option.bind (fun inner -> subpackage inner rest)
 
-(* [file ?metas package] is the first [META] file that describes [package]:
-   [metas/META.package], then [DIR/package/META] along the search path. *)
-let file ?metas package =
-  let given =
-    Option.map (fun d -> Filename.concat d ("META." ^ package)) metas
-  in
+(* [file package] is the first [DIR/package/META] along the search path. *)
+let file package =
   let installed dir = Filename.concat (Filename.concat dir package) "META" in
-  Option.to_list given @ List.map installed (search_path ())
-  |> List.find_opt Sys.file_exists
+  List.map installed (search_path ()) |> List.find_opt Sys.file_exists
 
-let find ?metas name =
+let find name =
   match String.split_on_char '.' name with
   | [] -> None
   | package :: path ->
-      file ?metas package
+      file package
       |> Fun.flip Option.bind (fun meta ->
           match parse (In_channel.with_open_bin meta In_channel.input_all) with
           | entries -> subpackage entries path

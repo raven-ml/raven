@@ -225,87 +225,9 @@ let html_cmd =
   in
   Cmd.v (Cmd.info "html" ~doc ~man) Term.(const html_file $ output $ file)
 
-(* [declarations files] is each notebook of [files] with the libraries it
-   declares. *)
-let declarations files =
-  let ( let* ) = Result.bind in
-  let declared acc file =
-    let* acc = acc in
-    let* doc = Notebook.read file in
-    let* libraries =
-      Declaration.libraries doc
-      |> Result.map_error (fun es -> Notebook.Malformed es)
-    in
-    Ok ((file, libraries) :: acc)
-  in
-  List.fold_left declared (Ok []) files |> Result.map List.rev
-
-(* [stanzas ~package ~metas files] are a runner for each distinct declaration of
-   [files], named [runner_N] in the order first met, then a rule that checks
-   each notebook, in quill itself for one that declares nothing. *)
-let stanzas ~package ~metas files =
-  let ( let* ) = Result.bind in
-  let* declared = declarations files in
-  let distinct =
-    List.fold_left
-      (fun acc (_, libraries) ->
-        if libraries = [] || List.mem libraries acc then acc
-        else acc @ [ libraries ])
-      [] declared
-  in
-  let named = List.mapi (fun i l -> (l, strf "runner_%d" (i + 1))) distinct in
-  let runner (libraries, name) =
-    Recipe.runner ~name ~libraries ~tops:(Recipe.tops ?metas libraries)
-  in
-  let check (file, libraries) =
-    Recipe.check ~package ~runner:(List.assoc_opt libraries named) file
-  in
-  Ok (String.concat "\n" (List.map runner named @ List.map check declared))
-
-let dune_file package metas files =
-  match stanzas ~package ~metas files with
-  | Ok text ->
-      print_string text;
-      exit_ok
-  | Error e -> report e
-
-let dune_cmd =
-  let doc = "Print the dune stanzas that check a package's pages" in
-  let man =
-    [
-      `S Manpage.s_description;
-      `P
-        "Prints, for the notebooks $(i,FILE)..., a runner for each distinct \
-         declaration, named $(b,runner_)$(i,N) in the order first declared, \
-         and a rule attached to $(b,runtest) that checks each notebook in its \
-         declaration's runner, or in quill itself when it declares nothing. \
-         Each runner links the declared libraries and the $(i,LIB)$(b,.top) of \
-         each library $(i,LIB) it links, as $(b,quill run) builds it, on \
-         $(b,quill.runner.boot). The stanzas are for a $(b,dynamic_include) in \
-         a subdirectory of the directory the paths start from, and each check \
-         depends on every source file of that directory. Runs no cell.";
-    ]
-  in
-  let package =
-    let doc = "Attach each check to the package $(docv)." in
-    Arg.(value & opt (some string) None & info [ "package" ] ~docv:"PKG" ~doc)
-  in
-  let metas =
-    let doc =
-      "Read the META file of each package $(i,P) from $(docv)/META.$(i,P) when \
-       it exists, as dune writes them at the root of a workspace, before the \
-       installed ones."
-    in
-    Arg.(value & opt (some dir) None & info [ "metas" ] ~docv:"DIR" ~doc)
-  in
-  Cmd.v
-    (Cmd.info "dune" ~doc ~man)
-    Term.(const dune_file $ package $ metas $ files)
-
 let cmd =
   let doc = "Notebooks that are pages" in
-  Cmd.group (Cmd.info "quill" ~doc)
-    [ run_cmd; check_cmd; html_cmd; open_cmd; dune_cmd ]
+  Cmd.group (Cmd.info "quill" ~doc) [ run_cmd; check_cmd; html_cmd; open_cmd ]
 
 (* Terminated or hung up, quill stops as when interrupted: the run unwinds,
    which kills the runner, and writes nothing. *)

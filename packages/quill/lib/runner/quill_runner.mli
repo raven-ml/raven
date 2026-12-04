@@ -49,7 +49,7 @@
     initializes before every one. That order is dune's behaviour, not a rule it
     states: {!serve} refuses a runner whose [LIB.top] initialized before
     {!init}, so a runner linked in another order fails before any cell runs. The
-    command [quill dune] writes these stanzas for a package's pages.
+    runners [quill run] builds for a declaration are built this way.
 
     {b Locations.} A cell compiles as the file its request names, such as
     [nb.md, cell 3], with lines counted from the cell's first. Values that hold

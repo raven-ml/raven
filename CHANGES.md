@@ -6983,10 +6983,6 @@ its lock and from samples the dashboard saw arrive.
   `at_exit` functions of its cells run, such as one that removes a temporary
   directory. It kills a runner still running 2 seconds later, and kills it at
   once when quill is told to stop.
-- `quill dune FILE…` prints the dune stanzas that check a package's pages in
-  its tests: a runner for each distinct declaration, linking the `.top` of
-  each library in its closure, and a check rule per page, for a
-  `dynamic_include`. Pages name their libraries once, in their first cell.
 - `quill.runner.boot` initializes a runner from C data its build links,
   which `quill-interfaces --c` writes, so a runner needs no library of its
   own.

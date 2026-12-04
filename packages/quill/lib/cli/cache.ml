@@ -6,17 +6,116 @@
 let ( let* ) = Result.bind
 let ( / ) = Filename.concat
 
+(* The libraries *)
+
+(* A [.top] library links against the toplevel without requiring it, so it links
+   only beside the runner library. *)
+let is_top l = String.ends_with ~suffix:".top" l
+
+(* [closure libraries] are [libraries] and the libraries they require, directly
+   or not, as their META files say, each once, in the order first met. *)
+let closure libraries =
+  let rec visit seen = function
+    | [] -> List.rev seen
+    | l :: rest when List.mem l seen -> visit seen rest
+    | l :: rest ->
+        let requires = Option.fold ~none:[] ~some:Meta.requires (Meta.find l) in
+        visit (l :: seen) (requires @ rest)
+  in
+  visit [] libraries
+
+(* A top belongs to its library, and applies wherever the library is linked. *)
+let tops libraries =
+  List.filter_map
+    (fun l ->
+      let top = l ^ ".top" in
+      if is_top l || List.mem top libraries || Option.is_none (Meta.find top)
+      then None
+      else Some top)
+    (closure libraries)
+
+(* The stanzas *)
+
+(* [substitute vars template] is [template] with each [${v}] replaced by [v]'s
+   value in [vars]. *)
+let substitute vars template =
+  let b = Buffer.create (2 * String.length template) in
+  Buffer.add_substitute b (fun v -> List.assoc v vars) template;
+  Buffer.contents b
+
+(* A [.top] links only beside the runner library, so env, which links what cells
+   see, links the declared libraries but the tops. quill.runner.boot, listed
+   first in the runner's libraries, initializes the runner before any [.top]
+   does, so that the runner's directives exist when a [.top] calls them: dune
+   links the libraries of a field in its order, each after those it requires. *)
+let template =
+  {|; The runner for the declaration: ${declaration}.
+
+(rule
+ (write-file runner_env.ml ""))
+
+(rule
+ (write-file runner_full.ml ""))
+
+(rule
+ (write-file runner.ml "let () = Quill_runner.serve ()\n"))
+
+(executable
+ (name runner_env)
+ (modules runner_env)
+ (modes byte)
+ (link_flags (:standard -linkall))
+ (libraries quill${plain}))
+
+(executable
+ (name runner_full)
+ (modules runner_full)
+ (modes byte)
+ (link_flags (:standard -linkall))
+ (libraries quill.runner quill ${linked}))
+
+(rule
+ (with-stdout-to
+  runner_data.c
+  (run
+   %{bin:quill-interfaces}
+   --c
+   %{dep:runner_env.bc}
+   %{cmo:runner_full}
+   %{workspace_root}
+   %{dep:runner_full.bc}
+   ${offered})))
+
+(executable
+ (name runner)
+ (modules runner)
+ (modes byte_complete)
+ (link_flags (:standard -linkall))
+ (foreign_stubs
+  (language c)
+  (names runner_data))
+ (libraries quill.runner.boot quill.runner quill ${linked}))
+|}
+
+(* [stanzas libraries] are the stanzas of the runner for the declaration
+   [libraries]. *)
+let stanzas libraries =
+  let plain = List.filter (fun l -> not (is_top l)) libraries in
+  substitute
+    [
+      ("declaration", String.concat ", " libraries);
+      ("plain", String.concat "" (List.map (( ^ ) " ") plain));
+      ("linked", String.concat " " (libraries @ tops libraries));
+      ("offered", String.concat " " libraries);
+    ]
+    template
+
 (* The project *)
 
-let tops libraries = Recipe.tops libraries
 let dune_project = ("dune-project", "(lang dune 3.6)\n")
 
 (* The project's files, by path. *)
-let files libraries =
-  [
-    dune_project;
-    ("dune", Recipe.runner ~name:"runner" ~libraries ~tops:(tops libraries));
-  ]
+let files libraries = [ dune_project; ("dune", stanzas libraries) ]
 
 (* The project's directory is named by what decides its contents: the
    declaration, through the files it generates, and the installed world the

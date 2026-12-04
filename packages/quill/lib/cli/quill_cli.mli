@@ -38,25 +38,6 @@
     linked, so a notebook that declares only [talon] gets [nx.top] and [rig.top]
     beside [talon.top].
 
-    [quill dune [--package PKG] [--metas DIR] FILE…] prints the dune stanzas
-    that check a package's notebooks in its own build, and runs no cell: a
-    runner for each distinct declaration of [FILE…], named [runner_N] in the
-    order first declared and built as quill builds the runner of that
-    declaration, on [quill.runner.boot] ({!Quill_runner.interfaces_c}); then a
-    rule attached to [runtest], and to [PKG]'s when given, that checks each
-    notebook in its declaration's runner, or in quill itself when it declares
-    nothing, and depends on every source file of the notebooks' directory and
-    below. Paths in the stanzas are those of [FILE…] from the directory above:
-    the stanzas are for a [dynamic_include] in a subdirectory of the directory
-    the paths start from. The [META] file of each package [P] is [DIR/META.P]
-    when it exists, as dune writes them at the root of a workspace, and
-    otherwise the installed one. quill's guide, [doc/index.md], gives the three
-    stanzas of a package's [doc/dune]: a rule that writes the stanzas when the
-    [quill] program and [quill.runner.boot] are installed or in the workspace,
-    one that writes an empty file otherwise, since dune reads a
-    [dynamic_include] in every build and fails on a file no rule writes, and the
-    [dynamic_include].
-
     Exit codes: 0 when every cell behaved as declared and, for [check], nothing
     would change; 1 when a cell failed unexpectedly, a [.fails] cell succeeded,
     outputs differ, the notebook is stale or changed during the run, or the
