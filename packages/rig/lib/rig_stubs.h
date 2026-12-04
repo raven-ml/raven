@@ -467,4 +467,18 @@ void rig_sub_raise(const struct rig_sub *s, struct rig_call *c, uint64_t p);
    and the submit has not ended. */
 int rig_growing(const struct rig_device *d);
 
+/* The devices' handlers of a fork, before it, in the parent after it and in
+   the child ([rig_device.c]), which rig_forks.c registers. */
+void rig_forking(void);
+void rig_forked_parent(void);
+void rig_forked_child(void);
+
+/* [n] bytes starting on a multiple of [align], a power of two and a multiple
+   of a pointer's size, or NULL; only rig_aligned_free frees them. */
+void *rig_aligned_alloc(size_t align, size_t n);
+void rig_aligned_free(void *p);
+
+/* Gives the processor to another thread, if one is ready. */
+void rig_yield(void);
+
 #endif

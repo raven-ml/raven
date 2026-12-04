@@ -29,7 +29,13 @@
    rig_stamps
    rig_heap
    rig_host_code
-   rig_memory)
+   rig_memory
+   rig_aligned
+   rig_processor
+   rig_code_memory
+   rig_symbols
+   rig_forks
+   rig_yield)
   (flags
    (:standard
     -DRIG_EXTERN=extern

@@ -5,6 +5,12 @@
 
 type t
 
+(* The devices' handlers of a fork, registered as rig starts, before any
+   thread can hold a lock ([rig_forks.c]). *)
+external watch_forks : unit -> unit = "caml_rig_watch_forks"
+
+let () = watch_forks ()
+
 external create : unit -> t = "caml_rig_lock_new"
 external try_take : t -> bool = "caml_rig_lock_try" [@@noalloc]
 external take : t -> unit = "caml_rig_lock_take"

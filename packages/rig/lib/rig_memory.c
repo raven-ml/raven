@@ -9,8 +9,6 @@
    free that meets an unborrow between its two steps spins until that
    unborrow ends the lease or yields. */
 
-#define _GNU_SOURCE
-
 #include <string.h>
 
 #define CAML_NAME_SPACE

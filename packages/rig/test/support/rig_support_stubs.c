@@ -1935,6 +1935,10 @@ value rig_test_reader_bytes(value v_b) {
   return Val_long((intnat)rig_buffer_bytes(v_b));
 }
 
+value rig_test_reader_cache_bytes(value v_c) {
+  return Val_long((intnat)rig_host_cache_bytes((enum rig_cache)Int_val(v_c)));
+}
+
 /* The reason lives in the OCaml heap, which the allocation of its copy may
    move: it is read again after the allocation. */
 value rig_test_reader_why(value v_b) {

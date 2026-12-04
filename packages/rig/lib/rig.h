@@ -3,7 +3,7 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* Reading buffers from C.
+/* Reading buffers, and the host's caches, from C.
 
    A library that computes on host memory in C, such as nx's CPU kernels,
    reads a buffer (an OCaml value of type Rig.Buffer.t) through these
@@ -153,6 +153,26 @@ RIG_EXTERN int rig_buffers_claim(int n, const value *buffers,
 /* Ends the claims rig_buffers_claim made on buffers[0..n), as
    rig_buffer_release ends each. */
 RIG_EXTERN void rig_buffers_release(int n, const value *buffers);
+
+/* The host's caches
+
+   A library that tunes host code to the caches of the host's processor
+   reads their bytes here, as the system states them. */
+
+enum rig_cache {
+  RIG_CACHE_L1D, /* the largest level-1 data cache of a core, the
+                    performance cores' where cores differ */
+  RIG_CACHE_L2,  /* a hardware thread's share of its level-2 cache, its
+                    bytes over the logical processors that share it, the
+                    smallest where they differ */
+  RIG_CACHE_LAST /* the largest cache: Rig.cache_bytes of Rig.host */
+};
+
+/* The bytes of the host's cache [c], 0 where the system does not state
+   them. The system is read at the first call for [c], and every later call
+   answers the same. It takes no lock and never releases the domain lock,
+   and may be called from any thread. */
+RIG_EXTERN size_t rig_host_cache_bytes(enum rig_cache c);
 
 /* For rig's tests
 

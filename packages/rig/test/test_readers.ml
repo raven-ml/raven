@@ -188,6 +188,112 @@ let test_overlap_bound (_, (af, an, bf, bn), expected) =
   let a = B.create Rig.host 64 in
   equal sharing expected (R.overlap a af an a bf bn)
 
+(* rig_host_cache_bytes: the last level is the host's Rig.cache_bytes, and
+   every cache reads the same at every call, from every domain. *)
+
+let caches = R.[ L1d; L2; Last ]
+
+let test_last () =
+  let last = match R.cache_bytes Last with 0 -> None | n -> Some n in
+  equal (option int) (Rig.cache_bytes Rig.host) last
+
+let test_same () =
+  let read () = List.map R.cache_bytes caches in
+  let here = read () in
+  let there = List.init 2 (fun _ -> Domain.spawn read) in
+  List.iter (fun d -> equal (list int) here (Domain.join d)) there;
+  equal (list int) here (read ())
+
+(* The caches the system states. macOS states each kind of core's, by perflevel,
+   perflevel0 the performance cores, and Linux each processor's in sysfs: a
+   cache's level, type, size and the processors that share it. L1D is the
+   largest level-1 data cache, L2 the smallest share of a level-2 cache, its
+   bytes over the processors that share it, the whole cache where the system
+   does not say which. *)
+
+let os () =
+  let ic = Unix.open_process_args_in "uname" [| "uname"; "-s" |] in
+  let name = input_line ic in
+  ignore (Unix.close_process_in ic);
+  name
+
+let sysctl name =
+  let ic = Unix.open_process_args_in "sysctl" [| "sysctl"; "-n"; name |] in
+  let v = In_channel.input_all ic in
+  ignore (Unix.close_process_in ic);
+  Option.value ~default:0 (int_of_string_opt (String.trim v))
+
+let read file =
+  match In_channel.with_open_text file In_channel.input_all with
+  | s -> Some (String.trim s)
+  | exception Sys_error _ -> None
+
+(* "48K" in bytes. *)
+let size s =
+  Scanf.sscanf s "%d%s" (fun n -> function
+    | "K" -> n lsl 10
+    | "M" -> n lsl 20
+    | _ -> n)
+
+(* The processors of a list, as "0-3,8". *)
+let listed s =
+  List.fold_left
+    (fun n r ->
+      match String.split_on_char '-' r with
+      | [ a; b ] -> n + int_of_string b - int_of_string a + 1
+      | _ -> n + 1)
+    0
+    (String.split_on_char ',' s)
+
+let cpu_dir cpu = Printf.sprintf "/sys/devices/system/cpu/cpu%d" cpu
+
+(* Processor [cpu]'s data or unified cache at [level]: its bytes and the
+   processors listed as sharing it. *)
+let cache cpu level =
+  let file i name = Printf.sprintf "%s/cache/index%d/%s" (cpu_dir cpu) i name in
+  let rec find i =
+    match read (file i "level") with
+    | None -> (0, None)
+    | Some l
+      when int_of_string l = level && read (file i "type") <> Some "Instruction"
+      ->
+        ( Option.fold ~none:0 ~some:size (read (file i "size")),
+          Option.map listed (read (file i "shared_cpu_list")) )
+    | Some _ -> find (i + 1)
+  in
+  find 0
+
+let share bytes sharing = if sharing > 0 then bytes / sharing else bytes
+
+(* The smaller of two shares, of which 0 states none. *)
+let smallest a b = if a = 0 then b else if b = 0 then a else min a b
+
+let linux () =
+  let rec go cpu (l1d, l2) =
+    if not (Sys.file_exists (cpu_dir cpu)) then (l1d, l2)
+    else
+      let b1 = fst (cache cpu 1) and b2, sharing = cache cpu 2 in
+      let b2 = share b2 (Option.value ~default:0 sharing) in
+      go (cpu + 1) (max l1d b1, smallest l2 b2)
+  in
+  go 0 (0, 0)
+
+let macos () =
+  let level i name = sysctl (Printf.sprintf "hw.perflevel%d.%s" i name) in
+  let shares =
+    List.init (sysctl "hw.nperflevels") (fun i ->
+        share (level i "l2cachesize") (level i "cpusperl2"))
+  in
+  (level 0 "l1dcachesize", List.fold_left smallest 0 shares)
+
+let test_stated () =
+  let stated =
+    if Sys.os_type <> "Unix" then skip ~reason:"states its caches in records" ()
+    else
+      match os () with "Linux" -> linux () | "Darwin" -> macos () | _ -> (0, 0)
+  in
+  equal (pair int int) stated (R.cache_bytes L1d, R.cache_bytes L2)
+
 let tests =
   [
     group "low level"
@@ -206,6 +312,14 @@ let tests =
           "rig_buffers_overlap of ranges at a buffer's bounds is whether they \
            share a byte"
           bounds test_overlap_bound;
+      ];
+    group "caches"
+      [
+        test "the last level is the host's cache_bytes" test_last;
+        test "L1D and the smallest share of L2 are as the system states them"
+          test_stated;
+        test "each cache reads the same at every call, on every domain"
+          test_same;
       ];
   ]
 

@@ -23,7 +23,7 @@
    "feature names are appended in lexicographic order": "arm64+fp16" on an
    M1.
 
-   Another host's arch is its instruction set's name (rig_heap.c), as
+   Another host's arch is its instruction set's name (rig_processor.c), as
    "ppc64le". *)
 
 external instruction_set_here : unit -> string = "caml_rig_instruction_set"

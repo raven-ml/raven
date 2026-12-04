@@ -69,6 +69,13 @@ external base : Def.code -> int = "caml_rig_host_base"
 external install : Def.code -> bytes -> int = "caml_rig_host_install"
 external process_symbol : string -> int = "caml_rig_host_symbol"
 
+(* On arm64 macOS, a forked child of a process that maps code sets its
+   thread's write protection again ([rig_code_memory.c]); registered as rig
+   starts. *)
+external watch_forks : unit -> unit = "caml_rig_host_watch_forks"
+
+let () = watch_forks ()
+
 (* Objects *)
 
 let et_rel = 1

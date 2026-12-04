@@ -1222,6 +1222,11 @@ module Reader = struct
     = "rig_test_reader_overlap_byte" "rig_test_reader_overlap"
   [@@noalloc]
 
+  type cache = L1d | L2 | Last
+
+  external cache_bytes : cache -> int = "rig_test_reader_cache_bytes"
+  [@@noalloc]
+
   let read b =
     match claim b Rig.Read with
     | Claimed | Wait -> ()

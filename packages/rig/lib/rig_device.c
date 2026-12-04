@@ -13,8 +13,6 @@
    caml_enter_blocking_section_no_pending, so pending handlers run at the
    caller's next poll point, and takes it back after its last unlock. */
 
-#define _GNU_SOURCE
-
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,13 +27,6 @@
 #include <caml/printexc.h>
 #include <caml/signals.h>
 #include <caml/threads.h>
-
-#include <time.h>
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <sched.h>
-#endif
 
 #include "rig.h"
 #include "rig_stubs.h"
@@ -104,16 +95,15 @@ static void give(struct rig_device *d, int released) {
   if (released) caml_leave_blocking_section();
 }
 
-static void relax(void) {
-#ifdef _WIN32
-  SwitchToThread();
-#else
-  sched_yield();
-#endif
-}
-
 /* rig_now_ns, signed for the arithmetic of deadlines. */
 static int64_t now_ns(void) { return (int64_t)rig_now_ns(); }
+
+/* A copy of [s] in memory of the C library, which [free] frees, or NULL. */
+static char *copy_string(const char *s) {
+  size_t n = strlen(s) + 1;
+  char *c = malloc(n);
+  return c != NULL ? memcpy(c, s, n) : NULL;
+}
 
 /* The table of devices
 
@@ -136,23 +126,13 @@ static _Atomic int top;
    lock. */
 static _Atomic uint64_t running[RIG_SLOTS / 64];
 
-static int low_bit(uint64_t w) {
-#ifdef _MSC_VER
-  unsigned long n;
-  _BitScanForward64(&n, w);
-  return (int)n;
-#else
-  return __builtin_ctzll(w);
-#endif
-}
-
 /* The least index from [i] on whose device's stop has not returned, or 0
    for none. */
 static int next_running(int i) {
   for (int k = i / 64; k < RIG_SLOTS / 64; k++) {
     uint64_t w = atomic_load_explicit(&running[k], memory_order_acquire);
     if (k == i / 64) w &= ~(uint64_t)0 << (i % 64);
-    if (w != 0) return k * 64 + low_bit(w);
+    if (w != 0) return k * 64 + __builtin_ctzll(w);
   }
   return 0;
 }
@@ -383,10 +363,8 @@ static int forgotten(void) {
 }
 
 /* The reasons no line owns: a fork's, and the one a loss keeps when its own
-   could not be copied. Windows has no fork. */
-#ifndef _WIN32
+   could not be copied. */
 static char forked_why[] = "forked";
-#endif
 static char no_memory_why[] = "out of memory";
 
 #define Lock_val(v) (*(struct rig_lock **)Data_custom_val(v))
@@ -407,19 +385,19 @@ static char no_memory_why[] = "out of memory";
    as it is, and the child frees its memory as any process does. An
    orphaned device's list is ended, as a stopped one's: the child makes no
    call on it, so any drain routes what is collected onto it. A device the
-   child opens is its own. */
-#ifndef _WIN32
-static void forking(void) {
+   child opens is its own. rig_forks.c registers these handlers where the
+   system forks. */
+void rig_forking(void) {
   mutex_lock(&table_mu);
   mutex_lock(&locks_mu);
 }
 
-static void forked_parent(void) {
+void rig_forked_parent(void) {
   mutex_unlock(&locks_mu);
   mutex_unlock(&table_mu);
 }
 
-static void forked_child(void) {
+void rig_forked_child(void) {
   mutex_unlock(&locks_mu);
   mutex_unlock(&table_mu);
   for (struct rig_lock *l = locks; l != NULL; l = l->next) {
@@ -451,12 +429,6 @@ static void forked_child(void) {
   }
 }
 
-static pthread_once_t atfork_once = PTHREAD_ONCE_INIT;
-static void atfork(void) {
-  pthread_atfork(forking, forked_parent, forked_child);
-}
-#endif
-
 static void lock_finalize(value v) {
   struct rig_lock *l = Lock_val(v);
   mutex_lock(&locks_mu);
@@ -475,13 +447,9 @@ static struct custom_operations lock_ops = {
     custom_serialize_default,   custom_deserialize_default,
     custom_compare_ext_default, custom_fixed_length_default};
 
-/* A new lock. The first is made as the library starts, so the fork
-   handler is in place before any thread can hold a lock. */
+/* A new lock. */
 value caml_rig_lock_new(value unit) {
   (void)unit;
-#ifndef _WIN32
-  pthread_once(&atfork_once, atfork);
-#endif
   struct rig_lock *l = malloc(sizeof *l);
   if (l == NULL) caml_raise_out_of_memory();
   mutex_init(&l->mu);
@@ -603,7 +571,7 @@ static struct rig_device *record(value *v, value v_index, value v_name,
                                  intnat opened) {
   int index = Int_val(v_index);
   struct rig_device *d = calloc(1, sizeof *d);
-  char *name = strdup(String_val(v_name));
+  char *name = copy_string(String_val(v_name));
   if (d == NULL || name == NULL) {
     free(d);
     free(name);
@@ -1024,7 +992,7 @@ static void leave_count(struct rig_device *d) {
 value caml_rig_lose(value v_d, value v_why, value v_counts, value v_fault) {
   struct rig_device *d = Device_val(v_d);
   int counts = Bool_val(v_counts), fault = Bool_val(v_fault);
-  char *why = strdup(String_val(v_why));
+  char *why = copy_string(String_val(v_why));
   if (why == NULL) caml_raise_out_of_memory();
   return Val_bool(lose_ending(d, why, 1, counts, fault, 0));
 }
@@ -1053,7 +1021,7 @@ value caml_rig_raised(value v_d, value v_exn, value v_fault, value v_scope) {
   }
   char *text = fault ? NULL : caml_format_exception(v_exn);
   const char *given = fault ? String_val(Field(v_exn, 1)) : text;
-  char *why = given != NULL ? strdup(given) : NULL;
+  char *why = given != NULL ? copy_string(given) : NULL;
   if (text != NULL) caml_stat_free(text);
   int own = why != NULL;
   lose_ending(d, own ? why : no_memory_why, own, 1, fault, 1);
@@ -1091,7 +1059,7 @@ value caml_rig_publish(value v_d, value v_a) {
    host, and every device published afterwards. Only the first call acts:
    it answers whether it did. */
 value caml_rig_fail(value v_why) {
-  char *why = strdup(String_val(v_why));
+  char *why = copy_string(String_val(v_why));
   if (why == NULL) caml_raise_out_of_memory();
   char *none = NULL;
   if (!atomic_compare_exchange_strong(&failed, &none, why)) {
@@ -1239,7 +1207,7 @@ value caml_rig_spin(value v_d, value v_target, value v_ms) {
   int64_t until = now_ns() + Long_val(v_ms) * NS_PER_MS;
   caml_enter_blocking_section_no_pending();
   while ((w = device_word(d)) < target && !is_lost(d) && now_ns() < until)
-    relax();
+    rig_yield();
   caml_leave_blocking_section();
   return Val_long((intnat)w);
 }
@@ -1351,7 +1319,7 @@ static void end_turn(struct rig_device *d) {
    lost it, whose caller spreads the loss ([spread_failed]), SUBMIT_LOST if
    it was lost already. The mutex is held. */
 static int fail_locked(struct rig_device *d, const char *why) {
-  char *copy = strdup(why);
+  char *copy = copy_string(why);
   if (copy != NULL ? lose_locked(d, copy, 1, 1)
                    : lose_locked(d, no_memory_why, 0, 1))
     return SUBMIT_FAILED;

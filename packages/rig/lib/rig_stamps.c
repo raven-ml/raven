@@ -6,8 +6,6 @@
 /* Stamps, the prepared form of submissions and the calls that serve their
    submits. None of these stubs blocks or releases the runtime. */
 
-#define _GNU_SOURCE
-
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>

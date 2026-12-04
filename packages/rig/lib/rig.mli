@@ -845,7 +845,10 @@ val word : int
     child, which runs no stop of it and frees none of its memory, since that
     stop is the parent's. The host's staging memory that a thread of the
     parent was copying through at the fork ({!Buffer.section-copying}) stays
-    in the child for good. A child forked while a thread of the parent
+    in the child for good. A claim ({!section-claims}) that another thread
+    of the parent held at the fork, as a copy holds one across a release
+    of the runtime, passes to the child with no owner, and the child never
+    frees that buffer's memory. A child forked while a thread of the parent
     returned idle cached memory at an epoch's end ({!section-reclaim}) keeps
     its cached memory until {!free_cache}, that of the devices it opens
     included. A device the child opens is its own. The child

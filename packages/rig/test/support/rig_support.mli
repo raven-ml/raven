@@ -848,6 +848,12 @@ module Reader : sig
     Rig.Buffer.t -> int -> int -> Rig.Buffer.t -> int -> int -> bool
   (** [overlap a af an b bf bn] is [rig_buffers_overlap a af an b bf bn],
       called from a [[@@noalloc]] external. *)
+
+  (** The caches of [enum rig_cache], in its order. *)
+  type cache = L1d | L2 | Last
+
+  val cache_bytes : cache -> int
+  (** [cache_bytes c] is [rig_host_cache_bytes c]. *)
 end
 
 val at : Rig.Buffer.t -> int

@@ -98,7 +98,7 @@
  (name test_readers)
  (modules test_readers)
  (modes native byte)
- (libraries rig rig_support windtrap))
+ (libraries rig rig_support unix windtrap))
 
 (rule
  (package rig)

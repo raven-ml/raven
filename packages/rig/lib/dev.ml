@@ -98,7 +98,7 @@ external c_release : c -> int = "caml_rig_device_release" [@@noalloc]
 external c_host_cache : unit -> int = "caml_rig_host_cache_bytes"
 
 (* The bytes of the host's largest cache, as the system states it
-   ([rig_heap.c]). *)
+   ([rig_processor.c]). *)
 let host_cache_bytes () = match c_host_cache () with 0 -> None | n -> Some n
 
 (* The most threads a host launch runs on, the pool's performance cores

@@ -3,246 +3,30 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* The host's code: its memory, the process's symbols, and the two drivers
-   that run linked code, the host's and the software device's. A failing
-   system call returns its error as a negative integer, -errno or
-   -GetLastError (), which error_message renders. Every stub holds the
-   runtime: none of them blocks. */
-
-#define _GNU_SOURCE
+/* The two drivers that run linked code, the host's and the software
+   device's. */
 
 #include <stdatomic.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define CAML_NAME_SPACE
 #include <caml/alloc.h>
-#include <caml/custom.h>
 #include <caml/fail.h>
-#include <caml/memory.h>
 #include <caml/mlvalues.h>
-
-#if defined(_WIN32)
-#include <windows.h>
-/* After windows.h, which it needs. */
-#include <tlhelp32.h>
-#else
-#include <dlfcn.h>
-#include <errno.h>
-#include <sys/mman.h>
-#include <unistd.h>
-#endif
-
-#if defined(__APPLE__) && defined(__aarch64__)
-#include <pthread.h>
-#endif
 
 #include "rig.h"
 #include "rig_pool.h"
 #include "rig_stubs.h"
 
-/* The host */
-
-value caml_rig_host_error_message(value v_error) {
-#if defined(_WIN32)
-  char msg[256];
-  DWORD n =
-      FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-                     NULL, (DWORD)Long_val(v_error), 0, msg, sizeof msg, NULL);
-  while (n > 0 && (msg[n - 1] == '\n' || msg[n - 1] == '\r')) n--;
-  msg[n] = '\0';
-  return caml_copy_string(msg);
-#else
-  return caml_copy_string(strerror((int)Long_val(v_error)));
-#endif
-}
-
-/* Code memory
-
-   A program's code lives in a mapping of its own, which a custom block owns
-   and unmaps when the collector frees it. The mapping is never writable and
-   executable at once. On arm64 macOS it is MAP_JIT memory, mapped
-   read-write-execute, whose write protection each thread lifts for itself;
-   elsewhere it is mapped read-write, written once, then made read-execute. A
-   block whose mapping failed holds no memory and the error.
-
-   The system maps at a multiple of its page (Windows: of its allocation
-   granularity). For a larger alignment the mapping takes that much more,
-   and the code starts at the first multiple of the alignment in it: a POSIX
-   system unmaps the bytes around it, Windows commits only the code's and
-   releases the whole reservation, from [start], at the end. */
-
-typedef struct {
-  char *start; /* Windows' reservation; NULL elsewhere */
-  char *base;
-  size_t size;
-  intnat error;
-} mapping;
-
-#define Mapping_val(v) ((mapping *)Data_custom_val(v))
-
-static void finalize_mapping(value v) {
-  mapping *m = Mapping_val(v);
-  if (m->base == NULL) return;
-#if defined(_WIN32)
-  VirtualFree(m->start, 0, MEM_RELEASE);
-#else
-  munmap(m->base, m->size);
-#endif
-}
-
-static struct custom_operations mapping_ops = {
-    "rig.code",      finalize_mapping,
-    custom_compare_default,     custom_hash_default,
-    custom_serialize_default,   custom_deserialize_default,
-    custom_compare_ext_default, custom_fixed_length_default,
-};
-
-/* The first multiple of [align], a power of two, at or after [p]. */
-static char *align_up(char *p, size_t align) {
-  return (char *)(((uintptr_t)p + align - 1) & ~(uintptr_t)(align - 1));
-}
-
-#if defined(__APPLE__) && defined(__aarch64__)
-/* On arm64 macOS the system lifts this thread's write protection around
-   write_code alone. Under the jit-write-allowlist entitlement it runs only
-   the callbacks an image listed when the process started, and ends the
-   process for any other. The system reads an image's list up to its first
-   NULL, so this is the one list of the image that links this file. */
-typedef struct {
-  char *to;
-  const char *from;
-  size_t n;
-} code_write;
-
-static int write_code(void *ctx) {
-  code_write *w = ctx;
-  memcpy(w->to, w->from, w->n);
-  return 0;
-}
-
-PTHREAD_JIT_WRITE_ALLOW_CALLBACKS_NP(write_code);
-
-/* A child of fork that its parent made shortly after writing code can
-   start with its thread's write protection lifted, and its first call of
-   that code then faults: one such fork in a few hundred under load. The
-   child sets the protection again before it runs anything, by a write of
-   nothing. [watching] is the error of registering that. */
-static void protect_child(void) {
-  static char none;
-  code_write w = {&none, &none, 0};
-  pthread_jit_write_with_callback_np(write_code, &w);
-}
-
-static pthread_once_t watch_once = PTHREAD_ONCE_INIT;
-static int watching;
-static void watch_forks(void) {
-  watching = pthread_atfork(NULL, NULL, protect_child);
-}
-#endif
-
-/* A mapping of [size] bytes at a multiple of [align], a power of two,
-   writable until installed. Both fit an OCaml int, so their sum fits a
-   size_t. The block comes first, so that the mapping is never left without
-   an owner. */
-value caml_rig_host_map(value v_size, value v_align) {
-  CAMLparam2(v_size, v_align);
-  CAMLlocal1(v);
-  size_t size = (size_t)Long_val(v_size), align = (size_t)Long_val(v_align);
-  v = caml_alloc_custom_mem(&mapping_ops, sizeof(mapping), size);
-  mapping *m = Mapping_val(v);
-  *m = (mapping){NULL, NULL, size, 0};
-#if defined(_WIN32)
-  SYSTEM_INFO si;
-  GetSystemInfo(&si);
-  size_t unit = si.dwAllocationGranularity;
-  size_t slop = align > unit ? align - unit : 0;
-  char *start = VirtualAlloc(NULL, size + slop, MEM_RESERVE, PAGE_NOACCESS);
-  if (start == NULL) {
-    m->error = -(intnat)GetLastError();
-    CAMLreturn(v);
-  }
-  char *base = align_up(start, align);
-  if (VirtualAlloc(base, size, MEM_COMMIT, PAGE_READWRITE) == NULL) {
-    m->error = -(intnat)GetLastError();
-    VirtualFree(start, 0, MEM_RELEASE);
-    CAMLreturn(v);
-  }
-  m->start = start;
-  m->base = base;
-#else
-  size_t page = rig_page_bytes();
-  size_t span = (size + page - 1) & ~(page - 1);
-  size_t slop = align > page ? align - page : 0;
-  int prot = PROT_READ | PROT_WRITE, flags = MAP_PRIVATE | MAP_ANON;
-#if defined(__APPLE__) && defined(__aarch64__)
-  prot |= PROT_EXEC;
-  flags |= MAP_JIT;
-  pthread_once(&watch_once, watch_forks);
-  if (watching != 0) {
-    m->error = -watching;
-    CAMLreturn(v);
-  }
-#endif
-  char *start = mmap(NULL, span + slop, prot, flags, -1, 0);
-  if (start == MAP_FAILED) {
-    m->error = -errno;
-    CAMLreturn(v);
-  }
-  char *base = align_up(start, align), *end = start + span + slop;
-  if (base > start) munmap(start, (size_t)(base - start));
-  if (end > base + span) munmap(base + span, (size_t)(end - (base + span)));
-  m->base = base;
-#endif
-  CAMLreturn(v);
-}
-
-/* The address of [mapping], or its error. */
-value caml_rig_host_base(value v_mapping) {
-  mapping *m = Mapping_val(v_mapping);
-  return Val_long(m->base ? (intnat)m->base : m->error);
-}
-
-/* Writes [bytes] at the start of [mapping], makes it executable and
-   synchronizes the instruction caches with it: 0, or the error. It is the
-   only writer of code memory. */
-value caml_rig_host_install(value v_mapping, value v_bytes) {
-  mapping *m = Mapping_val(v_mapping);
-  size_t n = caml_string_length(v_bytes);
-#if defined(_WIN32)
-  DWORD old;
-  memcpy(m->base, Bytes_val(v_bytes), n);
-  if (!VirtualProtect(m->base, m->size, PAGE_EXECUTE_READ, &old))
-    return Val_long(-(intnat)GetLastError());
-  FlushInstructionCache(GetCurrentProcess(), m->base, n);
-#else
-#if defined(__APPLE__) && defined(__aarch64__)
-  code_write w = {m->base, (const char *)Bytes_val(v_bytes), n};
-  pthread_jit_write_with_callback_np(write_code, &w);
-#else
-  memcpy(m->base, Bytes_val(v_bytes), n);
-  if (mprotect(m->base, m->size, PROT_READ | PROT_EXEC) != 0)
-    return Val_long(-errno);
-#endif
-  __builtin___clear_cache(m->base, m->base + n);
-#endif
-  rig_code_installed();
-  return Val_long(0);
-}
-
 /* Launches
 
    Linked code follows System V on x86_64, Windows included, whose own
-   convention differs: a function pointer to it carries the attribute
-   there. A compiler without GNU attributes would call it with the wrong
-   convention. */
+   convention differs: a function pointer to it carries the attribute,
+   which is the default on other systems. */
 
-#if defined(_WIN64) && (defined(__x86_64__) || defined(_M_X64))
-#if !defined(__GNUC__)
-#error "calling linked code on x86_64 Windows needs __attribute__((sysv_abi))"
-#endif
+#if defined(__x86_64__)
 #define SYSV __attribute__((sysv_abi))
 #else
 #define SYSV
@@ -395,32 +179,15 @@ struct software {
   _Atomic uint64_t *word;
 };
 
-static void *aligned(size_t align, size_t n) {
-#ifdef _WIN32
-  return _aligned_malloc(n, align);
-#else
-  void *p = NULL;
-  return posix_memalign(&p, align, n) == 0 ? p : NULL;
-#endif
-}
-
-static void aligned_free(void *p) {
-#ifdef _WIN32
-  _aligned_free(p);
-#else
-  free(p);
-#endif
-}
-
 /* [v_n] bytes of host memory, on a page from 64 KiB on, or 0. */
 value caml_rig_software_alloc(value v_n) {
   size_t n = (size_t)Long_val(v_n);
-  void *p = aligned(n >= (1 << 16) ? rig_page_bytes() : 64, n);
+  void *p = rig_aligned_alloc(n >= (1 << 16) ? rig_page_bytes() : 64, n);
   return Val_long((intnat)p);
 }
 
 value caml_rig_software_free(value v_p) {
-  aligned_free((void *)Long_val(v_p));
+  rig_aligned_free((void *)Long_val(v_p));
   return Val_unit;
 }
 
@@ -505,27 +272,4 @@ value caml_rig_software_new(value v_word) {
 value caml_rig_software_drop(value v_s) {
   free((void *)Nativeint_val(v_s));
   return Val_unit;
-}
-
-/* Symbols */
-
-/* The address of the symbol [name] that linked code refers to and does not
-   define: its definition in the libraries the process loaded into its global
-   scope; 0 if none defines it. */
-value caml_rig_host_symbol(value v_name) {
-  const char *name = String_val(v_name);
-#if defined(_WIN32)
-  void *a = NULL;
-  HANDLE modules = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0);
-  if (modules == INVALID_HANDLE_VALUE) return Val_long(0);
-  MODULEENTRY32 m;
-  m.dwSize = sizeof m;
-  for (BOOL more = Module32First(modules, &m); more && a == NULL;
-       more = Module32Next(modules, &m))
-    a = (void *)GetProcAddress(m.hModule, name);
-  CloseHandle(modules);
-  return Val_long((intnat)a);
-#else
-  return Val_long((intnat)dlsym(RTLD_DEFAULT, name));
-#endif
 }

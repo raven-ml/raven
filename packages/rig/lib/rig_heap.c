@@ -6,8 +6,6 @@
 /* The host's memory, the pace of the collector, and release lists. Only a
    copy of 64 KiB or more releases the runtime. */
 
-#define _GNU_SOURCE
-
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,21 +25,7 @@
 #include <caml/threads.h>
 #include <caml/version.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <unistd.h>
-#endif
-#if defined(__APPLE__)
-#include <sys/sysctl.h>
-#elif defined(__linux__)
-#include <stdio.h>
-#endif
-
-#if defined(__x86_64__)
-#include <cpuid.h>
-#endif
-
+#include "rig.h"
 #include "rig_pool.h"
 #include "rig_stubs.h"
 
@@ -58,74 +42,6 @@
   struct {                                                                     \
     _Alignas(RIG_LINE_BYTES) t v;                                              \
   }
-
-/* The host's instruction set: the one this code is compiled for, named as
-   Linux's uname names it, but arm64, which macOS's name is; "" for one this
-   file does not list. The compiler names it: the system's uname names the
-   kernel's, which a 32-bit process on a 64-bit kernel does not run. */
-value caml_rig_instruction_set(value unit) {
-  (void)unit;
-#if defined(__x86_64__) || defined(_M_X64)
-  return caml_copy_string("x86_64");
-#elif defined(__aarch64__) || defined(_M_ARM64)
-  return caml_copy_string("arm64");
-#elif defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-  return caml_copy_string("ppc64le");
-#elif defined(__powerpc64__)
-  return caml_copy_string("ppc64");
-#elif defined(__s390x__)
-  return caml_copy_string("s390x");
-#elif defined(__riscv) && __riscv_xlen == 64
-  return caml_copy_string("riscv64");
-#elif defined(__loongarch64)
-  return caml_copy_string("loongarch64");
-#else
-  return caml_copy_string("");
-#endif
-}
-
-/* Whether macOS states that the processor has FEAT_FP16, half-precision
-   arithmetic in floating point and Advanced SIMD, as
-   hw.optional.arm.FEAT_FP16; false on another system. Linux states it as
-   HWCAP_FPHP and HWCAP_ASIMDHP, which rig reads once a run on Linux arm64
-   has checked them. */
-value caml_rig_arm64_fp16(value unit) {
-  (void)unit;
-#if defined(__APPLE__) && defined(__aarch64__)
-  int has = 0;
-  size_t size = sizeof has;
-  if (sysctlbyname("hw.optional.arm.FEAT_FP16", &has, &size, NULL, 0) != 0)
-    return Val_false;
-  return Val_bool(has == 1);
-#else
-  return Val_false;
-#endif
-}
-
-/* The words that the x86-64 psABI's levels read ([cpu.ml]): CPUID.01H:ECX,
-   CPUID.07H.00H:EBX, CPUID.80000001H:ECX and the low half of XCR0, each 0
-   where the processor has no such leaf. XGETBV runs only where
-   CPUID.01H:ECX.OSXSAVE[27] is 1, which enables it (Intel SDM vol. 1, §14.3),
-   and XCR0 is 0 otherwise. All four are 0 off x86-64. */
-value caml_rig_x86_words(value unit) {
-  (void)unit;
-  uint32_t w[4] = {0, 0, 0, 0};
-#if defined(__x86_64__)
-  unsigned a, b, c, d;
-  if (__get_cpuid(1, &a, &b, &c, &d)) w[0] = c;
-  if (__get_cpuid_count(7, 0, &a, &b, &c, &d)) w[1] = b;
-  if (__get_cpuid(0x80000001, &a, &b, &c, &d)) w[2] = c;
-  if ((w[0] >> 27) & 1) {
-    unsigned lo, hi;
-    __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
-    (void)hi;
-    w[3] = lo;
-  }
-#endif
-  value words = caml_alloc_tuple(4);
-  for (int i = 0; i < 4; i++) Store_field(words, i, Val_long((intnat)w[i]));
-  return words;
-}
 
 /* Release lists
 
@@ -886,84 +802,9 @@ value caml_rig_let_go_count(value unit) {
    unreported: a floor below the caches errs toward warm results. */
 #define HEAP_LLC_LEAST ((size_t)8 << 20)
 
-#if defined(__APPLE__)
-/* The value of the sysctl [name], of 4 or 8 bytes, or 0. */
-static size_t sysctl_bytes(const char *name) {
-  union {
-    int32_t i32;
-    int64_t i64;
-  } v = {0};
-  size_t size = sizeof v;
-  if (sysctlbyname(name, &v, &size, NULL, 0) != 0) return 0;
-  if (size == sizeof v.i32) return v.i32 > 0 ? (size_t)v.i32 : 0;
-  if (size == sizeof v.i64) return v.i64 > 0 ? (size_t)v.i64 : 0;
-  return 0;
-}
-#endif
-
-/* The bytes of the largest cache of the host's processor as the system
-   states it, or 0 where it states none. On Linux, the largest of CPU 0's
-   caches (sysfs-devices-system-cpu, cache/indexN/size). On Windows, the
-   largest cache GetLogicalProcessorInformationEx reports (RelationCache). On
-   macOS, the L3 (hw.l3cachesize) where there is one, as on Intel Macs, else
-   the performance cores' L2 (hw.perflevel0.l2cachesize): 12 MiB on the M1
-   Max, whose 48 MB system cache macOS does not report. [Rig.cache_bytes]
-   of the host and of a software device is this value. On other systems, such
-   as FreeBSD, 0. */
-static size_t host_cache_bytes(void) {
-  size_t most = 0;
-#if defined(__APPLE__)
-  most = sysctl_bytes("hw.l3cachesize");
-  if (most == 0) most = sysctl_bytes("hw.perflevel0.l2cachesize");
-#elif defined(__linux__)
-  for (int i = 0;; i++) {
-    char name[64];
-    int at = snprintf(name, sizeof name,
-                      "/sys/devices/system/cpu/cpu0/cache/index%d", i);
-    if (access(name, F_OK) != 0) break;
-    /* An index whose size the firmware does not describe, as on some arm64
-       machines, has no size file: the next may have one. */
-    snprintf(name + at, sizeof name - at, "/size");
-    FILE *f = fopen(name, "r");
-    if (f == NULL) continue;
-    unsigned long n = 0;
-    char unit = 'K';
-    int read = fscanf(f, "%lu%c", &n, &unit);
-    fclose(f);
-    if (read < 1) continue;
-    size_t bytes = (size_t)n << (unit == 'M' ? 20 : unit == 'K' ? 10 : 0);
-    if (bytes > most) most = bytes;
-  }
-#elif defined(_WIN32)
-  /* The caches' records: a first call sizes them, a second fills them. */
-  DWORD len = 0;
-  GetLogicalProcessorInformationEx(RelationCache, NULL, &len);
-  char *records = len > 0 ? malloc(len) : NULL;
-  if (records != NULL &&
-      GetLogicalProcessorInformationEx(
-          RelationCache, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)records,
-          &len)) {
-    for (DWORD at = 0; at < len;) {
-      PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX r =
-          (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)(records + at);
-      if (r->Relationship == RelationCache && r->Cache.CacheSize > most)
-        most = r->Cache.CacheSize;
-      at += r->Size;
-    }
-  }
-  free(records);
-#endif
-  return most;
-}
-
 static size_t heap_llc_bytes(void) {
-  size_t most = host_cache_bytes();
+  size_t most = rig_host_cache_bytes(RIG_CACHE_LAST);
   return most > HEAP_LLC_LEAST ? most : HEAP_LLC_LEAST;
-}
-
-value caml_rig_host_cache_bytes(value v_unit) {
-  (void)v_unit;
-  return Val_long((intnat)host_cache_bytes());
 }
 
 /* The memory a major cycle is due after for host buffers of [mem] bytes: the
@@ -1064,10 +905,11 @@ static struct heap_entry *heap_over(size_t cap) {
   return dropped;
 }
 
+/* Frees the kept buffers [e], linked by [older]: each starts on a page. */
 static void heap_free_list(struct heap_entry *e) {
   while (e) {
     struct heap_entry *next = e->older;
-    free(e);
+    rig_aligned_free(e);
     e = next;
   }
 }
@@ -1230,16 +1072,13 @@ static size_t heap_page;
    [align]: [n] rounded up to whole words, which the buffer's memory runs on
    to (rig.mli's Order), and [align - MALLOC_ALIGN] more, to start on one,
    unless the C library aligns it: [malloc] to MALLOC_ALIGN, given at least
-   MALLOC_ALIGN bytes, and [posix_memalign] to a page (heap_malloc). Windows
-   aligns nothing that [free] releases. The caller keeps [n] a page below the
-   largest [intnat] (Memory.host_buffer). */
+   MALLOC_ALIGN bytes, and [rig_aligned_alloc] to a page (heap_malloc). The
+   caller keeps [n] a page below the largest [intnat] (Memory.host_buffer). */
 static size_t heap_size(size_t n, size_t align) {
   size_t whole = (n + RIG_WORD_BYTES - 1) & ~(size_t)(RIG_WORD_BYTES - 1);
   if (whole == 0) return 0;
   if (align <= MALLOC_ALIGN) return whole < MALLOC_ALIGN ? MALLOC_ALIGN : whole;
-#ifndef _WIN32
   if (align >= heap_page) return whole;
-#endif
   return whole + align - MALLOC_ALIGN;
 }
 
@@ -1388,19 +1227,15 @@ static value heap_bigarray(void *base, void *data, size_t n, mlsize_t room) {
 }
 
 /* The [heap_size] bytes of the C library for [n] bytes starting on a
-   multiple of [align], or NULL; [*base] is what [free] takes. A page comes
-   from [posix_memalign] where the host has one, a smaller [align] from an
-   allocation [align - MALLOC_ALIGN] bytes larger: on fudge (Core Ultra 5
-   235, glibc) [posix_memalign] of 8 bytes on 128 took 33 ns, [malloc] 5.5. */
+   multiple of [align], or NULL; [*base] is what [free] takes, or
+   [rig_aligned_free] for a page. A page comes from [rig_aligned_alloc], a
+   smaller [align] from an allocation [align - MALLOC_ALIGN] bytes larger: on
+   fudge (Core Ultra 5 235, glibc) [posix_memalign] of 8 bytes on 128 took
+   33 ns, [malloc] 5.5. */
 static void *heap_malloc(size_t n, size_t align, void **base) {
   size_t size = heap_size(n, align);
   if (align <= MALLOC_ALIGN) return *base = malloc(size);
-#ifndef _WIN32
-  if (align >= heap_page) {
-    if (posix_memalign(base, align, size) != 0) return *base = NULL;
-    return *base;
-  }
-#endif
+  if (align >= heap_page) return *base = rig_aligned_alloc(align, size);
   char *p = malloc(size);
   *base = p;
   if (p == NULL) return NULL;
