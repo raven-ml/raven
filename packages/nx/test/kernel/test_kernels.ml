@@ -1924,17 +1924,6 @@ let test_computes_on (b : Support.backend) () =
 
 (* Maps of programs *)
 
-(* Programs of 400 nodes over float32 rows that hold more than eight values at
-   once, of seeds whose nodes a library that declines float64 computes: the
-   draws reach such a program in under 3% of the cases. *)
-let long_programs =
-  List.map
-    (fun s ->
-      ( Pair (seeded D.Float32 [| 3; 5 |] s, seeded D.Float32 [| 3; 5 |] (s + 1)),
-        s,
-        Long ))
-    [ 54; 57; 59 ]
-
 (* Programs whose map holds what the draws reach in under one case in five: a
    where among more than four loop operands, read plain and padded; a sub-byte
    bitcast; a load of one repeated element; and one element. *)

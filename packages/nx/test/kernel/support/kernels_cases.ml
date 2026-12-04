@@ -1435,6 +1435,17 @@ let split_cases =
     (Gen.frequency
        [ (3, Gen.constant Plain); (1, Gen.constant Padded); (1, Gen.constant Long) ])
 
+(* Programs of 400 nodes over float32 rows that hold more than eight values at
+   once, of seeds whose nodes a library that declines float64 computes: the
+   draws reach such a program in under 3% of the cases. *)
+let long_programs =
+  List.map
+    (fun s ->
+      ( Pair (seeded D.Float32 [| 3; 5 |] s, seeded D.Float32 [| 3; 5 |] (s + 1)),
+        s,
+        Long ))
+    [ 54; 57; 59 ]
+
 (* The map of {!split_cases}' case on [b]: its destinations, or none
    where [b] declines it. *)
 let split_map (b : Support.backend) ((Pair (x, _) as pair), seed, mode) =

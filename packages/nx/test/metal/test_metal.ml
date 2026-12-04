@@ -23735,7 +23735,7 @@ let () =
                "a direct scan's term is one op of at most three loads, else \
                 the tape's"
                cap_cases test_scan_cap;
-             prop ~count:200
+             prop ~count:200 ~examples:Kernels_cases.long_programs
                "a map of quads or interleaved elements runs its key and gives \
                 its nodes' bits"
                Kernels_cases.split_cases law_quads_keys;
