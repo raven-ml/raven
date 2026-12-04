@@ -161,7 +161,23 @@
     a {!val-jit} as the call's check does ({!section-checks}). A later operation on
     an argument whose memory a {!val-jit} took raises in nx, naming the entry
     point ({!section-donation}). A {!val-jit} whose trace raises keeps no
-    program for the key. *)
+    program for the key.
+
+    An operation, a construct, an addition, an emission or a callback that fails
+    inside a function rune runs raises where the function calls it, as any OCaml
+    code there would: the function's handlers run, and an exception that leaves
+    the function leaves the entry point. Under a transformation ({!jvp},
+    {!grad}, {!vmap}, {!val-jit}, those built on them, and a construct's trace)
+    one run of the function stands for others, as every lane of a map or every
+    later call of a compiled program. A failure that depends on the values it
+    stands for, or that the transformation refuses, is raised at the
+    transformation's call as the function returns, even where the function
+    catches it. The additions and emissions the function makes after it catches
+    such a failure still reach the collects around the transformation. A failure
+    nx raises before an operation reaches the transformation, as a shape, dtype
+    or axis it refuses or an array used after its entry point returned, and a
+    failure of the function's own OCaml code are the same in every lane and run:
+    the function may catch them as it would eagerly. *)
 
 (** {1:derivatives Derivatives}
 

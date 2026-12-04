@@ -694,6 +694,11 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- A failure inside `Rune.vmap`, `Rune.jvp`, `Rune.grad` or `Rune.jit` raises
+  where the function called it, running its `Fun.protect` and `Mutex.protect`;
+  later eager operations no longer pass through the transformation that failed.
+  A caught failure that depends on values, or that rune refuses, raises at the
+  call.
 - `Rune.jit` compiles a kernel once for pieces of one host array whose bytes
   start at different phases on devices of host memory, as rows of 8 `float16`s
   cut in two are, where it compiled it once per piece.

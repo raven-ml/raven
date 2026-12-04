@@ -612,52 +612,36 @@ module Total = struct
     in
     (* [u] is [t] on another set than [init]'s, whose additions are refused. *)
     let mine u = one_total u t in
-    let effc (type a) (e : a Effect.t) :
-        ((a, _) Effect.Deep.continuation -> _) option =
+    let answer (type a) (e : a Effect.t) : a option =
       match e with
       | Accepts (u, f) -> (
           match same_total u f.placement t at with
           | Some Type.Equal ->
               let shape = Iarray.to_array (Nx_array.Layout.shape f.layout) in
-              Some
-                (fun k ->
-                  if shape <> Nx.shape init then
-                    Effect.Deep.discontinue k (refused shape)
-                  else Effect.Deep.continue k ())
-          | None when mine u ->
-              Some (fun k -> Effect.Deep.discontinue k (elsewhere f.placement))
+              if shape <> Nx.shape init then raise (refused shape) else Some ()
+          | None when mine u -> raise (elsewhere f.placement)
           | None -> None)
       | Running (u, f) -> (
           match same_total u f.placement t at with
           | Some Type.Equal ->
               let shape = Iarray.to_array (Nx_array.Layout.shape f.layout) in
-              Some
-                (fun k ->
-                  Effect.Deep.continue k
-                    (if shape = Nx.shape init then Some !sum else None))
-          | None when mine u -> Some (fun k -> Effect.Deep.continue k None)
+              Some (if shape = Nx.shape init then Some !sum else None)
+          | None when mine u -> Some None
           | None -> None)
       | Replace (u, _, x) -> (
           match same_total u (Nx.placement x) t at with
           | Some Type.Equal ->
-              Some
-                (fun k ->
-                  sum := x;
-                  Effect.Deep.continue k ())
+              sum := x;
+              Some ()
           | None -> None)
       | Where (u, p) -> (
           match same_total u p t at with
-          | Some Type.Equal ->
-              Some
-                (fun k ->
-                  Effect.Deep.continue k (At (Some (Nx.placement !sum))))
-          | None when mine u -> Some (fun k -> Effect.Deep.continue k (At None))
+          | Some Type.Equal -> Some (At (Some (Nx.placement !sum)))
+          | None when mine u -> Some (At None)
           | None -> None)
       | _ -> None
     in
-    let r =
-      Effect.Deep.match_with f () { retc = Fun.id; exnc = reraise; effc }
-    in
+    let r = Program.handle { answer } f () in
     (r, !sum)
 end
 
@@ -734,17 +718,13 @@ module Probe = struct
         "Rune.Probe.collect: inside a traced function, a map or a \
          differentiation";
     let offers = ref [] in
-    let effc (type a) (e : a Effect.t) :
-        ((a, _) Effect.Deep.continuation -> _) option =
+    let answer (type a) (e : a Effect.t) : a option =
       match e with
-      | Program.Open q when Option.is_some (Program.same_probe q p) ->
-          Some (fun k -> Effect.Deep.continue k true)
+      | Program.Open q when Option.is_some (Program.same_probe q p) -> Some true
       | Construct { c = Some (Emit (Emission em as m)) }
         when Option.is_some (Program.same_probe em.probe p) ->
-          Some
-            (fun k ->
-              offers := m :: !offers;
-              Effect.Deep.continue k [||])
+          offers := m :: !offers;
+          Some [||]
       | _ -> None
     in
     (* The runtime's asynchronous exceptions pass on: an [Error] a caller may
@@ -756,9 +736,7 @@ module Probe = struct
           reraise x
       | exception x -> Error (x, Printexc.get_raw_backtrace ())
     in
-    let r =
-      Effect.Deep.match_with body () { retc = Fun.id; exnc = reraise; effc }
-    in
+    let r = Program.handle { answer } body () in
     (r, List.filter_map (offer p) (List.rev !offers))
 end
 

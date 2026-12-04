@@ -107,8 +107,6 @@ let vjp_call ~name args rule =
   in
   sub (run c) 0 ny
 
-let reraise e = Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ())
-
 (* A linear function's additions would be made by its transpose's transposes
    too, outside the maps it ran in. *)
 let added name =
@@ -119,18 +117,15 @@ let added name =
 (* [f args]'s results, run where the call was performed, an addition raising
    where it is made. *)
 let in_place ~name args f =
-  let effc (type a) (e : a Effect.t) :
-      ((a, _) Effect.Deep.continuation -> _) option =
+  let answer (type a) (e : a Effect.t) : a option =
     match e with
-    | Construct { c = Some (Add _) } | Replace _ ->
-        Some
-          (fun k -> Effect.Deep.discontinue k (Invalid_argument (added name)))
+    | Construct { c = Some (Add _) } | Replace _ -> invalid_arg (added name)
     | _ -> None
   in
   let run () = fst (f args) in
   let ys =
     Nx.Rng.refusing name (fun () ->
-        Effect.Deep.match_with run () { retc = Fun.id; exnc = reraise; effc })
+        Program.transform (Program.failure ()) { answer } run ())
   in
   accept ~name ys;
   ys

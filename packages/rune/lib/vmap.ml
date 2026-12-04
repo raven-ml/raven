@@ -9,10 +9,6 @@ module L = Nx_array.Layout
 module M = Nx_array.Move
 module Prim = Nx.Prim
 
-(* Re-raised with the backtrace of its raise, which a plain [raise] would
-   restart at the handler. *)
-let reraise e = Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ())
-
 type ('v, 's, 'd) Prim.payload +=
   | Lane : ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Prim.payload
   | Shared : ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Prim.payload
@@ -1407,14 +1403,13 @@ let callback ?held i n (cb : Program.callback) : Program.callback =
    the map adds each lane's rows in turn, lane 0 first, a held lane's row the
    identity; one to a lane's own running value is the lanes' additions. Where
    lanes are held, the map's lanes raise. *)
-let rec answer ~name ?held i axis n (c : Program.construct) k =
-  let one x = Effect.Deep.continue k [| Program.V x |] in
+let rec answer ~name ?held i axis n (c : Program.construct) =
+  let one x = [| Program.V x |] in
   match c with
   | Lanes (a, _) when Program.same_axis a axis && Option.is_some held ->
-      Effect.Deep.discontinue k
-        (Invalid_argument
-           "Rune.lanes: the lanes of the map are held apart, at an iterate's \
-            different steps or a switch's different branches")
+      invalid_arg
+        "Rune.lanes: the lanes of the map are held apart, at an iterate's \
+         different steps or a switch's different branches"
   | Lanes (a, x) when Program.same_axis a axis -> one (batch i n x)
   | Lanes (a, x) ->
       let b = batch i n x in
@@ -1440,15 +1435,15 @@ let rec answer ~name ?held i axis n (c : Program.construct) k =
      carries its rows outward. *)
   | Lane_index (a, p, x) ->
       let x = Option.map (batch i n) x in
-      Effect.Deep.continue k (Program.perform (Lane_index (a, p, x)))
+      Program.perform (Lane_index (a, p, x))
   | Add (t, x) ->
       (* No collect or tracer holds the total: an addition of no consequence,
          offered outward for the interpretations that refuse it. *)
       ignore (Program.perform (Add (t, batch i n x)));
-      Effect.Deep.continue k [||]
+      [||]
   | Accumulate { lanes; running; x } -> (
       match shared i running with
-      | None -> Effect.Deep.discontinue k Program.Evaluate
+      | None -> raise Program.Evaluate
       | Some r ->
           let b = batch i n x in
           let b = match held with Some h -> dropped h.running b | None -> b in
@@ -1467,25 +1462,24 @@ let rec answer ~name ?held i axis n (c : Program.construct) k =
       in
       let e = Program.Emission { e with lead = e.lead + 1; values; mask } in
       ignore (Program.perform (Emit e));
-      Effect.Deep.continue k [||]
+      [||]
   | Callback cb ->
       let r = Program.perform (Callback (callback ?held i n cb)) in
-      Effect.Deep.continue k (Array.map (lane_v i) r)
+      Array.map (lane_v i) r
   | Detach x ->
       let b = batch i n x in
       one (lane i (Program.like b (Program.perform (Detach b)).(0)))
   | Custom _ | Linear _ ->
       let r = Rules.rule { i; n; map = map ~name ?held axis n } c in
-      Effect.Deep.continue k (Option.get r)
+      Option.get r
   | Scan { trips = Some (V t); _ } when owned i t ->
-      Effect.Deep.continue k (masked_scan ~name ?held i axis n c)
-  | Scan _ -> Effect.Deep.continue k (scan ~name ?held i axis n c)
+      masked_scan ~name ?held i axis n c
+  | Scan _ -> scan ~name ?held i axis n c
   | Remat { body; args; seeds; differentiated } ->
-      Effect.Deep.continue k
-        (remat ~name ?held i axis n body args seeds ~differentiated)
+      remat ~name ?held i axis n body args seeds ~differentiated
   | Call { body; args; site; seeds } ->
-      Effect.Deep.continue k (call ~name ?held i axis n body args site seeds)
-  | Switch _ -> Effect.Deep.continue k (switch ~name ?held i axis n c)
+      call ~name ?held i axis n body args site seeds
+  | Switch _ -> switch ~name ?held i axis n c
   (* An operator over lane values applies over the lanes: its arguments' and
      those of its data that hold them. *)
   | Operator o ->
@@ -1504,10 +1498,10 @@ let rec answer ~name ?held i axis n (c : Program.construct) k =
                forms = Array.map (Program.stacked n) o.forms;
              })
       in
-      Effect.Deep.continue k (Array.map (lane_v i) r)
-  | Root _ | Solve _ -> Effect.Deep.continue k (root ~name ?held i axis n c)
+      Array.map (lane_v i) r
+  | Root _ | Solve _ -> root ~name ?held i axis n c
   (* Attention's derivative maps as its default's operations do. *)
-  | Attention_linear _ -> Effect.Deep.discontinue k Program.Evaluate
+  | Attention_linear _ -> raise Program.Evaluate
 
 (* A scan's map is the scan of its step's map, whose carry has lanes for each
    carry that has them at the call or gains them from the step: a fixpoint, as
@@ -2369,45 +2363,39 @@ and interpret :
     'a =
  fun ~name ~axis ?held n f ->
   let owner = ref None in
-  let effc (type a) (e : a Effect.t) :
-      ((a, _) Effect.Deep.continuation -> _) option =
+  let answer (type a) (e : a Effect.t) : a option =
     match (e, !owner) with
     | Program.Construct { c = Some c }, Some i when claims i axis c ->
         Some (answer ~name ?held i axis n c)
-    | Program.Within, _ -> Some (fun k -> Effect.Deep.continue k true)
-    | Program.Bound a, _ when Program.same_axis a axis ->
-        Some (fun k -> Effect.Deep.continue k (Some n))
+    | Program.Within, _ -> Some true
+    | Program.Bound a, _ when Program.same_axis a axis -> Some (Some n)
     (* No differentiation around the map runs a custom rule called inside it:
        the rule may capture lanes, which only its traced call batches. *)
-    | Program.Rule _, Some _ -> Some (fun k -> Effect.Deep.continue k None)
+    | Program.Rule _, Some _ -> Some None
     (* A running value around the map is one every lane shares. *)
     | Program.Running (t, f), Some i ->
-        Some
-          (fun k ->
-            Effect.Deep.continue k (Option.map (share i) (Program.running t f)))
+        Some (Option.map (share i) (Program.running t f))
     | Program.Replace (t, f, x), Some i when Option.is_some (Prim.payload i x)
-      ->
-        Some
-          (fun k ->
-            match shared i x with
-            | Some r ->
-                Effect.perform (Program.Replace (t, f, r));
-                Effect.Deep.continue k ()
-            | None ->
-                Effect.Deep.discontinue k
-                  (Invalid_argument
-                     "Rune: a lane's running value replaces one around its map"))
+      -> (
+        match shared i x with
+        | Some r -> Some (Effect.perform (Program.Replace (t, f, r)))
+        | None ->
+            invalid_arg
+              "Rune: a lane's running value replaces one around its map")
     | _ -> None
   in
-  Effect.Deep.match_with
+  let failed = Program.failure () in
+  Program.transform failed { answer }
     (fun () ->
       Prim.interpret ~name Values
-        (fun i ~by op -> rule n held i ~by op)
+        (fun i ~by op ->
+          match rule n held i ~by op with
+          | r -> r
+          | exception x -> Program.failed failed x)
         (fun i ->
           owner := Some i;
           f i))
     ()
-    { retc = Fun.id; exnc = reraise; effc }
 
 (* A map's sites offer once each, every lane's rows merged. *)
 let run ~name ~axis n f =

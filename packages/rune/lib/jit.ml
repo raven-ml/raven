@@ -7,9 +7,6 @@ module D = Nx.Dtype
 module L = Nx_array.Layout
 module Ptree = Nx.Ptree
 
-(* Re-raised with the backtrace of its raise, which a plain [raise] would
-   restart at the handler. *)
-let reraise e = Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ())
 let report = Compile.report
 
 (* Keys *)
@@ -286,22 +283,18 @@ let rowed ~reverse (Program.Emission e) =
 let rec lifted ~name ~adds forms f =
   let ems = ref [] in
   let body vs =
-    let catch (type a) (e : a Effect.t) :
-        ((a, _) Effect.Deep.continuation -> _) option =
+    let answer (type a) (e : a Effect.t) : a option =
       match e with
       | Program.Construct { c = Some (Emit em) } ->
-          Some
-            (fun k ->
-              ems := em :: !ems;
-              Effect.Deep.continue k [||])
+          ems := em :: !ems;
+          Some [||]
       | _ -> None
     in
     let out =
-      Effect.Deep.match_with
+      Program.handle { answer }
         (fun () ->
           Program.gathering (fun () -> converted ~name (fun () -> f vs)))
         ()
-        { retc = Fun.id; exnc = reraise; effc = catch }
     in
     let na = Array.length adds in
     let n = Array.length out - na in
@@ -319,20 +312,17 @@ let rec lifted ~name ~adds forms f =
 (* [f ()] with each construct whose programs emit performed so that its
    emissions are performed here. *)
 and converted ~name f =
-  let effc (type a) (e : a Effect.t) :
-      ((a, _) Effect.Deep.continuation -> _) option =
+  let answer (type a) (e : a Effect.t) : a option =
     match e with
     | Program.Construct { c = Some c }
       when List.exists (fun (p : Program.t) -> p.emits) (Program.carried c) -> (
         match c with
-        | Call _ | Remat _ | Custom _ ->
-            Some (fun k -> Effect.Deep.discontinue k Program.Evaluate)
-        | Scan { trips = None; stop = None; _ } ->
-            Some (fun k -> Effect.Deep.continue k (scan ~name c))
-        | _ -> Some (fun k -> Effect.Deep.discontinue k Kept))
+        | Call _ | Remat _ | Custom _ -> raise Program.Evaluate
+        | Scan { trips = None; stop = None; _ } -> Some (scan ~name c)
+        | _ -> raise Kept)
     | _ -> None
   in
-  Effect.Deep.match_with f () { retc = Fun.id; exnc = reraise; effc }
+  Program.transform (Program.failure ()) { answer } f ()
 
 (* A scan whose step emits: the scan of its step with its emissions as more
    outputs, then each emission of their rows. *)

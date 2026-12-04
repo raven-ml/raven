@@ -7,10 +7,6 @@ open Program
 module P = Nx_kernel.Prog
 module Prim = Nx.Prim
 
-(* Re-raised with the backtrace of its raise, which a plain [raise] would
-   restart at the handler. *)
-let reraise e = Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ())
-
 type kind = Body | Jit | Tape | Staged
 
 exception Stop_reads
@@ -1139,55 +1135,48 @@ and trace_in ?(totals = [||]) ?asked ?(constants = Inherit) kind ~name inputs f
   in
   (* The handler lies outside the interpretation, as its rule does: what it
      computes goes to the interpretations around the tracer. *)
-  let effc (type a) (e : a Effect.t) :
-      ((a, _) Effect.Deep.continuation -> _) option =
+  let answer (type a) (e : a Effect.t) : a option =
     match (e, !owner) with
-    | Within, _ -> Some (fun k -> Effect.Deep.continue k true)
+    | Within, _ -> Some true
     | Bound a, _ ->
         (* The lanes of a map around the trace, which a jit's key records,
            [None] included. *)
-        Some (fun k -> Effect.Deep.continue k (lanes_around st a))
+        Some (lanes_around st a)
     | Open p, Some _ ->
         (* Whether a collect of the probe is open around the trace, which a
            jit's key records. *)
-        Some
-          (fun k ->
-            let opened = Program.opened p in
-            st.asked <- Asked (p, opened) :: st.asked;
-            Effect.Deep.continue k opened)
+        let opened = Program.opened p in
+        st.asked <- Asked (p, opened) :: st.asked;
+        Some opened
     | Construct { c = Some (Emit (Emission em) as c) }, Some i -> (
         match st.kind with
         | Tape when List.exists (owned i) (operands c) ->
             (* A tangent under reverse mode has no value to offer. *)
-            Some
-              (fun k ->
-                if Program.opened em.probe then
-                  Effect.Deep.discontinue k
-                    (Invalid_argument
-                       "Rune.Probe.emit: a tangent is emitted under reverse \
-                        mode")
-                else Effect.Deep.continue k [||])
+            if Program.opened em.probe then
+              invalid_arg
+                "Rune.Probe.emit: a tangent is emitted under reverse mode"
+            else Some [||]
         | Tape -> None
         | Body | Jit | Staged ->
             (* A site of the traced function, offered each time its program
                runs. *)
-            Some (fun k -> Effect.Deep.continue k (record st i c)))
+            Some (record st i c))
     | Construct { c = Some (Custom _ as c) }, Some i
       when st.kind = Tape && List.exists (owned i) (operands c) ->
         (* A custom rule over a tape's variables, as a tangent map that applies
            one to its tangents: its primal runs where it was performed, and its
            operations are recorded. *)
-        Some (fun k -> Effect.Deep.discontinue k Evaluate)
+        raise Evaluate
     | Construct { c = Some (Accumulate _ as c) }, Some i
       when st.kind = Tape && claims st i c ->
         (* A collect's running value plus a tangent, as a tangent map's collect
            makes it: its operations are recorded, which transpose. *)
-        Some (fun k -> Effect.Deep.discontinue k Evaluate)
+        raise Evaluate
     | Construct { c = Some (Call _ as c) }, Some i
       when claims st i c && st.kind = Jit ->
         (* Inlined: the default runs where the call was performed, which issues
            the call's equations here. *)
-        Some (fun k -> Effect.Deep.discontinue k Evaluate)
+        raise Evaluate
     | Construct { c = Some (Remat { body; args; _ } as c) }, Some i
       when st.kind = Tape && claims st i c && Program.holds Program.calls body
            && Option.is_none
@@ -1195,77 +1184,68 @@ and trace_in ?(totals = [||]) ?asked ?(constants = Inherit) kind ~name inputs f
         (* A remat whose callback reads the tape's variables, or adds or emits,
            is inlined: the backward pass keeps all its values and runs no
            callback again. *)
-        Some (fun k -> Effect.Deep.discontinue k Evaluate)
+        raise Evaluate
     | Construct { c = Some (Lane_index (a, p, Some x)) }, Some i
       when (st.kind = Body || st.kind = Tape) && owns i x ->
         (* A body's or a tape's value is known to no handler outside: the
            index passes outward by its placement alone, where the map answers
            it as the trace runs. *)
-        Some
-          (fun k ->
-            Effect.Deep.continue k (Program.perform (Lane_index (a, p, None))))
+        Some (Program.perform (Lane_index (a, p, None)))
     | Construct { c = Some c }, Some i when claims st i c ->
-        Some (fun k -> Effect.Deep.continue k (answer st i c))
+        Some (answer st i c)
     | Construct { c = Some (Linear { apply = None; forms; _ }) }, Some _
       when st.kind = Tape ->
         (* A pullback's tangents over none of the tape's variables: linear in
            its tangents, which are known, so zeros. A loop's step derived under
            reverse mode makes them where a carry's tangent is a zero it
            instantiated. *)
-        Some
-          (fun k ->
-            Effect.Deep.continue k (Array.map (Loops.filled ~zero:false) forms))
+        Some (Array.map (Loops.filled ~zero:false) forms)
     (* A tracer inside a compiled function's trace records the constants it
        keeps, so that each is one value wherever the program reads it; one
        inside a trace that keeps none records them as they are. *)
     | Keeping, _ -> (
         match st.constants with
-        | Taken m -> Some (fun k -> Effect.Deep.continue k (Some m))
-        | Plain -> Some (fun k -> Effect.Deep.continue k None)
+        | Taken m -> Some (Some m)
+        | Plain -> Some None
         | Unasked -> None)
-    | Staging, Some _ when st.kind = Jit || st.kind = Staged ->
-        Some (fun k -> Effect.Deep.continue k true)
+    | Staging, Some _ when st.kind = Jit || st.kind = Staged -> Some true
     (* No differentiation around the tracer runs a custom rule called inside it:
        the rule may capture stand-ins, which its traced call records. *)
-    | Rule _, Some _ -> Some (fun k -> Effect.Deep.continue k None)
+    | Rule _, Some _ -> Some None
     (* A traced program threads the totals its extent adds to. *)
     | Running (t, f), Some i when st.kind <> Tape ->
-        Some (fun k -> Effect.Deep.continue k (Some (thread st i t f)))
+        Some (Some (thread st i t f))
     (* A trace holds a total's running value where one around it lies, at its
        own where it threads one; a jit's program, kept for later calls, holds it
        where none does. *)
-    | Where (t, p), Some _ when st.kind <> Tape ->
-        Some
-          (fun k ->
-            Effect.Deep.continue k
-              (match Program.where t p with
-              | Nowhere when st.kind = Jit -> At None
-              | Nowhere -> Nowhere
-              | At _ as a -> (
-                  match placement_of st t p with
-                  | Some q -> At (Some q)
-                  | None -> a)))
+    | Where (t, p), Some _ when st.kind <> Tape -> (
+        match Program.where t p with
+        | Nowhere when st.kind = Jit -> Some (At None)
+        | Nowhere -> Some Nowhere
+        | At _ as a -> (
+            match placement_of st t p with
+            | Some q -> Some (At (Some q))
+            | None -> Some a))
     | Replace (t, f, x), Some i when st.kind <> Tape ->
-        Some
-          (fun k ->
-            replace st i t f x;
-            Effect.Deep.continue k ())
+        Some (replace st i t f x)
     | Replace (_, _, x), Some i when st.kind = Tape && owns i x ->
-        Some
-          (fun k ->
-            Effect.Deep.discontinue k
-              (Invalid_argument (st.name ^ ": a tangent is added to a total")))
+        invalid_arg (st.name ^ ": a tangent is added to a total")
     | _ -> None
   in
   let reach =
     match kind with Body | Tape -> Nx.Prim.Values | Jit | Staged -> Extent
   in
+  let failed = Program.failure () in
   let traced () =
-    Effect.Deep.match_with
+    Program.transform failed { answer }
       (fun () ->
-        Nx.Prim.interpret ~name reach (fun i ~by op -> rule st i ~by op) body)
+        Nx.Prim.interpret ~name reach
+          (fun i ~by op ->
+            match rule st i ~by op with
+            | r -> r
+            | exception x -> Program.failed failed x)
+          body)
       ()
-      { retc = Fun.id; exnc = reraise; effc }
   in
   (* A tape's primal computes at the call, so its draws are the scope's. *)
   let outs =

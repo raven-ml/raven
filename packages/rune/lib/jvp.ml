@@ -8,10 +8,6 @@ module D = Nx_array.Dtype
 module L = Nx_array.Layout
 module Prim = Nx.Prim
 
-(* Re-raised with the backtrace of its raise, which a plain [raise] would
-   restart at the handler. *)
-let reraise e = Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ())
-
 type ('v, 's, 'd) Prim.payload +=
   | Dual : {
       primal : ('v, 's, 'd) Nx.t;
@@ -1400,16 +1396,14 @@ module Rules = struct
   (* The tangent map applied to a tape's variables, refusing an addition of one
      where it is made. *)
   let taped_map c d ts =
-    let effc (type a) (e : a Effect.t) :
-        ((a, _) Effect.Deep.continuation -> _) option =
+    let answer (type a) (e : a Effect.t) : a option =
       match e with
       | Construct { c = Some (Add (_, x)) } when taped c (V x) ->
-          Some (fun k -> Effect.Deep.discontinue k (Invalid_argument added))
-      | Replace (_, _, x) when taped c (V x) ->
-          Some (fun k -> Effect.Deep.discontinue k (Invalid_argument added))
+          invalid_arg added
+      | Replace (_, _, x) when taped c (V x) -> invalid_arg added
       | _ -> None
     in
-    Effect.Deep.match_with d ts { retc = Fun.id; exnc = reraise; effc }
+    Program.transform (Program.failure ()) { answer } d ts
 
   (* A custom rule run on the arguments' primals where the call was performed,
      under a differentiation that tracks one of them and is the innermost
@@ -1574,12 +1568,12 @@ let differentiable (Program.F f) =
    linear: its tangent is the lanes of the tangent. A custom rule or a linear
    call applies its rule ([Rules]). A scan, a remat, a call, a switch, a root
    and a solve are performed with their programs' derivatives. *)
-let rec answer ~name ~tape i (c : Program.construct) k =
+let rec answer ~name ~tape i (c : Program.construct) =
   match c with
-  | Detach x -> Effect.Deep.continue k (Program.perform (Detach (primal i x)))
+  | Detach x -> Program.perform (Detach (primal i x))
   | Add (t, x) ->
       Program.add_to t (primal i x);
-      Effect.Deep.continue k [||]
+      [||]
   | Accumulate { lanes; running; x } ->
       let y =
         Program.perform
@@ -1603,11 +1597,11 @@ let rec answer ~name ~tape i (c : Program.construct) k =
             in
             dual i ~fresh:false y (Program.added ~lanes tr tx)
       in
-      Effect.Deep.continue k [| Program.V y |]
+      [| Program.V y |]
   | Emit _ ->
       let primals = Program.map_operands { f = (fun x -> primal i x) } c in
       ignore (Program.perform primals);
-      Effect.Deep.continue k [||]
+      [||]
   | Lanes (a, x) ->
       let lanes x = Program.like x (Program.perform (Lanes (a, x))).(0) in
       let y = lanes (primal i x) in
@@ -1616,29 +1610,26 @@ let rec answer ~name ~tape i (c : Program.construct) k =
         | Some t -> dual i ~fresh:false y (lanes t)
         | None -> y
       in
-      Effect.Deep.continue k [| Program.V y |]
+      [| Program.V y |]
   | Custom _ | Linear _ -> (
       match
         Rules.rule { i; entry = name; tape; derive = derive ~name ~tape i } c
       with
-      | Some r -> Effect.Deep.continue k r
-      | None -> Effect.Deep.discontinue k Program.Evaluate)
+      | Some r -> r
+      | None -> raise Program.Evaluate)
   | Scan { step; length; trips; reverse; stop; init; xs; captures; seeds } ->
-      Effect.Deep.continue k
-        (scan ~name ~tape i step ~length ~trips ~reverse ~stop ~init ~xs
-           ~captures ~seeds)
+      scan ~name ~tape i step ~length ~trips ~reverse ~stop ~init ~xs ~captures
+        ~seeds
   | Remat { body; args; seeds; differentiated } ->
-      Effect.Deep.continue k
-        (remat ~name ~tape i body args seeds ~differentiated)
-  | Call { body; args; site; seeds } ->
-      Effect.Deep.continue k (call ~name ~tape i body args site seeds)
+      remat ~name ~tape i body args seeds ~differentiated
+  | Call { body; args; site; seeds } -> call ~name ~tape i body args site seeds
   (* An index no interpretation traces picks the branch here: it runs inside
      this differentiation, as if written inline. *)
   | Switch { index; _ }
     when let (V x) = pv i index in
          Option.is_none (Nx.Prim.owner x) ->
-      Effect.Deep.discontinue k Program.Evaluate
-  | Switch _ -> Effect.Deep.continue k (switch ~name ~tape i c)
+      raise Program.Evaluate
+  | Switch _ -> switch ~name ~tape i c
   (* An operator is linear in its arguments: its tangent is the operator of
      their tangents. Its data are values outside the transformations the linear
      solve opens, which track none of them. *)
@@ -1653,34 +1644,29 @@ let rec answer ~name ~tape i (c : Program.construct) k =
           o.args o.forms
       in
       let t = apply ts in
-      Effect.Deep.continue k
-        (Array.map2 (fun p t -> dualv i ~fresh:false p (Some t)) p t)
+      Array.map2 (fun p t -> dualv i ~fresh:false p (Some t)) p t
   (* A root's derivative offers nothing. *)
-  | Root _ ->
-      Effect.Deep.continue k (Program.silenced (fun () -> root ~name ~tape i c))
-  | Solve _ ->
-      Effect.Deep.continue k
-        (Program.silenced (fun () -> solve ~name ~tape i c))
-  (* The derivative's derivative is its default's: contractions and maps
-     this differentiation sees. *)
-  | Attention_linear _ -> Effect.Deep.discontinue k Program.Evaluate
+  | Root _ -> Program.silenced (fun () -> root ~name ~tape i c)
+  | Solve _ -> Program.silenced (fun () -> solve ~name ~tape i c)
+  (* The derivative's derivative is its default's: contractions and maps this
+     differentiation sees. *)
+  | Attention_linear _ -> raise Program.Evaluate
   (* An index reads its operand's placement alone. *)
   | Lane_index (a, p, x) ->
       let x = Option.map (primal i) x in
-      Effect.Deep.continue k (Program.perform (Lane_index (a, p, x)))
+      Program.perform (Lane_index (a, p, x))
   (* A callback has no derivative: it raises where a tracked argument may reach
      a result that has one, and otherwise runs on the primals. *)
   | Callback cb ->
       let tracked = Array.exists (fun a -> Option.is_some (tv i a)) cb.args in
       if tracked && Array.exists differentiable cb.forms then
-        Effect.Deep.discontinue k
-          (Invalid_argument
-             ("Rune.callback: " ^ name
-            ^ " tracks an argument of a call with a float result; a custom \
-               rule around the call gives its derivative"))
+        invalid_arg
+          ("Rune.callback: " ^ name
+         ^ " tracks an argument of a call with a float result; a custom rule \
+            around the call gives its derivative")
       else
         let args = Array.map (pv i) cb.args in
-        Effect.Deep.continue k (Program.perform (Callback { cb with args }))
+        Program.perform (Callback { cb with args })
 
 (* A scan's derivative is the scan of its step's derivative, whose carry has a
    tangent for each carry that has one at the call or gains one from the step: a
@@ -2307,10 +2293,9 @@ and run :
     'a =
  fun ~name ?tape f ->
   let owner = ref None in
-  let effc (type a) (e : a Effect.t) :
-      ((a, _) Effect.Deep.continuation -> _) option =
+  let answer (type a) (e : a Effect.t) : a option =
     match (e, !owner) with
-    | Program.Within, _ -> Some (fun k -> Effect.Deep.continue k true)
+    | Program.Within, _ -> Some true
     | Program.Construct { c = Some c }, Some i
       when List.exists (owned i) (Program.operands c) ->
         Some (answer ~name ~tape i c)
@@ -2321,25 +2306,25 @@ and run :
         let c =
           { Rules.i; entry = name; tape; derive = derive ~name ~tape i }
         in
-        Some (fun k -> Effect.Deep.continue k (Rules.on_values c r))
+        Some (Rules.on_values c r)
     (* A loop hands a total its chain's end as an addition gives it: the
        primal. *)
     | Program.Replace (t, f, x), Some i when owned i (Program.V x) ->
-        Some
-          (fun k ->
-            Effect.perform (Program.Replace (t, f, primal i x));
-            Effect.Deep.continue k ())
+        Some (Effect.perform (Program.Replace (t, f, primal i x)))
     | _ -> None
   in
-  Effect.Deep.match_with
+  let failed = Program.failure () in
+  Program.transform failed { answer }
     (fun () ->
       Prim.interpret ~name Values
-        (fun i ~by op -> attention ~name i ~by op)
+        (fun i ~by op ->
+          match attention ~name i ~by op with
+          | r -> r
+          | exception x -> Program.failed failed x)
         (fun i ->
           owner := Some i;
           f i))
     ()
-    { retc = Fun.id; exnc = reraise; effc }
 
 let tangent i x =
   match Prim.payload i x with

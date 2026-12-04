@@ -295,6 +295,254 @@ let test_kept c =
   Rune_support.Compiled.here ();
   equal bool false (kept (c.make Nx.neg))
 
+(* Failures inside a transformed function
+
+   A construct, an operation or an addition that fails inside a transformed
+   function raises where the function calls it: the function's handlers run, and
+   the transformation ends with the exception. Where the function catches it and
+   returns, the transformation raises it at its call: one run of the function
+   stands for every lane of a map and every later run of a trace. *)
+
+(* [run f] applies a transformation to [f]; [entry] names the one that owns
+   [f]'s argument. *)
+type around = { entry : string; run : (f32 -> f32) -> unit }
+
+let mapped_by =
+  {
+    entry = "Rune.vmap'";
+    run = (fun f -> ignore (Rune.vmap' f (Nx.stack [ x0; x0 ])));
+  }
+
+let jvp_of =
+  { entry = "Rune.jvp'"; run = (fun f -> ignore (Rune.jvp' f x0 x0)) }
+
+let grad_of =
+  {
+    entry = "Rune.grad'";
+    run = (fun f -> ignore (Rune.grad' (fun x -> Nx.sum (f x)) x0));
+  }
+
+(* [f] under [Rune.jit'] or [Rune.program] inside [Rune.grad']: [!w] is the
+   differentiation's value, which [f] captures. *)
+let w = ref x0
+
+let jit_in_grad =
+  {
+    entry = "Rune.jit'";
+    run =
+      (fun f ->
+        ignore
+          (Rune.grad'
+             (fun x ->
+               w := x;
+               Nx.sum (Rune.jit' f x0))
+             x0));
+  }
+
+let program_in_grad =
+  {
+    entry = "Rune.program";
+    run =
+      (fun f ->
+        ignore
+          (Rune.grad'
+             (fun x ->
+               w := x;
+               ignore (Rune.program T.tensor T.tensor f x0);
+               Nx.sum x)
+             x0));
+  }
+
+(* An iterate whose until never holds, stopped at [max = 2]. *)
+let past_max z =
+  Rune.iterate' ~max:2
+    ~until:(fun c -> Nx.less_s (Nx.sum c) (-1e9))
+    (fun c -> Nx.add c z)
+    z
+
+let max_message = "until is still false after max = 2 steps"
+
+let captured entry =
+  entry
+  ^ ": the function captures a value Rune.grad' traces; pass it as an argument"
+
+type failing = {
+  name : string;
+  around : around;
+  body : f32 -> f32;
+  sub : string;
+}
+
+let failing =
+  let total = Total.make () in
+  let row name around body sub = { name; around; body; sub } in
+  [
+    row "an iterate past max, in a map" mapped_by past_max max_message;
+    row "an iterate past max, under jvp" jvp_of past_max max_message;
+    row "an iterate past max, under grad" grad_of past_max max_message;
+    row "a check, in a map" mapped_by
+      (fun z ->
+        Nx.check T.unit (Nx.greater_s z 1e9) () (fun _ () ->
+            Invalid_argument "checked");
+        z)
+      "checked";
+    row "an iterate over a capture, under jit" jit_in_grad
+      (fun z ->
+        Rune.iterate' ~max:3
+          ~until:(fun c -> Nx.greater_s (Nx.sum c) 1e9)
+          (fun c -> Nx.add c !w)
+          z)
+      (captured "Rune.jit'");
+    row "an operation over a capture, under jit" jit_in_grad
+      (fun z -> Nx.add z !w)
+      (captured "Rune.jit'");
+    row "an addition of a capture, under jit" jit_in_grad
+      (fun z ->
+        fst
+          (Total.collect total ~init:(Nx.zeros f32 [| 2 |]) (fun () ->
+               Total.add total !w;
+               z)))
+      (captured "Rune.jit'");
+    row "a scan over a capture, under program" program_in_grad
+      (fun z ->
+        fst
+          (Rune.scan' ~init:z
+             (fun c r -> (Nx.add c (Nx.add r !w), r))
+             (Nx.stack [ z; z ])))
+      (captured "Rune.program");
+  ]
+
+let failing_name r = r.name
+
+(* The function's [try] sees the failure and its [finally] runs, its mutex is
+   released, and a value it let out says its transformation returned. *)
+let test_uncaught r =
+  let seen = ref false and ran = ref false and out = ref None in
+  let m = Mutex.create () in
+  let f z =
+    out := Some z;
+    Mutex.protect m (fun () ->
+        Fun.protect
+          ~finally:(fun () -> ran := true)
+          (fun () ->
+            try r.body z
+            with Invalid_argument _ as e ->
+              seen := true;
+              raise e))
+  in
+  invalid ~sub:r.sub (fun () -> r.around.run f);
+  equal ~msg:"the function's try saw it" bool true !seen;
+  equal ~msg:"the function's finally ran" bool true !ran;
+  equal ~msg:"the mutex is free" bool true (Mutex.try_lock m);
+  raises ~msg:"a value the function let out"
+    (Invalid_argument
+       (Printf.sprintf "Nx.neg: a value of %s, used after %s returned"
+          r.around.entry r.around.entry))
+    (fun () -> ignore (Nx.neg (Option.get !out)))
+
+(* Where the function catches the failure and returns, the transformation raises
+   it at its call. *)
+let test_caught_failure r =
+  let seen = ref false and ran = ref false in
+  let f z =
+    Fun.protect
+      ~finally:(fun () -> ran := true)
+      (fun () ->
+        try r.body z
+        with Invalid_argument _ ->
+          seen := true;
+          Nx.neg z)
+  in
+  invalid ~sub:r.sub (fun () -> r.around.run f);
+  equal ~msg:"the function's try saw it" bool true !seen;
+  equal ~msg:"the function's finally ran" bool true !ran
+
+(* Lane 1 of two fails; lane 0 alone computes [[3; 3]] or [[1; 1]]. No lane gets
+   another's fallback: the map raises. *)
+let lanes = Nx.create f32 [| 2; 2 |] [| 1.; 1.; 0.1; 0.1 |]
+
+let test_lane_iterate () =
+  let seen = ref false in
+  let f x =
+    try
+      Rune.iterate' ~max:3
+        ~until:(fun c -> Nx.greater_s (Nx.sum c) 4.)
+        (fun c -> Nx.add c x)
+        x
+    with Invalid_argument _ ->
+      seen := true;
+      Nx.full f32 [| 2 |] (-1.)
+  in
+  equal ~msg:"lane 0 alone" bits_t
+    (bits (v [| 3.; 3. |]))
+    (bits (f (Nx.get [ 0 ] lanes)));
+  invalid ~sub:"until is still false after max = 3 steps, in lane 1" (fun () ->
+      Rune.vmap' f lanes);
+  equal ~msg:"the function's try saw it" bool true !seen
+
+let test_lane_check () =
+  let f x =
+    try
+      Nx.check T.unit (Nx.greater_s x 0.5) () (fun _ () ->
+          Invalid_argument "small");
+      x
+    with Invalid_argument _ -> Nx.full f32 [| 2 |] (-1.)
+  in
+  equal ~msg:"lane 0 alone" bits_t
+    (bits (v [| 1.; 1. |]))
+    (bits (f (Nx.get [ 0 ] lanes)));
+  invalid ~sub:"small" (fun () -> Rune.vmap' f lanes)
+
+(* A differentiation refuses a callback over a tracked argument; caught, the
+   function would take a path it never takes eagerly, where the callback gives
+   [-x]. *)
+let test_caught_callback () =
+  let f x =
+    try Rune.callback T.(tensor @-> returns tensor) ~like:x Nx.neg x
+    with Invalid_argument _ -> x
+  in
+  equal ~msg:"eagerly" bits_t (bits (Nx.neg x0)) (bits (f x0));
+  invalid ~sub:"tracks an argument of a call with a float result" (fun () ->
+      Rune.jvp' f x0 x0);
+  invalid ~sub:"tracks an argument of a call with a float result" (fun () ->
+      Rune.grad' (fun x -> Nx.sum (f x)) x0)
+
+(* A trace that saw a caught refusal keeps no program: the next call at the key
+   traces again. *)
+let test_caught_trace () =
+  let runs = ref 0 in
+  let g z =
+    incr runs;
+    try Nx.add z !w with Invalid_argument _ -> Nx.neg z
+  in
+  let jg = Rune.jit' g in
+  let call () =
+    Rune.grad'
+      (fun x ->
+        w := x;
+        Nx.sum (jg x0))
+      x0
+  in
+  invalid ~sub:(captured "Rune.jit'") call;
+  invalid ~sub:(captured "Rune.jit'") call;
+  equal ~msg:"traces" int 2 !runs
+
+(* An eager collect's refusal, caught, leaves the function going on. *)
+let test_caught_eager () =
+  let t = Total.make () in
+  let caught, sum =
+    Total.collect t ~init:(Nx.zeros f32 [| 2 |]) (fun () ->
+        Total.add t x0;
+        try
+          Total.add t (Nx.zeros f32 [| 3 |]);
+          false
+        with Invalid_argument _ -> true)
+  in
+  equal ~msg:"the function's fallback" bool true caught;
+  equal ~msg:"the sum" bits_t
+    (bits (Nx.add (Nx.zeros f32 [| 2 |]) x0))
+    (bits sum)
+
 (* Extents *)
 
 type _ Effect.t += Pause : unit Effect.t
@@ -383,6 +631,21 @@ let () =
          test "detach keeps no argument once it returns" test_kept_detach;
          cases "keeps no argument once it returns" ~id:construct_name outside
            test_kept;
+         group "a failure raises where the function called it"
+           [
+             cases "the function's handlers run" ~id:failing_name failing
+               test_uncaught;
+             cases "a caught failure raises at the call" ~id:failing_name
+               failing test_caught_failure;
+             test "an iterate failing in one lane" test_lane_iterate;
+             test "a check failing in one lane" test_lane_check;
+             test "a callback over a tracked argument, caught"
+               test_caught_callback;
+             test "a trace that saw a caught refusal keeps no program"
+               test_caught_trace;
+             test "a collect's refusal, caught, leaves the function going on"
+               test_caught_eager;
+           ];
          group "extents"
            [
              test "a fiber resumed on the domain" test_fiber;

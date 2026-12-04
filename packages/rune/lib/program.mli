@@ -720,6 +720,43 @@ val derivations : unit -> int
 (** [derivations ()] is the number of programs [derive] made on the calling
     domain. *)
 
+(** {1:handlers Handlers} *)
+
+exception Evaluate
+(** An answer to {!Construct} that raises [Evaluate] runs the construct's
+    default where it was performed. No handler outside sees the construct. *)
+
+type answer = { answer : 'a. 'a Effect.t -> 'a option }
+(** The type for a handler's answers: [answer e] is [Some] of [e]'s value, or
+    [None] for an effect the handler passes outward. *)
+
+val handle : answer -> ('a -> 'b) -> 'a -> 'b
+(** [handle h f x] is [f x] with the effects it performs answered by [h]. An
+    answer runs outside [f], where the effect would be answered by a handler's
+    clause. What it raises is raised in [f] where the effect was performed, with
+    the backtrace of its raise: [f]'s handlers run, as do those of the
+    interpretations [f] runs, which end. [f] may catch it and go on, so an
+    answer that raises leaves [h]'s state as before the effect. *)
+
+type failure
+(** The type for a transformation's first failure. *)
+
+val failure : unit -> failure
+(** [failure ()] holds no failure. *)
+
+val failed : failure -> exn -> 'a
+(** [failed c x], in the handler that caught [x], records [x] in [c] with the
+    backtrace of its raise, unless [c] holds a failure or [x] is [Evaluate], and
+    raises [x] again with that backtrace. A transformation's rule for nx's
+    operations passes what it raises through [failed]. *)
+
+val transform : failure -> answer -> ('a -> 'b) -> 'a -> 'b
+(** [transform c h f x] is [handle h f x] for a transformation, whose one run of
+    [f] stands for others: each lane of a map, each later run of a trace. What
+    an answer raises is recorded in [c] as {!failed} does. Where [f] returns and
+    [c] holds a failure, which [f] caught, [transform] raises it with its
+    backtrace. *)
+
 (** {1:constructs Constructs}
 
     A construct's results are those of the innermost handler that answers
@@ -733,10 +770,6 @@ type _ Effect.t +=
         (** The effect {!perform} performs, its construct in [c]: a handler
             that answers it continues with the construct's results, of the
             forms {!forms} gives. [c] is [None] once no handler answered. *)
-
-exception Evaluate
-(** Discontinuing {!Construct} with [Evaluate] runs the construct's default. No
-    handler outside sees the construct. *)
 
 val attention_linear :
   Attention.spec -> transposed:bool -> value array -> value array -> value array

@@ -9,6 +9,52 @@ module D = Nx.Dtype
    restart at the handler. *)
 let reraise e = Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ())
 
+(* Handlers *)
+
+exception Evaluate
+
+type answer = { answer : 'a. 'a Effect.t -> 'a option }
+type failure = (exn * Printexc.raw_backtrace) option ref
+
+let failure () = ref None
+
+(* [Evaluate] asks for a construct's default: no failure. *)
+let note (cell : failure) x bt =
+  match x with
+  | Evaluate -> ()
+  | _ -> if Option.is_none !cell then cell := Some (x, bt)
+
+let failed cell x =
+  let bt = Printexc.get_raw_backtrace () in
+  note cell x bt;
+  Printexc.raise_with_backtrace x bt
+
+(* [e]'s answer runs as the runtime asks the handler whether it handles [e],
+   outside the function that performed it: what the answer raises is raised
+   there, with the backtrace of its raise, so that the function's handlers run
+   and its continuation is not dropped. *)
+let effc cell { answer } (type a) (e : a Effect.t) :
+    ((a, _) Effect.Deep.continuation -> _) option =
+  match answer e with
+  | None -> None
+  | Some r -> Some (fun k -> Effect.Deep.continue k r)
+  | exception x ->
+      let bt = Printexc.get_raw_backtrace () in
+      note cell x bt;
+      Some (fun k -> Effect.Deep.discontinue_with_backtrace k x bt)
+
+let handled cell h f x =
+  Effect.Deep.match_with f x
+    { retc = Fun.id; exnc = reraise; effc = (fun e -> effc cell h e) }
+
+let handle h f x = handled (failure ()) h f x
+
+let transform cell h f x =
+  let r = handled cell h f x in
+  match !cell with
+  | None -> r
+  | Some (x, bt) -> Printexc.raise_with_backtrace x bt
+
 type value = V : ('v, 's, 'd) Nx.t -> value
 type form = F : ('v, 's, 'd) Nx.Prim.form -> form
 
@@ -482,8 +528,6 @@ let dropped p =
    construct's arguments would outlive the call. *)
 type _ Effect.t +=
   | Construct : { mutable c : construct option } -> value array Effect.t
-
-exception Evaluate
 
 type _ Effect.t += Bound : axis -> int option Effect.t
 
@@ -1081,33 +1125,24 @@ let refused what =
    that would reach none is dropped, and a draw without a key raises. A collect
    inside [f] is [f]'s own: it answers first. *)
 let guarded f =
-  let effc (type a) (e : a Effect.t) :
-      ((a, _) Effect.Deep.continuation -> _) option =
+  let answer (type a) (e : a Effect.t) : a option =
     match e with
-    | Accepts (t, f) ->
-        Some
-          (fun k ->
-            match where t f.placement with
-            | Nowhere -> Effect.Deep.continue k ()
-            | At _ -> Effect.Deep.discontinue k (refused "adds to a total"))
-    | Running _ -> Some (fun k -> Effect.Deep.continue k None)
-    | Construct { c = Some (Add _ | Emit _) } ->
-        Some (fun k -> Effect.Deep.continue k [||])
-    | Within -> Some (fun k -> Effect.Deep.continue k false)
-    | Staging -> Some (fun k -> Effect.Deep.continue k false)
-    | Keeping -> Some (fun k -> Effect.Deep.continue k None)
-    | Bound _ -> Some (fun k -> Effect.Deep.continue k None)
-    | Rule _ -> Some (fun k -> Effect.Deep.continue k None)
+    | Accepts (t, f) -> (
+        match where t f.placement with
+        | Nowhere -> Some ()
+        | At _ -> raise (refused "adds to a total"))
+    | Running _ -> Some None
+    | Construct { c = Some (Add _ | Emit _) } -> Some [||]
+    | Within -> Some false
+    | Staging -> Some false
+    | Keeping -> Some None
+    | Bound _ -> Some None
+    | Rule _ -> Some None
     | Open p ->
-        Some
-          (fun k ->
-            if opened p then
-              Effect.Deep.discontinue k (refused "emits to a probe")
-            else Effect.Deep.continue k false)
+        if opened p then raise (refused "emits to a probe") else Some false
     | _ -> None
   in
-  Nx.Rng.refusing "Rune.callback" (fun () ->
-      Effect.Deep.match_with f () { retc = Fun.id; exnc = reraise; effc })
+  Nx.Rng.refusing "Rune.callback" (fun () -> handle { answer } f ())
 
 (* [ys] of the forms [c] declares, or the first path where they differ. *)
 let conform c ys =
@@ -1348,30 +1383,21 @@ and gathering : 'a. ?lanes:bool -> (unit -> 'a) -> 'a =
         ignore (perform (Emit (if lanes then unlaned em else em))))
       (List.sort (fun (a, _) (b, _) -> Int.compare a b) !sites)
   in
-  let effc (type a) (e : a Effect.t) :
-      ((a, _) Effect.Deep.continuation -> _) option =
+  let answer (type a) (e : a Effect.t) : a option =
     match e with
     | Construct { c = Some (Emit em) } ->
-        Some
-          (fun k ->
-            keep em;
-            Effect.Deep.continue k [||])
+        keep em;
+        Some [||]
     | _ -> None
   in
-  let exnc x =
-    let bt = Printexc.get_raw_backtrace () in
-    flush ();
-    Printexc.raise_with_backtrace x bt
-  in
-  Effect.Deep.match_with f ()
-    {
-      retc =
-        (fun r ->
-          flush ();
-          r);
-      exnc;
-      effc;
-    }
+  match handle { answer } f () with
+  | r ->
+      flush ();
+      r
+  | exception x ->
+      let bt = Printexc.get_raw_backtrace () in
+      flush ();
+      Printexc.raise_with_backtrace x bt
 
 (* One site's rows, in order, as one emission: its arrays concatenated along the
    axis after its lanes, and their masks where one has a mask. *)
@@ -1867,32 +1893,26 @@ let gathered f =
         | _ -> None)
       !sums
   in
-  let effc (type a) (e : a Effect.t) :
-      ((a, _) Effect.Deep.continuation -> _) option =
+  let answer (type a) (e : a Effect.t) : a option =
     match e with
-    | Running (t, f) ->
-        Some
-          (fun k ->
-            match find t f.placement (shape_of f) with
-            | Some r -> Effect.Deep.continue k (Some !r)
-            | None when Option.is_none (running t f) ->
-                Effect.Deep.continue k None
-            | None ->
-                let shape = shape_of f and zero = neg_zero f.dtype in
-                let r = ref (Nx.full_at f.placement f.dtype shape zero) in
-                sums := Gathered (t, r) :: !sums;
-                Effect.Deep.continue k (Some !r))
+    | Running (t, f) -> (
+        match find t f.placement (shape_of f) with
+        | Some r -> Some (Some !r)
+        | None when Option.is_none (running t f) -> Some None
+        | None ->
+            let shape = shape_of f and zero = neg_zero f.dtype in
+            let r = ref (Nx.full_at f.placement f.dtype shape zero) in
+            sums := Gathered (t, r) :: !sums;
+            Some (Some !r))
     | Replace (t, f, x) -> (
         match find t f.placement (shape_of f) with
         | Some r ->
-            Some
-              (fun k ->
-                r := x;
-                Effect.Deep.continue k ())
+            r := x;
+            Some ()
         | None -> None)
     | _ -> None
   in
-  let y = Effect.Deep.match_with f () { retc = Fun.id; exnc = reraise; effc } in
+  let y = handle { answer } f () in
   List.iter (fun (Gathered (t, r)) -> add_to t !r) (List.rev !sums);
   y
 
@@ -2602,20 +2622,16 @@ let pp ppf p =
 (* A construct leaving the extent is answered outside it, where its emissions
    would offer: it is performed without them. *)
 let silenced f =
-  let effc (type a) (e : a Effect.t) :
-      ((a, _) Effect.Deep.continuation -> _) option =
+  let answer (type a) (e : a Effect.t) : a option =
     match e with
-    | Open _ -> Some (fun k -> Effect.Deep.continue k false)
-    | Construct { c = Some (Emit _) } ->
-        Some (fun k -> Effect.Deep.continue k [||])
+    | Open _ -> Some false
+    | Construct { c = Some (Emit _) } -> Some [||]
     | Construct { c = Some c } when List.exists (fun p -> p.emits) (carried c)
       ->
-        Some
-          (fun k ->
-            Effect.Deep.continue k (perform (map_programs unobserved c)))
+        Some (perform (map_programs unobserved c))
     | _ -> None
   in
-  Effect.Deep.match_with f () { retc = Fun.id; exnc = reraise; effc }
+  handle { answer } f ()
 
 (* Whether [p] or a program it carries emits to a probe a collect of which is
    open. *)
