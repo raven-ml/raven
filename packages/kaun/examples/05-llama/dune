@@ -27,9 +27,7 @@
   jsont.bytesrw
   nx
   nx.io
-  rig.disk
-  rune
-  unix))
+  rune))
 
 (executables
  (names main validate)

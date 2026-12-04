@@ -237,8 +237,6 @@
   dune
   (nx
    (= :version))
-  (rig
-   (= :version))
   (lz
    (= :version))
   logs

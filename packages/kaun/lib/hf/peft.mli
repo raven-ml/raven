@@ -197,10 +197,10 @@ val save : string -> 'c t -> unit
     {!load} reads.
 
     It removes [adapter_config.json], writes [adapter_model.safetensors], then
-    writes [adapter_config.json], each file as {!Nx_io.save_safetensors}
-    replaces one. A crash before the removal leaves the files [dir] held, and
-    one after the last write the new files. A crash between the two leaves [dir]
-    without a config, which {!load} refuses.
+    writes [adapter_config.json], each file beside its name and then renamed
+    over it. A save stopped before the removal leaves the files [dir] held, and
+    one stopped between the two leaves [dir] without a config, which {!load}
+    refuses.
 
     Raises [Invalid_argument], before it changes a file of [dir]:
     - naming the module, if it is in both lists or twice in one, its factors are

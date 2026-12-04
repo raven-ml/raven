@@ -5365,14 +5365,11 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
-- The Llama example's `finetune.exe --merged DIR` writes the files it copies
-  whole, as it writes the merged weights, so a crash leaves no torn
-  `tokenizer.json`.
-- `Kaun_hf.Peft.save` writes `adapter_config.json` with
-  `Rig_disk.replace`, as `Nx_io` writes the factors: it syncs the directory
-  after the rename, and a refused rename keeps the new config, which the
-  `Failure` names. Downloads into the hub's cache and the datasets' files are
-  written the same way, so a power loss on macOS no longer leaves a torn file.
+- The Llama example's `finetune.exe --merged DIR` writes each file it copies
+  beside its name and renames it into place, so a failed copy leaves no torn
+  `tokenizer.json`. It wrote over the file in place.
+- `Kaun_hf.Peft.save` keeps the new `adapter_config.json` when its rename is
+  refused, and the `Failure` names it, where it removed it.
 - `Lora.make`, `Lora.place` and `Kaun_hf.Peft.to_adapters` lay the factors of
   a matrix that devices cut along both of its axes, each as the matrix along
   the axis it shares, where they raised.
@@ -5421,16 +5418,13 @@ its lock and from samples the dashboard saw arrive.
 - `Kaun_hf` and `Kaun_datasets` run the first `curl` of `PATH`, where on
   Windows the system's own `curl.exe` ran ahead of it. With `PATH` unset no
   curl is found, where Linux and macOS fell back to `/bin` and `/usr/bin`.
-- `Kaun_hf` syncs a download before renaming it into its cache path, so a
-  crash or a power loss leaves no empty or partial file there that later
-  calls take as cached. A file in the cache path's directories raises
-  `Failure` naming the URL, not `Sys_error` or `Unix_error`.
+- `Kaun_hf` raises `Failure` naming the URL for a file in the cache path's
+  directories, not `Sys_error` or `Unix_error`.
 - `Kaun_datasets` raises `Failure` naming the URL when curl cannot be run
   for a reason other than its absence, or the download's file cannot be
-  made or synced, where `Unix_error` escaped. Decompressing keeps a file
-  another process completed meanwhile when the rename fails, as Windows's
-  does while that process holds the file open, where `Unix_error`
-  escaped.
+  made, where `Unix_error` escaped. Decompressing keeps a file another
+  process completed meanwhile when the rename fails, as Windows's does while
+  that process holds the file open, where `Unix_error` escaped.
 - `Kaun_hf` raises `Failure` naming the URL when curl cannot be run, as for
   a repo id, revision, file or URL holding a NUL, or a `curl` on `PATH`
   that cannot be executed, and when a download cannot be renamed into

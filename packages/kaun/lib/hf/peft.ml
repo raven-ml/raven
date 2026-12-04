@@ -704,16 +704,31 @@ let save (type c) dir (t : c t) =
     | Sys_error m | Failure m -> failf by "%s" m
   in
   let weights_path = Filename.concat dir weights_file in
-  (* A refused rename keeps the [which] config, as Nx_io keeps new factors. *)
+  (* The config is written beside [config_path] and renamed over it. A refused
+     rename keeps the [which] config, as Nx_io keeps new factors. *)
   let write_config which text =
-    try
-      Rig_disk.replace config_path (fun fd ->
-          write_all fd text 0 (String.length text))
-    with Unix.Unix_error (e, "rename", file) ->
-      failwith
-        (Printf.sprintf
-           "%s: cannot be replaced (%s); the %s config is kept as %s"
-           config_path (Unix.error_message e) which file)
+    let tmp, oc =
+      Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o644 ~temp_dir:dir
+        ("." ^ config_file ^ ".")
+        ".tmp"
+    in
+    match
+      Fun.protect
+        ~finally:(fun () -> close_out_noerr oc)
+        (fun () ->
+          write_all (Unix.descr_of_out_channel oc) text 0 (String.length text);
+          close_out oc)
+    with
+    | exception e ->
+        (try Sys.remove tmp with Sys_error _ -> ());
+        raise e
+    | () -> (
+        try Unix.rename tmp config_path
+        with Unix.Unix_error (e, _, _) ->
+          failwith
+            (Printf.sprintf
+               "%s: cannot be replaced (%s); the %s config is kept as %s"
+               config_path (Unix.error_message e) which tmp))
   in
   writing dir (fun () -> Kaun_download.mkdir_p dir);
   let old =

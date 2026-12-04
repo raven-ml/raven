@@ -4,4 +4,4 @@
 (library
  (name kaun_download)
  (package kaun)
- (libraries rig.disk unix))
+ (libraries unix))

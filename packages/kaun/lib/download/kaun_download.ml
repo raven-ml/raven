@@ -50,14 +50,30 @@ let rec mkdir_p path =
 
 (* Files written whole *)
 
-(* A caller writes a path it found absent, so a path that exists when the rename
-   is refused was written meanwhile, by another process: it is kept, and the new
-   file removed. *)
+(* [open_temp_file] skips a name that a crashed run left behind. *)
 let write path f =
-  try Rig_disk.replace ~perm:0o644 path f
-  with Unix.Unix_error (_, "rename", file) as e ->
-    (try Sys.remove file with Sys_error _ -> ());
-    if not (Sys.file_exists path) then raise e
+  let tmp, oc =
+    Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o644
+      ~temp_dir:(Filename.dirname path)
+      (Filename.basename path ^ ".")
+      ".tmp"
+  in
+  let remove () = try Sys.remove tmp with Sys_error _ -> () in
+  match
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr oc)
+      (fun () ->
+        f (Unix.descr_of_out_channel oc);
+        close_out oc)
+  with
+  | () -> (
+      try Unix.rename tmp path
+      with Unix.Unix_error _ as e ->
+        remove ();
+        if not (Sys.file_exists path) then raise e)
+  | exception e ->
+      remove ();
+      raise e
 
 let rec write_all fd b off n =
   if n > 0 then
@@ -229,4 +245,6 @@ let file ?(headers = []) ?sha256 ~url path =
     (try mkdir_p (Filename.dirname path)
      with Failure m -> failwith (Printf.sprintf "%s: %s" url m));
     write path (fetch ~headers ?sha256 ~url)
-  with Unix.Unix_error (e, fn, arg) -> failwith (err_unix url e fn arg)
+  with
+  | Unix.Unix_error (e, fn, arg) -> failwith (err_unix url e fn arg)
+  | Sys_error m -> failwith (Printf.sprintf "%s: %s" url m)
