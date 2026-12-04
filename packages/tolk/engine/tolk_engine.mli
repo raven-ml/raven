@@ -331,14 +331,14 @@ val compile :
   inputs:Ops.t list ->
   Ops.t ->
   Ops.t * (string * int) list
-(** [compile ~beam ~search ~devices ~held_bufs ~inputs sink] is the
-    schedule {!link} takes: what {!Tolk.Jit.jit_lower} makes of [sink]'s
-    schedule ({!Tolk.Schedule.create_linear_with_vars}
-    [~capturing:true], each device given what its renderer tells of its
-    kernels, {!Tolk.Heuristic.val-cores}: its tensor cores, and whether it runs
-    a kernel's points at once), and the variables of its capture, compiled
-    for each device name's device. A later process that compiles an equal
-    [sink], up to the numbers of its ranges and storage
+(** [compile ~beam ~search ~devices ~held_bufs ~inputs sink] is the schedule
+    {!link} takes: what {!Tolk.Jit.jit_lower} makes of [sink]'s schedule
+    ({!Tolk.Schedule.create_linear_with_vars} [~capturing:true], [held_bufs] and
+    [inputs] being the storage the schedule is given, each device given what its
+    renderer tells of its kernels, {!Tolk.Heuristic.val-cores}: its tensor
+    cores, and whether it runs a kernel's points at once), and the variables of
+    its capture, compiled for each device name's device. A later process that
+    compiles an equal [sink], up to the numbers of its ranges and storage
     ({!Tolk.Schedule.numbered}), with the same inputs and held buffers in the
     same places, the same settings that shape compilation
     ({!Tolk.Jit.shaping}), devices of the same names, renderers and compilers,

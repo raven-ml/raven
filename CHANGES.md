@@ -1983,6 +1983,14 @@ its lock and from samples the dashboard saw arrive.
 
 ### Tolk (new)
 
+- Outside a loop's or a call's body, a ready kernel that makes no storage runs
+  first, so an update that writes over its arguments runs once its gradient is
+  made; storage is counted by the whole buffer, through its views.
+  `Schedule.create_schedule` takes a `Schedule.scope` (`Own slots`,
+  `Loop_body`, `Call_body`) as its first argument.
+- `Schedule.create_schedule` and `create_linear_with_vars` count storage a
+  schedule is given at no step of their order: its last reader ran as one that
+  frees storage. A schedule is kept per body and scope.
 - On Windows, `Helpers.Diskcache` keeps entries under a `Helpers.cachedb` whose
   full path has up to 158 characters, within the 259 a Windows path holds.
 - `Compiler_cpu.registers arch` returns a function that asks the Clang

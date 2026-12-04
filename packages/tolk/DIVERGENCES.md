@@ -5167,11 +5167,11 @@ and an initial value is added after it (D260).
   several devices › programs` and `› maps over a cut axis › partials give
   eager's bits, their programs do not grow`, and `rune jit › fully sharded`.
 
-## D183. Ready kernels run by their number, those that free storage first
+## D183. Ready kernels run by their number, those that make no storage or free it first
 
 `Schedule.storage_order` keeps both parts.
 
-### Ready kernels run by their number, and one that frees storage first
+### Ready kernels run by their number, and one that makes no storage or frees it first
 
 - **tinygrad:** `schedule/__init__.py` `create_schedule`'s linearize (Kahn's
   algorithm over a FIFO `deque`, so ready kernels run in the order they became
@@ -5182,19 +5182,34 @@ and an initial value is added after it (D260).
   counts it; `Tolk_engine.footprint`, which counts what a link of the
   order makes. `Ops.call_info`'s `loop`, which tinygrad's `CallInfo` has
   not and `Ops.pp_arg` leaves out: set on a call that an end over loop
-  ranges holds before the schedule enters its body, and read, with
-  `schedule_key`, when the body is scheduled.
+  ranges holds before the schedule enters its body. `Schedule.scope`:
+  `Own slots` for the body of the call a schedule makes of the values it
+  realizes, which `create_linear_with_vars` schedules after the rewrite
+  has scheduled its calls, the slots those of the parameters its `~held`
+  binds; `Loop_body` for a call marked `loop`; `Call_body` for any other.
+  `create_schedule` takes it as its first argument, and `schedule_key`
+  holds it.
 - **Differs:** a ready kernel runs by its number, its place in the order
   `Ops.toposort` of the kernel graph meets it (each kernel after what it
   reads), so where the walk reaches a value's readers right after it, the
-  value is made just before them. A ready kernel that frees storage, being the
+  value is made just before them. In a schedule's own body, that of no loop
+  and of no other call, a ready kernel that makes no storage runs before the
+  others, so an update that writes over its arguments runs once its gradient
+  is made. Then, there and in every body, a ready kernel that frees storage,
+  being the
   last to take storage an earlier kernel made, and that on no device makes
-  more than it frees, runs before the others, bytes counted unrounded. The
-  storage a kernel writes lives from the first kernel that takes it to the
-  last; storage only kernels read lives throughout, and so do the
-  parameters of a body an end over loop ranges holds, storage the body is
-  given, whatever the loop's number of trips, one included, where the loop
-  folds and the call inlines into its caller. Where the walk reaches each
+  more than it frees, runs before the others, bytes counted unrounded.
+  Storage is counted by the buffer: the first kernel that takes a buffer a
+  kernel writes makes all of it and the last frees it, through whichever
+  views. Storage only kernels read lives throughout, and so does storage the
+  schedule is given, whichever kernels write it or a view of it: the
+  parameters of the
+  schedule's own body bound to `held`, as a compiled program's arguments
+  and results are, and the parameters of a body an end over loop ranges
+  holds, storage the body is given, whatever the loop's number of trips,
+  one included, where the loop folds and the call inlines into its caller.
+  The body of any other call counts its parameters as its kernels take
+  them. Where the walk reaches each
   of two independent chains whole, as from a sum of their results, each
   runs to its end before the other begins; where the sink lists their parts interleaved, the numbers
   interleave them too. The order is a postorder that takes a node's sources
@@ -5225,7 +5240,40 @@ and an initial value is added after it (D260).
   1,032,340, 811,156 and 667,796, below the 1,443,588, 1,034,004, 812,820
   and 669,460 of separate arrays. The 1 chunk row comes from the remats'
   loops of one trip, which fold and inline: their callers' storage is no
-  more made by a store in the inlined body. The order interleaves devices, so a
+  more made by a store in the inlined body. Storage the schedule is given,
+  as rune's compiled programs are given their arguments and results:
+  counted as its kernels take it, a given buffer was freed by its last
+  reader, which ran before a lower-numbered ready kernel. In the recorded
+  program `copy_of_overwritten` the kernel that makes `x * 3`, the last
+  reader of the given `x`, ran before the copy that frees the saved run of
+  `x`, and the host's arena held 768 bytes where it holds 512. A kernel
+  that makes no storage first, in a schedule's own body: by number, the
+  updates of an optimizer's step run after every gradient is made, so the
+  gradients of all leaves live at once. An Adam step over two leaves, each
+  gradient of 4,000 bytes, holds 10,000 bytes by number and 6,000 under the
+  rule. On the host, a Llama training step of 16 layers over parameters
+  stored at bfloat16 held 103,461,808 bytes and holds 53,907,376, and with
+  remat 101,793,712 and 75,799,728. Measured with this rule alone, while
+  rune lent a donated argument only to a result that read it at its own
+  index alone: of 60 such footprints 13 fall and 4
+  rise, by 768 to 46,336 bytes (float32 and float32 masters without remat
+  at 8 layers, 27,392 and 46,336). The steps with remat at float32 and over
+  float32 masters cast inside the remat do not move: 101,006,464 and
+  101,010,048 bytes at 16 layers, 201,738,880 and 201,742,464 at 32.
+  Counted by its view, a kernel that writes a
+  piece of a buffer through a view of its own made nothing the order
+  counted, and the rule would run every such piece before any other
+  kernel. In a body the rule is off: a parameter the body writes is a
+  result its caller holds through the call or a temporary of one trip, and
+  the body cannot tell which. The prototype measured before this rule
+  landed ran it in every body but a loop's: a back edge's (a switch's
+  branches, a loop that stops) and a compiled call's that no loop holds.
+  This rule does not. None of rune's measured programs holds such a body;
+  tolk's recorded `precompiled_function` and `chained_functions` do. The
+  rule costs placement: the gradient of a
+  chain of 2 and of 8 blocks over the whole batch holds 1,015,840 and
+  3,178,624 bytes on the host, 32,768 more than without it. The order
+  interleaves devices, so a
   data-parallel step over 16 software devices makes 1018 `Submit` steps;
   preferring, among each kind of ready kernel, one on the last kernel's
   device raised four of rune's five `fully sharded` cases over their bounds.
@@ -5234,9 +5282,18 @@ and an initial value is added after it (D260).
   unmeasured on fudge.
 - **Pinned by:** the Schedule suite (`test/schedule/schedule`):
   `create_schedule › a kernel that frees storage runs before one that only
-  makes it`, `› pieces of one value are each read before the
+  makes it`, `› a kernel that writes storage the schedule is given makes
+  none`, `› a parameter that views storage the schedule is given is given`,
+  `› an update that makes no storage runs once its gradient is made,
+  outside a body`, `› the first kernel to write a piece of a buffer makes
+  all of it`, `› pieces of one value are each read before the
   next is made` and `› chains the walk reaches whole run one after the
-  other`; `create_linear_with_vars › loops of calls › a loop's body makes
+  other`; `create_linear_with_vars › schedules a body once › a body given
+  other storage is scheduled apart, in its own order`, `› a parameter that
+  views held storage is given`, `› by default every buffer the program
+  names is given`, `› a graph scheduled as a schedule's own and as a call's
+  body is scheduled apart, in its own order`, `› loops of calls ›
+  a loop's body makes
   and frees its own storage`, `› a loop's body and the body called once are
   scheduled apart` and `› a carry's read keeps its region's store after it,
   read directly or through storage`;
@@ -5256,8 +5313,9 @@ and an initial value is added after it (D260).
   no storage runs first, by its number; only where none does, one that on no
   device makes more than it frees. A kernel holds what it makes beside what
   it reads, so one that frees much but makes some raises what a schedule
-  holds at once where one that only frees does not. tinygrad has no such
-  order.
+  holds at once where one that only frees does not. In a schedule's own
+  body the first rule of D183 runs it, as a kernel that makes no storage.
+  tinygrad has no such order.
 - **Reason:** (b): rune's fully sharded training (RFC 0005's memory bound),
   whose split programs' storage is planned by each buffer's life (D173). At
   the end of a closing, the copy of a device's own slot of the last piece is

@@ -251,7 +251,7 @@ let schedules =
        (fun name ->
          Golden.graph
            (schedule_of name ^ ".golden")
-           (fun () -> Schedule.create_schedule (program name)))
+           (fun () -> Schedule.create_schedule (Own []) (program name)))
        kernel_graphs)
 
 (* Values
@@ -397,7 +397,7 @@ let runs_in_order name =
       equal (list write)
         (Kernel_graphs.writes ~vars ~params ~buffers kg)
         (Kernel_graphs.linear_writes ~vars ~params ~buffers
-           (Schedule.create_schedule kg)))
+           (Schedule.create_schedule (Own []) kg)))
 
 let ordered =
   group
@@ -496,7 +496,8 @@ let keeps kg =
   let buffers = filled kg in
   equal (list write)
     (Kernel_graphs.writes ~buffers kg)
-    (Kernel_graphs.linear_writes ~buffers (Schedule.create_schedule kg))
+    (Kernel_graphs.linear_writes ~buffers
+       (Schedule.create_schedule (Own []) kg))
 
 let allocs_of linear =
   List.filter (fun n -> Ops.op n = Alloc) (Ops.toposort ~calls:Skip linear)
@@ -510,7 +511,7 @@ let swap () =
   let a = copies ~into:x ~from:y and b = copies ~into:y ~from:x in
   let kg = Ops.sink [ Ops.after x [ a ]; Ops.after y [ b ] ] in
   keeps kg;
-  equal int 1 (List.length (allocs_of (Schedule.create_schedule kg)))
+  equal int 1 (List.length (allocs_of (Schedule.create_schedule (Own []) kg)))
 
 (* A cycle of two kernels, one copying the first four floats of [y] into [x]'s,
    the other [x]'s into [y]'s, [x] of [nx] floats and [y] of [ny]: each
@@ -530,7 +531,8 @@ let fewest_bytes () =
       equal (list int)
         ~msg:(Printf.sprintf "the floats copied, x of %d and y of %d" nx ny)
         [ min nx ny ]
-        (List.map Shape.max_numel (allocs_of (Schedule.create_schedule kg))))
+        (List.map Shape.max_numel
+           (allocs_of (Schedule.create_schedule (Own []) kg))))
     [ (16, 4); (4, 16) ]
 
 (* The kernel graph of read_overwritten_through: [b + (a * 3)], where [b] read
@@ -547,7 +549,7 @@ let chain () =
   let kg = Ops.sink [ Ops.after x [ a ]; Ops.after y [ b ] ] in
   equal (list uop)
     [ a; copies ~into:y ~from:x ]
-    (Ops.src (Schedule.create_schedule kg))
+    (Ops.src (Schedule.create_schedule (Own []) kg))
 
 let overwrite () =
   (* the second kernel writes the state the first left *)
@@ -557,7 +559,7 @@ let overwrite () =
   let kg = Ops.sink [ Ops.after (Ops.after x [ a ]) [ b ] ] in
   equal (list uop)
     [ a; copies ~into:x ~from:z ]
-    (Ops.src (Schedule.create_schedule kg))
+    (Ops.src (Schedule.create_schedule (Own []) kg))
 
 (* [b] reads x both before and after [a] overwrites it, and reads in its
    argument 1 the state after, or the state before. *)
@@ -592,7 +594,7 @@ let read_by_two () =
     Ops.sink [ Ops.after x [ a ]; Ops.after z [ b ]; Ops.after w [ c ] ]
   in
   keeps kg;
-  equal int 1 (List.length (allocs_of (Schedule.create_schedule kg)))
+  equal int 1 (List.length (allocs_of (Schedule.create_schedule (Own []) kg)))
 
 (* One kernel reads [x] and [y] as they were and waits for the overwrite of
    each. *)
@@ -631,7 +633,7 @@ let copy_keeps_phase () =
   let phases =
     List.filter_map
       (fun n -> match Ops.arg n with Param p -> Some p.phase | _ -> None)
-      (allocs_of (Schedule.create_schedule kg))
+      (allocs_of (Schedule.create_schedule (Own []) kg))
   in
   equal (list int) [ 4 ] phases
 
@@ -640,13 +642,13 @@ let not_an_effect () =
   let kg = Ops.sink [ Ops.after x [ Ops.float 2.0 ] ] in
   let const = Format.asprintf "%a" Op.pp Const in
   raises_match (Exn.invalid_arg ~sub:const) (fun () ->
-      Schedule.create_schedule kg)
+      Schedule.create_schedule (Own []) kg)
 
 let not_storage () =
   let x = param 0 in
   let kg = Ops.sink [ Ops.after x [ copies ~into:x ~from:(Ops.float 2.0) ] ] in
   raises_match (Exn.invalid_arg ~sub:"buffer state") (fun () ->
-      Schedule.create_schedule kg)
+      Schedule.create_schedule (Own []) kg)
 
 let loop () = Ops.range ~axis_type:Loop (Int 4) [ 0 ]
 
@@ -656,7 +658,7 @@ let ended () =
   let kg = Ops.sink [ Ops.after x [ Ops.end_ a [ loop () ] ] ] in
   equal (list uop)
     [ Ops.end_ a [ loop () ] ]
-    (Ops.src (Schedule.create_schedule kg))
+    (Ops.src (Schedule.create_schedule (Own []) kg))
 
 let loop_after_writer () =
   let x = param 0 and y = param 1 in
@@ -665,7 +667,7 @@ let loop_after_writer () =
   let kg = Ops.sink [ Ops.after x [ l ] ] in
   equal (list uop)
     [ w; Ops.end_ (copies ~into:x ~from:y) [ loop () ] ]
-    (Ops.src (Schedule.create_schedule kg))
+    (Ops.src (Schedule.create_schedule (Own []) kg))
 
 let loop_before_overwriter () =
   let x = param 0 and y = param 1 in
@@ -674,7 +676,7 @@ let loop_before_overwriter () =
   let kg = Ops.sink [ Ops.after x [ l ]; Ops.after y [ o ] ] in
   equal (list uop)
     [ l; copies ~into:y ~from:x ]
-    (Ops.src (Schedule.create_schedule kg))
+    (Ops.src (Schedule.create_schedule (Own []) kg))
 
 let ended_store () =
   let x = param 0 in
@@ -683,7 +685,7 @@ let ended_store () =
       [ Ops.after x [ Ops.end_ (Ops.store x (Ops.float 2.0)) [ loop () ] ] ]
   in
   raises_match (Exn.invalid_arg ~sub:"loops over a call") (fun () ->
-      Schedule.create_schedule kg)
+      Schedule.create_schedule (Own []) kg)
 
 let bound_argument () =
   let x = param 0 and y = param 1 in
@@ -696,15 +698,17 @@ let bound_argument () =
   let kg = Ops.sink [ Ops.after x [ a ] ] in
   equal (list uop)
     [ copies ~into:x ~from:y ]
-    (Ops.src (Schedule.create_schedule kg))
+    (Ops.src (Schedule.create_schedule (Own []) kg))
 
 (* Order
 
-   Of the ready kernels, the first by number that frees storage and makes none
-   runs, else the first that frees storage and on no device makes more than it
-   frees, else the first by number, the order the depth-first walk of the sink
-   meets it. Storage that kernels write lives from the first kernel that takes
-   it to the last. Each parameter below holds four floats. *)
+   Of the ready kernels, in a schedule's own graph, the first by number that
+   makes no storage runs. Else the first that frees storage and makes none, else
+   the first that frees storage and on no device makes more than it frees, else
+   the first by number, the order the depth-first walk of the sink meets it.
+   Storage that kernels write is counted by the buffer, from the first kernel
+   that takes it to the last, unless the schedule is given it. Each parameter
+   below holds four floats unless it says its size. *)
 
 (* [a] makes [t], [c] makes [w] from [y], which no kernel writes, and [b] makes
    [z] from [t], its last reader: [b] makes as much as it frees. *)
@@ -719,7 +723,7 @@ let frees_first () =
   in
   equal (list uop)
     [ a; copies ~into:z ~from:t; c ]
-    (Ops.src (Schedule.create_schedule kg))
+    (Ops.src (Schedule.create_schedule (Own []) kg))
 
 (* Two chains, [a1] then [b1] and [a2] then [b2], each kernel making a value
    from the one before: [a1] and [a2] are ready at the start, and [b1], which
@@ -742,7 +746,7 @@ let chains_apart () =
   in
   equal (list uop)
     [ a1; copies ~into:z1 ~from:t1; a2; copies ~into:z2 ~from:t2 ]
-    (Ops.src (Schedule.create_schedule kg))
+    (Ops.src (Schedule.create_schedule (Own []) kg))
 
 (* [p] makes a value that [s1] and [s2] each read into a piece of their own,
    which [c1] and [c2] read: each piece is read before the next is made. *)
@@ -773,7 +777,7 @@ let pieces_interleave () =
       copies ~into:s2 ~from:p;
       copies ~into:o2 ~from:s2;
     ]
-    (Ops.src (Schedule.create_schedule kg))
+    (Ops.src (Schedule.create_schedule (Own []) kg))
 
 (* [ms] makes [s] from [t], then [k] reads [t] last and makes [n], and [r] reads
    [s] last into [o], which [m] made: both free, [k] as much as it makes and [r]
@@ -800,7 +804,171 @@ let only_frees_first () =
       copies ~into:o ~from:s;
       copies ~into:n ~from:t;
     ]
-    (Ops.src (Schedule.create_schedule kg))
+    (Ops.src (Schedule.create_schedule (Own []) kg))
+
+(* [mt] makes [t] from [y] and [ms] makes [s] from [t]; then two kernels are
+   ready, numbered in this order: [k] reads [t] last and makes [n], and [r]
+   reads [s] last into [o]. Given [o], [r] frees [s] and makes nothing, so it
+   runs first; [k] makes [n], as much as it frees. Were [o] not given, [r] would
+   make it, as much as it frees too, and [k], the lower numbered, would run
+   first. [given] is the slot of [o]'s storage. *)
+let given_counts_at_no_step ~given o =
+  let y = param 1 in
+  let t = param 4 and s = param 5 and n = param 6 in
+  let mt = copies ~into:t ~from:y in
+  let tv = Ops.after t [ mt ] in
+  let ms = copies ~into:s ~from:tv in
+  let k = copies ~into:n ~from:tv in
+  let r = copies ~into:o ~from:(Ops.after s [ ms ]) in
+  let kg =
+    Ops.sink [ tv; Ops.after s [ ms ]; Ops.after n [ k ]; Ops.after o [ r ] ]
+  in
+  let made_s = copies ~into:s ~from:t
+  and made_n = copies ~into:n ~from:t
+  and stored_o = copies ~into:o ~from:s in
+  equal (list uop) ~msg:"given o"
+    [ mt; made_s; stored_o; made_n ]
+    (Ops.src (Schedule.create_schedule (Own [ 1; given ]) kg));
+  equal (list uop) ~msg:"given nothing"
+    [ mt; made_s; made_n; stored_o ]
+    (Ops.src (Schedule.create_schedule (Own []) kg))
+
+(* [p], a view of the storage [w] ({!Ops.whole}): a parameter of its own that
+   names [w] as its second source. *)
+let view_of w p = Ops.replace p ~src:(Ops.src p @ [ w ])
+
+(* Storage of [n] floats: a parameter in [slot], and a buffer of the graph's
+   own. *)
+let floats n slot = Shape.param ~shape:[ Int n ] ~device:cpu slot Float32
+let own_floats n slot = Ops.new_buffer ~slot cpu n Float32
+
+(* The most bytes of the floats [made] that live at a step of [calls], each from
+   the first call that takes it, through a view too, to the last. *)
+let live_peak made calls =
+  let takes c b = List.memq b (List.map Ops.whole (Memory.taken c)) in
+  let life b =
+    let steps = List.mapi (fun i c -> if takes c b then [ i ] else []) calls in
+    let steps = List.concat steps in
+    (List.fold_left min max_int steps, List.fold_left max min_int steps)
+  in
+  let lives = List.map (fun b -> (life b, 4 * Shape.max_numel b)) made in
+  let live i =
+    let add n ((first, last), bytes) =
+      if first <= i && i <= last then n + bytes else n
+    in
+    List.fold_left add 0 lives
+  in
+  List.fold_left max 0 (List.mapi (fun i _ -> live i) calls)
+
+(* An Adam step over two leaves. [k0] makes [a1] from [y] and [k1] makes [a2]
+   from [a1]; [k2] makes [g2], the second leaf's gradient, from [a2]; [k3] makes
+   [d1] from [a2] and [k4] makes [g1], the first leaf's gradient, from [a1] and
+   [d1]: the walk numbers them so. Then three updates read [g2] and three read
+   [g1], each writing over a moment or a weight, a parameter. A gradient holds
+   4,000 bytes, any other value made 1,000.
+
+   In a schedule's own graph, given its parameters, the updates of the second
+   leaf make no storage once [k2] has run: they run before [k3], and [g2] is
+   freed before [g1] is made. 6,000 bytes live at most.
+
+   In a body no kernel runs for making nothing. [k3] frees [a2] and makes as
+   much, [k4] makes more than it frees, and no update frees a gradient before
+   the other two of its leaf have run: the kernels run by their numbers, as they
+   did, and both gradients live at once, 10,000 bytes. *)
+let adam_step () =
+  let y = floats 250 0 in
+  let state = List.init 6 (fun i -> floats 1000 (1 + i)) in
+  let a1 = own_floats 250 10 and a2 = own_floats 250 11 in
+  let d1 = own_floats 250 12 in
+  let g2 = own_floats 1000 13 and g1 = own_floats 1000 14 in
+  let k0 = copies ~into:a1 ~from:y in
+  let a1v = Ops.after a1 [ k0 ] in
+  let k1 = copies ~into:a2 ~from:a1v in
+  let a2v = Ops.after a2 [ k1 ] in
+  let k2 = copies ~into:g2 ~from:a2v in
+  let g2v = Ops.after g2 [ k2 ] in
+  let k3 = copies ~into:d1 ~from:a2v in
+  let k4 = reads ~into:g1 ~from:a1v [ Ops.after d1 [ k3 ] ] in
+  let g1v = Ops.after g1 [ k4 ] in
+  let gradient i = if i < 3 then (g2v, g2) else (g1v, g1) in
+  let update i s = Ops.after s [ copies ~into:s ~from:(fst (gradient i)) ] in
+  let kg = Ops.sink (g2v :: g1v :: List.mapi update state) in
+  (* The calls as a schedule runs them, on storage. *)
+  let made =
+    [
+      k0;
+      copies ~into:a2 ~from:a1;
+      copies ~into:g2 ~from:a2;
+      copies ~into:d1 ~from:a2;
+      reads ~into:g1 ~from:a1 [ d1 ];
+    ]
+  in
+  let updates =
+    List.mapi (fun i s -> copies ~into:s ~from:(snd (gradient i))) state
+  in
+  let by_number = made @ updates in
+  let second, first =
+    ( List.filteri (fun i _ -> i < 3) updates,
+      List.filteri (fun i _ -> i >= 3) updates )
+  in
+  let hoisted =
+    List.filteri (fun i _ -> i < 3) made
+    @ second
+    @ List.filteri (fun i _ -> i >= 3) made
+    @ first
+  in
+  let temporaries = [ a1; a2; d1; g2; g1 ] in
+  let own = Schedule.create_schedule (Own [ 0; 1; 2; 3; 4; 5; 6 ]) kg in
+  equal (list uop) ~msg:"the schedule's own" hoisted (Ops.src own);
+  equal int ~msg:"bytes live in the schedule's own" 6000
+    (live_peak temporaries (Ops.src own));
+  List.iter
+    (fun (msg, scope) ->
+      let body = Schedule.create_schedule scope kg in
+      equal (list uop) ~msg by_number (Ops.src body);
+      equal int ~msg:("bytes live in " ^ msg) 10000
+        (live_peak temporaries (Ops.src body)))
+    [
+      ("a loop's body", Schedule.Loop_body);
+      ("a call's body", Schedule.Call_body);
+    ]
+
+(* Eight kernels each write four floats of [g], of thirty-two, through a view of
+   their own. [m] makes [t] from [y]; the pieces read [y]; [r] reads [t] into
+   [o], and [z] reads [t] and [g] into [o2]: the walk numbers them [m], the
+   pieces, [r], [z], and [m] and every piece are ready at the start. [y], [o]
+   and [o2] are given.
+
+   The first kernel that takes [g] makes all of it, so every piece makes storage
+   until one has run. [m] runs, by its number; then [r], which makes nothing;
+   then the first piece, which makes [g] and waited for its number; then the
+   seven others make nothing. Counted by its view, which no other kernel takes,
+   each piece would make nothing and the eight would run first. Given [g] too,
+   they do: a view of a parameter the schedule is given is given. *)
+let pieces_of_one_buffer () =
+  let y = param 1 and o = param 2 and o2 = param 3 and t = param 4 in
+  let g = floats 32 5 in
+  let piece i = view_of g (param (10 + i)) in
+  let m = copies ~into:t ~from:y in
+  let tv = Ops.after t [ m ] in
+  let pieces = List.init 8 (fun i -> copies ~into:(piece i) ~from:y) in
+  let gv = Ops.after g pieces in
+  let kg =
+    Ops.sink
+      [
+        tv;
+        gv;
+        Ops.after o [ copies ~into:o ~from:tv ];
+        Ops.after o2 [ reads ~into:o2 ~from:tv [ gv ] ];
+      ]
+  in
+  let r = copies ~into:o ~from:t and z = reads ~into:o2 ~from:t [ g ] in
+  equal (list uop) ~msg:"given y, o and o2"
+    ((m :: r :: pieces) @ [ z ])
+    (Ops.src (Schedule.create_schedule (Own [ 1; 2; 3 ]) kg));
+  equal (list uop) ~msg:"given g too"
+    (pieces @ [ m; r; z ])
+    (Ops.src (Schedule.create_schedule (Own [ 1; 2; 3; 5 ]) kg))
 
 (* Kernel graphs drawn over four storages of four floats. Each write overwrites
    the current states of one storage or two with one kernel, which copies a
@@ -960,7 +1128,7 @@ let graph ws =
 
 let copy_iff_cycle ws =
   let kg, cycle = graph ws in
-  let allocs = allocs_of (Schedule.create_schedule kg) in
+  let allocs = allocs_of (Schedule.create_schedule (Own []) kg) in
   cover "a cycle" cycle;
   cover "no cycle" (not cycle);
   cover "a kernel that two Afters list beside another kernel"
@@ -980,7 +1148,9 @@ let backedge_aliases () =
   let x = param 0 in
   let e = Ops.backedge (copies ~into:x ~from:x) ~loop:r ~cond:flag in
   let made = Schedule.copies () in
-  let linear = Schedule.create_schedule (Ops.sink [ Ops.after x [ e ] ]) in
+  let linear =
+    Schedule.create_schedule (Own []) (Ops.sink [ Ops.after x [ e ] ])
+  in
   (linear, r, flag, Schedule.copies () - made)
 
 let backedge_stays () =
@@ -1015,6 +1185,17 @@ let create_schedule =
         frees_first;
       test "a kernel that only frees runs before one that also makes storage"
         only_frees_first;
+      test "a kernel that writes storage the schedule is given makes none"
+        (fun () -> given_counts_at_no_step ~given:7 (param 7));
+      test "a parameter that views storage the schedule is given is given"
+        (fun () ->
+          given_counts_at_no_step ~given:8 (view_of (param 8) (param 7)));
+      test
+        "an update that makes no storage runs once its gradient is made, \
+         outside a body"
+        adam_step;
+      test "the first kernel to write a piece of a buffer makes all of it"
+        pieces_of_one_buffer;
       test "pieces of one value are each read before the next is made"
         pieces_interleave;
       test "chains the walk reaches whole run one after the other" chains_apart;
@@ -1055,7 +1236,7 @@ let create_schedule =
     ]
 
 let flattening () =
-  let linear = Schedule.create_schedule (program "softmax_kernels") in
+  let linear = Schedule.create_schedule (Own []) (program "softmax_kernels") in
   match Ops.src linear with
   | [ c0; c1; c2 ] ->
       let nested =
@@ -1072,7 +1253,7 @@ let flattening () =
   | calls -> failf "softmax schedules %d kernels" (List.length calls)
 
 let already_flat () =
-  let linear = Schedule.create_schedule (program "softmax_kernels") in
+  let linear = Schedule.create_schedule (Own []) (program "softmax_kernels") in
   equal uop linear
     (Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() linear
        (After_sources Schedule.pm_flatten_linear))
@@ -1619,6 +1800,141 @@ let two_bodies () =
   let second = made (unique "assign") in
   equal (list int) [ 1; 1 ] [ first; second ]
 
+let buffer64 () = Ops.new_buffer cpu 64 Float32
+
+(* The calls of [big]'s schedule, given [held] (default: its own), in order:
+   each named by the first buffer of [names] it takes, one that takes none left
+   out. With the bodies the schedule made anew. *)
+let named_calls ?held names big =
+  let name c =
+    let storage =
+      List.map (fun a -> Ops.buf_uop (Ops.base a)) (Ops.src_without_body c)
+    in
+    Option.map snd (List.find_opt (fun (b, _) -> List.memq b storage) names)
+  in
+  let order = ref [] in
+  let made =
+    made_by (fun () ->
+        with_settings ~debug:0 ~scache:1 (fun () ->
+            let linear, _ =
+              Schedule.create_linear_with_vars ~cores:Cores.host ~capturing:true
+                ?held big
+            in
+            order := List.filter_map name (Ops.src (unlaunched linear))))
+  in
+  (made, !order)
+
+(* A program no earlier call made, whose kernels make [t] from [y] and [s] from
+   [t], then store into [n] from [t], its last reader, and into [o] from [s],
+   its last reader, the store into [n] numbered first. *)
+let two_last_readers ~y ~t ~s ~n o =
+  let x = 1000. +. float_of_int (Atomic.fetch_and_add constants 1) in
+  let tv = assign t Ops.O.(y + float x) in
+  let sv = assign s Ops.O.(tv * float 2.) in
+  Ops.sink
+    [ tv; sv; assign n Ops.O.(tv * float 3.); assign o Ops.O.(sv * float 5.) ]
+
+(* The order reads the storage a schedule is given, which its body does not
+   show: one program of {!two_last_readers} scheduled under two sets is kept
+   twice, each in its own order. Given [n] and [o], the store into [n] makes
+   nothing: it runs once [t] is made, before [s] is. Given [o] alone, the store
+   into [n] makes it and waits for its number: [s] is made, then the store into
+   [o], which makes nothing, runs first. *)
+let held_keyed_apart () =
+  let y = buffer64 () and t = buffer64 () and s = buffer64 () in
+  let n = buffer64 () and o = buffer64 () in
+  let big = two_last_readers ~y ~t ~s ~n o in
+  let names = [ (n, "n"); (o, "o"); (s, "s"); (t, "t") ] in
+  let scheduled held = named_calls ~held names big in
+  let both = scheduled [ y; n; o ] in
+  let one = scheduled [ y; o ] in
+  let again = scheduled [ y; n; o ] in
+  equal
+    (list (pair int (list string)))
+    [
+      (1, [ "t"; "n"; "s"; "o" ]);
+      (1, [ "t"; "s"; "o"; "n" ]);
+      (0, [ "t"; "n"; "s"; "o" ]);
+    ]
+    [ both; one; again ]
+
+(* A parameter that views storage the schedule is given is given. The program of
+   {!two_last_readers}, its last store into a run of [b]: given [b] and not [n],
+   that store frees [s] and makes nothing, where the store into [n] makes it, so
+   it runs first. *)
+let view_of_held () =
+  let y = buffer64 () and t = buffer64 () and s = buffer64 () in
+  let n = buffer64 () and b = Ops.new_buffer cpu 128 Float32 in
+  let o = Shape.shrink b [ Some (Int 64, Int 128) ] in
+  let big = two_last_readers ~y ~t ~s ~n o in
+  let names = [ (n, "n"); (b, "o"); (s, "s"); (t, "t") ] in
+  equal (list string) [ "t"; "s"; "o"; "n" ]
+    (snd (named_calls ~held:[ y; b ] names big))
+
+(* Without [held], the schedule is given every buffer its program names. [t],
+   [s] and [u] are storage of the schedule's own: [t] made from [y], [s] and [u]
+   from [t]. Once the store into [p] has read [s] and [t], two kernels are
+   ready: [u]'s, [t]'s last reader, numbered first, which makes as much as it
+   frees, and the store into [o], [s]'s last reader, which makes nothing and so
+   runs first. Were [o] not given, its store would make as much as it frees and
+   run after [u]'s kernel and the store into [n]. *)
+let default_held () =
+  let y = buffer64 () and p = buffer64 () in
+  let n = buffer64 () and o = buffer64 () in
+  let x = 1000. +. float_of_int (Atomic.fetch_and_add constants 1) in
+  let t = Ops.contiguous Ops.O.(y + float x) in
+  let s = Ops.contiguous Ops.O.(t * float 2.) in
+  let u = Ops.contiguous Ops.O.(t * float 3.) in
+  let big =
+    Ops.sink
+      [
+        assign p Ops.O.(s + t);
+        assign n Ops.O.(u * float 7.);
+        assign o Ops.O.(s * float 5.);
+      ]
+  in
+  equal (list string) [ "p"; "o"; "n" ]
+    (snd (named_calls [ (p, "p"); (n, "n"); (o, "o") ] big))
+
+(* The order reads where a graph is scheduled, which the graph does not show:
+   one graph scheduled as a schedule's own, given nothing, and as the body of a
+   call is kept twice, each in its own order. Its kernels store [y * 3] into
+   [z], make [v] from [z] and [u] from [v], add [y] to [z] and store [z + u]
+   into [w], numbered in this order. The add waits for [v], which reads [z] as
+   it was, and then makes no storage and frees none, while the kernel that makes
+   [u] frees [v]. As the schedule's own, the add runs first. In the call's body
+   no kernel runs for making nothing: [u] is made first. The program that calls
+   the body schedules two bodies anew, its own and the call's. *)
+let scope_keyed_apart () =
+  let y = buffer64 () and v = buffer64 () and u = buffer64 () in
+  let z = buffer64 () and w = buffer64 () in
+  let x = 1000. +. float_of_int (Atomic.fetch_and_add constants 1) in
+  let z1 = assign z Ops.O.(y * float x) in
+  let vv = assign v Ops.O.(z1 * float 2.) in
+  let uv = assign u Ops.O.(vv + float 2.) in
+  let z2 = assign z1 Ops.O.(z1 + y) in
+  let big = Ops.sink [ uv; z2; assign w Ops.O.(z2 + uv) ] in
+  (* The same body, called with the same arguments. *)
+  let own = Schedule.own_call big in
+  let call =
+    Ops.call ~precompile:true (Ops.body own) (Ops.src_without_body own)
+  in
+  let called =
+    Ops.sink (List.map (fun b -> Ops.after b [ call ]) [ z; v; u; w ])
+  in
+  let names = [ (w, "w"); (u, "u"); (v, "v"); (z, "z") ] in
+  let as_own = named_calls ~held:[] names big in
+  let as_body = named_calls names called in
+  let again = named_calls ~held:[] names big in
+  equal
+    (list (pair int (list string)))
+    [
+      (1, [ "z"; "v"; "z"; "u"; "w" ]);
+      (2, [ "z"; "v"; "u"; "z"; "w" ]);
+      (0, [ "z"; "v"; "z"; "u"; "w" ]);
+    ]
+    [ as_own; as_body; again ]
+
 let debug_one () =
   with_settings ~debug:1 ~scache:1 (fun () ->
       ignore
@@ -1856,6 +2172,14 @@ let cache =
       test "a hit is the schedule the miss made" hit_is_the_miss;
       test "with SCACHE=0 a body is scheduled each time" uncached;
       test "two bodies are each scheduled" two_bodies;
+      test "a body given other storage is scheduled apart, in its own order"
+        held_keyed_apart;
+      test "a parameter that views held storage is given" view_of_held;
+      test "by default every buffer the program names is given" default_held;
+      test
+        "a graph scheduled as a schedule's own and as a call's body is \
+         scheduled apart, in its own order"
+        scope_keyed_apart;
       test
         "a body scheduled where points run in turn is scheduled again where \
          they run at once"
@@ -2590,11 +2914,33 @@ let refuses ~sub loop =
       ("in an inlined body", in_body false);
     ]
 
+(* A loop of three trips around an inline call that adds one to elements 0 to 3
+   of [b], from its elements 12 to 15. *)
+let inline_loop_linear () =
+  let b = Ops.new_buffer cpu 16 Float32 in
+  let e = Ops.end_ (add_one_call ~precompile:false b) [ trips Loop ] in
+  match Ops.src (unplanned (Ops.sink [ Ops.after b [ e ] ])) with
+  | [ e ] ->
+      equal (list string) ~msg:"a loop" [ "END" ] (ops_of [ e ]);
+      let body = Ops.nth e 0 in
+      equal (list string) ~msg:"of a linear" [ "LINEAR" ] (ops_of [ body ]);
+      let unscheduled k =
+        match Ops.arg (Ops.body k) with
+        | Kernel _ -> None
+        | _ -> Some (Op.name (Ops.op (Ops.body k)))
+      in
+      if Ops.src body = [] then failf "no call in the loop";
+      equal (list string) ~msg:"of the body's kernels" []
+        (List.filter_map unscheduled (Ops.src body))
+  | entries -> failf "%d entries" (List.length entries)
+
 let loops =
   group "create_linear_with_vars › loops of calls"
     ([
        test "a loop of a precompiled call is a loop of its body's calls"
          scan_linear;
+       test "a loop of an inline call is a loop of its body's calls"
+         inline_loop_linear;
        test "a loop's call passes its kernel the trip as a scalar argument"
          trip_linear;
        test "loops whose calls read one name at two values each pass their own"
@@ -3976,7 +4322,7 @@ let opaque_aliases () =
   let x = f32 1 in
   let c = Ops.call (Ops.custom_function "f" [ p4 0; p4 1 ]) [ x; x ] in
   raises_match (Exn.invalid_arg ~sub:"distinct storage") (fun () ->
-      Schedule.create_schedule (Ops.sink [ Ops.after x [ c ] ]))
+      Schedule.create_schedule (Own []) (Ops.sink [ Ops.after x [ c ] ]))
 
 (* A precompiled call whose body calls a body storing the reverse of its
    parameter 1 into its parameter 0, passing its own parameters 0 and 1 and
@@ -5909,7 +6255,7 @@ let siblings =
       test "a kernel graph with two writes over one state is refused" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"two writes over one state")
             (fun () ->
-              Schedule.create_schedule
+              Schedule.create_schedule (Own [])
                 (Golden.sink "write_over_written_kernels.golden")));
       test "a read of a whole state beside a sibling After is refused"
         sibling_read_of_a_whole_state;

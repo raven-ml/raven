@@ -2684,7 +2684,7 @@ let scan_loop () =
   let k = 4 and n = 3 in
   let p slot = Shape.param ~device:cpu ~shape:[ Int k ] slot Float32 in
   let body =
-    Schedule.create_schedule
+    Schedule.create_schedule Loop_body
       (schedule
          (Ops.sink
             [

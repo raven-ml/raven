@@ -97,7 +97,8 @@ let graph name = Graph.of_string (List.assoc name Programs.all)
 let prepared name = Prepare.prepare_rangeify (graph name)
 let kernel_graph name =
   Rangeify.get_kernel_graph ~cores:Cores.host (prepared name)
-let schedule name = Schedule.create_schedule (kernel_graph name)
+
+let schedule name = Schedule.create_schedule (Own []) (kernel_graph name)
 
 (* The kernels of a schedule: the bodies of its calls, in loops or not, that are
    kernels rather than copies. *)
@@ -192,7 +193,8 @@ let program name =
          [
            bench
              ~setup:(fun () -> kernel_graph name)
-             "schedule" Schedule.create_schedule;
+             "schedule"
+             (Schedule.create_schedule (Own []));
          ];
          staged ~setup:(fun () -> kernels name) "codegen" (List.map lower);
          [
