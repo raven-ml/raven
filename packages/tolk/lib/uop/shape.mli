@@ -434,22 +434,30 @@ val alloc_like : ?slot:int -> ?addrspace:Dtype.addr_space -> Ops.t -> Ops.t
 (** [alloc_like ~slot u] is {!alloc} of [u]'s greatest shape and type. *)
 
 val placeholder :
-  ?slot:int -> ?addrspace:Dtype.addr_space -> int list -> Dtype.t -> Ops.t
+  ?slot:int ->
+  ?addrspace:Dtype.addr_space ->
+  ?phase:int ->
+  ?align:int ->
+  int list ->
+  Dtype.t ->
+  Ops.t
 (** [placeholder ~slot shape dt] is a parameter of [shape] and [dt] ([dt]
     committed, {!Dtype.strong}), or workgroup or register storage for those
-    address spaces, in [slot] (default {!Ops.unique_num}). A given [slot] is
-    taken ({!Ops.take_unique}), so {!Ops.unique_num} returns a greater number
-    afterwards.
+    address spaces, in [slot] (default {!Ops.unique_num}), whose first element
+    lies [phase] bytes past a multiple of [align] (defaults [0] and [16]; see
+    {!Ops.type-param_arg}). A given [slot] is taken ({!Ops.take_unique}), so
+    {!Ops.unique_num} returns a greater number afterwards.
 
-    Raises [Invalid_argument] if the address space is the ALU's or [slot] is
-    [max_int]. *)
+    Raises [Invalid_argument] if the address space is the ALU's, [slot] is
+    [max_int], or [phase] and [align] are not as {!Ops.param_arg} takes them. *)
 
-val placeholder_like : Ops.t -> int -> Ops.t
-(** [placeholder_like u slot] is a {!placeholder} in [slot] of [u]'s greatest
-    shape and type.
+val placeholder_like : ?phase:int -> ?align:int -> Ops.t -> int -> Ops.t
+(** [placeholder_like ~phase ~align u slot] is a {!placeholder} in [slot] of
+    [u]'s greatest shape and type, at [phase] and [align].
 
-    Raises [Invalid_argument] if [u]'s shape has a symbolic size or [slot] is
-    [max_int]. *)
+    Raises [Invalid_argument] if [u]'s shape has a symbolic size, [slot] is
+    [max_int], or [phase] and [align] are not as {!Ops.param_arg} takes them for
+    [u]'s type. *)
 
 val param :
   ?shape:Ops.sint list ->
@@ -627,14 +635,17 @@ val reads_storage_written : Ops.t -> int -> bool
 val custom_kernel : Ops.t list -> (Ops.t list -> Ops.t) -> Ops.t list
 (** [custom_kernel args f] calls the kernel [f] builds on placeholders of
     [args], and is [args], each that the kernel writes ({!written_params})
-    ordered after it: an argument it only reads is itself. The placeholder of the [i]th
-    argument takes slot [i]: a variable's is the variable, unbound, and any
-    other's is a buffer of its shape ({!placeholder_like}). An argument the
-    kernel writes is storage or a run of its elements, a row a loop moves
-    along among them, on a 16-byte boundary as its placeholder assumes, and
-    so is one a loop moves along that it reads: scheduling
-    refuses any other, which the kernel would write a copy of or access off
-    its boundary ({!Indexing.run_rangeify}). *)
+    ordered after it: an argument it only reads is itself. The placeholder of
+    the [i]th argument takes slot [i]: a variable's is the variable, unbound,
+    and any other's is a buffer of its shape ({!placeholder_like}). It starts
+    where the argument does ({!storage_phase}) for storage, a state of it or a
+    run of its elements ({!run_of_storage}); for another view, which scheduling
+    may store whole on a 16-byte boundary first, at the start the view and that
+    copy share; and on a 16-byte boundary where the placeholder's type cannot
+    take its start. An argument the kernel writes is storage or a run of its
+    elements, a row a loop moves along among them, and so is one a loop moves
+    along that it reads: scheduling refuses any other, which the kernel would
+    write a copy of or access off its start ({!Indexing.run_rangeify}). *)
 
 (** {1:launches Launches} *)
 

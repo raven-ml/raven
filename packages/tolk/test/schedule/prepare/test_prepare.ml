@@ -976,6 +976,7 @@ let calls_on_their_own =
   let rows =
     List.concat_map (fun k -> List.map (fun r -> (k, r)) runs) call_kinds
   in
+  let off = Shape.param ~phase:4 ~device:cpu ~shape:[ Int 4 ] 2 Float32 in
   group "prepare_rangeify › calls compiled on their own"
     [
       cases
@@ -997,19 +998,20 @@ let calls_on_their_own =
               y;
             ]
             (call_args (prepare (call kind [ arg; y ]))));
-      (* The call's parameters start on 16 bytes, its argument 4 bytes past. *)
-      cases ~id:call_name
+      (* The precompiled call's parameters start on 16 bytes, its argument 4
+         bytes past. *)
+      test
         "storage the call only reads, off its parameter's start, is stored \
-         into new storage"
-        call_kinds (fun kind ->
-          let off =
-            Shape.param ~phase:4 ~device:cpu ~shape:[ Int 4 ] 2 Float32
-          in
+         into new storage" (fun () ->
           let buf = Shape.alloc ~device:cpu [ Int 4 ] Float32 in
           let copied = Ops.after buf [ Ops.store buf off ] in
-          let u = prepare (call kind [ y; off ]) in
+          let u = prepare (call `Precompiled [ y; off ]) in
           equal (list uop) [ y; copied ]
             (call_args (Uops.numbered_like copied u)));
+      (* A kernel's placeholder starts where its argument does. *)
+      test "a kernel reads storage off 16 bytes as it is" (fun () ->
+          equal (list uop) [ y; off ]
+            (call_args (prepare (call `Kernel [ y; off ]))));
     ]
 
 (* Stores into broadcasts

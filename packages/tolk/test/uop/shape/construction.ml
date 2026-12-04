@@ -797,6 +797,41 @@ let storage =
             (List.filter
                (fun (_, u, _) -> Ops.has_buffer_identity (Ops.base u))
                storage_phases));
+      test "custom_kernel's placeholders start where their arguments do"
+        (fun () ->
+          let start u =
+            let held = ref None in
+            ignore
+              (Shape.custom_kernel [ u ] (fun ps ->
+                   held := Some (List.hd ps);
+                   Ops.sink []));
+            let p = Ops.param_arg_of (Ops.buf_uop (Option.get !held)) in
+            (p.align, p.phase)
+          in
+          (* Storage and runs of it start where they are; another view, which
+             scheduling may store whole on 16 bytes, at a start both fit. *)
+          List.iter
+            (fun (name, u, _) ->
+              if
+                Ops.has_buffer_identity ~after_ok:true u
+                || Shape.run_of_storage u
+              then
+                equal ~msg:name (pair int int) (Shape.storage_phase u) (start u)
+              else (
+                is_true ~msg:name
+                  (Shape.fits_start ~param:(start u) (Shape.storage_phase u));
+                is_true ~msg:name
+                  (Shape.fits_start ~param:(start u) Shape.allocated_start)))
+            (List.filter
+               (fun (_, u, _) -> Ops.has_buffer_identity (Ops.base u))
+               storage_phases);
+          equal ~msg:"a transpose 4 bytes past 16" (pair int int) (4, 0)
+            (start (Shape.permute square [ 1; 0 ]));
+          (* Bytes from the second of an int8 buffer, as float32s, which cannot
+             start at byte 1: the placeholder keeps the boundary. *)
+          let bytes = Ops.new_buffer ~slot:6 cpu 16 Int8 in
+          equal ~msg:"a start its type cannot take" (pair int int) (16, 0)
+            (start (Ops.bitcast (Shape.shrink bytes [ range 1 9 ]) Float32)));
       (* An int8 buffer shrunk at its second byte starts at byte 1, which no
          float32 can. *)
       test "param_like raises for a phase u's type cannot take" (fun () ->

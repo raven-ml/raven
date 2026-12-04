@@ -1434,7 +1434,8 @@ A selection or a pad by `-0.` keeps `-0.`: tinygrad's tests for 0 take
   vector loads that take it to start aligned).
 - **tolk:** the fields `phase` and `align` of the type `Ops.param_arg`, and
   the function `Ops.param_arg`, which checks them; `Shape.view_start` and
-  `Shape.storage_phase`, which `Shape.param_like` gives a parameter;
+  `Shape.storage_phase`, which `Shape.param_like` gives a parameter and
+  `Shape.custom_kernel` a placeholder, through `Shape.placeholder`;
   `Rangeify.debuf`, which gives them a kernel's parameter;
   `Coalesce.memory_coalescing` (the merge).
 - **Differs:** a parameter or buffer carries a congruence for its start: its
@@ -1466,8 +1467,11 @@ A selection or a pad by `-0.` keeps `-0.`: tinygrad's tests for 0 take
     or whose ends lie farther apart or closer than a run of its size, is never
     made the view, and its stage keeps the boundary.
   - rune's staged loops give each body parameter the alignment and phase of
-    what the call passes it. The congruence is part of the graph, so of a
-    program's cache key.
+    what the call passes it. A custom kernel's placeholder starts where its
+    argument's storage does, so that the kernel reads and writes a view where
+    it lies; at the start a view and its copy share where scheduling may store
+    the view whole first; and on the boundary where its type cannot take the
+    start. The congruence is part of the graph, so of a program's cache key.
 - **Reason:** (b). rune's jit runs a program over the storage it is given, each
   buffer at its phase (rune's `Compile.storage`), and mapped weights put a
   tensor at any byte offset of its file; a vector access from an address not a
@@ -1498,7 +1502,11 @@ A selection or a pad by `-0.` keeps `-0.`: tinygrad's tests for 0 take
   boundary`; the `Schedule` suite's `disk_view_to_linear.golden`, a view 8
   bytes into a disk file whose parameter has no phase. In rune, `rune jit ›
   jit › an argument off 16 bytes`, 0, 4, 8 and 12 bytes into a window; the
-  `Schedule` suite's `contiguous_mops_to_view › a stage of doubles one past a
+  `Shape` suite's `storage › custom_kernel's placeholders start where their
+  arguments do`; the
+  `Schedule` suite's `calls of views › a kernel reads a view of storage off 16
+  bytes that it cannot take as it is` and `contiguous_mops_to_view › a stage
+  of doubles one past a
   boundary is known to start on 8 bytes`, `› a stage of rows padded apart,
   starting one double past a boundary, is storage of its own on one` and `› a
   stage's alignment and phase hold of the storage it gets, a view or its own`;

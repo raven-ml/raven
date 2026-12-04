@@ -3109,27 +3109,28 @@ let alloc_like ?slot ?addrspace u =
     (List.map (fun n -> Int n) (max_shape u))
     (dtype u)
 
-let placeholder ?slot ?(addrspace = Dtype.Global) new_shape dt =
+let placeholder ?slot ?(addrspace = Dtype.Global) ?phase ?align new_shape dt =
   let dt = Dtype.strong dt in
   let slot = take_slot slot in
   let src = [ size_src (Some (size_of new_shape)) ] in
   let ret =
     match addrspace with
     | Dtype.Global ->
-        v Op.Param ~src ~arg:(Param (param_arg ~slot ~addrspace dt))
+        v Op.Param ~src
+          ~arg:(Param (param_arg ~slot ~addrspace ?phase ?align dt))
     | Dtype.Local | Dtype.Reg ->
         v Op.Buffer ~src
-          ~arg:(Param (param_arg ~slot ~addrspace dt))
+          ~arg:(Param (param_arg ~slot ~addrspace ?phase ?align dt))
     | Dtype.Alu -> invalid_arg "a placeholder cannot be a scalar variable"
   in
   if List.length new_shape > 1 then
     reshape ret (List.map (fun n -> Int n) new_shape)
   else ret
 
-let placeholder_like u slot =
+let placeholder_like ?phase ?align u slot =
   if not (List.for_all (function Int _ -> true | Sym _ -> false) (shape u))
   then invalid_arg "a placeholder needs a shape of known sizes";
-  placeholder ~slot (max_shape u) (dtype u)
+  placeholder ~slot ?phase ?align (max_shape u) (dtype u)
 
 let param ?shape:new_shape ?device ?vmin_vmax ?name
     ?(addrspace = Dtype.Global) ?(volatile = false) ?phase ?align slot dt
@@ -3659,11 +3660,32 @@ let launch_members c =
     (src (nth c 0))
 
 let custom_kernel args f =
-  (* A variable stays a variable of the kernel, unbound, in its own slot. *)
+  (* A variable stays a variable of the kernel, unbound, in its own slot. Other
+     storage starts where its argument does, so that the kernel reads and writes
+     the argument where it lies: a view one float into a buffer is a placeholder
+     4 bytes past 16. Another view, which scheduling may store whole on a
+     16-byte boundary first, takes the start the view and that copy share: a
+     transpose of storage 4 bytes past 16 starts on 4 bytes. A start the
+     placeholder's elements cannot take, through a bitcast to wider elements,
+     stays on the boundary. *)
+  let start s =
+    let align, phase = storage_phase s in
+    if phase mod Int.min (Dtype.itemsize (dtype s)) align <> 0 then (16, 0)
+    else if has_buffer_identity ~after_ok:true s || run_of_storage s then
+      (align, phase)
+    else
+      let d = align lor 16 lor phase in
+      let align = d land -d in
+      (align, phase mod align)
+  in
   let placeholder i s =
     if is_variable s then
       replace s ~arg:(Param { (param_arg_of s) with slot = i; bound = None })
-    else placeholder_like s i
+    else
+      let align, phase = start s in
+      match placeholder_like ~phase ~align s i with
+      | p -> p
+      | exception Invalid_argument _ -> placeholder_like s i
   in
   let placeholders = List.mapi placeholder args in
   let body = f placeholders in

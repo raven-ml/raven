@@ -5833,6 +5833,23 @@ let refused_calls_of_views =
                   start 4 bytes past a 16-byte boundary") (fun () ->
               Schedule.create_linear_with_vars ~cores:Cores.host
                 (Ops.sink [ Ops.after d [ call ] ])));
+      test
+        "a kernel reads a view of storage off 16 bytes that it cannot take as \
+         it is" (fun () ->
+          List.iter
+            (fun phase ->
+              let a = Ops.new_buffer ~phase "CPU" 4 Float32
+              and y = Ops.new_buffer "CPU" 4 Float32 in
+              let t =
+                Shape.reshape
+                  (Shape.permute (Shape.reshape a (dims [ 2; 2 ])) [ 1; 0 ])
+                  [ Int 4 ]
+              in
+              let k = Shape.custom_kernel [ y; t ] (copy_four ~dst:0 ~src:1) in
+              ignore
+                (Schedule.create_linear_with_vars ~cores:Cores.host
+                   (Ops.sink [ List.hd k ])))
+            [ 4; 8 ]);
       test "a call that writes a view it would write a copy of is refused"
         (fun () ->
           List.iter
