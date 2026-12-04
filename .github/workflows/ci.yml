@@ -96,8 +96,8 @@ jobs:
 
       # Ubuntu 22.04 has no Clang 16, the oldest that compiles tolk's kernels
       # into right values: the job runs apt.llvm.org's clang-16, so that it
-      # tests that oldest Clang. rune's pages run only where a clang is on
-      # PATH, so clang names clang-16 too.
+      # tests that oldest Clang. tolk's compiler suite also runs the clang on
+      # PATH, as the default compiler, so clang names clang-16 too.
       - name: Use Clang 16
         if: matrix.os == 'ubuntu-22.04'
         run: |
