@@ -2722,9 +2722,11 @@ let resolved ~quads gpu mode ~wide ~padded ~ct v t =
    operands' {!quads}. A plan resolves only the builds whose tape may run: a
    direct map's runs none, and resolving it would make and rank, on each call, a
    key the call never launches. *)
-let resolved_map ~fits ~padded ~wide gpu w (t, v) =
+let resolved_map ~fits ~padded ~wide gpu w ((t, v) as build) =
   let quads = quads_of ~fits ~padded ~v ~planes:(t.pl.top * plane_bytes v) w in
-  (t, resolved ~quads gpu Map ~wide ~padded ~ct:0 v t)
+  match resolved ~quads gpu Map ~wide ~padded ~ct:0 v t with
+  | v' when v' = v -> build
+  | v' -> (t, v')
 
 (* The launches of a map of [p] over [ops] into [outs], on a loop of [shape]:
    tiles of the indices, as many a launch as its budget allows. *)
@@ -2808,12 +2810,12 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
       match build ~eager:(fun _ -> true) with
       | exception Too_wide ->
           resolved_map ~fits ~padded ~wide gpu w (build ~eager:needed)
-      | t, v ->
-          if cast_of t <> None then resolved_map ~fits ~padded ~wide gpu w (t, v)
-          else if direct_form ~wide w all t <> None then (t, v)
+      | (t, _) as b ->
+          if cast_of t <> None then resolved_map ~fits ~padded ~wide gpu w b
+          else if direct_form ~wide w all t <> None then b
           else
-            let t, v = resolved_map ~fits ~padded ~wide gpu w (t, v) in
-            if not (gains t v) then (t, v)
+            let ((t, v) as b) = resolved_map ~fits ~padded ~wide gpu w b in
+            if not (gains t v) then b
             else
               let t', v' =
                 resolved_map ~fits ~padded ~wide gpu w (build ~eager:needed)
@@ -2822,7 +2824,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
                 estimate t' ~v:v' ~planes:t'.pl.top
                 < estimate t ~v ~planes:t.pl.top
               then (t', v')
-              else (t, v)
+              else b
     else
       let t4, v4 =
         resolved_map ~fits ~padded ~wide gpu w (build ~eager:needed)
