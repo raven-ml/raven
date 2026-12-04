@@ -80,28 +80,31 @@ let seconds () = float (Rig.Profile.now ()) *. 1e-9
 
 (* An idle GPU takes about 1.2 s of work to reach its clock on an M1 Max, and a
    timed run starts idle: a row timed before then reads high (a 5.5 ms call read
-   6.4 ms first). [warm ()] copies 64 MiB back to back for [warm_s] seconds, so
-   that the first case meets the clock the later ones do; the clock stays up
-   through the gaps between cases. A case's setup forces [warmed], so a run that
-   measures nothing (thumper's [list], a refused command line) leaves the GPU
-   idle. *)
+   6.4 ms first). The first case's setup copies 64 MiB back to back for [warm_s]
+   seconds, so that it meets the clock the later ones do. The clock also falls
+   after a light case, and a latency-bound case after it can run at the lower
+   clock throughout (a 0.9 ms contraction read 1.2-2.2 ms after a 0.3 ms scan),
+   so every case's setup copies for [case_warm_s] more. A run that measures
+   nothing (thumper's [list], a refused command line) leaves the GPU idle. *)
 let warm_s = 1.5
+let case_warm_s = 0.1
 
-let warm () =
-  let g = device () in
-  let run, wait = Rows.copy_floor g (64 lsl 20) in
+let warm s =
+  let run, wait = Rows.copy_floor (fresh_device ()) (64 lsl 20) in
   let t0 = seconds () in
-  while seconds () -. t0 < warm_s do
+  while seconds () -. t0 < s do
     calls run wait ~count:16
   done
 
-let warmed = lazy (warm ())
+let warmed = lazy (warm warm_s)
+
+let warmed_device () =
+  Lazy.force warmed;
+  warm case_warm_s;
+  fresh_device ()
 
 let case (r : Rows.row) =
-  let setup () =
-    Lazy.force warmed;
-    r.make ~check:false (fresh_device ())
-  in
+  let setup () = r.make ~check:false (warmed_device ()) in
   let count = count ~slow:r.slow r.bytes in
   T.Bench.bench_with_setup ~setup (name r.name count)
     (fun (p : Rows.prepared) -> calls p.run p.wait ~count)
@@ -113,10 +116,7 @@ let floors =
   in
   List.map
     (fun n ->
-      let setup () =
-        Lazy.force warmed;
-        Rows.copy_floor (fresh_device ()) n
-      in
+      let setup () = Rows.copy_floor (warmed_device ()) n in
       let count = count n in
       T.Bench.bench_with_setup ~setup
         (name (Printf.sprintf "floor/copy-%d" n) count)
