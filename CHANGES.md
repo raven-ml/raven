@@ -4018,6 +4018,8 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- On Windows, nx.cpu sizes its kernels' blocks to the caches the system
+  reports, where it assumed fixed sizes.
 - `Nx.item` of a partial value inside a `Rune.jit` or another `Extent`
   interpretation reads its element. It raised that a traced value reached
   eager execution, since the interpretation received the sum's closing.

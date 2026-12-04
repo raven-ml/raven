@@ -3,7 +3,7 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* The targets' tables, each filled when the program starts on a host that
+/* The targets' tables, each filled when nx.cpu initialises on a host that
    runs it, and the one the kernels run: the best whose instructions the
    host has.
 
@@ -19,11 +19,10 @@
    certain CPU features together". This is no level of the psABI:
    x86-64-v3 also has BMI1, LZCNT and MOVBE, which these flags do not take.
    This unit is compiled for the architecture's baseline, so that its check
-   runs on any host. A table's fill is code of the other units, so on a
-   host without the floor the constructor fills none, and nx_cpu_require
-   raises when Nx_cpu initialises: the constructor runs before the OCaml
-   runtime, and cannot raise. */
+   runs on any host. A table's fill is code of the other units, so
+   nx_cpu_init raises before it fills one on a host without the floor. */
 
+#include <stdatomic.h>
 #include <string.h>
 
 #include <caml/alloc.h>
@@ -32,83 +31,7 @@
 #include <caml/mlvalues.h>
 
 #include "cpu.h"
-
-#if defined(__APPLE__)
-#include <sys/sysctl.h>
-#elif defined(__linux__)
-#include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#endif
-
-/* The bytes of L1 data cache of the cores a job runs on: the performance
-   cores' where cores differ, macOS's perflevel0, on Linux the largest
-   level-1 data cache of any CPU (sysfs-devices-system-cpu's
-   cache/indexN). 32 KiB, the smallest of the hosts here, where the host
-   does not say. */
-#define L1_UNKNOWN (32 * 1024)
-
-#if defined(__linux__)
-/* Reads the one line of cpu/cpuC/cache/indexI/[file] into [buf]. */
-static int sysfs(int c, int i, const char *file, char *buf, int n) {
-  char path[96];
-  snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cache/index%d/%s",
-           c, i, file);
-  FILE *f = fopen(path, "r");
-  if (f == NULL) return 0;
-  int ok = fgets(buf, n, f) != NULL;
-  fclose(f);
-  buf[strcspn(buf, "\n")] = 0;
-  return ok;
-}
-#endif
-
-static int64_t l1_bytes(void) {
-  int64_t most = 0;
-#if defined(__APPLE__)
-  size_t n = sizeof most;
-  if (sysctlbyname("hw.perflevel0.l1dcachesize", &most, &n, NULL, 0) != 0)
-    most = 0;
-#elif defined(__linux__)
-  long cpus = sysconf(_SC_NPROCESSORS_CONF);
-  for (int c = 0; c < cpus; c++)
-    for (int i = 0; i < 4; i++) {
-      char level[8], type[16], size[16];
-      if (!sysfs(c, i, "level", level, sizeof level)) break;
-      if (strcmp(level, "1") != 0) continue;
-      if (!sysfs(c, i, "type", type, sizeof type)) break;
-      if (strcmp(type, "Data") != 0) continue;
-      if (!sysfs(c, i, "size", size, sizeof size)) break;
-      int64_t kib = strtoll(size, NULL, 10);
-      if (kib * 1024 > most) most = kib * 1024;
-    }
-#endif
-  return most > 0 ? most : L1_UNKNOWN;
-}
-
-/* The bytes of the largest cache the host reports: on Linux the largest
-   of CPU 0's caches (sysfs-devices-system-cpu's cache/indexN), the last
-   level; on macOS the performance cores' L2, the last level it reports
-   (the M1 Max's 48 MB system cache it does not). 8 MiB, the least of the
-   hosts here, where the host does not say. */
-#define LLC_UNKNOWN (8 * 1024 * 1024)
-
-static int64_t llc_bytes(void) {
-  int64_t most = 0;
-#if defined(__APPLE__)
-  size_t n = sizeof most;
-  if (sysctlbyname("hw.perflevel0.l2cachesize", &most, &n, NULL, 0) != 0)
-    most = 0;
-#elif defined(__linux__)
-  for (int i = 0;; i++) {
-    char size[16];
-    if (!sysfs(0, i, "size", size, sizeof size)) break;
-    int64_t kib = strtoll(size, NULL, 10);
-    if (kib * 1024 > most) most = kib * 1024;
-  }
-#endif
-  return most > 0 ? most : LLC_UNKNOWN;
-}
+#include "rig.h"
 
 #if defined(__x86_64__)
 #include <cpuid.h>
@@ -164,54 +87,47 @@ int64_t nx_cpu_l2, nx_cpu_l1, nx_cpu_llc;
 
 nx_cpu_target nx_cpu_base = {.name = "base"};
 
-#if defined(__x86_64__)
-/* Whether the host has nx.cpu's floor, as the constructor found. */
-static int avx2;
-#endif
 #if defined(__APPLE__) && defined(__aarch64__)
 nx_cpu_target nx_cpu_amx;
 #endif
 
 const nx_cpu_target *nx_cpu_table = &nx_cpu_base;
 
-/* A core's L2 where the host does not tell: 256 KiB, the least of the
-   x86-64 and Apple cores nx.cpu tunes for. */
-#define L2_BYTES (256 * 1024)
+/* The caches' bytes where the host does not state them, the least of the
+   x86-64 and Apple hosts nx.cpu tunes for: 32 KiB of L1 data cache, 256
+   KiB of L2 a core and 8 MiB of the largest cache. */
+#define L1_UNKNOWN (32 * 1024)
+#define L2_UNKNOWN (256 * 1024)
+#define LLC_UNKNOWN (8 * 1024 * 1024)
 
-/* x86-64 reports, in KiB, the L2 of the core the program starts on
-   (CPUID leaf 0x80000006, ECX bits 31-16; Intel SDM vol. 2A, AMD APM
-   vol. 3): a core's own, which its hardware threads share, on AMD's cores
-   and Intel's performance cores; an Intel efficient core reports the L2
-   its cluster of four shares, so that on a hybrid host the figure changes
-   with that core, and speed with it, never bits. Apple's arm64 reports
-   its performance cores' L2 and how many cores share it, and a core's
-   share is taken. */
-static int64_t l2_bytes(void) {
-  int64_t bytes = 0;
-#if defined(__x86_64__)
-  unsigned a, b, c, d;
-  if (__get_cpuid(0x80000006, &a, &b, &c, &d))
-    bytes = (int64_t)(c >> 16) * 1024;
-#elif defined(__APPLE__)
-  int64_t size = 0;
-  int32_t cores = 0;
-  size_t n = sizeof size, m = sizeof cores;
-  if (sysctlbyname("hw.perflevel0.l2cachesize", &size, &n, NULL, 0) == 0 &&
-      sysctlbyname("hw.perflevel0.cpusperl2", &cores, &m, NULL, 0) == 0 &&
-      cores > 0)
-    bytes = size / cores;
-#endif
-  return bytes > 0 ? bytes : L2_BYTES;
+/* The bytes of the host's cache [c] (rig.h), [unknown] where the host does
+   not state them. */
+static int64_t cache(enum rig_cache c, int64_t unknown) {
+  size_t n = rig_host_cache_bytes(c);
+  return n > 0 ? (int64_t)n : unknown;
 }
 
-__attribute__((constructor)) static void init(void) {
+/* Whether nx_cpu_init has done its work: a toplevel that loads Nx_cpu
+   twice runs its initialiser twice, while the first run's tables may be
+   in use. It is set once the work is done, so a run that raised is run
+   again in full. */
+static atomic_int initialised;
+
+/* Raises Failure where the host lacks the instructions nx.cpu is compiled
+   for, else reads the host's caches and fills the tables, at its first
+   call. Nx_cpu's initialiser calls it first, and its externals are the
+   only way into nx.cpu's C, so it runs before any kernel. */
+value nx_cpu_init(value unit) {
+  (void)unit;
 #if defined(__x86_64__)
-  avx2 = has_avx2();
-  if (!avx2) return;
+  if (!has_avx2())
+    caml_failwith("nx.cpu needs AVX2, FMA, F16C, BMI2, SSE4.2 and POPCNT; "
+                  "this host lacks one");
 #endif
-  nx_cpu_l2 = l2_bytes();
-  nx_cpu_l1 = l1_bytes();
-  nx_cpu_llc = llc_bytes();
+  if (atomic_load(&initialised)) return Val_unit;
+  nx_cpu_l1 = cache(RIG_CACHE_L1D, L1_UNKNOWN);
+  nx_cpu_l2 = cache(RIG_CACHE_L2, L2_UNKNOWN);
+  nx_cpu_llc = cache(RIG_CACHE_LAST, LLC_UNKNOWN);
   nx_cpu_set_gemm(&nx_cpu_base);
 #if defined(__aarch64__)
   nx_cpu_set_neon(&nx_cpu_base);
@@ -222,24 +138,14 @@ __attribute__((constructor)) static void init(void) {
 #endif
 #if defined(__APPLE__) && defined(__aarch64__)
   /* amx is base with the matrix unit's kernels. */
-  if (!nx_cpu_has_amx()) return;
-  nx_cpu_amx = nx_cpu_base;
-  nx_cpu_amx.name = "amx";
-  nx_cpu_set_amx(&nx_cpu_amx);
-  nx_cpu_table = &nx_cpu_amx;
+  if (nx_cpu_has_amx()) {
+    nx_cpu_amx = nx_cpu_base;
+    nx_cpu_amx.name = "amx";
+    nx_cpu_set_amx(&nx_cpu_amx);
+    nx_cpu_table = &nx_cpu_amx;
+  }
 #endif
-}
-
-/* Raises Failure where the host lacks the instructions nx.cpu is compiled
-   for: Nx_cpu's initialiser calls it before any other code of nx.cpu
-   runs. */
-value nx_cpu_require(value unit) {
-  (void)unit;
-#if defined(__x86_64__)
-  if (!avx2)
-    caml_failwith("nx.cpu needs AVX2, FMA, F16C, BMI2, SSE4.2 and POPCNT; "
-                  "this host lacks one");
-#endif
+  atomic_store(&initialised, 1);
   return Val_unit;
 }
 

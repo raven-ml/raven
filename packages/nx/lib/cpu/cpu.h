@@ -340,12 +340,12 @@ extern const nx_cpu_row_table nx_cpu_rows;
    float32 on the matrix unit. */
 #define NX_CPU_TILE 4096
 
-/* The bytes of L2 cache of a core, as the host reports them when the
-   program starts (target.c). */
+/* The host's caches, as rig_host_cache_bytes states them when nx.cpu
+   initialises (target.c): a core's share of its L2 and a core's L1 data
+   cache, the performance cores' where cores differ, and the largest
+   cache. */
 extern int64_t nx_cpu_l2;
-/* The bytes of L1 data cache of the cores a job runs on (target.c). */
 extern int64_t nx_cpu_l1;
-/* The bytes of the largest cache the host reports (target.c). */
 extern int64_t nx_cpu_llc;
 
 /* A target's table: the contraction kernels of its instructions. */
@@ -377,7 +377,7 @@ typedef struct {
   nx_cpu_f4 f4[NX_DTYPE_COUNT];
 } nx_cpu_target;
 
-/* The tables, each set when the program starts on a host that runs it, by
+/* The tables, each set when nx.cpu initialises on a host that runs it, by
    gemm_generic.c, then by the kernels of the host's instructions:
    gemm_neon.c's on arm64, gemm_avx2.c's on x86-64, and gemm_vnni.c's
    quads where the host has AVX-VNNI-INT8. amx is base's table with

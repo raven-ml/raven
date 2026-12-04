@@ -3,11 +3,13 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Raises where the host lacks the instructions nx.cpu is compiled for
-   (target.c): the first code of nx.cpu to run. *)
-external require : unit -> unit = "nx_cpu_require"
+(* Raises where the host lacks the instructions nx.cpu is compiled for, else
+   reads the host and fills the target tables (target.c). It is the first code
+   of nx.cpu to run: the externals of this module, the library's only one, are
+   the only callers of nx.cpu's C. *)
+external init : unit -> unit = "nx_cpu_init"
 
-let () = require ()
+let () = init ()
 
 module D = Nx_array.Dtype
 
