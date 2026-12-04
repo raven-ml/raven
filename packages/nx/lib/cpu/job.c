@@ -33,7 +33,6 @@
    clears it at its exit. A body may begin a job of its own, as a
    factorisation's GEMM updates do. */
 
-#include <pthread.h>
 #include <stdlib.h>
 
 #include "cpu.h"
@@ -128,13 +127,8 @@ typedef struct {
   void *spare;
 } kept;
 
-/* A thread's kept is made at its first use and held by a key, whose
-   destructor frees it with the thread: through the key's value, since the
-   thread's own storage may be gone by then, as macOS frees it in a
-   destructor of its own. kept_here reads it in one load, where the key's
-   lookup is two calls. nx_cpu_init makes the key before any kernel runs,
-   so no first use waits on another's. */
-static pthread_key_t kept_key;
+/* A thread's kept is made at its first use, and kept_drop frees it as the
+   thread ends (rig_pool_at_thread_exit). */
 static _Thread_local kept *kept_here;
 
 static void kept_drop(void *v) {
@@ -145,16 +139,12 @@ static void kept_drop(void *v) {
   kept_here = NULL;
 }
 
-int nx_cpu_scratch_init(void) {
-  return pthread_key_create(&kept_key, kept_drop) == 0;
-}
-
 /* The calling thread's kept, made at its first use; NULL if it cannot
    be. */
 static kept *mine(void) {
   if (kept_here != NULL) return kept_here;
   kept *k = calloc(1, sizeof *k);
-  if (k != NULL && pthread_setspecific(kept_key, k) == 0)
+  if (k != NULL && rig_pool_at_thread_exit(kept_drop, k))
     return kept_here = k;
   free(k);
   return NULL;
