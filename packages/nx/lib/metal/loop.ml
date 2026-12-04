@@ -5141,7 +5141,9 @@ let rec scan ~gpu (p : P.t) ~axis rk (xs : Operands.t) =
         (fun ~gpu _ p ops ->
           (* A scan of several chunks a slice reduces them, carries their totals
              and scans; a Moments' maps its centers too: its builds are planned
-             first at the ranks ({!Too_wide}). *)
+             first at the ranks ({!Too_wide}). A Logsumexp's network takes one
+             build: its chain reads the network's fields, so it fits where the
+             network does. *)
           let several =
             match fst rk with
             | Moments -> true
