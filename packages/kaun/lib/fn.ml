@@ -10,6 +10,10 @@
 (* A float constant in [x]'s element type, for the [_s] scalar operations. *)
 let const x v = Nx.Dtype.of_float (Nx.dtype x) v
 
+(* Numbers in messages, to six significant digits and in the same text on every
+   system: [%g] calls C's printf, which writes 5e+038 under mingw-w64. *)
+let pp_number = Nx.Dtype.pp_value ~digits:6 Nx.float64
+
 (* [x] where it is positive or NaN, and zero elsewhere, [-0.] included: there [x
    <= 0] is false. Selecting the zero gives the derivative [0] at [0]. *)
 let relu x =
@@ -29,8 +33,8 @@ let leaky_relu ?(negative_slope = 0.01) x =
    pick the negative branch and the derivative is [alpha]. *)
 let elu ?(alpha = 1.0) x =
   if not (alpha > 0. && Float.is_finite alpha) then
-    Printf.ksprintf invalid_arg
-      "Fn.elu: alpha must be finite and positive, got %g" alpha;
+    Format.kasprintf invalid_arg
+      "Fn.elu: alpha must be finite and positive, got %a" pp_number alpha;
   let zero = Nx.scalar_like x (const x 0.0) in
   let positive = Nx.greater x zero in
   let negative = Nx.expm1 (Nx.where positive zero x) in

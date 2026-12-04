@@ -15,6 +15,10 @@ let walk c { a; b } =
 
 type scale = Alpha of float | Rs_alpha of float
 
+(* Numbers in messages, to six significant digits and in the same text on every
+   system: [%g] calls C's printf, which writes 5e+038 under mingw-w64. *)
+let pp_number = Nx.Dtype.pp_value ~digits:6 Nx.float64
+
 (* Refusals name the function, then the parameter's path where there is one. *)
 let refuse ~by path fmt =
   let at = match Path.to_string path with "" -> "" | p -> p ^ ": " in
@@ -23,7 +27,7 @@ let refuse ~by path fmt =
 let check_scale ~by scale =
   let (Alpha alpha | Rs_alpha alpha) = scale in
   if not (Float.is_finite alpha) then
-    Printf.ksprintf invalid_arg "%s: scale %g is not finite" by alpha
+    Format.kasprintf invalid_arg "%s: scale %a is not finite" by pp_number alpha
 
 (* [scale]'s multiplier at rank [r], finite as the adapter's dtype [dt] stores
    it: products by an infinite multiplier are NaN wherever [b] is zero. *)
@@ -34,8 +38,8 @@ let multiplier ~by path scale dt r =
     | Rs_alpha alpha -> alpha /. sqrt (float r)
   in
   if not (Float.is_finite (Nx.Dtype.of_float dt s)) then
-    refuse ~by path "multiplier %g is not finite in the adapter's %a" s
-      Nx.pp_dtype dt;
+    refuse ~by path "multiplier %a is not finite in the adapter's %a" pp_number
+      s Nx.pp_dtype dt;
   s
 
 let cut axis x = List.mem axis (Nx.Placement.cut_axes (Nx.placement x))
@@ -136,7 +140,8 @@ let init (module M : Nx.Ptree.S) ~key ~ranks model =
 
 let check_dropout ~by (rate, key) =
   if not (rate >= 0. && rate < 1.) then
-    Printf.ksprintf invalid_arg "%s: dropout rate %g is outside [0, 1)" by rate;
+    Format.kasprintf invalid_arg "%s: dropout rate %a is outside [0, 1)" by
+      pp_number rate;
   let words = Nx.shape (Nx.Rng.to_tensor key) in
   if Array.length words > 1 then
     Format.kasprintf invalid_arg

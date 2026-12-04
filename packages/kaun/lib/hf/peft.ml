@@ -46,6 +46,10 @@ let failf by fmt = Format.kasprintf (fun m -> failwith (by ^ ": " ^ m)) fmt
 let invalidf by fmt =
   Format.kasprintf (fun m -> invalid_arg (by ^ ": " ^ m)) fmt
 
+(* Numbers in messages, to six significant digits and in the same text on every
+   system: [%g] calls C's printf, which writes 5e+038 under mingw-w64. *)
+let pp_number = Nx.Dtype.pp_value ~digits:6 Nx.float64
+
 (* A path as it starts a message, the root as nothing. *)
 let at path = match Path.to_string path with "" -> "" | p -> p ^ ": "
 
@@ -618,9 +622,10 @@ let save (type c) dir (t : c t) =
   List.iter (check `Linear) t.linear;
   List.iter (check `Embedding) t.embedding;
   let (Alpha alpha | Rs_alpha alpha) = t.scale in
-  if not (Float.is_finite alpha) then invalidf by "scale %g is not finite" alpha;
+  if not (Float.is_finite alpha) then
+    invalidf by "scale %a is not finite" pp_number alpha;
   if not (t.dropout >= 0. && t.dropout < 1.) then
-    invalidf by "dropout %g is outside [0; 1)" t.dropout;
+    invalidf by "dropout %a is outside [0; 1)" pp_number t.dropout;
   Option.iter (utf_8 "base_model") t.base_model;
   Option.iter (utf_8 "revision") t.revision;
   let base name =
