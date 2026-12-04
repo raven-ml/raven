@@ -68,7 +68,8 @@ let moved u = function
    them or a movement of one. *)
 let rec constant u =
   match Ops.op u with
-  | op when movement op -> Option.bind (constant (Ops.nth u 0)) (moved u)
+  | op when movement op -> (
+      match constant (Ops.nth u 0) with None -> None | Some h -> moved u h)
   | Op.Stack ->
       let lane s =
         match constant s with
@@ -220,23 +221,38 @@ let fold build args =
   in
   match folded with None -> build args | Some (dims, v) -> moved v dims
 
-let unary f x = fold (function [ x ] -> f x | _ -> assert false) [ x ]
+(* Whether [u] is other than {!uniform}. An operation folds only where no
+   operand varies, and most operands of a lowering do: their operation is built
+   at once, without {!fold}'s lists and closure. *)
+let varies u = Option.is_none (uniform u)
+
+let unary f x =
+  if varies x then f x
+  else fold (function [ x ] -> f x | _ -> assert false) [ x ]
 
 let binary f x y =
-  fold (function [ x; y ] -> f x y | _ -> assert false) [ x; y ]
+  if varies x || varies y then f x y
+  else fold (function [ x; y ] -> f x y | _ -> assert false) [ x; y ]
 
 let ternary f x y z =
-  fold (function [ x; y; z ] -> f x y z | _ -> assert false) [ x; y; z ]
+  if varies x || varies y || varies z then f x y z
+  else fold (function [ x; y; z ] -> f x y z | _ -> assert false) [ x; y; z ]
 
 (* Elementwise *)
 
 let alu x op rest =
-  fold
-    (function x :: rest -> Ops.alu x op rest | [] -> assert false)
-    (x :: rest)
+  if varies x || List.exists varies rest then Ops.alu x op rest
+  else
+    fold
+      (function x :: rest -> Ops.alu x op rest | [] -> assert false)
+      (x :: rest)
 
-let cast x dt = unary (fun x -> Ops.cast x dt) x
-let bitcast x dt = unary (fun x -> Ops.bitcast x dt) x
+let cast x dt =
+  if varies x then Ops.cast x dt else unary (fun x -> Ops.cast x dt) x
+
+let bitcast x dt =
+  if varies x then Ops.bitcast x dt else unary (fun x -> Ops.bitcast x dt) x
+
 let add = binary Ops.add
 let mul = binary Ops.mul
 let lt = binary Ops.lt
@@ -254,7 +270,11 @@ let exp2 = unary Ops.exp2
 let log2 = unary Ops.log2
 let sub = binary Ops.sub
 let neg = unary Ops.neg
-let div ?rounding x y = binary (Ops.div ?rounding) x y
+
+let div ?rounding x y =
+  if varies x || varies y then Ops.div ?rounding x y
+  else binary (Ops.div ?rounding) x y
+
 let mod_ = binary Ops.mod_
 let fmod = binary Ops.fmod
 let floor = unary Ops.floor

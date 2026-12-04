@@ -1558,6 +1558,15 @@ let warm_rows () =
     Thumper.bench_with_setup "chain-100"
       ~setup:(fun () -> ignore (Rune.jit' chain x))
       (fun () -> synced (Rune.jit' chain x));
+    (* The same after a full collection, which leaves no node of an earlier
+       lowering for the hash-consing to find: its words move little between
+       runs, where the row above's move with the collector's timing. *)
+    Thumper.bench_with_setup "chain-100-fresh"
+      ~metrics:[ Thumper.Metric.alloc_words ]
+      ~setup:(fun () -> ignore (Rune.jit' chain x))
+      (fun () ->
+        Gc.full_major ();
+        synced (Rune.jit' chain x));
     Thumper.bench_with_setup "donated-step-4096"
       ~setup:(fun () -> ignore (donated ()))
       donated;
