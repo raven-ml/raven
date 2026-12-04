@@ -1,0 +1,27 @@
+; The suites, in runtest, offline.
+
+; test_model.exe compares the model with sentence-transformers on a tiny
+; random model of all-MiniLM-L6-v2's architecture. tiny/ is written by
+;   uv run apps/minilm-unikernel/test/gen/tiny.py apps/minilm-unikernel/test/tiny
+; from the repository's root.
+
+(test
+ (package minilm-unikernel)
+ (name test_model)
+ (modules test_model)
+ (libraries minilm_unikernel nx nx.io brot jsont jsont.bytesrw windtrap)
+ (deps
+  tiny/config.json
+  tiny/model.safetensors
+  tiny/tokenizer.json
+  tiny/texts.txt
+  tiny/embeddings32.npy
+  tiny/embeddings64.npy))
+
+; test_index.exe holds the index to exhaustive scoring at float64.
+
+(test
+ (package minilm-unikernel)
+ (name test_index)
+ (modules test_index)
+ (libraries minilm_unikernel nx windtrap))

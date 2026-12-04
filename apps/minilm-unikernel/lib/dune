@@ -1,0 +1,7 @@
+; minilm_unikernel: sentence embeddings and search over them. Never published.
+; Portable: no file, no unix of its own, no compilation. hub/ reads the
+; files.
+
+(library
+ (name minilm_unikernel)
+ (libraries nx kaun brot jsont))

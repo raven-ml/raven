@@ -1,0 +1,27 @@
+(lang dune 3.21)
+
+; An app is a program, never released: its package holds the stanzas of its
+; directory so that a release build of raven's packages (dune build -p)
+; leaves them out.
+
+(name minilm-unikernel)
+
+(version 1.0.0~beta1)
+
+(implicit_transitive_deps false)
+
+(package
+ (name minilm-unikernel)
+ (synopsis "Sentence embeddings and semantic search on raven")
+ (allow_empty)
+ (depends
+  (ocaml
+   (>= 5.5.0))
+  dune
+  brot
+  jsont
+  kaun
+  nx
+  ; tests
+  (windtrap :with-test)
+  (thumper :with-test)))
