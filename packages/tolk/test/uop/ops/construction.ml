@@ -715,19 +715,25 @@ let new_buffer_group =
     [
       test
         "is a Buffer of the size and type on the device, in the slot, at the \
-         phase" (fun () ->
+         phase and alignment" (fun () ->
           let s = Ops.unique_num () in
-          let buffer ?phase () =
+          let buffer ?phase ?align () =
             Ops.v
               ~src:[ Ops.size_src (Some 8) ]
-              ~arg:(Param (Ops.param_arg ~slot:s ~device:cpu ?phase Float32))
+              ~arg:
+                (Param (Ops.param_arg ~slot:s ~device:cpu ?phase ?align Float32))
               Op.Buffer
           in
           equal uops
-            [ buffer ~phase:4 (); buffer ~phase:0 () ]
+            [
+              buffer ~phase:4 ();
+              buffer ~phase:0 ();
+              buffer ~phase:4 ~align:8 ();
+            ]
             [
               Ops.new_buffer ~slot:s ~phase:4 cpu 8 Float32;
               Ops.new_buffer ~slot:s cpu 8 Float32;
+              Ops.new_buffer ~slot:s ~phase:4 ~align:8 cpu 8 Float32;
             ]);
       test "without a slot, is in a slot of its own" (fun () ->
           not_equal int
@@ -745,6 +751,13 @@ let new_buffer_group =
           equal uop
             (Ops.new_buffer ~slot:s ~phase:4 cpu 8 Float32)
             (Ops.new_buffer ~slot:s ~phase:4 cpu 8 Float32));
+      test "of two alignments are two nodes" (fun () ->
+          let s = Ops.unique_num () in
+          not_equal uop
+            (Ops.new_buffer ~slot:s cpu 8 Float32)
+            (Ops.new_buffer ~slot:s ~align:8 cpu 8 Float32));
+      test "raises for a phase not below its alignment" (fun () ->
+          rejects (fun () -> Ops.new_buffer ~phase:8 ~align:8 cpu 8 Float32));
       cases "raises for a weak type or the slot max_int"
         ~id:(fun (what, _, _) -> what)
         [

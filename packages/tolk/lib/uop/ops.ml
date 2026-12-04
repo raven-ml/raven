@@ -3130,7 +3130,7 @@ let weak_storage dt =
   if Dtype.mem dt Dtype.weaks then
     invalid_argf "a %s cannot be stored" (repr_dtype dt)
 
-let new_buffer ?slot ?phase d size dt =
+let new_buffer ?slot ?phase ?align d size dt =
   weak_storage dt;
   let slot =
     match slot with
@@ -3141,7 +3141,7 @@ let new_buffer ?slot ?phase d size dt =
   in
   v Op.Buffer
     ~src:[ size_src (Some size) ]
-    ~arg:(Param (param_arg ~slot ~device:d ?phase dt))
+    ~arg:(Param (param_arg ~slot ~device:d ?phase ?align dt))
 
 let set ?(ends = []) p x = after (first p.op p.src) [ end_ (store p x) ends ]
 

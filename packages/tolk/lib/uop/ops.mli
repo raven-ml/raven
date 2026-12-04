@@ -1087,16 +1087,18 @@ val take_unique : int -> unit
 
     Raises [Invalid_argument] if [n] is [max_int]. *)
 
-val new_buffer : ?slot:int -> ?phase:int -> device -> int -> Dtype.t -> t
-(** [new_buffer ~slot ~phase d size dt] is a {!Op.Buffer} of [size] elements of
-    [dt] on [d], in [slot] (default {!unique_num}), whose first element lies
-    [phase] bytes past a 16-byte boundary (default [0]; see {!type-param_arg}).
-    A given [slot] is taken ({!take_unique}), so {!unique_num} returns a
-    greater number afterwards. [slot] must not be a number {!unique_num}
-    returned for another buffer: buffers equal in slot, size, type, device and
-    phase are one node and one storage.
+val new_buffer :
+  ?slot:int -> ?phase:int -> ?align:int -> device -> int -> Dtype.t -> t
+(** [new_buffer ~slot ~phase ~align d size dt] is a {!Op.Buffer} of [size]
+    elements of [dt] on [d], in [slot] (default {!unique_num}), whose first
+    element lies [phase] bytes past a multiple of [align] (defaults [0] and
+    [16]; see {!type-param_arg}). A given [slot] is taken ({!take_unique}), so
+    {!unique_num} returns a greater number afterwards. [slot] must not be a
+    number {!unique_num} returned for another buffer: buffers equal in slot,
+    size, type, device, phase and alignment are one node and one storage.
 
-    Raises [Invalid_argument] if [dt] is weak or [slot] is [max_int]. *)
+    Raises [Invalid_argument] if [dt] is weak, [slot] is [max_int], or [phase]
+    and [align] are not as {!param_arg} takes them. *)
 
 val set : ?ends:t list -> t -> t -> t
 (** [set p x] stores [x] through [p], ends [ends], and is [p]'s storage after
