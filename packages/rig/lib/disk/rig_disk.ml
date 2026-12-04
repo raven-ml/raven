@@ -640,9 +640,10 @@ let creation = Unix.[ O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC ]
 let draws = 1000
 
 (* A Windows file system without POSIX renames refuses to replace a file held
-   open. A collected buffer's file may hold it: rig closes the file and drops
-   its pages at its next call that moves collected memory, and the pages unmap
-   at the collection after it. *)
+   open, and one with them a file held open without sharing deletion. A
+   collected buffer's file may hold it: rig closes the file and drops its pages
+   at its next call that moves collected memory, and the pages unmap at the
+   collection after it. *)
 let rename_again temp path =
   Gc.full_major ();
   Rig.free_cache device;

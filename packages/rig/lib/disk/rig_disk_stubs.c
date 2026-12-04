@@ -826,11 +826,19 @@ value caml_rig_disk_msync(value v_pages) {
    A rename puts a file at a path, replacing the file there in one step, as
    POSIX's rename does. On Windows, a rename of POSIX semantics
    (FileRenameInfoEx), which NTFS takes on Windows 10 and later, unlinks the
-   old file as POSIX's rename does: its handles and views keep reading it.
-   Where it fails, such as on a file system without such renames or an older
-   Windows, MoveFileExW renames, and its error is the rename's: it refuses to
-   replace a file that a handle holds open, even one shared for deletion, or
-   that a view maps.
+   old file as POSIX's rename does: its handles and views keep reading it,
+   if each handle shares deletion. Where it fails, such as on a file system
+   without such renames, an older Windows or an old file open without
+   sharing deletion, MoveFileExW renames, and its error is the rename's: it
+   refuses to replace a file that a handle holds open, even one shared for
+   deletion, or that a view maps.
+
+   A rename needs a handle with DELETE access to the file it renames, and
+   CreateFileW refuses an open without FILE_SHARE_DELETE of a file such a
+   handle holds, with ERROR_SHARING_VIOLATION. So from the moment the path
+   names the new file until the rename's handle closes, such an open of the
+   path fails, as the C runtime's open does. Every rename has this instant,
+   MoveFileExW's included; the handle closes as soon as the rename returns.
 
    The directory's sync orders the names a rename put in it before later
    changes to the file system, as the file's sync orders its bytes. A

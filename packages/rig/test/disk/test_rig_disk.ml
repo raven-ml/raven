@@ -1928,8 +1928,15 @@ let test_killed k =
   same ~msg:"the new file's bytes" s (contents file)
 
 (* Replaces of one path from two domains: each read finds one replace's whole
-   bytes. *)
+   bytes. A read shares deletion: on Windows, an open that does not fails as a
+   rename ends, and refuses a rename while it holds the old file. *)
 type shared = { mutable bytes : string option }
+
+let shared_contents path =
+  let fd = Unix.openfile path [ O_RDONLY; O_SHARE_DELETE; O_CLOEXEC ] 0 in
+  let ic = Unix.in_channel_of_descr fd in
+  Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
+  In_channel.input_all ic
 
 let shared_path = abstract "p" ~release:(fun p -> remove p)
 let shared_sizes = ints [ 0; 1; 4096; 70_000 ]
@@ -1948,7 +1955,7 @@ let replace_commands =
     command "read"
       (shared_path ^-> returns (option octets))
       (fun m -> m.bytes)
-      (fun p -> if Sys.file_exists p then Some (contents p) else None);
+      (fun p -> if Sys.file_exists p then Some (shared_contents p) else None);
   ]
 
 (* Run in a child of its own, the signal's handler being the process's. *)

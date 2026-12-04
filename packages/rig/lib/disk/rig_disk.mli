@@ -218,10 +218,15 @@ val replace : ?perm:int -> string -> (Unix.file_descr -> 'a) -> 'a
     The rename replaces what [path] names, a link included, never a link's
     target. Readers of the old file keep reading it. On Windows that holds where
     the file system renames with POSIX semantics, as NTFS does on Windows 10 and
-    later. Another file system refuses the rename while the old file is open;
-    [replace] then closes the files of collected disk buffers ({!descriptors})
-    and tries once more. Concurrent replaces of one path each write a whole
-    file, and the last rename wins.
+    later, for readers whose opens share deletion, as rig's do and
+    [Unix.openfile]'s with [O_SHARE_DELETE]. Windows refuses the rename while
+    the old file is open on another file system, or open without sharing
+    deletion, as [open_in] opens; [replace] then closes the files of collected
+    disk buffers ({!descriptors}) and tries once more. A Windows rename holds
+    the file it renames open for deletion until it ends, so an open of [path]
+    without sharing deletion fails, with [EACCES], if it comes in the instant
+    between [path] naming the new file and the rename's end. Concurrent replaces
+    of one path each write a whole file, and the last rename wins.
 
     If [f] raises, an asynchronous exception included, the new file is removed,
     [path] is as it was, and the exception passes unchanged. The other failures
