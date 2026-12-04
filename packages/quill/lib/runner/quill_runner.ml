@@ -61,7 +61,10 @@ let init ~interfaces ~libraries ~printers =
 (* [capture file replies] appends to the capture [file], which quill created,
    and which descriptors 1 and 2 both point at while a cell runs, so that writes
    keep the order in which they reached the descriptors. quill empties the file
-   before each cell; appending writes at its end whatever it holds. *)
+   before each cell; appending writes at its end whatever it holds. On Windows,
+   [O_APPEND] moves to the end only when the file opens, and writes go to the
+   descriptors' shared position, which an emptied file leaves past its end: each
+   cell starts there at the end. *)
 let capture file replies : (Eval.capture, string) result =
   match Unix.openfile file [ O_WRONLY; O_APPEND; O_CLOEXEC ] 0 with
   | exception Unix.Unix_error (e, _, _) ->
@@ -72,6 +75,7 @@ let capture file replies : (Eval.capture, string) result =
       let saved_out = Unix.dup ~cloexec:true Unix.stdout in
       let saved_err = Unix.dup ~cloexec:true Unix.stderr in
       let start () =
+        ignore (Unix.lseek fd 0 SEEK_END : int);
         Unix.dup2 ~cloexec:false fd Unix.stdout;
         Unix.dup2 ~cloexec:false fd Unix.stderr
       in
