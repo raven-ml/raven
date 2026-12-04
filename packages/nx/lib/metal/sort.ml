@@ -1226,6 +1226,12 @@ let rec staged plan = function
    estimate chooses. *)
 let in_place_bytes = 32 * 1024 * 1024
 
+(* The longest slice of 1-byte keys whose way the estimate chooses; past it they
+   sort by radix (below). On the M1 Max, uint8 slices of 2^13 to 2^17 took 57 to
+   134 us by runs and merges, in 2 to 6 launches, and 105 to 137 by radix, in 4;
+   2^18 took 237 by merges, 177 by radix; 2^19 431 and 280. *)
+let radix_past = 1 lsl 17
+
 let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
     ~(positions : Operands.operand) (x : Operands.operand) =
   let lx = x.layout and lv = values.layout and lp = positions.layout in
@@ -1373,15 +1379,15 @@ let of_facts ~gpu ~axis ~descending ~shares ~(values : Operands.operand)
      twice, by its load and its store, and a copy reads it, then writes and
      reads it again. On the M1 Max, float32 4096 x 4096 along the first axis
      took 14.8 ms by blocks where it lies, 20.9 ms copied and sorted as runs,
-     24.9 ms as runs where it lies. Keys of one byte past a block sort by radix,
-     where it can: its one pass moves each element once, where runs and merges
-     move it at least twice. A call that the rule's way does not plan, as where
-     its launch or its copy would pass the budget, takes the least of the
-     others, so that no sort declines. *)
+     24.9 ms as runs where it lies. Keys of one byte in slices past [radix_past]
+     sort by radix, where it can: its one pass moves each element once, where
+     runs and merges move it in each of their 7 or more launches. A call that
+     the rule's way does not plan, as where its launch or its copy would pass
+     the budget, takes the least of the others, so that no sort declines. *)
   let preferred =
     if copies && n <= cap && Atomic.get outer_bound = Estimate then
       Some Block_sort
-    else if f.kbytes = 1 then Some Radix_sort
+    else if f.kbytes = 1 && n > radix_past then Some Radix_sort
     else None
   in
   let calls () =

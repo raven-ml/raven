@@ -1779,6 +1779,7 @@ let test_choice_plans () =
         (u8, [| 4097 |]);
         (u8, [| 8192 |]);
         (u8, [| 131072 |]);
+        (u8, [| 131073 |]);
         (u8, [| 262144 |]);
         (u8, [| 524288 |]);
         (i64, [| 32768 |]);
@@ -1828,9 +1829,10 @@ let test_choice_plans () =
     float16 16384: merges
     float16 32768: merges
     uint8 4096: merges
-    uint8 4097: radix
-    uint8 8192: radix
-    uint8 131072: radix
+    uint8 4097: merges
+    uint8 8192: merges
+    uint8 131072: merges
+    uint8 131073: radix
     uint8 262144: radix
     uint8 524288: radix
     int64 32768: merges
