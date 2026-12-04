@@ -346,11 +346,6 @@ let part r =
 let decode_handover r =
   let device = u64 r in
   let value = u64 r in
-  let waits =
-    array r (fun r ->
-        let d = u64 r in
-        (d, u64 r))
-  in
   let parts = array r part in
   let local = function
     | Wire.Copy { src = Wire.Local; width; rows; _ } ->
@@ -360,7 +355,7 @@ let decode_handover r =
     | _ -> None
   in
   let areas = Array.of_list (List.filter_map local (Array.to_list parts)) in
-  finished r (Wire.Handover ({ device; value; waits; parts }, areas))
+  finished r (Wire.Handover ({ device; value; parts }, areas))
 
 (* Jobs *)
 

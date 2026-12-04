@@ -92,7 +92,6 @@ type event =
   | Handover of {
       device : int;
       value : int;
-      waits : (int * int) list;
       local : int; (* copies whose bytes came from the controller *)
       parts : Wire.part list;
     }
@@ -101,7 +100,6 @@ type agent = {
   job : Link.job;
   link : Link.t; (* the agent's end *)
   memory : (int, region) Hashtbl.t;
-  done_ : (int, int) Hashtbl.t; (* each device's last value reported *)
   mutable events : event list;
   mutable violations : string list;
   mutable room : int; (* bytes it still allocates *)
@@ -182,13 +180,6 @@ let region ag id =
 
 let run_handover ag (h : Wire.handover) (local : Rig_remote_abi.area array) =
   gate ag;
-  Array.iter
-    (fun (d, v) ->
-      let reached = Option.value ~default:0 (Hashtbl.find_opt ag.done_ d) in
-      if reached < v then
-        violate ag "device %d's value %d waits on device %d's %d, reached %d"
-          h.device h.value d v reached)
-    h.waits;
   let k = ref 0 in
   Array.iter
     (function
@@ -264,11 +255,9 @@ let run_handover ag (h : Wire.handover) (local : Rig_remote_abi.area array) =
        {
          device = h.device;
          value = h.value;
-         waits = Array.to_list h.waits;
          local = !k;
          parts = Array.to_list h.parts;
        });
-  Hashtbl.replace ag.done_ h.device h.value;
   Link.word ag.link ~device:h.device h.value
 
 let rec serve ag =
@@ -341,7 +330,6 @@ let with_machine ?(reaches = []) ?(room = max_int) f =
       job;
       link;
       memory = Hashtbl.create 16;
-      done_ = Hashtbl.create 4;
       events = [];
       violations = [];
       room;

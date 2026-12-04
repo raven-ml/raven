@@ -116,7 +116,7 @@ static int proxy_submit(void *self, uint64_t v, const struct rig_wait *waits,
   (void)nslots;
   struct rig_remote_dev *d = self;
   struct rig_remote_link *l = d->link;
-  size_t n = 8 + 8 + 4 + 16 * (size_t)nwaits + 4;
+  size_t n = 8 + 8 + 4;
   uint64_t bytes = 0;
   int nreads = 0;
   uint64_t packed_bytes = 0;
@@ -173,9 +173,6 @@ static int proxy_submit(void *self, uint64_t v, const struct rig_wait *waits,
   }
 
   unsigned char *b = put_u64(put_u64(frame->buf + HEADER, d->id), v);
-  b = put_u32(b, (uint32_t)nwaits);
-  for (int i = 0; i < nwaits; i++)
-    b = put_u64(put_u64(b, waits[i].at), waits[i].value);
   b = put_u32(b, (uint32_t)nparts);
   for (int i = 0; i < nparts; i++) {
     const struct rig_part *p = &parts[i];

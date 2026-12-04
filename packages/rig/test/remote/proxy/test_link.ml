@@ -458,20 +458,20 @@ let malformed_from_controller =
     ("a drop of 2^63 + 1", frame k_drop (u64_bits 0x8000_0000_0000_0001L));
     ("a drop of 2^62", frame k_drop (u64_bits 0x4000_0000_0000_0000L));
     ( "a hand-over of device 2^63",
-      frame k_handover (u64_bits Int64.min_int ^ u64 1 ^ u32 0 ^ u32 0) );
+      frame k_handover (u64_bits Int64.min_int ^ u64 1 ^ u32 0) );
     ( "a hand-over copying Local to Local",
       frame k_handover
-        (u64 0 ^ u64 1 ^ u32 0 ^ u32 1 ^ "\001" ^ u64 4 ^ u64 1 ^ u64 4
-       ^ u64 4 ^ "\001" ^ "\001" ^ "abcd") );
+        (u64 0 ^ u64 1 ^ u32 1 ^ "\001" ^ u64 4 ^ u64 1 ^ u64 4 ^ u64 4 ^ "\001"
+       ^ "\001" ^ "abcd") );
     ( "a hand-over copying rows of 4 bytes at a pitch of 3",
       frame k_handover
-        (u64 0 ^ u64 1 ^ u32 0 ^ u32 1 ^ "\001" ^ u64 4 ^ u64 2 ^ u64 3
-       ^ u64 4 ^ "\000" ^ u64 1 ^ u64 0 ^ "\000" ^ u64 2 ^ u64 0) );
+        (u64 0 ^ u64 1 ^ u32 1 ^ "\001" ^ u64 4 ^ u64 2 ^ u64 3 ^ u64 4 ^ "\000"
+       ^ u64 1 ^ u64 0 ^ "\000" ^ u64 2 ^ u64 0) );
     ( "a hand-over filling Local",
-      frame k_handover
-        (u64 0 ^ u64 1 ^ u32 0 ^ u32 1 ^ "\002" ^ u64 4 ^ "a" ^ "\001") );
+      frame k_handover (u64 0 ^ u64 1 ^ u32 1 ^ "\002" ^ u64 4 ^ "a" ^ "\001")
+    );
     ( "a hand-over with a part of kind 3",
-      frame k_handover (u64 0 ^ u64 1 ^ u32 0 ^ u32 1 ^ "\003") );
+      frame k_handover (u64 0 ^ u64 1 ^ u32 1 ^ "\003") );
     ("a load of max_int bytes", frame k_request ("\005" ^ u64 1 ^ u64 max_int));
     ("a request of 2^62 bytes", u64_bits 0x4000_0000_0000_0000L ^ "\001");
     ( "a rail of id 2^63 + 1",
@@ -1079,15 +1079,13 @@ let encode_part = function
 
 (* A hand-over and the bytes of its copies from Local, as wire.mli lays them
    out. *)
-let encode_handover (device, value, waits, parts, local) =
+let encode_handover (device, value, parts, local) =
   u64 device ^ u64 value
-  ^ u32 (List.length waits)
-  ^ String.concat "" (List.map (fun (d, v) -> u64 d ^ u64 v) waits)
   ^ u32 (List.length parts)
   ^ String.concat "" (List.map encode_part parts)
   ^ String.concat "" local
 
-let expected_handover (device, value, waits, parts, local) =
+let expected_handover (device, value, parts, local) =
   let side = function
     | Region (id, offset) -> Wire.Region { id; offset }
     | Local -> Wire.Local
@@ -1099,13 +1097,7 @@ let expected_handover (device, value, waits, parts, local) =
           { src = side src; dst = side dst; width; rows; src_pitch; dst_pitch }
     | Fill (dst, bytes, byte) -> Wire.Fill { dst = side dst; bytes; byte }
   in
-  ( {
-      Wire.device;
-      value;
-      waits = Array.of_list waits;
-      parts = Array.of_list (List.map part parts);
-    },
-    local )
+  ({ Wire.device; value; parts = Array.of_list (List.map part parts) }, local)
 
 let handover_g =
   let open Gen in
@@ -1133,16 +1125,15 @@ let handover_g =
   in
   let+ device = id
   and+ value = id
-  and+ waits = small_list (pair id id)
   and+ parts =
     list ~size:(int_range 0 4)
       (frequency [ (1, words); (2, copy); (1, fill) ])
   in
-  (device, value, waits, List.map fst parts, List.filter_map snd parts)
+  (device, value, List.map fst parts, List.filter_map snd parts)
 
-let pp_handover ppf (d, v, w, p, l) =
-  Format.fprintf ppf "device %d, value %d, %d waits, %d parts, %d local copies"
-    d v (List.length w) (List.length p) (List.length l)
+let pp_handover ppf (d, v, p, l) =
+  Format.fprintf ppf "device %d, value %d, %d parts, %d local copies" d v
+    (List.length p) (List.length l)
 
 let pp_side ppf = function
   | Wire.Region { id; offset } -> Format.fprintf ppf "%d+%d" id offset
@@ -1159,12 +1150,8 @@ let pp_part ppf = function
 let pp_command ppf = function
   | Wire.Handover (h, areas) ->
       let semi ppf () = Format.fprintf ppf "; " in
-      Format.fprintf ppf
-        "Handover (device %d, value %d, waits [%a], parts [%a], [%a])" h.device
-        h.value
-        (Format.pp_print_list ~pp_sep:semi (fun ppf (d, v) ->
-             Format.fprintf ppf "%d@%d" d v))
-        (Array.to_list h.waits)
+      Format.fprintf ppf "Handover (device %d, value %d, parts [%a], [%a])"
+        h.device h.value
         (Format.pp_print_list ~pp_sep:semi pp_part)
         (Array.to_list h.parts)
         (Format.pp_print_list ~pp_sep:semi pp_bytes)
@@ -1206,7 +1193,6 @@ let handovers_law hs =
         (Array.exists (function Wire.Fill _ -> true | _ -> false) e.parts);
       cover "words"
         (Array.exists (function Wire.Words _ -> true | _ -> false) e.parts);
-      cover "waits" (e.waits <> [||]);
       equal command_w
         (Wire.Handover (e, Array.of_list (List.map area local)))
         (require_ok (Link.next l)))
@@ -1289,11 +1275,7 @@ let areas_until_next () =
   let handover v c =
     frame k_handover
       (encode_handover
-         ( 1,
-           v,
-           [],
-           [ Copy (Local, Region (5, 0), one_run n) ],
-           [ String.make n c ] ))
+         (1, v, [ Copy (Local, Region (5, 0), one_run n) ], [ String.make n c ]))
   in
   let area () =
     match within j ~what:"next" (fun () -> Link.next l) with
@@ -1332,7 +1314,6 @@ let kept_until_close () =
       (encode_handover
          ( 1,
            1,
-           [],
            [ Copy (Local, Region (5, 0), one_run n) ],
            [ String.make n 'a' ] ))
   in

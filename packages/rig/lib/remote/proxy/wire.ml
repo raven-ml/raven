@@ -17,7 +17,7 @@ let err_malformed = "a malformed handshake"
 (* Constants *)
 
 let magic = "rig-job\n"
-let version = 17
+let version = 18
 let min_key = 16
 let max_key = 4096
 let nonce_bytes = 32
@@ -335,12 +335,7 @@ type part =
     }
   | Fill of { dst : side; bytes : int; byte : char }
 
-type handover = {
-  device : int;
-  value : int;
-  waits : (int * int) array;
-  parts : part array;
-}
+type handover = { device : int; value : int; parts : part array }
 
 type command =
   | Request : 'a request -> command

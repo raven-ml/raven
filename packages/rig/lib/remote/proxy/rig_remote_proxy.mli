@@ -89,10 +89,11 @@ val capability : t -> Rig_remote_abi.t
 
     Each queue runs [Copy], and on the machine's host [Words] too. The
     link's receiving thread writes the timeline word as the agent reports
-    ({!section-progress}). A wait on a proxy of the same link goes to the
-    agent in the [handover]. [submit] sends its message itself, so it may
-    block. A copy names this process's memory by its host address, and the
-    proxy's own memory is another machine's. *)
+    ({!section-progress}). The agent runs the link's hand-overs in the order
+    they arrive, so a wait on a proxy of the same link needs no message.
+    [submit] sends its message itself, so it may block. A copy names this
+    process's memory by its host address, and the proxy's own memory is another
+    machine's. *)
 
 (** {1:work Work}
 
@@ -116,18 +117,17 @@ val capability : t -> Rig_remote_abi.t
       submission it can run.
 
     The driver's [submit] sends a {!Wire.handover} message on the link: the
-    waits, each as the device [at] and its value, and the parts, copies with
-    their sides' handles and offsets, words with their words. It sends after
-    the message the link is sending, and returns once its message is sent,
-    so it also waits for the peer to take its bytes. Before a submission with
-    a copy from this process's memory, it waits until the work the submission
-    follows is done here: the timeline word of each wait's proxy reaches the
-    wait's value, and [d]'s own word the last of [d]'s values with a copy
-    into this process's memory. It then sends the copies' bytes from that
-    memory, so the bytes they copy are final, and holds the submitting
-    thread while they cross the link: in place where a copy's rows lie end
-    to end, and otherwise packed into memory of its own, which it allocates
-    for the call.
+    parts, copies with their sides' handles and offsets, words with their words.
+    It sends after the message the link is sending, and returns once its message
+    is sent, so it also waits for the peer to take its bytes. Before a
+    submission with a copy from this process's memory, it waits until the work
+    the submission follows is done here: the timeline word of each proxy it
+    waits on reaches the wait's value, and [d]'s own word the last of [d]'s
+    values with a copy into this process's memory. It then sends the copies'
+    bytes from that memory, so the bytes they copy are final, and holds the
+    submitting thread while they cross the link: in place where a copy's rows
+    lie end to end, and otherwise packed into memory of its own, which it
+    allocates for the call.
 
     [submit] returns [RIG_COMMITTED] once its message is sent. It returns
     [RIG_FAILED] with the job's root cause if the job has failed, with

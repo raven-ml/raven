@@ -405,31 +405,54 @@ let never () =
 let fill_refused () =
   with_machine @@ fun m ->
   raises_match Exn.invalid_arg @@ fun () ->
-  Sub.make m.host
-    [|
-      Sub.fill Rig_support.bump ~params:8;
-    |]
+  Sub.make m.host [| Sub.fill Rig_support.bump ~params:8 |]
 
-(* Waits between devices of one link travel with the hand-over, as the
-   producer's id and value: [d2] copies what [d1] wrote. *)
-let waits_travel () =
+(* Two domains submit on two proxies of one link, in turns: one fills a buffer
+   of the first with byte [k], for [k] from 1 to [rounds], once the other's copy
+   [k - 1] returned; the other copies the buffer, through a borrow on the
+   second, into memory of the second once fill [k] returned. Copy [k] follows
+   fill [k], and fill [k + 1] follows copy [k], so copy [k] holds byte [k]
+   alone: the agent runs each hand-over after those of the work its stamps
+   follow. *)
+let two_domains () =
   with_machine ~reaches:[ []; [] ] @@ fun m ->
   let d1 = m.devices.(0) and d2 = m.devices.(1) in
-  let a = B.create d1 64 and b = B.create d1 64 and c = B.create d2 64 in
+  let n = 64 and rounds = 200 in
+  let b = B.create d1 n in
   let b' = require_some (B.borrow d2 b) in
-  pause m.ag;
-  let p = submit (copy_submission d1 ~src:a ~dst:b) in
-  let q = submit (copy_submission d2 ~src:b' ~dst:c) in
-  resume m.ag;
-  Rig.Point.wait q;
-  let waits =
-    require_match
-      (List.find_map (function
-        | Handover { device = 2; waits; _ } -> Some waits
-        | _ -> None))
-      (events m.ag)
+  let cs = Array.init rounds (fun _ -> B.create d2 n) in
+  let filled = Atomic.make 0 and copied = Atomic.make 0 in
+  let until a k =
+    while Atomic.get a < k do
+      Domain.cpu_relax ()
+    done
   in
-  equal (list (pair int int)) [ (1, Rig.Point.value p) ] waits
+  let filler =
+    Domain.spawn (fun () ->
+        for k = 1 to rounds do
+          until copied (k - 1);
+          ignore (B.submit_fill b (Char.chr k) : Rig.Point.t);
+          Atomic.set filled k
+        done)
+  in
+  for k = 1 to rounds do
+    until filled k;
+    ignore (B.submit_copy ~src:b' ~dst:cs.(k - 1) [| B.row n |] : Rig.Point.t);
+    Atomic.set copied k
+  done;
+  Domain.join filler;
+  let wrong =
+    List.filter_map
+      (fun k ->
+        let s = read cs.(k - 1) in
+        let byte = Char.code s.[0] in
+        if String.for_all (Char.equal s.[0]) s && byte = k then None
+        else Some (k, s))
+      (List.init rounds (fun i -> i + 1))
+  in
+  equal ~msg:"copies, as their round and bytes"
+    (list (pair int string))
+    [] wrong
 
 (* With the agent held, copies of 40 MiB within the machine: the third finds
    more than 64 MiB in flight and waits. *)
@@ -486,7 +509,8 @@ let work =
     [
       test "parts a proxy does not run are refused; words run on the host" never;
       test "a fill is refused" fill_refused;
-      test "a wait on another device of the link reaches the agent" waits_travel;
+      test "a copy on a proxy follows another domain's fill on another proxy"
+        two_domains;
       test "a submission waits while more than 64 MiB are in flight" room_later;
       test "an idle device takes a submission of any size" room_idle;
       test "a Ctrl-C in a wait loses nothing, and the next wait reaches it"

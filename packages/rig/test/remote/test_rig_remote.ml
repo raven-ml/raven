@@ -1067,8 +1067,8 @@ let empty_upload () =
   in
   send fd
     (frame k_handover
-       (u64 0 ^ u64 1 ^ u32 0 ^ u32 3 ^ copy 0 local memory
-      ^ copy 4 local memory ^ copy 4 memory local ^ "abcd"));
+       (u64 0 ^ u64 1 ^ u32 3 ^ copy 0 local memory ^ copy 4 local memory
+      ^ copy 4 memory local ^ "abcd"));
   let k_word = 5 and k_bytes = 6 in
   let bytes = next_frame fd in
   let word = next_frame fd in
@@ -1099,7 +1099,7 @@ let boxes_and_fills () =
   let fill n c dst = u8 2 ^ u64 n ^ c ^ dst in
   send fd
     (frame k_handover
-       (u64 0 ^ u64 1 ^ u32 0 ^ u32 3
+       (u64 0 ^ u64 1 ^ u32 3
        ^ fill 16 "z" (memory 0)
        ^ box ~width:2 ~rows:3 ~src_pitch:2 ~dst_pitch:5 local (memory 1)
        ^ box ~width:3 ~rows:2 ~src_pitch:8 ~dst_pitch:3 (memory 0) local

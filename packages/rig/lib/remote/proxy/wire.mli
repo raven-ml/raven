@@ -22,8 +22,8 @@
     job's key over both ends' nonces, the dialing end first:
 
     {v
-     accepting: "rig-job\n", version 17 (u32), 0, its nonce (32 bytes)
-                or "rig-job\n", version 17 (u32), 1 and why
+     accepting: "rig-job\n", version 18 (u32), 0, its nonce (32 bytes)
+                or "rig-job\n", version 18 (u32), 1 and why
      dialing:   its nonce (32 bytes), its process, the accepting end's
                 process, its proof (32 bytes)
      accepting: 0 and its proof (32 bytes)
@@ -100,7 +100,7 @@
 (** {1:handshakes Handshakes} *)
 
 val version : int
-(** [version] is the protocol's version, the handshake's: 17. Ends at other
+(** [version] is the protocol's version, the handshake's: 18. Ends at other
     versions refuse each other, so a request kind an end does not know never
     reaches it. Adding or removing a level of an x86-64
     host's [Rig.arch], which an account carries and [Rig_program.load]
@@ -272,16 +272,12 @@ type part =
 type handover = {
   device : int;  (** The device whose work it is. *)
   value : int;  (** The value on its device's timeline it is the work of. *)
-  waits : (int * int) array;
-      (** The values of devices of the machine its work follows: device and
-          value pairs. *)
   parts : part array;  (** Its work. *)
 }
 (** The type for handovers: the work of one value on a device's timeline.
 
     {v
-     device (u64), value (u64), waits (u32) and each device (u64) and
-     value (u64), parts (u32) and each part:
+     device (u64), value (u64), parts (u32) and each part:
        0, words (u32) and the words
        1, width (u64), rows (u64), src pitch (u64), dst pitch (u64),
           src side, dst side
