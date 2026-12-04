@@ -3,7 +3,12 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* The host's worker threads (rig_pool.h).
+/* The host's cores and worker threads (rig_pool.h).
+
+   A system has threads where it has POSIX threads or Windows': there the
+   pools below run a job of t > 1 threads. Elsewhere the host has one core
+   and every job is one call on its caller, as on a system whose pool can
+   make no worker.
 
    One pool per process and kind of job, compute or blocking, each of
    persistent workers: the compute pool's rig_pool_cores () - 1, made at
@@ -43,65 +48,19 @@
 
 #include "rig_edge.h"
 
-#include <pthread.h>
-#include <sched.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <caml/mlvalues.h>
+
 #if defined(_WIN32)
 #include <windows.h>
 #else
-#include <signal.h>
 #include <unistd.h>
 #endif
-
-#if defined(__APPLE__)
-#include <sys/sysctl.h>
-#elif defined(__linux__)
-#include <errno.h>
-#endif
-
-/* How long a waiting thread of the compute pool spins before it parks.
-   Waking a parked thread takes a system call and tens of microseconds
-   before it runs; a spin longer than the gaps within a burst keeps the
-   workers running for the next job.
-
-   A spinning thread keeps its core. Yielding it between reads hands it to
-   whatever else is runnable: another pool's thread gives it back within
-   microseconds, but a compute-bound program keeps it for its time slice
-   (4 ms at Linux's 250 Hz), and the caller notices its job's end, or a
-   worker its next job, that late. Kept, the core is a cost to whatever
-   else needs it within the window: another pool's threads, and a thread
-   of the same job that the system preempted while every core was busy,
-   which runs again only once the others' windows end. A job of 65,536
-   empty chunks on every core of the M1 Max ran past 100 us in 1.2-2.7% of
-   jobs without the yield and 0.1-0.4% with it, with the host near idle.
-   Beside one busy process per core, jobs on every core took 2.4-2.8 ms
-   with the yield and 1.8 without on 6 x86 cores (fair share 1.75), 3.4-4.9
-   and 2.5-2.8 on the M1 Max; beside other pools the yield was 6-10% faster
-   on x86 and even on the M1. */
-static const uint64_t spin_ns = 100000;
-
-/* A compute worker's stack, the size of a main thread's on Linux and macOS,
-   so that a body's safe depth does not depend on which thread claims its
-   chunk. A blocking worker's is smaller, since a blocking job may make
-   many: rig.disk's 127 take 32 MiB of address space where 8 MiB each would
-   take 1 GiB, which strict overcommit or RLIMIT_AS counts. */
-static const size_t stack_bytes = 8 << 20;
-static const size_t blocking_stack_bytes = 256 << 10;
-
-/* A claim takes 1 / claim_split of the chunks left in its strip, and at
-   least one: one claim a chunk costs a fetch-add, more than a short chunk's
-   work once threads contend for the counter. A thread up to about
-   claim_split times slower than the others leaves most of its strip to them.
-   A strip of fewer than 2 * claim_split chunks left is claimed one at a
-   time, and so is every strip of a job of fewer than 2 * claim_split
-   chunks a thread: strips are cut by units, so a strip of chunks shorter
-   than the others' holds more of them than its share. */
-enum { claim_split = 8 };
 
 /* Hook points (rig_pool.h): the suite sets a hook that stops threads at the
    named points, to hold an interleaving of the protocol below. Without one,
@@ -124,42 +83,13 @@ void rig_pool_set_calloc(void *(*f)(size_t n, size_t size)) {
   atomic_store_explicit(&g_calloc, f, memory_order_relaxed);
 }
 
-/* Cores */
+/* Linux's files
 
-#if defined(__linux__)
+   The cgroup quotas and the CPUs' ratings are plain reading of files,
+   compiled on Linux, macOS and Windows so that the suite runs them on each
+   of the three. */
 
-/* The CPUs of the affinity mask, their number, written to [*cpus], a new
-   array the caller frees, NULL if it cannot be had; -1 if the mask cannot
-   be read. The kernel refuses a mask smaller than its own, which can
-   exceed the configured CPUs, so the mask doubles until it fits, up to
-   2^20 CPUs, far past any kernel's limit. */
-static long affinity_cpus(int **cpus) {
-  *cpus = NULL;
-  long conf = sysconf(_SC_NPROCESSORS_CONF);
-  for (long n = conf > 0 ? conf : 1; n <= (1 << 20); n *= 2) {
-    cpu_set_t *set = CPU_ALLOC(n);
-    if (set == NULL) return -1;
-    size_t size = CPU_ALLOC_SIZE(n);
-    if (sched_getaffinity(0, size, set) == 0) {
-      long count = CPU_COUNT_S(size, set);
-      /* Zeroed: the loop writes every entry, which a compiler that inlines
-         the list's readers cannot see. */
-      *cpus = calloc((size_t)count, sizeof **cpus);
-      for (long cpu = 0, k = 0; *cpus != NULL && k < count; cpu++)
-        if (CPU_ISSET_S((size_t)cpu, size, set)) (*cpus)[k++] = (int)cpu;
-      CPU_FREE(set);
-      return count;
-    }
-    CPU_FREE(set);
-    if (errno != EINVAL) return -1;
-  }
-  return -1;
-}
-
-#endif
-
-/* The cgroup quotas and the CPUs' ratings are plain reading of files,
-   compiled everywhere so that the suite runs them on every system. */
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 
 /* The file [name] under [root], opened for reading, or NULL. */
 static FILE *open_under(const char *root, const char *name) {
@@ -325,24 +255,131 @@ long rig_pool_performance_cpus(const char *root, const int *cpus, long n) {
   return rated_cpus(root, "acpi_cppc/highest_perf", cpus, n);
 }
 
-static int g_cores, g_performance_cores;
-static pthread_once_t cores_once = PTHREAD_ONCE_INIT;
+#else
 
-/* Set once the counts are: a contraction asks for them a dozen times, and
-   pthread_once is a call where this is a load. */
-static atomic_int cores_known;
+long rig_pool_cgroup_cpus(const char *root) {
+  (void)root;
+  return -1;
+}
+
+long rig_pool_performance_cpus(const char *root, const int *cpus, long n) {
+  (void)root;
+  (void)cpus;
+  (void)n;
+  return -1;
+}
+
+#endif
+
+/* The kinds of job, each with a pool of its own. */
+typedef enum { COMPUTE, BLOCKING, KINDS } kind;
+
+#if defined(_WIN32) || (defined(_POSIX_THREADS) && _POSIX_THREADS >= 0)
+
+#include <pthread.h>
 
 #if defined(__APPLE__)
+#include <sys/sysctl.h>
+#elif defined(__linux__)
+#include <errno.h>
+#include <sched.h>
+#endif
+
+#if !defined(_WIN32)
+#include <signal.h>
+#endif
+
+/* How long a waiting thread of the compute pool spins before it parks.
+   Waking a parked thread takes a system call and tens of microseconds
+   before it runs; a spin longer than the gaps within a burst keeps the
+   workers running for the next job.
+
+   A spinning thread keeps its core. Yielding it between reads hands it to
+   whatever else is runnable: another pool's thread gives it back within
+   microseconds, but a compute-bound program keeps it for its time slice
+   (4 ms at Linux's 250 Hz), and the caller notices its job's end, or a
+   worker its next job, that late. Kept, the core is a cost to whatever
+   else needs it within the window: another pool's threads, and a thread
+   of the same job that the system preempted while every core was busy,
+   which runs again only once the others' windows end. A job of 65,536
+   empty chunks on every core of the M1 Max ran past 100 us in 1.2-2.7% of
+   jobs without the yield and 0.1-0.4% with it, with the host near idle.
+   Beside one busy process per core, jobs on every core took 2.4-2.8 ms
+   with the yield and 1.8 without on 6 x86 cores (fair share 1.75), 3.4-4.9
+   and 2.5-2.8 on the M1 Max; beside other pools the yield was 6-10% faster
+   on x86 and even on the M1. */
+static const uint64_t spin_ns = 100000;
+
+/* A compute worker's stack, the size of a main thread's on Linux and macOS,
+   so that a body's safe depth does not depend on which thread claims its
+   chunk. A blocking worker's is smaller, since a blocking job may make
+   many: rig.disk's 127 take 32 MiB of address space where 8 MiB each would
+   take 1 GiB, which strict overcommit or RLIMIT_AS counts. */
+static const size_t stack_bytes = 8 << 20;
+static const size_t blocking_stack_bytes = 256 << 10;
+
+/* A claim takes 1 / claim_split of the chunks left in its strip, and at
+   least one: one claim a chunk costs a fetch-add, more than a short chunk's
+   work once threads contend for the counter. A thread up to about
+   claim_split times slower than the others leaves most of its strip to them.
+   A strip of fewer than 2 * claim_split chunks left is claimed one at a
+   time, and so is every strip of a job of fewer than 2 * claim_split
+   chunks a thread: strips are cut by units, so a strip of chunks shorter
+   than the others' holds more of them than its share. */
+enum { claim_split = 8 };
+
+/* Cores */
+
+#if defined(__linux__)
+
+/* The CPUs of the affinity mask, their number, written to [*cpus], a new
+   array the caller frees, NULL if it cannot be had; -1 if the mask cannot
+   be read. The kernel refuses a mask smaller than its own, which can
+   exceed the configured CPUs, so the mask doubles until it fits, up to
+   2^20 CPUs, far past any kernel's limit. */
+static long affinity_cpus(int **cpus) {
+  *cpus = NULL;
+  long conf = sysconf(_SC_NPROCESSORS_CONF);
+  for (long n = conf > 0 ? conf : 1; n <= (1 << 20); n *= 2) {
+    cpu_set_t *set = CPU_ALLOC(n);
+    if (set == NULL) return -1;
+    size_t size = CPU_ALLOC_SIZE(n);
+    if (sched_getaffinity(0, size, set) == 0) {
+      long count = CPU_COUNT_S(size, set);
+      /* Zeroed: the loop writes every entry, which a compiler that inlines
+         the list's readers cannot see. */
+      *cpus = calloc((size_t)count, sizeof **cpus);
+      for (long cpu = 0, k = 0; *cpus != NULL && k < count; cpu++)
+        if (CPU_ISSET_S((size_t)cpu, size, set)) (*cpus)[k++] = (int)cpu;
+      CPU_FREE(set);
+      return count;
+    }
+    CPU_FREE(set);
+    if (errno != EINVAL) return -1;
+  }
+  return -1;
+}
+
+#elif defined(__APPLE__)
+
 static long sysctl_int(const char *name) {
   int v = 0;
   size_t size = sizeof v;
   return sysctlbyname(name, &v, &size, NULL, 0) == 0 ? v : -1;
 }
+
 #endif
 
-/* The cores, and the performance cores where the host tells them apart
-   (-1 where it does not). */
-static void cores_init(void) {
+/* The cores in the high 32 bits and the performance cores in the low 32, 0
+   until read: a contraction asks for them a dozen times, and this makes
+   each a load. Reading them twice gives the same counts, so first calls
+   that race each read the host, without a lock that a fork could leave
+   held, and the first to finish publishes its pair for every caller. */
+static _Atomic uint64_t g_counts;
+
+static uint64_t counts(void) {
+  uint64_t known = atomic_load_explicit(&g_counts, memory_order_relaxed);
+  if (known) return known;
   long cores, fast = -1;
 #if defined(__APPLE__)
   cores = sysctl_int("hw.physicalcpu");
@@ -359,25 +396,20 @@ static void cores_init(void) {
 #else
   cores = sysconf(_SC_NPROCESSORS_ONLN);
 #endif
-  g_cores = cores < 1 ? 1 : (int)cores;
-  g_performance_cores = fast < 1 || fast > g_cores ? g_cores : (int)fast;
-  atomic_store_explicit(&cores_known, 1, memory_order_release);
+  if (cores < 1) cores = 1;
+  if (fast < 1 || fast > cores) fast = cores;
+  RIG_POOL_HOOK(COUNTING);
+  uint64_t mine = (uint64_t)cores << 32 | (uint64_t)fast;
+  if (atomic_compare_exchange_strong_explicit(&g_counts, &known, mine,
+                                              memory_order_relaxed,
+                                              memory_order_relaxed))
+    return mine;
+  return known;
 }
 
-static void know_cores(void) {
-  if (!atomic_load_explicit(&cores_known, memory_order_acquire))
-    pthread_once(&cores_once, cores_init);
-}
+int rig_pool_cores(void) { return (int)(counts() >> 32); }
 
-int rig_pool_cores(void) {
-  know_cores();
-  return g_cores;
-}
-
-int rig_pool_performance_cores(void) {
-  know_cores();
-  return g_performance_cores;
-}
+int rig_pool_performance_cores(void) { return (int)(uint32_t)counts(); }
 
 /* Jobs */
 
@@ -731,9 +763,6 @@ static void grow(pool *p, int t) {
   pthread_attr_destroy(&attr);
 }
 
-/* The kinds of job, each with a pool of its own. */
-typedef enum { COMPUTE, BLOCKING, KINDS } kind;
-
 /* A new pool of kind [k], or NULL if its memory or locks cannot be had,
    or, for the compute pool, its room for a thread on every core. The
    compute pool makes its workers at once, the blocking pool as its jobs
@@ -777,15 +806,22 @@ fail_pool:
    more than one thread; the parent releases both, and the child clears the
    pointers and releases only the still-valid init_mtx. fork does not wait
    for a blocking job, whose end the system decides: the child abandons its
-   pool as it abandons the other. */
+   pool as it abandons the other.
+
+   Rig_pool's initialiser registers the handlers while the program has one
+   thread, before init_mtx can be taken: a once or a lock taken at the
+   pool's first use would be left held, in a child forked meanwhile, by a
+   thread the child lacks. */
 
 static _Atomic(pool *) g_pools[KINDS];
 static pthread_mutex_t init_mtx = PTHREAD_MUTEX_INITIALIZER;
-static pthread_once_t atfork_once = PTHREAD_ONCE_INIT;
-static int atfork_ok;
+
+/* 1 once the handlers are registered, -1 if they could not be, 0 before
+   prepare. */
+static _Atomic int prepared;
 
 #if defined(_WIN32)
-static void register_atfork(void) { atfork_ok = 1; }
+static void prepare(void) { atomic_store(&prepared, 1); }
 #else
 static void atfork_prepare(void) {
   pthread_mutex_lock(&init_mtx);
@@ -805,20 +841,32 @@ static void atfork_child(void) {
   pthread_mutex_unlock(&init_mtx);
 }
 
-static void register_atfork(void) {
-  atfork_ok = pthread_atfork(atfork_prepare, atfork_parent, atfork_child) == 0;
+/* A toplevel that loads the library twice runs Rig_pool's initialiser
+   twice; the second registers nothing, since handlers registered twice
+   would take init_mtx twice before a fork. */
+static void prepare(void) {
+  int unset = 0;
+  if (!atomic_compare_exchange_strong(&prepared, &unset, -1)) return;
+  if (pthread_atfork(atfork_prepare, atfork_parent, atfork_child) == 0)
+    atomic_store(&prepared, 1);
 }
 #endif
 
 /* The pool of kind [k], made at first use; NULL if it cannot be made, or if
    a later fork could not be made safe, which leaves the caller computing
-   alone. It exists only once the fork handlers do, so finding it skips the
-   once. */
+   alone. Before prepare, a fork could not be made safe either, and the
+   program aborts. Rig_pool is linked whole wherever this C is, so its
+   initialiser runs before any OCaml or C that can call here, and no test
+   can reach the abort: it guards against a link that breaks that. */
 static pool *get(kind k) {
   pool *p = atomic_load_explicit(&g_pools[k], memory_order_acquire);
   if (p) return p;
-  pthread_once(&atfork_once, register_atfork);
-  if (!atfork_ok) return NULL;
+  int ready = atomic_load(&prepared);
+  if (ready == 0) {
+    fputs("rig.pool: a job ran before Rig_pool's initialiser\n", stderr);
+    abort();
+  }
+  if (ready < 0) return NULL;
   pthread_mutex_lock(&init_mtx);
   p = atomic_load_explicit(&g_pools[k], memory_order_relaxed);
   if (!p) {
@@ -827,10 +875,6 @@ static pool *get(kind k) {
   }
   pthread_mutex_unlock(&init_mtx);
   return p;
-}
-
-static int64_t clamp(int64_t x, int64_t lo, int64_t hi) {
-  return x < lo ? lo : x > hi ? hi : x;
 }
 
 /* The chunk of [j] that holds unit [u] <= total, c for the total itself:
@@ -922,6 +966,59 @@ __attribute__((noinline)) static void run(kind k, int t, int64_t total,
   pthread_mutex_unlock(&p->drive);
 }
 
+/* The suite's reads (rig_pool.h) */
+
+int rig_pool_threads(void) {
+  pool *p = get(COMPUTE);
+  return p ? p->threads : 1;
+}
+
+uint64_t rig_pool_inside(void) {
+  pool *p = atomic_load_explicit(&g_pools[COMPUTE], memory_order_acquire);
+  return p ? atomic_load(&p->inside) : 0;
+}
+
+uint64_t rig_pool_parked(void) {
+  pool *p = atomic_load_explicit(&g_pools[COMPUTE], memory_order_acquire);
+  if (p == NULL) return 0;
+  pthread_mutex_lock(&p->mtx);
+  uint64_t bits = atomic_load(&p->parked[0]);
+  pthread_mutex_unlock(&p->mtx);
+  return bits;
+}
+
+#else
+
+/* No threads: one core, and every job one call on its caller. */
+
+int rig_pool_cores(void) { return 1; }
+
+int rig_pool_performance_cores(void) { return 1; }
+
+static void prepare(void) {}
+
+static void run(kind k, int t, int64_t total, int64_t c, rig_pool_body body,
+                void *ctx) {
+  (void)k;
+  (void)t;
+  (void)c;
+  body(0, total, 0, ctx);
+}
+
+int rig_pool_threads(void) { return 1; }
+
+uint64_t rig_pool_inside(void) { return 0; }
+
+uint64_t rig_pool_parked(void) { return 0; }
+
+#endif
+
+/* Jobs */
+
+static int64_t clamp(int64_t x, int64_t lo, int64_t hi) {
+  return x < lo ? lo : x > hi ? hi : x;
+}
+
 /* A serial job is one call, before any thread-local read or division. */
 static inline void start(kind k, int threads, int64_t total, int64_t chunks,
                          rig_pool_body body, void *ctx) {
@@ -944,23 +1041,20 @@ void rig_pool_run_blocking(int threads, int64_t total, int64_t chunks,
   start(BLOCKING, threads, total, chunks, body, ctx);
 }
 
-/* The suite's reads (rig_pool.h) */
+/* Rig_pool */
 
-int rig_pool_threads(void) {
-  pool *p = get(COMPUTE);
-  return p ? p->threads : 1;
+value rig_pool_caml_prepare(value unit) {
+  (void)unit;
+  prepare();
+  return Val_unit;
 }
 
-uint64_t rig_pool_inside(void) {
-  pool *p = atomic_load_explicit(&g_pools[COMPUTE], memory_order_acquire);
-  return p ? atomic_load(&p->inside) : 0;
+value rig_pool_caml_cores(value unit) {
+  (void)unit;
+  return Val_int(rig_pool_cores());
 }
 
-uint64_t rig_pool_parked(void) {
-  pool *p = atomic_load_explicit(&g_pools[COMPUTE], memory_order_acquire);
-  if (p == NULL) return 0;
-  pthread_mutex_lock(&p->mtx);
-  uint64_t bits = atomic_load(&p->parked[0]);
-  pthread_mutex_unlock(&p->mtx);
-  return bits;
+value rig_pool_caml_performance_cores(value unit) {
+  (void)unit;
+  return Val_int(rig_pool_performance_cores());
 }

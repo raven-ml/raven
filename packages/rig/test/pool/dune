@@ -41,7 +41,7 @@
  (modules test_interleavings)
  (build_if
   (<> %{os_type} Win32))
- (libraries rig_pool_hooked_probe rig_pool_probe windtrap))
+ (libraries rig_pool_hooked_probe rig_pool_probe unix windtrap))
 
 (test
  (package rig)

@@ -301,11 +301,9 @@ let emulated_dtypes =
 let default_float = string ~reach:Output "DEFAULT_FLOAT" "float32"
 let default_int = string ~reach:Output "DEFAULT_INT" "int32"
 
-external cores : unit -> int = "tolk_cores" [@@noalloc]
-
 (* The cores the process may occupy, by its affinity and its cgroups' CPU
    quotas (rig_pool.h), and at most the domains the runtime runs at once. *)
-let cpu_count = min (cores ()) (Domain.recommended_domain_count ())
+let cpu_count = min (Rig_pool.cores ()) (Domain.recommended_domain_count ())
 let parallel = int ~reach:Process "PARALLEL" cpu_count
 let spec = int ~reach:Process "SPEC" 1
 let check_oob = bool ~reach:Process "CHECK_OOB" false

@@ -29,3 +29,21 @@ goes on after the failure, and the collector runs to its end.
    "rig is already loaded in this process: a toplevel loads it once, by #require or by the #load directives of dune ocaml top, not both; restart the toplevel".
   - : unit = ()
   
+
+A fork in that toplevel returns in the parent and in the child, though
+the pool's library ran its initialiser twice.
+
+  $ cat twice.ml - >forks.ml <<'ML'
+  > #directory "+unix";;
+  > #load "unix.cma";;
+  > match Unix.fork () with
+  > | 0 -> Unix._exit 0
+  > | pid -> ignore (Unix.waitpid [] pid); print_endline "forked";;
+  > ML
+  $ ocaml -noinit -no-version -noprompt -I ../lib/edge -I ../lib/edge/primitive -I ../lib/elf -I ../lib/pool -I ../lib <forks.ml
+  Exception:
+  Failure
+   "rig is already loaded in this process: a toplevel loads it once, by #require or by the #load directives of dune ocaml top, not both; restart the toplevel".
+  forked
+  - : unit = ()
+  

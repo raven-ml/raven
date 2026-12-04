@@ -1,10 +1,13 @@
-; The host's worker threads. A C library: its interface is rig_pool.h, which
-; the stubs of a library that depends on it include.
+; The host's worker threads. Its interface is rig_pool.h, which the stubs of
+; a library that depends on it include. Rig_pool's initialiser readies the
+; pool, so every program that links the library links the module.
 
 (library
  (name rig_pool)
  (public_name rig.pool)
- (modules)
+ (modules rig_pool)
+ (library_flags
+  (:standard -linkall))
  (libraries rig_edge)
  (install_c_headers rig_pool)
  (foreign_stubs

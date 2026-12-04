@@ -105,8 +105,7 @@ let host_cache_bytes () = match c_host_cache () with 0 -> None | n -> Some n
    ([rig_host_code.c]). The pool takes them once, at its first use, so the host
    asks the pool when asked: asked as rig starts, the count would ignore an
    affinity the program sets later, which Linux's count reads. *)
-external host_compute_units : unit -> int = "caml_rig_host_compute_units"
-[@@noalloc]
+let host_compute_units = Rig_pool.performance_cores
 
 (* [c_next i] is the least index from [i] on of a published device, 0 for
    none. *)

@@ -67,8 +67,9 @@ external counted_calls : unit -> int = "rig_pool_test_counted_calls"
 
 (* The host *)
 
-external cores : unit -> int = "rig_pool_test_cores"
-external performance_cores : unit -> int = "rig_pool_test_performance_cores"
+let cores = Rig_pool.cores
+let performance_cores = Rig_pool.performance_cores
+
 external cgroup_cpus : string -> int = "rig_pool_test_cgroup_cpus"
 
 external performance_cpus : string -> int array -> int

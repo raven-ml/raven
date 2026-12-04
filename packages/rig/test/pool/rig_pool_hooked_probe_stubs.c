@@ -89,6 +89,7 @@ typedef enum {
   x_began,
   y_taking,
   y_seen,
+  first_held,
   events
 } event;
 
@@ -119,6 +120,7 @@ static const char *event_names[events] = {
     "the first job's chunk",
     "the second job's take",
     "the look at the second job's caller",
+    "the first count's hold",
 };
 
 static _Atomic int signalled[events];
@@ -177,6 +179,7 @@ typedef enum {
   worker_parks,
   fork_parked,
   take_wait,
+  first_counting,
 } phase;
 
 static _Atomic int current = none;
@@ -225,9 +228,19 @@ static int is_taker(void) {
          pthread_equal(taker_thread, pthread_self());
 }
 
+/* The first count holds once, at its point, until the fork. */
+static _Atomic int first_hold;
+
 static void hook(rig_pool_point at) {
   int ph = atomic_load(&current);
   if (ph == none) return;
+  if (ph == first_counting && at == RIG_POOL_AT_COUNTING) {
+    if (atomic_exchange(&first_hold, 0)) {
+      sig(first_held);
+      await(forked);
+    }
+    return;
+  }
   int id = who();
   int caller = id == 0;
   if (caller && !atomic_load(&go)) return;
@@ -983,6 +996,36 @@ value rig_pool_test_unmade(value unit) {
     _exit(failed | (atomic_load(&made.worked[1]) ? 0 : 2));
   }
   v[0] = child_status(pid);
+  caml_leave_blocking_section();
+  return answer(v, 1);
+}
+
+/* The first call of rig_pool_cores in a process that has not made one:
+   thread A holds where it read the host, before it publishes the counts.
+   This thread forks there: the child reads the cores and runs a job on
+   every core, as fork_child does. A is then released. Answers: the child's
+   exit status. */
+static void *first_counter(void *arg) {
+  (void)arg;
+  rig_pool_cores();
+  return NULL;
+}
+
+value rig_pool_test_first_cores(value unit) {
+  (void)unit;
+  int v[1] = {0};
+  caml_enter_blocking_section();
+  atomic_store(&deadline, now_ns() + patience());
+  atomic_store(&first_hold, 1);
+  atomic_store(&current, first_counting);
+  pthread_t a;
+  int made = pthread_create(&a, NULL, first_counter, NULL) == 0;
+  if (made) await(first_held);
+  pid_t pid = fork_child();
+  sig(forked);
+  v[0] = child_status(pid);
+  if (made) pthread_join(a, NULL);
+  atomic_store(&current, none);
   caml_leave_blocking_section();
   return answer(v, 1);
 }

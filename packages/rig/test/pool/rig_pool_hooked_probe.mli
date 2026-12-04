@@ -100,3 +100,10 @@ val unmade : unit -> answer
     one with none refused. Its value: the child's exit status, [0] when every
     job ran each chunk once on the caller alone while the pool could not be
     made, and on a worker once it could. *)
+
+val first_cores : unit -> answer
+(** [first_cores ()] runs in a process that has not read the cores. A thread
+    makes the first call of [rig_pool_cores] and holds once it read the host,
+    while another forks; the child reads the cores and runs a job on every core.
+    Its value: the child's exit status, the number of its chunks not run once.
+*)

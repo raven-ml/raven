@@ -482,16 +482,6 @@ value rig_pool_test_counted_calls(value unit) {
 
 /* The host */
 
-value rig_pool_test_cores(value unit) {
-  (void)unit;
-  return Val_int(rig_pool_cores());
-}
-
-value rig_pool_test_performance_cores(value unit) {
-  (void)unit;
-  return Val_int(rig_pool_performance_cores());
-}
-
 value rig_pool_test_cgroup_cpus(value v_root) {
   return Val_long(rig_pool_cgroup_cpus(String_val(v_root)));
 }

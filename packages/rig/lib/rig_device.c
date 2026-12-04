@@ -54,8 +54,8 @@ enum {
 
 /* Mutexes and conditions
 
-   POSIX threads on every system, as in rig_pool.c and rig_remote_link.c:
-   on Windows they are winpthreads, which OCaml's runtime links. */
+   POSIX threads on every system, as in rig_remote_link.c: on Windows they
+   are winpthreads, which OCaml's runtime links. */
 
 static void mutex_init(rig_mutex *m) { pthread_mutex_init(m, NULL); }
 static int mutex_try(rig_mutex *m) { return pthread_mutex_trylock(m) == 0; }

@@ -41,7 +41,9 @@
         first job of each kind on several threads.
 
    No function fails. A pool that cannot make every worker runs its jobs on
-   those it made, down to the calling thread alone. Each worker is a thread
+   those it made, down to the calling thread alone. On a system without
+   threads, neither POSIX's nor Windows', it makes none: every job runs on
+   the calling thread, in one call as worker 0. Each worker is a thread
    of the process, which counts against the threads the system lets its
    user run (RLIMIT_NPROC on Linux) and those of its cgroup (pids.max)
    while the process lives. Where the system refuses one, a blocking job
@@ -105,7 +107,8 @@
    without such a mount, the count is a. A quota above that root, such as
    one above the root of the process's cgroup namespace, is not read, nor
    are cgroup v1's quotas. On macOS it is the physical cores, on Windows
-   the active processors, and elsewhere the online CPUs. */
+   the active processors, elsewhere the online CPUs, and 1 on a system
+   without threads. */
 RIG_POOL_EXTERN int rig_pool_cores(void);
 
 /* rig_pool_performance_cores () is the number of the cores the process may
@@ -249,7 +252,8 @@ RIG_POOL_EXTERN void rig_pool_run_blocking(int threads, int64_t total,
    rig_pool_performance_cores (), read from any tree of files. Each function
    reads the files of a Linux host under the directory root, and a root of
    "" reads the host's own. The pool calls them on the host's files, and the
-   suite on trees it writes. */
+   suite on trees it writes. They read on Linux, macOS and Windows, and are
+   -1 elsewhere. */
 
 /* rig_pool_cgroup_cpus (root) is ceil q of rig_pool_cores (), read under
    root from cgroup v2. The process's cgroup is the path of the line
@@ -316,6 +320,8 @@ typedef enum {
   RIG_POOL_AT_WAITING,       /* the caller set waiting, holding the parking
                                 mutex, before it reads the workers inside
                                 and sleeps */
+  RIG_POOL_AT_COUNTING,      /* a first call read the host's cores, before
+                                it publishes them */
 } rig_pool_point;
 
 typedef void (*rig_pool_hook)(rig_pool_point at);

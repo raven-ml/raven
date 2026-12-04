@@ -92,14 +92,6 @@ COMPILE_FAILS = {
     "rig.pci": (
         "<fcntl.h> <sys/file.h> caml_uerror caml_unix_error close fcntl open"
     ),
-    "rig.pool": (
-        "<sched.h> <signal.h> PTHREAD_ONCE_INIT SIGABRT SIGBUS SIGILL SIGSEGV "
-        "SIGSYS SIGTRAP _SC_NPROCESSORS_ONLN fclose fgets fopen "
-        "pthread_atfork pthread_attr_destroy pthread_attr_init "
-        "pthread_attr_setstacksize pthread_cond_signal pthread_cond_wait "
-        "pthread_create pthread_mutex_trylock pthread_once pthread_once_t "
-        "pthread_sigmask sigdelset sigfillset sscanf strrchr vfscanf"
-    ),
     "rig.remote": (
         "<sys/socket.h> fcntl getpid pthread_cond_broadcast pthread_sigmask "
         "sigwait"

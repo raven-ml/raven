@@ -10,6 +10,18 @@ open Windtrap
 module P = Rig_pool_probe
 module H = Rig_pool_hooked_probe
 
+(* A process this executable starts, to hold the first count of the cores: it
+   must read nothing of the pool before, so this comes first. It writes the
+   scenario's answer, a line each. *)
+let first_cores_variable = "RIG_POOL_TEST_FIRST_CORES"
+
+let () =
+  if Sys.getenv_opt first_cores_variable <> None then begin
+    let timed_out, values = H.first_cores () in
+    Printf.printf "%s\n%d\n%!" timed_out values.(0);
+    exit 0
+  end
+
 (* [held cores names expected run ()] runs [run] under a watchdog, on a host of
    at least [cores] cores, and checks that its timeline held and that each
    named value is [expected]'s. *)
@@ -190,9 +202,28 @@ let forked ?(cores = 3) names expected run () =
   P.needs_fork ();
   held cores names expected run ()
 
+(* Runs H.first_cores in a process of its own, which has not read the cores. *)
+let test_first_cores () =
+  P.needs_fork ();
+  let exe = Sys.executable_name in
+  let env =
+    Array.append (Unix.environment ()) [| first_cores_variable ^ "=1" |]
+  in
+  let ((out, _, _) as process) =
+    Unix.open_process_args_full exe [| exe |] env
+  in
+  let lines = In_channel.input_lines out in
+  ignore (Unix.close_process_full process);
+  equal ~msg:"(the hold that gave up, the child's chunks not run once)"
+    (list string) [ ""; "0" ] lines
+
 let fork_tests =
   group "fork"
     [
+      test
+        "a child forked while another thread reads the cores at the first call \
+         reads them and runs a job on every core"
+        test_first_cores;
       test
         "a child forked while a worker holds the parking mutex runs a job on \
          every core"
