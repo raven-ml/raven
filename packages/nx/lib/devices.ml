@@ -188,11 +188,10 @@ let window ~by p shape i =
 let uncut ?axis p =
   match axis with
   | None ->
-      if not (Grid.is_cut p.grid || Grid.is_partial p.grid) then p
+      if not (Grid.is_cut p.grid) then p
       else
         let whole g (axis, _) = Grid.uncut g ~axis in
-        normal p.set
-          (Array.fold_left whole (Grid.closed p.grid) (Grid.cuts p.grid))
+        normal p.set (Array.fold_left whole p.grid (Grid.cuts p.grid))
   | Some axis ->
       if
         Grid.is_cut p.grid

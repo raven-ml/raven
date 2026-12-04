@@ -4001,6 +4001,11 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- `Nx.Placement.uncut ~axis p` makes one axis whole, the mesh axes that cut it
+  holding copies, for a value that shares the other axes of one at `p`.
+  `Nx.Placement.uncut p` no longer closes a sum: write
+  `Nx.Placement.(closed (uncut p))` for the whole value on each device, which
+  `Nx.beside` gives. An axis negative or not below `max_rank` raises.
 - An `Nx_metal` scan whose term is one kind, `Where` or cast runs a GPU
   function specialised to its kind, dtypes, reduction and path: on an M1 Max,
   a float32 cumsum of squares over 1024x1024 takes 0.43 ms from its call to

@@ -1255,7 +1255,7 @@ let matmul_at (type e) ?sum (p : e mput) c =
     let ids = p.put Mids (Nx.create Nx.int64 c.s c.ids) in
     let y = Nx.matmul_segments ?sum ids x w in
     (* The devices' terms close where the result lies uncut. *)
-    let y = Nx.place (Nx.Placement.uncut (Nx.placement y)) y in
+    let y = Nx.place Nx.Placement.(closed (uncut (Nx.placement y))) y in
     Nx.to_array (Nx.cast Nx.float64 y)
   in
   match c.dt with

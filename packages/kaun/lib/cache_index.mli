@@ -432,7 +432,8 @@ val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> 'd t -> 'e t
 
 val place : 'e Nx.Placement.t -> 'd t -> 'e t
 (** [place at index] is [index] with its tensors whole on each device of [at]
-    ({!Nx.Placement.uncut}), as {!Nx.place}: an index made from OCaml values
-    ({!rows}, {!whole}, {!packed}) lies on the host, and a model on other
-    devices reads it where it computes. Its tensors' leading axes differ
-    (tokens, rows, slots), so no cut of [at] applies to all of them. *)
+    ({!Nx.Placement.closed}[ (]{!Nx.Placement.uncut}[ at)]), as {!Nx.place}: an
+    index made from OCaml values ({!rows}, {!whole}, {!packed}) lies on the
+    host, and a model on other devices reads it where it computes. Its tensors'
+    leading axes differ (tokens, rows, slots), so no cut of [at] applies to all
+    of them. *)

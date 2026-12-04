@@ -43,7 +43,7 @@ let nuts =
       lies p "acceptance"
         (stats :> (Nx.float64_elt, Pair.d) Norn.Stats.t).acceptance;
       (* A diagnostic reduces the chains: it lies whole. *)
-      lies (Nx.Placement.uncut p) "rhat" (Norn.Diag.rhat t d))
+      lies Nx.Placement.(closed (uncut p)) "rhat" (Norn.Diag.rhat t d))
 
 let whole =
   [

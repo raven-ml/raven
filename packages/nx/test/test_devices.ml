@@ -255,34 +255,87 @@ let meshes =
       (int_range 0 (Array.length layouts - 1))
       (list ~size:(constant 3) (int_range copies 2)))
 
-let law_cut_axes (layout, roles) =
+(* The mesh a draw of [meshes] lays, the mesh axes the value sums over, the
+   value's cuts, each axis with the mesh axes that cut it, given last first, and
+   the windows a role's mesh axes make. *)
+let drawn (layout, roles) =
   let axis g extent = (Printf.sprintf "g%d" g, extent, List.nth roles g) in
   let laid = List.mapi axis layouts.(layout) in
   let mesh = Nx.Mesh.v S4.v (List.map (fun (n, e, _) -> (n, e)) laid) in
   let over r = List.filter (fun (_, _, role) -> role = r) laid in
   let names over = List.map (fun (name, _, _) -> name) over in
   let tiles r = List.fold_left (fun t (_, e, _) -> t * e) 1 (over r) in
-  (* The value's axes that a mesh axis cuts, given last first. *)
   let named = List.filter (fun a -> over a <> []) [ 2; 1; 0 ] in
+  (mesh, names (over sums), List.map (fun a -> (a, names (over a))) named, tiles)
+
+let law_cut_axes draw =
+  let mesh, summing, cut, tiles = drawn draw in
+  let named = List.map fst cut in
   let expected = List.rev (List.filter (fun a -> tiles a >= 2) named) in
   cover "no axis cut" (expected = []);
   cover "two axes cut" (List.length expected = 2);
   cover "an axis cut over one device alone"
     (List.exists (fun a -> tiles a = 1) named);
   cover "an axis cut over two mesh axes"
-    (List.exists (fun a -> List.length (over a) = 2) named);
+    (List.exists (fun (_, over) -> List.length over = 2) cut);
   cover "a sum over two devices or more" (tiles sums >= 2);
-  let cut = List.map (fun a -> (a, names (over a))) named in
-  let p = Nx.Placement.partial mesh (names (over sums)) cut in
+  let p = Nx.Placement.partial mesh summing cut in
   let closed = Nx.Placement.closed p and uncut = Nx.Placement.uncut p in
   let axes p = Nx.Placement.cut_axes p in
   equal ~msg:"the sum" (list int) expected (axes p);
   equal ~msg:"the mesh" (list int) expected (axes (Nx.Placement.mesh mesh cut));
   equal ~msg:"closed" (list int) expected (axes closed);
   equal ~msg:"uncut" (list int) [] (axes uncut);
+  equal (placement ()) ~msg:"uncut keeps the sum"
+    (Nx.Placement.partial mesh summing [])
+    uncut;
+  equal (placement ()) ~msg:"uncut makes each cut axis whole"
+    (List.fold_left (fun q axis -> Nx.Placement.uncut ~axis q) p (axes p))
+    uncut;
   equal ~msg:"every axis whole on each device" string
     (verdict (expected = []))
-    (verdict (Nx.Placement.equal uncut closed))
+    (verdict (Nx.Placement.equal (Nx.Placement.closed uncut) closed))
+
+(* nx.mli: [uncut ~axis p] is [p] with [axis] whole, the mesh axes that cut it
+   holding copies, a sum kept, and [p] itself where [p] does not cut [axis]. *)
+let law_uncut_axis (draw, axis) =
+  let mesh, summing, cut, tiles = drawn draw in
+  cover "the axis cut" (tiles axis >= 2);
+  cover "the axis cut over two mesh axes"
+    (List.exists (fun (a, over) -> a = axis && List.length over = 2) cut);
+  cover "the axis not cut" (tiles axis < 2);
+  cover "the axis cut, the value a sum" (tiles axis >= 2 && tiles sums >= 2);
+  let p = Nx.Placement.partial mesh summing cut in
+  let whole = List.filter (fun (a, _) -> a <> axis) cut in
+  let u = Nx.Placement.uncut ~axis p in
+  equal (placement ()) (Nx.Placement.partial mesh summing whole) u;
+  if tiles axis < 2 then
+    satisfies ~claim:"is the placement given" (placement ()) (( == ) p) u
+
+(* Elements that name their position along axes [1] and [2] alone, of [rows]
+   rows. *)
+let by_rest rows =
+  Nx.add
+    (Nx.zeros Nx.float32 [| rows; 4; 4 |])
+    (Nx.reshape [| 1; 4; 4 |] (Nx.arange Nx.float32 0 16 1))
+
+let rows_at_p = 4
+
+(* nx.mli: a value of any extent along [axis] at [uncut ~axis p] holds on each
+   device the window it would hold at [p] along every other axis. *)
+let law_uncut_windows (draw, rows) =
+  let mesh, _, cut, tiles = drawn draw in
+  cover "axis 0 cut" (tiles 0 >= 2);
+  cover "fewer rows than axis 0's windows at p" (rows < tiles 0);
+  cover "rows other than at p" (rows <> rows_at_p);
+  let p = Nx.Placement.mesh mesh cut in
+  let held p x =
+    List.map (fun (d, xs) -> (d, List.sort_uniq Float.compare xs)) (windows p x)
+  in
+  equal
+    (list (pair string (list float_exact)))
+    (held p (by_rest rows_at_p))
+    (held (Nx.Placement.uncut ~axis:0 p) (by_rest rows))
 
 let placement_group =
   group "Placement"
@@ -348,10 +401,19 @@ let placement_group =
           ( "closed of a device",
             Nx.Placement.closed,
             Nx.Placement.device S4.v (m 2) );
-          ("uncut of on", Nx.Placement.uncut, S4.on);
+          ("uncut of on", (fun p -> Nx.Placement.uncut p), S4.on);
           ( "uncut of a device",
-            Nx.Placement.uncut,
+            (fun p -> Nx.Placement.uncut p),
             Nx.Placement.device S4.v (m 2) );
+          ( "uncut of a sum that cuts no axis",
+            (fun p -> Nx.Placement.uncut p),
+            Nx.Placement.partial grid [ "a"; "b" ] [] );
+          ( "uncut ~axis of an axis left whole",
+            Nx.Placement.uncut ~axis:0,
+            summed );
+          ( "uncut ~axis of an axis past the value's",
+            Nx.Placement.uncut ~axis:(Nx_array.Layout.max_rank - 1),
+            S4.split ~axis:0 );
         ]
         (fun (_, f, p) ->
           satisfies ~claim:"is the placement given" (placement ()) (( == ) p)
@@ -423,6 +485,18 @@ let placement_group =
           not_equal (placement ()) (over "a") (over "b"));
       prop ~count:400 "a mesh cuts each axis it cuts over two devices or more"
         meshes law_cut_axes;
+      prop ~count:800 "uncut ~axis makes that axis whole and keeps the rest"
+        Gen.(pair meshes (int_range 0 2))
+        law_uncut_axis;
+      prop ~count:400
+        "uncut ~axis:0 lays any number of rows by p's windows of the rest"
+        Gen.(pair meshes (int_range 1 6))
+        law_uncut_windows;
+      cases "uncut raises for an axis no placement cuts" ~id:fst
+        [ ("-1", -1); ("max_rank", Nx_array.Layout.max_rank) ]
+        (fun (_, axis) ->
+          refuses ~by:"Nx.Placement.uncut" (fun () ->
+              Nx.Placement.uncut ~axis (S4.split ~axis:0)));
       cases "pp formats a placement as nx.mli states"
         ~id:(fun (n, _, _) -> n)
         [

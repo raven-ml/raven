@@ -760,7 +760,9 @@ let law_cut_batch (seed, n, w) =
   let at = Rng.placement k in
   let draw = Rng.normal_at at ~key:k Nx.float32 [| w |] in
   let host = Rng.normal ~key:batch Nx.float32 [| w |] in
-  let beside = Nx.full_at (Nx.Placement.uncut at) Nx.float32 [| w |] 0.5 in
+  let beside =
+    Nx.full_at Nx.Placement.(closed (uncut at)) Nx.float32 [| w |] 0.5
+  in
   equal ~msg:"the draws' placement" (placement ()) cut (Nx.placement draw);
   equal ~msg:"a constant added" (array float_exact)
     (read (Nx.add host (Nx.full Nx.float32 [| w |] 0.5)))

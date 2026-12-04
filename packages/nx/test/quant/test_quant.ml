@@ -1733,7 +1733,7 @@ let experts_at ?(routed = On_each) ?(scales_whole = false) ?(w_whole = false)
     ( flat64 y,
       product_bits y,
       pp (Nx.placement y),
-      pp (Nx.Placement.uncut p) )
+      pp Nx.Placement.(closed (uncut p)) )
   in
   match c with
   | Split { axis; over = 4 } -> at (module Mem) (Mem.split ~axis)

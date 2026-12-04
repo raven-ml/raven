@@ -732,7 +732,7 @@ let placement_gen =
     ]
 
 let law_at (p, (s, v)) =
-  let cut = not (Nx.Placement.equal (Nx.Placement.uncut p) p) in
+  let cut = not (Nx.Placement.equal Nx.Placement.(closed (uncut p)) p) in
   let lacks =
     List.exists
       (fun a -> Nx.Placement.equal p (S2.split ~axis:a) && a >= Array.length s)
@@ -809,13 +809,13 @@ let test_like_placement () =
 (* [beside x] is [x]'s placement uncut, and a value of another shape made there
    combines with [x] however [x] is cut. *)
 let law_beside p =
-  let cut = not (Nx.Placement.equal (Nx.Placement.uncut p) p) in
+  let cut = not (Nx.Placement.equal Nx.Placement.(closed (uncut p)) p) in
   cover "a cut placement" cut;
   cover "an uncut placement" (not cut);
   let x =
     Nx.place p (Nx.arange_f Nx.float32 0. 24. 1. |> Nx.reshape [| 2; 3; 4 |])
   in
-  equal (placement ()) (Nx.Placement.uncut p) (Nx.beside x);
+  equal (placement ()) Nx.Placement.(closed (uncut p)) (Nx.beside x);
   let k = Nx.arange_f_at (Nx.beside x) Nx.float32 0. 4. 1. in
   let want = Array.init 24 (fun i -> Float.of_int (i + (i mod 4))) in
   equal (array float_exact) want (Nx.to_array (Nx.add x k))
@@ -932,7 +932,7 @@ let law_bare ((name, p), (D.Any dt, s)) =
     let one = D.one dt in
     let zeros = Nx.place p (Nx.zeros dt s) in
     let ones = Nx.place p (Nx.ones dt s) in
-    let scalar = Nx.place (Nx.Placement.uncut p) (Nx.scalar dt one) in
+    let scalar = Nx.place Nx.Placement.(closed (uncut p)) (Nx.scalar dt one) in
     same_as ~msg:"zeros_at" dt zeros (Nx.zeros_at p dt s);
     same_as ~msg:"ones_at" dt ones (Nx.ones_at p dt s);
     same_as ~msg:"full_at" dt ones (Nx.full_at p dt s one);

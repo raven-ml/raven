@@ -417,8 +417,7 @@ let piece_forms (F f) =
 
 (* The placement of a value at [p] whose devices hold whole rows of their
    windows of the rest: each device's piece of a row is a row of its piece. *)
-let by_rows p =
-  Nx.Placement.with_leading_axis (Nx.Placement.without_leading_axis p)
+let by_rows p = Nx.Placement.uncut ~axis:0 p
 
 let same_form (F f) (F g) =
   D.equal f.dtype g.dtype

@@ -252,7 +252,7 @@ let misplaced ~by q p =
   invalid_argf "%s: the key lies at %a and is read at %a; Nx.Rng.place (%a) key"
     by Devices.pp_placement q Devices.pp_placement p
     (Route.pp_call ~by (Devices.set p))
-    (Devices.grid (Devices.uncut p))
+    (Devices.grid (Devices.closed (Devices.uncut p)))
 
 (* The key [w], stretched to a draw's shape, read at the draw's placement
    [p]: a view of each device's window of it ({!Place}), so no bytes move.
@@ -912,7 +912,9 @@ let permute_prog r =
    [permute]'s program would copy its thousands of nodes at each call. *)
 let word_at ~by p v =
   let prog = P.of_exprs ~ins:[||] [| E.any (u64 v) |] in
-  map dispatched ~by ~at:(Devices.uncut p) [||] prog D.Uint64 [||]
+  map dispatched ~by
+    ~at:(Devices.closed (Devices.uncut p))
+    [||] prog D.Uint64 [||]
 
 let permute ?key ~n i =
   let by = "Nx.Rng.permute" in
@@ -1674,7 +1676,7 @@ let dirichlet_by ~by ~width ?key a =
   let l = (p + g + 2 + w - 1) / w in
   if s.(r - 1) = 0 then
     (* No element: zeros where [a] lies, whole on each of its devices. *)
-    let at = Devices.uncut (Prim.placement a) in
+    let at = Devices.closed (Devices.uncut (Prim.placement a)) in
     let prog = P.of_exprs ~ins:[||] [| E.(any (const dt 0.)) |] in
     map dispatched ~by ~at shape prog dt [||]
   else

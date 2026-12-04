@@ -472,7 +472,9 @@ let law_assembled (Acase (k, s, data, w, asm, data', beside)) =
   (* The result's axis that axis [c] of the operands becomes. *)
   let lift c = match asm with Stack a when c >= a -> c + 1 | _ -> c in
   let at (type d) (p : d Nx.Placement.t) (q : d Nx.Placement.t) =
-    let y = Nx.place (if beside then Nx.Placement.uncut p else p) y in
+    let y =
+      Nx.place (if beside then Nx.Placement.(closed (uncut p)) else p) y
+    in
     let r = assemble (Nx.place p x) y in
     equal (placement ()) q (Nx.placement r);
     seen r
@@ -957,7 +959,7 @@ let law_gathered (Gcase (k, s, data, w, g, at, ps, p)) =
       ~(want : d Nx.Placement.t) major =
     let r, want =
       match at with
-      | Whole -> (Nx.Placement.uncut q, want)
+      | Whole -> (Nx.Placement.(closed (uncut q)), want)
       | Alike -> (alike, want)
       | Major i -> major i
       | Spread i -> (Nx.Placement.split ~axis:i (Nx.Placement.devices q), want)
@@ -982,7 +984,9 @@ let law_gathered (Gcase (k, s, data, w, g, at, ps, p)) =
   let off cuts = List.filter (fun (c, _) -> c <> a) cuts in
   let none _ = invalid_arg "law_gathered: a major axis beside no minor cut" in
   let split (type d) (q : d Nx.Placement.t) c =
-    run q ~alike:q ~want:(if c = a then Nx.Placement.uncut q else q) none
+    run q ~alike:q
+      ~want:(if c = a then Nx.Placement.(closed (uncut q)) else q)
+      none
   in
   let actual =
     match w with
@@ -1283,7 +1287,7 @@ let law_ranges (Rcase (kd, s, lead, data, w, size, rs, st, en), runs_at) =
     let q = Nx.placement y in
     let at =
       match runs_at with
-      | None -> Nx.Placement.uncut q
+      | None -> Nx.Placement.(closed (uncut q))
       | Some i -> Nx.Placement.split ~axis:i (Nx.Placement.devices q)
     in
     gather (Nx.place at (host st)) (Nx.place at (host en)) y
@@ -1509,7 +1513,11 @@ let law_scattered (Scase (k, s, data, w, a, c, at, us, p, u)) =
   in
   let expected = bits (scatter p u x) in
   let run (type d) (q : d Nx.Placement.t) (alike : d Nx.Placement.t) =
-    let r = match at with Uncut -> Nx.Placement.uncut q | Cut_alike -> alike in
+    let r =
+      match at with
+      | Uncut -> Nx.Placement.(closed (uncut q))
+      | Cut_alike -> alike
+    in
     let y = scatter (Nx.place r p) (Nx.place r u) (Nx.place q x) in
     equal ~msg:"where it lies" (placement ()) q (Nx.placement y);
     let donated =
@@ -1753,7 +1761,7 @@ let law_wide (Wide c) =
   in
   let scatter p u x = wide_scatter c.combine c.axis p u x in
   let over (type d) (cut : d Nx.Placement.t) =
-    let whole = Nx.Placement.uncut cut in
+    let whole = Nx.Placement.(closed (uncut cut)) in
     let p = Nx.place (if c.both then cut else whole) p in
     bits (scatter p (Nx.place cut u) (Nx.place whole x))
   in
@@ -1979,7 +1987,7 @@ let law_summed (Sumcase (k, c, s, data, w, whole, a, us, p, u)) =
   let shown y = Array.map k.rshow (elements y) in
   let expected = shown (scatter p u x) in
   let run (type d) (q : d Nx.Placement.t) (r : d Nx.Placement.t) =
-    let rp = if whole then Nx.Placement.uncut r else r in
+    let rp = if whole then Nx.Placement.(closed (uncut r)) else r in
     let y = scatter (Nx.place rp p) (Nx.place r u) (Nx.place q x) in
     equal ~msg:"where it lies" (placement ()) q (Nx.placement y);
     shown y

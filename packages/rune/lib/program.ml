@@ -909,7 +909,7 @@ let rec forms = function
                 {
                   dtype = Nx.int32;
                   layout = contiguous [||];
-                  placement = Nx.Placement.uncut u.placement;
+                  placement = Nx.Placement.(closed (uncut u.placement));
                 };
             |]
         | Some { rows = None; _ } | None -> [||]

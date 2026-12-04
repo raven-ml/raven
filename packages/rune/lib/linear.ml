@@ -166,7 +166,7 @@ type running =
    until then: where every contribution lies at its primal's placement, as on
    one device, so do their sums, and the walk only compares placements. *)
 
-let is_cut p = not (Nx.Placement.equal (Nx.Placement.uncut p) p)
+let is_cut p = not Nx.Placement.(equal (closed (uncut p)) p)
 
 (* Where a cotangent of [x] lies: at [x]'s placement, whole where [x] is a
    sum, whose cotangent each device's term reads alike. *)
@@ -184,7 +184,7 @@ let apart a c =
   let (V x) = a.v in
   let (V y) = c.v in
   let p = Nx.placement x and q = Nx.placement y in
-  (not (Nx.Placement.equal (Nx.Placement.uncut p) (Nx.Placement.uncut q)))
+  (not Nx.Placement.(equal (closed (uncut p)) (closed (uncut q))))
   || (is_cut p && is_cut q && not (Nx.Placement.equal p q))
 
 (* [ps] holding [x] as variable [n]'s primal, of [slots] variables. *)

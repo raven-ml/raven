@@ -78,7 +78,7 @@ let load_dtype : 'd Prim.load -> D.any = function
   | Plain x -> D.Any (Nx.dtype x)
   | Padded { x; _ } -> D.Any (Nx.dtype x)
 
-let cut p = not (Nx.Placement.equal (Nx.Placement.uncut p) p)
+let cut p = not Nx.Placement.(equal (closed (uncut p)) p)
 
 (* The placement of the first cut plain load of [ps] from [j]. *)
 let rec first_cut ps j =
@@ -92,8 +92,7 @@ let rec first_cut ps j =
 let placed at : 'd Prim.load -> 'd Prim.load = function
   | Prim.Plain t as l -> (
       match at with
-      | Some p
-        when Nx.Placement.equal (Nx.Placement.uncut p) (Nx.placement t) ->
+      | Some p when Nx.Placement.(equal (closed (uncut p)) (Nx.placement t)) ->
           Prim.Plain (Nx.place p t)
       | _ -> l)
   | l -> l

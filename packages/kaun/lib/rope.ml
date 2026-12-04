@@ -102,7 +102,7 @@ let yarn ~theta ~head_dim ~factor ~beta_fast ~beta_slow ~original_context
   |> of_frequencies ~context
 
 let place at t =
-  let at = Nx.Placement.uncut at in
+  let at = Nx.Placement.(closed (uncut at)) in
   { t with cos = Nx.place at t.cos; sin = Nx.place at t.sin }
 
 let frequencies t = Array.copy t.frequencies

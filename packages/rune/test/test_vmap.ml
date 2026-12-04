@@ -1633,7 +1633,7 @@ let law_cut_keys (s, n) =
   in
   equal ~msg:"a lane key's placement"
     (option (Nx_support.placement ()))
-    (Some (Nx.Placement.uncut cut))
+    (Some Nx.Placement.(closed (uncut cut)))
     !lane;
   equal ~msg:"where it lies" (Nx_support.placement ()) cut (Nx.placement y);
   let y = Nx.place Nx.Host.on y in

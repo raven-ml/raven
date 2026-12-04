@@ -711,4 +711,5 @@ end
 
 let walk = Walked.walk
 
-let place at index = Nx.Ptree.place_fixed walk (Nx.Placement.uncut at) index
+let place at index =
+  Nx.Ptree.place_fixed walk Nx.Placement.(closed (uncut at)) index

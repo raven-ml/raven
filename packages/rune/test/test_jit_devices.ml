@@ -2149,7 +2149,7 @@ let key_placement seed set =
     let at = Nx.Rng.placement k in
     Nx.add
       (Nx.Rng.normal_at at ~key:k f32 [| 3 |])
-      (Nx.full_at (Nx.Placement.uncut at) f32 [| 3 |] 0.5)
+      (Nx.full_at Nx.Placement.(closed (uncut at)) f32 [| 3 |] 0.5)
   in
   let root = Nx.Rng.key seed in
   List.iter

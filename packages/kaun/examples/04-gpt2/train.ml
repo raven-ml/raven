@@ -471,7 +471,9 @@ let () =
       if rate = 0.0 then None
       else
         Some
-          (Nx.Rng.place (Nx.Placement.uncut params_at) (Nx.Rng.fold_in root i))
+          (Nx.Rng.place
+             Nx.Placement.(closed (uncut params_at))
+             (Nx.Rng.fold_in root i))
     in
     (* [step i] maps parameters to updated parameters and the pre-update loss.
        It threads the optimizer's counter, and the float16 variant its
@@ -486,7 +488,9 @@ let () =
             Nx.Ptree.(key @-> scaled @-> returns (pair tensor scaled))
             (train_step_scaled gpt2_tree (fun key -> obj key inputs targets))
         in
-        let ls = ref (Vega.Loss_scale.dynamic (Nx.Placement.uncut params_at)) in
+        let ls =
+          ref (Vega.Loss_scale.dynamic Nx.Placement.(closed (uncut params_at)))
+        in
         fun i params ->
           let loss, s =
             f (key_at i)

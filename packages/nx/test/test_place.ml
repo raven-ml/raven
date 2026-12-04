@@ -2259,14 +2259,19 @@ let partials =
           equal (placement ()) ~msg:"no sum"
             (Nx.Placement.mesh grid [])
             (Nx.Placement.partial grid [] []));
-      test "a partial closes to its cuts and uncuts to whole" (fun () ->
+      test "a partial closes to its cuts, and uncuts to whole terms" (fun () ->
           equal (placement ()) ~msg:"closed" Mem.on
             (Nx.Placement.closed (sum_at Line));
           equal (placement ()) ~msg:"closed keeps the cut"
             (Nx.Placement.mesh grid [ (0, [ "b" ]) ])
             (Nx.Placement.closed (sum_at (Over_a 0)));
-          equal (placement ()) ~msg:"uncut" Mem.on
-            (Nx.Placement.uncut (sum_at Line)));
+          equal (placement ()) ~msg:"uncut keeps the sum" (sum_at Line)
+            (Nx.Placement.uncut (sum_at Line));
+          equal (placement ()) ~msg:"uncut keeps the sum, the cut made whole"
+            (Nx.Placement.partial grid [ "a" ] [])
+            (Nx.Placement.uncut (sum_at (Over_a 0)));
+          equal (placement ()) ~msg:"closed and uncut" Mem.on
+            Nx.Placement.(closed (uncut (sum_at (Over_a 0)))));
       test "a partial prints as partial or as its mesh's sums and cuts"
         (fun () ->
           equal string ~msg:"a line"

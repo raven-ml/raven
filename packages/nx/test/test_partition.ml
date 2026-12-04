@@ -255,7 +255,7 @@ let law_on (type d) (s : d Nx.Devices.t) c =
   let x = Nx.place (at s c.x) (value [| c.rows; c.cols |]) in
   let y = Nx.place (at s c.y) (value ~seed:1 [| c.rows; c.cols |]) in
   let w = Nx.place (at s c.y) (value ~seed:2 [| c.cols; 3 |]) in
-  let uncut v = Nx.place (Nx.Placement.uncut (Nx.placement x)) v in
+  let uncut v = Nx.place Nx.Placement.(closed (uncut (Nx.placement x))) v in
   let idx =
     uncut (Nx.create Nx.int64 [| 2 |] [| 0L; Int64.of_int (c.cols - 1) |])
   in

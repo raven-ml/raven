@@ -95,7 +95,8 @@ val yarn :
 
 val place : 'e Nx.Placement.t -> 'd t -> 'e t
 (** [place at t] is [t] with its cosines and sines whole on each device of [at]
-    ({!Nx.Placement.uncut}), where a model on [at] reads them. *)
+    ({!Nx.Placement.closed}[ (]{!Nx.Placement.uncut}[ at)]), where a model on
+    [at] reads them. *)
 
 val frequencies : 'd t -> float array
 (** [frequencies t] is a copy of [t]'s inverse frequencies, in pair order. *)

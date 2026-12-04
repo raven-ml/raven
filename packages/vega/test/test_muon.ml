@@ -936,7 +936,7 @@ let cut_refusals =
      [at]'s devices. *)
   let step ?stacks at g () =
     let pairs = Nx.Ptree.(pair tensor tensor) in
-    let whole = Nx.Placement.uncut at in
+    let whole = Nx.Placement.(closed (uncut at)) in
     let x = (Nx.place whole (sines [| 2; 3 |]), Nx.place at g) in
     ignore
       (Vega.muon_step pairs ?stacks ~lr:(Vega.rate 0.1)

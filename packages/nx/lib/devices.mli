@@ -90,6 +90,11 @@ val on : 'd t -> 'd placement
 (** [on s] is the whole value on every device of [s], made at [s]'s mint:
     [one s 0] for a set of one device. *)
 
+val check_axis : string -> int -> unit
+(** [check_axis by axis] raises [Invalid_argument] naming [by] if [axis] is
+    negative or not below {!Nx_array.Layout.max_rank}, an axis no placement can
+    cut. *)
+
 val split : by:string -> axis:int -> 'd t -> 'd placement
 (** [split ~by ~axis s] cuts [axis] into one window per device of [s], in
     order, as {!Grid.window} balances them: [one s 0] for a set of one device.
@@ -137,10 +142,9 @@ val window :
     axis [shape] lacks. *)
 
 val uncut : ?axis:int -> 'd placement -> 'd placement
-(** [uncut ~axis p] is [p] with [axis] whole on each of its devices, so that
-    the grid axes that cut it hold copies; without [axis], every axis, and
-    the value no sum ({!closed}). It is [p] itself if [p] cuts none of them
-    and, without [axis], is not partial. *)
+(** [uncut ~axis p] is [p] with [axis] whole on each of its devices, so that the
+    grid axes that cut it hold copies; without [axis], every axis. A sum stays
+    one ({!closed} closes it). It is [p] itself if [p] cuts none of them. *)
 
 val closed : 'd placement -> 'd placement
 (** [closed p] is [p] where the value is no sum ({!Grid.closed}): [p] itself

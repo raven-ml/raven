@@ -271,10 +271,21 @@ module Placement : sig
   (** [same p q] is [Some Equal] iff [p] and [q] are of one set, whatever
       they cut. ['d] and ['e] then name one brand ({!section-devices}). *)
 
-  val uncut : 'd t -> 'd t
-  (** [uncut p] is [p] with every axis whole on each of its devices, each
-      mesh axis that cut one holding copies, and the value no sum. It is [p]
-      itself if [p] cuts no axis and is not partial. *)
+  val uncut : ?axis:int -> 'd t -> 'd t
+  (** [uncut ~axis p] is [p] with [axis] whole on each of its devices, the mesh
+      axes that cut it holding copies. It is [p] itself if [p] does not cut
+      [axis]. Since [axis] is whole, a value placed at [uncut ~axis p] holds on
+      each device, along every other axis, the window that a value of the same
+      extents there holds at [p], whatever its extent along [axis]: a factor of
+      a low-rank product, whole along its rank.
+
+      [uncut p] is [p] with each axis of [cut_axes p] made whole by
+      [uncut ~axis]. It is [p] itself if [p] cuts no axis. Neither form changes
+      whether the value is a sum, so [closed (uncut p)] holds the whole value on
+      each device of [p].
+
+      Raises [Invalid_argument] if [axis] is negative or not below
+      {!Nx_array.Layout.max_rank}. *)
 
   val cut_axes : 'd t -> int list
   (** [cut_axes p] is the axes that [p] cuts into two windows or more, in
@@ -552,12 +563,12 @@ val placement : ('v, 's, 'd) t -> 'd Placement.t
 (** [placement x] is where [x]'s bytes lie. *)
 
 val beside : ('v, 's, 'd) t -> 'd Placement.t
-(** [beside x] is {!Placement.uncut}[ (placement x)], whole on each device
-    [x] lies on, and no sum. A value of another shape made there combines with [x]. At
-    [placement x] such a value is cut along its own axes, which need not line
-    up with [x]'s. For [x] of shape [[4; 3]] split along axis [0],
-    [arange_at (placement x) float32 0 3 1] is split along its only axis,
-    which [add x] reads along axis [1], and raises. *)
+(** [beside x] is {!Placement.closed}[ (]{!Placement.uncut}[ (placement x))],
+    whole on each device [x] lies on, and no sum. A value of another shape made
+    there combines with [x]. At [placement x] such a value is cut along its own
+    axes, which need not line up with [x]'s. For [x] of shape [[4; 3]] split
+    along axis [0], [arange_at (placement x) float32 0 3 1] is split along its
+    only axis, which [add x] reads along axis [1], and raises. *)
 
 (** {3:composites Functions of several operations}
 
@@ -657,9 +668,9 @@ val scalar : ('v, 's) dtype -> 'v -> ('v, 's, host) t
     Raises [Invalid_argument] if [v] is an [int] outside [dt]'s range. *)
 
 val scalar_at : 'd Placement.t -> ('v, 's) dtype -> 'v -> ('v, 's, 'd) t
-(** [scalar_at p dt v] is {!scalar}[ dt v] at {!Placement.uncut}[ p], whole on
-    each of [p]'s devices however [p] cuts, since a 0-d value has no axis to
-    cut. *)
+(** [scalar_at p dt v] is {!scalar}[ dt v] at
+    {!Placement.closed}[ (]{!Placement.uncut}[ p)], whole on each of [p]'s
+    devices however [p] cuts, since a 0-d value has no axis to cut. *)
 
 val arange : ('v, 's) dtype -> int -> int -> int -> ('v, 's, host) t
 (** [arange dt start stop step] is the 1-d host value [start], [start + step],
@@ -5127,7 +5138,8 @@ module Ptree : sig
       [p], as {!Nx.place}.
 
       Raises what a walk of [x] raises: {!Rng.walk} refuses a key at a [p] that
-      cuts its words' axis. Place such keys apart, at [Placement.uncut p] by
+      cuts its words' axis. Place such keys apart, at
+      {!Placement.closed}[ (]{!Placement.uncut}[ p)] by
       {!Rng.place}. Raises [Invalid_argument] naming [Nx.Ptree.place] if an
       array of [x] is dead, before any array moves. *)
 

@@ -795,10 +795,12 @@ let test_creations () =
   check ~msg:"eye_at" (fun p -> Nx.eye_at p Nx.float32 4);
   let key = Nx.Rng.key 3 in
   check ~msg:"Rng.uniform_at" (fun p ->
-      Nx.Rng.uniform_at p ~key:(Nx.Rng.place (Nx.Placement.uncut p) key)
+      Nx.Rng.uniform_at p
+        ~key:(Nx.Rng.place Nx.Placement.(closed (uncut p)) key)
         Nx.float32 [| 4; 3 |]);
   check ~msg:"Rng.normal_at" (fun p ->
-      Nx.Rng.normal_at p ~key:(Nx.Rng.place (Nx.Placement.uncut p) key)
+      Nx.Rng.normal_at p
+        ~key:(Nx.Rng.place Nx.Placement.(closed (uncut p)) key)
         Nx.float32 [| 4; 3 |]);
   let refused ~by f =
     raises_match (Exn.invalid_arg ~sub:(by ^ ": a ")) (fun () -> ignore (f ()))

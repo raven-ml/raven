@@ -124,7 +124,9 @@ module Placement = struct
   let same (type d e) (p : d t) (q : e t) : (d, e) Type.eq option =
     Devices.same (Devices.set p : d Devices.t) (Devices.set q : e Devices.t)
 
-  let uncut p = Devices.uncut p
+  let uncut ?axis p =
+    Option.iter (Devices.check_axis "Nx.Placement.uncut") axis;
+    Devices.uncut ?axis p
 
   let cut_axes p =
     Array.fold_right
@@ -233,7 +235,8 @@ let full_at p dt shape v = fill ~by:"Nx.full_at" p dt shape v
 
 (* A 0-d value has no axis to cut: at a cut [p] it is whole on each of [p]'s
    devices. *)
-let scalar_at p dt v = fill ~by:"Nx.scalar_at" (Devices.uncut p) dt [||] v
+let scalar_at p dt v =
+  fill ~by:"Nx.scalar_at" (Devices.closed (Devices.uncut p)) dt [||] v
 
 (* [v] in [x]'s dtype and shape, where [x] lies. *)
 let like ~by x v = fill ~by (placement x) (dtype x) (shape x) v
@@ -242,7 +245,7 @@ let zeros_like x = like ~by:"Nx.zeros_like" x (D.zero (dtype x))
 let ones_like x = like ~by:"Nx.ones_like" x (D.one (dtype x))
 
 (* Where [x] lies, whole on each of its devices. *)
-let beside x = Devices.uncut (placement x)
+let beside x = Devices.closed (Devices.uncut (placement x))
 
 (* The 0-d [v] of [dt] beside [x]. *)
 let scalar_beside ~by x dt v = fill ~by (beside x) dt [||] v

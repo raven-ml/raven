@@ -50,7 +50,7 @@ let start a = (a, Vega.adamw_init (adapters ()) a)
 let logits cfg (p : _ Llama.params) ids =
   let batch = Nx.dim 0 ids and seq = Nx.dim 1 ids in
   let at = Nx.placement ids in
-  let whole = Nx.Placement.uncut at in
+  let whole = Nx.Placement.(closed (uncut at)) in
   let nothing =
     Llama.cache
       ~placement:(fun _ ~axis:_ -> whole)
