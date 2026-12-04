@@ -227,9 +227,10 @@ val logits :
 (** {1:loading Pretrained weights} *)
 
 val config_of_json : Jsont.json -> Nx.host config
-(** [config_of_json json] reads HuggingFace's [config.json].
+(** [config_of_json json] reads HuggingFace's [config.json], its rotary
+    schedule as {!Kaun_hf.rope_parameters} gives it.
 
-    Raises [Failure] on a missing field or a rotary scaling other than YaRN
+    Raises [Failure] on a missing field or a rotary schedule other than YaRN
     without truncation. *)
 
 (** The type for how {!of_hf} stores the attention projections and an untied

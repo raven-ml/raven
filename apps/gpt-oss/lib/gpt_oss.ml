@@ -223,16 +223,23 @@ let config_of_json json =
     | Error e -> failwith ("gpt-oss config.json: " ^ e)
   in
   let int name = get name Jsont.int and number name = get name Jsont.number in
-  let scaling name codec = get "rope_scaling" (Jsont.mem name codec) in
-  if
-    scaling "rope_type" Jsont.string <> "yarn"
-    || scaling "truncate" Jsont.bool
+  (* Either layout of the schedule, read as transformers reads it. *)
+  let params = Kaun_hf.rope_parameters json in
+  let scaling name codec =
+    match Jsont.Json.decode (Jsont.mem name codec) params with
+    | Ok v -> v
+    | Error e -> failwith ("gpt-oss config.json: rotary schedule: " ^ e)
+  in
+  if scaling "rope_type" Jsont.string <> "yarn" || scaling "truncate" Jsont.bool
   then
     failwith
-      "gpt-oss config.json: rope_scaling must be yarn with truncate false";
+      "gpt-oss config.json: the rotary schedule must be yarn with truncate \
+       false";
   let head_dim = int "head_dim" and factor = scaling "factor" Jsont.number in
   let rope =
-    Rope.yarn ~theta:(number "rope_theta") ~head_dim ~factor
+    Rope.yarn
+      ~theta:(scaling "rope_theta" Jsont.number)
+      ~head_dim ~factor
       ~beta_fast:(scaling "beta_fast" Jsont.number)
       ~beta_slow:(scaling "beta_slow" Jsont.number)
       ~original_context:(scaling "original_max_position_embeddings" Jsont.int)

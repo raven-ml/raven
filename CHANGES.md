@@ -9,6 +9,8 @@ All notable changes to this project will be documented in this file.
 
 ### General
 
+- gpt-oss reads a `config.json` saved by transformers 5, its rotary schedule
+  under `rope_parameters` (`Gpt_oss.config_of_json`); it refused one.
 - The packages' guide pages and READMEs are quill notebooks, each cell's
   answer stored under it, and no package needs `mdx` for its tests.
 - No package depends on `conf-clang`, for its tests either, since it fails to

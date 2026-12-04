@@ -218,6 +218,37 @@ let test_tied_head =
         (value (Nx.matmul normed (Nx.transpose p.tok.table)))
         (value (Gpt_oss.logits cfg p h)))
 
+(* Configurations *)
+
+(* A configuration's numbers, its layers' kinds and its tie. *)
+let summary (c : _ Gpt_oss.config) =
+  ( [
+      c.vocab_size;
+      c.dim;
+      c.window;
+      c.n_heads;
+      c.n_kv_heads;
+      c.head_dim;
+      c.hidden_dim;
+      c.experts;
+      c.experts_per_token;
+      Rope.context c.rope;
+    ]
+    @ List.map (function Gpt_oss.Sliding -> 0 | Full -> 1) c.layers,
+    [ c.swiglu_limit; c.norm_eps; c.attention_scale ]
+    @ Array.to_list (Rope.frequencies c.rope),
+    c.tied )
+
+(* The small checkpoint's config.json, and the same file as transformers 5.25.1
+   saves it again, its rotary schedule under rope_parameters
+   (gen/resave_config.py). *)
+let test_resaved () =
+  let read f = Gpt_oss.config_of_json (Fixture.json_of_file f) in
+  equal
+    (triple (list int) (list float_exact) bool)
+    (summary (read "checkpoints/gpt-oss-bf16/config.json"))
+    (summary (read "fixtures/config-transformers5.json"))
+
 let () =
   exit
     (run "gpt-oss loading"
@@ -235,4 +266,9 @@ let () =
                (test_tensor_parallel ~rows:false Q8_0);
            ];
          group "tied head" [ test_tied_head ];
+         group "configuration"
+           [
+             test "a config.json saved again by transformers 5 reads the same"
+               test_resaved;
+           ];
        ])
