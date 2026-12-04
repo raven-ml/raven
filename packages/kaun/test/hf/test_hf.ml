@@ -617,6 +617,43 @@ let load_refusals =
     );
   ]
 
+(* Shard names that are no plain file name: the JSON string an index holds, and
+   the name it spells. *)
+let bad_shards =
+  [
+    ("the parent directory", {|..|}, "..");
+    ( "a file beside the cache",
+      {|../outside.safetensors|},
+      "../outside.safetensors" );
+    ( "a file of a subdirectory",
+      {|sub/model.safetensors|},
+      "sub/model.safetensors" );
+    ("an absolute path", {|/model.safetensors|}, "/model.safetensors");
+    ("a backslash", {|..\\outside.safetensors|}, "..\\outside.safetensors");
+    ("the directory itself", {|.|}, ".");
+    ("an empty name", {||}, "");
+    ("a NUL", {|model\u0000.safetensors|}, "model\000.safetensors");
+  ]
+
+let refuses_shard (_, json, shard) =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  let index =
+    seed ~cache_dir ~repo_id:"acme/sharded" ~file:"model.safetensors.index.json"
+      (fun p -> write p (Printf.sprintf {|{"weight_map": {"a": "%s"}}|} json))
+  in
+  raises
+    (Failure
+       (Printf.sprintf "%s: the shard %S of \"a\" is not a plain file name"
+          index shard))
+    (fun () -> Hf.load_safetensors ~cache_dir "acme/sharded");
+  curl_never_ran log;
+  equal ~msg:"the cache" (list string)
+    [ "model.safetensors.index.json" ]
+    (listing (path [ cache_dir; "acme-sharded"; "main" ]));
+  equal ~msg:"beside the revision" (list string) [ "main" ]
+    (listing (path [ cache_dir; "acme-sharded" ]))
+
 let () =
   exit
     (run "kaun hf"
@@ -711,6 +748,10 @@ let () =
                  let log = curl_stand_in () in
                  raises_match (fun e -> Exn.failure e) load;
                  curl_never_ran log);
+             cases
+               "raises Failure on an index whose shard is no plain file name"
+               ~id:(fun (id, _, _) -> id)
+               bad_shards refuses_shard;
            ];
          group "cache_path"
            [

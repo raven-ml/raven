@@ -122,7 +122,9 @@ val load_safetensors :
     Raises [Invalid_argument] as {!download_file}, and [Failure] if the
     repository has neither an index nor a [model.safetensors] file, if the index
     names a tensor twice or a tensor its shard lacks, or on download or parse
-    errors. *)
+    errors. Raises [Failure] naming the index, before any shard is fetched, if
+    it gives a shard a name that is not a plain file name: an empty one, [.],
+    [..], or one that holds [/], a backslash or a NUL. *)
 
 (** {1:cache The cache} *)
 

@@ -5303,6 +5303,9 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- `Kaun_hf.load_safetensors` refuses an index whose shard is not a plain file
+  name. A shard named with a `..` component was fetched to a path outside the
+  cache, and one with a separator could share its cache path with another.
 - Add `Lora.place`, which lays an adapter for a matrix as `Lora.make` lays
   one, so factors read from a file enter a model on devices.
 - Add `Kaun.Lora`, low-rank adapters of a model's matrices. `Lora.make` makes

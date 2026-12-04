@@ -17,6 +17,10 @@ let err_missing_tensor repo_id name shard =
 let err_bad_weight_map path =
   Printf.sprintf "%s: missing or malformed weight_map" path
 
+let err_bad_shard path name shard =
+  Printf.sprintf "%s: the shard %S of %S is not a plain file name" path shard
+    name
+
 (* Cache directory *)
 
 (* The user's home: [HOME] on Unix, [USERPROFILE] on Windows. *)
@@ -188,7 +192,13 @@ let load_config ?token ?cache_dir ?offline ?revision repo_id =
 
 (* Loading weights *)
 
-(* The entries the index [index_path] names, each from its shard. *)
+(* A name that joined to a directory stays a file of it. *)
+let plain_file_name s =
+  s <> "" && s <> "." && s <> ".."
+  && not (String.exists (fun c -> c = '/' || c = '\\' || c = '\000') s)
+
+(* The entries the index [index_path] names, each from its shard. A shard's name
+   becomes a cache path and a URL, and the repository's owner wrote it. *)
 let load_sharded ~download repo_id index_path =
   let json = read_json_file index_path in
   let weight_map =
@@ -199,7 +209,10 @@ let load_sharded ~download repo_id index_path =
             List.map
               (fun ((tensor_name, _), shard_json) ->
                 match shard_json with
-                | Jsont.String (shard, _) -> (tensor_name, shard)
+                | Jsont.String (shard, _) when plain_file_name shard ->
+                    (tensor_name, shard)
+                | Jsont.String (shard, _) ->
+                    failwith (err_bad_shard index_path tensor_name shard)
                 | _ -> failwith (err_bad_weight_map index_path))
               entries
         | _ -> failwith (err_bad_weight_map index_path))
