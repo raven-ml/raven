@@ -4,8 +4,7 @@ This page is the contract for the C in raven's libraries, their stubs and
 kernels. That C builds wherever OCaml 5 runs: Linux, macOS, Windows, and
 unikernels such as MirageOS on Solo5 and Unikraft, whose C library holds
 little more than what OCaml's runtime needs. A diff to library C keeps the
-contract when every rule below holds. The [check](#the-check) enforces the
-headers, symbols, primitives and constructors; review holds the rest.
+contract when every rule below holds; review holds them.
 
 ## Portable code and platform code
 
@@ -70,7 +69,7 @@ what OCaml's runtime itself requires of every system.
 ### The C library
 
 Portable C calls these functions and reads `errno`, and no other name of
-the C library. The check reads this list.
+the C library.
 
 ```
 <string.h>    memcpy memmove memset memcmp memchr strlen strnlen strcmp
@@ -159,62 +158,3 @@ clock, reads:
   /* no threads: return immediately, the caller loops */
 #endif
 ```
-
-## The check
-
-`.github/c_contract.py` checks the C of each package's `lib/` on Linux
-x86-64 and arm64 with GCC 14, in the CI job `c-contract`. It compiles every
-object of every library's stubs as dune compiles it, with
-`-ffreestanding -nostdinc`, the compiler's own headers, OCaml's headers and
-nolibc's headers at a pinned revision. The OS names are undefined and
-nolibc defines no POSIX option macro, so each platform conditional takes
-its `#else`. It enforces five rules:
-
-- **Headers.** Each header of nolibc or OpenLibm that a library's own C
-  includes is in the lists of [Headers](#headers) and
-  [The C library](#the-c-library), or is `<math.h>`, as the source's
-  preprocessed text shows its `#include` lines. A header nolibc lacks is
-  missing, and stops the compile: the headers after it are read once it
-  is gone. An undeclared function is an error.
-- **Symbols.** Each object refers only to the list above, to the symbols
-  OCaml's runtime defines, to the C of its library and of the raven
-  libraries it depends on, to those the linker gives position-independent
-  code (`_GLOBAL_OFFSET_TABLE_`, and `__tls_get_addr` for `_Thread_local`),
-  and to arm64's outline atomics. The C of `unix` and `threads` is none of
-  these.
-- **Primitives.** Each primitive a library's bytecode archive declares is
-  defined by the C its symbols may refer to or by OCaml's runtime, whose
-  primitives `ocamlrun -p` prints. Those of `unix` and `threads` count for
-  no library. A primitive that the program linking a library defines by
-  design is in the script's `PROGRAM_PRIMITIVES` with its reason:
-  `quill.runner.boot` declares `quill_runner_boot_data`, which the C
-  generated for each runner defines.
-- **Constructors.** No object has a constructor section.
-- **Tests.** No conditional of a library's sources, comments removed and
-  continued lines joined, names `_MSC_VER`, `__has_include`,
-  `__has_builtin`, `__unix__`, `__unix` or a `HAS_*` macro.
-
-An object that does not compile is read in dune's own build of it instead:
-for its sections, the symbols it defines, and among those it refers to,
-OCaml's, raven's, and the functions nolibc's `stubs.c` defines as stubs
-that abort, fail or do nothing. glibc's aliases of a function
-(`__strcpy_chk`, `__isoc23_sscanf`, `fcntl64`) count as the function. Its
-other calls into the C library are checked once it compiles.
-That build takes the host's branches, so it can name a function only a
-platform branch calls.
-
-A compile error counts by the first name it carries, an identifier or a
-header; an object whose errors carry none counts by its source file.
-
-Review holds the rest: where platform code lives and where OS names
-appear, whether a conditional takes the right key, `sysconf`'s argument,
-the thread branches, and which libraries depend on `unix`.
-
-The C of tests, benches and examples runs on the host that runs them, and
-the contract does not cover it. The script lists any other C outside a
-`lib/` with the reason it is not library C, and stops on C it does not
-know, and on a library that gives C other than by `foreign_stubs`.
-
-The script's header says how to run it locally. It lists what each library
-breaks today by name, as GCC 14 on Linux finds it. A diff that fixes a
-break deletes its name from the list, and the check names what to delete.

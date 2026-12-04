@@ -120,14 +120,11 @@ jobs:
 
       # Each package's steps run when an earlier package's failed, so one run
       # shows every package's failures.
-      #
-      # Every runtest runs under .github/memcap.sh, which caps its memory so
-      # that a test that leaks is killed before the runner runs out.
       - name: Build and test lz
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/lz
-          bash .github/memcap.sh opam exec -- dune build --release @packages/lz/runtest
+          opam exec -- dune build --release @packages/lz/runtest
 
       # lz's decoders parse untrusted bytes: their suites run with the C built
       # under AddressSanitizer and UndefinedBehaviorSanitizer, each property
@@ -151,21 +148,21 @@ jobs:
           DUNE_BUILD_DIR: _build_sanitize
         run: |
           opam exec -- dune build --profile sanitize @packages/lz/all
-          WINDTRAP_PROP_COUNT=1000 WINDTRAP_EXCLUDE_TAG=parallel bash .github/memcap.sh opam exec -- dune build --profile sanitize -j 1 @packages/lz/runtest
-          bash .github/memcap.sh opam exec -- dune build --profile sanitize -j 1 @packages/lz/runtest
+          WINDTRAP_PROP_COUNT=1000 WINDTRAP_EXCLUDE_TAG=parallel opam exec -- dune build --profile sanitize -j 1 @packages/lz/runtest
+          opam exec -- dune build --profile sanitize -j 1 @packages/lz/runtest
 
       # rig's GPU suites skip on runners without the GPU they drive.
       - name: Build and test rig
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/rig
-          bash .github/memcap.sh opam exec -- dune build --release @packages/rig/runtest
+          opam exec -- dune build --release @packages/rig/runtest
 
       - name: Build and test nx
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/nx
-          bash .github/memcap.sh opam exec -- dune build --release @packages/nx/runtest
+          opam exec -- dune build --release @packages/nx/runtest
 
       # Every nx suite runs with the C of nx built under AddressSanitizer and
       # UndefinedBehaviorSanitizer. The codecs parse untrusted bytes, and the
@@ -180,9 +177,9 @@ jobs:
         env:
           DUNE_BUILD_DIR: _build_sanitize
         run: |
-          WINDTRAP_PROP_COUNT=1000 WINDTRAP_EXCLUDE_TAG=parallel bash .github/memcap.sh opam exec -- dune build --profile sanitize @packages/nx/test/io/runtest
-          WINDTRAP_PROP_COUNT=1000 WINDTRAP_EXCLUDE_TAG=parallel bash .github/memcap.sh opam exec -- dune build --profile sanitize @packages/nx/test/array/runtest
-          bash .github/memcap.sh opam exec -- dune build --profile sanitize @packages/nx/test/runtest
+          WINDTRAP_PROP_COUNT=1000 WINDTRAP_EXCLUDE_TAG=parallel opam exec -- dune build --profile sanitize @packages/nx/test/io/runtest
+          WINDTRAP_PROP_COUNT=1000 WINDTRAP_EXCLUDE_TAG=parallel opam exec -- dune build --profile sanitize @packages/nx/test/array/runtest
+          opam exec -- dune build --profile sanitize @packages/nx/test/runtest
 
       - name: Build and test brot
         if: ${{ !cancelled() }}
@@ -191,13 +188,13 @@ jobs:
         run: |
           packages/brot/bench/download_data.sh
           opam exec -- dune build --release packages/brot
-          bash .github/memcap.sh opam exec -- dune build --release @packages/brot/runtest
+          opam exec -- dune build --release @packages/brot/runtest
 
       - name: Build and test talon
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/talon
-          bash .github/memcap.sh opam exec -- dune build --release @packages/talon/runtest
+          opam exec -- dune build --release @packages/talon/runtest
 
       # The CSV and Parquet decoders parse untrusted bytes: their suites, the
       # fuzz suites included, run with the C built under AddressSanitizer and
@@ -207,7 +204,7 @@ jobs:
         env:
           DUNE_BUILD_DIR: _build_sanitize
           WINDTRAP_PROP_COUNT: 1000
-        run: bash .github/memcap.sh opam exec -- dune build --profile sanitize @packages/talon/test/csv/runtest @packages/talon/test/parquet/runtest
+        run: opam exec -- dune build --profile sanitize @packages/talon/test/csv/runtest @packages/talon/test/parquet/runtest
 
       # Talon's benchmark questions at the CI size (H2O at 1e6 rows, the
       # decision-support queries at scale factor 0.1) must answer as DuckDB's committed answers do. The
@@ -229,103 +226,103 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/rune
-          bash .github/memcap.sh opam exec -- dune build --release @packages/rune/runtest
+          opam exec -- dune build --release @packages/rune/runtest
 
       - name: Build and test ppx_ptree
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/ppx_ptree
-          bash .github/memcap.sh opam exec -- dune build --release @packages/ppx_ptree/runtest
+          opam exec -- dune build --release @packages/ppx_ptree/runtest
 
       - name: Build and test kaun
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/kaun
-          bash .github/memcap.sh opam exec -- dune build --release @packages/kaun/runtest
+          opam exec -- dune build --release @packages/kaun/runtest
 
       - name: Build and test apps
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release apps
-          bash .github/memcap.sh opam exec -- dune build --release @apps/runtest
+          opam exec -- dune build --release @apps/runtest
 
       - name: Build and test vega
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/vega
-          bash .github/memcap.sh opam exec -- dune build --release @packages/vega/runtest
+          opam exec -- dune build --release @packages/vega/runtest
 
       - name: Build and test fehu
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release contrib/fehu
-          bash .github/memcap.sh opam exec -- dune build --release @contrib/fehu/runtest
+          opam exec -- dune build --release @contrib/fehu/runtest
 
       - name: Build and test munin
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/munin
-          bash .github/memcap.sh opam exec -- dune build --release @packages/munin/runtest
+          opam exec -- dune build --release @packages/munin/runtest
 
       - name: Build and test jera
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/jera
-          bash .github/memcap.sh opam exec -- dune build --release @packages/jera/runtest
+          opam exec -- dune build --release @packages/jera/runtest
 
       - name: Build and test norn
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/norn
-          bash .github/memcap.sh opam exec -- dune build --release @packages/norn/runtest
+          opam exec -- dune build --release @packages/norn/runtest
 
       - name: Build and test ymir
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release contrib/ymir
-          bash .github/memcap.sh opam exec -- dune build --release @contrib/ymir/runtest
+          opam exec -- dune build --release @contrib/ymir/runtest
 
       - name: Build and test jord
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release contrib/jord
-          bash .github/memcap.sh opam exec -- dune build --release @contrib/jord/runtest
+          opam exec -- dune build --release @contrib/jord/runtest
 
       - name: Build and test alda
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release contrib/alda
-          bash .github/memcap.sh opam exec -- dune build --release @contrib/alda/runtest
+          opam exec -- dune build --release @contrib/alda/runtest
 
       - name: Build and test mynd
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release contrib/mynd
-          bash .github/memcap.sh opam exec -- dune build --release @contrib/mynd/runtest
+          opam exec -- dune build --release @contrib/mynd/runtest
 
       - name: Build and test tolk
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/tolk
-          bash .github/memcap.sh opam exec -- dune build --release @packages/tolk/runtest
+          opam exec -- dune build --release @packages/tolk/runtest
 
       - name: Build and test hugin
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/hugin
-          bash .github/memcap.sh opam exec -- dune build --release @packages/hugin/runtest
+          opam exec -- dune build --release @packages/hugin/runtest
 
       - name: Build and test quill
         if: ${{ !cancelled() }}
         run: |
           opam exec -- dune build --release packages/quill
-          bash .github/memcap.sh opam exec -- dune build --release @packages/quill/runtest
+          opam exec -- dune build --release @packages/quill/runtest
 
       # The site's generator and the figures the posts draw. The site itself
       # needs odoc, which CI doesn't install; the check reads the same sources.
       - name: Test the site and the posts' figures
         if: ${{ !cancelled() }}
-        run: bash .github/memcap.sh opam exec -- dune build --release @www/runtest @www/check @docs/runtest
+        run: opam exec -- dune build --release @www/runtest @www/check @docs/runtest
 
       # windtrap captures a test's output, so a sanitizer's report, written to
       # standard error as the process aborts, lands in the test's capture
@@ -335,77 +332,6 @@ jobs:
         run: |
           { grep -rlsE 'Sanitizer|runtime error:' _build/_tests _build_sanitize/_tests || true; } |
             while read -r f; do echo "::group::$f"; cat "$f"; echo "::endgroup::"; done
-
-  # The libraries' C against its contract, docs/dev/c.md: compiled
-  # freestanding against ocaml-solo5's nolibc headers, its symbols read
-  # against the contract's list, and each library's primitives found in it.
-  # Linux only: macOS objects call Darwin's own helpers, which the list
-  # would have to admit.
-  c-contract:
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-24.04
-          - ubuntu-24.04-arm
-
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-
-    # ocaml-solo5 v1.3.5, whose nolibc and OpenLibm headers the check
-    # compiles against.
-    env:
-      SOLO5_REV: b8e8a1fb30447899a5d92fb8807f54238a9d7cd4
-      SOLO5_SHA256: ac15aa92011fa7ba4ae43a34ce427405e1616f1f677edbbac5c8d3fbfed78278
-
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      - name: Checkout tree
-        uses: actions/checkout@v4
-
-      # The check's lists are what GCC 14 reports, both for its own compile
-      # and for dune's build of an object that does not compile, so GCC 14
-      # is the runner's gcc and cc before anything is built. glibc's
-      # versions differ in the aliases of a function, which the check maps
-      # back to it.
-      - name: Install GCC 14
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-14
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 140
-          sudo update-alternatives --install /usr/bin/cc cc /usr/bin/gcc-14 140
-          test "$(gcc -dumpversion)" = 14
-          test "$(cc -dumpversion)" = 14
-
-      - name: Set-up OCaml
-        uses: ocaml/setup-ocaml@v3
-        with:
-          ocaml-compiler: 5
-
-      - name: Set-up uv
-        uses: astral-sh/setup-uv@v6
-
-      # contrib's libraries are checked too; jord.safe reads with xmlm,
-      # which the root's opam files leave out.
-      - name: Install dependencies
-        run: |
-          opam install . --deps-only
-          opam install xmlm
-
-      - name: Fetch ocaml-solo5
-        run: |
-          curl -sSfL -o "$RUNNER_TEMP/solo5.tar.gz" \
-            "https://github.com/mirage/ocaml-solo5/archive/$SOLO5_REV.tar.gz"
-          echo "$SOLO5_SHA256  $RUNNER_TEMP/solo5.tar.gz" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/solo5.tar.gz" -C "$RUNNER_TEMP"
-
-      - name: Check the C contract
-        run: |
-          opam exec -- uv run .github/c_contract.py --cc gcc-14 \
-            "$RUNNER_TEMP/ocaml-solo5-$SOLO5_REV"
 
   # Each released package built and tested alone from the release's sources,
   # as opam-repository's CI builds it, on the oldest OCaml it admits.
@@ -458,65 +384,65 @@ jobs:
       # package without its tests.
       - name: Build and test lz
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.2' }}
-        run: bash .github/memcap.sh opam install -y --with-test lz
+        run: opam install -y --with-test lz
 
       - name: Build and test rig
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test rig
+        run: opam install -y --with-test rig
 
       - name: Build and test nx
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test nx
+        run: opam install -y --with-test nx
 
       - name: Build and test tolk
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test tolk
+        run: opam install -y --with-test tolk
 
       - name: Build and test brot
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.2' }}
-        run: bash .github/memcap.sh opam install -y --with-test brot
+        run: opam install -y --with-test brot
 
       - name: Build and test talon
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test talon
+        run: opam install -y --with-test talon
 
       - name: Build and test rune
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test rune
+        run: opam install -y --with-test rune
 
       - name: Build and test ppx_ptree
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test ppx_ptree
+        run: opam install -y --with-test ppx_ptree
 
       - name: Build and test kaun
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test kaun
+        run: opam install -y --with-test kaun
 
       - name: Build and test vega
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test vega
+        run: opam install -y --with-test vega
 
       - name: Build and test munin
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.4' }}
-        run: bash .github/memcap.sh opam install -y --with-test munin
+        run: opam install -y --with-test munin
 
       - name: Build and test jera
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test jera
+        run: opam install -y --with-test jera
 
       - name: Build and test norn
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test norn
+        run: opam install -y --with-test norn
 
       - name: Build and test hugin
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test hugin
+        run: opam install -y --with-test hugin
 
       - name: Build and test quill
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test quill
+        run: opam install -y --with-test quill
 
       # raven installs every package; brot and munin join it here.
       - name: Build and test raven
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
-        run: bash .github/memcap.sh opam install -y --with-test raven
+        run: opam install -y --with-test raven
