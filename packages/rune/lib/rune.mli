@@ -1561,7 +1561,11 @@ val jit :
     value [f] captures on another device, which [f] places where the program
     computes, is copied there once per program, which holds the copy. A program
     on one device holds the storage of the values it computes from its first
-    call on, so that a call allocates only its results. A result that a kernel
+    call on, so that a call allocates only its results, and a call of it returns
+    once its work is submitted, as an operation does ({!Nx.section-waiting}),
+    except that it waits where the host reads a flag, a {!switch}'s before each
+    branch ({!section-rules}) and an {!iterate}'s stop before each trip, and
+    where it runs a {!callback} ({!section-evaluated}). A result that a kernel
     of its own computes, as {!Nx.val-attention}'s and a scatter's are, is the
     storage that kernel writes, once: a second result of that value is a copy.
     Where such a result, or a loop's final carry, takes the memory of a donated
@@ -1609,33 +1613,35 @@ val jit :
     whose windows of an operation's results are all empty computes nothing for
     it. A program for one device serves every device of its target, so the
     devices of a set compile each kernel once: a window moves between devices,
-    and a kernel reads the coordinates of its window, from a start each
-    device's launch of it passes. Every assembly of a piece or more over
-    several devices, as a closing or a gather makes, is storage of its own,
-    each piece stored or copied into its region and freed by its last reader.
-    Where every window of a cut has one shape, the kernels a program makes do
-    not grow with the number of devices: they are the same from 4 devices on,
-    and over 2 or 3 at most those. A {!scan} or an {!iterate} over such values
-    is one loop, each trip running every device's kernels and moves of its
-    step; each device reads its piece of a row from its piece of the rows. Each argument's piece on a device is an
-    argument of its own for the variant, which a donated argument's piece
+    and a kernel reads the coordinates of its window, from a start each device's
+    launch of it passes. Every assembly of a piece or more over several devices,
+    as a closing or a gather makes, is storage of its own, each piece stored or
+    copied into its region and freed by its last reader. Where every window of a
+    cut has one shape, the kernels a program makes do not grow with the number
+    of devices: they are the same from 4 devices on, and over 2 or 3 at most
+    those. A {!scan} or an {!iterate} over such values is one loop, each trip
+    running every device's kernels and moves of its step; each device reads its
+    piece of a row from its piece of the rows. Each argument's piece on a device
+    is an argument of its own for the variant, which a donated argument's piece
     lends to the result's piece on that device ({!section-donation}). Such a
-    program holds no memory
-    between calls but the copies of its constants: each call makes on each
-    device what it computes there and returns it once that work is done. With
+    program holds no memory between calls but the copies of its constants: each
+    call makes on each device the storage of what it computes there, which
+    returns to the device once that work is done. The call returns once its work
+    is submitted, as on one device, except where a move or an order between
+    devices runs on the host ([Rig_program.run]), where the host reads an
+    {!iterate}'s or a {!switch}'s flag, and where it runs a {!callback}. With
     [RUNE_JIT_DEBUG] set, the first call prints each move between devices, the
     function that makes it and its bytes. A set may hold devices of several
     targets, such as a GPU beside a software device ({!Rig.software}): each
     device runs kernels compiled for its own target. Where devices of several
     architectures ({!Rig.arch}) hold one window of a value, as of one whole on
-    each device, the devices of the architecture of the first device holding
-    it compute it at each step and the others receive a copy, as eager
-    computation does ({!Nx.section-routing}), so the replicas are equal bit
-    for bit. {!Nx.place} onto another set moves each window as it moves one
-    within a set: the program computes on the devices of every set it
-    reaches, in kernels compiled for each one's target, and a value on the
-    other set computes there as it would on its own, a set without kernels
-    ({!Nx.val-devices}) included.
+    each device, the devices of the architecture of the first device holding it
+    compute it at each step and the others receive a copy, as eager computation
+    does ({!Nx.section-routing}), so the replicas are equal bit for bit.
+    {!Nx.place} onto another set moves each window as it moves one within a set:
+    the program computes on the devices of every set it reaches, in kernels
+    compiled for each one's target, and a value on the other set computes there
+    as it would on its own, a set without kernels ({!Nx.val-devices}) included.
 
     A map over an axis cut one row per device is per-device code: each device
     computes its lane, {!lanes} gathers every device's row onto each device, a
@@ -2292,12 +2298,13 @@ val footprint :
     does.
 
     On one device, the first call holds the storage from then on; over several,
-    each call makes it and returns it once its work is done, so a device whose
-    budget is what it holds plus its footprint runs the call. A donated argument
-    that the call lends to no result is freed by it ({!section-donation}), so a
-    budget check counts its memory once, as the argument's. The memory of one
-    the call copies stays with what else reads it, and returns to its device
-    where nothing does. A loaded image's code is not counted.
+    each call makes it, and it returns to the device once the call's work is
+    done, so a device whose budget is what it holds plus its footprint runs the
+    call. A donated argument that the call lends to no result is freed by it
+    ({!section-donation}), so a budget check counts its memory once, as the
+    argument's. The memory of one the call copies stays with what else reads it,
+    and returns to its device where nothing does. A loaded image's code is not
+    counted.
 
     Raises [Invalid_argument] if [s] has no argument or more than one, or
     where the compiler declines the program ({!section-evaluated}), and what
