@@ -4,9 +4,8 @@
   ---------------------------------------------------------------------------*)
 
 (* The Metal rows against this machine's baseline. A call of a case issues a
-   fixed count of its row's calls, about 2 ms of memory traffic at 400 GB/s
-   (fewer for a row whose call runs at a fraction of its floor, and at most 4096
-   for one of few bytes), one after another into the same destinations, and
+   fixed count of its row's calls, about 2 ms of their floors divided by the
+   row's slowness, issued one after another into the same destinations, and
    waits for the last: its time is theirs, each call's submission included, and
    its name ends with [/xC], its C calls. Each row has a floor case,
    [floor/copy-N/xC], the copy of its N bytes by nx.metal, timed alike.
@@ -53,18 +52,15 @@ let device () =
   | Ok _ -> failwith "nx.metal does not compute on Metal GPU 0"
   | Error e -> failwith e
 
-(* Calls a case issues for [bytes] a call, a call taking [slow] times its floor:
-   about 2 ms at 400 GB/s, and at most [most_calls], since a call of few bytes
-   takes the 5-15 µs of a submission whatever its bytes. *)
-let most_calls = 4096
-
-let count ?(slow = 1) bytes =
-  Int.min most_calls (Int.max 1 (800_000_000 / bytes / slow))
-
 (* A submission's 3 µs at 400 GB/s: a call of fewer bytes takes a submission's
    time whatever its bytes (the floor cases' copies of 8 bytes to 256 KiB take
    2.8 to 3.5 µs a call). *)
 let submission_bytes = 1_200_000
+
+(* Calls a case issues for [bytes] a call, a call taking [slow] times its floor,
+   its bytes' time at 400 GB/s or a submission's: about 2 ms of floors. *)
+let count ?(slow = 1) bytes =
+  Int.max 1 (800_000_000 / Int.max bytes submission_bytes / slow)
 
 (* A case's name: its row's and the calls it issues, so that a case issuing
    other calls is another case, of no baseline. *)

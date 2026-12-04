@@ -2293,7 +2293,8 @@ let fft2_row ~slow n =
    run the transposes' three, about 3 times the floor. A cut moved down slows
    the 8 KiB row about 1.9 times, one moved up the 128 KiB row about 1.14 times.
    A lone line of 1024 points and 4 columns of 512 run fewer lines than a group
-   holds: 1 of 2 and, side by side, 4 of 8. *)
+   holds: 1 of 2 and, side by side, 4 of 8. A line of 65537, a prime, by
+   Bluestein's, takes 24 times its floor. *)
 let transforms =
   [
     fft_row ~slow:9 1 1024;
@@ -2305,7 +2306,7 @@ let transforms =
     fft_row ~slow:3 1024 1000;
     fft_row ~slow:3 64 1009;
     fft_row ~slow:3 64 1031;
-    fft_row ~slow:3 1 65537;
+    fft_row ~slow:24 1 65537;
     rfft_row ~slow:3 1024 1024;
     rfft_row ~slow:3 64 2062;
     irfft_row ~slow:3 1024 1024;
