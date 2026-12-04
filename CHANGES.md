@@ -692,6 +692,10 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- `Rune.jit` of `Nx.contract`, `Nx.conv`, `Nx.conv_transpose`,
+  `Nx_quant.apply` or `Nx_quant.apply_experts` with an `init` of `-0.` and
+  products all `-0.` gives `+0.`, as eager does: over a few products, which a
+  kernel unrolls, it gave `-0.`.
 - A `Rune.jit` result takes a donated argument it reads at its own index,
   whatever else it reads of it, or one nothing reads, and the most results
   that can do so. A copy cuts a cycle of stores: a program may hold more.

@@ -176,6 +176,567 @@ let law_any cs =
   Compiled.here ();
   Batch.checks (List.map exact_any cs)
 
+(* Sums
+
+   A compiled sum gives eager's bits, an [init]'s included, at every float
+   dtype: a reduction, a running sum, a product, a contraction, a convolution
+   and its transpose, a correlation, a scatter's [Add], a segment's and a
+   range's sum, a combination of patches, a product of a packed weight, of rows
+   through experts and of a contraction grouped along its pair. The terms are
+   small multiples of [1/4], zeros of each sign, infinities and NaN, whose sums
+   are exact in every order, so the bits owed are those nx.mli states: a sum
+   from [+0], an [init] added to the products' sum, a scatter's target with no
+   [+0] added. *)
+
+type apply = {
+  f : 'v 's. ('v, 's, Nx.host) Nx.t list -> ('v, 's, Nx.host) Nx.t;
+}
+
+type summed = {
+  name : string;
+  shapes : int array list;  (** The operands', an [init]'s last. *)
+  factors : bool;  (** Whether the second operand multiplies the first. *)
+  init : bool;  (** Whether the last operand is an [init]. *)
+  terms : int;  (** The most terms an element of the result sums. *)
+  real : bool;  (** Whether it compiles at real dtypes alone. *)
+  form : string option;  (** Its form among [forms], if one. *)
+  apply : apply;
+}
+
+(* How a case draws its operands. [Negative_zeros]: every term and [init] [-0],
+   every factor [1]; [Cancelling]: terms [1] and [-1] in turn, factors [1], an
+   [init] [-0]; [Mixed]: each element drawn. *)
+type terms = Negative_zeros | Cancelling | Mixed
+
+type exact_sum =
+  | Exact_sum :
+      ('v, 's) Nx.dtype * summed * terms * Operand.value array list
+      -> exact_sum
+
+let summed ?(factors = false) ?(init = false) ?(real = false) ?form name ~terms
+    shapes apply =
+  { name; shapes; factors; init; terms; real; form; apply }
+
+let int64s xs =
+  Nx.create Nx.int64 [| Array.length xs |] (Array.map Int64.of_int xs)
+
+let pp_array pp ppf a =
+  Format.fprintf ppf "[%a]"
+    (Format.pp_print_array
+       ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
+       pp)
+    a
+
+let pp_ints = pp_array Format.pp_print_int
+let from init = if init then " from init" else ""
+let initial = function [ _; _; i ] -> Some i | _ -> None
+
+let operands = function
+  | a :: b :: _ -> (a, b)
+  | _ -> invalid_arg "a sum of two operands"
+
+let from_shape = function
+  | None -> ""
+  | Some s -> Format.asprintf " from %a" pp_shape s
+
+let pattern = Nx.Pattern.v "m k, k p -> m p | k"
+
+let contraction_sum ~m ~k ~p init =
+  summed ~factors:true ~init:(Option.is_some init)
+    (Printf.sprintf "contract %dx%d by %dx%d%s" m k k p (from_shape init))
+    ~terms:k
+    ([ [| m; k |]; [| k; p |] ] @ Option.to_list init)
+    {
+      f =
+        (fun xs ->
+          let a, b = operands xs in
+          Nx.contract ?init:(initial xs) (Nx.dtype a) pattern a b);
+    }
+
+(* A depthwise convolution sums one channel's taps; another, every channel's of
+   its group. *)
+let groups ~depthwise c o = if depthwise then (c, c, 1) else (1, o, c)
+
+let convolution_sum ~depthwise ~s ~t ~c ~o init =
+  let groups, o, cg = groups ~depthwise c o in
+  summed ~factors:true ~init
+    (Printf.sprintf "conv of %d by %d, %d to %d channels in %d groups%s" s t c o
+       groups (from init))
+    ~terms:(t * cg)
+    ([ [| 1; s; c |]; [| o; t; cg |] ] @ if init then [ [| o |] ] else [])
+    {
+      f =
+        (fun xs ->
+          let x, w = operands xs in
+          Nx.conv ?init:(initial xs) ~groups x w);
+    }
+
+let transposed_sum ~depthwise ~s ~t ~c ~o init =
+  let groups, o, cg = groups ~depthwise c o in
+  summed ~factors:true ~init
+    (Printf.sprintf
+       "conv_transpose of %d by %d, %d to %d channels in %d groups%s" s t o c
+       groups (from init))
+    ~terms:(t * o / groups)
+    ([ [| 1; s; o |]; [| o; t; cg |] ] @ if init then [ [| c |] ] else [])
+    {
+      f =
+        (fun xs ->
+          let x, w = operands xs in
+          Nx.conv_transpose ?init:(initial xs) ~groups x w);
+    }
+
+(* The forms of the segmented and packed products, each of which the law reaches
+   with an [init] of [-0] over products of [-0]. *)
+let packed = "Nx_quant.apply"
+let few_experts = "Nx_quant.apply_experts, fewer rows than experts"
+let many_experts = "Nx_quant.apply_experts, as many rows as experts or more"
+let few_rows = "rows by their groups' matrices, fewer rows than groups"
+let many_rows = "rows by their groups' matrices, as many rows as groups or more"
+let grouped = "a contraction grouped along its pair"
+let forms = [ packed; few_experts; many_experts; few_rows; many_rows; grouped ]
+
+(* An MXFP4 weight of shape [s] whose values are all [1]: the code [2] at the
+   scale byte [127]. A row's products are then its elements. *)
+let ones_mxfp4 s =
+  let r = Array.length s in
+  let lead = Array.sub s 0 (r - 1) and k = s.(r - 1) in
+  let codes = Nx.full Nx.uint8 (Array.append lead [| k / 2 |]) 0x22 in
+  let scales = Nx.full Nx.uint8 (Array.append lead [| k / 32 |]) 127 in
+  Nx_quant.mxfp4 ~scales codes
+
+type floats = {
+  floats : 's. (float, 's, Nx.host) Nx.t list -> (float, 's, Nx.host) Nx.t;
+}
+
+(* [at_floats f] is [f], which takes the real float dtypes alone. *)
+let at_floats { floats } =
+  let f (type v s) (xs : (v, s, Nx.host) Nx.t list) : (v, s, Nx.host) Nx.t =
+    match xs with
+    | [] -> invalid_arg "a product of no operand"
+    | x :: _ -> (
+        match Nx.Dtype.kind (Nx.dtype x) with
+        | Float -> floats xs
+        | _ -> invalid_arg "a packed product at a real float dtype")
+  in
+  { f }
+
+(* [m] rows of [k] through a weight of [n] outputs. *)
+let packed_sum ~m ~n ~k init =
+  let w = ones_mxfp4 [| n; k |] in
+  summed ~real:true ~init:(Option.is_some init) ~form:packed
+    (Printf.sprintf "apply %dx%d to %d outputs%s" m k n (from_shape init))
+    ~terms:k
+    ([ [| m; k |] ] @ Option.to_list init)
+    (at_floats
+       {
+         floats =
+           (fun xs -> Nx_quant.apply ?init:(List.nth_opt xs 1) w (List.hd xs));
+       })
+
+let in_group ~g i = i >= 0 && i < g
+
+(* Rows of [k], row [p] through expert [ids.(p)] of [e], each of [n] outputs. *)
+let experts_sum ~e ~n ~k ids init =
+  let s = Array.length ids in
+  let w = ones_mxfp4 [| e; n; k |] in
+  summed ~real:true ~init:(Option.is_some init)
+    ~form:(if s < e then few_experts else many_experts)
+    (Format.asprintf "apply_experts at %a of %d experts, %d to %d outputs%s"
+       pp_ints ids e k n (from_shape init))
+    ~terms:(if Array.exists (in_group ~g:e) ids then k else 0)
+    ([ [| s; k |] ] @ Option.to_list init)
+    (at_floats
+       {
+         floats =
+           (fun xs ->
+             Nx_quant.apply_experts ?init:(List.nth_opt xs 1) ~ids:(int64s ids)
+               w (List.hd xs));
+       })
+
+(* The contraction of [a] and [b], the first two of [xs], by the pair
+   [contracting], from [init], the third if any, in groups by [segments]. *)
+let segmented ~contracting segments xs =
+  let a, b = operands xs in
+  let dt = Nx.dtype a in
+  let acc : Nx.Dtype.any = if Nx.Dtype.equal dt f64 then Any f64 else Any f32 in
+  Nx.Prim.eval ~by:"test"
+    (Contract
+       {
+         batch = Iarray.of_list [];
+         contracting = Iarray.of_list [ contracting ];
+         acc;
+         out = dt;
+         a;
+         b;
+         init = initial xs;
+         a_scale = None;
+         b_scale = None;
+         segments = Some segments;
+         sum = false;
+       })
+
+(* Rows of [k], row [p] by matrix [ids.(p)] of [g], each of [n] outputs. *)
+let rows_sum ~g ~n ~k ids init =
+  let s = Array.length ids in
+  summed ~factors:true ~real:true ~init
+    ~form:(if s < g then few_rows else many_rows)
+    (Format.asprintf "%d rows of %d at %a of %d matrices to %d outputs%s" s k
+       pp_ints ids g n (from init))
+    ~terms:(if Array.exists (in_group ~g) ids then k else 0)
+    ([ [| s; k |]; [| g; n; k |] ] @ if init then [ [| s; n |] ] else [])
+    {
+      f =
+        (fun xs ->
+          segmented ~contracting:(1, 2)
+            (Rows { ids = int64s ids; a_axis = 0; b_axis = 0 })
+            xs);
+    }
+
+(* [m] rows of [k] by a vector of [k], index [r] in group [ids.(r)] of [g]: each
+   group's own sum, the result's leading axis. *)
+let grouped_sum ~m ~g ids init =
+  let k = Array.length ids in
+  let count e = Array.fold_left (fun n i -> if i = e then n + 1 else n) 0 ids in
+  let terms = List.fold_left (fun t e -> Int.max t (count e)) 0 in
+  summed ~factors:true ~real:true ~init ~form:grouped
+    (Format.asprintf "contract %dx%d by %d in groups %a of %d%s" m k k pp_ints
+       ids g (from init))
+    ~terms:(terms (List.init g Fun.id))
+    ([ [| m; k |]; [| k |] ] @ if init then [ [| g; m |] ] else [])
+    {
+      f =
+        (fun xs ->
+          segmented ~contracting:(1, 0)
+            (Contracting { ids = int64s ids; groups = g; pair = 0 })
+            xs);
+    }
+
+(* One function of each family. *)
+let summeds =
+  let open Gen in
+  let count =
+    frequency
+      [ (1, constant 0); (2, int_range 1 4); (2, of_list [ 7; 40; 100 ]) ]
+  in
+  let reduction =
+    let+ n = count in
+    summed
+      (Printf.sprintf "sum of %d" n)
+      ~terms:n [ [| n |] ]
+      { f = (fun xs -> Nx.sum (List.hd xs)) }
+  in
+  let running =
+    let+ n = count in
+    summed
+      (Printf.sprintf "cumsum of %d" n)
+      ~terms:n [ [| n |] ]
+      { f = (fun xs -> Nx.cumsum ~axis:0 (List.hd xs)) }
+  in
+  let product =
+    let+ n = count in
+    summed ~real:true
+      (Printf.sprintf "prod of %d" n)
+      ~terms:n [ [| n |] ]
+      { f = (fun xs -> Nx.prod (List.hd xs)) }
+  in
+  let contraction =
+    let* m = int_range 1 3 and+ k = count and+ p = int_range 1 3 in
+    let+ init = of_list [ None; Some [||]; Some [| m; p |] ] in
+    contraction_sum ~m ~k ~p init
+  in
+  let convolution =
+    let+ depthwise = bool
+    and+ t = int_range 0 3
+    and+ extra = int_range 0 3
+    and+ c = int_range 1 2
+    and+ o = int_range 1 2
+    and+ init = bool in
+    convolution_sum ~depthwise ~s:(Int.max 1 (t + extra)) ~t ~c ~o init
+  in
+  let transposed =
+    let+ depthwise = bool
+    and+ t = int_range 1 3
+    and+ s = int_range 1 3
+    and+ c = int_range 1 2
+    and+ o = int_range 1 2
+    and+ init = bool in
+    transposed_sum ~depthwise ~s ~t ~c ~o init
+  in
+  let applied =
+    let* m = int_range 1 2 and+ n = int_range 1 2 in
+    let+ k = of_list [ 32; 64 ]
+    and+ init = of_list [ None; Some [||]; Some [| n |]; Some [| m; n |] ] in
+    packed_sum ~m ~n ~k init
+  in
+  let experts =
+    let* e = int_range 1 3 and+ s = int_range 1 6 and+ n = int_range 1 2 in
+    let+ ids = array ~size:(constant s) (int_range (-1) e)
+    and+ init = of_list [ None; Some [||]; Some [| n |]; Some [| s; n |] ] in
+    experts_sum ~e ~n ~k:32 ids init
+  in
+  let rows =
+    let* g = int_range 1 3 and+ s = int_range 1 6 in
+    let+ ids = array ~size:(constant s) (int_range (-1) g)
+    and+ n = int_range 1 2
+    and+ k = int_range 0 4
+    and+ init = bool in
+    rows_sum ~g ~n ~k ids init
+  in
+  let by_groups =
+    let* k = int_range 1 6 and+ g = int_range 1 3 in
+    let+ ids = array ~size:(constant k) (int_range (-1) g)
+    and+ m = int_range 1 2
+    and+ init = bool in
+    grouped_sum ~m ~g ids init
+  in
+  let correlation =
+    let+ n = int_range 1 5 and+ k = int_range 1 4 in
+    summed ~factors:true
+      (Printf.sprintf "correlate %d with %d" n k)
+      ~terms:k [ [| n |]; [| k |] ]
+      {
+        f =
+          (fun xs ->
+            let x, k = operands xs in
+            Nx.correlate ~padding:`Full x k);
+      }
+  in
+  let scatter =
+    let* n = int_range 1 3 and+ k = int_range 0 6 in
+    let+ at = array ~size:(constant k) (int_range 0 (n - 1)) in
+    summed
+      (Format.asprintf "scatter Add at %a into %d" pp_ints at n)
+      ~terms:(k + 1) [ [| n |]; [| k |] ]
+      {
+        f =
+          (fun xs ->
+            let x, u = operands xs in
+            Nx.scatter ~combine:Add ~axis:0 (int64s at) u x);
+      }
+  in
+  let segments =
+    let* k = int_range 0 6 and+ g = int_range 1 3 in
+    let+ ids = array ~size:(constant k) (int_range (-1) (g - 1)) in
+    summed
+      (Format.asprintf "reduce_segments Add of %a into %d" pp_ints ids g)
+      ~terms:k [ [| k |] ]
+      {
+        f =
+          (fun xs ->
+            Nx.reduce_segments Add ~segments:g (int64s ids) (List.hd xs));
+      }
+  in
+  let ranges =
+    let* k = int_range 0 6 and+ r = int_range 1 3 in
+    let bound = array ~size:(constant r) (int_range (-1) (k + 1)) in
+    let+ lo = bound and+ hi = bound in
+    summed
+      (Format.asprintf "reduce_ranges Add of %d from %a to %a" k pp_ints lo
+         pp_ints hi)
+      ~terms:k [ [| k |] ]
+      {
+        f =
+          (fun xs ->
+            Nx.reduce_ranges Add ~lo:(int64s lo) ~hi:(int64s hi) (List.hd xs));
+      }
+  in
+  let patches =
+    let+ w = int_range 1 3 and+ l = int_range 1 4 in
+    let n = l + w - 1 in
+    summed
+      (Printf.sprintf "combine_patches of %d windows of %d" l w)
+      ~terms:w
+      [ [| 1; w; l |] ]
+      {
+        f =
+          (fun xs ->
+            Nx.combine_patches ~output_size:[| n |] ~kernel_size:[| w |]
+              ~stride:[| 1 |] ~dilation:[| 1 |]
+              ~padding:[| (0, 0) |]
+              (List.hd xs));
+      }
+  in
+  [
+    reduction;
+    running;
+    product;
+    contraction;
+    convolution;
+    transposed;
+    correlation;
+    scatter;
+    segments;
+    ranges;
+    patches;
+    applied;
+    experts;
+    rows;
+    by_groups;
+  ]
+
+let sum_pool = [ -0.; 0.; 1.; -1.; 2.; -2.; 0.5; Float.infinity; Float.nan ]
+
+let float_dtypes ~real =
+  List.filter
+    (fun (Nx.Dtype.Any dt) ->
+      match Nx.Dtype.kind dt with
+      | Float -> true
+      | Complex -> not real
+      | _ -> false)
+    Nx.Dtype.all
+
+let rec every = function
+  | [] -> Gen.constant []
+  | g :: gs ->
+      let open Gen in
+      let+ x = g and+ xs = every gs in
+      x :: xs
+
+(* Operand [i] of [op], of [n] elements, as [terms] fixes them. *)
+let fixed ~complex op terms i n =
+  let real x = if complex then Operand.C (x, 0.) else F x in
+  let zero = if complex then Operand.C (-0., -0.) else F (-0.) in
+  let factor = op.factors && i = 1
+  and init = op.init && i = List.length op.shapes - 1 in
+  match terms with
+  | Mixed -> invalid_arg "fixed: drawn elements"
+  | _ when factor -> Array.make n (real 1.)
+  | Negative_zeros -> Array.make n zero
+  | Cancelling when init -> Array.make n zero
+  | Cancelling -> Array.init n (fun j -> real (if j mod 2 = 0 then 1. else -1.))
+
+let sum_values ~complex op terms =
+  let open Gen in
+  let element =
+    let x = of_list sum_pool in
+    if complex then
+      let+ re = x and+ im = x in
+      Operand.C (re, im)
+    else
+      let+ x = x in
+      Operand.F x
+  in
+  let fill i s =
+    let n = numel s in
+    match terms with
+    | Mixed -> array ~size:(constant n) element
+    | _ -> constant (fixed ~complex op terms i n)
+  in
+  every (List.mapi fill op.shapes)
+
+let pp_terms ppf t =
+  Format.pp_print_string ppf
+    (match t with
+    | Negative_zeros -> "negative zeros"
+    | Cancelling -> "cancelling"
+    | Mixed -> "mixed")
+
+let pp_exact_sum ppf (Exact_sum (dt, op, terms, values)) =
+  Format.fprintf ppf "%a %s, %a: %a" Nx.pp_dtype dt op.name pp_terms terms
+    (Format.pp_print_list ~pp_sep:Format.pp_print_space
+       (pp_array Operand.pp_value))
+    values
+
+(* One case of each function, at its own dtype and operands. *)
+let exact_sums =
+  let open Gen in
+  let case op =
+    let* op = op
+    and+ terms =
+      frequency
+        [
+          (3, constant Negative_zeros);
+          (1, constant Cancelling);
+          (2, constant Mixed);
+        ]
+    in
+    let* (Nx.Dtype.Any dt) = of_list (float_dtypes ~real:op.real) in
+    let complex = match Nx.Dtype.kind dt with Complex -> true | _ -> false in
+    let+ values = sum_values ~complex op terms in
+    Exact_sum (dt, op, terms, values)
+  in
+  every (List.map case summeds)
+  |> with_pp (fun ppf cs ->
+      Format.fprintf ppf "@[<v>%a@]"
+        (Format.pp_print_list ~pp_sep:Format.pp_print_cut pp_exact_sum)
+        cs)
+
+let summing (Exact_sum (dt, op, terms, values)) =
+  let xs =
+    List.map2
+      (fun s values -> make dt s { view = Plain; values })
+      op.shapes values
+  in
+  (* What the operands hold: a narrow dtype stores a drawn NaN or infinity as
+     another value. *)
+  let holds p = List.exists (fun x -> Nx.item [] (Nx.any (p x))) xs in
+  let complex = match Nx.Dtype.kind dt with Complex -> true | _ -> false in
+  let negative_zeros = op.init && terms = Negative_zeros && op.terms > 0 in
+  cover "a complex dtype" complex;
+  cover "a narrow float dtype" ((not complex) && Nx.Dtype.bits dt < 32);
+  cover "an init of -0 over products of -0" negative_zeros;
+  List.iter
+    (fun (Nx.Dtype.Any d) ->
+      cover
+        (Format.asprintf "an init of -0 over products of -0 at %a" Nx.pp_dtype d)
+        (negative_zeros && Nx.Dtype.equal d dt))
+    (float_dtypes ~real:false);
+  List.iter
+    (fun f ->
+      cover
+        ("an init of -0 over products of -0 in " ^ f)
+        (negative_zeros && op.form = Some f))
+    forms;
+  cover "terms all -0, no init"
+    ((not op.init) && terms = Negative_zeros && op.terms > 0);
+  cover "a cancellation" (terms = Cancelling && op.terms > 1);
+  cover "no term" (op.terms = 0);
+  cover "one term" (op.terms = 1);
+  cover "over 32 terms" (op.terms > 32);
+  cover "a NaN" (holds Nx.isnan);
+  cover "an infinity" (holds Nx.isinf);
+  let eager = outcome (fun () -> codes (op.apply.f xs)) in
+  checking codes_t eager T.(list tensor) xs codes op.apply.f
+
+(* At each float dtype, an [init] of [-0] over products of [-0] in each family
+   that takes an [init] and compiles there. Drawn, a dtype misses it in some
+   runs. *)
+let negative_zeros_at =
+  List.map
+    (fun (Nx.Dtype.Any dt) ->
+      let complex = Nx.Dtype.is Complex dt in
+      let real =
+        [
+          packed_sum ~m:1 ~n:2 ~k:32 (Some [| 2 |]);
+          experts_sum ~e:3 ~n:2 ~k:32 [| 2; 0 |] (Some [| 2; 2 |]);
+          experts_sum ~e:2 ~n:2 ~k:32 [| 1; 1; 0; 1 |] (Some [| 2 |]);
+          rows_sum ~g:3 ~n:2 ~k:2 [| 2; 0 |] true;
+          rows_sum ~g:2 ~n:2 ~k:3 [| 1; 1; 0; 1 |] true;
+          grouped_sum ~m:2 ~g:2 [| 0; 0 |] true;
+        ]
+      in
+      let ops =
+        [
+          contraction_sum ~m:2 ~k:3 ~p:2 (Some [| 2; 2 |]);
+          convolution_sum ~depthwise:false ~s:3 ~t:2 ~c:2 ~o:1 true;
+          transposed_sum ~depthwise:false ~s:2 ~t:2 ~c:1 ~o:2 true;
+        ]
+        @ if complex then [] else real
+      in
+      let values op =
+        List.mapi
+          (fun i s -> fixed ~complex op Negative_zeros i (numel s))
+          op.shapes
+      in
+      List.map (fun op -> Exact_sum (dt, op, Negative_zeros, values op)) ops)
+    (float_dtypes ~real:false)
+
+(* A case's functions compile to one program. *)
+let law_exact_sums cs =
+  Compiled.here ();
+  Batch.checks (List.map summing cs)
+
 (* Bitcasts
 
    A compiled bitcast gives eager's bits for every pair of dtypes, a narrower
@@ -3670,16 +4231,9 @@ let lending_cases ~cuts ~sizes =
      | [] -> reads
      | own ->
          let leaf = map (fun k -> (wide, Leaf k)) (of_list own) in
-         (* At float32 a compiled contraction whose products are [-0.] gives
-            [-0.] after an [init] of [-0.], and eager gives [+0.]. Eager is
-            right: the products sum from [+0.] and [init] is then added. The
-            compiled kernel adds them to [init] directly, a bug of the undonated
-            call too. Until it is fixed contractions are drawn over the small
-            integers of the other dtypes; the fix restores float32. *)
-         let kinds = if dtype = F32 then [ 0; 2 ] else [ 0; 1; 2 ] in
          let built =
            let+ k = of_list own
-           and+ kind = of_list kinds
+           and+ kind = of_list [ 0; 1; 2 ]
            and+ it = bool
            and+ add = bool in
            match kind with
@@ -7688,6 +8242,10 @@ let () =
              prop ~count:13
                "jit gives eager's bits for exact functions at every dtype"
                (Batch.drawn 8 any_cases) law_any;
+             prop ~count:13 ~examples:negative_zeros_at
+               "a sum gives eager's bits, an init's included, at every float \
+                dtype"
+               exact_sums law_exact_sums;
              prop ~count:3
                ~examples:(Batch.chunks 32 bitcast_examples)
                "a bitcast gives eager's bits"

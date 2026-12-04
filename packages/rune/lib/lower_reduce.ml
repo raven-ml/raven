@@ -74,16 +74,20 @@ let positions ~dtype u axes n =
 (* Sums and products
 
    [arith f op u] folds the node [u] by [op]: a reduction or a scan. A float sum
-   adds [+0] to its result: tolk starts a loop's accumulator from [+0], but sums
-   the terms alone where no loop is left, so a sum of [-0] terms would stay
-   [-0]. *)
+   is {!from_zero}. *)
+
+(* [from_zero r] is the float sum [r] of a REDUCE or a running sum from [+0], as
+   nx sums: tolk starts a loop's accumulator from [+0], but sums the terms alone
+   where no loop is left, so a sum of [-0] terms would stay [-0]. Adding [+0]
+   changes no other sum. *)
+let from_zero r = Ops.add r (Shape.const_like r (`Float 0.))
 
 let arith f op u =
   let t = Ops.dtype u in
   if not (Dtype.is_float t) then store t (f op (lift u))
   else
     let r = f op u in
-    if Op.equal op Op.Add then Ops.add r (Shape.const_like r (`Float 0.)) else r
+    if Op.equal op Op.Add then from_zero r else r
 
 (* Extremes
 
@@ -521,19 +525,20 @@ let products ~batch ~contracting a b =
   in
   (r, List.exists (Int.equal 0) (pick sa ka))
 
-(* [close ~acc ~out ~empty t init r] is the sums [r] of {!products}, of
-   operands of node type [t], started from [init], or from [+0] added last,
-   rounded once to [out]. Where [empty] the result is [init] itself: adding
-   the empty sum's [+0] would turn an [init] of [-0] into [+0]. *)
+(* [close ~acc ~out ~empty t init r] is the sums [r] of {!products}, of operands
+   of node type [t], each {!from_zero} where a float, then [init] added, rounded
+   once to [out]. Where [empty] the result is [init] itself: adding the empty
+   sum's [+0] would turn an [init] of [-0] into [+0]. *)
 let close ~acc ~out ~empty t init r =
   let float = Dtype.is_float t in
   let held u = if float then u else lift u in
+  let r = if float then List.map from_zero r else r in
   let r =
     match init with
     | Some i ->
         let i = List.map held (Arith.parts acc (Arith.cast ~src:out acc i)) in
         if empty then i else List.map2 Ops.add r i
-    | None -> List.map (fun r -> Ops.add r (zero r)) r
+    | None -> r
   in
   let r = if float then r else List.map (store t) r in
   Arith.cast ~src:acc out (wrap acc (Arith.of_parts acc r))

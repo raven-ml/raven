@@ -598,18 +598,24 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 - **Reference:** `mixin/reduce.py:20` (`sum`), `mixin/op.py:781`
   (`_split_cumalu`).
-- **Raven:** `lower_reduce.ml` (`arith`, `negative_zeros`).
+- **Raven:** `lower_reduce.ml` (`from_zero`, `arith`, `close`,
+  `negative_zeros`).
 - **Differs:** the lowering adds `+0.` to each float sum it computes, once per
-  output, for reductions and scans. A kernel starts a loop's accumulator from
-  `+0.`, but sums the terms alone when no loop is left (an axis of one
-  element, or one it unrolls whole), so tinygrad's sum of `[-0.]` is `-0.`. A
-  running sum from a carry is `-0.` where every term so far and the carry are.
+  output, for reductions, scans and contractions, a contraction's before its
+  `init` is added. A kernel starts a loop's accumulator from `+0.`, but sums
+  the terms alone when no loop is left (an axis of one element, or one it
+  unrolls whole), so tinygrad's sum of `[-0.]` is `-0.`, and that sum plus an
+  `init` of `-0.` is `-0.`. A running sum from a carry is `-0.` where every
+  term so far and the carry are.
 - **nx:** `lower_reduce.mli`: a sum whose terms are all `-0` is `+0`, and the
-  sum of no term `+0`.
+  sum of no term `+0`; a contraction sums its products from `+0`, then adds
+  `init`.
 - **Class:** rounded sum.
 - **Reason:** (b).
 - **Pinned by:** `Lower_reduce › reductions › float sums hold their bound`,
-  `› scans › float running sums and products hold their bound`.
+  `› scans › float running sums and products hold their bound`; `Jit ›
+  Numerics › a sum gives eager's bits, an init's included, at every float
+  dtype`.
 
 ### R2. Sums and products accumulate in the carrier, integers unsigned
 
