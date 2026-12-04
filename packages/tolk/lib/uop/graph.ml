@@ -126,13 +126,13 @@ type cursor = { text : string; mutable pos : int; stop : int }
 let peek c = if c.pos < c.stop then String.unsafe_get c.text c.pos else '\000'
 let advance c = c.pos <- c.pos + 1
 
+(* Whether [text] holds [s]'s characters from [i] on at [pos + i]. *)
+let rec same text pos s i =
+  i >= String.length s
+  || (String.unsafe_get text (pos + i) = s.[i] && same text pos s (i + 1))
+
 (* Whether the text at the cursor starts with [s]. *)
-let at c s =
-  let n = String.length s in
-  let rec same i =
-    i >= n || (String.unsafe_get c.text (c.pos + i) = s.[i] && same (i + 1))
-  in
-  c.pos + n <= c.stop && same 0
+let at c s = c.pos + String.length s <= c.stop && same c.text c.pos s 0
 
 let expect c s =
   if at c s then c.pos <- c.pos + String.length s
