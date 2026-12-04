@@ -68,26 +68,28 @@ let product s lo hi =
 (* A window of size [1] and step [1] reads each position alone. *)
 let alone (w : M.window) = w.size = 1 && w.step = 1
 
-(* The number of axes of one element after each product of the extents before
-   them, [0] included, as (product, count), the last first. *)
-let units s =
-  let p = ref 1 and runs = ref [] in
-  Array.iter
-    (fun d ->
-      (if d = 1 then
-         match !runs with
-         | (q, n) :: rest when q = !p -> runs := (q, n + 1) :: rest
-         | l -> runs := (!p, 1) :: l);
-      p := !p * d)
-    s;
-  !runs
+(* The number of axes of [s] of one element after the product [p] of the extents
+   before them. Each eager reshape asks it, so it allocates nothing. *)
+let units s p =
+  let n = ref 0 and q = ref 1 in
+  for a = 0 to Array.length s - 1 do
+    if s.(a) = 1 && !q = p then incr n;
+    q := !q * s.(a)
+  done;
+  !n
 
 let ambiguous s t =
-  let us = units s and ut = units t in
-  List.exists
-    (fun (p, n) ->
-      match List.assoc_opt p ut with Some m -> m <> n | None -> false)
-    us
+  let n = Array.length s in
+  let a = ref 0 and p = ref 1 and found = ref false in
+  while (not !found) && !a < n do
+    if s.(!a) = 1 then begin
+      let m = units t !p in
+      found := m > 0 && m <> units s !p
+    end;
+    p := !p * s.(!a);
+    incr a
+  done;
+  !found
 
 (* What [m] makes of axis [a] of a value of shape [s]. A reshape pairs the axes
    of one product of the extents before them in order, each with the result's
