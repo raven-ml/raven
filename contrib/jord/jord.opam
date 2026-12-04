@@ -28,7 +28,6 @@ depends: [
   "rune" {with-test & >= "1.0.0~beta1"}
   "bytesrw" {with-test}
   "windtrap" {with-test & >= "0.3.1"}
-  "quill" {with-test & >= "1.0.0~beta1"}
   "thumper" {with-test & >= "0.1.0"}
   "odoc" {with-doc}
 ]

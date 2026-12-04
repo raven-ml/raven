@@ -48,10 +48,6 @@
    (and
     :with-test
     (>= 1.0.0~beta1)))
-  (quill
-   (and
-    :with-test
-    (>= 1.0.0~beta1)))
   (thumper
    (and
     :with-test

@@ -37,10 +37,6 @@
   (windtrap
    (and
     :with-test
-    (>= 0.3.1)))
-  (quill
-   (and
-    :with-test
-    (>= 1.0.0~beta1))))
+    (>= 0.3.1))))
  (tags
   (signal-processing audio spectrogram filters resampling science)))

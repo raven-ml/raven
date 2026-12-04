@@ -108,8 +108,6 @@
    (>= 18.0.0))
   (uucp
    (>= 18.0.0))
-  ; quill needs OCaml 5.5, so it is no test dependency; the guides are
-  ; checked where quill is in the workspace
   (windtrap
    (and
     :with-test
@@ -258,10 +256,6 @@
    (and
     :with-test
     (>= 0.3.1)))
-  (quill
-   (and
-    :with-test
-    (= :version)))
   (thumper
    (and
     :with-test
@@ -321,10 +315,6 @@
    (and
     :with-test
     (>= 0.3.1)))
-  (quill
-   (and
-    :with-test
-    (= :version)))
   (thumper
    (and
     :with-test
@@ -401,8 +391,6 @@
    (>= 0.3.0))
   (matrix
    (>= 0.3.0))
-  ; quill needs OCaml 5.5, so it is no test dependency; the guides are
-  ; checked where quill is in the workspace
   (windtrap
    (and
     :with-test
@@ -479,9 +467,6 @@
   (windtrap :with-test)
   (jsont :with-test)
   (bytesrw :with-test)
-  ; A package these need lists no quill among its test dependencies, which
-  ; would make a cycle; its guides are checked where quill is in the
-  ; workspace.
   (nx
    (and
     :with-test

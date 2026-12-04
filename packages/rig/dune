@@ -27,37 +27,3 @@
  (_
   (c_flags
    (:standard -DWINPTHREADS_USE_DLLIMPORT))))
-
-; README.md is a notebook, checked as a package's doc/ pages are
-; (packages/quill/doc/index.md), off under sanitize and tsan as doc/dune
-; says.
-
-(rule
- (enabled_if
-  (and
-   %{bin-available:quill}
-   %{lib-available:quill.runner.boot}
-   (<> %{profile} sanitize)
-   (<> %{profile} tsan)))
- (deps
-  (:pages README.md)
-  (glob_files %{workspace_root}/META.*))
- (action
-  (with-stdout-to
-   quill.inc
-   (run %{bin:quill} dune --package rig --metas %{workspace_root} %{pages}))))
-
-(rule
- (enabled_if
-  (not
-   (and
-    %{bin-available:quill}
-    %{lib-available:quill.runner.boot}
-    (<> %{profile} sanitize)
-    (<> %{profile} tsan))))
- (action
-  (write-file quill.inc "")))
-
-(subdir
- quill
- (dynamic_include ../quill.inc))

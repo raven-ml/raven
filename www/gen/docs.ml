@@ -431,11 +431,9 @@ let build ~root ~layout ~pages ~body =
   in
   let render p =
     let b : Body.t = body p.file in
-    let tested = Repo.tested ~root p.file in
     let editline =
       sprintf
-        {|<p class="caption editline"><span>%s</span><a class="u" href="%s/edit/main/%s">edit this page ↗</a></p>|}
-        (if tested then "this page is tested with quill" else "")
+        {|<p class="caption editline"><a class="u" href="%s/edit/main/%s">edit this page ↗</a></p>|}
         github p.file
     in
     let crumbs, main, contents, rail_extra =

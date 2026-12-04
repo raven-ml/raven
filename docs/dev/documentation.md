@@ -344,14 +344,14 @@ when another fresh reader's explanation holds against the code.
 
 - The package's `@check` alias builds its `.mli` files with warnings as
   errors.
-- The guide pages, and a README that shows code, are quill notebooks. A
-  rule runs `quill dune` over them: in `doc/`'s dune for the guides, in the
-  package root's for a README or for guides that read files there. Its
-  `runtest` alias checks each page in a runner that links the libraries
-  its first cell's `#require` lines declare. Each `ocaml {.run}` block is a cell that compiles and runs, and
-  its answer, which `quill run` stores under it, must not change. Code that
-  must not run, such as a block that needs hardware, is a plain `ocaml`
-  listing.
+- The guide pages, and a README that shows code, are quill notebooks.
+  `quill check`, run by hand as
+  [`CONTRIBUTING.md`](../../CONTRIBUTING.md#checking-the-guide-pages) says,
+  runs each page in a runner that links the libraries its first cell's
+  `#require` lines declare. Each `ocaml {.run}` block is a cell that
+  compiles and runs, and its answer, which `quill run` stores under it,
+  must not change. Code that must not run, such as a block that needs
+  hardware, is a plain `ocaml` listing.
 - Every `{!...}` must resolve to a module, type, value or heading, and
   every Markdown link to a file and heading that exist.
 - A commit that changes only documentation touches only comments. Its

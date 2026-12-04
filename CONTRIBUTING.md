@@ -1,5 +1,26 @@
 # Contributing to Raven
 
+## Checking the guide pages
+
+A package's guide pages (`doc/*.md`), and a README that shows code, are
+[quill](packages/quill/) notebooks: each `ocaml {.run}` cell stores its
+answer under it. The build does not run them. After changing a page, or
+code a page calls, check the pages from the repository's root:
+
+```sh
+dune build @install
+OCAMLPATH=$PWD/_build/install/default/lib dune exec -- quill check <pages>
+```
+
+`OCAMLPATH` makes quill's runners link the libraries just built. Every
+page is `packages/*/doc/*.md`, `contrib/*/doc/*.md`, the READMEs of rig,
+lz, quill and jord, and `packages/quill/examples/hello.md`. To store a
+page's new answers, run it the same way:
+
+```sh
+OCAMLPATH=$PWD/_build/install/default/lib dune exec -- quill run <page>
+```
+
 ## Documentation Style
 
 ### Overview

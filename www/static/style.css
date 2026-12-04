@@ -386,7 +386,7 @@ html:not(.js) .hero-split{align-items:flex-start}
 @media (max-width:899px){.testimonial{grid-template-columns:minmax(0,1fr)}.testimonial > .label{padding-top:0}.testimonial .open{margin-left:0;width:auto}}
 
 /* source lines: which file a page is written from, and its edit link */
-.editline{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px;margin:0}
+.editline{display:flex;justify-content:flex-end;margin:0}
 .editline a{color:var(--text-3)}
 
 /* roadmap milestones: title and text, the status beside them; stacked on

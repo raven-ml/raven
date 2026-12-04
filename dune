@@ -23,9 +23,6 @@
 ; may start threads of its own, as rig's pool does (die_after_fork=0). A
 ; refused allocation returns NULL as libc's does (allocator_may_return_null=1).
 ;
-; The doc pages' rules are off under sanitize and tsan: the pages test
-; examples, which the libraries' own suites cover under the sanitizers.
-;
 ; An odoc warning is an error in every profile, except in rig_amd_pci,
 ; rig_nv_pci and rig_mlx5, whose dune files say why.
 ;

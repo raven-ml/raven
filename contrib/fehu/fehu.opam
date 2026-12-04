@@ -16,7 +16,6 @@ depends: [
   "dune" {>= "3.21"}
   "nx" {>= "1.0.0~beta1"}
   "windtrap" {with-test & >= "0.3.1"}
-  "quill" {with-test & >= "1.0.0~beta1"}
   "thumper" {with-test & >= "0.1.0"}
   "kaun" {>= "1.0.0~beta1" & with-dev-setup}
   "rune" {>= "1.0.0~beta1" & with-dev-setup}

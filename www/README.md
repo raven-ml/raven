@@ -98,7 +98,6 @@ python3 -m http.server -d _build/default/www/site
    - Its guides, `doc/NN-<slug>.md`, are `/docs/<lib>/<slug>/`, numbered,
      and named in the sidebar as the library's page links them.
    - A pager reads the manual, then each library, its page and its guides.
-   - A page that quill checks, with a cell that shows code, says so.
 7. **The API reference is odoc's** (`gen/api.ml`). `dune build @doc-json`
    has odoc write each page of a package's API as JSON, its parts as HTML
    (odoc's format for embedding its pages in another site), into
@@ -120,7 +119,7 @@ python3 -m http.server -d _build/default/www/site
    - a package the registry neither lists nor hides, or a page of the
      manual it doesn't order;
    - what quill refuses in Markdown, and a broken link in it;
-   - a tab without a tested block;
+   - a tab without a block of code;
    - a missing definition;
    - an unknown slot;
    - a gpt-oss figure missing, malformed, given twice, or differing
