@@ -264,6 +264,11 @@ let push_int ws x = push ws (Int64.of_int x)
 (* The most planes an instruction names: 12 bits. *)
 let max_planes = 4096
 
+(* A build too wide for one launch: past its planes, its buffers or the classes
+   a key holds. A grant changes how a launch splits, never whether its build
+   fits. A planner whose launches take several builds, a later of which may be
+   too wide where an earlier one fits, plans them first at the ranks
+   ({!Plan.probing}), so that it asks the grant only of launches it takes. *)
 exception Too_wide
 
 (* The planes in use, a byte each; those past [used]'s length are free. The map
@@ -3015,44 +3020,50 @@ let rec halves ~gpu (p : P.t) ~shape ops outs ks =
           halves ~gpu p ~shape ops outs (List.filteri (fun i _ -> i < h) ks)
           @ halves ~gpu p ~shape ops outs (List.filteri (fun i _ -> i >= h) ks))
 
-(* A map's passes: one, else its outputs apart, each computed with the whole's
-   bits. A destination identical to a load is written only after every launch
-   that reads the load: such outputs go last, in one pass, else into temporaries
-   copied into them at the end. Each pass's launches read an index's operands
-   before they write it, so its launches split by indices keep that. *)
+(* The passes of a map of [p]'s outputs [all] into [outs], each computed with
+   the whole's bits. A destination identical to a load is written only after
+   every launch that reads the load: such outputs go last, in one pass, else
+   into temporaries of [s] copied into them at the end. *)
+let outputs_apart ~gpu s (p : P.t) ~shape ops outs all =
+  let read k = Array.exists (identical [| outs.(k) |]) ops in
+  let aliased, apart = List.partition read all in
+  let first = if apart = [] then [] else halves ~gpu p ~shape ops outs apart in
+  if aliased = [] then first
+  else
+    let last =
+      match
+        map_launches ~gpu (outputs p aliased) ~shape ops (pick outs aliased)
+      with
+      | ls -> [ { launches = ls; work = 0; copies = [] } ]
+      | exception Too_wide ->
+          let dts =
+            List.map (fun k -> P.dtype p (Iarray.get p.outs k)) aliased
+          in
+          let ts = fresh s (List.map (fun d -> (d, shape)) dts) in
+          let m = Array.length ts in
+          let copy =
+            P.v ~ins:(Iarray.of_list dts)
+              (Iarray.init m (fun k -> P.In k))
+              ~outs:(Iarray.init m Fun.id)
+          in
+          let ks = List.init m Fun.id in
+          halves ~gpu (outputs p aliased) ~shape ops ts ks
+          @ halves ~gpu copy ~shape ts (pick outs aliased) ks
+    in
+    first @ last
+
+(* A map's passes: one, else {!outputs_apart}, which are planned first at the
+   ranks on a copy of [s], since a later pass may be too wide where an earlier
+   one fits ({!Too_wide}). Each pass's launches read an index's operands before
+   they write it, so its launches split by indices keep that. *)
 let map_passes ~gpu s (p : P.t) ~shape ops outs =
   let all = List.init (Iarray.length p.outs) Fun.id in
   match map_launches ~gpu p ~shape ops outs with
   | ls -> [ { launches = ls; work = 0; copies = [] } ]
   | exception Too_wide when List.length all > 1 ->
-      let read k = Array.exists (identical [| outs.(k) |]) ops in
-      let aliased, apart = List.partition read all in
-      let first =
-        if apart = [] then [] else halves ~gpu p ~shape ops outs apart
-      in
-      if aliased = [] then first
-      else
-        let last =
-          match
-            map_launches ~gpu (outputs p aliased) ~shape ops (pick outs aliased)
-          with
-          | ls -> [ { launches = ls; work = 0; copies = [] } ]
-          | exception Too_wide ->
-              let dts =
-                List.map (fun k -> P.dtype p (Iarray.get p.outs k)) aliased
-              in
-              let ts = fresh s (List.map (fun d -> (d, shape)) dts) in
-              let m = Array.length ts in
-              let copy =
-                P.v ~ins:(Iarray.of_list dts)
-                  (Iarray.init m (fun k -> P.In k))
-                  ~outs:(Iarray.init m Fun.id)
-              in
-              let ks = List.init m Fun.id in
-              halves ~gpu (outputs p aliased) ~shape ops ts ks
-              @ halves ~gpu copy ~shape ts (pick outs aliased) ks
-        in
-        first @ last
+      let copy = { sizes = s.sizes; count = s.count } in
+      ignore (outputs_apart ~gpu:(Plan.probing gpu) copy p ~shape ops outs all);
+      outputs_apart ~gpu s p ~shape ops outs all
 
 (* Parts
 
@@ -3946,8 +3957,16 @@ let once_fold : Nx_kernel.reduction -> fold option = function
    each. A Logsumexp or Moments runs in one launch where it can, whose outputs'
    blocks fit a group; else its centers pass, then its second. Its workspace
    holds each output's center, a float32, where a reduction's second pass reads
-   it, then the partial states. *)
-let reduce_pass ~gpu (p : P.t) ~shape ~axes rs ops outs =
+   it, then the partial states.
+
+   Unless [decided], a pass of several builds is planned first at the ranks
+   ({!Too_wide}): several reductions', or a centered one's two folds. *)
+let rec reduce_pass ~decided ~gpu (p : P.t) ~shape ~axes rs ops outs =
+  let n = Array.length rs in
+  if (not decided) && n > 1 then
+    ignore
+      (reduce_pass ~decided:true ~gpu:(Plan.probing gpu) p ~shape ~axes rs ops
+         outs);
   let rank = Array.length shape in
   let p, ops = compact p ~roots:(List.map snd (Array.to_list rs)) ops in
   let order, kept = order_of rank ~reduced:(Iarray.to_list axes) in
@@ -3965,7 +3984,6 @@ let reduce_pass ~gpu (p : P.t) ~shape ~axes rs ops outs =
   (* Each reduction's launches in one launch where it takes them; a centered one
      that does not needs the centers' workspace. Loops, so that a plan's
      reductions allocate no closure. *)
-  let n = Array.length rs in
   let onces = Array.make n None in
   let centered = ref false in
   for i = 0 to n - 1 do
@@ -3983,6 +4001,10 @@ let reduce_pass ~gpu (p : P.t) ~shape ~axes rs ops outs =
     | Some _ -> centered := true
     | None -> ()
   done;
+  if (not decided) && n = 1 && !centered then
+    ignore
+      (reduce_pass ~decided:true ~gpu:(Plan.probing gpu) p ~shape ~axes rs ops
+         outs);
   let partials = if !centered then align16 (4 * rows) else 0 in
   let bytes = ref partials in
   let center = Some (center_load w ~byte:0) in
@@ -4009,18 +4031,33 @@ let reduce_pass ~gpu (p : P.t) ~shape ~axes rs ops outs =
   done;
   { launches = List.rev !rev; work = !bytes; copies = [] }
 
-(* A reduction's passes: one, else its reductions split in halves. *)
-let rec reduce_passes ~gpu p ~shape ~axes rs ops outs =
-  match reduce_pass ~gpu p ~shape ~axes rs ops outs with
+(* The reductions [rs] into [outs] in groups each of which one pass takes, at
+   the ranks [gpu] gives: each half's reductions, or their halves' groups.
+   Raises [Too_wide] where one reduction's pass is too wide. *)
+let rec halves_fitting ~gpu p ~shape ~axes rs ops outs =
+  let h = Array.length rs / 2 in
+  let first = Array.sub rs 0 h
+  and rest = Array.sub rs h (Array.length rs - h) in
+  let d = Array.fold_left (fun n (r, _) -> n + destinations r) 0 first in
+  let fitting rs outs =
+    match reduce_pass ~decided:true ~gpu p ~shape ~axes rs ops outs with
+    | _ -> [ (rs, outs) ]
+    | exception Too_wide when Array.length rs > 1 ->
+        halves_fitting ~gpu p ~shape ~axes rs ops outs
+  in
+  fitting first (Array.sub outs 0 d)
+  @ fitting rest (Array.sub outs d (Array.length outs - d))
+
+(* A reduction's passes: one, else its reductions split in halves, whose groups
+   are found first at the ranks ({!Too_wide}). *)
+let reduce_passes ~gpu p ~shape ~axes rs ops outs =
+  match reduce_pass ~decided:false ~gpu p ~shape ~axes rs ops outs with
   | c -> [ c ]
   | exception Too_wide when Array.length rs > 1 ->
-      let h = Array.length rs / 2 in
-      let first = Array.sub rs 0 h
-      and rest = Array.sub rs h (Array.length rs - h) in
-      let d = Array.fold_left (fun n (r, _) -> n + destinations r) 0 first in
-      reduce_passes ~gpu p ~shape ~axes first ops (Array.sub outs 0 d)
-      @ reduce_passes ~gpu p ~shape ~axes rest ops
-          (Array.sub outs d (Array.length outs - d))
+      List.map
+        (fun (rs, outs) ->
+          reduce_pass ~decided:true ~gpu p ~shape ~axes rs ops outs)
+        (halves_fitting ~gpu:(Plan.probing gpu) p ~shape ~axes rs ops outs)
 
 (* One-term reductions and scans
 
@@ -4179,21 +4216,27 @@ let rec reduce ~gpu (p : P.t) ~shape ~axes
          on, one after another (outputs_at). A destination that is not
          C-contiguous takes them in a C-contiguous temporary of the stand-ins,
          and a copy pass after the reduction's, a loop of [In], writes the
-         temporary into it. *)
+         temporary into it. The copies, one load and one destination each, are
+         never too wide: they are planned once the reduction's passes are
+         ({!Too_wide}). *)
       parted ~gpu ~close:plan p ~shape (Array.map of_load xs.loads)
         (fun ~gpu s p ops ->
           let into = Array.copy outs in
-          let copies =
-            List.concat_map
+          let temps =
+            List.map
               (fun j ->
-                let o = outs.(j) and shape = shapes.(j) in
-                let t = fresh s [ (o.dtype, shape) ] in
+                let t = fresh s [ (outs.(j).dtype, shapes.(j)) ] in
                 into.(j) <- t.(0);
-                let copy = P.v ~ins:[| o.dtype |] [| P.In 0 |] ~outs:[| 0 |] in
-                halves ~gpu copy ~shape t [| o |] [ 0 ])
+                (j, t))
               strided
           in
-          reduce_passes ~gpu p ~shape ~axes rs ops into @ copies)
+          let passes = reduce_passes ~gpu p ~shape ~axes rs ops into in
+          let copy (j, t) =
+            let o = outs.(j) in
+            let copy = P.v ~ins:[| o.dtype |] [| P.In 0 |] ~outs:[| 0 |] in
+            halves ~gpu copy ~shape:shapes.(j) t [| o |] [ 0 ]
+          in
+          passes @ List.concat_map copy temps)
 
 (* Scans *)
 
@@ -5096,6 +5139,19 @@ let rec scan ~gpu (p : P.t) ~axis rk (xs : Operands.t) =
     else
       parted ~gpu ~close:plan p ~shape (Array.map of_load xs.loads)
         (fun ~gpu _ p ops ->
+          (* A scan of several chunks a slice reduces them, carries their totals
+             and scans; a Moments' maps its centers too: its builds are planned
+             first at the ranks ({!Too_wide}). *)
+          let several =
+            match fst rk with
+            | Moments -> true
+            | Logsumexp -> false
+            | Monoid _ | Arg _ -> shape.(axis) > K.loop_chunk
+          in
+          if several then
+            ignore
+              (scan_pass ?carry ~gpu:(Plan.probing gpu) p ~shape ~axis rk ops
+                 outs);
           [ scan_pass ?carry ~gpu p ~shape ~axis rk ops outs ])
 
 (* Temporaries of nodes
