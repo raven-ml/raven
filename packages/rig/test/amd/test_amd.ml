@@ -3463,6 +3463,7 @@ let reap child =
    runs nothing, then with this process's while the child keeps the GPU
    busy. *)
 let counts_beside () =
+  if S.driverless () then skip ~reason:"amdgpu does not hold the GPU" ();
   steadily @@ fun t ->
   let p = image ~of_:counts_code t in
   let child_in, to_child = Unix.pipe ~cloexec:true ()
