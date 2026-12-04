@@ -25,10 +25,10 @@ val encode : string -> string
 (** [encode path] is [path] percent-encoded for a URL, its [/] kept. *)
 
 val read_regular : string -> string option
-(** [read_regular path] is the bytes of [path] when it is a regular file. It
-    opens without blocking, so a FIFO is refused, not waited on.
+(** [read_regular path] is the bytes of [path] when it is a regular file, and
+    [None] otherwise. A FIFO is refused, not waited on.
 
-    Raises [Unix.Unix_error] if [path] cannot be opened. *)
+    Raises [Unix.Unix_error] if [path] does not exist or cannot be opened. *)
 
 val under : dir:string -> string -> string option
 (** [under ~dir path] is the real path of [path] when it lies under the real

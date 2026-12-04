@@ -61,14 +61,17 @@ let encode path =
     path;
   Buffer.contents b
 
+(* Windows opens no directory, so [stat] refuses one before the open. A FIFO's
+   open would wait for a writer, so the open does not block, in case the path
+   changed since; the flag stays set, since a regular file's reads ignore it,
+   and Windows clears it only on sockets. *)
 let read_regular path =
-  let fd = Unix.openfile path [ O_RDONLY; O_NONBLOCK; O_CLOEXEC ] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
-  if (Unix.fstat fd).st_kind <> S_REG then None
-  else begin
-    Unix.clear_nonblock fd;
-    Some (In_channel.input_all (Unix.in_channel_of_descr fd))
-  end
+  if (Unix.stat path).st_kind <> S_REG then None
+  else
+    let fd = Unix.openfile path [ O_RDONLY; O_NONBLOCK; O_CLOEXEC ] 0 in
+    Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
+    if (Unix.fstat fd).st_kind <> S_REG then None
+    else Some (In_channel.input_all (Unix.in_channel_of_descr fd))
 
 let under ~dir path =
   match (Unix.realpath path, Unix.realpath dir) with
