@@ -279,7 +279,9 @@ let () =
   | [ "compare"; name; "row" ] -> serve name Row
   | [ "compare"; name; "floor" ] -> serve name Floor
   | _ ->
-      let config = T.Config.(fork false default) in
+      (* A case's warmup lasts 30 ms: its setup has made a call, and the GPU's
+         clock is the warm's ([warmed_device]). *)
+      let config = T.Config.(fork false default |> warmup 0.03) in
       exit
         (T.Cli.main ~config ~argv:Sys.argv ~name:"nx_metal"
            (List.map case Rows.all @ floors))
