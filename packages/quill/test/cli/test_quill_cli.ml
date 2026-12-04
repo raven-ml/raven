@@ -275,25 +275,34 @@ let top_cases =
 
 let metas = group "META" [ meta_cases; top_cases ]
 
-(* Lock files *)
+(* Lock files. The descriptor opens with [O_SHARE_DELETE], as a lock file's
+   does: Windows removes or renames no file open without it. Windows refuses a
+   rename over a file held open even then, so there the file is replaced by
+   another made at its path. *)
+
+let replace path =
+  let other = path ^ ".new" in
+  Out_channel.with_open_bin other ignore;
+  Sys.rename other path
+
+let remake path =
+  Sys.remove path;
+  Out_channel.with_open_bin path ignore
 
 let lock_cases =
   cases "a descriptor locks its file while the path names that file" ~id:fst
     [
       ("the same file", (ignore, true));
       ("the file removed", (Sys.remove, false));
-      ( "the file replaced",
-        ( (fun path ->
-            let other = path ^ ".new" in
-            Out_channel.with_open_bin other ignore;
-            Sys.rename other path),
-          false ) );
+      ("the file replaced", ((if Sys.win32 then remake else replace), false));
       ( "the file renamed away",
         ((fun path -> Sys.rename path (path ^ ".old")), false) );
     ]
     (fun (_, (change, expected)) ->
       let path = Filename.concat (temp_dir ()) "lock" in
-      let fd = Unix.openfile path [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o644 in
+      let fd =
+        Unix.openfile path [ O_RDWR; O_CREAT; O_CLOEXEC; O_SHARE_DELETE ] 0o644
+      in
       Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
       change path;
       equal bool expected (Quill_cli.locks fd path))

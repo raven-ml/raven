@@ -191,9 +191,12 @@ let locks fd file =
   | exception Unix.Unix_error ((ENOENT | EACCES), _, _) -> false
 
 (* [with_lock file f] is [f ()], run holding a lock on [file], which it creates.
-   [f] may remove [file]. *)
+   [f] may remove [file], which Windows allows only to a descriptor opened with
+   [O_SHARE_DELETE]. *)
 let rec with_lock file f =
-  let fd = Unix.openfile file [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o644 in
+  let fd =
+    Unix.openfile file [ O_RDWR; O_CREAT; O_CLOEXEC; O_SHARE_DELETE ] 0o644
+  in
   match
     Unix.lockf fd F_LOCK 0;
     locks fd file
