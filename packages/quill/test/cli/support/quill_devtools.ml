@@ -86,6 +86,23 @@ let flags profile =
     "about:blank";
   ]
 
+(* On Linux, Chrome writes to the XDG directories, under HOME by default: the
+   database of its crash reporter and, through Google Chrome's launcher script,
+   the desktop's application files. Where HOME is read-only, as in opam's build
+   sandbox, Chrome's crash reporter finds no database and Chrome exits. So
+   Chrome's XDG directories are in its profile. *)
+let xdg = [ "XDG_CONFIG_HOME"; "XDG_CACHE_HOME"; "XDG_DATA_HOME" ]
+
+let env profile =
+  let ours v =
+    List.exists (fun x -> String.starts_with ~prefix:(x ^ "=") v) xdg
+  in
+  let dir x = x ^ "=" ^ Filename.concat profile x in
+  let others =
+    List.filter (fun v -> not (ours v)) (Array.to_list (Unix.environment ()))
+  in
+  Array.of_list (List.map dir xdg @ others)
+
 let start chrome =
   (* A write to a Chrome that died fails with EPIPE, and the test says so. *)
   Sys.set_signal Sys.sigpipe (Signal_handle ignore);
@@ -97,7 +114,10 @@ let start chrome =
   let argv =
     Array.of_list ("/bin/sh" :: "-c" :: script :: chrome :: flags profile)
   in
-  let pid = Unix.create_process "/bin/sh" argv to_chrome from_chrome err in
+  let pid =
+    Unix.create_process_env "/bin/sh" argv (env profile) to_chrome from_chrome
+      err
+  in
   List.iter Unix.close [ to_chrome; from_chrome; err ];
   { pid; profile; log; commands; replies; pending = ""; last = 0; events = [] }
 
