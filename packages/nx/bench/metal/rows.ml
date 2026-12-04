@@ -2935,29 +2935,32 @@ let eig_row ~values ~slow dt n =
   in
   { name; bytes; slow; make; spec }
 
-(* eigh of order 2048 at most: a call of order 4096 takes 2-3 s, which a case's
-   20 samples cannot fit in its 10 s. svdvals of 1024² takes past 0.5 s for the
-   same reason, so the square row is 768². 2^20 x 8 sums its columns in chunks.
-   Its words vary by up to about 90 a call: rig's cache takes back a call's
-   result buffer only once the collector has collected it, which so few words a
-   call do not bring about between every two calls, and a call that comes first
-   allocates from the driver. eig of order 256: a call of order 520 takes 0.59
-   s, which a case's 23 batches cannot fit in its 10 s. *)
+(* Each routine's rows run its paths at the smallest orders that reach them:
+   eigh past order 32 (panels, then bisection or divide and conquer) at 256, 512
+   and 1024, whose launches grow with the order alone (eigvalsh's 568, 1137,
+   2277, and 4558 at 2048), so a larger order reaches no other path; svdvals'
+   bidiagonal reduction square at 128² and tall at 20,000 x 64, whose launches
+   follow the columns, 6 a column; eig past order 75, by the multishift QR, and
+   with vectors past 127, in two blocks of rows of back substitution, at 128.
+   2^20 x 8 sums its columns in chunks. Its words vary by up to about 90 a call:
+   rig's cache takes back a call's result buffer only once the collector has
+   collected it, which so few words a call do not bring about between every two
+   calls, and a call that comes first allocates from the driver. *)
 let spectrals =
   [
     eigh_row ~values:true ~slow:4100 256;
     eigh_row ~values:false ~slow:3700 256;
+    eigh_row ~values:true ~slow:4500 512;
+    eigh_row ~values:false ~slow:3500 512;
     eigh_row ~values:true ~slow:6000 1024;
     eigh_row ~values:false ~slow:4200 1024;
-    eigh_row ~values:true ~slow:7900 2048;
-    eigh_row ~values:false ~slow:4000 2048;
-    svdvals_row ~slow:6600 20_000 256;
-    svdvals_row ~slow:26000 768 768;
+    svdvals_row ~slow:1400 20_000 64;
+    svdvals_row ~slow:3600 128 128;
     svdvals_row ~slow:190 (1 lsl 20) 8;
-    eig_row ~values:true ~slow:49000 (D.Any D.Float32) 256;
-    eig_row ~values:false ~slow:37000 (D.Any D.Float32) 256;
-    eig_row ~values:true ~slow:55000 (D.Any D.Complex64) 256;
-    eig_row ~values:false ~slow:46000 (D.Any D.Complex64) 256;
+    eig_row ~values:true ~slow:13000 (D.Any D.Float32) 128;
+    eig_row ~values:false ~slow:15000 (D.Any D.Float32) 128;
+    eig_row ~values:true ~slow:19000 (D.Any D.Complex64) 128;
+    eig_row ~values:false ~slow:21000 (D.Any D.Complex64) 128;
   ]
 
 (* Attention *)
@@ -3163,17 +3166,18 @@ let attention_row ?page ~slow dt mask ((b, hq, hk, tq, tk, dh) as s) =
    pools of pages of 1 and of 16 slots, and its prefill of 512, causal and in
    its window; whisper turbo's encoder at float32 and float16, its
    cross-attention, and its decoder's self-attention at its 448 keys; prefills
-   of 2048 at 32 heads of 128, mid shapes, decode steps over 8192 keys, of 32
-   query heads in groups of 4, at every dtype, one under lengths; and prefills
-   at d = 80 and d = 110. Each [slow] is estimated, not measured: twice MLX's
-   time on an M1 Max (mlx 0.32.4, lazy, chained) over the bytes' time at 400
-   GB/s. *)
+   of 2048 at 8 heads of 128, which keep the GPU full (18-20 ms a call, a
+   quarter of 32 heads' 70-76 ms); mid shapes, decode steps over 8192 keys, of
+   32 query heads in groups of 4, at every dtype, one under lengths; and
+   prefills at d = 80 and d = 110. Each [slow] is estimated, not measured: twice
+   MLX's time on an M1 Max (mlx 0.32.4, lazy, chained) over the bytes' time at
+   400 GB/s, the prefills' of 2048 at 32 heads. *)
 let attentions =
   let open D in
   let f16 = Any Float16 and bf16 = Any Bfloat16 and f32 = Any Float32 in
   let oss t = (1, 64, 8, 1, t, 64) and oss_prefill = (1, 64, 8, 512, 512, 64) in
   let enc = (1, 20, 20, 1500, 1500, 64) and cross = (1, 20, 20, 1, 1500, 64) in
-  let prefill = (1, 32, 32, 2048, 2048, 128) in
+  let prefill = (1, 8, 8, 2048, 2048, 128) in
   let mid = (4, 16, 16, 512, 512, 64) in
   let decode = (8, 32, 8, 1, 8192, 128) in
   [
