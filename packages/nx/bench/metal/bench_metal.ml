@@ -280,8 +280,11 @@ let () =
   | [ "compare"; name; "floor" ] -> serve name Floor
   | _ ->
       (* A case's warmup lasts 30 ms: its setup has made a call, and the GPU's
-         clock is the warm's ([warmed_device]). *)
-      let config = T.Config.(fork false default |> warmup 0.03) in
+         clock is the warm's ([warmed_device]). A batch lasts 2 ms at least: a
+         case's call, about 2 ms, ends with its wait: one call makes a batch. *)
+      let config =
+        T.Config.(fork false default |> warmup 0.03 |> batch_floor 0.002)
+      in
       exit
         (T.Cli.main ~config ~argv:Sys.argv ~name:"nx_metal"
            (List.map case Rows.all @ floors))
