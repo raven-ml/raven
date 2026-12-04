@@ -1878,8 +1878,8 @@ val save_model_files : ?prefix:string -> t -> folder:string -> string list
     [vocab.json] and [merges.txt], WordPiece [vocab.txt], WordLevel [vocab.json]
     and Unigram [unigram.json]; a {!chars} tokenizer writes none. With [prefix],
     each name is preceded by [prefix] and [-]. Each file is replaced as
-    {!save_pretrained} replaces [tokenizer.json], one after the other, so a
-    crash between BPE's two can leave a new [vocab.json] beside the old
+    {!save_pretrained} replaces [tokenizer.json], one after the other, so a save
+    interrupted between BPE's two can leave a new [vocab.json] beside the old
     [merges.txt].
 
     Raises [Invalid_argument] if a token a JSON file holds is not valid UTF-8,
@@ -1953,11 +1953,11 @@ val save_pretrained : t -> path:string -> unit
 (** [save_pretrained t ~path] saves [t] to [path] in HuggingFace format. Creates
     [path/tokenizer.json].
 
-    The file is written beside [tokenizer.json] under another name, synced to
-    the disk and renamed over it, or over the file it links to. A save that
-    fails leaves the previous [tokenizer.json] as it was; a crash leaves the old
-    file or the new one, and may leave the temporary [.tokenizer.json.*.tmp]. A
-    replaced file keeps its permissions.
+    The file is written beside [tokenizer.json] under another name and renamed
+    over it, or over the file it links to. A save that fails leaves the previous
+    [tokenizer.json] as it was; one interrupted leaves the old file or the new
+    one, and may leave the temporary [.tokenizer.json.*.tmp]. A replaced file
+    keeps its permissions.
 
     Numbers are written as tokenizers writes them, the same on every system. A
     Unigram score is the shortest decimal that reads back as the double, and a
