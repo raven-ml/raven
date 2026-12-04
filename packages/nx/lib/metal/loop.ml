@@ -1743,7 +1743,7 @@ let tape_classes mode v (t : tape) =
    [ct]; a direct reduction's, its terms' compute type and width; none for a
    kernel of the library. The key is {!tape_key}'s shared array: never write
    it. *)
-let key_at ?(bits = 32) ?(quads = false) mode ~v ~ct (t : tape) =
+let key_at ?(bits = 32) ~quads mode ~v ~ct (t : tape) =
   match mode with
   | Map ->
       let q = if quads then bit K.key_quads else 0 in
@@ -2168,6 +2168,23 @@ let tile_cost ~dispatch ~ext ~v ops outs ws ~from n =
   let ops, chain = tape_cost ~dispatch ~rank:(Array.length ext) ws ~from n in
   (bytes, e * ops, v * chain)
 
+(* Whether operand [o] fits a quad, as a load where [broadcast] ({!quads}). *)
+let quad_fits ~cast ~broadcast ~rank (o : operand) =
+  let b = bits o.dtype in
+  (b = 8 || b = 16 || b = 32
+  || (cast && (b = 64 || (broadcast && (b = 1 || b = 4)))))
+  &&
+  match o.access with
+  | Strided s -> s.(rank - 1) = 1 || (broadcast && s.(rank - 1) = 0)
+  | Pad _ -> broadcast
+
+(* Whether [os]'s operands from the [k]th fit a quad. A loop allocates nothing,
+   where a planner asks {!quads} of each path it weighs. *)
+let rec quads_fit ~cast ~broadcast ~rank os k =
+  k = Array.length os
+  || quad_fits ~cast ~broadcast ~rank os.(k)
+     && quads_fit ~cast ~broadcast ~rank os (k + 1)
+
 (* Whether a map of 4 elements a thread over the walk [w] takes quads (tape.h):
    a row of the last axis is a multiple of 4, or the walk is one row, whose last
    quad ends at its end; and each operand is of 8, 16 or 32 bits, or of 64 and a
@@ -2176,19 +2193,10 @@ let tile_cost ~dispatch ~ext ~v ops outs ws ~from n =
    indices share every coordinate but the last. *)
 let quads ~cast w ~loads ~dsts =
   let rank = Array.length w.ext in
-  let fits ~broadcast (o : operand) =
-    let b = bits o.dtype in
-    (b = 8 || b = 16 || b = 32
-    || (cast && (b = 64 || (broadcast && (b = 1 || b = 4)))))
-    &&
-    match o.access with
-    | Strided s -> s.(rank - 1) = 1 || (broadcast && s.(rank - 1) = 0)
-    | Pad _ -> broadcast
-  in
   rank > 0
   && (rank = 1 || w.ext.(rank - 1) mod 4 = 0)
-  && Array.for_all (fits ~broadcast:true) loads
-  && Array.for_all (fits ~broadcast:false) dsts
+  && quads_fit ~cast ~broadcast:true ~rank loads 0
+  && quads_fit ~cast ~broadcast:false ~rank dsts 0
 
 (* Tiled maps (tape.h, Tiles)
 
@@ -2574,6 +2582,10 @@ let map_quads ~cast ~padded ~v ~planes w ~loads ~dsts =
   && ((not padded) || planes + coords w <= 16 * 1024)
   && quads ~cast w ~loads ~dsts
 
+(* [map_quads] of a map that is not a cast, whose {!quads} is [fits]. *)
+let quads_of ~fits ~padded ~v ~planes w =
+  v = K.loop_most && ((not padded) || planes + coords w <= 16 * 1024) && fits
+
 (* The cost of a tile of a map of [v] elements a thread ({!tile_cost}), its
    padded loads' decode included ({!pad_cost}). *)
 let map_cost ~dispatch ~v ~planes ~wide ~padded w wops wouts t =
@@ -2600,7 +2612,7 @@ let map_kernel ~wide ~padded v =
    compute type is [ct] and whose map takes quads where [quads], or 1 where the
    device refused its kernel's key at 4: a tape of 4 runs at 1 too, in planes of
    fewer bytes. *)
-let resolved ?quads gpu mode ~wide ~padded ~ct v t =
+let resolved ~quads gpu mode ~wide ~padded ~ct v t =
   if v <> K.loop_most then v
   else
     let kernel =
@@ -2610,7 +2622,7 @@ let resolved ?quads gpu mode ~wide ~padded ~ct v t =
       | Reduce_centered | Reduce_row _ | Merge | Scan_direct | Carries ->
           tape_kernel mode ~wide v
     in
-    if refused gpu kernel (key_at ?quads mode ~v ~ct t) then 1 else v
+    if refused gpu kernel (key_at ~quads mode ~v ~ct t) then 1 else v
 
 (* The launches of a map of [p] over [ops] into [outs], on a loop of [shape]:
    tiles of the indices, as many a launch as its budget allows. *)
@@ -2632,11 +2644,7 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
   let n = Array.fold_left ( * ) 1 w.ext in
   let wide = wide n all in
   let padded = any_padded wops 0 in
-  (* Whether a flat map of [v] elements a thread and [shared] bytes of planes
-     takes quads, which its key names. *)
-  let quads_at ~v ~shared =
-    map_quads ~cast:false ~padded ~v ~planes:shared w ~loads:wops ~dsts:wouts
-  in
+  let fits = quads ~cast:false w ~loads:wops ~dsts:wouts in
   let build ~eager =
     let t = tape () in
     lower t p
@@ -2644,7 +2652,9 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
       ~load:Fun.id ~axis:(kernel_axis w) ~eager
       ~out:(fun k v -> ins t.body K.loop_store ~d:0 ~a:v.plane ~b:k ~c:0);
     let v = elements ~gpu ~padded:true ~stores:true ~wide ~ext:w.ext t all in
-    let quads = quads_at ~v ~shared:(t.pl.top * plane_bytes v) in
+    let quads =
+      quads_of ~fits ~padded ~v ~planes:(t.pl.top * plane_bytes v) w
+    in
     (t, resolved ~quads gpu Map ~wide ~padded ~ct:0 v t)
   in
   (* The estimate of a build [t] at [v] elements a thread, its group's planes
@@ -2656,8 +2666,9 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
       map_cost ~dispatch ~v ~planes:shared ~wide ~padded w wops wouts t
     in
     let kernel = map_kernel ~wide ~padded v in
+    let quads = quads_of ~fits ~padded ~v ~planes:shared w in
     rank_seconds gpu kernel
-      (key_at ~quads:(quads_at ~v ~shared) Map ~v ~ct:0 t)
+      (key_at ~quads Map ~v ~ct:0 t)
       ~shared ~groups
       {
         Plan.bytes = groups * bytes;
@@ -2681,11 +2692,11 @@ let map_launches ~gpu (p : P.t) ~shape ops outs =
   let gains t v =
     let kernel = map_kernel ~wide ~padded v in
     let shared = t.pl.top * plane_bytes v in
-    let ranked_at shared =
-      let cs = key_at ~quads:(quads_at ~v ~shared) Map ~v ~ct:0 t in
-      ranked gpu kernel cs ~shared
-    in
-    ranked_at shared < ranked_at 0
+    let quads = quads_of ~fits ~padded ~v ~planes:shared w
+    and quads0 = quads_of ~fits ~padded ~v ~planes:0 w in
+    (* Each key is ranked before the next is made: they share an array. *)
+    let held = ranked gpu kernel (key_at ~quads Map ~v ~ct:0 t) ~shared in
+    held < ranked gpu kernel (key_at ~quads:quads0 Map ~v ~ct:0 t) ~shared:0
     || (v = 1 && lean_loop ~padded:true ~wide t all)
   in
   (* A cast's kernel is named from the first build, before the choice, which
@@ -3538,7 +3549,7 @@ let reduce_launches ?(once = false) ~gpu (p : P.t) w ops dsts ~k ~carrier ~fold
     if fold.centered && not once then
       ins t.body K.loop_load ~d:f.center ~a:(nl - 1) ~b:0 ~c:0;
     let v = elements ~gpu ~stores:lean ~wide ~ext:w.ext t ops in
-    (t, f, resolved gpu Reduce ~wide ~padded:false ~ct:0 v t, term)
+    (t, f, resolved ~quads:false gpu Reduce ~wide ~padded:false ~ct:0 v t, term)
   in
   let t, f, v, term = fitted build ~needed:(fun _ -> false) in
   (* A Sum, Max, Min or Arg of one load at 4 elements a thread takes
@@ -4125,7 +4136,7 @@ let scan_kernel ~gpu (p : P.t) w ops outs ~k ~carrier ~mode ~rk ~units ~terms
         (Array.append ops outs)
     in
     let ct = (word lsr 8) land 0xff in
-    (t, f, resolved gpu mode ~wide ~padded:false ~ct v t)
+    (t, f, resolved ~quads:false gpu mode ~wide ~padded:false ~ct v t)
   in
   let t, f, v = fitted build ~needed:(fun _ -> false) in
   let nl = Array.length ops in
