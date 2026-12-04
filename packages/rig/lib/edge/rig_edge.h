@@ -367,8 +367,9 @@ RIG_EDGE_EXTERN void rig_unhold(void);
    them through Rig_edge_primitive, whose unmask, unshield and block also
    re-arm the runtime or run what a poll point runs. The C functions
    rig_unmask () and rig_unshield () release nothing: a C caller runs no
-   poll point inside its pair. On Windows they block nothing, and
-   rig_unmask () and rig_unshield () answer 0. */
+   poll point inside its pair. On Windows, and on a system without
+   threads, they block nothing, and rig_unmask () and rig_unshield ()
+   answer 0. */
 RIG_EDGE_EXTERN void rig_mask(void);
 RIG_EDGE_EXTERN int rig_unmask(void);
 RIG_EDGE_EXTERN void rig_shield(void);

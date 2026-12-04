@@ -4,7 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 (* rig_edge.h's host facts, as Rig_edge_primitive and C callers reach them: the
-   clock, the page size and the timed wait. *)
+   clock, the page size, the timed wait and the signal mask. *)
 
 open Windtrap
 module P = Rig_edge_primitive
@@ -58,6 +58,51 @@ let broadcast_ends_wait =
       equal ~msg:"the flag" bool true woken;
       less ~msg:"ns past the deadline" int ~than:0 late)
 
+(* Signals *)
+
+let blocked () = Thread.sigmask SIG_BLOCK []
+let faults = Sys.[ sigsegv; sigbus; sigfpe; sigill; sigtrap; sigabrt; sigsys ]
+
+let others =
+  Sys.
+    [
+      sighup;
+      sigint;
+      sigquit;
+      sigpipe;
+      sigalrm;
+      sigterm;
+      sigusr1;
+      sigusr2;
+      sigchld;
+      sigcont;
+      sigtstp;
+      sigttin;
+      sigttou;
+      sigvtalrm;
+      sigprof;
+      sigurg;
+      sigxcpu;
+      sigxfsz;
+    ]
+
+let mask_blocks_all_but_faults =
+  test "a mask blocks every signal but those a fault raises" (fun () ->
+      if Sys.win32 then skip ~reason:"Windows has no signal masks" ();
+      let before = blocked () in
+      P.mask ();
+      let inside = blocked () in
+      P.unmask ();
+      let after = blocked () in
+      let name s = Sys.signal_to_string s in
+      let blocked_of l = List.filter (fun s -> List.mem s inside) l in
+      equal ~msg:"blocked fault signals" (list string) []
+        (List.map name (blocked_of faults));
+      equal ~msg:"blocked other signals" (list string) (List.map name others)
+        (List.map name (blocked_of others));
+      equal ~msg:"the mask after the pair" (list int) (List.sort compare before)
+        (List.sort compare after))
+
 let () =
   exit
     (run "rig.edge"
@@ -66,4 +111,5 @@ let () =
          group "page" [ page_is_a_power_of_two ];
          group "wait"
            [ unsignalled_wait_ends_at_its_deadline; broadcast_ends_wait ];
+         group "signals" [ mask_blocks_all_but_faults ];
        ])
