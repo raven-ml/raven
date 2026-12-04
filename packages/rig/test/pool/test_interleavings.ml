@@ -196,6 +196,26 @@ let waiting_tests =
         test_take_waits;
     ]
 
+(* Waits within a job *)
+
+let lot_tests =
+  group "waits within a job"
+    [
+      test
+        "a store that lands after a waiter counted itself a sleeper, before it \
+         read its word again, ends the wait"
+        (held 2 [ "the waker read a sleeper"; "chunks not run once" ] [ 1; 0 ]
+           (fun () -> H.lot_wake ~counted_first:true));
+      test
+        "a store whose wake read no sleeper, before the waiter counted itself, \
+         ends the wait"
+        (held 2
+           [
+             "the wake returned before the waiter counted";
+             "chunks not run once";
+           ] [ 1; 0 ] (fun () -> H.lot_wake ~counted_first:false));
+    ]
+
 (* Fork *)
 
 let forked ?(cores = 3) names expected run () =
@@ -241,9 +261,13 @@ let fork_tests =
         "a pool whose memory cannot be had runs each job on the caller, and \
          is made at a later job"
         (forked [ "the child's exit status" ] [ 0 ] H.unmade);
+      test
+        "a child forked while a thread outside any job holds the waits' \
+         sleepers runs a job whose waiter sleeps and is woken"
+        (forked ~cores:2 [ "the child's exit status" ] [ 0 ] H.fork_lot);
     ]
 
 let () =
   exit
     (run "rig_pool.h interleavings"
-       [ entering_tests; waiting_tests; fork_tests ])
+       [ entering_tests; waiting_tests; lot_tests; fork_tests ])

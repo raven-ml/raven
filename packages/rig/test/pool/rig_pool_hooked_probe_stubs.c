@@ -90,6 +90,13 @@ typedef enum {
   y_taking,
   y_seen,
   first_held,
+  l_parking,
+  l_counted,
+  l_read,
+  l_stored,
+  j_done,
+  y_read,
+  y_holding,
   events
 } event;
 
@@ -121,6 +128,13 @@ static const char *event_names[events] = {
     "the second job's take",
     "the look at the second job's caller",
     "the first count's hold",
+    "the waiter's park",
+    "the waiter's count among the sleepers",
+    "the waker's read of a sleeper",
+    "the waker's store and wake",
+    "the job's end",
+    "the other thread's read of a sleeper",
+    "the other thread's hold of the sleepers' mutex",
 };
 
 static _Atomic int signalled[events];
@@ -180,6 +194,9 @@ typedef enum {
   fork_parked,
   take_wait,
   first_counting,
+  lot_counted_first,
+  lot_store_first,
+  lot_fork,
 } phase;
 
 static _Atomic int current = none;
@@ -231,9 +248,50 @@ static int is_taker(void) {
 /* The first count holds once, at its point, until the fork. */
 static _Atomic int first_hold;
 
+/* The thread that wakes from outside lot_fork's job, which it records
+   before its wake. */
+static pthread_t outsider_thread;
+static _Atomic int outsider_known;
+
+static int is_outsider(void) {
+  return atomic_load(&outsider_known) &&
+         pthread_equal(outsider_thread, pthread_self());
+}
+
+/* The lot's scenarios. Only a waiter reaches LOT_PARK and LOT_COUNTED,
+   only a waker LOT_WAKE and LOT_WAKING. */
+static void lot_hook(int ph, rig_pool_point at) {
+  if (ph == lot_counted_first) {
+    if (at == RIG_POOL_AT_LOT_COUNTED && once(l_counted)) {
+      sig(l_counted);
+      await(l_read);
+    } else if (at == RIG_POOL_AT_LOT_WAKE && once(l_read))
+      sig(l_read);
+  } else if (ph == lot_store_first) {
+    if (at == RIG_POOL_AT_LOT_PARK && once(l_parking)) {
+      sig(l_parking);
+      await(l_stored);
+    } else if (at == RIG_POOL_AT_LOT_COUNTED && once(l_counted))
+      sig(l_counted);
+  } else if (is_outsider()) {
+    if (at == RIG_POOL_AT_LOT_WAKE && once(y_read)) {
+      sig(y_read);
+      await(j_done);
+    } else if (at == RIG_POOL_AT_LOT_WAKING && once(y_holding)) {
+      sig(y_holding);
+      await(forked);
+    }
+  } else if (at == RIG_POOL_AT_LOT_COUNTED && once(l_counted))
+    sig(l_counted);
+}
+
 static void hook(rig_pool_point at) {
   int ph = atomic_load(&current);
   if (ph == none) return;
+  if (ph == lot_counted_first || ph == lot_store_first || ph == lot_fork) {
+    lot_hook(ph, at);
+    return;
+  }
   if (ph == first_counting && at == RIG_POOL_AT_COUNTING) {
     if (atomic_exchange(&first_hold, 0)) {
       sig(first_held);
@@ -1026,6 +1084,139 @@ value rig_pool_test_first_cores(value unit) {
   v[0] = child_status(pid);
   if (made) pthread_join(a, NULL);
   atomic_store(&current, none);
+  caml_leave_blocking_section();
+  return answer(v, 1);
+}
+
+/* Waits within a job */
+
+/* A job of two chunks on two threads. Each chunk first waits until both
+   are claimed, so the caller, which claims chunk 0 first, leaves chunk 1
+   to worker 1. Chunk 0 then waits until [word] is 1; chunk 1 waits for
+   [before], then stores 1 and wakes, then signals l_stored. So the waiter and the waker are two calls of one job, the
+   waker's work claimed before the wait, as rig_pool.h asks. */
+typedef struct {
+  int64_t word;
+  event before;
+  _Atomic int ran[2];
+  _Atomic int arrived;
+} lot_job;
+
+static void lot_body(int64_t lo, int64_t hi, int w, void *ctx) {
+  (void)w;
+  lot_job *j = ctx;
+  for (int64_t i = lo; i < hi; i++) {
+    atomic_fetch_add(&j->ran[i], 1);
+    atomic_fetch_add(&j->arrived, 1);
+    while (atomic_load(&j->arrived) < 2 && !past()) sched_yield();
+    if (i == 0) {
+      rig_pool_wait(&j->word, 1);
+      continue;
+    }
+    await(j->before);
+    __atomic_store_n(&j->word, 1, __ATOMIC_SEQ_CST);
+    rig_pool_wake();
+    sig(l_stored);
+  }
+}
+
+static int lot_not_once(const lot_job *j) {
+  return (atomic_load(&j->ran[0]) != 1) + (atomic_load(&j->ran[1]) != 1);
+}
+
+/* Waiter W, the caller, and waker K, worker 1:
+   1. W's spin ends unmet; it counts itself a sleeper, then holds.
+   2. K stores 1 and reads a sleeper, before it takes the mutex W holds.
+   3. W reads its word again: 1. It returns without sleeping; K's
+      broadcast wakes no one.
+   Answers: whether K read a sleeper, the chunks not run once. */
+static void lot_counted(int *v) {
+  begin(lot_counted_first);
+  lot_job j = {.before = l_counted};
+  rig_pool_run(2, 2, 2, lot_body, &j);
+  v[0] = atomic_load(&signalled[l_read]);
+  v[1] = lot_not_once(&j);
+  settle();
+}
+
+/* Waiter W, the caller, and waker K, worker 1:
+   1. W's spin ends unmet; it holds before it takes the mutex.
+   2. K stores 1 and wakes, reading no sleeper, and signals.
+   3. W counts itself a sleeper and reads its word again: 1. It returns.
+   Answers: whether K's wake returned before W counted itself, the chunks
+   not run once. */
+static void lot_store(int *v) {
+  begin(lot_store_first);
+  lot_job j = {.before = l_parking};
+  rig_pool_run(2, 2, 2, lot_body, &j);
+  v[0] = atomic_load(&order[l_stored]) < atomic_load(&order[l_counted]);
+  v[1] = lot_not_once(&j);
+  settle();
+}
+
+value rig_pool_test_lot_wake(value v_counted_first) {
+  int counted_first = Bool_val(v_counted_first);
+  int v[2] = {0};
+  caml_enter_blocking_section();
+  if (counted_first)
+    lot_counted(v);
+  else
+    lot_store(v);
+  caml_leave_blocking_section();
+  return answer(v, 2);
+}
+
+static void *lot_runner(void *ctx) {
+  rig_pool_run(2, 2, 2, lot_body, ctx);
+  return NULL;
+}
+
+static void *outsider(void *ctx) {
+  (void)ctx;
+  outsider_thread = pthread_self();
+  atomic_store(&outsider_known, 1);
+  rig_pool_wake();
+  return NULL;
+}
+
+/* Fork while a thread outside any job holds the sleepers' mutex:
+   1. Thread X runs a job whose waiter W, X itself, counts itself a sleeper
+      and sleeps; its waker K, worker 1, waits.
+   2. Thread Y wakes, reads W among the sleepers, and holds.
+   3. K stores 1 and wakes W; X's job ends.
+   4. Y takes the sleepers' mutex and holds it.
+   5. This thread forks. The child runs a job whose waker waits until its
+      waiter counted itself a sleeper, then stores and wakes it. It exits
+      with the chunks not run once, plus 4 if the waiter did not count
+      itself.
+   Answers: the child's exit status. */
+value rig_pool_test_fork_lot(value unit) {
+  (void)unit;
+  int v[1] = {0};
+  caml_enter_blocking_section();
+  begin(lot_fork);
+  atomic_store(&outsider_known, 0);
+  lot_job x = {.before = y_read};
+  pthread_t xt, yt;
+  int x_made = pthread_create(&xt, NULL, lot_runner, &x) == 0;
+  if (x_made) await(l_counted);
+  int y_made = x_made && pthread_create(&yt, NULL, outsider, NULL) == 0;
+  if (x_made) pthread_join(xt, NULL);
+  sig(j_done);
+  if (y_made) await(y_holding);
+  pid_t pid = fork();
+  if (pid == 0) {
+    atomic_store(&outsider_known, 0);
+    atomic_store(&signalled[l_counted], 0);
+    atomic_store(&once_flags[l_counted], 0);
+    lot_job c = {.before = l_counted};
+    rig_pool_run(2, 2, 2, lot_body, &c);
+    _exit(lot_not_once(&c) + (atomic_load(&signalled[l_counted]) ? 0 : 4));
+  }
+  sig(forked);
+  v[0] = child_status(pid);
+  if (y_made) pthread_join(yt, NULL);
+  settle();
   caml_leave_blocking_section();
   return answer(v, 1);
 }

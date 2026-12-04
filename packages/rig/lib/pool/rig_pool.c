@@ -460,6 +460,9 @@ struct pool {
   pthread_mutex_t drive; /* one published job at a time, and growth */
   pthread_mutex_t mtx;   /* guards parking */
   pthread_cond_t done;   /* a parked caller waits here for the job's end */
+  pthread_mutex_t lot_mtx; /* guards rig_pool_wait's sleep */
+  pthread_cond_t lot;      /* rig_pool_wait's sleepers wait here */
+  _Atomic int sleepers;    /* their number */
   /* The job's number in the high 32 bits and its threads in the low 32,
      so that one load tells a worker that a job began and whether it is one
      of its threads. */
@@ -777,12 +780,18 @@ static pool *create(kind k) {
   if (pthread_mutex_init(&p->drive, NULL) != 0) goto fail_pool;
   if (pthread_mutex_init(&p->mtx, NULL) != 0) goto fail_drive;
   if (pthread_cond_init(&p->done, NULL) != 0) goto fail_mtx;
+  if (pthread_mutex_init(&p->lot_mtx, NULL) != 0) goto fail_done;
+  if (pthread_cond_init(&p->lot, NULL) != 0) goto fail_lot_mtx;
   if (k == COMPUTE) {
-    if (!widen(p, rig_pool_cores())) goto fail_done;
+    if (!widen(p, rig_pool_cores())) goto fail_lot;
     grow(p, rig_pool_cores());
   }
   return p;
 
+fail_lot:
+  pthread_cond_destroy(&p->lot);
+fail_lot_mtx:
+  pthread_mutex_destroy(&p->lot_mtx);
 fail_done:
   pthread_cond_destroy(&p->done);
 fail_mtx:
@@ -792,6 +801,60 @@ fail_drive:
 fail_pool:
   free(p);
   return NULL;
+}
+
+/* Thread ends (rig_pool.h): a thread's drops are a list, the value of
+   [enders], a key made by prepare while the program has one thread, the
+   last registered first. The system calls run_enders with the list as the
+   thread ends, the key's value then cleared, so a drop that registers
+   another starts a new list. run_enders runs each new list in turn
+   itself: the system runs a key's destructor again only a few times
+   (PTHREAD_DESTRUCTOR_ITERATIONS, 4 on glibc and macOS), and would leave
+   a deeper chain unrun. */
+
+typedef struct ender {
+  void (*drop)(void *);
+  void *v;
+  struct ender *next;
+} ender;
+
+static pthread_key_t enders;
+
+/* Whether prepare made [enders]. */
+static _Atomic int enders_made;
+
+static void run_enders(void *list) {
+  while (list != NULL) {
+    for (ender *e = list, *next; e != NULL; e = next) {
+      next = e->next;
+      e->drop(e->v);
+      free(e);
+    }
+    list = pthread_getspecific(enders);
+    if (list != NULL) pthread_setspecific(enders, NULL);
+  }
+}
+
+/* A toplevel that loads the library twice runs Rig_pool's initialiser
+   twice; the second makes no key. */
+static void make_enders(void) {
+  int unset = 0;
+  if (!atomic_compare_exchange_strong(&enders_made, &unset, 1)) return;
+  int e = pthread_key_create(&enders, run_enders);
+  if (e != 0)
+    caml_fatal_error("rig.pool: pthread_key_create failed with error %d", e);
+}
+
+int rig_pool_at_thread_exit(void (*drop)(void *), void *v) {
+  if (!atomic_load(&enders_made))
+    caml_fatal_error("rig.pool: rig_pool_at_thread_exit ran before Rig_pool's "
+                     "initialiser");
+  ender *e = malloc(sizeof *e);
+  if (e == NULL) return 0;
+  *e = (ender){drop, v, pthread_getspecific(enders)};
+  if (pthread_setspecific(enders, e) == 0) return 1;
+  free(e);
+  return 0;
 }
 
 /* Fork
@@ -821,7 +884,10 @@ static pthread_mutex_t init_mtx = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic int prepared;
 
 #if defined(_WIN32)
-static void prepare(void) { atomic_store(&prepared, 1); }
+static void prepare(void) {
+  make_enders();
+  atomic_store(&prepared, 1);
+}
 #else
 static void atfork_prepare(void) {
   pthread_mutex_lock(&init_mtx);
@@ -845,6 +911,7 @@ static void atfork_child(void) {
    twice; the second registers nothing, since handlers registered twice
    would take init_mtx twice before a fork. */
 static void prepare(void) {
+  make_enders();
   int unset = 0;
   if (!atomic_compare_exchange_strong(&prepared, &unset, -1)) return;
   if (pthread_atfork(atfork_prepare, atfork_parent, atfork_child) == 0)
@@ -875,6 +942,50 @@ static pool *get(kind k) {
   }
   pthread_mutex_unlock(&init_mtx);
   return p;
+}
+
+/* Waits within a job (rig_pool.h)
+
+   A waiter in a body of a job on several threads, which only the compute
+   pool runs, sleeps on the pool's lot. It counts itself in [sleepers] and
+   reads its word again under [lot_mtx] before it sleeps, and a waker reads
+   the count after its store, both sequentially consistent: one of the two
+   sees the other, so no wake is lost. A waker that sees a sleeper takes
+   [lot_mtx], so a sleeper it saw is in its wait when the broadcast comes.
+   A thread outside such a body runs its job's calls in order, so its wait
+   is met or never will be. */
+
+void rig_pool_wait(const int64_t *word, int64_t v) {
+  if (__atomic_load_n(word, __ATOMIC_ACQUIRE) >= v) return;
+  pool *p = in_body ? atomic_load_explicit(&g_pools[COMPUTE],
+                                           memory_order_acquire)
+                    : NULL;
+  if (p == NULL) caml_fatal_error("rig.pool: a wait that no thread could meet");
+  uint64_t deadline = rig_now_ns() + p->spin_ns;
+  do {
+    for (int i = 0; i < 64; i++) {
+      relax();
+      if (__atomic_load_n(word, __ATOMIC_ACQUIRE) >= v) return;
+    }
+  } while (rig_now_ns() < deadline);
+  RIG_POOL_HOOK(LOT_PARK);
+  pthread_mutex_lock(&p->lot_mtx);
+  atomic_fetch_add(&p->sleepers, 1);
+  RIG_POOL_HOOK(LOT_COUNTED);
+  while (__atomic_load_n(word, __ATOMIC_SEQ_CST) < v)
+    pthread_cond_wait(&p->lot, &p->lot_mtx);
+  atomic_fetch_sub(&p->sleepers, 1);
+  pthread_mutex_unlock(&p->lot_mtx);
+}
+
+void rig_pool_wake(void) {
+  pool *p = atomic_load_explicit(&g_pools[COMPUTE], memory_order_acquire);
+  if (p == NULL || atomic_load(&p->sleepers) == 0) return;
+  RIG_POOL_HOOK(LOT_WAKE);
+  pthread_mutex_lock(&p->lot_mtx);
+  RIG_POOL_HOOK(LOT_WAKING);
+  pthread_cond_broadcast(&p->lot);
+  pthread_mutex_unlock(&p->lot_mtx);
 }
 
 /* The chunk of [j] that holds unit [u] <= total, c for the total itself:
@@ -996,6 +1107,21 @@ int rig_pool_cores(void) { return 1; }
 int rig_pool_performance_cores(void) { return 1; }
 
 static void prepare(void) {}
+
+/* A job is one call, which meets every wait before it begins. */
+void rig_pool_wait(const int64_t *word, int64_t v) {
+  if (__atomic_load_n(word, __ATOMIC_ACQUIRE) < v)
+    caml_fatal_error("rig.pool: a wait that no thread could meet");
+}
+
+void rig_pool_wake(void) {}
+
+/* The one thread ends with the process. */
+int rig_pool_at_thread_exit(void (*drop)(void *), void *v) {
+  (void)drop;
+  (void)v;
+  return 1;
+}
 
 static void run(kind k, int t, int64_t total, int64_t c, rig_pool_body body,
                 void *ctx) {

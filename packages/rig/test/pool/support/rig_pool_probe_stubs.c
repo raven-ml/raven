@@ -480,6 +480,111 @@ value rig_pool_test_counted_calls(value unit) {
   return Val_long(atomic_load(&counted_calls));
 }
 
+/* Waits within a job */
+
+/* Steps that calls claim in order, step s waiting until [progress] is s,
+   then bringing it to s + 1; every [slow_every]-th step, where that is
+   not 0, takes SLOW_NS first, 20 times the pool's spin, so that the
+   waiter on it sleeps. [wrong] counts the steps that found [progress]
+   other than s after their wait. */
+typedef struct {
+  _Atomic int64_t next;
+  int64_t steps, slow_every;
+  int64_t progress;
+  _Atomic int64_t wrong;
+} chain;
+
+#define SLOW_NS 2000000
+
+static void chain_body(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)lo;
+  (void)hi;
+  (void)worker;
+  chain *c = ctx;
+  for (int64_t s; (s = atomic_fetch_add(&c->next, 1)) < c->steps;) {
+    rig_pool_wait(&c->progress, s);
+    if (c->slow_every > 0 && s % c->slow_every == 0) spin_ns(SLOW_NS);
+    if (__atomic_add_fetch(&c->progress, 1, __ATOMIC_SEQ_CST) != s + 1)
+      atomic_fetch_add(&c->wrong, 1);
+    rig_pool_wake();
+  }
+}
+
+/* [rig_pool_test_chain threads steps slow_every] runs a compute job of
+   [threads] chunks on [threads] threads whose calls claim a [chain]'s
+   steps, and is (the steps run, the steps that found [progress] wrong). */
+value rig_pool_test_chain(value v_threads, value v_steps, value v_slow_every) {
+  CAMLparam3(v_threads, v_steps, v_slow_every);
+  CAMLlocal1(r);
+  int threads = Int_val(v_threads);
+  chain c = {.steps = Long_val(v_steps), .slow_every = Long_val(v_slow_every)};
+  caml_enter_blocking_section();
+  rig_pool_run(threads, threads, threads, chain_body, &c);
+  caml_leave_blocking_section();
+  r = caml_alloc_tuple(2);
+  Store_field(r, 0, Val_long(c.progress));
+  Store_field(r, 1, Val_long(atomic_load(&c.wrong)));
+  CAMLreturn(r);
+}
+
+/* Thread ends */
+
+/* The arguments of the drops that ran, in their order; a drop that could
+   not register another records -1. */
+#define MOST_DROPS 64
+static intptr_t dropped[MOST_DROPS];
+static int ran;
+
+static void record_drop(void *v) {
+  if (ran < MOST_DROPS) dropped[ran++] = (intptr_t)v;
+}
+
+/* Chained drop [d] records 1000 + d, then registers chained drop d - 1,
+   down to 1. */
+static void chained(void *v) {
+  intptr_t d = (intptr_t)v;
+  record_drop((void *)(1000 + d));
+  if (d > 1 && !rig_pool_at_thread_exit(chained, (void *)(d - 1)))
+    record_drop((void *)-1);
+}
+
+typedef struct {
+  int drops, depth, registered;
+} ender;
+
+static void *register_drops(void *arg) {
+  ender *e = arg;
+  for (int i = 1; i <= e->drops; i++)
+    e->registered += rig_pool_at_thread_exit(record_drop, (void *)(intptr_t)i);
+  if (e->depth > 0)
+    e->registered +=
+        rig_pool_at_thread_exit(chained, (void *)(intptr_t)e->depth);
+  return NULL;
+}
+
+/* [rig_pool_test_at_thread_exit drops depth] runs a thread that registers
+   [drops] drops, the i-th recording i, then, where [depth] > 0, chained
+   drop [depth], and waits for the thread's end. It is (the registrations
+   that answered 1, the records in the order the drops ran); -1
+   registrations where the thread could not be made. */
+value rig_pool_test_at_thread_exit(value v_drops, value v_depth) {
+  CAMLparam2(v_drops, v_depth);
+  CAMLlocal2(r, order);
+  ender e = {Int_val(v_drops), Int_val(v_depth), 0};
+  ran = 0;
+  pthread_t t;
+  caml_enter_blocking_section();
+  int made = pthread_create(&t, NULL, register_drops, &e) == 0;
+  if (made) pthread_join(t, NULL);
+  caml_leave_blocking_section();
+  order = caml_alloc(ran, 0);
+  for (int i = 0; i < ran; i++) Store_field(order, i, Val_long(dropped[i]));
+  r = caml_alloc_tuple(2);
+  Store_field(r, 0, Val_int(made ? e.registered : -1));
+  Store_field(r, 1, order);
+  CAMLreturn(r);
+}
+
 /* The host */
 
 value rig_pool_test_cgroup_cpus(value v_root) {

@@ -99,6 +99,27 @@ val meet : kind -> bool
 val counted_calls : unit -> int
 (** [counted_calls ()] is the calls {!counted} made since {!reset}. *)
 
+(** {1:waits Waits within a job} *)
+
+val chain : threads:int -> steps:int -> slow_every:int -> int * int
+(** [chain ~threads ~steps ~slow_every] runs a compute job of [threads] chunks
+    on [threads] threads whose calls claim [steps] steps in order from a shared
+    counter. Step [s] waits with [rig_pool_wait] until a progress word is [s],
+    then adds 1 to it and calls [rig_pool_wake]; where [slow_every > 0], every
+    [slow_every]-th step first takes 2 ms, long enough that its waiter sleeps.
+    It is (the word at the end, the steps whose add did not answer [s + 1]). *)
+
+(** {1:ends Thread ends} *)
+
+val at_thread_exit : drops:int -> depth:int -> int * int array
+(** [at_thread_exit ~drops ~depth] runs a thread that registers [drops] drops
+    with [rig_pool_at_thread_exit], the [i]-th recording [i], then, where
+    [depth > 0], a chained drop [depth], and waits for the thread's end. Chained
+    drop [d] records [1000 + d] and registers chained drop [d - 1], down to [1].
+    It is (the registrations that answered 1, the records in the order the drops
+    ran), or [-1] registrations where the thread could not be made. A chained
+    drop that could not register the next records [-1]. *)
+
 (** {1:host The host}
 
     The probes of a host fact are [-1] where the host lacks it. *)

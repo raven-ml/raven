@@ -40,7 +40,7 @@
         (see Blocking jobs), and the child makes workers of its own at its
         first job of each kind on several threads.
 
-   No function fails. A pool that cannot make every worker runs its jobs on
+   No job fails. A pool that cannot make every worker runs its jobs on
    those it made, down to the calling thread alone. On a system without
    threads, neither POSIX's nor Windows', it makes none: every job runs on
    the calling thread, in one call as worker 0. Each worker is a thread
@@ -184,7 +184,8 @@ RIG_POOL_EXTERN int rig_pool_performance_cores(void);
    no chunk, so per-worker partials start at their identity.
 
    Calls run in parallel, or one after another on one thread, in any
-   interleaving, so a body must not wait for another call. A body must not
+   interleaving, so a body must not wait for another call, but as Waits
+   within a job states. A body must not
    call the OCaml runtime, since a worker is not an OCaml thread, and must
    not fork. A body may begin a job of its own (see Jobs). A body on a
    compute worker has 8 MiB of stack, and on a blocking worker 256 KiB
@@ -247,6 +248,55 @@ RIG_POOL_EXTERN void rig_pool_run(int threads, int64_t total, int64_t chunks,
 RIG_POOL_EXTERN void rig_pool_run_blocking(int threads, int64_t total,
                                            int64_t chunks, rig_pool_body body,
                                            void *ctx);
+
+/* Waits within a job
+
+   A body of a compute job may wait for work that a call of the same job
+   has claimed and finishes without waiting for the waiter, such as the
+   steps of a sweep that a call claimed before the waiter's own: the call
+   that claimed it runs it, on a thread of its own or earlier on the
+   waiter's. The work's progress is a word that only grows, which the
+   waiter reads and the work's call stores with GCC's __atomic functions.
+   Only a job on several threads puts a waiter to sleep, and its sleepers
+   belong to the compute pool, which a child made by fork abandons as it
+   abandons the workers (see the life of the pool above): a wake that held
+   the pool's sleepers as the process forked binds nothing in the child. */
+
+/* rig_pool_wait (word, v) returns once [*word] >= v, read with acquire
+   ordering. In a body of a compute job on several threads, it spins as a
+   waiting thread of the compute pool does (see Jobs), then sleeps until a
+   rig_pool_wake that follows a store bringing [*word] to [v]. Anywhere
+   else one thread runs the job's calls in order, the claimed work before
+   the wait, so the wait is met as it begins: one that is not stops the
+   process, since no other thread could meet it. So does every unmet wait
+   on a system without threads, where a job is one call on its caller. */
+RIG_POOL_EXTERN void rig_pool_wait(const int64_t *word, int64_t v);
+
+/* rig_pool_wake () wakes every thread rig_pool_wait put to sleep, to read
+   its word again. A call that moves a word calls it after its store, which
+   is sequentially consistent (__ATOMIC_SEQ_CST): a waiter going to sleep
+   then either reads the new value or is woken. It costs a load where no
+   thread sleeps. */
+RIG_POOL_EXTERN void rig_pool_wake(void);
+
+/* Thread ends
+
+   rig_pool_at_thread_exit (drop, v) has drop (v) called when the calling
+   thread ends, and answers whether it could register it, 0 if memory ran
+   out. A caller answered 0 keeps nothing for the thread past its use,
+   such as scratch it meant to reuse, since nothing would free it: it
+   frees each use's memory as the use ends. Rig_pool's initialiser stops
+   the process if the system refuses the pool the thread-specific key the
+   drops need.
+
+   A thread's drops run in reverse order of their registration. A drop may
+   register another, which runs after every drop registered before the
+   thread ended. A drop runs while the system takes the thread's storage
+   apart: a _Thread_local it reads may already be gone, as on macOS, so it
+   reaches its data through [v]. Drops do not run on the thread that ends
+   the process, nor on a system without threads, whose one thread ends
+   with the process. */
+RIG_POOL_EXTERN int rig_pool_at_thread_exit(void (*drop)(void *), void *v);
 
 /* For the pool's suite: the Linux counts behind rig_pool_cores () and
    rig_pool_performance_cores (), read from any tree of files. Each function
@@ -322,6 +372,15 @@ typedef enum {
                                 and sleeps */
   RIG_POOL_AT_COUNTING,      /* a first call read the host's cores, before
                                 it publishes them */
+  RIG_POOL_AT_LOT_PARK,      /* rig_pool_wait's spin ended unmet, before
+                                it takes the sleepers' mutex */
+  RIG_POOL_AT_LOT_COUNTED,   /* rig_pool_wait counted itself a sleeper,
+                                holding that mutex, before it reads its
+                                word again */
+  RIG_POOL_AT_LOT_WAKE,      /* rig_pool_wake read a sleeper, before it
+                                takes that mutex */
+  RIG_POOL_AT_LOT_WAKING,    /* rig_pool_wake holds that mutex, before its
+                                broadcast */
 } rig_pool_point;
 
 typedef void (*rig_pool_hook)(rig_pool_point at);

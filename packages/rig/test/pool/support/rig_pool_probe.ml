@@ -65,6 +65,16 @@ let meet kind = meet_raw (blocking kind)
 
 external counted_calls : unit -> int = "rig_pool_test_counted_calls"
 
+(* Waits within a job *)
+
+external chain : threads:int -> steps:int -> slow_every:int -> int * int
+  = "rig_pool_test_chain"
+
+(* Thread ends *)
+
+external at_thread_exit : drops:int -> depth:int -> int * int array
+  = "rig_pool_test_at_thread_exit"
+
 (* The host *)
 
 let cores = Rig_pool.cores

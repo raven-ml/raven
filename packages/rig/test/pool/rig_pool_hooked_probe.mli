@@ -82,6 +82,18 @@ val take_waits : unit -> answer
     on. Its values: whether the second job's thread found the pool taken, its
     chunks run by then, the chunks of the first and second jobs not run once. *)
 
+(** {1:lot Waits within a job} *)
+
+val lot_wake : counted_first:bool -> answer
+(** [lot_wake ~counted_first] runs a job of two threads whose caller waits with
+    [rig_pool_wait] for a word its worker 1 stores, then wakes with
+    [rig_pool_wake]. With [counted_first], the caller counts itself a sleeper
+    and holds, under the sleepers' mutex, until the worker stored and read it
+    among the sleepers; else the caller holds as its spin ends, before that
+    mutex, until the worker stored and its wake returned. Its values: with
+    [counted_first] whether the worker read a sleeper, else whether its wake
+    returned before the caller counted itself; the chunks not run once. *)
+
 (** {1:fork Fork} *)
 
 val fork_parked : unit -> answer
@@ -107,3 +119,11 @@ val first_cores : unit -> answer
     while another forks; the child reads the cores and runs a job on every core.
     Its value: the child's exit status, the number of its chunks not run once.
 *)
+
+val fork_lot : unit -> answer
+(** [fork_lot ()] forks while a thread outside any job holds the mutex of
+    [rig_pool_wait]'s sleepers in [rig_pool_wake], after another thread's job
+    whose waiter slept there ended. The child runs a job of two threads whose
+    worker 1 stores once the caller, waiting for it, counted itself a sleeper.
+    Its value: the child's exit status: the number of its chunks not run once,
+    plus 4 if the caller did not count itself. *)

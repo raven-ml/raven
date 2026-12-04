@@ -1022,6 +1022,59 @@ let blocking_tests =
         test_blocking_alone;
     ]
 
+(* Waits within a job *)
+
+let pp_chain ppf (threads, steps, slow_every) =
+  Format.fprintf ppf "%d threads, %d steps, every %d-th slow" threads steps
+    slow_every
+
+let chain_gen =
+  let open Gen in
+  let* threads = int_range 2 (max 2 (cores + 2)) in
+  let* steps = int_range 0 64 in
+  let+ slow_every = one_of [ constant 0; int_range 4 16 ] in
+  (threads, steps, slow_every)
+
+let chain_gen = Gen.with_pp pp_chain chain_gen
+
+(* Steps waiting each on the one before run in order and end, whatever the
+   threads, including a waiter that sleeps through a slow step. *)
+let law_chain (threads, steps, slow_every) =
+  P.needs_two_cores ();
+  cover "several steps a thread" (steps > 2 * threads);
+  cover "a slow step with a waiter" (slow_every > 0 && steps > slow_every);
+  cover "more threads than cores" (threads > cores);
+  equal ~msg:"(progress, steps out of order)" (pair int int) (steps, 0)
+    (P.finishes "the chain" (fun () -> P.chain ~threads ~steps ~slow_every))
+
+(* Thread ends *)
+
+(* Drops run in reverse order of registration, and a chain of drops each
+   registering the next runs whole, after the others, however deep. *)
+let law_at_thread_exit (drops, depth) =
+  cover "a chain deeper than the system's destructor rounds" (depth > 4);
+  let chain = List.init depth (fun i -> 1000 + depth - i) in
+  let first, rest = match chain with [] -> ([], []) | c :: r -> ([ c ], r) in
+  let order = first @ List.init drops (fun i -> drops - i) @ rest in
+  equal ~msg:"(registered, the drops' records in order)"
+    (pair int (array int))
+    (drops + min depth 1, Array.of_list order)
+    (P.at_thread_exit ~drops ~depth)
+
+let thread_tests =
+  group "threads"
+    [
+      prop ~count:50
+        "a body's wait for steps that calls of its job claimed before it ends \
+         once they are done, in order"
+        chain_gen law_chain;
+      prop ~count:50
+        "a thread's drops run as it ends, in reverse order of registration, \
+         those they register after them"
+        Gen.(pair (int_range 0 16) (int_range 0 8))
+        law_at_thread_exit;
+    ]
+
 let domain_tests =
   group "domains"
     [
@@ -1033,4 +1086,11 @@ let domain_tests =
 let () =
   exit
     (run "rig_pool.h"
-       [ cores_tests; job_tests; body_tests; blocking_tests; domain_tests ])
+       [
+         cores_tests;
+         job_tests;
+         body_tests;
+         blocking_tests;
+         thread_tests;
+         domain_tests;
+       ])

@@ -23,9 +23,14 @@ external caller_closes : blocking:bool -> answer = "rig_pool_test_caller_closes"
 external worker_parks : unit -> answer = "rig_pool_test_worker_parks"
 external take_waits : unit -> answer = "rig_pool_test_take_waits"
 
+(* Waits within a job *)
+
+external lot_wake : counted_first:bool -> answer = "rig_pool_test_lot_wake"
+
 (* Fork *)
 
 external fork_parked : unit -> answer = "rig_pool_test_fork_parked"
 external fork_running : unit -> answer = "rig_pool_test_fork_running"
 external unmade : unit -> answer = "rig_pool_test_unmade"
 external first_cores : unit -> answer = "rig_pool_test_first_cores"
+external fork_lot : unit -> answer = "rig_pool_test_fork_lot"
