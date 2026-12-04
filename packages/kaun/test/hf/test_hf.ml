@@ -719,6 +719,66 @@ let files_refusals =
     ("an empty weight_map", {|{"weight_map": {}}|});
   ]
 
+(* local_safetensors_files *)
+
+let index_file = "model.safetensors.index.json"
+
+let local_sharded () =
+  let dir = temp_dir () in
+  index
+    [
+      ("a", "model-00002.safetensors");
+      ("b", "model-00001.safetensors");
+      ("c", "model-00002.safetensors");
+    ]
+    (Filename.concat dir index_file);
+  safetensors
+    [ ("b", [| 1. |]) ]
+    (Filename.concat dir "model-00001.safetensors");
+  safetensors
+    [ ("a", [| 2. |]); ("c", [| 3. |]) ]
+    (Filename.concat dir "model-00002.safetensors");
+  (* A file the index does not name is not the checkpoint's. *)
+  safetensors [ ("d", [| 4. |]) ] (Filename.concat dir "model.safetensors");
+  equal (list string)
+    [
+      Filename.concat dir "model-00001.safetensors";
+      Filename.concat dir "model-00002.safetensors";
+    ]
+    (Hf.local_safetensors_files dir)
+
+let local_single () =
+  let dir = temp_dir () in
+  safetensors [ ("w", [| 1. |]) ] (Filename.concat dir "model.safetensors");
+  equal (list string)
+    [ Filename.concat dir "model.safetensors" ]
+    (Hf.local_safetensors_files dir)
+
+let local_missing =
+  cases
+    "raises Failure naming a file of the checkpoint that the directory lacks"
+    ~id:fst
+    [
+      ( "a shard",
+        fun dir ->
+          index
+            [
+              ("a", "model-00001.safetensors"); ("b", "model-00002.safetensors");
+            ]
+            (Filename.concat dir index_file);
+          safetensors
+            [ ("a", [| 1. |]) ]
+            (Filename.concat dir "model-00001.safetensors");
+          "model-00002.safetensors" );
+      ("model.safetensors without an index", fun _ -> "model.safetensors");
+    ]
+    (fun (_, make) ->
+      let dir = temp_dir () in
+      let lacks = Filename.concat dir (make dir) in
+      raises
+        (Failure (lacks ^ ": no such file of the checkpoint"))
+        (fun () -> Hf.local_safetensors_files dir))
+
 let () =
   exit
     (run "kaun hf"
@@ -849,6 +909,35 @@ let () =
                    (fun e -> Exn.failure e)
                    (fun () -> Hf.safetensors_files ~cache_dir "acme/sharded");
                  curl_never_ran log);
+           ];
+         group "local_safetensors_files"
+           [
+             test "is the paths of the shards the index names, sorted"
+               local_sharded;
+             test "is model.safetensors's path without an index" local_single;
+             local_missing;
+             cases
+               "raises Failure on an index whose shard is no plain file name"
+               ~id:(fun (id, _, _) -> id)
+               bad_shards
+               (fun (_, json, shard) ->
+                 let dir = temp_dir () in
+                 let index = Filename.concat dir index_file in
+                 write index
+                   (Printf.sprintf {|{"weight_map": {"a": "%s"}}|} json);
+                 raises
+                   (Failure
+                      (Printf.sprintf
+                         "%s: the shard %S of \"a\" is not a plain file name"
+                         index shard))
+                   (fun () -> Hf.local_safetensors_files dir));
+             cases "raises Failure on a broken index" ~id:fst files_refusals
+               (fun (_, text) ->
+                 let dir = temp_dir () in
+                 write (Filename.concat dir index_file) text;
+                 raises_match
+                   (fun e -> Exn.failure e)
+                   (fun () -> Hf.local_safetensors_files dir));
            ];
          group "cache_path"
            [

@@ -17,6 +17,8 @@ let err_missing_tensor repo_id name shard =
 let err_bad_weight_map path =
   Printf.sprintf "%s: missing or malformed weight_map" path
 
+let err_no_file path = Printf.sprintf "%s: no such file of the checkpoint" path
+
 let err_bad_shard path name shard =
   Printf.sprintf "%s: the shard %S of %S is not a plain file name" path shard
     name
@@ -263,6 +265,20 @@ let safetensors_files ?token ?cache_dir ?offline ?revision repo_id =
   match index_path ?token ?cache_dir ?offline ?revision repo_id with
   | None -> [ single_file ]
   | Some path -> List.sort_uniq String.compare (List.map snd (weight_map path))
+
+let local_safetensors_files dir =
+  let index = Filename.concat dir index_file in
+  let names =
+    if Sys.file_exists index then
+      List.sort_uniq String.compare (List.map snd (weight_map index))
+    else [ single_file ]
+  in
+  let path name =
+    let p = Filename.concat dir name in
+    if not (Sys.file_exists p) then failwith (err_no_file p);
+    p
+  in
+  List.map path names
 
 let load_safetensors ?token ?cache_dir ?offline ?revision repo_id =
   let download file =

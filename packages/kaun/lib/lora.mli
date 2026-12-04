@@ -18,15 +18,18 @@
     [t option], [Some] at each matrix that has an adapter and [None] at every
     other parameter. A rank lives in its factors' shapes, so each matrix may
     have its own. The adapters are a structure, which transformations,
-    optimizers and files take as they take a model:
+    optimizers and files take as they take a model. Their description nests
+    {!walk} at [M]'s positions ({!Nx.Ptree.nest}). It is made where it is used,
+    as every description ({!Nx.Ptree}), so a function generic in the device set
+    makes it in its body:
 
     {[
-    module Adapters = struct
-      type ('a, 'd) t = (('a, 'd) Lora.t option, 'd) M.t
-
-      let walk c x = Nx.Ptree.Walk.(under M.walk (option Lora.walk)) c x
-    end
+    let adapters =
+      Nx.Ptree.(nest (module M) (option (instantiate (module Kaun.Lora))))
     ]}
+
+    {!Nx.Ptree.place} and {!Nx.Ptree.cast} take a module, which for adapters has
+    the walk [Nx.Ptree.Walk.(under M.walk (option Kaun.Lora.walk))].
 
     An {e adapted matrix} is a value that keeps a matrix, its adapter, its
     multiplier and its dropout, and has no elements. An {e adapted model}

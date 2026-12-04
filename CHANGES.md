@@ -5324,6 +5324,14 @@ its lock and from samples the dashboard saw arrive.
 
 ### Kaun
 
+- Add `Kaun_hf.Peft.merge_files`, which checks a checkpoint's files against
+  the adapters before it writes any, then merges them file by file.
+- Add `Kaun_hf.Peft.with_base`, the entries a model is built from when a PEFT
+  directory stores base parameters, as a tied model's head.
+- Add `Kaun_hf.local_safetensors_files`, the files of a checkpoint on disk.
+- `Kaun_hf.Peft.of_adapters` takes a record in place of `~scale` and keeps all
+  but its factors, so a directory written after training keeps its base,
+  revision and dropout. `Kaun_hf.Peft.empty` makes a record.
 - Add `Kaun_hf.Peft`, which reads and writes PEFT directories of low-rank
   adapters (`load`, `save`), lays them on a model (`to_adapters`) and merges
   them into a checkpoint's entry (`merge`). It refuses a variant, as DoRA.

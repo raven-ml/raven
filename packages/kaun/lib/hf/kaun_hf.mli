@@ -22,7 +22,9 @@
     Downloading requires [curl] on the [PATH], 7.55 or later to send a token,
     and curl runs without reading the user's curl configuration files. Fetched
     files are cached under {!cache_path} and served from the cache on subsequent
-    calls, so only the first access of a given file touches the network.
+    calls, so only the first access of a given file touches the network. The
+    files of a checkpoint already on disk are found by
+    {!local_safetensors_files}.
 
     {!Peft} reads and writes the low-rank adapters of a Hub model. *)
 
@@ -149,6 +151,18 @@ val safetensors_files :
     not JSON, or its [weight_map] is not an object of names or is empty. Raises
     [Failure] naming the index, as {!load_safetensors} does, if it gives a shard
     a name that is not a plain file name. *)
+
+val local_safetensors_files : string -> string list
+(** [local_safetensors_files dir] is the paths of the files that hold the
+    SafeTensors weights of the checkpoint in the directory [dir]. They are
+    [dir]'s file of each shard that [dir]'s [model.safetensors.index.json]
+    names, each once and sorted, or [dir]'s [model.safetensors] where [dir] has
+    no index, as {!safetensors_files} names them for a repository. A directory
+    that a HuggingFace program saved a model to is such a checkpoint. It reads
+    the index and no weights.
+
+    Raises [Failure] as {!safetensors_files} does for its index, and naming the
+    path of a file of the result that [dir] lacks. *)
 
 (** {1:peft PEFT adapters} *)
 

@@ -781,37 +781,18 @@ let name ~by named path m =
       invalidf by "%snames %s, as %s does" (at path) m (Path.to_string other)
   | None -> Hashtbl.add named m path
 
-let to_adapters (type b c d) (module M : Nx.Ptree.S) ~targets (t : c t)
-    (model : ((float, b, d) Nx.t, d) M.t) :
-    (((float, c, d) Nx.t, d) Lora.t option, d) M.t =
-  let by = "Kaun_hf.Peft.to_adapters" in
+(* The adapter of [t] at each of [model]'s parameters, in walk order, with the
+   module whose entry holds the matrix: [Some (m, l)] where [targets] names a
+   module of [t], [m] being a [Tied] target's table. It checks every module rule
+   of [to_adapters]; [check] sees each adapter found with its parameter. *)
+let lay (type a c d) ~by (module M : Nx.Ptree.S) ~targets (t : c t)
+    ~(check : Path.t -> a -> string * c adapter -> unit) (model : (a, d) M.t) =
   let named = Hashtbl.create 16 in
   let name = name ~by named in
   let find path m ~mine ~other ~kind =
     name path m;
     if List.mem_assoc m other then failf by "%s%s: %s" (at path) m kind;
     Option.map (fun l -> (m, l)) (List.assoc_opt m mine)
-  in
-  (* A file whose factors do not fit the model's matrix is refused by module
-     before any factor is placed. A value that is no matrix is left to
-     [Lora.place]. *)
-  let check path w (m, (l : c adapter)) =
-    if
-      Nx.ndim w = 2
-      && not
-           (shaped l.a l.b
-           && Nx.dim 1 l.a = Nx.dim 1 w
-           && Nx.dim 0 l.b = Nx.dim 0 w)
-    then
-      failf by "%s%s: factors %a and %a, the matrix is %a" (at path) m
-        Nx.pp_shape (Nx.shape l.a) Nx.pp_shape (Nx.shape l.b) Nx.pp_shape
-        (Nx.shape w);
-    l
-  in
-  (* [Lora.place]'s refusals, named by their path. *)
-  let place path w l =
-    try Lora.place ~matrix:w l
-    with Invalid_argument m -> invalidf by "%s%s" (at path) m
   in
   let adapter path w =
     let found =
@@ -828,13 +809,15 @@ let to_adapters (type b c d) (module M : Nx.Ptree.S) ~targets (t : c t)
             (fun l -> (embedding, l))
             (tied ~by ~at:(at path) ~embedding ~head t)
     in
-    Option.map (check path w) found
+    Option.iter (check path w) found;
+    found
   in
-  let found = Queue.create () in
-  Nx.Ptree.Payload.fold
-    (module M)
-    (fun path w () -> Queue.add (adapter path w) found)
-    model ();
+  let found =
+    Nx.Ptree.Payload.fold
+      (module M)
+      (fun path w acc -> adapter path w :: acc)
+      model []
+  in
   let unnamed (m, _) = if Hashtbl.mem named m then None else Some m in
   (match
      List.sort String.compare (List.filter_map unnamed (t.linear @ t.embedding))
@@ -843,12 +826,55 @@ let to_adapters (type b c d) (module M : Nx.Ptree.S) ~targets (t : c t)
   | m :: _ as all ->
       failf by "%s: an adapter that no parameter of the model names (1 of %d)" m
         (List.length all));
+  List.rev found
+
+let to_adapters (type b c d) (module M : Nx.Ptree.S) ~targets (t : c t)
+    (model : ((float, b, d) Nx.t, d) M.t) :
+    (((float, c, d) Nx.t, d) Lora.t option, d) M.t =
+  let by = "Kaun_hf.Peft.to_adapters" in
+  (* A file whose factors do not fit the model's matrix is refused by module
+     before any factor is placed. A value that is no matrix is left to
+     [Lora.place]. *)
+  let check path w (m, (l : c adapter)) =
+    if
+      Nx.ndim w = 2
+      && not
+           (shaped l.a l.b
+           && Nx.dim 1 l.a = Nx.dim 1 w
+           && Nx.dim 0 l.b = Nx.dim 0 w)
+    then
+      failf by "%s%s: factors %a and %a, the matrix is %a" (at path) m
+        Nx.pp_shape (Nx.shape l.a) Nx.pp_shape (Nx.shape l.b) Nx.pp_shape
+        (Nx.shape w)
+  in
+  (* [Lora.place]'s refusals, named by their path. *)
+  let place path w (_, l) =
+    try Lora.place ~matrix:w l
+    with Invalid_argument m -> invalidf by "%s%s" (at path) m
+  in
+  let found =
+    Queue.of_seq (List.to_seq (lay ~by (module M) ~targets t ~check model))
+  in
   Nx.Ptree.Payload.map
     (module M)
     (fun path w -> Option.map (place path w) (Queue.pop found))
     model
 
-let of_adapters (type c d) (module M : Nx.Ptree.S) ~targets ~scale
+let no_base = Archive.of_list []
+
+let empty ~scale =
+  {
+    scale;
+    dropout = 0.;
+    tied = false;
+    base_model = None;
+    revision = None;
+    linear = [];
+    embedding = [];
+    base = no_base;
+  }
+
+let of_adapters (type c d) (module M : Nx.Ptree.S) ~targets (t : _ t)
     (adapters : (((float, c, d) Nx.t, d) Lora.t option, d) M.t) : c t =
   let by = "Kaun_hf.Peft.of_adapters" in
   let named = Hashtbl.create 16 in
@@ -877,30 +903,67 @@ let of_adapters (type c d) (module M : Nx.Ptree.S) ~targets ~scale
     Nx.Ptree.Payload.fold (module M) add adapters ([], [], false)
   in
   {
-    scale;
-    dropout = 0.;
+    scale = t.scale;
+    dropout = t.dropout;
     tied;
-    base_model = None;
-    revision = None;
+    base_model = t.base_model;
+    revision = t.revision;
     linear = List.sort by_name linear;
     embedding = List.sort by_name embedding;
-    base = Archive.of_list [];
+    base = t.base;
   }
 
+(* Refuses [t.base]'s entry [name] where the checkpoint's, [w], has another
+   shape, as a resized table. *)
+let same_shape ~by (t : _ t) name (Nx.P w) =
+  match Archive.find name t.base with
+  | Some (Nx.P b) when Nx.shape b <> Nx.shape w ->
+      failf by "%s: shape %a in base, %a in the checkpoint" name Nx.pp_shape
+        (Nx.shape b) Nx.pp_shape (Nx.shape w)
+  | _ -> ()
+
+(* [t.base]'s entry [name], if it holds one, in the place of the checkpoint's
+   [w], at [w]'s dtype, as PEFT puts it back at the model's. *)
+let based ~by (t : _ t) name (Nx.P w as entry) =
+  same_shape ~by t name entry;
+  match Archive.find name t.base with
+  | None -> entry
+  | Some (Nx.P b) -> Nx.P (Nx.cast (Nx.dtype w) b)
+
+let with_base t a =
+  let by = "Kaun_hf.Peft.with_base" in
+  let get name archive = Option.get (Archive.find name archive) in
+  let replaced name = (name, based ~by t name (get name a)) in
+  (* An entry the checkpoint lacks is a tied head's, which to_adapters checks
+     against the table. *)
+  let added name =
+    if Option.is_some (Archive.find name a) then None
+    else Some (name, get name t.base)
+  in
+  Archive.of_list
+    (List.map replaced (Archive.names a)
+    @ List.filter_map added (Archive.names t.base))
+
 (* Merging a checkpoint *)
+
+let adapter_of (t : _ t) m =
+  match List.assoc_opt m t.linear with
+  | Some _ as l -> l
+  | None -> List.assoc_opt m t.embedding
+
+(* The adapter of the entry [name], a module's weight. *)
+let weight_adapter t name =
+  Option.bind (strip ~suffix:".weight" name) (adapter_of t)
 
 let merge (type c) (t : c t) name (Nx.P w) =
   let by = "Kaun_hf.Peft.merge" in
   (match Archive.find name t.base with
-  | Some (Nx.P held) when not (same (Nx.cast (Nx.dtype held) w) held) ->
+  | Some (Nx.P held)
+    when Nx.shape held <> Nx.shape w || not (same w (Nx.cast (Nx.dtype w) held))
+    ->
       failf by "%s: other elements than the adapters' file holds for it" name
   | _ -> ());
-  let adapter m =
-    match List.assoc_opt m t.linear with
-    | Some _ as l -> l
-    | None -> List.assoc_opt m t.embedding
-  in
-  match Option.bind (strip ~suffix:".weight" name) adapter with
+  match weight_adapter t name with
   | None -> None
   | Some l -> (
       let merged : type b. (float, b, Nx.host) Nx.t -> Nx.host Nx.packed =
@@ -913,3 +976,80 @@ let merge (type c) (t : c t) name (Nx.P w) =
       | Bfloat16 -> Some (merged w)
       | dt ->
           failf by "%s: dtype %s is not %s" name (Nx.Dtype.name dt) four_names)
+
+(* What [merge t name w] refuses, read from [w]'s header: [w]'s dtype, then the
+   factors' fit and the multiplier, as [Lora.merge] checks them. [Lora.place]
+   checks the fit, and [Lora.apply] at an empty input the multiplier. *)
+let mergeable ~by (t : _ t) name (Nx.P w) =
+  let check : type b. (float, b, Nx.host) Nx.t -> _ adapter -> unit =
+   fun w l ->
+    try
+      ignore (Lora.place ~matrix:w l);
+      let empty = Nx.zeros (Nx.dtype l.a) [| 0; Nx.dim 1 l.a |] in
+      ignore (Lora.apply ~scale:t.scale l empty)
+    with Invalid_argument m -> invalidf by "%s: %s" name m
+  in
+  match weight_adapter t name with
+  | None -> ()
+  | Some l -> (
+      match Nx.dtype w with
+      | Nx.Dtype.Float64 -> check w l
+      | Float32 -> check w l
+      | Float16 -> check w l
+      | Bfloat16 -> check w l
+      | dt ->
+          failf by "%s: dtype %s is not %s" name (Nx.Dtype.name dt) four_names)
+
+(* Whether the directory [dir] is [file]'s, by device and inode. *)
+let holds dir file =
+  match (Unix.stat dir, Unix.stat (Filename.dirname file)) with
+  | d, f -> d.st_dev = f.st_dev && d.st_ino = f.st_ino
+  | exception Unix.Unix_error _ -> false
+
+let merge_files (module M : Nx.Ptree.S) ~targets t model files dir =
+  let by = "Kaun_hf.Peft.merge_files" in
+  let found = lay ~by (module M) ~targets t ~check:(fun _ _ _ -> ()) model in
+  let seen = Hashtbl.create 8 in
+  let file f =
+    let name = Filename.basename f in
+    if Hashtbl.mem seen name then invalidf by "%s: two files of this name" name;
+    Hashtbl.add seen name ();
+    if holds dir f then invalidf by "%s: the directory of %s" dir f
+  in
+  List.iter file files;
+  (* The metadata too is read here: [load_safetensors_metadata] refuses a key
+     given twice, which [load_safetensors] accepts. *)
+  let read f =
+    (f, Nx_io.load_safetensors f, Nx_io.load_safetensors_metadata f)
+  in
+  let archives = List.map read files in
+  let held name =
+    List.exists (fun (_, a, _) -> Option.is_some (Archive.find name a)) archives
+  in
+  let needed = List.filter_map (Option.map fst) found in
+  List.iter
+    (fun m ->
+      if not (held (m ^ ".weight")) then
+        failf by "%s: no entry %s.weight in the files" m m)
+    (List.sort_uniq String.compare needed);
+  (* Each entry as the write gives it to [merge], from the headers alone: a
+     [t.base] entry at the file's dtype. *)
+  let check a name =
+    let entry = Option.get (Archive.find name a) in
+    same_shape ~by t name entry;
+    mergeable ~by t name entry
+  in
+  List.iter (fun (_, a, _) -> List.iter (check a) (Archive.names a)) archives;
+  (try Kaun_download.mkdir_p dir with
+  | Unix.Unix_error (e, _, _) -> failf by "%s: %s" dir (Unix.error_message e)
+  | Failure m -> failf by "%s: %s" dir m);
+  let write (f, a, metadata) =
+    let entry name =
+      let w = based ~by t name (Option.get (Archive.find name a)) in
+      (name, Option.value ~default:w (merge t name w))
+    in
+    Nx_io.save_safetensors ~metadata
+      (Filename.concat dir (Filename.basename f))
+      (Archive.of_list (List.map entry (Archive.names a)))
+  in
+  List.iter write archives

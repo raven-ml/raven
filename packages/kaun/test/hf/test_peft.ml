@@ -1640,9 +1640,7 @@ let on_devices =
       equal ~msg:"b" entry (entry_of (Nx.P l.b)) (on_host placed.b);
       ignore (Lora.adapted (module Linear) ~scale:t.scale layer laid);
       same_record ~msg:"of_adapters" t
-        (Peft.of_adapters
-           (module Linear)
-           ~targets:layer_targets ~scale:t.scale laid);
+        (Peft.of_adapters (module Linear) ~targets:layer_targets t laid);
       (* Factors cut along their rank axes come to the host whole. *)
       let cut =
         {
@@ -1653,7 +1651,7 @@ let on_devices =
       same_record ~msg:"of_adapters, factors cut along their ranks" t
         (Peft.of_adapters
            (module Linear)
-           ~targets:layer_targets ~scale:t.scale
+           ~targets:layer_targets t
            { Linear.w = Some cut; b = None }))
 
 (* A record for the tiny model of zeros: its modules and their adapters. *)
@@ -1833,9 +1831,7 @@ let of_adapters_law =
         ((not tied) && List.mem_assoc "lm_head" t.linear);
       let model = zeros_tiny dt ~tied and targets = targets ~tied in
       let laid_out = Peft.to_adapters (module Tiny) ~targets t model in
-      let held =
-        Peft.of_adapters (module Tiny) ~targets ~scale:t.scale laid_out
-      in
+      let held = Peft.of_adapters (module Tiny) ~targets t laid_out in
       same_record t held;
       equal ~msg:"laid again" laid
         (laid_of (module Tiny) laid_out)
@@ -1857,7 +1853,11 @@ let of_adapters_refuses =
   let at_both = { at_up with down = { Linear.w = Some l; b = None } } in
   let at_table = { at_up with tok = { Embedding.table = Some l } } in
   let hold ~targets adapters () =
-    Peft.of_adapters (module Tiny) ~targets ~scale:(Lora.Alpha 1.) adapters
+    Peft.of_adapters
+      (module Tiny)
+      ~targets
+      (Peft.empty ~scale:(Lora.Alpha 1.))
+      adapters
   in
   let one path =
     match T.Path.to_string path with
@@ -1901,7 +1901,11 @@ let of_adapters_shared () =
   in
   same_record
     (record ~scale:(Lora.Alpha 1.) ~linear:[ ("m", l) ] ())
-    (Peft.of_adapters (module Tiny) ~targets ~scale:(Lora.Alpha 1.) adapters)
+    (Peft.of_adapters
+       (module Tiny)
+       ~targets
+       (Peft.empty ~scale:(Lora.Alpha 1.))
+       adapters)
 
 (* The model of zeros has no adapter, tied or not. *)
 let of_adapters_none () =
@@ -1916,7 +1920,9 @@ let of_adapters_none () =
         (record ~scale:(Lora.Rs_alpha 2.) ())
         (Peft.of_adapters
            (module Tiny)
-           ~targets:(targets ~tied) ~scale:(Lora.Rs_alpha 2.) (none tied)))
+           ~targets:(targets ~tied)
+           (Peft.empty ~scale:(Lora.Rs_alpha 2.))
+           (none tied)))
     [ true; false ]
 
 (* merge *)
@@ -2014,19 +2020,32 @@ let merge_refuses =
            (Nx.P (Nx.ones f32 [| 3 |])));
     ]
 
-(* The file's entry is compared at its own dtype, a NaN equal to itself. *)
+(* The file's entry is compared cast to the weight's dtype, as with_base gives
+   it, a NaN equal to itself. *)
 let merge_held () =
   let xs = Array.init 12 (fun i -> if i = 5 then nan else float_of_int i) in
-  let t dt =
+  let t dt xs =
     {
       one_module with
       base = Archive.of_list [ ("m.weight", Nx.P (of_floats dt [| 3; 4 |] xs)) ];
     }
   in
   is_some ~msg:"the same dtype"
-    (Peft.merge (t f32) "m.weight" (Nx.P (of_floats f32 [| 3; 4 |] xs)));
+    (Peft.merge (t f32 xs) "m.weight" (Nx.P (of_floats f32 [| 3; 4 |] xs)));
   is_some ~msg:"a float16 weight, held as float32"
-    (Peft.merge (t f32) "m.weight" (Nx.P (of_floats Nx.float16 [| 3; 4 |] xs)));
+    (Peft.merge (t f32 xs) "m.weight"
+       (Nx.P (of_floats Nx.float16 [| 3; 4 |] xs)));
+  (* A third rounds into float16, so the weight is the cast of the file's entry,
+     and the file's entry is not the cast of the weight. *)
+  let third = Array.make 12 (1. /. 3.) in
+  let held = t f32 third in
+  is_some ~msg:"a float16 weight that with_base gives from a float32 entry"
+    (Peft.merge held "m.weight"
+       (Option.get
+          (Archive.find "m.weight"
+             (Peft.with_base held
+                (Archive.of_list
+                   [ ("m.weight", Nx.P (Nx.zeros Nx.float16 [| 3; 4 |])) ])))));
   let bias =
     {
       one_module with
@@ -2048,6 +2067,476 @@ let merge_as_lora =
       raises_match
         (fun e -> Exn.invalid_arg ~sub:"Lora.merge: " e)
         (fun () -> Peft.merge one_module "m.weight" w))
+
+(* with_base *)
+
+let by_with = "Kaun_hf.Peft.with_base"
+
+let stored_checkpoint ~tied =
+  Nx_io.load_safetensors
+    (golden // if tied then "base.safetensors" else "base_untied.safetensors")
+
+(* PEFT's adapter of the tied model carries a base weight of the table and one
+   of the head, and the tied checkpoint stores the table alone. *)
+let with_base_tied () =
+  let t = Peft.load f32 (golden // "tied") in
+  let a = stored_checkpoint ~tied:true in
+  is_none ~msg:"the checkpoint's head" (Archive.find "lm_head.weight" a);
+  let entry name =
+    let from =
+      if Option.is_some (Archive.find name t.base) then t.base else a
+    in
+    (name, stored name from)
+  in
+  equal entries
+    (List.map entry
+       (List.sort_uniq String.compare (Archive.names a @ Archive.names t.base)))
+    (entries_of (Peft.with_base t a))
+
+let with_base_dtypes =
+  cases "with_base casts each entry of base to the checkpoint entry's dtype"
+    ~id:(fun (Dtype dt) -> Nx.Dtype.name dt)
+    dtypes
+    (fun (Dtype dt) ->
+      (* A third rounds in each dtype but float64. *)
+      let third = of_floats f32 [| 2; 3 |] (Array.make 6 (1. /. 3.)) in
+      let bias = Nx.P (Nx.ones dt [| 2 |]) in
+      let t =
+        record
+          ~base:
+            (Archive.of_list
+               [ ("h.weight", Nx.P third); ("m.weight", Nx.P third) ])
+          ()
+      in
+      let a =
+        Archive.of_list
+          [ ("m.bias", bias); ("m.weight", Nx.P (Nx.zeros dt [| 2; 3 |])) ]
+      in
+      equal entries
+        [
+          ("h.weight", entry_of (Nx.P third));
+          ("m.bias", entry_of bias);
+          ("m.weight", entry_of (Nx.P (Nx.cast dt third)));
+        ]
+        (entries_of (Peft.with_base t a)))
+
+let with_base_refuses () =
+  let t =
+    record
+      ~base:(Archive.of_list [ ("m.weight", Nx.P (Nx.zeros f32 [| 2; 3 |])) ])
+      ()
+  in
+  raises
+    (Failure
+       (by_with ^ ": m.weight: shape [2; 3] in base, [3; 2] in the checkpoint"))
+    (fun () ->
+      Peft.with_base t
+        (Archive.of_list
+           [ ("m.weight", Nx.P (Nx.zeros Nx.float16 [| 3; 2 |])) ]))
+
+(* of_adapters, after training *)
+
+(* A record that load read, laid on its model, its adapters trained and held
+   again: every field but the factors is the file's. *)
+let of_adapters_keeps () =
+  let t = Peft.load f32 (golden // "raven" // "tied") in
+  is_some ~msg:"the fixture's base_model" t.base_model;
+  is_some ~msg:"the fixture's revision" t.revision;
+  not_equal ~msg:"the fixture's dropout" float_exact 0. t.dropout;
+  not_equal ~msg:"the fixture's base" (list string) [] (Archive.names t.base);
+  let targets = targets ~tied:true in
+  let model =
+    tiny f32 ~tied:true (Peft.with_base t (stored_checkpoint ~tied:true))
+  in
+  let adapters_s =
+    T.(nest (module Tiny) (option (instantiate (module Lora))))
+  in
+  let trained =
+    T.map adapters_s
+      (fun _ x -> Nx.add x x)
+      (Peft.to_adapters (module Tiny) ~targets t model)
+  in
+  let doubled =
+    List.map (fun (m, (l : _ Lora.t)) ->
+        (m, { Lora.a = Nx.mul_s l.a 2.; b = Nx.mul_s l.b 2. }))
+  in
+  let expected =
+    { t with linear = doubled t.linear; embedding = doubled t.embedding }
+  in
+  let written = Peft.of_adapters (module Tiny) ~targets t trained in
+  same_record ~msg:"held" expected written;
+  let dir = temp_dir () in
+  Peft.save dir written;
+  same_record ~msg:"saved and loaded" expected (Peft.load f32 dir)
+
+(* merge_files *)
+
+let by_files = "Kaun_hf.Peft.merge_files"
+
+(* The golden checkpoint at [dt] in two files of a fresh directory, its block in
+   the first and the rest in the second, each with its own metadata. *)
+let split_checkpoint ~tied dt =
+  let dir = temp_dir () in
+  let stored = stored_checkpoint ~tied in
+  let entry name = (name, Nx.P (Archive.float dt name stored)) in
+  let block, rest =
+    List.partition (String.starts_with ~prefix:"blocks.") (Archive.names stored)
+  in
+  List.map
+    (fun (file, names, metadata) ->
+      let path = dir // file in
+      Nx_io.save_safetensors ~metadata path
+        (Archive.of_list (List.map entry names));
+      path)
+    [
+      ("model-00001-of-00002.safetensors", block, [ ("format", "pt") ]);
+      ( "model-00002-of-00002.safetensors",
+        rest,
+        [ ("format", "pt"); ("part", "2") ] );
+    ]
+
+(* The entries of [file] merged: each as with_base gives it, an adapted module's
+   weight as Lora.merge merges it. *)
+let merged_entries (type c) (dt : (float, c) Nx.dtype) (t : _ Peft.t) file =
+  let a = Peft.with_base t (Nx_io.load_safetensors file) in
+  let adapter name =
+    if not (String.ends_with ~suffix:".weight" name) then None
+    else
+      let m =
+        String.sub name 0 (String.length name - String.length ".weight")
+      in
+      List.assoc_opt m (t.linear @ t.embedding)
+  in
+  let merged name =
+    let w = Archive.float dt name a in
+    match adapter name with
+    | Some l -> (name, entry_of (Nx.P (Lora.merge ~scale:t.scale l w)))
+    | None -> (name, entry_of (Nx.P w))
+  in
+  List.map merged (Archive.names (Nx_io.load_safetensors file))
+
+let params_of m =
+  List.rev
+    (T.Payload.fold
+       (module Tiny)
+       (fun path x acc -> (T.Path.to_string path, entry_of (Nx.P x)) :: acc)
+       m [])
+
+let out dir file = dir // Filename.basename file
+
+let merge_files_law =
+  cases "merge_files writes each entry as Lora.merge merges with_base's"
+    ~id:(fun (name, _, Dtype dt) -> name ^ ", " ^ Nx.Dtype.name dt)
+    [
+      ("tied", true, Dtype f32);
+      ("tied", true, Dtype Nx.bfloat16);
+      ("untied", false, Dtype Nx.float16);
+      ("untied", false, Dtype f64);
+    ]
+    (fun (name, tied, Dtype dt) ->
+      let t = Peft.load f64 (golden // name) in
+      let files = split_checkpoint ~tied dt in
+      let dir = temp_dir () // "merged" in
+      let targets = targets ~tied in
+      (* The model's paths alone are read: a model of other extents serves. *)
+      Peft.merge_files (module Tiny) ~targets t (zeros_tiny f32 ~tied) files dir;
+      equal ~msg:"the files" (list string)
+        (List.map Filename.basename files)
+        (listing dir);
+      List.iter
+        (fun file ->
+          let base = Filename.basename file in
+          equal ~msg:(base ^ "'s metadata")
+            (list (pair string string))
+            (Nx_io.load_safetensors_metadata file)
+            (Nx_io.load_safetensors_metadata (out dir file));
+          equal ~msg:base entries (merged_entries dt t file)
+            (entries_of (Nx_io.load_safetensors (out dir file))))
+        files;
+      (* The merging section's law: the model read from the merged files is the
+         merged adapted model, bit for bit. *)
+      let union fs = Archive.union (List.map Nx_io.load_safetensors fs) in
+      let m = tiny dt ~tied (Peft.with_base t (union files)) in
+      let adapted =
+        Lora.adapted
+          (module Tiny)
+          ~scale:t.scale m
+          (Peft.to_adapters (module Tiny) ~targets t m)
+      in
+      equal ~msg:"the merged model"
+        (list (pair string entry))
+        (params_of (Lora.merged (module Tiny) adapted))
+        (params_of (tiny dt ~tied (union (List.map (out dir) files)))))
+
+(* A tied model whose checkpoint stores the head's weight too, and a file that
+   adapts the table alone. Merging the table would change the head, which PEFT's
+   model reads without the adapter. *)
+let merge_files_tied_table () =
+  let t =
+    record
+      ~embedding:
+        [ ("embed_tokens", adapter f32 ~rank:2 ~outputs:11 ~inputs:6 ()) ]
+      ()
+  in
+  let files = split_checkpoint ~tied:false f32 in
+  is_some ~msg:"the checkpoint's head"
+    (Archive.find "lm_head.weight" (Nx_io.load_safetensors (List.nth files 1)));
+  let dir = temp_dir () // "merged" in
+  raises
+    (Failure
+       (by_files
+      ^ ": tok.table: embed_tokens has an adapter and lm_head has none: one \
+         side of a tied table"))
+    (fun () ->
+      Peft.merge_files
+        (module Tiny)
+        ~targets:(targets ~tied:true) t
+        (zeros_tiny f32 ~tied:true)
+        files dir);
+  equal ~msg:"dir exists" bool false (Sys.file_exists dir)
+
+let merge_files_refuses =
+  let up = adapter f32 ~rank:1 ~outputs:8 ~inputs:6 () in
+  let table = adapter f32 ~rank:2 ~outputs:11 ~inputs:6 () in
+  let head = adapter f32 ~rank:1 ~outputs:11 ~inputs:6 () in
+  let merge ?(tied = false) ?(targets = targets ~tied) ?(dt = Dtype f32) ?files
+      t dir =
+    let (Dtype dt) = dt in
+    let files =
+      match files with Some f -> f () | None -> split_checkpoint ~tied dt
+    in
+    Peft.merge_files (module Tiny) ~targets t (zeros_tiny f32 ~tied) files dir
+  in
+  let both path =
+    match T.Path.to_string path with
+    | "up.w" | "down.w" -> Some (Peft.Linear "blocks.0.up")
+    | _ -> None
+  in
+  (* The block's file, and one whose head is an 8-bit float. *)
+  let float8_head () =
+    let dir = temp_dir () in
+    let second = dir // "model-00002-of-00002.safetensors" in
+    Nx_io.save_safetensors second
+      (Archive.of_list
+         [
+           ("embed_tokens.weight", Nx.P (Nx.zeros f32 [| 11; 6 |]));
+           ("lm_head.weight", Nx.P (Nx.zeros Nx.float8_e4m3fn [| 11; 6 |]));
+         ]);
+    [ List.hd (split_checkpoint ~tied:false f32); second ]
+  in
+  (* Two files of one name, in two directories. *)
+  let twice () =
+    let first = List.hd (split_checkpoint ~tied:false f32) in
+    let other = temp_dir () // Filename.basename first in
+    Nx_io.save_safetensors other (Nx_io.load_safetensors first);
+    split_checkpoint ~tied:false f32 @ [ other ]
+  in
+  let row name exn call = (name, exn, call) in
+  cases "merge_files raises before it writes a file, and makes no directory"
+    ~id:(fun (name, _, _) -> name)
+    [
+      row "a module whose weight no file holds"
+        (Failure (by_files ^ ": lm_head: no entry lm_head.weight in the files"))
+        (merge
+           ~files:(fun () -> split_checkpoint ~tied:true f32)
+           (record ~linear:[ ("lm_head", head) ] ()));
+      row "a tied table whose weight no file holds"
+        (Failure
+           (by_files
+          ^ ": embed_tokens: no entry embed_tokens.weight in the files"))
+        (merge ~tied:true
+           ~files:(fun () -> [ List.hd (split_checkpoint ~tied:true f32) ])
+           (record
+              ~linear:[ ("lm_head", table) ]
+              ~embedding:[ ("embed_tokens", table) ]
+              ()));
+      row "a module that no target names"
+        (Failure
+           (by_files
+          ^ ": layers.9.q: an adapter that no parameter of the model names (1 \
+             of 1)"))
+        (merge (record ~linear:[ ("layers.9.q", up) ] ()));
+      row "a linear adapter at an embedding target"
+        (Failure
+           (by_files
+          ^ ": tok.table: embed_tokens: a linear adapter, an embedding asked \
+             for"))
+        (merge (record ~linear:[ ("embed_tokens", table) ] ()));
+      row "two paths that name one module"
+        (Invalid_argument
+           (by_files ^ ": down.w: names blocks.0.up, as up.w does"))
+        (merge ~targets:both (record ~linear:[ ("blocks.0.up", up) ] ()));
+      row "an entry of base at another shape"
+        (Failure
+           (by_files
+          ^ ": embed_tokens.weight: shape [6; 11] in base, [11; 6] in the \
+             checkpoint"))
+        (merge
+           (record
+              ~linear:[ ("blocks.0.up", up) ]
+              ~base:
+                (Archive.of_list
+                   [ ("embed_tokens.weight", Nx.P (Nx.zeros f32 [| 6; 11 |])) ])
+              ()));
+      row "an 8-bit float weight in the second file"
+        (Failure
+           (by_files ^ ": lm_head.weight: dtype float8_e4m3fn is not "
+          ^ four_names))
+        (fun dir ->
+          merge ~files:float8_head (record ~linear:[ ("lm_head", head) ] ()) dir);
+      row "factors that do not fit the weight"
+        (Invalid_argument
+           (by_files
+          ^ ": blocks.0.up.weight: Lora.place: factors a [1; 8] and b [6; 1] \
+             are not [r; 6] and [8; r], as the matrix [8; 6] takes"))
+        (merge
+           (record
+              ~linear:
+                [ ("blocks.0.up", adapter f32 ~rank:1 ~outputs:6 ~inputs:8 ()) ]
+              ()));
+      row "a float64 weight and float32 factors"
+        (Invalid_argument
+           (by_files
+          ^ ": blocks.0.up.weight: Lora.place: float64 is not exact into the \
+             adapter's float32"))
+        (merge ~dt:(Dtype f64) (record ~linear:[ ("blocks.0.up", up) ] ()));
+      row "two files of one name"
+        (Invalid_argument
+           (by_files
+          ^ ": model-00001-of-00002.safetensors: two files of this name"))
+        (fun dir ->
+          merge ~files:twice (record ~linear:[ ("blocks.0.up", up) ] ()) dir);
+      (* 1e39 / 1 is finite as a float and past float32's largest. *)
+      row "a multiplier not finite at the factors' dtype"
+        (Invalid_argument
+           (by_files
+          ^ ": blocks.0.up.weight: Lora.apply: multiplier 1e+39 is not finite \
+             in the adapter's float32"))
+        (merge
+           (record ~scale:(Lora.Alpha 1e39) ~linear:[ ("blocks.0.up", up) ] ()));
+    ]
+    (fun (_, exn, call) ->
+      let dir = temp_dir () // "merged" in
+      raises exn (fun () -> call dir);
+      equal ~msg:"dir exists" bool false (Sys.file_exists dir))
+
+(* A second file whose metadata gives a key twice, written by hand: the header's
+   length, the header, then the zero bytes of two [11; 6] float32 arrays. *)
+let metadata_twice dir =
+  let header =
+    {|{"__metadata__":{"part":"2","part":"3"},|}
+    ^ {|"embed_tokens.weight":{"dtype":"F32","shape":[11,6],"data_offsets":[0,264]},|}
+    ^ {|"lm_head.weight":{"dtype":"F32","shape":[11,6],"data_offsets":[264,528]}}|}
+  in
+  let length = Bytes.create 8 in
+  Bytes.set_int64_le length 0 (Int64.of_int (String.length header));
+  let path = dir // "model-00002-of-00002.safetensors" in
+  write path (Bytes.to_string length ^ header ^ String.make 528 '\000');
+  path
+
+let merge_files_metadata_twice () =
+  let first = List.hd (split_checkpoint ~tied:false f32) in
+  let files = [ first; metadata_twice (temp_dir ()) ] in
+  let dir = temp_dir () // "merged" in
+  raises_match
+    (fun e -> Exn.failure ~sub:"part" e)
+    (fun () ->
+      Peft.merge_files
+        (module Tiny)
+        ~targets:(targets ~tied:false)
+        (record
+           ~linear:
+             [ ("blocks.0.up", adapter f32 ~rank:1 ~outputs:8 ~inputs:6 ()) ]
+           ())
+        (zeros_tiny f32 ~tied:false)
+        files dir);
+  equal ~msg:"dir exists" bool false (Sys.file_exists dir)
+
+(* Base entries that differ from the checkpoint's: one under an adapter and the
+   head, which no adapter targets. Each is written from base. *)
+let merge_files_base () =
+  let up = adapter f32 ~rank:1 ~outputs:8 ~inputs:6 () in
+  let up_w = Nx.full f32 [| 8; 6 |] 0.25
+  and head = Nx.full f32 [| 11; 6 |] 0.5 in
+  let t =
+    record
+      ~linear:[ ("blocks.0.up", up) ]
+      ~base:
+        (Archive.of_list
+           [ ("blocks.0.up.weight", Nx.P up_w); ("lm_head.weight", Nx.P head) ])
+      ()
+  in
+  let files = split_checkpoint ~tied:false f32 in
+  let stored = Archive.union (List.map Nx_io.load_safetensors files) in
+  let differs name x =
+    not_equal
+      ~msg:(name ^ " in the checkpoint")
+      entry (entry_of (Nx.P x))
+      (entry_of (Nx.P (Archive.float f32 name stored)))
+  in
+  differs "blocks.0.up.weight" up_w;
+  differs "lm_head.weight" head;
+  let dir = temp_dir () // "merged" in
+  Peft.merge_files
+    (module Tiny)
+    ~targets:(targets ~tied:false) t
+    (zeros_tiny f32 ~tied:false)
+    files dir;
+  let merged =
+    Archive.union (List.map (fun f -> Nx_io.load_safetensors (out dir f)) files)
+  in
+  let written name = entry_of (Nx.P (Archive.float f32 name merged)) in
+  equal ~msg:"the adapted entry" entry
+    (entry_of (Nx.P (Lora.merge ~scale:t.scale up up_w)))
+    (written "blocks.0.up.weight");
+  equal ~msg:"the head" entry (entry_of (Nx.P head)) (written "lm_head.weight")
+
+let merge_files_own_directory () =
+  let files = split_checkpoint ~tied:false f32 in
+  let dir = Filename.dirname (List.hd files) in
+  let before = listing dir in
+  raises
+    (Invalid_argument
+       (Printf.sprintf "%s: %s: the directory of %s" by_files dir
+          (List.hd files)))
+    (fun () ->
+      Peft.merge_files
+        (module Tiny)
+        ~targets:(targets ~tied:false)
+        (record
+           ~linear:
+             [ ("blocks.0.up", adapter f32 ~rank:1 ~outputs:8 ~inputs:6 ()) ]
+           ())
+        (zeros_tiny f32 ~tied:false)
+        files dir);
+  equal ~msg:"the directory" (list string) before (listing dir)
+
+(* The second file's path is a directory that is not empty, which no file can
+   replace. *)
+let merge_files_fails_partway () =
+  let t = Peft.load f32 (golden // "tied") in
+  let files = split_checkpoint ~tied:true f32 in
+  let first = List.hd files and second = List.nth files 1 in
+  let dir = temp_dir () in
+  blocked (out dir second);
+  raises_match
+    (fun e -> Exn.failure e)
+    (fun () ->
+      Peft.merge_files
+        (module Tiny)
+        ~targets:(targets ~tied:true) t
+        (zeros_tiny f32 ~tied:true)
+        files dir);
+  equal ~msg:"the first file" entries
+    (merged_entries f32 t first)
+    (entries_of (Nx_io.load_safetensors (out dir first)));
+  equal ~msg:"the second file's path" (list string) [ "held" ]
+    (listing (out dir second));
+  equal ~msg:"dir, but the failed write's temporary file" (list string)
+    (List.map Filename.basename files)
+    (List.filter
+       (fun n -> not (String.ends_with ~suffix:".tmp" n))
+       (listing dir))
 
 let () =
   exit
@@ -2110,14 +2599,46 @@ let () =
                of_adapters_shared;
              test "is the record without modules for a model without adapters"
                of_adapters_none;
+             test "keeps every field but the factors of the record it is given"
+               of_adapters_keeps;
+           ];
+         group "with_base"
+           [
+             test
+               "adds the head of a tied model that the checkpoint does not \
+                store"
+               with_base_tied;
+             with_base_dtypes;
+             test "raises Failure on an entry of another shape"
+               with_base_refuses;
            ];
          group "merge"
            [
              merge_agrees;
              merge_other_names;
              merge_refuses;
-             test "compares an entry the file holds at the file's dtype"
+             test "compares an entry the file holds cast to the weight's dtype"
                merge_held;
              merge_as_lora;
+           ];
+         group "merge_files"
+           [
+             merge_files_law;
+             test
+               "writes base's entries where they differ from the checkpoint's"
+               merge_files_base;
+             test
+               "raises for a tied table adapted alone where the checkpoint \
+                stores the head"
+               merge_files_tied_table;
+             merge_files_refuses;
+             test
+               "raises Failure before it writes for a metadata key given twice"
+               merge_files_metadata_twice;
+             test "raises Invalid_argument for the files' own directory"
+               merge_files_own_directory;
+             test
+               "leaves the files written before a failed write, each complete"
+               merge_files_fails_partway;
            ];
        ])

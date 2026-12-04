@@ -141,10 +141,10 @@ type 'c t = {
       (** The base model's parameters that the file carries, each named as the
           base checkpoint names it, as ["model.embed_tokens.weight"]. PEFT loads
           them over the base model's, so the adapters are those of a model that
-          holds them. A caller must build its model from these entries in place
-          of the checkpoint's entries of the same names. Where the two differ, a
-          model built from the checkpoint's computes another function, and
-          {!to_adapters} cannot tell. {!merge} raises. *)
+          holds them. A caller must build its model from {!with_base}'s entries.
+          Where these differ from the checkpoint's, a model built from the
+          checkpoint alone computes another function, which {!to_adapters}
+          cannot tell. {!merge} raises. *)
 }
 (** The type for a PEFT directory of low-rank adapters. Each module is in one
     list, once. *)
@@ -221,6 +221,17 @@ val save : string -> 'c t -> unit
 
 (** {1:models Models} *)
 
+val with_base : 'c t -> Nx.host Nx_io.Archive.t -> Nx.host Nx_io.Archive.t
+(** [with_base t a] is the base checkpoint's entries [a] as PEFT loads them
+    under [t]. Each entry that [t.base] holds replaces [a]'s entry of that name,
+    cast to the dtype of [a]'s ({!Nx.cast}), and one that [a] lacks is added as
+    [t.base] holds it. The model that [t]'s adapters adapt is imported from it.
+    An entry [a] lacks is a tied head's, which an importer that ties the head
+    does not read, and {!tied_adapter} checks it against the table's.
+
+    Raises [Failure] naming the entry if [t.base] holds it at another shape than
+    [a] does. *)
+
 val tied_adapter : embedding:string -> head:string -> 'c t -> 'c adapter option
 (** [tied_adapter ~embedding ~head t] is the adapter [t] holds for a token table
     that the base model reads as [embedding]'s table and as [head]'s weight:
@@ -247,8 +258,8 @@ val to_adapters :
     [t] holds: at each parameter of path [p], the adapter of the module
     [targets p] names, if [t] has one, and [None] elsewhere. Each is placed for
     its matrix from the host ({!Kaun.Lora.place}). {!Kaun.Lora.adapted} takes
-    the result with [~scale:t.scale]. [model] must hold [t.base]'s parameters
-    ({!field-base}).
+    the result with [~scale:t.scale]. [model] must be imported from
+    {!with_base}'s entries ({!field-base}).
 
     Raises [Failure], before it places a factor:
     - naming a module of [t] that no path's target names, and how many there
@@ -261,22 +272,26 @@ val to_adapters :
     Raises [Invalid_argument] naming the path, if two paths name one module, or
     as {!Kaun.Lora.place} does. *)
 
+val empty : scale:Kaun.Lora.scale -> 'c t
+(** [empty ~scale] is the record of no module at [scale]. [dropout] is [0.],
+    [tied] is [false], [base_model] and [revision] are [None] and [base] is
+    empty. {!of_adapters} takes it for adapters that no file gave. *)
+
 val of_adapters :
   (module M : Nx.Ptree.S) ->
   targets:(Nx.Ptree.Path.t -> target option) ->
-  scale:Kaun.Lora.scale ->
+  'e t ->
   (((float, 'c, 'd) Nx.t, 'd) Kaun.Lora.t option, 'd) M.t ->
   'c t
-(** [of_adapters (module M) ~targets ~scale adapters] is the record that holds
-    [adapters] under the modules [targets] names, in name order, their factors
-    moved to the host ({!Nx.place}), which waits on their set. An adapter at
-    [Tied { embedding; head }] is held for both modules, and [tied] is [true] if
-    there is one. [dropout] is [0.], [base_model] and [revision] are [None] and
-    [base] is empty, and a caller sets them with [{ t with … }]. For a [model]
-    and a [t] that {!to_adapters} takes,
-    [to_adapters (module M) ~targets (of_adapters (module M) ~targets
-     ~scale:t.scale a) model] is [a] for
-    [a = to_adapters (module M) ~targets t model].
+(** [of_adapters (module M) ~targets t adapters] is [t] holding [adapters] in
+    the place of its own, under the modules [targets] names, in name order,
+    their factors moved to the host ({!Nx.place}), which waits on their set. An
+    adapter at [Tied { embedding; head }] is held for both modules, and [tied]
+    is [true] if there is one. Every other field is [t]'s, so adapters trained
+    from [to_adapters (module M) ~targets t model] are written with [t]'s base.
+    For such a [model] and [t],
+    [to_adapters (module M) ~targets (of_adapters (module M) ~targets t a)
+     model] is [a] for [a = to_adapters (module M) ~targets t model].
 
     Raises [Invalid_argument] naming the path, if an adapter sits where
     [targets] is [None], or two paths with adapters name one module. *)
@@ -284,16 +299,31 @@ val of_adapters :
 (** {1:merging Merging a checkpoint}
 
     A base checkpoint with [t]'s adapters merged is the checkpoint's files with
-    each adapted entry replaced by its {!merge}, each file saved under its name
-    with its metadata. Names and shapes are the base's, and so are the dtypes
-    that {!Nx_io} stores, so its index and its configuration serve unchanged. An
-    export must check two things before it writes a file, since {!merge} raises
-    for neither:
+    each entry as {!with_base} gives it and each adapted entry replaced by its
+    {!merge}, each file saved under its name with its metadata. Names and shapes
+    are the base's, and so are the dtypes that {!Nx_io} stores, so its index and
+    its configuration serve unchanged.
+
+    {!merge_files} writes it for a model whose targets name every module of [t].
+    Before it writes a file it raises [Failure] if the files hold no entry for a
+    module of [t] at a [Linear] or [Embedding] target or for a [Tied] table that
+    [t] adapts, raises as {!to_adapters} does for the model, and raises as
+    {!with_base} and {!merge} do for each entry, naming it. Let an importer read
+    each module's entry unchanged as the matrix at its path, [m] be the model it
+    imports on the host from [with_base t a], where [a] is the files' entries,
+    and [m'] the model it imports from the merged files. Then [m'] is
+    [Kaun.Lora.merged (module M) (Kaun.Lora.adapted (module M) ~scale:t.scale m
+     (to_adapters (module M) ~targets t m))], bit for bit.
+
+    A checkpoint that no [targets] maps, as one that stores several of a model's
+    matrices as one module, is merged entry by entry with {!with_base} and
+    {!merge}. The export must then check two things before it writes a file,
+    since {!merge} raises for neither:
     - Each module of [t] has its entry in the checkpoint, the module's name
       followed by [".weight"]. An adapter without one is left out of the export.
-    - Where the checkpoint ties a head to a token table and stores the table
-      once, {!tied_adapter} accepts the two modules. The head then has no entry.
-*)
+    - Where the model reads a token table as a head's weight, {!tied_adapter}
+      accepts the two modules, whether or not the checkpoint stores the head.
+      PEFT adapts a table alone as rows, and merging it changes the head too. *)
 
 val merge : 'c t -> string -> Nx.host Nx.packed -> Nx.host Nx.packed option
 (** [merge t name w] is the merged matrix of the base checkpoint's entry [name],
@@ -308,7 +338,34 @@ val merge : 'c t -> string -> Nx.host Nx.packed -> Nx.host Nx.packed option
     which layout a weight has, and a square one merges either way.
 
     Raises [Failure] naming [name] if [t] adapts it and [w]'s dtype is not
-    float16, bfloat16, float32 or float64, or [t.base] holds [name] with other
-    elements than [w]'s cast to that entry's dtype. Raises [Invalid_argument] as
-    {!Kaun.Lora.merge} does: if the factors do not fit [w], or [w]'s dtype is
-    not exact into [t]'s, as a float64 entry's into float32 factors. *)
+    float16, bfloat16, float32 or float64, or [t.base] holds [name] and [w] is
+    not that entry cast to [w]'s dtype, as {!with_base} gives it. Raises
+    [Invalid_argument] as {!Kaun.Lora.merge} does: if the factors do not fit
+    [w], or [w]'s dtype is not exact into [t]'s, as a float64 entry's into
+    float32 factors. *)
+
+val merge_files :
+  (module M : Nx.Ptree.S) ->
+  targets:(Nx.Ptree.Path.t -> target option) ->
+  'c t ->
+  ('a, 'd) M.t ->
+  string list ->
+  string ->
+  unit
+(** [merge_files (module M) ~targets t model files dir] writes the merged
+    checkpoint ({!section-merging}) of the SafeTensors files [files] to [dir],
+    each under its file name, and makes [dir] if it does not exist. [targets]
+    maps [model]'s paths as {!to_adapters} takes them, and only the paths are
+    read. Each entry at a [Linear] target must store the weight as
+    [[| outputs; inputs |]] ({!merge}).
+
+    It checks [t], [model] and the files' headers and metadata, then reads and
+    writes one file at a time, in [files]' order. A failed write leaves [dir]
+    with the files written before it, each complete, and the failed one as
+    {!Nx_io.save_safetensors} leaves it.
+
+    Raises, before it writes a file, as {!section-merging} states, as
+    {!Nx_io.load_safetensors_metadata} does, and [Invalid_argument] if two paths
+    name one module, two of [files] have one file name, or [dir] is the
+    directory of one by device and inode. Raises as {!Nx_io.save_safetensors}
+    does, and [Failure] naming [dir] if it cannot be made. *)
