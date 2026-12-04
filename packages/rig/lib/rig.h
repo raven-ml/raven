@@ -162,9 +162,9 @@ RIG_EXTERN void rig_buffers_release(int n, const value *buffers);
 enum rig_cache {
   RIG_CACHE_L1D, /* the largest level-1 data cache of a core, the
                     performance cores' where cores differ */
-  RIG_CACHE_L2,  /* a hardware thread's share of its level-2 cache, its
-                    bytes over the logical processors that share it, the
-                    smallest where they differ */
+  RIG_CACHE_L2,  /* a core's share of its level-2 cache, its bytes over
+                    the cores that share it, a core's hardware threads
+                    counted once, the largest where cores differ */
   RIG_CACHE_LAST /* the largest cache: Rig.cache_bytes of Rig.host */
 };
 

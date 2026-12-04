@@ -38,46 +38,60 @@
 
 /* Each system's read_cache answers the bytes of cache [c], 0 where it
    states none. L1D is the largest level-1 data cache of a core; L2 the
-   smallest hardware thread's share of a level-2 cache, its bytes over the
-   logical processors that share it, the whole cache where the system does
-   not say which, among the processors that state one. */
+   largest core's share of a level-2 cache, its bytes over the cores that
+   share it, the whole cache where the system does not say which. A core's
+   hardware threads count once. */
 
 #if defined(_WIN32)
 
 typedef PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX record;
 
-/* The caches' records of GetLogicalProcessorInformationEx, of [len] bytes,
-   which a first call sizes and a second fills; NULL if none. */
-static char *records(DWORD *len) {
+/* The records of [relation] from GetLogicalProcessorInformationEx, of
+   [len] bytes, which a first call sizes and a second fills; NULL if
+   none. */
+static char *records(LOGICAL_PROCESSOR_RELATIONSHIP relation, DWORD *len) {
   *len = 0;
-  GetLogicalProcessorInformationEx(RelationCache, NULL, len);
+  GetLogicalProcessorInformationEx(relation, NULL, len);
   char *rs = *len > 0 ? malloc(*len) : NULL;
   if (rs != NULL &&
-      !GetLogicalProcessorInformationEx(RelationCache, (record)rs, len)) {
+      !GetLogicalProcessorInformationEx(relation, (record)rs, len)) {
     free(rs);
     return NULL;
   }
   return rs;
 }
 
+/* The cores, of the RelationProcessorCore records [cs] of [len] bytes, in
+   every processor group, whose logical processors meet [mask]. A core lies
+   in one group. */
+static size_t cores_in(const char *cs, DWORD len, const GROUP_AFFINITY *mask) {
+  size_t n = 0;
+  for (DWORD at = 0; cs != NULL && at < len; at += ((record)(cs + at))->Size) {
+    const GROUP_AFFINITY *g = &((record)(cs + at))->Processor.GroupMask[0];
+    if (g->Group == mask->Group && (g->Mask & mask->Mask) != 0) n++;
+  }
+  return n;
+}
+
 static size_t read_cache(enum rig_cache want) {
-  DWORD len;
-  char *rs = records(&len);
+  DWORD len, clen = 0;
+  char *rs = records(RelationCache, &len);
+  char *cs = NULL;
+  if (want == RIG_CACHE_L2) cs = records(RelationProcessorCore, &clen);
   size_t best = 0;
   for (DWORD at = 0; rs != NULL && at < len; at += ((record)(rs + at))->Size) {
     const CACHE_RELATIONSHIP *c = &((record)(rs + at))->Cache;
     size_t n = c->CacheSize;
     if (want == RIG_CACHE_L2) {
       if (c->Level != 2 || c->Type == CacheInstruction) continue;
-      size_t sharing = (size_t)__builtin_popcountll(c->GroupMask.Mask);
+      size_t sharing = cores_in(cs, clen, &c->GroupMask);
       if (sharing > 0) n /= sharing;
-      if (n > 0 && (best == 0 || n < best)) best = n;
-      continue;
     }
     if (want == RIG_CACHE_L1D && !(c->Level == 1 && c->Type == CacheData))
       continue;
     if (n > best) best = n;
   }
+  free(cs);
   free(rs);
   return best;
 }
@@ -99,7 +113,10 @@ static size_t sysctl_bytes(const char *name) {
 
 /* perflevel0 is the performance cores, and each perflevel a kind of core.
    The last level is the L3 where there is one, as on Intel Macs, else
-   perflevel0's L2: macOS states no system cache, as the M1 Max's 48 MB. */
+   perflevel0's L2: macOS states no system cache, as the M1 Max's 48 MB.
+   cpusperl2 counts logical processors, two a core on Intel Macs with
+   Hyper-Threading, so a perflevel's cores sharing an L2 are cpusperl2
+   times its physicalcpu over its logicalcpu. */
 static size_t read_cache(enum rig_cache c) {
   if (c == RIG_CACHE_L1D) return sysctl_bytes("hw.perflevel0.l1dcachesize");
   if (c == RIG_CACHE_LAST) {
@@ -113,13 +130,27 @@ static size_t read_cache(enum rig_cache c) {
     size_t n = sysctl_bytes(name);
     snprintf(name, sizeof name, "hw.perflevel%zu.cpusperl2", i);
     size_t sharing = sysctl_bytes(name);
+    snprintf(name, sizeof name, "hw.perflevel%zu.physicalcpu", i);
+    size_t cores = sysctl_bytes(name);
+    snprintf(name, sizeof name, "hw.perflevel%zu.logicalcpu", i);
+    size_t threads = sysctl_bytes(name);
+    if (cores > 0 && threads > 0) sharing = sharing * cores / threads;
     if (sharing > 0) n /= sharing;
-    if (n > 0 && (best == 0 || n < best)) best = n;
+    if (n > best) best = n;
   }
   return best;
 }
 
 #elif defined(__linux__)
+
+/* Reads the first line of [path] into [buf]: 0 if there is none. */
+static int first_line(const char *path, char *buf, int n) {
+  FILE *f = fopen(path, "r");
+  if (f == NULL) return 0;
+  int ok = fgets(buf, n, f) != NULL;
+  fclose(f);
+  return ok;
+}
 
 /* Reads the first line of cpu[cpu]/cache/index[index]/[file] of
    sysfs-devices-system-cpu into [buf]: 0 if there is none. */
@@ -127,11 +158,18 @@ static int sysfs(long cpu, int index, const char *file, char *buf, int n) {
   char path[96];
   snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%ld/cache/index%d/%s",
            cpu, index, file);
-  FILE *f = fopen(path, "r");
-  if (f == NULL) return 0;
-  int ok = fgets(buf, n, f) != NULL;
-  fclose(f);
-  return ok;
+  return first_line(path, buf, n);
+}
+
+/* Whether [cpu] is the first processor of its core, the first of its
+   topology/thread_siblings_list; every processor is where the file is
+   absent. */
+static int first_of_core(long cpu) {
+  char path[96], buf[256];
+  snprintf(path, sizeof path,
+           "/sys/devices/system/cpu/cpu%ld/topology/thread_siblings_list", cpu);
+  if (!first_line(path, buf, sizeof buf)) return 1;
+  return strtol(buf, NULL, 10) == cpu;
 }
 
 /* The bytes of an index's size file, as "48K", or 0. An index whose size
@@ -144,14 +182,15 @@ static size_t size_bytes(long cpu, int index) {
   return (size_t)n << (*unit == 'M' ? 20 : *unit == 'K' ? 10 : 0);
 }
 
-/* The processors of a shared_cpu_list, as "0-3,8". */
-static size_t listed(const char *list) {
+/* The cores of the processors of a shared_cpu_list, as "0-3,8": a core's
+   processors, its hardware threads, count once. */
+static size_t cores(const char *list) {
   size_t n = 0;
   for (const char *p = list; *p >= '0' && *p <= '9';) {
     char *end;
     long first = strtol(p, &end, 10), last = first;
     if (*end == '-') last = strtol(end + 1, &end, 10);
-    n += (size_t)(last - first + 1);
+    for (long cpu = first; cpu <= last; cpu++) n += first_of_core(cpu);
     if (*end != ',') break;
     p = end + 1;
   }
@@ -159,7 +198,7 @@ static size_t listed(const char *list) {
 }
 
 /* The bytes of [cpu]'s data or unified cache at [level], or 0, and in
-   [sharing] the processors that share it. */
+   [sharing] the cores that share it. */
 static size_t level_bytes(long cpu, int level, size_t *sharing) {
   char buf[256];
   for (int i = 0; sysfs(cpu, i, "level", buf, sizeof buf); i++) {
@@ -168,7 +207,7 @@ static size_t level_bytes(long cpu, int level, size_t *sharing) {
         strcmp(buf, "Instruction\n") == 0)
       continue;
     if (sysfs(cpu, i, "shared_cpu_list", buf, sizeof buf))
-      *sharing = listed(buf);
+      *sharing = cores(buf);
     return size_bytes(cpu, i);
   }
   return 0;
@@ -190,12 +229,8 @@ static size_t read_cache(enum rig_cache c) {
   for (long cpu = 0; cpu < cpus; cpu++) {
     size_t sharing = 0;
     size_t n = level_bytes(cpu, c == RIG_CACHE_L1D ? 1 : 2, &sharing);
-    if (c == RIG_CACHE_L1D) {
-      if (n > best) best = n;
-      continue;
-    }
-    if (sharing > 0) n /= sharing;
-    if (n > 0 && (best == 0 || n < best)) best = n;
+    if (c == RIG_CACHE_L2 && sharing > 0) n /= sharing;
+    if (n > best) best = n;
   }
   return best;
 }
