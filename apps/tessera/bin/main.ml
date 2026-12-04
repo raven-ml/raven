@@ -745,15 +745,25 @@ let rec rm_rf path =
 let json_text json =
   Result.error_to_failure (Jsont_bytesrw.encode_string Jsont.json json)
 
-(* [file] holding [json], whole or not at all, even after a crash. A refused
-   rename's file is removed. *)
+(* [file] holding [json], whole or not at all: written beside it, then renamed
+   over it. A failed write's file is removed. *)
 let write_json file json =
   let text = json_text json in
+  let tmp, oc =
+    Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o666
+      ~temp_dir:(Filename.dirname file)
+      ("." ^ Filename.basename file ^ ".")
+      ".tmp"
+  in
   try
-    Rig_disk.replace file (fun fd ->
-        ignore (Unix.write_substring fd text 0 (String.length text)))
-  with Unix.Unix_error (_, "rename", temp) as e ->
-    (try Sys.remove temp with Sys_error _ -> ());
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr oc)
+      (fun () ->
+        output_string oc text;
+        close_out oc);
+    Sys.rename tmp file
+  with e ->
+    (try Sys.remove tmp with Sys_error _ -> ());
     raise e
 
 (* The longitude and latitude bounds of [g]'s boundary, 21 points between each

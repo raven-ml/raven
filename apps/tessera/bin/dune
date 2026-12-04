@@ -9,7 +9,6 @@
   nx
   nx.io
   nx.ragged
-  rig.disk
   rig.gpus
   rune
   vega
