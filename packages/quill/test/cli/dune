@@ -30,7 +30,7 @@
  (deps %{bin:quill-policy}))
 
 ; Live pages are not supported on Windows. The other crams here need a POSIX
-; shell beside quill: signal and interrupt send signals (pgrep, kill -HUP) and
+; shell beside quill: signal and interrupt send signals (kill -HUP) and
 ; interrupt runs a shell script as dune; runner runs a script as a runner and
 ; denies a directory by its mode; refusals passes quill the shell's $PWD in
 ; OCAMLPATH, a path a native Windows program does not read.
