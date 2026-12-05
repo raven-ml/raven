@@ -278,6 +278,10 @@ let check (Case { dtype = dt; shape = s; pieces; flipped; _ }) compiled =
     (List.length held = 2 && one ~computed:false);
   cover "one computed piece" (one ~computed:true);
   cover "several pieces" (List.length over > 1);
+  cover "several views apart over the background"
+    (List.length over > 1
+    && List.for_all (fun p -> not p.computed) viewing
+    && Array.for_all (fun n -> n <= 1) (hits s over));
   cover "pieces that tile"
     (List.length held > 1 && Array.for_all (fun n -> n = 1) h);
   cover "pieces that overlap" (Array.exists (fun n -> n > 1) h);

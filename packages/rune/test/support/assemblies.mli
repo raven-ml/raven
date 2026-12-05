@@ -36,12 +36,12 @@ val law : (module Nx.Devices) -> t -> unit
 (** [law s c] checks that the assembly compiled on [s]'s first device, its
     arguments placed there, gives eager's bits on the host, with no call
     evaluated. It covers no piece, one view over the fill and over a piece that
-    holds every element, one computed piece, several pieces, pieces that tile
-    and that overlap, regions by steps and backwards, a region whose steps
-    reach past its axis, 33 pieces or more, a stack along the minor axis,
-    complex and by steps or backwards among them, dense pieces among
-    elements no piece holds, the value read flipped, and complex and sub-byte
-    dtypes. *)
+    holds every element, one computed piece, several pieces, several views that
+    share no element over the background, pieces that tile and that overlap,
+    regions by steps and backwards, a region whose steps reach past its axis, 33
+    pieces or more, a stack along the minor axis, complex and by steps or
+    backwards among them, dense pieces among elements no piece holds, the value
+    read flipped, and complex and sub-byte dtypes. *)
 
 val laws : (module Nx.Devices) -> t list -> unit
 (** [laws s cs] is [law s] of each case, the assemblies compiled as one program

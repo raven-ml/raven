@@ -761,3 +761,103 @@ let bitcast ~src:(D.Any s as src) (D.Any t as d) shape x =
           else code (split bt (8 / bt) bytes)
     in
     Shape.reshape node (dims d (Array.of_list out))
+
+(* Widened reads
+
+   A cast into a dtype that holds each of its operand's values lowers to a cast,
+   a boolean's truth test then its cast, or a narrow float's decode, then a
+   cast: nodes that read its operand's node alone, along a path of sources the
+   lowering fixes. [widened] follows each pair's path from [u] to a candidate
+   and builds that pair's cast of it, which is [u] exactly when it is [u]'s
+   node, as nodes are hash-consed. *)
+
+(* Stdlib's comparisons and connectives, which this file's node operators
+   shadow. *)
+open Stdlib
+
+let widens (D.Any s) (D.Any d) = D.exact s d && D.bits s < D.bits d
+
+(* A pair's cast as a path: the operation of the cast's node, and from it to its
+   operand's node each step's operation and the index of the source taken. *)
+type path = { src : D.any; dst : D.any; root : Op.t; steps : (Op.t * int) list }
+
+(* The first path from [u] down to [p], by levels, so the shortest. *)
+let path_to p u =
+  let seen = Ops.Tbl.create 16 in
+  let rec level = function
+    | [] -> None
+    | paths -> (
+        match List.find_opt (fun (v, _) -> v == p) paths with
+        | Some (_, steps) -> Some (List.rev steps)
+        | None ->
+            let below (v, steps) =
+              List.filter
+                (fun (w, _) ->
+                  let novel = not (Ops.Tbl.mem seen w) in
+                  if novel then Ops.Tbl.add seen w ();
+                  novel)
+                (List.mapi (fun i w -> (w, (Ops.op v, i) :: steps)) (Ops.src v))
+            in
+            level (List.concat_map below paths))
+  in
+  level [ (u, []) ]
+
+(* The paths of the widening pairs of real dtypes whose cast makes a node of
+   tolk's type [t] and computes. *)
+let paths_into t =
+  let reals = List.filter (fun (D.Any d) -> not (D.is D.Complex d)) D.all in
+  let path src dst =
+    let p = Shape.param ~shape:[ Ops.Int 4 ] 0 (dtype src) in
+    let u = cast ~src dst p in
+    match path_to p u with
+    | None | Some [] -> None
+    | Some steps -> Some { src; dst; root = Ops.op u; steps }
+  in
+  List.concat_map
+    (fun s ->
+      List.filter_map
+        (fun d ->
+          if widens s d && Dtype.equal (dtype d) t then path s d else None)
+        reals)
+    reals
+
+(* The paths into each type a compilation has asked for, built on first use so
+   that a program that compiles no widening builds none. A domain that loses the
+   race to add a type built the same paths. *)
+let built : (Dtype.t * path list) list Atomic.t = Atomic.make []
+
+let rec paths t =
+  let known = Atomic.get built in
+  match List.find_opt (fun (t', _) -> Dtype.equal t t') known with
+  | Some (_, ps) -> ps
+  | None ->
+      let ps = paths_into t in
+      if Atomic.compare_and_set built known ((t, ps) :: known) then ps
+      else paths t
+
+(* The node a path reaches from [u], where each node on the way has the path's
+   operation and source. *)
+let rec follow u = function
+  | [] -> Some u
+  | (op, i) :: rest -> (
+      if not (Op.equal (Ops.op u) op) then None
+      else
+        match List.nth_opt (Ops.src u) i with
+        | Some v -> follow v rest
+        | None -> None)
+
+let widened u =
+  let op = Ops.op u in
+  let narrowest best { src = D.Any s as src; dst; root; steps } =
+    let narrower =
+      match best with Some (D.Any b, _) -> D.bits s < D.bits b | None -> true
+    in
+    if (not (Op.equal root op)) || not narrower then best
+    else
+      match follow u steps with
+      | Some x
+        when Dtype.equal (Ops.dtype x) (dtype src) && cast ~src dst x == u ->
+          Some (src, x)
+      | _ -> best
+  in
+  Option.map snd (List.fold_left narrowest None (paths (Ops.dtype u)))

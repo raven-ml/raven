@@ -1358,11 +1358,13 @@ let test_stack_memory () =
   at_most int ~msg:"the sum held" ~than:(bytes / 2) (within (bytes / 2) summed);
   ignore (Sys.opaque_identity xs)
 
-(* One view over its background is selected in its reader's kernel: a pad
-   of an argument, a row set into an argument and a pad of zeros made like an
+(* Views that share no element, over their background, are selected in their
+   reader's kernel: a pad of an argument, a row set into an argument, two rows
+   set into it, an argument beside itself, and a pad of zeros made like an
    argument, a constant converted, each read by a sum, hold no storage of the
-   assembly, so a first call fits a budget of less than
-   the argument's bytes above what the device held before it. *)
+   assembly, so a first call fits a budget of less than the argument's bytes
+   above what the device held before it. So do 64 columns of four arguments,
+   whose sum reads each element once, within less than the assembly's bytes. *)
 let test_selection_memory () =
   Compiled.here ();
   let n = 1024 in
@@ -1388,10 +1390,60 @@ let test_selection_memory () =
     (fun () ->
       Rune.jit (pair_fn ()) (fun m v -> Nx.sum (Nx.set [ Nx.I 3 ] v m)) m v);
   first
+    ((4 * 32 * 32) - 1)
+    (fun () ->
+      Rune.jit (pair_fn ())
+        (fun m v -> Nx.sum (Nx.set [ Nx.I 3 ] v (Nx.set [ Nx.I 7 ] v m)))
+        m v);
+  first
+    ((4 * n) - 1)
+    (fun () -> Rune.jit' (fun x -> Nx.sum (Nx.concatenate ~axis:0 [ x; x ])) x);
+  first
     ((4 * n) - 1)
     (fun () ->
       let zeros x = Nx.pad [| (0, 3 * n) |] 0. (Nx.zeros_like x) in
-      Rune.jit' (fun x -> Nx.sum (zeros x)) x)
+      Rune.jit' (fun x -> Nx.sum (zeros x)) x);
+  let ms =
+    List.init 4 (fun k ->
+        Nx.place Memory.On.on (Nx.full f32 [| 32; 32 |] (Float.of_int k)))
+  in
+  let columns ms =
+    let ms = Array.of_list ms in
+    let column i = Nx.slice [ A; R (i / 4, (i / 4) + 1) ] ms.(i mod 4) in
+    Nx.concatenate ~axis:1 (List.init 64 column)
+  in
+  first
+    ((4 * 32 * 64) - 1)
+    (fun () ->
+      Rune.jit
+        T.(list tensor @-> returns tensor)
+        (fun ms -> Nx.sum (columns ms))
+        ms)
+
+(* An assembly a scan's step stacks is built in its row of the stacked output: a
+   row's sines padded to 1024, and its sines beside the cosines of it padded to
+   992, take the bytes of a step that stacks the sines of the row padded to
+   1024, a map that holds no storage of its own but the output. *)
+let test_stacked_assembly () =
+  Compiled.here ();
+  let xs = Nx.Rng.normal ~key:(Nx.Rng.key 2) f32 [| 8; 32 |] in
+  let stacked step =
+    let f xs =
+      snd
+        (Rune.scan T.tensor T.tensor T.tensor
+           (fun c x -> (c, step x))
+           ~init:(Nx.scalar f32 0.) xs)
+    in
+    let on_host (r, _) = Rig.equal r Rig.host in
+    snd (List.find on_host (Rune.footprint T.(tensor @-> returns tensor) f xs))
+  in
+  let map = stacked (fun x -> Nx.sin (Nx.pad [| (0, 992) |] 0. x)) in
+  equal ~msg:"a pad" int map
+    (stacked (fun x -> Nx.pad [| (0, 992) |] 0. (Nx.sin x)));
+  equal ~msg:"two pieces" int map
+    (stacked (fun x ->
+         Nx.concatenate ~axis:0
+           [ Nx.sin x; Nx.cos (Nx.pad [| (0, 960) |] 0. x) ]))
 
 (* [square (c * y)] at each integer width where [c * c] wraps to 0, [c] being
    2^(bits / 2) or the greatest power of two, the least signed value: every
@@ -4222,6 +4274,60 @@ let test_readers () =
   equal bits_t (bits ew) (bits w');
   equal bits_t (bits ev) (bits v')
 
+(* A value the program stores for several readers, as it stores [m], [x] times a
+   mask, that a product and a sum read, is computed into the storage of a result
+   that returns it, a donated argument's included: [m], returned beside the
+   reversed [x], which reads [x] at other indices and takes no memory, and
+   beside [m]'s sum, lies in [x]'s memory, and the reversal reads [x] as it was.
+   So which result takes [x] changes no byte: [m] and [x + 1] take as much in
+   either order. And donating [x] takes no more than keeping it, beside the
+   product and beside [m] returned twice. Each call gives eager's values. *)
+let test_lent_stage () =
+  Compiled.here ();
+  let address x = Nx.Repr.read ~by:"test" x Nx_array.buffer in
+  let x () = Nx.create f32 [| 64; 64 |] (Array.init 4096 Float.of_int) in
+  let k = Nx.Rng.key 5 in
+  let masked (k, x) =
+    let mask = Nx.Rng.bernoulli ~key:k (Nx.full_like x 0.9) in
+    let m = Nx.mul x (Nx.cast f32 mask) in
+    (m, Nx.add (Nx.mul x m) (Nx.sum ~axes:[ 0 ] ~keepdims:true m))
+  in
+  let arg = T.(pair Nx.Rng.ptree tensor) in
+  let two = T.(arg @-> returns (pair tensor tensor)) in
+  let three = T.(arg @-> returns (triple tensor tensor tensor)) in
+  let f (k, x) =
+    let m, _ = masked (k, x) in
+    (m, Nx.flip x, Nx.sum ~axes:[ 0 ] m)
+  in
+  let em, ef, es = f (k, x ()) in
+  let x0 = x () in
+  let b = address x0 in
+  let m, r, s = Rune.jit three f (k, Nx.donate x0) in
+  equal ~msg:"the mask in the argument's memory" memory_t b (address m);
+  equal ~msg:"the mask" bits_t (bits em) (bits m);
+  equal ~msg:"the argument as it was, reversed" bits_t (bits ef) (bits r);
+  equal ~msg:"the mask's sum" bits_t (bits es) (bits s);
+  let bytes s f ~donated =
+    let x = if donated then Nx.donate (x ()) else x () in
+    let on_host (r, _) = Rig.equal r Rig.host in
+    snd (List.find on_host (Rune.footprint s f (k, x)))
+  in
+  let first (k, x) = (fst (masked (k, x)), Nx.add_s x 1.) in
+  let second (k, x) = (Nx.add_s x 1., fst (masked (k, x))) in
+  equal ~msg:"(m, x + 1) donated, as (x + 1, m)" int
+    (bytes two second ~donated:true)
+    (bytes two first ~donated:true);
+  let twice (k, x) =
+    let m, y = masked (k, x) in
+    (m, m, y)
+  in
+  at_most ~msg:"(m, y) donated" int
+    ~than:(bytes two masked ~donated:false)
+    (bytes two masked ~donated:true);
+  at_most ~msg:"(m, m, y) donated" int
+    ~than:(bytes three twice ~donated:false)
+    (bytes three twice ~donated:true)
+
 (* A donated argument that a compiled remat's backward pass reads lends to a
    result that reads it at its own index: the backward pass reads it as it was,
    before the store over it. *)
@@ -5083,6 +5189,1031 @@ let test_scatter_lends () =
   let took, y = in_place (Rune.jit' f) (m ()) in
   equal bits_t expected (bits y);
   takes ~msg:"in place" true took
+
+(* Widened results
+
+   A remat's backward pass and a scan's step are calls compiled on their own. A
+   result of one that casts a narrower value to a dtype holding each of its
+   values in more bits, moved, reshaped or assembled over a fill the narrower
+   dtype holds exactly, is stored narrow and cast where it is read; one the
+   program returns or passes on, directly or through a copy or a reshape, keeps
+   its type. Either way the call gives eager's bits. *)
+
+type widening = Widening : ('v, 'a) Nx.dtype * ('w, 'b) Nx.dtype -> widening
+
+let float_widenings =
+  [
+    Widening (Nx.bfloat16, f32);
+    Widening (Nx.float16, f32);
+    Widening (Nx.bfloat16, f64);
+    Widening (f32, f64);
+  ]
+
+let widenings =
+  float_widenings
+  @ [
+      Widening (Nx.int8, Nx.int32);
+      Widening (Nx.uint8, f32);
+      Widening (Nx.int16, Nx.int64);
+      Widening (Nx.float8_e4m3fn, f32);
+      Widening (Nx.float8_e5m2, Nx.float16);
+      Widening (Nx.complex64, Nx.complex128);
+    ]
+
+(* How the result places the cast's elements: [Inner] casts a placed value,
+   [Outer] places a cast one. [Padded] pads with the case's fill. [Pieces] keeps
+   the first row and the rows from the third on, under a row of the fill: an
+   assembly of several pieces, whose gradient is an assembly of two pieces over
+   zeros. [Thirds] concatenates three runs of rows, each cast on its own at
+   either position: the gradient of a fused weight's three parts.
+   [Column_pieces] and [Column_thirds] are [Pieces] and [Thirds] along the
+   columns, [Interleaved] the even columns then the odd ones, [Evens_and_one]
+   the even columns then the second, and [Overlapping] two runs of columns that
+   share one, each part cast on its own: on a weight cut along its rows, each
+   part's gradient is pieces of the weight's, and two parts that share a column
+   add there. [Transposed_parts], [Flattened_parts] and [Broadcast_parts] are
+   two parts of the weight's transpose, of its flattening and of a broadcast of
+   it, whose gradients' pieces move back through that movement. *)
+type move =
+  | Same
+  | Transposed
+  | Flipped
+  | Sliced
+  | Strided
+  | Reshaped
+  | Padded
+  | Broadcast
+  | Twice
+  | Pieces
+  | Thirds
+  | Column_pieces
+  | Column_thirds
+  | Interleaved
+  | Evens_and_one
+  | Overlapping
+  | Transposed_parts
+  | Flattened_parts
+  | Broadcast_parts
+
+let all_moves =
+  [|
+    Same;
+    Transposed;
+    Flipped;
+    Sliced;
+    Strided;
+    Reshaped;
+    Padded;
+    Broadcast;
+    Twice;
+    Pieces;
+    Thirds;
+    Transposed_parts;
+    Flattened_parts;
+    Broadcast_parts;
+  |]
+
+type position = Inner | Outer
+
+(* What the program does with the result: [Read] adds it to itself, [Passed]
+   gives it to a remat, [Scanned] to a scan as its rows. *)
+type reader = Read | Returned | Copied | Flattened | Passed | Scanned
+type construct = Remat | Scan
+
+type widened = {
+  widening : widening;
+  construct : construct;
+  move : move;
+  position : position;
+  reader : reader;
+  rows : int;  (** A scan's steps. *)
+  shape : int * int;  (** A row's, or a remat's weight's. *)
+  fill : float;
+  values : float array;
+  across : bool;  (** Whether a remat's operands are cut across two devices. *)
+}
+
+let rows a b x =
+  let r = (Nx.shape x).(0) in
+  Nx.slice [ Nx.R (Int.min a r, Int.min b r) ] x
+
+let thirds x =
+  let r = (Nx.shape x).(0) in
+  let k = r / 3 in
+  [ rows 0 k x; rows k (2 * k) x; rows (2 * k) r x ]
+
+let cols a b x =
+  let c = (Nx.shape x).(1) in
+  Nx.slice [ Nx.A; Nx.R (Int.min a c, Int.min b c) ] x
+
+(* The parts [m] casts each of on its own, and the axis it joins them along. *)
+let parts m x =
+  let c = (Nx.shape x).(1) in
+  let k = c / 3 in
+  match m with
+  | Thirds -> Some (0, thirds x)
+  | Column_thirds -> Some (1, [ cols 0 k x; cols k (2 * k) x; cols (2 * k) c x ])
+  | Interleaved ->
+      let from i = Nx.slice [ Nx.A; Nx.Rs (i, c, 2) ] x in
+      Some (1, [ from 0; from 1 ])
+  | Evens_and_one ->
+      Some (1, [ Nx.slice [ Nx.A; Nx.Rs (0, c, 2) ] x; cols 1 2 x ])
+  | Overlapping -> Some (1, [ cols 0 (k + 1) x; cols k c x ])
+  | Transposed_parts ->
+      let t = Nx.transpose x in
+      Some (0, [ rows 0 (c / 2) t; rows (c / 2) c t ])
+  | Flattened_parts ->
+      let r = (Nx.shape x).(0) in
+      let f = Nx.reshape [| r * c |] x in
+      Some (0, [ rows 0 c f; rows c (r * c) f ])
+  | Broadcast_parts ->
+      let r = (Nx.shape x).(0) in
+      let b = Nx.broadcast_to [| 2; r; c |] x in
+      let half i lo hi = Nx.slice [ Nx.R (i, i + 1); Nx.R (lo, hi) ] b in
+      Some (1, [ half 0 0 (r / 2); half 1 (r / 2) r ])
+  | _ -> None
+
+let moved : type v s d. fill:float -> move -> (v, s, d) Nx.t -> (v, s, d) Nx.t =
+ fun ~fill m x ->
+  let r = (Nx.shape x).(0) and c = (Nx.shape x).(1) in
+  let fill = Nx.Dtype.of_float (Nx.dtype x) fill in
+  match m with
+  | Same -> x
+  | Transposed -> Nx.transpose x
+  | Flipped -> Nx.flip x
+  | Sliced -> rows 0 2 x
+  | Strided -> Nx.slice [ Nx.A; Nx.Rs (0, c, 2) ] x
+  | Reshaped -> Nx.reshape [| c; r |] x
+  | Padded -> Nx.pad [| (1, 0); (0, 2) |] fill x
+  | Broadcast -> Nx.broadcast_to [| 2; r; c |] x
+  | Twice -> Nx.flip ~axes:[ 0 ] (Nx.transpose x)
+  | Pieces ->
+      Nx.concatenate ~axis:0
+        [ rows 0 1 x; Nx.pad [| (1, 0); (0, 0) |] fill (rows 2 r x) ]
+  | Column_pieces ->
+      Nx.concatenate ~axis:1
+        [ cols 0 1 x; Nx.pad [| (0, 0); (1, 0) |] fill (cols 2 c x) ]
+  | Thirds | Column_thirds | Interleaved | Evens_and_one | Overlapping
+  | Transposed_parts | Flattened_parts | Broadcast_parts ->
+      let axis, xs = Option.get (parts m x) in
+      Nx.concatenate ~axis xs
+
+let cast_moved ~fill m position dt x =
+  match (parts m x, position) with
+  | Some (axis, xs), _ -> Nx.concatenate ~axis (List.map (Nx.cast dt) xs)
+  | None, Inner -> Nx.cast dt (moved ~fill m x)
+  | None, Outer -> moved ~fill m (Nx.cast dt x)
+
+let read : type v s d. reader -> (v, s, d) Nx.t -> (v, s, d) Nx.t =
+ fun r y ->
+  match r with
+  | Read -> Nx.add y y
+  | Returned -> y
+  | Copied -> Nx.copy y
+  | Flattened -> Nx.reshape [| -1 |] y
+  | Passed -> Rune.remat T.(tensor @-> returns tensor) Nx.neg y
+  | Scanned ->
+      snd
+        (Rune.scan T.unit T.tensor T.tensor
+           (fun () r -> ((), Nx.neg r))
+           ~init:() y)
+
+(* An array of [dt] at shape [s] from [values], integers for an integer
+   dtype. *)
+let filled (type v a) (dt : (v, a) Nx.dtype) s values =
+  let n = Array.fold_left ( * ) 1 s in
+  let at i =
+    let v = values.(i mod Array.length values) in
+    match Nx.Dtype.kind dt with
+    | Float | Complex -> v
+    | _ -> if Float.is_finite v then Float.round (Float.rem v 100.) else 7.
+  in
+  Nx.cast dt (Nx.create f64 s (Array.init n at))
+
+let move_name = function
+  | Same -> "same"
+  | Transposed -> "transposed"
+  | Flipped -> "flipped"
+  | Sliced -> "sliced"
+  | Strided -> "strided"
+  | Reshaped -> "reshaped"
+  | Padded -> "padded"
+  | Broadcast -> "broadcast"
+  | Twice -> "transposed and flipped"
+  | Pieces -> "in two pieces"
+  | Thirds -> "in three parts"
+  | Column_pieces -> "in two pieces of columns"
+  | Column_thirds -> "in three parts of columns"
+  | Interleaved -> "in even and odd columns"
+  | Evens_and_one -> "in even columns and the second"
+  | Overlapping -> "in two parts of columns that share one"
+  | Transposed_parts -> "in two parts of its transpose"
+  | Flattened_parts -> "in two parts of its flattening"
+  | Broadcast_parts -> "in two parts of a broadcast"
+
+let pp_widened ppf w =
+  let reader = function
+    | Read -> "read"
+    | Returned -> "returned"
+    | Copied -> "copied"
+    | Flattened -> "flattened"
+    | Passed -> "passed"
+    | Scanned -> "scanned"
+  in
+  let (Widening (nd, wd)) = w.widening in
+  Format.fprintf ppf "%s, %a to %a, %s %s over %h, %s, %d rows of %dx%d%s"
+    (match w.construct with Remat -> "remat" | Scan -> "scan")
+    Nx.pp_dtype nd Nx.pp_dtype wd (move_name w.move)
+    (match w.position with Inner -> "inside" | Outer -> "outside")
+    w.fill (reader w.reader) w.rows (fst w.shape) (snd w.shape)
+    (if w.across then ", cut" else "")
+
+let widened_values =
+  let open Gen in
+  let special =
+    of_list
+      [ 0.; -0.; 1.; -1.5; 3.25; 1e30; -1e-30; infinity; neg_infinity; nan ]
+  in
+  array ~size:(constant 12)
+    (frequency [ (1, special); (2, float_range (-300.) 300.) ])
+
+(* Fills: [1.5] and [0.] that every dtype here holds, [0.1] that rounds at each
+   narrower float, [300.] beyond an 8-bit integer's range, [-0.] that no integer
+   holds, [infinity] that float8_e4m3fn saturates, [65504.] float16's largest,
+   and a NaN. *)
+let fills = [ 1.5; 0.; 0.1; 300.; -0.; infinity; 65504.; nan ]
+
+(* The moves of a value cut along axis 0 that keep it cut: a strided slice along
+   axis 1, and parts along axis 1, apart or sharing a column. *)
+let cut_moves =
+  [
+    Same;
+    Transposed;
+    Strided;
+    Column_pieces;
+    Column_thirds;
+    Interleaved;
+    Evens_and_one;
+    Overlapping;
+    Transposed_parts;
+  ]
+
+let widened_cases =
+  let open Gen in
+  (let* construct = of_list [ Remat; Scan ] in
+   let* widening =
+     of_list (if construct = Remat then float_widenings else widenings)
+   in
+   let* across = if construct = Remat then bool else constant false in
+   let+ move = of_list (if across then cut_moves else Array.to_list all_moves)
+   and+ position = of_list [ Inner; Outer ]
+   and+ reader =
+     (* A scan over a value cut across two devices is evaluated. *)
+     of_list
+       ([ Read; Returned; Copied; Flattened; Passed ]
+       @ if across then [] else [ Scanned ])
+   and+ rows = of_list [ 0; 1; 3 ]
+   and+ shape = of_list [ (4, 6); (1, 6); (3, 1); (0, 6) ]
+   and+ fill = of_list fills
+   and+ values = widened_values in
+   {
+     widening;
+     construct;
+     move;
+     position;
+     reader;
+     rows;
+     shape;
+     fill;
+     values;
+     across;
+   })
+  |> with_pp pp_widened
+
+(* Every move with each construct, the result read: a remat's gradient of a cast
+   of the placed weight and a scan's placed cast, so every run compiles each
+   placement stored narrow. Then each other reader, with each construct. Then a
+   scan's rows in several pieces over each fill, at the widenings that hold it
+   or not, so every run compiles an assembly the fill keeps wide. Then a remat's
+   gradient of a cast of a strided slice of a weight cut across two devices, at
+   each widening, and of its parts along the columns, apart or sharing one, or
+   of its transpose, over values that hold zeros of both signs. *)
+let widened_examples =
+  let values = [| 1.5; -0.; nan; 3.; -2.25; infinity |] in
+  let example ?(fill = 1.5) i construct move reader =
+    {
+      widening =
+        (if construct = Remat then List.nth float_widenings (i mod 4)
+         else List.nth widenings (i mod List.length widenings));
+      construct;
+      move;
+      position = (if construct = Remat then Inner else Outer);
+      reader;
+      rows = 3;
+      shape = (4, 6);
+      fill;
+      values;
+      across = false;
+    }
+  in
+  let read i =
+    example i (if i mod 2 = 0 then Remat else Scan) all_moves.(i / 2) Read
+  in
+  let passed i =
+    example i
+      (if i mod 2 = 0 then Remat else Scan)
+      Transposed
+      [| Returned; Copied; Flattened; Passed; Scanned |].(i / 2)
+  in
+  let pieces widening fills =
+    List.map
+      (fun fill -> { (example ~fill 1 Scan Pieces Read) with widening })
+      fills
+  in
+  List.init (2 * Array.length all_moves) read
+  @ List.init 10 passed
+  @ pieces (Widening (Nx.bfloat16, f32)) fills
+  @ pieces (Widening (Nx.int8, Nx.int32)) [ 300.; -0.; 0.1 ]
+  @ pieces (Widening (Nx.float8_e4m3fn, f32)) [ infinity; -0.; 1.5 ]
+  @ pieces (Widening (Nx.float8_e5m2, Nx.float16)) [ 65504.; nan ]
+  @ pieces (Widening (Nx.complex64, Nx.complex128)) [ 1.5; 0.1 ]
+  @ List.map
+      (fun widening ->
+        { (example 0 Remat Strided Read) with widening; across = true })
+      float_widenings
+  @ List.mapi
+      (fun i (move, values) ->
+        { (example i Remat move Read) with across = true; values })
+      [
+        (Column_pieces, [| 1.5; -0.; 0.; nan; -2.25; infinity |]);
+        (Column_thirds, [| 1.5; -0.; 0.; nan; -2.25; infinity |]);
+        (Interleaved, [| 1.5; -0.; 0.; nan; -2.25; infinity |]);
+        (* The shared column adds finite values of distinct sums. *)
+        (Overlapping, [| 1.5; -0.; 3.; -2.25; 0.; 5. |]);
+        (Transposed_parts, [| 1.5; -0.; 0.; nan; -2.25; infinity |]);
+      ]
+
+(* Whether the result [w] reads is an assembly of widened pieces over a fill: a
+   gradient of a cast of a slice of the weight or of its parts apart, or a
+   scan's output that pads its cast row or assembles its cast parts. *)
+let assembled w =
+  w.reader = Read
+  &&
+  match (w.construct, w.position, w.move) with
+  | Remat, _, (Thirds | Column_thirds | Interleaved | Evens_and_one)
+  | Remat, _, (Transposed_parts | Flattened_parts | Broadcast_parts)
+  | Remat, Inner, (Sliced | Strided | Pieces | Column_pieces) ->
+      true
+  | Scan, _, Thirds | Scan, Outer, (Padded | Pieces) -> true
+  | _ -> false
+
+(* A check on the host or on two devices. *)
+type widened_check =
+  | On_host of Nx.host Batch.check
+  | On_two of Two.d Batch.check
+
+let widened_check w =
+  let (Widening (nd, wd)) = w.widening in
+  let r, c = w.shape in
+  let kind : type v s. (v, s) Nx.dtype -> string =
+   fun dt ->
+    match Nx.Dtype.kind dt with
+    | Float -> if Nx.Dtype.bits dt = 8 then "float8" else "float"
+    | Complex -> "complex"
+    | Signed | Unsigned | Boolean -> "integer"
+  in
+  cover "a remat" (w.construct = Remat);
+  cover "a cut slice" (w.across && w.move = Strided && w.reader = Read);
+  cover "parts of a cut weight"
+    (w.across && w.reader = Read
+    && List.mem w.move
+         [ Column_pieces; Column_thirds; Interleaved; Evens_and_one ]);
+  cover "parts of a cut weight that share a column"
+    (w.across && w.reader = Read && w.move = Overlapping);
+  cover "parts moved back through a movement"
+    (w.reader = Read
+    && List.mem w.move [ Transposed_parts; Flattened_parts; Broadcast_parts ]);
+  cover "parts of a cut weight moved back through a transpose"
+    (w.across && w.reader = Read && w.move = Transposed_parts);
+  cover "a scan" (w.construct = Scan);
+  cover "an integer widening" (kind nd = "integer");
+  cover "a float8 widening" (kind nd = "float8");
+  cover "a complex widening" (kind nd = "complex");
+  cover "a zero-size result" (r = 0 || w.rows = 0);
+  cover "a moved cast" (w.move <> Same && w.position = Outer);
+  cover "a cast of a moved value" (w.move <> Same && w.position = Inner);
+  cover "an assembly of widened pieces read" (assembled w);
+  cover "a result read" (w.reader = Read);
+  cover "a result passed on" (w.reader <> Read);
+  let pieces = assembled w && w.construct = Scan && w.move = Pieces in
+  cover "widened pieces over a NaN" (pieces && Float.is_nan w.fill);
+  cover "widened pieces over -0."
+    (pieces && w.fill = 0. && Float.sign_bit w.fill);
+  cover "widened pieces over a fill that rounds"
+    (pieces && w.fill = 0.1 && kind nd <> "integer");
+  cover "widened pieces over an integer fill out of range"
+    (pieces && w.fill = 300. && kind nd = "integer");
+  let check s x f =
+    let eager = outcome (fun () -> codes (f x)) in
+    checking codes_t eager s x codes f
+  in
+  let fill = w.fill in
+  match w.construct with
+  | Remat ->
+      let body (wt, h) = Nx.mul (cast_moved ~fill w.move w.position nd wt) h in
+      let f (wt, h) =
+        let s = T.(pair tensor tensor @-> returns tensor) in
+        read w.reader
+          (Rune.grad' (fun wt -> Nx.sum (Rune.remat s body (wt, h))) wt)
+      in
+      (* [h] lies where the moved weight does. *)
+      let args wt =
+        let moved = cast_moved ~fill w.move w.position nd wt in
+        let h = filled nd (Nx.shape moved) (Array.map Float.neg w.values) in
+        (wt, Nx.place (Nx.placement moved) h)
+      in
+      let wt = filled wd [| r; c |] w.values in
+      if not w.across then On_host (check T.(pair tensor tensor) (args wt) f)
+      else
+        (* Cut across two devices, the result is the one on the host where nx
+           routes it: a flattening of a cut value raises. *)
+        let x = args (Nx.place (on Cut) wt) in
+        let eager = outcome (fun () -> codes (f x)) in
+        (match eager with
+        | Value _ ->
+            equal ~msg:"eager, cut, against the host" (outcome_t codes_t)
+              (outcome (fun () -> codes (f (args wt))))
+              eager
+        | Raised _ -> ());
+        On_two (checking codes_t eager T.(pair tensor tensor) x codes f)
+  | Scan ->
+      let xs = filled nd [| w.rows; r; c |] w.values in
+      let f xs =
+        let step carry x = (carry, cast_moved ~fill w.move w.position wd x) in
+        let init = Nx.scalar f32 0. in
+        read w.reader (snd (Rune.scan T.tensor T.tensor T.tensor step ~init xs))
+      in
+      On_host (check T.tensor xs f)
+
+(* A case draws eight programs, which compile to one on each set of devices. *)
+let law_widened ws =
+  Compiled.here ();
+  let cs = List.map widened_check ws in
+  Batch.checks (List.filter_map (function On_host c -> Some c | _ -> None) cs);
+  Batch.checks (List.filter_map (function On_two c -> Some c | _ -> None) cs)
+
+(* The bytes a first call of [f] over [x] allocates on the host. *)
+let host_bytes s f x =
+  snd (List.find (fun (r, _) -> Rig.equal r Rig.host) (Rune.footprint s f x))
+
+let pp_move_at ppf (m, position) =
+  Format.fprintf ppf "%s, cast %s" (move_name m)
+    (match position with Inner -> "after" | Outer -> "before")
+
+let scan step xs =
+  snd (Rune.scan T.tensor T.tensor T.tensor step ~init:(Nx.scalar f32 0.) xs)
+
+let bf_rows n =
+  Nx.cast Nx.bfloat16 (Nx.Rng.normal ~key:(Nx.Rng.key 1) f32 [| n; 64; 32 |])
+
+(* A scan's output that widens a bfloat16 row, moved, reshaped, or assembled
+   over a fill bfloat16 holds, takes the bytes of the narrow output cast after
+   the scan: it is stored narrow. So it is where the program reads it, passes it
+   to a remat, scans it as rows, captures it in a switch or passes it to a remat
+   it differentiates, whose loops read the narrow storage and widen it where
+   they read it. Captured by a scan's or an iterate's step, which widens it
+   where it reads it, it saves what an operation's read saves against the same
+   program over float32 rows, and a widened argument so captured costs what the
+   float32 argument costs. Returned, copied or flattened, it takes the bytes of
+   the same output over float32 rows: it keeps its type. *)
+let test_widened_scan () =
+  Compiled.here ();
+  let xs = bf_rows 8 in
+  let wide = Nx.cast f32 xs in
+  let bytes f x = host_bytes T.(tensor @-> returns tensor) f x in
+  let widened m position xs =
+    scan (fun c x -> (c, cast_moved ~fill:1.5 m position f32 x)) xs
+  in
+  let plain m xs = scan (fun c x -> (c, moved ~fill:1.5 m x)) xs in
+  let read_narrow =
+    [
+      (Same, Inner);
+      (Transposed, Inner);
+      (Twice, Inner);
+      (Strided, Inner);
+      (Flipped, Outer);
+      (Sliced, Outer);
+      (Reshaped, Outer);
+      (Padded, Outer);
+      (Broadcast, Outer);
+      (Pieces, Outer);
+      (Thirds, Outer);
+    ]
+  in
+  let name (m, position) = Format.asprintf "%a" pp_move_at (m, position) in
+  equal ~msg:"read"
+    (list (pair string int))
+    (List.map
+       (fun (m, p) ->
+         (name (m, p), bytes (fun xs -> read Read (Nx.cast f32 (plain m xs))) xs))
+       read_narrow)
+    (List.map
+       (fun (m, p) ->
+         (name (m, p), bytes (fun xs -> read Read (widened m p xs)) xs))
+       read_narrow);
+  let switched y =
+    let i = Nx.cast Nx.int32 (Nx.greater_s (Nx.sum y) 1e30) in
+    Rune.switch T.tensor i [ (fun () -> Nx.neg y); (fun () -> Nx.exp y) ]
+  in
+  let rematted y =
+    let s = T.(pair tensor tensor @-> returns tensor) in
+    Rune.grad'
+      (fun v ->
+        Nx.sum (Rune.remat s (fun (a, b) -> Nx.mul (Nx.sin a) b) (v, y)))
+      y
+  in
+  let passed =
+    [
+      ("a remat", read Passed);
+      ("a scan's rows", read Scanned);
+      ("a switch's capture", switched);
+      ("a differentiated remat", rematted);
+    ]
+  in
+  equal ~msg:"passed"
+    (list (pair string int))
+    (List.map
+       (fun (s, r) ->
+         (s, bytes (fun xs -> r (Nx.cast f32 (plain Transposed xs))) xs))
+       passed)
+    (List.map
+       (fun (s, r) -> (s, bytes (fun xs -> r (widened Transposed Inner xs)) xs))
+       passed);
+  let scanned y =
+    fst
+      (Rune.scan T.tensor T.tensor T.unit
+         (fun c r -> (Nx.add (Nx.mul c r) y, ()))
+         ~init:(Nx.zeros_like y)
+         (Nx.create f32 [| 3 |] [| 1.; 2.; 3. |]))
+  in
+  let iterated y =
+    snd
+      (Rune.iterate
+         T.(pair tensor tensor)
+         ~max:3
+         ~until:(fun (i, _) -> Nx.greater_equal_s i 2.)
+         (fun (i, c) -> (Nx.add_s i 1., Nx.add (Nx.mul_s c 1.5) y))
+         (Nx.scalar f32 0., Nx.zeros_like y))
+  in
+  let captured =
+    [ ("a scan's capture", scanned); ("an iterate's capture", iterated) ]
+  in
+  let saved =
+    bytes (fun xs -> read Read (plain Transposed xs)) wide
+    - bytes (fun xs -> read Read (widened Transposed Inner xs)) xs
+  in
+  equal ~msg:"captured"
+    (list (pair string int))
+    (List.concat_map
+       (fun (s, r) ->
+         [
+           (s, bytes (fun xs -> r (plain Transposed xs)) wide - saved);
+           (s ^ ", an argument", bytes r wide);
+         ])
+       captured)
+    (List.concat_map
+       (fun (s, r) ->
+         [
+           (s, bytes (fun xs -> r (widened Transposed Inner xs)) xs);
+           (s ^ ", an argument", bytes (fun xs -> r (Nx.cast f32 xs)) xs);
+         ])
+       captured);
+  let kept =
+    [ ("returned", Returned); ("copied", Copied); ("flattened", Flattened) ]
+  in
+  let plain_bytes (s, r) =
+    (s, bytes (fun xs -> read r (plain Transposed xs)) wide)
+  in
+  let widened_bytes (s, r) =
+    (s, bytes (fun xs -> read r (widened Transposed Inner xs)) xs)
+  in
+  equal ~msg:"kept"
+    (list (pair string int))
+    (List.map plain_bytes kept)
+    (List.map widened_bytes kept)
+
+(* A value the program stores for several readers, a bfloat16 map of a draw read
+   by a sum and by a scan, is read by the scan's step where the program holds
+   it, moved or not, and so is a cast of it to float32, the cast before or after
+   the movement: each takes the bytes of the stored rows cast in the step. A
+   float32 value so stored is read in place transposed as unmoved. Each scan
+   gives eager's bits; the sum, over [float32], may sum in another order. *)
+let test_stored_rows () =
+  Compiled.here ();
+  let x = Nx.Rng.normal ~key:(Nx.Rng.key 2) f32 [| 64; 64 |] in
+  let k = Nx.Rng.key 5 in
+  let stored dt (k, x) =
+    Nx.cast dt (Nx.mul (Nx.Rng.normal ~key:k f32 [| 64; 64 |]) x)
+  in
+  let rows xs =
+    fst
+      (Rune.scan T.tensor T.tensor T.unit
+         (fun c r -> (Nx.add (Nx.mul_s c 0.5) (Nx.cast f32 r), ()))
+         ~init:(Nx.zeros f32 [| 64 |]) xs)
+  in
+  let s = T.(pair Nx.Rng.ptree tensor @-> returns (pair tensor tensor)) in
+  let check dt name scan =
+    let f kx =
+      let d = stored dt kx in
+      (Nx.sum (Nx.cast f32 d), scan d)
+    in
+    let _, ez = f (k, x) and _, z = Rune.jit s f (k, x) in
+    equal ~msg:(name ^ ": the scan") bits_t (bits ez) (bits z);
+    (name, host_bytes s f (k, x))
+  in
+  let narrow =
+    [
+      ("rows", rows);
+      ("rows cast", fun d -> rows (Nx.cast f32 d));
+      ("transposed", fun d -> rows (Nx.transpose d));
+      ("transposed, then cast", fun d -> rows (Nx.cast f32 (Nx.transpose d)));
+      ("cast, then transposed", fun d -> rows (Nx.transpose (Nx.cast f32 d)));
+    ]
+  in
+  let bf = Nx.bfloat16 in
+  equal ~msg:"bfloat16"
+    (list (pair string int))
+    (List.map (fun (name, _) -> check bf name rows) narrow)
+    (List.map (fun (name, scan) -> check bf name scan) narrow);
+  equal ~msg:"float32"
+    (list (pair string int))
+    [ check f32 "rows" rows ]
+    [ check f32 "rows" (fun d -> rows (Nx.transpose d)) ]
+
+(* A loop reads a widening of a narrower value narrow and widens it in its step,
+   wherever the narrower value lies: computed for the scan alone, made in an
+   enclosing scan's step, or an argument of any dtype that the wider one holds
+   exactly. Each takes the bytes of the step casting the narrow value itself,
+   and gives its bits. *)
+let test_widened_inputs () =
+  Compiled.here ();
+  let x = Nx.Rng.normal ~key:(Nx.Rng.key 2) f32 [| 64; 64 |] in
+  let rows wd xs =
+    fst
+      (Rune.scan T.tensor T.tensor T.unit
+         (fun c r -> (Nx.add (Nx.mul_s c 0.5) (Nx.cast wd r), ()))
+         ~init:(Nx.zeros wd [| Nx.dim 1 xs |])
+         xs)
+  in
+  let both name f g x =
+    let s = T.(tensor @-> returns tensor) in
+    let z = Rune.jit s f x and ez = g x in
+    equal ~msg:(name ^ ": the scan") bits_t (bits ez) (bits z);
+    ((name, host_bytes s g x), (name, host_bytes s f x))
+  in
+  let bf = Nx.bfloat16 in
+  let computed x = Nx.cast bf (Nx.sin (Nx.mul_s x 4.)) in
+  let enclosing inner x =
+    fst
+      (Rune.scan T.tensor T.tensor T.unit
+         (fun c r ->
+           let d = Nx.cast bf (Nx.mul_s (Nx.sin r) 3.) in
+           let read = Nx.max ~axes:[ 1 ] (Nx.cast f32 d) in
+           (Nx.add (Nx.add c read) (Nx.slice [ Nx.R (0, 16) ] (inner d)), ()))
+         ~init:(Nx.zeros f32 [| 16 |])
+         (Nx.reshape [| 4; 16; 64 |] x))
+  in
+  let branch x taken =
+    let i = Nx.cast Nx.int32 (Nx.less_s (Nx.sum x) 1e30) in
+    Rune.switch T.tensor i [ (fun () -> Nx.neg x); taken ]
+  in
+  let remat (type b) x (m : (b, _, _) Nx.t) (widen : (b, _, _) Nx.t -> _) =
+    let s = T.(pair tensor tensor @-> returns tensor) in
+    Rune.grad T.tensor
+      (fun v ->
+        Nx.sum (Rune.remat s (fun (a, b) -> Nx.mul (Nx.sin a) (widen b)) (v, m)))
+      x
+  in
+  let argument nd wd =
+    let name = Format.asprintf "%a to %a" Nx.pp_dtype nd Nx.pp_dtype wd in
+    both name
+      (fun x -> rows wd (Nx.cast wd (Nx.cast nd x)))
+      (fun x -> rows wd (Nx.cast nd x))
+      x
+  in
+  let in_step, outside =
+    List.split
+      [
+        both "computed, read by the scan alone"
+          (fun x -> rows f32 (Nx.cast f32 (computed x)))
+          (fun x -> rows f32 (computed x))
+          x;
+        both "computed, read transposed by the scan alone"
+          (fun x -> rows f32 (Nx.cast f32 (Nx.transpose (computed x))))
+          (fun x -> rows f32 (Nx.transpose (computed x)))
+          x;
+        both "made in an enclosing scan's step"
+          (enclosing (fun d -> rows f32 (Nx.transpose (Nx.cast f32 d))))
+          (enclosing (fun d -> rows f32 (Nx.transpose d)))
+          x;
+        argument Nx.float8_e4m3fn Nx.float16;
+        argument bf f64;
+        both "a switch's computed capture"
+          (fun x ->
+            let a = Nx.cast f32 (computed x) in
+            branch x (fun () -> Nx.exp a))
+          (fun x ->
+            let a = computed x in
+            branch x (fun () -> Nx.exp (Nx.cast f32 a)))
+          x;
+        both "a switch's computed capture, read after it too"
+          (fun x ->
+            let a = Nx.cast f32 (computed x) in
+            Nx.add a (branch x (fun () -> Nx.exp a)))
+          (fun x ->
+            let a = computed x in
+            Nx.add (Nx.cast f32 a) (branch x (fun () -> Nx.exp (Nx.cast f32 a))))
+          x;
+        both "a switch's computed float8 capture"
+          (fun x ->
+            let a = Nx.cast Nx.float16 (Nx.cast Nx.float8_e4m3fn x) in
+            branch x (fun () -> Nx.cast f32 (Nx.exp a)))
+          (fun x ->
+            let a = Nx.cast Nx.float8_e4m3fn x in
+            branch x (fun () -> Nx.cast f32 (Nx.exp (Nx.cast Nx.float16 a))))
+          x;
+        both "a differentiated remat's computed argument"
+          (fun x -> remat x (Nx.cast f32 (computed x)) Fun.id)
+          (fun x -> remat x (computed x) (Nx.cast f32))
+          x;
+      ]
+  in
+  equal (list (pair string int)) in_step outside
+
+(* A step reads a capture that widens a narrower value at the narrower type, of
+   any dtype the wider one holds exactly, a [bool] or a byte float's included:
+   an argument takes no storage of its own, as a wide argument the step reads
+   uncast, and a value the program computes takes its narrow bytes. Each gives
+   eager's bits. *)
+let test_widened_captures () =
+  Compiled.here ();
+  let x =
+    Nx.create f32 [| 64; 64 |]
+      (Array.init 4096 (fun i -> (Float.of_int (i * 37 mod 101) -. 50.) /. 8.))
+  in
+  let s = T.(pair tensor tensor @-> returns tensor) in
+  let captured wd w r =
+    fst
+      (Rune.scan T.tensor T.tensor T.unit
+         (fun c row ->
+           let w = Nx.cast wd w in
+           let c = Nx.cast wd (Nx.reshape [| 1; 64 |] c) in
+           ( Nx.add row
+               (Nx.mul_s (Nx.cast f32 (Nx.max ~axes:[ 1 ] (Nx.mul w c))) 1e-3),
+             () ))
+         ~init:(Nx.zeros f32 [| 64 |]) r)
+  in
+  let checked name f a =
+    let z = Rune.jit s f a and ez = f a in
+    equal ~msg:name bits_t (bits ez) (bits z);
+    (name, host_bytes s f a)
+  in
+  let reference = host_bytes s (fun (w, r) -> captured f32 w r) (x, x) in
+  let case (type n m w e) name (narrow : (float, _, _) Nx.t -> (n, m, _) Nx.t)
+      (wd : (w, e) Nx.dtype) =
+    let n = narrow x in
+    let bytes = Nx.numel n * max 1 (Nx.Dtype.bits (Nx.dtype n) / 8) in
+    [
+      ( (name ^ ", an argument", reference),
+        checked (name ^ ", an argument") (fun (_, r) -> captured wd n r) (x, x)
+      );
+      ( (name ^ ", computed", reference + bytes),
+        checked (name ^ ", computed")
+          (fun (w, r) -> captured wd (narrow (Nx.mul_s (Nx.sin w) 8.)) r)
+          (x, x) );
+    ]
+  in
+  let expected, got =
+    List.split
+      (List.concat
+         [
+           case "bool to float32" (fun v -> Nx.greater_s v 0.) f32;
+           case "float8_e4m3fn to float16" (Nx.cast Nx.float8_e4m3fn) Nx.float16;
+           case "float8_e5m2 to float32" (Nx.cast Nx.float8_e5m2) f32;
+           case "bfloat16 to float64" (Nx.cast Nx.bfloat16) f64;
+           case "uint8 to float32" (fun v -> Nx.cast Nx.uint8 (Nx.abs v)) f32;
+         ])
+  in
+  equal (list (pair string int)) expected got
+
+(* A scan's output that widens rows of an integer, a float8 or a complex dtype,
+   read, takes the bytes of the narrow output cast after the scan. The rows span
+   several blocks of 256 bytes at each dtype, so the narrow ones take fewer. *)
+let test_widened_kinds () =
+  Compiled.here ();
+  let row (Widening (nd, wd)) =
+    let xs =
+      Nx.cast nd
+        (Nx.create f64 [| 3; 16; 24 |]
+           (Array.init 1152 (fun i -> Float.of_int (i mod 7))))
+    in
+    let bytes f = host_bytes T.(tensor @-> returns tensor) f xs in
+    let widened xs = read Read (scan (fun c x -> (c, Nx.cast wd x)) xs) in
+    let narrow xs = read Read (Nx.cast wd (scan (fun c x -> (c, x)) xs)) in
+    ( Format.asprintf "%a to %a" Nx.pp_dtype nd Nx.pp_dtype wd,
+      (bytes narrow, bytes widened) )
+  in
+  let rows =
+    List.map row
+      [
+        Widening (Nx.int8, Nx.int32);
+        Widening (Nx.uint8, Nx.int32);
+        Widening (Nx.int16, Nx.int64);
+        Widening (Nx.float8_e4m3fn, f32);
+        Widening (Nx.float8_e5m2, Nx.float16);
+        Widening (Nx.complex64, Nx.complex128);
+      ]
+  in
+  equal
+    (list (pair string int))
+    (List.map (fun (s, (n, _)) -> (s, n)) rows)
+    (List.map (fun (s, (_, w)) -> (s, w)) rows)
+
+(* A scan's step that pads a widened row, reads the padded row in its carry and
+   stacks it, or stacks it and its transpose, takes the bytes of the same step
+   over the narrow row, its outputs cast after the scan: the padded row is
+   stored narrow once, and the carry reads its cast. *)
+let test_widened_shared () =
+  Compiled.here ();
+  let pad x = Nx.pad [| (1, 0); (0, 2) |] (Nx.Dtype.zero (Nx.dtype x)) x in
+  let bytes f x = host_bytes T.(tensor @-> returns tensor) f x in
+  let carried step xs =
+    Rune.scan T.tensor T.tensor T.tensor step ~init:(Nx.scalar f32 0.) xs
+  in
+  let read_carried (c, ys) = Nx.add (Nx.add ys ys) c in
+  let carried_wide xs =
+    read_carried
+      (carried
+         (fun c x ->
+           let y = pad (Nx.cast f32 (Nx.exp x)) in
+           (Nx.maximum c (Nx.max y), y))
+         xs)
+  in
+  let carried_narrow xs =
+    let c, ys =
+      carried
+        (fun c x ->
+          let y = pad (Nx.exp x) in
+          (Nx.maximum c (Nx.max (Nx.cast f32 y)), y))
+        xs
+    in
+    read_carried (c, Nx.cast f32 ys)
+  in
+  let twice step xs =
+    Rune.scan T.tensor T.tensor
+      T.(pair tensor tensor)
+      step ~init:(Nx.scalar f32 0.) xs
+  in
+  let read_twice (_, (a, b)) = Nx.add a (Nx.transpose ~axes:[ 0; 2; 1 ] b) in
+  let twice_wide xs =
+    read_twice
+      (twice
+         (fun c x ->
+           let y = pad (Nx.cast f32 (Nx.exp x)) in
+           (c, (y, Nx.transpose y)))
+         xs)
+  in
+  let twice_narrow xs =
+    let c, (a, b) =
+      twice
+        (fun c x ->
+          let y = pad (Nx.exp x) in
+          (c, (y, Nx.transpose y)))
+        xs
+    in
+    read_twice (c, (Nx.cast f32 a, Nx.cast f32 b))
+  in
+  let rows =
+    [
+      ("carried, 1 row", carried_narrow, carried_wide, bf_rows 1);
+      ("carried, 8 rows", carried_narrow, carried_wide, bf_rows 8);
+      ("stacked twice", twice_narrow, twice_wide, bf_rows 8);
+    ]
+  in
+  equal
+    (list (pair string int))
+    (List.map (fun (s, narrow, _, xs) -> (s, bytes narrow xs)) rows)
+    (List.map (fun (s, _, wide, xs) -> (s, bytes wide xs)) rows)
+
+(* A remat's gradient of a float32 weight that the remat moves, by each move a
+   user calls but a broadcast, whose gradient is a sum, or splits into parts,
+   and casts to bfloat16, read by an update, takes the bytes of the gradient of
+   a bfloat16 weight cast after: it is stored narrow. So does one that the remat
+   casts, then moves, and one of a weight cut across two devices, sliced or
+   split into parts along its uncut axis. Returned, it takes the bytes of the
+   gradient of a weight the remat reads at float32: it keeps its type. *)
+let test_widened_remat () =
+  Compiled.here ();
+  let bf = Nx.bfloat16 in
+  let w = Nx.Rng.normal ~key:(Nx.Rng.key 2) f32 [| 64; 32 |] in
+  let wb = Nx.cast bf w in
+  let s () = T.(pair tensor tensor @-> returns tensor) in
+  let summed f args = Nx.sum (Rune.remat (s ()) f args) in
+  let h m =
+    Nx.cast bf
+      (Nx.Rng.normal ~key:(Nx.Rng.key 3) f32 (Nx.shape (moved ~fill:0. m w)))
+  in
+  let widened m position (w, h) =
+    Rune.grad'
+      (fun w ->
+        summed
+          (fun (w, h) -> Nx.mul (cast_moved ~fill:0. m position bf w) h)
+          (w, h))
+      w
+  in
+  let read_narrow =
+    [
+      (Same, Inner);
+      (Transposed, Inner);
+      (Flipped, Inner);
+      (Sliced, Inner);
+      (Strided, Inner);
+      (Reshaped, Inner);
+      (Padded, Inner);
+      (Twice, Inner);
+      (Pieces, Inner);
+      (Thirds, Inner);
+      (Evens_and_one, Inner);
+      (Transposed, Outer);
+      (Flipped, Outer);
+      (Sliced, Outer);
+    ]
+  in
+  let narrow (m, position) =
+    let update ((w, wb), h) =
+      let g =
+        Rune.grad'
+          (fun wb ->
+            summed (fun (wb, h) -> Nx.mul (moved ~fill:0. m wb) h) (wb, h))
+          wb
+      in
+      Nx.add w (Nx.cast f32 g)
+    in
+    ( Format.asprintf "%a" pp_move_at (m, position),
+      host_bytes
+        T.(pair (pair tensor tensor) tensor @-> returns tensor)
+        update
+        ((w, wb), h m) )
+  in
+  let wide (m, position) =
+    ( Format.asprintf "%a" pp_move_at (m, position),
+      host_bytes (s ())
+        (fun (w, h) -> Nx.add w (widened m position (w, h)))
+        (w, h m) )
+  in
+  equal ~msg:"read"
+    (list (pair string int))
+    (List.map narrow read_narrow)
+    (List.map wide read_narrow);
+  let wc = Nx.place (on Cut) w in
+  let hc m = Nx.place (Nx.placement (moved ~fill:0. m wc)) (h m) in
+  let bytes s f x = List.map snd (Rune.footprint s f x) in
+  let read_cut = [ Strided; Column_pieces; Column_thirds; Evens_and_one ] in
+  let narrow_cut m =
+    let update ((w, wb), h) =
+      let g =
+        Rune.grad'
+          (fun wb ->
+            summed (fun (wb, h) -> Nx.mul (moved ~fill:0. m wb) h) (wb, h))
+          wb
+      in
+      Nx.add w (Nx.cast f32 g)
+    in
+    ( move_name m,
+      bytes
+        T.(pair (pair tensor tensor) tensor @-> returns tensor)
+        update
+        ((wc, Nx.cast bf wc), hc m) )
+  in
+  let wide_cut m =
+    let update (w, h) = Nx.add w (widened m Inner (w, h)) in
+    (move_name m, bytes (s ()) update (wc, hc m))
+  in
+  equal ~msg:"read, cut"
+    (list (pair string (list int)))
+    (List.map narrow_cut read_cut)
+    (List.map wide_cut read_cut);
+  (* Returned, the gradient is the result, in float32's four bytes an element
+     where bfloat16's take two: stored narrow and cast into the result, it would
+     hold both. *)
+  let narrow (wb, h) =
+    Rune.grad'
+      (fun wb -> summed (fun (wb, h) -> Nx.mul (Nx.transpose wb) h) (wb, h))
+      wb
+  in
+  equal ~msg:"returned" int
+    (host_bytes (s ()) narrow (wb, h Transposed) + (2 * 64 * 32))
+    (host_bytes (s ()) (widened Transposed Inner) (w, h Transposed))
 
 (* Checks: the first failing check in the order the function made them raises
    its exception, with its data at its first failing index in C order. *)
@@ -6661,6 +7792,53 @@ let test_derived_iterates () =
       Rune.jit' jvp_checked (Nx.mul_s x 1e-3));
   Compiled.here ();
   equal ~msg:"checked: compiled" int 0 (Rune.evaluations () - before)
+
+(* A loop reads a value the program stores where it lies, as it reads an
+   argument: a scan's rows and a switch's captures, a mask that two operations
+   read, take no more memory than an argument [z] read in their place. Each call
+   gives eager's values. *)
+let test_loop_reads_stored () =
+  Compiled.here ();
+  let x = Nx.create f32 [| 64; 64 |] (Array.init 4096 Float.of_int) in
+  let z =
+    Nx.create f32 [| 64; 64 |]
+      (Array.init 4096 (fun i -> Float.of_int (i mod 7)))
+  in
+  let k = Nx.Rng.key 5 in
+  let scanned v =
+    snd
+      (Rune.scan T.tensor T.tensor T.tensor
+         (fun c r -> (c, Nx.mul_s r 2.))
+         ~init:(Nx.scalar f32 0.) v)
+  in
+  let switched v =
+    let i = Nx.cast Nx.int32 (Nx.greater_s (Nx.sum v) 1e30) in
+    Rune.switch T.tensor i
+      [ (fun () -> Nx.mul_s v 3.); (fun () -> Nx.add_s v 1.) ]
+  in
+  let s =
+    T.(pair Nx.Rng.ptree (pair tensor tensor) @-> returns (pair tensor tensor))
+  in
+  let bytes f =
+    let on_host (r, _) = Rig.equal r Rig.host in
+    snd (List.find on_host (Rune.footprint s f (k, (x, z))))
+  in
+  (* The product of [x] and a mask, and [read] over the mask or over [z]. *)
+  let over read ~mask (k, (x, z)) =
+    let m = Nx.cast f32 (Nx.Rng.bernoulli ~key:k (Nx.full_like x 0.9)) in
+    let y = Nx.add (Nx.mul x m) (Nx.sum ~axes:[ 0 ] ~keepdims:true m) in
+    (y, read (if mask then m else z))
+  in
+  List.iter
+    (fun (name, read) ->
+      let f = over read ~mask:true in
+      let ey, er = f (k, (x, z)) and y, r = Rune.jit s f (k, (x, z)) in
+      equal ~msg:(name ^ ": the product") bits_t (bits ey) (bits y);
+      equal ~msg:name bits_t (bits er) (bits r);
+      at_most ~msg:(name ^ ": the footprint") int
+        ~than:(bytes (over read ~mask:false))
+        (bytes f))
+    [ ("a scan's rows", scanned); ("a switch's captures", switched) ]
 
 (* A call under jvp derives apart for which totals' running values carry a
    tangent: two calls of one key, the tangent on the first total's running
@@ -8343,8 +9521,10 @@ let () =
                  Assemblies.packed_rows (module Nx.Host));
              test "a stack of computing rows holds its result alone"
                test_stack_memory;
-             test "one view over its background holds no storage"
+             test "views apart over their background hold no storage"
                test_selection_memory;
+             test "an assembly a scan's step stacks is built in its row"
+               test_stacked_assembly;
              test "a concatenation of doubled rows compiles at any count"
                test_doubled_rows;
              test "a scatter of keys into a donated pool gives eager's bits"
@@ -8366,6 +9546,34 @@ let () =
                test_sliced_grad;
              test "a scatter into a fresh target holds its result alone"
                test_scatter_held;
+             prop ~count:6
+               ~examples:(Batch.chunks 8 widened_examples)
+               "a widened result of a remat or a scan's step gives eager's bits"
+               (Batch.drawn 8 widened_cases)
+               law_widened;
+             test
+               "a scan's widened output is stored narrow where read, at its \
+                type where returned"
+               test_widened_scan;
+             test
+               "a scan's output widened from any narrower dtype is stored \
+                narrow"
+               test_widened_kinds;
+             test
+               "a scan reads a stored value or its cast in place, moved or not"
+               test_stored_rows;
+             test "a loop reads a widening narrow wherever its source lies"
+               test_widened_inputs;
+             test "a step reads a widened capture at the narrower type"
+               test_widened_captures;
+             test
+               "a widened output a scan's step reads or stacks twice is stored \
+                narrow once"
+               test_widened_shared;
+             test
+               "a remat's widened gradient is stored narrow where read, at its \
+                type where returned"
+               test_widened_remat;
            ];
          group "Search"
            [
@@ -8409,6 +9617,8 @@ let () =
                test_remat_lends;
              test "a result that takes no memory reads a lent one's store"
                test_readers;
+             test "a stored value a lent result returns is computed there"
+               test_lent_stage;
              test "a contraction's init lends where its operands do not"
                test_contract_init;
              test "a scatter's target lends" test_scatter_lends;
@@ -8644,6 +9854,8 @@ let () =
              test "an iterate in a step compiles with the loop"
                test_nested_iterate;
              test "an iterate's derived loops compile" test_derived_iterates;
+             test "a loop reads a value the program stores where it lies"
+               test_loop_reads_stored;
            ];
          group "Evaluated programs"
            [

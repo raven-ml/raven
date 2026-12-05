@@ -251,6 +251,24 @@ let read_back dt shape s =
     let flat = if parts dt = 2 then Shape.reshape s (ints [ n; 2 ]) else s in
     viewed dt flat l
 
+(* [stage u] is the stage [u] is, through reshapes: storage the program asks
+   tolk for, to compute a value once for its readers. *)
+let rec stage u =
+  match (Ops.op u, Ops.src u) with
+  | Tolk.Op.Reshape, s :: _ -> stage s
+  | Tolk.Op.Stage, [ _ ] -> Some u
+  | _ -> None
+
+(* [staged u] is [u]'s value in storage: the stage [u] is, through reshapes, or
+   else [u]'s own stage, [Ops.contiguous u], one node for every reader that asks
+   for it, since nodes are hash-consed; [u] itself where it is storage. A loop
+   that reads [u] in storage and a result that holds it ask for the same
+   stage. *)
+let staged u = match stage u with Some s -> s | None -> Ops.contiguous u
+
+(* [stored_flat u] is [staged u] viewed flat. *)
+let stored_flat u = Shape.reshape (staged u) [ Ops.Int (Shape.max_numel u) ]
+
 (* Lowering *)
 
 type out =
@@ -314,9 +332,6 @@ type state = {
           names. *)
   rig : Rig.t;
   device : Ops.device;
-  hosts : Ops.device list;
-      (** The program's devices whose kernels compile for the host's
-          processors. *)
   issued : form;  (** {!issued}'s form of the program. *)
   split : bool;
       (** Whether the program is a split one ({!Pieces}), each of its values
@@ -890,7 +905,7 @@ type env = {
       (** How many operands of the program's equations read each variable
           ({!read_counts}). *)
   shared : bool array;
-  passed : bool array;
+  typed : bool array;
   drawn : bool array;
   windows : bool array;
       (** Whether each variable is a window that a move or a loop's
@@ -953,22 +968,6 @@ let read_counts (p : Program.t) =
   each_read p read;
   (readers, shared)
 
-(* Whether each variable of [p] is passed whole: to a construct, or out as an
-   output. *)
-let passed (p : Program.t) =
-  let whole = Array.make p.slots false in
-  let pass (Program.V x) =
-    let n = slot p x in
-    if n >= 0 then whole.(n) <- true
-  in
-  Array.iter
-    (function
-      | Program.Do { c; _ } -> List.iter pass (Program.operands c)
-      | Op _ -> ())
-    p.eqns;
-  Array.iter pass p.outputs;
-  whole
-
 (* Whether each variable of [p] is a window that a placement reads, or a
    window of a creation, a map that reads no operand, as a loop's coordinates
    over a window are ({!Pieces}). A program's own window of a creation is one
@@ -1002,7 +1001,7 @@ let env_of ~split ?(carried = 0) ?donated (p : Program.t) =
     reaches = Array.make p.slots nothing;
     readers;
     shared;
-    passed = passed p;
+    typed = Narrow.typed p;
     drawn = Array.make p.slots false;
     windows = (if split then windows p else [||]);
   }
@@ -1209,16 +1208,30 @@ let moving x (rs : A.Move.range array) u =
 
 (* Assemblies
 
-   An assembly of at most one piece over its background, the fill or a first
-   piece that covers it, where that piece is a view of storage or a constant,
-   is a selection ({!Lower_index.assemble}) in its reader's kernel: each
-   element loads at most two values and computes only its background. Every
-   other assembly, and every one of a split program, is storage of its own.
-   A selection over a piece that computes would compute it at every element
-   of the fill, and over two pieces or more each piece at elements it does
-   not hold, unless tolk's heuristic folds the masks away: a stack of 64 rows
-   of sines computed 64 sines an element. Storage's cost is a write and a
-   read of the result.
+   An assembly whose pieces over its background, the fill or a first piece that
+   covers it, share no element and are each a view of storage or a constant, is
+   a selection ({!Lower_index.assemble}) in its reader's kernel: each element
+   loads at most two values and computes only its background, on any device: a
+   split program's assembly lies on one device, its pieces another device holds
+   copied there, and a copy is no view. The selection is a value as any other,
+   which tolk stores where its readers' copies of it pass the bounds it sets
+   ({!Tolk.Rangeify.get_kernel_graph}), as a selection read at two positions of
+   one kernel, or by two kernels, of 48 pieces is. Pieces over the fill that
+   tile the value, each computed into its region of the storage ({!lands}), are
+   the exception: the storage holds no more than the pieces would, and a result
+   takes it as its own, where it would copy a selection beside the pieces. Every
+   other assembly is storage of its own, and an assembly a loop's trip stacks is
+   that storage in its row of the stacked output ({!repeat}). A selection over a
+   piece that computes would compute it at every element of the fill, and over
+   two pieces or more each piece at elements it does not hold, unless tolk's
+   heuristic folds the masks away: a stack of 64 rows of sines computed 64 sines
+   an element. Pieces that share an element would load each at it. Storage's
+   cost is a write and a read of the result, and a kernel a piece; a
+   selection's, a test of each piece's region at each element of each reader. On
+   the host, callgrind's instructions a call of the exponential of a [[64;
+   16384]] float32 argument's blocks of rows reversed: 17.5 million selected
+   against 26.0 stored at 2 blocks, 42.1 against 77.8 at 16; of [[256; 64]] by
+   rows, 459 million against 1,276.
 
    The storage holds first a piece that covers the value, where one does.
    Then the pieces: the stores of those whose regions meet no earlier one's
@@ -1272,12 +1285,13 @@ let holds ((rs : A.Move.range iarray), _) =
 let covers s b =
   Array.for_all2 (fun a n -> a.first = 0 && a.count = n && a.step = 1) b s
 
+(* Whether the regions [bs] share no element. *)
+let rec apart = function
+  | [] -> true
+  | b :: rest -> List.for_all (fun c -> not (meet b c)) rest && apart rest
+
 (* Whether the regions [bs] hold each element of a value of shape [s] once. *)
 let tile s bs =
-  let rec apart = function
-    | [] -> true
-    | b :: rest -> List.for_all (fun c -> not (meet b c)) rest && apart rest
-  in
   apart bs && List.fold_left (fun k b -> k + elements b) 0 bs = numel s
 
 (* The regions of a value of shape [s] that no region of [bs] holds, all of
@@ -1369,13 +1383,20 @@ let rec viewed st u =
   | Bitcast -> viewed st (Ops.nth b 0)
   | _ -> false
 
-(* Whether the visible pieces [ps] of an assembly of shape [s] are a
-   selection: at most one over the first where it covers [s], a view. *)
-let selects st s ps =
-  let over =
-    match ps with p :: rest when covers s (axes (fst p)) -> rest | ps -> ps
+(* Whether the visible pieces [ps] of an assembly of shape [s] are a selection:
+   those over the first where it covers [s] are views that share no element,
+   unless they tile [s] and [placed] computes each into its region of the
+   assembly's storage, which then holds no more than the pieces would. *)
+let selects st s ps ~placed =
+  let covered, over =
+    match ps with
+    | p :: rest when covers s (axes (fst p)) -> (true, rest)
+    | ps -> (false, ps)
   in
-  match over with [] -> true | [ (_, u) ] -> viewed st u | _ -> false
+  let regions = List.map (fun (r, _) -> axes r) over in
+  List.for_all (fun (_, u) -> viewed st u) over
+  && apart regions
+  && (covered || over = [] || not (tile s regions && List.for_all placed over))
 
 (* Whether the region [b] of a value of shape [s] is a run of its elements:
    one element along each axis before some axis, all of each after it. *)
@@ -1490,6 +1511,35 @@ let order s ps =
   then m :: List.filter (( <> ) m) all
   else all
 
+(* The index of the region [b]'s first element in a value of shape [s], in C
+   order. *)
+let first s b =
+  let stride = ref 1 and at = ref 0 in
+  for i = Array.length s - 1 downto 0 do
+    at := !at + (b.(i).first * !stride);
+    stride := !stride * s.(i)
+  done;
+  !at
+
+(* Whether storage of shape [s] and dtype [dt], permuted or not, holds the
+   region [b] as a run a kernel can write in place: dense, not reversed,
+   starting on 16 bytes, one storage element an element. [b]'s first element is
+   in the value's C order, the storage's only where it is not permuted: a
+   permuted assembly's piece of one element along each axis to its minor one
+   would get another run. A dtype of two parts holds twice [numel s], and its
+   pieces are no runs. *)
+let lands ~permuted (type v s) (dt : (v, s) D.t) s b =
+  (not permuted)
+  && parts dt = 1
+  && dense b && run s b
+  && (not (Array.exists (fun a -> a.back) b))
+  && first s b * D.bytes dt 1 mod alignment = 0
+
+(* Whether an assembly of shape [s] of the pieces [ps] is stored permuted
+   ({!order}), as a program on one GPU stores a stack along the minor axis. *)
+let permutes ~one_gpu s ps =
+  one_gpu && order s ps <> List.init (Array.length s) Fun.id
+
 (* [assembled ~device ~one_gpu ~fresh ~place dt fill shape pieces] is the
    node of the assembly of [dt] and [shape] of its visible [pieces]
    ({!visible}), each a region and its node, its storage on [device], that
@@ -1497,17 +1547,15 @@ let order s ps =
    as a program on one GPU does.
 
    A piece whose node [fresh] gives, through reshapes and shrinks that keep
-   every element, as the storage [b] a kernel of its own writes whole, and
-   that effect [e], is placed: [e] writes its region
-   instead, which [place b] records as the run of the assembly's storage that
-   replaces [b], and [e] is listed in the storage's state in place of a
-   store. A piece is placed where its region is dense, a run of the storage,
-   not reversed, and starts on 16 bytes, in storage that is not permuted, of
-   a dtype of one part and of whole bytes; each other
-   piece is stored. A region off 16 bytes is so copied, as a kernel's
-   parameter takes storage on its boundary. The placed effects of a state
-   are listed in one {!Ops.after}, in an order where each follows those it
-   reads, since one may read another's results; then the stores, disjoint. *)
+   every element, as the storage [b] a kernel of its own writes whole, and that
+   effect [e], is placed: [e] writes its region instead, which [place b] records
+   as the run of the assembly's storage that replaces [b], and [e] is listed in
+   the storage's state in place of a store. A piece is placed where its region
+   lands in the storage ({!lands}); each other piece is stored. A region off 16
+   bytes is so copied, as a kernel's parameter takes storage on its boundary.
+   The placed effects of a state are listed in one {!Ops.after}, in an order
+   where each follows those it reads, since one may read another's results; then
+   the stores, disjoint. *)
 let assembled ~device ~one_gpu ~fresh ~place (type v s) (dt : (v, s) D.t)
     (fill : v) shape pieces =
   let s = Iarray.to_array shape in
@@ -1555,29 +1603,9 @@ let assembled ~device ~one_gpu ~fresh ~place (type v s) (dt : (v, s) D.t)
      storage, where it is placed. A storage is placed once: [fresh] gives
      only a value one piece alone reads ({!read_once}). *)
   let placed state (b, u) =
-    let first =
-      let stride = ref 1 and at = ref 0 in
-      for i = Array.length s - 1 downto 0 do
-        at := !at + (b.(i).first * !stride);
-        stride := !stride * s.(i)
-      done;
-      !at
-    in
-    let n = elements b in
-    if
-      (* [first] is in the value's C order, the storage's only where the
-         storage is not permuted: a permuted assembly's piece of one element
-         along each axis to its minor one would get another run. *)
-      permuted
-      (* One storage element per element: a dtype of two parts holds twice
-         [numel s], and its pieces are no runs of [flat]. *)
-      || parts dt <> 1
-      || (not (dense b))
-      || (not (run s b))
-      || Array.exists (fun a -> a.back) b
-      || first * D.bytes dt 1 mod alignment <> 0
-    then None
+    if not (lands ~permuted dt s b) then None
     else
+      let first = first s b and n = elements b in
       (* [fresh] follows reshapes and shrinks that keep every element, so
          [storage] holds the region's elements. *)
       match fresh u with
@@ -1872,48 +1900,60 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
             let pieces =
               visible s (List.map (fun (r, x) -> (r, read x)) pieces)
             in
-            if (not (st.split && pieces <> [])) && selects st s pieces then
+            (* A piece no other value reads, in storage the program made, that a
+               kernel of its own or a loop wrote whole, the one state of that
+               storage: a loop's carry, stored before the loop, has two. *)
+            let states =
+              lazy
+                (let states = Ops.Tbl.create 8 in
+                 List.iter
+                   (fun n ->
+                     if Ops.op n = Tolk.Op.After then
+                       let b = Ops.nth n 0 in
+                       Ops.Tbl.replace states b
+                         (1
+                         + Option.value (Ops.Tbl.find_opt states b) ~default:0))
+                   (Ops.toposort ~calls:Skip (Ops.sink once));
+                 states)
+            in
+            let rec fresh u =
+              match Ops.op u with
+              | Tolk.Op.Reshape -> fresh (Ops.nth u 0)
+              | Tolk.Op.Shrink
+                when Shape.max_numel u = Shape.max_numel (Ops.nth u 0) ->
+                  fresh (Ops.nth u 0)
+              | Tolk.Op.After -> (
+                  match Ops.src u with
+                  | [ b; e ]
+                    when Ops.op b = Tolk.Op.Buffer
+                         && Ops.Tbl.find_opt (Lazy.force states) b = Some 1
+                         && List.mem (Ops.op e) Tolk.Op.[ Call; End; Backedge ]
+                         (* [b] is replaced wherever it appears: storage an
+                            argument, a capture or another view names is read
+                            through every such name. *)
+                         && (not (Ops.Tbl.mem st.views b))
+                         && not (List.mem_assq b st.bound) ->
+                      Some (b, e)
+                  | _ -> None)
+              | _ -> None
+            in
+            let fresh u = if List.memq u once then fresh u else None in
+            let one_gpu = not (host || st.split) in
+            let permuted =
+              lazy
+                (permutes ~one_gpu s
+                   (List.map (fun (r, u) -> (axes r, u)) pieces))
+            in
+            let placed (r, u) =
+              lands ~permuted:(Lazy.force permuted) dtype s (axes r)
+              && Option.is_some (fresh u)
+            in
+            if selects st s pieces ~placed then
               [| Lower_index.assemble dtype fill shape pieces |]
             else
-              (* A piece no other value reads, in storage the program made,
-                 that a kernel of its own or a loop wrote whole, the one
-                 state of that storage: a loop's carry, stored before the
-                 loop, has two. *)
-              let states = Ops.Tbl.create 8 in
-              List.iter
-                (fun n ->
-                  if Ops.op n = Tolk.Op.After then
-                    let b = Ops.nth n 0 in
-                    Ops.Tbl.replace states b
-                      (1 + Option.value (Ops.Tbl.find_opt states b) ~default:0))
-                (Ops.toposort ~calls:Skip (Ops.sink once));
-              let rec fresh u =
-                match Ops.op u with
-                | Tolk.Op.Reshape -> fresh (Ops.nth u 0)
-                | Tolk.Op.Shrink
-                  when Shape.max_numel u = Shape.max_numel (Ops.nth u 0) ->
-                    fresh (Ops.nth u 0)
-                | Tolk.Op.After -> (
-                    match Ops.src u with
-                    | [ b; e ]
-                      when Ops.op b = Tolk.Op.Buffer
-                           && Ops.Tbl.find_opt states b = Some 1
-                           && List.mem (Ops.op e)
-                                Tolk.Op.[ Call; End; Backedge ]
-                           (* [b] is replaced wherever it appears: storage
-                              an argument, a capture or another view names is
-                              read through every such name. *)
-                           && (not (Ops.Tbl.mem st.views b))
-                           && not (List.mem_assq b st.bound) ->
-                        Some (b, e)
-                    | _ -> None)
-                | _ -> None
-              in
-              let fresh u = if List.memq u once then fresh u else None in
               let place b run = st.places <- (b, run) :: st.places in
               let y, buf, filled, permuted =
-                assembled ~device ~one_gpu:(not (host || st.split)) ~fresh
-                  ~place dtype fill shape pieces
+                assembled ~device ~one_gpu ~fresh ~place dtype fill shape pieces
               in
               (* A result takes the storage as its own, but for a dtype
                  narrower than a byte, whose result packs the storage's byte
@@ -1938,15 +1978,13 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
             | _ -> ys)
       in
       (* A value that computes Threefry blocks, a draw or a key split or a map
-         or view of one, is stored where it is read more than once: each
-         reader would compute its blocks again, twenty rounds each. Off the
-         host, one that widens a narrower value is stored narrow and widened
-         where it is read, as tolk stores a widening it stages ({!Ops.widens})
-         and as {!Loop.cut} passes one: a Bernoulli draw cast to float32, as a
-         dropout mask, is stored as its bytes, a quarter of the bytes each
-         reader loads, the same values. On the host a read that widens costs
-         more than the bytes it saves, and a value passed whole to a
-         construct or out is stored at its own type there all the same. *)
+         or view of one, is stored where it is read more than once: each reader
+         would compute its blocks again, twenty rounds each. A narrow read
+         ({!Loop.narrow_read}) is stored narrow and widened where it is read, as
+         {!Loop.cut} stores one: a Bernoulli draw cast to float32, as a dropout
+         mask, is stored as its bytes, a quarter of the bytes each reader loads,
+         the same values. A value that keeps its type ({!Narrow.typed}) is
+         stored at it. *)
       let drawn_at x =
         match var env x with n when n >= 0 -> env.drawn.(n) | _ -> false
       in
@@ -1971,9 +2009,13 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
             let shared = env.shared.(base + k) in
             env.drawn.(base + k) <- drawn && not shared;
             if not (drawn && shared) then y
-            else if Ops.widens y && (not host) && not env.passed.(base + k)
-            then Ops.cast (Ops.contiguous (Ops.nth y 0)) (Ops.dtype y)
-            else Ops.contiguous y)
+            else if env.typed.(base + k) then Ops.contiguous y
+            else
+              match Loop.narrow_read y with
+              | Some x ->
+                  Ops.substitute ~calls:Skip ~pass:Once y
+                    [ (x, Ops.contiguous x) ]
+              | None -> Ops.contiguous y)
           ys
       in
       (match (op, !given) with
@@ -2733,7 +2775,16 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
       pass slot u;
       (u, hold slot p)
     in
-    Ops.substitute ~calls:Skip ~pass:Once u (List.map param (s :: scalars))
+    (* A stage, which holds its value's shape, is passed as the run of its
+       elements ({!stored_flat}), as storage is: a parameter of its shape is a
+       view of one, which [held]'s slots do not renumber. *)
+    let storage =
+      if Ops.op s <> Tolk.Op.Stage then param s
+      else
+        let _, p = param (stored_flat s) in
+        (s, Shape.reshape p (Shape.shape s))
+    in
+    Ops.substitute ~calls:Skip ~pass:Once u (storage :: List.map param scalars)
   in
   (* The row at the trip's index of [v], which the call takes as a scalar; a
      loop of one trip reads the first row. *)
@@ -2753,36 +2804,39 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
       (Shape.shrink v (Some (first, stop) :: List.map (fun _ -> None) row))
       row
   in
-  (* Each trip reads its row of each stacked input: of storage as it lies, a
-     run the loop moves along; of a view of storage, the row of the view in
-     place; else a row of a copy whose rows are 16 bytes apart. *)
+  (* [viewing u] is [u] over the storage the call is passed for it, the storage
+     or stage it views, moved or not ({!Loop.viewed}), or else its own stage
+     ({!staged}), that storage and the scalars it reads, and whether [u] is that
+     storage whole. *)
+  let viewing u =
+    match Loop.viewed u with
+    | Some ((s, _) as v) -> (unshaped u == s, u, v)
+    | None ->
+        let s = stored_flat u in
+        (true, Shape.reshape s (Shape.shape u), (s, []))
+  in
+  (* Each trip reads its row of each stacked input in that storage: of storage
+     whose rows lie 16 bytes apart, as the body's vector accesses require, a run
+     the loop moves along, whose start the call takes; of a view of storage or
+     rows not 16 bytes apart, the row of the whole storage, at the trip's
+     index. *)
   let rows =
     Array.map
       (fun x ->
         let u = on_device x in
         let row = List.tl (Shape.shape u) in
         let m = Shape.max_numel u / n in
-        let k = stride u m in
         if m = 0 then blank (Shape.reshape u row)
         else
-          match Loop.viewed u with
-          | Some ((s, _) as v) when not (k = m && unshaped u == s) ->
-              row_of (in_place u v) row
-          | _ ->
-              let flat =
-                if k = m then Shape.reshape u [ Ops.Int (n * m) ]
-                else
-                  Shape.reshape
-                    (Shape.pad
-                       (Shape.reshape u (ints [ n; m ]))
-                       [ None; Some (Ops.Int 0, Ops.Int (k - m)) ])
-                    [ Ops.Int (n * k) ]
-              in
-              let w = window (Ops.contiguous flat) Ops.O.(row_at * int k) m in
-              let slot = next () in
-              let p = hold slot (Tolk.Shape.param_like w (unique ())) in
-              pass slot w;
-              Shape.reshape p row)
+          let whole, u, v = viewing u in
+          if whole && stride u m = m then begin
+            let w = window (stored_flat u) Ops.O.(row_at * int m) m in
+            let slot = next () in
+            let p = hold slot (Tolk.Shape.param_like w (unique ())) in
+            pass slot w;
+            Shape.reshape p row
+          end
+          else row_of (in_place u v) row)
       xs
   in
   let bound =
@@ -2791,17 +2845,8 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
         let u = on_device x in
         if empty u then blank u
         else
-          match Loop.viewed u with
-          | Some v -> in_place u v
-          | None ->
-              let flat =
-                Ops.contiguous
-                  (Shape.reshape u [ Ops.Int (Shape.max_numel u) ])
-              in
-              let slot = next () in
-              let p = hold slot (Tolk.Shape.param_like flat (unique ())) in
-              pass slot flat;
-              Shape.reshape p (Shape.shape u))
+          let _, u, v = viewing u in
+          in_place u v)
       bound
   in
   let rows = Array.append rows bound in
@@ -2941,7 +2986,22 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
             fun e -> Shape.reshape (Ops.after b [ e ]) (Shape.shape u))
       carried
   in
-  (* Each trip writes its row of each stacked output. *)
+  (* Each trip writes its row of each stacked output. An output that is the last
+     state of storage the trip made whole, an assembly's ({!dst}), is built in
+     its row instead: the row's view replaces that storage in the trip's sink,
+     after the pieces' placements that name it, and the trip stores nothing more
+     for it. A storage takes one row. *)
+  let rowed = ref [] in
+  let row_storage u m =
+    match Ops.Tbl.find_opt st.dsts (unshaped u) with
+    | Some d
+      when Ops.base u == d.filled
+           && Shape.max_numel d.buf = m
+           && Tolk.Dtype.equal (Ops.dtype d.buf) (Ops.dtype u)
+           && not (List.exists (fun (b, _) -> b == d.buf) !rowed) ->
+        Some d
+    | _ -> None
+  in
   let ys =
     Array.map
       (fun u ->
@@ -2955,8 +3015,14 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
           let slot = next () in
           let p = hold slot (Tolk.Shape.param_like w (unique ())) in
           pass slot w;
-          stores :=
-            Ops.store p (Shape.reshape (on_device u) [ Ops.Int m ]) :: !stores;
+          (match row_storage u m with
+          | Some d ->
+              rowed := (d.buf, p) :: !rowed;
+              stores := Ops.base u :: !stores
+          | None ->
+              stores :=
+                Ops.store p (Shape.reshape (on_device u) [ Ops.Int m ])
+                :: !stores);
           fun e ->
             Shape.reshape
               (Shape.shrink
@@ -2983,11 +3049,15 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
     | [] -> sink
     | l -> Ops.substitute ~calls:Skip ~pass:Once sink l
   in
+  let sink =
+    match !rowed with
+    | [] -> sink
+    | l -> Ops.substitute ~calls:Skip ~pass:Once sink l
+  in
   st.places <- outer;
   let body =
     Ops.substitute ~calls:Skip ~pass:Fixed_point
-      (Loop.cut ~hoist ~host:(fun d -> List.mem d st.hosts) ~own next args
-         sink)
+      (Loop.cut ~hoist ~own next args sink)
       renumbered
   in
   let by_slot (a, _) (b, _) = Int.compare a b in
@@ -3106,7 +3176,6 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
       name;
       rig;
       device = Rig.name rig;
-      hosts = List.map Rig.name (List.filter on_host rigs);
       issued = issued p forms;
       split;
       captures = [];
@@ -3193,10 +3262,6 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
     D.Any g.dtype
   in
   let buffer k = Option.get params.(k) in
-  let store_over j k u =
-    let (D.Any dt) = dtype j in
-    store dt (buffer k) u
-  in
   let view j s =
     let (D.Any dt) = dtype j in
     let (F g) = form p.outputs.(j) in
@@ -3281,9 +3346,31 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
         | _ -> None)
       p.outputs
   in
+  (* A stage is storage the program asks for, which tolk makes apart from every
+     result's. A result's value stored into the result's storage, fresh or a
+     donated argument's lent to it, computes the value's stage ({!staged}) there
+     instead, where the storage holds it as {!store} would and no other result
+     took it, and every other reader of the stage, as a loop that reads the
+     value in storage, reads it there ([homes]). Stored apart, the result would
+     be a copy of it. A stage nothing else reads is the value itself. *)
+  let taken = Ops.Tbl.create 4 and homes = ref [] in
+  (* [fill f o u] is the storage [o] once the result [u] of [f] is stored
+     there. *)
+  let fill (F f) o u =
+    let s = staged u in
+    if Ops.op s = Tolk.Op.Stage && holds (F f) s && not (Ops.Tbl.mem taken s)
+    then begin
+      Ops.Tbl.replace taken s ();
+      let filled = store f.dtype o (Ops.nth s 0) in
+      homes := (s, Shape.reshape filled (Shape.shape s)) :: !homes;
+      filled
+    end
+    else store f.dtype o u
+  in
   (* A kernel writing in its argument's storage has stored over it. *)
   let stored_over j k u =
-    if List.mem_assoc j placed then Ops.base u else store_over j k u
+    if List.mem_assoc j placed then Ops.base u
+    else fill (form p.outputs.(j)) (buffer k) u
   in
   let assigned = assign ~nodes ~store:stored_over ~view lent in
   let stores = ref [] in
@@ -3292,14 +3379,12 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
     else Ops.new_buffer device (n * parts dt) (tdtype dt)
   in
   (* A result takes the storage its node names a state of, through reshapes,
-     where the program made that storage, given it by no argument or capture,
-     it holds the result as {!store} would, and no other result took it: a
-     scatter's, an assembly's, the buffer a loop carries a value in, the
-     output of a kernel of its own. That state is the storage's last: a
-     lowering writes over a state only where it is no value, as a scatter
-     over its fill of the target and a switch's branch over the carries of
-     the one before. *)
-  let taken = Ops.Tbl.create 4 in
+     where the program made that storage, given it by no argument or capture, it
+     holds the result as {!store} would, and no other result took it: a
+     scatter's, an assembly's, the buffer a loop carries a value in, the output
+     of a kernel of its own. That state is the storage's last: a lowering writes
+     over a state only where it is no value, as a scatter over its fill of the
+     target and a switch's branch over the carries of the one before. *)
   let own f u =
     match storage u with
     | Some b when holds f b && not (Ops.Tbl.mem taken b) -> Some b
@@ -3316,7 +3401,7 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
           Stored b
       | None ->
           let o = buffer ~device:(device_at st f.placement) f.dtype n in
-          stores := store f.dtype o u :: !stores;
+          stores := fill (F f) o u :: !stores;
           Stored o
   in
   let outs =
@@ -3379,8 +3464,18 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
         let held = Ops.eq failed (int64 0) in
         Some (one Nx.bool (Ops.where held (uint8 held 1) (uint8 held 0)))
   in
+  (* Every reader of a stage a result holds reads the result's storage, the
+     value of another such stage included: the substitution runs on what it
+     substitutes. *)
   let sink =
-    match !stores with [] -> None | s -> Some (Ops.sink (List.rev s))
+    match (!stores, !homes) with
+    | [], _ -> None
+    | s, [] -> Some (Ops.sink (List.rev s))
+    | s, homes ->
+        Some
+          (Ops.substitute ~calls:Skip ~pass:Fixed_point
+             (Ops.sink (List.rev s))
+             homes)
   in
   { sink; params; outs; checks; ok; bound = st.bound }
 
@@ -3864,6 +3959,7 @@ let make ~name ?beam ?parallel ?first p forms =
           (s.program, s.forms, home :: others (rigs s.program s.forms))
       | _ -> (p, forms, [ device p forms ])
     in
+    let p = Narrow.program p in
     let rig = List.hd rigs in
     one_machine rigs;
     let uploads = ref [] in

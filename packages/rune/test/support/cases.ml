@@ -600,6 +600,7 @@ let real_cases =
     case ~shape:matrix "copy" (fun x -> Nx.copy (Nx.sin x));
     case ~shape:matrix "moves" (fun x ->
         Nx.reshape [| -1 |] (Nx.flip ~axes:[ 0 ] (Nx.transpose x)));
+    case ~shape:matrix "flip" (fun x -> Nx.flip ~axes:[ 1 ] x);
     case ~shape:matrix "broadcast" (fun x ->
         Nx.broadcast_to [| 2; Nx.dim 0 x; Nx.dim 1 x |] (Nx.exp x));
     case ~shape:matrix "place" (fun x ->

@@ -242,4 +242,11 @@ agree within 1e-12: true
 The derivatives of `remat s f` are `f`'s, so the two gradients agree to
 rounding.
 
+Under `Rune.jit` a remat's gradient that widens a narrower value, as that
+of a `float32` weight the remat casts to `bfloat16`, is stored narrow until
+it is read (the Compiled programs section of
+[`rune.mli`](../lib/rune.mli)), but a remat in a scan's step gains nothing,
+since the step returns that gradient, which keeps its type: write such
+layers as a list of remats applied in turn.
+
 <!-- quill bbd524b6ae2dd2b07543bfe27c579af5 -->

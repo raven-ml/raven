@@ -27,9 +27,12 @@ let fixed u =
    argument's strided layout is: a view of what it gathers from. *)
 let gathers u = Ops.op u = Op.Index && List.for_all fixed (List.tl (Ops.src u))
 
+(* A stage is storage the program asks tolk for, which a call is passed as any
+   other. *)
 let rec storage_of u =
   let b = Ops.base u in
   if is_storage b && Ops.has_buffer_identity ~after_ok:true b then Some b
+  else if Ops.op b = Op.Stage then Some b
   else if gathers b || Ops.op b = Op.Bitcast then storage_of (Ops.nth b 0)
   else None
 
@@ -54,21 +57,28 @@ let viewed u =
       in
       walk [] (Ops.toposort ~calls:Skip u)
 
+(* A narrow read *)
+
+let narrow_read u =
+  match Lower_arith.widened u with
+  | Some x when Dtype.itemsize (Ops.dtype x) < Dtype.itemsize (Ops.dtype u) ->
+      Some x
+  | _ -> None
+
 (* Loop-invariant parts
 
    A view of an invariant part, a movement or a gather at positions that are
    functions of constants alone, stays in the body, and the part below it is
-   computed once: a view costs nothing where it is read, while computing it
-   once would store a transposed or broadcast copy that the loop then reads.
-   A widening that keeps every value, as bfloat16 to float32, stays too: its
-   readers widen the narrow value stored once, which takes half the bytes and
-   which a tensor core multiplies. On the host a product widening it at each
-   read, by integer shifts, costs more than one reading it stored widened: a
-   step of two bfloat16 products ran 1.3 times the instructions. There the
-   widened value is computed once. So it is where a call of the body reads
-   it: passed to the call, it would be stored widened at each trip. *)
+   computed once: a view costs nothing where it is read, while computing it once
+   would store a transposed or broadcast copy that the loop then reads. A narrow
+   read stays too ({!narrow_read}), as bfloat16 to float32 or a bool's truth
+   test then its cast, whoever made it, the step or the lowering, as of a
+   product's operands: its readers widen the narrow value stored once, so the
+   program holds it once, in fewer bytes, and a tensor core multiplies it. A
+   call of the body that reads it is the exception: passed to the call, it would
+   be stored widened at each trip, so it is computed once. *)
 
-let cut ?(hoist = true) ~host ~own next args body =
+let cut ?(hoist = true) ~own next args body =
   let reading = Ops.Tbl.create 64
   and storing = Ops.Tbl.create 64
   and rebuilt = Ops.Tbl.create 64 in
@@ -129,15 +139,19 @@ let cut ?(hoist = true) ~host ~own next args body =
   (* The widenings that a call of the body reads, under its views. *)
   let called = Ops.Tbl.create 8 in
   let rec feeds u =
-    if Ops.widens u then Ops.Tbl.replace called u ()
+    if Option.is_some (narrow_read u) then Ops.Tbl.replace called u ()
     else if Op.Set.mem (Ops.op u) Op.Set.movement || gathers u then
       feeds (Ops.nth u 0)
   in
   List.iter (fun (c, _) -> List.iter feeds (Ops.src_without_body c)) calls;
-  let widens u =
-    Ops.widens u
-    && (not (Ops.Tbl.mem called u))
-    && not (Option.fold ~none:false ~some:host (Ops.device u))
+  let reads = Ops.Tbl.create 16 in
+  let narrow u =
+    match Ops.Tbl.find_opt reads u with
+    | Some x -> x
+    | None ->
+        let x = if Ops.Tbl.mem called u then None else narrow_read u in
+        Ops.Tbl.add reads u x;
+        x
   in
   (* The storage a call of the body that runs each trip writes, such as a loop's
      carry it updates in place: what reads it, its first value included, runs
@@ -204,14 +218,19 @@ let cut ?(hoist = true) ~host ~own next args body =
             || reads_storage u
                && (Op.Set.mem (Ops.op u) Op.Set.movement
                   || gathers u
-                  || widens u
+                  || Option.is_some (narrow u)
                   || weak u
                   || Ops.op u = Op.Store
                   || ((not hoist) && not (stored u)))
           then
-            let src = List.map rebuild (sources u) in
-            Ops.replace u
-              ~src:(if Ops.op u = Op.Call then Ops.body u :: src else src)
+            match narrow u with
+            | Some x ->
+                (* The nodes between [u] and its narrow read stay with [u]. *)
+                Ops.substitute ~calls:Skip ~pass:Once u [ (x, rebuild x) ]
+            | None ->
+                let src = List.map rebuild (sources u) in
+                Ops.replace u
+                  ~src:(if Ops.op u = Op.Call then Ops.body u :: src else src)
           else if not (reads_storage u) then u
           else
             let slot = next () and arg = Ops.contiguous u in
@@ -306,13 +325,13 @@ let carried device b finals =
     (List.combine b.carries b.params)
     finals
 
-let call ~host b =
+let call b =
   let stores = Ops.sink (List.rev !(b.stores)) in
-  let body = cut ~host:(fun _ -> host) ~own:b.own b.next b.args stores in
+  let body = cut ~own:b.own b.next b.args stores in
   let by_slot (a, _) (b, _) = Int.compare a b in
   Ops.call ~precompile:true body (List.map snd (List.sort by_slot !(b.args)))
 
-let repeat ~host device n init step =
+let repeat device n init step =
   if n = 0 || List.for_all empty init then init
   else
     let init = List.map (placed device) init in
@@ -338,10 +357,10 @@ let repeat ~host device n init step =
       let i' = Ops.add i (Shape.const_like i (`Int Bigint.one)) in
       let finals = step i' (List.map Ops.contiguous (step i b.params)) in
       let results = carried device b finals in
-      let e = Ops.end_ (call ~host b) [ range ] in
+      let e = Ops.end_ (call b) [ range ] in
       List.map (fun result -> result e) results
 
-let until ~host device n init ~stop step =
+let until device n init ~stop step =
   if n <= 0 || List.for_all empty init then init
   else
     let init = List.map (placed device) init in
@@ -364,5 +383,5 @@ let until ~host device n init ~stop step =
     let first = Ops.after s [ Ops.store s first ] in
     b.args := (slot, first) :: !(b.args);
     b.stores := Ops.store flag (running finals) :: !(b.stores);
-    let e = Ops.backedge (call ~host b) ~loop:range ~cond:first in
+    let e = Ops.backedge (call b) ~loop:range ~cond:first in
     List.map (fun result -> result e) results

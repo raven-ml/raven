@@ -26,14 +26,15 @@
    contraction's result holds its bound, a long sum and a weight gradient hold
    the blocked bound, a kind compiled to nx's sequence, a function nx composes
    from kinds and a draw of Nx.Rng give eager's bits on an NVIDIA GPU, as does a
-   draw cast to float32 that two operations read, and exp holds its bound in
-   ulps of the correctly rounded result on one that flushes subnormals, a range
-   gather and its gradient compile to eager's bits, and an argmax or argmin over
-   a length 16 does not divide gives nx's position, a sum and a product their
-   exact values, and a first k of a sort gives eager's values and positions bit
-   for bit. A call in float64 on a GPU whose kernels lack it, of a set without
-   kernels, raises at the call. It skips without a GPU, or without the compiler
-   the GPU's kernels need. *)
+   draw cast to float32 that two operations read, which returned is computed
+   into its result, and exp holds its bound in ulps of the correctly rounded
+   result on one that flushes subnormals, a range gather and its gradient
+   compile to eager's bits, and an argmax or argmin over a length 16 does not
+   divide gives nx's position, a sum and a product their exact values, and a
+   first k of a sort gives eager's values and positions bit for bit. A call in
+   float64 on a GPU whose kernels lack it, of a set without kernels, raises at
+   the call. It skips without a GPU, or without the compiler the GPU's kernels
+   need. *)
 
 open Windtrap
 open Rune_support
@@ -3404,6 +3405,21 @@ let mask_read_twice () =
   let _, s = on_gpu () in
   equal ~msg:"eager's bits" Testable.bool true (Draws.mask_agrees s)
 
+(* That draw returned beside the result is computed into the result that
+   returns it, where the product and the sum read it: on the GPU it trades the
+   storage that held it for its readers, a byte an element at least, for the
+   result's. *)
+let mask_returned how =
+  let d, s = on_gpu () in
+  Draws.mask_returned s d how
+
+(* That draw passed to a construct that reads it as a value takes no more memory
+   than an argument passed in its place: the program stores it for the product
+   and the sum alone, a byte an element on the GPU. *)
+let mask_passed () =
+  let d, s = on_gpu () in
+  Draws.mask_passed s d
+
 (* dirichlet's rows above take one limb, so its carries and reassembly compile
    on the GPU through Nx.Rng.dirichlet_width: rows of 8 and one row of 1025 at
    limbs of 9 and 21 bits take 2 to 8 limbs, float32 4 and 2, 5 and 2, float64 7
@@ -3620,6 +3636,16 @@ let () =
            @ [
                test "a draw two operations read gives eager's bits"
                  mask_read_twice;
+               Windtrap.cases
+                 "that draw returned is computed into its result"
+                 ~id:(function
+                   | Draws.Directly -> "directly"
+                   | Reshaped -> "through a reshape"
+                   | Copied -> "through a copy")
+                 [ Draws.Directly; Reshaped; Copied ]
+                 mask_returned;
+               test "that draw passed to a construct is stored for its readers"
+                 mask_passed;
              ]);
          group "exp"
            [

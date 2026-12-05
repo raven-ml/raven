@@ -230,7 +230,7 @@
  (package rune)
  (name test_draws)
  (modules test_draws)
- (libraries nx nx_rng_support nx_support rune rune_support windtrap))
+ (libraries nx nx_rng_support nx_support rig rune rune_support windtrap))
 
 ; A program compiled first in its process runs in a process of its own: the
 ; storage its lowering makes is numbered from the process's start.

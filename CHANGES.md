@@ -712,6 +712,28 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- Under `Rune.jit`, a value that a scan's step, a switch's branch or a
+  differentiated remat's backward pass reads and that widens a narrower one,
+  a `bool` or a float of 8 or 4 bits included, is passed at the narrower type
+  wherever the program computes it: `bfloat16` rows computed for a scan took
+  16,896 bytes, now 8,704, and a `float8_e4m3fn` capture cast to `float32`
+  17,152, now 768.
+- On the host, `Rune.jit` stores a dropout mask that several operations read as
+  its bytes, as on a GPU, where it stored it at `float32`: 33,248 bytes, now
+  20,960.
+- `Rune.jit` stores a `Rune.remat`'s gradient or a `Rune.scan`'s output that
+  widens a narrower value, moved or assembled over a fill it holds exactly, at
+  the narrower type unless returned, and widens it where read: same values.
+- `Rune.jit` computes a value it stores for several readers, as a dropout
+  mask, into a result that returns it, and a loop or a switch reads it in
+  place: such a mask returned on a GPU took 49,408 bytes and takes 33,024.
+- Under `Rune.jit`, a `Rune.scan` reads a stored value's rows in place, moved,
+  cast or neither, however far apart they lie, where it copied them: a dropout
+  mask scanned as rows of three `float32` on a GPU took 164,096 bytes, 61,952.
+- `Rune.jit` selects views that share no element over their background, as
+  `Nx.pad` or `Nx.concatenate` of arguments, in their reader's kernel where
+  tolk's bounds on recomputing a value allow, and builds an assembly a loop's
+  trip stacks in its row, where each was stored.
 - A gradient through slices, windows, transposes, flips, reshapes or
   broadcasts read in parts keeps the `-0.` one part alone gives where each part
   reads one region of the array once and no two parts share an element, in any
@@ -1027,10 +1049,9 @@ All notable changes to this project will be documented in this file.
 - `rune.mli` states that a `Rune.jit` variant gives the same bits at every
   call, and the same kernels when compiled again by the same raven and
   compiler in any process or domain; a searched variant is the exception.
-- Off the host, a compiled `Rune.scan` or `Rune.iterate` whose step casts a
-  captured array to a narrower float, as float32 weights to bfloat16, stores
-  the narrow copy once and widens it where read, where it stored the widened
-  float32: half the bytes, and products of the step can take tensor cores.
+- A compiled `Rune.scan` or `Rune.iterate` whose step casts a capture to a
+  narrower float stores it once narrow and widens it where read: half the
+  bytes, tensor cores on a GPU, and on the host about 1.25x the instructions.
 - A compiled `Nx.scatter` by `Set` of rows on a GPU elects its rows in one
   kernel, where it split each row's comparisons over two kernels: on an RTX
   5000 Ada 1.24-1.33x faster a call at 512 to 4096 rows, 1.4-1.9x slower at

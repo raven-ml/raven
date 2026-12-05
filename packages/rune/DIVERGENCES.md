@@ -836,22 +836,26 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   their bounds`, `› running moments hold their bounds`, `Lower_reduce › cases
   › a running variance that overflows is +∞`.
 
-### I2. An assembly is one view selected, or storage
+### I2. An assembly is views apart selected, or storage
 
 - **Reference:** `mixin/op.py:754` (`cat`: each piece zero-padded to the whole,
   the pieces summed) and `mixin/op.py:305` (`_pad_constant`: the padded piece
   selected with `where` on its valid range).
 - **Raven:** `compile.ml` (`issue`, `visible`, `selects`, `viewed`,
-  `assembled`, `order`, `complement`, `states`, `stepped`); `lower_index.ml`
+  `lands`, `assembled`, `order`, `complement`, `states`, `stepped`); `lower_index.ml`
   (`assemble`, `placed`).
 - **Differs:** empty pieces, and those a later piece covering the value
-  hides, are dropped first. On one device, an assembly of at most one piece
-  over its background (the fill, or a first piece whose region is the whole
-  value), where that piece is a view of storage or a constant, is the
-  reference's `pad` without the sum: the piece placed at its region and
-  selected with `where`, floats as their bits. Every other assembly, and
-  every assembly of a piece or more over several devices, is storage of its
-  own: the covering piece first, where one holds every element; then the
+  hides, are dropped first. On any device, an assembly whose pieces over its
+  background (the fill, or a first piece whose region is the whole value)
+  share no element and are each a view of storage or a constant is the
+  reference's `pad` without the sum: each piece placed at its region and
+  selected with `where`, floats as their bits. A device's window of an
+  assembly over several devices is an assembly on that device, its pieces
+  from other devices copies, which are no views. Pieces over the fill that
+  tile the value, each computed by a kernel of its own into its region of
+  the storage (`lands`), are stored: the storage holds no more than the
+  pieces, and a result takes it. Every other assembly is storage of its own, in its row of a loop's stacked output where a trip
+  stacks it: the covering piece first, where one holds every element; then the
   pieces whose regions do not meet as stores of one state, which tolk runs as
   one launch (D404, D405), beside stores of the fill into the regions no piece
   holds, where every piece is dense (where one lies by steps, the fill is a
@@ -899,22 +903,31 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   21.2 µs a call against the selection's 13.0), 16 sines stacked along the
   last axis 15.4-17.3 against 9.2, a sum of 16 stacked sines along the
   stack 26.5-28.6 against 12.0, rotary halves read by a row dot 10.3-10.4
-  against 5.1, a set of a computed row 18.4-18.6 against 10.1, three views
-  concatenated and doubled 8.2-9.2 against 4.1, and a pad of [x + 1] by 16
-  columns, doubled, 10.2 against 4.1 (by one column, 10.2 against 12.3, a
-  gain). On the host, rotary
-  halves read by a row dot 55.8-59.9 against 28.5-32.1: the stores' launch
-  and the row dot each move their bytes in the 8 blocks the bytes rule
-  gives (D80), against 22 for the selection's operations; a pad of [x + 1]
-  by one column 67.7-89.2 against 46.2-63.4, and three views concatenated
-  and doubled, `Jit/cat-3-views-scaled-4096x64`, 35.4-38.1 against
-  28.8-29.5, a kernel and its write and read more than the selection. Read
+  against 5.1, a set of a computed row 18.4-18.6 against 10.1, and a pad of
+  [x + 1] by 16 columns, doubled, 10.2 against 4.1 (by one column, 10.2
+  against 12.3, a gain). On the host, rotary halves read by a row dot
+  55.8-59.9 against 28.5-32.1: the stores' launch and the row dot each move
+  their bytes in the 8 blocks the bytes rule gives (D80), against 22 for the
+  selection's operations; and a pad of [x + 1] by one column 67.7-89.2
+  against 46.2-63.4, a kernel and its write and read more than the
+  selection. Read
   by attention (`Jit/rope-in-attention-512x128`, kaun's workload), the
   rotary halves overlap on the host and take 1.02 times as long on the RTX
-  5000. A one-view selection keeps `Jit/wide-sum-1e6`,
-  `Jit/set-row-of-1024x1024-summed` and `Jit/kv-concat-decode` as they were
-  (overlapping ranges).
-  For storage over several devices, (e): the fully sharded bound rune.mli
+  5000. Views that share no element are selected again, three views
+  concatenated and doubled among them (`Jit/cat-3-views-scaled-4096x64`,
+  stored 35.4-38.1 µs on the host against 28.8-29.5 selected, and on the
+  RTX 5000 8.2-9.2 against 4.1 of kernels): on the host, the
+  exponential of a `[64; 16384]` float32 argument's blocks of rows reversed
+  takes 17.5 million instructions a call selected against 26.0 stored at 2
+  blocks and 42.1 against 77.8 at 16, and of `[256; 64]` by rows 459
+  million against 1,276 (callgrind); each piece adds a test of its region at
+  each element of each reader; three views concatenated and doubled take
+  8.7-9.5 million against 11.9 stored. A one-view selection kept
+  `Jit/wide-sum-1e6`, `Jit/set-row-of-1024x1024-summed` and
+  `Jit/kv-concat-decode` as they were (overlapping ranges); the last, two
+  views now selected, takes 5.4-5.9 million instructions a call against
+  5.4-6.0 stored.
+  For copies over several devices, (e): the fully sharded bound rune.mli
   states (Fully sharded training), from ZeRO, which it cites: the most a
   step holds above its state, over 2, 4 and 8 devices at `d = 512`, is
   2,231,040, 1,774,080 and 1,544,320 bytes, against 3,082,240, 2,590,720
@@ -923,9 +936,11 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Pinned by:** `Lower_index › folds and assemblies › an assembly gives
   eager's bits`; `Jit › jit › an assembly on the host compiles to eager's
   bits`, `› a stack compiles to eager's bits at any number of rows`, `› a
-  stack of computing rows holds its result alone`, `› one view over its
-  background holds no storage`, `› a concatenation of doubled rows compiles
-  at any count`, `› two assemblies of alike pieces compile`; `Jit_gpu ›
+  stack of computing rows holds its result alone`, `› views apart over
+  their background hold no storage`, `› a concatenation of doubled rows compiles
+  at any count`, `› two assemblies of alike pieces compile`; `remat › in a
+  loop's step › stacks read by rows hold what separate arrays hold`;
+  `attention › results › stacked are written by their kernels`; `Jit_gpu ›
   assemblies › *`; `Jit_devices › assemblies give eager's bits › *`; `Jit ›
   fully sharded › *`; the rows above and
   `Jit/pad-columns-of-computed-4096x64` in `rune.thumper`, their baselines

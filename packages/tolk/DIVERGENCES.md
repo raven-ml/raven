@@ -2745,9 +2745,9 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
 - **tolk:** `Ops.widens`, `Rangeify.bufferize_to_store` and
   `Rangeify.pm_add_buffers`' rule for the index of a narrow store through its
   widening. rune's `Loop.cut` keeps the same widening in a loop's body
-  (`Ops.widens`), off the host, so the loop stores its source narrow, and
-  rune's `Compile` stores a draw that two operations read narrow where it
-  widens, off the host and unless a construct or the output takes it whole.
+  (`Ops.widens`), so the loop stores its source narrow, and rune's `Compile`
+  stores a draw that two operations read narrow where it widens, off the host
+  and unless the program returns it at its type (`Narrow.typed`).
 - **Differs:** a stage that is not stored whole, whose value is a cast to a
   wider type that holds every value of its source (`Dtype.can_lossless_cast`,
   `bool` and the weak types excepted), stores the source at its own type, and
@@ -2764,12 +2764,14 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   golden reads the stored attention output as `bfloat16`, and its cases
   `projection_of_stored_{metal,cuda,amd}` (the tensor cores apply); kaun's
   `GptOss/prefill-512` and `GptOss/prefill-512-Q8_0`. rune's loop rule: the
-  `Rune.Loop` suite's `a widening is passed narrow, but on the host and to a
-  call`, and its GPU suite's `products › a scan whose step narrows its
-  weights computes, unoptimised, its steps' bits` and `› … is within the
-  bound of its products`. rune's draw rule: the `Rune.jit` suite's `jit › on
-  the host, a draw two operations read is stored whole` and its GPU suite's
-  `draws › a draw two operations read is stored as the bytes it widens`.
+  `Rune.Loop` suite's `a widening is passed narrow, but to a call`, and its
+  GPU suite's `products › a scan whose step narrows its weights computes,
+  unoptimised, its steps' bits` and `› … is within the bound of its
+  products`. rune's draw rule: the `Rune.jit draws` suite's `a draw two
+  operations read, returned, is computed into its result` and `a draw two
+  operations read, passed to a construct, is stored for them`, and its GPU
+  suite's `draws › that draw returned is computed into its result` and
+  `› that draw passed to a construct is stored for its readers`.
 
 ## D105. A tensor core takes rows that share the other operand's tile
 
@@ -9442,8 +9444,8 @@ D466.
   4 kernels, `c` realized with its sum 3.
 - **tolk:** `Rangeify.buffers`, `Rangeify.bufferize_to_store`, the
   store rule of `Rangeify.pm_add_buffers` and `Rangeify.name_held`.
-- **Differs:** a stage that an item of the graph, `AFTER(b, STORE(b, s))`,
-  stores whole into `b`, in the stage's order, at its type and device, is
+- **Differs:** a stage rangeify makes that an item of the graph,
+  `AFTER(b, STORE(b, s))`, stores whole into `b`, in the stage's order, at its type and device, is
   stored into `b` where `b` is storage that nothing else in the graph reads
   or writes, its state after the store included, that the stage's value
   does not read, and where another item reads the stage; the store, then a
@@ -9456,7 +9458,11 @@ D466.
   `b`, tolk writes `b` once. tinygrad's own fix, every reader of a returned
   value reading its output, belongs to rune's lowering, where it would make
   a reader of a cheap value read the whole output and wait for the output's
-  kernel; the rule acts only where rangeify stores the value anyway.
+  kernel; the rule acts only where rangeify stores the value anyway. A stage
+  the graph holds before rangeify, `Ops.contiguous`'s, has call-local storage
+  of its own from the earliest rewrites (`Prepare.stage_to_anon_store`), as
+  in tinygrad, and the rule never sees it: rune's lowering computes such a
+  stage into the output that returns it, as tinygrad's frontend does.
 - **Reason:** (d): rune hands tolk each output as such a store into fresh
   storage, and its readers read the value, so a returned value that another
   reader needs stored was copied whole into its output. On fudge's RTX 5000

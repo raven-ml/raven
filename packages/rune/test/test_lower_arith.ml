@@ -851,6 +851,34 @@ let bitcast =
     (List.filter (fun d -> name d <> "complex128") dtypes)
     (fun d -> List.filter (fun t -> accepts1 K.Bitcast d t) dtypes)
 
+(* A cast into a dtype that holds each of its operand's values in more bits
+   widens its operand's node, whatever nodes it lowers to. A cast of no such
+   pair into a type of more bytes widens nothing; one into as many bytes may
+   compute the node of such a pair, as uint8 to bool computes bit to uint8. *)
+let widened =
+  let reals = List.filter (fun d -> not (is_complex d)) dtypes in
+  let widens (D.Any s) (D.Any d) = D.exact s d && D.bits s < D.bits d in
+  let size d = Tolk.Dtype.itemsize (Rune.Lower_arith.dtype d) in
+  test "a widening cast's node widens its operand's node" (fun () ->
+      let read src =
+        Tolk.Shape.param ~shape:[ Tolk.Ops.Int 4 ] 0
+          (Rune.Lower_arith.dtype src)
+      in
+      let wrong (src, dst) =
+        let x = read src in
+        let u = Rune.Lower_arith.cast ~src dst x in
+        let got = Option.map (fun y -> y == x) (Rune.Lower_arith.widened u) in
+        if widens src dst then u != x && got <> Some true
+        else size src < size dst && got <> None
+      in
+      let pairs =
+        List.concat_map (fun s -> List.map (fun d -> (s, d)) reals) reals
+      in
+      equal (list string) []
+        (List.map
+           (fun (s, d) -> name s ^ " to " ^ name d)
+           (List.filter wrong pairs)))
+
 (* Shapes and views *)
 
 let three () = T.(tensor @-> tensor @-> tensor @-> returns (pair tensor tensor))
@@ -1117,6 +1145,7 @@ let () =
          bounded_casts;
          into_complex128;
          bitcast;
+         widened;
          folded_nans;
          shapes;
          mxfp4_normal_factors;

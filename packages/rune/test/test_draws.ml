@@ -9,8 +9,9 @@
    along their last axis over two devices, and over a 2 by 2 mesh that cuts them
    along one mesh axis and copies them along the other, compile to eager's
    draws. Every sampler compiles to them whole (Draws), at every float dtype and
-   shape Nx_rng_support draws. Each law compiles a draw once per dtype and
-   shape, and its cases run that program. *)
+   shape Nx_rng_support draws, and a draw two operations read, returned, is
+   computed into its result. Each law compiles a draw once per dtype and shape,
+   and its cases run that program. *)
 
 open Windtrap
 open Rune_support
@@ -105,6 +106,24 @@ let law k =
     (R.gen k)
     (Draws.law (module Nx.Host) ~dtypes ~shapes k)
 
+(* A Bernoulli draw cast to float32 that a product and a sum read, as a dropout
+   mask is, returned beside the result, directly or through a reshape or a copy,
+   is computed into the result that returns it, where its readers read it
+   ({!Draws.mask_returned}). *)
+let returned =
+  Windtrap.cases
+    "a draw two operations read, returned, is computed into its result"
+    ~id:(function
+      | Draws.Directly -> "directly"
+      | Reshaped -> "through a reshape"
+      | Copied -> "through a copy")
+    [ Draws.Directly; Reshaped; Copied ]
+    (Draws.mask_returned (module Nx.Host) Rig.host)
+
+let passed =
+  test "a draw two operations read, passed to a construct, is stored for them"
+    (fun () -> Draws.mask_passed (module Nx.Host) Rig.host)
+
 let () =
   exit
     (run "Rune.jit draws"
@@ -124,5 +143,5 @@ let () =
              placed "cut over a mesh axis and copied along the other" Four.on
                (fun r -> Nx.Placement.mesh mesh [ (r - 1, [ "x" ]) ]);
            ];
-         group "draws" (List.map law R.samplers);
+         group "draws" (List.map law R.samplers @ [ returned; passed ]);
        ])

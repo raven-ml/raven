@@ -106,6 +106,19 @@ val cast : src:Nx_array.Dtype.any -> Nx_array.Dtype.any -> Ops.t -> Ops.t
 (** [cast ~src dt x] is the node [x] of a value of [src] stored into [dt], as
     {!Nx_kernel.Prog.Cast} stores it. *)
 
+val widens : Nx_array.Dtype.any -> Nx_array.Dtype.any -> bool
+(** [widens src dt] is [true] iff [dt] holds each value of [src]
+    ({!Nx_array.Dtype.exact}) in more bits: a cast of [src] into [dt] keeps
+    every value. *)
+
+val widened : Ops.t -> Ops.t option
+(** [widened u] is [Some x] where [u] is the node {!cast} makes of the node [x]
+    of a value of some dtype into one that {!widens} it, whatever nodes that
+    takes: a cast, a [bool]'s truth test then its cast, a byte float's decode,
+    then a cast. [u] reads [x] and constants alone, so computing it where it is
+    read from [x] stored narrow gives its elements. Of several such nodes, [x]
+    is that of the narrowest dtype. [None] for every other node. *)
+
 val bitcast :
   src:Nx_array.Dtype.any -> Nx_array.Dtype.any -> int array -> Ops.t -> Ops.t
 (** [bitcast ~src dt s x] is the node [x] of a value of [src] and shape [s] read

@@ -58,3 +58,139 @@ let mask_agrees (module S : Nx.Devices) =
   let y = Nx.place Nx.Host.on (g (Nx.Rng.place S.on k) (Nx.place S.on x)) in
   let bits a = Array.map Int32.bits_of_float (Nx.to_array a) in
   bits (f k x) = bits y
+
+type returned = Directly | Reshaped | Copied
+
+let mask_returned (module S : Nx.Devices) rig how =
+  let x = Nx.create Nx.float32 [| 64; 64 |] (Array.init 4096 Float.of_int) in
+  let read (k, x) =
+    let p = Nx.full_like x 0.9 in
+    let m = Nx.cast Nx.float32 (Nx.Rng.bernoulli ~key:k p) in
+    (Nx.add (Nx.mul x m) (Nx.sum ~axes:[ 0 ] ~keepdims:true m), m)
+  in
+  let returned m =
+    match how with
+    | Directly -> m
+    | Reshaped -> Nx.reshape [| 4096 |] m
+    | Copied -> Nx.copy m
+  in
+  let args = (Nx.Rng.place S.on (Nx.Rng.key 5), Nx.place S.on x) in
+  let arg = Nx.Ptree.(pair Nx.Rng.ptree tensor) in
+  let on_rig fp =
+    List.fold_left (fun n (r, b) -> if Rig.equal r rig then n + b else n) 0 fp
+  in
+  let alone =
+    Rune.footprint
+      Nx.Ptree.(arg @-> returns tensor)
+      (fun a -> fst (read a))
+      args
+  in
+  let both =
+    Rune.footprint
+      Nx.Ptree.(arg @-> returns (pair tensor tensor))
+      (fun a ->
+        let y, m = read a in
+        (y, returned m))
+      args
+  in
+  (* The program returning [y] alone stores the draw for its two readers, a byte
+     an element. Returned, the draw is computed into its result instead, which
+     its readers read: those bytes go, the result's comes. The draw's bytes may
+     share an allocation with other storage, which stays, so only the bytes
+     go. *)
+  let stored = 4096 and result = Rig.allocation rig 16384 in
+  Windtrap.at_most ~msg:"the footprint returning the draw" Windtrap.int
+    ~than:(on_rig alone - stored + result)
+    (on_rig both)
+
+let mask_passed (module S : Nx.Devices) rig =
+  let f32 = Nx.float32 in
+  let x = Nx.create f32 [| 64; 64 |] (Array.init 4096 Float.of_int) in
+  let z =
+    Nx.create f32 [| 64; 64 |]
+      (Array.init 4096 (fun i -> Float.of_int (i mod 7)))
+  in
+  let square m = Nx.mul m m in
+  let rows m =
+    snd
+      (Rune.scan Nx.Ptree.unit Nx.Ptree.tensor Nx.Ptree.tensor
+         (fun () r -> ((), Nx.mul_s r 2.))
+         ~init:() m)
+  in
+  let twice d m = Nx.mul (Nx.mul_s d 2.) m in
+  let steps m =
+    Nx.place (Nx.placement m) (Nx.create f32 [| 3 |] [| 1.; 2.; 3. |])
+  in
+  let captured =
+    [
+      ( "a scan's captures",
+        fun m ->
+          fst
+            (Rune.scan Nx.Ptree.tensor Nx.Ptree.tensor Nx.Ptree.unit
+               (fun c r -> (Nx.add (Nx.mul_s c 0.5) (Nx.mul m r), ()))
+               ~init:(Nx.zeros_like m) (steps m)) );
+    ]
+  in
+  let constructs () =
+    [
+      ("a remat", Rune.remat Nx.Ptree.(tensor @-> returns tensor) square);
+      ( "a custom_vjp",
+        Rune.custom_vjp Nx.Ptree.tensor Nx.Ptree.tensor (fun m ->
+            (square m, fun g -> twice g m)) );
+      ( "a custom_jvp",
+        Rune.custom_jvp Nx.Ptree.tensor Nx.Ptree.tensor (fun m ->
+            (square m, fun d -> twice d m)) );
+      ( "a custom_transpose",
+        Rune.custom_transpose Nx.Ptree.tensor Nx.Ptree.tensor
+          (fun v -> Nx.mul_s v 2.)
+          ~transpose:(fun w -> Nx.mul_s w 2.) );
+      ("a scan's rows", rows);
+      ("a scan's rows 8 bytes apart", fun m -> rows (Nx.reshape [| 2048; 2 |] m));
+      ( "a switch's captures",
+        fun m ->
+          let i = Nx.cast Nx.int32 (Nx.greater_s (Nx.sum m) 1e30) in
+          Rune.switch Nx.Ptree.tensor i
+            [ (fun () -> Nx.mul_s m 3.); (fun () -> Nx.add_s m 1.) ] );
+      ( "a differentiated remat",
+        let s = Nx.Ptree.(pair tensor tensor @-> returns tensor) in
+        fun m ->
+          Rune.grad Nx.Ptree.tensor
+            (fun v ->
+              Nx.sum (Rune.remat s (fun (a, b) -> Nx.mul (Nx.sin a) b) (v, m)))
+            m );
+    ]
+    @ captured
+  in
+  let k = Nx.Rng.key 5 in
+  let args = (Nx.Rng.place S.on k, (Nx.place S.on x, Nx.place S.on z)) in
+  let s =
+    Nx.Ptree.(
+      pair Nx.Rng.ptree (pair tensor tensor) @-> returns (pair tensor tensor))
+  in
+  let on_rig fp =
+    List.fold_left (fun n (r, b) -> if Rig.equal r rig then n + b else n) 0 fp
+  in
+  let over c ~mask (k, (x, z)) =
+    let m = Nx.cast f32 (Nx.Rng.bernoulli ~key:k (Nx.full_like x 0.9)) in
+    let y = Nx.add (Nx.mul x m) (Nx.sum ~axes:[ 0 ] ~keepdims:true m) in
+    (y, c (if mask then m else z))
+  in
+  let bits a =
+    Array.map Int32.bits_of_float (Nx.to_array (Nx.place Nx.Host.on a))
+  in
+  (* The draw's storage for its two readers, a byte an element: a construct that
+     reads it after them keeps it live, where the argument's program may reuse
+     its memory. *)
+  let stored = Rig.allocation rig 4096 in
+  List.iteri
+    (fun i (name, c) ->
+      let f = over c ~mask:true in
+      let eager = snd (List.nth (constructs ()) i) in
+      let ey, er = over eager ~mask:true (k, (x, z)) in
+      let y, r = Rune.jit s f args in
+      equal ~msg:(name ^ ": the product") (array int32) (bits ey) (bits y);
+      equal ~msg:name (array int32) (bits er) (bits r);
+      at_most ~msg:(name ^ ": the footprint") int
+        ~than:(on_rig (Rune.footprint s (over c ~mask:false) args) + stored)
+        (on_rig (Rune.footprint s f args)))
+    (constructs ())

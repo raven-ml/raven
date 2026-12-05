@@ -1477,6 +1477,8 @@ val remat : ('a -> 'b, 'd) Nx.Ptree.fn -> ('a -> 'b) -> 'a -> 'b
     from the program's arguments, constants or a loop's captures included. A
     value the caller wants kept is computed outside [f] and passed to it. A
     remat in a {!scan}'s or an {!iterate}'s step computes again in each trip.
+    The backward pass is a call compiled on its own, whose results that widen a
+    narrower value are stored narrow ({!section-compiled}).
 
     A {!callback} that [f] calls outside a custom rule's derivative runs once:
     the backward pass keeps the results of each construct of [f] that runs
@@ -1585,32 +1587,63 @@ val jit :
     carry of a dtype of fewer than eight bits, which the loop holds unpacked, is
     stored there packed.
 
+    A value of eight bits or more that the program stores, to compute it once
+    for several readers as it does a draw that two operations read, or for a
+    loop that reads it in storage ({!section-rules}), is computed into the
+    storage of a result on its device that returns it, directly or through a
+    copy or a reshape, fresh or a donated argument's memory it takes, and its
+    readers read it there; a second such result is a copy.
+
+    A {!scan}'s or an {!iterate}'s step, a {!switch}'s branch and a
+    {!val-remat}'s backward pass are each a call compiled on its own, which
+    values cross in storage: on the way in, the values each reads from the
+    program, a scan's rows included; on the way out, the rows a scan's step
+    stacks and the backward pass's results. Such a value that is a cast of a
+    narrower value to a type holding every value of it, a [bool] or a float of 8
+    or 4 bits included, then moved, reshaped, or assembled with other such
+    pieces over a fill the narrower type holds exactly, crosses at the narrower
+    type and is cast where it is read. A NaN fill is not held exactly, nor one
+    the narrower type rounds, saturates or wraps. A value keeps its type where
+    the program returns it, directly or through a copy or a reshape. The
+    gradient of a [float32] weight that a remat casts to [bfloat16], read by an
+    update, is so held in two bytes an element, its values the same, and so is a
+    dropout mask cast to [float32] that a scan's step reads, wherever the
+    program computes it.
+
     An {e assembly} is a value made of pieces at regions of it, as {!Nx.stack},
-    {!Nx.concatenate}, {!Nx.set} and {!Nx.pad} make one. On one device, an
-    assembly of at most one piece over its background, the fill or a first
-    piece that holds every element, where that piece is a view of an argument,
-    a capture or a stored value, or a constant, is selected in its reader's
-    kernel: each element loads at most two values and computes only its
-    background. Every other assembly is storage of its own: first the
-    covering piece, where one holds every element, then its pieces, each
-    computed once and written to exactly its elements, those whose regions do
-    not meet together, a piece over an earlier one's elements after them.
-    A piece that a kernel of its own or a loop computes into storage of its
-    own, that nothing else reads, another piece included, whose region is a
-    run of the assembly's storage, not reversed, starting on 16 bytes, is
-    computed there by that kernel, in an assembly stored unpermuted, of a
-    dtype of one part, that no update of a loop's carry reads piece by piece;
-    every other piece, a region off 16 bytes among them, is copied there.
-    Where the pieces do not hold every element once, the fill is written to
-    the elements no piece holds, beside the pieces, or, where a piece lies by
-    steps, to every element before them. A program on one GPU stores a stack
-    along the last axis longer than one with that axis first, so that each
-    piece's store writes neighbouring elements, and reads it permuted; a
-    result is then copied out of it. A stack of [p] computed rows so costs
-    their work once and a write and a read of the result, where selecting
-    every row at each element would cost [p] times their work. Where few
-    pieces compute little, as a few pieces stacked along a new last axis,
-    the write and the read can cost more than the selection would.
+    {!Nx.concatenate}, {!Nx.set} and {!Nx.pad} make one. An assembly whose
+    pieces over its background, the fill or a first piece that holds every
+    element, share no element and are each a view of an argument, a capture or a
+    stored value, or a constant, is selected in its reader's kernel: each
+    element loads at most two values and computes only its background, and tests
+    its index against each piece's region, so each piece adds index arithmetic
+    to every reader. Where it has several readers, or one that reads an element
+    at several positions, as [Nx.add a (Nx.flip a)] or a matrix product does,
+    tolk may store it all the same, by the bounds it sets on what copies of a
+    value load and compute again ({!Tolk.Rangeify.get_kernel_graph}). Pieces
+    over the fill that hold every element, each computed there (below), are the
+    exception: storage of their own holds no more than the pieces would. Every
+    other assembly is storage of its own: first the covering piece, where one
+    holds every element, then its pieces, each computed once and written to
+    exactly its elements, those whose regions do not meet together, a piece over
+    an earlier one's elements after them. A piece that a kernel of its own or a
+    loop computes into storage of its own, that nothing else reads, another
+    piece included, whose region is a run of the assembly's storage, not
+    reversed, starting on 16 bytes, is computed there by that kernel, in an
+    assembly stored unpermuted, of a dtype of one part, that no update of a
+    loop's carry reads piece by piece; every other piece, a region off 16 bytes
+    among them, is copied there. An assembly a loop's trip stacks, as a
+    {!val-remat}'s backward pass returns a slice's gradient, is built in its row
+    of the stacked output. Where the pieces do not hold every element once, the
+    fill is written to the elements no piece holds, beside the pieces, or, where
+    a piece lies by steps, to every element before them. A program on one GPU
+    stores a stack along the last axis longer than one with that axis first, so
+    that each piece's store writes neighbouring elements, and reads it permuted;
+    a result is then copied out of it. A stack of [p] computed rows so costs
+    their work once and a write and a read of the result, where selecting every
+    row at each element would cost [p] times their work. Where few pieces
+    compute little, as a few pieces stacked along a new last axis, the write and
+    the read can cost more than the selection would.
 
     {b Several devices.} A program whose values lie on several devices of one
     set, cut across them ({!Nx.Placement.split}, {!Nx.Placement.mesh}), whole on
@@ -1626,22 +1659,24 @@ val jit :
     it. A program for one device serves every device of its target, so the
     devices of a set compile each kernel once: a window moves between devices,
     and a kernel reads the coordinates of its window, from a start each device's
-    launch of it passes. Every assembly of a piece or more over several devices,
-    as a closing or a gather makes, is storage of its own, each piece stored or
-    copied into its region and freed by its last reader. Where every window of a
-    cut has one shape, the kernels a program makes do not grow with the number
-    of devices: they are the same from 4 devices on, and over 2 or 3 at most
-    those. A {!scan} or an {!iterate} over such values is one loop, each trip
-    running every device's kernels and moves of its step; each device reads its
-    piece of a row from its piece of the rows. Each argument's piece on a device
-    is an argument of its own for the variant, which a donated argument's piece
-    lends to the result's piece on that device ({!section-donation}). Such a
-    program holds no memory between calls but the copies of its constants: each
-    call makes on each device the storage of what it computes there, which
-    returns to the device once that work is done. The call returns once its work
-    is submitted, as on one device, except where a move or an order between
-    devices runs on the host ([Rig_program.run]), where the host reads an
-    {!iterate}'s or a {!switch}'s flag, and where it runs a {!callback}. With
+    launch of it passes. Each device's window of an assembly is an assembly of
+    the pieces' windows there, selected or stored by the rule of one device: a
+    piece another device holds arrives as a copy, which is no view, so a closing
+    or a gather is storage of its own, each piece stored or copied into its
+    region and freed by its last reader. Where every window of a cut has one
+    shape, the kernels a program makes do not grow with the number of devices:
+    they are the same from 4 devices on, and over 2 or 3 at most those. A
+    {!scan} or an {!iterate} over such values is one loop, each trip running
+    every device's kernels and moves of its step; each device reads its piece of
+    a row from its piece of the rows. Each argument's piece on a device is an
+    argument of its own for the variant, which a donated argument's piece lends
+    to the result's piece on that device ({!section-donation}). Such a program
+    holds no memory between calls but the copies of its constants: each call
+    makes on each device the storage of what it computes there, which returns to
+    the device once that work is done. The call returns once its work is
+    submitted, as on one device, except where a move or an order between devices
+    runs on the host ([Rig_program.run]), where the host reads an {!iterate}'s
+    or a {!switch}'s flag, and where it runs a {!callback}. With
     [RUNE_JIT_DEBUG] set, the first call prints each move between devices, the
     function that makes it and its bytes. A set may hold devices of several
     targets, such as a GPU beside a software device ({!Rig.software}): each
@@ -2099,15 +2134,22 @@ val jit :
     its outputs' row, and updates the carry in its own storage. A carry whose
     next value is a scatter ({!Nx.scatter}, or {!Nx.set} by positions) into the
     carry itself as the step received it, not a view or a reshape of it, is
-    updated there with the scatter's updates alone, whatever its number of
-    rows, where its dtype has 8 bits or more, the scatter is not an [Add] of a
-    float narrower than 32 bits, neither its positions nor its updates read the
-    carry, and the carry's next value reads no carry whose next value reads it
-    in turn, a value the step holds in storage of its own, such as a nested
-    loop's or switch's result, counting as reading none.
-    Otherwise each step writes the whole carry. Where the rows
-    of an array do not lie a multiple of 16 bytes apart, the step reads them
-    from a copy whose rows do. A check in a step fails as the call's check does
+    updated there with the scatter's updates alone, whatever its number of rows,
+    where its dtype has 8 bits or more, the scatter is not an [Add] of a float
+    narrower than 32 bits, neither its positions nor its updates read the carry,
+    and the carry's next value reads no carry whose next value reads it in turn,
+    a value the step holds in storage of its own, such as a nested loop's or
+    switch's result, counting as reading none. Otherwise each step writes the
+    whole carry. A step reads its rows, however far apart they lie, and the
+    other values it reads from the program, as a {!switch}'s branch and a
+    {!val-remat}'s backward pass do, where the program holds them, moved or not:
+    an argument, a capture, a value it stores for several readers, or another
+    loop's result, at the narrower type where it widens a narrower one
+    ({!section-compiled}). It reads any other value from storage of its own,
+    which the program computes once. Of its own work, what no step changes is
+    computed once, before the loop, but for a cast to a type that holds each of
+    its operand's values in more bytes, which the step computes where it reads
+    the operand. A check in a step fails as the call's check does
     ({!section-checks}), with the first failure of the first step that fails, as
     the steps written out would, and an {!iterate} stops at the first failure. A
     map's {!iterate} whose lanes stop apart runs while any lane runs on, a lane
@@ -2119,15 +2161,15 @@ val jit :
     per branch of at most one trip, which runs where the index names its branch,
     so a branch not taken computes nothing, each loop updating the results in
     the storage of the one before. Its index, and each branch's flag, is one
-    value on one device: the host reads each flag before that branch's loop,
-    so that the call waits there for the work the flag depends on, a blocking
-    read per branch per call. Over several devices the index is the copy on
-    the program's device, its first argument's, the element copied there
-    where it lies whole on another. A {!val-remat}, a {!custom_jvp}, a
-    {!custom_vjp} and a {!custom_transpose} compile as their function's
-    operations, the program's own. So does a {!root}'s solve, and its derivative
-    compiles as its linear solve's operations, each application of the operator
-    compiled as the residual's derivative, or in reverse mode its transpose. *)
+    value on one device: the host reads each flag before that branch's loop, so
+    that the call waits there for the work the flag depends on, a blocking read
+    per branch per call. Over several devices the index is the copy on the
+    program's device, its first argument's, the element copied there where it
+    lies whole on another. A {!val-remat}, a {!custom_jvp}, a {!custom_vjp} and
+    a {!custom_transpose} compile as their function's operations, the program's
+    own. So does a {!root}'s solve, and its derivative compiles as its linear
+    solve's operations, each application of the operator compiled as the
+    residual's derivative, or in reverse mode its transpose. *)
 
 (** {2:emissions Emissions}
 
@@ -2425,7 +2467,6 @@ module Lower_real = Lower_real
 module Loop : sig
   val cut :
     ?hoist:bool ->
-    host:(Tolk.Ops.device -> bool) ->
     own:unit Tolk.Ops.Tbl.t ->
     (unit -> int) ->
     (int * Tolk.Ops.t) list ref ->

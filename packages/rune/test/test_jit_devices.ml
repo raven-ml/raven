@@ -1692,6 +1692,96 @@ let repeated (_, (cut, form)) =
   let jit = omap bits (compiled f x x) in
   equal (outcome_t bits_t) (omap bits (outcome (fun () -> f x x))) jit
 
+(* Each device's window of an assembly is an assembly on that device, selected
+   or stored by the rule of one device: a cut argument padded along its uncut
+   axis is one view over the fill on each device, selected in its reader's
+   kernel, so each device holds its window of the result alone, 4 rows of 32
+   float32 elements. *)
+let cut_selection () =
+  Compiled.here ();
+  let x = Nx.place (Two.split ~axis:0) (value [| 8; 16 |]) in
+  let f x = Nx.add_s (Nx.pad [| (0, 0); (0, 16) |] 0. x) 1. in
+  let bytes = Rune.footprint T.(tensor @-> returns tensor) f x in
+  equal
+    (list (pair string int))
+    [ ("m0", 4 * 32 * 4); ("m1", 4 * 32 * 4) ]
+    (List.filter_map
+       (fun (r, b) ->
+         if Rig.equal r Rig.host then None else Some (Rig.name r, b))
+       bytes)
+
+(* An assembly of constant pieces over its background, the gradient of two reads
+   of disjoint strided rows of a value cut along its columns, is selected in its
+   reader's kernel on each device: each device holds its window of the gradient
+   and of its reciprocal, 64 rows of 32 float32 elements each. *)
+let cut_constant_pieces () =
+  Compiled.here ();
+  let x = Nx.place (Two.split ~axis:1) (value [| 64; 64 |]) in
+  let f x =
+    let g =
+      Rune.grad'
+        (fun w ->
+          let z = Nx.mul_s w 0. in
+          Nx.sum
+            (Nx.concatenate ~axis:0
+               [
+                 Nx.neg (Nx.slice [ Rs (0, 64, 2) ] z);
+                 Nx.neg (Nx.slice [ Rs (1, 64, 4) ] z);
+               ]))
+        x
+    in
+    (g, Nx.recip g)
+  in
+  let bytes = Rune.footprint T.(tensor @-> returns (pair tensor tensor)) f x in
+  equal
+    (list (pair string int))
+    [ ("m0", 2 * 64 * 32 * 4); ("m1", 2 * 64 * 32 * 4) ]
+    (List.filter_map
+       (fun (r, b) ->
+         if Rig.equal r Rig.host then None else Some (Rig.name r, b))
+       bytes)
+
+(* A value the program stores for a loop and returns, the masked product a
+   dropout computes, which three operations read, padded over its background and
+   read by a scan as rows, is computed into its result, where the scan reads it
+   (rune.mli, Compiled programs): on the host and on two devices, the value
+   whole on each or cut along its columns, each device takes no more than with
+   an argument scanned in its place, and the call gives eager's bits. *)
+let stored_for_a_loop () =
+  Compiled.here ();
+  let x0 = value [| 64; 64 |] and z0 = value ~seed:1 [| 68; 64 |] in
+  let summed init a =
+    fst
+      (Rune.scan T.tensor T.tensor T.unit (fun c r -> (Nx.add c r, ())) ~init a)
+  in
+  let f ~own (k, (x, z)) =
+    let mask = Nx.cast f32 (Nx.Rng.bernoulli ~key:k (Nx.full_like x 0.9)) in
+    let m = Nx.mul x mask in
+    let y = Nx.add (Nx.mul x m) m in
+    let a = Nx.pad [| (2, 2); (0, 0) |] 0. m in
+    (a, summed (Nx.get [ 0 ] y) (if own then a else z))
+  in
+  let check name whole at =
+    let s =
+      T.(
+        pair Nx.Rng.ptree (pair tensor tensor) @-> returns (pair tensor tensor))
+    in
+    let args =
+      (Nx.Rng.place whole (Nx.Rng.key 5), (Nx.place at x0, Nx.place at z0))
+    in
+    let ea, ec = f ~own:true args and ja, jc = Rune.jit s (f ~own:true) args in
+    equal ~msg:(name ^ ": the result") bits_t (bits ea) (bits ja);
+    equal ~msg:(name ^ ": the scan") bits_t (bits ec) (bits jc);
+    let fp own = Rune.footprint s (f ~own) args in
+    List.iter2
+      (fun (r, scanned) (_, argument) ->
+        at_most ~msg:(name ^ " on " ^ Rig.name r) int ~than:argument scanned)
+      (fp true) (fp false)
+  in
+  check "on the host" Nx.Host.on Nx.Host.on;
+  check "whole on two devices" Two.on Two.on;
+  check "cut along its columns" Two.on (Two.split ~axis:1)
+
 (* Gathers
 
    A program that places an argument so that a device holds more of it, a cut
@@ -3395,6 +3485,14 @@ let () =
              Windtrap.cases ~id:fst
                "an assembly of a value at two regions gives eager's bits"
                repeats repeated;
+             test "a view over its background is selected on each device"
+               cut_selection;
+             test
+               "constant pieces apart over their background are selected on \
+                each device"
+               cut_constant_pieces;
+             test "a value stored for a loop is computed into its result"
+               stored_for_a_loop;
            ];
          group "several devices"
            [
