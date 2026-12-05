@@ -257,3 +257,20 @@ val mapped : by:string -> int iarray -> ('v, 's, 'd) t -> ('v, 's, 'd) t
 val broadcast : by:string -> int array -> ('v, 's, 'd) t -> ('v, 's, 'd) t
 (** [broadcast ~by s x] is [x] itself where [x] has shape [s], and {!move}
     of [Broadcast s] otherwise, as {!reshape} is. *)
+
+val owned :
+  by:string ->
+  (('v, 's, 'd) t -> ('w, 'r, 'd) t) ->
+  ('v, 's, 'd) t ->
+  ('w, 'r, 'd) t
+(** [owned ~by f y] is [f y], for [f] movements and bitcasts of [y], a value the
+    caller computed and reads no more, holding [y]'s memory as [y] held it:
+    where [f] makes a view, that memory stays unshared, so a donation of the
+    result may write there, as into a fresh result. {!move} shares it for good,
+    and {!bitcast} too, since neither can know that nothing else reads [y].
+
+    [y] ends, donated to [f] ({!Donate.donate}), so [y] must be none of the
+    caller's operands nor a view of one. A traced [y], which holds no memory,
+    and a handle are moved as they are. A value cut across devices is moved on
+    each device, each device's window a view of [y]'s window there, which stays
+    unshared too. *)

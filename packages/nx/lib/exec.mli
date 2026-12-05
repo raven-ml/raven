@@ -94,6 +94,13 @@ val eager : Partition.engine
     {!Rig.Buffer.submit_copy} returns. An empty window is an array of no
     bytes of its own. *)
 
+val passing : Rig.Buffer.t iarray -> Partition.engine
+(** [passing own] is {!eager} but that a movement or a bitcast of an array over
+    one of the buffers [own] is a view that leaves that memory unshared: the
+    engine that moves a handle over a value cut across devices, whose memory
+    [own] the handle passes on to its result, as {!Eval.owned} needs. A copy, a
+    move between devices and any other operation are {!eager}'s. *)
+
 (** {1:local Maps beside each other} *)
 
 val is_local : 'r Value.prim -> bool

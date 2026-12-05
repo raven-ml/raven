@@ -106,18 +106,23 @@ let copy_array ~by kernels a =
       (A.device a) [ D.Any (A.dtype a) ];
   dst
 
-(* [f m a] for [f] of [A.move] and [A.bitcast]: a view over [a]'s memory
-   where a layout expresses it, and over a fresh copy of [a] otherwise,
-   whose layout always does. [f] and [m] are passed apart, so a call
-   allocates no closure. *)
-let as_view ~by set f m a =
+(* [f m a] for [f] of [A.move] and [A.bitcast]: a view over [a]'s memory where a
+   layout expresses it, which shares that memory where [share], and over a fresh
+   copy of [a] otherwise, whose layout always does. [f] and [m] are passed
+   apart, so a call allocates no closure. *)
+let as_view ~by ~share set f m a =
   match f m a with
   | Some v ->
-      view_of a;
+      if share then view_of a;
       v
   | None ->
       let kernels = kernels_of ~by ~op:"Copy" set in
       Option.get (f m (copy_array ~by kernels a))
+
+(* [as_view] of [x]'s array, a value at the one-device placement [p]. *)
+let view_at ~by ~share p f m x =
+  let a = as_view ~by ~share (Devices.set p) f m (one x) in
+  Value.Array { at = p; a; dead = None }
 
 (* [s] with its [k] axes from [axis] as one. *)
 let merged_shape axis k s =
@@ -873,13 +878,8 @@ let windows : type r d.
     r =
  fun ~by ?into p layouts op ->
   match op with
-  | Value.Move (mv, x) ->
-      let set = Devices.set p in
-      Value.Array { at = p; a = as_view ~by set A.move mv (one x); dead = None }
-  | Value.Bitcast (dt, x) ->
-      let set = Devices.set p in
-      Value.Array
-        { at = p; a = as_view ~by set A.bitcast dt (one x); dead = None }
+  | Value.Move (mv, x) -> view_at ~by ~share:true p A.move mv x
+  | Value.Bitcast (dt, x) -> view_at ~by ~share:true p A.bitcast dt x
   | Value.Place _ | Value.Check _ ->
       invalid_arg "Exec.windows: a placement or a check"
   | Value.Map { at = Some _; loads; _ }
@@ -922,6 +922,34 @@ let run : type r d.
   | _ -> windows ~by ?into p layouts op
 
 let eager = { Partition.run; piece; view; bring = bring_one; gather; assemble }
+
+(* Whether [a] lies over one of [own]'s buffers. A loop: [Iarray.exists] would
+   allocate a closure. *)
+let over_own own a =
+  let b = A.buffer a and i = ref 0 in
+  while !i < Iarray.length own && Iarray.get own !i != b do
+    incr i
+  done;
+  !i < Iarray.length own
+
+let passing own =
+  let run : type r d.
+      by:string ->
+      ?into:d Value.any ->
+      origin:Prim.origin ->
+      unit Devices.placement ->
+      L.t array ->
+      r Value.prim ->
+      r =
+   fun ~by ?into ~origin p layouts op ->
+    match op with
+    | Value.Move (mv, x) when over_own own (one x) ->
+        view_at ~by ~share:false p A.move mv x
+    | Value.Bitcast (dt, x) when over_own own (one x) ->
+        view_at ~by ~share:false p A.bitcast dt x
+    | _ -> run ~by ?into ~origin p layouts op
+  in
+  { eager with run }
 
 (* Placing values *)
 

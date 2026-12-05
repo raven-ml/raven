@@ -255,8 +255,14 @@ let run (type v s a b c e d) ~by ?sum ~acc ?init (dt : (v, s) D.t) pl
     Eval.contract ~by ?sum ~batch ~contracting ~acc dt (moved ~by ma a)
       (moved ~by mb b) init
   in
-  let y = if identity pl.order then y else permute ~by pl.order y in
-  moved ~by mr y
+  (* The kernel's result in the result's layout, over the kernel's memory. *)
+  if identity pl.order && mr = [] then y
+  else
+    Eval.owned ~by
+      (fun y ->
+        let y = if identity pl.order then y else permute ~by pl.order y in
+        moved ~by mr y)
+      y
 
 let contract ~by ?sum ?(sizes = []) ?init dt p a b =
   if D.is D.Boolean dt then invalid_argf "%s: the result's dtype is bool" by;
@@ -725,9 +731,10 @@ let einsum (type v s d) ~by ?sum ?(sizes = []) (p : Pattern.t)
       (Prim.shape xs.(i))
   in
   let flat = ints (Array.get ext) (Array.to_list result) in
-  let out x =
-    moved ~by (between (named (Array.to_list result)) p.result ~shape flat) x
-  in
+  let mo = between (named (Array.to_list result)) p.result ~shape flat in
+  let out x = moved ~by mo x in
+  (* [out] of a value the einsum computed, over its memory. *)
+  let fresh y = if mo = [] then y else Eval.owned ~by out y in
   (* Checked before the contractions, which read some operands each: one could
      consume a donation before a later one meets a dead operand. *)
   Array.iter (Prim.alive ~by) xs;
@@ -763,9 +770,12 @@ let einsum (type v s d) ~by ?sum ?(sizes = []) (p : Pattern.t)
        [+0.] and a complex infinity's zero part into NaN. *)
     if lone.(0) = [] then
       Eval.eval ~by (Value.Copy (out (arranged ~by (names 0) nr x)))
-    else out (arranged ~by (names 0) nr (rounded ~by dt (summed_alone 0 x)))
-  else if n = 2 then out (pair ~by ?sum ~ext w dt nr flat (leaf 0) (leaf 1))
-  else out (tree ~by ?sum ~ext p w dt (Array.init n names) nr flat leaf)
+    else
+      Eval.owned ~by
+        (fun y -> out (arranged ~by (names 0) nr y))
+        (rounded ~by dt (summed_alone 0 x))
+  else if n = 2 then fresh (pair ~by ?sum ~ext w dt nr flat (leaf 0) (leaf 1))
+  else fresh (tree ~by ?sum ~ext p w dt (Array.init n names) nr flat leaf)
 
 (* Chains *)
 

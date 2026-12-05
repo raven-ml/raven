@@ -831,35 +831,42 @@ val scalar_like : ('v, 's, 'd) t -> 'v -> ('v, 's, 'd) t
     memory before the call, such as views, are other values and live on.
 
     [donate x] returns a {e handle}: a value over [x]'s memory that one
-    operation reads and may write its result over. That operation
-    {e consumes} the handle: it may take the memory for its result, and when
-    it ends it returns the memory to its device unless another value reads
-    it. A handle is for one use. A later use reads [x]'s elements or raises
-    naming the operation that took or freed the memory, and never reads
-    other elements; which of the two is unspecified. A movement, which
-    rearranges elements without computing them ({!reshape},
-    {!val-transpose}, {!flip}, {!broadcast_to}, slicing by ranges,
-    {!sliding_window}), passes a new handle over the same memory to its
-    result, whether it makes a view or a copy. A function of several
-    operations, an interpretation that receives the operation
-    ({!Prim.interpret}) and a sampler reading its key ({!Rng}) read a handle
-    as a value over its memory, which is shared from then on.
+    operation reads and may write its result over. That operation {e consumes}
+    the handle: it may take the memory for its result, and when it ends it
+    returns the memory to its device unless another value reads it. A handle is
+    for one use. A later use reads [x]'s elements or raises naming the operation
+    that took or freed the memory, and never reads other elements; which of the
+    two is unspecified. A movement, which rearranges elements without computing
+    them ({!reshape}, {!val-transpose}, {!flip}, {!broadcast_to}, slicing by
+    ranges, {!sliding_window}), and {!bitcast}, which reads their bits as
+    another dtype, pass a new handle over the same memory to their result,
+    whether they make a view or a copy. A function of several operations, an
+    interpretation that receives the operation ({!Prim.interpret}) and a sampler
+    reading its key ({!Rng}) read a handle as a value over its memory, which is
+    shared from then on.
 
-    Memory is {e shared} once a value other than a handle has been made over
-    it, and it stays shared after that value is unreachable. Such a value
-    is a view, which a movement of a value that is no handle makes where
-    strides express it ({!reshape}, {!val-transpose}, a selection by ranges
-    such as {!get}); a value that {!place} gives over the memory of the
-    value it places, which it does on each device that holds its window
-    there, and so at the placement that value already has; an array that
-    {!Repr.array}, {!Repr.shards}, {!Repr.of_array} or {!Repr.of_shards}
-    passes in or out; and the value that an interpretation or a function of
-    several operations reads a handle as. A read that makes no value over
-    the memory leaves it unshared: {!item}, {!to_array}, {!pp},
-    {!Repr.read}, a selection by positions ({!take}, [L], [T]) and every
-    other operation that computes its result. So a program that later
-    donates a value reads one element of it with {!item} and one row with
-    {!take}, where {!get} would share the value's memory.
+    Memory is {e shared} once a value other than a handle has been made over it,
+    and it stays shared after that value is unreachable. Such a value is a view,
+    which a movement or a bitcast of a value that is no handle makes where
+    strides express it ({!reshape}, {!val-transpose}, a selection by ranges such
+    as {!get}); a value that {!place} gives over the memory of the value it
+    places, which it does on each device that holds its window there, and so at
+    the placement that value already has; an array that {!Repr.array},
+    {!Repr.shards}, {!Repr.of_array} or {!Repr.of_shards} passes in or out; and
+    the value that an interpretation or a function of several operations reads a
+    handle as. A read that makes no value over the memory leaves it unshared:
+    {!item}, {!to_array}, {!pp}, {!Repr.read} and a selection by positions
+    ({!take}, [L], [T]). So a program that later donates a value reads one
+    element of it with {!item} and one row with {!take}, where {!get} would
+    share the value's memory. Another operation may read an operand through a
+    view it makes, of a broadcast, a slice, a reshape or a flattening, which
+    shares the operand's memory as any view does. An operation's result lies
+    over memory the operation computed and no other value shares, though the
+    operation moved it into the result's shape, as {!sum} with [~keepdims:true]
+    does, on one device or cut across devices. A result the operation leaves out
+    of C order, as {!dst}, {!nonzero}'s columns and an {!einsum} computed as a
+    transpose are, lies there as no consumer writes it, so a donation of it
+    computes into fresh memory.
 
     The consumer may write its result into a handle's memory when it reads
     that memory only at the result's own index (an elementwise operand, the

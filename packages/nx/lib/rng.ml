@@ -412,7 +412,7 @@ let keys ev ~by (k : 'd key) shape f : 'd key =
       (P.of_exprs ~ins [| E.any out |])
       D.Uint64 [| Value.Any w |]
   in
-  ev.eval ~by (Value.Bitcast (D.Int32, u))
+  Eval.owned ~by (fun u -> ev.eval ~by (Value.Bitcast (D.Int32, u))) u
 
 let one ~by k =
   if batch k <> [||] then
@@ -474,7 +474,7 @@ let fold_in_tensor (k : 'd key) (i : (int64, D.int64_elt, 'd) Value.t) : 'd key
   let u : (int64, D.uint64_elt, 'd) Value.t =
     map dispatched ~by shape (P.of_exprs ~ins [| E.any out |]) D.Uint64 loads
   in
-  Eval.eval ~by (Value.Bitcast (D.Int32, u))
+  Eval.owned ~by (fun u -> Eval.eval ~by (Value.Bitcast (D.Int32, u))) u
 
 (* The scope *)
 

@@ -817,6 +817,11 @@ let unflat_by ~by s x =
     unsqueeze_by ~by ~axes:(List.init (r - 1) succ) x
   else Eval.reshape ~by s x
 
+(* {!unflat_by} of [y], a value the caller computed and reads no more: over
+   [y]'s memory, unshared ({!Eval.owned}). *)
+let unflat_fresh ~by s y =
+  if Prim.has_shape y s then y else Eval.owned ~by (unflat_by ~by s) y
+
 (* The value of [dt] and [shape] whose element at each index is [out], an
    expression of no operand reading [shape]'s coordinates, computed beside [x]:
    a map that loads [x] and reads none of it. It is an operation on [x],
@@ -1416,7 +1421,7 @@ let opposed (type v s d) ~by (x : (v, s, d) t) (v : (v, s, d) t) : (v, s, d) t =
   in
   let parts (type p) (p : (float, p) D.t) =
     let pairs y = Eval.bitcast ~by p y in
-    Eval.bitcast ~by (dtype x) (twice_less (pairs x) (pairs v))
+    Eval.owned ~by (Eval.bitcast ~by (dtype x)) (twice_less (pairs x) (pairs v))
   in
   match dtype x with
   | D.Complex64 -> parts D.Float32
@@ -1617,7 +1622,7 @@ let roll_by ~by ?axis k x =
           (region s a k (d - k), part 0 (d - k));
         ]
   in
-  unflat_by ~by (shape x) rolled
+  unflat_fresh ~by (shape x) rolled
 
 let roll ?axis k x = roll_by ~by:"Nx.roll" ?axis k x
 
@@ -1950,7 +1955,8 @@ let spread_by ~by axis ps y =
 let take_axis ~by axis p y =
   let s = shape y and ps = shape p in
   let r = Array.length s and k = Array.length ps in
-  if k = 0 then squeeze_by ~by ~axes:[ axis ] (gather_axis ~by axis p y)
+  if k = 0 then
+    Eval.owned ~by (squeeze_by ~by ~axes:[ axis ]) (gather_axis ~by axis p y)
   else if k = 1 then gather_axis ~by axis p y
   else begin
     let before = Array.sub s 0 axis
@@ -2129,6 +2135,18 @@ let rec spread_held : type v s d.
       | At _ | Span _ | Rows _ | Held _ | From _ | New -> y)
   | _ :: rest -> spread_held ~by rest j y
 
+(* [y], [x] narrowed and gathered at [picks], in the selection's shape: each
+   [At] axis, now of extent 1, goes and each [New] axis comes, by an axis map,
+   so that each kept axis keeps its cut. *)
+let placed ~by ~expand picks x y =
+  let n = mapped_rank ~expand picks (ndim x - used_axes picks) in
+  (* Without a pick that drops or adds an axis, or with no axis left, a reshape
+     has no axis of one element to guess at. *)
+  if n = 0 || not (moves_axes picks) then Eval.reshape ~by (selection x picks) y
+  else
+    let y = Eval.mapped ~by (axis_map ~expand picks n) y in
+    if expand then y else spread_held ~by picks 0 y
+
 (* [x] at the selection [picks]. *)
 let selected ~by picks x =
   let s = shape x in
@@ -2143,16 +2161,11 @@ let selected ~by picks x =
   let expand =
     ndim x + extra_axes picks + 1 + pairs <= Nx_array.Layout.max_rank
   in
-  let y = gathered ~by ~expand picks y in
-  (* Each [At] axis now has extent 1 and goes; each [New] axis comes. An axis
-     map, so that each kept axis keeps its cut. *)
-  let n = mapped_rank ~expand picks (ndim x - used_axes picks) in
-  (* Without a pick that drops or adds an axis, or with no axis left, a reshape
-     has no axis of one element to guess at. *)
-  if n = 0 || not (moves_axes picks) then Eval.reshape ~by (selection x picks) y
-  else
-    let y = Eval.mapped ~by (axis_map ~expand picks n) y in
-    if expand then y else spread_held ~by picks 0 y
+  let g = gathered ~by ~expand picks y in
+  (* A gather's result is the selection's own memory; ranges alone select a view
+     of [x]. *)
+  if g == y then placed ~by ~expand picks x g
+  else Eval.owned ~by (placed ~by ~expand picks x) g
 
 let slice_by ~by idx x =
   let picks = picks ~by idx x in
@@ -2436,7 +2449,7 @@ let replaced ~by sel picks v x =
           (line (targets ~by x picks))
           (line v) (flat_by ~by x)
       in
-      unflat_by ~by s updated
+      unflat_fresh ~by s updated
 
 (* Whether [p] writes a position twice. Closed over nothing, so a check of picks
    allocates no closure. *)
@@ -2529,21 +2542,31 @@ let reduce_by_one ~by r axes x =
 (* The one-operand reduction [m] of [x] along [axes], in [x]'s dtype. *)
 let reduce ~by m axes x = reduce_by_one ~by (Monoid (m, 0, dtype x)) axes x
 
-(* [y], reduced from a value of shape [s] along [axes], with each reduced axis
-   kept of extent 1 where [keepdims]. *)
+(* The axis map from a value reduced along [axes] to the shape [s] it was
+   reduced from, each reduced axis of one element: a map, so that each kept axis
+   keeps its cut. *)
+let kept_axes s axes =
+  let p = Array.make (Array.length s) (-1) and k = ref 0 in
+  Array.iteri
+    (fun a _ ->
+      if not (Iarray.mem a axes) then begin
+        p.(a) <- !k;
+        incr k
+      end)
+    s;
+  Iarray.of_array p
+
+(* [y], a reduction's result from a value of shape [s] along [axes], with each
+   reduced axis kept of extent 1 where [keepdims]: the reduction's memory, held
+   as [y] held it, so [y] is read no more. *)
 let kept ~by ~keepdims s axes y =
-  if not keepdims then y
-  else
-    (* A map, so that each kept axis keeps its cut. *)
-    let p = Array.make (Array.length s) (-1) and k = ref 0 in
-    Array.iteri
-      (fun a _ ->
-        if not (Iarray.mem a axes) then begin
-          p.(a) <- !k;
-          incr k
-        end)
-      s;
-    Eval.mapped ~by (Iarray.of_array p) y
+  if (not keepdims) || Iarray.length axes = 0 then y
+  else Eval.owned ~by (Eval.mapped ~by (kept_axes s axes)) y
+
+(* [y], reduced from a value of shape [s] along [axes], broadcast back to [s]: a
+   view, beside which [y] may still be read. *)
+let across ~by s axes y =
+  Eval.broadcast ~by s (Eval.mapped ~by (kept_axes s axes) y)
 
 let reduction ~by m ?axes ?(keepdims = false) x =
   let axes = reduced_axes ~by x axes in
@@ -2575,7 +2598,7 @@ let scan_along ~by m axis x = scan_by ~by (Monoid (m, 0, dtype x)) axis x
 (* Along [axis], or over the elements in C order, keeping [x]'s shape. *)
 let scan ~by r ?axis x =
   let y, a = along ~by axis x in
-  unflat_by ~by (shape x) (scan_by ~by r a y)
+  unflat_fresh ~by (shape x) (scan_by ~by r a y)
 
 let monoid_scan ~by m ?axis x = scan ~by (Monoid (m, 0, dtype x)) ?axis x
 let cumsum ?axis x = monoid_scan ~by:"Nx.cumsum" Sum ?axis x
@@ -3149,7 +3172,9 @@ let arg ~by e ?axis ?(keepdims = false) x =
   match axis with
   | None ->
       if keepdims then
-        Eval.mapped ~by (Iarray.init (Array.length s) (fun _ -> -1)) i
+        Eval.owned ~by
+          (Eval.mapped ~by (Iarray.init (Array.length s) (fun _ -> -1)))
+          i
       else Eval.reshape ~by [||] i
   | Some _ -> kept ~by ~keepdims s [| a |] i
 
@@ -3371,7 +3396,7 @@ let spread (type s d) ~by ~root ?axes ?(keepdims = false) ?(ddof = 0)
     in
     let scaled m =
       let down = lane_scale m in
-      let wide = Eval.broadcast ~by s (kept ~by ~keepdims:true s axes down) in
+      let wide = across ~by s axes down in
       let (_, v), () =
         reduce_by ~by s axes
           [ Value.Any x; Any wide ]
@@ -3470,7 +3495,7 @@ let ewma ?axis ~alpha x =
   if not (alpha > 0. && alpha <= 1.) then
     invalid_argf "%s: alpha %a is outside (0, 1]" by pp_float alpha;
   let y, a = along ~by axis x in
-  unflat_by ~by (shape x) (average ~by ~alpha a y)
+  unflat_fresh ~by (shape x) (average ~by ~alpha a y)
 
 (* Activations *)
 
@@ -3542,7 +3567,7 @@ let shift (type s d w) ~by (w : (float, w) D.t) s axes ~scale ?c
   let k = magnitude scale in
   let diff = E.(oriented - operand 1 m) in
   let d = if k = 1. then diff else E.(diff * const w k) in
-  (d, Eval.broadcast ~by s (kept ~by ~keepdims:true s axes m))
+  (d, across ~by s axes m)
 
 (* [where], read by [by], broadcast to [s]. *)
 let mask_of ~by s where =
@@ -3583,7 +3608,7 @@ let softmax (type s d) ?(axes = [ -1 ]) ?(scale = 1.) ?where
   if numel x = 0 then x
   else
     let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
-    let lanes y = Eval.broadcast ~by s (kept ~by ~keepdims:true s axes y) in
+    let lanes y = across ~by s axes y in
     match D.equal_witness w dt with
     | Some Type.Equal ->
         (* The lanes' operand: [x], or under the mask, stored, oriented, its
@@ -3658,7 +3683,7 @@ let log_softmax (type s d) ?(axes = [ -1 ]) ?(scale = 1.) ?where
         Value.[ Monoid (Sum, 0, w) ]
         (E.exp (outside c 2 w lowest shifted))
     in
-    let sum = Eval.broadcast ~by s (kept ~by ~keepdims:true s axes sum) in
+    let sum = across ~by s axes sum in
     elementwise ~by dt
       (masked c [ Value.Any x; Any m; Any sum ])
       (E.cast dt (outside c 3 w lowest E.(shifted - log (operand 2 sum))))
@@ -3786,7 +3811,7 @@ let rms_one_pass (type s d w) ~by (w : (float, w) D.t) axes ~eps ~n
           (scale_big * recip (sqrt ((b / lit n) + (lit eps * down2))))
           (up * recip (sqrt ((a / lit n) + lit eps))))
   in
-  let v = Eval.broadcast ~by s (kept ~by ~keepdims:true s axes v) in
+  let v = across ~by s axes v in
   let y =
     E.(
       let vv = operand 1 v in
@@ -3818,7 +3843,7 @@ let rms_norm (type s d) ?(axes = [ -1 ]) ?(eps = 1e-6) ?scale
       rms_one_pass ~by w axes ~eps ~n x g
     else
     let lit = E.const w in
-    let lanes y = Eval.broadcast ~by s (kept ~by ~keepdims:true s axes y) in
+    let lanes y = across ~by s axes y in
     (* [x] at [w], times its lane's [down] as operand 1 where given. *)
     let run down =
       let xs, loads =
@@ -3875,7 +3900,7 @@ let standardize (type s d) ?(axes = [ -1 ]) ?(eps = 1e-5) ?scale ?shift
     let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
     let n = Float.of_int (reduced_count s axes) in
     let lit = E.const w in
-    let lanes y = Eval.broadcast ~by s (kept ~by ~keepdims:true s axes y) in
+    let lanes y = across ~by s axes y in
     (* [x] at [w], times its lane's [down] as operand 1 where given; the
        lane statistics' loads follow. *)
     let run down =
@@ -3977,7 +4002,7 @@ let paired (type c a d) ~by (dt : (Complex.t, c) D.t) s
       unsqueeze_by ~by ~axes:[ r ] (Eval.broadcast ~by s (cast_by ~by f x))
     in
     let pieces = [ (region unit r 0 1, part re); (region unit r 1 1, part im) ] in
-    Eval.bitcast ~by dt (assemble ~by f both 0. pieces)
+    Eval.owned ~by (Eval.bitcast ~by dt) (assemble ~by f both 0. pieces)
   in
   match dt with D.Complex64 -> pairs D.Float32 | D.Complex128 -> pairs D.Float64
 
@@ -3996,7 +4021,7 @@ let complex_parts (type v s d) ~by
     (v, s, d) t =
   let parts (type p) (p : (float, p) D.t) =
     let pairs = Eval.bitcast ~by p x in
-    Eval.bitcast ~by (dtype x) (f pairs)
+    Eval.owned ~by (Eval.bitcast ~by (dtype x)) (f pairs)
   in
   match dtype x with
   | D.Complex64 -> parts D.Float32
@@ -4135,8 +4160,11 @@ let on_diagonal ~by dt n m k piece =
   let count = Prim.dim piece 0 in
   let along = { Nx_array.Move.start = (if count = 0 then 0 else start); count; step = m + 1 } in
   let flat = assemble ~by dt [| n * m |] (D.zero dt) [ ([| along |], piece) ] in
-  if n * m = 1 then unsqueeze_by ~by ~axes:[ 1 ] flat
-  else Eval.reshape ~by [| n; m |] flat
+  Eval.owned ~by
+    (fun flat ->
+      if n * m = 1 then unsqueeze_by ~by ~axes:[ 1 ] flat
+      else Eval.reshape ~by [| n; m |] flat)
+    flat
 
 (* One of [dt] where the column less the row is [k] and zero elsewhere, over
    matrices of shape [s], the last axis the column. *)
@@ -4368,7 +4396,7 @@ let kron a b =
       (Eval.mapped ~by (Iarray.of_list (List.map entry slots)) x)
   in
   let p = mul_by ~by (at `A a) (at `B b) in
-  Eval.reshape ~by (Array.init r (fun i -> sa.(i) * sb.(i))) p
+  Eval.owned ~by (Eval.reshape ~by (Array.init r (fun i -> sa.(i) * sb.(i)))) p
 
 let multi_dot xs = Contraction.chain ~by:"Nx.multi_dot" xs
 
@@ -4471,9 +4499,10 @@ let columns ~by ~rows a b =
   in
   (along a, along b, vector)
 
-(* A result over the columns {!columns} gives, in [b]'s form. *)
+(* A result over the columns {!columns} gives, in [b]'s form: [x]'s memory,
+   which the routine made, held as [x] held it. *)
 let back ~by vector x =
-  if vector then squeeze_by ~by ~axes:[ ndim x - 1 ] x else x
+  if vector then Eval.owned ~by (squeeze_by ~by ~axes:[ ndim x - 1 ]) x else x
 
 let adjoint ~by x = conjugate_by ~by (matrix_transpose_by ~by x)
 
@@ -4886,7 +4915,7 @@ let vector_norm dt ?(ord = 2.) ?axes:l ?(keepdims = false) x =
     let others =
       List.filter (fun a -> not (List.mem a along)) (List.init (ndim x) Fun.id)
     in
-    Eval.mapped ~by (Iarray.of_list others) y
+    Eval.owned ~by (Eval.mapped ~by (Iarray.of_list others)) y
 
 (* Refuses an order [ord] that takes the greatest or least singular value,
    column or row of a matrix of [x] that has none. *)
@@ -4938,7 +4967,7 @@ let matrix_norm dt ?(ord = `Fro) ?(keepdims = false) x =
   matrix ~by x;
   extremes ~by ord x;
   let y = widened ~by dt x (fun w x -> matrix_norms ~by w dt ord x) in
-  if keepdims then y else unbatched ~by y
+  if keepdims then y else Eval.owned ~by (unbatched ~by) y
 
 (* Rank and condition *)
 
@@ -5604,10 +5633,13 @@ let set idx v x =
     fits_masks ~by entries v y;
     let ps = List.map (fun m -> positions_by ~by (flat_by ~by m)) masks in
     let y = set_by ~by (filled entries ps) v y in
-    List.fold_left
-      (fun y (b, ms) -> spread_by ~by b ms y)
+    Eval.owned ~by
+      (fun y ->
+        List.fold_left
+          (fun y (b, ms) -> spread_by ~by b ms y)
+          y
+          (mask_axes ~merged_axes:true idx))
       y
-      (mask_axes ~merged_axes:true idx)
   end
 
 (* Quantiles and histograms *)
@@ -5644,32 +5676,36 @@ let quantile (type s d) ?axis qs (x : (float, s, d) t) : (float, s, d) t =
         (List.filter (fun i -> i <> a) (List.init (Array.length along) Fun.id))
       (vector_at ~by here w (Array.map (fun h -> h -. Float.floor h) h))
   in
-  let y =
-    let lo = at w (operand 0 below) and hi = at w (operand 1 above) in
-    let f = operand 2 frac in
-    (* [lo + f (hi - lo)]; each end weighed apart where finite ends' difference
-       overflows, as between -max_float and max_float; and beside an infinity or
-       a NaN [lo + hi], that infinity or NaN, where a fraction rounded to 1
-       would make [(1 - f) lo] [0 × inf]. [v - v] is zero exactly where [v] is
-       finite. *)
-    let finite v = E.(v - v = const w 0.) in
-    let d = E.(hi - lo) in
-    let r =
-      E.(
-        where (finite d)
-          (lo + (f * d))
-          (where
-             (finite lo && finite hi)
-             (((const w 1. - f) * lo) + (f * hi))
-             (lo + hi)))
-    in
-    let r = E.(where (f = const w 0. || lo = hi) lo r) in
-    elementwise ~by dt [ Any below; Any above; Any frac ] (at dt r)
+  (* The probabilities' axis first, in the operands, so that the result is laid
+     out as it is returned. *)
+  let first t =
+    let r = ndim t in
+    permute ~by
+      (Array.init r (fun i -> if i = 0 then a else if i <= a then i - 1 else i))
+      t
   in
-  let r = ndim y in
-  permute ~by
-    (Array.init r (fun i -> if i = 0 then a else if i <= a then i - 1 else i))
-    y
+  let lo = at w (operand 0 below) and hi = at w (operand 1 above) in
+  let f = operand 2 frac in
+  (* [lo + f (hi - lo)]; each end weighed apart where finite ends' difference
+     overflows, as between -max_float and max_float; and beside an infinity or a
+     NaN [lo + hi], that infinity or NaN, where a fraction rounded to 1 would
+     make [(1 - f) lo] [0 × inf]. [v - v] is zero exactly where [v] is
+     finite. *)
+  let finite v = E.(v - v = const w 0.) in
+  let d = E.(hi - lo) in
+  let r =
+    E.(
+      where (finite d)
+        (lo + (f * d))
+        (where
+           (finite lo && finite hi)
+           (((const w 1. - f) * lo) + (f * hi))
+           (lo + hi)))
+  in
+  let r = E.(where (f = const w 0. || lo = hi) lo r) in
+  elementwise ~by dt
+    [ Any (first below); Any (first above); Any (first frac) ]
+    (at dt r)
 
 (* The coordinates [dims], checked, lent to the cells' computation, and
    their shape. [others] are the operands besides them, checked alive with
@@ -5737,7 +5773,7 @@ let tally (type w r d) ~by flat bins (updates : (w, r, d) t) : (w, r, d) t =
   let cells = Array.fold_left ( * ) 1 bins in
   let zeros = fill ~by (beside flat) dt [| cells |] (D.zero dt) in
   let updates = flat_by ~by updates in
-  unflat_by ~by bins (scattered ~by Add flat updates zeros)
+  unflat_fresh ~by bins (scattered ~by Add flat updates zeros)
 
 let histogram dims =
   let by = "Nx.histogram" in
@@ -5981,7 +6017,7 @@ let depthwise ~by ~loop ~axes ~prog ~pad ~out x' w into =
              at = None;
          })
   in
-  squeeze_by ~by ~axes:[ Array.length out ] y
+  Eval.owned ~by (squeeze_by ~by ~axes:[ Array.length out ]) y
 
 (* The windows of each output channel over [x], [[n; s…; c]], for [w] laid out
    as [[g; oc; ic; k…]] ([g] groups of [oc] output and [ic] input channels),
@@ -6101,15 +6137,20 @@ let windows_of ~by ?init ~stride ~lo ~hi ~interior ~dilation x w =
         Eval.contract ~by ~batch:[| (k + 1, 0) |] ~contracting
           ~acc:(D.Any acc) dt a b init
       in
-      (* [[g; n; t…; oc]] to [[n; t…; g; oc]]. *)
-      let y =
-        permute ~by
-          (Array.concat [ Array.init (k + 1) (fun i -> 1 + i); [| 0; k + 2 |] ])
-          y
+      (* [[g; n; t…; oc]] to [[n; t…; g; oc]], then to [out]. *)
+      let to_out y =
+        let y =
+          permute ~by
+            (Array.concat
+               [ Array.init (k + 1) (fun i -> 1 + i); [| 0; k + 2 |] ])
+            y
+        in
+        if g = 1 then
+          squeeze_by ~by ~axes:[ (if oc = 1 then k + 2 else k + 1) ] y
+        else if oc = 1 then squeeze_by ~by ~axes:[ k + 2 ] y
+        else Eval.reshape ~by out y
       in
-      if g = 1 then squeeze_by ~by ~axes:[ (if oc = 1 then k + 2 else k + 1) ] y
-      else if oc = 1 then squeeze_by ~by ~axes:[ k + 2 ] y
-      else Eval.reshape ~by out y
+      Eval.owned ~by to_out y
     else
       let x' = unsqueeze_by ~by ~axes:[ k + 2; k + 3 ] x in
       (* [a.(i)] along spatial axis [i], zero along the others of [x']. *)
@@ -6166,7 +6207,9 @@ let correlated ~by ~ks ~lo ~hi ~out x kernel =
     windows_of ~by ~stride:(Array.make kr 1) ~lo ~hi ~interior:(Array.make kr 0)
       ~dilation:(Array.make kr 1) x w
   in
-  spread_by ~by 0 lead (squeeze_by ~by ~axes:[ kr + 1 ] y)
+  Eval.owned ~by
+    (fun y -> spread_by ~by 0 lead (squeeze_by ~by ~axes:[ kr + 1 ] y))
+    y
 
 (* [x]'s batch axes merged into one, with one channel, convolved by the
    kernel's conjugate as one output and one input channel: value [i] of a
@@ -6931,7 +6974,7 @@ let map_segments_of ~by ~segments ids f x =
         grouped ~by ~segments ~c ~call ~named ids (to_groups ~by r s full)
     in
     let named = by_rows ~by out named in
-    of_groups ~by r s
+    Eval.owned ~by (of_groups ~by r s)
       (ternary ~by Where named y
          (scalar_beside ~by y (dtype y) (D.zero (dtype y))))
 
@@ -6988,7 +7031,7 @@ let rows_at x xs source =
         rows :=
           take_along_axis ~axis:i (unsqueeze_by ~by ~axes:others at.(i)) !rows
     done;
-    merge_by ~by 0 (Array.sub (shape !rows) 0 l) !rows
+    Eval.owned ~by (merge_by ~by 0 (Array.sub (shape !rows) 0 l)) !rows
 
 (* Each position's row of [x], [[| p; k |]], for ids of shape [lead]: [x]'s
    leading axes broadcast to [lead] and flattened where that keeps where they
@@ -7020,7 +7063,7 @@ let matmul_segments_of ~by ?sum ids x w =
     invalid_argf "%s: x's last axis is %d, the weight's inputs are %d" by
       xs.(ns) k;
   let y = Contraction.rows ~by ?sum (flat_by ~by ids) (position_rows s x) w in
-  spread_by ~by 0 s y
+  Eval.owned ~by (spread_by ~by 0 s) y
 
 let matmul_segments ?sum ids x w =
   let by = "Nx.matmul_segments" in
@@ -7848,7 +7891,8 @@ let chirps (type s d) ~by (p : d Placement.t) (dt : (Complex.t, s) D.t)
     match keep with None -> part | Some k -> E.(where k part (lit 0.))
   in
   let pairs (type f) (f : (float, f) D.t) =
-    Eval.bitcast ~by dt (leaf ~by p f [| count; 2 |] (E.cast f part))
+    Eval.owned ~by (Eval.bitcast ~by dt)
+      (leaf ~by p f [| count; 2 |] (E.cast f part))
   in
   match dt with
   | D.Complex64 -> pairs D.Float32
@@ -8042,7 +8086,8 @@ let trigonometric (type s d) ~by family ~inverse ?(type_ = Type_2) ?axes
         | Sine -> sine ~by kind f c y
       in
       let scale = factor norm ~forward:(not inverse) (length (dim a x)) in
-      moveaxis_by ~by (-1) a (scaled ~by scale (ends ~input:false y))
+      Eval.owned ~by (moveaxis_by ~by (-1) a)
+        (scaled ~by scale (ends ~input:false y))
     in
     List.fold_left along x axes
   in

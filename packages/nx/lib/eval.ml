@@ -521,10 +521,10 @@ and general : type r. by:string -> r prim -> r =
   if Prim.exists unusable op then Prim.iteri (fun _ x -> checked ~by x) op;
   if Prim.exists Donate.is_handle op then donated ~by op else plain ~by op
 
-(* [op] over donated operands: a movement that maps elements one to one passes
-   a new handle on; any other operation routes itself, then consumes the
-   handles as {!Donate.with_consumer} does, reading their memory and writing
-   its first result into a handle's memory where it may. *)
+(* [op] over donated operands: a movement or a bitcast passes a new handle on;
+   any other operation routes itself, then consumes the handles as
+   {!Donate.with_consumer} does, reading their memory and writing its first
+   result into a handle's memory where it may. *)
 and donated : type r. by:string -> r prim -> r =
  fun ~by op ->
   match op with
@@ -541,7 +541,22 @@ and donated : type r. by:string -> r prim -> r =
             match A.move mv r.a with
             | Some a -> Array { r with a; dead = None }
             | None -> moved ())
-        | Shards _ | Handle _ | Traced _ -> moved ()
+        | Shards _ -> passed ~by (Move (mv, Donate.live x)) over
+        | Handle _ | Traced _ -> moved ()
+      in
+      Handle { over }
+  | Bitcast (dt, (Handle { over } as x)) ->
+      (* As a movement's: a bitcast reads the bits where they lie. *)
+      let cast () = run ~by (Bitcast (dt, Donate.live x)) in
+      let over =
+        match over with
+        | Array r -> (
+            ignore (Prim.layouts ~by op);
+            match A.bitcast dt r.a with
+            | Some a -> Array { at = r.at; a; dead = None }
+            | None -> cast ())
+        | Shards _ -> passed ~by (Bitcast (dt, Donate.live x)) over
+        | Handle _ | Traced _ -> cast ()
       in
       Handle { over }
   | Map _ | Reduce _ | Scan _ | Gather _ | Gather_ranges _ | Scatter _
@@ -584,6 +599,15 @@ and donated : type r. by:string -> r prim -> r =
               let cut = Array.map snd ts in
               routed ~by ~cut r (Prim.map as_taken op)
           | None -> routed ~by r op))
+
+(* [op], a movement or a bitcast of the handle over [over], a value cut across
+   devices, routed as any operation is. Each device's window of the result is a
+   view of [over]'s window on that device, which leaves the memory unshared, as
+   on one device; a window brought from another device is the eager engine's. *)
+and passed : type r v s d. by:string -> r prim -> (v, s, d) t -> r =
+ fun ~by op over ->
+  let own = Iarray.map A.buffer (Prim.arrays over) in
+  partitioned (Exec.passing own) ~by (Prim.route ~by op) op
 
 and plain : type r. by:string -> r prim -> r =
  fun ~by op ->
@@ -1061,11 +1085,11 @@ let place ~by p x =
 
 (* Movements *)
 
-(* With no live [Extent], a live array moves where it lies, as
-   {!Exec.windows} moves it: a view of its memory, built without the
-   operation. A movement no layout expresses, one that does not apply, and
-   any other operand go through {!eval}, which copies or raises naming
-   [by]. A handle never takes this path, so donation is unchanged. *)
+(* With no live [Extent], a live array moves where it lies, as {!Exec.windows}
+   moves it: a view of its memory, built without the operation, and a handle
+   over one array passes on a handle over that view, unshared, as {!donated}
+   does. A movement no layout expresses, one that does not apply, and any other
+   operand go through {!eval}, which copies or raises naming [by]. *)
 let move ~by mv x =
   match x with
   | Array ({ at; a; _ } as r)
@@ -1074,6 +1098,15 @@ let move ~by mv x =
       | Some v ->
           Exec.view_of a;
           let y = Array { at; a = v; dead = None } in
+          if not (Composite.idle ()) then note (Move (mv, x)) y;
+          y
+      | None | (exception Invalid_argument _) -> eval ~by (Move (mv, x)))
+  | Handle { over = Array ({ at; a; _ } as r) }
+    when quiet () && not (Grid.is_cut (Devices.grid at)) -> (
+      Prim.alive ~by x;
+      match A.move mv a with
+      | Some v ->
+          let y = Handle { over = Array { r with a = v; dead = None } } in
           if not (Composite.idle ()) then note (Move (mv, x)) y;
           y
       | None | (exception Invalid_argument _) -> eval ~by (Move (mv, x)))
@@ -1088,6 +1121,15 @@ let bitcast ~by dt x =
       | Some v ->
           Exec.view_of a;
           let y = Array { at; a = v; dead = None } in
+          if not (Composite.idle ()) then note (Bitcast (dt, x)) y;
+          y
+      | None | (exception Invalid_argument _) -> eval ~by (Bitcast (dt, x)))
+  | Handle { over = Array ({ at; a; _ } as r) }
+    when quiet () && not (Grid.is_cut (Devices.grid at)) -> (
+      Prim.alive ~by x;
+      match A.bitcast dt a with
+      | Some v ->
+          let y = Handle { over = Array { r with a = v; dead = None } } in
           if not (Composite.idle ()) then note (Bitcast (dt, x)) y;
           y
       | None | (exception Invalid_argument _) -> eval ~by (Bitcast (dt, x)))
@@ -1133,3 +1175,26 @@ let broadcast ~by s x =
     x
   end
   else move ~by (A.Move.Broadcast (Iarray.of_array s)) x
+
+(* [y] is donated to the movements and bitcasts of [f], which pass a handle over
+   its memory on, unshared ({!donated}); their result, live again, then holds
+   that memory as [y] did. Each value made on the way derives, inside a
+   composite, as the one it came from. *)
+let owned ~by f y =
+  match y with
+  | Handle _ | Traced _ -> f y
+  | Array _ | Shards _ ->
+      let derive z x =
+        if not (Composite.idle ()) then
+          Option.iter (Composite.note z) (Composite.source x)
+      in
+      let h = Donate.donate ~by y in
+      derive h y;
+      let moved = f h in
+      let z =
+        match moved with
+        | Handle { over = Array r } -> Array { r with dead = None }
+        | Array _ | Shards _ | Handle _ | Traced _ -> Donate.live moved
+      in
+      derive z moved;
+      z

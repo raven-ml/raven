@@ -4015,6 +4015,11 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- A result an operation moves from memory it computed owns that memory, also
+  cut across devices, so a donation of it writes in place: `~keepdims:true`
+  reductions, scans, `eye`, `diag`, `kron`, `Nx.complex` and others shared it.
+- `Nx.bitcast` of a donated value passes the handle on, as a movement does,
+  so its consumer may write into the memory.
 - **Breaking:** `nx.io` opens no file, so it builds without `unix`, and
   each format is a module of decoders and encoders: `Nx_io.Npy.decode`,
   `Npy.encode`, `Image.encode_png`, `Tiff.decode_partial` and so on replace

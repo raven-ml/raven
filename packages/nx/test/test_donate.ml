@@ -163,6 +163,20 @@ let test_passed_on () =
     [| 1.; 2.; 3.; 4. |]
     (elements (Nx.reshape [| 4 |] (Nx.slice [ A; A ] (Nx.donate x))))
 
+(* A bitcast of a handle passes a handle over the same memory on, as a movement
+   does: its consumer may write there, and the donor stays dead. *)
+let test_bitcast_passed_on () =
+  let x = fresh [| 1.; -2. |] in
+  let b = Nx.Repr.read ~by:"test" x A.buffer in
+  let h = Nx.donate x in
+  let y = Nx.neg (Nx.bitcast Nx.int32 h) in
+  equal ~msg:"the consumer's result" (array int32)
+    (Array.map (fun v -> Int32.neg (Int32.bits_of_float v)) [| 1.; -2. |])
+    (Nx.to_array y);
+  equal ~msg:"written over the donor's memory" bool true
+    (Rig.Buffer.overlaps b (Nx.Repr.read ~by:"test" y A.buffer));
+  invalid ~sub:"was donated" (fun () -> Nx.copy x)
+
 (* A sampler reads a donated key as a value over its memory, though its draw
    reads the key in one bitcast: the donor is dead, and the handle, whose
    memory is shared from then on, draws the same again. *)
@@ -786,6 +800,203 @@ let test_made_in_place () =
   ignore (Nx.neg (Nx.donate (Nx.Host.wrap [| n |] b)));
   equal ~msg:"Nx.Host.wrap: the bigarray" float_exact 1. b.{n - 1}
 
+(* Whether [consume (Nx.donate r)] writes its result over [r]'s memory: [None]
+   for a result of no element, which has no memory to write. *)
+let written_over consume r =
+  if Nx.numel r = 0 then None
+  else
+    let own x = Nx.Repr.read ~by:"test" x A.buffer in
+    let b = own r in
+    Some (Rig.Buffer.overlaps b (own (consume (Nx.donate r))))
+
+let numbers r = written_over Nx.neg r
+let truths r = written_over Nx.logical_not r
+
+(* Operations whose result is a movement of what they computed: a reduction's
+   kept axes, a scan's, a roll's or a solve's shape, a factor's axes of one.
+   Each is [None] where the operation refuses [x], an [m × n] matrix. *)
+let moved_results =
+  let f32 = Nx.float32 in
+  let vector x = Nx.sum ~axes:[ 1 ] x in
+  let square x =
+    Nx.add (Nx.matmul x (Nx.transpose x)) (Nx.eye f32 (Nx.dim 0 x))
+  in
+  let filled x = Nx.numel x > 0 in
+  let along x = Nx.dim 1 x > 0 in
+  let only c f x = if c x then f x else None in
+  [
+    ("sum, kept", fun x -> numbers (Nx.sum ~axes:[ 1 ] ~keepdims:true x));
+    ( "sum of the rows, kept",
+      fun x -> numbers (Nx.sum ~axes:[ 0 ] ~keepdims:true x) );
+    ("sum of all, kept", fun x -> numbers (Nx.sum ~keepdims:true x));
+    ( "sum along no axis, kept",
+      fun x -> numbers (Nx.sum ~axes:[] ~keepdims:true x) );
+    ("prod, kept", fun x -> numbers (Nx.prod ~axes:[ 1 ] ~keepdims:true x));
+    ( "max, kept",
+      only along (fun x -> numbers (Nx.max ~axes:[ 1 ] ~keepdims:true x)) );
+    ( "min, kept",
+      only along (fun x -> numbers (Nx.min ~axes:[ 1 ] ~keepdims:true x)) );
+    ("mean, kept", fun x -> numbers (Nx.mean ~axes:[ 1 ] ~keepdims:true x));
+    ("var, kept", fun x -> numbers (Nx.var ~axes:[ 1 ] ~keepdims:true x));
+    ("std, kept", fun x -> numbers (Nx.std ~axes:[ 1 ] ~keepdims:true x));
+    ( "logsumexp, kept",
+      fun x -> numbers (Nx.logsumexp ~axes:[ 1 ] ~keepdims:true x) );
+    ( "logmeanexp, kept",
+      fun x -> numbers (Nx.logmeanexp ~axes:[ 1 ] ~keepdims:true x) );
+    ( "argmax, kept",
+      only along (fun x -> numbers (Nx.argmax ~axis:1 ~keepdims:true x)) );
+    ( "argmin of all, kept",
+      only filled (fun x -> numbers (Nx.argmin ~keepdims:true x)) );
+    ( "all, kept",
+      fun x -> truths (Nx.all ~axes:[ 1 ] ~keepdims:true (Nx.greater_s x 0.)) );
+    ( "any, kept",
+      fun x -> truths (Nx.any ~axes:[ 1 ] ~keepdims:true (Nx.greater_s x 0.)) );
+    ( "count, kept",
+      fun x -> numbers (Nx.count ~axes:[ 1 ] ~keepdims:true (Nx.greater_s x 0.))
+    );
+    ("vector_norm", fun x -> numbers (Nx.vector_norm f32 ~axes:[ 1 ] x));
+    ("vector_norm of all", fun x -> numbers (Nx.vector_norm f32 x));
+    ( "vector_norm inf, kept",
+      only along (fun x ->
+          numbers
+            (Nx.vector_norm f32 ~ord:infinity ~axes:[ 1 ] ~keepdims:true x)) );
+    ("matrix_norm", fun x -> numbers (Nx.matrix_norm f32 x));
+    ( "matrix_norm one",
+      only along (fun x -> numbers (Nx.matrix_norm f32 ~ord:`One x)) );
+    ("cumsum", fun x -> numbers (Nx.cumsum x));
+    ("cumprod", fun x -> numbers (Nx.cumprod x));
+    ("cummax", fun x -> numbers (Nx.cummax x));
+    ("logcumsumexp", fun x -> numbers (Nx.logcumsumexp x));
+    ("roll", fun x -> numbers (Nx.roll 1 x));
+    ("ewma", fun x -> numbers (Nx.ewma ~alpha:0.5 x));
+    ("solve", fun x -> numbers (Nx.solve (square x) (vector x)));
+    ( "solve_triangular",
+      fun x -> numbers (Nx.solve_triangular (Nx.tril (square x)) (vector x)) );
+    ( "lstsq",
+      fun x ->
+        let s, _, _, _ = Nx.lstsq f32 (square x) (vector x) in
+        numbers s );
+    ( "lstsq's residuals",
+      fun x ->
+        let _, r, _, _ = Nx.lstsq f32 (square x) (vector x) in
+        numbers r );
+    ("eye", fun x -> numbers (Nx.eye f32 (Nx.dim 0 x)));
+    ("diag", fun x -> numbers (Nx.diag (vector x)));
+    ("kron", fun x -> numbers (Nx.kron x x));
+    ( "correlate",
+      only along (fun x -> numbers (Nx.correlate x (Nx.ones f32 [| 1 |]))) );
+    ("quantile", only filled (fun x -> numbers (Nx.quantile [| 0.5 |] x)));
+    ( "quantiles along the rows",
+      only along (fun x -> numbers (Nx.quantile ~axis:1 [| 0.25; 0.75 |] x)) );
+    ( "conv of one channel",
+      fun x ->
+        numbers
+          (Nx.conv
+             (Nx.reshape [| 1; Nx.numel x; 1 |] x)
+             (Nx.ones f32 [| 1; 1; 1 |])) );
+    ( "conv of the columns as channels",
+      only along (fun x ->
+          numbers
+            (Nx.conv
+               (Nx.reshape [| 1; Nx.dim 0 x; Nx.dim 1 x |] x)
+               (Nx.ones f32 [| 2; 1; Nx.dim 1 x |]))) );
+    ( "conv_transpose",
+      only along (fun x ->
+          numbers
+            (Nx.conv_transpose
+               (Nx.reshape [| 1; Nx.dim 0 x; Nx.dim 1 x |] x)
+               (Nx.ones f32 [| Nx.dim 1 x; 2; 1 |]))) );
+    ("dct", only filled (fun x -> numbers (Nx.dct ~axes:[ 1 ] x)));
+    (* Magnitudes whose squares pass float32's range take the rescaling
+       paths. *)
+    ( "var of large values, kept",
+      fun x -> numbers (Nx.var ~axes:[ 1 ] ~keepdims:true (Nx.mul_s x 1e30)) );
+    ( "std of large values, kept",
+      fun x -> numbers (Nx.std ~axes:[ 1 ] ~keepdims:true (Nx.mul_s x 1e30)) );
+    ( "vector_norm of large values",
+      fun x -> numbers (Nx.vector_norm f32 ~axes:[ 1 ] (Nx.mul_s x 1e30)) );
+    ( "set at positions of two axes",
+      only filled (fun x ->
+          numbers (Nx.set [ Nx.L [ 0 ]; Nx.L [ 0 ] ] (Nx.zeros f32 [| 1 |]) x))
+    );
+    ( "set under a mask",
+      fun x ->
+        numbers (Nx.set [ Nx.M (Nx.greater_s x 0.) ] (Nx.scalar f32 0.) x) );
+    ( "take at one position",
+      only along (fun x -> numbers (Nx.take ~axis:1 (Nx.scalar Nx.int64 0L) x))
+    );
+    ( "slice of one row at a list of positions",
+      only filled (fun x -> numbers (Nx.slice [ Nx.I 0; Nx.L [ 0 ] ] x)) );
+    ( "histogram",
+      fun x ->
+        let edges = Nx.create f32 [| 3 |] [| -4.; 0.; 4. |] in
+        numbers (Nx.histogram [ (edges, x); (edges, x) ]) );
+    ( "map_segments",
+      fun x ->
+        numbers
+          (Nx.map_segments ~segments:2
+             (Nx.zeros Nx.int64 [| Nx.dim 0 x |])
+             (fun _ rows -> Nx.neg rows)
+             x) );
+    ( "matmul_segments",
+      only along (fun x ->
+          let m = Nx.dim 0 x and n = Nx.dim 1 x in
+          numbers
+            (Nx.matmul_segments
+               (Nx.zeros Nx.int64 [| m; 1 |])
+               (Nx.reshape [| m; 1; n |] x)
+               (Nx.ones f32 [| 1; n; 1 |]))) );
+    (* A row's product with its transpose, which the plan computes in the other
+       order and moves. *)
+    ( "einsum into the transpose",
+      fun x ->
+        let r = Nx.sum ~axes:[ 0 ] ~keepdims:true x in
+        numbers
+          (Nx.einsum (Nx.Pattern.v "i j, j k -> k i | j") [ r; Nx.transpose r ])
+    );
+    ("complex", fun x -> numbers (Nx.complex Nx.complex64 ~re:x ~im:x));
+    ( "conjugate",
+      fun x -> numbers (Nx.conjugate (Nx.complex Nx.complex64 ~re:x ~im:x)) );
+    ( "a key folded in",
+      fun _ -> numbers (Nx.Rng.to_tensor (Nx.Rng.fold_in (Nx.Rng.key 0) 1)) );
+  ]
+
+let computed_case =
+  let open Gen in
+  let extent =
+    frequency [ (1, constant 0); (2, constant 1); (3, int_range 2 3) ]
+  in
+  with_pp
+    (fun ppf (m, n, xs) ->
+      Format.fprintf ppf "%d × %d of [%s]" m n
+        (String.concat "; " (Array.to_list (Array.map string_of_float xs))))
+    (let* m = extent in
+     let* n = extent in
+     (* Quarters, which float32 holds exactly. *)
+     let quarter = map (fun k -> Float.of_int k /. 4.) (int_range (-16) 16) in
+     let+ xs = array ~size:(constant (m * n)) quarter in
+     (m, n, xs))
+
+(* A result an operation computes as a movement of what it computed owns its
+   memory, as a fresh result does: a donation of it writes there. The operand
+   keeps its elements. *)
+let law_moved_in_place (m, n, xs) =
+  cover "an empty matrix" (m * n = 0);
+  cover "one element" (m * n = 1);
+  cover "a matrix" (m >= 2 && n >= 2);
+  let elsewhere =
+    List.filter
+      (fun (name, f) ->
+        let x = fresh_at [| m; n |] xs in
+        let written = f x in
+        equal ~msg:(name ^ ": the operand") (array float_exact) xs
+          (Nx.Repr.read ~by:"test" x A.to_array);
+        written = Some false)
+      moved_results
+  in
+  equal ~msg:"results written elsewhere" (list string) []
+    (List.map fst elsewhere)
+
 let test_set_in_place () =
   let check ~msg idx s =
     let y, grew =
@@ -887,6 +1098,47 @@ let test_cut_in_place () =
       Nx.place cut (host (Array.make n 2.)));
   case ~msg:"shards kept" ~donor:(shards ~own:false) ~fresh:true (fun () ->
       Nx.place cut (host (Array.make n 2.)))
+
+(* A result an operation moves from what it computed over a value cut across
+   devices holds each device's window of that memory, as on one device: a
+   donation of it writes in place on each device. The movements keep the cut: a
+   reduction's kept axis beside the cut one, and the bitcast that makes a
+   complex value of its parts. *)
+let test_cut_moved_in_place () =
+  let n = 1 lsl 14 in
+  let cut = Pair.split ~axis:0 in
+  let donor () =
+    let a =
+      Nx.place cut
+        (Nx.Repr.of_array Nx.Host.v
+           (A.of_array D.Float32 [| n; 4 |] (Array.make (4 * n) 1.)))
+    in
+    Nx.add a (Nx.zeros_like a)
+  in
+  let case ~msg ~bytes ~expected ~read make =
+    List.iter
+      (fun d ->
+        let y, grew =
+          grown_on d (fun () -> make (donor ())) (fun r -> Nx.neg (Nx.donate r))
+        in
+        let msg = msg ^ " on " ^ Rig.name d in
+        in_place ~msg ~bytes grew;
+        equal ~msg (array float_exact) expected (read y))
+      [ device; Nx_support.memory 0 ]
+  in
+  case ~msg:"sum along the uncut axis, kept"
+    ~bytes:(4 * n / 2)
+    ~expected:(Array.make n (-4.)) ~read:elements
+    (fun x -> Nx.sum ~axes:[ 1 ] ~keepdims:true x);
+  case ~msg:"mean along the uncut axis, kept"
+    ~bytes:(4 * n / 2)
+    ~expected:(Array.make n (-1.)) ~read:elements
+    (fun x -> Nx.mean ~axes:[ 1 ] ~keepdims:true x);
+  case ~msg:"a complex value of cut parts"
+    ~bytes:(8 * 4 * n / 2)
+    ~expected:(Array.make (4 * n) (-1.))
+    ~read:(fun y -> elements (Nx.real Nx.float32 y))
+    (fun x -> Nx.complex Nx.complex64 ~re:x ~im:x)
 
 (* A read for the extent of a call leaves the memory to the next donation,
    where a crossing ({!Nx.Repr.array}) shares it for good. *)
@@ -4194,6 +4446,7 @@ let () =
              law_one_donor_twice;
              law_moved_twice;
              test "a movement passes the handle on" test_passed_on;
+             test "a bitcast passes the handle on" test_bitcast_passed_on;
              test "a value sharing the memory keeps its elements"
                test_sharer_keeps;
              test "a handle ends naming the function the user called"
@@ -4217,6 +4470,10 @@ let () =
            [
              test "a value that owns its memory is written in place"
                test_made_in_place;
+             prop
+               "a result moved from what its operation computed is written in \
+                place"
+               computed_case law_moved_in_place;
              test "set writes into a donated target" test_set_in_place;
              test "scatter writes into a donated target" test_scatter_in_place;
              test "contract writes into a donated init" test_init_in_place;
@@ -4228,6 +4485,10 @@ let () =
                test_beside_in_place;
              test "a value cut across devices is written in place on each"
                test_cut_in_place;
+             test
+               "a result moved from what a cut value computed is written in \
+                place on each device"
+               test_cut_moved_in_place;
              test "a value read by Repr.read is still written in place"
                test_read_in_place;
              test "a donation during Repr.read computes into fresh memory"
