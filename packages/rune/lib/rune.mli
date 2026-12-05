@@ -2202,7 +2202,8 @@ val jit :
     - an emission {!section-emissions} names as evaluated;
     - the tangents of a {!custom_vjp}'s results, which a {!jvp} of it makes and
       which then raise as eagerly;
-    - an operation the compiler does not lower;
+    - an operation the compiler does not lower, as {!Nx.prod} of a complex
+      array;
     - a kernel its device cannot compute ({!Tolk.Device.Uncomputable}): one
       of values in a data type the device's kernels lack
       ({!Tolk.Decomp_dtype.computes}), as float64 and complex128 on Metal, or
