@@ -290,34 +290,40 @@ let test_free_in_free () =
 (* An allocation from a callback in another allocation: on NVIDIA's kernel
    driver the path takes the GPU's addresses with no lock, so both are made,
    apart; over PCI it takes them under its lock of the GPU's memory, inside
-   which the inner allocation raises, having changed nothing. *)
+   which the inner allocation raises, having changed nothing. Each allocation
+   keeps its region in a cell of its own: the callback can land at the
+   allocation that records the outer region, and whether a read of a shared cell
+   comes before that allocation is the compiler's choice. *)
 let test_alloc_in_alloc () =
   opened @@ fun g _ ->
   walk_calls @@ fun n ->
-  let made = ref [] and refused = ref false in
-  let keep () =
+  let outer = ref None and inner = ref None and refused = ref false in
+  let keep made () =
     match alloc g with
-    | r -> made := r :: !made
+    | r -> made := Some r
     | exception Invalid_argument why when String.starts_with ~prefix:retaken why
       ->
         refused := true
   in
-  let reached = Rig_support.interrupted ~landing:(Call keep) n keep in
+  let reached =
+    Rig_support.interrupted ~landing:(Call (keep inner)) n (keep outer)
+  in
+  let made = List.filter_map Fun.id [ !outer; !inner ] in
   (* Over PCI the path allocates under its lock of the GPU's memory, inside
      which the inner allocation raises, having taken nothing. *)
   if !refused then
     equal ~msg:(strf "from allocation %d, the path" n) bool true (over_pci ());
   equal ~msg:(strf "from allocation %d, the regions made" n) int
     (if reached && not !refused then 2 else 1)
-    (List.length !made);
-  (match List.map Rig_nv_support.address !made with
+    (List.length made);
+  (match List.map Rig_nv_support.address made with
   | [ a; b ] ->
       at_least
         ~msg:(strf "from allocation %d, the distance of %#x and %#x" n a b)
         int ~than:bytes
         (abs (a - b))
   | _ -> ());
-  List.iter (N.free g) !made;
+  List.iter (N.free g) made;
   reached
 
 (* Opens and stops *)

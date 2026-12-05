@@ -352,7 +352,10 @@ let test_hang_interrupted =
    the stop the loss owes to run once, by the device's close. Backtraces are
    recorded, as OCAMLRUNPARAM=b records them: the handler's fetch of one
    allocates in C, whose sample's callback, and so the signal, comes at a later
-   poll point. *)
+   poll point. Whether rig's handlers hold one is the compiler's choice (the
+   closure compiler calls a function of a tuple through [caml_tuplify2], which
+   polls; flambda calls it directly), so the caller's handler allocates: a poll
+   point of its own, where the walk lands at least once. *)
 let test_break_after_escape =
   walk_case (Printf.sprintf "allocation %d: Stdlib.Exit, stops 1") @@ fun () ->
   Printexc.record_backtrace true;
@@ -365,7 +368,7 @@ let test_break_after_escape =
     let alloc () =
       match B.create d 8 with
       | _ -> failwith "the allocation returned"
-      | exception Exit -> ()
+      | exception Exit -> ignore (Sys.opaque_identity (ref ()))
     in
     let reached =
       Support.interrupted
