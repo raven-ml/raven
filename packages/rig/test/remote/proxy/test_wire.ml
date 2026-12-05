@@ -637,24 +637,33 @@ let proofs =
 
 (* Silence
 
-   A raw peer writes only within its first [silent_after] seconds and then
-   reads until the end closes, or until [limit +. slack], when it closes its
-   own socket: no peer writes to an end that has given up, and an end that
-   waits too long returns at that deadline. The cases run at once, so they
-   take one [limit]. *)
+   A raw peer writes only within its first [silent_after] seconds and then reads
+   until the end closes, or until [limit +. slack], when it closes its own
+   socket, and an end that waits too long returns at that deadline. The cases
+   run at once, so they take one [limit]. *)
 
 let silent_after = 9.5
 
-(* Writes [s] a byte at a time, one every half second, until [silent_after]. *)
+(* Whether a write failed because the other end closed: [EPIPE] or [ECONNRESET]
+   on POSIX systems, [ECONNABORTED] on Windows. *)
+let closed_by_peer = function
+  | Unix.Unix_error ((EPIPE | ECONNRESET | ECONNABORTED), _, _) -> true
+  | _ -> false
+
+(* Writes [s] a byte at a time, one every half second, until [silent_after], or
+   until the end refuses a byte. The peer's clock can start after the end's, and
+   a stalled host can delay a write past the end's [limit]: the end has then
+   given up and closed. *)
 let trickle fd s =
   let t0 = Unix.gettimeofday () in
   let rec go i =
     let quiet = Unix.gettimeofday () -. t0 >= silent_after in
-    if i < String.length s && not quiet then begin
-      write fd (String.make 1 s.[i]);
-      Thread.delay 0.5;
-      go (i + 1)
-    end
+    if i < String.length s && not quiet then
+      match write fd (String.make 1 s.[i]) with
+      | () ->
+          Thread.delay 0.5;
+          go (i + 1)
+      | exception e when closed_by_peer e -> ()
   in
   go 0
 
