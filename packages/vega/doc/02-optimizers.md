@@ -266,7 +266,8 @@ the parameters.
 ## States are structures
 
 An optimizer state is a record whose parameter-shaped fields have the
-parameters' structure, plus a `step` counter as a scalar `int32` tensor. Each
+parameters' structure, plus a `step` counter as a scalar `int32` tensor and,
+for L-BFGS, `newest`, the slot of its newest pair, as a scalar `int64` one. Each
 state type has its structure over the parameters' one: `sgd_ptree`,
 `adam_ptree`, `rmsprop_ptree`, `adagrad_ptree`, `adan_ptree`, `lion_ptree`,
 `adafactor_ptree` and `lbfgs_ptree`. A state's leaves are named by the field

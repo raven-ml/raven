@@ -296,6 +296,7 @@ let lbfgs_brackets (type b) (dt : (float, b) Nx.dtype) =
           grads = both (fun d -> d.prev) [||];
           s = both (fun d -> d.s) [| history |];
           y = both (fun d -> d.y) [| history |];
+          newest = Nx.scalar Nx.int64 0L;
           step = Nx.scalar Nx.int32 3l;
         }
       in
@@ -319,6 +320,7 @@ let lbfgs_brackets (type b) (dt : (float, b) Nx.dtype) =
             grads = widen st.grads;
             s = widen st.s;
             y = widen st.y;
+            newest = st.newest;
             step = st.step;
           }
       in

@@ -1256,6 +1256,7 @@ type ('p, 'd) lbfgs_state = {
   grads : 'p;
   s : 'p;
   y : 'p;
+  newest : 'd Nx.int64_t;
   step : 'd Nx.int32_t;
 }
 
@@ -1268,8 +1269,9 @@ module Lbfgs_state = struct
     let grads = field c "grads" leaf st.grads in
     let s = field c "s" leaf st.s in
     let y = field c "y" leaf st.y in
+    let newest = field c "newest" tensor st.newest in
     let step = field c "step" tensor st.step in
-    { params; grads; s; y; step }
+    { params; grads; s; y; newest; step }
 end
 
 let lbfgs_ptree p = Nx.Ptree.nest (module Lbfgs_state) p
@@ -1277,45 +1279,37 @@ let lbfgs_ptree p = Nx.Ptree.nest (module Lbfgs_state) p
 let lbfgs_init p ?(history = 10) params =
   if history < 1 then
     invalid_argf "Vega.lbfgs_init: expected history >= 1, got %d" history;
+  (* Zeros shaped and placed as the leaf with a leading axis, over a view of
+     zeros: a view of the leaf would share the parameters' memory, which a
+     donated state could then not lend to the new parameters. *)
   let memory () =
     Nx.Ptree.map p
       (fun _ leaf ->
         let shape = Array.append [| history |] (Nx.shape leaf) in
-        Nx.zeros_like (Nx.broadcast_to shape (Nx.unsqueeze ~axes:[ 0 ] leaf)))
+        let zero = Nx.unsqueeze ~axes:[ 0 ] (Nx.zeros_like leaf) in
+        Nx.zeros_like (Nx.broadcast_to shape zero))
       params
   in
+  let step = counter "Vega.lbfgs_init" p params in
   {
     params;
     grads = zeros p params;
     s = memory ();
     y = memory ();
-    step = counter "Vega.lbfgs_init" p params;
+    newest = Nx.scalar_at (Nx.beside step) Nx.int64 0L;
+    step;
   }
 
-(* A leaf's memory is its pairs stacked along axis 0, newest first: [slot i]
-   views the [i]-th and [top] replaces the newest. [remember accepted x memory]
-   puts [x] on top of the pairs that stay: the newest and those after it,
-   dropping the oldest, if [accepted], else those after the newest, which [x]
-   replaces. *)
-let slot i memory = Nx.get [ i ] memory
+(* A leaf's memory holds its [h] pairs along axis 0 as a ring: the newest at the
+   slot [newest], the [i]-th before it at [(newest - i) mod h], the [i]-th of
+   the slots [newest_first newest h]. A step writes one slot of [s] and two of
+   [y] and moves no pair, so each stores over the memory it replaces, where
+   shifting the pairs down a slot would read each at another index. *)
+let newest_first newest h =
+  let i = Nx.arange_at (Nx.beside newest) Nx.int64 0 h 1 in
+  Nx.mod_s (Nx.sub (Nx.add_s newest (Int64.of_int h)) i) (Int64.of_int h)
 
-let top x memory =
-  let n = (Nx.shape memory).(0) in
-  let x = Nx.unsqueeze ~axes:[ 0 ] x in
-  if n = 1 then x
-  else Nx.concatenate ~axis:0 [ x; Nx.slice [ Nx.R (1, n) ] memory ]
-
-let remember accepted x memory =
-  let n = (Nx.shape memory).(0) in
-  let x = Nx.unsqueeze ~axes:[ 0 ] x in
-  if n = 1 then x
-  else
-    let stay =
-      Nx.where accepted
-        (Nx.slice [ Nx.R (0, n - 1) ] memory)
-        (Nx.slice [ Nx.R (1, n) ] memory)
-    in
-    Nx.concatenate ~axis:0 [ x; stay ]
+let write k x memory = Nx.set [ Nx.D (k, 1) ] x memory
 
 let is_float64 (type a b d) (t : (a, b, d) Nx.t) =
   match Nx.dtype t with Float64 | Complex128 -> true | _ -> false
@@ -1390,19 +1384,25 @@ let lbfgs_step p ~lr grads st =
   in
   let g = conjugate grads in
   let diff = difference g (conjugate st.grads) in
-  let y = Nx.Ptree.map2 flat (fun _ d m -> top d m) diff (wide st.y) in
-  let s = wide st.s in
+  let newest = st.newest in
   let history =
-    match s with
+    match fst (Nx.Ptree.flatten p st.s) with
     | Nx.P t :: _ -> Nx.dim 0 t
     | [] -> invalid_arg (fn ^ ": the parameters hold no array")
   in
+  let order = newest_first newest history in
+  let pairs x =
+    Nx.Ptree.map flat (fun _ m -> Nx.take ~axis:0 order m) (wide x)
+  in
+  let s = pairs st.s and y = pairs st.y in
   let run (type w) (w : w wide) =
     let dt = dtype w in
     let dot = Nx.Ptree.dot flat dt in
+    (* The newest pair's [y] is the difference this call completes. *)
     let pair i =
-      let s = Nx.Ptree.map flat (fun _ m -> slot i m) s
-      and y = Nx.Ptree.map flat (fun _ m -> slot i m) y in
+      let slot m = Nx.get [ i ] m in
+      let s = Nx.Ptree.map flat (fun _ m -> slot m) s
+      and y = if i = 0 then diff else Nx.Ptree.map flat (fun _ m -> slot m) y in
       let ys = dot y s in
       (s, y, Nx.where (Nx.greater_s ys 0.0) (Nx.recip ys) (Nx.zeros_like ys))
     in
@@ -1450,39 +1450,38 @@ let lbfgs_step p ~lr grads st =
       (wide st.params) move
   in
   (* Each leaf stores its new point, its move as the newest [s] and its gradient
-     difference as the newest [y], its stores 0, 1 and 2; the older pairs,
-     already at its dtype, move down unrounded. A leaf that computes at its own
-     dtype stores the memory the recursion read. The move is the newest pair;
-     below it the completed pair and the older ones, dropping the oldest, if the
-     completed pair was [accepted], else only the older ones: a rejected pair
-     evicts nothing, the skipped update [H_{k+1} = H_k] that Nocedal and Wright
-     describe ("Numerical Optimization", §6.1). [accepted] is the completed
-     pair's [rho > 0], a curvature positive and finite. *)
+     difference as the completed [y], its stores 0, 1 and 2; the older pairs,
+     already at its dtype, stay unrounded. If the completed pair was [accepted],
+     its [rho > 0], a curvature positive and finite, the move takes the next
+     slot, over the oldest pair, and that slot's [y] waits at zero for the next
+     gradient. Otherwise the move and the waiting [y] replace the completed pair
+     and nothing is dropped: a rejected pair evicts nothing, the skipped update
+     [H_{k+1} = H_k] that Nocedal and Wright describe ("Numerical Optimization",
+     §6.1). *)
+  let next =
+    Nx.where accepted
+      (Nx.mod_s (Nx.add_s newest 1L) (Int64.of_int history))
+      newest
+  in
   let leaves x = Array.of_list (fst (Nx.Ptree.flatten p x)) in
   let paths = Nx.Ptree.fold p (fun path _ acc -> path :: acc) st.params [] in
   let base = base st.step in
   let draw = Array.of_list (List.rev_map (draws base) paths) in
-  let like = leaves st.params and s = leaves st.s in
-  let y_half = leaves st.y and y = Array.of_list y and g = Array.of_list g in
+  let like = leaves st.params and s = leaves st.s and y = leaves st.y in
   let point = Array.of_list params and move = Array.of_list move in
   let diff = Array.of_list diff in
   let put k xs i = stored draw.(i) k like.(i) xs.(i) in
   let rebuild like f =
     Nx.Ptree.rebuild p ~like (List.init (Array.length draw) f)
   in
-  let remember x m = remember accepted x m in
-  let waiting x m = remember (Nx.zeros_like x) m in
-  let newest i =
-    let (Nx.P l) = like.(i) in
-    match Nx.dtype l with
-    | Float16 | Bfloat16 ->
-        into (fun x m -> waiting x (top x m)) y_half.(i) (put 2 diff i)
-    | _ -> stored draw.(i) 2 like.(i) (into waiting y.(i) g.(i))
-  in
+  let waiting x m = write next (Nx.zeros_like x) (write newest x m) in
   {
     params = rebuild st.params (put 0 point);
     grads;
-    s = rebuild st.s (fun i -> into remember s.(i) (put 1 move i));
-    y = rebuild st.y newest;
+    s =
+      rebuild st.s (fun i ->
+          into (fun x m -> write next x m) s.(i) (put 1 move i));
+    y = rebuild st.y (fun i -> into waiting y.(i) (put 2 diff i));
+    newest = next;
     step = Nx.add_s st.step 1l;
   }

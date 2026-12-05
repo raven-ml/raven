@@ -1020,6 +1020,7 @@ let test_lbfgs_init () =
     (pair (array int) (array int))
     ([| 4; 2; 3 |], [| 4; 3 |])
     (Nx.shape st.y.w, Nx.shape st.y.v);
+  equal ~msg:"newest" int64 0L (Nx.item [] st.newest);
   equal ~msg:"step" int32 0l (Nx.item [] st.step);
   equal ~msg:"the default history" (array int) [| 10; 3 |]
     (Nx.shape (Vega.lbfgs_init p x).s.v);
@@ -1083,14 +1084,17 @@ let lbfgs_formula =
     let+ x = values s
     and+ prev = values s
     and+ pairs = list ~size:(constant history) (drawn_pair ((m * n) + n))
+    and+ newest = int_range 0 (history - 1)
     and+ lr = factor
     and+ c = completed in
-    (s, history, x, prev, Array.of_list pairs, lr, c)
+    (s, history, x, prev, Array.of_list pairs, newest, lr, c)
   in
   prop ~count:200 "lbfgs_step is its formula" gen
-    (fun (((m, n) as s), history, x, prev, pairs, lr, c) ->
+    (fun (((m, n) as s), history, x, prev, pairs, newest, lr, c) ->
       cover_draw s c;
       cover "a history of one pair" (history = 1);
+      cover "the newest pair in the last slot of two or more"
+        (history > 1 && newest = history - 1);
       let curvature (s, y) = dot y s in
       cover "a pair of positive curvature"
         (Array.exists (fun p -> curvature p > 0.0) pairs);
@@ -1106,7 +1110,11 @@ let lbfgs_formula =
       let g = Array.map2 ( +. ) (flat prev) (snd pairs.(0)) in
       let ss = Array.map fst pairs and ys = Array.map snd pairs in
       ys.(0) <- Array.map2 ( -. ) g (flat prev);
-      (* Pairs as a state holds them: each leaf's, newest first, stacked. *)
+      (* Pairs as a state holds them: each leaf's, stacked as a ring, the [i]-th
+         before the newest at slot [(newest - i) mod history]. *)
+      let ring vs =
+        Array.init history (fun k -> vs.((newest - k + history) mod history))
+      in
       let memory vs =
         let parts = Array.map split vs in
         let leaf part = Array.concat (Array.to_list (Array.map part parts)) in
@@ -1124,22 +1132,26 @@ let lbfgs_formula =
         {
           Vega.params = make s x;
           grads = make s prev;
-          s = stacked ss;
-          y = stacked (Array.mapi (fun i y -> if i = 0 then waiting else y) ys);
+          s = stacked (ring ss);
+          y =
+            stacked
+              (ring (Array.mapi (fun i y -> if i = 0 then waiting else y) ys));
+          newest = Nx.scalar Nx.int64 (Int64.of_int newest);
           step = counter c;
         }
       in
       let st' = Vega.lbfgs_step p ~lr:(rate lr) (make s (split g)) st in
       (* The move [-lr * r] lands on the new point and is the newest [s]; the
-         newest [y] waits for the next gradient. Below them, a completed pair of
-         positive curvature and the older pairs, the oldest dropped; a rejected
-         one is replaced, and evicts nothing. *)
+         newest [y] waits for the next gradient. A completed pair of positive
+         curvature stays, and the move takes the next slot, over the oldest; a
+         rejected one is replaced, and evicts nothing. *)
       let lr = rate_at lr c in
       let move = Array.map (fun r -> -.lr *. r) (two_loop g ss ys) in
-      let first = if dot ys.(0) ss.(0) > 0.0 then 0 else 1 in
-      let older a = Array.sub a first (history - 1) in
-      let s' = Array.append [| move |] (older ss) in
-      let y' = Array.append [| waiting |] (older ys) in
+      let accepted = dot ys.(0) ss.(0) > 0.0 in
+      let next = if accepted then (newest + 1) mod history else newest in
+      let s' = ring ss and y' = ring ys in
+      s'.(next) <- move;
+      y'.(next) <- waiting;
       let floats (x : Wv.t) =
         Array.append (Nx.to_array x.w) (Nx.to_array x.v)
       in
@@ -1147,6 +1159,7 @@ let lbfgs_formula =
       agree "grads" g (floats st'.grads);
       agree "s" (flat (memory s')) (floats st'.s);
       agree "y" (flat (memory y')) (floats st'.y);
+      equal ~msg:"newest" int64 (Int64.of_int next) (Nx.item [] st'.newest);
       advanced c st'.step)
 
 (* Where the newest pair has no positive curvature, the initial inverse Hessian
@@ -1163,6 +1176,7 @@ let test_lbfgs_scales_by_an_accepted_pair () =
       grads = Nx.create Nx.float64 [| 2 |] [| 2.0; 4.0 |];
       s;
       y;
+      newest = Nx.scalar Nx.int64 0L;
       step = Nx.scalar Nx.int32 2l;
     }
   in
@@ -1245,6 +1259,7 @@ let rejected_pair_unseen =
           grads = make s (split prev);
           s = memory (Array.append [| s0 |] (Array.map fst older));
           y = memory (Array.append [| waiting |] (Array.map snd older));
+          newest = Nx.scalar Nx.int64 0L;
           step = counter k;
         }
       in
@@ -1294,6 +1309,7 @@ let test_lbfgs_float32_products () =
       grads = (w 1.0, v 0.0);
       s = memory (w 1.0) (v 0x1p-15);
       y = memory (w 0.0) (v 0.0);
+      newest = Nx.scalar Nx.int64 0L;
       step = Nx.scalar Nx.int32 1l;
     }
   in

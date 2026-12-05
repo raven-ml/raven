@@ -524,6 +524,9 @@ All notable changes to this project will be documented in this file.
 
 ### Vega (new)
 
+- `lbfgs_state` holds its pairs as a ring with the new field `newest`, which
+  states made by hand need, so a compiled step over a donated state stores
+  each part but `grads` in the state's memory.
 - Each store of a float16 or bfloat16 leaf draws its own word of `Nx.Rng.bits`,
   so a compiled step stores no word of draws that two stores read. Results
   differ in the last bit, and `adam_step` computes a third Threefry block.

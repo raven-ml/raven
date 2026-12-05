@@ -591,12 +591,12 @@ let visit_lines s x =
   List.map (Format.asprintf "%a" Nx.Ptree.pp_visit) (Nx.Ptree.visits s x)
 
 (* Each state visits its fields in order, each at the parameters' paths below
-   it, then [step]. *)
+   it, then its scalars: [newest] for L-BFGS, and [step]. *)
 let state_visits =
   let p = Pair.ptree and x = pair [| 1.0; 2.0 |] [| 3.0 |] in
-  let fields names =
+  let fields ?(scalars = []) names =
     List.concat_map (fun f -> [ f ^ ".a: a leaf"; f ^ ".b: a leaf" ]) names
-    @ [ "step: a leaf" ]
+    @ List.map (fun f -> f ^ ": a leaf") (scalars @ [ "step" ])
   in
   cases "each state visits its parts at the parameters' paths, then step"
     ~id:(fun (name, _, _) -> name)
@@ -624,7 +624,7 @@ let state_visits =
         fun () -> visit_lines (Vega.adafactor_ptree p) (Vega.adafactor_init p x)
       );
       ( "lbfgs_ptree",
-        fields [ "params"; "grads"; "s"; "y" ],
+        fields ~scalars:[ "newest" ] [ "params"; "grads"; "s"; "y" ],
         fun () -> visit_lines (Vega.lbfgs_ptree p) (Vega.lbfgs_init p x) );
     ]
     (fun (_, expected, visits) -> equal (list string) expected (visits ()))

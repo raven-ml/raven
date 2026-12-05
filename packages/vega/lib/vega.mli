@@ -105,9 +105,10 @@
     - {b States are structures.} {!sgd_ptree}, {!adam_ptree}, {!rmsprop_ptree},
       {!adagrad_ptree}, {!adan_ptree}, {!lion_ptree}, {!adafactor_ptree} and
       {!lbfgs_ptree} are a state's structure over [p]. A state's leaf paths are
-      its field name followed by the parameter's path ([mu.blocks.0.w]), and
-      [step] for the counter, so a state is named in a compiled step's signature
-      and saved with its paths as the names of its tensors.
+      its field name followed by the parameter's path ([mu.blocks.0.w]), and the
+      field's name for a scalar: [step] for the counter, and L-BFGS's [newest].
+      So a state is named in a compiled step's signature and saved with its
+      paths as the names of its tensors.
     - {b Precision.} A step computes each leaf at float32, or at float64 for a
       float64 or complex128 leaf, and returns the parameters and the state at
       their own dtypes, so a float16 or bfloat16 leaf is rounded once, when
@@ -116,9 +117,10 @@
       counter, once per step at the leaf's compute dtype, [1 - b^t] without
       cancellation.
     - {b Placement.} A state lies with the parameters: its parts beside their
-      leaves, its counter whole on each device of the parameters' set.
-      Every [*_init] raises [Invalid_argument] naming itself if the parameters
-      hold no array, which leaves no placement for the counter. *)
+      leaves, its scalars (the counter, L-BFGS's [newest]) whole on each device
+      of the parameters' set. Every [*_init] raises [Invalid_argument] naming
+      itself if the parameters hold no array, which leaves no placement for the
+      scalars. *)
 
 (** {1:half Half-Precision Leaves}
 
@@ -1194,26 +1196,30 @@ type ('p, 'd) lbfgs_state = {
       (** The gradient the last step received, at the point before [params];
           zeros before the first step. *)
   s : 'p;
-      (** The last parameter differences, newest first, stacked along a new
-          leading axis of length [history] on every leaf. The newest is the move
-          the last step made. *)
+      (** The last parameter differences, stacked along a new leading axis of
+          length [history] on every leaf as a ring: the newest, the move the
+          last step made, at slot [newest], and the [i]-th before it at slot
+          [(newest - i) mod history]. *)
   y : 'p;
       (** The matching gradient differences, laid out like [s]. The newest is
           zeros until the next step completes it. A pair whose curvature [y . s]
           is not positive, an empty slot among them, enters no direction, and
           leaves no trace in it. *)
+  newest : 'd Nx.int64_t;
+      (** The slot of [s] and [y] holding the newest pair, a scalar tensor in
+          \[[0];[history]\). *)
   step : 'd Nx.int32_t;  (** Completed steps, a scalar tensor. *)
 }
 
 val lbfgs_ptree : ('p, 'd) Nx.Ptree.t -> (('p, 'd) lbfgs_state, 'd) Nx.Ptree.t
 (** [lbfgs_ptree p] is the structure of an L-BFGS state over parameters of
     structure [p]. It visits [params.]{e path} for each of [p]'s visits, then
-    [grads.]{e path}, [s.]{e path}, [y.]{e path} and [step]. *)
+    [grads.]{e path}, [s.]{e path}, [y.]{e path}, [newest] and [step]. *)
 
 val lbfgs_init :
   ('p, 'd) Nx.Ptree.t -> ?history:int -> 'p -> ('p, 'd) lbfgs_state
 (** [lbfgs_init p params] is the initial state at [params], with an empty
-    history of [history] pairs (default [10]).
+    history of [history] pairs (default [10]) and [newest = 0].
 
     Raises [Invalid_argument] if [history < 1]. *)
 
@@ -1229,11 +1235,12 @@ val lbfgs_step :
     Nocedal (1980) applied to the negated gradient, with the initial inverse
     Hessian scaled by [(s . y) / (y . y)] of the newest pair that enters, and
     moves to [st.params + lr * d]. A pair enters where its curvature [y . s] is
-    positive and finite. If the completed pair enters, the move is pushed as the
-    newest pair and the oldest is dropped; otherwise the move replaces it and
-    nothing is dropped, so a pair that fails the test never enters the memory.
-    This is the skipped update, [H_{k+1} = H_k], that Nocedal and Wright
-    describe ({e Numerical Optimization}, §6.1). The test is made on the pair as
+    positive and finite. If the completed pair enters, the move is the newest
+    pair, at the next slot of the ring over the oldest, which is dropped;
+    otherwise the move replaces the completed pair at its slot and nothing is
+    dropped, so a pair that fails the test never enters the memory. This is the
+    skipped update, [H_{k+1} = H_k], that Nocedal and Wright describe
+    ({e Numerical Optimization}, §6.1). The test is made on the pair as
     completed, at the inner products' dtype; a leaf narrower than float32 stores
     its [y] rounded, and a pair whose stored curvature then fails the test
     enters no direction though it keeps its slot. With no pair that enters, [d]
