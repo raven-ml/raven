@@ -1855,18 +1855,23 @@ external cycles : unit -> int = "caml_rig_cycles" [@@noalloc]
 
 (* An epoch's cycles. *)
 let epoch_cycles = 256
-let epoch = Atomic.make epoch_cycles
 
-(* The cycle at which the running epoch ends, [max_int] while a call returns
-   what the cache held through the last one. *)
-let epoch_end = Atomic.make (cycles () + Atomic.get epoch)
+(* The epochs' clock: [length], an epoch's cycles, and [ends], the cycle at
+   which the running epoch ends, [max_int] while a call returns what the cache
+   held through the last one. The fields are atomic, so that [Atomic.Loc]'s
+   primitives update them: [Atomic]'s operations are functions, which a compiler
+   may leave as calls, and a call polls. *)
+type clock = { mutable length : int; [@atomic] mutable ends : int [@atomic] }
 
-(* The next epoch ends [epoch] cycles from the walk's end, so an entry that
+let clock = { length = epoch_cycles; ends = cycles () + epoch_cycles }
+
+(* The next epoch ends [length] cycles from the walk's end, so an entry that
    entered a cache during the walk stays a whole epoch. An end that [set_epoch]
    stored meanwhile stays. *)
 let[@poll error] next_epoch () =
-  let ends = cycles () + Atomic.get epoch in
-  ignore (Atomic.compare_and_set epoch_end max_int ends : bool)
+  let ends = cycles () + clock.length in
+  ignore
+    (Atomic.Loc.compare_and_set [%atomic.loc clock.ends] max_int ends : bool)
 
 let release_idle d =
   if d.live.cached > 0 then release_cache_if ~wait:false d Idle
@@ -1876,8 +1881,11 @@ let release_idle d =
    its end. Nothing polls between the take and the handler, nor in [next_epoch],
    so an exception in the walk still starts the next epoch. *)
 let return_idle () =
-  let ends = Atomic.get epoch_end in
-  if cycles () >= ends && Atomic.compare_and_set epoch_end ends max_int then
+  let ends = clock.ends in
+  if
+    cycles () >= ends
+    && Atomic.Loc.compare_and_set [%atomic.loc clock.ends] ends max_int
+  then
     match Dev.iter release_idle with
     | () -> next_epoch ()
     | exception e ->
@@ -1886,12 +1894,15 @@ let return_idle () =
 
 (* The running epoch ends [n] cycles from now at the latest. *)
 let rec sooner n =
-  let ends = Atomic.get epoch_end and by = cycles () + n in
-  if by < ends && not (Atomic.compare_and_set epoch_end ends by) then sooner n
+  let ends = clock.ends and by = cycles () + n in
+  if
+    by < ends
+    && not (Atomic.Loc.compare_and_set [%atomic.loc clock.ends] ends by)
+  then sooner n
 
 let set_epoch n =
   if n < 1 then invalid_argf "Rig.set_cache_epoch: %d cycles" n;
-  let before = Atomic.exchange epoch n in
+  let before = Atomic.Loc.exchange [%atomic.loc clock.length] n in
   sooner n;
   before
 
