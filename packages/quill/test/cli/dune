@@ -47,10 +47,20 @@
  (enabled_if
   (= %{os_type} Win32)))
 
+; Prints the descriptors a process holds when it starts, for the suites'
+; descriptor tests.
+
+(executable
+ (name fds)
+ (modules fds)
+ (foreign_stubs
+  (language c)
+  (names fds_stubs)))
+
 (test
  (name test_quill_cli)
  (modules test_quill_cli)
- (deps ../../bin/quill/main.bc.exe)
+ (deps ../../bin/quill/main.bc.exe fds.exe)
  (libraries quill_cli quill_doc unix windtrap))
 
 (test
@@ -58,7 +68,7 @@
  (modules test_quill_live)
  (enabled_if
   (<> %{os_type} Win32))
- (deps ../../bin/quill/main.bc.exe)
+ (deps ../../bin/quill/main.bc.exe fds.exe)
  (libraries cmarkit quill_cli quill_doc quill_html unix windtrap))
 
 ; The live page in headless Chrome, which the suite skips without.

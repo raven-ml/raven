@@ -310,30 +310,22 @@ let lock_cases =
 let locks = group "lock files" [ lock_cases ]
 
 (* Descriptors. [inherited ()] is the descriptors above 2 that a process started
-   now holds, as a shell that looks for each of the caller's says. *)
+   now holds, as it lists them itself. *)
+let fds = Filename.concat (Sys.getcwd ()) "fds.exe"
+
 let inherited () =
-  let top =
-    Sys.readdir "/dev/fd" |> Array.to_list
-    |> List.filter_map int_of_string_opt
-    |> List.fold_left max 2
-  in
-  let script =
-    Printf.sprintf
-      "n=3; while [ $n -le %d ]; do [ -e /dev/fd/$n ] && echo $n; n=$((n + \
-       1)); done"
-      top
-  in
-  let ic = Unix.open_process_args_in "/bin/sh" [| "/bin/sh"; "-c"; script |] in
+  let ic = Unix.open_process_args_in fds [| fds |] in
   let out = In_channel.input_all ic in
   match Unix.close_process_in ic with
   | WEXITED 0 ->
       List.filter_map int_of_string_opt (String.split_on_char '\n' out)
-  | _ -> failf "the shell that looks for descriptors failed: %s" out
+  | _ -> failf "the process that lists its descriptors failed: %s" out
 
 (* [leaked f] is the descriptors that a process started by the [probe] [f] calls
    holds, and one started before [f] did not. *)
 let leaked f =
-  if Sys.win32 then skip ~reason:"no /dev/fd" ();
+  if Sys.win32 then
+    skip ~reason:"a Windows process inherits handles, not descriptors" ();
   let before = inherited () in
   f (fun () -> List.filter (fun n -> not (List.mem n before)) (inherited ()))
 
