@@ -2403,7 +2403,6 @@ let phased (Nx.Dtype.Any dt) rows width =
   let f = Rune.jit' (fun x -> Nx.add x x) in
   let y = ref None in
   let count, names = keys (fun () -> y := Some (f x)) in
-  Compiled.here ();
   let wide v = bits (Nx.cast Nx.float64 (Nx.place Nx.Host.on v)) in
   equal ~msg:"elements" bits_t (wide (Nx.add x x)) (wide (Option.get !y));
   let msg =
@@ -3567,6 +3566,7 @@ let () =
                  test
                    "devices reading pieces of a host value at two phases run \
                     one program" (fun () ->
+                     Compiled.here ();
                      List.iter
                        (fun (dt, rows, width) -> phased dt rows width)
                        phases);
