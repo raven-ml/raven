@@ -258,11 +258,11 @@ interp/add-1-100-fiber-beside-extent	alloc_words	exact	10100
 interp/add-1-100-under-values	alloc_words	exact	5246
 interp/traced-add-1-100	alloc_words	exact	6959
 interp/traced-add-1-100-under-inner-extent	alloc_words	exact	8511
-io/hdf5-rows-2048-of-8192-chunked	alloc_words	exact	501231
-io/hdf5-window-a-row-2048-of-8192-chunked	alloc_words	exact	9130820
-io/load-tiff-1024x1024-u16-deflate-tiles	alloc_words	exact	2543
+io/hdf5-rows-2048-of-8192-chunked	alloc_words	exact	501239
+io/hdf5-window-a-row-2048-of-8192-chunked	alloc_words	exact	9147204
+io/load-tiff-1024x1024-u16-deflate-tiles	alloc_words	exact	2558
 io/load-tiff-1024x1024-u16-deflate-tiles	wall_time	batch=4	n=20	1.544e-03	1.509e-03 1.536e-03 1.536e-03 1.537e-03 1.537e-03 1.540e-03 1.540e-03 1.540e-03 1.542e-03 1.543e-03 1.544e-03 1.545e-03 1.550e-03 1.551e-03 1.551e-03 1.558e-03 1.563e-03 1.566e-03 1.576e-03 1.592e-03
-io/save-npz-1024-one-element-entries	alloc_words	exact	968172
+io/save-npz-1024-one-element-entries	alloc_words	exact	995872
 move/broadcast-shapes-1K	alloc_words	exact	30726
 move/copy-1M	alloc_words	exact	88
 move/rearrange-heads-1M	alloc_words	exact	361

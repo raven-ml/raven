@@ -18,7 +18,7 @@ Attention/causal-8x256x64-grad	alloc_words	exact	9033
 Attention/causal-8x256x64-grad-compiled	alloc_words	exact	647
 Attention/causal-sinks-8x256x64	alloc_words	exact	3051
 Attention/causal-sinks-8x256x64-grad	alloc_words	exact	11603
-Conv/conv-train-step	alloc_words	exact	40581
+Conv/conv-train-step	alloc_words	exact	40595
 Forward/apply	alloc_words	exact	1422
 LayerNorm/layer-norm-8x512x512	alloc_words	exact	3205
 Linear/linear-fwd	alloc_words	exact	236
