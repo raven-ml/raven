@@ -363,15 +363,22 @@ let merged ~born ~death c =
   in
   let n = Nx.take death live in
   let left = Nx.sub n c in
-  (* [Σ_{j < c} 1 / (n - j) = ψ (n + 1) - ψ (n - c + 1)]; at [c = 1] the
-     difference of digammas would cancel some three digits in float32. *)
-  let shrink =
-    Nx.where
-      (Nx.equal c (Nx.ones_like c))
-      (Nx.recip n)
-      (Nx.sub (Nx.digamma (Nx.add_s n 1.)) (Nx.digamma (Nx.add_s left 1.)))
-  in
   let zero = Nx.zeros_like c in
+  (* [Σ_{j < c} 1 / (n - j)], a term per step, smallest first. A point's copies
+     are its lineage's picks, which few lineages draw more than a handful of
+     times, so the loop ends at the largest within a few steps; a closed form,
+     [ψ (n + 1) - ψ (n - c + 1)], costs two digammas at every point and cancels
+     digits where [c] is small beside [n]. *)
+  let _, shrink =
+    Rune.iterate
+      P.(pair tensor tensor)
+      ~max:(Nx.numel c)
+      ~until:(fun (j, _) -> Nx.logical_not (Nx.any (Nx.greater c j)))
+      (fun (j, s) ->
+        let term = Nx.where (Nx.greater c j) (Nx.recip (Nx.sub n j)) zero in
+        (Nx.add_s j 1., Nx.add s term))
+      (Nx.scalar_like c 0., zero)
+  in
   Nx.where (Nx.greater c zero)
     (Nx.where (Nx.greater left zero) shrink (Nx.full_like c Float.infinity))
     zero
