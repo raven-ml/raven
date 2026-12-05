@@ -83,7 +83,6 @@ typedef enum {
   body_done,
   asleep,
   w2_parking,
-  w_asleep,
   j_closed,
   w_parked,
   x_began,
@@ -119,9 +118,8 @@ static const char *event_names[events] = {
     "the fork",
     "the job's body",
     "the body's end",
-    "workers 1 and 2's sleep",
+    "the workers' sleep",
     "worker 2's parking",
-    "the worker's sleep",
     "the job's close",
     "the worker's park",
     "the first job's chunk",
@@ -185,9 +183,8 @@ typedef enum {
   caller_held,
   wake_bit,
   wake_decided,
-  wake_slept,
   narrow,
-  narrow_sleep,
+  falling_asleep,
   narrow_wake,
   caller_closes,
   worker_parks,
@@ -200,8 +197,9 @@ typedef enum {
 } phase;
 
 static _Atomic int current = none;
-static _Atomic int returned; /* narrow_sleep's job returned */
-static _Atomic int slept;    /* bit w: worker w parked after it */
+/* falling_asleep's rounds: the round in the high 32 bits, begun as its job
+   returned, and bit w of the low 32 set once worker w parks within it. */
+static _Atomic uint64_t sleeps;
 static _Atomic int target; /* the worker a scenario holds */
 static _Atomic int go;      /* the caller's hooks act only once set */
 static _Atomic int entered; /* the target entered a job it must not */
@@ -370,16 +368,20 @@ static void hook(rig_pool_point at) {
                atomic_load(&signalled[w_decided]) && once(w_bit))
       sig(w_bit);
     break;
-  case wake_slept:
-    if (at == RIG_POOL_AT_PARKING && mine && take_arm()) sig(w_bit);
-    break;
   case narrow:
     if (at == RIG_POOL_AT_PARKING && mine && once(w_bit)) sig(w_bit);
     break;
-  case narrow_sleep:
-    if (at == RIG_POOL_AT_PARKING && (id == 1 || id == 2) &&
-        atomic_load(&returned))
-      atomic_fetch_or(&slept, 1 << id);
+  case falling_asleep:
+    if (at == RIG_POOL_AT_PARKING && id > 0 && id < 32) {
+      /* The bit joins only the round the park read: a park read before a
+         round began fails its exchange once the round begins, and marks
+         none. */
+      uint64_t was = atomic_load(&sleeps), round = was >> 32;
+      int marked = 0;
+      while (!marked && was >> 32 == round)
+        marked = atomic_compare_exchange_weak(&sleeps, &was,
+                                              was | (uint64_t)1 << id);
+    }
     break;
   case narrow_wake:
     if (at == RIG_POOL_AT_PARKING && id == 2) sig(w2_parking);
@@ -555,14 +557,48 @@ static void begin(phase ph) {
   atomic_store(&current, ph);
 }
 
-/* Waits until the target's parked bit is set, read under the parking mutex
-   (rig_pool_parked): a worker holds that mutex from setting its bit until
-   it waits, so the target is then asleep, unless a job woke it since. Past
-   the deadline, records [w_asleep] as [await] does. */
-static void await_asleep_target(void) {
-  uint64_t bit = (uint64_t)1 << atomic_load(&target);
-  while (!(rig_pool_parked() & bit) && !past()) sched_yield();
-  if (!(rig_pool_parked() & bit)) gave_up(w_asleep);
+/* After a job returned, its round begun: 1 once the [workers], a bit each,
+   sleep in waits they began after the return, 0 once one of them is parked
+   in a wait begun before it, -1 past the deadline. The parked bits are read
+   under the parking mutex (rig_pool_parked): a worker holds it from setting
+   its bit until it waits, its mark of the round made, so the marks read
+   after them include every one a parked worker made. */
+static int asleep_since_return(uint64_t workers) {
+  for (;;) {
+    uint64_t parked = rig_pool_parked() & workers;
+    uint64_t after = atomic_load(&sleeps) & workers;
+    if (after == workers && parked == workers) return 1;
+    if (past()) return -1;
+    if (parked & ~after) return 0;
+    sched_yield();
+  }
+}
+
+/* Runs jobs on every core until the [workers], a bit each, sleep, each in a
+   wait it began after a job returned, with no wakeup pending. A parked bit
+   alone does not say so: a worker the job signalled keeps its bit until it
+   runs. Nor does a wait begun after the job's publication: the job signals
+   its parked workers outside the parking mutex (wake_parked), so a worker
+   that was parking as the job read its bit can run the job and park again
+   before the signal goes out, which then wakes that later wait. Every
+   signal of a job is sent before it returns, so a wait begun after the
+   return holds none, and no job runs after it: such a worker whose bit is
+   set while this thread holds the parking mutex waits, and only for a later
+   job. A worker found asleep in a wait begun before the return may hold a
+   signal: another job wakes it, and it parks after that job. The
+   scenario's phase is set aside meanwhile, so none of its hooks acts. Past
+   the deadline, records [asleep] as [await] does. */
+static void await_asleep(uint64_t workers) {
+  int ph = atomic_load(&current);
+  atomic_store(&current, falling_asleep);
+  int r = 0;
+  while (r == 0) {
+    kick();
+    atomic_store(&sleeps, ((atomic_load(&sleeps) >> 32) + 1) << 32);
+    r = asleep_since_return(workers);
+  }
+  if (r < 0) gave_up(asleep);
+  atomic_store(&current, ph);
 }
 
 /* Makes the target park once more with its hook for [e] armed, then waits
@@ -570,49 +606,15 @@ static void await_asleep_target(void) {
    be before that job returns to its caller: an arm set once the job returned
    could miss the park, and the target would sleep unarmed. So the target
    waits at the gate from its decision to park until the arm is set. It is
-   asleep before the kick, so the park the gate holds is the one after it. */
+   asleep before the kick with no wakeup pending, so the park the gate holds
+   is the one after it. */
 static void await_park(event e) {
-  await_asleep_target();
+  await_asleep((uint64_t)1 << atomic_load(&target));
   atomic_store(&gated, 1);
   kick();
   atomic_store(&armed, 1);
   atomic_store(&gated, 0);
   await(e);
-}
-
-/* Runs jobs on every core until workers 1 and 2 sleep, each in a wait it
-   began after a job returned, with no wakeup pending. A parked bit alone
-   does not say so: a worker the job signalled keeps its bit until it runs.
-   Nor does a wait begun after the job's publication: the job signals its
-   parked workers outside the parking mutex (wake_parked), so a worker that
-   was parking as the job read its bit can run the job and park again before
-   the signal goes out, which then wakes that later wait. Every signal of a
-   job is sent before it returns, so a wait begun after the return holds
-   none, and no job runs after it: such a worker whose bit is set while this
-   thread holds the parking mutex waits, and only for a later job. A worker
-   found asleep in a wait begun before the return may hold a signal: another
-   job wakes it, and it parks after that job. It begins the scenario. Past
-   the deadline, records [asleep] as [await] does. */
-static void await_asleep(void) {
-  int both = 1 << 1 | 1 << 2;
-  begin(narrow_sleep);
-  for (;;) {
-    atomic_store(&returned, 0);
-    atomic_store(&slept, 0);
-    kick();
-    atomic_store(&returned, 1);
-    for (;;) {
-      int after = atomic_load(&slept);
-      int parked = (int)(rig_pool_parked() & (uint64_t)both);
-      if (after == both && parked == both) return;
-      if (past()) {
-        gave_up(asleep);
-        return;
-      }
-      if (parked & ~after) break;
-      sched_yield();
-    }
-  }
 }
 
 /* Answers */
@@ -743,17 +745,20 @@ value rig_pool_test_caller_sleeps(value v_held) {
       caller stored the generation; it reads the new one and does not sleep.
    1: W1 decides to park and holds; the caller stores the generation and
       holds until W1 set its bit; W1 reads the new generation.
-   2: W1 sleeps; the caller sees its bit and signals it.
+   2: W1 sleeps in a wait begun after a job returned; the caller sees its
+      bit and signals it.
    Answers: whether W1 ran a chunk of the job (the other chunk waits for it
    until the deadline), the chunks not run once. */
 value rig_pool_test_wake(value v_order) {
   int which = Int_val(v_order);
   int v[2] = {0};
   caml_enter_blocking_section();
-  begin(which == 0 ? wake_bit : which == 1 ? wake_decided : wake_slept);
+  begin(which == 0 ? wake_bit : which == 1 ? wake_decided : none);
   target = 1;
-  await_park(which == 1 ? w_decided : w_bit);
-  if (which == 2) await_asleep_target();
+  if (which == 2)
+    await_asleep((uint64_t)1 << target);
+  else
+    await_park(which == 1 ? w_decided : w_bit);
   tally j;
   tally_init(&j, 2);
   j.awaited = 1;
@@ -808,7 +813,8 @@ value rig_pool_test_narrow_wake(value unit) {
   (void)unit;
   int v[3] = {0};
   caml_enter_blocking_section();
-  await_asleep();
+  begin(none);
+  await_asleep((uint64_t)1 << 1 | (uint64_t)1 << 2);
   atomic_store(&current, narrow_wake);
   tally j;
   tally_init(&j, 2);
