@@ -1,7 +1,10 @@
 # minilm unikernel
 
-The minilm job for Unikraft on QEMU, with the tokenizer and the corpus
-embedded and the query from the kernel command line.
+The minilm job for Unikraft on QEMU: it prints every line of a corpus,
+ranked by the cosine similarity of its embedding with a query's. The
+checkpoint, the randomly initialised one of minilm's tests, its
+configuration, the tokenizer and the corpus are embedded in the image, and
+the query comes from the kernel command line.
 
 Build on x86-64 Linux, from the repository's root, in an opam switch of
 OCaml 5.5 holding `ocaml-unikraft-x86_64`, `ocaml-unikraft-default-x86_64`

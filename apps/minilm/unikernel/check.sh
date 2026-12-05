@@ -16,7 +16,10 @@ trap 'rm -rf "$dir"' EXIT
 
 "$host" "$query" > "$dir/want"
 [ -s "$dir/want" ] || { echo "check.sh: $host printed nothing" >&2; exit 1; }
-qemu-system-x86_64 -nographic -nodefaults \
+# -cpu max: nx.cpu needs AVX2, FMA, F16C and BMI2, which QEMU's default CPU
+# lacks under TCG (on KVM, -cpu host). -m: the job, a 15 MB image, ran
+# with 36M and failed with 34M under TCG; 64M is about 1.8 times that.
+qemu-system-x86_64 -nographic -nodefaults -cpu max -m 64M \
   -serial "file:$dir/console" -kernel "$image" -append "\"$query\""
 tr -d '\r' < "$dir/console" | tail -n $(wc -l < "$dir/want") > "$dir/got"
 diff "$dir/want" "$dir/got"

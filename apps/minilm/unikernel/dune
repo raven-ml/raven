@@ -5,11 +5,15 @@
  (name main)
  (enabled_if
   (= %{profile} unikernel))
- (libraries brot)
+ (libraries minilm brot jsont jsont.bytesrw nx nx.io rig)
  (foreign_stubs
   (language c)
   (names embed)
-  (extra_deps ../test/tiny/tokenizer.json ../test/tiny/texts.txt)))
+  (extra_deps
+   ../test/tiny/model.safetensors
+   ../test/tiny/config.json
+   ../test/tiny/tokenizer.json
+   ../test/tiny/texts.txt)))
 
 ; The unikernel profile has none of raven's development flags, so the job
 ; restores them for its own files.
