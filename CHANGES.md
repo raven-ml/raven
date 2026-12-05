@@ -4056,31 +4056,29 @@ its lock and from samples the dashboard saw arrive.
 
 ### Lz (new)
 
-- lz builds with GCC 7 to 10, which know no `"lzcnt"` for
-  `__builtin_cpu_supports`: Zstandard's BMI2 paths read BMI1, BMI2 and LZCNT
-  from CPUID, as the checksums already did.
-- A Zstandard decoder (`Lz.Zstd.decoder`) sizes the block and literals it
-  holds outside the OCaml heap to the frame's Block_Maximum_Size, 128 KiB for
-  a 64 KiB frame where it took 256 KiB, and tells the collector of them.
-- A Zstandard encoder (`Lz.Zstd.encoder`) tells the collector of the memory
-  it holds as it allocates it: about 1.5 MiB for a 64 KiB stream, where it
-  told of its level's largest, up to 49 MiB, when made. A program that makes
-  an encoder for each short stream runs far fewer major cycles.
-- `lz.bytesrw` needs bytesrw 0.4.1, for `Bytes.Writer.make'`.
-- Add `Lz.Lzf.decode`, LZF as liblzf's decoder reads it, the compression
-  of h5py's HDF5 filter 32000. A match before the block's start is
-  `Malformed`.
-- Add `Lz.Lzw.decode`, TIFF 6.0's LZW: codes of 9 to 12 bits, most
-  significant bit first, widened one entry before the encoder widens.
-  Streams of codes least significant bit first are `Unsupported`.
-- Add `lz`, compression between bigarrays by raven's own C kernels, held to
-  the reference implementations' single-threaded speed: deflate, zlib and
-  gzip (levels 1-9), Zstandard (levels 1-12), LZ4 blocks and frames, Snappy,
-  and `Lz.Crc32`. `decode` writes into a destination the caller sizes and
-  `encode` into one `bound` sizes; `Lz.Decoder.step` and `Lz.Encoder.step`
-  stream, lending each run out of the codec's own memory. Errors are
-  `Lz.error` values with a kind and the input offset. `lz.bytesrw` adds
-  bytesrw filters. It replaces the unreleased `compress` package.
+Lossless compression between bigarrays.
+
+As part of alpha3, `nx` vendored `camlzip`, OCaml bindings to zlib, as the
+`nx.zip` library. `nx.io` used it to load npz files for instance. However,
+this went against raven's goal of being system dependency-free.
+
+As we added support for more file formats in beta1, including TIFF, HDF5,
+Parquet, Arrow, PDF and more, we needed to support more compression formats.
+
+This led to adding our own specialized compression library, `lz`. It
+implements raw deflate and its zlib and gzip wrappers, Zstandard, LZ4 blocks
+and frames, Snappy blocks and CRC-32, and decoders for TIFF's LZW and for
+LZF.
+
+Each format is a C kernel distributed with `lz`, so it needs no system
+library. On our benchmarks (the Silesia corpus, on an Intel Core Ultra 5),
+decoding runs at 0.87 to 1.01 times the speed of the reference
+implementations (libdeflate, zstd, lz4 and snappy), and deflate decodes
+about 2.7 times faster than the system zlib.
+
+`lz` also distributes `lz.bytesrw`, an optional sub-library that wraps the
+`Gzip`, `Zlib`, `Deflate` and `Zstd` decoders and encoders as bytesrw
+filters.
 
 ### Nx
 
