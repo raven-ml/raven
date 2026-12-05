@@ -7,20 +7,20 @@
 # forced: blessed under load 38.1 on 14 cores
 # forced: blessed SGD/SGD/bfloat16/1024 Adam/Adam/bfloat16/1024 L-BFGS/256 L-BFGS/1024 L-BFGS/bfloat16/256 under load 21.5 on 14 cores
 
-Adafactor/Adafactor/1024	alloc_words	exact	4518
-Adafactor/Adafactor/256	alloc_words	exact	4518
+Adafactor/Adafactor/1024	alloc_words	exact	4824
+Adafactor/Adafactor/256	alloc_words	exact	4824
 Adagrad/Adagrad/1024	alloc_words	exact	874
 Adagrad/Adagrad/256	alloc_words	exact	874
 Adam/Adam/1024	alloc_words	exact	3147
 Adam/Adam/256	alloc_words	exact	3147
-Adam/Adam/bfloat16/1024	alloc_words	exact	8761
+Adam/Adam/bfloat16/1024	alloc_words	exact	8770
 AdamW/AdamW/1024	alloc_words	exact	3459
 AdamW/AdamW/256	alloc_words	exact	3459
 Adan/Adan/1024	alloc_words	exact	2363
 Adan/Adan/256	alloc_words	exact	2363
-L-BFGS/1024	alloc_words	exact	29315
-L-BFGS/256	alloc_words	exact	29315
-L-BFGS/bfloat16/256	alloc_words	exact	35457
+L-BFGS/1024	alloc_words	exact	29955
+L-BFGS/256	alloc_words	exact	29955
+L-BFGS/bfloat16/256	alloc_words	exact	35624
 LAMB/LAMB/1024	alloc_words	exact	4550
 LAMB/LAMB/256	alloc_words	exact	4550
 LARS/LARS/1024	alloc_words	exact	2133
@@ -28,7 +28,7 @@ LARS/LARS/256	alloc_words	exact	2133
 Lion/Lion/1024	alloc_words	exact	1039
 Lion/Lion/256	alloc_words	exact	1039
 Loss_scale/step/1024	alloc_words	exact	2954
-Muon/Muon/256	alloc_words	exact	6939
+Muon/Muon/256	alloc_words	exact	6890
 RAdam/RAdam/1024	alloc_words	exact	5033
 RAdam/RAdam/256	alloc_words	exact	5033
 RMSprop/RMSprop/1024	alloc_words	exact	1139
@@ -37,7 +37,7 @@ SGD-Momentum/SGD-Momentum/1024	alloc_words	exact	716
 SGD-Momentum/SGD-Momentum/256	alloc_words	exact	716
 SGD/SGD/1024	alloc_words	exact	482
 SGD/SGD/256	alloc_words	exact	482
-SGD/SGD/bfloat16/1024	alloc_words	exact	2706
+SGD/SGD/bfloat16/1024	alloc_words	exact	2709
 
 # machine: 943935ae6b4f79ac
 # host: MacBookPro.Home · Apple M1 Max · arm64 · macos
