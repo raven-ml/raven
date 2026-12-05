@@ -345,7 +345,11 @@ let static_models =
           raises_match (Exn.invalid_arg ~sub:"site b: the model is not static")
             (fun () -> run m c p);
           equal ~msg:"the model's finally ran" bool true !ran;
-          equal ~msg:"its mutex is free" bool true (Mutex.try_lock lock));
+          (* A mutex collected while locked frees memory musl still links from
+             the thread's list of held mutexes: the next lock writes into it. *)
+          let free = Mutex.try_lock lock in
+          if free then Mutex.unlock lock;
+          equal ~msg:"its mutex is free" bool true free);
       test "a sample inside a map does not reach the result unchanged"
         (fun () ->
           raises_match
