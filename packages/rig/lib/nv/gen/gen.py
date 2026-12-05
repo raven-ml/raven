@@ -187,6 +187,8 @@ class Defs:
     statuses: list = ()
     # The headers some releases lack, by the first release that has each.
     since: dict = dataclasses.field(default_factory=dict)
+    # Bits of a table of bytes, "byte:mask" in the headers: (byte, mask).
+    caps: list = ()
 
     def headers(self, r):
         """The headers of release [r], by name, with their URLs."""
@@ -204,6 +206,7 @@ NV = Defs(
         "nverror.h": SDK + "nverror.h",
         "cl83de.h": SDK + "class/cl83de.h",
         "clc56f.h": SDK + "class/clc56f.h",
+        "clb0b5sw.h": SDK + "class/clb0b5sw.h",
         "cl2080_notification.h": SDK + "class/cl2080_notification.h",
         "ctrla06c.h": SDK + "ctrl/ctrla06c.h",
         "ctrl0090.h": SDK + "ctrl/ctrl0090.h",
@@ -217,6 +220,7 @@ NV = Defs(
         "KEPLER_CHANNEL_GROUP_A", "FERMI_CONTEXT_SHARE_A", "GT200_DEBUGGER",
         # allocations
         "NV2080_ENGINE_TYPE_GRAPHICS", "NV_CTXSHARE_ALLOCATION_FLAGS_SUBCONTEXT_ASYNC",
+        "NV_CTXSHARE_ALLOCATION_FLAGS_SUBCONTEXT_SYNC", "NVB0B5_ALLOCATION_PARAMETERS_VERSION_1",
         # a channel's error notifier
         "NV_CHANNELGPFIFO_NOTIFICATION_TYPE_ERROR", "NV_CHANNELGPFIFO_NOTIFICATION_TYPE__SIZE_1",
         # a channel group's fetches from video memory
@@ -247,6 +251,7 @@ NV = Defs(
         "NV2080_CTRL_FIFO_DISABLE_CHANNELS_PARAMS": ("Disable_channels", [
             "bDisable", "numChannels", "bOnlyDisableScheduling", "hClientList", "hChannelList"]),
         "NV0090_CTRL_PROGRAM_VIDMEM_PROMOTE_PARAMS": ("Vidmem_promote", ["l1__size", "t1__size"]),
+        "NVB0B5_ALLOCATION_PARAMETERS": ("Copy_alloc", ["version", "engineType"]),
     },
     per_release={"NV_CTXSHARE_ALLOCATION_PARAMETERS", "NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS",
                  "NV_CHANNELGPFIFO_ALLOCATION_PARAMETERS", "NVA06C_CTRL_GPFIFO_SCHEDULE_PARAMS"},
@@ -279,6 +284,7 @@ NVIDIA = Defs(
         "ctrl2080gr.h": SDK + "ctrl/ctrl2080/ctrl2080gr.h",
         "ctrl2080fb.h": SDK + "ctrl/ctrl2080/ctrl2080fb.h",
         "ctrl2080fifo.h": SDK + "ctrl/ctrl2080/ctrl2080fifo.h",
+        "ctrl2080ce.h": SDK + "ctrl/ctrl2080/ctrl2080ce.h",
         "ctrla06c.h": SDK + "ctrl/ctrla06c.h",
         "ctrl0090.h": SDK + "ctrl/ctrl0090.h",
         "ctrlc36f.h": SDK + "ctrl/ctrlc36f.h",
@@ -338,7 +344,8 @@ NVIDIA = Defs(
         "NV2080_CTRL_CMD_PERF_BOOST", "NV83DE_CTRL_CMD_DEBUG_READ_ALL_SM_ERROR_STATES",
         "NV83DE_CTRL_CMD_DEBUG_READ_MMU_FAULT_INFO", "NV2080_CTRL_PERF_BOOST_FLAGS_CMD_BOOST_TO_MAX",
         "NV2080_CTRL_PERF_BOOST_FLAGS_CUDA_YES", "NV2080_CTRL_PERF_BOOST_FLAGS_CUDA_PRIORITY_HIGH",
-        "NV2080_CTRL_PERF_BOOST_DURATION_INFINITE",
+        "NV2080_CTRL_PERF_BOOST_DURATION_INFINITE", "NV2080_CTRL_CMD_CE_GET_ALL_CAPS", "NV2080_CTRL_CE_CAPS_TBL_SIZE",
+        "NV2080_ENGINE_TYPE_COPY0",
         # allocations
         "NV_DEVICE_ALLOCATION_VAMODE_OPTIONAL_MULTIPLE_VASPACES", "NV_VASPACE_ALLOCATION_FLAGS_ENABLE_PAGE_FAULTING",
         "NV_VASPACE_ALLOCATION_FLAGS_IS_EXTERNALLY_OWNED",
@@ -354,6 +361,10 @@ NVIDIA = Defs(
         "NVOS32_ATTR2_ZBC", "NV2080_GPU_CMD_GPU_GET_GID_FLAGS_FORMAT",
         "NV2080_CTRL_PERF_BOOST_FLAGS_CMD", "NV2080_CTRL_PERF_BOOST_FLAGS_CUDA",
         "NV2080_CTRL_PERF_BOOST_FLAGS_CUDA_PRIORITY",
+    ],
+    caps=[
+        "NV2080_CTRL_CE_CAPS_CE_GRCE",
+        "NV2080_CTRL_CE_CAPS_CE_DECOMP_SUPPORTED",
     ],
     structs={
         "nv_ioctl_card_info_t": ("Card_info", ["valid", "pci_info__domain", "pci_info__bus", "pci_info__slot",
@@ -413,6 +424,7 @@ NVIDIA = Defs(
         "UVM_UNREGISTER_CHANNEL_PARAMS": ("Uvm_unregister_channel", [
             "gpuUuid?", "hClient", "hChannel", "rmStatus"]),
         "NV906F_CTRL_CMD_RESET_CHANNEL_PARAMS": ("Reset_channel", ["engineID", "resetReason"]),
+        "NV2080_CTRL_CE_GET_ALL_CAPS_PARAMS": ("Ce_all_caps", ["capsTbl", "present"]),
     },
     per_release={"NV2080_CTRL_FB_GET_INFO_V2_PARAMS", "NV2080_CTRL_GR_GET_GLOBAL_SM_ORDER_PARAMS",
                  "NV_VASPACE_ALLOCATION_PARAMETERS", "UVM_FREE_PARAMS", "UVM_UNREGISTER_CHANNEL_PARAMS"},
@@ -1276,6 +1288,12 @@ class Model:
             sys.exit(f"{name}: not a constant: {e}")
         return eval(e.replace("/", "//"), {"__builtins__": {}})
 
+    def cap(self, name):
+        parts = self.item(name).body.split(":")
+        if len(parts) != 2 or not all(re.fullmatch(r"\s*(0[xX][0-9a-fA-F]+|\d+)\s*", p) for p in parts):
+            sys.exit(f"{name} is not a byte's bit")
+        return tuple(int(p, 0) for p in parts)
+
     def bits(self, name):
         parts = self.item(name).body.split(":")
         if len(parts) != 2 or not all(re.fullmatch(r"[\d()+\-* ]+", p) for p in parts):
@@ -1500,7 +1518,7 @@ def release_spans(d, r, texts):
     older one; and the status lines of STATUS_HEADER when [d] reads statuses."""
     model = Model(texts)
     if r == NEWEST:
-        names = set(d.constants) | set(d.fields) | set(d.structs)
+        names = set(d.constants) | set(d.fields) | set(d.caps) | set(d.structs)
         tables = d.tables
     else:
         names = set(d.per_release)
@@ -1759,6 +1777,8 @@ def check_releases(d, models):
             same(name, {r: int(dict(STATUS.findall(m.texts[STATUS_HEADER]))[name], 16) for r, m in models.items()})
     for f in d.fields:
         same(f, {r: m.bits(f) for r, m in models.items()})
+    for c in d.caps:
+        same(c, {r: m.cap(c) for r, m in models.items()})
     layouts = {c: {r: repr(struct(d, m, c, r)) for r, m in models.items()} for c in d.structs}
     differ = {c for c, per in layouts.items() if len(set(per.values())) != 1}
     if differ != d.per_release:
@@ -1794,6 +1814,11 @@ def generate(d, texts):
     for f in d.fields:
         out.append(f"let {snake(f)} = {ml_tuple(newest.bits(f))}")
     out.append("")
+    if d.caps:
+        out.append("(* Bits of tables of bytes: (byte, mask). *)")
+        for c in d.caps:
+            out.append(f"let {snake(c)} = {ml_tuple(newest.cap(c))}")
+        out.append("")
 
     out.append("(* Structs: each field is (byte offset, bytes), an array's (offset, bytes")
     out.append("   of an element, elements). *)")

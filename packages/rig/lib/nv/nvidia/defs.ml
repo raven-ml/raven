@@ -151,6 +151,9 @@ let nv2080_ctrl_perf_boost_flags_cmd_boost_to_max = 2
 let nv2080_ctrl_perf_boost_flags_cuda_yes = 1
 let nv2080_ctrl_perf_boost_flags_cuda_priority_high = 1
 let nv2080_ctrl_perf_boost_duration_infinite = 0xffffffff
+let nv2080_ctrl_cmd_ce_get_all_caps = 0x20802a0a
+let nv2080_ctrl_ce_caps_tbl_size = 2
+let nv2080_engine_type_copy0 = 9
 let nv_device_allocation_vamode_optional_multiple_vaspaces = 0
 let nv_vaspace_allocation_flags_enable_page_faulting = 0x40
 let nv_vaspace_allocation_flags_is_externally_owned = 8
@@ -192,6 +195,10 @@ let nv2080_gpu_cmd_gpu_get_gid_flags_format = (0, 2)
 let nv2080_ctrl_perf_boost_flags_cmd = (0, 2)
 let nv2080_ctrl_perf_boost_flags_cuda = (4, 1)
 let nv2080_ctrl_perf_boost_flags_cuda_priority = (6, 1)
+
+(* Bits of tables of bytes: (byte, mask). *)
+let nv2080_ctrl_ce_caps_ce_grce = (0, 1)
+let nv2080_ctrl_ce_caps_ce_decomp_supported = (1, 8)
 
 (* Structs: each field is (byte offset, bytes), an array's (offset, bytes
    of an element, elements). *)
@@ -485,6 +492,12 @@ module Reset_channel = struct
   let sizeof = 16
   let engine_id = (0, 4)
   let reset_reason = (8, 4)
+end
+
+module Ce_all_caps = struct
+  let sizeof = 136
+  let caps_tbl = (0, 1, 0x80)
+  let present = (0x80, 8)
 end
 
 (* What differs between the releases. *)

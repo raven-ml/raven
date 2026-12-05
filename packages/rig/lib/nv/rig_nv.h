@@ -5,8 +5,9 @@
 
 /* Submitting to an NVIDIA device from C.
 
-   The device's room check, submission and settle: this driver's
-   rig_room_fn, rig_submit_fn and rig_settle_fn of rig_edge.h, which the
+   The device's room check, submission, settle and copy out: this driver's
+   rig_room_fn, rig_submit_fn, rig_settle_fn, rig_copy_out_fn and
+   rig_copy_out_wait_fn of rig_edge.h, which the
    struct rig_driver of [self], the device's [edge] fact, holds. Rig_nv's
    Facts and Submitting sections (rig_nv.mli) state the device's queues,
    the parts each runs, its waits, and what each function answers. A
@@ -33,6 +34,13 @@ int rig_nv_submit(void *self, uint64_t v, const struct rig_wait *waits,
 
 /* The settle of Rig_nv's Submitting section (rig_settle_fn). */
 int rig_nv_settle(void *self, uint64_t v, const char **failure);
+
+/* The copy out of Rig_nv's Copying out section (rig_copy_out_fn), and its
+   wait (rig_copy_out_wait_fn), which a device's struct rig_driver holds
+   where it copies out on a channel of its own. */
+int rig_nv_copy_out(void *self, const struct rig_part *parts, int n,
+                    uint64_t *ticket, const char **failure);
+int rig_nv_copy_out_wait(void *self, uint64_t ticket, const char **failure);
 
 /* A path's reader of the GPU's timer against the host's clock (Rig_nv's
    [Source] clock), which the path keeps while a device may read it,

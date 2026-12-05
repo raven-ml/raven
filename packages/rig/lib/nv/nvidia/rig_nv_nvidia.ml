@@ -75,6 +75,7 @@ type gpu = {
   budget : int;
   cache_bytes : int option;
   compute_units : int option;
+  out_engine : int option;
   clock : int; (* its timer's reader, for the process *)
   index : int; (* its number, in bus order *)
   mutable channels : (int * int) list; (* registered, with their ranges *)
@@ -957,6 +958,36 @@ let enabled_sms c subdevice =
   let n = get p G.num_sm in
   Ok (if n > 0 then Some n else None)
 
+(* The copy engines whose types are COPY0 + i, the first ten
+   (cl2080_notification.h's NV2080_ENGINE_TYPE_COPY(i)). *)
+let copy_engines = 10
+
+(* The engine type of the first copy engine the RM reports present, not
+   synchronous with the graphics engine, and taking async copies (ctrl2080ce.h's
+   NV2080_CTRL_CMD_CE_GET_ALL_CAPS: [present], CE_GRCE clear, and
+   CE_DECOMP_SUPPORTED clear, which rules async copies out), which the GPU
+   schedules on a runlist of its own, as the copy engines of CUDA's streams;
+   [None] if the RM reports none or refuses the command. *)
+let out_engine c subdevice =
+  let module P = D.Ce_all_caps in
+  let p = params P.sizeof in
+  match Rm.control c subdevice D.nv2080_ctrl_cmd_ce_get_all_caps p with
+  | Error _ -> None
+  | Ok () ->
+      let present = get p P.present in
+      let at, _, _ = P.caps_tbl in
+      let has i (byte, mask) =
+        get p (at + (i * D.nv2080_ctrl_ce_caps_tbl_size) + byte, 1) land mask
+        <> 0
+      in
+      let usable i =
+        (present lsr i) land 1 = 1
+        && (not (has i D.nv2080_ctrl_ce_caps_ce_grce))
+        && not (has i D.nv2080_ctrl_ce_caps_ce_decomp_supported)
+      in
+      List.find_opt usable (List.init copy_engines Fun.id)
+      |> Option.map (fun i -> D.nv2080_engine_type_copy0 + i)
+
 (* The GPUs made, by process and bus address, under [gpus_lock]: a child of
    fork makes its own, with its own client ([Rm.client]). *)
 let gpus : ((int * string) * gpu) list ref = ref []
@@ -1100,6 +1131,7 @@ let make_gpu c um ~dev ~index ~others ~pid bus =
     let* budget = fb_info c subdevice D.nv2080_ctrl_fb_info_index_heap_size in
     let* cache_bytes = l2_bytes c subdevice in
     let* compute_units = enabled_sms c subdevice in
+    let out_engine = out_engine c subdevice in
     let module Gi = D.Gid_info in
     let gid = params Gi.sizeof in
     set gid Gi.flags
@@ -1146,6 +1178,7 @@ let make_gpu c um ~dev ~index ~others ~pid bus =
         budget;
         cache_bytes;
         compute_units;
+        out_engine;
         clock = clock c.ctl Rm.control_request c.root subdevice;
         index;
         channels = [];
@@ -1279,6 +1312,7 @@ let path g =
        device could not free may still run. *)
     check = ignore;
     hang_ms = None;
+    out_engine = g.out_engine;
     clock = Rig_nv.Source g.clock;
     (* Allocates nothing, so that an exception that ended the device's stop
        before it still lets the GPU open again. *)

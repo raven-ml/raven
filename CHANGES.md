@@ -83,6 +83,12 @@ All notable changes to this project will be documented in this file.
 
 ### Rig (new)
 
+- `rig.nv` copies out of the GPU on a channel of its own, on a copy engine
+  apart from the graphics engine (`rig_nv_copy_out`), through NVIDIA's kernel
+  driver, so a read of one step's value no longer waits for the next step's
+  work. In a loop of 130 ms of GPU work and 65 ms of host work a step,
+  `Nx.item` of step s − 1 after submitting step s took 180 ms a step, and now
+  130 ms. Over PCI it still copies out on its queues.
 - `rig.cuda` copies out of the GPU on a stream of its own
   (`rig_cuda_copy_out`), so a read of one step's value no longer waits for
   the next step's work. In a loop of 130 ms of GPU work and 65 ms of host

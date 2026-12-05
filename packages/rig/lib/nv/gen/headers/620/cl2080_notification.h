@@ -24,3 +24,5 @@
 /* Excerpt of https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/620.70.10/src/common/sdk/nvidia/inc/class/cl2080_notification.h. */
 
 #define NV2080_ENGINE_TYPE_GRAPHICS                   (0x00000001)
+
+#define NV2080_ENGINE_TYPE_COPY0                      (0x00000009)

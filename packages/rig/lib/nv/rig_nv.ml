@@ -234,6 +234,7 @@ type 'm path = {
   unregister : int -> (unit, string) result;
   check : unit -> unit;
   hang_ms : int option;
+  out_engine : int option;
   clock : clock;
   stop : unit -> [ `Stopped | `Unknown ];
 }
@@ -287,9 +288,10 @@ let page = 4096
 let region_alignment = page
 
 (* The device's own words: a timeline word, used where the path maps no host
-   memory, then the channels' join words, as rig_nv_stubs.h's JOIN_GPU lays
-   them out. *)
-let words_bytes = 8 * 3
+   memory, then the channels' join words, as rig_nv_stubs.h's JOIN_GPU lays them
+   out, then the word the copy out channel releases (OUT_GPU). *)
+let words_bytes = 8 * 4
+let out_word_at = 8 * 3
 
 (* The bytes, from a 64 KiB boundary of rig's array of words, that the device
    maps to reach its word there: whole pages on every host. *)
@@ -315,6 +317,14 @@ let stamps_bytes = slots * 48
 (* The compute channel's launch ring holds [launch_bytes] bytes of launches'
    descriptors and banks, a power of two: a launch takes about 1 KiB. *)
 let launch_bytes = 1 lsl 20
+
+(* The copy out channel's ring holds [out_entries] entries, and its segment ring
+   [out_segment_bytes] bytes, both powers of two. A copy out takes an entry and
+   its words, about 50 bytes a row of its parts' runs and a box's 2^32 - 1 rows;
+   one that exceeds them releases what it wrote and waits for the channel to
+   free room (rig_nv_ring.c's Copying out). *)
+let out_entries = 1 lsl 10
+let out_segment_bytes = 1 lsl 18
 
 (* rig_nv_stubs.h's templates, by index. *)
 let t_acquire = 0
@@ -452,6 +462,7 @@ external install_kernels : int -> nativeint -> nativeint -> int -> string -> uni
   = "caml_rig_nv_kernels"
 [@@noalloc]
 
+external set_out : int -> int array -> bool = "caml_rig_nv_out"
 external raise_word : int -> unit = "caml_rig_nv_raise" [@@noalloc]
 external ended : int -> bool = "caml_rig_nv_ended" [@@noalloc]
 external end_state : int -> bool -> unit = "caml_rig_nv_end" [@@noalloc]
@@ -523,12 +534,23 @@ type 'm channels = {
   record : int;
 }
 
+(* The copy out channel: its channel group, of its own, on the path's
+   [out_engine]; the channel; and the memory of its ring and USERD, its error
+   notifier and its segment ring. A copy out that exceeds its rings waits for
+   room, so it never grows. *)
+type 'm out = {
+  out_group : int;
+  out_channel : int;
+  out_memory : 'm memory list;
+}
+
 (* What only a running device uses. The handle outlives the device in its
    properties, so stop drops it. *)
 type 'm live = {
   path : 'm path;
   error_names : (int * string) list;
   owned : 'm memory list;
+  out : 'm out option; (* none where the device copies out on its queues *)
   mutable rings : 'm ring list;
       (* the rings growths made, under [local_lock], until the device retired
          them and its word passed their work (rig_nv_stubs.h) *)
@@ -1115,17 +1137,15 @@ let channel_memory alloc entries =
   let* copy = notifier 1 in
   Ok (block, [| compute; copy |])
 
-(* Makes the set of channels whose rings hold [entries] over [block] and
-   [notifiers], each RM object given back by [taken] if a later step fails:
-   the set, and the ints rig_nv_stubs.c's [channels_of] reads. *)
-let make_channels (type m) (p : m path) (module R : D.RELEASE) ~taken entries
-    ((block : m memory), notifiers) =
+(* A channel group on the engine of type [engine], with a context share of the
+   subcontext type [subcontext] in the path's address space, each RM object
+   given back by [taken] if a later step fails: the group and the share. *)
+let new_group (p : _ path) (module R : D.RELEASE) ~taken ~subcontext engine what
+    =
   let new_object = new_object p ~taken in
-  let* block_host = host "channels' rings" block in
   let* group =
-    new_object ~parent:p.device D.kepler_channel_group_a "the channel group"
-      (fun q ->
-        set q R.Channel_group_alloc.engine_type D.nv2080_engine_type_graphics)
+    new_object ~parent:p.device D.kepler_channel_group_a what
+      (fun q -> set q R.Channel_group_alloc.engine_type engine)
       R.Channel_group_alloc.sizeof
   in
   let* ctxshare =
@@ -1134,44 +1154,70 @@ let make_channels (type m) (p : m path) (module R : D.RELEASE) ~taken entries
       (fun q ->
         set q C.h_va_space p.vaspace;
         set q C.flags
-          (bits D.nv_ctxshare_allocation_flags_subcontext
-             D.nv_ctxshare_allocation_flags_subcontext_async))
+          (bits D.nv_ctxshare_allocation_flags_subcontext subcontext))
       C.sizeof
   in
+  Ok (group, ctxshare)
+
+(* The channel [name] of [group] and [ctxshare], whose ring of [entries] entries
+   lies at byte [ring] of [block] and its USERD at byte [userd], with the error
+   notifier [notifier] and an engine object of class [engine] made with
+   [engine_params], registered with the path, each given back by [taken] if a
+   later step fails: the channel, its engine object, and the ints
+   rig_nv_stubs.c's [channels_of] reads. *)
+let new_channel (type m) (p : m path) (module R : D.RELEASE) ~taken ~group
+    ~ctxshare ~(block : m memory) ~ring ~userd ~entries (notifier : m memory)
+    name engine engine_params =
+  let module G = R.Gpfifo_alloc in
+  let* block_host = host "channels' rings" block in
+  let* notifier_host = host "error notifier" notifier in
+  let* ch =
+    new_object p ~taken ~parent:group p.gpu.channel_class name
+      (fun f ->
+        set f G.gp_fifo_offset (block.address + ring);
+        set f G.gp_fifo_entries entries;
+        set f G.h_object_error notifier.handle;
+        set f G.h_object_buffer block.handle;
+        set f (elt G.h_userd_memory 0) block.handle;
+        set f (elt G.userd_offset 0) userd;
+        set f G.h_context_share ctxshare)
+      G.sizeof
+  in
+  let* engine_object =
+    in_rm "an engine" (p.rm.alloc ~parent:ch engine engine_params)
+  in
+  let* token = in_rm "the work submit token" (p.rm.token ch) in
+  let* () = in_rm ("registering " ^ name) (of_path (p.register ch)) in
+  taken (Object (fun () -> unregistered p ch));
+  let ints =
+    [
+      block_host + ring;
+      entries;
+      block_host + userd + fst D.Userd.gp_put;
+      token;
+      notifier_host;
+    ]
+  in
+  Ok (ch, engine_object, ints)
+
+(* Makes the set of channels whose rings hold [entries] over [block] and
+   [notifiers], each RM object given back by [taken] if a later step fails: the
+   set, and the ints rig_nv_stubs.c's [channels_of] reads. *)
+let make_channels (type m) (p : m path) (module R : D.RELEASE) ~taken entries
+    ((block : m memory), notifiers) =
+  let new_object = new_object p ~taken in
+  let* group, ctxshare =
+    new_group p
+      (module R)
+      ~taken ~subcontext:D.nv_ctxshare_allocation_flags_subcontext_async
+      D.nv2080_engine_type_graphics "the channel group"
+  in
   let channel q engine =
-    let module G = R.Gpfifo_alloc in
-    let notifier : m memory = notifiers.(q) in
-    let* notifier_host = host "error notifier" notifier in
-    let* ch =
-      new_object ~parent:group p.gpu.channel_class (strf "channel %d" q)
-        (fun f ->
-          set f G.gp_fifo_offset (block.address + ring_at entries q);
-          set f G.gp_fifo_entries entries.(q);
-          set f G.h_object_error notifier.handle;
-          set f G.h_object_buffer block.handle;
-          set f (elt G.h_userd_memory 0) block.handle;
-          set f (elt G.userd_offset 0) (userd_at entries q);
-          set f G.h_context_share ctxshare)
-        G.sizeof
-    in
-    let* engine_object =
-      in_rm "an engine" (p.rm.alloc ~parent:ch engine None)
-    in
-    let* token = in_rm "the work submit token" (p.rm.token ch) in
-    let* () =
-      in_rm (strf "registering channel %d" q) (of_path (p.register ch))
-    in
-    taken (Object (fun () -> unregistered p ch));
-    let ints =
-      [
-        block_host + ring_at entries q;
-        entries.(q);
-        block_host + userd_at entries q + fst D.Userd.gp_put;
-        token;
-        notifier_host;
-      ]
-    in
-    Ok (ch, engine_object, ints)
+    new_channel p
+      (module R)
+      ~taken ~group ~ctxshare ~block ~ring:(ring_at entries q)
+      ~userd:(userd_at entries q) ~entries:entries.(q) notifiers.(q)
+      (strf "channel %d" q) engine None
   in
   let* compute, compute_engine, compute_ints =
     channel 0 p.gpu.compute_class
@@ -1213,6 +1259,124 @@ let make_channels (type m) (p : m path) (module R : D.RELEASE) ~taken entries
     }
   in
   Ok (set, Array.of_list (compute_ints @ copy_ints))
+
+(* The channel's copies read every write of the work the timeline word shows:
+   the compute channel releases a value once its work's writes are visible to
+   the system, and "COPY:0" once its copies complete, and the channel's copy
+   engine reads memory through the GPU's L2 cache, as "COPY:0"'s does. The
+   suite's "returns while later work runs" tests read a kernel's writes this way
+   on sm_89 while a later kernel runs. *)
+
+(* The copy out channel on the engine of type [engine], its memory from [alloc],
+   each RM object given back by [taken] if a later step fails: the channel, and
+   the ints rig_nv_stubs.c's [caml_rig_nv_out] reads, the channel's, then its
+   segment ring's, then the host and GPU addresses of the word it releases,
+   [word]. *)
+let make_out (type m) (p : m path) (module R : D.RELEASE) ~taken ~alloc engine
+    ~word:(word_host, word_gpu) =
+  let* block = alloc ((8 * out_entries) + page) "copy out channel's ring" in
+  let* notifier = alloc page "copy out channel's error notifier" in
+  let* notifier_host = host "error notifier" notifier in
+  zero notifier_host page;
+  let* segments = alloc out_segment_bytes "copy out channel's segment ring" in
+  let* segments_host = host "copy out channel's segment ring" segments in
+  let* group, ctxshare =
+    (* The RM takes an asynchronous subcontext on the graphics engine and its
+       copy engines only. *)
+    new_group p
+      (module R)
+      ~taken ~subcontext:D.nv_ctxshare_allocation_flags_subcontext_sync engine
+      "the copy out channel group"
+  in
+  (* The copy engine of a channel not on the graphics engine's runlist is named
+     by its engine type (clb0b5sw.h). *)
+  let copy = params D.Copy_alloc.sizeof in
+  set copy D.Copy_alloc.version D.nvb0b5_allocation_parameters_version_1;
+  set copy D.Copy_alloc.engine_type engine;
+  let* channel, _, ints =
+    new_channel p
+      (module R)
+      ~taken ~group ~ctxshare ~block ~ring:0 ~userd:(8 * out_entries)
+      ~entries:out_entries notifier "the copy out channel" p.gpu.copy_class
+      (Some copy)
+  in
+  let schedule = params R.Group_schedule.sizeof in
+  set schedule R.Group_schedule.b_enable 1;
+  let* () =
+    in_rm "scheduling the copy out channel" (p.rm.schedule group schedule)
+  in
+  let out =
+    {
+      out_group = group;
+      out_channel = channel;
+      out_memory = [ block; notifier; segments ];
+    }
+  in
+  let segment = [ segments_host; segments.address; out_segment_bytes ] in
+  Ok (out, Array.of_list (ints @ segment @ [ word_host; word_gpu ]))
+
+(* [once u] is [u], whose step runs at most once: a later run answers what the
+   first did. *)
+let once = function
+  | Object f ->
+      let r = ref None in
+      Object
+        (fun () ->
+          match !r with
+          | Some kept -> kept
+          | None ->
+              let b = f () in
+              r := Some b;
+              b)
+  | Memory f ->
+      let ran = ref false in
+      Memory
+        (fun () ->
+          if not !ran then begin
+            ran := true;
+            f ()
+          end)
+  | Host f ->
+      let ran = ref false in
+      Host
+        (fun () ->
+          if not !ran then begin
+            ran := true;
+            f ()
+          end)
+
+(* The copy out channel of [make_out], set as [self]'s ([set_out]), each RM
+   object and memory given back by [taken] if a later step fails: [Some] the
+   channel, or [None] once what it made went back if the RM refused a step or
+   the host has no memory for it, so that the device copies out on its queues.
+   [Error] if something it made stayed. Each step goes into [taken] as it is
+   made, so that an exception anywhere leaves it to the open's give back, and
+   into a list of its own for the refusal's, each run once. *)
+let side_out (p : _ path) (module R : D.RELEASE) ~taken self engine ~word =
+  let undo = ref [] in
+  let taken' f =
+    let f = once f in
+    taken f;
+    undo := f :: !undo
+  in
+  let alloc bytes what =
+    let cell = ref None in
+    taken' (held_memory p cell);
+    cell := path_alloc p Host bytes;
+    match !cell with
+    | None -> Error (strf "no memory for the %s" what)
+    | Some m -> Ok m
+  in
+  let made =
+    match make_out p (module R) ~taken:taken' ~alloc engine ~word with
+    | Ok (out, ints) -> if set_out self ints then Some out else None
+    | Error _ -> None
+  in
+  match made with
+  | Some _ -> Ok made
+  | None ->
+      if give_back !undo then Ok None
+      else Error "the copy out channel's objects stayed after a refusal"
 
 (* The device's objects and memory, each given back by [taken] if a later step
    fails. *)
@@ -1306,6 +1470,17 @@ let start (type m) ~word (p : m path) (module R : D.RELEASE) ~taken =
       set_segments self q (segments_host + at) (segments.address + at)
         segment_bytes
     done;
+    (* A copy out runs on a channel of its own where the path names a copy
+       engine the GPU schedules apart from its graphics engine, and bounds no
+       progress: a wait past such a bound must stop the engine, which takes the
+       RM, and the C functions that wait reach no RM. *)
+    let* out =
+      match (p.out_engine, p.hang_ms) with
+      | Some engine, None ->
+          let word = (words_host + out_word_at, words.address + out_word_at) in
+          side_out p (module R) ~taken self engine ~word
+      | Some _, Some _ | None, _ -> Ok None
+    in
     let* () = in_rm "raising the GPU's clocks" (p.rm.boost p.subdevice) in
     set_doorbell self p.doorbell;
     set_launches self launches_host launches.address launch_bytes launches_bar;
@@ -1342,7 +1517,8 @@ let start (type m) ~word (p : m path) (module R : D.RELEASE) ~taken =
        word of the device's own, with its page, once no queue waits on it. *)
     let owned =
       [ segments; launches; stamps ]
-      @ match mapped with Some m -> [ m; words ] | None -> []
+      @ (match mapped with Some m -> [ m; words ] | None -> [])
+      @ match out with Some o -> o.out_memory | None -> []
     in
     let owned =
       match copy_kernel with
@@ -1392,6 +1568,7 @@ let start (type m) ~word (p : m path) (module R : D.RELEASE) ~taken =
               path = p;
               error_names = R.robust_channel_errors;
               owned;
+              out;
               rings = [];
               release = (module R);
               sets = [ channels ];
@@ -2009,6 +2186,14 @@ let end_channels d l =
     | [] -> []
     | s :: rest as sets -> if free_set s then unfreed rest else sets
   in
+  (* The copy out channel runs nothing: rig waits for every copy out before the
+     stop. *)
+  let out_ended = function
+    | None -> true
+    | Some o ->
+        unregister o.out_channel
+        && ok (fun () -> freed l.path ~parent:device o.out_group)
+  in
   let ends () =
     if not (ended d.self) then reset_held l off;
     let unregistered =
@@ -2017,7 +2202,8 @@ let end_channels d l =
            (fun s -> Array.to_list (Array.map unregister s.handles))
            l.sets)
     in
-    (unregistered, unfreed l.sets)
+    let out = out_ended l.out in
+    (unregistered && out, unfreed l.sets)
   in
   let reschedule sets =
     List.iter (fun s -> if List.memq s sets then scheduling l s ~on:true) !off

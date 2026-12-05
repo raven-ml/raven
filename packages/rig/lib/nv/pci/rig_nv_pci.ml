@@ -402,6 +402,9 @@ let device ~wrap ~word ~on g ~gsp ~hold ~tables (c : Chip.t) =
             unregister = (fun _ -> Ok ());
             check = check g gsp;
             hang_ms = Some Driver.hang_ms;
+            (* A device whose path bounds progress copies out on its queues
+               (Rig_nv's Copying out). *)
+            out_engine = None;
             (* The hold's stop, which runs the hold's release after the
                function's. A stop that raised before the releases returned
                leaves them to the hold, which the next open, reset or change of

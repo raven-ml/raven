@@ -63,7 +63,9 @@
 #define _GNU_SOURCE
 
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1128,4 +1130,188 @@ int rig_nv_submit(void *self, uint64_t v, const struct rig_wait *waits,
     if (s.used[q]) *d->doorbell = d->ch[q].token;
   atomic_store_explicit(&d->last, v, memory_order_release);
   return RIG_COMMITTED;
+}
+
+/* Copying out
+
+   rig_nv_copy_out writes its parts on the out channel as COPY writes copy
+   parts, then a release of the next ticket's low 32 bits into the out word,
+   and wakes the channel; rig_nv_copy_out_wait reads the word until it shows
+   the ticket. The copy engine writes the 32 bits with a two-word payload
+   whose high word is always 0, so no tear between the payload's halves
+   changes the word. A ticket is 64 bits: the word read, then [issued], give
+   the last ticket the word shows, since fewer than 2^31 releases are ever
+   outstanding (at most [slots] marks). The out channel runs on a copy
+   engine of its own, in a channel group of its own, so its copies wait for
+   none of the queues' work. Its ring and segment ring return what a copy
+   used once the word shows its release, as a queue's do once the timeline
+   word shows its value. A call whose words exceed what its rings have free
+   releases what it wrote so far, under a ticket of its own, and waits for
+   the earlier releases before it writes on; the call's ticket is its last
+   release. Calls write one at a time under [out_mu]; waits read the word
+   alone. */
+
+/* The last ticket the out word shows. The word is read first, with acquire
+   order, so the bytes a copy wrote before its release are visible once it
+   shows the release, and it lies at most [issued] read after it, by fewer
+   than 2^31. */
+static uint64_t out_seen(struct device *d) {
+  uint32_t w = atomic_load_explicit(d->out_word, memory_order_acquire);
+  uint64_t issued = atomic_load_explicit(&d->issued, memory_order_acquire);
+  return issued - (uint32_t)((uint32_t)issued - w);
+}
+
+/* The error the RM wrote into the out channel's notifier, its code and its
+   status: [code << 16 | status], or 0 if none. The RM stops a channel it
+   writes an error for, and the channel then copies nothing more. */
+static uint64_t out_error(const struct device *d) {
+  volatile const uint8_t *n = d->out.notifier;
+  uint32_t code = *(volatile const uint32_t *)(n + d->info32_at);
+  uint16_t status = *(volatile const uint16_t *)(n + d->status_at);
+  return (uint64_t)code << 16 | status;
+}
+
+/* The message of [d]'s first copy out failure, the out channel's error
+   [error]: written once, so a caller that read it never races a write. */
+static const char *out_failure(struct device *d, uint64_t error) {
+  pthread_mutex_lock(&d->out_mu);
+  if (!d->out_failed) {
+    snprintf(d->out_failure, sizeof d->out_failure,
+             "copying out: channel error %u, status 0x%x",
+             (unsigned)(error >> 16), (unsigned)(error & 0xffff));
+    d->out_failed = 1;
+  }
+  pthread_mutex_unlock(&d->out_mu);
+  return d->out_failure;
+}
+
+/* Gives the processor to another thread while a copy out runs. */
+static void yield(void) { sched_yield(); }
+
+/* Waits until the out word reaches [v]: 0, or the channel's error. */
+static uint64_t out_reach(struct device *d, uint64_t v) {
+  while (out_seen(d) < v) {
+    uint64_t error = out_error(d);
+    if (error != 0) return error;
+    yield();
+  }
+  return 0;
+}
+
+/* Ends what the out channel holds of the call with a release of the next
+   value, and wakes the channel: the value. The caller made room for it. */
+static uint64_t out_release(struct device *d) {
+  struct channel *c = &d->out;
+  uint64_t v = atomic_load_explicit(&d->issued, memory_order_relaxed) + 1;
+  atomic_store_explicit(&d->issued, v, memory_order_release);
+  emit(d, c, T_COPY_RELEASE, d->out_word_gpu, (uint32_t)v, 0);
+  close_segment(d, c);
+  c->marks[(c->first + c->count++) & (d->slots - 1)] =
+      (struct mark){v, c->put, c->written, 0};
+  store_fence();
+  *c->gp_put = (uint32_t)(c->put & (c->entries - 1));
+  store_fence();
+  *d->doorbell = c->token;
+  return v;
+}
+
+/* Whether the out channel has free a mark, the entries a template may
+   close and the release's, and [bytes] of its segment ring with a wrap's
+   waste. */
+static int out_fits(const struct device *d, uint64_t bytes) {
+  const struct channel *c = &d->out;
+  return c->count < d->slots && c->entries - 1 - (c->put - c->freed) >= 3 &&
+         c->size - (c->written - c->reclaimed) >=
+             bytes + bytes_of(d, T_COPY_RELEASE) + 4 * TEMPLATE_WORDS;
+}
+
+/* Makes room on the out channel for a template of [bytes] and the release
+   after it: once what the copies before it used returned, after releasing
+   what the call wrote ([*wrote]) when that alone keeps the room taken. 0,
+   or the channel's error. A template and a release take far less than the
+   rings, so the channel holds a mark whenever the room is short. */
+static uint64_t out_room(struct device *d, uint64_t bytes, int *wrote) {
+  struct channel *c = &d->out;
+  for (;;) {
+    reclaim(d, c, out_seen(d));
+    if (out_fits(d, bytes)) return 0;
+    if (*wrote) {
+      out_release(d);
+      *wrote = 0;
+    }
+    uint64_t error = out_reach(d, c->marks[c->first].v);
+    if (error != 0) return error;
+  }
+}
+
+/* Writes on the out channel the copy engine's launches of the copy part
+   [p], as [place_copy] does, each after making its room: 0, or the
+   channel's error. */
+static uint64_t out_copy(struct device *d, const struct rig_part *p,
+                         int *wrote) {
+  struct channel *c = &d->out;
+  uint64_t dst = p->copy.dst + p->copy.dst_offset;
+  uint64_t src = p->copy.src + p->copy.src_offset;
+  uint64_t width = p->copy.width, rows = p->copy.rows;
+  uint64_t sp = p->copy.src_pitch, dp = p->copy.dst_pitch;
+  uint64_t error = 0;
+  if (width == 0 || rows == 0) return 0;
+  if (multi_line(p)) {
+    for (uint64_t r = 0; r < rows && error == 0; r += LINES_MAX) {
+      uint64_t k = rows - r < LINES_MAX ? rows - r : LINES_MAX;
+      const uint64_t v[TEMPLATE_VALUES] = {dst + r * dp, src + r * sp, width,
+                                           k, dp, sp};
+      error = out_room(d, bytes_of(d, T_BOX), wrote);
+      if (error != 0) break;
+      emit_values(d, c, T_BOX, v);
+      *wrote = 1;
+    }
+    return error;
+  }
+  for (uint64_t r = 0; r < rows && error == 0; r++)
+    for (uint64_t at = 0; at < width && error == 0; at += COPY_MAX) {
+      uint64_t n = width - at < COPY_MAX ? width - at : COPY_MAX;
+      error = out_room(d, bytes_of(d, T_COPY), wrote);
+      if (error != 0) break;
+      emit(d, c, T_COPY, dst + r * dp + at, src + r * sp + at, n);
+      *wrote = 1;
+    }
+  return error;
+}
+
+/* Writes the parts, under [out_mu], and releases their ticket. A channel
+   that stopped on an error copies nothing more, so a failure leaves no copy
+   running. */
+int rig_nv_copy_out(void *self, const struct rig_part *parts, int n,
+                    uint64_t *ticket, const char **failure) {
+  struct device *d = ((struct rig_nv_edge *)self)->d;
+  struct channel *c = &d->out;
+  int wrote = 0;
+  uint64_t error = 0;
+  pthread_mutex_lock(&d->out_mu);
+  if (c->owes_setup) {
+    error = out_room(d, bytes_of(d, T_SETUP_COPY), &wrote);
+    if (error == 0) emit(d, c, T_SETUP_COPY, 0, 0, 0);
+    c->owes_setup = error != 0;
+  }
+  for (int i = 0; i < n && error == 0; i++)
+    error = out_copy(d, &parts[i], &wrote);
+  if (error == 0) *ticket = out_release(d);
+  pthread_mutex_unlock(&d->out_mu);
+  if (error == 0) return RIG_OK;
+  *failure = out_failure(d, error);
+  return RIG_FAILED;
+}
+
+/* Reads the out word until it shows [ticket], yielding between reads, or
+   until the out channel stops on an error. The channel runs its copies in
+   ticket order, so the wait also waits for the copies started before it.
+   Nothing bounds it in time: a device copies out on its channel only where
+   its path bounds no progress (rig_nv.ml's [start]). */
+int rig_nv_copy_out_wait(void *self, uint64_t ticket, const char **failure) {
+  struct device *d = ((struct rig_nv_edge *)self)->d;
+  uint64_t error = out_reach(d, ticket);
+  if (error == 0) return RIG_OK;
+  *failure = out_failure(d, error);
+  return RIG_FAILED;
 }

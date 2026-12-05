@@ -23,6 +23,7 @@
    Copyright (c) 2007-2025 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2009-2022 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2010-2022 NVIDIA CORPORATION & AFFILIATES
+   Copyright (c) 2012-2022 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2017-2024 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2020-2022 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2021-2021 NVIDIA CORPORATION & AFFILIATES
@@ -58,6 +59,8 @@ let fermi_context_share_a = 0x9067
 let gt200_debugger = 0x83de
 let nv2080_engine_type_graphics = 1
 let nv_ctxshare_allocation_flags_subcontext_async = 1
+let nv_ctxshare_allocation_flags_subcontext_sync = 0
+let nvb0b5_allocation_parameters_version_1 = 1
 let nv_channelgpfifo_notification_type_error = 0
 let nv_channelgpfifo_notification_type__size_1 = 3
 let nv0090_ctrl_program_vidmem_promote_size_128b = 2
@@ -136,6 +139,12 @@ module Vidmem_promote = struct
   let sizeof = 8
   let l1_size = (0, 4)
   let t1_size = (4, 4)
+end
+
+module Copy_alloc = struct
+  let sizeof = 8
+  let version = (0, 4)
+  let engine_type = (4, 4)
 end
 
 (* dev_fault.h's fault types, by value. *)

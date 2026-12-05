@@ -13,8 +13,9 @@
     NVIDIA's kernel driver, and [Rig_nv_pci] through the GPU's own system
     processor, with no kernel driver. Each path's opener calls {!make}.
 
-    The device runs its work on two hardware {e channels}, one for compute
-    and one for copies. A channel fetches 64-bit entries from its ring, the
+    The device runs its work on two hardware {e channels}, one for compute and
+    one for copies, and copies out of its memory on a third
+    ({!section-copying}). A channel fetches 64-bit entries from its ring, the
     GPFIFO, in order, and runs the 32-bit words of the segment each entry
     names ({!Rig_nv_abi.Method}). rig hands the device a submission through
     the two C functions of [rig_nv.h], [rig_nv_room] and [rig_nv_submit].
@@ -279,6 +280,21 @@ val capability : t -> Rig_nv_abi.Gpu.t
 
     A launch with dynamic shared memory runs in the multiprocessors'
     configuration of the most shared memory ({!Rig_nv_abi.Qmd.t.shared}). *)
+
+(** {1:copying Copying out}
+
+    A device copies out of its memory on a channel of its own, in a channel
+    group of its own on its path's [out_engine], where the path names one,
+    bounds no progress ([hang_ms] is [None]) and the RM makes the channel. Its
+    [struct rig_driver] then holds [rig_nv_copy_out] and [rig_nv_copy_out_wait]
+    of [rig_nv.h] ({!Rig_edge.section-calls}), and a copy out waits for none of
+    the queues' work. Any other device copies out on its queues.
+
+    The copy reads every write of the work the timeline word shows. A wait
+    returns once the copy and every copy out started before it have completed
+    and their bytes reach the host, or answers [RIG_FAILED] once the RM writes
+    an error for the channel, which then copies nothing more. The first
+    failure's message stays the device's. *)
 
 (** {1:regions Memory}
 
@@ -704,6 +720,12 @@ type 'm path = {
           work whose timeline word has not moved for [n] milliseconds hung.
           [None] where a kernel driver owns the GPU. It is the [hang_ms] of
           the device's facts ({!Rig_edge.type-facts}). *)
+  out_engine : int option;
+      (** [Some e] with [e] the type of a copy engine the GPU schedules apart
+          from its graphics engine, on a runlist of its own
+          ([NV2080_ENGINE_TYPE_COPY(n)] of [cl2080_notification.h]), on which a
+          device copies out ({!section-copying}); [None] if the path knows of
+          none. *)
   clock : clock;
       (** How a device reads the GPU's timer against the host's clock. *)
   stop : unit -> [ `Stopped | `Unknown ];

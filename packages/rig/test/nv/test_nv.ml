@@ -3627,6 +3627,200 @@ let fetches =
       test "a refused promotion leaves the open as it was" refused_promote;
     ]
 
+(* Copying out *)
+
+(* The 32-bit words a read takes, 1 MiB. *)
+let read_words = 1 lsl 18
+
+(* The bytes of the words [double_index] stores, little-endian. *)
+let doubled =
+  String.init (4 * read_words) (fun i ->
+      Char.chr (((2 * (i / 4)) lsr (8 * (i mod 4))) land 0xff))
+
+let contents h =
+  B.read h Bigarray.char (fun a ->
+      String.init (Bigarray.Array1.dim a) (Bigarray.Array1.get a))
+
+(* [dst] blank, then the boxes [xs] of [src] submitted into it: its bytes. *)
+let copied src xs =
+  let dst = B.create Rig.host (4 * read_words) in
+  B.write dst Bigarray.char (fun a -> Bigarray.Array1.fill a '.');
+  ignore (B.submit_copy ~src ~dst xs : Rig.Point.t);
+  contents dst
+
+let box ~at ~width ~rows ~pitch =
+  {
+    B.src_offset = at;
+    dst_offset = at;
+    width;
+    rows;
+    src_pitch = pitch;
+    dst_pitch = pitch;
+  }
+
+(* The reads, each with the bytes it gives of [doubled]. The last takes a part
+   of a word for every other word, more parts than the channel's rings hold. *)
+let reads =
+  let all = Fun.id in
+  [
+    ( "Buffer.copy",
+      (fun src ->
+        let dst = B.create Rig.host (4 * read_words) in
+        B.copy ~src ~dst;
+        contents dst),
+      all );
+    ( "Buffer.submit_copy",
+      (fun src ->
+        let dst = B.create Rig.host (4 * read_words) in
+        let p = B.submit_copy ~src ~dst [| B.row (4 * read_words) |] in
+        equal ~msg:"the point reached at the return" bool true
+          (Rig.Point.reached p);
+        contents dst),
+      all );
+    ( "Buffer.blit_to_bytes",
+      (fun src ->
+        let b = Bytes.make (4 * read_words) '.' in
+        B.blit_to_bytes src 0 b 0 (4 * read_words);
+        Bytes.to_string b),
+      all );
+    ( "Buffer.submit_copy of three bytes of each word",
+      (fun src -> copied src [| box ~at:0 ~width:3 ~rows:read_words ~pitch:4 |]),
+      String.mapi (fun i c -> if i mod 4 = 3 then '.' else c) );
+    ( "Buffer.submit_copy of every other word, a box each",
+      (fun src ->
+        copied src
+          (Array.init (read_words / 2) (fun i ->
+               box ~at:(8 * i) ~width:4 ~rows:1 ~pitch:4))),
+      String.mapi (fun i c -> if i mod 8 >= 4 then '.' else c) );
+  ]
+
+(* A read of the GPU's memory into memory the host pages returns with the words
+   a kernel stored, while a value submitted after the kernel's spins until the
+   test sets [flag]: the device copies out on a channel of its own, and the copy
+   reads every write of the work the word shows. A device whose path bounds
+   progress copies out on its queues. *)
+let read_beside (_, read, want) =
+  if S.path () = Some Pci then
+    skip ~reason:"over PCI the device copies out on its queues" ();
+  S.with_shared @@ fun ({ g; d } as t) ->
+  let threads = 256 in
+  let src = B.create d (4 * read_words) in
+  let store =
+    Rig_gpu_support.launching (kernel_image d) "double_index" ~params:16
+      ~groups:(read_words / threads) ~threads
+      [| (src, Rig.Read_write, 0) |]
+      (fun b -> Bytes.set_int64_le b 8 (Int64.of_int read_words))
+  in
+  ignore (S.submit_work t [ store ] : Rig.Point.t);
+  let k = S.kernels t in
+  let l = S.launches g in
+  let flag = alloc g Pinned 8 in
+  H.set64 (host flag) 0;
+  let spin = S.launch l k "spin" ~blocks:1 [ address flag; 10 * second ] in
+  let later = S.submit t [| S.words spin |] in
+  let got, reached =
+    Fun.protect ~finally:(fun () ->
+        H.set64 (host flag) 1;
+        Rig.Point.wait later;
+        S.free_launches l;
+        N.free g flag)
+    @@ fun () ->
+    let got = read src in
+    (got, Rig.Point.reached later)
+  in
+  equal bool ~msg:"the later value reached at the return" false reached;
+  equal string ~msg:"the words" (want doubled) got
+
+(* The ticket a device's first copy out follows lies 2^10 below 2^32, so a fresh
+   device's reads past 2^10 cross the wrap of the 32-bit word its copies
+   release, and each returns the bytes it reads. *)
+let wrap_reads = (1 lsl 10) + 64
+
+let reads_across_wrap () =
+  S.with_ @@ fun { d; _ } ->
+  let src = B.create d 8 and b = Bytes.create 8 in
+  for i = 0 to wrap_reads do
+    let x = Bytes.create 8 in
+    Bytes.set_int64_le x 0 (Int64.of_int i);
+    B.blit_from_string (Bytes.to_string x) 0 src 0 8;
+    B.blit_to_bytes src 0 b 0 8;
+    equal int ~msg:(strf "read %d" i) i (Int64.to_int (Bytes.get_int64_le b 0))
+  done
+
+(* Reads that two domains start at once, each of more parts than the copy out
+   channel's rings hold, each read their own source's bytes, across the wrap of
+   the word: copies out serialise on the device, and a wait returns once its own
+   copy's bytes are there. *)
+let reads_from_domains () =
+  S.with_ @@ fun { d; _ } ->
+  let n = 4 * read_words in
+  let pattern c = String.init n (fun i -> Char.chr (i * c land 0xff)) in
+  let source c =
+    let src = B.create d n in
+    B.blit_from_string (pattern c) 0 src 0 n;
+    src
+  in
+  let a = source 3 and b = source 5 in
+  let want c =
+    String.mapi (fun i x -> if i mod 8 >= 4 then '.' else x) (pattern c)
+  in
+  let boxes =
+    Array.init (read_words / 2) (fun i ->
+        box ~at:(8 * i) ~width:4 ~rows:1 ~pitch:4)
+  in
+  let small = B.create d 8 and into = Bytes.create 8 in
+  for _ = 1 to (1 lsl 10) - 8 do
+    B.blit_to_bytes small 0 into 0 8
+  done;
+  let reader src =
+    Domain.spawn (fun () -> List.init 4 (fun _ -> copied src boxes))
+  in
+  let ra = reader a and rb = reader b in
+  let got_a = Domain.join ra and got_b = Domain.join rb in
+  equal (list string) ~msg:"the first domain's reads"
+    (List.init 4 (fun _ -> want 3))
+    got_a;
+  equal (list string) ~msg:"the second domain's reads"
+    (List.init 4 (fun _ -> want 5))
+    got_b
+
+(* A GPU whose RM refuses the copy out channel's copy engine object opens, and
+   copies out on its queues. *)
+let refused_out () =
+  on_kernel ();
+  let asked = ref 0 in
+  let wrap (p : _ N.path) =
+    let alloc ~parent c q =
+      if c = p.gpu.copy_class && Option.is_some q then begin
+        incr asked;
+        Error (N.Refused "the RM refused the copy engine")
+      end
+      else p.rm.alloc ~parent c q
+    in
+    { p with rm = { p.rm with alloc } }
+  in
+  let d = require_ok (Rig.open_ (Rig_nv_nvidia.gpu_with 0 ~wrap)) in
+  Fun.protect ~finally:(fun () -> Rig.close d) @@ fun () ->
+  let b = B.create d 4096 and h = B.create Rig.host 4096 in
+  B.fill b 'x';
+  B.copy ~src:b ~dst:h;
+  equal int ~msg:"the refused copy engines" 1 !asked;
+  equal char ~msg:"a byte the GPU filled" 'x'
+    (B.read h Bigarray.char (fun a -> Bigarray.Array1.get a 4095));
+  equal (option string) ~msg:"the loss" None (Rig.lost d)
+
+let copying =
+  group "copying out"
+    (test "reads cross the wrap of the word" reads_across_wrap
+    :: test "two domains' reads each read their own bytes" reads_from_domains
+    :: test "a refused copy out channel leaves copies out on the queues"
+         refused_out
+    :: List.map
+         (fun ((name, _, _) as c) ->
+           test (strf "%s returns while later work runs" name) (fun () ->
+               read_beside c))
+         reads)
+
 (* Usage *)
 
 (* The RM samples a GPU's load from the work it runs, every 200 ms on an RTX
@@ -3693,5 +3887,6 @@ let () =
          stateful;
          faults;
          fetches;
+         copying;
          usage;
        ])

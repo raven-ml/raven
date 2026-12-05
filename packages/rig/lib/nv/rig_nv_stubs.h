@@ -203,6 +203,11 @@ struct channel {
    often. */
 #define JOINS_START ((UINT64_C(1) << 32) - (UINT64_C(1) << 10))
 
+/* The ticket a device's first copy out follows, 2^10 below 2^32, so that
+   every device's copies soon cross the wrap of the 32-bit word they release
+   (rig_nv_ring.c's Copying out). */
+#define OUT_START JOINS_START
+
 /* Where a part of a submission runs: its channel; whether the driver's
    copy kernel runs it; and whether a later part on the other channel runs
    after it. Until the writer placed the part, [join] is the part before it
@@ -398,6 +403,19 @@ struct device {
   int first_wide;
   uint64_t converted, unconverted, last_end;
   const char *failure;
+  /* Copying out (rig_nv_ring.c): a channel of its own, whose [ring] is NULL
+     on a device that copies out on its queues; the 32-bit word its copies
+     release, at its host and GPU addresses; the last ticket released, whose
+     low 32 bits the word takes, written under [out_mu], which holds the
+     channel. The first failure's message, written once under [out_mu] and
+     flagged by [out_failed]. */
+  struct channel out;
+  _Atomic uint32_t *out_word;
+  uint64_t out_word_gpu;
+  _Atomic uint64_t issued;
+  pthread_mutex_t out_mu;
+  int out_failed;
+  char out_failure[96];
 };
 
 /* What a growth on a thread makes: the bytes each ring of [d] must hold for

@@ -68,6 +68,11 @@ static const struct rig_driver driver = {rig_nv_room, rig_nv_submit,
                                          rig_nv_commit, rig_nv_settle, NULL,
                                          rig_nv_trim, NULL, NULL};
 
+/* The functions of a device that copies out on a channel of its own. */
+static const struct rig_driver copying = {
+    rig_nv_room, rig_nv_submit,   rig_nv_commit,   rig_nv_settle,
+    NULL,        rig_nv_trim,     rig_nv_copy_out, rig_nv_copy_out_wait};
+
 /* A device whose timeline word is the host's 64-bit word at [v_word], the
    GPU's at [v_word_gpu], whose join words follow the GPU's word at
    [v_join_gpu], and whose notifications hold their error at [v_info32] and
@@ -80,6 +85,12 @@ value caml_rig_nv_create(value v_word, value v_word_gpu, value v_join_gpu,
   struct device *d = calloc(1, sizeof *d);
   if (e == NULL || d == NULL ||
       pthread_mutex_init(&d->channels_mu, NULL) != 0) {
+    free(e);
+    free(d);
+    return Val_long(0);
+  }
+  if (pthread_mutex_init(&d->out_mu, NULL) != 0) {
+    pthread_mutex_destroy(&d->channels_mu);
     free(e);
     free(d);
     return Val_long(0);
@@ -118,11 +129,13 @@ static void free_rings(struct device *d) {
 value caml_rig_nv_destroy(value v_self) {
   struct device *d = Device_val(v_self);
   for (int q = 0; q < CHANNELS; q++) free(d->ch[q].marks);
+  free(d->out.marks);
   free_rings(d);
   free(d->copy_launch);
   free(d->fill_launch);
   free(d->timed);
   pthread_mutex_destroy(&d->channels_mu);
+  pthread_mutex_destroy(&d->out_mu);
   free(d);
   free(Edge_val(v_self));
   return Val_unit;
@@ -163,6 +176,45 @@ value caml_rig_nv_channels(value v_self, value v_id, value v_ints) {
   }
   d->installed = g.id;
   return Val_unit;
+}
+
+/* The fields of [caml_rig_nv_out]'s ints after the channel's. */
+enum { out_segments = ch_fields, out_segments_gpu, out_size, out_word,
+       out_word_gpu, out_fields };
+
+/* Sets [v_self]'s copy out channel, at its open, after its stamp ring, from
+   [v_ints]: the channel's ints, as [channels_of] reads one, then the host
+   and GPU addresses and the bytes, a power of two, of its segment ring, then
+   the host and GPU addresses of the 32-bit word it releases, which starts
+   at OUT_START's low 32 bits; and the device's functions to those that copy
+   out: [true], or [false] without memory for its marks, having changed
+   neither. */
+value caml_rig_nv_out(value v_self, value v_ints) {
+  struct rig_nv_edge *e = Edge_val(v_self);
+  struct device *d = e->d;
+  struct channel *c = &d->out;
+#define F(i) Field(v_ints, i)
+  c->marks = malloc(d->slots * sizeof *c->marks);
+  if (c->marks == NULL) return Val_false;
+  c->ring = Pointer_val(F(ch_ring));
+  c->entries = (uint64_t)Long_val(F(ch_entries));
+  c->gp_put = Pointer_val(F(ch_gp_put));
+  c->token = (uint32_t)Long_val(F(ch_token));
+  c->notifier = Pointer_val(F(ch_notifier));
+  c->segments = Pointer_val(F(out_segments));
+  c->segments_gpu = (uint64_t)Long_val(F(out_segments_gpu));
+  c->size = (uint64_t)Long_val(F(out_size));
+  /* No launch ring: no mark returns launch bytes. */
+  c->launches_from = UINT64_MAX;
+  c->owes_setup = 1;
+  d->out_word = Pointer_val(F(out_word));
+  d->out_word_gpu = (uint64_t)Long_val(F(out_word_gpu));
+#undef F
+  atomic_store_explicit(&d->issued, OUT_START, memory_order_relaxed);
+  atomic_store_explicit(d->out_word, (uint32_t)OUT_START,
+                        memory_order_release);
+  e->driver = &copying;
+  return Val_true;
 }
 
 /* Sets whether [v_self]'s path's RM frees objects ([v_frees]), at its
@@ -649,9 +701,11 @@ value caml_rig_nv_end(value v_self, value v_stopped) {
     free(d->fill_launch);
   }
   for (int q = 0; q < CHANNELS; q++) free(d->ch[q].marks);
+  free(d->out.marks);
   free_rings(d);
   free(d->timed);
   pthread_mutex_destroy(&d->channels_mu);
+  pthread_mutex_destroy(&d->out_mu);
   free(d);
   return Val_unit;
 }
