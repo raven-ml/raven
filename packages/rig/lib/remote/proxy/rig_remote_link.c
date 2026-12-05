@@ -49,7 +49,9 @@
    handler that raised there would end the call with its work undone and
    its memory lost. */
 
-#define _GNU_SOURCE
+/* -std=c11 hides POSIX's names in glibc's headers: _DEFAULT_SOURCE asks
+   for them, strdup and POSIX's strerror_r among them. */
+#define _DEFAULT_SOURCE
 
 #include <caml/alloc.h>
 #include <caml/bigarray.h>
@@ -362,9 +364,6 @@ static void error_text(int e, char *buf, size_t n) {
   if (k == 0) snprintf(buf, n, "socket error %d", e);
   /* Windows ends its messages with CRLF. */
   while (k > 0 && (buf[k - 1] == '\r' || buf[k - 1] == '\n')) buf[--k] = '\0';
-#elif defined(__GLIBC__)
-  char *s = strerror_r(e, buf, n);
-  if (s != buf) snprintf(buf, n, "%s", s);
 #else
   if (strerror_r(e, buf, n) != 0) snprintf(buf, n, "error %d", e);
 #endif
