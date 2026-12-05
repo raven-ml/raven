@@ -93,6 +93,32 @@ let check_rows =
         checked;
     ]
 
+(* Reads of a value on the GPU whose work is done: [Nx.item] of its one element,
+   and [Nx.to_array] of its 4 MiB, whole and through a transposed view, whose
+   rows of 4 bytes the copy gathers. *)
+type on_gpu = On_gpu : (float, D.float32_elt, 'd) Nx.t -> on_gpu
+
+let on_gpu s () =
+  let module G = (val Nx.devices [ cuda () ]) in
+  let x = Nx.place G.on (filled s) in
+  Nx.sync x;
+  On_gpu x
+
+let read_rows =
+  Thumper.group "read"
+    [
+      Thumper.bench_with_setup "item-1-gpu" ~setup:(on_gpu [| 1 |])
+        (fun (On_gpu x) -> Nx.item [ 0 ] x);
+      Thumper.bench_with_setup "to-array-4M-gpu"
+        ~setup:(on_gpu [| 1 lsl 20 |])
+        (fun (On_gpu x) -> Nx.to_array x);
+      Thumper.bench_with_setup "to-array-4M-transposed-gpu"
+        ~setup:(fun () ->
+          let (On_gpu x) = on_gpu [| 1024; 1024 |] () in
+          On_gpu (Nx.transpose x))
+        (fun (On_gpu x) -> Nx.to_array x);
+    ]
+
 let () =
   if not (Rig_cuda_support.present ()) then exit 0;
-  exit (Thumper.run "nx-gpu" [ rows; check_rows ])
+  exit (Thumper.run "nx-gpu" [ rows; check_rows; read_rows ])

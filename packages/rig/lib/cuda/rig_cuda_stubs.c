@@ -55,6 +55,7 @@ static void *library_symbol(void *lib, const char *name) {
 }
 #else
 #include <dlfcn.h>
+#include <sched.h>
 #include <unistd.h>
 #define CUDAAPI
 #if defined(__APPLE__)
@@ -476,6 +477,13 @@ struct chain {
    memory or a failed context: the pieces of that length launch plain. */
 static struct chain unmade;
 
+/* A copy out's event, recorded behind its parts, whose address is its
+   ticket; the next free one while it is free. */
+struct out {
+  CUevent done;
+  struct out *next;
+};
+
 /* A device: its context, its two streams and the events that order them, and
    its timeline word: the word rig gave its open, in rig's array, which every
    context reaches registered ([register_words]), or, on a GPU that registers no
@@ -517,6 +525,15 @@ struct device {
   int flush;           /* the last foreign wait flushes remote writes */
   int failed;
   char failure[256];
+  /* Copying out: a stream of its own; the events of finished copies, to
+     reuse ([struct out]); the first failure's message, written once, and
+     whether it is; and [out_mutex], which holds the stream while a copy is
+     enqueued, the free events, and the message's write. */
+  CUstream out;
+  struct out *outs;
+  int out_failed;
+  char out_failure[256];
+  pthread_mutex_t out_mutex;
   /* Replay: the chains by length, which room installs from [handed], where
      grow leaves what it made; the placeholder kernel and its module; and
      the pieces played through a chain, the launches sent plain and the
@@ -564,8 +581,15 @@ static void destroy(struct device *d) {
   if (d->waited != NULL) p_cuEventDestroy_v2(d->waited);
   if (d->end != NULL) p_cuEventDestroy_v2(d->end);
   if (d->words != NULL) p_cuStreamDestroy_v2(d->words);
+  if (d->out != NULL) p_cuStreamDestroy_v2(d->out);
+  while (d->outs != NULL) {
+    struct out *o = d->outs;
+    d->outs = o->next;
+    p_cuEventDestroy_v2(o->done);
+    free(o);
+  }
   d->ended = d->waited = d->end = NULL;
-  d->words = NULL;
+  d->words = d->out = NULL;
   for (int i = 0; i < STAMPS; i++) {
     struct stamp *t = &d->stamps[i];
     CUevent *e[3] = {&t->start[0], &t->start[1], &t->end};
@@ -709,6 +733,7 @@ static CUresult start(struct device *d) {
     s = p_cuStreamCreate(&d->words, CU_STREAM_NON_BLOCKING);
   if (s == CUDA_SUCCESS)
     s = p_cuEventCreate(&d->end, CU_EVENT_DISABLE_TIMING);
+  if (s == CUDA_SUCCESS) s = p_cuStreamCreate(&d->out, CU_STREAM_NON_BLOCKING);
   if (s == CUDA_SUCCESS) s = clock_start(d);
   if (s != CUDA_SUCCESS) destroy(d);
   return s;
@@ -752,7 +777,9 @@ static CUresult begin(struct device *d, _Atomic uint64_t *slot, int own) {
 
 static const struct rig_driver driver = {rig_cuda_room, rig_cuda_submit,
                                          rig_cuda_commit, rig_cuda_settle,
-                                         NULL, rig_cuda_trim, NULL, NULL};
+                                         NULL, rig_cuda_trim,
+                                         rig_cuda_copy_out,
+                                         rig_cuda_copy_out_wait};
 
 /* Reads the GPU's limits on a launch's groups and threads, and on a 2D
    copy's pitch, into [d]. */
@@ -791,6 +818,12 @@ value caml_rig_cuda_open(value v_device, value v_word, value v_own) {
     free(e);
     caml_raise_out_of_memory();
   }
+  if (pthread_mutex_init(&d->out_mutex, NULL) != 0) {
+    pthread_mutex_destroy(&d->mutex);
+    free(d);
+    free(e);
+    caml_raise_out_of_memory();
+  }
   d->device = Int_val(v_device);
   caml_enter_blocking_section_no_pending();
   CUresult s = p_cuDeviceGetAttribute(
@@ -805,6 +838,7 @@ value caml_rig_cuda_open(value v_device, value v_word, value v_own) {
   }
   if (s != CUDA_SUCCESS) {
     pthread_mutex_destroy(&d->mutex);
+    pthread_mutex_destroy(&d->out_mutex);
     free(d);
     free(e);
   }
@@ -1797,6 +1831,128 @@ int rig_cuda_commit(void *self, uint64_t v, const char **failure) {
   return RIG_FAILED;
 }
 
+/* Copying out */
+
+/* Gives the processor to another thread while a copy out runs. */
+static void yield(void) {
+#if defined(_WIN32)
+  SwitchToThread();
+#else
+  sched_yield();
+#endif
+}
+
+/* A free event of [d]'s, or a new one; NULL where CUDA makes none, its
+   answer in [*e]. The caller holds [out_mutex]. */
+static struct out *take_out(struct device *d, CUresult *e) {
+  struct out *o = d->outs;
+  if (o != NULL) {
+    d->outs = o->next;
+    return o;
+  }
+  o = malloc(sizeof *o);
+  if (o == NULL) {
+    *e = CUDA_ERROR_OUT_OF_MEMORY;
+    return NULL;
+  }
+  *e = p_cuEventCreate(&o->done, CU_EVENT_DISABLE_TIMING);
+  if (*e == CUDA_SUCCESS) return o;
+  free(o);
+  return NULL;
+}
+
+static void give_out(struct device *d, struct out *o) {
+  pthread_mutex_lock(&d->out_mutex);
+  o->next = d->outs;
+  d->outs = o;
+  pthread_mutex_unlock(&d->out_mutex);
+}
+
+/* The message of [d]'s first failure of a copy out, [e] if none failed
+   before: written once, so a caller that read it never races a write. */
+static const char *out_failure(struct device *d, CUresult e) {
+  pthread_mutex_lock(&d->out_mutex);
+  if (!d->out_failed) {
+    char cause[192];
+    describe(e, cause, sizeof cause);
+    snprintf(d->out_failure, sizeof d->out_failure, "copying out: %s", cause);
+    d->out_failed = 1;
+  }
+  pthread_mutex_unlock(&d->out_mutex);
+  return d->out_failure;
+}
+
+/* Enqueues the parts on the out stream, as [copy] does for a queue, and
+   records a free event behind them, all under [out_mutex], so the event
+   follows these parts and no other call's: its ticket. A failure after some
+   parts went on the stream waits until the stream runs nothing, so a failed
+   start leaves no copy running: CUDA may refuse one copy and take others. */
+static CUresult enqueue_out(struct device *d, const struct rig_part *parts,
+                            int n, struct out **ticket) {
+  CUresult e = CUDA_SUCCESS;
+  pthread_mutex_lock(&d->out_mutex);
+  struct out *o = take_out(d, &e);
+  int enqueued = 0;
+  while (e == CUDA_SUCCESS && enqueued < n) {
+    e = copy(d, d->out, &parts[enqueued]);
+    if (e == CUDA_SUCCESS) enqueued++;
+  }
+  if (e == CUDA_SUCCESS) e = p_cuEventRecord(o->done, d->out);
+  if (e != CUDA_SUCCESS && enqueued > 0)
+    while (p_cuStreamQuery(d->out) == CUDA_ERROR_NOT_READY) yield();
+  if (e != CUDA_SUCCESS && o != NULL) {
+    o->next = d->outs;
+    d->outs = o;
+    o = NULL;
+  }
+  pthread_mutex_unlock(&d->out_mutex);
+  *ticket = o;
+  return e;
+}
+
+int rig_cuda_copy_out(void *self, const struct rig_part *parts, int n,
+                      uint64_t *ticket, const char **failure) {
+  struct device *d = ((struct edge *)self)->d;
+  struct out *o = NULL;
+  int pushed;
+  CUresult e = own(d->context, &pushed);
+  if (e == CUDA_SUCCESS) {
+    e = enqueue_out(d, parts, n, &o);
+    e = restore(pushed, e);
+  }
+  if (e != CUDA_SUCCESS) {
+    *failure = out_failure(d, e);
+    return RIG_FAILED;
+  }
+  *ticket = (uint64_t)(uintptr_t)o;
+  return RIG_OK;
+}
+
+/* Asks CUDA whether the ticket's event has completed, yielding between
+   asks, until it has or CUDA answers an error, which ends the context's
+   work: either way the copy writes no more. The context fails to become
+   current only once the driver is shut down or the context is destroyed,
+   which the device's stop does after every wait: then no copy runs, and the
+   wait answers the failure without asking. The event goes back. */
+int rig_cuda_copy_out_wait(void *self, uint64_t ticket, const char **failure) {
+  struct device *d = ((struct edge *)self)->d;
+  struct out *o = (struct out *)(uintptr_t)ticket;
+  int pushed;
+  CUresult e = own(d->context, &pushed);
+  if (e == CUDA_SUCCESS) {
+    e = p_cuEventQuery(o->done);
+    while (e == CUDA_ERROR_NOT_READY) {
+      yield();
+      e = p_cuEventQuery(o->done);
+    }
+    e = restore(pushed, e);
+  }
+  give_out(d, o);
+  if (e == CUDA_SUCCESS) return RIG_OK;
+  *failure = out_failure(d, e);
+  return RIG_FAILED;
+}
+
 /* Timeline */
 
 value caml_rig_cuda_signaled(value v_self) {
@@ -2128,6 +2284,7 @@ static int stop_in(struct edge *e, struct device *d) {
   }
   destroy(d);
   pthread_mutex_destroy(&d->mutex);
+  pthread_mutex_destroy(&d->out_mutex);
   free(d);
   return stopped;
 }

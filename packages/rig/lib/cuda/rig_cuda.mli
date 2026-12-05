@@ -28,7 +28,8 @@
     64 values past the last write, writes a value with no work
     ({!section-work}). Work that waits for another device's point
     waits on the GPU, as a stream wait on that device's word, where the facts
-    allow it ({!section-facts}).
+    allow it ({!section-facts}). A copy out of the GPU into staging memory runs
+    on a fourth stream, beside the queues ({!section-work}).
 
     Given a device [g] that [Rig.open_ (Rig_cuda.gpu 0)] opened, a buffer [x]
     on it that holds [n] floats, where [n] is a multiple of 256, and a cubin
@@ -227,10 +228,10 @@ val capability : t -> Rig_cuda_abi.t
 (** {1:work Work}
 
     The device's [struct rig_driver] holds [rig_cuda_room], [rig_cuda_submit],
-    [rig_cuda_commit], [rig_cuda_settle] and [rig_cuda_trim], which [rig_cuda.h]
-    declares. [rig_cuda_trim] gives back the device's chains
-    ({!section-replay}). A part on queue [0] runs on ["COMPUTE:0"], one on queue
-    [1] on ["COPY:0"].
+    [rig_cuda_commit], [rig_cuda_settle], [rig_cuda_trim], [rig_cuda_copy_out]
+    and [rig_cuda_copy_out_wait], which [rig_cuda.h] declares. [rig_cuda_trim]
+    gives back the device's chains ({!section-replay}). A part on queue [0] runs
+    on ["COMPUTE:0"], one on queue [1] on ["COPY:0"].
 
     A [rig_cuda_submit] of parts or waits commits its value and returns
     [RIG_COMMITTED]: it records a CUDA event behind its work on the stream the
@@ -248,6 +249,19 @@ val capability : t -> Rig_cuda_abi.t
     before it have completed. The write follows a system-wide memory fence
     ([CU_STREAM_WRITE_VALUE_DEFAULT]), so the work's writes are visible once the
     word shows the value.
+
+    [rig_cuda_copy_out] enqueues its parts, as a submit enqueues copy parts, on
+    a non-blocking stream of the device's own that runs nothing else, and
+    records an event of its own behind them, which names the copy.
+    [rig_cuda_copy_out_wait] asks CUDA whether that event has completed,
+    yielding the processor between asks, until it has. Concurrent calls enqueue
+    one at a time, so each event follows its own parts. rig starts a copy once
+    the word shows the work that writes its source, and the write of the word
+    follows that work behind the [CU_STREAM_WRITE_VALUE_DEFAULT] fence, so the
+    copy reads its writes. A start that fails once some parts are on the stream
+    waits until the stream runs nothing. Nothing bounds a wait in time but the
+    copy itself: a piece of at most 32 MiB. The first failure's message stays
+    the device's copy out failure.
 
     A fill [f] is called as [f stream arg v], with the device's context
     current on the calling thread ({!Rig_cuda_abi}). A copy part moves its

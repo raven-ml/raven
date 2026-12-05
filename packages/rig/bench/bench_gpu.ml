@@ -308,6 +308,12 @@ let gpu_rows v ~opened ~kernel ~launch =
   in
   let paged () = written copy_bytes
   and off_page () = written ~off:true copy_bytes in
+  (* A read of [n] bytes of the GPU's memory into memory the host pages, as
+     Nx.item reads an element and Nx.to_array a value. *)
+  let reading n () =
+    let g, _ = opened () in
+    (written_on g n, written n)
+  in
   (* A borrow on the GPU of a host buffer, made once, as a program that copies
      one buffer many times makes it. *)
   let borrowed_host ~to_device () =
@@ -414,6 +420,8 @@ let gpu_rows v ~opened ~kernel ~launch =
         row "borrow-to-host-4M" borrowed (fun (h, b) -> B.copy ~src:b ~dst:h);
         row "to-device-256M" (copying paged ~to_device:true) copy;
         row "from-device-256M" (copying paged ~to_device:false) copy;
+        row "from-device-4B" (reading 4) copy;
+        row "from-device-4M" (reading (4 lsl 20)) copy;
         row "to-device-off-page-256M" (copying off_page ~to_device:true) copy;
         row "to-device-borrowed-256M" (borrowed_host ~to_device:true) copy;
         row "from-device-borrowed-256M" (borrowed_host ~to_device:false) copy;

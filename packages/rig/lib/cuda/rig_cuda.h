@@ -26,4 +26,9 @@ int rig_cuda_settle(void *self, uint64_t v, const char **failure);
 
 void rig_cuda_trim(void *self);
 
+int rig_cuda_copy_out(void *self, const struct rig_part *parts, int n,
+                      uint64_t *ticket, const char **failure);
+
+int rig_cuda_copy_out_wait(void *self, uint64_t ticket, const char **failure);
+
 #endif

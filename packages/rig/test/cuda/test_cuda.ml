@@ -2115,6 +2115,101 @@ let stateful =
         (chains_commands ~cover:(fun _ _ -> ()));
     ]
 
+(* Reads beside later work *)
+
+(* The 32-bit words a read takes, 1 MiB. *)
+let read_words = 1 lsl 18
+
+(* The bytes of the words [double_index] stores, little-endian. *)
+let doubled =
+  String.init (4 * read_words) (fun i ->
+      Char.chr (((2 * (i / 4)) lsr (8 * (i mod 4))) land 0xff))
+
+let contents h =
+  B.read h Bigarray.char (fun a ->
+      String.init (Bigarray.Array1.dim a) (Bigarray.Array1.get a))
+
+let reads =
+  let blank () = B.create Rig.host (4 * read_words) in
+  [
+    ( "Buffer.copy",
+      (fun src ->
+        let dst = blank () in
+        B.copy ~src ~dst;
+        contents dst),
+      Fun.id );
+    ( "Buffer.submit_copy",
+      (fun src ->
+        let dst = blank () in
+        let p = B.submit_copy ~src ~dst [| B.row (4 * read_words) |] in
+        equal ~msg:"the point reached at the return" bool true
+          (Rig.Point.reached p);
+        contents dst),
+      Fun.id );
+    ( "Buffer.blit_to_bytes",
+      (fun src ->
+        let b = Bytes.make (4 * read_words) '.' in
+        B.blit_to_bytes src 0 b 0 (4 * read_words);
+        Bytes.to_string b),
+      Fun.id );
+    ( "Buffer.submit_copy of three bytes of each word",
+      (fun src ->
+        let dst = blank () in
+        B.write dst Bigarray.char (fun a -> Bigarray.Array1.fill a '.');
+        let x =
+          {
+            B.src_offset = 0;
+            dst_offset = 0;
+            width = 3;
+            rows = read_words;
+            src_pitch = 4;
+            dst_pitch = 4;
+          }
+        in
+        ignore (B.submit_copy ~src ~dst [| x |] : Rig.Point.t);
+        contents dst),
+      String.mapi (fun i c -> if i mod 4 = 3 then '.' else c) );
+  ]
+
+(* A read of the GPU's memory into memory the host pages returns with the words
+   a kernel stored, while a value submitted after the kernel's spins until the
+   test sets [flag]: the driver copies out beside its queues, and the copy reads
+   every write of the work the word shows. *)
+let read_beside (_, read, want) =
+  S.with_shared @@ fun ({ g; d } as t) ->
+  if S.attribute watchdog <> 0 then
+    skip ~reason:"a display watchdog ends long kernels" ();
+  let threads = 256 in
+  let src = B.create d (4 * read_words) in
+  let store =
+    Rig_gpu_support.launching (kernels_image d) "double_index" ~params:16
+      ~groups:(read_words / threads) ~threads
+      [| (src, Rig.Read_write, 0) |]
+      (fun b -> Bytes.set_int64_le b 8 (Int64.of_int read_words))
+  in
+  ignore (S.submit_work t [ store ] : Rig.Point.t);
+  let flag = require_some (C.alloc g Pinned 8) in
+  let later = S.submit_work t [ spinning t flag ] in
+  let got, reached =
+    Fun.protect ~finally:(fun () ->
+        H.set64 (host flag) 1;
+        Rig.Point.wait later;
+        C.free g flag)
+    @@ fun () ->
+    let got = read src in
+    (got, Rig.Point.reached later)
+  in
+  equal bool ~msg:"the later value reached at the return" false reached;
+  equal string ~msg:"the words" (want doubled) got
+
+let beside =
+  group "reads beside later work"
+    (List.map
+       (fun ((name, _, _) as c) ->
+         test (strf "%s returns while later work runs" name) (fun () ->
+             read_beside c))
+       reads)
+
 let () =
   match Sys.argv with
   | [| _; arg |] when arg = unloadable -> print_unloadable ()
@@ -2133,4 +2228,5 @@ let () =
              timeline;
              replay;
              stateful;
+             beside;
            ])

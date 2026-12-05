@@ -83,6 +83,11 @@ All notable changes to this project will be documented in this file.
 
 ### Rig (new)
 
+- `rig.cuda` copies out of the GPU on a stream of its own
+  (`rig_cuda_copy_out`), so a read of one step's value no longer waits for
+  the next step's work. In a loop of 130 ms of GPU work and 65 ms of host
+  work a step, `Nx.item` of step s − 1 after submitting step s took 178 ms a
+  step, and now 130 ms.
 - A copy out of a device into memory the host pages (`Rig.Buffer.copy`,
   `Rig.Buffer.submit_copy`, `Rig.Buffer.blit_to_bytes`) waits for the work
   that writes its source and no later work where the driver has a `copy_out`
