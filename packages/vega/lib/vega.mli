@@ -68,7 +68,7 @@
 
 (** {1:structures Parameters and states}
 
-    A function over parameters walks its values with their structure [p]. Six
+    A function over parameters walks its values with their structure [p]. Seven
     rules hold:
 
     - {b One skeleton.} The parameters, the gradients and each part of a state
@@ -120,7 +120,19 @@
       leaves, its scalars (the counter, L-BFGS's [newest]) whole on each device
       of the parameters' set. Every [*_init] raises [Invalid_argument] naming
       itself if the parameters hold no array, which leaves no placement for the
-      scalars. *)
+      scalars.
+    - {b Memory.} Each new parameter and each part of a new state reads the one
+      it replaces at each element's own index, or is it, but for a part that
+      keeps the gradients ({!adan_step}'s [prev_grads], {!lbfgs_step}'s [grads])
+      and, in every step but {!lbfgs_step}, a complex leaf's parameter and
+      parts, which the step splits into their real and imaginary parts and joins
+      again, reading no element at its own index. So under [Rune.jit] with the
+      parameters and the state donated ({!Nx.Ptree.donate}), each of the others
+      takes a donated leaf's memory, as [Rune]'s donation rule states, and the
+      step allocates none of them. A part that keeps the gradients takes their
+      memory where they are donated too, and may take new memory otherwise, as a
+      complex leaf's may. What else the step holds, values computed apart and
+      copies that order its stores, is the compiler's ([Rune.footprint]). *)
 
 (** {1:half Half-Precision Leaves}
 

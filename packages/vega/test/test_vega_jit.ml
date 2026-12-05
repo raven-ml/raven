@@ -479,39 +479,428 @@ let half_tests =
          ~step:(fun st -> Vega.lion_step p ~lr:lr2 ~b1:0.5 ~b2:0.5 st));
   ]
 
-(* A step's update alone over a float16 or bfloat16 leaf, its parameters and
-   state donated and the gradients an argument. Under Adam and Lion each result
-   takes the memory of the leaf it replaces, and no two stores read one word of
-   draws, so each store computes its draws where it stores. The call then
-   allocates nothing of a leaf's size: its footprint is below one leaf's bytes,
-   and the same for a leaf of four times the elements. *)
-let half_footprint (type b) (dt : (float, b) Nx.dtype) state ~init ~step () =
+(* Where a step's gradients come from: an argument the caller keeps, one it
+   donates, or computed in the program from the parameters. *)
+type grads = Kept | Donated | Computed
+
+(* On the host a value's memory is its array's. *)
+let memory x = Nx.Repr.read ~by:"test" x Nx_array.buffer
+let buffers s x = Nx.Ptree.fold s (fun _ t acc -> memory t :: acc) x []
+
+(* The paths of [y]'s leaves under [s] whose memory no [lent] buffer held, but
+   for the state's copies of the gradients, the paths [kept], where the
+   gradients are not donated, and for complex leaves unless [complex]: the rule
+   excepts them in every step but L-BFGS. *)
+let elsewhere ?(complex = true) s ~lent ~kept grads y =
+  let real (type v r) (t : (v, r, _) Nx.t) =
+    match Nx.Dtype.kind (Nx.dtype t) with Complex -> false | _ -> true
+  in
+  let fresh path t acc =
+    let path = Nx.Ptree.Path.to_string path in
+    let bound = grads = Donated || not (List.mem path kept) in
+    let lent = List.exists (Rig.Buffer.overlaps (memory t)) lent in
+    if bound && (complex || real t) && not lent then path :: acc else acc
+  in
+  List.rev (Nx.Ptree.fold s fresh y [])
+
+(* vega.mli's Memory rule: compiled over a donated structure [s] holding the
+   parameters and the state, a step stores each new leaf in memory a donated
+   leaf held. The state's copies of the gradients, the paths [kept], are bound
+   only where the gradients are donated too. *)
+let in_place (type b) (dt : (float, b) Nx.dtype) ?(rows = 1) ?(kept = []) grads
+    s ~init ~(params : _ -> (float, b, Nx.host) Nx.t) ~update () =
   Compiled.here ();
   let p = Nx.Ptree.tensor in
-  let both = Nx.Ptree.pair p (state p) in
-  let update ((params, st), grads) = step p st ~params ~grads in
-  let footprint n =
-    let leaf () = Nx.ones dt [| n |] in
-    let params = leaf () in
-    let x = (params, init p params) in
-    let s = Nx.Ptree.(pair both p @-> returns both) in
-    let on = Rune.footprint s update (Nx.Ptree.donate both x, leaf ()) in
-    List.fold_left (fun bytes (_, b) -> bytes + b) 0 on
+  let leaf () = Nx.ones dt (if rows = 1 then [| 256 |] else [| rows; 16 |]) in
+  let x = init (leaf ()) in
+  let lent, y =
+    match grads with
+    | Kept ->
+        let f = Rune.jit Nx.Ptree.(pair s p @-> returns s) update in
+        let lent = buffers s x in
+        (lent, f (Nx.Ptree.donate s x, leaf ()))
+    | Donated ->
+        let args = Nx.Ptree.pair s p in
+        let f = Rune.jit Nx.Ptree.(args @-> returns s) update in
+        let g = leaf () in
+        let lent = buffers s x @ buffers p g in
+        (lent, f (Nx.Ptree.donate args (x, g)))
+    | Computed ->
+        let loss x = Nx.div_s (Nx.sum (Nx.square (Nx.sub_s x 0.5))) 2.0 in
+        let step x = update (x, Rune.grad p loss (params x)) in
+        let f = Rune.jit Nx.Ptree.(s @-> returns s) step in
+        let lent = buffers s x in
+        (lent, f (Nx.Ptree.donate s x))
   in
-  let small = footprint half_n in
-  less ~msg:"bytes allocated, against one leaf's" int ~than:(2 * half_n) small;
-  equal ~msg:"bytes allocated at four times the elements" int small
-    (footprint (4 * half_n))
+  equal ~msg:"results in new memory" (list string) []
+    (elsewhere s ~lent ~kept grads y)
 
-let half_footprints =
-  [
-    test "adam over a bfloat16 leaf"
-      (half_footprint Nx.bfloat16 Vega.adam_ptree ~init:Vega.adam_init
-         ~step:(fun p st -> Vega.adam_step p ~lr:lr2 st));
-    test "lion over a float16 leaf"
-      (half_footprint Nx.float16 Vega.lion_ptree ~init:Vega.lion_init
-         ~step:(fun p st -> Vega.lion_step p ~lr:lr2 st));
-  ]
+(* The Memory rule over a leaf cut across two software devices: each device's
+   window of the row statistic [adafactor_init] makes lies in memory of its own,
+   which a compiled step over it, donated, takes. So no device holds memory of
+   that window more after the step than before it. *)
+let test_adafactor_cut_in_place () =
+  Compiled.here ();
+  let device name = Result.get_ok (Rig.software name) in
+  let devices = [ device "vega-lend-0"; device "vega-lend-1" ] in
+  let module S = (val Nx.devices devices) in
+  let rows = 1 lsl 14 in
+  let p = Nx.Ptree.tensor in
+  let made () =
+    let x = Nx.place (S.split ~axis:0) (Nx.full Nx.float32 [| rows; 4 |] 0.5) in
+    (Vega.adafactor_init p (Nx.add x (Nx.zeros_like x))).nu_row
+  in
+  let f = Rune.jit Nx.Ptree.(p @-> returns p) (fun r -> Nx.add_s r 1.) in
+  let settled d =
+    for _ = 1 to 4 do
+      Gc.full_major ();
+      ignore (Rig.Buffer.create d 0);
+      Rig.free_cache d
+    done;
+    Rig.allocated d
+  in
+  ignore (f (Nx.donate (made ())));
+  let r = made () in
+  let before = List.map settled devices in
+  let y = f (Nx.donate r) in
+  List.iter2
+    (fun d before ->
+      less
+        ~msg:(Rig.name d ^ ": no memory of the row statistic's window")
+        int
+        ~than:(4 * rows / 2)
+        (Rig.allocated d - before))
+    devices before;
+  ignore (Sys.opaque_identity y)
+
+let in_place_tests =
+  let p = Nx.Ptree.tensor in
+  let label name dt grads =
+    let from =
+      match grads with
+      | Kept -> "gradients kept"
+      | Donated -> "gradients donated"
+      | Computed -> "gradients computed"
+    in
+    Printf.sprintf "%s over a %s leaf, %s" name (Nx.Dtype.name dt) from
+  in
+  let row name dt ?rows ?kept grads state ~init ~step =
+    let s = Nx.Ptree.pair p (state p) in
+    test (label name dt grads)
+      (in_place dt ?rows ?kept grads s
+         ~init:(fun x -> (x, init p x))
+         ~params:fst
+         ~update:(fun ((params, st), grads) -> step p st ~params ~grads))
+  in
+  let lbfgs dt grads =
+    test (label "lbfgs" dt grads)
+      (in_place dt ~kept:[ "grads" ] grads (Vega.lbfgs_ptree p)
+         ~init:(Vega.lbfgs_init p ~history:4)
+         ~params:(fun (st : (_, _) Vega.lbfgs_state) -> st.params)
+         ~update:(fun (st, grads) -> Vega.lbfgs_step p ~lr:lr2 grads st))
+  in
+  let any dt grads =
+    [
+      row "sgd" dt grads Vega.sgd_ptree ~init:Vega.sgd_init ~step:(fun p st ->
+          Vega.sgd_step p ~lr:lr2 st);
+      row "sgd with momentum" dt grads Vega.sgd_ptree ~init:Vega.sgd_init
+        ~step:(fun p st -> Vega.sgd_step p ~lr:lr2 ~momentum:0.9 st);
+      row "lars" dt grads Vega.sgd_ptree ~init:Vega.lars_init ~step:(fun p st ->
+          Vega.lars_step p ~lr:lr2 st);
+      row "lion" dt grads Vega.lion_ptree ~init:Vega.lion_init
+        ~step:(fun p st -> Vega.lion_step p ~lr:lr2 st);
+      row "muon" dt grads ~rows:16 Vega.sgd_ptree ~init:Vega.muon_init
+        ~step:(fun p st -> Vega.muon_step p ~lr:lr2 st);
+      lbfgs dt grads;
+    ]
+  in
+  let squared dt grads =
+    [
+      row "adam" dt grads Vega.adam_ptree ~init:Vega.adam_init
+        ~step:(fun p st -> Vega.adam_step p ~lr:lr2 st);
+      row "adamw" dt grads Vega.adam_ptree ~init:Vega.adamw_init
+        ~step:(fun p st -> Vega.adamw_step p ~lr:lr2 st);
+      row "radam" dt grads Vega.adam_ptree ~init:Vega.radam_init
+        ~step:(fun p st -> Vega.radam_step p ~lr:lr2 st);
+      row "lamb" dt grads Vega.adam_ptree ~init:Vega.lamb_init
+        ~step:(fun p st -> Vega.lamb_step p ~lr:lr2 st);
+      row "rmsprop" dt grads Vega.rmsprop_ptree ~init:Vega.rmsprop_init
+        ~step:(fun p st -> Vega.rmsprop_step p ~lr:lr2 st);
+      row "rmsprop with momentum" dt grads Vega.rmsprop_ptree
+        ~init:Vega.rmsprop_init ~step:(fun p st ->
+          Vega.rmsprop_step p ~lr:lr2 ~momentum:0.9 st);
+      row "adagrad" dt grads Vega.adagrad_ptree ~init:Vega.adagrad_init
+        ~step:(fun p st -> Vega.adagrad_step p ~lr:lr2 st);
+      row "adan" dt grads ~kept:[ "1.prev_grads" ] Vega.adan_ptree
+        ~init:Vega.adan_init ~step:(fun p st -> Vega.adan_step p ~lr:lr2 st);
+      row "adafactor" dt grads Vega.adafactor_ptree
+        ~init:(fun p x -> Vega.adafactor_init p x)
+        ~step:(fun p st -> Vega.adafactor_step p ~lr:lr2 st);
+      row "adafactor, factored," dt grads ~rows:16 Vega.adafactor_ptree
+        ~init:(fun p x -> Vega.adafactor_init p x)
+        ~step:(fun p st -> Vega.adafactor_step p ~lr:lr2 st);
+    ]
+  in
+  let every dt grads = any dt grads @ squared dt grads in
+  let bf16 = Nx.bfloat16 and f32 = Nx.float32 in
+  List.concat_map (every bf16) [ Kept; Donated; Computed ]
+  @ List.concat_map (every f32) [ Kept; Computed ]
+  @ any Nx.float16 Kept
+
+(* The Memory rule beside complex leaves: a structure of a float32 and a
+   complex64 leaf, [16 x 16] each, compiled over the donated parameters and
+   state. The float32 leaf's results take donated memory, and so do the complex
+   leaf's under L-BFGS; under the other steps they are the rule's exception. *)
+let mixed_in_place ?(kept = []) ?complex grads s ~init ~update () =
+  Compiled.here ();
+  let p = Nx.Ptree.(pair tensor tensor) in
+  let leaf () =
+    let part v = Nx.full Nx.float32 [| 16; 16 |] v in
+    (part 1., Nx.complex Nx.complex64 ~re:(part 1.) ~im:(part 0.5))
+  in
+  let x = init (leaf ()) in
+  let lent, y =
+    match grads with
+    | Kept ->
+        let f = Rune.jit Nx.Ptree.(pair s p @-> returns s) update in
+        let lent = buffers s x in
+        (lent, f (Nx.Ptree.donate s x, leaf ()))
+    | Donated | Computed ->
+        let args = Nx.Ptree.pair s p in
+        let f = Rune.jit Nx.Ptree.(args @-> returns s) update in
+        let g = leaf () in
+        let lent = buffers s x @ buffers p g in
+        (lent, f (Nx.Ptree.donate args (x, g)))
+  in
+  equal ~msg:"results in new memory" (list string) []
+    (elsewhere ?complex s ~lent ~kept grads y)
+
+let mixed_tests =
+  let p = Nx.Ptree.(pair tensor tensor) in
+  let label name grads =
+    let from =
+      match grads with
+      | Kept -> "gradients kept"
+      | Donated | Computed -> "gradients donated"
+    in
+    Printf.sprintf "%s beside a complex64 leaf, %s" name from
+  in
+  let row name ?kept grads state ~init ~step =
+    let s = Nx.Ptree.pair p (state p) in
+    test (label name grads)
+      (mixed_in_place ?kept grads s
+         ~init:(fun x -> (x, init p x))
+         ~complex:false
+         ~update:(fun ((params, st), grads) -> step p st ~params ~grads))
+  in
+  let rows grads =
+    [
+      row "sgd with momentum" grads Vega.sgd_ptree ~init:Vega.sgd_init
+        ~step:(fun p st -> Vega.sgd_step p ~lr:lr2 ~momentum:0.9 st);
+      row "lion" grads Vega.lion_ptree ~init:Vega.lion_init ~step:(fun p st ->
+          Vega.lion_step p ~lr:lr2 st);
+      row "muon" grads Vega.sgd_ptree ~init:Vega.muon_init ~step:(fun p st ->
+          Vega.muon_step p ~lr:lr2 st);
+      row "adam" grads Vega.adam_ptree ~init:Vega.adam_init ~step:(fun p st ->
+          Vega.adam_step p ~lr:lr2 st);
+      row "lamb" grads Vega.adam_ptree ~init:Vega.lamb_init ~step:(fun p st ->
+          Vega.lamb_step p ~lr:lr2 st);
+      row "adan" grads ~kept:[ "1.prev_grads.0" ] Vega.adan_ptree
+        ~init:Vega.adan_init ~step:(fun p st -> Vega.adan_step p ~lr:lr2 st);
+      row "adafactor, factored," grads Vega.adafactor_ptree
+        ~init:(fun p x -> Vega.adafactor_init p x)
+        ~step:(fun p st -> Vega.adafactor_step p ~lr:lr2 st);
+      test (label "lbfgs" grads)
+        (mixed_in_place ~kept:[ "grads.0"; "grads.1" ] grads
+           (Vega.lbfgs_ptree p) ~init:(Vega.lbfgs_init p ~history:4)
+           ~update:(fun (st, grads) -> Vega.lbfgs_step p ~lr:lr2 grads st));
+    ]
+  in
+  rows Kept @ rows Donated
+
+(* A baseline, not a promise: the bytes an element a compiled step holds beyond
+   its donated state, as today's compiler schedules it. vega.mli promises only
+   where the results lie (its Memory rule); what else a step stores is tolk's. A
+   row that moves records a change there or in a step's arithmetic, to be
+   explained before the table is corrected. A cell is the growth of
+   [Rune.footprint] between two sizes of a leaf over the growth in elements, so
+   the scalars a step holds cancel. "alone" takes the gradients as an argument
+   the caller keeps; "full" computes them in the program, as the gradient of
+   [sum ((x - 0.5)^2) / 2]. A step that refuses the dtype reads "refused". *)
+type stage = Alone | Full
+
+let footprint (type b) stage (dt : (float, b) Nx.dtype) shape s ~init
+    ~(params : _ -> (float, b, Nx.host) Nx.t) ~update =
+  let p = Nx.Ptree.tensor in
+  let leaf () = Nx.ones dt shape in
+  let x = init (leaf ()) in
+  let bytes =
+    match stage with
+    | Alone ->
+        let f = Nx.Ptree.(pair s p @-> returns s) in
+        Rune.footprint f update (Nx.Ptree.donate s x, leaf ())
+    | Full ->
+        let loss x = Nx.div_s (Nx.sum (Nx.square (Nx.sub_s x 0.5))) 2.0 in
+        let step x = update (x, Rune.grad p loss (params x)) in
+        Rune.footprint Nx.Ptree.(s @-> returns s) step (Nx.Ptree.donate s x)
+  in
+  List.fold_left (fun acc (_, n) -> acc + n) 0 bytes
+
+(* A step over [(params, state)], [s] the state's structure. *)
+let paired stage dt shape s ~init ~step =
+  let p = Nx.Ptree.tensor in
+  footprint stage dt shape (Nx.Ptree.pair p s)
+    ~init:(fun x -> (x, init p x))
+    ~params:fst
+    ~update:(fun ((params, st), grads) -> step p st ~params ~grads)
+
+type optimizer =
+  | Sgd
+  | Sgd_momentum
+  | Lars
+  | Lion
+  | Muon
+  | Adam
+  | Adamw
+  | Radam
+  | Lamb
+  | Rmsprop
+  | Rmsprop_momentum
+  | Adagrad
+  | Adan
+  | Adafactor
+  | Adafactor_factored
+  | Lbfgs
+
+(* [bytes o stage dt shape] is the footprint of [o]'s step over a leaf of [dt]
+   and [shape]. *)
+let bytes (type b) o stage (dt : (float, b) Nx.dtype) shape =
+  let p = Nx.Ptree.tensor and lr = lr2 in
+  let at state ~init ~step = paired stage dt shape (state p) ~init ~step in
+  let adafactor_init p x = Vega.adafactor_init p x in
+  match o with
+  | Sgd ->
+      at Vega.sgd_ptree ~init:Vega.sgd_init ~step:(fun p s ->
+          Vega.sgd_step p ~lr s)
+  | Sgd_momentum ->
+      at Vega.sgd_ptree ~init:Vega.sgd_init ~step:(fun p s ->
+          Vega.sgd_step p ~lr ~momentum:0.9 s)
+  | Lars ->
+      at Vega.sgd_ptree ~init:Vega.lars_init ~step:(fun p s ->
+          Vega.lars_step p ~lr s)
+  | Lion ->
+      at Vega.lion_ptree ~init:Vega.lion_init ~step:(fun p s ->
+          Vega.lion_step p ~lr s)
+  | Muon ->
+      at Vega.sgd_ptree ~init:Vega.muon_init ~step:(fun p s ->
+          Vega.muon_step p ~lr s)
+  | Adam ->
+      at Vega.adam_ptree ~init:Vega.adam_init ~step:(fun p s ->
+          Vega.adam_step p ~lr s)
+  | Adamw ->
+      at Vega.adam_ptree ~init:Vega.adamw_init ~step:(fun p s ->
+          Vega.adamw_step p ~lr s)
+  | Radam ->
+      at Vega.adam_ptree ~init:Vega.radam_init ~step:(fun p s ->
+          Vega.radam_step p ~lr s)
+  | Lamb ->
+      at Vega.adam_ptree ~init:Vega.lamb_init ~step:(fun p s ->
+          Vega.lamb_step p ~lr s)
+  | Rmsprop ->
+      at Vega.rmsprop_ptree ~init:Vega.rmsprop_init ~step:(fun p s ->
+          Vega.rmsprop_step p ~lr s)
+  | Rmsprop_momentum ->
+      at Vega.rmsprop_ptree ~init:Vega.rmsprop_init ~step:(fun p s ->
+          Vega.rmsprop_step p ~lr ~momentum:0.9 s)
+  | Adagrad ->
+      at Vega.adagrad_ptree ~init:Vega.adagrad_init ~step:(fun p s ->
+          Vega.adagrad_step p ~lr s)
+  | Adan ->
+      at Vega.adan_ptree ~init:Vega.adan_init ~step:(fun p s ->
+          Vega.adan_step p ~lr s)
+  | Adafactor | Adafactor_factored ->
+      at Vega.adafactor_ptree ~init:adafactor_init ~step:(fun p s ->
+          Vega.adafactor_step p ~lr s)
+  | Lbfgs ->
+      footprint stage dt shape (Vega.lbfgs_ptree p)
+        ~init:(Vega.lbfgs_init p ~history:4)
+        ~params:(fun (s : (_, _) Vega.lbfgs_state) -> s.params)
+        ~update:(fun (s, g) -> Vega.lbfgs_step p ~lr g s)
+
+let test_bytes_baseline () =
+  Compiled.here ();
+  let vector = ([| 256 |], [| 1024 |])
+  and matrix = ([| 16; 16 |], [| 16; 64 |]) in
+  let rows =
+    [
+      ("sgd", Sgd);
+      ("sgd with momentum", Sgd_momentum);
+      ("lars", Lars);
+      ("lion", Lion);
+      ("muon", Muon);
+      ("adam", Adam);
+      ("adamw", Adamw);
+      ("radam", Radam);
+      ("lamb", Lamb);
+      ("rmsprop", Rmsprop);
+      ("rmsprop with momentum", Rmsprop_momentum);
+      ("adagrad", Adagrad);
+      ("adan", Adan);
+      ("adafactor", Adafactor);
+      ("adafactor, factored", Adafactor_factored);
+      ("lbfgs, history 4", Lbfgs);
+    ]
+  in
+  let elements = Array.fold_left ( * ) 1 in
+  let cell (type b) o stage (dt : (float, b) Nx.dtype) =
+    let small, large =
+      match o with Muon | Adafactor_factored -> matrix | _ -> vector
+    in
+    match (bytes o stage dt small, bytes o stage dt large) with
+    | a, b ->
+        let n = elements large - elements small in
+        Printf.sprintf "%.3f" (float_of_int (b - a) /. float_of_int n)
+    | exception Invalid_argument _ -> "refused"
+  in
+  Printf.printf "%-22s %8s %8s %8s %8s %8s %8s\n" "bytes an element" "alone" ""
+    "" "full" "" "";
+  Printf.printf "%-22s %8s %8s %8s %8s %8s %8s\n" "" "bf16" "f16" "f32" "bf16"
+    "f16" "f32";
+  List.iter
+    (fun (name, o) ->
+      let at stage =
+        [
+          cell o stage Nx.bfloat16;
+          cell o stage Nx.float16;
+          cell o stage Nx.float32;
+        ]
+      in
+      Printf.printf "%-22s %s\n" name
+        (String.concat " "
+           (List.map (Printf.sprintf "%8s") (at Alone @ at Full))))
+    rows;
+  expect (output ())
+  @@ __POS_OF__
+       {|
+    bytes an element          alone                       full
+                               bf16      f16      f32     bf16      f16      f32
+    sgd                       0.000    0.000    0.000    0.000    0.000    0.000
+    sgd with momentum         0.000    0.000    0.000    2.000    2.000    0.000
+    lars                      4.000    4.000    4.000    2.000    2.000    4.000
+    lion                      0.000    0.000    0.000    2.000    2.000    4.000
+    muon                      8.000    8.000    8.000    8.000    8.000    8.000
+    adam                      0.000  refused    0.000    2.000  refused    0.000
+    adamw                     0.000  refused    0.000    2.000  refused    0.000
+    radam                     0.000  refused    0.000    2.000  refused    0.000
+    lamb                      4.000  refused    4.000    4.000  refused    4.000
+    rmsprop                   0.000  refused    0.000    2.000  refused    0.000
+    rmsprop with momentum     0.000  refused    0.000    2.000  refused    0.000
+    adagrad                   0.000  refused    0.000    2.000  refused    0.000
+    adan                      2.000  refused    4.000    4.000  refused    4.000
+    adafactor                 0.000  refused    0.000    2.000  refused    0.000
+    adafactor, factored       4.000  refused    4.000    4.000  refused    4.000
+    lbfgs, history 4         18.000   18.000   23.667   18.000   18.000   28.000
+    |}
 
 (* Schedules' numbers are data of their program. [Literal] is vega's
    schedules as they were, each number written into the program as a
@@ -1096,8 +1485,14 @@ let () =
                test_clip_compiles;
            ];
          group "a bfloat16 step draws as eager's" half_tests;
-         group "a donated update's stores compute their draws where they store"
-           half_footprints;
+         group "a donated step stores its results in donated memory"
+           (in_place_tests @ mixed_tests
+           @ [
+               test "adafactor over a leaf cut across devices"
+                 test_adafactor_cut_in_place;
+             ]);
+         group "baseline"
+           [ test "bytes an element a donated step holds" test_bytes_baseline ];
          group "loss scaling"
            [
              test "a loss-scaled step compiles, overflow included"

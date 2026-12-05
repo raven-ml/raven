@@ -20,4 +20,4 @@
  (name test_vega_jit)
  (modules test_vega_jit)
  (package vega)
- (libraries vega vega_compiled nx rig rune windtrap))
+ (libraries vega vega_compiled nx nx.array rig rune windtrap))
