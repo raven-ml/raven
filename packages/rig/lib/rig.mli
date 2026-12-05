@@ -585,7 +585,10 @@ val signaled : t -> int
     device order orders all work. A copy that a driver makes out of its device
     beside its queues ({!Buffer.section-copying}) is ordered as the host's
     access is: after the work submitted before it, and after nothing that
-    another domain submits meanwhile. *)
+    another domain submits meanwhile. Where work that another domain submits
+    meanwhile writes bytes that such a copy or a host access reads, the copy or
+    access reads each of those bytes as it stands at some moment before, during
+    or after that work, and may read different bytes at different moments. *)
 
 (** {2:words Words}
 
