@@ -7624,6 +7624,151 @@ let test_forwarded () =
   equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
   ignore (Sys.opaque_identity (x, w))
 
+(* Under reverse mode a compiled call keeps a value its tangent reads through
+   movements as the fewest bytes they pass through: a pullback holds what the
+   call does and that value. Of [c] and [y], an argument: a product of [c] with
+   [y]'s transpose keeps nothing, [y] read where it lies; with [s = sin y] and
+   [s]'s transpose, [s]; with the first row of [s], the row; with its rows 0 to
+   23 and 8 to 31, [s]; with the transpose of an array the function captures,
+   nothing. Each count is of a compiled function of its own, whose program keeps
+   its last call's buffers. *)
+let test_moved_kept () =
+  let m = 32 in
+  let x = Nx.place Memory.On.on (Nx.ones f32 [| m; m |]) in
+  let y = Nx.place Memory.On.on (Nx.full f32 [| m; m |] 0.5) in
+  let w = Nx.place Memory.On.on (Nx.full f32 [| m; m |] 0.25) in
+  let kept = ref [] in
+  let held keep =
+    let h = Memory.held (fun () -> kept := keep () :: !kept) in
+    ignore (Sys.opaque_identity !kept);
+    kept := [];
+    h
+  in
+  let extra body =
+    let call =
+      held (fun () ->
+          let g = Rune.jit (pair_fn ()) body in
+          Obj.repr (g, g x y))
+    in
+    let pullback =
+      held (fun () ->
+          let g = Rune.jit (pair_fn ()) body in
+          Obj.repr (g, Rune.vjp' (fun c -> g c y) x))
+    in
+    pullback - call
+  in
+  equal ~msg:"an argument's transpose" int 0
+    (extra (fun c y -> Nx.mul c (Nx.transpose y)));
+  equal ~msg:"a value and its transpose" int
+    (4 * m * m)
+    (extra (fun c y ->
+         let s = Nx.sin y in
+         Nx.add (Nx.mul c s) (Nx.mul c (Nx.transpose s))));
+  equal ~msg:"a row of a value" int (4 * m)
+    (extra (fun c y -> Nx.mul c (Nx.slice [ Nx.R (0, 1) ] (Nx.sin y))));
+  let part a b v = Nx.slice [ Nx.R (a, b) ] v in
+  equal ~msg:"two overlapping slices of a value" int
+    (4 * m * m)
+    (extra (fun c y ->
+         let s = Nx.sin y in
+         Nx.add
+           (Nx.pad [| (0, 8); (0, 0) |] 0. (Nx.mul (part 0 24 c) (part 0 24 s)))
+           (Nx.pad [| (8, 0); (0, 0) |] 0. (Nx.mul (part 8 32 c) (part 8 32 s)))));
+  equal ~msg:"a captured array's transpose" int 0
+    (extra (fun c y -> Nx.add (Nx.mul c (Nx.transpose w)) y));
+  (* In a scan's step that computes [s = exp (r * w)] from its row [r] and calls
+     a compiled function of the carry and [s], the scan keeps what the call
+     reads of [s], at the fewest bytes, besides what a call holds. *)
+  let rows = 8 in
+  let xs = Nx.place Memory.On.on (Nx.full f32 [| rows; m; m |] 0.25) in
+  let in_scan body =
+    held (fun () ->
+        let g = Rune.jit (pair_fn ()) body in
+        let step c r = (g c (Nx.exp (Nx.mul r w)), ()) in
+        Obj.repr
+          ( g,
+            Rune.vjp'
+              (fun c ->
+                fst (Rune.scan T.tensor T.tensor T.unit step ~init:c xs))
+              x ))
+  in
+  let call_alone =
+    held (fun () ->
+        let g = Rune.jit (pair_fn ()) (fun c s -> Nx.mul c s) in
+        Obj.repr (g, g x y))
+  in
+  let bytes e = (4 * rows * e) + call_alone in
+  equal ~msg:"in a scan, a computed value's row, broadcast" int (bytes m)
+    (in_scan (fun c s -> Nx.mul c (Nx.broadcast_to [| m; m |] (part 0 1 s))));
+  equal ~msg:"in a scan, a computed value's half" int
+    (bytes (m * m / 2))
+    (in_scan (fun c s ->
+         Nx.concatenate ~axis:0
+           [ Nx.mul (part 0 16 c) (part 0 16 s); part 16 32 c ]));
+  ignore (Sys.opaque_identity (x, y, w, xs))
+
+(* A compiled function of [c] and [x] whose result multiplies [c] by [x], or its
+   square, moved to [c]'s shape: its gradient is the function's. *)
+type moved = {
+  mv : Movements.t;
+  square : bool;
+  m : int;
+  c : float array;
+  x : float array;
+}
+
+let pp_moved ppf c =
+  Format.fprintf ppf "%a of %s, m %d" Movements.pp c.mv
+    (if c.square then "a square" else "an argument")
+    c.m
+
+let moved_cases =
+  let open Gen in
+  let elements = of_list Movements.elements in
+  (let* mv = of_list Movements.all
+   and+ square = bool
+   and+ m = of_list [ 0; 1; 3 ] in
+   let+ c = array ~size:(constant (m * m)) elements
+   and+ x =
+     array
+       ~size:(constant (Array.fold_left ( * ) 1 (Movements.source m mv)))
+       elements
+   in
+   { mv; square; m; c; x })
+  |> with_pp pp_moved
+
+let moved_f mv square m c x =
+  let x = if square then Nx.mul x x else x in
+  Nx.add (Nx.sum (Nx.mul c (Movements.apply m mv x))) (Nx.sum (Nx.mul x x))
+
+let moved_calls =
+  List.concat_map
+    (fun mv ->
+      List.concat_map
+        (fun square ->
+          List.map
+            (fun m ->
+              ((mv, square, m), Rune.jit (pair_fn ()) (moved_f mv square m)))
+            [ 0; 1; 3 ])
+        [ false; true ])
+    Movements.all
+
+let law_moved c =
+  List.iter
+    (fun mv -> cover (Format.asprintf "%a" Movements.pp mv) (c.mv = mv))
+    Movements.all;
+  cover "an empty value" (c.m = 0);
+  let args =
+    ( Nx.create f64 [| c.m; c.m |] c.c,
+      Nx.create f64 (Movements.source c.m c.mv) c.x )
+  in
+  let p = T.(pair tensor tensor) in
+  let grad f = Rune.grad p (fun (c, x) -> f c x) args in
+  let g = List.assoc (c.mv, c.square, c.m) moved_calls in
+  let (rc, rx), (gc, gx) = (grad (moved_f c.mv c.square c.m), grad g) in
+  equal ~msg:"c" bits_t (bits rc) (bits gc);
+  equal ~msg:"x" bits_t (bits rx) (bits gx)
+
 (* A donated argument that the linear part of a compiled call reads is consumed
    by the part computed at the call, which returns it for the pullback, as one
    handle at one argument or at two. *)
@@ -9960,6 +10105,9 @@ let () =
                test_forwarded;
              test "a forwarded donated argument lives on for the pullback"
                test_forwarded_donation;
+             test "a moved value is kept at its fewest bytes" test_moved_kept;
+             prop "grad over moved values is the function's" moved_cases
+               law_moved;
              test "compositions around a call give eager's values"
                test_compositions;
              test "a call derives apart for its seeds' tangents"

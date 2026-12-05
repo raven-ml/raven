@@ -47,6 +47,32 @@ let reorder (p : Program.t) order =
          (Array.sub p.params ni na))
     (Array.to_list p.eqns) ~outputs:p.outputs ~adds:p.adds ~slots:p.slots
 
+let lifted n ~rank (mv : Nx_array.Move.t) : Nx_array.Move.t list =
+  let front v a = Iarray.append (Iarray.of_list [ v ]) a in
+  let shift a = if a < 0 then a else a + 1 in
+  match mv with
+  | Reshape s -> [ Reshape (front n s) ]
+  | Broadcast s ->
+      (* New axes of one element after the leading axis, so that aligning from
+         the right keeps it in front. *)
+      let k = Iarray.length s - rank in
+      let after i = if i < k then -1 else i - k + 1 in
+      let ones =
+        Nx_array.Move.Permute (front 0 (Iarray.init (k + rank) after))
+      in
+      if k = 0 then [ Broadcast (front n s) ]
+      else [ ones; Broadcast (front n s) ]
+  | Permute p -> [ Permute (front 0 (Iarray.map shift p)) ]
+  | Slice rs ->
+      [ Slice (front { Nx_array.Move.start = 0; count = n; step = 1 } rs) ]
+  | Window ws ->
+      [
+        Window
+          (Iarray.map
+             (fun (w : Nx_array.Move.window) -> { w with axis = w.axis + 1 })
+             ws);
+      ]
+
 let pick mask a =
   Array.of_list (List.filteri (fun k _ -> mask.(k)) (Array.to_list a))
 

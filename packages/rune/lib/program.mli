@@ -575,6 +575,10 @@ val holds : (construct -> bool) -> t -> bool
 (** [holds pred p] is [true] iff [pred] holds for a construct of [p] or of a
     program it carries. *)
 
+val select : t -> outputs:int array -> t
+(** [select p ~outputs] is [p] with its outputs [outputs], in order, then its
+    totals' running values out, and every equation of [p]. *)
+
 val prune : t -> outputs:int array -> t
 (** [prune p ~outputs] is [p] with its outputs [outputs], in order, then its
     totals' running values out. It keeps the equations they read, every check,
@@ -687,6 +691,12 @@ type derivation =
           other arguments and the cotangents; to the cotangents of the linear
           arguments that receive one, then the running values out. *)
 
+(** The type for an operation that rearranges or reinterprets a value's elements
+    and computes nothing. *)
+type link =
+  | Moved : Nx_array.Move.t -> link  (** A movement. *)
+  | Bitcast : ('v, 's) Nx.dtype -> link  (** A bitcast to the dtype. *)
+
 type derived = {
   program : t;
   at : site;  (** [program]'s site. *)
@@ -694,10 +704,11 @@ type derived = {
       (** By derivation: which results have a tangent, which have lanes, which
           results are unknown, or which linear arguments receive a
           cotangent. *)
-  linear : (t * site * int option array) option;
-      (** A [Known] derivation's linear part, and for each residual the
-          argument of the known part it is, which the known part does not
-          return, or [None] for one it computes and returns. *)
+  linear : (t * site * (int * (string * link) list) option array) option;
+      (** A [Known] derivation's linear part, and for each value it reads the
+          argument of the known part it is made of and the links that make it,
+          which the known part does not return, or [None] for one the known part
+          computes and returns. *)
 }
 (** The type for derived programs. *)
 
@@ -707,7 +718,9 @@ val derive :
   derivation ->
   form array ->
   (unit ->
-  (t * form array) * bool array * (t * form array * int option array) option) ->
+  (t * form array)
+  * bool array
+  * (t * form array * (int * (string * link) list) option array) option) ->
   derived
 (** [derive ~map s d forms make] is the program of [s] derived by [d] from
     arguments of [forms], made by [make ()] the first time [s] meets [d] and
@@ -994,6 +1007,23 @@ val widen : t -> at:int array -> int -> t
 (** [widen p ~at n] is [p] over [n] arguments, where [p]'s argument [k] is
     argument [at.(k)] and the others are unread, then its totals' running values
     in. *)
+
+(** The type for where an argument {!moved} makes starts: new argument [k], or a
+    value the program reads as a constant. *)
+type origin = Arg of int | Value of value
+
+val moved :
+  t ->
+  first:int ->
+  args:form array ->
+  reads:(origin * (string * link) list) array ->
+  t
+(** [moved p ~first ~args ~reads] is [p] whose arguments [first] to
+    [first + n - 1], [n] the length of [reads], are made of new arguments of
+    [args]' forms, which take their place, and of constants: argument
+    [first + j] is [origin] through each of [links] in turn,
+    [reads.(j) = (origin, links)], each an operation of [p] made by the name
+    given with it. *)
 
 val unite : (t * value array) array -> params:int -> t array * value array
 (** [unite traced ~params] is [(ps, captures)]. Each program of [traced] is over

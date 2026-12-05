@@ -1234,6 +1234,229 @@ let law_compiled (c : compiled) =
       calls_agree (Nx.real f64) (Lazy.force complex_calls) (complex c.shape c.x)
         (complex c.shape c.t) (complex [| 3 |] c.xs) (complex [| 3 |] c.ts) c
 
+(* What reverse mode keeps
+
+   A branch keeps a value its tangent reads through movements as the fewest
+   bytes they pass through, measured on a device of its own: the bytes a
+   pullback holds, beyond the arguments made before it. *)
+
+let held_after kept keep =
+  let held = Rune_support.Memory.held keep in
+  ignore (Sys.opaque_identity !kept);
+  kept := [];
+  held
+
+(* A scan whose step switches on its index row, each step taking a branch that
+   multiplies the carry [c] by values the step reads, stacks what the branch
+   keeps, beyond the rows and the capture [w] it reads where they lie. Of [s =
+   sin w], with [s] and [s]'s transpose, [s] a step; with the first row of [s],
+   the row; with [s] and its first row, [s]; with its rows 0 to 23 and 8 to 31,
+   [s]. Of the row [r] or [w], with it or its transpose, nothing. *)
+let test_moved_kept () =
+  let module Memory = Rune_support.Memory in
+  let m = 32 and rows = 8 in
+  let f32 = Nx.float32 in
+  let x = Nx.place Memory.On.on (Nx.ones f32 [| m; m |]) in
+  let w = Nx.place Memory.On.on (Nx.full f32 [| m; m |] 0.5) in
+  let is = Nx.place Memory.On.on (Nx.full Nx.int32 [| rows |] 1l) in
+  let rs = Nx.place Memory.On.on (Nx.full f32 [| rows; m; m |] 0.25) in
+  let kept = ref [] in
+  let held body =
+    let step c (i, r) =
+      ( Rune.switch T.tensor i [ (fun () -> Nx.neg c); (fun () -> body c w r) ],
+        () )
+    in
+    held_after kept (fun () ->
+        kept :=
+          Rune.vjp'
+            (fun c ->
+              fst
+                (Rune.scan T.tensor
+                   T.(pair tensor tensor)
+                   T.unit step ~init:c (is, rs)))
+            x
+          :: !kept)
+  in
+  (* The bytes of the result and [k] values of [m; m] and [e] more elements a
+     step. *)
+  let bytes ?(e = 0) k = 4 * ((m * m) + (rows * ((m * m * k) + e))) in
+  let part a b v = Nx.slice [ Nx.R (a, b) ] v in
+  equal ~msg:"a value and its transpose" int (bytes 1)
+    (held (fun c w _ ->
+         let s = Nx.sin w in
+         Nx.add (Nx.mul c s) (Nx.mul c (Nx.transpose s))));
+  equal ~msg:"a row of a value" int (bytes ~e:m 0)
+    (held (fun c w _ -> Nx.mul c (part 0 1 (Nx.sin w))));
+  equal ~msg:"a value and a row of it" int (bytes 1)
+    (held (fun c w _ ->
+         let s = Nx.sin w in
+         Nx.add (Nx.mul c s) (Nx.mul c (part 0 1 s))));
+  equal ~msg:"two overlapping slices of a value" int (bytes 1)
+    (held (fun c w _ ->
+         let s = Nx.sin w in
+         Nx.add
+           (Nx.pad [| (0, 8); (0, 0) |] 0. (Nx.mul (part 0 24 c) (part 0 24 s)))
+           (Nx.pad [| (8, 0); (0, 0) |] 0. (Nx.mul (part 8 32 c) (part 8 32 s)))));
+  equal ~msg:"the row" int (bytes 0) (held (fun c _ r -> Nx.mul c r));
+  equal ~msg:"the row's transpose" int (bytes 0)
+    (held (fun c _ r -> Nx.mul c (Nx.transpose r)));
+  equal ~msg:"a captured array's transpose" int (bytes 0)
+    (held (fun c w _ -> Nx.mul c (Nx.transpose w)));
+  (* The step computes [s = exp (r * w)] and the branch reads it: the scan keeps
+     what the branch reads of [s], at the fewest bytes. *)
+  let held_computed body =
+    let step c (i, r) =
+      let s = Nx.exp (Nx.mul r w) in
+      (Rune.switch T.tensor i [ (fun () -> Nx.neg c); (fun () -> body c s) ], ())
+    in
+    held_after kept (fun () ->
+        kept :=
+          Rune.vjp'
+            (fun c ->
+              fst
+                (Rune.scan T.tensor
+                   T.(pair tensor tensor)
+                   T.unit step ~init:c (is, rs)))
+            x
+          :: !kept)
+  in
+  equal ~msg:"a computed value's row, broadcast" int (bytes ~e:m 0)
+    (held_computed (fun c s ->
+         Nx.mul c (Nx.broadcast_to [| m; m |] (part 0 1 s))));
+  equal ~msg:"a computed value's half" int
+    (bytes ~e:(m * m / 2) 0)
+    (held_computed (fun c s ->
+         Nx.concatenate ~axis:0
+           [ Nx.mul (part 0 16 c) (part 0 16 s); part 16 32 c ]));
+  ignore (Sys.opaque_identity (x, w, is, rs))
+
+(* Compiled, over an index the trace does not know: a gradient through a branch
+   that reads [s = sin c] and [s]'s transpose holds what one that reads [s]
+   twice does. *)
+let test_moved_compiled () =
+  Rune_support.Compiled.here ();
+  let m = 64 in
+  let x = Nx.ones Nx.float32 [| m; m |] in
+  let footprint body =
+    let g x =
+      (* [1], as every sum here is finite. *)
+      let i = Nx.cast Nx.int32 (Nx.isfinite (Nx.sum x)) in
+      Rune.grad T.tensor
+        (fun c ->
+          Nx.sum
+            (Rune.switch T.tensor i
+               [ (fun () -> Nx.neg c); (fun () -> body c (Nx.sin c)) ]))
+        x
+    in
+    List.fold_left
+      (fun bytes (r, k) -> if Rig.equal r Rig.host then bytes + k else bytes)
+      0
+      (Rune.footprint T.(tensor @-> returns tensor) g x)
+  in
+  equal ~msg:"a value and its transpose" int
+    (footprint (fun c s -> Nx.add (Nx.mul c s) (Nx.mul c s)))
+    (footprint (fun c s -> Nx.add (Nx.mul c s) (Nx.mul c (Nx.transpose s))))
+
+(* A branch whose result multiplies [c] by [v] moved to [c]'s shape, and adds
+   the sum of [v]'s squares, [v] an argument or its square. *)
+type moved_value = Argument | Square
+
+let pp_moved_value ppf v =
+  Format.pp_print_string ppf
+    (match v with Argument -> "an argument" | Square -> "a square")
+
+let moved_branch m mv v (c, x) =
+  let x = match v with Argument -> x | Square -> Nx.mul x x in
+  Nx.add
+    (Nx.sum (Nx.mul c (Rune_support.Movements.apply m mv x)))
+    (Nx.sum (Nx.mul x x))
+
+let moved_pair = T.(pair tensor tensor)
+
+let moved_switched m mv v k (c, x) =
+  Rune.switch T.tensor
+    (Nx.scalar Nx.int32 (Int32.of_int k))
+    [ (fun () -> Nx.sum (Nx.mul c c)); (fun () -> moved_branch m mv v (c, x)) ]
+
+type moved = {
+  mv : Rune_support.Movements.t;
+  v : moved_value;
+  k : int;  (** The branch taken. *)
+  m : int;
+  c : float array;
+  x : float array;
+}
+
+let pp_moved ppf c =
+  Format.fprintf ppf "%a of %a, branch %d, m %d" Rune_support.Movements.pp c.mv
+    pp_moved_value c.v c.k c.m
+
+let moved_gen ms =
+  let open Gen in
+  let elements = of_list Rune_support.Movements.elements in
+  (let* mv = of_list Rune_support.Movements.all
+   and+ v = of_list [ Argument; Square ]
+   and+ k = of_list [ 0; 1 ]
+   and+ m = of_list ms in
+   let n = Array.fold_left ( * ) 1 (Rune_support.Movements.source m mv) in
+   let+ c = array ~size:(constant (m * m)) elements
+   and+ x = array ~size:(constant n) elements in
+   { mv; v; k; m; c; x })
+  |> with_pp pp_moved
+
+let moved_args c =
+  ( Nx.create f64 [| c.m; c.m |] c.c,
+    Nx.create f64 (Rune_support.Movements.source c.m c.mv) c.x )
+
+(* The gradient through the switch, and the taken branch's own. *)
+let moved_grads c =
+  let args = moved_args c in
+  let taken =
+    if c.k = 0 then fun (c, _) -> Nx.sum (Nx.mul c c)
+    else moved_branch c.m c.mv c.v
+  in
+  (args, Rune.grad moved_pair taken args)
+
+let moved_covers c =
+  List.iter
+    (fun mv ->
+      cover (Format.asprintf "%a" Rune_support.Movements.pp mv) (c.mv = mv))
+    Rune_support.Movements.all;
+  cover "the moved branch" (c.k = 1)
+
+let law_moved c =
+  moved_covers c;
+  cover "an empty value" (c.m = 0);
+  let args, (gc, gx) = moved_grads c in
+  let sc, sx = Rune.grad moved_pair (moved_switched c.m c.mv c.v c.k) args in
+  equal ~msg:"c" close gc sc;
+  equal ~msg:"x" close gx sx
+
+(* One compiled gradient per movement, value and branch, at [m = 3]. *)
+let moved_jits =
+  List.concat_map
+    (fun mv ->
+      List.concat_map
+        (fun v ->
+          List.map
+            (fun k ->
+              ( (mv, v, k),
+                lazy
+                  (Rune.jit
+                     T.(moved_pair @-> returns moved_pair)
+                     (Rune.grad moved_pair (moved_switched 3 mv v k))) ))
+            [ 0; 1 ])
+        [ Argument; Square ])
+    Rune_support.Movements.all
+
+let law_moved_compiled c =
+  Rune_support.Compiled.here ();
+  moved_covers c;
+  let args, (gc, gx) = moved_grads c in
+  let sc, sx = Lazy.force (List.assoc (c.mv, c.v, c.k) moved_jits) args in
+  equal ~msg:"c" close gc sc;
+  equal ~msg:"x" close gx sx
+
 (* rune.mli's Paths chosen by data: an array the taken branch gives no
    derivative, where the other branch gives one, receives none from a switch
    that reads its index, and [+0.] from one whose index is traced, under jit: a
@@ -1305,6 +1528,14 @@ let () =
          test "a switch compiles under jit" test_compiled;
          test "a later branch updates the results of the one before"
            test_branch_storage;
+         test "a moved value is kept at its fewest bytes" test_moved_kept;
+         test "compiled, a moved value is kept at its fewest bytes"
+           test_moved_compiled;
+         prop "grad over moved values is the taken branch's"
+           (moved_gen [ 0; 1; 3 ])
+           law_moved;
+         prop "jit of grad over moved values is the taken branch's"
+           (moved_gen [ 3 ]) law_moved_compiled;
          prop ~examples:written_examples
            "a switch is its taken branch written out" cases law_written;
          prop ~examples:lanes_examples "each lane is its own branch written out"

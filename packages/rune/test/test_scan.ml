@@ -2731,6 +2731,402 @@ let test_residuals () =
   (* Held to the end, so that no measurement sees them collected. *)
   ignore (Sys.opaque_identity (x, w, xs))
 
+(* Reverse mode keeps a value the tangent reads through movements or bitcasts at
+   the fewest bytes they pass through: a row or a capture where it lies, a value
+   the step computes once, a row of it alone where the step reads nothing else
+   of it, and the value itself where the pieces read of it take as many bytes or
+   more. *)
+let test_moved_residuals () =
+  let m = 32 and rows = 8 in
+  let x = Nx.place Memory.On.on (Nx.ones f32 [| m; m |]) in
+  let w = Nx.place Memory.On.on (Nx.full f32 [| m; m |] 0.5) in
+  let xs = Nx.place Memory.On.on (Nx.full f32 [| rows; m; m |] 0.25) in
+  let kept = ref [] in
+  let held step =
+    held_after kept (fun () ->
+        kept :=
+          Rune.vjp'
+            (fun c -> fst (Rune.scan T.tensor T.tensor T.unit step ~init:c xs))
+            x
+          :: !kept)
+  in
+  (* The bytes of [k] carries and [e] more elements. *)
+  let bytes ?(e = 0) k = 4 * ((m * m * k) + e) in
+  (* The result alone. *)
+  equal ~msg:"a transpose of a row" int (bytes 1)
+    (held (fun c r -> (Nx.mul c (Nx.transpose r), ())));
+  equal ~msg:"two reshapes of a capture" int (bytes 1)
+    (held (fun c _ ->
+         (Nx.mul c (Nx.reshape [| m; m |] (Nx.reshape [| m * m |] w)), ())));
+  (* The result and each step's square of its row. *)
+  equal ~msg:"a value and its transpose" int
+    (bytes (1 + rows))
+    (held (fun c r ->
+         let s = Nx.mul r r in
+         (Nx.add (Nx.mul c s) (Nx.mul c (Nx.transpose s)), ())));
+  (* The result and each step's sums, [m] elements. *)
+  equal ~msg:"a broadcast of a value" int
+    (bytes ~e:(rows * m) 1)
+    (held (fun c r ->
+         (Nx.mul c (Nx.sum ~axes:[ 1 ] ~keepdims:true (Nx.mul r r)), ())));
+  (* The result and each step's first row of its square, [m] elements. *)
+  equal ~msg:"a row of a value" int
+    (bytes ~e:(rows * m) 1)
+    (held (fun c r -> (Nx.mul c (Nx.slice [ Nx.R (0, 1) ] (Nx.mul r r)), ())));
+  (* The result and each step's square, which a bitcast there and back reads. *)
+  equal ~msg:"a value and a bitcast of it" int
+    (bytes (1 + rows))
+    (held (fun c r ->
+         let s = Nx.mul r r in
+         let b = Nx.bitcast f32 (Nx.bitcast Nx.int32 s) in
+         (Nx.add (Nx.mul c s) (Nx.mul c b), ())));
+  (* The result and each step's square, which the slice reads. *)
+  equal ~msg:"a value and a row of it" int
+    (bytes (1 + rows))
+    (held (fun c r ->
+         let s = Nx.mul r r in
+         (Nx.add (Nx.mul c s) (Nx.mul c (Nx.slice [ Nx.R (0, 1) ] s)), ())));
+  let part a b v = Nx.slice [ Nx.R (a, b) ] v in
+  (* The result and each step's square, as its rows 0 to 23 and 8 to 31 would
+     take more bytes. *)
+  equal ~msg:"two overlapping slices of a value" int
+    (bytes (1 + rows))
+    (held (fun c r ->
+         let s = Nx.mul r r in
+         let top = Nx.mul (part 0 24 c) (part 0 24 s)
+         and bottom = Nx.mul (part 8 32 c) (part 8 32 s) in
+         ( Nx.add
+             (Nx.pad [| (0, 8); (0, 0) |] 0. top)
+             (Nx.pad [| (8, 0); (0, 0) |] 0. bottom),
+           () )));
+  (* The result and each step's top half of its square, which a row of the half
+     is read through. *)
+  equal ~msg:"a half of a value and a row of the half" int
+    (bytes ~e:(rows * m * m / 2) 1)
+    (held (fun c r ->
+         let h = part 0 16 (Nx.mul r r) in
+         ( Nx.concatenate ~axis:0
+             [
+               Nx.mul (part 0 16 c) h;
+               Nx.mul (part 16 17 c) (part 0 1 h);
+               part 17 32 c;
+             ],
+           () )));
+  (* A scan in the step reads each row of a value the step computes through
+     movements: the outer scan keeps what it reads of the value, at the fewest
+     bytes. *)
+  let columns a b v = Nx.slice [ Nx.A; Nx.R (a, b) ] v in
+  equal ~msg:"a scan in the step reading a half of each row of a value" int
+    (bytes ~e:(rows * m * m / 2) 1)
+    (held (fun c r ->
+         let half c row =
+           let h = Nx.broadcast_to [| m; 16 |] (part 0 16 row) in
+           ( Nx.concatenate ~axis:1
+               [ Nx.mul (columns 0 16 c) h; columns 16 32 c ],
+             () )
+         in
+         (fst (Rune.scan T.tensor T.tensor T.unit half ~init:c (Nx.mul r r)), ())));
+  ignore (Sys.opaque_identity (x, w, xs))
+
+(* A step whose carry [c] of shape [m; m] is multiplied by a value moved to that
+   shape, and whose output is that value squared, so that the tangent reads the
+   value both moved and as it is. The value is a row, a capture, a product of
+   the two the step computes, or a second carry the step negates. *)
+type base = Row | Capture | Computed | Carry
+
+let bases = [ Row; Capture; Computed; Carry ]
+
+let pp_base ppf b =
+  Format.pp_print_string ppf
+    (match b with
+    | Row -> "a row"
+    | Capture -> "a capture"
+    | Computed -> "a computed value"
+    | Carry -> "a carry")
+
+let moved_step m mv base w (c, d) r =
+  let v =
+    match base with
+    | Row -> r
+    | Capture -> w
+    | Computed -> Nx.mul r w
+    | Carry -> d
+  in
+  ((Nx.mul c (Movements.apply m mv v), Nx.neg d), Nx.mul v v)
+
+let moved_objective f p =
+  let (c, d), ys = f p in
+  Nx.add (Nx.add (Nx.sum c) (Nx.sum d)) (Nx.sum ys)
+
+(* The scan and its fold, of [((c0, d0), (xs, w))]. *)
+let moved_loops m mv base =
+  let p = T.(pair (pair tensor tensor) (pair tensor tensor)) in
+  let scanned ((c, d), (xs, w)) =
+    Rune.scan
+      T.(pair tensor tensor)
+      T.tensor T.tensor (moved_step m mv base w) ~init:(c, d) xs
+  in
+  let folded ((c, d), (xs, w)) =
+    let n = (Nx.shape xs).(0) in
+    let (c, d), ys = fold (moved_step m mv base w) ~init:(c, d) xs in
+    let ys =
+      if n = 0 then Nx.zeros f32 (Array.append [| 0 |] (Movements.source m mv))
+      else Nx.stack ys
+    in
+    ((c, d), ys)
+  in
+  (p, scanned, folded)
+
+(* One compiled gradient per movement and base, at [m = 3] and 3 rows. *)
+let moved_m = 3
+and moved_rows = 3
+
+let moved_jits =
+  List.concat_map
+    (fun mv ->
+      List.map
+        (fun b ->
+          let p, scanned, _ = moved_loops moved_m mv b in
+          ( (mv, b),
+            lazy
+              (Rune.jit
+                 T.(p @-> returns p)
+                 (Rune.grad p (moved_objective scanned))) ))
+        bases)
+    Movements.all
+
+type moved_case = {
+  mv : Movements.t;
+  base : base;
+  m : int;
+  n : int;
+  operands : float array array;  (** Of [c0], [d0], [xs] and [w]. *)
+}
+
+let moved_shapes { mv; m; n; _ } =
+  let s = Movements.source m mv in
+  [ [| m; m |]; s; Array.append [| n |] s; s ]
+
+let moved_case_gen ~m ~n mv base =
+  let open Gen in
+  let shapes = moved_shapes { mv; base; m; n; operands = [||] } in
+  let+ operands =
+    all
+      (List.map
+         (fun s ->
+           array
+             ~size:(Gen.constant (Operand.numel s))
+             (of_list Movements.elements))
+         shapes)
+  in
+  { mv; base; m; n; operands = Array.of_list operands }
+
+let pp_moved_case ppf c =
+  Format.fprintf ppf "%a of %a, m %d, %d rows" Movements.pp c.mv pp_base c.base
+    c.m c.n
+
+let moved_cases =
+  let open Gen in
+  (let* mv = of_list Movements.all and+ base = of_list bases in
+   let* m = of_list [ 0; 1; 3 ] and+ n = of_list [ 0; 1; 3 ] in
+   moved_case_gen ~m ~n mv base)
+  |> with_pp pp_moved_case
+
+let moved_compiled_cases =
+  let open Gen in
+  (let* mv = of_list Movements.all and+ base = of_list bases in
+   moved_case_gen ~m:moved_m ~n:moved_rows mv base)
+  |> with_pp pp_moved_case
+
+(* Each movement and each base at least once: a row's and a stack's moved by
+   rows, a capture's whole, and a carry's. *)
+let moved_examples =
+  List.mapi
+    (fun i (mv, base) ->
+      let c = { mv; base; m = moved_m; n = moved_rows; operands = [||] } in
+      let operands =
+        Array.of_list
+          (List.mapi
+             (fun k s ->
+               Array.init (Operand.numel s) (fun j ->
+                   List.nth Movements.elements
+                     ((i + (3 * k) + j) mod List.length Movements.elements)))
+             (moved_shapes c))
+      in
+      { c with operands })
+    [
+      (Movements.Transpose, Computed);
+      (Reshape, Row);
+      (Slice, Capture);
+      (Flip, Carry);
+      (Broadcast, Row);
+      (Chained, Computed);
+      (Bitcast, Capture);
+    ]
+
+let moved_covers c =
+  List.iter
+    (fun mv -> cover (Format.asprintf "%a" Movements.pp mv) (c.mv = mv))
+    Movements.all;
+  List.iter (fun b -> cover (Format.asprintf "%a" pp_base b) (c.base = b)) bases
+
+(* [c]'s arguments, its loops, and the bits of a gradient. *)
+let moved_parts c =
+  let leaf k s = Nx.create f32 s c.operands.(k) in
+  let shapes = Array.of_list (moved_shapes c) in
+  let x =
+    ( (leaf 0 shapes.(0), leaf 1 shapes.(1)),
+      (leaf 2 shapes.(2), leaf 3 shapes.(3)) )
+  in
+  let p, scanned, folded = moved_loops c.m c.mv c.base in
+  let bits4 ((a, b), (e, f)) = [ bits a; bits b; bits e; bits f ] in
+  let grad f = outcome (fun () -> bits4 (Rune.grad p (moved_objective f) x)) in
+  (x, scanned, folded, bits4, grad)
+
+let moved_t = outcome_t (list (lenient ~nan:false))
+
+(* The gradient of a scan whose step reads values through movements is its
+   fold's. *)
+let law_moved c =
+  moved_covers c;
+  cover "no row" (c.n = 0);
+  cover "an empty value" (c.m = 0);
+  let _, scanned, folded, _, grad = moved_parts c in
+  equal moved_t (grad folded) (grad scanned)
+
+(* Compiled, it is still the fold's. *)
+let law_moved_compiled c =
+  moved_covers c;
+  let x, _, folded, bits4, grad = moved_parts c in
+  let g = List.assoc (c.mv, c.base) moved_jits in
+  equal moved_t (grad folded)
+    (compiled ~rows:c.n (fun () -> outcome (fun () -> bits4 (Lazy.force g x))))
+
+(* The scan reading moved values in other constructs: its step switching on an
+   index row, the scan in a scan's step, in a switch in a scan's step, and its
+   gradient under vmap. *)
+type around = Switched | Nested | In_switch | Mapped
+
+let arounds = [ Switched; Nested; In_switch; Mapped ]
+
+let pp_around ppf a =
+  Format.pp_print_string ppf
+    (match a with
+    | Switched -> "its step switching on its row"
+    | Nested -> "in a scan"
+    | In_switch -> "in a switch in a scan's step"
+    | Mapped -> "under vmap")
+
+(* [c]'s scan in [a], or with [~loops:false] every loop and switch written out,
+   as a function of [((c0, d0), (xs, w))]. Branch 0 of a switch negates the
+   carries. Under vmap, the scan alone. *)
+let around a ~loops c =
+  let out = T.(pair (pair tensor tensor) tensor) in
+  let switch i branches =
+    if loops then Rune.switch out i branches
+    else List.nth branches (Int32.to_int (Nx.item [] i)) ()
+  in
+  let _, scanned, folded = moved_loops c.m c.mv c.base in
+  let plain = if loops then scanned else folded in
+  let rows step ~init xs =
+    if loops then
+      Rune.scan T.(pair tensor tensor) T.tensor T.tensor step ~init xs
+    else
+      let cd, ys = fold step ~init xs in
+      (cd, Nx.stack ys)
+  in
+  (* The scan within a step, its outputs summed. *)
+  let inner w xs cd =
+    let cd, ys = plain (cd, (xs, w)) in
+    (cd, Nx.sum ys)
+  in
+  let negated (c, d) y = ((Nx.neg c, Nx.neg d), y) in
+  match a with
+  | Mapped -> plain
+  | Nested ->
+      fun (cd, (xs, w)) ->
+        rows (fun cd _ -> inner w xs cd) ~init:cd (Nx.zeros f32 [| 2 |])
+  | In_switch ->
+      fun (cd, (xs, w)) ->
+        rows
+          (fun cd i ->
+            switch (Nx.cast Nx.int32 i)
+              [
+                (fun () -> negated cd (Nx.sum (fst cd)));
+                (fun () -> inner w xs cd);
+              ])
+          ~init:cd
+          (Nx.create f32 [| 2 |] [| 1.; 0. |])
+  | Switched ->
+      fun (cd, (xs, w)) ->
+        let n = (Nx.shape xs).(0) in
+        let is =
+          Nx.create Nx.int32 [| n |]
+            (Array.init n (fun k -> Int32.of_int ((k + 1) mod 2)))
+        in
+        let either cd (r, i) =
+          switch i
+            [
+              (fun () -> negated cd (Nx.mul r r));
+              (fun () -> moved_step c.m c.mv c.base w cd r);
+            ]
+        in
+        if loops then
+          Rune.scan
+            T.(pair tensor tensor)
+            T.(pair tensor tensor)
+            T.tensor either ~init:cd (xs, is)
+        else
+          let rec go k cd ys =
+            if k = n then (cd, ys)
+            else
+              let cd, y = either cd (Nx.get [ k ] xs, Nx.get [ k ] is) in
+              go (k + 1) cd (y :: ys)
+          in
+          let cd, ys = go 0 cd [] in
+          let row = Array.append [| 0 |] (Movements.source c.m c.mv) in
+          (cd, if n = 0 then Nx.zeros f32 row else Nx.stack (List.rev ys))
+
+(* The gradient of the scan in each construct is the loops' written out. *)
+let law_around (a, c) =
+  moved_covers c;
+  List.iter (fun b -> cover (Format.asprintf "%a" pp_around b) (a = b)) arounds;
+  cover "a NaN" (Array.exists (Array.exists Float.is_nan) c.operands);
+  cover "an infinity"
+    (Array.exists
+       (Array.exists (fun x -> Float.abs x = Float.infinity))
+       c.operands);
+  let x, _, _, _, grad = moved_parts c in
+  let scanned = around a ~loops:true c and folded = around a ~loops:false c in
+  match a with
+  | Switched | Nested | In_switch ->
+      let g = grad scanned in
+      cover "a gradient" (match g with Value _ -> true | Raised _ -> false);
+      equal moved_t (grad folded) g
+  | Mapped ->
+      let p = T.(pair (pair tensor tensor) (pair tensor tensor)) in
+      let flat ((a, b), (e, f)) =
+        Nx.concatenate ~axis:0 (List.map (Nx.reshape [| -1 |]) [ a; b; e; f ])
+      in
+      let (c0, d0), rest = x in
+      let lane f c0 = flat (Rune.grad p (moved_objective f) ((c0, d0), rest)) in
+      let lanes = [ c0; Nx.neg c0 ] in
+      equal moved_t
+        (outcome (fun () -> [ bits (Nx.stack (List.map (lane folded) lanes)) ]))
+        (outcome (fun () ->
+             [ bits (Rune.vmap' (lane scanned) (Nx.stack lanes)) ]))
+
+let around_cases =
+  let open Gen in
+  (let* a = of_list arounds
+   and+ mv = of_list Movements.all
+   and+ base = of_list bases in
+   let* m = of_list [ 0; 1; 3 ] and+ n = of_list [ 0; 1; 3 ] in
+   let+ c = moved_case_gen ~m ~n mv base in
+   (a, c))
+  |> with_pp (fun ppf (a, c) ->
+      Format.fprintf ppf "%a, %a" pp_moved_case c pp_around a)
+
 (* A compiled scan over a stack of weights that is a transposed view, an
    argument of the program, reads each row where it lies: the program holds
    its carry, its result and a step's hidden values, and no copy of the
@@ -2937,6 +3333,14 @@ let () =
          group "what reverse mode keeps"
            [
              test "a step's carry, but no row or capture" test_residuals;
+             test "a moved value is kept at its fewest bytes"
+               test_moved_residuals;
+             prop "grad over moved values is the fold's" moved_cases law_moved;
+             prop ~examples:moved_examples
+               "jit of grad over moved values is the fold's"
+               moved_compiled_cases law_moved_compiled;
+             prop "grad over moved values in other constructs is the loops'"
+               around_cases law_around;
              test "a strided stack is read in place" test_strided_rows;
              test "a strided row read in a nested scan" test_strided_row_nested;
              test "a carry that sums gradients holds one gradient"

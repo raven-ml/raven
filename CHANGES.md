@@ -712,6 +712,9 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- Reverse mode over `Rune.scan`, `Rune.iterate`, `Rune.jit` and a traced
+  `Rune.switch` keeps a value read through movements once, at the fewest bytes
+  they pass through. A step reading `w` and `Nx.transpose w` keeps `w` once.
 - Under `Rune.jit`, a scan's widened row or a remat's widened result that a
   remat or a scan inside computes is stored narrow, as the `bfloat16` gradient
   of `float32` weights a `Rune.remat` in a scan's step returns.

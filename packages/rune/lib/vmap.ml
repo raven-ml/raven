@@ -605,24 +605,10 @@ let move (type v s d) i n ~by mv (x : (v, s, d) Nx.t) () =
   let b = batch i n x in
   let eval mv b = Prim.eval ~by (Move (mv, b)) in
   let y =
-    match (mv : M.t) with
-    | Reshape s -> eval (Reshape (lead n s)) b
-    | Broadcast s ->
-        (* New axes of one element between the lane axis and [x]'s, so that
-           aligning from the right keeps the lane axis in front. *)
-        let k = Iarray.length s - Nx.ndim x in
-        let b =
-          if k = 0 then b
-          else
-            let after i = if i < k then -1 else i - k + 1 in
-            eval (Permute (lead 0 (Iarray.init (k + Nx.ndim x) after))) b
-        in
-        eval (Broadcast (lead n s)) b
-    | Permute p ->
-        let shift a = if a < 0 then a else a + 1 in
-        eval (Permute (lead 0 (Iarray.map shift p))) b
-    | Slice rs -> eval (Slice (lead (every n) rs)) b
-    | Window ws -> eval (Window (Iarray.map shift_window ws)) b
+    List.fold_left
+      (fun b mv -> eval mv b)
+      b
+      (Loops.lifted n ~rank:(Nx.ndim x) mv)
   in
   [| Batch (Program.V y) |]
 

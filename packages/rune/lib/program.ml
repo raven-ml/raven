@@ -213,6 +213,10 @@ end)
 
 type ('v, 's, 'd) Nx.Prim.payload += Var : int -> ('v, 's, 'd) Nx.Prim.payload
 
+type link =
+  | Moved : Nx_array.Move.t -> link
+  | Bitcast : ('v, 's) Nx.dtype -> link
+
 type addition =
   | Addition :
       ('v, 's, 'd) total * ('v, 's, 'd) Nx.Prim.form * ('v, 's, 'd) Nx.Prim.form
@@ -396,7 +400,7 @@ and derived = {
   program : t;
   at : site;
   flags : bool array;
-  linear : (t * site * int option array) option;
+  linear : (t * site * (int * (string * link) list) option array) option;
 }
 
 (* Whether an equation emits, itself or in a program it carries. *)
@@ -1832,6 +1836,12 @@ and lane_names shape i =
 
 (* Pruning *)
 
+and select p ~outputs =
+  remade
+    ~outputs:
+      (Array.append (Array.map (fun k -> p.outputs.(k)) outputs) (tail p))
+    p
+
 and prune p ~outputs =
   let owner = p.owner in
   let live = Array.make p.slots false in
@@ -2015,6 +2025,104 @@ let widen (p : t) ~at n =
     params = Array.append params (slice p.params np (Array.length p.params));
     slots = !next;
   }
+
+type origin = Arg of int | Value of value
+
+let moved_apart (p : t) ~first ~args ~reads =
+  let owner = p.owner and na = Array.length args in
+  let nmoves = Array.fold_left (fun a (_, ms) -> a + List.length ms) 0 reads in
+  (* The new arguments take variables [0] to [na - 1] and the links' results the
+     next ones, in order; [p]'s variables follow. An argument read as a value
+     itself is that value. *)
+  let shift = na + nmoves in
+  let renamed = Array.init p.slots (fun k -> k + shift) in
+  let values = Hashtbl.create 1 in
+  let next = ref na and prologue = ref [] in
+  let var (type v s d) (y : (v, s, d) Nx.t) =
+    match Nx.Prim.payload owner y with
+    | Some (Var n) -> n
+    | _ -> invalid_arg "Rune: a moved parameter"
+  in
+  let emit (type r) by (op : r Nx.Prim.t) =
+    let base = !next in
+    incr next;
+    let y =
+      Nx.Prim.results ~by
+        (fun _ form -> Nx.Prim.traced owner form (Var base))
+        op
+    in
+    prologue := Op { by; op; base } :: !prologue;
+    y
+  in
+  Array.iteri
+    (fun j (origin, links) ->
+      let param = p.params.(first + j) in
+      let start =
+        match origin with
+        | Arg s ->
+            let (F f) = args.(s) in
+            V (Nx.Prim.traced owner f (Var s))
+        | Value v -> v
+      in
+      match (origin, links) with
+      | Value v, [] -> Hashtbl.replace values param v
+      | _ ->
+          let (V y) =
+            List.fold_left
+              (fun (V x) (by, link) ->
+                match link with
+                | Moved mv -> V (emit by (Nx.Prim.Move (mv, x)))
+                | Bitcast dt -> V (emit by (Nx.Prim.Bitcast (dt, x))))
+              start links
+          in
+          renamed.(param) <- var y)
+    reads;
+  let m =
+    {
+      f =
+        (fun (type v s d) (x : (v, s, d) Nx.t) : (v, s, d) Nx.t ->
+          match Nx.Prim.payload owner x with
+          | Some (Var k) -> (
+              match Hashtbl.find_opt values k with
+              | Some v -> like x v
+              | None -> Nx.Prim.traced owner (Nx.Prim.form x) (Var renamed.(k)))
+          | _ -> x);
+    }
+  in
+  let eqns =
+    Array.map
+      (function
+        | Op { by; op; base } ->
+            Op { by; op = Nx.Prim.map m.f op; base = base + shift }
+        | Do { c; base } -> Do { c = map_operands m c; base = base + shift })
+      p.eqns
+  in
+  let nr = Array.length reads in
+  let params =
+    Array.concat
+      [
+        Array.map (fun k -> renamed.(k)) (slice p.params 0 first);
+        Array.init na Fun.id;
+        Array.map
+          (fun k -> renamed.(k))
+          (slice p.params (first + nr) (Array.length p.params));
+      ]
+  in
+  make ~owner ~params
+    (List.rev_append !prologue (Array.to_list eqns))
+    ~outputs:(map_values m p.outputs) ~adds:p.adds ~slots:(p.slots + shift)
+
+let moved (p : t) ~first ~args ~reads =
+  (* Each argument its own new one, read as it is: [p] itself. *)
+  let own j = function
+    | Arg s, [] -> s = j
+    | Arg _, _ :: _ | Value _, _ -> false
+  in
+  if
+    Array.length args = Array.length reads
+    && Array.for_all Fun.id (Array.mapi own reads)
+  then p
+  else moved_apart p ~first ~args ~reads
 
 let unite traced ~params =
   let union = ref [] in

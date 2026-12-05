@@ -1436,6 +1436,31 @@ let rec walk ~name ~fn (p : Program.t) consts cts =
       | Some v -> like x v
       | None -> invalid_arg (name ^ ": a tangent is read as a constant")
   in
+  (* An operation over constants alone computes forward and its results are
+     constants: a construct's linear part reads a value its known part keeps
+     through the movements that make it ({!Trace}). *)
+  let constant op =
+    let read = ref false and linear = ref false in
+    Prim.iteri
+      (fun _ x ->
+        read := true;
+        if lin x then linear := true)
+      op;
+    !read && not !linear
+  in
+  Array.iter
+    (function
+      | Op { by; op; base } when constant op ->
+          let op = Prim.map const op in
+          let r = Prim.eval ~by op in
+          let at = ref base in
+          Prim.iter_results
+            (fun y ->
+              bound.(!at) <- Some (V y);
+              incr at)
+            op r
+      | Op _ | Do _ -> ())
+    p.eqns;
   (* Every cotangent lies at its primal's placement: a variable's is placed
      there before its equation transposes it. Two contributions cut apart, or on
      two sets, are placed there before they are added; a whole one is added

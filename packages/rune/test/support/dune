@@ -33,7 +33,8 @@
   unreached
   row_sets
   donations
-  compiled)
+  compiled
+  movements)
  (libraries
   nx
   nx_array

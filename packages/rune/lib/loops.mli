@@ -33,6 +33,11 @@ val reorder : Program.t -> int array -> Program.t
 (** [reorder p order] is [p] whose argument [k] is [p]'s argument [order.(k)],
     its totals' running values in last as in [p]. *)
 
+val lifted : int -> rank:int -> Nx_array.Move.t -> Nx_array.Move.t list
+(** [lifted n ~rank m] is the movements that apply [m], a movement of arrays of
+    rank [rank], to each of [n] such arrays stacked along a new leading axis,
+    which they keep in front. *)
+
 val pick : bool array -> 'a array -> 'a array
 (** [pick mask a] is the elements of [a] where [mask] holds, in order. [mask]
     must be at least as long as [a]. *)

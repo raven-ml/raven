@@ -187,10 +187,12 @@ solve's own operations have none (the Roots section).
 
 ## Rematerialization
 
-Reverse mode keeps the values a step's tangent operations read. `remat` keeps a
-function's arguments and captures instead and computes its intermediates again
-in the backward pass, so it computes more and keeps less. Every transformation
-sees `remat s f` as it sees `f`, so the gradient is unchanged:
+Reverse mode keeps the values a step's tangent operations read, a value read
+through movements at the fewest bytes they pass through, once (the Reverse
+mode section of [`rune.mli`](../lib/rune.mli)). `remat` keeps a function's
+arguments and captures instead and computes its intermediates again in the
+backward pass, so it computes more and keeps less. Every transformation sees
+`remat s f` as it sees `f`, so the gradient is unchanged:
 
 ```ocaml {.run}
 let layer =

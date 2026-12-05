@@ -521,6 +521,29 @@ val jvp :
     of an elementwise function computed in one loop, its operands, from which
     the backward pass computes its intermediates again.
 
+    A {!scan}'s or an {!iterate}'s step, a compiled call ({!val-jit}) and a
+    {!switch} that a traced function records ({!section-tracing}) keep each such
+    value once. A value that movements (a transpose, a reshape, a slice, a flip,
+    a broadcast) or bitcasts make of another is read through them, and the
+    backward pass makes it again. A read starts at the smallest value its
+    movements pass through, the first of equals, or at an earlier value on its
+    way that is another read's smallest. Where the values that the reads of one
+    value start at take at least its bytes, those reads start at that value. A
+    kept value smaller than the value its movements start from is stored afresh.
+    So a step that reads [w] and its transpose keeps [w] once, one that reads a
+    broadcast of a sum keeps the sum, one that reads a row of a value it
+    computes and nothing else of it keeps the row, and one that reads two
+    overlapping slices of a value keeps the value.
+
+    A step, a call and a switch keep no constant they read. A read whose
+    movements start from a row or a capture of the step, an argument of a call
+    that consumes no donated argument ({!section-donation}), or a capture of the
+    switch keeps nothing either. The scope around makes the value the read
+    starts at, for rows the stack of them, and keeps it by the same rule. So a
+    step whose switch reads a row of a value the step computes keeps the row.
+    Elsewhere the record keeps a moved value as a view, and so the value it
+    views.
+
     The backward pass computes no cotangent for an operand of an elementwise
     operation or of a contraction that the differentiation does not track
     ({!section-derivatives}), as a matrix the function captures, and allocates
@@ -1177,9 +1200,11 @@ end
     carry arrays that have one at the call or that a step gives one. Reverse
     mode runs the loop once forward, keeping of each step the values its
     tangent's operations read (of an elementwise function computed in one loop,
-    its operands) and none of the rows' or captures' own, then runs the step's
-    transpose in reverse. A captured array's cotangent is the sum over the steps
-    of each step's, added in reverse order of the steps.
+    its operands), then runs the step's transpose in reverse. The transpose
+    reads a row or a capture where it lies, and a value read through movements
+    from the fewest bytes they pass through ({!section-reverse}). A captured
+    array's cotangent is the sum over the steps of each step's, added in reverse
+    order of the steps.
 
     {b Draws.} A key the step captures is the same at every step, and so are
     its draws. Fresh draws come from a key that differs per step: a row of
