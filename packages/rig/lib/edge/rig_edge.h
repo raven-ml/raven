@@ -6,10 +6,10 @@
 /* Handing work to a device from C.
 
    A device's driver keeps its C state for one device, [self], whose first
-   member is a pointer to the driver's struct rig_driver: six functions
+   member is a pointer to the driver's struct rig_driver: eight functions
    in the shapes rig_room_fn, rig_submit_fn, rig_commit_fn, rig_settle_fn,
-   rig_measures_fn and rig_trim_fn, which rig calls with [self] and the
-   structures below.
+   rig_measures_fn, rig_trim_fn, rig_copy_out_fn and rig_copy_out_wait_fn,
+   which rig calls with [self] and the structures below.
    The section "The C functions" of rig_edge.mli states what each must do
    and how rig calls them. This header gives their C shapes and the layout
    of what they are handed. rig calls them without the OCaml runtime: they
@@ -215,6 +215,19 @@ typedef int rig_measures_fn(void *self, uint64_t v, uint64_t *out,
    functions: [trim]). With [trim] NULL, rig gives nothing back. */
 typedef void rig_trim_fn(void *self);
 
+/* Starts the [n] copy parts at [parts] outside the device's queues, into
+   memory the device maps, and sets [*ticket] to the copy's ticket, which
+   rig_copy_out_wait_fn waits for (rig_edge.mli, The C functions:
+   [copy_out]). A failure sets [*failure] as a submission's. A driver that
+   copies only on its queues sets [copy_out] and [copy_out_wait] to NULL. */
+typedef int rig_copy_out_fn(void *self, const struct rig_part *parts, int n,
+                            uint64_t *ticket, const char **failure);
+
+/* Returns once the copy out of [ticket] writes no more, every byte there if
+   it answers RIG_OK (rig_edge.mli, The C functions: [copy_out_wait]). */
+typedef int rig_copy_out_wait_fn(void *self, uint64_t ticket,
+                                 const char **failure);
+
 /* A driver's functions, which the first member of its state for each
    device points to. */
 struct rig_driver {
@@ -224,6 +237,8 @@ struct rig_driver {
   rig_settle_fn *settle;
   rig_measures_fn *measures;
   rig_trim_fn *trim;
+  rig_copy_out_fn *copy_out;
+  rig_copy_out_wait_fn *copy_out_wait;
 };
 
 /* The functions of the driver whose C state for one device is [self]. */

@@ -260,6 +260,11 @@ struct polled_run {
   struct timed *timed;
   int ncopies; /* each copy part run, the first [LAST_COPIES] */
   struct rig_part copies[LAST_COPIES];
+  /* Each part a copy out was given, the first [LAST_COPIES], with the index
+     of its call among the copy out's calls. */
+  int nouts, out_calls, interrupt_out;
+  int out_call[LAST_COPIES];
+  struct rig_part outs[LAST_COPIES];
   /* The queue and the first [LAST_AFTER] afters of each part of the last
      submit, its first [LAST_PARTS]. */
   int nlayout;
@@ -277,7 +282,8 @@ struct polled_run {
    reads it, as its [signaled] counts a fallible call, and its run state,
    NULL once stopped. */
 struct polled {
-  const struct rig_driver *driver; /* first */
+  const struct rig_driver *driver; /* first: [table] */
+  struct rig_driver table;
   _Atomic uint64_t *word;
   _Atomic uint64_t own;
   lock_t mu;         /* guards the fields below and [run]'s */
@@ -291,6 +297,9 @@ struct polled {
   intnat fail_from; /* the step from which every call fails, or 0 */
   intnat refuse_from, refuse_to; /* the steps from one below the other refuse */
   char why[64]; /* what a hand-over failing from [fail_from] reports */
+  int outs_running; /* copies out started and not waited for */
+  int outs_most;    /* the most [outs_running] held */
+  int out_gated, out_waiters; /* [copy_out_wait] blocks while gated */
   struct polled_run *run;
   struct polled *prev, *next; /* in the list of every device ([all]) */
   int room_gated, room_waiters;     /* [room] blocks while gated */
@@ -314,14 +323,14 @@ static rig_submit_fn polled_submit;
 static rig_commit_fn polled_commit;
 static rig_settle_fn polled_settle;
 static rig_trim_fn polled_trim;
+static rig_copy_out_fn polled_copy_out;
+static rig_copy_out_wait_fn polled_copy_out_wait;
 
+/* A device's driver, which a device made without a trim or with a copy out
+   changes in its own copy before rig copies it at the open. */
 static const struct rig_driver polled_driver = {
     polled_room, polled_submit, polled_commit, polled_settle, NULL,
-    polled_trim};
-
-/* The driver of a device made without a trim. */
-static const struct rig_driver polled_untrimmed = {
-    polled_room, polled_submit, polled_commit, polled_settle, NULL, NULL};
+    polled_trim, NULL, NULL};
 
 /* What rig must not do, as Polled sees it: read or free twice a word of
    the driver's own after rig freed it, free a word in its array, hand a
@@ -446,7 +455,8 @@ value rig_test_polled_new(value v_capacity, value v_may_block,
     free(r);
     caml_raise_out_of_memory();
   }
-  p->driver = &polled_driver;
+  p->table = polled_driver;
+  p->driver = &p->table;
   lock_init(&p->mu);
   cond_init(&p->cv);
   cond_init(&p->work);
@@ -464,7 +474,53 @@ value rig_test_polled_new(value v_capacity, value v_may_block,
 /* Gives the device a driver with no trim. rig copies a driver at the open,
    so this comes before it. */
 value rig_test_polled_untrimmed(value v_p) {
-  Polled_val(v_p)->driver = &polled_untrimmed;
+  Polled_val(v_p)->table.trim = NULL;
+  return Val_unit;
+}
+
+/* Gives the device a driver with a copy out, before the open. */
+value rig_test_polled_copies_out(value v_p) {
+  Polled_val(v_p)->table.copy_out = polled_copy_out;
+  Polled_val(v_p)->table.copy_out_wait = polled_copy_out_wait;
+  return Val_unit;
+}
+
+/* Makes the device's [copy_out_wait] block, if [v_gated], until it is called
+   with false. */
+value rig_test_polled_gate_out(value v_p, value v_gated) {
+  struct polled *p = Polled_val(v_p);
+  lock(&p->mu);
+  p->out_gated = Bool_val(v_gated);
+  cond_broadcast(&p->cv);
+  unlock(&p->mu);
+  return Val_unit;
+}
+
+/* The number of the device's [copy_out_wait] calls under way, those blocked at
+   the gate included. */
+value rig_test_polled_out_waiters(value v_p) {
+  struct polled *p = Polled_val(v_p);
+  lock(&p->mu);
+  int n = p->out_waiters;
+  unlock(&p->mu);
+  return Val_int(n);
+}
+
+/* The most copies out the device held started and not waited for. */
+value rig_test_polled_outs_most(value v_p) {
+  struct polled *p = Polled_val(v_p);
+  lock(&p->mu);
+  int n = p->outs_most;
+  unlock(&p->mu);
+  return Val_int(n);
+}
+
+/* Makes the device's next copy out raise SIGINT in its thread. */
+value rig_test_polled_interrupt_out(value v_p) {
+  struct polled *p = Polled_val(v_p);
+  lock(&p->mu);
+  if (p->run != NULL) p->run->interrupt_out = 1;
+  unlock(&p->mu);
   return Val_unit;
 }
 
@@ -704,6 +760,42 @@ value rig_test_polled_copies(value v_p) {
     Store_field(c, 6, Val_bool(s[i].copy.fill));
     Store_field(c, 7, Val_int(s[i].copy.byte));
     Store_field(a, i, c);
+  }
+  CAMLreturn(a);
+}
+
+/* Each part the device's copy out was given, the first LAST_COPIES, as
+   pairs of the index of its call and its fields, as [rig_test_polled_copies]
+   gives them. */
+value rig_test_polled_outs(value v_p) {
+  CAMLparam1(v_p);
+  CAMLlocal3(a, c, e);
+  struct polled *p = Polled_val(v_p);
+  struct rig_part s[LAST_COPIES];
+  int calls[LAST_COPIES];
+  int n = 0;
+  lock(&p->mu);
+  if (p->run != NULL) {
+    n = p->run->nouts;
+    memcpy(s, p->run->outs, (size_t)n * sizeof *s);
+    memcpy(calls, p->run->out_call, (size_t)n * sizeof *calls);
+  }
+  unlock(&p->mu);
+  a = caml_alloc_tuple((mlsize_t)n);
+  for (int i = 0; i < n; i++) {
+    c = caml_alloc_tuple(8);
+    Store_field(c, 0, Val_int(s[i].copy.local));
+    Store_field(c, 1, Val_bool(s[i].copy.device_memory));
+    Store_field(c, 2, Val_long((intnat)s[i].copy.width));
+    Store_field(c, 3, Val_long((intnat)s[i].copy.rows));
+    Store_field(c, 4, Val_long((intnat)s[i].copy.src_pitch));
+    Store_field(c, 5, Val_long((intnat)s[i].copy.dst_pitch));
+    Store_field(c, 6, Val_bool(s[i].copy.fill));
+    Store_field(c, 7, Val_int(s[i].copy.byte));
+    e = caml_alloc_tuple(2);
+    Store_field(e, 0, Val_int(calls[i]));
+    Store_field(e, 1, c);
+    Store_field(a, i, e);
   }
   CAMLreturn(a);
 }
@@ -1165,6 +1257,79 @@ static int polled_submit(void *self, uint64_t v, const struct rig_wait *waits,
   return committed ? RIG_COMMITTED : RIG_OK;
 }
 
+/* A started copy out: its parts, which its wait copies. */
+struct out_job {
+  int n;
+  struct rig_part parts[];
+};
+
+/* Starts a copy out: keeps the parts, which the wait copies on its thread,
+   outside the queue, as memory the host addresses, so a byte is there only
+   once rig waited. A fallible call, which fails as the hand-over does once
+   [rig_test_polled_fail_at]'s failure began, and which raises SIGINT in its
+   thread first if [rig_test_polled_interrupt_out] asked. A stopped device
+   fails, since rig never calls it on a lost device. */
+static int polled_copy_out(void *self, const struct rig_part *parts, int n,
+                           uint64_t *ticket, const char **failure) {
+  struct polled *p = self;
+  struct out_job *job = malloc(sizeof *job + (size_t)n * sizeof *parts);
+  if (job == NULL) {
+    *failure = "no memory for a copy out";
+    return RIG_FAILED;
+  }
+  lock(&p->mu);
+  struct polled_run *r = p->run;
+  if (r == NULL) {
+    unlock(&p->mu);
+    free(job);
+    *failure = "a copy out of a stopped device";
+    return RIG_FAILED;
+  }
+  if (step(p) == STEP_FAIL) {
+    unlock(&p->mu);
+    free(job);
+    *failure = p->why;
+    return RIG_FAILED;
+  }
+  int interrupt = r->interrupt_out;
+  r->interrupt_out = 0;
+  for (int i = 0; i < n && r->nouts < LAST_COPIES; i++) {
+    r->out_call[r->nouts] = r->out_calls;
+    r->outs[r->nouts++] = parts[i];
+  }
+  r->out_calls++;
+  if (++p->outs_running > p->outs_most) p->outs_most = p->outs_running;
+  unlock(&p->mu);
+  job->n = n;
+  memcpy(job->parts, parts, (size_t)n * sizeof *parts);
+  *ticket = (uint64_t)(uintptr_t)job;
+  if (interrupt) raise(SIGINT);
+  return RIG_OK;
+}
+
+/* Copies a started copy out's parts, unless the device faulted since
+   ([rig_test_polled_fail_at]), which fails it with the bytes unwritten. */
+static int polled_copy_out_wait(void *self, uint64_t ticket,
+                                const char **failure) {
+  struct polled *p = self;
+  struct out_job *job = (struct out_job *)(uintptr_t)ticket;
+  lock(&p->mu);
+  p->out_waiters++;
+  while (p->out_gated) cond_wait(&p->cv, &p->mu);
+  p->out_waiters--;
+  int failed = p->fail_from > 0 && p->steps >= p->fail_from;
+  unlock(&p->mu);
+  if (!failed)
+    for (int i = 0; i < job->n; i++) move_part(&job->parts[i]);
+  free(job);
+  lock(&p->mu);
+  p->outs_running--;
+  unlock(&p->mu);
+  if (!failed) return RIG_OK;
+  *failure = p->why;
+  return RIG_FAILED;
+}
+
 /* A commit of uncommitted values fails as [rig_test_polled_fail_commit]
    asked, or as the hand-over does once [rig_test_polled_fail_at]'s failure
    began, without counting a call. */
@@ -1252,6 +1417,11 @@ value rig_test_polled_bind(value v_p, value v_word, value v_start,
 value rig_test_polled_stop(value v_p) {
   struct polled *p = Polled_val(v_p);
   lock(&p->mu);
+  if (p->outs_running > 0) {
+    fprintf(stderr, "Polled: a stop while %d copies out run\n",
+            p->outs_running);
+    abort();
+  }
   struct polled_run *r = p->run;
   p->run = NULL;
   if (r != NULL)

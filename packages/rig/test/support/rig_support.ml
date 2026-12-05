@@ -10,6 +10,11 @@ external polled_edge : polled -> nativeint = "rig_test_polled_edge"
 external polled_grows : polled -> int -> unit = "rig_test_polled_grows"
 external polled_untimed : polled -> unit = "rig_test_polled_untimed"
 external polled_untrimmed : polled -> unit = "rig_test_polled_untrimmed"
+external polled_copies_out : polled -> unit = "rig_test_polled_copies_out"
+external polled_interrupt_out : polled -> unit = "rig_test_polled_interrupt_out"
+external polled_outs_most : polled -> int = "rig_test_polled_outs_most"
+external polled_gate_out : polled -> bool -> unit = "rig_test_polled_gate_out"
+external polled_out_waiters : polled -> int = "rig_test_polled_out_waiters"
 
 external polled_limit_rows : polled -> int -> unit
   = "rig_test_polled_limit_rows"
@@ -44,6 +49,10 @@ external polled_layout : polled -> int array = "rig_test_polled_layout"
 external polled_copies :
   polled -> (int * bool * int * int * int * int * bool * int) array
   = "rig_test_polled_copies"
+
+external polled_outs :
+  polled -> (int * (int * bool * int * int * int * int * bool * int)) array
+  = "rig_test_polled_outs"
 
 external polled_kernel : string -> nativeint = "rig_test_polled_kernel"
 
@@ -643,14 +652,14 @@ module Polled = struct
   include Driver
 
   let make ?(capacity = 1024) ?grows ?(trim = true) ?(copies = true)
-      ?(host_visible = true) ?(mapped = true) ?(addresses = true)
-      ?(transport = false) ?(peers = true) ?(maps_host = true)
-      ?(alignment = 4096) ?(granules = [ (0, 4) ]) ?cache_bytes ?compute_units
-      ?(counters = []) ?(budget = 1 lsl 30) ?(memory = max_int)
-      ?(window = max_int)
-      ?(may_block = false) ?(completion = `Host) ?(waits_on = [])
-      ?(answer = `Stopped) ?(runs = `When_slept) ?(lag = 1) ?(timed = true)
-      ?hang_ms ?(capability = Rig_edge.Capability (capability_key, ())) ?bus
+      ?(copies_out = false) ?(host_visible = true) ?(mapped = true)
+      ?(addresses = true) ?(transport = false) ?(peers = true)
+      ?(maps_host = true) ?(alignment = 4096) ?(granules = [ (0, 4) ])
+      ?cache_bytes ?compute_units ?(counters = []) ?(budget = 1 lsl 30)
+      ?(memory = max_int) ?(window = max_int) ?(may_block = false)
+      ?(completion = `Host) ?(waits_on = []) ?(answer = `Stopped)
+      ?(runs = `When_slept) ?(lag = 1) ?(timed = true) ?hang_ms
+      ?(capability = Rig_edge.Capability (capability_key, ())) ?bus
       ?(arch = "polled") () =
     if lag < 1 then invalid_arg "Polled.make: lag is below 1";
     let limits = function
@@ -716,6 +725,7 @@ module Polled = struct
     if runs = `Itself then polled_start d.c;
     Option.iter (polled_grows d.c) grows;
     if not trim then polled_untrimmed d.c;
+    if copies_out then polled_copies_out d.c;
     if not timed then polled_untimed d.c;
     d
 
@@ -731,15 +741,15 @@ module Polled = struct
       make = (fun ~word -> Ok (bind ?start d ~word));
     }
 
-  let open_ ?capacity ?grows ?trim ?copies ?host_visible ?mapped ?addresses
-      ?transport ?peers ?maps_host ?alignment ?granules ?cache_bytes
+  let open_ ?capacity ?grows ?trim ?copies ?copies_out ?host_visible ?mapped
+      ?addresses ?transport ?peers ?maps_host ?alignment ?granules ?cache_bytes
       ?compute_units ?budget ?memory ?window ?may_block ?completion ?waits_on
       ?answer ?runs ?lag ?timed ?hang_ms ?bus ?arch name =
     let p =
-      make ?capacity ?grows ?trim ?copies ?host_visible ?mapped ?addresses
-        ?transport ?peers ?maps_host ?alignment ?granules ?cache_bytes
-        ?compute_units ?budget ?memory ?window ?may_block ?completion ?waits_on
-        ?answer ?runs ?lag ?timed ?hang_ms ?bus ?arch ()
+      make ?capacity ?grows ?trim ?copies ?copies_out ?host_visible ?mapped
+        ?addresses ?transport ?peers ?maps_host ?alignment ?granules
+        ?cache_bytes ?compute_units ?budget ?memory ?window ?may_block
+        ?completion ?waits_on ?answer ?runs ?lag ?timed ?hang_ms ?bus ?arch ()
     in
     match Rig.open_ (opener name p) with
     | Ok d -> (d, p)
@@ -810,27 +820,41 @@ module Polled = struct
     fill : char option;
   }
 
-  let copies d =
+  (* A copy part's fields as the stubs give them. *)
+  let copy (local, device_memory, width, rows, src_pitch, dst_pitch, fill, c) =
     let none, src, dst = rig_local () in
-    let side k =
-      if k = none then `None
-      else if k = src then `Src
-      else if k = dst then `Dst
+    let local =
+      if local = none then `None
+      else if local = src then `Src
+      else if local = dst then `Dst
       else invalid_arg "Polled.copies: an unknown copy_local"
     in
-    let copy (local, device_memory, width, rows, src_pitch, dst_pitch, fill, c)
-        =
-      {
-        local = side local;
-        device_memory;
-        width;
-        rows;
-        src_pitch;
-        dst_pitch;
-        fill = (if fill then Some (Char.chr c) else None);
-      }
+    {
+      local;
+      device_memory;
+      width;
+      rows;
+      src_pitch;
+      dst_pitch;
+      fill = (if fill then Some (Char.chr c) else None);
+    }
+
+  let copies d = List.map copy (Array.to_list (polled_copies d.c))
+
+  let copies_out d =
+    let rec calls k = function
+      | [] -> []
+      | parts ->
+          let call, rest = List.partition (fun (i, _) -> i = k) parts in
+          List.map (fun (_, c) -> copy c) call :: calls (k + 1) rest
     in
-    List.map copy (Array.to_list (polled_copies d.c))
+    calls 0 (Array.to_list (polled_outs d.c))
+
+  let interrupt_out d = polled_interrupt_out d.c
+  let outs_most d = polled_outs_most d.c
+  let gate_out d = polled_gate_out d.c true
+  let open_out d = polled_gate_out d.c false
+  let out_waiters d = polled_out_waiters d.c
 
   type launch = {
     groups : int * int * int;

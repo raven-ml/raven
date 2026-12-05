@@ -235,7 +235,7 @@ static const int residency_family = 6;
 
 static const struct rig_driver driver = {
     rig_metal_room, rig_metal_submit, rig_metal_commit, NULL, NULL,
-    rig_metal_trim};
+    rig_metal_trim, NULL, NULL};
 
 /* A device whose word is the 8 bytes at [word], its values starting after
    theirs. */

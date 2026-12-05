@@ -18,14 +18,16 @@
 
     rig reads a device's {!type-facts} once, when the device opens. It then
     calls the driver's OCaml functions to allocate and map memory, to load code,
-    to grow its queues and to give back what they no longer use, and six C
-    functions of the driver to run work, read its times and shrink its queues
-    ({!section-calls}). [room] returns whether a submission's parts fit the
-    device's queues, [submit] places them on the queues as the work of the next
-    value of the device's timeline, and [commit] lets that work run. [settle]
-    writes the times of work that ran, [measures] its counters, and [trim] gives
-    back what the queues grew into. A driver may leave any of these three
-    [NULL].
+    to grow its queues and to give back what they no longer use, and eight C
+    functions of the driver to run work, read its times, shrink its queues and
+    copy out of the device ({!section-calls}). [room] returns whether a
+    submission's parts fit the device's queues, [submit] places them on the
+    queues as the work of the next value of the device's timeline, and [commit]
+    lets that work run. [settle] writes the times of work that ran, [measures]
+    its counters, [trim] gives back what the queues grew into, and [copy_out]
+    starts a copy of the device's memory beside its queues, which
+    [copy_out_wait] waits for. A driver may leave [settle], [measures] and
+    [trim] [NULL], and [copy_out] and [copy_out_wait] together.
 
     A device reports progress in its {e timeline word}, eight bytes of memory
     that hold a value of the device's timeline. [Rig]'s preamble and Timelines
@@ -46,9 +48,10 @@
        device's word ({!type-opener}) and reads the new device's facts.}
     {- rig allocates, maps and frees memory, loads and unloads code, and
        hands work to the device through the C functions.}
-    {- rig loses the device for a {!Driver.Fault}, a failed [submit] or
-       [commit], a hang, a close, a failure of the process, a fork, or the
-       loss of a device whose value its queue waits for.}
+    {- rig loses the device for a {!Driver.Fault}, a failed [submit],
+       [commit], [copy_out] or [copy_out_wait], a hang, a close, a failure
+       of the process, a fork, or the loss of a device whose value its queue
+       waits for.}
     {- rig calls {!Driver.stop} once no call of the driver is in flight on
        the device ({!Driver}). Once the word shows the device's last
        submitted value, the last value rig gave the driver's [submit], rig
@@ -252,8 +255,8 @@ type 'region facts = {
 
 (** {1:calls The C functions}
 
-    A driver's [struct rig_driver] holds six C functions, which rig calls
-    with the facts' [edge]. They return the constants of [rig_edge.h].
+    A driver's [struct rig_driver] holds eight C functions, which rig calls with
+    the facts' [edge]. They return the constants of [rig_edge.h].
     {ul
     {- [room] is given the parts and the number of waits the [submit]
        after it is given. It returns [RIG_FITS] if the parts and the waits
@@ -338,14 +341,43 @@ type 'region facts = {
        so a growth that answered [Grown] stays for its [room]. [trim] may be
        [NULL]: rig then gives back none of the driver's growth at a
        {!Rig.free_cache}, and the driver's interface states how long its
-       growth stays.}}
+       growth stays.}
+    {- [copy_out] is given copy parts of kind [RIG_COPY], whose sources are
+       the device's memory and whose destinations are memory the device
+       maps, and starts copying their rows as [submit] would, part after
+       part, outside the device's queues: on an engine of its own, waiting
+       for none of the queues' work, and moving no word. The parts name no
+       queue: [queue] is [-1] and [nafter] [0]. No destination byte is a
+       source byte or lies in two parts, and the parts of one call copy at
+       most 32 MiB in all. It sets [*ticket] to a value of its choice, which
+       names the copy, and returns [RIG_OK], or [RIG_FAILED], which loses
+       the device, and then starts nothing and sets no ticket. rig calls it
+       only once the work that writes the sources and every use of the
+       destinations have completed, as the word shows, and while no work it
+       orders writes a source or uses a destination, so the copy runs
+       beside the device's work. The driver makes every value the word
+       shows visible to the copy: the copy reads every write of that
+       value's work. rig never calls it on a lost device.}
+    {- [copy_out_wait] is given a ticket that [copy_out] set, and returns
+       once that copy writes no more: [RIG_OK] once every byte is there and
+       visible to the host, or [RIG_FAILED], which loses the device, with
+       the bytes unspecified. rig calls it once for each ticket, also once
+       the device is lost, and before the device's stop, which never runs
+       while a copy out is started and not waited for. A driver that
+       declares [hang_ms] returns [RIG_FAILED] once a wait has run
+       [hang_ms] milliseconds, and the copy then writes no more.}}
 
-    rig calls the six one at a time for each device, with [room] before
-    each [submit]. They must call no function of the OCaml runtime and read
-    no OCaml value, since rig may call them with the runtime released. A
-    [submit], [commit], [settle] or [measures] that returns [RIG_FAILED] sets
-    [*failure] to the driver's message, which must live as long as the
-    device.
+    rig calls the first six one at a time for each device, with [room] before
+    each [submit]. It may call [copy_out] and [copy_out_wait] from several
+    domains at once, at any time relative to the other six, holding none of
+    its locks, and with several copies started; a driver that runs one copy
+    at a time serialises the calls itself. [copy_out] and [copy_out_wait]
+    may be [NULL], both: rig then copies out of the device on its queues.
+    The eight must call no function of the OCaml runtime and read no OCaml
+    value, since rig may call them with the runtime released. A [submit],
+    [commit], [settle], [measures], [copy_out] or [copy_out_wait] that
+    returns [RIG_FAILED] sets [*failure] to the driver's message, which must
+    live as long as the device.
 
     Each submission holds [RIG_SCRATCH] bytes of {e scratch} for each of its
     parts, which rig hands to [room] and [submit] with the parts. Either may

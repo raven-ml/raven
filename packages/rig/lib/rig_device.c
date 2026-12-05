@@ -1198,6 +1198,104 @@ value caml_rig_exit(value v_d) {
   return Val_unit;
 }
 
+/* Copying out */
+
+/* The parts of a copy out that the stack holds; more go in memory of the C
+   library. */
+#define OUT_PARTS 16
+
+/* Whether [v_d]'s driver copies out of the device ([rig_copy_out_fn]). */
+value caml_rig_copies_out(value v_d) {
+  struct rig_device *d = Device_val(v_d);
+  return Val_bool(d->driver.copy_out != NULL &&
+                  d->driver.copy_out_wait != NULL);
+}
+
+/* Loses [d] for a copy out's failure [why], which the driver gave, as a
+   failed submit does. The caller's count goes on. */
+static void out_failed(struct rig_device *d, const char *why) {
+  char *copy = copy_string(why != NULL ? why : "the driver's copy out failed");
+  lose_ending(d, copy != NULL ? copy : no_memory_why, copy != NULL, 1, 0, 0);
+}
+
+/* Starts [v_d]'s driver's copy of the rows of each box of [v_boxes], a
+   Def.box whose fields C reads in order, from the buffer [v_src] into the
+   buffer [v_dst], both named as [v_d] names them, outside its queues
+   ([rig_copy_out_fn]), with the domain lock released. Box [i]'s rows go
+   packed into [v_dst] from byte [v_base] plus [v_ats]'s [i]th. The ticket
+   goes into the 64-bit word [v_slot] of the bytes [v_tickets]. The caller
+   counts the call and holds no lock of rig's. A failure loses [v_d]. Answers
+   whether the copy started. [v_tickets] is a root: the bytes may move while
+   the runtime is released. */
+value caml_rig_copy_out(value v_d, value v_src, value v_dst, value v_boxes,
+                        value v_ats, value v_base, value v_tickets,
+                        value v_slot) {
+  CAMLparam1(v_tickets);
+  struct rig_device *d = Device_val(v_d);
+  int n = (int)Wosize_val(v_boxes);
+  uint64_t base = (uint64_t)Long_val(v_base);
+  struct rig_part stack[OUT_PARTS];
+  struct rig_part *parts = stack;
+  if (n > OUT_PARTS) {
+    parts = malloc((size_t)n * sizeof *parts);
+    if (parts == NULL) caml_raise_out_of_memory();
+  }
+  struct rig_side src, dst;
+  rig_buffer_side(v_src, 0, &src);
+  rig_buffer_side(v_dst, 0, &dst);
+  for (int i = 0; i < n; i++) {
+    value x = Field(v_boxes, i);
+    struct rig_part *p = &parts[i];
+    memset(p, 0, sizeof *p);
+    p->queue = -1;
+    p->kind = RIG_COPY;
+    p->copy.src = src.handle;
+    p->copy.dst = dst.handle;
+    p->copy.width = (uint64_t)Long_val(Field(x, 2));
+    p->copy.rows = (uint64_t)Long_val(Field(x, 3));
+    p->copy.src_offset = src.offset + (uint64_t)Long_val(Field(x, 0));
+    p->copy.src_pitch = (uint64_t)Long_val(Field(x, 4));
+    p->copy.dst_offset =
+        dst.offset + base + (uint64_t)Long_val(Field(v_ats, i));
+    p->copy.dst_pitch = p->copy.width;
+  }
+  const char *why = NULL;
+  uint64_t ticket = 0;
+  caml_enter_blocking_section_no_pending();
+  int r = d->driver.copy_out(d->self, parts, n, &ticket, &why);
+  caml_leave_blocking_section();
+  if (parts != stack) free(parts);
+  if (r != RIG_OK) {
+    out_failed(d, why);
+    CAMLreturn(Val_false);
+  }
+  memcpy(Bytes_val(v_tickets) + 8 * Long_val(v_slot), &ticket, sizeof ticket);
+  CAMLreturn(Val_true);
+}
+
+value caml_rig_copy_out_byte(value *argv, int argn) {
+  (void)argn;
+  return caml_rig_copy_out(argv[0], argv[1], argv[2], argv[3], argv[4],
+                           argv[5], argv[6], argv[7]);
+}
+
+/* Waits, with the domain lock released, for the copy out whose ticket is
+   the 64-bit word [v_slot] of the bytes [v_tickets]
+   ([rig_copy_out_wait_fn]), on a lost device too: once it returns, the copy
+   writes no more. A failure loses [v_d]. Answers whether the copy ran. */
+value caml_rig_copy_out_wait(value v_d, value v_tickets, value v_slot) {
+  struct rig_device *d = Device_val(v_d);
+  uint64_t ticket;
+  memcpy(&ticket, Bytes_val(v_tickets) + 8 * Long_val(v_slot), sizeof ticket);
+  const char *why = NULL;
+  caml_enter_blocking_section_no_pending();
+  int r = d->driver.copy_out_wait(d->self, ticket, &why);
+  caml_leave_blocking_section();
+  if (r == RIG_OK) return Val_true;
+  out_failed(d, why);
+  return Val_false;
+}
+
 /* Spins on [d]'s word, yielding the processor with the domain lock
    released, until it reads [v_target], [d] is lost, or [v_ms] milliseconds
    passed. Answers the last value read. The word and the line live for the

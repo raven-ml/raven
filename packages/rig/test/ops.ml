@@ -191,8 +191,8 @@ let wait_for =
 (* A device whose memory the host does not address, which copied through the
    staging memory both ways once, its mappings of host memory refused: what it
    made for those copies lasts as long as the staging memory, for good. *)
-let staging name =
-  let d, p = P.open_ ~host_visible:false name in
+let staging ?copies_out name =
+  let d, p = P.open_ ~host_visible:false ?copies_out name in
   let on_d = B.create d staged_bytes in
   P.fail_at p 1 (`Refuse 1);
   B.copy ~src:(B.create Rig.host staged_bytes) ~dst:on_d;
@@ -221,6 +221,17 @@ let copy direction =
         let back = B.create Rig.host staged_bytes in
         B.copy ~src:dst ~dst:back;
         equal string (pattern staged_bytes) (bytes back))
+
+(* A copy out of [d] into host memory by [d]'s driver's copy out, beside its
+   queue, read back. *)
+let copy_out =
+  op "copy out by the driver" ~opener:(staging ~copies_out:true) (fun d ->
+      let src = B.create d staged_bytes in
+      B.copy ~src:(filled staged_bytes) ~dst:src;
+      fun _ ->
+        let dst = B.create Rig.host staged_bytes in
+        B.copy ~src ~dst;
+        equal string (pattern staged_bytes) (bytes dst))
 
 (* A fill of [d]'s memory, which the host does not address: one fill part on
    [d]'s copy engine, read back through the staging memory. *)
@@ -375,7 +386,7 @@ let ops =
 
 (* A copy through the staging memory needs [d] to map it, and so does a fill's
    read back. *)
-let staged = [ copy `Into; copy `Out_of; fill ]
+let staged = [ copy `Into; copy `Out_of; copy_out; fill ]
 
 (* The queued copies and fill, each waited for: the copy of boxes on a device's
    copy engine, and the others through staging memory. *)

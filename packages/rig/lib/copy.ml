@@ -988,13 +988,160 @@ let through fn d ps ~writer ~src_side ~dst_side ~ahead ~into ~out_of =
       h1.cursor <- base0 + extent writer ps h1;
       !last)
 
+(* Copying out
+
+   A device whose driver copies out of it fills a host-drained half beside its
+   queues: [out_start] starts a piece's copy and its wait ([out_wait]) ends it,
+   so the driver fills one half while the host moves the other on, as a queue's
+   legs do. Each started piece holds a count on its device from its start to its
+   wait, so the stop never runs while the driver writes a half, and is pending
+   in [outs]: a bit a half, set before the start's mask ends, and its ticket,
+   the 64-bit word of its half. An exception, a signal's landing between the
+   calls included, waits for every pending piece before the halves go back
+   ([settle_out]). *)
+
+external c_copies_out : c -> bool = "caml_rig_copies_out" [@@noalloc]
+
+external c_copy_out :
+  c ->
+  buffer ->
+  buffer ->
+  box array ->
+  int array ->
+  int ->
+  Bytes.t ->
+  int ->
+  bool = "caml_rig_copy_out_byte" "caml_rig_copy_out"
+
+external c_copy_out_wait : c -> Bytes.t -> int -> bool
+  = "caml_rig_copy_out_wait"
+
+type outs = { tickets : Bytes.t; mutable pending : int }
+
+(* Whether [src]'s device is of this machine and its driver copies out of
+   [src]'s memory. *)
+let copies_out src =
+  let d = runner src in
+  Dev.same_machine d Dev.host
+  && c_copies_out d.live.c
+  && (src.mem.dev == d || mine d src.mem <> None)
+
+(* [src] as its device [d] names it. *)
+let out_named d src =
+  if src.mem.dev == d then src
+  else
+    match mine d src.mem with
+    | Some m when m != src.mem -> { src with mem = m }
+    | Some _ | None -> src
+
+(* Starts the copy out of the piece [p] of [src], named [named], into the half
+   [h] from byte [base], as half [i] of [o], after the work that writes
+   [src]. *)
+let out_start d src named h base p o i =
+  host_waits ~into_half:true src h;
+  Dev.enter d;
+  Rig_edge_primitive.mask ();
+  match c_copy_out d.live.c named h p.boxes p.ats base o.tickets i with
+  | true ->
+      o.pending <- o.pending lor (1 lsl i);
+      Rig_edge_primitive.unmask ()
+  | false ->
+      Dev.leave d;
+      Rig_edge_primitive.unmask ();
+      Dev.raise_lost d
+  | exception e ->
+      Dev.leave d;
+      Rig_edge_primitive.unmask ();
+      reraise e
+
+(* Waits for half [i]'s pending piece of [o] and ends its count. *)
+let out_wait d o i =
+  Rig_edge_primitive.mask ();
+  let ran = c_copy_out_wait d.live.c o.tickets i in
+  o.pending <- o.pending land lnot (1 lsl i);
+  Dev.leave d;
+  Rig_edge_primitive.unmask ();
+  if not ran then Dev.raise_lost d
+
+(* Waits for half [i]'s piece of [o] if it is pending. *)
+let settle_half d o i =
+  if o.pending land (1 lsl i) <> 0 then begin
+    ignore (c_copy_out_wait d.live.c o.tickets i : bool);
+    o.pending <- o.pending land lnot (1 lsl i);
+    Dev.leave d
+  end
+
+(* Waits for every pending piece of [o], masked, so no signal cuts it, on a lost
+   device too: the driver's wait returns once the copy writes no more. The two
+   halves are written out, since a loop's back-edge is a poll point, where a
+   finaliser, a Memprof callback or, on Windows, a signal could raise between
+   the waits and leave a piece unwaited. *)
+let settle_out d o =
+  Rig_edge_primitive.mask ();
+  settle_half d o 0;
+  settle_half d o 1;
+  Rig_edge_primitive.unmask ()
+
+(* [through] with [ahead], for [ps] out of [src], which [copies_out]: the driver
+   of [src]'s device fills the halves of [stage]'s staging memory, a piece ahead
+   of the host, which moves each on by [out_of]. A half's uses are done, since a
+   device's piece takes such a half ([take_locked]), so the copy waits for the
+   work that writes [src] and no other, later work on the device included. The
+   host records each piece as its own transfer. *)
+let out_through fn stage src ps ~dst_side ~out_of =
+  let d = runner src in
+  let named = out_named d src in
+  let n = Array.length ps in
+  let size = widest ps 0 0 in
+  let prof = asking () in
+  holding stage Device ~pack:0 ~size ~two:(n > 1) (fun h0 h1 ->
+      let b0 = ready h0 in
+      let b1 = if n > 1 then ready h1 else b0 in
+      let base0 = h0.cursor in
+      let i0 = half_for fn stage (Some src) h0 b0
+      and o0 = half_for fn stage dst_side h0 b0 in
+      let i1 = if b1 == b0 then i0 else half_for fn stage (Some src) h1 b1
+      and o1 = if b1 == b0 then o0 else half_for fn stage dst_side h1 b1 in
+      let o = { tickets = Bytes.create 16; pending = 0 } in
+      let last = ref 0 and t0 = ref (asked prof) and t1 = ref 0 in
+      (match
+         out_start d src named i0 base0 ps.(0) o 0;
+         for k = 0 to n - 1 do
+           if k + 1 < n then begin
+             let t = asked prof in
+             out_start d src named
+               (alternate i0 i1 (k + 1))
+               0
+               ps.(k + 1)
+               o
+               ((k + 1) land 1);
+             if k land 1 = 0 then t1 := t else t0 := t
+           end;
+           out_wait d o (k land 1);
+           let b = alternate b0 b1 k in
+           record prof src b ps.(k).bytes (if k land 1 = 0 then !t0 else !t1);
+           last := out_of (alternate o0 o1 k) (piece_base base0 k) ps.(k)
+         done
+       with
+      | () -> ()
+      | exception e ->
+          settle_out d o;
+          reraise e);
+      h0.cursor <- base0 + extent Device ps h0;
+      h1.cursor <- base0 + extent Device ps h1;
+      !last)
+
 (* Copies *)
 
-(* Through staging memory, from a device's or the host's side into the
-   other's. *)
+(* Through staging memory, from a device's or the host's side into the other's.
+   Where the host drains the halves a device fills, the device's driver fills
+   them by its copy out if it has one ([out_through]). *)
 let rec staged fn src dst boxes =
   let ps = pieces boxes in
   if two_stages src dst then between fn src dst ps
+  else if runs src && hosted dst && copies_out src then
+    out_through fn (stage_for src dst) src ps ~dst_side:(Some dst)
+      ~out_of:(fun h base p -> leg_out_of fn h base dst p)
   else
     through fn (stage_for src dst) ps
       ~writer:(if runs src then Device else Host)
@@ -1179,19 +1326,26 @@ let download fn src take =
       Memory.check_owner src.mem;
       Memory.drain src.mem.dev;
       let n = Buffer.length src in
-      if n > 0 then
-        ignore
-          (through fn (stage_with src) (pieces [| row n |]) ~writer:Device
-             ~src_side:(Some src) ~dst_side:None ~ahead:true
-             ~into:(fun h base p -> leg_into fn src h base p)
-             ~out_of:(fun h base p ->
-               Buffer.wait h Buffer.Read;
-               for i = 0 to Array.length p.boxes - 1 do
-                 let x = p.boxes.(i) in
-                 take h (base + p.ats.(i)) x.src_offset x.width
-               done;
-               0)
-            : int))
+      if n > 0 then begin
+        let stage = stage_with src and ps = pieces [| row n |] in
+        let out_of h base p =
+          Buffer.wait h Buffer.Read;
+          for i = 0 to Array.length p.boxes - 1 do
+            let x = p.boxes.(i) in
+            take h (base + p.ats.(i)) x.src_offset x.width
+          done;
+          0
+        in
+        if copies_out src then
+          ignore (out_through fn stage src ps ~dst_side:None ~out_of : int)
+        else
+          ignore
+            (through fn stage ps ~writer:Device ~src_side:(Some src)
+               ~dst_side:None ~ahead:true
+               ~into:(fun h base p -> leg_into fn src h base p)
+               ~out_of
+              : int)
+      end)
 
 (* Whether the host moves the bytes of [b] for a blit or a fill itself: [b]'s
    memory is addressed by the host and no io device owns it, whose memory

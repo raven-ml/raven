@@ -255,6 +255,17 @@ val counted : device -> scope -> ('a -> 'b) -> 'a -> 'b
     exception that lands once [f] returned, such as a signal's as the thread
     gets its mask back, leaves what the driver made recorded. *)
 
+val enter : device -> unit
+(** [enter d] starts a count on [d] that spans calls, so [d]'s stop runs only
+    once {!leave} ended it, as a copy out holds one from its start to its wait.
+    A call inside it runs masked, as {!counted}'s does, and the caller ends the
+    count on every path, an exception's included.
+
+    Raises {!Lost} without starting a count if [d] is lost. *)
+
+val leave : device -> unit
+(** [leave d] ends a count {!enter} started. *)
+
 val stores : device -> ('h -> unit) -> 'h -> ('a -> 'b) -> 'a -> 'b
 (** [stores d flush h f x] is [f x], the host's stores into [d]'s window,
     then [flush h], as one counted call on [d], so [d]'s stop, which may

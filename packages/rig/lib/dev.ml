@@ -675,6 +675,9 @@ let counted d scope f x =
           raise_lost d)
   | _ -> raise_lost d
 
+let enter d = if c_enter d.live.c <> 0 then raise_lost d
+let leave d = c_exit d.live.c
+
 (* [f] runs unmasked inside the count, as the caller's code, so a close from
    it refuses as any close inside a count does ([check_close]); the flush
    runs masked as [counted]'s call does. Nothing polls between [f]'s end and

@@ -41,6 +41,7 @@ type config = {
   capacity : int;
   copies : bool;
   visible : bool;
+  copies_out : bool;
   transport : bool;
   peers : bool;
   stores : bool;
@@ -58,6 +59,7 @@ let polled =
     capacity = 1024;
     copies = true;
     visible = true;
+    copies_out = false;
     transport = false;
     peers = true;
     stores = false;
@@ -83,6 +85,16 @@ let configs =
   [
     (1, polled);
     (5, { polled with label = "polled-hidden"; visible = false });
+    (* A copy out of hidden memory into memory the host pages runs beside the
+       queue, through the driver's copy out: no read of it waits for a later
+       value, and it holds the device's stop until its wait. *)
+    ( 5,
+      {
+        polled with
+        label = "polled-hidden-out";
+        visible = false;
+        copies_out = true;
+      } );
     ( 1,
       {
         polled with
@@ -747,7 +759,8 @@ let fresh kind =
   | Polled c ->
       let d, p =
         P.open_ ~capacity:c.capacity ~copies:c.copies ~host_visible:c.visible
-          ~transport:c.transport ~peers:c.peers ~maps_host:c.maps_host
+          ~copies_out:c.copies_out ~transport:c.transport ~peers:c.peers
+          ~maps_host:c.maps_host
           ~completion:(if c.stores then `Store else `Host)
           ~waits_on:(if c.waits then [ `Host; `Store ] else [])
           ~answer:(if c.unknown then `Unknown else `Stopped)
@@ -1296,6 +1309,7 @@ let demands =
     "a copy the host makes";
     "a copy a device runs";
     "a copy between two devices";
+    "a read a driver copies out";
     "a copy whose source is unreachable during it";
     "a submit whose slots are unreachable during it";
     "a submission's copy whose buffers overlap";
@@ -1731,6 +1745,10 @@ let read_ref last c outcome =
   let lost () = if device_work b.on then maybe_use b.mem.stamps b.on in
   judge ~lost c.w vd outcome (fun s ->
       Option.iter (staged c.w b.length) stage;
+      seen c.w "a read a driver copies out"
+        (b.length > 0
+        && (b.local = Remote || b.local = Window)
+        && match b.on.kind with Polled k -> k.copies_out | _ -> false);
       if
         b.on.kind <> Host
         && (b.local = Remote || b.local = Window)
@@ -2682,7 +2700,14 @@ let exercise ~fork =
     [ Host; Memory; Disk ]
     @ List.filter_map
         (fun (_, c) ->
-          if List.mem c.label [ "polled"; "polled-hidden"; "polled-copyless" ]
+          if
+            List.mem c.label
+              [
+                "polled";
+                "polled-hidden";
+                "polled-hidden-out";
+                "polled-copyless";
+              ]
           then Some (Polled { c with itself = polled_itself () })
           else None)
         configs

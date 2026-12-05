@@ -83,6 +83,13 @@ All notable changes to this project will be documented in this file.
 
 ### Rig (new)
 
+- A copy out of a device into memory the host pages (`Rig.Buffer.copy`,
+  `Rig.Buffer.submit_copy`, `Rig.Buffer.blit_to_bytes`) waits for the work
+  that writes its source and no later work where the driver has a `copy_out`
+  and a `copy_out_wait`, new optional functions of `struct rig_driver`
+  (`Rig_edge`): the driver fills one staging half beside its queues while the
+  host moves the other. It ran on a queue, after every value submitted before
+  it.
 - On `rig.cuda`, `Rig.Point.wait` for a value returns once its work and the
   work before it are done, while later work runs. A commit wrote the timeline
   word after the last value submitted, so a wait waited for all of them. Each
@@ -4072,6 +4079,10 @@ its lock and from samples the dashboard saw arrive.
 
 ### Nx
 
+- A read of a strided value on a device the host does not address
+  (`Nx.to_array`, `Nx.item`, `Nx.place` onto the host) copies its runs in one
+  copy that rig gathers through staging memory. The device packed them first,
+  which waited for its later work.
 - A result an operation moves from memory it computed owns that memory, also
   cut across devices, so a donation of it writes in place: `~keepdims:true`
   reductions, scans, `eye`, `diag`, `kron`, `Nx.complex` and others shared it.

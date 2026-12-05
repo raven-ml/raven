@@ -943,11 +943,12 @@ val of_bigarray :
     A read gives a value's elements to OCaml. It works at every brand: it is a
     {{!section-waiting}wait} on the value's set, which may raise a failed check,
     then copies the value's elements to the host and leaves every placement as
-    it was. On a device whose memory the host does not address, the copy runs on
-    the device after all work submitted there before the read, so a read also
-    waits for that work: a read of step [s - 1]'s result after step [s] is
-    submitted waits for step [s]. A partial value's elements are its terms'
-    sums, so a read closes it as {!place} does. A read reaches no
+    it was. Whether the copy also waits for work submitted on the device after
+    the value's, such as step [s]'s for a read of step [s - 1]'s result, is
+    stated by the device's driver ({!Rig.Buffer.section-copying}): a driver that
+    copies out of its device beside its queues waits for none of it, and one
+    that copies on its queues waits for all of it. A partial value's elements
+    are its terms' sums, so a read closes it as {!place} does. A read reaches no
     interpretation.
 
     Each raises [Invalid_argument] naming itself for a dead value, and for a

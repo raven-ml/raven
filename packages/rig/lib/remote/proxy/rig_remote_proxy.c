@@ -272,8 +272,8 @@ static int proxy_commit(void *self, uint64_t v, const char **failure) {
   return RIG_OK;
 }
 
-static const struct rig_driver proxy_driver = {proxy_room, proxy_submit,
-                                               proxy_commit, NULL, NULL, NULL};
+static const struct rig_driver proxy_driver = {
+    proxy_room, proxy_submit, proxy_commit, NULL, NULL, NULL, NULL, NULL};
 
 /* Stubs */
 

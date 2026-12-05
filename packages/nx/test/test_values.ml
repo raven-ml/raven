@@ -147,6 +147,116 @@ let reads =
               Nx.Host.read (Nx.ones f32 [| 2 |]) (fun _ -> raise Exit)));
     ]
 
+(* Reads beside later work *)
+
+module Polled = Rig_support.Polled
+
+(* A device whose memory the host does not address and whose driver copies out
+   of it beside its queue, which runs only when a wait sleeps on it. *)
+let out_device, _ =
+  Polled.open_ ~capacity:(1 lsl 16) ~host_visible:false ~copies_out:true
+    ~waits_on:[ `Host ] "nx-values-out"
+
+module Out = (val Nx.devices [ out_device ])
+
+let producers = Atomic.make 0
+let submit s = Rig.submit s ~buffers:[||] ~args:[||]
+
+(* Work submitted on [out_device] after the work before it, which waits for a
+   producer's value whose queue nothing runs: its point and the producer. *)
+let gated () =
+  let name =
+    Printf.sprintf "nx-values-producer-%d" (Atomic.fetch_and_add producers 1)
+  in
+  let producer, q = Polled.open_ name in
+  let m = Rig_support.shared () in
+  ignore (submit (Rig_support.fixing producer [ (m, Rig.Read_write) ]));
+  (submit (Rig_support.fixing out_device [ (m, Rig.Read) ]), producer, q)
+
+type read = To_array | Item | Place_host
+
+let pp_read ppf r =
+  Format.pp_print_string ppf
+    (match r with
+    | To_array -> "to_array"
+    | Item -> "item"
+    | Place_host -> "place on the host")
+
+(* Host arrays of a dtype narrower than a byte, of shape [[k; r]], [r] the
+   elements a byte holds, over drawn bytes. *)
+let narrow_bits =
+  let open Gen in
+  let narrow = List.filter (fun (D.Any dt) -> D.bits dt < 8) D.all in
+  let* (D.Any dt) = of_list ~pp:(fun ppf (D.Any dt) -> D.pp ppf dt) narrow in
+  let* k = int_range 0 9 in
+  let+ bytes = array ~size:(constant k) (int_range 0 255) in
+  let u = A.of_array D.Uint8 (Iarray.of_array [| k |]) bytes in
+  Nx_support.Bits (Option.get (A.bitcast dt u))
+
+let beside_case =
+  Gen.(
+    pair
+      (frequency [ (6, Nx_support.bits); (1, narrow_bits) ])
+      (of_list ~pp:pp_read [ To_array; Item; Place_host ]))
+  |> Gen.with_pp (fun ppf (Nx_support.Bits a, r) ->
+      Format.fprintf ppf "%a %a, %a" D.pp (A.dtype a) L.pp (A.layout a) pp_read
+        r)
+
+(* The bytes of [read] of [x], of dtype [dt], as a host array of that dtype
+   holds them. *)
+let read_bytes (type v s d) read (dt : (v, s) D.t) (x : (v, s, d) Nx.t) =
+  let shape = Nx.shape x in
+  match read with
+  | To_array ->
+      Nx_support.bytes (A.of_array dt (Iarray.of_array shape) (Nx.to_array x))
+  | Item ->
+      let last = Array.to_list (Array.map (fun e -> e - 1) shape) in
+      Nx_support.bytes
+        (A.of_array dt (Iarray.of_array [||]) [| Nx.item last x |])
+  | Place_host ->
+      Nx_support.bytes
+        (Option.get (Nx.Repr.array ~by:"test" (Nx.place Nx.Host.on x)))
+
+(* A read of a value on a device returns what the same read of the value on the
+   host returns, with work submitted on the device after the value's, gated on a
+   producer nothing runs, unreached: it waits for the value's work alone,
+   whatever its dtype and layout. The value lies in the device's memory in the
+   layout of its host array, so a strided or broadcast layout is read as one. *)
+let law_beside (Nx_support.Bits a, read) =
+  let dt = A.dtype a and layout = A.layout a in
+  let n = L.numel layout in
+  assume (read <> Item || (n > 0 && D.bits dt >= 8));
+  cover "no element" (n = 0);
+  cover "one element" (n = 1);
+  cover "a strided layout" (n > 1 && not (L.is_contiguous layout));
+  cover "a dtype narrower than a byte" (D.bits dt < 8);
+  let b = A.buffer a in
+  let bytes = Rig.Buffer.length b in
+  let on_device = Rig.Buffer.create out_device bytes in
+  ignore
+    (Rig.Buffer.submit_copy ~src:b ~dst:on_device [| Rig.Buffer.row bytes |]
+      : Rig.Point.t);
+  let x = Nx.Repr.of_array Out.v (A.v dt layout on_device) in
+  let later, producer, q = gated () in
+  equal bool ~msg:"the later work reached before the read" false
+    (Rig.Point.reached later);
+  let got = read_bytes read dt x in
+  let reached = Rig.Point.reached later in
+  ignore (Polled.run q);
+  Rig.Point.wait later;
+  Rig.close producer;
+  equal bool ~msg:"the later work reached at the return" false reached;
+  equal (array int) ~msg:"the elements' bytes"
+    (read_bytes read dt (Nx.Repr.of_array Nx.Host.v a))
+    got
+
+let beside =
+  group "reads beside later work"
+    [
+      prop ~count:200 "a read waits for its value's work and no later work"
+        beside_case law_beside;
+    ]
+
 (* Errors *)
 
 let errors =
@@ -382,4 +492,4 @@ let repr =
               refuses ~by:"Nx.Repr.layouts" (fun () -> Nx.Repr.layouts t)));
     ]
 
-let () = exit (run "nx values" [ values; reads; errors; repr ])
+let () = exit (run "nx values" [ values; reads; beside; errors; repr ])

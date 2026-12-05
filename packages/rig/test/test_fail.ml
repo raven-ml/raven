@@ -134,6 +134,31 @@ let test_break_ends_sleep =
   :: Printf.sprintf "sleeps the signal ended: %d" (P.broken_sleeps p)
   :: still_works d p ~last:first
 
+(* A Ctrl-C during a driver's copy out raises as the call returns, before the
+   copy's next piece of the staging memory: the copy out ran for one piece of
+   three, and the device and its staging memory work as before. *)
+let test_break_between_pieces =
+  isolated
+    ([ "the copy: Sys.Break"; "calls of the copy out: 1"; "a read: bbbb" ]
+    @ works)
+  @@ fun () ->
+  let d, p =
+    P.open_ ~host_visible:false ~copies_out:true "fail:break-copy-out"
+  in
+  let n = (2 * (32 lsl 20)) + 4096 in
+  let src = B.create d n in
+  B.fill src 'b';
+  let last = submit (empty d) in
+  P.interrupt_out p;
+  let copy = broke (fun () -> B.copy ~src ~dst:(B.create Rig.host n)) in
+  let calls = List.length (P.copies_out p) in
+  let read = Bytes.create 4 in
+  B.blit_to_bytes src (n - 4) read 0 4;
+  ("the copy: " ^ copy)
+  :: Printf.sprintf "calls of the copy out: %d" calls
+  :: ("a read: " ^ Bytes.to_string read)
+  :: still_works d p ~last
+
 (* After a Ctrl-C during a driver's call outside its waits, the call finished
    and the device works. On Windows nothing blocks the signal: its Sys.Break
    raises at the hook's next poll point, inside the driver's allocation, and
@@ -643,6 +668,10 @@ let tests =
       [
         test "a Ctrl-C during a driver's wait raises inside it"
           test_break_ends_sleep;
+        test
+          "a Ctrl-C during a driver's copy out raises before the copy's next \
+           piece"
+          test_break_between_pieces;
         test
           "a Ctrl-C during a driver's call outside its waits raises as it \
            returns"

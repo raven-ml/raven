@@ -704,7 +704,10 @@ let spread fn s t =
    array, whose runs a byte copy cannot cut. Each gathers into the destination
    where it reaches it, otherwise into a buffer laid out in the destination's
    stride order on its side, which [spread] moves, unless the runs between the
-   two arrays are already as long. *)
+   two arrays are already as long. A device's runs go into memory the host
+   addresses in one copy, which rig gathers through its staging memory: a
+   packing on the device would queue behind the device's later work, which the
+   read would then wait for. *)
 let transfer_by fn ~src ~dst =
   live fn src.buffer;
   live fn dst.buffer;
@@ -726,7 +729,7 @@ let transfer_by fn ~src ~dst =
       else gather_runs fn src t
     in
     let direct =
-      if packs then Rig.equal (device src) (device dst) else hosted dst.buffer
+      hosted dst.buffer || (packs && Rig.equal (device src) (device dst))
     in
     let move () =
       if direct then gather dst

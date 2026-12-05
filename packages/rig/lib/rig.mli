@@ -407,14 +407,15 @@ val reaches : t -> t -> bool
 
 (** {1:timeline Timelines}
 
-    {!submit} assigns the values of a device's timeline, and so do the
-    copies and fills of {!Buffer.section-copying} and {!Image.load} for the
-    work the device runs, and {!Buffer.submit_copy} and {!Buffer.submit_fill}
-    on {!host} for a copy or fill the host makes, in the order the device
-    accepts the work, whichever domain submits it. The
-    device's {e submitted} value is the last value assigned on its timeline
-    ({!submitted}). A device reports the values it has reached
-    ({!signaled}), and a lost device may report more ({!section-loss}).
+    {!submit} assigns the values of a device's timeline, and so do the copies
+    and fills of {!Buffer.section-copying} and {!Image.load} for the work the
+    device runs, and {!Buffer.submit_copy} and {!Buffer.submit_fill} on {!host}
+    for a copy or fill the host makes, a driver's copy out included
+    ({!Buffer.section-copying}), in the order the device accepts the work,
+    whichever domain submits it. The device's {e submitted} value is the last
+    value assigned on its timeline ({!submitted}). A device reports the values
+    it has reached ({!signaled}), and a lost device may report more
+    ({!section-loss}).
 
     A driver may hold submitted work until it is {e committed}, released by
     the driver to the device, and a device runs only committed work. Every
@@ -578,20 +579,22 @@ val signaled : t -> int
     program that needs one waits for the first work's point, then submits the
     second (rules 4 and 5).
 
-    An access follows the points that the stamps hold when it reads them, so
-    the stamps order two calls only where the program orders the calls
-    themselves. If two domains concurrently submit work on two devices that
-    uses one allocation, and either work writes it, nothing makes either
-    follow the other. Work and host access that start after both submits
-    have returned follow both. Where neither work writes a whole word
-    ({!section-words}) that holds bytes the other writes, bytes that both
-    works write hold either work's values or a mix of them; otherwise the
-    values of such a word are unspecified. A program that needs one work to
-    follow the other orders the two, such as by starting the second submit
-    after the first has returned. In the same way, a wait orders the host
-    after the work submitted before it returns, and after nothing that
-    another domain submits later. On one device, device order orders all
-    work. *)
+    An access follows the points that the stamps hold when it reads them, so the
+    stamps order two calls only where the program orders the calls themselves.
+    If two domains concurrently submit work on two devices that uses one
+    allocation, and either work writes it, nothing makes either follow the
+    other. Work and host access that start after both submits have returned
+    follow both. Where neither work writes a whole word ({!section-words}) that
+    holds bytes the other writes, bytes that both works write hold either work's
+    values or a mix of them; otherwise the values of such a word are
+    unspecified. A program that needs one work to follow the other orders the
+    two, such as by starting the second submit after the first has returned. In
+    the same way, a wait orders the host after the work submitted before it
+    returns, and after nothing that another domain submits later. On one device,
+    device order orders all work. A copy that a driver makes out of its device
+    beside its queues ({!Buffer.section-copying}) is ordered as the host's
+    access is: after the work submitted before it, and after nothing that
+    another domain submits meanwhile. *)
 
 (** {2:words Words}
 
@@ -1687,11 +1690,17 @@ module Buffer : sig
       makes in allocations of at most 32 MiB, each at the first copy whose bytes
       need it, and maps on each device that copies through it for the
       allocation's life. Between a device and memory the host pages, the host
-      moves the bytes into or out of staging memory before the call returns.
-      Such a copy is synchronous for the host and slower than a copy through a
-      borrow of the same memory, which takes the device's direct route once the
-      borrow has paid for its mapping. A program that copies one allocation many
-      times borrows it once and copies through the borrow.
+      moves the bytes into or out of staging memory before the call returns. Out
+      of a device of this machine whose driver copies out of it ([copy_out] in
+      {!Rig_edge.section-calls}), into memory the host pages or an io device's,
+      the driver copies each piece into staging memory beside the device's
+      queues, once the work that writes the source is done, while the host moves
+      the piece before it on: the copy takes no value of the device's timeline
+      and waits for no work submitted after the work it follows. Such a copy is
+      synchronous for the host and slower than a copy through a borrow of the
+      same memory, which takes the device's direct route once the borrow has
+      paid for its mapping. A program that copies one allocation many times
+      borrows it once and copies through the borrow.
 
       A copy holds one allocation, or two for more than 32 MiB, until the
       transfers the host makes for it are done. A copy of at most 32 MiB whose
@@ -1789,9 +1798,11 @@ module Buffer : sig
       - Where the copy passes through staging memory, [submit_copy] returns once
         the transfers the host makes are done and the others are queued. The
         point is that of its last transfer, which follows the others.
-      - Where the host or an io device copies, [submit_copy] returns once the
-        copy is done, and the point is a point of {!Rig.host} that is reached. A
-        copy of no bytes returns such a point.
+      - Where the host or an io device copies, or where a device copies into
+        memory the host pages and its driver copies out
+        ({!Rig_edge.section-calls}), [submit_copy] returns once the copy is
+        done, and the point is a point of {!Rig.host} that is reached. A copy of
+        no bytes returns such a point.
 
       An io device's library reads the rows of every box in one call, which
       may read them at once, unless two of them write a byte of [dst] in
@@ -1802,9 +1813,10 @@ module Buffer : sig
       the work that last read that memory, and where the host moves bytes
       out of staging memory after a device's transfer into it, which it
       waits for. So a copy by a device of this machine into memory the host
-      pages waits for its bytes, unless it names a borrow of that memory on
-      the device ({!section-copying}). A device of another machine queues
-      such a copy and does not wait. It allocates.
+      pages waits for its bytes, after the work that writes its source and no
+      later work where the driver copies out, unless it names a borrow of that
+      memory on the device ({!section-copying}). A device of another machine
+      queues such a copy and does not wait. It allocates.
 
       Memory outside the claims, such as a bigarray's ({!of_bigarray}) or
       an exported array's ({!export}), is read and written by the copy until
@@ -2870,9 +2882,9 @@ module Profile : sig
         dst : device;
         bytes : int;
         point : Point.t option;
-            (** [Some p] for a copy a device runs, [p] its submission's
-                point, and [None] for a copy the host or an io device
-                runs. *)
+            (** [Some p] for a copy a device runs, [p] its submission's point,
+                and [None] for a copy the host or an io device runs, a driver's
+                copy out included, which no queue of the device shows. *)
         start : int;
         stop : int;
       }

@@ -1765,6 +1765,217 @@ let test_fill_on_engine () =
     (String.sub (contents b) 3 4096);
   Rig.close d
 
+(* Copying out *)
+
+(* A device whose memory the host does not address and whose driver copies out
+   of it, its queue waiting on producers of the host's completion. *)
+let out_device ?(copies_out = true) name =
+  P.open_ ~host_visible:false ~copies_out ~waits_on:[ `Host ] name
+
+(* A submission on [d] after its earlier work that waits for a value of a
+   producer whose queue nothing runs: [d]'s later work, held until the test runs
+   the producer's queue. Is its point and the producer. *)
+let gated d name =
+  let producer, pp = P.open_ name in
+  let m = Support.shared () in
+  ignore (submit (Support.fixing producer [ (m, Rig.Read_write) ]));
+  (submit (Support.fixing d [ (m, Rig.Read) ]), pp)
+
+(* The reads of a device's buffer into memory the host pages: each the bytes it
+   read, and those it reads of the bytes [s]. *)
+let reads =
+  let same s = s in
+  let blank n = filled n '.' in
+  [
+    ( "copy",
+      (fun src ->
+        let dst = blank (B.length src) in
+        B.copy ~src ~dst;
+        bytes dst),
+      same );
+    ( "submit_copy",
+      (fun src ->
+        let dst = blank (B.length src) in
+        let pt = B.submit_copy ~src ~dst [| B.row (B.length src) |] in
+        equal ~msg:"the point reached at the return" bool true
+          (Rig.Point.reached pt);
+        bytes dst),
+      same );
+    ("blit_to_bytes", contents, same);
+    ( "submit_copy of rows that are no run",
+      (fun src ->
+        let n = B.length src in
+        let dst = blank n in
+        let x =
+          {
+            B.src_offset = 0;
+            dst_offset = 0;
+            width = 3;
+            rows = n / 4;
+            src_pitch = 4;
+            dst_pitch = 4;
+          }
+        in
+        ignore (B.submit_copy ~src ~dst [| x |] : Rig.Point.t);
+        bytes dst),
+      String.mapi (fun i c -> if i mod 4 = 3 then '.' else c) );
+  ]
+
+(* A read of a device's buffer into memory the host pages returns with the bytes
+   its work wrote, waiting for that work and for no later work: a value
+   submitted after the buffer's writer, gated on a producer nothing runs, stays
+   unreached and queued. The driver's copy out runs it in one call. *)
+let read_beside (name, read, want) =
+  let d, p = out_device ("copy:out-" ^ name) in
+  let s = pattern 4096 in
+  let src = B.create d 4096 in
+  ignore (B.submit_copy ~src:(holding d s) ~dst:src [| B.row 4096 |]);
+  let later, pp = gated d ("copy:out-producer-" ^ name) in
+  let got = read src in
+  let reached = Rig.Point.reached later and queued = P.queued p in
+  ignore (P.run pp);
+  Rig.Point.wait later;
+  equal ~msg:"the later value reached at the return" bool false reached;
+  equal ~msg:"the later value queued" int 1 queued;
+  equal ~msg:"calls of the copy out" int 1 (List.length (P.copies_out p));
+  lands (want s) got
+
+(* A copy into memory the device maps stays queued on its copy engine: into its
+   Pinned memory and into a borrow of a host buffer on it. The copy out runs
+   none. *)
+let test_mapped_queued () =
+  let d, p = out_device "copy:out-mapped" in
+  let src = on d 'm' in
+  let queued what dst =
+    let pt = B.submit_copy ~src ~dst [| B.row 64 |] in
+    equal
+      ~msg:(what ^ ": reached at the return")
+      bool false (Rig.Point.reached pt);
+    ignore (P.run p);
+    Rig.Point.wait pt
+  in
+  queued "Pinned memory" (B.create ~memory:Pinned d 64);
+  let h = filled B.paged_from '.' in
+  queued "a borrow" (B.view (require_some (B.borrow d h)) ~first:0 ~length:64);
+  equal ~msg:"calls of the copy out" int 0 (List.length (P.copies_out p));
+  equal ~msg:"the borrow's bytes" string (String.make 64 'm')
+    (String.sub (bytes h) 0 64)
+
+(* A copy of boxes out of a device into memory the host pages lands as the same
+   copy through the device's queue does, in one call of the copy out with a part
+   per box that has bytes, and none for a copy of no bytes. *)
+let out_law (boxes, seed) =
+  cover "no box with bytes"
+    (List.for_all (fun (x : B.box) -> x.width = 0 || x.rows = 0) boxes);
+  cover "a box of one byte"
+    (List.exists (fun (x : B.box) -> x.width = 1 && x.rows = 1) boxes);
+  cover "a box of rows that are no run"
+    (List.exists (fun (x : B.box) -> x.rows > 1 && x.src_pitch > x.width) boxes);
+  cover "several boxes with bytes"
+    (List.length (List.filter (fun (x : B.box) -> x.width * x.rows > 0) boxes)
+    > 1);
+  let s = side_pattern seed and t = side_pattern (seed + 101) in
+  let through copies_out =
+    let d, p = out_device ~copies_out "copy:out-law" in
+    let src = holding d s and dst = filled side '.' in
+    B.blit_from_string t 0 dst 0 side;
+    Rig.Point.wait (B.submit_copy ~src ~dst (Array.of_list boxes));
+    let calls = List.map List.length (P.copies_out p) in
+    Rig.close d;
+    (bytes dst, calls)
+  in
+  let queued, _ = through false and out, calls = through true in
+  lands ~msg:"through the copy out and through the queue" queued out;
+  let parts =
+    List.length (List.filter (fun (x : B.box) -> x.width * x.rows > 0) boxes)
+  in
+  equal ~msg:"the copy out's calls and their parts" (list int)
+    (if parts = 0 then [] else [ parts ])
+    calls
+
+let out_case =
+  Gen.with_pp
+    (fun ppf (boxes, seed) ->
+      Format.fprintf ppf "seed %d, %a" seed
+        (Format.pp_print_list ~pp_sep:Format.pp_print_space pp_box)
+        boxes)
+    Gen.(pair (list ~size:(int_range 1 4) box_gen) (int_range 0 255))
+
+(* A copy out of a lost device raises its loss and calls no copy out. *)
+let test_out_lost () =
+  let d, p = out_device "copy:out-lost" in
+  let src = on d 'l' in
+  Rig.lose d "lost by the test";
+  raises_match lost (fun () -> B.copy ~src ~dst:(filled 64 '.'));
+  equal ~msg:"calls of the copy out" int 0 (List.length (P.copies_out p))
+
+(* A copy out that fails loses the device for the driver's reason, and the read
+   raises the loss, having handed the device's queue nothing. *)
+let test_out_fails () =
+  let d, p = out_device "copy:out-fails" in
+  let src = on d 'f' in
+  lands (String.make 64 'f') (contents src);
+  let submits = P.submits p in
+  P.fail_at p 1 (`Fault "the copy out failed");
+  raises_match lost (fun () -> B.copy ~src ~dst:(filled 64 '.'));
+  equal ~msg:"the loss" (option string) (Some "the copy out failed")
+    (Rig.lost d);
+  equal ~msg:"submits" int submits (P.submits p)
+
+(* The bytes of a copy of three pieces out of [d]: 64 MiB and a page. *)
+let three_pieces = (2 * (32 lsl 20)) + 4096
+
+(* A read of three pieces through the copy out starts each piece before the host
+   moves the one before it, so the driver fills one half while the host drains
+   the other: two copies out in flight at most, and the bytes land. *)
+let test_out_pipelined () =
+  let d, p = out_device "copy:out-pieces" in
+  let src = B.create d three_pieces and dst = filled three_pieces '.' in
+  B.fill src 'p';
+  B.copy ~src ~dst;
+  equal ~msg:"calls of the copy out" int 3 (List.length (P.copies_out p));
+  equal ~msg:"copies out in flight at most" int 2 (P.outs_most p);
+  equal ~msg:"the bytes" string (String.make three_pieces 'p') (contents dst)
+
+(* A copy out whose second piece fails to start loses the device, and the read
+   waits for the first piece before it raises: the device's stop, which Polled
+   refuses while a copy out runs, follows. *)
+let test_out_fails_between () =
+  let d, p = out_device "copy:out-fails-between" in
+  let src = B.create d three_pieces in
+  B.fill src 'q';
+  P.fail_at p 2 (`Fault "the second piece failed");
+  raises_match lost (fun () -> B.copy ~src ~dst:(filled three_pieces '.'));
+  equal ~msg:"the loss" (option string) (Some "the second piece failed")
+    (Rig.lost d);
+  Rig.close d;
+  equal ~msg:"stops" int 1 (P.stops p)
+
+(* Copies out on two domains run at once, beside a fill another domain makes,
+   which returns while their waits are held, and a close on another domain waits
+   for them before the device stops: Polled aborts on a stop while a copy out
+   runs. Each copy's bytes land. *)
+let test_out_domains () =
+  let d, p = out_device "copy:out-domains" in
+  let a = on d 'a' and b = on d 'b' and other = B.create d 64 in
+  let into = filled 64 '.' and into' = filled 64 '.' in
+  P.gate_out p;
+  let copier src dst = Domain.spawn (fun () -> B.copy ~src ~dst) in
+  let copiers = [ copier a into; copier b into' ] in
+  Support.await "two copies out waiting" (fun () -> P.out_waiters p = 2);
+  B.fill other 'w';
+  let closer = Domain.spawn (fun () -> Rig.close d) in
+  Support.await "the close waiting" (fun () -> Rig.lost d <> None);
+  let stops = P.stops p in
+  P.open_out p;
+  List.iter Domain.join copiers;
+  Domain.join closer;
+  equal ~msg:"stops while the copies waited" int 0 stops;
+  equal ~msg:"copies out in flight at most" int 2 (P.outs_most p);
+  lands ~msg:"the first copy's bytes" (String.make 64 'a') (contents into);
+  lands ~msg:"the second copy's bytes" (String.make 64 'b') (contents into');
+  equal ~msg:"stops" int 1 (P.stops p)
+
 let () =
   exit
   @@ run "rig.copy"
@@ -1918,6 +2129,28 @@ let () =
              test "a box larger than an allocation lands through staging memory"
                test_large_box;
              test "a copy refuses buffers that share a byte" test_shared_byte;
+           ];
+         group "copying out"
+           [
+             cases "a read into memory the host pages waits for no later work"
+               ~id:(fun (name, _, _) -> name)
+               reads read_beside;
+             test "a copy into memory the device maps stays queued"
+               test_mapped_queued;
+             prop ~count:200
+               "a copy out lands as the copy through the queue, in one call"
+               out_case out_law;
+             test "a lost device's copy out raises its loss and calls nothing"
+               test_out_lost;
+             test "a failed copy out loses the device" test_out_fails;
+             test "a copy out fills one half while the host drains the other"
+               test_out_pipelined;
+             test
+               "a copy out that fails between pieces waits for the piece it \
+                started"
+               test_out_fails_between;
+             test "copies out on two domains run beside a fill and hold a close"
+               test_out_domains;
            ];
          group "copy"
            [
