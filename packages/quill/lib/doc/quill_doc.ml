@@ -629,6 +629,85 @@ let digest pieces =
 let region_bytes t (s : slot) = String.sub t.text s.first (s.last - s.first)
 let stored_digest t = digest (List.map (fun s -> (s, region_bytes t s)) t.slots)
 
+(* Locations *)
+
+(* [digits s i] is the number written at [i] in [s], and where it ends. *)
+let digits s i =
+  let n = String.length s in
+  let rec stop j =
+    if j < n && s.[j] >= '0' && s.[j] <= '9' then stop (j + 1) else j
+  in
+  let j = stop i in
+  if j = i then None else Some (int_of_string (String.sub s i (j - i)), j)
+
+let starts_at s i sub =
+  i + String.length sub <= String.length s
+  && String.sub s i (String.length sub) = sub
+
+(* A cell's name is the notebook's, then [cell_word], then its number. *)
+let cell_word = ", cell "
+let cell_name t i = Filename.basename t.file ^ cell_word ^ string_of_int i
+
+(* The runner counts each cell's lines from 1. The cells' lines are found only
+   for a text that names one. *)
+let place t s =
+  let starts =
+    lazy
+      (Array.of_list (List.map (fun (c : cell) -> c.loc.first_line) (cells t)))
+  in
+  let file = Filename.basename t.file in
+  let prefix = "File \"" ^ file ^ cell_word in
+  let n = String.length s in
+  let b = Buffer.create n in
+  (* [location i] reads [K", line N] or [K", lines N-M] at [i], and is the
+     location it names in the file and where it ends. *)
+  let location i =
+    let ( let* ) = Option.bind in
+    let* k, i = digits s i in
+    let starts = Lazy.force starts in
+    let* () = if k >= 1 && k <= Array.length starts then Some () else None in
+    let by = starts.(k - 1) in
+    let line = "\", line " and lines = "\", lines " in
+    if starts_at s i line then
+      let* l, j = digits s (i + String.length line) in
+      Some
+        ( Printf.sprintf "File \"%s\", line %d (cell %d, line %d)" file (l + by)
+            k l,
+          j )
+    else if starts_at s i lines then
+      let* l, j = digits s (i + String.length lines) in
+      let* () = if starts_at s j "-" then Some () else None in
+      let* m, j = digits s (j + 1) in
+      Some
+        ( Printf.sprintf "File \"%s\", lines %d-%d (cell %d, lines %d-%d)" file
+            (l + by) (m + by) k l m,
+          j )
+    else None
+  in
+  let rec go i =
+    if i >= n then ()
+    else if starts_at s i prefix then (
+      match location (i + String.length prefix) with
+      | Some (placed, j) ->
+          Buffer.add_string b placed;
+          go j
+      | None ->
+          Buffer.add_char b s.[i];
+          go (i + 1))
+    else begin
+      Buffer.add_char b s.[i];
+      go (i + 1)
+    end
+  in
+  go 0;
+  Buffer.contents b
+
+(* A location placed is stored text still: [place] changes only the name and the
+   numbers of a location. *)
+let placed t r =
+  let output = function Text s -> Text (place t s) | o -> o in
+  { outputs = List.map output r.outputs; error = Option.map (place t) r.error }
+
 let stale t =
   match (t.slots, t.stamp) with
   | [], _ -> false

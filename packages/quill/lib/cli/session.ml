@@ -90,7 +90,7 @@ let changed t =
   t.awaiting <- []
 
 let requests doc =
-  List.mapi (fun i -> Notebook.request (i + 1)) (Quill_doc.cells doc)
+  List.mapi (fun i -> Notebook.request doc (i + 1)) (Quill_doc.cells doc)
 
 (* What a session shows *)
 
@@ -281,7 +281,8 @@ let view_cells (t : t) =
   (* A value set for an input a cell read, which no run read since, makes the
      cell and the cells below it stale. *)
   let rec walk i stale blocked = function
-    | l :: links when i < n && l.request = Notebook.request (i + 1) cells.(i) ->
+    | l :: links
+      when i < n && l.request = Notebook.request doc (i + 1) cells.(i) ->
         let stale =
           match stale with Some _ -> stale | None -> unset t.values l
         in
@@ -636,7 +637,7 @@ let rec run_cells t doc child ~upto =
     let off = match last with Some l -> l.off | None -> [] in
     let link =
       {
-        request = Notebook.request i c;
+        request = Notebook.request doc i c;
         values = [];
         outputs = [];
         inputs = [];

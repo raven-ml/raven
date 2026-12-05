@@ -1606,8 +1606,7 @@ let error_id n = strf "error-%d" n
 let result_lines = 3
 let box_lines = 15
 
-let text_html (t : Quill_doc.text) =
-  let t = (t :> string) in
+let text_html t =
   let lines =
     List.length (String.split_on_char '\n' t)
     - if String.ends_with ~suffix:"\n" t then 1 else 0
@@ -1633,6 +1632,8 @@ let text_html (t : Quill_doc.text) =
    the place of the first. *)
 let outputs st n (cell : Quill_doc.cell) =
   let img f = figure_img st cell f in
+  (* A stored location names a cell's own line; the page names the file's. *)
+  let place (t : Quill_doc.text) = Quill_doc.place st.doc (t :> string) in
   let labelled = Option.is_some cell.id || Option.is_some cell.caption in
   let figures =
     if not labelled then []
@@ -1646,7 +1647,7 @@ let outputs st n (cell : Quill_doc.cell) =
   let island = if st.actions then None else List.assoc_opt n st.islands in
   let rec html shown = function
     | [] -> []
-    | Quill_doc.Text t :: rest -> text_html t :: html shown rest
+    | Quill_doc.Text t :: rest -> text_html (place t) :: html shown rest
     | Data _ :: rest -> html shown rest
     | Figure f :: rest when not labelled ->
         (frame_html [ img f ] ^ "\n") :: html shown rest
@@ -1659,7 +1660,7 @@ let outputs st n (cell : Quill_doc.cell) =
   let id = if st.actions then error_id n else "" in
   let error =
     Option.fold ~none:""
-      ~some:(fun (e : Quill_doc.text) -> pre ~id "error" (e :> string))
+      ~some:(fun e -> pre ~id "error" (place e))
       cell.region.error
   in
   String.concat "" (html false cell.region.outputs) ^ error

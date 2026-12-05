@@ -1020,7 +1020,8 @@ let second_stop =
 (* Runs *)
 
 (* [stored dir source] is the page's cells for what [quill run] stores of the
-   notebook [source], run as [nb.md] in [dir]. *)
+   notebook [source], run as [nb.md] in [dir], as a live page of [source] shows
+   them: in [source], their locations at its lines. *)
 let stored dir source =
   let file = Filename.concat dir "nb.md" in
   write file source;
@@ -1032,15 +1033,21 @@ let stored dir source =
   (match Unix.waitpid [] pid with
   | _, WEXITED 0 -> ()
   | _ -> failf "quill run of %S failed" source);
-  let doc =
+  let parse text =
     require_ok
       ~pp:(Format.pp_print_list Quill_doc.pp_error)
-      (Quill_doc.of_string ~file (read file))
+      (Quill_doc.of_string ~file text)
+  in
+  let before = parse source in
+  let regions =
+    List.map
+      (fun (c : Quill_doc.cell) -> Quill_doc.placed before c.region)
+      (Quill_doc.cells (parse (read file)))
   in
   match
     Quill_html.render
       ~link:(fun d -> Ok { Quill_html.url = d.path; width = None })
-      doc
+      (Quill_doc.with_regions before regions)
   with
   | Ok p -> p.cells
   | Error _ -> failf "%s does not render" file

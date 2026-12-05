@@ -251,6 +251,23 @@ val doc : t -> Cmarkit.Doc.t
 val cells : t -> cell list
 (** [cells t] is the cells of [t], in file order. *)
 
+val cell_name : t -> int -> string
+(** [cell_name t i] is the name of the [i]th cell of [t], from 1, in what a
+    runner reports and a run stores: [nb.md, cell 3], [nb.md] the name of
+    {!val-file} without its directory. A location in a cell's region names the
+    cell by it, and counts the cell's own lines from 1:
+    [File "nb.md, cell 3", line 2] or [File "nb.md, cell 3", lines 2-4]. Text
+    added outside the cell leaves it true. *)
+
+val place : t -> string -> string
+(** [place t s] is [s] with each location that names a cell of [t] by its
+    {!cell_name} and its own lines rewritten. Each such location names the file
+    at that cell's lines in [t], then the cell and its own lines:
+    [File "nb.md", line 12 (cell 3, line 2)]. Any other text is kept. *)
+
+val placed : t -> region -> region
+(** [placed t r] is [r] with {!place} applied to its texts. *)
+
 val figure_dir : t -> string
 (** [figure_dir t] is the figure directory of [t], [NAME.figures], relative to
     the directory of {!val-file}. *)

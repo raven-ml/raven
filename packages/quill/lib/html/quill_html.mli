@@ -388,8 +388,10 @@ val render :
     checks those between its pages. The index's page shows its lists as the
     table of contents, each ordered item with its chapter's number.
 
-    [t]'s stored outputs are shown as they are: a caller that refuses a stale
-    notebook checks {!Quill_doc.stale}.
+    [t]'s stored outputs are shown as they are, but for their locations, which
+    name a cell's own lines and are shown at the file's lines in [t], as
+    {!Quill_doc.place} gives them. A caller that refuses a stale notebook checks
+    {!Quill_doc.stale}.
 
     Raises [Invalid_argument] if [book] is given and [Quill_doc.file t] names
     neither the index nor a chapter, paths compared without their [.] segments

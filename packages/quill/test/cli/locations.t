@@ -1,5 +1,5 @@
-Locations in what quill prints and stores count the notebook's lines, even
-when they point into another cell, and then name the cell and its own line.
+Locations in what quill prints count the notebook's lines, even when they
+point into another cell, and then name the cell and its own line.
 Values name the cell and count its own lines, so they do not change when
 text above the cell moves.
 
@@ -54,3 +54,41 @@ text above the cell moves.
   File "values.md", line 13 (cell 2, line 3), characters 0-12:
   Exception: Assert_failure ("values.md, cell 2", 2, 2).
   [1]
+
+A location a run stores names the cell and its own line, as values do, and
+so does the error of a .fails cell whose process died, which names the
+cell's code. They stay true when outputs above the cell grow and when
+prose is added between cells. A page shows them at the file's lines.
+
+  $ cat > stored.md <<'MD'
+  > # Stored
+  > 
+  > ```ocaml {.run}
+  > let x = 1
+  > ```
+  > 
+  > ```ocaml {.run}
+  > let f a = let b = x in a
+  > ```
+  > 
+  > ```ocaml {.run .fails}
+  > let () = exit 1
+  > ```
+  > MD
+  $ quill run stored.md
+  quill: stored.md: 3 cells, 0 figures
+  $ grep '^File' stored.md
+  File "stored.md, cell 2", line 1, characters 14-15:
+  File "stored.md, cell 3", line 1:
+  $ quill check stored.md
+  $ awk '/^```ocaml/ && ++n == 2 { print "Some prose."; print "" } { print }' \
+  >   stored.md > prose.md && mv prose.md stored.md
+  $ quill check stored.md
+  $ sed -n '14p;25p' stored.md
+  let f a = let b = x in a
+  let () = exit 1
+  $ quill html stored.md
+  quill: wrote stored.html
+  $ grep -o 'File &quot;stored.md&quot;, line [0-9]* (cell [0-9], line 1)' stored.html
+  File &quot;stored.md&quot;, line 14 (cell 2, line 1)
+  File &quot;stored.md&quot;, line 25 (cell 3, line 1)

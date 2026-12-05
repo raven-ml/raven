@@ -44,9 +44,9 @@ val writing_to : string -> (unit -> ('a, error) result) -> ('a, error) result
 
 (** {1:cells Cells} *)
 
-val request : int -> Quill_doc.cell -> Quill_protocol.cell
-(** [request i c] is the request that runs [c], the [i]th cell from 1. Its name
-    is [FILE, cell i], [FILE] the notebook's name without its directory. *)
+val request : Quill_doc.t -> int -> Quill_doc.cell -> Quill_protocol.cell
+(** [request doc i c] is the request that runs [c], the [i]th cell of [doc] from
+    1, named by {!Quill_doc.cell_name}. *)
 
 type judged = {
   region : Quill_doc.region;
@@ -71,11 +71,15 @@ val judge :
   judged
 (** [judge doc c outputs ended] judges what [c] of [doc] showed and how it
     ended, as {!Child.run} gives them. A [text/plain] display is text, and an
-    SVG or PNG display a figure. Each location in its text and error that names
-    a cell of [doc], as [File "nb.md, cell 3", line 2] does, names the file at
-    that cell's line, then the cell and its line, whichever cell it points into:
-    [File "nb.md", line 12 (cell 3, line 2)]. The file is named without its
-    directory, here and in the region's other reports. *)
+    SVG or PNG display a figure. A location in the region names a cell by
+    {!Quill_doc.cell_name} and its own lines, as the runner reports it:
+    [File "nb.md, cell 3", line 2]. The error of a cell whose runner died names
+    [c]'s code so too. Text added outside the cell leaves them true, and a page
+    shows them at the file's lines ({!Quill_doc.place}). The failure, which a
+    run prints and does not store, names the file at that cell's line in [doc],
+    then the cell and its line: [File "nb.md", line 12 (cell 3, line 2)]. The
+    file is named without its directory, here and in the region's other reports.
+*)
 
 (** {1:runs Runs} *)
 

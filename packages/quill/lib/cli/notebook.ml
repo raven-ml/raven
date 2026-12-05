@@ -17,6 +17,27 @@ let at (c : Quill_doc.cell) message =
     { c.loc with file = name c.loc }
     message
 
+(* [in_cell doc c message] reports [message] at the code of [c], a cell of
+   [doc], as a run stores a location: by the cell's name and its own lines,
+   which text outside the cell does not move. *)
+let in_cell doc (c : Quill_doc.cell) message =
+  let same (c' : Quill_doc.cell) = c'.loc = c.loc in
+  let i =
+    match List.find_index same (Quill_doc.cells doc) with
+    | Some i -> i + 1
+    | None -> invalid_arg "Notebook.in_cell: the cell is not the notebook's"
+  in
+  let lines =
+    List.length (String.split_on_char '\n' c.source)
+    - if String.ends_with ~suffix:"\n" c.source then 1 else 0
+  in
+  let where =
+    if lines <= 1 then "line 1" else Printf.sprintf "lines 1-%d" lines
+  in
+  Printf.sprintf "File \"%s\", %s:\nError: %s"
+    (Quill_doc.cell_name doc i)
+    where message
+
 (* Files *)
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
@@ -107,79 +128,6 @@ type judged = {
 
 (* Locations *)
 
-let cell_name file i = Printf.sprintf "%s, cell %d" file i
-
-(* [digits s i] is the number written at [i] in [s], and where it ends. *)
-let digits s i =
-  let n = String.length s in
-  let rec stop j =
-    if j < n && s.[j] >= '0' && s.[j] <= '9' then stop (j + 1) else j
-  in
-  let j = stop i in
-  if j = i then None else Some (int_of_string (String.sub s i (j - i)), j)
-
-let starts_at s i sub =
-  i + String.length sub <= String.length s
-  && String.sub s i (String.length sub) = sub
-
-(* [place doc s] makes each location in [s] that names a cell of [doc], as [File
-   "nb.md, cell 3", line 2] and [File "nb.md, cell 3", lines 2-4] print them,
-   name the file at the cell's lines, then the cell and its own lines: [File
-   "nb.md", line 12 (cell 3, line 2)]. The runner counts each cell's lines from
-   1. Any other text is kept. *)
-let place doc s =
-  let starts =
-    Array.of_list
-      (List.map
-         (fun (c : Quill_doc.cell) -> c.loc.first_line)
-         (Quill_doc.cells doc))
-  in
-  let file = Filename.basename (Quill_doc.file doc) in
-  let prefix = "File \"" ^ file ^ ", cell " in
-  let n = String.length s in
-  let b = Buffer.create n in
-  (* [location i] reads [K", line N] or [K", lines N-M] at [i], and is the
-     location it names in the file and where it ends. *)
-  let location i =
-    let ( let* ) = Option.bind in
-    let* k, i = digits s i in
-    let* () = if k >= 1 && k <= Array.length starts then Some () else None in
-    let by = starts.(k - 1) in
-    let line = "\", line " and lines = "\", lines " in
-    if starts_at s i line then
-      let* l, j = digits s (i + String.length line) in
-      Some
-        ( Printf.sprintf "File \"%s\", line %d (cell %d, line %d)" file (l + by)
-            k l,
-          j )
-    else if starts_at s i lines then
-      let* l, j = digits s (i + String.length lines) in
-      let* () = if starts_at s j "-" then Some () else None in
-      let* m, j = digits s (j + 1) in
-      Some
-        ( Printf.sprintf "File \"%s\", lines %d-%d (cell %d, lines %d-%d)" file
-            (l + by) (m + by) k l m,
-          j )
-    else None
-  in
-  let rec go i =
-    if i >= n then ()
-    else if starts_at s i prefix then (
-      match location (i + String.length prefix) with
-      | Some (placed, j) ->
-          Buffer.add_string b placed;
-          go j
-      | None ->
-          Buffer.add_char b s.[i];
-          go (i + 1))
-    else begin
-      Buffer.add_char b s.[i];
-      go (i + 1)
-    end
-  in
-  go 0;
-  Buffer.contents b
-
 (* Judging *)
 
 (* [group_error c titles] says why the [titles] of the figures of the [.states]
@@ -227,7 +175,6 @@ let has_island doc (c : Quill_doc.cell) =
    is the cell's caption, or else its display's text; in a group, where the
    caption is the group's, its display's text. *)
 let judge doc (c : Quill_doc.cell) outputs ended =
-  let place = place doc in
   let unshown = ref None in
   let figure ~mime ~data ~text =
     let alt =
@@ -264,9 +211,7 @@ let judge doc (c : Quill_doc.cell) outputs ended =
   in
   let item = function
     | Quill_protocol.Text s ->
-        Option.map
-          (fun t -> (Quill_doc.Text t, None))
-          (Quill_doc.text (place s))
+        Option.map (fun t -> (Quill_doc.Text t, None)) (Quill_doc.text s)
     | Display { mime; data; text; _ } -> figure ~mime ~data ~text
   in
   let items = List.filter_map item outputs in
@@ -282,8 +227,8 @@ let judge doc (c : Quill_doc.cell) outputs ended =
   in
   let error =
     match ended with
-    | Ok { Quill_protocol.error; _ } -> Option.map place error
-    | Error died -> Some (at c died)
+    | Ok { Quill_protocol.error; _ } -> error
+    | Error died -> Some (in_cell doc c died)
   in
   let stores_data =
     List.exists (function Quill_doc.Data _, _ -> true | _ -> false) items
@@ -291,7 +236,7 @@ let judge doc (c : Quill_doc.cell) outputs ended =
   let failure =
     match (!unshown, error, c.fails) with
     | Some e, _, _ -> Some e
-    | None, Some e, false -> Some e
+    | None, Some e, false -> Some (Quill_doc.place doc e)
     | None, Some _, true -> None
     | None, None, true -> Some (at c "this .fails cell succeeded")
     | None, None, false when c.states && group_error c titles <> None ->
@@ -313,9 +258,9 @@ let judge doc (c : Quill_doc.cell) outputs ended =
     failure;
   }
 
-let request i (c : Quill_doc.cell) =
+let request doc i (c : Quill_doc.cell) =
   {
-    Quill_protocol.name = cell_name (name c.loc) i;
+    Quill_protocol.name = Quill_doc.cell_name doc i;
     source = c.source;
     fails = c.fails;
   }
@@ -367,7 +312,7 @@ let run ~runner ~libraries doc =
         | [] -> Ok (List.rev regions, figures)
         | c :: rest -> (
             let shown, ended =
-              Child.run ~unstop:false ~values:[] child (request i c)
+              Child.run ~unstop:false ~values:[] child (request doc i c)
             in
             match judge doc c shown.outputs ended with
             | { failure = Some f; _ } -> Error (Failed f)

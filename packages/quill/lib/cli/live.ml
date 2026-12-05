@@ -188,10 +188,13 @@ let input values (i : Quill_protocol.input) =
       | _ -> None);
   }
 
-(* [shown_doc v] is the notebook of [v] with the outputs the page shows. *)
+(* [shown_doc v] is the notebook of [v] with the outputs the page shows, their
+   locations at the lines of the file, which a reader opens. *)
 let shown_doc (v : Session.view) =
   Quill_doc.with_regions v.doc
-    (List.map (fun (c : Session.cell) -> c.region) v.cells)
+    (List.map
+       (fun (c : Session.cell) -> Quill_doc.placed v.doc c.region)
+       v.cells)
 
 (* [render t v] is the page of [v] and its cells' elements. Images are in the
    page as [data:] URLs, so the page needs no route to the notebook's files and
