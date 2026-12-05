@@ -23,7 +23,10 @@ depends: [
   "vega" {= version & with-test}
   "windtrap" {with-test & >= "0.3.1"}
   "thumper" {with-test & >= "0.1.0"}
-  "brot" {= version & with-dev-setup}
+  "rig" {= version & with-test}
+  "tolk" {= version & with-test}
+  "brot" {= version & with-test}
+  "jera" {= version & with-dev-setup}
   "odoc" {with-doc}
 ]
 build: [

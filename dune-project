@@ -260,8 +260,21 @@
    (and
     :with-test
     (>= 0.1.0)))
-  ; examples
+  (rig
+   (and
+    (= :version)
+    :with-test))
+  (tolk
+   (and
+    (= :version)
+    :with-test))
+  ; the GPT-2 and Llama examples, whose tests run
   (brot
+   (and
+    (= :version)
+    :with-test))
+  ; examples
+  (jera
    (and
     (= :version)
     :with-dev-setup)))
