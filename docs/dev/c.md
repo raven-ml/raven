@@ -143,7 +143,10 @@ Inside platform code, each conditional chooses by one kind of key:
 
 Never `__has_include`, `__has_builtin`, `__unix__`, or the `HAS_*` macros of
 OCaml's `caml/s.h`, which describe the system the compiler was configured
-on.
+on. Never a C library's name, such as `__GLIBC__` or `__MINGW32__`:
+`__GLIBC__` exists only once a header of the C library is included, musl
+defines no name, and each overlaps a system's name. Code uses the interface
+C libraries share, or raven's own code, as talon's float text does.
 
 A system's name comes before any option macro: mingw-w64's `<pthread.h>`
 defines `_POSIX_THREADS` and `_POSIX_CLOCK_SELECTION` on Windows. A timed
