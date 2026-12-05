@@ -323,22 +323,17 @@ value rig_pool_test_balance(value v_chunks) {
 typedef struct {
   int threads;
   _Atomic int64_t *first; /* per worker: its first call's lo, or -1 */
-  _Atomic int arrived;
-  int64_t deadline;
+  pthread_mutex_t m;
+  pthread_cond_t all; /* broadcast once every thread arrived */
+  int arrived;        /* under [m] */
+  uint64_t deadline;
 } first_job;
 
-/* Gives the core to another thread: a job may have more threads than
-   cores, and a waiting one must let the others come. */
-static void yield_core(void) {
-#if defined(_WIN32)
-  SwitchToThread();
-#else
-  sched_yield();
-#endif
-}
-
 /* A worker's first call waits until every thread of the job began one, so
-   no thread claims twice before each claimed once. */
+   no thread claims twice before each claimed once. It sleeps meanwhile: a
+   job may have more threads than the cores free, and the threads it waits
+   for need its core, which a yield gives away only if the system's
+   scheduler chooses to. */
 static void first_call(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)hi;
   first_job *j = ctx;
@@ -346,9 +341,12 @@ static void first_call(int64_t lo, int64_t hi, int worker, void *ctx) {
   if (worker < 0 || worker >= j->threads ||
       !atomic_compare_exchange_strong(&j->first[worker], &none, lo))
     return;
-  atomic_fetch_add(&j->arrived, 1);
-  while (atomic_load(&j->arrived) < j->threads && now_ns() < j->deadline)
-    yield_core();
+  pthread_mutex_lock(&j->m);
+  if (++j->arrived == j->threads) rig_cond_broadcast(&j->all);
+  int late = 0;
+  while (j->arrived < j->threads && !late)
+    late = rig_cond_wait_until(&j->all, &j->m, j->deadline);
+  pthread_mutex_unlock(&j->m);
 }
 
 /* [rig_pool_test_first_calls blocking threads total chunks] runs that job,
@@ -362,10 +360,13 @@ value rig_pool_test_first_calls(value v_blocking, value v_threads,
   int threads = Int_val(v_threads);
   if (threads < 1)
     caml_invalid_argument("rig_pool_test_first_calls: no thread");
-  first_job j = {threads, malloc((size_t)threads * sizeof(_Atomic int64_t)),
-                 0, now_ns() + patience()};
+  first_job j = {.threads = threads,
+                 .first = malloc((size_t)threads * sizeof(_Atomic int64_t)),
+                 .deadline = (uint64_t)(now_ns() + patience())};
   if (j.first == NULL) caml_raise_out_of_memory();
   for (int w = 0; w < threads; w++) atomic_init(&j.first[w], -1);
+  pthread_mutex_init(&j.m, NULL);
+  rig_cond_init(&j.all);
   caml_enter_blocking_section();
   run_job(Bool_val(v_blocking), threads, Int64_val(v_total),
           Int64_val(v_chunks), first_call, &j);
@@ -375,6 +376,8 @@ value rig_pool_test_first_calls(value v_blocking, value v_threads,
     lo = caml_copy_int64(atomic_load(&j.first[w]));
     Store_field(result, w, lo);
   }
+  pthread_cond_destroy(&j.all);
+  pthread_mutex_destroy(&j.m);
   free((void *)j.first);
   CAMLreturn(result);
 }
