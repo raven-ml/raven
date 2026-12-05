@@ -524,9 +524,18 @@ All notable changes to this project will be documented in this file.
 
 ### Vega (new)
 
+- A compiled step over a donated state from `adafactor_init` stores its
+  factored statistics in their memory: the init made views that shared it, so
+  each call allocated them anew.
 - `lbfgs_state` holds its pairs as a ring with the new field `newest`, which
   states made by hand need, so a compiled step over a donated state stores
   each part but `grads` in the state's memory.
+- `adafactor_step` averages `g^2 + eps`, as Shazeer and Stern's Algorithms 4
+  and 5 do, so a gradient of `1e-20` steps by `1e-5 * lr`, not `lr`. Each
+  statistic stays at least `eps`, and an `eps` that is not normal raises.
+- `adafactor_step` keeps a factored leaf's float32 accuracy wherever that dtype
+  holds the sums of `g^2`: it took the root of `nu_row' * nu_col'`, which left
+  float32's range below gradients of about `3e-10` and above `4e9`.
 - Each store of a float16 or bfloat16 leaf draws its own word of `Nx.Rng.bits`,
   so a compiled step stores no word of draws that two stores read. Results
   differ in the last bit, and `adam_step` computes a third Threefry block.

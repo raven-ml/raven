@@ -1128,18 +1128,32 @@ val adafactor_step :
     rises towards [1]. Per element of a leaf that is not factored:
 
     {v
-    nu' = b * nu + (1 - b) * g^2
-    u   = g / (sqrt nu' + eps)
+    nu' = b * nu + (1 - b) * (g^2 + eps)
+    u   = g / sqrt nu'
     v}
 
     and of a factored leaf, with [mean_r] and [mean_c] the means over the last
     and the second-to-last axis:
 
     {v
-    nu_row' = b * nu_row + (1 - b) * mean_r (g^2)
-    nu_col' = b * nu_col + (1 - b) * mean_c (g^2)
-    u       = g / (sqrt (nu_row' * nu_col' / (mean_c nu_row' + eps)) + eps)
+    nu_row' = b * nu_row + (1 - b) * mean_r (g^2 + eps)
+    nu_col' = b * nu_col + (1 - b) * mean_c (g^2 + eps)
+    u       = g / sqrt (nu_row' * nu_col' / mean_c nu_row')
     v}
+
+    [eps] enters each square before the averages, as in the paper's Algorithms 4
+    and 5, so a gradient far below [sqrt eps] steps by about [g / sqrt eps].
+    Since the weights [b] and [1 - b] sum to [1], each average is computed as
+    [eps + b * (s - eps) + (1 - b) * g^2] for its statistic [s] and its square
+    or mean of squares [g^2]: every statistic a step returns is at least [eps],
+    however many steps decay it and wherever a device rounds or flushes its
+    products, for a state from {!adafactor_init} or one whose statistics are at
+    least [eps]. A factored [u] is computed as
+    [g / sqrt nu_row' * (sqrt (mean_c nu_row') / sqrt nu_col')], whose every
+    factor lies in the compute dtype's range wherever that dtype holds the sums
+    of [g^2] along each axis: at float32 the product [nu_row' * nu_col'], about
+    [g^4], would leave the range below gradients of about [3e-10] and above
+    [4e9].
 
     The update is then clipped so that its root mean square over the leaf is at
     most [clipping_threshold]:
@@ -1159,9 +1173,10 @@ val adafactor_step :
     ]}
 
     Raises [Invalid_argument] if [decay_rate], [eps] or [clipping_threshold] is
-    not positive, on a float16 leaf ({!section-half}), or as
-    {!section-structures} states if [grads] or a part of [st] other than [step]
-    does not have [params]' skeleton. *)
+    not positive, if [eps] is not a normal number of the dtype a leaf computes
+    in (float32, or float64 for a float64 or complex128 leaf), on a float16 leaf
+    ({!section-half}), or as {!section-structures} states if [grads] or a part
+    of [st] other than [step] does not have [params]' skeleton. *)
 
 (** {1:lbfgs L-BFGS}
 

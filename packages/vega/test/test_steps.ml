@@ -844,22 +844,22 @@ let adafactor_formula =
       let threshold = Option.value threshold ~default:1.0 in
       let lr = rate_at lr c and t = Float.of_int (c + 1) in
       (* An average keeps [b = 1 - t^-decay_rate] of itself and takes [1 - b] of
-         the new value. u = g / (sqrt nu + eps); p' = p - lr * u * min (1,
-         threshold / rms u). *)
+         the new value, a square plus [eps]. u = g / sqrt nu; p' = p - lr * u *
+         min (1, threshold / rms u). *)
       let b = -.Float.expm1 (-.decay_rate *. log t) in
       let fresh = t ** -.decay_rate in
       let averaged m v = (b *. m) +. (fresh *. v) in
       let update x g nu =
-        let u = Array.map2 (fun g nu -> g /. (sqrt nu +. eps)) g nu in
+        let u = Array.map2 (fun g nu -> g /. sqrt nu) g nu in
         let clip = Float.min 1.0 (threshold /. rms u) in
         descend lr x (Array.map (fun u -> u *. clip) u)
       in
       let read x = Nx.to_array x in
-      (* The matrix: factored, nu_row' = b * nu_row + (1 - b) * mean_r g^2,
-         nu_col' likewise over the rows, and nu = nu_row' * nu_col' / (mean_c
-         nu_row' + eps); a matrix of no element keeps its statistics. *)
+      (* The matrix: factored, nu_row' = b * nu_row + (1 - b) * mean_r (g^2 +
+         eps), nu_col' likewise over the rows, and nu = nu_row' * nu_col' /
+         mean_c nu_row'; a matrix of no element keeps its statistics. *)
       let gw = fst g in
-      let g2 i j = gw.((i * n) + j) *. gw.((i * n) + j) in
+      let g2 i j = (gw.((i * n) + j) *. gw.((i * n) + j)) +. eps in
       (if factored then (
          let empty = m * n = 0 in
          let row' =
@@ -876,22 +876,136 @@ let adafactor_formula =
          in
          let nu =
            Array.init (m * n) (fun e ->
-               row'.(e / n) *. col'.(e mod n) /. (mean row' +. eps))
+               row'.(e / n) *. col'.(e mod n) /. mean row')
          in
          agree "nu_row.w" row' (read st'.nu_row.w);
          agree "nu_col.w" col' (read st'.nu_col.w);
          agree "nu.w" [| 0.0 |] (read st'.nu.w);
          agree "w" (update (fst x) gw nu) (read x'.w))
        else
-         let nu' = Array.map2 (fun nu g -> averaged nu (g *. g)) full gw in
+         let nu' =
+           Array.map2 (fun nu g -> averaged nu ((g *. g) +. eps)) full gw
+         in
          agree "nu_row.w" [| 0.0 |] (read st'.nu_row.w);
          agree "nu.w" nu' (read st'.nu.w);
          agree "w" (update (fst x) gw nu') (read x'.w));
       (* The vector. *)
-      let nu' = Array.map2 (fun nu g -> averaged nu (g *. g)) vec (snd g) in
+      let nu' =
+        Array.map2 (fun nu g -> averaged nu ((g *. g) +. eps)) vec (snd g)
+      in
       agree "nu.v" nu' (read st'.nu.v);
       agree "v" (update (snd x) (snd g) nu') (read x'.v);
       advanced c st'.step)
+
+(* A factored float32 matrix of gradients at any scale whose sums of squares
+   float32 holds, from 1e-15 to 1e15, against the formula in float64 over the
+   same float32 gradients, from a zero state at the counter [c]: [lr = 1] and
+   zero parameters make [p'] the clipped update's negation. The product [nu_row'
+   * nu_col'] of the formula is about [g^4], beyond float32's range below
+   gradients of about [3e-10] and above [4e9], and a row of zeros beside one of
+   large gradients holds statistics whose ratio is below float32's least
+   subnormal. Both sides compute fewer than twenty float32 roundings an element,
+   each within [2^-24]. *)
+let adafactor_any_scale =
+  let gen =
+    let open Gen in
+    let* m, n = pair (int_range 1 4) (int_range 1 4) in
+    let one =
+      frequency
+        [
+          (1, constant 0.0);
+          (3, float_range 0.5 2.0);
+          (3, float_range (-2.0) (-0.5));
+        ]
+    in
+    let row =
+      frequency
+        [ (1, constant (Array.make n 0.0)); (3, array ~size:(constant n) one) ]
+    in
+    let+ rows = array ~size:(constant m) row
+    and+ scale = float_range (-15.0) 15.0
+    and+ threshold = of_list [ 1.0; infinity ]
+    and+ c = completed in
+    let g = Array.concat (Array.to_list rows) in
+    ((m, n), Array.map (fun g -> f32 (g *. (10.0 ** scale))) g, threshold, c)
+  in
+  prop "adafactor_step at float32 holds its accuracy at any gradient scale" gen
+    (fun ((m, n), g, threshold, c) ->
+      let p = Nx.Ptree.tensor in
+      let x = Nx.zeros Nx.float32 [| m; n |] in
+      let x', _ =
+        Vega.adafactor_step p ~lr:(Vega.rate 1.0) ~clipping_threshold:threshold
+          { (Vega.adafactor_init p x) with step = counter c }
+          ~params:x
+          ~grads:(Nx.create Nx.float32 [| m; n |] g)
+      in
+      let eps = 1e-30 and fresh = Float.of_int (c + 1) ** -0.8 in
+      let g2 i j = (g.((i * n) + j) *. g.((i * n) + j)) +. eps in
+      let row = Array.init m (fun i -> fresh *. mean (Array.init n (g2 i))) in
+      let col =
+        Array.init n (fun j -> fresh *. mean (Array.init m (fun i -> g2 i j)))
+      in
+      let products =
+        Array.init (m * n) (fun e -> row.(e / n) *. col.(e mod n))
+      in
+      cover "a product of statistics below float32's least normal"
+        (Array.exists (fun v -> v > 0.0 && v < 0x1p-126) products);
+      cover "a product of statistics beyond float32's largest"
+        (Array.exists (fun v -> v > 0x1.fffffep127) products);
+      cover "a row's statistic below float32's least subnormal times the mean"
+        (Array.exists (fun r -> r < 0x1p-149 *. mean row) row);
+      let u = Array.mapi (fun e g -> g /. sqrt (products.(e) /. mean row)) g in
+      let clip = Float.min 1.0 (threshold /. rms u) in
+      equal
+        (array (float_rel ~rel:1e-5 ~abs:1e-6))
+        (Array.map (fun u -> -.(u *. clip)) u)
+        (Nx.to_array (Nx.cast Nx.float64 x')))
+
+(* Shazeer and Stern (2018), Algorithms 4 and 5, add [eps] to each [g^2] before
+   averaging, so a gradient far below [sqrt eps] steps by about [g / sqrt eps]:
+   by [1e-5] for [1e-20] at the default [eps = 1e-30]. Float32 leaves from a
+   zero state at the first step, which keeps nothing of the state, with [lr = 1]
+   and zero parameters, against the algorithms in float64 over the same
+   gradients. *)
+let adafactor_vanishing =
+  let paper shape g =
+    let g2 = Array.map (fun g -> (g *. g) +. 1e-30) g in
+    let nu =
+      match shape with
+      | [| m; n |] ->
+          let at i j = g2.((i * n) + j) in
+          let row = Array.init m (fun i -> mean (Array.init n (at i))) in
+          let col =
+            Array.init n (fun j -> mean (Array.init m (fun i -> at i j)))
+          in
+          Array.init (m * n) (fun e -> row.(e / n) *. col.(e mod n) /. mean row)
+      | _ -> g2
+    in
+    let u = Array.map2 (fun g v -> g /. sqrt v) g nu in
+    let clip = Float.min 1.0 (1.0 /. rms u) in
+    Array.map (fun u -> -.(u *. clip)) u
+  in
+  let tiny = [| 1e-20; -1e-20; 1e-20; -1e-20 |] in
+  cases "adafactor_step steps a vanishing gradient as its paper" ~id:fst
+    [
+      ("a vector of ±1e-20", ([| 4 |], tiny));
+      ("a factored matrix of ±1e-20", ([| 2; 2 |], tiny));
+      ( "a factored matrix of 1e-20, 0 and 1",
+        ([| 2; 2 |], [| 1e-20; 1.; 0.; 1. |]) );
+    ]
+    (fun (_, (shape, g)) ->
+      let p = Nx.Ptree.tensor in
+      let g = Array.map f32 g in
+      let x = Nx.zeros Nx.float32 shape in
+      let x', _ =
+        Vega.adafactor_step p ~lr:(Vega.rate 1.0) (Vega.adafactor_init p x)
+          ~params:x
+          ~grads:(Nx.create Nx.float32 shape g)
+      in
+      equal
+        (array (float_rel ~rel:1e-5 ~abs:0.0))
+        (paper shape g)
+        (Nx.to_array (Nx.cast Nx.float64 x')))
 
 (* A leaf of two axes or more is factored: its statistics are of shapes [[...;
    m; 1]] and [[...; 1; n]]; a leaf of fewer, or every leaf without [factored],
@@ -986,26 +1100,119 @@ let test_adafactor_integer_leaf () =
   equal ~msg:"the step" (list (array int32)) zeros (parts st')
 
 let adafactor_refuses =
-  let x = Nx.ones Nx.float64 [| 2 |] and p = Nx.Ptree.tensor in
-  let step ?decay_rate ?eps ?clipping_threshold () =
-    Vega.adafactor_step p ~lr:(rate 0.1) ?decay_rate ?eps ?clipping_threshold
-      (Vega.adafactor_init p x) ~params:x ~grads:x
+  let p = Nx.Ptree.tensor in
+  let step ?decay_rate ?eps ?clipping_threshold x =
+    ignore
+      (Vega.adafactor_step p ~lr:(rate 0.1) ?decay_rate ?eps ?clipping_threshold
+         (Vega.adafactor_init p x) ~params:x ~grads:x)
   in
-  cases "adafactor_step refuses a coefficient that is not positive" ~id:fst
+  let f64 = Nx.ones Nx.float64 [| 2 |] in
+  let x32 = Nx.ones Nx.float32 [| 2; 2 |] in
+  let bf16 = Nx.ones Nx.bfloat16 [| 2 |] in
+  let c64 = Nx.ones Nx.complex64 [| 2 |] in
+  cases
+    "adafactor_step refuses a coefficient that is not positive, and an eps \
+     that is not normal where a leaf computes"
+    ~id:fst
     [
-      ("decay_rate = 0.", ("decay_rate", fun () -> step ~decay_rate:0.0 ()));
+      ("decay_rate = 0.", ("decay_rate", fun () -> step ~decay_rate:0.0 f64));
       ( "decay_rate = nan",
-        ("decay_rate", fun () -> step ~decay_rate:Float.nan ()) );
-      ("eps = 0.", ("eps", fun () -> step ~eps:0.0 ()));
+        ("decay_rate", fun () -> step ~decay_rate:Float.nan f64) );
+      ("eps = 0.", ("eps", fun () -> step ~eps:0.0 f64));
+      ("eps = infinity", ("eps", fun () -> step ~eps:infinity f64));
+      ("eps = 1e-40, float32", ("eps", fun () -> step ~eps:1e-40 x32));
+      ("eps = 1e-40, bfloat16", ("eps", fun () -> step ~eps:1e-40 bf16));
+      ("eps = 1e-40, complex64", ("eps", fun () -> step ~eps:1e-40 c64));
+      ("eps = 1e39, float32", ("eps", fun () -> step ~eps:1e39 x32));
       ( "clipping_threshold = -1.",
-        ("clipping_threshold", fun () -> step ~clipping_threshold:(-1.0) ()) );
+        ("clipping_threshold", fun () -> step ~clipping_threshold:(-1.0) f64) );
     ]
     (fun (_, r) -> refuses r)
+
+(* An [eps] below float32's normal range is normal at float64, where a float64
+   leaf computes: at [t = 1] the average is [g^2 + eps], so [u = 1] and the
+   parameter steps by the rate. *)
+let test_adafactor_tiny_eps () =
+  let x = Nx.ones Nx.float64 [| 2 |] and p = Nx.Ptree.tensor in
+  let x', _ =
+    Vega.adafactor_step p ~lr:(rate 0.1) ~eps:1e-300 (Vega.adafactor_init p x)
+      ~params:x ~grads:x
+  in
+  agree "the parameters" [| 0.9; 0.9 |] (Nx.to_array x')
+
+(* The least [eps] a float32 leaf takes, float32's least normal, steps it as any
+   [eps] does at [t = 1]. *)
+let test_adafactor_least_eps () =
+  let x = Nx.ones Nx.float32 [| 2 |] and p = Nx.Ptree.tensor in
+  let eps = Int32.float_of_bits 0x00800000l in
+  let x', _ =
+    Vega.adafactor_step p ~lr:(rate 0.1) ~eps (Vega.adafactor_init p x)
+      ~params:x ~grads:x
+  in
+  agree "the parameters"
+    [| f32 0.9; f32 0.9 |]
+    (Nx.to_array (Nx.cast Nx.float64 x'))
+
+(* Every statistic a step returns is at least [eps], over any number of steps of
+   zero gradients, which decay it towards [eps], at any decay rate, and at an
+   [eps] from float32's least normal up. A factored leaf's row and column
+   statistics and a vector's are each checked after every step. *)
+let adafactor_least_statistic =
+  let least = Int32.float_of_bits 0x00800000l in
+  let near =
+    Gen.(
+      map
+        (fun (e, m) -> f32 (Float.ldexp (1. +. m) e))
+        (pair (int_range (-126) (-120)) (float_range 0. 1.)))
+  in
+  let eps =
+    Gen.(
+      frequency
+        [
+          (1, constant least); (6, near); (1, map f32 (float_range 1e-30 1e-3));
+        ])
+  in
+  let decay = Gen.(frequency [ (1, constant 0.8); (3, float_range 0.1 2.0) ]) in
+  let p = Nx.Ptree.(list tensor) in
+  prop "adafactor's statistics stay at least eps over zero gradients"
+    Gen.(
+      with_pp
+        (fun ppf (c, e) -> Format.fprintf ppf "decay_rate %h, eps %h" c e)
+        (pair decay eps))
+    (fun (decay_rate, eps) ->
+      cover "eps the least normal" (eps = least);
+      cover "eps within 2^6 of the least normal" (eps < 64. *. least);
+      cover "eps far above the least normal" (eps >= 1e-30);
+      let params =
+        [ Nx.ones Nx.float32 [| 2; 3 |]; Nx.ones Nx.float32 [| 3 |] ]
+      in
+      let grads = List.map Nx.zeros_like params in
+      let least_of t = Nx.item [] (Nx.cast Nx.float64 (Nx.min t)) in
+      let rec steps k params st seen =
+        if k = 0 then seen
+        else
+          let params, st =
+            Vega.adafactor_step p ~lr:(rate 0.1) ~decay_rate ~eps st ~params
+              ~grads
+          in
+          let stats =
+            [ List.nth st.nu_row 0; List.nth st.nu_col 0; List.nth st.nu 1 ]
+          in
+          let seen =
+            List.fold_left (fun m t -> Float.min m (least_of t)) seen stats
+          in
+          steps (k - 1) params st seen
+      in
+      let seen =
+        steps 24 params (Vega.adafactor_init p params) Float.infinity
+      in
+      at_least ~msg:"the least statistic" float_exact ~than:eps seen)
 
 (* L-BFGS *)
 
 (* [init] holds the parameters, a zero gradient and empty pairs, [history] of
-   them stacked on a new first axis of every leaf, and the counter 0. *)
+   them stacked on a new first axis of every leaf, the newest at slot 0, and the
+   counter 0. *)
 let test_lbfgs_init () =
   let x = make (2, 3) (Array.init 6 Float.of_int, [| 1.0; 2.0; 3.0 |]) in
   let st = Vega.lbfgs_init p ~history:4 x in
@@ -1350,10 +1557,17 @@ let () =
              test "adafactor_init factors the leaves of two axes or more"
                test_adafactor_shapes;
              adafactor_formula;
+             adafactor_any_scale;
+             adafactor_vanishing;
              empty_factored;
              test "an integer leaf holds zeros of its shape in every part"
                test_adafactor_integer_leaf;
              adafactor_refuses;
+             test "an eps normal at float64 steps a float64 leaf"
+               test_adafactor_tiny_eps;
+             test "the least eps a float32 leaf takes steps it"
+               test_adafactor_least_eps;
+             adafactor_least_statistic;
            ];
          group "lbfgs"
            [

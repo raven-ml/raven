@@ -1187,9 +1187,8 @@ let adafactor_init p ?(factored = true) params =
     if updates x then Nx.scalar_like x (Nx.Dtype.zero (Nx.dtype x))
     else Nx.zeros_like x
   in
-  (* A statistic is the sum of zeros over its axis, so it lies where the step's
-     means of squared gradients will, and is zero over an empty axis, where a
-     mean is NaN. *)
+  (* A statistic is a sum of zeros over its axis, shaped and placed where the
+     step's means of squared gradients will lie. *)
   let factor axis x =
     if factors x then
       Nx.sum ~axes:[ Nx.ndim x - axis ] ~keepdims:true (Nx.zeros_like x)
@@ -1204,6 +1203,17 @@ let adafactor_init p ?(factored = true) params =
         params;
     step = counter "Vega.adafactor_init" p params;
   }
+
+(* Raises unless [eps] is a normal number of [dt], the dtype a leaf computes in.
+   Below it the column factor [sqrt (mean_c nu_row') / sqrt nu_col'], bounded by
+   [sqrt (max_finite / eps)], can overflow beside a zero gradient, and a
+   subnormal [eps] flushes to zero where the device flushes. *)
+let normal_eps fn path dt eps =
+  let { Nx.Dtype.min_normal; max_finite; _ } = Nx.Dtype.float_format dt in
+  if not (eps >= min_normal && eps <= max_finite) then
+    invalid_argf "%s: %s: expected eps a normal %s number, in [%s, %s], got %s"
+      fn (describe path) (Nx.Dtype.name dt) (num min_normal) (num max_finite)
+      (num eps)
 
 let adafactor_step p ~lr ?(decay_rate = 0.8) ?(eps = 1e-30)
     ?(clipping_threshold = 1.0) st ~params ~grads =
@@ -1222,10 +1232,20 @@ let adafactor_step p ~lr ?(decay_rate = 0.8) ?(eps = 1e-30)
   let fresh = counted (fun dt -> Nx.exp (exponent dt)) in
   (* A leaf of no element has nothing to average: it steps to itself and keeps
      its state, where its means would be NaN. *)
-  let f _ _ w x g s =
+  let f path _ w x g s =
+    normal_eps fn path (dtype w) eps;
     if Nx.numel x = 0 then (x, s)
     else
-      let average m v = Nx.add (Nx.mul m (at keep w)) (Nx.mul v (at fresh w)) in
+      (* The average of [g^2 + eps], as in Shazeer and Stern's Algorithms 4 and
+         5, is [eps] plus the average of [g^2], since the weights sum to 1
+         ([keep] is 0 at [t = 1]). It is computed as [eps] plus [keep (m - eps)]
+         plus [fresh g^2]; past [eps] no term is negative once [m >= eps], so
+         every statistic is at least [eps], however its products round or flush.
+         A gradient far below [sqrt eps] then steps by about [g / sqrt eps]. *)
+      let average m v =
+        let kept = Nx.mul (Nx.sub_s m eps) (at keep w) in
+        Nx.add_s (Nx.add kept (Nx.mul v (at fresh w))) eps
+      in
       let g2 = Nx.mul g g in
       let n = Nx.ndim x in
       let u, s =
@@ -1233,11 +1253,17 @@ let adafactor_step p ~lr ?(decay_rate = 0.8) ?(eps = 1e-30)
           let row = average s.(0) (Nx.mean ~axes:[ n - 1 ] ~keepdims:true g2) in
           let col = average s.(1) (Nx.mean ~axes:[ n - 2 ] ~keepdims:true g2) in
           let row_mean = Nx.mean ~axes:[ n - 2 ] ~keepdims:true row in
-          let nu = Nx.div (Nx.mul row col) (Nx.add_s row_mean eps) in
-          (Nx.div g (Nx.add_s (Nx.sqrt nu) eps), [| row; col; s.(2) |])
+          (* [g / sqrt (row * col / row_mean)] as [g / sqrt row] times [sqrt
+             row_mean / sqrt col], each in range wherever the sums of [g^2] are.
+             The product [row * col], about [g^4], leaves float32's range below
+             gradients of about [3e-10] and above [4e9]; the ratio [row /
+             row_mean] underflows to zero for a row of zeros beside one of
+             [1e15], giving [0 / 0]. *)
+          let ratio = Nx.div (Nx.sqrt row_mean) (Nx.sqrt col) in
+          (Nx.mul (Nx.div g (Nx.sqrt row)) ratio, [| row; col; s.(2) |])
         else
           let nu = average s.(2) g2 in
-          (Nx.div g (Nx.add_s (Nx.sqrt nu) eps), [| s.(0); s.(1); nu |])
+          (Nx.div g (Nx.sqrt nu), [| s.(0); s.(1); nu |])
       in
       let rms = Nx.sqrt (Nx.mean (Nx.mul u u)) in
       let clip = Nx.minimum_s (Nx.rdiv_s clipping_threshold rms) 1.0 in
