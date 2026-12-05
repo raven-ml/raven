@@ -1711,7 +1711,14 @@ let bernoulli ~logits =
     ~support:(fun () -> Support.Boolean)
     ~bounds:(fixed logits (0., 1.))
     ~factors:(fun x ->
-      Nx.where x (log_sigmoid logits) (log_sigmoid (Nx.neg logits)))
+      (* [log_sigmoid l] where [x] holds, [log_sigmoid (-l)] elsewhere. Where
+         [x] repeats the logits, as under [iid], both sides at the logits' shape
+         cost less than one at [x]'s. Otherwise [-softplus] of the logit negated
+         where [x] holds takes one [softplus] rather than two, to the same
+         value: [-(-l)] is [l]. *)
+      if Nx.numel x > Nx.numel logits then
+        Nx.where x (log_sigmoid logits) (log_sigmoid (Nx.neg logits))
+      else Nx.neg (Nx.softplus (Nx.where x (Nx.neg logits) logits)))
     ~draw:(fun k s -> Nx.Rng.bernoulli ~key:k (Nx.sigmoid (broadcast_to s logits)))
     logits
 

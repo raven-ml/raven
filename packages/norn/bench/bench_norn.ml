@@ -337,7 +337,8 @@ let rows ?(count = 100_000) name family p =
   [ eager; grad ]
 
 let count_factors =
-  rows "poisson" (fun rate -> D.poisson ~rate) 30.
+  rows "bernoulli" (fun logits -> D.bernoulli ~logits) (-1.)
+  @ rows "poisson" (fun rate -> D.poisson ~rate) 30.
   @ rows "binomial"
       (fun logits -> D.binomial ~trials:(Nx.scalar Nx.int32 1000l) ~logits)
       (-1.)
