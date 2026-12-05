@@ -83,32 +83,6 @@ All notable changes to this project will be documented in this file.
 
 ### Rig (new)
 
-- `rig.nv` copies out of the GPU on a channel of its own, on a copy engine
-  apart from the graphics engine (`rig_nv_copy_out`), through NVIDIA's kernel
-  driver, so a read of one step's value no longer waits for the next step's
-  work. In a loop of 130 ms of GPU work and 65 ms of host work a step,
-  `Nx.item` of step s − 1 after submitting step s took 180 ms a step, and now
-  130 ms. Over PCI it still copies out on its queues.
-- `rig.cuda` copies out of the GPU on a stream of its own
-  (`rig_cuda_copy_out`), so a read of one step's value no longer waits for
-  the next step's work. In a loop of 130 ms of GPU work and 65 ms of host
-  work a step, `Nx.item` of step s − 1 after submitting step s took 178 ms a
-  step, and now 130 ms.
-- A copy out of a device into memory the host pages (`Rig.Buffer.copy`,
-  `Rig.Buffer.submit_copy`, `Rig.Buffer.blit_to_bytes`) waits for the work
-  that writes its source and no later work where the driver has a `copy_out`
-  and a `copy_out_wait`, new optional functions of `struct rig_driver`
-  (`Rig_edge`): the driver fills one staging half beside its queues while the
-  host moves the other. It ran on a queue, after every value submitted before
-  it.
-- On `rig.cuda`, `Rig.Point.wait` for a value returns once its work and the
-  work before it are done, while later work runs. A commit wrote the timeline
-  word after the last value submitted, so a wait waited for all of them. Each
-  submit of parts or waits now writes the word on a stream of its own, three
-  driver calls where it made one: about 1.35 us more host time per submit, on
-  a loaded machine. A compiled step submits few values.
-- `Rig.Point.wait` states Metal's bound: a wait for a value also waits for the
-  rest of its command buffer, at most 255 values.
 - Add `rig`, which runs work on GPUs from OCaml through Metal, CUDA, NVIDIA's
   and AMD's kernel drivers, or no kernel driver on Linux, and orders the work
   of every device by the memory it uses (`Rig.submit`, `Rig.Buffer.copy`).
