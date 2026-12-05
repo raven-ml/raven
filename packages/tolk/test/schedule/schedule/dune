@@ -5,7 +5,7 @@
  (name test_schedule)
  (modules test_schedule)
  (package tolk)
- (libraries windtrap tolk tolk_test unix)
+ (libraries windtrap tolk tolk_test rig)
  (deps
   (sandbox always)
   (glob_files *.golden)

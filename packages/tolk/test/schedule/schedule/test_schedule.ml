@@ -1953,10 +1953,13 @@ let quiet () =
 
 let timed () =
   let big = unique "contiguous" in
-  let start = Unix.gettimeofday () in
+  (* Scheduling times itself on rig's clock, which is monotonic and fine on
+     every system; Unix.gettimeofday moves in steps of milliseconds on
+     Windows. *)
+  let start = Rig.Profile.now () in
   with_settings ~debug:1 ~scache:1 (fun () ->
       ignore (Schedule.create_linear_with_vars ~cores:Cores.host big));
-  let elapsed = (Unix.gettimeofday () -. start) *. 1000. in
+  let elapsed = Float.of_int (Rig.Profile.now () - start) *. 1e-6 in
   match timed_reports () with
   | [ (_, ms) ] ->
       at_least float_exact ~than:0. ms;
