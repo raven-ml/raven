@@ -7662,14 +7662,16 @@ let wide_case dt to_ gathered (planes, rows, cols) =
 let wide_classes =
   Dtype.
     [
-      ( "an operation of at most 64 lanes computes one vector",
+      ( "an operation of at most 64 lanes computes one vector and writes what \
+         its kernel writes",
         6,
         [ (1, 1, 2); (1, 1, 16); (1, 3, 11); (1, 3, 16); (1, 4, 16) ],
         [
           wide_case Float32 Int32 true (1, 2, 16);
           wide_case Int16 Int16 false (1, 3, 16);
         ] );
-      ( "an operation of a multiple of 64 lanes computes vectors of 64",
+      ( "an operation of a multiple of 64 lanes computes vectors of 64 and \
+         writes what its kernel writes",
         3,
         [ (1, 8, 16); (1, 12, 16) ],
         [
@@ -7677,14 +7679,15 @@ let wide_classes =
           wide_case Uint16 Uint16 false (1, 8, 16);
         ] );
       ( "an operation of 64k + 1 lanes computes its last 65 as vectors of 33 \
-         and 32",
+         and 32 and writes what its kernel writes",
         6,
         [ (1, 5, 13); (1, 13, 5) ],
         [
           wide_case Int16 Float64 true (1, 5, 13);
           wide_case Uint8 Uint8 false (1, 13, 5);
         ] );
-      ( "an operation of other lanes computes vectors of 64 and one of the rest",
+      ( "an operation of other lanes computes vectors of 64 and one of the \
+         rest and writes what its kernel writes",
         5,
         [
           (1, 5, 16);
@@ -7817,9 +7820,7 @@ let vectors =
       cases "a host program of n lanes computes one vector"
         ~id:(Printf.sprintf "%d lanes") [ 3; 5; 7; 9; 12; 15; 16 ] (fun n ->
           selects_lanes n ());
-      group
-        "a host operation of any lanes computes vectors of at most 64 and \
-         writes what its kernel writes"
+      group "host operations of any lanes"
         (List.map
            (fun (name, count, shapes, examples) ->
              prop ~count ~examples name
