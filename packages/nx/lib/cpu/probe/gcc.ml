@@ -1,6 +1,6 @@
-(* gcc.ml CC...: prints gcc's vectoriser settings (lib/cpu/dune) when the C
-   compiler CC is gcc, as a native or a cross compiler names it, and accepts
-   them, else no flags, as an S-expression for dune's :include.
+(* gcc.ml CC...: prints gcc's settings (lib/cpu/dune) when the C compiler CC is
+   gcc, as a native or a cross compiler names it, and accepts them, else no
+   flags, as an S-expression for dune's :include.
 
    gcc 12's vectoriser fuses the products and sums of a complex product into
    fused multiply-adds whatever -ffp-contract says (gcc bug 107647), so nx.cpu's
@@ -9,12 +9,17 @@
    fuses the others. Where it fuses one that holds no fma call, the vectoriser
    is turned off, at a cost in speed. The product is compiled for x86-64 only,
    with the FMA nx.cpu requires there: on arm64 they would fuse through FCMA,
-   which nx.cpu's flags leave off. *)
+   which nx.cpu's flags leave off.
+
+   gcc 15.3 and 16 at -mcpu=power9, at -O2 and above, drop a float's bit mask in
+   a peephole2 pattern, so nx_kinds.h's float32 kinds gave wrong results. Every
+   gcc for 64-bit POWER takes -fno-peephole2. *)
 
 let flags =
   [ "-fvect-cost-model=dynamic"; "--param=max-tree-if-conversion-phi-args=16" ]
 
 let unfused = [ "-fno-tree-vectorize" ]
+let power = [ "-fno-peephole2" ]
 
 (* The declaration keeps the unit from being empty, which -Wpedantic -Werror
    refuses. *)
@@ -23,6 +28,10 @@ let source =
    #error not gcc\n\
    #endif\n\
    int f(void);\n"
+
+(* A unit that compiles for 64-bit POWER alone. *)
+let power_source =
+  "#if !defined(__powerpc64__)\n#error not 64-bit POWER\n#endif\nint f(void);\n"
 
 (* Fast Fourier transforms' chirp, x c for complex x and c, its parts
    interleaved. *)
@@ -76,4 +85,6 @@ let () =
   let cc = Array.to_list (Array.sub Sys.argv 1 (Array.length Sys.argv - 1)) in
   let gcc, _ = compile cc flags source in
   let flags = if gcc && fuses cc then flags @ unfused else flags in
+  let power_target = gcc && fst (compile cc [] power_source) in
+  let flags = if power_target then flags @ power else flags in
   print_string (if gcc then "(" ^ String.concat " " flags ^ ")" else "()")

@@ -4062,6 +4062,8 @@ filters.
 
 ### Nx
 
+- Float32 operations no longer give wrong results when nx is built by gcc
+  15.3 and 16 for POWER9 and newer, which miscompile a float's bit mask.
 - A read of a strided value on a device the host does not address
   (`Nx.to_array`, `Nx.item`, `Nx.place` onto the host) copies its runs in one
   copy that rig gathers through staging memory. The device packed them first,

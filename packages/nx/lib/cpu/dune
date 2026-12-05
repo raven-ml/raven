@@ -21,7 +21,10 @@
 ; settings to gcc under any name, a cross compiler's such as
 ; x86_64-w64-mingw32-gcc included, and none to clang. It turns gcc's
 ; vectoriser off where it fuses multiplies and adds despite
-; -ffp-contract=off, as gcc 12.2 does on x86-64.
+; -ffp-contract=off, as gcc 12.2 does on x86-64, and turns its peephole2
+; pass off on 64-bit POWER, where gcc 15.3 and 16 drop a float's bit mask.
+; nx.array's C, and the suites' and benches' C that include nx_dtype.h,
+; take these settings too.
 
 (library
  (name nx_cpu)

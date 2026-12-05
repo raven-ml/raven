@@ -1,4 +1,7 @@
 ; Dtypes, layouts and arrays over rig's buffers.
+;
+; The C takes the gcc settings nx.cpu's probe gives (../cpu/dune), which
+; keep gcc from miscompiling nx_dtype.h's float codecs on 64-bit POWER.
 
 (library
  (name nx_array)
@@ -12,4 +15,6 @@
    (lib rig))
   (names nx_dtype_stubs nx_array_stubs)
   (flags
-   (:standard -DNX_ARRAY_EXTERN=extern))))
+   (:standard
+    -DNX_ARRAY_EXTERN=extern
+    (:include ../cpu/vector_flags.sexp)))))

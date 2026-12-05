@@ -22,7 +22,8 @@
   (flags :standard -DNX_HARNESS_CUBIN=sm_89.cubin)
   (names nx_cuda_support_stubs)))
 
-; The host reference the CUDA suite and bench check results against.
+; The host reference the CUDA suite and bench check results against, with
+; the gcc settings nx.cpu's C takes (lib/cpu/dune).
 
 (library
  (name nx_gpu_ref)
@@ -32,4 +33,7 @@
   (language c)
   (include_dirs
    (lib nx.array))
+  (flags
+   :standard
+   (:include %{lib:nx.cpu:vector_flags.sexp}))
   (names ref nx_gpu_ref_stubs)))

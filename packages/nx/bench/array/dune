@@ -7,6 +7,9 @@
   (include_dirs
    (lib nx.array)
    (lib rig))
+  (flags
+   :standard
+   (:include %{lib:nx.cpu:vector_flags.sexp}))
   (names nx_array_bench_stubs)))
 
 (executable

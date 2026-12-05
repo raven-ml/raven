@@ -11,6 +11,9 @@
   (include_dirs
    (lib nx.array)
    (lib rig.edge))
+  (flags
+   :standard
+   (:include %{lib:nx.cpu:vector_flags.sexp}))
   (names nx_array_support_stubs)))
 
 ; Layouts and movements drawn for the suites, and the witnesses and
