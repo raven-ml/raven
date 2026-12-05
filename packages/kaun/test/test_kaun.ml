@@ -210,6 +210,195 @@ let split_batch_follows_one_device () =
         (Nx.item [] l2, flat two_model (fst next)))
     (Data.batches2 ~batch_size:8 (dataset ()))
 
+(* Footprint of a Llama-shaped step *)
+
+(* A decoder block as Llama's: attention and a SwiGLU feed-forward, each after
+   an RMS norm and added to the residual. *)
+module Block = struct
+  type ('a, 'd) t = {
+    attn_norm : ('a, 'd) Rms_norm.t;
+    attn : ('a, 'd) Attention.t;
+    ffn_norm : ('a, 'd) Rms_norm.t;
+    gate : ('a, 'd) Linear.t;
+    up : ('a, 'd) Linear.t;
+    down : ('a, 'd) Linear.t;
+  }
+
+  let walk c b =
+    let open Nx.Ptree.Walk in
+    let attn_norm = field c "attn_norm" Rms_norm.walk b.attn_norm in
+    let attn = field c "attn" Attention.walk b.attn in
+    let ffn_norm = field c "ffn_norm" Rms_norm.walk b.ffn_norm in
+    let gate = field c "gate" Linear.walk b.gate in
+    let up = field c "up" Linear.walk b.up in
+    let down = field c "down" Linear.walk b.down in
+    { attn_norm; attn; ffn_norm; gate; up; down }
+end
+
+let dim = 64
+let hidden = 128
+let head_dim = 16
+let seq = 4
+
+(* One block's bytes at float32: four projections of [dim] by [dim], three of
+   [dim] by [hidden], two norms. *)
+let block_bytes = 4 * ((4 * dim * dim) + (3 * dim * hidden) + (2 * dim))
+
+let make_block dt k =
+  Nx.Rng.with_key (Nx.Rng.key k) @@ fun () ->
+  let linear inputs outputs =
+    Linear.make ~key:(Nx.Rng.next_key ()) ~bias:false ~inputs ~outputs dt
+  in
+  {
+    Block.attn_norm = Rms_norm.make ~dim dt Nx.Host.on;
+    attn =
+      Attention.make ~key:(Nx.Rng.next_key ()) ~bias:false ~embed_dim:dim dt;
+    ffn_norm = Rms_norm.make ~dim dt Nx.Host.on;
+    gate = linear dim hidden;
+    up = linear dim hidden;
+    down = linear hidden dim;
+  }
+
+let apply_block (b : _ Block.t) x =
+  let a = Rms_norm.apply b.attn_norm x in
+  let x = Nx.add x (Attention.apply ~head_dim ~mask:Nx.causal b.attn a) in
+  let h = Rms_norm.apply b.ffn_norm x in
+  let f = Nx.mul (Fn.silu (Linear.apply b.gate h)) (Linear.apply b.up h) in
+  Nx.add x (Linear.apply b.down f)
+
+(* Each block's leaves stacked along a new axis 0, one block a row. *)
+let stack (bs : _ Block.t list) =
+  let st f = Nx.stack (List.map f bs) in
+  let norm f = { Rms_norm.gamma = st (fun b -> (f b).Rms_norm.gamma) } in
+  let lin f = { Linear.w = st (fun b -> (f b).Linear.w); b = None } in
+  let attn f = lin (fun b -> f b.Block.attn) in
+  {
+    Block.attn_norm = norm (fun b -> b.Block.attn_norm);
+    attn =
+      {
+        Attention.q = attn (fun a -> a.Attention.q);
+        k = attn (fun a -> a.Attention.k);
+        v = attn (fun a -> a.Attention.v);
+        out = attn (fun a -> a.Attention.out);
+      };
+    ffn_norm = norm (fun b -> b.Block.ffn_norm);
+    gate = lin (fun b -> b.Block.gate);
+    up = lin (fun b -> b.Block.up);
+    down = lin (fun b -> b.Block.down);
+  }
+
+let block_s () =
+  Nx.Ptree.(pair (instantiate (module Block)) tensor @-> returns tensor)
+
+let remat f (b, x) = Rune.remat (block_s ()) f (b, x)
+let to_bf16 b = Nx.Ptree.cast (module Block) Nx.bfloat16 b
+let loss h = Nx.mean (Nx.square (Nx.cast Nx.float32 h))
+
+(* The bytes [Rune.footprint] counts for the step of AdamW over [params] of
+   structure [model] on the objective [f], the state donated. With [~norm] the
+   step clips the gradients by their global norm first. *)
+let step_bytes ?(norm = false) model params f =
+  let state = Nx.Ptree.pair model (Vega.adam_ptree model) in
+  let step (p, st) =
+    let l, grads = Rune.value_and_grad model f p in
+    let grads =
+      if norm then Vega.clip_by_global_norm model ~max_norm:1.0 grads else grads
+    in
+    (l, Vega.adamw_step model ~lr:(Vega.rate lr) st ~params:p ~grads)
+  in
+  let s = Nx.Ptree.(state @-> returns (pair tensor state)) in
+  Rune.footprint s step
+    (Nx.Ptree.donate state (params, Vega.adamw_init model params))
+  |> List.fold_left (fun acc (_, n) -> acc + n) 0
+
+type route =
+  | F32
+  | F32_remat
+  | Masters_remat
+  | Masters_norm
+  | Bf16_remat
+  | Scan_remat
+
+(* [bytes r layers] is the footprint of route [r]'s step over [layers]
+   blocks. *)
+let bytes r layers =
+  let blocks dt = List.init layers (make_block dt) in
+  let list () = Nx.Ptree.list (Nx.Ptree.instantiate (module Block)) in
+  let x dt = Nx.ones dt [| 1; seq; dim |] in
+  let fold f x0 ps = loss (List.fold_left (fun x b -> f (b, x)) x0 ps) in
+  match r with
+  | F32 ->
+      step_bytes (list ()) (blocks Nx.float32)
+        (fold (fun (b, x) -> apply_block b x) (x Nx.float32))
+  | F32_remat ->
+      step_bytes (list ()) (blocks Nx.float32)
+        (fold (remat (fun (b, x) -> apply_block b x)) (x Nx.float32))
+  | Masters_remat | Masters_norm ->
+      step_bytes ~norm:(r = Masters_norm) (list ()) (blocks Nx.float32)
+        (fold (remat (fun (b, x) -> apply_block (to_bf16 b) x)) (x Nx.bfloat16))
+  | Bf16_remat ->
+      step_bytes (list ()) (blocks Nx.bfloat16)
+        (fold (remat (fun (b, x) -> apply_block b x)) (x Nx.bfloat16))
+  | Scan_remat ->
+      let one = Nx.Ptree.instantiate (module Block) in
+      let f ws =
+        let row x b =
+          (remat (fun (b, x) -> apply_block (to_bf16 b) x) (b, x), ())
+        in
+        loss
+          (fst
+             (Rune.scan Nx.Ptree.tensor one Nx.Ptree.unit row
+                ~init:(x Nx.bfloat16) ws))
+      in
+      step_bytes one (stack (blocks Nx.float32)) f
+
+(* A baseline of today's compiler: what a donated AdamW step of a Llama-shaped
+   decoder allocates beyond its state, as rune and tolk store it today. rune.mli
+   promises where results lie and that a remat's gradient that widens a narrower
+   value is held narrow; how much else a step holds is the compiler's. A row
+   that moves records a change in rune's or tolk's storage, to be explained
+   before the table is corrected. From [Rune.footprint] at 2 and 4 blocks, in
+   one block's float32 bytes, a row gives what the step holds once and what it
+   holds more for each block. One block's gradient held once is about 0.5 at
+   bfloat16 and 1 at float32. The routes: float32; float32 with each block a
+   remat; float32 parameters and state with each remat casting its block to
+   bfloat16, alone and with a global gradient norm, which holds every block's
+   gradient at once; bfloat16 parameters and state with remats; float32
+   parameters stacked and scanned, the step a remat casting its row to bfloat16,
+   which holds every block's gradient at once, as the norm row does. *)
+let footprint_baseline () =
+  Compiled.here ();
+  let rows =
+    [
+      ("float32", F32);
+      ("float32, remat", F32_remat);
+      ("float32 masters, remat, cast inside", Masters_remat);
+      ("the same, global norm", Masters_norm);
+      ("bfloat16 stored, remat", Bf16_remat);
+      ("scan of a remat'd block, cast inside", Scan_remat);
+    ]
+  in
+  let per n = float_of_int n /. float_of_int block_bytes in
+  Printf.printf "%-38s %9s %7s\n" "in a block's float32 bytes" "held once"
+    "a block";
+  List.iter
+    (fun (name, r) ->
+      let b2 = bytes r 2 and b4 = bytes r 4 in
+      let g = b4 - b2 in
+      Printf.printf "%-38s %9.3f %7.3f\n" name (per (b2 - g)) (per g /. 2.))
+    rows;
+  expect (output ())
+  @@ __POS_OF__
+       {|
+    in a block's float32 bytes             held once a block
+    float32                                    0.016   0.095
+    float32, remat                             1.019   0.010
+    float32 masters, remat, cast inside        0.528   0.003
+    the same, global norm                      0.008   0.502
+    bfloat16 stored, remat                     0.020   0.540
+    scan of a remat'd block, cast inside       0.357   0.503
+    |}
+
 let () =
   exit
     (run "kaun"
@@ -220,5 +409,6 @@ let () =
                "compiled with its state given up, over a batch split on two \
                 devices, follows one device"
                split_batch_follows_one_device;
+             test "bytes a Llama-shaped donated step holds" footprint_baseline;
            ];
        ])
