@@ -19,9 +19,10 @@ let stop =
 let lnz z = Nx.item [] (Norn.Evidence.log_evidence z)
 let err z = Nx.item [] (Norn.Evidence.error z)
 
-(* Every run here converges within 40 steps; the dead buffer's size sets the
-   cost of the errors. *)
-let budget = 60
+(* Every run here converges within 44 steps, and every run of a model other than
+   the ten-dimensional Gaussian within 36; the dead buffer's size, a multiple of
+   the budget, sets the cost of the errors. *)
+let budget = 50
 
 (* [nest ?budget m live k] is a run on [m] from [live] prior draws: the run's
    key is [Nx.Rng.fold_in k 0] and the draws' [Nx.Rng.fold_in k 1]. *)
