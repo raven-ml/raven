@@ -88,7 +88,7 @@
 <ul style="list-style: none; margin: 4px 0 0; padding: 0">
 <li style="padding: 10px 0; border-top: 1px solid var(--line-2); font-size: 15px; color: var(--text-2)">LoRA fine-tuning on one 8×H100 node, against torch with PEFT</li>
 <li style="padding: 10px 0; border-top: 1px solid var(--line-2); font-size: 15px; color: var(--text-2)">Full fine-tuning across two 8×H100 nodes, against torch with FSDP</li></ul></div>
-<p class="caption" style="margin: 0">4 of 10 milestones done · 3 in progress</p>
+<p class="caption" style="margin: 0">5 of 10 milestones done · 2 in progress</p>
 </div>
 <ol class="rows" style="flex: 1.4 1 520px; min-width: 0">
 <li class="ms">
@@ -96,7 +96,7 @@
 <li class="ms">
 <h3 class="h4">Memory-efficient attention</h3><span class="ms-st"><span class="state" style="color: var(--text-1)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l5 5L20 6"></path></svg>done</span></span><span class="small ms-d">A flash-attention-class fused kernel generated through Tolk, with O(n) memory at real context lengths. Done in Rune's attention kernels.</span></li>
 <li class="ms">
-<h3 class="h4">Mixed-precision training</h3><span class="ms-st"><span class="state" style="color: var(--text-2)"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--text-1); background: linear-gradient(90deg, var(--text-1) 50%, transparent 50%)"></span>in progress</span></span><span class="small ms-d">bf16 compute with fp32 master weights in Vega's optimizers, and Rune.remat's savings holding through the compiled path. Rune.remat already recomputes under Rune.jit, and Vega steps bf16 parameters.</span></li>
+<h3 class="h4">Mixed-precision training</h3><span class="ms-st"><span class="state" style="color: var(--text-1)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l5 5L20 6"></path></svg>done</span></span><span class="small ms-d">bf16 compute with fp32 master weights in Vega's optimizers, and Rune.remat's savings holding through the compiled path. Done in Rune, Tolk and Vega. A donated step that casts each block to bf16 inside its remat holds one block's gradient beyond its state, about 853 GB for a 70B fine-tune by our accounting, and 988 GB with a global gradient norm, within two 8×H100 nodes. Blocks written as a scan over stacked weights hold their stacked gradient whole, at bf16, 988 GB. Running the step across the nodes is distributed training's.</span></li>
 <li class="ms">
 <h3 class="h4">GEMM throughput at parity</h3><span class="ms-st"><span class="state" style="color: var(--dim)"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--dim)"></span>open</span></span><span class="small ms-d">Tolk's generated bf16 GEMMs approaching cuBLAS throughput at Llama shapes.</span></li>
 <li class="ms">
