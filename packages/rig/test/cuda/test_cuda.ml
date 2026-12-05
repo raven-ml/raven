@@ -829,6 +829,23 @@ let wait_before_later (_, ask_later) =
   Rig.Point.wait first;
   equal bool ~msg:"the later value reached" false (Rig.Point.reached later)
 
+(* A wait for a value of no work returns while later work runs: the value
+   after it spins until [flag] is set, unreached when the wait returns. *)
+let wait_empty_before_later () =
+  S.with_ @@ fun ({ g; _ } as t) ->
+  if S.attribute watchdog <> 0 then
+    skip ~reason:"a display watchdog ends long kernels" ();
+  let flag = require_some (C.alloc g Pinned 8) in
+  let empty = S.submit t [||] in
+  let later = spin t flag in
+  Fun.protect ~finally:(fun () ->
+      H.set64 (host flag) 1;
+      Rig.Point.wait later;
+      C.free g flag)
+  @@ fun () ->
+  Rig.Point.wait empty;
+  equal bool ~msg:"the later value reached" false (Rig.Point.reached later)
+
 (* [lose t flag] submits {!spinning}, then a fill that fails, and closes the
    lost [t]: its stop runs while the kernel runs. *)
 let lose (t : S.t) flag =
@@ -1161,6 +1178,8 @@ let timeline =
       cases "a wait for a value returns while later work runs" ~id:fst
         [ ("asked alone", false); ("after asking of the later value", true) ]
         wait_before_later;
+      test "a wait for a value of no work returns while later work runs"
+        wait_empty_before_later;
       test "a close of an idle device leaves the word at the last value"
         stop_idle;
       test "a span after a new measure of the clock lies within its window"

@@ -12,8 +12,8 @@
    the status. A stub that calls CUDA in a context pushes the device's
    context on the calling thread and pops it before returning: OCaml domains
    run on threads of their own, and other CUDA libraries in the process keep
-   the context they had current. The submit pushes it only where another
-   context is current.
+   the context they had current. The submit and the commit push it only
+   where another context is current.
 
    A stub whose comment says it releases the runtime does so without running
    pending signal handlers, so no OCaml code runs between CUDA's answer and
@@ -510,7 +510,8 @@ struct device {
   _Atomic uint64_t *word;
   CUdeviceptr word_at;
   uint64_t last;       /* the last value submit received */
-  CUstream words;      /* runs the word's writes alone, one per value */
+  uint64_t committed;  /* the last value whose write is enqueued */
+  CUstream words;      /* runs the word's writes alone */
   CUevent end;         /* the end of the value being written */
   int tail;            /* the stream the last value ended on */
   int flush;           /* the last foreign wait flushes remote writes */
@@ -687,7 +688,7 @@ static CUresult word_start(struct device *d, _Atomic uint64_t *slot, int own) {
   d->word = word;
   d->word_at = at;
   if (own) atomic_store_explicit(d->word, base, memory_order_relaxed);
-  d->last = base;
+  d->last = d->committed = base;
   return s;
 }
 
@@ -1563,22 +1564,28 @@ static CUresult take_stamp(struct device *d, uint64_t v, struct stamp **t) {
   return s;
 }
 
+/* The values of no work a device takes past its last write before it
+   writes on its own, so the word shows each value at most that late. */
+#define COMMIT_EVERY 64
+
 /* Writes [v] into the word on the word stream, which runs the writes in
-   the order of their values, so the word never moves backwards. Where [v]'s
-   submit [entered] a stream, the write waits for [v]'s end, recorded on the
+   the order of their values, so the word never moves backwards. Where [v]
+   has work ([worked]), the write waits for [v]'s end, recorded on the
    stream the value ended on, which follows every earlier value's; a stream
    wait takes the event's latest record, so one event serves every value.
-   Otherwise [v] has no work and is written after [v - 1]. The write waits
-   for no later value's work, so the word shows each value once its work
-   and the work before it have completed. */
-static CUresult write_word(struct device *d, uint64_t v, int entered) {
+   Otherwise the values since the last write have no work, and [v] is
+   written after that write. The write waits for no later value's work, so
+   the word shows each value once its work and the work before it have
+   completed. */
+static CUresult write_word(struct device *d, uint64_t v, int worked) {
   CUresult e = CUDA_SUCCESS;
-  if (entered) {
+  if (worked) {
     e = p_cuEventRecord(d->end, d->streams[d->tail]);
     if (e == CUDA_SUCCESS) e = p_cuStreamWaitEvent(d->words, d->end, 0);
   }
   if (e == CUDA_SUCCESS)
     e = p_cuStreamWriteValue64_v2(d->words, d->word_at, v, 0);
+  if (e == CUDA_SUCCESS) d->committed = v;
   return e;
 }
 
@@ -1724,9 +1731,17 @@ int rig_cuda_submit(void *self, uint64_t v, const struct rig_wait *waits,
       s.stamp->times = times;
       d->unconverted++;
     }
-    if (e == CUDA_SUCCESS && !d->failed)
-      e = in_step(&s, writing,
-                  write_word(d, v, s.entered[0] || s.entered[1]));
+    /* A value of no parts and no waits enqueues nothing, so its submit
+       returns after a fault, which its commit meets, unless it is
+       COMMIT_EVERY values past the last write. */
+    int worked = nparts > 0 || nwaits > 0;
+    /* The values of no work before [v] are written first, since [v]'s write
+       waits for its work and a commit of theirs then writes nothing. */
+    if (e == CUDA_SUCCESS && !d->failed && worked && d->committed < v - 1)
+      e = in_step(&s, writing, write_word(d, v - 1, 0));
+    if (e == CUDA_SUCCESS && !d->failed &&
+        (worked || v - d->committed >= COMMIT_EVERY))
+      e = in_step(&s, writing, write_word(d, v, worked));
     if (d->failed || e != CUDA_SUCCESS) drain(&s, v);
     e = restore(pushed, e);
   }
@@ -1734,13 +1749,14 @@ int rig_cuda_submit(void *self, uint64_t v, const struct rig_wait *waits,
     fail(d, &s, e);
     d->failed = 1;
   }
-  if (!d->failed) return RIG_COMMITTED;
+  if (!d->failed) return d->committed == v ? RIG_COMMITTED : RIG_OK;
   *failure = d->failure;
   return RIG_FAILED;
 }
 
 /* Writes [v]'s times, with every earlier timed value's. The end event
-   precedes the word's write of [v], so the synchronize returns at once. A failure loses the device, as a failed submit does. */
+   precedes the word's write of [v], so the synchronize returns at once. A
+   failure loses the device, as a failed submit does. */
 int rig_cuda_settle(void *self, uint64_t v, const char **failure) {
   struct device *d = ((struct edge *)self)->d;
   struct stamp *t = &d->stamps[v % STAMPS];
@@ -1763,13 +1779,22 @@ int rig_cuda_settle(void *self, uint64_t v, const char **failure) {
   return RIG_FAILED;
 }
 
-/* Each submit writes its value and returns RIG_COMMITTED, so rig never
-   asks for a commit. */
+/* Writes [v], whose values since the last write have no work. */
 int rig_cuda_commit(void *self, uint64_t v, const char **failure) {
-  (void)self;
-  (void)v;
-  (void)failure;
-  return RIG_OK;
+  struct device *d = ((struct edge *)self)->d;
+  int pushed;
+  if (!d->failed && v > d->committed) {
+    CUresult e = own(d->context, &pushed);
+    if (e == CUDA_SUCCESS) e = restore(pushed, write_word(d, v, 0));
+    if (e != CUDA_SUCCESS) {
+      struct submission s = {.d = d, .step = writing};
+      fail(d, &s, e);
+      d->failed = 1;
+    }
+  }
+  if (!d->failed) return RIG_OK;
+  *failure = d->failure;
+  return RIG_FAILED;
 }
 
 /* Timeline */
@@ -2068,12 +2093,15 @@ static int reached(const struct edge *e) {
    an end because CUDA then runs none of the context's queued work: its
    reference does not state this, and the 615 driver behaves so.
 
-   Where work still runs, each stream records an event behind its work,
-   the word stream's behind its writes, which the edge takes, so a later
+   Where work still runs, the word stream gets the write of the last
+   value, if no commit wrote it, so the word reaches it once the work ends;
+   and each stream records an event behind its work, the word stream's
+   behind its writes, which the edge takes, so a later
    [caml_rig_cuda_ended] finds the work's end or its fault once the
-   streams are gone, and no write of the word outlives it. The chains, the streams and the other events are
-   destroyed: CUDA frees them once their work ends. If CUDA records no
-   event, [d] stays in the edge, unstopped, but for its chains. */
+   streams are gone, and no write of the word outlives it. The chains, the
+   streams and the other events are destroyed: CUDA frees them once their
+   work ends. If CUDA records no event, [d] stays in the edge, unstopped,
+   but for its chains. */
 static int stop_in(struct edge *e, struct device *d) {
   int stopped = reached(e), running = 0;
   CUstream streams[3] = {d->streams[0], d->streams[1], d->words};
@@ -2087,6 +2115,7 @@ static int stop_in(struct edge *e, struct device *d) {
   stopped |= !running;
   if (stopped) rig_raise(e->word, e->last);
   else {
+    if (!d->failed && d->committed != d->last) write_word(d, d->last, 0);
     for (int q = 0; q < 3; q++)
       if (p_cuEventRecord(*done[q], streams[q]) != CUDA_SUCCESS) {
         e->unstopped = d;

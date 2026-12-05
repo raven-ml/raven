@@ -21,10 +21,12 @@
     for them, a launch with [cuLaunchKernel] or, in a run of launches, through a
     chain of graph nodes ({!section-replay}), and a copy with [cuMemcpyAsync].
     CUDA events order a value's work after the previous value's work, on both
-    streams. Each submit enqueues, on a third stream that runs nothing else, a
-    write of its value into the word ([cuStreamWriteValue64]), which runs once
-    the value's work and the work before it have completed, whatever work
-    follows it ({!section-work}). Work that waits for another device's point
+    streams. Each submit of parts or waits enqueues, on a third stream that
+    runs nothing else, a write of its value into the word
+    ([cuStreamWriteValue64]), which runs once the value's work and the work
+    before it have completed, whatever work follows it; a commit, or a submit
+    64 values past the last write, writes a value with no work
+    ({!section-work}). Work that waits for another device's point
     waits on the GPU, as a stream wait on that device's word, where the facts
     allow it ({!section-facts}).
 
@@ -230,14 +232,18 @@ val capability : t -> Rig_cuda_abi.t
     ({!section-replay}). A part on queue [0] runs on ["COMPUTE:0"], one on queue
     [1] on ["COPY:0"].
 
-    [rig_cuda_submit] commits its value and returns [RIG_COMMITTED], so rig
-    never asks [rig_cuda_commit], which does nothing. A submit that enqueues
-    work records a CUDA event behind it on the stream the value ended on, then
-    enqueues on the device's {e word stream}, which runs nothing else, a wait
-    for that event and a write of the value into the word
-    ([cuStreamWriteValue64]); a submit that enqueues nothing enqueues the write
-    alone. The word stream runs the writes in the order of their values, so the
-    word never moves backwards, and each write waits for its value's work and no
+    A [rig_cuda_submit] of parts or waits commits its value and returns
+    [RIG_COMMITTED]: it records a CUDA event behind its work on the stream the
+    value ended on, then enqueues on the device's {e word stream}, which runs
+    nothing else, a wait for that event and a write of the value into the word
+    ([cuStreamWriteValue64]). A submit of neither enqueues nothing and returns
+    [RIG_OK], and [rig_cuda_commit] enqueues the write alone, but for a value
+    64 values past the last write, whose submit enqueues it and returns
+    [RIG_COMMITTED], so the device commits each value at most 64 values late.
+    A submit of parts or waits first writes the value before its own, where
+    no write has, so a value of no work is written apart from later work. The
+    word stream runs the writes in the order of their values, so the word
+    never moves backwards, and each write waits for its value's work and no
     later value's, so the word shows each value once its work and the work
     before it have completed. The write follows a system-wide memory fence
     ([CU_STREAM_WRITE_VALUE_DEFAULT]), so the work's writes are visible once the
@@ -532,8 +538,9 @@ val capability : t -> Rig_cuda_abi.t
     {!entry}, {!unload}, {!grow} and {!sleep} that call CUDA raise
     {!exception-Fault} with its error, and the others answer as before the
     fault, such as an {!entry} for a function already found or a {!sleep} once
-    the word has moved. [rig_cuda_submit] then returns [RIG_FAILED] once it
-    calls CUDA. {!free} and {!stop} ignore CUDA's errors and raise nothing.
+    the word has moved. [rig_cuda_submit] and [rig_cuda_commit] then return
+    [RIG_FAILED] once they call CUDA ({!section-work} says when). {!free} and
+    {!stop} ignore CUDA's errors and raise nothing.
 
     A [rig_cuda_submit] that fails returns [RIG_FAILED] with what it was doing
     and the error of the first CUDA call that failed, including one a fill made,
