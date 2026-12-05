@@ -428,9 +428,11 @@ let node_hash op src arg =
    held weakly so that the table keeps no node alive. A lookup compares hashes
    and reads only the nodes whose hash is its own. A slot whose node was
    collected stays used: lookups pass over it, and the first addition whose walk
-   passes it takes it. Once half its slots are used, the shard is rebuilt with
-   its live nodes. A shard starts at the least size, so that a program that
-   builds no node keeps no table in the heap every major collection marks. *)
+   passes it takes it. An addition that would use more than half the slots first
+   rebuilds the shard with its live nodes, so that an exception in the rebuild
+   leaves the shard as it was, with unused slots to end every lookup. A shard
+   starts at the least size, so that a program that builds no node keeps no
+   table in the heap every major collection marks. *)
 type shard = {
   mutable hashes : int array;
   mutable nodes : t Weak.t;
@@ -612,9 +614,10 @@ let dtype_of op src arg =
 
 external reraise : exn -> 'a = "%reraise"
 
-(* Rebuilds [sh] with its live nodes, at most a quarter full. A node moves
-   with [Weak.get] and [Weak.set]: [Weak.blit] scans both arrays whole during a
-   phase of the major collection, which would make a rebuild quadratic. *)
+(* Rebuilds [sh] with its live nodes, at most a quarter full once the node it
+   makes room for is added. A node moves with [Weak.get] and [Weak.set]:
+   [Weak.blit] scans both arrays whole during a phase of the major collection,
+   which would make a rebuild quadratic. *)
 let rebuild sh =
   let size = 1 lsl sh.log_size in
   let live = ref 0 in
@@ -622,7 +625,7 @@ let rebuild sh =
     if Weak.check sh.nodes i then incr live
   done;
   let bits = ref 3 in
-  while 1 lsl !bits < 4 * !live do
+  while 1 lsl !bits < 4 * (!live + 1) do
     incr bits
   done;
   let bits = !bits in
@@ -661,17 +664,21 @@ let place sh hash op src arg i =
    at [free], the first slot passed whose node was collected, or else at the
    first unused slot. The lookup reaches an unused slot before it adds, so it
    finds an equal live node wherever the chain holds it; no slot becomes unused
-   again, so no other node's chain breaks. *)
+   again, so no other node's chain breaks. A slot is counted before it is taken:
+   a raise between leaves the count high, which brings the next rebuild forward,
+   and never a count low, which would let the slots fill. *)
 let rec intern sh hash op src arg free i =
   let h = Array.unsafe_get sh.hashes i in
   let next = (i + 1) land ((1 lsl sh.log_size) - 1) in
   if h = -1 then
     if free >= 0 then place sh hash op src arg free
+    else if 2 * (sh.used + 1) > 1 lsl sh.log_size then begin
+      rebuild sh;
+      intern sh hash op src arg (-1) (hash land ((1 lsl sh.log_size) - 1))
+    end
     else begin
-      let u = place sh hash op src arg i in
       sh.used <- sh.used + 1;
-      if 2 * sh.used > 1 lsl sh.log_size then rebuild sh;
-      u
+      place sh hash op src arg i
     end
   else if h <> hash then
     let free = if free < 0 && not (Weak.check sh.nodes i) then i else free in

@@ -780,24 +780,22 @@ let construct =
       test "an exception at any allocation of v keeps the nodes built"
         (fun () ->
           let node tag = Ops.v ~arg:(String tag) Op.Noop in
-          let tag name n = Printf.sprintf "%s %d" name n in
-          let built = ref [] in
-          let build tag = built := (tag, node tag) :: !built in
-          List.iter build (List.init 256 (tag "kept"));
-          (* Building a batch of new nodes raises at its [k]th allocation, for
-             each [k] up to the batch's last. The batches fill the shards, so
-             some raises land as a shard's buckets or table grow and move the
-             nodes held in [built]. *)
-          let rec from k =
-            if k > 10_000 then fail "a batch makes over 10000 allocations";
-            let batch =
-              List.init 32 (fun j -> tag "interrupted" ((k * 32) + j))
+          (* Each new node is built with a raise at its first allocation, then
+             at its second, and so on until a build ends, so that a raise lands
+             in every step of v, each growth of its table included, while the
+             nodes held so far fill the table. *)
+          let build i =
+            let tag = Printf.sprintf "interrupted %d" i in
+            let last = ref None in
+            let rec from k =
+              if k > 10_000 then fail "v makes over 10000 allocations";
+              match interrupted k (fun () -> last := Some (node tag)) with
+              | Some n when n < k -> (tag, Option.get !last)
+              | _ -> from (k + 1)
             in
-            let made = interrupted k (fun () -> List.iter build batch) in
-            match made with Some n when n < k -> () | _ -> from (k + 1)
+            from 1
           in
-          from 1;
-          let tags, nodes = List.split !built in
+          let tags, nodes = List.split (List.init 4096 build) in
           equal uops nodes (List.map node tags));
     ]
 

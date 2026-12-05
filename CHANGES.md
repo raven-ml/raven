@@ -2030,6 +2030,8 @@ its lock and from samples the dashboard saw arrive.
 
 ### Tolk (new)
 
+- `Ops.v` no longer hangs after exceptions such as `Sys.Break` land in the
+  growth of its node table: a growth comes before the node it makes room for.
 - A host sum of products converts an operand its output rows share one run of
   lanes at a time, and the hand-coded optimisations unroll such sums further:
   a step of `bfloat16` products widened to `float32` takes 0.97 M instructions
