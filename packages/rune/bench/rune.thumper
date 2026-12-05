@@ -18,6 +18,7 @@
 # pending: wall_time of Jit/scatter-1024x16-of-a-view-off-16, to record on a quiet machine
 # forced: blessed WarmStart/donated-reflect-2000-leaves under load 25.1 on 14 cores
 # pending: wall_time of Attention/query-grad-2x4x64x512, Attention/query-jvp-2x4x64x512 and Attention/values-jvp-2x4x64x512, to record on a quiet machine
+# pending: wall_time of Jit/widened-bfloat16-step-16x256x256 and JitLoops/scan-bfloat16-cast-step-16x256x256-2-trips, to record on a quiet machine
 
 Attention/query-grad-2x4x64x512	alloc_words	exact	7182
 Attention/query-jvp-2x4x64x512	alloc_words	exact	5686
@@ -145,6 +146,7 @@ Jit/tanh-float32-64K	wall_time	batch=256	n=20	3.554e-05	3.435e-05 3.458e-05 3.47
 Jit/var-float64-1M	alloc_words	exact	643
 Jit/wide-sum-1e6	alloc_words	exact	782
 Jit/wide-sum-1e6	wall_time	batch=16	n=20	6.033e-04	5.491e-04 5.500e-04 5.562e-04 5.582e-04 5.677e-04 5.678e-04 5.705e-04 5.857e-04 5.941e-04 6.014e-04 6.051e-04 6.624e-04 6.827e-04 6.916e-04 7.022e-04 7.679e-04 8.673e-04 9.329e-04 9.473e-04 1.019e-03
+Jit/widened-bfloat16-step-16x256x256	alloc_words	exact	856
 JitFootprint/lorenz-n10-replay	alloc_words	exact	842
 JitFootprint/lorenz-n10-replay	wall_time	batch=4096	n=20	2.060e-06	2.034e-06 2.043e-06 2.050e-06 2.050e-06 2.051e-06 2.052e-06 2.056e-06 2.056e-06 2.057e-06 2.059e-06 2.060e-06 2.067e-06 2.069e-06 2.077e-06 2.080e-06 2.082e-06 2.086e-06 2.093e-06 2.094e-06 2.105e-06
 JitFootprint/lorenz-n100-replay	alloc_words	exact	842
@@ -166,6 +168,7 @@ JitLoops/newton-1024-replay	alloc_words	exact	899
 JitLoops/newton-1024-replay	wall_time	batch=1024	n=20	6.255e-06	5.972e-06 5.995e-06 6.007e-06 6.009e-06 6.013e-06 6.016e-06 6.019e-06 6.038e-06 6.055e-06 6.065e-06 6.446e-06 6.453e-06 6.475e-06 6.487e-06 6.487e-06 6.491e-06 6.495e-06 6.495e-06 6.518e-06 6.546e-06
 JitLoops/newton-grad-1024-replay	alloc_words	exact	899
 JitLoops/newton-grad-1024-replay	wall_time	batch=256	n=20	3.482e-05	3.215e-05 3.216e-05 3.235e-05 3.292e-05 3.477e-05 3.478e-05 3.480e-05 3.481e-05 3.482e-05 3.482e-05 3.483e-05 3.484e-05 3.484e-05 3.486e-05 3.486e-05 3.486e-05 3.486e-05 3.492e-05 3.493e-05 3.535e-05
+JitLoops/scan-bfloat16-cast-step-16x256x256-2-trips	alloc_words	exact	856
 JitLoops/vmap-newton-256-lanes-replay	alloc_words	exact	960
 JitLoops/vmap-newton-256-lanes-replay	wall_time	batch=512	n=20	1.189e-05	1.076e-05 1.126e-05 1.130e-05 1.131e-05 1.139e-05 1.140e-05 1.163e-05 1.167e-05 1.188e-05 1.189e-05 1.189e-05 1.199e-05 1.199e-05 1.207e-05 1.208e-05 1.208e-05 1.210e-05 1.212e-05 1.216e-05 1.219e-05
 Loops/scan-100x100	alloc_words	exact	840623

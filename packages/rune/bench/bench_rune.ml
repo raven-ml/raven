@@ -449,6 +449,38 @@ let projection ~rows ~outputs ~normed =
   in
   fun () -> f x scale w
 
+(* A recurrent step's products: 16 rows of 256 by two [256; 256] weights through
+   [tanh]. [widened] reads bfloat16 operands and widens them to float32 where
+   the products read them. [cast_step] scans two trips of a bfloat16 carry by
+   float32 weights it captures, each cast to bfloat16 in the step, as a model
+   trained in mixed precision writes it. A product that reads a weight narrow
+   converts it in its kernel, where every row shares it. *)
+let step_args () =
+  let w k = Nx.mul_s (normal k [| 256; 256 |]) 0.05 in
+  (normal 3 [| 16; 256 |], (w 1, w 2))
+
+let narrow_args () =
+  let bf x = host (Nx.cast Nx.bfloat16 x) in
+  let c, (w1, w2) = step_args () in
+  (bf c, (bf w1, bf w2))
+
+let widened (c, (w1, w2)) =
+  let wide = Nx.cast f32 in
+  Nx.tanh (Nx.matmul (Nx.matmul (wide c) (wide w1)) (wide w2))
+
+let cast_step xs (c, (w1, w2)) =
+  let bf = Nx.cast Nx.bfloat16 in
+  let step c _ = (Nx.tanh (Nx.matmul (Nx.matmul c (bf w1)) (bf w2)), ()) in
+  Nx.cast f32 (fst (Rune.scan t t Nx.Ptree.unit step ~init:(bf c) xs))
+
+(* [stepped f args] is [f] compiled over a row block and two weights, called on
+   [args]. *)
+let stepped f args =
+  let g =
+    Rune.jit Nx.Ptree.(pair tensor (pair tensor tensor) @-> returns tensor) f
+  in
+  fun () -> g args
+
 (* An MXFP4 weight of [shape], its last axis the inputs: codes drawn
    uniformly, every block's scale 1. *)
 let mxfp4 shape =
@@ -1107,6 +1139,9 @@ let jit_rows () =
               Nx_quant.apply w (Nx.rms_norm ~eps:1e-5 ~scale x))
         in
         fun () -> f x scale)
+      (fun f -> synced (f ()));
+    warm "widened-bfloat16-step-16x256x256"
+      (fun () -> stepped widened (narrow_args ()))
       (fun f -> synced (f ()));
     (* The gradient of 8 sines through a remat, compiled: the backward pass
        stores the remat's computed argument and computes the sines again. A
@@ -1835,6 +1870,10 @@ let jit_loop_rows () =
     warm "scan-two-carries-1024x1024-8-trips"
       (fun () -> Rune.jit Nx.Ptree.(two @-> returns two) two_carries)
       (fun g -> synced_all two (g carried));
+    warm "scan-bfloat16-cast-step-16x256x256-2-trips"
+      (fun () ->
+        stepped (cast_step (host (Nx.zeros f32 [| 2; 1 |]))) (step_args ()))
+      (fun f -> synced (f ()));
     warm "scan-cycle-through-cond-1024x1024-8-trips"
       (fun () ->
         Rune.jit Nx.Ptree.(two @-> returns two) (cycle_through through_cond))
