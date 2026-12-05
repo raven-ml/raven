@@ -185,6 +185,51 @@ let memory =
         | Over_file -> "over the file's pages"
         | Own_memory -> "in memory of its own"))
 
+(* [placed ~address ~offset s] is a host buffer of the bytes of [s] that start
+   [address] bytes past a multiple of 16 and [offset] bytes into the buffer's
+   memory, a bigarray's bytes. The buffer's memory starts at the byte [first] of
+   a bigarray of 16 bytes more, the one [address - offset] bytes past a multiple
+   of 16. *)
+let placed ~address ~offset s =
+  let n = String.length s and line = 16 in
+  let a = Bigarray.(Array1.create int8_unsigned c_layout (offset + n + line)) in
+  let whole = Rig.Buffer.of_bigarray a in
+  let rec start first =
+    if Rig.Buffer.aligned whole ~at:(first + offset - address) line then first
+    else start (first + 1)
+  in
+  let a = Bigarray.Array1.sub a (start 0) (offset + n) in
+  String.iteri (fun i c -> a.{offset + i} <- Char.code c) s;
+  Rig.Buffer.view (Rig.Buffer.of_bigarray a) ~first:offset ~length:n
+
+(* Where a file's bytes lie, as [placed] puts them. *)
+let placements =
+  [
+    ("at an aligned address", (0, 0));
+    ("at an odd address", (1, 0));
+    ("at an odd offset into the buffer's memory", (0, 7));
+    ("at 4 bytes past 16, 4 bytes into the buffer's memory", (4, 4));
+  ]
+
+(* Whether an element of alignment [k], at most 8, at a multiple of 8 bytes into
+   a file [placed ~address ~offset] starts on a multiple of [k], in the buffer's
+   memory and as an address. *)
+let aligned_at ~address ~offset k = address mod k = 0 && offset mod k = 0
+
+(* Values of dtypes whose alignments are 1, 4 and 8 bytes: an element's width,
+   one component's for complex64. *)
+let placed_values =
+  [
+    (Nx.P (Nx.create Nx.uint8 [| 3 |] [| 0; 1; 255 |]), 1);
+    (Nx.P (Nx.create Nx.float32 [| 3 |] [| 1.5; -0.; Float.infinity |]), 4);
+    (Nx.P (Nx.create Nx.float64 [| 2 |] [| -2.25; Float.nan |]), 8);
+    (Nx.P (Nx.create Nx.int64 [| 2 |] [| Int64.min_int; Int64.max_int |]), 8);
+    ( Nx.P
+        (Nx.create Nx.complex64 [| 2 |]
+           [| { re = 1.; im = -2. }; { re = 0.5; im = 3. } |]),
+      4 );
+  ]
+
 (* Values *)
 
 let pp_shape = Nx.pp_shape

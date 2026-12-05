@@ -200,6 +200,26 @@ let loads =
               "u32"
           in
           equal memory expected (memory_of u32));
+      cases
+        "a file in host memory loads each entry over its bytes where they are \
+         aligned, and into memory of its own otherwise"
+        ~id:fst placements (fun (_, (address, offset)) ->
+          List.iter
+            (fun ((Nx.P x as v), alignment) ->
+              let msg = D.name (Nx.dtype x) in
+              let file = Nx_io.to_string (save_safetensors [ ("x", v) ]) in
+              let loaded =
+                Nx_io.Safetensors.decode ~name:"x.safetensors"
+                  (placed ~address ~offset file)
+                |> Result.error_to_failure
+              in
+              let x = find loaded "x" in
+              equal ~msg packed v x;
+              equal ~msg memory
+                (if aligned_at ~address ~offset alignment then Over_file
+                 else Own_memory)
+                (memory_of x))
+            placed_values);
       test
         "a misaligned entry's donation writes in place, and an aligned one's \
          leaves the file's pages" (fun () ->

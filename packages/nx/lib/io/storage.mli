@@ -50,17 +50,26 @@ val check_shape : int array -> unit
 val alignment : ('v, 's) Nx_array.Dtype.t -> int
 (** [alignment dt] is the alignment of [dt]'s elements in bytes. *)
 
+val mapped : Rig.Buffer.t -> int -> Rig.Buffer.t option
+(** [mapped b k] is [Some h], [h] the host's borrow of [b]
+    ({!Rig.Buffer.borrow}), iff the host borrows [b] and [h] starts on a
+    multiple of [k] bytes both in its memory ({!Rig.Buffer.offset}) and as an
+    address ({!Rig.Buffer.aligned}), as {!Nx_array.v} requires of host memory.
+    [k] is a power of two.
+
+    Raises as {!Rig.Buffer.borrow} does. *)
+
 val value :
   Rig.Buffer.t ->
   ('v, 's) Nx_array.Dtype.t ->
   Nx_array.Layout.t ->
   ('v, 's, Nx.host) Nx.t
 (** [value b dt l] is the host value of [dt] elements laid out by [l] over [b],
-    bytes of a file or of host memory, in the host's byte order. Where [b]
-    starts on a multiple of [alignment dt] and the host maps it, the value reads
-    [b]'s own memory, and its donation writes its result elsewhere
-    ({!Nx.Repr.of_array}). Otherwise it reads a copy of [b]'s bytes, which it
-    owns ({!Nx.Repr.unsafe_of_array}).
+    bytes of a file or of host memory, in the host's byte order. Where
+    [mapped b (alignment dt)] is [Some h], the value reads [h], [b]'s own
+    memory, and its donation writes its result elsewhere ({!Nx.Repr.of_array}).
+    Otherwise it reads a copy of [b]'s bytes, which it owns
+    ({!Nx.Repr.unsafe_of_array}).
 
     Raises [Invalid_argument] as {!Nx_array.v} does. *)
 

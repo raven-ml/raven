@@ -96,6 +96,23 @@ let npy =
             (memory_of
                (Nx_io_unix.load (fixture name) Nx_io.Npy.decode
                |> Result.error_to_failure)));
+      cases
+        "a file in host memory loads its values over its bytes where they are \
+         aligned, and into memory of its own otherwise"
+        ~id:fst placements (fun (_, (address, offset)) ->
+          List.iter
+            (fun ((Nx.P x as v), alignment) ->
+              let msg = D.name (Nx.dtype x) in
+              let b = placed ~address ~offset (Nx_io.to_string (save_npy v)) in
+              let loaded =
+                Nx_io.Npy.decode ~name:"x.npy" b |> Result.error_to_failure
+              in
+              equal ~msg packed v loaded;
+              equal ~msg memory
+                (if aligned_at ~address ~offset alignment then Over_file
+                 else Own_memory)
+                (memory_of loaded))
+            placed_values);
       test
         "a mapped value placed on a set that addresses host memory keeps the \
          file's pages" (fun () ->

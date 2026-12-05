@@ -361,6 +361,26 @@ let torch_files =
             (field "shared" ckpt);
           equal ~msg:"an aligned stored storage" memory Over_file
             (memory_of (tensor (field "base" ckpt))));
+      test
+        "views of a storage at an odd address keep their values, over one copy \
+         of it" (fun () ->
+          let b = placed ~address:1 ~offset:0 (read (fixture "pt_views.pt")) in
+          let ckpt =
+            Nx_io.Pytorch.decode ~name:"pt_views.pt" b
+            |> Result.error_to_failure
+          in
+          List.iter
+            (fun (name, expected) ->
+              equal ~msg:name value expected (field name ckpt))
+            views_expected;
+          let buffer name =
+            let (Nx.P x) = tensor (field name ckpt) in
+            Nx_array.buffer (Option.get (Nx.Repr.array ~by:"test" x))
+          in
+          equal ~msg:"base" memory Own_memory
+            (memory_of (tensor (field "base" ckpt)));
+          equal ~msg:"base and offset share memory" bool true
+            (Rig.Buffer.overlaps (buffer "base") (buffer "offset")));
       cases "Python's data loads at protocols 1 to 5" ~id:string_of_int
         [ 1; 2; 3; 4; 5 ] (fun proto ->
           let ckpt =

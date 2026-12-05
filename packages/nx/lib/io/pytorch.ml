@@ -916,10 +916,15 @@ let load_storage l ~swap s (data : Zip.data) =
     Fail.malformedf "storage %S: %d bytes, %d for its persistent id" s.key
       (B.length b)
       (s.numel * width class_);
-  let memory =
+  let mapped =
     match data with
-    | Zip.Stored b when (not swap) && B.offset b mod s.align = 0 -> Mapped b
-    | Zip.Stored b | Zip.Inflated b ->
+    | Zip.Stored _ when not swap -> Storage.mapped b s.align
+    | Zip.Stored _ | Zip.Inflated _ -> None
+  in
+  let memory =
+    match mapped with
+    | Some h -> Mapped h
+    | None ->
         if not swap then Own (own ~part:1 b)
         else if List.for_all (( = ) (part class_)) s.parts then
           Own (own ~part:(part class_) b)

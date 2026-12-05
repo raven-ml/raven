@@ -63,17 +63,20 @@ let copied b dt layout =
   B.copy ~src:b ~dst:c;
   Nx.Repr.unsafe_of_array Nx.Host.v (A.v dt layout c)
 
+(* A host buffer's memory may start at any address, as a bigarray's does, so the
+   offset into it and the address are checked apart. *)
+let mapped b k =
+  match B.borrow Rig.host b with
+  | Some h when B.offset h mod k = 0 && B.aligned h ~at:0 k -> Some h
+  | Some _ | None -> None
+
 (* [value b dt layout] reads [b]'s own memory, through the host's borrow of a
-   file's pages, where [b] starts on a multiple of [dt]'s alignment and the host
-   maps it, and shares it; it reads a copy of [b]'s bytes otherwise, which it
-   owns. *)
+   file's pages, where that borrow is aligned for [dt], and shares it; it reads
+   a copy of [b]'s bytes otherwise, which it owns. *)
 let value b dt layout =
-  if B.offset b mod alignment dt = 0 then
-    let a = A.v dt layout b in
-    match A.borrow Rig.host a with
-    | Some a -> Nx.Repr.of_array Nx.Host.v a
-    | None -> Nx.Repr.unsafe_of_array Nx.Host.v (A.to_device Rig.host a)
-  else copied b dt layout
+  match mapped b (alignment dt) with
+  | Some h -> Nx.Repr.of_array Nx.Host.v (A.v dt layout h)
+  | None -> copied b dt layout
 
 (* Each element's bytes are a last axis of [w], split into components of [k]
    bytes, whose order is reversed: a complex number keeps its real part

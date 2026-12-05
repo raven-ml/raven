@@ -36,11 +36,14 @@
     borrow the buffer's bytes ({!Rig.Buffer.borrow}), as it maps a file's pages,
     a decoder returns each array whose elements lie in the bytes in the host's
     byte order and in C order (or Fortran order, for npy, or at any strides, for
-    a PyTorch checkpoint), at an offset that is a multiple of their alignment,
-    as a value over the borrowed bytes, a {e mapped} value. {!Nx.place} shares
-    them with a device that addresses host memory and copies them to any other
-    ({!Rig.reaches}). A donation of a mapped value writes its result to new
-    memory ({!Nx.donate}).
+    a PyTorch checkpoint) and {e aligned} for them, the offset of their first
+    byte into the borrowed memory ({!Rig.Buffer.offset}) and its address both
+    multiples of their alignment, as a value over the borrowed bytes, a
+    {e mapped} value. A buffer over a bigarray may start at any address, so
+    whether its arrays are mapped depends on where its bytes lie. {!Nx.place}
+    shares them with a device that addresses host memory and copies them to any
+    other ({!Rig.reaches}). A donation of a mapped value writes its result to
+    new memory ({!Nx.donate}).
 
     Any other array of bytes the host borrows, such as a compressed npz entry, a
     misaligned one or an image, is read when decoded into memory of its own,
@@ -693,8 +696,9 @@ end
     {b Tensors.} A tensor is a view of its storage. A storage's persistent ids
     must state one dtype and its entry's length, unless it is empty. It decodes
     once, and its tensors share it: mapped when its entry is stored in the
-    host's byte order at a multiple of its elements' alignment, as PyTorch
-    aligns entries since 1.6, and otherwise read into memory of its own,
+    host's byte order and aligned for its elements, offset into the borrowed
+    memory and address, as PyTorch's alignment of entries in the file since 1.6
+    makes them in a file's pages, and otherwise read into memory of its own,
     which a tensor's donation may write only if no other value reads it
     ({!Nx.donate}). Storages of float64, float32, float16, bfloat16,
     float8_e4m3fn, float8_e5m2, the integers of 8 to 64 bits, complex and bool
@@ -1093,9 +1097,9 @@ module Tiff : sig
       ImageLength (257), [w] its ImageWidth (256) and [c] its SamplesPerPixel
       (277), at its samples' dtype. It is a mapped value where the raster lies
       in the file as one array in C order: uncompressed, in the host's byte
-      order, in chunks as wide as the raster that follow each other from a
-      multiple of a sample's bytes. Otherwise each call reads the bytes again,
-      into memory of its own.
+      order, in chunks as wide as the raster that follow each other from a byte
+      aligned for a sample, offset into the borrowed memory and address.
+      Otherwise each call reads the bytes again, into memory of its own.
 
       For an IFD decoded from a partial file, it is {!window} of the whole
       raster, in memory of its own.
@@ -1285,9 +1289,9 @@ module Hdf5 : sig
 
   val values : t -> (Nx.host Nx.packed, string) result
   (** [values d] is [d]'s array, of {!shape} followed by its datatype's axes. It
-      is a mapped value where [d] is contiguous, in the host's byte order and at
-      a multiple of its elements' alignment. Otherwise each call reads the bytes
-      again, into memory of its own.
+      is a mapped value where [d] is contiguous, in the host's byte order and
+      aligned for its elements, offset into the borrowed memory and address.
+      Otherwise each call reads the bytes again, into memory of its own.
 
       For a dataset decoded from a partial file, it is {!window} of the
       whole array, in memory of its own.
@@ -1456,8 +1460,8 @@ end
     [0xFFFFFFFF], which no valid RIFF file states and a writer that cannot seek
     back leaves, runs to the end of the file. On a little-endian host,
     {!Audio.samples} is a mapped value for PCM and float samples whose valid
-    bits fill their containers of 1, 2, 4 or 8 bytes, at an offset that is a
-    multiple of their size.
+    bits fill their containers of 1, 2, 4 or 8 bytes, aligned for their size,
+    offset into the borrowed memory and address.
 
     {b FLAC.} A FLAC file is the stream of
     {{:https://www.rfc-editor.org/rfc/rfc9639}RFC 9639} in its own container:
