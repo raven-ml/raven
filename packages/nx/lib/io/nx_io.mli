@@ -697,14 +697,14 @@ end
     must state one dtype and its entry's length, unless it is empty. It decodes
     once, and its tensors share it: mapped when its entry is stored in the
     host's byte order and aligned for its elements, offset into the borrowed
-    memory and address, as PyTorch's alignment of entries in the file since 1.6
-    makes them in a file's pages, and otherwise read into memory of its own,
-    which a tensor's donation may write only if no other value reads it
-    ({!Nx.donate}). Storages of float64, float32, float16, bfloat16,
-    float8_e4m3fn, float8_e5m2, the integers of 8 to 64 bits, complex and bool
-    load at that dtype, and other dtypes as bytes at [uint8], with a last axis
-    of an element's bytes when wider than one. A tensor's [requires_grad],
-    [Parameter] class and device are not kept.
+    memory and address, as they are in a file's pages, where PyTorch has aligned
+    entries since 1.6, and otherwise read into memory of its own, which a
+    tensor's donation may write only if no other value reads it ({!Nx.donate}).
+    Storages of float64, float32, float16, bfloat16, float8_e4m3fn, float8_e5m2,
+    the integers of 8 to 64 bits, complex and bool load at that dtype, and other
+    dtypes as bytes at [uint8], with a last axis of an element's bytes when
+    wider than one. A tensor's [requires_grad], [Parameter] class and device are
+    not kept.
 
     This reads a checkpoint [{"model": state_dict, "args": {"dim": 512}}]:
     {[
