@@ -764,15 +764,17 @@ module M = Norn_model
 module R = Recovery
 
 (* [recovered ?accept ~draws name] asserts the recovery law on NUTS's draws of
-   the posteriordb posterior [name]: 8 chains in superchains of two, 300 warmup
-   transitions, then [draws]. *)
+   the posteriordb posterior [name]: 8 chains in superchains of two, 150 warmup
+   transitions, then [draws]. At 150 warmup transitions and 300 draws both
+   posteriors pass on keys 1 to 40, as at 300; at 200 draws dogs failed one
+   comparison and eight schools two effective sample sizes. *)
 let recovered ?accept ~draws name =
   match R.posterior name with
   | Posteriordb.Posterior p as post ->
       let m = p.model in
       let u = M.coords m and lp = M.log_density m p.y in
       let s = N.init u ?accept lp (M.init m p.y ~chains:8 R.key) in
-      let s = N.warmup u lp R.key ~steps:300 s in
+      let s = N.warmup u lp R.key ~steps:150 s in
       let _, d, stats = N.sample u lp R.key ~draws s in
       R.chains post ~superchains:4 ~stats
         (Norn.Draws.map u Posteriordb.latent (M.constrain m) d)
