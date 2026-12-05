@@ -1028,9 +1028,20 @@ let pp_chain ppf (threads, steps, slow_every) =
   Format.fprintf ppf "%d threads, %d steps, every %d-th slow" threads steps
     slow_every
 
+(* A third of the draws ask for two or three threads, which make several steps a
+   thread in 58 of 65 draws, and a third for one or two more than the cores,
+   whatever their number: 50 cases miss the first cover with a probability below
+   3 10^-8, and the other below 2 10^-9. *)
 let chain_gen =
   let open Gen in
-  let* threads = int_range 2 (max 2 (cores + 2)) in
+  let* threads =
+    one_of
+      [
+        int_range 2 3;
+        int_range 2 (max 2 cores);
+        int_range (cores + 1) (cores + 2);
+      ]
+  in
   let* steps = int_range 0 64 in
   let+ slow_every = one_of [ constant 0; int_range 4 16 ] in
   (threads, steps, slow_every)
