@@ -1,0 +1,4 @@
+(test
+ (name test_float_text)
+ (package talon)
+ (libraries talon_float_text windtrap))

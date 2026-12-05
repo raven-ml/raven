@@ -4,6 +4,10 @@
  (libraries windtrap talon nx))
 
 (library
+ (name talon_decimal)
+ (modules talon_decimal))
+
+(library
  (name talon_reference)
  (wrapped false)
  (modules reference)

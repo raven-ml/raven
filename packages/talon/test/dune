@@ -104,7 +104,7 @@
  (name test_parse)
  (modules test_parse)
  (package talon)
- (libraries windtrap talon talon_gen nx)
+ (libraries windtrap talon talon_gen nx talon_decimal)
  (action
   (progn
    (run %{test} --corrected)
@@ -124,7 +124,7 @@
  (name test_display)
  (modules test_display)
  (package talon)
- (libraries windtrap talon talon_gen nx)
+ (libraries windtrap talon talon_gen nx talon_decimal)
  (action
   (progn
    (run %{test} --corrected)

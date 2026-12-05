@@ -894,7 +894,8 @@ val pp_with : limits -> Format.formatter -> t -> unit
     [l.width] scalar values, as names and types are. A cut never splits an
     escape. Numbers are right-aligned; the floats of a column show with one
     number of decimals, the fewest, up to six, that give each shown value six
-    significant digits, or in scientific notation when a shown value needs it.
+    significant digits, or in scientific notation when a shown value needs it,
+    each its exact value rounded to its last digit, to nearest, ties to even.
     Other values show in the text that {!Column.parse} reads, such as
     [2024-03-15T09:30:00.5Z] for an instant; durations and clocks as
     {!Time.Span.pp} formats them, lists as OCaml lists, and records and tensors

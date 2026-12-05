@@ -1,0 +1,7 @@
+(library
+ (name talon_float_text)
+ (package talon)
+ (instrumentation
+  (backend ppx_windtrap.coverage))
+ (instrumentation
+  (backend ppx_windtrap.mutate)))

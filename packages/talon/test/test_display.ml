@@ -242,6 +242,117 @@ let scientific () =
     1.1125369292536007e-308  1.11254e-308
     |}
 
+(* Rounding *)
+
+(* A float shows its exact value rounded once to its last shown digit, to
+   nearest, ties to even, on every system. A C runtime that keeps 17 digits and
+   rounds from those rounds twice, and one that rounds ties away from zero
+   writes the odd neighbour. 12345.15 is 12345.149999999999636..., whose 17
+   digits are the tie 12345.150000000000. *)
+let float_ties =
+  cases "shows a lone float rounded once, ties to even"
+    ~id:(fun (x, _) -> Printf.sprintf "%h" x)
+    [
+      (123456.5, "123456");
+      (123457.5, "123458");
+      (12345.25, "12345.2");
+      (12345.75, "12345.8");
+      (-12345.25, "-12345.2");
+      (12345.15, "12345.1");
+      (0x1p-10, "9.76562e-04");
+      (1.000005e16, "1.00000e+16");
+      (1.000015e16, "1.00002e+16");
+      (5e-324, "4.94066e-324");
+      (Float.max_float, "1.79769e+308");
+    ]
+    (fun (x, expected) -> equal string expected (float_cell x))
+
+(* [grid cell] is the number of digits after the point of [cell] and the
+   exponent of its last digit. *)
+let grid cell =
+  let e = String.index_opt cell 'e' in
+  let mantissa = match e with Some i -> String.sub cell 0 i | None -> cell in
+  let p =
+    match String.index_opt mantissa '.' with
+    | Some j -> String.length mantissa - j - 1
+    | None -> 0
+  in
+  let exponent =
+    match e with
+    | Some i ->
+        int_of_string (String.sub cell (i + 1) (String.length cell - i - 1))
+    | None -> 0
+  in
+  (p, exponent - p)
+
+(* [near_tie (d, e) k] is whether the decimal [(d, e)] is not the tie between
+   two multiples of [10^k] next to it but rounds to it at 17 significant digits:
+   a printer that keeps 17 digits rounds it twice. *)
+let near_tie (d, e) k =
+  let cut = String.length d + e - k in
+  if cut < 1 || cut >= String.length d || cut > 16 then false
+  else
+    let tie = (String.sub d 0 cut ^ "5", k - 1) in
+    (* The tie, of [cut + 1] digits, padded to 17, then half a unit of its 17th
+       digit on either side. *)
+    let v = int_of_string (fst tie ^ String.make (16 - cut) '0') * 10 in
+    let at = snd tie - (16 - cut) - 1 in
+    let lo = Talon_decimal.normalize (string_of_int (v - 5)) at in
+    let hi = Talon_decimal.normalize (string_of_int (v + 5)) at in
+    Talon_decimal.compare_decimal (d, e) tie <> 0
+    && Talon_decimal.compare_decimal lo (d, e) < 0
+    && Talon_decimal.compare_decimal (d, e) hi < 0
+
+(* Floats: any double, subnormals, multiples of 1/8, whose digits often end in a
+   tie at the sixth or seventh digit, short decimals, which carry into a new
+   digit when they round up from nines, and the floats nearest 7-digit decimals
+   ending in 5, often near a tie at the sixth digit, which shows where a float
+   shows six significant digits. *)
+let drawn_floats =
+  let open Gen in
+  let eighths = map (fun n -> float_of_int n /. 8.) (int_range 0 (1 lsl 24)) in
+  let decimal =
+    let+ d = int_range 1 9_999_999 and+ j = int_range (-320) 300 in
+    float_of_string (Printf.sprintf "%de%d" d j)
+  in
+  let fives =
+    let+ m = int_range 100_000 999_999
+    and+ j = one_of [ int_range (-300) (-1); int_range 10 290 ] in
+    float_of_string (Printf.sprintf "%d5e%d" m j)
+  in
+  let magnitude =
+    frequency
+      [
+        (2, map Float.abs float);
+        (1, map Int64.float_of_bits (int64_range 1L 0xF_FFFF_FFFF_FFFFL));
+        (2, eighths);
+        (1, decimal);
+        (2, fives);
+      ]
+  in
+  map (fun (x, neg) -> if neg then -.x else x) (pair magnitude bool)
+  |> with_pp (fun ppf x -> Format.fprintf ppf "%h" x)
+
+let float_rounding =
+  prop "shows a lone float's exact value rounded once to its last digit"
+    ~count:1000 drawn_floats (fun x ->
+      if Float.is_finite x then begin
+        let cell = float_cell x in
+        let p, k = grid cell in
+        let d, e = Talon_decimal.decimal x in
+        let scientific = String.contains cell 'e' in
+        cover "fixed" (not scientific);
+        cover "scientific" scientific;
+        cover "a tie" (d <> "" && e = k - 1 && d.[String.length d - 1] = '5');
+        cover "near a tie" (near_tie (d, e) k);
+        let negative = Float.sign_bit x in
+        let expected =
+          if scientific then Talon_decimal.format_e p negative (d, e)
+          else Talon_decimal.format_f p negative (d, e)
+        in
+        equal string expected cell
+      end)
+
 (* Elision *)
 
 let rows_limits = { Talon.limits with head = 2; tail = 1 }
@@ -498,6 +609,8 @@ let () =
            (types
            @ [
                float_decimals;
+               float_ties;
+               float_rounding;
                test
                  "shows a column in scientific notation when a value needs it"
                  scientific;

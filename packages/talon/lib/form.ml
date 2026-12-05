@@ -3,6 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+open Talon_float_text
 module A1 = Bigarray.Array1
 
 type int64s = (int64, Bigarray.int64_elt, Bigarray.c_layout) A1.t
@@ -1151,18 +1152,34 @@ let max_decimals = 6
 
 (* Past 10^16 a float64's integer digits are no longer all its own. *)
 let max_fixed = 1e16
+let sign x = if Float.sign_bit x then "-" else ""
 
-(* [format_e p x] and [format_f p x] are [x] in C's [%.*e] and [%.*f] with [p]
-   digits after the point, rounded once on every system. *)
-external format_e : int -> float -> string = "talon_format_e"
-external format_f : int -> float -> string = "talon_format_f"
+(* [format_e p x] and [format_f p x] are the finite [x] as C's [%.*e] and [%.*f]
+   write it with [p] digits after the point, from [x]'s exact value rounded
+   once, to nearest, ties to even, the same on every system. *)
+let format_e p x =
+  let d, e = Float_text.significant (p + 1) x in
+  let exponent = String.length d - 1 + e in
+  let d = d ^ String.make (p + 1 - String.length d) '0' in
+  let point = if p = 0 then "" else "." ^ String.sub d 1 p in
+  Printf.sprintf "%s%c%se%c%02d" (sign x) d.[0] point
+    (if exponent < 0 then '-' else '+')
+    (abs exponent)
+
+let format_f p x =
+  let d, e = Float_text.decimals p x in
+  (* [d 10^e] as the [p]-th decimal's units: [e + p] zeros after [d]. *)
+  let d = d ^ String.make (e + p) '0' in
+  let d = String.make (Int.max 0 (p + 1 - String.length d)) '0' ^ d in
+  let whole = String.length d - p in
+  let point = if p = 0 then "" else "." ^ String.sub d whole p in
+  sign x ^ String.sub d 0 whole ^ point
 
 (* [exponent x] is the decimal exponent of [x] rounded to six significant
    digits: [2] for [99.99996], which rounds to [100.000]. *)
 let exponent x =
-  let s = format_e (significant - 1) x in
-  let e = String.index s 'e' in
-  int_of_string (String.sub s (e + 1) (String.length s - e - 1))
+  let d, e = Float_text.significant significant x in
+  String.length d - 1 + e
 
 let pp_floats xs =
   let decimals = ref 0 and scientific = ref false in
