@@ -2045,7 +2045,8 @@ let history_tests =
 (* Store *)
 
 (* The artifacts of one name, as a model: each version's number, content and
-   whether it is deleted, the alias "best", and the contents stored. *)
+   whether it is alive, and the number the alias "best" names: once that version
+   is deleted, the alias names nothing. *)
 type model = {
   mutable versions : (int * string * bool) list;
   mutable best : int option;
@@ -2054,6 +2055,7 @@ type model = {
 let content = Gen.of_list ~pp:Format.pp_print_string [ "a"; "b" ]
 let number = Gen.int_range 1 4
 let alive m n = List.exists (fun (n', _, live) -> n' = n && live) m.versions
+let published m n = List.exists (fun (n', _, _) -> n' = n) m.versions
 
 let select_gen =
   Gen.of_list
@@ -2175,15 +2177,23 @@ let artifact_tests =
                 m.versions)
             (fun (store, _) ->
               List.map Artifact.version (Store.artifacts ~name:"ckpt" store));
-          (* A version deleted before the call is refused; one deleted during it
-             leaves the alias naming nothing, as if set first. *)
+          (* A live version gets the alias, and an unpublished one is refused. A
+             deleted one is refused when deleted before the call; deleted during
+             it, it may get the alias after the deletion and after an alias set
+             meanwhile, so the alias names nothing (Store.set_alias). The judge
+             accepts both for a deleted version: it cannot tell when the
+             deletion ran, and "set_alias refuses a deleted version" holds the
+             refusal. *)
           command "alias"
-            (number @-> store_w ^-> returns bool)
-            (fun n m ->
-              if alive m n then (
-                m.best <- Some n;
-                true)
-              else false)
+            (number @-> store_w ^-> judges bool)
+            (fun n m outcome ->
+              let set =
+                match outcome with Ok set -> set | Error e -> raise e
+              in
+              if alive m n then equal ~msg:"a live version" bool true set
+              else if not (published m n) then
+                equal ~msg:"an unpublished version" bool false set;
+              if set then m.best <- Some n)
             (fun n (store, _) ->
               match Store.artifact store "ckpt" (`Version n) with
               | None -> false
@@ -2194,12 +2204,10 @@ let artifact_tests =
           command "delete"
             (number @-> store_w ^-> returns unit)
             (fun n m ->
-              if alive m n then (
-                m.versions <-
-                  List.map
-                    (fun (n', c, live) -> (n', c, live && n' <> n))
-                    m.versions;
-                if m.best = Some n then m.best <- None))
+              m.versions <-
+                List.map
+                  (fun (n', c, live) -> (n', c, live && n' <> n))
+                  m.versions)
             (fun n (store, _) ->
               Option.iter
                 (Store.delete_artifact store)
@@ -2211,7 +2219,9 @@ let artifact_tests =
           command "aliases"
             (store_w ^-> returns (list (pair string int)))
             (fun m ->
-              match m.best with Some n -> [ ("best", n) ] | None -> [])
+              match m.best with
+              | Some n when alive m n -> [ ("best", n) ]
+              | _ -> [])
             (fun (store, _) -> Store.aliases store "ckpt");
         ];
       test "a version reads back what its publication gave" (fun () ->
