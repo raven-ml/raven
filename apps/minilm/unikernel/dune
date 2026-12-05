@@ -10,10 +10,14 @@
   (language c)
   (names embed)
   (extra_deps
-   ../test/tiny/model.safetensors
-   ../test/tiny/config.json
-   ../test/tiny/tokenizer.json
+   _model/model.safetensors
+   _model/config.json
+   _model/tokenizer.json
    ../test/tiny/texts.txt)))
+
+; fetch.sh puts the checkpoint in _model/, outside git.
+
+(dirs :standard _model)
 
 ; The unikernel profile has none of raven's development flags, so the job
 ; restores them for its own files.

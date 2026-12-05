@@ -18,7 +18,8 @@ over them. `apps/AGENTS.md`'s rules hold; these are the app's own.
   builds from an opam switch with `--pkg=disabled`: with `dune.lock`, dune
   ignores the toolchain without an error. brot's dependencies for it are
   built by `fetch.sh` in `_vendor/`, a dune root of its own that raven's
-  workspace ignores.
+  workspace ignores, and the checkpoint it embeds is downloaded by
+  `fetch.sh` into `_model/`, outside git.
 - sentence-transformers 6.3.0 over transformers 5.26.0, on the CPU, is the
   oracle for what the model computes. `test/gen/tiny.py` writes the tiny
   model and the embeddings the tests compare with. `test/check/released.py`

@@ -41,9 +41,9 @@
                               1, (void *)name, (intnat)(name##_end - name));   \
   }
 
-EMBED(minilm_model, "../test/tiny/model.safetensors")
-EMBED(minilm_config, "../test/tiny/config.json")
-EMBED(minilm_tokenizer, "../test/tiny/tokenizer.json")
+EMBED(minilm_model, "_model/model.safetensors")
+EMBED(minilm_config, "_model/config.json")
+EMBED(minilm_tokenizer, "_model/tokenizer.json")
 EMBED(minilm_corpus, "../test/tiny/texts.txt")
 
 BYTES(minilm_model)

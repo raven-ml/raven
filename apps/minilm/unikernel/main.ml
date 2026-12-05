@@ -10,9 +10,9 @@ external config : unit -> string = "minilm_config_string"
 external tokenizer : unit -> string = "minilm_tokenizer_string"
 external corpus : unit -> string = "minilm_corpus_string"
 
-(* The checkpoint's token limit: MAX_TOKENS in test/gen/tiny.py, which wrote
-   it. *)
-let max_tokens = 16
+(* all-MiniLM-L6-v2's token limit, max_seq_length in its
+   sentence_bert_config.json. *)
+let max_tokens = 256
 let ok = function Ok v -> v | Error e -> failwith e
 
 let () =
