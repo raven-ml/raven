@@ -990,6 +990,11 @@ let test_region_zeros () =
   check "windows apart and a row" [| neg; neg; neg; neg; neg |]
     (two (windows 2 3) (Nx.get [ 2 ]))
     [| 1.; 2.; 3.; 4.; 5. |];
+  (* The second read's slice holds elements its windows do not reach, which the
+     first read does. *)
+  check "windows apart, one read through a slice" (Array.make 8 neg)
+    (two (windows 2 4) (fun x -> windows 2 4 (Nx.slice [ R (2, 8) ] x)))
+    [| 1.; 2.; 3.; 4.; 5.; 6.; 7.; 8. |];
   (* Along the second axis a dilated window spans 3 of 2: no window. *)
   let patches x =
     Nx.extract_patches ~kernel_size:[| 2; 2 |] ~stride:[| 1; 1 |]
@@ -998,7 +1003,540 @@ let test_region_zeros () =
       (Nx.reshape [| 1; 3; 2 |] x)
   in
   check "no window and the whole" (Array.make 6 neg) (two patches Fun.id)
-    [| 1.; 2.; 3.; 4.; 5.; 6. |]
+    [| 1.; 2.; 3.; 4.; 5.; 6. |];
+  (* The same reads along the columns of an array cut along its rows across two
+     devices, where each read keeps the rows whole. *)
+  let module Two = Operand.Two in
+  let check_cut msg want f =
+    let x = Nx.place (Two.split ~axis:0) (Nx.full f64 [| 4; 6 |] 1.) in
+    let signs g = with_signs (Nx.place Nx.Host.on g) in
+    let want = Array.concat (List.init 4 (fun _ -> want)) in
+    equal ~msg:(msg ^ ", cut") signed want (signs (Rune.grad' f x));
+    let g = Rune.jit T.(tensor @-> returns tensor) (Rune.grad' f) in
+    equal ~msg:(msg ^ ", cut, compiled") signed want (signs (g x))
+  in
+  let cols a b = Nx.slice [ A; R (a, b) ] in
+  check_cut "two parts of columns" (Array.make 6 neg) (fun x ->
+      zeroed (Nx.concatenate ~axis:1 [ cols 0 3 x; cols 3 6 x ]));
+  check_cut "even and odd columns" (Array.make 6 neg)
+    (two (Nx.slice [ A; Rs (0, 6, 2) ]) (Nx.slice [ A; Rs (1, 6, 2) ]));
+  check_cut "windows apart and a column"
+    [| neg; neg; neg; neg; neg; pos |]
+    (two (Nx.sliding_window ~axis:1 ~window:2 ~step:3) (cols 2 3));
+  let windows x = Nx.sliding_window ~axis:1 ~window:1 ~step:2 x in
+  check_cut "windows apart, one read through a slice" (Array.make 6 neg)
+    (two windows (fun x -> windows (cols 1 6 x)));
+  (* A transpose and a reshape that keep the rows of each read whole. *)
+  let cut_moved msg want f = check_cut msg want (two f (cols 4 6)) in
+  cut_moved "columns through a transpose" [| neg; neg; pos; pos; neg; neg |]
+    (fun x -> Nx.slice [ R (0, 2) ] (Nx.transpose x));
+  cut_moved "columns through a reshape" [| neg; neg; neg; pos; neg; neg |]
+    (fun x -> Nx.slice [ A; R (0, 1) ] (Nx.reshape [| 4; 2; 3 |] x))
+
+(* Two reads of a [4; 4] array, one through a movement, eagerly and compiled, on
+   the host and on two devices: each element keeps the [-0.] of the read that
+   reaches it alone. *)
+type moved_read = { f : 'd. 'd Nx.float64_t -> 'd Nx.float64_t }
+
+let test_moved_zeros () =
+  Compiled.here ();
+  let module Two = Operand.Two in
+  let zeroed y = Nx.sum (Nx.mul y (Nx.full_like y (-0.))) in
+  let x = Nx.create f64 [| 4; 4 |] (Array.init 16 (fun i -> Float.of_int i)) in
+  let check msg want { f } { f = g } =
+    let want =
+      Array.init 16 (fun i ->
+          if want.[i] = '-' then (true, -0.) else (false, 0.))
+    in
+    let at (type d) where (p : d Nx.Placement.t) =
+      let x = Nx.place p x in
+      let h x = Nx.add (zeroed (f x)) (zeroed (g x)) in
+      let signs g = with_signs (Nx.place Nx.Host.on g) in
+      let msg = msg ^ ", " ^ where in
+      equal ~msg signed want (signs (Rune.grad' h x));
+      let c = Rune.jit T.(tensor @-> returns tensor) (Rune.grad' h) in
+      equal ~msg:(msg ^ ", compiled") signed want (signs (c x))
+    in
+    at "on the host" Nx.Host.on;
+    at "on two devices" Two.on
+  in
+  let rows a b = { f = (fun x -> Nx.slice [ R (a, b) ] x) } in
+  check "rows of a transpose and a block" "----------++--++"
+    { f = (fun x -> Nx.slice [ R (0, 2) ] (Nx.transpose x)) }
+    { f = (fun x -> Nx.slice [ R (0, 2); R (2, 4) ] x) };
+  check "a run of a flattening and a row" "--------++++++++"
+    { f = (fun x -> Nx.slice [ R (0, 4) ] (Nx.reshape [| 16 |] x)) }
+    (rows 1 2);
+  check "rows of a flip and a row" "------------++++"
+    { f = (fun x -> Nx.slice [ R (1, 3) ] (Nx.flip ~axes:[ 0 ] x)) }
+    (rows 0 1);
+  (* Each copy of a broadcast element reads it from [+0.]; the elements no copy
+     is read of receive nothing through it. *)
+  check "rows of a broadcast and rows" "++++++++--------"
+    {
+      f =
+        (fun x ->
+          Nx.slice [ R (0, 1); R (0, 2) ] (Nx.broadcast_to [| 2; 4; 4 |] x));
+    }
+    (rows 2 4);
+  check "a window of windows apart and a row" "--++--++++++----"
+    {
+      f =
+        (fun x ->
+          Nx.slice
+            [ R (0, 2); R (0, 1) ]
+            (Nx.sliding_window ~axis:1 ~window:2 ~step:2 x));
+    }
+    (rows 3 4);
+  check "a row of a transpose flattened and a row" "-+++-+++-+++----"
+    {
+      f =
+        (fun x ->
+          Nx.slice
+            [ R (0, 1) ]
+            (Nx.reshape [| 4; 4 |] (Nx.reshape [| 16 |] (Nx.transpose x))));
+    }
+    (rows 3 4);
+  (* Runs of a flattening by steps that cross rows, each a region of [x]:
+     [x[0:2, 0::2]] and [x[2:4, 1::2]], then [x[3:1:-1, 2::-2]]. *)
+  let flat x = Nx.reshape [| 16 |] x in
+  check "two runs by steps across rows of a flattening and a row"
+    "-+-+-+-++-+-----"
+    {
+      f =
+        (fun x ->
+          let y = flat x in
+          Nx.concatenate ~axis:0
+            [ Nx.slice [ Rs (0, 8, 2) ] y; Nx.slice [ Rs (9, 16, 2) ] y ]);
+    }
+    (rows 3 4);
+  check "a reversed run by steps across rows of a flattening and a row"
+    "----++++-+-+-+-+"
+    { f = (fun x -> Nx.slice [ Rs (14, 7, -2) ] (flat x)) }
+    (rows 0 1);
+  check "columns of a transposed reshape across rows and a row"
+    "-+-+-+-+++++----"
+    {
+      f =
+        (fun x ->
+          Nx.slice
+            [ R (0, 1); R (0, 4) ]
+            (Nx.transpose (Nx.reshape [| 8; 2 |] x)));
+    }
+    (rows 3 4);
+  (* Windows that share elements: one window's taps are a region of [x]. Read
+     with the windows of a row, which read [x[3, 1:3]] twice, the windows go
+     whole, and each window no part reads gives [+0.] to its elements. *)
+  let shared x = Nx.sliding_window ~axis:1 ~window:2 ~step:1 x in
+  check "a window of windows that share elements and a row" "--++--++++++----"
+    { f = (fun x -> Nx.slice [ R (0, 2); R (0, 1) ] (shared x)) }
+    (rows 3 4);
+  check "a window and a row of windows that share elements, and a row"
+    "-+++-+++++++----"
+    {
+      f =
+        (fun x ->
+          let y = shared x in
+          Nx.concatenate ~axis:0
+            [
+              Nx.flatten (Nx.slice [ R (0, 2); R (0, 1) ] y);
+              Nx.flatten (Nx.slice [ R (3, 4) ] y);
+            ]);
+    }
+    (rows 3 4)
+
+(* Parts of a movement
+
+   [x] read whole beside parts of a movement of it, a reshape, a transpose and
+   flips, then slices by any steps, counts 0 and 1 included: on the host, on two
+   devices whole, and on two devices cut along [x]'s first axis. A part is a
+   region of [x] where it reads each element of one region of [x] once, in any
+   order and direction. Where each part is one and no two different parts share
+   an element, each element of [x] receives only what reaches it; on the cut [x]
+   each part must also run along each axis of its region with one of its own.
+   Otherwise each element no part reads receives a [+0.] too. The reference
+   reads the parts of an array of [x]'s flat indices. [x] is weighted by [-0.],
+   and each part's elements by [-0.] or small integers, so every sum is exact
+   and an element's bits, eagerly and compiled, are the reference's. *)
+
+type spot = On_host | Whole | Cut
+
+(* A part is its [(start, count, step)] along each axis of the movement's
+   result. *)
+type moved_parts = {
+  spot : spot;
+  shape : int array;
+  reshape : int array;
+  perm : int list;
+  flips : int list;
+  parts : (int * int * int) array list;
+}
+
+let pp_moved_parts ppf c =
+  let ints sep l = String.concat sep (List.map string_of_int l) in
+  let dims a = ints "x" (Array.to_list a) in
+  let range (start, count, step) =
+    Printf.sprintf "%d from %d by %d" count start step
+  in
+  let part p = String.concat ", " (List.map range (Array.to_list p)) in
+  Format.fprintf ppf "%s %s reshaped %s, transposed [%s], flipped [%s]: [%s]"
+    (match c.spot with
+    | On_host -> "on the host,"
+    | Whole -> "on two devices,"
+    | Cut -> "cut along axis 0,")
+    (dims c.shape) (dims c.reshape) (ints "; " c.perm) (ints "; " c.flips)
+    (String.concat "] [" (List.map part c.parts))
+
+let moved_shape c = Array.of_list (List.map (fun a -> c.reshape.(a)) c.perm)
+
+let moved c x =
+  let y = Nx.transpose ~axes:c.perm (Nx.reshape c.reshape x) in
+  if c.flips = [] then y else Nx.flip ~axes:c.flips y
+
+let part_of c p y =
+  let index (start, count, step) d =
+    if count = 0 then Nx.R (start, start)
+    else
+      let last = start + ((count - 1) * step) in
+      (* A stop past the axis's start, [-d - 1], counts from the end to [-1]. *)
+      let stop =
+        if step > 0 then last + 1 else if last = 0 then -d - 1 else last - 1
+      in
+      Nx.Rs (start, stop, step)
+  in
+  let sh = Array.to_list (moved_shape c) in
+  Nx.slice (List.map2 index (Array.to_list p) sh) y
+
+let rec factors n =
+  if n = 1 then []
+  else
+    let rec least k = if n mod k = 0 then k else least (k + 1) in
+    least 2 :: factors (n / least 2)
+
+let moved_parts_gen =
+  let open Gen in
+  (* [n] elements along axes that group its prime factors, drawn in order. *)
+  let grouped n =
+    let* fs = permutation (factors n) in
+    let+ joins = list ~size:(constant (List.length fs)) bool in
+    let rec group = function
+      | f :: rest, j :: js -> (
+          match group (rest, js) with
+          | g :: gs when j -> (f * g) :: gs
+          | gs -> f :: gs)
+      | _ -> []
+    in
+    match group (fs, joins) with [] -> [ 1 ] | g -> g
+  in
+  let range d =
+    let any =
+      let* start = int_range 0 (d - 1)
+      and+ step = of_list [ 1; -1; 2; -2; 3 ] in
+      let room =
+        if step > 0 then ((d - 1 - start) / step) + 1 else (start / -step) + 1
+      in
+      let+ count = frequency [ (1, constant 0); (7, int_range 1 room) ] in
+      (start, count, step)
+    in
+    frequency [ (1, constant (0, d, 1)); (3, any) ]
+  in
+  let ranges sh =
+    let cons d l =
+      let+ r = range d and+ l = l in
+      r :: l
+    in
+    map Array.of_list (List.fold_right cons (Array.to_list sh) (constant []))
+  in
+  (* A block along one axis of the result, whole along the others, which then
+     join into runs; most leave an element unread. *)
+  let along a sh =
+    let k = sh.(a) in
+    let* count = int_range (Int.min 2 (k - 1)) (k - 1) in
+    let+ start = int_range 0 (k - count) in
+    Array.mapi (fun b d -> if b = a then (start, count, 1) else (0, d, 1)) sh
+  in
+  let blocks ~held k sh =
+    let axes = List.init (Array.length sh) Fun.id in
+    match List.filter (fun a -> a <> held && sh.(a) > 1) axes with
+    | [] -> list ~size:(constant k) (ranges sh)
+    | free ->
+        let* a = of_list free in
+        list ~size:(constant k) (along a sh)
+  in
+  (* Two blocks along one axis most often share elements. *)
+  let parts ~held sh =
+    let hold p =
+      Array.mapi (fun a r -> if a = held then (0, sh.(a), 1) else r) p
+    in
+    let one = map List.hd (blocks ~held 1 sh) in
+    let some =
+      list ~size:(int_range 1 3)
+        (map hold (frequency [ (2, ranges sh); (1, one) ]))
+    in
+    frequency [ (2, some); (1, blocks ~held 1 sh); (1, blocks ~held 2 sh) ]
+  in
+  let shapes =
+    of_list
+      [
+        [| 4; 4 |];
+        [| 2; 3; 4 |];
+        [| 4; 6 |];
+        [| 3; 4 |];
+        [| 8 |];
+        [| 8; 2 |];
+        [| 2; 1; 4 |];
+        [| 1; 6; 2 |];
+        [| 2; 2; 2; 2 |];
+      ]
+  in
+  let free =
+    let* spot = of_list [ On_host; Whole ] and+ shape = shapes in
+    let* g = grouped (Array.fold_left ( * ) 1 shape)
+    and+ one = frequency [ (5, constant false); (1, constant true) ] in
+    let reshape = Array.of_list (if one then 1 :: g else g) in
+    let axes = List.init (Array.length reshape) Fun.id in
+    let* perm = frequency [ (2, constant axes); (1, permutation axes) ]
+    and+ flips = frequency [ (2, constant []); (1, subsequence axes) ] in
+    let c = { spot; shape; reshape; perm; flips; parts = [] } in
+    let+ parts = parts ~held:(-1) (moved_shape c) in
+    { c with parts }
+  in
+  (* Rows of a reshape of [x], flipped or not, each two or more of [x]'s rows
+     long, along the reshape's other axes, which join within each row. *)
+  let runs =
+    let* spot = of_list [ On_host; Whole ]
+    and+ shape =
+      of_list
+        [
+          [| 4; 6 |];
+          [| 2; 3; 4 |];
+          [| 6; 4 |];
+          [| 8; 3 |];
+          [| 2; 2; 6 |];
+          [| 9; 2 |];
+        ]
+    in
+    let n = Array.fold_left ( * ) 1 shape in
+    let row = shape.(Array.length shape - 1) in
+    let fits l = l mod row = 0 && l > row && n mod l = 0 && l < n in
+    let* l = of_list (List.filter fits (List.init n (fun i -> i + 1))) in
+    let* inner = grouped l
+    and+ flips = frequency [ (1, constant []); (3, constant [ 0 ]) ] in
+    let reshape = Array.of_list ((n / l) :: inner) in
+    let perm = List.init (Array.length reshape) Fun.id in
+    let+ rows = along 0 reshape in
+    { spot; shape; reshape; perm; flips; parts = [ rows ] }
+  in
+  (* The cut axis stays, read whole and in order: nx moves a cut through no
+     other movement of it. *)
+  let cut =
+    let* shape =
+      of_list
+        [
+          [| 4; 6 |];
+          [| 4; 2; 3 |];
+          [| 4; 12 |];
+          [| 4; 2; 2; 2 |];
+          [| 4; 3; 4 |];
+        ]
+    in
+    let* g = grouped (Array.fold_left ( * ) 1 shape / 4) in
+    let reshape = Array.of_list (4 :: g) in
+    let axes = List.init (Array.length reshape) Fun.id in
+    let* perm = frequency [ (1, constant axes); (1, permutation axes) ] in
+    let held = Option.get (List.find_index (( = ) 0) perm) in
+    let* flips =
+      frequency
+        [ (1, constant []); (1, subsequence (List.filter (( <> ) held) axes)) ]
+    in
+    let c = { spot = Cut; shape; reshape; perm; flips; parts = [] } in
+    let+ parts = parts ~held (moved_shape c) in
+    { c with parts }
+  in
+  (* Rows of the axis after the cut one, of two or more whole along the others,
+     which join them: [x]'s other elements reshaped along two axes or more. *)
+  let cut_runs =
+    let* shape = of_list [ [| 4; 12 |]; [| 4; 6 |]; [| 4; 2; 6 |] ] in
+    let m = Array.fold_left ( * ) 1 shape / 4 in
+    let* a =
+      of_list (List.filter (fun a -> m mod a = 0) (List.init (m - 2) (( + ) 2)))
+    in
+    let* outer = grouped a and+ inner = grouped (m / a) in
+    let reshape = Array.of_list ((4 :: outer) @ inner) in
+    let perm = List.init (Array.length reshape) Fun.id in
+    let+ rows = along 1 reshape in
+    { spot = Cut; shape; reshape; perm; flips = []; parts = [ rows ] }
+  in
+  with_pp pp_moved_parts
+    (frequency [ (3, free); (4, runs); (2, cut); (2, cut_runs) ])
+
+let strides s =
+  let st = Array.make (Array.length s) 1 in
+  for k = Array.length s - 2 downto 0 do
+    st.(k) <- st.(k + 1) * s.(k + 1)
+  done;
+  st
+
+(* Whether the flat indices [ix] of an array of shape [s] are the elements of
+   one region of it, each once: distinct, along each axis at positions evenly
+   apart, and as many as the product of their numbers of positions. *)
+let is_region s ix =
+  let st = strides s in
+  let even = function
+    | a :: b :: _ as l ->
+        let rec apart = function
+          | x :: (y :: _ as rest) -> y - x = b - a && apart rest
+          | _ -> true
+        in
+        apart l
+    | _ -> true
+  in
+  let along k =
+    List.sort_uniq compare
+      (Array.to_list (Array.map (fun i -> i / st.(k) mod s.(k)) ix))
+  in
+  let positions = List.init (Array.length s) along in
+  List.length (List.sort_uniq compare (Array.to_list ix)) = Array.length ix
+  && List.for_all even positions
+  && List.fold_left (fun n l -> n * List.length l) 1 positions = Array.length ix
+
+(* The steps of a part of shape [sh] and flat indices [ix] along its axis [a],
+   from its first element: the indices one row along [a] reads, and the flat
+   step. *)
+let row sh ix a =
+  let st = strides sh in
+  (Array.init sh.(a) (fun j -> ix.(j * st.(a))), ix.(st.(a)) - ix.(0))
+
+(* Whether each axis of more than one element of a part steps along one axis of
+   [x], each along its own: the part is its region's axes in some order. *)
+let permutes s sh ix =
+  let st = strides s and pst = strides sh in
+  let coord i k = i / st.(k) mod s.(k) in
+  let changed i j =
+    List.filter
+      (fun k -> coord i k <> coord j k)
+      (List.init (Array.length s) Fun.id)
+  in
+  let axis a =
+    let steps = ref [] in
+    Array.iteri
+      (fun o i ->
+        if o / pst.(a) mod sh.(a) < sh.(a) - 1 then
+          steps := changed i ix.(o + pst.(a)) :: !steps)
+      ix;
+    match List.sort_uniq compare !steps with [ [ k ] ] -> Some k | _ -> None
+  in
+  let moving =
+    List.filter (fun a -> sh.(a) > 1) (List.init (Array.length sh) Fun.id)
+  in
+  let ks = List.map axis moving in
+  List.for_all Option.is_some ks
+  && List.length (List.sort_uniq compare ks) = List.length ks
+
+let moved_parts_law c =
+  let s = c.shape in
+  let n = Array.fold_left ( * ) 1 s in
+  let iota = Nx.create f64 s (Array.init n Float.of_int) in
+  let y = moved c iota in
+  let index p =
+    let v = part_of c p y in
+    (Nx.shape v, Array.map Float.to_int (Nx.to_array v))
+  in
+  let reads = List.map index c.parts in
+  let read = List.filter (fun (_, ix) -> Array.length ix > 0) reads in
+  (* Parts at one region of the result are one part. *)
+  let reached = Array.make n 0 in
+  List.iter
+    (fun (_, ix) -> Array.iter (fun i -> reached.(i) <- reached.(i) + 1) ix)
+    (List.sort_uniq compare read);
+  let regions = List.for_all (fun (_, ix) -> is_region s ix) read in
+  let apart = Array.for_all (fun k -> k <= 1) reached in
+  let permuted = List.for_all (fun (sh, ix) -> permutes s sh ix) read in
+  let pieces = regions && apart && (c.spot <> Cut || permuted) in
+  let unread = Array.exists (( = ) 0) reached in
+  let moving sh =
+    List.filter (fun a -> sh.(a) > 1) (List.init (Array.length sh) Fun.id)
+  in
+  let joined (sh, ix) =
+    is_region s ix
+    && List.exists (fun a -> not (is_region s (fst (row sh ix a)))) (moving sh)
+  in
+  let opposite (sh, ix) =
+    let step a = snd (row sh ix a) in
+    let chain a b =
+      step a * step b < 0 && Int.abs (step b) = Int.abs (step a) * sh.(a)
+    in
+    is_region s ix
+    && List.exists (fun a -> List.exists (chain a) (moving sh)) (moving sh)
+  in
+  let on_cut = c.spot = Cut in
+  cover "a part whose axes join before they split"
+    ((not on_cut) && pieces && unread && List.exists joined read);
+  cover "a part that joins axes read in opposite directions"
+    ((not on_cut) && pieces && unread && List.exists opposite read);
+  cover "a part that is no region, beside an element no part reads"
+    ((not regions) && unread);
+  cover "two different parts that share elements" (not apart);
+  cover "parts of a cut operand that pass" (on_cut && pieces && unread);
+  cover "a part of a cut operand whose axes are not its region's"
+    (on_cut && regions && apart && (not permuted) && unread);
+  let weight j o =
+    match ((o * 7) + (j * 3)) mod 5 with 0 -> -0. | k -> Float.of_int k
+  in
+  let want = Array.make n (-0.) in
+  List.iteri
+    (fun j (_, ix) ->
+      Array.iteri (fun o i -> want.(i) <- want.(i) +. weight j o) ix)
+    reads;
+  if not pieces then
+    Array.iteri (fun i k -> if k = 0 then want.(i) <- want.(i) +. 0.) reached;
+  let want = Array.map (fun w -> (Float.sign_bit w, w)) want in
+  let f x =
+    let y = moved c x in
+    let term j p =
+      let v = part_of c p y in
+      let w = Array.init (Nx.numel v) (weight j) in
+      let w = Nx.place (Nx.placement v) (Nx.create f64 (Nx.shape v) w) in
+      Nx.sum (Nx.mul v w)
+    in
+    List.fold_left Nx.add
+      (Nx.sum (Nx.mul x (Nx.full_like x (-0.))))
+      (List.mapi term c.parts)
+  in
+  let check (type d) (p : d Nx.Placement.t) =
+    let x = Nx.create f64 s (Array.init n (fun i -> Float.of_int (i + 1))) in
+    let x = Nx.place p x in
+    let got g = with_signs (Nx.place Nx.Host.on g) in
+    equal ~msg:"eager" signed want (got (Rune.grad' f x));
+    let g = Rune.jit T.(tensor @-> returns tensor) (Rune.grad' f) in
+    equal ~msg:"compiled" signed want (got (g x))
+  in
+  match c.spot with
+  | On_host -> check Nx.Host.on
+  | Whole -> check Operand.Two.on
+  | Cut -> check (Operand.Two.split ~axis:0)
+
+(* Parts that join axes of the result before they split over [x]'s, as row [0]
+   of [[4; 6]] reshaped [[2; 3; 4]] reads [x[0:2]], a part that joins axes read
+   in opposite directions, and a part of a cut [x] whose axes join, which goes
+   whole. *)
+let moved_parts_examples =
+  let part shape reshape ?(flips = []) parts =
+    let perm = List.init (Array.length reshape) Fun.id in
+    { spot = On_host; shape; reshape; perm; flips; parts = [ parts ] }
+  in
+  [
+    part [| 4; 6 |] [| 2; 3; 4 |] [| (0, 1, 1); (0, 3, 1); (0, 4, 1) |];
+    part [| 4; 6 |] [| 2; 3; 4 |] [| (1, 1, 1); (0, 3, 1); (0, 4, 1) |];
+    part [| 2; 3; 4 |] [| 2; 2; 6 |] [| (1, 1, 1); (0, 2, 1); (0, 6, 1) |];
+    part [| 4; 6 |] [| 2; 3; 2; 2 |]
+      [| (0, 2, 1); (0, 3, 1); (0, 2, 1); (0, 1, 1) |];
+    part [| 8 |] [| 4; 2 |] ~flips:[ 0 ] [| (1, 2, 1); (0, 2, 1) |];
+    {
+      (part [| 4; 6 |] [| 4; 3; 2 |] [| (0, 4, 1); (0, 2, 1); (0, 2, 1) |]) with
+      spot = Cut;
+    };
+  ]
 
 (* rune.mli's Sums: a construct whose function reads element 0 of [x], beside a
    read of element 1 outside it, each read's cotangent [-0.]. The construct
@@ -3283,6 +3821,10 @@ let () =
              cases "a construct gives +0. where its function reads none"
                ~id:(fun c -> c.construct)
                construct_reads construct_zeros;
+             test "signs of zero through movements" test_moved_zeros;
+             prop ~count:300 ~examples:moved_parts_examples
+               "a movement's parts give each element what reaches it"
+               moved_parts_gen moved_parts_law;
              prop ~examples:regions_eager_examples
                "reads of regions sum each element's contributions" reads_gen
                regions_eager;

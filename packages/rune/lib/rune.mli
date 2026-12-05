@@ -247,13 +247,25 @@
     them, as under a transpose, are first copied on their device
     ({!Nx.Prim.Scatter}). A read of windows that share elements, as
     [Nx.sliding_window]'s whose step is below its window, contributes [+0.] to
-    each element it does not read. So do a loop, a {!switch} whose index is
-    traced, a {!val-remat} and a compiled call, to each element their function
-    does not read of an array it takes as a stand-in or stages as a capture
-    ({!section-tracing}). A [-0.] that another read contributes to such an
-    element sums to [+0.]. An element that receives none is [+0.]. Where data
-    chooses the path, a derivative may also receive zeros the path written out
-    does not give ({!section-joins}).
+    each element no window reads. A movement whose result is read in parts
+    contributes [+0.] through each element of its result no part reads, to the
+    element of its operand that element reads, where a part is not a region of
+    the operand, or where two different parts share elements. A part is a region
+    of the operand where it reads each element of one region once, in any order
+    and direction along its axes. [Nx.get [0]] of a [[4; 6]] array reshaped
+    [[2; 3; 4]] is one, the array's rows [0] and [1], and so are rows [1:3] of
+    an [[8]] array reshaped [[4; 2]] and flipped along its rows, which read
+    [4:6] then [2:4]. Elements [2:6] of a flattened [[4; 4]] array are not one,
+    nor are windows that share elements. On an operand cut across devices it
+    does so too where a part's region holds a cut axis in part, a broadcast
+    repeats its elements, or the part's axes are not the region's in some order,
+    two of them joined into one or one split over several. So do a loop, a
+    {!switch} whose index is traced, a {!val-remat} and a compiled call, to each
+    element their function does not read of an array it takes as a stand-in or
+    stages as a capture ({!section-tracing}). A [-0.] that another read
+    contributes to such an element sums to [+0.]. An element that receives none
+    is [+0.]. Where data chooses the path, a derivative may also receive zeros
+    the path written out does not give ({!section-joins}).
 
     {b Selections.} Under reverse mode the cotangent of the operand {!Nx.where}
     does not select is [+0.] there; where that operand's derivative is infinite

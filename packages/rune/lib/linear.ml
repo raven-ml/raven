@@ -228,7 +228,8 @@ type env = {
   give_pieces :
     'v 's 'd. ('v, 's, 'd) Nx.t -> (Move.range iarray * value) list -> unit;
       (** Pieces of a contribution in pairwise disjoint regions, at the
-          operand's placement, which is whole. *)
+          operand's cotangent's placement, each region whole along each axis it
+          cuts. *)
   fn : bool;
 }
 
@@ -569,13 +570,9 @@ let scatter_rule env (combine : Nx_kernel.combine) ~unique ~axis idx updates
           if env.lin updates || env.lin into then
             nonlinear env "a scatter by extreme")
 
-(* Movements *)
-
-let window ~axis ~step : Move.window = { axis; size = 1; step; dilation = 1 }
-
 (* Regions *)
 
-(* Whether two regions may share an element ({!Region.meet}). *)
+(* Whether two regions share an element ({!Region.meet}). *)
 let overlap a b = Region.meet (Region.axes a) (Region.axes b)
 
 (* Whether two regions are one, element for element in order. *)
@@ -589,11 +586,30 @@ let same a b =
 let whole_region s =
   Iarray.map (fun d -> ({ start = 0; count = d; step = 1 } : Move.range)) s
 
-(* Whether a contribution [w] to [x] can be pieces: both lie whole at [x]'s
-   cotangent's placement. *)
-let regional x w =
-  let p = ct_placement x in
-  (not (is_cut p)) && Nx.Placement.equal (Nx.placement w) p
+(* The elements regions [a] and [b] share, ascending, as a region and each of
+   them as a region of [a]'s piece and of [b]'s, in that order: an index [i] of
+   the array is position [(i - start) / step] of a piece at a region of [start]
+   and [step]. *)
+let shared a b =
+  match Region.common (Region.axes a) (Region.axes b) with
+  | None -> None
+  | Some c ->
+      let range (x : Region.axis) : Move.range =
+        { start = x.first; count = x.count; step = x.step }
+      in
+      let within (q : Move.range) (x : Region.axis) : Move.range =
+        if q.count <= 1 then { start = 0; count = x.count; step = 1 }
+        else
+          {
+            start = (x.first - q.start) / q.step;
+            count = x.count;
+            step = (if x.count <= 1 then 1 else x.step / q.step);
+          }
+      in
+      let c = Iarray.of_array c in
+      Some (Iarray.map range c, Iarray.map2 within a c, Iarray.map2 within b c)
+
+(* Movements *)
 
 (* A window's cotangent [w] as pieces of [x], where its windows read each
    element once. Along a windowed axis, each tap's elements are a region by
@@ -609,17 +625,10 @@ let window_pieces x (windows : Move.window iarray) w =
     let n = Nx.dim v.axis w in
     if n <= 1 || v.step = v.size * v.dilation then
       Some [ (None, range 0 (n * v.size) v.dilation) ]
-    else
-      let tap j = (Some j, range (j * v.dilation) n v.step) in
-      let ts = List.init v.size tap in
-      let one (_, a) = Iarray.of_list [ a ] in
-      let rec apart = function
-        | [] -> true
-        | t :: rest ->
-            List.for_all (fun u -> not (overlap (one t) (one u))) rest
-            && apart rest
-      in
-      if apart ts then Some ts else None
+    else if Region.once v n then
+      Some
+        (List.init v.size (fun j -> (Some j, range (j * v.dilation) n v.step)))
+    else None
   in
   let taps = List.map taps ws in
   if Nx.numel w = 0 then Some []
@@ -654,52 +663,6 @@ let window_pieces x (windows : Move.window iarray) w =
           List.concat_map (fun c -> List.map (fun cs -> c :: cs) cs) t
     in
     Some (List.map piece (choices taps))
-
-(* A slice's transpose: its cotangent read back in the slice's order, then
-   folded into the operand's shape, as the adjoint of the load that crops each
-   axis to the slice's span and windows it by its step. *)
-let unslice env x (ranges : Move.range iarray) w =
-  let s = Nx.shape x and r = Nx.ndim x in
-  let ranges = Iarray.to_array ranges in
-  let reversed =
-    List.filter
-      (fun a -> ranges.(a).step < 0 && ranges.(a).count > 1)
-      (List.init r Fun.id)
-  in
-  let w = if reversed = [] then w else Nx.flip ~axes:reversed w in
-  let lo = Array.make r 0 and hi = Array.make r 0 in
-  let windows = ref [] in
-  Array.iteri
-    (fun a ({ start; count; step } : Move.range) ->
-      let step = if count > 1 then Int.abs step else 1 in
-      let first =
-        if List.mem a reversed then start + ((count - 1) * ranges.(a).step)
-        else start
-      in
-      let span = if count = 0 then 0 else ((count - 1) * step) + 1 in
-      lo.(a) <- -first;
-      hi.(a) <- -(s.(a) - first - span);
-      if step > 1 then windows := window ~axis:a ~step :: !windows)
-    ranges;
-  let windows = List.rev !windows in
-  let pad : Nx_kernel.pad =
-    {
-      lo = Iarray.of_array lo;
-      hi = Iarray.of_array hi;
-      interior = Iarray.init r (fun _ -> 0);
-      windows = Iarray.of_list windows;
-    }
-  in
-  let w =
-    if windows = [] then w
-    else
-      Nx.reshape
-        (Array.append (Nx.shape w) (Array.make (List.length windows) 1))
-        w
-  in
-  let shape = Iarray.of_array s in
-  ignore env;
-  Prim.eval ~by:env.name (Fold { shape; pad; x = w })
 
 (* A broadcast's cotangent [w] summed over its repeated [axes] by partials where
    those are cut, as a contribution to its operand [x], [lead] axes fewer. The
@@ -749,13 +712,19 @@ let summed (type v s d) ~by axes (w : (v, s, d) Nx.t) : (v, s, d) Nx.t =
 (* [y] at shape [s], itself where it has that shape. *)
 let reshaped s y = if Nx.shape y = s then y else Nx.reshape s y
 
-(* A movement's cotangent [w] of [x], a whole value: a slice's and a
-   window's folded into [x]'s shape, [+0.] at each element they do not
+(* A movement's cotangent [w] as a contribution to its operand [x]. A slice's is
+   one piece of [x], and a read of windows that share no element one piece per
+   tap, so that each element it reads receives its cotangent alone and every
+   other element nothing. Each piece lies at [x]'s cotangent's placement, as nx
+   assembles it: the walk places [w] at its value's, which a slice or a window
+   gives its operand's, reading whole each axis it cuts. Windows that share
+   elements fold [w] into [x]'s shape, [+0.] at each element they do not
    read. *)
-let unmoved env (mv : Move.t) x w =
+let move_rule env (mv : Move.t) x (V w) =
+  let w = with_dtype (Nx.dtype x) w in
   let s = Nx.shape x in
   match mv with
-  | Reshape _ -> held (V (Nx.reshape s w))
+  | Reshape _ -> env.give x (held (V (Nx.reshape s w)))
   | Permute p ->
       (* The inverse map: each axis [p] lists at its place, each it leaves
          out a new axis, each it adds left out. *)
@@ -763,43 +732,85 @@ let unmoved env (mv : Move.t) x w =
         Iarray.init (Nx.ndim x) (fun a ->
             Option.value ~default:(-1) (Iarray.find_index (( = ) a) p))
       in
-      held (V (Prim.eval ~by:env.name (Move (Permute inv, w))))
+      env.give x (held (V (Prim.eval ~by:env.name (Move (Permute inv, w)))))
   | Broadcast b ->
       (* Summed over each axis that repeats the operand. *)
       let b = Iarray.to_array b in
       let lead = Array.length b - Array.length s in
       let repeats a = b.(a) <> 1 && (a < lead || s.(a - lead) = 1) in
       let axes = List.filter repeats (List.init (Array.length b) Fun.id) in
-      if regional x w then
-        (* Whole where the operand is whole, as on one device: so is the
-           sum. *)
-        if axes = [] then held (V (reshaped s w))
-        else fresh (V (reshaped s (summed ~by:env.name axes w)))
-      else unbroadcast env x ~lead ~axes w
-  | Slice ranges -> fresh (V (unslice env x ranges w))
-  | Window windows ->
-      let r = Nx.ndim x in
-      let zeros = Iarray.init r (fun _ -> 0) in
-      let pad : Nx_kernel.pad =
-        { lo = zeros; hi = zeros; interior = zeros; windows }
-      in
-      let shape = Iarray.of_array s in
-      fresh (V (Prim.eval ~by:env.name (Fold { shape; pad; x = w })))
+      let p = ct_placement x in
+      env.give x
+        (if (not (is_cut p)) && Nx.Placement.equal (Nx.placement w) p then
+           (* Whole where the operand is whole, as on one device: so is the
+              sum. *)
+           if axes = [] then held (V (reshaped s w))
+           else fresh (V (reshaped s (summed ~by:env.name axes w)))
+         else unbroadcast env x ~lead ~axes w)
+  | Slice ranges -> env.give_pieces x [ (ranges, V w) ]
+  | Window windows -> (
+      match window_pieces x windows w with
+      | Some ps -> env.give_pieces x ps
+      | None ->
+          let zeros = Iarray.init (Nx.ndim x) (fun _ -> 0) in
+          let pad : Nx_kernel.pad =
+            { lo = zeros; hi = zeros; interior = zeros; windows }
+          in
+          let shape = Iarray.of_array s in
+          let y = Prim.eval ~by:env.name (Fold { shape; pad; x = w }) in
+          env.give x (fresh (V y)))
 
-(* A slice's or a window's contribution is pieces where it can be, so that
-   each element it reads receives its cotangent alone and every other
-   element nothing ({!unmoved} gives those [+0.]). *)
-let move_rule env (mv : Move.t) x (V w) =
-  let w = with_dtype (Nx.dtype x) w in
-  let pieces =
-    match mv with
-    | Slice ranges when regional x w -> Some [ (ranges, V w) ]
-    | Window windows when regional x w -> window_pieces x windows w
-    | _ -> None
+(* A movement [mv]'s result's pieces [ps] as pieces of its operand [x]: each at
+   its source ({!Region.source}), flipped where it runs backwards, its axes in
+   the order the source runs them, a broadcast's copies summed from [+0.], at
+   [x]'s cotangent's placement. On a cut placement a piece moves by flips and a
+   permutation of its axes alone, which nx moves a cut through, and its source
+   holds each cut axis whole. A flipped axis is never cut: nx reverses or slices
+   backwards no cut axis. [None] where a piece does not move so. A piece of no
+   element is none of [x]'s. *)
+let moved_pieces ~by mv x ps =
+  let s = Nx.shape x and p = ct_placement x in
+  let cut = Nx.Placement.cut_axes p in
+  let counts (src : Region.source) =
+    Array.map (fun (g : Move.range) -> g.count) (Iarray.to_array src.region)
   in
-  match pieces with
-  | Some ps -> env.give_pieces x ps
-  | None -> env.give x (unmoved env mv x w)
+  let source (r, _) =
+    match Region.source mv s r with
+    | Some src when cut <> [] ->
+        (* A permutation where the piece's axes in [order] have the region's
+           counts of more than one element. *)
+        let c = counts src in
+        let runs = List.filter (fun c -> c > 1) (Array.to_list c) in
+        let part a = (Iarray.get r a : Move.range).count in
+        let permuted = src.summed = [] && List.map part src.order = runs in
+        if permuted && List.for_all (fun k -> c.(k) = s.(k)) cut then Some src
+        else None
+    | src -> src
+  in
+  let move (src : Region.source) (_, V v) =
+    let v = if src.flipped = [] then v else Nx.flip ~axes:src.flipped v in
+    let order = src.order in
+    let v, copies =
+      if order = List.sort compare order then (v, src.summed)
+      else
+        let axes = List.init (Nx.ndim v) Fun.id in
+        let others = List.filter (fun a -> not (List.mem a order)) axes in
+        let at a = Option.get (List.find_index (( = ) a) others) in
+        (Nx.transpose ~axes:(others @ order) v, List.map at src.summed)
+    in
+    let v = if copies = [] then v else summed ~by copies v in
+    let v = reshaped (counts src) v in
+    if Nx.Placement.equal (Nx.placement v) p then Some (src.region, V v)
+    else None
+  in
+  let some (r, _) = Iarray.for_all (fun (g : Move.range) -> g.count > 0) r in
+  let ps = List.filter some ps in
+  let srcs = List.map source ps in
+  if List.exists Option.is_none srcs then None
+  else
+    let qs = List.map2 (fun src p -> move (Option.get src) p) srcs ps in
+    if List.exists Option.is_none qs then None
+    else Some (List.map Option.get qs)
 
 (* Assemblies *)
 
@@ -1346,47 +1357,61 @@ let next_bases (p : Program.t) =
 (* Running cotangents
 
    A variable's running cotangent is a whole value, or pieces of it at its
-   placement, which is whole, latest first, each laid over those before it:
+   cotangent's placement, latest first, each laid over those before it:
    its value is their assembly over [+0.], whose last piece wins, so an
    element no piece holds has received no contribution. A slice's or a
-   window's contribution is pieces, a whole one a piece that covers the
-   variable. Each piece of a contribution, which are disjoint, joins the
-   running ones by one of three rules, from the latest held piece that may
-   share an element with it:
+   window's contribution is pieces, and so are a movement's result's pieces
+   moved to its operand; a whole one is a piece that covers the variable.
+   Each piece of a contribution, which are disjoint, joins the running ones
+   by one of three rules, from the latest held piece that shares an element
+   with it:
    - where that piece has its region, the piece is added to it, the held one
      first;
    - where there is none, the piece is kept beside them;
-   - otherwise it is laid over them, holding the sum of their assembly over
-     [-0.], which adds to no term, at its region and the piece.
+   - otherwise it is laid over them, and over it, for each held piece it
+     shares elements with, the sum of the two there, the held one first, the
+     latest held piece's last. Each element then holds its latest held
+     piece's sum with the new one, or the new one alone, as a sum from [-0.]
+     would, and no assembly of the held pieces is made to be read.
    The pieces are assembled once, where the cotangent is read. *)
 
 (* The assembly over [+0.], or over [-0.] where [identity], of pieces of [x],
-   latest first: the latest that covers [x] alone where it is the earliest
-   left. *)
+   latest first: the latest that covers [x], in order or backwards along each
+   axis, alone where it is the earliest left, moved to its place by its region's
+   slice, since reversing an axis is its own inverse. A flip's cotangent is so a
+   flip. That piece, or a view of it, is held; an assembly is fresh. *)
 let assembly ~by ~identity (V x) pieces =
   let s = Nx.shape x in
   let whole = whole_region (Iarray.of_array s) in
+  let covers r =
+    Iarray.for_all2
+      (fun (w : Move.range) (a : Move.range) ->
+        a.count = w.count && (a.count <= 1 || Int.abs a.step = 1))
+      whole r
+  in
   let rec upto = function
     | [] -> []
-    | ((r, _) as p) :: rest -> if same r whole then [ p ] else p :: upto rest
+    | ((r, _) as p) :: rest -> if covers r then [ p ] else p :: upto rest
   in
   match upto pieces with
-  | [ (r, v) ] when same r whole -> v
+  | [ (r, v) ] when same r whole -> held v
+  | [ (r, V v) ] when covers r -> held (V (Prim.eval ~by (Move (Slice r, v))))
   | pieces -> (
       match reference (List.rev_map snd pieces) with
       | V r ->
           let dtype = Nx.dtype x in
           let piece (region, V p) = (region, with_dtype dtype (rebrand r p)) in
           let fill = if identity then neg_zero dtype else D.zero dtype in
-          V
-            (Prim.eval ~by
-               (Assemble
-                  {
-                    dtype;
-                    shape = Iarray.of_array s;
-                    fill;
-                    pieces = List.rev_map piece pieces;
-                  })))
+          fresh
+            (V
+               (Prim.eval ~by
+                  (Assemble
+                     {
+                       dtype;
+                       shape = Iarray.of_array s;
+                       fill;
+                       pieces = List.rev_map piece pieces;
+                     }))))
 
 (* [p]'s parameters' cotangents, given its outputs' [cts]: [None] for a
    parameter bound to a constant ([consts.(k) = Some v]) or one that receives no
@@ -1438,7 +1463,7 @@ let rec walk ~name ~fn (p : Program.t) consts cts =
         acc.(n) <- Some (Whole c)
     | Some (Whole a) -> acc.(n) <- Some (Whole (sum a c))
     | Some (Pieces (_, ps)) ->
-        let a = fresh (assembly ~by:name ~identity:true (V x) ps) in
+        let a = assembly ~by:name ~identity:true (V x) ps in
         let c = at_primal ~name (primal_at !primal n) c in
         acc.(n) <- Some (Whole (sum a c))
   in
@@ -1456,18 +1481,53 @@ let rec walk ~name ~fn (p : Program.t) consts cts =
           | Whole a -> [ (whole, (at_primal ~name (primal_at !primal n) a).v) ]
           | Pieces (_, hs) -> hs
         in
-        (* The rules of running cotangents, from the latest held piece the
-           new one may meet. *)
+        let slice rs (V v) = V (Prim.eval ~by:name (Move (Slice rs, v))) in
+        (* The sums laid over the new piece [(r, p)], latest first, and whether
+           one hides it. *)
+        let sums r p hs =
+          List.fold_right
+            (fun (q, a) (sums, hidden) ->
+              match shared q r with
+              | None -> (sums, hidden)
+              | Some (c, in_q, in_r) ->
+                  ( (c, add (slice in_q a) (slice in_r p)) :: sums,
+                    hidden || same c r ))
+            hs ([], false)
+        in
+        (* The rules of running cotangents, from the latest held piece the new
+           one shares an element with. *)
         let rec join (r, p) = function
           | [] -> [ (r, p) ]
           | (q, a) :: rest when same q r -> (q, add a p) :: rest
           | ((q, _) :: _) as hs when overlap q r ->
-              let (V b) = assembly ~by:name ~identity:true (V x) hs in
-              (r, add (V (Prim.eval ~by:name (Move (Slice r, b)))) p) :: hs
+              let sums, hidden = sums r p hs in
+              sums @ if hidden then hs else (r, p) :: hs
           | h :: rest -> h :: join (r, p) rest
         in
         let hs = List.fold_left (fun hs p -> join p hs) hs ps in
         acc.(n) <- Some (Pieces (V x, hs)))
+  in
+  (* Whether [op], a movement, gives its operand its result's running pieces,
+     each moved to its source ({!moved_pieces}), which it does where they are
+     pairwise disjoint and each moves: their assembly would give each element of
+     the result no piece holds a [+0.], which the operand did not receive.
+     Sources meet only through a broadcast or windows that share elements, each
+     piece then a contribution of its own. *)
+  let rec apart = function
+    | [] -> true
+    | (r, _) :: rest ->
+        List.for_all (fun (q, _) -> not (overlap q r)) rest && apart rest
+  in
+  let passes (type r) (op : r Prim.t) running =
+    match (op, running) with
+    | Move (mv, x), Some (Pieces (_, ps)) when lin x && apart ps -> (
+        match moved_pieces ~by:name mv x ps with
+        | None -> false
+        | Some qs ->
+            if apart qs then give_pieces x qs
+            else List.iter (fun q -> give_pieces x [ q ]) qs;
+            true)
+    | _ -> false
   in
   (* Variable [n]'s cotangent, its pieces assembled. *)
   let ct n =
@@ -1475,7 +1535,7 @@ let rec walk ~name ~fn (p : Program.t) consts cts =
     | None -> None
     | Some (Whole c) -> Some c
     | Some (Pieces (x, ps)) ->
-        let c = fresh (assembly ~by:name ~identity:false x ps) in
+        let c = assembly ~by:name ~identity:false x ps in
         acc.(n) <- Some (Whole c);
         Some c
   in
@@ -1509,7 +1569,8 @@ let rec walk ~name ~fn (p : Program.t) consts cts =
     match p.eqns.(e) with
     | Op { op; base; _ } ->
         let n = next.(e) - base in
-        if reached base n then rule env op (cts_at base n)
+        if (not (passes op acc.(base))) && reached base n then
+          rule env op (cts_at base n)
     | Do { c = Lanes (a, x); base } -> (
         match ct base with
         | Some c when lin x -> give x (fresh (lanes_transpose a x c.v))

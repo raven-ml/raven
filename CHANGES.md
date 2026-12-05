@@ -712,6 +712,13 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- A gradient through slices, windows, transposes, flips, reshapes or
+  broadcasts read in parts keeps the `-0.` one part alone gives where each part
+  reads one region of the array once and no two parts share an element, in any
+  order and direction, as a row of a reshape that spans two of its rows, where
+  it gave `+0.`.
+- A pullback through a flip returns a fresh array, as `Rune.vjp` promises,
+  where it returned a view of its cotangent.
 - The eager gradient and jvp of `Nx.attention` compute no tangent or
   cotangent of a query, keys or values the differentiation does not track,
   such as a captured key cache.
