@@ -3393,9 +3393,20 @@ let allocates_nothing ?(devices = devices)
     names
     (List.combine before (allocated ()))
 
-(* [s] is unreachable after its last use: native code does not keep it longer.
-   Its storage, three buffers of a megabyte, is more than the host's cache holds
-   of collected buffers. *)
+(* The host's allocated bytes once collected memory has returned. Collected
+   memory counts until a rig call moves it, and a buffer that a collected
+   submission kept is collected only once such a call has let go of it, so each
+   of four rounds collects, then makes those calls. *)
+let settled_host () =
+  for _ = 1 to 4 do
+    Gc.full_major ();
+    ignore (Rig.Buffer.create host 0);
+    Rig.free_cache host
+  done;
+  Rig.allocated host
+
+(* [s] is unreachable after its last use: native code does not keep it longer. A
+   first link, dropped uncounted, makes what linking keeps once. *)
 let holds_its_storage () =
   let n = 1 lsl 18 in
   let buffer () = Ops.new_buffer "CPU" n Float32 in
@@ -3411,16 +3422,12 @@ let holds_its_storage () =
                [ buffer (); buffer (); buffer () ];
            ])
   in
-  let allocated () =
-    Gc.full_major ();
-    Gc.full_major ();
-    Rig.allocated host
-  in
-  let before = allocated () in
+  ignore (Sys.opaque_identity (Engine.link ~devices compiled));
+  let before = settled_host () in
   let s = Engine.link ~devices compiled in
-  greater int ~msg:"reachable" ~than:before (allocated ());
+  greater int ~msg:"reachable" ~than:before (settled_host ());
   ignore (Sys.opaque_identity s);
-  at_most int ~msg:"unreachable" ~than:before (allocated ())
+  at_most int ~msg:"unreachable" ~than:before (settled_host ())
 
 (* A schedule linked [Per_run] makes its storage, three buffers of a megabyte,
    at each run and returns it once the run's work is done: reachable, it holds
@@ -3440,21 +3447,12 @@ let storage_per_run () =
                [ buffer (); buffer (); buffer () ];
            ])
   in
-  (* Four rounds of collection, each returning what it collected. *)
-  let allocated () =
-    for _ = 1 to 4 do
-      Gc.full_major ();
-      ignore (Rig.Buffer.create host 0);
-      Rig.free_cache host
-    done;
-    Rig.allocated host
-  in
-  let before = allocated () in
+  let before = settled_host () in
   let s = Engine.link ~devices ~storage:Per_run compiled in
   let one = 4 * n in
-  less int ~msg:"linked" ~than:(before + one) (allocated ());
+  less int ~msg:"linked" ~than:(before + one) (settled_host ());
   Engine.run ~vars:[ ("n", 2) ] s [||];
-  less int ~msg:"after a run" ~than:(before + one) (allocated ());
+  less int ~msg:"after a run" ~than:(before + one) (settled_host ());
   ignore (Sys.opaque_identity s)
 
 (* Storage made per run, against a model of each buffer's first and last use
@@ -3795,17 +3793,9 @@ let per_run_as_linked steps =
    to their device while the schedule lives. *)
 let slots_let_go () =
   let s, vars, big = parameterized "contiguous" in
-  let allocated () =
-    for _ = 1 to 4 do
-      Gc.full_major ();
-      ignore (Rig.Buffer.create host 0);
-      Rig.free_cache host
-    done;
-    Rig.allocated host
-  in
-  let before = allocated () in
+  let before = settled_host () in
   (fun () -> Engine.run ~vars s (slots (storage_of big))) ();
-  at_most int ~msg:"after a run" ~than:before (allocated ());
+  at_most int ~msg:"after a run" ~than:before (settled_host ());
   ignore (Sys.opaque_identity s)
 
 (* The names of the kernels of [compiled], in order. *)
