@@ -11,7 +11,12 @@
  (modules tiny)
  (libraries nx nx.io nx.io.unix))
 
+; resume.t compiles its steps for the host, so it runs where a clang is on
+; PATH: a cram cannot skip itself where the host's programs do not compile,
+; as a test does. A Clang that only CC names, as clang-16, leaves it out.
+
 (cram
  (applies_to resume)
  (package kaun)
+ (enabled_if %{bin-available:clang})
  (deps ../train.exe tiny.exe))
