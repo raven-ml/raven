@@ -899,13 +899,16 @@ let adafactor_formula =
 
 (* A factored float32 matrix of gradients at any scale whose sums of squares
    float32 holds, from 1e-15 to 1e15, against the formula in float64 over the
-   same float32 gradients, from a zero state at the counter [c]: [lr = 1] and
+   same float32 gradients, from the state that zero gradients leave at the
+   counter [c]: its statistics are [eps], the least a step leaves. [lr = 1] and
    zero parameters make [p'] the clipped update's negation. The product [nu_row'
    * nu_col'] of the formula is about [g^4], beyond float32's range below
    gradients of about [3e-10] and above [4e9], and a row of zeros beside one of
    large gradients holds statistics whose ratio is below float32's least
    subnormal. Both sides compute fewer than twenty float32 roundings an element,
-   each within [2^-24]. *)
+   each within [2^-24]. A statistic below [eps], which no step leaves, would
+   cancel in the computed [eps + b * (s - eps)], scaling the rounding of [b] by
+   [1 / (1 - b) = t^0.8]: by about [250] at [t = 1000]. *)
 let adafactor_any_scale =
   let gen =
     let open Gen in
@@ -933,17 +936,20 @@ let adafactor_any_scale =
     (fun ((m, n), g, threshold, c) ->
       let p = Nx.Ptree.tensor in
       let x = Nx.zeros Nx.float32 [| m; n |] in
-      let x', _ =
+      let step st grads =
         Vega.adafactor_step p ~lr:(Vega.rate 1.0) ~clipping_threshold:threshold
-          { (Vega.adafactor_init p x) with step = counter c }
-          ~params:x
-          ~grads:(Nx.create Nx.float32 [| m; n |] g)
+          st ~params:x ~grads
+      in
+      let _, st = step (Vega.adafactor_init p x) (Nx.zeros_like x) in
+      let x', _ =
+        step { st with step = counter c } (Nx.create Nx.float32 [| m; n |] g)
       in
       let eps = 1e-30 and fresh = Float.of_int (c + 1) ** -0.8 in
+      let average v = ((1.0 -. fresh) *. eps) +. (fresh *. v) in
       let g2 i j = (g.((i * n) + j) *. g.((i * n) + j)) +. eps in
-      let row = Array.init m (fun i -> fresh *. mean (Array.init n (g2 i))) in
+      let row = Array.init m (fun i -> average (mean (Array.init n (g2 i)))) in
       let col =
-        Array.init n (fun j -> fresh *. mean (Array.init m (fun i -> g2 i j)))
+        Array.init n (fun j -> average (mean (Array.init m (fun i -> g2 i j))))
       in
       let products =
         Array.init (m * n) (fun e -> row.(e / n) *. col.(e mod n))
@@ -958,7 +964,7 @@ let adafactor_any_scale =
       let clip = Float.min 1.0 (threshold /. rms u) in
       equal
         (array (float_rel ~rel:1e-5 ~abs:1e-6))
-        (Array.map (fun u -> -.(u *. clip)) u)
+        (Array.map (fun u -> 0.0 -. (u *. clip)) u)
         (Nx.to_array (Nx.cast Nx.float64 x')))
 
 (* Shazeer and Stern (2018), Algorithms 4 and 5, add [eps] to each [g^2] before
