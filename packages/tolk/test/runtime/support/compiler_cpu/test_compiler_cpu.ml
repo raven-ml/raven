@@ -207,13 +207,20 @@ let knows_cpu arch =
       skip ~reason:("Clang does not know the processor of " ^ arch) ()
   | exception Compiler.Compile_error _ -> ()
 
+(* Whether objdump's failure [msg] says it cannot read the object's machine:
+   GNU's can't disassemble it, and LLVM's, as Xcode's, can't find its target. *)
+let unreadable msg =
+  List.exists
+    (fun affix -> has_infix ~affix msg)
+    [ "can't disassemble"; "can't find target" ]
+
 (* [disassembly arch src] is what disassembling [src]'s object prints, or skips
    the test if the installed objdump cannot read [arch]'s machine. *)
 let disassembly arch src =
   let lib = compile arch src in
   ignore (output ());
   (try Compiler.disassemble (Compiler_cpu.clang arch) lib
-   with Failure msg when has_infix ~affix:"can't disassemble" msg ->
+   with Failure msg when unreadable msg ->
      skip ~reason:("objdump cannot read " ^ arch) ());
   flush stdout;
   output ()
