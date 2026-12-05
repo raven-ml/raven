@@ -6215,56 +6215,61 @@ let test_widened_remat () =
     (host_bytes (s ()) narrow (wb, h Transposed) + (2 * 64 * 32))
     (host_bytes (s ()) (widened Transposed Inner) (w, h Transposed))
 
-(* A reverse scan whose step's remat casts its row of weights to bfloat16 stacks
-   the rows' cotangents as the outputs are: narrow, the remat's widened gradient
-   ending a chain the step returns and the scan stacks. Each layer adds what the
-   remat keeps, which the gradient of the input alone also keeps, and one row of
-   the stacked gradient, at bfloat16. Read, it gives eager's bits. *)
+(* A reverse scan whose step casts its row of weights to bfloat16 stacks the
+   rows' cotangents as the outputs are: narrow, the widened gradient ending a
+   chain the step returns and the scan stacks, whether the step's operations or
+   a remat in it compute that gradient. Read by a donated update, each layer's
+   gradient takes bfloat16's two bytes an element; returned, it is the result,
+   in float32's four, and the step keeps the same values either way. Read, it
+   gives eager's bits. *)
 let test_widened_scan_gradient () =
   Compiled.here ();
   let bf = Nx.bfloat16 and d = 16 and rows = 8 in
-  let layer w x =
+  let layer (w, x) =
+    let w = Nx.cast bf w in
     let h = Nx.tanh (Nx.matmul x w) in
     Nx.tanh (Nx.matmul (Nx.mul h h) (Nx.transpose w))
   in
-  let block w x =
-    Rune.remat
-      T.(pair tensor tensor @-> returns tensor)
-      (fun (w, x) -> layer (Nx.cast bf w) x)
-      (w, x)
+  let rematted (w, x) =
+    Rune.remat T.(pair tensor tensor @-> returns tensor) layer (w, x)
   in
-  let forward ws x =
-    let h, () =
-      Rune.scan T.tensor T.tensor T.unit
-        (fun x w -> (block w x, ()))
-        ~init:(Nx.cast bf x) ws
+  let grad block x ws =
+    let forward ws =
+      let h, () =
+        Rune.scan T.tensor T.tensor T.unit
+          (fun x w -> (block (w, x), ()))
+          ~init:(Nx.cast bf x) ws
+      in
+      Nx.sum (Nx.cast f32 h)
     in
-    Nx.sum (Nx.cast f32 h)
+    Rune.grad T.tensor forward ws
   in
   let s = T.(pair tensor tensor @-> returns tensor) in
   let x = Nx.ones f32 [| rows; d |] in
   let ws l = Nx.full f32 [| l; d; d |] 0.01 in
-  let weights l =
+  let read block l =
     host_bytes s
-      (fun (ws, x) ->
-        Nx.sub ws
-          (Nx.mul_s (Rune.grad T.tensor (fun ws -> forward ws x) ws) 1e-3))
+      (fun (ws, x) -> Nx.sub ws (Nx.mul_s (grad block x ws) 1e-3))
       (Nx.donate (ws l), x)
   in
-  let input l =
-    host_bytes s
-      (fun (ws, x) -> Rune.grad T.tensor (fun x -> forward ws x) x)
-      (ws l, x)
+  let returned block l =
+    host_bytes s (fun (ws, x) -> grad block x ws) (ws l, x)
   in
-  let read ws = Nx.neg (Rune.grad T.tensor (fun ws -> forward ws x) ws) in
-  let w = Nx.Rng.normal ~key:(Nx.Rng.key 4) f32 [| 2; d; d |] in
-  equal ~msg:"the gradient read" bits_t
-    (bits (read w))
-    (bits (Rune.jit T.(tensor @-> returns tensor) read w));
   let growth f = (f 4 - f 2) / 2 in
-  at_most int ~msg:"the stacked gradient's bytes a layer"
-    ~than:(d * d * 2)
-    (growth weights - growth input)
+  let w = Nx.Rng.normal ~key:(Nx.Rng.key 4) f32 [| 2; d; d |] in
+  let negated block ws = Nx.neg (grad block x ws) in
+  let steps = [ ("operations", layer); ("a remat", rematted) ] in
+  equal ~msg:"the gradient read"
+    (list (pair string bits_t))
+    (List.map (fun (n, b) -> (n, bits (negated b w))) steps)
+    (List.map
+       (fun (n, b) ->
+         (n, bits (Rune.jit T.(tensor @-> returns tensor) (negated b) w)))
+       steps);
+  equal ~msg:"returned less read, bytes a layer"
+    (list (pair string int))
+    (List.map (fun (n, _) -> (n, d * d * (4 - 2))) steps)
+    (List.map (fun (n, b) -> (n, growth (returned b) - growth (read b))) steps)
 
 (* A forward scan stacks narrow a widened row its step computes in a remat or in
    a scan, in a scan in a remat, or computes in a scan and also returns as its
@@ -9692,7 +9697,7 @@ let () =
                "a remat's widened gradient is stored narrow where read, at its \
                 type where returned"
                test_widened_remat;
-             test "a reverse scan stacks a remat's widened gradient narrow"
+             test "a reverse scan stacks a widened gradient narrow"
                test_widened_scan_gradient;
              test
                "a scan stacks a widened row a nested construct computes narrow"
