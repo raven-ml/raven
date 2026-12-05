@@ -89,6 +89,8 @@ All notable changes to this project will be documented in this file.
 
 ### Norn
 
+- `Norn_model` evaluates a model's density and gradient with fewer operations,
+  as does a Bernoulli's log mass, so samplers and nested sampling run faster.
 - A site or factor that `Norn_model.v` or an interpreter refuses raises inside
   the model, so its `Fun.protect`, `try` and `Mutex.protect` run.
 - New `norn.top`, whose `Norn_top.observe` and `Norn_top.observe_bij` count
