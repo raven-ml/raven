@@ -68,13 +68,13 @@ contract/contract-i8-i32-m1x4096x4096-kn-memory	alloc_words	exact	192
 contract/contract-i8-i32-m8x4096x4096-kn	alloc_words	exact	189
 contract/contract-i8-i32-n1x4096x4096	alloc_words	exact	175
 contract/dot-f32-8	alloc_words	exact	218
-contract/einsum-bf16-m1x5120x2880	alloc_words	exact	533
-contract/einsum-f32-attention-2x8x128x64	alloc_words	exact	795
-contract/einsum-f32-attention-2x8x128x64-contiguous	alloc_words	exact	795
-contract/einsum-f32-m1x4096x4096	alloc_words	exact	533
+contract/einsum-bf16-m1x5120x2880	alloc_words	exact	620
+contract/einsum-f32-attention-2x8x128x64	alloc_words	exact	938
+contract/einsum-f32-attention-2x8x128x64-contiguous	alloc_words	exact	938
+contract/einsum-f32-m1x4096x4096	alloc_words	exact	620
 contract/einsum-f32-m1x4096x4096-direct	alloc_words	exact	44
-contract/einsum-f32-mmv-1024	alloc_words	exact	1126
-contract/einsum-plan-11	alloc_words	exact	11877
+contract/einsum-f32-mmv-1024	alloc_words	exact	1201
+contract/einsum-plan-11	alloc_words	exact	12144
 contract/matmul-bf16-1024	alloc_words	exact	165
 contract/matmul-bf16-256	alloc_words	exact	165
 contract/matmul-bf16-512-tn	alloc_words	exact	202
@@ -113,18 +113,18 @@ contract/matmul-i64-64	alloc_words	exact	165
 contract/matmul-i8-1024	alloc_words	exact	165
 contract/matmul-i8-256	alloc_words	exact	165
 contract/matmul-i8-64	alloc_words	exact	165
-conv/conv-bf16-8x56x56x64-3x3	alloc_words	exact	1197
-conv/conv-c64-4x32x32x64-3x3-to-4	alloc_words	exact	1198
-conv/conv-f32-32x28x28x1-3x3-to-8	alloc_words	exact	1201
-conv/conv-f32-8x112x112x3-3x3-to-3	alloc_words	exact	1197
-conv/conv-f32-8x56x56x64-3x3	alloc_words	exact	1197
-conv/conv-f32-8x56x56x64-3x3-to-3	alloc_words	exact	1197
-conv/conv-input-grad-f32-8x56x56x64-3x3	alloc_words	exact	1373
-conv/conv-weight-grad-f32-8x56x56x64-3x3	alloc_words	exact	642
-conv/depthwise-f32-1x1080x1920x3-1x5	alloc_words	exact	1574
-conv/depthwise-f32-8x56x56x64-3x3	alloc_words	exact	1574
+conv/conv-bf16-8x56x56x64-3x3	alloc_words	exact	1287
+conv/conv-c64-4x32x32x64-3x3-to-4	alloc_words	exact	1288
+conv/conv-f32-32x28x28x1-3x3-to-8	alloc_words	exact	1301
+conv/conv-f32-8x112x112x3-3x3-to-3	alloc_words	exact	1287
+conv/conv-f32-8x56x56x64-3x3	alloc_words	exact	1287
+conv/conv-f32-8x56x56x64-3x3-to-3	alloc_words	exact	1287
+conv/conv-input-grad-f32-8x56x56x64-3x3	alloc_words	exact	1463
+conv/conv-weight-grad-f32-8x56x56x64-3x3	alloc_words	exact	655
+conv/depthwise-f32-1x1080x1920x3-1x5	alloc_words	exact	1607
+conv/depthwise-f32-8x56x56x64-3x3	alloc_words	exact	1608
 conv/max-pool-f32-8x64x56x56-3x3s2	alloc_words	exact	577
-conv/max-pool-grad-f32-8x64x56x56-3x3s2	alloc_words	exact	1807
+conv/max-pool-grad-f32-8x64x56x56-3x3s2	alloc_words	exact	2275
 dispatch/add-1	alloc_words	exact	52
 dispatch/add-1	wall_time	batch=1	n=20	2.330e-07	2.250e-07 2.250e-07 2.260e-07 2.260e-07 2.280e-07 2.280e-07 2.290e-07 2.310e-07 2.320e-07 2.330e-07 2.330e-07 2.380e-07 2.420e-07 2.440e-07 2.470e-07 2.520e-07 2.550e-07 2.570e-07 2.940e-07 7.060e-07
 dispatch/add-1-direct	alloc_words	exact	65
@@ -198,11 +198,11 @@ frontend/asinh-f32-1M	alloc_words	exact	663
 frontend/atanh-f32-1M	alloc_words	exact	651
 frontend/bitwise_not-i32-1M	alloc_words	exact	234
 frontend/clamp-f32-1M	alloc_words	exact	246
-frontend/complex-c64-1M	alloc_words	exact	375
-frontend/conjugate-c64-1M	alloc_words	exact	315
+frontend/complex-c64-1M	alloc_words	exact	414
+frontend/conjugate-c64-1M	alloc_words	exact	339
 frontend/create-f32-1M	alloc_words	exact	60
-frontend/diag-f32-1024	alloc_words	exact	227
-frontend/eye-f32-1024	alloc_words	exact	380
+frontend/diag-f32-1024	alloc_words	exact	268
+frontend/eye-f32-1024	alloc_words	exact	419
 frontend/full_like-f32-1M	alloc_words	exact	133
 frontend/hypot-f32-1M	alloc_words	exact	717
 frontend/hypot-f64-1M	alloc_words	exact	2033
@@ -237,9 +237,9 @@ index/segment-sum-f64-1M-into-100	alloc_words	exact	251
 index/segment-sum-f64-1M-into-100	wall_time	batch=8	n=20	9.856e-04	8.527e-04 8.557e-04 8.750e-04 8.805e-04 8.814e-04 8.847e-04 8.960e-04 9.169e-04 9.240e-04 9.582e-04 1.013e-03 1.167e-03 1.269e-03 1.366e-03 1.373e-03 1.410e-03 1.424e-03 1.434e-03 1.442e-03 1.455e-03
 index/segment-sum-i64-1M-into-100	alloc_words	exact	251
 index/segment-sum-i64-1M-into-100	wall_time	batch=16	n=20	4.244e-04	1.168e-04 1.192e-04 1.462e-04 1.649e-04 1.954e-04 2.871e-04 3.279e-04 3.958e-04 4.091e-04 4.138e-04 4.350e-04 4.380e-04 4.946e-04 6.251e-04 7.187e-04 8.237e-04 8.841e-04 9.539e-04 1.152e-03 1.728e-03
-index/set-held-3-axes-4K-of-32K	alloc_words	exact	1381
+index/set-held-3-axes-4K-of-32K	alloc_words	exact	1501
 index/set-row-8M	alloc_words	exact	590
-index/slice-written-1K-of-8K	alloc_words	exact	10542
+index/slice-written-1K-of-8K	alloc_words	exact	10559
 index/slice-written-1K-of-8K	wall_time	batch=1	n=20	4.575e-05	4.050e-05 4.132e-05 4.164e-05 4.168e-05 4.236e-05 4.247e-05 4.255e-05 4.396e-05 4.426e-05 4.471e-05 4.680e-05 4.745e-05 4.895e-05 5.304e-05 5.830e-05 6.294e-05 8.661e-05 1.015e-04 1.149e-04 1.226e-04
 index/take-along-grad-bf16-1M-by-3	alloc_words	exact	402
 index/take-along-grad-bf16-256K-by-64	alloc_words	exact	402
@@ -271,7 +271,7 @@ order/argsort-f32-1M	alloc_words	exact	139
 order/histogram-f64-1M-100	alloc_words	exact	8347
 order/positions-bool-1M	alloc_words	exact	1322
 order/positions-i64-1M-counts	alloc_words	exact	1312
-order/quantile-f64-1M-3	alloc_words	exact	1160
+order/quantile-f64-1M-3	alloc_words	exact	1542
 order/quantile-f64-1M-3	wall_time	batch=1	n=20	7.077e-03	6.963e-03 6.972e-03 6.992e-03 6.996e-03 7.005e-03 7.025e-03 7.036e-03 7.043e-03 7.044e-03 7.058e-03 7.096e-03 7.113e-03 7.126e-03 7.167e-03 7.234e-03 7.265e-03 7.323e-03 7.613e-03 8.776e-03 8.809e-03
 order/searchsorted-along-f32-64x4K-in-64x1K	alloc_words	exact	13753
 order/searchsorted-along-f32-64x4K-in-64x1K	wall_time	batch=16	n=20	3.864e-04	3.793e-04 3.794e-04 3.814e-04 3.815e-04 3.832e-04 3.834e-04 3.840e-04 3.846e-04 3.852e-04 3.863e-04 3.864e-04 3.865e-04 3.868e-04 3.873e-04 3.876e-04 3.888e-04 3.892e-04 3.915e-04 3.920e-04 3.939e-04
@@ -345,8 +345,8 @@ ragged/ids-text-64K-of-4-to-20B	wall_time	batch=1	n=20	4.908e-03	3.856e-03 4.091
 ragged/take-text-1K-of-512-to-1536B	alloc_words	exact	1621
 ragged/take-text-64K-of-4-to-20B	alloc_words	exact	1621
 ranges/max-f64-64K-w365	alloc_words	exact	35671
-ranges/moments-f64-64K-w28	alloc_words	exact	149380
-ranges/moments-f64-64K-w365	alloc_words	exact	149380
+ranges/moments-f64-64K-w28	alloc_words	exact	166887
+ranges/moments-f64-64K-w365	alloc_words	exact	166887
 ranges/sum-f64-64K-w365	alloc_words	exact	36041
 rng/bernoulli-f32-1Kx1K	alloc_words	exact	1220
 rng/bernoulli-f32-1M	alloc_words	exact	1148
@@ -359,7 +359,7 @@ rng/normal-f32-1	alloc_words	exact	494
 rng/normal-f32-1	wall_time	batch=2048	n=20	2.761e-06	2.731e-06 2.733e-06 2.735e-06 2.747e-06 2.748e-06 2.749e-06 2.749e-06 2.750e-06 2.753e-06 2.757e-06 2.764e-06 2.767e-06 2.771e-06 2.775e-06 2.776e-06 2.787e-06 2.790e-06 2.791e-06 2.821e-06 2.857e-06
 rng/normal-f32-1M	alloc_words	exact	608
 rng/normal-f32-1M	wall_time	batch=1	n=20	5.797e-04	4.930e-04 4.976e-04 4.994e-04 5.151e-04 5.649e-04 5.701e-04 5.717e-04 5.742e-04 5.749e-04 5.783e-04 5.811e-04 5.846e-04 6.148e-04 6.320e-04 6.361e-04 6.363e-04 6.373e-04 6.402e-04 6.665e-04 7.390e-04
-rng/permute-16K-of-1.4e10	alloc_words	exact	1507
+rng/permute-16K-of-1.4e10	alloc_words	exact	1486
 rng/permute-16K-of-1.4e10	wall_time	batch=1	n=20	1.234e-02	1.088e-02 1.113e-02 1.185e-02 1.190e-02 1.208e-02 1.215e-02 1.219e-02 1.227e-02 1.228e-02 1.233e-02 1.235e-02 1.251e-02 1.266e-02 1.288e-02 1.309e-02 1.321e-02 1.339e-02 1.361e-02 1.409e-02 1.438e-02
 rng/poisson-f32-64K	alloc_words	exact	39262
 rng/randint-1M	alloc_words	exact	1602
