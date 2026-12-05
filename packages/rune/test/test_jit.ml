@@ -6215,6 +6215,124 @@ let test_widened_remat () =
     (host_bytes (s ()) narrow (wb, h Transposed) + (2 * 64 * 32))
     (host_bytes (s ()) (widened Transposed Inner) (w, h Transposed))
 
+(* A reverse scan whose step's remat casts its row of weights to bfloat16 stacks
+   the rows' cotangents as the outputs are: narrow, the remat's widened gradient
+   ending a chain the step returns and the scan stacks. Each layer adds what the
+   remat keeps, which the gradient of the input alone also keeps, and one row of
+   the stacked gradient, at bfloat16. Read, it gives eager's bits. *)
+let test_widened_scan_gradient () =
+  Compiled.here ();
+  let bf = Nx.bfloat16 and d = 16 and rows = 8 in
+  let layer w x =
+    let h = Nx.tanh (Nx.matmul x w) in
+    Nx.tanh (Nx.matmul (Nx.mul h h) (Nx.transpose w))
+  in
+  let block w x =
+    Rune.remat
+      T.(pair tensor tensor @-> returns tensor)
+      (fun (w, x) -> layer (Nx.cast bf w) x)
+      (w, x)
+  in
+  let forward ws x =
+    let h, () =
+      Rune.scan T.tensor T.tensor T.unit
+        (fun x w -> (block w x, ()))
+        ~init:(Nx.cast bf x) ws
+    in
+    Nx.sum (Nx.cast f32 h)
+  in
+  let s = T.(pair tensor tensor @-> returns tensor) in
+  let x = Nx.ones f32 [| rows; d |] in
+  let ws l = Nx.full f32 [| l; d; d |] 0.01 in
+  let weights l =
+    host_bytes s
+      (fun (ws, x) ->
+        Nx.sub ws
+          (Nx.mul_s (Rune.grad T.tensor (fun ws -> forward ws x) ws) 1e-3))
+      (Nx.donate (ws l), x)
+  in
+  let input l =
+    host_bytes s
+      (fun (ws, x) -> Rune.grad T.tensor (fun x -> forward ws x) x)
+      (ws l, x)
+  in
+  let read ws = Nx.neg (Rune.grad T.tensor (fun ws -> forward ws x) ws) in
+  let w = Nx.Rng.normal ~key:(Nx.Rng.key 4) f32 [| 2; d; d |] in
+  equal ~msg:"the gradient read" bits_t
+    (bits (read w))
+    (bits (Rune.jit T.(tensor @-> returns tensor) read w));
+  let growth f = (f 4 - f 2) / 2 in
+  at_most int ~msg:"the stacked gradient's bytes a layer"
+    ~than:(d * d * 2)
+    (growth weights - growth input)
+
+(* A forward scan stacks narrow a widened row its step computes in a remat or in
+   a scan, in a scan in a remat, or computes in a scan and also returns as its
+   carry: each layer adds one row at bfloat16. A row the scan also stacks as an
+   output the function returns adds the row at float32 besides, which reads the
+   narrow row's cast. Read, each gives eager's bits. *)
+let test_widened_nested_rows () =
+  Compiled.here ();
+  let bf = Nx.bfloat16 and d = 32 in
+  let row w = Nx.cast f32 (Nx.mul_s (Nx.cast bf w) 2.) in
+  let scan rows step ~init xs =
+    Rune.scan T.tensor T.tensor rows step ~init xs
+  in
+  let inner w =
+    snd (scan T.tensor (fun c r -> (c, row r)) ~init:(Nx.zeros f32 [| d |]) w)
+  in
+  let remat f w = Rune.remat T.(tensor @-> returns tensor) f w in
+  let init = Nx.zeros f32 [| d; d |] in
+  let read step ws =
+    let c, ys = scan T.tensor step ~init ws in
+    Nx.add (Nx.sum c) (Nx.sum (Nx.neg ys))
+  in
+  let returned step ws =
+    let c, (a, b) = scan T.(pair tensor tensor) step ~init ws in
+    (a, Nx.add (Nx.sum c) (Nx.sum (Nx.neg b)))
+  in
+  let s = T.(tensor @-> returns tensor) in
+  let sr = T.(tensor @-> returns (pair tensor tensor)) in
+  let ws l = Nx.full f32 [| l; d; d |] 0.01 in
+  let growth s f = (host_bytes s f (ws 4) - host_bytes s f (ws 2)) / 2 in
+  let row_bytes = d * d * 2 in
+  let steps =
+    [
+      ("a remat's", fun c w -> (c, remat row w));
+      ("a scan's", fun c w -> (c, inner w));
+      ("a remat's scan's", fun c w -> (c, remat inner w));
+      ( "a scan's, carried",
+        fun _ w ->
+          let y = inner w in
+          (y, y) );
+    ]
+  in
+  equal ~msg:"read"
+    (list (pair string int))
+    (List.map (fun (name, _) -> (name, row_bytes)) steps)
+    (List.map (fun (name, step) -> (name, growth s (read step))) steps);
+  let twice f c w =
+    let y = f w in
+    (c, (y, y))
+  in
+  let returned_steps =
+    [ ("a remat's", twice (remat row)); ("a scan's", twice inner) ]
+  in
+  equal ~msg:"returned"
+    (list (pair string int))
+    (List.map (fun (name, _) -> (name, row_bytes * 3)) returned_steps)
+    (List.map
+       (fun (name, step) -> (name, growth sr (returned step)))
+       returned_steps);
+  let w = Nx.Rng.normal ~key:(Nx.Rng.key 4) f32 [| 2; d; d |] in
+  let negated step ws = Nx.neg (snd (scan T.tensor step ~init ws)) in
+  List.iter
+    (fun (name, step) ->
+      equal ~msg:(name ^ ": read") bits_t
+        (bits (negated step w))
+        (bits (Rune.jit s (negated step) w)))
+    steps
+
 (* Checks: the first failing check in the order the function made them raises
    its exception, with its data at its first failing index in C order. *)
 
@@ -9574,6 +9692,11 @@ let () =
                "a remat's widened gradient is stored narrow where read, at its \
                 type where returned"
                test_widened_remat;
+             test "a reverse scan stacks a remat's widened gradient narrow"
+               test_widened_scan_gradient;
+             test
+               "a scan stacks a widened row a nested construct computes narrow"
+               test_widened_nested_rows;
            ];
          group "Search"
            [

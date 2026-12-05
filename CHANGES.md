@@ -720,6 +720,9 @@ All notable changes to this project will be documented in this file.
 
 ### Rune
 
+- Under `Rune.jit`, a scan's widened row or a remat's widened result that a
+  remat or a scan inside computes is stored narrow, as the `bfloat16` gradient
+  of `float32` weights a `Rune.remat` in a scan's step returns.
 - Under `Rune.jit`, a value that a scan's step, a switch's branch or a
   differentiated remat's backward pass reads and that widens a narrower one,
   a `bool` or a float of 8 or 4 bits included, is passed at the narrower type

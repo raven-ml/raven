@@ -1603,12 +1603,19 @@ val jit :
     or 4 bits included, then moved, reshaped, or assembled with other such
     pieces over a fill the narrower type holds exactly, crosses at the narrower
     type and is cast where it is read. A NaN fill is not held exactly, nor one
-    the narrower type rounds, saturates or wraps. A value keeps its type where
-    the program returns it, directly or through a copy or a reshape. The
-    gradient of a [float32] weight that a remat casts to [bfloat16], read by an
-    update, is so held in two bytes an element, its values the same, and so is a
-    dropout mask cast to [float32] that a scan's step reads, wherever the
-    program computes it.
+    the narrower type rounds, saturates or wraps. A row a scan's step stacks and
+    a backward pass's result cross so where a remat or a scan in that step or
+    pass computes them, as a remat's gradient that a scan's step returns. A
+    value keeps its type where a call returns it at its type, directly or
+    through a copy or a reshape, and returns it nowhere else narrow: the
+    function {!val-jit} compiles returns its results so, a step its carry, a
+    switch's branch its results, a backward pass what it adds to a {!Total}, and
+    the function of a construct other than a remat, a scan or a switch, as a
+    {!custom_vjp}'s, its results. Where a call returns a value both ways, its
+    result at its type is the narrow one's cast. The gradient of a [float32]
+    weight that a remat casts to [bfloat16], read by an update, is so held in
+    two bytes an element, its values the same, and so is a dropout mask cast to
+    [float32] that a scan's step reads, wherever the program computes it.
 
     An {e assembly} is a value made of pieces at regions of it, as {!Nx.stack},
     {!Nx.concatenate}, {!Nx.set} and {!Nx.pad} make one. An assembly whose

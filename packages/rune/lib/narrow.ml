@@ -242,19 +242,30 @@ let narrowly c ins =
       List.filteri (fun j _ -> Option.is_some ins.(j)) (Array.to_list p.values)
   | None -> []
 
-let typed (p : Program.t) =
-  let typed = Array.make p.slots false in
-  let pass v =
-    match slot p v with n when n >= 0 -> typed.(n) <- true | _ -> ()
+(* Whether each variable of [p] keeps its type, where the construct that carries
+   [p] takes each output [offered] holds of narrow when it ends a narrow chain:
+   [p] returns it at an output not offered and at none offered, directly or
+   through copies and reshapes. *)
+let kept (p : Program.t) ~offered =
+  let returned sel =
+    let r = Array.make p.slots false in
+    let pass v =
+      match slot p v with n when n >= 0 -> r.(n) <- true | _ -> ()
+    in
+    Array.iteri (fun i v -> if sel i then pass v) p.outputs;
+    for i = Array.length p.eqns - 1 downto 0 do
+      match p.eqns.(i) with
+      | Op { op = Copy x; base; _ } when r.(base) -> pass (V x)
+      | Op { op = Move (Reshape _, x); base; _ } when r.(base) -> pass (V x)
+      | Op _ | Do _ -> ()
+    done;
+    r
   in
-  Array.iter pass p.outputs;
-  for i = Array.length p.eqns - 1 downto 0 do
-    match p.eqns.(i) with
-    | Op { op = Copy x; base; _ } when typed.(base) -> pass (V x)
-    | Op { op = Move (Reshape _, x); base; _ } when typed.(base) -> pass (V x)
-    | Op _ | Do _ -> ()
-  done;
-  typed
+  let typed = returned (fun i -> not (offered i)) in
+  let taken = returned offered in
+  Array.map2 (fun t n -> t && not n) typed taken
+
+let typed p = kept p ~offered:(fun _ -> false)
 
 (* The value each variable of [q] is read as, where something reads it. *)
 let seen (q : Program.t) =
@@ -289,8 +300,8 @@ let retyped (p : Program.t) (D.Any nd) n (V x) =
    gives a narrower dtype bound at it, each construct narrowed ({!construct}),
    and each output [offered] holds of that ends a narrow chain computed narrow;
    and which outputs are. A construct passes each parameter of its call
-   ({!passed}) that ends a narrow chain narrow, where [q] does not return it
-   ({!typed}). It is [q] where nothing narrows. *)
+   ({!passed}) that ends a narrow chain narrow, where it keeps no type in [q]
+   ({!kept}). It is [q] where nothing narrows. *)
 let rec chained (q : Program.t) ~params ~offered =
   let b = build q in
   let var = var b and m = rename b in
@@ -303,7 +314,7 @@ let rec chained (q : Program.t) ~params ~offered =
   let start narrow wide y =
     Some { narrow; wide; reads = []; make = (fun () -> y) }
   in
-  let typed = lazy (typed q) in
+  let typed = lazy (kept q ~offered) in
   let keeps v =
     match var v with n when n >= 0 -> (Lazy.force typed).(n) | _ -> false
   in
@@ -526,7 +537,7 @@ and construct c ~ins ~kept =
   in
   let no _ = false in
   match c with
-  | Remat r when r.differentiated ->
+  | Remat r ->
       let no = Array.length r.body.outputs - Array.length r.body.adds in
       let offered i = i < no && not (kept i) in
       let body, narrows = chained r.body ~params ~offered in
