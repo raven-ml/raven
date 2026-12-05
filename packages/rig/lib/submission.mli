@@ -122,8 +122,8 @@ val launch : ?refs:ref array -> ?label:string -> func -> params:int -> part
 val fill : ?refs:ref array -> nativeint -> params:int -> part
 (** [fill ~refs f ~params] is {!Rig.Submission.fill}[ ~refs f ~params]. *)
 
-val words : buffer -> part
-(** [words b] is {!Rig.Submission.words}[ b]. *)
+val words : ?uses:(int * access) array -> buffer -> part
+(** [words ~uses b] is {!Rig.Submission.words}[ ~uses b]. *)
 
 val make :
   ?keep:'a -> ?fixed:(buffer * access) list -> device -> part array -> t

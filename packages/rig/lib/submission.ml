@@ -49,7 +49,7 @@ type side = Slot of int | Buffer of buffer
 type copy = { src : side; dst : side; box : box option }
 
 type part =
-  | Words of buffer
+  | Words of { words : buffer; uses : (int * Def.access) array }
   | Fill of { fill : nativeint; params : int; refs : ref array }
   | Copy of copy
   | Set of { dst : side; byte : char }
@@ -155,7 +155,8 @@ let copy ~src ~dst =
 let box ~src ~dst x = Copy { src; dst; box = Some x }
 let set ~dst byte = Set { dst; byte }
 
-let words b =
+(* The caller's [uses] is copied, as a fill's refs are. *)
+let words ?(uses = [||]) b =
   let fn = "Submission.words" in
   Buffer.check_live fn b;
   if b.mem.host < 0 then
@@ -163,7 +164,15 @@ let words b =
   if Buffer.length b mod 4 <> 0 then
     invalid_argf "Rig.%s: words of %d bytes, not a multiple of 4" fn
       (Buffer.length b);
-  Words b
+  let uses = Array.copy uses in
+  Array.iteri
+    (fun i (k, _) ->
+      if k < 0 then invalid_argf "Rig.%s: slot %d" fn k;
+      for j = 0 to i - 1 do
+        if fst uses.(j) = k then invalid_argf "Rig.%s: slot %d used twice" fn k
+      done)
+    uses;
+  Words { words = b; uses }
 
 (* The C form *)
 
@@ -249,10 +258,11 @@ type takes =
   | Launch_block of { label : string; bytes : int; most : int }
   | Fill_block of { part : int; bytes : int }
 
-(* What names a submit's slot: refs, copies or both. A slot only copies name
-   may be this process's memory on a device of another machine, whose driver
-   carries its bytes. *)
-type naming = Refs | Copies | Both
+(* What names a submit's slot: refs, copies or both, or only words' uses. A slot
+   only copies name may be this process's memory on a device of another machine,
+   whose driver carries its bytes. A slot only uses name may be memory of any
+   device of a host's machine. *)
+type naming = Refs | Copies | Both | Uses
 
 type t = {
   dev : device;
@@ -399,6 +409,10 @@ let slot_refs refs =
 
 (* Slots *)
 
+let use_of : Def.access -> use = function
+  | Read -> Use_read
+  | Read_write -> Use_write
+
 (* Calls [f k use by] for each slot [k] part [p] names, with how its work uses
    it and by what: a copy reads its [src] and writes its [dst]. *)
 let iter_slots f = function
@@ -406,7 +420,12 @@ let iter_slots f = function
       (match src with Slot k -> f k Use_read Copies | Buffer _ -> ());
       (match dst with Slot k -> f k Use_write Copies | Buffer _ -> ())
   | Set { dst = Slot k; _ } -> f k Use_write Copies
-  | Set { dst = Buffer _; _ } | Words _ -> ()
+  | Set { dst = Buffer _; _ } -> ()
+  | Words { uses; _ } ->
+      for i = 0 to Array.length uses - 1 do
+        let k, a = uses.(i) in
+        f k (use_of a) Uses
+      done
   | Fill { refs; _ } | Launch { refs; _ } ->
       for i = 0 to Array.length refs - 1 do
         match refs.(i) with Slot_ref r -> f r.slot r.use Refs | Entry _ -> ()
@@ -439,7 +458,11 @@ let slot_uses fn parts =
               fn k
         | Use_write, _ | _, Use_write -> Use_write
         | Use_read, Use_read -> Use_read);
-      if naming.(k) <> by then naming.(k) <- Both
+      naming.(k) <-
+        (match (naming.(k), by) with
+        | Uses, n | n, Uses -> n
+        | n, n' when n = n' -> n
+        | _ -> Both)
     end
   in
   for j = 0 to Array.length parts - 1 do
@@ -447,7 +470,7 @@ let slot_uses fn parts =
   done;
   for k = 0 to !n - 1 do
     if not named.(k) then
-      invalid_argf "Rig.%s: no ref or copy names slot %d" fn k
+      invalid_argf "Rig.%s: no ref, copy or words' use names slot %d" fn k
   done;
   (uses, naming)
 
@@ -465,7 +488,11 @@ let side slot bytes w = function Slot _ -> slot w | Buffer b -> bytes w b
    buffer [b] it names, in order, [w] whether it writes them. *)
 let iter_reaches slot bytes p =
   match p with
-  | Words w -> bytes false w
+  | Words { words; uses } ->
+      bytes false words;
+      for i = 0 to Array.length uses - 1 do
+        slot (snd uses.(i) = Def.Read_write)
+      done
   | Copy { src; dst; _ } ->
       side slot bytes false src;
       side slot bytes true dst
@@ -896,7 +923,7 @@ let build keep ~fixed ~named:(named, named_uses) ~held d parts =
   Array.iteri
     (fun i p ->
       match p with
-      | Words w -> check_buffer w
+      | Words w -> check_buffer w.words
       | Fill f -> count_block i f.refs
       | Copy { src; dst; _ } ->
           check_ends fn d i src dst;
@@ -953,7 +980,8 @@ let build keep ~fixed ~named:(named, named_uses) ~held d parts =
       sub_part c i queues.(i) afters.(i) !at;
       at := !at + Array.length afters.(i);
       match p with
-      | Words w -> sub_words c i (host_address fn w) (Buffer.length w / 4)
+      | Words { words = w; _ } ->
+          sub_words c i (host_address fn w) (Buffer.length w / 4)
       | Fill f ->
           let slots = slot_refs f.refs in
           sub_fill c i f.fill f.params slots !r;
@@ -1204,20 +1232,27 @@ let check_owner s b =
   let o = m.alloc.owner in
   if o != s.dev && o != m.dev && Dev.is_lost o then Dev.raise_lost o
 
+(* Whether words' uses on [d] may name [b] where [b] is not [d]'s: [d] is a
+   machine's host, and [b] memory of that machine. *)
+let hosted d b = Dev.host_of d == d && Dev.same_machine b.mem.dev d
+
 (* Refuses [b], the submit's buffer [k], used with [use], unless it is live, on
-   [s]'s device or carried for copies alone, and, written, admits writes; and
-   hands its stamps and address to the call's slot [k], and what a copy passes
-   the driver to its side [k]. *)
+   [s]'s device, carried for copies alone or hosted for uses alone, and,
+   written, admits writes; and hands its stamps and address to the call's slot
+   [k], and what a copy passes the driver to its side [k]. *)
 let name_one s c use k b =
   if not (Buffer.is_live b) then
     invalid_argf "Rig.%s: buffers.(%d) is dead: %s" fn k
       (Option.value (Buffer.dead b) ~default:"");
   let naming = Array.unsafe_get s.naming k in
-  let carried =
-    match naming with Copies -> carried s.dev b | Refs | Both -> false
+  let elsewhere =
+    match naming with
+    | Copies -> carried s.dev b
+    | Uses -> hosted s.dev b
+    | Refs | Both -> false
   in
   (* A queue reaches other memory only through a borrow on its device. *)
-  if b.mem.dev != s.dev && not carried then
+  if b.mem.dev != s.dev && not elsewhere then
     invalid_argf "Rig.%s: buffers.(%d) is on %s, not on %s: borrow it" fn k
       b.mem.dev.name s.dev.name;
   check_owner s b;
@@ -1226,13 +1261,15 @@ let name_one s c use k b =
   let e = if Dev.is_host s.dev then b.mem.alloc.entry else entry_of b in
   if use <> Use_read && Buffer.access b = Def.Read then
     invalid_argf "Rig.%s: buffers.(%d) is written and admits only reads" fn k;
-  (* -1 for memory with no address, which the collect refuses a ref to. *)
-  let address = if b.mem.address < 0 then -1 else b.mem.address + b.offset in
+  (* -1 for memory with no address, which the collect refuses a ref to, and for
+     a slot only uses name, which no work addresses. *)
+  let address =
+    if b.mem.address < 0 || naming = Uses then -1 else b.mem.address + b.offset
+  in
   call_slot c k e.stamps address;
   match naming with
-  | Refs -> ()
-  | Copies | Both ->
-      call_side c k b carried (owns_device_memory s.dev b)
+  | Refs | Uses -> ()
+  | Copies | Both -> call_side c k b elsewhere (owns_device_memory s.dev b)
 
 (* Waits on the host for the foreign points [s]'s device cannot wait for in its
    queue, and adds the others to the call's waits after committing their

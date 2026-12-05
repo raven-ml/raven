@@ -1066,6 +1066,22 @@ let test_read_claims () =
   equal ~msg:"for reading" answer R.Claimed (R.claim m Read);
   R.release m
 
+(* "it writes through no [Read] buffer": words that use a borrow of memory that
+   admits only reads with [Read_write] are refused at the submit, and with
+   [Read] submitted. *)
+let test_words_read_only () =
+  let io, t = open_pages () in
+  let d, p = P.open_ "io:words-read-only" in
+  let m = require_some (B.borrow d (create ~access:Read io t page_bytes)) in
+  let using access =
+    Sub.make d [| Sub.words ~uses:[| (0, access) |] (B.create Rig.host 4) |]
+  in
+  raises_match ~msg:"used with Read_write"
+    (Exn.invalid_arg ~sub:"buffers.(0) is written and admits only reads")
+    (fun () -> submit (using Read_write) ~buffers:[| m |]);
+  ignore (submit (using Read) ~buffers:[| m |]);
+  ignore (P.run p)
+
 (* aligned *)
 
 let test_aligned () =
@@ -1233,6 +1249,11 @@ let tests =
           "rig_buffer_claim answers RIG_READ_ONLY for writing memory that \
            admits only Read"
           test_read_claims;
+      ];
+    group "submit"
+      [
+        test "words that write memory admitting only reads are refused"
+          test_words_read_only;
       ];
     group "aligned" [ test "io memory has no driver address" test_aligned ];
     group "handle" [ test "io memory has no driver object" test_handle ];

@@ -308,6 +308,9 @@ and sub = {
   dev : rdev;
   copy : (rbuf * rbuf) option;  (** A copy part, or a fill. *)
   held : rkept option;
+  words : bool;
+      (** Words that use the read slot and write the write slot, and move no
+          byte. *)
 }
 
 (* Whether a submission on a device of [kind] has a read and a write slot: a
@@ -822,7 +825,7 @@ type scall = {
 }
 
 (* Each submit passes its own values, a fill's arguments included. *)
-type work = Copy | Fill | Launch
+type work = Copy | Fill | Launch | Words
 
 type sworld = {
   mutable sdevs : (Rig.t * int) list;
@@ -1971,7 +1974,7 @@ let make_ref ?keep (v : rdevv) pair sc outcome =
             a.mem.holds <- a.mem.holds + 1;
             b.mem.holds <- b.mem.holds + 1)
           pair;
-        sc.sub <- Some { dev = d; copy = pair; held })
+        sc.sub <- Some { dev = d; copy = pair; held; words = false })
 
 (* The parts of a submission whose submits pass a read slot and a write slot: a
    copy names neither, so a fill that does nothing names them. A GPU of the
@@ -1981,7 +1984,7 @@ let named (s : sdev) part = function
       match s.skind with
       | Gpu _ -> [| part |]
       | _ -> [| part; S.touching [| Sub.read; Sub.write |] |])
-  | Fill | Launch -> [| part |]
+  | Fill | Launch | Words -> [| part |]
 
 let make_sys ?keep ?at ((s : sdev), w) pair sc =
   on_device (s, w);
@@ -2046,7 +2049,7 @@ let make_own_ref (v : rdevv) n sc outcome =
       unhold_sub sc;
       a.mem.holds <- 1;
       b.mem.holds <- 1;
-      sc.sub <- Some { dev = d; copy = Some (a, b); held = None })
+      sc.sub <- Some { dev = d; copy = Some (a, b); held = None; words = false })
 
 let make_own_sys ((s : sdev), w) n sc =
   on_device (s, w);
@@ -2058,20 +2061,22 @@ let make_own_sys ((s : sdev), w) n sc =
   Atomic.set sc.ss (Some { s = sub; sd = s.d; work = Copy; slotted })
 
 (* A launch of Polled's "copy" over its read slot and its write slot, which runs
-   as a fill that copies them (rig_support.mli). Only a Polled device launches,
-   and only Polled loads the host functions: the model makes none elsewhere. *)
-let make_launch_ref (v : rdevv) sc outcome =
+   as a fill that copies them (rig_support.mli), or words that use the read slot
+   and write the write slot ([Rig.Submission.words]'s [uses]), which Polled's
+   queue passes over. Only a Polled device launches, and only Polled loads the
+   host functions: the model makes neither elsewhere. *)
+let make_launch_ref ?(words = false) (v : rdevv) sc outcome =
   let d = v.r and w = sc.subw in
   if not (is_polled d) then
     match outcome with
     | Error Skipped -> ()
-    | _ -> fail "a launch the model does not make was made"
+    | _ -> fail "a launch or words the model does not make was made"
   else
     let vd = verdict () in
     uses vd [ d ];
     judge w vd outcome (fun () ->
         unhold_sub sc;
-        sc.sub <- Some { dev = d; copy = None; held = None })
+        sc.sub <- Some { dev = d; copy = None; held = None; words })
 
 (* The ref'd words: the read slot's offset, the write slot's, and the bytes to
    copy. *)
@@ -2091,6 +2096,14 @@ let make_launch_sys ((s : sdev), w) sc =
   let part = Sub.launch ~refs:launch_refs copy ~params:launch_params in
   let sub = Sub.make s.d [| part |] in
   Atomic.set sc.ss (Some { s = sub; sd = s.d; work = Launch; slotted = true })
+
+let make_words_sys ((s : sdev), w) sc =
+  if Option.is_none s.p then raise Skipped;
+  on_device (s, w);
+  guard w @@ fun () ->
+  let uses = [| (0, Rig.Read); (1, Rig.Read_write) |] in
+  let sub = Sub.make s.d [| Sub.words ~uses (B.create Rig.host 4) |] in
+  Atomic.set sc.ss (Some { s = sub; sd = s.d; work = Words; slotted = true })
 
 let submit_ref last rc wc sc outcome =
   match sc.sub with
@@ -2168,6 +2181,8 @@ let submit_ref last rc wc sc outcome =
                   use a.mem.stamps d;
                   write b.mem.stamps d;
                   blit a b
+              | None when sub.words ->
+                  seen w "words that use their slots are submitted" true
               | None ->
                   seen w "a fill copies its read slot into its write slot"
                     (runs_on_host r.on && runs_on_host wb.on && r.length > 0
@@ -2199,6 +2214,7 @@ let submit_sys last rc wc sc =
   let args =
     match sub.work with
     | Copy -> if sub.slotted then S.zeros 1 else [||]
+    | Words -> [||]
     | Fill | Launch ->
         let params = Bytes.make 24 '\000' in
         let n = min (B.length r.b) (B.length wb.b) in
@@ -3045,6 +3061,20 @@ let commands ~two ~fork =
           ~changes:[ sc.scl ] [ sc.scl ]
           (fun () -> make_launch_sys v sc))
   in
+  let make_words =
+    command "make words"
+      (device ^-> subs ^-> judges unit)
+      (fun v sc o ->
+        one_world
+          [ dw v; sc.subw ]
+          o
+          (fun () -> make_launch_ref ~words:true v sc o))
+      (fun v sc ->
+        cells
+          ~ws:[ snd v; sc.ssw ]
+          ~changes:[ sc.scl ] [ sc.scl ]
+          (fun () -> make_words_sys v sc))
+  in
   let make_held =
     command "make held copy"
       (device ^-> cell ^-> cell ^-> keeps ^-> subs ^-> judges unit)
@@ -3277,6 +3307,7 @@ let commands ~two ~fork =
       times 4 make_own;
       times 3 make_fill;
       times 3 make_launch;
+      times 2 make_words;
       (* A held copy takes six values, more than two domains' prefix makes. *)
       (if two then [] else times 6 make_held);
       times 6 submit;

@@ -531,6 +531,40 @@ let test_part_word () =
         (fun () -> Sub.words (B.create Rig.host n)))
     [ 1; 6; 7 ]
 
+(* "Memory the words address is ordered against other work only if ... in a slot
+   of [uses]": a buffer the words use with [Read_write] is reached for neither
+   reads nor writes until they run, and one they use with [Read] for reads
+   only. *)
+let test_words_uses () =
+  let d, p = P.open_ "submission:words-uses" in
+  let words = B.create Rig.host 4 in
+  let reached access =
+    let b = B.create d 8 in
+    let s = Sub.make d [| Sub.words ~uses:[| (0, access) |] words |] in
+    ignore (submit s ~buffers:[| b |]);
+    let now () = (B.reached b Rig.Read, B.reached b Rig.Read_write) in
+    let before = now () in
+    ignore (P.run p);
+    (before, now ())
+  in
+  let reached_t = pair (pair bool bool) (pair bool bool) in
+  equal ~msg:"used with Read_write: before and after the run" reached_t
+    ((false, false), (true, true))
+    (reached Rig.Read_write);
+  equal ~msg:"used with Read: before and after the run" reached_t
+    ((true, false), (true, true))
+    (reached Rig.Read)
+
+let test_words_slots () =
+  let words = B.create Rig.host 4 in
+  raises_match ~msg:"a negative slot" (Exn.invalid_arg ~sub:"slot -1")
+    (fun () -> Sub.words ~uses:[| (-1, Rig.Read) |] words);
+  raises_match ~msg:"a slot twice" (Exn.invalid_arg ~sub:"slot 2 used twice")
+    (fun () ->
+      Sub.words
+        ~uses:[| (2, Rig.Read); (0, Rig.Read); (2, Rig.Read_write) |]
+        words)
+
 (* Make *)
 
 (* Two [poke] fills name slots 0 and 1, and a submit passes one buffer as both:
@@ -651,6 +685,7 @@ type misuses = {
   slot_copy : Sub.t;
   into_unseen : Sub.t;
   poking : Sub.t;
+  using : Sub.t;
 }
 
 let misuses =
@@ -671,6 +706,9 @@ let misuses =
         into_unseen =
           Sub.make d Sub.[| copy ~src:(Slot 0) ~dst:(Buffer unseen) |];
         poking = Sub.make d [| fill Support.poke |];
+        using =
+          Sub.make d
+            [| Sub.words ~uses:[| (0, Rig.Read) |] (B.create Rig.host 4) |];
       })
 
 (* Each clause of a valid submission that a row breaks: [make] raises
@@ -687,10 +725,10 @@ let make_misuses =
       "part 0 copies a buffer on",
       fun e -> make e [| buffer_copy e.host (B.create Rig.host 8) |] );
     ( "a slot no ref or copy names",
-      "no ref or copy names slot 0",
+      "no ref, copy or words' use names slot 0",
       fun e -> make e Sub.[| copy ~src:(Slot 1) ~dst:(Buffer e.unseen) |] );
     ( "a slot below the highest that no ref names",
-      "no ref or copy names slot 0",
+      "no ref, copy or words' use names slot 0",
       fun e -> refs16 e [| at 0 1 |] );
     ( "a slot a copy and an unordered ref name",
       "slot 0 is used both unordered and ordered",
@@ -748,6 +786,9 @@ let submit_misuses =
     ( "a dead buffer",
       "buffers.(0) is dead",
       fun e -> touch e [| e.dead; e.unseen |] );
+    ( "words that use another device's memory on no machine's host",
+      "buffers.(0) is on",
+      fun e -> ignore (submit e.using ~buffers:[| e.elsewhere |]) );
   ]
 
 let test_submit_misuse (_, sub, f) =
@@ -871,7 +912,13 @@ let tests =
         test "a fill's parameters past its values read 0" test_short_values;
       ];
     group "words"
-      [ test "words of a length no multiple of 4 are refused" test_part_word ];
+      [
+        test "words of a length no multiple of 4 are refused" test_part_word;
+        test "words order the buffers of their uses by their access"
+          test_words_uses;
+        test "words refuse a negative or repeated slot of their uses"
+          test_words_slots;
+      ];
     group "make"
       [
         test "one buffer fills several slots" test_slots_one_buffer;

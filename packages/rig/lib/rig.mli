@@ -2394,11 +2394,11 @@ end
 
     Rule 2 of {!Rig.section-order} orders a submission's parts by the memory
     they use. A copy reads its [src] and writes its [dst], words read their
-    buffer, a buffer ref uses its slot as its kind says, and every part uses
-    the fixed memory with its access. Two uses may share memory where their
-    buffers share a word ({!Buffer.overlaps}), or where either is a slot,
-    whose buffer only a submit gives. A {!Submission.unordered} ref orders
-    nothing.
+    buffer and use the slots of their [uses] with their access, a buffer ref
+    uses its slot as its kind says, and every part uses the fixed memory with
+    its access. Two uses may share memory where their buffers share a word
+    ({!Buffer.overlaps}), or where either is a slot, whose buffer only a submit
+    gives. A {!Submission.unordered} ref orders nothing.
 
     A launch or a fill runs on the first of the device's queues that runs
     its kind ({!Rig_edge.type-facts}). Words run on the first queue that
@@ -2523,18 +2523,24 @@ module Submission : sig
       [2{^31} - 32], or if two refs share an [at] or a ref's 8 bytes lie past
       [params]. *)
 
-  val words : Buffer.t -> part
-  (** [words b] places the 32-bit words of [b] on the device's queue, such as
-      indirect-buffer or GPFIFO entries. Words may do what rig cannot see,
-      such as start a thread trace or invalidate caches before a launch, so
-      rule 2 of {!Rig.section-order} orders them after every earlier part,
-      and {!Rig.Submission}'s preamble says which queue runs them. Memory the
-      words address is ordered against other work only if it is among the
-      submission's fixed memory. A driver may bound the words of one
+  val words : ?uses:(int * access) array -> Buffer.t -> part
+  (** [words ~uses b] places the 32-bit words of [b] on the device's queue, such
+      as indirect-buffer or GPFIFO entries. Words may do what rig cannot see,
+      such as start a thread trace or invalidate caches before a launch, so rule
+      2 of {!Rig.section-order} orders them after every earlier part, and
+      {!Rig.Submission}'s preamble says which queue runs them. Memory the words
+      address is ordered against other work only if it is among the submission's
+      fixed memory or in a slot of [uses] (defaults to [[||]]): each pair
+      [(slot, access)] says the words use the buffer [slot] with [access], as a
+      buffer ref uses its slot ({!type-ref}). On a machine's host ({!host_of}),
+      such a slot that no ref or copy names may hold memory of any device of
+      that machine, which the words reach by means of their own. The words are
+      given no address of these buffers. A driver may bound the words of one
       submission ({!Rig.section-valid}).
 
       Raises [Invalid_argument] if [b] is dead, the host does not address its
-      memory, or its length is no multiple of 4. *)
+      memory, or its length is no multiple of 4, or if a slot of [uses] is
+      negative or appears twice. *)
 
   (** {1:making Making} *)
 
@@ -2602,26 +2608,26 @@ end
     A submission is {e valid} when its device runs submitted work and has a
     queue for each of its parts, as {!Rig.Submission} places them; its images
     are live; its parts' buffers and its fixed memory are live and on the
-    device, but as {!Submission.copy} admits; no fixed buffer it writes admits
-    only [Read]; every slot below the highest is named, and none by both an
-    {!Submission.unordered} ref and an ordered use; and the blocks of its
-    launches and fills, which hold a submit's values, take at most
-    [2{^32} - 1] bytes, each block 32 bytes and twice its parameters rounded
-    up to a multiple of 16. {!Submission.make} raises for each.
+    device, but as {!Submission.copy} and {!Submission.words} admit; no fixed
+    buffer it writes admits only [Read]; every slot below the highest is named,
+    and none by both an {!Submission.unordered} ref and an ordered use; and the
+    blocks of its launches and fills, which hold a submit's values, take at most
+    [2{^32} - 1] bytes, each block 32 bytes and twice its parameters rounded up
+    to a multiple of 16. {!Submission.make} raises for each.
 
     A submit is valid when it passes one buffer per slot and one value per
-    launch or fill; no value's [params] is longer than its part's
-    parameters; each size of a launch's grid, threads and shared memory lies
-    in [0] to [2{^32} - 1], and its threads per group are at most what its
-    function runs, where its driver knows it ({!Image.threads}); no buffer
-    its work uses is dead; each buffer is on the device ({!Buffer.borrow}),
-    but as {!Submission.copy} admits; it writes through no [Read] buffer
-    ({!Buffer.val-access}); each copy's two buffers have one length and share
-    no byte; no ref names handle-only memory ({!Buffer.section-low}); and its
-    driver can run the work ({!Rig_edge.section-calls}). A driver may bound
-    the words one submission places on its queues, its own packets' included,
-    where its queues cannot grow past a size, as its interface states.
-    {!submit} raises for each. *)
+    launch or fill; no value's [params] is longer than its part's parameters;
+    each size of a launch's grid, threads and shared memory lies in [0] to
+    [2{^32} - 1], and its threads per group are at most what its function runs,
+    where its driver knows it ({!Image.threads}); no buffer its work uses is
+    dead; each buffer is on the device ({!Buffer.borrow}), but as
+    {!Submission.copy} and {!Submission.words} admit; it writes through no
+    [Read] buffer ({!Buffer.val-access}); each copy's two buffers have one
+    length and share no byte; no ref names handle-only memory
+    ({!Buffer.section-low}); and its driver can run the work
+    ({!Rig_edge.section-calls}). A driver may bound the words one submission
+    places on its queues, its own packets' included, where its queues cannot
+    grow past a size, as its interface states. {!submit} raises for each. *)
 
 (** {2:submits Submitting}
 
