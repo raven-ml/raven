@@ -31,10 +31,14 @@
     that hold a value of the device's timeline. [Rig]'s preamble and Timelines
     section define values, reaching and committing. While the device is live,
     the word holds the last committed value [v] such that the work of every
-    value up to [v] has completed. Only the driver writes the word, and the
-    word never moves backwards. rig reads it to learn which values the device
-    has reached, and other devices' queues may wait on it. After a loss the
-    word may go on to show dropped values ([Rig]'s Loss section).
+    value up to [v] has completed, or the last value before [v]'s {e group}: a
+    driver may write the word once for a run of consecutive values, its group,
+    storing the group's last value once all of the group's work has completed.
+    Such a driver's interface states the most values a group holds, and so how
+    many later values a wait for a value may also wait for. Only the driver
+    writes the word, and the word never moves backwards. rig reads it to learn which values the device has reached, and
+    other devices' queues may wait on it. After a loss the word may go on to
+    show dropped values ([Rig]'s Loss section).
 
     The life of a device, as its driver sees it, goes like this:
     {ol

@@ -449,12 +449,17 @@ module Point : sig
       gives on a device with no work submitted. *)
 
   val wait : t -> unit
-  (** [wait p] returns once [p]'s device has reached [p]'s value. It commits
-      the device's work up to that value, then blocks however long that work
-      runs, unless the device has a hang bound ({!section-hangs}). While it
-      blocks it releases the domain lock ({!section-domains}). It returns at
-      once for a point its device reached before a loss, whatever device its
-      slot holds now.
+  (** [wait p] returns once [p]'s device has reached [p]'s value. It commits the
+      device's work up to that value, then blocks however long that work runs,
+      unless the device has a hang bound ({!section-hangs}). On a device that
+      reports its values in groups ({!Rig_edge}), it also waits for the later
+      values of [p]'s value's group submitted before the wait: on Metal, the
+      rest of its command buffer, at most 255 values. Once one command buffer
+      has completed, rig_metal also ends a buffer at an estimate of 2 ms of the
+      GPU's work, from the time per part of the last one to complete, which
+      longer parts exceed. While it blocks it releases the domain lock
+      ({!section-domains}). It returns at once for a point its device reached
+      before a loss, whatever device its slot holds now.
 
       Raises {!Lost} if the device was lost before it reached [p]'s value,
       or is lost during the wait before it does. *)

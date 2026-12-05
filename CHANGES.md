@@ -89,6 +89,8 @@ All notable changes to this project will be documented in this file.
   submit now writes the word on a stream of its own, three driver calls where
   it made one: about 1.35 us more host time per submit, on a loaded machine. A
   compiled step submits few values.
+- `Rig.Point.wait` states Metal's bound: a wait for a value also waits for the
+  rest of its command buffer, at most 255 values.
 - Add `rig`, which runs work on GPUs from OCaml through Metal, CUDA, NVIDIA's
   and AMD's kernel drivers, or no kernel driver on Linux, and orders the work
   of every device by the memory it uses (`Rig.submit`, `Rig.Buffer.copy`).

@@ -233,15 +233,18 @@ val capability : t -> Rig_metal_abi.t
        it are estimated at 2 ms or more.}}
     A [rig_metal_submit] that commits returns [RIG_COMMITTED].
 
-    Metal calls a handler of the device on one of Metal's threads once a
-    command buffer has completed, successfully or not
-    ([addCompletedHandler:]). The handlers store into the word in the order
-    the command buffers were committed, with release ordering. Once a command
-    buffer and every one committed before it have completed, the last value
-    whose work it holds is stored. A command buffer that failed stores
-    nothing, and from then on no handler stores into the word, even for a
-    later command buffer that succeeds, until {!stop}. A value with no parts
-    is reached once the work before it has completed.
+    Metal calls a handler of the device on one of Metal's threads once a command
+    buffer has completed, successfully or not ([addCompletedHandler:]). The
+    handlers store into the word in the order the command buffers were
+    committed, with release ordering. Once a command buffer and every one
+    committed before it have completed, the last value whose work it holds is
+    stored. A command buffer that failed stores nothing, and from then on no
+    handler stores into the word, even for a later command buffer that succeeds,
+    until {!stop}. A value with no parts is reached once the work before it has
+    completed. A command buffer's values are so one group of the word
+    ({!Rig_edge}): a value is reached once the last value of its command buffer
+    has completed, so a wait for it also waits for the values after it in its
+    command buffer.
 
     A fill receives the open compute encoder, encodes into it, and may start
     new command buffers ({!Rig_metal_abi}).
