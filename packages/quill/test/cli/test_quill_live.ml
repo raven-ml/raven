@@ -22,10 +22,26 @@ let address live =
   let url = Quill_cli.live_url live in
   Scanf.sscanf url "http://127.0.0.1:%d/?t=%s" (fun port token -> (port, token))
 
+(* [loopback ()] skips the test when the system refuses a socket on the
+   loopback, the only place quill serves a page: opam's sandbox on macOS refuses
+   every IP socket. Any other answer leaves the test to fail. *)
+let loopback () =
+  let s = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
+  Fun.protect ~finally:(fun () -> Unix.close s) @@ fun () ->
+  match Unix.bind s (ADDR_INET (Unix.inet_addr_loopback, 0)) with
+  | () -> ()
+  | exception Unix.Unix_error (((EPERM | EACCES) as e), _, _) ->
+      skip
+        ~reason:
+          ("the system refuses a socket on the loopback: "
+         ^ Unix.error_message e)
+        ()
+
 (* [with_live ?dir ?files ?limits source f] serves the notebook [source] as
    [nb.md] in [dir], beside [files], under [limits], and closes it when [f]
    returns or raises. *)
 let with_live ?(dir = temp_dir ()) ?(files = []) ?limits source f =
+  loopback ();
   let file = Filename.concat dir "nb.md" in
   write file source;
   List.iter (fun (name, bytes) -> write (Filename.concat dir name) bytes) files;
@@ -1366,6 +1382,109 @@ let unmarked_is_fresh =
           if failed then contains ~msg ~sub:"data-mark=\"blocked\"" c
           else equal ~msg bool true (marked c || not (counts c)))
         below
+
+(* Signals. Interrupted, terminated or hung up, [quill open] kills the page's
+   runner and exits with 130. *)
+
+(* Code for a cell that writes the runner's pid to the file [pid] of the
+   notebook's directory: the shell [Sys.command] starts is the runner's
+   child. *)
+let write_pid =
+  "ignore (Sys.command \"echo $PPID > pid.tmp && mv pid.tmp pid\")"
+
+(* [runner_pid dir] is the pid a cell wrote with [write_pid], once written. *)
+let rec runner_pid dir =
+  let path = Filename.concat dir "pid" in
+  if Sys.file_exists path then int_of_string (String.trim (read path))
+  else (
+    Unix.sleepf 0.01;
+    runner_pid dir)
+
+(* [gone pid] is [true] when no process has the pid [pid]. *)
+let gone pid =
+  match Unix.kill pid 0 with
+  | () -> false
+  | exception Unix.Unix_error (ESRCH, _, _) -> true
+
+let status =
+  Testable.make
+    ~pp:(fun ppf -> function
+      | Unix.WEXITED n -> Format.fprintf ppf "exited %d" n
+      | WSIGNALED s -> Format.fprintf ppf "killed by signal %d" s
+      | WSTOPPED s -> Format.fprintf ppf "stopped by signal %d" s)
+    ~equal:( = )
+
+(* quill's exit code when told to stop. *)
+let interrupted = 130
+
+(* [quill_open dir f] starts [quill open] on [nb.md] in [dir] and calls [f] on
+   its pid and the line it prints. If [f] leaves it running, quill is
+   terminated, which kills its runner. *)
+let quill_open dir f =
+  let r, w = Unix.pipe ~cloexec:true () in
+  let pid =
+    Unix.create_process runner
+      [| runner; "open"; Filename.concat dir "nb.md" |]
+      Unix.stdin w Unix.stderr
+  in
+  Unix.close w;
+  let ic = Unix.in_channel_of_descr r in
+  let finally () =
+    close_in_noerr ic;
+    match Unix.waitpid [ WNOHANG ] pid with
+    | 0, _ ->
+        Unix.kill pid Sys.sigterm;
+        ignore (Unix.waitpid [] pid)
+    | _ -> ()
+    | exception Unix.Unix_error (ECHILD, _, _) -> ()
+  in
+  Fun.protect ~finally @@ fun () ->
+  match input_line ic with
+  | line -> f pid line
+  | exception End_of_file -> failf "quill open printed no address"
+
+let signalled =
+  cases "quill open, told to stop, kills the runner and exits" ~id:fst
+    [
+      ("interrupted", Sys.sigint);
+      ("terminated", Sys.sigterm);
+      ("hung up", Sys.sighup);
+    ]
+  @@ fun (_, signal) ->
+  loopback ();
+  let dir = temp_dir () in
+  write
+    (Filename.concat dir "nb.md")
+    (notebook [ write_pid ^ "; while true do () done" ]);
+  quill_open dir @@ fun pid line ->
+  (* The token is 32 lowercase hex digits: [rest] is what follows them. *)
+  let port, token, rest =
+    Scanf.sscanf line "quill: http://127.0.0.1:%d/?t=%[0-9a-f]%s%!"
+      (fun p t rest -> (p, t, rest))
+  in
+  equal ~msg:"the token's hex digits" int 32 (String.length token);
+  equal ~msg:"after the token" string "" rest;
+  let host = strf "127.0.0.1:%d" port in
+  let run =
+    exchange port
+      (strf
+         "POST /run HTTP/1.1\r\n\
+          Host: %s\r\n\
+          Origin: http://%s\r\n\
+          X-Quill-Token: %s\r\n\
+          Content-Length: 1\r\n\
+          \r\n\
+          0"
+         host host token)
+  in
+  equal ~msg:"/run is accepted" int 204 run.status;
+  let r = runner_pid dir in
+  Fun.protect ~finally:(fun () -> if not (gone r) then Unix.kill r Sys.sigkill)
+  @@ fun () ->
+  Unix.kill pid signal;
+  let _, ended = Unix.waitpid [] pid in
+  equal status (WEXITED interrupted) ended;
+  equal ~msg:"the runner is gone" bool true (gone r)
 
 (* Inputs *)
 
@@ -2961,6 +3080,7 @@ let () =
          group "Streaming" [ streaming; replacing ];
          group "Stopping" [ stopping; stop_before; stop_late; second_stop ];
          group "Runs" [ fresh_is_run; blocked; prose_above; unmarked_is_fresh ];
+         group "Signals" [ signalled ];
          group "Inputs"
            [
              run_defaults;
