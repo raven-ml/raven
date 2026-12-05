@@ -18,7 +18,7 @@
 #include <windows.h>
 /* After windows.h, which it needs. */
 #include <tlhelp32.h>
-#elif defined(__APPLE__) || defined(__linux__)
+#elif defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__)
 #include <dlfcn.h>
 #endif
 
@@ -40,7 +40,7 @@ static void *symbol(const char *name) {
   return a;
 }
 
-#elif defined(__APPLE__) || defined(__linux__)
+#elif defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__)
 
 static void *symbol(const char *name) { return dlsym(RTLD_DEFAULT, name); }
 

@@ -2336,8 +2336,8 @@ end
 
 (** {3:host_platforms Platform support}
 
-    The host links code on x86_64 and arm64 hosts running Linux, macOS or
-    Windows ({!Image.links}). On arm64 macOS the code's memory is mapped with
+    The host links code on x86_64 and arm64 hosts running Linux, macOS, FreeBSD
+    or Windows ({!Image.links}). On arm64 macOS the code's memory is mapped with
     [MAP_JIT], whose write protection only the linking thread lifts while it
     writes. Elsewhere the memory is mapped writable, then made executable and
     read-only once written. *)

@@ -131,7 +131,7 @@ Inside platform code, each conditional chooses by one kind of key:
   perhaps at run time. The code then checks the call's failure at run time
   and fails loudly.
 - An operating system's own API is keyed on the system's name: `_WIN32`,
-  `__APPLE__`, `__linux__`.
+  `__APPLE__`, `__linux__`, `__FreeBSD__`.
 - The final `#else` uses the portable list alone, and gives the facility's
   meaning on a system without it: one core, a clock read through
   `gettimeofday`, a wait that returns immediately.
