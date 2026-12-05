@@ -8,7 +8,8 @@
 
     rune.mli's Numerics section states a compiled draw eager's, bit for bit,
     on a faithful device. The samplers, their cases and covers are
-    {!Nx_rng_support}'s. *)
+    {!Nx_rng_support}'s. Each draw skips the running test before it compiles
+    where the devices' programs cannot compile ({!Compiled.set}). *)
 
 val at :
   'd Nx.Placement.t -> (int -> 'd Nx.Placement.t) -> Nx_rng_support.runner

@@ -1508,6 +1508,7 @@ let moved_parts_law c =
     let x = Nx.place p x in
     let got g = with_signs (Nx.place Nx.Host.on g) in
     equal ~msg:"eager" signed want (got (Rune.grad' f x));
+    Compiled.set (Nx.Placement.devices p);
     let g = Rune.jit T.(tensor @-> returns tensor) (Rune.grad' f) in
     equal ~msg:"compiled" signed want (got (g x))
   in

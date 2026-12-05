@@ -47,6 +47,7 @@ let law (module S : Nx.Devices) ~dtypes ~shapes k =
   R.law (at S.on (fun _ -> S.on)) ~dtypes ~shapes k
 
 let mask_agrees (module S : Nx.Devices) =
+  Compiled.set S.v;
   let x = Nx.create Nx.float32 [| 64; 64 |] (Array.init 4096 Float.of_int) in
   let f k x =
     let p = Nx.full_like x 0.9 in
@@ -62,6 +63,7 @@ let mask_agrees (module S : Nx.Devices) =
 type returned = Directly | Reshaped | Copied
 
 let mask_returned (module S : Nx.Devices) rig how =
+  Compiled.set S.v;
   let x = Nx.create Nx.float32 [| 64; 64 |] (Array.init 4096 Float.of_int) in
   let read (k, x) =
     let p = Nx.full_like x 0.9 in
@@ -104,6 +106,7 @@ let mask_returned (module S : Nx.Devices) rig how =
     (on_rig both)
 
 let mask_passed (module S : Nx.Devices) rig =
+  Compiled.set S.v;
   let f32 = Nx.float32 in
   let x = Nx.create f32 [| 64; 64 |] (Array.init 4096 Float.of_int) in
   let z =
