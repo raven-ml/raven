@@ -1083,15 +1083,23 @@ let in_runs (ren : Renderer.t) ~width dt u =
       n mod register_lanes ren (dtype u) <> 0
 
 (* [slicer ~lanes ~bitcasts x idx] is the slice of [x] at the leading indices
-   [idx], computed in its own lanes: the slice of an elementwise operation,
-   or of a permutation of one, is the operation on its sources' slices, a
-   scalar source as it is. A bitcast [u] that keeps its lane count is one
-   where [bitcasts u], each lane's bits its source lane's. Where [lanes], any
-   other node's slice is the stack of its lanes, which a vector operation
-   reads in order; elsewhere it is indexed out of it, read lane by lane. A
-   bitcast that changes the lane count is such a node: its lanes are no
-   lanes of its source. A slicer keeps the slices it has computed, which a
-   sum's runs share. *)
+   [idx], computed in its own lanes: the slice of an elementwise operation is
+   the operation on its sources' slices, a scalar source as it is. So is the
+   slice of a view of one (reshapes, expansions, permutations and shrinks), on
+   its sources viewed alike, where the slice's lanes are distinct elements of
+   the operation, decided once for the view: a conversion that a product's rows
+   share converts each run in the run's order, which is its loads' order where
+   its value is stored along the run, where computed whole it would take the
+   order of every lane axis it reads and be taken apart again for each run.
+   Lanes that repeat one, as a broadcast along the slice repeats it, read the
+   operation computed whole, which computes no lane twice. A pad is no such
+   view: it shows values the operation does not compute. A bitcast [u] that
+   keeps its lane count is one where [bitcasts u], each lane's bits its source
+   lane's. Where [lanes], any other node's slice is the stack of its lanes,
+   which a vector operation reads in order; elsewhere it is indexed out of it,
+   read lane by lane. A bitcast that changes the lane count is such a node: its
+   lanes are no lanes of its source. A slicer keeps the slices it has computed,
+   which a sum's runs share. *)
 let slicer ~lanes ~bitcasts =
   let memo = Tbl.create 64 in
   let whole s = is_invalid s || shape s = [] in
@@ -1107,6 +1115,47 @@ let slicer ~lanes ~bitcasts =
          (fun s -> whole s || List.compare_lengths (shape s) (shape u) = 0)
          (src u)
   in
+  let known s = List.for_all (function Int _ -> true | Sym _ -> false) s in
+  (* A view that keeps each element it shows one element of its source. A pad
+     shows values its source does not hold. *)
+  let view u =
+    Op.Set.mem (op u) (ops [ Op.Reshape; Op.Expand; Op.Permute; Op.Shrink ])
+    && known (shape u)
+    && not (symbolic_sizes (shape (nth u 0)) (marg u))
+  in
+  let moves = Indexing.memo () in
+  (* [x]'s element at the index [idx], under [x]'s views. *)
+  let rec under x idx =
+    if not (view x) then index x idx
+    else
+      let src = nth x 0 in
+      under src
+        (Indexing.apply_movement_op ~memo:moves (shape src) (marg x) idx)
+  in
+  (* Whether [x] views an elementwise operation whose lanes in the slice at
+     [idx] are distinct elements of it. *)
+  let rec base x = if view x then base (nth x 0) else x in
+  let distinct x idx =
+    view x
+    && elementwise (base x)
+    &&
+    let block = int_shape (List.drop (List.length idx) (shape x)) in
+    let element i = under x (List.map int (idx @ i)) in
+    let lanes = List.map element (product block) in
+    let at l = List.for_all is_literal (List.tl (src l)) in
+    let seen = Tbl.create 64 in
+    List.iter (fun l -> Tbl.replace seen l ()) lanes;
+    lanes <> [] && List.for_all at lanes && Tbl.length seen = List.length lanes
+  in
+  (* [x], views of an elementwise operation, as the operation on its sources
+     viewed alike. *)
+  let rec moved x =
+    if not (view x) then x
+    else
+      let e = moved (nth x 0) in
+      let viewed s = if whole s then s else mop (full s (shape e)) (marg x) in
+      replace e ~src:(List.map viewed (src e))
+  in
   let rec slice x idx =
     let seen = Option.value (Tbl.find_opt memo x) ~default:[] in
     match List.assoc_opt idx seen with
@@ -1114,29 +1163,22 @@ let slicer ~lanes ~bitcasts =
     | None ->
         let sl =
           if idx = [] then x
-          else if is Op.Permute x && elementwise (nth x 0) then
-            let e = nth x 0 in
-            let moved s =
-              if whole s then s else mop (full s (shape e)) (marg x)
-            in
-            slice (replace e ~src:(List.map moved (src e))) idx
-          else if elementwise x then
-            let part s =
-              if whole s then s else slice (full s (shape x)) idx
-            in
-            replace x ~src:(List.map part (src x))
+          else if distinct x idx then parts (moved x) idx
+          else if elementwise x then parts x idx
           else
             let block = List.drop (List.length idx) (shape x) in
-            if
-              lanes
-              && List.for_all (function Int _ -> true | Sym _ -> false) block
-            then
+            if lanes && known block then
               let lane i = index_ints x (idx @ i) in
               reshape (stack (List.map lane (product (int_shape block)))) block
             else index_ints x idx
         in
         Tbl.replace memo x ((idx, sl) :: seen);
         sl
+  (* The operation [x] on its sources' slices at [idx], which the caller has
+     decided to compute in its own lanes. *)
+  and parts x idx =
+    let part s = if whole s then s else slice (full s (shape x)) idx in
+    replace x ~src:(List.map part (src x))
   in
   slice
 
@@ -1156,12 +1198,12 @@ let permuted x order =
     | Permute o -> permute (nth x 0) (List.map (List.nth o) order)
     | _ -> permute x order
 
-(* A float sum of products on a renderer that computes on vectors runs along
-   its widest lane axis, the last of them on a tie ({!lower_reduce}'s runs),
-   which a conversion that differs along every lane axis computes whole
-   ({!Heuristic_host.conversion_lanes}). Where that is not its last wide
-   axis, [r] sums a source whose output axes put it last, its running sums
-   held in that order and permuted back once summed. *)
+(* A float sum of products on a renderer that computes on vectors runs along its
+   widest lane axis, the last of them on a tie ({!lower_reduce}'s runs), whose
+   lanes a conversion that differs along it computes at once
+   ({!Heuristic_host.conversion_lanes}). Where that is not its last wide axis,
+   [r] sums a source whose output axes put it last, its running sums held in
+   that order and permuted back once summed. *)
 let run_widest (_, (ren : Renderer.t)) r =
   let _, num_axes = reduce_arg r and inp = nth r 0 in
   let out = List.filteri (fun a _ -> a >= num_axes) (max_shape inp) in

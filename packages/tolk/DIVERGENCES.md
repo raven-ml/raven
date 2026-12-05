@@ -3617,8 +3617,14 @@ driver signals its own (D146).
   held in that order and permuted back once summed), with the axes of one
   lane after it, as one vector: each unrolled lane's products of a run are
   one vector of the run's lanes, in their order, the operation on its
-  operands' slices, through elementwise operations and, in a run of at
-  least 4 lanes, bitcasts that keep the lane count (as an MXFP4 code's
+  operands' slices, through elementwise operations, views (reshapes,
+  broadcasts, permutations, shrinks; `Indexing.apply_movement_op` moves each
+  lane's index) of one whose lanes in the run are distinct elements of it,
+  as the operation on its sources viewed alike, decided once for the view
+  (a conversion that a product's rows share converts each run in the run's
+  order, its loads' order where its value is stored along the run, where
+  lanes a broadcast repeats along the run read it computed whole), and, in
+  a run of at least 4 lanes, bitcasts that keep the lane count (as an MXFP4 code's
   decode), unless the run is narrower than a vector register
   (`Codegen.register_lanes`: 8 float32 lanes on AVX2, 4 on SSE or NEON)
   and the bitcast's lanes fill whole registers of its type
@@ -3691,7 +3697,23 @@ driver signals its own (D146).
   network written as vector literals back into that gather; the network of
   `__builtin_shufflevector`s takes its 8 x 8 x 4 tile (D188) from 88.0 to
   136.4 GFLOP/s (locked, min of 5), and in 16-byte pieces a float64 one from
-  22.3 to 16.2 cycles a step (llvm-mca).
+  22.3 to 16.2 cycles a step (llvm-mca). A view of an elementwise operation
+  sliced through it: a host product of bfloat16 operands widened to float32
+  (`r_4_16_16_4_64_4`, 16 by 256 by 256) converted its matrix's 64 lanes of
+  a step whole, in the order of its columns then its unrolled rows, gathered
+  from 64 scalar loads, and took each run of 16 apart again with a shuffle;
+  sliced, it converts each run of 16 in its loads' order, the matrix stored
+  along the run, and a step of two such products through `tanh` takes 0.97 M
+  instructions a call against 2.54 M (0.62 M over float32 operands,
+  callgrind on fudge), with the same bits. Decided once: a bitcast that every
+  row shares, sliced by runs since its 12 lanes leave a register part empty,
+  judged again over the rows' 48 broadcast lanes, which fill registers, was
+  computed whole and lane by lane, 12 scalar bitcasts and 32 scalar
+  multiply-adds where the run's vectors take 8. tinygrad until 3fd6f3d28 had the
+  same rule as "push all GEPs through ALUs" (`codegen/symbolic.py`), a lane
+  selection of an operation computed as the operation on its sources'
+  lanes; at the pin it computes every lane apart, where lane order never
+  arises.
 - **Rejected:** a power of two of lanes per vector, made for Clang 18.1.3's
   crash on rune's uint4 sort (D167), which was not from its vector and gains
   no speed; an odd number as vectors of powers of two and its last lane apart,
@@ -3715,7 +3737,11 @@ driver signals its own (D146).
   unrolled lanes multiplies vectors of its output lanes` (every case), `› a
   host sum whose last lane axis holds one lane multiplies vectors of the axis
   before it`, `› a host sum whose widest lane axis is not its last
-  multiplies vectors of the widest`, rune's `Lower_reduce`'s `GGUF's MXFP4
+  multiplies vectors of the widest`, `› a host sum of products converts a
+  conversion its rows share one run at a time`, `› a host sum of products
+  keeps a bitcast its rows share on vectors in runs narrower than a
+  register`, `› a host sum of products reads a run of its range's values
+  through views of their lanes`, rune's `Lower_reduce`'s `GGUF's MXFP4
   blocks › by one row, in runs of 4 rows on an AVX2 host, decode their
   codes whole`, `› a host product of operands stored along its sum gathers its
   vectors by a transpose of two-vector shuffles` (every case), `› a host selection
@@ -5546,10 +5572,23 @@ into D183, which holds its rule, its reason and its pins.
   divides it and keeps the unrolled lanes within 64 bytes of the reduce's
   type, if the budget holds: 8 beside a pair of float32 lanes, 4 beside 3.
   The budget holds a conversion to 64 lanes, counted, where a float sum of
-  products computes it a run at a time (D141), one that differs along every
-  upcast axis, at one output axis's lanes: gpt-oss's routed MXFP4 product
+  products computes it a run at a time (D141), one that differs along the
+  run's axis with all its lanes, at the run's lanes: gpt-oss's routed MXFP4 product
   then takes 4 experts by 16 rows, 8 of them gathered, unrolling 4 bytes of
-  codes beside their pairs.
+  codes beside their pairs. Where output axes tie for the widest, the run
+  takes the last of them, and the budget counts a conversion by runs only
+  where it differs along each with all its lanes, else whole: it may count
+  more lanes than the kernel computes (a product by a bfloat16 weight stored
+  across the run, both output axes upcast by 8, counts its conversion at 32
+  lanes where the kernel converts 8 at a time), never fewer.
+  Counted by runs, host products over narrow operands unroll their sums
+  further than when every conversion counted whole: 4 rows by 16 columns
+  over 16 float16 terms unrolls all 16, 2 rows by 256 columns over 3
+  bfloat16 terms its 3, and a rune product of 64 by 16 int8 terms by 256
+  columns runs in 117 k instructions a call against 185 k, its first call
+  (compiling) taking 50.4 M against 47.4 M; 64 by 8 bfloat16 by 256, 68 k
+  against 95 k and 67.1 M against 51.9 M (callgrind on fudge, Clang's own
+  time outside these counts).
   tinygrad upcasts output axes by 3 or 4 while 1024 elements remain and fewer
   than 32 lanes, by 4 a kernel that has none, and unrolls the next reduce axis
   only when it is at most 3 too. On 16-byte registers, SSE's and NEON's, a
@@ -5610,7 +5649,9 @@ into D183, which holds its rule, its reason and its pins.
   decodes a value no more times` (whose one exception, 17 rows of a narrow
   float on 32 registers of 64 bytes, says why), and `the host's lanes › on
   AVX2 a
-  recorded host kernel of few outputs takes its lanes` (`matvec_tall`); rune's
+  recorded host kernel of few outputs takes its lanes` (`matvec_tall`) and `›
+  on AVX2 a host product whose conversion runs along its output unrolls`
+  (both cases); rune's
   `Jit/linear-float32-3328x440-to-1792`; the tolk bench's `host/*/heuristic` rows
   and rune's compile bench `trig/sin-nested-8` on fudge. On rune: missing for
   a quantised product decoding a checkpoint's codes 16 at once on the host.

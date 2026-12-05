@@ -2687,10 +2687,13 @@ let lane_cases =
       equal int ~msg:"lanes" lanes
         (output_lanes (optimized (kernel name) avx2)))
 
-(* The most lanes a conversion of [s] computes at once: for each upcast axis
-   its value reads, the lanes holding distinct values, [n / gcd n d] of [n]
-   read as a quotient by [d], and none of a reduce's closed axes, whose lanes
-   are summed before it. *)
+(* The most lanes a conversion of [s] computes at once: the product, over each
+   upcast axis its value reads, of the lanes holding distinct values, [n / gcd n
+   d] of [n] read as a quotient by [d], and none of a reduce's closed axes,
+   whose lanes are summed before it. On a renderer that computes on vectors, a
+   float sum of products computes a conversion its product reads one run of its
+   widest output axis at a time, where the conversion holds every lane of each
+   output axis of that width: the run's lanes. *)
 let conversion_lanes s =
   let rec gcd a b = if b = 0 then a else gcd b (a mod b) in
   let upcast =
@@ -2728,12 +2731,38 @@ let conversion_lanes s =
           List.map (fun (r, n) -> (r, distinct n)) lanes
         else lanes
   in
+  let nodes = Ops.toposort ~calls:Skip (K.ast s) in
+  let reduces = List.filter (fun u -> Ops.op u = Op.Reduce) nodes in
+  let reduced r =
+    List.exists (fun red -> List.memq r (List.tl (Ops.src red))) reduces
+  in
+  let widest =
+    List.fold_left (fun w (r, n) -> if reduced r then w else max w n) 1 upcast
+  in
+  let products =
+    if (K.ren s).vector_lanes <= 1 then []
+    else
+      List.concat_map
+        (fun red ->
+          match Ops.arg red with
+          | Ops.Reduce { op = Op.Add; _ }
+            when Ops.op (Ops.nth red 0) = Op.Mul
+                 && List.mem (Ops.dtype red) Dtype.[ Float32; Float64 ] ->
+              Ops.toposort ~calls:Skip (Ops.nth red 0)
+          | _ -> [])
+        reduces
+  in
+  let lanes u =
+    let s = spread u in
+    let in_runs (r, n) =
+      reduced r || n < widest || List.assq_opt r s = Some n
+    in
+    if List.memq u products && List.for_all in_runs upcast then widest
+    else List.fold_left (fun n (_, l) -> n * l) 1 s
+  in
   List.fold_left
-    (fun most u ->
-      if Ops.op u <> Op.Cast then most
-      else max most (List.fold_left (fun n (_, l) -> n * l) 1 (spread u)))
-    1
-    (Ops.toposort ~calls:Skip (K.ast s))
+    (fun most u -> if Ops.op u <> Op.Cast then most else max most (lanes u))
+    1 nodes
 
 (* Recorded kernels on AVX2's file, with their conversions' most lanes as the
    rule states them. A product of halves converts the product of 16 columns
@@ -2748,6 +2777,73 @@ let conversion_cases =
     [ ("matmul_half", 64); ("gpt_oss_kv", 32); ("routed_tiles", 64) ]
     (fun (name, lanes) ->
       equal int lanes (conversion_lanes (optimized (kernel name) (16, 32))))
+
+(* Clang for AVX2, x86-64-v3, which renders without compiling. *)
+let clang_avx2 =
+  lazy
+    (Renderer.with_compiler
+       (Renderer.Compiler.v Fun.id)
+       (Cstyle.clang
+          {
+            Helpers.Target.device = "CPU";
+            renderer = "CLANG";
+            arch = "x86_64,x86-64-v3";
+            interface = "";
+            indices = "";
+          }))
+
+(* [k] as the hand-coded optimisations give it for Clang on AVX2, which computes
+   on vectors. *)
+let on_clang k =
+  let s = K.v k (Lazy.force clang_avx2) in
+  K.convert_loop_to_global s;
+  Heuristic.hand_coded_optimizations s
+
+(* [out[i, j] = sum_k float32 a[i, k] * float32 b[k, j]] over [rows] rows,
+   [depth] terms and [cols] columns, [a] and [b] of [dt]. *)
+let widened_product dt rows depth cols =
+  let open Ops.O in
+  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let out = param 0 Stdlib.(rows * cols) Dtype.Float32
+  and a = param 1 Stdlib.(rows * depth) dt
+  and b = param 2 Stdlib.(depth * cols) dt in
+  let i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int cols) [ 1 ]
+  and k = Ops.range ~axis_type:Weak (Ops.Int depth) [ 2 ] in
+  let wide p at = Ops.cast (Ops.index p [ at ]) Dtype.Float32 in
+  let sum =
+    Ops.reduce
+      (wide a ((i * int depth) + k) * wide b ((k * int cols) + j))
+      Add [ k ]
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index out [ (i * int cols) + j ]) sum) [ i; j ] ]
+
+(* The lanes [s] unrolls: the product of its upcast reduce axes. *)
+let unrolled_lanes s =
+  List.fold_left
+    (fun n i ->
+      match List.nth (K.full_shape s) i with Ops.Int m -> n * m | _ -> n)
+    1
+    (K.axes_of ~reduce:true s [ Ops.Axis_type.Upcast ])
+
+(* Products of narrow operands widened to float32 on Clang for AVX2, with the
+   lanes their sum unrolls and their conversions' most lanes. 4 rows by 16
+   columns over 16 float16 terms upcasts 2 rows by the 16 columns: the sum runs
+   along the columns, so the matrix's conversion computes a run of 16 lanes for
+   each unrolled term, the rows' 2 by 16 unrolled terms 32, and the whole sum
+   unrolls; counted whole, the matrix's 16 columns by 16 terms would take 256
+   lanes, past 64. 2 rows by 256 columns over 3 bfloat16 terms unrolls its 3
+   terms beside 32 columns by 2 rows. *)
+let runs_unroll =
+  cases "on AVX2 a host product whose conversion runs along its output unrolls"
+    ~id:(fun (dt, rows, depth, cols, _, _) ->
+      Format.asprintf "%a %dx%dx%d" Dtype.pp dt rows depth cols)
+    [ (Dtype.Float16, 4, 16, 16, 16, 32); (Dtype.Bfloat16, 2, 3, 256, 3, 16) ]
+    (fun (dt, rows, depth, cols, unrolled, converted) ->
+      let s = on_clang (widened_product dt rows depth cols) in
+      equal int ~msg:"unrolled lanes" unrolled (unrolled_lanes s);
+      equal int ~msg:"conversion lanes" converted (conversion_lanes s))
 
 let conversions_bounded =
   cases "on the host a conversion computes at most 64 lanes"
@@ -2769,19 +2865,6 @@ let iterations_bounded =
     (fun (name, k, file) ->
       at_most ~msg:name int ~than:512
         (iteration_lanes (optimized (Lazy.force k) file)))
-
-(* Clang for AVX2, x86-64-v3, which renders without compiling. *)
-let clang_avx2 =
-  lazy
-    (Renderer.with_compiler (Renderer.Compiler.v Fun.id)
-       (Cstyle.clang
-          {
-            Helpers.Target.device = "CPU";
-            renderer = "CLANG";
-            arch = "x86_64,x86-64-v3";
-            interface = "";
-            indices = "";
-          }))
 
 (* The lanes of each vector type a host source declares. *)
 let vector_types src =
@@ -5014,6 +5097,7 @@ let () =
                [
                  lane_cases;
                  conversion_cases;
+                 runs_unroll;
                  conversions_bounded;
                  iterations_bounded;
                  room_for_unroll;

@@ -109,15 +109,15 @@ let held ?upcast k (file : Renderer.registers) =
 (* A conversion computes as one vector the lanes upcast of every axis its value
    reads, and on the host the number of them decides whether a product unrolls
    its sum: gpt-oss's key and value projection, with a bfloat16 matrix of 512
-   columns, takes 1.9 times as long unrolled by 4, 128 lanes, as with no
-   unroll. So on the host a conversion takes at most [converted_lanes]. Its
-   lanes are those holding distinct values: [n] lanes of an axis read as a
-   quotient by [d] hold [n / gcd n d], as a block of rows reads its expert
-   once, and a reduce's lanes are summed before it. A float sum of products
-   computes a conversion that differs along every upcast axis one run at a
-   time ({!conversion_lanes}): MXFP4's decode, in gpt-oss's routed product,
-   so takes 4 experts by 16 rows unrolled by 8 codes, within this budget, and
-   ran 2-3 times as fast as in 4 experts by 3 rows unrolled by 4. *)
+   columns, takes 1.9 times as long unrolled by 4, 128 lanes, as with no unroll.
+   So on the host a conversion takes at most [converted_lanes]. Its lanes are
+   those holding distinct values: [n] lanes of an axis read as a quotient by [d]
+   hold [n / gcd n d], as a block of rows reads its expert once, and a reduce's
+   lanes are summed before it. A float sum of products computes a conversion
+   that differs along its widest output axis one run at a time
+   ({!conversion_lanes}): MXFP4's decode, in gpt-oss's routed product, so takes
+   4 experts by 16 rows unrolled by 8 codes, within this budget, and ran 2-3
+   times as fast as in 4 experts by 3 rows unrolled by 4. *)
 let converted_lanes = 64
 
 (* The most lanes a conversion of [k] computes at once once [upcast] and
@@ -175,12 +175,14 @@ let conversion_lanes ?upcast ?unroll k =
         Tbl.replace known u s;
         s
   in
-  (* A float sum of products on a renderer that computes on vectors computes
-     its product one run of its output's lanes at a time, for each unrolled
-     lane (D141's sums by runs), through the operations whose every source
-     holds all the lanes: a conversion that differs along every upcast axis
-     computes at most the lanes of one output axis, and one that a broadcast
-     repeats along some axis computes its own lanes whole. *)
+  (* A float sum of products on a renderer that computes on vectors computes its
+     product one run of its widest output axis at a time, for each unrolled lane
+     (D141's sums by runs), through elementwise operations and views of them
+     that read distinct lanes in a run: a conversion that differs along that
+     axis with all its lanes computes a run's lanes, and one that a broadcast
+     repeats along it computes its own lanes whole. Of widest axes of one width
+     the run takes one, so a conversion is counted by runs only where it differs
+     along each. *)
   let reduced r =
     List.exists (fun red -> List.memq r (List.tl (src red))) (K.reduceops k)
   in
@@ -197,12 +199,17 @@ let conversion_lanes ?upcast ?unroll k =
           | _ -> None)
         (K.reduceops k)
   in
+  let widest =
+    List.fold_left (fun w (r, n) -> if reduced r then w else max w n) 1 upcasts
+  in
+  let in_runs s =
+    List.for_all
+      (fun (r, n) -> reduced r || n < widest || List.assq_opt r s = Some n)
+      upcasts
+  in
   let converted u =
     let s = spread u in
-    if
-      List.exists (Nodes.mem u) by_runs
-      && List.for_all (fun (r, _) -> List.mem_assq r s) upcasts
-    then List.fold_left (fun n (r, l) -> if reduced r then n else max n l) 1 s
+    if List.exists (Nodes.mem u) by_runs && in_runs s then widest
     else List.fold_left (fun n (_, l) -> n * l) 1 s
   in
   List.fold_left

@@ -7226,6 +7226,158 @@ let runs_widest () =
     (List.assoc 0
        (Run.on_host prg [ (1, float_values x); (2, float_values w) ]))
 
+(* [out[i, j] = sum_k float32 a[i, k] * float32 b[k, j]] for [i] below 4, [j]
+   below 16 and [k] below [n], [a] and [b] bfloat16, [i] and [j] upcast whole
+   and [k] unrolled by 4: a step reads 4 rows of [b], each of 16 lanes, that
+   every row of [a] multiplies. *)
+let converted_kernel n =
+  let out = Shape.param ~shape:[ Int 64 ] 0 Float32 in
+  let a = Shape.param ~shape:[ Int (4 * n) ] 1 Bfloat16 in
+  let b = Shape.param ~shape:[ Int (16 * n) ] 2 Bfloat16 in
+  let open Ops.O in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+  let j = Ops.range ~axis_type:Weak (Int 16) [ 1 ] in
+  let k = Ops.range ~axis_type:Weak (Int n) [ 2 ] in
+  let wide x = Ops.cast x Float32 in
+  let product =
+    wide (Ops.index a [ (i * int n) + k ])
+    * wide (Ops.index b [ (k * int 16) + j ])
+  in
+  let sum = Ops.reduce product Op.Add [ k ] in
+  let split axis amount target =
+    Opt.Split { axis; amount; target; top = false }
+  in
+  Ops.sink
+    ~kernel:
+      (Ops.kernel_info
+         ~opts_to_apply:[ split 0 0 Upcast; split 0 0 Upcast; split 2 4 Upcast ]
+         ())
+    [ Ops.end_ (Ops.store (Ops.index out [ (i * int 16) + j ]) sum) [ i; j ] ]
+
+(* The sum runs along [j], and [b]'s conversion, which every row reads, computes
+   each run's 16 lanes as one vector in the order of its loads, [b] being stored
+   along [j]: no operation computes more lanes than a run. Converted whole, it
+   would hold the 64 lanes of a step in the order of [j] then [k] and take each
+   run apart. *)
+let converts_runs () =
+  let n = 16 in
+  let prg = Codegen.to_program (converted_kernel n) (Lazy.force host) in
+  let uops = Ops.src (Ops.nth prg 1) in
+  equal (list int) ~msg:"lanes of the operations on vectors" [ 16 ]
+    (List.sort_uniq compare
+       (List.map (fun (_, lanes, _) -> lanes) (vector_operations uops)));
+  let a = small_integers 3 (4 * n) and b = small_integers 4 (16 * n) in
+  let exact e =
+    let i = e / 16 and j = e mod 16 in
+    let s = ref 0 in
+    for q = 0 to n - 1 do
+      s := !s + (a.((i * n) + q) * b.((q * 16) + j))
+    done;
+    `Float (Float.of_int !s)
+  in
+  let values x = Array.map (fun v -> `Float (Float.of_int v)) x in
+  equal (array Dtypes.value) (Array.init 64 exact)
+    (List.assoc 0 (Run.on_host prg [ (1, values a); (2, values b) ]))
+
+(* [out[i, j] = sum_k a[i, k] * bitcast_f32 b[k, j]] for [i] and [j] below 4 and
+   [k] below 12, [a] float32 and [b] uint32, [i] and [j] upcast whole and [k]
+   unrolled by 3: a run of 4 lanes reads a bitcast of 12 lanes that every row
+   shares. *)
+let bitcast_kernel () =
+  let out = Shape.param ~shape:[ Int 16 ] 0 Float32 in
+  let a = Shape.param ~shape:[ Int 48 ] 1 Float32 in
+  let b = Shape.param ~shape:[ Int 48 ] 2 Uint32 in
+  let open Ops.O in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+  let j = Ops.range ~axis_type:Weak (Int 4) [ 1 ] in
+  let k = Ops.range ~axis_type:Weak (Int 12) [ 2 ] in
+  let product =
+    Ops.index a [ (i * int 12) + k ]
+    * Ops.bitcast (Ops.index b [ (k * int 4) + j ]) Float32
+  in
+  let sum = Ops.reduce product Op.Add [ k ] in
+  let split axis amount target =
+    Opt.Split { axis; amount; target; top = false }
+  in
+  Ops.sink
+    ~kernel:
+      (Ops.kernel_info
+         ~opts_to_apply:[ split 0 0 Upcast; split 0 0 Upcast; split 2 3 Upcast ]
+         ())
+    [ Ops.end_ (Ops.store (Ops.index out [ (i * int 4) + j ]) sum) [ i; j ] ]
+
+(* The bitcast that the rows share keeps its lanes on vectors, and so do the
+   products: no bitcast, product or multiply-add of float32 is computed lane by
+   lane, and every output adds its products exactly. *)
+let bitcasts_shared () =
+  let prg = Codegen.to_program (bitcast_kernel ()) (Lazy.force host) in
+  let apart u =
+    List.mem (Ops.op u) Op.[ Bitcast; Mul; Mulacc ]
+    && Shape.shape_opt u = Some []
+    && Dtype.equal (Ops.dtype u) Float32
+  in
+  equal (list op_w) ~msg:"float32 operations computed lane by lane" []
+    (List.map Ops.op (List.filter apart (Ops.src (Ops.nth prg 1))));
+  let a = small_integers 5 48 and b = small_integers 6 48 in
+  let exact e =
+    let i = e / 4 and j = e mod 4 in
+    let s = ref 0 in
+    for q = 0 to 11 do
+      s := !s + (a.((i * 12) + q) * b.((q * 4) + j))
+    done;
+    `Float (Float.of_int !s)
+  in
+  let floats = Array.map (fun v -> `Float (Float.of_int v)) a in
+  let bits =
+    Array.map
+      (fun v ->
+        let w = Int32.bits_of_float (Float.of_int v) in
+        `Int (Bigint.of_int (Int32.to_int w land 0xFFFF_FFFF)))
+      b
+  in
+  equal (array Dtypes.value) (Array.init 16 exact)
+    (List.assoc 0 (Run.on_host prg [ (1, floats); (2, bits) ]))
+
+(* [out[i, j] = sum_k a[i, k] * float32 (k + j)] for [i] and [j] below 4 and [k]
+   below 12, [i] and [j] upcast whole and [k] unrolled by 3: the product reads
+   its ranges' values, whose unrolled lanes are a stack of indices, no
+   elementwise operation, under the run's views. *)
+let arange_kernel () =
+  let out = Shape.param ~shape:[ Int 16 ] 0 Float32 in
+  let a = Shape.param ~shape:[ Int 48 ] 1 Float32 in
+  let open Ops.O in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+  let j = Ops.range ~axis_type:Weak (Int 4) [ 1 ] in
+  let k = Ops.range ~axis_type:Weak (Int 12) [ 2 ] in
+  let product = Ops.index a [ (i * int 12) + k ] * Ops.cast (k + j) Float32 in
+  let sum = Ops.reduce product Op.Add [ k ] in
+  let split axis amount target =
+    Opt.Split { axis; amount; target; top = false }
+  in
+  Ops.sink
+    ~kernel:
+      (Ops.kernel_info
+         ~opts_to_apply:[ split 0 0 Upcast; split 0 0 Upcast; split 2 3 Upcast ]
+         ())
+    [ Ops.end_ (Ops.store (Ops.index out [ (i * int 4) + j ]) sum) [ i; j ] ]
+
+(* A run whose views show a stack of lanes reads the stack's lanes: every output
+   adds its products exactly. *)
+let arange_runs () =
+  let prg = Codegen.to_program (arange_kernel ()) (Lazy.force host) in
+  let a = small_integers 7 48 in
+  let exact e =
+    let i = e / 4 and j = e mod 4 in
+    let s = ref 0 in
+    for k = 0 to 11 do
+      s := !s + (a.((i * 12) + k) * (k + j))
+    done;
+    `Float (Float.of_int !s)
+  in
+  let floats = Array.map (fun v -> `Float (Float.of_int v)) a in
+  equal (array Dtypes.value) (Array.init 16 exact)
+    (List.assoc 0 (Run.on_host prg [ (1, floats) ]))
+
 (* Each step's vectors of [w] along [j] are the columns of the 8 rows of 4 lanes
    it loads along the sum: they are computed by a transpose, in pieces of 2
    doubles, whose every vector takes lanes of at most two others, one shuffle
@@ -7692,6 +7844,18 @@ let vectors =
         "a host sum whose widest lane axis is not its last multiplies vectors \
          of the widest"
         runs_widest;
+      test
+        "a host sum of products converts a conversion its rows share one run \
+         at a time"
+        converts_runs;
+      test
+        "a host sum of products keeps a bitcast its rows share on vectors in \
+         runs narrower than a register"
+        bitcasts_shared;
+      test
+        "a host sum of products reads a run of its range's values through \
+         views of their lanes"
+        arange_runs;
       cases
         "a host product of operands stored along its sum gathers its vectors \
          by a transpose of two-vector shuffles" ~id:(Printf.sprintf "sum of %d")

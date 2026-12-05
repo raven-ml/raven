@@ -2030,6 +2030,10 @@ its lock and from samples the dashboard saw arrive.
 
 ### Tolk (new)
 
+- A host sum of products converts an operand its output rows share one run of
+  lanes at a time, and the hand-coded optimisations unroll such sums further:
+  a step of `bfloat16` products widened to `float32` takes 0.97 M instructions
+  a call where it took 2.54 M.
 - Outside a loop's or a call's body, a ready kernel that makes no storage runs
   first, so an update that writes over its arguments runs once its gradient is
   made; storage is counted by the whole buffer, through its views.
