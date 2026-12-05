@@ -1,9 +1,15 @@
 (* dune copies a suite's goldens beside its executable, which is where the suite
-   runs under dune test but not under dune exec. *)
+   runs under dune test but not under dune exec. Taken absolute as the suite
+   starts, since a test may change the working directory: where the runtime
+   cannot name the running program, as on FreeBSD, [Sys.executable_name] is the
+   command's name, as in [./test_golden.exe], relative to the directory the
+   suite started in. *)
+let dir =
+  let d = Filename.dirname Sys.executable_name in
+  if Filename.is_relative d then Filename.concat (Sys.getcwd ()) d else d
+
 let path file =
-  if Filename.is_relative file then
-    Filename.concat (Filename.dirname Sys.executable_name) file
-  else file
+  if Filename.is_relative file then Filename.concat dir file else file
 
 let read file = In_channel.with_open_bin (path file) In_channel.input_all
 let exists file = Sys.file_exists (path file)
