@@ -308,6 +308,33 @@ parts, each with its own state, against the conjugate of `Rune.grad`'s
 gradient: `sgd_step` moves `z` to `z - lr * conj g`, which descends the real
 objective.
 
+## Float32 parameters, bfloat16 compute
+
+A model can keep its parameters and state at `float32` and compute at
+`bfloat16` by casting the parameters where its objective reads them:
+`Rune.grad` then returns `float32` gradients, and the state is `float32` (the
+Half-Precision Leaves section of [`vega.mli`](../lib/vega.mli)). The step is
+the donated step above. Where `Rune.remat` stages each block, the remat takes
+the `float32` block and casts it inside:
+
+```ocaml
+let apply (b : _ Block.t) x = Nx.tanh (Nx.add (Nx.matmul x b.w) b.b)
+
+let block_s =
+  Nx.Ptree.(pair (instantiate (module Block)) tensor @-> returns tensor)
+
+let run (b, x) = apply (Nx.Ptree.cast (module Block) Nx.bfloat16 b) x
+
+let blocks (p : _ Model.t) x =
+  List.fold_left (fun x b -> Rune.remat block_s run (b, x)) x p.blocks
+```
+
+Compiled, the step holds each block's gradient in two bytes an element (the
+Compiled programs section of [`rune.mli`](../../rune/lib/rune.mli)). The
+Rematerialization section of rune's [Loops](../../rune/doc/04-loops.md) page
+says why the cast goes inside the remat, why each weight is cast once, and
+what a remat in a scan's step saves and holds.
+
 ## Skipping overflowed steps
 
 In float16 training, the loss is multiplied by a scale before the backward

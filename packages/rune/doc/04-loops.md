@@ -242,11 +242,50 @@ agree within 1e-12: true
 The derivatives of `remat s f` are `f`'s, so the two gradients agree to
 rounding.
 
-Under `Rune.jit` a remat's gradient that widens a narrower value, as that
-of a `float32` weight the remat casts to `bfloat16`, is stored narrow until
-it is read (the Compiled programs section of
-[`rune.mli`](../lib/rune.mli)), but a remat in a scan's step gains nothing,
-since the step returns that gradient, which keeps its type: write such
-layers as a list of remats applied in turn.
+Under `Rune.jit` the backward pass of a remat is a call compiled on its
+own, and a gradient it returns that widens a narrower value is stored narrow
+until it is read (the Compiled programs section of
+[`rune.mli`](../lib/rune.mli)). A model that keeps `float32` weights and
+computes at `bfloat16` uses this when each remat casts its own weights:
 
-<!-- quill bbd524b6ae2dd2b07543bfe27c579af5 -->
+```ocaml {.run}
+let block (w, x) = Nx.tanh (Nx.matmul x (Nx.cast Nx.bfloat16 w))
+
+let blocks ws x =
+  let s = Nx.Ptree.(pair tensor tensor @-> returns tensor) in
+  List.fold_left (fun x w -> Rune.remat s block (w, x)) x ws
+```
+
+```output
+val block :
+  ('a, 'b, 'c) Nx.t * (float, Nx.Dtype.bfloat16_elt, 'c) Nx.t ->
+  (float, Nx.Dtype.bfloat16_elt, 'c) Nx.t = <fun>
+val blocks :
+  ('a, 'b, 'c) Nx.t list ->
+  (float, Nx.Dtype.bfloat16_elt, 'c) Nx.t ->
+  (float, Nx.Dtype.bfloat16_elt, 'c) Nx.t = <fun>
+```
+
+The remat keeps its arguments: the `float32` weight, which the program holds
+anyway, and the input. The weight's gradient is the `float32` cast of a
+`bfloat16` gradient, so it is held in two bytes an element. A cast outside
+the remat, as in `Rune.remat s f (Nx.cast Nx.bfloat16 w, x)`, makes the
+`bfloat16` copy an argument, which the remat keeps from the forward pass to
+the backward pass.
+
+Cast each weight once in a remat. Two casts of one weight, as when a layer
+reads both `Nx.cast Nx.bfloat16 w` and the transpose of a second cast, give
+the weight the sum of two widened gradients. Only a cast of a narrower value,
+moved or assembled, is held narrow, so the sum is held at `float32`. One cast
+read twice gives one widened gradient.
+
+A remat in a scan's step saves the step's intermediates. Of each step the
+scan keeps the remat's arguments, and the backward pass computes the rest
+again. Under reverse mode the scan stacks the rows' gradients, each the
+`float32` cast of a `bfloat16` gradient, in two bytes an element. The stacked
+gradient holds every layer's at once until the update reads it, where
+`blocks` holds one layer's at a time. Slices of one stacked weight, each
+passed to a remat, cost more than the scan. A small step holds one and a half
+times each layer's `float32` weight.
+
+<!-- quill 0e01b710140b5d02fdbc14f4872942b7 -->
