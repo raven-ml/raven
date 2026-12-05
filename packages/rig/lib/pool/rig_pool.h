@@ -302,8 +302,8 @@ RIG_POOL_EXTERN int rig_pool_at_thread_exit(void (*drop)(void *), void *v);
    rig_pool_performance_cores (), read from any tree of files. Each function
    reads the files of a Linux host under the directory root, and a root of
    "" reads the host's own. The pool calls them on the host's files, and the
-   suite on trees it writes. They read on Linux, macOS and Windows, and are
-   -1 elsewhere. */
+   suite on trees it writes. They read wherever the C library is hosted,
+   and are -1 on a freestanding one, which reads no files. */
 
 /* rig_pool_cgroup_cpus (root) is ceil q of rig_pool_cores (), read under
    root from cgroup v2. The process's cgroup is the path of the line

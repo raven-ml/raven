@@ -86,10 +86,11 @@ void rig_pool_set_calloc(void *(*f)(size_t n, size_t size)) {
 /* Linux's files
 
    The cgroup quotas and the CPUs' ratings are plain reading of files,
-   compiled on Linux, macOS and Windows so that the suite runs them on each
-   of the three. */
+   compiled wherever the C library is hosted, and so reads files, so that
+   the suite runs them on every system it runs on: only Linux reads them
+   for the cores. */
 
-#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
+#if __STDC_HOSTED__
 
 /* The file [name] under [root], opened for reading, or NULL. */
 static FILE *open_under(const char *root, const char *name) {

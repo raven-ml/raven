@@ -130,6 +130,11 @@ Inside platform code, each conditional chooses by one kind of key:
   as glibc does `_POSIX_MONOTONIC_CLOCK`, supports it for compilation and
   perhaps at run time. The code then checks the call's failure at run time
   and fails loudly.
+- The C library's reads of files, `fopen` and the functions on a stream,
+  are keyed on `__STDC_HOSTED__`. No POSIX option covers ISO C's files.
+  ISO C sets the macro to 1 where its whole library is present, and
+  `-ffreestanding`, which Solo5's toolchain passes, sets it to 0: nolibc
+  declares `fopen` but has no `fgets` or `vfscanf`.
 - An operating system's own API is keyed on the system's name: `_WIN32`,
   `__APPLE__`, `__linux__`, `__FreeBSD__`.
 - The final `#else` uses the portable list alone, and gives the facility's
