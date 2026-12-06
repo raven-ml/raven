@@ -89,8 +89,10 @@ Add to your `dune` file:
 ```dune
 (executable
  (name main)
- (libraries raven))
+ (libraries kaun rune vega nx))
 ```
+
+`kaun` is the network, `rune` differentiates, `vega` is the optimizer and `nx` the arrays, as the [quickstart](docs/manual/quickstart.md) links them. A program that only needs arrays lists `nx`. The package `raven` installs the set and does not itself export modules.
 
 See the [installation guide](https://raven-ml.dev/docs/manual/installation/) for system dependencies and editor setup.
 
