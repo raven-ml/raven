@@ -4,6 +4,9 @@ All notable changes to Mynd are documented in this file.
 
 ## Unreleased
 
+- `Filter.erode` and `Filter.dilate` reduce a pixel's window in one step.
+  Their gradient over a wide footprint finishes: the float16 case of 47 by
+  47 taps was a chain of one comparison per tap and timed out.
 - Add `Mask.distance`, each pixel's Euclidean distance to its mask's
   nearest `true` pixel, computed exactly in integers and rounded once into
   the dtype, and `Mask.closest`, that pixel's index. Both compile and map.
