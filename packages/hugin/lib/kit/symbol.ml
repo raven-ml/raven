@@ -11,6 +11,9 @@ type t =
   | Square
   | Diamond
   | Triangle
+  | Triangle_down
+  | Triangle_left
+  | Triangle_right
   | Cross
   | Star
   | Wye
@@ -22,6 +25,9 @@ let circle = Circle
 let square = Square
 let diamond = Diamond
 let triangle = Triangle
+let triangle_down = Triangle_down
+let triangle_left = Triangle_left
+let triangle_right = Triangle_right
 let cross = Cross
 let star = Star
 let wye = Wye
@@ -66,6 +72,16 @@ let diamond_outline =
 let triangle_outline =
   let h = Float.sqrt (1. /. (3. *. sqrt3)) in
   closed [| (0., -2. *. h); (sqrt3 *. h, h); (-.sqrt3 *. h, h) |]
+
+(* The triangle turned by quarter turns, its coordinates swapped and negated so
+   that the turns are exact. A turn keeps an outline clockwise. *)
+let turned f =
+  let o = triangle_outline in
+  closed (Array.init 3 (fun i -> f o.xs.(i) o.ys.(i)))
+
+let triangle_down_outline = turned (fun x y -> (-.x, -.y))
+let triangle_left_outline = turned (fun x y -> (y, -.x))
+let triangle_right_outline = turned (fun x y -> (-.y, x))
 
 (* Five squares of side [2 r]. *)
 let cross_outline =
@@ -154,6 +170,9 @@ let path paint a s =
   | Square -> polygon paint k square_outline
   | Diamond -> polygon paint k diamond_outline
   | Triangle -> polygon paint k triangle_outline
+  | Triangle_down -> polygon paint k triangle_down_outline
+  | Triangle_left -> polygon paint k triangle_left_outline
+  | Triangle_right -> polygon paint k triangle_right_outline
   | Cross -> polygon paint k cross_outline
   | Star -> polygon paint k star_outline
   | Wye -> polygon paint k wye_outline
@@ -172,6 +191,9 @@ let pp ppf s =
     | Square -> "square"
     | Diamond -> "diamond"
     | Triangle -> "triangle"
+    | Triangle_down -> "triangle_down"
+    | Triangle_left -> "triangle_left"
+    | Triangle_right -> "triangle_right"
     | Cross -> "cross"
     | Star -> "star"
     | Wye -> "wye"

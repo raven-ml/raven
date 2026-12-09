@@ -14,7 +14,19 @@ let path = Testable.make ~pp:Path.pp ~equal:Path.equal
 let all =
   Symbol.
     [
-      circle; square; diamond; triangle; cross; star; wye; plus; times; asterisk;
+      circle;
+      square;
+      diamond;
+      triangle;
+      triangle_down;
+      triangle_left;
+      triangle_right;
+      cross;
+      star;
+      wye;
+      plus;
+      times;
+      asterisk;
     ]
 
 let open_ = Symbol.[ plus; times; asterisk ]
@@ -283,6 +295,9 @@ let order s =
         (square, 4);
         (diamond, 2);
         (triangle, 3);
+        (triangle_down, 3);
+        (triangle_left, 3);
+        (triangle_right, 3);
         (cross, 4);
         (star, 5);
         (wye, 3);
@@ -372,6 +387,17 @@ let triangle_up () =
       less ~msg:"apex" float_exact ~than:y0 y;
       equal ~msg:"apex over the base's middle" near ((x0 +. x1) /. 2.) x
   | pts -> failf "%d vertices" (List.length pts)
+
+(* [turned s t a] checks that [s] is [Symbol.triangle] turned by [t] radians on
+   screen, y pointing down, vertex by vertex, at every size and paint. *)
+let turned s t a =
+  List.iter
+    (fun paint ->
+      let pts = points (Symbol.path paint a s)
+      and up = points (Symbol.path paint a Symbol.triangle) in
+      let near = near_pt (rounding *. radius up) in
+      equal ~msg:(label s paint) (list near) (List.map (rotate t) up) pts)
+    paints
 
 (* A Greek cross of equal sides turns 270 degrees into each arm and 90 at each
    arm's two outer corners. *)
@@ -464,6 +490,15 @@ let symbols =
          a corner"
         diamond_triangles;
       test "triangle is equilateral, pointing up" triangle_up;
+      prop "triangle_down is triangle turned by a half turn"
+        ~examples:size_examples gen_size
+        (turned Symbol.triangle_down Float.pi);
+      prop "triangle_left is triangle turned by a quarter turn to the left"
+        ~examples:size_examples gen_size
+        (turned Symbol.triangle_left (-.Float.pi /. 2.));
+      prop "triangle_right is triangle turned by a quarter turn to the right"
+        ~examples:size_examples gen_size
+        (turned Symbol.triangle_right (Float.pi /. 2.));
       test "cross is five equal squares" cross_squares;
       test "star is regular, its inner corners on the lines joining its points"
         star_regular;
@@ -575,6 +610,9 @@ let comparing =
               "square";
               "diamond";
               "triangle";
+              "triangle_down";
+              "triangle_left";
+              "triangle_right";
               "cross";
               "star";
               "wye";

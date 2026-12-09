@@ -574,6 +574,9 @@ The changes most ported code meets:
 
 New:
 
+- `Symbol.triangle_down`, `Symbol.triangle_left` and `Symbol.triangle_right`
+  point the triangle down, left and right, so a direction that is a category
+  reads a symbol scale and has a legend.
 - The bundled Inter faces carry their copyright, trademark and licence notices,
   and hugin installs the licence as `LICENSE-Inter.txt`. SVG text falls back to
   `sans-serif` in a viewer that does not load its embedded face.

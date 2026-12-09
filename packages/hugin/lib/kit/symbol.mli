@@ -50,6 +50,15 @@ val diamond : t
 val triangle : t
 (** [triangle] is an equilateral triangle pointing up. *)
 
+val triangle_down : t
+(** [triangle_down] is {!triangle} turned by a half turn, pointing down. *)
+
+val triangle_left : t
+(** [triangle_left] is {!triangle} turned by a quarter turn, pointing left. *)
+
+val triangle_right : t
+(** [triangle_right] is {!triangle} turned by a quarter turn, pointing right. *)
+
 val cross : t
 (** [cross] is a Greek cross: five equal squares, one at the centre and one on
     each of its sides. *)
