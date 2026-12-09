@@ -269,8 +269,15 @@ let q8_0_values blocks =
    to 3 and 4 to 7; sub-blocks 4 to 7 the nibbles of bytes 8 to 11 under the top
    2 bits of bytes 0 to 3 and 4 to 7. Each 32 bytes of quants hold two
    sub-blocks, the low nibbles first. *)
-let q4_k_values blocks =
-  let b = split ~bytes:q4_k_bytes blocks in
+
+(* [q4_k_parts b] is the quants of the blocks [b], a view of their bytes of
+   shape [[| …; n; b; 4; 2; 32 |]], sub-block [2 i + j] at [i] then [j], then
+   the scale [d * sc] and the offset [-(dmin * m)] of each sub-block at float32,
+   of shape [[| …; n; b; 4; 2; 1 |]]. A value is its quant times the scale, plus
+   the offset. [d] and [dmin] have at most 11 significant bits, [sc] and [m] 6
+   and a quant 4, so both parts and a quant times its scale are exact at
+   float32, and a value rounds once, at its sum. *)
+let q4_k_parts b =
   let g = groups b in
   let k = Nx.scalar_like b in
   let low6 t = Nx.bitwise_and t (k 63) in
@@ -288,19 +295,24 @@ let q4_k_values blocks =
     join (low6 s0) (Nx.bitwise_or (Nx.bitwise_and s2 (k 15)) (top2 s0))
   in
   let m = join (low6 s1) (Nx.bitwise_or (Nx.rshift s2 4) (top2 s1)) in
+  let sub t = Nx.reshape (Array.append g [| 4; 2; 1 |]) t in
   let quants = (2 * half_bytes) + k_scale_size in
   let qs =
     Nx.reshape (Array.append g [| 4; 32 |]) (bytes b quants q4_k_bytes)
   in
-  let q =
-    Nx.reshape
-      (Array.append g [| 8; 32 |])
-      (Nx.swapaxes (-1) (-2) (Nx.bitcast Nx.uint4 qs))
-  in
-  rows g ~values:qk_k
-    (Nx.sub
-       (Nx.mul (per g 8 (Nx.mul (half b 0) sc)) (Nx.cast Nx.float32 q))
-       (per g 8 (Nx.mul (half b half_bytes) m)))
+  ( Nx.swapaxes (-1) (-2) (Nx.bitcast Nx.uint4 qs),
+    sub (Nx.mul (half b 0) sc),
+    sub (Nx.neg (Nx.mul (half b half_bytes) m)) )
+
+(* [q4_k_elements b] is the values of the blocks [b] at float32, over the axes
+   of their quants. *)
+let q4_k_elements b =
+  let q, scale, offset = q4_k_parts b in
+  Nx.add (Nx.mul (Nx.cast Nx.float32 q) scale) offset
+
+let q4_k_values blocks =
+  let b = split ~bytes:q4_k_bytes blocks in
+  rows (groups b) ~values:qk_k (q4_k_elements b)
 
 (* Q6_K: 16 sub-blocks of 16 values, each with an int8 scale [sc], of 6-bit
    quants [q] offset by 32, and a float16 [d]: a value is [d * sc * (q - 32)].
@@ -506,6 +518,15 @@ let stored ~wide ws w =
           scales = Some (Value (rows g ~values:(qk_k / q6_k_sub) d));
           blocks = [ k / q6_k_sub ];
         }
+  | Q4_K { blocks } when not wide ->
+      (* Its values over the axes of its quants: [k] as blocks, pairs of
+         sub-blocks, the two of a pair and their values. A compiler that fuses a
+         value's arithmetic into the sum then reads the quants where they lie.
+         With [k] merged into one axis it stores each sub-block's scale and
+         offset first. *)
+      let elements = q4_k_elements (split ~bytes:q4_k_bytes blocks) in
+      let inner = [ k / qk_k; 4; 2; 32 ] in
+      Stored { elements; inner; scales = None; blocks = [] }
   | Mxfp4 _ | Mxfp4_blocks _ | Q4_K _ | Iq4_nl _ ->
       Stored { elements = values w; inner = [ k ]; scales = None; blocks = [] }
 
@@ -749,12 +770,20 @@ let whole t =
       Array.for_all2 (fun (r : Nx_array.Move.range) d -> r.count = d) w s)
     (Nx.Prim.pieces (Nx.placement t) s)
 
-(* Whether {!stored} decodes [w] at float32 before the product. *)
-let decoded ~wide w =
+(* Whether {!experts} gathers the matrices its ids name before the product,
+   where {!stored} computes each element of [w] from its bytes: [w]'s values
+   decoded at float32, or a Q4_K stack's elements where [now ()] says the call
+   computes now: no interpretation receives its operations over no traced value,
+   and the whole stack's elements would be formed at each call. Traced, a
+   product of fewer rows than experts forms each element of the whole stack as
+   it sums it, in one kernel on sm_89, where the gathered form takes eight and
+   three times as long. *)
+let gathers ~wide ~now w =
   match w with
   | Mxfp4 _ -> wide
   | Q8_0 _ | Q6_K _ -> false
-  | Mxfp4_blocks _ | Q4_K _ | Iq4_nl _ -> true
+  | Q4_K _ -> wide || now ()
+  | Mxfp4_blocks _ | Iq4_nl _ -> true
 
 (* The weight enters as {!apply} reads it ({!stored}), the experts the groups
    of the rows segmented by [ids]. One {!stored} decodes at float32 first
@@ -772,16 +801,22 @@ let experts ~by ~sum ~acc ~out ?init ~ids w x =
   let ids = Nx.reshape [| p |] ids in
   let e = (shape w).(0) in
   let w, ids =
-    if decoded ~wide w && 0 < p && p < e && whole ids && not (experts_cut w)
-    then
-      let inside =
-        Nx.logical_and (Nx.greater_equal_s ids 0L)
-          (Nx.less_s ids (Int64.of_int e))
-      in
-      let at = Nx.where inside ids (Nx.zeros_like ids) in
-      let own = Nx.arange_at (Nx.beside ids) Nx.int64 0 p 1 in
-      (take ~axis:0 at w, Nx.where inside own (Nx.full_like ids (-1L)))
-    else (w, ids)
+    if not (0 < p && p < e && whole ids && not (experts_cut w)) then (w, ids)
+    else
+      (* The positions of the rows' own groups: a creation over no traced value,
+         untraced unless an interpretation stages the call. *)
+      let own = lazy (Nx.arange_at (Nx.beside ids) Nx.int64 0 p 1) in
+      let now () = Option.is_none (Nx.Prim.owner (Lazy.force own)) in
+      if not (gathers ~wide ~now w) then (w, ids)
+      else
+        let inside =
+          Nx.logical_and
+            (Nx.greater_equal_s ids 0L)
+            (Nx.less_s ids (Int64.of_int e))
+        in
+        let at = Nx.where inside ids (Nx.zeros_like ids) in
+        let own = Lazy.force own in
+        (take ~axis:0 at w, Nx.where inside own (Nx.full_like ids (-1L)))
   in
   let ws = shape w in
   let (Stored { inner; blocks; _ } as s) = stored ~wide ws w in

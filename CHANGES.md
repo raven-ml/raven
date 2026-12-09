@@ -224,6 +224,12 @@ New:
   `Kaun.Linear.apply`, `Kaun.Embedding.apply`, `Nx.matmul`, `Nx.contract`,
   `Nx.take` and `Nx.matmul_segments` read from its bytes, so a model holds it
   in a plain layer; `Nx_quant.find` gives the weight back.
+- A compiled `Nx_quant.apply` of a Q4_K weight to one row, and a compiled
+  `Nx_quant.apply_experts` of fewer rows than experts, read the blocks they sum
+  and store no decoded weight: one kernel each on a GPU. A call that computes
+  now, under `Rune.grad` or `Rune.vmap` too, still gathers the experts its ids
+  name: on the host, 8 positions of 256 experts take 16 ms gathered and 470 ms
+  over the whole stack.
 
 The [guide](https://github.com/raven-ml/raven/blob/main/packages/nx/doc/index.md)
 starts from a first program, and

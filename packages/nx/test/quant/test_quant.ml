@@ -344,21 +344,37 @@ let half =
           [ 0x0000; 0x8000; 0x7BFF; 0xFBFF; 0x0001; 0x83FF; 0x7C00; 0x7E00 ] );
     ]
 
-(* [gguf_bytes format count] is [count] blocks of [format]'s bytes, random but
-   for their float16 scales, drawn from [half]. *)
+(* A block's bytes: random most often, else all [0xFF], the largest codes, both
+   under float16 scales drawn from [half], or all zero, scales included. *)
+type filled = Random | Ones | Zeros
+
+let filled =
+  Gen.frequency
+    [
+      (6, Gen.constant Random); (1, Gen.constant Ones); (1, Gen.constant Zeros);
+    ]
+
+(* [gguf_bytes format count] is [count] blocks of [format]'s bytes, each
+   {!filled}. *)
 let gguf_bytes format count =
   let open Gen in
   let bytes = block_bytes format and fields = halves format in
   let+ b = array ~size:(constant (count * bytes)) (int_range 0 255)
-  and+ h = array ~size:(constant (count * List.length fields)) half in
-  List.iteri
-    (fun f at ->
-      for i = 0 to count - 1 do
-        let v = h.((i * List.length fields) + f) in
-        b.((i * bytes) + at) <- v land 255;
-        b.((i * bytes) + at + 1) <- v lsr 8
-      done)
-    fields;
+  and+ h = array ~size:(constant (count * List.length fields)) half
+  and+ fill = array ~size:(constant count) filled in
+  for i = 0 to count - 1 do
+    (match fill.(i) with
+    | Random -> ()
+    | Ones -> Array.fill b (i * bytes) bytes 255
+    | Zeros -> Array.fill b (i * bytes) bytes 0);
+    if fill.(i) <> Zeros then
+      List.iteri
+        (fun f at ->
+          let v = h.((i * List.length fields) + f) in
+          b.((i * bytes) + at) <- v land 255;
+          b.((i * bytes) + at + 1) <- v lsr 8)
+        fields
+  done;
   b
 
 let format = Gen.of_list ~pp:pp_format formats
@@ -525,16 +541,17 @@ let entry =
     ]
 
 (* An input whose last axis is [inputs] and whose batch axes broadcast against
-   [batch]: a vector, or rows behind [batch]'s last axes, each whole or of one,
-   or behind all of them and an axis of its own in front. *)
-let input ~batch ~inputs =
+   [batch]: a vector, or [m] rows, up to 3 by default, behind [batch]'s last
+   axes, each whole or of one, or behind all of them and an axis of its own in
+   front. *)
+let input ?(m = Gen.int_range 0 3) ~batch ~inputs () =
   let open Gen in
   let* shape =
     let+ vector = frequency [ (1, constant true); (4, constant false) ]
     and+ front = list ~size:(int_range 0 1) (int_range 1 2)
     and+ whole = list ~size:(constant (Array.length batch)) usually
     and+ drop = int_range 0 (Array.length batch)
-    and+ m = int_range 0 3 in
+    and+ m = m in
     let own = List.mapi (fun i w -> if w then batch.(i) else 1) whole in
     if vector then [| inputs |]
     else
@@ -566,7 +583,7 @@ let products =
   let open Gen in
   let* view, w = weight () in
   let lead, _, k = dims w in
-  let+ x = input ~batch:lead ~inputs:k in
+  let+ x = input ~batch:lead ~inputs:k () in
   (view, w, x)
 
 let pp_product ppf (view, w, X { x; _ }) =
@@ -608,6 +625,62 @@ let equation (type b) w (x : (float, b, Nx.host) Nx.t) :
   | dt ->
       Nx.cast dt
         (Nx.matmul (Nx.cast Nx.float32 x) (t (Nx_quant.dequant Nx.float32 w)))
+
+(* Q4_K. A weight's blocks hold the format's corners: a block of zero bytes, one
+   of the largest scale and min codes and quants, and float16 scales of either
+   sign, infinite and NaN. *)
+
+let cover_q4_k w =
+  let b =
+    match (w : _ Nx_quant.t) with
+    | Q4_K { blocks } -> Nx.to_array blocks
+    | _ -> [||]
+  in
+  let blocks =
+    List.init (Array.length b / 144) (fun i -> Array.sub b (i * 144) 144)
+  in
+  let half b at = b.(at) lor (b.(at + 1) lsl 8) in
+  let special h = h land 0x7C00 = 0x7C00 in
+  let has p = List.exists p blocks in
+  let _, _, k = dims w in
+  cover "no value" (blocks = []);
+  cover "one block per row" (k = 256 && blocks <> []);
+  cover "a zero block" (has (Array.for_all (Int.equal 0)));
+  cover "the largest scale and min codes"
+    (has (fun b -> Array.for_all (Int.equal 255) (Array.sub b 4 12)));
+  cover "a negative d"
+    (has (fun b ->
+         let d = half b 0 in
+         d land 0x8000 <> 0 && d land 0x7FFF <> 0 && not (special d)));
+  cover "an infinite or NaN d or dmin"
+    (has (fun b -> special (half b 0) || special (half b 2)))
+
+(* A Q4_K weight and one row for each of its matrices, or a vector. *)
+let one_row =
+  let open Gen in
+  let* view, w = weight ~format:(constant ~pp:pp_format Q4_K) () in
+  let lead, _, k = dims w in
+  let+ x = input ~m:(constant 1) ~batch:lead ~inputs:k () in
+  (view, w, x)
+
+(* Where each matrix meets one row, a Q4_K product sums [dequant]'s values: on
+   nx.cpu it has the bits of the row by the decoded weight. *)
+let one_row_law (_, w, X { x; _ }) =
+  cover_q4_k w;
+  cover "a vector" (Nx.ndim x = 1);
+  cover "a row" (Nx.ndim x > 1);
+  List.iter
+    (fun (F d) -> cover (D.name d.dtype) (D.name d.dtype = D.name (Nx.dtype x)))
+    fdts;
+  let stride a =
+    Iarray.get (Nx_array.Layout.strides (Nx.Prim.form x).layout) (Nx.ndim x - a)
+  in
+  cover "a row broadcast along a leading axis"
+    (Nx.ndim x >= 3 && Nx.numel x > 0 && stride 3 = 0);
+  cover "a row of negative strides" (Nx.numel x > 0 && stride 1 < 0);
+  equal (array int64)
+    (product_bits (equation w x))
+    (product_bits (Nx_quant.apply w x))
 
 (* Known blocks. A block's bytes are written from the format's layout and its
    values from the format's formula. *)
@@ -1408,44 +1481,86 @@ let applies_law ((f, n, b), cut) =
   | Mxfp4_blocks | Q4_K | Iq4_nl ->
       equal ~msg:"the positions of n rows" int (decoded + closing) got
 
+(* Pass-through interpretations. A value one holds is traced over the value
+   computed now, which its rule reads: it changes no element, and stages what it
+   reaches as a compiler does, a creation too where it reaches every
+   operation. *)
+
+type ('v, 's, 'd) Nx.Prim.payload +=
+  | Held : ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.Prim.payload
+
+type any_value = Any_value : ('v, 's, 'd) Nx.t -> any_value
+
+(* [x]'s value computed now, where [i] holds it, else [x]. *)
+let unheld i x = match Nx.Prim.payload i x with Some (Held v) -> v | _ -> x
+
+(* [x] held by [i]. *)
+let hold i x = Nx.Prim.traced i (Nx.Prim.form x) (Held x)
+
+(* [op] computed now over the values [i] holds, each result held by [i]. *)
+let pass_through i ~by op =
+  let op = Nx.Prim.map (fun x -> unheld i x) op in
+  let r = Nx.Prim.eval ~by op and ys = ref [] in
+  Nx.Prim.iter_results (fun y -> ys := Any_value y :: !ys) op r;
+  let ys = Array.of_list (List.rev !ys) in
+  Nx.Prim.results ~by
+    (fun k (f : _ Nx.Prim.form) ->
+      let (Any_value y) = ys.(k) in
+      match Nx.Prim.coerce f.dtype (Nx.Placement.devices f.placement) y with
+      | Some y -> Nx.Prim.traced i f (Held y)
+      | None -> failwith "a result of another dtype or set")
+    op
+
+(* [passing reach f] is [f i] for a pass-through interpretation [i] of
+   [reach]. *)
+let passing reach f = Nx.Prim.interpret ~name:"test.pass" reach pass_through f
+
 (* An expert product's format, input dtype, experts, rows and ids, in range,
-   repeated or not, and out of range. *)
+   repeated or not, and out of range; and whether the input is held by an
+   interpretation that reaches the values it traces, as a derivative's does. *)
 let decodes =
   let open Gen in
   with_pp
-    (fun ppf (f, f64, e, n, ids) ->
-      Format.fprintf ppf "%a, %s, %d experts of %d rows, ids [%s]" pp_format f
+    (fun ppf (f, f64, e, n, ids, held) ->
+      Format.fprintf ppf "%a, %s, %d experts of %d rows, ids [%s]%s" pp_format f
         (if f64 then "float64" else "float32")
         e n
-        (String.concat "; " (Array.to_list (Array.map Int64.to_string ids))))
+        (String.concat "; " (Array.to_list (Array.map Int64.to_string ids)))
+        (if held then ", held" else ""))
     (let* f = format in
      let* f64 = bool in
      let* e = int_range 1 6 in
      let+ n = int_range 1 2
      and+ ids =
        array ~size:(int_range 0 8) (map Int64.of_int (int_range (-1) e))
-     in
-     (f, f64, e, n, ids))
+     and+ held = bool in
+     (f, f64, e, n, ids, held))
 
-(* A product reads the stack of [e] experts as {!Nx_quant.apply} reads a
-   weight, whatever the ids: an MXFP4 weight summed at float32 and a Q8_0
-   one where they lie, decoding none; a Q6_K one by its unpacked quants,
-   fewer positions than decoding the stack; any other decoded: for fewer
-   positions [p] than experts, the [p] matrices the ids name, else all [e],
-   the ids whole on the one device.
-   The positions of [2 n] rows less those of [n] are the decoding's
-   alone. *)
-let decodes_law (f, f64, e, n, ids) =
+(* A product reads the stack of [e] experts as {!Nx_quant.apply} reads a weight,
+   whatever the ids: an MXFP4 weight summed at float32 and a Q8_0 one where they
+   lie, decoding none; a Q6_K one by its unpacked quants, fewer positions than
+   decoding the stack; a Q4_K one summed at float32 by its elements, and any
+   other decoded: for fewer positions [p] than experts, the elements or values
+   of the [p] matrices the ids name, else all [e], the ids whole on the one
+   device, the input held by an interpretation or not: it reaches no creation,
+   and the call computes now. The positions of [2 n] rows less those of [n] are
+   the decoding's alone. *)
+let decodes_law (f, f64, e, n, ids, held) =
   let p = Array.length ids in
+  cover "a Q4_K weight's elements, fewer positions than experts, the input held"
+    (f = Q4_K && (not f64) && 0 < p && p < e && held);
   let k = block_values f in
   let in_place = (f = Mxfp4 && not f64) || f = Q8_0 in
+  let elements = f = Q4_K && not f64 in
+  cover "a Q4_K weight's elements, fewer positions than experts"
+    (elements && 0 < p && p < e);
   cover "an MXFP4 weight read where it lies" (f = Mxfp4 && not f64);
   cover "a Q8_0 weight read where it lies" (f = Q8_0);
   cover "a Q6_K weight unpacked" (f = Q6_K);
   cover "a decoded weight, fewer positions than experts"
-    ((not in_place) && f <> Q6_K && p < e);
+    ((not in_place) && (not elements) && f <> Q6_K && p < e);
   cover "a decoded weight, more positions than experts"
-    ((not in_place) && f <> Q6_K && p > e);
+    ((not in_place) && (not elements) && f <> Q6_K && p > e);
   let named = List.sort_uniq compare (Array.to_list ids) in
   cover "a repeated id" (List.length named < p);
   let on t = Nx.place Counted_one.on t in
@@ -1454,12 +1569,14 @@ let decodes_law (f, f64, e, n, ids) =
     let w = random_weight ~format:f [| e; n'; k |] in
     let w = Nx_quant.place Counted_one.on w in
     let ids = on (Nx.create Nx.int64 [| p |] ids) in
+    let call (type b) (x : (float, b, _) Nx.t) =
+      let product x = Nx_quant.apply_experts ~ids w x in
+      if held then passing Values (fun i -> unheld i (product (hold i x)))
+      else product x
+    in
     C.reset ();
-    (if f64 then ignore (Nx.to_array (Nx_quant.apply_experts ~ids w (on x)))
-     else
-       ignore
-         (Nx.to_array
-            (Nx_quant.apply_experts ~ids w (on (Nx.cast Nx.float32 x)))));
+    if f64 then ignore (Nx.to_array (call (on x)))
+    else ignore (Nx.to_array (call (on (Nx.cast Nx.float32 x))));
     C.positions ()
   in
   let one n' =
@@ -1554,25 +1671,28 @@ let expert_product w ids x =
   let rows' = Nx.abs rows and picked' = Nx.abs picked in
   (by rows picked, by rows' picked', by (finite rows') (finite picked'))
 
-(* [got], [apply_experts ~ids w x] wherever it lies, flattened at float64,
-   is zeros at each row whose id is out of range, and else within the bound
-   of its product; a row whose finite terms reach {!overflows} may overflow
-   at float32 in one order and not another, and is not compared. *)
-let routed_rows ~at w ids x got =
+(* [got], [apply_experts ?init ~ids w x] wherever it lies, flattened at float64,
+   is [init]'s row, zeros without [init], at each row whose id is out of range,
+   and else within the bound of its product summed from [init]'s row; a row
+   whose finite terms reach {!overflows} may overflow at float32 in one order
+   and not another, and is not compared. *)
+let routed_rows ?init ~at w ids x got =
   let lead, n, k = dims w in
   let e = lead.(0) and id = Nx.to_array ids in
   let outside i = i < 0L || i >= Int64.of_int e in
   let outside =
     Array.init (Array.length id * n) (fun j -> outside id.(j / n))
   in
-  equal ~msg:"the rows of ids out of range" (array int64)
-    (Array.make (Array.length got) 0L)
-    (Array.mapi
-       (fun j v -> if outside.(j) then Int64.bits_of_float v else 0L)
-       got);
+  let init = Option.value init ~default:(Array.make (Array.length got) 0.) in
+  let kept a = Array.mapi (fun j v -> if outside.(j) then v else 0.) a in
+  equal ~msg:"the rows of ids out of range" (array float_exact) (kept init)
+    (kept got);
   let expected, bound, finite = expert_product w ids x in
   let skip j = outside.(j) || finite.(j) >= overflows k in
-  agrees_but ~at ~k skip expected bound got
+  agrees_but ~at ~k:(k + 1) skip
+    (Array.map2 ( +. ) expected init)
+    (Array.map2 (fun b i -> b +. Float.abs i) bound init)
+    got
 
 (* [t]'s elements at float64, in C order. *)
 let flat64 t = Nx.to_array (Nx.cast Nx.float64 t)
@@ -1754,6 +1874,109 @@ let experts_of ?(e = 4) ?(k = 256) format =
 
 module Mem_two = (val Nx.devices (List.init 2 Nx_support.memory))
 module Mem_three = (val Nx.devices (List.init 3 Nx_support.memory))
+
+(* A Q4_K stack and its routed rows; an init, or none; the devices the experts
+   are split over, 1 for a stack whole on the host; and whether the product is
+   asked for its sum. *)
+let q4_k_routed =
+  let open Gen in
+  let* ((_, w, ids, _) as c) =
+    draw_experts ~format:(constant ~pp:pp_format Q4_K) ()
+  in
+  let _, n, _ = dims w in
+  let rows = Array.fold_left ( * ) 1 (Nx.shape ids) * n in
+  let+ init = option (array ~size:(constant rows) (float_range (-8.) 8.))
+  and+ over = of_list ~pp:Format.pp_print_int [ 1; 1; 2; 4 ]
+  and+ sum = bool in
+  (c, init, over, sum)
+
+let pp_q4_k_routed ppf (c, init, over, sum) =
+  Format.fprintf ppf "@[<v>%a@,%s, experts over %d%s@]" pp_experts c
+    (if Option.is_some init then "an init" else "no init")
+    over
+    (if sum then ", ~sum:true" else "")
+
+(* A Q4_K stack routes as every format's does ({!experts_law}), from an init
+   too, with its experts whole or split over devices, the product closed or
+   asked for its sum and closed after: each row within the bound of its product,
+   summed from its row of the init, and a row out of range its row of the
+   init. *)
+let q4_k_routed_law ((_, w, ids, X { at; x }), init, over, sum) =
+  let lead, n, _ = dims w in
+  let e = lead.(0) and p = Nx.numel ids in
+  let id = Nx.to_array ids in
+  cover_q4_k w;
+  cover "no position" (p = 0);
+  cover "fewer positions than experts" (0 < p && p < e);
+  cover "as many positions as experts or more" (e > 0 && p >= e);
+  cover "an id out of range"
+    (Array.exists (fun i -> i < 0L || i >= Int64.of_int e) id);
+  cover "an init" (Option.is_some init);
+  cover "experts split over devices" (over > 1);
+  cover "experts split over devices, asked for the sum" (over > 1 && sum);
+  cover "experts whole, asked for the sum" (over = 1 && sum);
+  let shape = Array.append (Nx.shape ids) [| n |] in
+  let run (type d) (module S : Nx.Devices with type d = d) =
+    let on t = Nx.place S.on t in
+    let w = Nx_quant.place (if over = 1 then S.on else S.split ~axis:0) w in
+    let init =
+      Option.map
+        (fun i -> on (Nx.cast (Nx.dtype x) (Nx.create Nx.float64 shape i)))
+        init
+    in
+    let y = Nx_quant.apply_experts ?init ~sum ~ids:(on ids) w (on x) in
+    let y = Nx.place (Nx.Placement.closed (Nx.placement y)) y in
+    equal ~msg:"shape" (array int) shape (Nx.shape y);
+    (Option.map flat64 init, flat64 y)
+  in
+  let init, got =
+    match over with
+    | 4 -> run (module Mem)
+    | 2 -> run (module Mem_two)
+    | _ -> run (module Nx.Host : Nx.Devices with type d = Nx.host)
+  in
+  routed_rows ?init ~at w ids x got
+
+(* A Q4_K stack's product staged by a pass-through interpretation that reaches
+   every operation, as a compiler stages it, reads the whole stack, where the
+   call computed now gathers the matrices its ids name; staged by one whose rule
+   computes each operation now, it gathers. Either has the bits of the call
+   computed now, up to a NaN's sign and payload. *)
+let q4_k_staged_law ((_, w, ids, X { x; _ }), init, _, sum) =
+  let lead, n, _ = dims w in
+  let e = lead.(0) and p = Nx.numel ids in
+  let id = Nx.to_array ids in
+  cover "no position" (p = 0);
+  cover "fewer positions than experts" (0 < p && p < e);
+  cover "as many positions as experts" (e > 0 && p = e);
+  cover "more positions than experts" (p > e);
+  cover "a repeated id"
+    (List.length (List.sort_uniq compare (Array.to_list id)) < p);
+  cover "an id out of range"
+    (Array.exists (fun i -> i < 0L || i >= Int64.of_int e) id);
+  cover "an init" (Option.is_some init);
+  List.iter
+    (fun name -> cover (name ^ " rows") (D.name (Nx.dtype x) = name))
+    [ "float32"; "bfloat16"; "float16" ];
+  let shape = Array.append (Nx.shape ids) [| n |] in
+  let init =
+    Option.map
+      (fun i -> Nx.cast (Nx.dtype x) (Nx.create Nx.float64 shape i))
+      init
+  in
+  let now = Nx_quant.apply_experts ?init ~sum ~ids w x in
+  let staged =
+    passing Extent (fun i ->
+        unheld i (Nx_quant.apply_experts ?init ~sum ~ids w x))
+  in
+  let computed =
+    Nx.Prim.interpret ~name:"test.now" Extent
+      (fun _ ~by op -> Nx.Prim.eval ~by op)
+      (fun _ -> Nx_quant.apply_experts ?init ~sum ~ids w x)
+  in
+  equal ~msg:"staged" (array int64) (product_bits now) (product_bits staged);
+  equal ~msg:"computed now in an interpretation" (array int64)
+    (product_bits now) (product_bits computed)
 
 (* Where an expert product's weight lies: split along an axis over four, three
    or two devices, or cut along [n] over a mesh axis of two with copies along
@@ -2863,6 +3086,10 @@ let apply_group =
           equal (array int64)
             (product_bits (equation w x))
             (product_bits (Nx_quant.apply w x)));
+      prop ~count:300
+        "a Q4_K weight applied to one row has the bits of the row by its values"
+        (Gen.with_pp pp_product one_row)
+        one_row_law;
       (* The drawn products have at most 3 rows and 4 columns, which nx.cpu sums
          in lane order; these take chain order, more than 4 of each and 64
          outputs or more, over two blocks of each format. *)
@@ -3019,6 +3246,16 @@ let experts_group =
          at every format and dtype, and zeros for ids out of range"
         (Gen.with_pp pp_experts experts)
         experts_law;
+      prop ~count:300
+        "a Q4_K stack routes its rows within the bound, from an init, its \
+         experts whole or split over devices, its sum closed or asked for"
+        (Gen.with_pp pp_q4_k_routed q4_k_routed)
+        q4_k_routed_law;
+      prop ~count:300
+        "a Q4_K stack's product staged by an interpretation has the bits of \
+         the call computed now"
+        (Gen.with_pp pp_q4_k_routed q4_k_routed)
+        q4_k_staged_law;
       cases "apply_experts from an init sums each row from its own"
         ~id:format_name [ Q8_0; Mxfp4 ] (fun format ->
           let w, ids, x = experts_of format in
@@ -3047,7 +3284,7 @@ let experts_group =
           not_equal ~msg:"the product, then the bias, rounds twice"
             (array int64) (product_bits got)
             (product_bits (Nx.add (Nx_quant.apply_experts ~ids w x) init)));
-      prop ~count:300
+      prop ~count:600
         "an expert product decodes a matrix per slot, min (positions, \
          experts), or none read where it lies"
         decodes decodes_law;
@@ -3251,7 +3488,7 @@ let matrix_products =
       Format.fprintf ppf "%a@,init %b, sum %b" pp_product p init sum)
     (let* view, w = weight ~lead:(constant []) () in
      let _, _, k = dims w in
-     let+ x = input ~batch:[||] ~inputs:k and+ init = bool and+ sum = bool in
+     let+ x = input ~batch:[||] ~inputs:k () and+ init = bool and+ sum = bool in
      ((view, w, x), init, sum))
 
 let matrix_product_law ((_, w, X { x; _ }), init, sum) =

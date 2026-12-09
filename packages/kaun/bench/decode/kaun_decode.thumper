@@ -12,6 +12,9 @@
 # pending: wall_time of Gpt2/cuda/decode-step-at-128-width-256 and -width-65536, to record on a quiet machine
 # pending: wall_time of Quant/host/routed-product-of-8-experts-of-512-64-bfloat16-tokens, to record on a quiet machine
 # forced: blessed Gpt2/decode-step-cache-256 Gpt2/decode-step-cache-1024 Gpt2/decode-step-at-128-width-256 Gpt2/decode-step-at-128-width-1024 Gpt2/decode-step-at-128-width-4096 under load 11.5 on 14 cores
+# pending: wall_time of Quant/cuda/q4_k-experts-8-of-256-gate-and-up, to record on a quiet machine
+# pending: wall_time of Quant/cuda/q4_k-experts-8-of-256-down, to record on a quiet machine
+# pending: wall_time of Quant/cuda/q4_k-row-2048, to record on a quiet machine
 
 Gpt2/cuda/decode-step-at-128-width-256	wall_time	batch=4	n=20	1.395e-03	1.393e-03 1.394e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.396e-03 1.396e-03 1.396e-03 1.396e-03 1.397e-03 1.400e-03 1.401e-03 1.403e-03 1.418e-03
 Gpt2/cuda/decode-step-at-128-width-65536	wall_time	batch=4	n=20	1.520e-03	1.515e-03 1.517e-03 1.519e-03 1.520e-03 1.520e-03 1.520e-03 1.520e-03 1.520e-03 1.520e-03 1.520e-03 1.520e-03 1.521e-03 1.521e-03 1.521e-03 1.521e-03 1.521e-03 1.521e-03 1.528e-03 1.529e-03 1.543e-03

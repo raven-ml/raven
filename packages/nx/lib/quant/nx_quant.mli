@@ -246,6 +246,13 @@ val apply :
     instead, and holds the same bound, barring the partial sum's overflow or
     underflow.
 
+    A [Q4_K] weight summed at float32 is decoded over a view of its blocks, each
+    element [q * (d * sc) - dmin * m] rounded once: the value {!dequant} gives,
+    bit for bit, since both products and [(d * sc) * q] are exact at float32.
+    Where each matrix meets one row, a vector or one row of [x], a compiled
+    product forms each element as it sums it: it reads the quants where they lie
+    and stores no decoded weight.
+
     Raises [Invalid_argument] if [w] is read where it lies or unpacked on a
     set whose kernels decline that contraction, if [x] is 0-d, if [x]'s last
     axis is not [k], if the batch axes do not broadcast, or if [init]'s shape
@@ -295,10 +302,23 @@ val apply_experts :
     others. The sum needs kernels that compute a segmented contraction,
     block-scaled where {!apply}'s is, as nx.cpu's do.
 
-    Raises [Invalid_argument] if the sum lies on a set whose kernels decline
-    it, if [w] is not 3-d, if [x] does not have one axis more than [ids], if
-    [x]'s last axis is not [k], if [x]'s leading axes do not broadcast to
-    [ids]', or if [init]'s shape does not broadcast to the result's. *)
+    A [Q4_K] stack summed at float32 is read as a decoded one where the call
+    computes now, for [0 < p < e] positions whose ids lie whole on each device:
+    where an operation over no traced value, as the call's creation of
+    positions, reaches no interpretation and computes at the call ({!Nx.Prim}).
+    The [p] matrices the ids name are gathered and only their elements are
+    formed. Where an interpretation receives that creation, as a compiler stages
+    it, the stack stays whole: each position forms its expert's elements as it
+    sums them, and no matrix is gathered or decoded; compiled, that is one
+    kernel. An interpretation that stages a function even where it computes at
+    the call receives the creation too, as rune's [switch], [remat] and a root's
+    [solve] do eagerly: there the stack stays whole. Either form gives a row the
+    same bits on nx.cpu, nx.cuda and nx.metal.
+
+    Raises [Invalid_argument] if the sum lies on a set whose kernels decline it,
+    if [w] is not 3-d, if [x] does not have one axis more than [ids], if [x]'s
+    last axis is not [k], if [x]'s leading axes do not broadcast to [ids]', or
+    if [init]'s shape does not broadcast to the result's. *)
 
 val take : axis:int -> 'd Nx.int64_t -> 'd t -> 'd t
 (** [take ~axis p w] is the rows or matrices of [w] at the positions [p] along

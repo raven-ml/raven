@@ -2319,6 +2319,23 @@ let test_quantised_init () =
     (bits (Nx.add (jit (Nx_quant.apply w)) b))
     (bits (jit (Nx_quant.apply ~init:b w)))
 
+(* nx_quant.mli: an expert product of a Q4_K stack, for fewer positions than
+   experts, gives the same bits computed now, which gathers the matrices its ids
+   name, as traced by a derivative, whose primal reads the whole stack. *)
+let test_quantised_q4_k_routed () =
+  let e = 16 and n = 6 and m = 4 in
+  let w = Quants.weight Quants.Q4_K ~rows:(e * n) ~blocks:2 in
+  let blocks =
+    match w with Nx_quant.Q4_K { blocks } -> blocks | _ -> assert false
+  in
+  let stack = Nx_quant.q4_k (Nx.reshape [| e; n; Nx.dim 1 blocks |] blocks) in
+  let k = 2 * Quants.block_values Quants.Q4_K in
+  let x = Nx.create Nx.float32 [| m; k |] (spread 0.3 (m * k)) in
+  let ids = Nx.create Nx.int64 [| m |] [| 3L; 16L; 0L; 11L |] in
+  let product x = Nx_quant.apply_experts ~ids stack x in
+  let traced, _ = Rune.vjp' product x in
+  equal bits_t (bits (product x)) (bits traced)
+
 (* The gradient through [Nx.matmul_segments] from an [init], at float64: in
    [init], in [x], in [w] and in biases gathered by id as [init], it agrees with
    finite differences, and in [init] it is the cotangent, at a position out of
@@ -3948,6 +3965,8 @@ let () =
              test "through a Q8_0 product" (test_quantised Quants.Q8_0);
              test "through a Q6_K product" (test_quantised Quants.Q6_K);
              test "through a product from an init" test_quantised_init;
+             test "the primal of a Q4_K expert product traced is its eager bits"
+               test_quantised_q4_k_routed;
              prop ~count:40
                "through rows by their matrices from an init, against finite \
                 differences"

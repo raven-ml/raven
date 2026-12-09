@@ -3151,6 +3151,129 @@ let sums_of_products =
         (apart (sum_of_products_from Nx.bfloat16 64 40 ()));
     ]
 
+(* Q4_K products
+
+   A Q4_K weight enters a product summed at float32 as its values over the
+   quants' own axes ({!Nx_quant.apply}). Where each matrix meets one row, a row
+   by a weight or fewer routed rows than a stack's experts, sm_89's schedule
+   fuses the values' arithmetic into the one kernel of the sum, which reads the
+   blocks where they lie; compiled on the host, the product holds eager's
+   bound. *)
+
+let q4_k_k = 512
+
+(* [e] experts of [n] outputs by {!q4_k_k} inputs, finite. *)
+let q4_k_stack ~e ~n =
+  match
+    Rune_support.Quants.(weight Q4_K ~rows:(e * n) ~blocks:(q4_k_k / 256))
+  with
+  | Nx_quant.Q4_K { blocks } ->
+      let bytes = Nx.dim 1 blocks in
+      (Nx_quant.q4_k blocks, Nx_quant.q4_k (Nx.reshape [| e; n; bytes |] blocks))
+  | _ -> assert false
+
+(* [routed w ids x init] is each row of [x] by the matrix of the stack [w] its
+   id names, from its row of [init], summed at float64, a row out of range its
+   row of [init]; and how far a float32 sum of each may lie from it:
+   {!Nx.contract}'s bound from an init, [γ(k + 2, 2u) (Σ|x||v| + |init|)], and
+   the reference's own, [γ(k + 1, 2{^-52}) Σ|x||v|]. *)
+let routed w ids x init =
+  let p = Nx.dim 0 ids in
+  let f64 t = Nx.cast Nx.float64 t in
+  let rows t = Nx.reshape [| p; 1; q4_k_k |] (f64 t) in
+  let by a v =
+    let picked = Nx.take ~axis:0 ids v in
+    Nx.reshape [| p; -1 |] (Nx.matmul a (Nx.matrix_transpose picked))
+  in
+  let v = Nx_quant.dequant Nx.float64 w and init = f64 init in
+  let exact = Nx.add (by (rows x) v) init in
+  let mass = by (Nx.abs (rows x)) (Nx.abs v) in
+  let side =
+    Nx.add
+      (Nx.mul_s (Nx.add mass (Nx.abs init)) (gamma 0x1p-23 (q4_k_k + 2)))
+      (Nx.mul_s mass (gamma 0x1p-52 (q4_k_k + 1)))
+  in
+  (Nx.to_array exact, Nx.to_array side)
+
+let q4_k_products =
+  let bf16 t = Nx.cast Nx.bfloat16 t in
+  let dense, stack = q4_k_stack ~e:16 ~n:64 in
+  let ids = Nx.create D.Int64 [| 4 |] [| 3L; 16L; 0L; 11L |] in
+  let kernels f = List.length (Lowered.sources ~target:sm_89 f) in
+  let holds ~exact ~side f () =
+    Rune_support.Compiled.here ();
+    let near msg y =
+      Array.iteri
+        (fun i e ->
+          at_most float_exact
+            ~msg:(Printf.sprintf "%s at %d" msg i)
+            ~than:side.(i)
+            (Float.abs (y.(i) -. e)))
+        exact
+    in
+    near "eager" (Nx.to_array (f ()));
+    near "compiled" (Lowered.run f)
+  in
+  let row m =
+    let w, _ = q4_k_stack ~e:1 ~n:12 in
+    let x = draw D.Float32 (70 + m) [| m; q4_k_k |] in
+    let exact, side = Rune_support.Quants.reference x w in
+    holds ~exact:(Nx.to_array exact) ~side:(Nx.to_array side) (fun () ->
+        Nx_quant.apply w x)
+  in
+  let experts ids =
+    let _, w = q4_k_stack ~e:4 ~n:3 in
+    let p = Array.length ids in
+    let ids = Nx.create D.Int64 [| p |] ids in
+    let x = draw D.Float32 80 [| p; q4_k_k |] in
+    let init = draw D.Float32 81 [| p; 3 |] in
+    let exact, side = routed w ids x init in
+    holds ~exact ~side (fun () -> Nx_quant.apply_experts ~init ~ids w x)
+  in
+  group "Q4_K products"
+    [
+      test "one row by a weight is one kernel on sm_89" (fun () ->
+          let x = bf16 (draw D.Float32 60 [| 1; q4_k_k |]) in
+          equal int 1 (kernels (fun () -> Nx_quant.apply dense x)));
+      test
+        "fewer rows than a stack's experts on a set without kernels are one \
+         kernel on sm_89" (fun () ->
+          let module Bare = (val Nx.devices [ Nx_array_support.off_host () ]) in
+          let on t = Nx.place Bare.on t in
+          let x = on (bf16 (draw D.Float32 61 [| 4; q4_k_k |])) in
+          let stack = Nx_quant.place Bare.on stack in
+          equal int 1
+            (kernels (fun () -> Nx_quant.apply_experts ~ids:(on ids) stack x)));
+      test
+        "fewer rows than a stack's experts, captured on the host, are one \
+         kernel on sm_89" (fun () ->
+          let x = bf16 (draw D.Float32 61 [| 4; q4_k_k |]) in
+          equal int 1 (kernels (fun () -> Nx_quant.apply_experts ~ids stack x)));
+      (* A compiled call stages a creation, which no operand ties to it:
+         [Nx_quant.apply_experts] tells a staged call by it. *)
+      test "a creation in a compiled call is traced" (fun () ->
+          Rune_support.Compiled.here ();
+          let traced = ref false in
+          let f x =
+            let own = Nx.arange_at (Nx.beside x) Nx.int64 0 4 1 in
+            traced := Option.is_some (Nx.Prim.owner own);
+            x
+          in
+          ignore (Rune.jit' f (Nx.zeros Nx.float32 [| 2 |]));
+          equal bool true !traced);
+      test "one row by a weight holds its bound, compiled on the host" (row 1);
+      test "three rows by a weight hold their bound, compiled on the host"
+        (row 3);
+      test
+        "fewer rows than a stack's experts, one out of range, hold their bound \
+         from an init, compiled on the host"
+        (experts [| 2L; -1L; 0L |]);
+      test
+        "more rows than a stack's experts hold their bound from an init, \
+         compiled on the host"
+        (experts [| 2L; 0L; 4L; 2L; 1L; 3L; 2L; 0L; 1L |]);
+    ]
+
 let () =
   exit
     (run "Lower_reduce"
@@ -3180,6 +3303,7 @@ let () =
              few_rows;
            ];
          sums_of_products;
+         q4_k_products;
          work_bounds;
          cases;
        ])

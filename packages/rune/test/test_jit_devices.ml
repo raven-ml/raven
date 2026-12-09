@@ -828,6 +828,42 @@ let quant_vector set ~q6 ~whole =
       within ~bound:(Nx.mul_s mass (2. *. gamma 257)) eager jit
   | Raised m -> fail m
 
+(* [Nx_quant.apply_experts] of a Q4_K stack of 4 experts, whole on each device
+   or cut along its experts, by fewer rows than experts, one out of range, or by
+   more: within twice the bound of each side, the rows' products with their
+   experts' values summed at float32. *)
+let quant_routed set ~few ~whole =
+  let e = 4 and n = 3 and size = 144 in
+  let rows = e * n in
+  let b = Array.init (rows * size) (fun i -> ((i * 37) + (i / 7)) mod 256) in
+  (* Each block's float16 fields of either sign in [2^-9, 2^-4). *)
+  List.iter
+    (fun o ->
+      for j = 0 to rows - 1 do
+        b.((j * size) + o + 1) <- (0x18 + j) lor (j mod 2 * 0x80)
+      done)
+    [ 0; 2 ];
+  let w = Nx_quant.q4_k (Nx.create Nx.uint8 [| e; n; size |] b) in
+  let wp = Nx_quant.place (at set (if whole then On else Split 0)) w in
+  let id =
+    if few then [| 2L; -1L; 0L |] else [| 2L; 0L; 4L; 2L; 1L; 3L; 2L |]
+  in
+  let p = Array.length id in
+  let ids = Nx.create Nx.int64 [| p |] id in
+  let x = value ~seed:3 [| p; 256 |] in
+  let f ids x = Nx_quant.apply_experts ~ids wp x in
+  let on t = Nx.place (at set On) t in
+  let eager = f (on ids) (on x) in
+  match compiled f (on ids) (on x) with
+  | Value jit ->
+      let v = Nx.take ~axis:0 ids (Nx.abs (Nx_quant.dequant Nx.float64 w)) in
+      let rows = Nx.reshape [| p; 1; 256 |] (Nx.abs (Nx.cast Nx.float64 x)) in
+      let mass =
+        Nx.reshape [| p; n |] (Nx.matmul rows (Nx.matrix_transpose v))
+      in
+      within ~bound:(Nx.mul_s mass (2. *. product 257)) eager jit
+  | Raised m -> fail m
+
 (* Gradients
 
    The gradient of a loss over a batch cut across the devices, under jit, lies
@@ -3786,6 +3822,22 @@ let () =
                              (false, false);
                              (true, true);
                              (true, false);
+                           ])
+                       [ 2; 4 ]);
+                 test "Q4_K experts by their rows over two and four devices"
+                   (fun () ->
+                     Compiled.here ();
+                     List.iter
+                       (fun n ->
+                         List.iter
+                           (fun (few, whole) ->
+                             over n
+                               { law = (fun s -> quant_routed s ~few ~whole) })
+                           [
+                             (true, true);
+                             (true, false);
+                             (false, true);
+                             (false, false);
                            ])
                        [ 2; 4 ]);
                ];

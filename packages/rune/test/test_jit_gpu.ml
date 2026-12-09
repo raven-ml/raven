@@ -3038,6 +3038,109 @@ let quant_law c =
   Compiled.here ();
   near "compiled on the host" (compiled w x)
 
+(* A Q4_K weight by one bfloat16 row, and a Q4_K stack of 16 experts by 4 rows,
+   one out of range, as a decode step multiplies its projections and its routed
+   experts: compiled on the GPU each is one kernel, which forms the values as it
+   sums them and reads the blocks where they lie, within {!Nx.contract}'s bound
+   of the float64 reference product, as eager is. The routed product is so
+   compiled on a set with kernels and on the host too: traced, it reads the
+   whole stack, its ids and rows arguments or captured, where a call computed
+   now gathers the experts its ids name. *)
+let q4_k_one_row () =
+  let d, (module S) = on_gpu () in
+  let e = 16 and n = 64 in
+  let blocks =
+    match Quants.weight Quants.Q4_K ~rows:(e * n) ~blocks:2 with
+    | Nx_quant.Q4_K { blocks } -> blocks
+    | _ -> assert false
+  in
+  let dense = Nx_quant.q4_k blocks in
+  let stack = Nx_quant.q4_k (Nx.reshape [| e; n; Nx.dim 1 blocks |] blocks) in
+  let x = Nx.cast Nx.bfloat16 (value ~seed:7 [| 4; 512 |]) in
+  let id = [| 3L; 16L; 0L; 11L |] in
+  let ids = Nx.create Nx.int64 [| 4 |] id in
+  let near msg (exact, side) y =
+    let e = Nx.to_array exact and b = Nx.to_array side in
+    let y = Nx.to_array (Nx.cast Nx.float64 (host y)) in
+    Array.iteri
+      (fun i e ->
+        below
+          ~msg:(fun () -> Printf.sprintf "%s at %d" msg i)
+          ~than:(b.(i) +. Float.min_float)
+          (Float.abs (y.(i) -. e)))
+      e
+  in
+  let row i t = Nx.slice [ Nx.R (i, i + 1) ] t in
+  let one_kernel msg f =
+    let y, kernels = Tolk.Realize.kernels (fun () -> host (f ())) in
+    equal ~msg int 1 (List.length kernels);
+    y
+  in
+  let on t = Nx.place S.on t in
+  let reference = Quants.reference (row 0 x) dense in
+  near "eager, one row" reference (Nx_quant.apply dense (row 0 x));
+  near "compiled, one row" reference
+    (one_kernel "one row's kernels" (fun () ->
+         Rune.jit' (Nx_quant.apply (Nx_quant.place S.on dense)) (on (row 0 x))));
+  let routed msg y =
+    Array.iteri
+      (fun i g ->
+        if g < 0L || g >= Int64.of_int e then
+          equal
+            ~msg:(msg ^ ", a row out of range")
+            bits_t
+            (bits (Nx.zeros Nx.bfloat16 [| 1; n |]))
+            (bits (row i y))
+        else
+          let matrix =
+            Nx_quant.q4_k
+              (Nx.slice
+                 [ Nx.I (Int64.to_int g) ]
+                 (Nx.reshape [| e; n; Nx.dim 1 blocks |] blocks))
+          in
+          near msg (Quants.reference (row i x) matrix) (row i y))
+      id
+  in
+  routed "eager, routed" (Nx_quant.apply_experts ~ids stack x);
+  let placed = Nx_quant.place S.on stack in
+  routed "compiled, routed"
+    (one_kernel "the routed rows' kernels" (fun () ->
+         Rune.jit
+           Nx.Ptree.(tensor @-> tensor @-> returns tensor)
+           (fun ids x -> Nx_quant.apply_experts ~ids placed x)
+           (on ids) (on x)));
+  (* Traced, the product reads the whole stack on a set with kernels too, where
+     a call computed now gathers the experts its ids name. *)
+  let at_most_kernels msg f =
+    let y, kernels = Tolk.Realize.kernels (fun () -> host (f ())) in
+    at_most ~msg int ~than:1 (List.length kernels);
+    y
+  in
+  let routed_jit (module K : Nx.Devices) =
+    let placed = Nx_quant.place K.on stack and on t = Nx.place K.on t in
+    at_most_kernels "the routed rows' kernels" (fun () ->
+        Rune.jit
+          Nx.Ptree.(tensor @-> tensor @-> returns tensor)
+          (fun ids x -> Nx_quant.apply_experts ~ids placed x)
+          (on ids) (on x))
+  in
+  routed "compiled, routed, on a set with kernels"
+    (routed_jit (Nx.devices ~kernels:(module Nx_cuda) [ d ]));
+  (* The ids and rows captured, no argument of the compiled call, which stages
+     the product all the same. *)
+  let captured (module K : Nx.Devices) =
+    let placed = Nx_quant.place K.on stack and on t = Nx.place K.on t in
+    let ids = on ids and x = on x in
+    at_most_kernels "the captured routed rows' kernels" (fun () ->
+        Rune.jit'
+          (fun init -> Nx_quant.apply_experts ~init ~ids placed x)
+          (on (Nx.zeros Nx.bfloat16 [| 4; n |])))
+  in
+  routed "compiled, routed, captured, on a set with kernels"
+    (captured (Nx.devices ~kernels:(module Nx_cuda) [ d ]));
+  Compiled.here ();
+  routed "compiled, routed, on the host" (routed_jit (module Nx.Host))
+
 (* A Value scale on the first operand, batch axes and both of a Prim Contract
    in the partial form, within the contraction's bound of eager's. *)
 let partial_side_a () =
@@ -4096,6 +4199,10 @@ let () =
            @ q8_0_special
            @ [
                q8_0_rows;
+               test
+                 "a Q4_K weight by one row and a Q4_K stack by fewer rows than \
+                  experts are one kernel each and hold the bound"
+                 q4_k_one_row;
                test "a Value scale on the first operand in the partial form"
                  partial_side_a;
                test

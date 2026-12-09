@@ -97,6 +97,7 @@
  (locks %{workspace_root}/gpu)
  (libraries
   nx
+  nx.cuda
   nx_kernel_cases
   nx_quant
   nx_rng_support
@@ -269,6 +270,7 @@
  (libraries
   nx
   nx_array
+  nx_array_support
   nx_kernel
   nx_quant
   rune

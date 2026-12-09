@@ -381,6 +381,77 @@ let tokens_product ~n ~weights ~tokens ~activations at =
   | Bfloat16 -> call (Nx.cast Nx.bfloat16 x)
   | Float32 -> call x
 
+(* Q4_K products on a GPU at the shapes of a mixture of 256 experts, compiled,
+   by bfloat16 rows. A decode step routes a token to 8 experts: the gate and up
+   projection, [[| 256; 512; 2048 |]], multiplies the token's row at each, the
+   down projection, [[| 256; 2048; 512 |]], each expert's own row, and a dense
+   projection of [[| 2048; 2048 |]] the token's row. Each matrix meets one row,
+   so a product forms each value as it sums it and reads the 8 matrices' blocks,
+   4.7 MB of a stack's 151 MB, where they lie. A call takes the next of 32 sets
+   of 8 ids, no id in two sets, or the next of 64 dense matrices, so that it
+   reads its blocks from memory: one set called again reads them from the GPU's
+   cache. *)
+
+(* Q4_K blocks of [shape] rows of [k] values, scales of one over random 6-bit
+   fields and quants, in storage of their own. *)
+let q4_k_blocks shape ~k =
+  let s = Array.append shape [| k / 256 |] in
+  let part = function
+    | Random len -> random (Array.append s [| len |])
+    | Fixed b ->
+        let len = Array.length b in
+        let lead = Array.make (Array.length s) 1 in
+        Nx.broadcast_to (Array.append s [| len |])
+          (Nx.create Nx.uint8 (Array.append lead [| len |]) b)
+  in
+  let parts = List.map part [ Fixed one; Fixed one; Random 140 ] in
+  Nx.copy
+    (Nx.reshape (Array.append shape [| -1 |]) (Nx.concatenate ~axis:(-1) parts))
+
+(* [rows] bfloat16 rows of [k] values, at [at]. *)
+let bfloat16_rows at ~key shape =
+  own at
+    (Nx.cast Nx.bfloat16 (Nx.Rng.normal ~key:(Nx.Rng.key key) Nx.float32 shape))
+
+let q4_k_experts ~n ~k ~rows at =
+  let experts = 256 and routed = 8 and sets = 32 in
+  let w = Nx_quant.place at (Nx_quant.q4_k (q4_k_blocks [| experts; n |] ~k)) in
+  let ids =
+    Array.init sets (fun j ->
+        own at
+          (Nx.init Nx.int64 [| routed |] (fun i ->
+               Int64.of_int (j + (sets * i.(0))))))
+  in
+  let x = bfloat16_rows at ~key:7 [| rows; k |] in
+  let f =
+    Rune.jit
+      Nx.Ptree.(tensor @-> tensor @-> returns tensor)
+      (fun ids x -> Nx_quant.apply_experts ~ids w x)
+  in
+  ignore (lowered "q4_k experts" (fun () -> f ids.(0) x));
+  let turn = ref 0 in
+  fun () ->
+    let ids = ids.(!turn mod sets) in
+    incr turn;
+    Nx.sync (f ids x)
+
+let q4_k_row ~n at =
+  let matrices = 64 in
+  let blocks = q4_k_blocks [| matrices; n |] ~k:n in
+  let ws = Array.init matrices (fun j -> own at (Nx.slice [ Nx.I j ] blocks)) in
+  let x = bfloat16_rows at ~key:8 [| 1; n |] in
+  let f =
+    Rune.jit
+      Nx.Ptree.(tensor @-> tensor @-> returns tensor)
+      (fun blocks x -> Nx_quant.apply (Nx_quant.q4_k blocks) x)
+  in
+  ignore (lowered "q4_k row" (fun () -> f ws.(0) x));
+  let turn = ref 0 in
+  fun () ->
+    let w = ws.(!turn mod matrices) in
+    incr turn;
+    Nx.sync (f w x)
+
 (* A product made at a placement of any set: its one call, waited for. *)
 type product = { at : 'd. 'd Nx.Placement.t -> unit -> unit }
 
@@ -465,15 +536,25 @@ let metal () =
     ]
   else []
 
+let q4_k devices =
+  [
+    on devices "q4_k experts, 8 of 256, gate and up"
+      { at = (fun at -> q4_k_experts ~n:512 ~k:2048 ~rows:1 at) };
+    on devices "q4_k experts, 8 of 256, down"
+      { at = (fun at -> q4_k_experts ~n:2048 ~k:512 ~rows:8 at) };
+    on devices "q4_k row, 2048" { at = (fun at -> q4_k_row ~n:2048 at) };
+  ]
+
 let quant () =
+  let devices () = Nx.devices [ Lazy.force gpu ] in
   let gpu =
     match List.find_opt opens [ "cuda"; "amd" ] with
     | None -> []
     | Some vendor ->
         [
           ( vendor,
-            products ~tokens:[ 1; 512 ] ~n:16384 ~many:gpu_many (fun () ->
-                Nx.devices [ Lazy.force gpu ]) );
+            products ~tokens:[ 1; 512 ] ~n:16384 ~many:gpu_many devices
+            @ q4_k devices );
         ]
   in
   (("host", host) :: metal ()) @ gpu
