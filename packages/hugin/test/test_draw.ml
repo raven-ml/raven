@@ -196,6 +196,104 @@ let legends d =
          | _ -> None)
        d)
 
+(* Leaves on the page *)
+
+(* A leaf a picture paints: the row its innermost tag gives it, if one does,
+   whether it fills, its colour, and the points of its path on the page, control
+   points included. *)
+type leaf = {
+  row : int option;
+  filled : bool;
+  colour : Color.t;
+  pts : float list;
+}
+
+let pp_leaf ppf l =
+  Format.fprintf ppf "{row %a; %s; %a; %a}"
+    Format.(pp_print_option pp_print_int)
+    l.row
+    (if l.filled then "fill" else "stroke")
+    Color.pp l.colour
+    Format.(pp_print_list ~pp_sep:pp_print_space (fun ppf -> fprintf ppf "%h"))
+    l.pts
+
+(* [leaf ~tol] compares leaves, points within [tol]. *)
+let leaf ~tol =
+  Testable.make ~pp:pp_leaf ~equal:(fun a b ->
+      a.row = b.row && a.filled = b.filled
+      && Color.equal a.colour b.colour
+      && List.equal (fun u v -> Float.abs (u -. v) <= tol) a.pts b.pts)
+
+let page_points m path =
+  let pt x y acc =
+    let q = P2.transform m (P2.v x y) in
+    P2.y q :: P2.x q :: acc
+  in
+  List.rev
+    (Path.fold
+       ~move:(fun acc x y -> pt x y acc)
+       ~line:(fun acc x y -> pt x y acc)
+       ~cubic:(fun acc a b c d x y -> pt x y (pt c d (pt a b acc)))
+       ~close:Fun.id [] path)
+
+(* [leaves p] is the leaves [p] paints, in order: an instance of a stamp is its
+   picture moved, with the stamp's colours. *)
+let leaves p =
+  let rec go row m fill stroke acc (p : Picture.t) =
+    let leaf filled own c path =
+      let colour = Option.value c ~default:own in
+      { row; filled; colour; pts = page_points m path } :: acc
+    in
+    match p with
+    | Fill f -> leaf true f.color fill f.path
+    | Stroke s -> leaf false s.color stroke s.path
+    | Group ps -> List.fold_left (go row m fill stroke) acc ps
+    | Transform t -> go row Affine.(m * t.m) fill stroke acc t.picture
+    | Tag { tag = { rows = Rows a; _ }; picture = Stamp s } ->
+        stamp
+          (fun i -> Some a.(i))
+          m fill stroke acc
+          (s.xs, s.ys, s.scales, s.fills, s.strokes, s.picture)
+    | Tag { tag = { rows = Rows [| r |]; _ }; picture } ->
+        go (Some r) m fill stroke acc picture
+    | Stamp s ->
+        stamp
+          (fun _ -> row)
+          m fill stroke acc
+          (s.xs, s.ys, s.scales, s.fills, s.strokes, s.picture)
+    | Tag { picture; _ } | Clip { picture; _ } | Opacity { picture; _ } ->
+        go row m fill stroke acc picture
+    | Empty | Glyphs _ | Image _ -> acc
+  and stamp row m fill stroke acc (xs, ys, scales, fills, strokes, p) =
+    let acc = ref acc in
+    Array.iteri
+      (fun i x ->
+        let k = match scales with Some a -> a.(i) | None -> 1. in
+        let m = Affine.(m * translate x ys.(i) * scale k k) in
+        let pick cs own =
+          match cs with Some cs -> Some cs.(i) | None -> own
+        in
+        acc := go (row i) m (pick fills fill) (pick strokes stroke) !acc p)
+      xs;
+    !acc
+  in
+  List.rev (go None Affine.id None None [] p)
+
+(* [mark_leaves d] is the leaves the mark [mark_id] paints in [d]. *)
+let mark_leaves d = List.concat_map leaves (outermost mark_id d)
+
+(* [turned_about p a l] is [l] turned by the angle [a] of the page about [p]. *)
+let turned_about p a l =
+  let x = P2.x p and y = P2.y p in
+  let m = Affine.(translate x y * rotate (-.a) * translate (-.x) (-.y)) in
+  let rec map = function
+    | u :: v :: rest ->
+        let q = P2.transform m (P2.v u v) in
+        P2.x q :: P2.y q :: map rest
+    | _ -> []
+  in
+  { l with pts = map l.pts }
+
 (* Witnesses *)
 
 let color = Testable.make ~pp:Color.pp ~equal:Color.equal
@@ -630,9 +728,316 @@ let dot_at ?stroke () = layer [ dot ?stroke ~x:(const 0.5) ~y:(const 0.5) () ]
 let painted f =
   (page ~theme:transparent f, Coord.point (panel f).projection 0.5 0.5)
 
+(* Symbols that cover the middle of their point, filled at [stacked_size]. *)
+let covering =
+  Symbol.
+    [
+      circle;
+      square;
+      diamond;
+      triangle;
+      triangle_down;
+      triangle_left;
+      triangle_right;
+      cross;
+      star;
+      wye;
+    ]
+
+let stacked_size = 400.
+
+(* [stacked rows] is the pixel at the middle of the panel of dots of the
+   [(symbol, angle)] [rows], filled with a colour each, all at that point, and
+   the pixel there of the dot of the last row alone. Their scales hold every
+   row's category, so that both figures have one layout and paint the last row
+   alike. *)
+let stacked rows =
+  let n = List.length rows in
+  let labels = Array.init n (Printf.sprintf "r%d") in
+  let domain = Scale.Labels labels in
+  let colour = Scale.band ~domain ()
+  and shape =
+    Scale.band ~domain ~symbols:(Array.of_list (List.map fst rows)) ()
+  in
+  let angles = Array.of_list (List.map snd rows) in
+  let dots ks =
+    let ls = Array.map (fun k -> labels.(k)) ks in
+    dot ~size:(const stacked_size) ~fill:(strings ~scale:colour ls)
+      ~symbol:(strings ~scale:shape ls)
+      ~angle:(num (f64 (Array.map (fun k -> angles.(k)) ks)))
+      ~x:(const 0.5) ~y:(const 0.5) ()
+  in
+  let at f =
+    let img, mid = painted f in
+    levels_at img mid
+  in
+  (at (dots (Array.init n Fun.id)), at (dots [| n - 1 |]))
+
+(* [returns a] is [true] iff a symbol of [a] comes back after another. *)
+let returns a =
+  let n = Array.length a in
+  let back i =
+    i + 1 < n
+    && (not (Symbol.equal a.(i) a.(i + 1)))
+    && Array.exists (Symbol.equal a.(i)) (Array.sub a (i + 2) (n - i - 2))
+  in
+  List.exists back (List.init n Fun.id)
+
+let row_order rows =
+  let angles = List.map snd rows in
+  cover "a symbol comes back after another"
+    (returns (Array.of_list (List.map fst rows)));
+  cover "the rows share an angle"
+    (List.for_all (Float.equal (List.hd angles)) angles);
+  cover "the rows' angles differ"
+    (List.exists (fun a -> not (Float.equal (List.hd angles) a)) angles);
+  let all, last = stacked rows in
+  equal (array int) last all
+
+(* Turned dots *)
+
+let every_symbol =
+  Symbol.
+    [
+      circle;
+      square;
+      diamond;
+      triangle;
+      triangle_down;
+      triangle_left;
+      triangle_right;
+      cross;
+      star;
+      wye;
+      plus;
+      times;
+      asterisk;
+    ]
+
+let tol = 1e-9
+
+(* [turned_dots ?stroke ?angle rows] is dots of the [(symbol, x, y)] [rows], x
+   and y on the unit domain, each symbol a category of its own. *)
+let turned_dots ?stroke ?angle ?(varied = false) rows =
+  let labels =
+    Array.of_list (List.mapi (fun i _ -> Printf.sprintf "r%d" i) rows)
+  in
+  let symbols = Array.of_list (List.map (fun (s, _, _) -> s) rows) in
+  let shape = Scale.band ~domain:(Labels labels) ~symbols () in
+  let at f = num ~scale:unit_scale (f64 (Array.of_list (List.map f rows))) in
+  (* Varied rows each take their own colour and size. *)
+  let fill, size =
+    if not varied then (None, None)
+    else
+      ( Some (strings labels),
+        Some
+          (num
+             (f64
+                (Array.of_list
+                   (List.mapi (fun i _ -> Float.of_int (i + 1)) rows)))) )
+  in
+  layer
+    [
+      dot ?stroke ?angle ?fill ?size
+        ~symbol:(strings ~scale:shape labels)
+        ~x:(at (fun (_, x, _) -> x))
+        ~y:(at (fun (_, _, y) -> y))
+        ();
+    ]
+
+(* [turned_about_rows f rows angle l] is the leaf [l] of the dots [f] of [rows],
+   drawn at angle 0, turned by its row's angle about its row's point. *)
+let turned_about_rows f rows angle l =
+  let r = Option.get l.row in
+  let _, x, y = List.nth rows r in
+  turned_about (Coord.point (panel f).projection x y) (angle r) l
+
+let gen_turned =
+  let row =
+    Gen.triple
+      (Gen.of_list ~pp:Symbol.pp every_symbol)
+      (Gen.float_range 0. 1.) (Gen.float_range 0. 1.)
+  in
+  Gen.pair
+    (Gen.triple
+       (Gen.list ~size:(Gen.int_range 1 4)
+          (Gen.pair row (Gen.float_range (-7.) 7.)))
+       Gen.bool Gen.bool)
+    Gen.bool
+
+let one_figure ((rows, constant, stroked), varied) =
+  cover "rows of their own colour and size" (varied && List.length rows > 1);
+  cover "rows of one colour and size" (not varied);
+  let angles = Array.of_list (List.map snd rows) and rows = List.map fst rows in
+  let stroke = if stroked then Some (const Color.red) else None in
+  let angle r = if constant then angles.(0) else angles.(r) in
+  let channel =
+    if constant then const angles.(0)
+    else num (f64 (Array.of_list (List.mapi (fun i _ -> angle i) rows)))
+  in
+  let upright = turned_dots ?stroke ~varied rows in
+  let expected =
+    List.map
+      (turned_about_rows upright rows angle)
+      (mark_leaves (drawn upright))
+  in
+  (* A stroke alone outlines; a fill with a stroke paints both. *)
+  let per_row = if stroked && varied then 2 else 1 in
+  equal ~msg:"leaves per row" int
+    (per_row * List.length rows)
+    (List.length expected);
+  equal
+    (list (leaf ~tol))
+    expected
+    (mark_leaves (drawn (turned_dots ?stroke ~varied ~angle:channel rows)))
+
 let dots =
   group "dot"
     [
+      prop "a row's picture is its picture at angle 0 turned about its point"
+        ~examples:
+          [
+            ( ([ ((Symbol.triangle, 0.5, 0.5), Float.pi /. 2.) ], true, false),
+              false );
+            ( ( [
+                  ((Symbol.square, 0.2, 0.3), 1.); ((Symbol.plus, 0.6, 0.4), -2.);
+                ],
+                false,
+                true ),
+              true );
+          ]
+        gen_turned one_figure;
+      cases "an angle of 0. draws what no angle draws"
+        ~id:(fun (s, _) -> s)
+        [ ("circles", None); ("symbols", Some (strings [| "a"; "b"; "a" |])) ]
+        (fun (_, symbol) ->
+          let dots ?angle () =
+            drawn
+              (dot ?symbol ?angle
+                 ~x:(num (f64 [| 1.; 2.; 3. |]))
+                 ~y:(num (f64 [| 1.; 2.; 3. |]))
+                 ())
+          in
+          equal drawing (dots ()) (dots ~angle:(const 0.) ());
+          equal drawing (dots ()) (dots ~angle:(num (f64 [| 0.; 0.; 0. |])) ()));
+      test "triangle turned by a quarter turn clockwise paints triangle_right"
+        (fun () ->
+          let at ?angle s =
+            mark_leaves
+              (drawn
+                 (layer
+                    [
+                      dot ?angle ~symbol:(const s)
+                        ~x:(num (f64 [| 1.; 2. |]))
+                        ~y:(num (f64 [| 1.; 2. |]))
+                        ();
+                    ]))
+          in
+          equal
+            (list (leaf ~tol))
+            (at Symbol.triangle_right)
+            (at ~angle:(const (-.Float.pi /. 2.)) Symbol.triangle));
+      cases "an angle is of the page, whatever the scales"
+        ~id:(fun (s, _) -> s)
+        [
+          ( "reversed x",
+            ( Scale.linear ~domain:(0., 10.) ~reverse:true (),
+              fun v -> 1. -. (v /. 10.) ) );
+          ("log x", (Scale.log ~domain:(1., 10.) (), Float.log10));
+        ]
+        (fun (_, (scale, normalise)) ->
+          let v = [| 1.; 3.; 9. |] in
+          let ten = Scale.linear ~domain:(0., 10.) () in
+          (* Each leaf's points less its row's point. *)
+          let relative scale normalise =
+            let f =
+              layer
+                [
+                  dot
+                    ~angle:(num (f64 [| 0.5; 1.; 2. |]))
+                    ~symbol:(const Symbol.triangle)
+                    ~x:(num ~scale (f64 v))
+                    ~y:(num ~scale:ten (f64 v))
+                    ();
+                ]
+            in
+            let point r =
+              Coord.point (panel f).projection (normalise v.(r)) (v.(r) /. 10.)
+            in
+            List.map
+              (fun l ->
+                let p = point (Option.get l.row) in
+                let rec less = function
+                  | u :: w :: rest ->
+                      (u -. P2.x p) :: (w -. P2.y p) :: less rest
+                  | _ -> []
+                in
+                { l with pts = less l.pts })
+              (mark_leaves (drawn f))
+          in
+          equal
+            (list (leaf ~tol))
+            (relative ten (fun v -> v /. 10.))
+            (relative scale normalise));
+      test "a row whose angle is missing is dropped" (fun () ->
+          let rows a =
+            List.filter_map
+              (fun l -> l.row)
+              (mark_leaves
+                 (drawn
+                    (layer
+                       [
+                         dot
+                           ~angle:(num (f64 a))
+                           ~x:(num (f64 [| 1.; 2.; 3. |]))
+                           ~y:(num (f64 [| 1.; 2.; 3. |]))
+                           ();
+                       ])))
+          in
+          equal (list int) [ 0; 2 ] (rows [| 1.; nan; 2. |]));
+      test "an angle with a title raises" (fun () ->
+          raises_match Exn.invalid_arg (fun () ->
+              dot
+                ~angle:(num ~title:"a" (f64 [| 1. |]))
+                ~x:(const 0.5) ~y:(const 0.5) ()));
+      cases "a swatch keeps a constant angle and unbinds one bound to data"
+        ~id:fst
+        [
+          ("constant", (const (-.Float.pi /. 2.), Symbol.triangle_right));
+          ("data", (num (f64 [| 1.; 2. |]), Symbol.triangle));
+        ]
+        (fun (_, (angle, shown)) ->
+          let swatches ?angle s =
+            let is_legend (t : Picture.tag) =
+              List.mem (Nx.Ptree.Path.Field "legend")
+                (Nx.Ptree.Path.segments t.id)
+            in
+            List.concat
+              (collect
+                 (function
+                   | Picture.Tag { tag; picture } when is_legend tag ->
+                       Some (leaves picture)
+                   | _ -> None)
+                 (drawn
+                    (dot ?angle ~symbol:(const s)
+                       ~fill:(strings [| "a"; "b" |])
+                       ~x:(num (f64 [| 1.; 2. |]))
+                       ~y:(num (f64 [| 1.; 2. |]))
+                       ())))
+          in
+          let unrow l = { l with row = None } in
+          equal
+            (list (leaf ~tol))
+            (List.map unrow (swatches shown))
+            (List.map unrow (swatches ~angle Symbol.triangle)));
+      prop
+        "the last row is painted over the others, whatever its symbol and angle"
+        ~examples:[ Symbol.[ (square, 0.); (circle, 0.); (square, 0.) ] ]
+        (Gen.list ~size:(Gen.int_range 1 6)
+           (Gen.pair
+              (Gen.of_list ~pp:Symbol.pp covering)
+              (Gen.of_list [ 0.; 0.5; 1. ])))
+        row_order;
       test "a dot is a circle 0.6 em across" (fun () ->
           match tags mark_id (drawn (dot_at ())) with
           | [ (_, p) ] ->

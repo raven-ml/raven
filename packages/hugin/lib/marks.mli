@@ -13,6 +13,7 @@ val dot :
   ?opacity:('o, float) channel ->
   ?size:(float, float) channel ->
   ?symbol:(string, Symbol.t) channel ->
+  ?angle:(float, float) channel ->
   ?fx:(string, string) channel ->
   ?fy:(string, string) channel ->
   x:('x, float) channel ->

@@ -48,6 +48,14 @@
       within a panel are {e normalised}: [0.] at its left or bottom edge and
       [1.] at its right or top edge, whatever its coordinate system, which maps
       them into the panel's box ({!Coord}).
+    - {b Angles.} An angle of a figure is in radians and turns counter-clockwise
+      on the page, from rightward towards upward, so [Float.pi /. 2.] turns a
+      text that reads rightward into one that reads upward. It turns what is
+      drawn about the point it is placed at, and it is an angle of the page,
+      whatever the panel's scales and coordinate system. Pictures are in the
+      y-down plane, where {!Affine.rotate} turns clockwise, so a draw function
+      turns a picture by the angle [a] with
+      [Picture.transform (Affine.rotate (-.a))].
     - {b Argument order.} Functions that build on a figure take it last, so
       [f |> title s |> coord c] chains.
     - {b Titles.} Titles are strings. Where styles, colours and sub- or
@@ -439,6 +447,7 @@ val dot :
   ?opacity:('o, float) channel ->
   ?size:(float, float) channel ->
   ?symbol:(string, Symbol.t) channel ->
+  ?angle:(float, float) channel ->
   ?fx:(string, string) channel ->
   ?fy:(string, string) channel ->
   x:('x, float) channel ->
@@ -453,6 +462,14 @@ val dot :
     through it take the symbols their scale sets ({!Scale.symbols}), or else
     those of {!Symbol.filled} if the dot is filled and of {!Symbol.stroked} if
     it is outlined only.
+
+    [angle] turns each symbol about its row's point ({!section-conventions}), by
+    default not at all. It is a value ({!Role.value}): it reads no scale and
+    yields no guide, and a legend's swatch keeps a constant angle. The turn is
+    measured from the symbol as {!Symbol} draws it: {!Symbol.triangle} points
+    up, so [~angle:(const (-.Float.pi /. 2.))] points it right, and a bearing
+    [b], clockwise from north, is the angle [-.b]. A turn that maps a symbol
+    onto itself draws it unchanged, as a third of a turn does a triangle.
 
     Dots are reduced by {!Mark.raster}. *)
 

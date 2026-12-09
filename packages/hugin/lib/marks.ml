@@ -183,64 +183,140 @@ let make name ?reduce ?coord ?shape ?swatch l draw =
 
 (* Dots *)
 
+let angle_role = Role.value ~name:"angle"
+
+(* [turn a p] is [p] turned by the angle [a] of the page about the origin. *)
+let turn a p = if a = 0. then p else Path.transform (Affine.rotate (-.a)) p
+
+(* [runs same n] is the runs of consecutive indices below [n] that [same]
+   relates to the first of their run, as [(start, stop)] pairs, [stop]
+   excluded. *)
+let runs same n =
+  let rec go acc start i =
+    if i >= n then List.rev (if start < n then (start, n) :: acc else acc)
+    else if same start i then go acc start (i + 1)
+    else go ((start, i) :: acc) i (i + 1)
+  in
+  go [] 0 0
+
+(* [single rows] is the angle of every row if they share one. *)
+let single rows =
+  match Mark.get rows angle_role with
+  | None -> Some 0.
+  | Some [||] -> Some 0.
+  | Some a when Array.for_all (Float.equal a.(0)) a -> Some a.(0)
+  | Some _ -> None
+
 let draw_dot rows =
   let th = Mark.theme rows in
   let xs, ys = Mark.points rows in
   let fills = fills rows ~default:(Theme.accent th)
   and strokes = strokes rows in
   let paint = match fills with Some _ -> `Fill | None -> `Stroke in
-  (* Dots of one size draw a glyph of that size, so that the stamp's instances
-     are copies of it, which renderers draw fastest; dots of several sizes scale
-     a glyph of unit area. *)
-  let area, scales =
-    match Mark.get rows Role.size with
-    | Some areas
-      when Array.exists (fun a -> not (Float.equal a areas.(0))) areas ->
-        (1., Some (Array.map Float.sqrt areas))
-    | Some areas when Array.length areas > 0 -> (areas.(0), None)
-    | Some _ | None -> (dot_area rows, None)
+  let areas = Mark.get rows Role.size in
+  let varied =
+    match areas with
+    | Some a -> Array.exists (fun v -> not (Float.equal v a.(0))) a
+    | None -> false
+  in
+  (* The area of every row if they share one. *)
+  let area =
+    match areas with
+    | Some a when Array.length a > 0 -> a.(0)
+    | Some _ | None -> dot_area rows
   in
   let pen = Stroke.v (em rows outline_em) in
-  let glyph symbol =
-    let path = Symbol.path paint area symbol in
+  (* [glyph f s path] fills [path] with [f] and outlines it with [s], each where
+     the mark paints it. *)
+  let glyph f s path =
     Picture.group
       [
         (match fills with
-        | Some _ -> Picture.fill Color.black path
+        | Some _ -> Picture.fill f path
         | None -> Picture.empty);
         (match strokes with
-        | Some _ -> Picture.stroke pen Color.black path
+        | Some _ -> Picture.stroke pen s path
         | None -> Picture.empty);
       ]
   in
-  let stamp ?fills ?strokes ?scales xs ys symbol =
-    Picture.stamp ?fills ?strokes ?scales xs ys (glyph symbol)
-  in
-  match Mark.get rows Role.symbol with
-  | None -> stamp ?fills ?strokes ?scales xs ys Symbol.circle
-  | Some symbols ->
-      (* One stamp per symbol, each tagged with its rows. *)
-      let groups = ref [] in
-      Array.iteri
-        (fun i s ->
-          match List.find_opt (fun (s', _) -> Symbol.equal s s') !groups with
-          | Some (_, ks) -> ks := i :: !ks
-          | None -> groups := (s, ref [ i ]) :: !groups)
-        symbols;
-      let index = Mark.index rows in
-      Picture.group
-        (List.rev_map
-           (fun (s, ks) ->
-             let ks = Array.of_list (List.rev !ks) in
-             let sub a = Array.map (fun k -> a.(k)) ks in
-             Picture.tag
-               { Picture.id = Mark.id rows; rows = Picture.Rows (sub index) }
-               (stamp ?fills:(Option.map sub fills)
-                  ?strokes:(Option.map sub strokes)
-                  ?scales:(Option.map sub scales) (sub xs) (sub ys) s))
-           !groups)
+  let symbols = Mark.get rows Role.symbol in
+  let symbol i = match symbols with Some a -> a.(i) | None -> Symbol.circle in
+  let index = Mark.index rows and id = Mark.id rows in
+  let tag ks p = Picture.tag { Picture.id; rows = Picture.Rows ks } p in
+  match single rows with
+  | Some a when not (Float.is_finite a) -> Picture.empty
+  | Some a ->
+      (* Dots of one size stamp a glyph of that size, so that the stamp's
+         instances are copies of it, which renderers draw fastest; dots of
+         several sizes scale a glyph of unit area. *)
+      let area, scales =
+        match areas with
+        | Some areas when varied -> (1., Some (Array.map Float.sqrt areas))
+        | Some _ | None -> (area, None)
+      in
+      let shape s =
+        glyph Color.black Color.black (turn a (Symbol.path paint area s))
+      in
+      let stamp ?fills ?strokes ?scales xs ys s =
+        Picture.stamp ?fills ?strokes ?scales xs ys (shape s)
+      in
+      if Option.is_none symbols then
+        stamp ?fills ?strokes ?scales xs ys Symbol.circle
+      else
+        (* A stamp per run of rows of one symbol, so that rows are painted in
+           their order, each tagged with its rows. *)
+        let run (start, stop) =
+          let sub a = Array.sub a start (stop - start) in
+          tag (sub index)
+            (stamp ?fills:(Option.map sub fills)
+               ?strokes:(Option.map sub strokes) ?scales:(Option.map sub scales)
+               (sub xs) (sub ys) (symbol start))
+        in
+        let same i j = Symbol.equal (symbol i) (symbol j) in
+        Picture.group (List.map run (runs same (Mark.length rows)))
+  | None ->
+      (* Rows turned by several angles: a picture per row, turned about its
+         point and tagged with its row. *)
+      let angles = Option.get (Mark.get rows angle_role) in
+      (* Outlines of the rows' one area, made once per symbol. *)
+      let made = ref [] in
+      let outline s =
+        match List.find_opt (fun (s', _) -> Symbol.equal s s') !made with
+        | Some (_, p) -> p
+        | None ->
+            let p = Symbol.path paint area s in
+            made := (s, p) :: !made;
+            p
+      in
+      let path i =
+        match areas with
+        | Some a when varied -> Symbol.path paint a.(i) (symbol i)
+        | Some _ | None -> outline (symbol i)
+      in
+      let colour cs i =
+        match cs with Some cs -> cs.(i) | None -> Color.black
+      in
+      let size i = match areas with Some a -> a.(i) | None -> area in
+      let row i =
+        let a = angles.(i) in
+        if
+          not
+            (finite xs.(i)
+            && finite ys.(i)
+            && finite a
+            && finite (size i)
+            && size i >= 0.)
+        then Picture.empty
+        else
+          let m = Affine.(translate xs.(i) ys.(i) * rotate (-.a)) in
+          tag
+            [| index.(i) |]
+            (Picture.transform m
+               (glyph (colour fills i) (colour strokes i) (path i)))
+      in
+      Picture.group (List.init (Mark.length rows) row)
 
-let dot ?fill ?stroke ?opacity ?size ?symbol ?fx ?fy ~x ~y () =
+let dot ?fill ?stroke ?opacity ?size ?symbol ?angle ?fx ?fy ~x ~y () =
   make "dot" ~reduce:Mark.raster
     ([
        Some (on Role.x x);
@@ -250,6 +326,7 @@ let dot ?fill ?stroke ?opacity ?size ?symbol ?fx ?fy ~x ~y () =
        opt Role.opacity opacity;
        opt Role.size size;
        opt Role.symbol symbol;
+       opt angle_role angle;
      ]
     @ facets fx fy)
     draw_dot

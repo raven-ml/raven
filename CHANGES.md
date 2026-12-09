@@ -574,6 +574,9 @@ The changes most ported code meets:
 
 New:
 
+- `dot ~angle` turns each symbol about its point, in radians counter-clockwise
+  on the page, by a constant or a value per row that reads no scale. `dot` now
+  paints its rows in row order whatever their symbols.
 - `Symbol.triangle_down`, `Symbol.triangle_left` and `Symbol.triangle_right`
   point the triangle down, left and right, so a direction that is a category
   reads a symbol scale and has a legend.
