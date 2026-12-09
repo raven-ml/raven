@@ -15,6 +15,7 @@
   test_fn
   test_pool
   test_rope
+  test_delta_rule
   test_dropout
   test_init
   test_loss

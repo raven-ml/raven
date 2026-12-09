@@ -90,6 +90,9 @@ module Pool = Pool
 module Rope = Rope
 (** Rotary position embeddings: a frequency schedule and its rotation. *)
 
+module Delta_rule = Delta_rule
+(** The gated delta rule: a recurrence that keeps a matrix for each sequence. *)
+
 module Dropout = Dropout
 (** Dropout with an explicit [~training] flag and optional {!Nx.Rng} key. *)
 

@@ -12,6 +12,7 @@ module Lora = Lora
 module Layer_norm = Layer_norm
 module Rms_norm = Rms_norm
 module Rope = Rope
+module Delta_rule = Delta_rule
 module Cache_index = Cache_index
 module Batch_norm = Batch_norm
 module Dropout = Dropout

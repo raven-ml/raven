@@ -980,6 +980,9 @@ The changes most ported code meets:
 
 New:
 
+- `Delta_rule.apply` applies the gated delta rule to any number of tokens, one
+  decoded token or a whole prompt, from a state it returns updated. A token at
+  position `0` starts from an empty state and a token at `-1` is padding.
 - `Cache_index.recent` gives each token of a call the few values before it in
   its sequence, kept between calls in a ring of slots per lane, so a causal
   convolution decodes token by token as it runs over a whole sequence.
