@@ -73,7 +73,7 @@ let () =
       |> title "The first ten training images")
 ```
 
-![The first ten training images](mnist.figures/a9812359d5addd7d658072088a60ad20.svg)
+![The first ten training images](mnist.figures/596f1d57e8ca855608be228107e181bb.svg)
 
 ## 3. Defining the model
 
@@ -215,6 +215,6 @@ let () =
       |> title "True and predicted labels of ten test images")
 ```
 
-![True and predicted labels of ten test images](mnist.figures/5f39c6abefd0727af8ce8d4b2ad8f465.svg)
+![True and predicted labels of ten test images](mnist.figures/fe4df1be215b524b6fd66a5be326feb8.svg)
 
-<!-- quill afba66c37367658e4ce0289ae0c42de9 -->
+<!-- quill 22e689895bf560946f0115edf65b09e3 -->
