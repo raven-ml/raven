@@ -130,18 +130,21 @@ let cell source = { P.name = "nb.md"; source; fails = false }
 type view = { text : string; error : string option; stopped : bool }
 
 (* Law 1 excludes weak type names in error messages: the compiler numbers them
-   with a counter a restore cannot roll back. [unweak] drops their numbers. *)
+   with a counter a restore cannot roll back. [unweak] drops their numbers, from
+   ['_weakN] and from ['weakN], as a plain type prints one. *)
 let unweak s =
   let b = Buffer.create (String.length s) in
   let n = String.length s in
+  let at i prefix = String.starts_with ~prefix (String.sub s i (n - i)) in
   let rec copy i =
     if i < n then
-      if String.starts_with ~prefix:"'_weak" (String.sub s i (n - i)) then (
-        Buffer.add_string b "'_weak";
-        digits (i + 6))
-      else (
-        Buffer.add_char b s.[i];
-        copy (i + 1))
+      match List.find_opt (at i) [ "'_weak"; "'weak" ] with
+      | Some prefix ->
+          Buffer.add_string b prefix;
+          digits (i + String.length prefix)
+      | None ->
+          Buffer.add_char b s.[i];
+          copy (i + 1)
   and digits i =
     if i < n && s.[i] >= '0' && s.[i] <= '9' then digits (i + 1) else copy i
   in
