@@ -77,4 +77,5 @@ val apply :
     per token:
     {!Nx_quant.apply_experts} for packed weights, which decodes them inside
     the product under [Rune.jit], and {!Nx.matmul_segments} for float ones.
+    Each expert's bias is its product's [init], so a projection rounds once.
     The activation between them runs in token order. *)

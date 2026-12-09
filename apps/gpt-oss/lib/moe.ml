@@ -66,15 +66,14 @@ let activation ~limit h =
 (* [linear ~sum w b ids x] is the projection [w] and bias [b] of each
    position's expert, its id in [ids], [[| s… |]], applied to its row of
    [x], [[| s'…; inputs |]]: one product whose rows the kernels group by
-   expert. With [sum], the devices' terms of a weight cut along its experts
-   are left a sum ({!Nx.Placement.partial}). *)
+   expert, from the expert's bias, which so rounds once with the products.
+   With [sum], the devices' terms of a weight cut along its experts are left
+   a sum ({!Nx.Placement.partial}). *)
 let linear ~sum w b ids x =
-  let y =
-    match w with
-    | Quant w -> Nx_quant.apply_experts ~sum ~ids w x
-    | Float w -> Nx.matmul_segments ~sum ids x w
-  in
-  Nx.add y (Nx.take ~axis:0 ids b)
+  let init = Nx.take ~axis:0 ids b in
+  match w with
+  | Quant w -> Nx_quant.apply_experts ~sum ~init ~ids w x
+  | Float w -> Nx.matmul_segments ~sum ~init ids x w
 
 (* The activation reads [gate_up]'s product closed; [down]'s stays a sum,
    which the top-k combine keeps and closes once. *)

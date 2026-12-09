@@ -60,6 +60,21 @@ let ids =
 let weights = floats [| 5; 2 |] 9
 let x = floats [| 5; width |] 7
 
+(* The tokens' routings to all four experts, each in its own order. Over four
+   devices, an expert each, the devices' terms close in one order, so closing
+   reassociates the four terms of a token's combine. *)
+let ids_all =
+  Nx.create Nx.int64 [| 5; 4 |]
+    [|
+      0L; 1L; 2L; 3L;
+      3L; 0L; 2L; 1L;
+      2L; 3L; 1L; 0L;
+      1L; 2L; 0L; 3L;
+      3L; 1L; 0L; 2L;
+    |]
+
+let weights_all = floats [| 5; 4 |] 9
+
 (* Each part at its role's placement: [Experts] along axis 0. *)
 let place placement (p : (_, Nx.host) Moe.t) =
   let at = placement Gpt_oss.Experts ~axis:0 in
@@ -91,6 +106,7 @@ let close x = Nx.place (Nx.Placement.closed (Nx.placement x)) x
 
 let test_split weight baseline () =
   let p = params weight in
+  let ids = ids_all and weights = weights_all in
   let host = Moe.apply ~limit p (ids, weights) x in
   let parallel = Gpt_oss.expert_parallel S.v in
   let whole v = Nx.place (parallel Gpt_oss.Whole ~axis:0) v in
@@ -123,10 +139,10 @@ let places f x =
    the combine. *)
 let test_split_compiled weight () =
   let p = params weight in
-  let host = Moe.apply ~limit p (ids, weights) x in
+  let host = Moe.apply ~limit p (ids_all, weights_all) x in
   let on v = Nx.place S.on v in
   let p = place (Gpt_oss.expert_parallel S.v) p in
-  let ids = on ids and weights = on weights in
+  let ids = on ids_all and weights = on weights_all in
   let step x = close (Moe.apply ~limit p (ids, weights) x) in
   (* The devices sum their terms in another order than one device does; a
      closing in the wrong place errs by the size of the output. *)
@@ -243,7 +259,7 @@ let () =
                |});
              test "MXFP4 experts split are one device's, reassociated"
                (test_split mxfp4_weight @@ __POS_OF__ {|
-                 largest gap 0x1p-11
+                 largest gap 0x1p-10
                |});
            ];
          group "expert parallelism, compiled"
