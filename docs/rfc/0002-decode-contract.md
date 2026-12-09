@@ -509,7 +509,11 @@ engine or any caller of `Cache_index.make`.
    `5e-2` against the float32 reference. The constants are provisional until
    calibrated. Kaun owes it for its layers. A model author owes that
    everything outside kaun's layers acts on each token alone and takes
-   positions from `Cache_index.positions`. A layer whose tokens choose columns
+   positions from `Cache_index.positions`. A layer that keeps a ring
+   (`Cache_index.recent`) is invariant for tokens fed whole, in chunks or one
+   by one in one lane. A ring follows its lane, so one-token lanes of one
+   sequence each read a ring of their own, and the law does not hold across
+   them. A layer whose tokens choose columns
    from scores is invariant where the choice is the same. A near-tie at the
    cut may be chosen differently after reassociation, and the outputs then
    differ by more than reassociation. `Nx.top_k` breaks exact ties by the

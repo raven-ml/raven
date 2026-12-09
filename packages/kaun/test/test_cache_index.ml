@@ -2318,6 +2318,678 @@ let test_narrow_keys (_, make) =
         q
         (Nx.Dense { k; v = k }))
 
+(* Rings *)
+
+type ('a, 'b) ring = ('a, 'b, Nx.host) Nx.t
+
+(* A dtype a ring holds. [of_code] is a token's value from a code below [codes],
+   the dtype's signed zero, infinities and extremes among them, and [noise] is
+   what a padded token holds, which nothing may read. [step] is [recent] under a
+   reach of 2, compiled with the index an input. *)
+type ('a, 'b) kind = {
+  kind : string;
+  dtype : ('a, 'b) Nx.dtype;
+  of_code : int -> 'a;
+  zero : 'a;
+  noise : 'a;
+  witness : 'a testable;
+  step :
+    (Nx.host Cache_index.t ->
+    ('a, 'b) ring ->
+    ('a, 'b) ring ->
+    ('a, 'b) ring * ('a, 'b) ring)
+    Lazy.t;
+}
+
+type any_kind = Kind : ('a, 'b) kind -> any_kind
+
+let codes = 200
+
+let recent_s () =
+  Nx.Ptree.(index_s @-> tensor @-> tensor @-> returns (pair tensor tensor))
+
+let kind_of kind dtype ~of_code ~zero ~noise witness =
+  let step = lazy (Rune.jit (recent_s ()) (Cache_index.recent ~reach:2)) in
+  { kind; dtype; of_code; zero; noise; witness; step }
+
+(* Integers of at most 8 significant bits: bfloat16 holds each. *)
+let float_kind kind dtype =
+  let of_code = function
+    | 0 -> -0.
+    | 1 -> Float.infinity
+    | 2 -> Float.neg_infinity
+    | c -> float_of_int (c - 100)
+  in
+  kind_of kind dtype ~of_code ~zero:0. ~noise:Float.nan float_exact
+
+let float32_kind = float_kind "float32" Nx.float32
+
+let int64_kind =
+  let of_code = function
+    | 0 -> Int64.max_int
+    | 1 -> Int64.min_int
+    | c -> Int64.of_int (c - 100)
+  in
+  kind_of "int64" Nx.int64 ~of_code ~zero:0L ~noise:7777L int64
+
+let bool_kind =
+  let of_code c = c land 1 = 1 in
+  kind_of "bool" Nx.bool ~of_code ~zero:false ~noise:true bool
+
+let kinds =
+  [
+    Kind float32_kind;
+    Kind (float_kind "bfloat16" Nx.bfloat16);
+    Kind int64_kind;
+    Kind bool_kind;
+  ]
+
+let ring_lanes = 3
+
+(* A ring of [slots] slots under a reach, its values of shape [rest]. *)
+type ring_shape = { reach : int; slots : int; rest : int array }
+
+let elements shape = Array.fold_left ( * ) 1 shape.rest
+
+(* Where a lane stands: its next position, and one past the last position stored
+   since it started at 0, which a rewind leaves behind it. *)
+type stand = { mutable next : int; mutable top : int }
+type action = Sit | Feed of { back : int; n : int } | Restart of int
+
+(* A call: each lane's action, the columns of padding before the longest lane,
+   and what its values are drawn from. *)
+type call = { actions : action array; slack : int; salt : int }
+
+let pp_call ppf c =
+  let action = function
+    | Sit -> "sit"
+    | Feed { back = 0; n } -> Printf.sprintf "feed %d" n
+    | Feed { back; n } -> Printf.sprintf "back %d, feed %d" back n
+    | Restart n -> Printf.sprintf "restart, feed %d" n
+  in
+  Format.fprintf ppf "%s; slack %d; salt %d"
+    (String.concat " | " (Array.to_list (Array.map action c.actions)))
+    c.slack c.salt
+
+let call_gen =
+  let open Gen in
+  let n = frequency [ (2, constant 1); (3, int_range 2 9) ] in
+  let action =
+    frequency
+      [
+        (2, constant Sit);
+        (4, map (fun n -> Feed { back = 0; n }) n);
+        (3, map (fun (back, n) -> Feed { back; n }) (pair (int_range 1 3) n));
+        (2, map (fun n -> Restart n) n);
+      ]
+  in
+  with_pp pp_call
+    (let+ actions = array ~size:(constant ring_lanes) action
+     and+ slack = int_range 0 1
+     and+ salt = int_range 0 (codes - 1) in
+     { actions; slack; salt })
+
+(* Where a lane's tokens start and how many they are. A rewind stops at position
+   0, and where the ring still holds the [reach] values before it: [slots -
+   reach] positions before the last stored. *)
+let planned shape stand = function
+  | Sit -> (stand.next, 0)
+  | Restart n -> (0, n)
+  | Feed { back; n } ->
+      let most = shape.slots - shape.reach - (stand.top - stand.next) in
+      (stand.next - min back (min stand.next most), n)
+
+let plans shape stands call =
+  Array.mapi (fun b action -> planned shape stands.(b) action) call.actions
+
+let seq_of call plans =
+  call.slack + Array.fold_left (fun s (_, n) -> max s n) 1 plans
+
+let stand_after stand (start, n) =
+  if n > 0 then begin
+    stand.next <- start + n;
+    stand.top <- (if start = 0 then stand.next else max stand.top stand.next)
+  end
+
+(* The value of lane [b] at position [p], its elements in C order. *)
+let value k shape ~salt b p =
+  Array.init (elements shape) (fun e ->
+      k.of_code ((salt + (31 * b) + (7 * p) + e) mod codes))
+
+(* The model: each lane's values by position, and its ring as the .mli lays it,
+   a lane's slots then a value's elements. *)
+type 'a ringed = {
+  shape : ring_shape;
+  stands : stand array;
+  held : 'a array array array;
+  ring : 'a array array array;
+}
+
+(* The system: the ring, and where the lanes stand, to lay the next call. *)
+type ('a, 'b) fed = {
+  laid : ring_shape;
+  stood : stand array;
+  mutable fed : ('a, 'b, Nx.host) Nx.t;
+}
+
+let rests = [| [||]; [| 1 |]; [| 2; 3 |] |]
+
+let ring_gen =
+  Gen.(
+    quad (int_range 1 3) (int_range 0 3)
+      (int_range 0 (Array.length rests - 1))
+      (int_range 0 (codes - 1)))
+
+let ring_shape (reach, spare, rest, _) =
+  { reach; slots = reach + spare; rest = rests.(rest) }
+
+let standing () = Array.init ring_lanes (fun _ -> { next = 0; top = 0 })
+
+(* A ring of values no call stored, so that a read before position 0 that
+   reached it would show. *)
+let model_ring k ((_, _, _, salt) as drawn) =
+  let shape = ring_shape drawn in
+  {
+    shape;
+    stands = standing ();
+    held = Array.make ring_lanes [||];
+    ring =
+      Array.init ring_lanes (fun b ->
+          Array.init shape.slots (fun s -> value k shape ~salt b s));
+  }
+
+let system_ring k drawn =
+  let m = model_ring k drawn in
+  let flat =
+    Array.concat (List.concat_map Array.to_list (Array.to_list m.ring))
+  in
+  let shape = Array.append [| ring_lanes; m.shape.slots |] m.shape.rest in
+  { laid = m.shape; stood = standing (); fed = Nx.create k.dtype shape flat }
+
+(* What the .mli says of a call: [seen], each lane's history then its tokens in
+   its last columns, zero elsewhere, and the ring with the tokens stored at
+   their positions' slots. *)
+let model_recent k call m =
+  let { reach; slots; _ } = m.shape and w = elements m.shape in
+  let plans = plans m.shape m.stands call in
+  let seq = seq_of call plans in
+  let fed = Array.exists (fun (_, n) -> n > 0) plans in
+  let some f =
+    Array.exists f (Array.mapi (fun b p -> (m.stands.(b), p)) plans)
+  in
+  cover "a lane sits out beside a fed lane"
+    (fed && Array.exists (fun (_, n) -> n = 0) plans);
+  cover "a call of one token" (some (fun (_, (_, n)) -> n = 1));
+  cover "a call of fewer tokens than the ring holds"
+    (some (fun (_, (_, n)) -> n > 0 && n < slots));
+  cover "a call of more tokens than the ring holds"
+    (some (fun (_, (_, n)) -> n > slots));
+  cover "a restart at position 0"
+    (some (fun (s, (start, n)) -> n > 0 && start = 0 && s.next > 0));
+  cover "a history that starts before position 0"
+    (some (fun (_, (start, n)) -> n > 0 && start > 0 && start < reach));
+  cover "a history read whole from the ring"
+    (some (fun (_, (start, n)) -> n > 0 && start >= reach));
+  cover "positions disowned, then stored again"
+    (some (fun (s, (start, n)) -> n > 0 && start > 0 && start < s.next));
+  cover "the most positions disowned, slots - reach"
+    (some (fun (s, (start, n)) ->
+         n > 0 && start > 0 && slots > reach && s.top - start = slots - reach));
+  cover "padding before a fed lane's tokens"
+    (some (fun (_, (_, n)) -> n > 0 && n < seq));
+  let seen = Array.make (ring_lanes * (reach + seq) * w) k.zero in
+  Array.iteri
+    (fun b ((start, n) as plan) ->
+      let put column v =
+        Array.blit v 0 seen (((b * (reach + seq)) + column) * w) w
+      in
+      let first = seq - n in
+      if n > 0 then begin
+        for j = 0 to reach - 1 do
+          let p = start - reach + j in
+          if p >= 0 then put (first + j) m.held.(b).(p)
+        done;
+        let tokens =
+          Array.init n (fun i -> value k m.shape ~salt:call.salt b (start + i))
+        in
+        Array.iteri
+          (fun i v ->
+            put (first + reach + i) v;
+            m.ring.(b).((start + i) mod slots) <- v)
+          tokens;
+        m.held.(b) <- Array.append (Array.sub m.held.(b) 0 start) tokens
+      end;
+      stand_after m.stands.(b) plan)
+    plans;
+  (seen, Array.concat (List.concat_map Array.to_list (Array.to_list m.ring)))
+
+(* The call's positions, padding as any negative number, and its values, padding
+   as noise. *)
+let laid_call k shape stands call =
+  let w = elements shape in
+  let plans = plans shape stands call in
+  let seq = seq_of call plans in
+  let pos =
+    Array.init (ring_lanes * seq) (fun t ->
+        [| -1; -2; min_int |].((call.salt + t) mod 3))
+  in
+  let values = Array.make (ring_lanes * seq * w) k.noise in
+  Array.iteri
+    (fun b (start, n) ->
+      for i = 0 to n - 1 do
+        let t = (b * seq) + seq - n + i in
+        pos.(t) <- start + i;
+        Array.blit
+          (value k shape ~salt:call.salt b (start + i))
+          0 values (t * w) w
+      done)
+    plans;
+  ( plans,
+    int64s [| ring_lanes; seq |] pos,
+    Nx.create k.dtype (Array.append [| ring_lanes; seq |] shape.rest) values )
+
+(* The table has one column: [recent] reads no table. *)
+let system_recent k call s =
+  let plans, pos, values = laid_call k s.laid s.stood call in
+  let table = Nx.zeros Nx.int64 [| ring_lanes; 1 |] in
+  let index = Cache_index.make ~pos ~table () in
+  let seen, ring = Cache_index.recent ~reach:s.laid.reach index values s.fed in
+  s.fed <- ring;
+  Array.iteri (fun b plan -> stand_after s.stood.(b) plan) plans;
+  (Nx.to_array seen, Nx.to_array ring)
+
+let ring_test (Kind k) =
+  let state = abstract "s" in
+  let recent =
+    command "recent"
+      (call_gen @-> state ^-> returns (pair (array k.witness) (array k.witness)))
+      (model_recent k) (system_recent k)
+  in
+  stateful ~steps:24
+    (k.kind
+   ^ ": seen is each lane's history then its tokens, the ring its last \
+      positions")
+    [
+      command "ring" (ring_gen @-> makes state) (model_ring k) (system_ring k);
+      recent;
+      recent;
+      recent;
+    ]
+
+(* Sequences fed through [recent] in calls of any lengths, then a convolution
+   without padding, against the causal convolution of each whole sequence.
+   Values and weights are small integers, so every sum is exact whatever its
+   order. *)
+type fed_conv = { dilation : int; spare : int; chunks : (int * int) list }
+
+let fed_conv_gen =
+  let open Gen in
+  let n =
+    frequency [ (1, constant 0); (4, int_range 1 5); (1, int_range 6 13) ]
+  in
+  let pp ppf c =
+    Format.fprintf ppf "dilation %d, %d spare slots, calls of %s" c.dilation
+      c.spare
+      (String.concat " "
+         (List.map (fun (a, b) -> Printf.sprintf "%d|%d" a b) c.chunks))
+  in
+  with_pp pp
+    (let+ dilation = of_list [ 1; 3 ]
+     and+ spare = int_range 0 2
+     and+ chunks = list ~size:(int_range 1 6) (pair n n) in
+     { dilation; spare; chunks })
+
+let law_conv c =
+  let taps = 4 and channels = 3 in
+  let reach = c.dilation * (taps - 1) in
+  let slots = reach + c.spare in
+  let conv =
+    {
+      Conv.w =
+        Nx.create Nx.float32 [| channels; taps; 1 |]
+          (Array.init (channels * taps) (fun i ->
+               float_of_int ((5 * i mod 7) - 3)));
+      b = None;
+    }
+  in
+  let apply ?padding x =
+    Conv.apply ?padding ~dilation:[| c.dilation |] ~groups:channels conv x
+  in
+  let value b p ch =
+    float_of_int ((((17 * b) + (5 * p) + (3 * ch)) mod 11) - 5)
+  in
+  let lane_ns b =
+    List.map (fun (n0, n1) -> if b = 0 then n0 else n1) c.chunks
+  in
+  let some f = List.exists (fun (n0, n1) -> f n0 || f n1) c.chunks in
+  cover "dilation 3, a reach of 9" (c.dilation = 3);
+  cover "a lane sits a call out beside a fed lane"
+    (List.exists (fun (n0, n1) -> n0 = 0 <> (n1 = 0)) c.chunks);
+  cover "a call of fewer tokens than the reach"
+    (some (fun n -> n > 0 && n < reach));
+  cover "a call of more tokens than the ring holds" (some (fun n -> n > slots));
+  (* Positions before 0 read zero and never the ring, which holds NaN. *)
+  let ring = ref (Nx.full Nx.float32 [| 2; slots; channels |] Float.nan) in
+  let next = [| 0; 0 |] and fed = [| []; [] |] in
+  List.iter
+    (fun (n0, n1) ->
+      let ns = [| n0; n1 |] in
+      let seq = max 1 (max n0 n1) in
+      let token t = (t mod seq) - (seq - ns.(t / seq)) in
+      let pos =
+        Array.init (2 * seq) (fun t ->
+            if token t < 0 then -1 else next.(t / seq) + token t)
+      in
+      let values =
+        Array.init
+          (2 * seq * channels)
+          (fun e ->
+            let t = e / channels in
+            if token t < 0 then Float.nan
+            else value (t / seq) pos.(t) (e mod channels))
+      in
+      let index =
+        Cache_index.make
+          ~pos:(int64s [| 2; seq |] pos)
+          ~table:(Nx.zeros Nx.int64 [| 2; 1 |])
+          ()
+      in
+      let seen, ring' =
+        Cache_index.recent ~reach index
+          (Nx.create Nx.float32 [| 2; seq; channels |] values)
+          !ring
+      in
+      ring := ring';
+      let y = flat (apply seen) in
+      Array.iteri
+        (fun b n ->
+          let from = ((b * seq) + seq - n) * channels in
+          fed.(b) <- Array.sub y from (n * channels) :: fed.(b);
+          next.(b) <- next.(b) + n)
+        ns)
+    c.chunks;
+  List.iter
+    (fun b ->
+      let n = List.fold_left ( + ) 0 (lane_ns b) in
+      let whole =
+        if n = 0 then [||]
+        else
+          flat
+            (apply
+               ~padding:[| (reach, 0) |]
+               (Nx.create Nx.float32 [| 1; n; channels |]
+                  (Array.init (n * channels) (fun e ->
+                       value b (e / channels) (e mod channels)))))
+      in
+      equal
+        ~msg:(Printf.sprintf "lane %d" b)
+        (array float_exact) whole
+        (Array.concat (List.rev fed.(b))))
+    [ 0; 1 ]
+
+(* A call on two lanes of two channels under a reach of 2: each lane's first
+   position and number of tokens. *)
+type ring_call = {
+  slots : int;
+  seq : int;
+  lanes : (int * int) array;
+  salt : int;
+}
+
+let ring_call_gen =
+  let open Gen in
+  let pp ppf c =
+    Format.fprintf ppf "%d slots, seq %d, lanes %s, salt %d" c.slots c.seq
+      (String.concat " | "
+         (Array.to_list
+            (Array.map (fun (p, n) -> Printf.sprintf "%d from %d" n p) c.lanes)))
+      c.salt
+  in
+  with_pp pp
+    (let* seq = of_list [ 1; 3; 6 ] in
+     let+ slots = of_list [ 2; 4 ]
+     and+ lanes =
+       array ~size:(constant 2) (pair (int_range 0 9) (int_range 0 seq))
+     and+ salt = int_range 0 (codes - 1) in
+     { slots; seq; lanes; salt })
+
+(* The index, the values and a ring of [c]. *)
+let ring_call k c =
+  let shape = { reach = 2; slots = c.slots; rest = [| 2 |] } in
+  let token t = (t mod c.seq) - (c.seq - snd c.lanes.(t / c.seq)) in
+  let pos =
+    Array.init (2 * c.seq) (fun t ->
+        if token t < 0 then -1 else fst c.lanes.(t / c.seq) + token t)
+  in
+  let values =
+    Array.concat
+      (List.init (2 * c.seq) (fun t ->
+           if token t < 0 then [| k.noise; k.noise |]
+           else value k shape ~salt:c.salt (t / c.seq) pos.(t)))
+  in
+  let ring =
+    Array.concat
+      (List.init (2 * c.slots) (fun s ->
+           value k shape ~salt:(c.salt + 1) (s / c.slots) s))
+  in
+  ( Cache_index.make
+      ~pos:(int64s [| 2; c.seq |] pos)
+      ~table:(Nx.zeros Nx.int64 [| 2; 1 |])
+      (),
+    Nx.create k.dtype [| 2; c.seq; 2 |] values,
+    Nx.create k.dtype [| 2; c.slots; 2 |] ring )
+
+let kind_gen =
+  Gen.of_list ~pp:(fun ppf (Kind k) -> Format.pp_print_string ppf k.kind) kinds
+
+(* [recent] compiled, the index an input, gives what it gives eagerly. Calls of
+   one dtype and one shape replay one program. *)
+let law_recent_compiled (Kind k, c) =
+  Compiled.here ();
+  List.iter (fun (Kind other) -> cover other.kind (other.kind = k.kind)) kinds;
+  cover "a call of one token" (c.seq = 1);
+  cover "a lane of padding" (Array.exists (fun (_, n) -> n = 0) c.lanes);
+  cover "a history that starts before position 0"
+    (Array.exists (fun (p, n) -> n > 0 && p < 2) c.lanes);
+  cover "more tokens than the ring holds"
+    (Array.exists (fun (_, n) -> n > c.slots) c.lanes);
+  let index, values, ring = ring_call k c in
+  let seen, ring' = Cache_index.recent ~reach:2 index values ring in
+  let seen_c, ring_c = Lazy.force k.step index values ring in
+  equal ~msg:"seen" (array k.witness) (Nx.to_array seen) (Nx.to_array seen_c);
+  equal ~msg:"ring" (array k.witness) (Nx.to_array ring') (Nx.to_array ring_c)
+
+(* Steps at other positions replay the first step's program. *)
+let test_recent_one_program () =
+  Compiled.here ();
+  let traces = ref 0 in
+  let step =
+    Rune.jit (recent_s ()) (fun index values ring ->
+        incr traces;
+        Cache_index.recent ~reach:2 index values ring)
+  in
+  List.iter
+    (fun lanes ->
+      let index, values, ring =
+        ring_call float32_kind { slots = 4; seq = 3; lanes; salt = 7 }
+      in
+      let seen, ring' = Cache_index.recent ~reach:2 index values ring in
+      let seen_c, ring_c = step index values ring in
+      equal ~msg:"seen" (array float_exact) (flat seen) (flat seen_c);
+      equal ~msg:"ring" (array float_exact) (flat ring') (flat ring_c))
+    [ [| (0, 3); (4, 2) |]; [| (7, 1); (0, 0) |]; [| (2, 3); (9, 3) |] ];
+  equal ~msg:"traces" int 1 !traces
+
+(* Lane 0 holds one token and lane 1 three; lane 2 is padding. NaN stands at the
+   padded tokens and in the ring. *)
+let test_recent_whole () =
+  let nan = Float.nan in
+  let values =
+    Nx.create Nx.float32 [| 3; 3; 1 |]
+      [| nan; nan; 1.; 2.; 3.; 4.; nan; nan; nan |]
+  in
+  let ring = Nx.full Nx.float32 [| 3; 2; 1 |] nan in
+  let seen, ring' =
+    Cache_index.recent ~reach:2
+      (Cache_index.whole ~lens:[| 1; 3; 0 |] ~batch:3 ~seq:3 ())
+      values ring
+  in
+  equal ~msg:"seen" (array float_exact)
+    [| 0.; 0.; 0.; 0.; 1.; 0.; 0.; 2.; 3.; 4.; 0.; 0.; 0.; 0.; 0. |]
+    (flat seen);
+  equal ~msg:"ring" (array float_exact) (flat ring) (flat ring')
+
+(* Lane 0 is at position 3 of sequence 0: position 2 is at slot 0 of its ring,
+   and its token goes to slot 1. Lanes 1 and 2 name no sequence. *)
+let test_recent_lost_lane () =
+  let index =
+    Cache_index.make
+      ~row:(int64s [| 3 |] [| 0; -1; 5 |])
+      ~pos:(int64s [| 3; 1 |] [| 3; 3; 3 |])
+      ~table:(int64s [| 1; 4 |] [| 0; 1; 2; 3 |])
+      ()
+  in
+  let seen, ring =
+    Cache_index.recent ~reach:1 index
+      (Nx.create Nx.float32 [| 3; 1 |] [| 1.; 2.; 3. |])
+      (Nx.create Nx.float32 [| 3; 2 |] [| 10.; 11.; 20.; 21.; 30.; 31. |])
+  in
+  equal ~msg:"seen" (array float_exact)
+    [| 10.; 1.; 0.; 0.; 0.; 0. |]
+    (flat seen);
+  equal ~msg:"ring" (array float_exact)
+    [| 10.; 1.; 20.; 21.; 30.; 31. |]
+    (flat ring)
+
+(* What [recent] does not read of an index. *)
+let recent_unread =
+  [
+    ("its window", Cache_index.window 1);
+    ("its blocks", Cache_index.every 4);
+    ("its selection", Cache_index.select (int64s [| 2; 2; 1 |] [| 0; 0; 0; 0 |]));
+    ("its addressing, resolved", Cache_index.resolve);
+  ]
+
+let test_recent_unread (_, change) =
+  let index = Cache_index.rows ~every:[ 4 ] ~context:8 [| 2; 1 |] in
+  let run index =
+    let seen, ring =
+      Cache_index.recent ~reach:2 index
+        (numbered ~batch:2 ~from:0 2)
+        (numbered ~batch:2 ~from:10 3)
+    in
+    (flat seen, flat ring)
+  in
+  equal
+    (pair (array float_exact) (array float_exact))
+    (run index)
+    (run (change index))
+
+let test_recent_no_elements () =
+  let seen, ring =
+    Cache_index.recent ~reach:2
+      (Cache_index.rows ~context:4 [| 2; 1 |])
+      (Nx.zeros Nx.float32 [| 2; 2; 0 |])
+      (Nx.zeros Nx.float32 [| 2; 3; 0 |])
+  in
+  equal ~msg:"seen" (array int) [| 2; 4; 0 |] (Nx.shape seen);
+  equal ~msg:"ring" (array int) [| 2; 3; 0 |] (Nx.shape ring)
+
+let recent_refusals =
+  let f32 shape = Nx.zeros Nx.float32 shape in
+  let recent ?(reach = 2) ?(values = [| 1; 2; 2 |]) ?(ring = [| 1; 4; 2 |])
+      index () =
+    Cache_index.recent ~reach index (f32 values) (f32 ring)
+  in
+  let rows = Cache_index.rows ~context:8 [| 2 |] in
+  let at pos = index_at ~pos:[| pos |] ~table:[| [| 0 |] |] in
+  [
+    ( "a draft",
+      recent
+        (Cache_index.draft
+           ~slots:(int64s [| 1; 2 |] [| 4; 5 |])
+           ~sees:(sees_of [| [| -1; 0 |] |])
+           rows) );
+    ("a packed index", recent (Cache_index.packed ~seq:2 [| [| 1; 1 |] |]));
+    ("a reach of 0", recent ~reach:0 rows);
+    ("a negative reach", recent ~reach:(-1) rows);
+    ("a reach above the ring's slots", recent ~reach:5 rows);
+    ("values of another batch", recent ~values:[| 2; 2; 2 |] rows);
+    ("values of another seq", recent ~values:[| 1; 3; 2 |] rows);
+    ("values of another width", recent ~values:[| 1; 2; 3 |] rows);
+    ("values of another rank", recent ~values:[| 1; 2 |] rows);
+    ("a ring of another batch", recent ~ring:[| 2; 4; 2 |] rows);
+    ("a ring of another width", recent ~ring:[| 1; 4; 3 |] rows);
+    ("a ring without a slot axis", recent ~values:[| 1 |] ~ring:[| 1 |] rows);
+    ("padding after a token", recent (at [| 0; -1 |]));
+    ("a position skipped", recent (at [| 0; 2 |]));
+    ("a position repeated", recent (at [| 1; 1 |]));
+    ("positions that descend", recent (at [| 1; 0 |]));
+    ("a sequence started after other tokens", recent (at [| 5; 0 |]));
+  ]
+
+(* Lanes [recent] refuses, compiled as eagerly. Unrefused, the first would give
+   the token at 0 the values at 5 and 6, and the second would store 5 and 6 one
+   slot late. *)
+let misplaced =
+  [
+    ("a sequence started after other tokens", [| 5; 6; 0; 1 |]);
+    ("padding after a token", [| 5; 6; -1 |]);
+  ]
+
+let test_misplaced (_, pos) =
+  Compiled.here ();
+  let seq = Array.length pos in
+  let index = index_at ~pos:[| pos |] ~table:[| [| 0 |] |] in
+  let values = Nx.zeros Nx.float32 [| 1; seq |] in
+  let ring = Nx.zeros Nx.float32 [| 1; 4 |] in
+  let refused recent =
+    raises_match (Exn.invalid_arg ~sub:"Cache_index.recent: lane 0") (fun () ->
+        recent index values ring)
+  in
+  refused (Cache_index.recent ~reach:2);
+  refused (Rune.jit (recent_s ()) (Cache_index.recent ~reach:2))
+
+(* One lane of scalars, 6 slots, a reach of 3. A call stores positions 0 to 13,
+   position [p] holding [p], so [top] is 14. Then calls of one token start at
+   the positions given, the first holding 100 and the second 200: what the last
+   one sees. *)
+let continued =
+  [
+    ("where the lane stopped", [ 14 ], [| 11.; 12.; 13.; 100. |]);
+    ( "r - reach before top: the sequence's values",
+      [ 11 ],
+      [| 8.; 9.; 10.; 100. |] );
+    ( "then r - reach + 1 before top: position 7's slot holds position 13's",
+      [ 11; 10 ],
+      [| 13.; 8.; 9.; 200. |] );
+    ("at 0: nothing of the ring", [ 0 ], [| 0.; 0.; 0.; 100. |]);
+    ( "at 0, then where the lane stopped: top starts again",
+      [ 0; 1 ],
+      [| 0.; 0.; 100.; 200. |] );
+  ]
+
+let test_continued (_, starts, expected) =
+  let call ring ~from values =
+    let n = Array.length values in
+    Cache_index.recent ~reach:3
+      (index_at
+         ~pos:[| Array.init n (fun i -> from + i) |]
+         ~table:[| [| 0 |] |])
+      (Nx.create Nx.float32 [| 1; n |] values)
+      ring
+  in
+  let ring = Nx.full Nx.float32 [| 1; 6 |] Float.nan in
+  let seen, ring = call ring ~from:0 (Array.init 14 float_of_int) in
+  let seen, _ =
+    List.fold_left
+      (fun (_, ring) (k, from) ->
+        call ring ~from [| float_of_int (100 * (k + 1)) |])
+      (seen, ring)
+      (List.mapi (fun k from -> (k, from)) starts)
+  in
+  equal (array float_exact) expected (flat seen)
+
 (* Structure *)
 
 let drafted index =
@@ -2743,6 +3415,29 @@ let () =
              cases ~id "an attention raises unless its keys are context wide"
                narrow_keys test_narrow_keys;
            ];
+         group "recent"
+           (List.map ring_test kinds
+           @ [
+               prop
+                 "a convolution over seen is the causal convolution of each \
+                  whole sequence"
+                 fed_conv_gen law_conv;
+               test "on a whole index every lane starts at 0, the ring kept"
+                 test_recent_whole;
+               test "a lane whose row is outside the table is padding"
+                 test_recent_lost_lane;
+               cases ~id "does not read" recent_unread test_recent_unread;
+               test "values of no element" test_recent_no_elements;
+               prop "compiled, the index an input, agrees with eager"
+                 (Gen.pair kind_gen ring_call_gen)
+                 law_recent_compiled;
+               test "one program serves every position" test_recent_one_program;
+               cases ~id:id3
+                 "a call continues its lane from top, or up to r - reach before"
+                 continued test_continued;
+               cases ~id "raises" recent_refusals (refuses "recent");
+               cases ~id "compiled, raises as eagerly" misplaced test_misplaced;
+             ]);
          group "walk"
            [
              cases ~id:id3 "reports the index's structure in order" reports

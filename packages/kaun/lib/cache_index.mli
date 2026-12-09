@@ -14,12 +14,13 @@
     one call ({!draft}) and several sequences packed in one lane ({!packed}) are
     all values of an index, and a layer is the same for each. A model passes the
     index it was given to every layer and never looks inside; a layer calls
-    {!extend} on each of its pools and attends under {!visible}, or weighs
-    them under {!mask}, or stores with {!store} and reads its pools in place
-    through {!pages}. A layer that keeps one entry per block of positions
-    reads its pools through {!val-every}, and one that attends to a few
-    columns per token through {!select}. {!walk} is an index's structure,
-    which a compiled step's signature names.
+    {!extend} on each of its pools and attends under {!visible}, or weighs them
+    under {!mask}, or stores with {!store} and reads its pools in place through
+    {!pages}. A layer that keeps one entry per block of positions reads its
+    pools through {!val-every}, and one that attends to a few columns per token
+    through {!select}. A layer whose tokens read the few values before them in
+    their lane, as a causal convolution does, keeps those in a ring ({!recent}).
+    {!walk} is an index's structure, which a compiled step's signature names.
 
     For a reader coming from serving systems: the table is a block table whose
     blocks hold one position each, and the slot a token stores at, the one its
@@ -82,10 +83,10 @@
       are inputs of the step, and one compiled program serves every position,
       every allocation and every window's size.
     + {b A position is a token's place in its sequence:} [-1] is padding and [0]
-      the first token, and {!positions} gives each token's. A layer that keeps a
-      summary of each lane between calls, as a recurrent layer keeps its state,
-      reads none of it at or after a token at [0], and returns it unchanged for
-      a lane of padding. *)
+      the first token, and {!positions} gives each token's. A function that
+      keeps a summary of each lane between calls, as {!recent} keeps a ring and
+      a recurrent layer its state, reads none of it at or after a token at [0],
+      and returns it unchanged for a lane of padding. *)
 
 type 'd t
 (** The type for cache indices of [batch] lanes of [seq] tokens each, on the set
@@ -407,6 +408,68 @@ val visible : 'd t -> 'd Nx.pair -> 'd Nx.bool_t
     one it reads [mask index].
     Either way the attention raises unless its keys are [context] wide, [k]
     under a selection, as {!extend}'s [seen] are. *)
+
+(** {1:rings Rings}
+
+    A {e ring} of [r] slots is a tensor of shape [[| batch; r; ... |]] that
+    holds, for each lane, the values at its sequence's last positions: the value
+    at position [p] is at slot [p mod r] of the lane's row. A ring has a batch
+    axis and follows its lane, so lanes that name one sequence ({!make}'s [row])
+    keep a ring each and do not read each other's tokens through it. *)
+
+val recent :
+  reach:int ->
+  'd t ->
+  ('a, 'b, 'd) Nx.t ->
+  ('a, 'b, 'd) Nx.t ->
+  ('a, 'b, 'd) Nx.t * ('a, 'b, 'd) Nx.t
+(** [recent ~reach index values ring] is [(seen, ring')], for a layer whose
+    tokens read the [reach] values before them in their sequence, as a causal
+    convolution does, with [values] and [ring] of any dtype:
+
+    - [values], of shape [[| batch; seq; ... |]], holds one value per token.
+    - [seen], of shape [[| batch; reach + seq; ... |]], holds each lane's tokens
+      in its last columns and, in the [reach] columns before them, the values at
+      the [reach] positions before its first token, read from [ring]. It is zero
+      before position [0], in the columns before that history, and throughout a
+      lane of padding.
+    - [ring'] is [ring] with each lane's tokens stored, the last [r] of them. A
+      lane of padding keeps its ring, value for value.
+
+    {!Conv.apply} over [seen], without padding and with a filter that spans
+    [reach + 1] positions, gives each token the causal convolution of its whole
+    sequence.
+
+    The history is read by slot. The column of position [q] is slot [q mod r] of
+    [ring], which holds the value last stored at a position congruent to [q]
+    modulo [r]. Let [top] be one past the greatest position the lane has stored
+    since it last stored position [0]. A call whose first token is at [p] reads
+    its sequence's values if [top - (r - reach) <= p <= top]. It may then
+    continue where the lane stopped, or from up to [r - reach] positions before
+    [top], as after a draft whose last tokens are rejected, and it stores those
+    positions again. A store never lowers [top]. With [r = 6] and [reach = 3],
+    after positions [0] to [13] a call at [11] reads the values at [8] to [10].
+    A later call at [10], four before [top], reads at position [7] the value
+    stored at [13], which holds slot [1]. A call at [0] reads nothing of [ring]
+    and starts [top] again.
+
+    [recent] depends on [index] through each token's position alone, padding as
+    {!positions} gives it. It reads no table, and {!window}, {!select} and
+    {!val-every} do not change it. On a whole index every lane starts at
+    position [0], and [ring'] is [ring].
+
+    A lane holds one run of one sequence. Its tokens follow its padding at
+    consecutive positions, as {!rows} lays them. A lane with padding after a
+    token, with a position skipped or repeated, or that starts a sequence at
+    position [0] after other tokens is refused. Where [seq] is above [1] and
+    [index] is not whole, that is a check of the positions ({!Nx.check}). It
+    raises at the call on the host, as a compiled call returns, and at a wait on
+    another set.
+
+    Raises [Invalid_argument] on a {!draft} or {!packed} index, whose lanes are
+    not one run of consecutive positions each, if [reach] is not positive or
+    exceeds [r], if [values] or [ring] does not have that shape, or, by that
+    check, if a lane is laid otherwise. *)
 
 (** {1:structure Structure} *)
 

@@ -649,6 +649,107 @@ let extend index values pool =
       let table = lane_table index ~row ~table ~blocks in
       (read_chosen index columns ~tail (from_pool table pool), pool)
 
+(* Rings *)
+
+(* [m], [batch; n], against rows of [batch; n] then [tail]. *)
+let across ~tail m = Nx.reshape (Array.append (Nx.shape m) (ones tail)) m
+
+(* Every column after a token holds the next position, so a lane's tokens are
+   its last columns and one run of positions. A call of one token has no such
+   column. *)
+let check_run pos =
+  let seq = Nx.dim 1 pos in
+  let before = Nx.slice [ A; R (0, seq - 1) ] pos in
+  let here = Nx.slice [ A; R (1, seq) ] pos in
+  let ok =
+    Nx.logical_or (Nx.less_s before 0L) (Nx.equal here (Nx.add_s before 1L))
+  in
+  Nx.check
+    Nx.Ptree.(pair tensor tensor)
+    ok (before, here)
+    (fun at (before, here) ->
+      Invalid_argument
+        (Printf.sprintf
+           "Cache_index.recent: lane %d holds position %Ld after position %Ld: \
+            a lane's tokens follow its padding at consecutive positions"
+           at.(0) (Nx.item [] here) (Nx.item [] before)))
+
+let recent ~reach index values ring =
+  if Option.is_some index.draft then
+    invalid_arg "Cache_index.recent: the index is a draft";
+  let whole =
+    match index.tokens with
+    | Packed _ ->
+        invalid_arg "Cache_index.recent: a packed lane holds several sequences"
+    | Whole _ -> true
+    | Tabled _ -> false
+  in
+  let batch = batch index and seq = seq index in
+  let shape = Nx.shape ring in
+  if Array.length shape < 2 || shape.(0) <> batch then
+    invalid "Cache_index.recent: ring must have shape [%d; r] then a value's"
+      batch;
+  let r = shape.(1) and tail = Array.sub shape 2 (Array.length shape - 2) in
+  if reach < 1 || reach > r then
+    invalid
+      "Cache_index.recent: reach must be in [1, %d], the ring's slots, got %d" r
+      reach;
+  if Nx.shape values <> Array.append [| batch; seq |] tail then
+    invalid
+      "Cache_index.recent: values must have shape [%d; %d] then a ring slot's"
+      batch seq;
+  let pos = positions index in
+  if seq > 1 && not whole then check_run pos;
+  let real = Nx.greater_equal_s pos 0L in
+  (* Column [c] of [seen] is the lane's token [c - reach]. The call's tokens are
+     read by gathers at it, which read zero and no token outside the call: a pad
+     of a value the program computes is stored before it is read. *)
+  let wide = [| batch; reach + seq |] in
+  let c = Nx.broadcast_to wide (column ~like:pos ~context:(reach + seq)) in
+  let token = Nx.sub_s c (Int64.of_int reach) in
+  let fed = rows_at ~tail values token in
+  let tokens = across ~tail (Nx.take_along_axis ~axis:1 token real) in
+  let zeros = Nx.zeros_like fed in
+  (* On a whole index every lane starts at 0, and nothing is kept. *)
+  if whole then (Nx.where tokens fed zeros, ring)
+  else begin
+    let slots = Int64.of_int r in
+    (* A lane's last token is its last column, at position [last]: [-1] for a
+       lane of padding, whose columns then all stand before 0. No reduction over
+       the lane's tokens finds it. *)
+    let last = Nx.slice [ A; R (seq - 1, seq) ] pos in
+    (* Column [c] stands at position [at]. A lane's history is the columns from
+       its first token's on, where [begun] holds, that hold no token. With seq
+       3, reach 2 and a lane of 2 tokens at positions 5 and 6, columns 0 to 4
+       stand at positions 2 to 6, [begun] holds from column 1, and the tokens
+       are columns 3 and 4: the history is columns 1 and 2. *)
+    let at = Nx.add last (Nx.sub_s c (Int64.of_int (reach + seq - 1))) in
+    let begun =
+      Nx.logical_or
+        (Nx.greater_equal_s c (Int64.of_int seq))
+        (Nx.take_along_axis ~axis:1 c real)
+    in
+    let held = Nx.logical_and begun (Nx.greater_equal_s at 0L) in
+    let kept = rows_at ~tail ring (Nx.mod_s (Nx.maximum_s at 0L) slots) in
+    let seen = Nx.where tokens fed (Nx.where (across ~tail held) kept zeros) in
+    (* Slot [s] holds the position [back] before the lane's last, which this
+       call stores when the lane's token [seq - 1 - back] is one: a token
+       outside the call reads as none. Operands stay non-negative, as [mod] has
+       its dividend's sign. *)
+    let back =
+      Nx.mod_s
+        (Nx.add_s
+           (Nx.sub
+              (Nx.mod_s (Nx.maximum_s last 0L) slots)
+              (column ~like:pos ~context:r))
+           slots)
+        slots
+    in
+    let token = Nx.rsub_s (Int64.of_int (seq - 1)) back in
+    let stored = across ~tail (Nx.take_along_axis ~axis:1 token real) in
+    (seen, Nx.where stored (rows_at ~tail values token) ring)
+  end
+
 (* Structure *)
 
 let resolve index =

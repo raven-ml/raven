@@ -980,6 +980,9 @@ The changes most ported code meets:
 
 New:
 
+- `Cache_index.recent` gives each token of a call the few values before it in
+  its sequence, kept between calls in a ring of slots per lane, so a causal
+  convolution decodes token by token as it runs over a whole sequence.
 - `Cache_index.positions` is each token's position and `-1` at padding, as
   `Cache_index.make` takes them. It gave padding `0`, the first token's
   position, and a position past the table as the table's last column.
