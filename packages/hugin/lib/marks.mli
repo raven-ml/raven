@@ -99,8 +99,11 @@ val abline :
 val text :
   ?fill:('f, Color.t) channel ->
   ?opacity:('o, float) channel ->
-  ?dx:float ->
-  ?dy:float ->
+  ?angle:(float, float) channel ->
+  ?halign:Text.Layout.halign ->
+  ?valign:Text.Layout.valign ->
+  ?dx:(float, float) channel ->
+  ?dy:(float, float) channel ->
   ?fx:(string, string) channel ->
   ?fy:(string, string) channel ->
   x:('x, float) channel ->

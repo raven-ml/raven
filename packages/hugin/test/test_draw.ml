@@ -420,7 +420,7 @@ let missing_values =
             drawn
               (layer
                  [
-                   Hugin.text ~dy:5.
+                   Hugin.text ~dy:(const 5.)
                      ~x:(num ~scale:unit_scale (f64 [| 1. |]))
                      ~y:(num ~scale:unit_scale (f64 [| 1. |]))
                      ~text:(strings [| "0.851" |]) ();
@@ -1896,12 +1896,263 @@ let text_box f =
   | [ (_, p) ] -> Option.get (Picture.bounds p)
   | l -> failf "%d tags" (List.length l)
 
+(* [runs_of p] is each glyph run [p] paints, as glyphs at the origin, with the
+   map from its coordinates to the page. *)
+let runs_of p =
+  let rec go m acc (p : Picture.t) =
+    match p with
+    | Glyphs g ->
+        ( Affine.(m * translate (P2.x g.at) (P2.y g.at)),
+          Picture.glyphs g.color (P2.v 0. 0.) g.run )
+        :: acc
+    | Group ps -> List.fold_left (go m) acc ps
+    | Transform t -> go Affine.(m * t.m) acc t.picture
+    | Tag { picture; _ } | Clip { picture; _ } | Opacity { picture; _ } ->
+        go m acc picture
+    | Empty | Fill _ | Stroke _ | Image _ | Stamp _ -> acc
+  in
+  List.rev (go Affine.id [] p)
+
+(* Runs compare by their glyphs and colours, maps within [tol]. *)
+let placed_run =
+  let pp ppf ((m : Affine.t), g) =
+    Format.fprintf ppf "%a under %a" Picture.pp g Affine.pp m
+  in
+  let coefficients (m : Affine.t) = [ m.xx; m.yx; m.xy; m.yy; m.x0; m.y0 ] in
+  Testable.make ~pp ~equal:(fun (m, g) (n, g') ->
+      Picture.equal g g'
+      && List.for_all2
+           (fun u v -> Float.abs (u -. v) <= tol)
+           (coefficients m) (coefficients n))
+
+let halign_of = function
+  | `Left -> "`Left"
+  | `Center -> "`Center"
+  | `Right -> "`Right"
+
+let valign_of = function
+  | `Top -> "`Top"
+  | `Cap -> "`Cap"
+  | `Middle -> "`Middle"
+  | `Baseline -> "`Baseline"
+  | `Bottom -> "`Bottom"
+
+let haligns = [ `Left; `Center; `Right ]
+let valigns = [ `Top; `Cap; `Middle; `Baseline; `Bottom ]
+
+(* [labels ?angle ~halign ~valign rows] is a text mark of the [(x, y, s)]
+   [rows], x and y on the unit domain. *)
+let labels ?angle ?dx ?dy ?halign ?valign rows =
+  let at f = num ~scale:unit_scale (f64 (Array.of_list (List.map f rows))) in
+  layer
+    [
+      Hugin.text ?angle ?dx ?dy ?halign ?valign
+        ~x:(at (fun (x, _, _) -> x))
+        ~y:(at (fun (_, y, _) -> y))
+        ~text:(strings (Array.of_list (List.map (fun (_, _, s) -> s) rows)))
+        ();
+    ]
+
+let mark_runs d = List.concat_map runs_of (outermost mark_id d)
+
+let gen_labels =
+  let row =
+    Gen.pair
+      (Gen.triple (Gen.float_range 0. 1.) (Gen.float_range 0. 1.)
+         (Gen.of_list [ "Hi"; "x"; "A b" ]))
+      (Gen.triple (Gen.float_range (-7.) 7.)
+         (Gen.float_range (-10.) 10.)
+         (Gen.float_range (-10.) 10.))
+  in
+  Gen.triple
+    (Gen.list ~size:(Gen.int_range 1 3) row)
+    (Gen.pair
+       (Gen.of_list
+          ~pp:(fun ppf a -> Format.pp_print_string ppf (halign_of a))
+          haligns)
+       (Gen.of_list
+          ~pp:(fun ppf a -> Format.pp_print_string ppf (valign_of a))
+          valigns))
+    Gen.bool
+
+(* A row of one line of one face draws one run, so the runs of [labels] are its
+   rows in order. *)
+let turned_labels (rows, (halign, valign), constant) =
+  let column f = Array.of_list (List.map f rows) in
+  let angles = column (fun (_, (a, _, _)) -> a) in
+  let angle r = if constant then angles.(0) else angles.(r) in
+  let channel = if constant then const angles.(0) else num (f64 angles) in
+  let dx = num (f64 (column (fun (_, (_, dx, _)) -> dx)))
+  and dy = num (f64 (column (fun (_, (_, _, dy)) -> dy))) in
+  let places = List.map fst rows in
+  let upright = labels ~dx ~dy ~halign ~valign places in
+  let point r =
+    let x, y, _ = List.nth places r in
+    Coord.point (panel upright).projection x y
+  in
+  let turn r ((m : Affine.t), g) =
+    let p = point r in
+    let x = P2.x p and y = P2.y p in
+    (Affine.(translate x y * rotate (-.angle r) * translate (-.x) (-.y) * m), g)
+  in
+  let expected = List.mapi turn (mark_runs (drawn upright)) in
+  equal ~msg:"a run per row" int (List.length rows) (List.length expected);
+  equal (list placed_run) expected
+    (mark_runs (drawn (labels ~angle:channel ~dx ~dy ~halign ~valign places)))
+
 let texts_marks =
   group "text"
     [
+      cases
+        "the anchor, dx right and dy above the point, is where the text aligns"
+        ~id:(fun (h, v) -> halign_of h ^ " " ^ valign_of v)
+        (List.concat_map (fun h -> List.map (fun v -> (h, v)) valigns) haligns)
+        (fun (halign, valign) ->
+          (* Placed by Mark.text, on the scales of [labels]. *)
+          let half = num ~scale:unit_scale (f64 [| 0.5 |]) in
+          let set =
+            Mark.v ~name:"set"
+              [ Mark.bind Role.x half; Mark.bind Role.y half ]
+              (fun r ->
+                let xs, ys = Mark.points r in
+                Mark.text ~halign ~valign r (Theme.ink Theme.default)
+                  (P2.v (xs.(0) +. 3.) (ys.(0) +. 2.))
+                  (Text.v "Hi"))
+          in
+          equal (list placed_run)
+            (mark_runs (drawn (layer [ set ])))
+            (mark_runs
+               (drawn
+                  (labels ~halign ~valign ~dx:(const 3.) ~dy:(const (-2.))
+                     [ (0.5, 0.5, "Hi") ]))));
+      prop "a row's text is its text at angle 0 turned about its point"
+        ~examples:
+          [
+            ( [ ((0.5, 0.5, "Hi"), (Float.pi /. 2., 4., 0.)) ],
+              (`Left, `Middle),
+              true );
+            ( [
+                ((0.2, 0.3, "x"), (1., 3., -2.));
+                ((0.7, 0.6, "A b"), (-2., -5., 6.));
+              ],
+              (`Right, `Top),
+              false );
+          ]
+        gen_labels turned_labels;
+      cases "a label starting 4 points after its point stands beside it"
+        ~id:(fun (s, _) -> s)
+        [
+          ("at 0, right of it", (0., `Right));
+          ("at a quarter turn, above it", (Float.pi /. 2., `Above));
+          ("at a half turn, left of it", (Float.pi, `Left));
+          ("at three quarters, below it", (-.Float.pi /. 2., `Below));
+        ]
+        (fun (_, (a, side)) ->
+          let f =
+            labels ~angle:(const a) ~halign:`Left ~dx:(const 4.)
+              [ (0.5, 0.5, "Hi") ]
+          in
+          let p = Coord.point (panel f).projection 0.5 0.5 in
+          let b = text_box f in
+          let across lo hi v =
+            less ~msg:"from" float_exact ~than:v lo;
+            less ~msg:"to" float_exact ~than:hi v
+          in
+          match side with
+          | `Right ->
+              greater ~msg:"left edge" float_exact
+                ~than:(P2.x p +. 4.)
+                (Box2.minx b +. 0.5);
+              across (Box2.miny b) (Box2.maxy b) (P2.y p)
+          | `Above ->
+              less ~msg:"bottom" float_exact
+                ~than:(P2.y p -. 4. +. 0.5)
+                (Box2.maxy b);
+              across (Box2.minx b) (Box2.maxx b) (P2.x p)
+          | `Left ->
+              less ~msg:"right edge" float_exact
+                ~than:(P2.x p -. 4. +. 0.5)
+                (Box2.maxx b);
+              across (Box2.miny b) (Box2.maxy b) (P2.y p)
+          | `Below ->
+              greater ~msg:"top" float_exact
+                ~than:(P2.y p +. 4. -. 0.5)
+                (Box2.miny b);
+              across (Box2.minx b) (Box2.maxx b) (P2.x p));
+      test "a text of several lines turns as one block" (fun () ->
+          let f a = labels ?angle:a ~dx:(const 3.) [ (0.5, 0.5, "1\n23") ] in
+          let p = Coord.point (panel (f None)).projection 0.5 0.5 in
+          let a = 0.7 in
+          let x = P2.x p and y = P2.y p in
+          let turn (m, g) =
+            ( Affine.(translate x y * rotate (-.a) * translate (-.x) (-.y) * m),
+              g )
+          in
+          let upright = mark_runs (drawn (f None)) in
+          equal ~msg:"two lines" int 2 (List.length upright);
+          equal (list placed_run) (List.map turn upright)
+            (mark_runs (drawn (f (Some (const a))))));
+      test "an angle of 0. draws what no angle draws" (fun () ->
+          let f ?angle () =
+            drawn (labels ?angle ~dx:(const 2.) [ (0.5, 0.5, "Hi") ])
+          in
+          equal drawing (f ()) (f ~angle:(const 0.) ()));
+      test "a row whose dx is missing is dropped" (fun () ->
+          equal int 1
+            (List.length
+               (mark_runs
+                  (drawn
+                     (labels
+                        ~dx:(num (f64 [| nan; 1. |]))
+                        [ (0.2, 0.2, "Hi"); (0.6, 0.6, "Hi") ])))));
+      cases "an angle, dx or dy with a title raises" ~id:Fun.id
+        [ "angle"; "dx"; "dy" ] (fun role ->
+          let c = num ~title:"a" (f64 [| 1. |]) in
+          let angle, dx, dy =
+            match role with
+            | "angle" -> (Some c, None, None)
+            | "dx" -> (None, Some c, None)
+            | _ -> (None, None, Some c)
+          in
+          raises_match Exn.invalid_arg (fun () ->
+              Hugin.text ?angle ?dx ?dy ~x:(const 0.5) ~y:(const 0.5)
+                ~text:(strings [| "a" |]) ()));
+      test
+        "a swatch is its letter centred and upright, however texts are placed"
+        (fun () ->
+          let swatches ?angle ?halign ?valign ?dx ?dy () =
+            let is_legend (t : Picture.tag) =
+              List.mem (Nx.Ptree.Path.Field "legend")
+                (Nx.Ptree.Path.segments t.id)
+            in
+            List.concat
+              (collect
+                 (function
+                   | Picture.Tag { tag; picture } when is_legend tag ->
+                       Some (runs_of picture)
+                   | _ -> None)
+                 (drawn
+                    (Hugin.text ?angle ?halign ?valign ?dx ?dy
+                       ~fill:(strings [| "a"; "b" |])
+                       ~x:(num (f64 [| 1.; 2. |]))
+                       ~y:(num (f64 [| 1.; 2. |]))
+                       ~text:(strings [| "a"; "b" |])
+                       ())))
+          in
+          equal (list placed_run) (swatches ())
+            (swatches ~angle:(const 1.) ~halign:`Left ~valign:`Top
+               ~dx:(const 4.) ~dy:(const (-4.)) ()));
+      test "texts of one alignment are equal, of two are not" (fun () ->
+          let t ?halign () =
+            Hugin.text ?halign ~x:(const 0.5) ~y:(const 0.5)
+              ~text:(strings [| "a" |]) ()
+          in
+          let figure = Testable.of_equal Hugin.equal in
+          equal figure (t ~halign:`Left ()) (t ~halign:`Left ());
+          not_equal figure (t ~halign:`Left ()) (t ()));
       test "dx and dy move a text right and up, in points" (fun () ->
           let b = text_box (label ())
-          and b' = text_box (label ~dx:3. ~dy:2. ()) in
+          and b' = text_box (label ~dx:(const 3.) ~dy:(const 2.) ()) in
           equal (pair near near)
             (Box2.minx b +. 3., Box2.miny b -. 2.)
             (Box2.minx b', Box2.miny b'));

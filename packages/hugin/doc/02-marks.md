@@ -329,7 +329,7 @@ let labelled_bars =
   layer
     [
       rect ~x ~y:(num scores) ();
-      text ~x ~y:(num scores) ~text:(num scores) ~dy:6. ();
+      text ~x ~y:(num scores) ~text:(num scores) ~dy:(const 6.) ();
     ]
 ```
 

@@ -26,8 +26,8 @@ let opt role = Option.map (on role)
 (* Parameters, made once so that a mark rebuilt binds the same roles. *)
 
 let curve_param = Role.param ~name:"curve" ~equal:Curve.equal
-let dx_param = Role.param ~name:"dx" ~equal:Float.equal
-let dy_param = Role.param ~name:"dy" ~equal:Float.equal
+let halign_param = Role.param ~name:"halign" ~equal:( = )
+let valign_param = Role.param ~name:"valign" ~equal:( = )
 
 let same_tensor (Nx.P a) (Nx.P b) =
   match Nx.Dtype.equal_witness (Nx.dtype a) (Nx.dtype b) with
@@ -35,6 +35,12 @@ let same_tensor (Nx.P a) (Nx.P b) =
   | None -> false
 
 let pixels_param = Role.param ~name:"pixels" ~equal:same_tensor
+
+(* Values, read per row and through no scale. *)
+
+let angle_role = Role.value ~name:"angle"
+let dx_role = Role.value ~name:"dx"
+let dy_role = Role.value ~name:"dy"
 
 (* Derived lengths, in em *)
 
@@ -182,8 +188,6 @@ let make name ?reduce ?coord ?shape ?swatch l draw =
   Mark.v ~name ?reduce ?coord ?shape ?swatch (List.filter_map Fun.id l) draw
 
 (* Dots *)
-
-let angle_role = Role.value ~name:"angle"
 
 (* [turn a p] is [p] turned by the angle [a] of the page about the origin. *)
 let turn a p = if a = 0. then p else Path.transform (Affine.rotate (-.a)) p
@@ -743,26 +747,46 @@ let abline ?stroke ?width ?dash ?opacity ?fx ?fy ~slope ~intercept () =
 
 (* Texts *)
 
-(* [draw_texts rows texts] sets [texts.(i)] at the point of each row. *)
+(* [draw_texts rows texts] sets [texts.(i)] at the point of each row: aligned
+   about its anchor, which lies [dx] right of the point and [dy] above it, then
+   turned with its offset about the point. A row at angle [0.] is placed without
+   a transform. *)
 let draw_texts rows texts =
   let xs, ys = Mark.points rows in
-  let dx = Option.value (first_value rows dx_param) ~default:0.
-  and dy = Option.value (first_value rows dy_param) ~default:0. in
+  let halign = Option.value (first_value rows halign_param) ~default:`Center
+  and valign = Option.value (first_value rows valign_param) ~default:`Middle in
+  let dxs = or_const rows dx_role 0. and dys = or_const rows dy_role 0. in
+  let angles = or_const rows angle_role 0. in
   let fills =
     faded rows (or_const rows Role.fill (Theme.ink (Mark.theme rows)))
   in
+  let set i at = Mark.text ~halign ~valign rows fills.(i) at texts.(i) in
   let label i =
-    if not (finite xs.(i)) then Picture.empty
-    else Mark.text rows fills.(i) (P2.v (xs.(i) +. dx) (ys.(i) -. dy)) texts.(i)
+    let x = xs.(i) and y = ys.(i) and a = angles.(i) in
+    let dx = dxs.(i) and dy = dys.(i) in
+    if not (finite x && finite a && finite dx && finite dy) then Picture.empty
+    else if a = 0. then set i (P2.v (x +. dx) (y -. dy))
+    else
+      Picture.transform
+        Affine.(translate x y * rotate (-.a))
+        (set i (P2.v dx (-.dy)))
   in
   Picture.group (List.init (Mark.length rows) label)
 
 let draw_text rows = draw_texts rows (or_const rows Role.text (Text.v ""))
 
-(* A swatch shows the colour of its entry on a letter. *)
-let swatch_text rows = draw_texts rows [| Text.v "a" |]
+(* A swatch shows the colour of its entry on a letter centred in its box,
+   upright: an alignment, offset or angle of the mark would move it out of the
+   box and over its label. *)
+let swatch_text rows =
+  let xs, ys = Mark.points rows in
+  let fills =
+    faded rows (or_const rows Role.fill (Theme.ink (Mark.theme rows)))
+  in
+  Mark.text rows fills.(0) (P2.v xs.(0) ys.(0)) (Text.v "a")
 
-let text ?fill ?opacity ?(dx = 0.) ?(dy = 0.) ?fx ?fy ~x ~y ~text () =
+let text ?fill ?opacity ?angle ?(halign = `Center) ?(valign = `Middle) ?dx ?dy
+    ?fx ?fy ~x ~y ~text () =
   make "text" ~swatch:swatch_text
     ([
        Some (on Role.x x);
@@ -770,8 +794,11 @@ let text ?fill ?opacity ?(dx = 0.) ?(dy = 0.) ?fx ?fy ~x ~y ~text () =
        Some (on Role.text text);
        opt Role.fill fill;
        opt Role.opacity opacity;
-       Some (on dx_param (const dx));
-       Some (on dy_param (const dy));
+       opt angle_role angle;
+       Some (on halign_param (const halign));
+       Some (on valign_param (const valign));
+       opt dx_role dx;
+       opt dy_role dy;
      ]
     @ facets fx fy)
     draw_text

@@ -195,6 +195,99 @@ let point_within tol =
 
 let point = point_within 0.001
 
+(* Turned runs *)
+
+(* [decimals s] is the number of decimals written in the number [s]. *)
+let decimals s =
+  match String.index_opt s '.' with
+  | None -> 0
+  | Some i -> String.length s - i - 1
+
+(* [digits v] is the number of digits of [v] before its point, [0] below
+   [1.]. *)
+let digits v =
+  if v < 1. then 0 else String.length (Printf.sprintf "%.0f" (Float.floor v))
+
+(* [extent run] is the width and the height, added, of the box holding the ink
+   and the glyph origins of [run] and its origin. *)
+let extent run =
+  let xs = List.init (Run.length run) (Run.x run)
+  and ys = List.init (Run.length run) (Run.y run) in
+  let ink =
+    match Run.bounds run with
+    | Some b -> ([ Box2.minx b; Box2.maxx b ], [ Box2.miny b; Box2.maxy b ])
+    | None -> ([], [])
+  in
+  let span l = List.fold_left Float.max 0. l -. List.fold_left Float.min 0. l in
+  span (xs @ fst ink) +. span (ys @ snd ink)
+
+let gen_turned_run =
+  Gen.pair (Gen.float_range (-7.) 7.)
+    (Gen.of_list
+       ~pp:(fun ppf (t, size) -> Format.fprintf ppf "%S at %g" t size)
+       [
+         ("a", 10.); ("Hugin draws AV, Wa: 0.25", 11.); ("Hugin draws AV", 40.);
+       ])
+
+let turned_run a (text, size) =
+  let run = Vg_corpus.typeset text size in
+  ( run,
+    Picture.transform
+      Affine.(translate 500. 500. * rotate a)
+      (Picture.glyphs Color.red (P2.v 0. 0.) run) )
+
+(* The coefficients of a turned run's matrix take no more decimals than the
+   page's three, one per digit of the run's extent and one for the sum of the
+   errors. Under the matrix as written, every glyph origin and every corner of
+   the run's ink lies within 0.0009 point of the picture's, leaving a tenth of
+   the accuracy to the outlines. *)
+let turned_run_svg (a, (text, size)) =
+  let run, p = turned_run a (text, size) in
+  let e = element "text" (svg ~w:1000. ~h:1000. p) in
+  assume (attrs "transform" e <> []);
+  let t = attr "transform" e in
+  let inner = String.sub t 7 (String.index t ')' - 7) in
+  let coefficients =
+    List.filteri
+      (fun i _ -> i < 4)
+      (List.filter (( <> ) "") (String.split_on_char ' ' inner))
+  in
+  List.iter
+    (fun c -> at_most ~msg:c int ~than:(4 + digits (extent run)) (decimals c))
+    coefficients;
+  let exact = Affine.(translate 500. 500. * rotate a) and written = matrix e in
+  let nth name k =
+    let vs = String.split_on_char ' ' (attr name e) in
+    float_of_string (List.nth vs (Int.min k (List.length vs - 1)))
+  in
+  let origins =
+    List.init (Run.length run) (fun i ->
+        ((Run.x run i, Run.y run i), (nth "x" i, nth "y" i)))
+  and corners =
+    match Run.bounds run with
+    | None -> []
+    | Some b ->
+        List.map
+          (fun c -> (c, c))
+          [
+            (Box2.minx b, Box2.miny b);
+            (Box2.maxx b, Box2.miny b);
+            (Box2.minx b, Box2.maxy b);
+            (Box2.maxx b, Box2.maxy b);
+          ]
+  in
+  equal
+    (list (point_within 0.0009))
+    (List.map (fun (q, _) -> map exact q) (origins @ corners))
+    (List.map (fun (_, q) -> map written q) (origins @ corners));
+  (* The coefficients alone move each corner by at most a tenth of a unit of a
+     position's last decimal. *)
+  let coefficients_only = { written with x0 = exact.x0; y0 = exact.y0 } in
+  equal
+    (list (point_within 0.0001))
+    (List.map (fun (q, _) -> map exact q) corners)
+    (List.map (fun (q, _) -> map coefficients_only q) corners)
+
 (* Unmapped coordinates written with three decimals: rounded by at most 0.0005,
    and their difference from the picture's, below 200 in magnitude, computed
    within 1e-12. *)
@@ -1395,6 +1488,9 @@ let accuracy =
             (triple (list string) string string)
             ([], "20", "10")
             (attrs "transform" s, attr "font-size" s, attr "x" s));
+      prop "a turned run's matrix takes the decimals its extent needs"
+        ~examples:[ (0.3, ("Hugin draws AV", 40.)) ]
+        gen_turned_run turned_run_svg;
       test
         "a turned run is written under a matrix that keeps its place and size"
         (fun () ->

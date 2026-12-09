@@ -180,6 +180,77 @@ let operands op s =
 
 let numbers = list (list float_exact)
 
+(* Turned runs *)
+
+(* [decimals s] is the number of decimals written in the number [s]. *)
+let decimals s =
+  match String.index_opt s '.' with
+  | None -> 0
+  | Some i -> String.length s - i - 1
+
+(* [digits v] is the number of digits of [v] before its point, [0] below
+   [1.]. *)
+let digits v =
+  if v < 1. then 0 else String.length (Printf.sprintf "%.0f" (Float.floor v))
+
+(* [extent run] is the width and the height, added, of the box holding the ink
+   and the glyph origins of [run] and its origin. *)
+let extent run =
+  let xs = List.init (Run.length run) (Run.x run)
+  and ys = List.init (Run.length run) (Run.y run) in
+  let ink =
+    match Run.bounds run with
+    | Some b -> ([ Box2.minx b; Box2.maxx b ], [ Box2.miny b; Box2.maxy b ])
+    | None -> ([], [])
+  in
+  let span l = List.fold_left Float.max 0. l -. List.fold_left Float.min 0. l in
+  span (xs @ fst ink) +. span (ys @ snd ink)
+
+let gen_turned_run =
+  Gen.pair (Gen.float_range (-7.) 7.)
+    (Gen.of_list
+       ~pp:(fun ppf (t, size) -> Format.fprintf ppf "%S at %g" t size)
+       [
+         ("a", 10.); ("Hugin draws AV, Wa: 0.25", 11.); ("Hugin draws AV", 40.);
+       ])
+
+let turned_run a (text, size) =
+  let run = Vg_corpus.typeset text size in
+  ( run,
+    Picture.transform
+      Affine.(translate 500. 500. * rotate a)
+      (Picture.glyphs Color.red (P2.v 0. 0.) run) )
+
+(* [tm_lines s] is the operands of each [Tm] of the content [s], as written. *)
+let tm_lines s =
+  List.filter_map
+    (fun l ->
+      match List.rev (String.split_on_char ' ' l) with
+      | "Tm" :: rest -> Some (List.rev rest)
+      | _ -> None)
+    (String.split_on_char '\n' s)
+
+(* The coefficients of a turned run's text matrix take no more decimals than the
+   page's three, one per digit of the run's extent and one for the sum of the
+   errors, each the exact coefficient rounded. *)
+let turned_run_pdf (a, (text, size)) =
+  let run, p = turned_run a (text, size) in
+  let allowed = 4 + digits (extent run) in
+  let exact = [ Float.cos a; Float.sin a; Float.sin a; -.Float.cos a ] in
+  let lines = tm_lines (content (pdf ~w:1000. ~h:1000. p)) in
+  greater ~msg:"text matrices" int ~than:0 (List.length lines);
+  List.iter
+    (fun ops ->
+      let cs = List.filteri (fun i _ -> i < 4) ops in
+      List.iter2
+        (fun c v ->
+          at_most ~msg:c int ~than:allowed (decimals c);
+          equal ~msg:c
+            (float (0.5 *. (10. ** -.Float.of_int allowed)))
+            v (float_of_string c))
+        cs exact)
+    lines
+
 (* [points s] is the points that the moves and lines of [s] go to, in order. *)
 let points s =
   let rec loop nums acc = function
@@ -1333,6 +1404,9 @@ let accuracy =
           let s = content (pdf p) in
           equal int 1 (count s " cm\n");
           equal numbers [ [ 2. ] ] (operands "w" s));
+      prop "a turned run's text matrix takes the decimals its extent needs"
+        ~examples:[ (0.3, ("Hugin draws AV", 40.)) ]
+        gen_turned_run turned_run_pdf;
       test "a turned run is written under a matrix at its origin" (fun () ->
           let p =
             Picture.transform

@@ -27,13 +27,6 @@ let theirs who value label = { who; value; label; ours = false }
    where bars start. *)
 let note who label = { who; value = Float.nan; label; ours = false }
 
-let text_width s =
-  let t = Theme.dark in
-  let l =
-    Text.Layout.v ~fonts:(Theme.fonts t) ~size:(Theme.size t) (Text.v s)
-  in
-  Box2.w (Text.Layout.box l)
-
 (* Each group is a panel of horizontal bars on its own x scale, from zero to
    [top], each bar labelled at its end. *)
 let panel ~other ~top g =
@@ -51,13 +44,11 @@ let panel ~other ~top g =
            (Array.map (fun b -> if b.ours then "raven" else other) bars))
       ()
   in
-  (* [text] centres its text, so each label moves right by half its width. *)
   let label b =
     let at = if Float.is_nan b.value then 0. else b.value in
     text ~y:(strings [| b.who |]) ~x:(floats ~scale:x [| at |])
       ~text:(strings [| b.label |])
-      ~dx:((text_width b.label /. 2.) +. label_gap)
-      ()
+      ~halign:`Left ~dx:(const label_gap) ()
   in
   layer ((bar :: List.map label g.bars) @ [ axis ~show:false "x" ])
   |> title g.title

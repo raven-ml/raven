@@ -574,6 +574,10 @@ The changes most ported code meets:
 
 New:
 
+- `text ~angle` turns each text with its offset about its point, and
+  `text ~halign ~valign` place it by the point of the text they name. `~dx`
+  and `~dy` take a value per row, as `~dx:(const 4.)`. SVG and PDF write a
+  turned run's matrix with the decimals its extent needs.
 - `dot ~angle` turns each symbol about its point, in radians counter-clockwise
   on the page, by a constant or a value per row that reads no scale. `dot` now
   paints its rows in row order whatever their symbols.

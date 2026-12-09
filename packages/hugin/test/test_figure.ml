@@ -397,7 +397,8 @@ let builtins =
     ("abline", fun () -> abline ~slope:(const 1.) ~intercept:(num v) ());
     ( "text with offsets",
       fun () ->
-        Hugin.text ~dx:2. ~dy:(-1.) ~x:(num v) ~y:(num v) ~text:(num v) () );
+        Hugin.text ~dx:(const 2.) ~dy:(const (-1.)) ~x:(num v) ~y:(num v)
+          ~text:(num v) () );
     ("a grey image", fun () -> image m);
     ("a batch of RGB images", fun () -> image batch);
     ("contour", fun () -> contour ~fill:(num m) ());

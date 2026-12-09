@@ -41,6 +41,11 @@ val add_exact : Buffer.t -> float -> unit
 val rounded : int -> float -> float
 (** [rounded d v] is [v] rounded to [d] decimals, as {!add_fixed} writes it. *)
 
+val frame_decimals : int
+(** [frame_decimals] is [15], the decimals of the coefficients of a stroke's
+    frame ({!type-stroke}) and of the other maps written as their {!unit} that
+    do not turn a run ({!run_decimals}). *)
+
 (** {1:maps Maps} *)
 
 val unit : Affine.t -> Affine.t
@@ -138,6 +143,15 @@ val page : Renderable.t -> ctx
 (** [page r] is the context of the page of [r], cut at a margin of the page's
     larger side around it. *)
 
+val run_decimals : ctx -> float -> Run.t -> int
+(** [run_decimals ctx s run] is the decimals of the coefficients of the matrix
+    that turns [run], stretched [s] times, in the frame of [ctx]: [ctx.d], one
+    more per digit before the point of the run's extent in the frame, the width
+    plus the height of the box holding the origins and the ink of its glyphs and
+    the run's origin, and one more. Rounding the coefficients then moves no
+    point of the run by more than a tenth of a unit of a position's last
+    decimal, which adds to the rounding of the matrix's origin. *)
+
 val box : ctx -> Picture.t -> Box2.t option
 (** [box ctx p] is a box of the frame holding what [p] paints there, grown by
     one point and cut by [ctx.cut], or [None] if [p] paints nothing there. *)
@@ -148,7 +162,7 @@ type stroke = {
   frame : Affine.t option;
       (** The matrix the pen is written under, if the frame stretches it
           unevenly: the frame's linear part scaled to stretch no more than the
-          page does, its coefficients rounded to 15 decimals. *)
+          page does, its coefficients rounded to {!frame_decimals}. *)
   dashed : bool;  (** {!is_dashed} of the pen in the frame. *)
 }
 (** The type for strokes as written. *)

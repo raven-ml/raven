@@ -47,7 +47,7 @@ let () =
           ~x:(num (at vstep))
           ~y:(num (at acc))
           ~text:(num (at acc))
-          ~dy:8. ();
+          ~dy:(const 8.) ();
       ]
   in
   grid [ [ losses ]; [ accuracy ] ]

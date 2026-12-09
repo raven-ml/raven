@@ -75,6 +75,7 @@ let add_exact b v =
   else Buffer.add_string b (Float_print.exact v)
 
 let rounded d v = Float.round (v *. pow10.(d)) /. pow10.(d)
+let frame_decimals = 15
 
 (* Maps *)
 
@@ -569,6 +570,36 @@ let page r =
     pen_set = false;
   }
 
+(* [digits v] is the number of digits of [v] before its point: [0] below [1.],
+   at most [17]. Counted against [pow10], so that it is the same on every
+   system. *)
+let digits v =
+  let k = ref 0 in
+  while !k < 17 && v >= pow10.(!k) do
+    incr k
+  done;
+  !k
+
+let run_decimals ctx s run =
+  let lox = ref 0. and hix = ref 0. and loy = ref 0. and hiy = ref 0. in
+  for i = 0 to Run.length run - 1 do
+    let x = Run.x run i and y = Run.y run i in
+    if x < !lox then lox := x;
+    if x > !hix then hix := x;
+    if y < !loy then loy := y;
+    if y > !hiy then hiy := y
+  done;
+  (match Run.bounds run with
+  | Some b ->
+      lox := Float.min !lox (Box2.minx b);
+      hix := Float.max !hix (Box2.maxx b);
+      loy := Float.min !loy (Box2.miny b);
+      hiy := Float.max !hiy (Box2.maxy b)
+  | None -> ());
+  (* One decimal more than the extent needs, as the coefficients' errors add to
+     the origin's rounding. *)
+  finer (1 + digits (s *. (!hix -. !lox +. (!hiy -. !loy)))) ctx.d
+
 let box ctx p =
   (* A pen wider than the picture's may meet a clip its own misses. *)
   let measured = if ctx.pen > 1. then Instances.uncut p else p in
@@ -667,10 +698,10 @@ let stroke t b ctx s color path =
       Some
         {
           u with
-          xx = rounded 15 u.xx;
-          yx = rounded 15 u.yx;
-          xy = rounded 15 u.xy;
-          yy = rounded 15 u.yy;
+          xx = rounded frame_decimals u.xx;
+          yx = rounded frame_decimals u.yx;
+          xy = rounded frame_decimals u.xy;
+          yy = rounded frame_decimals u.yy;
         }
   in
   match Option.map Affine.invert frame with

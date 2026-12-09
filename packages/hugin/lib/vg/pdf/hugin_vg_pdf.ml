@@ -200,7 +200,7 @@ let stroke doc b (ctx : Vector.ctx) (st : Vector.stroke) color outline =
         (fun (u : Affine.t) ->
           List.iter
             (fun v ->
-              add_num b 15 v;
+              add_num b Vector.frame_decimals v;
               Buffer.add_char b ' ')
             [ u.xx; u.yx; u.xy; u.yy ];
           Buffer.add_string b "0 0 cm\n")
@@ -308,7 +308,7 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
   (* A size written as zero paints nothing a viewer can show. *)
   if size <> 0. && Array.exists Fun.id shown then begin
     let u = font_of doc f in
-    let t = Vector.unit lin in
+    let t = Vector.unit lin and dc = Vector.run_decimals ctx s run in
     (* TJ adjustments are in thousandths of the size: the decimals that keep
        them within a tenth of the accuracy. *)
     let dn =
@@ -341,7 +341,7 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
         let o = origin first in
         List.iter
           (fun v ->
-            add_num b 15 v;
+            add_num b dc v;
             Buffer.add_char b ' ')
           [ t.xx; t.yx; -.t.xy; -.t.yy ];
         add_num b ctx.d (P2.x o);

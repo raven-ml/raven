@@ -270,11 +270,13 @@ let add_themed doc b name ~set paint own dark =
   if Option.is_some dark then
     add_classes b [ dark_class doc name (painted paint own) dark ]
 
-let add_matrix b (u : Affine.t) ox oy d =
+(* [add_matrix b ~dc u ox oy d] adds the matrix [u] at the origin [(ox, oy)],
+   its coefficients with [dc] decimals and its origin with [d]. *)
+let add_matrix b ~dc (u : Affine.t) ox oy d =
   Buffer.add_string b " transform=\"matrix(";
   List.iter
     (fun v ->
-      add_num b 15 v;
+      add_num b dc v;
       Buffer.add_char b ' ')
     [ u.xx; u.yx; u.xy; u.yy ];
   add_num b d ox;
@@ -363,7 +365,9 @@ let stroke doc b (ctx : Vector.ctx) (st : Vector.stroke) color outline =
   flush ();
   let element (offset, d) =
     Buffer.add_string b "<path";
-    Option.iter (fun u -> add_matrix b u 0. 0. ctx.d) st.frame;
+    Option.iter
+      (fun u -> add_matrix b ~dc:Vector.frame_decimals u 0. 0. ctx.d)
+      st.frame;
     Printf.bprintf b " d=\"%s\" fill=\"none\"" d;
     add_themed doc b "stroke" ~set:ctx.stroke_set ctx.strokes color dark;
     if not ctx.pen_set then add_pen b ctx.d st.pen ~offset;
@@ -480,7 +484,11 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
         (* Positions under a matrix add their errors to its origin's. *)
         let d = if frame = None then ctx.d else Vector.finer 1 ctx.d in
         Buffer.add_string b "<text";
-        Option.iter (fun u -> add_matrix b u m.x0 m.y0 ctx.d) frame;
+        Option.iter
+          (fun u ->
+            let dc = Vector.run_decimals ctx s run in
+            add_matrix b ~dc u m.x0 m.y0 ctx.d)
+          frame;
         Buffer.add_string b " x=\"";
         for i = 0 to n - 1 do
           if i > 0 then Buffer.add_char b ' ';
@@ -564,7 +572,8 @@ and write_image b (ctx : Vector.ctx) (im : Vector.image) ~classes =
   else begin
     let s = Affine.stretch lin in
     let o = P2.transform ctx.m (P2.v x y) in
-    add_matrix b (Vector.unit lin) (P2.x o) (P2.y o) ctx.d;
+    add_matrix b ~dc:Vector.frame_decimals (Vector.unit lin) (P2.x o) (P2.y o)
+      ctx.d;
     (* Lengths under a matrix add their errors to its origin's. *)
     add_attr_num b "width" (Vector.finer 1 ctx.d) (s *. bw);
     add_attr_num b "height" (Vector.finer 1 ctx.d) (s *. bh)

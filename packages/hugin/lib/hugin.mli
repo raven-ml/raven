@@ -664,8 +664,11 @@ val abline :
 val text :
   ?fill:('f, Color.t) channel ->
   ?opacity:('o, float) channel ->
-  ?dx:float ->
-  ?dy:float ->
+  ?angle:(float, float) channel ->
+  ?halign:Text.Layout.halign ->
+  ?valign:Text.Layout.valign ->
+  ?dx:(float, float) channel ->
+  ?dy:(float, float) channel ->
   ?fx:(string, string) channel ->
   ?fy:(string, string) channel ->
   x:('x, float) channel ->
@@ -674,12 +677,25 @@ val text :
   unit ->
   t
 (** [text ~x ~y ~text ()] sets each row's text in the theme's faces at its base
-    size, centred on the row's point moved [dx] points right and [dy] points up,
-    both [0.] by default ({!Mark.text}). Characters without a colour of their
-    own ({!Text.color}) are painted with [fill], the ink by default. Data are
-    written as the [text] role writes them ({!section-roles}). A character that
-    no face of the theme has is drawn as its face's [.notdef] glyph, with a
-    warning. *)
+    size and places it by its {e anchor}, the point of the text that [halign]
+    and [valign] name ({!Text.Layout.section-alignment}), [`Center] and
+    [`Middle] by default: [~halign:`Left] starts each line at the anchor and
+    [~valign:`Top] hangs the text below it. The anchor lies [dx] points right of
+    the row's point and [dy] points above it, both [0.] by default:
+    [~halign:`Left ~dx:(const 4.)] starts each label 4 points after its point.
+
+    [angle] then turns the text and its offset together about the row's point
+    ({!section-conventions}), by default not at all, so a turned label stands
+    beside its point as it did before: [dx] lies along the direction the turned
+    text reads in and [dy] towards its top. [angle], [dx] and [dy] are values
+    ({!Role.value}): they read no scale and yield no guide. A legend's swatch is
+    the letter [a] in its entry's colour, centred in its box and upright,
+    however the texts are placed.
+
+    Characters without a colour of their own ({!Text.color}) are painted with
+    [fill], the ink by default. Data are written as the [text] role writes them
+    ({!section-roles}). A character that no face of the theme has is drawn as
+    its face's [.notdef] glyph, with a warning. *)
 
 val image :
   ?fx:(string, string) channel ->

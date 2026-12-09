@@ -103,7 +103,7 @@ let dashboard run =
           ~x:(num (at vstep))
           ~y:(num (at acc))
           ~text:(num (at acc))
-          ~dy:6. ();
+          ~dy:(const 6.) ();
       ]
   in
   grid [ [ losses ]; [ accuracy ] ] |> share [ ("x", `Shared) ]
