@@ -2614,6 +2614,74 @@ let placement_group =
              float32, whose terms round nothing. *)
           equal ~msg:"closed" (array int64) (bits closed)
             (bits (Nx.place (Nx.Placement.closed sum) asked)));
+      (* Over a cut [k] several devices hold an expert, each over its window of
+         [k], and the first of them alone adds [init]; so do the terms of an [x]
+         that is a sum. An id that names no expert takes [init] in the first
+         term. Q8_0 blocks whose greatest magnitude is 127 hold their integers,
+         so every sum of the case is exact. *)
+      cases "apply_experts asked for its sum adds its init once" ~id:fst
+        (let closed y =
+           bits (Nx.place Nx.Placement.(closed (uncut (Nx.placement y))) y)
+         in
+         let cut (type d) (module S : Nx.Devices with type d = d)
+             (at : d Nx.Placement.t) w ids x init =
+           let on v = Nx.place S.on v in
+           closed
+             (Nx_quant.apply_experts ~sum:true ~init:(on init) ~ids:(on ids)
+                (Nx_quant.place at w) (on x))
+         in
+         (* [x] as the sum of its halves, a term on each device along [terms],
+            beside the experts cut along [experts]. *)
+         let summed ~terms ~experts w ids x init =
+           let on v = Nx.place Mem.on v in
+           let half = Nx.mul_s x 0.5 and eye = Nx.eye Nx.float32 64 in
+           let x =
+             Nx.matmul ~sum:true
+               (Nx.place
+                  (Nx.Placement.mesh mesh [ (1, [ terms ]) ])
+                  (Nx.concatenate ~axis:1 [ half; half ]))
+               (Nx.place
+                  (Nx.Placement.mesh mesh [ (0, [ terms ]) ])
+                  (Nx.concatenate ~axis:0 [ eye; eye ]))
+           in
+           closed
+             (Nx_quant.apply_experts ~sum:true ~init:(on init) ~ids:(on ids)
+                (Nx_quant.place (Nx.Placement.mesh mesh [ (0, [ experts ]) ]) w)
+                x)
+         in
+         [
+           ("k cut", cut (module Mem_two) (Mem_two.split ~axis:2));
+           ( "the experts and k cut over a mesh",
+             cut
+               (module Mem)
+               (Nx.Placement.mesh mesh [ (0, [ "a" ]); (2, [ "b" ]) ]) );
+           ( "k and the experts cut over a mesh",
+             cut
+               (module Mem)
+               (Nx.Placement.mesh mesh [ (0, [ "b" ]); (2, [ "a" ]) ]) );
+           ("x a sum beside cut experts", summed ~terms:"a" ~experts:"b");
+           ( "x a sum over the minor mesh axis beside cut experts",
+             summed ~terms:"b" ~experts:"a" );
+         ])
+        (fun (_, asked) ->
+          let w =
+            Nx_quant.quantize_q8_0
+              (Nx.init Nx.float32 [| 2; 2; 64 |] (fun i ->
+                   if i.(2) mod 32 = 0 then 127.
+                   else Float.of_int (((i.(0) + (3 * i.(1)) + i.(2)) mod 5) - 2)))
+          in
+          let ids = Nx.create Nx.int64 [| 4 |] [| 1L; 0L; 2L; -1L |] in
+          let x =
+            Nx.init Nx.float32 [| 4; 64 |] (fun i ->
+                Float.of_int (((i.(0) + i.(1)) mod 3) - 1))
+          in
+          let init =
+            Nx.init Nx.float32 [| 4; 2 |] (fun i ->
+                Float.of_int ((1000 * (i.(0) + 1)) + i.(1)))
+          in
+          equal (array int64)
+            (bits (Nx_quant.apply_experts ~init ~ids w x))
+            (asked w ids x init));
       (* The experts cut over the line, one per device, and an [init] whose
          terms a product over a cut [k] gives, each device's its own: every
          device adds its term of [init] to every row, and its own experts'

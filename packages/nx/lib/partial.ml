@@ -1515,11 +1515,13 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
         let holds j = not (Route.empty (resw j)) in
         eng.assemble p shape out (values eng ~by p shape ~holds joined)
   else
-    (* Under [Rows], an output's products lie on the device holding its
-       row's group: [init] there, as the accumulator holds it, and [zero]
-       elsewhere, the first device also taking the rows in no group. The
-       ids, along the batch and [a_axis], are laid over the result's axes:
-       the batch's, then [a]'s free axes, [a_axis] among them, then [b]'s. *)
+    (* Under [Rows], an output's products lie on the devices holding its row's
+       group: one where the pairs are whole, one for each window of a cut pair.
+       [owned] gives a device [init], as the accumulator holds it, on the rows
+       of its groups and [zero] on the others, the first device also taking the
+       rows in no group; [leads] keeps it to the first device of each group. The
+       ids, along the batch and [a_axis], are laid over the result's axes: the
+       batch's, then [a]'s free axes, [a_axis] among them, then [b]'s. *)
     let owned j ~first (g : _ Nx_kernel.segments) i zero =
       match g with
       | Contracting _ ->
@@ -1559,16 +1561,34 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
           let vs = [ Value.Any i; Value.Any ids; Value.Any zero ] in
           Prim.expect ad (List.hd (map eng ~by (here j) vs [ e ]))
     in
+    (* Whether device [j] is the first of its sum to hold its groups: where a
+       pair is cut too, several devices hold a group, each over its window of
+       the pair, and the rows of the group take [init] from the first. *)
+    let leads j =
+      let g = Devices.grid p and at = Array.length pairs in
+      let earlier = ref false in
+      for i = 0 to Array.length ks - 1 do
+        if
+          Grid.term g i < Grid.term g j
+          && tiles.(i).(at) = tiles.(j).(at)
+          && resw i = resw j
+        then earlier := true
+      done;
+      not !earlier
+    in
     (* The [init] device [j]'s term adds: its own term of an [init] that is a
        sum; of one that is none, [init] where [first], else the identity, so
        that [init] joins the sum once, in the kernel that adds the first
-       products; none without one. *)
+       products; none without one. Under [Rows], it joins each row once, on the
+       device that leads the row's group. *)
     let from j ~first =
       match (init, segments) with
       | None, _ -> None
       | Some i, _ when Devices.partial (Prim.placement i) ->
           let i = Value.Any (view eng ~by ks.(j) (resw j) i) in
           Some (Prim.expect ad (cast eng ~by acc i))
+      | Some _, Some _ when not (leads j) ->
+          Some (Partition.identity eng ~by (here j) ad (counts (resw j)))
       | Some i, Some g ->
           let zero = Partition.identity eng ~by (here j) ad (counts (resw j)) in
           let i = Value.Any (view eng ~by ks.(j) (resw j) i) in
@@ -1579,8 +1599,9 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
       | Some _, None ->
           Some (Partition.identity eng ~by (here j) ad (counts (resw j)))
     in
-    (* Each device's term, its window of the result: its partial, from
-       [init] where its term is its group's first. *)
+    (* Each device's term, its window of the result: its partial from what
+       [from] gives it, [init] in its sum's first term or, under [Rows], on the
+       first device that holds a row's group. *)
     let g = Devices.grid p in
     let term j = partial j (from j ~first:(Grid.term g j = 0)) in
     (* Each term rounds once from the accumulator into the result's dtype. *)
