@@ -20,6 +20,13 @@
  (modules nx_softmax_support)
  (libraries windtrap))
 
+; Rows of a batch that other rows never reach, for nx's and rune's suites.
+
+(library
+ (name nx_rows_support)
+ (modules nx_rows_support)
+ (libraries nx nx_quant windtrap))
+
 ; Nx.Rng's draws on a set against the host's, for the suites of nx's kernel
 ; libraries.
 

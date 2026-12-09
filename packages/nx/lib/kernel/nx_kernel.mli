@@ -93,6 +93,14 @@
       a {e box} of the results' indices, a range of them along each axis,
       computed alone from the parts of the operands it reads, has the bits
       of the whole.
+    - A kernel's results along the axes it maps over, every axis of a result but
+      those it reduces, scans, sorts or contracts and, for attention, all but
+      the lead axes, have at each index the bits of a function of the extents,
+      dtypes and attributes and of what the kernel reads for that index: its
+      operands there, an operand broadcast along those axes whole, the elements
+      a gather's positions select, a scatter's [into] there and the updates
+      landing in it. Other indices' elements, NaN and infinities included,
+      change none of those bits, a NaN result's sign and payload aside.
     - Only a move specifies a NaN result's bits. Every other kernel's NaN
       result follows the NaN rule ({!Nx_array.Dtype.section-stores}): its
       sign and payload are unspecified, and it is signalling only where an

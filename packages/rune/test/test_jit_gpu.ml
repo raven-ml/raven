@@ -3552,6 +3552,10 @@ let () =
   exit
     (run "Rune.jit on a GPU"
        [
+         group "the first row of a batch, whatever the other rows hold"
+           (Nx_rows_support.tests ~count:10
+              { compile = Compiled.jit }
+              (fun () -> snd (on_gpu ())));
          group "declines"
            [
              test

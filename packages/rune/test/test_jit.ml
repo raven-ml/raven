@@ -9939,6 +9939,12 @@ let () =
              test "a check on another set raises at a wait there"
                test_check_elsewhere;
            ];
+         group "the first row of a batch, whatever the other rows hold"
+           (Nx_rows_support.tests ~count:10
+              { compile = Compiled.jit }
+              (fun () ->
+                Compiled.here ();
+                (module Nx.Host)));
          group "Numerics"
            [
              prop ~count:13 "jit gives eager's bits for exact functions"

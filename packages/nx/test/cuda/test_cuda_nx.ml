@@ -269,4 +269,8 @@ let () =
            ];
          group "takes and scatters"
            (Nx_gather_support.tests (fun () -> Lazy.force set));
+         group "the first row of a batch, whatever the other rows hold"
+           (Nx_rows_support.tests
+              { compile = (fun _ f -> f) }
+              (fun () -> Lazy.force set));
        ])

@@ -64,6 +64,20 @@ val shape : ('v, 's, 'd) t -> int array
 val dtype : ('v, 's, 'd) t -> ('v, 's) dtype
 (** [dtype x] is [x]'s element format. *)
 
+(** {2:alone Rows alone}
+
+    A {e row} of a result is an index of the axes its operation maps over: those
+    a reduction, scan, sort, softmax or norm keeps, a product's batch axes and
+    its first operand's rows, an attention's lead axes, a gather's positions, a
+    scatter's written axis. A row has the bits of a function of the shapes,
+    dtypes, layouts, placement and devices and of what the operation reads for
+    it: the operands at that row, whole along axes they broadcast, the elements
+    a gather selects, a scatter's target row and the updates landing there.
+    Other rows, NaN and infinities included, never change its bits, a NaN's sign
+    and payload aside; a batch of another shape may. This holds where a set's
+    kernels compute ({!Nx_kernel}) and in each variant of a compiled program, as
+    [Rune.jit]'s. *)
+
 (** {1:dtypes Dtypes}
 
     A dtype says how a value stores its elements and how OCaml reads them:

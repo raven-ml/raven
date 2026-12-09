@@ -44,7 +44,8 @@
   test_partition
   test_windows
   test_stack
-  test_sums)
+  test_sums
+  test_alone)
  (modules
   test_devices
   test_values
@@ -87,7 +88,8 @@
   test_partition
   test_windows
   test_stack
-  test_sums)
+  test_sums
+  test_alone)
  (libraries
   nx
   nx_array
@@ -97,6 +99,7 @@
   nx_cpu
   nx_kernels_support
   nx_rng_support
+  nx_rows_support
   nx_softmax_support
   nx_stack_support
   nx_support

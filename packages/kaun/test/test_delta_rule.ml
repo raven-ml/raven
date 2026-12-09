@@ -762,6 +762,81 @@ let start_reads_nothing =
           equal ~msg (array float_exact) (lanes_of c started s)
             (lanes_of c started s')))
 
+(* A head alone *)
+
+(* [c]'s first head beside [d]'s other heads, whose values hold NaN, infinities
+   and [-0.] at every second element. The first head reads its lane's positions,
+   and its keys and queries where its lane's heads share them, so those stay
+   [c]'s. *)
+let beside c d =
+  let spoil i x =
+    match i mod 8 with
+    | 0 -> Float.nan
+    | 2 -> Float.infinity
+    | 4 -> Float.neg_infinity
+    | 6 -> -0.
+    | _ -> x
+  in
+  (* [a] of [per] values a head: the first head's from [a], the others' from
+     [b], spoiled. *)
+  let mix per a b =
+    Array.mapi (fun i x -> if i < per then x else spoil i b.(i)) a
+  in
+  {
+    c with
+    pos = Array.mapi (fun i p -> if i < c.seq then p else d.pos.(i)) c.pos;
+    g = mix c.seq c.g d.g;
+    beta = mix c.seq c.beta d.beta;
+    q = mix (c.seq * c.dk) c.q d.q;
+    k = mix (c.seq * c.dk) c.k d.k;
+    v = mix (c.seq * c.dv) c.v d.v;
+    s = mix (c.dk * c.dv) c.s d.s;
+  }
+
+(* Two calls of one shape, of two or three lanes. *)
+let lane_pairs ?dims seqs =
+  let open Gen in
+  let any =
+    let+ lanes = int_range 2 3
+    and+ heads = int_range 1 2
+    and+ shared = bool
+    and+ dk = int_range 1 3
+    and+ dv = int_range 1 3 in
+    (lanes, heads, shared, dk, dv)
+  in
+  with_pp (fun ppf (c, _) -> pp_case ppf c)
+  @@ let* dims = Option.value dims ~default:any in
+     let* seq = of_list seqs in
+     let calls = calls ~start:25 ~pad:25 ~dims:(constant dims) [ seq ] in
+     pair calls calls
+
+(* The first head's outputs at its tokens, and its state. *)
+let first_head c (o, s) =
+  let o = values o in
+  let at i = i / c.dv mod c.seq in
+  let kept =
+    List.filter_map
+      (fun i -> if real c 0 (at i) then Some o.(i) else None)
+      (List.init (c.seq * c.dv) Fun.id)
+  in
+  (Array.of_list kept, Array.sub (values s) 0 (c.dk * c.dv))
+
+let head_alone =
+  prop
+    "a head's outputs and state are the same bits whatever the other heads hold"
+    (lane_pairs [ 1; 2; 65; 150 ])
+    (fun (c, d) ->
+      cover "a call of several blocks" (c.seq = 150);
+      cover "two heads in a lane, sharing their keys" (c.heads = 2 && c.shared);
+      cover "two heads in a lane, each with its keys"
+        (c.heads = 2 && not c.shared);
+      each_dtype (fun msg (Dtype dt) ->
+          let x = tensors dt c and y = tensors dt (beside c d) in
+          equal ~msg
+            (pair (array float_exact) (array float_exact))
+            (first_head c (apply x x.ts))
+            (first_head c (apply y y.ts))))
+
 (* Under Rune *)
 
 (* One shape a program: a step, and a call of two blocks. Positions, padding and
@@ -785,6 +860,22 @@ let under_jit seq =
       let x = tensors Nx.float32 c in
       let o, _ = compiled x.tpos x.tg x.tbeta x.tq x.tk x.tv x.ts in
       within ~msg:"compiled" Nx.float32 c (recurrence (stored c x)) (values o))
+
+let head_alone_jit =
+  prop
+    "under Rune.jit, a head's outputs and state are the same bits whatever the \
+     other heads hold"
+    (lane_pairs ~dims:(Gen.constant (2, 2, true, 2, 3)) [ 65 ])
+    (fun (c, d) ->
+      Compiled.here ();
+      let run c =
+        let x = tensors Nx.float32 c in
+        first_head c (compiled x.tpos x.tg x.tbeta x.tq x.tk x.tv x.ts)
+      in
+      equal
+        (pair (array float_exact) (array float_exact))
+        (run c)
+        (run (beside c d)))
 
 let mapped =
   Rune.vmap
@@ -1041,10 +1132,21 @@ let () =
            [ follows_recurrence; splits; erasing_write; aligned_errors ];
          group "positions"
            [
-             padding_holds_anything; idle_state; idle_lanes; start_reads_nothing;
+             padding_holds_anything;
+             idle_state;
+             idle_lanes;
+             start_reads_nothing;
+             head_alone;
            ];
          group "under Rune"
-           [ under_jit 1; under_jit 65; under_vmap; gradient 1; gradient 65 ];
+           [
+             under_jit 1;
+             under_jit 65;
+             head_alone_jit;
+             under_vmap;
+             gradient 1;
+             gradient 65;
+           ];
          group "shapes"
            [
              test "no token gives no output and s" no_token;

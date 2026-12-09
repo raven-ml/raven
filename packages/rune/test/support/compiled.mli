@@ -17,3 +17,8 @@ val here : ?on:Rig.t -> unit -> unit
 
 val set : 'd Nx.Devices.t -> unit
 (** [set s] is {!here} on each device of [s]. *)
+
+val jit : ('a -> 'b, 'd) Nx.Ptree.fn -> ('a -> 'b) -> 'a -> 'b
+(** [jit s f] is [Rune.jit s f], each call of which fails the running test
+    unless it runs compiled: a call the compiler declines evaluates
+    ({!Rune.evaluations}). *)

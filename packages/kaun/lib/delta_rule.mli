@@ -19,7 +19,10 @@
 
     A layer computes [g], [beta], [q], [k] and [v] from its tokens and keeps [s]
     between calls, one state for each sequence and each {e head}, where a head
-    is one index of {!apply}'s leading axes. The rule has no parameters.
+    is one index of {!apply}'s leading axes. The rule has no parameters. A
+    head's outputs and state have the bits of a function of the shapes and of
+    that head's arguments alone: another head's, NaN and infinities included,
+    change none of them ({!Nx.section-alone}).
 
     {b Positions.} A token's {e position} is its index in its sequence. The
     token at position [0] starts its sequence. It reads the state as zero,

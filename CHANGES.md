@@ -176,6 +176,9 @@ The changes most ported code meets:
 
 New:
 
+- At fixed shapes a row of a batch keeps its bits whatever the other rows
+  hold, through every operation, eagerly and under `Rune.jit` (nx.mli's Rows
+  alone).
 - `Nx.matmul_segments` takes `?init`, a row for each position, and rounds
   `init + Σ x w` once: `~init:(Nx.take ~axis:0 ids b)` joins each matrix's
   bias, where adding it to the result rounds twice.
@@ -994,6 +997,7 @@ New:
 - `Delta_rule.apply` applies the gated delta rule to any number of tokens, one
   decoded token or a whole prompt, from a state it returns updated. A token at
   position `0` starts from an empty state and a token at `-1` is padding.
+  Each head's outputs and state keep their bits whatever the other heads hold.
 - `Cache_index.recent` gives each token of a call the few values before it in
   its sequence, kept between calls in a ring of slots per lane, so a causal
   convolution decodes token by token as it runs over a whole sequence.

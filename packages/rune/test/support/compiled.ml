@@ -18,3 +18,12 @@ let here ?(on = Rig.host) () =
   | Ok () | Error _ -> ()
 
 let set s = List.iter (fun on -> here ~on ()) (Nx.Devices.to_list s)
+
+let jit s f =
+  let g = Rune.jit s f in
+  fun x ->
+    let calls = Rune.evaluations () in
+    let y = g x in
+    Windtrap.equal ~msg:"compiled" Windtrap.Testable.int calls
+      (Rune.evaluations ());
+    y

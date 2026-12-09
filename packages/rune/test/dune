@@ -59,6 +59,7 @@
   nx_kernel_cases
   nx_kernels_support
   nx_quant
+  nx_rows_support
   nx_support
   rig
   rig.disk
@@ -99,6 +100,7 @@
   nx_kernel_cases
   nx_quant
   nx_rng_support
+  nx_rows_support
   rig
   rig.gpus
   rune
