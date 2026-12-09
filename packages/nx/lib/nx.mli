@@ -2914,16 +2914,27 @@ val bitcast : ('w, 'r) dtype -> ('v, 's, 'd) t -> ('w, 'r, 'd) t
     and [0.1] cut two ways along its summed axis.
 
     A product ({!contract}, {!einsum}, {!matmul}, {!dot}, {!vdot}, {!tensordot},
-    {!inner}, {!vecdot}, [Nx_quant.apply] and [Nx_quant.apply_experts]) given
-    [~sum:true] keeps the sum its cut summed axes make, where its terms lie, and
-    moves nothing ({!Placement.partial}): each device contracts its windows'
-    products into the accumulator, the first of its group's adding [init] to
-    them and the others [-0], so that [init] joins once, in that term, and
-    rounds that term once into the result's dtype. The terms are numbered in C
-    order of the windows' first indices. {!place} closes the sum later, after
-    the linear work a model does on it, as a tensor-parallel layer closes once
-    after its residual add ({!section-routing}). A product whose summed axes no
-    device cuts is the same with [~sum:true] as without.
+    {!inner}, {!vecdot}, {!matmul_segments}, [Nx_quant.apply] and
+    [Nx_quant.apply_experts]) given [~sum:true] keeps the sum its cut summed
+    axes make, where its terms lie, and moves nothing ({!Placement.partial}):
+    each device contracts its windows' products into the accumulator, the first
+    of its group's adding [init] to them and the others [-0], so that [init]
+    joins once, in that term, and rounds that term once into the result's dtype.
+    The terms are numbered in C order of the windows' first indices. {!place}
+    closes the sum later, after the linear work a model does on it, as a
+    tensor-parallel layer closes once after its residual add
+    ({!section-routing}). A product whose summed axes no device cuts is the same
+    with [~sum:true] as without.
+
+    A product of rows by the matrices their ids name ({!matmul_segments},
+    [Nx_quant.apply_experts]) keeps its sum over cut matrices too. A row's
+    products lie in the terms of the devices that hold its matrix: one device
+    where the matrices alone are cut, one for each window of the inputs where
+    those are cut. The row takes its row of [init] in the first of these terms,
+    or in the first term where its id names no matrix, and [-0] in the others.
+    Each term rounds once. Over cut matrices alone a row's other terms are
+    zeros, so the closed sum keeps the row's one rounding. Over cut inputs
+    closing adds a row's rounded terms and rounds again.
 
     A product with an operand that is a sum, or an [init] that is one, is a sum
     too, with [~sum:true] or without, and its cut summed axes then give terms of
@@ -4615,33 +4626,53 @@ val map_segments :
     calls. *)
 
 val matmul_segments :
-  ?sum:bool -> 'd int64_t -> ('v, 's, 'd) t -> ('v, 's, 'd) t -> ('v, 's, 'd) t
-(** [matmul_segments ids x w] is each position's row of [x] times the matrix
-    of [w] its id names: at each position [p] of [ids], [p]'s row of [x]
-    times [w]'s matrix [ids.{p}], or zeros where [ids.{p}] is not in
-    [\[0, e)], whatever that row holds. [w] is [[| e; k; n |]], each matrix
-    laid out as {!matmul}'s [b] (a packed weight, rows of [k] values, is
+  ?sum:bool ->
+  ?init:('v, 's, 'd) t ->
+  'd int64_t ->
+  ('v, 's, 'd) t ->
+  ('v, 's, 'd) t ->
+  ('v, 's, 'd) t
+(** [matmul_segments ids x w] is each position's row of [x] times the matrix of
+    [w] its id names, from that position's row of [init] (default none): at each
+    position [p] of [ids], [round (init + Σ x w)] over [p]'s row of [x] and
+    [w]'s matrix [ids.{p}], [init] added to the products' sum as {!contract}
+    adds its own and the result rounded once. Where [ids.{p}] is not in
+    [\[0, e)] it is [p]'s row of [init], whatever that row of [x] holds, and
+    zeros without [init]. [w] is [[| e; k; n |]], each matrix laid out as
+    {!matmul}'s [b] (a packed weight, rows of [k] values, is
     [Nx_quant.apply_experts]' [[| e; n; k |]]), [ids] [[| s… |]] and [x]
-    [[| s'…; k |]], [s'…] broadcasting to [s…]; the result is [[| s…; n |]].
-    It accumulates as {!matmul} does, in one contraction whose rows are
-    grouped by id, and a row's bits are a function of the shapes, the
-    placements, its row and its matrix: they do not depend on the other
-    positions' ids. [ids] and [x]'s rows may be cut together along the
-    first axis of [ids] that holds more than one position, each device
-    computing its own; cut along another of their axes they are read whole,
-    so the call raises naming the {!place} that puts them whole on each
-    device ({!section-routing}). [w] cut along its matrices
-    gives each device's rows of its own matrices, which close by partials,
-    or stay the devices' terms with [~sum:true] ({!section-contraction}).
+    [[| s'…; k |]], [s'…] broadcasting to [s…]; the result is [[| s…; n |]],
+    which [init]'s shape broadcasts to. Each matrix's bias is
+    [~init:(take ~axis:0 ids b)] for biases [b] of [[| e; n |]], which rounds
+    once with the products, where adding it to the result rounds the products,
+    then the sum.
+
+    It accumulates as {!matmul} does, in one contraction whose rows are grouped
+    by id, and a row's bits are a function of the shapes, the placements, its
+    row, its matrix and its row of [init]: they do not depend on the other
+    positions' ids. [ids] and [x]'s rows may be cut together along the first
+    axis of [ids] that holds more than one position, each device computing its
+    own; cut along another of their axes they are read whole, so the call raises
+    naming the {!place} that puts them whole on each device
+    ({!section-routing}). [w] cut along its matrices gives each device's rows of
+    its own matrices, and cut along its inputs each device's products of every
+    row over its window of them. Either closes by partials, the result rounded
+    once, or stays the devices' terms with [~sum:true]: each term rounds once,
+    and closing a sum over cut inputs rounds again. [init] joins once either way
+    ({!section-contraction}). [init] lies whole on each device, whatever cuts
+    the rows or the matrices, or cut with [ids] and [x]'s rows along that axis.
+    Cut another way beside cut rows, or beside cut matrices, the call raises
+    naming the {!place} of [init].
 
     {[
     (* ids : [| tokens; 4 |], x : [| tokens; 1; k |], w : [| e; k; n |] *)
     let y = Nx.matmul_segments ids x w (* [| tokens; 4; n |] *)
     ]}
 
-    Raises [Invalid_argument] if [w] is not 3-d, [x] does not have one axis
-    more than [ids] or its leading axes do not broadcast to [ids]', [x]'s
-    last axis is not [k], or the dtype is a boolean. *)
+    Raises [Invalid_argument] if [w] is not 3-d, [x] does not have one axis more
+    than [ids] or its leading axes do not broadcast to [ids]', [x]'s last axis
+    is not [k], [init]'s shape does not broadcast to the result's, or the dtype
+    is a boolean. *)
 
 (**/**)
 

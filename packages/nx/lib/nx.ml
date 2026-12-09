@@ -7049,7 +7049,7 @@ let position_rows lead x =
     let positions = spread_by ~by 0 xs (arange_at (beside x) D.Int64 0 m 1) in
     rows_at x xs (flat_by ~by (broadcast_to lead positions))
 
-let matmul_segments_of ~by ?sum ids x w =
+let matmul_segments_of ~by ?sum ?init ids x w =
   let s = shape ids and xs = shape x and ws = shape w in
   let ns = Array.length s in
   if Array.length ws <> 3 then
@@ -7064,16 +7064,34 @@ let matmul_segments_of ~by ?sum ids x w =
   if xs.(ns) <> k then
     invalid_argf "%s: x's last axis is %d, the weight's inputs are %d" by
       xs.(ns) k;
-  let y = Contraction.rows ~by ?sum (flat_by ~by ids) (position_rows s x) w in
+  (* Each position's row of [init], [[| p; n |]]. *)
+  let init =
+    match init with
+    | None -> None
+    | Some i ->
+        let full = Array.append s [| ws.(2) |] in
+        Some (merge_by ~by 0 s (Contraction.init_to ~by full i))
+  in
+  let y =
+    Contraction.rows ~by ?sum ?init (flat_by ~by ids) (position_rows s x) w
+  in
   Eval.owned ~by (spread_by ~by 0 s) y
 
-let matmul_segments ?sum ids x w =
+let matmul_segments ?sum ?init ids x w =
   let by = "Nx.matmul_segments" in
   let ids = Donate.read ~by ids in
   let x = Donate.read ~by x and w = Donate.read ~by w in
-  Eval.composite ~by
-    [ Arg ("ids", ids); Arg ("x", x); Arg ("w", w) ]
-    (fun () -> matmul_segments_of ~by ?sum ids x w)
+  (* A call without [init] allocates nothing for it. *)
+  match init with
+  | None ->
+      Eval.composite ~by
+        [ Arg ("ids", ids); Arg ("x", x); Arg ("w", w) ]
+        (fun () -> matmul_segments_of ~by ?sum ids x w)
+  | Some init ->
+      let init = Donate.read ~by init in
+      Eval.composite ~by
+        [ Arg ("ids", ids); Arg ("x", x); Arg ("w", w); Arg ("init", init) ]
+        (fun () -> matmul_segments_of ~by ?sum ~init ids x w)
 
 (* Convolution *)
 

@@ -2667,33 +2667,39 @@ let routed_gen =
 
 (* Routed pairs
 
-   A mixture of experts' block at a prompt of [tokens]: each position's row
-   of [x] through its expert's gate and up projection of [routed_inputs] by
-   twice [pair_half], the expert's bias added by [Nx.take] where [bias], the
-   gate half cut off at 0 and 4, times the linear half cut off at -4 and 4
-   plus 1, then the expert's down projection of [pair_half] by
-   [pair_outputs], its bias added where [bias]. The down projection's rows
-   are so computed, in the positions' order. [crowd] positions name the
-   first expert, more than its block's rows where [crowd] exceeds them, one
-   position names no expert, and the last expert has no position.
+   A mixture of experts' block at a prompt of [tokens]: each position's row of
+   [x] through its expert's gate and up projection of [routed_inputs] by twice
+   [pair_half], the expert's bias, gathered by [Nx.take], added to the product
+   where [bias] is [Added] or given as its [init] where it is [Joined], the gate
+   half cut off at 0 and 4, times the linear half cut off at -4 and 4 plus 1,
+   then the expert's down projection of [pair_half] by [pair_outputs], with its
+   bias as the first's. The down projection's rows are so computed, in the
+   positions' order. [crowd] positions name the first expert, more than its
+   block's rows where [crowd] exceeds them, one position names no expert, and
+   the last expert has no position.
 
-   Every sum is exact in float32: [x]'s elements and the biases' are
-   multiples of 1/2 up to 4 in magnitude and a weight's values multiples of
-   1/4 up to 12, so a gate or up sum of 64 products is a multiple of 1/8 below
-   2^12, as is its bfloat16 rounding with its bias added; the gate cut off
-   is at most 4 and the linear half plus 1 at most 5, so their bfloat16
-   product is a multiple of 1/64 of at most 20, and a down sum of 64
-   products a multiple of 1/256 below 2^14. Every other function the block
-   applies is exact (rune.mli's Numerics). Compiled, the block so gives
-   eager's bits however its rows are routed into blocks, and whether or not
-   a block's slots of no position are written. *)
-type pair = { routed : routed; bias : bool; crowd : int }
+   Every sum is exact in float32: [x]'s elements and the biases' are multiples
+   of 1/2 up to 4 in magnitude and a weight's values multiples of 1/4 up to 12,
+   so a gate or up sum of 64 products is a multiple of 1/8 below 2^12, as is its
+   bfloat16 rounding with its bias added, and its sum with its bias; the gate
+   cut off is at most 4 and the linear half plus 1 at most 5, so their bfloat16
+   product is a multiple of 1/64 of at most 20, and a down sum of 64 products a
+   multiple of 1/256 below 2^14, as is its sum with its bias. Every other
+   function the block applies is exact (rune.mli's Numerics). Compiled, the
+   block so gives eager's bits however its rows are routed into blocks, and
+   whether or not a block's slots of no position are written. *)
+type bias = Unbiased | Added | Joined
+
+let bias_name = function
+  | Unbiased -> "unbiased"
+  | Added -> "bias added"
+  | Joined -> "bias as init"
+
+type pair = { routed : routed; bias : bias; crowd : int }
 
 let pp_pair ppf p =
   Format.fprintf ppf "%a, %s, %d positions of the first expert" pp_routed
-    p.routed
-    (if p.bias then "biased" else "unbiased")
-    p.crowd
+    p.routed (bias_name p.bias) p.crowd
 
 let pair_half = routed_inputs
 let pair_outputs = 64
@@ -2717,17 +2723,31 @@ let crowded_ids st ~n ~crowd =
   done;
   Array.map Int64.of_int ids
 
+(* A routed product from an [init], if any. *)
+type 'd product = {
+  apply :
+    ?init:'d Nx.bfloat16_t ->
+    'd Nx.int64_t ->
+    'd Nx.bfloat16_t ->
+    'd Nx.bfloat16_t;
+}
+
 (* The block of the projections [up] and [down], their biases [up_b] and
-   [down_b] added where [bias]. *)
+   [down_b] added or joined as [bias] says. *)
 let pair_block ~bias up down up_b down_b ids x =
-  let biased y b = if bias then Nx.add y (Nx.take ~axis:0 ids b) else y in
-  let h = biased (up ids x) up_b in
+  let biased p b x =
+    match bias with
+    | Unbiased -> p.apply ids x
+    | Added -> Nx.add (p.apply ids x) (Nx.take ~axis:0 ids b)
+    | Joined -> p.apply ~init:(Nx.take ~axis:0 ids b) ids x
+  in
+  let h = biased up up_b x in
   let half i =
     Nx.slice [ Nx.A; Nx.A; Nx.R (i * pair_half, (i + 1) * pair_half) ] h
   in
   let gate = Nx.clamp ~min:0. ~max:4. (half 0)
   and linear = Nx.clamp ~min:(-4.) ~max:4. (half 1) in
-  biased (down ids (Nx.mul gate (Nx.add_s linear 1.))) down_b
+  biased down down_b (Nx.mul gate (Nx.add_s linear 1.))
 
 (* The block [p] eagerly, compiled on the GPU, and the kernels its compiled
    call built. A GPU whose core does not take both projections from 48 rows
@@ -2786,7 +2806,9 @@ let pair_run p =
       let up = matrix ~inputs:routed_inputs ~outputs:(2 * pair_half) in
       let down = matrix ~inputs:pair_half ~outputs:pair_outputs in
       let block up down =
-        let product w ids x = Nx_quant.apply_experts ~ids w x in
+        let product w =
+          { apply = (fun ?init ids x -> Nx_quant.apply_experts ?init ~ids w x) }
+        in
         pair_block ~bias:p.bias (product up) (product down)
       in
       let y, kernels =
@@ -2802,7 +2824,9 @@ let pair_run p =
       let up = matrix ~inputs:routed_inputs ~outputs:(2 * pair_half) in
       let down = matrix ~inputs:pair_half ~outputs:pair_outputs in
       let block up down =
-        let product w ids x = Nx.matmul_segments ids x w in
+        let product w =
+          { apply = (fun ?init ids x -> Nx.matmul_segments ?init ids x w) }
+        in
         pair_block ~bias:p.bias (product up) (product down)
       in
       let y, kernels =
@@ -2824,16 +2848,17 @@ let pair_law p =
   List.iter
     (fun b -> cover (Printf.sprintf "blocks of %d" b) (block = b))
     [ 1; 48; 64 ];
-  cover "biased" p.bias;
-  cover "unbiased" (not p.bias);
+  List.iter
+    (fun b -> cover (bias_name b) (p.bias = b))
+    [ Unbiased; Added; Joined ];
   cover "an expert past its block" (block > 1 && p.crowd > block);
   cover "a product on a tensor core" (List.exists on_core kernels);
   equal bits_t (bits eager) (bits y)
 
-(* Each block kind from both sides, biased and not, MXFP4 and bfloat16
-   alike: at 7 tokens, a row a slice, at 8 and 127, blocks of 48, and at
-   128, of 64. The first expert takes a block's rows and one more where the
-   positions hold them. *)
+(* Each block kind from both sides, at each bias, MXFP4 and bfloat16 alike: at 7
+   tokens, a row a slice, at 8 and 127, blocks of 48, and at 128, of 64. The
+   first expert takes a block's rows and one more where the positions hold
+   them. *)
 let pair_examples =
   List.concat_map
     (fun bias ->
@@ -2845,11 +2870,13 @@ let pair_examples =
           (Mxfp4, 128, 65); (Bfloat16, 7, 14); (Bfloat16, 8, 16);
           (Bfloat16, 127, 49); (Bfloat16, 128, 65);
         ])
-    [ false; true ]
+    [ Unbiased; Added; Joined ]
 
 let pair_gen =
   let open Gen in
-  let+ routed = routed_gen and+ bias = bool and+ share = int_range 0 100 in
+  let+ routed = routed_gen
+  and+ bias = of_list [ Unbiased; Added; Joined ]
+  and+ share = int_range 0 100 in
   { routed; bias; crowd = ((routed.tokens * per_token) - 1) * share / 100 }
 
 (* A routed product whose rows compute, at values of every precision: each
@@ -3759,7 +3786,8 @@ let () =
                (Gen.with_pp pp_routed routed_gen)
                routed_law;
              prop ~count:2 ~examples:pair_examples
-               "a routed pair of exact sums gives eager's bits, biased or not"
+               "a routed pair of exact sums gives eager's bits, its biases \
+                added, joined as init or absent"
                (Gen.with_pp pp_pair pair_gen)
                pair_law;
              prop ~count:2 ~examples:computed_examples

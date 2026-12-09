@@ -2319,6 +2319,59 @@ let test_quantised_init () =
     (bits (Nx.add (jit (Nx_quant.apply w)) b))
     (bits (jit (Nx_quant.apply ~init:b w)))
 
+(* The gradient through [Nx.matmul_segments] from an [init], at float64: in
+   [init], in [x], in [w] and in biases gathered by id as [init], it agrees with
+   finite differences, and in [init] it is the cotangent, at a position out of
+   range too. *)
+type rows_init = { e : int; k : int; n : int; ids : int array; seed : float }
+
+let rows_init_gen =
+  let open Gen in
+  with_pp
+    (fun ppf c ->
+      Format.fprintf ppf "%d matrices of %d by %d, ids [%s], seed %g" c.e c.k
+        c.n
+        (String.concat "; " (Array.to_list (Array.map string_of_int c.ids)))
+        c.seed)
+    (let* e = int_range 1 3 in
+     let+ k = int_range 1 3
+     and+ n = int_range 1 2
+     and+ ids = array ~size:(int_range 1 4) (int_range (-1) e)
+     and+ seed = of_list [ 0.3; 1.1; 2.3 ] in
+     { e; k; n; ids; seed })
+
+let rows_init_law c =
+  let p = Array.length c.ids in
+  let f64 = Nx.float64 in
+  let made shape seed =
+    Nx.create f64 shape
+      (spread (c.seed +. seed) (Array.fold_left ( * ) 1 shape))
+  in
+  let outside i = i < 0 || i >= c.e in
+  cover "a position out of range" (Array.exists outside c.ids);
+  cover "every position in range" (not (Array.exists outside c.ids));
+  cover "one matrix" (c.e = 1);
+  let ids = Nx.create Nx.int64 [| p |] (Array.map Int64.of_int c.ids) in
+  let x = made [| p; c.k |] 0. and w = made [| c.e; c.k; c.n |] 0.4 in
+  let init = made [| p; c.n |] 0.8 and weights = made [| p; c.n |] 1.2 in
+  let loss y = Nx.sum (Nx.mul weights (Nx.mul y y)) in
+  let agrees msg f at =
+    equal ~msg (result unit string) (Ok ()) (Rune.check_grads T.tensor f at)
+  in
+  agrees "in init" (fun i -> loss (Nx.matmul_segments ~init:i ids x w)) init;
+  agrees "in x" (fun x -> loss (Nx.matmul_segments ~init ids x w)) x;
+  agrees "in w" (fun w -> loss (Nx.matmul_segments ~init ids x w)) w;
+  equal ~msg:"init's gradient is the cotangent" bits_t (bits weights)
+    (bits
+       (Rune.grad'
+          (fun i ->
+            Nx.sum (Nx.mul weights (Nx.matmul_segments ~init:i ids x w)))
+          init));
+  if not (Array.exists outside c.ids) then
+    agrees "in biases gathered by id"
+      (fun b -> loss (Nx.matmul_segments ~init:(Nx.take ~axis:0 ids b) ids x w))
+      (made [| c.e; c.n |] 1.6)
+
 let test_nesting () =
   let x = v [| 0.5; -1. |] in
   let cube y = Nx.sum (Nx.mul y (Nx.mul y y)) in
@@ -3895,6 +3948,10 @@ let () =
              test "through a Q8_0 product" (test_quantised Quants.Q8_0);
              test "through a Q6_K product" (test_quantised Quants.Q6_K);
              test "through a product from an init" test_quantised_init;
+             prop ~count:40
+               "through rows by their matrices from an init, against finite \
+                differences"
+               rows_init_gen rows_init_law;
              test "nesting" test_nesting;
              test "a read reads the primal" test_read;
              test "detach" test_detach;

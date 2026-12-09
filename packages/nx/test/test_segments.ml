@@ -1129,10 +1129,13 @@ let maps =
       test "f keeps the names of the functions it calls" test_map_callback;
     ]
 
-(* matmul_segments: each position's row by the matrix its id names, against
-   that product computed in OCaml. Entries are small integers, whose sums
-   every float dtype holds exactly, or, at int8, ones that wrap: the result
-   compares bit for bit. *)
+(* matmul_segments: each position's row by the matrix its id names, against that
+   product computed in OCaml. Entries are small integers, whose sums every float
+   dtype holds exactly, or, at int8, ones that wrap: the result compares bit for
+   bit. From an [init], [x]'s entries are those integers times 65/64 and
+   [init]'s multiples of 1/16, which every float dtype holds: a position's sum
+   is exact in the accumulator and has more bits than bfloat16 and float16 hold,
+   so the result is that sum rounded once. *)
 
 type mdt = F32 | F64 | F16 | Bf16 | I8
 
@@ -1142,6 +1145,10 @@ let mdt_name = function
   | F16 -> "float16"
   | Bf16 -> "bfloat16"
   | I8 -> "int8"
+
+(* An init: [values] of shape [shape], the last axes of [[s…; n]], each that
+   extent or [1], flipped along its last axis where [flip]. *)
+type minit = { shape : int array; values : float array; flip : bool }
 
 (* A case: [w] [[e; n; k]] read transposed to [[e; k; n]] where [w_t], else
    stored [[e; k; n]]; [x]'s leading axes each [s]'s or [1], flipped along
@@ -1159,16 +1166,26 @@ type mcase = {
   ws : float array;
   w_t : bool;
   x_flip : bool;
+  init : minit option;
 }
 
+let pp_minit ppf = function
+  | None -> ()
+  | Some i ->
+      Format.fprintf ppf ", init %a%s [%s]" pp_ints i.shape
+        (if i.flip then " flipped" else "")
+        (String.concat "; "
+           (Array.to_list (Array.map (Printf.sprintf "%h") i.values)))
+
 let pp_mcase ppf c =
-  Format.fprintf ppf "%s, ids %a [%s], x lead %a k %d%s, w e %d n %d%s"
+  Format.fprintf ppf "%s, ids %a [%s], x lead %a k %d%s, w e %d n %d%s%a"
     (mdt_name c.dt) pp_ints c.s
     (String.concat "; " (Array.to_list (Array.map Int64.to_string c.ids)))
     pp_ints c.lead c.k
     (if c.x_flip then " flipped" else "")
     c.e c.n
     (if c.w_t then " transposed" else "")
+    pp_minit c.init
 
 let inside c i =
   Int64.compare i 0L >= 0 && Int64.compare i (Int64.of_int c.e) < 0
@@ -1183,7 +1200,7 @@ let mcase =
   let* s =
     if many then map (fun p -> [| p |]) (int_range 65 130)
     else
-      let* r = int_range 1 2 in
+      let* r = frequency [ (1, constant 0); (4, int_range 1 2) ] in
       map Array.of_list (list ~size:(constant r) (int_range 0 4))
   in
   let p = numel s in
@@ -1209,7 +1226,7 @@ let mcase =
   let* xs = entries (numel lead * k) in
   let* ws = entries (e * k * n) in
   let+ w_t = bool and+ x_flip = bool in
-  let c = { dt; s; ids; lead; k; e; n; xs; ws; w_t; x_flip } in
+  let c = { dt; s; ids; lead; k; e; n; xs; ws; w_t; x_flip; init = None } in
   (* A row out of range holds NaN, which it never reaches the result. *)
   if dt <> I8 && lead = s then
     let xs =
@@ -1218,10 +1235,45 @@ let mcase =
     { c with xs }
   else c
 
-(* [x] and [w] of a case, at float64, as their views lay them out. *)
+(* A case from an init. A float [x] is scaled by 65/64, which bfloat16 holds at
+   each of its entries, so that a sum of its products has more bits than
+   bfloat16 and float16 hold. *)
+let mcase_init =
+  let open Gen in
+  let* c = mcase in
+  let full = Array.append c.s [| c.n |] in
+  let r = Array.length full in
+  let* rank = int_range 0 r in
+  let* keep = list ~size:(constant rank) bool in
+  let shape =
+    Array.of_list
+      (List.mapi (fun i k -> if k then full.(r - rank + i) else 1) keep)
+  in
+  let value =
+    if c.dt = I8 then map Float.of_int (int_range (-100) 100)
+    else
+      frequency
+        [
+          (8, map (fun m -> Float.of_int m /. 16.) (int_range (-128) 128));
+          (2, constant (-0.));
+          (1, constant Float.nan);
+          (1, of_list [ Float.infinity; Float.neg_infinity ]);
+        ]
+  in
+  let+ values = array ~size:(constant (numel shape)) value and+ flip = bool in
+  let xs =
+    if c.dt = I8 then c.xs else Array.map (fun v -> v *. 65. /. 64.) c.xs
+  in
+  { c with xs; init = Some { shape; values; flip } }
+
+(* [x], [w] and the init of a case, at float64, as their views lay them out. *)
 let x_of c =
   let x = Nx.create Nx.float64 (Array.append c.lead [| c.k |]) c.xs in
   if c.x_flip then Nx.flip ~axes:[ -1 ] x else x
+
+let init_of i =
+  let v = Nx.create Nx.float64 i.shape i.values in
+  if i.flip && Array.length i.shape > 0 then Nx.flip ~axes:[ -1 ] v else v
 
 let w_of c =
   if c.w_t then
@@ -1229,7 +1281,7 @@ let w_of c =
   else Nx.create Nx.float64 [| c.e; c.k; c.n |] c.ws
 
 (* Where a case's operands lie: [put role x] places the host value [x]. *)
-type mrole = Mx | Mids | Mw
+type mrole = Mx | Mids | Mw | Minit
 
 type 'e mput = {
   put : 'v 's. mrole -> ('v, 's, Nx.host) Nx.t -> ('v, 's, 'e) Nx.t;
@@ -1253,7 +1305,17 @@ let matmul_at (type e) ?sum (p : e mput) c =
       else p.put Mw (Nx.cast d (Nx.create Nx.float64 [| c.e; c.k; c.n |] c.ws))
     in
     let ids = p.put Mids (Nx.create Nx.int64 c.s c.ids) in
-    let y = Nx.matmul_segments ?sum ids x w in
+    let init =
+      Option.map
+        (fun i ->
+          let v =
+            p.put Minit (Nx.cast d (Nx.create Nx.float64 i.shape i.values))
+          in
+          if i.flip && Array.length i.shape > 0 then Nx.flip ~axes:[ -1 ] v
+          else v)
+        c.init
+    in
+    let y = Nx.matmul_segments ?sum ?init ids x w in
     (* The devices' terms close where the result lies uncut. *)
     let y = Nx.place Nx.Placement.(closed (uncut (Nx.placement y))) y in
     Nx.to_array (Nx.cast Nx.float64 y)
@@ -1265,8 +1327,9 @@ let matmul_at (type e) ?sum (p : e mput) c =
   | Bf16 -> go Nx.bfloat16
   | I8 -> go Nx.int8
 
-(* Each position's row by its matrix, exact, wrapped at int8. *)
-let matmul_reference c =
+(* Each position's products, summed from [+0], exact: [None] at a position out
+   of range or of no product. *)
+let products c =
   let x = Nx.to_array (x_of c) and w = Nx.to_array (w_of c) in
   let p = numel c.s and r = Array.length c.s in
   let row q =
@@ -1284,14 +1347,57 @@ let matmul_reference c =
   Array.init (p * c.n) (fun o ->
       let q = o / c.n and j = o mod c.n in
       let id = c.ids.(q) in
-      if not (inside c id) then 0.
+      if c.k = 0 || not (inside c id) then None
       else
         let id = Int64.to_int id and sum = ref 0. in
         for t = 0 to c.k - 1 do
           sum :=
             !sum +. (x.((row q * c.k) + t) *. w.((((id * c.k) + t) * c.n) + j))
         done;
-        if c.dt = I8 then Float.of_int (wrap8 (Float.to_int !sum) 0) else !sum)
+        Some !sum)
+
+(* The init's element of each of the result's, or [None] without one. *)
+let inits c =
+  let full = Array.append c.s [| c.n |] in
+  Option.map (fun i -> Nx.to_array (Nx.broadcast_to full (init_of i))) c.init
+
+(* [vs] rounded into the case's dtype, wrapped at int8. *)
+let rounded c vs =
+  let go d =
+    Nx.to_array
+      (Nx.cast Nx.float64
+         (Nx.cast d (Nx.create Nx.float64 [| Array.length vs |] vs)))
+  in
+  match c.dt with
+  | F32 -> go Nx.float32
+  | F64 -> go Nx.float64
+  | F16 -> go Nx.float16
+  | Bf16 -> go Nx.bfloat16
+  | I8 -> Array.map (fun v -> Float.of_int (wrap8 (Float.to_int v) 0)) vs
+
+(* Each position's row by its matrix from its init, rounded once: the init's own
+   element where nothing is summed, [+0] without an init. *)
+let matmul_reference c =
+  let init = inits c in
+  let from o = match init with Some i -> Some i.(o) | None -> None in
+  rounded c
+    (Array.mapi
+       (fun o sum ->
+         match (from o, sum) with
+         | None, None -> 0.
+         | None, Some v | Some v, None -> v
+         | Some i, Some v -> i +. v)
+       (products c))
+
+(* The products rounded, then the init added and the sum rounded. *)
+let rounded_twice c =
+  match inits c with
+  | None -> matmul_reference c
+  | Some init ->
+      let sums =
+        rounded c (Array.map (Option.value ~default:0.) (products c))
+      in
+      rounded c (Array.mapi (fun o v -> init.(o) +. v) sums)
 
 (* 100 positions of one matrix: more than 64 rows of it. *)
 let many_rows =
@@ -1307,6 +1413,7 @@ let many_rows =
     ws = [| 3.; -2. |];
     w_t = false;
     x_flip = false;
+    init = None;
   }
 
 let law_matmul c =
@@ -1329,6 +1436,57 @@ let law_matmul c =
        c.ids);
   let y = matmul_at on_host c in
   equal (array float_exact) (matmul_reference c) y
+
+(* A bfloat16 sum that two roundings miss: [195/64] by [3] is [9.140625],
+   [9.125] in bfloat16, whose steps there are [1/16]. From [1/32] the sum is
+   [9.171875], past the midpoint, [9.1875]; the rounded product and [1/32] make
+   the midpoint, which rounds to even, [9.125]. *)
+let rounds_once =
+  {
+    dt = Bf16;
+    s = [| 1 |];
+    ids = [| 0L |];
+    lead = [| 1 |];
+    k = 1;
+    e = 1;
+    n = 1;
+    xs = [| 195. /. 64. |];
+    ws = [| 3. |];
+    w_t = false;
+    x_flip = false;
+    init = Some { shape = [| 1 |]; values = [| 1. /. 32. |]; flip = false };
+  }
+
+let law_matmul_init c =
+  let i = Option.get c.init in
+  let p = numel c.s in
+  let outside = Array.exists (fun i -> not (inside c i)) c.ids in
+  let summed = c.k > 0 && Array.exists (inside c) c.ids in
+  let held v = Array.exists v i.values in
+  cover "a position out of range" (outside && c.n > 0);
+  cover "a NaN row out of range" (Array.exists Float.is_nan c.xs);
+  cover "no position" (p = 0);
+  cover "one matrix" (c.e = 1 && p > 0);
+  cover "a shared row" (c.lead <> c.s && p > 1);
+  cover "a strided x" (c.x_flip && c.k > 1 && p > 0);
+  cover "a strided weight" c.w_t;
+  cover "an init of every element" (i.shape = Array.append c.s [| c.n |]);
+  cover "a bias" (i.shape = [| c.n |] && c.n > 1 && p > 1);
+  cover "an init of one element" (numel i.shape = 1 && p * c.n > 1);
+  cover "a strided init" (i.flip && c.n > 1 && i.shape <> [||]);
+  cover "a NaN in init" (held Float.is_nan && p > 0);
+  cover "an infinity in init"
+    (held (fun v -> Float.abs v = Float.infinity) && p > 0);
+  cover "ids of no axis" (c.s = [||]);
+  cover "-0. in init where nothing is summed"
+    (held (fun v -> v = 0. && Float.sign_bit v) && p > 0 && not summed);
+  cover "-0. in init where products are summed"
+    (held (fun v -> v = 0. && Float.sign_bit v) && summed && c.n > 0);
+  cover "int8 that wraps" (c.dt = I8 && summed);
+  let want = matmul_reference c in
+  cover "one rounding differs from two"
+    (Array.exists2 (fun a b -> not (Float.equal a b)) want (rounded_twice c));
+  equal (array float_exact) want (matmul_at on_host c)
 
 (* A row's bits do not depend on the other positions' ids: float32 rows of
    values whose sums depend on their order, each position's id kept or
@@ -1379,6 +1537,7 @@ let test_matmul_cut () =
       ws = Array.init 32 (fun i -> Float.of_int ((i mod 5) - 2));
       w_t = false;
       x_flip = false;
+      init = None;
     }
   in
   let want = matmul_reference c in
@@ -1386,7 +1545,9 @@ let test_matmul_cut () =
     {
       put =
         (fun role x ->
-          let cut = match role with Mx -> wx | Mids -> wi | Mw -> ww in
+          let cut =
+            match role with Mx | Minit -> wx | Mids -> wi | Mw -> ww
+          in
           Nx.place (if cut then S2.split ~axis:0 else S2.on) x);
     }
   in
@@ -1396,6 +1557,201 @@ let test_matmul_cut () =
     (matmul_at ~sum:true (at false false true) c);
   equal ~msg:"ids and rows cut" (array float_exact) want
     (matmul_at (at true true false) c);
+  (* From an init, which joins once: where the matrices are cut, added to the
+     partials' sum or, with [~sum:true], to the term of the device that holds
+     the row's matrix. A row of [init] for each position is cut with the
+     positions or whole beside them, and cuts the result where they are
+     whole. *)
+  let biased =
+    let values = Array.init 12 (fun i -> Float.of_int ((i mod 5) - 2) /. 2.) in
+    { c with init = Some { shape = [| 6; 2 |]; values; flip = false } }
+  in
+  let want = matmul_reference biased in
+  equal ~msg:"w cut along its matrices, from an init" (array float_exact) want
+    (matmul_at (at false false true) biased);
+  equal ~msg:"w cut along its matrices, from an init, summed"
+    (array float_exact) want
+    (matmul_at ~sum:true (at false false true) biased);
+  equal ~msg:"ids, rows and init cut" (array float_exact) want
+    (matmul_at (at true true false) biased);
+  let lying ~rows ~init ~w =
+    {
+      put =
+        (fun role x ->
+          let cut =
+            match role with Mx | Mids -> rows | Minit -> init | Mw -> w
+          in
+          let at =
+            match cut with Some axis -> S2.split ~axis | None -> S2.on
+          in
+          Nx.place at x);
+    }
+  in
+  equal ~msg:"ids and rows cut, init whole" (array float_exact) want
+    (matmul_at (lying ~rows:(Some 0) ~init:None ~w:None) biased);
+  equal ~msg:"init cut along the positions, ids and rows whole"
+    (array float_exact) want
+    (matmul_at (lying ~rows:None ~init:(Some 0) ~w:None) biased);
+  (* Cut another way beside cut rows, or beside cut matrices, an init raises. *)
+  invalid ~by:"Nx.matmul_segments" (fun () ->
+      matmul_at (lying ~rows:(Some 0) ~init:(Some 1) ~w:None) biased);
+  invalid ~by:"Nx.matmul_segments" (fun () ->
+      matmul_at (lying ~rows:None ~init:(Some 0) ~w:(Some 0)) biased);
+  (* Matrices cut along their inputs lie on every device: with [~sum:true] the
+     first alone adds the init. *)
+  equal ~msg:"w cut along its inputs, from an init, summed" (array float_exact)
+    want
+    (matmul_at ~sum:true (lying ~rows:None ~init:None ~w:(Some 1)) biased);
+  (* Matrices and inputs both cut over a mesh: two devices hold a row's matrix,
+     each over its window of the inputs, and the first of them alone adds the
+     init, as the first term does for an id that names no matrix. *)
+  let ends = { biased with ids = [| 3L; 0L; -1L; 1L; 4L; 2L |] } in
+  let want_ends = matmul_reference ends in
+  List.iter
+    (fun (msg, matrices, inputs) ->
+      let w_at =
+        Nx.Placement.mesh mesh [ (0, [ matrices ]); (1, [ inputs ]) ]
+      in
+      let over =
+        {
+          put =
+            (fun role x ->
+              let at =
+                match role with Mw -> w_at | Mx | Mids | Minit -> S4.on
+              in
+              Nx.place at x);
+        }
+      in
+      equal ~msg (array float_exact) want_ends (matmul_at ~sum:true over ends))
+    [
+      ("w cut along its matrices and inputs over a mesh, summed", "a", "b");
+      ("w cut along its inputs and matrices over a mesh, summed", "b", "a");
+    ];
+  (* An [x] that is a sum makes the result one, each device contracting its own
+     term of [x]: of the terms that hold a row's matrix, the first alone adds
+     the init. *)
+  let half = Nx.mul_s (Nx.cast Nx.float32 (x_of ends)) 0.5 in
+  let eye = Nx.eye Nx.float32 ends.k in
+  let closed4 y = Nx.place Nx.Placement.(closed (uncut (Nx.placement y))) y in
+  List.iter
+    (fun (msg, sum, terms, matrices) ->
+      let on v = Nx.place S4.on v in
+      let x =
+        Nx.matmul ~sum:true
+          (Nx.place
+             (Nx.Placement.mesh mesh [ (1, [ terms ]) ])
+             (Nx.concatenate ~axis:1 [ half; half ]))
+          (Nx.place
+             (Nx.Placement.mesh mesh [ (0, [ terms ]) ])
+             (Nx.concatenate ~axis:0 [ eye; eye ]))
+      in
+      let init = on (Nx.cast Nx.float32 (init_of (Option.get ends.init)))
+      and ids = on (Nx.create Nx.int64 ends.s ends.ids)
+      and w =
+        Nx.place
+          (Nx.Placement.mesh mesh (List.map (fun m -> (0, [ m ])) matrices))
+          (Nx.cast Nx.float32 (w_of ends))
+      in
+      let y = Nx.matmul_segments ~sum ~init ids x w in
+      equal ~msg (array float_exact) want_ends
+        (Nx.to_array (Nx.cast Nx.float64 (closed4 y))))
+    [
+      ("x a sum, w cut along its matrices, from an init", false, "a", [ "b" ]);
+      ( "x a sum, w cut along its matrices, from an init, summed",
+        true,
+        "a",
+        [ "b" ] );
+      ( "x a sum over the minor axis, w cut along its matrices, summed",
+        true,
+        "b",
+        [ "a" ] );
+      ("x a sum, w whole, from an init", false, "a", []);
+    ];
+  (* One rounding over cut matrices, the row's on the second device. At
+     bfloat16, 8 bits: 195/64 by 3 is 585/64 and, from 1/32, 587/64, which
+     rounds to 9.1875; 585/64 rounded apart is 9.125, and 9.125 + 1/32 rounds to
+     9.125. *)
+  let once =
+    {
+      dt = Bf16;
+      s = [| 1 |];
+      ids = [| 1L |];
+      lead = [| 1 |];
+      k = 1;
+      e = 2;
+      n = 1;
+      xs = [| 195. /. 64. |];
+      ws = [| 5.; 3. |];
+      w_t = false;
+      x_flip = false;
+      init = Some { shape = [| 1; 1 |]; values = [| 1. /. 32. |]; flip = false };
+    }
+  in
+  let cut_w = lying ~rows:None ~init:None ~w:(Some 0) in
+  equal ~msg:"one rounding, w cut along its matrices" (array float_exact)
+    [| 9.1875 |] (matmul_at cut_w once);
+  equal ~msg:"one rounding, w cut along its matrices, summed"
+    (array float_exact) [| 9.1875 |]
+    (matmul_at ~sum:true cut_w once);
+  (* The same sum as two inputs, one on each device: 585/64 and 1/32. Closed by
+     partials it rounds once, to 9.1875. Asked for its sum, the first term
+     rounds to 9.125 and the second is exact; closed, 9.125 + 1/32 is halfway
+     between 9.125 and 9.1875 and rounds to the even 9.125. *)
+  let twice =
+    {
+      once with
+      ids = [| 0L |];
+      k = 2;
+      e = 1;
+      xs = [| 195. /. 64.; 1. |];
+      ws = [| 3.; 1. /. 32. |];
+      init = None;
+    }
+  in
+  let cut_k = lying ~rows:None ~init:None ~w:(Some 1) in
+  equal ~msg:"one rounding, w cut along its inputs" (array float_exact)
+    [| 9.1875 |] (matmul_at cut_k twice);
+  equal ~msg:"a term's rounding then the sum's, w cut along its inputs, summed"
+    (array float_exact) [| 9.125 |]
+    (matmul_at ~sum:true cut_k twice);
+  (* An init that is a sum makes the result one, each device adding its own
+     term: over matrices cut or whole, it closes to the result from the init
+     closed. *)
+  let term = Nx.create Nx.float32 [| 6; 2 |] (Option.get biased.init).values in
+  let init =
+    Nx.matmul ~sum:true
+      (Nx.place (S2.split ~axis:1) (Nx.concatenate ~axis:1 [ term; term ]))
+      (Nx.place (S2.split ~axis:0)
+         (Nx.concatenate ~axis:0 [ Nx.eye Nx.float32 2; Nx.eye Nx.float32 2 ]))
+  in
+  let closed y = Nx.place Nx.Placement.(closed (uncut (Nx.placement y))) y in
+  let doubled =
+    let i = Option.get biased.init in
+    matmul_reference
+      {
+        biased with
+        init = Some { i with values = Array.map (( *. ) 2.) i.values };
+      }
+  in
+  List.iter
+    (fun (msg, cut) ->
+      let on v = Nx.place S2.on v in
+      let ids = on (Nx.create Nx.int64 c.s c.ids)
+      and x = on (Nx.cast Nx.float32 (x_of c))
+      and w =
+        Nx.place
+          (if cut then S2.split ~axis:0 else S2.on)
+          (Nx.cast Nx.float32 (w_of c))
+      in
+      let y = Nx.matmul_segments ~init ids x w in
+      equal ~msg:(msg ^ ", where") (placement ()) (Nx.placement init)
+        (Nx.placement y);
+      equal ~msg (array float_exact) doubled
+        (Nx.to_array (Nx.cast Nx.float64 (closed y))))
+    [
+      ("an init that is a sum, w cut along its matrices", true);
+      ("an init that is a sum, w whole", false);
+    ];
   (* Two axes of ids, four positions of two ids each cut in windows of 2,
      one row of [x] for each position's ids: flattened where they lie. In
      windows of 3 and 2, the ids' flattening reads them whole, which
@@ -1438,6 +1794,12 @@ let test_position_rows () =
   equal ~msg:"where it lies" (placement ()) (S2.split ~axis:0)
     (Nx.placement cut)
 
+(* A value a donation ended. *)
+let dead () =
+  let x = Nx.create Nx.float32 [| 2 |] [| 1.; 2. |] in
+  let _ = Nx.neg (Nx.donate x) in
+  x
+
 let test_matmul_errors () =
   let by = "Nx.matmul_segments" in
   let ids = Nx.zeros Nx.int64 [| 3 |] in
@@ -1454,7 +1816,18 @@ let test_matmul_errors () =
   invalid ~by (fun () ->
       Nx.matmul_segments ids
         (Nx.zeros Nx.bool [| 3; 2 |])
-        (Nx.zeros Nx.bool [| 2; 2; 4 |]))
+        (Nx.zeros Nx.bool [| 2; 2; 4 |]));
+  invalid ~by (fun () ->
+      Nx.matmul_segments ~init:(Nx.zeros Nx.float32 [| 3; 2 |]) ids x w);
+  (* A dead init of a shape that broadcasts: its donation alone refuses it. *)
+  let w = Nx.zeros Nx.float32 [| 2; 2; 2 |] in
+  raises (Invalid_argument "Nx.matmul_segments: float32 [2] was donated")
+    (fun () -> Nx.matmul_segments ~init:(dead ()) ids x w);
+  (* A handle is read as the value it holds. *)
+  let init = Nx.create Nx.float32 [| 2 |] [| 1.; 2. |] in
+  equal ~msg:"an init that is a handle" (array float_exact)
+    [| 1.; 2.; 1.; 2.; 1.; 2. |]
+    (Nx.to_array (Nx.matmul_segments ~init:(Nx.donate init) ids x w))
 
 let matmuls =
   group "matmul_segments"
@@ -1462,21 +1835,22 @@ let matmuls =
       prop ~count:300 ~examples:[ many_rows ]
         "each position's row by the matrix its id names, exact"
         (Gen.with_pp pp_mcase mcase) law_matmul;
+      prop ~count:1000 ~examples:[ rounds_once ]
+        "from an init, each position's sum from its row of init, rounded once"
+        (Gen.with_pp pp_mcase mcase_init)
+        law_matmul_init;
       prop "a row's bits do not depend on the other positions' ids" redrawn
         law_matmul_bits;
       test "cuts over devices give the whole's result" test_matmul_cut;
       test "position_rows gives matmul_segments' rows" test_position_rows;
-      test "raises on w not 3-d, x's axes or leading shape, k, booleans"
+      test
+        "raises on w not 3-d, x's axes or leading shape, k, booleans, an init \
+         that does not broadcast or is dead"
         test_matmul_errors;
     ]
 
 (* A donated operand is dead: each function names itself, the one the user
    called, whatever it computes through. *)
-let dead () =
-  let x = Nx.create Nx.float32 [| 2 |] [| 1.; 2. |] in
-  let _ = Nx.neg (Nx.donate x) in
-  x
-
 let test_dead_names () =
   let ids = Nx.create Nx.int64 [| 2 |] [| 0L; 1L |] in
   invalid ~by:"Nx.reduce_segments" (fun () ->

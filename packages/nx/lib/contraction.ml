@@ -387,10 +387,10 @@ let matmul ~by ?sum a b =
   let dt = Prim.dtype a in
   run ~by ?sum ~acc:(carried dt) dt pl a b
 
-(* [a]'s rows, [[| p; k |]], each by the matrix of [b], [[| e; k; n |]], its
-   id in [ids], [[| p |]], names: one [Rows] contraction, accumulated as
-   {!matmul}'s. *)
-let rows ~by ?(sum = false) ids a b =
+(* [a]'s rows, [[| p; k |]], each by the matrix of [b], [[| e; k; n |]], its id
+   in [ids], [[| p |]], names, from its row of [init], [[| p; n |]]: one [Rows]
+   contraction, accumulated as {!matmul}'s. *)
+let rows ~by ?(sum = false) ?init ids a b =
   let dt = Prim.dtype a in
   if D.is D.Boolean dt then invalid_argf "%s: the result's dtype is bool" by;
   let acc = carried dt in
@@ -403,7 +403,7 @@ let rows ~by ?(sum = false) ids a b =
          out = dt;
          a;
          b;
-         init = None;
+         init;
          a_scale = None;
          b_scale = None;
          segments = Some (Rows { ids; a_axis = 0; b_axis = 0 });

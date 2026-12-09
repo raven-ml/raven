@@ -182,11 +182,12 @@ let law_any cs =
    dtype: a reduction, a running sum, a product, a contraction, a convolution
    and its transpose, a correlation, a scatter's [Add], a segment's and a
    range's sum, a combination of patches, a product of a packed weight, of rows
-   through experts and of a contraction grouped along its pair. The terms are
-   small multiples of [1/4], zeros of each sign, infinities and NaN, whose sums
-   are exact in every order, so the bits owed are those nx.mli states: a sum
-   from [+0], an [init] added to the products' sum, a scatter's target with no
-   [+0] added. *)
+   through experts, of rows by the matrices their ids name
+   ([Nx.matmul_segments]) and of a contraction grouped along its pair. The terms
+   are small multiples of [1/4], zeros of each sign, infinities and NaN, whose
+   sums are exact in every order, so the bits owed are those nx.mli states: a
+   sum from [+0], an [init] added to the products' sum, a scatter's target with
+   no [+0] added. *)
 
 type apply = {
   f : 'v 's. ('v, 's, Nx.host) Nx.t list -> ('v, 's, Nx.host) Nx.t;
@@ -291,8 +292,8 @@ let transposed_sum ~depthwise ~s ~t ~c ~o init =
 let packed = "Nx_quant.apply"
 let few_experts = "Nx_quant.apply_experts, fewer rows than experts"
 let many_experts = "Nx_quant.apply_experts, as many rows as experts or more"
-let few_rows = "rows by their groups' matrices, fewer rows than groups"
-let many_rows = "rows by their groups' matrices, as many rows as groups or more"
+let few_rows = "Nx.matmul_segments, fewer rows than matrices"
+let many_rows = "Nx.matmul_segments, as many rows as matrices or more"
 let grouped = "a contraction grouped along its pair"
 let forms = [ packed; few_experts; many_experts; few_rows; many_rows; grouped ]
 
@@ -379,18 +380,17 @@ let segmented ~contracting segments xs =
 (* Rows of [k], row [p] by matrix [ids.(p)] of [g], each of [n] outputs. *)
 let rows_sum ~g ~n ~k ids init =
   let s = Array.length ids in
-  summed ~factors:true ~real:true ~init
+  summed ~factors:true ~real:true ~init:(Option.is_some init)
     ~form:(if s < g then few_rows else many_rows)
-    (Format.asprintf "%d rows of %d at %a of %d matrices to %d outputs%s" s k
-       pp_ints ids g n (from init))
+    (Format.asprintf "matmul_segments at %a of %d matrices, %d to %d outputs%s"
+       pp_ints ids g k n (from_shape init))
     ~terms:(if Array.exists (in_group ~g) ids then k else 0)
-    ([ [| s; k |]; [| g; n; k |] ] @ if init then [ [| s; n |] ] else [])
+    ([ [| s; k |]; [| g; k; n |] ] @ Option.to_list init)
     {
       f =
         (fun xs ->
-          segmented ~contracting:(1, 2)
-            (Rows { ids = int64s ids; a_axis = 0; b_axis = 0 })
-            xs);
+          let a, w = operands xs in
+          Nx.matmul_segments ?init:(initial xs) (int64s ids) a w);
     }
 
 (* [m] rows of [k] by a vector of [k], index [r] in group [ids.(r)] of [g]: each
@@ -476,11 +476,10 @@ let summeds =
     experts_sum ~e ~n ~k:32 ids init
   in
   let rows =
-    let* g = int_range 1 3 and+ s = int_range 1 6 in
+    let* g = int_range 1 3 and+ s = int_range 1 6 and+ n = int_range 1 2 in
     let+ ids = array ~size:(constant s) (int_range (-1) g)
-    and+ n = int_range 1 2
     and+ k = int_range 0 4
-    and+ init = bool in
+    and+ init = of_list [ None; Some [||]; Some [| n |]; Some [| s; n |] ] in
     rows_sum ~g ~n ~k ids init
   in
   let by_groups =
@@ -711,8 +710,8 @@ let negative_zeros_at =
           packed_sum ~m:1 ~n:2 ~k:32 (Some [| 2 |]);
           experts_sum ~e:3 ~n:2 ~k:32 [| 2; 0 |] (Some [| 2; 2 |]);
           experts_sum ~e:2 ~n:2 ~k:32 [| 1; 1; 0; 1 |] (Some [| 2 |]);
-          rows_sum ~g:3 ~n:2 ~k:2 [| 2; 0 |] true;
-          rows_sum ~g:2 ~n:2 ~k:3 [| 1; 1; 0; 1 |] true;
+          rows_sum ~g:3 ~n:2 ~k:2 [| 2; 0 |] (Some [| 2; 2 |]);
+          rows_sum ~g:2 ~n:2 ~k:3 [| 1; 1; 0; 1 |] (Some [| 2 |]);
           grouped_sum ~m:2 ~g:2 [| 0; 0 |] true;
         ]
       in

@@ -176,6 +176,9 @@ The changes most ported code meets:
 
 New:
 
+- `Nx.matmul_segments` takes `?init`, a row for each position, and rounds
+  `init + Σ x w` once: `~init:(Nx.take ~axis:0 ids b)` joins each matrix's
+  bias, where adding it to the result rounds twice.
 - GPU kernels, passed to `Nx.devices ~kernels`. `nx.amd`'s have run on a
   gfx1201 alone, and its `attention` declines every call. `nx.metal`'s are
   checked on the Apple7 and Apple8 families, have no float64 or complex128
