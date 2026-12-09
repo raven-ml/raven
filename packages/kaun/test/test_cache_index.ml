@@ -875,7 +875,7 @@ let whole_refusals =
 (* packed *)
 
 let test_packed_positions () =
-  equal (array int) [| 0; 0; 1; 0; 1 |]
+  equal (array int) [| -1; 0; 1; 0; 1 |]
     (ints (Cache_index.positions (Cache_index.packed ~seq:5 [| [| 2; 2 |] |])))
 
 let test_packed_singletons () =
@@ -1483,23 +1483,27 @@ let every_refusals =
 
 (* advance *)
 
-(* The next position, clamped to the table's last column by [positions]. A lane
-   at int64's greatest position has no next one. *)
+(* The next position, past the table's last column too. A lane at int64's
+   greatest position has no next one, and a lane whose row addresses nothing
+   stays padding. *)
 let law_advance t =
   assume (not (some_token t (fun _ _ p -> p = max_int)));
   cover "a lane whose greatest position is not its last token"
     (greatest_inside t);
   cover "a lane of padding"
     (List.exists (fun b -> last (lane_pos t b) < 0) [ 0; 1 ]);
+  cover "a lane whose row addresses nothing" (lost t);
+  let width = Array.length t.table.(0) in
+  let next b =
+    match sequence t b with None -> -1 | Some _ -> last (lane_pos t b) + 1
+  in
   cover "a next position inside the table"
-    (List.exists
-       (fun b -> last (lane_pos t b) + 1 < Array.length t.table.(0))
-       [ 0; 1 ]);
+    (List.exists (fun b -> next b >= 0 && next b < width) [ 0; 1 ]);
+  cover "a next position past the table"
+    (List.exists (fun b -> next b >= width) [ 0; 1 ]);
   let index = Cache_index.advance (index_of t) in
-  let last_column = Array.length t.table.(0) - 1 in
   equal ~msg:"seq" int 1 (Cache_index.seq index);
-  equal ~msg:"positions" (array int)
-    (Array.init lanes (fun b -> min last_column (last (lane_pos t b) + 1)))
+  equal ~msg:"positions" (array int) (Array.init lanes next)
     (ints (Cache_index.positions index))
 
 (* Lanes 0 and 1 hold positions 0 and 1 of one sequence: each lane's next token
@@ -1623,13 +1627,43 @@ let contexts =
 
 let positions_rows =
   [
-    ( "a table's clamped to 0 and its last column",
+    ( "a table's: padding at -1, a position past its last column as it is",
       (fun () -> index_at ~pos:[| [| -1; 1; 7 |] |] ~table:[| [| 0; 1 |] |]),
-      [| 0; 1; 1 |] );
-    ( "a whole index's with padding at 0",
-      (fun () -> Cache_index.whole ~lens:[| 1 |] ~batch:1 ~seq:3 ()),
-      [| 0; 0; 0 |] );
-    ( "in blocks, clamped to the positions' table",
+      [| -1; 1; 7 |] );
+    ( "a table of one column: every position as it is",
+      (fun () -> index_at ~pos:[| [| 5; 6; 7 |] |] ~table:[| [| 0 |] |]),
+      [| 5; 6; 7 |] );
+    ( "int64's greatest position",
+      (fun () -> index_at ~pos:[| [| -1; 0; max_int |] |] ~table:[| [| 0 |] |]),
+      [| -1; 0; max_int |] );
+    ( "a whole index's: positions from 0, whatever it selects",
+      (fun () ->
+        Cache_index.select
+          (int64s [| 1; 3; 1 |] [| 0; 0; 0 |])
+          (Cache_index.whole ~batch:1 ~seq:3 ())),
+      [| 0; 1; 2 |] );
+    ( "every negative position is padding",
+      (fun () ->
+        index_at ~pos:[| [| -5; min_int; 0 |] |] ~table:[| [| 0; 1 |] |]),
+      [| -1; -1; 0 |] );
+    ( "rows: lanes padded on the left",
+      (fun () -> Cache_index.rows ~context:4 [| 1; 3; 0 |]),
+      [| -1; -1; 0; 0; 1; 2; -1; -1; -1 |] );
+    ( "a whole index's with lens",
+      (fun () -> Cache_index.whole ~lens:[| 1; 3; 0 |] ~batch:3 ~seq:3 ()),
+      [| -1; -1; 0; 0; 1; 2; -1; -1; -1 |] );
+    ( "a packed lane's padding",
+      (fun () -> Cache_index.packed ~seq:4 [| [| 1; 2 |]; [||]; [| 4 |] |]),
+      [| -1; 0; 0; 1; -1; -1; -1; -1; 0; 1; 2; 3 |] );
+    ( "a lane outside the table: row -1, a negative row, a row past the last",
+      (fun () ->
+        Cache_index.make
+          ~row:(int64s [| 4 |] [| 1; -1; min_int; 2 |])
+          ~pos:(int64s [| 4; 2 |] [| 0; 1; 0; 1; 2; 3; 0; 1 |])
+          ~table:(int64s [| 2; 4 |] (Array.init 8 Fun.id))
+          ()),
+      [| 0; 1; -1; -1; -1; -1; -1; -1 |] );
+    ( "in blocks, past the table of blocks and the positions' table",
       (fun () ->
         Cache_index.every 4
           (Cache_index.make
@@ -1637,7 +1671,7 @@ let positions_rows =
              ~pos:(int64s [| 1; 3 |] [| 9; 10; 11 |])
              ~table:(int64s [| 1; 10 |] (Array.init 10 Fun.id))
              ())),
-      [| 9; 9; 9 |] );
+      [| 9; 10; 11 |] );
   ]
 
 let test_positions (_, make, expected) =
@@ -2655,8 +2689,8 @@ let () =
            ];
          group "positions"
            [
-             cases ~id:id3 "are clamped to the positions' table" positions_rows
-               test_positions;
+             cases ~id:id3 "are each token's position, -1 at padding"
+               positions_rows test_positions;
            ];
          group "extend"
            [

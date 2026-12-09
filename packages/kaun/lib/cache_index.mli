@@ -80,7 +80,12 @@
     + {b Values vary, shapes do not.} Positions, tables, the tables of blocks
       included, and the size of a {!window} are tensors: under [Rune.jit] they
       are inputs of the step, and one compiled program serves every position,
-      every allocation and every window's size. *)
+      every allocation and every window's size.
+    + {b A position is a token's place in its sequence:} [-1] is padding and [0]
+      the first token, and {!positions} gives each token's. A layer that keeps a
+      summary of each lane between calls, as a recurrent layer keeps its state,
+      reads none of it at or after a token at [0], and returns it unchanged for
+      a lane of padding. *)
 
 type 'd t
 (** The type for cache indices of [batch] lanes of [seq] tokens each, on the set
@@ -267,9 +272,9 @@ val advance : 'd t -> 'd t
 (** [advance index] is the index of the next token of every lane. It keeps
     [index]'s window and {!val-every} and drops its selection and its {!draft}:
     [seq] is [1] and the position is one past the lane's greatest. A lane of
-    padding advances to position [0]. It is per lane: where two lanes name one
-    sequence it is not the sequence's next position, and the caller sets
-    positions itself.
+    padding advances to position [0], and a lane whose [row] is outside the
+    table stays padding. It is per lane: where two lanes name one sequence it is
+    not the sequence's next position, and the caller sets positions itself.
 
     Raises [Invalid_argument] on a whole index. *)
 
@@ -289,10 +294,13 @@ val context : 'd t -> int
     index. *)
 
 val positions : 'd t -> 'd Nx.int64_t
-(** [positions index], of shape [[| batch; seq |]], is the tokens' positions
-    clamped to [0] and the last column of the positions' table ([seq - 1] on a
-    whole index), for rotating and for indexing a table of position embeddings:
-    padding is [0]. It does not depend on {!val-every}. *)
+(** [positions index], of shape [[| batch; seq |]], holds each token's position,
+    for rotating and for indexing a table of position embeddings. A padded
+    token, a token of a lane whose [row] is outside the table included, is at
+    [-1]. Every other token is at the position it was given, one past the last
+    column of the index's tables included. {!Rope.apply} and {!Embedding.apply}
+    read zero at [-1] and at a position past their own tables. It does not
+    depend on {!val-every}, a {!window} or a selection. *)
 
 (** {1:pools Pools} *)
 

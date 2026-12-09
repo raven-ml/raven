@@ -223,7 +223,7 @@ module Cache_index : sig
   val advance : t -> t
 
   val batch : t -> int                      (* seq, context likewise: static sizes *)
-  val positions : t -> Nx.int32_t           (* [batch; seq], in range *)
+  val positions : t -> Nx.int32_t           (* [batch; seq], -1 at padding *)
 
   val extend :
     t -> ('a, 'b) Nx.t -> ('a, 'b) Nx.t -> ('a, 'b) Nx.t * ('a, 'b) Nx.t
@@ -245,8 +245,9 @@ sequence, and so does any slot outside the pool. A store there is dropped and
 a read of it is zero, eagerly and compiled alike, so the two modes agree on
 every index. A value read from a table is itself an index, and a zero read
 names slot `0`, so a column outside the context is masked before its slot is
-used. `Cache_index.positions` is the positions clamped into the positions'
-table, for rotating and for indexing a table of position embeddings.
+used. `Cache_index.positions` is each token's position, with padding at `-1`,
+for rotating and for indexing a table of position embeddings, which both read
+zero at `-1` and past their own tables.
 
 A column *stands at* a position: a column of the positions' table at its
 position, a column of a table of blocks of `m` at its block's last position. A

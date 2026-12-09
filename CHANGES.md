@@ -980,6 +980,11 @@ The changes most ported code meets:
 
 New:
 
+- `Cache_index.positions` is each token's position and `-1` at padding, as
+  `Cache_index.make` takes them. It gave padding `0`, the first token's
+  position, and a position past the table as the table's last column.
+  `Rope.apply` and `Embedding.apply` read zero at `-1`. A token inside its
+  table has the outputs it had.
 - `Attention.cached` attends a call's tokens over a key-value cache, for
   decoding. Over `Cache_index.whole` it is a model's training forward pass. A
   `Cache_index` lays tokens out in rows, pages, shared prefixes, beams, packed

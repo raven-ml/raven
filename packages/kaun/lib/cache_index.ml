@@ -259,14 +259,8 @@ let pos index =
         (Nx.reshape [| Nx.dim 0 pos; 1 |] named)
         pos (Nx.full_like pos (-1L))
 
-(* The positions' table bounds the positions, whatever the stride. *)
-let positions index =
-  let last =
-    match index.tokens with
-    | Whole pos | Packed pos -> Nx.dim 1 pos - 1
-    | Tabled { table; _ } -> Nx.dim 1 table - 1
-  in
-  Nx.clamp ~min:0L ~max:(Int64.of_int last) (raw index)
+(* Padding as [-1], whatever negative number states it. *)
+let positions index = Nx.maximum_s (pos index) (-1L)
 
 let advance index =
   match index.tokens with
