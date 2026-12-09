@@ -66,7 +66,12 @@ val dots : Hugin.t =
 
 `~fill` reads the `"color"` scale and `~size` the `"size"` scale, and each
 yields a legend. `~symbol` changes the dots' shape, by category or with a
-constant such as `const Symbol.diamond`. A dot mark with tens of thousands of
+constant such as `const Symbol.diamond`. `~angle` turns each symbol about its
+point, in radians counter-clockwise on the page, whatever the scales:
+`Symbol.triangle` points up, so `~angle:(const (-.Float.pi /. 2.))` points it
+right. A direction that is a category reads better as `Symbol.triangle_down`,
+`triangle_left` or `triangle_right` on `~symbol`, which yields a legend. A
+dot mark with tens of thousands of
 rows in a panel is drawn as one image of its rows, so a large scatter stays
 cheap to render and to store.
 
@@ -318,8 +323,13 @@ per row. `frame ()` outlines each panel's data area, under the axes:
 
 ## Text
 
-`text` writes each row's text centred on its point, moved `~dx` points right
-and `~dy` points up. The numbers of a mark share their decimals, as many as
+`text` places each row's text by its anchor, the point of the text that
+`~halign` and `~valign` name, its centre by default. The anchor lies `~dx`
+points right of the row's point and `~dy` points above it, values per row
+that read no scale, as `~dy:(const 6.)`. `~angle` turns the text and its
+offset together about the row's point, in radians counter-clockwise on the
+page, so ``~halign:`Left ~dx:(const 4.)`` starts each label 4 points after
+its point at any angle. The numbers of a mark share their decimals, as many as
 the most precise of them needs:
 
 ```ocaml {.run}

@@ -176,7 +176,9 @@ previous one.
 A mark is a list of channel bindings and a function that draws one panel's
 rows as a picture. `Mark.v` makes one, and the built-in marks are made the
 same way. This mark draws a needle at each point, in the direction of an
-angle that reads no scale:
+angle that reads no scale. Its angle turns counter-clockwise on the page, as
+the built-in marks' do, and the page is y-down, so the needle's end lies at y
+minus the sine:
 
 ```ocaml {.run}
 let angle = Role.value ~name:"angle"
