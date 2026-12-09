@@ -62,7 +62,7 @@ let dots =
 val dots : Hugin.t =
 ```
 
-![Figure of dot marks](02-marks.figures/b3adb98382873dfca9031f2040813436.svg)
+![Figure of dot marks](02-marks.figures/8e86d15fa632de71ee9bc717a017b67e.svg)
 
 `~fill` reads the `"color"` scale and `~size` the `"size"` scale, and each
 yields a legend. `~symbol` changes the dots' shape, by category or with a
@@ -98,7 +98,7 @@ val level : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
 val steps : Hugin.t =
 ```
 
-![Figure of line marks](02-marks.figures/a1fb37ec1719e553eb75c13439c55e0e.svg)
+![Figure of line marks](02-marks.figures/9dfa9fa561c8818717c617cb9aa15ab2.svg)
 
 `~dash` breaks a line into a dash pattern. A constant dashes every series,
 and a categorical channel gives each category a pattern of its own. Reading
@@ -118,7 +118,7 @@ let dashes =
 val dashes : Hugin.t =
 ```
 
-![Figure of line marks](02-marks.figures/f682e85e0b9e63bd3cc19b812a58be1f.svg)
+![Figure of line marks](02-marks.figures/c2be4e7ccf248f8f15aa27fb397078b7.svg)
 
 `Dash` has the patterns `solid`, `dashed`, `dotted` and `dash_dot`, and
 `Dash.v` makes one from alternating dash and gap lengths, in multiples of the
@@ -145,7 +145,7 @@ let band_figure =
 val band_figure : Hugin.t =
 ```
 
-![Figure of area and line marks](02-marks.figures/c6405ab5fe90174f9588993e055d1ccd.svg)
+![Figure of area and line marks](02-marks.figures/3157a39ae87c40f0c6a564e1391adbb5.svg)
 
 `layer` draws figures over one another on shared scales; [Composition and
 Layout](04-composition-and-layout.md) covers it.
@@ -172,7 +172,7 @@ let bars =
 val bars : Hugin.t =
 ```
 
-![Figure of rect marks](02-marks.figures/3283505303057e1fecb618b9bb12d9d9.svg)
+![Figure of rect marks](02-marks.figures/3eb72f3817b00a74b9f938efed6b57d6.svg)
 
 A matrix is a heatmap: its rows and columns read through `dim`, its values
 through `~fill`, and a continuous colour scale yields a colour bar:
@@ -187,7 +187,7 @@ let heatmap =
 val heatmap : Hugin.t =
 ```
 
-![Figure of rect marks](02-marks.figures/23a7677bf2370e1a7481ce9e70120b58.svg)
+![Figure of rect marks](02-marks.figures/43fa9dd9fa9c81cf04d65c4c5d95f9b2.svg)
 
 With `~x2`, a row spans from `x` to `x2`. `Stats.histogram` counts values
 into bins and gives each bin's edges, so a histogram is a `rect` from edge to
@@ -203,7 +203,7 @@ let histogram_figure =
 val histogram_figure : Hugin.t =
 ```
 
-![Figure of rect marks](02-marks.figures/e1933bf4f6a8b4298419ec5d15db1040.svg)
+![Figure of rect marks](02-marks.figures/9ce84b1301b464c831ae3d878ee40bcb.svg)
 
 With `~stack`, the lengths that share an x are laid end to end in the order
 of their rows, positive ones up from zero and negative ones down, so a matrix
@@ -224,7 +224,7 @@ let stacked =
 val stacked : Hugin.t =
 ```
 
-![Figure of rect marks](02-marks.figures/155781c6d6884fe5e8581cad15bd891b.svg)
+![Figure of rect marks](02-marks.figures/24b0f22a2d446b9a0dc5500b513f46ec.svg)
 
 A rect without a y channel spans the whole height of its panel, which
 shades a range of x:
@@ -243,7 +243,7 @@ let span_figure =
 val span_figure : Hugin.t =
 ```
 
-![Figure of rect and line marks](02-marks.figures/e45fbe5e167689474f9935d546b353d6.svg)
+![Figure of rect and line marks](02-marks.figures/69a709b44075c9c35e67b7b1ccb7d367.svg)
 
 ## Rules
 
@@ -265,7 +265,7 @@ let stems =
 val stems : Hugin.t =
 ```
 
-![Figure of rule and dot marks](02-marks.figures/5ce79d4dab8e1475dc3b158077f8251c.svg)
+![Figure of rule and dot marks](02-marks.figures/5ec48d66edde7dd62e2cf7723ae07db1.svg)
 
 A rule from `~y` to `~y2` at each `~x` is an error bar:
 
@@ -285,7 +285,7 @@ let errorbars =
 val errorbars : Hugin.t =
 ```
 
-![Figure of rule and dot marks](02-marks.figures/25d003a0b96df837bd1891ac51fc15f3.svg)
+![Figure of rule and dot marks](02-marks.figures/f38193cfcf538335457e54058b65b460.svg)
 
 `~dash` breaks rules as it breaks lines, so
 `rule ~y:(floats [| 0. |]) ~dash:(const Dash.dashed) ()` is a dashed
@@ -310,7 +310,7 @@ let abline_figure =
 val abline_figure : Hugin.t =
 ```
 
-![Figure of dot and abline marks](02-marks.figures/b673e79d54d8e5318e267edc68e50d60.svg)
+![Figure of dot and abline marks](02-marks.figures/55f780ed51d9ba9b3a5f4fa168b8d5d3.svg)
 
 With channels of several values, as `~slope:(num slopes)`, it draws one line
 per row. `frame ()` outlines each panel's data area, under the axes:
@@ -337,7 +337,7 @@ let labelled_bars =
 val labelled_bars : Hugin.t =
 ```
 
-![Figure of rect and text marks](02-marks.figures/272a0b433aea82cc495ab541005b5177.svg)
+![Figure of rect and text marks](02-marks.figures/8f7163c77010cf158319906526bd2e9b.svg)
 
 `~text` also takes `strings`, `cat ~labels` or `const (Text.v "...")`.
 
@@ -358,7 +358,7 @@ let images =
 val images : Hugin.t =
 ```
 
-![Figure of image marks](02-marks.figures/0ebc947e5276ad22ea2d183f6c47c7f0.svg)
+![Figure of image marks](02-marks.figures/1fe5f38f9df052329f55453c737f9837.svg)
 
 An image covers `[0, w]` on x and `[0, h]` on y with its first row at the
 top, and has no axes, so marks layered over it draw in pixel coordinates.
@@ -382,6 +382,6 @@ let contour_figure =
 val contour_figure : Hugin.t =
 ```
 
-![Figure of contour marks](02-marks.figures/8db067339a76c3aaa1d41268f96bc7b6.svg)
+![Figure of contour marks](02-marks.figures/b1559d2c6355dd71ee0125fc39a00b47.svg)
 
-<!-- quill 498baf063f036879884e55e66a1fbe14 -->
+<!-- quill 26213a2276a7d221d06f6ad1332950cc -->

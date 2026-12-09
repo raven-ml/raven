@@ -33,7 +33,7 @@ module Data :
 val fig : Hugin.t =
 ```
 
-![Figure of line marks](05-rendering-and-extending.figures/c64af8f5db82f533009fdb3be77093c4.svg)
+![Figure of line marks](05-rendering-and-extending.figures/8dd163612729011c6a5c45de76cfc35f.svg)
 
 ## Three stages
 
@@ -153,7 +153,7 @@ val smoothing : float Hugin.View.key = <abstr>
 val live : Hugin.t =
 ```
 
-![Figure of line marks](05-rendering-and-extending.figures/11b7055d7f04c7d5f479538251032e17.svg)
+![Figure of line marks](05-rendering-and-extending.figures/17de2ddd7f7a7b940b9fc2815f1a951d.svg)
 
 Every continuous scale has a zoom key without declaring one. Its value sets
 the scale's domain in place of the fitted one:
@@ -212,7 +212,7 @@ val needles :
 val needles_figure : Hugin.t =
 ```
 
-![Figure of needles marks](05-rendering-and-extending.figures/7549f3ab34a6feb75ed19b23ded43d9a.svg)
+![Figure of needles marks](05-rendering-and-extending.figures/e62116f4da2ea9a100957dc7ab8733d5.svg)
 
 `Mark.points` gives each row's point on the page, in points, with the y
 axis pointing down, which is why the needle's tip subtracts the sine. A
@@ -226,4 +226,4 @@ like any other: they layer, facet and fit their x and y scales.
 let () = List.iter Sys.remove [ "smoothed.png"; "zoomed.png" ]
 ```
 
-<!-- quill 98d23bfeb022fac38dac8cb8836c9180 -->
+<!-- quill 83196aea1cac61e7beb871f8db33f8f7 -->
