@@ -327,3 +327,76 @@ val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> 'd t -> 'e t
 
 val place : 'e Nx.Placement.t -> 'd t -> 'e t
 (** [place p w] is [w] with each part at [p], as {!Nx.place}. *)
+
+(** {1:matrices Matrices}
+
+    A model holds a packed weight where it holds a float matrix: {!matrix} gives
+    the weight as a value of nx that a layer reads as it reads an array. *)
+
+val matrix : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
+(** [matrix dt w] is [w] as a value [m] of shape [shape w] and dtype [dt]: a
+    value of a representation ({!Nx.Prim.represent}) that keeps [w]'s parts and
+    no element. Its values are [w]'s, float32 values ({!dequant}), and [dt] is
+    the dtype a read rounds them to, once. {!Nx.shape}, {!Nx.dtype} and
+    {!Nx.placement} answer, the last with the placement of [w]'s first part,
+    whose axes are [m]'s. Three operations read [m]:
+    - A contraction whose one summed pair holds [m]'s last axis, its inputs,
+      with [m] its first operand or its second, as {!Nx.contract}, {!Nx.matmul}
+      and {!Nx.matmul_segments} make it. It is the contraction {!apply} and
+      {!apply_experts} build, with the call's [init], [sum] and segments, summed
+      in the call's accumulator. For a matrix [w] and rows [x],
+      [Nx.contract dt ?sum ?init (Nx.Pattern.v "r i, o i -> r o | i") x m] is
+      [apply ?sum ?init w x] bit for bit, and so is the same contraction with
+      [m] first.
+    - {!Nx.take} along another axis than the last, whose positions are constant
+      along the inputs' axis. [Nx.take ~axis p m] is
+      [dequant dt (take ~axis p w)].
+    - {!Nx.matrix_transpose}, and {!Nx.swapaxes} or {!Nx.transpose} of its last
+      two axes alone. The exchange of its last two axes is a matrix read the
+      same way that no structure walks: a walk of a structure that reaches it as
+      an array, as {!Nx.Ptree.map}'s, {!Nx.Ptree.fold}'s or an optimizer's do,
+      raises with the refusal under the walking function's name and the
+      exchange's path, as {!Nx.place} and {!Nx.cast} of it do, and {!find} of it
+      is [None]. A model holds [m] and exchanges it where it reads it. Exchanged
+      again it is [m]. [Nx.matmul ?sum x (Nx.matrix_transpose m)] is
+      [apply ?sum w x], and for a stack [w] of [[| e; n; k |]],
+      [Nx.matmul_segments ?sum ?init ids x (Nx.swapaxes 1 2 m)] is
+      [apply_experts ?sum ?init ~ids w x], both bit for bit. Where [ids] has
+      several axes, the segmented read of a stack with outputs lies where
+      {!Nx.matmul_segments} puts the product of [dequant dt w]; over positions
+      cut across devices, that can differ from where {!apply_experts} puts its
+      result.
+
+    A read's operations are computed at the call from [w]'s parts, where they
+    lie, and an interpretation around the call, as [Rune.jit]'s or
+    [Rune.grad]'s, receives them and never [m].
+
+    Every other operation raises [Invalid_argument] under its function's name,
+    as
+    ["Nx.exp: a packed matrix (Q8_0) is read by products over its inputs and
+     Nx.take along another axis; decode it with Nx_quant.dequant"], and so do a
+    read of its elements and a wait on it. A product reads [m] as the call gives
+    it: one that first moves [m] another way, as {!Nx.matmul} drops a leading
+    axis of one element of a stack that its other operand extends, raises, where
+    {!apply} broadcasts. Positions are known constant along an axis by their
+    layout, a view that repeats one element along it, as {!Nx.take} makes them.
+    The same positions copied raise, and so do positions cut across devices
+    under an interpretation.
+
+    A structure ({!Nx.Ptree}) walks [m] as {!walk} walks [w], after the case
+    ["Nx_quant.matrix " ^ Nx.Dtype.name dt] at [m]'s path. So a saved or
+    compiled structure holds [w]'s parts, [Nx.place p m] places each part at
+    [p], whose axes are [m]'s, and [Nx.cast dt' m] is [matrix dt' w] for a float
+    [dt']. [Nx.cast] to a dtype that is not float raises.
+
+    A function that reads only its shape, dtype and placement answers as for an
+    array: [Nx.zeros_like m] is [n * k] floats, and [Nx.nbytes m] is the bytes
+    of [n * k] elements of [dt], [4 n k] at float32, where [w] holds fewer.
+    {!Nx.Ptree.norm}, {!Nx.Ptree.dot}, {!Nx.Ptree.scale} and {!Nx.Ptree.axpy}
+    take it by its parts, which are no part of the vector. A derivative with
+    respect to it is zero bytes, and an optimizer keeps it. *)
+
+val find : (float, 'b, 'd) Nx.t -> 'd t option
+(** [find x] is [Some w] iff [x] is [matrix dt w] for some [dt], as it was made,
+    cast, placed or walked. It is [None] for an array and for the exchange of a
+    matrix's last two axes. *)

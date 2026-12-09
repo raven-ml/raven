@@ -2254,6 +2254,79 @@ module Unsegmented =
 
 (* Groups *)
 
+(* Over a cut [k] several devices hold an expert, each over its window of [k],
+   and the first of them alone adds [init]; so do the terms of an [x] that is a
+   sum. An id that names no expert takes [init] in the first term. Q8_0 blocks
+   whose greatest magnitude is 127 hold their integers, so every sum of the case
+   is exact. [init_once ~matrix] reads the product by [Nx_quant.apply_experts],
+   or where [matrix] by [Nx.matmul_segments] of a matrix's exchange. *)
+let init_once ~matrix =
+  let product ~init ~ids w x =
+    if matrix then
+      Nx.matmul_segments ~sum:true ~init ids x
+        (Nx.swapaxes 1 2 (Nx_quant.matrix Nx.float32 w))
+    else Nx_quant.apply_experts ~sum:true ~init ~ids w x
+  in
+  let closed y =
+    bits (Nx.place Nx.Placement.(closed (uncut (Nx.placement y))) y)
+  in
+  let cut (type d) (module S : Nx.Devices with type d = d)
+      (at : d Nx.Placement.t) w ids x init =
+    let on v = Nx.place S.on v in
+    closed (product ~init:(on init) ~ids:(on ids) (Nx_quant.place at w) (on x))
+  in
+  (* [x] as the sum of its halves, a term on each device along [terms], beside
+     the experts cut along [experts]. *)
+  let summed ~terms ~experts w ids x init =
+    let on v = Nx.place Mem.on v in
+    let half = Nx.mul_s x 0.5 and eye = Nx.eye Nx.float32 64 in
+    let x =
+      Nx.matmul ~sum:true
+        (Nx.place
+           (Nx.Placement.mesh mesh [ (1, [ terms ]) ])
+           (Nx.concatenate ~axis:1 [ half; half ]))
+        (Nx.place
+           (Nx.Placement.mesh mesh [ (0, [ terms ]) ])
+           (Nx.concatenate ~axis:0 [ eye; eye ]))
+    in
+    closed
+      (product ~init:(on init) ~ids:(on ids)
+         (Nx_quant.place (Nx.Placement.mesh mesh [ (0, [ experts ]) ]) w)
+         x)
+  in
+  [
+    ("k cut", cut (module Mem_two) (Mem_two.split ~axis:2));
+    ( "the experts and k cut over a mesh",
+      cut (module Mem) (Nx.Placement.mesh mesh [ (0, [ "a" ]); (2, [ "b" ]) ])
+    );
+    ( "k and the experts cut over a mesh",
+      cut (module Mem) (Nx.Placement.mesh mesh [ (0, [ "b" ]); (2, [ "a" ]) ])
+    );
+    ("x a sum beside cut experts", summed ~terms:"a" ~experts:"b");
+    ( "x a sum over the minor mesh axis beside cut experts",
+      summed ~terms:"b" ~experts:"a" );
+  ]
+
+let init_once_law (_, asked) =
+  let w =
+    Nx_quant.quantize_q8_0
+      (Nx.init Nx.float32 [| 2; 2; 64 |] (fun i ->
+           if i.(2) mod 32 = 0 then 127.
+           else Float.of_int (((i.(0) + (3 * i.(1)) + i.(2)) mod 5) - 2)))
+  in
+  let ids = Nx.create Nx.int64 [| 4 |] [| 1L; 0L; 2L; -1L |] in
+  let x =
+    Nx.init Nx.float32 [| 4; 64 |] (fun i ->
+        Float.of_int (((i.(0) + i.(1)) mod 3) - 1))
+  in
+  let init =
+    Nx.init Nx.float32 [| 4; 2 |] (fun i ->
+        Float.of_int ((1000 * (i.(0) + 1)) + i.(1)))
+  in
+  equal (array int64)
+    (bits (Nx_quant.apply_experts ~init ~ids w x))
+    (asked w ids x init)
+
 let placement_group =
   group "placement"
     [
@@ -2614,74 +2687,8 @@ let placement_group =
              float32, whose terms round nothing. *)
           equal ~msg:"closed" (array int64) (bits closed)
             (bits (Nx.place (Nx.Placement.closed sum) asked)));
-      (* Over a cut [k] several devices hold an expert, each over its window of
-         [k], and the first of them alone adds [init]; so do the terms of an [x]
-         that is a sum. An id that names no expert takes [init] in the first
-         term. Q8_0 blocks whose greatest magnitude is 127 hold their integers,
-         so every sum of the case is exact. *)
       cases "apply_experts asked for its sum adds its init once" ~id:fst
-        (let closed y =
-           bits (Nx.place Nx.Placement.(closed (uncut (Nx.placement y))) y)
-         in
-         let cut (type d) (module S : Nx.Devices with type d = d)
-             (at : d Nx.Placement.t) w ids x init =
-           let on v = Nx.place S.on v in
-           closed
-             (Nx_quant.apply_experts ~sum:true ~init:(on init) ~ids:(on ids)
-                (Nx_quant.place at w) (on x))
-         in
-         (* [x] as the sum of its halves, a term on each device along [terms],
-            beside the experts cut along [experts]. *)
-         let summed ~terms ~experts w ids x init =
-           let on v = Nx.place Mem.on v in
-           let half = Nx.mul_s x 0.5 and eye = Nx.eye Nx.float32 64 in
-           let x =
-             Nx.matmul ~sum:true
-               (Nx.place
-                  (Nx.Placement.mesh mesh [ (1, [ terms ]) ])
-                  (Nx.concatenate ~axis:1 [ half; half ]))
-               (Nx.place
-                  (Nx.Placement.mesh mesh [ (0, [ terms ]) ])
-                  (Nx.concatenate ~axis:0 [ eye; eye ]))
-           in
-           closed
-             (Nx_quant.apply_experts ~sum:true ~init:(on init) ~ids:(on ids)
-                (Nx_quant.place (Nx.Placement.mesh mesh [ (0, [ experts ]) ]) w)
-                x)
-         in
-         [
-           ("k cut", cut (module Mem_two) (Mem_two.split ~axis:2));
-           ( "the experts and k cut over a mesh",
-             cut
-               (module Mem)
-               (Nx.Placement.mesh mesh [ (0, [ "a" ]); (2, [ "b" ]) ]) );
-           ( "k and the experts cut over a mesh",
-             cut
-               (module Mem)
-               (Nx.Placement.mesh mesh [ (0, [ "b" ]); (2, [ "a" ]) ]) );
-           ("x a sum beside cut experts", summed ~terms:"a" ~experts:"b");
-           ( "x a sum over the minor mesh axis beside cut experts",
-             summed ~terms:"b" ~experts:"a" );
-         ])
-        (fun (_, asked) ->
-          let w =
-            Nx_quant.quantize_q8_0
-              (Nx.init Nx.float32 [| 2; 2; 64 |] (fun i ->
-                   if i.(2) mod 32 = 0 then 127.
-                   else Float.of_int (((i.(0) + (3 * i.(1)) + i.(2)) mod 5) - 2)))
-          in
-          let ids = Nx.create Nx.int64 [| 4 |] [| 1L; 0L; 2L; -1L |] in
-          let x =
-            Nx.init Nx.float32 [| 4; 64 |] (fun i ->
-                Float.of_int (((i.(0) + i.(1)) mod 3) - 1))
-          in
-          let init =
-            Nx.init Nx.float32 [| 4; 2 |] (fun i ->
-                Float.of_int ((1000 * (i.(0) + 1)) + i.(1)))
-          in
-          equal (array int64)
-            (bits (Nx_quant.apply_experts ~init ~ids w x))
-            (asked w ids x init));
+        (init_once ~matrix:false) init_once_law;
       (* The experts cut over the line, one per device, and an [init] whose
          terms a product over a cut [k] gives, each device's its own: every
          device adds its term of [init] to every row, and its own experts'
@@ -3191,6 +3198,703 @@ let walk_group =
                 (random_weight [| 2; 5; 64 |])));
     ]
 
+(* Matrices *)
+
+(* A structure that holds a matrix at its parameter's position. *)
+module Held = struct
+  type ('a, _) t = { m : 'a }
+
+  let walk c { m } = { m = Nx.Ptree.Walk.(field c "m" leaf m) }
+end
+
+let held () = Nx.Ptree.instantiate (module Held)
+
+let visited s x =
+  List.map (Format.asprintf "%a" Nx.Ptree.pp_visit) (Nx.Ptree.visits s x)
+
+(* A value's shape, its elements' bits, every NaN alike, and where it lies. *)
+let read_t = triple (array int) (array int64) string
+
+(* [reads ~msg direct through]: the read [through] of a matrix is the call
+   [direct] on its weight, its bits where it lies, or a raise where the call
+   raises. Without [lies], where it lies is not compared. With [close], a sum is
+   closed where it lies before its bits are read. *)
+let reads ?(lies = true) ?(close = false) ~msg direct through =
+  let read y =
+    let at = Format.asprintf "%a" Nx.Placement.pp (Nx.placement y) in
+    let y =
+      if close then Nx.place (Nx.Placement.closed (Nx.placement y)) y else y
+    in
+    (Nx.shape y, product_bits y, if lies then at else "")
+  in
+  match direct () with
+  | exception Invalid_argument _ ->
+      raises_match ~msg
+        (function Invalid_argument _ -> true | _ -> false)
+        (fun () -> ignore (through ()))
+  | y -> equal ~msg read_t (read y) (read (through ()))
+
+(* The patterns of a linear map of the inputs [i] to the outputs [o] over an
+   input of [r] axes, the matrix second, as [Kaun.Linear.apply] writes it, and
+   first. *)
+let linear_patterns r =
+  let lead = String.concat " " (List.init (r - 1) (Printf.sprintf "x%d")) in
+  ( Nx.Pattern.v (Printf.sprintf "%s i, o i -> %s o | i" lead lead),
+    Nx.Pattern.v (Printf.sprintf "o i, %s i -> %s o | i" lead lead) )
+
+(* A weight of one matrix, an input of any batch, whether the product starts
+   from an init of the outputs and whether it keeps its sum. *)
+let matrix_products =
+  let open Gen in
+  with_pp
+    (fun ppf (p, init, sum) ->
+      Format.fprintf ppf "%a@,init %b, sum %b" pp_product p init sum)
+    (let* view, w = weight ~lead:(constant []) () in
+     let _, _, k = dims w in
+     let+ x = input ~batch:[||] ~inputs:k and+ init = bool and+ sum = bool in
+     ((view, w, x), init, sum))
+
+let matrix_product_law ((_, w, X { x; _ }), init, sum) =
+  let _, n, k = dims w in
+  List.iter
+    (fun f -> cover ("a " ^ format_name f ^ " weight") (format_of w = f))
+    formats;
+  cover "no row" (n = 0);
+  cover "no input" (k = 0);
+  cover "a vector" (Nx.ndim x = 1);
+  cover "rows" (Nx.ndim x = 2);
+  cover "an input that is a view"
+    (Nx.numel x > 1
+    && not (Nx_array.Layout.is_contiguous (Iarray.get (Nx.Repr.layouts x) 0)));
+  cover "from an init" init;
+  cover "keeping its sum" sum;
+  let dt = Nx.dtype x in
+  let m = Nx_quant.matrix dt w in
+  let init =
+    if init then
+      Some (Nx.cast dt (Nx.arange_f Nx.float32 0. (float_of_int n) 1.))
+    else None
+  in
+  let direct () = Nx_quant.apply ~sum ?init w x in
+  let second, first = linear_patterns (Nx.ndim x) in
+  reads ~msg:"the matrix second" direct (fun () ->
+      Nx.contract dt ~sum ?init second x m);
+  reads ~msg:"the matrix first" direct (fun () ->
+      Nx.contract dt ~sum ?init first m x);
+  if Option.is_none init then begin
+    reads ~msg:"Nx.matmul by its exchange" direct (fun () ->
+        Nx.matmul ~sum x (Nx.matrix_transpose m));
+    (* The matrix first: of a vector, and of columns, whose products are the
+       rows' exchanged. *)
+    if Nx.ndim x = 1 then
+      reads ~msg:"Nx.matmul of a vector" direct (fun () -> Nx.matmul ~sum m x);
+    if Nx.ndim x = 2 then
+      reads ~lies:false ~msg:"Nx.matmul of columns"
+        (fun () -> Nx.matrix_transpose (direct ()))
+        (fun () -> Nx.matmul ~sum m (Nx.matrix_transpose x))
+  end
+
+(* [products] draws no input that extends a leading axis of one element of the
+   stack, which [Nx.matmul] would first drop from it. *)
+let stack_product_law (_, w, X { x; _ }) =
+  let lead, _, _ = dims w in
+  cover "a stack" (Array.length lead > 0);
+  cover "a stack of two leading axes" (Array.length lead = 2);
+  cover "an input of fewer leading axes than the stack"
+    (Nx.ndim x - 2 < Array.length lead);
+  let m = Nx_quant.matrix (Nx.dtype x) w in
+  reads ~msg:"Nx.matmul by its exchange"
+    (fun () -> Nx_quant.apply w x)
+    (fun () -> Nx.matmul x (Nx.matrix_transpose m))
+
+(* An init of the result [[| s…; n |]] of ids of shape [s]: of each rank up to
+   the result's, each axis that extent or [1], flipped along its last axis where
+   [flip], so a view; its entries multiples of 1/16, [-0], NaN and
+   infinities. *)
+type init = { shape : int array; values : float array; flip : bool }
+
+let pp_init ppf = function
+  | None -> Format.pp_print_string ppf "no init"
+  | Some i ->
+      Format.fprintf ppf "init [%s]%s [%s]"
+        (String.concat "; " (Array.to_list (Array.map string_of_int i.shape)))
+        (if i.flip then " flipped" else "")
+        (String.concat "; "
+           (Array.to_list (Array.map (Printf.sprintf "%h") i.values)))
+
+let draw_init full =
+  let open Gen in
+  let r = Array.length full in
+  let* rank = int_range 0 r in
+  let* keep = list ~size:(constant rank) bool in
+  let shape =
+    Array.of_list
+      (List.mapi (fun i k -> if k then full.(r - rank + i) else 1) keep)
+  in
+  let value =
+    frequency
+      [
+        (8, map (fun m -> Float.of_int m /. 16.) (int_range (-128) 128));
+        (2, constant (-0.));
+        (1, constant Float.nan);
+        (1, of_list [ Float.infinity; Float.neg_infinity ]);
+      ]
+  in
+  let+ values = array ~size:(constant (Array.fold_left ( * ) 1 shape)) value
+  and+ flip = bool in
+  { shape; values; flip }
+
+(* An init, two times in three, for the result of a product of experts. *)
+let experts_init w ids =
+  let full = Array.append (Nx.shape ids) [| (Nx_quant.shape w).(1) |] in
+  Gen.frequency
+    [ (1, Gen.constant None); (2, Gen.map Option.some (draw_init full)) ]
+
+let init_at (type b) (dt : (float, b) Nx.dtype) i =
+  let v = Nx.cast dt (Nx.create Nx.float64 i.shape i.values) in
+  if i.flip && Array.length i.shape > 0 then Nx.flip ~axes:[ -1 ] v else v
+
+(* The cases an init's law covers, of a result of ids [ids] and [n] outputs. *)
+let cover_init ids n init =
+  let full = Array.append (Nx.shape ids) [| n |] in
+  let some f = match init with Some i -> f i | None -> false in
+  let has f = some (fun i -> Array.exists f i.values) in
+  cover "from an init" (Option.is_some init);
+  cover "an init of no axis" (some (fun i -> Array.length i.shape = 0));
+  cover "an init that broadcasts"
+    (some (fun i ->
+         let r = Array.length full and ri = Array.length i.shape in
+         ri < r || Array.exists2 (fun a b -> a <> b) i.shape full));
+  cover "an init that is a view"
+    (some (fun i ->
+         i.flip
+         && Array.length i.shape > 0
+         && i.shape.(Array.length i.shape - 1) > 1));
+  cover "an init holding NaN" (has Float.is_nan);
+  cover "an init holding an infinity"
+    (has (fun v -> Float.abs v = Float.infinity));
+  cover "an init holding -0" (has (fun v -> v = 0. && Float.sign_bit v))
+
+let matrix_experts =
+  let open Gen in
+  with_pp
+    (fun ppf (e, sum, init) ->
+      Format.fprintf ppf "%a@,sum %b, %a" pp_experts e sum pp_init init)
+    (let* ((_, w, ids, _) as e) = experts in
+     let+ sum = bool and+ init = experts_init w ids in
+     (e, sum, init))
+
+let matrix_experts_law ((_, w, ids, X { x; _ }), sum, init) =
+  let e = (Nx_quant.shape w).(0) in
+  cover "an MXFP4 weight" (format_of w = Mxfp4);
+  cover "a GGUF weight" (format_of w <> Mxfp4);
+  cover "no position" (Nx.numel ids = 0);
+  cover "no expert" (e = 0);
+  cover "an id out of range"
+    (Array.exists (fun i -> i < 0L || i >= Int64.of_int e) (Nx.to_array ids));
+  cover "keeping its sum" sum;
+  cover_init ids (Nx_quant.shape w).(1) init;
+  let m = Nx_quant.matrix (Nx.dtype x) w in
+  let init = Option.map (init_at (Nx.dtype x)) init in
+  reads ~msg:"Nx.matmul_segments by its exchange"
+    (fun () -> Nx_quant.apply_experts ~sum ?init ~ids w x)
+    (fun () -> Nx.matmul_segments ~sum ?init ids x (Nx.swapaxes 1 2 m))
+
+(* [take_law]'s positions. *)
+let ids_of p axes strides =
+  let np = List.length p in
+  let flat =
+    match strides with
+    | Contiguous -> positions p
+    | Every_other ->
+        Nx.slice
+          [ Nx.Rs (0, 2 * np, 2) ]
+          (positions (List.concat_map (fun q -> [ q; 0 ]) p))
+    | Flipped -> Nx.flip (positions (List.rev p))
+  in
+  match axes with
+  | 0 when np = 1 -> Nx.get [ 0 ] flat
+  | 2 -> Nx.unsqueeze ~axes:[ 0 ] flat
+  | _ -> flat
+
+let matrix_take_law (((_, w), axis, p, axes, strides), F d) =
+  let s = Nx_quant.shape w in
+  let r = Array.length s in
+  let a = if axis < 0 then axis + r else axis in
+  let p = match (axes, p) with 0, q :: _ -> [ q ] | _ -> p in
+  cover "no position" (p = []);
+  cover "a position out of range" (List.exists (fun q -> q < 0 || q >= s.(a)) p);
+  cover "positions of no axis" (axes = 0 && p <> []);
+  cover "positions of two axes" (axes = 2);
+  cover "rows of a table" (r = 2);
+  cover "matrices of a stack" (a < r - 2);
+  let ids = ids_of p axes strides in
+  let m = Nx_quant.matrix d.dtype w in
+  let direct () = Nx_quant.dequant d.dtype (Nx_quant.take ~axis ids w) in
+  let bits_of y = (Nx.shape y, bits y) in
+  let value = pair (array int) (array int64) in
+  equal ~msg:"Nx.take" value
+    (bits_of (direct ()))
+    (bits_of (Nx.take ~axis ids m));
+  (* The exchanged matrix has its rows along its last axis and its inputs along
+     the axis before: its take has the inputs before the positions' axes where
+     it gathers rows, and exchanged with the rows otherwise. *)
+  let a' = if a = r - 2 then r - 1 else a in
+  let exchanged =
+    if a = r - 2 then Nx.moveaxis (-1) (r - 2) (direct ())
+    else Nx.swapaxes (-1) (-2) (direct ())
+  in
+  equal ~msg:"Nx.take of its exchange" value (bits_of exchanged)
+    (bits_of (Nx.take ~axis:a' ids (Nx.matrix_transpose m)))
+
+(* A matrix placed by [Nx.place] has each part where [Nx_quant.place] puts it,
+   and is read there as its weight is. *)
+let matrix_placement_law ((_, w), c) =
+  let r = Array.length (Nx_quant.shape w) in
+  let _, _, k = dims w in
+  List.iter
+    (fun f -> cover ("a " ^ format_name f ^ " weight") (format_of w = f))
+    formats;
+  cover "a cut of k"
+    (match c with Cut { axis; _ } -> axis = r - 1 | Whole -> false);
+  cover "a cut of n or a leading axis"
+    (match c with Cut { axis; _ } -> axis < r - 1 | Whole -> false);
+  cover "a read that raises" (decoded w c = Raises);
+  let wp = Nx_quant.place (at c) w in
+  let mp = Nx.place (at c) (Nx_quant.matrix Nx.float32 w) in
+  (match Nx_quant.find mp with
+  | None -> fail "Nx.place of a matrix is no matrix"
+  | Some w' ->
+      List.iter
+        (fun t ->
+          equal ~msg:"where Nx.place puts a part" (placement ()) (at c)
+            (Nx.placement t))
+        (parts w'));
+  let x = Nx.place Mem.on (random_floats [| 3; k |]) in
+  reads ~msg:"a product"
+    (fun () -> Nx_quant.apply wp x)
+    (fun () -> Nx.matmul x (Nx.matrix_transpose mp));
+  match c with
+  | Cut { axis; _ } when axis < r - 1 ->
+      let e = (Nx_quant.shape w).(axis) in
+      let p = Nx.place Mem.on (positions [ e - 1; 0; -1; e ]) in
+      reads ~msg:"a take along the cut axis"
+        (fun () -> Nx_quant.dequant Nx.float32 (Nx_quant.take ~axis p wp))
+        (fun () -> Nx.take ~axis p mp)
+  | Cut _ | Whole -> ()
+
+(* A stack of experts cut as [experts_at] cuts it, read through
+   [Nx.matmul_segments] as [apply_experts] reads it, from an init on every
+   device, its sum kept or closed. *)
+let matrix_cut_experts =
+  let open Gen in
+  with_pp
+    (fun ppf ((c, routed, scales_whole, e), sum, init) ->
+      Format.fprintf ppf "%a%a%s@,%a@,sum %b, %a" pp_expert_cut c pp_routed
+        routed
+        (if scales_whole then ", scales whole" else "")
+        pp_experts e sum pp_init init)
+    (let* ((_, _, _, (_, w, ids, _)) as c) = cut_experts in
+     let+ sum = bool and+ init = experts_init w ids in
+     (c, sum, init))
+
+let matrix_cut_experts_law
+    ((c, routed, scales_whole, (_, w, ids, X { x; _ })), sum, init) =
+  let n = (Nx_quant.shape w).(1) in
+  cover "experts cut along the experts"
+    (match c with Split { axis = 0; _ } -> true | Split _ | Mesh_n -> false);
+  cover "experts cut along n"
+    (match c with Split { axis = 1; _ } | Mesh_n -> true | Split _ -> false);
+  cover "experts cut along k"
+    (match c with Split { axis = 2; _ } -> true | Split _ | Mesh_n -> false);
+  cover "positions cut" (routed = Split_rows && Nx.dim 0 ids > 1);
+  cover "an input cut along k" (routed = Cut_along_k);
+  cover "an input cut along k, its sum kept from an init"
+    (routed = Cut_along_k && sum && Option.is_some init);
+  cover "experts cut along k, its sum kept from an init"
+    (sum && Option.is_some init
+    && match c with Split { axis = 2; _ } -> true | Split _ | Mesh_n -> false);
+  cover "experts over a mesh from an init" (c = Mesh_n && Option.is_some init);
+  cover "keeping its sum" sum;
+  cover_init ids (Nx_quant.shape w).(1) init;
+  let at (module S : Nx.Devices) p =
+    let rows t = Nx.place (if Nx.ndim t > 0 then S.split ~axis:0 else S.on) t in
+    let ids, x =
+      match routed with
+      | On_each -> (Nx.place S.on ids, Nx.place S.on x)
+      | Split_rows -> (rows ids, rows x)
+      | Cut_along_k ->
+          (Nx.place S.on ids, Nx.place (S.split ~axis:(Nx.ndim x - 1)) x)
+    in
+    let w =
+      match Nx_quant.place p w with
+      | Mxfp4 { codes; scales } when scales_whole ->
+          Nx_quant.mxfp4 ~scales:(Nx.place S.on scales) codes
+      | w -> w
+    in
+    let init =
+      Option.map (fun i -> Nx.place S.on (init_at (Nx.dtype x) i)) init
+    in
+    let m = Nx_quant.matrix (Nx.dtype x) w in
+    let through () = Nx.matmul_segments ~sum ?init ids x (Nx.swapaxes 1 2 m) in
+    (* Each function gives its result the ids' axes its own way: over positions
+       of several axes the result has [apply_experts]'s bits and lies where
+       [Nx.matmul_segments] puts the decoded stack's, which may put a product of
+       no outputs whole where the matrix's is a sum. *)
+    let several = Nx.ndim ids > 1 in
+    cover "cut positions of several axes" (several && routed = Split_rows);
+    reads ~lies:(not several) ~close:true
+      ~msg:"Nx.matmul_segments by its exchange"
+      (fun () -> Nx_quant.apply_experts ~sum ?init ~ids w x)
+      through;
+    let decoded () =
+      Nx.matmul_segments ~sum ?init ids x
+        (Nx.swapaxes 1 2 (Nx_quant.dequant (Nx.dtype x) w))
+    in
+    match decoded () with
+    | exception Invalid_argument _ -> ()
+    | y when n = 0 -> ignore y
+    | y ->
+        equal ~msg:"where the decoded stack's product lies" string
+          (Format.asprintf "%a" Nx.Placement.pp (Nx.placement y))
+          (Format.asprintf "%a" Nx.Placement.pp (Nx.placement (through ())))
+  in
+  match c with
+  | Split { axis; over = 4 } -> at (module Mem) (Mem.split ~axis)
+  | Split { axis; over = 3 } -> at (module Mem_three) (Mem_three.split ~axis)
+  | Split { axis; _ } -> at (module Mem_two) (Mem_two.split ~axis)
+  | Mesh_n -> at (module Mem) (Nx.Placement.mesh mesh [ (1, [ "b" ]) ])
+
+(* The refusal of a matrix of [format], under the function [by]. *)
+let packed_refusal by format =
+  let name =
+    match format with
+    | Mxfp4 | Mxfp4_blocks -> "MXFP4"
+    | Q8_0 -> "Q8_0"
+    | Q4_K -> "Q4_K"
+    | Q6_K -> "Q6_K"
+    | Iq4_nl -> "IQ4_NL"
+  in
+  Invalid_argument
+    (Printf.sprintf
+       "%s: a packed matrix (%s) is read by products over its inputs and \
+        Nx.take along another axis; decode it with Nx_quant.dequant"
+       by name)
+
+type ('v, 's, 'd) Nx.Prim.payload += Stand : ('v, 's, 'd) Nx.Prim.payload
+
+(* Functions of nx that read a matrix's elements another way. *)
+type other = Other : string * (Nx.host Nx.float32_t -> 'a) -> other
+
+let others =
+  let x = Nx.ones Nx.float32 [| 3; 256 |] in
+  [
+    Other ("Nx.exp", Nx.exp);
+    Other ("Nx.add", Nx.add x);
+    Other ("Nx.mul_s", fun m -> Nx.mul_s m 2.);
+    Other ("Nx.sum", fun m -> Nx.sum m);
+    Other ("Nx.to_array", Nx.to_array);
+    Other ("Nx.item", Nx.item [ 0; 0 ]);
+    Other ("Nx.copy", Nx.copy);
+    Other ("Nx.slice", Nx.slice [ Nx.R (0, 1) ]);
+    Other ("Nx.reshape", Nx.reshape [| 256; 3 |]);
+    Other ("Nx.concatenate", fun m -> Nx.concatenate ~axis:0 [ m; x ]);
+    Other ("Nx.stack", fun m -> Nx.stack ~axis:0 [ m; x ]);
+    Other ("Nx.array_equal", Nx.array_equal x);
+    Other ("Nx.transpose", fun m -> Nx.transpose ~axes:[ 0; 1 ] m);
+    Other ("Nx.take", Nx.take ~axis:1 (positions [ 0 ]));
+    Other
+      ( "Nx.take_along_axis",
+        Nx.take_along_axis ~axis:0
+          (Nx.create Nx.int64 [| 1; 256 |]
+             (Array.init 256 (fun i -> Int64.of_int (i mod 3)))) );
+    Other ("Nx.sync", Nx.sync);
+  ]
+
+let matrix_group =
+  let m3 format =
+    Nx_quant.matrix Nx.float32 (random_weight ~format [| 3; 256 |])
+  in
+  group "matrix"
+    [
+      prop ~count:300
+        "a contraction over its inputs, the matrix second or first, and \
+         Nx.matmul by its exchange are apply, bit for bit"
+        matrix_products matrix_product_law;
+      prop ~count:200 "Nx.matmul by a stack's exchange is apply, bit for bit"
+        products stack_product_law;
+      test
+        "Nx.matmul raises where it would first drop a leading axis of the stack"
+        (fun () ->
+          let w = random_weight ~format:Q8_0 [| 1; 2; 32 |] in
+          let m = Nx_quant.matrix Nx.float32 w in
+          let x = random_floats [| 3; 4; 32 |] in
+          equal ~msg:"apply broadcasts" (array int) [| 3; 4; 2 |]
+            (Nx.shape (Nx_quant.apply w x));
+          raises (packed_refusal "Nx.matmul" Q8_0) (fun () ->
+              Nx.matmul x (Nx.matrix_transpose m)));
+      prop ~count:200
+        "Nx.matmul_segments by a stack's exchange is apply_experts, from its \
+         init, bit for bit"
+        matrix_experts matrix_experts_law;
+      prop ~count:200
+        "Nx.take of it, and of its exchange, is dequant of take, bit for bit"
+        (Gen.pair takes fdt) matrix_take_law;
+      prop ~count:200
+        "Nx.place places each part, and each read is its weight's there" placed
+        matrix_placement_law;
+      prop ~count:200
+        "over cut experts, positions and inputs, Nx.matmul_segments by its \
+         exchange is apply_experts there, from its init"
+        matrix_cut_experts matrix_cut_experts_law;
+      cases
+        "Nx.matmul_segments of its exchange asked for its sum adds its init \
+         once"
+        ~id:fst (init_once ~matrix:true) init_once_law;
+      cases
+        "has its weight's shape, the dtype it is given and its first part's \
+         placement"
+        ~id:format_name formats (fun format ->
+          let w = random_weight ~format [| 2; 3; 256 |] in
+          let m = Nx_quant.matrix Nx.bfloat16 w in
+          equal (array int) [| 2; 3; 256 |] (Nx.shape m);
+          equal string "bfloat16" (D.name (Nx.dtype m));
+          equal (placement ())
+            (Nx.placement (List.hd (parts w)))
+            (Nx.placement m));
+      cases "find gives its weight, and none for an array or its exchange"
+        ~id:format_name formats (fun format ->
+          let w = random_weight ~format [| 3; 256 |] in
+          let m = Nx_quant.matrix Nx.float32 w in
+          let same = Testable.make ~pp:Nx.pp ~equal:( == ) in
+          let parts_of = function Some w -> parts w | None -> [] in
+          equal ~msg:"find" (list same) (parts w) (parts_of (Nx_quant.find m));
+          equal ~msg:"an array" (list same) []
+            (parts_of (Nx_quant.find (Nx.ones Nx.float32 [| 3; 256 |])));
+          let t = Nx.matrix_transpose m in
+          equal ~msg:"its exchange" (list same) [] (parts_of (Nx_quant.find t));
+          equal ~msg:"its exchange's shape" (array int) [| 256; 3 |]
+            (Nx.shape t);
+          equal ~msg:"exchanged twice" (list same) (parts w)
+            (parts_of (Nx_quant.find (Nx.matrix_transpose t))));
+      cases "every other function raises under its own name" ~id:format_name
+        formats (fun format ->
+          List.iter
+            (fun (Other (by, f)) ->
+              raises ~msg:by (packed_refusal by format) (fun () ->
+                  f (m3 format)))
+            others);
+      test "its exchange is placed and cast by no function" (fun () ->
+          let t = Nx.matrix_transpose (m3 Q8_0) in
+          raises (packed_refusal "Nx.place" Q8_0) (fun () -> Nx.place Mem.on t);
+          raises (packed_refusal "Nx.cast" Q8_0) (fun () ->
+              Nx.cast Nx.float64 t));
+      (* A function of a structure that gave the exchange to its function as an
+         array would answer by its form: [Nx.zeros_like] of a decoded size. *)
+      cases "its exchange in a structure is refused by every function of it"
+        ~id:format_name formats (fun format ->
+          let v = { Held.m = Nx.matrix_transpose (m3 format) } in
+          let s = held () in
+          let at by = packed_refusal (by ^ ": m") format in
+          let given = ref 0 in
+          let zeros _ a =
+            incr given;
+            Nx.zeros_like a
+          in
+          raises ~msg:"visits" (at "Nx.Ptree.visits") (fun () ->
+              Nx.Ptree.visits s v);
+          raises ~msg:"map" (at "Nx.Ptree.map") (fun () ->
+              Nx.Ptree.map s zeros v);
+          raises ~msg:"map2" (at "Nx.Ptree.map2") (fun () ->
+              Nx.Ptree.map2 s (fun _ a _ -> a) v v);
+          raises ~msg:"fold" (at "Nx.Ptree.fold") (fun () ->
+              Nx.Ptree.fold s (fun _ _ n -> n + 1) v 0);
+          raises ~msg:"flatten" (at "Nx.Ptree.flatten") (fun () ->
+              Nx.Ptree.flatten s v);
+          raises ~msg:"cast" (at "Nx.Ptree.cast") (fun () ->
+              Nx.Ptree.cast (module Held) Nx.float64 v);
+          raises ~msg:"cast to its own dtype" (at "Nx.Ptree.cast") (fun () ->
+              Nx.Ptree.cast (module Held) Nx.float32 v);
+          raises ~msg:"place" (at "Nx.Ptree.place") (fun () ->
+              Nx.Ptree.place (module Held) Mem.on v);
+          raises ~msg:"norm" (at "Nx.Ptree.norm") (fun () ->
+              Nx.Ptree.norm s Nx.float32 v);
+          raises ~msg:"Nx.check" (at "Nx.check") (fun () ->
+              Nx.check s (Nx.ones Nx.bool [||]) v (fun _ _ -> Exit));
+          raises ~msg:"Nx.associative_scan" (at "Nx.associative_scan")
+            (fun () -> Nx.associative_scan s (fun a _ -> a) v);
+          equal ~msg:"no function is given it" int 0 !given);
+      (* A walk that returns each part returns the matrix itself, so that a fold
+         or a flatten of a model rebuilds none. *)
+      cases "a walk that keeps its parts keeps the matrix" ~id:format_name
+        formats (fun format ->
+          let m = m3 format in
+          let s = held () in
+          satisfies ~msg:"map" ~claim:"the matrix itself" pass
+            (fun v -> v.Held.m == m)
+            (Nx.Ptree.map s (fun _ a -> a) { Held.m });
+          satisfies ~msg:"cast to its dtype" ~claim:"the matrix itself" pass
+            (fun v -> v.Held.m == m)
+            (Nx.Ptree.cast (module Held) Nx.float32 { Held.m }));
+      (* The answer decodes the parts: a part a donation ended raises under the
+         function called, where the decoding's calls would name themselves. *)
+      cases
+        "a product over a matrix whose parts were donated names its function"
+        ~id:format_name formats (fun format ->
+          let m = m3 format in
+          ignore (Nx.Ptree.donate (held ()) { Held.m });
+          let donated by = function
+            | Invalid_argument e ->
+                String.starts_with ~prefix:(by ^ ": ") e
+                && String.ends_with ~suffix:" was donated" e
+            | _ -> false
+          in
+          raises_match ~msg:"Nx.dot" (donated "Nx.dot") (fun () ->
+              Nx.dot m (Nx.ones Nx.float32 [| 256 |]));
+          raises_match ~msg:"Nx.take" (donated "Nx.take") (fun () ->
+              Nx.take ~axis:0 (Nx.create Nx.int64 [| 1 |] [| 0L |]) m);
+          raises_match ~msg:"Nx.matmul" (donated "Nx.matmul") (fun () ->
+              Nx.matmul
+                (Nx.ones Nx.float32 [| 2; 256 |])
+                (Nx.matrix_transpose m)));
+      (* The answer's own calls over the other operand would refuse it under
+         their names, as [Nx.reshape]. *)
+      cases
+        "a product with an operand every operation refuses raises under the \
+         function called"
+        ~id:format_name formats (fun format ->
+          let m = m3 format in
+          let x = Nx.ones Nx.float32 [| 2; 256 |] in
+          let inert like =
+            Nx.Prim.traced
+              (Nx.Prim.inert ~name:"test.inert" "a stand-in")
+              (Nx.Prim.form like) Stand
+          in
+          let gone like =
+            Nx.Prim.interpret ~name:"test.gone" Values
+              (fun _ ~by op -> Nx.Prim.eval ~by op)
+              (fun i -> Nx.Prim.traced i (Nx.Prim.form like) Stand)
+          in
+          let first = Nx.Pattern.v "o i, r i -> r o | i" in
+          let returned =
+            "a value of test.gone, used after test.gone returned"
+          in
+          raises ~msg:"inert, the matrix first"
+            (Invalid_argument "Nx.contract: a stand-in") (fun () ->
+              Nx.contract Nx.float32 first m (inert x));
+          raises ~msg:"returned, the matrix first"
+            (Invalid_argument ("Nx.contract: " ^ returned))
+            (fun () -> Nx.contract Nx.float32 first m (gone x));
+          raises ~msg:"an init that has returned"
+            (Invalid_argument ("Nx.contract: " ^ returned))
+            (fun () ->
+              Nx.contract Nx.float32
+                ~init:(gone (Nx.zeros Nx.float32 [| 2; 3 |]))
+                (Nx.Pattern.v "r i, o i -> r o | i")
+                x m);
+          raises ~msg:"Nx.matmul of an inert vector"
+            (Invalid_argument "Nx.matmul: a stand-in") (fun () ->
+              Nx.matmul m (inert (Nx.ones Nx.float32 [| 256 |]))));
+      cases "Nx.Ptree.cast to a dtype that is not float names itself"
+        ~id:format_name formats (fun format ->
+          raises
+            (Invalid_argument
+               "Nx.Ptree.cast: a packed matrix is read at a float dtype, got \
+                int32") (fun () ->
+              Nx.Ptree.cast (module Held) Nx.int32 { Held.m = m3 format }));
+      cases "Nx.cast and Nx.Ptree.cast keep its bytes at another float dtype"
+        ~id:format_name formats (fun format ->
+          let w = random_weight ~format [| 3; 256 |] in
+          let m = Nx_quant.matrix Nx.float32 w in
+          let same = Testable.make ~pp:Nx.pp ~equal:( == ) in
+          let parts_of m =
+            match Nx_quant.find m with Some w -> parts w | None -> []
+          in
+          let c = Nx.cast Nx.bfloat16 m in
+          equal ~msg:"Nx.cast's dtype" string "bfloat16" (D.name (Nx.dtype c));
+          equal ~msg:"Nx.cast's parts" (list same) (parts w) (parts_of c);
+          let { Held.m = c } =
+            Nx.Ptree.cast (module Held) Nx.float64 { Held.m }
+          in
+          equal ~msg:"Ptree.cast's dtype" string "float64" (D.name (Nx.dtype c));
+          equal ~msg:"Ptree.cast's parts" (list same) (parts w) (parts_of c);
+          raises ~msg:"an integer dtype"
+            (Invalid_argument
+               "Nx.cast: a packed matrix is read at a float dtype, got int32")
+            (fun () -> Nx.cast Nx.int32 m));
+      test "a structure walks it as its case, then its weight's" (fun () ->
+          let m = Nx_quant.matrix Nx.float32 (random_weight [| 3; 64 |]) in
+          equal (list string)
+            [
+              "m: case \"Nx_quant.matrix float32\"";
+              "m: case \"mxfp4\"";
+              "m.codes: a leaf";
+              "m.scales: a leaf";
+            ]
+            (visited (held ()) { Held.m }));
+      test "Nx.Ptree.place places it by its parts' roles" (fun () ->
+          let w = random_weight [| 4; 64 |] in
+          let m = Nx_quant.matrix Nx.float32 w in
+          let role path =
+            match Nx.Ptree.Path.segments path with
+            | [ _; Nx.Ptree.Path.Field "scales" ] -> Mem.on
+            | _ -> Mem.split ~axis:0
+          in
+          let { Held.m = placed } =
+            Nx.Ptree.map (held ())
+              (fun path t -> Nx.place (role path) t)
+              (Nx.Ptree.place (module Held) Mem.on { Held.m })
+          in
+          match Nx_quant.find placed with
+          | Some (Mxfp4 { codes; scales }) ->
+              equal ~msg:"codes" (placement ()) (Mem.split ~axis:0)
+                (Nx.placement codes);
+              equal ~msg:"scales" (placement ()) Mem.on (Nx.placement scales)
+          | Some _ | None -> fail "the placed leaf is no MXFP4 matrix");
+      test "flattened and rebuilt, it is the matrix of its parts" (fun () ->
+          let w = random_weight ~format:Q8_0 [| 3; 64 |] in
+          let m = Nx_quant.matrix Nx.float32 w in
+          let s = held () in
+          let flat, _ = Nx.Ptree.flatten s { Held.m } in
+          equal ~msg:"its leaves" int 1 (List.length flat);
+          let { Held.m = m' } = Nx.Ptree.rebuild s ~like:{ Held.m } flat in
+          let same = Testable.make ~pp:Nx.pp ~equal:( == ) in
+          equal (list same) (parts w)
+            (match Nx_quant.find m' with Some w -> parts w | None -> []));
+      test "Nx.Ptree.map2 of a matrix and an array names both" (fun () ->
+          let m =
+            Nx_quant.matrix Nx.float32 (random_weight ~format:Q8_0 [| 3; 64 |])
+          in
+          let x = Nx.ones Nx.float32 [| 3; 64 |] in
+          raises
+            (Invalid_argument
+               "Nx.Ptree.map2: m: case \"Nx_quant.matrix float32\" in the \
+                first value, a leaf in the second") (fun () ->
+              Nx.Ptree.map2 (held ()) (fun _ a _ -> a) { Held.m } { Held.m = x }));
+      test "a function of its form alone answers as for an array" (fun () ->
+          let m =
+            Nx_quant.matrix Nx.float32 (random_weight ~format:Q8_0 [| 3; 64 |])
+          in
+          equal ~msg:"Nx.zeros_like" (array float_exact) (Array.make 192 0.)
+            (Nx.to_array (Nx.zeros_like m)));
+      test "Nx.Ptree's vector takes it by its bytes, which are no part of it"
+        (fun () ->
+          let m =
+            Nx_quant.matrix Nx.float32 (random_weight ~format:Q8_0 [| 3; 64 |])
+          in
+          let s = held () in
+          equal ~msg:"norm" float_exact 0.
+            (Nx.item [] (Nx.Ptree.norm s Nx.float32 { Held.m }));
+          let k = Nx.scalar Nx.float32 2. in
+          let { Held.m = scaled } = Nx.Ptree.scale s k { Held.m } in
+          let same = Testable.make ~pp:Nx.pp ~equal:( == ) in
+          let parts_of m =
+            match Nx_quant.find m with Some w -> parts w | None -> []
+          in
+          equal ~msg:"scale keeps its parts" (list same) (parts_of m)
+            (parts_of scaled));
+    ]
+
 let () =
   exit
     (run "nx quant"
@@ -3204,4 +3908,5 @@ let () =
          experts_group;
          take_group;
          walk_group;
+         matrix_group;
        ])

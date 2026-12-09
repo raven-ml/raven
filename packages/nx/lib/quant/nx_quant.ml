@@ -442,6 +442,13 @@ let init_to ~by shape i =
 let wide (type b d) (x : (float, b, d) Nx.t) =
   match Nx.dtype x with Nx.Dtype.Float64 -> true | _ -> false
 
+(* The accumulator of a product with [x], and whether an accumulator is
+   float64. *)
+let acc_of x : Nx.Dtype.any = if wide x then Any Nx.float64 else Any Nx.float32
+
+let wide_acc (Nx.Dtype.Any acc) =
+  match acc with Nx.Dtype.Float64 -> true | _ -> false
+
 (* A weight as a contraction's operand: its elements, of [[| …; n |]] then
    [inner] once reshaped, [k] as one axis or as its blocks and their values
    where a block's scale lies between its values, and, where they enter
@@ -509,6 +516,36 @@ let index ax i = Option.get (List.find_index (Int.equal i) ax)
 let reorder ~from ~into y =
   if from = into then y else Nx.transpose ~axes:(List.map (index from) into) y
 
+(* [summed … a ~shape ~scale_shape s] is the contraction of [a] with a weight
+   stored as [s], whose elements have the shape [shape], [s]'s [inner] its last
+   axes, and whose scales [scale_shape], [s]'s [blocks] its last: the axes
+   [contracting] pairs are summed, [batch] pairs axes of [a] with the weight's
+   leading axes, and each element enters the sum as its value. *)
+let summed ~by ~sum ~acc ~out ?init ?segments ~batch ~contracting a ~shape
+    ~scale_shape (Stored { elements; scales; _ }) =
+  let b = Nx.reshape shape elements in
+  let b_scale : _ Nx.Prim.scale option =
+    match scales with
+    | Some (Exponent e) -> Some (Exponent (Nx.reshape scale_shape e))
+    | Some (Value v) -> Some (Value (Nx.reshape scale_shape v))
+    | None -> None
+  in
+  Nx.Prim.eval ~by
+    (Contract
+       {
+         batch;
+         contracting;
+         acc;
+         out;
+         a;
+         b;
+         init;
+         a_scale = None;
+         b_scale;
+         segments;
+         sum;
+       })
+
 (* [scaled ~by ~wide x ws s] is the product of [x], [[| …; m; k |]] or
    [[| k |]], with a weight of shape [ws], [[| …; n; k |]], stored as [s], in
    one contraction of [x]'s [k] with the elements' [inner] axes, each element
@@ -520,7 +557,7 @@ let reorder ~from ~into y =
    order, and gives the bits, of [x] by the decoded weight transposed:
    nx.cpu numbers the products of several contracted axes as of one. *)
 let scaled ?(sum = false) ?init ~by ~wide x ws
-    (Stored { elements; inner; scales; blocks }) =
+    (Stored { inner; blocks; _ } as s) =
   let xs = Nx.shape x in
   let wr = Array.length ws and xr = Array.length xs in
   let p = List.length inner in
@@ -541,25 +578,13 @@ let scaled ?(sum = false) ?init ~by ~wide x ws
   let extents ax last = Array.of_list (List.map (Array.get lead) ax @ last) in
   let m = if xr = 1 then [] else [ xs.(xr - 2) ] in
   let a = Nx.reshape (extents x_lead (m @ inner)) x in
-  let b = Nx.reshape (extents w_lead (n :: inner)) elements in
-  let s = extents w_lead (n :: blocks) in
-  let b_scale : _ Nx.Prim.scale option =
-    match scales with
-    | Some (Exponent e) -> Some (Exponent (Nx.reshape s e))
-    | Some (Value v) -> Some (Value (Nx.reshape s v))
-    | None -> None
-  in
   let batch =
     Iarray.of_list (List.map (fun i -> (index x_lead i, index w_lead i)) both)
   in
-  let ra = Nx.ndim a and rb = Nx.ndim b in
-  let contracting =
-    Iarray.of_list (List.init p (fun i -> (ra - p + i, rb - p + i)))
-  in
-  (* The kernel's axes are the batch axes, x's free axes and row, then w's
-     free axes and column, the result's the leading axes in order, the row and
-     the column: the leading axes are named by their number, the row [l] and
-     the column [l + 1]. *)
+  (* The kernel's axes are the batch axes, x's free axes and row, then w's free
+     axes and column, the result's the leading axes in order, the row and the
+     column: the leading axes are named by their number, the row [l] and the
+     column [l + 1]. *)
   let row = if xr = 1 then [] else [ l ] in
   let kernel = both @ only x_lead @ row @ only w_lead @ [ l + 1 ] in
   let result = List.init l Fun.id @ row @ [ l + 1 ] in
@@ -570,22 +595,16 @@ let scaled ?(sum = false) ?init ~by ~wide x ws
         let shape = Array.concat [ lead; Array.of_list m; [| n |] ] in
         Some (reorder ~from:result ~into:kernel (init_to ~by shape i))
   in
+  let ra = Nx.ndim a and rb = List.length w_lead + 1 + p in
+  let contracting =
+    Iarray.of_list (List.init p (fun i -> (ra - p + i, rb - p + i)))
+  in
+  let acc : Nx.Dtype.any = if wide then Any Nx.float64 else Any Nx.float32 in
   let y =
-    Nx.Prim.eval ~by
-      (Contract
-         {
-           batch;
-           contracting;
-           acc = (if wide then Nx.Dtype.Any Nx.float64 else Any Nx.float32);
-           out = Nx.dtype x;
-           a;
-           b;
-           init;
-           a_scale = None;
-           b_scale;
-           segments = None;
-           sum;
-         })
+    summed ~by ~sum ~acc ~out:(Nx.dtype x) ?init ~batch ~contracting a
+      ~shape:(extents w_lead (n :: inner))
+      ~scale_shape:(extents w_lead (n :: blocks))
+      s
   in
   reorder ~from:kernel ~into:result y
 
@@ -746,9 +765,8 @@ let decoded ~wide w =
    contraction's association does not depend on its ids
    (Nx_kernel.S.contract), so a row's bits depend on the shapes, its row and
    its expert. *)
-let experts ?(sum = false) ?init ~ids w x =
-  let by = "Nx_quant.apply_experts" in
-  let wide = wide x in
+let experts ~by ~sum ~acc ~out ?init ~ids w x =
+  let wide = wide_acc acc in
   let lead = Nx.shape ids in
   let p = Array.fold_left ( * ) 1 lead in
   let ids = Nx.reshape [| p |] ids in
@@ -766,20 +784,10 @@ let experts ?(sum = false) ?init ~ids w x =
     else (w, ids)
   in
   let ws = shape w in
-  let (Stored { elements; inner; scales; blocks }) = stored ~wide ws w in
+  let (Stored { inner; blocks; _ } as s) = stored ~wide ws w in
   let g = ws.(0) and n = ws.(1) in
   let rows = Nx.position_rows lead x in
   let a = Nx.reshape (Array.of_list (p :: inner)) rows in
-  let b = Nx.reshape (Array.of_list (g :: n :: inner)) elements in
-  let s = Array.of_list (g :: n :: blocks) in
-  let b_scale : _ Nx.Prim.scale option =
-    match scales with
-    | Some (Exponent c) -> Some (Exponent (Nx.reshape s c))
-    | Some (Value v) -> Some (Value (Nx.reshape s v))
-    | None -> None
-  in
-  let q = List.length inner in
-  let contracting = Iarray.of_list (List.init q (fun i -> (1 + i, 2 + i))) in
   let init =
     match init with
     | None -> None
@@ -787,30 +795,27 @@ let experts ?(sum = false) ?init ~ids w x =
         let shape = Array.append lead [| n |] in
         Some (Nx.reshape [| p; n |] (init_to ~by shape i))
   in
+  let q = List.length inner in
+  let contracting = Iarray.of_list (List.init q (fun i -> (1 + i, 2 + i))) in
   let y =
-    Nx.Prim.eval ~by
-      (Contract
-         {
-           batch = Iarray.of_list [];
-           contracting;
-           acc = (if wide then Nx.Dtype.Any Nx.float64 else Any Nx.float32);
-           out = Nx.dtype x;
-           a;
-           b;
-           init;
-           a_scale = None;
-           b_scale;
-           segments = Some (Rows { ids; a_axis = 0; b_axis = 0 });
-           sum;
-         })
+    summed ~by ~sum ~acc ~out ?init
+      ~segments:(Rows { ids; a_axis = 0; b_axis = 0 })
+      ~batch:(Iarray.of_list []) ~contracting a
+      ~shape:(Array.of_list (g :: n :: inner))
+      ~scale_shape:(Array.of_list (g :: n :: blocks))
+      s
   in
   Nx.reshape (Array.append lead [| n |]) y
 
-let apply_experts ?sum ?init ~ids w x =
+let experts_by = "Nx_quant.apply_experts"
+
+let apply_experts ?(sum = false) ?init ~ids w x =
   check_experts (shape w) (Nx.shape ids) (Nx.shape x);
-  composite ~by:"Nx_quant.apply_experts" w
+  composite ~by:experts_by w
     (with_init init [ Arg ("ids", ids); Arg ("x", x) ])
-    (fun () -> experts ?sum ?init ~ids w x)
+    (fun () ->
+      let acc = acc_of x and out = Nx.dtype x in
+      experts ~by:experts_by ~sum ~acc ~out ?init ~ids w x)
 
 (* Structure *)
 
@@ -846,3 +851,369 @@ let walk c w =
       Iq4_nl { blocks = blocks "IQ4_NL" iq4_nl_bytes b }
 
 let place p w = Nx.Ptree.place_fixed walk p w
+
+(* Matrices
+
+   A weight as a float value of nx: a value of a representation
+   ({!Nx.Prim.represent}) that keeps the weight and no element. The
+   representation answers the operations nx's functions send for a product over
+   the inputs' axis, a lookup of rows and the exchange of the last two axes,
+   each from the weight's parts, and refuses every other. *)
+
+type ('v, 's, 'd) Nx.Prim.payload +=
+  | Matrix : 'd t -> (float, 'b, 'd) Nx.Prim.payload
+  | Exchanged : 'd t -> (float, 'b, 'd) Nx.Prim.payload
+    (* The weight's matrices with their last two axes exchanged. *)
+  | Moved : ('v, 's, 'd) Nx.Prim.payload
+(* A value that only carries a movement's form. *)
+
+(* What a value stands for: a weight, read as it is or with its last two axes
+   exchanged, or its own elements. *)
+type ('v, 's, 'd) read =
+  | Elements : ('v, 's, 'd) read
+  | Packed : { w : 'd t; exchanged : bool } -> (float, 's, 'd) read
+
+let read (type v s d) (x : (v, s, d) Nx.t) : (v, s, d) read =
+  match Nx.Prim.owner x with
+  | None -> Elements
+  | Some o -> (
+      match Nx.Prim.payload o x with
+      | Some (Matrix w) -> Packed { w; exchanged = false }
+      | Some (Exchanged w) -> Packed { w; exchanged = true }
+      | Some _ | None -> Elements)
+
+(* A format's name in a refusal. *)
+let format_names = [| "MXFP4"; "Q8_0"; "Q4_K"; "Q6_K"; "IQ4_NL" |]
+
+let format = function
+  | Mxfp4 _ | Mxfp4_blocks _ -> 0
+  | Q8_0 _ -> 1
+  | Q4_K _ -> 2
+  | Q6_K _ -> 3
+  | Iq4_nl _ -> 4
+
+(* The first part of [w], whose placement is the matrix's. *)
+let first_part = function
+  | Mxfp4 { codes; _ } -> codes
+  | Mxfp4_blocks { blocks }
+  | Q8_0 { blocks }
+  | Q4_K { blocks }
+  | Q6_K { blocks }
+  | Iq4_nl { blocks } ->
+      blocks
+
+(* The weight's axis that axis [i] of its matrix of [r] axes reads. *)
+let weight_axis ~exchanged r i =
+  if not exchanged then i
+  else if i = r - 1 then r - 2
+  else if i = r - 2 then r - 1
+  else i
+
+(* nx's contraction of [x] with a matrix of [w], the matrix first where [first],
+   as the block-scaled contraction {!apply} builds: [None] unless its one summed
+   pair holds the weight's inputs. The weight's elements and scales stand for
+   the matrix and [x]'s summed axis splits into the blocks' axes. The kernel's
+   axes are the batch axes, the first operand's free axes, then the second's:
+   [x] enters first, as in {!apply}, so a matrix that was first has its free
+   axes exchanged with [x]'s in [init] and in the result. *)
+let contracted (type v s a b d) ~by ~sum ~acc ~(out : (v, s) Nx.dtype)
+    ~(init : (v, s, d) Nx.t option) ~batch ~contracting ~first
+    (x : (a, b, d) Nx.t) ~exchanged (w : d t) : (v, s, d) Nx.t option =
+  let ws = shape w in
+  let r = Array.length ws in
+  let pair (i, j) =
+    if first then (j, weight_axis ~exchanged r i)
+    else (i, weight_axis ~exchanged r j)
+  in
+  match List.map pair (Iarray.to_list contracting) with
+  | [ (ix, iw) ] when iw = r - 1 ->
+      let (Stored { inner; blocks; _ } as s) =
+        stored ~wide:(wide_acc acc) ws w
+      in
+      let p = List.length inner in
+      let xs = Nx.shape x in
+      let rx = Array.length xs in
+      let a =
+        if p = 1 then x
+        else
+          Nx.reshape
+            (Array.concat
+               [
+                 Array.sub xs 0 ix;
+                 Array.of_list inner;
+                 Array.sub xs (ix + 1) (rx - ix - 1);
+               ])
+            x
+      in
+      let batch =
+        Iarray.map
+          (fun q ->
+            let jx, jw = pair q in
+            ((if jx > ix then jx + p - 1 else jx), jw))
+          batch
+      in
+      let nb = Iarray.length batch in
+      let fx = rx - 1 - nb and fw = r - 1 - nb in
+      let swap = first && fx > 0 && fw > 0 in
+      (* [y], of axes the batch axes, [m] axes then [n], as the batch axes, the
+         [n] axes then the [m]. *)
+      let turn m n y =
+        let from first count = List.init count (fun i -> first + i) in
+        Nx.transpose ~axes:(from 0 nb @ from (nb + m) n @ from nb m) y
+      in
+      let init = if swap then Option.map (turn fw fx) init else init in
+      let lead = Array.sub ws 0 (r - 1) in
+      let shape last = Array.append lead (Array.of_list last) in
+      let contracting =
+        Iarray.of_list (List.mapi (fun i _ -> (ix + i, r - 1 + i)) inner)
+      in
+      let y =
+        summed ~by ~sum ~acc ~out ?init ~batch ~contracting a
+          ~shape:(shape inner) ~scale_shape:(shape blocks) s
+      in
+      Some (if swap then turn fx fw y else y)
+  | _ -> None
+
+(* Whether the positions [idx] are constant along [axis]: a view that repeats
+   one element along it, as {!Nx.take} broadcasts its positions across the axes
+   it does not gather along. Copied, the same positions are not. *)
+let constant (idx : 'd Nx.int64_t) axis =
+  let still (l : Nx_array.Layout.t) =
+    Iarray.get (Nx_array.Layout.shape l) axis <= 1
+    || Iarray.get (Nx_array.Layout.strides l) axis = 0
+  in
+  match Nx.Prim.owner idx with
+  | Some _ -> still (Nx.Prim.form idx).layout
+  | None -> Iarray.for_all still (Nx.Repr.layouts idx)
+
+(* The positions [idx], constant along their last axis, for a gather from
+   [part], whose last axis counts bytes. *)
+let byte_positions idx part =
+  let s = Array.copy (Nx.shape idx) in
+  let last = Array.length s - 1 in
+  let bytes = Nx.dim (-1) part in
+  if s.(last) = bytes then idx
+  else begin
+    let one = Nx.slice (List.init last (fun _ -> Nx.A) @ [ Nx.R (0, 1) ]) idx in
+    s.(last) <- bytes;
+    Nx.broadcast_to s one
+  end
+
+(* nx's gather from a matrix of [w] along [axis] at the positions [idx], at
+   [dt]: [None] unless it gathers whole rows of inputs, along another axis at
+   positions constant along the inputs'. Each part is gathered at the positions,
+   as {!take} gathers it, and the rows are then decoded. An exchanged matrix is
+   gathered with its inputs' axis last and exchanged back. *)
+let gathered (type b d) ~by ~exchanged axis (idx : d Nx.int64_t)
+    (dt : (float, b) Nx.dtype) (w : d t) : (float, b, d) Nx.t option =
+  let r = Array.length (shape w) and ri = Nx.ndim idx in
+  let inputs =
+    if not exchanged then ri - 1 else if axis = r - 1 then r - 2 else ri - 2
+  in
+  let axis = weight_axis ~exchanged r axis in
+  if axis = r - 1 || not (constant idx inputs) then None
+  else
+    let idx = if exchanged then Nx.moveaxis inputs (-1) idx else idx in
+    let part t =
+      Nx.Prim.eval ~by (Gather { axis; idx = byte_positions idx t; x = t })
+    in
+    let y = Nx.cast dt (values (map part w)) in
+    Some (if exchanged then Nx.moveaxis (-1) inputs y else y)
+
+(* Whether [p] exchanges the last two of [r] axes and keeps the others. *)
+let exchanges r p =
+  let at i = if i = r - 2 then r - 1 else if i = r - 1 then r - 2 else i in
+  r >= 2
+  && Iarray.length p = r
+  && List.for_all (fun i -> Iarray.get p i = at i) (List.init r Fun.id)
+
+(* Whether [w'] holds [w]'s parts themselves. *)
+let unchanged (type d) (w : d t) (w' : d t) =
+  match (w, w') with
+  | Mxfp4 { codes; scales }, Mxfp4 { codes = c; scales = s } ->
+      codes == c && scales == s
+  | Mxfp4_blocks { blocks }, Mxfp4_blocks { blocks = b }
+  | Q8_0 { blocks }, Q8_0 { blocks = b }
+  | Q4_K { blocks }, Q4_K { blocks = b }
+  | Q6_K { blocks }, Q6_K { blocks = b }
+  | Iq4_nl { blocks }, Iq4_nl { blocks = b } ->
+      blocks == b
+  | _ -> false
+
+type representations = {
+  stored : Nx.Prim.interpretation;
+  exchanged : Nx.Prim.interpretation;
+      (* Its walk refuses: no structure walks an exchanged matrix. *)
+}
+
+let rec representations =
+  lazy
+    (Array.map
+       (fun format ->
+         let refusal =
+           strf
+             "a packed matrix (%s) is read by products over its inputs and \
+              Nx.take along another axis; decode it with Nx_quant.dequant"
+             format
+         in
+         let name = "Nx_quant.matrix"
+         and walk : Nx.Prim.walker = { walk = rewalk }
+         and refusing : Nx.Prim.walker = { walk = refused } in
+         {
+           stored = Nx.Prim.represent ~name ~refusal ~walk { answer };
+           exchanged =
+             Nx.Prim.represent ~name ~refusal ~walk:refusing { answer };
+         })
+       format_names)
+
+and stamp : type b d.
+    (float, b, d) Nx.Prim.form -> exchanged:bool -> d t -> (float, b, d) Nx.t =
+ fun form ~exchanged w ->
+  let r = (Lazy.force representations).(format w) in
+  if exchanged then Nx.Prim.traced r.exchanged form (Exchanged w)
+  else Nx.Prim.traced r.stored form (Matrix w)
+
+and matrix : type b d. (float, b) Nx.dtype -> d t -> (float, b, d) Nx.t =
+ fun dt w ->
+  let layout = Nx_array.Layout.contiguous (Iarray.of_array (shape w)) in
+  let placement = Nx.placement (first_part w) in
+  stamp { dtype = dt; layout; placement } ~exchanged:false w
+
+and rewalk : type v s w r a b d e.
+    by:string ->
+    (a, b, d, e) Nx.Ptree.Walk.cursor ->
+    (w, r) Nx.dtype ->
+    (v, s, d) Nx.t ->
+    (w, r, e) Nx.t =
+ fun ~by c dt x ->
+  match (read x, Nx.Dtype.kind dt) with
+  | Packed { w; exchanged = false }, Float -> (
+      let w' = walk c w in
+      (* [x] itself where the walk returned each part and keeps the dtype: a
+         fold or a flatten rebuilds nothing. *)
+      match
+        ( Nx.Dtype.equal_witness (Nx.dtype x) dt,
+          Nx.Placement.same (Nx.placement x) (Nx.placement (first_part w')) )
+      with
+      | Some Equal, Some Equal when unchanged w w' -> x
+      | _ -> matrix dt w')
+  | Packed { exchanged = false; _ }, (Complex | Signed | Unsigned | Boolean) ->
+      invalid_arg
+        (strf "%s: a packed matrix is read at a float dtype, got %s" by
+           (Nx.Dtype.name dt))
+  | (Packed { exchanged = true; _ } | Elements), _ ->
+      invalid_arg "Nx_quant.matrix: the value is not a packed matrix"
+
+(* The exchange's walk: every structure refuses it under [by] and its path. *)
+and refused : type v s w r a b d e.
+    by:string ->
+    (a, b, d, e) Nx.Ptree.Walk.cursor ->
+    (w, r) Nx.dtype ->
+    (v, s, d) Nx.t ->
+    (w, r, e) Nx.t =
+ fun ~by c _ x ->
+  let p = Nx.Ptree.Walk.path c in
+  let by =
+    if Nx.Ptree.Path.equal p Nx.Ptree.Path.root then by
+    else by ^ ": " ^ Nx.Ptree.Path.to_string p
+  in
+  match Nx.Prim.refusal ~by x with
+  | Some m -> invalid_arg m
+  | None -> invalid_arg "Nx_quant.matrix: the value is not a packed matrix"
+
+(* Refuses [x] under [by] where every operation refuses it, as the operation
+   [by] would: the calls that answer it would refuse it under their own
+   names. *)
+and admit : type v s d. by:string -> (v, s, d) Nx.t -> unit =
+ fun ~by x ->
+  match Nx.Prim.refusal ~by x with Some m -> invalid_arg m | None -> ()
+
+(* Refuses [w]'s parts under [by] where one has ended, as by its donation: the
+   calls that decode it would refuse it under their own names. *)
+and alive : type d. by:string -> d t -> unit =
+ fun ~by w ->
+  match w with
+  | Mxfp4 { codes; scales } ->
+      admit ~by codes;
+      admit ~by scales
+  | Mxfp4_blocks { blocks }
+  | Q8_0 { blocks }
+  | Q4_K { blocks }
+  | Q6_K { blocks }
+  | Iq4_nl { blocks } ->
+      admit ~by blocks
+
+and answer : type r. by:string -> r Nx.Prim.t -> r option =
+ fun ~by op ->
+  match op with
+  | Contract
+      {
+        batch;
+        contracting;
+        acc;
+        out;
+        a;
+        b;
+        init;
+        a_scale = None;
+        b_scale = None;
+        segments;
+        sum;
+      } -> (
+      match (read a, read b, segments) with
+      | Elements, Packed { w; exchanged }, None ->
+          alive ~by w;
+          admit ~by a;
+          Option.iter (admit ~by) init;
+          contracted ~by ~sum ~acc ~out ~init ~batch ~contracting ~first:false a
+            ~exchanged w
+      | Packed { w; exchanged }, Elements, None ->
+          alive ~by w;
+          admit ~by b;
+          Option.iter (admit ~by) init;
+          contracted ~by ~sum ~acc ~out ~init ~batch ~contracting ~first:true b
+            ~exchanged w
+      | ( Elements,
+          Packed { w; exchanged = true },
+          Some (Rows { ids; a_axis = 0; b_axis = 0 }) )
+        when Array.length (shape w) = 3
+             && Nx.ndim a = 2
+             && Iarray.length batch = 0
+             && Iarray.to_list contracting = [ (1, 1) ] ->
+          alive ~by w;
+          admit ~by a;
+          Option.iter (admit ~by) init;
+          admit ~by ids;
+          Some (experts ~by ~sum ~acc ~out ?init ~ids w a)
+      | _ -> None)
+  | Gather { axis; idx; x } -> (
+      match read x with
+      | Packed { w; exchanged } ->
+          alive ~by w;
+          admit ~by idx;
+          gathered ~by ~exchanged axis idx (Nx.dtype x) w
+      | Elements -> None)
+  | Move (Permute p, x) -> (
+      match read x with
+      | Packed { w; exchanged } when exchanges (Nx.ndim x) p ->
+          if exchanged then Some (matrix (Nx.dtype x) w)
+          else
+            (* The exchanged matrix has the form the movement gives. *)
+            let r = (Lazy.force representations).(format w) in
+            let moved =
+              Nx.Prim.results ~by
+                (fun _ f -> Nx.Prim.traced r.exchanged f Moved)
+                op
+            in
+            Some (stamp (Nx.Prim.form moved) ~exchanged:true w)
+      | Packed _ | Elements -> None)
+  | _ -> None
+
+(* Forced here, on the domain that initialises the module: an answer runs on any
+   domain, and a lazy value is forced by one. *)
+let () = ignore (Lazy.force representations)
+
+let find (type b d) (x : (float, b, d) Nx.t) : d t option =
+  match read x with
+  | Packed { w; exchanged = false } -> Some w
+  | Packed { exchanged = true; _ } | Elements -> None

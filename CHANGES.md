@@ -220,7 +220,10 @@ New:
 - `nx.quant` holds weights in GGUF's Q8_0, Q4_K, Q6_K and IQ4_NL formats and in
   MXFP4, `nx.ragged` rows of varying lengths over `int64` offsets and `nx.wide`
   double-word numbers, pairs of floats that carry 106 significand bits at
-  float64.
+  float64. `Nx_quant.matrix` gives a packed weight as a float matrix that
+  `Kaun.Linear.apply`, `Kaun.Embedding.apply`, `Nx.matmul`, `Nx.contract`,
+  `Nx.take` and `Nx.matmul_segments` read from its bytes, so a model holds it
+  in a plain layer; `Nx_quant.find` gives the weight back.
 
 The [guide](https://github.com/raven-ml/raven/blob/main/packages/nx/doc/index.md)
 starts from a first program, and

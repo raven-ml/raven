@@ -2,6 +2,10 @@
 
 - Status: published
 - Date: 2026-09-24
+- Revision: 2 (2026-12-09). Amends the first revision in place: a packed
+  weight is also a float array of nx, `Nx_quant.matrix`, which layers read as
+  they read a float matrix. Rationale records the rejection it replaces and
+  what became of its reasons.
 - Packages: nx (the `nx.quant` library), rune (the product's rules and its
   lowering), tolk (two kernels), kaun (the gpt-oss example)
 
@@ -731,8 +735,6 @@ tinygrad folds only a range of constant size (`uop/symbolic.py:250`).
 - The format set is closed: a new format is a constructor and a decode in
   `nx.quant`, a decode in tolk's kernel, and a lowering case in rune, about 100
   lines plus its rows in the Law 2 battery.
-- Two layout conventions: `Nx_quant` is `[outputs; inputs]` as files are,
-  while kaun's `Linear` is `[inputs; outputs]`.
 - On Metal, scale byte 0 decodes to zero and byte 1 loses its ±0.5 codes,
   where the CPU keeps both.
 - Eager `dequant` of a weight placed on a device that does not share host
@@ -835,8 +837,9 @@ dequantising pack can be proposed later with a CPU measurement.
 
 **Dense as one of the formats.** One record could then serve a bfloat16
 fine-tune and an int4 deployment. A dense weight is trainable and a packed one
-is not, so one name would carry two meanings; a model that needs both writes
-`Dense of … | Quant of …`.
+is not, so one name would carry two meanings. A model that loads either holds
+an array at each matrix, a float one or `Nx_quant.matrix dt w`, and reads both
+the same way (below).
 
 **Formats as data: a code table, a block and a scale kind.** FP8 values are a
 native cast on the hardware that has them, e8m0 and float scales decode
@@ -848,16 +851,41 @@ weight is codes plus scales with a block geometry. nx refuses sub-byte views,
 and neither tolk nor tinygrad has either dtype.
 
 **A quantised tensor that claims a float dtype** (torchao's tensor
-subclasses). Every nx operation and engine would learn packed storage or
-silently materialise it, and one name would carry two meanings.
+subclasses). The first revision rejected it: every nx operation and engine
+would learn packed storage or silently materialise it, and one name would
+carry two meanings. Revision 2 accepts it in one form. `Nx_quant.matrix dt w`
+is an array of the float dtype `dt` and of `w`'s shape that keeps `w`'s parts
+and no element, a value of a representation (`Nx.Prim.represent`). It answers
+products over its inputs, with the matrix either operand (`Nx.contract`,
+`Nx.matmul`, `Nx.matmul_segments`, so `Kaun.Linear.apply` and the routed
+product), reads of its rows (`Nx.take`, so `Kaun.Embedding.apply`), and the
+exchange of its last two axes, and it refuses every other operation under the
+name of the function called. A model then holds a packed weight in a plain
+layer, with no sum of a float and a packed case beside it.
+
+The first reason no longer holds. No operation or engine learns packed
+storage: each read is computed at the call from the parts, as `Nx_quant.apply`,
+`apply_experts` and `take` compute it, and a transformation around the call
+receives those operations and never the matrix. Nothing decodes: an operation
+outside the three raises. The second holds in part, and `nx_quant.mli` states
+where: a function that reads only a value's shape, dtype and placement answers
+as for an array, so `Nx.zeros_like m` allocates the decoded size and
+`Nx.nbytes m` counts it; `Nx.Ptree`'s vector functions take the matrix by its
+bytes, which are no part of the vector; a derivative with respect to it is zero
+bytes, and an optimiser keeps it. None of these is a wrong number. A structure
+walks the matrix as its parts, so placement, casts, saving and a compiled
+function's arguments see the bytes, and it refuses the exchange of the last two
+axes, which a model makes where it reads the matrix. What a sum type in the
+model did better stays a cost: an unsupported read is found when it runs, by
+name, where the sum is found when the model compiles.
 
 **Reproducing DeepSeek's activation quantisation inside the product.** It
 trades sixteen times bfloat16's noise per product for agreement with one
 vendor's kernels (see §Precision).
 
 **A kaun `QuantizedLinear`.** The expert product, this RFC's main case, lies
-outside `Linear`, and `Linear` is laid out `[inputs; outputs]` against every
-block format's `[outputs; inputs]`.
+outside `Linear`, and `Linear`, laid out `[outputs; inputs]` as files are,
+reads a packed matrix (`Nx_quant.matrix`) as it reads a float one.
 
 ## Non-goals
 

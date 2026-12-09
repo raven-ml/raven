@@ -22,7 +22,7 @@
   test_data
   test_metric)
  (modules
-  (:standard \ test_cache_index_metal test_decode_devices))
+  (:standard \ test_cache_index_metal test_decode_devices test_packed))
  (package kaun)
  (deps
   (glob_files golden/*.npz))
@@ -46,6 +46,14 @@
  (build_if
   (= %{system} macosx))
  (libraries kaun rune nx rig rig.metal windtrap))
+
+; Layers over packed matrices, which only this test reads from nx.quant.
+
+(test
+ (name test_packed)
+ (modules test_packed)
+ (package kaun)
+ (libraries kaun kaun_compiled rune vega nx nx.io nx.quant rig windtrap))
 
 ; Over four software devices.
 
