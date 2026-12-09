@@ -197,8 +197,9 @@ typedef enum {
 } phase;
 
 static _Atomic int current = none;
-/* falling_asleep's rounds: the round in the high 32 bits, begun as its job
-   returned, and bit w of the low 32 set once worker w parks within it. */
+/* falling_asleep's rounds: the round in the high 32 bits, begun as its job's
+   caller finds no chunk left, and bit w of the low 32 set once worker w parks
+   within it. */
 static _Atomic uint64_t sleeps;
 static _Atomic int target; /* the worker a scenario holds */
 static _Atomic int go;      /* the caller's hooks act only once set */
@@ -283,11 +284,33 @@ static void lot_hook(int ph, rig_pool_point at) {
     sig(l_counted);
 }
 
+/* await_asleep's jobs: a round begins once the job's caller sends no more
+   signals, and a worker's park marks the round it read. A park read before
+   a round began fails its exchange once the round begins, and marks
+   none. */
+static void falling_asleep_hook(rig_pool_point at) {
+  if (at == RIG_POOL_AT_CLAIMED) {
+    atomic_store(&sleeps, ((atomic_load(&sleeps) >> 32) + 1) << 32);
+    return;
+  }
+  int id = who();
+  if (at != RIG_POOL_AT_PARKING || id < 1 || id >= 32) return;
+  uint64_t was = atomic_load(&sleeps), round = was >> 32;
+  int marked = 0;
+  while (!marked && was >> 32 == round)
+    marked =
+        atomic_compare_exchange_weak(&sleeps, &was, was | (uint64_t)1 << id);
+}
+
 static void hook(rig_pool_point at) {
   int ph = atomic_load(&current);
   if (ph == none) return;
   if (ph == lot_counted_first || ph == lot_store_first || ph == lot_fork) {
     lot_hook(ph, at);
+    return;
+  }
+  if (ph == falling_asleep) {
+    falling_asleep_hook(at);
     return;
   }
   if (ph == first_counting && at == RIG_POOL_AT_COUNTING) {
@@ -370,18 +393,6 @@ static void hook(rig_pool_point at) {
     break;
   case narrow:
     if (at == RIG_POOL_AT_PARKING && mine && once(w_bit)) sig(w_bit);
-    break;
-  case falling_asleep:
-    if (at == RIG_POOL_AT_PARKING && id > 0 && id < 32) {
-      /* The bit joins only the round the park read: a park read before a
-         round began fails its exchange once the round begins, and marks
-         none. */
-      uint64_t was = atomic_load(&sleeps), round = was >> 32;
-      int marked = 0;
-      while (!marked && was >> 32 == round)
-        marked = atomic_compare_exchange_weak(&sleeps, &was,
-                                              was | (uint64_t)1 << id);
-    }
     break;
   case narrow_wake:
     if (at == RIG_POOL_AT_PARKING && id == 2) sig(w2_parking);
@@ -558,13 +569,13 @@ static void begin(phase ph) {
 }
 
 /* After a job returned, its round begun: 1 once the [workers], a bit each,
-   sleep in waits they began after the return, 0 once one of them is parked
+   sleep in waits they began within the round, 0 once one of them is parked
    in a wait begun before it [grace] ns after the call, -1 past the deadline.
    The parked bits are read under the parking mutex (rig_pool_parked): a
    worker holds it from setting its bit until it waits, its mark of the round
    made, so the marks read after them include every one a parked worker
    made. A worker the job woke keeps its bit until it runs, so it looks
-   parked in a wait begun before the return until the host schedules it:
+   parked in a wait begun before the round until the host schedules it:
    [grace] gives it that time. */
 static int asleep_since_return(uint64_t workers, int64_t grace) {
   int64_t until = now_ns() + grace;
@@ -584,26 +595,29 @@ static int asleep_since_return(uint64_t workers, int64_t grace) {
 static const int64_t first_grace_ns = 1000000;
 
 /* Runs jobs on every core until the [workers], a bit each, sleep, each in a
-   wait it began after a job returned, with no wakeup pending. A parked bit
-   alone does not say so: a worker the job signalled keeps its bit until it
-   runs. Nor does a wait begun after the job's publication: the job signals
-   its parked workers outside the parking mutex (wake_parked), so a worker
-   that was parking as the job read its bit can run the job and park again
-   before the signal goes out, which then wakes that later wait. Every
-   signal of a job is sent before it returns, so a wait begun after the
-   return holds none, and no job runs after it: such a worker whose bit is
-   set while this thread holds the parking mutex waits, and only for a later
-   job. A worker found asleep in a wait begun before the return may hold a
-   signal: another job wakes it, and it parks after that job. The
-   scenario's phase is set aside meanwhile, so none of its hooks acts. Past
-   the deadline, records [asleep] as [await] does. */
+   wait it began after a job's caller found no chunk left, with no wakeup
+   pending. A parked bit alone does not say so: a worker the job signalled
+   keeps its bit until it runs. Nor does a wait begun after the job's
+   publication: the job signals its parked workers outside the parking mutex
+   (wake_parked), so a worker that was parking as the job read its bit can
+   run the job and park again before the signal goes out, which then wakes
+   that later wait. A job's caller sends every signal before it claims, so a
+   wait begun after its claims holds none, and no job runs after it: such a
+   worker whose bit is set while this thread holds the parking mutex waits,
+   and only for a later job. A worker found asleep in a wait begun before
+   may hold a signal: another job wakes it, and it parks after that job.
+   The round begins there (falling_asleep_hook), not once the job returns:
+   a worker that leaves the job parks a spin window later, while its caller
+   may still wait to be run, and a round begun after that park misses it:
+   on a host slow to wake the caller, at every job. The scenario's phase is
+   set aside meanwhile, so none of its hooks acts. Past the deadline,
+   records [asleep] as [await] does. */
 static void await_asleep(uint64_t workers) {
   int ph = atomic_load(&current);
   atomic_store(&current, falling_asleep);
   int r = 0;
   for (int64_t grace = first_grace_ns; r == 0; grace *= 2) {
     kick();
-    atomic_store(&sleeps, ((atomic_load(&sleeps) >> 32) + 1) << 32);
     r = asleep_since_return(workers, grace);
   }
   if (r < 0) gave_up(asleep);
