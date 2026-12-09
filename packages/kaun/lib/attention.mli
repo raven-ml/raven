@@ -243,13 +243,13 @@ val cached :
     {!Cache_index.whole}. Over a table without a selection each leaf costs one
     scatter of the call's tokens, and the attention reads the pools through a
     table of [context] slots per lane ({!Cache_index.pages}), in place unless
-    the pools are cut along their slots; under a selection, one gather of
-    each token's chosen columns, and each token attends over its own. Both trace once under [Rune.jit] whatever
-    the index holds. Consumed by a compiled step that
-    lends it the pools' memory, the step's cost does not depend on the size
-    of the cache. Steps of their own tokens, caches and indices, stacked along
-    a new axis 0, map under [Rune.vmap].
-    Differentiable through Rune.
+    the pools are cut along their slots, and outside a draft reads no key past
+    each lane's {!Cache_index.lengths}; under a selection, one gather of each
+    token's chosen columns, and each token attends over its own. Both trace once
+    under [Rune.jit] whatever the index holds. Consumed by a compiled step that
+    lends it the pools' memory, the step's cost does not depend on the size of
+    the cache. Steps of their own tokens, caches and indices, stacked along a
+    new axis 0, map under [Rune.vmap]. Differentiable through Rune.
 
     Raises [Invalid_argument] if [x]'s dtype is a float8 or float4 format, [x]
     does not have shape [[| batch; seq; embed_dim |]] with the index's batch and
@@ -260,9 +260,10 @@ val cached :
 (** {1:pieces The pieces of a layer}
 
     {!apply} and {!cached} are compositions of three functions with
-    {!Rope.apply}, {!Cache.extend} and {!Cache_index.visible}. A model whose
-    attention differs (sinks, another score scale, a normalisation of queries
-    and keys, its own cache record) composes them itself. This is {!cached}:
+    {!Rope.apply}, {!Cache.extend}, {!Cache_index.visible} and
+    {!Cache_index.lengths}. A model whose attention differs (sinks, another
+    score scale, a normalisation of queries and keys, its own cache record)
+    composes them itself. This is {!cached}:
 
     {[
     let cached ~head_dim ~rope p cache index x =
@@ -272,7 +273,8 @@ val cached :
       let v = Attention.split ~head_dim p.v x in
       let kv, cache = Attention.Cache.extend index cache k v in
       let mask = Cache_index.visible index in
-      (Attention.merge p.out (Attention.attend ~mask q kv), cache)
+      let lengths = Cache_index.lengths index in
+      (Attention.merge p.out (Attention.attend ~mask ?lengths q kv), cache)
     ]}
 
     Between the pieces a tensor has shape [[| batch; heads; seq; head_dim |]],

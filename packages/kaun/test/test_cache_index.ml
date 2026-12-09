@@ -412,16 +412,20 @@ let tabled_gen =
   let position =
     frequency [ (2, negative); (8, int_range 0 5); (1, constant max_int) ]
   in
-  (* [n] tokens from [p0], padded on the left, or positions in any order. *)
+  (* [n] tokens from [p0], padded on the left, positions in any order, or
+     padding throughout below [-1]. *)
   let tokens_from =
     frequency
       [
-        ( 2,
+        ( 4,
           let* n = int_range 0 tokens in
           let+ p0 = int_range 0 5 in
           Array.init tokens (fun i ->
               if i < tokens - n then -1 else p0 + i - (tokens - n)) );
-        (1, array ~size:(constant tokens) position);
+        (2, array ~size:(constant tokens) position);
+        ( 1,
+          map (Array.make tokens)
+            (frequency [ (1, constant (-2)); (1, constant min_int) ]) );
       ]
   in
   (* A tree of three tokens from [p0], or of two after a token of padding, or
@@ -703,6 +707,57 @@ let law_pages t =
   equal (array int)
     (unallocated (Array.concat (Array.to_list (expected_pages t))))
     (unallocated (ints (Option.get (Cache_index.pages (index_of t)))))
+
+(* The lengths the .mli states: each lane's number of columns that stand at or
+   before its greatest position, [None] under a draft. No token of the lane sees
+   a column from there on, under mask or visible. *)
+let law_lengths t =
+  let past b = last (lane_pos t b) > stands t (width t - 1) in
+  cover "blocks" t.every;
+  cover "a draft" (t.draft <> None);
+  cover "a window" (t.window <> None);
+  cover "a lane whose row addresses nothing" (lost t);
+  cover "a lane of padding"
+    (List.exists (fun b -> last (lane_pos t b) < 0) [ 0; 1 ]);
+  cover "a lane whose greatest position is below -1"
+    (List.exists
+       (fun b -> Array.fold_left max min_int (lane_pos t b) < -1)
+       [ 0; 1 ]);
+  cover "a lane past the last column" (List.exists past [ 0; 1 ]);
+  cover "a lane at int64's greatest position"
+    (List.exists (fun b -> last (lane_pos t b) = max_int) [ 0; 1 ]);
+  let lengths = Cache_index.lengths (index_of t) in
+  match t.draft with
+  | Some _ -> is_none ~pp:Nx.pp lengths
+  | None ->
+      let expected =
+        Array.init lanes (fun b ->
+            let last = last (lane_pos t b) in
+            List.length
+              (List.filter
+                 (fun j -> stands t j <= last)
+                 (List.init (width t) Fun.id)))
+      in
+      let lengths = ints (Option.get lengths) in
+      equal (array int) expected lengths;
+      let mask, visible = expected_sees t in
+      let width = width t in
+      let seen_past =
+        List.concat_map
+          (fun b ->
+            List.concat_map
+              (fun i ->
+                List.filter_map
+                  (fun j ->
+                    let k = (((b * tokens) + i) * width) + j in
+                    if j >= lengths.(b) && (mask.(k) || visible.(k)) then
+                      Some (Printf.sprintf "lane %d token %d column %d" b i j)
+                    else None)
+                  (List.init width Fun.id))
+              (List.init tokens Fun.id))
+          [ 0; 1 ]
+      in
+      equal (list string) [] seen_past
 
 (* Steps at other positions, over other tables and under other windows replay
    the first step's program: no trace and no lowering of their own
@@ -1714,6 +1769,10 @@ let address_alike ~msg a b =
     (option (array int))
     (Option.map ints (Cache_index.pages a))
     (Option.map ints (Cache_index.pages b));
+  equal ~msg:(msg "lengths")
+    (option (array int))
+    (Option.map ints (Cache_index.lengths a))
+    (Option.map ints (Cache_index.lengths b));
   equal ~msg:(msg "positions") (array int)
     (ints (Cache_index.positions a))
     (ints (Cache_index.positions b));
@@ -1867,18 +1926,23 @@ let test_resolved_launches () =
         let table = Option.get (Cache_index.pages index) in
         Attention.attend
           ~mask:(Cache_index.visible index)
+          ?lengths:(Cache_index.lengths index)
           q
           (Nx.Paged { k = paged k; v = paged v; table }))
   and attend_table =
     Rune.jit
-      Nx.Ptree.(tensor @-> tensor @-> tensor @-> tensor @-> returns tensor)
-      (fun table q k v ->
-        Attention.attend q (Nx.Paged { k = paged k; v = paged v; table }))
+      Nx.Ptree.(
+        tensor @-> tensor @-> tensor @-> tensor @-> tensor @-> returns tensor)
+      (fun table lengths q k v ->
+        Attention.attend ~lengths q
+          (Nx.Paged { k = paged k; v = paged v; table }))
   in
   let table = Option.get (Cache_index.pages r) in
+  let lengths = Option.get (Cache_index.lengths r) in
   let k = pool () and v = pool () in
   equal ~msg:"an attention" int
-    (List.length (launches (fun () -> Nx.to_array (attend_table table q k v))))
+    (List.length
+       (launches (fun () -> Nx.to_array (attend_table table lengths q k v))))
     (List.length (launches (fun () -> Nx.to_array (attend_index r q k v))))
 
 let law_store_is_extend t =
@@ -1901,6 +1965,20 @@ let no_pages =
   ]
 
 let test_no_pages (_, make) = is_none ~pp:Nx.pp (Cache_index.pages (make ()))
+
+let no_lengths =
+  no_pages
+  @ [
+      ( "a draft",
+        fun () ->
+          Cache_index.draft
+            ~slots:(int64s [| 1; 1 |] [| 3 |])
+            ~sees:(Nx.full Nx.bool [| 1; 1; 1 |] true)
+            (Cache_index.rows ~context:4 [| 1 |]) );
+    ]
+
+let test_no_lengths (_, make) =
+  is_none ~pp:Nx.pp (Cache_index.lengths (make ()))
 
 (* mask and visible *)
 
@@ -3103,6 +3181,8 @@ let reports =
         "resolved.stores: a leaf";
         "resolved.pages: Some";
         "resolved.pages: a leaf";
+        "resolved.lengths: Some";
+        "resolved.lengths: a leaf";
       ] );
     ( "resolved with a selection",
       (fun () ->
@@ -3123,6 +3203,7 @@ let reports =
         "resolved: Some";
         "resolved.stores: a leaf";
         "resolved.pages: None";
+        "resolved.lengths: None";
       ] );
   ]
 
@@ -3398,6 +3479,15 @@ let () =
              cases ~id
                "is None on a whole or packed index and under a selection"
                no_pages test_no_pages;
+           ];
+         group "lengths"
+           [
+             prop ~count:200 "bound the columns each lane's tokens see" drawn
+               law_lengths;
+             cases ~id
+               "is None on a whole or packed index, under a selection and \
+                under a draft"
+               no_lengths test_no_lengths;
            ];
          group "mask"
            [

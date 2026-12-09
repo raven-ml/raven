@@ -553,4 +553,6 @@ let cached ~head_dim ?rope ?sum p cache index x =
         (Rope.apply t ~pos q, Rope.apply t ~pos k)
   in
   let kv, cache = Cache.extend index cache k v in
-  (merge ?sum p.out (attend ~mask:(Cache_index.visible index) q kv), cache)
+  let mask = Cache_index.visible index in
+  let lengths = Cache_index.lengths index in
+  (merge ?sum p.out (attend ~mask ?lengths q kv), cache)

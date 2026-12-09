@@ -8,8 +8,12 @@
 # forced: blessed Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens Quant/host/mxfp4-product-of-1024-64-bfloat16-tokens Quant/cuda/mxfp4-product-of-16384-12-bfloat16-tokens Quant/cuda/mxfp4-product-of-16384-64-bfloat16-tokens Quant/cuda/mxfp4-product-of-16384-128-bfloat16-tokens Quant/cuda/mxfp4-product-of-16384-64-float32-tokens under load 67.0 on 14 cores
 # forced: blessed Parallel/tensor-parallel-feed-forward-over-4-memory-devices under load 10.3 on 2 cores
 # forced: blessed Parallel/mixture-of-experts-row-parallel-over-4-memory-devices under load 2.3 on 2 cores
+# forced: blessed Gpt2/cuda/decode-step-at-128-width-256 Gpt2/cuda/decode-step-at-128-width-65536 under load 9.1 on 14 cores
+# pending: wall_time of Gpt2/cuda/decode-step-at-128-width-256 and -width-65536, to record on a quiet machine
 # pending: wall_time of Quant/host/routed-product-of-8-experts-of-512-64-bfloat16-tokens, to record on a quiet machine
 
+Gpt2/cuda/decode-step-at-128-width-256	wall_time	batch=4	n=20	1.395e-03	1.393e-03 1.394e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.395e-03 1.396e-03 1.396e-03 1.396e-03 1.396e-03 1.397e-03 1.400e-03 1.401e-03 1.403e-03 1.418e-03
+Gpt2/cuda/decode-step-at-128-width-65536	wall_time	batch=4	n=20	1.520e-03	1.515e-03 1.517e-03 1.519e-03 1.520e-03 1.520e-03 1.520e-03 1.520e-03 1.520e-03 1.520e-03 1.520e-03 1.520e-03 1.521e-03 1.521e-03 1.521e-03 1.521e-03 1.521e-03 1.521e-03 1.528e-03 1.529e-03 1.543e-03
 Gpt2/decode-step-at-128-width-1024	alloc_words	exact	7684
 Gpt2/decode-step-at-128-width-256	alloc_words	exact	7684
 Gpt2/decode-step-at-128-width-4096	alloc_words	exact	7684

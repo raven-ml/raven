@@ -15,7 +15,9 @@
    only with the single position it writes. The widths hold the pools at 4096
    slots and the position at 128 and read the table's first 256, 1024 or 4096
    columns, as a decode loop that buckets its width does: they time the width a
-   step reads, apart from the slots it holds, which cost nothing.
+   step reads, apart from the slots it holds, which cost nothing. On a GPU the
+   step at position 128 reads 256 columns of a table or 65536, and should read
+   no key past the position in either.
 
    gpt-oss-20b's own decode step and prefill are measured by its app's
    suite, apps/gpt-oss/bench; the routed products below guard its kernels.
@@ -38,50 +40,55 @@ and heads = 12
 let head_dim = embd / heads
 let eps = 1e-5
 
-(* The decoder lies on the host. *)
-type tensor = Nx.host Nx.float32_t
+(* The decoder lies on any set. *)
+type 'd tensor = 'd Nx.float32_t
 
-type block = {
-  ln1 : (tensor, Nx.host) Layer_norm.t;
-  attn : (tensor, Nx.host) Attention.t;
-  ln2 : (tensor, Nx.host) Layer_norm.t;
-  fc : (tensor, Nx.host) Linear.t;
-  proj : (tensor, Nx.host) Linear.t;
+type 'd block = {
+  ln1 : ('d tensor, 'd) Layer_norm.t;
+  attn : ('d tensor, 'd) Attention.t;
+  ln2 : ('d tensor, 'd) Layer_norm.t;
+  fc : ('d tensor, 'd) Linear.t;
+  proj : ('d tensor, 'd) Linear.t;
 }
 
-type model = {
-  wte : (tensor, Nx.host) Embedding.t;
-  wpe : (tensor, Nx.host) Embedding.t;
-  blocks : block list;
-  ln_f : (tensor, Nx.host) Layer_norm.t;
+type 'd model = {
+  wte : ('d tensor, 'd) Embedding.t;
+  wpe : ('d tensor, 'd) Embedding.t;
+  blocks : 'd block list;
+  ln_f : ('d tensor, 'd) Layer_norm.t;
 }
 
-let model () =
-  let key = Nx.Rng.key 0 in
-  let zeros key ~fan_in ~fan_out dtype shape =
-    Nx.copy (Init.zeros key ~fan_in ~fan_out dtype shape)
-  in
+(* Zero weights, unit gains and zero biases at [at], each in storage of its
+   own. *)
+let model at =
+  let fill v shape = Nx.place at (Nx.copy (Nx.full Nx.float32 shape v)) in
   let norm () =
-    let { Layer_norm.gamma; beta } = Layer_norm.init ~dim:embd Nx.Host.on in
-    { Layer_norm.gamma = Nx.copy gamma; beta = Option.map Nx.copy beta }
+    { Layer_norm.gamma = fill 1. [| embd |]; beta = Some (fill 0. [| embd |]) }
   in
   let linear ~inputs ~outputs =
-    Linear.make ~w_init:zeros ~bias_init:zeros ~key ~inputs ~outputs Nx.float32
+    {
+      Linear.w = fill 0. [| outputs; inputs |];
+      b = Some (fill 0. [| outputs |]);
+    }
   in
   let block () =
     {
       ln1 = norm ();
       attn =
-        Attention.make ~w_init:zeros ~bias_init:zeros ~key ~embed_dim:embd
-          Nx.float32;
+        {
+          Attention.q = linear ~inputs:embd ~outputs:embd;
+          k = linear ~inputs:embd ~outputs:embd;
+          v = linear ~inputs:embd ~outputs:embd;
+          out = linear ~inputs:embd ~outputs:embd;
+        };
       ln2 = norm ();
       fc = linear ~inputs:embd ~outputs:inner;
       proj = linear ~inputs:inner ~outputs:embd;
     }
   in
   {
-    wte = Embedding.make ~init:zeros ~key ~vocab ~dim:embd Nx.float32;
-    wpe = Embedding.make ~init:zeros ~key ~vocab:positions ~dim:embd Nx.float32;
+    wte = { Embedding.table = fill 0. [| vocab; embd |] };
+    wpe = { Embedding.table = fill 0. [| positions; embd |] };
     blocks = List.init layers (fun _ -> block ());
     ln_f = norm ();
   }
@@ -114,10 +121,9 @@ let logits m h =
     { Linear.w = m.wte.Embedding.table; b = None }
     (Layer_norm.apply ~eps m.ln_f h)
 
-let cache ~slots =
+let cache ~slots at =
   List.init layers (fun _ ->
-      Attention.Cache.make ~slots ~kv_heads:heads ~head_dim Nx.float32
-        Nx.Host.on)
+      Attention.Cache.make ~slots ~kv_heads:heads ~head_dim Nx.float32 at)
 
 (* [lowered name f] is [f ()], refused when a compiled call in it ran
    evaluated: a compiled row that rune declines to lower would time
@@ -129,11 +135,12 @@ let lowered name f =
     failwith (name ^ ": a compiled call ran evaluated");
   y
 
-(* A decode loop warmed past its two compilations, over pools of [slots] slots.
-   The returned thunk decodes one token at position [at], reading the table's
-   first [width] columns, from the previous call's token and caches: every
-   measured step is in range, whatever the number of samples. *)
-let decoder params ~slots ~width ~at =
+(* A decode loop on [on] warmed past its two compilations, over pools of [slots]
+   slots. The returned thunk decodes one token at position [at], reading the
+   table's first [width] columns, from the previous call's token and caches:
+   every measured step is in range, whatever the number of samples. *)
+let decoder on ~slots ~width ~at =
+  let params = model on in
   let caches = Nx.Ptree.list (Nx.Ptree.instantiate (module Attention.Cache)) in
   let compiled =
     Rune.jit
@@ -150,15 +157,16 @@ let decoder params ~slots ~width ~at =
   let state =
     ref
       (step
-         (Nx.zeros Nx.int64 [| 1; 8 |])
-         (Cache_index.rows ~context:slots [| 8 |])
-         (cache ~slots))
+         (Nx.place on (Nx.zeros Nx.int64 [| 1; 8 |]))
+         (Cache_index.place on (Cache_index.rows ~context:slots [| 8 |]))
+         (cache ~slots on))
   in
   let index =
-    Cache_index.make
-      ~pos:(Nx.create Nx.int64 [| 1; 1 |] [| Int64.of_int at |])
-      ~table:(Nx.reshape [| 1; width |] (Nx.arange Nx.int64 0 width 1))
-      ()
+    Cache_index.place on
+      (Cache_index.make
+         ~pos:(Nx.create Nx.int64 [| 1; 1 |] [| Int64.of_int at |])
+         ~table:(Nx.reshape [| 1; width |] (Nx.arange Nx.int64 0 width 1))
+         ())
   in
   let advance () =
     let token, caches = !state in
@@ -179,14 +187,14 @@ let gpt2 =
       {
         name = Printf.sprintf "decode step, cache %d" len;
         setup =
-          (fun () -> decoder (model ()) ~slots:len ~width:len ~at:(len / 2));
+          (fun () -> decoder Nx.Host.on ~slots:len ~width:len ~at:(len / 2));
       })
     [ 256; 1024 ]
   @ List.map
       (fun width ->
         {
           name = Printf.sprintf "decode step at 128, width %d" width;
-          setup = (fun () -> decoder (model ()) ~slots:4096 ~width ~at:128);
+          setup = (fun () -> decoder Nx.Host.on ~slots:4096 ~width ~at:128);
         })
       [ 256; 1024; 4096 ]
 
@@ -628,6 +636,31 @@ let prefills () =
           ] );
       ]
 
+(* The decode step on the GPU at position 128, over a narrow table and a wide
+   one. 65536 columns is the narrowest width at which a step that reads past
+   each lane's length costs more than the budget: on fudge's RTX 5000 Ada it
+   took 1.73 ms reading past the length and 1.57 ms bounded by it; at 32768
+   columns, 1.53 and 1.56 ms. *)
+let widths = [ 256; 65536 ]
+
+let gpt2_gpu () =
+  match List.find_opt opens [ "cuda"; "amd" ] with
+  | None -> []
+  | Some vendor ->
+      [
+        ( vendor,
+          List.map
+            (fun width ->
+              {
+                name = Printf.sprintf "decode step at 128, width %d" width;
+                setup =
+                  (fun () ->
+                    let module D = (val Nx.devices [ Lazy.force gpu ]) in
+                    decoder D.on ~slots:4096 ~width ~at:128);
+              })
+            widths );
+      ]
+
 (* A GPU case times its calls only. A dropped GPU result returns to rig's cache
    once a major cycle finalises it, so whether a call's result takes cached
    memory or new memory from the driver, and the words that cost, follows the
@@ -643,7 +676,9 @@ let () =
   | [ _; "--warm" ] ->
       List.iter
         (fun c -> c.setup () ())
-        (gpt2 @ parallel @ experts_layer
+        (gpt2
+        @ List.concat_map snd (gpt2_gpu ())
+        @ parallel @ experts_layer
         @ List.concat_map snd (quant ())
         @ List.concat_map snd (prefills ()))
   | _ ->
@@ -653,7 +688,12 @@ let () =
         ~config:Thumper.Config.(default |> deadline 120.)
         ~budgets:[ Thumper.Budget.no_slower_than 0.05 ]
         [
-          Thumper.group "Gpt2" (List.map bench gpt2);
+          Thumper.group "Gpt2"
+            (List.map bench gpt2
+            @ List.map
+                (fun (name, cases) ->
+                  Thumper.group ~metrics:gpu_metrics name (List.map bench cases))
+                (gpt2_gpu ()));
           Thumper.group "Parallel" (List.map bench (parallel @ experts_layer));
           Thumper.group "Quant"
             (List.map

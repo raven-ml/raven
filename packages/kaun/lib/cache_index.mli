@@ -347,14 +347,15 @@ val extend :
     Raises [Invalid_argument] if [values] does not have that shape. *)
 
 val resolve : 'd t -> 'd t
-(** [resolve index] is [index] with its addressing computed: the slot each
-    of the call's tokens stores at and, without a selection, its {!pages}.
-    {!store}, {!extend} and {!pages} read these tensors and give what they
-    give on [index]; so do the other functions, except {!walk}, which reports
-    them. A model that compiles each layer as its own program resolves the
-    index once per call and passes it to every layer, which then computes
-    none of the addressing. Compiled, an attention under {!visible} through
-    {!pages} of a resolved index launches the attention's kernels alone.
+(** [resolve index] is [index] with its addressing computed: the slot each of
+    the call's tokens stores at and, without a selection, its {!pages} and
+    {!lengths}. {!store}, {!extend}, {!pages} and {!lengths} read these tensors
+    and give what they give on [index]; so do the other functions, except
+    {!walk}, which reports them. A model that compiles each layer as its own
+    program resolves the index once per call and passes it to every layer, which
+    then computes none of the addressing. Compiled, an attention under
+    {!visible} through {!pages}, bounded by {!lengths}, of a resolved index
+    launches the attention's kernels alone.
 
     The tensors are computed where the index lies, so an index on a set that
     computes under [Rune.jit] alone must be resolved under it. {!window},
@@ -383,6 +384,23 @@ val pages : 'd t -> 'd Nx.int64_t option
     {!extend}'s [seen] is [Nx.take ~axis:0 p pool']. It is [None] on a whole or
     packed index, whose columns are the call's tokens, and under a selection,
     whose tokens each read their own columns. *)
+
+val lengths : 'd t -> 'd Nx.int64_t option
+(** [lengths index] is [Some l] on an index with a table, without a selection or
+    a {!draft}: [l], of shape [[| batch |]], holds at [l.(b)] the number of
+    columns that stand at or before lane [b]'s greatest position [p]. That is
+    [(p + 1) / m] in blocks of [m] positions ({!val-every}), [p + 1] for
+    positions, at most {!context}, and [0] for a lane of padding. No token of
+    the lane sees a column from [l.(b)] on, under {!mask} or {!visible}, so it
+    is {!Nx.val-attention}'s [lengths] for keys read through {!pages}: an
+    attention then reads no tile of keys past it, where it would read the
+    table's whole width. {!Attention.cached} passes it.
+
+    It is [None] where the columns a token sees end at no lane's bound: on a
+    whole or packed index, whose columns are the call's tokens and whose last
+    column is every lane's last token, under a selection, whose tokens read
+    their own columns, and under a draft, whose last [seq] columns are the
+    call's tokens. *)
 
 val mask : 'd t -> 'd Nx.bool_t
 (** [mask index], of shape [[| batch; seq; context |]], is which columns of
@@ -493,9 +511,10 @@ val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> 'd t -> 'e t
     - [columns] reports whether a selection ({!select}) is present and walks it;
     - [draft] reports whether a {!draft} is present and walks its slots at
       [draft.slots] and its [sees] at [draft.sees];
-    - [resolved] reports whether the index is {!resolve}d and, if it is,
-      walks the slots its tokens store at at [resolved.stores], then reports
-      whether it has pages and walks them at [resolved.pages].
+    - [resolved] reports whether the index is {!resolve}d and, if it is, walks
+      the slots its tokens store at at [resolved.stores], then reports whether
+      it has pages and walks them at [resolved.pages], then whether it has
+      lengths and walks them at [resolved.lengths].
 
     Two indices share a compiled program only if they agree on all of these
     reports; one that differs, such as one with a window and one without,

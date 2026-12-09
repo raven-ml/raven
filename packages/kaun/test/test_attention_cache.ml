@@ -88,7 +88,8 @@ let composed ?scale ?sinks p c index x =
   let v = Attention.split ~head_dim p.v x in
   let kv, c = Attention.Cache.extend index c k v in
   let mask = Cache_index.visible index in
-  (Attention.merge p.out (Attention.attend ~mask ?scale ?sinks q kv), c)
+  let lengths = Cache_index.lengths index in
+  (Attention.merge p.out (Attention.attend ~mask ?lengths ?scale ?sinks q kv), c)
 
 (* A decode step as a compiled call takes it: the tokens, the index and the
    cache. *)

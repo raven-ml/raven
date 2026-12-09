@@ -147,6 +147,7 @@ let attention cfg b cache index x =
   let y =
     Attention.attend
       ~mask:(Cache_index.visible index)
+      ?lengths:(Cache_index.lengths index)
       ~scale:cfg.attention_scale ~sinks:b.sinks q kv
   in
   (merge b.attn.out y, cache)

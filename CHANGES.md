@@ -994,6 +994,10 @@ The changes most ported code meets:
 
 New:
 
+- `Attention.cached` reads no key past each lane's `Cache_index.lengths`, the
+  columns standing at or before its last position. On an RTX 5000 Ada a GPT-2
+  decode step at position 128 over a table of 1,048,576 columns took 2.29 ms
+  and takes 1.55.
 - `Delta_rule.apply` applies the gated delta rule to any number of tokens, one
   decoded token or a whole prompt, from a state it returns updated. A token at
   position `0` starts from an empty state and a token at `-1` is padding.

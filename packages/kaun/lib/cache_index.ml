@@ -17,10 +17,14 @@ type 'd tokens =
    which tokens of its lane each one sees, [batch; seq; seq]. *)
 type 'd draft = { slots : 'd Nx.int64_t; sees : 'd Nx.bool_t }
 
-(* A resolved index's addressing: the slot each of the call's tokens stores
-   at, [batch; seq], and its pages, [batch; context], without a
-   selection. *)
-type 'd resolved = { stores : 'd Nx.int64_t; pages : 'd Nx.int64_t option }
+(* A resolved index's addressing: the slot each of the call's tokens stores at,
+   [batch; seq], its pages, [batch; context], without a selection, and its
+   lengths, [batch], where it has them. *)
+type 'd resolved = {
+  stores : 'd Nx.int64_t;
+  pages : 'd Nx.int64_t option;
+  lengths : 'd Nx.int64_t option;
+}
 
 (* [every] is how many positions a column holds: [1], or an [m] of the tokens'
    [blocks]. [window] is a scalar beside the positions. [columns] is the
@@ -506,6 +510,30 @@ let pages index =
       Some (tabled_pages index ~row ~table ~blocks)
   | None, (Whole _ | Packed _), _ | None, Tabled _, Some _ -> None
 
+(* Each lane's count of the columns that stand at or before its greatest
+   position, [batch]. Column [j] stands at [j * m + m - 1], so the count is
+   [(last + 1) / m]. The clamp keeps a lane of padding at 0, a lane past the
+   last column at the width, and [last + 1] from wrapping at int64's greatest
+   position. *)
+let tabled_lengths index ~table ~blocks =
+  let every = index.every in
+  let width = Nx.dim 1 (table_of index ~table ~blocks) in
+  let last = Nx.max ~axes:[ 1 ] (pos index) in
+  let last =
+    Nx.clamp ~min:(-1L) ~max:(Int64.of_int ((width * every) - 1)) last
+  in
+  Nx.div_s (Nx.add_s last 1L) (Int64.of_int every)
+
+let lengths index =
+  match (index.resolved, index.tokens, index.columns, index.draft) with
+  | Some { lengths; _ }, _, _, _ -> lengths
+  | None, Tabled { table; blocks; _ }, None, None ->
+      Some (tabled_lengths index ~table ~blocks)
+  | None, (Whole _ | Packed _), _, _
+  | None, Tabled _, Some _, _
+  | None, Tabled _, None, Some _ ->
+      None
+
 (* [mask] over an attention's pairs, [batch; heads; seq; context]. A program
    reads the pair's key as its column, which a compiled attention bounds over
    each tile of keys, and the tokens' positions, arrays of [batch; 1; seq; 1]
@@ -756,7 +784,8 @@ let resolve index =
   match (index.resolved, slots index) with
   | Some _, _ | None, None -> index
   | None, Some stores ->
-      { index with resolved = Some { stores; pages = pages index } }
+      let resolved = { stores; pages = pages index; lengths = lengths index } in
+      { index with resolved = Some resolved }
 
 module Walked = struct
   let block c (m, blocks) =
@@ -787,11 +816,12 @@ module Walked = struct
     let sees = field c "sees" tensor sees in
     { slots; sees }
 
-  let resolved c { stores; pages } =
+  let resolved c { stores; pages; lengths } =
     let open Nx.Ptree.Walk in
     let stores = field c "stores" tensor stores in
     let pages = field c "pages" (option tensor) pages in
-    { stores; pages }
+    let lengths = field c "lengths" (option tensor) lengths in
+    { stores; pages; lengths }
 
   let walk c x =
     let open Nx.Ptree.Walk in
