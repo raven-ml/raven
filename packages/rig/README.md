@@ -82,7 +82,7 @@ goes to `Rig.open_`.
 | Apple GPUs, through Metal | `Rig_metal.gpu 0` | tested on the M1 Max |
 | NVIDIA GPUs, through CUDA | `Rig_cuda.gpu 0` | tested on the RTX 5000 Ada |
 | NVIDIA GPUs, through NVIDIA's kernel driver | `Rig_nv_nvidia.gpu 0` | tested on the RTX 5000 Ada with releases 615 and 620; releases 570, 580 and 610 untested |
-| NVIDIA GPUs, with no kernel driver | `Rig_nv_pci.gpu 0` | written, never run on hardware |
+| NVIDIA GPUs, with no kernel driver | `Rig_nv_pci.gpu 0` | tested on the RTX 5000 Ada |
 | AMD GPUs, through `amdgpu` | `Rig_amd_amdgpu.gpu 0` | tested on the R9700 |
 | AMD GPUs, with no kernel driver | `Rig_amd_pci.gpu 0` | tested on the R9700 |
 | AMD GPUs other than gfx1201 | either AMD opener | untested |

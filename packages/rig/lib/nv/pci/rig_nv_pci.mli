@@ -14,7 +14,7 @@
     system memory. Once the GSP runs, a {!Rig_nv} device runs submissions
     on the GPU as it does through NVIDIA's kernel driver.
 
-    This library is written, never run on hardware.
+    This library has run on an RTX 5000 Ada.
 
     A machine is prepared once, outside the program, and a program then
     opens the GPU:
