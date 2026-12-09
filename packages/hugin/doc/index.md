@@ -92,8 +92,6 @@ most programs link `hugin` alone.
   facets, titles, sizes and themes
 - [Rendering and Extending](05-rendering-and-extending.md): the three
   stages, views, and writing your own marks
-- [Porting from the First Hugin](06-porting.md): each function of the
-  first hugin and its counterpart
 - [Examples](../examples/01-line/README.md): seventeen runnable figures,
   from a first line to a paper figure
 
