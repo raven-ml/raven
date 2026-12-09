@@ -89,6 +89,45 @@ let cff_2048_otf = read "golden/cff-2048.otf"
 
 (* Bundled faces *)
 
+(* [names data] is the name id and text of each US English Windows Unicode
+   record of the [name] table of [data]. *)
+let names data =
+  let _, at = table data "name" in
+  let strings = at + get_u16 data (at + 4) in
+  let text off len =
+    let b = Buffer.create len in
+    let rec loop i =
+      if i < off + len then begin
+        let d = String.get_utf_16be_uchar data i in
+        Buffer.add_utf_8_uchar b (Uchar.utf_decode_uchar d);
+        loop (i + Uchar.utf_decode_length d)
+      end
+    in
+    loop off;
+    Buffer.contents b
+  in
+  List.init (get_u16 data (at + 2)) (fun i -> at + 6 + (12 * i))
+  |> List.filter (fun r ->
+      get_u16 data r = 3
+      && get_u16 data (r + 2) = 1
+      && get_u16 data (r + 4) = 0x409)
+  |> List.map (fun r ->
+      ( get_u16 data (r + 6),
+        text (strings + get_u16 data (r + 10)) (get_u16 data (r + 8)) ))
+
+(* Inter 4.1's copyright (0), trademark (7), licence (13) and licence URL (14)
+   records, which the SIL Open Font License asks every copy to carry. *)
+let notices =
+  [
+    (0, "Copyright 2016 The Inter Project Authors");
+    (7, "Inter UI and Inter is a trademark of rsms.");
+    ( 13,
+      "This Font Software is licensed under the SIL Open Font License, Version \
+       1.1. This license is available with a FAQ at: \
+       http://scripts.sil.org/OFL" );
+    (14, "http://scripts.sil.org/OFL");
+  ]
+
 let bundled =
   group "bundled faces"
     [
@@ -111,6 +150,15 @@ let bundled =
             (fun c ->
               equal ~msg:(String.make 1 c) float_exact (advance '0') (advance c))
             "123456789");
+      cases "carry Inter's copyright, trademark and licence notices" ~id:fst
+        [ ("regular", Font.regular); ("bold", Font.bold) ]
+        (fun (_, f) ->
+          let names = names (Font.bytes f) in
+          List.iter
+            (fun (id, notice) ->
+              equal ~msg:(string_of_int id) (option string) (Some notice)
+                (List.assoc_opt id names))
+            notices);
     ]
 
 (* Loading *)

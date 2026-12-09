@@ -20,3 +20,12 @@
     fonts/Inter-Regular.ttf
     inter_bold
     fonts/Inter-Bold.ttf))))
+
+; The SIL Open Font License asks every copy of the bundled faces to come with
+; the licence's text: the installed package holds it.
+
+(install
+ (section doc)
+ (package hugin)
+ (files
+  (fonts/LICENSE.txt as LICENSE-Inter.txt)))
