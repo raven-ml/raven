@@ -386,10 +386,12 @@ let place : [< place ] -> place = function
   | (`Left | `Right | `Top | `Bottom) as s -> s
   | `Inside c -> `Inside c
 
-let legend ?side ?ncol ?(show = true) ?title scale =
+let legend' ?side ?ncol ?(show = true) ?title scale =
   (match ncol with
   | Some k when k < 1 -> err "legend" "%d columns is less than 1" k
   | _ -> ());
   let side = Option.map place side in
-  let title = Option.map Text.v title in
   Guide { kind = Legend; scale; side; ncol; show; title }
+
+let legend ?side ?ncol ?show ?title scale =
+  legend' ?side ?ncol ?show ?title:(Option.map Text.v title) scale

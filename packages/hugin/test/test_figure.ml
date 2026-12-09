@@ -817,6 +817,15 @@ let legend_ =
           ("ncol 0", refused (fun () -> legend ~ncol:0 "color"));
           ("ncol 1", made (fun () -> legend ~ncol:1 "color"));
         ];
+      prop "legend ~title:s is legend' of the text s" Gen.string (fun s ->
+          equal figure
+            (legend' ~side:`Bottom ~ncol:2 ~title:(Text.v s) "color")
+            (legend ~side:`Bottom ~ncol:2 ~title:s "color"));
+      checks "legend' raises iff ncol is less than 1"
+        [
+          ("ncol 0", refused (fun () -> legend' ~ncol:0 "color"));
+          ("ncol 1", made (fun () -> legend' ~ncol:1 "color"));
+        ];
     ]
 
 (* Coord *)

@@ -574,6 +574,7 @@ The changes most ported code meets:
 
 New:
 
+- `legend'` titles a legend with a rich text, as `axis'` and `title'` do.
 - `text ~angle` turns each text with its offset about its point, and
   `text ~halign ~valign` place it by the point of the text they name. `~dx`
   and `~dy` take a value per row, as `~dx:(const 4.)`. SVG and PDF write a

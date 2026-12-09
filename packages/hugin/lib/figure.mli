@@ -129,3 +129,6 @@ val axis' :
 
 val legend :
   ?side:[< place ] -> ?ncol:int -> ?show:bool -> ?title:string -> string -> t
+
+val legend' :
+  ?side:[< place ] -> ?ncol:int -> ?show:bool -> ?title:Text.t -> string -> t

@@ -1750,6 +1750,14 @@ let legend_group =
           let fill = strings ~title:"kind" [| "a"; "b"; "a"; "b" |] in
           let f = layer [ plain ~fill ramp; legend ~title:"group" "color" ] in
           equal (list string) [ "group" ] (titles (lay (Size.panels 60. 40.) f)));
+      test "a legend' title is set in its styles" (fun () ->
+          let fill = strings ~title:"kind" [| "a"; "b"; "a"; "b" |] in
+          let t = Text.bold (Text.v "group") in
+          let f = layer [ plain ~fill ramp; legend' ~title:t "color" ] in
+          let l = lay (Size.panels 60. 40.) f in
+          let set = setting ~bold:true ~size:em "group" in
+          let first = Text.Layout.fold (fun acc _ _ r -> r :: acc) [] set in
+          equal (list run_t) first [ (text l "group").run ]);
       test "legend swatches are 0.8 em square" (fun () ->
           let bs = fill_swatches 4 in
           equal

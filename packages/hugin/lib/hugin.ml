@@ -49,6 +49,7 @@ let bind = Figure.bind
 let axis = Figure.axis
 let axis' = Figure.axis'
 let legend = Figure.legend
+let legend' = Figure.legend'
 
 (* Sizes *)
 

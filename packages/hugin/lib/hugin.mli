@@ -59,10 +59,10 @@
     - {b Argument order.} Functions that build on a figure take it last, so
       [f |> title s |> coord c] chains.
     - {b Titles.} Titles are strings. Where styles, colours and sub- or
-      superscripts pay, for figure and axis titles, a primed function takes a
-      rich text ({!Text.t}) where its plain twin takes a string: [title' t] for
-      [title s], [axis' ~title:t] for [axis ~title:s]. An empty title is no
-      title.
+      superscripts pay, for figure, axis and legend titles, a primed function
+      takes a rich text ({!Text.t}) where its plain twin takes a string:
+      [title' t] for [title s], [axis' ~title:t] for [axis ~title:s] and
+      [legend' ~title:t] for [legend ~title:s]. An empty title is no title.
     - {b Equality.} [equal] functions compare structure, floats by
       [Float.equal]. The leaves of figures, tensors and functions, compare
       physically ({!equal}), and images by their elements ({!Picture.equal}).
@@ -1250,6 +1250,16 @@ val legend :
     [Invalid_argument] if [name] names no scale with a legend in that scope, if
     the scope holds two different legends for one scale, or if [ncol] is given
     for a colour bar. *)
+
+val legend' :
+  ?side:[< side | `Inside of inside ] ->
+  ?ncol:int ->
+  ?show:bool ->
+  ?title:Text.t ->
+  string ->
+  t
+(** [legend' ~side ~ncol ~show ~title name] is {!legend} with the rich text
+    [title]: [legend ~title:s name] is [legend' ~title:(Text.v s) name]. *)
 
 (** {1:presentation Sizes and themes} *)
 
