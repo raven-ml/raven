@@ -1275,11 +1275,14 @@ let wide =
      let () = Format.printf \"%a@.\" show ()\n\
      ```\n"
 
-(* [static source] is the file of the static page of the notebook [source], once
-   [quill run] has stored its outputs. *)
-let static source =
-  let file = Filename.concat (temp_dir ()) "nb.md" in
+(* [static ?files source] is the file of the static page of the notebook
+   [source], beside each [(name, bytes)] of [files], once [quill run] has stored
+   its outputs. *)
+let static ?(files = []) source =
+  let dir = temp_dir () in
+  let file = Filename.concat dir "nb.md" in
   write file source;
+  List.iter (fun (name, bytes) -> write (Filename.concat dir name) bytes) files;
   let pid =
     Unix.create_process runner
       [| runner; "run"; "--runner"; runner; file |]
@@ -1936,6 +1939,31 @@ let () = Format.printf "%a@." show ()|}
           open_static b ~width:390 ~mobile:true page;
           equal ~msg:"cut" string "[false]" (cues b);
           equal ~msg:"scrolls" string {|[[false,"0"]]|} (frames b));
+      test
+        "A PNG shows as wide as its density states, at 96 CSS pixels to the \
+         inch, and one without a density one CSS pixel a pixel" (fun () ->
+          let b = browser () in
+          (* 720 pixels at 144 to the inch are 5 inches, 480 CSS pixels, to
+             within the rounding of 144 to a whole number of pixels a metre. *)
+          let png ?dpi w =
+            Nx_io.to_string
+              (Nx_io.Image.encode_png ?dpi (Nx.zeros Nx.uint8 [| 1; w; 1 |]))
+          in
+          let page =
+            static
+              ~files:
+                [ ("dense.png", png ~dpi:144. 720); ("plain.png", png 300) ]
+              "# Two\n\n![dense](dense.png)\n\n![plain](plain.png)\n"
+          in
+          Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
+          open_static b ~width:1280 ~mobile:false page;
+          match
+            eval_in b
+              "JSON.stringify([...document.querySelectorAll('main img')].map(i \
+               => Math.round(i.getBoundingClientRect().width)))"
+          with
+          | Jsont.String (s, _) -> equal ~msg:"widths" string "[480,300]" s
+          | v -> failf "the widths are %s" (Devtools.show v));
       test "A cut frame shows it under its image, and a whole one shows nothing"
         (fun () ->
           let b = browser () in

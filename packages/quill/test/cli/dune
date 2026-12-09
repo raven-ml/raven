@@ -79,4 +79,4 @@
  (enabled_if
   (<> %{os_type} Win32))
  (deps ../../bin/quill/main.bc.exe)
- (libraries jsont quill_cli quill_devtools unix windtrap))
+ (libraries jsont nx nx.io quill_cli quill_devtools unix windtrap))

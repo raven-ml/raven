@@ -182,6 +182,12 @@ body {
   height: auto;
 }
 
+/* An image shows at the natural width quill knows. A browser may show a PNG
+   one CSS pixel a pixel, wider than the density it states. */
+.quill img[style] {
+  width: var(--natural);
+}
+
 .quill .task {
   display: flex;
   gap: 0.5rem;

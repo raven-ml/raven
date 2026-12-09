@@ -213,13 +213,14 @@ type dest = { kind : kind; path : string; fragment : string option }
 type resolved = { url : string; width : float option }
 (** The type for a destination as the page shows it: its URL, percent-encoded,
     and for an image, the natural width in CSS pixels at which it shows unscaled
-    when the caller knows it. An image with a width has [style="--natural: Wpx"]
-    and keeps at least three quarters of that width, scrolling sideways in its
-    frame where the column is narrower, so that its text stays legible. Its
-    frame has [style="--floor: Fpx"], [F] the widest such floor of its images:
-    in a narrower column the frame is cut, and shows it with a faded right edge
-    and "scroll →" under it. A frame is a tab stop when [F] exceeds 290, the
-    column of a 320 px screen, where it can scroll. *)
+    when the caller knows it. An image with a width has
+    [style="--natural: Wpx"], shows at that width where its column holds it, and
+    keeps at least three quarters of it, scrolling sideways in its frame where
+    the column is narrower, so that its text stays legible. Its frame has
+    [style="--floor: Fpx"], [F] the widest such floor of its images: in a
+    narrower column the frame is cut, and shows it with a faded right edge and
+    "scroll →" under it. A frame is a tab stop when [F] exceeds 290, the column
+    of a 320 px screen, where it can scroll. *)
 
 val normalize : string -> string
 (** [normalize p] is [p] without empty and [.] segments, each [..] removing the
@@ -236,7 +237,9 @@ val natural_width : string -> string -> float option
 (** [natural_width path bytes] is the width in CSS pixels at which a page shows
     the image [bytes] when nothing scales it, by [path]'s extension: an SVG
     root's [width], in user units or an absolute length such as [pt], at 96
-    pixels to the inch, or a PNG's width in pixels. It is [None] for another
+    pixels to the inch, or a PNG's width in pixels at 96 CSS pixels to the inch
+    of the positive X density, in pixels per metre, of a pHYs chunk before its
+    first IDAT, and one CSS pixel a pixel otherwise. It is [None] for another
     image, for a width that is relative, such as [%] or [em], or missing, and
     for one that is not positive or exceeds 16384 pixels. A [link] function
     gives it as an image's {!field-width}. *)

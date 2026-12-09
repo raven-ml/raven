@@ -1331,6 +1331,9 @@ The changes most ported notebooks meet:
 
 New:
 
+- A page shows a PNG at the density its `pHYs` chunk states, 96 CSS pixels to
+  the inch (`Quill_html.natural_width`): hugin's default, 720 pixels at 144 to
+  the inch, is 480 wide as its SVG is; a PNG at 72 to the inch grows by 4/3.
 - A notebook that declares libraries runs in a runner that links exactly
   those. `quill` builds the runner with the `dune` on `PATH` and keeps it under
   `$XDG_CACHE_HOME/quill/runners` or `~/.cache/quill/runners`. `--runner EXE`

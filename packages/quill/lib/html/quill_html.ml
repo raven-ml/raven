@@ -959,15 +959,53 @@ let png_signature = "\x89PNG\r\n\x1a\n"
 let max_width = 16_384.
 let sane w = if w > 0. && w <= max_width then Some w else None
 
-(* A PNG's width is the first field of its IHDR chunk, after the signature, the
-   chunk's length and its type. *)
+(* CSS pixels and metres to the inch. *)
+let css_per_inch = 96.
+let metres_per_inch = 0.0254
+
+(* [png_int bytes i] is the PNG integer at [i] in [bytes], or [None] past its
+   range, [0] to [2^31 - 1]. *)
+let png_int bytes i =
+  let n = String.get_int32_be bytes i in
+  if n < 0l then None else Some (Int32.to_int n)
+
+(* [png_density bytes] is the pixels per metre along X that the pHYs chunk of
+   the PNG [bytes] states, if any. A chunk is its data's length, its type, its
+   data and a CRC, and pHYs comes before the first IDAT. Its data is the pixels
+   per unit along X, along Y, and the unit: 1 the metre, 0 unknown, where it
+   states the pixels' aspect alone. A malformed pHYs is ignored, as an ancillary
+   chunk may be. *)
+let png_density bytes =
+  let n = String.length bytes in
+  let rec chunk i =
+    if i + 8 > n then None
+    else
+      match (png_int bytes i, String.sub bytes (i + 4) 4) with
+      | None, _ | _, ("IDAT" | "IEND") -> None
+      | Some 9, "pHYs" when i + 17 <= n -> (
+          match (png_int bytes (i + 8), png_int bytes (i + 12)) with
+          | Some x, Some _ when x > 0 && bytes.[i + 16] = '\001' ->
+              Some (Float.of_int x)
+          | _ -> None)
+      | _, "pHYs" -> None
+      | Some len, _ -> if len > n - i - 12 then None else chunk (i + 12 + len)
+  in
+  chunk 8
+
+(* A PNG's width in pixels is the first field of its IHDR chunk, after the
+   signature, the chunk's length and its type. A stated density sets each
+   pixel's width; without one a pixel is a CSS pixel. *)
 let png_width bytes =
   if
     String.length bytes < 24
     || (not (String.starts_with ~prefix:png_signature bytes))
     || String.sub bytes 12 4 <> "IHDR"
   then None
-  else sane (Int32.to_float (String.get_int32_be bytes 16))
+  else
+    let w = Int32.to_float (String.get_int32_be bytes 16) in
+    match png_density bytes with
+    | None -> sane w
+    | Some ppm -> sane (w /. ppm /. metres_per_inch *. css_per_inch)
 
 let is_space c = c = ' ' || c = '\t' || c = '\n' || c = '\r'
 
@@ -999,11 +1037,11 @@ let attribute tag name =
 let units =
   [
     ("px", 1.);
-    ("pt", 96. /. 72.);
-    ("pc", 16.);
-    ("in", 96.);
-    ("cm", 96. /. 2.54);
-    ("mm", 96. /. 25.4);
+    ("pt", css_per_inch /. 72.);
+    ("pc", css_per_inch /. 6.);
+    ("in", css_per_inch);
+    ("cm", css_per_inch /. 2.54);
+    ("mm", css_per_inch /. 25.4);
   ]
 
 (* An SVG's width is its root's [width], in user units or an absolute

@@ -2806,6 +2806,100 @@ let png w =
   "\x89PNG\r\n\x1a\n\000\000\000\013IHDR" ^ Bytes.to_string b
   ^ "\008\006\000\000\000"
 
+(* [chunk kind data] is a PNG chunk of [data]. Its CRC is zero: quill reads
+   none. *)
+let chunk kind data =
+  let b = Bytes.create 4 in
+  Bytes.set_int32_be b 0 (Int32.of_int (String.length data));
+  Bytes.to_string b ^ kind ^ data ^ "\000\000\000\000"
+
+(* [phys x y unit] is a pHYs chunk of [x] and [y] pixels per unit, [unit] its
+   unit specifier: 1 the metre, 0 unknown. *)
+let phys x y unit =
+  let b = Bytes.create 9 in
+  Bytes.set_int32_be b 0 x;
+  Bytes.set_int32_be b 4 y;
+  Bytes.set_uint8 b 8 unit;
+  chunk "pHYs" (Bytes.to_string b)
+
+let idat = chunk "IDAT" "\x78\x01"
+let iend = chunk "IEND" ""
+let srgb = chunk "sRGB" "\000"
+
+(* [png_with w chunks] is a PNG [w] pixels wide whose chunks after IHDR are
+   [chunks]. *)
+let png_with w chunks = png w ^ "\000\000\000\000" ^ String.concat "" chunks
+
+(* A pHYs chunk in metres states each pixel's size: a PNG [w] pixels wide at [x]
+   pixels per metre is [w / x] metres wide, at 0.0254 metres to the inch and 96
+   CSS pixels to the inch. A density that PNG's integers state exactly, such as
+   5000 pixels per metre (127 per inch), gives an exact width; one rounded to a
+   whole number of pixels per metre, as 144 per inch is to 5669, gives a width
+   as close to the stated one as that rounding allows. Pixels that are not
+   square are as wide as the X axis's density states. *)
+let densities =
+  cases "reads a PNG's width at the density its pHYs chunk states"
+    ~id:(fun (name, _, _, _) -> name)
+    [
+      ("no pHYs", png_with 720l [ idat; iend ], Some 720., 1e-9);
+      ("127 dpi", png_with 635l [ phys 5000l 5000l 1; idat ], Some 480., 1e-9);
+      ("254 dpi", png_with 254l [ phys 10000l 10000l 1; idat ], Some 96., 1e-9);
+      ("144 dpi", png_with 720l [ phys 5669l 5669l 1; idat ], Some 480., 0.05);
+      ("72 dpi", png_with 720l [ phys 2835l 2835l 1; idat ], Some 960., 0.2);
+      ("192 dpi", png_with 720l [ phys 7559l 7559l 1; idat ], Some 360., 0.05);
+      ( "unit unknown",
+        png_with 720l [ phys 5000l 5000l 0; idat ],
+        Some 720.,
+        1e-9 );
+      ("unit 2", png_with 720l [ phys 5000l 5000l 2; idat ], Some 720., 1e-9);
+      ( "taller pixels",
+        png_with 635l [ phys 5000l 10000l 1; idat ],
+        Some 480.,
+        1e-9 );
+      ( "wider pixels",
+        png_with 635l [ phys 10000l 5000l 1; idat ],
+        Some 240.,
+        1e-9 );
+      ( "after another chunk",
+        png_with 635l [ srgb; phys 5000l 5000l 1; idat ],
+        Some 480.,
+        1e-9 );
+      ( "after IDAT",
+        png_with 635l [ idat; phys 5000l 5000l 1; iend ],
+        Some 635.,
+        1e-9 );
+      ("no X density", png_with 720l [ phys 0l 5000l 1; idat ], Some 720., 1e-9);
+      ( "X density past a PNG integer",
+        png_with 720l [ phys Int32.min_int 5000l 1; idat ],
+        Some 720.,
+        1e-9 );
+      ( "Y density past a PNG integer",
+        png_with 720l [ phys 5000l (-1l) 1; idat ],
+        Some 720.,
+        1e-9 );
+      ( "pHYs of 8 bytes",
+        png_with 720l [ chunk "pHYs" (String.sub (phys 5000l 5000l 1) 8 8) ],
+        Some 720.,
+        1e-9 );
+      ( "cut in its pHYs",
+        String.sub (png_with 635l [ phys 5000l 5000l 1 ]) 0 45,
+        Some 635.,
+        1e-9 );
+      ( "wider than a page at its density",
+        png_with 1000l [ phys 100l 100l 1; idat ],
+        None,
+        1e-9 );
+      ( "more pixels than a page, a page wide at its density",
+        png_with 25400l [ phys 10000l 10000l 1; idat ],
+        Some 9600.,
+        1e-9 );
+    ]
+    (fun (_, bytes, expected, eps) ->
+      equal
+        (option (float eps))
+        expected
+        (Quill_html.natural_width "a.png" bytes))
+
 let svg width =
   Printf.sprintf "<?xml version=\"1.0\"?>\n<svg %s viewBox=\"0 0 9 9\"/>" width
 
@@ -3075,6 +3169,7 @@ let () =
     (run "quill_html"
        [
          widths;
+         densities;
          highlight;
          pages;
          links;
