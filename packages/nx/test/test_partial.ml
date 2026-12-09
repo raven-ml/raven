@@ -1430,8 +1430,9 @@ let landed s us a p =
     p;
   hit
 
-(* A sum's elements: those an update lands on with any NaN part for a NaN part,
-   the others as their bits. *)
+(* A sum's elements: those an update lands on, and NaNs, with any NaN part for a
+   NaN part, the others as their bits. An element no update lands on keeps its
+   value, but a NaN its sign and payload unpromised. *)
 let added (type v s d) (k : (v, s) reduced) landed (y : (v, s, d) Nx.t) =
   let parts c = nan_bits c.Complex.re ^ "," ^ nan_bits c.im in
   let show : v -> string =
@@ -1445,7 +1446,7 @@ let added (type v s d) (k : (v, s) reduced) landed (y : (v, s, d) Nx.t) =
   let w = if n = 0 then 0 else Array.length raw / n in
   Array.mapi
     (fun i v ->
-      if landed.(i) then show v
+      if landed.(i) || k.is_nan v then show v
       else String.concat " " (Array.to_list (Array.sub raw (i * w) w)))
     e
 
