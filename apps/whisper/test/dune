@@ -3,6 +3,16 @@
 ; `uv run apps/whisper/test/gen/NAME.py ARGS` from the repository's root, its
 ; docstring giving ARGS.
 
+; XDG_CACHE_HOME puts raven's cache, and the files tolk caches beside its disk
+; cache, in the directory cache of each action's working directory, as the
+; project's env puts tolk's disk cache: a test run reads no file a user's run
+; cached and writes none to the user's cache.
+
+(env
+ (_
+  (env-vars
+   (XDG_CACHE_HOME cache))))
+
 ; test_tokenizer.exe compares the tokenizers with upstream's own Tokenizer
 ; (openai/whisper 86098128, whisper/tokenizer.py) over trimmed rank tables.
 ; upstream/*.tiktoken and upstream/tokenizer.json are written by

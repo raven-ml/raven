@@ -2,6 +2,16 @@
 ; with the fixtures their recorders in gen/ wrote, on the small checkpoints
 ; gen/ wrote beside them.
 
+; XDG_CACHE_HOME puts raven's cache, and the files tolk caches beside its disk
+; cache, in the directory cache of each action's working directory, as the
+; project's env puts tolk's disk cache: a test run reads no file a user's run
+; cached, gpt-oss-20b's weights included, and writes none to the user's cache.
+
+(env
+ (_
+  (env-vars
+   (XDG_CACHE_HOME cache))))
+
 (tests
  (package gpt-oss)
  (names

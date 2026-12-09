@@ -5,10 +5,12 @@
 ;
 ; whisper is a project of its own, so the workspace root's env does not reach it.
 ; WINDTRAP_TIMEOUT bounds every test, so a hung test fails by name and
-; cannot block a shared watch server. CACHEDB and XDG_CACHE_HOME put tolk's
-; disk cache, and the files tolk caches beside it, in a directory cache of
-; each action's working directory, inside _build: a test run reads no entry a
-; user's run wrote and writes none to the user's cache.
+; cannot block a shared watch server. CACHEDB puts tolk's disk cache in a
+; directory cache of each action's working directory, inside _build: no action
+; reads a kernel a user's run compiled or writes one to the user's cache.
+; test/dune moves the rest of the user's cache there for the tests. This env
+; leaves XDG_CACHE_HOME alone: an env that sets it hides the user's value from
+; every action below, and the bench reads its files from the user's cache.
 
 (env
  (dev
@@ -18,12 +20,10 @@
    (warnings fatal))
   (env-vars
    (WINDTRAP_TIMEOUT 60)
-   (CACHEDB cache)
-   (XDG_CACHE_HOME cache)))
+   (CACHEDB cache)))
  (_
   (odoc
    (warnings fatal))
   (env-vars
    (WINDTRAP_TIMEOUT 60)
-   (CACHEDB cache)
-   (XDG_CACHE_HOME cache))))
+   (CACHEDB cache))))

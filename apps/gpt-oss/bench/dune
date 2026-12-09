@@ -16,14 +16,21 @@
   unix))
 
 ; [--warm] compiles the kernels into tolk's disk cache first, in a process of
-; its own, so the measurement compiles nothing.
+; its own, so the measurement compiles nothing. The weights are read from
+; raven's cache, which RAVEN_CACHE_ROOT, XDG_CACHE_HOME and the home directory
+; locate (Kaun_hf.cache_path): the user's, since no env above this directory
+; sets one of them.
 
 (rule
  (alias bench)
  (locks %{workspace_root}/bench)
  (deps
   (glob_files *.thumper)
-  (env_var GPT_OSS_DEVICE))
+  (env_var GPT_OSS_DEVICE)
+  (env_var RAVEN_CACHE_ROOT)
+  (env_var XDG_CACHE_HOME)
+  (env_var HOME)
+  (env_var USERPROFILE))
  (action
   (progn
    (run %{exe:bench_gpt_oss.exe} --warm)

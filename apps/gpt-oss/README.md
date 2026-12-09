@@ -79,7 +79,10 @@ dune build @apps/gpt-oss/bench/bench
 
 times gpt-oss-20b over its weights in raven's cache, fetched as above, on the
 first CUDA, NV or AMD GPU that opens, after compiling every kernel into tolk's
-cache (`--warm`). Rows are seconds per call.
+cache (`--warm`). Rows are seconds per call. Without the weights it prints
+`gpt_oss: gpt-oss-20b's weights are not in raven's cache, nothing to measure`,
+without such a GPU `gpt_oss: no CUDA, NV, AMD, nothing to measure`, and the
+alias passes with no row.
 
 | Row | What it times |
 |---|---|
