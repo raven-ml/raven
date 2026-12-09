@@ -559,13 +559,15 @@ val rect :
 
     Likewise along y. With [stack], the one of [x] and [y] that is a length is
     stacked ({!Mark.bind}): with [v] of shape [[|k; n|]],
-    [rect ~x:(dim 1) ~y:(num v) ~fill:(dim 0) ~stack:`Zero ()] draws one bar
-    per column of [v], its [k] rows laid on one another, and [`Expand] makes
-    each bar a whole. It is filled with [fill], or with the accent unless
-    [stroke] alone is given, and outlined with [stroke] at the theme's outline
-    width. A rectangle is cut at the domain's edges ({!Mark.project}), so the
-    outline of one that reaches beyond the domain runs along its edge. Rects are
-    reduced by {!Mark.cells}.
+    [rect ~x:(dim 1) ~y:(num v) ~fill:(dim 0) ~stack:`Zero ()] draws one bar per
+    column of [v], its [k] rows laid on one another, and [`Expand] makes each
+    bar a whole. It is filled with [fill], or with the accent unless [stroke]
+    alone is given, and outlined with [stroke] at the theme's outline width. A
+    rectangle is cut at the domain's edges ({!Mark.project}). Its fill is its
+    part within the domain. Its outline is the parts of its sides within the
+    domain, edges included, so it is open where the rectangle leaves the domain.
+    A bar of [9] on a domain to [6] thus has no top, where a bar of [6] has one.
+    Rects are reduced by {!Mark.cells}.
 
     Raises [Invalid_argument] if [x2] is given without [x] or [y2] without [y],
     or if [stack] is given and not exactly one of [x] and [y] is a length. *)
@@ -1660,9 +1662,12 @@ module Mark : sig
       the domain's edges ({!Path.crop}) and mapped into points on the page by
       the panel's projection: an open subpath keeps its pieces within the
       domain, and a closed one the part of its region there, so fill a path
-      closed. Where the projection is not affine, segments are subdivided so
-      that the path follows it. Under {!Coord.cartesian} the cut path is mapped
-      by one affine map ({!Path.transform}). *)
+      closed. A cut closed subpath runs along the domain's edges where its
+      region leaves the domain, and a stroke draws those runs. To outline a
+      shape without them, stroke its boundary as open subpaths, which keep their
+      pieces within the domain. Where the projection is not affine, segments are
+      subdivided so that the path follows it. Under {!Coord.cartesian} the cut
+      path is mapped by one affine map ({!Path.transform}). *)
 
   val series : rows -> rows list
   (** [series rows] is [rows] split into {e series}: two rows are in one series

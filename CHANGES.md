@@ -550,6 +550,9 @@ The changes most ported code meets:
 
 New:
 
+- `rect` outlines only the sides of a rectangle that lie within the domain, so
+  a bar cut at the domain's edge is open there. Its outline ran along the edge,
+  and a bar of 9 on a domain to 6 read as a bar of 6.
 - `~fx` and `~fy` on any mark split it into panels, which `Scale.band ~wrap`
   wraps into rows. `rect ~stack` and `area ~stack` stack bars and areas.
   Scales are linear, log, symlog, pow, custom, band and temporal, and a

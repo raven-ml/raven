@@ -86,11 +86,40 @@ let pen ?cap width dash =
   let dash = if width > 0. then List.map scaled (Dash.lengths dash) else [] in
   Stroke.v ?cap ~dash width
 
-(* [box_path rows (x0, x1) (y0, y1) i] is the rectangle of row [i]'s extents on
-   the page. *)
-let box_path rows (x0, x1) (y0, y1) i =
-  let b = Box2.of_pts (P2.v x0.(i) y0.(i)) (P2.v x1.(i) y1.(i)) in
-  Mark.project rows (Path.rect b)
+(* [box (x0, x1) (y0, y1) i] is the rectangle of row [i]'s extents, in
+   normalised positions. *)
+let box (x0, x1) (y0, y1) i =
+  Box2.of_pts (P2.v x0.(i) y0.(i)) (P2.v x1.(i) y1.(i))
+
+(* [cut_outline b] is [None] if the rectangle [b] lies within the domain, whose
+   closed path then outlines it, and otherwise [Some p], [p] its outline open
+   from a corner outside the domain. Cut by [Mark.project], [p] keeps the sides
+   within the domain, joined at the corners there, and runs none along the
+   domain's edges, where a closed path would: a bar from 0 to 9 on a domain to 6
+   is open at its top, where a closed outline would end it at 6. *)
+let cut_outline b =
+  let x0 = Box2.minx b and y0 = Box2.miny b in
+  let x1 = Box2.maxx b and y1 = Box2.maxy b in
+  let within v = 0. <= v && v <= 1. in
+  if within x0 && within x1 && within y0 && within y1 then None
+  else
+    let xs = [| x0; x1; x1; x0 |] and ys = [| y0; y0; y1; y1 |] in
+    let rec outside k =
+      if k = 3 || not (within xs.(k) && within ys.(k)) then k
+      else outside (k + 1)
+    in
+    let s = outside 0 in
+    let corners =
+      List.init 5 (fun k -> (xs.((s + k) mod 4), ys.((s + k) mod 4)))
+    in
+    (* A side of zero length is left out: cut to a point on the domain's edge,
+       it would be a subpath of no length, which a round cap draws as a dot. *)
+    let rec sides = function
+      | a :: (b :: _ as rest) -> if a = b then sides rest else a :: sides rest
+      | l -> l
+    in
+    let xs, ys = List.split (sides corners) in
+    Some (Path.polyline (Array.of_list xs) (Array.of_list ys))
 
 (* A bar's band position stands apart from its neighbours. *)
 let bar_padding = 0.2 (* The fraction of a step between bars. *)
@@ -394,14 +423,20 @@ let draw_rect rows =
   let cell i =
     if not (finite (fst xe).(i) && finite (fst ye).(i)) then Picture.empty
     else
-      let path = box_path rows xe ye i in
+      let b = box xe ye i in
+      let region = Mark.project rows (Path.rect b) in
+      let edge =
+        match cut_outline b with
+        | None -> region
+        | Some p -> Mark.project rows p
+      in
       Picture.group
         [
           (match fills with
-          | Some cs -> Picture.fill cs.(i) path
+          | Some cs -> Picture.fill cs.(i) region
           | None -> Picture.empty);
           (match strokes with
-          | Some cs -> Picture.stroke pen cs.(i) path
+          | Some cs -> Picture.stroke pen cs.(i) edge
           | None -> Picture.empty);
         ]
   in

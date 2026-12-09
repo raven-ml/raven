@@ -904,9 +904,243 @@ let areas =
 
 (* rect *)
 
+(* [sides_within (x0, x1) (y0, y1)] is each side of the rectangle with these
+   normalised extents that lies within the domain, edges included, cut to it, as
+   its two ends. A side of zero length after the cut is left out. *)
+let sides_within (x0, x1) (y0, y1) =
+  let within v = 0. <= v && v <= 1. in
+  let along a b ~at =
+    let lo = Float.max 0. (Float.min a b)
+    and hi = Float.min 1. (Float.max a b) in
+    if within at && lo < hi then [ (lo, hi) ] else []
+  in
+  List.concat
+    [
+      List.map (fun (a, b) -> ((a, y0), (b, y0))) (along x0 x1 ~at:y0);
+      List.map (fun (a, b) -> ((a, y1), (b, y1))) (along x0 x1 ~at:y1);
+      List.map (fun (a, b) -> ((x0, a), (x0, b))) (along y0 y1 ~at:x0);
+      List.map (fun (a, b) -> ((x1, a), (x1, b))) (along y0 y1 ~at:x1);
+    ]
+
+(* [canonical segs] is [segs], each as its ends' coordinates, its lesser end
+   first, sorted. Coordinates are ordered to a millionth of a point, so that
+   rounding errors order no two segments. *)
+let canonical segs =
+  let key v = Float.round (v *. 1e6) in
+  let ends ((ax, ay), (bx, by)) =
+    if compare (key ax, key ay) (key bx, key by) <= 0 then [ ax; ay; bx; by ]
+    else [ bx; by; ax; ay ]
+  in
+  List.sort
+    (fun a b -> compare (List.map key a) (List.map key b))
+    (List.map ends segs)
+
+(* [segments_of ps] is the segments the paths [ps] stroke, a closed subpath's
+   close being the segment back to its start, those of zero length left out. *)
+let segments_of ps =
+  let seg a b segs = if a = b then segs else (a, b) :: segs in
+  let one segs p =
+    let _, _, segs =
+      Path.fold
+        ~move:(fun (_, _, segs) x y -> ((x, y), (x, y), segs))
+        ~line:(fun (s, c, segs) x y -> (s, (x, y), seg c (x, y) segs))
+        ~cubic:(fun _ _ _ _ _ _ _ -> failf "a cubic in an outline")
+        ~close:(fun (s, c, segs) -> (s, s, seg c s segs))
+        ((nan, nan), (nan, nan), segs)
+        p
+    in
+    segs
+  in
+  List.fold_left one [] ps
+
+(* [outline f] is the paths the one mark of [f] strokes. *)
+let outline f = List.map (fun (_, _, p) -> p) (strokes mark_id (drawn f))
+
+(* [outlined f extents] states that the one mark of [f] strokes the sides of the
+   rectangles of normalised [extents] that lie within the domain, and nothing
+   else. *)
+let outlined f extents =
+  let at (u, v) =
+    let p = Coord.point (panel f).projection u v in
+    (P2.x p, P2.y p)
+  in
+  let sides (xe, ye) =
+    List.map (fun (a, b) -> (at a, at b)) (sides_within xe ye)
+  in
+  equal
+    (list (list near))
+    (canonical (List.concat_map sides extents))
+    (canonical (segments_of (outline f)))
+
+let red = const Color.red
+
+(* A rect from [x0] to [x1] and [y0] to [y1] on scales of domain (0, 1), that on
+   y reversed if [reverse]. *)
+let unit_rect ~reverse (x0, x1) (y0, y1) =
+  let sx = Scale.linear ~domain:(0., 1.) () in
+  let sy = Scale.linear ~domain:(0., 1.) ~reverse () in
+  let v a = f64 [| a |] in
+  layer
+    [
+      rect
+        ~x:(num ~scale:sx (v x0))
+        ~x2:(num ~scale:sx (v x1))
+        ~y:(num ~scale:sy (v y0))
+        ~y2:(num ~scale:sy (v y1))
+        ~stroke:red ();
+    ]
+
+(* Rectangles by their extents, whether y is reversed, their normalised extent
+   on y, and the number of subpaths that stroke them: one per run of sides
+   joined at corners within the domain. *)
+let cut_rects =
+  [
+    ("within the domain", (0.2, 0.6), (0.2, 0.6), false, (0.2, 0.6), 1);
+    ("on the domain's edges", (0., 1.), (0., 1.), false, (0., 1.), 1);
+    ("leaving one side", (0.2, 0.6), (0.2, 1.5), false, (0.2, 1.5), 1);
+    ("leaving two adjacent sides", (0.2, 1.5), (0.2, 1.5), false, (0.2, 1.5), 1);
+    ( "leaving two opposite sides",
+      (0.2, 0.6),
+      (-0.5, 1.5),
+      false,
+      (-0.5, 1.5),
+      2 );
+    ("leaving all four sides", (-0.5, 1.5), (-0.5, 1.5), false, (-0.5, 1.5), 0);
+    ("outside, touching a corner", (1., 1.5), (1., 1.5), false, (1., 1.5), 0);
+    ("outside, along an edge", (1., 1.5), (0.2, 0.6), false, (0.2, 0.6), 1);
+    ( "of zero width, leaving one side",
+      (0.4, 0.4),
+      (0.2, 1.5),
+      false,
+      (0.2, 1.5),
+      1 );
+    ( "of zero width, from an edge outward",
+      (0.4, 0.4),
+      (1., 1.5),
+      false,
+      (1., 1.5),
+      0 );
+    ( "of zero height, from an edge outward",
+      (1., 1.5),
+      (0.4, 0.4),
+      false,
+      (0.4, 0.4),
+      0 );
+    ( "leaving one side, y reversed",
+      (0.2, 0.6),
+      (0.2, 1.5),
+      true,
+      (0.8, -0.5),
+      1 );
+  ]
+
+(* Bars of [vs], on bands without padding along x and on a domain of (0, 6)
+   along y, reversed if [reverse]. *)
+let bars ~reverse vs =
+  let y = num ~scale:(Scale.linear ~domain:(0., 6.) ~reverse ()) (f64 vs) in
+  let x =
+    strings
+      ~scale:(Scale.band ~padding:0. ())
+      (Array.mapi (fun i _ -> string_of_int i) vs)
+  in
+  layer [ rect ~x ~y ~stroke:red () ]
+
+(* The normalised extents of bar [i] of [n], from [lo] to [hi] along y. *)
+let bar_extents ?(reverse = false) n i lo hi =
+  let u v = if reverse then 1. -. (v /. 6.) else v /. 6. in
+  let n = Float.of_int n and i = Float.of_int i in
+  ((i /. n, (i +. 1.) /. n), (u lo, u hi))
+
+(* [lengths p] is the length each subpath of [p] strokes, a closed subpath's
+   close included. *)
+let lengths p =
+  let step (x0, y0) (x1, y1) = Float.hypot (x1 -. x0) (y1 -. y0) in
+  (* The lengths of the subpaths done, and the length, start and current point
+     of the one being drawn. *)
+  let finish (runs, cur) =
+    match cur with Some (l, _, _) -> l :: runs | None -> runs
+  in
+  List.rev
+    (finish
+       (Path.fold
+          ~move:(fun acc x y -> (finish acc, Some (0., (x, y), (x, y))))
+          ~line:(fun (runs, cur) x y ->
+            match cur with
+            | Some (l, s, c) -> (runs, Some (l +. step c (x, y), s, (x, y)))
+            | None -> (runs, None))
+          ~cubic:(fun _ _ _ _ _ _ _ -> failf "a cubic in an outline")
+          ~close:(fun (runs, cur) ->
+            match cur with
+            | Some (l, s, c) -> ((l +. step c s) :: runs, None)
+            | None -> (runs, None))
+          ([], None) p))
+
+(* Law: a rect strokes the parts of its rectangle's sides within the domain and
+   nothing else, and a rectangle that leaves the domain strokes no subpath that
+   draws no length, which a round cap would draw as a dot. *)
+let outline_law ((x0, x1), (y0, y1), reverse) =
+  let u v = if reverse then 1. -. v else v in
+  let ye = (u y0, u y1) in
+  let within (a, b) = 0. <= a && a <= 1. && 0. <= b && b <= 1. in
+  let inside = within (x0, x1) && within ye in
+  cover ~share:0.1 "within the domain" inside;
+  cover ~share:0.1 "leaving it, with sides within it"
+    ((not inside) && sides_within (x0, x1) ye <> []);
+  cover ~share:0.1 "of zero width or height" (x0 = x1 || y0 = y1);
+  let f = unit_rect ~reverse (x0, x1) (y0, y1) in
+  outlined f [ ((x0, x1), ye) ];
+  if not inside then
+    equal ~msg:"subpaths that draw no length" int 0
+      (List.length
+         (List.filter (fun l -> l = 0.) (List.concat_map lengths (outline f))))
+
+let gen_outline =
+  let open Gen in
+  let ends = one_of (List.map constant [ -0.5; 0.; 0.2; 0.6; 1.; 1.5 ]) in
+  with_pp
+    (fun ppf ((x0, x1), (y0, y1), reverse) ->
+      Format.fprintf ppf "x %g to %g, y %g to %g%s" x0 x1 y0 y1
+        (if reverse then ", reversed" else ""))
+    (triple (pair ends ends) (pair ends ends) bool)
+
 let rects =
   group "rect"
     [
+      prop "an outline strokes the sides within the domain" gen_outline
+        ~examples:
+          [
+            ((0.4, 0.4), (1., 1.5), false);
+            ((1., 1.5), (0.4, 0.4), false);
+            ((0.6, 0.6), (0., -0.5), true);
+          ]
+        outline_law;
+      cases "an outline is one subpath per run of sides"
+        ~id:(fun (n, _, _, _, _, _) -> n)
+        cut_rects
+        (fun (_, xe, ye, reverse, ye_normalised, runs) ->
+          let f = unit_rect ~reverse xe ye in
+          outlined f [ (xe, ye_normalised) ];
+          equal ~msg:"runs" int runs
+            (List.fold_left (fun n p -> n + subpaths p) 0 (outline f)));
+      cases "a bar cut at the domain's edge is open there" ~id:fst
+        [ ("upright", false); ("y reversed", true) ]
+        (fun (_, reverse) ->
+          let vs = [| 3.; 9.; 5.; 12.; 6.; 0. |] in
+          let n = Array.length vs in
+          outlined (bars ~reverse vs)
+            (List.init n (fun i -> bar_extents ~reverse n i 0. vs.(i))));
+      test "a stack cut at the domain's edge is open there" (fun () ->
+          let v = Nx.create Nx.float64 [| 2; 2 |] [| 2.; 4.; 3.; 4. |] in
+          let x = dim ~scale:(Scale.band ~padding:0. ()) 1 in
+          let y = num ~scale:(Scale.linear ~domain:(0., 6.) ()) v in
+          outlined
+            (layer [ rect ~x ~y ~stack:`Zero ~stroke:red () ])
+            [
+              bar_extents 2 0 0. 2.;
+              bar_extents 2 1 0. 4.;
+              bar_extents 2 0 2. 5.;
+              bar_extents 2 1 4. 8.;
+            ]);
       test "stacked bars draw the bars of their cumulative sums" (fun () ->
           let m a = Nx.create Nx.float64 [| 2; 3 |] a in
           let v = m [| 1.; -2.; 3.; 2.; 1.; -1. |] in
