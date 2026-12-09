@@ -16,3 +16,13 @@
   (with-stdout-to
    %{target}
    (run gen/embed.exe %{deps}))))
+
+; The SIL Open Font License asks every copy of the bundled fonts to come with
+; the licence's text: the installed package holds it.
+
+(install
+ (section doc)
+ (package quill)
+ (files
+  (fonts/OFL.txt as LICENSE-Plex.txt)
+  (fonts/OFL-math.txt as LICENSE-STIX.txt)))

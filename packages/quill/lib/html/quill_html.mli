@@ -419,7 +419,14 @@ val render_book :
     is relative to the directory of the index's file. [Error] lists each
     chapter's errors, as {!render} reports them. *)
 
-(** {1:documents Documents} *)
+(** {1:documents Documents}
+
+    quill's fonts are subsets of IBM Plex and of STIX Two Math, distributed
+    under the SIL Open Font License 1.1. Each font carries its source's
+    copyright, trademark and licence notices in its [name] table, and quill
+    installs the licences' text with its documentation as [LICENSE-Plex.txt] and
+    [LICENSE-STIX.txt]. A program linked with [quill.html] carries the fonts, so
+    a distribution of the program ships those files with it. *)
 
 type assets =
   | Embedded
