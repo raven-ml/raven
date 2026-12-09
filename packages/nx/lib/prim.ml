@@ -152,7 +152,7 @@ let alive ~by x =
 (* Refusals of traced values
 
    One function words them all, so that no function that refuses a traced value
-   can leave out the refusal of an inert interpretation. *)
+   can leave out the refusal of a representation. *)
 
 type refused =
   | Outside
@@ -169,7 +169,7 @@ let refusal (type v s d) ~by (x : (v, s, d) t) why =
       invalid_arg "Prim.refusal: the value is not traced"
   | Traced { owner = { name; state; _ }; _ } -> (
       match (Atomic.get state, why) with
-      | Inert refusal, _ -> (
+      | Representation { refusal; _ }, _ -> (
           match ended ~by x with Some m -> m | None -> by ^ ": " ^ refusal)
       | Live, Outside -> (
           match ended ~by x with

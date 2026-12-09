@@ -198,7 +198,13 @@ New:
   cast and save a model's parameters. It replaces `Kaun.Ptree`.
 - `Nx.Prim` holds `nx`'s operations as data, and `Nx.Prim.interpret` gives them
   another meaning, as `Rune.grad` and `Rune.jit` do. Its operations may change
-  in any release before nx 1.0.
+  in any release before nx 1.0. `Nx.Prim.represent` makes values that stand
+  for arrays they do not store, as a matrix kept packed: an operation on one is
+  computed at the call from the arrays the value keeps, or raises naming the
+  function, and `Nx.Ptree`, `Nx.place` and `Nx.cast` walk those arrays.
+  `Nx.Prim.inert` is the one that refuses every operation.
+  `Nx.Ptree.fold_by` and `flatten_by` name the walking function, as an entry
+  point names itself, and `Nx.Ptree.Walk.path` gives a walk's path.
 - `Nx.contract` and `rearrange` over `Nx.Pattern`, `conv`, `conv_transpose`,
   `attention` over dense or paged keys and values, `lu`, `solve_triangular`,
   `dct`, `dst`, `stft`, `top_k`, `unique`, `searchsorted`, `quantile`,

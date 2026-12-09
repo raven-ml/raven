@@ -71,14 +71,40 @@ val interpret :
     [rule i ~by op]. [i] is live, and counted if [reach] is [Extent], until [f]
     returns or raises. *)
 
+type answer = { answer : 'r. by:string -> 'r prim -> 'r option }
+(** A representation's answer: an operation's result, or [None] to refuse it. *)
+
+val represent :
+  name:string -> refusal:string -> ?walk:walker -> answer -> interpretation
+(** [represent ~name ~refusal ?walk answer] is a new representation: never live
+    and under no handler, so that it is around no operation and its rule
+    receives none. {!eval} sends an operation to it, before any handler, where
+    the first of the operation's traced operands whose interpretation is not
+    live is a live value it owns: a placement is [walk] placing each part
+    ({!Ptree.rewalk}) where it has a walk, and any other operation, a placement
+    without a walk included, is [answer]'s result. An operation [answer] refuses
+    goes on as one over a traced operand that no interpretation is around.
+    {!Prim.refuse} words each refusal of a value it owns. Without [walk], a
+    structure's walk passes its values as arrays. *)
+
 val inert : name:string -> string -> interpretation
-(** [inert ~name refusal] is a new inert interpretation: never live and under no
-    handler, so that it is around no operation and its rule receives none.
-    {!Prim.refuse} words each refusal of a value it owns. *)
+(** [inert ~name refusal] is {!represent} without a walk, whose answer refuses
+    every operation. *)
+
+val recast :
+  by:string -> ('w, 'r) dtype -> ('v, 's, 'd) t -> ('w, 'r, 'd) t option
+(** [recast ~by dt x] is [Some y] iff a representation with a walk owns [x],
+    where [y] is its walk's [x] at [dt] over the parts [x] has
+    ({!Ptree.rewalk}). Where it is [None], the cast is an operation, which goes
+    to a walk-less representation's answer. It allocates nothing where it is
+    [None].
+
+    Raises [Invalid_argument] naming [by] if [x] is a dead value of a
+    representation with a walk. *)
 
 val live : interpretation -> bool
-(** [live i] is [true] iff [i]'s extent has not ended. An inert interpretation
-    is never live. *)
+(** [live i] is [true] iff [i]'s extent has not ended. A representation is never
+    live. *)
 
 val traced :
   interpretation -> ('v, 's, 'd) form -> ('v, 's, 'd) payload -> ('v, 's, 'd) t
@@ -89,7 +115,8 @@ val twinned :
 (** [twinned i c p] is a value of [c]'s form that [i] owns, keeping [p], whose
     twin is [c].
 
-    Raises [Invalid_argument] naming [Nx.Prim.twinned] if [i] is inert. *)
+    Raises [Invalid_argument] naming [Nx.Prim.twinned] if [i] is a
+    representation. *)
 
 val read_through : ('v, 's, 'd) t -> ('v, 's, 'd) t
 (** [read_through x] is the twin of a traced [x] whose owner is live and

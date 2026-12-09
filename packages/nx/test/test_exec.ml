@@ -909,6 +909,60 @@ let allocation =
                (after (fun () -> Nx.add_s a 2.))
                (after (fun () -> Nx.mul_s a 1.)))
           @@ __POS_OF__ {| 70 70 70 words |});
+      test "the words of plain calls on host values" (fun () ->
+          (* What each call allocates where no operand is traced and no
+             interpretation is live. Dispatch asks only a traced operand for its
+             owner, so a change to what it asks an owner leaves these as they
+             are. *)
+          let module Layer = struct
+            type ('a, _) t = { w : 'a; b : 'a option }
+
+            let walk c { w; b } =
+              let open Nx.Ptree.Walk in
+              let w = field c "w" leaf w in
+              let b = field c "b" (option leaf) b in
+              { w; b }
+          end in
+          let one = on_host Plain D.Float32 [| 1 |] [| 1. |] in
+          let a = on_host Plain D.Float32 [| 4; 4 |] (Array.make 16 1.) in
+          let bias = on_host Plain D.Float32 [| 4 |] (Array.make 4 1.) in
+          let ids = on_host Plain D.Int64 [| 3 |] [| 0L; 2L; 3L |] in
+          let p = Nx.Pattern.v "i k, k j -> i j | k" in
+          let layer = Nx.Ptree.instantiate (module Layer) in
+          let params = { Layer.w = a; b = Some bias } in
+          let row name f = Printf.sprintf "%s %.0f" name (words f) in
+          expect
+            (String.concat "\n"
+               [
+                 row "add [1]" (fun () -> Nx.add one one);
+                 row "add [4; 4]" (fun () -> Nx.add a a);
+                 row "matmul" (fun () -> Nx.matmul a a);
+                 row "contract" (fun () -> Nx.contract Nx.float32 p a a);
+                 row "contract from init" (fun () ->
+                     Nx.contract Nx.float32 ~init:bias p a a);
+                 row "cast" (fun () -> Nx.cast Nx.float64 a);
+                 row "transpose" (fun () -> Nx.transpose a);
+                 row "take" (fun () -> Nx.take ~axis:0 ids a);
+                 row "Ptree.map" (fun () ->
+                     Nx.Ptree.map layer (fun _ x -> x) params);
+                 row "Ptree.flatten" (fun () -> Nx.Ptree.flatten layer params);
+                 row "Ptree.cast" (fun () ->
+                     Nx.Ptree.cast (module Layer) Nx.float64 params);
+               ])
+          @@ __POS_OF__
+               {|
+                 add [1] 52
+                 add [4; 4] 52
+                 matmul 157
+                 contract 179
+                 contract from init 238
+                 cast 56
+                 transpose 37
+                 take 172
+                 Ptree.map 37
+                 Ptree.flatten 103
+                 Ptree.cast 214
+               |});
       test "an add of host values performs no effect" (fun () ->
           let a = on_host Plain D.Float32 [| 3 |] [| 1.; 2.; 3. |] in
           equal (array bits) [| 2.; 4.; 6. |]

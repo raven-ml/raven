@@ -68,18 +68,18 @@ type refused =
 
 val refusal : by:string -> ('v, 's, 'd) t -> refused -> string
 (** [refusal ~by x why] is the message with which [by] refuses the traced value
-    [x] for [why]. For a value of an inert interpretation it is {!ended}'s if
-    [x] died, and otherwise [by], a colon and the interpretation's refusal,
-    whatever [why]. For another it is [by] and what [why] says of [x]'s
-    interpretation, running or returned, and for [Outside] of a running one,
-    {!ended}'s if [x] died.
+    [x] for [why]. For a value of a representation it is {!ended}'s if [x] died,
+    and otherwise [by], a colon and the representation's refusal, whatever
+    [why]. For another it is [by] and what [why] says of [x]'s interpretation,
+    running or returned, and for [Outside] of a running one, {!ended}'s if [x]
+    died.
 
     Raises [Invalid_argument] if [x] is not traced. *)
 
 val refuse : by:string -> ('v, 's, 'd) t -> refused -> 'a
 (** [refuse ~by x why] raises [Invalid_argument] with {!refusal}[ ~by x why].
-    Every function that refuses a traced value calls it, so that an inert
-    interpretation words each refusal. *)
+    Every function that refuses a traced value calls it, so that a
+    representation words each refusal. *)
 
 val arrays : ('v, 's, 'd) t -> ('v, 's) Nx_array.t iarray
 (** [arrays x] is [x]'s arrays, one per device of its placement, whether [x]

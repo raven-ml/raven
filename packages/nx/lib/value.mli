@@ -13,14 +13,27 @@
     placement's devices.
 
     [Nx.Prim] re-exports the operations and the types of forms, payloads and
-    reaches, and states what each means. This module documents what the
-    engine adds: the representations of values, their deaths and the fields
-    of an interpretation. It lies above {!Devices}; {!Prim} holds the
-    functions over its types. *)
+    reaches, and states what each means. This module documents what the engine
+    adds: the constructors of values, their deaths, the fields of an
+    interpretation and the types of a walk. It lies above {!Devices}; {!Prim}
+    holds the functions over its types. *)
 
 type ('v, 's) dtype = ('v, 's) Nx_array.Dtype.t
 
 type ('v, 's, +'d) payload = ..
+
+(** {1:walks Walks}
+
+    [Ptree] re-exports these types and holds their functions. They are defined
+    here because a representation keeps a walk of its values' parts ({!walker}).
+*)
+
+type seg = Field of string | Index of int
+
+type path = seg list
+(** The steps from a part back to the root, so that adding a step shares. *)
+
+type report = Int of int | Case of string | Present of bool | Length of int
 
 (** {1:values Values} *)
 
@@ -94,9 +107,49 @@ and interpretation = {
 and state =
   | Live  (** Until its extent ends. *)
   | Returned  (** Once its extent has ended. *)
-  | Inert of string
-      (** An inert interpretation, from its making on, with its refusal. It has
-          no extent and no handler: its [rule] receives no operation. *)
+  | Representation of representation
+      (** A representation, from its making on. It has no extent and no handler:
+          its [rule] receives no operation. *)
+
+and representation = {
+  refusal : string;
+  answer : 'r. by:string -> 'r prim -> 'r option;
+      (** An operation's result, computed from its values' parts, or [None] to
+          refuse it. {!Eval} asks it at the call. *)
+  walk : walker option;
+      (** Its values' walk as their parts; without one, a structure passes a
+          value as an array. *)
+  cases : (string * report) list Atomic.t;
+      (** The case a walk reports for a value of each dtype, by the dtype's
+          name, made at the first walk of a value of that dtype. *)
+}
+
+and ('d, 'e) visitor = {
+  by : string;  (** The function that walks, as its refusals name it. *)
+  tensor : 'v 's. path -> ('v, 's, 'd) t -> ('v, 's, 'e) t;
+  report : path -> report -> unit;
+}
+(** What a walk does at an array of a fixed type and at a report. *)
+
+and ('a, 'b, 'd, 'e) cursor = {
+  path : path;
+  leaf : ('d, 'e) visitor -> path -> 'a -> 'b;
+      (** It takes the visitor, so that a description is a leaf as it is. *)
+  visitor : ('d, 'e) visitor;
+}
+
+and walker = {
+  walk :
+    'v 's 'w 'r 'a 'b 'd 'e.
+    by:string ->
+    ('a, 'b, 'd, 'e) cursor ->
+    ('w, 'r) dtype ->
+    ('v, 's, 'd) t ->
+    ('w, 'r, 'e) t;
+}
+(** A representation's walk of one of its values: its parts walked as fixed
+    arrays, and the value rebuilt over them at a dtype. [by] names the function
+    that walks, for its refusals. *)
 
 (** {1:operations Operations} *)
 

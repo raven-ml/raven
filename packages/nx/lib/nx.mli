@@ -968,9 +968,9 @@ val of_bigarray :
     Each raises [Invalid_argument] naming itself for a dead value, and for a
     traced one, as [Nx.item: the value is traced by Rune.jit], or as
     [Nx.item: a value of Rune.grad, used after Rune.grad returned] once its
-    interpretation has returned, or with the refusal of an inert interpretation
-    ({!Prim.inert}); {!item} alone reads a traced value that has a twin, as its
-    contract says. *)
+    interpretation has returned, or with the refusal of a representation
+    ({!Prim.represent}); {!item} alone reads a traced value that has a twin, as
+    its contract says. *)
 
 val to_array : ('v, 's, 'd) t -> 'v array
 (** [to_array x] is [x]'s elements in C order. *)
@@ -1063,8 +1063,8 @@ val sync : ('v, 's, 'd) t -> unit
     Raises [Invalid_argument] naming [Nx.sync] for a dead value, and for a
     traced one, as {!item} does: [Nx.sync: the value is traced by Rune.jit], or
     [Nx.sync: a value of Rune.grad, used after Rune.grad returned] once its
-    interpretation has returned, or with the refusal of an inert interpretation
-    ({!Prim.inert}). *)
+    interpretation has returned, or with the refusal of a representation
+    ({!Prim.represent}). *)
 
 val wait_checks : unit -> unit
 (** [wait_checks ()] is a wait on every set for the checks issued before the
@@ -4937,6 +4937,9 @@ module Ptree : sig
         treats it as any other array; {!Payload}'s maps and {!cast} keep it, and
         {!place} places it. *)
 
+    val path : ('a, 'b, 'd, 'e) cursor -> Path.t
+    (** [path c] is the path [c] is at. *)
+
     val int : ('a, 'b, 'd, 'e) cursor -> int -> int
     (** [int c n] reports [n] at [c]'s path and is [n]. A bool is reported as
         [0] or [1]. *)
@@ -5132,7 +5135,9 @@ module Ptree : sig
 
       These pass every array its path, in walk order. Each array has its own
       dtype, so their functions are polymorphic; fixed arrays are arrays like
-      the others.
+      the others. A value of a representation that has a walk
+      ({!Prim.represent}) is passed as its parts, each at its path under the
+      value's.
 
       Two values that differ raise [Invalid_argument] with the message
       [fn: p: a in the first value, b in the second], [p] the path of the first
@@ -5183,6 +5188,18 @@ module Ptree : sig
   (** [fold s f x acc] is [f pn an (… (f p1 a1 acc))], [a1], …, [an] [x]'s
       arrays and [p1], …, [pn] their paths. [f] takes the accumulator last,
       as [Map.fold]'s does. *)
+
+  val fold_by :
+    by:string ->
+    ('s, 'd) t ->
+    ('v 'r. Path.t -> ('v, 'r, 'd) tensor -> 'acc -> 'acc) ->
+    's ->
+    'acc ->
+    'acc
+  (** [fold_by ~by] is {!fold} walking as the function [by], the name a
+      representation's walk gives when it refuses a value ({!Prim.walker}): an
+      entry point over structures names itself. {!fold} is
+      [fold_by ~by:"Nx.Ptree.fold"]. *)
 
   (** {1:payloads Sets, dtypes and payloads}
 
@@ -5283,7 +5300,9 @@ module Ptree : sig
       the vector's linear algebra, the steps of optimisers, integrators and
       samplers written over a structure. An array of another dtype, a counter or
       a key, is not part of the vector: {!dot} and {!norm} skip it, {!scale} and
-      {!axpy} keep it.
+      {!axpy} keep it. A value of a representation that has a walk
+      ({!Prim.represent}) is taken by its parts, whatever dtype it is read at,
+      so parts that are bytes are no part of the vector.
 
       The functions of two values raise [Invalid_argument] as {!map2} does, with
       their own name, and where the arrays at one path differ in shape, as in
@@ -5400,6 +5419,10 @@ module Ptree : sig
 
   val flatten : ('s, 'd) t -> 's -> 'd packed list * Skeleton.t
   (** [flatten s x] is [x]'s arrays in walk order and [x]'s skeleton. *)
+
+  val flatten_by : by:string -> ('s, 'd) t -> 's -> 'd packed list * Skeleton.t
+  (** [flatten_by ~by] is {!flatten} walking as the function [by], as
+      {!fold_by}. {!flatten} is [flatten_by ~by:"Nx.Ptree.flatten"]. *)
 
   val rebuild : ('s, 'd) t -> like:'s -> 'd packed list -> 's
   (** [rebuild s ~like xs] is [like] with its arrays replaced by [xs], in walk
@@ -6012,7 +6035,8 @@ module Rng : sig
       the {!place} to write.
 
       Raises [Invalid_argument] if [k] is dead or a batch, or traced by an
-      interpretation that has returned or is inert. *)
+      interpretation that has returned or is a representation
+      ({!Prim.represent}). *)
 
   val refusing : string -> (unit -> 'a) -> 'a
   (** [refusing name f] runs [f] in a scope that gives no keys. Scopes nest
@@ -6256,10 +6280,10 @@ end
     {b Warning.} This module is for libraries that give nx's operations another
     meaning, such as a derivative, a batch of lanes or a compiler, for libraries
     that build operations of their own, as [Nx_quant] builds contractions over
-    scaled weights, and for libraries whose own functions read values that nx's
-    operations refuse, as one that keeps a matrix beside a low-rank update does
-    ({!Prim.inert}). A program that only computes with arrays needs none of it.
-    A rule that gives operations meanings of their own must match every
+    scaled weights, and for libraries whose values stand for arrays they do not
+    store, as one that keeps a matrix beside a low-rank update does
+    ({!Prim.represent}). A program that only computes with arrays needs none of
+    it. A rule that gives operations meanings of their own must match every
     constructor of {!Prim.t} and have no catch-all case, so that an operation nx
     adds fails the rule's build until the rule gives it a meaning. A rule that
     treats every operation alike, as one that records each, needs no such match.
@@ -6294,20 +6318,32 @@ end
     the interpretation where the interpretation is not around it: after it
     returned, in its own rule, or outside its extent.
 
-    An {e inert} interpretation ({!Prim.inert}) only owns traced values. Every
-    operation lies outside it, on every domain, from the call that makes it. A
-    library makes one for values that its own functions read by their payload
-    ({!Prim.val-payload}), before any function of nx receives them. It is made
-    with its {e refusal}, a sentence that says what its values are and which
-    functions read them. Wherever a function of nx refuses a traced value, as an
-    operation, a read of elements or a wait does, it refuses one of these with
-    the message [by ^ ": " ^ refusal].
+    A {e representation} ({!Prim.represent}) is an interpretation with no
+    extent. Its traced values stand for arrays they do not store: each keeps
+    arrays of its own in its payload, its {e parts}, and no element, as a matrix
+    kept as packed bytes does, or as a matrix beside a low-rank update. Every
+    operation lies outside a representation, on every domain, from the call that
+    makes it. An operation on one of its values goes to its {e answer}, a
+    function that computes the operation's result at the call with nx's
+    functions over the parts, or refuses the operation. It may have a {e walk}
+    of its values' parts. A structure ({!Ptree}) then walks each of its values
+    as its parts, so that the value changes set and dtype, is saved and is an
+    argument of a compiled function as its parts are. It is made with its
+    {e refusal}, a sentence that says what its values are and which functions
+    read them. Wherever a function of nx refuses a traced value, as an operation
+    the answer refuses, a read of elements or a wait does, it refuses one of
+    these with the message [by ^ ": " ^ refusal].
 
-    Every value has a placement, a traced one its form's. A creation is a
-    [Map] of no loads that names where it lies, so an [Extent]
-    interpretation's rule receives it at that placement, which {!Prim.results}
-    gives its result. A [Reduce] or [Scan] of no loads names its placement
-    too, and {!Prim.results} places its results as over a load there. *)
+    An {e inert} interpretation ({!Prim.inert}) is a representation that refuses
+    every operation. A library makes one for values that its own functions read
+    by their payload ({!Prim.val-payload}), before any function of nx receives
+    them.
+
+    Every value has a placement, a traced one its form's. A creation is a [Map]
+    of no loads that names where it lies, so an [Extent] interpretation's rule
+    receives it at that placement, which {!Prim.results} gives its result. A
+    [Reduce] or [Scan] of no loads names its placement too, and {!Prim.results}
+    places its results as over a load there. *)
 module Prim : sig
   type ('v, 's, 'd) nx := ('v, 's, 'd) t
 
@@ -6846,14 +6882,68 @@ module Prim : sig
       arrays, whose memory is shared from then on, so that [rule] may keep
       it: no later donation writes there. *)
 
+  type walker = {
+    walk :
+      'v 's 'w 'r 'a 'b 'd 'e.
+      by:string ->
+      ('a, 'b, 'd, 'e) Ptree.Walk.cursor ->
+      ('w, 'r) dtype ->
+      ('v, 's, 'd) nx ->
+      ('w, 'r, 'e) nx;
+  }
+  (** The type for a representation's walk. [walk ~by c dt x] walks the parts of
+      [x], a value of the representation, as fixed arrays under [c]'s path
+      ({!Ptree.Walk.field}, {!Ptree.Walk.tensor}), and is a value of the
+      representation over what those walks return, of the dtype [dt]. It reaches
+      no position of a parameter. [by] is the function that walks, as
+      [Nx.Ptree.map] or [Nx.cast]. It raises [Invalid_argument] naming [by] for
+      a [dt] the representation's values do not take. A walk that raises for
+      every [dt] refuses its values to every function that walks them, naming
+      [by] and {!Ptree.Walk.path}[ c]. *)
+
+  type answer = { answer : 'r. by:string -> 'r t -> 'r option }
+  (** The type for a representation's answer. [answer ~by op] is [Some r], where
+      [r] is the result of [op], computed with nx's functions over the parts of
+      [op]'s operands that the representation owns, or [None], which refuses
+      [op]. The operations those functions apply go where any operation goes, so
+      an interpretation around the call receives them and never [op]. [by] is as
+      {!interpret} states it. An answer is called on every domain, and must keep
+      no state. *)
+
+  val represent :
+    name:string -> refusal:string -> ?walk:walker -> answer -> interpretation
+  (** [represent ~name ~refusal ?walk answer] is a new representation
+      ({!section-prim}) with the refusal [refusal]. {!traced} makes its values.
+      [name] follows [traced by] where {!Nx.pp} prints one of them.
+
+      An operation goes to [answer] at the call, before any interpretation
+      around the call, when the first of its traced operands that no live
+      interpretation owns is a live value of the representation. [Some r] is the
+      operation's result. [None] raises [Invalid_argument] with the message
+      [by ^ ": " ^ refusal]. An operand of a returned interpretation before the
+      representation's raises as it does alone. An operation refuses its traced
+      operands before a dead array, and among several traced operands the first
+      refused decides the message.
+
+      With [walk], a structure's walk ({!Ptree}) of a value [x] of the
+      representation, at a position of its parameter or among its fixed arrays,
+      reports the case [name ^ " " ^ Dtype.name (dtype x)] at [x]'s path, then
+      is [walk ~by c (dtype x) x], [by] the structure's function: its maps,
+      folds, visits and flattening pass the parts and never [x], and
+      {!Ptree.cast}[ dt] is [walk ~by c dt x]. {!Nx.place}[ p x] is that walk
+      placing each part at [p], and {!Nx.cast}[ dt x] is [walk ~by c dt x]
+      keeping each part. Neither goes to [answer]. Without [walk], [x] is one
+      array to every function of {!Ptree}, and {!Nx.place} and {!Nx.cast} to
+      another dtype go to [answer] as every other operation does.
+
+      A read of [x]'s elements and a wait on [x] raise with the refusal. *)
+
   val inert : name:string -> string -> interpretation
-  (** [inert ~name refusal] is a new inert interpretation ({!section-prim}) with
-      the refusal [refusal]. {!traced} makes its values. A function of nx that
-      refuses one raises [Invalid_argument] with the message
-      [by ^ ": " ^ refusal], where [by] is as {!interpret} states it. An
-      operation refuses its traced operands before a dead array, and among
-      several traced operands the first refused decides the message. [name]
-      follows [traced by] where {!Nx.pp} prints one of its values.
+  (** [inert ~name refusal] is
+      [represent ~name ~refusal { answer = (fun ~by:_ _ -> None) }], a new inert
+      interpretation ({!section-prim}): every function of nx that refuses a
+      traced value refuses one of its values with the message
+      [by ^ ": " ^ refusal].
 
       A library whose refusal names each value, as by a parameter's path, makes
       one interpretation per value, and finds its values with {!owner} then
@@ -6880,8 +6970,8 @@ module Prim : sig
       would hold the twin's elements without what [i] tracks. Operations on it
       go to [i] as on any value [i] owns.
 
-      Raises [Invalid_argument] if [i] is inert ({!inert}): no call lies inside
-      it, so none would read [c]. *)
+      Raises [Invalid_argument] if [i] is a representation ({!represent}): no
+      call lies inside it, so none would read [c]. *)
 
   val payload : interpretation -> ('v, 's, 'd) nx -> ('v, 's, 'd) payload option
   (** [payload i x] is [Some p] iff [i] owns [x], [p] what it keeps. It
@@ -6892,8 +6982,8 @@ module Prim : sig
       allocates nothing. *)
 
   val named : interpretation -> string
-  (** [named i] is the name [i] was made with ({!interpret}, {!inert}), as
-      messages give it. *)
+  (** [named i] is the name [i] was made with ({!interpret}, {!represent},
+      {!inert}), as messages give it. *)
 
   val donated : ('v, 's, 'd) nx -> bool
   (** [donated x] is [true] iff [x] is a handle {!Nx.donate} made, live or
@@ -6912,17 +7002,18 @@ module Prim : sig
       allocates nothing for a live value. *)
 
   val refusal : by:string -> ('v, 's, 'd) nx -> string option
-  (** [refusal ~by x] is [Some m] if every operation named [by] refuses its
-      operand [x], wherever it is applied: [x] is a value of an interpretation
-      that has returned or is inert ({!inert}), or [x] has ended ({!dead}). [m]
-      is the message of the [Invalid_argument] the operation raises. It is
-      [None] otherwise, as for a value of a live interpretation that has not
-      ended: an operation takes it inside its interpretation's extent and
-      refuses it outside ({!section-prim}), which only the place of the call
-      decides. [refusal] asks no handler, and allocates nothing when it is
-      [None]. A library's function that keeps [x] and applies no operation to
-      it, as a compiler's trace keeps a result, raises with [m] under its own
-      name. *)
+  (** [refusal ~by x] is [Some m] if an operation named [by] refuses its operand
+      [x] wherever it is applied: [x] is a value of an interpretation that has
+      returned or of a representation ({!represent}), whatever the
+      representation answers, or [x] has ended ({!dead}). [m] is the message of
+      the [Invalid_argument] the operation raises, a representation's for the
+      operations it refuses. It is [None] otherwise, as for a value of a live
+      interpretation that has not ended: an operation takes it inside its
+      interpretation's extent and refuses it outside ({!section-prim}), which
+      only the place of the call decides. [refusal] asks no handler, and
+      allocates nothing when it is [None]. A library's function that keeps [x]
+      and applies no operation to it, as a compiler's trace keeps a result,
+      raises with [m] under its own name. *)
 
   val eval : by:string -> 'r t -> 'r
   (** [eval ~by op] is [op]'s meaning under the rule, as the vocabulary's

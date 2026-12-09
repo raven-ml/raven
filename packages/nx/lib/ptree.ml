@@ -10,10 +10,10 @@ let invalid_argf fmt = Format.kasprintf invalid_arg fmt
 (* Paths *)
 
 module Path = struct
-  type seg = Field of string | Index of int
+  type seg = Value.seg = Field of string | Index of int
 
   (* The steps from the part back to the root, so that [add] shares. *)
-  type t = seg list
+  type t = Value.path
 
   let root = []
   let v segs = List.rev segs
@@ -36,10 +36,16 @@ module Path = struct
     Format.fprintf ppf "[%s]" (String.concat "; " (List.rev_map seg_string p))
 end
 
-type report = Int of int | Case of string | Present of bool | Length of int
+type report = Value.report =
+  | Int of int
+  | Case of string
+  | Present of bool
+  | Length of int
+
 type visit = Leaf of Path.t | Report of Path.t * report
 
-type ('d, 'e) visitor = {
+type ('d, 'e) visitor = ('d, 'e) Value.visitor = {
+  by : string;
   tensor : 'v 's. Path.t -> ('v, 's, 'd) Value.t -> ('v, 's, 'e) Value.t;
   report : Path.t -> report -> unit;
 }
@@ -47,14 +53,54 @@ type ('d, 'e) visitor = {
 (* A description is its walk: [w v p x] walks [x] at [p] with [v]. *)
 type ('s, 'd) t = ('d, 'd) visitor -> Path.t -> 's -> 's
 
-let keep = { tensor = (fun _ x -> x); report = (fun _ _ -> ()) }
+let same _ x = x
+let unreported _ _ = ()
+let kept ~by = { by; tensor = same; report = unreported }
+
+(* Represented values
+
+   A value of a representation that walks reports its owner's name and its dtype
+   as a case, then is its owner's walk with [v] at [p]: its parts as fixed
+   arrays under [p], the value rebuilt at [dt]. The walk reaches no position of
+   a parameter, so the cursor's leaf is never called. A value of a
+   representation without a walk is left to [v]. It allocates nothing for any
+   other value. *)
+
+(* The case of [r]'s values of the dtype named [d], made once: a walk of a
+   represented value reports it each time it reaches one. *)
+let case r name d =
+  let rec find = function
+    | (d', c) :: _ when d' == d -> c
+    | _ :: rest -> find rest
+    | [] ->
+        let c = Case (name ^ " " ^ d) in
+        let known = Atomic.get r.Value.cases in
+        ignore (Atomic.compare_and_set r.cases known ((d, c) :: known));
+        c
+  in
+  find (Atomic.get r.cases)
+
+let rewalk v p dt x =
+  match x with
+  | Value.Traced { owner = { name; state; _ }; _ } -> (
+      match Atomic.get state with
+      | Representation ({ walk = Some w; _ } as r) ->
+          v.report p (case r name (D.name (Prim.dtype x)));
+          let c = { Value.path = p; leaf = (fun _ _ a -> a); visitor = v } in
+          Some (w.walk ~by:v.by c dt x)
+      | Representation { walk = None; _ } | Live | Returned -> None)
+  | Value.Array _ | Value.Shards _ | Value.Handle _ -> None
+
+(* An array at [p]: a represented value by its walk, any other by [v]. *)
+let array v p x =
+  match rewalk v p (Prim.dtype x) x with Some y -> y | None -> v.tensor p x
 
 (* Walks *)
 
 module Walk = struct
   (* [leaf] takes the visitor, so that a description is a leaf as it is: [nest]
      makes no function at each position it walks. *)
-  type ('a, 'b, 'd, 'e) cursor = {
+  type ('a, 'b, 'd, 'e) cursor = ('a, 'b, 'd, 'e) Value.cursor = {
     path : Path.t;
     leaf : ('d, 'e) visitor -> Path.t -> 'a -> 'b;
     visitor : ('d, 'e) visitor;
@@ -64,7 +110,8 @@ module Walk = struct
   let field c name walk x = walk (at c (Field name)) x
   let index c i walk x = walk (at c (Index i)) x
   let leaf c x = c.leaf c.visitor c.path x
-  let tensor c x = c.visitor.tensor c.path x
+  let tensor c x = array c.visitor c.path x
+  let path c = c.path
 
   let int c n =
     c.visitor.report c.path (Int n);
@@ -119,7 +166,7 @@ let walk_fixed (walk : 'a 'b. ('a, 'b, 'd, 'e) Walk.cursor -> 's -> 't) visitor
 let nest (type s d) (module U : S) (s : (s, d) t) : ((s, d) U.t, d) t =
  fun visitor path x -> U.walk { Walk.path; leaf = s; visitor } x
 
-let tensor v p x = v.tensor p x
+let tensor = array
 let unit _ _ () = ()
 let instantiate (module U : S) = nest (module U) tensor
 
@@ -247,8 +294,9 @@ end
 
 type 'd packed = P : ('v, 's, 'd) Value.t -> 'd packed
 
-let recorder visits =
+let recorder ~by visits =
   {
+    by;
     tensor =
       (fun p x ->
         visits := Leaf p :: !visits;
@@ -256,40 +304,57 @@ let recorder visits =
     report = (fun p r -> visits := Report (p, r) :: !visits);
   }
 
-let visits s x =
+let visits_by ~by s x =
   let vs = ref [] in
-  ignore (s (recorder vs) Path.root x);
+  ignore (s (recorder ~by vs) Path.root x);
   List.rev !vs
 
-let flatten s x =
-  let leaves = ref [] and vs = ref [] in
+let visits s x = visits_by ~by:"Nx.Ptree.visits" s x
+
+type 'd flattened = {
+  mutable leaves : 'd packed list;
+  mutable visits : visit list;
+}
+
+let flatten_by ~by s x =
+  let f = { leaves = []; visits = [] } in
   let v =
     {
+      by;
       tensor =
         (fun p x ->
-          leaves := P x :: !leaves;
-          vs := Leaf p :: !vs;
+          f.leaves <- P x :: f.leaves;
+          f.visits <- Leaf p :: f.visits;
           x);
-      report = (fun p r -> vs := Report (p, r) :: !vs);
+      report = (fun p r -> f.visits <- Report (p, r) :: f.visits);
     }
   in
   ignore (s v Path.root x);
-  (List.rev !leaves, Array.of_list (List.rev !vs))
+  (List.rev f.leaves, Array.of_list (List.rev f.visits))
 
-let skeleton s x = Array.of_list (visits s x)
+let flatten s x = flatten_by ~by:"Nx.Ptree.flatten" s x
+let skeleton ~by s x = Array.of_list (visits_by ~by s x)
+
+let map_by ~by s
+    (f : 'v 'r. Path.t -> ('v, 'r, 'd) Value.t -> ('v, 'r, 'd) Value.t) x =
+  s { by; tensor = f; report = unreported } Path.root x
 
 let map s (f : 'v 'r. Path.t -> ('v, 'r, 'd) Value.t -> ('v, 'r, 'd) Value.t) x
     =
-  s { keep with tensor = (fun p x -> f p x) } Path.root x
+  map_by ~by:"Nx.Ptree.map" s f x
 
-let fold s (f : 'v 'r. Path.t -> ('v, 'r, 'd) Value.t -> 'acc -> 'acc) x acc =
+let fold_by ~by s (f : 'v 'r. Path.t -> ('v, 'r, 'd) Value.t -> 'acc -> 'acc) x
+    acc =
   let acc = ref acc in
   let tensor p x =
     acc := f p x !acc;
     x
   in
-  ignore (s { keep with tensor } Path.root x);
+  ignore (s { by; tensor; report = unreported } Path.root x);
   !acc
+
+let fold s (f : 'v 'r. Path.t -> ('v, 'r, 'd) Value.t -> 'acc -> 'acc) x acc =
+  fold_by ~by:"Nx.Ptree.fold" s f x acc
 
 let twice ~by = invalid_argf "%s: the structure walks one value two ways" by
 
@@ -305,8 +370,8 @@ let zip (type d) ~by (s : (_, d) t)
       ('v, 'r, d) Value.t ->
       ('v, 'r, d) Value.t ->
       ('v, 'r, d) Value.t) x y =
-  let ys, ky = flatten s y in
-  differ ~by (skeleton s x) ky;
+  let ys, ky = flatten_by ~by s y in
+  differ ~by (skeleton ~by s x) ky;
   let ys = ref ys in
   let tensor : type v r. Path.t -> (v, r, d) Value.t -> (v, r, d) Value.t =
    fun p a ->
@@ -322,7 +387,7 @@ let zip (type d) ~by (s : (_, d) t)
               (D.name (Prim.dtype a))
               (D.name (Prim.dtype b)))
   in
-  let z = s { keep with tensor } Path.root x in
+  let z = s { by; tensor; report = unreported } Path.root x in
   if not (List.is_empty !ys) then twice ~by;
   z
 
@@ -353,7 +418,7 @@ let rebuild (type d) (s : (_, d) t) ~like xs =
               (D.name (Prim.dtype a))
               (D.name (Prim.dtype b)))
   in
-  let x = s { keep with tensor } Path.root like in
+  let x = s { by; tensor; report = unreported } Path.root like in
   if not (List.is_empty !rest) then
     invalid_argf "%s: %d arrays for a value of %d" by given !used;
   x
@@ -364,7 +429,11 @@ module Payload = struct
   let map (type a b d) (module U : S) (f : Path.t -> a -> b) (x : (a, d) U.t) :
       (b, d) U.t =
     U.walk
-      { Walk.path = Path.root; leaf = (fun _ p a -> f p a); visitor = keep }
+      {
+        Walk.path = Path.root;
+        leaf = (fun _ p a -> f p a);
+        visitor = kept ~by:"Nx.Ptree.Payload.map";
+      }
       x
 
   let fold (type a d acc) (module U : S) (f : Path.t -> a -> acc -> acc)
@@ -374,11 +443,12 @@ module Payload = struct
       acc := f p a !acc;
       a
     in
-    ignore (U.walk { Walk.path = Path.root; leaf; visitor = keep } x);
+    let visitor = kept ~by:"Nx.Ptree.Payload.fold" in
+    ignore (U.walk { Walk.path = Path.root; leaf; visitor } x);
     !acc
 
   (* A value's payloads and its visits without its fixed arrays. *)
-  let record (type a d) (module U : S) (x : (a, d) U.t) =
+  let record (type a d) ~by (module U : S) (x : (a, d) U.t) =
     let payloads = ref [] and vs = ref [] in
     let leaf _ p a =
       payloads := a :: !payloads;
@@ -386,7 +456,7 @@ module Payload = struct
       a
     in
     let visitor =
-      { keep with report = (fun p r -> vs := Report (p, r) :: !vs) }
+      { (kept ~by) with report = (fun p r -> vs := Report (p, r) :: !vs) }
     in
     ignore (U.walk { Walk.path = Path.root; leaf; visitor } x);
     (List.rev !payloads, Array.of_list (List.rev !vs))
@@ -394,8 +464,8 @@ module Payload = struct
   let map2 (type a b c d) (module U : S) (f : Path.t -> a -> b -> c)
       (x : (a, d) U.t) (y : (b, d) U.t) : (c, d) U.t =
     let by = "Nx.Ptree.Payload.map2" in
-    let ys, ky = record (module U) y in
-    differ ~by (snd (record (module U) x)) ky;
+    let ys, ky = record ~by (module U) y in
+    differ ~by (snd (record ~by (module U) x)) ky;
     let ys = ref ys in
     let leaf _ p a =
       match !ys with
@@ -404,7 +474,7 @@ module Payload = struct
           ys := rest;
           f p a b
     in
-    let z = U.walk { Walk.path = Path.root; leaf; visitor = keep } x in
+    let z = U.walk { Walk.path = Path.root; leaf; visitor = kept ~by } x in
     if not (List.is_empty !ys) then twice ~by;
     z
 end

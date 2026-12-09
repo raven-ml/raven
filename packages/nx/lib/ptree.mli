@@ -8,8 +8,8 @@
     lies above {!Prim}. *)
 
 module Path : sig
-  type seg = Field of string | Index of int
-  type t
+  type seg = Value.seg = Field of string | Index of int
+  type t = Value.path
 
   val root : t
   val v : seg list -> t
@@ -20,10 +20,16 @@ module Path : sig
   val pp : Format.formatter -> t -> unit
 end
 
-type report = Int of int | Case of string | Present of bool | Length of int
+type report = Value.report =
+  | Int of int
+  | Case of string
+  | Present of bool
+  | Length of int
+
 type visit = Leaf of Path.t | Report of Path.t * report
 
-type ('d, 'e) visitor = {
+type ('d, 'e) visitor = ('d, 'e) Value.visitor = {
+  by : string;
   tensor : 'v 's. Path.t -> ('v, 's, 'd) Value.t -> ('v, 's, 'e) Value.t;
   report : Path.t -> report -> unit;
 }
@@ -33,7 +39,7 @@ type ('s, 'd) t = ('d, 'd) visitor -> Path.t -> 's -> 's
 (** A description is its walk: [w v p x] walks [x] at [p] with [v]. *)
 
 module Walk : sig
-  type ('a, 'b, 'd, 'e) cursor
+  type ('a, 'b, 'd, 'e) cursor = ('a, 'b, 'd, 'e) Value.cursor
 
   val field :
     ('a, 'b, 'd, 'e) cursor ->
@@ -54,6 +60,7 @@ module Walk : sig
   val tensor :
     ('a, 'b, 'd, 'e) cursor -> ('v, 's, 'd) Value.t -> ('v, 's, 'e) Value.t
 
+  val path : ('a, 'b, 'd, 'e) cursor -> Path.t
   val int : ('a, 'b, 'd, 'e) cursor -> int -> int
   val case : ('a, 'b, 'd, 'e) cursor -> string -> unit
 
@@ -99,8 +106,30 @@ val walk_fixed :
 (** [walk_fixed walk v x] is [walk] of [x] from the root, its fixed arrays and
     reports visited by [v]. [walk] reaches no position of a parameter. *)
 
-val keep : ('d, 'd) visitor
-(** [keep] returns each array and ignores each report. *)
+val same : Path.t -> 'a -> 'a
+(** [same p x] is [x]. *)
+
+val unreported : Path.t -> report -> unit
+(** [unreported p r] ignores [r]. *)
+
+val kept : by:string -> ('d, 'd) visitor
+(** [kept ~by] returns each array and ignores each report, its refusals naming
+    [by]. A visitor built once, as [{ by; tensor = same; report = unreported }]
+    at the top level, allocates nothing at a call. *)
+
+val rewalk :
+  ('d, 'e) visitor ->
+  Path.t ->
+  ('w, 'r) Nx_array.Dtype.t ->
+  ('v, 's, 'd) Value.t ->
+  ('w, 'r, 'e) Value.t option
+(** [rewalk v p dt x] is [Some y] iff a representation that walks owns [x]: [v]
+    is given the case [name ^ " " ^ dtype] at [p], [name] the representation's
+    and [dtype] the name of [x]'s, and [y] is the representation's walk of [x]
+    with [v] at [p], rebuilt at [dt]. {!Walk.tensor} and {!val-tensor} walk such
+    an [x] so, at its own dtype. It is [None] for a value of a representation
+    without a walk and any value no representation owns, and allocates nothing
+    then. *)
 
 (** {1:structures Structures} *)
 
@@ -123,6 +152,15 @@ val option : ('a, 'd) t -> ('a option, 'd) t
 val list : ('a, 'd) t -> ('a list, 'd) t
 
 (** {1:derived Maps and folds} *)
+
+val map_by :
+  by:string ->
+  ('s, 'd) t ->
+  ('v 'r. Path.t -> ('v, 'r, 'd) Value.t -> ('v, 'r, 'd) Value.t) ->
+  's ->
+  's
+(** [map_by ~by] is {!map}, its refusals naming [by]. So are {!fold_by},
+    {!visits_by} and {!flatten_by} of theirs. *)
 
 val map :
   ('s, 'd) t ->
@@ -154,6 +192,14 @@ val map2 :
   's ->
   's
 
+val fold_by :
+  by:string ->
+  ('s, 'd) t ->
+  ('v 'r. Path.t -> ('v, 'r, 'd) Value.t -> 'acc -> 'acc) ->
+  's ->
+  'acc ->
+  'acc
+
 val fold :
   ('s, 'd) t ->
   ('v 'r. Path.t -> ('v, 'r, 'd) Value.t -> 'acc -> 'acc) ->
@@ -161,6 +207,7 @@ val fold :
   'acc ->
   'acc
 
+val visits_by : by:string -> ('s, 'd) t -> 's -> visit list
 val visits : ('s, 'd) t -> 's -> visit list
 val pp_visit : Format.formatter -> visit -> unit
 
@@ -203,5 +250,6 @@ module Skeleton : sig
   val diff : this:string -> t -> that:string -> t -> string option
 end
 
+val flatten_by : by:string -> ('s, 'd) t -> 's -> 'd packed list * Skeleton.t
 val flatten : ('s, 'd) t -> 's -> 'd packed list * Skeleton.t
 val rebuild : ('s, 'd) t -> like:'s -> 'd packed list -> 's

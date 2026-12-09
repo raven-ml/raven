@@ -2776,8 +2776,8 @@ let test_inert_first () =
 let test_inert_twinned () =
   raises
     (Invalid_argument
-       "Nx.Prim.twinned: test.inert is inert, so no call would read the twin")
-    (fun () -> Nx.Prim.twinned (inert ()) (x3 ()) (Tag 0))
+       "Nx.Prim.twinned: test.inert is a representation, so no call would read \
+        the twin") (fun () -> Nx.Prim.twinned (inert ()) (x3 ()) (Tag 0))
 
 (* Asking for the owner and the payload of an inert interpretation's value
    allocates nothing. *)
@@ -3049,6 +3049,484 @@ let test_refusal_words () =
       ignore (Nx.neg t));
   equal ~msg:"in its own rule" (option float_exact) (Some 0.) !got
 
+(* Representations
+
+   A value of [test.sum] stands for the sum of its two float32 parts, read at
+   its own dtype. Its answer computes a copy and an assembly from the parts with
+   nx's functions and refuses every other operation. *)
+
+type ('v, 's, 'd) Nx.Prim.payload +=
+  | Sum : 'd Nx.float32_t * 'd Nx.float32_t -> ('v, 's, 'd) Nx.Prim.payload
+
+let sum_sentence = "a sum of two parts, which only Nx.copy reads"
+let sum_refused by = Invalid_argument (by ^ ": " ^ sum_sentence)
+
+(* The parts of a value of [test.sum]. *)
+let parts (type v s d) (x : (v, s, d) Nx.t) =
+  match Nx.Prim.owner x with
+  | None -> None
+  | Some o -> (
+      match Nx.Prim.payload o x with
+      | Some (Sum (p, q)) -> Some (p, q)
+      | _ -> None)
+
+(* A value of [test.sum] computed, and any other value itself. *)
+let computed (type v s d) (x : (v, s, d) Nx.t) : (v, s, d) Nx.t =
+  match parts x with
+  | Some (p, q) -> Nx.cast (Nx.dtype x) (Nx.add p q)
+  | None -> x
+
+(* The answer, which notes in [asked] each operation it is asked. *)
+let sum_answer asked : Nx.Prim.answer =
+  let answer (type r) ~by (op : r Nx.Prim.t) : r option =
+    asked := Nx.Prim.name op :: !asked;
+    match op with
+    | Copy x -> Some (computed x)
+    | Assemble _ -> Some (Nx.Prim.eval ~by (Nx.Prim.map computed op))
+    | _ -> None
+  in
+  { answer }
+
+(* The walk: the parts at ["a"] and ["b"], and the value over them at [dt]. *)
+let sum_walk : Nx.Prim.walker =
+  let walk (type v s w r a b d e) ~by:_ (c : (a, b, d, e) Nx.Ptree.Walk.cursor)
+      (dt : (w, r) Nx.dtype) (x : (v, s, d) Nx.t) : (w, r, e) Nx.t =
+    match (Nx.Prim.owner x, parts x) with
+    | Some o, Some (p, q) ->
+        let p = Nx.Ptree.Walk.(field c "a" tensor p) in
+        let q = Nx.Ptree.Walk.(field c "b" tensor q) in
+        let layout = (Nx.Prim.form x).layout in
+        Nx.Prim.traced o
+          { dtype = dt; layout; placement = Nx.placement p }
+          (Sum (p, q))
+    | _ -> invalid_arg "test.sum: not its value"
+  in
+  { walk }
+
+let summing ?walk asked =
+  Nx.Prim.represent ~name:"test.sum" ~refusal:sum_sentence ?walk
+    (sum_answer asked)
+
+let sum_of i p q = Nx.Prim.traced i (Nx.Prim.form p) (Sum (p, q))
+let tens () = vec f32 [| 10.; 20.; 30. |]
+let summed = [| 11.; 22.; 33. |]
+
+(* [logged], whose rule fails on an operand of [test.sum]. *)
+let watched ~name reach log f =
+  Nx.Prim.interpret ~name reach
+    (fun i ~by op ->
+      Nx.Prim.iteri
+        (fun _ x ->
+          if Option.is_some (parts x) then
+            fail "the rule received a represented operand")
+        op;
+      log := Nx.Prim.name op :: !log;
+      tagged i ~by op)
+    f
+
+let reaches =
+  [
+    ("inside a Values interpretation", Nx.Prim.Values);
+    ("inside an Extent interpretation", Extent);
+  ]
+
+(* An operation on a value goes to the answer, eagerly, on another domain and
+   inside an interpretation of either reach, which receives the operations the
+   answer applies and never the value. *)
+let test_represent_answers () =
+  let asked = ref [] in
+  let i = summing asked in
+  let p = x3 () and q = tens () in
+  let m = sum_of i p q in
+  equal ~msg:"eagerly" (array float_exact) summed (elements (Nx.copy m));
+  equal ~msg:"asked" names [ "Copy" ] (received asked);
+  equal ~msg:"on another domain" (array float_exact) summed
+    (Domain.join (Domain.spawn (fun () -> elements (Nx.copy m))));
+  let log = ref [] in
+  let y = watched ~name:"test.around" Extent log (fun _ -> Nx.copy m) in
+  equal ~msg:"an Extent interpretation receives" names [ "Map" ] (received log);
+  equal ~msg:"and owns the result" (option string) (Some "test.around")
+    (Option.map Nx.Prim.named (Nx.Prim.owner y));
+  let log = ref [] in
+  let y = watched ~name:"test.around" Values log (fun _ -> Nx.copy m) in
+  equal ~msg:"a Values interpretation receives" names [] (received log);
+  equal ~msg:"and the result is computed" (array float_exact) summed
+    (elements y);
+  let log = ref [] in
+  watched ~name:"test.around" Values log (fun t ->
+      ignore (Nx.copy (sum_of i (tag t p) q)));
+  equal ~msg:"over a part it traces, it receives" names [ "Map" ] (received log)
+
+(* An operation the answer refuses, a read of elements and a wait raise the
+   function's name and the refusal, and no interpretation receives the
+   operation. *)
+let test_represent_refuses () =
+  let asked = ref [] in
+  let m = sum_of (summing asked) (x3 ()) (tens ()) in
+  raises ~msg:"eagerly" (sum_refused "Nx.neg") (fun () -> Nx.neg m);
+  equal ~msg:"asked" names [ "Map" ] (received asked);
+  List.iter
+    (fun (what, reach) ->
+      let log = ref [] in
+      raises ~msg:what (sum_refused "Nx.neg") (fun () ->
+          watched ~name:"test.around" reach log (fun _ -> Nx.neg m));
+      equal ~msg:(what ^ ", received") names [] (received log))
+    reaches;
+  equal ~msg:"on another domain" (option string)
+    (Some ("Nx.neg: " ^ sum_sentence))
+    (Domain.join (Domain.spawn (fun () -> message (fun () -> Nx.neg m))));
+  asked := [];
+  raises ~msg:"item" (sum_refused "Nx.item") (fun () -> Nx.item [ 0 ] m);
+  raises ~msg:"to_array" (sum_refused "Nx.to_array") (fun () -> Nx.to_array m);
+  raises ~msg:"sync" (sum_refused "Nx.sync") (fun () -> Nx.sync m);
+  equal ~msg:"a read and a wait ask nothing" names [] (received asked);
+  equal ~msg:"refusal, whatever it answers" (option string)
+    (Some ("test.reader: " ^ sum_sentence))
+    (Nx.Prim.refusal ~by:"test.reader" m);
+  raises ~msg:"a twin"
+    (Invalid_argument
+       "Nx.Prim.twinned: test.sum is a representation, so no call would read \
+        the twin") (fun () -> Nx.Prim.twinned (summing asked) (x3 ()) (Tag 0))
+
+(* An operation goes to the answer when the first of its traced operands that no
+   live interpretation owns is a live value of the representation. *)
+let test_represent_order () =
+  let asked = ref [] in
+  let i = summing asked in
+  let other = Nx.Prim.inert ~name:"test.b" "the second refusal" in
+  let x = x3 () in
+  let m = sum_of i x (tens ()) in
+  let wb = stand other x and returned = leak x in
+  let piece k : M.range iarray = [| { start = 3 * k; count = 3; step = 1 } |] in
+  let assemble l r last () =
+    Nx.Prim.eval ~by:"test.by"
+      (Assemble
+         {
+           dtype = f32;
+           shape = [| 9 |];
+           fill = 0.;
+           pieces = [ (piece 0, l); (piece 1, r); (piece 2, last) ];
+         })
+  in
+  let after =
+    Invalid_argument
+      "test.by: a value of test.leaked, used after test.leaked returned"
+  in
+  let second = Invalid_argument "test.by: the second refusal" in
+  let asks what expected f =
+    asked := [];
+    f ();
+    equal ~msg:(what ^ ", asked") names expected (received asked)
+  in
+  asks "its operand first" [ "Assemble" ] (fun () ->
+      equal ~msg:"its operand first" (array float_exact)
+        [| 11.; 22.; 33.; 1.; 2.; 3.; 1.; 2.; 3. |]
+        (elements (assemble m x x ())));
+  asks "after an operand a live interpretation owns" [ "Assemble" ] (fun () ->
+      let log = ref [] in
+      watched ~name:"test.around" Values log (fun t ->
+          ignore (assemble (tag t x) m x ()));
+      equal ~msg:"which then receives" names [ "Assemble" ] (received log));
+  asks "after a returned interpretation's operand" [] (fun () ->
+      raises ~msg:"after a returned interpretation's operand" after
+        (assemble returned m x));
+  asks "before a returned interpretation's operand" [ "Assemble" ] (fun () ->
+      raises ~msg:"before a returned interpretation's operand" after
+        (assemble m returned x));
+  asks "after another representation's operand" [] (fun () ->
+      raises ~msg:"after another representation's operand" second
+        (assemble wb m x));
+  asks "before another representation's operand" [ "Assemble" ] (fun () ->
+      raises ~msg:"before another representation's operand" second
+        (assemble m wb x));
+  asks "an operation it refuses, before another's operand" [ "Map" ] (fun () ->
+      raises ~msg:"an operation it refuses" (sum_refused "Nx.add") (fun () ->
+          Nx.add m wb));
+  let dead = sum_of i x x in
+  ignore (Nx.donate dead);
+  asks "its dead value" [] (fun () ->
+      raises ~msg:"its dead value"
+        (Invalid_argument "Nx.copy: float32 [3] was donated") (fun () ->
+          Nx.copy dead))
+
+type 'a held = { w : 'a; b : 'a }
+
+module Held = struct
+  type ('a, _) t = 'a held
+
+  let walk c { w; b } =
+    let open Nx.Ptree.Walk in
+    let w = field c "w" leaf w in
+    let b = field c "b" leaf b in
+    { w; b }
+end
+
+(* Without a walk, a placement and a cast to another dtype go to the answer, as
+   every operation does, and a structure passes the value as one array: each of
+   its functions gives it to the function it applies, as for any array, and the
+   operations that function applies go to the answer. *)
+let test_represent_unwalked () =
+  let asked = ref [] in
+  let m = sum_of (summing asked) (x3 ()) (tens ()) in
+  raises ~msg:"place" (sum_refused "Nx.place") (fun () -> Nx.place Count.on m);
+  raises ~msg:"cast" (sum_refused "Nx.cast") (fun () -> Nx.cast f64 m);
+  equal ~msg:"asked" names [ "Place"; "Map" ] (received asked);
+  asked := [];
+  satisfies ~msg:"a cast to its own dtype" ~claim:"the value itself" pass
+    (fun y -> y == m)
+    (Nx.cast f32 m);
+  let x = x3 () in
+  let v = { w = m; b = x } in
+  let s = Nx.Ptree.instantiate (module Held) in
+  equal ~msg:"visits" (list string)
+    [ "w: a leaf"; "b: a leaf" ]
+    (List.map (Format.asprintf "%a" Nx.Ptree.pp_visit) (Nx.Ptree.visits s v));
+  let leaves, _ = Nx.Ptree.flatten s v in
+  satisfies ~msg:"flatten" ~claim:"the value, then the array" pass
+    (function
+      | [ Nx.P a; P b ] -> Obj.repr a == Obj.repr m && Obj.repr b == Obj.repr x
+      | _ -> false)
+    leaves;
+  equal ~msg:"fold" int 2 (Nx.Ptree.fold s (fun _ _ n -> n + 1) v 0);
+  let copied = Nx.Ptree.map s (fun _ a -> Nx.copy a) v in
+  equal ~msg:"map gives the value to its function" (array float_exact) summed
+    (elements copied.w);
+  equal ~msg:"whose operations go to the answer" names [ "Copy" ]
+    (received asked);
+  raises ~msg:"an operation the answer refuses names its function"
+    (sum_refused "Nx.neg") (fun () -> Nx.Ptree.map s (fun _ a -> Nx.neg a) v);
+  satisfies ~msg:"Ptree.cast to its own dtype" ~claim:"the value itself" pass
+    (fun y -> y.w == m)
+    (Nx.Ptree.cast (module Held) f32 v);
+  raises ~msg:"Ptree.cast" (sum_refused "Nx.Ptree.cast") (fun () ->
+      Nx.Ptree.cast (module Held) f64 v)
+
+(* An answer that computes casts and placements from the parts, as it computes a
+   copy. *)
+let placing_answer asked : Nx.Prim.answer =
+  let answer (type r) ~by (op : r Nx.Prim.t) : r option =
+    asked := Nx.Prim.name op :: !asked;
+    match op with
+    | Map _ | Place _ -> Some (Nx.Prim.eval ~by (Nx.Prim.map computed op))
+    | _ -> None
+  in
+  { answer }
+
+(* Without a walk, a cast and a placement are answered as any operation. *)
+let test_represent_unwalked_answered () =
+  let asked = ref [] in
+  let i =
+    Nx.Prim.represent ~name:"test.sum" ~refusal:sum_sentence
+      (placing_answer asked)
+  in
+  let m = sum_of i (x3 ()) (tens ()) in
+  let cast = Nx.cast f64 m in
+  equal ~msg:"Nx.cast, dtype" string "float64" (D.name (Nx.dtype cast));
+  equal ~msg:"Nx.cast" (array float_exact) summed (elements cast);
+  let on = Nx.place Count.on m in
+  equal ~msg:"Nx.place, placement" (Nx_support.placement ()) Count.on
+    (Nx.placement on);
+  equal ~msg:"Nx.place" (array float_exact) summed (elements on);
+  let v = Nx.Ptree.cast (module Held) f64 { w = m; b = x3 () } in
+  equal ~msg:"Ptree.cast" (array float_exact) summed (elements v.w);
+  equal ~msg:"asked" names [ "Map"; "Place"; "Map" ] (received asked)
+
+(* The sentence a walk that refuses gives, and its walk: every function that
+   walks the value raises the refusal under its name and the value's path,
+   before it gives the value to a function. *)
+let refusing_walk : Nx.Prim.walker =
+  let walk (type v s w r a b d e) ~by (c : (a, b, d, e) Nx.Ptree.Walk.cursor)
+      (_ : (w, r) Nx.dtype) (x : (v, s, d) Nx.t) : (w, r, e) Nx.t =
+    let p = Nx.Ptree.Walk.path c in
+    let by =
+      if Nx.Ptree.Path.equal p Nx.Ptree.Path.root then by
+      else by ^ ": " ^ Nx.Ptree.Path.to_string p
+    in
+    match Nx.Prim.refusal ~by x with
+    | Some m -> invalid_arg m
+    | None -> invalid_arg "test.sum: not its value"
+  in
+  { walk }
+
+let test_represent_refusing () =
+  let asked = ref [] in
+  let m = sum_of (summing ~walk:refusing_walk asked) (x3 ()) (tens ()) in
+  raises ~msg:"Nx.place" (sum_refused "Nx.place") (fun () ->
+      Nx.place Count.on m);
+  raises ~msg:"Nx.cast" (sum_refused "Nx.cast") (fun () -> Nx.cast f64 m);
+  let x = x3 () in
+  let v = { w = m; b = x } in
+  let s = Nx.Ptree.instantiate (module Held) in
+  let at by = sum_refused (by ^ ": w") in
+  let given = ref 0 in
+  let zeros _ a =
+    incr given;
+    Nx.zeros_like a
+  in
+  raises ~msg:"visits at the root" (sum_refused "Nx.Ptree.visits") (fun () ->
+      Nx.Ptree.visits Nx.Ptree.tensor m);
+  raises ~msg:"map" (at "Nx.Ptree.map") (fun () -> Nx.Ptree.map s zeros v);
+  raises ~msg:"map2" (at "Nx.Ptree.map2") (fun () ->
+      Nx.Ptree.map2 s (fun _ a _ -> a) v v);
+  raises ~msg:"fold" (at "Nx.Ptree.fold") (fun () ->
+      Nx.Ptree.fold s (fun _ _ n -> n + 1) v 0);
+  raises ~msg:"fold by an entry point" (at "test.entry") (fun () ->
+      Nx.Ptree.fold_by ~by:"test.entry" s (fun _ _ n -> n + 1) v 0);
+  raises ~msg:"flatten" (at "Nx.Ptree.flatten") (fun () -> Nx.Ptree.flatten s v);
+  raises ~msg:"flatten by an entry point" (at "test.entry") (fun () ->
+      Nx.Ptree.flatten_by ~by:"test.entry" s v);
+  raises ~msg:"cast" (at "Nx.Ptree.cast") (fun () ->
+      Nx.Ptree.cast (module Held) f64 v);
+  raises ~msg:"place" (at "Nx.Ptree.place") (fun () ->
+      Nx.Ptree.place (module Held) Count.on v);
+  raises ~msg:"norm" (at "Nx.Ptree.norm") (fun () -> Nx.Ptree.norm s f32 v);
+  raises ~msg:"among fixed arrays" (sum_refused "Nx.Ptree.map: m") (fun () ->
+      Nx.Ptree.map
+        (Nx.Ptree.v (fun c y -> Nx.Ptree.Walk.(field c "m" tensor y)))
+        zeros m);
+  equal ~msg:"no function is given the value" int 0 !given;
+  equal ~msg:"asked" names [] (received asked)
+
+(* Whether [x] is a value of [test.sum] over the parts [p] and [q]
+   themselves. *)
+let over p q x =
+  match parts x with Some (p', q') -> p' == p && q' == q | None -> false
+
+(* With a walk, a structure walks the value as its case and its parts: visits,
+   maps, flattening and rebuilding, donation, placement and casts pass the parts
+   and rebuild the value over what they return. *)
+let test_represent_walk () =
+  let asked = ref [] in
+  let i = summing ~walk:sum_walk asked in
+  let p = x3 () and q = tens () and x = x3 () in
+  let m = sum_of i p q in
+  let v = { w = m; b = x } in
+  let s = Nx.Ptree.instantiate (module Held) in
+  let shown s v =
+    List.map (Format.asprintf "%a" Nx.Ptree.pp_visit) (Nx.Ptree.visits s v)
+  in
+  equal ~msg:"visits" (list string)
+    [
+      "w: case \"test.sum float32\""; "w.a: a leaf"; "w.b: a leaf"; "b: a leaf";
+    ]
+    (shown s v);
+  equal ~msg:"visits among fixed arrays" (list string)
+    [ "m: case \"test.sum float32\""; "m.a: a leaf"; "m.b: a leaf" ]
+    (shown (Nx.Ptree.v (fun c y -> Nx.Ptree.Walk.(field c "m" tensor y))) m);
+  let leaves, _ = Nx.Ptree.flatten s v in
+  satisfies ~msg:"flatten" ~claim:"its parts, then the array" pass
+    (function
+      | [ Nx.P a; P b; P c ] ->
+          Obj.repr a == Obj.repr p
+          && Obj.repr b == Obj.repr q
+          && Obj.repr c == Obj.repr x
+      | _ -> false)
+    leaves;
+  satisfies ~msg:"rebuild of its own leaves" ~claim:"over the same parts" pass
+    (fun r -> over p q r.w && r.b == x)
+    (Nx.Ptree.rebuild s ~like:v leaves);
+  let p' = x3 () and q' = x3 () in
+  let rebuilt = Nx.Ptree.rebuild s ~like:v [ P p'; P q'; P x ] in
+  satisfies ~msg:"rebuild of other leaves" ~claim:"over the leaves given" pass
+    (over p' q') rebuilt.w;
+  equal ~msg:"rebuilt, read" (array float_exact) [| 2.; 4.; 6. |]
+    (elements (Nx.copy rebuilt.w));
+  let zeroed = Nx.Ptree.map s (fun _ a -> Nx.zeros_like a) v in
+  equal ~msg:"map passes the parts" (array float_exact) [| 0.; 0.; 0. |]
+    (elements (Nx.copy zeroed.w));
+  raises ~msg:"map2 against an array"
+    (Invalid_argument
+       "Nx.Ptree.map2: w: case \"test.sum float32\" in the first value, a leaf \
+        in the second") (fun () ->
+      Nx.Ptree.map2 s (fun _ a _ -> a) v { w = x; b = x });
+  let fresh () = { w = sum_of i (x3 ()) (tens ()); b = x3 () } in
+  let given = Nx.Ptree.donate s (fresh ()) in
+  satisfies ~msg:"donate" ~claim:"over handles of its parts" pass
+    (fun y ->
+      match parts y with
+      | Some (p, q) -> Nx.Prim.donated p && Nx.Prim.donated q
+      | None -> false)
+    given.w;
+  equal ~msg:"donated, read" (array float_exact) summed
+    (elements (Nx.copy given.w));
+  asked := [];
+  let cast = Nx.Ptree.cast (module Held) f64 v in
+  equal ~msg:"cast, dtype" string "float64" (D.name (Nx.dtype cast.w));
+  (* A case is made once a dtype: a value of each dtype reports its own. *)
+  let case_of y = List.hd (shown Nx.Ptree.tensor y) in
+  equal ~msg:"cast, its case" string "the root: case \"test.sum float64\""
+    (case_of cast.w);
+  equal ~msg:"cast to bfloat16, its case" string
+    "the root: case \"test.sum bfloat16\""
+    (case_of (Nx.Ptree.cast (module Held) Nx.bfloat16 v).w);
+  equal ~msg:"the first dtype again" string
+    "the root: case \"test.sum float32\"" (case_of m);
+  satisfies ~msg:"cast" ~claim:"over the same parts" pass (over p q) cast.w;
+  satisfies ~msg:"Nx.cast" ~claim:"over the same parts" pass (over p q)
+    (Nx.cast f64 m);
+  let on = Nx.Ptree.place (module Held) Count.on v in
+  equal ~msg:"place" (Nx_support.placement ()) Count.on (Nx.placement on.w);
+  satisfies ~msg:"place" ~claim:"over parts at the placement" pass
+    (fun y ->
+      match parts y with
+      | Some (p, q) -> Nx.placement p == Count.on && Nx.placement q == Count.on
+      | None -> false)
+    on.w;
+  let fixed =
+    Nx.Ptree.place_fixed
+      (fun c y -> Nx.Ptree.Walk.(field c "m" tensor y))
+      Count.on m
+  in
+  equal ~msg:"place_fixed" (Nx_support.placement ()) Count.on
+    (Nx.placement fixed);
+  let log = ref [] in
+  let y =
+    watched ~name:"test.around" Extent log (fun _ -> Nx.place Count.on m)
+  in
+  equal ~msg:"Nx.place, inside an Extent interpretation" names
+    [ "Place"; "Place" ] (received log);
+  equal ~msg:"its result's owner" (option string) (Some "test.sum")
+    (Option.map Nx.Prim.named (Nx.Prim.owner y));
+  equal ~msg:"a cast and a placement ask nothing" names [] (received asked);
+  equal ~msg:"cast, read" (array float_exact) summed (elements (Nx.copy cast.w));
+  equal ~msg:"placed, read" (array float_exact) summed (elements (Nx.copy on.w));
+  raises ~msg:"its dead value, cast"
+    (Invalid_argument "Nx.cast: float32 [3] was donated") (fun () ->
+      let dead = sum_of i (x3 ()) (tens ()) in
+      ignore (Nx.donate dead);
+      Nx.cast f64 dead)
+
+let representations =
+  group "represent"
+    [
+      test
+        "an operation on its value goes to the answer, whose operations an \
+         interpretation around the call receives"
+        test_represent_answers;
+      test
+        "an operation the answer refuses, a read and a wait raise by and the \
+         refusal"
+        test_represent_refuses;
+      test
+        "the first traced operand that no live interpretation owns decides who \
+         answers"
+        test_represent_order;
+      test
+        "without a walk a placement and a cast the answer refuses raise the \
+         refusal, and a structure passes the value as an array"
+        test_represent_unwalked;
+      test "without a walk a cast and a placement go to the answer"
+        test_represent_unwalked_answered;
+      test
+        "a walk that refuses names each function that walks the value and its \
+         path"
+        test_represent_refusing;
+      test
+        "with a walk a structure, a placement and a cast walk its value as its \
+         parts"
+        test_represent_walk;
+    ]
+
 let inerts =
   group "inert"
     [
@@ -3302,6 +3780,7 @@ let () =
            ];
          twins;
          inerts;
+         representations;
          group "named and refusal"
            [
              test "an interpretation's name is the one it was made with"

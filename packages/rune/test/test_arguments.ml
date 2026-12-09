@@ -414,6 +414,55 @@ let test_takes_traced () =
     (values
        (Rune.vmap' (fun r -> Rune.grad' (fun a -> Nx.sum (Nx.mul a a)) r) rows))
 
+(* A representation whose walk refuses its values, under the function that walks
+   and the value's path, as a packed matrix's exchange does. *)
+let refusing =
+  let walk (type v s w r a b d e) ~by (c : (a, b, d, e) T.Walk.cursor)
+      (_ : (w, r) Nx.dtype) (y : (v, s, d) Nx.t) : (w, r, e) Nx.t =
+    let p = T.Walk.path c in
+    let by =
+      if T.Path.equal p T.Path.root then by else by ^ ": " ^ T.Path.to_string p
+    in
+    match Nx.Prim.refusal ~by y with
+    | Some m -> invalid_arg m
+    | None -> invalid_arg "Test.refusing: not its value"
+  in
+  Nx.Prim.represent ~name:"Test.refusing" ~refusal:sentence ~walk:{ walk }
+    { answer = (fun ~by:_ _ -> None) }
+
+(* An entry point that walks its arguments names itself to a walk that refuses
+   one, before its function runs. *)
+let test_refusing_walk () =
+  let bad = stand refusing x and bad_rows = stand refusing rows in
+  let refused by path = Invalid_argument (by ^ ": " ^ path ^ ": " ^ sentence) in
+  (* A signature's paths start at its argument's index. *)
+  raises ~msg:"Rune.jit" (refused "Rune.jit" "0.1") (fun () ->
+      Rune.jit of_two add2 (x, bad));
+  raises ~msg:"Rune.grad" (refused "Rune.grad" "1") (fun () ->
+      Rune.grad two sum2 (x, bad));
+  (* A walk of a result or of a mapped argument names the entry point, at a path
+     its own structure gives. *)
+  let by entry = function
+    | Invalid_argument m ->
+        String.starts_with ~prefix:(entry ^ ": ") m
+        && String.ends_with ~suffix:sentence m
+    | _ -> false
+  in
+  raises_match ~msg:"Rune.jit, a result" (by "Rune.jit") (fun () ->
+      Rune.jit of_one (fun _ -> bad) x);
+  raises_match ~msg:"Rune.vjp, an argument" (by "Rune.vjp") (fun () ->
+      Rune.vjp two T.tensor add2 (x, bad));
+  raises_match ~msg:"Rune.vjp, a result" (by "Rune.vjp") (fun () ->
+      Rune.vjp T.tensor T.tensor (fun _ -> bad) x);
+  raises_match ~msg:"Rune.jvp, an argument" (by "Rune.jvp") (fun () ->
+      Rune.jvp two T.tensor add2 (x, bad) (x, x));
+  raises_match ~msg:"Rune.jvp, a result" (by "Rune.jvp") (fun () ->
+      Rune.jvp T.tensor T.tensor (fun _ -> bad) x x);
+  raises_match ~msg:"Rune.vmap, an argument" (by "Rune.vmap") (fun () ->
+      Rune.vmap of_two add2 (rows, bad_rows));
+  raises_match ~msg:"Rune.vmap, a result" (by "Rune.vmap") (fun () ->
+      Rune.vmap of_one (fun _ -> bad) rows)
+
 (* A handle is an argument until a consumer takes its memory. *)
 let test_takes_handle () =
   let h = Nx.donate (Nx.copy x) in
@@ -455,4 +504,8 @@ let () =
          test "an entry point takes an array that code around the call traces"
            test_takes_traced;
          test "an entry point takes a handle" test_takes_handle;
+         test
+           "an entry point names itself to a representation's walk that \
+            refuses an argument"
+           test_refusing_walk;
        ])

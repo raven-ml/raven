@@ -16,10 +16,15 @@ let pp_shape = Nx.pp_shape
 
 (* Structures as values *)
 
-(* A structure's leaves, in order. A fold walks it once and builds no
-   skeleton. *)
-let values s x =
-  Array.of_list (List.rev (Ptree.fold s (fun _ y acc -> V y :: acc) x []))
+(* A structure's leaves, in order. A fold walks it once and builds no skeleton.
+   [by] names the entry point to a representation that refuses its value. *)
+let values ~by s x =
+  Array.of_list
+    (List.rev (Ptree.fold_by ~by s (fun _ y acc -> V y :: acc) x []))
+
+(* [x] walked as the entry point [by], before a map walks it under nx's name: a
+   representation that refuses its value names [by]. *)
+let walked ~by s x = Ptree.fold_by ~by s (fun _ _ () -> ()) x ()
 
 (* Arguments and results
 
@@ -69,7 +74,7 @@ let rec accept_forms name = function
 
 (* [x]'s leaves, in order, as the entry point [name] takes them. *)
 let arguments name s x =
-  let vs = values s x in
+  let vs = values ~by:name s x in
   for k = 0 to Array.length vs - 1 do
     let (V y) = vs.(k) in
     accept name y
@@ -78,7 +83,7 @@ let arguments name s x =
 
 (* [arguments] for an entry point that reads its arguments' forms alone. *)
 let form_arguments name s x =
-  let vs = values s x in
+  let vs = values ~by:name s x in
   for k = 0 to Array.length vs - 1 do
     let (V y) = vs.(k) in
     if not (stand_in y) then accept name y
@@ -90,7 +95,7 @@ let form_arguments name s x =
    arguments: zeros, as far as its form says. The function's trace refuses the
    other values no operation takes. *)
 let form_results name s y =
-  let vs = values s y in
+  let vs = values ~by:name s y in
   for k = 0 to Array.length vs - 1 do
     let (V z) = vs.(k) in
     if stand_in z then
@@ -152,7 +157,8 @@ let rec placed_alike stands name ~this ~that xs ys =
    same dtype and shape, as [this] and [that] name them, and the same placement
    where [placed] says what one stands for beside the other. *)
 let same_leaves ?placed name s ~this x ~that y =
-  let _, k = Ptree.flatten s x and _, k' = Ptree.flatten s y in
+  let _, k = Ptree.flatten_by ~by:name s x
+  and _, k' = Ptree.flatten_by ~by:name s y in
   Option.iter
     (fun msg -> invalid_argf "%s: %s" name msg)
     (Ptree.Skeleton.diff ~this k ~that k');
@@ -202,6 +208,7 @@ let jvp_named name p q f params tangents =
           params tangents
       in
       let y = f x in
+      walked ~by:name q y;
       let primals =
         Ptree.map q
           (fun _ y ->
@@ -264,7 +271,7 @@ let vjp_named name p q f params =
     reverse name p
       (fun x ->
         let y = f x in
-        (y, values q y))
+        (y, values ~by:name q y))
       params
   in
   let y = rebuild q ~like ys in
@@ -289,7 +296,7 @@ let linearize_named name p q f params =
     Linear.linearize ~name args (fun vs ->
         let y = f (rebuild p ~like:params vs) in
         like := Some y;
-        values q y)
+        values ~by:name q y)
   in
   let y = rebuild q ~like:(Option.get !like) ys in
   let apply tangents =
@@ -355,7 +362,7 @@ let value_and_grad_aux_named name p x f params =
     reverse name p
       (fun ps ->
         let y, aux = f ps in
-        ((y, aux), Array.append [| V y |] (values x aux)))
+        ((y, aux), Array.append [| V y |] (values ~by:name x aux)))
       params
   in
   let y = Program.like like ys.(0) in
@@ -448,9 +455,9 @@ let custom_jvp p q rule args =
           let dy = map (rebuild p ~like:x ts) in
           same_leaves ~placed:Tangent name q ~this:"in the tangent map's result" dy
             ~that:"in the result" y;
-          values q dy
+          values ~by:name q dy
         in
-        (values q y, tangent))
+        (values ~by:name q y, tangent))
   in
   rebuild q ~like:(Option.get !like) ys
 
@@ -466,9 +473,9 @@ let custom_vjp p q rule args =
           let g = pb (rebuild q ~like:y cts) in
           same_leaves ~placed:Cotangent name p ~this:"in the pullback's result" g
             ~that:"in the arguments" x;
-          values p g
+          values ~by:name p g
         in
-        (values q y, pullback))
+        (values ~by:name q y, pullback))
   in
   rebuild q ~like:(Option.get !like) ys
 
@@ -485,9 +492,9 @@ let custom_transpose p q f ~transpose args =
           let this = "in the transpose's result"
           and that = "in the arguments" in
           same_leaves ~placed:Cotangent name p ~this g ~that x;
-          values p g
+          values ~by:name p g
         in
-        (values q y, transposed))
+        (values ~by:name q y, transposed))
   in
   rebuild q ~like:(Option.get !like) ys
 
@@ -774,10 +781,10 @@ let scan_named name c x y f ~init xs =
         let carry', ys = f carry r in
         same_carry name c ~received:carry carry';
         ys_like := Some ys;
-        Array.append (values c carry') (values y ys))
+        Array.append (values ~by:name c carry') (values ~by:name y ys))
   in
   let ys_like = Option.get !ys_like in
-  let ny = Array.length (values y ys_like) in
+  let ny = Array.length (values ~by:name y ys_like) in
   let r =
     run
       (Scan
@@ -830,7 +837,7 @@ let iterate_named name c ~max ~until f init =
         let carry = rebuild c ~like:init (slice vs 0 nc) in
         let carry' = f carry in
         same_carry name c ~received:carry carry';
-        let c' = values c carry' in
+        let c' = values ~by:name c carry' in
         (* [until] reads the carry [f] returns before the trace's own check
            of its results, so the carry is checked here, against the
            interpretation of the variables [f] was given. *)
@@ -883,7 +890,7 @@ let switch_named name s (index : _ Nx.int32_t) branches =
         Trace.trace ~entry:true Staged ~name [||] (fun _ ->
             let y = b () in
             likes.(k) <- Some y;
-            values s y))
+            values ~by:name s y))
       branches
   in
   let likes = Array.map Option.get likes in
@@ -920,7 +927,7 @@ let switch_named name s (index : _ Nx.int32_t) branches =
       (Switch
          { name; index = V index; branches = programs; captures; seeds = [||] })
   in
-  rebuild s ~like (slice r 0 (Array.length (values s like)))
+  rebuild s ~like (slice r 0 (Array.length (values ~by:name s like)))
 
 let switch s index branches =
   accept "Rune.switch" index;
@@ -1063,7 +1070,7 @@ let root_named name ?linear_solve x ~residual solve =
     Trace.trace ~entry:true Staged ~name [||] (fun _ ->
         let y = solve () in
         like := Some y;
-        values x y)
+        values ~by:name x y)
   in
   let y0 = Option.get !like in
   (* The space the operators act on: the solution's arrays, contiguous. *)
@@ -1075,7 +1082,7 @@ let root_named name ?linear_solve x ~residual solve =
         let (F f) = form v in
         let shape = Nx_array.Layout.shape f.layout in
         F { f with layout = Nx_array.Layout.contiguous shape })
-      (values x y_like)
+      (values ~by:name x y_like)
   in
   let nx = Array.length forms in
   let point vs = rebuild x ~like:y_like vs in
@@ -1088,7 +1095,7 @@ let root_named name ?linear_solve x ~residual solve =
         let r = residual (point vs) in
         same_leaves name x ~this:"in the residual's result" r
           ~that:"in the solution" (point vs);
-        values x r)
+        values ~by:name x r)
   in
   if Program.reads_lanes ~index:false residual_p then
     invalid_argf
@@ -1167,7 +1174,7 @@ let root_named name ?linear_solve x ~residual solve =
         in
         match linear_solve with
         | Some solve ->
-            values x
+            values ~by:name x
               (solve (fun v -> point (op (arguments name x v))) (point bs))
         | None -> dense name forms op bs)
   in
@@ -1261,7 +1268,7 @@ let traced ~constants name a r f args forms totals =
     Trace.trace ~totals ~asked ~constants ~entry:true Jit ~name forms (fun vs ->
         let y = f (rebuild a ~like:args vs) in
         like := Some y;
-        values r y)
+        values ~by:name r y)
   in
   (body, Option.get !like, !asked)
 
@@ -1282,7 +1289,7 @@ let results r like =
    so a transformation around it evaluates the program over its values; with
    none, its compiled form runs. *)
 let call name t a r f args =
-  let leaves, skeleton = Ptree.flatten a args in
+  let leaves, skeleton = Ptree.flatten_by ~by:name a args in
   accept_leaves name leaves;
   let args_v = Array.of_list (List.map (fun (Nx.P y) -> V y) leaves) in
   let paths () =
@@ -1338,7 +1345,7 @@ let footprint (type a b d) (s : (a -> b, d) Ptree.fn) (f : a -> b) (x : a) =
   | Arg (_, Arg _) ->
       invalid_argf "%s: the signature has more than one argument" name
   | Arg (a, Returns r) ->
-      let leaves, _ = Ptree.flatten a x in
+      let leaves, _ = Ptree.flatten_by ~by:name a x in
       accept_forms name leaves;
       let forms = Jit.stand_ins leaves in
       let body, _, _ = traced ~constants:Trace.Keep name a r f x forms [||] in
@@ -1385,7 +1392,7 @@ let remat_named name s =
             (fun vs ->
               let y = u.apply f (rebuild a ~like:args vs) in
               like := Some y;
-              values u.result y)
+              values ~by:name u.result y)
         in
         let y = Option.get !like in
         let out =
@@ -1399,7 +1406,7 @@ let remat_named name s =
                })
         in
         rebuild u.result ~like:y
-          (slice out 0 (Array.length (values u.result y))))
+          (slice out 0 (Array.length (values ~by:name u.result y))))
 
 let remat s = remat_named "Rune.remat" s
 
@@ -1410,7 +1417,7 @@ let remat s = remat_named "Rune.remat" s
 let lanes_of name s args =
   let lengths =
     List.rev
-      (Ptree.fold s
+      (Ptree.fold_by ~by:name s
          (fun p v acc ->
            accept name v;
            match Nx.shape v with
@@ -1437,6 +1444,7 @@ let vmap_named name ?axis s =
         let n = lanes_of name a args in
         Vmap.run ~name ~axis n (fun i ->
             let y = u.apply f (Ptree.map a (fun _ x -> Vmap.lane i x) args) in
+            walked ~by:name u.result y;
             Ptree.map u.result
               (fun _ y ->
                 Program.returned ~by:(Nx.Prim.named i) i y;
@@ -1450,7 +1458,7 @@ type program = Program.t
 
 (* [f]'s trace at [args], as jit's: over C-order stand-ins. *)
 let staged name a r f args =
-  let leaves, _ = Ptree.flatten a args in
+  let leaves, _ = Ptree.flatten_by ~by:name a args in
   accept_forms name leaves;
   let body, like, _ =
     traced ~constants:Trace.As_is name a r f args (Jit.stand_ins leaves) [||]

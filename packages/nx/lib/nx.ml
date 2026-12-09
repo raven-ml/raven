@@ -729,7 +729,10 @@ let cast_by (type v s w r d) ~by (dt : (w, r) D.t) (x : (v, s, d) t) :
   | Some Type.Equal ->
       Prim.alive ~by x;
       x
-  | None -> Eval.apply1 ~by Cast dt x
+  | None -> (
+      match Eval.recast ~by dt x with
+      | Some y -> y
+      | None -> Eval.apply1 ~by Cast dt x)
 
 let cast dt x = cast_by ~by:"Nx.cast" dt x
 
@@ -8380,11 +8383,11 @@ module Ptree = struct
               Prim.alive ~by a;
               a)
     in
-    map s at x
+    map_by ~by:"Nx.Ptree.donate" s at x
 
   (* [x]'s arrays as operands, in walk order. *)
-  let operands s x =
-    List.rev (fold s (fun _ a acc -> Value.Any a :: acc) x [])
+  let operands ~by s x =
+    List.rev (fold_by ~by s (fun _ a acc -> Value.Any a :: acc) x [])
 
   (* The vector's arrays are the float and complex ones: [components dt a] is
      [a]'s real components at [dt], a complex array's real then imaginary parts,
@@ -8417,13 +8420,13 @@ module Ptree = struct
   (* Where a 0-d result over [x]'s arrays lies: at the first array's
      placement in walk order, whole on each of its devices. *)
   let first_placement (type d) ~by s x : d Devices.placement =
-    match (operands s x : d Value.any list) with
+    match (operands ~by s x : d Value.any list) with
     | Value.Any a :: _ -> beside a
     | [] -> invalid_argf "%s: the structure holds no array to lie beside" by
 
   let dot (type c d) s (dt : (float, c) dtype) x y : (float, c, d) tensor =
     let by = "Nx.Ptree.dot" in
-    alive_all ~by (operands s x @ operands s y);
+    alive_all ~by (operands ~by s x @ operands ~by s y);
     let read = Donate.lent in
     let acc = ref (fill ~by (first_placement ~by s x) dt [||] 0.) in
     let term : type v r.
@@ -8445,14 +8448,14 @@ module Ptree = struct
      representable, computed at [dt]'s carrier, float32 for a narrower float. *)
   let norm (type c d) s (dt : (float, c) dtype) x : (float, c, d) tensor =
     let by = "Nx.Ptree.norm" in
-    alive_all ~by (operands s x);
+    alive_all ~by (operands ~by s x);
     let read = Donate.lent in
     let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
     let add_components _ a acc =
       List.rev_append (components ~by w (read a)) acc
     in
     let xs =
-      fold s add_components x [] |> List.filter (fun u -> numel u > 0)
+      fold_by ~by s add_components x [] |> List.filter (fun u -> numel u > 0)
     in
     let p = first_placement ~by s x in
     let zero = fill ~by p w [||] 0. and one = fill ~by p w [||] 1. in
@@ -8478,7 +8481,7 @@ module Ptree = struct
   let scale (type d) s (k : (float, _, d) tensor) x =
     let by = "Nx.Ptree.scale" in
     factor ~by k;
-    alive_all ~by (Value.Any k :: operands s x);
+    alive_all ~by (Value.Any k :: operands ~by s x);
     let read = Donate.lent in
     let k = read k in
     let f : type v r. Path.t -> (v, r, d) tensor -> (v, r, d) tensor =
@@ -8486,12 +8489,12 @@ module Ptree = struct
       let a = read a in
       Option.value ~default:a (scaled ~by k a)
     in
-    map s f x
+    map_by ~by s f x
 
   let axpy (type d) s (k : (float, _, d) tensor) x y =
     let by = "Nx.Ptree.axpy" in
     factor ~by k;
-    alive_all ~by ((Value.Any k :: operands s x) @ operands s y);
+    alive_all ~by ((Value.Any k :: operands ~by s x) @ operands ~by s y);
     let read = Donate.lent in
     let k = read k in
     let f : type v r.
@@ -8507,7 +8510,7 @@ module Ptree = struct
 
   (* The arrays of [x], a value of [U], in walk order: at its parameter's
      positions, and its fixed ones too where [fixed]. *)
-  let arrays (type v s d) (module U : S) ~fixed
+  let arrays (type v s d) ~(kept : (d, d) visitor) (module U : S) ~fixed
       (x : ((v, s, d) tensor, d) U.t) =
     let seen = ref [] in
     let note a =
@@ -8515,8 +8518,9 @@ module Ptree = struct
       a
     in
     let noted =
-      if fixed then { tensor = (fun _ a -> note a); report = (fun _ _ -> ()) }
-      else keep
+      if fixed then
+        { by = kept.by; tensor = (fun _ a -> note a); report = unreported }
+      else kept
     in
     ignore (walk (module U) note noted x);
     List.rev !seen
@@ -8531,24 +8535,35 @@ module Ptree = struct
         Prim.alive ~by:(Format.asprintf "%s: %a" by pp_path path) a;
       Eval.place ~by p (Donate.lent a)
     in
-    walk_fixed walk { tensor; report = (fun _ _ -> ()) } x
+    walk_fixed walk { by; tensor; report = (fun _ _ -> ()) } x
 
   (* [U]'s positions walked as fixed arrays. [U.walk] reaches every array at its
      own set, so all are checked before any moves. *)
   let place (type v s d e) (module U : S) (p : e Placement.t)
       (x : ((v, s, d) tensor, d) U.t) : ((v, s, e) tensor, e) U.t =
     let by = "Nx.Ptree.place" in
-    alive_all ~by (arrays (module U) ~fixed:true x);
+    alive_all ~by (arrays ~kept:(kept ~by) (module U) ~fixed:true x);
     placed ~by (fun c x -> Walk.under U.walk Walk.tensor c x) p x
 
   let place_fixed (walk : 'a 'b. ('a, 'b, 'd, 'e) Walk.cursor -> 's -> 't) p x =
     placed ~by:"Nx.Ptree.place_fixed" walk p x
 
+  (* [Ptree.cast]'s visitor, made once. *)
+  let cast_kept = { by = "Nx.Ptree.cast"; tensor = same; report = unreported }
+
   let cast (type v s w r d) (module U : S) (dt : (w, r) dtype)
       (x : ((v, s, d) tensor, d) U.t) : ((w, r, d) tensor, d) U.t =
-    let by = "Nx.Ptree.cast" in
-    alive_all ~by (arrays (module U) ~fixed:false x);
-    walk (module U) (fun a -> cast_by ~by dt (Donate.lent a)) keep x
+    let by = cast_kept.by in
+    alive_all ~by (arrays ~kept:cast_kept (module U) ~fixed:false x);
+    (* A value of a representation that walks is its walk at [dt], at its own
+       dtype too, so that a walk that refuses names [Nx.Ptree.cast] and its
+       path. *)
+    let leaf v p a =
+      match rewalk v p dt a with
+      | Some y -> y
+      | None -> cast_by ~by dt (Donate.lent a)
+    in
+    U.walk { Value.path = Path.root; leaf; visitor = cast_kept } x
 end
 
 (* Each datum of a check, and how to read its elements as 0-d values. *)
@@ -8567,7 +8582,7 @@ let stand_ins =
 let check s ok data fail =
   let by = "Nx.check" in
   let target = shape ok in
-  let leaves = fst (Ptree.flatten s data) in
+  let leaves = fst (Ptree.flatten_by ~by s data) in
   List.iter
     (fun (P x) ->
       let fits =
@@ -8619,7 +8634,7 @@ let check s ok data fail =
 let associative_scan ?axis:(a = 0) s f x =
   let by = "Nx.associative_scan" in
   let flat y =
-    let leaves, k = Ptree.flatten s y in
+    let leaves, k = Ptree.flatten_by ~by s y in
     (Array.of_list (List.map (fun (P t) -> Value.Any t) leaves), k)
   in
   let structure states =
@@ -8998,6 +9013,22 @@ module Prim = struct
   type ('v, 's, +'d) payload = ('v, 's, 'd) Value.payload = ..
 
   let interpret = Eval.interpret
+
+  type walker = Value.walker = {
+    walk :
+      'v 's 'w 'r 'a 'b 'd 'e.
+      by:string ->
+      ('a, 'b, 'd, 'e) Ptree.Walk.cursor ->
+      ('w, 'r) dtype ->
+      ('v, 's, 'd) Value.t ->
+      ('w, 'r, 'e) Value.t;
+  }
+
+  type answer = Eval.answer = {
+    answer : 'r. by:string -> 'r Value.prim -> 'r option;
+  }
+
+  let represent = Eval.represent
   let inert = Eval.inert
   let traced = Eval.traced
   let twinned = Eval.twinned

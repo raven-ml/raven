@@ -779,9 +779,11 @@ let traced i form payload =
 
 let twinned i c payload =
   (match Atomic.get i.state with
-  | Inert _ ->
+  | Representation _ ->
       invalid_argf
-        "Nx.Prim.twinned: %s is inert, so no call would read the twin" i.name
+        "Nx.Prim.twinned: %s is a representation, so no call would read the \
+         twin"
+        i.name
   | Live | Returned -> ());
   Traced
     {
@@ -794,7 +796,9 @@ let twinned i c payload =
     }
 
 let live o =
-  match Atomic.get o.state with Live -> true | Returned | Inert _ -> false
+  match Atomic.get o.state with
+  | Live -> true
+  | Returned | Representation _ -> false
 
 (* Whether [o]'s handler is around the caller with no [Extent] handler
    between them. *)
@@ -818,9 +822,9 @@ let owner (type v s d) (x : (v, s, d) t) =
   | Array _ | Shards _ | Handle _ -> None
 
 (* What [deliver] and [unreached] refuse of one operand wherever they are
-   called: a traced value whose owner has returned or is inert, then a dead one.
-   A live owner's value is refused only where its handler is not around the
-   caller, which this does not ask. *)
+   called: a traced value whose owner has returned or is a representation, then
+   a dead one. A live owner's value is refused only where its handler is not
+   around the caller, which this does not ask. *)
 let refusal (type v s d) ~by (x : (v, s, d) t) =
   match x with
   | Traced { owner; _ } when not (live owner) ->
@@ -837,25 +841,86 @@ let unreached ~by op =
     op;
   run ~by op
 
-(* An inert interpretation gets no handler, so that no operation is delivered to
-   it and it is around none. The record needs a rule: this one does what an
-   operation that no handler answered does, which refuses its operand. *)
-let inert ~name refusal =
-  let state = Atomic.make (Inert refusal) in
+(* Representations
+
+   A representation gets no handler, so that no operation is delivered to it and
+   it is around none: {!dispatch} asks its answer at the call. The record needs
+   a rule: this one does what an operation that no handler answered does, which
+   refuses its operand. *)
+type answer = { answer : 'r. by:string -> 'r prim -> 'r option }
+
+let represent ~name ~refusal ?walk { answer } =
+  let cases = Atomic.make ([] : (string * Value.report) list) in
+  let state = Atomic.make (Representation { refusal; answer; walk; cases }) in
   let rule _ ~by op = unreached ~by op in
   let rec i = { name; reach = Values; rule; state; self = Some i } in
   i
 
-let dispatch ~by op =
+let inert ~name refusal =
+  represent ~name ~refusal { answer = (fun ~by:_ _ -> None) }
+
+(* The representation an operation goes to: the owner of the first of its traced
+   operands whose interpretation is not live, where that operand lives and a
+   representation owns it. An operand of a returned interpretation before it, or
+   a dead one of its own, is refused as it is alone. It allocates nothing where
+   it finds none. *)
+type seek = Seeking | Passed | Found of representation
+
+let representation op =
+  Prim.fold
+    (fun () seek x ->
+      match (seek, x) with
+      | Seeking, Traced { owner; _ } -> (
+          match Atomic.get owner.state with
+          | Live -> Seeking
+          | Representation r when Option.is_none (Prim.dead x) -> Found r
+          | Representation _ | Returned -> Passed)
+      | (Seeking | Passed | Found _), _ -> seek)
+    () Seeking op
+
+let rec dispatch : type r. by:string -> r prim -> r =
+ fun ~by op ->
   if quiet () && (Exec.is_local op || not (Prim.exists is_traced op)) then
     run ~by op
   else
-    let e = Receive { by; op = Some op } in
-    match Effect.perform e with
-    | r -> r
-    | exception Effect.Unhandled e' when Obj.repr e' == Obj.repr e ->
-        (match e with Receive cell -> cell.op <- None | _ -> ());
-        unreached ~by op
+    match represented ~by op with
+    | Some r -> r
+    | None -> (
+        let e = Receive { by; op = Some op } in
+        match Effect.perform e with
+        | r -> r
+        | exception Effect.Unhandled e' when Obj.repr e' == Obj.repr e ->
+            (match e with Receive cell -> cell.op <- None | _ -> ());
+            unreached ~by op)
+
+(* [op]'s result where it goes to a representation that gives it one: a
+   placement is the walk of a representation that has one, placing each part;
+   any other operation, and a placement without a walk, is the representation's
+   answer. A refused operation is [None]: its operand is then refused where any
+   traced operand is. *)
+and represented : type r. by:string -> r prim -> r option =
+ fun ~by op ->
+  match (representation op, op) with
+  | (Seeking | Passed), _ -> None
+  | Found { walk = Some _; _ }, Place (p, x) ->
+      let tensor _ a = dispatch ~by (Place (p, Donate.lent a)) in
+      Ptree.rewalk
+        { by; tensor; report = (fun _ _ -> ()) }
+        Ptree.Path.root (Prim.dtype x) x
+  | Found r, _ -> r.answer ~by op
+
+(* [x] at [dt] where a representation with a walk owns it: the walk rebuilds it
+   over the parts it has. Without a walk the cast is [None], an operation that
+   goes to the answer. It allocates nothing for any other value. *)
+let recast ~by dt x =
+  match x with
+  | Array _ | Shards _ | Handle _ -> None
+  | Traced { owner; _ } -> (
+      match Atomic.get owner.state with
+      | Live | Returned | Representation { walk = None; _ } -> None
+      | Representation { walk = Some _; _ } ->
+          Prim.alive ~by x;
+          Ptree.rewalk (Ptree.kept ~by) Ptree.Path.root dt x)
 
 (* Composites *)
 
