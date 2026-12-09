@@ -270,7 +270,7 @@ let test_bfloat16 () =
   Array.iteri (fun i w -> gap := Float.max !gap (Float.abs (w -. four.(i)))) one;
   expect (Printf.sprintf "largest gap %h" !gap)
   @@ __POS_OF__ {|
-    largest gap 0x1.9p-5
+    largest gap 0x1.a1p-6
   |}
 
 (* One row projection at bfloat16: [x] of ones against a column of [1, 2^-8,

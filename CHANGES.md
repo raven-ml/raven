@@ -1009,6 +1009,15 @@ The changes most ported code meets:
 
 New:
 
+- `Fn.silu`, `gelu`, `gelu_approx`, `elu` and `leaky_relu` compute narrow
+  floats at float32 and round once: `silu` was up to 41 ulps off at bfloat16.
+  `gelu` and `gelu_approx` keep their lower tails, which cancelled to `-0.`,
+  and no longer overflow near the largest float; `silu`, `gelu` and
+  `gelu_approx` are `-0.` at `-inf`, where they were NaN, and their
+  derivatives `1` and `0` at the infinities in reverse and forward mode,
+  where `silu`'s and `gelu_approx`'s were NaN. Eagerly `gelu` takes about 6
+  times as long, the cost of `Nx.ndtr`'s tail, `silu` about 2 times and
+  `gelu_approx` 1.5 times; compiled, they fuse into the kernels they did.
 - A call's `Cache_index.t` is `lanes` over a room, `make` from a table and
   written slots per store, or `whole` and `packed`, each with a room of no
   slots; a model reads `positions` alone.

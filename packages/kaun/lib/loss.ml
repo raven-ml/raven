@@ -59,12 +59,10 @@ let check_logits ~fn logits =
   shape
 
 (* Half and quarter precision floats cannot hold a log-sum-exp over a large
-   vocabulary: the log-probabilities and their reduction run in a float32 island
-   and only the result comes back down. The cast sits inside the loss so a
-   compiler fuses it into the reduction instead of holding float32 logits. *)
-let low_precision : type b. (float, b) Nx.dtype -> bool = function
-  | Float16 | Bfloat16 | Float8_e4m3fn | Float8_e5m2 | Float4_e2m1fn -> true
-  | Float32 | Float64 -> false
+   vocabulary: the log-probabilities and their reduction run at float32
+   ({!Narrow}) and only the result comes back down. The cast sits inside the
+   loss so a compiler fuses it into the reduction instead of holding float32
+   logits. *)
 
 let softmax_cross_entropy ?(reduction = `Mean) logits targets =
   let fn = "softmax_cross_entropy" in
@@ -73,16 +71,12 @@ let softmax_cross_entropy ?(reduction = `Mean) logits targets =
   if targets_shape <> logits_shape then
     invalid_argf fn "targets shape %s does not match logits shape %s"
       (shape_str targets_shape) (shape_str logits_shape);
-  let loss : type c.
-      (float, c, _) Nx.t -> (float, c, _) Nx.t -> (float, c, _) Nx.t =
-   fun logits targets ->
-    let log_probs = Nx.log_softmax logits in
-    reduce reduction (Nx.neg (Nx.sum ~axes:[ -1 ] (Nx.mul targets log_probs)))
+  let loss c =
+    let log_probs = Nx.log_softmax (Nx.cast c logits) in
+    reduce reduction
+      (Nx.neg (Nx.sum ~axes:[ -1 ] (Nx.mul (Nx.cast c targets) log_probs)))
   in
-  let dt = Nx.dtype logits in
-  if low_precision dt then
-    Nx.cast dt (loss (Nx.cast Nx.float32 logits) (Nx.cast Nx.float32 targets))
-  else loss logits targets
+  Narrow.wide (Nx.dtype logits) { f = loss }
 
 let softmax_cross_entropy_sparse ?(reduction = `Mean) logits labels =
   let fn = "softmax_cross_entropy_sparse" in
@@ -92,14 +86,11 @@ let softmax_cross_entropy_sparse ?(reduction = `Mean) logits labels =
   if labels_shape <> batch_shape then
     invalid_argf fn "labels shape %s does not match logits batch shape %s"
       (shape_str labels_shape) (shape_str batch_shape);
-  let loss : type c. (float, c, _) Nx.t -> (float, c, _) Nx.t =
-   fun logits ->
-    let log_probs = Nx.log_softmax logits in
+  let loss c =
+    let log_probs = Nx.log_softmax (Nx.cast c logits) in
     let picked =
       Nx.take_along_axis ~axis:(-1) (Nx.unsqueeze ~axes:[ -1 ] labels) log_probs
     in
     reduce reduction (Nx.neg (Nx.squeeze ~axes:[ -1 ] picked))
   in
-  let dt = Nx.dtype logits in
-  if low_precision dt then Nx.cast dt (loss (Nx.cast Nx.float32 logits))
-  else loss logits
+  Narrow.wide (Nx.dtype logits) { f = loss }

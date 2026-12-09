@@ -32,13 +32,6 @@ let init ?(shift = true) ~features at =
   ( { gamma = ones (); beta },
     { Stats.mean = zeros (); var = ones () } )
 
-(* Half and quarter precision floats are too coarse for eval mode's affine
-   from running statistics: it runs in a float32 island and rounds once.
-   Wider dtypes keep their own arithmetic. *)
-let low_precision : type b. (float, b) Nx.dtype -> bool = function
-  | Float16 | Bfloat16 | Float8_e4m3fn | Float8_e5m2 | Float4_e2m1fn -> true
-  | Float32 | Float64 -> false
-
 let apply (type b s d) ?(momentum = 0.99) ?(eps = 1e-5)
     (p : ((float, b, d) Nx.t, d) t) (stats : ((float, s, d) Nx.t, d) Stats.t)
     ~training (x : (float, b, d) Nx.t) =
@@ -94,14 +87,13 @@ let apply (type b s d) ?(momentum = 0.99) ?(eps = 1e-5)
       let y = Nx.mul n gamma in
       match beta with None -> y | Some beta -> Nx.add y beta
     in
-    (* The statistics are cast once, to the dtype the affine computes in. *)
+    (* Half and quarter precision floats are too coarse for the affine from
+       running statistics: it runs at float32 ({!Narrow}) and rounds once. The
+       statistics are cast once, to the dtype the affine computes in. *)
     let mean = Nx.reshape pshape stats.Stats.mean
     and var = Nx.reshape pshape stats.var in
-    let dt = Nx.dtype x in
-    if not (low_precision dt) then
-      (affine x (Nx.cast dt mean) (Nx.cast dt var) gamma beta, stats)
-    else
-      let up v = Nx.cast Nx.float32 v in
-      ( Nx.cast dt
-          (affine (up x) (up mean) (up var) (up gamma) (Option.map up beta)),
-        stats )
+    let at c =
+      let up v = Nx.cast c v in
+      affine (up x) (up mean) (up var) (up gamma) (Option.map up beta)
+    in
+    (Narrow.wide (Nx.dtype x) { f = at }, stats)

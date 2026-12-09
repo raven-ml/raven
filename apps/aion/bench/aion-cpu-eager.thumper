@@ -5,16 +5,22 @@
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
 # forced: blessed under load 1.4 on 2 cores
+# pending: wall_time of cpu-eager/embed/base/1, to record on a quiet machine
+# pending: wall_time of cpu-eager/posterior/base/1, to record on a quiet machine
+# pending: wall_time of cpu-eager/generate/base/1, to record on a quiet machine
+# pending: wall_time of cpu-eager/codec/image/1, to record on a quiet machine
+# pending: wall_time of cpu-eager/codec/spectrum/1, to record on a quiet machine
+# pending: wall_time of cpu-eager/codec/spectrum-decode/1, to record on a quiet machine
 
-cpu-eager/codec/image/1	alloc_words	exact	137157
+cpu-eager/codec/image/1	alloc_words	exact	137645
 cpu-eager/codec/image/1	wall_time	batch=1	n=3	2.598e-01	2.595e-01 2.598e-01 2.600e-01
-cpu-eager/codec/spectrum-decode/1	alloc_words	exact	151227
+cpu-eager/codec/spectrum-decode/1	alloc_words	exact	159121
 cpu-eager/codec/spectrum-decode/1	wall_time	batch=1	n=3	4.913e-02	4.858e-02 4.913e-02 4.972e-02
-cpu-eager/codec/spectrum/1	alloc_words	exact	329328
+cpu-eager/codec/spectrum/1	alloc_words	exact	344913
 cpu-eager/codec/spectrum/1	wall_time	batch=1	n=3	1.458e-01	1.454e-01 1.458e-01 1.460e-01
-cpu-eager/embed/base/1	alloc_words	exact	222115
+cpu-eager/embed/base/1	alloc_words	exact	223503
 cpu-eager/embed/base/1	wall_time	batch=1	n=3	8.334e-01	8.293e-01 8.334e-01 8.354e-01
-cpu-eager/generate/base/1	alloc_words	exact	7296555
+cpu-eager/generate/base/1	alloc_words	exact	7341745
 cpu-eager/generate/base/1	wall_time	batch=1	n=3	4.489e+00	4.483e+00 4.489e+00 4.505e+00
-cpu-eager/posterior/base/1	alloc_words	exact	602673
+cpu-eager/posterior/base/1	alloc_words	exact	606289
 cpu-eager/posterior/base/1	wall_time	batch=1	n=3	5.641e-01	5.639e-01 5.641e-01 5.651e-01

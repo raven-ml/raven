@@ -12,10 +12,11 @@ let ninf = Float.neg_infinity
 (* The unit roundoff of float64. *)
 let u = Float.ldexp 1. (-53)
 let sigmoid x = 1. /. (1. +. Float.exp (-.x))
-let gauss_cdf x = 0.5 *. (1. +. Float.erf (x /. Float.sqrt 2.))
+
+(* [erfc] keeps the lower tail's relative precision, where [1 + erf] cancels. *)
+let gauss_cdf x = 0.5 *. Float.erfc (-.x /. Float.sqrt 2.)
 let gauss_pdf x = Float.exp (-.x *. x /. 2.) /. Float.sqrt (2. *. Float.pi)
 let sqrt_2_over_pi = Float.sqrt (2. /. Float.pi)
-let gelu_ref x = x *. gauss_cdf x
 
 let gelu_approx_ref x =
   0.5 *. x
@@ -141,6 +142,252 @@ let forward_mode (name, f, f') =
             (d *. v) got.(i))
     forward_points
 
+(* Narrow floats *)
+
+(* [v] rounded to float32: fn.mli computes a narrow float's parameters at
+   float32. *)
+let f32 v = Int32.float_of_bits (Int32.bits_of_float v)
+
+(* [k] units in the last place of a float32 result [v], normal or subnormal. *)
+let ulps k v = k *. (Float.ldexp (Float.abs v) (-23) +. Float.ldexp 1. (-149))
+let slope = 0.1
+let alpha = 1.7
+
+(* Each activation with its definition in float64, computed here from its
+   formula's limits and stable forms, and a bound on the error of its float32
+   computation at a finite [x], from the bounds nx.mli states: [exp] 2 ulps,
+   [expm1] 1, [Nx.sigmoid] and [Nx.softplus] 3, [Nx.ndtr] 16, and half an ulp
+   for each product. A product by a subnormal [sigmoid x] or [ndtr x] carries
+   [|x|] times its absolute error. [gelu_approx]'s argument [2u] rounds about
+   six times, which [sigmoid] carries as [|2u|] times its relative error. [0.1]
+   and [1.7] round in bfloat16, float16 and the 8-bit floats. *)
+type activation = {
+  name : string;
+  f : 's. (float, 's, Nx.host) Nx.t -> (float, 's, Nx.host) Nx.t;
+  exact : (float -> float) -> float -> float;
+  error : float -> float;
+}
+
+(* [x / (1 + exp (-z))] for [z] of [x]'s sign, [-0.] at its limit [z = -inf]
+   where the quotient is NaN. *)
+let logistic_times x z = if z = ninf then -0. else x /. (1. +. Float.exp (-.z))
+
+let activations =
+  [
+    {
+      name = "relu";
+      f = Fn.relu;
+      exact = (fun _ x -> if x <= 0. then 0. else x);
+      error = (fun _ -> 0.);
+    };
+    {
+      name = "leaky_relu";
+      f = (fun x -> Fn.leaky_relu ~negative_slope:slope x);
+      exact = (fun p x -> if x > 0. then x else p slope *. x);
+      error = (fun x -> ulps 0.5 (f32 slope *. x));
+    };
+    {
+      name = "elu";
+      f = (fun x -> Fn.elu ~alpha x);
+      exact = (fun p x -> if x > 0. then x else p alpha *. Float.expm1 x);
+      error = (fun x -> ulps 2. (f32 alpha *. Float.expm1 x));
+    };
+    {
+      name = "gelu";
+      f = Fn.gelu;
+      exact = (fun _ x -> if x = ninf then -0. else x *. gauss_cdf x);
+      error =
+        (fun x -> ulps 17. (x *. gauss_cdf x) +. (Float.abs x *. ulps 16. 0.));
+    };
+    {
+      name = "gelu_approx";
+      f = Fn.gelu_approx;
+      exact =
+        (fun _ x ->
+          let u = sqrt_2_over_pi *. (x +. (0.044715 *. x *. x *. x)) in
+          logistic_times x (2. *. u));
+      error =
+        (fun x ->
+          let u = sqrt_2_over_pi *. (x +. (0.044715 *. x *. x *. x)) in
+          let v = logistic_times x (2. *. u) in
+          ulps 4. v
+          +. (Float.abs v *. Float.abs (2. *. u) *. Float.ldexp 6. (-24))
+          +. (Float.abs x *. ulps 3. 0.));
+    };
+    {
+      name = "silu";
+      f = Fn.silu;
+      exact = (fun _ x -> logistic_times x x);
+      error =
+        (fun x -> ulps 4. (logistic_times x x) +. (Float.abs x *. ulps 3. 0.));
+    };
+    {
+      name = "softplus";
+      f = Fn.softplus;
+      exact =
+        (fun _ x -> Float.log1p (Float.exp (-.Float.abs x)) +. Float.max x 0.);
+      error =
+        (fun x ->
+          ulps 3. (Float.log1p (Float.exp (-.Float.abs x)) +. Float.max x 0.));
+    };
+  ]
+
+(* The error bound, nothing where [x] is not finite: there the result is the
+   definition's limit. *)
+let error a x = if Float.is_finite x then a.error x else 0.
+
+type dtype = Dtype : string * (float, 's) Nx.dtype -> dtype
+
+let narrow =
+  [
+    Dtype ("bfloat16", Nx.bfloat16);
+    Dtype ("float16", Nx.float16);
+    Dtype ("float8_e4m3fn", Nx.float8_e4m3fn);
+    Dtype ("float8_e5m2", Nx.float8_e5m2);
+    Dtype ("float4_e2m1fn", Nx.float4_e2m1fn);
+  ]
+
+(* Every value of [dt], as the bits of each of its patterns. *)
+let every (type s) (dt : (float, s) Nx.dtype) =
+  let n = 1 lsl Nx.Dtype.bits dt in
+  let patterns c = Nx.bitcast dt (Nx.create c [| n |] (Array.init n Fun.id)) in
+  match Nx.Dtype.bits dt with
+  | 16 -> patterns Nx.uint16
+  | 8 -> patterns Nx.uint8
+  | _ -> patterns Nx.uint4
+
+(* The values of [dt] in order, [-0.] just below [+0.]: the position of each
+   element's bits. *)
+let order (type s) (dt : (float, s) Nx.dtype) y =
+  let read c = Nx.to_array (Nx.bitcast c y) in
+  let bits =
+    match Nx.Dtype.bits dt with
+    | 16 -> read Nx.uint16
+    | 8 -> read Nx.uint8
+    | _ -> read Nx.uint4
+  in
+  let sign = 1 lsl (Nx.Dtype.bits dt - 1) in
+  Array.map
+    (fun b -> if b land sign <> 0 then -(b land (sign - 1)) - 1 else b)
+    bits
+
+let narrowed dt vs = Nx.cast dt (Nx.create Nx.float64 [| Array.length vs |] vs)
+
+(* Every value [x] of the format through each activation, eagerly and compiled:
+   the float32 computation, within [error x] of the exact value [v], rounded
+   once, lies between [v - error x] and [v + error x] rounded, on [v]'s side of
+   zero, [-0.] or [+0.] where it rounds to zero, and is a NaN where [v] is one.
+   Each activation is [v]'s sign times a product or a sum of terms of that sign,
+   which keeps the sign however it rounds. The host keeps subnormal numbers, so
+   its compiled programs compute as eagerly (rune.mli, Numerics); a device that
+   flushes them would not hold this law where a value is subnormal, and the test
+   runs on the host alone. *)
+let rounds_once (Dtype (_, dt)) =
+  Compiled.here ();
+  let x = every dt in
+  let xs = Nx.to_array (Nx.cast Nx.float64 x) in
+  List.iter
+    (fun a ->
+      let v = Array.map (a.exact f32) xs in
+      let e = Array.map (error a) xs in
+      let rounded d =
+        order dt (narrowed dt (Array.mapi (fun i v -> v +. (d *. e.(i))) v))
+      in
+      (* [order] puts [+0.] at [0] and [-0.] at [-1]. *)
+      let lo =
+        Array.mapi
+          (fun i b -> if Float.sign_bit v.(i) then b else Int.max b 0)
+          (rounded (-1.))
+      and hi =
+        Array.mapi
+          (fun i b -> if Float.sign_bit v.(i) then Int.min b (-1) else b)
+          (rounded 1.)
+      in
+      let check how y =
+        let got = order dt y and values = Nx.to_array y in
+        let bad = ref [] in
+        Array.iteri
+          (fun i x ->
+            let ok =
+              if Float.is_nan v.(i) then Float.is_nan values.(i)
+              else lo.(i) <= got.(i) && got.(i) <= hi.(i)
+            in
+            if not ok then
+              bad :=
+                Printf.sprintf "%h: %h, exact %h" x values.(i) v.(i) :: !bad)
+          xs;
+        let bad = List.rev !bad in
+        equal
+          ~msg:(Printf.sprintf "%s %s: %d values" a.name how (List.length bad))
+          (list string) []
+          (List.filteri (fun i _ -> i < 8) bad)
+      in
+      check "eagerly" (a.f x);
+      check "compiled" (Rune.jit' a.f x))
+    activations
+
+(* At float32, against the definition within the error bound, eagerly and
+   compiled. *)
+let float32_within xs =
+  Compiled.here ();
+  let xs = Array.map f32 xs in
+  let x = Nx.create Nx.float32 [| Array.length xs |] xs in
+  List.iter
+    (fun a ->
+      let check how y =
+        Array.iteri
+          (fun i got ->
+            let v = a.exact f32 xs.(i) in
+            let msg = Printf.sprintf "%s %s at x = %h" a.name how xs.(i) in
+            let e = error a xs.(i) in
+            if Float.is_finite v && e > 0. then equal ~msg (float e) v got
+            else equal ~msg float_exact v got)
+          (Nx.to_array y)
+      in
+      check "eagerly" (a.f x);
+      check "compiled" (Rune.jit' a.f x))
+    activations
+
+(* Each activation at the infinities is its definition's limit there, rounded to
+   the dtype: [silu], [gelu] and [gelu_approx] are [-0.] at [-inf]. *)
+let limits (Dtype (_, dt)) =
+  let p = if Nx.Dtype.bits dt > 32 then Fun.id else f32 in
+  List.iter
+    (fun a ->
+      let x = Nx.create dt [| 2 |] [| infinity; ninf |] in
+      let expected =
+        Nx.to_array (narrowed dt [| a.exact p infinity; a.exact p ninf |])
+      in
+      equal ~msg:a.name (array float_exact) expected (Nx.to_array (a.f x)))
+    activations
+
+(* [x g x]'s derivative [g x + x g' x] tends to [1] at [inf] and to [0] at
+   [-inf], where [x g' x] reads [inf * 0]. It is those values at [1e4] and
+   [-1e4], and at [big], the largest finite float of the dtype, where
+   gelu_approx's [x ^ 2] overflows at float32 and float64, and NaN at NaN: in
+   reverse and forward mode, eagerly and compiled. A zero may be either zero. *)
+let limit_derivatives (Dtype (_, dt), big) =
+  Compiled.here ();
+  let points = [| infinity; ninf; 1e4; -1e4; big; -.big; Float.nan |] in
+  let expected = [| 1.; 0.; 1.; 0.; 1.; 0.; Float.nan |] in
+  let x = Nx.create dt [| Array.length points |] points in
+  let unsigned v = if v = 0. then 0. else v in
+  List.iter
+    (fun (name, f) ->
+      let reverse x = Rune.grad' (fun x -> Nx.sum (f x)) x in
+      let forward x = snd (Rune.jvp' f x (Nx.ones_like x)) in
+      let check how d =
+        equal
+          ~msg:(name ^ " " ^ how)
+          (array float_exact) expected
+          (Array.map unsigned (Nx.to_array d))
+      in
+      check "reverse" (reverse x);
+      check "forward" (forward x);
+      check "reverse compiled" (Rune.jit' reverse x);
+      check "forward compiled" (Rune.jit' forward x))
+    [ ("silu", Fn.silu); ("gelu", Fn.gelu); ("gelu_approx", Fn.gelu_approx) ]
+
 (* Element-wise activations *)
 
 let relu_ref x = if x <= 0. then 0. else x
@@ -171,14 +418,17 @@ let leaky_relu_derivative (slope, xs) =
 
 (* ELU against its definition, at one dtype: the value against [x] or [alpha
    (exp x - 1)] computed in float64, and the derivative against float64 finite
-   differences of that definition. Both read [x] and [alpha] rounded to the
-   dtype, as [Fn.elu] does. The differences stay on [x]'s side of [0], where the
-   derivative jumps from [alpha] to [1], and difference [alpha exp x], which has
-   the definition's slope below [0] without the cancellation against
-   [-alpha]. *)
+   differences of that definition. Both read [x] rounded to the dtype and
+   [alpha] rounded to it or, at a narrower float, to float32, as [Fn.elu] does.
+   The differences stay on [x]'s side of [0], where the derivative jumps from
+   [alpha] to [1], and difference [alpha exp x], which has the definition's
+   slope below [0] without the cancellation against [-alpha]. *)
 let law_elu (type b) (dt : (float, b) Nx.dtype) ~rel ~abs (x, alpha) =
-  let round v = (Nx.to_array (Nx.create dt [| 1 |] [| v |])).(0) in
-  let x = round x and a = round alpha in
+  let round dt v = (Nx.to_array (Nx.create dt [| 1 |] [| v |])).(0) in
+  let x = round dt x in
+  let a =
+    if Nx.Dtype.bits dt < 32 then round Nx.float32 alpha else round dt alpha
+  in
   let f v = if v > 0. then v else a *. Float.expm1 v in
   cover "x > 0" (x > 0.);
   cover "x <= 0" (x <= 0.);
@@ -235,6 +485,21 @@ let elu_edges alpha =
     [| -0.; -.alpha; Float.nan |]
     (Nx.to_array (Fn.elu ~alpha x))
 
+(* [elu (-0.)] is [-0.] at float16, eagerly and compiled. Compiled on one
+   element it gives [+0.]: rune rounds [where (x > 0) 0 x] of a float16 [-0.]
+   cast to float32 to [+0.] at some lengths, one among them. *)
+let float16_negative_zero = Nx.create Nx.float16 [| 1 |] [| -0. |]
+
+let elu_float16_eager () =
+  equal (array float_exact) [| -0. |]
+    (Nx.to_array (Fn.elu float16_negative_zero))
+
+let elu_float16_compiled () =
+  Compiled.here ();
+  let elu x = Fn.elu x in
+  equal (array float_exact) [| -0. |]
+    (Nx.to_array (Rune.jit' elu float16_negative_zero))
+
 (* The derivative is [1] above [0], where [exp x] overflows at [1e3] and
    [infinity], and [alpha exp x] at and below it. *)
 let elu_derivative_edges alpha =
@@ -243,11 +508,44 @@ let elu_derivative_edges alpha =
     [| alpha; alpha; 1.; 1.; 0.; 0.; Float.nan |]
     (Nx.to_array (Rune.grad' (fun x -> Nx.sum (Fn.elu ~alpha x)) x))
 
-(* Each side of a comparison rounds erf or tanh (within 2 ulps), its argument
-   (whose error |z| erf'(z) <= 0.49 or |g| tanh'(g) <= 0.45 damps), the sum with
-   1 and the products once each: within about 5.6u |x| of the exact value, so
-   less than 16u max(1, |x|) from each other. *)
-let gelu_bound x = 16. *. u *. Float.max 1. (Float.abs x)
+(* gelu_approx's sides round a sigmoid (within 3 ulps) or a tanh, and the sums
+   and products of their argument [g], whose error [|g| sigmoid' g <= 0.23]
+   damps. At the drawn [|x| <= 10] each side is within [24u max(1, |x|)] of the
+   exact value, so the two are less than [48u max(1, |x|)] apart. *)
+let gelu_approx_bound x = 48. *. u *. Float.max 1. (Float.abs x)
+
+(* [1 / sqrt 2] as the sum of two floats. *)
+let inv_sqrt2_hi = 0x1.6a09e667f3bcdp-1
+let inv_sqrt2_lo = -0x1.bdd3413b26456p-55
+
+(* [x Φ(x)] to a few ulps: [erfc (z + dz) / 2] with [z + dz = -x / sqrt 2] exact
+   to twice float64's precision, to first order in [dz], [erfc (z + dz) = erfc z
+   - dz (2 / sqrt π) exp (-z^2)]. Rounding [-x / sqrt 2] to one float would cost
+   [Φ] about [x^2] ulps in the lower tail. *)
+let gelu_ref x =
+  let z = -.x *. inv_sqrt2_hi in
+  let dz = Float.fma (-.x) inv_sqrt2_hi (-.z) +. (-.x *. inv_sqrt2_lo) in
+  let two_over_sqrt_pi = 2. /. Float.sqrt Float.pi in
+  x *. 0.5 *. (Float.erfc z -. (dz *. two_over_sqrt_pi *. Float.exp (-.z *. z)))
+
+(* [Fn.gelu] rounds [Nx.ndtr] (within 16 ulps, nx.mli) and a product: within
+   [33u |x Φ(x)|], relative, down to [x = -37], where [x Φ(x)] is still a normal
+   float. The reference is within a few ulps: the two are within [48u] of each
+   other, relative. [(1 + erf (x / sqrt 2)) / 2] cancels in the lower tail and
+   fails this from [x] about [-3]. Where [x Φ(x)] is zero either zero passes:
+   [least], the least tolerance, tells every other pair of floats apart. *)
+let least = Float.ldexp 1. (-1074)
+
+let gelu_relative xs =
+  let got = Nx.to_array (Fn.gelu (vec xs)) in
+  Array.iteri
+    (fun i x ->
+      let v = gelu_ref x in
+      equal
+        ~msg:(Printf.sprintf "at x = %h" x)
+        (float (Float.max (48. *. u *. Float.abs v) least))
+        v got.(i))
+    xs
 
 (* The largest difference is 4.73e-4, near x = -2.6989. *)
 let gelu_approx_is_close xs =
@@ -531,6 +829,56 @@ let () =
              cases "differentiate in forward mode to their derivatives"
                ~id:(fun (name, _, _) -> name)
                derivatives forward_mode;
+             cases
+               "compute a narrow float at float32 and round once, eagerly and \
+                compiled"
+               ~id:(fun (Dtype (name, _)) -> name)
+               narrow rounds_once;
+             prop "at float32, are their definitions within their error bounds"
+               ~examples:
+                 [
+                   [|
+                     -0.;
+                     0.;
+                     Float.nan;
+                     infinity;
+                     ninf;
+                     -5.5;
+                     -6.;
+                     -13.;
+                     -100.;
+                     1e-40;
+                     -1e-40;
+                     3e38;
+                     -3e38;
+                     1.;
+                     -1.;
+                     0.5;
+                   |];
+                 ]
+               (* One length, so each activation compiles once. *)
+               (Gen.array ~size:(Gen.constant 16) Gen.any_float)
+               float32_within;
+             cases "are their limits at the infinities"
+               ~id:(fun (Dtype (name, _)) -> name)
+               [
+                 Dtype ("float64", Nx.float64);
+                 Dtype ("float32", Nx.float32);
+                 Dtype ("bfloat16", Nx.bfloat16);
+                 Dtype ("float16", Nx.float16);
+               ]
+               limits;
+             cases
+               "have derivatives 1 and 0 at the infinities and the largest \
+                floats, and NaN at NaN"
+               ~id:(fun (Dtype (name, _), _) -> name)
+               [
+                 (Dtype ("float64", Nx.float64), Float.max_float);
+                 (Dtype ("float32", Nx.float32), 0x1.fffffep127);
+                 (Dtype ("bfloat16", Nx.bfloat16), 0x1.fep127);
+                 (Dtype ("float16", Nx.float16), 65504.);
+               ]
+               limit_derivatives;
            ];
          group "relu"
            [
@@ -560,6 +908,11 @@ let () =
            @ [
                cases "is -0. at -0., -alpha at negative infinity and NaN at NaN"
                  ~id:string_of_float [ 1.; 2. ] elu_edges;
+               test "is -0. at -0. at float16" elu_float16_eager;
+               xfail
+                 ~reason:
+                   "rune rounds a float16 where of -0. to +0. at some lengths"
+                 (test "is -0. at -0. at float16, compiled" elu_float16_compiled);
                cases "has derivative alpha at 0 and is NaN only at NaN"
                  ~id:string_of_float [ 1.; 2. ] elu_derivative_edges;
                cases "raises on an alpha that is not finite and positive"
@@ -571,17 +924,21 @@ let () =
              ]);
          group "gelu"
            [
-             prop "is 0.5 x (1 + erf (x / sqrt 2))"
+             prop "is x times the standard normal distribution function"
                ~examples:[ [| 0.; -0.; 1000.; -1000. |] ]
-               moderate
-               (agrees ~bound:gelu_bound gelu_ref Fn.gelu);
+               moderate gelu_relative;
+             prop "keeps its relative precision in the lower tail"
+               ~examples:[ [| -37.; -20.; -5.5; -1. |] ]
+               (Gen.array ~size:(Gen.int_range 1 16)
+                  (Gen.float_range (-37.) (-1.)))
+               gelu_relative;
            ];
          group "gelu_approx"
            [
              prop "is the tanh approximation of gelu"
                ~examples:[ [| 0.; -0.; 1000.; -1000. |] ]
                moderate
-               (agrees ~bound:gelu_bound gelu_approx_ref Fn.gelu_approx);
+               (agrees ~bound:gelu_approx_bound gelu_approx_ref Fn.gelu_approx);
              prop "agrees with gelu within 1e-3" ~examples:[ [| -2.6989 |] ]
                (Gen.array ~size:(Gen.int_range 1 16)
                   (Gen.float_range (-20.) 20.))
@@ -589,10 +946,15 @@ let () =
            ];
          group "silu"
            [
-             prop "is x * Nx.sigmoid x"
-               ~examples:[ [| -0.; Float.nan; infinity; ninf; 1000.; -1000. |] ]
+             prop "is x * Nx.sigmoid x above -inf"
+               ~examples:[ [| -0.; Float.nan; infinity; 1000.; -1000. |] ]
                any_floats
-               (bitwise_nx (fun x -> Nx.mul x (Nx.sigmoid x)) Fn.silu);
+               (fun xs ->
+                 bitwise_nx
+                   (fun x -> Nx.mul x (Nx.sigmoid x))
+                   Fn.silu
+                   (Array.of_list
+                      (List.filter (fun x -> x <> ninf) (Array.to_list xs))));
            ];
          group "softplus"
            [

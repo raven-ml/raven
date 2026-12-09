@@ -4,6 +4,7 @@
 # machine: 83e4f30ba5340e6b
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# pending: wall_time of Whisper/minute-cpu/tiny, to record on a quiet machine
 
-Whisper/minute-cpu/tiny	alloc_words	exact	12406304
+Whisper/minute-cpu/tiny	alloc_words	exact	12830546
 Whisper/minute-cpu/tiny	wall_time	batch=1	n=5	1.388e+00	1.378e+00 1.379e+00 1.388e+00 1.391e+00 1.411e+00

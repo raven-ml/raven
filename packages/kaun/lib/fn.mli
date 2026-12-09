@@ -10,7 +10,13 @@
     of its argument, is meant for floating-point tensors, and is differentiable
     through Rune in both reverse and forward mode. The general functions models
     also use are in {!Nx}: {!Nx.sigmoid}, {!Nx.tanh}, {!Nx.softmax} and
-    {!Nx.log_softmax}. *)
+    {!Nx.log_softmax}.
+
+    At a float narrower than [float32] (bfloat16, float16 and the 8- and 4-bit
+    floats) each element-wise activation computes at [float32], its constants
+    and parameters included, and rounds its result once to the argument's dtype,
+    as {!Nx}'s own activations do. Composed of several operations at the narrow
+    dtype it would round at each of them. *)
 
 (** {1:elementwise Element-wise activations} *)
 
@@ -38,19 +44,27 @@ val elu : ?alpha:float -> (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
     Raises [Invalid_argument] if [alpha] is not finite and positive. *)
 
 val gelu : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
-(** [gelu x] is the exact Gaussian error linear unit [x * Φ(x)], computed as
-    [0.5 * x * (1 + erf(x / sqrt 2))] where [Φ] is the standard normal CDF.
+(** [gelu x] is the exact Gaussian error linear unit [x * Φ(x)], [Φ] the
+    standard normal distribution function {!Nx.ndtr}, which keeps its relative
+    precision in the lower tail, where [(1 + erf (x / sqrt 2)) / 2] cancels to
+    [0.]. It is [inf] at [inf] and [-0.] at [-inf], and its derivative [1] and
+    [0] there.
 
     See {!gelu_approx} for the cheaper tanh approximation. *)
 
 val gelu_approx : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
 (** [gelu_approx x] is the tanh approximation of {!gelu}:
-    [0.5 * x * (1 + tanh(sqrt(2/π) * (x + 0.044715 * x³)))]. It agrees with
-    {!gelu} to about [1e-3] absolute error; use it to match models trained with
-    the approximation (GPT-2 style). *)
+    [0.5 * x * (1 + tanh(sqrt(2/π) * (x + 0.044715 * x³)))], computed as
+    [x * sigmoid (2 sqrt(2/π) * (x + 0.044715 * x³))], an identity that keeps
+    the lower tail where [1 + tanh] cancels. It is [inf] at [inf] and [-0.] at
+    [-inf], and its derivative [1] and [0] there. It agrees with {!gelu} to
+    about [1e-3] absolute error; use it to match models trained with the
+    approximation (GPT-2 style). *)
 
 val silu : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
-(** [silu x] is [x * Nx.sigmoid x], also known as Swish. *)
+(** [silu x] is [x * sigmoid x], [sigmoid] the logistic function {!Nx.sigmoid}:
+    the sigmoid linear unit, also known as Swish. It is [inf] at [inf] and [-0.]
+    at [-inf], and its derivative [1] and [0] there. *)
 
 val softplus : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
 (** [softplus x] is [log(1 + exp(x))], a smooth approximation of {!relu}:
