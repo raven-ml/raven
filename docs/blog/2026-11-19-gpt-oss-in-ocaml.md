@@ -1,6 +1,6 @@
 # gpt-oss-20b in OCaml, level with vLLM
 
-raven runs OpenAI's open-weight mixture of experts on one workstation GPU at 123 tokens a second, as fast as vLLM, in under 15 GB, and prints its first token two seconds after the process starts.
+raven runs OpenAI's open-weight mixture of experts on one workstation GPU at 126 tokens a second, as fast as vLLM, in under 15 GB, and prints its first token 1.8 seconds after the process starts.
 
 ```console
 $ main.exe --repo openai/gpt-oss-20b --devices CUDA --prompt "What is the capital of France?" --show-analysis
@@ -11,8 +11,8 @@ prefill of 63 tokens: 0.07 s; 40 tokens, 115.2 a second
 
 | | raven | vLLM |
 |---|--:|--:|
-| Decode, tokens a second | **123** | 122 |
-| To the first token, seconds | **2.0** | 19.7 |
+| Decode, tokens a second | **126** | 122 |
+| To the first token, seconds | **1.8** | 19.7 |
 | Device memory, GB | **14.4** | 32.4 |
 | Lines of OCaml, no kernel written by hand | **463** | |
 
@@ -22,15 +22,15 @@ raven runs it from an OCaml program, at the same speed.
 
 ## Decoding as fast as vLLM
 
-On an NVIDIA RTX 5000 Ada, raven decodes **123 tokens a second**, against vLLM's 122. With the attention weights packed as llama.cpp packs them, it reaches 163, within 3% of llama.cpp's 169, and level with it when raven drives the card through NVIDIA's kernel driver directly, without CUDA.
+On an NVIDIA RTX 5000 Ada, raven decodes **126 tokens a second**, against vLLM's 122. With the attention weights packed as llama.cpp packs them, it reaches 169, level with llama.cpp, and 175 when raven drives the card through NVIDIA's kernel driver directly, without CUDA.
 
-![Bar charts of tokens a second: decoding with the weights as stored, raven 123, vLLM 122, transformers 35.8; with attention packed as Q8_0, raven through CUDA 163, raven through NV 169, llama.cpp 169; prefill of a 512-token prompt, raven 12,140, vLLM 12,820, llama.cpp 9,620, transformers 5,480.](../assets/gpt-oss-decode.svg "gpt-oss-20b on an NVIDIA RTX 5000 Ada, batch 1, greedy; the median of three rounds.")
+![Bar charts of tokens a second: decoding with the weights as stored, raven 126, vLLM 122, transformers 35.7; with attention packed as Q8_0, raven through CUDA 169, raven through NV 175, llama.cpp 169; prefill of a 512-token prompt, raven 12,160, vLLM 12,020, llama.cpp 9,710, transformers 5,540.](../assets/gpt-oss-decode.svg "gpt-oss-20b on an NVIDIA RTX 5000 Ada, batch 1, greedy; the median of three rounds.")
 
 Packing is one argument at load time. `Gpt_oss.of_hf ~pack:Q8_0` quantizes the attention projections and the head with `Nx_quant.quantize_q8_0` as the checkpoint loads, and the experts stay in MXFP4, as the checkpoint stores them. There is no conversion step and no second file.
 
-## Ready in two seconds
+## Ready in under two seconds
 
-A new raven process loads the 13.8 GB checkpoint and prints its first token in **2.0 seconds**; llama.cpp takes 2.1. vLLM needs 19.7 seconds once its compilation cache is warm, and 110 the first time on a machine. raven compiles its own kernels too, and caches them: an empty cache adds 1.9 seconds, once.
+A new raven process loads the 13.8 GB checkpoint and prints its first token in **1.8 seconds**; llama.cpp takes 1.7. vLLM needs 19.7 seconds once its compilation cache is warm, and 110 the first time on a machine. raven compiles its own kernels too, and caches them: an empty cache adds about 1.7 seconds, once.
 
 It also stays small. Decoding takes **14.4 GB** of the card's memory, the CUDA context included, where vLLM reserves 32.4 GB, 90% of the card, by default.
 
@@ -62,13 +62,13 @@ Instead of running the pre-tokenizer's regular expression, brot recognises the o
 
 vLLM is a Python program on PyTorch. To run gpt-oss-20b it installs 9.32 GB, most of it PyTorch and NVIDIA's libraries, at versions that must agree with each other and with the driver. All of it has to be installed wherever the model runs. Hugging Face's transformers installs 5.74 GB, and llama.cpp, a C++ program, 1.15 GB with NVIDIA's cuBLAS.
 
-raven's gpt-oss is one OCaml executable: 32 MB, stripped, linking only the C library. It loads NVRTC, 134 MB, only to compile a kernel that isn't in tolk's cache. Under it is [rig](../../packages/rig/README.md), raven's GPU runtime, which does the work of NVIDIA's closed libcuda and of AMD's runtime itself, in OCaml and C, and talks to the kernel driver directly. Through NVIDIA's kernel driver, without CUDA, gpt-oss loads no libcuda, except inside NVRTC when it compiles a kernel, and decodes at **128 tokens a second**, 4% faster than through CUDA. On Linux, rig opens an AMD GPU with no kernel driver at all.
+raven's gpt-oss is one OCaml executable: 32 MB, stripped, linking only the C library. It loads NVRTC, 134 MB, only to compile a kernel that isn't in tolk's cache. Under it is [rig](../../packages/rig/README.md), raven's GPU runtime, which does the work of NVIDIA's closed libcuda and of AMD's runtime itself, in OCaml and C, and talks to the kernel driver directly. Through NVIDIA's kernel driver, without CUDA, gpt-oss loads no libcuda, except inside NVRTC when it compiles a kernel, and decodes at **132 tokens a second**, 4% faster than through CUDA. On Linux, rig opens an AMD GPU with no kernel driver at all.
 
 ![Bar charts of what each stack installs. vLLM, 9.32 GB: Python 3.12 0.1 GB, PyTorch 2.14 1.1 GB, CUDA 13’s libraries 4.4 GB, vLLM 0.34 0.5 GB, 165 other Python packages 3.2 GB, and NVIDIA’s libcuda with the driver. raven, 166 MB: main.exe 32 MB, NVRTC 134 MB, only for kernels not yet cached, and NVIDIA’s libcuda, optional.](../assets/gpt-oss-install.svg "What runs gpt-oss-20b on the GPU, the driver and the 13.8 GB of weights aside. raven needs no libcuda: without it, rig drives the card through NVIDIA’s kernel driver itself, and it uses libcuda only where it is installed. raven’s main.exe, stripped, and CUDA’s NVRTC; vLLM 0.34.0 in a fresh uv environment with its bench pins, torch’s CUDA libraries and Python 3.12. RTX 5000 Ada, 19 November 2026.")
 
 ## What's next
 
-gpt-oss-20b is a goal post on [our road to 1.0](../roadmap.md): the model, jit-compiled, at least as fast as llama.cpp, vLLM, tinygrad and JAX on NVIDIA, through CUDA and through NVIDIA's kernel driver, and on AMD. Decoding level with vLLM and llama.cpp is the first stretch of it. The rest is still ahead: prefill is 5% behind vLLM, and 31% slower through NVIDIA's kernel driver than through CUDA; llama.cpp decodes 3% faster through CUDA; and the AMD card is not measured yet.
+gpt-oss-20b is a goal post on [our road to 1.0](../roadmap.md): the model, jit-compiled, at least as fast as llama.cpp, vLLM, tinygrad and JAX on NVIDIA, through CUDA and through NVIDIA's kernel driver, and on AMD. Decoding and prefilling level with vLLM and llama.cpp is the first stretch of it. The AMD card is not measured yet.
 
 It is also a stepping stone to the goal post after it: serving open-weight models behind an OpenAI-compatible API, from one static binary with nothing to install beyond the GPU's kernel driver, at 90% or better of vLLM's throughput. The executable here is the start of that binary. Ahead-of-time compilation will embed its kernels, which removes NVRTC, its last dependency; an inference engine will add the batching that serving needs, which this post doesn't measure; and the models grow to Llama 3.1 70B and the DeepSeek-V4 family.
 
@@ -87,4 +87,4 @@ Thank you to [Ahrefs](https://ahrefs.com), whose sponsorship supports the develo
 
 ## How we measured
 
-On 19 November 2026, on an Intel Core Ultra 5 235 with an NVIDIA RTX 5000 Ada (32 GB), driver 615.71.09, CUDA 13.4. raven at 3c1daa79d5, llama.cpp b12541, vLLM 0.34.0 and transformers 5.23.0, all on openai/gpt-oss-20b at 6cee5e81, every one keeping the experts in MXFP4. Each figure is the median of three rounds, run in a different order each time. [Every number, the scripts, and how to reproduce them](../../apps/gpt-oss/PERFORMANCE.md).
+On 23 November 2026, on an Intel Core Ultra 5 235 with an NVIDIA RTX 5000 Ada (32 GB), driver 615.71.09, CUDA 13.4. raven at 76fdde9051 (its first-token figures at 69f14bbeee, on 20 November), llama.cpp b12541, vLLM 0.34.0 and transformers 5.23.0, all on openai/gpt-oss-20b at 6cee5e81, every one keeping the experts in MXFP4. Each figure is the median of three rounds, run in a different order each time. [Every number, the scripts, and how to reproduce them](../../apps/gpt-oss/PERFORMANCE.md).

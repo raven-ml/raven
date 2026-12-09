@@ -99,31 +99,31 @@ let decode =
     ~title:"Tokens a second, one sequence\nlonger is better"
     [
       {
-        title = "Decode, weights as the checkpoint stores them\nlevel with vLLM";
+        title = "Decode, weights as the checkpoint stores them\n3% ahead of vLLM";
         bars =
           [
-            ours "raven" 123. "123";
-            theirs "vLLM" 122. "122";
-            theirs "transformers" 35.8 "35.8";
+            ours "raven" 126.1 "126";
+            theirs "vLLM" 122.2 "122";
+            theirs "transformers" 35.7 "35.7";
           ];
       };
       {
-        title = "Decode, attention packed as Q8_0\n3% behind llama.cpp";
+        title = "Decode, attention packed as Q8_0\nlevel with llama.cpp";
         bars =
           [
-            ours "raven, CUDA" 163. "163";
-            ours "raven, NV" 169. "169";
-            theirs "llama.cpp" 169. "169";
+            ours "raven, CUDA" 168.9 "169";
+            ours "raven, NV" 174.8 "175";
+            theirs "llama.cpp" 168.9 "169";
           ];
       };
       {
-        title = "Prefill, a 512-token prompt\n5% behind vLLM";
+        title = "Prefill, a 512-token prompt\n1% ahead of vLLM";
         bars =
           [
-            ours "raven" 12_140. "12,140";
-            theirs "vLLM" 12_820. "12,820";
-            theirs "llama.cpp" 9_620. "9,620";
-            theirs "transformers" 5_480. "5,480";
+            ours "raven" 12_160. "12,160";
+            theirs "vLLM" 12_020. "12,020";
+            theirs "llama.cpp" 9_710. "9,710";
+            theirs "transformers" 5_540. "5,540";
           ];
       };
     ]
