@@ -3607,6 +3607,9 @@ let () =
            blocked_sums;
          test "a loop's carry takes a donated argument's memory" (fun () ->
              Donations.carry (snd (on_gpu ())));
+         Donations.programs ~count:5
+           "two programs called in turn on one donated cache keep it in place"
+           (fun () -> snd (on_gpu ()));
          group "running operations"
            [
              prop ~count:4 ~examples:Prefixes.examples

@@ -9888,6 +9888,11 @@ let () =
                law_states;
              test "a step's results lend in an order of their stores"
                test_states;
+             Donations.programs
+               "two programs called in turn on one donated cache keep it in \
+                place"
+               (fun () ->
+                 Nx.devices [ Result.get_ok (Rig.software "rune-programs") ]);
              test "an argument a remat's backward pass reads lends"
                test_remat_lends;
              test "a result that takes no memory reads a lent one's store"
