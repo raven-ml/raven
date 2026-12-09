@@ -7633,6 +7633,7 @@ let test_forwarded () =
    nothing. Each count is of a compiled function of its own, whose program keeps
    its last call's buffers. *)
 let test_moved_kept () =
+  Compiled.here ();
   let m = 32 in
   let x = Nx.place Memory.On.on (Nx.ones f32 [| m; m |]) in
   let y = Nx.place Memory.On.on (Nx.full f32 [| m; m |] 0.5) in
@@ -7754,6 +7755,7 @@ let moved_calls =
     Movements.all
 
 let law_moved c =
+  Compiled.here ();
   List.iter
     (fun mv -> cover (Format.asprintf "%a" Movements.pp mv) (c.mv = mv))
     Movements.all;
