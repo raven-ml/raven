@@ -26,10 +26,12 @@
       [@font-face] rule whose source is a data URI, [font/ttf] for TrueType
       outlines and [font/otf] for CFF ones ({!Hugin_font.Font.outlines}), of its
       {{!Hugin_font.Font.subset}subset} of the glyphs of the picture's runs
-      written as text. A run is written as text only if each of its glyphs
-      renders one character of the Basic Multilingual Plane, which XML can hold
-      and which the font maps to that glyph, other than glyph [0], which stands
-      for the characters the font lacks. Any other run is written as the filled
+      written as text. A run's [font-family] names the family of that rule, then
+      [sans-serif], which a viewer that does not load the embedded font draws
+      the run in. A run is written as text only if each of its glyphs renders
+      one character of the Basic Multilingual Plane, which XML can hold and
+      which the font maps to that glyph, other than glyph [0], which stands for
+      the characters the font lacks. Any other run is written as the filled
       outlines of its glyphs, in a group whose [aria-label] is the run's text,
       its characters that XML cannot hold replaced by U+FFFD.
     - An image is an [image] element holding a PNG data URI of its pixels,

@@ -495,7 +495,11 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
           if i > 0 then Buffer.add_char b ' ';
           add_num b d (py i)
         done;
-        Printf.bprintf b "\" font-family=\"%s\"" (family doc (Run.font run));
+        (* A viewer that does not load the embedded face sets the run at its
+           advances in a sans-serif face rather than its default, often a
+           serif. *)
+        Printf.bprintf b "\" font-family=\"%s,sans-serif\""
+          (family doc (Run.font run));
         (* The size gets the decimals that keep outlines, which reach [e] ems
            from their origin, within a tenth of the accuracy. *)
         add_attr_num b "font-size"

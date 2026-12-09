@@ -551,7 +551,8 @@ The changes most ported code meets:
 New:
 
 - The bundled Inter faces carry their copyright, trademark and licence notices,
-  and hugin installs the licence as `LICENSE-Inter.txt`.
+  and hugin installs the licence as `LICENSE-Inter.txt`. SVG text falls back to
+  `sans-serif` in a viewer that does not load its embedded face.
 - No line of the paper shows between the steps of a `contour` in PNG, SVG or
   PDF: each step is painted from its level up over the steps below. A sample
   beyond the fill scale's domain takes the colour of the nearer end step.

@@ -496,9 +496,12 @@ let mapping =
            equal (list string)
              [ Font.subset Font.regular [ glyph 'a'; glyph 'b' ] ]
              (List.map (fun (_, _, bytes) -> bytes) (fonts (runs_ab ()))));
-       test "runs name the family of their font's rule" (fun () ->
+       test "runs name the family of their font's rule, then sans-serif"
+         (fun () ->
            let s = runs_ab () in
-           let family = List.map (fun (f, _, _) -> f) (fonts s) in
+           let family =
+             List.map (fun (f, _, _) -> f ^ ",sans-serif") (fonts s)
+           in
            equal (list string) (family @ family) (attrs "font-family" s));
        cases "a font's data URI is" ~id:fst
          [

@@ -30,7 +30,7 @@
 <use href="#hs3b7457d3d3e8f080" x="346.246" y="142.509" fill="#4e79a7" data-row="3"/>
 </g>
 <g data-id="[1,1]" data-rows="0">
-<text x="257.752 264.236 267.117 273.601" y="133.989" font-family="hf5e585ca679025670" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.83</text>
+<text x="257.752 264.236 267.117 273.601" y="133.989" font-family="hf5e585ca679025670,sans-serif" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.83</text>
 </g>
 </g>
 <g data-id="[0,&quot;axis&quot;,&quot;x&quot;]">
@@ -38,30 +38,30 @@
 </g>
 <g data-id="[0,&quot;axis&quot;,&quot;y&quot;]">
 <path d="M36.937 27.544L36.937 95.283M36.937 95.283L33.437 95.283M36.937 27.544L33.437 27.544" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
-<text x="10.836 16.672 19.265 25.101" y="98.557" font-family="hf5e585ca679025670" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.01</text>
-<text x="19.265 25.101" y="30.818" font-family="hf5e585ca679025670" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">10</text>
+<text x="10.836 16.672 19.265 25.101" y="98.557" font-family="hf5e585ca679025670,sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.01</text>
+<text x="19.265 25.101" y="30.818" font-family="hf5e585ca679025670,sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">10</text>
 </g>
 <g data-id="[1,&quot;axis&quot;,&quot;x&quot;]">
 <path d="M36.937 201.011L346.246 201.011M36.937 201.011L36.937 204.511M114.264 201.011L114.264 204.511M191.591 201.011L191.591 204.511M268.919 201.011L268.919 204.511M346.246 201.011L346.246 204.511" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
-<text x="34.019" y="215.729" font-family="hf5e585ca679025670" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0</text>
-<text x="108.428 114.264" y="215.729" font-family="hf5e585ca679025670" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">50</text>
-<text x="182.837 188.673 194.509" y="215.729" font-family="hf5e585ca679025670" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">100</text>
-<text x="260.165 266.001 271.837" y="215.729" font-family="hf5e585ca679025670" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">150</text>
-<text x="337.492 343.328 349.164" y="215.729" font-family="hf5e585ca679025670" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">200</text>
+<text x="34.019" y="215.729" font-family="hf5e585ca679025670,sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0</text>
+<text x="108.428 114.264" y="215.729" font-family="hf5e585ca679025670,sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">50</text>
+<text x="182.837 188.673 194.509" y="215.729" font-family="hf5e585ca679025670,sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">100</text>
+<text x="260.165 266.001 271.837" y="215.729" font-family="hf5e585ca679025670,sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">150</text>
+<text x="337.492 343.328 349.164" y="215.729" font-family="hf5e585ca679025670,sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">200</text>
 </g>
 <g data-id="[1,&quot;axis&quot;,&quot;y&quot;]">
 <path d="M36.937 133.272L36.937 201.011M36.937 199.471L33.437 199.471M36.937 168.681L33.437 168.681M36.937 137.891L33.437 137.891" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
-<text x="5 10.836 13.429 19.265 25.101" y="202.745" font-family="hf5e585ca679025670" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.625</text>
-<text x="5 10.836 13.429 19.265 25.101" y="171.955" font-family="hf5e585ca679025670" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.725</text>
-<text x="5 10.836 13.429 19.265 25.101" y="141.165" font-family="hf5e585ca679025670" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.825</text>
+<text x="5 10.836 13.429 19.265 25.101" y="202.745" font-family="hf5e585ca679025670,sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.625</text>
+<text x="5 10.836 13.429 19.265 25.101" y="171.955" font-family="hf5e585ca679025670,sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.725</text>
+<text x="5 10.836 13.429 19.265 25.101" y="141.165" font-family="hf5e585ca679025670,sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.825</text>
 </g>
 <g data-id="[0,&quot;axis&quot;,&quot;y&quot;]">
-<text x="10.836 13.258 19.254 24.532" y="14.688" font-family="hf5e585ca679025670" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">loss</text>
+<text x="10.836 13.258 19.254 24.532" y="14.688" font-family="hf5e585ca679025670,sans-serif" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">loss</text>
 </g>
 <g data-id="[1,&quot;axis&quot;,&quot;y&quot;]">
-<text x="5 10.571 16.187 18.608 21.489 24.302 29.917 35.63 41.343 47.256 51.021 56.636 62.153" y="120.415" font-family="hf5e585ca679025670" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">val. accuracy</text>
+<text x="5 10.571 16.187 18.608 21.489 24.302 29.917 35.63 41.343 47.256 51.021 56.636 62.153" y="120.415" font-family="hf5e585ca679025670,sans-serif" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">val. accuracy</text>
 </g>
 <g data-id="[&quot;axis&quot;,&quot;x&quot;]">
-<text x="181.389 186.667 189.841 195.671" y="232.588" font-family="hf5e585ca679025670" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">step</text>
+<text x="181.389 186.667 189.841 195.671" y="232.588" font-family="hf5e585ca679025670,sans-serif" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">step</text>
 </g>
 </svg>
