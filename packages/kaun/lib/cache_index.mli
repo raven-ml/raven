@@ -3,12 +3,19 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Where a call's tokens sit in a cache.
+(** What a model's layers keep between calls, and where a call's tokens sit.
 
-    A cache is any record of {e pools}. A pool of [slots] slots is one tensor of
-    [slots] rows whose axis 0 is the slot axis, with no batch axis: slot [s] is
-    row [s] of every pool. A cache index says, for one call, which position each
-    token holds and which slots hold the positions of its sequence. One
+    A model keeps {e state} between calls: records of {e pools}. A pool of
+    [slots] slots is one tensor of [slots] rows whose axis 0 is the slot axis,
+    with no batch axis: slot [s] is row [s] of every pool. A pool's {e store}
+    says how its entries are addressed: one per position or block of positions
+    ([Positions]), or one per sequence ([Sequence]). A {e room} gives the slots
+    of each store and where each tensor lies; a model makes its state through
+    one ({!section-declaring}), and a runner learns the stores and bytes it
+    holds from {!leaves}.
+
+    A cache index says, for one call, which position each token holds and which
+    slots hold the positions of its sequence. A room's {e lanes} ({!lanes}), one
     contiguous run of slots per sequence ({!rows}), paged allocation, a prefix
     shared by two sequences, a forked beam, a tree of draft tokens verified in
     one call ({!draft}) and several sequences packed in one lane ({!packed}) are
@@ -19,8 +26,17 @@
     {!pages}. A layer that keeps one entry per block of positions reads its
     pools through {!val-every}, and one that attends to a few columns per token
     through {!select}. A layer whose tokens read the few values before them in
-    their lane, as a causal convolution does, keeps those in a ring ({!recent}).
-    {!walk} is an index's structure, which a compiled step's signature names.
+    their lane, as a causal convolution does, keeps those in a ring ({!recent}),
+    and one that keeps a state per sequence reads and writes it with {!read} and
+    {!write}. {!walk} is an index's structure, which a compiled step's signature
+    names.
+
+    One sequence, token by token, in a room of one lane:
+
+    {[
+    let room = Cache_index.room at (Lanes { batch = 1; length = 4096 })
+    let step st pos ids = Model.cached cfg p st (Cache_index.lanes room pos) ids
+    ]}
 
     For a reader coming from serving systems: the table is a block table whose
     blocks hold one position each, and the slot a token stores at, the one its
@@ -86,7 +102,91 @@
       the first token, and {!positions} gives each token's. A function that
       keeps a summary of each lane between calls, as {!recent} keeps a ring and
       a recurrent layer its state, reads none of it at or after a token at [0],
-      and returns it unchanged for a lane of padding. *)
+      and returns it unchanged for a lane of padding.
+    + {b A [Sequence] state is read before the call and written after it,} both
+      at the lane's slot. A lane's first position must be [0] or one past the
+      last position of the state it reads; nothing checks it. Nothing is read at
+      or after a token at position [0]. *)
+
+(** {1:declaring Declaring} *)
+
+(** The type for stores. Equal stores share slots and a table. *)
+type _ store =
+  | Positions : {
+      reach : int option;
+      every : int;
+      context : int;
+    }
+      -> [ `Positions ] store
+      (** An entry per block of [every] positions below [context], in
+          [ceil (context / every)] columns. A token reads the entries at the
+          [reach] positions ending at its own, all up to its own with [None]. *)
+  | Sequence : [ `Sequence ] store  (** One entry per sequence, its state. *)
+
+type any_store =
+  | Any : _ store -> any_store
+      (** The type for a store of either kind, as a runner holds them. *)
+
+type ('a, 'k) pool = { store : 'k store; entries : 'a }
+(** The type for pools: [entries], [[| slots; entry… |]], and their store. *)
+
+val walk_pool :
+  ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> ('a, 'k) pool -> ('b, 'k) pool
+(** [walk_pool c p] reports at [c]'s path the case ["Cache_index.Positions"] and
+    its fields, or ["Cache_index.Sequence"], then walks [p.entries] as a leaf at
+    ["entries"]. *)
+
+type ('r, 'd) room
+(** The type for rooms: the slots a state is made with, and where its tensors
+    lie on ['d], by roles ['r] the model names. *)
+
+(** The type for the slots of a room's stores. *)
+type size =
+  | Lanes of { batch : int; length : int }
+      (** [batch * ceil (length / every)] slots a [Positions] store, [batch] the
+          [Sequence] store. *)
+  | Counts of (any_store -> int)  (** [counts s] slots for store [s]. *)
+
+val room :
+  ?cut:('r -> axis:int -> 'd Nx.Placement.t) ->
+  'd Nx.Placement.t ->
+  size ->
+  ('r, 'd) room
+(** [room ~cut at size] makes tensors of [size] at [at], or at [cut role ~axis]
+    for a tensor that declares the cut [(role, axis)], [axis] counted in the
+    whole tensor as an importer counts a leaf's.
+
+    Raises [Invalid_argument] if a size of [Lanes] is negative. {!pool} raises
+    on a negative count. *)
+
+val pool :
+  ?cut:'r * int ->
+  ('r, 'd) room ->
+  ('v, 's) Nx.dtype ->
+  'k store ->
+  int array ->
+  (('v, 's, 'd) Nx.t, 'k) pool
+(** [pool ~cut room dt store entry] is a pool of zeros of [dt],
+    [[| slots; entry… |]], [slots] the room's for [store], cut by [cut].
+
+    Raises [Invalid_argument] if a field of a [Positions] store is not positive,
+    [cut]'s axis is [0] or not an axis of the pool, or the room's count for
+    [store] is negative. *)
+
+type leaf = { store : any_store; bytes : int }
+(** The type for one array of a state: its pool's store, and the bytes one entry
+    takes on the device holding most of it. *)
+
+val leaves : ('s, 'd) Nx.Ptree.t -> 's -> leaf list
+(** [leaves s x] is each array of [x] in walk order, its store read from what
+    [s]'s walk reports ({!Nx.Ptree.visits}), its bytes from its dtype and each
+    device's window of it. It reads no element: a runner learns a model's stores
+    and bytes from a state of no slots made in its room.
+
+    Raises [Invalid_argument] naming the path of an array no pool's walk
+    reaches. *)
+
+(** {1:indices Indices} *)
 
 type 'd t
 (** The type for cache indices of [batch] lanes of [seq] tokens each, on the set
@@ -140,6 +240,24 @@ val rows : ?every:int list -> context:int -> int array -> Nx.host t
     Raises [Invalid_argument] if there is no lane, [context] is not positive, a
     length is negative or exceeds [context], or an [m] of [every] is below [2]
     or appears twice. *)
+
+val lanes : ('r, 'e) room -> 'd Nx.int64_t -> 'd t
+(** [lanes room pos] is the index of tokens at [pos], [[| batch; seq |]], in a
+    room of [Lanes { batch; length }], lane [b] sequence [b]: column [j] of a
+    [Positions] store of [w = ceil (length / every)] columns is slot
+    [b * w + j], the [Sequence] state slot [b], read and written in place. A
+    lane must hold one run of consecutive positions after its padding. A lane
+    with [Sequence] state that rewinds reads its later state.
+
+    It reads as the index of {!make} over a table naming those slots, a constant
+    of the program: {!val-every}[ m] reads its blocks of [m] positions over
+    [ceil (length / m)] columns. {!draft} refuses it, since every slot of the
+    room is a lane's. {!extend}, {!store}, {!read} and {!write} raise
+    [Invalid_argument] if a pool's slots are not the room's.
+
+    Raises [Invalid_argument] if [room] is not of [Lanes], [pos]'s batch is not
+    its [batch] or [seq] is [0]; at a wait ({!Nx.check}) if a position is at or
+    past [length]. *)
 
 val whole : ?lens:int array -> batch:int -> seq:int -> unit -> Nx.host t
 (** [whole ~batch ~seq ()] is the index of whole sequences at positions [0] to
@@ -233,7 +351,8 @@ val draft : slots:'d Nx.int64_t -> sees:'d Nx.bool_t -> 'd t -> 'd t
     It keeps [index]'s window and replaces any draft [index] had.
 
     Raises [Invalid_argument] if [slots] or [sees] does not have that shape, or
-    if [index] is whole, reads blocks ({!val-every}) or selects columns. *)
+    if [index] is whole or of {!lanes}, reads blocks ({!val-every}) or selects
+    columns. *)
 
 val every : int -> 'd t -> 'd t
 (** [every m index] is [index] read in blocks of [m] positions, for a layer that
@@ -277,7 +396,8 @@ val advance : 'd t -> 'd t
     table stays padding. It is per lane: where two lanes name one sequence it is
     not the sequence's next position, and the caller sets positions itself.
 
-    Raises [Invalid_argument] on a whole index. *)
+    Raises [Invalid_argument] on a whole index; at a wait ({!Nx.check}) if a
+    lane of {!lanes} advances to its room's length. *)
 
 (** {1:tokens The call's tokens} *)
 
@@ -489,6 +609,31 @@ val recent :
     exceeds [r], if [values] or [ring] does not have that shape, or, by that
     check, if a lane is laid otherwise. *)
 
+(** {1:sequence Sequence state}
+
+    A layer that keeps a state per sequence, a recurrent matrix for instance,
+    holds it in a pool of the [Sequence] store and reads and writes it here.
+    Each raises [Invalid_argument] on an index of {!make} or {!rows}, which
+    names no slot of that store, and on a {!draft}. Each is differentiable
+    through Rune in its tensors. *)
+
+val read : 'd t -> (('v, 's, 'd) Nx.t, [ `Sequence ]) pool -> ('v, 's, 'd) Nx.t
+(** [read index p] is each lane's state, [[| batch; entry… |]], at its slot;
+    zero for padding and for a lane whose first position is [0]; zeros on a
+    whole or packed index. A layer that reads a state must {!write} the next
+    one: a state read and not written stays as it was. *)
+
+val write :
+  'd t ->
+  (('v, 's, 'd) Nx.t, [ `Sequence ]) pool ->
+  ('v, 's, 'd) Nx.t ->
+  (('v, 's, 'd) Nx.t, [ `Sequence ]) pool
+(** [write index p u] is [p] with each lane's state of [u],
+    [[| batch; entry… |]], at its slot; a lane of padding writes nothing. On a
+    whole or packed index it is [p].
+
+    Raises [Invalid_argument] if [u] has another shape. *)
+
 (** {1:structure Structure} *)
 
 val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> 'd t -> 'e t
@@ -500,7 +645,9 @@ val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> 'd t -> 'e t
     compiled program depends on beyond them. In walk order:
     - [tokens] reports case ["whole"] for an index built by {!whole}, or
       ["packed"] for one built by {!packed}, then walks its positions at
-      [tokens.pos]; or case ["tabled"], then whether [row] is present and, if it
+      [tokens.pos]; or case ["lanes"] for one built by {!lanes}, then the room's
+      [batch] and [length] at [tokens.batch] and [tokens.length], then the
+      positions; or case ["tabled"], then whether [row] is present and, if it
       is, [row] itself at [tokens.row], the positions at [tokens.pos], the table
       at [tokens.table], and at [tokens.blocks] the number of tables of blocks,
       each reporting its block size before its table at [tokens.blocks.]{e i};

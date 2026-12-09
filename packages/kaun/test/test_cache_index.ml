@@ -3300,6 +3300,896 @@ let test_place () =
   whole_on_each ~msg:"the window of a placed index"
     (Cache_index.window 2 (Cache_index.place cut rows))
 
+(* Declaring state *)
+
+let printed steps = List.map (Format.asprintf "%a" Nx.Ptree.pp_visit) steps
+
+let at_fields names =
+  Nx.Ptree.Path.v (List.map (fun n -> Nx.Ptree.Path.Field n) names)
+
+let store_of ?reach ?(every = 1) context =
+  Cache_index.Any (Cache_index.Positions { reach; every; context })
+
+(* A pool walked as an array of a fixed dtype, as a layer holds a float32 state
+   in a model of another dtype. *)
+let fixed c p =
+  Nx.Ptree.Walk.under Cache_index.walk_pool Nx.Ptree.Walk.tensor c p
+
+let slot_counts =
+  let lanes batch length = Cache_index.Lanes { batch; length } in
+  let counts =
+    Cache_index.Counts
+      (function
+      | Cache_index.Any Cache_index.Sequence -> 7
+      | Cache_index.Any (Cache_index.Positions _) -> 11)
+  in
+  [
+    ("lanes: a slot a position", lanes 3 5, store_of 8, 15);
+    ("lanes: blocks of 2 over 5 positions", lanes 3 5, store_of ~every:2 8, 9);
+    ("lanes: one block of 5 over 5 positions", lanes 2 5, store_of ~every:5 8, 2);
+    ("lanes: a length of 0", lanes 2 0, store_of ~every:4 8, 0);
+    ("lanes: no lane", lanes 0 5, store_of 8, 0);
+    ( "lanes: the Sequence store, a slot a lane",
+      lanes 3 5,
+      Cache_index.Any Cache_index.Sequence,
+      3 );
+    ("counts: the Positions store's", counts, store_of 8, 11);
+    ( "counts: the Sequence store's",
+      counts,
+      Cache_index.Any Cache_index.Sequence,
+      7 );
+  ]
+
+let test_slot_count (_, size, store, slots) =
+  let room = Cache_index.room Nx.Host.on size in
+  match store with
+  | Cache_index.Any store ->
+      let p = Cache_index.pool room Nx.float32 store [| 2 |] in
+      equal ~msg:"shape" (array int) [| slots; 2 |] (Nx.shape p.entries);
+      equal ~msg:"zeros" (array float_exact)
+        (Array.make (2 * slots) 0.)
+        (flat p.entries)
+
+let room_refusals =
+  let room size () = ignore (Cache_index.room Nx.Host.on size) in
+  [
+    ("a negative batch", room (Cache_index.Lanes { batch = -1; length = 4 }));
+    ("a negative length", room (Cache_index.Lanes { batch = 2; length = -1 }));
+  ]
+
+let pool_refusals =
+  let lanes = Cache_index.Lanes { batch = 2; length = 4 } in
+  let room =
+    Cache_index.room ~cut:(fun () ~axis:_ -> Nx.Host.on) Nx.Host.on lanes
+  in
+  let make ?cut store () =
+    match store with
+    | Cache_index.Any store ->
+        ignore (Cache_index.pool ?cut room Nx.float32 store [| 3 |])
+  in
+  let sequence = Cache_index.Any Cache_index.Sequence in
+  [
+    ("a reach of 0", make (store_of ~reach:0 8));
+    ("a negative reach", make (store_of ~reach:(-1) 8));
+    ("blocks of 0 positions", make (store_of ~every:0 8));
+    ("a context of 0", make (store_of 0));
+    ("a cut along the slots", make ~cut:((), 0) sequence);
+    ("a cut past the axes", make ~cut:((), 2) sequence);
+    ("a negative cut axis", make ~cut:((), -1) sequence);
+    ( "a negative count",
+      fun () ->
+        let room = Cache_index.room Nx.Host.on (Counts (fun _ -> -1)) in
+        ignore (Cache_index.pool room Nx.float32 Cache_index.Sequence [| 3 |])
+    );
+  ]
+
+(* What walk_pool reports, as its .mli lists it. *)
+let pool_reports =
+  let open Nx.Ptree in
+  let entries = Leaf (at_fields [ "entries" ]) in
+  let positions = Report (Path.root, Case "Cache_index.Positions") in
+  let int name n = Report (at_fields [ name ], Int n) in
+  [
+    ( "a reach",
+      store_of ~reach:3 ~every:2 8,
+      [
+        positions;
+        Report (at_fields [ "reach" ], Present true);
+        int "reach" 3;
+        int "every" 2;
+        int "context" 8;
+        entries;
+      ] );
+    ( "no reach",
+      store_of 5,
+      [
+        positions;
+        Report (at_fields [ "reach" ], Present false);
+        int "every" 1;
+        int "context" 5;
+        entries;
+      ] );
+    ( "the Sequence store",
+      Cache_index.Any Cache_index.Sequence,
+      [ Report (Path.root, Case "Cache_index.Sequence"); entries ] );
+  ]
+
+let test_pool_reports (_, store, expected) =
+  let room = Cache_index.room Nx.Host.on (Counts (fun _ -> 2)) in
+  match store with
+  | Cache_index.Any store ->
+      let p = Cache_index.pool room Nx.float32 store [| 3 |] in
+      equal (list string) (printed expected)
+        (printed (Nx.Ptree.visits (Nx.Ptree.v fixed) p))
+
+(* leaves *)
+
+(* A state of every kind of pool, of four dtypes: a float16 Positions pool, up
+   to two bool Positions pools, a float64 and an int4 Sequence pool. *)
+type 'd state = {
+  kv : ('d Nx.float16_t, [ `Positions ]) Cache_index.pool;
+  groups : ('d Nx.bool_t, [ `Positions ]) Cache_index.pool list;
+  s : ('d Nx.float64_t, [ `Sequence ]) Cache_index.pool;
+  tail : ('d Nx.int4_t, [ `Sequence ]) Cache_index.pool;
+}
+
+let walk_state c x =
+  let open Nx.Ptree.Walk in
+  let kv = field c "kv" fixed x.kv in
+  let groups = field c "groups" (list fixed) x.groups in
+  let s = field c "s" fixed x.s in
+  let tail = field c "tail" fixed x.tail in
+  { kv; groups; s; tail }
+
+type described = {
+  slots : int;
+  kv_store : int option * int * int;
+  kv_entry : int array;
+  group_entries : ((int option * int * int) * int array) list;
+  s_entry : int array;
+  tail_entry : int array;
+}
+
+let pp_store ppf (reach, every, context) =
+  Format.fprintf ppf "{reach %s; every %d; context %d}"
+    (Option.fold ~none:"None" ~some:string_of_int reach)
+    every context
+
+let pp_entry ppf e =
+  Format.fprintf ppf "[%s]"
+    (String.concat "; " (Array.to_list (Array.map string_of_int e)))
+
+let pp_described ppf d =
+  Format.fprintf ppf "%d slots, kv %a %a, groups [%s], s %a, tail %a" d.slots
+    pp_store d.kv_store pp_entry d.kv_entry
+    (String.concat "; "
+       (List.map
+          (fun (s, e) -> Format.asprintf "%a %a" pp_store s pp_entry e)
+          d.group_entries))
+    pp_entry d.s_entry pp_entry d.tail_entry
+
+let described_gen =
+  let open Gen in
+  let store =
+    let+ reach = option (int_range 1 9)
+    and+ every = int_range 1 4
+    and+ context = int_range 1 64 in
+    (reach, every, context)
+  in
+  let entry = array ~size:(int_range 0 2) (int_range 0 5) in
+  with_pp pp_described
+    (let+ slots = frequency [ (1, constant 0); (2, int_range 1 3) ]
+     and+ kv_store = store
+     and+ kv_entry = entry
+     and+ group_entries = list ~size:(int_range 0 2) (pair store entry)
+     and+ s_entry = entry
+     and+ tail_entry = entry in
+     { slots; kv_store; kv_entry; group_entries; s_entry; tail_entry })
+
+let positions_of (reach, every, context) =
+  Cache_index.Positions { reach; every; context }
+
+(* [leaves] lists the walk's arrays in walk order, each with its pool's store
+   and the bytes of one entry, [ceil (elements * bits / 8)], on the host. *)
+let law_leaves d =
+  let elements e = Array.fold_left ( * ) 1 e in
+  let bytes bits e = ((elements e * bits) + 7) / 8 in
+  cover "a state of no slots" (d.slots = 0);
+  cover "no group" (d.group_entries = []);
+  cover "two groups" (List.length d.group_entries = 2);
+  cover "an int4 entry of an odd count" (elements d.tail_entry mod 2 = 1);
+  cover "an empty entry" (elements d.kv_entry = 0);
+  let room = Cache_index.room Nx.Host.on (Counts (fun _ -> d.slots)) in
+  let x =
+    {
+      kv = Cache_index.pool room Nx.float16 (positions_of d.kv_store) d.kv_entry;
+      groups =
+        List.map
+          (fun (s, e) -> Cache_index.pool room Nx.bool (positions_of s) e)
+          d.group_entries;
+      s = Cache_index.pool room Nx.float64 Cache_index.Sequence d.s_entry;
+      tail = Cache_index.pool room Nx.int4 Cache_index.Sequence d.tail_entry;
+    }
+  in
+  let leaf store bytes = (store, bytes) in
+  let expected =
+    [ leaf (Cache_index.Any (positions_of d.kv_store)) (bytes 16 d.kv_entry) ]
+    @ List.map
+        (fun (s, e) -> leaf (Cache_index.Any (positions_of s)) (bytes 8 e))
+        d.group_entries
+    @ [
+        leaf (Cache_index.Any Cache_index.Sequence) (bytes 64 d.s_entry);
+        leaf (Cache_index.Any Cache_index.Sequence) (bytes 4 d.tail_entry);
+      ]
+  in
+  let s = Nx.Ptree.v walk_state in
+  let leaves = Cache_index.leaves s x in
+  let arrays =
+    List.filter
+      (function Nx.Ptree.Leaf _ -> true | Report _ -> false)
+      (Nx.Ptree.visits s x)
+  in
+  equal ~msg:"one leaf per array the walk visits" int (List.length arrays)
+    (List.length leaves);
+  let any_store =
+    Testable.make
+      ~pp:(fun ppf -> function
+        | Cache_index.Any Cache_index.Sequence ->
+            Format.pp_print_string ppf "Sequence"
+        | Cache_index.Any (Cache_index.Positions { reach; every; context }) ->
+            pp_store ppf (reach, every, context))
+      ~equal:( = )
+  in
+  equal
+    (list (pair any_store int))
+    expected
+    (List.map (fun (l : Cache_index.leaf) -> (l.store, l.bytes)) leaves)
+
+(* Over two devices, a pool cut along an entry's axis takes on the device
+   holding most of it the larger of its windows: [n / 2 + n mod 2] of [n]
+   ({!Nx.Placement.split}); a pool that declares no cut, or one in a room
+   without [cut], is whole on each device. *)
+let test_leaves_cut () =
+  let module Two = (val Lazy.force two : Nx.Devices) in
+  let placement =
+    Testable.make ~pp:Nx.Placement.pp ~equal:(fun a b -> Nx.Placement.equal a b)
+  in
+  let none = Cache_index.Counts (fun _ -> 0) in
+  let room =
+    Cache_index.room ~cut:(fun () ~axis -> Two.split ~axis) Two.on none
+  in
+  let uncut = Cache_index.room Two.on none in
+  let make ?cut room entry =
+    Cache_index.pool ?cut room Nx.float32 (positions_of (None, 1, 8)) entry
+  in
+  let pools =
+    [
+      ( "heads, 5 over 2",
+        make ~cut:((), 1) room [| 5; 3 |],
+        Two.split ~axis:1,
+        36 );
+      ( "features, 3 over 2",
+        make ~cut:((), 2) room [| 5; 3 |],
+        Two.split ~axis:2,
+        40 );
+      ( "one head over 2",
+        make ~cut:((), 1) room [| 1; 3 |],
+        Two.split ~axis:1,
+        12 );
+      ("no cut", make room [| 5; 3 |], Two.on, 60);
+      ("a room without cut", make ~cut:((), 1) uncut [| 5; 3 |], Two.on, 60);
+    ]
+  in
+  List.iter
+    (fun (msg, (p : _ Cache_index.pool), at, _) ->
+      equal ~msg placement at (Nx.placement p.entries))
+    pools;
+  let s = Nx.Ptree.(v (fun c l -> Walk.list fixed c l)) in
+  let pools_only = List.map (fun (_, p, _, _) -> p) pools in
+  equal ~msg:"bytes" (list int)
+    (List.map (fun (_, _, _, b) -> b) pools)
+    (List.map
+       (fun (l : Cache_index.leaf) -> l.bytes)
+       (Cache_index.leaves s pools_only))
+
+let test_leaves_outside () =
+  let room = Cache_index.room Nx.Host.on (Counts (fun _ -> 1)) in
+  let p = Cache_index.pool room Nx.float32 Cache_index.Sequence [| 2 |] in
+  let s = Nx.Ptree.(pair (v fixed) tensor) in
+  raises (Invalid_argument "Cache_index.leaves: the array at 1 is in no pool")
+    (fun () -> Cache_index.leaves s (p, Nx.zeros Nx.float32 [| 2 |]));
+  raises
+    (Invalid_argument "Cache_index.leaves: the array at the root is in no pool")
+    (fun () -> Cache_index.leaves Nx.Ptree.tensor (Nx.zeros Nx.float32 [| 2 |]))
+
+(* lanes *)
+
+(* Lanes of a room of [batch] lanes and [length] positions, read in blocks of
+   [block] positions: lane [b] holds the run of [n] positions from [start] after
+   its padding. *)
+type laned = {
+  lanes_n : int;
+  room_length : int;
+  block : int;
+  runs : (int * int) array;
+  compiled : bool;
+}
+
+let pp_laned ppf t =
+  Format.fprintf ppf
+    "%d lanes of a room of %d positions, blocks of %d, runs %s%s" t.lanes_n
+    t.room_length t.block
+    (String.concat " "
+       (Array.to_list
+          (Array.map (fun (s, n) -> Printf.sprintf "%d+%d" s n) t.runs)))
+    (if t.compiled then ", compiled" else "")
+
+let laned_gen =
+  let open Gen in
+  with_pp pp_laned
+    (let* lanes_n = int_range 1 3 in
+     let* room_length = int_range 1 9 in
+     let* block = frequency [ (2, constant 1); (3, int_range 2 4) ] in
+     let run =
+       let* n = frequency [ (1, constant 0); (4, int_range 1 room_length) ] in
+       let+ start = int_range 0 (room_length - n) in
+       (start, n)
+     in
+     let+ runs = array ~size:(constant lanes_n) run and+ compiled = bool in
+     { lanes_n; room_length; block; runs; compiled })
+
+let seq_of_runs runs = Array.fold_left (fun a (_, n) -> max a n) 1 runs
+
+(* Token [i] of lane [b]: padding, as any negative number, then the run. *)
+let run_pos ~seq runs b i =
+  let start, n = runs.(b) in
+  let pad = seq - n in
+  if i < pad then [| -1; -2; min_int |].((b + i) mod 3) else start + i - pad
+
+(* Lane [b] holds column [j] at slot [b * w + j], [w = ceil (length / m)]: a
+   token writes there at the column that stands at its position, in blocks of
+   [m] only a block's last token, and padding writes nothing; [seen] is each
+   lane's columns, zero past its last position. *)
+let law_lanes_cells t =
+  let batch = t.lanes_n and m = t.block in
+  let w = (t.room_length + m - 1) / m in
+  let seq = seq_of_runs t.runs in
+  let some f = Array.exists f t.runs in
+  cover "blocks" (m > 1);
+  cover "an open last block" (t.room_length mod m <> 0);
+  cover "a token closes a block"
+    (m > 1
+    && some (fun (s, n) ->
+        List.exists (fun p -> (p + 1) mod m = 0) (List.init n (( + ) s))));
+  cover "a lane of padding" (some (fun (_, n) -> n = 0));
+  cover "padding before a lane's tokens" (some (fun (_, n) -> n > 0 && n < seq));
+  cover "a token at the room's last position"
+    (some (fun (s, n) -> n > 0 && s + n = t.room_length));
+  cover "compiled" t.compiled;
+  let room =
+    Cache_index.room Nx.Host.on (Lanes { batch; length = t.room_length })
+  in
+  let slots = batch * w in
+  let initial = Array.init slots (fun s -> -.float_of_int (s + 1)) in
+  let pool = Nx.create Nx.float32 [| slots; 1 |] initial in
+  let value b i = float_of_int ((b * seq) + i + 1) in
+  let values =
+    Nx.create Nx.float32 [| batch; seq; 1 |]
+      (Array.init (batch * seq) (fun k -> value (k / seq) (k mod seq)))
+  in
+  let pos =
+    int64s [| batch; seq |]
+      (Array.init (batch * seq) (fun k ->
+           run_pos ~seq t.runs (k / seq) (k mod seq)))
+  in
+  let extend pos values pool =
+    let index = Cache_index.lanes room pos in
+    let index = if m = 1 then index else Cache_index.every m index in
+    Cache_index.extend index values pool
+  in
+  let seen, pool' =
+    if t.compiled then
+      Rune.jit
+        Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns (pair tensor tensor))
+        extend pos values pool
+    else extend pos values pool
+  in
+  let expected = Array.copy initial in
+  for b = 0 to batch - 1 do
+    for i = 0 to seq - 1 do
+      let p = run_pos ~seq t.runs b i in
+      if p >= 0 && (p + 1) mod m = 0 then
+        expected.((b * w) + (p / m)) <- value b i
+    done
+  done;
+  equal ~msg:"pool'" (array float_exact) expected (flat pool');
+  let last b =
+    let s, n = t.runs.(b) in
+    if n = 0 then -1 else s + n - 1
+  in
+  let expected_seen =
+    Array.init (batch * w) (fun k ->
+        let b = k / w and j = k mod w in
+        if (j * m) + m - 1 <= last b then expected.(k) else 0.)
+  in
+  equal ~msg:"seen" (array float_exact) expected_seen (flat seen)
+
+(* A draft would name slots no lane's table names, and a room's lanes name every
+   slot; an advance holds the room's length as lanes does. *)
+let lanes_elsewhere =
+  let room = Cache_index.room Nx.Host.on (Lanes { batch = 2; length = 4 }) in
+  let index = Cache_index.lanes room (int64s [| 2; 2 |] [| 1; 2; 2; 3 |]) in
+  [
+    ( "a draft",
+      "draft",
+      fun () ->
+        ignore
+          (Cache_index.draft
+             ~slots:(int64s [| 2; 2 |] [| 0; 1; 4; 5 |])
+             ~sees:(Nx.ones Nx.bool [| 2; 2; 2 |])
+             index) );
+    ( "an advance to the length",
+      "advance",
+      fun () -> ignore (Cache_index.advance index) );
+  ]
+
+let lanes_refusals =
+  let room = Cache_index.room Nx.Host.on (Lanes { batch = 2; length = 4 }) in
+  let counts = Cache_index.room Nx.Host.on (Counts (fun _ -> 8)) in
+  let lanes room shape a () =
+    ignore (Cache_index.lanes room (int64s shape a))
+  in
+  [
+    ("a room of counts", lanes counts [| 2; 1 |] [| 0; 0 |]);
+    ("a batch of 3 in a room of 2", lanes room [| 3; 1 |] [| 0; 0; 0 |]);
+    ("positions of one axis", lanes room [| 2 |] [| 0; 0 |]);
+    ("a position at the length", lanes room [| 2; 2 |] [| 2; 3; 0; 4 |]);
+    ("no token", lanes room [| 2; 0 |] [||]);
+  ]
+
+(* A pool of other slots than the room's raises in every function that reads
+   one. *)
+let room_slot_refusals =
+  let room = Cache_index.room Nx.Host.on (Lanes { batch = 2; length = 4 }) in
+  let index = Cache_index.lanes room (int64s [| 2; 1 |] [| 0; 1 |]) in
+  let values = Nx.zeros Nx.float32 [| 2; 1; 3 |] in
+  let pool = Nx.zeros Nx.float32 [| 9; 3 |] in
+  let state =
+    Cache_index.pool
+      (Cache_index.room Nx.Host.on (Counts (fun _ -> 3)))
+      Nx.float32 Cache_index.Sequence [| 3 |]
+  in
+  [
+    ("extend", "extend", fun () -> ignore (Cache_index.extend index values pool));
+    ("store", "store", fun () -> ignore (Cache_index.store index values pool));
+    ( "extend in blocks of 2",
+      "extend",
+      fun () ->
+        ignore
+          (Cache_index.extend
+             (Cache_index.every 2 index)
+             values
+             (Nx.zeros Nx.float32 [| 8; 3 |])) );
+    ("read", "read", fun () -> ignore (Cache_index.read index state));
+    ( "write",
+      "write",
+      fun () ->
+        ignore (Cache_index.write index state (Nx.zeros Nx.float32 [| 2; 3 |]))
+    );
+  ]
+
+let test_lanes_reports () =
+  let room = Cache_index.room Nx.Host.on (Lanes { batch = 2; length = 5 }) in
+  let index = Cache_index.lanes room (int64s [| 2; 1 |] [| 0; 3 |]) in
+  let expected =
+    let open Nx.Ptree in
+    let absent name = Report (at_fields [ name ], Present false) in
+    [
+      Report (at_fields [ "tokens" ], Case "lanes");
+      Report (at_fields [ "tokens"; "batch" ], Int 2);
+      Report (at_fields [ "tokens"; "length" ], Int 5);
+      Leaf (at_fields [ "tokens"; "pos" ]);
+      Report (at_fields [ "every" ], Int 1);
+      absent "window";
+      absent "columns";
+      absent "draft";
+      absent "resolved";
+    ]
+  in
+  equal (list string) (printed expected) (visits index)
+
+(* Sequence state *)
+
+let seq_lanes = 3
+and seq_entry = 2
+and seq_length = 80
+
+let seq_room =
+  Cache_index.room Nx.Host.on (Lanes { batch = seq_lanes; length = seq_length })
+
+(* A lane of a call sits out as padding, starts its sequence at position 0, goes
+   on from where it stopped, or rewinds to a position after 0 and before where
+   it stopped, with [n] tokens. *)
+type plan = Sit | Start of int | Go_on of int | Rewind of int * int
+type seq_call = { plans : plan array; salt : int }
+
+let pp_plan ppf = function
+  | Sit -> Format.pp_print_string ppf "sit"
+  | Start n -> Format.fprintf ppf "start %d" n
+  | Go_on n -> Format.fprintf ppf "go on %d" n
+  | Rewind (k, n) -> Format.fprintf ppf "rewind %d by %d" n k
+
+let seq_call_gen =
+  let open Gen in
+  let n = int_range 1 3 in
+  let plan =
+    frequency
+      [
+        (1, constant Sit);
+        (2, map (fun n -> Start n) n);
+        (4, map (fun n -> Go_on n) n);
+        (2, map (fun (k, n) -> Rewind (k, n)) (pair (int_range 0 9) n));
+      ]
+  in
+  with_pp
+    (fun ppf c ->
+      Format.fprintf ppf "[%s] salt %d"
+        (String.concat "; "
+           (Array.to_list (Array.map (Format.asprintf "%a" pp_plan) c.plans)))
+        c.salt)
+    (let+ plans = array ~size:(constant seq_lanes) plan
+     and+ salt = int_range 0 10 in
+     { plans; salt })
+
+(* The run a plan feeds, [(start, n)], from a lane stopped at [next]. *)
+let resolve_plan next = function
+  | Sit -> (0, 0)
+  | Start n -> (0, n)
+  | Go_on n -> (next, n)
+  | Rewind (k, n) -> if next >= 2 then (1 + (k mod (next - 1)), n) else (next, n)
+
+let seq_value ~salt b p e =
+  float_of_int ((((7 * b) + (3 * p) + (5 * e) + salt) mod 11) - 5)
+
+(* What a slot holds before any call, so that a read of it shows. *)
+let garbage k = float_of_int (1000 + k)
+
+(* The reference: each lane's state and where it stopped. A call's layer reads
+   the state and writes it plus the sum of the lane's tokens' values. *)
+type seq_model = { held : float array array; next : int array }
+
+let model_seq () =
+  {
+    held =
+      Array.init seq_lanes (fun b ->
+          Array.init seq_entry (fun e -> garbage ((b * seq_entry) + e)));
+    next = Array.make seq_lanes 0;
+  }
+
+(* [read] is each lane's state, zero for padding and a lane at position 0, its
+   later state for a lane that rewinds; [write] stores the next state of each
+   lane with a token, a lane of padding keeping its slot. *)
+let model_seq_call call m =
+  let runs = Array.mapi (fun b p -> resolve_plan m.next.(b) p) call.plans in
+  let seq = seq_of_runs runs in
+  let some f = Array.exists f (Array.mapi (fun b r -> (m.next.(b), r)) runs) in
+  cover "a lane restarts at 0 after a state"
+    (some (fun (next, (s, n)) -> n > 0 && s = 0 && next > 0));
+  cover "a lane goes on from its state"
+    (some (fun (next, (s, n)) -> n > 0 && s > 0 && s = next));
+  cover "a lane rewinds and reads its later state"
+    (some (fun (next, (s, n)) -> n > 0 && s > 0 && s < next));
+  cover "a lane of padding beside a fed lane"
+    (some (fun (_, (_, n)) -> n = 0) && some (fun (_, (_, n)) -> n > 0));
+  cover "padding before a lane's tokens"
+    (some (fun (_, (_, n)) -> n > 0 && n < seq));
+  let read = Array.make (seq_lanes * seq_entry) 0. in
+  Array.iteri
+    (fun b (start, n) ->
+      if n > 0 then begin
+        let r = if start > 0 then m.held.(b) else Array.make seq_entry 0. in
+        Array.blit r 0 read (b * seq_entry) seq_entry;
+        m.held.(b) <-
+          Array.init seq_entry (fun e ->
+              let sum = ref r.(e) in
+              for i = 0 to n - 1 do
+                sum := !sum +. seq_value ~salt:call.salt b (start + i) e
+              done;
+              !sum);
+        m.next.(b) <- start + n
+      end)
+    runs;
+  (read, Array.concat (Array.to_list m.held))
+
+(* The layer: reads the state, adds the sum of the lane's tokens' values and
+   writes it. *)
+let seq_layer pos values entries =
+  let index = Cache_index.lanes seq_room pos in
+  let p = { Cache_index.entries; store = Cache_index.Sequence } in
+  let r = Cache_index.read index p in
+  let real = Nx.greater_equal_s pos 0L in
+  let real = Nx.reshape [| Nx.dim 0 pos; Nx.dim 1 pos; 1 |] real in
+  let fed = Nx.sum ~axes:[ 1 ] (Nx.where real values (Nx.zeros_like values)) in
+  let p = Cache_index.write index p (Nx.add r fed) in
+  (r, p.entries)
+
+let seq_layer_compiled =
+  fixture (fun () ->
+      Rune.jit
+        Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns (pair tensor tensor))
+        seq_layer)
+
+type seq_system = { mutable state : Nx.host Nx.float64_t; stopped : int array }
+
+let system_seq () =
+  let p =
+    Cache_index.pool seq_room Nx.float64 Cache_index.Sequence [| seq_entry |]
+  in
+  let n = Nx.numel p.entries in
+  {
+    state = Nx.create Nx.float64 (Nx.shape p.entries) (Array.init n garbage);
+    stopped = Array.make seq_lanes 0;
+  }
+
+(* The call's positions and values, padding as any negative number and its
+   values as noise. *)
+let system_seq_call ~compiled call s =
+  let runs = Array.mapi (fun b p -> resolve_plan s.stopped.(b) p) call.plans in
+  let seq = seq_of_runs runs in
+  let pos =
+    int64s [| seq_lanes; seq |]
+      (Array.init (seq_lanes * seq) (fun k ->
+           run_pos ~seq runs (k / seq) (k mod seq)))
+  in
+  let values =
+    Nx.create Nx.float64
+      [| seq_lanes; seq; seq_entry |]
+      (Array.init
+         (seq_lanes * seq * seq_entry)
+         (fun k ->
+           let e = k mod seq_entry and t = k / seq_entry in
+           let b = t / seq and i = t mod seq in
+           let p = run_pos ~seq runs b i in
+           if p < 0 then 99. else seq_value ~salt:call.salt b p e))
+  in
+  let layer = if compiled then seq_layer_compiled () else seq_layer in
+  let r, state = layer pos values s.state in
+  s.state <- state;
+  Array.iteri
+    (fun b (start, n) -> if n > 0 then s.stopped.(b) <- start + n)
+    runs;
+  (flat r, flat state)
+
+let seq_test ~compiled =
+  let s = abstract "s" in
+  let call =
+    command "call"
+      (seq_call_gen @-> s
+      ^-> returns (pair (array float_exact) (array float_exact)))
+      model_seq_call
+      (system_seq_call ~compiled)
+  in
+  stateful ~steps:24
+    ((if compiled then "compiled: " else "")
+    ^ "read gives each lane's state before the call, write stores it after")
+    [
+      command "state" (Gen.unit @-> makes s) model_seq system_seq;
+      call;
+      call;
+      call;
+    ]
+
+let test_sequence_whole () =
+  let room = Cache_index.room Nx.Host.on (Counts (fun _ -> 0)) in
+  let p = Cache_index.pool room Nx.float64 Cache_index.Sequence [| 2; 3 |] in
+  let u = Nx.ones Nx.float64 [| 2; 2; 3 |] in
+  List.iter
+    (fun (what, index) ->
+      let r = Cache_index.read index p in
+      equal ~msg:(what ^ ": read's shape") (array int) [| 2; 2; 3 |]
+        (Nx.shape r);
+      equal ~msg:(what ^ ": read") (array float_exact) (Array.make 12 0.)
+        (flat r);
+      equal ~msg:(what ^ ": write is p") bool true
+        (Cache_index.write index p u == p);
+      let step index entries u =
+        let p = { Cache_index.entries; store = Cache_index.Sequence } in
+        (Cache_index.read index p, (Cache_index.write index p u).entries)
+      in
+      let r, entries =
+        Rune.jit
+          Nx.Ptree.(
+            index_s @-> tensor @-> tensor @-> returns (pair tensor tensor))
+          step index p.entries u
+      in
+      equal ~msg:(what ^ ": compiled read") (array float_exact)
+        (Array.make 12 0.) (flat r);
+      equal
+        ~msg:(what ^ ": compiled write's shape")
+        (array int) [| 0; 2; 3 |] (Nx.shape entries))
+    [
+      ("whole", Cache_index.whole ~batch:2 ~seq:3 ());
+      ("packed", Cache_index.packed ~seq:3 [| [| 1; 2 |]; [| 3 |] |]);
+    ]
+
+let sequence_refusals =
+  let room = Cache_index.room Nx.Host.on (Lanes { batch = 2; length = 4 }) in
+  let p = Cache_index.pool room Nx.float64 Cache_index.Sequence [| 3 |] in
+  let pos = int64s [| 2; 1 |] [| 0; 1 |] in
+  let lanes = Cache_index.lanes room pos in
+  let u = Nx.zeros Nx.float64 [| 2; 3 |] in
+  let made =
+    index_at ~pos:[| [| 0 |]; [| 1 |] |] ~table:[| [| 0; 1 |]; [| 2; 3 |] |]
+  in
+  let rows = Cache_index.rows ~context:4 [| 1; 1 |] in
+  let drafted =
+    Cache_index.draft ~slots:pos ~sees:(Nx.ones Nx.bool [| 2; 1; 1 |]) rows
+  in
+  let read index () = ignore (Cache_index.read index p) in
+  let write ?(u = u) index () = ignore (Cache_index.write index p u) in
+  let whole = Cache_index.whole ~batch:2 ~seq:1 () in
+  [
+    ("read", "an index of make", read made);
+    ("write", "an index of make", write made);
+    ("read", "an index of rows", read rows);
+    ("read", "a draft", read drafted);
+    ("write", "a draft", write drafted);
+    ( "write",
+      "u of another entry",
+      write ~u:(Nx.zeros Nx.float64 [| 2; 4 |]) lanes );
+    ( "write",
+      "u of another batch",
+      write ~u:(Nx.zeros Nx.float64 [| 3; 3 |]) lanes );
+    ( "write",
+      "u of another shape on a whole index",
+      write ~u:(Nx.zeros Nx.float64 [| 2; 4 |]) whole );
+  ]
+
+(* Steps of their own positions, states and values, stacked along a new axis 0
+   under Rune.vmap, are each step alone: the index made inside the mapped
+   function. *)
+let law_sequence_vmap steps =
+  let n = List.length steps in
+  cover "one step" (n = 1);
+  cover "three steps" (n = 3);
+  let seq = 2 in
+  let inputs =
+    List.map
+      (fun (runs, salt) ->
+        let pos =
+          int64s [| seq_lanes; seq |]
+            (Array.init (seq_lanes * seq) (fun k ->
+                 run_pos ~seq runs (k / seq) (k mod seq)))
+        in
+        let values =
+          Nx.create Nx.float64
+            [| seq_lanes; seq; seq_entry |]
+            (Array.init
+               (seq_lanes * seq * seq_entry)
+               (fun k -> float_of_int (((k * 7) + salt) mod 13)))
+        in
+        let state =
+          Nx.create Nx.float64 [| seq_lanes; seq_entry |]
+            (Array.init (seq_lanes * seq_entry) (fun k -> garbage (k + salt)))
+        in
+        (pos, values, state))
+      steps
+  in
+  let stack f =
+    Nx.concatenate ~axis:0
+      (List.map
+         (fun x ->
+           let t = f x in
+           Nx.reshape (Array.append [| 1 |] (Nx.shape t)) t)
+         inputs)
+  in
+  let r, state =
+    Rune.vmap
+      Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns (pair tensor tensor))
+      seq_layer
+      (stack (fun (p, _, _) -> p))
+      (stack (fun (_, v, _) -> v))
+      (stack (fun (_, _, s) -> s))
+  in
+  List.iteri
+    (fun i (pos, values, s) ->
+      let r', s' = seq_layer pos values s in
+      let msg what = Printf.sprintf "step %d, %s" i what in
+      equal ~msg:(msg "read") (array float_exact) (flat r')
+        (flat (Nx.slice [ I i ] r));
+      equal ~msg:(msg "state") (array float_exact) (flat s')
+        (flat (Nx.slice [ I i ] state)))
+    inputs
+
+let vmap_steps_gen =
+  let open Gen in
+  let run =
+    let* n = int_range 0 2 in
+    let+ start = int_range 0 5 in
+    (start, n)
+  in
+  let step = pair (array ~size:(constant seq_lanes) run) (int_range 0 12) in
+  with_pp
+    (fun ppf steps ->
+      Format.pp_print_string ppf
+        (String.concat " / "
+           (List.map
+              (fun (runs, salt) ->
+                Printf.sprintf "%s salt %d"
+                  (String.concat " "
+                     (Array.to_list
+                        (Array.map
+                           (fun (s, n) -> Printf.sprintf "%d+%d" s n)
+                           runs)))
+                  salt)
+              steps)))
+    (list ~size:(int_range 1 3) step)
+
+(* read and write are piecewise linear: the gradient of a weighted sum of read's
+   result and write's pool is its weights where each reads its argument, and
+   central differences of step 1 give it exactly. *)
+let law_sequence_grad (runs, salt) =
+  let seq = seq_of_runs runs in
+  cover "a lane at position 0"
+    (Array.exists (fun (s, n) -> n > 0 && s = 0) runs);
+  cover "a lane after position 0"
+    (Array.exists (fun (s, n) -> n > 0 && s > 0) runs);
+  cover "a lane of padding" (Array.exists (fun (_, n) -> n = 0) runs);
+  let pos =
+    int64s [| seq_lanes; seq |]
+      (Array.init (seq_lanes * seq) (fun k ->
+           run_pos ~seq runs (k / seq) (k mod seq)))
+  in
+  let shape = [| seq_lanes; seq_entry |] in
+  let weights k =
+    Nx.create Nx.float64 shape
+      (Array.init (seq_lanes * seq_entry) (fun i ->
+           float_of_int (((((i + k) * 5) + salt) mod 7) - 3)))
+  in
+  let c1 = weights 1 and c2 = weights 2 in
+  let f (x, u) =
+    let index = Cache_index.lanes seq_room pos in
+    let p = { Cache_index.entries = x; store = Cache_index.Sequence } in
+    let r = Cache_index.read index p in
+    let p' = Cache_index.write index p u in
+    Nx.add (Nx.sum (Nx.mul c1 r)) (Nx.sum (Nx.mul c2 p'.entries))
+  in
+  let x = weights 3 and u = weights 4 in
+  let gx, gu = Rune.grad Nx.Ptree.(pair tensor tensor) f (x, u) in
+  let n = seq_lanes * seq_entry in
+  let unit k =
+    Nx.create Nx.float64 shape
+      (Array.init n (fun i -> if i = k then 1. else 0.))
+  in
+  let central g =
+    Array.init n (fun k ->
+        let e = unit k in
+        let at d = Nx.item [] (g (Nx.mul_s e d)) in
+        (at 1. -. at (-1.)) /. 2.)
+  in
+  equal ~msg:"d/dstate" (array float_exact)
+    (central (fun d -> f (Nx.add x d, u)))
+    (flat gx);
+  equal ~msg:"d/du" (array float_exact)
+    (central (fun d -> f (x, Nx.add u d)))
+    (flat gu)
+
+let grad_runs_gen =
+  let open Gen in
+  let run =
+    let* n = int_range 0 2 in
+    let+ start = int_range 0 4 in
+    (start, n)
+  in
+  with_pp
+    (fun ppf (runs, salt) ->
+      Format.fprintf ppf "%s salt %d"
+        (String.concat " "
+           (Array.to_list
+              (Array.map (fun (s, n) -> Printf.sprintf "%d+%d" s n) runs)))
+        salt)
+    (pair (array ~size:(constant seq_lanes) run) (int_range 0 6))
+
 let () =
   let id = fst and id3 (i, _, _) = i in
   exit
@@ -3541,4 +4431,63 @@ let () =
            ];
          group "place"
            [ test "an index lies whole on each device of at" test_place ];
+         group "room"
+           [
+             cases ~id "raises on a negative size" room_refusals
+               (refuses "room");
+           ];
+         group "pool"
+           [
+             cases
+               ~id:(fun (i, _, _, _) -> i)
+               "has the room's slots for its store, zeros" slot_counts
+               test_slot_count;
+             cases ~id "raises on a store field, a cut or a count" pool_refusals
+               (refuses "pool");
+           ];
+         group "walk_pool"
+           [
+             cases ~id:id3 "reports the store's case and fields, then entries"
+               pool_reports test_pool_reports;
+           ];
+         group "leaves"
+           [
+             prop "are the walk's arrays, each its pool's store and entry bytes"
+               described_gen law_leaves;
+             test "a cut entry takes its largest window on a device"
+               test_leaves_cut;
+             test "raises naming an array in no pool" test_leaves_outside;
+           ];
+         group "lanes"
+           [
+             prop
+               "lane b holds column j at slot b * w + j, padding writes nothing"
+               laned_gen law_lanes_cells;
+             test "reports the room's batch and length" test_lanes_reports;
+             cases ~id "raises on a room, a shape or a position it cannot hold"
+               lanes_refusals (refuses "lanes");
+             cases ~id:id3 "draft and advance refuse what lanes would"
+               lanes_elsewhere (fun (_, fn, f) -> refuses fn ((), f));
+           ];
+         group "the room's slots"
+           [
+             cases ~id:id3 "a pool of other slots raises" room_slot_refusals
+               (fun (_, fn, f) -> refuses fn ((), f));
+           ];
+         group "read and write"
+           [
+             seq_test ~compiled:false;
+             seq_test ~compiled:true;
+             test "on a whole or packed index, read is zeros and write is p"
+               test_sequence_whole;
+             prop "Rune.vmap over steps is each step" vmap_steps_gen
+               law_sequence_vmap;
+             prop "the gradient is the central difference" grad_runs_gen
+               law_sequence_grad;
+             cases
+               ~id:(fun (fn, what, _) -> fn ^ ": " ^ what)
+               "raise on an index without the store, a draft or a shape"
+               sequence_refusals
+               (fun (fn, _, f) -> refuses fn ((), f));
+           ];
        ])

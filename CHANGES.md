@@ -994,6 +994,9 @@ The changes most ported code meets:
 
 New:
 
+- A model declares its state through a `Cache_index.room` as pools of a
+  `Positions` or `Sequence` store; `Cache_index.lanes` indexes a room's lanes,
+  `read` and `write` keep per-sequence state, `leaves` gives stores and bytes.
 - `Attention.cached` reads no key past each lane's `Cache_index.lengths`, the
   columns standing at or before its last position. On an RTX 5000 Ada a GPT-2
   decode step at position 128 over a table of 1,048,576 columns took 2.29 ms

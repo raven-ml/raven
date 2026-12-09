@@ -1250,13 +1250,14 @@ let pp_selected ppf ((s : paged), whole, columns) =
 (* Steps of one form under Rune.vmap. The steps agree on everything an index's
    walk reports, so that they stack, and draw each tensor apart: tokens, pools,
    positions, tables, window sizes, draft slots and selections. *)
-type form = Table | Draft | Selection | Lanes | Whole | Packed
+type form = Table | Draft | Selection | Lanes | Room | Whole | Packed
 
 let form_name = function
   | Table -> "a table"
   | Draft -> "a draft"
   | Selection -> "a selection"
   | Lanes -> "one-token lanes"
+  | Room -> "the lanes of a room"
   | Whole -> "a whole index"
   | Packed -> "a packed index"
 
@@ -1316,6 +1317,39 @@ let lanes_step ~has_window =
       window,
       key ))
 
+(* The two lanes of a room of [paged_width] positions, three tokens each: lane
+   [b] holds the run of [n] positions from [start] after its padding. *)
+let room_length = paged_width
+
+let room_step ~has_window =
+  Gen.(
+    let run =
+      let* n = int_range 0 3 in
+      let+ start = int_range 0 (room_length - n) in
+      (start, n)
+    in
+    let+ r0 = run
+    and+ r1 = run
+    and+ window = window_of has_window
+    and+ key = key_gen in
+    let runs = [| r0; r1 |] in
+    let pos b i =
+      let start, n = runs.(b) in
+      if i < 3 - n then -1 else start + i - (3 - n)
+    in
+    let room =
+      Cache_index.room Nx.Host.on (Lanes { batch = 2; length = room_length })
+    in
+    let index =
+      Cache_index.lanes room
+        (matrix (Array.init 2 (fun b -> Array.init 3 (pos b))))
+    in
+    ( Format.asprintf "runs %d+%d %d+%d %a key %d" (fst r0) (snd r0) (fst r1)
+        (snd r1) pp_window window key,
+      windowed window index,
+      window,
+      key ))
+
 (* Two lanes of three tokens, of [lens] each. *)
 let whole_step ~has_window =
   Gen.(
@@ -1350,7 +1384,7 @@ let packed_step ~has_window =
 
 let mapped_gen =
   let open Gen in
-  let* form = of_list [ Table; Draft; Selection; Lanes; Whole; Packed ] in
+  let* form = of_list [ Table; Draft; Selection; Lanes; Room; Whole; Packed ] in
   let* has_window = bool in
   let* resolved = bool in
   let* n = int_range 1 3 in
@@ -1360,6 +1394,7 @@ let mapped_gen =
     | Draft -> table_step ~has_window ~drafted:true
     | Selection -> selected_step ~has_window
     | Lanes -> lanes_step ~has_window
+    | Room -> room_step ~has_window
     | Whole -> whole_step ~has_window
     | Packed -> packed_step ~has_window
   in
@@ -1375,7 +1410,7 @@ let law_vmap (m : mapped) =
   let n = List.length m.steps in
   List.iter
     (fun f -> cover (form_name f) (m.form = f))
-    [ Table; Draft; Selection; Lanes; Whole; Packed ];
+    [ Table; Draft; Selection; Lanes; Room; Whole; Packed ];
   cover "a window" m.has_window;
   let windows = List.map (fun (_, _, w, _) -> w) m.steps in
   cover "steps under different windows"
@@ -1385,7 +1420,12 @@ let law_vmap (m : mapped) =
   cover "one step" (n = 1);
   cover "three steps" (n = 3);
   let p = layer () in
-  let slots = match m.form with Whole | Packed -> 0 | _ -> paged_slots in
+  let slots =
+    match m.form with
+    | Whole | Packed -> 0
+    | Room -> 2 * room_length
+    | _ -> paged_slots
+  in
   let tokens =
     match m.form with Lanes -> [| 3; 1; embed |] | _ -> [| 2; 3; embed |]
   in
