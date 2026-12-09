@@ -1570,6 +1570,16 @@ val jit :
     thread itself, from inside the trace or a fiber it resumes meanwhile, where
     it traces again.
 
+    A size computed from the elements of a call's arrays, as the number of terms
+    a tolerance asks of a series, can differ between calls of one key, between
+    the trips of a loop and between the lanes of a map. Compute what depends on
+    it at a bound, over arrays whose shapes the bound fixes. One program then
+    serves every size up to the bound, and each call does the bound's work. The
+    elements past a call's size are computed too, and must leave the result as
+    accurate as the size makes it. A series' terms past its truncation do where
+    they stay finite. Select other elements away with {!Nx.where}, whose
+    derivative {!section-tangents} states.
+
     With the variable [RUNE_JIT_DEBUG] holding a nonzero integer in the
     environment when rune is initialised, each retrace prints on standard error
     the first difference between its key and that of the latest call that
