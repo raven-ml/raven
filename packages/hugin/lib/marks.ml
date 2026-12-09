@@ -56,10 +56,12 @@ let or_const rows role v =
   | Some vs -> vs
   | None -> Array.make (Mark.length rows) v
 
-(* [fade o c] is [c] at the opacity [o], or [c] if [o] is missing. *)
-let fade o c =
-  if Float.is_nan o then c
-  else Color.with_alpha (Color.alpha c *. Float.min 1. (Float.max 0. o)) c
+(* [fade_alpha o a] is the alpha [a] at the opacity [o], or [a] if [o] is
+   missing, and [fade o c] is [c] at the opacity [o]. *)
+let fade_alpha o a =
+  if Float.is_nan o then a else a *. Float.min 1. (Float.max 0. o)
+
+let fade o c = Color.with_alpha (fade_alpha o (Color.alpha c)) c
 
 (* [faded rows cs] is [cs] at each row's opacity. *)
 let faded rows cs =
@@ -827,6 +829,36 @@ let draw_contour rows =
     |> List.sort_uniq Float.compare
     |> Array.of_list
   in
+  let steps = Array.length levels - 1 in
+  let colours =
+    Array.init steps (fun k -> colour ((levels.(k) +. levels.(k + 1)) /. 2.))
+  in
+  (* The first step reaches down and the last up beyond the domain. *)
+  let lo k = if k = 0 then Float.neg_infinity else levels.(k) in
+  let hi k = if k = steps - 1 then Float.infinity else levels.(k + 1) in
+  let alpha = Color.alpha colours.(0) in
+  let one_alpha =
+    Array.for_all (fun c -> Float.equal (Color.alpha c) alpha) colours
+  in
+  (* Steps of one alpha are nested regions painted opaque, region [k] holding
+     the steps from [k] up, faded as one: no step shows the paper through its
+     shared edges. Steps of mixed alphas would show each other through the
+     regions above them, so they are bands side by side. *)
+  let paint f =
+    let region k =
+      let path =
+        Pgon2.to_path (Field2.isoband ~lo:(lo k) ~hi:Float.infinity f)
+      in
+      Picture.fill (Color.with_alpha 1. colours.(k)) (Mark.project rows path)
+    and band k =
+      let path = Pgon2.to_path (Field2.isoband ~lo:(lo k) ~hi:(hi k) f) in
+      Picture.fill (fade o colours.(k)) (Mark.project rows path)
+    in
+    if one_alpha then
+      Picture.opacity (fade_alpha o alpha)
+        (Picture.group (List.init steps region))
+    else Picture.group (List.init steps band)
+  in
   let field k =
     let first = k * n * m in
     let cols = Array.init m (fun j -> xs.(first + j))
@@ -837,15 +869,7 @@ let draw_contour rows =
     end
     else
       let z = Nx.create Nx.float64 [| n; m |] (Array.sub us first (n * m)) in
-      let f = Field2.v ~xs:cols ~ys:rows_y z in
-      let band l =
-        let lo = levels.(l) and hi = levels.(l + 1) in
-        let path = Pgon2.to_path (Field2.isoband ~lo ~hi f) in
-        Picture.fill
-          (fade o (colour ((lo +. hi) /. 2.)))
-          (Mark.project rows path)
-      in
-      Picture.group (List.init (Array.length levels - 1) band)
+      paint (Field2.v ~xs:cols ~ys:rows_y z)
   in
   Picture.group (List.init (Mark.length rows / (n * m)) field)
 

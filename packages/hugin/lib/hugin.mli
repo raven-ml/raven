@@ -713,12 +713,27 @@ val contour :
     domain, and the normalised ticks {!layout} froze for it, its explicit ticks
     if it sets some ({!Mark.ticks}), in increasing order without repeats.
     [contour] implies [stepped] on its fill scale ({!Scale.linear}), so every
-    reader of that scale steps at the levels. Between two consecutive levels
-    [lo] and [hi], the isoband ({!Hugin_gg_kit.Field2.isoband}) of the field's
-    normalised values is filled with [f ((lo +. hi) /. 2.)], where
-    [Mark.range rows Role.fill] is [Some f] ({!Mark.range}). Missing samples cut
-    holes. A field whose columns' x or rows' y are not strictly monotone once
-    normalised draws nothing, with a warning.
+    reader of that scale steps at the levels. For the levels [l0 < l1 < … < ln],
+    step [k] runs from [lk] to the next level, and its colour is [f] of their
+    middle, where [Mark.range rows Role.fill] is [Some f] ({!Mark.range}). The
+    first step reaches down and the last up beyond the levels, so a sample
+    beyond the scale's domain takes the colour of the step at its nearer end.
+    Missing samples cut holes. A field whose columns' x or rows' y are not
+    strictly monotone once normalised draws nothing, with a warning.
+
+    If the steps' colours share one alpha, {e region} [0] is the field's domain
+    and region [k] the part of it where the field's normalised values are at
+    least [lk] ({!Hugin_gg_kit.Field2.isoband}). Regions [0] to [n - 1] are
+    painted opaque in that order, region [k] with the colour of step [k], and
+    faded as one by that alpha and [opacity] ({!Picture.opacity}). So no line
+    shows between two steps ({!Picture.section-touching}). The field's outer
+    edge and the edges of its holes are harder where more regions end on them.
+
+    If their alphas differ, each step is the band of the field's normalised
+    values within it, and the bands are painted side by side, each faded by
+    [opacity]. A pixel on the edge shared by bands painted at alphas [a] and
+    [a'] shows up to [a *. a' /. 4.] more of what lies under the mark than the
+    bands let through.
 
     Raises [Invalid_argument] if the mark's shape has fewer than two axes, if
     [fill] is a constant, if [x] or [y] can vary along the axis it must not vary

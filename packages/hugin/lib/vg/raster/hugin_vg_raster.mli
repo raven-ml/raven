@@ -50,7 +50,7 @@
     - Primitives are composited one after another, each against what the
       previous left. Two shapes that abut along an edge thus each cover part of
       the pixels on the edge, and let a little of the backdrop through there, as
-      in browsers and PDF viewers.
+      in browsers and PDF viewers ({!Hugin_vg.Picture.section-touching}).
     - Compositing is source-over on the encoded components, premultiplied by
       alpha, in single-precision floating point. Components are rounded to 8
       bits once, when the image is read out, so that translucent primitives

@@ -1556,12 +1556,178 @@ let images_marks =
 let grid34 =
   Nx.init Nx.float64 [| 3; 4 |] (fun i -> Float.of_int (i.(0) * i.(1)))
 
+(* How a contour's steps are faded: not at all, by its opacity, or by a scheme
+   whose colours share one alpha or differ in alpha. *)
+type paint = Opaque | Opacity of float | One_alpha of float | Mixed_alphas
+
+let pp_paint ppf = function
+  | Opaque -> Format.fprintf ppf "opaque"
+  | Opacity a -> Format.fprintf ppf "opacity %g" a
+  | One_alpha a -> Format.fprintf ppf "colours of alpha %g" a
+  | Mixed_alphas -> Format.fprintf ppf "colours of mixed alphas"
+
+let hues = Scheme.colors 5 Scheme.okabe_ito
+
+let paint_scheme = function
+  | Opaque | Opacity _ -> Theme.scheme Theme.default
+  | One_alpha a -> Scheme.ramp (Array.map (Color.with_alpha a) hues)
+  | Mixed_alphas ->
+      Scheme.palette
+        (Array.mapi
+           (fun i c -> Color.with_alpha (0.5 +. (0.1 *. Float.of_int i)) c)
+           hues)
+
+let paint_opacity = function Opacity a -> Some (const a) | _ -> None
+
+(* [stepped_fill paint bands] is the fill scale of domain 0 to 1 stepping at
+   [bands] equal steps, coloured as [paint] says. *)
+let stepped_fill paint bands =
+  let ticks =
+    Array.init (bands - 1) (fun k -> Float.of_int (k + 1) /. Float.of_int bands)
+  in
+  Scale.linear ~domain:(0., 1.) ~ticks ~scheme:(paint_scheme paint) ()
+
+(* [bare m] is [m] without axes, so that only [m] paints in its panel. *)
+let bare m = layer [ m; axis ~show:false "x"; axis ~show:false "y" ]
+let bump_n = 60
+
+(* [bump ~k ~cx ~cy] samples [exp (-k ((x - cx)² + (y - cy)²))] at 60 × 60
+   points of the unit square. *)
+let bump ~k ~cx ~cy =
+  let at i = Float.of_int i /. Float.of_int (bump_n - 1) in
+  Nx.init Nx.float64 [| bump_n; bump_n |] (fun i ->
+      let x = at i.(1) -. cx and y = at i.(0) -. cy in
+      Float.exp (-.k *. ((x *. x) +. (y *. y))))
+
+let seam_size = Size.figure 300. 240.
+
+(* [seams (paint, bands, density, (k, cx, cy))] draws a bump as a contour of
+   [bands] steps on a page of 300 × 240 points, renders it on transparent paper
+   at [density], and counts the pixels that the field's domain, the panel,
+   covers whole and whose alpha is more than 2 levels from the steps' alpha: the
+   pixels through which the paper shows. Their alpha would be the steps' alpha
+   if the steps were one fill. *)
+let seams (paint, bands, density, (k, cx, cy)) =
+  let scale = stepped_fill paint bands in
+  let f =
+    bare
+      (contour ?opacity:(paint_opacity paint)
+         ~fill:(num ~scale (bump ~k ~cx ~cy))
+         ())
+  in
+  let img =
+    Raster.render ~density
+      (Drawing.renderable (drawn ~theme:transparent ~density ~size:seam_size f))
+  in
+  let projection = (panel ~size:seam_size f).projection in
+  let a = Coord.point projection 0. 0. and b = Coord.point projection 1. 1. in
+  let x0 = Float.min (P2.x a) (P2.x b) and x1 = Float.max (P2.x a) (P2.x b) in
+  let y0 = Float.min (P2.y a) (P2.y b) and y1 = Float.max (P2.y a) (P2.y b) in
+  let alpha =
+    match paint with
+    | Opaque -> 255
+    | Opacity a | One_alpha a -> byte a
+    | Mixed_alphas -> assert false
+  in
+  let w = (Nx.shape img).(1) and px = Nx.to_array img in
+  let first v = Float.to_int (Float.ceil (v *. density))
+  and last v = Float.to_int (Float.floor (v *. density)) - 1 in
+  let inner = ref 0 and off = ref 0 in
+  for i = first y0 to last y1 do
+    for j = first x0 to last x1 do
+      incr inner;
+      if abs (px.((((i * w) + j) * 4) + 3) - alpha) > 2 then incr off
+    done
+  done;
+  let cell = (x1 -. x0) *. density /. Float.of_int (bump_n - 1) in
+  cover "cells under a device pixel" (cell < 1.);
+  cover "cells of several device pixels" (cell > 2.);
+  cover "translucent steps" (alpha < 255);
+  cover "opaque steps" (alpha = 255);
+  greater ~msg:"inner pixels" int ~than:0 !inner;
+  equal ~msg:"inner pixels showing paper" int 0 !off
+
+let gen_seams =
+  let paint =
+    Gen.frequency
+      [
+        (1, Gen.of_list ~pp:pp_paint [ Opaque ]);
+        (1, Gen.map (fun a -> Opacity a) (Gen.float_range 0.2 0.9));
+        (1, Gen.map (fun a -> One_alpha a) (Gen.float_range 0.2 0.9));
+      ]
+  in
+  let pp ppf (paint, bands, density, (k, cx, cy)) =
+    Format.fprintf ppf "%a, %d steps, density %g, k %g, centre (%g, %g)"
+      pp_paint paint bands density k cx cy
+  in
+  Gen.with_pp pp
+    (Gen.quad paint (Gen.int_range 1 40)
+       (Gen.of_list ~pp:Format.pp_print_float [ 0.25; 1.; 2. ])
+       (Gen.triple (Gen.float_range 1. 8.) (Gen.float_range 0. 1.)
+          (Gen.float_range 0. 1.)))
+
+(* A bump of 40 steps at 600 × 480 pixels, opaque and translucent, and at 150 ×
+   120 pixels, where its cells are under a pixel. *)
+let report_seams =
+  List.concat_map
+    (fun density ->
+      List.map
+        (fun paint -> (paint, 40, density, (4., 0., 0.)))
+        [ Opaque; Opacity 0.5; One_alpha 0.5 ])
+    [ 2.; 0.25 ]
+
+(* [stripes (paint, bands)] draws a field equal to its x, from -0.5 to 1.5, on a
+   fill scale of domain 0 to 1 stepping at [bands] equal steps, and states that
+   the middle of each step's stripe, and each stripe beyond the domain, shows
+   the step's colour over the white paper: the colour of the middle of the step,
+   faded by the contour's opacity. *)
+let stripes (paint, bands) =
+  let scale = stepped_fill paint bands in
+  let xs = Nx.linspace Nx.float64 (-0.5) 1.5 9 in
+  let z = Nx.broadcast_to [| 2; 9 |] xs in
+  let f =
+    bare
+      (contour ?opacity:(paint_opacity paint) ~x:(num xs) ~fill:(num ~scale z)
+         ())
+  in
+  let size = Size.panels 200. 50. in
+  let img =
+    Raster.render ~density:1.
+      (Drawing.renderable
+         (drawn ~theme:(Theme.v ~paper:Color.white ()) ~size f))
+  in
+  let projection = (panel ~size f).projection in
+  let scheme = paint_scheme paint in
+  let o = match paint with Opacity a -> a | _ -> 1. in
+  let over_white c =
+    let a = Color.alpha c *. o in
+    let on v = byte ((a *. v) +. (1. -. a)) in
+    [| on (Color.r c); on (Color.g c); on (Color.b c) |]
+  in
+  let edge k = Float.of_int k /. Float.of_int bands in
+  let mid k = (edge k +. edge (k + 1)) /. 2. in
+  let alphas =
+    List.sort_uniq Float.compare
+      (List.init bands (fun k -> Color.alpha (Scheme.color scheme (mid k))))
+  in
+  cover "steps of mixed alphas" (List.length alphas > 1);
+  let check ~msg x k =
+    let p = Coord.point projection ((x +. 0.5) /. 2.) 0.5 in
+    let c = Scheme.color scheme (mid k) in
+    equal ~msg (array level) (over_white c) (Array.sub (levels_at img p) 0 3)
+  in
+  for k = 0 to bands - 1 do
+    check ~msg:(Printf.sprintf "step %d" k) (mid k) k
+  done;
+  check ~msg:"below the domain" (-0.25) 0;
+  check ~msg:"above the domain" 1.25 (bands - 1)
+
 let contours =
   group "contour"
     [
       test
-        "each band between consecutive levels is filled with the range at its \
-         middle" (fun () ->
+        "each region is filled with the range at the middle of its step, from \
+         the lowest" (fun () ->
           let z = grid34 in
           let scale = Scale.linear ~domain:(0., 6.) ~ticks:[| 2.; 4. |] () in
           let f = layer [ contour ~fill:(num ~scale z) () ] in
@@ -1600,6 +1766,16 @@ let contours =
             (levels_at img mid).(3)
           in
           equal (pair level level) (255, 0) (alpha false, alpha true));
+      prop ~count:20 ~examples:report_seams
+        "the steps of one alpha show no paper between them" gen_seams seams;
+      prop
+        "a point inside a step, or beyond the domain at a step's end, has the \
+         step's colour"
+        (Gen.pair
+           (Gen.of_list ~pp:pp_paint
+              [ Opaque; Opacity 0.5; One_alpha 0.6; Mixed_alphas ])
+           (Gen.int_range 1 8))
+        stripes;
       test
         "a field whose x is not strictly monotone draws nothing, with a warning"
         (fun () ->

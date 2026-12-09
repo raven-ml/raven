@@ -107,7 +107,40 @@
     A renderer approximates [⟦p⟧] on its device: a pixel of raster output shows
     the average of [⟦p⟧] over the pixel's square, to the accuracy the raster
     renderer states, and SVG and PDF viewers do the same at the resolution they
-    display. *)
+    display.
+
+    {2:touching Fills that touch}
+
+    A renderer paints a group one leaf after another, and takes the fraction of
+    a pixel that a leaf's area covers as the leaf's opacity there. Where one
+    edge crosses a pixel, over paint that covers the pixel whole, the pixel
+    shows the two colours in the proportion the edge cuts it, as [⟦p⟧] averages.
+    Two fills {e touch} where they share an edge and do not overlap. Each then
+    covers part of the pixels on the edge, and such a pixel keeps a share of
+    what lies under both, a quarter where each covers half. Raster output does
+    this, and so do the viewers of SVG and PDF output, which the two formats
+    give no way to instruct.
+
+    A picture leaves nothing of its backdrop between fills that touch when it
+    states them in one of three ways:
+    - Areas of one paint are the subpaths of one {!fill}. The subpaths must be
+      wound the same way and must not overlap. A renderer may leave unpainted a
+      pixel on the edge that two subpaths wound opposite ways share, and may
+      paint whole a pixel where two overlapping subpaths end.
+    - Regions that {e nest}, each holding the next, are painted whole, the
+      outermost first. Areas [s1] to [sn] laid side by side nest as the unions
+      of [sk] to [sn], for each [k].
+    - The equal cells of a grid are the pixels of one {!image}.
+
+    Each holds at any size on the device. Nesting hardens an edge where regions
+    end together, as the outer edge of the outermost. Where [k] regions each
+    cover the fraction [f] of a pixel, the pixel keeps [(1 - f){^k}] of the
+    backdrop, and one fill would keep [1 - f]. The edge stays within one device
+    pixel of its place and loses its antialiasing as [k] grows, and [k] may vary
+    along it.
+
+    Translucent regions painted over one another show each other. To nest
+    regions of one alpha [a], paint them opaque under [opacity a]. *)
 
 open Hugin_gg
 open Hugin_font
