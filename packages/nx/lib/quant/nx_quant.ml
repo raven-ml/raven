@@ -272,13 +272,23 @@ let q8_0_values blocks =
 
 (* [q4_k_parts b] is the quants of the blocks [b], a view of their bytes of
    shape [[| …; n; b; 4; 2; 32 |]], sub-block [2 i + j] at [i] then [j], then
-   the scale [d * sc] and the offset [-(dmin * m)] of each sub-block at float32,
-   of shape [[| …; n; b; 4; 2; 1 |]]. A value is its quant times the scale, plus
-   the offset. [d] and [dmin] have at most 11 significant bits, [sc] and [m] 6
-   and a quant 4, so both parts and a quant times its scale are exact at
-   float32, and a value rounds once, at its sum. *)
+   the scale [d * sc] and the min [dmin * m] of each sub-block at float32, of
+   shape [[| …; n; b; 4; 2; 1 |]]. A value is its quant times the scale, less
+   the min. [d] and [dmin] have at most 11 significant bits, [sc] and [m] 6 and
+   a quant 4, so both products and a quant times its scale are exact at float32,
+   and a value rounds once, at its difference.
+
+   [d] and [dmin] are read as float16 where they lie, and the low bits of the
+   last four [sc] and [m] as the nibbles of bytes 8 to 11: so formed, a
+   sub-block's remainder ({!q4_k_centred}) is less work than tolk's exponential,
+   and a compiled product forms it in the kernel that sums, where it would
+   otherwise store it in a pass over every block. *)
 let q4_k_parts b =
   let g = groups b in
+  let half at =
+    let h = Nx.bitcast Nx.float16 (bytes b at (at + half_bytes)) in
+    Nx.cast Nx.float32 (Nx.reshape (Array.append g [| 1 |]) h)
+  in
   let k = Nx.scalar_like b in
   let low6 t = Nx.bitwise_and t (k 63) in
   let top2 t = Nx.lshift (Nx.rshift t 6) 4 in
@@ -291,28 +301,61 @@ let q4_k_parts b =
       (Nx.reshape (Array.append g [| 8 |])
          (pick 2 (function 0 -> first | _ -> last)))
   in
-  let sc =
-    join (low6 s0) (Nx.bitwise_or (Nx.bitwise_and s2 (k 15)) (top2 s0))
+  (* Bytes 8 to 11 as their nibbles, the low one first. *)
+  let nibble i =
+    let n = Nx.bitcast Nx.uint4 s2 in
+    Nx.cast Nx.uint8
+      (Nx.slice (List.init (Nx.ndim n - 1) (fun _ -> Nx.A) @ [ Nx.I i ]) n)
   in
-  let m = join (low6 s1) (Nx.bitwise_or (Nx.rshift s2 4) (top2 s1)) in
+  let sc = join (low6 s0) (Nx.bitwise_or (nibble 0) (top2 s0)) in
+  let m = join (low6 s1) (Nx.bitwise_or (nibble 1) (top2 s1)) in
   let sub t = Nx.reshape (Array.append g [| 4; 2; 1 |]) t in
   let quants = (2 * half_bytes) + k_scale_size in
   let qs =
     Nx.reshape (Array.append g [| 4; 32 |]) (bytes b quants q4_k_bytes)
   in
   ( Nx.swapaxes (-1) (-2) (Nx.bitcast Nx.uint4 qs),
-    sub (Nx.mul (half b 0) sc),
-    sub (Nx.neg (Nx.mul (half b half_bytes) m)) )
+    sub (Nx.mul (half 0) sc),
+    sub (Nx.mul (half half_bytes) m) )
 
 (* [q4_k_elements b] is the values of the blocks [b] at float32, over the axes
    of their quants. *)
 let q4_k_elements b =
-  let q, scale, offset = q4_k_parts b in
-  Nx.add (Nx.mul (Nx.cast Nx.float32 q) scale) offset
+  let q, scale, low = q4_k_parts b in
+  Nx.sub (Nx.mul (Nx.cast Nx.float32 q) scale) low
 
 let q4_k_values blocks =
   let b = split ~bytes:q4_k_bytes blocks in
   rows (groups b) ~values:qk_k (q4_k_elements b)
+
+(* The values of a Q4_K sub-block, which share a scale and an offset. *)
+let q4_k_sub = 32
+
+(* [q4_k_centred scale low] is each sub-block's centre [c] as int8, the quant
+   its values [scale * q - low] are nearest zero at, and its remainder [scale *
+   c - low], the value there, which rounds once. A value is then [scale * (q -
+   c) + remainder] with [scale * (q - c)] exact, and the two terms are at most
+   twice and once its magnitude, where [scale * q] and [low] may each be far
+   above it.
+
+   The value at [q] changes sign between [k - 1] and [k], and is nearer zero at
+   [k], where [scale * (2 k - 1)] is nearer zero than [2 * low] and of its sign:
+   against [|scale|], below [2 * low] of [scale]'s sign. Both sides are exact,
+   [scale * (2 k - 1)] of at most 22 significant bits. The test holds up to some
+   [k] and no further, and [c] is the last [k] from 1 to 15 that it holds at,
+   found by halving, else 0, as for a zero or NaN [scale], which passes no
+   test. *)
+let q4_k_centred scale low =
+  let size = Nx.abs scale in
+  let twice = Nx.mul (Nx.mul_s low 2.) (Nx.sign scale) in
+  let step c half =
+    let k = Nx.add_s c half in
+    let slope = Nx.mul size (Nx.sub_s (Nx.mul_s k 2.) 1.) in
+    Nx.where (Nx.less slope twice) k c
+  in
+  let c = List.fold_left step (Nx.zeros_like scale) [ 8.; 4.; 2.; 1. ] in
+  let c = Nx.cast Nx.int8 c in
+  (c, Nx.sub (Nx.mul scale (Nx.cast Nx.float32 c)) low)
 
 (* Q6_K: 16 sub-blocks of 16 values, each with an int8 scale [sc], of 6-bit
    quants [q] offset by 32, and a float16 [d]: a value is [d * sc * (q - 32)].
@@ -474,15 +517,15 @@ type 'd stored =
     }
       -> 'd stored
 
-(* [stored ~wide ws w] is [w], of shape [ws], as the operand of a product
-   summed at float64 where [wide], else at float32. MXFP4 summed at float32
-   is its codes as float4 values and its scales as their groups' exponents,
-   and Q8_0 its quants as int8 and its float16 scales as values, both read
-   where they lie; Q6_K is its quants, unpacked and less 32, as int8 and its
-   sub-blocks' [d * sc] as values. Each element times its scale is the value
-   [dequant] gives, exact in the sum. Any other weight is its values at
-   float32: Q4_K's value as two products would cancel in the sum where it
-   rounds once in [dequant], and an MXFP4 value past float32's range, which
+(* [stored ~wide ws w] is [w], of shape [ws], as the operand of a product summed
+   at float64 where [wide], else at float32. MXFP4 summed at float32 is its
+   codes as float4 values and its scales as their groups' exponents, and Q8_0
+   its quants as int8 and its float16 scales as values, both read where they
+   lie; Q6_K is its quants, unpacked and less 32, as int8 and its sub-blocks'
+   scales as values. Each element times its scale is the value [dequant] gives,
+   exact in the sum. Any other weight is its values at float32: Q4_K's each
+   formed once as [dequant] forms it ({!centred} sums bfloat16 and float16 rows
+   that share a matrix), and an MXFP4 value past float32's range, which
    [dequant] makes infinite, would be finite at float64. *)
 let stored ~wide ws w =
   let k = ws.(Array.length ws - 1) in
@@ -567,17 +610,17 @@ let summed ~by ~sum ~acc ~out ?init ?segments ~batch ~contracting a ~shape
          sum;
        })
 
-(* [scaled ~by ~wide x ws s] is the product of [x], [[| …; m; k |]] or
-   [[| k |]], with a weight of shape [ws], [[| …; n; k |]], stored as [s], in
-   one contraction of [x]'s [k] with the elements' [inner] axes, each element
-   of the weight entering the sum as its value, summed at float64 where
-   [wide], else at float32, and rounded once to [x]'s dtype. Its axes are
-   planned as [Nx.matmul] plans them: a leading axis is a batch axis where
-   both operands hold the result's extent, else a free axis of the operand
-   that holds it, from which a unit axis of the other drops. It sums in the
-   order, and gives the bits, of [x] by the decoded weight transposed:
-   nx.cpu numbers the products of several contracted axes as of one. *)
-let scaled ?(sum = false) ?init ~by ~wide x ws
+(* [scaled ~by ~acc ~out x ws s] is the product of the input [x], whose shape is
+   [[| …; m; k |]] or [[| k |]], with a weight stored as [s], whose shape [ws]
+   is [[| …; n; k |]], in one contraction of [x]'s [k] with the elements'
+   [inner] axes, each element of the weight entering the sum as its value,
+   summed in [acc] and rounded once to [out]. Its axes are planned as
+   [Nx.matmul] plans them: a leading axis is a batch axis where both operands
+   hold the result's extent, else a free axis of the operand that holds it, from
+   which a unit axis of the other drops. It sums in the order, and gives the
+   bits, of [x] by the decoded weight transposed: nx.cpu numbers the products of
+   several contracted axes as of one. *)
+let scaled ?(sum = false) ?init ~by ~acc ~out x ws
     (Stored { inner; blocks; _ } as s) =
   let xs = Nx.shape x in
   let wr = Array.length ws and xr = Array.length xs in
@@ -620,22 +663,109 @@ let scaled ?(sum = false) ?init ~by ~wide x ws
   let contracting =
     Iarray.of_list (List.init p (fun i -> (ra - p + i, rb - p + i)))
   in
-  let acc : Nx.Dtype.any = if wide then Any Nx.float64 else Any Nx.float32 in
   let y =
-    summed ~by ~sum ~acc ~out:(Nx.dtype x) ?init ~batch ~contracting a
+    summed ~by ~sum ~acc ~out ?init ~batch ~contracting a
       ~shape:(extents w_lead (n :: inner))
       ~scale_shape:(extents w_lead (n :: blocks))
       s
   in
   reorder ~from:kernel ~into:result y
 
+(* Whether a matrix of a weight of shape [ws] meets more than one row of an
+   input of shape [xs], planned as {!scaled} plans their axes: [x]'s rows, times
+   its leading extents that the weight does not hold. *)
+let shared ws xs =
+  let wr = Array.length ws and xr = Array.length xs in
+  if xr = 1 then false
+  else
+    let lead_w = Array.sub ws 0 (wr - 2) and lead_x = Array.sub xs 0 (xr - 2) in
+    let l = max (Array.length lead_w) (Array.length lead_x) in
+    let at s i =
+      let j = i - (l - Array.length s) in
+      if j < 0 then 1 else s.(j)
+    in
+    let own i = if at lead_w i = at lead_x i then 1 else at lead_x i in
+    List.fold_left ( * ) xs.(xr - 2) (List.init l own) > 1
+
+(* Whether a product with [x] may sum a Q4_K weight's codes on a tensor core:
+   [x] is bfloat16 or float16, whose products with int8 codes are exact at
+   float32. A float32 [x] has no exact product with them on a core, so its rows
+   keep the decoded values and [dequant]'s bits. *)
+let narrow (type a b d) (x : (a, b, d) Nx.t) =
+  match Nx.dtype x with
+  | Nx.Dtype.Bfloat16 | Nx.Dtype.Float16 -> true
+  | _ -> false
+
+(* Whether a product sums at float32, where codes' products with 16-bit rows are
+   exact, into a float, whose init casts to float32 as a value. *)
+let at_float32 (type v s) (Nx.Dtype.Any acc) (out : (v, s) Nx.dtype) =
+  Nx.Dtype.is Float out
+  && match acc with Nx.Dtype.Float32 -> true | _ -> false
+
+(* [centred ~by ~out x ws blocks] is the product of [x], [[| …; m; k |]] of
+   bfloat16 or float16, by the Q4_K weight [blocks] of shape [ws] summed at
+   float32, as two sums at float32, added and rounded once to [out]: [x] by each
+   sub-block's quants less its centre, int8 codes under the sub-block's scale,
+   which a device's tensor cores multiply, and [x]'s sums over each sub-block by
+   its remainder, a contraction over the sub-blocks. [init] enters the first. *)
+let centred ?sum ?init ~by ~out x ws blocks =
+  let k = ws.(Array.length ws - 1) in
+  let subs = k / q4_k_sub in
+  let q, scale, low = q4_k_parts (split ~bytes:q4_k_bytes blocks) in
+  (* Compiled, the centres are stored first, in a pass that reads every block:
+     their test is more work than tolk computes again in a sum's tiles. *)
+  let c, rest = q4_k_centred scale low in
+  let codes =
+    Stored
+      {
+        elements = Nx.sub (Nx.cast Nx.int8 q) c;
+        inner = [ subs; q4_k_sub ];
+        scales = Some (Value scale);
+        blocks = [ subs; 1 ];
+      }
+  in
+  let f32 t = Nx.cast Nx.float32 t in
+  let acc = Nx.Dtype.Any Nx.float32 in
+  let main =
+    scaled ?sum ?init:(Option.map f32 init) ~by ~acc ~out:Nx.float32 x ws codes
+  in
+  let xs = Nx.shape x in
+  let r = Array.length xs in
+  let parts = Array.append (Array.sub xs 0 (r - 1)) [| subs; q4_k_sub |] in
+  let sums = Nx.sum ~axes:[ r ] (f32 (Nx.reshape parts x)) in
+  let ws = Array.copy ws in
+  ws.(Array.length ws - 1) <- subs;
+  let rest =
+    Stored { elements = rest; inner = [ subs ]; scales = None; blocks = [] }
+  in
+  let remainder = scaled ?sum ~by ~acc ~out:Nx.float32 sums ws rest in
+  Nx.cast out (Nx.add main remainder)
+
 (* [args] and, where there is one, the init: a product's arguments. *)
 let with_init init args =
   match init with None -> args | Some i -> args @ [ Nx.Arg ("init", i) ]
 
-let product ?sum ?init ~by w ws x =
-  let wide = wide x in
-  scaled ?sum ?init ~by ~wide x ws (stored ~wide ws w)
+(* Whether the call that made [created], by a creation over no traced value,
+   computes now: only an interpretation that stages the call, as a compiler's,
+   receives a creation, and its result is then traced. *)
+let computes_now created = Option.is_none (Nx.Prim.owner created)
+
+(* The product {!apply} computes, of [x], [[| …; m; k |]] or [[| k |]], by the
+   weight [w] of shape [ws], summed in [acc] and rounded once to [out]: a matrix
+   read computes it too, at its own accumulator and result dtype. Rows of
+   bfloat16 or float16 that share a Q4_K matrix, summed at float32, sum centred
+   where the call is staged, on a device's tensor cores once compiled; computed
+   now, the decoded form ties with it on nx.cpu and allocates less. *)
+let product ?sum ?init ~by ~acc ~out w ws x =
+  match w with
+  | Q4_K { blocks }
+    when narrow x && at_float32 acc out
+         && shared ws (Nx.shape x)
+         && not (computes_now (Nx.zeros_at (Nx.beside x) Nx.int8 [| 0 |])) ->
+      centred ?sum ?init ~by ~out x ws blocks
+  | Mxfp4 _ | Mxfp4_blocks _ | Q8_0 _ | Q4_K _ | Q6_K _ | Iq4_nl _ ->
+      let wide = wide_acc acc in
+      scaled ?sum ?init ~by ~acc ~out x ws (stored ~wide ws w)
 
 let apply ?sum ?init w x =
   let ws = shape w in
@@ -643,7 +773,7 @@ let apply ?sum ?init w x =
   let by = "Nx_quant.apply" in
   composite ~by w
     (with_init init [ Arg ("x", x) ])
-    (fun () -> product ?sum ?init ~by w ws x)
+    (fun () -> product ?sum ?init ~by ~acc:(acc_of x) ~out:(Nx.dtype x) w ws x)
 
 (* Quantising. Q8_0 as ggml's quantize_row_q8_0_ref stores a block of 32
    float32 values [v]: [d = amax / 127] for the block's greatest magnitude
@@ -806,7 +936,7 @@ let experts ~by ~sum ~acc ~out ?init ~ids w x =
       (* The positions of the rows' own groups: a creation over no traced value,
          untraced unless an interpretation stages the call. *)
       let own = lazy (Nx.arange_at (Nx.beside ids) Nx.int64 0 p 1) in
-      let now () = Option.is_none (Nx.Prim.owner (Lazy.force own)) in
+      let now () = computes_now (Lazy.force own) in
       if not (gathers ~wide ~now w) then (w, ids)
       else
         let inside =
@@ -944,69 +1074,106 @@ let weight_axis ~exchanged r i =
   else if i = r - 2 then r - 1
   else i
 
+(* A pair of nx's contraction, the matrix's axis first where [first], as [x]'s
+   axis then the weight's. *)
+let paired ~first ~exchanged r (i, j) =
+  if first then (j, weight_axis ~exchanged r i)
+  else (i, weight_axis ~exchanged r j)
+
+(* An axis of a read's product: [x]'s axis [i], the weight's leading axis [j],
+   its outputs, or a unit row. *)
+type axis = X of int | W of int | N | Unit
+
+(* [y]'s axes, named in the order [from], in the order [into]. *)
+let arranged ~from ~into y =
+  let at a = Option.get (List.find_index (( = ) a) from) in
+  if from = into then y else Nx.transpose ~axes:(List.map at into) y
+
+(* [t] with [count] unit axes after its own. *)
+let with_units count t =
+  if count = 0 then t
+  else Nx.reshape (Array.append (Nx.shape t) (Array.make count 1)) t
+
 (* nx's contraction of [x] with a matrix of [w], the matrix first where [first],
-   as the block-scaled contraction {!apply} builds: [None] unless its one summed
-   pair holds the weight's inputs. The weight's elements and scales stand for
-   the matrix and [x]'s summed axis splits into the blocks' axes. The kernel's
-   axes are the batch axes, the first operand's free axes, then the second's:
-   [x] enters first, as in {!apply}, so a matrix that was first has its free
-   axes exchanged with [x]'s in [init] and in the result. *)
-let contracted (type v s a b d) ~by ~sum ~acc ~(out : (v, s) Nx.dtype)
+   as {!product} computes it: [None] unless its one summed pair holds the
+   matrix's inputs. [x] is laid out as {!apply} reads it: its free axes but the
+   last, a paired axis or a unit one for each of the weight's leading axes, the
+   rows, its last free axis or a unit one, then its summed axis. A pair that
+   holds the matrix's outputs reads each output with its own rows: the outputs
+   become a leading axis of matrices of one output. The product's axes are then
+   arranged as nx's contraction gives them, the pairs', then [x]'s free axes and
+   the weight's, or the weight's then [x]'s where the matrix is first, and its
+   unit axes dropped; [init] is arranged the other way. *)
+let read_product (type v s a b d) ~by ~sum ~acc ~(out : (v, s) Nx.dtype)
     ~(init : (v, s, d) Nx.t option) ~batch ~contracting ~first
     (x : (a, b, d) Nx.t) ~exchanged (w : d t) : (v, s, d) Nx.t option =
-  let ws = shape w in
-  let r = Array.length ws in
-  let pair (i, j) =
-    if first then (j, weight_axis ~exchanged r i)
-    else (i, weight_axis ~exchanged r j)
-  in
+  let r = Array.length (shape w) in
+  let pair = paired ~first ~exchanged r in
   match List.map pair (Iarray.to_list contracting) with
   | [ (ix, iw) ] when iw = r - 1 ->
-      let (Stored { inner; blocks; _ } as s) =
-        stored ~wide:(wide_acc acc) ws w
-      in
-      let p = List.length inner in
+      let pairs = List.map pair (Iarray.to_list batch) in
+      let one = List.exists (fun (_, j) -> j = r - 2) pairs in
+      let w = if one then map (Nx.unsqueeze ~axes:[ r - 1 ]) w else w in
+      let ws = shape w in
+      let lw = Array.length ws - 2 in
       let xs = Nx.shape x in
-      let rx = Array.length xs in
-      let a =
-        if p = 1 then x
-        else
-          Nx.reshape
-            (Array.concat
-               [
-                 Array.sub xs 0 ix;
-                 Array.of_list inner;
-                 Array.sub xs (ix + 1) (rx - ix - 1);
-               ])
-            x
+      let xr = Array.length xs in
+      let free =
+        List.filter
+          (fun i -> i <> ix && not (List.mem_assoc i pairs))
+          (List.init xr Fun.id)
       in
-      let batch =
-        Iarray.map
-          (fun q ->
-            let jx, jw = pair q in
-            ((if jx > ix then jx + p - 1 else jx), jw))
-          batch
+      let paired_with j =
+        List.find_map (fun (a, b) -> if b = j then Some a else None) pairs
       in
-      let nb = Iarray.length batch in
-      let fx = rx - 1 - nb and fw = r - 1 - nb in
-      let swap = first && fx > 0 && fw > 0 in
-      (* [y], of axes the batch axes, [m] axes then [n], as the batch axes, the
-         [n] axes then the [m]. *)
-      let turn m n y =
-        let from first count = List.init count (fun i -> first + i) in
-        Nx.transpose ~axes:(from 0 nb @ from (nb + m) n @ from nb m) y
+      let lead =
+        List.init lw (fun j ->
+            match paired_with j with Some a -> X a | None -> W j)
       in
-      let init = if swap then Option.map (turn fw fx) init else init in
-      let lead = Array.sub ws 0 (r - 1) in
-      let shape last = Array.append lead (Array.of_list last) in
-      let contracting =
-        Iarray.of_list (List.mapi (fun i _ -> (ix + i, r - 1 + i)) inner)
+      let extra, row =
+        match List.rev free with
+        | [] -> ([], if lw = 0 then [] else [ Unit ])
+        | last :: rest -> (List.rev_map (fun i -> X i) rest, [ X last ])
+      in
+      let input = extra @ lead @ row @ [ X ix ] in
+      let order =
+        List.filter_map (function X i -> Some i | _ -> None) input
+      in
+      let x =
+        if order = List.init xr Fun.id then x else Nx.transpose ~axes:order x
+      in
+      let extent = function X i -> xs.(i) | W _ | N | Unit -> 1 in
+      let shape = Array.of_list (List.map extent input) in
+      let x = if shape = Nx.shape x then x else Nx.reshape shape x in
+      let result = extra @ lead @ row @ [ N ] in
+      let w_free =
+        List.filter_map
+          (fun j -> if Option.is_none (paired_with j) then Some (W j) else None)
+          (List.init lw Fun.id)
+      in
+      let w_free = if one then w_free else w_free @ [ N ] in
+      let x_free = List.map (fun i -> X i) free in
+      let units =
+        (if row = [ Unit ] then [ Unit ] else []) @ if one then [ N ] else []
+      in
+      let target =
+        List.map (fun (a, _) -> X a) pairs
+        @ (if first then w_free @ x_free else x_free @ w_free)
+        @ units
+      in
+      let units = List.length units in
+      let init =
+        Option.map
+          (fun i -> arranged ~from:target ~into:result (with_units units i))
+          init
       in
       let y =
-        summed ~by ~sum ~acc ~out ?init ~batch ~contracting a
-          ~shape:(shape inner) ~scale_shape:(shape blocks) s
+        arranged ~from:result ~into:target
+          (product ~sum ?init ~by ~acc ~out w ws x)
       in
-      Some (if swap then turn fx fw y else y)
+      let s = Nx.shape y in
+      if units = 0 then Some y
+      else Some (Nx.reshape (Array.sub s 0 (Array.length s - units)) y)
   | _ -> None
 
 (* Whether the positions [idx] are constant along [axis]: a view that repeats
@@ -1205,14 +1372,14 @@ and answer : type r. by:string -> r Nx.Prim.t -> r option =
           alive ~by w;
           admit ~by a;
           Option.iter (admit ~by) init;
-          contracted ~by ~sum ~acc ~out ~init ~batch ~contracting ~first:false a
-            ~exchanged w
+          read_product ~by ~sum ~acc ~out ~init ~batch ~contracting ~first:false
+            a ~exchanged w
       | Packed { w; exchanged }, Elements, None ->
           alive ~by w;
           admit ~by b;
           Option.iter (admit ~by) init;
-          contracted ~by ~sum ~acc ~out ~init ~batch ~contracting ~first:true b
-            ~exchanged w
+          read_product ~by ~sum ~acc ~out ~init ~batch ~contracting ~first:true
+            b ~exchanged w
       | ( Elements,
           Packed { w; exchanged = true },
           Some (Rows { ids; a_axis = 0; b_axis = 0 }) )

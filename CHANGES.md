@@ -224,6 +224,12 @@ New:
   `Kaun.Linear.apply`, `Kaun.Embedding.apply`, `Nx.matmul`, `Nx.contract`,
   `Nx.take` and `Nx.matmul_segments` read from its bytes, so a model holds it
   in a plain layer; `Nx_quant.find` gives the weight back.
+- A compiled `Nx_quant.apply` of a Q4_K weight to bfloat16 or float16 rows that
+  share a matrix sums int8 codes about each sub-block's centre on tensor cores,
+  within three times `Nx.contract`'s bound instead of the decoded bits. Eager
+  calls, `Rune.grad` and `Rune.vmap` and float32 rows keep the decoded bits, and
+  a read of `Nx_quant.matrix`, at any result dtype, computes as `Nx_quant.apply`
+  does.
 - A compiled `Nx_quant.apply` of a Q4_K weight to one row, and a compiled
   `Nx_quant.apply_experts` of fewer rows than experts, read the blocks they sum
   and store no decoded weight: one kernel each on a GPU. A call that computes

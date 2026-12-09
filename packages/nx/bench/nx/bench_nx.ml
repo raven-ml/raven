@@ -1670,14 +1670,15 @@ let fft_rows =
     ]
 
 (* Products with MXFP4 weights as a checkpoint stores them, codes apart from
-   their scales, and with Q8_0, Q4_K and Q6_K weights as GGUF stores them,
-   each copy in memory of its own: a decode step's 4096 × 4096 projection of
-   one token, cycling 16 MXFP4 copies, 8 Q8_0 ones (142 MB, past fudge's
-   caches) or 4 Q4_K or Q6_K ones (38 and 55 MB) so that each call reads its
-   weight from memory, Q8_0's at a float64 input too, and a mixture of
-   experts' layer, 64 tokens each through 8 of 32 experts of 4096 inputs to
-   1024 outputs, token [i]'s experts [(5i + 4j) mod 32] for [j] below 8, over
-   2 copies (71 MB each). *)
+   their scales, and with Q8_0, Q4_K and Q6_K weights as GGUF stores them, each
+   copy in memory of its own: a decode step's 4096 × 4096 projection of one
+   token, cycling 16 MXFP4 copies, 8 Q8_0 ones (142 MB, past fudge's caches) or
+   4 Q4_K or Q6_K ones (38 and 55 MB) so that each call reads its weight from
+   memory, Q8_0's at a float64 input too, 64 tokens' projection by the Q4_K
+   ones, as a prompt's rows share each matrix, and a mixture of experts' layer,
+   64 tokens each through 8 of 32 experts of 4096 inputs to 1024 outputs, token
+   [i]'s experts [(5i + 4j) mod 32] for [j] below 8, over 2 copies (71 MB
+   each). *)
 
 (* [copies] weights of shape [[| lead…; n; k |]], their rows alike: a fixed
    pattern of codes and scales near 1. *)
@@ -1832,6 +1833,12 @@ let quant_rows =
         ~setup:(fun () ->
           let ws = q4_k_weights ~copies:4 4096 4096 in
           (filled D.Float32 [| 1; 4096 |] 1., ws, ref 0))
+        (fun (x, ws, turn) ->
+          Nx.Repr.array ~by:"bench" (Nx_quant.apply (next ws turn) x));
+      Thumper.bench_with_setup "q4_k-gemm-64x4096"
+        ~setup:(fun () ->
+          let ws = q4_k_weights ~copies:4 4096 4096 in
+          (filled D.Float32 [| 64; 4096 |] 1., ws, ref 0))
         (fun (x, ws, turn) ->
           Nx.Repr.array ~by:"bench" (Nx_quant.apply (next ws turn) x));
       Thumper.bench_with_setup "q6_k-gemv-4096"

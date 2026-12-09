@@ -3157,8 +3157,10 @@ let sums_of_products =
    quants' own axes ({!Nx_quant.apply}). Where each matrix meets one row, a row
    by a weight or fewer routed rows than a stack's experts, sm_89's schedule
    fuses the values' arithmetic into the one kernel of the sum, which reads the
-   blocks where they lie; compiled on the host, the product holds eager's
-   bound. *)
+   blocks where they lie; compiled on the host, the product holds eager's bound.
+   Float32 rows that share a matrix sum its values too. Bfloat16 rows that share
+   one sum int8 codes, its quants about their sub-blocks' centres, under the
+   sub-blocks' scales, which a tensor core of sm_89 multiplies by the rows. *)
 
 let q4_k_k = 512
 
@@ -3214,12 +3216,28 @@ let q4_k_products =
     near "eager" (Nx.to_array (f ()));
     near "compiled" (Lowered.run f)
   in
-  let row m =
+  (* [m] rows by a weight, of float32, within the bound, or of bfloat16, which
+     sum centred where they share the matrix, within three times it. *)
+  let row ~bfloat16 m =
     let w, _ = q4_k_stack ~e:1 ~n:12 in
     let x = draw D.Float32 (70 + m) [| m; q4_k_k |] in
-    let exact, side = Rune_support.Quants.reference x w in
-    holds ~exact:(Nx.to_array exact) ~side:(Nx.to_array side) (fun () ->
-        Nx_quant.apply w x)
+    let rows (type b) ~fold (x : (float, b, Nx.host) Nx.t) =
+      let exact, side = Rune_support.Quants.reference x w in
+      holds ~exact:(Nx.to_array exact)
+        ~side:(Nx.to_array (Nx.mul_s side fold))
+        (fun () -> Nx_quant.apply w x)
+    in
+    if bfloat16 then rows ~fold:(if m > 1 then 3. else 1.) (bf16 x)
+    else rows ~fold:1. x
+  in
+  (* The kernels of [f] on sm_89 that multiply on a tensor core. *)
+  let cored f =
+    let renderer = Tolk.Cstyle.without_compiler sm_89 in
+    let multiplies (_, sink, _) =
+      let code = Tolk.Ops.nth (Tolk.Codegen.linearize sink renderer) 1 in
+      List.exists (fun u -> Tolk.Ops.op u = Tolk.Op.Wmma) (Tolk.Ops.src code)
+    in
+    List.length (List.filter multiplies (Lowered.sources ~target:sm_89 f))
   in
   let experts ids =
     let _, w = q4_k_stack ~e:4 ~n:3 in
@@ -3261,9 +3279,32 @@ let q4_k_products =
           in
           ignore (Rune.jit' f (Nx.zeros Nx.float32 [| 2 |]));
           equal bool true !traced);
-      test "one row by a weight holds its bound, compiled on the host" (row 1);
-      test "three rows by a weight hold their bound, compiled on the host"
-        (row 3);
+      (* The sub-blocks' centres, the rows' sums over each sub-block, and the
+         sum, which forms each remainder from the blocks it reads. *)
+      test
+        "64 bfloat16 rows by a weight are at most three kernels on sm_89, the \
+         sum on a tensor core" (fun () ->
+          let x = bf16 (draw D.Float32 62 [| 64; q4_k_k |]) in
+          let f () = Nx_quant.apply dense x in
+          at_most ~msg:"kernels" int ~than:3 (kernels f);
+          equal ~msg:"kernels on a tensor core" int 1 (cored f));
+      (* The weight's values and the sum. *)
+      test "64 float32 rows by a weight are at most two kernels on sm_89"
+        (fun () ->
+          let x = draw D.Float32 63 [| 64; q4_k_k |] in
+          at_most ~msg:"kernels" int ~than:2
+            (kernels (fun () -> Nx_quant.apply dense x)));
+      test "one row by a weight holds its bound, compiled on the host"
+        (row ~bfloat16:false 1);
+      test
+        "three float32 rows by a weight hold their bound, compiled on the host"
+        (row ~bfloat16:false 3);
+      test "64 float32 rows by a weight hold their bound, compiled on the host"
+        (row ~bfloat16:false 64);
+      test
+        "three bfloat16 rows by a weight hold three times their bound, \
+         compiled on the host"
+        (row ~bfloat16:true 3);
       test
         "fewer rows than a stack's experts, one out of range, hold their bound \
          from an init, compiled on the host"

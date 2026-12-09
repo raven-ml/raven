@@ -50,6 +50,13 @@
     input with zero blocks to a multiple of [t] blocks keeps each block on one
     device instead.
 
+    {!apply} of a [Q4_K] weight to bfloat16 or float16 rows that share a matrix
+    is two sums: it holds {!Nx.contract}'s bound with its sum of magnitudes
+    taken three times. Asked for its sum, each of its [t] terms rounds once into
+    [x]'s dtype, and closed it is within that bound plus [γ(t, u) Σ|term|], [u]
+    that dtype's unit roundoff, as {!Nx.contract}'s sums close, to bits that may
+    differ from the product closed by default.
+
     {!take} gathers before decoding, so a caller reads a large table's rows
     without decoding the table. Routing positions to a stack of weights, as a
     mixture of experts does, is {!apply_experts}:
@@ -248,15 +255,38 @@ val apply :
 
     A [Q4_K] weight summed at float32 is decoded over a view of its blocks, each
     element [q * (d * sc) - dmin * m] rounded once: the value {!dequant} gives,
-    bit for bit, since both products and [(d * sc) * q] are exact at float32.
-    Where each matrix meets one row, a vector or one row of [x], a compiled
-    product forms each element as it sums it: it reads the quants where they lie
-    and stores no decoded weight.
+    bit for bit, since both products and [(d * sc) * q] are exact at float32. A
+    compiled product forms each element as it sums it: it reads the quants where
+    they lie and stores no decoded weight.
 
-    Raises [Invalid_argument] if [w] is read where it lies or unpacked on a
-    set whose kernels decline that contraction, if [x] is 0-d, if [x]'s last
-    axis is not [k], if the batch axes do not broadcast, or if [init]'s shape
-    does not broadcast to the result's. *)
+    Where rows of bfloat16 or float16 share a matrix, more than one row of [x]
+    for a matrix of [w], and an interpretation stages the call, as a compiler
+    does, the product is instead two sums added at float32 and rounded once:
+    each sub-block's quants less [c], the quant nearest the sub-block's zero,
+    times [d * sc], and the input's sum over the sub-block times the remainder
+    [d * sc * c - dmin * m]. Their magnitudes are at most three times [|x| |w|],
+    so the product holds that bound with its sum of magnitudes taken three
+    times, barring a partial sum's overflow or underflow. Where the product by
+    {!dequant}'s values is infinite or NaN, as from an infinite input or [d],
+    the result is infinite or NaN, either of them: an infinite input times a
+    code of zero is NaN, and so is a sum of infinities of both signs. In one
+    product of eight bfloat16 rows, each with one infinite element, by a matrix
+    of 24 outputs, the call computed now gives 192 infinities, and staged, 72
+    NaN and 120 infinities. The quants less [c] are unpacked as int8, under
+    their sub-blocks' scales: the first sum needs kernels that compute a
+    block-scaled contraction, and compiled it may run on a device's tensor
+    cores, which multiply each code by a row exactly, each sub-block's [c]
+    computed first. A float32 row has no such exact product, so its sum keeps
+    the decoded values. So does a call that computes now, where an operation
+    over no traced value reaches no interpretation and computes at the call
+    ({!Nx.Prim}), as under an interpretation that reaches only the values it
+    traces. A staged product of such rows and the same product computed now
+    differ in bits, within that bound.
+
+    Raises [Invalid_argument] if [w] is read where it lies or unpacked on a set
+    whose kernels decline that contraction, if [x] is 0-d, if [x]'s last axis is
+    not [k], if the batch axes do not broadcast, or if [init]'s shape does not
+    broadcast to the result's. *)
 
 val apply_experts :
   ?sum:bool ->
@@ -315,6 +345,10 @@ val apply_experts :
     [solve] do eagerly: there the stack stays whole. Either form gives a row the
     same bits on nx.cpu, nx.cuda and nx.metal.
 
+    Positions that share an expert's matrix are summed by its elements all the
+    same, as {!apply} sums one row, not as {!apply}'s two sums: on no tensor
+    core.
+
     Raises [Invalid_argument] if the sum lies on a set whose kernels decline it,
     if [w] is not 3-d, if [x] does not have one axis more than [ids], if [x]'s
     last axis is not [k], if [x]'s leading axes do not broadcast to [ids]', or
@@ -364,7 +398,11 @@ val matrix : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
       with [m] its first operand or its second, as {!Nx.contract}, {!Nx.matmul}
       and {!Nx.matmul_segments} make it. It is the contraction {!apply} and
       {!apply_experts} build, with the call's [init], [sum] and segments, summed
-      in the call's accumulator. For a matrix [w] and rows [x],
+      in the call's accumulator and rounded once to its dtype: a float32
+      contraction of bfloat16 rows by a float32 matrix is {!apply}'s computation
+      for those rows, rounded to float32. A pair that holds [m]'s outputs reads
+      each output with its own rows, as {!apply} reads a stack of matrices of
+      one output. For a matrix [w] and rows [x],
       [Nx.contract dt ?sum ?init (Nx.Pattern.v "r i, o i -> r o | i") x m] is
       [apply ?sum ?init w x] bit for bit, and so is the same contraction with
       [m] first.

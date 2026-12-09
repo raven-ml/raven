@@ -48,6 +48,7 @@
 # pending: wall_time of quant/flatten-layer-f32, to record on a quiet machine
 # pending: wall_time of quant/flatten-layer-q8_0-matrix, to record on a quiet machine
 # pending: wall_time of quant/flatten-layer-mxfp4-matrix, to record on a quiet machine
+# pending: wall_time of quant/q4_k-gemm-64x4096, to record on a quiet machine
 
 attention/decode-f32-64x8x4096x64	alloc_words	exact	917
 attention/decode-f32-64x8x4096x64	wall_time	batch=1	n=20	1.364e-03	9.401e-04 9.802e-04 9.986e-04 9.990e-04 1.039e-03 1.198e-03 1.219e-03 1.260e-03 1.295e-03 1.346e-03 1.383e-03 1.600e-03 1.727e-03 2.126e-03 2.527e-03 3.246e-03 3.993e-03 3.993e-03 5.491e-03 1.163e-02
@@ -336,7 +337,8 @@ quant/mxfp4-moe-64x8of32-experts-split4	alloc_words	exact	95168
 quant/mxfp4-moe-64x8of32-experts-split4	wall_time	batch=1	n=20	3.034e-02	2.999e-02 3.003e-02 3.008e-02 3.012e-02 3.024e-02 3.025e-02 3.026e-02 3.027e-02 3.029e-02 3.031e-02 3.036e-02 3.036e-02 3.037e-02 3.042e-02 3.042e-02 3.047e-02 3.047e-02 3.053e-02 3.087e-02 3.305e-02
 quant/mxfp4-moe-64x8of32-k-split4	alloc_words	exact	100512
 quant/mxfp4-moe-64x8of32-k-split4	wall_time	batch=1	n=20	3.449e-02	3.385e-02 3.398e-02 3.408e-02 3.409e-02 3.419e-02 3.425e-02 3.430e-02 3.435e-02 3.440e-02 3.441e-02 3.458e-02 3.459e-02 3.461e-02 3.461e-02 3.461e-02 3.468e-02 3.476e-02 3.480e-02 3.485e-02 3.531e-02
-quant/q4_k-gemv-4096	alloc_words	exact	6991
+quant/q4_k-gemm-64x4096	alloc_words	exact	6039
+quant/q4_k-gemv-4096	alloc_words	exact	6039
 quant/q6_k-gemv-4096	alloc_words	exact	6172
 quant/q8_0-gemv-4096	alloc_words	exact	861
 quant/q8_0-gemv-4096	wall_time	batch=1	n=20	6.183e-03	6.137e-03 6.156e-03 6.156e-03 6.158e-03 6.160e-03 6.161e-03 6.166e-03 6.168e-03 6.177e-03 6.181e-03 6.184e-03 6.189e-03 6.200e-03 6.205e-03 6.206e-03 6.211e-03 6.213e-03 6.219e-03 6.233e-03 6.233e-03

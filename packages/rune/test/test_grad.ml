@@ -2265,11 +2265,11 @@ let test_contraction_fresh () =
   fresh ~msg:"in C order from offset 0"
     (Rune.grad' (fun a -> Nx.sum (Nx.contract f64 pattern a b)) a)
 
-(* The gradient through [Nx_quant.apply] of a Q8_0 or Q6_K weight, whose
-   scales are float16 values read from its bytes: in the input, the
-   cotangent by the decoded weight, its product, bit for bit; in the
-   weight, zero, as an integer array's is, its tangent stopped by the
-   bitcasts from its bytes. *)
+(* The gradient through [Nx_quant.apply] of a Q8_0, Q6_K or Q4_K weight, whose
+   scales are float16 values read from its bytes, by float32 rows: in the input,
+   the cotangent by the decoded weight, its product, bit for bit; in the weight,
+   zero, as an integer array's is, its tangent stopped by the bitcasts from its
+   bytes. *)
 let test_quantised format () =
   let n = 6 and m = 3 in
   let w = Quants.weight format ~rows:n ~blocks:2 in
@@ -2285,8 +2285,49 @@ let test_quantised format () =
     (bits gx);
   let zero t = Array.for_all (( = ) 0) (Nx.to_array t) in
   match gw with
-  | Nx_quant.Q8_0 { blocks } | Nx_quant.Q6_K { blocks } ->
+  | Nx_quant.Q8_0 { blocks }
+  | Nx_quant.Q6_K { blocks }
+  | Nx_quant.Q4_K { blocks } ->
       is_true ~msg:"in the weight" (zero blocks)
+  | _ -> fail "the gradient is of another format"
+
+(* The gradient through [Nx_quant.apply] of a Q4_K weight whose matrices rows of
+   bfloat16 share, a product the derivative computes at the call, which sums the
+   decoded values: in the input, within {!Nx.contract}'s bound of the cotangent
+   by the decoded weight and one rounding to bfloat16; in the weight, zero. *)
+let test_quantised_q4_k () =
+  let n = 6 and m = 3 in
+  let w = Quants.weight Quants.Q4_K ~rows:n ~blocks:2 in
+  let k = 2 * Quants.block_values Quants.Q4_K in
+  let bf16 = Nx.bfloat16 and f64 t = Nx.cast Nx.float64 t in
+  let x = Nx.cast bf16 (Nx.create Nx.float32 [| m; k |] (spread 0.3 (m * k))) in
+  let c = Nx.cast bf16 (Nx.create Nx.float32 [| m; n |] (spread 1.1 (m * n))) in
+  let loss (w, x) = Nx.sum (Nx.mul c (Nx_quant.apply w x)) in
+  let params = Nx.Ptree.(pair (v Nx_quant.walk) tensor) in
+  let gw, gx = Rune.grad params loss (w, x) in
+  let v = Nx_quant.dequant Nx.float64 w in
+  let exact = Nx.to_array (Nx.matmul (f64 c) v) in
+  let mass = Nx.to_array (Nx.matmul (Nx.abs (f64 c)) (Nx.abs v)) in
+  (* [γ(n + 2, 2u)], [u] float32's unit roundoff, and bfloat16's unit
+     roundoff. *)
+  let g =
+    let nu = Float.of_int (n + 2) *. 0x1p-23 in
+    nu /. (1. -. nu)
+  and u = 0x1p-8 in
+  let gx = Nx.to_array (f64 gx) in
+  Array.iteri
+    (fun i e ->
+      at_most
+        ~msg:(Printf.sprintf "in the input at %d" i)
+        float_exact
+        ~than:((g +. (u *. (1. +. g))) *. mass.(i))
+        (Float.abs (gx.(i) -. e)))
+    exact;
+  match gw with
+  | Nx_quant.Q4_K { blocks } ->
+      equal ~msg:"in the weight" (array int)
+        (Array.make (Nx.numel blocks) 0)
+        (Nx.to_array blocks)
   | _ -> fail "the gradient is of another format"
 
 (* An init through [Nx_quant.apply]: its gradient is the cotangent summed
@@ -3964,6 +4005,10 @@ let () =
              test "a gradient after a contraction" test_contraction_fresh;
              test "through a Q8_0 product" (test_quantised Quants.Q8_0);
              test "through a Q6_K product" (test_quantised Quants.Q6_K);
+             test "through a Q4_K product of float32 rows"
+               (test_quantised Quants.Q4_K);
+             test "through a Q4_K product of bfloat16 rows that share a matrix"
+               test_quantised_q4_k;
              test "through a product from an init" test_quantised_init;
              test "the primal of a Q4_K expert product traced is its eager bits"
                test_quantised_q4_k_routed;

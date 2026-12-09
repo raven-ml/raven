@@ -3045,6 +3045,37 @@ let quant_law c =
   Compiled.here ();
   near "compiled on the host" (compiled w x)
 
+(* A Q4_K weight by 64 bfloat16 rows, which share its matrix: the product is two
+   sums, the quants about their sub-blocks' centres as int8 codes and the rows'
+   sums by the remainders. Compiled on the GPU, one kernel sums on a tensor
+   core, and the result is within three times {!Nx.contract}'s bound of the
+   float64 reference product, as eager is. *)
+let q4_k_shared_rows () =
+  let _, (module S) = on_gpu () in
+  let w = Quants.weight Quants.Q4_K ~rows:256 ~blocks:2 in
+  let x = Nx.cast Nx.bfloat16 (value ~seed:9 [| 64; 512 |]) in
+  let exact, side = Quants.reference x w in
+  let near msg y =
+    let e = Nx.to_array exact and b = Nx.to_array side in
+    let y = Nx.to_array (Nx.cast Nx.float64 (host y)) in
+    Array.iteri
+      (fun i e ->
+        below
+          ~msg:(fun () -> Printf.sprintf "%s at %d" msg i)
+          ~than:((3. *. b.(i)) +. Float.min_float)
+          (Float.abs (y.(i) -. e)))
+      e
+  in
+  near "eager" (Nx_quant.apply w x);
+  let y, kernels =
+    Tolk.Realize.kernels (fun () ->
+        host
+          (Rune.jit' (Nx_quant.apply (Nx_quant.place S.on w)) (Nx.place S.on x)))
+  in
+  equal ~msg:"kernels on a tensor core" int 1
+    (List.length (List.filter on_core kernels));
+  near "compiled" y
+
 (* A Q4_K weight by one bfloat16 row, and a Q4_K stack of 16 experts by 4 rows,
    one out of range, as a decode step multiplies its projections and its routed
    experts: compiled on the GPU each is one kernel, which forms the values as it
@@ -4216,6 +4247,10 @@ let () =
                  "a Q4_K weight by one row and a Q4_K stack by fewer rows than \
                   experts are one kernel each and hold the bound"
                  q4_k_one_row;
+               test
+                 "a Q4_K weight by 64 bfloat16 rows sums on a tensor core and \
+                  holds three times the bound"
+                 q4_k_shared_rows;
                test "a Value scale on the first operand in the partial form"
                  partial_side_a;
                test

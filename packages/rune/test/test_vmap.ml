@@ -629,15 +629,17 @@ let stacked format lanes =
       (Nx_quant.q8_0 (split blocks), fun l -> Nx_quant.q8_0 (lane l blocks))
   | Nx_quant.Q6_K { blocks } ->
       (Nx_quant.q6_k (split blocks), fun l -> Nx_quant.q6_k (lane l blocks))
+  | Nx_quant.Q4_K { blocks } ->
+      (Nx_quant.q4_k (split blocks), fun l -> Nx_quant.q4_k (lane l blocks))
   | Nx_quant.Mxfp4 { codes; scales } ->
       ( Nx_quant.mxfp4 ~scales:(split scales) (split codes),
         fun l -> Nx_quant.mxfp4 ~scales:(lane l scales) (lane l codes) )
   | _ -> invalid_arg "stacked"
 
-(* [Nx_quant.apply] mapped over the input's lanes, the weight shared, and
-   over a stack of weights, each lane's parts its own: each lane is its
-   product alone, bit for bit. *)
-let test_quantised format () =
+(* [Nx_quant.apply] mapped over the input's lanes, the weight shared, and over a
+   stack of weights, each lane's parts its own: each lane is its product alone,
+   bit for bit. The input is float32, or bfloat16 where [bfloat16]. *)
+let test_quantised ?(bfloat16 = false) format () =
   let lanes = 3 in
   let k = 2 * Quants.block_values format in
   let x =
@@ -646,20 +648,23 @@ let test_quantised format () =
   in
   let ws, lane = stacked format lanes in
   let w = lane 1 in
-  equal ~msg:"lanes of the input" codes_t
-    (codes (one_by_one (Nx_quant.apply w) x))
-    (codes (Rune.vmap' (Nx_quant.apply w) x));
-  let alone =
-    Nx.stack ~axis:0
-      (List.init lanes (fun l -> Nx_quant.apply (lane l) (Nx.get [ l ] x)))
+  let check (type b) (x : (float, b, Nx.host) Nx.t) =
+    equal ~msg:"lanes of the input" codes_t
+      (codes (one_by_one (Nx_quant.apply w) x))
+      (codes (Rune.vmap' (Nx_quant.apply w) x));
+    let alone =
+      Nx.stack ~axis:0
+        (List.init lanes (fun l -> Nx_quant.apply (lane l) (Nx.get [ l ] x)))
+    in
+    let mapped =
+      Rune.vmap
+        T.(v Nx_quant.walk @-> tensor @-> returns tensor)
+        (fun w x -> Nx_quant.apply w x)
+        ws x
+    in
+    equal ~msg:"lanes of the parts" codes_t (codes alone) (codes mapped)
   in
-  let mapped =
-    Rune.vmap
-      T.(v Nx_quant.walk @-> tensor @-> returns tensor)
-      (fun w x -> Nx_quant.apply w x)
-      ws x
-  in
-  equal ~msg:"lanes of the parts" codes_t (codes alone) (codes mapped)
+  if bfloat16 then check (Nx.cast Nx.bfloat16 x) else check x
 
 (* Compositions *)
 
@@ -1694,6 +1699,8 @@ let () =
                law_wide;
              test "of a Q8_0 product" (test_quantised Quants.Q8_0);
              test "of a Q6_K product" (test_quantised Quants.Q6_K);
+             test "of a Q4_K product of bfloat16 rows that share a matrix"
+               (test_quantised ~bfloat16:true Quants.Q4_K);
              test "of an MXFP4 product" (test_quantised Quants.Mxfp4);
            ];
          group "a map stacks its lanes' compositions"

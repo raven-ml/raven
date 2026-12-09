@@ -243,7 +243,11 @@ let fdts =
   ]
 
 let f32 = List.hd fdts
-let fdt = Gen.of_list ~pp:(fun ppf (F d) -> D.pp ppf d.dtype) fdts
+let pp_fdt ppf (F d) = D.pp ppf d.dtype
+let fdt = Gen.of_list ~pp:pp_fdt fdts
+
+(* bfloat16 and float16. *)
+let sixteens = Gen.of_list ~pp:pp_fdt [ List.nth fdts 1; List.nth fdts 2 ]
 
 (* [bits t] is each element's bits, so -0 and +0 differ and a NaN is its
    payload. *)
@@ -464,16 +468,22 @@ let gamma n v =
   let n = float_of_int n in
   n *. v /. (1. -. (n *. v))
 
-(* [agrees ~at ~k expected bound actual] holds when [actual] is a sum
-   rounded to [at], the sum within {!Nx.contract}'s bound of [expected] on [k]
-   products whose magnitudes sum to [bound]: [γ(k + 1, 2u) bound], [u] the
-   unit roundoff of the accumulator, float64 for float64 [at] and float32
-   otherwise, and one subnormal step of it per rounding where terms
-   underflow; plus the same errors of [expected]'s float64 sum. A store into
-   [at] is monotonic, so [actual] lies between the stores of the interval's
-   ends, which holds a store that saturates or flushes too. Non-finite values,
-   and their stores in a format without them, must be exact. *)
-let agrees ~at ~k expected bound actual =
+(* [agrees ~at ~k expected bound actual] holds when [actual] is a sum rounded to
+   [at], the sum within {!Nx.contract}'s bound of [expected] on [k] products
+   whose magnitudes sum to [bound]: [γ(k + 1, 2u) bound], [u] the unit roundoff
+   of the accumulator, float64 for float64 [at] and float32 otherwise, and one
+   subnormal step of it per rounding where terms underflow; plus the same errors
+   of [expected]'s float64 sum. A store into [at] is monotonic, so [actual] lies
+   between the stores of the interval's ends, which holds a store that saturates
+   or flushes too. Non-finite values, and their stores in a format without them,
+   must be exact.
+
+   Where [centred] (default [false]), [actual] is a Q4_K product of bfloat16 or
+   float16 rows that share a matrix: two sums whose magnitudes are at most three
+   times [bound], and, where [expected] is infinite or NaN, the store of an
+   infinity or of a NaN, either. A closed sum adds [closing] (default [0.]) to
+   every output's bound. *)
+let agrees ?(centred = false) ?(closing = 0.) ~at ~k expected bound actual =
   let (F d) = at in
   equal ~msg:"shape" (array int) (Nx.shape expected) (Nx.shape actual);
   let b = Nx.to_array bound and a = Nx.to_array (Nx.cast Nx.float64 actual) in
@@ -484,13 +494,20 @@ let agrees ~at ~k expected bound actual =
   in
   let g = gamma (k + 1) (2. *. u) +. gamma (k + 1) (Float.ldexp 1. (-52)) in
   let under = float_of_int (k + 1) *. (step +. Float.ldexp 1. (-1074)) in
+  let fold = if centred then 3. else 1. in
   let misses = ref [] in
   Array.iteri
     (fun i e ->
-      if not (Float.is_finite e && Float.is_finite (d.round e)) then
+      let either =
+        List.map d.round [ Float.nan; Float.infinity; Float.neg_infinity ]
+      in
+      let stored v = Float.compare v a.(i) = 0 in
+      if centred && (not (Float.is_finite e)) && List.exists stored either then
+        ()
+      else if not (Float.is_finite e && Float.is_finite (d.round e)) then
         equal float_exact (d.round e) a.(i)
       else
-        let tol = (g *. b.(i)) +. under in
+        let tol = (g *. fold *. b.(i)) +. closing +. under in
         let lo = d.round (e -. tol) and hi = d.round (e +. tol) in
         if not (lo <= a.(i) && a.(i) <= hi) then
           misses :=
@@ -500,10 +517,10 @@ let agrees ~at ~k expected bound actual =
   equal ~msg:"outputs outside their bound" (list string) [] (List.rev !misses)
 
 (* [agrees] over the outputs, flattened, that [skip] leaves. *)
-let agrees_but ~at ~k skip expected bound actual =
+let agrees_but ?centred ~at ~k skip expected bound actual =
   let kept a = Array.mapi (fun j v -> if skip j then 0. else v) a in
   let v a = Nx.create Nx.float64 [| Array.length a |] (kept a) in
-  agrees ~at ~k (v expected) (v bound) (v actual)
+  agrees ?centred ~at ~k (v expected) (v bound) (v actual)
 
 (* The magnitude from which a float32 sum of [k] terms may overflow in one
    order and not another: float32's threshold of overflow, [2^128 - 2^103],
@@ -543,12 +560,13 @@ let entry =
 (* An input whose last axis is [inputs] and whose batch axes broadcast against
    [batch]: a vector, or [m] rows, up to 3 by default, behind [batch]'s last
    axes, each whole or of one, or behind all of them and an axis of its own in
-   front. *)
-let input ?(m = Gen.int_range 0 3) ~batch ~inputs () =
+   front; of a dtype drawn from [at], any float dtype by default. *)
+let input ?(at = fdt) ?(m = Gen.int_range 0 3) ?(front = Gen.int_range 1 2)
+    ~batch ~inputs () =
   let open Gen in
   let* shape =
     let+ vector = frequency [ (1, constant true); (4, constant false) ]
-    and+ front = list ~size:(int_range 0 1) (int_range 1 2)
+    and+ front = list ~size:(int_range 0 1) front
     and+ whole = list ~size:(constant (Array.length batch)) usually
     and+ drop = int_range 0 (Array.length batch)
     and+ m = m in
@@ -560,7 +578,7 @@ let input ?(m = Gen.int_range 0 3) ~batch ~inputs () =
         @ List.filteri (fun i _ -> i >= drop) own
         @ [ m; inputs ])
   in
-  let+ at = fdt
+  let+ at = at
   and+ xs = array ~size:(constant (Array.fold_left ( * ) 1 shape)) entry
   and+ view =
     of_list ~pp:Format.pp_print_string [ "contiguous"; "broadcast"; "flipped" ]
@@ -589,20 +607,94 @@ let products =
 let pp_product ppf (view, w, X { x; _ }) =
   Format.fprintf ppf "@[<v>%a@,x %a@]" pp_weight (view, w) Nx.pp x
 
-(* [y], [apply w x] wherever it lies, has each output within the bound of
-   its product summed at float64, but where [apply] sums at float32 and the
-   output's finite terms reach {!overflows}. *)
-let applied (type b d) ~at w (x : (float, b, Nx.host) Nx.t)
-    (y : (float, b, d) Nx.t) =
+(* Whether a matrix of [w] meets more than one row of an [x] of shape [xs]:
+   [x]'s rows times its leading extents that [w] does not hold. *)
+let shares w xs =
+  let lead, _, _ = dims w in
+  let r = Array.length xs in
+  r >= 2
+  &&
+  let lead_x = Array.sub xs 0 (r - 2) in
+  let l = max (Array.length lead) (Array.length lead_x) in
+  let at s i =
+    let j = i - (l - Array.length s) in
+    if j < 0 then 1 else s.(j)
+  in
+  let own i = if at lead i = at lead_x i then 1 else at lead_x i in
+  List.fold_left ( * ) xs.(r - 2) (List.init l own) > 1
+
+(* Whether [dt] is bfloat16 or float16, whose products with int8 codes are exact
+   at float32. *)
+let sixteen (type b) (dt : (float, b) Nx.dtype) =
+  match dt with D.Bfloat16 | D.Float16 -> true | _ -> false
+
+(* Whether [apply w x] sums centred where the call is staged: a Q4_K weight by
+   rows of bfloat16 or float16 that share its matrices. *)
+let centred_rows (type b) w (x : (float, b, Nx.host) Nx.t) =
+  format_of w = Q4_K && sixteen (Nx.dtype x) && shares w (Nx.shape x)
+
+(* Pass-through interpretations. A value one holds is traced over the value
+   computed now, which its rule reads: it changes no element, and stages what it
+   reaches as a compiler does, a creation too where it reaches every
+   operation. *)
+
+type ('v, 's, 'd) Nx.Prim.payload +=
+  | Held : ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.Prim.payload
+
+type any_value = Any_value : ('v, 's, 'd) Nx.t -> any_value
+
+(* [x]'s value computed now, where [i] holds it, else [x]. *)
+let unheld i x = match Nx.Prim.payload i x with Some (Held v) -> v | _ -> x
+
+(* [x] held by [i]. *)
+let hold i x = Nx.Prim.traced i (Nx.Prim.form x) (Held x)
+
+(* [op] computed now over the values [i] holds, each result held by [i]. *)
+let pass_through i ~by op =
+  let op = Nx.Prim.map (fun x -> unheld i x) op in
+  let r = Nx.Prim.eval ~by op and ys = ref [] in
+  Nx.Prim.iter_results (fun y -> ys := Any_value y :: !ys) op r;
+  let ys = Array.of_list (List.rev !ys) in
+  Nx.Prim.results ~by
+    (fun k (f : _ Nx.Prim.form) ->
+      let (Any_value y) = ys.(k) in
+      match Nx.Prim.coerce f.dtype (Nx.Placement.devices f.placement) y with
+      | Some y -> Nx.Prim.traced i f (Held y)
+      | None -> failwith "a result of another dtype or set")
+    op
+
+(* [passing reach f] is [f i] for a pass-through interpretation [i] of
+   [reach]. *)
+let passing reach f = Nx.Prim.interpret ~name:"test.pass" reach pass_through f
+
+(* [f ()] staged by a pass-through interpretation that reaches every operation,
+   as a compiler stages a call, then read. *)
+let staged f = passing Extent (fun i -> unheld i (f ()))
+
+(* [y], [apply ?init w x] wherever it lies, has each output within the bound of
+   its product summed at float64 from [init], three times it where [centred]
+   (default [false]), but where [apply] sums at float32 and the output's finite
+   terms reach {!overflows}. *)
+let applied (type b d) ?init ?(centred = false) ~at w
+    (x : (float, b, Nx.host) Nx.t) (y : (float, b, d) Nx.t) =
   let _, _, k = dims w in
   let expected, bound, finite = product w x in
+  let expected, bound, finite =
+    match init with
+    | None -> (expected, bound, finite)
+    | Some i ->
+        let i = Nx.cast Nx.float64 i in
+        let size = Nx.abs i in
+        (Nx.add expected i, Nx.add bound size, Nx.add finite size)
+  in
   equal ~msg:"dtype" string (D.name (Nx.dtype x)) (D.name (Nx.dtype y));
   equal ~msg:"shape" (array int) (Nx.shape expected) (Nx.shape y);
   let flat t = Nx.to_array (Nx.cast Nx.float64 t) in
   let wide = match Nx.dtype x with D.Float64 -> true | _ -> false in
+  let fold = if centred then 3. else 1. in
   let finite = flat finite in
-  let skip j = (not wide) && finite.(j) >= overflows k in
-  agrees_but ~at ~k skip (flat expected) (flat bound) (flat y)
+  let skip j = (not wide) && fold *. finite.(j) >= overflows k in
+  agrees_but ~centred ~at ~k skip (flat expected) (flat bound) (flat y)
 
 let product_law (_, w, X { at; x }) =
   let _, _, k = dims w in
@@ -625,6 +717,12 @@ let equation (type b) w (x : (float, b, Nx.host) Nx.t) :
   | dt ->
       Nx.cast dt
         (Nx.matmul (Nx.cast Nx.float32 x) (t (Nx_quant.dequant Nx.float32 w)))
+
+(* [apply w x] computed now has the bits of its equation on nx.cpu. *)
+let equation_law w x =
+  equal (array int64)
+    (product_bits (equation w x))
+    (product_bits (Nx_quant.apply w x))
 
 (* Q4_K. A weight's blocks hold the format's corners: a block of zero bytes, one
    of the largest scale and min codes and quants, and float16 scales of either
@@ -660,8 +758,116 @@ let one_row =
   let open Gen in
   let* view, w = weight ~format:(constant ~pp:pp_format Q4_K) () in
   let lead, _, k = dims w in
-  let+ x = input ~m:(constant 1) ~batch:lead ~inputs:k () in
+  let+ x = input ~m:(constant 1) ~front:(constant 1) ~batch:lead ~inputs:k () in
   (view, w, x)
+
+(* An init's draw: of the result's shape where [whole], else one value an output
+   column, and the seed of its values. *)
+type init_draw = { whole : bool; seed : int }
+
+let pp_init ppf { whole; seed } =
+  Format.fprintf ppf "%s init of seed %d"
+    (if whole then "a whole" else "a bias")
+    seed
+
+(* A Q4_K weight and rows of bfloat16 or float16 that share its matrices, two or
+   three of them, or a vector, and an init or none. *)
+let shared_rows =
+  let open Gen in
+  let* view, w = weight ~format:(constant ~pp:pp_format Q4_K) () in
+  let lead, _, k = dims w in
+  let* x = input ~at:sixteens ~m:(int_range 2 3) ~batch:lead ~inputs:k () in
+  let+ init =
+    option
+      (map
+         (fun (whole, seed) -> { whole; seed })
+         (pair bool (int_range 0 9999)))
+  in
+  ((view, w, x), init)
+
+let pp_shared ppf (p, init) =
+  Format.fprintf ppf "@[<v>%a@,%a@]" pp_product p
+    (Format.pp_print_option
+       ~none:(fun ppf () -> Format.pp_print_string ppf "no init")
+       pp_init)
+    init
+
+(* [init]'s values at [x]'s dtype, in [[-8, 8]], over the shape of the product
+   of [w] and [x] where [whole], else over its last axis. *)
+let init_of (type b) { whole; seed } w (x : (float, b, Nx.host) Nx.t) =
+  let expected, _, _ = product w x in
+  let s = Nx.shape expected in
+  let s = if whole then s else [| s.(Array.length s - 1) |] in
+  let rng = Random.State.make [| seed |] in
+  Nx.cast (Nx.dtype x)
+    (Nx.init Nx.float32 s (fun _ -> Random.State.float rng 16. -. 8.))
+
+(* Where rows of bfloat16 or float16 share a matrix, a Q4_K product staged is
+   within three times the bound of the product by [dequant]'s values from its
+   init. Computed now, as under an interpretation that reaches only the values
+   it traces, it sums [dequant]'s values: it has its equation's bits, or holds
+   the bound from an init. A vector [x] has its equation's bits staged too. *)
+let shared_rows_law ((_, w, X { at; x }), init) =
+  cover_q4_k w;
+  let centred = centred_rows w x in
+  cover "rows that share a matrix" centred;
+  cover "rows that share a matrix from an init" (centred && init <> None);
+  cover "bfloat16 rows that share a matrix"
+    (centred && D.name (Nx.dtype x) = "bfloat16");
+  cover "float16 rows that share a matrix"
+    (centred && D.name (Nx.dtype x) = "float16");
+  let stride a =
+    Iarray.get (Nx_array.Layout.strides (Nx.Prim.form x).layout) (Nx.ndim x - a)
+  in
+  cover "rows broadcast along a leading axis"
+    (Nx.ndim x >= 3 && Nx.numel x > 0 && stride 3 = 0);
+  cover "rows of negative strides" (Nx.numel x > 0 && stride 1 < 0);
+  let init = Option.map (fun i -> init_of i w x) init in
+  let call () = Nx_quant.apply ?init w x in
+  let held () =
+    passing Values (fun i -> unheld i (Nx_quant.apply ?init w (hold i x)))
+  in
+  (match init with
+  | None ->
+      equation_law w x;
+      equal ~msg:"held" (array int64)
+        (product_bits (call ()))
+        (product_bits (held ()))
+  | Some _ ->
+      applied ?init ~at w x (call ());
+      applied ?init ~at w x (held ()));
+  if centred then applied ?init ~centred ~at w x (staged call)
+  else
+    equal ~msg:"staged" (array int64)
+      (product_bits (call ()))
+      (product_bits (staged call))
+
+(* A Q4_K weight and float32 rows that share its matrices, two or three of them,
+   or a vector. *)
+let float32_rows =
+  let open Gen in
+  let* view, w = weight ~format:(constant ~pp:pp_format Q4_K) () in
+  let lead, _, k = dims w in
+  let+ x =
+    input ~at:(constant ~pp:pp_fdt f32) ~m:(int_range 2 3) ~batch:lead ~inputs:k
+      ()
+  in
+  (view, w, x)
+
+(* Float32 rows that share a matrix of a Q4_K weight sum [dequant]'s values: on
+   nx.cpu they have the bits of the rows by the decoded weight. *)
+let float32_rows_law (_, w, X { x; _ }) =
+  cover_q4_k w;
+  cover "rows that share a matrix" (shares w (Nx.shape x));
+  let stride a =
+    Iarray.get (Nx_array.Layout.strides (Nx.Prim.form x).layout) (Nx.ndim x - a)
+  in
+  cover "rows broadcast along a leading axis"
+    (Nx.ndim x >= 3 && Nx.numel x > 0 && stride 3 = 0);
+  cover "rows of negative strides" (Nx.numel x > 0 && stride 1 < 0);
+  equal (array int64)
+    (product_bits (equation w x))
+    (product_bits (Nx_quant.apply w x))
 
 (* Where each matrix meets one row, a Q4_K product sums [dequant]'s values: on
    nx.cpu it has the bits of the row by the decoded weight. *)
@@ -708,6 +914,66 @@ let q4_k_values d dmin =
   let sub sc m q = List.init 32 (fun _ -> (d *. sc *. q) -. (dmin *. m)) in
   repeat 2 (sub 1. 2. 15. @ sub 1. 2. 9.)
   @ repeat 2 (sub 58. 37. 15. @ sub 58. 37. 9.)
+
+(* Q4_K blocks at the corners of a sub-block's centre [c], the quant its values
+   [d * sc * q - dmin * m] are nearest zero at: every sub-block of a block has
+   the scale and min codes [sc] and [m], and the block's quants repeat [qs]. *)
+let q4_k_centre ~d ~dmin ~sc ~m qs =
+  let pair lo hi = lo lor (hi lsl 4) in
+  let quants = List.init 128 (fun i -> List.nth qs (i mod List.length qs)) in
+  block Q4_K
+    (le16 d @ le16 dmin
+    @ repeat 4 [ sc land 63 lor ((sc lsr 4) lsl 6) ]
+    @ repeat 4 [ m land 63 lor ((m lsr 4) lsl 6) ]
+    @ repeat 4 [ pair (sc land 15) (m land 15) ]
+    @ List.map (fun q -> pair q q) quants)
+
+let q4_k_centres =
+  [
+    (* 2 q - 5: -1 at 2 and 1 at 3, a tie, which the lower quant takes. *)
+    ( "a tie, the remainder half the scale below zero",
+      fun () -> q4_k_centre ~d:0x3C00 ~dmin:0x3C00 ~sc:2 ~m:5 [ 1; 2; 3 ] );
+    (* -2 q + 5: 1 at 2 and -1 at 3. *)
+    ( "a negative scale, the remainder half its size above zero",
+      fun () -> q4_k_centre ~d:0xBC00 ~dmin:0xBC00 ~sc:2 ~m:5 [ 1; 2; 3 ] );
+    (* 3 q: nearest zero at 0. *)
+    ( "the centre at quant 0, no min",
+      fun () -> q4_k_centre ~d:0x3C00 ~dmin:0x3C00 ~sc:3 ~m:0 [ 0; 1; 7 ] );
+    (* 3 q + 40: every value above zero. *)
+    ( "the centre at quant 0, every value above zero",
+      fun () -> q4_k_centre ~d:0x3C00 ~dmin:0xBC00 ~sc:3 ~m:40 [ 0; 1; 7 ] );
+    (* q - 126: every value below zero. *)
+    ( "the centre at quant 15, every value below zero",
+      fun () -> q4_k_centre ~d:0x3C00 ~dmin:0x4000 ~sc:1 ~m:63 [ 0; 8; 14 ] );
+    (* -5: every quant the min alone. *)
+    ( "a zero scale code",
+      fun () -> q4_k_centre ~d:0x3C00 ~dmin:0x3C00 ~sc:0 ~m:5 [ 0; 3; 9 ] );
+    ( "a zero d",
+      fun () -> q4_k_centre ~d:0x0000 ~dmin:0x3C00 ~sc:9 ~m:5 [ 0; 3; 9 ] );
+    (* 63 (1 + 2^-10) q - 63 (15 + 2^-6): -63 / 1024 at 15, under products of
+       945 each way, which summed apart lose it. *)
+    ( "products that cancel to a 30000th of their size",
+      fun () -> q4_k_centre ~d:0x3C01 ~dmin:0x4B82 ~sc:63 ~m:63 [ 15 ] );
+  ]
+
+(* Two rows by a block of {!q4_k_centres}, a row of ones, whose products all
+   round one way, under a random one. *)
+let test_q4_k_centre (_, w, (F d as at)) =
+  let w = w () in
+  let ones = Nx.ones Nx.float32 [| 1; 256 |] in
+  let x = Nx.concatenate ~axis:0 [ ones; random_floats [| 1; 256 |] ] in
+  let x = Nx.cast d.dtype x in
+  applied ~centred:true ~at w x (staged (fun () -> Nx_quant.apply w x))
+
+(* Random rows by the block of {!q4_k_centres} whose products cancel: each value
+   is a 15000th of [d * sc * q] and of [dmin * m], which a sum of the two
+   products loses, and random rows of bfloat16 make the product inexact. It
+   holds three times the bound. *)
+let test_q4_k_cancel () =
+  let w = q4_k_centre ~d:0x3C01 ~dmin:0x4B82 ~sc:63 ~m:63 [ 15 ] in
+  let x = Nx.cast Nx.bfloat16 (random_floats [| 2; 256 |]) in
+  applied ~centred:true ~at:(List.nth fdts 1) w x
+    (staged (fun () -> Nx_quant.apply w x))
 
 (* A Q6_K block of float16 [d] and scales [-8] to [7], whose quarters of each
    half hold the quants 1, 19, 34 and 52: low nibbles 1 and 3 from the first and
@@ -1480,40 +1746,6 @@ let applies_law ((f, n, b), cut) =
       less ~msg:"the positions of n rows" int ~than:(decoded + closing) got
   | Mxfp4_blocks | Q4_K | Iq4_nl ->
       equal ~msg:"the positions of n rows" int (decoded + closing) got
-
-(* Pass-through interpretations. A value one holds is traced over the value
-   computed now, which its rule reads: it changes no element, and stages what it
-   reaches as a compiler does, a creation too where it reaches every
-   operation. *)
-
-type ('v, 's, 'd) Nx.Prim.payload +=
-  | Held : ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.Prim.payload
-
-type any_value = Any_value : ('v, 's, 'd) Nx.t -> any_value
-
-(* [x]'s value computed now, where [i] holds it, else [x]. *)
-let unheld i x = match Nx.Prim.payload i x with Some (Held v) -> v | _ -> x
-
-(* [x] held by [i]. *)
-let hold i x = Nx.Prim.traced i (Nx.Prim.form x) (Held x)
-
-(* [op] computed now over the values [i] holds, each result held by [i]. *)
-let pass_through i ~by op =
-  let op = Nx.Prim.map (fun x -> unheld i x) op in
-  let r = Nx.Prim.eval ~by op and ys = ref [] in
-  Nx.Prim.iter_results (fun y -> ys := Any_value y :: !ys) op r;
-  let ys = Array.of_list (List.rev !ys) in
-  Nx.Prim.results ~by
-    (fun k (f : _ Nx.Prim.form) ->
-      let (Any_value y) = ys.(k) in
-      match Nx.Prim.coerce f.dtype (Nx.Placement.devices f.placement) y with
-      | Some y -> Nx.Prim.traced i f (Held y)
-      | None -> failwith "a result of another dtype or set")
-    op
-
-(* [passing reach f] is [f i] for a pass-through interpretation [i] of
-   [reach]. *)
-let passing reach f = Nx.Prim.interpret ~name:"test.pass" reach pass_through f
 
 (* An expert product's format, input dtype, experts, rows and ids, in range,
    repeated or not, and out of range; and whether the input is held by an
@@ -2436,6 +2668,45 @@ let narrow =
    or the experts, keep it; closed, it has the bits of the product closed by
    default at float32, whose terms round nothing. *)
 
+(* nx.mli: a closed sum of [t] terms is within the product's bound plus [γ(t, u)
+   Σ|term|], [u] the result dtype's unit roundoff. Over a [k] cut four ways,
+   rows of bfloat16 that share a Q4_K weight's matrices, each 256 ones, 255 [-1]
+   and a [-0.5], then zeros, by a weight whose values are all 1: the terms 256
+   and [-255.5] round to 256 and [-256], whose sum 0 is 0.5 from the product,
+   past three times its bound, [3 γ(1025, 2^-23) 511.5], about 0.19, and within
+   [γ(4, 2^-8) 512], about 8.1, of it. *)
+let test_q4_k_closing () =
+  let block =
+    le16 0x3C00 @ le16 0 @ repeat 4 [ 1 ] @ repeat 4 [ 0 ] @ repeat 4 [ 1 ]
+    @ repeat 128 [ 0x11 ]
+  in
+  let w = weight_of Q4_K [| 2; 4 * 144 |] (Array.of_list (repeat 8 block)) in
+  let value i =
+    if i < 256 then 1.
+    else if i = 511 then -0.5
+    else if i < 512 then -1.
+    else 0.
+  in
+  let x =
+    Nx.cast Nx.bfloat16
+      (Nx.init Nx.float32 [| 3; 1024 |] (fun i -> value i.(1)))
+  in
+  let sum = Nx.Placement.partial (Nx.Mesh.v Mem.v [ ("x", 4) ]) [ "x" ] [] in
+  let y =
+    staged (fun () ->
+        Nx_quant.apply ~sum:true
+          (Nx_quant.place (Mem.split ~axis:1) w)
+          (Nx.place Mem.on x))
+  in
+  equal ~msg:"where" (placement ()) sum (Nx.placement y);
+  let y = Nx.place (Nx.Placement.closed sum) y in
+  let expected, bound, _ = product w x in
+  let flat t = Nx.reshape [| -1 |] (Nx.cast Nx.float64 t) in
+  let bf16 = List.hd narrow in
+  let closing = gamma 4 (Float.ldexp 1. (-8)) *. 512. in
+  agrees ~centred:true ~closing ~at:bf16 ~k:1024 (flat expected) (flat bound)
+    (flat y)
+
 (* Refusals *)
 
 (* [refused ~by f] checks that [f ()] raises [Invalid_argument] naming [by]. *)
@@ -2882,6 +3153,10 @@ let placement_group =
             Nx_quant.apply (Nx_quant.place at padded) (Nx.place Mem_two.on x')
           in
           applied ~at:f32 w x y);
+      test
+        "a Q4_K product of bfloat16 rows asked for its sum closes within the \
+         bound and the closing's"
+        test_q4_k_closing;
       cases "a product asked for its sum keeps it where its terms lie"
         ~id:(fun (f, format) -> f ^ ", " ^ format_name format)
         (List.concat_map
@@ -3083,13 +3358,39 @@ let apply_group =
         product_law;
       prop "apply is its equation, bit for bit up to a NaN's sign and payload"
         (Gen.with_pp pp_product products) (fun (_, w, X { x; _ }) ->
-          equal (array int64)
-            (product_bits (equation w x))
-            (product_bits (Nx_quant.apply w x)));
+          equation_law w x);
       prop ~count:300
         "a Q4_K weight applied to one row has the bits of the row by its values"
         (Gen.with_pp pp_product one_row)
         one_row_law;
+      prop ~count:300
+        "a Q4_K weight applied to bfloat16 or float16 rows that share a matrix \
+         has its equation's bits, and staged is within three times the bound, \
+         over strided and broadcast rows"
+        (Gen.with_pp pp_shared shared_rows)
+        shared_rows_law;
+      prop ~count:300
+        "a Q4_K weight applied to float32 rows that share a matrix has the \
+         bits of the rows by its values"
+        (Gen.with_pp pp_product float32_rows)
+        float32_rows_law;
+      cases
+        "a Q4_K weight's bfloat16 or float16 rows that share a matrix are \
+         within three times the bound staged, at the corners of a sub-block's \
+         centre"
+        ~id:(fun (name, _, F d) -> name ^ ", " ^ D.name d.dtype)
+        (List.concat_map
+           (fun (name, w) ->
+             List.filter_map
+               (fun (F d as fd) ->
+                 if sixteen d.dtype then Some (name, w, fd) else None)
+               fdts)
+           q4_k_centres)
+        test_q4_k_centre;
+      test
+        "a Q4_K block whose products cancel holds the bound by bfloat16 rows \
+         that share its matrix, staged"
+        test_q4_k_cancel;
       (* The drawn products have at most 3 rows and 4 columns, which nx.cpu sums
          in lane order; these take chain order, more than 4 of each and 64
          outputs or more, over two blocks of each format. *)
@@ -3107,9 +3408,7 @@ let apply_group =
           let x =
             Nx.cast d.dtype (random_floats (Array.append lead [| 8; 512 |]))
           in
-          equal (array int64)
-            (product_bits (equation w x))
-            (product_bits (Nx_quant.apply w x)));
+          equation_law w x);
       test "a float64 input accumulates at float64" (fun () ->
           (* Every value of this weight is 1: each output sums the input. *)
           let w =
@@ -3181,36 +3480,40 @@ let apply_group =
          whole or cut, and any other weight as dequant does"
         applies applies_law;
       (* nx.mli: after a kernel declines, nx raises. A weight decoded at float32
-         first is a plain contraction, which the kernels take. *)
+         first is a plain contraction, which the kernels take. The two rows of
+         bfloat16 share a Q4_K weight's matrices, whose quants enter unpacked
+         where the call is staged. *)
       cases
         "on kernels that decline a block-scaled contraction, refuses a weight \
          read where it lies or unpacked, and computes any other"
-        ~id:(fun (f, wide) ->
-          format_name f ^ if wide then " at float64" else " at float32")
-        (List.concat_map (fun f -> [ (f, false); (f, true) ]) formats)
-        (fun (format, wide) ->
+        ~id:(fun (f, F d) -> format_name f ^ " at " ^ D.name d.dtype)
+        (List.concat_map
+           (fun f -> List.map (fun i -> (f, List.nth fdts i)) [ 0; 1; 3 ])
+           formats)
+        (fun (format, F d) ->
           let w = random_weight ~format [| 3; 256 |] in
-          let x = random_floats [| 2; 256 |] in
+          let x = Nx.cast d.dtype (random_floats [| 2; 256 |]) in
           let run x =
             Nx_quant.apply
               (Nx_quant.place Unscaled.on w)
               (Nx.place Unscaled.on x)
           in
+          let wide = D.name d.dtype = "float64" in
           let scaled =
             match format with
             | Q8_0 | Q6_K -> true
             | Mxfp4 -> not wide
             | _ -> false
           in
-          let check x =
-            if scaled then
-              raises_match (Exn.invalid_arg ?sub:None) (fun () -> run x)
-            else
-              equal (array int64)
-                (product_bits (Nx_quant.apply w x))
-                (product_bits (run x))
-          in
-          if wide then check (Nx.cast Nx.float64 x) else check x);
+          if scaled then
+            raises_match (Exn.invalid_arg ?sub:None) (fun () -> run x)
+          else
+            equal (array int64)
+              (product_bits (Nx_quant.apply w x))
+              (product_bits (run x));
+          if format = Q4_K && sixteen d.dtype then
+            raises_match ~msg:"staged" (Exn.invalid_arg ?sub:None) (fun () ->
+                staged (fun () -> run x)));
       cases "refuses an input or init that does not fit" ~id:fst
         (let w () = random_weight [| 2; 5; 64 |] and x = random_floats in
          let apply x () = ignore (Nx_quant.apply (w ()) (x ())) in
@@ -3544,6 +3847,137 @@ let stack_product_law (_, w, X { x; _ }) =
     (fun () -> Nx_quant.apply w x)
     (fun () -> Nx.matmul x (Nx.matrix_transpose m))
 
+(* A Q4_K weight's matrix read by bfloat16 or float16 rows, which share it or
+   not, is {!Nx_quant.apply}'s computation, called now or staged: Nx.matmul by
+   its exchange, and a matrix's contraction with it second or first from an
+   init, have apply's bits. *)
+let pattern fmt = Printf.ksprintf Nx.Pattern.v fmt
+
+(* [count] axis names of the prefix [p]: "p0 p1 …". *)
+let names p count =
+  String.concat " " (List.init count (Printf.sprintf "%s%d" p))
+
+(* [x]'s rows as one axis: [[| p; k |]] for [x] of [[| …; k |]]. *)
+let as_rows x =
+  let s = Nx.shape x in
+  let r = Array.length s in
+  Nx.reshape [| Array.fold_left ( * ) 1 (Array.sub s 0 (r - 1)); s.(r - 1) |] x
+
+(* [Nx.dot x] of the exchange of [w]'s matrix, by {!Nx_quant.apply}: [x]'s rows
+   by each matrix, [x]'s axes first. *)
+let dotted w x =
+  let lead, n, _ = dims w in
+  if Nx.ndim x = 1 then Nx_quant.apply w x
+  else
+    let front = Array.sub (Nx.shape x) 0 (Nx.ndim x - 1) in
+    let l = Array.length lead and f = Array.length front in
+    let y = Nx_quant.apply w (as_rows x) in
+    let y = Nx.reshape (Array.concat [ lead; front; [| n |] ]) y in
+    Nx.transpose
+      ~axes:(List.init f (fun i -> l + i) @ List.init l Fun.id @ [ l + f ])
+      y
+
+(* A matrix [w] of [n] outputs as a stack of [n] matrices of one output. *)
+let one_output (w : _ Nx_quant.t) : _ Nx_quant.t =
+  match w with
+  | Q4_K { blocks } -> Nx_quant.q4_k (Nx.unsqueeze ~axes:[ 1 ] blocks)
+  | _ -> invalid_arg "one_output: a Q4_K matrix"
+
+let q4_k_reads_law ((_, w, X { x; _ }), init) =
+  let lead, n, k = dims w in
+  let l = Array.length lead in
+  let r = Nx.ndim x in
+  let centred = centred_rows w x in
+  cover "rows that share a matrix" centred;
+  cover "rows that share a matrix of a stack" (centred && l > 0);
+  cover "rows that share a matrix, from an init"
+    (centred && l = 0 && Option.is_some init);
+  let dt = Nx.dtype x in
+  let m = Nx_quant.matrix dt w in
+  let both ~msg direct through =
+    reads ~msg direct through;
+    reads ~msg:(msg ^ ", staged")
+      (fun () -> staged direct)
+      (fun () -> staged through)
+  in
+  both ~msg:"Nx.matmul by its exchange"
+    (fun () -> Nx_quant.apply w x)
+    (fun () -> Nx.matmul x (Nx.matrix_transpose m));
+  both ~msg:"Nx.dot by its exchange"
+    (fun () -> dotted w x)
+    (fun () -> Nx.dot x (Nx.matrix_transpose m));
+  let xn = names "x" (r - 1) and bn = names "b" l in
+  if l = 0 then begin
+    let init = Option.map (fun i -> init_of i w x) init in
+    let second, first = linear_patterns r in
+    let direct () = Nx_quant.apply ?init w x in
+    both ~msg:"the matrix second" direct (fun () ->
+        Nx.contract dt ?init second x m);
+    both ~msg:"the matrix first" direct (fun () ->
+        Nx.contract dt ?init first m x);
+    both ~msg:"the outputs first"
+      (fun () -> Nx.moveaxis (r - 1) 0 (Nx_quant.apply w x))
+      (fun () -> Nx.contract dt (pattern "%s i, o i -> o %s | i" xn xn) x m);
+    let stored = Nx.copy (Nx.moveaxis (r - 1) 0 x) in
+    both ~msg:"rows stored inputs first" direct (fun () ->
+        Nx.contract dt ?init (pattern "i %s, o i -> %s o | i" xn xn) stored m);
+    (* [Nx.contract Nx.float32] of 16-bit rows by a float32 matrix: the product
+       rounded to float32, which rounds to apply's bits at the rows' dtype. *)
+    let m32 = Nx_quant.matrix Nx.float32 w in
+    let init32 = Option.map (Nx.cast Nx.float32) init in
+    let at_x f () = Nx.cast dt (f ()) in
+    let second32 () = Nx.contract Nx.float32 ?init:init32 second x m32 in
+    let first32 () = Nx.contract Nx.float32 ?init:init32 first m32 x in
+    both ~msg:"a float32 matrix second" direct (at_x second32);
+    both ~msg:"a float32 matrix first" direct (at_x first32);
+    reads ~msg:"a float32 matrix second, decoded"
+      (fun () ->
+        Nx.contract Nx.float32 ?init:init32 second x
+          (Nx_quant.dequant Nx.float32 w))
+      second32;
+    (* Each output read by its own row: a stack of matrices of one output. *)
+    let p = Nx.numel x / max k 1 in
+    if p > 0 then begin
+      let ids =
+        Nx.init Nx.int64 [| n |] (fun i -> Int64.of_int (i.(0) mod p))
+      in
+      let xo = Nx.take ~axis:0 ids (as_rows x) in
+      both ~msg:"the outputs paired"
+        (fun () ->
+          Nx.reshape [| n |]
+            (Nx_quant.apply (one_output w) (Nx.reshape [| n; 1; k |] xo)))
+        (fun () -> Nx.contract dt (pattern "o i, o i -> o | i") xo m)
+    end
+  end
+  else if r >= 2 then begin
+    cover "a stack broadcast over rows" true;
+    let rows = as_rows x in
+    both ~msg:"a stack broadcast over rows"
+      (fun () -> Nx_quant.apply w rows)
+      (fun () ->
+        Nx.contract dt (pattern "r i, %s o i -> %s r o | i" bn bn) rows m);
+    let s = Array.concat [ lead; [| Nx.dim (-2) x; k |] ] in
+    match Nx.broadcast_to s x with
+    | exception Invalid_argument _ -> ()
+    | xp ->
+        cover "a stack's leading axes paired" true;
+        let direct () = Nx_quant.apply w xp in
+        both ~msg:"a stack paired, the matrix second" direct (fun () ->
+            Nx.contract dt
+              (pattern "%s r i, %s o i -> %s r o | i" bn bn bn)
+              xp m);
+        both ~msg:"a stack paired, the matrix first" direct (fun () ->
+            Nx.contract dt
+              (pattern "%s o i, %s r i -> %s r o | i" bn bn bn)
+              m xp);
+        both ~msg:"a stack paired, the rows first"
+          (fun () -> Nx.moveaxis l 0 (direct ()))
+          (fun () ->
+            Nx.contract dt
+              (pattern "%s r i, %s o i -> r %s o | i" bn bn bn)
+              xp m)
+  end
+
 (* An init of the result [[| s…; n |]] of ids of shape [s]: of each rank up to
    the result's, each axis that extent or [1], flipped along its last axis where
    [flip], so a view; its entries multiples of 1/16, [-0], NaN and
@@ -3860,6 +4294,11 @@ let matrix_group =
         matrix_products matrix_product_law;
       prop ~count:200 "Nx.matmul by a stack's exchange is apply, bit for bit"
         products stack_product_law;
+      prop ~count:300
+        "a Q4_K matrix read by 16-bit rows is apply's computation, bit for \
+         bit, called now and staged"
+        (Gen.with_pp pp_shared shared_rows)
+        q4_k_reads_law;
       test
         "Nx.matmul raises where it would first drop a leading axis of the stack"
         (fun () ->

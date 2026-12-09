@@ -445,6 +445,23 @@ let tokens_product ~n ~weights ~tokens ~activations at =
   | Bfloat16 -> call (Nx.cast Nx.bfloat16 x)
   | Float32 -> call x
 
+(* Several tokens by the dense Q4_K projection, compiled. The tokens share its
+   matrix: bfloat16 tokens sum its quants about their sub-blocks' centres, which
+   a GPU's tensor cores multiply, and their sums by the remainders; float32
+   tokens sum its values. *)
+let q4_k_tokens ~tokens ~activations at =
+  let w = Nx_quant.place at (List.assoc "q4_k" formats ()) in
+  let call (type b) (x : (float, b, _) Nx.t) =
+    let f = Rune.jit' (Nx_quant.apply w) in
+    let x = own at x in
+    ignore (lowered "q4_k tokens" (fun () -> f x));
+    fun () -> Nx.sync (f x)
+  in
+  let x = Nx.full Nx.float32 [| tokens; dense |] 0.5 in
+  match activations with
+  | Bfloat16 -> call (Nx.cast Nx.bfloat16 x)
+  | Float32 -> call x
+
 (* Q4_K products on a GPU at the shapes of a mixture of 256 experts, compiled,
    by bfloat16 rows. A decode step routes a token to 8 experts: the gate and up
    projection, [[| 256; 512; 2048 |]], multiplies the token's row at each, the
@@ -535,6 +552,12 @@ let routed_on devices ~run ~tokens suffix =
     (Printf.sprintf "routed product, %d tokens%s" tokens suffix)
     { at = (fun at -> routed ~run ~tokens at) }
 
+let q4_k_tokens_on devices ~tokens activations =
+  on devices
+    (Printf.sprintf "q4_k product of %d, %d %s tokens" dense tokens
+       (match activations with Bfloat16 -> "bfloat16" | Float32 -> "float32"))
+    { at = (fun at -> q4_k_tokens ~tokens ~activations at) }
+
 (* The routed products of each count of [tokens], the dense ones, then MXFP4's
    of [n] by [n] at each count of tokens and activations of [many]. *)
 let products ~tokens ~n ~many devices =
@@ -568,9 +591,23 @@ let host =
       routed_on devices ~run:Eager ~tokens:1 ", eager";
       on devices "routed product of 8 experts of 512, 64 bfloat16 tokens"
         { at = (fun at -> routed_bfloat16 at) };
+      q4_k_tokens_on devices ~tokens:64 Bfloat16;
+      q4_k_tokens_on devices ~tokens:64 Float32;
     ]
 
 let get_ok = function Ok d -> d | Error e -> failwith e
+
+(* A prompt's rows through every expert: 16 bfloat16 rows for each of the 256
+   matrices, 4096 rows. Rows share a matrix, so the product sums the quants
+   about their sub-blocks' centres on a tensor core, and the rows' sums by the
+   remainders. *)
+let q4_k_rows ~n ~k at =
+  let experts = 256 and rows = 16 in
+  let w = Nx_quant.place at (Nx_quant.q4_k (q4_k_blocks [| experts; n |] ~k)) in
+  let x = bfloat16_rows at ~key:9 [| experts; rows; k |] in
+  let f = Rune.jit' (Nx_quant.apply w) in
+  ignore (lowered "q4_k rows" (fun () -> f x));
+  fun () -> Nx.sync (f x)
 
 let gpu_many =
   List.map
@@ -607,6 +644,11 @@ let q4_k devices =
     on devices "q4_k experts, 8 of 256, down"
       { at = (fun at -> q4_k_experts ~n:2048 ~k:512 ~rows:8 at) };
     on devices "q4_k row, 2048" { at = (fun at -> q4_k_row ~n:2048 at) };
+    on devices "q4_k rows, 4096 of 256, gate and up"
+      { at = (fun at -> q4_k_rows ~n:512 ~k:2048 at) };
+    on devices "q4_k rows, 4096 of 256, down"
+      { at = (fun at -> q4_k_rows ~n:2048 ~k:512 at) };
+    q4_k_tokens_on devices ~tokens:64 Float32;
   ]
 
 let quant () =
