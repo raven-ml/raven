@@ -586,29 +586,6 @@ let same a b =
 let whole_region s =
   Iarray.map (fun d -> ({ start = 0; count = d; step = 1 } : Move.range)) s
 
-(* The elements regions [a] and [b] share, ascending, as a region and each of
-   them as a region of [a]'s piece and of [b]'s, in that order: an index [i] of
-   the array is position [(i - start) / step] of a piece at a region of [start]
-   and [step]. *)
-let shared a b =
-  match Region.common (Region.axes a) (Region.axes b) with
-  | None -> None
-  | Some c ->
-      let range (x : Region.axis) : Move.range =
-        { start = x.first; count = x.count; step = x.step }
-      in
-      let within (q : Move.range) (x : Region.axis) : Move.range =
-        if q.count <= 1 then { start = 0; count = x.count; step = 1 }
-        else
-          {
-            start = (x.first - q.start) / q.step;
-            count = x.count;
-            step = (if x.count <= 1 then 1 else x.step / q.step);
-          }
-      in
-      let c = Iarray.of_array c in
-      Some (Iarray.map range c, Iarray.map2 within a c, Iarray.map2 within b c)
-
 (* Movements *)
 
 (* A window's cotangent [w] as pieces of [x], where its windows read each
@@ -1370,12 +1347,14 @@ let next_bases (p : Program.t) =
    - where that piece has its region, the piece is added to it, the held one
      first;
    - where there is none, the piece is kept beside them;
-   - otherwise it is laid over them, and over it, for each held piece it
-     shares elements with, the sum of the two there, the held one first, the
-     latest held piece's last. Each element then holds its latest held
-     piece's sum with the new one, or the new one alone, as a sum from [-0.]
-     would, and no assembly of the held pieces is made to be read.
-   The pieces are assembled once, where the cotangent is read. *)
+   - otherwise it is laid over them, holding the sum of their assembly over
+     [-0.], which adds to no term, at its region and the piece, the assembly
+     first. Each element then holds its latest held piece's sum with the new
+     one, or the new one alone.
+   So each piece adds at most one to those held: [n] reads of one array that
+   all share an element, as an erosion's taps, hold [n] pieces. A sum laid for
+   each held piece the new one meets would double them with each read.
+   The pieces are assembled once more where the cotangent is read. *)
 
 (* The assembly over [+0.], or over [-0.] where [identity], of pieces of [x],
    latest first: the latest that covers [x], in order or backwards along each
@@ -1508,27 +1487,14 @@ let rec walk ~name ~fn (p : Program.t) consts cts =
           | Whole a -> [ (whole, (at_primal ~name (primal_at !primal n) a).v) ]
           | Pieces (_, hs) -> hs
         in
-        let slice rs (V v) = V (Prim.eval ~by:name (Move (Slice rs, v))) in
-        (* The sums laid over the new piece [(r, p)], latest first, and whether
-           one hides it. *)
-        let sums r p hs =
-          List.fold_right
-            (fun (q, a) (sums, hidden) ->
-              match shared q r with
-              | None -> (sums, hidden)
-              | Some (c, in_q, in_r) ->
-                  ( (c, add (slice in_q a) (slice in_r p)) :: sums,
-                    hidden || same c r ))
-            hs ([], false)
-        in
         (* The rules of running cotangents, from the latest held piece the new
            one shares an element with. *)
         let rec join (r, p) = function
           | [] -> [ (r, p) ]
           | (q, a) :: rest when same q r -> (q, add a p) :: rest
           | ((q, _) :: _) as hs when overlap q r ->
-              let sums, hidden = sums r p hs in
-              sums @ if hidden then hs else (r, p) :: hs
+              let (V b) = (assembly ~by:name ~identity:true (V x) hs).v in
+              (r, add (V (Prim.eval ~by:name (Move (Slice r, b)))) p) :: hs
           | h :: rest -> h :: join (r, p) rest
         in
         let hs = List.fold_left (fun hs p -> join p hs) hs ps in

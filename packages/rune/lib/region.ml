@@ -56,11 +56,6 @@ let shared x y =
         let count = ((hi - first) / l) + 1 in
         Some { first; count; step = (if count = 1 then 1 else l); back = false }
 
-let common b c =
-  let shares = Array.map2 shared b c in
-  if Array.for_all Option.is_some shares then Some (Array.map Option.get shares)
-  else None
-
 let meet b c = Array.for_all2 (fun x y -> Option.is_some (shared x y)) b c
 
 (* Sources *)

@@ -27,10 +27,6 @@ val gcd : int -> int -> int
 val meet : axis array -> axis array -> bool
 (** [meet b c] is [true] iff the regions [b] and [c] share an element. *)
 
-val common : axis array -> axis array -> axis array option
-(** [common b c] is the region of the elements [b] and [c] share, ascending, or
-    [None] where they share none. *)
-
 (** {1:sources Sources} *)
 
 val once : Nx_array.Move.window -> int -> bool

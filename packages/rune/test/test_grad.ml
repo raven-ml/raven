@@ -1020,6 +1020,9 @@ let test_region_zeros () =
       zeroed (Nx.concatenate ~axis:1 [ cols 0 3 x; cols 3 6 x ]));
   check_cut "even and odd columns" (Array.make 6 neg)
     (two (Nx.slice [ A; Rs (0, 6, 2) ]) (Nx.slice [ A; Rs (1, 6, 2) ]));
+  (* Columns [2; 3] sum the two reads' [-0.], laid over the held part. *)
+  check_cut "two overlapping parts of columns" (Array.make 6 neg)
+    (two (cols 0 4) (cols 2 6));
   check_cut "windows apart and a column"
     [| neg; neg; neg; neg; neg; pos |]
     (two (Nx.sliding_window ~axis:1 ~window:2 ~step:3) (cols 2 3));
@@ -1877,6 +1880,32 @@ let regions_jit (i, ks) =
       (Nx.create f64 [| List.length ks |] (Array.of_list ks))
   in
   regions_law ~covers:true ~how:"compiled" g { n; reads }
+
+(* Reads of one array that all share an element, as an erosion's taps: [n]
+   reads of [n] elements of [2n], each starting one further, all holding
+   element [n - 1]. The gradient applies a few operations a read, at most
+   [16 n], and an element's gradient counts the reads of it. *)
+let overlapping_law n =
+  cover "eight reads or more" (n >= 8);
+  let x = Nx.ones f64 [| 2 * n |] in
+  let f x =
+    List.fold_left
+      (fun acc i -> Nx.add acc (Nx.sum (Nx.slice [ R (i, i + n) ] x)))
+      (Nx.scalar f64 0.) (List.init n Fun.id)
+  in
+  let applied = ref 0 in
+  let rule (type r) _ ~by (op : r Nx.Prim.t) : r =
+    incr applied;
+    Nx.Prim.eval ~by op
+  in
+  let g =
+    Nx.Prim.interpret ~name:"test.operations" Extent rule (fun _ ->
+        Rune.grad' f x)
+  in
+  at_most ~msg:"operations" int ~than:(16 * n) !applied;
+  equal ~msg:"the gradient" floats
+    (Array.init (2 * n) (fun j -> Float.of_int (min (j + 1) ((2 * n) - 1 - j))))
+    (Nx.to_array g)
 
 (* A truncated normal over [[0, inf]] does not move with its upper bound,
    whose masses' unselected branches meet a zero cotangent with no infinite
@@ -3837,6 +3866,9 @@ let () =
                 element's contributions"
                ~id:(Format.asprintf "%a" pp_reads)
                regions_constant_rows regions_constant;
+             prop ~count:40
+               "reads that all share an element cost a few operations each"
+               (Gen.int_range 1 16) overlapping_law;
              test "a truncated normal's bounds" test_draws;
              prop ~count:6 ~examples:dirichlet_examples
                "a dirichlet draw's tangents and gradient in its concentrations"
