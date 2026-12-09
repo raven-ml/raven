@@ -1,0 +1,26 @@
+# qwen4
+
+Qwen4-35B-A3B's text model on raven. Each token carries four copies of its
+residual stream, which gated residuals read into each block and add each
+block's output back to. A layer pairs a mixer, Gated DeltaNet in three
+layers of four and attention over indexer-selected tokens in the fourth,
+with a mixture of 256 experts, 8 a token, and a shared expert. The weights
+load from the HuggingFace checkpoint as stored.
+
+Status: the text model is in progress. This version computes Gated DeltaNet
+layers, eagerly or compiled, from a prompt in one call or in several, over
+lanes of different lengths. Attention layers, the n-gram layer, the logits
+and a command are to come.
+
+| File | |
+|---|---|
+| `lib/config.mli` | the hyperparameters, read from `config.json` |
+| `lib/residual.mli` | the gated residual around each block |
+| `lib/delta_net.mli` | Gated DeltaNet and its state |
+| `lib/experts.mli` | the routed and shared experts |
+| `lib/qwen4.mli` | the model's parameters and its layers |
+| `lib/load.mli` | loading a checkpoint's safetensors |
+
+The tests compare the layers with values `test/gen/reference.py` recorded
+from transformers on the small random checkpoints under
+`test/checkpoints`, within a tolerance each fixture states.

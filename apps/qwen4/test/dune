@@ -1,0 +1,13 @@
+; The tests, in runtest. test_layers compares with the fixtures
+; gen/reference.py recorded from transformers, on the small checkpoints it
+; wrote beside them, with `uv run apps/qwen4/test/gen/reference.py` from the
+; repository's root.
+
+(tests
+ (package qwen4)
+ (names test_config test_layers test_laws)
+ (modules fixture test_config test_layers test_laws)
+ (deps
+  (glob_files fixtures/*.safetensors)
+  (source_tree checkpoints))
+ (libraries qwen4 kaun jsont jsont.bytesrw rune nx nx.io nx.io.unix windtrap))
