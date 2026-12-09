@@ -904,9 +904,18 @@ let areas =
 
 (* rect *)
 
+(* [no_area_within (x0, x1) (y0, y1)] is whether the rectangle with these
+   normalised extents has an area and meets the domain in none. *)
+let no_area_within (x0, x1) (y0, y1) =
+  let across a b =
+    Float.min 1. (Float.max a b) -. Float.max 0. (Float.min a b)
+  in
+  x0 <> x1 && y0 <> y1 && (across x0 x1 <= 0. || across y0 y1 <= 0.)
+
 (* [sides_within (x0, x1) (y0, y1)] is each side of the rectangle with these
    normalised extents that lies within the domain, edges included, cut to it, as
-   its two ends. A side of zero length after the cut is left out. *)
+   its two ends. A side of zero length after the cut is left out, and every side
+   of a rectangle that has an area and meets the domain in none. *)
 let sides_within (x0, x1) (y0, y1) =
   let within v = 0. <= v && v <= 1. in
   let along a b ~at =
@@ -914,13 +923,15 @@ let sides_within (x0, x1) (y0, y1) =
     and hi = Float.min 1. (Float.max a b) in
     if within at && lo < hi then [ (lo, hi) ] else []
   in
-  List.concat
-    [
-      List.map (fun (a, b) -> ((a, y0), (b, y0))) (along x0 x1 ~at:y0);
-      List.map (fun (a, b) -> ((a, y1), (b, y1))) (along x0 x1 ~at:y1);
-      List.map (fun (a, b) -> ((x0, a), (x0, b))) (along y0 y1 ~at:x0);
-      List.map (fun (a, b) -> ((x1, a), (x1, b))) (along y0 y1 ~at:x1);
-    ]
+  if no_area_within (x0, x1) (y0, y1) then []
+  else
+    List.concat
+      [
+        List.map (fun (a, b) -> ((a, y0), (b, y0))) (along x0 x1 ~at:y0);
+        List.map (fun (a, b) -> ((a, y1), (b, y1))) (along x0 x1 ~at:y1);
+        List.map (fun (a, b) -> ((x0, a), (x0, b))) (along y0 y1 ~at:x0);
+        List.map (fun (a, b) -> ((x1, a), (x1, b))) (along y0 y1 ~at:x1);
+      ]
 
 (* [canonical segs] is [segs], each as its ends' coordinates, its lesser end
    first, sorted. Coordinates are ordered to a millionth of a point, so that
@@ -1007,7 +1018,7 @@ let cut_rects =
       2 );
     ("leaving all four sides", (-0.5, 1.5), (-0.5, 1.5), false, (-0.5, 1.5), 0);
     ("outside, touching a corner", (1., 1.5), (1., 1.5), false, (1., 1.5), 0);
-    ("outside, along an edge", (1., 1.5), (0.2, 0.6), false, (0.2, 0.6), 1);
+    ("outside, along an edge", (1., 1.5), (0.2, 0.6), false, (0.2, 0.6), 0);
     ( "of zero width, leaving one side",
       (0.4, 0.4),
       (0.2, 1.5),
@@ -1033,6 +1044,14 @@ let cut_rects =
       (0.8, -0.5),
       1 );
   ]
+
+(* A filled and stroked rect from [x0] to [x1] and [y0] to [y1] on scales of
+   domain (0, 3). *)
+let rect_to_3 (x0, x1) (y0, y1) =
+  let s = Scale.linear ~domain:(0., 3.) () in
+  let v a = num ~scale:s (f64 [| a |]) in
+  layer
+    [ rect ~x:(v x0) ~x2:(v x1) ~y:(v y0) ~y2:(v y1) ~fill:red ~stroke:red () ]
 
 (* Bars of [vs], on bands without padding along x and on a domain of (0, 6)
    along y, reversed if [reverse]. *)
@@ -1076,8 +1095,9 @@ let lengths p =
           ([], None) p))
 
 (* Law: a rect strokes the parts of its rectangle's sides within the domain and
-   nothing else, and a rectangle that leaves the domain strokes no subpath that
-   draws no length, which a round cap would draw as a dot. *)
+   nothing else, none if it has an area and meets the domain in none, and a
+   rectangle that leaves the domain strokes no subpath that draws no length,
+   which a round cap would draw as a dot. *)
 let outline_law ((x0, x1), (y0, y1), reverse) =
   let u v = if reverse then 1. -. v else v in
   let ye = (u y0, u y1) in
@@ -1087,6 +1107,8 @@ let outline_law ((x0, x1), (y0, y1), reverse) =
   cover ~share:0.1 "leaving it, with sides within it"
     ((not inside) && sides_within (x0, x1) ye <> []);
   cover ~share:0.1 "of zero width or height" (x0 = x1 || y0 = y1);
+  cover ~share:0.1 "with an area, meeting the domain in none"
+    (no_area_within (x0, x1) ye);
   let f = unit_rect ~reverse (x0, x1) (y0, y1) in
   outlined f [ ((x0, x1), ye) ];
   if not inside then
@@ -1141,6 +1163,38 @@ let rects =
               bar_extents 2 0 2. 5.;
               bar_extents 2 1 4. 8.;
             ]);
+      cases "a rectangle meeting the domain in no area draws nothing" ~id:fst
+        [
+          ("right of it", ((3., 4.), (1., 2.)));
+          ("left of it", ((-1., 0.), (1., 2.)));
+          ("above it", ((1., 2.), (3., 4.)));
+          ("below it", ((1., 2.), (-1., 0.)));
+          ("at its corner", ((3., 4.), (3., 4.)));
+        ]
+        (fun (_, (xe, ye)) ->
+          let d = drawn (rect_to_3 xe ye) in
+          let counts l = List.map (fun (_, _, p) -> subpaths p) l in
+          equal ~msg:"subpaths filled and stroked"
+            (pair (list int) (list int))
+            ([], [])
+            (counts (fills mark_id d), counts (strokes mark_id d)));
+      test "a dropped row draws no rectangle" (fun () ->
+          let y = num ~scale:(Scale.linear ~domain:(0., 6.) ()) in
+          let x = strings ~scale:(Scale.band ~padding:0. ()) in
+          outlined
+            (layer
+               [
+                 rect
+                   ~x:(x [| "0"; "1"; "2" |])
+                   ~y:(y (f64 [| 3.; nan; 6. |]))
+                   ~stroke:red ();
+               ])
+            [ bar_extents 3 0 0. 3.; bar_extents 3 2 0. 6. ]);
+      test "a rectangle of zero width on the domain's edge outlines it"
+        (fun () ->
+          outlined
+            (rect_to_3 (3., 3.) (1., 2.))
+            [ ((1., 1.), (1. /. 3., 2. /. 3.)) ]);
       test "stacked bars draw the bars of their cumulative sums" (fun () ->
           let m a = Nx.create Nx.float64 [| 2; 3 |] a in
           let v = m [| 1.; -2.; 3.; 2.; 1.; -1. |] in

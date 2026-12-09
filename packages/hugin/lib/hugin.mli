@@ -567,7 +567,9 @@ val rect :
     part within the domain. Its outline is the parts of its sides within the
     domain, edges included, so it is open where the rectangle leaves the domain.
     A bar of [9] on a domain to [6] thus has no top, where a bar of [6] has one.
-    Rects are reduced by {!Mark.cells}.
+    A rectangle of positive area that meets the domain in no area draws nothing,
+    so a bin from [3] to [4] on a domain to [3] strokes no line on the edge at
+    [3]. Rects are reduced by {!Mark.cells}.
 
     Raises [Invalid_argument] if [x2] is given without [x] or [y2] without [y],
     or if [stack] is given and not exactly one of [x] and [y] is a length. *)

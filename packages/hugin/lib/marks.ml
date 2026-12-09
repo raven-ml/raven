@@ -93,6 +93,18 @@ let pen ?cap width dash =
 let box (x0, x1) (y0, y1) i =
   Box2.of_pts (P2.v x0.(i) y0.(i)) (P2.v x1.(i) y1.(i))
 
+(* [no_area_within b] is whether the rectangle [b] has an area and meets the
+   domain in none. Its outline would then lie on the domain's edge or outside: a
+   bin from 3 to 4 on a domain to 3 would stroke the edge at 3, ink for data
+   outside the domain. A rectangle of zero width or height on the edge has no
+   area, and is a datum there. *)
+let no_area_within b =
+  let across lo hi = Float.min 1. hi -. Float.max 0. lo in
+  Box2.w b > 0.
+  && Box2.h b > 0.
+  && (across (Box2.minx b) (Box2.maxx b) <= 0.
+     || across (Box2.miny b) (Box2.maxy b) <= 0.)
+
 (* [cut_outline b] is [None] if the rectangle [b] lies within the domain, whose
    closed path then outlines it, and otherwise [Some p], [p] its outline open
    from a corner outside the domain. Cut by [Mark.project], [p] keeps the sides
@@ -422,25 +434,26 @@ let draw_rect rows =
   let fills = fills rows ~default:(Theme.accent (Mark.theme rows)) in
   let strokes = strokes rows in
   let pen = Stroke.v (em rows outline_em) in
+  let paint i b =
+    let region = Mark.project rows (Path.rect b) in
+    let edge =
+      match cut_outline b with None -> region | Some p -> Mark.project rows p
+    in
+    Picture.group
+      [
+        (match fills with
+        | Some cs -> Picture.fill cs.(i) region
+        | None -> Picture.empty);
+        (match strokes with
+        | Some cs -> Picture.stroke pen cs.(i) edge
+        | None -> Picture.empty);
+      ]
+  in
   let cell i =
     if not (finite (fst xe).(i) && finite (fst ye).(i)) then Picture.empty
     else
       let b = box xe ye i in
-      let region = Mark.project rows (Path.rect b) in
-      let edge =
-        match cut_outline b with
-        | None -> region
-        | Some p -> Mark.project rows p
-      in
-      Picture.group
-        [
-          (match fills with
-          | Some cs -> Picture.fill cs.(i) region
-          | None -> Picture.empty);
-          (match strokes with
-          | Some cs -> Picture.stroke pen cs.(i) edge
-          | None -> Picture.empty);
-        ]
+      if no_area_within b then Picture.empty else paint i b
   in
   Picture.group (List.init n cell)
 
