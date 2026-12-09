@@ -23,9 +23,9 @@ let pp_shape ppf s =
 
 (* The formats *)
 
-type format = Mxfp4 | Mxfp4_blocks | Q8_0 | Q4_K | Q6_K
+type format = Mxfp4 | Mxfp4_blocks | Q8_0 | Q4_K | Q6_K | Iq4_nl
 
-let formats = [ Mxfp4; Mxfp4_blocks; Q8_0; Q4_K; Q6_K ]
+let formats = [ Mxfp4; Mxfp4_blocks; Q8_0; Q4_K; Q6_K; Iq4_nl ]
 
 let format_name = function
   | Mxfp4 -> "mxfp4"
@@ -33,13 +33,14 @@ let format_name = function
   | Q8_0 -> "q8_0"
   | Q4_K -> "q4_k"
   | Q6_K -> "q6_k"
+  | Iq4_nl -> "iq4_nl"
 
 let pp_format ppf f = Format.pp_print_string ppf (format_name f)
 
 (* The values and the bytes of a block, MXFP4's codes alone where its scales lie
    apart, and the offsets of its float16 scales. *)
 let block_values = function
-  | Mxfp4 | Mxfp4_blocks | Q8_0 -> 32
+  | Mxfp4 | Mxfp4_blocks | Q8_0 | Iq4_nl -> 32
   | Q4_K | Q6_K -> 256
 
 let block_bytes = function
@@ -48,10 +49,11 @@ let block_bytes = function
   | Q8_0 -> 34
   | Q4_K -> 144
   | Q6_K -> 210
+  | Iq4_nl -> 18
 
 let halves = function
   | Mxfp4 | Mxfp4_blocks -> []
-  | Q8_0 -> [ 0 ]
+  | Q8_0 | Iq4_nl -> [ 0 ]
   | Q4_K -> [ 0; 2 ]
   | Q6_K -> [ 208 ]
 
@@ -62,6 +64,7 @@ let format_of (w : _ Nx_quant.t) =
   | Q8_0 _ -> Q8_0
   | Q4_K _ -> Q4_K
   | Q6_K _ -> Q6_K
+  | Iq4_nl _ -> Iq4_nl
 
 let u8 shape b = Nx.create Nx.uint8 shape b
 
@@ -75,6 +78,7 @@ let weight_of ?scales format shape b =
   | Q8_0 -> Nx_quant.q8_0 blocks
   | Q4_K -> Nx_quant.q4_k blocks
   | Q6_K -> Nx_quant.q6_k blocks
+  | Iq4_nl -> Nx_quant.iq4_nl blocks
 
 (* The references *)
 
@@ -112,11 +116,11 @@ let gguf_blocks codes scales =
       if j < 0 then scales.(g)
       else codes.((32 * g) + j) lor (codes.((32 * g) + j + 16) lsl 4))
 
-(* The GGUF formats, as ggml's dequantize_row_mxfp4, _q8_0, _q4_K and _q6_K
-   (ggml-quants.c) compute them at float32, over a block's bytes [b] laid out as
-   ggml-common.h's block_mxfp4, block_q8_0, block_q4_K and block_q6_K. Each
-   product of a float16 scale and integers is exact, so one rounding to float32
-   is ggml's. *)
+(* The GGUF formats, as ggml's dequantize_row_mxfp4, _q8_0, _q4_K, _q6_K and
+   _iq4_nl (ggml-quants.c) compute them at float32, over a block's bytes [b]
+   laid out as ggml-common.h's block_mxfp4, block_q8_0, block_q4_K, block_q6_K
+   and block_iq4_nl. Each product of a float16 scale and integers is exact, so
+   one rounding to float32 is ggml's. *)
 
 (* The binary16 of bits [h]. *)
 let binary16 h =
@@ -189,6 +193,18 @@ let q6_k_block b =
   done;
   y
 
+(* kvalues_iq4nl (ggml-common.h): the value of each 4-bit code. *)
+let kvalues_iq4nl =
+  [| -127; -104; -83; -65; -49; -35; -22; -10; 1; 13; 25; 38; 53; 69; 89; 113 |]
+
+(* block_iq4_nl: d, qs[16]; qs[j] holds value [j]'s code in its low nibble and
+   value [j + 16]'s in its high one. *)
+let iq4_nl_block b =
+  let d = f16 b 0 in
+  Array.init 32 (fun j ->
+      let code = (b (2 + (j mod 16)) lsr (4 * (j / 16))) land 15 in
+      to_f32 (d *. Float.of_int kvalues_iq4nl.(code)))
+
 let gguf_values block bytes blocks =
   let a = Nx.to_array blocks in
   Array.concat
@@ -209,6 +225,7 @@ let values (w : _ Nx_quant.t) =
   | Q8_0 { blocks } -> gguf_values q8_0_block 34 blocks
   | Q4_K { blocks } -> gguf_values q4_k_block 144 blocks
   | Q6_K { blocks } -> gguf_values q6_k_block 210 blocks
+  | Iq4_nl { blocks } -> gguf_values iq4_nl_block 18 blocks
 
 (* A float dtype and the rounding of a float32 value to it. *)
 type fdt = F : { dtype : (float, 'b) Nx.dtype; round : float -> float } -> fdt
@@ -291,7 +308,8 @@ let parts (w : 'd Nx_quant.t) : 'd Nx.uint8_t list =
   | Mxfp4_blocks { blocks }
   | Q8_0 { blocks }
   | Q4_K { blocks }
-  | Q6_K { blocks } ->
+  | Q6_K { blocks }
+  | Iq4_nl { blocks } ->
       [ blocks ]
 
 let description = Nx.Ptree.v Nx_quant.walk
@@ -634,6 +652,15 @@ let mxfp4_block_of () =
   block Mxfp4_blocks
     (128 :: List.init 16 (fun j -> j land 15 lor ((15 - j) lsl 4)))
 
+(* An IQ4_NL block of float16 [d] whose bytes hold the codes 0 to 15 in their
+   low nibbles and 15 down to 0 in their high ones, and its values. *)
+let iq4_nl_of d =
+  block Iq4_nl (le16 d @ List.init 16 (fun j -> j lor ((15 - j) lsl 4)))
+
+let iq4_nl_values d =
+  let v c = d *. Float.of_int kvalues_iq4nl.(c) in
+  List.init 16 v @ List.init 16 (fun j -> v (15 - j))
+
 let known =
   let zeros n = List.init n (fun _ -> 0.) in
   let code c = (if c < 8 then 1. else -1.) *. e2m1.(c land 7) in
@@ -675,6 +702,28 @@ let known =
           (List.init 16 (fun s ->
                let q = [| -31.; -13.; 2.; 20. |].(s mod 8 / 2) in
                List.init 16 (fun _ -> -1. *. Float.of_int (s - 8) *. q))) );
+      (* A zero code is -127, and 0 * -127 is -0. *)
+      ( "a zero IQ4_NL block",
+        (fun () -> block Iq4_nl (repeat 18 [ 0 ])),
+        List.init 32 (fun _ -> -0.) );
+      ( "IQ4_NL of every code, both ways",
+        (fun () -> iq4_nl_of 0x3C00),
+        iq4_nl_values 1. );
+      ( "IQ4_NL at the largest scale",
+        (fun () -> iq4_nl_of 0x7BFF),
+        iq4_nl_values 65504. );
+      ( "IQ4_NL at the smallest scale",
+        (fun () -> iq4_nl_of 0x0001),
+        iq4_nl_values (Float.ldexp 1. (-24)) );
+      ( "IQ4_NL at a negative scale",
+        (fun () -> iq4_nl_of 0xC000),
+        iq4_nl_values (-2.) );
+      ( "IQ4_NL at an infinite scale",
+        (fun () -> iq4_nl_of 0x7C00),
+        iq4_nl_values Float.infinity );
+      ( "IQ4_NL at a NaN scale",
+        (fun () -> iq4_nl_of 0x7E00),
+        iq4_nl_values Float.nan );
     ]
     (fun (_, w, expected) ->
       equal (array float_exact) (Array.of_list expected)
@@ -687,8 +736,8 @@ let known =
    above. *)
 let ggml =
   let read name = In_channel.with_open_bin name In_channel.input_all in
-  cases "values are ggml's" ~id:format_name [ Mxfp4_blocks; Q8_0; Q4_K; Q6_K ]
-    (fun f ->
+  cases "values are ggml's" ~id:format_name
+    [ Mxfp4_blocks; Q8_0; Q4_K; Q6_K; Iq4_nl ] (fun f ->
       let name = match f with Mxfp4_blocks -> "mxfp4" | f -> format_name f in
       let b = read ("golden/" ^ name ^ ".blocks") in
       let v = read ("golden/" ^ name ^ ".values") in
@@ -960,15 +1009,23 @@ let quantising =
 
 (* Takes *)
 
+(* A view of positions that leaves them strided. *)
+type strides = Contiguous | Every_other | Flipped
+
 (* A weight, an axis other than its last, counted from either end, and positions
-   in range along it, of no axis (the first alone), one or two. *)
+   along it, in range most often, else beside its bounds or at an int's, of no
+   axis (the first alone), one or two, under a view. *)
 let takes =
   let open Gen in
-  let pp ppf ((view, w), axis, p, axes) =
-    Format.fprintf ppf "@[<v>%a@,axis %d, positions [%s] of %d axes@]" pp_weight
-      (view, w) axis
+  let pp ppf ((view, w), axis, p, axes, strides) =
+    Format.fprintf ppf "@[<v>%a@,axis %d, positions [%s] of %d axes, %s@]"
+      pp_weight (view, w) axis
       (String.concat "; " (List.map string_of_int p))
       axes
+      (match strides with
+      | Contiguous -> "contiguous"
+      | Every_other -> "every other of a longer value"
+      | Flipped -> "flipped")
   in
   with_pp pp
     (let* ((_, w) as vw) =
@@ -979,33 +1036,75 @@ let takes =
      let s = Nx_quant.shape w in
      let r = Array.length s in
      let* a, negative = pair (int_range 0 (r - 2)) bool in
-     let+ p = list ~size:(int_range 0 4) (int_range 0 (s.(a) - 1))
-     and+ axes = int_range 0 2 in
-     (vw, (if negative then a - r else a), p, axes))
+     let position =
+       frequency
+         [
+           (5, int_range 0 (s.(a) - 1));
+           (1, of_list ~pp:Format.pp_print_int [ -1; s.(a); min_int; max_int ]);
+         ]
+     in
+     let+ p = list ~size:(int_range 0 4) position
+     and+ axes = int_range 0 2
+     and+ strides = of_list [ Contiguous; Every_other; Flipped ] in
+     (vw, (if negative then a - r else a), p, axes, strides))
 
 let positions p =
   Nx.create Nx.int64
     [| List.length p |]
     (Array.of_list (List.map Int64.of_int p))
 
-let take_law ((_, w), axis, p, axes) =
+(* The value a block of zero bytes decodes to. *)
+let zero_of = function
+  | Q6_K | Iq4_nl -> -0.
+  | Mxfp4 | Mxfp4_blocks | Q8_0 | Q4_K -> 0.
+
+let take_law ((_, w), axis, p, axes, strides) =
+  let s = Nx_quant.shape w in
+  let r = Array.length s in
+  let a = if axis < 0 then axis + r else axis in
+  let inside q = 0 <= q && q < s.(a) in
+  let p = match (axes, p) with 0, q :: _ -> [ q ] | _ -> p in
+  let np = List.length p in
   cover "an axis counted from the end" (axis < 0);
   cover "no position" (p = []);
-  cover "a repeated position"
-    (List.length (List.sort_uniq compare p) < List.length p);
+  cover "a repeated position" (List.length (List.sort_uniq compare p) < np);
+  cover "a position out of range" (List.exists (fun q -> not (inside q)) p);
   cover "positions of no axis" (axes = 0 && p <> []);
   cover "positions of two axes" (axes = 2);
-  let p =
-    match (axes, p) with
-    | 0, q :: _ -> Nx.reshape [||] (positions [ q ])
-    | 2, _ -> Nx.reshape [| 1; List.length p |] (positions p)
-    | _ -> positions p
+  cover "every other position of a longer value"
+    (strides = Every_other && np > 1);
+  cover "flipped positions" (strides = Flipped && np > 1);
+  let ids =
+    let flat =
+      match strides with
+      | Contiguous -> positions p
+      | Every_other ->
+          Nx.slice
+            [ Nx.Rs (0, 2 * np, 2) ]
+            (positions (List.concat_map (fun q -> [ q; 0 ]) p))
+      | Flipped -> Nx.flip (positions (List.rev p))
+    in
+    match axes with
+    | 0 when np = 1 -> Nx.get [ 0 ] flat
+    | 2 -> Nx.unsqueeze ~axes:[ 0 ] flat
+    | _ -> flat
   in
-  let taken = Nx_quant.take ~axis p w in
+  let taken = Nx_quant.take ~axis ids w in
+  (* The result's axes after the positions', which index [p] in C order. *)
+  let inner = Array.fold_left ( * ) 1 (Array.sub s (a + 1) (r - a - 1)) in
+  let p = Array.of_list p in
   List.iter
     (fun (F d) ->
-      equal ~msg:(D.name d.dtype) (array int64)
-        (bits (Nx.take ~axis p (Nx_quant.dequant d.dtype w)))
+      let zero = Nx.scalar Nx.float32 (zero_of (format_of w)) in
+      let zero = (bits (Nx.cast d.dtype zero)).(0) in
+      (* Out of range, [Nx.take] reads [+0.], and the zero bytes [take] gathers
+         decode to the format's zero. *)
+      let expected =
+        Array.mapi
+          (fun i v -> if inside p.(i / inner mod np) then v else zero)
+          (bits (Nx.take ~axis ids (Nx_quant.dequant d.dtype w)))
+      in
+      equal ~msg:(D.name d.dtype) (array int64) expected
         (bits (Nx_quant.dequant d.dtype taken)))
     fdts
 
@@ -1306,7 +1405,7 @@ let applies_law ((f, n, b), cut) =
   | Mxfp4 | Q8_0 -> equal ~msg:"the positions of n rows" int closing got
   | Q6_K ->
       less ~msg:"the positions of n rows" int ~than:(decoded + closing) got
-  | Mxfp4_blocks | Q4_K ->
+  | Mxfp4_blocks | Q4_K | Iq4_nl ->
       equal ~msg:"the positions of n rows" int (decoded + closing) got
 
 (* An expert product's format, input dtype, experts, rows and ids, in range,
@@ -2480,6 +2579,7 @@ let placement_group =
             | Q8_0 { blocks } -> Nx_quant.q8_0 (pad 34 blocks)
             | Q4_K { blocks } -> Nx_quant.q4_k (pad 144 blocks)
             | Q6_K { blocks } -> Nx_quant.q6_k (pad 210 blocks)
+            | Iq4_nl { blocks } -> Nx_quant.iq4_nl (pad 18 blocks)
           in
           let x' = Nx.pad [| (0, 0); (0, bv) |] 0. x in
           let y =
@@ -2596,6 +2696,7 @@ let constructors =
                     | Mxfp4_blocks -> Nx_quant.mxfp4_blocks blocks
                     | Q8_0 -> Nx_quant.q8_0 blocks
                     | Q4_K -> Nx_quant.q4_k blocks
+                    | Iq4_nl -> Nx_quant.iq4_nl blocks
                     | Q6_K | Mxfp4 -> Nx_quant.q6_k blocks ))
           in
           let before = Rig.allocated Rig.host in
@@ -2641,6 +2742,12 @@ let constructors =
            ( "q6_k a row of Q4_K's blocks",
              "Nx_quant.q6_k: blocks",
              blocks Nx_quant.q6_k [| 2; 144 |] );
+           ( "iq4_nl blocks of one axis",
+             "Nx_quant.iq4_nl: blocks",
+             blocks Nx_quant.iq4_nl [| 18 |] );
+           ( "iq4_nl a row of a part of a block",
+             "Nx_quant.iq4_nl: blocks",
+             blocks Nx_quant.iq4_nl [| 2; 36 + 16 |] );
          ])
         (fun (_, sub, f) -> raises_match (Exn.invalid_arg ~sub) f);
     ]
@@ -2921,13 +3028,15 @@ let experts_group =
 let take_group =
   group "take"
     [
-      prop "take is the gather of the dequantised weight at positions in range"
+      prop
+        "take is the gather of the dequantised weight at positions in range, \
+         and zero bytes, which decode to zeros, out of range"
         takes take_law;
       cases "a position out of range gathers zero bytes, which decode to zeros"
         ~id:format_name formats (fun format ->
           let w = random_weight ~format [| 3; 4; 256 |] in
           let taken = Nx_quant.take ~axis:0 (positions [ -1; 1; 3 ]) w in
-          let zero = if format = Q6_K then -0. else 0. in
+          let zero = zero_of format in
           let row i t = Nx.to_array (Nx.slice [ Nx.I i ] t) in
           List.iter
             (fun t ->
@@ -2978,7 +3087,7 @@ let walk_group =
                (Format.asprintf "%a" Nx.Ptree.pp_visit)
                (Nx.Ptree.visits description (random_weight [| 3; 4; 64 |]))));
       cases "visits a block format's case, then its blocks" ~id:format_name
-        [ Mxfp4_blocks; Q8_0; Q4_K; Q6_K ] (fun format ->
+        [ Mxfp4_blocks; Q8_0; Q4_K; Q6_K; Iq4_nl ] (fun format ->
           equal (list string)
             [
               Printf.sprintf "the root: case %S" (format_name format);

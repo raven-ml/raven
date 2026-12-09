@@ -73,9 +73,9 @@
     [2 ^ (s - 127)] for its group's e8m0 scale byte [s] of 32 values; the scale
     byte [255] makes its whole group NaN. A GGUF format stores each block of
     [k]'s values as one run of bytes, in the layout of ggml's [block_mxfp4],
-    [block_q8_0], [block_q4_K] and [block_q6_K] (ggml-common.h), its float16
-    fields little-endian. In every format a block of zero bytes decodes to
-    zeros, [-0.] in Q6_K. *)
+    [block_q8_0], [block_q4_K], [block_q6_K] and [block_iq4_nl] (ggml-common.h),
+    its float16 fields little-endian. In every format a block of zero bytes
+    decodes to zeros, [-0.] in Q6_K and IQ4_NL. *)
 type 'd t = private
   | Mxfp4 of {
       codes : 'd Nx.uint8_t;
@@ -111,6 +111,15 @@ type 'd t = private
     }
       (** Q6_K (GGUF). A value is [d * sc * (q - 32)] for its 6-bit quant [q]
           and its sub-block's scale [sc]. *)
+  | Iq4_nl of {
+      blocks : 'd Nx.uint8_t;
+          (** [[| …; n; k / 32 * 18 |]]: per 32 values, a float16 scale [d] then
+              16 bytes, byte [j] holding the code of value [j] in its low nibble
+              and of value [j + 16] in its high one. *)
+    }
+      (** IQ4_NL (GGUF). A value is [d * v.(c)] for its 4-bit code [c] and [v]
+          the format's 16 values, -127, -104, -83, -65, -49, -35, -22, -10, 1,
+          13, 25, 38, 53, 69, 89 and 113. *)
 
 val mxfp4 : scales:'d Nx.uint8_t -> 'd Nx.uint8_t -> 'd t
 (** [mxfp4 ~scales codes] is the MXFP4 weight of [codes], two per byte, and
@@ -147,6 +156,12 @@ val q6_k : 'd Nx.uint8_t -> 'd t
 
     Raises [Invalid_argument] if [blocks] does not have shape
     [[| …; n; k / 256 * 210 |]]. *)
+
+val iq4_nl : 'd Nx.uint8_t -> 'd t
+(** [iq4_nl blocks] is the IQ4_NL weight stored as [blocks].
+
+    Raises [Invalid_argument] if [blocks] does not have shape
+    [[| …; n; k / 32 * 18 |]]. *)
 
 val quantize_q8_0 : (float, 'b, 'd) Nx.t -> 'd t
 (** [quantize_q8_0 x] is the float weight [x], [[| …; n; k |]], stored as Q8_0,
@@ -187,9 +202,9 @@ val dequant : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
     infinite at every dtype. Float32, bfloat16 and float64 hold every other
     value exactly. A GGUF value is computed as ggml's float32 dequantisation
     computes it, its products left to right, and equals it bit for bit: a Q8_0
-    value, a Q6_K value and a Q4_K product are exact, and a Q4_K value rounds
-    once at its subtraction. A block whose float16 scale is infinite or NaN
-    gives infinite or NaN values. *)
+    value, a Q6_K value, an IQ4_NL value and a Q4_K product are exact, and a
+    Q4_K value rounds once at its subtraction. A block whose float16 scale is
+    infinite or NaN gives infinite or NaN values. *)
 
 val apply :
   ?sum:bool ->
@@ -302,7 +317,7 @@ val take : axis:int -> 'd Nx.int64_t -> 'd t -> 'd t
 
 val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> 'd t -> 'e t
 (** [walk c w] walks [w] at [c]'s path: its case, ["mxfp4"], ["mxfp4_blocks"],
-    ["q8_0"], ["q4_k"] or ["q6_k"], then each part as a fixed array
+    ["q8_0"], ["q4_k"], ["q6_k"] or ["iq4_nl"], then each part as a fixed array
     ({!Nx.Ptree.Walk.tensor}) at its field's name, [codes] then [scales], or
     [blocks]. It rebuilds the weight as the case's constructor does. A structure
     holding a weight walks it with [field c "w" Nx_quant.walk w].

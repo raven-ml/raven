@@ -5,8 +5,8 @@
 # ///
 """Generate golden/: block-quantised tensors and ggml's values of them.
 
-For each of Q8_0, Q4_K, Q6_K and MXFP4, golden/<type>.blocks holds the bytes of
-a tensor of shape (4, 512) stored in that type, row by row, and
+For each of Q8_0, Q4_K, Q6_K, MXFP4 and IQ4_NL, golden/<type>.blocks holds the
+bytes of a tensor of shape (4, 512) stored in that type, row by row, and
 golden/<type>.values the float32 values, little-endian, that gguf-py,
 llama.cpp's own Python package, dequantises from it. Rows hold a
 zero block, a block at the largest float16 scale, blocks of negative and
@@ -56,7 +56,8 @@ def blocks(qtype, nbytes, fields):
     """`ROWS * COLS / values` blocks of random bytes, each block's float16
     fields at `fields` (byte offsets) set from `scales`, the first block
     zero."""
-    values = 32 if qtype == GGMLQuantizationType.Q8_0 else 256
+    small = (GGMLQuantizationType.Q8_0, GGMLQuantizationType.IQ4_NL)
+    values = 32 if qtype in small else 256
     n = ROWS * COLS // values
     b = rng.integers(0, 256, size=(n, nbytes), dtype=np.uint8)
     special = [0.0, 65504.0, -65504.0, -1.5, 2.0**-24, -(2.0**-20)]
@@ -125,6 +126,9 @@ def main():
     assert q.shape == (ROWS, COLS // 32 * 34)
     out["q8_0.floats"] = x.astype("<f4").tobytes()
     out["q8_0.quantized"] = q.astype(np.uint8).tobytes()
+    # Drawn last, so that the files above keep their bytes.
+    iq4_nl = GGMLQuantizationType.IQ4_NL
+    out |= files("iq4_nl", blocks(iq4_nl, 18, [0]), iq4_nl)
     stale = []
     for name, data in out.items():
         path = os.path.join(OUT, name)

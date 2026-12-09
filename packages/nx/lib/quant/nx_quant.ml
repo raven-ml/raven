@@ -9,6 +9,7 @@ type 'd t =
   | Q8_0 of { blocks : 'd Nx.uint8_t }
   | Q4_K of { blocks : 'd Nx.uint8_t }
   | Q6_K of { blocks : 'd Nx.uint8_t }
+  | Iq4_nl of { blocks : 'd Nx.uint8_t }
 
 let strf = Printf.sprintf
 
@@ -26,9 +27,10 @@ let mxfp4_bytes = mxfp4_group / 2
 (* block_mxfp4: e, qs[QK_MXFP4 / 2]. *)
 let mxfp4_block_bytes = 1 + mxfp4_bytes
 
-(* QK8_0, QK_K and K_SCALE_SIZE, and sizeof (ggml_half). *)
+(* QK8_0, QK_K, QK4_NL and K_SCALE_SIZE, and sizeof (ggml_half). *)
 let qk8_0 = 32
 let qk_k = 256
+let qk4_nl = 32
 let k_scale_size = 12
 let half_bytes = 2
 
@@ -40,6 +42,13 @@ let q4_k_bytes = (2 * half_bytes) + k_scale_size + (qk_k / 2)
 
 (* block_q6_K: ql[QK_K / 2], qh[QK_K / 4], scales[QK_K / 16], d. *)
 let q6_k_bytes = (qk_k / 2) + (qk_k / 4) + (qk_k / 16) + half_bytes
+
+(* block_iq4_nl: d, qs[QK4_NL / 2]. *)
+let iq4_nl_bytes = half_bytes + (qk4_nl / 2)
+
+(* kvalues_iq4nl: the value of each 4-bit code of an IQ4_NL block. *)
+let kvalues_iq4nl =
+  [| -127; -104; -83; -65; -49; -35; -22; -10; 1; 13; 25; 38; 53; 69; 89; 113 |]
 
 (* Construction. Checks read shapes, never bytes. *)
 
@@ -93,6 +102,10 @@ let q6_k blocks =
   check_blocks "Nx_quant.q6_k" "Q6_K" q6_k_bytes blocks;
   Q6_K { blocks }
 
+let iq4_nl blocks =
+  check_blocks "Nx_quant.iq4_nl" "IQ4_NL" iq4_nl_bytes blocks;
+  Iq4_nl { blocks }
+
 (* A weight's last axis counts the blocks of one of its parts: MXFP4's scales,
    one per group, or a GGUF format's bytes. *)
 let shape w =
@@ -103,6 +116,7 @@ let shape w =
     | Q8_0 { blocks } -> (blocks, q8_0_bytes, qk8_0)
     | Q4_K { blocks } -> (blocks, q4_k_bytes, qk_k)
     | Q6_K { blocks } -> (blocks, q6_k_bytes, qk_k)
+    | Iq4_nl { blocks } -> (blocks, iq4_nl_bytes, qk4_nl)
   in
   let s = Array.copy (Nx.shape part) in
   let r = Array.length s in
@@ -229,8 +243,8 @@ let mxfp4_blocks_values blocks =
   let v = scaled codes (per g 1 (bytes b 0 1)) in
   rows g ~values:mxfp4_group v
 
-(* The GGUF formats, decoded as ggml's dequantize_row_q8_0, _q4_K and _q6_K
-   decode them: the scales at float32, each product left to right. *)
+(* The GGUF formats, decoded as ggml's dequantize_row_q8_0, _q4_K, _q6_K and
+   _iq4_nl decode them: the scales at float32, each product left to right. *)
 
 (* [half b at] is the little-endian float16 at byte [at] of each block of [b] at
    float32, [[| …; b; 1 |]]. *)
@@ -329,6 +343,26 @@ let q6_k_values blocks =
   rows g ~values:qk_k
     (Nx.mul (per g (qk_k / q6_k_sub) d) (Nx.cast Nx.float32 q))
 
+(* IQ4_NL: a float16 scale [d] and 32 4-bit codes [c], each value [d * v.(c)]
+   for [v] the 16 values of kvalues_iq4nl. Byte [j] of the 16 holds value [j]'s
+   code in its low nibble and value [j + 16]'s in its high one, so the bytes'
+   nibbles are the block's codes with their last two axes swapped. Each element
+   selects its code's value, so each device decodes the codes it holds. [d] has
+   at most 11 significant bits and a value 7, so a product is exact at
+   float32. *)
+let iq4_nl_values blocks =
+  let b = split ~bytes:iq4_nl_bytes blocks in
+  let g = groups b in
+  let nibbles = Nx.bitcast Nx.uint4 (bytes b half_bytes iq4_nl_bytes) in
+  let codes = Nx.cast Nx.int8 (Nx.swapaxes (-1) (-2) nibbles) in
+  let k = Nx.scalar_like codes in
+  let rec value c acc =
+    if c = Array.length kvalues_iq4nl then acc
+    else value (c + 1) (Nx.where (Nx.equal_s codes c) (k kvalues_iq4nl.(c)) acc)
+  in
+  let v = Nx.cast Nx.float32 (value 1 (Nx.full_like codes kvalues_iq4nl.(0))) in
+  rows g ~values:qk4_nl (Nx.mul (per g 1 (half b 0)) v)
+
 (* [values w] is the weight [w] at float32. *)
 let values = function
   | Mxfp4 { codes; scales } -> mxfp4_values codes scales
@@ -336,6 +370,7 @@ let values = function
   | Q8_0 { blocks } -> q8_0_values blocks
   | Q4_K { blocks } -> q4_k_values blocks
   | Q6_K { blocks } -> q6_k_values blocks
+  | Iq4_nl { blocks } -> iq4_nl_values blocks
 
 (* Composites *)
 
@@ -345,7 +380,8 @@ let parts = function
   | Mxfp4_blocks { blocks }
   | Q8_0 { blocks }
   | Q4_K { blocks }
-  | Q6_K { blocks } ->
+  | Q6_K { blocks }
+  | Iq4_nl { blocks } ->
       [ P blocks ]
 
 (* [f ()], the body of [by] over the weight [w], whose parts are named [w]
@@ -463,7 +499,7 @@ let stored ~wide ws w =
           scales = Some (Value (rows g ~values:(qk_k / q6_k_sub) d));
           blocks = [ k / q6_k_sub ];
         }
-  | Mxfp4 _ | Mxfp4_blocks _ | Q4_K _ ->
+  | Mxfp4 _ | Mxfp4_blocks _ | Q4_K _ | Iq4_nl _ ->
       Stored { elements = values w; inner = [ k ]; scales = None; blocks = [] }
 
 (* The position of axis [i] among the axes [ax]. *)
@@ -612,6 +648,7 @@ let map f = function
   | Q8_0 { blocks } -> Q8_0 { blocks = f blocks }
   | Q4_K { blocks } -> Q4_K { blocks = f blocks }
   | Q6_K { blocks } -> Q6_K { blocks = f blocks }
+  | Iq4_nl { blocks } -> Iq4_nl { blocks = f blocks }
 
 let take ~axis p w =
   let r = Array.length (shape w) in
@@ -678,8 +715,11 @@ let experts_cut w =
   in
   match w with
   | Mxfp4 { codes; scales } -> cut codes || cut scales
-  | Mxfp4_blocks { blocks } | Q8_0 { blocks } | Q4_K { blocks }
-  | Q6_K { blocks } ->
+  | Mxfp4_blocks { blocks }
+  | Q8_0 { blocks }
+  | Q4_K { blocks }
+  | Q6_K { blocks }
+  | Iq4_nl { blocks } ->
       cut blocks
 
 (* Whether [t] lies whole on each of its devices. *)
@@ -695,7 +735,7 @@ let decoded ~wide w =
   match w with
   | Mxfp4 _ -> wide
   | Q8_0 _ | Q6_K _ -> false
-  | Mxfp4_blocks _ | Q4_K _ -> true
+  | Mxfp4_blocks _ | Q4_K _ | Iq4_nl _ -> true
 
 (* The weight enters as {!apply} reads it ({!stored}), the experts the groups
    of the rows segmented by [ids]. One {!stored} decodes at float32 first
@@ -801,5 +841,8 @@ let walk c w =
   | Q6_K { blocks = b } ->
       case c "q6_k";
       Q6_K { blocks = blocks "Q6_K" q6_k_bytes b }
+  | Iq4_nl { blocks = b } ->
+      case c "iq4_nl";
+      Iq4_nl { blocks = blocks "IQ4_NL" iq4_nl_bytes b }
 
 let place p w = Nx.Ptree.place_fixed walk p w

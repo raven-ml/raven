@@ -204,8 +204,8 @@ New:
 - `Nx_io` reads GGUF, PyTorch checkpoints, HDF5 and FLAC, and reads and writes
   TIFF and WAV. A load maps the file's pages, and an array aligned in them
   is read in place.
-- `nx.quant` holds weights in GGUF's Q8_0, Q4_K and Q6_K formats and in MXFP4,
-  `nx.ragged` rows of varying lengths over `int64` offsets and `nx.wide`
+- `nx.quant` holds weights in GGUF's Q8_0, Q4_K, Q6_K and IQ4_NL formats and in
+  MXFP4, `nx.ragged` rows of varying lengths over `int64` offsets and `nx.wide`
   double-word numbers, pairs of floats that carry 106 significand bits at
   float64.
 

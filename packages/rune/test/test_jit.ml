@@ -1529,6 +1529,7 @@ let test_quant_decodes () =
         blocks "q8_0" Nx_quant.q8_0 (32, 34);
         blocks "q4_k" Nx_quant.q4_k (256, 144);
         blocks "q6_k" Nx_quant.q6_k (256, 210);
+        blocks "iq4_nl" Nx_quant.iq4_nl (32, 18);
         blocks "mxfp4_blocks" Nx_quant.mxfp4_blocks (32, 17);
         mxfp4;
       ]
