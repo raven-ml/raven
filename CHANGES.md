@@ -550,6 +550,8 @@ The changes most ported code meets:
 
 New:
 
+- `Color.mix` gives two colours of one opacity that opacity exactly, so a
+  `Scheme.ramp` over colours of one alpha holds that alpha.
 - `rect` outlines only the sides of a rectangle that lie within the domain, so
   a bar cut at the domain's edge is open there. Its outline ran along the edge,
   and a bar of 9 on a domain to 6 read as a bar of 6.

@@ -134,7 +134,8 @@ val mix : float -> t -> t -> t
     no other hue. [mix] does not transform its last argument: [c |> mix t c'] is
     a fraction [t] of the way from [c'] to [c]. Results are exact only up to the
     round trip through Oklab: [mix 0. c c'] may differ from [c] in the last bits
-    of its components.
+    of its components. The opacity is exact where [αc] and [αc'] are equal: two
+    colours of one opacity mix to that opacity.
 
     Raises [Invalid_argument] if [t] is not in \[[0];[1]\]. *)
 

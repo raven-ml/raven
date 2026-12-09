@@ -188,7 +188,8 @@ let mix t c c' =
   if not (in_unit t) then
     invalid_arg (Printf.sprintf "Color.mix: %s not in [0, 1]" (Float_print.g t));
   let w = (1. -. t) *. c.alpha and w' = t *. c'.alpha in
-  let alpha = w +. w' in
+  (* [w +. w'] can round away from an alpha both colours share. *)
+  let alpha = if Float.equal c.alpha c'.alpha then c.alpha else w +. w' in
   if alpha = 0. then transparent
   else
     let l, a, b = to_oklab c and l', a', b' = to_oklab c' in

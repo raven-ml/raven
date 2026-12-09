@@ -380,6 +380,14 @@ let mix_tests =
           ]
         (Gen.triple unit gen_color gen_color)
         mix_is_average;
+      prop "two colours of one opacity mix to that opacity"
+        ~examples:[ (2. /. 255., 0.6, Color.red, Color.blue) ]
+        (Gen.quad unit unit gen_color gen_color)
+        (fun (t, a, c, c') ->
+          cover "an opacity strictly between 0 and 1" (a > 0. && a < 1.);
+          equal float_exact a
+            (Color.alpha
+               (Color.mix t (Color.with_alpha a c) (Color.with_alpha a c'))));
       cases "mix of white and blue stays within a JND of blue's hue"
         ~id:(Printf.sprintf "t = %g") [ 0.1; 0.25; 0.5; 0.75; 1. ] (fun t ->
           let l, a, b = Color.to_oklab Color.white in
