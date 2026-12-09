@@ -9,9 +9,6 @@ All notable changes to this project will be documented in this file.
 
 ### General
 
-- The README's first dune stanza lists `kaun`, `rune`, `vega` and `nx`.
-  `(libraries raven)` names an empty package, so a program that uses `Nx`
-  does not find it.
 - gpt-oss reads a `config.json` saved by transformers 5, its rotary schedule
   under `rope_parameters` (`Gpt_oss.config_of_json`); it refused one.
 - The packages' guide pages and READMEs are quill notebooks, each cell's
