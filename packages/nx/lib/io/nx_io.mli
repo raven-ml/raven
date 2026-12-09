@@ -635,6 +635,60 @@ module Gguf : sig
         a row that is not a whole number of blocks, or a position that is not a
         multiple of the alignment;
       - if the file ends before an array's data. *)
+
+  val join : t list -> (t, string) result
+  (** [join parts] is the contents of the file stored as [parts], in any order.
+
+      A file may be stored as several GGUF files, its {e parts}, as llama.cpp's
+      gguf-split writes them. Each part states its number, [split.no], from 0,
+      and the number of parts, [split.count], 2 or more, as integers of any
+      type. Part 0 holds the file's key-values and may state the number of
+      arrays in all the parts, [split.tensors.count]. Each array is in one part.
+      The result's {!version} and {!metadata} are part 0's as stored, and its
+      arrays and their {!info} every part's, each array still read from its own
+      part's bytes. The key-values of the other parts are left out.
+
+      A [g] that states no [split.count], or one below 2, is a {e whole file},
+      whatever its other keys: [join [ g ]] is [Ok g]. gguf-split states 0 in a
+      file it merged from parts, and 1 in a file it split into one part.
+
+      It is [Error msg], [msg] starting with the name a file was decoded under,
+      the file at fault where one is:
+      - if several files are given and one is a whole file, naming
+        [split.count];
+      - if a part states no [split.no], or if a file states its [split.count], a
+        part its [split.no] or part 0 its [split.tensors.count] as anything but
+        an integer an [int] holds, naming the key;
+      - if two parts state different counts, naming them;
+      - if a part's number is below 0 or not below its count, if two parts state
+        one number, or if no part states a number below the count, naming the
+        number;
+      - if two parts hold an array of one name, naming it;
+      - if part 0 states a [split.tensors.count] other than the number of arrays
+        in the parts, naming both;
+      - if two parts differ in {!version}, naming the versions.
+
+      A part states nothing of the file it was split from. Parts of two files
+      whose numbers, count and array names fit one file's are joined as one.
+
+      Raises [Invalid_argument] if [parts] is empty. *)
+
+  val part_names : string -> t -> (string list, string) result
+  (** [part_names file g] is the names of the files that hold the parts of the
+      file of which [g], decoded from the file named [file], is a part
+      ({!join}), in the parts' order: [[ file ]], whatever its name, if [g] is a
+      whole file. Parts are named by the specification's shards: part [split.no]
+      of [split.count] is [<base>-<n>-of-<m>.gguf], [n] being [split.no + 1] and
+      [m] the count, of five digits each, as in ["m-00001-of-00003.gguf"].
+      [file] may be a path, whose directories are part of [<base>]. No file is
+      read.
+
+      It is [Error msg], [msg] starting with [file]:
+      - if [g] is a part and [file] does not end in the shard of its number and
+        count;
+      - if [g] states its [split.count] as {!join} refuses it, is a part that
+        states no [split.no] or states it as {!join} refuses it, or states more
+        than 99999 parts, naming the key. *)
 end
 
 (** {1:pytorch PyTorch checkpoints} *)

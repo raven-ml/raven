@@ -54,7 +54,10 @@ type dtype =
 
 type tensor_info = { dtype : dtype; shape : int array }
 
+(* [name] is the name the file was decoded under: it starts what [join] says of
+   the file. *)
 type t = {
+  name : string;
   version : int;
   metadata : (string * value) list;
   tensors : Nx.host Archive.t;
@@ -369,7 +372,7 @@ let read_tensors file ~data_start ~alignment infos =
   in
   (tensors, by_name)
 
-let read file =
+let read name file =
   let file_len = B.length file in
   if file_len < min_header then
     Fail.malformedf "%d bytes is too short for a GGUF file" file_len;
@@ -390,7 +393,7 @@ let read file =
   in
   let version, metadata, alignment, infos, data_start = header in
   let tensors, infos = read_tensors pages ~data_start ~alignment infos in
-  { version; metadata; tensors; infos }
+  { name; version; metadata; tensors; infos }
 
 (* Contents *)
 
@@ -402,3 +405,141 @@ let info name g =
   match Hashtbl.find_opt g.infos name with
   | Some info -> info
   | None -> Fail.failf "Nx_io.Gguf.info: %s: no tensor in the file" name
+
+(* Parts *)
+
+(* The keys llama.cpp's gguf-split writes in each part of a file: the part's
+   number, from 0, the number of parts, and the number of tensors in all of
+   them. *)
+let split_no = "split.no"
+let split_count = "split.count"
+let split_tensors_count = "split.tensors.count"
+
+(* The specification's shard, the end of a part's file name: the part's number,
+   from 1, and the number of parts, of five digits each. *)
+let shard no count = Printf.sprintf "-%05d-of-%05d.gguf" (no + 1) count
+let max_shards = 99999
+
+(* [stated key g] is the integer [g] states under [key], if it has the key. *)
+let stated key g =
+  let wide show n =
+    let fits = Int64.equal (Int64.of_int (Int64.to_int n)) n in
+    if not fits then Fail.malformedf "%s is %s, which no int holds" key (show n);
+    Some (Int64.to_int n)
+  in
+  match List.assoc_opt key g.metadata with
+  | None -> None
+  | Some (Uint8 n | Int8 n | Uint16 n | Int16 n | Uint32 n | Int32 n) -> Some n
+  | Some (Int64 n) -> wide (Printf.sprintf "%Ld") n
+  | Some (Uint64 n) when Int64.compare n 0L >= 0 ->
+      wide (Printf.sprintf "%Lu") n
+  | Some (Uint64 n) -> Fail.malformedf "%s is %Lu, which no int holds" key n
+  | Some (Float32 _ | Float64 _ | Bool _ | String _ | Array _) ->
+      Fail.malformedf "%s is not an integer" key
+
+(* [parts g] is the number of parts [g] is one of, if it is a part: a file that
+   states no count, or a count below 2, is a whole file. gguf-split's merge
+   states 0 in the file it makes of parts, a split into one part states 1, and
+   llama.cpp reads a file as a part only where its count is above 1. *)
+let parts g =
+  match stated split_count g with
+  | Some count when count >= 2 -> Some count
+  | Some _ | None -> None
+
+(* [number g count] is the number of [g], a part of [count]. *)
+let number g count =
+  match stated split_no g with
+  | None -> Fail.malformedf "%s is absent" split_no
+  | Some no when no < 0 || no >= count ->
+      Fail.malformedf "%s is %d, outside the %d parts %s states" split_no no
+        count split_count
+  | Some no -> no
+
+let join given =
+  let at g f = Fail.file g.name f in
+  match given with
+  | [] -> Fail.invalid_argf "Nx_io.Gguf.join: no part"
+  | [ g ] when at g (fun () -> parts g) = None -> g
+  | given ->
+      let numbered g =
+        at g @@ fun () ->
+        match parts g with
+        | Some count -> ((number g count, count), g)
+        | None ->
+            let count = stated split_count g in
+            let count = Option.fold ~none:"absent" ~some:string_of_int count in
+            Fail.malformedf "%s is %s, as in a whole file, among %d files"
+              split_count count (List.length given)
+      in
+      let numbered = List.map numbered given in
+      let by_no ((a, _), _) ((b, _), _) = Int.compare a b in
+      let numbered = List.stable_sort by_no numbered in
+      let (_, count), first = List.hd numbered in
+      let absent no =
+        at first @@ fun () ->
+        Fail.malformedf "%s is %d, and no part states %s %d" split_count count
+          split_no no
+      in
+      (* In the order of their numbers, the parts of one file state one count
+         and each a number one past the part before it, from 0 to the count. A
+         lower number is the number of the part before, and a higher one leaves
+         a number to no part. *)
+      let rec check next before = function
+        | [] -> if next < count then absent next
+        | ((no, c), g) :: rest ->
+            if c <> count then
+              at g (fun () ->
+                  Fail.malformedf "%s is %d, and %s states %d" split_count c
+                    first.name count);
+            if no < next then
+              at g (fun () ->
+                  Fail.malformedf "%s is %d, as %s states" split_no no
+                    before.name);
+            if no > next then absent next;
+            check (next + 1) g rest
+      in
+      check 0 first numbered;
+      let owners = Hashtbl.create 64 in
+      let infos = Hashtbl.create 64 in
+      let add g =
+        at g @@ fun () ->
+        if g.version <> first.version then
+          Fail.malformedf "the file is of version %d, and %s of %d" g.version
+            first.name first.version;
+        let add tensor info =
+          (match Hashtbl.find_opt owners tensor with
+          | Some other -> Fail.malformedf "tensor %S is in %s too" tensor other
+          | None -> Hashtbl.add owners tensor g.name);
+          Hashtbl.add infos tensor info
+        in
+        Hashtbl.iter add g.infos
+      in
+      let ordered = List.map snd numbered in
+      List.iter add ordered;
+      let check_total () =
+        match stated split_tensors_count first with
+        | Some n when n <> Hashtbl.length infos ->
+            Fail.malformedf "%s is %d, and the parts hold %d tensors"
+              split_tensors_count n (Hashtbl.length infos)
+        | Some _ | None -> ()
+      in
+      at first check_total;
+      let tensors = Archive.union (List.map (fun g -> g.tensors) ordered) in
+      { first with tensors; infos }
+
+let part_names file g =
+  Fail.file file @@ fun () ->
+  match parts g with
+  | None -> [ file ]
+  | Some count ->
+      let no = number g count in
+      if count > max_shards then
+        Fail.malformedf "%s is %d, and a file name counts %d parts at most"
+          split_count count max_shards;
+      let own = shard no count in
+      if not (String.ends_with ~suffix:own file) then
+        Fail.malformedf
+          "the name does not end in %s, as %s %d of %s %d names it" own split_no
+          no split_count count;
+      let base = String.sub file 0 (String.length file - String.length own) in
+      List.init count (fun no -> base ^ shard no count)

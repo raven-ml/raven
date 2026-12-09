@@ -57,10 +57,20 @@ type dtype =
 type tensor_info = { dtype : dtype; shape : int array }
 type t
 
-val read : Rig.Buffer.t -> t
-(** [read file] is the contents of the bytes [file].
+val read : string -> Rig.Buffer.t -> t
+(** [read name file] is the contents of the bytes [file] named [name].
 
-    Raises {!Fail.Malformed} as {!Nx_io.Gguf.decode} states. *)
+    Raises {!Fail.Malformed} without the name as {!Nx_io.Gguf.decode} states. *)
+
+val join : t list -> t
+(** [join parts] is the file of the parts [parts].
+
+    Raises {!Fail.Malformed} with a part's name as {!Nx_io.Gguf.join} states. *)
+
+val part_names : string -> t -> string list
+(** [part_names file g] is the file names of the parts of [g]'s file.
+
+    Raises {!Fail.Malformed} with [file] as {!Nx_io.Gguf.part_names} states. *)
 
 val version : t -> int
 val metadata : t -> (string * value) list

@@ -185,7 +185,9 @@ end
 module Gguf = struct
   include Gguf
 
-  let decode ~name file = Fail.decode name @@ fun () -> Gguf.read file
+  let decode ~name file = Fail.decode name @@ fun () -> Gguf.read name file
+  let join parts = Fail.result @@ fun () -> Gguf.join parts
+  let part_names file g = Fail.result @@ fun () -> Gguf.part_names file g
 end
 
 (* PyTorch *)

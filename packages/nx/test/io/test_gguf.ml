@@ -6,8 +6,10 @@
 (* GGUF. A file's metadata of every value type loads as it was written, and its
    arrays as their bytes as stored, a scalar type at its dtype and a block
    format at uint8 with a row's bytes for its last extent, at any alignment of
-   the file; a malformed file is an [Error] naming it, and never anything
-   else. *)
+   the file; a malformed file is an [Error] naming it, and never anything else.
+   A file split into parts joins as the whole file, from any order of its parts,
+   a whole file joins to itself, and parts that are not one file's are an
+   [Error] naming one. *)
 
 open Windtrap
 open Io_support
@@ -456,4 +458,443 @@ let loads =
                fails ~path (fun () -> Nx_io_unix.load path Nx_io.Gguf.decode))));
     ]
 
-let () = exit (run "nx.io GGUF" [ values; tensors; loads ])
+(* Parts *)
+
+let plain =
+  List.map
+    (fun (n, tag, shape, data, _, _, _) -> (n, tag, shape, data))
+    gguf_tensors
+
+let tensor name = List.find (fun (n, _, _, _) -> n = name) plain
+
+(* The keys llama.cpp's gguf-split writes in part [no] of the [count] of a file
+   of [tensors] arrays, at the types it writes them (gguf-split.cpp). *)
+let split_keys ?(tensors = 0) no count : (string * Gguf.value) list =
+  [
+    ("split.no", Uint16 no);
+    ("split.count", Uint16 count);
+    ("split.tensors.count", Int32 tensors);
+  ]
+
+(* [part ?version name kvs tensors] is the file of [kvs] and [tensors], decoded
+   under [name]. *)
+let part ?version name kvs tensors =
+  let kvs = List.map (fun (k, v) -> kv k v) kvs in
+  Gguf.decode ~name (snd (buffer (gguf ?version kvs tensors)))
+  |> Result.error_to_failure
+
+(* The specification's name of part [no] of [count] of the file [base]. *)
+let shard base no count =
+  Printf.sprintf "%s-%05d-of-%05d.gguf" base (no + 1) count
+
+(* GGUF's integer value types, each with its name. *)
+let int_types : (string * (int -> Gguf.value)) array =
+  [|
+    ("uint8", fun n -> Uint8 n);
+    ("int8", fun n -> Int8 n);
+    ("uint16", fun n -> Uint16 n);
+    ("int16", fun n -> Int16 n);
+    ("uint32", fun n -> Uint32 n);
+    ("int32", fun n -> Int32 n);
+    ("uint64", fun n -> Uint64 (Int64.of_int n));
+    ("int64", fun n -> Int64 (Int64.of_int n));
+  |]
+
+(* A file's arrays cut into parts: each part's arrays, the order in which the
+   parts are given, and for each part the types of its split.no, split.count and
+   split.tensors.count, as indices of [int_types]. *)
+type cut = {
+  groups : (string * int * int list * string) list list;
+  order : int list;
+  types : (int * int * int) list;
+}
+
+let pp_cut ppf c =
+  let pp_tensor ppf (name, tag, shape, _) =
+    Format.fprintf ppf "%S of type %d and shape [%s]" name tag
+      (String.concat "; " (List.map string_of_int shape))
+  in
+  let pp_part ppf (group, (no, count, total)) =
+    let ty i = fst int_types.(i) in
+    Format.fprintf ppf "@[<hov 2>[%a]@ with %s, %s and %s keys@]"
+      (Format.pp_print_list
+         ~pp_sep:(fun ppf () -> Format.fprintf ppf ";@ ")
+         pp_tensor)
+      group (ty no) (ty count) (ty total)
+  in
+  Format.fprintf ppf "@[<v>%a@,given in the order %s@]"
+    (Format.pp_print_list pp_part)
+    (List.combine c.groups c.types)
+    (String.concat ", " (List.map string_of_int c.order))
+
+(* The types of drawn arrays, each a type tag with the bytes and the elements of
+   a block, a scalar type's block being one element: F32, F16, I8, Q8_0 and
+   IQ4_NL. *)
+let drawn_types =
+  [ (0, 4, 1); (1, 2, 1); (24, 1, 1); (8, 34, 32); (20, 18, 32) ]
+
+(* Cuts of up to four arrays, of up to two rows of up to two blocks of drawn
+   bytes, into one to four parts: one in five has no array. *)
+let cuts =
+  let open Gen in
+  let rec each f = function
+    | [] -> constant []
+    | x :: rest ->
+        let* y = f x in
+        let+ ys = each f rest in
+        y :: ys
+  in
+  let drawn name =
+    let* tag, bytes, elements = of_list drawn_types in
+    let* rows = int_range 0 2 in
+    let* blocks = int_range 0 2 in
+    let+ data = string_of ~size:(constant (rows * blocks * bytes)) char in
+    (name, tag, [ rows; blocks * elements ], data)
+  in
+  let* arrays = frequency [ (1, constant 0); (4, int_range 1 4) ] in
+  let* names = permutation entry_names in
+  let* tensors = each drawn (List.filteri (fun i _ -> i < arrays) names) in
+  let* count = int_range 1 4 in
+  let* owners = list ~size:(constant arrays) (int_range 0 (count - 1)) in
+  let* order = permutation (List.init count Fun.id) in
+  let ty = int_range 0 (Array.length int_types - 1) in
+  let+ types = list ~size:(constant count) (triple ty ty ty) in
+  let group no = List.filteri (fun i _ -> List.nth owners i = no) tensors in
+  { groups = List.init count group; order; types }
+
+(* Every order of [l], whose elements differ. *)
+let rec orders = function
+  | [] -> [ [] ]
+  | l ->
+      List.concat_map
+        (fun x -> List.map (List.cons x) (orders (List.filter (( <> ) x) l)))
+        l
+
+(* [holds kvs tensors g] asserts that [g] is of version 3, of the key-values
+   [kvs], and of the arrays of the file of [tensors], unsplit: their names,
+   types, logical shapes and bytes. *)
+let holds kvs tensors g =
+  let whole = part "whole.gguf" [] tensors in
+  equal ~msg:"version" int 3 (Gguf.version g);
+  equal ~msg:"metadata" (list (pair string gguf_value)) kvs (Gguf.metadata g);
+  equal ~msg:"arrays" archive (Gguf.tensors whole) (Gguf.tensors g);
+  List.iter
+    (fun (name, _, _, _) ->
+      let stated = Gguf.info name whole and joined = Gguf.info name g in
+      equal ~msg:(name ^ "'s type") gguf_dtype stated.dtype joined.dtype;
+      equal
+        ~msg:(name ^ "'s logical shape")
+        (array int) stated.shape joined.shape)
+    tensors
+
+(* [refused ~by ~naming r] asserts that [r] is [Error m], [m] starting with one
+   of the names [by] and holding each of [naming]. *)
+let refused ~by ~naming = function
+  | Ok _ -> fail "not refused"
+  | Error m ->
+      let starts name = String.starts_with ~prefix:(name ^ ": ") m in
+      if not (List.exists starts by) then
+        failf "%S starts with none of %s" m (String.concat ", " by);
+      List.iter (fun sub -> contains ~sub m) naming
+
+let joins =
+  group "Gguf.join"
+    [
+      prop
+        "a file's arrays cut into parts in any way, the parts given in any \
+         order with keys of any integer types, join as the file: part 0's \
+         version and key-values, and the arrays of the file unsplit"
+        (Gen.with_pp pp_cut cuts) (fun c ->
+          let count = List.length c.groups in
+          let tensors = List.concat c.groups in
+          let wide (no, count, total) = no >= 6 || count >= 6 || total >= 6 in
+          cover "a file in one part" (count = 1);
+          cover "a file of no array" (tensors = []);
+          cover "a part of no array among several"
+            (count > 1 && List.mem [] c.groups);
+          cover "parts given out of their order"
+            (c.order <> List.init count Fun.id);
+          cover "a key of a 64-bit type" (List.exists wide c.types);
+          let keys no =
+            let no_type, count_type, total_type = List.nth c.types no in
+            let v ty = snd int_types.(ty) in
+            [
+              ("split.no", v no_type no);
+              ("split.count", v count_type count);
+              ("split.tensors.count", v total_type (List.length tensors));
+            ]
+          in
+          let parts =
+            List.mapi
+              (fun no group ->
+                let kvs = if no = 0 then metadata else [] in
+                part (shard "m" no count) (kvs @ keys no) group)
+              c.groups
+          in
+          Gguf.join (List.map (List.nth parts) c.order)
+          |> Result.error_to_failure
+          |> holds (metadata @ keys 0) tensors);
+      (let whole : (string * (string * Gguf.value) list) list =
+         [
+           ("no split key", []);
+           ( "a count of 0, as in a file gguf-split merged",
+             split_keys ~tensors:4 0 0 );
+           ( "a count of 1, as in a file gguf-split split into one part",
+             split_keys ~tensors:4 0 1 );
+           ( "a count of 1 beside the number and the total of no file",
+             [
+               ("split.no", String "x");
+               ("split.count", Uint16 1);
+               ("split.tensors.count", Int32 99);
+             ] );
+           ("a count below 0", [ ("split.count", Int8 (-1)) ]);
+         ]
+       in
+       cases
+         "a file that states no split.count, or one below 2, joins to itself, \
+          whatever its other keys"
+         ~id:fst whole (fun (_, keys) ->
+           let kvs = metadata @ keys in
+           Gguf.join [ part "w.gguf" kvs plain ]
+           |> Result.error_to_failure |> holds kvs plain));
+      test "part 0 need not state split.tensors.count" (fun () ->
+          let keys no : (string * Gguf.value) list =
+            [ ("split.no", Uint16 no); ("split.count", Uint16 2) ]
+          in
+          let a = part "a.gguf" (keys 0) [ tensor "f32" ] in
+          let b = part "b.gguf" (split_keys ~tensors:2 1 2) [ tensor "f16" ] in
+          Gguf.join [ a; b ]
+          |> Result.error_to_failure
+          |> holds (keys 0) [ tensor "f32"; tensor "f16" ]);
+      test "a joined array lies over its own part's pages" (fun () ->
+          let load keys tensors =
+            let kvs = List.map (fun (k, v) -> kv k v) keys in
+            Nx_io_unix.load (file (gguf kvs tensors)) Gguf.decode
+            |> Result.error_to_failure
+          in
+          let a = load (split_keys ~tensors:2 0 2) [ tensor "f32" ] in
+          let b = load (split_keys ~tensors:2 1 2) [ tensor "f16" ] in
+          let g = Gguf.join [ a; b ] |> Result.error_to_failure in
+          List.iter
+            (fun name ->
+              equal ~msg:name memory Over_file
+                (memory_of (find (Gguf.tensors g) name)))
+            [ "f32"; "f16" ]);
+      (let a = "a.gguf" and b = "b.gguf" and c = "c.gguf" in
+       let keys = split_keys in
+       let no n : string * Gguf.value = ("split.no", Uint16 n) in
+       let count n : string * Gguf.value = ("split.count", Uint16 n) in
+       let f32 = [ tensor "f32" ] and f16 = [ tensor "f16" ] in
+       cases
+         "parts that are not one file's are refused, naming a part, the one at \
+          fault where one is, and what is wrong"
+         ~id:(fun (id, _, _, _) -> id)
+         [
+           ( "a whole file among parts",
+             [ (a, 3, keys 0 2, []); (b, 3, [], []) ],
+             [ b ],
+             [ "split.count" ] );
+           ( "a part without split.no",
+             [ (a, 3, keys 0 2, []); (b, 3, [ count 2 ], []) ],
+             [ b ],
+             [ "split.no" ] );
+           ( "a part alone without split.no",
+             [ (a, 3, [ count 2 ], []) ],
+             [ a ],
+             [ "split.no" ] );
+           ( "a number that is a string",
+             [
+               (a, 3, keys 0 2, []);
+               (b, 3, [ ("split.no", String "1"); count 2 ], []);
+             ],
+             [ b ],
+             [ "split.no" ] );
+           ( "a count that is a float",
+             [
+               (a, 3, keys 0 2, []);
+               (b, 3, [ no 1; ("split.count", Float32 2.) ], []);
+             ],
+             [ b ],
+             [ "split.count" ] );
+           ( "a count no int holds",
+             [
+               (a, 3, keys 0 2, []);
+               (b, 3, [ no 1; ("split.count", Uint64 (-1L)) ], []);
+             ],
+             [ b ],
+             [ "split.count" ] );
+           ( "two counts",
+             [ (a, 3, keys 0 2, []); (b, 3, keys 1 3, []) ],
+             [ a; b ],
+             [ "split.count"; "2"; "3" ] );
+           ( "a number that is its count",
+             [ (a, 3, keys 0 2, []); (b, 3, keys 2 2, []) ],
+             [ b ],
+             [ "split.no"; "2" ] );
+           ( "a number below 0",
+             [
+               (a, 3, keys 0 2, []);
+               (b, 3, [ ("split.no", Int8 (-1)); count 2 ], []);
+             ],
+             [ b ],
+             [ "split.no"; "-1" ] );
+           ( "a file gguf-split merged among parts",
+             [ (a, 3, keys 0 2, []); (b, 3, keys 0 0, []) ],
+             [ b ],
+             [ "split.count"; "0" ] );
+           ( "a file of one part among parts",
+             [ (a, 3, keys 0 2, []); (b, 3, keys 1 1, []) ],
+             [ b ],
+             [ "split.count"; "1" ] );
+           ( "a number twice",
+             [
+               (a, 3, keys 0 3, []); (b, 3, keys 1 3, []); (c, 3, keys 1 3, []);
+             ],
+             [ b; c ],
+             [ "split.no"; "1" ] );
+           ( "more parts than the count",
+             [
+               (a, 3, keys 0 2, []); (b, 3, keys 1 2, []); (c, 3, keys 0 2, []);
+             ],
+             [ a; c ],
+             [ "split.no"; "0" ] );
+           ( "a part absent",
+             [ (a, 3, keys 0 3, []); (c, 3, keys 2 3, []) ],
+             [ a; c ],
+             [ "split.no"; "1" ] );
+           ( "the last part absent",
+             [ (a, 3, keys 0 3, []); (b, 3, keys 1 3, []) ],
+             [ a; b ],
+             [ "split.no"; "2" ] );
+           ( "part 0 absent",
+             [ (b, 3, keys 1 3, []); (c, 3, keys 2 3, []) ],
+             [ b; c ],
+             [ "split.no"; "0" ] );
+           ( "one part alone of three",
+             [ (c, 3, keys 2 3, []) ],
+             [ c ],
+             [ "split.no"; "0" ] );
+           ( "an array in two parts",
+             [
+               (a, 3, keys ~tensors:3 0 2, f32 @ f16);
+               (b, 3, keys ~tensors:3 1 2, f32);
+             ],
+             [ a; b ],
+             [ "\"f32\"" ] );
+           ( "more arrays than part 0 states",
+             [
+               (a, 3, keys ~tensors:1 0 2, f32); (b, 3, keys ~tensors:2 1 2, f16);
+             ],
+             [ a ],
+             [ "split.tensors.count"; "1"; "2" ] );
+           ( "fewer arrays than part 0 states",
+             [ (a, 3, keys ~tensors:5 0 2, f32); (b, 3, keys 1 2, f16) ],
+             [ a ],
+             [ "split.tensors.count"; "5"; "2" ] );
+           ( "part 0's split.tensors.count a string",
+             [
+               ( a,
+                 3,
+                 [ no 0; count 2; ("split.tensors.count", String "2") ],
+                 f32 );
+               (b, 3, keys 1 2, f16);
+             ],
+             [ a ],
+             [ "split.tensors.count" ] );
+           ( "two versions",
+             [
+               (a, 3, keys ~tensors:2 0 2, f32); (b, 2, keys ~tensors:2 1 2, f16);
+             ],
+             [ a; b ],
+             [ "2"; "3" ] );
+         ]
+         (fun (_, parts, by, naming) ->
+           let decoded =
+             List.map
+               (fun (name, version, kvs, tensors) ->
+                 part ~version name kvs tensors)
+               parts
+           in
+           List.iter
+             (fun order ->
+               Gguf.join (List.map (List.nth decoded) order)
+               |> refused ~by ~naming)
+             (orders (List.init (List.length parts) Fun.id))));
+      test "no part raises" (fun () ->
+          invalid ~by:"Nx_io.Gguf.join" (fun () -> Gguf.join []));
+    ]
+
+let part_names =
+  group "Gguf.part_names"
+    [
+      (* Grok-100B-v1.0-Q4_0-00003-of-00009.gguf is the specification's example
+         of a shard's name. *)
+      cases
+        "a part's file name and keys give every part's file name, and a whole \
+         file's its own"
+        ~id:(fun (file, _, _) -> file)
+        [
+          ("model.gguf", None, [ "model.gguf" ]);
+          ("m-00001-of-00003.gguf", None, [ "m-00001-of-00003.gguf" ]);
+          ( "Grok-100B-v1.0-Q4_0-00003-of-00009.gguf",
+            Some (2, 9),
+            List.init 9 (fun no -> shard "Grok-100B-v1.0-Q4_0" no 9) );
+          ( "models/qwen/m-00001-of-00002.gguf",
+            Some (0, 2),
+            [
+              "models/qwen/m-00001-of-00002.gguf";
+              "models/qwen/m-00002-of-00002.gguf";
+            ] );
+          ("m-00001-of-00001.gguf", Some (0, 1), [ "m-00001-of-00001.gguf" ]);
+          ("one.gguf", Some (0, 1), [ "one.gguf" ]);
+          ("merged.gguf", Some (0, 0), [ "merged.gguf" ]);
+          ( "m-00010-of-00012.gguf",
+            Some (9, 12),
+            List.init 12 (fun no -> shard "m" no 12) );
+          ( "-00002-of-00002.gguf",
+            Some (1, 2),
+            [ "-00001-of-00002.gguf"; "-00002-of-00002.gguf" ] );
+        ]
+        (fun (file, split, names) ->
+          let keys =
+            Option.fold ~none:[] ~some:(fun (no, n) -> split_keys no n) split
+          in
+          equal (list string) names
+            (Gguf.part_names file (part file keys []) |> Result.error_to_failure));
+      cases
+        "a file name that is not the shard its keys give, or keys that give \
+         none, are refused, naming the file"
+        ~id:(fun (id, _, _, _) -> id)
+        [
+          ("no shard", "model.gguf", split_keys 0 2, []);
+          ("another part's shard", "m-00002-of-00003.gguf", split_keys 0 3, []);
+          ("another count's shard", "m-00001-of-00003.gguf", split_keys 0 2, []);
+          ("a shard of fewer digits", "m-1-of-2.gguf", split_keys 0 2, []);
+          ("another extension", "m-00001-of-00002.bin", split_keys 0 2, []);
+          ( "a shard inside the name",
+            "m-00001-of-00002.gguf.part",
+            split_keys 0 2,
+            [] );
+          ( "a count that is a string",
+            "m-00001-of-00002.gguf",
+            [ ("split.no", Gguf.Uint16 0); ("split.count", Gguf.String "2") ],
+            [ "split.count" ] );
+          ( "no split.no",
+            "m-00001-of-00002.gguf",
+            [ ("split.count", Gguf.Uint16 2) ],
+            [ "split.no" ] );
+          ( "a number that is its count",
+            "m-00003-of-00002.gguf",
+            split_keys 2 2,
+            [ "split.no"; "2" ] );
+          ( "more parts than five digits count",
+            "m-00001-of-100000.gguf",
+            [ ("split.no", Gguf.Uint32 0); ("split.count", Gguf.Uint32 100000) ],
+            [ "split.count"; "100000" ] );
+        ]
+        (fun (_, file, keys, naming) ->
+          Gguf.part_names file (part "decoded" keys [])
+          |> refused ~by:[ file ] ~naming);
+    ]
+
+let () = exit (run "nx.io GGUF" [ values; tensors; loads; joins; part_names ])
