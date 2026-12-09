@@ -29,9 +29,12 @@
 
    The life of the pool goes like this:
 
-     1. The first compute job on several threads makes the compute
-        workers. A blocking job makes the blocking workers it asks for
-        that the pool lacks (see Blocking jobs).
+     1. A job makes the workers of its kind it asks for that the pool
+        lacks, before it opens, on the thread that begins it: a compute job
+        up to rig_pool_cores () - 1, a blocking job past the cores too (see
+        Blocking jobs). The workers of a kind therefore number the most any
+        job of that kind ran on, less one. rig_pool.mli states what a
+        worker takes from the thread that makes it.
      2. Each job calls on the workers it needs. A compute worker that waits
         for a job spins for a moment before it sleeps (see Jobs), and a
         blocking worker sleeps at once.
@@ -85,44 +88,49 @@
 
 /* Cores
 
-   A caller sizes a job by two counts of the host's cores: the cores the
-   process may occupy, which bound the threads of every job, and the
-   performance cores, those that run compute-bound work at more than half
-   the speed of the fastest. A job of compute-bound chunks of equal size is
-   sized by the performance cores, since a chunk that a slower core claims
-   takes longer and delays the end of the job.
+   A caller sizes a job by two counts of the host's cores: the cores, which
+   bound the threads of a compute job, and the performance cores, those that
+   run compute-bound work at more than half the speed of the fastest. A job
+   of compute-bound chunks of equal size is sized by the performance cores,
+   since a chunk that a slower core claims takes longer and delays the end
+   of the job. Rig_pool's interface, rig_pool.mli, states when and from
+   what the cores are counted, and when a child of fork counts them again.
+   A call of either function before Rig_pool's initialiser, or where the
+   environment variable RIG_CORES holds a value that rig_pool.mli refuses,
+   stops the process with a message. */
 
-   Both counts are taken at the first call of either function and stay the
-   same for the life of the process, so a later change of affinity or quota
-   is not seen. */
+/* rig_pool_cores () is the number of the host's cores, the most threads a
+   compute job runs on. 1 <= rig_pool_cores ().
 
-/* rig_pool_cores () is the number of cores the process may occupy, the most
-   threads a job runs on. 1 <= rig_pool_cores ().
-
-   On Linux it is min (a, ceil q). a is the number of CPUs in the affinity
-   mask of the thread that makes the first call, or of the online CPUs if
-   the mask cannot be read. q is the smallest quota / period, from cgroup
-   v2's cpu.max, of the process's cgroup and its ancestors up to the root
-   of the cgroup2 mount that shows that cgroup, and without a quota, or
-   without such a mount, the count is a. A quota above that root, such as
-   one above the root of the process's cgroup namespace, is not read, nor
-   are cgroup v1's quotas. On macOS it is the physical cores, on Windows
-   the active processors, elsewhere the online CPUs, and 1 on a system
-   without threads. */
+   It is min (h, e), where e is the value of RIG_CORES, unbounded where it
+   is unset. On Linux h is min (a, ceil q), where a is the number of CPUs
+   of the affinity mask that rig_pool.mli names, or of the online CPUs if
+   that mask cannot be read, and ceil q is rig_pool_cgroup_cpus (""), a
+   alone where that is -1. On macOS h is the physical cores, on Windows the
+   active processors of every group, elsewhere the online CPUs. On a system
+   without threads rig_pool_cores () is 1. */
 RIG_POOL_EXTERN int rig_pool_cores(void);
 
-/* rig_pool_performance_cores () is the number of the cores the process may
-   occupy that run compute-bound work at more than half the speed of the
-   fastest. 1 <= rig_pool_performance_cores () <= rig_pool_cores ().
+/* rig_pool_performance_cores () is the number of the host's performance
+   cores. 1 <= rig_pool_performance_cores () <= rig_pool_cores ().
 
    On macOS it is the performance cores (hw.perflevel0.physicalcpu) where the
    host reports them. On Linux it is at most rig_pool_cores (), and counts
-   the CPUs of the affinity mask whose rating is more than half the largest
-   of theirs: the cpu_capacity the kernel reports for each of them, or else
-   the highest performance ACPI CPPC reports for each (acpi_cppc/
-   highest_perf). Elsewhere, and on a host that reports neither, it is
-   rig_pool_cores (). */
+   the CPUs of the affinity mask that rig_pool.mli names whose rating is
+   more than half the largest of theirs: the cpu_capacity the kernel reports
+   for each of them, or else the highest performance ACPI CPPC reports for
+   each (acpi_cppc/highest_perf). Elsewhere, and on a host that reports
+   neither, it is rig_pool_cores (). */
 RIG_POOL_EXTERN int rig_pool_performance_cores(void);
+
+/* rig_pool_thread_cores () is the most threads a compute job of the
+   calling thread runs on: min (rig_pool_cores (), a), where a is, on
+   Linux, the number of CPUs of the calling thread's affinity mask as its
+   compute jobs see it (rig_pool.mli), read anew at each call before its
+   first one, and is unbounded elsewhere. A job that waits on
+   the system yet is bounded as a compute job is, such as rig.disk's read
+   of a long run, sizes a blocking job by it. */
+RIG_POOL_EXTERN int rig_pool_thread_cores(void);
 
 /* Jobs
 
@@ -130,7 +138,7 @@ RIG_POOL_EXTERN int rig_pool_performance_cores(void);
    the arguments of rig_pool_run bounded:
 
      c = min (max (chunks, 1), total)
-     t = min (max (threads, 1), rig_pool_cores (), c)
+     t = min (max (threads, 1), rig_pool_thread_cores (), c)
 
    With total = q c + r, 0 <= r < c, chunk i, for 0 <= i < c, is exactly
 
@@ -221,15 +229,12 @@ RIG_POOL_EXTERN void rig_pool_run(int threads, int64_t total, int64_t chunks,
    such as reads of a file the system holds in memory, slows a compute job
    that runs at the same time, as a program's other threads do.
 
-   A blocking job follows the rules of Jobs, with five differences:
+   A blocking job follows the rules of Jobs, with four differences:
 
    - It runs on at most t = min (max (threads, 1), c) threads, which may
      outnumber the cores: a thread that waits on the system takes no core,
      so its caller sizes the job by the waits it wants at once, such as
      the reads storage serves together.
-   - Its threads are made as it asks: a job of t threads makes the
-     blocking workers the pool lacks, up to t - 1, before it opens, so the
-     blocking workers number the most any blocking job asked, less one.
    - A body on a blocking worker has 256 KiB of stack, since a job may make
      many workers and each reserves its stack's address space. A body that
      waits on the system needs little.
@@ -305,12 +310,13 @@ RIG_POOL_EXTERN int rig_pool_at_thread_exit(void (*drop)(void *), void *v);
    suite on trees it writes. They read wherever the C library is hosted,
    and are -1 on a freestanding one, which reads no files. */
 
-/* rig_pool_cgroup_cpus (root) is ceil q of rig_pool_cores (), read under
-   root from cgroup v2. The process's cgroup is the path of the line
-   "0::PATH" in root/proc/self/cgroup, found below the cgroup2 mount of
-   root/proc/self/mountinfo that holds it, and the cpu.max files read are
-   those of that cgroup and its ancestors up to the mount. It is -1 without
-   a quota on those paths, or without cgroup v2. */
+/* rig_pool_cgroup_cpus (root) is the bound of rig_pool_cores () that the
+   process's CPU quota sets, ceil q, read under root from cgroup v2. The
+   process's cgroup is the path of the line "0::PATH" in
+   root/proc/self/cgroup, found below the cgroup2 mount of
+   root/proc/self/mountinfo that holds it. q is the smallest quota / period
+   of the cpu.max files of that cgroup and its ancestors up to the mount.
+   It is -1 without a quota on those paths, or without cgroup v2. */
 RIG_POOL_EXTERN long rig_pool_cgroup_cpus(const char *root);
 
 /* rig_pool_performance_cpus (root, cpus, n) is the number of the [n] CPUs
@@ -370,8 +376,9 @@ typedef enum {
   RIG_POOL_AT_WAITING,       /* the caller set waiting, holding the parking
                                 mutex, before it reads the workers inside
                                 and sleeps */
-  RIG_POOL_AT_COUNTING,      /* a first call read the host's cores, before
-                                it publishes them */
+  RIG_POOL_AT_COUNTING,      /* a first call of rig_pool_performance_cores
+                                rated the host's CPUs, before it publishes
+                                the count */
   RIG_POOL_AT_LOT_PARK,      /* rig_pool_wait's spin ended unmet, before
                                 it takes the sleepers' mutex */
   RIG_POOL_AT_LOT_COUNTED,   /* rig_pool_wait counted itself a sleeper,
@@ -398,8 +405,9 @@ RIG_POOL_EXTERN void rig_pool_set_hook(rig_pool_hook hook);
 RIG_POOL_EXTERN void rig_pool_set_calloc(void *(*f)(size_t n, size_t size));
 
 /* rig_pool_threads () is the number of threads of the compute pool, its
-   workers and the caller, making the pool if it was not; 1 if it cannot be
-   made. */
+   workers and the caller. Called outside a body, it first makes the pool,
+   if it was not, and the workers that a compute job of the calling thread
+   on every core would make. It is 1 if the pool cannot be made. */
 RIG_POOL_EXTERN int rig_pool_threads(void);
 
 /* rig_pool_inside () is the number of the compute pool's workers inside its

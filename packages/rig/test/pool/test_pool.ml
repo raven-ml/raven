@@ -10,19 +10,162 @@ module P = Rig_pool_probe
 
 let strf = Printf.sprintf
 
-(* A process this executable starts, to see the first call of rig_pool_cores
-   under a pinned affinity. It must call nothing of the pool before, so this
-   comes first. *)
+(* A process this executable starts, to see the pool under an affinity of its
+   own. The variable holds the commands it runs, in order, and it writes what
+   they read, a line each (see in_child). *)
 let child_variable = "RIG_POOL_TEST_CHILD"
 
-let () =
-  match Sys.getenv_opt child_variable with
-  | Some "affinity" ->
-      let first, later = P.pinned_cores () in
-      Printf.printf "%d %d\n%!" first later;
-      exit 0
-  | _ -> ()
+(* The threads of a job of [kind] in a child's [traits]: a blocking job's
+   outnumber the cores, and a compute job's are at most the CPUs of the calling
+   thread's affinity. *)
+let child_threads = function
+  | "blocking" -> P.cores () + 2
+  | _ -> (
+      match Array.length (P.mask ()) with
+      | 0 -> P.cores ()
+      | own -> min own (P.cores ()))
 
+(* The threads of this process, from Linux's /proc/self/task. *)
+let tasks () = Array.length (Sys.readdir "/proc/self/task")
+
+let trait_of = function
+  | "cpus" -> P.Cpus
+  | "nice" -> P.Nice
+  | "filtered" -> P.Filtered
+  | "sandboxed" -> P.Sandboxed
+  | trait -> failwith ("a trait " ^ trait)
+
+let print_ints l = print_endline (String.concat " " (List.map string_of_int l))
+
+(* [set ok rest] runs [rest] if the setting could be made, else writes
+   "unavailable" and stops. *)
+let rec set ok rest =
+  if ok then run_commands rest else print_endline "unavailable"
+
+and run_commands = function
+  | [] -> ()
+  | "cores" :: rest ->
+      Printf.printf "%d\n" (P.cores ());
+      run_commands rest
+  | "performance" :: rest ->
+      Printf.printf "%d\n" (P.performance_cores ());
+      run_commands rest
+  | "quota" :: rest ->
+      Printf.printf "%d\n" (P.cgroup_cpus "");
+      run_commands rest
+  | "cores?" :: rest ->
+      (match P.cores () with
+      | n -> Printf.printf "%d\n" n
+      | exception Invalid_argument m -> print_endline m);
+      run_commands rest
+  | "tasks" :: rest ->
+      Printf.printf "%d\n" (tasks ());
+      run_commands rest
+  | "pinned" :: n :: rest ->
+      (* A domain pins itself to one CPU, then runs a job of [n] chunks: the
+         workers that ran it and the threads it made. Once joined, the domain's
+         threads are waited out of the process, so that the threads it leaves
+         count those of later jobs alone: OCaml's runtime keeps one more thread
+         once a domain was spawned. *)
+      let n = int_of_string n in
+      let threads = tasks () in
+      let workers, made, own =
+        Domain.join
+          (Domain.spawn (fun () ->
+               if not (P.pin 1) then failwith "pin";
+               let before = tasks () in
+               let job =
+                 P.record ~threads:n ~total:(Int64.of_int n)
+                   ~chunks:(Int64.of_int n) ()
+               in
+               let made = tasks () - before in
+               let workers =
+                 List.map (fun (c : P.call) -> c.worker) job.calls
+               in
+               ( List.length (List.sort_uniq compare workers),
+                 made,
+                 Filename.basename (Unix.readlink "/proc/thread-self") )))
+      in
+      (* A job that made threads fails the test without the wait. *)
+      let own = Filename.concat "/proc/self/task" own in
+      while made = 0 && (Sys.file_exists own || tasks () > threads + 1) do
+        Unix.sleepf 0.001
+      done;
+      Printf.printf "%d\n%d\n" workers made;
+      run_commands rest
+  | "thread-cores" :: rest ->
+      Printf.printf "%d\n" (P.thread_cores ());
+      run_commands rest
+  | "calls" :: n :: rest ->
+      (* The workers that ran a compute job of [n] chunks asked for [n]
+         threads. *)
+      let n = int_of_string n in
+      let job =
+        P.record ~threads:n ~total:(Int64.of_int n) ~chunks:(Int64.of_int n) ()
+      in
+      let workers = List.map (fun (c : P.call) -> c.worker) job.calls in
+      Printf.printf "%d\n" (List.length (List.sort_uniq compare workers));
+      run_commands rest
+  | "lower" :: k :: rest ->
+      (* The [k]th CPU of the affinity rates 1, below half of any other. *)
+      let file = Filename.temp_file "rating" "" in
+      Out_channel.with_open_text file (fun oc -> output_string oc "1\n");
+      let lowered = P.lower_rating (int_of_string k) file in
+      Sys.remove file;
+      set lowered rest
+  | "mask" :: rest ->
+      print_ints (Array.to_list (P.mask ()));
+      run_commands rest
+  | "pin" :: n :: rest ->
+      if not (P.pin (int_of_string n)) then failwith "pin";
+      run_commands rest
+  | "unpin" :: rest ->
+      if not (P.unpin ()) then failwith "unpin";
+      run_commands rest
+  | "forbid" :: rest -> set (P.forbid_affinity ()) rest
+  | "nice" :: n :: rest -> set (P.renice (int_of_string n)) rest
+  | "filter" :: rest -> set (P.filter ()) rest
+  | "sandbox" :: rest -> set (P.sandbox ()) rest
+  | "wait" :: rest ->
+      (* The test reads the line, changes this process, and answers. *)
+      print_endline "ready";
+      ignore (input_line stdin);
+      run_commands rest
+  | "traits" :: kind :: trait :: rest ->
+      let kind' = if kind = "blocking" then P.Blocking else P.Compute in
+      print_ints
+        (Array.to_list
+           (P.worker_traits ~kind:kind' (child_threads kind) (trait_of trait)));
+      run_commands rest
+  | "fork" :: rest -> (
+      (* The child runs the commands left; this process ends as it does. *)
+      flush stdout;
+      match Unix.fork () with
+      | 0 -> run_commands rest
+      | pid -> (
+          match Unix.waitpid [] pid with
+          | _, Unix.WEXITED 0 -> ()
+          | _ -> failwith "the child of fork failed"))
+  | command :: _ -> failwith ("a child command " ^ command)
+
+let in_child commands =
+  (match String.split_on_char ' ' commands with
+  | "under" :: n :: rest ->
+      (* The program starts again, its first thread on [n] CPUs. *)
+      if not (P.pin (int_of_string n)) then failwith "pin";
+      let mine v = String.starts_with ~prefix:(child_variable ^ "=") v in
+      let env =
+        Array.map
+          (fun v ->
+            if mine v then child_variable ^ "=" ^ String.concat " " rest else v)
+          (Unix.environment ())
+      in
+      let exe = Sys.executable_name in
+      Unix.execve exe [| exe |] env
+  | commands -> run_commands commands);
+  exit 0
+
+let () = Option.iter in_child (Sys.getenv_opt child_variable)
 let cores = P.cores ()
 
 (* Jobs by rig_pool.h *)
@@ -141,25 +284,6 @@ let test_other_performance_cores () =
     skip ~reason:"the host rates its CPUs' highest performance" ();
   equal int cores (P.performance_cores ())
 
-(* A process of this executable pins itself to one CPU, reads the cores, then
-   restores its affinity and reads them again. *)
-let test_affinity () =
-  let env =
-    Array.append (Unix.environment ()) [| child_variable ^ "=affinity" |]
-  in
-  let exe = Sys.executable_name in
-  let ((out, _, _) as process) =
-    Unix.open_process_args_full exe [| exe |] env
-  in
-  (* The child's line ends with CRLF on Windows. *)
-  In_channel.set_binary_mode out false;
-  let line = In_channel.input_line out in
-  ignore (Unix.close_process_full process);
-  if line = Some "-1 -1" then skip ~reason:"the host has no affinity to pin" ();
-  equal
-    ~msg:"cores at the first call, on one CPU, and after the affinity returned"
-    (option string) (Some "1 1") line
-
 (* Whether the host is Linux, as its kernel names itself. *)
 let linux () =
   Sys.os_type = "Unix"
@@ -198,12 +322,18 @@ let affinity () =
           List.init (int_of_string b - a + 1) (fun i -> a + i)
       | _ -> failf "an affinity range %S" range)
 
+(* The bound RIG_CORES sets on this process, [max_int] where it is unset. *)
+let env_bound () =
+  match Sys.getenv_opt "RIG_CORES" with
+  | None -> max_int
+  | Some v -> int_of_string v
+
 let test_linux_cores () =
   let cpus = affinity () in
   let q = P.cgroup_cpus "" in
   let a = List.length cpus in
-  equal ~msg:"min (a, ceil q), a without a quota" int
-    (if q < 0 then a else min a q)
+  equal ~msg:"min (a, ceil q, RIG_CORES), a without a quota" int
+    (min (env_bound ()) (if q < 0 then a else min a q))
     cores
 
 let test_linux_performance_cores () =
@@ -896,11 +1026,420 @@ let job_commands =
           cut (chunk_bounds ~total ~chunks) (chunks_ran ran)))
     kinds
 
+(* Affinity *)
+
+(* The name of a variable of the environment, from its entry [name=value]. *)
+let name v =
+  match String.index_opt v '=' with Some i -> String.sub v 0 i | None -> v
+
+(* This process's environment without the variables named in [unset]. *)
+let inherited unset =
+  Unix.environment () |> Array.to_list
+  |> List.filter (fun v -> not (List.mem (name v) unset))
+  |> Array.of_list
+
+(* [spawn ?via ?env ?unset ?at_wait commands] runs a process of this executable
+   on [commands] (see in_child), started by the command line [via] where given,
+   whose environment is this process's without the variables of [unset] and of
+   [env], with [env]. With [at_wait], once the process writes "ready" at [wait],
+   [at_wait pid] changes the process [pid], and is whether it could, before the
+   process reads on. It is the lines the process wrote, its status and what it
+   wrote on its standard error. *)
+let spawn ?(via = []) ?(env = []) ?(unset = []) ?at_wait commands =
+  let env =
+    Array.concat
+      [
+        inherited (unset @ List.map name env);
+        Array.of_list env;
+        [| child_variable ^ "=" ^ commands |];
+      ]
+  in
+  let args = Array.of_list (via @ [ Sys.executable_name ]) in
+  let ((out, into, err) as process) =
+    Unix.open_process_args_full args.(0) args env
+  in
+  (* The child's lines end with CRLF on Windows. *)
+  In_channel.set_binary_mode out false;
+  (* The lines before "ready", and whether [at_wait] changed the process. *)
+  let rec before change acc =
+    match In_channel.input_line out with
+    | Some "ready" ->
+        let changed = change (Unix.process_full_pid process) in
+        output_string into (if changed then "go\n" else "stop\n");
+        flush into;
+        (List.rev acc, changed)
+    | Some line -> before change (line :: acc)
+    | None -> (List.rev acc, true)
+  in
+  let early, changed =
+    match at_wait with None -> ([], true) | Some change -> before change []
+  in
+  let lines = early @ In_channel.input_lines out in
+  let errors = In_channel.input_all err in
+  let status = Unix.close_process_full process in
+  if not changed then failf "the child %S could not be changed" commands;
+  (lines, status, errors)
+
+(* [child] is [spawn]'s lines, failing the test unless the process exited 0. *)
+let child ?via ?env ?unset ?at_wait commands =
+  match spawn ?via ?env ?unset ?at_wait commands with
+  | lines, Unix.WEXITED 0, _ -> lines
+  | _, Unix.WEXITED c, errors ->
+      failf "the child %S exited %d: %s" commands c errors
+  | _, Unix.WSIGNALED s, _ -> failf "the child %S died of signal %d" commands s
+  | _, Unix.WSTOPPED _, _ -> failf "the child %S stopped" commands
+
+(* [available lines] is [lines], skipping the test where the child could not
+   make a setting of its commands. *)
+let available = function
+  | "unavailable" :: _ -> skip ~reason:"the system lacks a setting" ()
+  | lines -> lines
+
+(* The cores of a process that may run on [n] CPUs: min (n, ceil q). *)
+let bounded n =
+  let q = P.cgroup_cpus "" in
+  if q < 0 then n else min n q
+
+(* The performance cores of a process of [k] cores counted on [cpus]. *)
+let rated cpus k =
+  let fast = P.performance_cpus "" (Array.of_list cpus) in
+  if fast < 1 || fast > k then k else fast
+
+let first n l = List.filteri (fun i _ -> i < n) l
+
+(* [all_are ~msg v lines] checks that [lines] is a child's one line of [traits],
+   which holds [v] for each thread of the job. *)
+let all_are ~msg v = function
+  | [ line ] ->
+      let got = String.split_on_char ' ' line in
+      equal ~msg (list string) (List.map (fun _ -> string_of_int v) got) got
+  | lines -> failf "the child wrote %S" (String.concat "\n" lines)
+
+(* A process started on [n] CPUs, fewer than this one's, widens the affinity of
+   its first thread before it reads the counts. *)
+let test_started_under n =
+  let cpus = affinity () in
+  if List.length cpus <= n then
+    skip ~reason:(strf "the process may run on %d CPUs" (List.length cpus)) ();
+  let k = bounded n in
+  equal ~msg:"cores and performance cores read once the first thread widened"
+    (list string)
+    [ string_of_int k; string_of_int (rated (first n cpus) k) ]
+    (child (strf "under %d unpin cores performance" n))
+
+(* The process's first thread pins itself to one CPU before it reads the
+   cores. *)
+let test_pinned_reader () =
+  ignore (affinity ());
+  equal ~msg:"cores read on a thread pinned after the start" (list string)
+    [ string_of_int cores ]
+    (child "pin 1 cores")
+
+(* A process started in a cgroup of its own whose quota pays for 2.5 CPUs reads
+   that cgroup's quota, then the cores once its quota fell to one CPU. *)
+let test_quota () =
+  let cpus = List.length (affinity ()) in
+  let unit = strf "rig-pool-test-%d" (Unix.getpid ()) in
+  let scope ?(unit = []) () =
+    [ "systemd-run"; "--user"; "--scope"; "--slice-inherit"; "--quiet" ]
+    @ unit
+    @ [ "-p"; "CPUQuota=250%"; "--" ]
+  in
+  let quiet = Filename.null in
+  if
+    Sys.command
+      (Filename.quote_command ~stdout:quiet ~stderr:quiet "systemd-run"
+         (List.tl (scope ()) @ [ "true" ]))
+    <> 0
+  then skip ~reason:"the system runs no process under a quota of its own" ();
+  let lower _ =
+    Sys.command
+      (Filename.quote_command "systemctl"
+         [
+           "--user";
+           "set-property";
+           "--runtime";
+           unit ^ ".scope";
+           "CPUQuota=100%";
+         ])
+    = 0
+  in
+  equal ~msg:"the quota as the child started, then its cores" (list string)
+    [ "3"; string_of_int (min cpus 3) ]
+    (child
+       ~via:(scope ~unit:[ "--unit=" ^ unit ] ())
+       ~at_wait:lower "quota wait cores")
+
+(* The parent's counts are read before the fork. *)
+let test_fork_pinned () =
+  ignore (affinity ());
+  P.needs_fork ();
+  equal ~msg:"performance cores, then the child's cores and performance cores"
+    (list string)
+    [ string_of_int (P.performance_cores ()); "1"; "1" ]
+    (child "performance pin 1 fork cores performance")
+
+(* A process started on two CPUs widens its affinity, then forks. The child
+   counts on its widened affinity, never more than its parent. *)
+let test_fork_widened () =
+  let cpus = affinity () in
+  if List.length cpus <= 2 then
+    skip ~reason:(strf "the process may run on %d CPUs" (List.length cpus)) ();
+  P.needs_fork ();
+  let k = bounded 2 in
+  let fast = rated (first 2 cpus) k in
+  match child "under 2 performance unpin fork mask cores performance" with
+  | [ parent; mask; child_cores; child_fast ] ->
+      let mask = List.map int_of_string (String.split_on_char ' ' mask) in
+      equal ~msg:"the parent's performance cores, the child's two counts"
+        (list string)
+        [
+          string_of_int fast;
+          string_of_int k;
+          string_of_int (min fast (rated mask k));
+        ]
+        [ parent; child_cores; child_fast ]
+  | lines -> failf "the child wrote %S" (String.concat "\n" lines)
+
+(* A process started on two CPUs, the second of which rates below half the
+   first, reads its performance cores, widens its affinity and forks. *)
+let test_fork_rated () =
+  let cpus = affinity () in
+  if List.length cpus <= 2 then
+    skip ~reason:(strf "the process may run on %d CPUs" (List.length cpus)) ();
+  P.needs_fork ();
+  if bounded 2 < 2 then skip ~reason:"the quota pays for one CPU" ();
+  equal ~msg:"the parent's performance cores, the child's two counts"
+    (list string) [ "1"; "2"; "1" ]
+    (available
+       (child "under 2 lower 1 performance unpin fork cores performance"))
+
+(* Another process narrows every thread of the process to two CPUs after it
+   started, before its first job of [kind]. Under [forbid], a filter kills the
+   process at any sched_setaffinity. *)
+let test_narrowed (kind, forbid) =
+  let cpus = List.length (affinity ()) in
+  if cpus <= 2 then skip ~reason:(strf "the process may run on %d CPUs" cpus) ();
+  let commands =
+    strf "%swait traits %s cpus"
+      (if forbid then "forbid " else "")
+      (kind_name kind)
+  in
+  all_are ~msg:"the CPUs of each thread's affinity" 2
+    (available (child ~at_wait:(fun pid -> P.narrow pid 2) commands))
+
+(* The process's first thread confines itself to [n] CPUs after the start, then
+   asks for a compute job on every core, and for another once it widened its
+   affinity again. *)
+let test_confined n =
+  let cpus = List.length (affinity ()) in
+  if cpus <= n then skip ~reason:(strf "the process may run on %d CPUs" cpus) ();
+  let ints = List.map int_of_string in
+  (* The child reads the cores before it pins itself, so that the cores it
+     counts are those of its start, whenever it counts them. *)
+  match
+    ints
+      (child
+         (strf "cores pin %d tasks calls %d tasks unpin calls %d tasks" n cores
+            cores))
+  with
+  | [ counted; before; first; after; second; later ] ->
+      equal ~msg:"the cores the child counted" int cores counted;
+      at_most ~msg:"workers that ran the first job" int ~than:n first;
+      at_most ~msg:"workers that ran the second job" int ~than:n second;
+      equal ~msg:"threads the first job made, then the second" (pair int int)
+        (n - 1, 0)
+        (after - before, later - after)
+  | lines -> failf "the child wrote %d lines" (List.length lines)
+
+(* A process runs a job on every core, forks, and the child pins itself to one
+   CPU before its first job. *)
+let test_fork_confined () =
+  P.needs_two_cores ();
+  P.needs_fork ();
+  match
+    List.map int_of_string
+      (child (strf "calls %d fork pin 1 tasks calls %d tasks" cores cores))
+  with
+  | [ _; before; workers; after ] ->
+      equal ~msg:"workers that ran the child's job" int 1 workers;
+      equal ~msg:"threads the child's job made" int 0 (after - before)
+  | lines -> failf "the child wrote %d lines" (List.length lines)
+
+(* The first thread asks for its bound, as a long read of rig.disk does, then
+   pins itself to one CPU before its first compute job. *)
+let test_asked_then_pinned () =
+  P.needs_two_cores ();
+  if List.length (affinity ()) < 2 then
+    skip ~reason:"the process may run on one CPU" ();
+  match
+    List.map int_of_string
+      (child
+         (strf "thread-cores pin 1 thread-cores tasks calls %d tasks" cores))
+  with
+  | [ asked; pinned; before; workers; after ] ->
+      equal ~msg:"the bound before the pin, then after" (pair int int)
+        (cores, 1) (asked, pinned);
+      equal ~msg:"workers that ran the job, threads it made" (pair int int)
+        (1, 0)
+        (workers, after - before)
+  | lines -> failf "the child wrote %d lines" (List.length lines)
+
+(* rig_pool_threads may be called from a body, where it makes no workers. *)
+let test_threads_in_body () =
+  let in_body, after = P.threads_in_body cores in
+  equal ~msg:"rig_pool_threads in a body, then after the job" (pair int int)
+    (after, after) (in_body, after)
+
+(* A domain pinned to one CPU runs a job on every core, then the first thread,
+   which is not pinned, then another pinned domain. *)
+let test_per_thread () =
+  P.needs_two_cores ();
+  if List.length (affinity ()) < 2 then
+    skip ~reason:"the process may run on one CPU" ();
+  match
+    List.map int_of_string
+      (child
+         (strf "pinned %d tasks calls %d tasks pinned %d" cores cores cores))
+  with
+  | [ pinned; made; t1; _; t2; pinned_after; made_after ] ->
+      equal ~msg:"workers that ran each pinned domain's job" (pair int int)
+        (1, 1) (pinned, pinned_after);
+      equal ~msg:"threads each pinned domain's job made" (pair int int) (0, 0)
+        (made, made_after);
+      equal ~msg:"threads the first thread's job made" int (cores - 1) (t2 - t1)
+  | lines -> failf "the child wrote %d lines" (List.length lines)
+
+(* A child started with RIG_CORES set to [v]. *)
+let env_cores v = [ "RIG_CORES=" ^ v ]
+
+let test_env_lowers () =
+  P.needs_two_cores ();
+  equal ~msg:"cores under RIG_CORES=1, then 2" (list string)
+    [ "1"; string_of_int (min 2 cores) ]
+    (child ~env:(env_cores "1") "cores" @ child ~env:(env_cores "2") "cores")
+
+let test_env_above () =
+  let host = child ~unset:[ "RIG_CORES" ] "cores" in
+  let past = string_of_int (int_of_string (List.hd host) + 1) in
+  equal ~msg:"cores under RIG_CORES past them" (list string) (host @ host)
+    (child ~env:(env_cores past) "cores"
+    @ child ~env:(env_cores "99999999999999999999999") "cores")
+
+(* Values of RIG_CORES that are no positive integer. *)
+let refused_values = [ "0"; ""; "-1"; "+2"; " 2"; "2 "; "two"; "2x"; "1.5" ]
+
+let test_env_refused v =
+  match child ~env:(env_cores v) "cores?" with
+  | [ line ] -> starts_with ~msg:"the message" ~prefix:"RIG_CORES=" line
+  | lines -> failf "the child wrote %S" (String.concat "\n" lines)
+
+(* Under a refused RIG_CORES, a compute job that C begins before any OCaml reads
+   the cores stops the process with a message naming the variable. *)
+let test_env_refused_in_c () =
+  P.needs_two_cores ();
+  match spawn ~env:(env_cores "two") "calls 2" with
+  | [], Unix.WEXITED c, errors when c <> 0 ->
+      contains ~msg:"the message" ~sub:"RIG_CORES=two" errors
+  | [], Unix.WSIGNALED _, errors ->
+      contains ~msg:"the message" ~sub:"RIG_CORES=two" errors
+  | lines, _, _ ->
+      failf "the child went on, writing %S" (String.concat "\n" lines)
+
+(* Settings of one thread a child makes on its first thread, the command, the
+   trait it shows as, and its value there. *)
+let settings =
+  [
+    ("nice 19", "nice", 19);
+    ("filter", "filtered", 1);
+    ("sandbox", "sandboxed", 1);
+  ]
+
+(* The process's first thread makes a setting on itself alone, then begins the
+   first job of [kind]. *)
+let test_inherited (kind, (setting, trait, v)) =
+  ignore (affinity ());
+  all_are
+    ~msg:(strf "the %s of each thread" trait)
+    v
+    (available (child (strf "%s traits %s %s" setting (kind_name kind) trait)))
+
+let filters =
+  List.concat_map (fun kind -> [ (kind, false); (kind, true) ]) kinds
+
+let filter_name (kind, forbid) =
+  kind_name kind ^ if forbid then " under a filter of sched_setaffinity" else ""
+
+let affinity_tests =
+  group "affinity"
+    [
+      cases
+        "on Linux the cores are counted on the affinity the program starts \
+         with, and a later change is not seen"
+        ~id:(strf "%d CPUs") [ 1; 2 ] test_started_under;
+      test
+        "on Linux a thread pinned after the program started reads the cores of \
+         its start"
+        test_pinned_reader;
+      test
+        "on Linux the cores are bounded by the quota the program starts with, \
+         and a later change is not seen"
+        test_quota;
+      test
+        "on Linux a child of fork counts the affinity of the thread that forked"
+        test_fork_pinned;
+      test "on Linux a child of fork counts no more cores than its parent"
+        test_fork_widened;
+      test
+        "on Linux a child of fork counts no more performance cores than its \
+         parent had counted"
+        test_fork_rated;
+      cases
+        "on Linux the threads of a job made after every thread of the process \
+         was narrowed run on the narrowed affinity"
+        ~id:filter_name filters test_narrowed;
+      cases
+        "on Linux a compute job runs on at most the CPUs its thread had at its \
+         first job, and makes no more workers"
+        ~id:(strf "%d CPUs") [ 1; 2 ] test_confined;
+      test
+        "on Linux a child of fork reads the affinity of its thread again at \
+         its first compute job"
+        test_fork_confined;
+      test "on Linux each thread's compute jobs are bounded by its own affinity"
+        test_per_thread;
+      test
+        "on Linux a thread's bound follows its affinity until its first \
+         compute job"
+        test_asked_then_pinned;
+      cases "on Linux a worker has the settings of the thread that made it"
+        ~id:(fun (kind, (_, trait, _)) -> strf "%s %s" (kind_name kind) trait)
+        (List.concat_map
+           (fun kind -> List.map (fun s -> (kind, s)) settings)
+           kinds)
+        test_inherited;
+    ]
+
+let env_tests =
+  group "RIG_CORES"
+    [
+      test "RIG_CORES lowers the cores" test_env_lowers;
+      test "RIG_CORES past the cores leaves them" test_env_above;
+      cases "a value of RIG_CORES that is no positive integer raises"
+        ~id:(strf "%S") refused_values test_env_refused;
+      test
+        "a value of RIG_CORES that is no positive integer stops C that uses \
+         the pool first"
+        test_env_refused_in_c;
+    ]
+
 let cores_tests =
   group "cores"
     [
       test "the cores and the performance cores are within their bounds"
         test_core_bounds;
+      test "rig_pool_threads in a body answers the pool's threads"
+        test_threads_in_body;
       test
         "on macOS the cores are the physical cores and the performance cores \
          those of hw.perflevel0"
@@ -909,10 +1448,6 @@ let cores_tests =
         test_other_performance_cores;
       test "on Windows the cores are the active processors of every group"
         test_windows_cores;
-      test
-        "on Linux the cores are bounded by the affinity at the first call, and \
-         a later change is not seen"
-        test_affinity;
       test
         "on Linux the cores are the least of the affinity's CPUs and the \
          cgroup bound"
@@ -1099,6 +1634,8 @@ let () =
     (run "rig_pool.h"
        [
          cores_tests;
+         env_tests;
+         affinity_tests;
          job_tests;
          body_tests;
          blocking_tests;

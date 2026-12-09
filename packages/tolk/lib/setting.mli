@@ -245,11 +245,8 @@ val default_int : string t
 val parallel : int t
 (** [parallel] is the number of domains compiling kernels and running the beam
     search, from [PARALLEL]. [0] works on the calling domain. Defaults to the
-    cores the process may occupy, as rig's host pool counts them, and at most
-    the domains the runtime recommends: on Linux the CPUs of the main thread's
-    affinity mask, at most the CPU quota of its cgroup v2 or any ancestor
-    rounded up; on macOS its physical cores; and at least [1]. The count is
-    taken once, when the program starts. Reaches {!Process}. *)
+    host's cores ({!Rig_pool.cores}), at most the domains the runtime
+    recommends. Reaches {!Process}. *)
 
 val spec : int t
 (** [spec] is whether the graphs passed between stages are checked against their

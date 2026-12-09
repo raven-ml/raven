@@ -292,8 +292,8 @@ let emulated_dtypes =
 let default_float = string ~reach:Output "DEFAULT_FLOAT" "float32"
 let default_int = string ~reach:Output "DEFAULT_INT" "int32"
 
-(* The cores the process may occupy, by its affinity and its cgroups' CPU
-   quotas (rig_pool.h), and at most the domains the runtime runs at once. *)
+(* The host's cores (rig_pool.mli), at most the domains the runtime runs in
+   parallel. *)
 let cpu_count = min (Rig_pool.cores ()) (Domain.recommended_domain_count ())
 let parallel = int ~reach:Process "PARALLEL" cpu_count
 let spec = int ~reach:Process "SPEC" 1

@@ -309,7 +309,8 @@ static int64_t units_not_once(void) {
    alone: at 0, pthread_create fails in this child and nowhere else. One
    thread is made to see that the limit binds, which it does not for root.
    Then: the units not run once by a job under the limit and by one once it
-   is lifted, the calls of both on a worker, and the threads after them. */
+   is lifted, the calls on a worker under the limit, and the threads after
+   both. */
 static void child_limited(int64_t *v) {
   struct rlimit old, none;
   if (getrlimit(RLIMIT_NPROC, &old) != 0)
@@ -324,11 +325,11 @@ static void child_limited(int64_t *v) {
     return;
   }
   v[1] = units_not_once();
+  v[2] = atomic_exchange(&off_caller, 0);
   if (setrlimit(RLIMIT_NPROC, &old) != 0)
     return;
   v[0] = 1;
   v[1] += units_not_once();
-  v[2] = atomic_load(&off_caller);
   v[3] = thread_count();
 }
 

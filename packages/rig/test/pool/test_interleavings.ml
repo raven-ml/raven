@@ -10,9 +10,9 @@ open Windtrap
 module P = Rig_pool_probe
 module H = Rig_pool_hooked_probe
 
-(* A process this executable starts, to hold the first count of the cores: it
-   must read nothing of the pool before, so this comes first. It writes the
-   scenario's answer, a line each. *)
+(* A process this executable starts, to hold the first count of the performance
+   cores. It must read nothing of the pool before, so this comes first. It
+   writes the scenario's answer, a line each. *)
 let first_cores_variable = "RIG_POOL_TEST_FIRST_CORES"
 
 let () =
@@ -222,7 +222,8 @@ let forked ?(cores = 3) names expected run () =
   P.needs_fork ();
   held cores names expected run ()
 
-(* Runs H.first_cores in a process of its own, which has not read the cores. *)
+(* Runs H.first_cores in a process of its own, which has not read the
+   performance cores. *)
 let test_first_cores () =
   P.needs_fork ();
   let exe = Sys.executable_name in
@@ -241,8 +242,8 @@ let fork_tests =
   group "fork"
     [
       test
-        "a child forked while another thread reads the cores at the first call \
-         reads them and runs a job on every core"
+        "a child forked while another thread reads the performance cores at \
+         the first call reads them and runs a job on every core"
         test_first_cores;
       test
         "a child forked while a worker holds the parking mutex runs a job on \

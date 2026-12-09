@@ -75,6 +75,10 @@ external chain : threads:int -> steps:int -> slow_every:int -> int * int
 external at_thread_exit : drops:int -> depth:int -> int * int array
   = "rig_pool_test_at_thread_exit"
 
+external thread_cores : unit -> int = "rig_pool_test_thread_cores"
+
+external threads_in_body : int -> int * int = "rig_pool_test_threads_in_body"
+
 (* The host *)
 
 let cores = Rig_pool.cores
@@ -87,7 +91,24 @@ external performance_cpus : string -> int array -> int
 
 external sysctl : string -> int = "rig_pool_test_sysctl"
 external active_processors : unit -> int = "rig_pool_test_active_processors"
-external pinned_cores : unit -> int * int = "rig_pool_test_pinned_cores"
+external pin : int -> bool = "rig_pool_test_pin"
+external unpin : unit -> bool = "rig_pool_test_unpin"
+external narrow : int -> int -> bool = "rig_pool_test_narrow"
+external forbid_affinity : unit -> bool = "rig_pool_test_forbid_affinity"
+external mask : unit -> int array = "rig_pool_test_mask"
+external lower_rating : int -> string -> bool = "rig_pool_test_lower_rating"
+external renice : int -> bool = "rig_pool_test_renice"
+external filter : unit -> bool = "rig_pool_test_filter"
+external sandbox : unit -> bool = "rig_pool_test_sandbox"
+
+type trait = Cpus | Nice | Filtered | Sandboxed
+
+external worker_traits_raw : bool -> int -> trait -> string -> int array
+  = "rig_pool_test_worker_traits"
+
+let worker_traits ?(kind = Compute) n trait =
+  worker_traits_raw (blocking kind) n trait Sys.executable_name
+
 external gcc_asan : unit -> bool = "rig_pool_test_gcc_asan" [@@noalloc]
 
 let needs_two_cores () =

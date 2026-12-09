@@ -7858,18 +7858,18 @@ C's undefined behaviour.
 A division that may overflow and a shift past the width were defined; merged
 into D342, which holds its rule, its reason and its pins.
 
-## D347. Compiles run on as many domains as the cores the process may occupy
+## D347. Compiles run on as many domains as rig's host cores
 
 - **tinygrad:** `helpers.py` `_get_cpu_count` (the CPUs of the process's
   affinity, at most the quota of `/sys/fs/cgroup/cpu.max` rounded down) and
   `PARALLEL`'s default, divided among pytest-xdist's workers.
-- **tolk:** `Setting.parallel`'s default, `Setting.cpu_count`, and
-  `tolk_cores` in `lib/helpers_stubs.c`, which reads `rig_pool_cores` of
-  `rig.pool`.
+- **tolk:** `Setting.parallel`'s default and `Setting.cpu_count`, which
+  reads `Rig_pool.cores` of `rig.pool`.
 - **Differs:** `PARALLEL` defaults to the count rig's host pool sizes its
   jobs by: the CPUs of the affinity mask, at most the smallest CPU quota of
-  the process's cgroup v2 and its ancestors rounded up, then at most the
-  domains OCaml's runtime recommends; on macOS rig counts the physical
+  the process's cgroup v2 and its ancestors rounded up and at most
+  `RIG_CORES`, then at most the domains OCaml's runtime recommends; on
+  macOS rig counts the physical
   cores, where tinygrad counts the logical CPUs. tinygrad reads the quota of
   the mount's root cgroup alone and rounds it down. tolk has no pytest-xdist
   to divide by.

@@ -408,8 +408,11 @@ static intnat transfer_calls(int write, intnat h, int64_t pos, char *buf,
 /* Long reads
 
    A read of more than [SEGMENT] bytes is a blocking job of the host's pool
-   (rig_pool.h), one chunk a segment, on as many threads as the performance
-   cores the process may occupy; each segment is read by system calls. A
+   (rig_pool.h), one chunk a segment; each segment is read by system calls.
+   Its threads mostly copy the file's cached pages, as a CPU kernel copies
+   memory, so it runs on at most the threads a compute job of the calling
+   thread would, and on the performance cores. It stays a blocking job so
+   that a read waiting on storage holds up no compute job. A
    read copies the file's cached pages on the thread that makes it, so one
    thread moves them at the speed of one core's copy, and storage serves
    several reads at once. A 32 MiB piece of a file took, on fudge (Core
@@ -462,7 +465,9 @@ static void read_segments(int64_t lo, int64_t hi, int worker, void *ctx) {
 static intnat read_long(intnat h, int64_t pos, char *buf, intnat n) {
   struct reading r = {h, pos, buf, n, n, 0};
   int64_t segments = (n + SEGMENT - 1) / SEGMENT;
-  rig_pool_run_blocking(rig_pool_performance_cores(), segments, segments,
+  int threads = rig_pool_performance_cores();
+  int own = rig_pool_thread_cores();
+  rig_pool_run_blocking(own < threads ? own : threads, segments, segments,
                         read_segments, &r);
   return r.error != 0 ? -(intnat)r.error : atomic_load(&r.end);
 }

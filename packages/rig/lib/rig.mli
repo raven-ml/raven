@@ -343,11 +343,9 @@ val compute_units : t -> int option
     ({!Rig_edge.type-facts}), and its driver's module names the unit. For
     {!host} and a {!software} device, a unit is a thread a launch runs on, and a
     launch of [g] groups runs on at most [min n g] threads
-    ({!section-host_launches}). [n] is then the host's performance cores, taken
-    once, at their first use ({!section-host_cores}); a host launch, a software
-    device's open or a call of [compute_units] may be that use. For an io
-    device, which runs no work, it is [None]; for a device of another machine,
-    that machine's device's. *)
+    ({!section-host_launches}). [n] is then the host's performance cores
+    ({!Rig_pool.performance_cores}). For an io device, which runs no work, it is
+    [None]; for a device of another machine, that machine's device's. *)
 
 val capability : t -> 'a Type.Id.t -> 'a option
 (** [capability d k] is the record that [d]'s driver declares under [k]
@@ -2202,27 +2200,10 @@ end
     with x fastest. Each call of [f] runs the threads [first] to [end - 1],
     which are whole groups, and the calls together run each thread once. The
     calls run in any order and in parallel, on at most as many threads as the
-    host has {e performance cores} ({!section-host_cores}), so a call must
+    host has performance cores ({!Rig_pool.performance_cores}), so a call must
     not write what another reads. A launch with shared memory, with an axis
     of zero groups or threads, or with more than 2{^62} threads never runs,
     and {!submit} raises. *)
-
-(** {3:host_cores Performance cores}
-
-    The performance cores are the host's cores that run compute-bound work
-    at more than half the speed of its fastest, bounded by the cores the
-    process may occupy. Their count is taken at its first use and stays the
-    same for the life of the process. They are:
-    {ul
-    {- On Linux, the CPUs in the affinity mask of the first thread to ask
-       whose reported capacity is more than half the largest, or all of them
-       where no capacity is reported, and at most as many as the cgroup v2
-       quotas of the process's cgroup and its ancestors allow, up to the
-       root of the cgroup2 mount that shows that cgroup. A quota above that
-       root, such as one above the root of the process's cgroup namespace,
-       is not read.}
-    {- On macOS, the performance cores where the system reports them.}
-    {- Otherwise, the cores the process may occupy.}} *)
 
 (** {3:host_objects Objects}
 

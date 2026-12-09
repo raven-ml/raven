@@ -26,7 +26,7 @@ dune exec packages/rig/examples/13-pool/main.exe
 | Function                                          | Purpose                                              |
 | ------------------------------------------------- | ---------------------------------------------------- |
 | `rig_pool_run(threads, total, chunks, body, ctx)` | Run a job on at most `threads` threads               |
-| `rig_pool_cores()`                                | The cores the process may occupy                     |
+| `rig_pool_cores()`                                | The most threads a compute job runs on               |
 | `rig_pool_performance_cores()`                    | The cores at more than half the speed of the fastest |
 
 ## Next Steps

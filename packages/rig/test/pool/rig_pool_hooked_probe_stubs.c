@@ -1087,14 +1087,14 @@ value rig_pool_test_unmade(value unit) {
   return answer(v, 1);
 }
 
-/* The first call of rig_pool_cores in a process that has not made one:
-   thread A holds where it read the host, before it publishes the counts.
-   This thread forks there: the child reads the cores and runs a job on
-   every core, as fork_child does. A is then released. Answers: the child's
-   exit status. */
+/* The first call of rig_pool_performance_cores in a process that has not
+   made one: thread A holds where it rated the CPUs, before it publishes the
+   count. This thread forks there: the child reads the performance cores and
+   runs a job on every core, as fork_child does. A is then released.
+   Answers: the child's exit status. */
 static void *first_counter(void *arg) {
   (void)arg;
-  rig_pool_cores();
+  rig_pool_performance_cores();
   return NULL;
 }
 
@@ -1108,7 +1108,15 @@ value rig_pool_test_first_cores(value unit) {
   pthread_t a;
   int made = pthread_create(&a, NULL, first_counter, NULL) == 0;
   if (made) await(first_held);
-  pid_t pid = fork_child();
+  pid_t pid = fork();
+  if (pid == 0) {
+    atomic_store(&current, none);
+    rig_pool_performance_cores();
+    tally j;
+    tally_init(&j, max_chunks);
+    run_tally(rig_pool_cores(), &j);
+    _exit(not_once(&j));
+  }
   sig(forked);
   v[0] = child_status(pid);
   if (made) pthread_join(a, NULL);

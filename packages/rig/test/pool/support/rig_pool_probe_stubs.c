@@ -22,15 +22,36 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #if defined(_WIN32)
 #include <windows.h>
 #else
 #include <sched.h>
+#include <unistd.h>
 #endif
 
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
+#endif
+
+#if defined(__linux__)
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#if __has_include(<linux/landlock.h>) && defined(SYS_landlock_create_ruleset)
+#include <linux/landlock.h>
+#define RIG_POOL_TEST_LANDLOCK
+#endif
 #endif
 
 #include "rig_pool.h"
@@ -588,6 +609,41 @@ value rig_pool_test_at_thread_exit(value v_drops, value v_depth) {
   CAMLreturn(r);
 }
 
+/* The largest rig_pool_threads () a body of [rig_pool_test_threads_in_body]
+   saw. */
+static _Atomic int body_threads;
+
+static void read_threads(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)lo, (void)hi, (void)worker, (void)ctx;
+  int t = rig_pool_threads();
+  int seen = atomic_load(&body_threads);
+  while (t > seen && !atomic_compare_exchange_weak(&body_threads, &seen, t)) {
+  }
+}
+
+/* [rig_pool_test_threads_in_body n] runs a compute job of [n] threads and
+   chunks whose bodies call rig_pool_threads (). It is (the largest answer
+   of a body, rig_pool_threads () after the job). */
+value rig_pool_test_threads_in_body(value v_n) {
+  CAMLparam1(v_n);
+  CAMLlocal1(r);
+  int n = Int_val(v_n);
+  atomic_store(&body_threads, 0);
+  caml_enter_blocking_section();
+  rig_pool_run(n, n, n, read_threads, NULL);
+  int after = rig_pool_threads();
+  caml_leave_blocking_section();
+  r = caml_alloc_tuple(2);
+  Store_field(r, 0, Val_int(atomic_load(&body_threads)));
+  Store_field(r, 1, Val_int(after));
+  CAMLreturn(r);
+}
+
+value rig_pool_test_thread_cores(value unit) {
+  (void)unit;
+  return Val_int(rig_pool_thread_cores());
+}
+
 /* The host */
 
 value rig_pool_test_cgroup_cpus(value v_root) {
@@ -628,33 +684,324 @@ value rig_pool_test_active_processors(value unit) {
 #endif
 }
 
-/* [rig_pool_test_pinned_cores ()] pins the calling thread to one CPU of its
-   affinity, reads rig_pool_cores, restores the affinity, reads it again:
-   (first, second), or (-1, -1) where affinity is not Linux's. */
-value rig_pool_test_pinned_cores(value unit) {
+/* Affinity */
+
+#if defined(__linux__)
+/* Whether the calling thread's affinity holds [n] >= 1 CPUs, the first [n]
+   of which are written to [some]. */
+static int first_cpus(int n, cpu_set_t *some) {
+  cpu_set_t all;
+  if (n < 1 || sched_getaffinity(0, sizeof all, &all) != 0) return 0;
+  CPU_ZERO(some);
+  for (int cpu = 0, k = 0; cpu < CPU_SETSIZE && k < n; cpu++)
+    if (CPU_ISSET(cpu, &all)) {
+      CPU_SET(cpu, some);
+      k++;
+    }
+  return CPU_COUNT(some) == n;
+}
+#endif
+
+/* [rig_pool_test_pin n] pins the calling thread to the first [n] CPUs of
+   its affinity, and is whether it could: false where affinity is not
+   Linux's, or the affinity holds fewer than [n] CPUs. */
+value rig_pool_test_pin(value v_n) {
+#if defined(__linux__)
+  cpu_set_t some;
+  return Val_bool(first_cpus(Int_val(v_n), &some) &&
+                  sched_setaffinity(0, sizeof some, &some) == 0);
+#else
+  (void)v_n;
+  return Val_false;
+#endif
+}
+
+/* [rig_pool_test_narrow pid n] sets the affinity of every thread of the
+   process [pid] to the first [n] CPUs of the calling thread's, as
+   [taskset -a -p] does, and is whether it set at least one and each it
+   tried. The process makes no thread meanwhile. */
+value rig_pool_test_narrow(value v_pid, value v_n) {
+#if defined(__linux__)
+  cpu_set_t some;
+  if (!first_cpus(Int_val(v_n), &some)) return Val_false;
+  char path[64];
+  snprintf(path, sizeof path, "/proc/%d/task", Int_val(v_pid));
+  DIR *dir = opendir(path);
+  if (dir == NULL) return Val_false;
+  int set = 0, failed = 0;
+  struct dirent *e;
+  while ((e = readdir(dir)) != NULL) {
+    if (e->d_name[0] == '.') continue;
+    if (sched_setaffinity(atoi(e->d_name), sizeof some, &some) == 0)
+      set++;
+    else
+      failed++;
+  }
+  closedir(dir);
+  return Val_bool(set > 0 && failed == 0);
+#else
+  (void)v_pid;
+  (void)v_n;
+  return Val_false;
+#endif
+}
+
+/* [rig_pool_test_forbid_affinity ()] installs on every thread of the
+   process a seccomp filter that kills the process at sched_setaffinity, as
+   systemd's SystemCallFilter=~@resources does, and is whether it could.
+   A call made for another architecture's system call numbers kills it too.
+   Threads made later inherit the filter. */
+value rig_pool_test_forbid_affinity(value unit) {
+  (void)unit;
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+#if defined(__x86_64__)
+  const unsigned arch = AUDIT_ARCH_X86_64;
+#else
+  const unsigned arch = AUDIT_ARCH_AARCH64;
+#endif
+  struct sock_filter code[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, arch, 1, 0),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_sched_setaffinity, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog prog = {sizeof code / sizeof *code, code};
+  return Val_bool(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 &&
+                  syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER,
+                          SECCOMP_FILTER_FLAG_TSYNC, &prog) == 0);
+#else
+  return Val_false;
+#endif
+}
+
+/* [rig_pool_test_unpin ()] lets the calling thread run on every CPU the
+   system allows it, and is whether it could. The kernel keeps those of the
+   configured CPUs that the thread's cpuset holds. */
+value rig_pool_test_unpin(value unit) {
+  (void)unit;
+#if defined(__linux__)
+  cpu_set_t all;
+  long conf = sysconf(_SC_NPROCESSORS_CONF);
+  CPU_ZERO(&all);
+  for (long cpu = 0; cpu < conf && cpu < CPU_SETSIZE; cpu++)
+    CPU_SET((int)cpu, &all);
+  return Val_bool(sched_setaffinity(0, sizeof all, &all) == 0);
+#else
+  return Val_false;
+#endif
+}
+
+/* [rig_pool_test_mask ()] is the CPUs of the calling thread's affinity, in
+   increasing order, or [||] where affinity is not Linux's. */
+value rig_pool_test_mask(value unit) {
   CAMLparam1(unit);
   CAMLlocal1(result);
-  int first = -1, second = -1;
 #if defined(__linux__)
-  cpu_set_t all, one;
-  if (sched_getaffinity(0, sizeof all, &all) == 0) {
-    CPU_ZERO(&one);
-    for (int i = 0; i < CPU_SETSIZE; i++)
-      if (CPU_ISSET(i, &all)) {
-        CPU_SET(i, &one);
-        break;
-      }
-    if (sched_setaffinity(0, sizeof one, &one) == 0) {
-      first = rig_pool_cores();
-      sched_setaffinity(0, sizeof all, &all);
-      second = rig_pool_cores();
-    }
-  }
-#endif
-  result = caml_alloc_tuple(2);
-  Store_field(result, 0, Val_int(first));
-  Store_field(result, 1, Val_int(second));
+  cpu_set_t own;
+  if (sched_getaffinity(0, sizeof own, &own) != 0) CAMLreturn(Atom(0));
+  result = caml_alloc((mlsize_t)CPU_COUNT(&own), 0);
+  for (int cpu = 0, k = 0; cpu < CPU_SETSIZE; cpu++)
+    if (CPU_ISSET(cpu, &own)) Store_field(result, k++, Val_int(cpu));
   CAMLreturn(result);
+#else
+  CAMLreturn(Atom(0));
+#endif
+}
+
+/* Settings of one thread */
+
+/* [rig_pool_test_renice n] sets the nice value of the calling thread alone
+   to [n], and is whether it could. */
+value rig_pool_test_renice(value v_n) {
+#if defined(__linux__)
+  return Val_bool(setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid),
+                              Int_val(v_n)) == 0);
+#else
+  (void)v_n;
+  return Val_false;
+#endif
+}
+
+/* [rig_pool_test_filter ()] installs on the calling thread alone a seccomp
+   filter under which getppid fails with EPERM, and is whether it could. */
+value rig_pool_test_filter(value unit) {
+  (void)unit;
+#if defined(__linux__)
+  struct sock_filter code[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog prog = {sizeof code / sizeof *code, code};
+  return Val_bool(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 &&
+                  syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog) == 0);
+#else
+  return Val_false;
+#endif
+}
+
+/* [rig_pool_test_sandbox ()] restricts the calling thread alone with
+   Landlock, so that it may open no file for reading, and is whether it
+   could. */
+value rig_pool_test_sandbox(value unit) {
+  (void)unit;
+#if defined(RIG_POOL_TEST_LANDLOCK)
+  struct landlock_ruleset_attr attr = {
+      .handled_access_fs = LANDLOCK_ACCESS_FS_READ_FILE};
+  int rules = (int)syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0);
+  if (rules < 0) return Val_false;
+  int restricted = prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 &&
+                   syscall(SYS_landlock_restrict_self, rules, 0) == 0;
+  close(rules);
+  return Val_bool(restricted);
+#else
+  return Val_false;
+#endif
+}
+
+/* A job of n chunks on n threads whose chunks wait until each began, so
+   that every thread runs one. Each records one of its settings. */
+typedef struct {
+  int n, trait;
+  const char *path;
+  _Atomic int arrived;
+  int64_t deadline;
+  int *traits; /* per worker index, -1 for one that ran no chunk */
+} traits_job;
+
+enum { CPUS, NICE, FILTERED, SANDBOXED };
+
+/* The calling thread's setting [trait], or -1 where it cannot be read. */
+static int trait_of(int trait, const char *path) {
+#if defined(__linux__)
+  switch (trait) {
+  case CPUS: {
+    cpu_set_t own;
+    return sched_getaffinity(0, sizeof own, &own) == 0 ? CPU_COUNT(&own) : -1;
+  }
+  case NICE: {
+    errno = 0;
+    int nice = getpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid));
+    return errno == 0 ? nice : -1;
+  }
+  case FILTERED:
+    return syscall(SYS_getppid) < 0 && errno == EPERM;
+  default: {
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) close(fd);
+    return fd < 0 && errno == EACCES;
+  }
+  }
+#else
+  (void)trait;
+  (void)path;
+  return -1;
+#endif
+}
+
+static void traits_body(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)lo;
+  (void)hi;
+  traits_job *j = ctx;
+  atomic_fetch_add(&j->arrived, 1);
+  while (atomic_load(&j->arrived) < j->n && now_ns() < j->deadline) {
+  }
+  if (worker >= 0 && worker < j->n)
+    j->traits[worker] = trait_of(j->trait, j->path);
+}
+
+/* [rig_pool_test_worker_traits blocking n trait path] runs a job of [n]
+   chunks on [n] threads, a blocking one where [blocking], and is the
+   setting [trait] of each of its threads, by worker index: the CPUs of its
+   affinity, its nice value, whether getppid fails with EPERM, or whether
+   opening [path] for reading fails with EACCES. It is -1 for a thread that
+   ran no chunk within the probe's patience, and for every one off Linux. */
+value rig_pool_test_worker_traits(value v_blocking, value v_n, value v_trait,
+                                  value v_path) {
+  CAMLparam4(v_blocking, v_n, v_trait, v_path);
+  CAMLlocal1(result);
+  int n = Int_val(v_n);
+  if (n < 1) caml_invalid_argument("rig_pool_test_worker_traits: no thread");
+  int *traits = malloc((size_t)n * sizeof *traits);
+  if (traits == NULL) caml_raise_out_of_memory();
+  char *path = strdup(String_val(v_path));
+  if (path == NULL) {
+    free(traits);
+    caml_raise_out_of_memory();
+  }
+  for (int w = 0; w < n; w++) traits[w] = -1;
+  traits_job j = {
+      .n = n, .trait = Int_val(v_trait), .path = path, .traits = traits};
+  int blocking = Bool_val(v_blocking);
+  caml_enter_blocking_section();
+  j.deadline = now_ns() + patience();
+  run_job(blocking, n, n, n, traits_body, &j);
+  caml_leave_blocking_section();
+  free(path);
+  result = caml_alloc((mlsize_t)n, 0);
+  for (int w = 0; w < n; w++) Store_field(result, w, Val_int(traits[w]));
+  free(traits);
+  CAMLreturn(result);
+}
+
+/* Ratings */
+
+#if defined(__linux__)
+/* Writes [text] to the file [path], and is whether it could. */
+static int write_file(const char *path, const char *text) {
+  int fd = open(path, O_WRONLY);
+  if (fd < 0) return 0;
+  size_t n = strlen(text);
+  int written = write(fd, text, n) == (ssize_t)n;
+  close(fd);
+  return written;
+}
+#endif
+
+/* [rig_pool_test_lower_rating k file] makes the calling process see the
+   contents of [file] as the rating of the [k]th CPU of the calling
+   thread's affinity, counted from 0: its cpu_capacity where the host
+   reports one, else its acpi_cppc/highest_perf. It moves the process into
+   a user and a mount namespace of its own and binds [file] over the rating
+   there, and is whether it could: false off Linux, on a host that reports
+   no rating, where the process has several threads, or where the system
+   refuses such namespaces. */
+value rig_pool_test_lower_rating(value v_k, value v_file) {
+#if defined(__linux__)
+  cpu_set_t own;
+  if (sched_getaffinity(0, sizeof own, &own) != 0) return Val_false;
+  int cpu = -1;
+  for (int c = 0, k = 0; c < CPU_SETSIZE; c++)
+    if (CPU_ISSET(c, &own) && k++ == Int_val(v_k)) {
+      cpu = c;
+      break;
+    }
+  if (cpu < 0) return Val_false;
+  char target[96];
+  snprintf(target, sizeof target, "/sys/devices/system/cpu/cpu%d/cpu_capacity",
+           cpu);
+  if (access(target, R_OK) != 0)
+    snprintf(target, sizeof target,
+             "/sys/devices/system/cpu/cpu%d/acpi_cppc/highest_perf", cpu);
+  if (access(target, R_OK) != 0) return Val_false;
+  char uid_map[32], gid_map[32];
+  snprintf(uid_map, sizeof uid_map, "%d %d 1\n", (int)getuid(), (int)getuid());
+  snprintf(gid_map, sizeof gid_map, "%d %d 1\n", (int)getgid(), (int)getgid());
+  return Val_bool(unshare(CLONE_NEWUSER | CLONE_NEWNS) == 0 &&
+                  write_file("/proc/self/setgroups", "deny") &&
+                  write_file("/proc/self/uid_map", uid_map) &&
+                  write_file("/proc/self/gid_map", gid_map) &&
+                  mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) == 0 &&
+                  mount(String_val(v_file), target, NULL, MS_BIND, NULL) == 0);
+#else
+  (void)v_k;
+  (void)v_file;
+  return Val_false;
+#endif
 }
 
 /* Whether GCC compiled this C with AddressSanitizer. Clang's runtime takes

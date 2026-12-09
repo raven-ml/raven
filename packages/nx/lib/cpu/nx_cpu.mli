@@ -593,8 +593,10 @@ val two_stage_splits : two_stage -> int
 
 val most_threads : unit -> int
 (** [most_threads ()] is the most threads a job of the calling thread on at most
-    32 MiB runs on: the host's performance cores, and 1 under {!one_thread}. For
-    tests. *)
+    32 MiB asks the host's pool for: the host's performance cores
+    ({!Rig_pool.performance_cores}), and 1 under {!one_thread}. On Linux the
+    pool runs it on at most the CPUs of the calling thread's affinity
+    ({!Rig_pool}). For tests. *)
 
 val floor_holds : ecx1:int -> ebx7:int -> xcr0:int -> bool
 (** [floor_holds ~ecx1 ~ebx7 ~xcr0] is [true] iff a processor whose

@@ -35,8 +35,8 @@ type scenario =
   | Limited
       (** 1 once a thread limit of 0 kept a thread from being made and was
           lifted, else 0; the units not run once by a job on every core under
-          the limit and by one after it; the calls of both on a worker; the
-          threads after them. *)
+          the limit and by one after it; the calls on a worker under the limit;
+          the threads after both. *)
   | Grown
       (** The process's threads before any job, after a job of two threads,
           after another of two, after one of three, after one of the cores

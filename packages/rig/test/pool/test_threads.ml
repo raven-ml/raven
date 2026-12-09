@@ -72,14 +72,16 @@ let needs_thread_states () =
    [why]. *)
 let settle why n = P.await why (fun () -> T.running_threads () <= n)
 
+(* A compute job makes the workers it asks for that the pool lacks, up to the
+   cores, and no others. *)
 let test_made_once () =
   P.needs_two_cores ();
   let v = in_child T.Threads in
   if v.(0) < 0 then skip ~reason:"the system does not count its threads" ();
-  equal ~msg:"threads after a job of one thread, as before any" int v.(0) v.(1);
-  greater ~msg:"threads after the first job of two" int ~than:v.(0) v.(2);
-  equal ~msg:"threads after jobs on every core, as after the first of two" int
-    v.(2) v.(3)
+  equal ~msg:"threads after jobs of 1, 2 and every core, over those before"
+    (list int)
+    [ 0; 1; cores - 1 ]
+    (List.map (fun n -> n - v.(0)) [ v.(1); v.(2); v.(3) ])
 
 (* A blocking job makes the workers it asks for that the pool lacks, past the
    cores too, and no others. *)
@@ -149,9 +151,9 @@ let test_fork_beside_blocking () =
   equal ~msg:"how the child ended" string "exit 0" status;
   satisfies ~claim:"fork returned while the blocking job ran" bool Fun.id during
 
-(* The child limits its own threads to none, so the pool makes no worker. Its
-   jobs run on the calling thread, and the pool makes none once the limit is
-   lifted. *)
+(* The child limits its own threads to none, so the pool makes no worker and its
+   job runs on the calling thread. Once the limit is lifted, the next job makes
+   its workers. *)
 let test_unmade () =
   if not (T.limits_threads ()) then
     skip ~reason:"the system cannot limit a process's own threads" ();
@@ -159,15 +161,15 @@ let test_unmade () =
   let v = in_child T.Limited in
   if v.(0) = 0 then skip ~reason:"the thread limit does not bind this user" ();
   equal ~msg:"units not run once by each job" int 0 v.(1);
-  equal ~msg:"calls on a worker" int 0 v.(2);
-  equal ~msg:"threads after both jobs" int 1 v.(3)
+  equal ~msg:"calls on a worker under the limit" int 0 v.(2);
+  equal ~msg:"threads after both jobs" int cores v.(3)
 
 let thread_tests =
   group "life of the pool"
     [
       test
-        "the compute workers are made at its first job of more than one thread \
-         and live until the process exits"
+        "a compute job makes the compute workers it asks for that the pool \
+         lacks, up to the cores, and they live until the process exits"
         test_made_once;
       test
         "a blocking job makes the blocking workers it asks for that the pool \
@@ -184,8 +186,8 @@ let thread_tests =
          cores runs, and the child runs such a job on workers of its own"
         test_fork_beside_blocking;
       test
-        "workers that cannot be made are missing from every job; with none, \
-         the calling thread runs every chunk"
+        "a compute job whose workers the system refuses runs on the calling \
+         thread, and a later one makes them once it allows"
         test_unmade;
       test
         "a blocking job whose workers the system refuses runs on those made, \

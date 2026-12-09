@@ -111,6 +111,14 @@ val chain : threads:int -> steps:int -> slow_every:int -> int * int
 
 (** {1:ends Thread ends} *)
 
+val thread_cores : unit -> int
+(** [thread_cores ()] is [rig_pool_thread_cores ()]. *)
+
+val threads_in_body : int -> int * int
+(** [threads_in_body n] runs a compute job of [n] threads and chunks whose
+    bodies call [rig_pool_threads], and is (the largest answer of a body,
+    [rig_pool_threads ()] after the job). *)
+
 val at_thread_exit : drops:int -> depth:int -> int * int array
 (** [at_thread_exit ~drops ~depth] runs a thread that registers [drops] drops
     with [rig_pool_at_thread_exit], the [i]-th recording [i], then, where
@@ -147,14 +155,70 @@ val sysctl : string -> int
 val active_processors : unit -> int
 (** [active_processors ()] is the processors active in every group (Windows). *)
 
-val pinned_cores : unit -> int * int
-(** [pinned_cores ()] pins the calling thread to one CPU of its affinity, reads
-    the cores, restores the affinity and reads them again (Linux). *)
-
 val needs_two_cores : unit -> unit
-(** [needs_two_cores ()] skips the running test on a host of one core. It calls
-    [rig_pool_cores] only when run: test_pool's affinity child must call nothing
-    of the pool before it pins itself. *)
+(** [needs_two_cores ()] skips the running test on a host of one core. *)
+
+(** {1:affinity Affinity}
+
+    Linux's alone: elsewhere each probe answers [false] or [-1]. *)
+
+val pin : int -> bool
+(** [pin n] pins the calling thread to the first [n] CPUs of its affinity, and
+    is whether it could. *)
+
+val unpin : unit -> bool
+(** [unpin ()] lets the calling thread run on every CPU its cpuset holds, and is
+    whether it could. *)
+
+val narrow : int -> int -> bool
+(** [narrow pid n] sets the affinity of every thread of the process [pid] to the
+    first [n] CPUs of the calling thread's, as [taskset -a -p] does, and is
+    whether it could. *)
+
+val forbid_affinity : unit -> bool
+(** [forbid_affinity ()] makes the process die of [SIGSYS] at its next
+    [sched_setaffinity], on any of its threads and those it makes later, as
+    systemd's [SystemCallFilter=~@resources] does, and is whether it could. *)
+
+val mask : unit -> int array
+(** [mask ()] is the CPUs of the calling thread's affinity, in increasing order.
+*)
+
+val lower_rating : int -> string -> bool
+(** [lower_rating k file] makes the calling process see the contents of [file]
+    as the rating of the [k]th CPU of the calling thread's affinity, counted
+    from [0], the file the pool reads it from, and is whether it could. It moves
+    a process of one thread into a user and a mount namespace of its own. *)
+
+(** {1:settings Settings of one thread}
+
+    Linux's alone: elsewhere each probe answers [false] or [-1]. Each changes
+    the calling thread alone, and the threads it makes later. *)
+
+val renice : int -> bool
+(** [renice n] sets the nice value of the calling thread to [n], and is whether
+    it could. *)
+
+val filter : unit -> bool
+(** [filter ()] installs on the calling thread a seccomp filter under which
+    [getppid] fails with [EPERM], and is whether it could. *)
+
+val sandbox : unit -> bool
+(** [sandbox ()] restricts the calling thread with Landlock so that it may open
+    no file for reading, and is whether it could. *)
+
+(** The settings {!worker_traits} reads. *)
+type trait =
+  | Cpus  (** the number of CPUs of the thread's affinity *)
+  | Nice  (** its nice value *)
+  | Filtered  (** [1] if [getppid] fails with [EPERM], else [0] *)
+  | Sandboxed  (** [1] if opening a file for reading fails with [EACCES] *)
+
+val worker_traits : ?kind:kind -> int -> trait -> int array
+(** [worker_traits ~kind n trait] runs a job of [n] chunks on [n] threads whose
+    chunks wait until each began, and is [trait] of each thread of the job, by
+    worker index, [-1] for one that ran no chunk within the probe's patience.
+    The file {!Sandboxed} opens is this executable. *)
 
 val needs_fork : unit -> unit
 (** [needs_fork ()] skips the running test where GCC compiled the C with

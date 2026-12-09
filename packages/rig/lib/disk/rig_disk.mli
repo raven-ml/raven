@@ -131,17 +131,21 @@ val create_file : string -> int -> (file, string) result
        [128 / W] reads a second, 128,000 at 1 ms, such as a network file
        system's, and that only where the storage serves 128 reads at once.}
     {- Then each run of more than 2 MiB is cut into segments of 2 MiB that
-       the calling thread and blocking workers read at once, at most one a
-       segment and as many in all as the performance cores the process may
-       occupy.}}
+       the calling thread and blocking workers read in parallel, at most one
+       thread a segment. They run on as many threads in all as the host's
+       performance cores ({!Rig_pool.performance_cores}), and at most as many
+       as a compute job of the calling thread ({!Rig_pool}), since their
+       threads mostly copy the system's cached pages, as a CPU kernel copies
+       memory.}}
     These reads neither wait for the host's computations, such as CPU
     kernels on another domain, nor make them wait, and their threads share
     the cores with them. Such a read begun while another thread's, or
     another blocking job of the pool, runs reads on the calling thread
-    alone, one run after the other, so a program reads the runs it has at
-    once in one copy. On Windows a copy reads its runs one after the other
-    on the calling thread, since the disk opens files for synchronous
-    reads, which Windows serializes.
+    alone, one run after the other, so a program reads the runs it has in
+    parallel in one copy. On
+    Windows a copy reads its runs one after the other on the calling
+    thread, since the disk opens files for synchronous reads, which Windows
+    serializes.
 
     {!barrier} orders the bytes written before it before every later change
     to the file system. After a crash, a change made after {!barrier}
