@@ -559,20 +559,29 @@ static void begin(phase ph) {
 
 /* After a job returned, its round begun: 1 once the [workers], a bit each,
    sleep in waits they began after the return, 0 once one of them is parked
-   in a wait begun before it, -1 past the deadline. The parked bits are read
-   under the parking mutex (rig_pool_parked): a worker holds it from setting
-   its bit until it waits, its mark of the round made, so the marks read
-   after them include every one a parked worker made. */
-static int asleep_since_return(uint64_t workers) {
+   in a wait begun before it [grace] ns after the call, -1 past the deadline.
+   The parked bits are read under the parking mutex (rig_pool_parked): a
+   worker holds it from setting its bit until it waits, its mark of the round
+   made, so the marks read after them include every one a parked worker
+   made. A worker the job woke keeps its bit until it runs, so it looks
+   parked in a wait begun before the return until the host schedules it:
+   [grace] gives it that time. */
+static int asleep_since_return(uint64_t workers, int64_t grace) {
+  int64_t until = now_ns() + grace;
   for (;;) {
     uint64_t parked = rig_pool_parked() & workers;
     uint64_t after = atomic_load(&sleeps) & workers;
     if (after == workers && parked == workers) return 1;
     if (past()) return -1;
-    if (parked & ~after) return 0;
+    if ((parked & ~after) && now_ns() > until) return 0;
     sched_yield();
   }
 }
+
+/* The first grace of await_asleep, which doubles at each kick: a kick wakes
+   every parked worker, so a grace shorter than the host's wakeups would
+   kick forever. */
+static const int64_t first_grace_ns = 1000000;
 
 /* Runs jobs on every core until the [workers], a bit each, sleep, each in a
    wait it began after a job returned, with no wakeup pending. A parked bit
@@ -592,10 +601,10 @@ static void await_asleep(uint64_t workers) {
   int ph = atomic_load(&current);
   atomic_store(&current, falling_asleep);
   int r = 0;
-  while (r == 0) {
+  for (int64_t grace = first_grace_ns; r == 0; grace *= 2) {
     kick();
     atomic_store(&sleeps, ((atomic_load(&sleeps) >> 32) + 1) << 32);
-    r = asleep_since_return(workers);
+    r = asleep_since_return(workers, grace);
   }
   if (r < 0) gave_up(asleep);
   atomic_store(&current, ph);
