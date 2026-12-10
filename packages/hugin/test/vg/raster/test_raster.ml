@@ -1914,7 +1914,9 @@ let tags =
    chance. A join whose ends lie a tenth of a pixel apart, to within rounding,
    may be drawn on one page and left out on the other: that takes a pen of a
    width that a corner's angle sets, which pictures drawn at random reach with
-   the same chance. *)
+   the same chance. A pen whose half width spans more than 16 periods of its
+   pattern may also differ where caps beside the smaller page reach onto it, and
+   none drawn here does. *)
 let margin = 8
 
 (* [cut_and_page side p] is the [side] by [side] pixels, [margin] in, of [p]
@@ -1965,6 +1967,17 @@ let dash_at_the_end =
   Picture.transform
     Affine.(translate 0. 52.10626220703125 * rotate Float.pi * scale 1. 3.)
     (Picture.stroke s red (Path.polygon [| 0.; 0. |] [| 0.; 18. |]))
+
+(* A rectangle whose round caps reach 2 along its sides, past the next dash of
+   its pattern, stretched 3 times along them. Below the page the caps of two
+   dashes reach onto it, and where the edges of both cross a pixel their
+   coverages add. *)
+let caps_beside_the_page =
+  let s = Stroke.v ~cap:`Round ~join:`Miter ~dash:[ 0.; 2.; 1. ] 4. in
+  Picture.transform
+    Affine.(translate 3. 42.5 * rotate Float.pi * scale 0.5 3.)
+    (Picture.stroke s red
+       (Path.polygon [| 0.; 3.25; 3.25; 0. |] [| -2.; -2.; 19.; 19. |]))
 
 (* Pictures whose ink the edges of a page of 20 cut. *)
 let cut_by_the_page =
@@ -2213,6 +2226,7 @@ let render_group =
           ("a thin dashed corner traced up", thin_dashed_corner (0., 2.));
           ("a thin dashed corner traced down", thin_dashed_corner (2., 0.));
           ("a dash that starts where its subpath ends", dash_at_the_end);
+          ("the caps of dashes beside it", caps_beside_the_page);
         ]
         (fun (_, p) ->
           let cut, page = cut_and_page 100. p in

@@ -633,6 +633,10 @@ let[@inline] run s d ~ox ~oy ~zo ~l0 ~l1 ~ux ~uy ~hi =
     done
   end
 
+(* How many periods of its pattern a pen's half width may span for the walk to
+   take every dash whose cap reaches the page. *)
+let cap_periods = 16.
+
 (* [dash_segment s d ax ay bx by] cuts into dashes the segment from [(ax, ay)]
    to [(bx, by)], walking only the parts that can put ink on the page.
 
@@ -640,14 +644,18 @@ let[@inline] run s d ~ox ~oy ~zo ~l0 ~l1 ~ux ~uy ~hi =
    its ends and the joins where it passes a vertex. A point of the band at arc
    length [t] shows only if [t] lies within the page's projection onto the
    segment, and a cap reaches no farther along it than the pen's half width. So
-   the walk covers the page's projection, grown by a pixel to absorb rounding,
-   and a pixel at each end of the segment that lies within the pen's reach of
-   the page, where its joins are; it skips the rest. Of the dashes it skips,
-   only the one whose cap reaches nearest the page can show, on each side, and
-   only through its cap: it is drawn alone. The cost is the page's extent and
-   the segment's ends in dashes, whatever the pen's width. A pattern whose
-   period, along the segment, is below a thousandth of a pixel is drawn solid
-   there. *)
+   the walk covers the page's projection, grown by a pixel to absorb rounding
+   and by that half width where caps reach along the line, and a pixel at each
+   end of the segment that lies within the pen's reach of the page, where its
+   joins are; it skips the rest. Every dash whose cap reaches the page is drawn,
+   since where the edges of two caps cross a pixel their coverages add, so that
+   a cap within a nearer one still shows there. A pen wider than [cap_periods]
+   periods of its pattern instead grows the walk by a pixel alone: of the dashes
+   it skips, only the one whose cap reaches nearest the page is drawn, on each
+   side, which covers the others but for those sums. The cost is the page's
+   extent and the segment's ends in dashes, and at most [cap_periods] periods
+   each way. A pattern whose period, along the segment, is below a thousandth of
+   a pixel is drawn solid there. *)
 let dash_segment s d ax ay bx by =
   let p = s.pen in
   (* Halved, so that a segment longer than the floats keeps its direction. *)
@@ -734,7 +742,12 @@ let dash_segment s d ax ay bx by =
         lo := Float.min !lo a;
         hi := Float.max !hi a
       done;
-      let lo = !lo -. dd and hi = !hi +. dd in
+      let cap_reach =
+        match p.cap with
+        | (`Round | `Square) when p.hw <= cap_periods *. d.period -> p.hw
+        | `Butt | `Round | `Square -> 0.
+      in
+      let lo = !lo -. dd -. cap_reach and hi = !hi +. dd +. cap_reach in
       let pz = ((px -. zx) *. ux) +. ((py -. zy) *. uy) in
       let qz = ((qx -. zx) *. ux) +. ((qy -. zy) *. uy) in
       s.drift.(0) <- s.drift.(0) +. Float.abs pz +. Float.abs qz;
