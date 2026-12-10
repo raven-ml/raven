@@ -12,6 +12,8 @@
 # pending: wall_time of Attention/causal-8x256x64-grad-compiled, to record on a quiet machine
 # pending: wall_time of Attention/causal-sinks-8x256x64, to record on a quiet machine
 # pending: wall_time of Attention/causal-sinks-8x256x64-grad, to record on a quiet machine
+# forced: blessed Engine/call-of-64-decode-lanes-at-131072-columns Engine/call-joining-a-2000-token-prefix-of-remembered-slots Engine/plan-over-64-live-sequences-with-one-suspension on fudge beside other sessions' runs
+# pending: wall_time of the Engine rows, to record on a quiet machine
 
 Attention/causal-8x256x64	alloc_words	exact	2382
 Attention/causal-8x256x64-grad	alloc_words	exact	9033
@@ -19,6 +21,12 @@ Attention/causal-8x256x64-grad-compiled	alloc_words	exact	647
 Attention/causal-sinks-8x256x64	alloc_words	exact	3051
 Attention/causal-sinks-8x256x64-grad	alloc_words	exact	11603
 Conv/conv-train-step	alloc_words	exact	40595
+Engine/call-joining-a-2000-token-prefix-of-remembered-slots	alloc_words	exact	235687
+Engine/call-joining-a-2000-token-prefix-of-remembered-slots	wall_time	batch=8	n=20	9.547e-04	7.404e-04 8.565e-04 8.767e-04 8.924e-04 8.933e-04 9.099e-04 9.336e-04 9.371e-04 9.399e-04 9.504e-04 9.591e-04 9.667e-04 9.681e-04 9.864e-04 9.885e-04 9.893e-04 9.935e-04 1.005e-03 1.024e-03 1.040e-03
+Engine/call-of-64-decode-lanes-at-131072-columns	alloc_words	exact	31149
+Engine/call-of-64-decode-lanes-at-131072-columns	wall_time	batch=128	n=20	4.847e-05	4.373e-05 4.430e-05 4.527e-05 4.563e-05 4.593e-05 4.621e-05 4.656e-05 4.663e-05 4.710e-05 4.820e-05 4.873e-05 4.878e-05 4.883e-05 4.913e-05 5.114e-05 5.178e-05 5.296e-05 5.315e-05 5.502e-05 5.688e-05
+Engine/plan-over-64-live-sequences-with-one-suspension	alloc_words	exact	55275
+Engine/plan-over-64-live-sequences-with-one-suspension	wall_time	batch=64	n=20	8.047e-05	7.619e-05 7.694e-05 7.784e-05 7.856e-05 7.898e-05 7.898e-05 7.918e-05 7.969e-05 8.009e-05 8.018e-05 8.077e-05 8.096e-05 8.120e-05 8.135e-05 8.213e-05 8.252e-05 8.361e-05 8.538e-05 8.735e-05 8.923e-05
 Forward/apply	alloc_words	exact	1422
 LayerNorm/layer-norm-8x512x512	alloc_words	exact	3205
 Linear/linear-fwd	alloc_words	exact	236

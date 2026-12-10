@@ -182,6 +182,59 @@ let decoder on ~slots ~width ~at =
   lowered "decode" advance;
   advance
 
+(* [decoder] whose step first sets its table's cells through
+   [Kaun_engine.apply], as a step of an engine's call does: [cells] cells of
+   padding, and the run's number, checked. Beside the step at the same width, it
+   times the check and the edit. *)
+let applied on ~slots ~width ~at ~cells =
+  let params = model on in
+  let caches = Nx.Ptree.list (Nx.Ptree.instantiate (module Attention.Cache)) in
+  let books = Nx.Ptree.(pair (list tensor) tensor) in
+  let state = Nx.Ptree.pair books caches in
+  let compiled =
+    Rune.jit
+      Nx.Ptree.(
+        tensor @-> tensor @-> tensor @-> tensor @-> state
+        @-> returns (pair tensor state))
+      (fun token pos number edit (books, caches) ->
+        let books = Kaun_engine.apply books number [ edit ] in
+        let seq = (Nx.shape token).(1) in
+        let store = Cache_index.Any (List.hd caches).Attention.Cache.store in
+        let index, _ =
+          Cache_index.make ~pos [ (store, List.hd (fst books), pos) ]
+        in
+        let h, caches = cached params caches index token in
+        let last = Nx.slice [ A; I (seq - 1) ] h in
+        ( Nx.reshape [| 1; 1 |] (Nx.argmax ~axis:1 (logits params last)),
+          (books, caches) ))
+  in
+  let run = ref 0 in
+  let step token pos st =
+    incr run;
+    let number = Nx.place on (Nx.scalar Nx.int64 (Int64.of_int !run)) in
+    let edit = Nx.place on (Nx.full Nx.int64 [| 3; cells |] (-1L)) in
+    compiled token pos number edit (Nx.Ptree.donate state st)
+  in
+  let columns n =
+    Nx.place on (Nx.reshape [| 1; n |] (Nx.arange Nx.int64 0 n 1))
+  in
+  let state =
+    ref
+      (step
+         (Nx.place on (Nx.zeros Nx.int64 [| 1; 8 |]))
+         (columns 8)
+         ( ([ columns width ], Nx.place on (Nx.scalar Nx.int64 0L)),
+           cache ~context:(max width slots) ~slots on ))
+  in
+  let pos = Nx.place on (Nx.create Nx.int64 [| 1; 1 |] [| Int64.of_int at |]) in
+  let advance () =
+    let token, st = !state in
+    state := step token pos st;
+    ignore (Nx.item [ 0; 0 ] (fst !state) : int64)
+  in
+  lowered "decode through apply" advance;
+  advance
+
 (* A case: its name, and its setup, which compiles the case's program and
    returns one synchronized call. A setup runs in the measuring worker, since a
    device handle does not survive the fork that isolates a case. *)
@@ -203,6 +256,14 @@ let gpt2 =
           setup = (fun () -> decoder Nx.Host.on ~slots:4096 ~width ~at:128);
         })
       [ 256; 1024; 4096 ]
+  @ [
+      {
+        name = "decode step at 128, width 1024, through apply";
+        setup =
+          (fun () ->
+            applied Nx.Host.on ~slots:4096 ~width:1024 ~at:128 ~cells:256);
+      };
+    ]
 
 (* Routed quantised products at gpt-oss-20b's shapes: the gate and up projection
    of one layer's 32 experts, MXFP4 [[| 32; 5760; 2880 |]], applied to each

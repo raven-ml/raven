@@ -16,6 +16,8 @@
 # pending: wall_time of Quant/cuda/q4_k-experts-8-of-256-gate-and-up, to record on a quiet machine
 # pending: wall_time of Quant/cuda/q4_k-experts-8-of-256-down, to record on a quiet machine
 # pending: wall_time of Quant/cuda/q4_k-row-2048, to record on a quiet machine
+# forced: blessed Gpt2/decode-step-at-128-width-1024-through-apply on fudge beside other sessions' runs
+# pending: wall_time of Gpt2/decode-step-at-128-width-1024-through-apply, to record on a quiet machine beside Gpt2/decode-step-at-128-width-1024
 
 Attention/cuda/prefill-attention-64/8-heads-512-tokens	wall_time	batch=128	n=20	5.007e-05	4.952e-05 4.968e-05 4.977e-05 4.985e-05 4.986e-05 4.986e-05 4.988e-05 4.990e-05 4.998e-05 5.002e-05 5.012e-05 5.020e-05 5.025e-05 5.029e-05 5.033e-05 5.034e-05 5.037e-05 5.038e-05 5.040e-05 5.043e-05
 Attention/cuda/prefill-attention-8/8-heads-2048-tokens	wall_time	batch=64	n=20	9.372e-05	9.302e-05 9.319e-05 9.322e-05 9.329e-05 9.331e-05 9.338e-05 9.349e-05 9.352e-05 9.352e-05 9.353e-05 9.392e-05 9.394e-05 9.396e-05 9.407e-05 9.412e-05 9.431e-05 9.462e-05 9.480e-05 9.481e-05 9.493e-05
@@ -25,6 +27,8 @@ Gpt2/cuda/decode-step-at-128-width-256	wall_time	batch=4	n=20	1.394e-03	1.389e-0
 Gpt2/cuda/decode-step-at-128-width-65536	wall_time	batch=4	n=20	1.534e-03	1.528e-03 1.530e-03 1.530e-03 1.531e-03 1.531e-03 1.532e-03 1.533e-03 1.533e-03 1.533e-03 1.534e-03 1.534e-03 1.534e-03 1.535e-03 1.535e-03 1.535e-03 1.536e-03 1.544e-03 1.548e-03 1.549e-03 1.562e-03
 Gpt2/decode-step-at-128-width-1024	alloc_words	exact	9720
 Gpt2/decode-step-at-128-width-1024	wall_time	batch=1	n=20	7.789e-03	7.733e-03 7.746e-03 7.754e-03 7.757e-03 7.767e-03 7.774e-03 7.774e-03 7.777e-03 7.787e-03 7.788e-03 7.791e-03 7.830e-03 7.854e-03 7.861e-03 7.867e-03 7.973e-03 7.980e-03 8.001e-03 8.065e-03 8.165e-03
+Gpt2/decode-step-at-128-width-1024-through-apply	alloc_words	exact	11031
+Gpt2/decode-step-at-128-width-1024-through-apply	wall_time	batch=1	n=20	8.481e-03	7.827e-03 7.960e-03 7.960e-03 8.011e-03 8.117e-03 8.123e-03 8.180e-03 8.400e-03 8.405e-03 8.468e-03 8.495e-03 8.618e-03 8.644e-03 8.684e-03 8.686e-03 8.837e-03 9.142e-03 9.481e-03 9.765e-03 1.001e-02
 Gpt2/decode-step-at-128-width-256	alloc_words	exact	9720
 Gpt2/decode-step-at-128-width-256	wall_time	batch=1	n=20	7.284e-03	7.163e-03 7.246e-03 7.246e-03 7.248e-03 7.261e-03 7.265e-03 7.272e-03 7.278e-03 7.281e-03 7.281e-03 7.287e-03 7.314e-03 7.314e-03 7.325e-03 7.338e-03 7.350e-03 7.364e-03 7.366e-03 7.798e-03 8.476e-03
 Gpt2/decode-step-at-128-width-4096	alloc_words	exact	9720

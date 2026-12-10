@@ -122,6 +122,112 @@ let lora_step () =
   call ();
   call
 
+(* Kaun_engine's host work over gpt-oss-20b's stores, a full one and one sliding
+   over 128 positions, at 64 rows of 131,072 columns. Each measured call is
+   abandoned, so every call starts from one state. *)
+
+module Engine = Kaun_engine
+
+let engine_rows = 64
+
+let full_store =
+  Engine.Positions { reach = None; every = 1; context = 131072; bytes = 24576 }
+
+let sliding_store =
+  Engine.Positions
+    { reach = Some 128; every = 1; context = 131072; bytes = 24576 }
+
+let engine ~full ~sliding =
+  Engine.make ~rows:engine_rows ~width:131072
+    [ (full_store, full); (sliding_store, sliding) ]
+
+let cells = 256
+
+let called e shape ss =
+  match Engine.call e shape ss with
+  | Ok c -> c
+  | Error _ -> failwith "Engine: a call refused"
+
+(* Feeds [ss] in chunks of 4 x 512 until none is due. *)
+let rec feed e ss =
+  let due =
+    List.filter
+      (fun s ->
+        let v = Engine.numbers e s in
+        v.length > v.fed)
+      ss
+  in
+  if due <> [] then begin
+    let lanes = List.filteri (fun i _ -> i < 4) due in
+    ignore (called e { Engine.batch = 4; seq = 512; cells } lanes);
+    feed e ss
+  end
+
+(* [n] sequences of [len] tokens, each in a scope of its own, fed. *)
+let fed e ~n ~len =
+  let ss =
+    List.init n (fun i ->
+        Result.get_ok
+          (Engine.admit e ~scope:(string_of_int i) (Array.init len Fun.id)))
+  in
+  feed e ss;
+  ss
+
+let push_all e ss = List.iter (fun s -> Engine.push e s [| 0 |]) ss
+
+(* 64 decode lanes of 1,024 tokens, after a call that took the setup's edits. *)
+let decode_lanes () =
+  let e = engine ~full:(64 * 1100) ~sliding:(64 * 200) in
+  let ss = fed e ~n:engine_rows ~len:1024 in
+  let shape = { Engine.batch = engine_rows; seq = 1; cells } in
+  push_all e ss;
+  ignore (called e shape ss);
+  push_all e ss;
+  fun () -> Engine.abandon e (called e shape ss)
+
+(* A sequence of 2,001 tokens joining at 2,000 the slots a finished one left:
+   2,000 cells of the full store and 127 of the sliding one, in pieces of
+   256. *)
+let join_prefix () =
+  let e = engine ~full:4096 ~sliding:4096 in
+  let prompt = Array.init 2001 Fun.id in
+  let a = Result.get_ok (Engine.admit e ~scope:"" prompt) in
+  feed e [ a ];
+  Engine.finish e a;
+  (* A call of another scope takes the finished row's edits. *)
+  let other = Result.get_ok (Engine.admit e ~scope:"other" [| 0 |]) in
+  ignore (called e { Engine.batch = 1; seq = 1; cells } [ other ]);
+  let b = Result.get_ok (Engine.admit e ~scope:"" prompt) in
+  let shape = { Engine.batch = 1; seq = 1; cells } in
+  fun () -> Engine.abandon e (called e shape [ b ])
+
+(* 64 sequences owing one token each, with free slots for 62 of them: the plan
+   suspends the last and calls the others. *)
+let plan_suspending () =
+  let len = 16 in
+  let e = engine ~full:((engine_rows * len) + 62) ~sliding:(64 * 200) in
+  let ss = fed e ~n:engine_rows ~len in
+  push_all e ss;
+  let shapes =
+    { Engine.batch = 4; seq = 512; cells }
+    :: { Engine.batch = 8; seq = 4; cells }
+    :: List.map
+         (fun batch -> { Engine.batch; seq = 1; cells })
+         [ 1; 2; 4; 8; 16; 32; 64 ]
+  in
+  let suspensions () = (Engine.counts e).suspensions in
+  let before = suspensions () in
+  (match Engine.plan e shapes ss with
+  | Some c ->
+      if suspensions () <> before + 1 then
+        failwith "Engine: the plan suspended other than one sequence";
+      Engine.abandon e c
+  | None -> failwith "Engine: nothing planned");
+  fun () ->
+    match Engine.plan e shapes ss with
+    | Some c -> Engine.abandon e c
+    | None -> failwith "Engine: nothing planned"
+
 (* One-hot labels [0; 1; ...; d_out-1] cycled over [n] rows. *)
 let one_hot n =
   let labels =
@@ -261,6 +367,17 @@ let () =
         [
           Thumper.bench_with_setup ~setup:lora_step "llama train step compiled"
             (fun call -> call ());
+        ];
+      Thumper.group "Engine"
+        [
+          Thumper.bench_with_setup ~setup:decode_lanes
+            "call of 64 decode lanes at 131072 columns" (fun call -> call ());
+          Thumper.bench_with_setup ~setup:join_prefix
+            "call joining a 2000-token prefix of remembered slots" (fun call ->
+              call ());
+          Thumper.bench_with_setup ~setup:plan_suspending
+            "plan over 64 live sequences with one suspension" (fun call ->
+              call ());
         ];
     ]
   |> exit

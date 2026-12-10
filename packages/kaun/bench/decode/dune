@@ -1,14 +1,6 @@
 (executable
  (name bench_decode)
- (libraries
-  nx
-  rig
-  rig.gpus
-  nx.quant
-  rune
-  kaun
-  thumper
-  unix))
+ (libraries nx rig rig.gpus nx.quant rune kaun kaun.engine thumper unix))
 
 ; Not attached to runtest on purpose: run with `dune build @bench`. [--warm]
 ; compiles every case into tolk's disk cache first, in a process of its own, so
