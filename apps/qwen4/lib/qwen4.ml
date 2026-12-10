@@ -15,7 +15,9 @@ type ('a, 'd) layer = {
 
 type ('a, 'd) t = {
   embed : ('a, 'd) Kaun.Embedding.t;
+  ple : ('a, 'd) Ple.t;
   layers : ('a, 'd) layer list;
+  ngram : Ngram.t; [@ptree.skip]
 }
 [@@deriving ptree]
 

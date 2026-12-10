@@ -30,7 +30,9 @@ type t = {
   shared_hidden : int;
   ple_layer : int;
   ple_conv : int;
+  ple_dim : int;
   ngram : int;
+  ngram_heads : int;
   eos : int;
 }
 
@@ -86,6 +88,11 @@ let of_json j =
   let k_heads = int "linear_num_key_heads" in
   let v_heads = int "linear_num_value_heads" in
   if v_heads mod k_heads <> 0 then refuse "linear_num_value_heads";
+  let ngram = int "ngram_size" and ngram_heads = int "heads_per_ngram" in
+  if ngram < 2 then refuse "ngram_size";
+  if ngram_heads < 1 then refuse "heads_per_ngram";
+  let ple_dim = int "ple_embed_dim" in
+  if ple_dim mod ((ngram - 1) * ngram_heads) <> 0 then refuse "ple_embed_dim";
   {
     vocab = int "vocab_size";
     dim = int "hidden_size";
@@ -111,6 +118,8 @@ let of_json j =
     shared_hidden = int "shared_expert_intermediate_size";
     ple_layer;
     ple_conv = int "ple_conv_kernel_size";
-    ngram = int "ngram_size";
+    ple_dim;
+    ngram;
+    ngram_heads;
     eos;
   }

@@ -21,7 +21,7 @@ let letters kinds =
        (Array.map (function Config.Delta -> "D" | Sparse -> "S") kinds))
 
 (* The values each config.json states. *)
-let fields name ~layers ~budget ~routed ~hidden () =
+let fields name ~layers ~budget ~routed ~hidden ~ple_dim () =
   let c = Config.of_json (config name) in
   let eq field want got = equal ~msg:field int want got in
   eq "vocab" 128 c.vocab;
@@ -48,7 +48,9 @@ let fields name ~layers ~budget ~routed ~hidden () =
   eq "shared_hidden" 8 c.shared_hidden;
   eq "ple_layer" 1 c.ple_layer;
   eq "ple_conv" 4 c.ple_conv;
+  eq "ple_dim" ple_dim c.ple_dim;
   eq "ngram" 3 c.ngram;
+  eq "ngram_heads" 8 c.ngram_heads;
   eq "eos" 124 c.eos
 
 let decode codec j =
@@ -87,15 +89,22 @@ let refusals =
     ( "value heads not a multiple of key heads",
       "linear_num_value_heads",
       set "linear_num_value_heads" Jsont.int 5 );
+    ("n-grams of one token", "ngram_size", set "ngram_size" Jsont.int 1);
+    ("no head an n-gram", "heads_per_ngram", set "heads_per_ngram" Jsont.int 0);
+    ( "rows the heads do not divide",
+      "ple_embed_dim",
+      set "ple_embed_dim" Jsont.int 33 );
   ]
 
 let () =
   run "Config"
     [
       test "qwen4-dense"
-        (fields "qwen4-dense" ~layers:"DDDS" ~budget:2048 ~routed:2 ~hidden:12);
+        (fields "qwen4-dense" ~layers:"DDDS" ~budget:2048 ~routed:2 ~hidden:12
+           ~ple_dim:32);
       test "qwen4-sparse"
-        (fields "qwen4-sparse" ~layers:"DDDSDDDS" ~budget:8 ~routed:3 ~hidden:8);
+        (fields "qwen4-sparse" ~layers:"DDDSDDDS" ~budget:8 ~routed:3 ~hidden:8
+           ~ple_dim:16);
       test "eos as a list, its first element" (fun () ->
           let c =
             Config.of_json

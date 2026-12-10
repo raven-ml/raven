@@ -31,12 +31,15 @@ let of_safetensors ~placement (cfg : Config.t) dt weights =
   let float ~shape name = read dt ~shape name in
   let linear w = { Linear.w = place w; b = None } in
   let wide = cfg.streams * cfg.dim in
+  (* A norm by stream that holds [w], as the [1 + w] it scales by. *)
+  let norm name =
+    let w = read Nx.float32 ~shape:[| wide |] name in
+    place (Nx.reshape [| cfg.streams; cfg.dim |] (Nx.add_s w 1.))
+  in
   let residual at =
     let entry name ~shape = float ~shape (at ^ "." ^ name ^ ".weight") in
-    let norm = read Nx.float32 ~shape:[| wide |] (at ^ ".hc_norm.weight") in
-    let scale = Nx.reshape [| cfg.streams; cfg.dim |] (Nx.add_s norm 1.) in
     {
-      Residual.norm = place scale;
+      Residual.norm = norm (at ^ ".hc_norm.weight");
       down =
         linear
           (Nx.concatenate ~axis:0
@@ -117,8 +120,58 @@ let of_safetensors ~placement (cfg : Config.t) dt weights =
         linear (entry "shared_expert.down_proj.weight" ~shape:[| cfg.dim; sh |]);
     }
   in
+  let ple at =
+    let entry name = at ^ ".ple." ^ name in
+    let from_rows ~outputs name =
+      linear (float ~shape:[| outputs; cfg.ple_dim |] (entry name))
+    in
+    let conv =
+      float ~shape:[| wide; 1; cfg.ple_conv |] (entry "conv1d.weight")
+    in
+    {
+      Ple.key = from_rows ~outputs:wide "key_proj.weight";
+      value = from_rows ~outputs:cfg.dim "value_proj.weight";
+      norm_key = norm (entry "norm_key.weight");
+      norm_query = norm (entry "norm_query.weight");
+      norm_conv = norm (entry "norm_conv.weight");
+      conv = { Conv.w = place (Nx.moveaxis 1 (-1) conv); b = None };
+    }
+  in
+  (* The n-gram table's shards at the dtype the file stores, on the host, and
+     its constants. *)
+  let ngram at =
+    let entry name = prefix ^ at ^ ".ple.ple_embedding." ^ name in
+    let ints name =
+      Nx.to_array (Nx_io.Archive.tensor Nx.int64 (entry name) weights)
+    in
+    let shard i = entry (Printf.sprintf "ngram_embedding.shard_%d.weight" i) in
+    let make (type b) (dt : (float, b) Nx.dtype) =
+      let rec shards i =
+        match Nx_io.Archive.find (shard i) weights with
+        | None when i > 0 -> []
+        | _ ->
+            Nx.place Nx.Host.on (Nx_io.Archive.float dt (shard i) weights)
+            :: shards (i + 1)
+      in
+      Ngram.make cfg ~multipliers:(ints "layer_multipliers")
+        ~sizes:(ints "ngram_heads_vocab_sizes")
+        ~offsets:(ints "ngram_heads_offsets")
+        (shards 0)
+    in
+    (* Another dtype than a float's is refused by the read at float32. *)
+    match Nx_io.Archive.find (shard 0) weights with
+    | Some (Nx.P x) -> (
+        match Nx.dtype x with
+        | Nx.Dtype.Float16 -> make Nx.float16
+        | Nx.Dtype.Bfloat16 -> make Nx.bfloat16
+        | Nx.Dtype.Float64 -> make Nx.float64
+        | _ -> make Nx.float32)
+    | None -> make Nx.float32
+  in
+  let layer_at i = Printf.sprintf "layers.%d" i in
+  let ple_at = layer_at cfg.ple_layer in
   let layer i kind =
-    let at = Printf.sprintf "layers.%d" i in
+    let at = layer_at i in
     match kind with
     | Config.Sparse ->
         failwith
@@ -140,5 +193,7 @@ let of_safetensors ~placement (cfg : Config.t) dt weights =
         Embedding.table =
           place (float ~shape:[| cfg.vocab; cfg.dim |] "embed_tokens.weight");
       };
+    ple = ple ple_at;
     layers = List.mapi layer (Array.to_list cfg.kinds);
+    ngram = ngram ple_at;
   }

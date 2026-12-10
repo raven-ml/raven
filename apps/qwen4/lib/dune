@@ -3,7 +3,7 @@
 (library
  (name qwen4)
  (wrapped false)
- (modules config residual delta_net experts qwen4 load)
+ (modules config residual delta_net experts ngram ple qwen4 load)
  (libraries jsont kaun nx nx.io)
  (preprocess
   (pps ppx_ptree)))

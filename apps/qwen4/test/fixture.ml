@@ -60,10 +60,16 @@ let checkpoint name =
     Nx_io_unix.load (file "model.safetensors") Nx_io.Safetensors.decode
     |> Result.error_to_failure )
 
-(* The model of [name] at [dt] on the host, its first layer. *)
+(* The model of [name] at [dt] on the host, its layers before the first
+   attention layer, which this version does not load. *)
 let model dt name =
   let cfg, weights = checkpoint name in
-  let cfg = { cfg with Config.kinds = Array.sub cfg.Config.kinds 0 1 } in
+  let kinds = cfg.Config.kinds in
+  let rec deltas i =
+    if i < Array.length kinds && kinds.(i) = Config.Delta then deltas (i + 1)
+    else i
+  in
+  let cfg = { cfg with kinds = Array.sub kinds 0 (deltas 0) } in
   (cfg, Load.of_safetensors ~placement:Nx.Host.on cfg dt weights)
 
 let prompts fx = members fx "prompts"
@@ -153,3 +159,66 @@ let piece room start n =
   Kaun.Cache_index.lanes room
     (Nx.create Nx.int64 [| 1; n |]
        (Array.init n (fun i -> Int64.of_int (start + i))))
+
+(* The calls that feed a prompt of [n] tokens: [sizes] in order, the last cut to
+   what is left, then what is left in one call. *)
+let calls n sizes =
+  let rec go left = function
+    | _ when left = 0 -> []
+    | [] -> [ left ]
+    | k :: rest -> min k left :: go (left - min k left) rest
+  in
+  Array.of_list (go n sizes)
+
+(* Where each of [calls] starts. *)
+let starts calls =
+  let at = ref 0 in
+  Array.map
+    (fun k ->
+      let start = !at in
+      at := start + k;
+      start)
+    calls
+
+let pp_case ppf (prompt, _, calls) =
+  Format.fprintf ppf "%s in calls of %s" prompt
+    (String.concat ", " (Array.to_list (Array.map string_of_int calls)))
+
+(* The fixture's prompts, each [(name, ids)]. *)
+let prompt_ids fx =
+  List.map (fun p -> (p, ints fx ("prompts." ^ p ^ ".ids"))) (prompts fx)
+
+(* The fixture's prompts in the calls of its decode splits, as [(name, ids,
+   calls)]. *)
+let decode_calls fx =
+  List.concat_map
+    (fun (p, ids) ->
+      let decode = "prompts." ^ p ^ ".decode" in
+      List.map
+        (fun s -> (p, ids, ints fx (decode ^ "." ^ s ^ ".calls")))
+        (members fx decode))
+    (prompt_ids fx)
+
+(* The fixture's prompts in drawn calls, one token often, as [(name, ids,
+   calls)]. *)
+let drawn_calls fx =
+  let size = Gen.frequency [ (1, Gen.constant 1); (3, Gen.int_range 1 80) ] in
+  Gen.with_pp pp_case
+    (Gen.bind
+       (Gen.of_list (prompt_ids fx))
+       (fun (p, ids) ->
+         Gen.map
+           (fun sizes -> (p, ids, calls (Array.length ids) sizes))
+           (Gen.list ~size:(Gen.int_range 0 12) size)))
+
+(* [f st index tokens] over [ids] in [calls] through one lane from [st], in
+   [room]: the outputs joined along axis 1, and the last state. *)
+let fed room f st ids calls =
+  let step (start, ys, st) k =
+    let y, st =
+      f st (piece room start k) (ids_tensor [| Array.sub ids start k |])
+    in
+    (start + k, y :: ys, st)
+  in
+  let _, ys, st = Array.fold_left step (0, [], st) calls in
+  (Nx.concatenate ~axis:1 (List.rev ys), st)

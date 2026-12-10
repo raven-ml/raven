@@ -8,8 +8,8 @@ with a mixture of 256 experts, 8 a token, and a shared expert. The weights
 load from the HuggingFace checkpoint as stored.
 
 Status: the text model is in progress. This version computes Gated DeltaNet
-layers, eagerly or compiled, from a prompt in one call or in several, over
-lanes of different lengths. Attention layers, the n-gram layer, the logits
+layers and the n-gram layer, eagerly or compiled, from a prompt in one call
+or in several, over lanes of different lengths. Attention layers, the logits
 and a command are to come.
 
 | File | |
@@ -18,6 +18,8 @@ and a command are to come.
 | `lib/residual.mli` | the gated residual around each block |
 | `lib/delta_net.mli` | Gated DeltaNet and its state |
 | `lib/experts.mli` | the routed and shared experts |
+| `lib/ngram.mli` | the rows of the n-gram table each token reads |
+| `lib/ple.mli` | the n-gram layer |
 | `lib/qwen4.mli` | the model's parameters and its layers |
 | `lib/load.mli` | loading a checkpoint's safetensors |
 

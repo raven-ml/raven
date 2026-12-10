@@ -11,13 +11,16 @@
     {e mixer}, which reads the tokens before each token in its sequence, then a
     mixture of experts ({!Experts}), which reads each token alone. A layer's
     mixer is Gated DeltaNet ({!Delta_net}) or attention over the tokens an
-    indexer selects, as {!Config.kinds} says.
+    indexer selects, as {!Config.kinds} says. Before layer [ple_layer], the
+    n-gram layer ({!Ple}) adds to the streams features of the n-grams that end
+    at each token, read from rows of a table on the host ({!Ngram}).
 
-    A mixer keeps a {e state} for each sequence between calls, so the model
-    takes a sequence's tokens in one call or in several, in order, under a cache
-    index ({!Kaun.Cache_index}) that places each call's tokens.
+    A mixer and the n-gram layer keep a {e state} for each sequence between
+    calls, so the model takes a sequence's tokens in one call or in several, in
+    order, under a cache index ({!Kaun.Cache_index}) that places each call's
+    tokens.
 
-    This version computes Gated DeltaNet layers. *)
+    This version computes Gated DeltaNet layers and the n-gram layer. *)
 
 (** {1:params Parameters} *)
 
@@ -35,7 +38,10 @@ type ('a, 'd) layer = {
 
 type ('a, 'd) t = {
   embed : ('a, 'd) Kaun.Embedding.t;  (** [vocab] rows of [dim]. *)
+  ple : ('a, 'd) Ple.t;  (** The n-gram layer. *)
   layers : ('a, 'd) layer list;
+  ngram : Ngram.t; [@ptree.skip]
+      (** Its n-gram table, on the host, which no structure walks. *)
 }
 [@@deriving ptree]
 (** The type for the model's parameters over payload ['a]. *)

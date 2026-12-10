@@ -50,7 +50,12 @@ type t = {
           stream. [ple_layer_ids] counts it from [1]. *)
   ple_conv : int;
       (** The n-gram layer's convolution, [ple_conv_kernel_size]. *)
+  ple_dim : int;
+      (** The width of a token's n-gram rows together, [ple_embed_dim]. *)
   ngram : int;  (** Tokens an n-gram spans at most, [ngram_size]. *)
+  ngram_heads : int;
+      (** The table's heads each length of n-gram is hashed into,
+          [heads_per_ngram]. *)
   eos : int;
       (** The token at which n-gram ids restart, [eos_token_id], or its first
           element when it is a list. *)
@@ -65,5 +70,7 @@ val of_json : Jsont.json -> t
     in length from [num_hidden_layers], [ple_layer_ids] holds other than one id,
     [hidden_act] is not [silu], [output_gate_type] is not [sigmoid],
     [norm_topk_prob] is [false], [attention_bias] is [true], [indexer_kv_heads]
-    is not [1], or [linear_num_key_heads] does not divide
-    [linear_num_value_heads]. *)
+    is not [1], [linear_num_key_heads] does not divide [linear_num_value_heads],
+    [ngram_size] is under [2], [heads_per_ngram] is under [1], or the table's
+    heads, [(ngram_size - 1) * heads_per_ngram], do not divide [ple_embed_dim].
+*)
