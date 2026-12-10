@@ -49,6 +49,8 @@ layers full_attention, as the published one does.
     qwen4-sparse      8 layers (the pattern twice), float32. indexer_budget
                       8, two groups of 4: from the twelfth token on the
                       indexer selects.
+    qwen4-sparse-bf16 qwen4-sparse's sizes, at bfloat16, stored so, from a
+                      seed of its own.
     qwen4-decay       qwen4-dense's sizes with 4 key heads and 8 value heads
                       in Gated DeltaNet, so that a key head serves another
                       number of value heads than there are key heads, as in
@@ -216,13 +218,20 @@ its own delta rule and convolutions ignore them, so that without the fla and
 causal_conv1d kernels a packed row restarts the n-gram ids and the indexer's
 groups and keeps the state.
 
-qwen4-dense-bf16 also has "bfloat16": transformers run at bfloat16 on the
-same file, with logits, hidden, each layer's stream, experts and
-router_margins, and how far each lies from the float32 run over the same
-weights. At bfloat16 the router picks other experts for some tokens, which
-moves those tokens' streams by whole units: experts_differ_at lists them,
-layer by layer, and experts_differ counts them. A port's experts at bfloat16
-can be compared at the other tokens.
+qwen4-dense-bf16 and qwen4-sparse-bf16 also have "bfloat16": transformers
+run at bfloat16 on the same file, with logits, hidden, each layer's stream,
+experts and router_margins, and how far each lies from the float32 run over
+the same weights; an attention layer adds selected, scores,
+selection_margin, group_keys and tail_keys, as a prompt's layers record
+them, mixer_output [P; dim], and mixer_input [T; dim] at every token, from
+which a port can compute the layer alone. Its attention computes the products, scores and softmax in float32
+and rounds the output once (float32_attention): the eager function rounds
+the scores and the probabilities to bfloat16, which a port that keeps them
+in float32 cannot follow. Its selections are not held to MARGIN. At
+bfloat16 the router picks other experts for some tokens, which moves
+those tokens' streams by whole units: experts_differ_at lists them, layer by
+layer, and experts_differ counts them. A port's experts at bfloat16 can be
+compared at the other tokens.
 
 Each layer's all_steps_max_abs_diff is transformers' own one token a call
 against its one call at bfloat16: the greatest difference, over the tokens,
@@ -292,6 +301,7 @@ MODELS = {
         "layers": 4,
         "config": {"indexer_budget": 2048},
         "prompts": ["long"],
+        "bfloat16": ["long"],
     },
     "qwen4-sparse": {
         "seed": 20261802,
@@ -309,6 +319,23 @@ MODELS = {
         "prompts": ["long", "medium"],
         "batch": ["long", "medium"],
         "restart": ("long", "medium"),
+    },
+    "qwen4-sparse-bf16": {
+        # The first seed from qwen4-sparse's at which its rounded weights clear
+        # MARGIN too, and transformers at bfloat16 makes the same choices one
+        # token a call as in one call.
+        "seed": 20261859,
+        "dtype": "bfloat16",
+        "layers": 8,
+        "config": {
+            "indexer_budget": 8,
+            "ngram_vocab_size_base": 24,
+            "ple_embed_dim": 16,
+            "moe_intermediate_size": 8,
+            "num_experts_per_tok": 3,
+        },
+        "prompts": ["long"],
+        "bfloat16": ["long"],
     },
     "qwen4-decay": {
         "seed": 20261210,
@@ -547,6 +574,23 @@ def checkpoint(out, name, spec):
     tensors = {k: v.to(stored) if v.is_floating_point() else v for k, v in made.items()}
     save_file(tensors, os.path.join(directory, "model.safetensors"), metadata={"format": "pt"})
     return directory, tensors
+
+
+def float32_attention(module, query, key, value, attention_mask, scaling, dropout=0.0, **kwargs):
+    """eager_attention_forward with its products, scores and softmax in
+    float32 and its output rounded once to the query's dtype. At bfloat16
+    the eager function rounds the scores and the probabilities to bfloat16."""
+    groups = module.num_key_value_groups
+    key, value = (reference.repeat_kv(t, groups).float() for t in (key, value))
+    weights = torch.matmul(query.float(), key.transpose(2, 3)) * scaling
+    if attention_mask is not None:
+        weights = weights + attention_mask.float()
+    weights = torch.nn.functional.softmax(weights, dim=-1)
+    output = torch.matmul(weights, value).to(query.dtype)
+    return output.transpose(1, 2).contiguous(), weights
+
+
+transformers.AttentionInterface.register("float32", float32_attention)
 
 
 def load(directory, dtype, tensors=None, **implementations):
@@ -1067,11 +1111,12 @@ def record_bfloat16(fx, model, watch, prompt, ids, positions, float32):
     run = watch.run(model, x, [n])
     logits, seen = run.logits[0], {k: v[0] for k, v in run.seen.items()}
     assert torch.equal(watch.run(model, x, [n]).logits[0], logits)
+    state = state_of(model, run.cache, n)
     steps = watch.run(model, x, [1] * n)
     steps_seen = {k: v[0] for k, v in steps.seen.items()}
     # The paths make the same discrete choices.
     assert same_choices(seen, steps_seen), (prompt, "bfloat16 all_steps")
-    layers = []
+    layers, attention = [], 0
     for i in range(c.num_hidden_layers):
         experts, experts32 = (s[i, "experts"].sort(-1).values for s in (seen, float32.seen))
         differ = (experts != experts32).any(-1).nonzero().flatten().tolist()
@@ -1086,6 +1131,16 @@ def record_bfloat16(fx, model, watch, prompt, ids, positions, float32):
             "stream_max_abs_diff": max_abs(seen[i, "stream"], float32.seen[i, "stream"]),
             "all_steps_max_abs_diff": max(max_abs(seen[i, label], steps_seen[i, label]) for label in BFLOAT16_STEPS),
         })
+        if c.layer_types[i] != "linear_attention":
+            per_query, margin = selection(c, run.scores[attention], n)
+            attention += 1
+            layers[-1]["selected"] = selected_sets(seen[i, "selected"])
+            layers[-1]["scores"] = fx.ragged(tag("scores"), [per_query[p] for p in positions])
+            layers[-1]["selection_margin"] = margin
+            layers[-1]["mixer_input"] = fx.floats(tag("mixer_input"), seen[i, "mixer_input"])
+            layers[-1]["mixer_output"] = fx.floats(tag("mixer_output"), seen[i, "mixer_output"][at])
+            for label in ("group_keys", "tail_keys"):
+                layers[-1][label] = fx.floats(tag(label), state[i, label])
     assert any(layer["experts_differ"] for layer in layers), prompt
     by_token = (logits.to(torch.float64) - float32.logits.to(torch.float64)).abs().amax(-1)
     return {
@@ -1170,12 +1225,14 @@ def record(out, name, spec):
         fixture["batch"] = record_batch(fx, model, watch, spec["batch"], alone)
     if "restart" in spec:
         fixture["restart"] = record_restart(model, watch, *spec["restart"], alone)
-    if spec["dtype"] == "bfloat16":
-        half = load(directory, torch.bfloat16, attn_implementation="eager", experts_implementation="eager")
+    if "bfloat16" in spec:
+        half = load(directory, torch.bfloat16, attn_implementation="float32", experts_implementation="eager")
+        assert half.config._attn_implementation == "float32"
         half_watch = Watch(half)
+        fixture["implementations"]["bfloat16_attention"] = half.config._attn_implementation
         fixture["bfloat16"] = {
             prompt: record_bfloat16(fx, half, half_watch, prompt, *prompts()[prompt], alone[prompt])
-            for prompt in spec["prompts"]
+            for prompt in spec["bfloat16"]
         }
     tensors, metadata = {}, {}
     entries(fixture, "", tensors, metadata)
