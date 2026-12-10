@@ -62,7 +62,7 @@ let dots =
 val dots : Hugin.t =
 ```
 
-![Figure of dot marks](02-marks.figures/6de2aff3465884eb7a011c7d108f759b.svg)
+![Figure of dot marks](02-marks.figures/409b7e569e49bb4a9d0d0afc2a578f26.svg)
 
 `~fill` reads the `"color"` scale and `~size` the `"size"` scale, and each
 yields a legend. `~symbol` changes the dots' shape, by category or with a
@@ -103,7 +103,7 @@ val level : (float, Nx.Dtype.float64_elt, Nx.host) Nx.t =
 val steps : Hugin.t =
 ```
 
-![Figure of line marks](02-marks.figures/4dc5084c1cea416946273ac6a678a6aa.svg)
+![Figure of line marks](02-marks.figures/577dd7040234c0f3a4138bf95b4b8c4c.svg)
 
 `~dash` breaks a line into a dash pattern. A constant dashes every series,
 and a categorical channel gives each category a pattern of its own. Reading
@@ -123,7 +123,7 @@ let dashes =
 val dashes : Hugin.t =
 ```
 
-![Figure of line marks](02-marks.figures/5cfbfb932368447b65ed3f3196c80a89.svg)
+![Figure of line marks](02-marks.figures/6480935f63f6a78564eb87c474910799.svg)
 
 `Dash` has the patterns `solid`, `dashed`, `dotted` and `dash_dot`, and
 `Dash.v` makes one from alternating dash and gap lengths, in multiples of the
@@ -150,7 +150,7 @@ let band_figure =
 val band_figure : Hugin.t =
 ```
 
-![Figure of area and line marks](02-marks.figures/1bc8dd2520a572211a376dfd7b785361.svg)
+![Figure of area and line marks](02-marks.figures/faceb7170fabd7257e8c71e5b90dbd8d.svg)
 
 `layer` draws figures over one another on shared scales; [Composition and
 Layout](04-composition-and-layout.md) covers it.
@@ -249,7 +249,7 @@ let span_figure =
 val span_figure : Hugin.t =
 ```
 
-![Figure of rect and line marks](02-marks.figures/02476f5d0e84fa06a122a3dd8597838b.svg)
+![Figure of rect and line marks](02-marks.figures/08fc014f5cbb6fd92ec84927ac0ab2a7.svg)
 
 ## Rules
 
@@ -271,7 +271,7 @@ let stems =
 val stems : Hugin.t =
 ```
 
-![Figure of rule and dot marks](02-marks.figures/6a899edcbcffb0e7d4b6a60b94e22880.svg)
+![Figure of rule and dot marks](02-marks.figures/06caa6cb00bbeababdd2e5fb6b485817.svg)
 
 A rule from `~y` to `~y2` at each `~x` is an error bar:
 
@@ -291,7 +291,7 @@ let errorbars =
 val errorbars : Hugin.t =
 ```
 
-![Figure of rule and dot marks](02-marks.figures/5d253914273ef268112851ee9013978e.svg)
+![Figure of rule and dot marks](02-marks.figures/6d6d35b7bb3732b59cdb20bd29b3ac4f.svg)
 
 `~dash` breaks rules as it breaks lines, so
 `rule ~y:(floats [| 0. |]) ~dash:(const Dash.dashed) ()` is a dashed
@@ -316,7 +316,7 @@ let abline_figure =
 val abline_figure : Hugin.t =
 ```
 
-![Figure of dot and abline marks](02-marks.figures/8950132c60f4fb673023356bd789baf5.svg)
+![Figure of dot and abline marks](02-marks.figures/e7bf1fbb09139f9f68dd3c22bd85f512.svg)
 
 With channels of several values, as `~slope:(num slopes)`, it draws one line
 per row. `frame ()` outlines each panel's data area, under the axes:
@@ -395,4 +395,4 @@ val contour_figure : Hugin.t =
 
 ![Figure of contour marks](02-marks.figures/54e16c126b151d896df8c3db365abc8e.svg)
 
-<!-- quill 525b208f433289339f6a616ff790f390 -->
+<!-- quill 84ee9a2e7405fe59bd646e6fc5c91f5d -->

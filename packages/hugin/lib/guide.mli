@@ -26,6 +26,9 @@ val pad_em : float
 (** [pad_em] is the pad, in em, between ticks, panels and swatches and their
     texts, and between an inside legend and the edges of its corner. *)
 
+val rule_em : float
+(** [rule_em] is the width, in em, of axis lines and ticks. *)
+
 val inside_bar_em : float
 (** [inside_bar_em] is the length, in em, of the colour bar of an inside legend.
 *)
@@ -137,14 +140,19 @@ val lay :
   cx ->
   spec ->
   length:float ->
+  rooms:float * float ->
+  side:(float -> float) ->
   across:float ->
   wrap:float ->
   span:float * float ->
   t
-(** [lay cx g ~length ~across ~wrap ~span] is [g] laid out along a side [length]
-    long of a data hull [across] deep, with the ticks of [cx]. A horizontal
-    legend sets as many entries per row as fit in [wrap]; a title aligns to
-    [span], an interval along the side's line. A hidden guide draws nothing. *)
+(** [lay cx g ~length ~rooms ~side ~across ~wrap ~span] is [g] laid out along a
+    side [length] long of a data hull [across] deep, with the ticks of [cx]. An
+    axis's ticks lie along the side less [rooms], the lengths kept at its low
+    and high ends, and [side d] is the least length of a side whose ticks lie
+    along [d] points. A horizontal legend sets as many entries per row as fit in
+    [wrap]; a title aligns to [span], an interval along the side's line. A
+    hidden guide draws nothing. *)
 
 val protrusion : t -> sides
 (** [protrusion g] is the depth of [g] on its side and its reach past the ends

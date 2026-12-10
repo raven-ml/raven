@@ -38,6 +38,8 @@ type t = {
   theme : Theme.t;
   projection : Coord.projection;
   axes : fitted option * fitted option;
+  domain : Box2.t;
+  cut : Box2.t;
   cols : col list;
   dropped : bool array;
   edges : int option * int option;
@@ -156,15 +158,17 @@ let positions r =
   done;
   (xs, ys)
 
-(* The domain is the unit square, its edges included. *)
-let in_domain u = 0. <= u && u <= 1.
-
+(* A row lies in the box where the panel cuts, its edges included. *)
 let points r =
   let us, vs = positions r in
   let n = length r in
   let xs = Array.make n Float.nan and ys = Array.make n Float.nan in
+  let c = r.cut in
+  let inside lo hi u = lo <= u && u <= hi in
+  let within_x = inside (Box2.minx c) (Box2.maxx c)
+  and within_y = inside (Box2.miny c) (Box2.maxy c) in
   for i = 0 to n - 1 do
-    if in_domain us.(i) && in_domain vs.(i) then begin
+    if within_x us.(i) && within_y vs.(i) then begin
       let p = Coord.point r.projection us.(i) vs.(i) in
       xs.(i) <- P2.x p;
       ys.(i) <- P2.y p
@@ -223,10 +227,7 @@ let tiles r axis =
       not (!up && !down)
   | _ -> true
 
-let unit_square = Box2.v 0. 0. 1. 1.
-
-let project r p =
-  Path.transform (Coord.affine r.projection) (Path.crop unit_square p)
+let project r p = Path.transform (Coord.affine r.projection) (Path.crop r.cut p)
 
 (* Two rows are in one series iff they share their index along every axis but
    the last and their category in every band channel that is not a position. *)

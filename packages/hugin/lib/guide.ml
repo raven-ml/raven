@@ -19,6 +19,7 @@ let label_em = 0.9 (* Tick labels, legend entries and facet headers. *)
 let head_em = 1.2 (* Figure titles, in bold. *)
 let tick_em = 0.35
 let pad_em = 0.25 (* From ticks, panels and swatches to their texts. *)
+let rule_em = 0.08 (* Axis lines and ticks. *)
 let inside_bar_em = 8.
 let clear_em = 0.5 (* Between the labels of one axis or legend. *)
 let title_gap_em = 0.5 (* Between a title and what it titles. *)
@@ -389,9 +390,15 @@ let laid g length ~wrap ~least ~counted elements =
 
 (* Laying out *)
 
-let axis cx g ~length ~wrap ~across ~labelled ~grid s (t : Ticks.t) =
+let axis cx g ~length ~rooms:(a, b) ~side:side_of ~wrap ~across ~labelled ~grid
+    s (t : Ticks.t) =
   let side = g.side and tick = em cx tick_em in
-  let at (tk : Ticks.tick) = along side length tk.position in
+  (* The domain spans the side less its rooms, the room [a] at its low end: the
+     left of a horizontal side, the bottom of a vertical one. *)
+  let at (tk : Ticks.tick) =
+    let start = if horizontal side then a else b in
+    start +. along side (length -. a -. b) tk.position
+  in
   let rule (tk : Ticks.tick) d = (pt side (at tk) 0., pt side (at tk) d) in
   let rules =
     (pt side 0. 0., pt side length 0.)
@@ -417,7 +424,7 @@ let axis cx g ~length ~wrap ~across ~labelled ~grid s (t : Ticks.t) =
      rather than dropping any. *)
   let named = named s in
   let kept = if named then labels else thin cx side labels in
-  let least = if named then room cx side t.major labels else 0. in
+  let least = if named then side_of (room cx side t.major labels) else 0. in
   let label p = Label p in
   laid g length ~wrap ~least
     ~counted:(List.map label (labels @ ends side length labels))
@@ -610,7 +617,7 @@ let legend cx g ~length ~wrap ~ncol ~titles scale (t : Ticks.t) =
         ~counted:(List.map (shift dx dy) counted)
         (List.map (shift dx dy) elements)
 
-let lay cx g ~length ~across ~wrap ~span =
+let lay cx g ~length ~rooms ~side ~across ~wrap ~span =
   let empty =
     { spec = g; length; bounds = None; least = 0.; wrap; elements = [] }
   in
@@ -623,8 +630,8 @@ let lay cx g ~length ~across ~wrap ~span =
       empty
   | Axis { guide; scale; part = Ticks { labelled } } ->
       let grid = match guide.kind with Axis a -> a.grid | Legend -> false in
-      axis cx g ~length ~wrap ~across ~labelled ~grid cx.scales.(scale)
-        cx.ticks.(scale)
+      axis cx g ~length ~rooms ~side ~wrap ~across ~labelled ~grid
+        cx.scales.(scale) cx.ticks.(scale)
   | Axis { scale; part = Header { cat; title }; _ } ->
       header cx g ~length ~wrap cx.scales.(scale) cat title
   | Axis { scale; part = Scale_title { side = axis; titles }; _ } -> (

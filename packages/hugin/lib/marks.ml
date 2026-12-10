@@ -99,33 +99,46 @@ let pen ?cap width dash =
 let box (x0, x1) (y0, y1) i =
   Box2.of_pts (P2.v x0.(i) y0.(i)) (P2.v x1.(i) y1.(i))
 
-(* [no_area_within b] is whether the rectangle [b] has an area and meets the
-   domain in none. Its outline would then lie on the domain's edge or outside: a
-   bin from 3 to 4 on a domain to 3 would stroke the edge at 3, ink for data
-   outside the domain. A rectangle of zero width or height on the edge has no
-   area, and is a datum there. *)
-let no_area_within b =
-  let across lo hi = Float.min 1. hi -. Float.max 0. lo in
+(* [domain rows] is the box of normalised positions at which [Mark.project] cuts
+   the geometry of [rows]: along an axis on which the mark positions on a scale,
+   the image of that scale's domain, and the unit square along another. *)
+let domain rows =
+  let along r r2 =
+    match (Mark.range rows r, Mark.range rows r2) with
+    | Some f, _ | None, Some f -> (f 0., f 1.)
+    | None, None -> (0., 1.)
+  in
+  let x0, x1 = along Role.x Role.x2 and y0, y1 = along Role.y Role.y2 in
+  Box2.of_pts (P2.v x0 y0) (P2.v x1 y1)
+
+(* [no_area_within d b] is whether the rectangle [b] has an area and meets the
+   domain [d] in none. Its outline would then lie on the domain's edge or
+   outside: a bin from 3 to 4 on a domain to 3 would stroke the edge at 3, ink
+   for data outside the domain. A rectangle of zero width or height on the edge
+   has no area, and is a datum there. *)
+let no_area_within d b =
+  let across lo hi lo' hi' = Float.min hi' hi -. Float.max lo' lo in
   Box2.w b > 0.
   && Box2.h b > 0.
-  && (across (Box2.minx b) (Box2.maxx b) <= 0.
-     || across (Box2.miny b) (Box2.maxy b) <= 0.)
+  && (across (Box2.minx b) (Box2.maxx b) (Box2.minx d) (Box2.maxx d) <= 0.
+     || across (Box2.miny b) (Box2.maxy b) (Box2.miny d) (Box2.maxy d) <= 0.)
 
-(* [cut_outline b] is [None] if the rectangle [b] lies within the domain, whose
-   closed path then outlines it, and otherwise [Some p], [p] its outline open
-   from a corner outside the domain. Cut by [Mark.project], [p] keeps the sides
-   within the domain, joined at the corners there, and runs none along the
+(* [cut_outline d b] is [None] if the rectangle [b] lies within the domain [d],
+   whose closed path then outlines it, and otherwise [Some p], [p] its outline
+   open from a corner outside the domain. Cut by [Mark.project], [p] keeps the
+   sides within the domain, joined at the corners there, and runs none along the
    domain's edges, where a closed path would: a bar from 0 to 9 on a domain to 6
    is open at its top, where a closed outline would end it at 6. *)
-let cut_outline b =
+let cut_outline d b =
   let x0 = Box2.minx b and y0 = Box2.miny b in
   let x1 = Box2.maxx b and y1 = Box2.maxy b in
-  let within v = 0. <= v && v <= 1. in
-  if within x0 && within x1 && within y0 && within y1 then None
+  let within_x v = Box2.minx d <= v && v <= Box2.maxx d in
+  let within_y v = Box2.miny d <= v && v <= Box2.maxy d in
+  if within_x x0 && within_x x1 && within_y y0 && within_y y1 then None
   else
     let xs = [| x0; x1; x1; x0 |] and ys = [| y0; y0; y1; y1 |] in
     let rec outside k =
-      if k = 3 || not (within xs.(k) && within ys.(k)) then k
+      if k = 3 || not (within_x xs.(k) && within_y ys.(k)) then k
       else outside (k + 1)
     in
     let s = outside 0 in
@@ -184,8 +197,34 @@ let continuous : type d r. (d, r) channel option -> bool = function
 
 let facets fx fy = [ opt Role.fx fx; opt Role.fy fy ]
 
-let make name ?reduce ?coord ?shape ?swatch l draw =
-  Mark.v ~name ?reduce ?coord ?shape ?swatch (List.filter_map Fun.id l) draw
+let make name ?reduce ?coord ?shape ?swatch ?reach l draw =
+  Mark.v ~name ?reduce ?coord ?shape ?swatch ?reach (List.filter_map Fun.id l)
+    draw
+
+(* Reaches *)
+
+(* A symbol's outline is measured flattened within this many em, which its reach
+   adds so as never to fall short. *)
+let reach_tolerance_em = 0.001
+
+(* [far rows path] is at least the greatest distance from the origin of a point
+   of [path], and at most the tolerance more: the chords' ends lie on the
+   outline, and the outline within the tolerance of its chords. *)
+let far rows path =
+  let tolerance = em rows reach_tolerance_em in
+  let at m x y = Float.max m (Float.hypot x y) in
+  Path.flatten ~tolerance Affine.id ~move:at ~line:at ~close:Fun.id 0. path
+  +. tolerance
+
+(* [half_width rows] is half the width of the first row's line. *)
+let half_width rows =
+  Option.value (first_value rows Role.width) ~default:(em rows line_em) /. 2.
+
+(* [half_outline rows] is half the width of the outline of the first row, [0.]
+   if it is not stroked. *)
+let half_outline rows =
+  if Option.is_some (Mark.get rows Role.stroke) then em rows outline_em /. 2.
+  else 0.
 
 (* Dots *)
 
@@ -320,8 +359,20 @@ let draw_dot rows =
       in
       Picture.group (List.init (Mark.length rows) row)
 
+(* A dot's ink reaches as far from its point as its symbol's outline at its
+   area, turned any way, and half the outline's width past it. *)
+let reach_dot rows =
+  let fills = fills rows ~default:(Theme.accent (Mark.theme rows)) in
+  let paint = match fills with Some _ -> `Fill | None -> `Stroke in
+  let area = Option.value (first_value rows Role.size) ~default:(dot_area rows)
+  and symbol =
+    Option.value (first_value rows Role.symbol) ~default:Symbol.circle
+  in
+  if not (finite area && area >= 0.) then 0.
+  else far rows (Symbol.path paint area symbol) +. half_outline rows
+
 let dot ?fill ?stroke ?opacity ?size ?symbol ?angle ?fx ?fy ~x ~y () =
-  make "dot" ~reduce:Mark.raster
+  make "dot" ~reduce:Mark.raster ~reach:reach_dot
     ([
        Some (on Role.x x);
        Some (on Role.y y);
@@ -441,7 +492,7 @@ let line ?x ?stroke ?fill ?width ?dash ?opacity ?(curve = Curve.linear) ?fx ?fy
     | None when List.exists (Curve.equal curve) boxed -> Some Mark.m4
     | _ -> None
   in
-  make "line" ?reduce ~swatch:swatch_line
+  make "line" ?reduce ~swatch:swatch_line ~reach:half_width
     ([
        Some x;
        Some (on Role.y y);
@@ -509,26 +560,26 @@ let area ?x ?y2 ?fill ?opacity ?(curve = Curve.linear) ?stack ?fx ?fy ~y () =
 
 (* Rects *)
 
-(* [outline rows strokes pen b i] strokes row [i]'s rectangle [b], cut at the
-   domain's edges, if [strokes] is given. *)
-let outline rows strokes pen b i =
+(* [outline rows d strokes pen b i] strokes row [i]'s rectangle [b], cut at the
+   edges of the domain [d], if [strokes] is given. *)
+let outline rows d strokes pen b i =
   match strokes with
   | None -> Picture.empty
   | Some cs ->
       let edge =
-        match cut_outline b with
+        match cut_outline d b with
         | None -> Mark.project rows (Path.rect b)
         | Some p -> Mark.project rows p
       in
       Picture.stroke pen cs.(i) edge
 
-(* [drawn xe ye i] is row [i]'s rectangle if it draws one: it is not dropped and
-   meets the domain in some area or none at all. *)
-let drawn xe ye i =
+(* [drawn d xe ye i] is row [i]'s rectangle if it draws one: it is not dropped
+   and meets the domain [d] in some area or none at all. *)
+let drawn d xe ye i =
   if not (finite (fst xe).(i) && finite (fst ye).(i)) then None
   else
     let b = box xe ye i in
-    if no_area_within b then None else Some b
+    if no_area_within d b then None else Some b
 
 (* [fill_boxes rows c bs] fills the rectangles [bs] with [c] as one fill. *)
 let fill_boxes rows c bs =
@@ -537,10 +588,10 @@ let fill_boxes rows c bs =
   in
   Picture.fill c (Mark.project rows p)
 
-let draw_each rows fills strokes pen =
+let draw_each rows d fills strokes pen =
   let xe = Mark.extent rows `X and ye = Mark.extent rows `Y in
   let cell i =
-    match drawn xe ye i with
+    match drawn d xe ye i with
     | None -> Picture.empty
     | Some b ->
         Picture.group
@@ -548,7 +599,7 @@ let draw_each rows fills strokes pen =
             (match fills with
             | Some cs -> Picture.fill cs.(i) (Mark.project rows (Path.rect b))
             | None -> Picture.empty);
-            outline rows strokes pen b i;
+            outline rows d strokes pen b i;
           ]
   in
   Picture.group (List.init (Mark.length rows) cell)
@@ -598,7 +649,7 @@ let lap xe ye i j along =
     | `X -> [ box_of (ordered xe j) (lo, hi) ]
     | `Y -> [ box_of (lo, hi) (ordered ye j) ]
 
-let draw_cells rows ex ey cs strokes pen =
+let draw_cells rows d ex ey cs strokes pen =
   let n = Mark.length rows in
   let xe = Mark.extent rows `X and ye = Mark.extent rows `Y in
   let shape = Mark.shape rows and index = Mark.index rows in
@@ -608,7 +659,7 @@ let draw_cells rows ex ey cs strokes pen =
     stride.(a) <- stride.(a + 1) * shape.(a + 1)
   done;
   let coord f a = f / stride.(a) mod shape.(a) in
-  let boxes = Array.init n (drawn xe ye) in
+  let boxes = Array.init n (drawn d xe ye) in
   let present i = Option.is_some boxes.(i) && Color.alpha cs.(i) > 0. in
   let own i = Option.get boxes.(i) in
   (* The rows by their datum, and the row one step past [i] along each axis of
@@ -689,7 +740,7 @@ let draw_cells rows ex ey cs strokes pen =
   let outlines =
     List.init n (fun i ->
         match boxes.(i) with
-        | Some b -> outline rows strokes pen b i
+        | Some b -> outline rows d strokes pen b i
         | None -> Picture.empty)
   in
   Picture.group (List.rev_map draw_lattice !order @ outlines)
@@ -704,9 +755,10 @@ let draw_rect rows =
     && (Option.is_none ex || monotone rows Role.x Role.x2)
     && (Option.is_none ey || monotone rows Role.y Role.y2)
   in
+  let d = domain rows in
   match fills with
-  | Some cs when tiles -> draw_cells rows ex ey cs strokes pen
-  | _ -> draw_each rows fills strokes pen
+  | Some cs when tiles -> draw_cells rows d ex ey cs strokes pen
+  | _ -> draw_each rows d fills strokes pen
 
 let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
   (* A band position across a continuous one is a bar. *)
@@ -727,7 +779,7 @@ let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
     | Some _, _, _ ->
         err "rect" "stack is given and not exactly one of x and y is a length"
   in
-  make "rect" ~reduce:Mark.cells
+  make "rect" ~reduce:Mark.cells ~reach:half_outline
     ([
        position Role.x ?band:(bars y) ?stack:sx ~alone:(alone x x2) x;
        opt Role.x2 x2;
@@ -819,7 +871,7 @@ let rule ?x ?x2 ?y ?y2 ?stroke ?width ?dash ?opacity ?fx ?fy () =
         "the channels match no case: give x without x2, y without y2, or x, \
          x2, y and y2"
   in
-  make "rule"
+  make "rule" ~reach:half_width
     (positions
     @ [
         opt Role.stroke stroke;
@@ -849,11 +901,16 @@ let within m c (a, b) (ya, yb) =
   if lo <= hi then Some (lo, hi) else None
 
 (* [equation_path rows sx sy m c] is the line y = m x + c across the x domain of
-   [sx], cut in data to the y domain of [sy], in normalised positions: a segment
-   between its ends if [sx] and [sy] are linear, and otherwise a curve through
-   points one point of the page apart along x. Cutting before normalising keeps
-   a clamped scale from clamping it. *)
+   [sx], cut in data to the y domain of [sy], in the panel's normalised
+   positions, onto which it maps the domains as [Mark.panel_domain] says: a
+   segment between its ends if [sx] and [sy] are linear, and otherwise a curve
+   through points one point of the page apart along x. Cutting before
+   normalising keeps a clamped scale from clamping it. *)
 let equation_path rows sx sy m c =
+  let d = Mark.panel_domain rows in
+  let into =
+    Affine.(translate (Box2.minx d) (Box2.miny d) * scale (Box2.w d) (Box2.h d))
+  in
   let (Scale.Floats (a, b)) = Scale.domain sx
   and (Scale.Floats (ya, yb)) = Scale.domain sy in
   match within m c (a, b) (ya, yb) with
@@ -862,12 +919,18 @@ let equation_path rows sx sy m c =
       let nx = Scale.normalize sx and ny = Scale.normalize sy in
       (* Inside the interval, y leaves the domain by rounding alone. *)
       let y x = ny (Float.min yb (Float.max ya ((m *. x) +. c))) in
+      Path.transform into
+      @@
       match (Scale.transform sx, Scale.transform sy) with
       | Scale.Linear, Scale.Linear ->
           Path.polyline [| nx lo; nx hi |] [| y lo; y hi |]
       | _ ->
           let u0 = nx lo and u1 = nx hi in
-          let at u = Coord.point (Mark.projection rows) u 0. in
+          let at u =
+            Coord.point (Mark.projection rows)
+              (Box2.minx d +. (u *. Box2.w d))
+              0.
+          in
           let w = Float.abs (P2.x (at u1) -. P2.x (at u0)) in
           let n = Int.max 1 (Float.to_int (Float.ceil w)) in
           let x j =
@@ -1035,7 +1098,8 @@ let datum px lead k =
   Nx.slice (Array.to_list (Array.map (fun i -> Nx.I i) index)) px
 
 (* [inside (a, b) i] is [true] iff the extent of row [i] lies in the domain. *)
-let inside (a, b) i = Float.min a.(i) b.(i) >= 0. && Float.max a.(i) b.(i) <= 1.
+let inside (lo, hi) (a, b) i =
+  Float.min a.(i) b.(i) >= lo && Float.max a.(i) b.(i) <= hi
 
 (* An image is placed by its extents, which a zoom can take beyond the domain.
    Pixels have no geometry to crop, so an image reaching beyond the domain is
@@ -1048,13 +1112,17 @@ let draw_image rows =
       let ((x0, x1) as xe) = Mark.extent rows `X
       and ((y0, y1) as ye) = Mark.extent rows `Y in
       let index = Mark.index rows and lead = lead px in
+      let d = domain rows in
       let image i =
         if not (finite x0.(i) && finite y0.(i)) then Picture.empty
         else
           let box = Box2.of_pts (at x0.(i) y0.(i)) (at x1.(i) y1.(i)) in
           let picture = Picture.image box (rgba (datum px lead index.(i))) in
-          if inside xe i && inside ye i then picture
-          else Picture.clip (Mark.project rows (Path.rect unit_square)) picture
+          if
+            inside (Box2.minx d, Box2.maxx d) xe i
+            && inside (Box2.miny d, Box2.maxy d) ye i
+          then picture
+          else Picture.clip (Mark.project rows (Path.rect d)) picture
       in
       Picture.group (List.init (Mark.length rows) image)
 
@@ -1111,8 +1179,9 @@ let draw_contour rows =
   let shape = Mark.shape rows in
   let rank = Array.length shape in
   let n = shape.(rank - 2) and m = shape.(rank - 1) in
-  let norm role = Option.get (Mark.normalized rows role) in
-  let us = norm Role.fill and xs = norm Role.x and ys = norm Role.y in
+  let us = Option.get (Mark.normalized rows Role.fill) in
+  let xs = Option.get (Mark.get rows Role.x)
+  and ys = Option.get (Mark.get rows Role.y) in
   let colour = Option.get (Mark.range rows Role.fill) in
   let o = Option.value (first_value rows Role.opacity) ~default:1. in
   let levels =

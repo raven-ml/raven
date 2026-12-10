@@ -113,11 +113,30 @@
     colour ({!Scale.unknown}), by default no paint, and leaves its row drawn and
     fitted. Lines break where rows are dropped.
 
-    Positions are clipped to their domains, and ink is not. A line, a segment or
-    an extent is cut at the domain's edge, and a symbol or a text whose point
-    lies outside is not drawn. What a row inside the domain draws, its symbol,
-    its line's width, its text, is drawn whole, over the panel's edges. Domains
-    do not grow to make room for ink.
+    {2:panels Panels, rooms and ink}
+
+    A panel maps each continuous domain of its positions onto its side less a
+    {e room} at each end. A room holds ink, never data: it is the least length,
+    in points, at which the ink of every row inside the domain, of every mark
+    that reads the scale in every panel that shows it, lies in the panel's box,
+    and the ink of a mark of positive reach half an axis line's width inside it,
+    so clear of an axis or frame line drawn on that edge, and so at each end
+    whether a line is drawn there or not. A mark's ink reaches past its
+    positions by its reach ({!Mark.v}). So a dot at an end of its domain lies
+    inside the frame, and a side whose marks all have reach [0.] keeps no room:
+    a bar stands on the axis line, and an image, which has no axis, fills its
+    panel. A position's range is this map ({!Mark.range}); a constant position
+    is in the panel's own normalised positions, so a constant rule spans the
+    whole box. A side shorter than its rooms is too short for the panel
+    ({!layout}). Domains do not depend on rooms: {!resolve} reads no lengths.
+
+    A panel cuts each mark's geometry at its domain, the box less its rooms. A
+    line, a segment, an extent or an image is cut at the domain's edge, and a
+    symbol or a text is drawn if its point lies in the domain and not otherwise.
+    So a stated or zoomed domain shows no row beyond it. The ink of geometry
+    within the domain, such as a dot's radius or a stroke's width, may enter the
+    room. A panel leaves ink whole, so the ink of a text and of a mark of reach
+    [0.] can lie over the panel's edges.
 
     {1:ids Ids}
 
@@ -644,8 +663,8 @@ val frame :
   ?fy:(string, string) channel ->
   unit ->
   t
-(** [frame ()] outlines the domain of each panel with [stroke], the ink by
-    default, at the theme's outline width: under theme [th] it draws what
+(** [frame ()] outlines the box of each panel with [stroke], the ink by default,
+    at the theme's outline width: under theme [th] it draws what
     [rect ~stroke:(const (Theme.ink th)) ()] draws. Like every mark it lies
     under the axes: [layer [ f; frame () ]] boxes the panels of [f]. *)
 
@@ -884,8 +903,8 @@ val contour :
     continuous domain is the hull of its channels' values over the rows that are
     not dropped, widened by [zero] and rounded outward by [nice] as far as its
     coverage floor allows ({!Scale.section-nice}); {!layout} chooses ticks
-    inside it and never widens it. A categorical domain holds
-    labelled or indexed categories ({!Scale.type-categories}):
+    inside it and never widens it. A categorical domain holds labelled or
+    indexed categories ({!Scale.type-categories}):
     - Its labelled categories are the union, in the order the figure is written,
       before {!layer} broadcasts, of every label of each channel [cat ~labels],
       used or not, and of the distinct strings of each {!strings} channel in
@@ -987,14 +1006,15 @@ module Coord : sig
       the panel, x from its left edge to its right and y from its bottom edge to
       its top, and draws x axes below the panel and y axes to its left. Without
       [aspect], the panel takes the box the layout gives it. With [aspect], one
-      unit of y is [aspect] times as long on the page as one unit of x, a unit
-      being one of the transform of a continuous scale
-      ({!Scale.section-continuous}), such as a power of the base on a log scale,
-      and one step of a band scale ({!Scale.length}); a scale whose domain spans
-      no unit, or more than the floats hold, counts as spanning one. So [1.]
-      gives equal data units on both axes, and square cells to two band scales
-      of equal paddings. The aspect sizes the panel's grid track, so the spines
-      of its neighbours stay aligned.
+      unit of y is [aspect] times as long on the page as one unit of x, along
+      the images of their domains, the box less its rooms
+      ({!Hugin.section-panels}), a unit being one of the transform of a
+      continuous scale ({!Scale.section-continuous}), such as a power of the
+      base on a log scale, and one step of a band scale ({!Scale.length}); a
+      scale whose domain spans no unit, or more than the floats hold, counts as
+      spanning one. So [1.] gives equal data units on both axes, and square
+      cells to two band scales of equal paddings. The aspect sizes the panel's
+      grid track, so the spines of its neighbours stay aligned.
 
       Raises [Invalid_argument] if [aspect] is not finite and positive. *)
 
@@ -1664,13 +1684,17 @@ module Mark : sig
       {!index} gives its datum and {!get} and {!normalized} its own values,
       missing only where they are missing.
 
-      The domain of a panel is the unit square of normalised positions, its
-      edges included. A draw function clips positions to it and leaves ink whole
-      ({!Hugin.section-missing}): it joins {!positions} into paths and gives
-      them to {!project}, which cuts them at the domain's edges, and places
-      symbols and texts at {!points}, which are [nan] outside it. Ink is clipped
-      only where it has no geometry to cut, as {!image} clips an image to the
-      domain. Rows are valid only during the call of the function given them. *)
+      A panel's normalised positions run over the unit square of its box, from
+      its bottom left corner. The panel maps the domain of each scale onto its
+      side less the scale's rooms ({!Hugin.section-panels}), so a mark's
+      {e domain} is a box in the square: along an axis on which it positions on
+      a scale, the image of that scale's domain, and the whole side along
+      another. A draw function cuts geometry at it and leaves ink whole: it
+      joins {!positions} into paths and gives them to {!project}, which cuts
+      them at the domain's edges, and places symbols and texts at {!points},
+      which are [nan] outside it. Ink is cut only where it has no geometry to
+      cut, as {!image} cuts an image at the domain. Rows are valid only during
+      the call of the function given them. *)
 
   type rows
   (** The type for the rows of a mark in one panel. *)
@@ -1691,11 +1715,11 @@ module Mark : sig
 
   val get : rows -> ('d, 'r) Role.t -> 'r array option
   (** [get rows r] is [Some vs], the value of each row for the role [r] in its
-      range, positions normalised and a constant repeated, or [None] if the mark
-      binds no channel to [r]. A missing value is the unknown colour of its
-      scale for a colour, [nan] for a float, the first symbol of its scale for a
-      symbol, the first dash pattern of its scale for a dash and the empty text
-      for a text. The array is fresh. *)
+      range, positions in the panel's normalised positions and a constant
+      repeated, or [None] if the mark binds no channel to [r]. A missing value
+      is the unknown colour of its scale for a colour, [nan] for a float, the
+      first symbol of its scale for a symbol, the first dash pattern of its
+      scale for a dash and the empty text for a text. The array is fresh. *)
 
   val normalized : rows -> ('d, 'r) Role.t -> float array option
   (** [normalized rows r] is [Some us], the value of each row for the role [r]
@@ -1709,10 +1733,11 @@ module Mark : sig
       [f u] is the value of [r] at the normalised value [u], mapped by the
       channel's {!map_range}: on a continuous scale, the value the range of [r]
       gives [u] ({!Hugin.section-roles}), as the scale's specification or else
-      the theme sets it, and [u] itself for a position; on a band scale, the
-      value of the category whose step holds [u] ({!Scale.invert}). For [nan],
-      and on a band scale for a [u] that no step holds, it is the value {!get}
-      gives a missing value. With [range rows r = Some f], [get rows r] is
+      the theme sets it, and for a position the point [u] of the image of the
+      domain, in the panel's normalised positions; on a band scale, the value of
+      the category whose step holds [u] ({!Scale.invert}). For [nan], and on a
+      band scale for a [u] that no step holds, it is the value {!get} gives a
+      missing value. With [range rows r = Some f], [get rows r] is
       [Option.map (Array.map f) (normalized rows r)]. *)
 
   val scale : rows -> [ `X | `Y ] -> 'd Scale.kind -> 'd Scale.t option
@@ -1726,16 +1751,17 @@ module Mark : sig
       that {!layout} froze for the scale [r] reads, in increasing order, whether
       or not a guide shows them, or [None] if [r] is unbound, bound to a
       constant or reads no scale. On a reversed scale the ticks' values decrease
-      along [us]. The array is fresh. *)
+      along [us]. For a position, {!range} maps them into the panel. The array
+      is fresh. *)
 
   val positions : rows -> float array * float array
   (** [positions rows] is [(us, vs)], row [i] being at the normalised position
-      [(us.(i), vs.(i))]: its normalised [x] and [y], [0.5] for a position the
-      mark does not bind, the centre of its band on a band scale, the end of its
-      interval for a stacked position ({!bind}) and the middle of its cell for a
-      position given by edges ({!Hugin.edges}). A dropped row is at
-      [(nan, nan)], and a position outside the domain is kept. The arrays are
-      fresh. *)
+      [(us.(i), vs.(i))] in the panel's normalised positions: its [x] and [y]
+      ({!get}), [0.5] for a position the mark does not bind, the centre of its
+      band on a band scale, the end of its interval for a stacked position
+      ({!bind}) and the middle of its cell for a position given by edges
+      ({!Hugin.edges}). A dropped row is at [(nan, nan)], and a position outside
+      the domain is kept. The arrays are fresh. *)
 
   val points : rows -> float array * float array
   (** [points rows] is [(xs, ys)], row [i] being at [(xs.(i), ys.(i))] in points
@@ -1744,8 +1770,9 @@ module Mark : sig
       The arrays are fresh. *)
 
   val extent : rows -> [ `X | `Y ] -> float array * float array
-  (** [extent rows `X] is [(a, b)], the normalised interval each row covers
-      along x, from [a.(i)] to [b.(i)] in either order:
+  (** [extent rows `X] is [(a, b)], the interval of the panel's normalised
+      positions each row covers along x, from [a.(i)] to [b.(i)] in either
+      order:
       - if the mark binds [x2], the hull of the extents of [x] and [x2], each
         its band on a band scale and its value otherwise;
       - if [x] is stacked ({!bind}), the interval its stack gives the row, from
@@ -1773,6 +1800,14 @@ module Mark : sig
   val projection : rows -> Coord.projection
   (** [projection rows] is the panel's projection, which puts the normalised
       position [(x, y)] at [Coord.point (projection rows) x y] on the page. *)
+
+  val panel_domain : rows -> Box2.t
+  (** [panel_domain rows] is the panel's domain: the box of normalised positions
+      onto which the panel maps the domains of the scales its axes show, the
+      unit square less their rooms ({!Hugin.section-panels}), and the unit
+      square in a swatch. Along an axis on which the mark positions on a scale,
+      it is the mark's domain, at which {!project} cuts; along another, the
+      mark's domain is the whole side. *)
 
   val project : rows -> Path.t -> Path.t
   (** [project rows p] is [p], given in the panel's normalised positions, cut at
@@ -1894,13 +1929,14 @@ module Mark : sig
     ?coord:Coord.t ->
     ?shape:int array ->
     ?swatch:(rows -> Picture.t) ->
+    ?reach:(rows -> float) ->
     binding list ->
     (rows -> Picture.t) ->
     t
-  (** [v ~name ~reduce ~coord ~shape ~swatch bindings draw] is the mark [name]
-      of the channels [bindings], where [draw rows] is its picture in a panel
-      for that panel's rows, in points on the page. [draw] applies every role it
-      binds, [opacity] included, and clips positions to the domain
+  (** [v ~name ~reduce ~coord ~shape ~swatch ~reach bindings draw] is the mark
+      [name] of the channels [bindings], where [draw rows] is its picture in a
+      panel for that panel's rows, in points on the page. [draw] applies every
+      role it binds, [opacity] included, and cuts its geometry at its domain
       ({!section-rows}). {!draw} only selects each panel's rows, gathers the
       picture's large images ({!section-reducers}) and tags the picture with the
       mark's id and rows ({!Picture.val-tag}), instance by instance if it is a
@@ -1925,6 +1961,19 @@ module Mark : sig
         [n] entries, the rows have the shape [[|n|]], the index [[|k|]] and the
         legend's id ({!Hugin.section-ids}), with which {!draw} tags the swatch.
         Unset, it is [draw].
+      - [reach], how far, in points, the ink of a row reaches beyond its
+        positions and extents on any side, for the rooms of its panels
+        ({!Hugin.section-panels}). {!layout} calls it for each symbol of the
+        mark's symbol scale, or once if it has none, on one row in which each
+        role of float range that reads a scale takes the larger end of its
+        range, colour roles that read a scale take the ink at half its opacity,
+        constants keep theirs, and other roles, positions included, are unbound,
+        and takes the greatest result. It calls it so in each panel of the mark,
+        and again each time it lays the figure out, so it must be pure, and it
+        must not decrease when a role of float range grows. A result that is not
+        a positive float, [nan] and [infinity] included, counts as [0.]. Unset,
+        the reach is [0.]: the panel keeps no room for the mark, and its ink may
+        cross the panel's edges.
 
       Raises [Invalid_argument] if:
       - two bindings bind one role or roles of one name;
@@ -1999,6 +2048,10 @@ module Layout : sig
   type panel = {
     id : id;  (** The id of the panel ({!Hugin.section-ids}). *)
     box : Box2.t;  (** The data area, in points on the page. *)
+    domain : Box2.t;
+        (** The part of [box] onto which the panel maps the domains of the
+            scales its axes show: [box] less their rooms
+            ({!Hugin.section-panels}). *)
     projection : Coord.projection;  (** The panel's projection. *)
   }
   (** The type for panels. *)
@@ -2079,14 +2132,16 @@ val layout :
     and freezes the ticks of each guide, solves the grid, places the guides and
     builds each panel's projection.
 
-    Ticks are chosen by their measured labels ({!Hugin_kit.Ticks.choose}) at the
-    lengths a solve with the guides of a first choice gives, that choice being
-    made at the lengths a solve without guides gives. An axis of names
-    ({!section-guides}) needs its side long enough for each label to clear the
-    next: under {!Size.panels} its tracks grow, and a {!Size.figure} too small
-    for it raises. Another axis or colour bar too short for its frozen labels
-    keeps, in order, each label that clears the last one it kept, and drops the
-    others.
+    Ticks are chosen by their measured labels ({!Hugin_kit.Ticks.choose}) along
+    the images of their scales' domains, at the lengths a solve with the guides
+    of a first choice gives, that choice being made at the lengths a solve
+    without guides gives. A side's rooms ({!section-panels}) are a least length
+    of its track: under {!Size.panels} the track grows, and a {!Size.figure} too
+    small for them raises. An axis of names ({!section-guides}) needs its side
+    long enough for each label to clear the next: under {!Size.panels} its
+    tracks grow, and a {!Size.figure} too small for it raises. Another axis or
+    colour bar too short for its frozen labels keeps, in order, each label that
+    clears the last one it kept, and drops the others.
 
     Panels and grids are nodes, and only their data areas take tracks. Axes,
     headers, legends and titles are guides on a side of a node
@@ -2112,10 +2167,10 @@ val layout :
     with an aspect takes its height from its column's width, and what no track
     takes is split evenly about the tracks. A panel with an aspect that its cell
     cannot hold is drawn in the largest box of its aspect, centred in its cell,
-    however far the aspect lies from the cell's: one that leaves the box no
-    width or no height, within the rounding of its place on the page, gives a
-    warning about the panel. Panels with an aspect too tall for a {!Size.figure}
-    shrink by one factor however tall they are.
+    however far the aspect lies from the cell's: one that leaves a domain's
+    image no width or no height, within the rounding of its place on the page,
+    gives a warning about the panel. Panels with an aspect too tall for a
+    {!Size.figure} shrink by one factor however tall they are.
 
     With [prev], the measurements of labels of equal text in an equal theme are
     reused and the grid is solved again: the result is {!Layout.equal} to

@@ -31,6 +31,7 @@ type mark = {
   coord : Coord.t option;
   swatch : (rows -> Picture.t) option;
   given : binding list;  (** The bindings as given, which equality compares. *)
+  reach : (rows -> float) option;
   bindings : binding list;
       (** The bindings, each position given by edges lowered to the ends of its
           cells. *)
@@ -57,13 +58,15 @@ val make_mark :
   ?coord:Coord.t ->
   ?shape:int array ->
   ?swatch:(rows -> Picture.t) ->
+  ?reach:(rows -> float) ->
   binding list ->
   (rows -> Picture.t) ->
   mark
-(** [make_mark fn ~name ~reduce ~coord ~shape ~swatch bindings draw] is the mark
-    [name] of [bindings], whose shape is that of [shape] and the channels
-    broadcast together. It lowers each position given by edges to the ends of
-    its cells. Raises [Invalid_argument], naming [fn], as [Mark.v] does. *)
+(** [make_mark fn ~name ~reduce ~coord ~shape ~swatch ~reach bindings draw] is
+    the mark [name] of [bindings], whose shape is that of [shape] and the
+    channels broadcast together. It lowers each position given by edges to the
+    ends of its cells. Raises [Invalid_argument], naming [fn], as [Mark.v] does.
+*)
 
 (** {1:figures Figures} *)
 

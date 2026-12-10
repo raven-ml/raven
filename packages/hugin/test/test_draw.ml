@@ -32,6 +32,13 @@ let panel ?(size = Size.panels 100. 100.) f =
   | [ p ] -> p
   | ps -> failf "%d panels" (List.length ps)
 
+(* [in_domain p u v] is the point of the page where the panel [p] puts the
+   normalised values [u] and [v] of the scales its axes show: their domains map
+   onto its domain, x rightward and y upward. *)
+let in_domain (p : Layout.panel) u v =
+  let d = p.domain in
+  P2.v (Box2.minx d +. (u *. Box2.w d)) (Box2.miny d +. (v *. Box2.h d))
+
 let panel_boxes size f =
   List.map
     (fun (p : Layout.panel) -> p.box)
@@ -53,10 +60,10 @@ let levels_at img p =
 (* [probe ~reduce bindings read] is a mark whose draw function records [read
    rows] for each panel it draws, and the records, latest first. Its legend
    swatches draw nothing. *)
-let probe ?reduce ?shape bindings read =
+let probe ?reduce ?shape ?reach bindings read =
   let seen = ref [] in
   let m =
-    Mark.v ~name:"probe" ?reduce ?shape
+    Mark.v ~name:"probe" ?reduce ?shape ?reach
       ~swatch:(fun _ -> Picture.empty)
       bindings
       (fun rows ->
@@ -70,8 +77,8 @@ let only seen =
 
 (* [rows_of bindings read] is [read] of the one panel of a mark of
    [bindings]. *)
-let rows_of ?(size = Size.panels 100. 100.) ?shape bindings read =
-  let m, seen = probe ?shape bindings read in
+let rows_of ?(size = Size.panels 100. 100.) ?shape ?reach bindings read =
+  let m, seen = probe ?shape ?reach bindings read in
   ignore (drawn ~size m);
   only seen
 
@@ -394,7 +401,7 @@ let missing_values =
                   ();
               ]
           in
-          let at = Coord.point (panel f).projection and d = drawn f in
+          let at = in_domain (panel f) and d = drawn f in
           equal int 0 (clips d);
           equal
             (list (list near))
@@ -413,7 +420,7 @@ let missing_values =
                   ();
               ]
           in
-          let corner = Coord.point (panel f).projection 1. 1. and d = drawn f in
+          let corner = in_domain (panel f) 1. 1. and d = drawn f in
           equal int 0 (clips d);
           equal (list floats) [ [| P2.x corner; nan |] ] (stamps d));
       test "a text anchored at the domain's corner is drawn whole" (fun () ->
@@ -851,7 +858,7 @@ let turned_dots ?stroke ?angle ?(varied = false) rows =
 let turned_about_rows f rows angle l =
   let r = Option.get l.row in
   let _, x, y = List.nth rows r in
-  turned_about (Coord.point (panel f).projection x y) (angle r) l
+  turned_about (in_domain (panel f) x y) (angle r) l
 
 let gen_turned =
   let row =
@@ -963,7 +970,7 @@ let dots =
                 ]
             in
             let point r =
-              Coord.point (panel f).projection (normalise v.(r)) (v.(r) /. 10.)
+              in_domain (panel f) (normalise v.(r)) (v.(r) /. 10.)
             in
             List.map
               (fun l ->
@@ -1340,17 +1347,22 @@ let sides_within (x0, x1) (y0, y1) =
       ]
 
 (* [canonical segs] is [segs], each as its ends' coordinates, its lesser end
-   first, sorted. Coordinates are ordered to a millionth of a point, so that
-   rounding errors order no two segments. *)
+   first, sorted. Coordinates within a millionth of a point are ordered as
+   equal, so that rounding errors order no two segments. *)
 let canonical segs =
-  let key v = Float.round (v *. 1e6) in
+  let near a b = if Float.abs (a -. b) < 1e-6 then 0 else Float.compare a b in
+  let rec order a b =
+    match (a, b) with
+    | x :: a, y :: b -> ( match near x y with 0 -> order a b | c -> c)
+    | [], [] -> 0
+    | [], _ -> -1
+    | _, [] -> 1
+  in
   let ends ((ax, ay), (bx, by)) =
-    if compare (key ax, key ay) (key bx, key by) <= 0 then [ ax; ay; bx; by ]
+    if order [ ax; ay ] [ bx; by ] <= 0 then [ ax; ay; bx; by ]
     else [ bx; by; ax; ay ]
   in
-  List.sort
-    (fun a b -> compare (List.map key a) (List.map key b))
-    (List.map ends segs)
+  List.sort order (List.map ends segs)
 
 (* [segments_of ps] is the segments the paths [ps] stroke, a closed subpath's
    close being the segment back to its start, those of zero length left out. *)
@@ -1378,7 +1390,7 @@ let outline f = List.map (fun (_, _, p) -> p) (strokes mark_id (drawn f))
    else. *)
 let outlined f extents =
   let at (u, v) =
-    let p = Coord.point (panel f).projection u v in
+    let p = in_domain (panel f) u v in
     (P2.x p, P2.y p)
   in
   let sides (xe, ye) =
@@ -1690,7 +1702,7 @@ let on_span a = num ~scale:span (f64 a)
    each pair of normalised positions of [expected] in its panel. *)
 let segment_boxes r expected =
   let f = layer [ r ] in
-  let at = Coord.point (panel f).projection in
+  let at = in_domain (panel f) in
   ( List.map
       (fun ((u0, v0), (u1, v1)) -> corners (Box2.of_pts (at u0 v0) (at u1 v1)))
       expected,
@@ -1729,7 +1741,7 @@ let rules =
               ]
           in
           let at u v =
-            let p = Coord.point (panel f).projection u v in
+            let p = in_domain (panel f) u v in
             (P2.x p, P2.y p)
           in
           equal
@@ -1783,7 +1795,7 @@ let transforms =
         `Top ) );
   ]
 
-(* The points are inverted through the projection and the scales, logarithms
+(* The points are inverted through the panel's domain and the scales, logarithms
    included, whose rounding errors are a few ulps relative: 1e-9 tells a point
    off the line from them. *)
 let equation_case (_, (sx, sy, m, shape, exit)) =
@@ -1799,7 +1811,7 @@ let equation_case (_, (sx, sy, m, shape, exit)) =
   in
   let r = resolve f in
   let l = layout (Size.panels 100. 100.) r in
-  let proj = (List.hd (Layout.panels l)).projection in
+  let d = (List.hd (Layout.panels l)).domain in
   let fx = Resolved.scale r sx and fy = Resolved.scale r sy in
   let pts =
     List.concat_map
@@ -1813,7 +1825,8 @@ let equation_case (_, (sx, sy, m, shape, exit)) =
   let uvs =
     List.map
       (fun (px, py) ->
-        let u, v = Option.get (Coord.invert proj (P2.v px py)) in
+        let u = (px -. Box2.minx d) /. Box2.w d
+        and v = (py -. Box2.miny d) /. Box2.h d in
         let x = Option.get (Scale.invert fx u)
         and y = Option.get (Scale.invert fy v) in
         equal
@@ -1863,16 +1876,25 @@ let ablines =
       prop "an abline leaves every fitted scale as it was"
         (Gen.pair gen_coefficient gen_coefficient)
         unchanged_law;
-      cases "an abline of slope 0 draws the rule at its intercept"
+      cases "an abline of slope 0 draws a segment across the x domain"
         ~id:string_of_float [ 1.5; 2.; 3.25 ] (fun c ->
+          (* The dots fit both domains to (1, 4). *)
           let dots =
             dot ~x:(num (f64 [| 1.; 4. |])) ~y:(num (f64 [| 1.; 4. |])) ()
           in
-          equal drawing
-            (drawn (layer [ dots; rule ~y:(Hugin.floats [| c |]) () ]))
-            (drawn
-               (layer
-                  [ dots; abline ~slope:(const 0.) ~intercept:(const c) () ])));
+          let f =
+            layer [ dots; abline ~slope:(const 0.) ~intercept:(const c) () ]
+          in
+          let at u =
+            let p = in_domain (panel f) u ((c -. 1.) /. 3.) in
+            (P2.x p, P2.y p)
+          in
+          equal
+            (list (pair near near))
+            [ at 0.; at 1. ]
+            (List.concat_map
+               (fun (_, _, p) -> points_of p)
+               (strokes second_id (drawn f))));
       test "an abline over a band x draws nothing, with a warning" (fun () ->
           let d =
             drawn
@@ -3817,34 +3839,52 @@ let gen_positions =
   in
   Gen.(
     let* n = int_range 1 6 in
-    pair (array ~size:(constant n) value) (array ~size:(constant n) value))
+    triple
+      (array ~size:(constant n) value)
+      (array ~size:(constant n) value)
+      (of_list ~pp:Format.pp_print_float [ 0.; 8. ]))
 
 (* Law: positions are normalised and kept outside the domain, points are their
    projection inside it and [nan] elsewhere, and the extent of an x alone runs
    from zero to it; a dropped row is at [nan] in all three. On the domain [0, 4]
    normalising is a division by 4, so [near] compares. *)
-let positions_law (xs, ys) =
+let positions_law (xs, ys, reach) =
   let rows = List.init (Array.length xs) Fun.id in
   let dropped i = not (Float.is_finite xs.(i) && Float.is_finite ys.(i)) in
   let inside i =
     let u = xs.(i) /. 4. and v = ys.(i) /. 4. in
     0. <= u && u <= 1. && 0. <= v && v <= 1.
   in
-  cover "a dropped row" (List.exists dropped rows);
-  cover "a row in the domain"
-    (List.exists (fun i -> (not (dropped i)) && inside i) rows);
-  cover "a row outside the domain"
-    (List.exists (fun i -> (not (dropped i)) && not (inside i)) rows);
   let unit4 = Scale.linear ~domain:(0., 4.) () in
-  let (us, vs), (px, py), (a, b), proj =
+  let (us, vs), (px, py), (a, b), proj, d =
     rows_of
+      ~reach:(fun _ -> reach)
       [
         Mark.bind Role.x (num ~scale:unit4 (f64 xs));
         Mark.bind Role.y (num ~scale:unit4 (f64 ys));
       ]
       (fun r ->
-        (Mark.positions r, Mark.points r, Mark.extent r `X, Mark.projection r))
+        ( Mark.positions r,
+          Mark.points r,
+          Mark.extent r `X,
+          Mark.projection r,
+          Mark.panel_domain r ))
   in
+  (* The scale's normalised positions, mapped onto the panel's domain. *)
+  let on_x u = Box2.minx d +. (u *. Box2.w d)
+  and on_y v = Box2.miny d +. (v *. Box2.h d) in
+  let in_room i =
+    let u = on_x (xs.(i) /. 4.) and v = on_y (ys.(i) /. 4.) in
+    (not (dropped i))
+    && (not (inside i))
+    && 0. <= u && u <= 1. && 0. <= v && v <= 1.
+  in
+  cover "a dropped row" (List.exists dropped rows);
+  cover "a row in the domain"
+    (List.exists (fun i -> (not (dropped i)) && inside i) rows);
+  cover "a row outside the domain"
+    (List.exists (fun i -> (not (dropped i)) && not (inside i)) rows);
+  cover "a row in a room" (List.exists in_room rows);
   List.iter
     (fun i ->
       let msg = Printf.sprintf "row %d" i in
@@ -3852,9 +3892,9 @@ let positions_law (xs, ys) =
         equal ~msg floats (Array.make 6 nan)
           [| us.(i); vs.(i); px.(i); py.(i); a.(i); b.(i) |]
       else begin
-        let u = xs.(i) /. 4. and v = ys.(i) /. 4. in
+        let u = on_x (xs.(i) /. 4.) and v = on_y (ys.(i) /. 4.) in
         equal ~msg (pair near near) (u, v) (us.(i), vs.(i));
-        equal ~msg (pair near near) (0., u) (a.(i), b.(i));
+        equal ~msg (pair near near) (on_x 0., u) (a.(i), b.(i));
         if inside i then
           let p = Coord.point proj u v in
           equal ~msg (pair near near) (P2.x p, P2.y p) (px.(i), py.(i))
@@ -3922,7 +3962,11 @@ let positions =
   group "Mark.positions"
     [
       prop "positions, points and extents agree"
-        ~examples:[ ([| 0.; 1.; 2.; 3. |], [| 0.; nan; 2.; 3. |]) ]
+        ~examples:
+          [
+            ([| 0.; 1.; 2.; 3. |], [| 0.; nan; 2.; 3. |], 0.);
+            ([| -0.1; 4.1; 2. |], [| 2.; 2.; 2. |], 8.);
+          ]
         gen_positions positions_law;
       test "an unbound position is at 0.5" (fun () ->
           equal floats [| 0.5; 0.5 |]
@@ -4841,6 +4885,259 @@ let neutral =
   let ink = Theme.ink Theme.default in
   Color.with_alpha (0.5 *. Color.alpha ink) ink
 
+(* Rooms *)
+
+let span4 name = Scale.linear ~name ~domain:(0., 4.) ()
+let at4 name a = num ~scale:(span4 name) (f64 a)
+
+(* [half_axis_line d] is half the width of the x axis line that [d] draws. *)
+let half_axis_line d =
+  match strokes (path [ Field "axis"; Field "x" ]) d with
+  | (s, _, _) :: _ -> Stroke.width s /. 2.
+  | [] -> failf "no axis line"
+
+(* [rooms p] is the rooms of the panel [p] at its left, right, bottom and top
+   edges. *)
+let rooms (p : Layout.panel) =
+  let b = p.box and d = p.domain in
+  [
+    Box2.minx d -. Box2.minx b;
+    Box2.maxx b -. Box2.maxx d;
+    Box2.miny d -. Box2.miny b;
+    Box2.maxy b -. Box2.maxy d;
+  ]
+
+(* A mark of reach [r] at the positions [xs] and [ys], on scales of domain (0,
+   4), that draws nothing. *)
+let reaching ?(bindings = []) r xs ys =
+  Mark.v ~name:"reaching"
+    ~reach:(fun _ -> r)
+    ([ Mark.bind Role.x (at4 "x" xs); Mark.bind Role.y (at4 "y" ys) ] @ bindings)
+    (fun _ -> Picture.empty)
+
+let gen_ink =
+  Gen.triple
+    (Gen.of_list ~pp:Symbol.pp every_symbol)
+    (Gen.pair (Gen.float_range 0. 400.) Gen.bool)
+    (Gen.pair (Gen.float_range 60. 200.) (Gen.float_range 60. 200.))
+
+(* [clear_of_edges size f] states that the ink of the first mark of the layer
+   [f] lies in its panel, half the axis line's width inside its edges. *)
+let clear_of_edges size f =
+  let d = drawn ~size f and b = (panel ~size f).box in
+  let half = half_axis_line d in
+  let ink = Option.get (Picture.bounds (Picture.group (outermost mark_id d))) in
+  let tol = 1e-9 in
+  at_least ~msg:"left" float_exact
+    ~than:(Box2.minx b +. half -. tol)
+    (Box2.minx ink);
+  at_most ~msg:"right" float_exact
+    ~than:(Box2.maxx b -. half +. tol)
+    (Box2.maxx ink);
+  at_least ~msg:"bottom" float_exact
+    ~than:(Box2.miny b +. half -. tol)
+    (Box2.miny ink);
+  at_most ~msg:"top" float_exact
+    ~than:(Box2.maxy b -. half +. tol)
+    (Box2.maxy ink)
+
+(* Dots at the corners and the centre of their domains. *)
+let ink_law (symbol, (area, stroked), (w, h)) =
+  cover "a dot of more than 200 square points" (area > 200.);
+  cover "a stroked dot" stroked;
+  let stroke = if stroked then Some (const Color.red) else None in
+  let f =
+    layer
+      [
+        dot ?stroke ~symbol:(const symbol) ~size:(const area)
+          ~x:(at4 "x" [| 0.; 4.; 0.; 4.; 2. |])
+          ~y:(at4 "y" [| 0.; 4.; 4.; 0.; 2. |])
+          ();
+        frame ();
+      ]
+  in
+  clear_of_edges (Size.panels w h) f
+
+let gen_reaching =
+  let at = Gen.float_range 0. 4. in
+  Gen.map
+    (fun (r, ps) ->
+      let xs, ys = List.split (Array.to_list ps) in
+      (r, Array.of_list xs, Array.of_list ys))
+    (Gen.pair (Gen.float_range 0. 10.)
+       (Gen.array ~size:(Gen.int_range 1 4) (Gen.pair at at)))
+
+(* On a side [l] long with rooms [a] and [b], the mark covering [lo] to [hi]
+   asks [a + lo (l - a - b) >= r] and [b + (1 - hi) (l - a - b) >= r], [r] its
+   reach and half the axis line; each room is [0.] or meets its ask exactly. *)
+let least_law (r, xs, ys) =
+  let f = reaching r xs ys in
+  let d = drawn f and p = panel f in
+  let r' = if r > 0. then r +. half_axis_line d else 0. in
+  let lo a = Array.fold_left Float.min 4. a /. 4.
+  and hi a = Array.fold_left Float.max 0. a /. 4. in
+  cover "a room" (List.exists (fun x -> x > 0.) (rooms p));
+  cover "a side without one" (List.exists (fun x -> x = 0.) (rooms p));
+  let side msg room cover d =
+    at_least ~msg float_exact ~than:(r' -. 1e-9) (room +. (cover *. d));
+    if room > 0. then equal ~msg near r' (room +. (cover *. d))
+  in
+  let b = p.box and dm = p.domain in
+  match rooms p with
+  | [ left; right; bottom; top ] ->
+      side "left" left (lo xs) (Box2.w dm);
+      side "right" right (1. -. hi xs) (Box2.w dm);
+      side "bottom" bottom (lo ys) (Box2.h dm);
+      side "top" top (1. -. hi ys) (Box2.h dm);
+      equal ~msg:"the box" (pair near near) (100., 100.) (Box2.w b, Box2.h b)
+  | _ -> failf "four rooms"
+
+let monotone_law ((r, xs, ys), (r', xs', ys')) =
+  let a = reaching r xs ys and b = reaching r' xs' ys' in
+  let one = rooms (panel a) and both = rooms (panel (layer [ a; b ])) in
+  List.iter2 (fun x y -> at_least float_exact ~than:(x -. 1e-9) y) one both;
+  equal ~msg:"a mark of reach 0" (list near) one
+    (rooms (panel (layer [ a; reaching 0. xs' ys' ])))
+
+let rooms_group =
+  group "rooms"
+    [
+      prop "a dot's ink lies in the panel, clear of the axis line" gen_ink
+        ink_law;
+      prop "the rooms are the least that hold a mark's ink" gen_reaching
+        least_law;
+      prop "adding a mark shrinks no room, and one of reach 0 changes none"
+        (Gen.pair gen_reaching gen_reaching)
+        monotone_law;
+      test "stroked cells on bands of no padding lie clear of the axis line"
+        (fun () ->
+          let bands = Scale.band ~padding:0. () in
+          let names = [| "a"; "b"; "a"; "b" |]
+          and rows = [| "p"; "p"; "q"; "q" |] in
+          clear_of_edges (Size.panels 80. 80.)
+            (layer
+               [
+                 rect
+                   ~x:(strings ~scale:bands names)
+                   ~y:(strings ~scale:(Scale.band ~padding:0. ()) rows)
+                   ~stroke:(const Color.red) ();
+               ]));
+      cases "a side whose marks all have reach 0 keeps no room" ~id:fst
+        [
+          ("bars", rect ~x:(strings [| "a"; "b" |]) ~y:(at4 "y" [| 0.; 4. |]) ());
+          ( "an area",
+            area ~x:(at4 "x" [| 0.; 4. |]) ~y:(at4 "y" [| 0.; 4. |]) () );
+          ("an image", image (Nx.zeros Nx.uint8 [| 2; 2 |]));
+          ( "a mark that states no reach",
+            Mark.v ~name:"m"
+              [
+                Mark.bind Role.x (at4 "x" [| 0.; 4. |]);
+                Mark.bind Role.y (at4 "y" [| 0.; 4. |]);
+              ]
+              (fun _ -> Picture.empty) );
+        ]
+        (fun (_, f) ->
+          let p = panel f in
+          equal (list near) (corners p.box) (corners p.domain));
+      test "a scale shared down a column keeps one room in each panel"
+        (fun () ->
+          let f =
+            grid
+              [
+                [ reaching 5. [| 0.; 4. |] [| 0.; 4. |] ];
+                [
+                  area ~x:(at4 "x" [| 1.; 3. |]) ~y:(num (f64 [| 1.; 2. |])) ();
+                ];
+              ]
+            |> share [ ("x", `Shared) ]
+          in
+          match Layout.panels (layout (Size.panels 100. 50.) (resolve f)) with
+          | [ a; b ] ->
+              equal (pair near near)
+                (Box2.minx a.domain, Box2.maxx a.domain)
+                (Box2.minx b.domain, Box2.maxx b.domain);
+              less near ~than:(Box2.w a.box) (Box2.w a.domain)
+          | ps -> failf "%d panels" (List.length ps));
+      test "a panel grows to hold its rooms, and a figure too small raises"
+        (fun () ->
+          let f = reaching 30. [| 0.; 4. |] [| 0.; 4. |] in
+          let p = panel ~size:(Size.panels 10. 10.) f in
+          let least = 2. *. (30. +. half_axis_line (drawn f)) in
+          equal (pair near near) (least, least) (Box2.w p.box, Box2.h p.box);
+          raises_match (Exn.invalid_arg ~sub:"the figure needs") (fun () ->
+              layout (Size.figure 50. 50.) (resolve f)));
+      test "a reach reads a size at the larger end of its range" (fun () ->
+          let seen = ref [] in
+          let reach r =
+            seen := Option.get (Mark.get r Role.size) :: !seen;
+            0.
+          in
+          let f =
+            Mark.v ~name:"m" ~reach
+              [
+                Mark.bind Role.x (at4 "x" [| 0.; 4. |]);
+                Mark.bind Role.size
+                  (num
+                     ~scale:(Scale.linear ~areas:(10., 50.) ())
+                     (f64 [| 1.; 2. |]));
+              ]
+              (fun _ -> Picture.empty)
+          in
+          ignore (panel f);
+          equal (list floats) [ [| 50. |] ] !seen);
+      test "a reach is the greatest over the symbols of the mark" (fun () ->
+          let reach r =
+            match Mark.get r Role.symbol with
+            | Some [| s |] when Symbol.equal s Symbol.square -> 7.
+            | Some _ | None -> 3.
+          in
+          let symbols =
+            Scale.band ~symbols:[| Symbol.circle; Symbol.square |] ()
+          in
+          let f =
+            Mark.v ~name:"m" ~reach
+              [
+                Mark.bind Role.x (at4 "x" [| 0.; 4. |]);
+                Mark.bind Role.y (at4 "y" [| 2.; 2. |]);
+                Mark.bind Role.symbol (strings ~scale:symbols [| "a"; "b" |]);
+              ]
+              (fun _ -> Picture.empty)
+          in
+          let p = panel f in
+          let r = 7. +. half_axis_line (drawn f) in
+          equal (list near) [ r; r; 0.; 0. ] (rooms p));
+      test "Mark.panel_domain is the panel's domain in its normalised positions"
+        (fun () ->
+          let seen = ref [] in
+          let f =
+            layer
+              [
+                reaching 5. [| 0.; 4. |] [| 0.; 4. |];
+                Mark.v ~name:"m"
+                  [ Mark.bind Role.x (at4 "x" [| 1. |]) ]
+                  (fun r ->
+                    seen := Mark.panel_domain r :: !seen;
+                    Picture.empty);
+              ]
+          in
+          ignore (drawn f);
+          let p = panel f in
+          let b = p.box and d = p.domain in
+          let u x = (x -. Box2.minx b) /. Box2.w b
+          and v y = (y -. Box2.miny b) /. Box2.h b in
+          equal
+            (list (list near))
+            [
+              [
+                u (Box2.minx d);
+                v (Box2.miny d);
+                u (Box2.maxx d);
+                v (Box2.maxy d);
+              ];
+            ]
+            (List.map corners !seen));
+    ]
+
 let marks_v =
   group "Mark.v"
     [
@@ -5369,6 +5666,7 @@ let () =
                prop "the shape of a mark drawn is Mark.broadcast's" gen_channel
                  broadcast_law;
              ];
+           rooms_group;
            marks_v;
            drawings;
            draws;

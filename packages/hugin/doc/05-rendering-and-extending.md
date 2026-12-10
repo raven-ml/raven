@@ -33,7 +33,7 @@ module Data :
 val fig : Hugin.t =
 ```
 
-![Figure of line marks](05-rendering-and-extending.figures/7efd6e85b4b99a55708ee048945facc2.svg)
+![Figure of line marks](05-rendering-and-extending.figures/31604f436aac8f0dcb7e72a32e3bec49.svg)
 
 ## Three stages
 
@@ -153,7 +153,7 @@ val smoothing : float Hugin.View.key = <abstr>
 val live : Hugin.t =
 ```
 
-![Figure of line marks](05-rendering-and-extending.figures/bdac74bbb49875dc676278fc4a833c7c.svg)
+![Figure of line marks](05-rendering-and-extending.figures/4bc23d09415e91250389fc449145832e.svg)
 
 Every continuous scale has a zoom key without declaring one. Its value sets
 the scale's domain in place of the fitted one:
@@ -178,13 +178,17 @@ rows as a picture. `Mark.v` makes one, and the built-in marks are made the
 same way. This mark draws a needle at each point, in the direction of an
 angle that reads no scale. Its angle turns counter-clockwise on the page, as
 the built-in marks' do, so the needle's end lies at x plus the cosine and y
-plus the sine:
+plus the sine. Its reach, 10.5 points, the needle and half its stroke, tells
+the layout how far its ink lies from its points, and each panel keeps that
+room at the ends of its axes, so a needle at an end of the domain stays
+inside the panel:
 
 ```ocaml {.run}
 let angle = Role.value ~name:"angle"
 
 let needles ~x ~y ~angle:a () =
   Mark.v ~name:"needles"
+    ~reach:(fun _ -> 10.5)
     [ Mark.bind Role.x x; Mark.bind Role.y y; Mark.bind angle a ]
     (fun rows ->
       let xs, ys = Mark.points rows in
@@ -214,7 +218,7 @@ val needles :
 val needles_figure : Hugin.t =
 ```
 
-![Figure of needles marks](05-rendering-and-extending.figures/52b462aa31e6b9c32969fdc51a9ce373.svg)
+![Figure of needles marks](05-rendering-and-extending.figures/f72dd47bfa9696584fbec2ea2e648589.svg)
 
 `Mark.points` gives each row's point on the page, in points, with the y
 axis pointing up. A dropped row, or one outside the domain, is at NaN, and a
@@ -228,4 +232,4 @@ scales.
 let () = List.iter Sys.remove [ "smoothed.png"; "zoomed.png" ]
 ```
 
-<!-- quill e20b51a1d512cedc11234ecdae76a58a -->
+<!-- quill df21965cefaa9b5e5d403d57ded8dc31 -->

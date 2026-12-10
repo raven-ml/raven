@@ -3,6 +3,8 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+module P2 = Hugin_gg.P2
+module Box2 = Hugin_gg.Box2
 module Color = Hugin_gg.Color
 module Text = Hugin_text.Text
 module Scale = Hugin_kit.Scale
@@ -203,18 +205,26 @@ let step levels u =
   let k = find 0 (Array.length levels - 1) in
   (levels.(k) +. levels.(k + 1)) /. 2.
 
-(* [base ctx ~stroked use range i] is how a role of [use] maps the values of the
-   scale [i], [None] where they are missing, and the value of a missing one. *)
+(* [base ctx ~stroked ~steps ~room use range i] is how a role of [use] maps the
+   values of the scale [i], [None] where they are missing, and the value of a
+   missing one. A position maps them onto the panel's side less the rooms
+   [room], as fractions of the side. With [steps] false a stepped scale's values
+   are mapped as they are, without stepping. *)
 let base : type r.
     ctx ->
     stroked:bool ->
+    ?steps:bool ->
+    ?room:float * float ->
     Role.use ->
     r Role.range ->
     int ->
     (r range * r) option =
- fun ctx ~stroked use range i ->
+ fun ctx ~stroked ?(steps = true) ?(room = (0., 0.)) use range i ->
   let (F f) = ctx.scales.(i) in
-  let step = match levels ctx i with None -> Fun.id | Some l -> step l in
+  let step =
+    if not steps then Fun.id
+    else match levels ctx i with Some l -> step l | None -> Fun.id
+  in
   let finite g =
     By_value (fun u -> if Float.is_nan u then None else Some (g (step u)))
   in
@@ -255,8 +265,10 @@ let base : type r.
         | Encoding { map = Area; _ } -> lerp areas
         | Encoding { map = Width; _ } ->
             lerp (em ctx (fst width_em), em ctx (snd width_em))
-        | Encoding { map = Color | Shape | Pattern; _ }
-        | Position _ | Facet _ | Value ->
+        | Position _ ->
+            let a, b = room in
+            lerp (a, 1. -. b)
+        | Encoding { map = Color | Shape | Pattern; _ } | Facet _ | Value ->
             Fun.id
       in
       Some (finite g, Float.nan)
@@ -345,13 +357,34 @@ let ticks ctx i =
   Array.of_list
     (List.map (fun (t : Ticks.tick) -> t.position) ctx.frozen.(i).major)
 
-(* [scaled ctx ~stroked rd (B b as bd) index sel i] is, if the role of [b] maps
-   the scale [i], the column of [b] at the rows [sel] on it, and the rows it
-   misses. *)
-let scaled ?(stack : (float array * float array) option) ctx ~stroked rd
+(* [position_room rooms use i] is the rooms that a position of [use] keeps on
+   the scale [i], none for another role. *)
+let position_room rooms (use : Role.use) i =
+  match use with
+  | Position { axis; _ } -> rooms i axis
+  | Facet _ | Encoding _ | Value -> (0., 0.)
+
+(* [scaled ctx ~stroked ~rooms rd (B b as bd) index sel i] is, if the role of
+   [b] maps the scale [i], the column of [b] at the rows [sel] on it, and the
+   rows it misses. A position's values, zero, starts and band are in the panel's
+   normalised positions, which keep [rooms i axis]. *)
+let scaled ?(stack : (float array * float array) option) ctx ~stroked ~rooms rd
     (B b as bd) index sel i =
   let (F f as s) = ctx.scales.(i) in
-  match base ctx ~stroked b.role.use b.role.range i with
+  let room = position_room rooms b.role.use i in
+  let place = lerp (fst room, 1. -. snd room) in
+  let column ?norm ?fn ?ticks ?cats ?band ?zero ?start role values =
+    match b.role.use with
+    | Position _ ->
+        let width w = w *. (1. -. fst room -. snd room) in
+        column ?norm ?fn ?ticks ?cats ?band:(Option.map width band)
+          ?zero:(Option.map place zero)
+          ?start:(Option.map (Array.map place) start)
+          role values
+    | Facet _ | Encoding _ | Value ->
+        column ?norm ?fn ?ticks ?cats ?band ?zero ?start role values
+  in
+  match base ctx ~stroked ~room b.role.use b.role.range i with
   | None -> None
   | Some (range, missing) -> (
       let g = mapping b.ch and ticks = ticks ctx i in
@@ -530,7 +563,28 @@ let stacked ctx rd (st : Stacked.t) reads =
            ~keys:(List.map key st.keys))
   | Counts _ | Positions _ | Codes _ -> None
 
-let rows ?only ctx rd ~id projection ~axes ~warn reads sel =
+let unit_square = Box2.v 0. 0. 1. 1.
+
+(* [cut m ~rooms reads] is where the rows of [m] are cut: along each axis, the
+   image of the domain of the scale its first position there reads, and the unit
+   square along an axis it positions on no scale. *)
+let cut m ~rooms reads =
+  let along axis =
+    let rec go index = function
+      | [] -> (0., 1.)
+      | B b :: rest -> (
+          match (b.role.use, reads.(index), Channel.constant b.ch) with
+          | Role.Position p, Some i, None when p.axis = axis ->
+              let a, b = rooms i axis in
+              (a, 1. -. b)
+          | _ -> go (index + 1) rest)
+    in
+    go 0 m.bindings
+  in
+  let x0, x1 = along Role.X and y0, y1 = along Role.Y in
+  Box2.of_pts (P2.v x0 y0) (P2.v x1 y1)
+
+let rows ?only ctx rd ~id projection ~axes ~domain ~rooms ~warn reads sel =
   let m = rd.mark and stroked = stroked rd.mark in
   let n = count m.shape sel in
   let dropped = Array.make n false in
@@ -556,7 +610,7 @@ let rows ?only ctx rd ~id projection ~axes ~warn reads sel =
         let col, miss =
           match
             Option.bind reads.(index)
-              (scaled ?stack ctx ~stroked rd bd index sel)
+              (scaled ?stack ctx ~stroked ~rooms rd bd index sel)
           with
           | Some col -> col
           | None -> unscaled ctx rd bd index sel
@@ -584,6 +638,8 @@ let rows ?only ctx rd ~id projection ~axes ~warn reads sel =
       theme = ctx.theme;
       projection;
       axes;
+      domain;
+      cut = cut m ~rooms reads;
       cols;
       dropped;
       edges = m.edges;
@@ -642,8 +698,87 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
     theme = ctx.theme;
     projection;
     axes = (None, None);
+    domain = unit_square;
+    cut = unit_square;
     cols = List.filter_map Fun.id (List.mapi col m.bindings);
     dropped = [| false |];
     edges = (None, None);
     warn;
   }
+
+(* The reach of a mark *)
+
+(* [reach_rows ctx m ~id proj ~warn reads] is the rows a mark's reach is called
+   on: one row per symbol its symbol role gives, or one, in which each role of
+   float range reading a scale takes the larger end of its range, constants keep
+   theirs, a colour reading a scale takes the ink at half its opacity, and other
+   roles are unbound. *)
+let reach_rows ctx m ~id projection ~warn reads =
+  let stroked = stroked m in
+  let ink () =
+    let ink = Theme.ink ctx.theme in
+    Color.with_alpha (Color.alpha ink *. neutral_alpha) ink
+  in
+  let col index (B b) =
+    match (Channel.constant b.ch, reads.(index)) with
+    | Some v, _ -> `Col (column b.role [| v |])
+    | None, None -> `None
+    | None, Some i -> (
+        match b.role.use with
+        | Position _ | Facet _ -> `None
+        | Encoding _ | Value -> (
+            match b.role.range with
+            | Role.Floats -> (
+                match
+                  base ctx ~stroked ~steps:false b.role.use b.role.range i
+                with
+                | None -> `None
+                | Some (range, missing) ->
+                    let f = fn ctx.scales.(i) range missing (mapping b.ch) in
+                    `Col (column b.role [| Float.max (f 0.) (f 1.) |]))
+            | Role.Colors -> `Col (column b.role [| ink () |])
+            | Role.Symbols -> (
+                match base ctx ~stroked b.role.use b.role.range i with
+                | Some (By_index t, _) ->
+                    let g = mapping b.ch in
+                    let symbols =
+                      Array.fold_left
+                        (fun acc s ->
+                          let s = g s in
+                          if List.exists (Symbol.equal s) acc then acc
+                          else acc @ [ s ])
+                        [] t
+                    in
+                    `Symbols (List.map (fun s -> column b.role [| s |]) symbols)
+                | Some (By_value _, _) | None -> `None)
+            | Role.Texts | Role.Dashes | Role.Panels | Role.Param _ -> `None))
+  in
+  let cols = List.mapi col m.bindings in
+  let fixed =
+    List.filter_map
+      (function `Col c -> Some c | `None | `Symbols _ -> None)
+      cols
+  in
+  let row cols =
+    {
+      Rows.id;
+      shape = [| 1 |];
+      index = [| 0 |];
+      theme = ctx.theme;
+      projection;
+      axes = (None, None);
+      domain = unit_square;
+      cut = unit_square;
+      cols;
+      dropped = [| false |];
+      edges = (None, None);
+      warn;
+    }
+  in
+  match
+    List.find_map
+      (function `Symbols s -> Some s | `Col _ | `None -> None)
+      cols
+  with
+  | None | Some [] -> [ row fixed ]
+  | Some symbols -> List.map (fun s -> row (s :: fixed)) symbols

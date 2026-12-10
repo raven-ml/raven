@@ -576,6 +576,10 @@ The changes most ported code meets:
 
 New:
 
+- A panel keeps a room at each end of its scales for the ink of marks drawn
+  there, so a dot at a domain's end lies inside the panel, clear of the axis.
+  `Mark.v ~reach` states a custom mark's ink; `Mark.panel_domain` and
+  `Layout.panel`'s `domain` give the area that positions map to.
 - A fitted domain rounds outward only while the data cover three quarters of
   it, so data from 9 to 11 on `Scale.log ()` keep that domain, where they took
   1 to 100. A log scale takes whole powers when they pass, else its tick values.

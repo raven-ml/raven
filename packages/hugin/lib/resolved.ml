@@ -36,6 +36,7 @@ type 'd member = {
   m_d : 'd data;
   m_imply : 'd Scale.t option;
   m_guide : bool option;
+  m_hull : ('d * 'd) option;
 }
 
 type reading =
@@ -86,6 +87,7 @@ let readings_of pid occ =
                        m_d = d;
                        m_imply = b.imply;
                        m_guide = b.guide;
+                       m_hull = None;
                      };
                    kind = kind d.lift;
                    mapped = is_map b.ch;
@@ -462,6 +464,19 @@ let fit_scale : type d.
         spec
   | Categories ->
       Scale.fit (Some (Scale.Categories (categories name ms summary_of))) spec
+
+(* [with_hulls kind ms summary_of] is [ms], each with the hull of its values. *)
+let with_hulls : type d.
+    d kind -> d member list -> (occ -> id -> Summary.t) -> d member list =
+ fun kind ms summary_of ->
+  let hull (m : d member) : (d * d) option =
+    let s = summary_of m.m_occ m.m_pid in
+    match kind with
+    | Quantities -> List.assoc_opt m.m_index s.Summary.hulls
+    | Instants -> List.assoc_opt m.m_index s.Summary.spans
+    | Categories -> None
+  in
+  List.map (fun m -> { m with m_hull = hull m }) ms
 
 type fitted =
   | F : {
@@ -948,7 +963,8 @@ let afresh view figure =
       base
   in
   let fit summary_of (F f) =
-    F { f with scale = fit_scale f.kind f.name f.members f.spec summary_of }
+    let scale = fit_scale f.kind f.name f.members f.spec summary_of in
+    F { f with members = with_hulls f.kind f.members summary_of; scale }
   in
   let per_panel (F f) = match f.key with Panels_of _ -> true | _ -> false in
   (* Categorical scales first, since facets make panels. *)

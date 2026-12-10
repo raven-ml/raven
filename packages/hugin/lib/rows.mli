@@ -48,6 +48,13 @@ type t = {
   projection : Coord.projection;
   axes : fitted option * fitted option;
       (** The fitted scales that the panel's channels on x and y read. *)
+  domain : Hugin_gg.Box2.t;
+      (** The normalised positions onto which the panel maps the domains of
+          [axes]: the unit square less their rooms. *)
+  cut : Hugin_gg.Box2.t;
+      (** Where {!points} and {!project} cut: along an axis the mark positions
+          on a scale, the image of that scale's domain, and the unit square
+          along another. *)
   cols : col list;
   dropped : bool array;
   edges : int option * int option;

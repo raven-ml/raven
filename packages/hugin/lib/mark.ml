@@ -43,6 +43,7 @@ let points = Rows.points
 let extent = Rows.extent
 let edges = Rows.edges
 let projection (r : rows) = r.Rows.projection
+let panel_domain (r : rows) = r.Rows.domain
 let project = Rows.project
 let series = Rows.series
 let theme (r : rows) = r.Rows.theme
@@ -56,5 +57,6 @@ let cells = Cells
 let raster = Raster
 let broadcast ?shape bindings = broadcast_shape "Mark.broadcast" ?shape bindings
 
-let v ~name ?reduce ?coord ?shape ?swatch bindings draw =
-  Mark (make_mark "Mark.v" ~name ?reduce ?coord ?shape ?swatch bindings draw)
+let v ~name ?reduce ?coord ?shape ?swatch ?reach bindings draw =
+  Mark
+    (make_mark "Mark.v" ~name ?reduce ?coord ?shape ?swatch ?reach bindings draw)

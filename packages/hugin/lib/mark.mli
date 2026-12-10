@@ -42,6 +42,7 @@ val points : rows -> float array * float array
 val extent : rows -> [ `X | `Y ] -> float array * float array
 val edges : rows -> [ `X | `Y ] -> int option
 val projection : rows -> Coord.projection
+val panel_domain : rows -> Hugin_gg.Box2.t
 val project : rows -> Path.t -> Path.t
 val series : rows -> rows list
 val theme : rows -> Theme.t
@@ -75,6 +76,7 @@ val v :
   ?coord:Coord.t ->
   ?shape:int array ->
   ?swatch:(rows -> Picture.t) ->
+  ?reach:(rows -> float) ->
   binding list ->
   (rows -> Picture.t) ->
   Figure.t

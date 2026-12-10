@@ -32,6 +32,7 @@ type mark = {
   coord : Coord.t option;
   swatch : (rows -> Picture.t) option;
   given : binding list;
+  reach : (rows -> float) option;
   bindings : binding list;
   edges : int option * int option;
   draw : rows -> Picture.t;
@@ -103,6 +104,7 @@ let equal_mark (m : mark) (m' : mark) =
   && Option.equal Coord.equal m.coord m'.coord
   && Array.equal Int.equal m.shape m'.shape
   && Option.equal ( == ) m.swatch m'.swatch
+  && Option.equal ( == ) m.reach m'.reach
   && m.draw == m'.draw
   && List.equal equal_binding m.given m'.given
 
@@ -453,7 +455,7 @@ let broadcast_shape fn ?shape given =
   check_cells fn s cells;
   s
 
-let make_mark fn ~name ?reduce ?coord ?shape ?swatch given draw =
+let make_mark fn ~name ?reduce ?coord ?shape ?swatch ?reach given draw =
   let rec distinct = function
     | [] -> ()
     | b :: rest ->
@@ -479,6 +481,7 @@ let make_mark fn ~name ?reduce ?coord ?shape ?swatch given draw =
     reduce;
     coord;
     swatch;
+    reach;
     given;
     bindings;
     edges = (along "x", along "y");

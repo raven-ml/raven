@@ -56,6 +56,182 @@ let margin_em = 0.5 (* Around the page. *)
 let horizontal = Guide.horizontal
 let longest = Guide.longest
 
+(* Rooms
+
+   A panel maps the domain of each scale it positions on along a side onto that
+   side less a room at each end, which holds the ink of the marks reaching
+   past their positions. A mark that covers the normalised positions [lo] to
+   [hi] of a scale, its ink reaching [r] past them, asks of a side [l] long
+   with rooms [a] at its low end and [b] at its high end
+
+   {v
+   a +. (lo *. (l -. a -. b)) >= r      b +. ((1. -. hi) *. (l -. a -. b)) >= r
+   v}
+
+   The rooms of a scale's side are the least that meet the asks of every mark
+   reading it in every panel, so a scale shared by the panels of a track keeps
+   each of its values at one place in each. They depend on the side's length
+   alone: data hulls and reaches are read once, before any length is known. *)
+
+(* What a mark asks of the ends of a scale's side: room for ink reaching [r]
+   past the normalised positions [lo] to [hi], in points. *)
+type ask = { lo : float; hi : float; r : float }
+
+(* The asks on a scale's sides along x and y, per scale. *)
+type asks = (ask list * ask list) array
+
+let asks_on (asks : asks) i (axis : Role.axis) =
+  let x, y = asks.(i) in
+  match axis with X -> x | Y -> y
+
+(* [rooms_at asks d] is the least rooms that meet [asks] where the domain maps
+   onto [d] points: each ask holds at its own ends, [r -. lo *. d] at the low
+   end and [r -. (1. -. hi) *. d] at the high one. *)
+let rooms_at asks d =
+  List.fold_left
+    (fun (a, b) k ->
+      ( Float.max a (k.r -. (k.lo *. d)),
+        Float.max b (k.r -. ((1. -. k.hi) *. d)) ))
+    (0., 0.) asks
+
+(* [side_of asks d] is the least length of a side whose domain maps onto [d]
+   points: [d] and the rooms at [d]. It never decreases with [d]: where the
+   rooms of one ask bind, it grows as [hi -. lo], and two asks binding at
+   opposite ends have [lo] of the low one below [hi] of the high one. *)
+let side_of asks d =
+  if not (Float.is_finite d) then d
+  else
+    let a, b = rooms_at asks d in
+    d +. a +. b
+
+(* [least_side asks] is the least length of a side that holds the rooms of
+   [asks]: at it the domain maps to a point, and every ask's ink lies in both
+   rooms. *)
+let least_side asks = side_of asks 0.
+
+(* Bisecting an image's length to the floats' precision takes at most this many
+   halvings over the lengths a figure takes. *)
+let length_rounds = 128
+
+(* [room asks l] is the least rooms at the low and high ends of a side [l] long
+   that meet [asks]: those at the longest image [d] with [side_of asks d <= l],
+   which [side_of] never decreasing lets a bisection find. A side too short for
+   them keeps [r] at each end. *)
+let room asks l =
+  if asks = [] then (0., 0.)
+  else if not (l > least_side asks) then rooms_at asks 0.
+  else
+    let rec go k lo hi =
+      let mid = lo +. ((hi -. lo) /. 2.) in
+      if k = 0 || mid <= lo || mid >= hi then lo
+      else if side_of asks mid <= l then go (k - 1) mid hi
+      else go (k - 1) lo mid
+    in
+    rooms_at asks (if side_of asks l <= l then l else go length_rounds 0. l)
+
+(* [image ~slack asks l] is the length onto which a side [l] long maps its
+   domain: none within the rounding of [l] or [slack], as at the least length
+   of a domain whose ends both reach an edge. *)
+let image ?(slack = 0.) asks l =
+  let a, b = room asks l in
+  let d = l -. a -. b in
+  if d <= Float.max slack (4. *. Float.epsilon *. l) then 0. else d
+
+(* [cover (F f) mine] is the interval of the normalised positions of [f] that
+   the values of its member [mine] picks cover, clamped to the domain: their
+   hull, with [0.] for a length that starts at it, and the bands of the
+   first and last categories of a band scale. *)
+let cover (F f) (mine : Common.id * Common.id * int) =
+  let mid, pid, j = mine in
+  let member m =
+    Nx.Ptree.Path.equal m.m_occ.mid mid
+    && Nx.Ptree.Path.equal m.m_pid pid
+    && m.m_index = j
+  in
+  let clamp u = Float.max 0. (Float.min 1. u) in
+  let span u v =
+    if Float.is_nan u || Float.is_nan v then None
+    else Some (clamp (Float.min u v), clamp (Float.max u v))
+  in
+  match (f.kind, List.find_opt member f.members) with
+  | _, None -> None
+  | Channel.Quantities, Some m -> (
+      match m.m_hull with
+      | None -> None
+      | Some (lo, hi) ->
+          let u = Scale.normalize f.scale lo
+          and v = Scale.normalize f.scale hi in
+          let starts =
+            match m.m_imply with Some s -> Scale.sets Zero s | None -> false
+          in
+          if starts then
+            let z = Read.zero f.scale in
+            span (Float.min z (Float.min u v)) (Float.max z (Float.max u v))
+          else span u v)
+  | Channel.Instants, Some m -> (
+      match m.m_hull with
+      | None -> None
+      | Some (lo, hi) ->
+          span (Scale.normalize f.scale lo) (Scale.normalize f.scale hi))
+  | Channel.Categories, Some _ -> (
+      match List.length (category_names f.scale) with
+      | 0 -> None
+      | n ->
+          let u = Scale.normalize_index f.scale 0
+          and v = Scale.normalize_index f.scale (n - 1)
+          and half = Scale.bandwidth f.scale /. 2. in
+          span (Float.min u v -. half) (Float.max u v +. half))
+
+(* [gather theme r scales] is the asks on the sides of each of [scales], those
+   of the figure [r]. A mark asks room on a scale its positions read when its
+   reach is positive, for its reach and half the line drawn on the panel's
+   edge, which its ink then clears. *)
+let reading mid f =
+  try f () with Invalid_argument msg -> err "layout" "%a: %s" pp_id mid msg
+
+let gather theme (r : Resolved.t) scales : asks =
+  let ctx = { Read.theme; scales; frozen = [||] } in
+  let line = Theme.size theme *. Guide.rule_em /. 2. in
+  let table = Array.make (Array.length scales) ([], []) in
+  let add i (axis : Role.axis) k =
+    let x, y = table.(i) in
+    table.(i) <- (match axis with X -> (k :: x, y) | Y -> (x, k :: y))
+  in
+  let proj = Coord.project (Coord.cartesian ()) (Box2.v 0. 0. 1. 1.) in
+  let occ pid (p : Resolved.panel) (o : occ) =
+    match (o.mark.reach, find_path o.mid p.reads) with
+    | None, _ | _, None -> ()
+    | Some reach, Some reads ->
+        let reach =
+          reading o.mid (fun () ->
+              let rows =
+                Read.reach_rows ctx o.mark ~id:o.mid proj ~warn:ignore reads
+              in
+              (* A result that is not finite counts as [0.]. *)
+              List.fold_left
+                (fun m row ->
+                  let x = reach row in
+                  if Float.is_finite x then Float.max m x else m)
+                0. rows)
+        in
+        if reach > 0. then
+          List.iteri
+            (fun j (B b) ->
+              match (b.role.use, reads.(j)) with
+              | Role.Position { axis; _ }, Some i
+                when Option.is_none (Channel.constant b.ch) -> (
+                  match cover scales.(i) (o.mid, pid, j) with
+                  | None -> ()
+                  | Some (lo, hi) -> add i axis { lo; hi; r = reach +. line })
+              | _ -> ())
+            o.mark.bindings
+  in
+  List.iter
+    (fun (pid, (c : Resolved.cell)) ->
+      List.iter (fun p -> List.iter (occ pid p) c.content.occs) c.panels)
+    r.cells;
+  table
+
 (* Nodes *)
 
 (* A node holds guides of type ['g]: their specifications, then the guides each
@@ -64,7 +240,11 @@ type 'g node =
   | Panel of {
       id : id;
       coord : Coord.t;
-      ratio : float option; (* The height of its data area over its width. *)
+      ratio : float option;
+          (* The height of the image of its y domain over that of its x
+             domain. *)
+      rooms : ask list * ask list; (* Of the scales its axes show. *)
+      least : float * float; (* Its least width and height, for its rooms. *)
       guides : 'g list;
     }
   | Grid of 'g grid
@@ -193,9 +373,9 @@ let default_side : Role.shown -> side = function
   | `Header Role.X -> `Top
   | `Header Role.Y | `Legend -> `Right
 
-(* [panel scales c p] is the facet panel [p] of a cell holding [c], with its
-   axes and headers: explicit, or else the default. *)
-let panel scales (c : content) p =
+(* [panel asks scales c p] is the facet panel [p] of a cell holding [c], with
+   its axes and headers: explicit, or else the default. *)
+let panel asks scales (c : content) p =
   let axis (on : Role.shown) =
     Option.bind (shown c p.reads on) (fun i ->
         let (F f) = scales.(i) in
@@ -257,15 +437,39 @@ let panel scales (c : content) p =
     List.filter_map axis
       [ `Axis Role.X; `Axis Role.Y; `Header Role.X; `Header Role.Y ]
   in
-  Panel { id = p.pnid; coord; ratio; guides }
+  let on axis =
+    Option.fold ~none:[]
+      ~some:(fun i -> asks_on asks i axis)
+      (shown c p.reads (`Axis axis))
+  in
+  (* The least length along [axis] holds the rooms of every scale a position
+     there reads. *)
+  let least (axis : Role.axis) =
+    let of_occ m (o : occ) =
+      match find_path o.mid p.reads with
+      | None -> m
+      | Some reads ->
+          List.fold_left Float.max m
+            (List.mapi
+               (fun j (B b) ->
+                 match (b.role.use, reads.(j)) with
+                 | Role.Position { axis = a; _ }, Some i when a = axis ->
+                     least_side (asks_on asks i axis)
+                 | _ -> 0.)
+               o.mark.bindings)
+    in
+    List.fold_left of_occ 0. c.occs
+  in
+  let rooms = (on Role.X, on Role.Y) and least = (least Role.X, least Role.Y) in
+  Panel { id = p.pnid; coord; ratio; rooms; least; guides }
 
 (* [content r scales pid c] is the panel of the cell [pid], or the grid of its
    facet panels: one column per category of its fx scale and one row per
    category of its fy scale, or rows of [wrap] panels. *)
-let content (r : Resolved.t) scales pid c =
+let content (r : Resolved.t) asks scales pid c =
   let cell = Option.get (find_path pid r.cells) in
   match cell.panels with
-  | [ p ] when Nx.Ptree.Path.equal p.pnid pid -> panel scales c p
+  | [ p ] when Nx.Ptree.Path.equal p.pnid pid -> panel asks scales c p
   | ps ->
       let scale i = Option.map (fun i -> scales.(i)) i in
       let count i =
@@ -287,16 +491,16 @@ let content (r : Resolved.t) scales pid c =
       in
       let cell p =
         let r0, c0 = at p in
-        { r0; c0; nr = 1; nc = 1; node = panel scales c p }
+        { r0; c0; nr = 1; nc = 1; node = panel asks scales c p }
       in
       let widths = Array.make ncols 1. and heights = Array.make nrows 1. in
       Grid { id = pid; widths; heights; cells = List.map cell ps; guides = [] }
 
 let weights n = function None -> Array.make n 1. | Some ws -> Array.of_list ws
 
-(* [of_shaped r scales id s] is the node of [s], titled by its figure titles,
-   the innermost first. *)
-let rec of_shaped r scales id s =
+(* [of_shaped r asks scales id s] is the node of [s], titled by its figure
+   titles, the innermost first. *)
+let rec of_shaped r asks scales id s =
   let titles =
     List.rev_map
       (fun (align, text) ->
@@ -305,12 +509,12 @@ let rec of_shaped r scales id s =
   in
   match s.body with
   | Single c -> (
-      match content r scales id c with
+      match content r asks scales id c with
       | Panel p -> Panel { p with guides = p.guides @ titles }
       | Grid g -> Grid { g with guides = titles })
   | Arr a ->
       let cell (c : Arrange.cell) =
-        let node = of_shaped r scales c.cid c.s in
+        let node = of_shaped r asks scales c.cid c.s in
         { r0 = c.row; c0 = c.col; nr = c.rows; nc = c.cols; node }
       in
       let widths = weights a.ncols a.widths in
@@ -438,18 +642,18 @@ let rec beside_legends node =
       let cell c = { c with node = beside_legends c.node } in
       Grid { g with cells = List.map cell g.cells; guides = beside g.guides }
 
-(* [build r scales] is the node of [r]: the title of an axis or of headers is on
-   the smallest node holding the panels showing them, and a legend on the
-   smallest node holding the panels its readers lie in, or an inside one on
-   that node's panel at its place. Headers on the left or right read their
-   title themselves, and a y title stands beside its axis where a legend
-   stands on its side of the node: above a column of headers or labels, a
-   title would sit beside the legend's title. A categorical legend
-   whose readers each have the data of a position channel of their mark, whose
-   axis is shown in their panels, is left out: the axis names its categories.
-   An explicit legend, or a mark's, keeps it. *)
-let build (r : Resolved.t) scales =
-  let tree = of_shaped r scales Nx.Ptree.Path.root r.shaped in
+(* [build r asks scales] is the node of [r], its panels keeping the rooms of
+   [asks]: the title of an axis or of headers is on the smallest node holding
+   the panels showing them, and a legend on the smallest node holding the
+   panels its readers lie in, or an inside one on that node's panel at its
+   place. Headers on the left or right read their title themselves, and a y
+   title stands beside its axis where a legend stands on its side of the node:
+   above a column of headers or labels, a title would sit beside the legend's
+   title. A categorical legend whose readers each have the data of a position
+   channel of their mark, whose axis is shown in their panels, is left out: the
+   axis names its categories. An explicit legend, or a mark's, keeps it. *)
+let build (r : Resolved.t) asks scales =
+  let tree = of_shaped r asks scales Nx.Ptree.Path.root r.shaped in
   let titled tree ((scale, side, header), (guides, pids)) =
     let (F f) = scales.(scale) in
     let titles = List.filter_map (fun (g : guide) -> g.title) guides in
@@ -801,12 +1005,19 @@ let spread weights pinned m avail =
   if Array.exists Fun.id free then (l, 0.)
   else (l, Float.max 0. (avail -. sum l))
 
-(* [height r w] is the height of a box of ratio [r] and width [w], and [width r
-   h] the width of one of height [h]: [0.] for a side of zero length, whatever
-   the ratio, so that a ratio of [0.] or [inf] gives a box of no width or no
+(* [height (rx, ry) r w] is the height of a panel of ratio [r] and width [w]
+   whose sides keep the rooms of [rx] and [ry], and [width (rx, ry) r h] the
+   width of one of height [h]: the images of its domains have the ratio [r].
+   A domain whose image has no length maps the other onto none, whatever the
+   ratio, so that a ratio of [0.] or [inf] gives a domain of no width or no
    height instead of NaN. *)
-let height r w = if w = 0. then 0. else r *. w
-let width r h = if h = 0. then 0. else h /. r
+let height (rx, ry) r w =
+  let d = image rx w in
+  side_of ry (if d = 0. then 0. else r *. d)
+
+let width (rx, ry) r h =
+  let d = image ry h in
+  side_of rx (if d = 0. then 0. else d /. r)
 
 (* [shrink base need e target] is the greatest [s] in \[[0];[2{^e}]\] such that
    the rows of lengths [max base.(i) (s *. need.(i))] fit in [target], [need]
@@ -834,12 +1045,16 @@ let shrink base need e target =
   in
   go (Array.mapi (fun i b -> Float.ldexp need.(i) e > b) base) n
 
+(* A panel's aspect: its ratio and the rooms of its sides. *)
+type aspect = { ratio : float; sides : ask list * ask list }
+
 type measured = {
   cgaps : float array;
   rgaps : float array;
   cols_least : float array;
   rows_least : float array; (* Before aspects. *)
-  aspects : (laid cell * float) list; (* Single cells holding panels with one. *)
+  aspects : (laid cell * aspect) list;
+      (* Single cells holding panels with one. *)
 }
 
 type tracks = {
@@ -874,9 +1089,12 @@ let rec natural em unit node b =
       let w, h = needs em p.guides in
       (* A panel with an aspect fits its box in its cell, so the box holds what
          the cell must hold only if both lengths ask for it. *)
+      let lx, ly = p.least in
+      let w = Float.max w lx and h = Float.max h ly in
       match p.ratio with
       | None -> (w, h)
-      | Some r -> (Float.max w (width r h), Float.max h (height r w)))
+      | Some r ->
+          (Float.max w (width p.rooms r h), Float.max h (height p.rooms r w)))
   | Grid g ->
       let m = measure em unit g b in
       let rows = aspect_rows m m.cols_least in
@@ -920,7 +1138,8 @@ and measure em (uw, uh) g b =
     List.filter_map
       (fun (c, _, _) ->
         match c.node with
-        | Panel { ratio = Some r; _ } when c.nr = 1 && c.nc = 1 -> Some (c, r)
+        | Panel { ratio = Some ratio; rooms; _ } when c.nr = 1 && c.nc = 1 ->
+            Some (c, { ratio; sides = rooms })
         | _ -> None)
       cells
   in
@@ -961,11 +1180,12 @@ and aspect_need m cols =
       m.aspects;
     need
   in
-  let plain = fill (fun (c, r) -> height r cols.(c.c0)) in
+  let plain = fill (fun (c, a) -> height a.sides a.ratio cols.(c.c0)) in
   if Float.is_finite (sum plain) then (plain, 0)
   else
-    (* Mantissas and exponents, so that no product leaves the floats. *)
-    let parts (c, r) =
+    (* Mantissas and exponents, so that no product leaves the floats. Rooms, a
+       few points, are lost at these lengths. *)
+    let parts (c, { ratio = r; _ }) =
       let mr, er = if Float.is_finite r then Float.frexp r else (0.5, 1025) in
       let mc, ec = Float.frexp cols.(c.c0) in
       (mr *. mc, er + ec)
@@ -1015,10 +1235,17 @@ let solve_grid em unit g b w h =
     let rows = Array.mapi (fun i b -> tall b need.(i)) m.rows_least in
     let s = Float.min 1. (Float.ldexp s (-k)) in
     let pinned = Array.make nc false and least = Array.copy m.cols_least in
+    (* A panel's width is that at its height shrunk by [s], which past the
+       floats is its width shrunk by [s]: rooms, a few points, are lost
+       there. *)
+    let wide (c, a) =
+      let h = s *. height a.sides a.ratio cols.(c.c0) in
+      if Float.is_finite h then width a.sides a.ratio h else s *. cols.(c.c0)
+    in
     List.iter
-      (fun (c, _) ->
+      (fun ((c, _) as a) ->
         pinned.(c.c0) <- true;
-        least.(c.c0) <- Float.max least.(c.c0) (s *. cols.(c.c0)))
+        least.(c.c0) <- Float.max least.(c.c0) (wide a))
       m.aspects;
     let cols, slack_x = spread g.widths pinned least avail_w in
     done_ cols slack_x rows
@@ -1026,21 +1253,20 @@ let solve_grid em unit g b w h =
 
 (* Placing *)
 
-(* [fit_aspect r box] is the largest box of ratio [r] centred in [box]. A cell's
-   sides are exact only to the rounding of its place on the page, so a height
-   within it of [r] times the width fits that width: else a flat panel would
-   shrink by its rounding over a tiny [r]. Likewise a width within it of the
-   height over [r] fits that height: a tall panel's column, narrower than the
-   rounding of its place, has no width as a box, and its panel would else
-   have no height. *)
-let fit_aspect r box =
+(* [fit_aspect rooms r box] is the largest box of ratio [r] centred in [box],
+   for a panel whose sides keep [rooms]. A cell's sides are exact only to the
+   rounding of its place on the page, so a height within it of the height at
+   the width fits that width: else a flat panel would shrink by its rounding
+   over a tiny [r]. Likewise a width within it of the width at the height fits
+   that height: a tall panel's column, narrower than the rounding of its
+   place, has no width as a box, and its panel would else have no height. *)
+let fit_aspect rooms r box =
   let w = Box2.w box and h = Box2.h box in
   let ulp = 4. *. Float.epsilon *. Float.abs (Box2.maxy box) in
   let ulp_x = 4. *. Float.epsilon *. Float.abs (Box2.maxx box) in
-  let short = r *. w < h -. ulp && h /. r <= w +. ulp_x in
-  let w', h' =
-    if h +. ulp >= r *. w && not short then (w, r *. w) else (h /. r, h)
-  in
+  let hw = height rooms r w and wh = width rooms r h in
+  let short = hw < h -. ulp && wh <= w +. ulp_x in
+  let w', h' = if h +. ulp >= hw && not short then (w, hw) else (wh, h) in
   Box2.v
     (Box2.minx box +. ((w -. w') /. 2.))
     (Box2.miny box +. ((h -. h') /. 2.))
@@ -1051,7 +1277,8 @@ let fit_aspect r box =
 let rec geometry em unit node b box =
   match node with
   | Panel { ratio = None; _ } -> { hull = box; kids = [] }
-  | Panel { ratio = Some r; _ } -> { hull = fit_aspect r box; kids = [] }
+  | Panel { ratio = Some r; rooms; _ } ->
+      { hull = fit_aspect rooms r box; kids = [] }
   | Grid g ->
       let t = solve_grid em unit g b (Box2.w box) (Box2.h box) in
       let starts len gap o =
@@ -1146,6 +1373,37 @@ let guide_length em hull (g : Guide.spec) =
   | Some _ -> em *. Guide.inside_bar_em
   | None -> side_length hull g.side
 
+(* [axis_rooms asks g length] is the rooms the axis [g] keeps along a side
+   [length] long, none for another guide. *)
+let axis_rooms asks (g : Guide.spec) length =
+  match g.kind with
+  | Axis { scale; part = Ticks _; _ } ->
+      let axis : Role.axis = if horizontal g.side then X else Y in
+      room (asks_on asks scale axis) length
+  | Axis _ | Legend _ | Title _ -> (0., 0.)
+
+(* [axis_side asks g d] is the least length of the side of [g] whose domain
+   maps onto [d] points. *)
+let axis_side asks (g : Guide.spec) d =
+  match g.kind with
+  | Axis { scale; part = Ticks _; _ } ->
+      let axis : Role.axis = if horizontal g.side then X else Y in
+      side_of (asks_on asks scale axis) d
+  | Axis _ | Legend _ | Title _ -> d
+
+(* [axis_image asks hull g length] is the length of the image of the domain
+   that the axis [g] shows along its side of [hull], [length] long, none within
+   the rounding of the side's place on the page, and [length] for another
+   guide. *)
+let axis_image asks hull (g : Guide.spec) length =
+  match g.kind with
+  | Axis { scale; part = Ticks _; _ } ->
+      let axis : Role.axis = if horizontal g.side then X else Y in
+      let far = if horizontal g.side then Box2.maxx hull else Box2.maxy hull in
+      let slack = 4. *. Float.epsilon *. Float.abs far in
+      image ~slack (asks_on asks scale axis) length
+  | Axis _ | Legend _ | Title _ -> length
+
 (* Laying out guides *)
 
 (* [span shown hull g length] is the interval along its side that [g] aligns to:
@@ -1207,19 +1465,22 @@ let rec strip = function
       let cell c = { c with node = strip c.node } in
       Grid { g with cells = List.map cell g.cells; guides = [] }
 
-(* [lay em cx slot node geo] is [node] with its guides laid out at the lengths
-   of [geo]: axes and headers first, then the titles, which align to their
-   labels, and legends. [slot x] is the specification of the guide [x], the
-   length its rows wrap at if frozen, and its band if parted; a guide not
-   parted takes a band of its own, numbered by its place. *)
-let lay em cx slot node geo =
+(* [lay em cx asks slot node geo] is [node] with its guides laid out at the
+   lengths of [geo], axes keeping the rooms of [asks]: axes and headers first,
+   then the titles, which align to their labels, and legends. [slot x] is the
+   specification of the guide [x], the length its rows wrap at if frozen, and
+   its band if parted; a guide not parted takes a band of its own, numbered by
+   its place. *)
+let lay em cx asks slot node geo =
   let one hull shown k x =
     let spec, wrap, band = slot x in
     let length = guide_length em hull spec in
     let wrap = Option.value wrap ~default:length in
     let across = across hull spec.side in
     let span = span shown hull spec length in
-    let guide = Guide.lay cx spec ~length ~across ~wrap ~span in
+    let rooms = axis_rooms asks spec length in
+    let side = axis_side asks spec in
+    let guide = Guide.lay cx spec ~length ~rooms ~side ~across ~wrap ~span in
     { guide; band = Option.value band ~default:k }
   in
   let axis hull k x =
@@ -1242,11 +1503,17 @@ let lay em cx slot node geo =
 
 (* Laid-out figures *)
 
-type panel = { id : id; box : Box2.t; projection : Coord.projection }
+type panel = {
+  id : id;
+  box : Box2.t;
+  domain : Box2.t;
+  projection : Coord.projection;
+}
 
 type t = {
   resolved : Resolved.t;
   theme : Theme.t;
+  asks : asks; (* On the sides of each scale of the resolved figure. *)
   cx : Guide.cx; (* Its measurements. *)
   page : float * float;
   lpanels : (panel * Coord.t) list;
@@ -1314,10 +1581,11 @@ let check guides =
 
 let attempt ?prev theme size (r : Resolved.t) =
   let scales = Array.of_list r.scales in
+  let asks = gather theme r scales in
   (* The root sits in a grid of one cell, which gives a panel at the root the
      data area of [Size.panels]. *)
   let root =
-    let cell = { r0 = 0; c0 = 0; nr = 1; nc = 1; node = build r scales } in
+    let cell = { r0 = 0; c0 = 0; nr = 1; nc = 1; node = build r asks scales } in
     let one = [| 1. |] in
     Grid
       {
@@ -1334,10 +1602,13 @@ let attempt ?prev theme size (r : Resolved.t) =
     match size with Size.Panels (w, h) -> (w, h) | Size.Figure _ -> (0., 0.)
   in
   let solve ~final node = solve em unit size ~final node in
+  (* Ticks are chosen along the image of the domain, the side less its
+     rooms. *)
   let lengths spec node geo =
     let add hull acc x =
       let (g : Guide.spec) = spec x in
-      (g, guide_length em hull g) :: acc
+      let length = guide_length em hull g in
+      (g, axis_image asks hull g length) :: acc
     in
     fold
       (fun acc n hull -> List.fold_left (add hull) acc (guides_of n))
@@ -1346,7 +1617,7 @@ let attempt ?prev theme size (r : Resolved.t) =
   let spec (l : laid) = l.guide.spec in
   let geo, _ = solve ~final:false (strip root) in
   let cx = Guide.with_ticks (Guide.choose cx (lengths Fun.id root geo)) cx in
-  let laid = lay em cx (fun g -> (g, None, None)) root geo in
+  let laid = lay em cx asks (fun g -> (g, None, None)) root geo in
   let geo, _ = solve ~final:false laid in
   let frozen = Guide.choose cx (lengths spec laid geo) in
   let cx = Guide.with_ticks frozen cx in
@@ -1354,12 +1625,14 @@ let attempt ?prev theme size (r : Resolved.t) =
      horizontal legend one entry a row, a solve gives the shortest sides the
      figure can take: rows wrapped and bands shared at those lengths only
      lengthen them in the final solve, where they stay wrapped and shared. *)
-  let laid = lay em cx (fun l -> (spec l, Some 0., None)) laid geo in
+  let laid = lay em cx asks (fun l -> (spec l, Some 0., None)) laid geo in
   let geo, _ = solve ~final:false laid in
-  let laid = part em (lay em cx (fun l -> (spec l, None, None)) laid geo) in
+  let laid =
+    part em (lay em cx asks (fun l -> (spec l, None, None)) laid geo)
+  in
   let geo, page = solve ~final:true laid in
   let laid =
-    lay em cx (fun l -> (spec l, Some l.guide.wrap, Some l.band)) laid geo
+    lay em cx asks (fun l -> (spec l, Some l.guide.wrap, Some l.band)) laid geo
   in
   let by_tier (g : Guide.t) (g' : Guide.t) =
     Int.compare (rank (Guide.tier g.spec.kind)) (rank (Guide.tier g'.spec.kind))
@@ -1375,18 +1648,30 @@ let attempt ?prev theme size (r : Resolved.t) =
   in
   let panel acc n box =
     match n with
-    | Panel { id; coord; _ } ->
+    | Panel { id; coord; rooms = rx, ry; _ } ->
         let box = Guide.flip_box ph box in
-        ({ id; box; projection = Coord.project coord box }, coord) :: acc
+        let ax, bx = room rx (Box2.w box) and ay, by = room ry (Box2.h box) in
+        let domain =
+          Box2.v
+            (Box2.minx box +. ax)
+            (Box2.miny box +. ay)
+            (Float.max 0. (Box2.w box -. ax -. bx))
+            (Float.max 0. (Box2.h box -. ay -. by))
+        in
+        ({ id; box; domain; projection = Coord.project coord box }, coord)
+        :: acc
     | Grid _ -> acc
   in
   let notes = check guides in
-  (* A panel with an aspect whose box has length along one side and none along
-     the other, which its place on the page holds only within its rounding. *)
+  (* A panel with an aspect whose domain has length along one side and none
+     along the other, which its place on the page holds only within its
+     rounding. *)
   let flat acc n box =
     match n with
-    | Panel { id; ratio = Some _; _ } ->
-        let w = Box2.w box and h = Box2.h box in
+    | Panel { id; ratio = Some _; rooms = rx, ry; _ } ->
+        let slack x = 4. *. Float.epsilon *. Float.abs x in
+        let w = image ~slack:(slack (Box2.maxx box)) rx (Box2.w box)
+        and h = image ~slack:(slack (Box2.maxy box)) ry (Box2.h box) in
         if w = 0. && h > 0. then
           (id, "its aspect leaves the panel no width") :: acc
         else if h = 0. && w > 0. then
@@ -1398,6 +1683,7 @@ let attempt ?prev theme size (r : Resolved.t) =
   {
     resolved = r;
     theme;
+    asks;
     cx;
     page;
     lpanels = List.rev (fold panel [] laid geo);
@@ -1437,9 +1723,13 @@ let theme l = l.theme
 let coords l = l.lpanels
 let frozen l = l.frozen
 let guides l = l.guides
+let rooms l i axis length = room (asks_on l.asks i axis) length
 
 let equal_panel (p, c) (p', c') =
-  Nx.Ptree.Path.equal p.id p'.id && Box2.equal p.box p'.box && Coord.equal c c'
+  Nx.Ptree.Path.equal p.id p'.id
+  && Box2.equal p.box p'.box
+  && Box2.equal p.domain p'.domain
+  && Coord.equal c c'
 
 let equal l l' =
   Resolved.equal l.resolved l'.resolved
@@ -1465,7 +1755,9 @@ let pp ppf l =
   List.iter
     (fun (p, c) ->
       Format.fprintf ppf "@,panel %a %a %a" pp_id p.id Guide.pp_box p.box
-        Coord.pp c)
+        Coord.pp c;
+      if not (Box2.equal p.domain p.box) then
+        Format.fprintf ppf " domain %a" Guide.pp_box p.domain)
     l.lpanels;
   List.iter (Format.fprintf ppf "@,%a" Guide.pp) l.guides;
   Format.fprintf ppf "@,@[<v 2>ticks";

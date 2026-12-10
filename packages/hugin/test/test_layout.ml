@@ -19,6 +19,15 @@ let plain ?fill ?y x =
 (* A panel whose axes are hidden, so that nothing protrudes from it. *)
 let bare = layer [ plain ramp; axis ~show:false "x"; axis ~show:false "y" ]
 
+(* Likewise with bars, whose reach is [0.]: the panel keeps no room. *)
+let bare_bars =
+  layer
+    [
+      rect ~x:(strings [| "a"; "b" |]) ~y:(num (f64 [| 1.; 2. |])) ();
+      axis ~show:false "x";
+      axis ~show:false "y";
+    ]
+
 (* A panel with an aspect of one and no axes. *)
 let square =
   layer
@@ -1011,14 +1020,21 @@ let guides_group =
           let b = set_box (text l "time") in
           equal close (P2.x (Box2.mid hull)) (P2.x (Box2.mid b));
           less float_exact ~than:(Box2.miny hull) (Box2.maxy b));
-      test "a y title stands half an em above its tick labels" (fun () ->
+      test "a y title stands half an em above its tick labels at the side's end"
+        (fun () ->
+          (* The top label is centred on the domain's end, the room of the dots
+             below the panel's top. *)
           let l = lay (Size.panels 80. 60.) (loss_y ()) in
+          let (p : Layout.panel) = List.hd (Layout.panels l) in
           let top =
             List.fold_left
               (fun m t -> Float.max m (Box2.maxy (set_box t)))
               neg_infinity (labels l "axis.y")
           in
-          equal close title_gap (Box2.miny (set_box (text l "loss")) -. top));
+          let room = Box2.maxy p.box -. Box2.maxy p.domain in
+          greater float_exact ~than:0. room;
+          equal close (title_gap +. room)
+            (Box2.miny (set_box (text l "loss")) -. top));
       cases "a y title is left-aligned with its tick labels on the" ~id:fst
         [ ("left", `Left); ("right", `Right) ]
         (fun (_, side) ->
@@ -1304,6 +1320,37 @@ let bare_spanning span =
 
 let beyond_floats e = Exn.invalid_arg ~sub:"beyond the range of floats" e
 
+(* A mark of reach [r] at the corners of scales of domain (0, 1), under the
+   aspect [ratio], that draws nothing. *)
+let reaching_corners ratio r =
+  let unit = Scale.linear ~domain:(0., 1.) () in
+  Mark.v ~name:"reaching"
+    ~reach:(fun _ -> r)
+    [
+      Mark.bind Role.x (num ~scale:unit (f64 [| 0.; 1. |]));
+      Mark.bind Role.y (num ~scale:unit (f64 [| 0.; 1. |]));
+    ]
+    (fun _ -> Picture.empty)
+  |> coord (Coord.cartesian ~aspect:ratio ())
+
+let gen_aspect =
+  Gen.triple (Gen.float_range 0.25 4.) (Gen.float_range 0. 15.)
+    (Gen.pair Gen.bool
+       (Gen.pair (Gen.float_range 150. 400.) (Gen.float_range 150. 400.)))
+
+(* The aspect holds between the images of the domains, whatever the rooms and
+   however the figure's size shrinks the panel. *)
+let aspect_law (ratio, r, (figure, (w, h))) =
+  cover "a figure" figure;
+  cover "panels" (not figure);
+  cover "a tall aspect in a figure" (figure && ratio > 2.);
+  cover "rooms of more than 10 points" (r > 10.);
+  let size = if figure then Size.figure w h else Size.panels w h in
+  let d =
+    (List.hd (Layout.panels (lay size (reaching_corners ratio r)))).domain
+  in
+  equal (float 1e-9) ratio (Box2.h d /. Box2.w d)
+
 let coord_group =
   let cells =
     rect
@@ -1313,8 +1360,10 @@ let coord_group =
     |> coord (Coord.cartesian ~aspect:1. ())
   in
   let ratio b = Box2.h b /. Box2.w b in
+  let domain l = (List.hd (Layout.panels l)).Layout.domain in
   group "Coord"
     [
+      prop "an aspect is the ratio of the domains' images" gen_aspect aspect_law;
       cases "an aspect of one makes band cells square, at" ~id:fst
         [
           ("panels 90 × 90", Size.panels 90. 90.);
@@ -1330,8 +1379,7 @@ let coord_group =
             num ~scale:(Scale.linear ~domain:(0., 1.) ()) (f64 [| 0.; 1. |])
           in
           let f = dot ~x ~y () |> coord (Coord.cartesian ~aspect:3. ()) in
-          equal close 1.5
-            (ratio (List.hd (boxes (lay (Size.panels 50. 50.) f)))));
+          equal close 1.5 (ratio (domain (lay (Size.panels 50. 50.) f))));
       test "an aspect sizes its row, so its neighbours align" (fun () ->
           let tall =
             rect ~x:(strings [| "a" |]) ~y:(strings [| "p" |]) ()
@@ -1348,13 +1396,15 @@ let coord_group =
         ~id:(Printf.sprintf "x spanning %g") [ 1e-10; 1e-20; 1e-306 ]
         (fun span ->
           (* The ratio is 2 / span: the panel is as high as its cell, 190 points
-             within the margins, and that much narrower, which a box at 150
-             points holds as no width once below its rounding. *)
-          let b = only (lay (Size.figure 300. 200.) (bare_spanning span)) in
-          equal close 190. (Box2.h b);
+             within the margins, and its x domain's image that much narrower
+             than its y domain's, which a box at 150 points holds as no width
+             once below its rounding. *)
+          let l = lay (Size.figure 300. 200.) (bare_spanning span) in
+          let d = domain l in
+          equal close 190. (Box2.h (only l));
           at_most float_exact
-            ~than:((190. *. span /. 2.) +. (4. *. Float.epsilon *. 300.))
-            (Box2.w b));
+            ~than:((Box2.h d *. span /. 2.) +. (4. *. Float.epsilon *. 300.))
+            (Box2.w d));
       test "panels with an aspect shrink by one factor however tall they are"
         (fun () ->
           (* Ratios 2e305 and 2e306 in one column: the column's width is shared,
@@ -1364,7 +1414,8 @@ let coord_group =
           | [ a; b ] -> equal (float 1e-12) 0.1 (Box2.h a /. Box2.h b)
           | bs -> failf "%d panels" (List.length bs));
       cases
-        "an aspect beyond the floats gives a panel of no length, with a warning"
+        "an aspect beyond the floats gives a domain of no length, with a \
+         warning"
         ~id:(fun (n, _, _, _) -> n)
         [
           ("of no width", (0., 1e-309), (0., 1.), "no width");
@@ -1372,7 +1423,7 @@ let coord_group =
         ]
         (fun (_, x, y, msg) ->
           let l = lay (Size.figure 300. 200.) (spanning x y) in
-          let b = only l in
+          let b = domain l in
           equal float_exact 0. (Float.min (Box2.w b) (Box2.h b));
           greater float_exact ~than:0. (Float.max (Box2.w b) (Box2.h b));
           match Layout.warnings l with
@@ -1412,7 +1463,7 @@ let coord_group =
             (Box2.maxx p.box, Box2.maxy p.box)
             (P2.x (at 1. 1.), P2.y (at 1. 1.)));
       test "a panel of no height has no inverse" (fun () ->
-          let f = title "t" bare in
+          let f = title "t" bare_bars in
           let least = (2. *. margin) +. head_h "t" +. title_gap in
           let (p : Layout.panel) =
             List.hd (Layout.panels (lay (Size.figure 100. least) f))
@@ -1903,7 +1954,7 @@ let size_group =
         (fun () ->
           let least = (2. *. margin) +. head_h "t" +. title_gap in
           let b =
-            List.hd (boxes (lay (Size.figure 100. least) (title "t" bare)))
+            List.hd (boxes (lay (Size.figure 100. least) (title "t" bare_bars)))
           in
           equal (pair close close)
             (100. -. (2. *. margin), 0.)
@@ -2268,12 +2319,16 @@ let thinning_law vs =
   let scale = Scale.linear ~name:"x" ~domain:(0., 10.) ~ticks:vs () in
   let unit = f64 [| 0.; 10. |] in
   let r = resolve (dot ~x:(num ~scale unit) ~y:(num unit) ()) in
+  let l = layout (Size.panels 120. 60.) r in
+  (* A tick stands along the image of the domain, the side less its rooms. *)
+  let p = List.hd (Layout.panels l) in
+  let at u = Box2.minx p.domain -. Box2.minx p.box +. (u *. Box2.w p.domain) in
   let all =
     (Ticks.of_values (Resolved.scale r scale) vs).major
     |> List.map (fun (t : Ticks.tick) ->
-        (t.label, 120. *. t.position, label_w t.label))
+        (t.label, at t.position, label_w t.label))
   in
-  let drawn = words (labels (layout (Size.panels 120. 60.) r) "axis.x") in
+  let drawn = words (labels l "axis.x") in
   let reach (_, _, wa) (_, _, wb) = ((wa +. wb) /. 2.) +. (0.5 *. em) in
   let overlap ((_, a, _) as x) ((_, b, _) as y) =
     Float.abs (b -. a) < reach x y

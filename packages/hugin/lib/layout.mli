@@ -8,7 +8,13 @@
 module Box2 := Hugin_gg.Box2
 module Ticks := Hugin_kit.Ticks
 
-type panel = { id : Common.id; box : Box2.t; projection : Coord.projection }
+type panel = {
+  id : Common.id;
+  box : Box2.t;
+  domain : Box2.t;  (** [box] less the rooms of the scales its axes show. *)
+  projection : Coord.projection;
+}
+
 type t
 
 val layout : ?prev:t -> ?theme:Theme.t -> Size.t -> Resolved.t -> t
@@ -22,6 +28,10 @@ val resolved : t -> Resolved.t
 val theme : t -> Theme.t
 val coords : t -> (panel * Coord.t) list
 val frozen : t -> Ticks.t array
+
+val rooms : t -> int -> Role.axis -> float -> float * float
+(** [rooms l i axis length] is the rooms, in points, that the side along [axis]
+    of the scale [i] keeps at its low and high ends, on a side [length] long. *)
 
 val guides : t -> Guide.t list
 (** [guides l] is the guides of [l] on the page, in drawing order. *)

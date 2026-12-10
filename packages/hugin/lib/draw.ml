@@ -34,7 +34,6 @@ open Resolved
 
 (* Derived lengths, in em *)
 
-let rule_em = 0.08 (* Axis lines and ticks. *)
 let grid_em = 0.06
 
 (* Opacities of the ink *)
@@ -69,6 +68,31 @@ type cx = {
 let em cx k = k *. Theme.size cx.ctx.theme
 let page_h cx = snd (Layout.size cx.layout)
 let ink cx = Theme.ink cx.ctx.theme
+
+(* [fractions cx box i axis] is the rooms that the scale [i] keeps along [axis]
+   in a panel of box [box], as fractions of its side. *)
+let fractions cx box i (axis : Role.axis) =
+  let l = match axis with X -> Box2.w box | Y -> Box2.h box in
+  if not (l > 0.) then (0., 0.)
+  else
+    let a, b = Layout.rooms cx.layout i axis l in
+    (a /. l, b /. l)
+
+(* [domain p] is the domain of the panel [p] in its normalised positions, which
+   run up from its bottom edge: the unit square along a side of no length. *)
+let domain (p : Layout.panel) =
+  let b = p.box and d = p.domain in
+  let w = Box2.w b and h = Box2.h b in
+  let x0, x1 =
+    if w > 0. then
+      ((Box2.minx d -. Box2.minx b) /. w, (Box2.maxx d -. Box2.minx b) /. w)
+    else (0., 1.)
+  and y0, y1 =
+    if h > 0. then
+      ((Box2.miny d -. Box2.miny b) /. h, (Box2.maxy d -. Box2.miny b) /. h)
+    else (0., 1.)
+  in
+  Box2.of_pts (P2.v x0 y0) (P2.v x1 y1)
 
 (* [faded cx a] is the ink at [a] times its opacity. *)
 let faded cx a =
@@ -218,9 +242,11 @@ let cells cx m (panel : Layout.panel) reads ~rows ~full ~few sel =
             us;
           if !shared then None
           else
-            let proj = panel.projection in
+            let proj = panel.projection and c = pos.Rows.cut in
             let box =
-              Box2.of_pts (Coord.point proj 0. 1.) (Coord.point proj 1. 0.)
+              Box2.of_pts
+                (Coord.point proj (Box2.minx c) (Box2.maxy c))
+                (Coord.point proj (Box2.maxx c) (Box2.miny c))
             in
             let tag =
               {
@@ -449,12 +475,12 @@ let m4 cx m (panel : Layout.panel) reads mask =
   (* The values of [x] at the device-pixel edges and at the domain's ends, where
      [Mark.project] cuts the path, so that no column holds rows on both sides of
      a cut. *)
-  let edges sx =
+  let edges sx (a, b) =
     let device c =
       let x = (p0 +. float c) /. d in
       Option.bind
         (Coord.invert panel.projection (P2.v x (Box2.miny box)))
-        (fun (u, _) -> Scale.invert sx u)
+        (fun (u, _) -> Scale.invert sx ((u -. a) /. (1. -. a -. b)))
     in
     (* A row on an edge lies in the bin after it, so the upper end is moved up
        by an ulp, for the domain's ends to lie in it. *)
@@ -476,9 +502,17 @@ let m4 cx m (panel : Layout.panel) reads mask =
     && List.for_all constant m.bindings
     && undashed m
   in
+  let x_rooms =
+    match binding_index m Role.x with
+    | Some index -> (
+        match reads.(index) with
+        | Some i -> fractions cx box i X
+        | None -> (0., 0.))
+    | None -> (0., 0.)
+  in
   match (applies, read Role.x, read Role.y) with
   | true, Some (x, mx, sx), Some (y, my, _) -> (
-      match edges sx with
+      match edges sx x_rooms with
       | None -> None
       | Some edges -> (
           let series = Array.fold_left ( * ) 1 shape / last in
@@ -586,8 +620,8 @@ let draw_occ cx occ part targets =
     let box = t.panel.box and proj = t.panel.projection in
     let rows only rd sel =
       reading occ.mid (fun () ->
-          Read.rows ?only cx.ctx rd ~id:occ.mid proj ~axes:t.axes ~warn reads
-            sel)
+          Read.rows ?only cx.ctx rd ~id:occ.mid proj ~axes:t.axes
+            ~domain:(domain t.panel) ~rooms:(fractions cx box) ~warn reads sel)
     in
     let drawn rd sel =
       let r = rows None rd sel in
@@ -730,7 +764,7 @@ let paint cx notes (g : Guide.t) =
     | Label p -> Rows.glyphs (faded cx label_alpha) p.at p.set
     | Rules l ->
         Picture.stroke
-          (Stroke.v ~cap:`Butt (em cx rule_em))
+          (Stroke.v ~cap:`Butt (em cx Guide.rule_em))
           (faded cx rule_alpha) (segments l)
     | Grid_lines _ -> Picture.empty
     | Bar { box; scale; vertical } -> (

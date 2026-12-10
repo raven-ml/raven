@@ -18,6 +18,9 @@ type 'd member = {
   m_d : 'd Channel.data;
   m_imply : 'd Scale.t option;
   m_guide : bool option;
+  m_hull : ('d * 'd) option;
+      (** The least and greatest of its values that the scale places, once
+          fitted, if it is continuous and some value is kept. *)
 }
 (** A channel that reads a scale, in one cell. *)
 
