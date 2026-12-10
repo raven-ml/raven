@@ -75,4 +75,5 @@ val part_names : string -> t -> string list
 val version : t -> int
 val metadata : t -> (string * value) list
 val tensors : t -> Nx.host Archive.t
+val import : ?unread:(string -> bool) -> (t -> 'a) -> t -> 'a
 val info : string -> t -> tensor_info

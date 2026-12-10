@@ -9,7 +9,8 @@
    the file; a malformed file is an [Error] naming it, and never anything else.
    A file split into parts joins as the whole file, from any order of its parts,
    a whole file joins to itself, and parts that are not one file's are an
-   [Error] naming one. *)
+   [Error] naming one. An import refuses a file with an array its function never
+   read, naming it. *)
 
 open Windtrap
 open Io_support
@@ -387,6 +388,35 @@ let tensors =
           in
           raises_match (Exn.failure ~sub:"absent") (fun () ->
               Gguf.info "absent" g));
+      test "import refuses an array never read, naming it" (fun () ->
+          let g =
+            Nx_io_unix.load
+              (file
+                 (gguf [] [ ("a", 0, [ 1 ], "abcd"); ("b", 0, [ 1 ], "efgh") ]))
+              Nx_io.Gguf.decode
+            |> Result.error_to_failure
+          in
+          let reads names g =
+            List.iter
+              (fun n -> ignore (Nx_io.Archive.find n (Gguf.tensors g)))
+              names
+          in
+          equal ~msg:"both read" int 7
+            (Gguf.import
+               (fun g ->
+                 reads [ "a"; "b" ] g;
+                 7)
+               g);
+          raises
+            (Failure
+               "Nx_io.Archive.import: b: an entry in the archive, never read \
+                (1 of 1)") (fun () -> Gguf.import (reads [ "a" ]) g);
+          raises
+            (Failure
+               "Nx_io.Archive.import: a: an entry in the archive, never read \
+                (1 of 2)") (fun () ->
+              Gguf.import (fun g -> ignore (Gguf.info "a" g, Gguf.info "b" g)) g);
+          Gguf.import ~unread:(String.equal "b") (reads [ "a" ]) g);
       test "two tensors at one position load the same bytes" (fun () ->
           let s =
             gguf [] [ ("a", 0, [ 1 ], "abcd"); ("b", 0, [ 1 ], "efgh") ]

@@ -614,6 +614,14 @@ module Gguf : sig
   val tensors : t -> Nx.host Archive.t
   (** [tensors g] is the archive of [g]'s arrays. *)
 
+  val import : ?unread:(string -> bool) -> (t -> 'a) -> t -> 'a
+  (** [import ~unread f g] is [f g'], where [g'] is [g] with its arrays read
+      through {!Archive.import}: after [f] returns, it raises as
+      {!Archive.import} does if an array of [g] was not read from [g']'s
+      {!tensors} and [unread] (default: none) does not accept its name. So an
+      importer that reads each array it knows refuses a file with an array it
+      does not. {!info} reads no array. *)
+
   val info : string -> t -> tensor_info
   (** [info name g] is the description of [g]'s array [name].
 

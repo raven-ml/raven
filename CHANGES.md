@@ -217,6 +217,8 @@ New:
   TIFF and WAV. A load maps the file's pages, and an array aligned in them
   is read in place. `Nx_io.Gguf.join` reads a GGUF file stored as several
   parts as one file, and `Nx_io.Gguf.part_names` names the parts' files.
+  `Nx_io.Gguf.import`, as `Nx_io.Archive.import` does, refuses a file with an
+  array its importer never read.
 - `nx.quant` holds weights in GGUF's Q8_0, Q4_K, Q6_K and IQ4_NL formats and in
   MXFP4, `nx.ragged` rows of varying lengths over `int64` offsets and `nx.wide`
   double-word numbers, pairs of floats that carry 106 significand bits at

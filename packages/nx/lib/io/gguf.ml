@@ -401,6 +401,9 @@ let version g = g.version
 let metadata g = g.metadata
 let tensors g = g.tensors
 
+let import ?unread f g =
+  Archive.import ?unread (fun tensors -> f { g with tensors }) g.tensors
+
 let info name g =
   match Hashtbl.find_opt g.infos name with
   | Some info -> info
