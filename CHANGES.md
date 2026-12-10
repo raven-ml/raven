@@ -1009,6 +1009,9 @@ The changes most ported code meets:
 
 New:
 
+- `Kaun_engine` (`kaun.engine`) keeps the books of many sequences that one
+  model state serves: rows, slots, shared prefixes and guesses. `call` and
+  `plan` give each step's positions, edits and slots; `apply` sets them.
 - `Fn.silu`, `gelu`, `gelu_approx`, `elu` and `leaky_relu` compute narrow
   floats at float32 and round once: `silu` was up to 41 ulps off at bfloat16.
   `gelu` and `gelu_approx` keep their lower tails, which cancelled to `-0.`,

@@ -9,9 +9,14 @@
   a read of chosen columns` and `Add Cache_index.every, blocks of positions
   under their own table`; revision 4 in `Address nothing with -1 instead of a
   scratch row`; revision 5 in `Declare a model's state through a room`,
-  `Hold a cache's store in the cache` and `Address a call's tokens by store`
-- Revision: 5 (2026-12-10). Amends Laws 1, 2, 4, 5, 6, 8 and 10 in place,
-  and supersedes three passages, each marked where it stands. A model
+  `Hold a cache's store in the cache` and `Address a call's tokens by store`;
+  revision 6 in `Add Kaun_engine, the books of many sequences`
+- Revision: 6 (2026-12-10). Supersedes what an engine does per tick and the
+  engine's place among the non-goals, each marked where it stands: the
+  caller calls the model, and an engine, `Kaun_engine` in `kaun.engine`,
+  builds its calls.
+- Revision 5 (2026-12-10) amended Laws 1, 2, 4, 5, 6, 8 and 10 in place,
+  and superseded three passages, each marked where it stands. A model
   declares what its layers keep through a room, as pools of a store:
   `Positions`, an entry per position or block of positions, read within a
   reach, or `Sequence`, one entry per sequence. A store is a constant of its
@@ -202,6 +207,17 @@ rule, so the engine moves allocated slots only and filters `-1` out of a table
 row first. The laws below are the protocol between the two. The checks of the
 battery under Reference are stated over a step's inputs and outputs, so an
 engine's own tests can port them without model code.
+
+(Superseded in revision 6: the caller calls the model; an engine builds its
+calls. `Kaun_engine`, which depends on nx alone, keeps the host books of the
+sequences one state serves: rows, free slots per store, joins by prefix,
+due tokens and the cells that change. Each call names its shape, the edits
+its step sets and the fixes that set what the step's shape cannot hold, and
+the positions, rows and slots `Cache_index.make` takes. The caller owns the
+pools, the tables and the programs: its step sets the cells through
+`Kaun_engine.apply`, which checks the run's number, then makes the index
+and calls the model. The engine moves no state; a sequence whose slots it
+gives up is fed again.)
 
 ## Reference
 
@@ -692,6 +708,8 @@ of layers; a signature cannot say "validated logits" and Laws 8 and 9 can.
 ## Non-goals
 
 The engine: scheduling, allocation, request state, prefix caching, preemption.
+(Superseded in revision 6: `Kaun_engine` keeps request state, allocates
+slots, shares prefixes, and plans calls, suspending sequences to make room.)
 Each of the following is left out and arrives behind the opaque index or as a
 new module: per-sequence state for recurrent layers; speculation trees. None
 changes the signature of a model written today.

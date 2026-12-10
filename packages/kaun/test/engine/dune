@@ -1,0 +1,4 @@
+(tests
+ (names test_engine test_engine_model)
+ (package kaun)
+ (libraries kaun kaun.engine nx rune windtrap))

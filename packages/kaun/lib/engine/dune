@@ -1,0 +1,4 @@
+(library
+ (name kaun_engine)
+ (public_name kaun.engine)
+ (libraries nx nx.array))

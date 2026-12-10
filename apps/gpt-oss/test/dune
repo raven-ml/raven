@@ -21,7 +21,8 @@
   test_layer_loop
   test_parity
   test_harmony
-  test_stream)
+  test_stream
+  test_engine)
  (modules
   fixture
   test_structures
@@ -30,13 +31,15 @@
   test_layer_loop
   test_parity
   test_harmony
-  test_stream)
+  test_stream
+  test_engine)
  (deps
   (glob_files fixtures/*.json)
   (source_tree checkpoints))
  (libraries
   gpt_oss
   kaun
+  kaun.engine
   kaun.hf
   jsont
   jsont.bytesrw
