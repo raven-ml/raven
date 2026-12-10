@@ -96,7 +96,7 @@ let full_precision (type v s) (dt : (v, s) D.t) =
 
 type ('a, 'i) kv =
   | Dense of { k : 'a; v : 'a }
-  | Paged of { k : 'a; v : 'a; table : 'i }
+  | Paged of { k : 'a; v : 'a; table : 'i; rows : 'i option }
 
 (* Refusals: each rule answers the refusal and why, formatting the reason
    only when it refuses. *)
@@ -795,7 +795,7 @@ module Shape = struct
   let expect what x s =
     if x = s then Ok () else errorf "%s %a, not %a" what pp x pp s
 
-  let attention q kv ~lengths loads =
+  let attention q kv ~lengths ~starts loads =
     let r = Array.length q in
     if r < 3 then errorf "queries %a of fewer than three axes" pp q
     else
@@ -815,32 +815,40 @@ module Shape = struct
               let* () = expect "keys" k (with_lead lead [| hk; tk; dk |]) in
               let* () = expect "values" v (with_lead lead [| hk; tk; dv |]) in
               Ok (hk, tk, dv)
-        | Paged { k; v; table } ->
+        | Paged { k; v; table; rows } ->
             let* () = rank4 "a key pool" k in
             let* () = rank4 "a value pool" v in
             let pages = k.(0) and hk = k.(1) and page = k.(2) in
             let* () = expect "a key pool" k [| pages; hk; page; dk |] in
             let* () = expect "a value pool" v [| pages; hk; page; v.(3) |] in
+            (* A table read by rows is [[n; max_pages]], else [[lead…;
+               max_pages]]. *)
             let rt = Array.length table in
-            if rt <> r - 2 then
-              errorf "a page table %a not of rank %d" pp table (r - 2)
-            else
-              let* () =
-                expect "a page table" table
-                  (with_lead lead [| table.(rt - 1) |])
-              in
-              let max_pages = table.(rt - 1) in
-              if page > 0 && max_pages > L.max_numel / page then
-                errorf "%d pages of %d keys" max_pages page
-              else Ok (hk, max_pages * page, v.(3))
+            let* () =
+              match rows with
+              | None when rt <> r - 2 ->
+                  errorf "a page table %a not of rank %d" pp table (r - 2)
+              | None ->
+                  expect "a page table" table
+                    (with_lead lead [| table.(rt - 1) |])
+              | Some _ when rt <> 2 ->
+                  errorf "a page table %a read by rows not of rank 2" pp table
+              | Some rows -> expect "rows" rows lead
+            in
+            let max_pages = table.(rt - 1) in
+            if page > 0 && max_pages > L.max_numel / page then
+              errorf "%d pages of %d keys" max_pages page
+            else Ok (hk, max_pages * page, v.(3))
       in
       if (hk = 0 && hq <> 0) || (hk > 0 && hq mod hk <> 0) then
         errorf "%d key heads for %d query heads" hk hq
       else
+        (* One bind for both bounds: each [let*] allocates its continuation. *)
         let* () =
-          match lengths with
-          | None -> Ok ()
-          | Some l -> expect "lengths" l lead
+          match (lengths, starts) with
+          | Some l, _ when l <> lead -> expect "lengths" l lead
+          | _, Some s -> expect "starts" s lead
+          | _ -> Ok ()
         in
         let pairs = with_lead lead [| hq; tq; tk |] in
         let* () =
@@ -960,6 +968,7 @@ module type S = sig
     o:('w, 'r) a ->
     lse:(float, 'c) a ->
     ?lengths:index ->
+    ?starts:index ->
     ('v, 's) a ->
     (('v, 's) a, index) kv ->
     any iarray ->

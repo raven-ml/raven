@@ -482,17 +482,20 @@
 
 (** {1:attention_cuda Attention}
 
-    [attention] computes every case {!Nx_kernel.S} offers. A
-    {e lead index} is an index of [q]'s [lead…] axes. A query head holds
-    [tq] rows, and [G = hq / hk] query heads read each key head. Each query
-    row reads its keys in {e blocks} of 64 from key 0, up to its lead
-    index's length, and keeps a maximum [m], a sum [l] and an accumulator
-    [a] of [dv] elements, from [-∞], [+0] and [+0].
+    [attention] computes every case {!Nx_kernel.S} offers. A {e lead index} is
+    an index of [q]'s [lead…] axes. A query head holds [tq] rows, and
+    [G = hq / hk] query heads read each key head. Each query row reads its keys
+    in {e blocks} of 64 counted from key 0, from the block holding its lead
+    index's start up to its length, and keeps a maximum [m], a sum [l] and an
+    accumulator [a] of [dv] elements, from [-∞], [+0] and [+0]. A key below the
+    start is hidden and never read, nor is its table entry; nor is any key of a
+    lead index whose row lies outside a table read by rows, which sees no key.
+    In a block's sums such a key's value counts as [+0].
 
-    A call takes one of two {e paths}, by its dtypes and extents. The
-    matrix units take [float16] or [bfloat16] queries into [float32] with
-    [dk ≤ 128] and more than 16 rows a key head, [tq G]. Fused
-    multiply-adds take every other call. *)
+    A call takes one of two {e paths}, by its dtypes and extents. The matrix
+    units take [float16] or [bfloat16] queries into [float32] with [dk ≤ 128]
+    and more than 16 rows a key head, [tq G]. Fused multiply-adds take every
+    other call. *)
 
 (** {2:attention_blocks A block}
 
@@ -539,14 +542,16 @@
 
 (** {2:attention_parts Parts}
 
-    Let [R] be 128, or 64 with a [float64] accumulator. A {e query tile}
-    holds, at one lead index, [c = min G (max 1 ⌊R / min tq R⌋)] of the
-    query heads that read one key head and [min tq ⌊R / c⌋] rows of each.
-    Let [g] be the query tiles times the pieces of [R] columns of [o], [b]
-    the blocks of [tk] keys, and [P' = min (min ⌈256 / g⌉ ⌊b / 4⌋) 65535].
-    Where [g < 256], [b ≥ 8] and [P' ≥ 2], a call's keys go in
-    [P = ⌈b / ⌈b / P'⌉⌉] {e parts} of [⌈b / P'⌉] blocks, and otherwise in
-    one. Each part keeps its own [m], [l] and [a]. *)
+    Let [R] be 128, or 64 with a [float64] accumulator. A {e query tile} holds,
+    at one lead index, [c = min G (max 1 ⌊R / min tq R⌋)] of the query heads
+    that read one key head and [min tq ⌊R / c⌋] rows of each. Let [g] be the
+    query tiles times the pieces of [R] columns of [o], [b] the blocks of [tk]
+    keys, and [P' = min (min ⌈256 / g⌉ ⌊b / 4⌋) 65535]. Where [g < 256], [b ≥ 8]
+    and [P' ≥ 2], a call's keys go in [P = ⌈b / ⌈b / P'⌉⌉] {e parts} of
+    [⌈b / P'⌉] blocks, and otherwise in one, whatever the starts and lengths.
+    Each part keeps its own [m], [l] and [a]; a part below a row's start leaves
+    them as they began. So starts all at most [0] give the bits of the call
+    without them. *)
 
 (** {3:attention_merges Merges}
 

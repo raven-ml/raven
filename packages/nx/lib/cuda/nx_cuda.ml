@@ -709,9 +709,10 @@ let solve_triangular t ~adjoint ~unit_diagonal ~dst a b =
 
 (* Attention *)
 
-(* Attention computes once it refuses nothing: Nx_kernel's rule, then the
-   shapes {!Nx_kernel.Shape.attention} gives. *)
-let attention (p : Nx_kernel.Prog.t) ~scale ~o ~lse ?lengths q kv loads =
+(* Attention computes once it refuses nothing: Nx_kernel's rule, then the shapes
+   {!Nx_kernel.Shape.attention} gives. *)
+let attention (p : Nx_kernel.Prog.t) ~scale ~o ~lse ?lengths ?starts q kv loads
+    =
   Nx_kernel.check_dst "nx.cuda attention" "o" o;
   Nx_kernel.check_dst "nx.cuda attention" "lse" lse;
   let rank = A.Layout.rank (A.layout q) in
@@ -725,9 +726,14 @@ let attention (p : Nx_kernel.Prog.t) ~scale ~o ~lse ?lengths q kv loads =
         match kv with
         | Nx_kernel.Dense { k; v } ->
             Nx_kernel.Dense { k = shape_of k; v = shape_of v }
-        | Nx_kernel.Paged { k; v; table } ->
+        | Nx_kernel.Paged { k; v; table; rows } ->
             Nx_kernel.Paged
-              { k = shape_of k; v = shape_of v; table = shape_of table }
+              {
+                k = shape_of k;
+                v = shape_of v;
+                table = shape_of table;
+                rows = Option.map shape_of rows;
+              }
       in
       let lens = Option.map shape_of lengths in
       let lshapes =
@@ -736,22 +742,32 @@ let attention (p : Nx_kernel.Prog.t) ~scale ~o ~lse ?lengths q kv loads =
             shape_of l)
       in
       match
-        Nx_kernel.Shape.attention (shape_of q) shapes ~lengths:lens lshapes
+        Nx_kernel.Shape.attention (shape_of q) shapes ~lengths:lens
+          ~starts:(Option.map shape_of starts)
+          lshapes
       with
       | Ok (os, ls) when os = shape_of o && ls = shape_of lse ->
+          let given = function
+            | Some x -> Iarray.of_list [ A.Any x ]
+            | None -> Iarray.of_list []
+          in
           let read =
             Iarray.concat
               [
                 (match kv with
                 | Nx_kernel.Dense { k; v } -> [| A.Any q; A.Any k; A.Any v |]
-                | Paged { k; v; table } ->
+                | Paged { k; v; table; _ } ->
                     [| A.Any q; A.Any k; A.Any v; A.Any table |]);
-                (match lengths with Some l -> [| A.Any l |] | None -> [||]);
+                (match kv with
+                | Paged { rows; _ } -> given rows
+                | Dense _ -> given None);
+                given lengths;
+                given starts;
                 loads;
               ]
           in
           run (A.device q) ~written:[| A.Any o; A.Any lse |] ~read (fun _ ->
-              Attention.attention p ~scale ~o ~lse ?lengths q kv loads)
+              Attention.attention p ~scale ~o ~lse ?lengths ?starts q kv loads)
       | Ok _ | Error _ -> A.Shape_mismatch)
 
 let numbering_words = Sort.set_run_words

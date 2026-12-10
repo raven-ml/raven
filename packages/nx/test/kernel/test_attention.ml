@@ -47,8 +47,14 @@ let attention (type v s c r) (b : Support.backend) ?(tq = 1) ?(lds = [])
     let kv =
       match kv with
       | Nx_kernel.Dense { k; v } -> Nx_kernel.Dense { k = g.g k; v = g.g v }
-      | Paged { k; v; table } ->
-          Paged { k = g.g k; v = g.g v; table = g.g table }
+      | Paged { k; v; table; rows } ->
+          Paged
+            {
+              k = g.g k;
+              v = g.g v;
+              table = g.g table;
+              rows = Option.map g.g rows;
+            }
     in
     K.attention p ~scale:1.
       ~o:(A.expect out ds.(0))
@@ -742,6 +748,9 @@ type call = {
   cdv : int;
   page : int; (* 0 for dense keys *)
   lens : int array option;
+  starts : int64 array option; (* one per lead index *)
+  rows : (int * int64 array) option;
+      (* where paged, a table of [n] rows and each lead index's row *)
   mask : mask;
   rescore : rescore;
   lay : lay;
@@ -787,15 +796,61 @@ let keep_name = function
 let pp_call ppf c =
   Format.fprintf ppf
     "@[%a, lead %d and %d axes, hk %d, g %d, tq %d, tk %d, dk %d, dv %d, page \
-     %d,@ lengths %s, mask %s, score %s, laid %s,%s%s keep %s, seed %d@]"
+     %d,@ lengths %s, starts %s, rows %s, mask %s, score %s, laid %s,%s%s keep \
+     %s, seed %d@]"
     pp_dtypes c.cd c.nb c.axes c.hk c.g c.tq c.ck c.cdk c.cdv c.page
     (match c.lens with
     | None -> "none"
     | Some l -> String.concat " " (List.map string_of_int (Array.to_list l)))
+    (match c.starts with
+    | None -> "none"
+    | Some l -> String.concat " " (List.map Int64.to_string (Array.to_list l)))
+    (match c.rows with
+    | None -> "none"
+    | Some (n, r) ->
+        Printf.sprintf "%s of %d"
+          (String.concat " " (List.map Int64.to_string (Array.to_list r)))
+          n)
     (mask_name c.mask) (rescore_name c.rescore) (lay_name c.lay)
     (if c.bounded then " bounded," else "")
     (if c.poisoned then " poisoned," else "")
     (keep_name c.keep) c.seed
+
+(* Starts for [nb] lead indices of [ck] keys, half the time: each within [[-2,
+   ck + 2]], a block's edge, or int64's ends. *)
+let starts_of ~nb ck =
+  let open Gen in
+  let start =
+    frequency
+      [
+        (3, map Int64.of_int (int_range (-2) (ck + 2)));
+        (1, of_list [ Int64.min_int; Int64.max_int; 63L; 64L; 65L ]);
+      ]
+  in
+  frequency
+    [
+      (1, constant None); (1, map Option.some (array ~size:(constant nb) start));
+    ]
+
+(* Rows of [nb] lead indices into a table of 0 to 3 rows: each a row of the
+   table, the next past it, [-1] or int64's ends. *)
+let some_rows ~nb =
+  let open Gen in
+  let rows n =
+    let row =
+      frequency
+        [
+          ( (if n > 0 then 3 else 0),
+            map Int64.of_int (int_range 0 (max 0 (n - 1))) );
+          (1, of_list [ -1L; Int64.of_int n; Int64.min_int; Int64.max_int ]);
+        ]
+    in
+    map (fun r -> Some (n, r)) (array ~size:(constant nb) row)
+  in
+  bind (int_range 0 3) rows
+
+(* [some_rows] a third of the time. *)
+let rows_of ~nb = Gen.frequency [ (2, Gen.constant None); (1, some_rows ~nb) ]
 
 (* Calls whose keys stay below 8 blocks, so that nx.cuda cuts no keys into
    parts, and, with [fused], whose float16 and bfloat16 key heads hold 16 rows
@@ -825,6 +880,8 @@ let calls ~fused =
                (array ~size:(constant nb) (int_range (-2) (ck + 2))) );
          ]
      in
+     let* starts = starts_of ~nb ck in
+     let* rows = if page = 0 then constant None else rows_of ~nb in
      let* mask =
        of_list [ No_mask; Causal; Docs; Causal_docs; Docs32; Wide; Many ]
      in
@@ -857,6 +914,8 @@ let calls ~fused =
        lay = Own;
        bounded = false;
        poisoned = false;
+       starts;
+       rows;
        keep;
        seed;
      }
@@ -1011,9 +1070,17 @@ let program c acc =
       ~outs:(Iarray.of_list [ o0; o1; o2 ]),
     lds )
 
-(* [c]'s call on [b]: its answer, and its destinations [o] and [lse], or none
-   where [b] does not answer [Done]. *)
-let call_on (b : Support.backend) c =
+(* How a call reads its keys: as drawn; through the table its rows select,
+   gathered on the host, without rows; or, without rows and over a table that
+   names each lead index's pages apart, with finite keys and values outside each
+   lead index's [[start, length)] and [-1] entries for the pages that hold no
+   key of it, or NaNs and infinities there and other entries, in range (naming a
+   page of NaNs) or not. *)
+type form = Drawn | Gathered | Clean | Poisoned
+
+(* [c]'s call on [b] in [form] (default [Drawn]): its answer, and its
+   destinations [o] and [lse], or none where [b] does not answer [Done]. *)
+let call_on ?(form = Drawn) (b : Support.backend) c =
   let go (type r a) (dt : (float, r) D.t) (acc : (float, a) D.t) =
     let (module K : Nx_kernel.S) = b.kernels in
     let st = Random.State.make [| c.seed |] in
@@ -1045,9 +1112,11 @@ let call_on (b : Support.backend) c =
         (A.of_array dt shape
            (Array.init (Iarray.fold_left ( * ) 1 shape) (fun _ -> f ())))
     in
-    (* [arr] as [c.lay] lays q, k and v out, with the same elements. *)
-    let laid dt shape f =
+    (* [arr] as [c.lay] lays q, k and v out, with the same elements, each
+       element [x] at [e] then [at e x]. *)
+    let laid ?(at = fun _ x -> x) dt shape f =
       let xs = Array.init (Iarray.fold_left ( * ) 1 shape) (fun _ -> f ()) in
+      let xs = Array.mapi at xs in
       let r = Iarray.length shape in
       let view base strides ?offset s =
         A.v dt
@@ -1101,30 +1170,125 @@ let call_on (b : Support.backend) c =
     in
     let hq = c.hk * c.g in
     let q = laid dt (shape [| hq; c.tq; c.cdk |]) element in
+    let nl = c.nb in
+    (* Lead index [b]'s [[start, length)], each clamped to [[0, ck]]. *)
+    let clamp x =
+      Int64.to_int (Int64.max 0L (Int64.min x (Int64.of_int c.ck)))
+    in
+    let len b =
+      match c.lens with None -> c.ck | Some l -> clamp (Int64.of_int l.(b))
+    in
+    let start b = match c.starts with None -> 0 | Some s -> clamp s.(b) in
+    let outside b t = t < start b || t >= len b in
+    (* An element outside the range: NaN or an infinity where poisoned. *)
+    let off e =
+      match e mod 3 with
+      | 0 -> Float.nan
+      | 1 -> Float.infinity
+      | _ -> Float.neg_infinity
+    in
+    let range ~key e x =
+      match form with
+      | Drawn | Gathered -> x
+      | (Clean | Poisoned) when not (key e) -> x
+      | Clean -> 0.5
+      | Poisoned -> off e
+    in
     let kv, tk =
       if c.page = 0 then
+        let dense d e =
+          let b = e / (c.hk * c.ck * d) and t = e / d mod c.ck in
+          outside b t
+        in
         ( Nx_kernel.Dense
             {
-              k = laid dt (shape [| c.hk; c.ck; c.cdk |]) element;
-              v = laid dt (shape [| c.hk; c.ck; c.cdv |]) value;
+              k =
+                laid
+                  ~at:(range ~key:(dense c.cdk))
+                  dt
+                  (shape [| c.hk; c.ck; c.cdk |])
+                  element;
+              v =
+                laid
+                  ~at:(range ~key:(dense c.cdv))
+                  dt
+                  (shape [| c.hk; c.ck; c.cdv |])
+                  value;
             },
           c.ck )
       else
         let maxp = c.ck / c.page in
-        let pages = maxp + 1 in
-        let table =
-          arr D.Int64 (shape [| maxp |]) (fun () ->
-              Int64.of_int (Random.State.int st (pages + 2) - 1))
+        let drawn = maxp + 1 in
+        let apart = form = Clean || form = Poisoned in
+        (* Apart, lead index [b]'s page [j] is [b · maxp + j], and the last
+           page, [nan_page], holds NaNs where poisoned. *)
+        let pages = if apart then (nl * maxp) + 1 else drawn in
+        let nan_page = pages - 1 in
+        let n, rows =
+          match c.rows with
+          | Some (n, r) when not apart -> (n, Some r)
+          | _ -> (nl, None)
         in
+        let entries =
+          Array.init (n * maxp) (fun _ ->
+              Int64.of_int (Random.State.int st (drawn + 2) - 1))
+        in
+        let holds b j = j * c.page < len b && (j + 1) * c.page > start b in
+        let entries =
+          if not apart then entries
+          else
+            Array.mapi
+              (fun i e ->
+                let b = i / maxp and j = i mod maxp in
+                if not (holds b j) then
+                  if form = Clean then -1L
+                  else
+                    [|
+                      Int64.of_int nan_page;
+                      Int64.max_int;
+                      -7L;
+                      Int64.of_int pages;
+                    |].((b + j) mod 4)
+                else if e = -1L then -1L
+                else if e >= Int64.of_int drawn then Int64.of_int pages
+                else Int64.of_int ((b * maxp) + j))
+              entries
+        in
+        let table, rows =
+          match (form, rows) with
+          | Gathered, Some r ->
+              let gathered =
+                Array.init (nl * maxp) (fun i ->
+                    let row = r.(i / maxp) in
+                    if row < 0L || row >= Int64.of_int n then -1L
+                    else entries.((Int64.to_int row * maxp) + (i mod maxp)))
+              in
+              (A.of_array D.Int64 (shape [| maxp |]) gathered, None)
+          | _, Some r ->
+              ( A.of_array D.Int64 (Iarray.of_array [| n; maxp |]) entries,
+                Some (A.of_array D.Int64 (Iarray.of_array lead) r) )
+          | _, None -> (A.of_array D.Int64 (shape [| maxp |]) entries, None)
+        in
+        (* Apart, slot [r] of page [p] is key [j · page + r] of lead index [b],
+           for [p = b · maxp + j]. *)
+        let paged d e =
+          let p = e / (c.hk * c.page * d) and r = e / d mod c.page in
+          if p = nan_page then true
+          else outside (p / maxp) ((p mod maxp * c.page) + r)
+        in
+        let at d = if apart then range ~key:(paged d) else fun _ x -> x in
         ( Nx_kernel.Paged
             {
               k =
-                laid dt
+                laid ~at:(at c.cdk) dt
                   (Iarray.of_array [| pages; c.hk; c.page; c.cdk |])
                   element;
               v =
-                laid dt (Iarray.of_array [| pages; c.hk; c.page; c.cdv |]) value;
-              table;
+                laid ~at:(at c.cdv) dt
+                  (Iarray.of_array [| pages; c.hk; c.page; c.cdv |])
+                  value;
+              table = Kernels_cases.on b table;
+              rows = Option.map (Kernels_cases.on b) rows;
             },
           c.ck )
     in
@@ -1186,10 +1350,17 @@ let call_on (b : Support.backend) c =
                (Array.map Int64.of_int l)))
         c.lens
     in
+    let starts =
+      Option.map
+        (fun s ->
+          Kernels_cases.on b (A.of_array D.Int64 (Iarray.of_array lead) s))
+        c.starts
+    in
     let o = A.create b.device acc (shape [| hq; c.tq; c.cdv |]) in
     let lse = A.create b.device acc (shape [| hq; c.tq |]) in
     match
-      K.attention p ~scale:0.375 ~o ~lse ?lengths q kv (Iarray.of_array loads)
+      K.attention p ~scale:0.375 ~o ~lse ?lengths ?starts q kv
+        (Iarray.of_array loads)
     with
     | A.Done -> (A.Done, [| A.Any o; A.Any lse |])
     | answer -> (answer, [||])
@@ -1202,7 +1373,7 @@ let call_on (b : Support.backend) c =
       | Bf16 -> go D.Bfloat16 D.Float32
       | F32_in_f64 -> go D.Float32 D.Float64)
 
-let run_call b c = snd (call_on b c)
+let run_call ?form b c = snd (call_on ?form b c)
 
 (* [got] holds [want]'s floats, bit for bit but for any NaN, which equals any
    NaN. *)
@@ -1231,6 +1402,103 @@ let same_floats ?(msg = "") want got =
               (Array.length w) y x)
         w)
     want
+
+(* Starts, rows and the keys outside a range (nx_kernel.mli, Attention)
+
+   On each library: starts all at most [0] give the bits of no starts; rows give
+   the bits of the table they select, a row outside the table selecting [-1]
+   entries; NaNs and infinities in the keys and values outside each lead index's
+   [[start, length)], and entries of any value for the pages that hold no key of
+   it, give the bits of finite ones and [-1] entries there. nx.metal declines
+   starts and rows (nx_metal.mli); every other library computes. *)
+
+let declines_ranges (b : Support.backend) =
+  let (module K : Nx_kernel.S) = b.kernels in
+  K.name = "nx.metal"
+
+let same_calls (b : Support.backend) (a, x) (a', y) =
+  if not (declines_ranges b) then begin
+    equal ~msg:"computed" bool true (a = A.Done);
+    equal ~msg:"computed alike" bool true (a' = A.Done)
+  end;
+  equal ~msg:"same answer" bool true (a = a');
+  same_floats x y
+
+(* Starts at most 0: 0, -1, a block's length below it or int64's least. *)
+let nonpositive =
+  Gen.map
+    (fun c ->
+      let pick i = [| 0L; -1L; -64L; Int64.min_int |].((c.seed + i) mod 4) in
+      { c with starts = Some (Array.init c.nb pick) })
+    (calls ~fused:false)
+
+let law_nonpositive (b : Support.backend) c =
+  cover "lengths" (c.lens <> None);
+  cover "paged" (c.page > 0);
+  cover "int64's least" (Array.mem Int64.min_int (Option.get c.starts));
+  same_calls b (call_on b { c with starts = None }) (call_on b c)
+
+(* Paged calls read through rows, with or without starts. *)
+let through_rows =
+  let open Gen in
+  let* c = calls ~fused:false in
+  let* page = of_list [ 1; 7; 16 ] in
+  let+ rows = some_rows ~nb:c.nb in
+  { c with page; ck = (c.ck + page - 1) / page * page; rows }
+
+let law_rows (b : Support.backend) c =
+  let n, r = Option.get c.rows in
+  let inside x = x >= 0L && x < Int64.of_int n in
+  cover "no table row" (n = 0);
+  cover "a row outside the table" (Array.exists (fun x -> not (inside x)) r);
+  cover "int64's ends"
+    (Array.exists (fun x -> x = Int64.min_int || x = Int64.max_int) r);
+  cover "a row repeated" (c.nb = 2 && r.(0) = r.(1) && inside r.(0));
+  cover "starts" (c.starts <> None);
+  same_calls b (call_on ~form:Gathered b c) (call_on b c)
+
+(* Calls with starts, over dense keys or paged ones without rows. *)
+let ranged =
+  Gen.map
+    (fun c ->
+      let starts =
+        match c.starts with
+        | Some s -> s
+        | None ->
+            Array.init c.nb (fun i ->
+                Int64.of_int ((c.seed + i) mod (c.ck + 1)))
+      in
+      { c with starts = Some starts; rows = None })
+    (calls ~fused:false)
+
+let law_outside (b : Support.backend) c =
+  let clamp x = Int64.to_int (Int64.max 0L (Int64.min x (Int64.of_int c.ck))) in
+  let starts = Option.get c.starts in
+  cover "paged" (c.page > 0);
+  cover "dense" (c.page = 0);
+  cover "a start within the keys"
+    (Array.exists (fun s -> clamp s > 0 && clamp s < c.ck) starts);
+  cover "lengths" (c.lens <> None);
+  same_calls b (call_on ~form:Clean b c) (call_on ~form:Poisoned b c)
+
+let range_laws (d : Support.declared) =
+  let stated f x =
+    let b = Support.opened d in
+    b.around (fun () ->
+        match b.attention with
+        | None -> skip ~reason:(d.label ^ " declines every attention") ()
+        | Some _ -> f b x)
+  in
+  group
+    (d.label ^ " starts and rows")
+    [
+      prop "starts at most 0 give the bits of no starts" nonpositive
+        (stated law_nonpositive);
+      prop "rows give the bits of the table they select" through_rows
+        (stated law_rows);
+      prop "keys, values and entries outside [start, length) change no bit"
+        ranged (stated law_outside);
+    ]
 
 (* nx_cuda.mli: a call whose keys go in one part, of float32 or float64 queries,
    or of float16 and bfloat16 ones whose key heads hold 16 rows or fewer, takes
@@ -1359,7 +1627,9 @@ let law_units (cuda : Support.backend) c =
 
 (* Calls whose program a launch does not hold whole: output 0 holding 48 int64
    values at once, eight loads at 32 axes, more than a launch's parameters
-   describe, and kinds outside the accumulator, int64 and bool. Fused ones give
+   describe, and kinds outside the accumulator, int64 and bool; some from
+   starts, which leave the parts nx.cuda cuts these keys into as they are, so
+   that a start lies within the first part or the second. Fused ones give
    nx.cpu's bits; on the matrix units, its classes and values near its own. *)
 let past_cases =
   let c =
@@ -1380,6 +1650,8 @@ let past_cases =
       lay = Own;
       bounded = false;
       poisoned = false;
+      starts = None;
+      rows = None;
       keep = Keep_all;
       seed = 7;
     }
@@ -1423,6 +1695,17 @@ let past_cases =
       parts { c with mask = Wide; rescore = Sine } );
     ( "a mask of 48 values and the sine over parts on the matrix units",
       units (parts { c with mask = Wide; rescore = Sine }) );
+    ( "a mask of 48 values from starts in later blocks, one past its length",
+      { c with mask = Wide; starts = Some [| 70L; 100L |] } );
+    ( "a mask of 48 values from starts on the matrix units",
+      units { c with mask = Wide; starts = Some [| 70L; 100L |] } );
+    ( "a start within the first part and a keep by a load",
+      parts { c with keep = Keep_load; mask = Causal; starts = Some [| 130L |] }
+    );
+    ( "a start within the second part",
+      parts { c with mask = Causal; starts = Some [| 400L |] } );
+    ( "a start within the second part on the matrix units",
+      units (parts { c with mask = Causal; starts = Some [| 400L |] }) );
   ]
 
 (* Fused calls of one part give nx.cpu's bits; the others come near its
@@ -1436,8 +1719,9 @@ let past_case (cuda : Support.backend) (_, c) =
    Causal calls whose diagonal ends 20 to 24 keys into a block of 64, so that
    its pairs are partly shown and partly hidden, of one head's rows or of
    several heads' (a tile of 40 rows a head), over dense or paged keys, masks by
-   coordinates or by loads, and lengths. Fused ones give nx.cpu's bits; on the
-   matrix units, its classes and values near its own. *)
+   coordinates or by loads, lengths, and starts within a block, paged keys read
+   through rows among them. Fused ones give nx.cpu's bits; on the matrix units,
+   its classes and values near its own. *)
 let cut_cases =
   let c =
     {
@@ -1457,6 +1741,8 @@ let cut_cases =
       lay = Own;
       bounded = false;
       poisoned = false;
+      starts = None;
+      rows = None;
       keep = Keep_all;
       seed = 11;
     }
@@ -1472,6 +1758,27 @@ let cut_cases =
     ("float16 on the matrix units", { c with cd = F16; g = 2 });
     ( "bfloat16 documents on the matrix units",
       { c with cd = Bf16; g = 3; mask = Causal_docs } );
+    ("a start within a block", { c with starts = Some [| 30L |] });
+    ( "paged keys through a row, from a start in the second block",
+      {
+        c with
+        page = 16;
+        ck = 128;
+        starts = Some [| 70L |];
+        rows = Some (2, [| 1L |]);
+      } );
+    ( "a start within a block on the matrix units",
+      { c with cd = F16; g = 2; starts = Some [| 30L |] } );
+    ( "bfloat16 paged keys through a row, from a start, on the matrix units",
+      {
+        c with
+        cd = Bf16;
+        g = 2;
+        page = 16;
+        ck = 128;
+        starts = Some [| 40L |];
+        rows = Some (3, [| 2L |]);
+      } );
   ]
 
 (* Calls of one tile of rows over the keys, so that a causal or window mask
@@ -1498,6 +1805,8 @@ let hidden_cases =
       lay = Own;
       bounded = true;
       poisoned = true;
+      starts = None;
+      rows = None;
       keep = Keep_all;
       seed = 13;
     }
@@ -1785,6 +2094,8 @@ let metal_calls ~long =
        lay;
        bounded = true;
        poisoned = true;
+       starts = None;
+       rows = None;
        keep = Keep_all;
        seed;
      }
@@ -1818,6 +2129,8 @@ let block_ends =
       lay = Own;
       bounded = true;
       poisoned = true;
+      starts = None;
+      rows = None;
       keep = Keep_all;
       seed = 17;
     }
@@ -2361,6 +2674,9 @@ let () =
        (List.map suite
           (Support.declare Support.cpu
           :: declared [ Support.declared_cuda; Support.declared_metal ])
+       @ List.map range_laws
+           (Support.declare Support.cpu
+           :: declared [ Support.declared_cuda; Support.declared_metal ])
        @ List.map gpu_laws (declared [ Support.declared_cuda ])
        @ nv
        @ List.map metal_laws (declared [ Support.declared_metal ])))

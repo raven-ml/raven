@@ -1246,8 +1246,9 @@ typedef struct {
    (dimensions, columns or keys); lse's along the lead axes, the heads and
    the rows; dense keys' and values' along the lead axes, the key heads, the
    keys and the dimensions; pools' along the pages, the key heads, a page's
-   keys and the dimensions; the table's along the lead axes and its pages;
-   the lengths' along the lead axes. A group has NX_ATT_THREADS threads and
+   keys and the dimensions; the table's along the lead axes and its pages,
+   or, read by rows, along its rows and its pages; the lengths', the starts'
+   and the rows' along the lead axes. A group has NX_ATT_THREADS threads and
    reads keys in blocks of NX_ATT_KEYS; a tape of pairs runs NX_ATT_THREADS
    times NX_ATT_V elements, at most NX_ATT_MOST_V, and the ranges' tape
    NX_ATT_CLASS_RUN, a block an element, their planes first in shared memory. A
@@ -1317,11 +1318,14 @@ enum {
   NX_ATT_SCALE,   /* the scale rounded to the accumulator, a double's bits */
   NX_ATT_PAGE,    /* a page's keys, 0 for dense keys */
   NX_ATT_PAGES,   /* the pools' pages */
+  NX_ATT_N,       /* the table's rows, where rows read it */
   NX_ATT_Q,       /* descriptors' words, 0 for none */
   NX_ATT_K,
   NX_ATT_VALUES,
   NX_ATT_TABLE,
   NX_ATT_LENGTHS,
+  NX_ATT_STARTS,
+  NX_ATT_ROWS,
   NX_ATT_O,
   NX_ATT_LSE,
   NX_ATT_WORK,    /* the workspace's slot: the parts' states, or the scores */

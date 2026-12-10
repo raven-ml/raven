@@ -35,7 +35,9 @@ type spec = {
   prog : P.t;
   scale : float;
   paged : bool;
+  rows : bool;
   lengths : bool;
+  starts : bool;
   tracked : bool array;
   tangents : bool array;
 }
@@ -116,6 +118,18 @@ let positions e ~pages ~page (table : 'd Nx.int64_t) =
           (i64 (-1))))
   in
   reshape e (Array.append lead [| max_pages * page |]) y
+
+(* [table] read by [rows], as the call reads it: row [b] is [table]'s row
+   [rows[b]], or [-1] throughout where [rows[b]] is outside [[0, n)], so that
+   its lead index sees no key. *)
+let by_rows (table : 'd Nx.int64_t) (rows : 'd Nx.int64_t) =
+  let n = Int64.of_int (Nx.dim 0 table) in
+  let named = Nx.logical_and (Nx.greater_equal_s rows 0L) (Nx.less_s rows n) in
+  let picked = Nx.take ~axis:0 rows table in
+  Nx.where
+    (Nx.unsqueeze ~axes:[ Nx.ndim rows ] named)
+    picked
+    (Nx.full_like picked (-1L))
 
 (* The pool [[pages; hk; page; d]] read at [positions], [[lead…; tk]]:
    [[lead…; hk; tk; d]], zero at a position of [-1]. *)
@@ -293,27 +307,44 @@ let grouped e pc ~hk x =
   let hq = s.(r - 3) in
   reshape e (pc.shape [| hk; hq / hk; s.(r - 2); s.(r - 1) |]) x
 
-(* [x], [[lead…; hk; tk; d]], zero at each key past its lead index's
-   length: a value past a row's length is never read, a NaN there
+(* [x], [[lead…; hk; tk; d]], zero at each key outside its lead index's [[start,
+   length)]: a value outside a row's span is never read, a NaN there
    included. *)
-let within (type v s d) e (lengths : d Nx.int64_t option) (x : (v, s, d) Nx.t)
-    : (v, s, d) Nx.t =
-  match lengths with
-  | None -> x
-  | Some len ->
+let within (type v s d) e ~(starts : d Nx.int64_t option)
+    (lengths : d Nx.int64_t option) (x : (v, s, d) Nx.t) : (v, s, d) Nx.t =
+  match (lengths, starts) with
+  | None, None -> x
+  | _ ->
       let sx = Nx.shape x in
       let key = Array.length sx - 2 in
       let dt = Nx.dtype x in
-      map e ~name:"within" dt sx
-        [ Prim.Any x; Prim.Any (spread e ~ones:3 sx len) ] (fun () -> E.(
-          where
-            (coord key < input 1 D.Int64)
-            (input 0 dt) (const dt (D.zero dt))))
+      let bound = function
+        | Some b -> [ Prim.Any (spread e ~ones:3 sx b) ]
+        | None -> []
+      in
+      let name =
+        Printf.sprintf "within %b %b" (Option.is_some lengths)
+          (Option.is_some starts)
+      in
+      let at = 1 + Option.fold ~none:0 ~some:(fun _ -> 1) lengths in
+      map e ~name dt sx
+        ((Prim.Any x :: bound lengths) @ bound starts)
+        (fun () ->
+          E.(
+            let before () = coord key < input 1 D.Int64 in
+            let after () = input at D.Int64 <= coord key in
+            let ok =
+              match (lengths, starts) with
+              | Some _, Some _ -> before () && after ()
+              | Some _, None -> before ()
+              | None, _ -> after ()
+            in
+            where ok (input 0 dt) (const dt (D.zero dt))))
 
 let pieces (type v s a d) e spec ~(acc : (float, a) D.t) (q : (v, s, d) Nx.t)
     (kv : (v, s, d) Nx.kv) (lengths : d Nx.int64_t option)
-    (loads : d Prim.any list) (lse : (float, a, d) Nx.t) : (v, s, a, d) pieces
-    =
+    (starts : d Nx.int64_t option) (loads : d Prim.any list)
+    (lse : (float, a, d) Nx.t) : (v, s, a, d) pieces =
   let r = Nx.ndim q in
   let l = r - 3 in
   let lead = Array.sub (Nx.shape q) 0 l in
@@ -322,12 +353,15 @@ let pieces (type v s a d) e spec ~(acc : (float, a) D.t) (q : (v, s, d) Nx.t)
   let k, v, positions =
     match kv with
     | Dense { k; v } -> (k, v, None)
-    | Paged { k; v; table } ->
+    | Paged { k; v; table; rows } ->
+        let table =
+          match rows with None -> table | Some rows -> by_rows table rows
+        in
         let p = positions e ~pages:(Nx.dim 0 k) ~page:(Nx.dim 2 k) table in
         (paged_read e p k, paged_read e p v, Some p)
   in
   let hk = Nx.dim (-3) k and tk = Nx.dim (-2) k in
-  let k = within e lengths k and v = within e lengths v in
+  let k = within e ~starts lengths k and v = within e ~starts lengths v in
   let f = shape [| hq; tq; tk |] in
   let gq = reshape e (shape [| hk; hq / hk; tq; Nx.dim (-1) q |]) q in
   let s = reshape e f (contract acc ~lead:l "# h g i d, # h j d -> # h g i j | d" gq k) in
@@ -336,32 +370,47 @@ let pieces (type v s a d) e spec ~(acc : (float, a) D.t) (q : (v, s, d) Nx.t)
   let visible = map1 e D.Bool f pl.visible (Prim.Any s :: loads) in
   let score = map1 e acc f pl.score (Prim.Any s :: loads) in
   let kept = map1 e D.Bool f pl.keep (Prim.Any s :: loads) in
-  (* A pair is seen where its key is before the row's length and its table
-     entry is in range. *)
+  (* A pair is seen where its key is in the row's [[start, length)] and its
+     table entry is in range. A key before the start is zeroed ([within]), so it
+     scores [0], not [-∞]: unseen, it would take weight [exp (-lse)]. *)
+  let bound = function
+    | Some b -> [ Prim.Any (spread e ~ones:3 f b) ]
+    | None -> []
+  in
   let extra =
-    (match lengths with
-    | Some len -> [ Prim.Any (spread e ~ones:3 f len) ]
-    | None -> [])
+    bound lengths @ bound starts
     @
     match positions with
     | Some p -> [ Prim.Any (broadcast e f (reshape e (shape [| 1; 1; tk |]) p)) ]
     | None -> []
   in
   let key = r - 1 in
-  let at = 1 + Option.fold ~none:0 ~some:(fun _ -> 1) lengths in
+  let present = Option.fold ~none:0 ~some:(fun _ -> 1) in
+  let at_start = 1 + present lengths in
+  let at = at_start + present starts in
   let seen =
     map e
-      ~name:(Printf.sprintf "seen %b %b" (Option.is_some lengths) (Option.is_some positions))
-      D.Bool f (Prim.Any visible :: extra) (fun () -> E.(
-        let seen = input 0 D.Bool in
-        let seen =
-          match lengths with
-          | Some _ -> seen && coord key < input 1 D.Int64
-          | None -> seen
-        in
-        match positions with
-        | Some _ -> seen && const D.Int64 0L <= input at D.Int64
-        | None -> seen))
+      ~name:
+        (Printf.sprintf "seen %b %b %b" (Option.is_some lengths)
+           (Option.is_some starts) (Option.is_some positions))
+      D.Bool f
+      (Prim.Any visible :: extra)
+      (fun () ->
+        E.(
+          let seen = input 0 D.Bool in
+          let seen =
+            match lengths with
+            | Some _ -> seen && coord key < input 1 D.Int64
+            | None -> seen
+          in
+          let seen =
+            match starts with
+            | Some _ -> seen && input at_start D.Int64 <= coord key
+            | None -> seen
+          in
+          match positions with
+          | Some _ -> seen && const D.Int64 0L <= input at D.Int64
+          | None -> seen))
   in
   let row = spread e ~ones:1 f lse in
   let p =
@@ -395,19 +444,19 @@ let where_kept e pc x =
       E.(where (input 0 D.Bool) (input 1 dt) (const dt (D.zero dt))))
 
 let tangent (type v s w r a d) e spec ~(acc : (float, a) D.t)
-    (q : (v, s, d) Nx.t) (kv : (v, s, d) Nx.kv) lengths
+    (q : (v, s, d) Nx.t) (kv : (v, s, d) Nx.kv) lengths starts
     (loads : d Prim.any list) (o : (w, r, d) Nx.t) (lse : (float, a, d) Nx.t)
     (dq : (v, s, d) Nx.t option) (dk : (v, s, d) Nx.t option)
     (dv : (v, s, d) Nx.t option) (dloads : d Prim.any list) :
     (w, r, d) Nx.t * (float, a, d) Nx.t =
-  let pc = pieces e spec ~acc q kv lengths loads lse in
+  let pc = pieces e spec ~acc q kv lengths starts loads lse in
   let l = pc.lead in
   let hk = Nx.dim (-3) pc.k in
   (* A key's or value's tangent read as the keys are; one the call does not
      track is zero, and each term it would enter is dropped. *)
   let keys x =
     let x = match pc.positions with Some p -> paged_read e p x | None -> x in
-    within e lengths x
+    within e ~starts lengths x
   in
   let dk = Option.map keys dk and dv = Option.map keys dv in
   let raw a b =
@@ -462,10 +511,10 @@ let tangent (type v s w r a d) e spec ~(acc : (float, a) D.t)
   (Nx.cast (Nx.dtype o) dout, dlse)
 
 let cotangent (type v s w r a d) e spec ~(acc : (float, a) D.t)
-    (q : (v, s, d) Nx.t) (kv : (v, s, d) Nx.kv) lengths
+    (q : (v, s, d) Nx.t) (kv : (v, s, d) Nx.kv) lengths starts
     (loads : d Prim.any list) (o : (w, r, d) Nx.t) (lse : (float, a, d) Nx.t)
     (bo : (w, r, d) Nx.t) (blse : (float, a, d) Nx.t) =
-  let pc = pieces e spec ~acc q kv lengths loads lse in
+  let pc = pieces e spec ~acc q kv lengths starts loads lse in
   let l = pc.lead in
   let hk = Nx.dim (-3) pc.k in
   let vt = Nx.dtype q in
@@ -558,8 +607,8 @@ let like (type v s d) set (dt : (v, s) D.t) (Prim.Any x : d Prim.any) :
   | None -> invalid_arg "Rune: an operand of attention's derivative"
 
 (* The derivative over the whole pair loop of [q] and [kv]. *)
-let whole (type d) e spec ~transposed q (kv : (_, _, d) Nx.kv) lengths loads
-    (Prim.Any o : d Prim.any) (Prim.Any lse : d Prim.any)
+let whole (type d) e spec ~transposed q (kv : (_, _, d) Nx.kv) lengths starts
+    loads (Prim.Any o : d Prim.any) (Prim.Any lse : d Prim.any)
     (args : d Prim.any array) : d Prim.any array =
   let set = Nx.Placement.devices (Nx.placement q) in
   let vt = Nx.dtype q in
@@ -584,13 +633,15 @@ let whole (type d) e spec ~transposed q (kv : (_, _, d) Nx.kv) lengths loads
         Array.to_list (Array.sub args !at (Array.length args - !at))
       in
       let o', l' =
-        tangent e spec ~acc q kv lengths loads o lse dq dk dv dloads
+        tangent e spec ~acc q kv lengths starts loads o lse dq dk dv dloads
       in
       [| Prim.Any o'; Prim.Any l' |]
   | Float ->
       let acc = Nx.dtype lse in
       let bo = like set (Nx.dtype o) args.(0) and bl = like set acc args.(1) in
-      let bq, bk, bv, bloads = cotangent e spec ~acc q kv lengths loads o lse bo bl in
+      let bq, bk, bv, bloads =
+        cotangent e spec ~acc q kv lengths starts loads o lse bo bl
+      in
       let any = Option.map (fun x -> Prim.Any x) in
       Array.of_list (List.filter_map Fun.id [ any bq; any bk; any bv ] @ bloads)
   | _ -> invalid_arg "Rune: attention's lse is not a float"
@@ -614,7 +665,9 @@ let whole (type d) e spec ~transposed q (kv : (_, _, d) Nx.kv) lengths loads
 let extent (type d) (kv : (_, _, d) Nx.kv) =
   match kv with
   | Dense { k; _ } -> (Nx.dim (-2) k, 1)
-  | Paged { k; table; _ } -> (Nx.dim (-1) table * Nx.dim 2 k, Nx.dim 2 k)
+  (* The table's last axis, whether or not rows read it. *)
+  | Paged { k; v = _; table; rows = _ } ->
+      (Nx.dim (-1) table * Nx.dim 2 k, Nx.dim 2 k)
 
 (* Each group's keys and its lead indices, in order, the keys ascending,
    from lengths within [[0, tk]]. *)
@@ -640,7 +693,7 @@ let any (type d) (g : d each) (Prim.Any x : d Prim.any) = Prim.Any (g.f x)
 type part = Rows | Keys of int | Pool
 
 let cut (type d) e spec ~transposed ~lens q (kv : (_, _, d) Nx.kv) lengths
-    loads o lse (args : d Prim.any array) =
+    starts loads o lse (args : d Prim.any array) =
   let l = Nx.ndim q - 3 in
   let lead = Array.sub (Nx.shape q) 0 l in
   let b = Array.length lens in
@@ -676,8 +729,12 @@ let cut (type d) e spec ~transposed ~lens q (kv : (_, _, d) Nx.kv) lengths
       match kv with
       | Dense { k; v } ->
           Dense { k = rows (keys (l + 1) k); v = rows (keys (l + 1) v) }
-      | Paged { k; v; table } ->
-          Paged { k; v; table = rows (first (c / page) l table) }
+      | Paged { k; v; table; rows = None } ->
+          Paged { k; v; table = rows (first (c / page) l table); rows = None }
+      | Paged { k; v; table; rows = Some r } ->
+          (* A table [[n; max_pages]] read by rows keeps its rows; the rows are
+             the group's lead indices'. *)
+          Paged { k; v; table = first (c / page) 1 table; rows = Some (rows r) }
     in
     let kv_tangent x =
       match kv with
@@ -695,7 +752,9 @@ let cut (type d) e spec ~transposed ~lens q (kv : (_, _, d) Nx.kv) lengths
           args
     in
     whole e spec ~transposed (rows q) kv (Option.map rows lengths)
-      (List.map (any pairs) loads) (any by_rows o) (any by_rows lse) args
+      (Option.map rows starts)
+      (List.map (any pairs) loads)
+      (any by_rows o) (any by_rows lse) args
   in
   let parts = Array.of_list (List.map (fun g -> (fst g, one g)) gs) in
   (* Each lead index's group, by its position in [parts], and its row among
@@ -794,14 +853,21 @@ let linear (type d) spec ~transposed ~read (data : d Prim.any array)
     incr at;
     x
   in
-  let table = if spec.paged then Some (like set D.Int64 (next ())) else None in
-  let lengths =
-    if spec.lengths then Some (like set D.Int64 (next ())) else None
+  (* After [q], [k] and [v]: the table, its rows, the lengths and the starts
+     where given, the loads, then [o] and [lse]. *)
+  let index present =
+    if present then Some (like set D.Int64 (next ())) else None
   in
+  let table = index spec.paged in
+  let rows = index spec.rows in
+  let lengths = index spec.lengths in
+  let starts = index spec.starts in
   let loads = Array.to_list (Array.sub data !at (n - 2 - !at)) in
   let o = data.(n - 2) and lse = data.(n - 1) in
   let kv : (_, _, d) Nx.kv =
-    match table with None -> Dense { k; v } | Some table -> Paged { k; v; table }
+    match table with
+    | None -> Dense { k; v }
+    | Some table -> Paged { k; v; table; rows }
   in
   (* The lengths within [[0, tk]], where they can be read and a group
      computes as the whole does: not traced, read where no tracer stages
@@ -826,5 +892,5 @@ let linear (type d) spec ~transposed ~read (data : d Prim.any array)
   in
   match lens with
   | Some lens when not (Array.for_all (fun x -> x >= tk) lens) ->
-      cut e spec ~transposed ~lens q kv lengths loads o lse args
-  | _ -> whole e spec ~transposed q kv lengths loads o lse args
+      cut e spec ~transposed ~lens q kv lengths starts loads o lse args
+  | _ -> whole e spec ~transposed q kv lengths starts loads o lse args

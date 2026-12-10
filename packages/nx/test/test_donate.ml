@@ -3071,6 +3071,7 @@ let attention =
                 k = d 1 (x [| 2; 1; 2; 2 |]);
                 v = d 2 (x [| 2; 1; 2; 2 |]);
                 table = d 3 (ints [| 1; 0 |]);
+                rows = None;
               }
           in
           shown (Nx.attention ~acc:Nx.float32 ~kv q));

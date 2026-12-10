@@ -390,9 +390,12 @@
     [attention] computes every case of [q], [k] and [v] of float16, bfloat16,
     float32 or float64 in an accumulator, [lse]'s dtype, of float32 or float64
     and not narrower. Each query row reads its keys in {e blocks} of 64 from key
-    0, up to its lead index's length, and keeps a maximum [m], a sum [l] and an
-    accumulator [a] of [dv] elements, from [-∞], [+0] and [+0]. For each block
-    in which the row has a visible pair:
+    0, from the block holding its lead index's start up to its length, a key
+    below the start hidden and never read. A row then has the bits of the call
+    whose mask hides the keys below its start, as the blocks before the start's
+    hold no visible pair. It keeps a maximum [m], a sum [l] and an accumulator
+    [a] of [dv] elements, from [-∞], [+0] and [+0]. For each block in which the
+    row has a visible pair:
     - each pair's score is the sum of the [dk] products of the row's and the
       key's elements in the accumulator, added in increasing dimension from
       [+0], each fused into its sum, times the scale rounded to the accumulator,

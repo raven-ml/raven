@@ -28,6 +28,7 @@ type t = {
   page : int option;
   holes : bool;
   lengths : int array option;
+  starts : int array option;
   mask : mask;
   alibi : bool;
   rising : bool;
@@ -50,23 +51,35 @@ let mask_name = function
   | Spans -> "spans"
   | Reach -> "reach"
 
+let ints = function
+  | Some l -> String.concat "," (Array.to_list (Array.map string_of_int l))
+  | None -> "none"
+
 let pp ppf c =
   let (Nx.Dtype.Any dt) = c.dtype in
   Format.fprintf ppf
     "%s lead %d hq %d hk %d tq %d tk %d dk %d dv %d page %s holes %b lengths \
-     %s mask %s alibi %b rising %b positive %b nans %b zeros %b faint %b keep \
-     %b seed %d"
+     %s starts %s mask %s alibi %b rising %b positive %b nans %b zeros %b \
+     faint %b keep %b seed %d"
     (Nx.Dtype.name dt) c.lead c.hq c.hk c.tq c.tk c.dk c.dv
     (match c.page with Some p -> string_of_int p | None -> "none")
-    c.holes
-    (match c.lengths with
-    | Some l -> String.concat "," (Array.to_list (Array.map string_of_int l))
-    | None -> "none")
-    (mask_name c.mask) c.alibi c.rising c.positive c.nans c.zeros c.faint c.keep
-    c.seed
+    c.holes (ints c.lengths) (ints c.starts) (mask_name c.mask) c.alibi c.rising
+    c.positive c.nans c.zeros c.faint c.keep c.seed
 
 let numel = Array.fold_left ( * ) 1
 let edges = [ 0; 1; 2; 7; 8; 9; 15; 16; 17; 31; 32; 33; 63; 64; 65 ]
+
+(* A start of [tk] keys: before the keys, at the first, beside a tile's edges,
+   at the last, at [tk] and past it, and anywhere between. *)
+let start_in tk =
+  let open Gen in
+  frequency
+    [
+      (1, of_list [ min_int; -1; 0; 1 ]);
+      (1, of_list [ 15; 16; 17; 31; 32; 33 ]);
+      (1, of_list [ tk - 1; tk; tk + 1 ]);
+      (2, int_range 0 tk);
+    ]
 
 let gen dtypes =
   let open Gen in
@@ -87,6 +100,13 @@ let gen dtypes =
             (array ~size:(constant lead)
                (frequency
                   [ (1, constant 0); (1, constant 1); (2, constant tk); (2, int_range 0 tk) ])) );
+      ]
+  in
+  let* starts =
+    frequency
+      [
+        (3, constant None);
+        (1, map Option.some (array ~size:(constant lead) (start_in tk)));
       ]
   in
   let* mask =
@@ -117,6 +137,7 @@ let gen dtypes =
     page;
     holes;
     lengths;
+    starts;
     mask;
     alibi;
     rising;
@@ -141,6 +162,7 @@ let base dtype =
     page = None;
     holes = false;
     lengths = None;
+    starts = None;
     mask = Causal;
     alibi = false;
     rising = false;
@@ -173,6 +195,37 @@ let examples dtypes =
       { b with dk = 768; tq = 20; tk = 40 };
       { b with mask = Spans };
       { b with mask = Spans; seed = 2; lead = 2 };
+      (* The decode step's window of 128 keys before its length, whose runs of
+         keys the start leaves some of empty. *)
+      {
+        b with
+        hq = 64;
+        hk = 8;
+        tq = 1;
+        tk = 1000;
+        lengths = Some [| 777 |];
+        starts = Some [| 649 |];
+      };
+      (* NaN before each start too, which no row reads. *)
+      {
+        b with
+        mask = Opaque;
+        lead = 2;
+        lengths = Some [| 290; 300 |];
+        starts = Some [| 33; -5 |];
+        nans = true;
+      };
+      (* Pages before a start and past a length, and a start at the length. *)
+      {
+        b with
+        page = Some 16;
+        holes = true;
+        lead = 2;
+        tq = 40;
+        tk = 64;
+        lengths = Some [| 50; 64 |];
+        starts = Some [| 17; 64 |];
+      };
     ]
   in
   let n = List.length dtypes in
@@ -255,6 +308,12 @@ let edge_examples dtypes =
         | 3 -> Some (Array.make lead tk)
         | _ -> Some (Array.init lead (fun b -> (b + 1) * tk / (lead + 1)))
       in
+      let starts =
+        match i mod 3 with
+        | 2 -> Some (Array.init lead (fun b -> (b * tk / (lead + 1)) + 1))
+        | 1 when i mod 2 = 0 -> Some (Array.init lead (fun b -> tk - 1 - b))
+        | _ -> None
+      in
       {
         dtype = nth dtypes i;
         lead;
@@ -269,6 +328,7 @@ let edge_examples dtypes =
         page;
         holes = i mod 2 = 1;
         lengths;
+        starts;
         mask = nth masks i;
         alibi = i mod 2 = 0;
         rising = i mod 5 = 1;
@@ -315,6 +375,15 @@ let kernel_examples dtypes =
       seed = 4;
       lengths = Some [| 290 |];
     };
+    (* The same tiles from a start's: before it, hidden by the start alone. *)
+    {
+      b with
+      dtype = named "bfloat16";
+      mask = Reach;
+      seed = 4;
+      lengths = Some [| 290 |];
+      starts = Some [| 70 |];
+    };
     {
       b with
       dtype = named "float16";
@@ -330,7 +399,7 @@ let redrawn cases =
   let open Gen in
   let* c = of_list cases in
   let* half = int_range 0 500 in
-  let+ lengths =
+  let* lengths =
     match c.lengths with
     | None -> constant None
     | Some l ->
@@ -345,7 +414,14 @@ let redrawn cases =
                   (2, int_range 0 c.tk);
                 ]))
   in
-  { c with seed = (2 * half) + (c.seed land 1); lengths }
+  let+ starts =
+    match c.starts with
+    | None -> constant None
+    | Some l ->
+        map Option.some
+          (array ~size:(constant (Array.length l)) (start_in c.tk))
+  in
+  { c with seed = (2 * half) + (c.seed land 1); lengths; starts }
 
 (* Inputs *)
 
@@ -458,6 +534,12 @@ let programs (type a s d) (acc : (float, a) Nx.dtype) c ~docs ~positions ~spans
   in
   (mask, score, keep)
 
+(* The case's starts, one a lead index, on the host. *)
+let starts c =
+  Option.map
+    (fun s -> Nx.create Nx.int64 [| c.lead |] (Array.map Int64.of_int s))
+    c.starts
+
 (* The case's call over [q], [k] and [v], of any device, in [acc]. *)
 let call (type a s d) (acc : (float, a) Nx.dtype) c ~table ~lengths ~docs
     ~positions ~spans ~blocks ~slopes ~kept (q : (float, s, d) Nx.t) k v =
@@ -467,17 +549,19 @@ let call (type a s d) (acc : (float, a) Nx.dtype) c ~table ~lengths ~docs
   in
   let kv : (float, s, d) Nx.kv =
     match (c.page, table) with
-    | Some _, Some t -> Paged { k; v; table = place t }
+    | Some _, Some t -> Paged { k; v; table = place t; rows = None }
     | _ -> Dense { k; v }
   in
-  Nx.attention ?lengths:(Option.map place lengths) ?mask ?score ?keep ~acc ~kv q
+  Nx.attention ?lengths:(Option.map place lengths)
+    ?starts:(Option.map place (starts c))
+    ?mask ?score ?keep ~acc ~kv q
 
 (* The case's call composed of arrays of [[lead; hq; tq; tk]], of dense keys:
    the scores [scale q kᵀ] in [acc], rewritten by the score program, [-∞] at a
-   pair the mask or the row's length hides, their softmax, its [lse], and its
-   weights at the pairs the keep keeps by [v], rounded to [q]'s dtype. The row's
-   maximum shifts the exponentials without a derivative of its own, and a row of
-   no visible key is [o = 0] and [lse = -∞]. *)
+   pair the mask, the row's length or its start hides, their softmax, its [lse],
+   and its weights at the pairs the keep keeps by [v], rounded to [q]'s dtype.
+   The row's maximum shifts the exponentials without a derivative of its own,
+   and a row of no visible key is [o = 0] and [lse = -∞]. *)
 let dense (type a s d) (acc : (float, a) Nx.dtype) c ~lengths ~docs ~positions
     ~spans ~blocks ~slopes ~kept (q : (float, s, d) Nx.t) k v =
   let mask, score, keep =
@@ -517,6 +601,17 @@ let dense (type a s d) (acc : (float, a) Nx.dtype) c ~lengths ~docs ~positions
   in
   let s = match score with None -> s | Some f -> f p s in
   let seen = Nx.less p.k len in
+  let seen =
+    match starts c with
+    | None -> seen
+    | Some s ->
+        let tk = Int64.of_int c.tk in
+        let start =
+          Nx.reshape [| c.lead; 1; 1; 1 |]
+            (Nx.minimum_s (Nx.maximum_s (place s) 0L) tk)
+        in
+        Nx.logical_and seen (Nx.less_equal start p.k)
+  in
   let seen =
     match mask with None -> seen | Some m -> Nx.logical_and seen (m p)
   in
@@ -579,7 +674,8 @@ type inputs = {
       (** The pairs a keep keeps, [[hq; tq; tk]]: no lead axis, as vmap maps it
           away. *)
   poisoned : Nx.host Nx.float32_t -> Nx.host Nx.float32_t;
-      (** NaN at keys past each row's length, which no row reads. *)
+      (** NaN at keys outside each row's [[start, length)], which no row
+          reads. *)
 }
 
 let inputs c =
@@ -671,21 +767,27 @@ let inputs c =
     Nx.create Nx.bool shape
       (Array.init (numel shape) (fun _ -> Random.State.int st 5 > 0))
   in
-  (* NaN at keys past each row's length, which no row reads. *)
+  (* NaN at keys outside each row's [[start, length)], which no row reads. *)
   let poisoned x =
-    match (c.nans, c.lengths) with
-    | true, Some ls ->
-        let s = Nx.shape x in
-        let a = Nx.to_array x in
-        let per = numel (Array.sub s 1 (Array.length s - 1)) in
-        let d = s.(Array.length s - 1) in
-        Array.iteri
-          (fun i _ ->
-            let b = i / per and key = i mod per / d mod c.tk in
-            if key >= ls.(b) then a.(i) <- Float.nan)
-          a;
-        Nx.create Nx.float32 s a
-    | _ -> x
+    if not (c.nans && (c.lengths <> None || c.starts <> None)) then x
+    else
+      let s = Nx.shape x in
+      let a = Nx.to_array x in
+      let per = numel (Array.sub s 1 (Array.length s - 1)) in
+      let d = s.(Array.length s - 1) in
+      let at l b = match l with Some l -> Some l.(b) | None -> None in
+      Array.iteri
+        (fun i _ ->
+          let b = i / per and key = i mod per / d mod c.tk in
+          let past =
+            match at c.lengths b with Some l -> key >= l | None -> false
+          in
+          let before =
+            match at c.starts b with Some s -> key < s | None -> false
+          in
+          if past || before then a.(i) <- Float.nan)
+        a;
+      Nx.create Nx.float32 s a
   in
   {
     q;
@@ -945,8 +1047,13 @@ let zero_sums (module S : Nx.Devices) dtype =
 
 let grad_law ?(composed = false) ?wide (module S : Nx.Devices) ~vmap c =
   let cover = demand ~composed in
-  if vmap && (c.page <> None || c.lengths <> None || c.mask = Spans) then
-    invalid_arg "Attentions.grad_law: a mapped case of pages, lengths or spans";
+  if
+    vmap
+    && (c.page <> None || c.lengths <> None || c.starts <> None
+      || c.mask = Spans)
+  then
+    invalid_arg
+      "Attentions.grad_law: a mapped case of pages, lengths, starts or spans";
   let (F dt) = float_dtype c.dtype in
   let wide = Option.value wide ~default:(Nx.Dtype.name dt = "float64") in
   let u = if wide then 0x1p-53 else 0x1p-24 in

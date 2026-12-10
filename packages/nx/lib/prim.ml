@@ -451,19 +451,22 @@ let contract_rest (type v s d) (init : (v, s, d) t option) a_scale b_scale
   @ some scale_any b_scale
   @ some (fun g -> Any (ids g)) segments
 
-(* Attention's operands: [q], [k], [v], the page table where paged, the
-   lengths where given, then the loads. *)
+(* Attention's operands: [q], [k], [v], the page table and its rows where paged,
+   the lengths and the starts where given, then the loads. *)
 let attention_operands (type v s d) (q : (v, s, d) t) (kv : (v, s, d) kv)
-    (lengths : d index option) (loads : d any iarray) : d any list =
+    (lengths : d index option) (starts : d index option) (loads : d any iarray)
+    : d any list =
+  let some : d index option -> d any list = function
+    | Some x -> List.[ Any x ]
+    | None -> List.[]
+  in
   let kv : d any list =
     match kv with
     | Dense { k; v } -> List.[ Any k; Any v ]
-    | Paged { k; v; table } -> List.[ Any k; Any v; Any table ]
+    | Paged { k; v; table; rows } ->
+        List.[ Any k; Any v; Any table ] @ some rows
   in
-  let lengths : d any list =
-    match lengths with Some l -> List.[ Any l ] | None -> List.[]
-  in
-  List.cons (Any q) (kv @ lengths @ Iarray.to_list loads)
+  List.cons (Any q) (kv @ some lengths @ some starts @ Iarray.to_list loads)
 
 let operands : type r. r prim -> operands = function
   | Map { loads; _ } -> Operands (Iarray.to_list (Iarray.map load_any loads))
@@ -489,8 +492,8 @@ let operands : type r. r prim -> operands = function
   | Bitcast (_, x) -> Operands [ Any x ]
   | Place (_, x) -> Operands [ Any x ]
   | Check { ok; data; _ } -> Operands (Any ok :: data_any data)
-  | Attention { q; kv; lengths; loads; _ } ->
-      Operands (attention_operands q kv lengths loads)
+  | Attention { q; kv; lengths; starts; loads; _ } ->
+      Operands (attention_operands q kv lengths starts loads)
 
 (* Whether [r] covers all [d] elements of an axis in order. *)
 let fills (r : Nx_array.Move.range) d =
@@ -640,14 +643,17 @@ let fold : type e a r.
       List.fold_left
         (fun acc (Any x) -> f e acc x)
         (f e acc ok) (data_any data)
-  | Attention { q; kv; lengths; loads; _ } ->
+  | Attention { q; kv; lengths; starts; loads; _ } ->
       let acc = f e acc q in
       let acc =
         match kv with
         | Dense { k; v } -> f e (f e acc k) v
-        | Paged { k; v; table } -> f e (f e (f e acc k) v) table
+        | Paged { k; v; table; rows = None } -> f e (f e (f e acc k) v) table
+        | Paged { k; v; table; rows = Some rows } ->
+            f e (f e (f e (f e acc k) v) table) rows
       in
       let acc = match lengths with Some l -> f e acc l | None -> acc in
+      let acc = match starts with Some s -> f e acc s | None -> acc in
       Iarray.fold_left (fun acc (Any x) -> f e acc x) acc loads
 
 (* An operand function as [fold]'s [e], unboxed so passing it allocates
@@ -814,8 +820,8 @@ let mapi : type r.
       let data = map_data m 1 c.data in
       if ok == c.ok && data == c.data then op else Check { c with ok; data }
   | Attention a ->
-      (* The table, the lengths and the loads follow [q], [k] and [v], each
-         at the next position where it is present. *)
+      (* The table, its rows, the lengths, the starts and the loads follow [q],
+         [k] and [v], each at the next position where it is present. *)
       let q = m 0 a.q in
       let kv, i =
         match a.kv with
@@ -827,12 +833,16 @@ let mapi : type r.
             let k = m 1 d.k in
             let v = m 2 d.v in
             let table = m 3 d.table in
-            ( (if k == d.k && v == d.v && table == d.table then a.kv
-               else Paged { k; v; table }),
-              4 )
+            let rows = map_some m 4 d.rows in
+            ( (if k == d.k && v == d.v && table == d.table && rows == d.rows then
+                 a.kv
+               else Paged { k; v; table; rows }),
+              4 + present d.rows )
       in
       let lengths = map_some m i a.lengths in
       let i = i + present a.lengths in
+      let starts = map_some m i a.starts in
+      let i = i + present a.starts in
       let changed = ref false in
       let loads =
         Iarray.mapi
@@ -846,9 +856,11 @@ let mapi : type r.
           a.loads
       in
       let loads = if !changed then loads else a.loads in
-      if q == a.q && kv == a.kv && lengths == a.lengths && loads == a.loads
+      if
+        q == a.q && kv == a.kv && lengths == a.lengths && starts == a.starts
+        && loads == a.loads
       then op
-      else Attention { a with q; kv; lengths; loads }
+      else Attention { a with q; kv; lengths; starts; loads }
 
 let map : type r.
     ('v 's 'd. ('v, 's, 'd) t -> ('v, 's, 'd) t) -> r prim -> r prim =
@@ -1549,17 +1561,19 @@ let bitcast_rule dt x =
   else if bits < from then Route.Axes [| reading [||] (rank x) |]
   else Route.Elementwise
 
-(* Attention's results [[lead…; hq; tq; dv]] and [[lead…; hq; tq]] take
-   [q]'s lead axes, its heads and its rows; [k] and [v], dense or pools,
-   give their key heads, which become [q]'s where they are as many and
-   regroup into them in tiles otherwise, a query head reading the key head
-   of its group, and dense ones their lead axes; a page table and the
-   lengths their lead axes; a load its lead axes, heads and rows. The keys,
-   a page table's pages and a dense call's loads' keys are the one reduced
-   factor, which {!Partial} closes. Every other axis, the dimensions, a
-   pool's pages and slots and a paged call's loads' keys, is read whole. *)
+(* Attention's results [[lead…; hq; tq; dv]] and [[lead…; hq; tq]] take [q]'s
+   lead axes, its heads and its rows; [k] and [v], dense or pools, give their
+   key heads, which become [q]'s where they are as many and regroup into them in
+   tiles otherwise, a query head reading the key head of its group, and dense
+   ones their lead axes; a page table read without rows, its rows, the lengths
+   and the starts their lead axes; a load its lead axes, heads and rows. The
+   keys, a page table's pages and a dense call's loads' keys are the one reduced
+   factor, which {!Partial} closes. Every other axis, the dimensions, a pool's
+   pages and slots, the rows of a table read by rows and a paged call's loads'
+   keys, is read whole. *)
 let attention_rule (type v s d) (q : (v, s, d) t) (kv : (v, s, d) kv)
-    (lengths : d index option) (loads : d any iarray) =
+    (lengths : d index option) (starts : d index option) (loads : d any iarray)
+    =
   let r = rank q in
   let lead = r - 3 in
   let hq = dim q lead in
@@ -1587,22 +1601,32 @@ let attention_rule (type v s d) (q : (v, s, d) t) (kv : (v, s, d) kv)
   let kv =
     match kv with
     | Dense { k; v } -> [| heads k; heads v |]
-    | Paged { k; v; _ } ->
+    | Paged { k; v; rows; _ } -> (
         (* A pool [[pages; hk; page; d]] holds its key heads on axis 1. *)
         let pool x =
           Array.init 4 (fun a -> if a = 1 then head (dim x 1) else Route.Whole)
         in
-        [| pool k; pool v; row (lead + 1) (fun _ -> Route.Reduced 0) |]
+        match rows with
+        | None ->
+            [| pool k; pool v; row (lead + 1) (fun _ -> Route.Reduced 0) |]
+        | Some _ ->
+            (* A table [[n; max_pages]] read by rows [[lead…]]. *)
+            let table = [| Route.Whole; Reduced 0 |] in
+            [| pool k; pool v; table; row lead whole |])
   in
-  let lengths =
-    match lengths with Some _ -> [| row lead whole |] | None -> [||]
+  (* The lengths and the starts, where given, take the lead axes. *)
+  let bounds =
+    match (lengths, starts) with
+    | None, None -> [||]
+    | Some _, None | None, Some _ -> [| row lead whole |]
+    | Some _, Some _ -> [| row lead whole; row lead whole |]
   in
   Route.Axes
     (Array.concat
        [
          [| row r (fun a -> if a < r - 1 then Route.Becomes a else Whole) |];
          kv;
-         lengths;
+         bounds;
          Array.map pairs (Iarray.to_array loads);
        ])
 
@@ -1712,7 +1736,8 @@ let rule : type r. r prim -> Route.rule =
   | Move (m, x) -> move_rule m x
   | Bitcast (dt, x) -> bitcast_rule dt x
   | Place _ | Check _ -> Elementwise
-  | Attention { q; kv; lengths; loads; _ } -> attention_rule q kv lengths loads
+  | Attention { q; kv; lengths; starts; loads; _ } ->
+      attention_rule q kv lengths starts loads
 
 (* Whether [p] holds the whole value on each of its devices. *)
 let uncut p =
@@ -2394,9 +2419,10 @@ let values =
 
 (* Attention's rule, {!Nx_kernel.attention_refusal}'s over the dtypes, the
    program and [q]'s rank, then its results' shapes. *)
-let attention_shapes (type v s w r a d) ~by (prog : P.t)
-    (acc : (float, a) D.t) (out : (w, r) D.t) (q : (v, s, d) t)
-    (kv : (v, s, d) kv) (lengths : d index option) (loads : d any iarray) =
+let attention_shapes (type v s w r a d) ~by (prog : P.t) (acc : (float, a) D.t)
+    (out : (w, r) D.t) (q : (v, s, d) t) (kv : (v, s, d) kv)
+    (lengths : d index option) (starts : d index option) (loads : d any iarray)
+    =
   (match
      Nx_kernel.attention_refusal prog ~q:(dtype q) ~rank:(rank q) ~o:out ~acc
        ~loads:values loads
@@ -2406,12 +2432,19 @@ let attention_shapes (type v s w r a d) ~by (prog : P.t)
   let kv : (Shape.t, Shape.t) Nx_kernel.kv =
     match kv with
     | Dense { k; v } -> Dense { k = shape k; v = shape v }
-    | Paged { k; v; table } ->
-        Paged { k = shape k; v = shape v; table = shape table }
+    | Paged { k; v; table; rows } ->
+        Paged
+          {
+            k = shape k;
+            v = shape v;
+            table = shape table;
+            rows = Option.map shape rows;
+          }
   in
   let loads = Array.map (fun (Any x) -> shape x) (Iarray.to_array loads) in
   shaped ~by
-    (Shape.attention (shape q) kv ~lengths:(Option.map shape lengths) loads)
+    (Shape.attention (shape q) kv ~lengths:(Option.map shape lengths)
+       ~starts:(Option.map shape starts) loads)
 
 let layouts : type r. by:string -> r prim -> L.t array =
  fun ~by op ->
@@ -2473,8 +2506,10 @@ let layouts : type r. by:string -> r prim -> L.t array =
               (shape x) pp_shape s)
         (data_any data);
       [||]
-  | Attention { prog; acc; out; q; kv; lengths; loads; _ } ->
-      let o, lse = attention_shapes ~by prog acc out q kv lengths loads in
+  | Attention { prog; acc; out; q; kv; lengths; starts; loads; _ } ->
+      let o, lse =
+        attention_shapes ~by prog acc out q kv lengths starts loads
+      in
       [| contiguous o; contiguous lse |]
 
 type routed = { route : unit Route.t option; layouts : L.t array }

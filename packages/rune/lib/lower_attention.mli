@@ -5,14 +5,16 @@
 
 (** Attention as kernels of its own.
 
-    {!lower} computes {!Nx.Prim.Attention} without storing anything of the
-    pair loop's shape: a kernel folds each query row over its keys in tiles,
-    with a running maximum, sum and accumulator of weighted values (online
-    softmax), and divides at the end. A tile of keys whose every pair of
-    a workgroup's rows the lengths and the mask hide is skipped, and one
-    whose every pair the mask shows runs without evaluating it. The page
-    table skips no tile: a tile where the lengths and the mask show a pair
-    runs, reading the pages of its keys whose entries are in range.
+    {!lower} computes {!Nx.Prim.Attention} without storing anything of the pair
+    loop's shape: a kernel folds each query row over its keys in tiles, with a
+    running maximum, sum and accumulator of weighted values (online softmax),
+    and divides at the end. A row's tiles start at the one holding its start. A
+    tile of keys whose every pair of a workgroup's rows the starts, the lengths
+    and the mask hide is skipped, and one whose every pair the mask shows runs
+    without evaluating it. The page table skips no tile: a tile where the
+    starts, the lengths and the mask show a pair runs, reading the pages of its
+    keys whose entries are in range. Keys split into runs as a call without
+    starts splits them.
 
     A kernel's code, registers and workgroup memory are bounded by its tiles,
     whatever [dk] and [dv]: it loops over the keys' tiles and the head's
@@ -56,8 +58,9 @@
     kernel of {!linear}. Keys split into runs fold the runs' states in order,
     one rescale and one addition more a weight. [o] is [acc / l] rounded once
     into its dtype. A tile skipped holds no visible pair; a NaN or an infinity
-    at a hidden or dropped key within a row's length reaches [o] only through a
-    tile that runs.
+    at a hidden or dropped key within a row's [\[start, length)] reaches [o]
+    only through a tile that runs, and one outside it, or a table entry of a
+    page holding no key of it, never does.
 
     {!linear} computes the derivative's transpose as three kernels: [δ] by rows,
     then [q̄] by query rows over their keys and [k̄] and [v̄] by keys over their

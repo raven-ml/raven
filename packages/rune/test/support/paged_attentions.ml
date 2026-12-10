@@ -296,7 +296,7 @@ let call (type s d) c ~lengths ~table ~hidden (q : (float, s, d) Nx.t) k v =
   in
   let kv : (float, s, d) Nx.kv =
     match table with
-    | Some t -> Paged { k; v; table = place t }
+    | Some t -> Paged { k; v; table = place t; rows = None }
     | None -> Dense { k; v }
   in
   Nx.attention ?lengths:(Option.map place lengths) ~mask ~acc:Nx.float32 ~kv q

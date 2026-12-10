@@ -115,10 +115,11 @@ let draw dt c seed s =
 
 let hq c = c.hk * c.groups
 
-(* [c]'s call on [q] of [lead] axes, its keys and values [k] and [v] and
-   its captures drawn from [c], its table's and lengths' entries from the
-   first [lead], accumulating in [acc]. *)
-let call (type a) (acc : (float, a) Nx.dtype) c ~lead
+(* [c]'s call on [q] of [lead] axes, its keys and values [k] and [v] and its
+   captures drawn from [c], its table's and lengths' entries from the first
+   [lead], accumulating in [acc]; with [starts], and over [table] read by [rows]
+   where given. *)
+let call (type a) (acc : (float, a) Nx.dtype) c ~lead ?starts ?table ?rows
     (q : (float, 's, Nx.host) Nx.t) k v =
   let dt = Nx.dtype q in
   let hq = hq c in
@@ -148,11 +149,18 @@ let call (type a) (acc : (float, a) Nx.dtype) c ~lead
     match c.page with
     | None -> Nx.Dense { k; v }
     | Some p ->
-        let pages = c.tk / p in
-        let table = Array.map Int64.of_int (Array.sub c.table 0 (n * pages)) in
-        Nx.Paged { k; v; table = Nx.create Nx.int64 (Array.append lead [| pages |]) table }
+        let table =
+          match table with
+          | Some t -> t
+          | None ->
+              let pages = c.tk / p in
+              Nx.create Nx.int64
+                (Array.append lead [| pages |])
+                (Array.map Int64.of_int (Array.sub c.table 0 (n * pages)))
+        in
+        Nx.Paged { k; v; table; rows }
   in
-  Nx.attention ?lengths ?mask ?score ~acc ~kv q
+  Nx.attention ?lengths ?starts ?mask ?score ~acc ~kv q
 
 (* Keys and values for [lead]: dense ones of its axes, or pools of three
    pages. *)
@@ -776,7 +784,9 @@ let paged_grads () =
   let loss = function
     | [ q; k; v ] ->
         let o, lse =
-          Nx.attention ~acc:Nx.float64 ~kv:(Nx.Paged { k; v; table }) q
+          Nx.attention ~acc:Nx.float64
+            ~kv:(Nx.Paged { k; v; table; rows = None })
+            q
         in
         Nx.add (Nx.sum (Nx.mul w o)) (Nx.sum (Nx.mul wl lse))
     | _ -> invalid_arg "loss"
@@ -817,7 +827,12 @@ let grad_loss (type a) (acc : (float, a) Nx.dtype) c =
         let pages = c.tk / p in
         let table = Array.map Int64.of_int (Array.sub c.table 0 (n * pages)) in
         Nx.Paged
-          { k; v; table = Nx.create Nx.int64 (Array.append lead [| pages |]) table }
+          {
+            k;
+            v;
+            table = Nx.create Nx.int64 (Array.append lead [| pages |]) table;
+            rows = None;
+          }
   in
   let loss = function
     | [ q; k; v; slopes ] ->
@@ -1210,7 +1225,36 @@ let test_length_extremes () =
   List.iter2
     (fun a b -> equal ~msg:"gradient" (Testable.array Testable.int64) (bits a) (bits b))
     (grad [| Int64.of_int tk; 0L |])
-    (grad [| Int64.max_int; Int64.min_int |])
+    (grad [| Int64.max_int; Int64.min_int |]);
+  (* Compiled, lengths past int32's range clamp as they do eagerly: 2^32 + 1 is
+     every key, not one. *)
+  Rune_support.Compiled.here ();
+  let jit lens =
+    match xs with
+    | [ q; k; v ] ->
+        let f lengths q k v =
+          fst
+            (Nx.attention ~lengths ~mask:Nx.causal ~acc:Nx.float64
+               ~kv:(Nx.Dense { k; v })
+               q)
+        in
+        bits
+          (Rune.jit
+             T.(tensor @-> tensor @-> tensor @-> tensor @-> returns tensor)
+             f
+             (Nx.create Nx.int64 [| 2 |] lens)
+             q k v)
+    | _ -> invalid_arg "jit"
+  in
+  let expect = jit [| Int64.of_int tk; 0L |] in
+  List.iter
+    (fun lens ->
+      equal ~msg:"o compiled" (Testable.array Testable.int64) expect (jit lens))
+    [
+      [| Int64.max_int; Int64.min_int |];
+      [| 4294967297L; -4294967295L |];
+      [| Int64.of_int tk; 0L |];
+    ]
 
 (* Values and keys past a row's length are never read, by the derivative
    either: NaN there leaves every cotangent and tangent finite, eagerly and
@@ -1281,6 +1325,529 @@ let tile_steps () =
       check tc;
       check (Tc.transpose tc))
     cores
+
+(* Starts and rows
+
+   A start hides the keys before it as a length hides those past it, and a table
+   read by rows is the table their rows gather. Each law draws a case of
+   [case]'s over two lead indices with a start each. *)
+
+(* A start of [tk] keys: int's extremes, before the keys, at a page's edges, at
+   the last key, at [tk] and past it, and anywhere between. *)
+let start_in ~page tk =
+  let open Gen in
+  frequency
+    [
+      (1, of_list [ min_int; max_int; -1; 0 ]);
+      (1, of_list [ page - 1; page; page + 1 ]);
+      (1, of_list [ tk - 1; tk; tk + 1 ]);
+      (3, int_range 0 tk);
+    ]
+
+(* A case of [dts] with two starts, [start ~page tk]'s. *)
+let with_starts ?(start = start_in) dts =
+  let open Gen in
+  let* d, c = any_of dts case in
+  let page = Option.value c.page ~default:1 in
+  let+ starts = array ~size:(constant 2) (start ~page c.tk) in
+  (d, c, starts)
+
+let pp_starts ppf (d, c, s) =
+  Format.fprintf ppf "%a starts %s" pp_typed (d, c)
+    (String.concat "," (Array.to_list (Array.map string_of_int s)))
+
+(* Starts at most [0]. *)
+let none_hidden ~page:_ tk = Gen.of_list [ min_int; -tk - 1; -1; 0 ]
+let lead2 = [| 2 |]
+let starts_of s = Nx.create Nx.int64 lead2 (Array.map Int64.of_int s)
+
+(* [c]'s inputs over two lead indices: its query, keys and values. *)
+let operands dt c =
+  let k, v = keys dt c lead2 in
+  (draw dt c 1. [| 2; hq c; c.tq; c.dk |], k, v)
+
+(* [f] of the query, keys and values compiled. *)
+let compiled f q k v =
+  Rune.jit
+    T.(tensor @-> tensor @-> tensor @-> returns (pair tensor tensor))
+    f q k v
+
+let same_bits msg a b = equal ~msg (array int64) (bits a) (bits b)
+
+(* Law: starts all at most [0] hide no key, so the compiled call has the bits of
+   the compiled call without starts. *)
+let law_no_start (D (dt, acc), c, starts) =
+  cover "paged" (c.page <> None);
+  cover "lengths" (c.lengths <> None);
+  cover "a start of min_int" (Array.mem min_int starts);
+  let q, k, v = operands dt c in
+  let s = starts_of starts in
+  let o, lse = compiled (call acc c ~lead:lead2 ~starts:s) q k v in
+  let o', lse' = compiled (call acc c ~lead:lead2) q k v in
+  same_bits "o" o' o;
+  same_bits "lse" lse' lse
+
+(* Each lead index's keys within its start and length, clamped into [[0,
+   tk]]. *)
+let range c starts b =
+  let clamp x = max 0 (min c.tk x) in
+  let len = match c.lengths with Some l -> clamp l.(b) | None -> c.tk in
+  (clamp starts.(b), len)
+
+(* Law: the compiled call with starts within the sum of eager's bound and the
+   compiled call's ([tolerances]) of eager's. *)
+let law_starts_jit (D (dt, acc), c, starts) =
+  cover "paged" (c.page <> None);
+  cover "a start within the keys"
+    (Array.exists (fun s -> s > 0 && s < c.tk) starts);
+  cover "a start past the length"
+    (List.exists
+       (fun b ->
+         let s, l = range c starts b in
+         s >= l)
+       [ 0; 1 ]);
+  let q, k, v = operands dt c in
+  let f = call acc c ~lead:lead2 ~starts:(starts_of starts) in
+  let o, lse = f q k v in
+  let o', lse' = compiled f q k v in
+  let o = Nx.to_array o and o' = Nx.to_array o' in
+  let lse' = Nx.to_array lse' in
+  Array.iteri
+    (fun i l ->
+      let l' = lse'.(i) in
+      if l = Float.neg_infinity then
+        equal ~msg:"an empty row's lse" float_exact l l'
+      else begin
+        let tl, to_ = tolerances dt acc c l in
+        at_most ~msg:"lse" float_exact ~than:tl (Float.abs (l -. l'));
+        for d = 0 to c.dv - 1 do
+          let j = (i * c.dv) + d in
+          at_most ~msg:"o" float_exact ~than:to_ (Float.abs (o.(j) -. o'.(j)))
+        done
+      end)
+    (Nx.to_array lse)
+
+(* A loss of [c]'s [o] and [lse], as [grad_loss]'s, and its gradient in the
+   query, keys and values compiled. *)
+let compiled_grad (type a) (acc : (float, a) Nx.dtype) c ~starts ?table q k v =
+  let w = draw acc c 10. [| 2; hq c; c.tq; c.dv |] in
+  let w2 = draw acc c 11. [| 2; hq c; c.tq |] in
+  let loss = function
+    | [ q; k; v ] ->
+        let o, lse = call acc c ~lead:lead2 ~starts ?table q k v in
+        let finite x = Nx.where (Nx.isfinite x) x (Nx.zeros_like x) in
+        Nx.add
+          (Nx.sum (Nx.mul w (Nx.cast acc o)))
+          (Nx.sum (Nx.mul w2 (finite lse)))
+    | _ -> invalid_arg "loss"
+  in
+  Rune.jit
+    T.(list tensor @-> returns (list tensor))
+    (Rune.grad T.(list tensor) loss)
+    [ q; k; v ]
+
+(* A NaN, an infinity or a negative one, by position. *)
+let nonfinite i =
+  match i mod 3 with
+  | 0 -> Float.nan
+  | 1 -> Float.infinity
+  | _ -> Float.neg_infinity
+
+(* Table entries of a page that holds no key of its row's range: in the pools,
+   the NaN page, past the pages, and int64's extremes. *)
+let arbitrary = [| 0L; 1L; 2L; 3L; 4L; -1L; Int64.min_int; Int64.max_int |]
+
+(* Law: keys and values outside each row's [[start, length)], NaN and
+   infinities, and table entries of pages that hold no key of it, whatever they
+   name, give the compiled call and its compiled gradient the bits of finite
+   keys and values and [-1] entries there. Pools hold a fourth page of NaN,
+   which no entry names but those arbitrary ones. A gradient adds a zero a key
+   outside the range sends to the pool's page its entry names, which can turn a
+   [-0] sum into [+0]: gradients compare but for the sign of a zero. *)
+let law_outside (D (dt, acc), c, starts) =
+  cover "paged" (c.page <> None);
+  let inside b key =
+    let s, l = range c starts b in
+    s <= key && key < l
+  in
+  let q, k, v = operands dt c in
+  let poison x =
+    (* [x] of dense keys, [[2; hk; tk; d]], at each key outside its row's
+       range. *)
+    let s = Nx.shape x in
+    let d = s.(3) and per = s.(1) * s.(2) * s.(3) in
+    let a = Nx.to_array x in
+    Array.iteri
+      (fun i _ ->
+        if not (inside (i / per) (i / d mod c.tk)) then a.(i) <- nonfinite i)
+      a;
+    Nx.create (Nx.dtype x) s a
+  in
+  let unsigned x =
+    Array.map (fun v -> Int64.bits_of_float (v +. 0.)) (Nx.to_array x)
+  in
+  let check (f_clean, f_bad) (g_clean, g_bad) =
+    let o, lse = f_clean () and o', lse' = f_bad () in
+    same_bits "o" o o';
+    same_bits "lse" lse lse';
+    List.iter2
+      (fun g g' ->
+        equal ~msg:"gradient" (array int64) (unsigned g) (unsigned g'))
+      (g_clean ()) (g_bad ())
+  in
+  let st = starts_of starts in
+  match c.page with
+  | None ->
+      cover "a key outside a row's range"
+        (List.exists
+           (fun b ->
+             List.exists (fun key -> not (inside b key)) (List.init c.tk Fun.id))
+           [ 0; 1 ]);
+      let k' = poison k and v' = poison v in
+      let f k v () = compiled (call acc c ~lead:lead2 ~starts:st) q k v in
+      let g k v () = compiled_grad acc c ~starts:st q k v in
+      check (f k v, f k' v') (g k v, g k' v')
+  | Some p ->
+      let pages = c.tk / p in
+      let nan_page x =
+        Nx.concatenate ~axis:0
+          [ x; Nx.full_like (Nx.slice [ R (0, 1) ] x) Float.nan ]
+      in
+      let k = nan_page k and v = nan_page v in
+      (* Each entry of the case's table, [3] moved past the four pages, and
+         whether its page holds a key of its row's range. *)
+      let holds b j =
+        List.exists (inside b) (List.init p (fun i -> (j * p) + i))
+      in
+      cover "a page that holds no key of its row's range"
+        (List.exists
+           (fun b ->
+             List.exists (fun j -> not (holds b j)) (List.init pages Fun.id))
+           [ 0; 1 ]);
+      let table bad =
+        Nx.create Nx.int64 [| 2; pages |]
+          (Array.init (2 * pages) (fun i ->
+               let b = i / pages and j = i mod pages in
+               let e =
+                 Int64.of_int (if c.table.(i) = 3 then 4 else c.table.(i))
+               in
+               if holds b j then e
+               else if bad then
+                 arbitrary.((i + int_of_float c.seed) mod Array.length arbitrary)
+               else -1L))
+      in
+      let clean = table false and bad = table true in
+      (* The pools' slots no row reads within its range, a key below a start in
+         a page that holds the range among them, poisoned. *)
+      let read e o =
+        List.exists
+          (fun b ->
+            List.exists
+              (fun j ->
+                let i = (b * pages) + j in
+                let e' = if c.table.(i) = 3 then 4 else c.table.(i) in
+                e' = e && holds b j && inside b ((j * p) + o))
+              (List.init pages Fun.id))
+          [ 0; 1 ]
+      in
+      let poison_pool x =
+        let s = Nx.shape x in
+        let d = s.(3) and per = s.(1) * s.(2) * s.(3) in
+        let a = Nx.to_array x in
+        Array.iteri
+          (fun i _ ->
+            if not (read (i / per) (i / d mod p)) then a.(i) <- nonfinite i)
+          a;
+        Nx.create (Nx.dtype x) s a
+      in
+      cover "a slot below a start in a page holding the range"
+        (List.exists
+           (fun b ->
+             let s, _ = range c starts b in
+             List.exists
+               (fun j -> holds b j && j * p < s)
+               (List.init pages Fun.id))
+           [ 0; 1 ]);
+      let k' = poison_pool k and v' = poison_pool v in
+      let f k v table () =
+        compiled (call acc c ~lead:lead2 ~starts:st ~table) q k v
+      in
+      let g k v table () = compiled_grad acc c ~starts:st ~table q k v in
+      check (f k v clean, f k' v' bad) (g k v clean, g k' v' bad)
+
+(* The table [entries], [[n; pages]], as [rows] read it: row [b] is its row
+   [rows.(b)], or [-1] throughout where [rows.(b)] is outside [[0, n)]. *)
+let gathered ~n ~pages entries rows =
+  Nx.create Nx.int64
+    [| Array.length rows; pages |]
+    (Array.init
+       (Array.length rows * pages)
+       (fun i ->
+         let r = rows.(i / pages) in
+         if r >= 0 && r < n then entries.((r * pages) + (i mod pages)) else -1L))
+
+(* [c] paged: its pages, of two keys where dense, and its pool of three. *)
+let paged c =
+  let page = Option.value c.page ~default:2 in
+  let blocks = Array.length c.table / 2 in
+  { c with page = Some page; tk = page * blocks }
+
+(* A case read by rows: a table of [n] rows, [0] to [3], of entries in [[-1,
+   3]], and each lead index's row, repeated, out of range or an int's
+   extreme. *)
+let rows_case dts =
+  let open Gen in
+  let* d, c, starts = with_starts dts in
+  let c = paged c in
+  let pages = c.tk / Option.get c.page in
+  let* n = int_range 0 3 in
+  let* entries = array ~size:(constant (n * pages)) (int_range (-1) 3) in
+  let row =
+    if n = 0 then of_list [ -1; 0; min_int; max_int ]
+    else
+      frequency
+        [ (3, int_range 0 (n - 1)); (1, of_list [ -1; n; min_int; max_int ]) ]
+  in
+  let* rows = array ~size:(constant 2) row in
+  let+ with_start = bool in
+  ( d,
+    c,
+    (if with_start then Some starts else None),
+    (n, Array.map Int64.of_int entries, rows) )
+
+let pp_rows ppf (d, c, starts, (n, _, rows)) =
+  let ints a = String.concat "," (Array.to_list (Array.map string_of_int a)) in
+  Format.fprintf ppf "%a starts %s n %d rows %s" pp_typed (d, c)
+    (match starts with Some s -> ints s | None -> "none")
+    n (ints rows)
+
+(* Law: a table read by rows has the bits of the table they gather, eagerly and
+   compiled, and so does its gradient. *)
+let law_rows (D (dt, acc), c, starts, (n, entries, rows)) =
+  let pages = c.tk / Option.get c.page in
+  cover "repeated rows" (rows.(0) = rows.(1));
+  cover "a row outside the table" (Array.exists (fun r -> r < 0 || r >= n) rows);
+  cover "an int's extreme"
+    (Array.exists (fun r -> r = min_int || r = max_int) rows);
+  cover "a table of no row" (n = 0);
+  let q, k, v = operands dt c in
+  let starts = Option.map starts_of starts in
+  let by_rows =
+    let table = Nx.create Nx.int64 [| n; pages |] entries in
+    call acc c ~lead:lead2 ?starts ~table ~rows:(starts_of rows)
+  in
+  let picked =
+    call acc c ~lead:lead2 ?starts ~table:(gathered ~n ~pages entries rows)
+  in
+  let both msg (o, lse) (o', lse') =
+    same_bits (msg ^ " o") o o';
+    same_bits (msg ^ " lse") lse lse'
+  in
+  both "eager" (picked q k v) (by_rows q k v);
+  both "compiled" (compiled picked q k v) (compiled by_rows q k v);
+  let w = draw acc c 10. [| 2; hq c; c.tq; c.dv |] in
+  let grad f =
+    let loss = function
+      | [ q; k; v ] ->
+          let o, lse = f q k v in
+          let finite x = Nx.where (Nx.isfinite x) x (Nx.zeros_like x) in
+          Nx.add (Nx.sum (Nx.mul w (Nx.cast acc o))) (Nx.sum (finite lse))
+      | _ -> invalid_arg "loss"
+    in
+    Rune.grad T.(list tensor) loss
+  in
+  let jit_grad f =
+    Rune.jit T.(list tensor @-> returns (list tensor)) (grad f)
+  in
+  List.iter2 (same_bits "gradient")
+    (grad picked [ q; k; v ])
+    (grad by_rows [ q; k; v ]);
+  List.iter2
+    (same_bits "compiled gradient")
+    (jit_grad picked [ q; k; v ])
+    (jit_grad by_rows [ q; k; v ])
+
+(* Law: lanes of their own starts, rows and tables or pools, mapped by vmap, are
+   each lane's call, bit for bit: vmap reads lanes' tables as one table of every
+   lane's rows, and a row out of range stays out of range. *)
+let law_vmap_rows (D (dt, acc), c, starts, (n, entries, rows)) =
+  let pages = c.tk / Option.get c.page in
+  let own_table = int_of_float c.seed mod 2 = 0 in
+  let own_pools = int_of_float (c.seed *. 3.) mod 2 = 0 in
+  cover "lanes' own tables" own_table;
+  cover "lanes' own pools" own_pools;
+  cover "a row outside the table" (Array.exists (fun r -> r < 0 || r >= n) rows);
+  let q = draw dt c 1. [| hq c; c.tq; c.dk |] in
+  let k, v = keys dt c lead2 in
+  let k2, v2 = keys dt { c with seed = c.seed +. 0.5 } lead2 in
+  let starts = Option.value starts ~default:[| 0; c.tk |] in
+  let table i =
+    Nx.create Nx.int64 [| n; pages |]
+      (Array.map
+         (fun e ->
+           if i = 1 && e >= 0L then Int64.rem (Int64.add e 1L) 3L else e)
+         entries)
+  in
+  let one x = Nx.create Nx.int64 [||] [| Int64.of_int x |] in
+  let lane k v table r s =
+    call acc c ~lead:[||] ~starts:s ~table ~rows:r q k v
+  in
+  let ks = [| k; k2 |] and vs = [| v; v2 |] in
+  let each =
+    List.map
+      (fun i ->
+        let k = if own_pools then ks.(i) else k
+        and v = if own_pools then vs.(i) else v in
+        let t = if own_table then table i else table 0 in
+        lane k v t (one rows.(i)) (one starts.(i)))
+      [ 0; 1 ]
+  in
+  let each_o = Nx.stack ~axis:0 (List.map fst each)
+  and each_lse = Nx.stack ~axis:0 (List.map snd each) in
+  let r = starts_of rows and s = starts_of starts in
+  let tables = Nx.stack ~axis:0 [ table 0; table 1 ] in
+  let mapped_o, mapped_lse =
+    match (own_pools, own_table) with
+    | true, true ->
+        Rune.vmap
+          T.(
+            tensor @-> tensor @-> tensor @-> tensor @-> tensor
+            @-> returns (pair tensor tensor))
+          lane
+          (Nx.stack [ k; k2 ])
+          (Nx.stack [ v; v2 ])
+          tables r s
+    | true, false ->
+        Rune.vmap
+          T.(
+            tensor @-> tensor @-> tensor @-> tensor
+            @-> returns (pair tensor tensor))
+          (fun k v r s -> lane k v (table 0) r s)
+          (Nx.stack [ k; k2 ])
+          (Nx.stack [ v; v2 ])
+          r s
+    | false, true ->
+        Rune.vmap
+          T.(tensor @-> tensor @-> tensor @-> returns (pair tensor tensor))
+          (fun t r s -> lane k v t r s)
+          tables r s
+    | false, false ->
+        Rune.vmap
+          T.(tensor @-> tensor @-> returns (pair tensor tensor))
+          (fun r s -> lane k v (table 0) r s)
+          r s
+  in
+  same_bits "o" each_o mapped_o;
+  same_bits "lse" each_lse mapped_lse
+
+(* Rune.grad against central differences under starts and lengths, as [grads]
+   derives: rows of fewer keys only lower its bounds. The keys' and values'
+   gradients are exactly zero, of either sign, outside each row's [[start,
+   length)]. *)
+let start_grads (lens, starts) =
+  let tk = 7 in
+  let lengths = Nx.create Nx.int64 [| 2 |] lens in
+  let starts_t = Nx.create Nx.int64 [| 2 |] starts in
+  let w =
+    Nx.create Nx.float64 [| 2; 4; 5; 2 |]
+      (Array.init 80 (fun k -> Float.sin (Float.of_int k)))
+  in
+  let loss = function
+    | [ q; k; v ] ->
+        let o, _ =
+          Nx.attention ~lengths ~starts:starts_t ~mask:Nx.causal ~acc:Nx.float64
+            ~kv:(Nx.Dense { k; v })
+            q
+        in
+        Nx.sum (Nx.mul w o)
+    | _ -> invalid_arg "loss"
+  in
+  let f s seed =
+    Nx.create Nx.float64 s
+      (Array.init (numel s) (fun k ->
+           Float.sin ((Float.of_int k *. 2.3) +. seed)))
+  in
+  let params =
+    [ f [| 2; 4; 5; 3 |] 1.; f [| 2; 2; tk; 3 |] 2.; f [| 2; 2; tk; 2 |] 3. ]
+  in
+  equal ~msg:"gradient" (result unit string) (Ok ())
+    (Rune.check_grads ~eps:2e-6 ~tol:2e-6 T.(list tensor) loss params);
+  let clamp x = Int64.to_int (Int64.max 0L (Int64.min (Int64.of_int tk) x)) in
+  let outside b key = key < clamp starts.(b) || key >= clamp lens.(b) in
+  let zero_outside name g =
+    let s = Nx.shape g in
+    let per = s.(1) * s.(2) * s.(3) and d = s.(3) in
+    Array.iteri
+      (fun i x ->
+        if outside (i / per) (i / d mod tk) then
+          equal
+            ~msg:(name ^ " outside the range")
+            int64 0L
+            (Int64.bits_of_float (x +. 0.)))
+      (Nx.to_array g)
+  in
+  match Rune.grad T.(list tensor) loss params with
+  | [ _; dk; dv ] ->
+      zero_outside "dk" dk;
+      zero_outside "dv" dv
+  | _ -> invalid_arg "start_grads"
+
+let start_grad_cases =
+  [
+    ([| 6L; 7L |], [| 2L; -1L |]);
+    ([| 7L; 5L |], [| 3L; 5L |]);
+    ([| 4L; 7L |], [| Int64.min_int; 6L |]);
+  ]
+
+let start_grad_id (lens, starts) =
+  let ints a =
+    String.concat "," (Array.to_list (Array.map Int64.to_string a))
+  in
+  Printf.sprintf "lengths %s starts %s" (ints lens) (ints starts)
+
+(* Rows of no table row and zero lead indices: the compiled call and its
+   gradient are the eager one's, empty. *)
+let test_no_lead () =
+  let c = paged (List.nth forms 1) in
+  let pages = c.tk / Option.get c.page in
+  let q = draw Nx.float32 c 1. [| 0; hq c; c.tq; c.dk |] in
+  let k, v = keys Nx.float32 c [| 0 |] in
+  let f =
+    call Nx.float32 c ~lead:[| 0 |]
+      ~starts:(Nx.create Nx.int64 [| 0 |] [||])
+      ~table:(Nx.create Nx.int64 [| 0; pages |] [||])
+      ~rows:(Nx.create Nx.int64 [| 0 |] [||])
+  in
+  let o, lse = f q k v and o', lse' = compiled f q k v in
+  same_bits "o" o o';
+  same_bits "lse" lse lse'
+
+(* Examples that reach each cover of their laws on every run. *)
+let f32 = D (Nx.float32, Nx.float32)
+let f64 = D (Nx.float64, Nx.float64)
+let dense_example = List.nth examples 0
+let paged_example = List.nth examples 1
+
+let no_start_examples =
+  [ (f32, paged_example, [| min_int; 0 |]); (f64, dense_example, [| -1; 0 |]) ]
+
+(* Pages of two of six keys, lengths [3] and [6]: a start past the first length
+   and one within the keys. *)
+let starts_examples = [ (f32, paged_example, [| 4; 2 |]) ]
+
+(* And starts within a page, below which its slots are poisoned. *)
+let outside_examples =
+  [
+    (f32, dense_example, [| 1; 0 |]);
+    (f64, paged_example, [| 4; 2 |]);
+    (f32, paged_example, [| 1; 3 |]);
+  ]
+
+let rows_examples =
+  [
+    (f32, paged_example, None, (2, [| 0L; 1L; -1L; 2L; 1L; 0L |], [| 1; 1 |]));
+    (f64, paged_example, Some [| 1; 0 |], (0, [||], [| max_int; -1 |]));
+  ]
 
 (* Heads of every size, in float32 and bfloat16. *)
 let heads = Attentions.heads Nx.Dtype.[ Any Nx.float32; Any Nx.bfloat16 ]
@@ -1386,6 +1953,64 @@ let central_id (d, lens) =
 let central_grads ((D (dt, _) as d), lens) =
   if is_float64 d then grads dt ~eps:2e-6 ~tol:2e-6 lens ()
   else grads dt ~eps:1e-2 ~tol:2e-3 lens ()
+
+(* Rows alone (nx.mli), compiled: another lane's start, row or table row, a row
+   of NaN pages included, never changes a lane's bits. Lane 0 of three over the
+   table [[3; 6]] while lane 1 changes. *)
+let test_lanes_alone () =
+  Rune_support.Compiled.here ();
+  let sines s seed =
+    Nx.create Nx.float32 s
+      (Array.init (numel s) (fun k ->
+           Float.sin ((Float.of_int k *. 0.37) +. seed)))
+  in
+  let pool seed d =
+    Nx.concatenate ~axis:0
+      [
+        sines [| 8; 2; 25; d |] seed;
+        Nx.full Nx.float32 [| 1; 2; 25; d |] Float.nan;
+      ]
+  in
+  let k = pool 2. 8 and v = pool 3. 4 and q = sines [| 3; 4; 5; 8 |] 1. in
+  let f starts rows table q k v =
+    Nx.attention ~starts ~mask:Nx.causal ~acc:Nx.float32
+      ~kv:(Nx.Paged { k; v; table; rows = Some rows })
+      q
+  in
+  let jit =
+    Rune.jit
+      T.(
+        tensor @-> tensor @-> tensor @-> tensor @-> tensor @-> tensor
+        @-> returns (pair tensor tensor))
+      f
+  in
+  let lane0 starts rows table =
+    let ints s a = Nx.create Nx.int64 s a in
+    let o, lse =
+      jit (ints [| 3 |] starts) (ints [| 3 |] rows)
+        (ints [| 3; 6 |] table)
+        q k v
+    in
+    (Array.sub (bits o) 0 80, Array.sub (bits lse) 0 20)
+  in
+  let table =
+    [|
+      3L; 0L; 7L; 1L; -1L; 2L; 6L; 4L; 5L; 0L; 1L; 2L; 2L; 3L; 4L; 5L; 6L; 7L;
+    |]
+  in
+  let nans = Array.mapi (fun i x -> if i >= 6 && i < 12 then 8L else x) table in
+  let o, lse = lane0 [| 30L; 0L; 0L |] [| 0L; 1L; 2L |] table in
+  List.iter
+    (fun (msg, starts, rows, table) ->
+      let o', lse' = lane0 starts rows table in
+      equal ~msg:(msg ^ ": o") (array int64) o o';
+      equal ~msg:(msg ^ ": lse") (array int64) lse lse')
+    [
+      ("another start", [| 30L; 100L; 0L |], [| 0L; 1L; 2L |], table);
+      ("another row", [| 30L; 0L; 0L |], [| 0L; 2L; 2L |], table);
+      ("a row outside", [| 30L; 0L; 0L |], [| 0L; -1L; 2L |], table);
+      ("a row of NaN pages", [| 30L; 0L; 0L |], [| 0L; 1L; 2L |], nans);
+    ]
 
 let () =
   let case = Gen.with_pp pp_case case in
@@ -1514,4 +2139,38 @@ let () =
            ];
          group "the derivative's tiles"
            [ test "hold whole steps of each tensor core" tile_steps ];
+         group "starts and rows"
+           [
+             prop ~examples:no_start_examples ~count:8
+               "starts at most 0 compile to the bits of no starts"
+               (Gen.with_pp pp_starts (with_starts ~start:none_hidden pairs))
+               law_no_start;
+             prop ~examples:starts_examples ~count:12
+               "compiled within the bounds of eager"
+               (Gen.with_pp pp_starts (with_starts pairs))
+               law_starts_jit;
+             prop ~examples:outside_examples ~count:8
+               "keys, values and pages outside the range reach nothing \
+                compiled, nor its gradient"
+               (Gen.with_pp pp_starts (with_starts pairs))
+               law_outside;
+             cases "the gradient by central differences, zero outside the range"
+               ~id:start_grad_id start_grad_cases start_grads;
+             prop ~examples:rows_examples ~count:6
+               "rows have the bits of the table they gather, and so does the \
+                gradient"
+               (Gen.with_pp pp_rows (rows_case pairs))
+               law_rows;
+             prop ~examples:rows_examples ~count:60
+               "vmap over lanes' own starts, rows, tables and pools is each \
+                lane"
+               (Gen.with_pp pp_rows (rows_case pairs))
+               law_vmap_rows;
+             test "zero lead indices compile to eager's empty results"
+               test_no_lead;
+             test
+               "another lane's start, row or table row never changes a lane's \
+                bits compiled"
+               test_lanes_alone;
+           ];
        ])

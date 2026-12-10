@@ -1932,13 +1932,17 @@ let ragged_rows =
         ~setup:shared_prefix (fun r -> Nx_ragged.unique r);
     ]
 
-(* Nx.attention as a model calls it: a causal prefill of 8 heads of 1024
-   queries and keys of 64 features, in float32, bfloat16 and float64, and
-   the same causal mask computed through float32, which no range follows, so
-   that a kernel classes its blocks once a call by running it; a prefill of
-   2048 whose heads each see a window of 64 to 512 keys, read from a captured
-   array, of which a kernel computes the blocks in the window alone; and a
-   decode step of 64 query heads over 8 key heads of 4096 cached keys. *)
+(* Nx.attention as a model calls it: a causal prefill of 8 heads of 1024 queries
+   and keys of 64 features, in float32, bfloat16 and float64, and the same
+   causal mask computed through float32, which no range follows, so that a
+   kernel classes its blocks once a call by running it; a prefill of 2048 whose
+   heads each see a window of 64 to 512 keys, read from a captured array, of
+   which a kernel computes the blocks in the window alone; a decode step of 64
+   query heads over 8 key heads of 4096 cached keys; and two paged decode steps
+   in bfloat16: 64 lanes at 128 keys each, reading a table of 64 rows of 131,072
+   slots in place through their rows, and one causal lane at position 1,048,576
+   whose start shows it the last 128 keys, over pages of 256 keys of a pool of
+   two, of which a kernel ranges the mask over the window's blocks alone. *)
 let attend ?mask acc (q, k, v) =
   let o, lse = Nx.attention ?mask ~acc ~kv:(Dense { k; v }) q in
   (Nx.Repr.array ~by:"bench" o, Nx.Repr.array ~by:"bench" lse)
@@ -1953,6 +1957,49 @@ let head_window p =
 let float_causal (p : _ Nx.pair) =
   let seen = Nx.add p.q (Nx.sub_s p.len 1024L) in
   Nx.(less_equal (cast float32 p.k) (cast float32 seen))
+
+(* 64 lanes of 8 query heads over 2 key heads of pages of one key: lane [b]
+   holds slots [b · 128] to [b · 128 + 127] in its row of the table, [-1] past
+   them, and reads its first 128 keys. *)
+let rows_decode () =
+  let lanes = 64 and width = 131_072 and keys = 128 in
+  let pool = matrix D.Bfloat16 [| lanes * keys; 2; 1; 64 |] in
+  let table =
+    Nx.init D.Int64 [| lanes; width |] (fun i ->
+        if i.(1) < keys then Int64.of_int ((i.(0) * keys) + i.(1)) else -1L)
+  in
+  let rows = Nx.init D.Int64 [| lanes |] (fun i -> Int64.of_int i.(0)) in
+  let lengths = Nx.full D.Int64 [| lanes |] (Int64.of_int keys) in
+  (matrix D.Bfloat16 [| lanes; 8; 1; 64 |], pool, table, rows, lengths)
+
+let attend_rows (q, pool, table, rows, lengths) =
+  let kv = Nx.Paged { k = pool; v = pool; table; rows = Some rows } in
+  let o, lse = Nx.attention ~lengths ~acc:Nx.float32 ~kv q in
+  (Nx.Repr.array ~by:"bench" o, Nx.Repr.array ~by:"bench" lse)
+
+(* One lane at position 1,048,576 of pages of 256 keys, every entry naming one
+   of two pages, which shows it its last 128 keys from its start. *)
+let window_decode () =
+  let page = 256 and position = 1_048_576 in
+  let pool = matrix D.Bfloat16 [| 2; 2; page; 64 |] in
+  let table =
+    Nx.init D.Int64
+      [| 1; position / page |]
+      (fun i -> Int64.of_int (i.(1) mod 2))
+  in
+  let bound x = Nx.create D.Int64 [| 1 |] [| Int64.of_int x |] in
+  ( matrix D.Bfloat16 [| 1; 8; 1; 64 |],
+    pool,
+    table,
+    bound position,
+    bound (position - 128) )
+
+let attend_window (q, pool, table, lengths, starts) =
+  let kv = Nx.Paged { k = pool; v = pool; table; rows = None } in
+  let o, lse =
+    Nx.attention ~lengths ~starts ~mask:Nx.causal ~acc:Nx.float32 ~kv q
+  in
+  (Nx.Repr.array ~by:"bench" o, Nx.Repr.array ~by:"bench" lse)
 
 let heads dt hq hk tq tk () =
   ( matrix dt [| 1; hq; tq; 64 |],
@@ -1980,6 +2027,10 @@ let sdpa_rows =
       Thumper.bench_with_setup "decode-f32-64x8x4096x64"
         ~setup:(heads D.Float32 64 8 1 4096)
         (attend Nx.float32);
+      Thumper.bench_with_setup "paged-bf16-rows-64x131072" ~setup:rows_decode
+        attend_rows;
+      Thumper.bench_with_setup "paged-bf16-decode-window128-at-1048576"
+        ~setup:window_decode attend_window;
     ]
 
 (* An npz save of 1024 one-element arrays, each entry deflated: a save's cost

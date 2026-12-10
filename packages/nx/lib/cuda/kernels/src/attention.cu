@@ -12,7 +12,8 @@
    ([hg] at most) and some of their rows ([tr] at most): a tile of rows
    that share each block of keys and values. A group of NX_ATT_THREADS
    threads takes a unit and NX_ATT_COLUMNS columns of o (64 in float64),
-   and walks the unit's blocks from key 0, up to its lead index's length:
+   and walks the unit's blocks, anchored at key 0, from the block holding
+   its lead index's start up to its length, a key below the start absent:
 
      classes (output 0's ranges, a chunk of blocks at once)
        --> per block: keys' offsets, absent where a table entry is out of
@@ -162,13 +163,22 @@ __device__ __forceinline__ double fma_(double a, double b, double c) {
 /* Units */
 
 /* A unit: its lead index, key head, first head and row, its heads and
-   rows of a head, its rows in all, its lead index's keys, and the lead
-   positions of q, k, v, the table, o and lse. */
+   rows of a head, its rows in all, its lead index's start and length, and
+   the lead positions of q, k, v, the table's row, o and lse. */
 typedef struct {
-  int64_t b, kh, h0, i0, len;
+  int64_t b, kh, h0, i0, start, len;
   int nh, nt, rows;
   int64_t qa, ka, va, ta, oa, la;
 } unit;
+
+/* Lead index [b]'s entry of the bound at header word [f], within
+   [0, tk]. */
+__device__ __forceinline__ int64_t bound_of(const u64 *w, int f, int64_t b) {
+  const u64 *d = desc(w, f);
+  int64_t x = ((const int64_t *)base(w, d))[lead_at(w, d, b)];
+  int64_t tk = hw(w, NX_ATT_TK);
+  return x < 0 ? 0 : x > tk ? tk : x;
+}
 
 /* Unit [u], the heaviest rows first, as a causal mask leaves them. */
 __device__ __noinline__ unit unit_of(const u64 *w, int64_t u) {
@@ -186,13 +196,8 @@ __device__ __noinline__ unit unit_of(const u64 *w, int64_t u) {
   c.nh = (int)(g - chunk * hg < hg ? g - chunk * hg : hg);
   c.nt = (int)(tq - c.i0 < tr ? tq - c.i0 : tr);
   c.rows = c.nh * c.nt;
-  int64_t tk = hw(w, NX_ATT_TK), l = tk;
-  if (w[NX_ATT_LENGTHS]) {
-    const u64 *d = desc(w, NX_ATT_LENGTHS);
-    l = ((const int64_t *)base(w, d))[lead_at(w, d, c.b)];
-    l = l < 0 ? 0 : l > tk ? tk : l;
-  }
-  c.len = l;
+  c.len = w[NX_ATT_LENGTHS] ? bound_of(w, NX_ATT_LENGTHS, c.b) : hw(w, NX_ATT_TK);
+  c.start = w[NX_ATT_STARTS] ? bound_of(w, NX_ATT_STARTS, c.b) : 0;
   c.qa = lead_at(w, desc(w, NX_ATT_Q), c.b);
   c.oa = lead_at(w, desc(w, NX_ATT_O), c.b);
   c.la = lead_at(w, desc(w, NX_ATT_LSE), c.b);
@@ -203,17 +208,33 @@ __device__ __noinline__ unit unit_of(const u64 *w, int64_t u) {
   } else {
     c.ka = (int64_t)desc(w, NX_ATT_K)[1];
     c.va = (int64_t)desc(w, NX_ATT_VALUES)[1];
-    c.ta = lead_at(w, desc(w, NX_ATT_TABLE), c.b);
+    const u64 *tb = desc(w, NX_ATT_TABLE);
+    if (!w[NX_ATT_ROWS]) {
+      c.ta = lead_at(w, tb, c.b);
+    } else {
+      /* The row is compared with the table's rows before it scales a
+         stride; one outside them leaves the unit no key. */
+      const u64 *d = desc(w, NX_ATT_ROWS);
+      int64_t r = ((const int64_t *)base(w, d))[lead_at(w, d, c.b)];
+      bool in = r >= 0 && r < hw(w, NX_ATT_N);
+      c.ta = in ? (int64_t)tb[1] + r * stride(tb, 0) : 0;
+      if (!in) c.len = 0;
+    }
   }
   return c;
 }
 
-/* Key [t] of the unit: its first elements in k and v, or -1 where its
-   table entry is outside [0, pages). */
+/* Key [t] of the unit: its first elements in k and v, or -1 where it lies
+   below the start or its table entry is outside [0, pages). A key below
+   the start reads nothing, its table entry included. */
 __device__ __forceinline__ void key_at(const u64 *w, const unit &c,
                                     int64_t t, int64_t *ko, int64_t *vo) {
   const u64 *k = desc(w, NX_ATT_K), *v = desc(w, NX_ATT_VALUES);
   int64_t page = hw(w, NX_ATT_PAGE);
+  if (t < c.start) {
+    *ko = *vo = -1;
+    return;
+  }
   if (page == 0) {
     int nl = (int)w[NX_ATT_NLEAD];
     *ko = c.ka + c.kh * stride(k, nl) + t * stride(k, nl + 1);
@@ -221,8 +242,9 @@ __device__ __forceinline__ void key_at(const u64 *w, const unit &c,
     return;
   }
   const u64 *tb = desc(w, NX_ATT_TABLE);
-  int nl = (int)w[NX_ATT_NLEAD];
-  int64_t e = ((const int64_t *)base(w, tb))[c.ta + t / page * stride(tb, nl)];
+  /* the table's pages' axis: its last, after the lead axes or its rows */
+  int pa = w[NX_ATT_ROWS] ? 1 : (int)w[NX_ATT_NLEAD];
+  int64_t e = ((const int64_t *)base(w, tb))[c.ta + t / page * stride(tb, pa)];
   if (e < 0 || e >= hw(w, NX_ATT_PAGES)) {
     *ko = *vo = -1;
     return;
@@ -854,6 +876,14 @@ __device__ __forceinline__ void part_blocks(const u64 *w, int64_t *kb0,
   *kb1 = w[NX_ATT_PARTS] > 1 ? *kb0 + hw(w, NX_ATT_PBLOCKS) : nblk;
 }
 
+/* The unit's first block of the part from [kb0]: the one holding its
+   start where that lies past [kb0]. Blocks stay anchored at key 0 and a
+   part keeps its blocks, so that starts at most 0 keep every bit. */
+__device__ __forceinline__ int64_t first_block(const unit &c, int64_t kb0) {
+  int64_t s = c.start / KEYS;
+  return s > kb0 ? s : kb0;
+}
+
 template <class A, int RT, int DVC>
 __device__ __noinline__ void simt(const u64 *w) {
   typedef Simt<A, RT, DVC> S;
@@ -914,10 +944,11 @@ __device__ __noinline__ void simt(const u64 *w) {
 
     int64_t nb = (c.len + KEYS - 1) / KEYS;
     int64_t e1 = kb1 < nb ? kb1 : nb;
-    for (int64_t kb = kb0; kb < e1; kb++) {
+    int64_t first = first_block(c, kb0);
+    for (int64_t kb = first; kb < e1; kb++) {
       int64_t j0 = kb * KEYS;
       int nk = (int)(c.len - j0 < KEYS ? c.len - j0 : KEYS);
-      int cls = class_of(w, c, kb0, e1, kb, CLS);
+      int cls = class_of(w, c, first, e1, kb, CLS);
       if (!block_vis<RT, false>(w, c, cls, j0, nk, VIS, KO, VO)) continue;
       if (keeps) keep_bits<RT>(w, c, j0, nk, KEEP, KO);
 
@@ -1400,6 +1431,7 @@ __device__ __noinline__ void mma(const u64 *w) {
 
     int64_t nb = (c.len + KEYS - 1) / KEYS;
     int64_t e1 = kb1 < nb ? kb1 : nb;
+    int64_t first = first_block(c, kb0);
     /* The pipeline: the next block some row sees, its keys' offsets and
        visibility into slot s ^ 1 and its k and v in flight, while slot s
        computes. */
@@ -1410,7 +1442,7 @@ __device__ __noinline__ void mma(const u64 *w) {
       for (int64_t x = from; x < e1; x++) {
         int64_t j0 = x * KEYS;
         int nk = (int)(c.len - j0 < KEYS ? c.len - j0 : KEYS);
-        int cls = class_of(w, c, kb0, e1, x, CLS);
+        int cls = class_of(w, c, first, e1, x, CLS);
         if (!block_vis<MMA_RT, true>(w, c, cls, j0, nk, VISB + slt * MMA_RT,
                                KOB + slt * KEYS, VOB + slt * KEYS))
           continue;
@@ -1423,7 +1455,7 @@ __device__ __noinline__ void mma(const u64 *w) {
       }
       return -1;
     };
-    int64_t kb = next(kb0, 0);
+    int64_t kb = next(first, 0);
     while (kb >= 0) {
       int nk = (int)nk_next;
       int64_t kn = next(kb + 1, sl ^ 1);

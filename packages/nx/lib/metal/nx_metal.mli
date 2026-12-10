@@ -1167,7 +1167,10 @@
     over dense or paged keys, with or without lengths, and any pair program
     whose output 2 is the constant [true]. It declines a pair program of any
     other output 2, which keeps some visible pairs alone, and a call of
-    [float64] queries or accumulator ({b Float64 and complex128}).
+    [float64] queries or accumulator ({b Float64 and complex128}). Until its
+    kernel reads them, it declines a call given starts, or paged keys read
+    through rows: the one exception to {!Nx_kernel.S}'s rule that whether they
+    are given never decides a decline.
 
     A group runs up to 32 query rows of one key head: of [c] of its [g] query
     heads, [c = min g (max 1 (32 / min tq 32))], [min tq (32 / c)] rows each.

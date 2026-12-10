@@ -1075,7 +1075,7 @@ let law_paged p =
       let o, lse =
         Nx.attention ?scale:c.scale ?lengths:(lengths_of c) ?mask:(mask_of c)
           ?score:(score_of ac.acc c) ?keep:(keep_of c) ~acc:ac.acc
-          ~kv:(Nx.Paged { k; v; table })
+          ~kv:(Nx.Paged { k; v; table; rows = None })
           q
       in
       agrees c ~o:(Nx.to_array o) ~lse:(Nx.to_array lse)
@@ -1439,7 +1439,7 @@ let test_applied_once () =
       equal ~msg:(name ^ ": keep") int 1 !keeps)
     [
       ("dense", Nx.Dense { k; v });
-      ("paged", Nx.Paged { k = pool; v = pool; table });
+      ("paged", Nx.Paged { k = pool; v = pool; table; rows = None });
     ]
 
 (* nx.mli's window and ALiBi example *)
@@ -1580,8 +1580,9 @@ let rejections =
         let pool = ones [| 2; 1; 3; 4 |] in
         let table = ints [| 2; 2 |] [| 0; 1; 1; 0 |] in
         ignore
-          (attention32 ~kv:(Nx.Paged { k = pool; v = pool; table }) (q234 ()))
-    );
+          (attention32
+             ~kv:(Nx.Paged { k = pool; v = pool; table; rows = None })
+             (q234 ())) );
     ( "3 key heads for 2 query heads",
       fun () ->
         ignore
@@ -1685,6 +1686,7 @@ let test_scored_visibility () =
         q;
         kv = Nx.Dense { k; v };
         lengths = None;
+        starts = None;
         loads = [||];
       }
   in
@@ -2079,6 +2081,280 @@ let law_order (c, seed) =
     (Nx.to_array o);
   equal ~msg:"lse" same_bits (Array.map snd rows) (Nx.to_array lse)
 
+(* Starts and rows (nx.mli, Attention)
+
+   A call with starts has the bits, on nx.cpu, of the call whose mask also hides
+   the keys below each lead index's start, the start clamped to [[0, tk]] and
+   captured [[lead…; 1; 1; 1]]; a row seeing no key gives [o = +0] and [lse =
+   -∞]. Over dense keys of 150 and paged ones of 6 pages of 25, with and without
+   lengths and a mask, each start at int64's ends, 0, -1, a block's edge and its
+   neighbours, the length, the key before it, [tk] and the key past it. *)
+
+type starts_case = {
+  s64 : bool;
+  s_paged : bool;
+  s_lengths : int64 array option;
+  s_starts : int64 array;
+  s_masked : bool;
+  s_seed : float;
+}
+
+let s_tk = 150
+
+let pp_starts ppf c =
+  let ints a = String.concat " " (List.map Int64.to_string (Array.to_list a)) in
+  Format.fprintf ppf "%s %s, lengths %s, starts %s%s, seed %g"
+    (if c.s64 then "float64" else "float32")
+    (if c.s_paged then "paged" else "dense")
+    (match c.s_lengths with None -> "none" | Some l -> ints l)
+    (ints c.s_starts)
+    (if c.s_masked then ", causal" else "")
+    c.s_seed
+
+let clamp_tk tk x = Int64.max 0L (Int64.min x (Int64.of_int tk))
+
+let starts_case =
+  let open Gen in
+  let* s64 = bool in
+  let* s_paged = bool in
+  let* s_lengths =
+    option
+      (array ~size:(constant 2) (map Int64.of_int (int_range (-3) (s_tk + 3))))
+  in
+  let len b =
+    match s_lengths with
+    | None -> Int64.of_int s_tk
+    | Some l -> clamp_tk s_tk l.(b)
+  in
+  let start b =
+    of_list
+      [
+        Int64.min_int;
+        -1L;
+        0L;
+        63L;
+        64L;
+        65L;
+        len b;
+        Int64.pred (len b);
+        Int64.of_int s_tk;
+        Int64.of_int (s_tk + 1);
+        Int64.max_int;
+      ]
+  in
+  let* s0 = start 0 in
+  let* s1 = start 1 in
+  let* s_masked = bool in
+  let+ s_seed = float_range 0. 6. in
+  { s64; s_paged; s_lengths; s_starts = [| s0; s1 |]; s_masked; s_seed }
+
+(* [s]'s elements [sin (0.37 k + seed)] in [dt]. *)
+let sines dt seed s =
+  Nx.create dt s
+    (Array.init (numel s) (fun k ->
+         Float.sin ((Float.of_int k *. 0.37) +. seed)))
+
+(* The table of the paged calls: 6 pages of 25 keys per lead index, among 8
+   pages, an entry of -1 and one past the pool. *)
+let starts_table () =
+  Nx.create Nx.int64 [| 2; 6 |]
+    [| 3L; 0L; 7L; 1L; -1L; 2L; 6L; 9L; 4L; 5L; 0L; 1L |]
+
+let starts_kv dt ~paged ~seed =
+  if paged then
+    let pool seed d = sines dt seed [| 8; 2; 25; d |] in
+    Nx.Paged
+      {
+        k = pool (seed +. 2.) 8;
+        v = pool (seed +. 3.) 4;
+        table = starts_table ();
+        rows = None;
+      }
+  else
+    Nx.Dense
+      {
+        k = sines dt (seed +. 2.) [| 2; 2; s_tk; 8 |];
+        v = sines dt (seed +. 3.) [| 2; 2; s_tk; 4 |];
+      }
+
+let starts_call (type a) (dt : (float, a) Nx.dtype) c =
+  let q = sines dt c.s_seed [| 2; 4; 5; 8 |] in
+  let kv = starts_kv dt ~paged:c.s_paged ~seed:c.s_seed in
+  let lengths = Option.map (Nx.create Nx.int64 [| 2 |]) c.s_lengths in
+  let starts = Nx.create Nx.int64 [| 2 |] c.s_starts in
+  let user = if c.s_masked then Some Nx.causal else None in
+  let given = Nx.attention ?lengths ~starts ?mask:user ~acc:dt ~kv q in
+  let first =
+    Nx.create Nx.int64 [| 2; 1; 1; 1 |] (Array.map (clamp_tk s_tk) c.s_starts)
+  in
+  let mask p =
+    let from = Nx.greater_equal p.Nx.k first in
+    match user with None -> from | Some m -> Nx.logical_and (m p) from
+  in
+  let hand = Nx.attention ?lengths ~mask ~acc:dt ~kv q in
+  (bits_of given, bits_of hand)
+
+let law_starts c =
+  let len b =
+    match c.s_lengths with
+    | None -> Int64.of_int s_tk
+    | Some l -> clamp_tk s_tk l.(b)
+  in
+  let sees b = clamp_tk s_tk c.s_starts.(b) < len b in
+  cover "paged" c.s_paged;
+  cover "lengths" (c.s_lengths <> None);
+  cover "a lead index seeing no key" (not (sees 0 && sees 1));
+  cover "a start within a block"
+    (Array.exists (fun s -> s = 63L || s = 65L) c.s_starts);
+  cover "int64's ends"
+    (Array.exists (fun s -> s = Int64.min_int || s = Int64.max_int) c.s_starts);
+  let (o, lse), (o', lse') =
+    if c.s64 then starts_call Nx.float64 c else starts_call Nx.float32 c
+  in
+  equal ~msg:"o" same_bits o' o;
+  equal ~msg:"lse" same_bits lse' lse;
+  (* Each lead index of 4 heads of 5 rows and 4 value columns. *)
+  for b = 0 to 1 do
+    if not (sees b) then begin
+      equal ~msg:"an unseeing row's o" same_bits (Array.make 80 0.)
+        (Array.sub o (b * 80) 80);
+      equal ~msg:"an unseeing row's lse" same_bits
+        (Array.make 20 Float.neg_infinity)
+        (Array.sub lse (b * 20) 20)
+    end
+  done
+
+(* Rows: a call through [rows] has the bits of the call through the table they
+   select, row [b] [table]'s row [rows.(b)] or [-1] throughout where it is
+   outside the table: repeated rows, rows outside, int64's ends, a table of no
+   row and a lead of no element. *)
+let rows_cases =
+  [
+    ("repeated", 3, [| 1L; 1L; 0L |]);
+    ("outside", 3, [| -1L; 3L; 2L |]);
+    ("int64's ends", 3, [| Int64.min_int; Int64.max_int; 0L |]);
+    ("a table of no row", 0, [| 0L; -1L; 5L |]);
+    ("a lead of no element", 3, [||]);
+  ]
+
+let rows_case (_, n, r) =
+  let dt = Nx.float32 in
+  let lanes = Array.length r in
+  let entries =
+    [|
+      3L; 0L; 7L; 1L; -1L; 2L; 6L; 9L; 4L; 5L; 0L; 1L; 2L; 2L; 3L; 4L; 5L; 6L;
+    |]
+  in
+  let table = Nx.create Nx.int64 [| n; 6 |] (Array.sub entries 0 (n * 6)) in
+  let gathered =
+    Nx.create Nx.int64 [| lanes; 6 |]
+      (Array.init (lanes * 6) (fun i ->
+           let row = r.(i / 6) in
+           if row < 0L || row >= Int64.of_int n then -1L
+           else entries.((Int64.to_int row * 6) + (i mod 6))))
+  in
+  let pool seed d = sines dt seed [| 8; 2; 25; d |] in
+  let k = pool 2. 8 and v = pool 3. 4 in
+  let q = sines dt 1. [| lanes; 4; 5; 8 |] in
+  let starts =
+    Nx.create Nx.int64 [| lanes |]
+      (Array.init lanes (fun i -> Int64.of_int (i * 40)))
+  in
+  let call table rows =
+    bits_of
+      (Nx.attention ~starts ~mask:Nx.causal ~acc:dt
+         ~kv:(Nx.Paged { k; v; table; rows })
+         q)
+  in
+  let o, lse = call table (Some (Nx.create Nx.int64 [| lanes |] r)) in
+  let o', lse' = call gathered None in
+  equal ~msg:"o" same_bits o' o;
+  equal ~msg:"lse" same_bits lse' lse
+
+(* Rows alone: another lane's start, row or table row, its NaNs included, never
+   changes a lane's bits. Lane 0 of three over the table [[3; 6]], while lane 1
+   changes its start, its row and the row it reads, which names a page of
+   NaNs. *)
+let test_lanes_alone () =
+  let dt = Nx.float32 in
+  let nan_page = Nx.full dt [| 1; 2; 25; 8 |] Float.nan in
+  let pool seed d =
+    Nx.concatenate ~axis:0
+      [
+        sines dt seed [| 8; 2; 25; d |]; Nx.slice [ A; A; A; R (0, d) ] nan_page;
+      ]
+  in
+  let k = pool 2. 8 and v = pool 3. 4 in
+  let q = sines dt 1. [| 3; 4; 5; 8 |] in
+  let call ~starts ~rows ~table =
+    let o, lse =
+      bits_of
+        (Nx.attention
+           ~starts:(Nx.create Nx.int64 [| 3 |] starts)
+           ~mask:Nx.causal ~acc:dt
+           ~kv:
+             (Nx.Paged
+                {
+                  k;
+                  v;
+                  table = Nx.create Nx.int64 [| 3; 6 |] table;
+                  rows = Some (Nx.create Nx.int64 [| 3 |] rows);
+                })
+           q)
+    in
+    (Array.sub o 0 80, Array.sub lse 0 20)
+  in
+  let table =
+    [|
+      3L; 0L; 7L; 1L; -1L; 2L; 6L; 4L; 5L; 0L; 1L; 2L; 2L; 3L; 4L; 5L; 6L; 7L;
+    |]
+  in
+  let o, lse = call ~starts:[| 30L; 0L; 0L |] ~rows:[| 0L; 1L; 2L |] ~table in
+  let nans = Array.mapi (fun i x -> if i >= 6 && i < 12 then 8L else x) table in
+  List.iter
+    (fun (msg, starts, rows, table) ->
+      let o', lse' = call ~starts ~rows ~table in
+      equal ~msg:(msg ^ ": o") same_bits o o';
+      equal ~msg:(msg ^ ": lse") same_bits lse lse')
+    [
+      ("another start", [| 30L; 100L; 0L |], [| 0L; 1L; 2L |], table);
+      ("another row", [| 30L; 0L; 0L |], [| 0L; 2L; 2L |], table);
+      ("a row outside", [| 30L; 0L; 0L |], [| 0L; -1L; 2L |], table);
+      ("a row of NaN pages", [| 30L; 0L; 0L |], [| 0L; 1L; 2L |], nans);
+    ]
+
+(* Misuses of starts and rows raise. *)
+let starts_rejections =
+  let dt = Nx.float32 in
+  let pool seed d = sines dt seed [| 8; 2; 25; d |] in
+  let q = sines dt 1. [| 2; 4; 5; 8 |] in
+  let paged ?rows table =
+    Nx.Paged { k = pool 2. 8; v = pool 3. 4; table; rows }
+  in
+  let ints s xs = Nx.create Nx.int64 s xs in
+  [
+    ( "starts not of the lead's shape",
+      fun () ->
+        Nx.attention
+          ~starts:(ints [| 3 |] [| 0L; 0L; 0L |])
+          ~acc:dt
+          ~kv:(paged (starts_table ()))
+          q );
+    ( "rows not of the lead's shape",
+      fun () ->
+        Nx.attention ~acc:dt
+          ~kv:(paged ~rows:(ints [| 1 |] [| 0L |]) (starts_table ()))
+          q );
+    ( "a table read by rows not of two axes",
+      fun () ->
+        Nx.attention ~acc:dt
+          ~kv:
+            (paged
+               ~rows:(ints [| 2 |] [| 0L; 1L |])
+               (ints [| 2; 1; 6 |] (Array.make 12 0L)))
+          q );
+  ]
+
 let () =
   let case = Gen.with_pp pp_case case and long = Gen.with_pp pp_case long in
   exit
@@ -2170,6 +2446,24 @@ let () =
                "another operation on the pair's values, or a read of one, \
                 raises naming Nx.attention"
                other_operations (fun (_, f) -> invalid f);
+           ];
+         group "starts and rows"
+           [
+             prop ~count:300
+               "starts have the bits of a mask hiding the keys below them on \
+                nx.cpu"
+               (Gen.with_pp pp_starts starts_case)
+               law_starts;
+             cases
+               ~id:(fun (n, _, _) -> n)
+               "rows have the bits of the table they select" rows_cases
+               rows_case;
+             test
+               "another lane's start, row or table row never changes a lane's \
+                bits"
+               test_lanes_alone;
+             cases ~id:fst "raises Invalid_argument" starts_rejections
+               (fun (_, f) -> invalid f);
            ];
          group "Prim.Attention"
            [

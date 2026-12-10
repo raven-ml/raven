@@ -2117,7 +2117,89 @@ let paged_attention_call (type s) (dt : (float, s) Nx.dtype) ~hq ~hk ~tq ~len ~s
             (fun q k v ->
               fst
                 (Nx.attention ~lengths ~mask ~acc:f32
-                   ~kv:(Nx.Paged { k; v; table })
+                   ~kv:(Nx.Paged { k; v; table; rows = None })
+                   q))
+        in
+        fun () -> ignore (synced (f q k v)));
+  }
+
+(* A decode step compiled over a window of 128 keys that a start bounds:
+   gpt-oss's 64 query heads over 8 key heads of 64 dimensions, its query at
+   position [pos], over pages of 256 keys of a pool of 8 that the table names in
+   a ring, every entry in range. The kernel reads the window's pages alone,
+   whatever [pos]. *)
+let window_at_call ~pos =
+  let page = 256 and pool = 8 in
+  let len = pos + 1 in
+  let max_pages = (len + page - 1) / page in
+  {
+    at =
+      (fun (type d) (at : d Nx.Placement.t) ->
+        let draw i s =
+          Nx.place at
+            (Nx.cast Nx.bfloat16 (Nx.Rng.normal ~key:(Nx.Rng.key i) f32 s))
+        in
+        let q = draw 80 [| 1; 64; 1; 64 |] in
+        let k = draw 81 [| pool; 8; page; 64 |]
+        and v = draw 82 [| pool; 8; page; 64 |] in
+        let table =
+          Nx.place at
+            (Nx.init Nx.int64 [| 1; max_pages |] (fun i ->
+                 Int64.of_int (i.(1) mod pool)))
+        in
+        let one x =
+          Nx.place at (Nx.create Nx.int64 [| 1 |] [| Int64.of_int x |])
+        in
+        let lengths = one len and starts = one (len - 128) in
+        let f =
+          Rune.jit
+            Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns tensor)
+            (fun q k v ->
+              fst
+                (Nx.attention ~lengths ~starts ~mask:Nx.causal ~acc:f32
+                   ~kv:(Nx.Paged { k; v; table; rows = None })
+                   q))
+        in
+        fun () -> ignore (synced (f q k v)));
+  }
+
+(* A decode step compiled over 64 lanes that read one table of 131072 pages a
+   row by their rows, at position 128: 8 query heads over 8 key heads of 64
+   dimensions, pages of 16 keys, each lane's 9 pages its own of a pool of 576,
+   the rest of its row [-1]. The call reads each lane's entries in place, where
+   a gather of the table would move its 64 MiB. *)
+let rows_call =
+  let lanes = 64 and width = 131072 and page = 16 and len = 129 in
+  let held = (len + page - 1) / page in
+  {
+    at =
+      (fun (type d) (at : d Nx.Placement.t) ->
+        let draw i s =
+          Nx.place at
+            (Nx.cast Nx.bfloat16 (Nx.Rng.normal ~key:(Nx.Rng.key i) f32 s))
+        in
+        let q = draw 80 [| lanes; 8; 1; 64 |] in
+        let k = draw 81 [| lanes * held; 8; page; 64 |]
+        and v = draw 82 [| lanes * held; 8; page; 64 |] in
+        let table =
+          Nx.place at
+            (Nx.create Nx.int64 [| lanes; width |]
+               (Array.init (lanes * width) (fun i ->
+                    let b = i / width and j = i mod width in
+                    if j < held then Int64.of_int ((b * held) + j) else -1L)))
+        in
+        let ints f =
+          Nx.place at (Nx.create Nx.int64 [| lanes |] (Array.init lanes f))
+        in
+        let rows = ints Int64.of_int in
+        let lengths = ints (fun _ -> Int64.of_int len) in
+        let f =
+          Rune.jit
+            Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns tensor)
+            (fun q k v ->
+              fst
+                (Nx.attention ~lengths ~mask:Nx.causal ~acc:f32
+                   ~kv:(Nx.Paged { k; v; table; rows = Some rows })
                    q))
         in
         fun () -> ignore (synced (f q k v)));
@@ -3230,7 +3312,9 @@ let gpu_rows g =
          in a window of 128 keys and in one wider than the keys, and the gradient of one of 2048; a
          decode step of one row a head over 4096 keys; gpt-oss's decode, 64
          query heads over 8 key heads, and its prefill of 512 rows and decode
-         step over keys paged in a cache of 1024. *)
+         step over keys paged in a cache of 1024; its decode step over a
+         window of 128 keys a start bounds at position 1048576; and a decode
+         step of 64 lanes that read a table of 131072 pages a row by rows. *)
       on_gpu g "attention/jit-bf16-8x2048x64-full"
         (attention_call Nx.bfloat16 ~hq:8 ~hk:8 ~tq:2048 ~tk:2048 Full);
       on_gpu g "attention/jit-bf16-8x2048x64-causal"
@@ -3313,6 +3397,9 @@ let gpu_rows g =
         (paged_attention_call Nx.bfloat16 ~hq:64 ~hk:8 ~tq:512 ~len:512 ~slots:1024 Window);
       on_gpu g "attention/jit-bf16-paged-64x8x1024x64-decode"
         (paged_attention_call Nx.bfloat16 ~hq:64 ~hk:8 ~tq:1 ~len:513 ~slots:1024 Causal);
+      on_gpu g "attention/jit-bf16-paged-decode-window128-at-1048576"
+        (window_at_call ~pos:1048576);
+      on_gpu g "attention/jit-bf16-paged-rows-64x131072" rows_call;
       on_gpu g "kv-append-4096" (kv_append ~donated:true);
       on_gpu g "kv-append-4096-copied" (kv_append ~donated:false);
     ]

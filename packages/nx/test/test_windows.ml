@@ -921,7 +921,8 @@ let paged_heads (Fdt dt) =
   let attend ~hk at at_heads =
     let pool seed d = Nx.place at_heads (draw dt seed [| 7; hk; 3; d |]) in
     let kv =
-      Nx.Paged { k = pool 2. 8; v = pool 3. 4; table = Nx.place at table }
+      Nx.Paged
+        { k = pool 2. 8; v = pool 3. 4; table = Nx.place at table; rows = None }
     in
     Nx.attention ~mask:Nx.causal ~acc:dt ~kv
       (Nx.place at_heads (draw dt 1. [| 2; 4; 5; 8 |]))
@@ -957,7 +958,13 @@ let paged_pages (Fdt dt) =
     let attend ~at_q ~at_pool at =
       let pool seed d = Nx.place at_pool (draw dt seed [| 8; 2; 3; d |]) in
       let kv =
-        Nx.Paged { k = pool 2. 8; v = pool 3. 4; table = Nx.place at table }
+        Nx.Paged
+          {
+            k = pool 2. 8;
+            v = pool 3. 4;
+            table = Nx.place at table;
+            rows = None;
+          }
       in
       let slopes = Nx.place at slopes in
       let score p s = Nx.(Infix.(s - (cast dt (p.q - p.k) * slopes))) in
@@ -1079,7 +1086,12 @@ let law_attention_keys c =
     let kv =
       if c.paged then
         Nx.Paged
-          { k = place on keysx; v = place on valsx; table = place keys table }
+          {
+            k = place on keysx;
+            v = place on valsx;
+            table = place keys table;
+            rows = None;
+          }
       else Nx.Dense { k = place keys keysx; v = place keys valsx }
     in
     Nx.attention ~lengths:(place whole lengths) ~mask ~acc:dt ~kv q
@@ -1174,7 +1186,13 @@ let cut_lengths l =
             (Array.init 16 (fun i -> Int64.of_int (i * 3 mod 7)))
         in
         let pool seed d = Nx.place on (draw dt seed [| 7; 2; page; d |]) in
-        Nx.Paged { k = pool 2. 8; v = pool 3. 4; table = Nx.place keys table }
+        Nx.Paged
+          {
+            k = pool 2. 8;
+            v = pool 3. 4;
+            table = Nx.place keys table;
+            rows = None;
+          }
       else
         Nx.Dense
           {
@@ -1197,6 +1215,151 @@ let cut_lengths l =
       check Set4.on (Set4.split ~axis))
     [ false; true ]
 
+(* Over keys cut across devices, starts have the bits of the mask that hides the
+   keys below them at the same placement (nx.mli, Attention): each part counts
+   its starts from its first key. Dense keys and a table cut by its pages, on 2
+   and 4 devices, with lengths, starts at int64's ends, within a part, at a
+   part's edge and past the length. *)
+let starts_extremes =
+  [
+    [| Int64.min_int; 0L |];
+    [| 1L; 59L |];
+    [| 60L; 61L |];
+    [| 119L; 120L |];
+    [| 100L; Int64.max_int |];
+  ]
+
+let cut_starts starts =
+  let dt = Nx.float32 and tk = 120 and page = 15 in
+  let attend ~paged ~on ~keys ~hand =
+    let lengths = Nx.place on (Nx.create Nx.int64 [| 2 |] [| 110L; 120L |]) in
+    let q = Nx.place on (draw dt 1. [| 2; 4; 5; 8 |]) in
+    let kv =
+      if paged then
+        let table =
+          Nx.create Nx.int64 [| 2; 8 |]
+            (Array.init 16 (fun i -> Int64.of_int (i * 3 mod 7)))
+        in
+        let pool seed d = Nx.place on (draw dt seed [| 7; 2; page; d |]) in
+        Nx.Paged
+          {
+            k = pool 2. 8;
+            v = pool 3. 4;
+            table = Nx.place keys table;
+            rows = None;
+          }
+      else
+        Nx.Dense
+          {
+            k = Nx.place keys (draw dt 2. [| 2; 2; tk; 8 |]);
+            v = Nx.place keys (draw dt 3. [| 2; 2; tk; 4 |]);
+          }
+    in
+    if hand then
+      let first =
+        Nx.place on
+          (Nx.create Nx.int64 [| 2; 1; 1; 1 |]
+             (Array.map (fun s -> Int64.(max 0L (min s (of_int tk)))) starts))
+      in
+      Nx.attention ~lengths
+        ~mask:(fun p ->
+          Nx.logical_and (Nx.causal p) (Nx.greater_equal p.k first))
+        ~acc:dt ~kv q
+    else
+      Nx.attention ~lengths
+        ~starts:(Nx.place on (Nx.create Nx.int64 [| 2 |] starts))
+        ~mask:Nx.causal ~acc:dt ~kv q
+  in
+  List.iter
+    (fun paged ->
+      let axis = if paged then 1 else 2 in
+      let check on keys =
+        let o, lse = attend ~paged ~on ~keys ~hand:false in
+        let o', lse' = attend ~paged ~on ~keys ~hand:true in
+        same 0 (Nx.P o') (Nx.P o);
+        same 1 (Nx.P lse') (Nx.P lse)
+      in
+      check Set2.on (Set2.split ~axis);
+      check Set4.on (Set4.split ~axis))
+    [ false; true ]
+
+(* A table read by rows, over pools cut along their pages and over a table cut
+   along its pages, has the bits of the table its rows select at the same
+   placement: rows repeated, outside the table and at int64's ends, a table of
+   no row and a lead of no element. *)
+let rows_cut_cases =
+  [
+    ("repeated, outside, int64's ends", 3, [| 2L; 2L; -1L; Int64.max_int |]);
+    ("a table of no row", 0, [| 0L; -1L; 1L; Int64.min_int |]);
+    ("a lead of no element", 3, [||]);
+  ]
+
+let cut_rows (_, n, rows) =
+  let dt = Nx.float32 and page = 3 in
+  let lanes = Array.length rows in
+  let entries =
+    Array.sub [| 3L; 0L; -1L; 5L; 1L; 9L; 2L; 7L; 6L; 4L; -1L; 0L |] 0 (n * 4)
+  in
+  let table = Nx.create Nx.int64 [| n; 4 |] entries in
+  let gathered =
+    Nx.create Nx.int64 [| lanes; 4 |]
+      (Array.init (lanes * 4) (fun i ->
+           let r = rows.(i / 4) in
+           if r < 0L || r >= Int64.of_int n then -1L
+           else entries.((Int64.to_int r * 4) + (i mod 4))))
+  in
+  let starts =
+    Nx.create Nx.int64 [| lanes |] (Array.sub [| 2L; 0L; 0L; 5L |] 0 lanes)
+  in
+  let attend ~at_q ~at_pool ~at_table table rows =
+    let pool seed d = Nx.place at_pool (draw dt seed [| 8; 2; page; d |]) in
+    let kv =
+      Nx.Paged
+        {
+          k = pool 2. 8;
+          v = pool 3. 4;
+          table = Nx.place at_table table;
+          rows = Option.map (Nx.place at_q) rows;
+        }
+    in
+    Nx.attention ~starts:(Nx.place at_q starts) ~mask:Nx.causal ~acc:dt ~kv
+      (Nx.place at_q (draw dt 1. [| lanes; 4; 5; 8 |]))
+  in
+  let check ~at_q ~at_pool ~at_table ~at_gathered =
+    let o, lse =
+      attend ~at_q ~at_pool ~at_table table
+        (Some (Nx.create Nx.int64 [| lanes |] rows))
+    in
+    let o', lse' = attend ~at_q ~at_pool ~at_table:at_gathered gathered None in
+    same 0 (Nx.P o') (Nx.P o);
+    same 1 (Nx.P lse') (Nx.P lse)
+  in
+  check ~at_q:Set4.on ~at_pool:(Set4.split ~axis:0) ~at_table:Set4.on
+    ~at_gathered:Set4.on;
+  check ~at_q:Set2.on ~at_pool:Set2.on ~at_table:(Set2.split ~axis:1)
+    ~at_gathered:(Set2.split ~axis:1)
+
+(* A table read by rows cut along its rows raises, in place and over pools cut
+   along their pages. *)
+let rows_cut pools =
+  let dt = Nx.float32 in
+  let pool d = Nx.place pools (draw dt 2. [| 8; 2; 3; d |]) in
+  let table =
+    Nx.place (Set2.split ~axis:0)
+      (Nx.create Nx.int64 [| 2; 4 |] (Array.make 8 0L))
+  in
+  let kv =
+    Nx.Paged
+      {
+        k = pool 8;
+        v = pool 4;
+        table;
+        rows = Some (Nx.place Set2.on (Nx.create Nx.int64 [| 2 |] [| 0L; 1L |]));
+      }
+  in
+  raises_match (Exn.invalid_arg ~sub:"Nx.attention") (fun () ->
+      Nx.attention ~acc:dt ~kv (Nx.place Set2.on (draw dt 1. [| 2; 4; 5; 8 |])))
+
 (* A pool cut along its slots or its key dimension, neither its pages nor its
    key heads, raises. *)
 let pool_cut axis =
@@ -1204,7 +1367,8 @@ let pool_cut axis =
     Nx.place (Set2.split ~axis) (draw Nx.float32 2. [| 7; 2; 4; d |])
   in
   let kv =
-    Nx.Paged { k = pool 8; v = pool 8; table = Nx.place Set2.on table }
+    Nx.Paged
+      { k = pool 8; v = pool 8; table = Nx.place Set2.on table; rows = None }
   in
   raises_match (Exn.invalid_arg ~sub:"Nx.attention") (fun () ->
       Nx.attention ~acc:Nx.float32 ~kv
@@ -1227,7 +1391,13 @@ let test_received () =
   let attend at_pool =
     let pool seed d = Nx.place at_pool (draw dt seed [| 8; 2; 3; d |]) in
     let kv =
-      Nx.Paged { k = pool 2. 8; v = pool 3. 4; table = Nx.place Set4.on table }
+      Nx.Paged
+        {
+          k = pool 2. 8;
+          v = pool 3. 4;
+          table = Nx.place Set4.on table;
+          rows = None;
+        }
     in
     let q = Nx.place Set4.on (draw dt 1. [| 2; 4; 5; 8 |]) in
     fun () -> Nx.attention ~acc:dt ~kv q
@@ -1266,6 +1436,18 @@ let () =
                law_attention_keys;
              cases "over cut keys, the bits of its lengths clamped"
                ~id:Int64.to_string lengths_extremes cut_lengths;
+             cases "over cut keys, starts have the bits of a mask"
+               ~id:(fun a ->
+                 String.concat " " (List.map Int64.to_string (Array.to_list a)))
+               starts_extremes cut_starts;
+             cases
+               "over cut pools and tables, rows have the bits of their table"
+               ~id:(fun (n, _, _) -> n)
+               rows_cut_cases cut_rows;
+             cases "a table read by rows cut along its rows raises"
+               ~id:(fun (n, _) -> n)
+               [ ("in place", Set2.on); ("over pools cut", Set2.split ~axis:0) ]
+               (fun (_, p) -> rows_cut p);
              cases "a pool cut along another axis raises" ~id:string_of_int
                [ 2; 3 ] pool_cut;
              test "an interpretation receives one Attention" test_received;

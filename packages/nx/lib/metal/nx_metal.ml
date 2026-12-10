@@ -1966,7 +1966,7 @@ let float64 (type a b) (dt : (a, b) D.t) =
   match dt with D.Float64 -> true | _ -> false
 
 let attention (type w r c v s) (p : Nx_kernel.Prog.t) ~scale ~(o : (w, r) A.t)
-    ~(lse : (float, c) A.t) ?lengths (q : (v, s) A.t)
+    ~(lse : (float, c) A.t) ?lengths ?starts (q : (v, s) A.t)
     (kv : ((v, s) A.t, (int64, D.int64_elt) A.t) Nx_kernel.kv)
     (loads : A.any iarray) =
   Nx_kernel.check_dst "nx.metal attention" "o" o;
@@ -1978,31 +1978,41 @@ let attention (type w r c v s) (p : Nx_kernel.Prog.t) ~scale ~(o : (w, r) A.t)
   with
   | Some (answer, _) -> answer
   | None -> (
-      let k, v, table =
+      let k, v, table, rows =
         match kv with
-        | Nx_kernel.Dense { k; v } -> (k, v, None)
-        | Paged { k; v; table } -> (k, v, Some (A.Any table))
+        | Nx_kernel.Dense { k; v } -> (k, v, None, None)
+        | Paged { k; v; table; rows } -> (k, v, Some (A.Any table), rows)
       in
       let shapes =
         match kv with
         | Nx_kernel.Dense _ ->
             Nx_kernel.Dense { k = shape_of k; v = shape_of v }
-        | Paged { table; _ } ->
-            Paged { k = shape_of k; v = shape_of v; table = shape_of table }
+        | Paged { table; rows; _ } ->
+            Paged
+              {
+                k = shape_of k;
+                v = shape_of v;
+                table = shape_of table;
+                rows = Option.map shape_of rows;
+              }
       in
       match
         Nx_kernel.Shape.attention (shape_of q) shapes
           ~lengths:(Option.map shape_of lengths)
+          ~starts:(Option.map shape_of starts)
           (Iarray.to_array (Iarray.map (fun (A.Any x) -> shape_of x) loads))
       with
       | Error _ -> A.Shape_mismatch
       | Ok (os, ls) when os <> shape_of o || ls <> shape_of lse ->
           A.Shape_mismatch
       | Ok _ ->
+          (* Starts and rows are declined until the kernel reads them
+             (nx_metal.mli). *)
           if
             float64 (A.dtype lse)
             || float64 (A.dtype q)
             || not (Attention.keeps_all p)
+            || Option.is_some starts || Option.is_some rows
           then A.Declined
           else
             let written = Iarray.of_list [ A.Any o; A.Any lse ] in

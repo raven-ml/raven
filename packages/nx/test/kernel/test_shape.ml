@@ -1084,16 +1084,18 @@ type attention = {
   q : int array;
   kv : (int array, int array) Nx_kernel.kv;
   lengths : int array option;
+  starts : int array option;
   loads : int array array;
 }
 
-let dense ?lengths ?(loads = [||]) q k v =
-  { q; kv = Dense { k; v }; lengths; loads }
+let dense ?lengths ?starts ?(loads = [||]) q k v =
+  { q; kv = Dense { k; v }; lengths; starts; loads }
 
-let paged ?(loads = [||]) q k v table =
-  { q; kv = Paged { k; v; table }; lengths = None; loads }
+let paged ?rows ?(loads = [||]) q k v table =
+  { q; kv = Paged { k; v; table; rows }; lengths = None; starts = None; loads }
 
-let attend (c : attention) = Shape.attention c.q c.kv ~lengths:c.lengths c.loads
+let attend (c : attention) =
+  Shape.attention c.q c.kv ~lengths:c.lengths ~starts:c.starts c.loads
 
 let attentions =
   let q = [| 2; 4; 3; 5 |] in
@@ -1113,6 +1115,12 @@ let attentions =
     ( "paged keys of max_numel",
       paged [| 1; 1; 1 |] [| 1; 1; 2; 1 |] [| 1; 1; 2; 1 |] [| big / 2 |],
       ([| 1; 1; 1 |], [| 1; 1 |]) );
+    ( "lengths and starts",
+      dense ~lengths:[| 2 |] ~starts:[| 2 |] q k v,
+      ([| 2; 4; 3; 6 |], [| 2; 4; 3 |]) );
+    ( "a table of any rows read by rows",
+      paged ~rows:[| 2 |] q (fst pools) (snd pools) [| 9; 3 |],
+      ([| 2; 4; 3; 6 |], [| 2; 4; 3 |]) );
   ]
 
 let test_attention (_, c, want) = equal two (Ok want) (attend c)
@@ -1138,6 +1146,9 @@ let attention_errors =
       paged [| 1; 1; 1 |] [| 1; 1; 2; 1 |] [| 1; 1; 2; 1 |] [| (big / 2) + 1 |]
     );
     ("o past max_numel", dense [| e; 1; 1 |] [| 1; 1; 1 |] [| 1; 1; e |]);
+    ("starts of another shape", dense ~starts:[| 3 |] q k v);
+    ("rows of another shape", paged ~rows:[| 3 |] q kp vp [| 2; 3 |]);
+    ("a table read by rows of another rank", paged ~rows:[| 2 |] q kp vp [| 3 |]);
   ]
 
 let test_attention_error (_, c) =

@@ -176,6 +176,11 @@ The changes most ported code meets:
 
 New:
 
+- `Nx.attention ?starts` shows a lead index its keys from its start to its
+  length, and reads none below the start, so a sliding window costs its width.
+  `Nx.Paged`'s `rows` reads a table of `[n; max_pages]` in place, lead index
+  `b` reading row `rows[b]`. Both hold under `Rune.jit`, `grad` and `vmap`;
+  `nx.metal` declines them for now.
 - At fixed shapes a row of a batch keeps its bits whatever the other rows
   hold, through every operation, eagerly and under `Rune.jit` (nx.mli's Rows
   alone).

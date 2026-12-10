@@ -3056,8 +3056,14 @@ let check_attention name p ~scale ~o ~lse ?lengths q kv ~tk ~dk =
   let kv_h =
     match kv with
     | K.Dense { k; v } -> K.Dense { k = host k; v = host v }
-    | Paged { k; v; table } ->
-        Paged { k = host k; v = host v; table = host table }
+    | Paged { k; v; table; rows } ->
+        Paged
+          {
+            k = host k;
+            v = host v;
+            table = host table;
+            rows = Option.map host rows;
+          }
   in
   let shape x = A.Layout.shape (A.layout x) in
   let o_h = A.create Rig.host (A.dtype o) (shape o) in
@@ -3113,7 +3119,7 @@ let attend (type v s) ~check name g (d : (v, s) D.t) ~mask ?page
             [| b; tk / page |]
             (Array.init pages (fun i -> 37 * i mod pages))
         in
-        K.Paged { k = on ~seed:2 pool; v = on ~seed:3 pool; table }
+        K.Paged { k = on ~seed:2 pool; v = on ~seed:3 pool; table; rows = None }
   in
   let o = on [| b; hq; tq; dh |] in
   let lse = A.create g D.Float32 (Iarray.of_list [ b; hq; tq ]) in

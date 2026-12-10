@@ -245,7 +245,7 @@ let paged =
             @-> returns (pair tensor tensor))
           (fun (q, k, v, (table, lengths)) ->
             Nx.attention ~lengths ~mask:Nx.causal ~acc:Nx.float32
-              ~kv:(Nx.Paged { k; v; table })
+              ~kv:(Nx.Paged { k; v; table; rows = None })
               q)
           (fun first marks rest ints ->
             let q = p (batch first rest [| 2; 3; 4 |]) in

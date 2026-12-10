@@ -313,6 +313,7 @@ and _ prim =
       q : ('v, 's, 'd) t;
       kv : ('v, 's, 'd) kv;
       lengths : 'd index option;
+      starts : 'd index option;
       loads : 'd any iarray;
     }
       -> (('w, 'r, 'd) t * (float, 'a, 'd) t) prim
@@ -324,6 +325,7 @@ and ('v, 's, 'd) kv =
       k : ('v, 's, 'd) t;
       v : ('v, 's, 'd) t;
       table : 'd index;
+      rows : 'd index option;
     }
 
 and ('d, _) fft =

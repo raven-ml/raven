@@ -98,13 +98,14 @@
       the lead axes, have at each index the bits of a function of the extents,
       dtypes and attributes and of what the kernel reads for that index: its
       operands there, an operand broadcast along those axes whole, the elements
-      a gather's positions select, a scatter's [into] there and the updates
-      landing in it. Other indices' elements, NaN and infinities included,
-      change none of those bits, a NaN result's sign and payload aside.
-    - Only a move specifies a NaN result's bits. Every other kernel's NaN
-      result follows the NaN rule ({!Nx_array.Dtype.section-stores}): its
-      sign and payload are unspecified, and it is signalling only where an
-      operand is a signalling NaN. *)
+      a gather's positions or attention's rows select, a scatter's [into] there
+      and the updates landing in it. Other indices' elements, NaN and infinities
+      included, change none of those bits, a NaN result's sign and payload
+      aside.
+    - Only a move specifies a NaN result's bits. Every other kernel's NaN result
+      follows the NaN rule ({!Nx_array.Dtype.section-stores}): its sign and
+      payload are unspecified, and it is signalling only where an operand is a
+      signalling NaN. *)
 
 module Prog = Prog
 (** Scalar programs: what a loop computes at each index. *)
@@ -498,19 +499,24 @@ val full_precision : ('v, 's) Nx_array.Dtype.t -> bool
     reads no score. Its [Coord] nodes read the loop's axes: [rank - 2] the query
     row, [rank - 1] the key.
 
-    A pair is {e visible} where its key is before its lead index's length, [tk]
-    without lengths, where a paged key's table entry is in \[[0], [pages]), and
-    where output [0] holds; a visible pair is {e kept} where output [2] holds
-    too. A row's [lse] is the log-sum-exp of output [1] over its visible pairs,
-    and its [o] the sum of its kept pairs' values weighted by [exp (x - lse)],
-    [x] each one's output [1], a sum that starts from [+0], so a sum of zeros is
-    [+0]. A row of no visible pair, or of only [-∞] outputs, has [o = +0] and
-    [lse = -∞]; one of no kept pair has [o = +0]. A kept pair's value counts
-    where its weight underflows to [0]: a NaN there makes the row's [o] a NaN. A
-    value whose key is past the row's length, or whose table entry is outside
-    \[[0], [pages]), is never read. A finite value at a pair that is hidden or
-    not kept never changes [o]; whether a NaN or an infinity there reaches [o]
-    is the library's to state.
+    A lead index's {e start} and {e length} are its entries of the starts and
+    the lengths clamped to \[[0], [tk]\], [0] without starts and [tk] without
+    lengths. A pair is {e visible} where its key is in \[start, length), where a
+    paged key's table entry is in \[[0], [pages]), and where output [0] holds; a
+    visible pair is {e kept} where output [2] holds too. A row's [lse] is the
+    log-sum-exp of output [1] over its visible pairs, and its [o] the sum of its
+    kept pairs' values weighted by [exp (x - lse)], [x] each one's output [1], a
+    sum that starts from [+0], so a sum of zeros is [+0]. A row of no visible
+    pair, or of only [-∞] outputs, has [o = +0] and [lse = -∞]; one of no kept
+    pair has [o = +0]. A kept pair's value counts where its weight underflows to
+    [0]: a NaN there makes the row's [o] a NaN. A value whose key is past the
+    row's length, or whose table entry is outside \[[0], [pages]), is never
+    read. A finite value at a pair that is hidden or not kept never changes [o];
+    whether a NaN or an infinity there reaches [o] is the library's to state. A
+    NaN or an infinity at a key outside a row's \[start, length) reaches neither
+    its [o] nor its [lse], and neither does a table entry whose page holds no
+    key of \[start, length). A call whose starts are all at most [0] has the
+    bits of the call without starts.
 
     Barring overflow and underflow, at a row with a visible pair, let [L] be the
     exact log-sum-exp of its visible outputs [1], [b] a bound on their
@@ -526,15 +532,20 @@ val full_precision : ('v, 's) Nx_array.Dtype.t -> bool
     the weights [wⱼ] it applies to them at that element, in an order its library
     states, within [e(tk) Σ|wⱼ||vⱼ|] of [Σ wⱼ vⱼ], [e] as for [q·k]. *)
 
-(** The type for keys and values. [Dense] holds [k] [[lead…; hk; tk; dk]]
-    and [v] [[lead…; hk; tk; dv]]. [Paged] holds pools [k]
-    [[pages; hk; page; dk]] and [v] [[pages; hk; page; dv]] read through
-    [table] [[lead…; max_pages]]: key [t] of lead index [b] is the pools'
-    entry [table[b; t / page]] at [t mod page], and
-    [tk = max_pages · page]. *)
+(** The type for keys and values. [Dense] holds [k] [[lead…; hk; tk; dk]] and
+    [v] [[lead…; hk; tk; dv]]. [Paged] holds pools [k] [[pages; hk; page; dk]]
+    and [v] [[pages; hk; page; dv]] read through [table]: key [t] of lead index
+    [b] is the pools' entry [table[r; t / page]] at [t mod page], and
+    [tk = max_pages · page]. Without [rows], [table] is [[lead…; max_pages]] and
+    [r] is [b]. With [rows], [[lead…]], [table] is [[n; max_pages]], read in
+    place, and [r] is [rows[b]]. Several lead indices may name the same row. A
+    call with [rows] has the bits of the call without them over the table whose
+    row [b] is [table]'s row [rows[b]], or [-1] throughout where [rows[b]] is
+    outside \[[0], [n]), so that lead index sees no key. That table differs from
+    [take rows table], which reads zero, a page, outside \[[0], [n]). *)
 type ('a, 'i) kv =
   | Dense of { k : 'a; v : 'a }
-  | Paged of { k : 'a; v : 'a; table : 'i }
+  | Paged of { k : 'a; v : 'a; table : 'i; rows : 'i option }
 
 val attention_refusal :
   Prog.t ->
@@ -706,27 +717,32 @@ module Shape : sig
   (** {1:attention Attention} *)
 
   val attention :
-    t -> (t, t) kv -> lengths:t option -> t array -> (t * t) result
-  (** [attention q kv ~lengths loads] is the shapes of attention's [o] and
-      [lse], [[lead…; hq; tq; dv]] and [[lead…; hq; tq]], for [q]
+    t ->
+    (t, t) kv ->
+    lengths:t option ->
+    starts:t option ->
+    t array ->
+    (t * t) result
+  (** [attention q kv ~lengths ~starts loads] is the shapes of attention's [o]
+      and [lse], [[lead…; hq; tq; dv]] and [[lead…; hq; tq]], for [q]
       [[lead…; hq; tq; dk]]. It is an [Error] unless [q] has at least three
-      axes, [kv]'s arrays have the shapes {!type-kv} states, [hk] divides
-      [hq] (zero heads divide zero), [lengths] are [[lead…]], each load is
-      [[lead…; hq; tq; tk]] and [tk] is one a layout admits. *)
+      axes, [kv]'s arrays have the shapes {!type-kv} states, [hk] divides [hq]
+      (zero heads divide zero), [lengths] and [starts] are [[lead…]], each load
+      is [[lead…; hq; tq; tk]] and [tk] is one a layout admits. *)
 end
 
 (** {1:contract The contract} *)
 
 (** The type for kernel libraries. A library's kernels keep the rules stated
-    above and those of their sections. Whether one declines depends only on
-    the dtypes, the attributes, the device model and the extents of the
-    axes along which one result element reads every index: a reduction's,
-    a scan's, a sort's or a transform's axes, a numbering's keys, the
-    contracted extent, a routine's matrices, a gather's or a scatter's
-    axis, a range gather's runs, attention's keys and their two
-    dimensions, and the axes a padded load or a fold pads or windows. Each
-    library states whether several domains may call its kernels
-    concurrently. *)
+    above and those of their sections. Whether one declines depends only on the
+    dtypes, the attributes, the device model and the extents of the axes along
+    which one result element reads every index: a reduction's, a scan's, a
+    sort's or a transform's axes, a numbering's keys, the contracted extent, a
+    routine's matrices, a gather's or a scatter's axis, a range gather's runs,
+    attention's keys and their two dimensions, and the axes a padded load or a
+    fold pads or windows. Whether lengths, starts or rows are given never
+    decides a decline, but for nx.metal's, which its [.mli] states. Each library
+    states whether several domains may call its kernels concurrently. *)
 module type S = sig
   type answer := Nx_array.answer
   type any := Nx_array.any
@@ -1093,17 +1109,18 @@ module type S = sig
     o:('w, 'r) a ->
     lse:(float, 'c) a ->
     ?lengths:index ->
+    ?starts:index ->
     ('v, 's) a ->
     (('v, 's) a, index) kv ->
     any iarray ->
     answer
-  (** [attention p ~scale ~o ~lse ?lengths q kv loads] stores the attention
-      of [q]'s rows over [kv] ({!Nx_kernel.section-attention}), [p] the pair's
-      program over its loads [loads], into [o] and [lse], whose dtype is
-      the accumulator. [lengths], [[lead…]], bounds each lead index's
-      keys. The scores, their maxima and sums, the weights and [lse]
-      compute in the accumulator, save a weight applied through a rounding
-      to the values' dtype ({!Nx_kernel.section-attention}), and each element of
+  (** [attention p ~scale ~o ~lse ?lengths ?starts q kv loads] stores the
+      attention of [q]'s rows over [kv] ({!Nx_kernel.section-attention}), [p]
+      the pair's program over its loads [loads], into [o] and [lse], whose dtype
+      is the accumulator. [starts] and [lengths], [[lead…]], bound each lead
+      index's keys. The scores, their maxima and sums, the weights and [lse]
+      compute in the accumulator, save a weight applied through a rounding to
+      the values' dtype ({!Nx_kernel.section-attention}), and each element of
       [o] rounds once into [o]'s dtype.
 
       [q], [k] and [v] are of one dtype, [float16], [bfloat16], [float32] or

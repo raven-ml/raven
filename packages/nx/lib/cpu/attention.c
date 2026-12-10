@@ -13,10 +13,12 @@
    some of their rows, at most ROWS rows in all, which share each block of
    keys and values: the units split the work, and the keys are never
    split, so the threads change no bit. A row's keys go in blocks of KEYS
-   from key 0, up to its lead index's length; per block and row:
+   from key 0, from the block holding its lead index's start up to its
+   length; per block and row:
 
      visible   the pair program's output 0, past the keys the kernel hides
-               itself: those past the length and those whose page table
+               itself: those below the start or past the length, those of a
+               row outside the table read by rows and those whose page table
                entry is out of range, which it never reads
      scores    the row's products with each key, added in increasing
                dimension, each fused (chain order), times the scale,
@@ -112,7 +114,8 @@
 #define KEYS 64
 
 /* The door's operands, in order: o, lse, q, k, v, then the page table where
-   paged and the lengths where given, then the loads. */
+   paged, its rows, the lengths and the starts where given, then the
+   loads. */
 enum { O, LSE, Q, K, V };
 
 /* A run of a block's keys that one step reaches, from key [j] of the
@@ -135,7 +138,7 @@ enum { HIDDEN, SHOWN, MIXED };
 
 typedef struct {
   const nx_array *a; /* the door's descriptors */
-  const nx_array *table, *lengths;
+  const nx_array *table, *rows, *lengths, *starts;
   int rank, lead; /* q's rank, its lead axes */
   int64_t ext[NX_MAX_RANK];
   int64_t hq, hk, g, tq, tk, dk, dv;
@@ -158,6 +161,9 @@ typedef struct {
   nx_cpu_prog *ranges;
   nx_cpu_places rpl;
   int64_t blocks;
+  /* The block of the least start, 0 without starts: no lead index reads a
+     block before it, so no class before it is computed. */
+  int64_t first;
   /* Classes of a tile's blocks where every lead index and head's are one
      (shared), else NULL. */
   uint8_t *cls;
@@ -183,13 +189,20 @@ static inline int64_t step(const nx_array *x, int axis) {
   return x->dim[x->rank + axis];
 }
 
-/* The keys lead index [b] reads: its length within [0, tk]. */
-static int64_t length_of(const att *c, int64_t b) {
-  if (c->lengths == NULL) return c->tk;
-  int64_t l =
-      ((const int64_t *)c->lengths->base)[lead_at(c->lengths, c->lead, c->ext,
-                                                  b)];
+/* Lead index [b]'s entry of [x], [lead…], within [0, tk]. */
+static int64_t bound_of(const att *c, const nx_array *x, int64_t b) {
+  int64_t l = ((const int64_t *)x->base)[lead_at(x, c->lead, c->ext, b)];
   return l < 0 ? 0 : l > c->tk ? c->tk : l;
+}
+
+/* The keys lead index [b] reads: from its start, 0 without starts, up to its
+   length, tk without lengths. */
+static int64_t length_of(const att *c, int64_t b) {
+  return c->lengths == NULL ? c->tk : bound_of(c, c->lengths, b);
+}
+
+static int64_t start_of(const att *c, int64_t b) {
+  return c->starts == NULL ? 0 : bound_of(c, c->starts, b);
 }
 
 static uint8_t *align64(uint8_t *p) {
@@ -219,23 +232,26 @@ static int extends(run *u, int j, int m, int64_t ka, int64_t va, int64_t kk,
 }
 
 /* The block of [nk] keys from [j0] of lead index [b] and key head [kh] as
-   runs into [runs], each key's presence into [present]: a key whose page
-   table entry is out of range is absent, and a page that continues the run
-   before it joins it (extends). Answers the runs' count. */
+   runs into [runs], each key's presence into [present]: a key before the
+   block's key [from], of a row outside the table read by rows, or whose page
+   table entry is out of range is absent and never read, and a page that
+   continues the run before it joins it (extends). Answers the runs'
+   count. */
 static int runs_of(const att *c, run *runs, int64_t b, int64_t kh,
-                   int64_t j0, int nk, uint8_t *present) {
+                   int64_t j0, int nk, int from, uint8_t *present) {
   const nx_array *k = &c->a[K], *v = &c->a[V];
   int n = 0;
+  memset(present, 0, (size_t)from);
   if (c->table == NULL) {
-    memset(present, 1, (size_t)nk);
+    memset(present + from, 1, (size_t)(nk - from));
     int r = c->rank;
     int64_t ka = lead_at(k, c->lead, c->ext, b) + kh * step(k, r - 3) +
-                 j0 * step(k, r - 2);
+                 (j0 + from) * step(k, r - 2);
     int64_t va = lead_at(v, c->lead, c->ext, b) + kh * step(v, r - 3) +
-                 j0 * step(v, r - 2);
+                 (j0 + from) * step(v, r - 2);
     run *u = &runs[n++];
-    u->j = 0;
-    u->n = nk;
+    u->j = from;
+    u->n = nk - from;
     u->ka = ka;
     u->kk = step(k, r - 2);
     u->va = va;
@@ -243,9 +259,22 @@ static int runs_of(const att *c, run *runs, int64_t b, int64_t kh,
     return n;
   }
   const int64_t *t = (const int64_t *)c->table->base;
-  int64_t ta = lead_at(c->table, c->lead, c->ext, b);
-  int64_t ts = step(c->table, c->lead);
-  for (int j = 0; j < nk;) {
+  int64_t ta, ts;
+  if (c->rows == NULL) {
+    ta = lead_at(c->table, c->lead, c->ext, b);
+    ts = step(c->table, c->lead);
+  } else {
+    /* The row is compared with the table's rows before it scales a step. */
+    int64_t row =
+        ((const int64_t *)c->rows->base)[lead_at(c->rows, c->lead, c->ext, b)];
+    if (row < 0 || row >= c->table->dim[0]) {
+      memset(present, 0, (size_t)nk);
+      return 0;
+    }
+    ta = c->table->offset + row * step(c->table, 0);
+    ts = step(c->table, 1);
+  }
+  for (int j = from; j < nk;) {
     int64_t key = j0 + j, pi = key / c->page, at = key % c->page;
     int m = (int)(c->page - at < nk - j ? c->page - at : nk - j);
     int64_t e = t[ta + pi * ts];
@@ -324,19 +353,21 @@ static void row_scores(const float *q, int r, const float *k, int64_t ks,
 #define ROW_SCORES 0
 #endif
 
-/* The ranges of unit [u]'s first [nb] blocks into [lo] and [hi], its
-   mask's least and greatest over each block's pairs, in one run of the
-   ranges' program: every block mixed where the ranges cannot run. */
+/* The ranges of unit [u]'s blocks [k0, nb) into [lo] and [hi] at those
+   blocks, its mask's least and greatest over each block's pairs, in one run
+   of the ranges' program: every block mixed where the ranges cannot run.
+   A window from a start thus ranges its own blocks, not those before. */
 static void ranges_of(const att *c, uint8_t *lo, uint8_t *hi, int64_t u,
-                      int64_t nb) {
-  int64_t p = u * c->blocks;
-  uint8_t *out[2] = {lo, hi};
-  memset(lo, 0, (size_t)nb);
-  memset(hi, 1, (size_t)nb);
-  nx_cpu_prog_each(c->ranges, &c->rpl, out, p, 1, nb, nb, 1);
+                      int64_t k0, int64_t nb) {
+  int64_t n = nb - k0;
+  if (n <= 0) return;
+  uint8_t *out[2] = {lo + k0, hi + k0};
+  memset(lo + k0, 0, (size_t)n);
+  memset(hi + k0, 1, (size_t)n);
+  nx_cpu_prog_each(c->ranges, &c->rpl, out, u * c->blocks + k0, 1, n, n, 1);
   if (nx_cpu_prog_failed(c->ranges)) {
-    memset(lo, 0, (size_t)nb);
-    memset(hi, 1, (size_t)nb);
+    memset(lo + k0, 0, (size_t)n);
+    memset(hi + k0, 1, (size_t)n);
   }
 }
 
@@ -384,8 +415,11 @@ static void shared(int64_t lo, int64_t hi, int worker, void *ctx) {
   for (int64_t t = lo; t < hi; t++) {
     int64_t i0 = t * c->tr;
     int nt = (int)(c->tq - i0 < c->tr ? c->tq - i0 : c->tr);
-    if (ends != NULL) ranges_of(c, ends, ends + c->blocks, t, c->blocks);
-    for (int64_t k = 0; k < c->blocks; k++) {
+    if (ends != NULL)
+      ranges_of(c, ends, ends + c->blocks, t, c->first, c->blocks);
+    /* Blocks before the least start's are never read. */
+    memset(c->cls + t * c->blocks, HIDDEN, (size_t)c->first);
+    for (int64_t k = c->first; k < c->blocks; k++) {
       int cls = ends != NULL ? class_of(ends[k], ends[c->blocks + k]) : MIXED;
       if (cls == MIXED) {
         int64_t j0 = k * KEYS;
@@ -788,16 +822,17 @@ static struct custom_operations held_ops = {
     custom_serialize_default,   custom_deserialize_default,
     custom_compare_ext_default, custom_fixed_length_default};
 
-/* The door's operands from the roots of the call. */
+/* The door's operands from the roots of the call: [rows], [lengths] and
+   [starts] 1 where given. */
 typedef struct {
-  const value *vo, *vlse, *vq, *vkv, *vlengths, *vloads;
-  int dt, acc, odt, paged, lengths;
+  const value *vo, *vlse, *vq, *vkv, *vlengths, *vstarts, *vloads;
+  int dt, acc, odt, paged, rows, lengths, starts;
   const nx_cpu_prog *g;
 } operands;
 
 static int operand(void *ctx, int k, nx_operand *in) {
   const operands *o = ctx;
-  int at = 5 + o->paged;
+  int at = 5 + o->paged + o->rows;
   if (k == O) *in = (nx_operand){*o->vo, o->odt, 1};
   else if (k == LSE) *in = (nx_operand){*o->vlse, o->acc, 1};
   else if (k == Q) *in = (nx_operand){*o->vq, o->dt, 0};
@@ -805,13 +840,17 @@ static int operand(void *ctx, int k, nx_operand *in) {
     *in = (nx_operand){Field(*o->vkv, k - K), o->dt, 0};
   else if (o->paged && k == 5)
     *in = (nx_operand){Field(*o->vkv, 2), NX_INT64, 0};
+  else if (o->rows && k == 6)
+    *in = (nx_operand){Field(Field(*o->vkv, 3), 0), NX_INT64, 0};
   else if (o->lengths && k == at)
     *in = (nx_operand){Field(*o->vlengths, 0), NX_INT64, 0};
+  else if (o->starts && k == at + o->lengths)
+    *in = (nx_operand){Field(*o->vstarts, 0), NX_INT64, 0};
   else {
     /* With a program, each load is claimed at its operand's dtype, which
        sizes its slot (map.c), so the door refuses another dtype.
        Nx_kernel.attention_refusal refuses it first, in nx_cpu.ml. */
-    int i = k - at - o->lengths;
+    int i = k - at - o->lengths - o->starts;
     int dt = o->g ? nx_cpu_prog_in(o->g, 1 + i)
                   : nx_array_dtype(Field(*o->vloads, i));
     *in = (nx_operand){Field(*o->vloads, i), dt, 0};
@@ -852,8 +891,10 @@ static int extents(att *c, const nx_array *a, int paged) {
     s[r - 1] = c->dv;
     if (!same_shape(v, r, s)) return NX_SHAPE;
   } else {
+    /* A table read by rows is [n; max_pages], else [lead…; max_pages]. */
     const nx_array *t = c->table;
-    if (k->rank != 4 || v->rank != 4 || t->rank != r - 2) return NX_SHAPE;
+    int tr = c->rows != NULL ? 2 : r - 2;
+    if (k->rank != 4 || v->rank != 4 || t->rank != tr) return NX_SHAPE;
     c->pages = k->dim[0];
     c->hk = k->dim[1];
     c->page = k->dim[2];
@@ -861,9 +902,13 @@ static int extents(att *c, const nx_array *a, int paged) {
     int64_t pk[4] = {c->pages, c->hk, c->page, c->dk};
     int64_t pv[4] = {c->pages, c->hk, c->page, c->dv};
     if (!same_shape(k, 4, pk) || !same_shape(v, 4, pv)) return NX_SHAPE;
-    c->max_pages = t->dim[r - 3];
-    s[r - 3] = c->max_pages;
-    if (!same_shape(t, r - 2, s)) return NX_SHAPE;
+    c->max_pages = t->dim[tr - 1];
+    if (c->rows != NULL) {
+      if (!same_shape(c->rows, c->lead, c->ext)) return NX_SHAPE;
+    } else {
+      s[r - 3] = c->max_pages;
+      if (!same_shape(t, r - 2, s)) return NX_SHAPE;
+    }
     if (c->page > 0 && c->max_pages > NX_MAX_NUMEL / c->page) return NX_SHAPE;
     c->tk = c->max_pages * c->page;
   }
@@ -871,6 +916,8 @@ static int extents(att *c, const nx_array *a, int paged) {
     return NX_SHAPE;
   c->g = c->hk == 0 ? 1 : c->hq / c->hk;
   if (c->lengths != NULL && !same_shape(c->lengths, c->lead, c->ext))
+    return NX_SHAPE;
+  if (c->starts != NULL && !same_shape(c->starts, c->lead, c->ext))
     return NX_SHAPE;
   s[r - 3] = c->hq;
   s[r - 2] = c->tq;
@@ -894,10 +941,10 @@ static value finish(const value *owner, int many, int n, nx_array *a, int e,
 }
 
 value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
-                       value vlse, value vlengths, value vq, value vkv,
-                       value vloads) {
+                       value vlse, value vlengths, value vstarts, value vq,
+                       value vkv, value vloads) {
   CAMLparam5(vp, vranges, vscale, vo, vlse);
-  CAMLxparam4(vlengths, vq, vkv, vloads);
+  CAMLxparam5(vlengths, vstarts, vq, vkv, vloads);
   CAMLlocal2(owner, vr);
   /* The dtypes and the program are ones Nx_kernel.attention_refusal lets
      through (nx_cpu.ml): q float16 to float64, the accumulator, lse's
@@ -907,6 +954,7 @@ value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
   int dt = nx_array_dtype(vq), acc = nx_array_dtype(vlse);
   int nl = (int)Wosize_val(vloads);
   int paged = Tag_val(vkv) == 1, lengths = Is_block(vlengths);
+  int by_rows = paged && Is_block(Field(vkv, 3)), starts = Is_block(vstarts);
   att c = {0};
   c.mask = !is_default(vp, 0);
   c.score = !is_default(vp, 1);
@@ -919,7 +967,7 @@ value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
   /* What the call holds, owned by a custom block: the program's copy, the
      descriptors of more operands than the stack's table holds, the
      program's loads and the places' tables. */
-  int n = 5 + paged + lengths + nl;
+  int n = 5 + paged + by_rows + lengths + starts + nl;
   owner = caml_alloc_custom(&held_ops, sizeof(held), 0, 1);
   *(held *)Data_custom_val(owner) = (held){NULL, NULL, NULL};
   /* Each copy and table below may be allocated with the domain lock
@@ -962,18 +1010,21 @@ value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
   nx_array *a = (nx_array *)mem, *ins = a + n;
   int64_t(*st)[NX_MAX_RANK] = (int64_t(*)[NX_MAX_RANK])(ins + nl + 1);
   int64_t *first = (int64_t *)(st + nl + 3);
-  operands ops = {&vo, &vlse, &vq, &vkv,   &vlengths, &vloads,
-                  dt,  acc,   c.odt, paged, lengths,   g};
+  operands ops = {&vo, &vlse,   &vq,   &vkv,  &vlengths, &vstarts,
+                  &vloads, dt, acc, c.odt, paged, by_rows, lengths, starts,
+                  g};
   int e = nx_read_each(n, operand, &ops, a);
   if (e) {
     drop(owner, many);
     CAMLreturn(Val_int(e));
   }
   c.a = a;
-  int at = 5 + paged;
+  int at = 5 + paged + by_rows;
   c.table = paged ? &a[5] : NULL;
+  c.rows = by_rows ? &a[6] : NULL;
   c.lengths = lengths ? &a[at] : NULL;
-  const nx_array *loads = &a[at + lengths];
+  c.starts = starts ? &a[at + lengths] : NULL;
+  const nx_array *loads = &a[at + lengths + starts];
   if ((e = extents(&c, a, paged)))
     CAMLreturn(finish(&owner, many, n, a, e, 0));
   {
@@ -1012,6 +1063,11 @@ value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
   /* Its cost: each pair's products at the core's speed, the operands'
      bytes moved once, and each unit's classes of its blocks. */
   c.blocks = (c.tk + KEYS - 1) / KEYS;
+  c.first = c.blocks;
+  for (int64_t b = 0; b < leads && c.first > 0; b++) {
+    int64_t k = start_of(&c, b) / KEYS;
+    if (k < c.first) c.first = k;
+  }
   double pairs = (double)rows * (double)c.tk;
   double cost = 2 * pairs * (double)(c.dk + c.dv) / nx_cpu_core_speed(acc);
   double bytes = 0;
@@ -1051,5 +1107,5 @@ value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
 value nx_cpu_attention_byte(value *argv, int argn) {
   (void)argn;
   return nx_cpu_attention(argv[0], argv[1], argv[2], argv[3], argv[4],
-                          argv[5], argv[6], argv[7], argv[8]);
+                          argv[5], argv[6], argv[7], argv[8], argv[9]);
 }

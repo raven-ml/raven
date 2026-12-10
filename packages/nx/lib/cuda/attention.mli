@@ -18,13 +18,14 @@ val attention :
   o:('w, 'r) Nx_array.t ->
   lse:(float, 'c) Nx_array.t ->
   ?lengths:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
+  ?starts:(int64, Nx_array.Dtype.int64_elt) Nx_array.t ->
   ('v, 's) Nx_array.t ->
   ( ('v, 's) Nx_array.t,
     (int64, Nx_array.Dtype.int64_elt) Nx_array.t )
   Nx_kernel.kv ->
   Nx_array.any iarray ->
   Launch.plan
-(** [attention p ~scale ~o ~lse ?lengths q kv loads] plans
+(** [attention p ~scale ~o ~lse ?lengths ?starts q kv loads] plans
     {!Nx_kernel.S.attention} of a call whose dtypes and shapes fit: maps
     into temporaries of their own, then calls of attention.cu, whose parts'
     states lie in the workspace between a call's launches. It is an

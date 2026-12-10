@@ -516,11 +516,18 @@ let attention_examples =
 let grad_examples =
   attention_examples @ [ { (List.nth attention_examples 1) with seed = 1 } ]
 
-(* A case vmap maps: dense keys, no lengths, two lead indices or more, and
-   no mask that captures an array along the lead axes. *)
+(* A case vmap maps: dense keys, no lengths or starts, two lead indices or more,
+   and no mask that captures an array along the lead axes. *)
 let mappable (c : Attentions.t) =
   let mask = if c.mask = Spans then Attentions.Positions else c.mask in
-  { c with page = None; lengths = None; lead = max 2 c.lead; mask }
+  {
+    c with
+    page = None;
+    lengths = None;
+    starts = None;
+    lead = max 2 c.lead;
+    mask;
+  }
 
 (* The mapped gradient's examples: the gradient's but those of pages or of a
    [Spans] mask, whose point mapping drops, mapped. *)

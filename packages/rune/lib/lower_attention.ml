@@ -29,17 +29,18 @@ module Arith = Lower_arith
    its query rows and its group's heads, the heads fastest, so that a tile
    of keys serves each head of a group ([grouped]).
 
-   A pair is visible where its key is before the row's length, its page's
-   table entry is in range, and the program's output 0 holds. A tile whose
-   pairs the lengths and the program hide is skipped ([guard]); a tile
-   whose pairs the program shows all runs without evaluating it
-   ([skipping]). The page table decides no skip: a tile's body reads it as
-   it copies the tile's rows. *)
-
+   A pair is visible where its key is in the row's [[start, length)], its page's
+   table entry is in range, and the program's output 0 holds. A row's loop
+   starts at the tile holding its start. A tile whose pairs the bounds and the
+   program hide is skipped ([guard]); a tile whose pairs the program shows all
+   runs without evaluating it ([skipping]). The page table decides no skip: a
+   tile's body reads it as it copies the tile's rows. *)
 
 (* Problems *)
 
-type pages = { pages : int; page : int; max_pages : int }
+(* A paged call's pools and table: [rows], the table's rows [n] where it is read
+   by rows, row [rows[b]] for lead index [b]. *)
+type pages = { pages : int; page : int; max_pages : int; rows : int option }
 
 (* A capture of the pair program, read at a pair through the strides of its
    own extents: [0] along an axis it broadcasts on. *)
@@ -55,6 +56,7 @@ type t = {
   dv : int;
   paged : pages option;
   lengths : bool;
+  starts : bool;
   prog : P.t;
   scale : float;
   vt : D.any;  (** [q]'s, [k]'s and [v]'s. *)
@@ -133,8 +135,9 @@ let id_votes = 250
 (* Arguments
 
    A kernel takes, in slot order: [o], [lse], for the SIMT kernel [sum] (its
-   rows' accumulators, at the slots {!simt} gives them), then [q], [k], [v],
-   the page table, the lengths and the captures where given. *)
+   rows' accumulators, at the slots {!simt} gives them), then [q], [k], [v], the
+   page table and its rows, the lengths, the starts and the captures where
+   given. *)
 
 type args = {
   o : Ops.t;
@@ -144,9 +147,15 @@ type args = {
   k : Ops.t;
   v : Ops.t;
   table : Ops.t option;
+  rows : Ops.t option;
   len : Ops.t option;
+  start : Ops.t option;
   caps : Ops.t array;
 }
+
+(* The head of [rest] where [present], and what follows it. *)
+let next present rest =
+  match rest with x :: rest when present -> (Some x, rest) | _ -> (None, rest)
 
 let args ~scratch a xs =
   let o, lse, sum, rest =
@@ -157,17 +166,26 @@ let args ~scratch a xs =
   in
   match rest with
   | q :: k :: v :: rest ->
-      let table, rest =
-        match (a.paged, rest) with
-        | Some _, t :: rest -> (Some t, rest)
-        | _ -> (None, rest)
+      let table, rest = next (Option.is_some a.paged) rest in
+      let by_rows =
+        match a.paged with Some { rows = Some _; _ } -> true | _ -> false
       in
-      let len, rest =
-        match (a.lengths, rest) with
-        | true, l :: rest -> (Some l, rest)
-        | _ -> (None, rest)
-      in
-      { o; lse; sum; q; k; v; table; len; caps = Array.of_list rest }
+      let rows, rest = next by_rows rest in
+      let len, rest = next a.lengths rest in
+      let start, rest = next a.starts rest in
+      {
+        o;
+        lse;
+        sum;
+        q;
+        k;
+        v;
+        table;
+        rows;
+        len;
+        start;
+        caps = Array.of_list rest;
+      }
   | _ -> invalid_arg "Lower_attention: arguments"
 
 (* Rows, keys and pairs *)
@@ -193,16 +211,49 @@ let length a x b =
   | None -> int a.tk
   | Some lens -> Ops.maximum (int 0) (Ops.minimum (weak (ld lens b)) (int a.tk))
 
-(* Whether key [key] of key head [kh] of lead index [b] is read, where
-   [within] holds and its page's entry is in range, and where its row starts
-   in [k]'s and [v]'s arrays or pools, in rows. *)
+(* The keys lead index [b]'s rows read, [[start, len)]: its start within [0,
+   tk], clamped in int64 so that no start wraps, and its length. Without starts
+   there is no start, and no key is compared with one, so that the kernels are
+   those of a call that has no starts. *)
+type span = { start : Ops.t option; len : Ops.t }
+
+let span a (x : args) b =
+  let start =
+    Option.map
+      (fun starts ->
+        let s = ld starts b in
+        let i64 n = Ops.int ~dtype:Int64 n in
+        weak (Ops.maximum (i64 0) (Ops.minimum s (i64 a.tk))))
+      x.start
+  in
+  { start; len = length a x b }
+
+(* Whether [key] is within [sp]. *)
+let holds sp key =
+  let before = Ops.O.(key < sp.len) in
+  match sp.start with None -> before | Some s -> Ops.O.(s <= key) &&: before
+
+(* Whether key [key] of key head [kh] of lead index [b] is read, where [within]
+   holds and its page's entry is in range, and where its row starts in [k]'s and
+   [v]'s arrays or pools, in rows. A table read by rows reads row [rows[b]],
+   compared with the table's rows in int64 before it scales a stride: a row
+   outside them reads no entry and shows no key. *)
 let key_at a x ~inside ~b ~kh ~within key =
   let open Ops.O in
   match (a.paged, x.table) with
   | Some p, Some table ->
+      let row, within =
+        match (p.rows, x.rows) with
+        | Some n, Some rows ->
+            let r = ld (inside rows) b in
+            let i64 n = Ops.int ~dtype:Int64 n in
+            let named = Ops.bitwise_and (i64 0 <= r) (r < i64 n) in
+            (weak (Ops.where named r (i64 0)), within &&: named)
+        | _ -> (b, within)
+      in
       let e =
         ld_gated (inside table)
-          ((b * int p.max_pages) + (key // int p.page))
+          ((row * int p.max_pages) + (key // int p.page))
           within
       in
       let e = weak e in
@@ -429,11 +480,11 @@ let vote ~inside ~over seen =
 (* The range id of the guard of a tile's mask, past each kernel's own. *)
 let id_mask = 11
 
-(* [carried ~inside ~at ~shown ~read ~mask n] is the visibility of a
-   thread's [n] pairs, carried in a register set at each step of the ranges
-   [at]: [read], whether each pair is within its row's length, overwritten
-   with [mask inside], each pair's mask, under a guard on [not shown] that a
-   workgroup takes as one. *)
+(* [carried ~inside ~at ~shown ~read ~mask n] is the visibility of a thread's
+   [n] pairs, carried in a register set at each step of the ranges [at]: [read],
+   whether each pair is within its row's span, overwritten with [mask inside],
+   each pair's mask, under a guard on [not shown] that a workgroup takes as
+   one. *)
 let carried ~lanes ~inside ~at ~shown ~read ~mask n =
   (* Rows in lanes carry int32s: tolk merges no boolean registers into
      vectors. *)
@@ -473,19 +524,20 @@ let reads_capture (p : P.t) =
     p.nodes;
   reads.(Iarray.get p.outs 0)
 
-(* [skipping a x ~at ~b ~kh ~len ~rows ~keys ~over ~ids pairs body] is
-   [body inside seen] in guards that skip a tile its classes hide, and a
-   tile of unknown class where the lengths and the mask show no pair of the
-   threads of the ranges [over]. [pairs] are a thread's [(row, key)] in the
-   tile, and [seen.(i)] whether the lengths and the mask show pair [i]; the
-   body ands it with the pair's table entry, which it reads with the tile's
-   rows. A mask that reads a capture runs only in a tile of unknown class:
-   in a tile its classes show, a pair is shown where its key is within the
-   length. The vote is carried out of its guard in a register set at each
-   step of the ranges [at]. *)
-let skipping ?(lanes = own) a x ~at ~b ~kh ~len ~rows ~keys ~over
+(* [skipping a x ~at ~b ~kh ~span ~rows ~keys ~over ~ids pairs body] is [body
+   inside seen] in guards that skip a tile its classes hide, and a tile of
+   unknown class where the span and the mask show no pair of the threads of the
+   ranges [over]. [pairs] are a thread's [(row, key)] in the tile, and
+   [seen.(i)] whether the span and the mask show pair [i]; the body ands it with
+   the pair's table entry, which it reads with the tile's rows. A mask that
+   reads a capture runs only in a tile of unknown class: in a tile its classes
+   show, a pair is shown where its key is within the span. The vote is carried
+   out of its guard in a register set at each step of the ranges [at]. *)
+let skipping ?(lanes = own) a x ~at ~b ~kh ~span:sp ~rows ~keys ~over
     ~ids:(id0, id1, id2) pairs body =
-  let read = Array.map (fun ((row : row), key) -> row.live &&: Ops.O.(key < len)) pairs in
+  let read =
+    Array.map (fun ((row : row), key) -> row.live &&: holds sp key) pairs
+  in
   let mask inside =
     Array.map2
       (fun (row, key) ok -> visible a x ~inside ~b ~row ~key ~ok)
@@ -541,17 +593,27 @@ let o_of acc ~l v =
    [(r · splits + s) · dv]. {!combine} folds the runs in order
    (Flash-Decoding, Dao et al. 2023). *)
 
-(* The tiles of run [gs] of [splits], of [tk] keys in tiles of [bk], of a
-   row of [len] keys: its first tile and its count. *)
-let run_tiles ~tk ~bk ~splits ~gs len =
+(* The tiles of run [gs] of [splits], of [tk] keys in tiles of [bk], of a row of
+   span [sp]: its first tile and its count. Runs are sized by [tk] whatever the
+   span, so that a call whose starts are all [0] splits as one without starts; a
+   run's tiles are those of its share that the span reaches, from the tile
+   holding the start. *)
+let run_tiles ~tk ~bk ~splits ~gs sp =
   let open Ops.O in
   let per = ceil_div (ceil_div tk bk) splits in
-  let tiles = (len + int Stdlib.(bk - 1)) // int bk in
-  match gs with
-  | None -> (int 0, tiles)
-  | Some gs ->
+  let tiles = (sp.len + int Stdlib.(bk - 1)) // int bk in
+  let from = Option.map (fun s -> s // int bk) sp.start in
+  match (gs, from) with
+  | None, None -> (int 0, tiles)
+  | None, Some f -> (f, Ops.maximum (int 0) (tiles - f))
+  | Some gs, None ->
       let first = gs * int per in
       (first, Ops.maximum (int 0) (Ops.minimum (tiles - first) (int per)))
+  | Some gs, Some f ->
+      let share = gs * int per in
+      let first = Ops.maximum share f in
+      let last = Ops.minimum tiles (share + int per) in
+      (first, Ops.maximum (int 0) (last - first))
 
 (* The SIMT kernel
 
@@ -658,8 +720,8 @@ let simt ~local ~bq ~bk ~width ~splits a xs =
   let live = row.live in
   (* Where a row's [o] and [lse] are stored. *)
   let stored = if in_lanes then r < int gr else live in
-  let len = length a x b in
-  let first, tiles = run_tiles ~tk:a.tk ~bk ~splits ~gs len in
+  let sp = span a x b in
+  let first, tiles = run_tiles ~tk:a.tk ~bk ~splits ~gs sp in
   let jr = range Loop (Sym tiles) 3 in
   let j = first + jr in
   let at =
@@ -706,7 +768,7 @@ let simt ~local ~bq ~bk ~width ~splits a xs =
   let body inside seen =
     let keys =
       Array.init bk (fun i ->
-          key_at a x ~inside ~b ~kh ~within:(live &&: (key i < len)) (key i))
+          key_at a x ~inside ~b ~kh ~within:(live &&: holds sp (key i)) (key i))
     in
     let qs = inside x.q and ks = inside x.k and vs = inside x.v in
     (* Scores: Σ_d q_d k_d in the accumulator, each product widened, on a GPU
@@ -808,7 +870,7 @@ let simt ~local ~bq ~bk ~width ~splits a xs =
   let keys = (key 0, key Stdlib.(bk - 1)) in
   let loop =
     Ops.end_
-      (skipping ~lanes a x ~at:(jr :: at) ~b ~kh ~len ~rows:row_span ~keys
+      (skipping ~lanes a x ~at:(jr :: at) ~b ~kh ~span:sp ~rows:row_span ~keys
          ~over:(if local || in_lanes then [ (l, bq) ] else [])
          ~ids:(6, 7, 8)
          (Array.init bk (fun i -> (row, key i)))
@@ -1448,8 +1510,8 @@ let core c a xs =
   let b = gh // int a.hk and kh = gh % int a.hk in
   let base = (gt * int bq) + (warp * int m_) in
   let row_of r = row_at a ~b ~kh (base + r) in
-  let len = length a x b in
-  let first, tiles = run_tiles ~tk:a.tk ~bk ~splits ~gs len in
+  let sp = span a x b in
+  let first, tiles = run_tiles ~tk:a.tk ~bk ~splits ~gs sp in
   let jr = range Loop (Sym tiles) 5 in
   let j = first + jr in
   let at =
@@ -1510,7 +1572,7 @@ let core c a xs =
   let copy inside src dst ~width ~first ~cols =
     let at ~within kl =
       let ky = key kl in
-      key_at a x ~inside ~b ~kh ~within:(within &&: (ky < len)) ky
+      key_at a x ~inside ~b ~kh ~within:(within &&: holds sp ky) ky
     in
     stage ~tid ~threads ~n:bk ~at ~stride src dst ~width ~first ~cols
   in
@@ -1541,7 +1603,7 @@ let core c a xs =
                 let in_tile = kl < int bk in
                 let ky = key kl in
                 let ok, _ =
-                  key_at a x ~inside ~b ~kh ~within:(in_tile &&: (ky < len)) ky
+                  key_at a x ~inside ~b ~kh ~within:(in_tile &&: holds sp ky) ky
                 in
                 Ops.store
                   (Ops.index (inside checks)
@@ -1683,7 +1745,7 @@ let core c a xs =
   let keys = (key (int 0), key (int Stdlib.(bk - 1))) in
   let loop =
     Ops.end_
-      (skipping a x ~at:(jr :: at) ~b ~kh ~len ~rows ~keys
+      (skipping a x ~at:(jr :: at) ~b ~kh ~span:sp ~rows ~keys
          ~over:[ (warp, c.warps); (lane, lanes) ]
          ~ids:(7, 8, 9) pairs body)
       [ jr ]
@@ -2009,23 +2071,32 @@ let forward_tiles r vt ~q ~k ~dv =
 type dargs = { x : args; bo : Ops.t; delta : Ops.t }
 
 (* [dargs a ~outs xs] reads [xs]: [outs] outputs, then [q], [k], [v], the
-   lengths where given, the captures, [lse], [ō] and [δ]. *)
+   lengths and the starts where given, the captures, [lse], [ō] and [δ]. *)
 let dargs a ~outs xs =
   let os = List.filteri (fun i _ -> i < outs) xs in
   let rest = List.filteri (fun i _ -> i >= outs) xs in
   match rest with
   | q :: k :: v :: rest ->
-      let len, rest =
-        match (a.lengths, rest) with
-        | true, l :: rest -> (Some l, rest)
-        | _ -> (None, rest)
-      in
+      let len, rest = next a.lengths rest in
+      let start, rest = next a.starts rest in
       let nc = Array.length a.loads in
       let caps = Array.of_list (List.filteri (fun i _ -> i < nc) rest) in
       (match List.filteri (fun i _ -> i >= nc) rest with
       | [ lse; bo; delta ] ->
           let x =
-            { o = List.hd os; lse; sum = None; q; k; v; table = None; len; caps }
+            {
+              o = List.hd os;
+              lse;
+              sum = None;
+              q;
+              k;
+              v;
+              table = None;
+              rows = None;
+              len;
+              start;
+              caps;
+            }
           in
           (Array.of_list os, { x; bo; delta })
       | _ -> invalid_arg "Lower_attention: the derivative's arguments")
@@ -2182,9 +2253,11 @@ let core_dq c a tr xs =
   let b = gh // int a.hk and kh = gh % int a.hk in
   let base = (gt * int bq) + (warp * int m_) in
   let row_of r = row_at a ~b ~kh (base + r) in
-  let len = length a x b in
-  let _, tiles = run_tiles ~tk:a.tk ~bk ~splits:1 ~gs:None len in
+  let sp = span a x b in
+  let from, tiles = run_tiles ~tk:a.tk ~bk ~splits:1 ~gs:None sp in
   let jr = range Loop (Sym tiles) 5 in
+  (* The tile of [jr]: past the start's tile where the call has starts. *)
+  let j = match sp.start with None -> jr | Some _ -> from + jr in
   let at = [ gh; gtr; warp; lane ] in
   (* A row operand of the chunk from column [first], at a step's first
      coordinate [k0]. *)
@@ -2247,10 +2320,10 @@ let core_dq c a tr xs =
       [ Stdlib.(bq * stride (snd c.vc)) ]
       vt
   in
-  let key i = (jr * int bk) + i in
+  let key i = (j * int bk) + i in
   let keys_at inside ~within kl =
     let ky = key kl in
-    key_at a x ~inside ~b ~kh ~within:(within &&: (ky < len)) ky
+    key_at a x ~inside ~b ~kh ~within:(within &&: holds sp ky) ky
   in
   let pairs =
     lane_pairs ~tiles:ntiles ~ec:f.ec (fun nt e ->
@@ -2312,7 +2385,7 @@ let core_dq c a tr xs =
   let keys = (key (int 0), key (int Stdlib.(bk - 1))) in
   let loop =
     Ops.end_
-      (skipping a x ~at:(jr :: at) ~b ~kh ~len ~rows ~keys
+      (skipping a x ~at:(jr :: at) ~b ~kh ~span:sp ~rows ~keys
          ~over:[ (warp, c.qwarps); (lane, f.lanes) ]
          ~ids:(7, 8, 9) pairs body)
       [ jr ]
@@ -2364,9 +2437,14 @@ let core_dkdv ~(part : part) c a tr xs =
   let b = gh // int a.hk and kh = gh % int a.hk in
   let k0 = gt * int bkk in
   let base = k0 + (warp * int m_) in
-  let len = length a x b in
-  (* A tile of keys past the row's length sees no row. *)
-  let jr = range Loop (Sym (Ops.where (k0 < len) (int tiles_r) (int 0))) 5 in
+  let sp = span a x b in
+  (* A tile of keys past the row's length, or before its start, sees no row. *)
+  let reached =
+    match sp.start with
+    | None -> k0 < sp.len
+    | Some s -> k0 < sp.len &&: (s < k0 + int bkk)
+  in
+  let jr = range Loop (Sym (Ops.where reached (int tiles_r) (int 0))) 5 in
   let at = [ gh; gt; warp; lane ] in
   let key_of_m r = base + r in
   (* A key operand of the chunk from column [first], at a step's first
@@ -2378,7 +2456,7 @@ let core_dkdv ~(part : part) c a tr xs =
           (List.init f.ea (fun e ->
                let ky = key_of_m (coord tc.frag_a Mb lane e) in
                let ok, at =
-                 key_at a x ~inside:Fun.id ~b ~kh ~within:(ky < len) ky
+                 key_at a x ~inside:Fun.id ~b ~kh ~within:(holds sp ky) ky
                in
                let col = first + k0 + coord tc.frag_a Kb lane e in
                ld_gated buf ((at * int width) + col) (ok &&: (col < int width)))))
@@ -2386,7 +2464,7 @@ let core_dkdv ~(part : part) c a tr xs =
   (* The workgroup's key [i]: whether it is read, and its row. *)
   let keys_at ~within i =
     let ky = k0 + i in
-    key_at a x ~inside:Fun.id ~b ~kh ~within:(within &&: (ky < len)) ky
+    key_at a x ~inside:Fun.id ~b ~kh ~within:(within &&: holds sp ky) ky
   in
   (* The lane's element [i] of an output of [width] columns. *)
   let elem width i =
@@ -2508,7 +2586,7 @@ let core_dkdv ~(part : part) c a tr xs =
   let keys = (k0, k0 + int Stdlib.(bkk - 1)) in
   let loop =
     Ops.end_
-      (skipping a x ~at:(jr :: at) ~b ~kh ~len ~rows ~keys
+      (skipping a x ~at:(jr :: at) ~b ~kh ~span:sp ~rows ~keys
          ~over:[ (warp, c.kwarps); (lane, f.lanes) ]
          ~ids:(7, 8, 9) pairs body)
       [ jr ]
@@ -2854,21 +2932,25 @@ let lower ~device ~(renderer : Renderer.t)
     (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) (type r) (op : r Nx.Prim.t)
     : Ops.t array =
   match op with
-  | Attention { prog; scale; acc; out; q; kv; lengths; loads } ->
+  | Attention { prog; scale; acc; out; q; kv; lengths; starts; loads } ->
       let sq = Nx.shape q in
       let r = Array.length sq in
       let lead = Array.sub sq 0 (r - 3) in
       let hq = sq.(r - 3) and tq = sq.(r - 2) and dk = sq.(r - 1) in
-      let k, v, table, paged =
+      let k, v, table, by_rows, paged =
         match kv with
-        | Dense { k; v } -> (k, v, None, None)
-        | Paged { k; v; table } ->
-            let sk = Nx.shape k in
-            let max_pages = (Nx.shape table).(r - 3) in
+        | Dense { k; v } -> (k, v, None, None, None)
+        | Paged { k; v; table; rows } ->
+            let sk = Nx.shape k and st = Nx.shape table in
+            (* The table's last axis, whether it is [[lead…; max_pages]] or [[n;
+               max_pages]] read by rows. *)
+            let max_pages = st.(Array.length st - 1) in
+            let n = Option.map (fun _ -> st.(0)) rows in
             ( k,
               v,
               Some table,
-              Some { pages = sk.(0); page = sk.(2); max_pages } )
+              rows,
+              Some { pages = sk.(0); page = sk.(2); max_pages; rows = n } )
       in
       let sk = Nx.shape k and sv = Nx.shape v in
       let hk, tk =
@@ -2893,6 +2975,7 @@ let lower ~device ~(renderer : Renderer.t)
           dv;
           paged;
           lengths = Option.is_some lengths;
+          starts = Option.is_some starts;
           prog;
           scale;
           vt = D.Any (Nx.dtype q);
@@ -2927,7 +3010,9 @@ let lower ~device ~(renderer : Renderer.t)
         let inputs =
           [ operand q; operand k; operand v ]
           @ Option.to_list (Option.map operand table)
+          @ Option.to_list (Option.map operand by_rows)
           @ Option.to_list (Option.map operand lengths)
+          @ Option.to_list (Option.map operand starts)
           @ Array.to_list (Array.map fst caps)
         in
         let local = renderer.has_local && renderer.has_shared in
@@ -2994,8 +3079,12 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
   let r = Array.length sq in
   let lead = Array.sub sq 0 (r - 3) in
   let hq = sq.(r - 3) and tq = sq.(r - 2) and dk = sq.(r - 1) in
-  let lens = if spec.lengths then Some data.(3) else None in
-  let first = 3 + Bool.to_int spec.lengths in
+  (* Dense keys' data: [q], [k], [v], the lengths and the starts where given,
+     the loads, [o] and [lse]. *)
+  let opt present i = if present then Some data.(i) else None in
+  let lens = opt spec.lengths 3 in
+  let starts = opt spec.starts (3 + Bool.to_int spec.lengths) in
+  let first = 3 + Bool.to_int spec.lengths + Bool.to_int spec.starts in
   let loads = Array.sub data first (n - 2 - first) in
   let out, _, _ = data.(n - 2) in
   let acc, _, lse_node = data.(n - 1) in
@@ -3016,6 +3105,7 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
         dv;
         paged = None;
         lengths = spec.lengths;
+        starts = spec.starts;
         prog = spec.prog;
         scale = spec.scale;
         vt;
@@ -3043,6 +3133,7 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
         let call =
           [ operand data.(0); operand data.(1); operand data.(2) ]
           @ Option.to_list (Option.map operand lens)
+          @ Option.to_list (Option.map operand starts)
           @ Array.to_list (Array.map fst caps)
           @ [ flat (arg device lse_node); bo; delta ]
         in
@@ -3089,7 +3180,9 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
 let lower_transposed ~device ~(renderer : Renderer.t)
     (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) (type r) (op : r Nx.Prim.t) =
   match op with
-  | Attention { prog; scale; acc; out; q; kv = Dense { k; v }; lengths; loads } ->
+  | Attention
+      { prog; scale; acc; out; q; kv = Dense { k; v }; lengths; starts; loads }
+    ->
       let ys = lower ~device ~renderer node op in
       let sq = Nx.shape q and dv = (Nx.shape v).(Array.length (Nx.shape v) - 1) in
       let rows = Array.sub sq 0 (Array.length sq - 1) in
@@ -3110,6 +3203,7 @@ let lower_transposed ~device ~(renderer : Renderer.t)
           [
             [| operand q; operand k; operand v |];
             Option.to_list (Option.map operand lengths) |> Array.of_list;
+            Option.to_list (Option.map operand starts) |> Array.of_list;
             Array.map (fun (Nx.Prim.Any x) -> operand x) (Iarray.to_array loads);
             [| (D.Any out, o_shape, ys.(0)); (D.Any acc, rows, ys.(1)) |];
           ]
@@ -3119,7 +3213,9 @@ let lower_transposed ~device ~(renderer : Renderer.t)
           prog;
           scale;
           paged = false;
+          rows = false;
           lengths = Option.is_some lengths;
+          starts = Option.is_some starts;
           tracked = [| true; true; true |];
           tangents = Array.make (Iarray.length loads) false;
         }

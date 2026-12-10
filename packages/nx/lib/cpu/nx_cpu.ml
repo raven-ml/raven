@@ -682,6 +682,7 @@ external attention_c :
   ('w, 'r) Nx_array.t ->
   (float, 'c) Nx_array.t ->
   (int64, Nx_array.Dtype.int64_elt) Nx_array.t option ->
+  (int64, Nx_array.Dtype.int64_elt) Nx_array.t option ->
   ('v, 's) Nx_array.t ->
   (('v, 's) Nx_array.t, (int64, Nx_array.Dtype.int64_elt) Nx_array.t)
   Nx_kernel.kv ->
@@ -697,7 +698,7 @@ let mask_ranges (p : Nx_kernel.Prog.t) ~rank =
   | _ -> Some (Nx_kernel.Prog.ranges ~axes:rank ~outs:[| 0 |] p)
 
 (* attention.c computes what Nx_kernel.attention_refusal lets through. *)
-let attention p ~scale ~o ~lse ?lengths q kv loads =
+let attention p ~scale ~o ~lse ?lengths ?starts q kv loads =
   Nx_kernel.check_dst "nx.cpu attention" "o" o;
   Nx_kernel.check_dst "nx.cpu attention" "lse" lse;
   let rank = Nx_array.Layout.rank (Nx_array.layout q) in
@@ -706,4 +707,5 @@ let attention p ~scale ~o ~lse ?lengths q kv loads =
       ~o:(Nx_array.dtype o) ~acc:(Nx_array.dtype lse) ~loads:arrays loads
   with
   | Some (r, _) -> r
-  | None -> attention_c p (mask_ranges p ~rank) scale o lse lengths q kv loads
+  | None ->
+      attention_c p (mask_ranges p ~rank) scale o lse lengths starts q kv loads

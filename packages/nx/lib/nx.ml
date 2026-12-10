@@ -7482,7 +7482,12 @@ let ceil_padding ?stride ?dilation ~kernel_size s =
 
 type ('v, 's, 'd) kv = ('v, 's, 'd) Value.kv =
   | Dense of { k : ('v, 's, 'd) t; v : ('v, 's, 'd) t }
-  | Paged of { k : ('v, 's, 'd) t; v : ('v, 's, 'd) t; table : 'd int64_t }
+  | Paged of {
+      k : ('v, 's, 'd) t;
+      v : ('v, 's, 'd) t;
+      table : 'd int64_t;
+      rows : 'd int64_t option;
+    }
 
 type 'd pair = { q : 'd int64_t; k : 'd int64_t; len : 'd int64_t; tq : int }
 
@@ -7727,7 +7732,7 @@ let reads_length st cells =
 (* Dtypes as Nx_kernel's rules read them. *)
 let dtype_array = { Nx_kernel.arrays = Array.length; dtype = Array.get }
 
-let attention_op (type v s a d) ?scale ?lengths ?mask ?score ?keep
+let attention_op (type v s a d) ?scale ?lengths ?starts ?mask ?score ?keep
     ~(acc : (float, a) D.t) ~(kv : (v, s, d) kv) (q : (v, s, d) t) :
     (v, s, d) t * (float, a, d) t =
   let by = "Nx.attention" in
@@ -7755,21 +7760,30 @@ let attention_op (type v s a d) ?scale ?lengths ?mask ?score ?keep
         expect "keys" k (with_lead [| hk; tk; dk |]);
         expect "values" v (with_lead [| hk; tk; dim (-1) v |]);
         (hk, tk, [ Value.Any k; Value.Any v ])
-    | Paged { k; v; table } ->
+    | Paged { k; v; table; rows } ->
         rank "key pool" k 4;
         rank "value pool" v 4;
-        rank "page table" table (r - 2);
         let pages = dim 0 k and hk = dim 1 k and page = dim 2 k in
         expect "key pool" k [| pages; hk; page; dk |];
         expect "value pool" v [| pages; hk; page; dim (-1) v |];
-        expect "page table" table (with_lead [| dim (-1) table |]);
+        (* A table read by rows is [[n; max_pages]], else [[lead…;
+           max_pages]]. *)
+        (match rows with
+        | None ->
+            rank "page table" table (r - 2);
+            expect "page table" table (with_lead [| dim (-1) table |])
+        | Some rows ->
+            rank "page table read by rows" table 2;
+            expect "rows" rows lead);
         let tk = times ~by table (dim (-1) table) page in
-        (hk, tk, [ Value.Any k; Value.Any v; Value.Any table ])
+        let rows = Option.to_list (Option.map (fun x -> Value.Any x) rows) in
+        (hk, tk, [ Value.Any k; Value.Any v; Value.Any table ] @ rows)
   in
   if (hk = 0 && hq <> 0) || (hk > 0 && hq mod hk <> 0) then
     invalid_argf "%s: %d key heads do not divide %d query heads" by hk hq;
   let f = with_lead [| hq; tq; tk |] in
   Option.iter (fun l -> expect "lengths" l lead) lengths;
+  (match starts with Some s -> expect "starts" s lead | None -> ());
   let scale =
     match scale with
     | Some s -> s
@@ -7827,11 +7841,13 @@ let attention_op (type v s a d) ?scale ?lengths ?mask ?score ?keep
    with
    | Some (_, why) -> invalid_argf "%s: %s" by why
    | None -> ());
-  (* Operands in the call's order: the query, the keys, the values and the page
-     table, the lengths, then the arrays [mask], [score] and [keep] capture. *)
+  (* Operands in the call's order: the query, the keys, the values, the page
+     table and its rows, the lengths, the starts, then the arrays [mask],
+     [score] and [keep] capture. *)
   let operands =
     (Value.Any q :: kv_operands)
     @ Option.to_list (Option.map (fun l -> Value.Any l) lengths)
+    @ Option.to_list (Option.map (fun l -> Value.Any l) starts)
     @ List.map (fun (Captured (_, x)) -> Value.Any x) captures
   in
   alive_all ~by operands;
@@ -7864,6 +7880,7 @@ let attention_op (type v s a d) ?scale ?lengths ?mask ?score ?keep
          q;
          kv;
          lengths;
+         starts;
          loads = Iarray.of_list loads;
        })
 
@@ -7875,27 +7892,55 @@ let cut_pages x =
   Array.exists (fun (a, _) -> a = 0) cuts
   && Array.for_all (fun (a, _) -> a = 0 || a = 1) cuts
 
-(* Paged keys whose pool lies cut along its pages are read through the table
-   as a gather, which reads a cut pool by partials, and attended dense: key
-   [t] of lead index [b] is the pool's entry [table[b; t / page]] at
-   [t mod page], and a key whose entry is outside [[0, pages)] is hidden, as
-   the read in place hides it. Each device then reads the keys its part of
-   the call needs. A refusal names the call's arguments. *)
-let attention (type v s a d) ?scale ?lengths ?mask ?score ?keep
+(* A table read by [rows], as the call reads it: row [b] is [table]'s row
+   [rows[b]], or [-1] throughout where [rows[b]] is outside [[0, n)]. *)
+let by_rows ~by table rows =
+  let n = Int64.of_int (dim 0 table) in
+  let inside = logical_and (greater_equal_s rows 0L) (less_s rows n) in
+  let picked = take ~axis:0 rows table in
+  where
+    (unsqueeze_by ~by ~axes:[ ndim rows ] inside)
+    picked (full_like picked (-1L))
+
+(* Whether [rows] fit a table read by them for a query of rank [r]: the table of
+   two axes, the rows of [r - 3]. *)
+let fits_rows ~r table = function
+  | None -> ndim table = r - 2 && ndim table >= 1
+  | Some rows -> ndim table = 2 && ndim rows = r - 3
+
+(* Paged keys whose pool lies cut along its pages are read through the table as
+   a gather, which reads a cut pool by partials, and attended dense: key [t] of
+   lead index [b] is the pool's entry [table[b; t / page]] at [t mod page], and
+   a key whose entry is outside [[0, pages)] is hidden, as the read in place
+   hides it. A table read by rows is first gathered as the call reads it
+   (by_rows). Each device then reads the keys its part of the call needs. A
+   refusal names the call's arguments. *)
+let attention (type v s a d) ?scale ?lengths ?starts ?mask ?score ?keep
     ~(acc : (float, a) D.t) ~(kv : (v, s, d) kv) (q : (v, s, d) t) :
     (v, s, d) t * (float, a, d) t =
+  let by = "Nx.attention" in
+  (match kv with
+  | Paged { table; rows = Some _; _ } ->
+      let cuts = Grid.cuts (Devices.grid (placement table)) in
+      if Array.exists (fun (a, _) -> a = 0) cuts then
+        invalid_argf "%s: the page table %a read by rows is cut along its rows"
+          by pp_value table
+  | Dense _ | Paged _ -> ());
   match kv with
-  | Paged { k; v; table }
+  | Paged { k; v; table; rows }
     when ndim k = 4 && ndim v = 4
-         && ndim table = ndim q - 2
-         && ndim table >= 1
+         && fits_rows ~r:(ndim q) table rows
          && dim 0 k = dim 0 v
          && dim 2 k = dim 2 v
          && (cut_pages k || cut_pages v) ->
       let args =
         [ Eval.Arg ("q", q); Arg ("k", k); Arg ("v", v); Arg ("table", table) ]
+        @ Option.to_list (Option.map (fun r -> Eval.Arg ("rows", r)) rows)
       in
-      Eval.composite ~by:"Nx.attention" args @@ fun () ->
+      Eval.composite ~by args @@ fun () ->
+      let table =
+        match rows with None -> table | Some rows -> by_rows ~by table rows
+      in
       let lead = Array.sub (shape table) 0 (ndim table - 1) in
       let l = Array.length lead in
       let pages = dim 0 k and page = dim 2 k in
@@ -7925,11 +7970,11 @@ let attention (type v s a d) ?scale ?lengths ?mask ?score ?keep
         | None -> fun _ -> named
         | Some m -> fun p -> logical_and (m p) named
       in
-      attention_op ?scale ?lengths ~mask ?score ?keep ~acc
+      attention_op ?scale ?lengths ?starts ~mask ?score ?keep ~acc
         ~kv:(Dense { k = gathered k; v = gathered v })
         q
   | Dense _ | Paged _ ->
-      attention_op ?scale ?lengths ?mask ?score ?keep ~acc ~kv q
+      attention_op ?scale ?lengths ?starts ?mask ?score ?keep ~acc ~kv q
 
 (* Fourier transforms *)
 
@@ -9165,6 +9210,7 @@ module Prim = struct
         q : ('v, 's, 'd) Value.t;
         kv : ('v, 's, 'd) kv;
         lengths : 'd index option;
+        starts : 'd index option;
         loads : 'd any iarray;
       }
         -> (('w, 'r, 'd) Value.t * (float, 'a, 'd) Value.t) t

@@ -320,6 +320,7 @@ type geometry = {
   dv : int;
   page : int;
   pages : int;
+  n : int; (* the table's rows, where rows read it *)
   acc : D.any;
   dts : int; (* q's dtype's code, then o's << 8 *)
   scale : float;
@@ -328,6 +329,8 @@ type geometry = {
   v : load;
   table : load option;
   lengths : load option;
+  starts : load option;
+  rows : load option;
   o : load;
   lse : load;
   paths : int list;
@@ -380,7 +383,7 @@ let launches g ~path ~ve ~(tp : tapes) ~loads ~scores =
      scores. *)
   let reads =
     [ g.q; g.k; g.v ] @ Option.to_list g.table @ Option.to_list g.lengths
-    @ Array.to_list loads
+    @ Option.to_list g.starts @ Option.to_list g.rows @ Array.to_list loads
   in
   let nreads = List.length reads in
   let work =
@@ -418,6 +421,7 @@ let launches g ~path ~ve ~(tp : tapes) ~loads ~scores =
   Bytes.set_int64_le ws.b (8 * K.att_scale) (Int64.bits_of_float s);
   set K.att_page g.page;
   set K.att_pages g.pages;
+  set K.att_n g.n;
   let four = range g.nl (g.nl + 3) and lead_axes = range 0 g.nl in
   let desc ~slot (x : load) axes = descriptor ws ~slot x.dt x.layout axes in
   set K.att_q (desc ~slot:0 g.q (range 0 g.rank));
@@ -425,16 +429,19 @@ let launches g ~path ~ve ~(tp : tapes) ~loads ~scores =
   set K.att_k (desc ~slot:1 g.k kv_axes);
   set K.att_values (desc ~slot:2 g.v kv_axes);
   let next = ref 3 in
-  Option.iter
-    (fun t ->
-      set K.att_table (desc ~slot:!next t (range 0 (g.nl + 1)));
-      incr next)
-    g.table;
-  Option.iter
-    (fun l ->
-      set K.att_lengths (desc ~slot:!next l lead_axes);
-      incr next)
-    g.lengths;
+  let given word x axes =
+    Option.iter
+      (fun x ->
+        set word (desc ~slot:!next x axes);
+        incr next)
+      x
+  in
+  (* A table read by rows is [[n; max_pages]]. *)
+  let table_axes = if Option.is_some g.rows then 2 else g.nl + 1 in
+  given K.att_table g.table (range 0 table_axes);
+  given K.att_lengths g.lengths lead_axes;
+  given K.att_starts g.starts lead_axes;
+  given K.att_rows g.rows lead_axes;
   let load_slot = !next in
   set K.att_o (desc ~slot:nreads g.o (range 0 g.rank));
   set K.att_lse (desc ~slot:(nreads + 1) g.lse (range 0 (g.rank - 1)));
@@ -805,27 +812,31 @@ let map_temps (p : P.t) ~user ts xs =
     (Ok []) shapes
 
 let attention (type v s w r c) (p : P.t) ~scale ~(o : (w, r) A.t)
-    ~(lse : (float, c) A.t) ?lengths (q : (v, s) A.t) kv (loads : A.any iarray)
-    =
+    ~(lse : (float, c) A.t) ?lengths ?starts (q : (v, s) A.t) kv
+    (loads : A.any iarray) =
   let qs = shape_of q in
   let rank = Array.length qs in
   let nl = rank - 3 in
   let lead = Array.sub qs 0 nl in
   let nb = Array.fold_left ( * ) 1 lead in
   let hq = qs.(nl) and tq = qs.(nl + 1) and dk = qs.(nl + 2) in
-  let k, v, table =
+  let k, v, table, rows =
     match kv with
-    | Nx_kernel.Dense { k; v } -> (k, v, None)
-    | Paged { k; v; table } -> (k, v, Some table)
+    | Nx_kernel.Dense { k; v } -> (k, v, None, None)
+    | Paged { k; v; table; rows } -> (k, v, Some table, rows)
   in
   let ks = shape_of k and vs = shape_of v in
   let paged = Option.is_some table in
   let hk = if paged then ks.(1) else ks.(nl) in
   let dv = vs.(Array.length vs - 1) in
-  let tk, page, pages =
+  (* A table's pages are its last axis, past the lead axes or its rows. *)
+  let tk, page, pages, n =
     match table with
-    | None -> (ks.(nl + 1), 0, 0)
-    | Some t -> ((shape_of t).(nl) * ks.(2), ks.(2), ks.(0))
+    | None -> (ks.(nl + 1), 0, 0, 0)
+    | Some t ->
+        let ts = shape_of t in
+        let n = if Option.is_some rows then ts.(0) else 0 in
+        (ts.(Array.length ts - 1) * ks.(2), ks.(2), ks.(0), n)
   in
   if nb * hq * tq = 0 then Ok []
   else
@@ -856,6 +867,7 @@ let attention (type v s w r c) (p : P.t) ~scale ~(o : (w, r) A.t)
         dv;
         page;
         pages;
+        n;
         acc;
         dts = D.code (A.dtype q) lor (D.code (A.dtype o) lsl 8);
         scale;
@@ -864,6 +876,8 @@ let attention (type v s w r c) (p : P.t) ~scale ~(o : (w, r) A.t)
         v = load_of (A.Any v);
         table = Option.map (fun t -> load_of (A.Any t)) table;
         lengths = Option.map (fun l -> load_of (A.Any l)) lengths;
+        starts = Option.map (fun s -> load_of (A.Any s)) starts;
+        rows = Option.map (fun r -> load_of (A.Any r)) rows;
         o = load_of (A.Any o);
         lse = load_of (A.Any lse);
         paths;

@@ -72,11 +72,11 @@ val dtype : ('v, 's, 'd) t -> ('v, 's) dtype
     scatter's written axis. A row has the bits of a function of the shapes,
     dtypes, layouts, placement and devices and of what the operation reads for
     it: the operands at that row, whole along axes they broadcast, the elements
-    a gather selects, a scatter's target row and the updates landing there.
-    Other rows, NaN and infinities included, never change its bits, a NaN's sign
-    and payload aside; a batch of another shape may. This holds where a set's
-    kernels compute ({!Nx_kernel}) and in each variant of a compiled program, as
-    [Rune.jit]'s. *)
+    a gather or an attention's [rows] select, a scatter's target row and the
+    updates landing there. Other rows, NaN and infinities included, never change
+    its bits, a NaN's sign and payload aside; a batch of another shape may. This
+    holds where a set's kernels compute ({!Nx_kernel}) and in each variant of a
+    compiled program, as [Rune.jit]'s. *)
 
 (** {1:dtypes Dtypes}
 
@@ -3325,32 +3325,45 @@ val matrix_power : ('v, 's, 'd) t -> int -> ('v, 's, 'd) t
 type ('v, 's, 'd) kv =
   | Dense of { k : ('v, 's, 'd) t; v : ('v, 's, 'd) t }
       (** [k] [[lead…; hk; tk; dk]], [v] [[lead…; hk; tk; dv]]. *)
-  | Paged of { k : ('v, 's, 'd) t; v : ('v, 's, 'd) t; table : 'd int64_t }
-      (** Pools [k] [[pages; hk; page; dk]] and [v] [[pages; hk; page; dv]]
-          read through [table] [[lead…; max_pages]]: key [t] of lead index
-          [b] is the pools' entry [table[b; t / page]] at [t mod page], and
-          [tk = max_pages · page]. *)
+  | Paged of {
+      k : ('v, 's, 'd) t;
+      v : ('v, 's, 'd) t;
+      table : 'd int64_t;
+      rows : 'd int64_t option;
+    }
+      (** Pools [k] [[pages; hk; page; dk]] and [v] [[pages; hk; page; dv]] read
+          through [table]: key [t] of lead index [b] is the pools' entry
+          [table[r; t / page]] at [t mod page], and [tk = max_pages · page].
+          Without [rows], [table] is [[lead…; max_pages]] and [r] is [b]. With
+          [rows], [[lead…]], [table] is [[n; max_pages]], read in place, and [r]
+          is [rows.(b)]. Several lead indices may name the same row. A call with
+          [rows] has the bits of the call without them over the table whose row
+          [b] is [table]'s row [rows.(b)], or [-1] throughout where [rows.(b)]
+          is outside [\[0, n)], so that lead index sees no key. That table
+          differs from [take rows table], which reads zero, a page, outside
+          [\[0, n)]. *)
 
 type 'd pair = { q : 'd int64_t; k : 'd int64_t; len : 'd int64_t; tq : int }
 (** The 0-d coordinates of one query-key pair: the query row, the key column,
-    the row's visible length, its entry of [lengths] clamped to
-    \[[0], [tk]\], and the number of query rows. *)
+    the row's length, its entry of [lengths] clamped to \[[0], [tk]\], and the
+    number of query rows. *)
 
 val causal : 'd pair -> 'd bool_t
-(** [causal p] holds where [p.k <= p.q + (p.len - p.tq)]: the last query row
-    sees every key before the row's length, and each row before it one key
+(** [causal p] holds where [p.k <= p.q + (p.len - p.tq)]: for the last query row
+    at every key before the row's length, and for each row before it at one key
     fewer. It places query row [q] at position [p.q + (p.len - p.tq)], so a
-    call's rows are the last [tq] positions before the length, as when
-    decoding after a cache of earlier keys.
+    call's rows are the last [tq] positions before the length, as when decoding
+    after a cache of earlier keys.
 
-    A lead index padded on the right, whose length counts its valid queries
-    and keys, must use the mask [p.k <= p.q] ([less_equal p.k p.q]). Under
-    [causal] its query row [q] sees only the keys up to [q - (tq - len)],
-    and its first [tq - len] query rows see none. *)
+    A lead index padded on the right, whose length counts its valid queries and
+    keys, must use the mask [p.k <= p.q] ([less_equal p.k p.q]). Under [causal]
+    its query row [q] sees only the keys up to [q - (tq - len)], and its first
+    [tq - len] query rows see none. *)
 
 val attention :
   ?scale:float ->
   ?lengths:'d int64_t ->
+  ?starts:'d int64_t ->
   ?mask:('d pair -> 'd bool_t) ->
   ?score:('d pair -> (float, 'a, 'd) t -> (float, 'a, 'd) t) ->
   ?keep:('d pair -> 'd bool_t) ->
@@ -3360,13 +3373,16 @@ val attention :
   ('v, 's, 'd) t * (float, 'a, 'd) t
 (** [attention ~acc ~kv q] is [(o, lse)] for [q] [[lead…; hq; tq; dk]], [hk]
     dividing [hq] (zero heads divide zero), query head [h] reading key head
-    [h / (hq / hk)]. [o], [[lead…; hq; tq; dv]], is the softmax over each
-    row's visible keys of [scale · q kᵀ] (default [1 / √dk]), rewritten by
-    [score], times [v], in [q]'s dtype; [lse], [[lead…; hq; tq]], is the
-    row's log-sum-exp in [acc]. A pair is visible where [mask] holds, its
-    key is before its lead index's entry of [lengths] ([[lead…]], default
-    [tk]), and a paged key's table entry is in [\[0, pages)]. A row with no
-    visible key, or only [-∞] scores, gives [o = 0] and [lse = -∞].
+    [h / (hq / hk)]. [o], [[lead…; hq; tq; dv]], is the softmax over each row's
+    visible keys of [scale · q kᵀ] (default [1 / √dk]), rewritten by [score],
+    times [v], in [q]'s dtype; [lse], [[lead…; hq; tq]], is the row's
+    log-sum-exp in [acc]. A pair is visible where [mask] holds, its key is in
+    [\[start, length)], and a paged key's table entry is in [\[0, pages)], where
+    [start] and [length] are its lead index's entries of [starts] and [lengths]
+    ([[lead…]] each, default [0] and [tk]) clamped to [[0, tk]]. Both count from
+    key [0]. A row with no visible key, or only [-∞] scores, gives [o = 0] and
+    [lse = -∞]. A call whose every start is at most [0] has the bits of the call
+    without [starts].
 
     [keep] (default every pair) drops weights after the softmax: [o] sums only
     the visible pairs where [keep] holds, each value at its weight
@@ -3377,14 +3393,17 @@ val attention :
 
     A hidden pair's score never changes [o] or [lse], and a table entry outside
     [\[0, pages)] reads no page. A finite value at a hidden key never changes
-    [o]: its weight is exactly zero. Values past a row's length are never read.
-    A pair [keep] drops is to [o] as a hidden one: a finite value there never
-    changes [o]. nx.cpu never lets a value at a key hidden from a row or dropped
-    reach its [o], a NaN or an infinity included. Other interpretations may make
-    the row's [o] NaN for a NaN or an infinity at a hidden key within its length
-    or a dropped one, as [Rune.jit] and rune's derivatives do. A kept key whose
-    weight underflows to zero still counts: a NaN in its value makes the row's
-    [o] NaN. A sum of zeros is [+0].
+    [o]: its weight is exactly zero. A NaN or an infinity in the key or the
+    value of a key outside a row's [\[start, length)] reaches neither its [o]
+    nor its [lse], on every interpretation, and neither does a table entry whose
+    page holds no key of [\[start, length)], whatever it holds. A pair [keep]
+    drops is to [o] as a hidden one: a finite value there never changes [o].
+    nx.cpu never lets a value at a key hidden from a row or dropped reach its
+    [o], a NaN or an infinity included. Other interpretations may make the row's
+    [o] NaN for a NaN or an infinity at a hidden key within its
+    [\[start, length)] or a dropped one, as [Rune.jit] and rune's derivatives
+    do. A kept key whose weight underflows to zero still counts: a NaN in its
+    value makes the row's [o] NaN. A sum of zeros is [+0].
 
     [mask], [score] and [keep] are plain [Nx] code over 0-d values, applied once
     to stand-ins and kept as programs that run at each pair. Their results, and
@@ -3450,7 +3469,8 @@ val attention :
     Pools cut along their pages, and along their key heads at most, are read
     through the table as {!take} reads them, into [Dense] keys and values with a
     key whose entry is outside [\[0, pages)] hidden: the result is that dense
-    call's on one device. A pool cut along another axis raises.
+    call's on one device. A pool cut along another axis, or a table read by
+    [rows] cut along its rows, raises.
 
     It is one operation, {!Prim.Attention}, whose [mask], [score] and [keep] are
     one program of three outputs over a pair. The set's kernel library computes
@@ -3460,9 +3480,10 @@ val attention :
 
     Raises [Invalid_argument] if [q]'s dtype is another, [acc] is not float32 or
     float64 or is narrower than [q]'s dtype, [q] has fewer than three axes,
-    extents disagree, [hk] does not divide [hq], [lengths] is not of shape
-    [[lead…]], [dk] is [0] without [scale], or a result or capture of [mask],
-    [score] or [keep] does not broadcast to [[lead…; hq; tq; tk]]. *)
+    extents disagree, [hk] does not divide [hq], [lengths], [starts] or [rows]
+    is not of shape [[lead…]], a table read by [rows] does not have two axes,
+    [dk] is [0] without [scale], or a result or capture of [mask], [score] or
+    [keep] does not broadcast to [[lead…; hq; tq; tk]]. *)
 
 (** {2:matrices Matrices}
 
@@ -6798,12 +6819,13 @@ module Prim : sig
         q : ('v, 's, 'd) nx;
         kv : ('v, 's, 'd) kv;
         lengths : (int64, Dtype.int64_elt, 'd) nx option;
+        starts : (int64, Dtype.int64_elt, 'd) nx option;
         loads : 'd any iarray;
       }
         -> (('w, 'r, 'd) nx * (float, 'a, 'd) nx) t
-        (** {!val-attention} of [q] over [kv] in [acc], bounded by [lengths], at
-            [scale], its mask, score and keep the pair program [prog] over its
-            [loads], each of shape [[lead…; hq; tq; tk]], as
+        (** {!val-attention} of [q] over [kv] in [acc], bounded by [lengths] and
+            [starts], at [scale], its mask, score and keep the pair program
+            [prog] over its [loads], each of shape [[lead…; hq; tq; tk]], as
             {!Nx_kernel.S.val-attention} states: [o], C-contiguous of
             [[lead…; hq; tq; dv]] in [out], and [lse], of
             [[lead…; hq; tq]] in [acc]. *)
@@ -6827,10 +6849,11 @@ module Prim : sig
   val operands : 'r t -> operands
   (** [operands op] is [op]'s operands in order: a loop's loads, then a scan's
       carry; a gather's [idx] then [x]; a scatter's [idx], [updates] then
-      [into]; an assembly's pieces; a contraction's [a], [b], then those it
-      has of [init], [a_scale]'s array, [b_scale]'s and [segments]'
-      ids; a triangular solve's [a] then [b]; [Check]'s [ok] then its
-      data; the one operand of the others. *)
+      [into]; an assembly's pieces; a contraction's [a], [b], then those it has
+      of [init], [a_scale]'s array, [b_scale]'s and [segments]' ids; a
+      triangular solve's [a] then [b]; [Check]'s [ok] then its data; an
+      attention's [q], [k], [v], then those it has of [table], [rows], [lengths]
+      and [starts], then its [loads]; the one operand of the others. *)
 
   val iteri : ('v 's 'd. int -> ('v, 's, 'd) nx -> unit) -> 'r t -> unit
   (** [iteri f op] is [f i x] for each operand [x] of [op], at its position

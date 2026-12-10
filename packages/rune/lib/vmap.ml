@@ -989,32 +989,56 @@ let rule (type r) n held i ~by (op : r Prim.t) : r =
       in
       Prim.eval ~by (Check { ok; data = data i n d; fail })
   | Attention a ->
-      (* The lanes as a lead axis: the program's coordinates shift, and
-         pools of lanes of their own are one pool of every lane's pages. *)
+      (* The lanes as a lead axis: the program's coordinates shift, and pools of
+         lanes of their own are one pool of every lane's pages. A table read by
+         rows of lanes of its own, or naming such pools, is one table of every
+         lane's rows, [[lanes·n; max_pages]], and each lane's rows name its own:
+         [r + lane·n] where [r] is in [[0, n)], [-1] elsewhere, so that a row
+         outside stays outside. *)
+      let steps x m =
+        (* [0, m, 2m, …] along axis 0 of [n] lanes, of [x]'s rank; for [m = 0],
+           where no entry is inside, any [n] values. *)
+        let s = if m > 0 then m else 1 in
+        Nx.reshape
+          (Array.init (Nx.ndim x) (fun j -> if j = 0 then n else 1))
+          (Nx.arange_at (Nx.beside x) Nx.int64 0 (n * s) s)
+      in
+      let inside x m =
+        Nx.logical_and (Nx.greater_equal_s x 0L) (Nx.less_s x (Int64.of_int m))
+      in
+      let shifted x m =
+        Nx.where (inside x m) (Nx.add x (steps x m)) (Nx.full_like x (-1L))
+      in
+      let pools_owned k v = owned i k || owned i v in
       let kv : _ Nx.kv =
         match a.kv with
         | Dense { k; v } -> Dense { k = b k; v = b v }
-        | Paged { k; v; table } when not (owned i k || owned i v) ->
-            Paged { k; v; table = b table }
-        | Paged { k; v; table } ->
-            let k = b k and v = b v and table = b table in
-            let pages = Nx.dim 1 k in
-            let pooled x =
-              Nx.reshape (Array.append [| n * pages |] (Array.sub (Nx.shape x) 2 3)) x
+        | Paged { k; v; table; rows = None } when not (pools_owned k v) ->
+            Paged { k; v; table = b table; rows = None }
+        | Paged { k; v; table; rows = Some r }
+          when not (pools_owned k v || owned i table) ->
+            Paged { k; v; table; rows = Some (b r) }
+        | Paged { k; v; table; rows } -> (
+            let table = b table in
+            let k, v, table =
+              if not (pools_owned k v) then (k, v, table)
+              else
+                let k = b k and v = b v in
+                let pages = Nx.dim 1 k in
+                let pooled x =
+                  Nx.reshape
+                    (Array.append [| n * pages |] (Array.sub (Nx.shape x) 2 3))
+                    x
+                in
+                (pooled k, pooled v, shifted table pages)
             in
-            let lane =
-              Nx.reshape
-                (Array.init (Nx.ndim table) (fun j -> if j = 0 then n else 1))
-                (Nx.arange_at (Nx.beside table) Nx.int64 0 (n * pages) pages)
-            in
-            let within =
-              Nx.logical_and (Nx.greater_equal_s table 0L)
-                (Nx.less_s table (Int64.of_int pages))
-            in
-            let table =
-              Nx.where within (Nx.add table lane) (Nx.full_like table (-1L))
-            in
-            Paged { k = pooled k; v = pooled v; table }
+            match rows with
+            | None -> Paged { k; v; table; rows = None }
+            | Some r ->
+                let rows_n = Nx.dim 1 table in
+                let flat = Nx.reshape [| n * rows_n; Nx.dim 2 table |] table in
+                Paged { k; v; table = flat; rows = Some (shifted (b r) rows_n) }
+            )
       in
       batched
         (Attention
@@ -1024,6 +1048,7 @@ let rule (type r) n held i ~by (op : r Prim.t) : r =
              q = b a.q;
              kv;
              lengths = Option.map b a.lengths;
+             starts = Option.map b a.starts;
              loads = Iarray.map (fun (Prim.Any x) -> Prim.Any (b x)) a.loads;
            })
 

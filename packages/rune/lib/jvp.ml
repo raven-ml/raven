@@ -2218,18 +2218,27 @@ and attention : type r. name:string -> Prim.interpretation -> by:string -> r Pri
       let kv : _ Nx.kv =
         match a.kv with
         | Dense { k; v } -> Dense { k = p k; v = p v }
-        | Paged { k; v; table } -> Paged { k = p k; v = p v; table = p table }
+        | Paged { k; v; table; rows } ->
+            Paged
+              { k = p k; v = p v; table = p table; rows = Option.map p rows }
       in
       let loads = Iarray.map (fun (Prim.Any x) -> Prim.Any (p x)) a.loads in
       let o, lse =
         Prim.eval ~by
           (Attention
-             { a with q = p a.q; kv; lengths = Option.map p a.lengths; loads })
+             {
+               a with
+               q = p a.q;
+               kv;
+               lengths = Option.map p a.lengths;
+               starts = Option.map p a.starts;
+               loads;
+             })
       in
-      let k, v, table =
+      let k, v, table, rows =
         match a.kv with
-        | Dense { k; v } -> (k, v, None)
-        | Paged { k; v; table } -> (k, v, Some table)
+        | Dense { k; v } -> (k, v, None, None)
+        | Paged { k; v; table; rows } -> (k, v, Some table, rows)
       in
       let marked =
         Array.map
@@ -2256,7 +2265,9 @@ and attention : type r. name:string -> Prim.interpretation -> by:string -> r Pri
             [
               [| pv a.q; pv k; pv v |];
               Option.to_list (Option.map pv table) |> Array.of_list;
+              Option.to_list (Option.map pv rows) |> Array.of_list;
               Option.to_list (Option.map pv a.lengths) |> Array.of_list;
+              Option.to_list (Option.map pv a.starts) |> Array.of_list;
               Array.map (fun (Prim.Any x) -> pv x) (Iarray.to_array a.loads);
               [| Program.V o; Program.V lse |];
             ]
@@ -2277,7 +2288,9 @@ and attention : type r. name:string -> Prim.interpretation -> by:string -> r Pri
             prog = a.prog;
             scale = a.scale;
             paged = Option.is_some table;
+            rows = Option.is_some rows;
             lengths = Option.is_some a.lengths;
+            starts = Option.is_some a.starts;
             tracked;
             tangents = marked;
           }

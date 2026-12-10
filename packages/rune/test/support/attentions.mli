@@ -50,13 +50,16 @@ type t = {
   page : int option;  (** Paged by pages of this many keys. *)
   holes : bool;  (** Some table entries out of range. *)
   lengths : int array option;  (** One a lead index, within [[0, tk]]. *)
+  starts : int array option;
+      (** One a lead index, of any value: before the keys, within them or past
+          them. *)
   mask : mask;
   alibi : bool;  (** A score program reading captured slopes. *)
   rising : bool;  (** Scores that rise along the keys. *)
   positive : bool;  (** Values all positive. *)
   nans : bool;
-      (** NaN in the values and keys past each row's length, which no row
-          reads. *)
+      (** NaN in the values and keys outside each row's [\[start, length)],
+          which no row reads. *)
   zeros : bool;
       (** Scores 2000 lower at keys before 64 and values [-0] from key 64
           on: where a row sees a key of each, every weighted value is zero
@@ -80,8 +83,9 @@ val gen : Nx.Dtype.any list -> t Windtrap.Gen.t
     [1/1], [8/8], [8/2] and [8/1], [tq] and [tk] around the tiles' edges ([0] to
     [2], [7] to [9], [15] to [17], [31] to [33], [63] to [65]), each mask, pages
     of 16 keys and of fewer with entries out of range, lengths of [0], [1] and
-    [tk], and the adversarial rows: positive values, rising scores, sums of
-    zeros, faint weights. *)
+    [tk], starts before the keys, at tiles' edges, at [tk - 1], [tk] and past
+    it, and the adversarial rows: positive values, rising scores, sums of zeros,
+    faint weights. *)
 
 val examples : Nx.Dtype.any list -> t list
 (** [examples dts] is cases each draw may miss, of [dts] in turn: a decode step
@@ -89,22 +93,26 @@ val examples : Nx.Dtype.any list -> t list
     prefills of 300 rows with no mask and rising scores, under [Window] with
     positive values, [Documents], [Blocks] with ALiBi, [Opaque] with lengths and
     NaN past them, and [Spans] at an odd and an even seed; zero-size shapes,
-    values of no column, 40 rows over paged keys with entries out of range, and
-    keys of 768 dimensions. Then, of [dts]'s float32, bfloat16 and float16 where
-    it has them: a float32 prefill of 300 rows under [Blocks] with ALiBi, whose
-    gradients underflow; gpt-oss's decode step under captured positions over 200
-    keys; 1000 faint weights on positive values, which fails the bound where a
-    product drops float16's subnormal weights; and a prefill of 300 rows under
-    [Reach]'s causal window of 100 keys. Last, of each dtype, a prefill of 128
-    rows of sums of zeros. *)
+    values of no column, 40 rows over paged keys with entries out of range, keys
+    of 768 dimensions, the decode step's window of 128 keys by a start, which
+    leaves some runs of its keys empty, NaN before two starts, one negative,
+    under [Opaque], and pages of 16 keys before a start, one at the length.
+    Then, of [dts]'s float32, bfloat16 and float16 where it has them: a float32
+    prefill of 300 rows under [Blocks] with ALiBi, whose gradients underflow;
+    gpt-oss's decode step under captured positions over 200 keys; 1000 faint
+    weights on positive values, which fails the bound where a product drops
+    float16's subnormal weights; and a prefill of 300 rows under [Reach]'s
+    causal window of 100 keys. Last, of each dtype, a prefill of 128 rows of
+    sums of zeros. *)
 
 val edge_examples : Nx.Dtype.any list -> t list
 (** [edge_examples dts] is cases of each of {!gen}'s [tq] and each of its [tk],
     [0] to [65] and either side of the tiles' edges of 16 and 32 keys, over
     which every other choice {!gen} draws is made at least once: each of [dts],
     one to three lead indices, each pair of heads, each mask, pages of 16 and of
-    5 keys, holes, lengths of [0], [1], [tk] and between, ALiBi, the adversarial
-    rows and keeps, and each of its [dk] and [dv]. *)
+    5 keys, holes, lengths of [0], [1], [tk] and between, starts within the keys
+    and at [tk - 1], ALiBi, the adversarial rows and keeps, and each of its [dk]
+    and [dv]. *)
 
 val kernel_examples : Nx.Dtype.any list -> t list
 (** [kernel_examples dts] is cases of a GPU kernel's shapes, of [dts]'s bfloat16
@@ -113,14 +121,16 @@ val kernel_examples : Nx.Dtype.any list -> t list
     derivative's kernels of wider heads; rows and keys of 7 and 9 with a key
     head a query head, either side of Metal's tiles of 8; and prefills of 300
     rows under [Reach], whose tiles a tensor core's mask shows whole hide pairs
-    by a row's length, or by page entries out of range over 320 keys. *)
+    by a row's length, by its start, or by page entries out of range over 320
+    keys. *)
 
 val redrawn : t list -> t Windtrap.Gen.t
 (** [redrawn cases] draws a case of the form of one of [cases]: its dtype,
     shapes, mask, pages and options, with a seed of the same parity, which
-    [Spans] and [Reach] read, and lengths drawn anew where it has them, [0],
-    [1], [tk] and between. A compiled call of a drawn case reads its values from
-    the arguments and captures of that form's program. *)
+    [Spans] and [Reach] read, lengths drawn anew where it has them, [0], [1],
+    [tk] and between, and starts as {!gen} draws them where it has them. A
+    compiled call of a drawn case reads its values from the arguments and
+    captures of that form's program. *)
 
 val heads : Nx.Dtype.any list -> t list
 (** [heads dts] is cases of each of [dts] whose keys and values have [36], [64],

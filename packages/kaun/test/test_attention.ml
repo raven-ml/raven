@@ -1007,7 +1007,7 @@ let test_dropout_paged () =
   let attend kv = Attention.attend ~mask ~dropout:0.5 ~key:keys q kv in
   equal exactly
     (flat (attend (Nx.Dense { k = pad k; v = pad v })))
-    (flat (attend (Nx.Paged { k = paged k; v = paged v; table })))
+    (flat (attend (Nx.Paged { k = paged k; v = paged v; table; rows = None })))
 
 (* A rate of 0.25 scales by 4/3, which bfloat16 does not hold, so rounding once
    more is seen. *)

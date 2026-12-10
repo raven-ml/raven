@@ -1007,7 +1007,9 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
    [Logsumexp] of the parts, and [o] as the sum of each part's [o] times
    [exp (lse_part - lse)], in C order of the parts, each product fused,
    rounded once to the call's [out]: [+0] where [lse] is [-∞]. A paged call's
-   factor is its table's pages, of [page] keys each. *)
+   factor is its table's pages, its last axis, of [page] keys each. A part
+   reads its lengths and starts clamped to [[0, tk]], then less its first
+   key. *)
 (* The bound nx.mli states, to first order. Part j's lse_j is within
    η + ε_j of its exact log-sum-exp, and the weight each of its keys takes
    in o_j within a relative w_j = 2η + ε_j + (2b + ln tk + 5) u (nx.mli's
@@ -1023,16 +1025,18 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
 let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
     prog scale (acc : (float, a) D.t) (out : (w, q) D.t) (q : (v, s, d) Value.t)
     (kv : (v, s, d) Value.kv) (lengths : d Value.index option)
-    (loads : d Value.any iarray) : (w, q, d) Value.t * (float, a, d) Value.t =
+    (starts : d Value.index option) (loads : d Value.any iarray) :
+    (w, q, d) Value.t * (float, a, d) Value.t =
   let r = Prim.rank q in
-  let lead = r - 3 in
   let p = route.result in
   let set = Devices.set p and ks = Grid.devices (Devices.grid p) in
   let qs = Prim.shape q in
   let factor, page, dv =
     match kv with
     | Dense { k; v } -> ((1, Prim.shape k, r - 2), 1, Prim.dim v (r - 1))
-    | Paged { k; v; table } -> ((3, Prim.shape table, lead), Prim.dim k 2, Prim.dim v 3)
+    | Paged { k; v; table; _ } ->
+        let t = Prim.shape table in
+        ((3, t, Array.length t - 1), Prim.dim k 2, Prim.dim v 3)
   in
   let operand, fshape, faxis = factor in
   let tk = fshape.(faxis) * page in
@@ -1065,15 +1069,18 @@ let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
     let kv : (v, s, d) Value.kv =
       match kv with
       | Dense { k; v } -> Dense { k = read 1 k; v = read 2 v }
-      | Paged { k; v; table } ->
-          Paged { k = read 1 k; v = read 2 v; table = read 3 table }
+      | Paged { k; v; table; rows } ->
+          let rows = Option.map (read 4) rows in
+          Paged { k = read 1 k; v = read 2 v; table = read 3 table; rows }
     in
-    let ix = match kv with Dense _ -> 3 | Paged _ -> 4 in
-    (* A length clamps to [[0, tk]] before it counts from [first], so one near
+    let present = Option.fold ~none:0 ~some:(fun _ -> 1) in
+    let ix =
+      match kv with Dense _ -> 3 | Paged { rows; _ } -> 4 + present rows
+    in
+    (* A bound clamps to [[0, tk]] before it counts from [first], so one near
        [min_int] does not wrap past it. *)
-    let lengths =
-      Option.map
-        (fun l ->
+    let shifted ix =
+      Option.map (fun l ->
           let l = read ix l in
           let i64 n = E.const D.Int64 (Int64.of_int n) in
           let clamped =
@@ -1082,9 +1089,11 @@ let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
           Prim.expect D.Int64
             (List.hd
                (map eng ~by h [ Value.Any l ] [ E.any E.(clamped - i64 first) ])))
-        lengths
     in
-    let ix = ix + Option.fold ~none:0 ~some:(fun _ -> 1) lengths in
+    let lengths = shifted ix lengths in
+    let ix = ix + present lengths in
+    let starts = shifted ix starts in
+    let ix = ix + present starts in
     let loads =
       Iarray.mapi (fun i (Value.Any x) -> Value.Any (read_load (ix + i) x)) loads
     in
@@ -1092,7 +1101,8 @@ let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
     start.(r - 1) <- first;
     let origin = { Prim.start; extents = [||] } in
     at eng ~by ~origin h
-      (Value.Attention { prog; scale; acc; out = acc; q; kv; lengths; loads })
+      (Value.Attention
+         { prog; scale; acc; out = acc; q; kv; lengths; starts; loads })
   in
   let parts = Array.init (Array.length ks) (fun j -> lazy (part j)) in
   let o j = fst (Lazy.force parts.(j)) and l j = snd (Lazy.force parts.(j)) in
@@ -1152,8 +1162,9 @@ let attention : type r.
     Partition.engine -> by:string -> unit Route.t -> Route.rule -> r Value.prim -> r =
  fun eng ~by route rule op ->
   match op with
-  | Value.Attention { prog; scale; acc; out; q; kv; lengths; loads } ->
-      attention_parts eng ~by route rule prog scale acc out q kv lengths loads
+  | Value.Attention { prog; scale; acc; out; q; kv; lengths; starts; loads } ->
+      attention_parts eng ~by route rule prog scale acc out q kv lengths starts
+        loads
   | _ -> invalid_arg "Partial.attention: not attention"
 
 (* Scans *)

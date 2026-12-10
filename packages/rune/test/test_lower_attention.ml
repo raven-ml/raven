@@ -753,6 +753,88 @@ let long_heads () =
       ([| 2; 4; 8193; 160 |], [| 2; 4; 8192; 160 |], true);
     ]
 
+(* The kernels of a call whose batches see a window of their keys, from a start
+   to a length, each batch's own: 128 batches, as the FFMA laws render them, of
+   2 heads of 128 rows under a causal mask, keys and values of [d] dimensions,
+   dense or [paged] in pages of 16 keys of a table of four rows that each
+   batch's row reads, one out of range. A row's tiles start at its start's: the
+   forward's kernel named [attention], then the derivative's kernels where
+   dense, as {!derivative} gives them. *)
+let windowed target (D (dt, acc)) ~paged d =
+  let b = batches in
+  let f () =
+    let z s = Nx.full dt s 0.5 in
+    let q = z [| b; 2; 128; d |] in
+    let ints f =
+      Nx.create Nx.int64 [| b |] (Array.init b (fun i -> Int64.of_int (f i)))
+    in
+    let lengths = ints (fun i -> 64 + (i mod 65)) in
+    let starts = ints (fun i -> (i mod 50) - 3) in
+    let kv : _ Nx.kv =
+      if not paged then
+        Dense { k = z [| b; 2; 128; d |]; v = z [| b; 2; 128; d |] }
+      else
+        let pool = z [| 8; 2; 16; d |] in
+        let table =
+          Nx.create Nx.int64 [| 4; 8 |]
+            (Array.init 32 (fun i -> Int64.of_int (i mod 8)))
+        in
+        Paged
+          {
+            k = pool;
+            v = pool;
+            table;
+            rows = Some (ints (fun i -> (i mod 5) - 1));
+          }
+    in
+    Nx.cast Nx.float32
+      (fst (Nx.attention ~lengths ~starts ~mask:Nx.causal ~acc ~kv q))
+  in
+  let forward =
+    match
+      List.filter
+        (fun (n, _) -> n = "attention")
+        (Lowered.own_kernels ~target f)
+    with
+    | [ k ] -> k
+    | ks -> failf "%d kernels named attention" (List.length ks)
+  in
+  let derivative =
+    if paged then []
+    else
+      match Lowered.derivative_kernels ~target f with
+      | [ Some ks ] ->
+          List.filter
+            (fun (n, _) ->
+              String.starts_with ~prefix:"attention_d" n
+              && n <> "attention_delta")
+            ks
+      | [ None ] -> failf "%s takes the derivative's default" (target_id target)
+      | l -> failf "%d calls of attention" (List.length l)
+  in
+  forward :: derivative
+
+let windowed =
+  let once =
+    memo
+      (fun (t, ds, paged, d) -> (target_id t, dtypes_id ds, paged, d))
+      (fun (t, ds, paged, d) -> windowed t ds ~paged d)
+  in
+  fun (t, ds, paged, d) -> once (t, ds, paged, d)
+
+(* On CUDA, a window of dense keys and of paged ones read by rows, on the tensor
+   core in bfloat16 and on the FFMA micro-tile in float32. *)
+let windowed_cases =
+  let bf16 = D (Nx.bfloat16, Nx.float32) and f32 = D (Nx.float32, Nx.float32) in
+  [ (cuda, bf16, false, 64); (cuda, bf16, true, 64); (cuda, f32, false, 36) ]
+
+let windowed_id (t, ds, paged, d) =
+  Printf.sprintf "%s %s d%d%s" (target_id t) (dtypes_id ds) d
+    (if paged then " paged by rows" else "")
+
+let on_windowed law ((t, _, _, _) as c) =
+  List.iter (fun (_, ast) -> law t ast) (windowed c)
+
 let () =
   exit
     (run "Lower_attention"
@@ -818,5 +900,17 @@ let () =
                (on_derivative ~must:(fun _ -> true) in_the_tiles_loop);
              cases "load only what their threads stored in workgroup memory"
                ~id:derivative_id ffma_derivative_cases (on_derivative ~must:(fun _ -> true) reads_written);
+           ];
+         group "a window of keys from each row's start"
+           [
+             cases
+               "stores each address of workgroup memory once between barriers"
+               ~id:windowed_id windowed_cases (on_windowed no_races);
+             cases "writes each buffer its tiles' loop reads in that loop"
+               ~id:windowed_id windowed_cases
+               (on_windowed in_the_tiles_loop);
+             cases "loads only what its threads stored in workgroup memory"
+               ~id:windowed_id windowed_cases
+               (on_windowed reads_written);
            ];
        ])

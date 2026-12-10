@@ -230,20 +230,25 @@ static void F(unit)(att *c, F(scratch) *x, int64_t u) {
   }
   memset(x->acc, 0, sizeof(T) * (size_t)(rows * dv));
   uint8_t present[KEYS];
-  int64_t len = length_of(c, b);
+  int64_t len = length_of(c, b), start = start_of(c, b);
   /* Classes (attention.c): the shared table's, else the unit's ranges',
      else mixed. */
-  int ranged = c->cls == NULL && c->ranges != NULL && len > 0;
-  if (ranged) ranges_of(c, x->lo, x->hi, u, (len + KEYS - 1) / KEYS);
-  for (int64_t j0 = 0; j0 < len; j0 += KEYS) {
+  int ranged = c->cls == NULL && c->ranges != NULL && len > start;
+  if (ranged)
+    ranges_of(c, x->lo, x->hi, u, start / KEYS, (len + KEYS - 1) / KEYS);
+  /* Blocks stay anchored at key 0: the first is the start's, its keys below
+     the start absent, so that the row has the bits of a mask hiding them. A
+     start at or past the length leaves no key. */
+  for (int64_t j0 = start / KEYS * KEYS; start < len && j0 < len; j0 += KEYS) {
     int nk = (int)(len - j0 < KEYS ? len - j0 : KEYS);
+    int from = (int)(start > j0 ? start - j0 : 0);
     int64_t k = j0 / KEYS;
     int cls = c->cls != NULL ? c->cls[tile * c->blocks + k]
               : ranged       ? class_of(x->lo[k], x->hi[k])
                              : MIXED;
     if (cls == HIDDEN) continue;
     int mask = c->mask && cls == MIXED;
-    int nr = runs_of(c, x->runs, b, kh, j0, nk, present);
+    int nr = runs_of(c, x->runs, b, kh, j0, nk, from, present);
     if (nr == 0) continue;
     int all = 1;
     for (int j = 0; j < nk; j++) all &= present[j];

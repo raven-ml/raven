@@ -980,9 +980,11 @@ let rec forms = function
       let n = Array.length data in
       [| form data.(n - 2); form data.(n - 1) |]
   | Attention_linear { spec; transposed = true; data; _ } ->
-      (* The loads follow the query, keys, values, table and lengths. *)
+      (* The loads follow the query, keys, values, table, rows, lengths and
+         starts. *)
       let first =
-        3 + Bool.to_int spec.paged + Bool.to_int spec.lengths
+        3 + Bool.to_int spec.paged + Bool.to_int spec.rows
+        + Bool.to_int spec.lengths + Bool.to_int spec.starts
       in
       let loads = Array.sub data first (Array.length spec.tangents) in
       let qkv = List.filteri (fun j _ -> spec.tracked.(j)) [ 0; 1; 2 ] in

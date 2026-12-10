@@ -342,17 +342,24 @@ let call : type r.
         in
         K.assemble ~fill ~dst:(one r) pieces
     | Value.Copy x -> map1 (module K) Copy ~dst:(one r) (one x)
-    | Value.Attention { prog; scale; q; kv; lengths; loads; _ } ->
+    | Value.Attention { prog; scale; q; kv; lengths; starts; loads; _ } ->
         let o, lse = r in
         let kv : _ Nx_kernel.kv =
           match kv with
           | Dense { k; v } -> Dense { k = one k; v = one v }
-          | Paged { k; v; table } ->
-              Paged { k = one k; v = one v; table = one table }
+          | Paged { k; v; table; rows } ->
+              Paged
+                {
+                  k = one k;
+                  v = one v;
+                  table = one table;
+                  rows = Option.map one rows;
+                }
         in
         let loads = Iarray.map (fun (Value.Any x) -> A.Any (one x)) loads in
         K.attention prog ~scale ~o:(one o) ~lse:(one lse)
-          ?lengths:(Option.map one lengths) (one q) kv loads
+          ?lengths:(Option.map one lengths) ?starts:(Option.map one starts)
+          (one q) kv loads
     | Value.Move _ | Value.Bitcast _ | Value.Place _ | Value.Check _ ->
         invalid_arg "Exec.call: an operation no kernel computes"
   in

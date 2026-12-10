@@ -229,10 +229,11 @@ let kv_heads ~batch ~n ~d (kv : _ Nx.kv) =
             "Attention.attend: k must have shape [rows; kv_heads; m; %d] and \
              v [rows; kv_heads; m; dv], rows dividing %d or one per query, %d"
             d batch (batch * n))
-  | Paged { k; v; table } -> (
+  | Paged { k; v; table; rows } -> (
       match (Nx.shape k, Nx.shape v, Nx.shape table) with
       | [| n; h; p; d' |], [| n'; h'; p'; _ |], [| b; _ |]
-        when n = n' && h = h' && p = p' && d' = d && b = batch ->
+        when Option.is_none rows && n = n' && h = h' && p = p' && d' = d
+             && b = batch ->
           h
       | _ ->
           Printf.ksprintf invalid_arg
@@ -524,7 +525,7 @@ module Cache = struct
           let slots = Nx.dim 0 pool and h = Nx.dim 1 pool in
           Nx.reshape [| slots; h; 1; Nx.dim 2 pool |] pool
         in
-        ( Nx.Paged { k = paged keys; v = paged values; table },
+        ( Nx.Paged { k = paged keys; v = paged values; table; rows = None },
           { cache with keys; values } )
     | None ->
         (* With [only] [seen] is [batch; seq; n; ...], each token's own columns:

@@ -743,7 +743,7 @@ let eig ~w ?v a =
    it reads an array, once its destinations are C-contiguous, as
    Nx_kernel.check_dst checks. *)
 
-let attention _ ~scale:_ ~o ~lse ?lengths:_ _ _ _ =
+let attention _ ~scale:_ ~o ~lse ?lengths:_ ?starts:_ _ _ _ =
   Nx_kernel.check_dst "nx.amd attention" "o" o;
   Nx_kernel.check_dst "nx.amd attention" "lse" lse;
   A.Declined
