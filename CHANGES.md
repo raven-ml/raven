@@ -227,8 +227,9 @@ New:
   parts as one file, and `Nx_io.Gguf.part_names` names the parts' files.
   `Nx_io.Gguf.import`, as `Nx_io.Archive.import` does, refuses a file with an
   array its importer never read.
-- `nx.quant` holds weights in GGUF's Q8_0, Q4_K, Q6_K and IQ4_NL formats and in
-  MXFP4, `nx.ragged` rows of varying lengths over `int64` offsets and `nx.wide`
+- `nx.quant` holds weights in GGUF's Q8_0, Q4_K, Q6_K and IQ4_NL formats, in
+  MXFP4, and as floats at a dtype float32 holds exactly (`Nx_quant.float`), as
+  a GGUF file's BF16 arrays, which a product reads where they lie, `nx.ragged` rows of varying lengths over `int64` offsets and `nx.wide`
   double-word numbers, pairs of floats that carry 106 significand bits at
   float64. `Nx_quant.matrix` gives a packed weight as a float matrix that
   `Kaun.Linear.apply`, `Kaun.Embedding.apply`, `Nx.matmul`, `Nx.contract`,

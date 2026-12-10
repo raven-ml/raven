@@ -3,20 +3,24 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Quantised weights.
+(** Weights stored in a file's formats.
 
-    A quantised weight is a float array of shape [[| …; n; k |]], [n] outputs by
-    [k] inputs, stored in a block format: blocks of values along [k], each as
-    codes and a shared scale, in the bytes a file holds. Each constructor takes
-    those bytes and reads their shape alone, so a mapped file is used without a
-    copy. {!dequant} is a weight's meaning, {!apply} its product and {!take} a
-    gather of its rows. A weight's parts lie on one device set, and each
-    function computes there.
+    A weight is a float array of shape [[| …; n; k |]], [n] outputs by [k]
+    inputs, stored in a format: blocks of values along [k], in the bytes or the
+    floats a file holds. A quantised format's block is codes and a shared scale.
+    A float weight's block is one value and no scale, an element of an array
+    whose dtype float32 holds exactly, as a file stores a matrix of bfloat16
+    that a model reads at float32. Each constructor takes those bytes or floats
+    and reads their shape alone, so a mapped file is used without a copy.
+    {!dequant} is a weight's meaning, {!apply} its product and {!take} a gather
+    of its rows. A weight's parts lie on one device set, and each function
+    computes there.
 
     A GGUF file's block formats are read from the [uint8] tensors a GGUF reader
     gives, after matching on the tensor's stored type: [q8_0 t] for a [Q8_0]
     tensor [t], [mxfp4_blocks t] for an [MXFP4] one, whose shape is the weight's
-    with its last axis in bytes.
+    with its last axis in bytes. Its float arrays are read at their stored
+    dtype, [float t] for a [BF16] tensor [t].
 
     {b Placement.} A weight's parts may lie at any placement of their set, and
     each function computes where they lie and moves none of them
@@ -33,14 +37,15 @@
     result is cut along [k] as the parts are, and {!apply} and {!apply_experts}
     sum the devices' partial products, which close. With [~sum:true], both keep
     the sum where its terms lie, as {!Nx.matmul} does
-    ({!Nx.section-contraction}). Their product of an [Mxfp4] or [Q8_0] weight
-    read where it lies reads the bytes where they lie, at either cut, each
-    device decoding its own blocks as it sums them. Any other cut along [k]
-    splits a block, which each device would read whole, and a cut that leaves
-    [Mxfp4] codes on a device without their blocks' scales is read whole too.
-    Either way {!dequant}, {!apply} and {!apply_experts} raise as the operation
-    reading the part whole does, naming [w], where that part lies, and the
-    {!place} of [w] that puts it whole along [k] ({!Nx.section-routing}).
+    ({!Nx.section-contraction}). Their product of an [Mxfp4], [Q8_0] or float
+    weight read where it lies reads its parts where they lie, at either cut,
+    each device decoding its own blocks as it sums them. A float weight's blocks
+    are its values, so every cut along [k] falls between them. Any other cut
+    along [k] splits a block, which each device would read whole, and a cut that
+    leaves [Mxfp4] codes on a device without their blocks' scales is read whole
+    too. Either way {!dequant}, {!apply} and {!apply_experts} raise as the
+    operation reading the part whole does, naming [w], where that part lies, and
+    the {!place} of [w] that puts it whole along [k] ({!Nx.section-routing}).
     {!apply} and {!apply_experts} of an [Mxfp4] weight read where it lies read
     its scales so: with them whole on each device, and the weight rebuilt by
     {!mxfp4}, they read the codes where they lie where [t] divides [k / 2],
@@ -72,8 +77,8 @@
 
 (** {1:weights Weights} *)
 
-(** The type for quantised weights on the set ['d]. Match on a weight to read
-    its parts; only the constructors, {!quantize_q8_0} and {!walk} build one.
+(** The type for weights on the set ['d]. Match on a weight to read its parts;
+    only the constructors, {!quantize_q8_0} and {!walk} build one.
 
     MXFP4 (OCP Microscaling Formats, 2023) decodes a value as its e2m1 code, a
     sign bit over a magnitude among 0, 0.5, 1, 1.5, 2, 3, 4 and 6, times
@@ -81,9 +86,9 @@
     byte [255] makes its whole group NaN. A GGUF format stores each block of
     [k]'s values as one run of bytes, in the layout of ggml's [block_mxfp4],
     [block_q8_0], [block_q4_K], [block_q6_K] and [block_iq4_nl] (ggml-common.h),
-    its float16 fields little-endian. In every format a block of zero bytes
-    decodes to zeros, [-0.] in Q6_K and IQ4_NL. *)
-type 'd t = private
+    its float16 fields little-endian. In every block format a block of zero
+    bytes decodes to zeros, [-0.] in Q6_K and IQ4_NL. *)
+type +'d t = private
   | Mxfp4 of {
       codes : 'd Nx.uint8_t;
           (** [[| …; n; k / 2 |]]: two codes per byte, value [2 i] in byte [i]'s
@@ -127,6 +132,14 @@ type 'd t = private
       (** IQ4_NL (GGUF). A value is [d * v.(c)] for its 4-bit code [c] and [v]
           the format's 16 values, -127, -104, -83, -65, -49, -35, -22, -10, 1,
           13, 25, 38, 53, 69, 89 and 113. *)
+  | Float : {
+      values : (float, 'b, 'd) Nx.t;
+          (** [[| …; n; k |]], of a dtype float32 holds exactly. *)
+    }
+      -> 'd t
+      (** Floats of [values]' dtype, as GGUF's [F32], [F16] and [BF16] arrays
+          store them: a block format whose block is one value and no scale. A
+          value is its element. *)
 
 val mxfp4 : scales:'d Nx.uint8_t -> 'd Nx.uint8_t -> 'd t
 (** [mxfp4 ~scales codes] is the MXFP4 weight of [codes], two per byte, and
@@ -170,6 +183,16 @@ val iq4_nl : 'd Nx.uint8_t -> 'd t
     Raises [Invalid_argument] if [blocks] does not have shape
     [[| …; n; k / 32 * 18 |]]. *)
 
+val float : (float, 'b, 'd) Nx.t -> 'd t
+(** [float x] is the weight whose values are [x]'s elements, stored at [x]'s
+    dtype: [Float { values = x }]. [matrix dt (float x)] reads [x] where it
+    lies, so a float32 product over a bfloat16 [x] reads two bytes a weight. A
+    structure's cast ({!Nx.Ptree.cast}) keeps [x]'s dtype, as it keeps every
+    format's parts.
+
+    Raises [Invalid_argument] if [x] has fewer than 2 axes, or if float32 does
+    not hold every value of [x]'s dtype ({!Nx.Dtype.exact}), as for float64. *)
+
 val quantize_q8_0 : (float, 'b, 'd) Nx.t -> 'd t
 (** [quantize_q8_0 x] is the float weight [x], [[| …; n; k |]], stored as Q8_0,
     [x] read at float32. A block of 32 values [v] has [d = amax / 127] at
@@ -211,7 +234,8 @@ val dequant : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
     computes it, its products left to right, and equals it bit for bit: a Q8_0
     value, a Q6_K value, an IQ4_NL value and a Q4_K product are exact, and a
     Q4_K value rounds once at its subtraction. A block whose float16 scale is
-    infinite or NaN gives infinite or NaN values. *)
+    infinite or NaN gives infinite or NaN values. A float weight's value is its
+    element. *)
 
 val apply :
   ?sum:bool ->
@@ -237,21 +261,24 @@ val apply :
     [b] of [[| n |]] given as [init] rounds once with the products, where
     [Nx.add (apply w x) b] rounds the product, then the sum.
 
-    A [Q8_0] weight, and an [Mxfp4] one summed at float32, are read where
-    they lie: the product decodes each block as it sums it and stores no
-    decoded weight. A [Q6_K] weight's product first unpacks its quants as
-    int8 and its sub-blocks' scales [d * sc] at float32, and sums them
-    scaled, storing none of its values. Any other product first decodes [w]
-    at float32 as {!dequant} does: an [Mxfp4] value past float32's range is
-    infinite there, and its code times its scale would be finite at float64.
-    Read where it lies or unpacked, the product needs kernels that compute a
-    block-scaled contraction, as nx.cpu's do. Each element times its block's
-    scale is then the value {!dequant} gives, exact in [acc], so in kernels
-    that scale each element, as nx.cpu's do, the scales add no rounding: the
-    product holds {!Nx.contract}'s bound over [w]'s values. A compiled [Q8_0]
-    product that a device's tensor cores take scales each block's partial sum
-    instead, and holds the same bound, barring the partial sum's overflow or
-    underflow.
+    A [Q8_0] weight, and an [Mxfp4] one summed at float32, are read where they
+    lie: the product decodes each block as it sums it and stores no decoded
+    weight. A [Q6_K] weight's product first unpacks its quants as int8 and its
+    sub-blocks' scales [d * sc] at float32, and sums them scaled, storing none
+    of its values. A float weight is read where it lies, its values the
+    contraction's operand at their stored dtype, which {!Nx.contract} widens to
+    [acc] as it reads them: the product holds {!Nx.contract}'s bound, its bits
+    those of a kernel's association for that operand, which may differ from the
+    product over [dequant acc w]. Any other product first decodes [w] at float32
+    as {!dequant} does: an [Mxfp4] value past float32's range is infinite there,
+    and its code times its scale would be finite at float64. Read where it lies
+    or unpacked, the product needs kernels that compute a block-scaled
+    contraction, as nx.cpu's do. Each element times its block's scale is then
+    the value {!dequant} gives, exact in [acc], so in kernels that scale each
+    element, as nx.cpu's do, the scales add no rounding: the product holds
+    {!Nx.contract}'s bound over [w]'s values. A compiled [Q8_0] product that a
+    device's tensor cores take scales each block's partial sum instead, and
+    holds the same bound, barring the partial sum's overflow or underflow.
 
     A [Q4_K] weight summed at float32 is decoded over a view of its blocks, each
     element [q * (d * sc) - dmin * m] rounded once: the value {!dequant} gives,
@@ -363,18 +390,19 @@ val take : axis:int -> 'd Nx.int64_t -> 'd t -> 'd t
     [w] is cut along [axis], each device gathers from its window, as
     {!Nx.take} does.
 
-    Raises [Invalid_argument] if [axis] is [w]'s last axis, negative or not,
-    since a gather along it would cut blocks, and if [axis] is not an axis of
-    [w]. *)
+    Raises [Invalid_argument] if [axis] is [w]'s last axis, negative or not, and
+    [w] is not a float weight, since a gather along it would cut blocks of
+    several values, and if [axis] is not an axis of [w]. *)
 
 (** {1:structure Structure} *)
 
 val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> 'd t -> 'e t
 (** [walk c w] walks [w] at [c]'s path: its case, ["mxfp4"], ["mxfp4_blocks"],
-    ["q8_0"], ["q4_k"], ["q6_k"] or ["iq4_nl"], then each part as a fixed array
-    ({!Nx.Ptree.Walk.tensor}) at its field's name, [codes] then [scales], or
-    [blocks]. It rebuilds the weight as the case's constructor does. A structure
-    holding a weight walks it with [field c "w" Nx_quant.walk w].
+    ["q8_0"], ["q4_k"], ["q6_k"], ["iq4_nl"] or ["float"], then each part as a
+    fixed array ({!Nx.Ptree.Walk.tensor}) at its field's name, [codes] then
+    [scales], [blocks], or [values]. It rebuilds the weight as the case's
+    constructor does. A structure holding a weight walks it with
+    [field c "w" Nx_quant.walk w].
 
     Raises [Invalid_argument] as the constructors do, naming [Nx_quant.walk],
     where the walk returns parts of other shapes. *)
@@ -408,7 +436,10 @@ val matrix : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
       [m] first.
     - {!Nx.take} along another axis than the last, whose positions are constant
       along the inputs' axis. [Nx.take ~axis p m] is
-      [dequant dt (take ~axis p w)].
+      [dequant dt (take ~axis p w)]. A float weight's blocks are single values,
+      so {!Nx.take} and {!Nx.take_along_axis} of its matrix gather along any
+      axis at any positions: for [w] [float x], [Nx.take ~axis p m] is
+      [Nx.cast dt (Nx.take ~axis p x)].
     - {!Nx.matrix_transpose}, and {!Nx.swapaxes} or {!Nx.transpose} of its last
       two axes alone. The exchange of its last two axes is a matrix read the
       same way that no structure walks: a walk of a structure that reaches it as
@@ -424,12 +455,13 @@ val matrix : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
       {!Nx.matmul_segments} puts the product of [dequant dt w]; over positions
       cut across devices, that can differ from where {!apply_experts} puts its
       result.
-    - {!Nx.concatenate} of matrices of one format along any axis. Each part of a
-      weight holds whole blocks along the inputs, so the join is [matrix dt w'],
-      [w'] the weight whose parts are the matrices' parts joined along that
-      axis, and [dequant dt w'] is the join of the matrices' [dequant dt], bit
-      for bit. A matrix of another format beside the first, an exchanged matrix
-      and an array raise. A model joins matrices before exchanging them.
+    - {!Nx.concatenate} of matrices of one format along any axis, float weights
+      of one dtype. Each part of a weight holds whole blocks along the inputs,
+      so the join is [matrix dt w'], [w'] the weight whose parts are the
+      matrices' parts joined along that axis, and [dequant dt w'] is the join of
+      the matrices' [dequant dt], bit for bit. A matrix of another format beside
+      the first, an exchanged matrix and an array raise. A model joins matrices
+      before exchanging them.
 
     A read's operations are computed at the call from [w]'s parts, where they
     lie, and an interpretation around the call, as [Rune.jit]'s or
@@ -439,14 +471,16 @@ val matrix : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
     as
     ["Nx.exp: a packed matrix (Q8_0) is read by products over its inputs,
      Nx.take along another axis and Nx.concatenate with matrices of its format;
-     decode it with Nx_quant.dequant"], and so do a read of its elements and a
-    wait on it. A product reads [m] as the call gives it: one that first moves
-    [m] another way, as {!Nx.matmul} drops a leading axis of one element of a
-    stack that its other operand extends, raises, where {!apply} broadcasts.
-    Positions are known constant along an axis by their layout, a view that
-    repeats one element along it, as {!Nx.take} makes them. The same positions
-    copied raise, and so do positions cut across devices under an
-    interpretation.
+     decode it with Nx_quant.dequant"], a float weight's naming its dtype and
+    [Nx.take] alone, and so do a read of its elements and a wait on it. An
+    elementwise operation, as [Nx.mul], would decode every value at the call,
+    which {!dequant} does when asked. A product reads [m] as the call gives it:
+    one that first moves [m] another way, as {!Nx.matmul} drops a leading axis
+    of one element of a stack that its other operand extends, raises, where
+    {!apply} broadcasts. Positions are known constant along an axis by their
+    layout, a view that repeats one element along it, as {!Nx.take} makes them.
+    The same positions copied raise, and so do positions cut across devices
+    under an interpretation.
 
     A structure ({!Nx.Ptree}) walks [m] as {!walk} walks [w], after the case
     ["Nx_quant.matrix " ^ Nx.Dtype.name dt] at [m]'s path. So a saved or

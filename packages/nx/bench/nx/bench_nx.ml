@@ -1677,8 +1677,10 @@ let fft_rows =
    memory, Q8_0's at a float64 input too, 64 tokens' projection by the Q4_K
    ones, as a prompt's rows share each matrix, and a mixture of experts' layer,
    64 tokens each through 8 of 32 experts of 4096 inputs to 1024 outputs, token
-   [i]'s experts [(5i + 4j) mod 32] for [j] below 8, over 2 copies (71 MB
-   each). *)
+   [i]'s experts [(5i + 4j) mod 32] for [j] below 8, over 2 copies (71 MB each).
+   A float32 product reads a bfloat16 weight of [260; 8192], a model's
+   projection as a GGUF file stores it, where it lies, cycling 16 copies (68
+   MB). *)
 
 (* [copies] weights of shape [[| lead…; n; k |]], their rows alike: a fixed
    pattern of codes and scales near 1. *)
@@ -1719,6 +1721,16 @@ let q4_k_weights ~copies =
 
 let q6_k_weights ~copies =
   gguf_weights ~copies Nx_quant.q6_k ~values:256 ~size:210 ~halves:[ 208 ]
+
+(* [copies] float weights of [n; k] stored at bfloat16: a fixed pattern near
+   1. *)
+let bf16_weights ~copies n k =
+  let values =
+    Nx.cast D.Bfloat16
+      (Nx.init D.Float32 [| n; k |] (fun i ->
+           1. +. (float_of_int ((i.(0) + (3 * i.(1))) mod 7) /. 64.)))
+  in
+  Array.init copies (fun _ -> Nx_quant.float (on_host (Nx.copy values)))
 
 (* [next ws turn] is the weight after the last call's. *)
 let next ws turn =
@@ -1845,6 +1857,12 @@ let quant_rows =
         ~setup:(fun () ->
           let ws = q6_k_weights ~copies:4 4096 4096 in
           (filled D.Float32 [| 1; 4096 |] 1., ws, ref 0))
+        (fun (x, ws, turn) ->
+          Nx.Repr.array ~by:"bench" (Nx_quant.apply (next ws turn) x));
+      Thumper.bench_with_setup "bf16-gemv-260x8192"
+        ~setup:(fun () ->
+          let ws = bf16_weights ~copies:16 260 8192 in
+          (filled D.Float32 [| 1; 8192 |] 1., ws, ref 0))
         (fun (x, ws, turn) ->
           Nx.Repr.array ~by:"bench" (Nx_quant.apply (next ws turn) x));
       Thumper.bench_with_setup "mxfp4-gemv-4096-n-split4"

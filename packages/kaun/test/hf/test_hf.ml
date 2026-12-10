@@ -1259,6 +1259,7 @@ let case : Nx.host Nx_quant.t -> string * Nx.host Nx.uint8_t = function
   | Iq4_nl { blocks } -> ("IQ4_NL", blocks)
   | Mxfp4_blocks { blocks } -> ("MXFP4", blocks)
   | Mxfp4 _ -> ("MXFP4 with its scales apart", Nx.zeros Nx.uint8 [| 0 |])
+  | Float _ -> ("a float weight", Nx.zeros Nx.uint8 [| 0 |])
 
 (* Any bytes are blocks: scales that are infinite or NaN included. *)
 let reads_format ((format, tag, values, block, quant), Asked dt) =

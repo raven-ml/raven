@@ -3399,6 +3399,33 @@ let q8_0_rows_core rows =
   in
   equal ~msg:"eager's bits" bits_t (bits (Nx_quant.apply w x)) (bits y)
 
+(* A float32 product of [rows] rows by a bfloat16 matrix of 64 outputs over 512
+   inputs, read where it lies, at the row counts of a decode step and of a
+   prompt: eager, compiled on the GPU and compiled on the host, each holds the
+   bound of the product over its values (Quants.reference). *)
+let float_rows rows =
+  let _, (module S) = on_gpu () in
+  let values = Nx.cast Nx.bfloat16 (value ~seed:5 [| 64; quant_k |]) in
+  let x = value ~seed:rows [| rows; quant_k |] in
+  let w = Nx_quant.float values in
+  let exact, side = Quants.reference x w in
+  let near msg y =
+    let y = Nx.to_array (host y) and b = Nx.to_array side in
+    Array.iteri
+      (fun i e ->
+        below
+          ~msg:(fun () -> Printf.sprintf "%s at %d" msg i)
+          ~than:(b.(i) +. Float.min_float)
+          (Float.abs (y.(i) -. e)))
+      (Nx.to_array exact)
+  in
+  let compiled w x = Rune.jit' (Nx_quant.apply w) x in
+  near "eager" (Nx_quant.apply w x);
+  near "compiled on the GPU"
+    (compiled (Nx_quant.place S.on w) (Nx.place S.on x));
+  Compiled.here ();
+  near "compiled on the host" (compiled w x)
+
 let q8_0_rows =
   Windtrap.cases
     "a Q8_0 product of bfloat16 rows on each side of a tensor core's tile \
@@ -4250,6 +4277,10 @@ let () =
            @ q8_0_special
            @ [
                q8_0_rows;
+               Windtrap.cases
+                 "a float32 product by a bfloat16 matrix holds the bound, \
+                  eager and compiled"
+                 ~id:(Printf.sprintf "%d rows") [ 1; 7; 33; 512 ] float_rows;
                test
                  "a Q4_K weight by one row and a Q4_K stack by fewer rows than \
                   experts are one kernel each and hold the bound"

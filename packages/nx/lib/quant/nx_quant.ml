@@ -3,13 +3,14 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-type 'd t =
+type +'d t =
   | Mxfp4 of { codes : 'd Nx.uint8_t; scales : 'd Nx.uint8_t }
   | Mxfp4_blocks of { blocks : 'd Nx.uint8_t }
   | Q8_0 of { blocks : 'd Nx.uint8_t }
   | Q4_K of { blocks : 'd Nx.uint8_t }
   | Q6_K of { blocks : 'd Nx.uint8_t }
   | Iq4_nl of { blocks : 'd Nx.uint8_t }
+  | Float : { values : (float, 'b, 'd) Nx.t } -> 'd t
 
 let strf = Printf.sprintf
 
@@ -106,22 +107,44 @@ let iq4_nl blocks =
   check_blocks "Nx_quant.iq4_nl" "IQ4_NL" iq4_nl_bytes blocks;
   Iq4_nl { blocks }
 
+(* A float weight's values are float32 values, as every format's are, so that a
+   product sums them exactly at float32 and a decoding is a cast. *)
+let check_float fn values =
+  let dt = Nx.dtype values in
+  if not (Nx.Dtype.exact dt Nx.float32) then
+    invalid_arg
+      (strf
+         "%s: values of %s, which float32 does not hold exactly; read them at \
+          float32 with Nx.cast"
+         fn (Nx.Dtype.name dt));
+  let s = Nx.shape values in
+  if Array.length s < 2 then
+    invalid_arg
+      (strf "%s: values must have shape [...; n; k], got %s" fn (pp_shape s))
+
+let float values =
+  check_float "Nx_quant.float" values;
+  Float { values }
+
 (* A weight's last axis counts the blocks of one of its parts: MXFP4's scales,
-   one per group, or a GGUF format's bytes. *)
+   one per group, a GGUF format's bytes, or a float weight's values, a block of
+   one value each. *)
 let shape w =
-  let part, per, values =
-    match w with
-    | Mxfp4 { scales; _ } -> (scales, 1, mxfp4_group)
-    | Mxfp4_blocks { blocks } -> (blocks, mxfp4_block_bytes, mxfp4_group)
-    | Q8_0 { blocks } -> (blocks, q8_0_bytes, qk8_0)
-    | Q4_K { blocks } -> (blocks, q4_k_bytes, qk_k)
-    | Q6_K { blocks } -> (blocks, q6_k_bytes, qk_k)
-    | Iq4_nl { blocks } -> (blocks, iq4_nl_bytes, qk4_nl)
+  let counted part ~per ~values =
+    let s = Array.copy (Nx.shape part) in
+    let r = Array.length s in
+    s.(r - 1) <- s.(r - 1) / per * values;
+    s
   in
-  let s = Array.copy (Nx.shape part) in
-  let r = Array.length s in
-  s.(r - 1) <- s.(r - 1) / per * values;
-  s
+  match w with
+  | Mxfp4 { scales; _ } -> counted scales ~per:1 ~values:mxfp4_group
+  | Mxfp4_blocks { blocks } ->
+      counted blocks ~per:mxfp4_block_bytes ~values:mxfp4_group
+  | Q8_0 { blocks } -> counted blocks ~per:q8_0_bytes ~values:qk8_0
+  | Q4_K { blocks } -> counted blocks ~per:q4_k_bytes ~values:qk_k
+  | Q6_K { blocks } -> counted blocks ~per:q6_k_bytes ~values:qk_k
+  | Iq4_nl { blocks } -> counted blocks ~per:iq4_nl_bytes ~values:qk4_nl
+  | Float { values } -> counted values ~per:1 ~values:1
 
 (* Decoding. Every format decodes at float32, from bytes split into their blocks
    first. A split keeps a cut of [k] whose tiles divide the blocks, and any
@@ -426,6 +449,7 @@ let values = function
   | Q4_K { blocks } -> q4_k_values blocks
   | Q6_K { blocks } -> q6_k_values blocks
   | Iq4_nl { blocks } -> iq4_nl_values blocks
+  | Float { values } -> Nx.cast Nx.float32 values
 
 (* Composites *)
 
@@ -438,6 +462,7 @@ let parts = function
   | Q6_K { blocks }
   | Iq4_nl { blocks } ->
       [ P blocks ]
+  | Float { values } -> [ P values ]
 
 (* [f ()], the body of [by] over the weight [w], whose parts are named [w]
    and placed by {!place}, and [args]: a refusal inside names the argument
@@ -523,7 +548,8 @@ type 'd stored =
    its quants as int8 and its float16 scales as values, both read where they
    lie; Q6_K is its quants, unpacked and less 32, as int8 and its sub-blocks'
    scales as values. Each element times its scale is the value [dequant] gives,
-   exact in the sum. Any other weight is its values at float32: Q4_K's each
+   exact in the sum. A float weight is its values as stored, read where they
+   lie, exact in the sum. Any other weight is its values at float32: Q4_K's each
    formed once as [dequant] forms it ({!centred} sums bfloat16 and float16 rows
    that share a matrix), and an MXFP4 value past float32's range, which
    [dequant] makes infinite, would be finite at float64. *)
@@ -570,6 +596,8 @@ let stored ~wide ws w =
       let elements = q4_k_elements (split ~bytes:q4_k_bytes blocks) in
       let inner = [ k / qk_k; 4; 2; 32 ] in
       Stored { elements; inner; scales = None; blocks = [] }
+  | Float { values } ->
+      Stored { elements = values; inner = [ k ]; scales = None; blocks = [] }
   | Mxfp4 _ | Mxfp4_blocks _ | Q4_K _ | Iq4_nl _ ->
       Stored { elements = values w; inner = [ k ]; scales = None; blocks = [] }
 
@@ -763,7 +791,7 @@ let product ?sum ?init ~by ~acc ~out w ws x =
          && shared ws (Nx.shape x)
          && not (computes_now (Nx.zeros_at (Nx.beside x) Nx.int8 [| 0 |])) ->
       centred ?sum ?init ~by ~out x ws blocks
-  | Mxfp4 _ | Mxfp4_blocks _ | Q8_0 _ | Q4_K _ | Q6_K _ | Iq4_nl _ ->
+  | Mxfp4 _ | Mxfp4_blocks _ | Q8_0 _ | Q4_K _ | Q6_K _ | Iq4_nl _ | Float _ ->
       let wide = wide_acc acc in
       scaled ?sum ?init ~by ~acc ~out x ws (stored ~wide ws w)
 
@@ -811,14 +839,18 @@ let quantize_q8_0 x =
   let by = "Nx_quant.quantize_q8_0" in
   Nx.composite ~by [ Arg ("x", x) ] (fun () -> quantized x)
 
-(* [map f w] is [w] with [f] of each part. *)
-let map f = function
+(* A function of a weight's parts, whatever their dtype. *)
+type 'd part_map = { f : 'v 's. ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t }
+
+(* [map m w] is [w] with [m.f] of each part. *)
+let map { f } = function
   | Mxfp4 { codes; scales } -> Mxfp4 { codes = f codes; scales = f scales }
   | Mxfp4_blocks { blocks } -> Mxfp4_blocks { blocks = f blocks }
   | Q8_0 { blocks } -> Q8_0 { blocks = f blocks }
   | Q4_K { blocks } -> Q4_K { blocks = f blocks }
   | Q6_K { blocks } -> Q6_K { blocks = f blocks }
   | Iq4_nl { blocks } -> Iq4_nl { blocks = f blocks }
+  | Float { values } -> Float { values = f values }
 
 let take ~axis p w =
   let r = Array.length (shape w) in
@@ -827,14 +859,17 @@ let take ~axis p w =
     invalid_arg
       (strf "Nx_quant.take: axis %d out of bounds for a weight of %d axes" axis
          r);
-  if a = r - 1 then
+  (* A float weight's block is one value, which a gather cuts nowhere. *)
+  let one_value = match w with Float _ -> true | _ -> false in
+  if a = r - 1 && not one_value then
     invalid_arg
       (strf
          "Nx_quant.take: axis %d is the weight's last axis, which a gather \
           would cut across blocks"
          axis);
-  composite ~by:"Nx_quant.take" w [ Arg ("p", p) ] (fun () ->
-      map (Nx.take ~axis:a p) w)
+  composite ~by:"Nx_quant.take" w
+    [ Arg ("p", p) ]
+    (fun () -> map { f = (fun t -> Nx.take ~axis:a p t) } w)
 
 (* Experts *)
 
@@ -891,6 +926,7 @@ let experts_cut w =
   | Q6_K { blocks }
   | Iq4_nl { blocks } ->
       cut blocks
+  | Float { values } -> cut values
 
 (* Whether [t] lies whole on each of its devices. *)
 let whole t =
@@ -911,7 +947,7 @@ let whole t =
 let gathers ~wide ~now w =
   match w with
   | Mxfp4 _ -> wide
-  | Q8_0 _ | Q6_K _ -> false
+  | Q8_0 _ | Q6_K _ | Float _ -> false
   | Q4_K _ -> wide || now ()
   | Mxfp4_blocks _ | Iq4_nl _ -> true
 
@@ -1014,6 +1050,11 @@ let walk c w =
   | Iq4_nl { blocks = b } ->
       case c "iq4_nl";
       Iq4_nl { blocks = blocks "IQ4_NL" iq4_nl_bytes b }
+  | Float { values } ->
+      case c "float";
+      let values = field c "values" tensor values in
+      check_float fn values;
+      Float { values }
 
 let place p w = Nx.Ptree.place_fixed walk p w
 
@@ -1047,8 +1088,25 @@ let read (type v s d) (x : (v, s, d) Nx.t) : (v, s, d) read =
       | Some (Exchanged w) -> Packed { w; exchanged = true }
       | Some _ | None -> Elements)
 
-(* A format's name in a refusal. *)
-let format_names = [| "MXFP4"; "Q8_0"; "Q4_K"; "Q6_K"; "IQ4_NL" |]
+(* A format's name in a refusal: a block format's, then a float weight's by its
+   dtype, in [format]'s order. *)
+let format_names =
+  [|
+    "MXFP4";
+    "Q8_0";
+    "Q4_K";
+    "Q6_K";
+    "IQ4_NL";
+    Nx.Dtype.name Nx.float32;
+    Nx.Dtype.name Nx.float16;
+    Nx.Dtype.name Nx.bfloat16;
+    Nx.Dtype.name Nx.float8_e4m3fn;
+    Nx.Dtype.name Nx.float8_e5m2;
+    Nx.Dtype.name Nx.float4_e2m1fn;
+  |]
+
+(* The block formats, whose names come first. *)
+let block_formats = 5
 
 let format = function
   | Mxfp4 _ | Mxfp4_blocks _ -> 0
@@ -1056,16 +1114,26 @@ let format = function
   | Q4_K _ -> 2
   | Q6_K _ -> 3
   | Iq4_nl _ -> 4
+  | Float { values } -> (
+      match Nx.dtype values with
+      | Float32 -> 5
+      | Float16 -> 6
+      | Bfloat16 -> 7
+      | Float8_e4m3fn -> 8
+      | Float8_e5m2 -> 9
+      | Float4_e2m1fn -> 10
+      | Float64 -> assert false (* [check_float] refuses it. *))
 
-(* The first part of [w], whose placement is the matrix's. *)
-let first_part = function
-  | Mxfp4 { codes; _ } -> codes
+(* The placement of [w]'s first part, the matrix's. *)
+let part_placement = function
+  | Mxfp4 { codes; _ } -> Nx.placement codes
   | Mxfp4_blocks { blocks }
   | Q8_0 { blocks }
   | Q4_K { blocks }
   | Q6_K { blocks }
   | Iq4_nl { blocks } ->
-      blocks
+      Nx.placement blocks
+  | Float { values } -> Nx.placement values
 
 (* The weight's axis that axis [i] of its matrix of [r] axes reads. *)
 let weight_axis ~exchanged r i =
@@ -1113,7 +1181,10 @@ let read_product (type v s a b d) ~by ~sum ~acc ~(out : (v, s) Nx.dtype)
   | [ (ix, iw) ] when iw = r - 1 ->
       let pairs = List.map pair (Iarray.to_list batch) in
       let one = List.exists (fun (_, j) -> j = r - 2) pairs in
-      let w = if one then map (Nx.unsqueeze ~axes:[ r - 1 ]) w else w in
+      let w =
+        if one then map { f = (fun t -> Nx.unsqueeze ~axes:[ r - 1 ] t) } w
+        else w
+      in
       let ws = shape w in
       let lw = Array.length ws - 2 in
       let xs = Nx.shape x in
@@ -1205,22 +1276,28 @@ let byte_positions idx part =
    [dt]: [None] unless it gathers whole rows of inputs, along another axis at
    positions constant along the inputs'. Each part is gathered at the positions,
    as {!take} gathers it, and the rows are then decoded. An exchanged matrix is
-   gathered with its inputs' axis last and exchanged back. *)
+   gathered with its inputs' axis last and exchanged back. A float weight's
+   block is one value, so any positions gather its values along any axis. *)
 let gathered (type b d) ~by ~exchanged axis (idx : d Nx.int64_t)
     (dt : (float, b) Nx.dtype) (w : d t) : (float, b, d) Nx.t option =
-  let r = Array.length (shape w) and ri = Nx.ndim idx in
-  let inputs =
-    if not exchanged then ri - 1 else if axis = r - 1 then r - 2 else ri - 2
-  in
-  let axis = weight_axis ~exchanged r axis in
-  if axis = r - 1 || not (constant idx inputs) then None
-  else
-    let idx = if exchanged then Nx.moveaxis inputs (-1) idx else idx in
-    let part t =
-      Nx.Prim.eval ~by (Gather { axis; idx = byte_positions idx t; x = t })
-    in
-    let y = Nx.cast dt (values (map part w)) in
-    Some (if exchanged then Nx.moveaxis (-1) inputs y else y)
+  match w with
+  | Float { values } ->
+      let x = if exchanged then Nx.matrix_transpose values else values in
+      Some (Nx.cast dt (Nx.Prim.eval ~by (Gather { axis; idx; x })))
+  | Mxfp4 _ | Mxfp4_blocks _ | Q8_0 _ | Q4_K _ | Q6_K _ | Iq4_nl _ ->
+      let r = Array.length (shape w) and ri = Nx.ndim idx in
+      let inputs =
+        if not exchanged then ri - 1 else if axis = r - 1 then r - 2 else ri - 2
+      in
+      let axis = weight_axis ~exchanged r axis in
+      if axis = r - 1 || not (constant idx inputs) then None
+      else
+        let idx = if exchanged then Nx.moveaxis inputs (-1) idx else idx in
+        let part t =
+          Nx.Prim.eval ~by (Gather { axis; idx = byte_positions idx t; x = t })
+        in
+        let y = Nx.cast dt (values (map { f = part } w)) in
+        Some (if exchanged then Nx.moveaxis (-1) inputs y else y)
 
 (* Whether [p] exchanges the last two of [r] axes and keeps the others. *)
 let exchanges r p =
@@ -1229,7 +1306,7 @@ let exchanges r p =
   && Iarray.length p = r
   && List.for_all (fun i -> Iarray.get p i = at i) (List.init r Fun.id)
 
-(* Whether [w] and [w'] are of one format. *)
+(* Whether [w] and [w'] are of one format, float weights of one dtype. *)
 let same_format (type d) (w : d t) (w' : d t) =
   match (w, w') with
   | Mxfp4 _, Mxfp4 _
@@ -1239,6 +1316,8 @@ let same_format (type d) (w : d t) (w' : d t) =
   | Q6_K _, Q6_K _
   | Iq4_nl _, Iq4_nl _ ->
       true
+  | Float { values }, Float { values = v } ->
+      Nx.Dtype.equal (Nx.dtype values) (Nx.dtype v)
   | _ -> false
 
 (* [join ~axis w ws] is [w] then [ws], all of [w]'s format, joined along [axis]:
@@ -1254,7 +1333,7 @@ let join ~axis w ws =
     | Q6_K { blocks }
     | Iq4_nl { blocks } ->
         blocks
-    | Mxfp4 _ -> assert false
+    | Mxfp4 _ | Float _ -> assert false
   in
   match w with
   | Mxfp4 _ ->
@@ -1269,6 +1348,16 @@ let join ~axis w ws =
   | Q4_K _ -> Q4_K { blocks = cat blocks }
   | Q6_K _ -> Q6_K { blocks = cat blocks }
   | Iq4_nl _ -> Iq4_nl { blocks = cat blocks }
+  | Float { values } ->
+      let like (type b) (values : (float, b, _) Nx.t) w : (float, b, _) Nx.t =
+        match w with
+        | Float { values = v } -> (
+            match Nx.Dtype.equal_witness (Nx.dtype values) (Nx.dtype v) with
+            | Some Equal -> v
+            | None -> assert false)
+        | _ -> assert false
+      in
+      Float { values = cat (like values) }
 
 (* The axis along which the regions of [pieces] tile [shape] in order, each
    whole along every other axis, if there is one. *)
@@ -1303,6 +1392,10 @@ let unchanged (type d) (w : d t) (w' : d t) =
   | Q6_K { blocks }, Q6_K { blocks = b }
   | Iq4_nl { blocks }, Iq4_nl { blocks = b } ->
       blocks == b
+  | Float { values }, Float { values = v } -> (
+      match Nx.Dtype.equal_witness (Nx.dtype values) (Nx.dtype v) with
+      | Some Equal -> values == v
+      | None -> false)
   | _ -> false
 
 type representations = {
@@ -1313,14 +1406,18 @@ type representations = {
 
 let rec representations =
   lazy
-    (Array.map
-       (fun format ->
+    (Array.mapi
+       (fun i format ->
+         (* A float weight's block is one value, which any gather reads. *)
+         let take =
+           if i < block_formats then "Nx.take along another axis" else "Nx.take"
+         in
          let refusal =
            strf
-             "a packed matrix (%s) is read by products over its inputs, \
-              Nx.take along another axis and Nx.concatenate with matrices of \
-              its format; decode it with Nx_quant.dequant"
-             format
+             "a packed matrix (%s) is read by products over its inputs, %s and \
+              Nx.concatenate with matrices of its format; decode it with \
+              Nx_quant.dequant"
+             format take
          in
          let name = "Nx_quant.matrix"
          and walk : Nx.Prim.walker = { walk = rewalk }
@@ -1342,7 +1439,7 @@ and stamp : type b d.
 and matrix : type b d. (float, b) Nx.dtype -> d t -> (float, b, d) Nx.t =
  fun dt w ->
   let layout = Nx_array.Layout.contiguous (Iarray.of_array (shape w)) in
-  let placement = Nx.placement (first_part w) in
+  let placement = part_placement w in
   stamp { dtype = dt; layout; placement } ~exchanged:false w
 
 and rewalk : type v s w r a b d e.
@@ -1364,7 +1461,7 @@ and rewalk : type v s w r a b d e.
          fold or a flatten rebuilds nothing. *)
       match
         ( Nx.Dtype.equal_witness (Nx.dtype x) dt,
-          Nx.Placement.same (Nx.placement x) (Nx.placement (first_part w')) )
+          Nx.Placement.same (Nx.placement x) (part_placement w') )
       with
       | Some Equal, Some Equal when unchanged w w' -> x
       | _ -> matrix dt w')
@@ -1413,6 +1510,7 @@ and alive : type d. by:string -> d t -> unit =
   | Q6_K { blocks }
   | Iq4_nl { blocks } ->
       admit ~by blocks
+  | Float { values } -> admit ~by values
 
 (* nx's assembly of [pieces] into [shape], at [dt]: [None] unless the pieces
    tile one axis and each is a matrix, which then join. A matrix whose last two

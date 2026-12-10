@@ -65,6 +65,7 @@ let format_of (w : _ Nx_quant.t) =
   | Q4_K _ -> Q4_K
   | Q6_K _ -> Q6_K
   | Iq4_nl _ -> Iq4_nl
+  | Float _ -> fail "format_of: a float weight, of no block format"
 
 let u8 shape b = Nx.create Nx.uint8 shape b
 
@@ -226,6 +227,7 @@ let values (w : _ Nx_quant.t) =
   | Q4_K { blocks } -> gguf_values q4_k_block 144 blocks
   | Q6_K { blocks } -> gguf_values q6_k_block 210 blocks
   | Iq4_nl { blocks } -> gguf_values iq4_nl_block 18 blocks
+  | Float { values } -> Nx.to_array (Nx.cast Nx.float64 values)
 
 (* A float dtype and the rounding of a float32 value to it. *)
 type fdt = F : { dtype : (float, 'b) Nx.dtype; round : float -> float } -> fdt
@@ -315,14 +317,20 @@ let parts (w : 'd Nx_quant.t) : 'd Nx.uint8_t list =
   | Q6_K { blocks }
   | Iq4_nl { blocks } ->
       [ blocks ]
+  | Float _ -> fail "parts: a float weight, of no bytes"
 
 let description = Nx.Ptree.v Nx_quant.walk
 
-let pp_weight ppf (view, w) =
-  Format.fprintf ppf "@[<v>%a %a, %s" pp_format (format_of w) pp_shape
-    (Nx_quant.shape w) view;
-  List.iter (fun t -> Format.fprintf ppf "@,%a" Nx.pp t) (parts w);
-  Format.fprintf ppf "@]"
+let pp_weight ppf (view, (w : _ Nx_quant.t)) =
+  match w with
+  | Float { values } ->
+      Format.fprintf ppf "@[<v>%a %a, %s@,%a@]" D.pp (Nx.dtype values) pp_shape
+        (Nx_quant.shape w) view Nx.pp values
+  | Mxfp4 _ | Mxfp4_blocks _ | Q8_0 _ | Q4_K _ | Q6_K _ | Iq4_nl _ ->
+      Format.fprintf ppf "@[<v>%a %a, %s" pp_format (format_of w) pp_shape
+        (Nx_quant.shape w) view;
+      List.iter (fun t -> Format.fprintf ppf "@,%a" Nx.pp t) (parts w);
+      Format.fprintf ppf "@]"
 
 (* MXFP4 scale bytes at the overflow, subnormal and NaN corners too. *)
 let e8m0 =
@@ -1837,9 +1845,10 @@ let decodes_law (f, f64, e, n, ids, held) =
    default; ids of shape [[| p |]] or [[| p; t |]], in range, at and past both
    bounds, or all one expert; and an input of a row per position, or one row
    for all of them. *)
-let draw_experts ?(format = Gen.frequency [ (3, mxfp4); (1, format) ]) () =
+let draw_experts ?(format = Gen.frequency [ (3, mxfp4); (1, format) ])
+    ?(draw = fun lead -> weight ~lead ~format ()) () =
   let open Gen in
-  let* view, w = weight ~lead:(map (fun e -> [ e ]) (extent 4)) ~format () in
+  let* view, w = draw (map (fun e -> [ e ]) (extent 4)) in
   let lead, _, k = dims w in
   let e = lead.(0) in
   let in_range = map Int64.of_int (int_range 0 (max 0 (e - 1))) in
@@ -3151,6 +3160,7 @@ let placement_group =
             | Q4_K { blocks } -> Nx_quant.q4_k (pad 144 blocks)
             | Q6_K { blocks } -> Nx_quant.q6_k (pad 210 blocks)
             | Iq4_nl { blocks } -> Nx_quant.iq4_nl (pad 18 blocks)
+            | Float _ -> fail "a weight of a block format expected"
           in
           let x' = Nx.pad [| (0, 0); (0, bv) |] 0. x in
           let y =
@@ -4717,6 +4727,385 @@ let matrix_group =
             (parts_of scaled));
     ]
 
+(* Float weights *)
+
+(* The float dtypes float32 holds exactly, a float weight's. *)
+let stored = List.filter (fun (F d) -> D.name d.dtype <> "float64") fdts
+
+(* A float weight's values, at its view. *)
+type float_values =
+  | Fv : { view : string; values : (float, 'b, Nx.host) Nx.t } -> float_values
+
+let pp_float_values ppf (Fv { view; values }) =
+  pp_weight ppf (view, Nx_quant.float values)
+
+(* Values of [shape] at [at], NaN, infinities and [-0.] among them: contiguous,
+   the exchange of a contiguous array, flipped, or broadcast along their first
+   axis. *)
+let values_at (F d) shape =
+  let open Gen in
+  let r = Array.length shape in
+  let+ xs = array ~size:(constant (Array.fold_left ( * ) 1 shape)) entry
+  and+ view =
+    of_list ~pp:Format.pp_print_string
+      [ "contiguous"; "exchanged"; "flipped"; "broadcast" ]
+  in
+  let made s = Nx.cast d.dtype (Nx.create Nx.float64 s xs) in
+  match view with
+  | "exchanged" ->
+      let s = Array.copy shape in
+      s.(r - 2) <- shape.(r - 1);
+      s.(r - 1) <- shape.(r - 2);
+      Fv { view; values = Nx.matrix_transpose (made s) }
+  | "flipped" -> Fv { view; values = Nx.flip (made shape) }
+  | "broadcast" when r >= 3 && shape.(0) > 0 ->
+      let first = Nx.R (0, 1) :: List.init (r - 1) (fun _ -> Nx.A) in
+      Fv { view; values = Nx.broadcast_to shape (Nx.slice first (made shape)) }
+  | _ -> Fv { view = "contiguous"; values = made shape }
+
+(* Values of [[| lead…; n; k |]], [lead] drawn by [lead], at a dtype of
+   [stored], as {!values_at} draws them. *)
+let float_values ?(lead = Gen.list ~size:(Gen.int_range 0 2) (extent 3)) () =
+  let open Gen in
+  with_pp pp_float_values
+    (let* lead, n, k = triple lead (extent 4) (extent 9) in
+     let* at = of_list ~pp:pp_fdt stored in
+     values_at at (Array.of_list (lead @ [ n; k ])))
+
+let float_products =
+  let open Gen in
+  with_pp
+    (fun ppf (v, X { x; _ }, init, sum) ->
+      Format.fprintf ppf "@[<v>%a@,x %a@,init %b, sum %b@]" pp_float_values v
+        Nx.pp x init sum)
+    (let* (Fv { values; _ } as v) = float_values () in
+     let lead, _, k = dims (Nx_quant.float values) in
+     let+ x = input ~batch:lead ~inputs:k () and+ init = bool and+ sum = bool in
+     (v, x, init, sum))
+
+(* A float weight's product holds {!Nx.contract}'s bound over its values, and
+   its matrix's reads are that product, bit for bit. *)
+let float_product_law (Fv { view; values }, X { at; x }, init, sum) =
+  let w = Nx_quant.float values in
+  let lead, n, k = dims w in
+  List.iter
+    (fun (F d) ->
+      let name = D.name d.dtype in
+      cover ("values of " ^ name) (D.name (Nx.dtype values) = name))
+    stored;
+  cover "float64 rows" (D.name (Nx.dtype x) = "float64");
+  cover "a view of the values" (view <> "contiguous");
+  cover "a stack" (Array.length lead > 0);
+  cover "no input" (k = 0);
+  cover "a value that is not finite"
+    (Array.exists
+       (fun v -> not (Float.is_finite v))
+       (Nx.to_array (Nx.cast Nx.float64 values)));
+  let dt = Nx.dtype x in
+  let m = Nx_quant.matrix dt w in
+  let y = Nx_quant.apply w x in
+  applied ~at w x y;
+  reads ~msg:"Nx.matmul by its exchange"
+    (fun () -> y)
+    (fun () -> Nx.matmul x (Nx.matrix_transpose m));
+  if Array.length lead = 0 then begin
+    let init =
+      if init then
+        Some (Nx.cast dt (Nx.arange_f Nx.float32 0. (float_of_int n) 1.))
+      else None
+    in
+    let direct () = Nx_quant.apply ~sum ?init w x in
+    let second, first = linear_patterns (Nx.ndim x) in
+    reads ~msg:"the matrix second" direct (fun () ->
+        Nx.contract dt ~sum ?init second x m);
+    reads ~msg:"the matrix first" direct (fun () ->
+        Nx.contract dt ~sum ?init first m x)
+  end
+
+let float_experts =
+  let open Gen in
+  let draw lead =
+    let+ (Fv { view; values }) = float_values ~lead () in
+    (view, Nx_quant.float values)
+  in
+  with_pp pp_experts (draw_experts ~draw ())
+
+(* A float stack's routed product holds the bound of each row's product, and its
+   exchange's segmented product is that product, bit for bit. *)
+let float_experts_law (_, w, ids, X { at; x }) =
+  let e = (Nx_quant.shape w).(0) in
+  cover "an id out of range"
+    (Array.exists (fun i -> i < 0L || i >= Int64.of_int e) (Nx.to_array ids));
+  cover "no position" (Nx.numel ids = 0);
+  let y = Nx_quant.apply_experts ~ids w x in
+  routed_rows ~at w ids x (flat64 y);
+  let m = Nx_quant.matrix (Nx.dtype x) w in
+  reads ~msg:"Nx.matmul_segments by its exchange"
+    (fun () -> y)
+    (fun () -> Nx.matmul_segments ids x (Nx.swapaxes 1 2 m))
+
+(* Positions along an axis of [d]: in range and its neighbours outside, of one
+   axis or two. *)
+let float_takes =
+  let open Gen in
+  with_pp
+    (fun ppf (v, axis, p, F d) ->
+      Format.fprintf ppf "@[<v>%a@,axis %d at %a, read at %a@]" pp_float_values
+        v axis Nx.pp p D.pp d.dtype)
+    (let* (Fv { values; _ } as v) = float_values () in
+     let r = Nx.ndim values in
+     let* axis = int_range 0 (r - 1) in
+     let d = Nx.dim axis values in
+     let* shape =
+       one_of
+         [
+           map (fun p -> [| p |]) (int_range 0 4);
+           map (fun (a, b) -> [| a; b |]) (pair (int_range 1 2) (int_range 1 3));
+         ]
+     in
+     let+ ps =
+       array ~size:(constant (Array.fold_left ( * ) 1 shape)) (int_range (-1) d)
+     and+ at = fdt in
+     (v, axis, Nx.create Nx.int64 shape (Array.map Int64.of_int ps), at))
+
+(* A gather from a float weight, by take or by its matrix, along any axis, its
+   inputs' too, is the gather of its values. *)
+let float_take_law (Fv { values; _ }, axis, p, F d) =
+  let r = Nx.ndim values in
+  let k = Nx.dim (-1) values in
+  cover "along the inputs" (axis = r - 1);
+  cover "along the rows" (axis = r - 2);
+  cover "along a leading axis" (axis < r - 2);
+  cover "a position out of range"
+    (Array.exists
+       (fun i -> i < 0L || i >= Int64.of_int (Nx.dim axis values))
+       (Nx.to_array p));
+  cover "positions of two axes" (Nx.ndim p = 2);
+  let w = Nx_quant.float values in
+  let value y = (Nx.shape y, bits y) in
+  let value_t = pair (array int) (array int64) in
+  let expected = Nx.cast d.dtype (Nx.take ~axis p values) in
+  equal ~msg:"Nx_quant.take" value_t (value expected)
+    (value (Nx_quant.dequant d.dtype (Nx_quant.take ~axis p w)));
+  let m = Nx_quant.matrix d.dtype w in
+  equal ~msg:"Nx.take of its matrix" value_t (value expected)
+    (value (Nx.take ~axis p m));
+  (* The exchange's axes swap the last two. *)
+  let axis' =
+    if axis = r - 1 then r - 2 else if axis = r - 2 then r - 1 else axis
+  in
+  cover "of the exchange along its inputs" (axis' = r - 1 && k > 0);
+  equal ~msg:"Nx.take of its exchange" value_t
+    (value
+       (Nx.cast d.dtype (Nx.take ~axis:axis' p (Nx.matrix_transpose values))))
+    (value (Nx.take ~axis:axis' p (Nx.matrix_transpose m)))
+
+(* Float weights of one dtype, drawn as {!values_at} draws them, whose shapes
+   differ along one axis alone, the axis of their join, and a dtype to read them
+   at. *)
+let float_joins =
+  let open Gen in
+  with_pp
+    (fun ppf (axis, vs, F d) ->
+      Format.fprintf ppf "@[<v>joined along axis %d at %a" axis D.pp d.dtype;
+      List.iter (fun v -> Format.fprintf ppf "@,%a" pp_float_values v) vs;
+      Format.fprintf ppf "@]")
+    (let* lead = list ~size:(int_range 0 2) (extent 3) in
+     let r = List.length lead + 2 in
+     let* axis, n, k, at =
+       quad
+         (int_range 0 (r - 1))
+         (extent 4) (extent 5)
+         (of_list ~pp:pp_fdt stored)
+     in
+     let piece =
+       let* e = extent 4 in
+       let s = Array.of_list (lead @ [ n; k ]) in
+       s.(axis) <- e;
+       values_at at s
+     in
+     let+ vs = list ~size:(int_range 1 3) piece and+ read = fdt in
+     (axis, vs, read))
+
+(* The join of float matrices of one dtype is the matrix of their joined
+   values. *)
+let float_join_law (axis, vs, F d) =
+  let r = match vs with Fv { values; _ } :: _ -> Nx.ndim values | [] -> 0 in
+  cover "along a leading axis" (axis < r - 2);
+  cover "along the rows" (axis = r - 2);
+  cover "along the inputs" (axis = r - 1);
+  cover "a view" (List.exists (fun (Fv { view; _ }) -> view <> "contiguous") vs);
+  cover "a value that is not finite"
+    (List.exists
+       (fun (Fv { values; _ }) ->
+         Array.exists
+           (fun v -> not (Float.is_finite v))
+           (Nx.to_array (Nx.cast Nx.float64 values)))
+       vs);
+  cover "read at float64" (D.name d.dtype = "float64");
+  let ws = List.map (fun (Fv { values; _ }) -> Nx_quant.float values) vs in
+  let joined = Nx.concatenate ~axis (List.map (Nx_quant.matrix d.dtype) ws) in
+  let w = require_some ~msg:"a matrix" (Nx_quant.find joined) in
+  let expected =
+    Nx.concatenate ~axis (List.map (Nx_quant.dequant d.dtype) ws)
+  in
+  equal ~msg:"its values"
+    (pair (array int) (array int64))
+    (Nx.shape expected, bits expected)
+    (Nx.shape joined, bits (Nx_quant.dequant d.dtype w))
+
+let float_group =
+  let bf16 shape =
+    Nx.cast Nx.bfloat16
+      (Nx.init Nx.float32 shape (fun i ->
+           sin (float_of_int (Array.fold_left ( + ) 1 i))))
+  in
+  group "float"
+    [
+      prop ~count:300
+        "a product holds the contraction's bound over the values, and its \
+         matrix's reads are it, bit for bit"
+        float_products float_product_law;
+      prop ~count:200
+        "a routed product holds each row's bound, and Nx.matmul_segments by \
+         its exchange is it, bit for bit"
+        float_experts float_experts_law;
+      prop ~count:300
+        "a gather along any axis at any positions is the gather of its values"
+        float_takes float_take_law;
+      prop ~count:200
+        "Nx.concatenate of matrices of one dtype joins their values" float_joins
+        float_join_law;
+      cases "dequant is the values at each dtype, bit for bit"
+        ~id:(fun (F d) -> D.name d.dtype)
+        fdts
+        (fun (F d) ->
+          let x = bf16 [| 2; 3; 5 |] in
+          equal (array int64)
+            (bits (Nx.cast d.dtype x))
+            (bits (Nx_quant.dequant d.dtype (Nx_quant.float x))));
+      test "a cut along the inputs falls between its blocks" (fun () ->
+          let x = bf16 [| 3; 8 |] and rows = random_floats [| 2; 8 |] in
+          let w = Nx_quant.float x in
+          let placed = Nx_quant.place (Mem.split ~axis:1) w in
+          equal ~msg:"its values" (array int64)
+            (bits (Nx_quant.dequant Nx.float32 w))
+            (bits (Nx_quant.dequant Nx.float32 placed));
+          applied ~at:f32 w rows (Nx_quant.apply placed (Nx.place Mem.on rows)));
+      test "a cast, a placement and a walk keep its values' dtype" (fun () ->
+          let x = bf16 [| 3; 4 |] in
+          let m = Nx_quant.matrix Nx.float32 (Nx_quant.float x) in
+          let c = Nx.cast Nx.float64 m in
+          equal ~msg:"cast's dtype" string "float64" (D.name (Nx.dtype c));
+          (match Nx_quant.find c with
+          | Some (Float { values }) ->
+              equal ~msg:"cast's values" string "bfloat16"
+                (D.name (Nx.dtype values))
+          | Some _ | None -> fail "the cast is no float matrix");
+          equal ~msg:"its visits" (list string)
+            [
+              "m: case \"Nx_quant.matrix float32\"";
+              "m: case \"float\"";
+              "m.values: a leaf";
+            ]
+            (visited (held ()) { Held.m });
+          let { Held.m = placed } =
+            Nx.Ptree.place (module Held) Mem.on { Held.m }
+          in
+          match Nx_quant.find placed with
+          | Some (Float { values }) ->
+              equal ~msg:"placed" (placement ()) Mem.on (Nx.placement values);
+              equal ~msg:"placed values' dtype" string "bfloat16"
+                (D.name (Nx.dtype values))
+          | Some _ | None -> fail "the placed leaf is no float matrix");
+      test "find gives the weight of its values" (fun () ->
+          let x = bf16 [| 3; 4 |] in
+          let m = Nx_quant.matrix Nx.float32 (Nx_quant.float x) in
+          match Nx_quant.find m with
+          | Some (Float { values }) ->
+              equal ~msg:"its values" (array int64) (bits x) (bits values)
+          | Some _ | None -> fail "no float weight");
+      test "Nx.take_along_axis of its matrix gathers its values" (fun () ->
+          let x = bf16 [| 3; 5 |] in
+          let m = Nx_quant.matrix Nx.float32 (Nx_quant.float x) in
+          let p =
+            Nx.create Nx.int64 [| 2; 5 |]
+              (Array.init 10 (fun i -> Int64.of_int ((i * 7 mod 5) - 1)))
+          in
+          equal (array int64)
+            (bits (Nx.cast Nx.float32 (Nx.take_along_axis ~axis:0 p x)))
+            (bits (Nx.take_along_axis ~axis:0 p m)));
+      test "refuses float64 values and values of one axis" (fun () ->
+          raises
+            (Invalid_argument
+               "Nx_quant.float: values of float64, which float32 does not hold \
+                exactly; read them at float32 with Nx.cast") (fun () ->
+              Nx_quant.float (Nx.zeros Nx.float64 [| 2; 2 |]));
+          raises
+            (Invalid_argument
+               "Nx_quant.float: values must have shape [...; n; k], got [4]")
+            (fun () -> Nx_quant.float (Nx.zeros Nx.bfloat16 [| 4 |])));
+      test "Nx.concatenate refuses matrices of two dtypes, naming both"
+        (fun () ->
+          let a = Nx_quant.matrix Nx.float32 (Nx_quant.float (bf16 [| 2; 4 |]))
+          and b =
+            Nx_quant.matrix Nx.float32
+              (Nx_quant.float (Nx.cast Nx.float16 (bf16 [| 2; 4 |])))
+          in
+          raises
+            (Invalid_argument
+               "Nx.concatenate: packed matrices join within one format, got \
+                bfloat16 and float16; decode them with Nx_quant.dequant")
+            (fun () -> Nx.concatenate ~axis:0 [ a; b ]));
+      test "Nx.concatenate refuses a float matrix beside a Q8_0 one" (fun () ->
+          let a = Nx_quant.matrix Nx.float32 (Nx_quant.float (bf16 [| 2; 32 |]))
+          and b =
+            Nx_quant.matrix Nx.float32 (random_weight ~format:Q8_0 [| 2; 32 |])
+          in
+          raises
+            (Invalid_argument
+               "Nx.concatenate: packed matrices join within one format, got \
+                bfloat16 and Q8_0; decode them with Nx_quant.dequant")
+            (fun () -> Nx.concatenate ~axis:0 [ a; b ]));
+      (* The source's values donated and written over in place: a copy that
+         shared their memory would read the new values. *)
+      test "Nx.copy is the matrix of a copy of its values" (fun () ->
+          let x = bf16 [| 3; 4 |] in
+          let expected = bits x in
+          let m = Nx_quant.matrix Nx.float32 (Nx_quant.float x) in
+          let c = Nx.copy m in
+          equal ~msg:"its dtype" string "float32" (D.name (Nx.dtype c));
+          let values =
+            match Nx_quant.find c with
+            | Some (Float { values }) -> Nx.cast Nx.bfloat16 values
+            | Some _ | None -> fail "the copy is no float matrix"
+          in
+          equal ~msg:"its values" (array int64) expected (bits values);
+          let s = held () in
+          let { Held.m = given } = Nx.Ptree.donate s { Held.m } in
+          ignore (Nx.Ptree.map s (fun _ a -> Nx.neg a) { Held.m = given });
+          equal ~msg:"its values, after the source's are written over"
+            (array int64) expected (bits values));
+      cases "every other function raises under its own name, naming its dtype"
+        ~id:(fun (Other (by, _)) -> by)
+        (List.filter
+           (fun (Other (by, _)) ->
+             by <> "Nx.take" && by <> "Nx.take_along_axis")
+           others)
+        (fun (Other (by, f)) ->
+          let m =
+            Nx_quant.matrix Nx.float32 (Nx_quant.float (bf16 [| 3; 256 |]))
+          in
+          raises
+            (Invalid_argument
+               (Printf.sprintf
+                  "%s: a packed matrix (bfloat16) is read by products over its \
+                   inputs, Nx.take and Nx.concatenate with matrices of its \
+                   format; decode it with Nx_quant.dequant"
+                  by))
+            (fun () -> f m));
+    ]
+
 let () =
   exit
     (run "nx quant"
@@ -4731,4 +5120,5 @@ let () =
          take_group;
          walk_group;
          matrix_group;
+         float_group;
        ])
