@@ -29,6 +29,10 @@
    two largest logits lie within [tolerance] of each other: there the order of
    the sums of a batched step may choose either.
 
+   With [--prompts DIR], each workload's prompts are written to
+   [DIR/<workload>.txt], one request a line, its token ids separated by spaces,
+   for the other side of the comparison to read.
+
    The run holds the model's 13.8 GB of weights, which no test run can, so it is
    outside the bench suite: run it by hand on a GPU, with the weights in raven's
    cache (README.md says how to fetch them):
@@ -68,6 +72,17 @@ let prompts ~seed ~requests ~vocab workload =
         ids)
   in
   prompts
+
+let write_prompts dir workload prompts =
+  let file = Filename.concat dir (workload_name workload ^ ".txt") in
+  Out_channel.with_open_text file (fun oc ->
+      Array.iter
+        (fun ids ->
+          Out_channel.output_string oc
+            (String.concat " " (Array.to_list (Array.map string_of_int ids)));
+          Out_channel.output_char oc '\n')
+        prompts);
+  Printf.printf "%s prompts: %s\n%!" (workload_name workload) file
 
 let checked ~seed ~requests n =
   let st = Random.State.make [| seed; 1 |] in
@@ -237,6 +252,7 @@ let () =
   and rows = ref "64,256"
   and workloads = ref "random,shared" in
   let memory = ref 12. and width = ref 2048 and checks = ref 16 in
+  let dir = ref "" in
   Arg.parse
     [
       ( "--repo",
@@ -258,6 +274,9 @@ let () =
       ("--memory", Arg.Set_float memory, "GiB for the pools (default 12)");
       ("--width", Arg.Set_int width, "Columns of the tables (default 2048)");
       ("--checked", Arg.Set_int checks, "Requests decoded alone (default 16)");
+      ( "--prompts",
+        Arg.Set_string dir,
+        "A directory to write each workload's prompts to (default none)" );
     ]
     (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
     "serve_bench.exe [OPTION]…";
@@ -274,6 +293,12 @@ let () =
     Gpt_oss.config_of_json
       (Kaun_hf.load_config ~offline:true ~revision:!revision !repo)
   in
+  if !dir <> "" then
+    List.iter
+      (fun w ->
+        write_prompts !dir w
+          (prompts ~seed:!seed ~requests:!requests ~vocab:cfg.vocab_size w))
+      workloads;
   let weights =
     Kaun_hf.load_safetensors ~offline:true ~revision:!revision !repo
   in
