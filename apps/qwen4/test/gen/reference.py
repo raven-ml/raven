@@ -4,7 +4,12 @@
 #   "torch==2.15.0",
 #   "transformers==5.27.0",
 #   "safetensors==0.8.0",
+#   "llama-cpp-scripts @ git+https://github.com/ggml-org/llama.cpp@7b9a6d7ec0d29416186e768d3e8c3800f7f06821",
 # ]
+#
+# [tool.uv]
+# # llama.cpp pins transformers 4.57.6, which has no Qwen4.
+# override-dependencies = ["transformers==5.27.0"]
 #
 # [tool.uv.sources]
 # torch = { index = "pytorch-cpu" }
@@ -18,7 +23,8 @@
 
     CUDA_VISIBLE_DEVICES= uv run apps/qwen4/test/gen/reference.py [--check]
 
-Writes test/checkpoints/<name>/ (config.json, model.safetensors) and
+Writes test/checkpoints/<name>/ (config.json, model.safetensors, and
+model-<type>.gguf where listed below) and
 test/fixtures/<name>.safetensors, lists each file it changed, removes the
 files under those two directories that it no longer makes, and prints the
 sha256 and size of every file. With --check nothing is written: each file
@@ -26,6 +32,7 @@ that would change is listed, a fixture with the first entries that moved,
 and the run fails if any would.
 
 Pins: transformers 5.27.0, torch 2.15.0 (the CPU wheel), safetensors 0.8.0,
+llama.cpp b13098 (commit 7b9a6d7ec0d2) for its converter and gguf-py,
 Python 3.13. The fixtures were recorded with Python 3.13.16 on x86-64. A
 checkpoint's bytes depend on its seeds alone: its weights are sums of
 integers drawn from torch's generator. A fixture's floats also depend on the
@@ -78,6 +85,36 @@ and 127 and a repeated phrase. "medium" has 21 tokens and starts with eos.
 A fixture records transformers at float32, eager attention and eager
 experts, one prompt in one call with a cache. The script checks that the
 call without a cache, and the same call again, return the same bits.
+
+GGUF files. llama.cpp's converter, convert_hf_to_gguf.py of b13098, which
+wrote the published GGUF files, writes model-<type>.gguf from a checkpoint,
+as --no-mtp --outtype <type> does. It is the converter's own code, imported
+from its commit: the small checkpoints have no tokenizer, so the file
+states none (tokenizer.ggml.model "none") and the vocabulary's size
+(qwen4exp.vocab_size), as llama.cpp reads a file without a tokenizer, and
+the converter's tokenizer is not run. transformers 5.27.0 replaces the
+4.57.6 llama.cpp pins, which has no Qwen4; the converter reads config.json
+through it.
+
+    qwen4-decay       model-f32.gguf, every array at float32.
+    qwen4-sparse      model-q8_0.gguf: Q8_0 where a row is a whole number
+                      of blocks of 32, float16 elsewhere, float32 where the
+                      converter keeps it.
+
+A quantized file's fixture records transformers on the values the file
+holds: the checkpoint with each weight rounded as the converter stores it,
+which the script checks by converting that checkpoint to float32 and
+comparing every array with the quantized file's, decoded by gguf-py, bit for
+bit.
+
+    <type>.prompts.<prompt>   at float32, one call
+      logits [P; vocab], logits_argmax [T]
+      max_abs_diff         its logits against the float checkpoint's, over
+                           the T
+      exact                the same call with the exact recurrence (below),
+                           which makes the same choices
+        logits [P; vocab], logits_argmax [T]
+        max_abs_diff       the logits above against these
 
 A fixture is a SafeTensors file. An entry's name is its path below, the
 members joined by ".", the elements of a list by their index from 0
@@ -261,12 +298,17 @@ The script fails when a regeneration stops reaching a case:
 - a "long" prompt under two chunks and two tokens, or a multiple of the
   chunk or of the group;
 - a bfloat16 run that picks the float32 run's experts everywhere;
+- a quantized file's values whose selections have a gap under MARGIN, or
+  that the script's rounding does not reproduce bit for bit;
 - a batch without a padded lane, a padded lane more than LANE from the lane
   alone or, where the budget is under the batch's width, one in which no
   padded lane leaves a group out.
 """
 import argparse, collections, filecmp, hashlib, json, math, os, shutil, sys, tempfile, types
-import torch, transformers, safetensors, safetensors.torch
+from pathlib import Path
+import numpy, torch, transformers, safetensors, safetensors.torch
+import gguf
+from convert_hf_to_gguf import ModelBase, ModelType, get_model_architecture, get_model_class
 from safetensors.torch import save_file
 from transformers import DynamicCache, Qwen4MoeForCausalLM
 from transformers.models.qwen4_moe import modeling_qwen4_moe as reference
@@ -290,6 +332,9 @@ RULE_GAP = 1e-3
 LANE = 1e-4
 # The tokens greedy decoding records after a prompt.
 GENERATED = 8
+# The converter's output types the GGUF files are written at.
+GGUF_TYPES = {"f32": gguf.LlamaFileType.ALL_F32, "q8_0": gguf.LlamaFileType.MOSTLY_Q8_0}
+LLAMA_CPP = "b13098 7b9a6d7ec0d29416186e768d3e8c3800f7f06821"
 
 # Each checkpoint's seed is the first, counting up from the prompts', at
 # which every selection clears MARGIN and exact selects as transformers does.
@@ -331,6 +376,8 @@ MODELS = {
         "batch": ["long", "medium"],
         "restart": ("long", "medium"),
         "generate": ["medium"],
+        # The prompts a quantized file's values are recorded on.
+        "gguf": {"q8_0": ["medium"]},
     },
     "qwen4-sparse-bf16": {
         # The first seed from qwen4-sparse's at which its rounded weights clear
@@ -359,6 +406,7 @@ MODELS = {
         "config": {"indexer_budget": 2048, "linear_num_key_heads": 4, "linear_num_value_heads": 8},
         "prompts": ["long"],
         "generate": ["long"],
+        "gguf": {"f32": []},
     },
 }
 
@@ -1217,8 +1265,10 @@ AGAINST = {
         "restart.max_abs_diff",
         "restart.all_steps_max_abs_diff",
         "bfloat16.*",
+        "q8_0.prompts.*.max_abs_diff",
     ],
     "exact": [
+        "q8_0.prompts.*.exact.*",
         "prompts.*.layers.*.rule_gap",
         "prompts.*.layers.*.rule_state_gap",
         "prompts.*.exact.*",
@@ -1229,10 +1279,117 @@ AGAINST = {
 }
 
 
+def convert(directory, outtype, path):
+    """Writes the GGUF file [path] of the checkpoint in [directory], of
+    [outtype], as llama.cpp's convert_hf_to_gguf.py --no-mtp --outtype
+    [outtype] does. The small checkpoints have no tokenizer: the file states
+    none, with its vocabulary's size, as llama.cpp reads a file without one."""
+    hparams = ModelBase.load_hparams(Path(directory), False)
+    converter = get_model_class(get_model_architecture(hparams, ModelType.TEXT))
+
+    class Untokenized(converter):
+        model_arch = converter.model_arch
+        no_mtp = True
+
+        def set_vocab(self):
+            self.gguf_writer.add_tokenizer_model("none")
+            self.gguf_writer.add_vocab_size(self.hparams["vocab_size"])
+
+    with torch.inference_mode():
+        Untokenized(Path(directory), GGUF_TYPES[outtype], Path(path), hparams=hparams).write()
+
+
+def gguf_values(path):
+    """The arrays of the GGUF file [path] by name, decoded to float32 as
+    gguf-py decodes a block format."""
+    reader = gguf.GGUFReader(path)
+    return {t.name: gguf.quants.dequantize(t.data, t.tensor_type).astype(numpy.float32).reshape(-1)
+            for t in reader.tensors}
+
+
+def stored_as(tensors, outtype):
+    """[tensors] as a GGUF file of [outtype] holds their values: the
+    converter keeps at float32 a tensor of one axis, the router, the shared
+    expert's gate and Gated DeltaNet's convolution, writes [outtype] where a
+    row is a whole number of its blocks, and float16 elsewhere
+    (prepare_tensors, _tensor_requires_f32). The converter moves values
+    between rows and joins tensors by rows, which keeps a row's blocks; the
+    caller checks the result against the file."""
+    qtype = gguf.GGMLQuantizationType[outtype.upper()]
+    block = gguf.GGML_QUANT_SIZES[qtype][0]
+    kept = (".mlp.gate.weight", ".mlp.shared_expert_gate.weight", ".linear_attn.conv1d.weight")
+    stored = {}
+    for name, t in tensors.items():
+        if not t.is_floating_point() or t.dim() <= 1 or name.endswith(kept):
+            stored[name] = t
+            continue
+        q = qtype if t.shape[-1] % block == 0 else gguf.GGMLQuantizationType.F16
+        values = gguf.quants.dequantize(gguf.quants.quantize(t.to(torch.float32).numpy(), q), q)
+        stored[name] = torch.from_numpy(values.astype(numpy.float32)).reshape(t.shape).to(t.dtype)
+    return stored
+
+
+def record_stored(out, name, outtype, tensors):
+    """The checkpoint [name] with its weights as its GGUF file of [outtype]
+    holds them (stored_as), written under <out>/stored/, after checking
+    that its float32 GGUF file holds every array of the [outtype] file,
+    decoded, bit for bit."""
+    directory = os.path.join(out, "stored", name)
+    os.makedirs(directory)
+    shutil.copyfile(os.path.join(out, "checkpoints", name, "config.json"), os.path.join(directory, "config.json"))
+    stored = stored_as(tensors, outtype)
+    save_file(stored, os.path.join(directory, "model.safetensors"), metadata={"format": "pt"})
+    convert(directory, "f32", os.path.join(directory, "model-f32.gguf"))
+    want = gguf_values(os.path.join(out, "checkpoints", name, f"model-{outtype}.gguf"))
+    got = gguf_values(os.path.join(directory, "model-f32.gguf"))
+    assert want.keys() == got.keys(), want.keys() ^ got.keys()
+    for k, v in want.items():
+        assert numpy.array_equal(v.view(numpy.uint32), got[k].view(numpy.uint32)), (name, outtype, k)
+    return directory, stored
+
+
+def record_quantized(fx, model, watch, prompt, ids, positions, float32):
+    """transformers on the weights a quantized GGUF file holds, at float32:
+    the prompt in one call, its logits against the float weights', and
+    the same call with the exact recurrence, which makes its choices."""
+    c = model.config
+    n, x, at = len(ids), torch.tensor([ids]), torch.tensor(positions)
+    tag = lambda label: f"{prompt}/quantized/{label}"
+    lane = lambda run: {k: v[0] for k, v in run.seen.items()}
+    run = watch.run(model, x, [n])
+    exact_run = watch.run(model, x, [n], exact=True)
+    seen, exact_seen = lane(run), lane(exact_run)
+    assert same_choices(seen, exact_seen), (prompt, "quantized exact")
+    attention = 0
+    for i, kind in enumerate(c.layer_types):
+        for s in (seen, exact_seen):
+            margin = float(router_margins(s[i, "router_logits"], c.num_experts_per_tok)[0].min())
+            assert margin >= MARGIN, (prompt, i, "quantized router", margin)
+        if kind != "linear_attention":
+            margins = [selection(c, r.scores[attention], n)[1] for r in (run, exact_run)]
+            attention += 1
+            assert all(m is None or m >= MARGIN for m in margins), (prompt, i, "quantized indexer", margins)
+    logits, exact_logits = run.logits[0], exact_run.logits[0]
+    return {
+        "logits": fx.floats(tag("logits"), logits[at]),
+        "logits_argmax": logits.argmax(-1).tolist(),
+        "max_abs_diff": max_abs(logits, float32.logits),
+        "exact": {
+            "logits": fx.floats(tag("exact.logits"), exact_logits[at]),
+            "logits_argmax": exact_logits.argmax(-1).tolist(),
+            "max_abs_diff": max_abs(logits, exact_logits),
+        },
+    }
+
+
 def record(out, name, spec):
     """Writes the checkpoint [name] and its fixture under [out]; returns their
     paths relative to it."""
     directory, tensors = checkpoint(out, name, spec)
+    made = [f"checkpoints/{name}/config.json", f"checkpoints/{name}/model.safetensors"]
+    for outtype in spec.get("gguf", []):
+        convert(directory, outtype, os.path.join(directory, f"model-{outtype}.gguf"))
+        made.append(f"checkpoints/{name}/model-{outtype}.gguf")
     model = load(directory, torch.float32, tensors, attn_implementation="eager", experts_implementation="eager")
     assert model.config._attn_implementation == "eager"
     assert model.config._experts_implementation == "eager"
@@ -1257,6 +1414,8 @@ def record(out, name, spec):
         "against": AGAINST,
         "prompts": {},
     }
+    if "gguf" in spec:
+        fixture["versions"]["llama.cpp"] = LLAMA_CPP
     published, alone = spec.get("decays") is not None, {}
     for prompt in spec["prompts"]:
         ids, positions = prompts()[prompt]
@@ -1282,11 +1441,22 @@ def record(out, name, spec):
             prompt: record_bfloat16(fx, half, half_watch, prompt, *prompts()[prompt], alone[prompt])
             for prompt in spec["bfloat16"]
         }
+    for outtype, recorded in spec.get("gguf", {}).items():
+        if not recorded:
+            continue
+        stored_directory, stored = record_stored(out, name, outtype, tensors)
+        quantized = load(stored_directory, torch.float32, stored, attn_implementation="eager",
+                         experts_implementation="eager")
+        quantized_watch = Watch(quantized)
+        fixture[outtype] = {"prompts": {
+            prompt: record_quantized(fx, quantized, quantized_watch, prompt, *prompts()[prompt], alone[prompt])
+            for prompt in recorded
+        }}
     tensors, metadata = {}, {}
     entries(fixture, "", tensors, metadata)
     save_fixture(tensors, metadata, os.path.join(out, "fixtures", name + ".safetensors"))
     summary(fx, fixture)
-    return [f"checkpoints/{name}/config.json", f"checkpoints/{name}/model.safetensors", f"fixtures/{name}.safetensors"]
+    return made + [f"fixtures/{name}.safetensors"]
 
 
 def save_fixture(tensors, metadata, path):
@@ -1368,6 +1538,10 @@ def summary(fx, fixture):
         r = fixture["restart"]
         print(f"  restart {r['first']} then {r['second']}: one call {r['max_abs_diff']:.3g}, one token a call "
               f"{r['all_steps_max_abs_diff']:.3g}")
+    for outtype in (t for t in GGUF_TYPES if t in fixture):
+        for prompt, p in fixture[outtype]["prompts"].items():
+            print(f"  {outtype} {prompt}: logits against float32 {p['max_abs_diff']:.3g}, against exact "
+                  f"{p['exact']['max_abs_diff']:.3g}")
     for prompt, p in fixture.get("bfloat16", {}).items():
         print(f"  bfloat16 {prompt}: logits against float32 {p['max_abs_diff']:.3g} (median over tokens "
               f"{p['median_abs_diff']:.3g}), hidden {p['hidden_max_abs_diff']:.3g}, its own steps "
