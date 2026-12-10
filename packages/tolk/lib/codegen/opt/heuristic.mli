@@ -36,9 +36,10 @@
       does, and multiplies the rows in its instruction where the stream
       multiplies each on its lanes;
     - a {{!section-cores}tensor core}, when the setting {!Setting.use_tc} is
-      positive, on any number of reduce axes: the core takes one of them, and
-      the others stay loops around it, unless an unstaged core's operand
-      reads one inside the core's [K] ({{!section-cores}below});
+      positive, where the kernel has no contraction or its first reduce, which
+      {!Opt.Tc} takes, is the contraction. The core takes one of its reduce
+      axes, and the others stay loops around it, unless an unstaged core's
+      operand reads one inside the core's [K] ({{!section-cores}below});
     - streaming, when the reuse is at most 32 or the streamed operand is
       decoded, whatever its reuse;
     - the {{!section-general}general rules}, preceded on the host by the
@@ -55,17 +56,19 @@
     Streaming applies on a renderer with local indices and shared memory, when
     {!Setting.mv} is on, to a kernel where no range's bound reads an axis and
     that has no call, and no code in the target's language
-    ({!Postrange.Scheduler.opaque}). It takes the first of the kernel's
-    reduces that sums a product of two computations of accesses, neither
-    reading a reduce that runs in a range the sum closes: a row's expert that
-    a reduce over the experts finds runs in the row alone, and is computed
-    once for the row. An operand's reuse is the product of the sizes of the
-    global axes it does not read, times [d] for each it reads only as its
-    quotient by [d]. The operand of least reuse is streamed, or of two of
-    equal reuse the one laid out along a contracted axis. Its main access is
-    the one with an axis of unit stride, a term of its index, whose terms of
-    an axis the reduce contracts span the most bytes. No layout applies, and
-    the kernel falls to the next rule, when it has no such access.
+    ({!Postrange.Scheduler.opaque}). Of the kernel's reduces that sum a product
+    of two computations of accesses, neither reading a reduce that runs in a
+    range the sum closes, it takes the one whose operands read the most bytes of
+    their buffers, each once and at its largest size, the memory a stream
+    serves: a sum reading a buffer that is not a parameter first, and of equal
+    ones the first. A row's expert that a reduce over the experts finds runs in
+    the row alone, and is computed once for the row. An operand's reuse is the
+    product of the sizes of the global axes it does not read, times [d] for each
+    it reads only as its quotient by [d]. The operand of least reuse is
+    streamed, or of two of equal reuse the one laid out along a contracted axis.
+    Its main access is the one with an axis of unit stride, a term of its index,
+    whose terms of an axis the reduce contracts span the most bytes. No layout
+    applies, and the kernel falls to the next rule, when it has no such access.
 
     When that axis [u] is contracted, the kernel takes the rows layout, when [u]
     splits into more than one thread and a global axis that the streamed operand

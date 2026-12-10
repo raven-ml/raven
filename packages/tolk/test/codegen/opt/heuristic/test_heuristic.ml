@@ -356,10 +356,29 @@ let accesses o =
 
 let buffers o = List.map (fun a -> Ops.nth a 0) (accesses o)
 
-(* [k]'s contraction: the first of its reduces that sums a product of two
-   computations of accesses, neither reading a reduce that runs in a range
-   the sum closes. *)
-let contraction k =
+(* The bytes of the buffers that [o]'s accesses read, each once and at its
+   largest size, or [None] where one is not a parameter. *)
+let read_bytes o =
+  let buffers =
+    List.fold_left
+      (fun acc b -> if List.memq b acc then acc else b :: acc)
+      [] (buffers o)
+  in
+  List.fold_left
+    (fun acc b ->
+      match acc with
+      | Some n when Ops.op b = Op.Param ->
+          Some (n + (Dtype.itemsize (Ops.dtype b) * Shape.max_numel b))
+      | _ -> None)
+    (Some 0) buffers
+
+(* [k]'s contraction: of its reduces that sum a product of two computations of
+   accesses, neither reading a reduce that runs in a range the sum closes, the
+   one whose operands read the most bytes of their buffers, one reading a buffer
+   not a parameter first and the first of equal ones. Where [weak], a kernel
+   before its optimisations, the sum runs over at least one of [k]'s weak axes;
+   an optimised kernel's may have none left. *)
+let contraction ?(weak = true) k =
   let reads_reduce_in r o =
     List.exists
       (fun u ->
@@ -369,22 +388,39 @@ let contraction k =
              (List.tl (Ops.src r)))
       (Ops.toposort ~calls:Skip o)
   in
-  List.find_opt
-    (fun r ->
-      (match Ops.arg r with Reduce { op = Op.Add; _ } -> true | _ -> false)
-      && Ops.op (Ops.nth r 0) = Op.Mul
-      && List.for_all
-           (fun o -> accesses o <> [] && not (reads_reduce_in r o))
-           (Ops.src (Ops.nth r 0)))
-    (K.reduceops k)
+  let weak_axes = ranges_at k ~reduce:true [ Weak ] in
+  let sums r =
+    (match Ops.arg r with Reduce { op = Op.Add; _ } -> true | _ -> false)
+    && Ops.op (Ops.nth r 0) = Op.Mul
+    && ((not weak)
+       || List.exists (fun u -> List.memq u weak_axes) (List.tl (Ops.src r)))
+    && List.for_all
+         (fun o -> accesses o <> [] && not (reads_reduce_in r o))
+         (Ops.src (Ops.nth r 0))
+  in
+  let before a b =
+    match (a, b) with
+    | None, Some _ -> true
+    | Some a, Some b -> a > b
+    | _, None -> false
+  in
+  List.fold_left
+    (fun best r ->
+      let bytes = read_bytes (Ops.nth r 0) in
+      match best with
+      | Some (_, b) when not (before bytes b) -> best
+      | _ -> Some (r, bytes))
+    None
+    (List.filter sums (K.reduceops k))
+  |> Option.map fst
 
 (* The operands of [k]'s contraction. *)
-let operands k =
+let operands ?weak k =
   Option.map
     (fun r ->
       let m = Ops.nth r 0 in
       (Ops.nth m 0, Ops.nth m 1))
-    (contraction k)
+    (contraction ?weak k)
 
 (* The outputs that share each element of [o] along the axes of [k] of a role
    in [types]: an axis [o] does not read counts its size, one it reads only
@@ -496,7 +532,7 @@ let along_reduce k o =
 (* The streamed operand of [k] and its reuse, and the same operand in the
    kernel [o] the heuristic makes of [k]. *)
 let streamed k o =
-  match (operands k, operands o) with
+  match (operands k, operands ~weak:false o) with
   | Some (a, b), Some (a', b') ->
       let ra = reuse k [ Global ] a and rb = reuse k [ Global ] b in
       let c = Bigint.compare ra rb in
@@ -707,7 +743,9 @@ let unrolls_in_flight =
         (ranges_at o ~reduce:true [ Upcast ])
     in
     let contracted =
-      match contraction o with Some r -> List.tl (Ops.src r) | None -> []
+      match contraction ~weak:false o with
+      | Some r -> List.tl (Ops.src r)
+      | None -> []
     in
     let loops =
       List.filter_map
@@ -763,7 +801,7 @@ let loads_together =
   let law reaches =
    fun (_, _, o, (_, _, w')) ->
     let x' =
-      match operands o with
+      match operands ~weak:false o with
       | Some (a, b) -> if a == w' then b else a
       | None -> failf "the streamed kernel sums no product"
     in
@@ -1027,21 +1065,14 @@ let rows_in_flight =
            1
            (ranges_at o ~reduce:true [ Upcast ])))
 
-(* [out[i] = sum over b, j of x[32 b + j] d[i, b] q[i, b, j]] over [rows] rows
-   and [depth] terms: one row by a Q8_0 matrix, as rune compiles it. Each block
-   of a row's 32 values stores its float16 scale [d], in two bytes, then its 32
-   signed bytes [q]. *)
-let q8_0 rows depth =
-  let blocks = depth / 32 in
-  let row_bytes = blocks * 34 in
+(* [sum over b, j of x[32 b + j] d[i, b] q[i, b, j]] over [blocks] blocks of 32
+   values, rows of [row_bytes] bytes: a row by a Q8_0 matrix, as rune compiles
+   it. Each block of a row's 32 values stores its float16 scale [d], in two
+   bytes, then its 32 signed bytes [q]. *)
+let q8_0_sum ?x_row ~x ~q ~row_bytes i b j =
   let open Ops.O in
-  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
-  let out = param 0 rows Dtype.Bfloat16
-  and x = param 1 depth Dtype.Bfloat16
-  and q = param 2 Stdlib.(rows * row_bytes) Dtype.Uint8 in
-  let i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 2 ]
-  and b = Ops.range ~axis_type:Weak (Ops.Int blocks) [ 0 ]
-  and j = Ops.range ~axis_type:Weak (Ops.Int 32) [ 1 ] in
+  let at = (b * int 32) + j in
+  let at = match x_row with Some r -> r + at | None -> at in
   let block = (i * int row_bytes) + (b * int 34) in
   let byte at = Ops.cast (Ops.index q [ at ]) Dtype.Uint16 in
   let scale =
@@ -1055,11 +1086,21 @@ let q8_0 rows depth =
       Int8
   in
   let ld v = Ops.cast v Dtype.Float32 in
-  let sum =
-    Ops.reduce
-      (ld (Ops.index x [ (b * int 32) + j ]) * (ld code * ld scale))
-      Add [ b; j ]
-  in
+  Ops.reduce (ld (Ops.index x [ at ]) * (ld code * ld scale)) Add [ b; j ]
+
+(* [out[i] = q8_0_sum] over [rows] rows of [depth] terms: one bfloat16 row by a
+   Q8_0 matrix. *)
+let q8_0 rows depth =
+  let blocks = depth / 32 in
+  let row_bytes = blocks * 34 in
+  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let out = param 0 rows Dtype.Bfloat16
+  and x = param 1 depth Dtype.Bfloat16
+  and q = param 2 (rows * row_bytes) Dtype.Uint8 in
+  let i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 2 ]
+  and b = Ops.range ~axis_type:Weak (Ops.Int blocks) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int 32) [ 1 ] in
+  let sum = q8_0_sum ~x ~q ~row_bytes i b j in
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index out [ i ]) (Ops.cast sum Bfloat16)) [ i ] ]
 
@@ -1218,6 +1259,230 @@ let rows_split_cases =
       let rows', reduce = workgroup_threads o in
       equal ~msg:"lanes and SIMD groups along a row" int (along * lanes) reduce;
       equal ~msg:"rows a workgroup" int rows rows')
+
+(* Whether a SIMD group's lanes in [o] read an access of type [dt] at unit
+   stride: they split the reduce of the matrix that access reads. *)
+let lanes_read dt o =
+  let locals = ranges_at o ~reduce:true [ Local ] in
+  List.exists
+    (fun a ->
+      Ops.op a = Op.Index
+      && Dtype.equal (Ops.dtype a) dt
+      &&
+      let i = Ops.get_idx (Ops.nth a 1) in
+      List.exists (fun r -> stride r i = Some Bigint.one) locals)
+    (Ops.toposort ~calls:Skip (K.ast o))
+
+(* qwen4's shared expert's down projection fused with its routed combine:
+   [out[i] = sum over e of r[e] y[e, i] + g q8_0_sum], 8 experts' float32
+   outputs of 2048 rows beside a float32 row by a Q8_0 matrix of 2048 rows of
+   512, the product written first where [first]. *)
+let shared_down ~first =
+  let rows = 2048 and depth = 512 and experts = 8 in
+  let blocks = depth / 32 in
+  let row_bytes = blocks * 34 in
+  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let out = param 0 rows Dtype.Float32
+  and r = param 1 experts Dtype.Float32
+  and y = param 2 (experts * rows) Dtype.Float32
+  and g = param 3 1 Dtype.Float32
+  and x = param 4 depth Dtype.Float32
+  and q = param 5 (rows * row_bytes) Dtype.Uint8 in
+  let i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 3 ]
+  and e = Ops.range ~axis_type:Weak (Ops.Int experts) [ 2 ]
+  and b = Ops.range ~axis_type:Weak (Ops.Int blocks) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int 32) [ 1 ] in
+  let open Ops.O in
+  let combine =
+    Ops.reduce
+      (Ops.index r [ e ] * Ops.index y [ (e * int rows) + i ])
+      Add [ e ]
+  in
+  let product = Ops.index g [ int 0 ] * q8_0_sum ~x ~q ~row_bytes i b j in
+  let sum = if first then product + combine else combine + product in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index out [ i ]) sum) [ i ] ]
+
+(* [out[i] = (sum over k' of h[k']^2) (sum over k of x[k] w[i, k])]: a norm's
+   sum of 2048 float32 squares beside a float32 row by a bfloat16 matrix of 2048
+   rows of 512, the product written first where [first]. *)
+let normed_product ~first =
+  let rows = 2048 and depth = 512 and width = 2048 in
+  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let out = param 0 rows Dtype.Float32
+  and h = param 1 width Dtype.Float32
+  and x = param 2 depth Dtype.Float32
+  and w = param 3 (rows * depth) Dtype.Bfloat16 in
+  let i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 2 ]
+  and k' = Ops.range ~axis_type:Weak (Ops.Int width) [ 1 ]
+  and k = Ops.range ~axis_type:Weak (Ops.Int depth) [ 0 ] in
+  let open Ops.O in
+  let squares =
+    Ops.reduce (Ops.index h [ k' ] * Ops.index h [ k' ]) Add [ k' ]
+  in
+  let product =
+    Ops.reduce
+      (Ops.index x [ k ]
+      * Ops.cast (Ops.index w [ (i * int depth) + k ]) Float32)
+      Add [ k ]
+  in
+  let value = if first then product * squares else squares * product in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index out [ i ]) value) [ i ] ]
+
+(* [out[i] = (sum over k of x[k] w[i, k]) (sum over k2 of v[k2] u[i, k2])]: a
+   float32 row by a float32 matrix of 2048 rows of 512 beside a bfloat16 row by
+   a bfloat16 matrix of 2048 rows of 1024, which read as many bytes, the float32
+   product written first where [first]. *)
+let equal_products ~first =
+  let rows = 2048 and depth = 512 in
+  let wide_depth = 2 * depth in
+  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let out = param 0 rows Dtype.Float32
+  and x = param 1 depth Dtype.Float32
+  and w = param 2 (rows * depth) Dtype.Float32
+  and v = param 3 wide_depth Dtype.Bfloat16
+  and u = param 4 (rows * wide_depth) Dtype.Bfloat16 in
+  let i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 2 ]
+  and k = Ops.range ~axis_type:Weak (Ops.Int depth) [ 0 ]
+  and k2 = Ops.range ~axis_type:Weak (Ops.Int wide_depth) [ 1 ] in
+  let open Ops.O in
+  let wide =
+    Ops.reduce
+      (Ops.index x [ k ] * Ops.index w [ (i * int depth) + k ])
+      Add [ k ]
+  in
+  let narrow =
+    Ops.reduce
+      (Ops.cast (Ops.index v [ k2 ]) Float32
+      * Ops.cast (Ops.index u [ (i * int wide_depth) + k2 ]) Float32)
+      Add [ k2 ]
+  in
+  let value = if first then wide * narrow else narrow * wide in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index out [ i ]) value) [ i ] ]
+
+(* The place among [k]'s sums of products of the one that reads an access of
+   type [dt]. *)
+let sum_place dt k =
+  let sums =
+    List.filter
+      (fun r ->
+        (match Ops.arg r with Reduce { op = Op.Add; _ } -> true | _ -> false)
+        && Ops.op (Ops.nth r 0) = Op.Mul)
+      (K.reduceops k)
+  in
+  let reads r =
+    List.exists (fun a -> Dtype.equal (Ops.dtype a) dt) (accesses (Ops.nth r 0))
+  in
+  let rec go n = function
+    | [] -> -1
+    | r :: rest -> if reads r then n else go (n + 1) rest
+  in
+  go 0 sums
+
+(* A kernel's contraction is the sum of a product whose operands read the most
+   bytes, the memory a stream serves, wherever it comes among the sums and
+   whatever the others sum: the shared expert's routed combine reads 64 KiB of 8
+   experts' outputs and its Q8_0 product 1.1 MB, which streams; a norm's 2048
+   squares read 8 KiB and the product of 512 terms beside them 2 MiB of its
+   bfloat16 matrix, whose lanes read it. Of two products of 4 MiB, the first
+   streams. Each kernel is written both ways round, and its sums come in both
+   orders. *)
+let contraction_by_bytes =
+  let ren =
+    Cstyle.without_compiler
+      (Result.get_ok (Helpers.Target.of_string "CUDA:CUDA:sm_89"))
+  in
+  (* [(name, kernel, dt, place, read)]: the sum reading [dt] comes at [place]
+     and the lanes read [read]. *)
+  let both name kernel dt ~later =
+    [
+      (name, kernel ~first:true, dt, 0, dt);
+      (name, kernel ~first:false, dt, 1, later);
+    ]
+  in
+  cases "a kernel's contraction is its sum over the most bytes"
+    ~id:(fun (name, _, _, place, _) -> Printf.sprintf "%s, %d" name place)
+    (both "the shared expert's combine" shared_down Dtype.Uint8
+       ~later:Dtype.Uint8
+    @ both "a norm's squares" normed_product Dtype.Bfloat16
+        ~later:Dtype.Bfloat16
+    @ both "two products of equal bytes" equal_products Dtype.Float32
+        ~later:Dtype.Bfloat16)
+    (fun (_, kernel, dt, place, read) ->
+      let s = K.v kernel ren in
+      K.convert_loop_to_global s;
+      equal ~msg:"the sum's place" int place (sum_place dt s);
+      let o = Heuristic.hand_coded_optimizations s in
+      shows "streamed" streams o;
+      shows "lanes along the matrix" (lanes_read read) o)
+
+(* [out[t, i] = sum over e of h[t, e] v[i, e] + q8_0_sum of x[t]] over [tokens]
+   tokens: a float16 product of [terms] terms, which a tensor core takes, beside
+   a float32 row by a Q8_0 matrix of 2048 rows of 512, 1.1 MB, the Q8_0 product
+   written first where [first]. *)
+let cored_beside_q8_0 ~tokens ~terms ~first =
+  let rows = 2048 and depth = 512 and small = terms in
+  let blocks = depth / 32 in
+  let row_bytes = blocks * 34 in
+  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let out = param 0 (tokens * rows) Dtype.Float32
+  and h = param 1 (tokens * small) Dtype.Float16
+  and v = param 2 (rows * small) Dtype.Float16
+  and x = param 3 (tokens * depth) Dtype.Float32
+  and q = param 4 (rows * row_bytes) Dtype.Uint8 in
+  let t = Ops.range ~axis_type:Weak (Ops.Int tokens) [ 4 ]
+  and i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 3 ]
+  and e = Ops.range ~axis_type:Weak (Ops.Int small) [ 2 ]
+  and b = Ops.range ~axis_type:Weak (Ops.Int blocks) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int 32) [ 1 ] in
+  let open Ops.O in
+  let ld u = Ops.cast u Dtype.Float32 in
+  let little =
+    Ops.reduce
+      (ld (Ops.index h [ (t * int small) + e ])
+      * ld (Ops.index v [ (i * int small) + e ]))
+      Add [ e ]
+  in
+  let product = q8_0_sum ~x_row:(t * int depth) ~x ~q ~row_bytes i b j in
+  let sum = if first then product + little else little + product in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index out [ (t * int rows) + i ]) sum) [ t; i ] ]
+
+(* A tensor core applies to a kernel's first reduce ({!Opt.Tc}), so it is tried
+   only where that reduce is the contraction. Over 16 tokens, beside a Q8_0
+   product of 1.1 MB, a float16 product of 64 terms reads 256 KiB: the Q8_0
+   product is the contraction and streams written either way round, where
+   written second a core would take the float16 product. Over 64 tokens, of 1024
+   terms the float16 product reads 4 MiB and is the contraction: written first
+   it takes a core, and written second no core is tried. *)
+let core_on_contraction =
+  let ren =
+    Cstyle.without_compiler
+      (Result.get_ok (Helpers.Target.of_string "CUDA:CUDA:sm_89"))
+  in
+  cases "a tensor core applies only to a kernel's contraction"
+    ~id:(fun (tokens, terms, first, _) ->
+      Printf.sprintf "%d tokens, %d terms, Q8_0 %s" tokens terms
+        (if first then "first" else "second"))
+    [
+      (16, 64, true, `Streamed);
+      (16, 64, false, `Streamed);
+      (64, 1024, false, `Core);
+      (64, 1024, true, `No_core);
+    ]
+    (fun (tokens, terms, first, expect) ->
+      let s = K.v (cored_beside_q8_0 ~tokens ~terms ~first) ren in
+      K.convert_loop_to_global s;
+      let o = Heuristic.hand_coded_optimizations s in
+      match expect with
+      | `Core -> shows "a core" cored o
+      | `No_core -> lacks "a core" cored o
+      | `Streamed ->
+          lacks "a core" cored o;
+          shows "streamed" streams o;
+          shows "lanes along the matrix" (lanes_read Dtype.Uint8) o)
 
 (* A product streamed by its matrix's columns splits its reduce into the
    threads the columns layout wants (heuristic.mli), halved until the
@@ -5415,6 +5680,8 @@ let () =
              rows_in_flight;
              rows_split;
              rows_split_cases;
+             contraction_by_bytes;
+             core_on_contraction;
              loads_together;
              columns_split;
              columns_pad;

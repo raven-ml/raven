@@ -103,27 +103,62 @@ let sums_product r =
   (match arg r with Reduce { op = Op.Add; _ } -> true | _ -> false)
   && op (nth r 0) = Op.Mul
 
-(* [k]'s contraction: its first reduction that sums a product of two
-   computations of accesses, neither reading a reduction that runs in a range
-   the sum closes, over at least one of [k]'s weak axes, and the ranges it
-   closes in the order of [k]'s axes. A reduction an operand reads, such as a
-   row's expert, comes before it. *)
+let read_bytes m =
+  let buffers =
+    List.fold_left
+      (fun acc a -> if List.memq (nth a 0) acc then acc else nth a 0 :: acc)
+      [] (accesses m)
+  in
+  List.fold_left
+    (fun acc b ->
+      match acc with
+      | Some n when op b = Op.Param ->
+          Some (n + (Dtype.itemsize (dtype b) * max_numel b))
+      | _ -> None)
+    (Some 0) buffers
+
+(* [k]'s contraction and the ranges it closes, in the order of [k]'s axes. The
+   candidates are its reductions that sum a product of two computations of
+   accesses over at least one of [k]'s weak axes, neither operand reading a
+   reduction that runs in a range the sum closes. Of these it is the one whose
+   operands read the most bytes ([read_bytes]), the memory a stream serves. A
+   sum whose bytes are not counted ranks first; of equal ones, the first. A
+   weighted sum of 8 experts' outputs, 64 KiB, beside the shared expert's Q8_0
+   product of 512 values a row, 1.1 MB, is not the contraction, nor a norm's sum
+   of 2048 squares before it. A reduction an operand reads, such as a row's
+   expert, comes before it. *)
 let contraction k =
-  List.find_map
-    (fun r ->
-      if not (sums_product r) then None
-      else
-        let m = nth r 0 in
-        let over =
-          List.filter
-            (fun u -> List.memq u (List.tl (src r)))
-            (ranges_of ~reduce:true k [ Weak ])
-        in
-        let operand o = accesses o <> [] && not (reduces_in over o) in
-        if over <> [] && operand (nth m 0) && operand (nth m 1) then
-          Some (m, over)
-        else None)
-    (K.reduceops k)
+  let candidate r =
+    if not (sums_product r) then None
+    else
+      let m = nth r 0 in
+      let over =
+        List.filter
+          (fun u -> List.memq u (List.tl (src r)))
+          (ranges_of ~reduce:true k [ Weak ])
+      in
+      let operand o = accesses o <> [] && not (reduces_in over o) in
+      if over <> [] && operand (nth m 0) && operand (nth m 1) then Some (m, over)
+      else None
+  in
+  (* whether [a] bytes rank before [b]: more, or not counted where [b] is *)
+  let before a b =
+    match (a, b) with
+    | None, Some _ -> true
+    | Some a, Some b -> a > b
+    | _, None -> false
+  in
+  List.fold_left
+    (fun best r ->
+      match candidate r with
+      | None -> best
+      | Some (m, over) -> (
+          let bytes = read_bytes m in
+          match best with
+          | Some (_, b) when not (before bytes b) -> best
+          | _ -> Some ((m, over), bytes)))
+    None (K.reduceops k)
+  |> Option.map fst
 
 let contracted k =
   match contraction k with Some (_, over) -> over | None -> []

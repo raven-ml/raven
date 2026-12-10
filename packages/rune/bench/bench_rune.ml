@@ -2398,6 +2398,44 @@ let decode_call matrix n k =
                    Nx_quant.apply (Nx_quant.float w) x)));
   }
 
+(* qwen4's shared expert's down projection fused with its routed combine: 8
+   experts' weighted float32 outputs of 2048 values, summed, plus half one
+   float32 row of 512 by a Q8_0 matrix of 2048 rows, compiled, each call reading
+   the next of the copies that span [l2_span]. *)
+let shared_down_call () =
+  {
+    at =
+      (fun at ->
+        let rows = 2048 and depth = 512 and experts = 8 in
+        let row = depth / 32 * 34 in
+        let normal k shape =
+          Nx.place at (Nx.Rng.normal ~key:(Nx.Rng.key k) f32 shape)
+        in
+        let x = normal 100 [| 1; depth |]
+        and y = normal 102 [| experts; rows |]
+        and r = normal 103 [| experts; 1 |] in
+        let w = Nx.full Nx.uint8 [| rows; row |] 0x11 in
+        let ws =
+          Array.init
+            ((l2_span + (rows * row) - 1) / (rows * row))
+            (fun _ -> Nx.place at w)
+        in
+        let f =
+          Rune.jit
+            Nx.Ptree.(
+              tensor @-> tensor @-> tensor @-> tensor @-> returns tensor)
+            (fun w x y r ->
+              Nx.add
+                (Nx.sum ~axes:[ 0 ] (Nx.mul r y))
+                (Nx.mul_s (Nx_quant.apply (Nx_quant.q8_0 w) x) 0.5))
+        in
+        let next = ref 0 in
+        fun () ->
+          let w = ws.(!next mod Array.length ws) in
+          incr next;
+          ignore (synced (f w x y r)));
+  }
+
 (* A GPU row times its calls only: a GPU buffer's release allocates when the
    collector finalises it, so a call's count depends on the collection's
    phase. *)
@@ -3293,6 +3331,9 @@ let gpu_rows g =
       on_gpu g "q8_0-decode-1x512-to-2048" (decode_call Q8_0 2048 512);
       on_gpu g "bfloat16-decode-1x2048-to-64" (decode_call Bf16 64 2048);
       on_gpu g "bfloat16-decode-1x512-to-260" (decode_call Bf16 260 512);
+      (* The combine fused before it: the product, which reads the most bytes,
+         is the sum the workgroup streams. *)
+      on_gpu g "q8_0-shared-down-1x512-to-2048" (shared_down_call ());
       (* A model's logits and their loss: a contraction of [2048 x 1024 x
          8192] products, returned, and the mean of its rows' log-sum-exp,
          which reads it stored. Stored once, into the result, the logits cost

@@ -77,11 +77,17 @@ val reduces_in : Ops.t list -> Ops.t -> bool
 val sums_product : Ops.t -> bool
 (** [sums_product r] is [true] iff the reduce [r] adds products. *)
 
+val read_bytes : Ops.t -> int option
+(** [read_bytes u] is the bytes of the buffers [u]'s {!accesses} read, each once
+    and at its largest size, or [None] if one is not a parameter. *)
+
 val contraction : K.t -> (Ops.t * Ops.t list) option
-(** [contraction k] is [k]'s first reduction that sums a product of two
+(** [contraction k] is, of [k]'s reductions that sum a product of two
     computations of accesses, neither reading a reduction that runs in a range
-    the sum closes, over at least one of [k]'s weak axes: its product and the
-    ranges it closes in the order of [k]'s axes. *)
+    the sum closes, over at least one of [k]'s weak axes, the one whose operands
+    read the most bytes ({!read_bytes}): a sum whose bytes are [None] first, and
+    of equal ones the first. It is its product and the ranges it closes in the
+    order of [k]'s axes. *)
 
 val contracted : K.t -> Ops.t list
 (** [contracted k] is the ranges [k]'s {!contraction} closes, [[]] if it has

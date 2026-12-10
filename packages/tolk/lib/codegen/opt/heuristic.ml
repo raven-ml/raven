@@ -1849,22 +1849,13 @@ let per_byte k w =
       (fun r -> known_size (shape_at k (index_of r (K.rngs k))))
       (ranges_of k [ Global ] @ contracted k)
   in
-  let buffers =
-    List.fold_left
-      (fun acc a -> if List.memq (nth a 0) acc then acc else nth a 0 :: acc)
-      [] (accesses w)
-  in
-  if
-    buffers = []
-    || List.exists (fun b -> op b <> Op.Param) buffers
-    || List.exists Option.is_none sizes
-  then None
-  else
-    let product =
-      List.fold_left (fun n s -> Bigint.mul n (Option.get s)) Bigint.one
-    in
-    let bytes b = Dtype.itemsize (dtype b) * max_numel b in
-    Some (product sizes, List.fold_left (fun n b -> n + bytes b) 0 buffers)
+  match read_bytes w with
+  | Some bytes when accesses w <> [] && List.for_all Option.is_some sizes ->
+      let product =
+        List.fold_left (fun n s -> Bigint.mul n (Option.get s)) Bigint.one
+      in
+      Some (product sizes, bytes)
+  | _ -> None
 
 let early k (w, _, reuse) =
   Bigint.(leq reuse (of_int stream_first))
@@ -2169,7 +2160,16 @@ let hand_coded_with ~core_threads k =
              Option.map (fun l -> (s, l)) (streamed_layout k s)))
     in
     let streamed_as () = Option.map (stream k) (Lazy.force layout) in
-    let core = lazy (tensor_cores ~core_threads k) in
+    (* {!Opt.Tc} takes the kernel's first reduce: a core applies only where that
+       is the contraction the streams weigh it against. *)
+    let on_contraction =
+      match (contraction k, K.reduceop k) with
+      | Some (m, _), Some r -> nth r 0 == m
+      | _ -> true
+    in
+    let core =
+      lazy (if on_contraction then tensor_cores ~core_threads k else None)
+    in
     (* Past [upcast_max] a stream reads its operand in several passes, which a
        core of two stages beats whatever its threads. A core of a decoded
        operand comes first wherever it holds the rows ({!core_from}). *)

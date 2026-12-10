@@ -2354,10 +2354,17 @@ Withdrawn: multi-device is out of scope, see README.
   `Heuristic.hand_coded_optimizations`; `Postrange.Scheduler.apply`'s check
   of a group inside a reduce.
 - **Differs:**
-  - the contraction: the kernel's first reduction that sums a product of
-    two computations of accesses, neither reading a reduction that runs in
-    a range the sum closes, on a renderer with local indices and shared memory;
-    `MV=0` turns it off. An operand may read its loads through conversions
+  - the contraction: of the kernel's reductions that sum a product of two
+    computations of accesses, neither reading a reduction that runs in a
+    range the sum closes, the one whose operands read the most bytes of
+    their buffers, each once and at its largest size, one reading a buffer
+    that is not a parameter first and of equal ones the first, on a renderer
+    with local indices and shared memory; `MV=0` turns it off. A tensor
+    core, which `TC` puts on the first reduction, is tried only where that
+    is the contraction or the kernel has none. A kernel whose contraction
+    comes second takes no core: a norm's sum fused before a bfloat16
+    product of a prefill falls to the general rules past a reuse of 32,
+    where a `TC` on the contraction would give it a core. An operand may read its loads through conversions
     (`CAST`, `BITCAST`), decode codes and scale a vector (D81's part), and
     read a reduction of the outputs alone, which comes before the sum: a
     row's expert that an argmax over the experts finds is computed once a
@@ -2525,7 +2532,16 @@ Withdrawn: multi-device is out of scope, see README.
   of few rows run 2-3x slower than split, an open cost. AMD and Metal take
   the groups unmeasured: each thread of the workgroup sums its 4 groups'
   partials, 128 steps, 256 on a wave of 64, where it summed 32, or 64.
-  Untimed:
+  The contraction by bytes: qwen4's shared expert's down projection, fused
+  with the routed combine (8 experts' weighted outputs, 64 KiB, before a
+  Q8_0 product of 512 values a row, 1.1 MB), took the combine as its
+  contraction, which `early` did not stream: 4.6 us a call against 3.5
+  alone, and the step's shared down 0.191 ms where it takes 0.166-0.170
+  streamed. A rule of most terms would take a norm's sum of 2048 squares
+  fused before a product of 512. `tangent_products`' two sums of 4 terms
+  take the second, over 51 KiB against 33.6, and move on the GPUs. A
+  buffer of symbolic size counts at its largest, as the stream's choice of
+  `early` reads it. Untimed:
   MXFP4 products of few outputs and routed experts, float16, AMD and
   Metal.
 - **Pinned by:** the Heuristic suite: `hand_coded_optimizations ›
@@ -2534,10 +2550,12 @@ Withdrawn: multi-device is out of scope, see README.
   `gpt_oss_*`, `experts_down_*`, `routed_blocks_*`, `routed_own_*`,
   `routed_shared_*`, `routed_at_bound_*` and `routed_past_bound_*`,
   `shared_keys_*`, `rows_m{4,12,32}_*`, `q8_0_blocks_*`, `gguf_mxfp4_*`,
-  `mxfp4_m12_*`, `rows_short_*` and `routed_by_argmax_*`; the Codegen
+  `mxfp4_m12_*`, `rows_short_*`, `routed_by_argmax_*` and
+  `tangent_products_*`; the Codegen
   suite's `linearizer_fail_1_*`; `streaming › a workgroup's SIMD groups
   split between rows and a row's reduce`, `› a product streamed by its rows
-  splits its SIMD groups as recorded`, `› the
+  splits its SIMD groups as recorded`, `› a kernel's contraction is its
+  sum over the most bytes`, `› the
   streamed operand's reuse outside a thread is its reuse over its tile`, `› a
   SIMD group's load of an operand streamed along the reduce reads whole
   sectors`, `› the unroll is the largest divisor of its loop up to 8, 4 with
@@ -2560,7 +2578,8 @@ Withdrawn: multi-device is out of scope, see README.
   `double_sum_unrolled_group`; on fudge, tolk's bench `stream/*`
   (`stream/mxfp4-12` with its decode
   stored as float32, D163) and `gpt_oss/*` rows, kaun's `Quant/cuda/*` rows
-  and rune's `Cuda/q8_0-decode-*` and `Cuda/bfloat16-decode-*` rows.
+  and rune's `Cuda/q8_0-decode-*`, `Cuda/bfloat16-decode-*` and
+  `Cuda/q8_0-shared-down-*` rows.
 
 ## D90. A linked schedule resolves its launches at link
 
