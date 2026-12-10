@@ -91,7 +91,8 @@
       except that a dashed stroke is cut there with its curves that cross the
       margin first flattened to within 0.0005 point; an image is cropped to the
       pixels that meet it; and a glyph run or a stamp instance that does not
-      meet it is left out.
+      meet it, or that misses the box of the path of a clip above it, is left
+      out.
     - A matrix is written only for a stroke whose pen the transforms above it
       stretch unevenly, for a glyph run they do more than scale evenly, and for
       an image they do more than scale along the axes. The numbers under a

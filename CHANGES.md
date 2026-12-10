@@ -576,6 +576,8 @@ The changes most ported code meets:
 
 New:
 
+- SVG and PDF output leave out the stamp instances and glyphs that miss the box
+  of a `Picture.clip` above them.
 - A panel keeps a room at each end of its scales for the ink of marks drawn
   there, so a dot at a domain's end lies inside the panel, clear of the axis.
   `Mark.v ~reach` states a custom mark's ink; `Mark.panel_domain` and

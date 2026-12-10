@@ -464,7 +464,7 @@ let down = Affine.scale 1. (-1.)
 let glyphs doc b (ctx : Vector.ctx) color at run =
   let dark = fills (next doc) in
   let m = Affine.(ctx.m * translate (P2.x at) (P2.y at)) in
-  if Vector.run_meets ctx.cut m run then
+  if Vector.run_meets ctx.seen m run then
     match text_of run with
     | Some text ->
         let n = Run.length run in

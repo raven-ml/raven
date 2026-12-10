@@ -66,8 +66,8 @@
       it: a path is cropped there, keeping the exact part of its curves within,
       except that a dashed stroke is cut there with its curves that cross the
       margin first flattened to within 0.0005 point; an image is cropped to the
-      pixels that meet it; and a glyph or a stamp instance that does not meet it
-      is left out.
+      pixels that meet it; and a glyph or a stamp instance that does not meet
+      it, or that misses the box of the path of a clip above it, is left out.
     - A matrix is written for each glyph run and image, which PDF places by one,
       and for a stroke whose pen the transforms above it stretch unevenly. The
       numbers under a matrix get the decimals that keep the accuracy, and so do

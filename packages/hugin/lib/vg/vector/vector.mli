@@ -64,8 +64,11 @@ val is_axial : Affine.t -> bool
 
     A frame's {e cut} is the box its geometry is cut at: on the page, a margin
     around it; in a stamp's definition,
-    {!Hugin_vg_instances.Instances.everywhere}. A path is first cut, in its own
-    coordinates, to what its map takes into
+    {!Hugin_vg_instances.Instances.everywhere}. What a frame {e sees} is its cut
+    less what lies beyond the box of each clip above: nothing there shows, so a
+    stamp instance or a glyph beyond it is left out, while paths and images are
+    cut at the cut, so that a fill's edge does not meet a clip's. A path is
+    first cut, in its own coordinates, to what its map takes into
     {!Hugin_vg_instances.Instances.far}, so that every coordinate mapped is a
     float and keeps its segment's direction. *)
 
@@ -131,6 +134,7 @@ type ctx = {
           map that turns the y axis over for a format whose y points down. It is
           its own inverse. *)
   cut : Box2.t;  (** The frame's cut. *)
+  seen : Box2.t;  (** What the frame sees, within the cut. *)
   mag : float;  (** How much the page magnifies the frame's numbers. *)
   d : int;  (** Decimals of the frame's numbers. *)
   fills : paint;  (** What paints fills and glyphs. *)
@@ -249,11 +253,12 @@ type ('b, 'd) target = {
 
 val walk : ('b, 'd) target -> ctx -> 'b -> Picture.t -> unit
 (** [walk t ctx b p] writes [p] into [b] with [t]. Transforms compose into
-    [ctx], and one with no inverse leaves nothing to write. A stamp is written
-    as one definition that its instances use, except the instances whose scale
-    [t.carry] does not carry, and all of them if they scale and the picture
-    holds a scaling stamp or strokes of differing pens: those are drawn in full.
-    An instance at a position or scale that is not finite, or of scale [0.],
-    paints nothing, and so does one that
-    {!Hugin_vg_instances.Instances.shows} does not show within [ctx.cut], with
-    the pens it keeps. *)
+    [ctx], and one with no inverse leaves nothing to write. A clip narrows what
+    its picture sees to the box of its path, and a clip whose box misses what is
+    seen writes nothing within it. A stamp is written as one definition that its
+    instances use, except the instances whose scale [t.carry] does not carry,
+    and all of them if they scale and the picture holds a scaling stamp or
+    strokes of differing pens: those are drawn in full. An instance at a
+    position or scale that is not finite, or of scale [0.], paints nothing, and
+    so does one that {!Hugin_vg_instances.Instances.shows} does not show within
+    [ctx.seen], with the pens it keeps. *)

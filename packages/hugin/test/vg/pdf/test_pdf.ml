@@ -1030,6 +1030,15 @@ let stamps =
             (pdf
                (Picture.stamp ~scales:[| 2.; k |] [| 10.; x |] [| 5.; y |]
                   marker)));
+      test "an instance that misses a clip's box is left out" (fun () ->
+          (* Discs of radius 2 at 20, 41, 43 and 80 along a clip from 10 to 40:
+             the first two meet it. *)
+          let p =
+            Picture.clip (rect 10. 10. 30. 30.)
+              (Picture.stamp [| 20.; 41.; 43.; 80. |] (Array.make 4 20.)
+                 (Picture.fill red disc))
+          in
+          equal int 2 (count (content (pdf p)) " Do\n"));
       test "instances at non-finite positions or scales in a form are left out"
         (fun () ->
           let inner =
@@ -1378,6 +1387,17 @@ let accuracy =
             Picture.glyphs red (P2.v 1e5 50.) (Vg_corpus.typeset "far" 10.)
           in
           not_contains ~sub:"TJ" (content (pdf r)));
+      cases "a run is written iff it meets a clip's box" ~id:fst
+        [ ("missing it", (60., false)); ("meeting it", (5., true)) ]
+        (fun (_, (at, meets)) ->
+          let s =
+            content
+              (pdf
+                 (Picture.clip (rect 0. 0. 20. 20.)
+                    (Picture.glyphs red (P2.v at at)
+                       (Vg_corpus.typeset "Hi" 10.))))
+          in
+          equal bool meets (count s "TJ" > 0));
       test "glyphs beyond the margin are left out, the run keeping its text"
         (fun () ->
           (* The margin spans -100 to 200: the ink of the first four glyphs,

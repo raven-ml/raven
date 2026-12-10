@@ -544,6 +544,7 @@ type ctx = {
   m : Affine.t;
   down : Affine.t;
   cut : Box2.t;
+  seen : Box2.t;
   mag : float;
   d : int;
   fills : paint;
@@ -557,6 +558,9 @@ type ctx = {
 let page ~y r =
   let w = Renderable.w r and h = Renderable.h r in
   let margin = Float.max w h in
+  let cut =
+    Box2.v (-.margin) (-.margin) (w +. (2. *. margin)) (h +. (2. *. margin))
+  in
   let down =
     match y with
     | `Up -> Affine.id
@@ -565,8 +569,8 @@ let page ~y r =
   {
     m = down;
     down;
-    cut =
-      Box2.v (-.margin) (-.margin) (w +. (2. *. margin)) (h +. (2. *. margin));
+    cut;
+    seen = cut;
     mag = 1.;
     d = decimals 1.;
     fills = Own;
@@ -746,8 +750,24 @@ let rec walk t ctx b (p : Picture.t) =
   | Glyphs { color; at; run } -> t.glyphs b ctx color at run
   | Image { box; pixels } -> image t b ctx box pixels
   | Group ps -> List.iter (walk t ctx b) ps
-  | Clip { rule; path; picture } ->
-      t.clip b ctx rule path (fun b -> walk t ctx b picture)
+  | Clip { rule; path; picture } -> (
+      (* Nothing shows beyond the box of the clip's path, so what is seen
+         narrows to it, and the stamp instances and glyphs that miss it are left
+         out. Paths and images keep the cut: cropped at the clip's edge, a
+         fill's antialiased edge would be covered twice there. A box beyond the
+         range of floats narrows nothing. *)
+      let clip_box =
+        match Path.bounds path with
+        | None -> None
+        | Some c -> (
+            match Box2.transform ctx.m c with
+            | c -> Some c
+            | exception Invalid_argument _ -> Some ctx.seen)
+      in
+      match Option.bind clip_box (Box2.inter ctx.seen) with
+      | None -> t.clip b ctx rule path (fun _ -> ())
+      | Some seen ->
+          t.clip b ctx rule path (fun b -> walk t { ctx with seen } b picture))
   | Transform { m; picture } ->
       (* Transforms that compose beyond the range of floats, or to a map with no
          inverse, leave nothing to write. *)
@@ -818,7 +838,7 @@ and stamp t ctx b ~rows p xs ys scales fills strokes =
         let m = Affine.(ctx.m * translate xs.(i) ys.(i) * scale s s) in
         let at = P2.transform ctx.m (P2.v xs.(i) ys.(i)) in
         if
-          Instances.shows ctx.cut ~reach:kept at s extent
+          Instances.shows ctx.seen ~reach:kept at s extent
           && Affine.invert m <> None
         then
           let ictx =
@@ -857,6 +877,7 @@ and stamp t ctx b ~rows p xs ys scales fills strokes =
           m = lin;
           down = Affine.linear ctx.down;
           cut = Instances.everywhere;
+          seen = Instances.everywhere;
           mag;
           d = finer 1 (decimals mag);
           fills = (if fills = None then ctx.fills else Inherit);
@@ -887,6 +908,6 @@ and stamp t ctx b ~rows p xs ys scales fills strokes =
             | None -> ()
             | Some def ->
                 let at = P2.transform ctx.m (P2.v xs.(i) ys.(i)) in
-                if Instances.shows ctx.cut ~reach:kept at sw extent then
+                if Instances.shows ctx.seen ~reach:kept at sw extent then
                   t.use b ctx st def i at sw
       done

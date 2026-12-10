@@ -1607,6 +1607,47 @@ let accuracy =
                  (Picture.fill red disc))
           in
           equal int 1 (count s "<use"));
+      cases "an instance that misses a clip's box is left out" ~id:fst
+        [
+          ("on the page", Fun.id);
+          ("under a transform", Picture.transform (Affine.translate 50. 0.));
+        ]
+        (fun (_, place) ->
+          (* Discs of radius 2 at 20, 41, 43 and 80 along a clip from 10 to 40:
+             the first two meet it. *)
+          let s =
+            svg
+              (place
+                 (Picture.clip (rect 10. 10. 30. 30.)
+                    (Picture.stamp [| 20.; 41.; 43.; 80. |] (Array.make 4 20.)
+                       (Picture.fill red disc))))
+          in
+          equal int 2 (count s "<use"));
+      test "a fill under a clip is written as it is without one" (fun () ->
+          (* Cropped at the clip's edge, its antialiased edge would be covered
+             twice there. *)
+          let fill = Picture.fill red (rect 0. 0. 100. 60.) in
+          let last s = List.nth (attrs "d" s) (List.length (attrs "d" s) - 1) in
+          equal string
+            (last (svg fill))
+            (last (svg (Picture.clip (rect 10. 10. 30. 30.) fill))));
+      cases "a run is written iff it meets a clip's box" ~id:fst
+        [ ("missing it", (60., false)); ("meeting it", (5., true)) ]
+        (fun (_, (at, meets)) ->
+          let s =
+            svg
+              (Picture.clip (rect 0. 0. 20. 20.)
+                 (Picture.glyphs red (P2.v at at) (Vg_corpus.typeset "Hi" 10.)))
+          in
+          equal bool meets (count s "<text" > 0));
+      test "a clip whose box lies beyond the range of floats narrows nothing"
+        (fun () ->
+          let p = Picture.stamp [| 20. |] [| 20. |] (Picture.fill red disc) in
+          let huge =
+            Picture.transform (Affine.scale 2. 2.)
+              (Picture.clip (rect 0. 0. 1e308 1e308) p)
+          in
+          equal int 1 (count (svg huge) "<use"));
       test "a shrunk instance whose pen reaches within the margin is drawn"
         (fun () ->
           (* At a tenth of its size, each ring of radius 2.5 keeps its pen of

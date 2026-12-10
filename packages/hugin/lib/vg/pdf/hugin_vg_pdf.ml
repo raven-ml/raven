@@ -294,12 +294,12 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
   let ds = Vector.scale_decimals ctx e in
   let size = rounded ds (Run.size run *. s) in
   let origin i = P2.transform m (P2.v (Run.x run i) (Run.y run i)) in
-  (* A glyph is shown if the font's box around its origin meets the cut. *)
+  (* A glyph is shown if the font's box around its origin meets what is seen. *)
   let ink = size *. e *. Float.sqrt 2. in
   let shown =
     Array.init n (fun i ->
         let o = origin i in
-        Vector.overlaps ctx.cut
+        Vector.overlaps ctx.seen
           (P2.x o -. ink)
           (P2.y o -. ink)
           (P2.x o +. ink)
