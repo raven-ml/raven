@@ -16,13 +16,12 @@ let leaf p = p ^ ": a leaf"
 let linear p = [ leaf (p ^ ".w"); p ^ ".b: Some"; leaf (p ^ ".b") ]
 let f shape = Nx.zeros Nx.float32 shape
 let lin i o = { Linear.w = f [| o; i |]; b = Some (f [| o |]) }
-let float_proj i o = Gpt_oss.Float (lin i o)
 
 let quant_proj _ o =
-  Gpt_oss.Quant
-    { w = Nx_quant.q8_0 (Nx.zeros Nx.uint8 [| o; 34 |]); b = Some (f [| o |]) }
+  let w = Nx_quant.q8_0 (Nx.zeros Nx.uint8 [| o; 34 |]) in
+  { Linear.w = Nx_quant.matrix Nx.float32 w; b = Some (f [| o |]) }
 
-let block ?(proj = float_proj) weight =
+let block ?(proj = lin) weight =
   {
     Gpt_oss.attn_norm = { Rms_norm.gamma = f [| 4 |] };
     attn = { qkv = proj 4 12; out = proj 4 4 };
@@ -38,26 +37,26 @@ let block ?(proj = float_proj) weight =
       };
   }
 
-let float ~outputs = Moe.Float (f [| 2; 32; outputs |])
+let float ~outputs = f [| 2; outputs; 32 |]
 
 let quant ~outputs =
-  Moe.Quant
+  Nx_quant.matrix Nx.float32
     (Nx_quant.mxfp4
        ~scales:(Nx.zeros Nx.uint8 [| 2; outputs; 1 |])
        (Nx.zeros Nx.uint8 [| 2; outputs; 16 |]))
 
-let float_proj_visits p = (p ^ ": case \"float\"") :: linear p
+let matrix p = p ^ ": case \"Nx_quant.matrix float32\""
 
 let quant_proj_visits p =
   [
-    p ^ ": case \"quant\"";
+    matrix (p ^ ".w");
     p ^ ".w: case \"q8_0\"";
     leaf (p ^ ".w.blocks");
     p ^ ".b: Some";
     leaf (p ^ ".b");
   ]
 
-let block_visits ?(proj = float_proj_visits) ~at weight =
+let block_visits ?(proj = linear) ~at weight =
   let at s = at ^ s in
   List.concat
     [
@@ -72,14 +71,11 @@ let block_visits ?(proj = float_proj_visits) ~at weight =
       [ leaf (at "moe.down_bias") ];
     ]
 
-let float_visits p = [ p ^ ": case \"float\""; leaf p ]
+let float_visits p = [ leaf p ]
 
 let quant_visits p =
   [
-    p ^ ": case \"quant\"";
-    p ^ ": case \"mxfp4\"";
-    leaf (p ^ ".codes");
-    leaf (p ^ ".scales");
+    matrix p; p ^ ": case \"mxfp4\""; leaf (p ^ ".codes"); leaf (p ^ ".scales");
   ]
 
 let test_block () =
@@ -92,13 +88,14 @@ let test_block () =
     (visits b (block quant));
   let packed = block quant in
   let cast = Nx.Ptree.cast (module Gpt_oss.Block) Nx.bfloat16 packed in
-  let codes = function
-    | Moe.Quant (Mxfp4 w), Moe.Quant (Mxfp4 w0) when w.codes == w0.codes ->
+  let codes a b =
+    match (Nx_quant.find a, Nx_quant.find b) with
+    | Some (Mxfp4 w), Some (Mxfp4 w0) when w.codes == w0.codes ->
         "the same codes"
     | _ -> "other weights"
   in
   equal ~msg:"a cast keeps the packed weights" string "the same codes"
-    (codes (cast.moe.gate_up, packed.moe.gate_up));
+    (codes cast.moe.gate_up packed.moe.gate_up);
   equal ~msg:"a cast casts the float leaves" string "bfloat16"
     (Nx.Dtype.name (Nx.dtype cast.sinks));
   let packed = block ~proj:quant_proj quant in
@@ -106,14 +103,16 @@ let test_block () =
     (block_visits ~proj:quant_proj_visits ~at:"" quant_visits)
     (visits b packed);
   let cast = Nx.Ptree.cast (module Gpt_oss.Block) Nx.bfloat16 packed in
-  let kept (p : _ Gpt_oss.projection) =
-    match p with
-    | Quant { w = Q8_0 w; b } ->
+  let kept (l : _ Linear.t) =
+    match Nx_quant.find l.w with
+    | Some (Q8_0 w) ->
         Printf.sprintf "q8_0 blocks of %s, bias of %s"
           (Nx.Dtype.name (Nx.dtype w.blocks))
-          (match b with Some b -> Nx.Dtype.name (Nx.dtype b) | None -> "none")
-    | Quant _ -> "another format"
-    | Float _ -> "float"
+          (match l.b with
+          | Some b -> Nx.Dtype.name (Nx.dtype b)
+          | None -> "none")
+    | Some _ -> "another format"
+    | None -> "float"
   in
   equal ~msg:"a cast keeps the packed projections and casts their biases" string
     "q8_0 blocks of uint8, bias of bfloat16" (kept cast.attn.qkv)

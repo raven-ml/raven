@@ -3,30 +3,13 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-type ('a, 'd) weight = Float of 'a | Quant of 'd Nx_quant.t
-
-type ('a, 'd) t = {
-  gate_up : ('a, 'd) weight;
-  gate_up_bias : 'a;
-  down : ('a, 'd) weight;
-  down_bias : 'a;
-}
-
-let walk_weight c =
-  let open Nx.Ptree.Walk in
-  function
-  | Float w ->
-      case c "float";
-      Float (leaf c w)
-  | Quant w ->
-      case c "quant";
-      Quant (Nx_quant.walk c w)
+type ('a, _) t = { gate_up : 'a; gate_up_bias : 'a; down : 'a; down_bias : 'a }
 
 let walk c p =
   let open Nx.Ptree.Walk in
-  let gate_up = field c "gate_up" walk_weight p.gate_up in
+  let gate_up = field c "gate_up" leaf p.gate_up in
   let gate_up_bias = field c "gate_up_bias" leaf p.gate_up_bias in
-  let down = field c "down" walk_weight p.down in
+  let down = field c "down" leaf p.down in
   let down_bias = field c "down_bias" leaf p.down_bias in
   { gate_up; gate_up_bias; down; down_bias }
 
@@ -71,9 +54,7 @@ let activation ~limit h =
    a sum ({!Nx.Placement.partial}). *)
 let linear ~sum w b ids x =
   let init = Nx.take ~axis:0 ids b in
-  match w with
-  | Quant w -> Nx_quant.apply_experts ~sum ~init ~ids w x
-  | Float w -> Nx.matmul_segments ~sum ~init ids x w
+  Nx.matmul_segments ~sum ~init ids x (Nx.swapaxes 1 2 w)
 
 (* The activation reads [gate_up]'s product closed; [down]'s stays a sum,
    which the top-k combine keeps and closes once. *)

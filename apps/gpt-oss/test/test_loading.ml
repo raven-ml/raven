@@ -136,16 +136,13 @@ let test_unpacked () =
   List.iteri
     (fun i (b : _ Gpt_oss.block) ->
       let msg s = msg (Printf.sprintf "layer %d: %s" i s) in
-      match b.attn.qkv with
-      | Float l ->
-          equal ~msg:(msg "weight") (array float_exact)
-            (values (grouped i ".weight"))
-            (values l.w);
-          equal ~msg:(msg "bias")
-            (option (array float_exact))
-            (Some (values (grouped i ".bias")))
-            (Option.map values l.b)
-      | Quant _ -> fail (msg "packed"))
+      equal ~msg:(msg "weight") (array float_exact)
+        (values (grouped i ".weight"))
+        (values b.attn.qkv.w);
+      equal ~msg:(msg "bias")
+        (option (array float_exact))
+        (Some (values (grouped i ".bias")))
+        (Option.map values b.attn.qkv.b))
     p.blocks
 
 let test_q8_0 () =
@@ -155,14 +152,17 @@ let test_q8_0 () =
   List.iteri
     (fun i (b : _ Gpt_oss.block) ->
       let msg s = msg (Printf.sprintf "layer %d: %s" i s) in
-      match (b.attn.qkv, Nx_quant.quantize_q8_0 (grouped i ".weight")) with
-      | Quant { w = Q8_0 w; b }, Q8_0 want ->
+      let qkv = b.attn.qkv in
+      match
+        (Nx_quant.find qkv.w, Nx_quant.quantize_q8_0 (grouped i ".weight"))
+      with
+      | Some (Q8_0 w), Q8_0 want ->
           equal ~msg:(msg "blocks") (array int) (values want.blocks)
             (values w.blocks);
           equal ~msg:(msg "bias")
             (option (array float_exact))
             (Some (values (grouped i ".bias")))
-            (Option.map values b)
+            (Option.map values qkv.b)
       | _ -> fail (msg "not Q8_0"))
     p.blocks
 

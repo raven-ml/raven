@@ -34,11 +34,12 @@ let bytes s seed f =
   let n = Array.fold_left ( * ) 1 s in
   Nx.create Nx.uint8 s (Array.init n (fun i -> f ((i + seed) * 37)))
 
+(* The file's [experts; inputs; outputs], seen exchanged, as of_hf holds it. *)
 let float_weight ~inputs ~outputs seed =
-  Moe.Float (floats [| experts; inputs; outputs |] seed)
+  Nx.swapaxes 1 2 (floats [| experts; inputs; outputs |] seed)
 
 let mxfp4_weight ~inputs ~outputs seed =
-  Moe.Quant
+  Nx_quant.matrix Nx.float32
     (Nx_quant.mxfp4
        ~scales:
          (bytes [| experts; outputs; inputs / 32 |] seed (fun v ->
@@ -78,14 +79,10 @@ let weights_all = floats [| 5; 4 |] 9
 (* Each part at its role's placement: [Experts] along axis 0. *)
 let place placement (p : (_, Nx.host) Moe.t) =
   let at = placement Gpt_oss.Experts ~axis:0 in
-  let weight = function
-    | Moe.Float w -> Moe.Float (Nx.place at w)
-    | Moe.Quant w -> Moe.Quant (Nx_quant.place at w)
-  in
   {
-    Moe.gate_up = weight p.gate_up;
+    Moe.gate_up = Nx.place at p.gate_up;
     gate_up_bias = Nx.place at p.gate_up_bias;
-    down = weight p.down;
+    down = Nx.place at p.down;
     down_bias = Nx.place at p.down_bias;
   }
 

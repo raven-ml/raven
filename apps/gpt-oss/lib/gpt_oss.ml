@@ -27,11 +27,7 @@ type 'd config = {
 
 let place_config at cfg = { cfg with rope = Rope.place at cfg.rope }
 
-type ('a, 'd) projection =
-  | Float of ('a, 'd) Linear.t
-  | Quant of { w : 'd Nx_quant.t; b : 'a option }
-
-type ('a, 'd) attn = { qkv : ('a, 'd) projection; out : ('a, 'd) projection }
+type ('a, 'd) attn = { qkv : ('a, 'd) Linear.t; out : ('a, 'd) Linear.t }
 
 type ('a, 'd) block = {
   attn_norm : ('a, 'd) Rms_norm.t;
@@ -46,7 +42,7 @@ type ('a, 'd) params = {
   tok : ('a, 'd) Embedding.t;
   blocks : ('a, 'd) block list;
   norm : ('a, 'd) Rms_norm.t;
-  head : ('a, 'd) projection option;
+  head : ('a, 'd) Linear.t option;
 }
 
 type role = Whole | Column | Row | Experts | Kv_heads
@@ -56,32 +52,13 @@ let expert_parallel s role ~axis =
   | Experts -> Nx.Placement.split ~axis s
   | Whole | Column | Row | Kv_heads -> Nx.Placement.on s
 
-(* Projections *)
-
-let project p x =
-  match p with
-  | Float l -> Linear.apply l x
-  | Quant { w; b } -> Nx_quant.apply ?init:b w x
-
-let walk_projection c =
-  let open Nx.Ptree.Walk in
-  function
-  | Float l ->
-      case c "float";
-      Float (Linear.walk c l)
-  | Quant { w; b } ->
-      case c "quant";
-      let w = field c "w" Nx_quant.walk w in
-      let b = field c "b" (option leaf) b in
-      Quant { w; b }
+(* Structures *)
 
 let walk_attn c a =
   let open Nx.Ptree.Walk in
-  let qkv = field c "qkv" walk_projection a.qkv in
-  let out = field c "out" walk_projection a.out in
+  let qkv = field c "qkv" Linear.walk a.qkv in
+  let out = field c "out" Linear.walk a.out in
   { qkv; out }
-
-(* Structures *)
 
 module Block = struct
   type nonrec ('a, 'd) t = ('a, 'd) block
@@ -105,44 +82,39 @@ module Params = struct
     let tok = field c "tok" Embedding.walk p.tok in
     let blocks = field c "blocks" (list Block.walk) p.blocks in
     let norm = field c "norm" Rms_norm.walk p.norm in
-    let head = field c "head" (option walk_projection) p.head in
+    let head = field c "head" (option Linear.walk) p.head in
     { tok; blocks; norm; head }
 end
 
-(* Attention: kaun's cached layer with sinks and YaRN's score scale, over
-   projections that may be packed. [split] and [merge] are kaun's
-   Attention.split and Attention.merge over {!project}, [split] of the fused
-   projection: its outputs are, for each key-value head, the [group] query
-   heads that read it, its key head and its value head (of_hf). Query head
-   [h] reads key-value head [h / group], so merging the key-value and group
-   axes orders the query heads as the checkpoint does. *)
+(* Attention: kaun's cached layer with sinks and YaRN's score scale. The heads
+   of [qkv] are, for each key-value head, the [group] query heads that read it,
+   its key head and its value head (of_hf). Query head [h] reads the key-value
+   head [h / group], so merging the key-value and group axes orders the query
+   heads as the checkpoint does. *)
 
-let split cfg p x =
-  let y = project p x in
-  let batch = Nx.dim 0 y and seq = Nx.dim 1 y in
+(* The fused projection gives each key-value head its group of queries, then its
+   key and its value: [batch; seq; kv; group + 2; d]. It is sliced before the
+   sequence and head axes are exchanged: exchanged first, as Attention.split
+   returns them, the views compile a prefill kernel with one of its axes split
+   in two. *)
+let attention cfg b cache index x =
+  let pos = Cache_index.positions index in
   let kv = cfg.n_kv_heads and d = cfg.head_dim in
   let group = cfg.n_heads / kv in
+  let y = Linear.apply b.attn.qkv x in
+  let batch = Nx.dim 0 y and seq = Nx.dim 1 y in
   let y = Nx.reshape [| batch; seq; kv; group + 2; d |] y in
   let heads x = Nx.swapaxes 1 2 x in
   let q = Nx.slice [ A; A; A; R (0, group) ] y in
-  ( heads (Nx.reshape [| batch; seq; cfg.n_heads; d |] q),
-    heads (Nx.slice [ A; A; A; I group ] y),
-    heads (Nx.slice [ A; A; A; I (group + 1) ] y) )
-
-let merge p y =
-  let batch = Nx.dim 0 y and heads = Nx.dim 1 y in
-  let seq = Nx.dim 2 y and d = Nx.dim 3 y in
-  project p (Nx.reshape [| batch; seq; heads * d |] (Nx.swapaxes 1 2 y))
-
-let attention cfg b cache index x =
-  let pos = Cache_index.positions index in
-  let q, k, v = split cfg b.attn.qkv x in
-  let q = Rope.apply cfg.rope ~pos q and k = Rope.apply cfg.rope ~pos k in
+  let q = heads (Nx.reshape [| batch; seq; cfg.n_heads; d |] q) in
+  let q = Rope.apply cfg.rope ~pos q in
+  let k = Rope.apply cfg.rope ~pos (heads (Nx.slice [ A; A; A; I group ] y)) in
+  let v = heads (Nx.slice [ A; A; A; I (group + 1) ] y) in
   let y, cache =
     Attention.Cache.attend ~scale:cfg.attention_scale ~sinks:b.sinks cache index
       q k v
   in
-  (merge b.attn.out y, cache)
+  (Attention.merge b.attn.out y, cache)
 
 (* Forward passes *)
 
@@ -202,7 +174,7 @@ let hidden cfg p ids =
 let logits cfg p h =
   let h = Rms_norm.apply ~eps:cfg.norm_eps p.norm h in
   match p.head with
-  | Some p -> project p h
+  | Some l -> Linear.apply l h
   | None -> Linear.apply { Linear.w = p.tok.Embedding.table; b = None } h
 
 (* Configuration from HuggingFace's config.json *)
@@ -271,7 +243,7 @@ let config_of_json json =
    stores every projection as [outputs; inputs], [Linear]'s layout. Its q and
    k weights are laid out for the rotation that pairs feature
    i with i + head_dim / 2, which is [Rope]'s. Expert weights are either float,
-   [experts; inputs; outputs] as [Moe] takes them, or packed as uint8 codes and
+   [experts; inputs; outputs], [Moe]'s exchanged, or packed as uint8 codes and
    exponents under the [_blocks] and [_scales] suffixes, which stay uint8:
    [Nx_io.Archive.float] refuses them. A tied model has no lm_head entry. *)
 
@@ -300,16 +272,13 @@ let of_hf ?(pack = Unpacked) ~placement cfg dt weights =
       Nx.Ptree.(tensor @-> returns (v Nx_quant.walk))
       Nx_quant.quantize_q8_0
   in
+  let q8_0 w = Nx_quant.matrix dt (quantize w) in
   let q_dim = cfg.n_heads * cfg.head_dim in
   (* The output projection, cut along its inputs: axis 1 of [outputs;
-     inputs], float or packed. *)
+     inputs]. *)
   let out name =
-    match pack with
-    | Unpacked -> Float (linear Row ~axis:1 ~inputs:q_dim ~outputs:cfg.dim name)
-    | Q8_0 ->
-        let w = float ~shape:[| cfg.dim; q_dim |] (name ^ ".weight") in
-        let b = whole (float ~shape:[| cfg.dim |] (name ^ ".bias")) in
-        Quant { w = quantize (place Row ~axis:1 w); b = Some b }
+    let l = linear Row ~axis:1 ~inputs:q_dim ~outputs:cfg.dim name in
+    match pack with Unpacked -> l | Q8_0 -> { l with w = q8_0 l.w }
   in
   (* The query, key and value projections as one, its outputs grouped by
      key-value head: each one's [group] query heads, then its key head and its
@@ -344,14 +313,16 @@ let of_hf ?(pack = Unpacked) ~placement cfg dt weights =
         (part "v_proj" cfg.n_kv_heads)
     in
     let w = joined ".weight" [| cfg.dim |] and b = joined ".bias" [||] in
-    match pack with
-    | Unpacked -> Float { Linear.w = w; b = Some b }
-    | Q8_0 -> Quant { w = quantize w; b = Some b }
+    let w = match pack with Unpacked -> w | Q8_0 -> q8_0 w in
+    { Linear.w; b = Some b }
   in
+  (* The experts' weights as [Moe] holds them, [experts; outputs; inputs]: the
+     file's floats, [experts; inputs; outputs], seen exchanged, or its packed
+     codes and exponents. *)
   let experts ~inputs ~outputs name =
     match Nx_io.Archive.find (name ^ "_blocks") weights with
     | None ->
-        Moe.Float
+        Nx.swapaxes 1 2
           (place Experts ~axis:0
              (float ~shape:[| cfg.experts; inputs; outputs |] name))
     | Some _ ->
@@ -370,7 +341,7 @@ let of_hf ?(pack = Unpacked) ~placement cfg dt weights =
                  (name ^ "_scales"))
             (Nx.reshape [| cfg.experts; outputs; inputs / 2 |] codes)
         in
-        Moe.Quant (Nx_quant.place (placement Experts ~axis:0) w)
+        place Experts ~axis:0 (Nx_quant.matrix dt w)
   in
   let block i =
     let at leaf = Printf.sprintf "model.layers.%d.%s" i leaf in
@@ -423,28 +394,30 @@ let of_hf ?(pack = Unpacked) ~placement cfg dt weights =
       (if cfg.tied then None
        else
          let w = float ~shape:[| cfg.vocab_size; cfg.dim |] "lm_head.weight" in
-         match pack with
-         | Q8_0 ->
-             Some (Quant { w = quantize (place Column ~axis:0 w); b = None })
-         | Unpacked ->
-             (* On a GPU, a copy in [inputs; outputs] memory, seen through a
-                transpose, which tolk's bfloat16 matrix-vector kernel reads
-                faster than the file's [outputs; inputs]. The host's reads
-                the file's faster: gpt-oss-20b's head took 42.6-43.3 ms a
-                token there against 77.0-79.4 ms through the copy, which
-                took 0.9 s to make (fudge, two P-cores). *)
-             let at = placement Column ~axis:0 in
-             let host =
-               List.for_all Rig.runs_on_host
-                 (Nx.Devices.to_list (Nx.Placement.devices at))
-             in
-             let w =
+         let w =
+           match pack with
+           | Q8_0 -> q8_0 (place Column ~axis:0 w)
+           | Unpacked ->
+               (* On a GPU, a copy in [inputs; outputs] memory seen through a
+                  transpose works around tolk's choice of bfloat16 matrix-vector
+                  kernel, which does not see through the casts: the file's
+                  [outputs; inputs] read 3-4 times slower on an M1 Max, and as
+                  fast on CUDA (2.206 against 2.195 ms, an RTX 5000 Ada); the
+                  copy goes once tolk selects through casts. The host's reads
+                  the file's faster: gpt-oss-20b's head took 42.6-43.3 ms a
+                  token there against 77.0-79.4 ms through the copy, which took
+                  0.9 s to make (fudge, two P-cores). *)
+               let at = placement Column ~axis:0 in
+               let host =
+                 List.for_all Rig.runs_on_host
+                   (Nx.Devices.to_list (Nx.Placement.devices at))
+               in
                if host then Nx.place at w
                else
                  let w = place Column ~axis:1 (Nx.matrix_transpose w) in
                  Nx.matrix_transpose (Rune.jit' Nx.copy w)
-             in
-             Some (Float { Linear.w = w; b = None }));
+         in
+         Some { Linear.w; b = None });
   }
 
 type dtype = Dtype : (float, 'b) Nx.dtype -> dtype

@@ -19,28 +19,23 @@
 
 (** {1:params Parameters} *)
 
-(** The type for the weights of one projection of every expert. *)
-type ('a, 'd) weight =
-  | Float of 'a  (** [[| experts; inputs; outputs |]]. *)
-  | Quant of 'd Nx_quant.t
-      (** The checkpoint's packed form, of shape
-          [[| experts; outputs; inputs |]]. *)
-
-type ('a, 'd) t = {
-  gate_up : ('a, 'd) weight;  (** Model width to [2 * intermediate]. *)
+type ('a, _) t = {
+  gate_up : 'a;
+      (** Model width to [2 * intermediate]:
+          [[| experts; 2 * intermediate; model width |]]. *)
   gate_up_bias : 'a;  (** [[| experts; 2 * intermediate |]]. *)
-  down : ('a, 'd) weight;  (** [intermediate] to model width. *)
+  down : 'a;
+      (** [intermediate] to model width:
+          [[| experts; model width; intermediate |]]. *)
   down_bias : 'a;  (** [[| experts; model width |]]. *)
 }
-(** The type for the experts' parameters over payload ['a]. *)
+(** The type for the experts' parameters over payload ['a]. A weight is an array
+    or a packed matrix ({!Nx_quant.matrix}). *)
 
 val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> ('a, 'd) t -> ('b, 'e) t
-(** [walk c p] walks [p]'s parts at [gate_up], [gate_up_bias], [down] and
-    [down_bias], in that order. A weight reports its case at its path, ["float"]
-    or ["quant"]: a float weight is a position of the parameter, and a packed
-    one is walked by {!Nx_quant.walk}, its codes and scales fixed tensors. So
-    [Nx.Ptree.cast (module Moe) dt p] converts precision and keeps the packed
-    weights. *)
+(** [walk c p] walks [p]'s leaves [gate_up], [gate_up_bias], [down] and
+    [down_bias], in that order, a packed matrix as its parts
+    ({!Nx_quant.matrix}). *)
 
 (** {1:forward Forward} *)
 
@@ -72,10 +67,8 @@ val apply :
     has [x]'s shape.
 
     Each projection is one product whose rows the kernels group by expert,
-    so that, with several tokens an expert, each expert's weights are read
-    once per block of its tokens, and with few, as at a decode step, once
-    per token:
-    {!Nx_quant.apply_experts} for packed weights, which decodes them inside
-    the product under [Rune.jit], and {!Nx.matmul_segments} for float ones.
-    Each expert's bias is its product's [init], so a projection rounds once.
-    The activation between them runs in token order. *)
+    {!Nx.matmul_segments} over the weight's last two axes exchanged, so that,
+    with several tokens an expert, each expert's weights are read once per block
+    of its tokens, and with few, as at a decode step, once per token. Each
+    expert's bias is its product's [init], so a projection rounds once. The
+    activation between them runs in token order. *)

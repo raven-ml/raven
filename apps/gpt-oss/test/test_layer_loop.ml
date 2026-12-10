@@ -54,11 +54,11 @@ let params ?(q8_0 = false) () =
     { Linear.w = f [| o; i |]; b = (if bias then Some (f [| o |]) else None) }
   in
   let projection ?(bias = true) i o =
-    if not q8_0 then Gpt_oss.Float (linear ~bias i o)
+    if not q8_0 then linear ~bias i o
     else
       let w = Nx_quant.quantize_q8_0 (host [| o; i |]) in
       let b = if bias then Some (f [| o |]) else None in
-      Gpt_oss.Quant { w = Nx_quant.place cpu1 w; b }
+      { Linear.w = Nx.place cpu1 (Nx_quant.matrix Nx.float32 w); b }
   in
   let norm () =
     { Rms_norm.gamma = Nx.place cpu1 (Nx.ones Nx.float32 [| 32 |]) }
@@ -75,9 +75,9 @@ let params ?(q8_0 = false) () =
       router = linear d e;
       moe =
         {
-          Moe.gate_up = Moe.Float (f [| e; d; 2 * h |]);
+          Moe.gate_up = f [| e; 2 * h; d |];
           gate_up_bias = f [| e; 2 * h |];
-          down = Moe.Float (f [| e; h; d |]);
+          down = f [| e; d; h |];
           down_bias = f [| e; d |];
         };
     }

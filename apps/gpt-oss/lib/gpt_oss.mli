@@ -11,8 +11,8 @@
     attention, the first one sliding, over one {!Kaun.Cache_index}: a sliding
     layer differs in its cache's store alone ({!state}). {!attention} composes
     kaun's attention pieces with the sinks and YaRN's score scale. Expert
-    weights stay packed as the checkpoint stores them ({!Nx_quant.t}), and
-    {!Nx_quant.apply} multiplies by them. The attention projections and an
+    weights stay packed as the checkpoint stores them, as matrices the layers
+    read as arrays ({!Nx_quant.matrix}). The attention projections and an
     untied head are floats, or packed as Q8_0 where the caller asks
     ({!packing}).
 
@@ -50,22 +50,10 @@ val place_config : 'e Nx.Placement.t -> 'd config -> 'e config
     ({!Kaun.Rope.place}). {!config_of_json} makes it on the host; a model on
     other devices places it once, where its parameters lie. *)
 
-(** The type for a projection's weights over payload ['a]. *)
-type ('a, 'd) projection =
-  | Float of ('a, 'd) Kaun.Linear.t
-  | Quant of { w : 'd Nx_quant.t; b : 'a option }
-      (** A packed weight of shape [[| outputs; inputs |]], as GGUF files
-          store it, and its bias. *)
-
-val project :
-  ((float, 'b, 'd) Nx.t, 'd) projection ->
-  (float, 'b, 'd) Nx.t ->
-  (float, 'b, 'd) Nx.t
-(** [project p x] is [p] applied to [x], whose last axis is [p]'s inputs:
-    {!Kaun.Linear.apply}, or {!Nx_quant.apply} from the bias, each
-    output rounded once. *)
-
-type ('a, 'd) attn = { qkv : ('a, 'd) projection; out : ('a, 'd) projection }
+type ('a, 'd) attn = {
+  qkv : ('a, 'd) Kaun.Linear.t;
+  out : ('a, 'd) Kaun.Linear.t;
+}
 (** The type for the attention's projections over payload ['a]: the query,
     key and value as one product, and the output. Each has a bias. [qkv]'s
     outputs are grouped by key-value head: for each, in order, the
@@ -80,29 +68,25 @@ type ('a, 'd) block = {
   router : ('a, 'd) Kaun.Linear.t;  (** Model width to experts, with a bias. *)
   moe : ('a, 'd) Moe.t;
 }
-(** The type for one block over payload ['a]. Packed expert weights are uint8
-    tensors whatever ['a]. *)
+(** The type for one block over payload ['a]. *)
 
 type ('a, 'd) params = {
   tok : ('a, 'd) Kaun.Embedding.t;
   blocks : ('a, 'd) block list;
   norm : ('a, 'd) Kaun.Rms_norm.t;
-  head : ('a, 'd) projection option;  (** [None]: tied to [tok]. *)
+  head : ('a, 'd) Kaun.Linear.t option;  (** [None]: tied to [tok]. *)
 }
 (** The type for gpt-oss parameters over payload ['a]. *)
 
 module Block : Nx.Ptree.S with type ('a, 'd) t = ('a, 'd) block
 (** A block's structure. It walks [attn_norm], [attn]'s [qkv] and [out],
-    [sinks], [ffn_norm], [router] and [moe]. A projection reports its case,
-    ["float"], walked as {!Kaun.Linear.walk}, or ["quant"], its [w] by
-    {!Nx_quant.walk} and its [b]; the experts' weights report theirs (see
-    {!Moe.walk}):
-    [Nx.Ptree.instantiate (module Block)] is what a compiled block program takes
-    its weights as. *)
+    [sinks], [ffn_norm], [router] and [moe], a packed matrix as its parts
+    ({!Nx_quant.matrix}): [Nx.Ptree.instantiate (module Block)] is what a
+    compiled block program takes its weights as. *)
 
 module Params : Nx.Ptree.S with type ('a, 'd) t = ('a, 'd) params
 (** The parameters' structure: [tok], each block at [blocks.i] as {!Block} walks
-    it, [norm], then [head] when it is present. The packed expert weights are
+    it, [norm], then [head] when it is present. A packed matrix's parts are
     fixed tensors, so [Nx.Ptree.instantiate (module Params)] walks every tensor
     of the model, and [Nx.Ptree.cast (module Params) dt p] converts precision
     and keeps the packed weights. *)
@@ -150,8 +134,8 @@ val attention :
 (** [attention cfg b cache index x] is causal self-attention of the normalised
     tokens [x], of shape [[| batch; seq; dim |]], through [cache], and the cache
     with their keys and values written: {!Kaun.Attention.cached} composed from
-    its pieces over {!project}, with [b.sinks] and [cfg.attention_scale] given
-    to {!Kaun.Attention.Cache.attend}, which reads the layer's window from
+    its pieces, with [b.sinks] and [cfg.attention_scale] given to
+    {!Kaun.Attention.Cache.attend}, which reads the layer's window from
     [cache]'s store ({!state}). *)
 
 (** {1:forward Forward passes}
@@ -240,7 +224,7 @@ type packing =
   | Unpacked  (** Floats at the model's dtype: the checkpoint's model. *)
   | Q8_0
       (** {!Nx_quant.quantize_q8_0} of those floats, as GGUF files of gpt-oss
-          store them. *)
+          store them, as matrices at the model's dtype ({!Nx_quant.matrix}). *)
 
 val of_hf :
   ?pack:packing ->
@@ -252,12 +236,11 @@ val of_hf :
 (** [of_hf ~placement cfg dt weights] is the model of the HuggingFace gpt-oss
     [weights], each entry read by its name in the file with the shape [cfg]
     gives it. Float leaves are at [dt], cast where the file stores another
-    dtype; experts stored as [_blocks] and [_scales] stay packed as
-    {!Nx_quant.mxfp4} weights over the file's bytes. Under [pack], [Unpacked]
-    by default, the attention projections and an untied head are stored as
-    {!packing} says. Each leaf is placed as it is built, a float leaf at
-    [placement role ~axis] (see {!role}) and a packed expert weight at
-    [placement Experts ~axis:0].
+    dtype; experts stored as [_blocks] and [_scales] stay packed, matrices at
+    [dt] ({!Nx_quant.matrix}) of {!Nx_quant.mxfp4} weights over the file's
+    bytes. Under [pack], [Unpacked] by default, the attention projections and an
+    untied head are stored as {!packing} says. Each leaf is placed as it is
+    built, at [placement role ~axis] (see {!role}).
 
     Raises [Failure], naming the entry, if one is missing, has another shape
     than [cfg] says, or has a dtype the leaf cannot take. *)
