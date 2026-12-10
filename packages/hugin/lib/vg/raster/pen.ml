@@ -173,15 +173,26 @@ let[@inline] arc p x y nx ny sweep =
 (* [join p ~outer x y ax ay bx by] continues the outline, on the left of a line
    arriving at [(x, y)] along the unit vector [(ax, ay)], to the left of one
    leaving along [(bx, by)]; [outer] is whether the left is the corner's outer
-   side, which draws its join. The inner side goes through the corner's
-   point. *)
+   side, which draws its join. The inner side goes through the corner's point. A
+   corner whose two sides' ends lie within [p.tol] of each other, and a miter's
+   tip within [p.tol] of the step between them, steps straight between them on
+   both sides instead. The tip lies beyond the step by half its length times the
+   tangent of half the turn, [|cross| / (1 + dot)]. The test takes no fixed
+   angle: a test at a right angle would draw a rectangle's corners one way or
+   the other by the rounding of its sides' directions. *)
 let[@inline] join p ~outer x y ax ay bx by =
   let hw = p.hw in
   let nax = -.ay *. hw and nay = ax *. hw in
   let nbx = -.by *. hw and nby = bx *. hw in
   let cross = (ax *. by) -. (ay *. bx) and dot = (ax *. bx) +. (ay *. by) in
-  if dot > 0. && Float.abs cross *. hw < p.tol then
-    line_to p (x +. nbx) (y +. nby)
+  let gx = nbx -. nax and gy = nby -. nay in
+  let g2 = (gx *. gx) +. (gy *. gy) and t2 = p.tol *. p.tol in
+  let tip =
+    match p.join with
+    | `Miter -> g2 *. cross *. cross < 4. *. t2 *. (1. +. dot) *. (1. +. dot)
+    | `Round | `Bevel -> true
+  in
+  if g2 < t2 && tip then line_to p (x +. nbx) (y +. nby)
   else if not outer then begin
     line_to p x y;
     line_to p (x +. nbx) (y +. nby)

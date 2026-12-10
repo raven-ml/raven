@@ -24,29 +24,33 @@
       does not meet the boxes of the paths of the clips above it, or only
       touches them, to within rounding, paints nothing.
     - A stroke's outline is covered as the union of the pieces it is made of,
-      one per segment, join and cap, with round ones flattened likewise. A
-      stroke's curves are flattened in its own coordinates, to a tenth of a
-      pixel under the largest stretch of the transforms and the density: a
-      solid stroke's wherever they reach the page, at any size, when its pen
-      reaches no farther from its path than [65536²] tenths of a pixel, about
-      [4e8] pixels, where its curves near the page take no more chords than a
-      whole cubic cut whole; a dashed one's, whose dashes are measured along
-      the chords, and a wider pen's, each into at most 65536 chords, which
-      keeps a curve within that while its control points lie within [1e8]
-      pixels of each other. Dashes are placed along a subpath by
-      their distance from its start, to within the spacing of floats at that
-      distance, which is under a pixel below [2{^53}] pixels of path. A pixel
-      that the edges of two overlapping pieces cross takes the sum of their
-      coverages, up to the whole pixel. A point of a subpath within a twentieth
-      of a pixel, along both axes, of the point kept before it is dropped, so an
-      open subpath or a dash shorter than that is drawn as its caps alone.
-      Dashes are cut from the points a subpath keeps, so their lengths leave out
-      the arc through dropped points, a loss of second order on a smooth curve,
-      and a dash's end within that distance of a kept point moves to it. A
-      solid closed subpath that would keep fewer than three points keeps all of
-      them but exact repeats instead, so that it has the extent of its pen at
-      any size. A dash pattern whose period, along a segment, is below a
-      thousandth of a pixel is drawn solid there.
+      one per segment, join and cap, with round ones flattened likewise. A join
+      whose ends lie within a tenth of a pixel of each other, under the largest
+      stretch of the transforms and the density, is left out, unless it is a
+      miter whose tip reaches farther than that from the line between them. The
+      outline then steps straight from one end to the other, on both sides of
+      the corner. A stroke's curves are flattened in its own coordinates, to a
+      tenth of a pixel under the largest stretch of the transforms and the
+      density: a solid stroke's wherever they reach the page, at any size, when
+      its pen reaches no farther from its path than [65536²] tenths of a pixel,
+      about [4e8] pixels, where its curves near the page take no more chords
+      than a whole cubic cut whole; a dashed one's, whose dashes are measured
+      along the chords, and a wider pen's, each into at most 65536 chords, which
+      keeps a curve within that while its control points lie within [1e8] pixels
+      of each other. Dashes are placed along a subpath by their distance from
+      its start, to within the spacing of floats at that distance, which is
+      under a pixel below [2{^53}] pixels of path. A pixel that the edges of two
+      overlapping pieces cross takes the sum of their coverages, up to the whole
+      pixel. A point of a subpath within a twentieth of a pixel, along both
+      axes, of the point kept before it is dropped, so an open subpath or a dash
+      shorter than that is drawn as its caps alone. Dashes are cut from the
+      points a subpath keeps, so their lengths leave out the arc through dropped
+      points, a loss of second order on a smooth curve, and a dash's end within
+      that distance of a kept point moves to it. A solid closed subpath that
+      would keep fewer than three points keeps all of them but exact repeats
+      instead, so that it has the extent of its pen at any size. A dash pattern
+      whose period, along a segment, is below a thousandth of a pixel is drawn
+      solid there.
     - Primitives are composited one after another, each against what the
       previous left. Two shapes that abut along an edge thus each cover part of
       the pixels on the edge, and let a little of the backdrop through there, as

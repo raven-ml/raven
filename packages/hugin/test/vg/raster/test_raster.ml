@@ -483,6 +483,29 @@ let shrunk join r =
     (render 20. 20.
        (Picture.stroke (Stroke.v ~join 4.) red (Path.circle (P2.v 10. 10.) r)))
 
+(* A pen 0.09 wide turning by 168 degrees: the ends of its join lie 0.0895
+   apart, and its miter, within the limit of 10, reaches 0.43 beyond the line
+   between them, a spike of 0.019 square pixels. *)
+let thin_miter () =
+  let a = 168. *. Float.pi /. 180. in
+  let q =
+    Path.polyline
+      [| 2.; 12.; 12. +. (10. *. cos a) |]
+      [| 10.; 10.; 10. +. (10. *. sin a) |]
+  in
+  let draw join =
+    coverage
+      (render 30. 20.
+         (Picture.stroke
+            (Stroke.v ~cap:`Butt ~join ~miter_limit:10. 0.09)
+            red q))
+  in
+  let hw = 0.045 and half = a /. 2. in
+  let gap = 2. *. hw *. sin half in
+  let spike = 0.5 *. gap *. (0.5 *. gap *. tan half) in
+  (* Each of the three pixels the spike crosses rounds by up to a level. *)
+  equal (float (3. /. 255.)) spike (draw `Miter -. draw `Bevel)
+
 let sharp_corner () =
   (* Turning by 160 degrees, a miter would reach 5.8 widths out. *)
   let a = 160. *. Float.pi /. 180. in
@@ -601,6 +624,8 @@ let strokes =
           let p = Picture.stroke s red corner in
           area ~arc ~box:(10., 10.) a (coverage (render 20. 20. p)));
       test "a corner sharper than the miter limit is bevelled" sharp_corner;
+      test "a thin pen's miter that reaches past a tenth of a pixel is drawn"
+        thin_miter;
       cases "where a subpath turns straight back,"
         ~id:(fun (n, _, _, _, _) -> n)
         reversals
@@ -1873,20 +1898,50 @@ let tags =
    image's edge, to within the rounding of its position, is under the image on
    both pages; one off it by more than that but less than the interface's bound
    may fall either way, which pictures drawn at random reach with no measurable
-   chance. *)
+   chance. A join whose ends lie a tenth of a pixel apart, to within rounding,
+   may be drawn on one page and left out on the other: that takes a pen of a
+   width that a corner's angle sets, which pictures drawn at random reach with
+   the same chance. *)
 let margin = 8
 
-let windowed (side, p) =
+(* [cut_and_page side p] is the [side] by [side] pixels, [margin] in, of [p]
+   moved by [margin] on a page [2 margin] larger, and [p] on its own page. *)
+let cut_and_page side p =
   let n = Float.to_int side and m = Float.of_int margin in
-  agree_off_lines ~w:n ~h:n p (fun p ->
-      let big =
-        render
-          (side +. (2. *. m))
-          (side +. (2. *. m))
-          (Picture.transform (Affine.translate m m) p)
-      in
-      ( Nx.slice [ R (margin, margin + n); R (margin, margin + n); A ] big,
-        render side side p ))
+  let big =
+    render
+      (side +. (2. *. m))
+      (side +. (2. *. m))
+      (Picture.transform (Affine.translate m m) p)
+  in
+  ( Nx.slice [ R (margin, margin + n); R (margin, margin + n); A ] big,
+    render side side p )
+
+let windowed (side, p) =
+  let n = Float.to_int side in
+  agree_off_lines ~w:n ~h:n p (cut_and_page side)
+
+(* A rectangle 2 high traced by a dashed pen 0.18 wide, whose dash turns its
+   corner at x 24.27 and ends 0.07 short of the next. The walk places the dash's
+   points from origins that differ between pages, so its turn rounds to either
+   side of a right angle. *)
+let thin_dashed_corner (y0, y1) =
+  let x1 = 8.0696145363299117 in
+  let s =
+    Stroke.v ~cap:`Butt ~join:`Miter ~miter_limit:4. ~dash:[ 3.; 1. ]
+      0.18283566155724315
+  in
+  Picture.transform
+    {
+      Affine.xx = -1.;
+      yx = 0.;
+      xy = 0.;
+      yy = 1.;
+      x0 = 32.343773271048725;
+      y0 = 0.;
+    }
+    (Picture.stroke s red
+       (Path.polygon [| -13.; x1; x1; -13. |] [| y0; y0; y1; y1 |]))
 
 (* Pictures whose ink the edges of a page of 20 cut. *)
 let cut_by_the_page =
@@ -2130,6 +2185,14 @@ let render_group =
            (fun ppf (_, p) -> Picture.pp ppf p)
            (Gen.map (fun p -> (100., p)) Vg_corpus.gen_picture))
         windowed;
+      cases "a page shows what it cuts from a larger page with" ~id:fst
+        [
+          ("a thin dashed corner traced up", thin_dashed_corner (0., 2.));
+          ("a thin dashed corner traced down", thin_dashed_corner (2., 0.));
+        ]
+        (fun (_, p) ->
+          let cut, page = cut_and_page 100. p in
+          same_image ~within:1 cut page);
       test "a line far beyond the page is drawn across it" (fun () ->
           (* A band 2 high on whole pixels, 20 long. *)
           let far = segment (-1e9) 5. 1e9 5. in
