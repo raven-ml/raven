@@ -65,51 +65,15 @@ let test_params () =
 let le n bytes =
   String.init bytes (fun i -> Char.chr ((n lsr (8 * i)) land 0xff))
 
-let u64 n = le n 8
-let gstring s = u64 (String.length s) ^ s
-let align n = (n + 31) / 32 * 32
+(* Metadata values by their GGUF types. *)
+let kv_u32 key n = (key, Nx_io.Gguf.Uint32 n)
+let kv_f32 key x = (key, Nx_io.Gguf.Float32 x)
+let kv_string key s = (key, Nx_io.Gguf.String s)
 
-(* Metadata values by the specification's table of types. *)
-let kv_u32 key n = gstring key ^ le 4 4 ^ le n 4
-
-let kv_f32 key x =
-  gstring key ^ le 6 4 ^ le (Int32.to_int (Int32.bits_of_float x)) 4
-
-let kv_string key s = gstring key ^ le 8 4 ^ gstring s
-
-(* A GGUF file of [kvs] and [tensors], each a name, a type tag, a logical shape
-   and its bytes, every data start aligned to 32. *)
-let gguf_file kvs tensors =
-  let offsets, _ =
-    List.fold_left
-      (fun (offs, next) (_, _, _, data) ->
-        (align next :: offs, align next + String.length data))
-      ([], 0) tensors
-  in
-  let offsets = List.rev offsets in
-  let info (name, tag, shape, _) off =
-    gstring name
-    ^ le (Array.length shape) 4
-    ^ String.concat "" (List.rev_map u64 (Array.to_list shape))
-    ^ le tag 4 ^ u64 off
-  in
-  let header =
-    "GGUF" ^ le 3 4
-    ^ u64 (List.length tensors)
-    ^ u64 (List.length kvs)
-    ^ String.concat "" kvs
-    ^ String.concat "" (List.map2 info tensors offsets)
-  in
-  let data = Buffer.create 4096 in
-  List.iter2
-    (fun (_, _, _, bytes) off ->
-      Buffer.add_string data (String.make (off - Buffer.length data) '\000');
-      Buffer.add_string data bytes)
-    tensors offsets;
-  let start = align (String.length header) in
-  header
-  ^ String.make (start - String.length header) '\000'
-  ^ Buffer.contents data
+(* A tensor of logical shape [shape] as the file lists it, its dimensions
+   reversed. *)
+let listed (name, tag, shape, bytes) =
+  (name, tag, Array.of_list (List.rev (Array.to_list shape)), bytes)
 
 let with_gguf kvs tensors f =
   let path = Filename.temp_file "llama" ".gguf" in
@@ -117,7 +81,7 @@ let with_gguf kvs tensors f =
     ~finally:(fun () -> Sys.remove path)
     (fun () ->
       Out_channel.with_open_bin path (fun oc ->
-          output_string oc (gguf_file kvs tensors));
+          output_string oc (Gguf_file.file kvs (List.map listed tensors)));
       f (Nx_io_unix.load path Nx_io.Gguf.decode |> Result.error_to_failure))
 
 (* The storage formats, each with a range of integers it holds exactly at the
@@ -430,7 +394,7 @@ let test_config_errors =
       with_gguf kvs tensors (fun g ->
           raises (Failure message) (fun () -> Llama.config_of_gguf g)))
 
-(* A block format nx_quant does not decode, Q4_0 (tag 2, 18 bytes per 32
+(* A block format nx_quant does not hold, Q4_0 (tag 2, 18 bytes per 32
    values). *)
 let test_unknown_format () =
   let tensors, _ = convert (Random.State.make [| 0 |]) in
@@ -447,9 +411,8 @@ let test_unknown_format () =
       let cfg = Llama.config_of_gguf g in
       raises
         (Failure
-           (v
-          ^ ": not a float16, bfloat16, float32, float64, Q8_0, Q4_K or Q6_K \
-             entry"))
+           ("Kaun_hf.gguf_weight: " ^ v
+          ^ ": type Q4_0, neither a float type nor a block format of Nx_quant"))
         (fun () -> Llama.of_gguf ~placement:host cfg Nx.float32 g))
 
 (* Forward passes *)
@@ -1166,6 +1129,6 @@ let () =
              test "the configuration" test_config;
              test "a tied Llama 3 configuration" test_llama3_config;
              test_config_errors;
-             test "a block format nx_quant does not decode" test_unknown_format;
+             test "a block format nx_quant does not hold" test_unknown_format;
            ];
        ])

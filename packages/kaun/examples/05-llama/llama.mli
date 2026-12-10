@@ -249,13 +249,15 @@ val of_gguf :
   (float, 'b) Nx.dtype ->
   Nx_io.Gguf.t ->
   ((float, 'b, 'd) Nx.t, 'd) params
-(** [of_gguf ~placement cfg dt g] is the model of [g]'s weights at [dt]. An
-    entry of a float type is cast to [dt] as {!Nx_io.Archive.float} casts; a
-    Q8_0, Q4_K or Q6_K entry is [Nx_quant.dequant dt] of its blocks, each value
-    rounded once to [dt]. Each leaf is placed as {!of_hf} places it.
+(** [of_gguf ~placement cfg dt g] is the model of [g]'s weights at [dt], each
+    read by {!Kaun_hf.gguf_weight}: an entry of a float type is cast to [dt] as
+    {!Nx_io.Archive.float} casts, and one of a block format is
+    [Nx_quant.dequant dt] of its blocks, each value rounded once to [dt]. Each
+    leaf is placed as {!of_hf} places it.
 
     Raises [Failure], naming the entry, if one is missing, has another logical
-    shape than [cfg] says, or is stored as another type. *)
+    shape than [cfg] says, or is stored as a type {!Kaun_hf.gguf_weight}
+    refuses. *)
 
 val from_gguf :
   placement:(role -> axis:int -> 'd Nx.Placement.t) ->

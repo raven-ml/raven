@@ -10,6 +10,7 @@
   kaun
   kaun.hf
   kaun_compiled
+  kaun_gguf_file
   jsont
   jsont.bytesrw
   nx

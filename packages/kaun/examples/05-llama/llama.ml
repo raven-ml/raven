@@ -283,45 +283,27 @@ let targets cfg path =
    rows of the q and k projections for the rotation that pairs feature 2j with
    2j + 1: its row 2j + c is HuggingFace's row c * head_dim / 2 + j. [unpair]
    restores HuggingFace's order, which is [Rope]'s. Moving whole rows moves
-   whole blocks, so it applies to a block format's bytes as to floats. *)
+   whole blocks, so a packed matrix's rows are gathered before they are
+   decoded. *)
 
-let unpair ~heads w =
-  let rows = Nx.dim 0 w and cols = Nx.dim 1 w in
-  let half = rows / heads / 2 in
-  Nx.copy
-    (Nx.reshape [| rows; cols |]
-       (Nx.transpose ~axes:[ 0; 2; 1; 3 ]
-          (Nx.reshape [| heads; half; 2; cols |] w)))
+(* The file's row of each of HuggingFace's [rows] rows: row h * hd + c * hd / 2
+   + j of head h, of hd rows, is the file's row h * hd + 2j + c. *)
+let unpair ~heads rows =
+  let hd = rows / heads in
+  let half = hd / 2 in
+  Nx.init Nx.int64 [| rows |] (fun i ->
+      let r = i.(0) in
+      let h = r / hd and c = r mod hd / half and j = r mod half in
+      Int64.of_int ((h * hd) + (2 * j) + c))
 
-let shape_string s =
-  String.concat "; " (Array.to_list (Array.map string_of_int s))
-
-(* The entry [name] at [dt], of logical shape [shape], its rows reordered by
-   [unpair ~heads] when [heads] is given. A block format is decoded by
-   [Nx_quant.dequant]. *)
+(* The entry [name] at [dt], of logical shape [shape], a block format decoded,
+   its rows reordered by [unpair ~heads] when [heads] is given. *)
 let gguf_float g ?heads ~shape dt name =
-  let entries = Nx_io.Gguf.tensors g in
-  let info = Nx_io.Gguf.info name g in
-  if info.shape <> shape then
-    failwith
-      (Printf.sprintf "%s: shape [%s] in the file, [%s] expected" name
-         (shape_string info.shape) (shape_string shape));
-  let rows w = match heads with None -> w | Some heads -> unpair ~heads w in
-  (* A block format's entry is its bytes at uint8. *)
-  let blocks quant =
-    let bytes = Nx_io.Archive.tensor Nx.uint8 name entries in
-    Nx_quant.dequant dt (quant (rows bytes))
-  in
-  match info.dtype with
-  | F32 | F16 | BF16 | F64 -> rows (Nx_io.Archive.float ~shape dt name entries)
-  | Q8_0 -> blocks Nx_quant.q8_0
-  | Q4_K -> blocks Nx_quant.q4_k
-  | Q6_K -> blocks Nx_quant.q6_k
-  | _ ->
-      failwith
-        (name
-       ^ ": not a float16, bfloat16, float32, float64, Q8_0, Q4_K or Q6_K entry"
-        )
+  let w = Hf.gguf_weight ~shape dt name g in
+  match (heads, Nx_quant.find w) with
+  | Some heads, _ -> Nx.take ~axis:0 (unpair ~heads (Nx.dim 0 w)) w
+  | None, Some q -> Nx_quant.dequant dt q
+  | None, None -> w
 
 let of_gguf ~placement cfg dt g =
   let place role ~axis x = Nx.place (placement role ~axis) x in
