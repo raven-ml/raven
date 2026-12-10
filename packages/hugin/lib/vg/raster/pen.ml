@@ -497,6 +497,11 @@ type subpaths = {
           the polyline of these alone. *)
   kept : points;
   last : float array;  (** The direction of the last segment dashed. *)
+  drift : float array;
+      (** The magnitudes of the steps that moved the pattern along the subpath,
+          summed. Each step rounds a few operations on values within twice its
+          magnitude, so the phase is exact to within a few [epsilon_float] times
+          this. *)
   walked : float array;
       (** How far the walk of a segment has gone, along it from the point where
           its device line crosses the page's middle, then the origin and
@@ -580,6 +585,7 @@ let[@inline] skip s d ~page ~ux ~uy ~gap nx ny nl =
     let a = nl -. (d.pattern.(d.index) -. d.rest) in
     push s.piece (nx +. (ux *. a)) (ny +. (uy *. a))
   end;
+  s.drift.(0) <- s.drift.(0) +. gap +. Float.abs nl;
   s.walked.(0) <- s.walked.(0) +. gap
 
 (* [run s d ~ox ~oy ~zo ~l0 ~l1 ~ux ~uy ~hi] walks the dashes from [l0] to [l1]
@@ -609,6 +615,7 @@ let[@inline] run s d ~ox ~oy ~zo ~l0 ~l1 ~ux ~uy ~hi =
     s.walked.(3) <- l1;
     let pos = ref l0 and continue = ref true in
     while !continue do
+      s.drift.(0) <- s.drift.(0) +. Float.abs !pos;
       if is_dash d && s.piece.n = 0 then
         push s.piece (ox +. (ux *. !pos)) (oy +. (uy *. !pos));
       if !pos +. d.rest <= l1 then begin
@@ -648,6 +655,7 @@ let dash_segment s d ax ay bx by =
   let half = Float.hypot hx hy in
   let len = 2. *. half in
   if len > 0. then begin
+    s.drift.(0) <- s.drift.(0) +. len;
     let ux = hx /. half and uy = hy /. half in
     s.last.(0) <- ux;
     s.last.(1) <- uy;
@@ -729,6 +737,7 @@ let dash_segment s d ax ay bx by =
       let lo = !lo -. dd and hi = !hi +. dd in
       let pz = ((px -. zx) *. ux) +. ((py -. zy) *. uy) in
       let qz = ((qx -. zx) *. ux) +. ((qy -. zy) *. uy) in
+      s.drift.(0) <- s.drift.(0) +. Float.abs pz +. Float.abs qz;
       s.walked.(0) <- pz;
       s.walked.(1) <- px;
       s.walked.(2) <- py;
@@ -762,6 +771,10 @@ let dash_segment s d ax ay bx by =
     end
   end
 
+(* The rounding of the walk's phase per unit of drift, with a margin over the
+   few operations each step rounds. *)
+let walk_rounding = 8. *. epsilon_float
+
 (* [subpath s ~closed] strokes the flattened subpath in [s.raw]. *)
 let subpath s ~closed =
   let raw = s.raw in
@@ -773,6 +786,7 @@ let subpath s ~closed =
     match s.dashes with
     | Some d when !moves ->
         restart d;
+        s.drift.(0) <- Float.abs d.offset;
         let spine = s.spine in
         let ux, uy = strip s.pen raw spine ~closed ~ends:false in
         s.last.(0) <- ux;
@@ -785,6 +799,15 @@ let subpath s ~closed =
         let l = spine.n - 1 in
         if closed && l > 0 then
           dash_segment s d spine.xs.(l) spine.ys.(l) spine.xs.(0) spine.ys.(0);
+        (* A dash that would start past the end by no more than the walk's
+           rounding, taken as eight [epsilon_float] times its drift, starts at
+           it: that rounding differs between pages, and puts a dash that starts
+           at the end, as on a closed subpath a whole number of periods long, on
+           either side of it. *)
+        if (not (is_dash d)) && d.rest <= walk_rounding *. s.drift.(0) then begin
+          let e = if closed then 0 else l in
+          push s.piece spine.xs.(e) spine.ys.(e)
+        end;
         flush_piece s ~dx:s.last.(0) ~dy:s.last.(1)
     | _ ->
         stroke_points s raw ~closed:(closed && !moves) ~ends:false ~dx:0. ~dy:0.
@@ -829,6 +852,7 @@ let stroke cover clip m ~pen:k s path =
         spine = (if Option.is_none dashes then kept else points ());
         kept;
         last = [| 0.; 0. |];
+        drift = [| 0. |];
         walked = Array.make 4 0.;
       }
     in

@@ -506,6 +506,17 @@ let thin_miter () =
   (* Each of the three pixels the spike crosses rounds by up to a level. *)
   equal (float (3. /. 255.)) spike (draw `Miter -. draw `Bevel)
 
+(* Dashes of 3 every 4 along a segment ending 0.03 before the next would start,
+   or halfway through the gap: both draw the same two dashes. *)
+let gap_at_the_end () =
+  let draw x1 =
+    render 30. 20.
+      (Picture.stroke
+         (Stroke.v ~dash:[ 3.; 1. ] 4.)
+         red (segment 10. 10. x1 10.))
+  in
+  same_image (draw 17.97) (draw 17.5)
+
 let sharp_corner () =
   (* Turning by 160 degrees, a miter would reach 5.8 widths out. *)
   let a = 160. *. Float.pi /. 180. in
@@ -645,6 +656,8 @@ let strokes =
         ~id:(fun (n, _, _) -> n)
         dashes
         (fun (_, d, a) -> equal float_exact a (dashed d));
+      test "a subpath that ends in a gap draws no dash past its end"
+        gap_at_the_end;
       test "a dashed closed subpath dashes its closing side" (fun () ->
           (* Each side of 10 holds two dashes of 3 on whole points, 1 wide
              across a pixel boundary: 8 dashes of 6 half pixels, each rounded to
@@ -1943,6 +1956,16 @@ let thin_dashed_corner (y0, y1) =
     (Picture.stroke s red
        (Path.polygon [| -13.; x1; x1; -13. |] [| y0; y0; y1; y1 |]))
 
+(* A closed subpath 18 long each way, turned a half turn and stretched 3 times
+   along its line, whose pattern of period 4 starts a dash where it ends, 36
+   along. The walk's rounding starts that dash at the end on one page and just
+   past it on the other. *)
+let dash_at_the_end =
+  let s = Stroke.v ~cap:`Round ~dash:[ 3.; 1. ] 1. in
+  Picture.transform
+    Affine.(translate 0. 52.10626220703125 * rotate Float.pi * scale 1. 3.)
+    (Picture.stroke s red (Path.polygon [| 0.; 0. |] [| 0.; 18. |]))
+
 (* Pictures whose ink the edges of a page of 20 cut. *)
 let cut_by_the_page =
   let butt ?(w = 2.) dash = Stroke.v ~cap:`Butt ~dash w in
@@ -2189,6 +2212,7 @@ let render_group =
         [
           ("a thin dashed corner traced up", thin_dashed_corner (0., 2.));
           ("a thin dashed corner traced down", thin_dashed_corner (2., 0.));
+          ("a dash that starts where its subpath ends", dash_at_the_end);
         ]
         (fun (_, p) ->
           let cut, page = cut_and_page 100. p in

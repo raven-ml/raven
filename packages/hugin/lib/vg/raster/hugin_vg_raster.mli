@@ -39,18 +39,20 @@
       keeps a curve within that while its control points lie within [1e8] pixels
       of each other. Dashes are placed along a subpath by their distance from
       its start, to within the spacing of floats at that distance, which is
-      under a pixel below [2{^53}] pixels of path. A pixel that the edges of two
-      overlapping pieces cross takes the sum of their coverages, up to the whole
-      pixel. A point of a subpath within a twentieth of a pixel, along both
-      axes, of the point kept before it is dropped, so an open subpath or a dash
-      shorter than that is drawn as its caps alone. Dashes are cut from the
-      points a subpath keeps, so their lengths leave out the arc through dropped
-      points, a loss of second order on a smooth curve, and a dash's end within
-      that distance of a kept point moves to it. A solid closed subpath that
-      would keep fewer than three points keeps all of them but exact repeats
-      instead, so that it has the extent of its pen at any size. A dash pattern
-      whose period, along a segment, is below a thousandth of a pixel is drawn
-      solid there.
+      under a pixel below [2{^53}] pixels of path. A dash that would start past
+      the end of its subpath by no more than the rounding of the walk that
+      places it, a few spacings of floats at the distances it steps through,
+      starts at its end. A pixel that the edges of two overlapping pieces cross
+      takes the sum of their coverages, up to the whole pixel. A point of a
+      subpath within a twentieth of a pixel, along both axes, of the point kept
+      before it is dropped, so an open subpath or a dash shorter than that is
+      drawn as its caps alone. Dashes are cut from the points a subpath keeps,
+      so their lengths leave out the arc through dropped points, a loss of
+      second order on a smooth curve, and a dash's end within that distance of a
+      kept point moves to it. A solid closed subpath that would keep fewer than
+      three points keeps all of them but exact repeats instead, so that it has
+      the extent of its pen at any size. A dash pattern whose period, along a
+      segment, is below a thousandth of a pixel is drawn solid there.
     - Primitives are composited one after another, each against what the
       previous left. Two shapes that abut along an edge thus each cover part of
       the pixels on the edge, and let a little of the backdrop through there, as
