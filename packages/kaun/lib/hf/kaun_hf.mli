@@ -24,7 +24,8 @@
     files are cached under {!cache_path} and served from the cache on subsequent
     calls, so only the first access of a given file touches the network. The
     files of a checkpoint already on disk are found by
-    {!local_safetensors_files}.
+    {!local_safetensors_files}. A GGUF file, whole or in parts, loads as an
+    {!Nx_io.Gguf.t}, whose arrays {!gguf_weight} reads as weights.
 
     {!Peft} reads and writes the low-rank adapters of a Hub model. *)
 
@@ -186,6 +187,69 @@ val local_safetensors_files : string -> string list
 
     Raises [Failure] as {!safetensors_files} does for its index, and naming the
     path of a file of the result that [dir] lacks. *)
+
+(** {1:gguf GGUF files}
+
+    A GGUF file ({!Nx_io.Gguf}) holds a model's arrays, each in a float type or
+    in a {e block format}, codes and scales in blocks along its last axis. A
+    block format that {!Nx_quant} holds is read as a packed matrix
+    ({!Nx_quant.matrix}), which a layer reads as it reads a float matrix, so an
+    importer reads each array with {!gguf_weight} whatever its type. *)
+
+val load_gguf :
+  ?token:string ->
+  ?cache_dir:string ->
+  ?offline:bool ->
+  ?revision:string ->
+  file:string ->
+  string ->
+  Nx_io.Gguf.t
+(** [load_gguf ~file repo_id] is the GGUF file [file] of [repo_id]. When [file]
+    is a part of a file stored in parts, as ["m-00001-of-00003.gguf"], it is the
+    file its parts make ({!Nx_io.Gguf.join}): each part that
+    {!Nx_io.Gguf.part_names} names for [file] is fetched as [file] is. [file]
+    may be any of the parts. Loading reads headers only; the arrays stay in the
+    cached files (see {!Nx_io_unix.load}). Optional arguments are those of
+    {!download_file}.
+
+    Raises [Invalid_argument] as {!download_file}, and [Failure] on download
+    errors, if a file is not a GGUF file ({!Nx_io.Gguf.decode}), or if the
+    parts' names or the parts do not make one file ({!Nx_io.Gguf.part_names},
+    {!Nx_io.Gguf.join}), with their message. *)
+
+val gguf_weight :
+  ?shape:int array ->
+  (float, 'b) Nx.dtype ->
+  string ->
+  Nx_io.Gguf.t ->
+  (float, 'b, Nx.host) Nx.t
+(** [gguf_weight ~shape dt name g] is [g]'s array [name] at [dt], by the type it
+    is stored as ({!Nx_io.Gguf.info}):
+    - [F32], [F16], [BF16] or [F64]: the array, as {!Nx_io.Archive.float} reads
+      it.
+    - [Q8_0], [Q4_K], [Q6_K], [IQ4_NL] or [MXFP4]: [Nx_quant.matrix dt w], [w]
+      the weight {!Nx_quant.q8_0}, {!Nx_quant.q4_k}, {!Nx_quant.q6_k},
+      {!Nx_quant.iq4_nl} or {!Nx_quant.mxfp4_blocks} makes of its blocks.
+
+    Its shape is the array's logical shape, the reverse of the dimensions the
+    file lists: a matrix of [n] rows of [k] values, which ggml lists as
+    [[k; n]], is [[| n; k |]], its blocks running along [k]. llama.cpp's
+    converter stores a projection of [k] inputs to [n] outputs so, the layout of
+    {!Kaun.Linear}'s weight.
+
+    It is a view of [g]'s bytes on the host, with no copy: for a file that
+    {!load_gguf} or {!Nx_io_unix.load} loads, the file's mapped pages, read from
+    the disk when an operation first reads them and kept mapped while the weight
+    is reachable. Only a float array stored at another dtype than [dt] is
+    copied: it is cast at the call, which reads every element. A packed matrix
+    is read as {!Nx_quant.matrix} states.
+
+    Raises [Invalid_argument] if [dt] is not float16, bfloat16, float32 or
+    float64. Raises [Failure] naming [name] if [g] has no array [name], if
+    [shape] is given and the array's shape is not [shape], if a block format's
+    array has fewer than 2 axes, and, naming the type, if its type is another,
+    an integer type or a block format {!Nx_quant} does not hold, such as [Q4_0].
+*)
 
 (** {1:peft PEFT adapters} *)
 

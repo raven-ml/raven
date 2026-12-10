@@ -890,6 +890,263 @@ let rope_parameters_refuses =
       raises (Failure message) (fun () ->
           Hf.rope_parameters (json (with_context config))))
 
+(* GGUF files *)
+
+let gguf_at path kvs arrays =
+  write path (Gguf_file.file kvs arrays);
+  Nx_io_unix.load path Nx_io.Gguf.decode |> Result.error_to_failure
+
+let gguf kvs arrays =
+  gguf_at (Filename.concat (temp_dir ()) "w.gguf") kvs arrays
+
+(* An array's bits, as bytes: NaN payloads and signed zeros included. *)
+let bits x = Nx.to_array (Nx.bitcast Nx.uint8 x)
+let bytes_of x = String.of_seq (Seq.map Char.chr (Array.to_seq (bits x)))
+
+let uint8_of s =
+  Nx.create Nx.uint8
+    [| String.length s |]
+    (Array.init (String.length s) (fun i -> Char.code s.[i]))
+
+type float_type =
+  | Float_type : string * int * (float, 'b) Nx.dtype -> float_type
+
+type asked = Asked : (float, 'b) Nx.dtype -> asked
+
+(* GGUF's float types by their tags in ggml's [ggml_type]. *)
+let float_types =
+  [
+    Float_type ("F32", 0, Nx.float32);
+    Float_type ("F16", 1, Nx.float16);
+    Float_type ("BF16", 30, Nx.bfloat16);
+    Float_type ("F64", 28, Nx.float64);
+  ]
+
+let float_dtypes =
+  [ Asked Nx.float32; Asked Nx.float16; Asked Nx.bfloat16; Asked Nx.float64 ]
+
+(* Values that a cast rounds, overflows or keeps apart. *)
+let awkward =
+  [|
+    Float.nan;
+    -0.;
+    0.;
+    Float.infinity;
+    Float.neg_infinity;
+    1.;
+    -2.5;
+    65504.;
+    65520.;
+    1e-8;
+    Float.pi;
+    1e300;
+  |]
+
+let reads_float_type (Float_type (_, tag, stored), Asked dt) =
+  let x = Nx.cast stored (Nx.create Nx.float64 [| 3; 4 |] awkward) in
+  let g = gguf [] [ ("w", tag, [| 4; 3 |], bytes_of x) ] in
+  let w = Hf.gguf_weight dt "w" g in
+  equal ~msg:"shape" (array int) [| 3; 4 |] (Nx.shape w);
+  equal ~msg:"bits" (array int) (bits (Nx.cast dt x)) (bits w)
+
+(* The block formats nx.quant holds: name, tag, values and bytes a block, and
+   Nx_quant's constructor. *)
+let formats =
+  [
+    ("Q8_0", 8, 32, 34, Nx_quant.q8_0);
+    ("Q4_K", 12, 256, 144, Nx_quant.q4_k);
+    ("Q6_K", 14, 256, 210, Nx_quant.q6_k);
+    ("IQ4_NL", 20, 32, 18, Nx_quant.iq4_nl);
+    ("MXFP4", 39, 32, 17, Nx_quant.mxfp4_blocks);
+  ]
+
+let case : Nx.host Nx_quant.t -> string * Nx.host Nx.uint8_t = function
+  | Q8_0 { blocks } -> ("Q8_0", blocks)
+  | Q4_K { blocks } -> ("Q4_K", blocks)
+  | Q6_K { blocks } -> ("Q6_K", blocks)
+  | Iq4_nl { blocks } -> ("IQ4_NL", blocks)
+  | Mxfp4_blocks { blocks } -> ("MXFP4", blocks)
+  | Mxfp4 _ -> ("MXFP4 with its scales apart", Nx.zeros Nx.uint8 [| 0 |])
+
+(* Any bytes are blocks: scales that are infinite or NaN included. *)
+let reads_format ((format, tag, values, block, quant), Asked dt) =
+  let n = 3 and b = 2 in
+  let st = Random.State.make [| tag |] in
+  let data =
+    String.init (n * b * block) (fun _ -> Char.chr (Random.State.int st 256))
+  in
+  let g = gguf [] [ ("w", tag, [| b * values; n |], data) ] in
+  let m = Hf.gguf_weight dt "w" g in
+  equal ~msg:"shape" (array int) [| n; b * values |] (Nx.shape m);
+  equal ~msg:"dtype" string (Nx.Dtype.name dt) (Nx.Dtype.name (Nx.dtype m));
+  let case, blocks =
+    case (require_some ~msg:"a packed matrix" (Nx_quant.find m))
+  in
+  equal ~msg:"case" string format case;
+  equal ~msg:"blocks' shape" (array int) [| n; b * block |] (Nx.shape blocks);
+  equal ~msg:"blocks" (array int) (bits (uint8_of data)) (bits blocks);
+  let rows = Nx.create Nx.int64 [| n |] (Array.init n Int64.of_int) in
+  let expected =
+    Nx_quant.dequant dt (quant (Nx.reshape [| n; b * block |] (uint8_of data)))
+  in
+  equal ~msg:"its rows read" (array int) (bits expected)
+    (bits (Nx.take ~axis:0 rows m))
+
+(* The file lists a matrix of 2 rows of 3 values as [3; 2], its first dimension
+   varying fastest: the values run along a row. *)
+let reversed_dims () =
+  let values = [| 0.; 1.; 2.; 3.; 4.; 5. |] in
+  let x = Nx.create Nx.float32 [| 6 |] values in
+  let q = String.make (3 * 68) '\000' in
+  let g =
+    gguf [] [ ("f", 0, [| 3; 2 |], bytes_of x); ("q", 8, [| 64; 3 |], q) ]
+  in
+  let f = Hf.gguf_weight Nx.float32 "f" g in
+  equal ~msg:"a float array's shape" (array int) [| 2; 3 |] (Nx.shape f);
+  equal ~msg:"its values" (array float_exact) values (Nx.to_array f);
+  equal ~msg:"its element [1; 0]" float_exact 3. (Nx.item [ 1; 0 ] f);
+  let q = Hf.gguf_weight Nx.float32 "q" g in
+  equal ~msg:"a Q8_0 matrix's shape" (array int) [| 3; 64 |] (Nx.shape q);
+  let _, blocks = case (require_some (Nx_quant.find q)) in
+  equal ~msg:"its blocks' shape" (array int) [| 3; 68 |] (Nx.shape blocks)
+
+(* Types no weight holds: name, tag, values and bytes a block. *)
+let unknown_types =
+  [
+    ("Q4_0", 2, 32, 18);
+    ("Q5_K", 13, 256, 176);
+    ("IQ4_XS", 23, 256, 136);
+    ("TQ2_0", 35, 256, 66);
+    ("I8", 24, 1, 1);
+    ("I32", 26, 1, 4);
+  ]
+
+let refuses_type (name, tag, values, block) =
+  let g =
+    gguf []
+      [
+        ("w", tag, [| 256; 2 |], String.make (2 * 256 / values * block) '\000');
+      ]
+  in
+  raises
+    (Failure
+       (Printf.sprintf
+          "Kaun_hf.gguf_weight: w: type %s, neither a float type nor a block \
+           format of Nx_quant"
+          name))
+    (fun () -> Hf.gguf_weight Nx.float32 "w" g)
+
+let weight_refusals =
+  let g =
+    lazy
+      (gguf []
+         [
+           ("f", 0, [| 2; 3 |], String.make 24 '\000');
+           ("v", 8, [| 64 |], String.make 68 '\000');
+         ])
+  in
+  [
+    ( "a name the file lacks",
+      "Nx_io.Gguf.info: x: no tensor in the file",
+      fun () -> Hf.gguf_weight Nx.float32 "x" (Lazy.force g) );
+    ( "another shape",
+      "Kaun_hf.gguf_weight: f: shape [3; 2] in the file, [2; 3] asked for",
+      fun () -> Hf.gguf_weight ~shape:[| 2; 3 |] Nx.float32 "f" (Lazy.force g)
+    );
+    ( "a packed vector",
+      "Kaun_hf.gguf_weight: v: a Q8_0 array of shape [64], where a packed \
+       matrix has 2 axes or more",
+      fun () -> Hf.gguf_weight Nx.float32 "v" (Lazy.force g) );
+  ]
+
+let float8_refused () =
+  let g = gguf [] [ ("f", 0, [| 2 |], String.make 8 '\000') ] in
+  raises_match
+    (Exn.invalid_arg ~sub:"is not float16, bfloat16, float32 or float64")
+    (fun () -> Hf.gguf_weight Nx.float8_e4m3fn "f" g)
+
+(* A float vector's array, its file dimensions [[| n |]]. *)
+let vector name xs =
+  let x = Nx.create Nx.float32 [| Array.length xs |] xs in
+  (name, 0, [| Array.length xs |], bytes_of x)
+
+let parts_dir = "Q4_K_M"
+let part_name i = Printf.sprintf "%s/m-%05d-of-00003.gguf" parts_dir i
+
+(* Part 0's key-values, which the file joined keeps. *)
+let part0_kvs =
+  Nx_io.Gguf.
+    [
+      ("general.architecture", String "llama");
+      ("split.no", Uint16 0);
+      ("split.count", Uint16 3);
+      ("split.tensors.count", Int32 3);
+    ]
+
+(* Seeds the parts of a file split in three, one array each, but those [absent],
+   and is the cache. *)
+let seed_parts ?(absent = []) () =
+  let cache_dir = temp_dir () in
+  let kvs = function
+    | 0 -> part0_kvs
+    | i -> Nx_io.Gguf.[ ("split.no", Uint16 i); ("split.count", Uint16 3) ]
+  in
+  List.iteri
+    (fun i name ->
+      if not (List.mem (i + 1) absent) then
+        ignore
+          (seed ~cache_dir ~repo_id:"acme/m"
+             ~file:(part_name (i + 1))
+             (fun p ->
+               write p
+                 (Gguf_file.file (kvs i)
+                    [ vector name [| Float.of_int i; 0.5 |] ]))))
+    [ "a"; "b"; "c" ];
+  cache_dir
+
+let joins_parts i =
+  let log = curl_stand_in () in
+  let cache_dir = seed_parts () in
+  let g = Hf.load_gguf ~cache_dir ~file:(part_name i) "acme/m" in
+  equal ~msg:"arrays" (list string) [ "a"; "b"; "c" ]
+    (Nx_io.Archive.names (Nx_io.Gguf.tensors g));
+  equal ~msg:"key-values" (list string) (List.map fst part0_kvs)
+    (List.map fst (Nx_io.Gguf.metadata g));
+  equal ~msg:"the third part's array" (array float_exact) [| 2.; 0.5 |]
+    (Nx.to_array (Hf.gguf_weight Nx.float32 "c" g));
+  curl_never_ran log
+
+let loads_whole () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  ignore
+    (seed ~cache_dir ~repo_id:"acme/m" ~file:"m.gguf" (fun p ->
+         write p (Gguf_file.file [] [ vector "w" [| 1.; 2. |] ])));
+  let g = Hf.load_gguf ~cache_dir ~file:"m.gguf" "acme/m" in
+  equal (array float_exact) [| 1.; 2. |]
+    (Nx.to_array (Hf.gguf_weight Nx.float32 "w" g));
+  curl_never_ran log
+
+let absent_part () =
+  let log = curl_stand_in () in
+  let cache_dir = seed_parts ~absent:[ 2 ] () in
+  raises
+    (Failure ("Not cached (offline): acme/m/" ^ part_name 2))
+    (fun () ->
+      Hf.load_gguf ~cache_dir ~offline:true ~file:(part_name 1) "acme/m");
+  curl_never_ran log
+
+(* Part 0 cached under a name that is not its part's. *)
+let misnamed_part () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  ignore
+    (seed ~cache_dir ~repo_id:"acme/m" ~file:"m.gguf" (fun p ->
+         write p (Gguf_file.file part0_kvs [ vector "a" [| 1. |] ])));
+  raises_match (Exn.failure ~sub:"m.gguf") (fun () ->
+      Hf.load_gguf ~cache_dir ~file:"m.gguf" "acme/m");
+  curl_never_ran log
+
 let () =
   exit
     (run "kaun hf"
@@ -1051,6 +1308,49 @@ let () =
                  raises_match
                    (fun e -> Exn.failure e)
                    (fun () -> Hf.local_safetensors_files dir));
+           ];
+         group "load_gguf"
+           [
+             test "loads a whole file from the cache without the network"
+               loads_whole;
+             cases "joins a file's three parts, named by any of them"
+               ~id:string_of_int [ 1; 2; 3 ] joins_parts;
+             test "raises Failure naming a part not cached, offline" absent_part;
+             test "raises Failure naming a part cached under another name"
+               misnamed_part;
+           ];
+         group "gguf_weight"
+           [
+             cases "reads a float type as its array, cast to the dtype asked"
+               ~id:(fun (Float_type (name, _, _), Asked dt) ->
+                 name ^ " at " ^ Nx.Dtype.name dt)
+               (List.concat_map
+                  (fun t -> List.map (fun d -> (t, d)) float_dtypes)
+                  float_types)
+               reads_float_type;
+             cases
+               "reads a block format as the packed matrix of Nx_quant's weight \
+                of its blocks"
+               ~id:(fun ((name, _, _, _, _), Asked dt) ->
+                 name ^ " at " ^ Nx.Dtype.name dt)
+               (List.concat_map
+                  (fun f ->
+                    List.map
+                      (fun d -> (f, d))
+                      [ Asked Nx.float32; Asked Nx.bfloat16 ])
+                  formats)
+               reads_format;
+             test "reads the file's dimensions reversed, the first fastest"
+               reversed_dims;
+             cases "raises Failure naming a type no weight holds"
+               ~id:(fun (n, _, _, _) -> n)
+               unknown_types refuses_type;
+             cases "raises Failure naming the array"
+               ~id:(fun (id, _, _) -> id)
+               weight_refusals
+               (fun (_, message, read) ->
+                 raises (Failure message) (fun () -> ignore (read ())));
+             test "raises Invalid_argument at a float8 dtype" float8_refused;
            ];
          group "cache_path"
            [

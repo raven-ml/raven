@@ -370,6 +370,94 @@ let load_safetensors ?token ?cache_dir ?offline ?revision repo_id =
           |> Result.error_to_failure
       | None -> failwith (err_no_safetensors repo_id))
 
+(* GGUF files *)
+
+let load_gguf ?token ?cache_dir ?offline ?revision ~file repo_id =
+  let load file =
+    let path =
+      download_file ?token ?cache_dir ?offline ?revision ~file repo_id
+    in
+    Nx_io_unix.load path Nx_io.Gguf.decode |> Result.error_to_failure
+  in
+  let g = load file in
+  let names = Nx_io.Gguf.part_names file g |> Result.error_to_failure in
+  let part name = if name = file then g else load name in
+  Nx_io.Gguf.join (List.map part names) |> Result.error_to_failure
+
+let gguf_type_name : Nx_io.Gguf.dtype -> string = function
+  | F32 -> "F32"
+  | F16 -> "F16"
+  | BF16 -> "BF16"
+  | F64 -> "F64"
+  | I8 -> "I8"
+  | I16 -> "I16"
+  | I32 -> "I32"
+  | I64 -> "I64"
+  | Q4_0 -> "Q4_0"
+  | Q4_1 -> "Q4_1"
+  | Q5_0 -> "Q5_0"
+  | Q5_1 -> "Q5_1"
+  | Q8_0 -> "Q8_0"
+  | Q8_1 -> "Q8_1"
+  | Q2_K -> "Q2_K"
+  | Q3_K -> "Q3_K"
+  | Q4_K -> "Q4_K"
+  | Q5_K -> "Q5_K"
+  | Q6_K -> "Q6_K"
+  | Q8_K -> "Q8_K"
+  | IQ2_XXS -> "IQ2_XXS"
+  | IQ2_XS -> "IQ2_XS"
+  | IQ3_XXS -> "IQ3_XXS"
+  | IQ1_S -> "IQ1_S"
+  | IQ4_NL -> "IQ4_NL"
+  | IQ3_S -> "IQ3_S"
+  | IQ2_S -> "IQ2_S"
+  | IQ4_XS -> "IQ4_XS"
+  | IQ1_M -> "IQ1_M"
+  | TQ1_0 -> "TQ1_0"
+  | TQ2_0 -> "TQ2_0"
+  | MXFP4 -> "MXFP4"
+
+let shape_string s =
+  "[" ^ String.concat "; " (Array.to_list (Array.map string_of_int s)) ^ "]"
+
+let gguf_weight (type b) ?shape (dt : (float, b) Nx.dtype) name g :
+    (float, b, Nx.host) Nx.t =
+  let fail fmt =
+    Printf.ksprintf failwith ("Kaun_hf.gguf_weight: %s: " ^^ fmt) name
+  in
+  (match dt with
+  | Nx.Dtype.Float16 | Bfloat16 | Float32 | Float64 -> ()
+  | _ ->
+      Printf.ksprintf invalid_arg
+        "Kaun_hf.gguf_weight: %s is not float16, bfloat16, float32 or float64"
+        (Nx.Dtype.name dt));
+  let info = Nx_io.Gguf.info name g in
+  let entries = Nx_io.Gguf.tensors g in
+  (match shape with
+  | Some s when s <> info.shape ->
+      fail "shape %s in the file, %s asked for" (shape_string info.shape)
+        (shape_string s)
+  | _ -> ());
+  (* A block format's array is its bytes at uint8, its last axis in bytes. *)
+  let packed quant =
+    if Array.length info.shape < 2 then
+      fail "a %s array of shape %s, where a packed matrix has 2 axes or more"
+        (gguf_type_name info.dtype)
+        (shape_string info.shape);
+    Nx_quant.matrix dt (quant (Nx_io.Archive.tensor Nx.uint8 name entries))
+  in
+  match info.dtype with
+  | F32 | F16 | BF16 | F64 -> Nx_io.Archive.float dt name entries
+  | Q8_0 -> packed Nx_quant.q8_0
+  | Q4_K -> packed Nx_quant.q4_k
+  | Q6_K -> packed Nx_quant.q6_k
+  | IQ4_NL -> packed Nx_quant.iq4_nl
+  | MXFP4 -> packed Nx_quant.mxfp4_blocks
+  | t ->
+      fail "type %s, neither a float type nor a block format of Nx_quant"
+        (gguf_type_name t)
+
 (* PEFT adapters *)
 
 module Peft = Peft

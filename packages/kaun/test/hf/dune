@@ -9,9 +9,11 @@
   kaun
   kaun.hf
   kaun_hf_records
+  kaun_gguf_file
   nx
   nx.io
   nx.io.unix
+  nx.quant
   rig
   unix
   jsont

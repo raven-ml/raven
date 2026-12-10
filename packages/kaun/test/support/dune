@@ -5,3 +5,11 @@
  (wrapped false)
  (modules compiled)
  (libraries rig tolk tolk.engine windtrap))
+
+; Gguf_file writes the GGUF files that tests read.
+
+(library
+ (name kaun_gguf_file)
+ (wrapped false)
+ (modules gguf_file)
+ (libraries nx.io))
