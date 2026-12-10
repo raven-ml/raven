@@ -2408,6 +2408,11 @@ let seams (paint, bands, density, (k, cx, cy)) =
   greater ~msg:"inner pixels" int ~than:0 inner;
   equal ~msg:"inner pixels showing paper" int 0 off
 
+(* A density at which each of a bump's 59 cells is under a device pixel,
+   whatever its legend: the panel, which the legend's labels narrow, is at most
+   270 points wide, 54 pixels. *)
+let fine_density = 0.2
+
 let gen_seams =
   let paint =
     Gen.frequency
@@ -2423,19 +2428,19 @@ let gen_seams =
   in
   Gen.with_pp pp
     (Gen.quad paint (Gen.int_range 1 40)
-       (Gen.of_list ~pp:Format.pp_print_float [ 0.25; 1.; 2. ])
+       (Gen.of_list ~pp:Format.pp_print_float [ fine_density; 1.; 2. ])
        (Gen.triple (Gen.float_range 1. 8.) (Gen.float_range 0. 1.)
           (Gen.float_range 0. 1.)))
 
-(* A bump of 40 steps at 600 × 480 pixels, opaque and translucent, and at 150 ×
-   120 pixels, where its cells are under a pixel. *)
+(* A bump of 40 steps at 600 × 480 pixels, opaque and translucent, and at 60 ×
+   48 pixels, where its cells are under a pixel. *)
 let report_seams =
   List.concat_map
     (fun density ->
       List.map
         (fun paint -> (paint, 40, density, (4., 0., 0.)))
         [ Opaque; Opacity 0.5; One_alpha 0.5 ])
-    [ 2.; 0.25 ]
+    [ 2.; fine_density ]
 
 (* [stripes (paint, bands)] draws a field equal to its x, from -0.5 to 1.5, on a
    fill scale of domain 0 to 1 stepping at [bands] equal steps, and states that
