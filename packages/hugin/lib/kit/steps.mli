@@ -80,6 +80,20 @@ val multiple : float -> int -> int -> float
 (** [multiple b j i] is [j × b]{^ [i]}, computed as a decimal multiple
     ({!value}) in base 10. *)
 
+val log_count : int
+(** [log_count] is [10], about the number of values of a log family over its
+    domain ({!log_family}). *)
+
+val log_family : float -> float -> float -> float array
+(** [log_family base a b] is the {e log family} of \[[a];[b]\], [0 < a < b],
+    increasing: in an {{!is_integer_base}integer base} over fewer than ten
+    powers, the powers of [base] with their multiples by [1] to [base - 1]
+    ({!multiple}); otherwise the powers ({!power}) whose exponents are multiples
+    of the {!step} for a tenth of the span of the exponents of [a] and [b], a
+    step of at least [1]. It holds the values of the family in \[[a];[b]\], the
+    greatest below [a] and the least above [b], which may be [0.] or infinite
+    where the powers leave the floats. *)
+
 val stride : int -> int
 (** [stride r] is the [r]th of 1, 2, 5, 10, 20, 50, ..., from [0]. *)
 

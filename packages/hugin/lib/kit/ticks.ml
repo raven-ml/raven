@@ -733,35 +733,15 @@ let reference_count = 10
    domain rounds to. *)
 let decimal_reference a b = Steps.multiples (Steps.step a b reference_count) a b
 
-(* In an integer base over fewer than ten powers, the powers with their
-   multiples; otherwise the powers whose exponents are multiples of the decimal
-   step for a tenth of the exponents' span, at least [1]; and the decimal
-   reference if that gives fewer than half of ten values. *)
+(* The log family's values inside \[[a];[b]\], and the decimal reference if they
+   are fewer than half of ten. *)
 let log_reference base a b =
-  let lb = Float.log base in
-  let ea = Float.log a /. lb and eb = Float.log b /. lb in
-  let i0 = Float.to_int (Float.floor ea) - 1
-  and i1 = Float.to_int (Float.ceil eb) + 1 in
   let inside v = a <= v && v <= b in
   let vs =
-    if Steps.is_integer_base base && eb -. ea < Float.of_int reference_count
-    then
-      Steps.collect (fun push ->
-          for i = i0 to i1 do
-            for j = 1 to Float.to_int base - 1 do
-              let v = Steps.multiple base j i in
-              if inside v then push v
-            done
-          done)
-    else
-      let st = Steps.step ea eb reference_count in
-      let st = if st.k < 0 then { Steps.m = 1; k = 0 } else st in
-      Steps.collect (fun push ->
-          Array.iter
-            (fun e ->
-              let v = Steps.power base (Float.to_int e) in
-              if inside v then push v)
-            (Steps.multiples st (Float.of_int i0) (Float.of_int i1)))
+    Steps.collect (fun push ->
+        Array.iter
+          (fun v -> if inside v then push v)
+          (Steps.log_family base a b))
   in
   if 2 * Array.length vs < reference_count then decimal_reference a b else vs
 

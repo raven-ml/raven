@@ -120,8 +120,8 @@ type _ domain =
       set domain. A continuous domain [(a, b)] must have finite ends with
       [a <= b]. Unset, the domain is the default its constructor states until
       {!fit} sets it.
-    - [nice], whether {!fit} rounds a fitted domain outward ({!section-nice}).
-      Unset counts as [true].
+    - [nice], whether {!fit} rounds a fitted domain outward while the data cover
+      three quarters of it ({!section-nice}). Unset counts as [true].
     - [zero], whether {!fit} widens a fitted domain to include [0.]
       ({!section-nice}). Unset counts as [false].
     - [clamp], whether normalised values are clamped into \[[0];[1]\]. Unset
@@ -438,7 +438,14 @@ val invert : 'd t -> float -> 'd option
     [zero] and [nice] change fitted domains only. [zero] widens a domain to
     include [0.] if [0.] is not {{!section-missing}missing} for the scale: never
     on a log scale. [nice] then rounds the ends of a domain that is not
-    {{!section-continuous}constant} outward:
+    {{!section-continuous}constant} outward, as far as its {e coverage floor}
+    allows: the domain before rounding must cover at least [0.75] of the rounded
+    one, lengths measured in the metric of the scale's transform and, on a
+    temporal scale, in nanoseconds. If rounding both ends keeps that, both are
+    rounded; else if rounding one end alone keeps it, the end that adds less is;
+    else neither is. So the data fill at least three quarters of a fitted
+    domain, as Wilkinson bounds rounding ({e The Grammar of Graphics}, 2nd
+    edition, page 97). An end rounds:
     - on linear, pow and custom scales, to multiples of the {e step} [m × 10^k]
       nearest by ratio to [t], a tenth of the domain's length, repeated until
       that step stops changing, at most ten times. With [t] written [f × 10^k],
@@ -447,7 +454,15 @@ val invert : 'd t -> float -> 'd option
       [(b -. a) /. 10.], or twice [(b /. 2. -. a /. 2.) /. 10.] if [b -. a]
       overflows. A multiple is the float nearest [i × m × 10^k] for its integer
       index [i], so [3 × 0.1] is [0.3];
-    - on log scales, to integer powers of the base;
+    - on log scales, to integer powers of the base if rounding both ends to them
+      keeps the floor. Otherwise to the nearest values outward of the domain's
+      log family, by which {!Ticks.choose} measures the density of labels
+      ({!Ticks.section-candidates}): in an {{!log}integer base} over fewer than
+      ten powers, the powers with their multiples by each integer below the
+      base; otherwise the powers whose exponents are multiples of the decimal
+      step for a tenth of the span of the exponents of the domain's ends, a step
+      of at least [1]. If fewer than five of these lie in the domain, an end
+      rounds as on a linear scale;
     - on symlog scales of constant [c], an end farther than [c] from zero to a
       power of ten or its negation, or to [c] or [-c] if that power is within
       [c] of zero, and an end within [c] of zero to [0.], [c] or [-c];

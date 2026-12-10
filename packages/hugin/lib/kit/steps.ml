@@ -178,6 +178,33 @@ let multiple b j i =
   else if b = 10. then value { m = j; k = i } 1
   else Float.of_int j *. power b i
 
+(* About ten values of a log scale's family span its domain. *)
+let log_count = 10
+
+(* [log_family base a b] is the multiples of the powers over fewer than ten
+   powers in an integer base, and otherwise the powers at multiples of the step
+   for a tenth of the exponents' span, the exponents widened by a step at each
+   end so that values lie beyond [a] and [b]. *)
+let log_family base a b =
+  let lb = Float.log base in
+  let ea = Float.log a /. lb and eb = Float.log b /. lb in
+  let i0 = Float.to_int (Float.floor ea) - 1
+  and i1 = Float.to_int (Float.ceil eb) + 1 in
+  if is_integer_base base && eb -. ea < Float.of_int log_count then
+    collect (fun push ->
+        for i = i0 to i1 do
+          for j = 1 to Float.to_int base - 1 do
+            push (multiple base j i)
+          done
+        done)
+  else
+    let st = step ea eb log_count in
+    let st = if st.k < 0 then { m = 1; k = 0 } else st in
+    let w = Float.to_int (width st) in
+    Array.map
+      (fun e -> power base (Float.to_int e))
+      (multiples st (Float.of_int (i0 - w)) (Float.of_int (i1 + w)))
+
 (* [stride r] is the [r]th of 1, 2, 5, 10, 20, 50, …, from 0. *)
 let stride r = [| 1; 2; 5 |].(r mod 3) * int_of_float (pow10 (r / 3))
 

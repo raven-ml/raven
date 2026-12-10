@@ -863,13 +863,18 @@ let d3_nice =
     (12., 87., 10., 90.);
   ]
 
-let d3_log_nice =
+let d3_log_nice = [ (0.01, 0.49, 0.01, 1.); (1.5, 50., 1., 100.) ]
+
+(* Log domains whose powers fail the floor: d3-scale's other rows, which round
+   to [1;100], [0.1;100] and [1;1000], to the multiples of the powers, and
+   domains holding fewer than five of these, rounded as linear ones. *)
+let log_family_nice =
   [
-    (1.1, 10.9, 1., 100.);
-    (0.7, 11.001, 0.1, 100.);
-    (6.7, 123.1, 1., 1000.);
-    (0.01, 0.49, 0.01, 1.);
-    (1.5, 50., 1., 100.);
+    (1.1, 10.9, 1., 20.);
+    (0.7, 11.001, 0.7, 20.);
+    (6.7, 123.1, 6., 200.);
+    (2.5, 5.9, 2.5, 6.);
+    (9., 11., 9., 11.);
   ]
 
 (* A step rounds to 1, 2, 5 or 10 times a power of ten by the ratio of its
@@ -883,6 +888,29 @@ let threshold_bands =
     ("[-5;65] stays: sqrt 50 is above 7", (-5., 65., -5., 65.));
     ("[0;75] takes steps of 10: sqrt 50 is at most 7.5", (0., 75., 0., 80.));
   ]
+
+(* Domains on which rounding often meets the coverage floor: log domains of up
+   to four decades, and moderate ones on other transforms. *)
+let gen_floor =
+  let positive =
+    Gen.map
+      (fun (e, w) -> (Float.pow 10. e, Float.pow 10. (e +. w)))
+      (Gen.pair (Gen.float_range (-5.) 5.) (Gen.float_range 0.01 4.))
+  in
+  with_pp_q
+    (Gen.one_of
+       [
+         Gen.map (on_log 10.) positive;
+         Gen.map (on_log 2.) positive;
+         Gen.map on_linear gen_moderate;
+         Gen.map (on_symlog 1.) gen_moderate;
+         Gen.map (on_pow 2.) gen_moderate;
+         Gen.map on_asinh gen_moderate;
+       ])
+
+(* The floor is checked against lengths computed in the metric of the transform,
+   whose rounding a ratio inherits. *)
+let floor_tolerance = 1e-12
 
 let nice =
   group "nice"
@@ -924,34 +952,50 @@ let nice =
              keep that step. *)
           equal ends_w (-1e308, 1.2e308)
             (ends (fit_floats (-9e307) 1.1e308 (Scale.linear ()))));
+      (* A custom transform is measured in its own metric: the identity measures
+         as a linear scale does. *)
       prop "a custom scale fits as a linear one" gen_moderate (fun (a, b) ->
-          let cube =
-            Scale.custom ~transform:"cube"
-              ~forward:(fun x -> x *. x *. x)
-              ~inverse:Float.cbrt ()
+          let identity =
+            Scale.custom ~transform:"identity" ~forward:Fun.id ~inverse:Fun.id
+              ()
           in
           equal ends_w
             (ends (fit_floats a b (Scale.linear ())))
-            (ends (fit_floats a b cube)));
-      cases "a log domain rounds to powers of the base"
+            (ends (fit_floats a b identity)));
+      cases "a log domain rounds to powers of the base that pass the floor"
         ~id:(fun (a, b, _, _) -> Printf.sprintf "[%g;%g]" a b)
         d3_log_nice
         (fun (a, b, a', b') ->
           equal ends_w (a', b') (ends (fit_floats a b (Scale.log ()))));
+      cases "a log domain rounds otherwise to its log family"
+        ~id:(fun (a, b, _, _) -> Printf.sprintf "[%g;%g]" a b)
+        log_family_nice
+        (fun (a, b, a', b') ->
+          equal ends_w (a', b') (ends (fit_floats a b (Scale.log ()))));
       test "a log domain in base 2 rounds to powers of 2" (fun () ->
-          equal ends_w (2., 32.)
-            (ends (fit_floats 3. 20. (Scale.log ~base:2. ()))));
+          (* [3;20] holds three powers of 2, fewer than five: it rounds as a
+             linear domain, by steps of 2. *)
+          let fit a b = ends (fit_floats a b (Scale.log ~base:2. ())) in
+          equal ends_w (2., 32.) (fit 3. 30.);
+          equal ends_w (2., 20.) (fit 3. 20.));
       test "symlog rounds to signed powers, zero and the constant" (fun () ->
           let fit a b = ends (fit_floats a b (Scale.symlog ())) in
           equal ends_w (-100., 1000.) (fit (-42.) 250.);
-          equal ends_w (0., 1.) (fit 0.2 0.7);
-          equal ends_w (-1., 10.) (fit (-0.5) 3.));
+          equal ends_w (-1., 3.) (fit (-0.5) 3.);
+          equal ends_w (0.2, 0.7) (fit 0.2 0.7));
       test "an end within the constant rounds to zero or the constant"
         (fun () ->
           let fit a b = ends (fit_floats a b (Scale.symlog ~constant:5. ())) in
           equal ends_w (5., 100.) (fit 5. 70.);
           equal ends_w (-5., 100.) (fit (-5.) 70.);
-          equal ends_w (0., 5.) (fit 2. 3.));
+          equal ends_w (0., 5.) (fit 0.2 4.5));
+      (* Rounded to [0;40] and [95;99], the data would cover less than three
+         quarters of the domain; the end that adds less is rounded. *)
+      cases "the floor rounds the end that adds less"
+        ~id:(fun (a, b, _, _) -> Printf.sprintf "[%g;%g]" a b)
+        [ (4.69, 34.09, 0., 34.09); (95.59, 98.48, 95.59, 99.) ]
+        (fun (a, b, a', b') ->
+          equal ends_w (a', b') (ends (fit_floats a b (Scale.linear ()))));
       test "an end beyond the constant stays beyond it" (fun () ->
           let fit a b = ends (fit_floats a b (Scale.symlog ~constant:5. ())) in
           equal ends_w (5., 100.) (fit 7. 70.);
@@ -995,10 +1039,30 @@ let nice =
             (ends (fit_floats (-9.2) (-3.) (Scale.linear ~zero:true ()))));
       test "zero never reaches a log scale" (fun () ->
           let s = Scale.imply (Scale.linear ~zero:true ()) (Scale.log ()) in
-          equal ends_w (1., 10.) (ends (fit_floats 2. 8. s)));
-      test "nice false keeps the hull" (fun () ->
-          equal ends_w (0.3, 9.7)
-            (ends (fit_floats 0.3 9.7 (Scale.linear ~nice:false ()))));
+          equal ends_w (1., 10.) (ends (fit_floats 1.5 9. s)));
+      prop "the data cover three quarters of a nice domain" gen_floor
+        (fun { spec; s; t } ->
+          let lo, hi = ends s in
+          let a, b = ends (fit_floats lo hi spec) in
+          cover "both ends are rounded" (a < lo && hi < b);
+          cover "an end is left where the data end" (a = lo || b = hi);
+          let half x y = (t y /. 2.) -. (t x /. 2.) in
+          at_least ieee ~than:(0.75 -. floor_tolerance) (half lo hi /. half a b));
+      prop "the instants cover three quarters of a nice temporal domain"
+        (Gen.pair
+           (Gen.int_range (-2_000_000_000) 2_000_000_000)
+           (Gen.int_range 1 2_000_000_000))
+        (fun (s0, w) ->
+          let a = Time.v S (Int64.of_int s0) in
+          let b = Time.add (Time.seconds 1) w a in
+          let a', b' = fit_instants a b (Scale.time ()) in
+          let ns t = Int64.to_float (Option.get (Time.to_int64 Ns t)) in
+          let span x y = ns y -. ns x in
+          at_least ieee ~than:(0.75 -. floor_tolerance) (span a b /. span a' b'));
+      prop "nice false keeps the hull" gen_scale (fun { spec; s; _ } ->
+          let lo, hi = ends s in
+          let spec = Scale.imply (Scale.linear ~nice:false ()) spec in
+          equal ends_w (lo, hi) (ends (fit_floats lo hi spec)));
     ]
 
 (* Specifications *)
@@ -1514,12 +1578,15 @@ let fit =
           let once = fit_floats lo hi spec in
           equal fscale once (fit_floats 0. 1. once);
           equal fscale once (Scale.fit None once));
-      prop "a nice domain is its own nice domain" gen_scale
-        (fun { spec; s; _ } ->
+      (* A domain rounded at one end alone is not: the floor measures the other
+         end against the data, which that end widened. *)
+      prop "a domain rounded at both ends or neither is its own nice domain"
+        gen_scale (fun { spec; s; _ } ->
           let lo, hi = ends s in
           let a, b = ends (fit_floats lo hi spec) in
+          assume (Float.equal a lo = Float.equal b hi);
           equal ends_w (a, b) (ends (fit_floats a b spec)));
-      prop "a nice temporal domain is its own nice domain"
+      prop "a temporal domain rounded at both ends or neither is its own"
         (Gen.pair
            (Gen.int_range (-2_000_000_000) 2_000_000_000)
            (Gen.int_range 1 2_000_000_000))
@@ -1529,6 +1596,7 @@ let fit =
           let a', b' = fit_instants a b (Scale.time ()) in
           at_most instant ~than:a a';
           at_least instant ~than:b b';
+          assume (Time.equal a a' = Time.equal b b');
           equal (pair instant instant) (a', b')
             (fit_instants a' b' (Scale.time ())));
     ]

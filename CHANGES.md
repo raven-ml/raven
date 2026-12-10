@@ -576,6 +576,9 @@ The changes most ported code meets:
 
 New:
 
+- A fitted domain rounds outward only while the data cover three quarters of
+  it, so data from 9 to 11 on `Scale.log ()` keep that domain, where they took
+  1 to 100. A log scale takes whole powers when they pass, else its tick values.
 - The picture plane of `hugin.gg` and every library above it has y up, and
   positive angles turn counter-clockwise. A custom mark that negates a y
   (`ys.(i) -. d`, `-. sin a`, `Affine.rotate (-. a)`) draws mirrored until

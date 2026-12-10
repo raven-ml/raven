@@ -1760,19 +1760,27 @@ let rules =
 
 (* Position scales of each transform, a line [y = m x + 1] over data from [(1,
    3)] to [(100, 201)], whether it is a segment, and whether it spans the x
-   domain or leaves through the top of the y domain. *)
+   domain or leaves through the top of the y domain. A log y over a linear x
+   states its domain, from [1] to [1000], which holds the line's start where x
+   is zero. *)
 let transforms =
   let lin name = Scale.linear ~name () and log name = Scale.log ~name () in
+  let decades = (1., 1000.) in
   [
     ("linear", (lin "x", lin "y", 2., `Segment, `Across));
     ("log x", (log "x", lin "y", 2., `Curve, `Across));
-    ("log y", (lin "x", log "y", 2., `Curve, `Across));
+    ( "log y",
+      (lin "x", Scale.log ~name:"y" ~domain:decades (), 2., `Curve, `Across) );
     ("log x and y", (log "x", log "y", 2., `Curve, `Across));
     ("linear, cut at the top", (lin "x", lin "y", 20., `Segment, `Top));
     ( "clamped y",
       (lin "x", Scale.linear ~name:"y" ~clamp:true (), 20., `Segment, `Top) );
     ( "clamped log y",
-      (lin "x", Scale.log ~name:"y" ~clamp:true (), 20., `Curve, `Top) );
+      ( lin "x",
+        Scale.log ~name:"y" ~domain:decades ~clamp:true (),
+        20.,
+        `Curve,
+        `Top ) );
   ]
 
 (* The points are inverted through the projection and the scales, logarithms

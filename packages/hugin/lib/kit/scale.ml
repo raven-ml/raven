@@ -535,6 +535,55 @@ let nice_instants tz a b =
   in
   loop 0 None a b
 
+(* Wilkinson's coverage floor: "We prefer to set a floor on coverage, say, .75,
+   so that we will never automatically select a data range that fills less than
+   3/4 of a scale" (The Grammar of Graphics, 2nd ed., p. 97). *)
+let coverage_floor = 0.75
+
+(* [covers d d'] is [true] iff a length [d] covers at least the floor of a
+   length [d'], both given as halves so that neither overflows. *)
+let covers d d' = d /. d' >= coverage_floor
+
+(* [floored len (a, b) (a', b')] is the ends [a'] and [b'] that round [a] and
+   [b] outward kept as the floor allows: both, else the one that adds less, else
+   neither. [len x y] is half the length from [x] to [y]. *)
+let floored len (a, b) (a', b') =
+  let d = len a b in
+  if covers d (len a' b') then (a', b')
+  else
+    let one = if len a' a <= len b b' then (a', b) else (a, b') in
+    if covers d (len (fst one) (snd one)) then one else (a, b)
+
+(* [half_length tf a' b'] is half the length from [x] to [y] in the metric of
+   [tf] on a domain within \[[a'];[b']\]. *)
+let half_length tf a' b' =
+  let t = forward tf a' b' in
+  fun x y -> (t y /. 2.) -. (t x /. 2.)
+
+(* [log_floats base a b] rounds \[[a];[b]\] to whole powers of [base] if both
+   pass the floor, and otherwise to the nearest values outward of its log
+   family, or, if fewer than five of these lie in it, as a linear domain
+   rounds. *)
+let log_floats base a b =
+  let tf = Log base in
+  let len = half_length tf a b in
+  let keep x x' = if missing tf x' then x else x' in
+  let powers = nice_floats tf a b in
+  if covers (len a b) (len (fst powers) (snd powers)) then powers
+  else
+    let vs = Steps.log_family base a b in
+    let inside =
+      Array.fold_left (fun n v -> if a <= v && v <= b then n + 1 else n) 0 vs
+    in
+    let ends =
+      if 2 * inside < Steps.log_count then nice_floats Linear a b
+      else
+        let lo = Array.fold_left (fun m v -> if v <= a then v else m) a vs in
+        let hi = Array.fold_right (fun v m -> if v >= b then v else m) vs b in
+        (lo, hi)
+    in
+    floored len (a, b) (keep a (fst ends), keep b (snd ends))
+
 let fit_domain : type d. d t -> d domain -> d domain =
  fun s d ->
   let nice = Option.value ~default:true s.nice in
@@ -547,12 +596,20 @@ let fit_domain : type d. d t -> d domain -> d domain =
         else (a, b)
       in
       if nice && not (is_constant tf a b) then
-        let a, b = nice_floats tf a b in
+        let a, b =
+          match tf with
+          | Log base -> log_floats base a b
+          | Linear | Symlog _ | Pow _ | Custom _ ->
+              let ((a', b') as ends) = nice_floats tf a b in
+              floored (half_length tf a' b') (a, b) ends
+        in
         Floats (a, b)
       else Floats (a, b)
   | Instants (a, b) ->
       if nice && not (Time.equal a b) then
-        let a, b = nice_instants (tz_offset_s s) a b in
+        let ends = nice_instants (tz_offset_s s) a b in
+        let len x y = Steps.ns_diff y x /. 2. in
+        let a, b = floored len (a, b) ends in
         Instants (a, b)
       else Instants (a, b)
   | Categories c -> Categories c

@@ -93,7 +93,7 @@ scales
   "x" quantitative, read by 0.0:x, 0.1:x, 0.2:x, 1.0:x, 1.1:x
     (linear (domain 0 200))
   "y" quantitative, read by 0.1:y, 0.2:y
-    (log 10 (domain 0.01 10))
+    (log 10 (domain 0.07 2))
   "y" quantitative, read by 1.0:y, 1.1:y
     (linear (domain 0.62 0.84))
 
