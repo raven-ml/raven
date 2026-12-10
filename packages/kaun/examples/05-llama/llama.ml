@@ -296,8 +296,9 @@ let unpair ~heads rows =
       let h = r / hd and c = r mod hd / half and j = r mod half in
       Int64.of_int ((h * hd) + (2 * j) + c))
 
-(* The entry [name] at [dt], of logical shape [shape], a block format decoded,
-   its rows reordered by [unpair ~heads] when [heads] is given. *)
+(* The matrix [name] at [dt], of logical shape [shape], decoded where the file
+   holds it in a block format or at another dtype, its rows reordered by [unpair
+   ~heads] when [heads] is given. *)
 let gguf_float g ?heads ~shape dt name =
   let w = Hf.gguf_weight ~shape dt name g in
   match (heads, Nx_quant.find w) with
@@ -310,8 +311,13 @@ let of_gguf ~placement cfg dt g =
   let weight ?heads ~shape name =
     gguf_float g ?heads ~shape dt (name ^ ".weight")
   in
+  (* A norm's scale is multiplied elementwise, so it is cast to [dt]. *)
   let norm name =
-    { Rms_norm.gamma = place Whole ~axis:0 (weight ~shape:[| cfg.dim |] name) }
+    let gamma =
+      Nx_io.Archive.float ~shape:[| cfg.dim |] dt (name ^ ".weight")
+        (Nx_io.Gguf.tensors g)
+    in
+    { Rms_norm.gamma = place Whole ~axis:0 gamma }
   in
   let linear role ~axis ?heads ~inputs ~outputs name =
     let w = weight ?heads ~shape:[| outputs; inputs |] name in
@@ -409,9 +415,9 @@ let config_of_gguf g =
     else
       let divisors =
         Nx.to_array
-          (gguf_float g
+          (Nx_io.Archive.float
              ~shape:[| head_dim / 2 |]
-             Nx.float64 "rope_freqs.weight")
+             Nx.float64 "rope_freqs.weight" entries)
       in
       Rope.of_frequencies ~context
         (Array.map2 ( /. ) (Rope.frequencies rope) divisors)

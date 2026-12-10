@@ -54,10 +54,11 @@ val of_gguf :
   ((float, 'b, 'd) Nx.t, 'd) Qwen4.t
 (** [of_gguf ~placement cfg dt g] is the model the GGUF file [g] holds, laid out
     as [cfg] says ({!Config.of_gguf}), its leaves at [dt] and placed at
-    [placement]. Each array is read with {!Kaun_hf.gguf_weight}: a float array
-    as a view of the file's bytes, cast where its dtype is not [dt], and an
-    array in a block format as a packed matrix ([Nx_quant.matrix]), which the
-    model reads where it lies, decoding nothing at the load.
+    [placement]. A float array is read with {!Nx_io.Archive.float}, as a view
+    of the file's bytes, cast where its dtype is not [dt], and an array in a
+    block format with {!Kaun_hf.gguf_weight}, as a packed matrix
+    ([Nx_quant.matrix]), which the model reads where it lies, decoding nothing
+    at the load.
 
     The file holds the model's layouts, as llama.cpp's converter writes them:
     Gated DeltaNet's value heads in the model's order; its projections to the

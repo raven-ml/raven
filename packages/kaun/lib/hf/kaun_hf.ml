@@ -601,8 +601,31 @@ let gguf_weight (type b) ?shape (dt : (float, b) Nx.dtype) name g :
         (shape_string info.shape);
     Nx_quant.matrix dt (quant (Nx_io.Archive.tensor Nx.uint8 name entries))
   in
+  (* A float array at another dtype is held as stored and read where it lies,
+     where a cast would copy it. *)
+  let float (type c) (stored : (float, c) Nx.dtype) =
+    match Nx.Dtype.equal_witness stored dt with
+    | Some Equal -> Nx_io.Archive.float dt name entries
+    | None ->
+        if Array.length info.shape < 2 then
+          fail
+            "type %s at shape %s, held at %s only as a matrix of 2 axes or \
+             more; cast it with Nx_io.Archive.float"
+            (gguf_type_name info.dtype)
+            (shape_string info.shape) (Nx.Dtype.name dt);
+        Nx_quant.matrix dt
+          (Nx_quant.float (Nx_io.Archive.float stored name entries))
+  in
   match info.dtype with
-  | F32 | F16 | BF16 | F64 -> Nx_io.Archive.float dt name entries
+  | F32 -> float Nx.float32
+  | F16 -> float Nx.float16
+  | BF16 -> float Nx.bfloat16
+  | F64 when Nx.Dtype.equal dt Nx.float64 -> Nx_io.Archive.float dt name entries
+  | F64 ->
+      fail
+        "an F64 array, which float32 does not hold exactly; cast it to %s with \
+         Nx_io.Archive.float"
+        (Nx.Dtype.name dt)
   | Q8_0 -> packed Nx_quant.q8_0
   | Q4_K -> packed Nx_quant.q4_k
   | Q6_K -> packed Nx_quant.q6_k

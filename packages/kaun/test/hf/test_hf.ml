@@ -1234,12 +1234,36 @@ let awkward =
     1e300;
   |]
 
-let reads_float_type (Float_type (_, tag, stored), Asked dt) =
+(* At its own dtype a float array is the array. At another it is a matrix of the
+   array as stored, whose values are the array's cast, and an F64 array raises
+   there. *)
+let reads_float_type (Float_type (name, tag, stored), Asked dt) =
   let x = Nx.cast stored (Nx.create Nx.float64 [| 3; 4 |] awkward) in
   let g = gguf [] [ ("w", tag, [| 4; 3 |], bytes_of x) ] in
-  let w = Hf.gguf_weight dt "w" g in
-  equal ~msg:"shape" (array int) [| 3; 4 |] (Nx.shape w);
-  equal ~msg:"bits" (array int) (bits (Nx.cast dt x)) (bits w)
+  let own = Nx.Dtype.equal stored dt in
+  if name = "F64" && not own then
+    raises
+      (Failure
+         (Printf.sprintf
+            "Kaun_hf.gguf_weight: w: an F64 array, which float32 does not hold \
+             exactly; cast it to %s with Nx_io.Archive.float"
+            (Nx.Dtype.name dt)))
+      (fun () -> Hf.gguf_weight dt "w" g)
+  else
+    let w = Hf.gguf_weight dt "w" g in
+    equal ~msg:"shape" (array int) [| 3; 4 |] (Nx.shape w);
+    equal ~msg:"dtype" string (Nx.Dtype.name dt) (Nx.Dtype.name (Nx.dtype w));
+    match Nx_quant.find w with
+    | None ->
+        equal ~msg:"an array at its own dtype" bool true own;
+        equal ~msg:"bits" (array int) (bits x) (bits w)
+    | Some (Float { values }) ->
+        equal ~msg:"a matrix at another dtype" bool false own;
+        equal ~msg:"its values as stored" (array int) (bits x) (bits values);
+        equal ~msg:"their values at its dtype" (array int)
+          (bits (Nx.cast dt x))
+          (bits (Nx_quant.dequant dt (Nx_quant.float values)))
+    | Some _ -> fail "a packed matrix of a float array"
 
 (* The block formats nx.quant holds: name, tag, values and bytes a block, and
    Nx_quant's constructor. *)
@@ -1336,6 +1360,7 @@ let weight_refusals =
          [
            ("f", 0, [| 2; 3 |], String.make 24 '\000');
            ("v", 8, [| 64 |], String.make 68 '\000');
+           ("u", 1, [| 4 |], String.make 8 '\000');
          ])
   in
   [
@@ -1350,6 +1375,10 @@ let weight_refusals =
       "Kaun_hf.gguf_weight: v: a Q8_0 array of shape [64], where a packed \
        matrix has 2 axes or more",
       fun () -> Hf.gguf_weight Nx.float32 "v" (Lazy.force g) );
+    ( "a float vector at another dtype",
+      "Kaun_hf.gguf_weight: u: type F16 at shape [4], held at float32 only as \
+       a matrix of 2 axes or more; cast it with Nx_io.Archive.float",
+      fun () -> Hf.gguf_weight Nx.float32 "u" (Lazy.force g) );
   ]
 
 let float8_refused () =

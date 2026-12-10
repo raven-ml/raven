@@ -235,7 +235,13 @@ let of_gguf ~placement (cfg : Config.t) dt g =
   Nx_io.Gguf.import
     (fun g ->
       let place x = Nx.place placement x in
-      let read dt ~shape name = Kaun_hf.gguf_weight ~shape dt name g in
+      (* A float array is cast to [dt]. *)
+      let read dt ~shape name =
+        match (Nx_io.Gguf.info name g).dtype with
+        | F32 | F16 | BF16 | F64 ->
+            Nx_io.Archive.float ~shape dt name (Nx_io.Gguf.tensors g)
+        | _ -> Kaun_hf.gguf_weight ~shape dt name g
+      in
       let linear ~outputs ~inputs name =
         {
           Linear.w =

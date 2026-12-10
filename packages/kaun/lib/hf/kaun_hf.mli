@@ -272,8 +272,10 @@ val gguf_weight :
   (float, 'b, Nx.host) Nx.t
 (** [gguf_weight ~shape dt name g] is [g]'s array [name] at [dt], by the type it
     is stored as ({!Nx_io.Gguf.info}):
-    - [F32], [F16], [BF16] or [F64]: the array, as {!Nx_io.Archive.float} reads
-      it.
+    - [F32], [F16], [BF16] or [F64] at [dt]: the array, as
+      {!Nx_io.Archive.float} reads it.
+    - [F32], [F16] or [BF16] at another dtype: [Nx_quant.matrix dt w], [w] the
+      weight {!Nx_quant.float} makes of the array at its stored dtype.
     - [Q8_0], [Q4_K], [Q6_K], [IQ4_NL] or [MXFP4]: [Nx_quant.matrix dt w], [w]
       the weight {!Nx_quant.q8_0}, {!Nx_quant.q4_k}, {!Nx_quant.q6_k},
       {!Nx_quant.iq4_nl} or {!Nx_quant.mxfp4_blocks} makes of its blocks.
@@ -287,16 +289,18 @@ val gguf_weight :
     It is a view of [g]'s bytes on the host, with no copy: for a file that
     {!load_gguf} or {!Nx_io_unix.load} loads, the file's mapped pages, read from
     the disk when an operation first reads them and kept mapped while the weight
-    is reachable. Only a float array stored at another dtype than [dt] is
-    copied: it is cast at the call, which reads every element. A packed matrix
-    is read as {!Nx_quant.matrix} states.
+    is reachable. A matrix, packed or held at its stored dtype, is read as
+    {!Nx_quant.matrix} states: a product reads it where it lies, and an
+    elementwise operation raises. An array a model computes with elementwise, as
+    a norm's scale, is read with {!Nx_io.Archive.float}, which casts it.
 
     Raises [Invalid_argument] if [dt] is not float16, bfloat16, float32 or
     float64. Raises [Failure] naming [name] if [g] has no array [name], if
     [shape] is given and the array's shape is not [shape], if a block format's
-    array has fewer than 2 axes, and, naming the type, if its type is another,
-    an integer type or a block format {!Nx_quant} does not hold, such as [Q4_0].
-*)
+    array, or a float array at another dtype than [dt], has fewer than 2 axes,
+    if an [F64] array is read at another dtype, and, naming the type, if its
+    type is another, an integer type or a block format {!Nx_quant} does not
+    hold, such as [Q4_0]. *)
 
 (** {1:peft PEFT adapters} *)
 

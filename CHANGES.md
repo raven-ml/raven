@@ -1066,9 +1066,12 @@ New:
   commit (`Kaun_hf.resolve_revision`, `cache_path ~commit`): a name and its
   commit downloaded a file twice. An old `repo/name/` is read only offline.
 - `Kaun_hf.load_gguf` loads a GGUF file of a Hub repository, joining a file
-  stored in parts. `Kaun_hf.gguf_weight` reads its arrays as weights: a float
-  type as its array, Q8_0, Q4_K, Q6_K, IQ4_NL and MXFP4 as an
-  `Nx_quant.matrix` over the mapped blocks, which layers read as a float matrix.
+  stored in parts. `Kaun_hf.gguf_weight` reads its arrays as weights over the
+  mapped bytes, with no copy, which layers read as float matrices: a float
+  type at the dtype asked as its array, one at another dtype as an
+  `Nx_quant.matrix` of `Nx_quant.float`, and Q8_0, Q4_K, Q6_K, IQ4_NL and MXFP4
+  as an `Nx_quant.matrix` of their blocks. A float vector at another dtype, or
+  `F64` at another, raises, naming `Nx_io.Archive.float`, which casts it.
 - `Kaun_engine` (`kaun.engine`) keeps the books of many sequences that one
   model state serves: rows, slots, shared prefixes and guesses. `call` and
   `plan` give each step's positions, edits and slots; `apply` sets them.
