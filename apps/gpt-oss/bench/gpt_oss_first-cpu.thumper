@@ -4,7 +4,8 @@
 # machine: 83e4f30ba5340e6b
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
-# forced: blessed under load 2.4 on 2 cores
+# pending: wall_time of every row, recorded on cores 2 and 3 under load, to record on a quiet machine
+# forced: blessed under load 6.8 on 2 cores
 
-first-token-cold/12	wall_time	batch=1	n=3	3.708e+00	3.697e+00 3.708e+00 3.733e+00
-first-token/12	wall_time	batch=1	n=3	2.578e+00	2.577e+00 2.578e+00 2.578e+00
+first-token-cold/12	wall_time	batch=1	n=3	3.515e+00	3.504e+00 3.515e+00 3.544e+00
+first-token/12	wall_time	batch=1	n=3	1.992e+00	1.987e+00 1.992e+00 2.004e+00

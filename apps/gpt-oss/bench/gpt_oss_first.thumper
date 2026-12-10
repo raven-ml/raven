@@ -6,5 +6,5 @@
 # ocaml: 5.5.2 · 64-bit · release
 # pending: wall_time of first-token/12 and first-token-cold/12, recorded on a busy machine, to record on a quiet one
 
-first-token-cold/12	wall_time	batch=1	n=3	3.040e+00	2.999e+00 3.040e+00 3.053e+00
-first-token/12	wall_time	batch=1	n=3	1.394e+00	1.341e+00 1.394e+00 1.419e+00
+first-token-cold/12	wall_time	batch=1	n=3	2.888e+00	2.863e+00 2.888e+00 2.893e+00
+first-token/12	wall_time	batch=1	n=3	1.256e+00	1.252e+00 1.256e+00 1.309e+00
