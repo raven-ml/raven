@@ -5004,9 +5004,49 @@ let monotone_law ((r, xs, ys), (r', xs', ys')) =
   equal ~msg:"a mark of reach 0" (list near) one
     (rooms (panel (layer [ a; reaching 0. xs' ys' ])))
 
+(* Rows within their domain, its ends included, under rooms of any reach. *)
+let gen_inside =
+  let at = Gen.one_of [ Gen.of_list [ 0.; 1. ]; Gen.float_range 0. 1. ] in
+  let pp ppf (r, (w, h), ps) =
+    Format.fprintf ppf "reach %h in %h x %h at %a" r w h
+      Format.(
+        pp_print_list ~pp_sep:pp_print_space (fun ppf (u, v) ->
+            fprintf ppf "(%h, %h)" u v))
+      (Array.to_list ps)
+  in
+  Gen.with_pp pp
+    (Gen.triple (Gen.float_range 0. 20.)
+       (Gen.pair (Gen.float_range 40. 200.) (Gen.float_range 40. 200.))
+       (Gen.array ~size:(Gen.int_range 1 6) (Gen.pair at at)))
+
+let inside_law (r, (w, h), ps) =
+  let us = Array.map fst ps and vs = Array.map snd ps in
+  cover "a row at an end" (Array.exists (fun u -> u = 0. || u = 1.) us);
+  let xs, ys =
+    rows_of ~size:(Size.panels w h)
+      ~reach:(fun _ -> r)
+      [
+        Mark.bind Role.x (num ~scale:unit_scale (f64 us));
+        Mark.bind Role.y (num ~scale:unit_scale (f64 vs));
+      ]
+      Mark.points
+  in
+  equal ~msg:"finite" (array bool)
+    (Array.make (Array.length us) true)
+    (Array.map2 (fun x y -> Float.is_finite x && Float.is_finite y) xs ys)
+
 let rooms_group =
   group "rooms"
     [
+      prop "a row within its domain, its ends included, has a point"
+        ~examples:
+          [
+            (* Rounding put the end of the domain an ulp past it. *)
+            ( 0x1.17c0af1cc5cbp+3,
+              (0x1.76p+7, 0x1.4p+5),
+              [| (1., 0.); (1., 0.); (1., 0.); (0x1.30866c23d8b1cp-7, 0.) |] );
+          ]
+        gen_inside inside_law;
       prop "a dot's ink lies in the panel, clear of the axis line" gen_ink
         ink_law;
       prop "the rooms are the least that hold a mark's ink" gen_reaching

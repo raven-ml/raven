@@ -173,7 +173,15 @@ let stroked m =
   Option.is_some (find_binding Role.stroke m.bindings)
   && Option.is_none (find_binding Role.fill m.bindings)
 
-let lerp (a, b) u = a +. (u *. (b -. a))
+(* [lerp (a, b) u] is the point [u] of the way from [a] to [b]. Within the
+   interval it is clamped to it, which rounding can pass by an ulp: a position
+   at its domain's end then lies in the domain the panel cuts at, where its rows
+   are drawn. *)
+let lerp (a, b) u =
+  let v = a +. (u *. (b -. a)) in
+  if u >= 0. && u <= 1. then
+    Float.min (Float.max a b) (Float.max (Float.min a b) v)
+  else v
 
 (* How a role's range maps the values of a scale: by the normalised value, or on
    a band scale by the category's index in its domain. *)
