@@ -592,11 +592,15 @@ let capacity g =
   | 0 -> Some { Rig_edge.total = free_total.(1); free = free_total.(0) }
   | s -> fault "reading the GPU's memory" s
 
+(* Whether a test's ceiling ([set_ceiling]) refuses [n] bytes of [Device]
+   memory. *)
+external over : int -> int -> bool = "caml_rig_cuda_over"
+
 (* CUDA maps no GPU memory for the host: [Mapped] is [None]. *)
 let alloc g (memory : Rig_edge.memory) n =
   if n < 1 then invalid_argf "Rig_cuda.alloc: %d bytes, expected at least 1" n;
   match memory with
-  | Device -> allocated g Device n
+  | Device -> if over g.self n then None else allocated g Device n
   | Pinned -> allocated g Host n
   | Mapped -> None
 
@@ -984,6 +988,18 @@ let grow _ = Rig_edge.Grown
 let retire _ = ()
 let replays g = replays_c g.self
 let made g = made_c g.self
+
+external graph_bytes_c : int -> int = "caml_rig_cuda_graph_bytes"
+
+external set_ceiling_c : int -> int -> unit = "caml_rig_cuda_set_ceiling"
+[@@noalloc]
+
+let graph_bytes g = graph_bytes_c g.self
+
+let set_ceiling g n =
+  if n < 0 then invalid_argf "Rig_cuda.set_ceiling: %d bytes" n;
+  set_ceiling_c g.self n
+
 let backdate_measure g = backdate_measure_c g.self
 
 (* The load placed every function, and an entry makes nothing slow. *)

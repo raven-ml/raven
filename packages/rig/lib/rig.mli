@@ -1152,7 +1152,11 @@ val failure : unit -> string option
     {- An allocation that its budget or its driver refuses first reclaims.
        rig frees the cached memory charged to that budget, waits for the work
        that holds back other collected memory, from the second round on
-       returns staging memory that no copy holds, and tries again. The second
+       returns staging memory that no copy holds and, for a device's budget,
+       gives back what the device's queues grew into and what its driver's
+       interface says the driver's trim frees, unless a submit is growing
+       them, then waits for the work submitted to that device, which may
+       still read what the trim gave back, and tries again. The second
        round also runs the collector before it tries. The third runs it again
        only if, since the second's run began, a finaliser ran or rig let go
        of a value that may hold memory, such as a collected submission's
@@ -1172,9 +1176,11 @@ val failure : unit -> string option
     {- A growth of a device's queues ({!submit}) that its driver has no
        memory for reclaims as an allocation does, both the device's budget
        and the host's, as the driver may grow them in memory that counts in
-       either.}}
-    An allocation may wait, without bound, for the work of any device that
-    holds memory back. Losing that device ({!section-loss}) ends the wait.
+       either, but runs no trim of the device it grows and waits for none of
+       that device's work for one.}}
+    An allocation may wait, without bound, for the work of the device whose
+    budget it reclaims and of any device that holds memory back. Losing a
+    device it waits for ({!section-loss}) ends that wait.
     An allocation for another device that then still finds no room raises
     {!Out_of_memory} for its own device. *)
 

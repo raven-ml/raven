@@ -332,10 +332,14 @@ type 'region facts = {
        hold what they held at the open, and a later [room] answers
        [RIG_GROW] for parts that need a growth again. A driver may keep part
        of its growth past [trim]; its interface states which part and for how
-       long. Memory that work on the queues still reads goes once that work
-       completes, and [trim] never waits for it; a driver that gives memory
-       back from OCaml does it at {!Driver.val-retire}, which rig calls after
-       [trim]. rig calls [trim] at a {!Rig.free_cache} of the device. It
+       long. It may also give back other memory the driver keeps for the
+       device's work, as its interface states. Memory that work on the
+       queues still reads goes once that work completes, and [trim] never
+       waits for it; a driver that gives memory back from OCaml does it at
+       {!Driver.val-retire}, which rig calls after the [trim] of a
+       {!Rig.free_cache}. rig calls [trim] at a {!Rig.free_cache} of the
+       device, and from the second round of a reclamation for the device's
+       budget ({!Rig.section-reclaim}), with no [retire] after it. It
        never calls it once the device is lost, nor while a submission is
        between a [room] that answered [RIG_GROW] and the end of its submit,
        so a growth that answered [Grown] stays for its [room]. [trim] may be

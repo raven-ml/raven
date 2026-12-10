@@ -1777,6 +1777,59 @@ let jitless_graphs () =
         ran
   | _ -> failf "the child printed %S" out
 
+(* An allocation that CUDA refuses while the device's graphs hold its memory
+   succeeds: the reclamation's second round destroys the graphs, whose memory
+   then serves it, and the next play of their runs is their first again. A
+   ceiling ([C.set_ceiling]) stands for a full GPU: it refuses what would not
+   fit beside the memory the graphs hold, so the test fills no GPU. A kernel
+   that spins for [graph_spin] is queued when the allocation starts: the round
+   that destroys the graphs waits for the device's work, which may still read
+   them, before it tries again, so the spin has ended when the allocation
+   returns. *)
+let graph_keys = 16
+let graph_room = 48 * 1024 * 1024
+let graph_spin = second / 20
+
+let graph_memory_returns () =
+  S.with_ @@ fun ({ S.d; g; _ } as t) ->
+  let mark = launch (func (launch_image d) "mark") ~params:0 ~slot:(-1) in
+  let runs =
+    Array.init graph_keys (fun k ->
+        run_of d (List.init (512 + k) (fun _ -> mark)))
+  in
+  let play run = Rig.Point.wait (submitted run [||]) in
+  let (), made =
+    making g (fun () ->
+        Array.iter
+          (fun run ->
+            play run;
+            play run)
+          runs)
+  in
+  equal int ~msg:"graphs made" graph_keys made;
+  let held = C.graph_bytes g in
+  let nodes = List.init graph_keys (fun k -> 512 + k) in
+  equal int ~msg:"bytes the graphs hold"
+    ((graph_keys * 85 * 1024) + (8500 * List.fold_left ( + ) 0 nodes))
+    held;
+  let flag = require_some (C.alloc g Pinned 8) in
+  H.set64 (host flag) 0;
+  let spun = S.submit_work t [ S.launch t "spin" (address flag) graph_spin ] in
+  C.set_ceiling g (held + graph_room - 1);
+  Fun.protect ~finally:(fun () ->
+      C.set_ceiling g 0;
+      Rig.Point.wait spun;
+      C.free g flag)
+  @@ fun () ->
+  (match B.create d graph_room with
+  | b -> ignore (B.free b : bool)
+  | exception Rig.Out_of_memory _ -> failf "%d bytes were refused" graph_room);
+  equal bool ~msg:"the spin's value, as the allocation returns" true
+    (Rig.Point.reached spun);
+  equal int ~msg:"bytes the graphs hold after" 0 (C.graph_bytes g);
+  let (), (_, plain) = replaying g (fun () -> play runs.(0)) in
+  equal int ~msg:"the first run's next play, plain launches" 512 plain
+
 let replay =
   group "replay"
     [
@@ -1797,6 +1850,8 @@ let replay =
         graphs_freed_queued;
       test "a GPU whose driver compiles no PTX plays a cubin through a graph"
         jitless_graphs;
+      test "an allocation takes the memory the device's graphs hold"
+        graph_memory_returns;
     ]
 
 (* The shared device: the stateful tests' programs use one device, opened by the

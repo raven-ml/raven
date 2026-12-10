@@ -1970,15 +1970,18 @@ let collect seen =
     n
   end
 
-(* A round of the ladder for [pool]'s budget: every cached memory on any
-   device that counts in it returns once its device's handed work is done,
-   waited for; for the host, its kept buffers too. A device whose handed
-   work holds back the return of memory that counts in it is waited for
-   too, so that memory returns and a loss shows as one. Then every device
-   drains, which returns collected memory and runs the unmaps that hold it;
-   from the second round free staging memory returns, and a collection
-   ([collect]) finds the memory unreachable since. [seen] and the result are
-   [collect]'s. *)
+(* A round of the ladder for [pool]'s budget: every cached memory on any device
+   that counts in it returns once its device's handed work is done, waited for;
+   for the host, its kept buffers too. A device whose handed work holds back the
+   return of memory that counts in it is waited for too, so that memory returns
+   and a loss shows as one. Then every device drains, which returns collected
+   memory and runs the unmaps that hold it; from the second round free staging
+   memory returns, a device's pool gives back what its queues grew into and the
+   memory its driver's [trim] frees, such as CUDA's graphs, which hold the GPU's
+   memory outside any budget, and a collection ([collect]) finds the memory
+   unreachable since. The driver's [retire] waits for a free_cache, as it may
+   shrink memory that code the driver did not set up relies on. [seen] and the
+   result are [collect]'s. *)
 let reclaim_round pool round seen =
   if Dev.is_host pool then heap_drop ();
   Dev.iter (fun d ->
@@ -1990,15 +1993,22 @@ let reclaim_round pool round seen =
   else begin
     release_staging Dev.host;
     Dev.iter release_staging;
+    if not (Dev.is_host pool) then Dev.trim_queues pool;
     collect seen
   end
 
 (* A round may find [d] lost, such as by a fault its wait finds. Its memory
    returns only once its close has stopped it, so the allocation raises the
-   loss. *)
+   loss. What a round's trim gave back that queued work still reads, such as a
+   CUDA graph whose launches are queued, returns once that work completes, so
+   from the second round the allocation waits for [pool]'s submitted work before
+   it tries. Here a loss ends that wait; CUDA's allocation would wait for the
+   same memory with nothing to end it. *)
 let rec reclaim_from d pool n f round seen =
   if round >= rounds then raise (Dev.Out_of_memory (d, n));
   let seen = reclaim_round pool round seen in
+  if round >= 2 && (not (Dev.is_host pool)) && not (Dev.is_lost pool) then
+    memory_wait pool (Dev.submitted pool);
   if Dev.is_lost d then Dev.raise_lost d;
   match f () with
   | Some x -> x

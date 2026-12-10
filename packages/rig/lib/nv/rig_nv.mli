@@ -174,14 +174,16 @@ val capability : t -> Rig_nv_abi.Gpu.t
     launch ring or a channel's ring. The growth ({!val-grow}) makes each such
     segment or launch ring anew, of the least power of two of bytes, at least a
     page, that holds twice what the parts take, and the next submission that
-    needs it starts on it. A {!Rig.free_cache} gives back the rings a growth
-    made that no submission started on. Where the device has reached the work
-    submitted before a ring last grew, it also puts that ring back to the 1 MiB
-    one the device opened with, which stays until the device stops. The next
-    submission starts on it, and one whose parts exceed it grows the ring again.
-    A ring a growth made goes back, once a later growth or a {!Rig.free_cache}
-    replaced it, at the device's next growth, allocation or {!Rig.free_cache}
-    after the device has reached the work of the submissions that used it.
+    needs it starts on it. A {!Rig.free_cache}, or a reclamation for the
+    device's budget from the second round ({!Rig.section-reclaim}), gives back
+    the rings a growth made that no submission started on. Where the device has
+    reached the work submitted before a ring last grew, it also puts that ring
+    back to the 1 MiB one the device opened with, which stays until the device
+    stops. The next submission starts on it, and one whose parts exceed it grows
+    the ring again. A ring a growth made goes back, once a later growth, a
+    {!Rig.free_cache} or such a reclamation replaced it, at the device's next
+    growth, allocation or {!Rig.free_cache} after the device has reached the
+    work of the submissions that used it.
 
     The RM fixes the entries of a channel's ring when it allocates the channel,
     so for parts that exceed a channel's ring the growth makes the device's two
@@ -193,16 +195,17 @@ val capability : t -> Rig_nv_abi.Gpu.t
     places there the words a new channel owes before its parts: the engines'
     binding, the windows and the local memory. The channels they replace go back
     at the device's next growth, allocation or {!Rig.free_cache}. A
-    {!Rig.free_cache} keeps the channels the device runs on, until a later
-    growth replaces them or the device stops: channels with fewer entries would
-    make the next submission wait until the device reached every value submitted
-    before it. Where the path's RM frees objects, it gives back the channels a
-    growth made that no submission started on, unless a submission waits to
-    start on them. A growth that the path or the RM lacks memory or another
-    resource for answers [Short] ({!Rig_edge.type-grown}), and the device keeps
-    its channels. Where the path's RM frees no object ({!type-rm}'s [free] is
-    [None]), the channels a growth replaces stay until the device stops. Each
-    growth at least doubles a channel's ring, from 262,144 entries to at most
+    {!Rig.free_cache} or such a reclamation keeps the channels the device runs
+    on, until a later growth replaces them or the device stops: channels with
+    fewer entries would make the next submission wait until the device reached
+    every value submitted before it. Where the path's RM frees objects, it gives
+    back the channels a growth made that no submission started on, unless a
+    submission waits to start on them. A growth that the path or the RM lacks
+    memory or another resource for answers [Short] ({!Rig_edge.type-grown}), and
+    the device keeps its channels. Where the path's RM frees no object
+    ({!type-rm}'s [free] is [None]), the channels a growth replaces stay until
+    the device stops. Each growth at least doubles a channel's ring, from
+    262,144 entries to at most
     [2{^31}], so a device keeps at most 26 replaced sets: their rings, which
     take less than twice the largest of each channel, and the objects the RM
     made for each set's channels.

@@ -472,14 +472,17 @@ val forget_measures : device -> int -> bool
 (** [forget_measures d v] has [d]'s driver free its measures of [v], which no
     later {!measures} names. It waits and fails as {!measures} does. *)
 
+val trim_queues : device -> unit
+(** [trim_queues d] gives back what [d]'s queues grew into, unless a submit is
+    growing them: the room of [d]'s record of queue waits past those of its
+    unreached work, then its driver's growth and what else the driver's
+    interface says its [trim] gives back ({!Rig_edge.section-calls}). It waits
+    as {!settle} does. On a lost device it does nothing. *)
+
 val trim : device -> unit
-(** [trim d] gives back what [d]'s queues grew into. Unless a submit is growing
-    them, that is the room of [d]'s record of queue waits past those of its
-    unreached work, then its driver's growth ([trim] of
-    {!Rig_edge.section-calls}). Then the driver gives back what it took out of
-    the queues and no work reads ({!Rig_edge.Driver.val-retire}). It waits as
-    {!settle} does. On a lost device it does nothing, and a fault of the
-    driver's [retire] loses [d]. *)
+(** [trim d] is {!trim_queues}[ d], then the driver gives back what it took
+    out of the queues and no work reads ({!Rig_edge.Driver.val-retire}). A
+    fault of the driver's [retire] loses [d]. *)
 
 val wait_room : device -> int
 (** [wait_room d] is {!Rig.wait_room}[ d]. *)

@@ -569,6 +569,9 @@ struct device {
   size_t buckets, nkeys;
   int no_room;
   _Atomic uint64_t played, plain, made;
+  /* For rig's tests: the bytes of GPU memory past which a Device allocation
+     is refused, counting what the graphs hold; 0 for none. */
+  _Atomic int64_t ceiling;
 };
 
 /* A device's edge, kept for the process: its word, the last value its
@@ -2222,6 +2225,52 @@ value caml_rig_cuda_made(value v_self) {
   struct device *d = Device_val(v_self);
   if (d == NULL) return Val_long(0);
   return Val_long(atomic_load_explicit(&d->made, memory_order_relaxed));
+}
+
+/* The GPU memory the graphs [v_self]'s submits made hold, at the costs the
+   Replay section of rig_cuda.mli states; 0 once stopped. */
+#define GRAPH_BYTES (85 * 1024)
+#define NODE_BYTES 8500
+
+static int64_t graph_bytes(struct device *d) {
+  int64_t n = 0;
+  pthread_mutex_lock(&d->mutex);
+  for (size_t b = 0; b < d->buckets; b++)
+    for (struct key *k = d->keys[b]; k != NULL; k = k->next)
+      if (k->state == MADE) n += GRAPH_BYTES + (int64_t)k->n * NODE_BYTES;
+  pthread_mutex_unlock(&d->mutex);
+  return n;
+}
+
+/* Releases the runtime: a submit holds the mutex through its makes. */
+value caml_rig_cuda_graph_bytes(value v_self) {
+  struct device *d = Device_val(v_self);
+  if (d == NULL) return Val_long(0);
+  int64_t n = 0;
+  RELEASED(n = graph_bytes(d));
+  return Val_long(n);
+}
+
+/* Sets [v_self]'s ceiling to [v_n] bytes, 0 for none; nothing once
+   stopped. */
+value caml_rig_cuda_set_ceiling(value v_self, value v_n) {
+  struct device *d = Device_val(v_self);
+  if (d != NULL) atomic_store(&d->ceiling, (int64_t)Long_val(v_n));
+  return Val_unit;
+}
+
+/* Whether [v_self]'s ceiling refuses a Device allocation of [v_n] bytes:
+   its graphs' bytes and [v_n] pass it. Releases the runtime only under a
+   ceiling, as caml_rig_cuda_graph_bytes does. */
+value caml_rig_cuda_over(value v_self, value v_n) {
+  struct device *d = Device_val(v_self);
+  int64_t n = Long_val(v_n);
+  if (d == NULL) return Val_false;
+  int64_t c = atomic_load(&d->ceiling);
+  if (c == 0) return Val_false;
+  int64_t held = 0;
+  RELEASED(held = graph_bytes(d));
+  return Val_bool(held + n > c);
 }
 
 /* Dates [v_self]'s last measure of its clock REFERENCE_NS earlier than it

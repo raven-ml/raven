@@ -361,36 +361,42 @@ val capability : t -> Rig_cuda_abi.t
     one key for each sequence of functions the device's runs played, and a graph
     for each played twice. A key names only functions of images the device has
     loaded, so the table grows with the distinct sequences of loaded code a
-    program runs, until an {!unload} or a {!Rig.free_cache}.
+    program runs, until an {!unload} or a trim.
 
     {!unload} destroys the graphs that hold a function of its image and forgets
-    the keys that name one. A {!Rig.free_cache} of the device, through
-    [rig_cuda_trim], and {!stop} destroy every graph and forget every key, so
-    that a key's next play is its first again. CUDA frees a graph whose launches
-    are queued once they complete ([cuGraphExecDestroy]), so they run as they
-    were submitted, and neither waits for them. [rig_cuda_trim] ignores CUDA's
-    errors, as {!stop} does, and destroys nothing where it cannot make the
-    device's context current: the graphs then stay until the next
-    {!Rig.free_cache} or the stop. The host memory of a destroyed graph returns
-    to CUDA, and the process's resident memory need not fall. On the 620 driver
-    its GPU memory serves the process's later allocations, yet [capacity]'s free
+    the keys that name one. A trim, [rig_cuda_trim], which rig runs at a
+    {!Rig.free_cache} of the device and from the second round of a reclamation
+    for its budget ({!Rig.section-reclaim}), and {!stop} destroy every graph and
+    forget every key, so that a key's next play is its first again. CUDA frees a
+    graph whose launches are queued once they complete ([cuGraphExecDestroy]),
+    so they run as they were submitted, and neither waits for them.
+    [rig_cuda_trim] ignores CUDA's errors, as {!stop} does, and destroys nothing
+    where it cannot make the device's context current: the graphs then stay
+    until the next trim or the stop. The host memory of a destroyed graph
+    returns to CUDA, and the process's resident memory need not fall. On the 620
+    driver its GPU memory serves the process's later allocations, and one that
+    needs the memory of a graph whose launches are queued waits in [cuMemAlloc]
+    for them to complete, a wait that no loss ends. A reclamation that trims the
+    device waits for the device's work before it tries again
+    ({!Rig.section-reclaim}); an allocation on another thread meanwhile, or
+    after a {!Rig.free_cache}, may still wait in [cuMemAlloc]. [capacity]'s free
     does not rise, even after [cuDeviceGraphMemTrim] (CUDA's reference states
     what it keeps only for memory that graph memory nodes reserve).
 
     A make that CUDA refuses for lack of memory, of the GPU's or the host's,
-    leaves every key not yet made playing plain until the next
-    {!Rig.free_cache}. One refused for another reason while the context stands
-    leaves its key playing plain until then, unless CUDA refused to add a node:
-    that node's function then runs plain from then on, as one does whose node
-    CUDA refuses to rewrite ([CUDA_ERROR_INVALID_VALUE] or
-    [CUDA_ERROR_NOT_SUPPORTED]), and the device forgets the keys that name it.
-    Either way the run launches plain, and the refusal loses nothing, though a
-    plain launch that CUDA refuses too fails the submit as any launch does. A
-    function that needs clusters, whose launch must set a cluster size
-    ([CU_FUNC_ATTRIBUTE_CLUSTER_SIZE_MUST_BE_SET]) or which has one of its own
-    ([CU_FUNC_ATTRIBUTE_REQUIRED_CLUSTER_WIDTH]), runs plain from its {!entry},
-    since CUDA checks clusters only at a launch. Any other error of a make, a
-    rewrite or a graph's launch fails the submit ({!section-failure}). *)
+    leaves every key not yet made playing plain until the next trim. One refused
+    for another reason while the context stands leaves its key playing plain
+    until then, unless CUDA refused to add a node: that node's function then
+    runs plain from then on, as one does whose node CUDA refuses to rewrite
+    ([CUDA_ERROR_INVALID_VALUE] or [CUDA_ERROR_NOT_SUPPORTED]), and the device
+    forgets the keys that name it. Either way the run launches plain, and the
+    refusal loses nothing, though a plain launch that CUDA refuses too fails the
+    submit as any launch does. A function that needs clusters, whose launch must
+    set a cluster size ([CU_FUNC_ATTRIBUTE_CLUSTER_SIZE_MUST_BE_SET]) or which
+    has one of its own ([CU_FUNC_ATTRIBUTE_REQUIRED_CLUSTER_WIDTH]), runs plain
+    from its {!entry}, since CUDA checks clusters only at a launch. Any other
+    error of a make, a rewrite or a graph's launch fails the submit
+    ({!section-failure}). *)
 
 (** {1:memory Memory}
 
@@ -605,6 +611,17 @@ val replays : t -> int * int
 val made : t -> int
 (** [made g] is the number of graphs [g]'s submits made since [g] opened; [0]
     once [g] is stopped. *)
+
+val graph_bytes : t -> int
+(** [graph_bytes g] is the GPU memory the graphs [g] holds take, counted at 85
+    KiB a graph and 8,500 bytes a node; [0] once [g] is stopped. *)
+
+val set_ceiling : t -> int -> unit
+(** [set_ceiling g n] makes {!alloc} refuse [Device] memory of [k] bytes, as it
+    does when CUDA has no memory, while [graph_bytes g + k > n]; [0] lifts the
+    ceiling, which is where [g] opens. Nothing once [g] is stopped.
+
+    Raises [Invalid_argument] if [n < 0]. *)
 
 val backdate_measure : t -> unit
 (** [backdate_measure g] dates [g]'s last measure of its clock 8 s earlier than

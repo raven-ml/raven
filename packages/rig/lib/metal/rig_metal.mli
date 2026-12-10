@@ -298,8 +298,9 @@ val capability : t -> Rig_metal_abi.t
     no alignment for a buffer's first byte ({!section-memory}), so a growth
     whose arena Metal places, by its GPU or host address, off a multiple of
     256 bytes raises [Fault] and makes nothing. The arena stays until a
-    {!Rig.free_cache} of the device or its stop, which give it back once the
-    command buffers that use it complete; the next launch with parameters
+    {!Rig.free_cache} of the device, a reclamation for its budget from the
+    second round ({!Rig.section-reclaim}) or its stop, which give it back once
+    the command buffers that use it complete; the next launch with parameters
     then grows an arena anew, as the first did. The arena counts in no
     budget, since a budget counts buffers, images' code and caches
     ({!Rig.section-reclaim}), as no driver's queues count in one.
