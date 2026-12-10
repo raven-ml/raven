@@ -6964,10 +6964,11 @@ module Prim : sig
       is [walk ~by c (dtype x) x], [by] the structure's function: its maps,
       folds, visits and flattening pass the parts and never [x], and
       {!Ptree.cast}[ dt] is [walk ~by c dt x]. {!Nx.place}[ p x] is that walk
-      placing each part at [p], and {!Nx.cast}[ dt x] is [walk ~by c dt x]
-      keeping each part. Neither goes to [answer]. Without [walk], [x] is one
-      array to every function of {!Ptree}, and {!Nx.place} and {!Nx.cast} to
-      another dtype go to [answer] as every other operation does.
+      placing each part at [p], {!Nx.copy}[ x] is that walk copying each part,
+      and {!Nx.cast}[ dt x] is [walk ~by c dt x] keeping each part. None goes to
+      [answer]. Without [walk], [x] is one array to every function of {!Ptree},
+      and {!Nx.place}, {!Nx.copy} and {!Nx.cast} to another dtype go to [answer]
+      as every other operation does.
 
       A read of [x]'s elements and a wait on [x] raise with the refusal. *)
 

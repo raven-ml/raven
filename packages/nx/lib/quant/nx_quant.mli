@@ -414,10 +414,10 @@ val matrix : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
       same way that no structure walks: a walk of a structure that reaches it as
       an array, as {!Nx.Ptree.map}'s, {!Nx.Ptree.fold}'s or an optimizer's do,
       raises with the refusal under the walking function's name and the
-      exchange's path, as {!Nx.place} and {!Nx.cast} of it do, and {!find} of it
-      is [None]. A model holds [m] and exchanges it where it reads it. Exchanged
-      again it is [m]. [Nx.matmul ?sum x (Nx.matrix_transpose m)] is
-      [apply ?sum w x], and for a stack [w] of [[| e; n; k |]],
+      exchange's path, as {!Nx.place}, {!Nx.copy} and {!Nx.cast} of it do, and
+      {!find} of it is [None]. A model holds [m] and exchanges it where it reads
+      it. Exchanged again it is [m]. [Nx.matmul ?sum x (Nx.matrix_transpose m)]
+      is [apply ?sum w x], and for a stack [w] of [[| e; n; k |]],
       [Nx.matmul_segments ?sum ?init ids x (Nx.swapaxes 1 2 m)] is
       [apply_experts ?sum ?init ~ids w x], both bit for bit. Where [ids] has
       several axes, the segmented read of a stack with outputs lies where
@@ -444,8 +444,9 @@ val matrix : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
     A structure ({!Nx.Ptree}) walks [m] as {!walk} walks [w], after the case
     ["Nx_quant.matrix " ^ Nx.Dtype.name dt] at [m]'s path. So a saved or
     compiled structure holds [w]'s parts, [Nx.place p m] places each part at
-    [p], whose axes are [m]'s, and [Nx.cast dt' m] is [matrix dt' w] for a float
-    [dt']. [Nx.cast] to a dtype that is not float raises.
+    [p], whose axes are [m]'s, [Nx.copy m] copies each part, and [Nx.cast dt' m]
+    is [matrix dt' w] for a float [dt']. [Nx.cast] to a dtype that is not float
+    raises.
 
     A function that reads only its shape, dtype and placement answers as for an
     array: [Nx.zeros_like m] is [n * k] floats, and [Nx.nbytes m] is the bytes

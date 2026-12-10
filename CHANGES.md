@@ -176,6 +176,9 @@ The changes most ported code meets:
 
 New:
 
+- `Nx.copy` of a value whose representation has a walk, as an
+  `Nx_quant.matrix`, copies each part, as `Nx.place` places each. It raised the
+  representation's refusal.
 - `Nx.attention ?starts` shows a lead index its keys from its start to its
   length, and reads none below the start, so a sliding window costs its width.
   `Nx.Paged`'s `rows` reads a table of `[n; max_pages]` in place, lead index

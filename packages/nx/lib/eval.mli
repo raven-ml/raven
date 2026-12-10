@@ -102,6 +102,16 @@ val recast :
     Raises [Invalid_argument] naming [by] if [x] is a dead value of a
     representation with a walk. *)
 
+val recopy : by:string -> ('v, 's, 'd) t -> ('v, 's, 'd) t option
+(** [recopy ~by x] is [Some y] iff a representation with a walk owns [x], where
+    [y] is its walk's [x] over a copy of each part [x] has ({!Ptree.rewalk}),
+    each copy an operation named [by]. Where it is [None], the copy is an
+    operation, which goes to a representation's answer. It allocates nothing
+    where it is [None].
+
+    Raises [Invalid_argument] naming [by] if [x] is a dead value of a
+    representation with a walk. *)
+
 val live : interpretation -> bool
 (** [live i] is [true] iff [i]'s extent has not ended. A representation is never
     live. *)

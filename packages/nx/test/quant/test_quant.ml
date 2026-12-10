@@ -4266,8 +4266,8 @@ let others =
     Other ("Nx.sum", fun m -> Nx.sum m);
     Other ("Nx.to_array", Nx.to_array);
     Other ("Nx.item", Nx.item [ 0; 0 ]);
-    Other ("Nx.copy", Nx.copy);
     Other ("Nx.slice", Nx.slice [ Nx.R (0, 1) ]);
+    Other ("Nx.roll", Nx.roll ~axis:0 0);
     Other ("Nx.reshape", Nx.reshape [| 256; 3 |]);
     Other ("Nx.concatenate", fun m -> Nx.concatenate ~axis:0 [ m; x ]);
     Other ("Nx.stack", fun m -> Nx.stack ~axis:0 [ m; x ]);
@@ -4360,9 +4360,10 @@ let matrix_group =
               raises ~msg:by (packed_refusal by format) (fun () ->
                   f (m3 format)))
             others);
-      test "its exchange is placed and cast by no function" (fun () ->
+      test "its exchange is placed, copied and cast by no function" (fun () ->
           let t = Nx.matrix_transpose (m3 Q8_0) in
           raises (packed_refusal "Nx.place" Q8_0) (fun () -> Nx.place Mem.on t);
+          raises (packed_refusal "Nx.copy" Q8_0) (fun () -> Nx.copy t);
           raises (packed_refusal "Nx.cast" Q8_0) (fun () ->
               Nx.cast Nx.float64 t));
       (* A function of a structure that gave the exchange to its function as an
@@ -4498,6 +4499,47 @@ let matrix_group =
             (Invalid_argument
                "Nx.cast: a packed matrix is read at a float dtype, got int32")
             (fun () -> Nx.cast Nx.int32 m));
+      (* The source's parts donated and written over in place: a copy that
+         shared their memory would read the new bytes or raise. *)
+      cases "Nx.copy is the matrix of a copy of each part" ~id:format_name
+        formats (fun format ->
+          let w = random_weight ~format [| 3; 256 |] in
+          let m = Nx_quant.matrix Nx.bfloat16 w in
+          let decoded = bits (Nx_quant.dequant Nx.float32 w) in
+          let c = Nx.copy m in
+          equal ~msg:"its shape" (array int) [| 3; 256 |] (Nx.shape c);
+          equal ~msg:"its dtype" string "bfloat16" (D.name (Nx.dtype c));
+          let w' =
+            match Nx_quant.find c with
+            | Some w' -> w'
+            | None -> fail "the copy is no matrix"
+          in
+          equal ~msg:"its format" string (format_name format)
+            (format_name (format_of w'));
+          (* Inside an interpretation that reaches every operation, as a
+             compiler's, the copy of each part goes to it. *)
+          let staged =
+            passing Extent (fun i ->
+                match Nx_quant.find (Nx.copy m) with
+                | Some w' ->
+                    List.map
+                      (fun p ->
+                        ( Option.is_some (Nx.Prim.owner p),
+                          Nx.to_array (unheld i p) ))
+                      (parts w')
+                | None -> fail "the staged copy is no matrix")
+          in
+          equal ~msg:"staged, its parts"
+            (list (pair bool (array int)))
+            (List.map (fun p -> (true, Nx.to_array p)) (parts w))
+            staged;
+          let s = held () in
+          let { Held.m = given } = Nx.Ptree.donate s { Held.m } in
+          ignore
+            (Nx.Ptree.map s (fun _ a -> Nx.bitwise_not a) { Held.m = given });
+          equal ~msg:"its values, after the source's parts are written over"
+            (array int64) decoded
+            (bits (Nx_quant.dequant Nx.float32 w')));
       test "a structure walks it as its case, then its weight's" (fun () ->
           let m = Nx_quant.matrix Nx.float32 (random_weight [| 3; 64 |]) in
           equal (list string)

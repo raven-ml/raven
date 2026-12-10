@@ -3393,8 +3393,8 @@ let over p q x =
   match parts x with Some (p', q') -> p' == p && q' == q | None -> false
 
 (* With a walk, a structure walks the value as its case and its parts: visits,
-   maps, flattening and rebuilding, donation, placement and casts pass the parts
-   and rebuild the value over what they return. *)
+   maps, flattening and rebuilding, donation, placement, copies and casts pass
+   the parts and rebuild the value over what they return. *)
 let test_represent_walk () =
   let asked = ref [] in
   let i = summing ~walk:sum_walk asked in
@@ -3430,10 +3430,10 @@ let test_represent_walk () =
   satisfies ~msg:"rebuild of other leaves" ~claim:"over the leaves given" pass
     (over p' q') rebuilt.w;
   equal ~msg:"rebuilt, read" (array float_exact) [| 2.; 4.; 6. |]
-    (elements (Nx.copy rebuilt.w));
+    (elements (computed rebuilt.w));
   let zeroed = Nx.Ptree.map s (fun _ a -> Nx.zeros_like a) v in
   equal ~msg:"map passes the parts" (array float_exact) [| 0.; 0.; 0. |]
-    (elements (Nx.copy zeroed.w));
+    (elements (computed zeroed.w));
   raises ~msg:"map2 against an array"
     (Invalid_argument
        "Nx.Ptree.map2: w: case \"test.sum float32\" in the first value, a leaf \
@@ -3448,7 +3448,7 @@ let test_represent_walk () =
       | None -> false)
     given.w;
   equal ~msg:"donated, read" (array float_exact) summed
-    (elements (Nx.copy given.w));
+    (elements (computed given.w));
   asked := [];
   let cast = Nx.Ptree.cast (module Held) f64 v in
   equal ~msg:"cast, dtype" string "float64" (D.name (Nx.dtype cast.w));
@@ -3487,9 +3487,26 @@ let test_represent_walk () =
     [ "Place"; "Place" ] (received log);
   equal ~msg:"its result's owner" (option string) (Some "test.sum")
     (Option.map Nx.Prim.named (Nx.Prim.owner y));
-  equal ~msg:"a cast and a placement ask nothing" names [] (received asked);
-  equal ~msg:"cast, read" (array float_exact) summed (elements (Nx.copy cast.w));
-  equal ~msg:"placed, read" (array float_exact) summed (elements (Nx.copy on.w));
+  let copied = Nx.copy m in
+  let copies =
+    match parts copied with
+    | Some (p', q') -> [ p' != p; q' != q; p' != q; q' != p ]
+    | None -> []
+  in
+  equal ~msg:"Nx.copy, over other parts" (list bool) [ true; true; true; true ]
+    copies;
+  let log = ref [] in
+  ignore (watched ~name:"test.around" Extent log (fun _ -> Nx.copy m));
+  equal ~msg:"Nx.copy, inside an Extent interpretation" names [ "Copy"; "Copy" ]
+    (received log);
+  equal ~msg:"a cast, a placement and a copy ask nothing" names []
+    (received asked);
+  equal ~msg:"cast, read" (array float_exact) summed
+    (elements (computed cast.w));
+  equal ~msg:"placed, read" (array float_exact) summed
+    (elements (computed on.w));
+  equal ~msg:"copied, read" (array float_exact) summed
+    (elements (computed copied));
   raises ~msg:"its dead value, cast"
     (Invalid_argument "Nx.cast: float32 [3] was donated") (fun () ->
       let dead = sum_of i (x3 ()) (tens ()) in
@@ -3522,8 +3539,8 @@ let representations =
          path"
         test_represent_refusing;
       test
-        "with a walk a structure, a placement and a cast walk its value as its \
-         parts"
+        "with a walk a structure, a placement, a copy and a cast walk its \
+         value as its parts"
         test_represent_walk;
     ]
 

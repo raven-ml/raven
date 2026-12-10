@@ -744,7 +744,12 @@ let bitcast (type v s w r d) (dt : (w, r) D.t) (x : (v, s, d) t) : (w, r, d) t =
   | None -> Eval.bitcast ~by:"Nx.bitcast" dt x
 
 let copy_by ~by x = Eval.eval ~by (Value.Copy x)
-let copy x = copy_by ~by:"Nx.copy" x
+
+(* A value of a representation that walks is its walk copying each part. *)
+let copy x =
+  let by = "Nx.copy" in
+  match Eval.recopy ~by x with Some y -> y | None -> copy_by ~by x
+
 let donate x = Donate.donate ~by:"Nx.donate" x
 
 (* Shapes, broadcasting and movements *)

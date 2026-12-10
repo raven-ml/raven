@@ -1006,6 +1006,24 @@ let eval ~by op =
   if not (Composite.idle ()) then note op r;
   r
 
+(* [x] stored afresh where a representation with a walk owns it: the walk
+   rebuilds it over a copy of each part. Only {!Nx.copy} asks: a function that
+   computes through a copy reaches the answer as any other operation does.
+   Without a walk the copy is [None], an operation that goes to the answer. It
+   allocates nothing for any other value. *)
+let recopy ~by x =
+  match x with
+  | Array _ | Shards _ | Handle _ -> None
+  | Traced { owner; _ } -> (
+      match Atomic.get owner.state with
+      | Live | Returned | Representation { walk = None; _ } -> None
+      | Representation { walk = Some _; _ } ->
+          Prim.alive ~by x;
+          let tensor _ a = eval ~by (Copy (Donate.lent a)) in
+          Ptree.rewalk
+            { by; tensor; report = (fun _ _ -> ()) }
+            Ptree.Path.root (Prim.dtype x) x)
+
 (* Notes, inside a composite, [y] as an elementwise result of [xs]. *)
 let mapped xs y =
   let source (Any x) =
